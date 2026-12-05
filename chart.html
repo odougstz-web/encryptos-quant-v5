@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#090c10" />
-  <title>Encryptos Chart Pro — Confluência 4D (eAssets × Liquidez × Estrutura × Wyckoff)</title>
+  <title>Encryptos Chart Pro — TradingView + Wyckoff + Heatmap</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -58,14 +58,14 @@
   <div id="eassets-paste-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-end sm:items-center justify-center p-3">
     <div class="w-full max-w-lg bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3 shadow-2xl">
       <div class="flex items-center justify-between">
-        <span class="font-mono text-xs font-semibold text-[#38bdf8]">Colar JSON do eAssets (Fusão 4D)</span>
+        <span class="font-mono text-xs font-semibold text-[#38bdf8]">Colar JSON do eAssets</span>
         <button id="btn-close-eassets-modal" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] hover:bg-[#202938] text-[#7c8b9e] hover:text-white text-xs">✕</button>
       </div>
       <textarea id="eassets-paste-input" rows="5" placeholder="Cole aqui o JSON do eAssets (mode: rows ou full)..."
         class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#00d992] p-3 text-xs font-mono text-white outline-none select-text"></textarea>
       <div class="flex items-center justify-end gap-2">
         <button id="btn-apply-eassets-json" type="button" class="px-4 py-2 rounded-xl bg-[#00d992] hover:opacity-90 text-[#090c10] font-bold text-xs transition">
-          Fundir Dados no Motor 4D
+          Plotar no Gráfico
         </button>
       </div>
     </div>
@@ -94,7 +94,7 @@
         </div>
 
         <span id="hdr-btc-badge" class="hidden px-2 py-0.5 rounded-lg bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/30 font-mono text-[10px] font-semibold truncate">
-          HL vs BTC
+          Forte vs BTC
         </span>
         <span id="hdr-cg-badge" class="hidden shrink-0 px-2 py-0.5 rounded-lg bg-[#f5b700]/15 text-[#f5b700] border border-[#f5b700]/30 font-mono text-[10px] font-semibold">
           CoinGlass
@@ -106,7 +106,7 @@
           eAssets <span id="eassets-count-badge" class="text-[#7c8b9e]">(0)</span>
         </button>
         <button id="btn-run-ai" type="button" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#c084fc] to-[#00d992] hover:opacity-95 text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition">
-          🤖 Ler com IA 4D
+          🤖 Ler com IA
         </button>
         <button id="btn-toggle-ind-drawer" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#edf2f7] transition">
           Indicadores ▾
@@ -209,12 +209,12 @@
 
         <!-- Status Flutuante de Carregamento -->
         <div id="chart-loading-pill" class="hidden pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 rounded-xl bg-[#11161d]/90 border border-[#38bdf8]/40 font-mono text-[11px] text-[#38bdf8]">
-          Carregando candles, derivativos e heatmap...
+          Carregando candles e heatmap...
         </div>
 
-        <!-- Selo Flutuante Clean do Veredito IA 4D -->
+        <!-- Selo Flutuante Clean do Veredito IA -->
         <div id="ai-verdict-pill" class="hidden pointer-events-none absolute bottom-3 right-20 z-20 px-2.5 py-1 rounded-xl bg-[#11161d]/85 backdrop-blur-md border border-[#202938] font-mono text-[10px] text-[#edf2f7] shadow-lg max-w-[74%] truncate">
-          IA 4D: Analisando...
+          IA: Analisando...
         </div>
 
         <!-- Montagem do Lightweight Charts -->
@@ -230,7 +230,7 @@
       <!-- PAINEL INFERIOR EMPILHADO: FLUXO OI × LSR × VOLUME -->
       <div id="flow-panel-wrap" class="shrink-0 h-[116px] bg-[#11161d] border-t border-[#202938] px-3 py-1.5 flex flex-col gap-1">
         <div class="flex items-center justify-between gap-2 font-mono text-[10px]">
-          <span id="flow-diagnosis" class="font-semibold text-[#edf2f7] truncate">Carregando OI, LSR & Agressão...</span>
+          <span id="flow-diagnosis" class="font-semibold text-[#edf2f7] truncate">Carregando OI & LSR...</span>
           <div class="flex items-center gap-3 shrink-0 text-[#7c8b9e]">
             <span><strong class="text-[#00d992]">━</strong> OI</span>
             <span><strong class="text-[#ff4d6d]">━</strong> LSR</span>
@@ -244,10 +244,10 @@
     </main>
 
     <!-- Coluna Direita: Painel Lateral Clean -->
-    <aside id="right-sidebar" class="hidden lg:flex flex-col w-[310px] xl:w-[340px] shrink-0 bg-[#11161d] border-l border-[#202938] overflow-hidden z-30 fixed lg:static inset-y-0 right-0 shadow-2xl lg:shadow-none">
+    <aside id="right-sidebar" class="hidden lg:flex flex-col w-[300px] xl:w-[320px] shrink-0 bg-[#11161d] border-l border-[#202938] overflow-hidden z-30 fixed lg:static inset-y-0 right-0 shadow-2xl lg:shadow-none">
       <div class="flex items-center justify-between px-3 py-2.5 border-b border-[#202938]">
         <div class="flex items-center gap-1 font-mono text-[11px] font-semibold">
-          <button type="button" data-side-tab="ai" class="side-tab-btn px-2.5 py-1 rounded-lg bg-[#c084fc]/15 text-[#c084fc]">🤖 4D IA</button>
+          <button type="button" data-side-tab="ai" class="side-tab-btn px-2.5 py-1 rounded-lg bg-[#c084fc]/15 text-[#c084fc]">🤖 IA</button>
           <button type="button" data-side-tab="walls" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Heatmap</button>
           <button type="button" data-side-tab="signals" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Wyckoff</button>
           <button type="button" data-side-tab="watchlist" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Lista</button>
@@ -263,14 +263,15 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MOTOR COMPLETO 4D: EASSETS × LIQUIDEZ × ESTRUTURA GRÁFICA × WYCKOFF   -->
+  <!-- MOTOR COMPLETO DO SUPERGRÁFICO TRADINGVIEW + HEATMAP HD + WYCKOFF     -->
   <!-- ===================================================================== -->
   <script>
   (function () {
     'use strict';
 
-    const DEFAULT_WL = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'UAIUSDT', 'CKBUSDT', 'STRKUSDT', 'FIGHTUSDT', 'HYPEUSDT'];
+    const DEFAULT_WL = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'UAIUSDT', 'CKBUSDT', 'STRKUSDT', 'FIGHTUSDT', 'DOGEUSDT'];
 
+    // Definição dos 11 botões individuais ON/OFF para os dados do eAssets
     const EASSETS_METRICS = [
       { key: 'ema_trend', label: 'EMA Trend', color: 'text-cyan-300 border-cyan-500/50 bg-cyan-500/15' },
       { key: 'rsi', label: 'RSI', color: 'text-violet-300 border-violet-500/50 bg-violet-500/15' },
@@ -302,12 +303,10 @@
 
     function fmtUsd(v) {
       if (!Number.isFinite(v)) return '--';
-      const sign = v < 0 ? '-' : '';
-      const abs = Math.abs(v);
-      if (abs >= 1e9) return sign + '$' + (abs / 1e9).toFixed(2) + 'B';
-      if (abs >= 1e6) return sign + '$' + (abs / 1e6).toFixed(2) + 'M';
-      if (abs >= 1e3) return sign + '$' + (abs / 1e3).toFixed(0) + 'K';
-      return sign + '$' + abs.toFixed(0);
+      if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
+      if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
+      if (v >= 1e3) return '$' + (v / 1e3).toFixed(0) + 'K';
+      return '$' + v.toFixed(0);
     }
 
     function fmtNum(v, dec = 2, signed = false) {
@@ -317,6 +316,7 @@
 
     function loadEassetsToggles() {
       const defaults = {};
+      // Inicia com 3 indicadores-chave de confluência ativos para manter a tela limpa no mobile
       const initialOn = new Set(['rsi', 'trades_second', 'range_level']);
       EASSETS_METRICS.forEach((m) => { defaults[m.key] = initialOn.has(m.key); });
       try {
@@ -336,7 +336,7 @@
 
     function loadSavedDnaSpecs() {
       try {
-        const saved = JSON.parse(localStorage.getItem('eq_tv_saved_dna_v2') || 'null');
+        const saved = JSON.parse(localStorage.getItem('eq_tv_saved_dna_v1') || 'null');
         if (Array.isArray(saved)) return saved;
       } catch (_) {}
       return [];
@@ -360,7 +360,7 @@
       minWallUsd: 0,
       showAi: false,
       aiAnalyzed: false,
-      aiMode: 'SWEEP_ONLY', // 'SWEEP_ONLY' (Fase C Sweeps 4D) | 'ALL_FLOW' (Ciclo Completo Wyckoff 4D)
+      aiMode: 'SWEEP_ONLY', // 'SWEEP_ONLY' (Somente Sweeps de Liquidez) | 'ALL_FLOW' (Sweeps + Fluxo/Rompimento)
       showWyckoff: true,
       showLiquidity: true,
       showEma: true,
@@ -392,34 +392,26 @@
       computedSeries: {},
       isSyncingRange: false,
       markers: [],
-
-      // Estado 4D IA
       aiSignals: [],
       aiStrategies: [],
       aiSelectedStratId: null,
       aiCurrent: null,
       aiStats: null,
-      aiLiveJudge: null,
       aiRefinementReport: null,
       savedDnaSpecs: loadSavedDnaSpecs(),
-      _lastFeatures: null,
-
-      // Derivativos & Liquidez Live
       wyckoffBox: { high: 0, low: 0 },
       eqhEql: { eqHigh: null, eqLow: null, eqHighTouches: 0, eqLowTouches: 0 },
       oiSeries: [],
       lsrSeries: [],
       oiPoints: [],
       lsrPoints: [],
-      takerPoints: [],
-      fundingRate: null,
       btcHigherLow: false,
       watchlist: loadWatchlist(),
       ws: null
     };
 
     /* ---------------------------------------------------------------------
-     * A. UTILITÁRIOS DE UI, CLIPBOARD SEGURO E REDE
+     * A. UTILITÁRIOS DE UI, REDE E CARREGAMENTO DO TRADINGVIEW
      * --------------------------------------------------------------------- */
     function showToast(msg, tone = 'info') {
       const wrap = document.getElementById('toast-wrap');
@@ -437,30 +429,6 @@
         el.style.opacity = '0';
         setTimeout(() => el.remove(), 300);
       }, 3200);
-    }
-
-    function copyTextSafe(text, okMsg = 'Plano copiado!') {
-      const fallback = () => {
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.style.position = 'fixed';
-          ta.style.left = '-9999px';
-          document.body.appendChild(ta);
-          ta.focus();
-          ta.select();
-          document.execCommand('copy');
-          ta.remove();
-          showToast(okMsg, 'ok');
-        } catch (_) {
-          showToast('Não foi possível copiar automaticamente.', 'err');
-        }
-      };
-      if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(text).then(() => showToast(okMsg, 'ok')).catch(fallback);
-      } else {
-        fallback();
-      }
     }
 
     function setLoading(visible, text = '') {
@@ -609,6 +577,7 @@
         lastValueVisible: false
       });
 
+      // Sincroniza crosshair com legenda OHLCV, sub-painéis e Heatmap
       STATE.chart.subscribeCrosshairMove((param) => {
         if (!param || !param.time) {
           const last = STATE.candles[STATE.candles.length - 1];
@@ -621,6 +590,7 @@
         scheduleHeatmapDraw();
       });
 
+      // Sincroniza zoom/arraste com todos os sub-painéis e redesenha o Heatmap HD
       STATE.chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
         scheduleHeatmapDraw();
         if (STATE.isSyncingRange || !range) return;
@@ -631,6 +601,7 @@
         STATE.isSyncingRange = false;
       });
 
+      // Redesenha o Heatmap também ao arrastar a escala vertical de preço
       mountEl.addEventListener('wheel', scheduleHeatmapDraw, { passive: true });
       mountEl.addEventListener('pointermove', (ev) => {
         if (ev.buttons > 0) scheduleHeatmapDraw();
@@ -717,6 +688,9 @@
       return out;
     }
 
+    /* ---------------------------------------------------------------------
+     * C2. MAPA DE CALOR LUMINOSO HD (CANVAS SOBREPOSTO AO TRADINGVIEW)
+     * --------------------------------------------------------------------- */
     function scheduleHeatmapDraw() {
       if (STATE.heatmapRaf) cancelAnimationFrame(STATE.heatmapRaf);
       STATE.heatmapRaf = requestAnimationFrame(drawHeatmapOverlay);
@@ -745,11 +719,12 @@
       if (!filtered.length) return;
 
       const maxUsd = Math.max(...filtered.map((wall) => wall.usd), 1);
-      const axisReserve = 66;
+      const axisReserve = 66; // Espaço reservado para o eixo de preço à direita
       const plotW = Math.max(80, w - axisReserve);
       const profileMaxW = Math.min(110, plotW * 0.24);
       const usedLabelYs = [];
 
+      // Ordena das menores para as maiores para que as Mega Paredes brilhem por cima
       const sorted = [...filtered].sort((a, b) => a.usd - b.usd);
 
       for (const wall of sorted) {
@@ -761,6 +736,7 @@
         const isMega = ratio >= 0.72;
         const bandH = Math.max(4, Math.min(16, 4 + ratio * 12));
 
+        // 1. Faixa térmica luminosa com degradê horizontal suave (não ofusca os candles)
         const grad = ctx.createLinearGradient(0, y, plotW, y);
         if (isMega) {
           grad.addColorStop(0, 'rgba(245, 183, 0, 0.04)');
@@ -779,6 +755,7 @@
         ctx.fillStyle = grad;
         ctx.fillRect(0, y - bandH / 2, plotW, bandH);
 
+        // 2. Barra de Profundidade (Depth Profile) encostada no eixo de preço
         const barW = Math.max(8, ratio * profileMaxW);
         const barH = Math.max(3, bandH * 0.52);
         const solidColor = isMega ? '#f5b700' : (isAsk ? '#ff4d6d' : '#00d992');
@@ -791,6 +768,7 @@
         ctx.fill();
         ctx.globalAlpha = 1;
 
+        // 3. Etiqueta limpa em dólar para as maiores concentrações (sem sobrepor texto)
         if ((isMega || ratio >= 0.42) && !usedLabelYs.some((uy) => Math.abs(uy - y) < 18)) {
           usedLabelYs.push(y);
           const lbl = `${fmtUsd(wall.usd)} · ${wall.mkt}`;
@@ -820,6 +798,8 @@
 
       const filtered = STATE.walls.filter((w) => w.usd >= STATE.minWallUsd);
       if (STATE.showLiquidity && filtered.length) {
+        // Mantém apenas as 2 maiores paredes (Top ASK e Top BID) como PriceLine discreta no eixo,
+        // deixando o resto para o Mapa de Calor luminoso (UX super limpa!)
         const topAsk = filtered.filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd)[0];
         const topBid = filtered.filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd)[0];
         [topAsk, topBid].filter(Boolean).forEach((w) => {
@@ -839,7 +819,7 @@
     }
 
     /* ---------------------------------------------------------------------
-     * D. CAMADA VISUAL WYCKOFF + MARCADORES UNIFICADOS
+     * D. MOTOR WYCKOFF (SPRING, UTAD, SOS, SOW, PAVIOS, CAIXA & EQH/EQL)
      * --------------------------------------------------------------------- */
     function detectEqhEql(candles) {
       if (!candles || candles.length < 20) return { eqHigh: null, eqLow: null, eqHighTouches: 0, eqLowTouches: 0 };
@@ -909,9 +889,9 @@
         } else if (cur.close < localLow && cur.close < cur.open && cur.volume > avgVol * 1.6) {
           markers.push({ time: cur.time, position: 'aboveBar', color: '#fb7185', shape: 'arrowDown', text: 'SOW', price: cur.close });
         } else if (lowerWick > body * 2.2 && cur.close >= cur.open) {
-          markers.push({ time: cur.time, position: 'belowBar', color: '#38bdf8', shape: 'circle', text: 'Absorção↑', price: cur.low });
+          markers.push({ time: cur.time, position: 'belowBar', color: '#38bdf8', shape: 'circle', text: 'Pavio Compra', price: cur.low });
         } else if (upperWick > body * 2.2 && cur.close <= cur.open) {
-          markers.push({ time: cur.time, position: 'aboveBar', color: '#f59e0b', shape: 'circle', text: 'Absorção↓', price: cur.high });
+          markers.push({ time: cur.time, position: 'aboveBar', color: '#f59e0b', shape: 'circle', text: 'Pavio Venda', price: cur.high });
         }
       }
 
@@ -951,7 +931,7 @@
             lineWidth: 1,
             lineStyle: window.LightweightCharts.LineStyle.Dashed,
             axisLabelVisible: true,
-            title: `EQH (${STATE.eqhEql.eqHighTouches}x Stops)`
+            title: `EQH (${STATE.eqhEql.eqHighTouches}x)`
           })
         );
       }
@@ -963,7 +943,7 @@
             lineWidth: 1,
             lineStyle: window.LightweightCharts.LineStyle.Dashed,
             axisLabelVisible: true,
-            title: `EQL (${STATE.eqhEql.eqLowTouches}x Stops)`
+            title: `EQL (${STATE.eqhEql.eqLowTouches}x)`
           })
         );
       }
@@ -971,6 +951,7 @@
       renderSignalsSidebar();
     }
 
+    // Mescla marcadores Wyckoff + marcadores da IA + Sinais grudados nos candles (modo Grudar)
     function applyChartMarkers() {
       if (!STATE.candleSeries) return;
       const combined = [];
@@ -978,18 +959,20 @@
         combined.push(...STATE.markers);
       }
       if (STATE.aiAnalyzed && STATE.showAi && STATE.aiSignals.length) {
-        const icon = STATE.aiCurrent?.isRefined ? '🧬' : '🎯';
+        const icon = STATE.aiCurrent?.isRefined ? '🧬' : '🤖';
         for (const sig of STATE.aiSignals) {
           const tag = sig.outcome === 'WIN' ? '✅' : sig.outcome === 'BE' ? '🛡️' : sig.outcome === 'LOSS' ? '✕' : '⏳';
+          const kind = sig.isSweep ? 'SWP' : 'FLW';
           combined.push({
             time: sig.time,
             position: sig.side === 'LONG' ? 'belowBar' : 'aboveBar',
             color: sig.outcome === 'BE' ? '#38bdf8' : (sig.side === 'LONG' ? '#00d992' : '#c084fc'),
             shape: sig.side === 'LONG' ? 'arrowUp' : 'arrowDown',
-            text: `${icon}${sig.setupCode || (sig.side === 'LONG' ? '4D-L' : '4D-S')} ${tag}`
+            text: `${icon}${sig.side === 'LONG' ? 'L' : 'S'} ${kind} ${tag}`
           });
         }
       }
+      // Quando "Grudar Candles: ON" está ativo, plota marcadores discretos de Range R4/R5 e Ignição HFT direto nas velas
       if (STATE.glueToCandles && STATE.computedSeries) {
         const rangeArr = STATE.eassetsToggles.range_level ? (STATE.computedSeries.range_level?.data || []) : [];
         const hftArr = STATE.eassetsToggles.trades_level ? (STATE.computedSeries.trades_level?.data || []) : [];
@@ -1025,39 +1008,2332 @@
 
     function renderAiPriceLines() {
       clearAiPriceLines();
-      if (!STATE.candleSeries || !STATE.aiAnalyzed || !STATE.showAi || !STATE.aiLiveJudge?.primaryPlan) return;
-      const plan = STATE.aiLiveJudge.primaryPlan;
-      if (!plan.entry || !plan.stop || !plan.target1) return;
-
-      const isActionNow = STATE.aiLiveJudge.drawerCode === 'BUY_NOW' || STATE.aiLiveJudge.drawerCode === 'SELL_NOW';
+      if (!STATE.candleSeries || !STATE.aiAnalyzed || !STATE.showAi || !STATE.aiCurrent?.livePlan) return;
+      const plan = STATE.aiCurrent.livePlan;
       STATE.aiLines.push(
         STATE.candleSeries.createPriceLine({
           price: plan.entry,
           color: plan.side === 'LONG' ? '#00d992' : '#c084fc',
-          lineWidth: isActionNow ? 2 : 1.2,
-          lineStyle: isActionNow ? window.LightweightCharts.LineStyle.Solid : window.LightweightCharts.LineStyle.Dashed,
+          lineWidth: 1.5,
+          lineStyle: window.LightweightCharts.LineStyle.Solid,
           axisLabelVisible: true,
-          title: `${isActionNow ? '🎯 ENTRADA 4D' : '🔔 GATILHO BORDA'} ${plan.side}`
+          title: `🤖 ENTRADA ${plan.side}`
         }),
         STATE.candleSeries.createPriceLine({
-          price: plan.target1,
+          price: plan.target,
           color: '#00d992',
-          lineWidth: 1.2,
+          lineWidth: 1,
           lineStyle: window.LightweightCharts.LineStyle.Dashed,
           axisLabelVisible: true,
-          title: `🧲 ALVO LIQ (${plan.rrNet1.toFixed(1)}R Líq)`
+          title: `🤖 ALVO (${plan.rrLabel || 'Otim.'})`
         }),
         STATE.candleSeries.createPriceLine({
           price: plan.stop,
           color: '#ff4d6d',
-          lineWidth: 1.2,
+          lineWidth: 1,
           lineStyle: window.LightweightCharts.LineStyle.Dashed,
           axisLabelVisible: true,
-          title: `🛑 STOP ESTRUTURAL`
+          title: `🤖 STOP (${plan.stopLabel || 'Estrut.'})`
         })
       );
     }
 
     function syncAiToggleButton() {
       const btn = document.getElementById('btn-ind-ai');
-      if (!
+      if (!btn) return;
+      const on = STATE.aiAnalyzed && STATE.showAi;
+      btn.textContent = on ? '🤖 IA: ON' : '🤖 IA: OFF';
+      btn.className = on
+        ? 'px-2.5 py-1 rounded-xl border bg-[#c084fc]/20 text-[#c084fc] border-[#c084fc]/50 font-bold transition'
+        : 'px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+    }
+
+    /* ---------------------------------------------------------------------
+     * D2. IA AUTO-OTIMIZADORA + REFINADOR EVOLUTIVO (ACERTOS VS ERROS)
+     * --------------------------------------------------------------------- */
+    // Biblioteca de filtros atômicos de microestrutura que a IA combina ao minerar Acertos vs Erros
+    const AI_ATOMIC_GATES = [
+      { id: 'WICK_38', label: 'Pavio ≥38%', test: (f, s) => (s === 'LONG' ? f.lowerWickPct : f.upperWickPct) >= 0.38 },
+      { id: 'WICK_46', label: 'Pavio ≥46%', test: (f, s) => (s === 'LONG' ? f.lowerWickPct : f.upperWickPct) >= 0.46 },
+      { id: 'VOL_115', label: 'Vol ≥1.15x/HFT', test: (f) => f.volRatio >= 1.15 || f.trdLvl >= 1 },
+      { id: 'VOL_140', label: 'Vol ≥1.4x/HFT≥2', test: (f) => f.volRatio >= 1.40 || f.trdLvl >= 2 },
+      { id: 'RSI_NO_EXH', label: 'RSI s/ Exaustão', test: (f, s) => s === 'LONG' ? f.rsi <= 60 : f.rsi >= 40 },
+      { id: 'RSI_DEEP_REV', label: 'RSI Exaustão Rev.', test: (f, s) => s === 'LONG' ? f.rsi <= 46 : f.rsi >= 54 },
+      { id: 'NO_COUNTER_EMA', label: 'Bloq. EMA -6/+6', test: (f, s) => s === 'LONG' ? f.ema >= -2 : f.ema <= 2 },
+      { id: 'EMA_FAVOR', label: 'EMA Alinhada', test: (f, s) => s === 'LONG' ? f.ema >= 0 : f.ema <= 0 },
+      { id: 'WYCKOFF_ZONE', label: 'Zona Nobre Wyckoff', test: (f, s) => s === 'LONG' ? f.boxPos <= 0.44 : f.boxPos >= 0.56 },
+      { id: 'WYCKOFF_EXTREME', label: 'Borda Extrema Caixa', test: (f, s) => s === 'LONG' ? f.boxPos <= 0.28 : f.boxPos >= 0.72 },
+      { id: 'RANGE_CAUSE_2', label: 'Causa ≥R2', test: (f) => f.maxRecentRange >= 2 },
+      { id: 'RANGE_CAUSE_3', label: 'Causa ≥R3', test: (f) => f.maxRecentRange >= 3 },
+      { id: 'CANDLE_CONFIRM', label: 'Vela Confirmada', test: (f, s) => s === 'LONG' ? f.close >= f.open : f.close <= f.open },
+      { id: 'EXPBTC_GUARD', label: 'EXP BTC Estável', test: (f, s) => STATE.symbol === 'BTCUSDT' ? true : (s === 'LONG' ? f.expBtc >= -1.2 : f.expBtc <= 1.2) },
+      { id: 'EXPBTC_STRONG', label: 'EXP BTC Forte', test: (f, s) => STATE.symbol === 'BTCUSDT' ? (s === 'LONG' ? f.exp >= 0 : f.exp <= 0) : (s === 'LONG' ? f.expBtc > 0 : f.expBtc < 0) },
+      { id: 'SWEEP_20_REQ', label: 'Sweep Macro 20v', test: (f, s) => s === 'LONG' ? f.sweepLong20 : f.sweepShort20 }
+    ];
+
+    const AI_GATE_MAP = new Map(AI_ATOMIC_GATES.map((g) => [g.id, g]));
+
+    function buildCandleFeatureMatrix() {
+      const c = STATE.candles;
+      const cs = STATE.computedSeries;
+      if (!c || c.length < 30 || !cs || !cs.rsi) return [];
+
+      const toMap = (arr) => {
+        const m = new Map();
+        for (const p of arr || []) m.set(p.time, p.value);
+        return m;
+      };
+      const emaMap = toMap(cs.ema_trend?.data);
+      const rsiMap = toMap(cs.rsi?.data);
+      const trdLvlMap = toMap(cs.trades_level?.data);
+      const expMap = toMap(cs.exp?.data);
+      const expBtcMap = toMap(cs.exp_btc?.data);
+      const rangeMap = toMap(cs.range_level?.data);
+      const oiMap = toMap(cs.oi?.data);
+      const lsrMap = toMap(cs.lsr?.data);
+
+      // ATR(14) para cálculo de volatilidade e stops dinâmicos
+      const atrArr = new Array(c.length).fill(0);
+      for (let i = 1; i < c.length; i++) {
+        const tr = Math.max(
+          c[i].high - c[i].low,
+          Math.abs(c[i].high - c[i - 1].close),
+          Math.abs(c[i].low - c[i - 1].close)
+        );
+        atrArr[i] = i < 14 ? tr : (atrArr[i - 1] * 13 + tr) / 14;
+      }
+
+      const features = new Array(c.length);
+      for (let i = 0; i < c.length; i++) {
+        const cur = c[i];
+        const t = cur.time;
+        const fullRange = Math.max(cur.high - cur.low, cur.close * 0.0002);
+        const body = Math.abs(cur.close - cur.open);
+        const lowerWick = Math.min(cur.open, cur.close) - cur.low;
+        const upperWick = cur.high - Math.max(cur.open, cur.close);
+        const lowerWickPct = lowerWick / fullRange;
+        const upperWickPct = upperWick / fullRange;
+
+        // Janela estrutural curta (10v), média (20v) e caixa Wyckoff (45v) sem look-ahead bias
+        const prev10 = i >= 10 ? c.slice(i - 10, i) : [];
+        const prev20 = i >= 20 ? c.slice(i - 20, i) : prev10;
+        const prev45 = i >= 15 ? c.slice(Math.max(0, i - 45), i) : prev20;
+
+        const low10 = prev10.length ? Math.min(...prev10.map((x) => x.low)) : cur.low;
+        const high10 = prev10.length ? Math.max(...prev10.map((x) => x.high)) : cur.high;
+        const low20 = prev20.length ? Math.min(...prev20.map((x) => x.low)) : low10;
+        const high20 = prev20.length ? Math.max(...prev20.map((x) => x.high)) : high10;
+        const boxLow45 = prev45.length ? Math.min(...prev45.map((x) => x.low)) : low20;
+        const boxHigh45 = prev45.length ? Math.max(...prev45.map((x) => x.high)) : high20;
+        const boxSpan45 = Math.max(boxHigh45 - boxLow45, cur.close * 0.001);
+        const boxPos = Math.max(0, Math.min(1, (cur.close - boxLow45) / boxSpan45));
+
+        const avgVol = prev20.length ? prev20.reduce((s, x) => s + x.volume, 0) / prev20.length : cur.volume;
+
+        // Sweep de Liquidez Comprador (Spring) e Vendedor (UTAD)
+        const sweepLong10 = prev10.length >= 10 && cur.low < low10 && cur.close > low10 && lowerWickPct >= 0.30;
+        const sweepLong20 = prev20.length >= 20 && cur.low < low20 && cur.close > low20 && lowerWickPct >= 0.32;
+        const sweepLongStrongWick = (sweepLong10 || sweepLong20) && lowerWickPct >= 0.48 && cur.close >= cur.open * 0.999;
+
+        const sweepShort10 = prev10.length >= 10 && cur.high > high10 && cur.close < high10 && upperWickPct >= 0.30;
+        const sweepShort20 = prev20.length >= 20 && cur.high > high20 && cur.close < high20 && upperWickPct >= 0.32;
+        const sweepShortStrongWick = (sweepShort10 || sweepShort20) && upperWickPct >= 0.48 && cur.close <= cur.open * 1.001;
+
+        // Rompimentos com volume (SOS / SOW) para modo ALL_FLOW
+        const sosBreak = prev20.length >= 20 && cur.close > high20 && cur.close > cur.open && cur.volume > avgVol * 1.45;
+        const sowBreak = prev20.length >= 20 && cur.close < low20 && cur.close < cur.open && cur.volume > avgVol * 1.45;
+
+        let maxRecentRange = 0;
+        for (let k = Math.max(0, i - 8); k <= i; k++) {
+          const r = rangeMap.get(c[k].time) ?? 0;
+          if (r > maxRecentRange) maxRecentRange = r;
+        }
+
+        const oiNow = oiMap.get(t);
+        const oiPrev = i >= 4 ? oiMap.get(c[i - 4].time) : null;
+        const lsrNow = lsrMap.get(t);
+        const lsrPrev = i >= 4 ? lsrMap.get(c[i - 4].time) : null;
+
+        features[i] = {
+          i,
+          time: t,
+          open: cur.open,
+          high: cur.high,
+          low: cur.low,
+          close: cur.close,
+          atr: Math.max(atrArr[i], cur.close * 0.0025),
+          volRatio: cur.volume / Math.max(1e-9, avgVol),
+          bodyPct: body / fullRange,
+          lowerWickPct,
+          upperWickPct,
+          boxPos,
+          sweepLong: sweepLong10 || sweepLong20,
+          sweepLong20,
+          sweepLongStrongWick,
+          sweepShort: sweepShort10 || sweepShort20,
+          sweepShort20,
+          sweepShortStrongWick,
+          sosBreak,
+          sowBreak,
+          ema: emaMap.get(t) ?? 0,
+          rsi: rsiMap.get(t) ?? 50,
+          trdLvl: trdLvlMap.get(t) ?? 0,
+          exp: expMap.get(t) ?? 0,
+          expBtc: expBtcMap.get(t) ?? 0,
+          maxRecentRange,
+          oiUp: Boolean(oiNow && oiPrev && oiNow > oiPrev * 1.002),
+          oiDown: Boolean(oiNow && oiPrev && oiNow < oiPrev * 0.998),
+          lsrDown: Boolean(lsrNow && lsrPrev && lsrNow < lsrPrev * 0.997),
+          lsrUp: Boolean(lsrNow && lsrPrev && lsrNow > lsrPrev * 1.003)
+        };
+      }
+      return features;
+    }
+
+    function getBaseRulesCatalog() {
+      const sweepRules = [
+        {
+          id: 'SWP_PURE',
+          name: 'Sweep Puro (Spring / UTAD)',
+          isSweepOnly: true,
+          tags: ['Varredura 10-20v', 'Reclaim', 'Pavio ≥30%'],
+          check: (f) => f.sweepLong ? 'LONG' : f.sweepShort ? 'SHORT' : null
+        },
+        {
+          id: 'SWP_20_STRUCT',
+          name: 'Sweep Macro 20v (Liquidez Forte)',
+          isSweepOnly: true,
+          tags: ['Varredura 20v', 'Reclaim', 'Stop Pavio'],
+          check: (f) => f.sweepLong20 ? 'LONG' : f.sweepShort20 ? 'SHORT' : null
+        },
+        {
+          id: 'SWP_WICK_ABSORB',
+          name: 'Sweep + Pavio Extremo (Absorção)',
+          isSweepOnly: true,
+          tags: ['Sweep', 'Pavio ≥48%', 'Rejeição'],
+          check: (f) => f.sweepLongStrongWick ? 'LONG' : f.sweepShortStrongWick ? 'SHORT' : null
+        },
+        {
+          id: 'SWP_HFT_VOL',
+          name: 'Sweep + Ignição HFT / Volume',
+          isSweepOnly: true,
+          tags: ['Sweep', 'HFT ≥1 ou Vol ≥1.3x'],
+          check: (f) => {
+            const active = f.trdLvl >= 1 || f.volRatio >= 1.3;
+            if (!active) return null;
+            return f.sweepLong ? 'LONG' : f.sweepShort ? 'SHORT' : null;
+          }
+        },
+        {
+          id: 'SWP_RANGE',
+          name: 'Sweep + Causa Wyckoff (Range R3-R5)',
+          isSweepOnly: true,
+          tags: ['Sweep', 'Range ≥R3'],
+          check: (f) => {
+            if (f.maxRecentRange < 3) return null;
+            return f.sweepLong ? 'LONG' : f.sweepShort ? 'SHORT' : null;
+          }
+        },
+        {
+          id: 'SWP_EXPBTC',
+          name: 'Sweep + Força Relativa (EXP BTC)',
+          isSweepOnly: true,
+          tags: ['Sweep', 'EXP BTC Favorável'],
+          check: (f) => {
+            if (STATE.symbol === 'BTCUSDT') {
+              if (f.sweepLong && f.exp >= -1) return 'LONG';
+              if (f.sweepShort && f.exp <= 1) return 'SHORT';
+              return null;
+            }
+            if (f.sweepLong && f.expBtc > 0) return 'LONG';
+            if (f.sweepShort && f.expBtc < 0) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'SWP_RSI_EXTREME',
+          name: 'Sweep + Exaustão RSI (Reversão)',
+          isSweepOnly: true,
+          tags: ['Sweep', 'RSI ≤46 / ≥54'],
+          check: (f) => {
+            if (f.sweepLong && f.rsi <= 46) return 'LONG';
+            if (f.sweepShort && f.rsi >= 54) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'SWP_EMA_TREND',
+          name: 'Sweep a Favor da Tendência (EMA)',
+          isSweepOnly: true,
+          tags: ['Sweep', 'EMA Trend Alinhado'],
+          check: (f) => {
+            if (f.sweepLong && f.ema >= 0) return 'LONG';
+            if (f.sweepShort && f.ema <= 0) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'SWP_OI_LSR',
+          name: 'Sweep + Fluxo Institucional (OI/LSR)',
+          isSweepOnly: true,
+          tags: ['Sweep', 'Divergência OI/LSR ou HFT'],
+          check: (f) => {
+            if (f.sweepLong && ((f.oiUp && f.lsrDown) || (f.volRatio >= 1.5 && f.rsi <= 48))) return 'LONG';
+            if (f.sweepShort && ((f.oiDown && f.lsrUp) || (f.volRatio >= 1.5 && f.rsi >= 52))) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'SWP_SNIPER',
+          name: 'Sweep Sniper (Pavio + HFT + Anti-Exaustão)',
+          isSweepOnly: true,
+          tags: ['Sweep', 'Pavio ≥40%', 'Vol ≥1.2x', 'RSI Limpo'],
+          check: (f) => {
+            if (f.sweepLong && f.lowerWickPct >= 0.40 && (f.volRatio >= 1.2 || f.trdLvl >= 1) && f.rsi <= 62) return 'LONG';
+            if (f.sweepShort && f.upperWickPct >= 0.40 && (f.volRatio >= 1.2 || f.trdLvl >= 1) && f.rsi >= 38) return 'SHORT';
+            return null;
+          }
+        }
+      ];
+
+      const flowRules = [
+        {
+          id: 'FLOW_SOS_SOW',
+          name: 'Rompimento SOS/SOW + HFT + EMA',
+          isSweepOnly: false,
+          tags: ['SOS/SOW', 'Vol ≥1.45x', 'EMA Alinhado'],
+          check: (f) => {
+            if (f.sosBreak && f.ema >= 2 && f.rsi <= 70) return 'LONG';
+            if (f.sowBreak && f.ema <= -2 && f.rsi >= 30) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'FLOW_RANGE_IGN',
+          name: 'Pré-Explosão (Range R4 + HFT + EXP BTC)',
+          isSweepOnly: false,
+          tags: ['Range ≥R4', 'HFT ≥2', 'EXP BTC'],
+          check: (f) => {
+            if (f.maxRecentRange < 4 || f.trdLvl < 2) return null;
+            if (f.close >= f.open && f.ema >= 0 && f.rsi <= 68) return 'LONG';
+            if (f.close < f.open && f.ema <= 0 && f.rsi >= 32) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'HYBRID_SWEEP_SOS',
+          name: 'Híbrido (Sweep ou SOS + Filtro Fluxo)',
+          isSweepOnly: false,
+          tags: ['Sweep/SOS', 'Vol/HFT', 'Anti-Exaustão'],
+          check: (f) => {
+            if ((f.sweepLong || f.sosBreak) && (f.trdLvl >= 1 || f.volRatio >= 1.3) && f.rsi <= 68) return 'LONG';
+            if ((f.sweepShort || f.sowBreak) && (f.trdLvl >= 1 || f.volRatio >= 1.3) && f.rsi >= 32) return 'SHORT';
+            return null;
+          }
+        }
+      ];
+
+      return { sweepRules, flowRules, all: [...sweepRules, ...flowRules] };
+    }
+
+    function getRiskProfilesCatalog() {
+      const buildWickCalc = (rrMult) => (f, side) => {
+        const entry = f.close;
+        const minRisk = Math.max(f.atr * 0.65, entry * 0.0025);
+        const rawStop = side === 'LONG' ? f.low - f.atr * 0.18 : f.high + f.atr * 0.18;
+        const risk = Math.max(minRisk, Math.abs(entry - rawStop));
+        const stop = side === 'LONG' ? entry - risk : entry + risk;
+        const target = side === 'LONG' ? entry + risk * rrMult : entry - risk * rrMult;
+        return { entry, stop, target };
+      };
+
+      return [
+        { pid: 'WICK_18R', label: 'Stop Pavio / 1.8R', stopLabel: 'Pavio', rrLabel: '1.8R', isCore: false, calcLevels: buildWickCalc(1.8) },
+        { pid: 'WICK_22R', label: 'Stop Pavio / 2.2R', stopLabel: 'Pavio', rrLabel: '2.2R', isCore: true, calcLevels: buildWickCalc(2.2) },
+        { pid: 'WICK_32R', label: 'Stop Pavio / 3.2R', stopLabel: 'Pavio', rrLabel: '3.2R', isCore: true, calcLevels: buildWickCalc(3.2) },
+        {
+          pid: 'ATR_13_26',
+          label: 'ATR 1.3 / 2.6',
+          stopLabel: '1.3×ATR',
+          rrLabel: '2.6×ATR',
+          isCore: true,
+          calcLevels: (f, side) => {
+            const entry = f.close;
+            const stop = side === 'LONG' ? entry - f.atr * 1.3 : entry + f.atr * 1.3;
+            const target = side === 'LONG' ? entry + f.atr * 2.6 : entry - f.atr * 2.6;
+            return { entry, stop, target };
+          }
+        }
+      ];
+    }
+
+    function buildStrategyFromDnaSpec(spec, rulesMap, riskMap) {
+      if (!spec) return null;
+      const baseRule = rulesMap.get(spec.baseRuleId);
+      const rp = riskMap.get(spec.riskPid);
+      if (!baseRule || !rp) return null;
+      const gates = (spec.gateIds || []).map((gid) => AI_GATE_MAP.get(gid)).filter(Boolean);
+      const beR = spec.beTriggerR || null;
+      const extraTags = gates.map((g) => g.label);
+      if (beR) extraTags.push(`BE @${beR}R`);
+
+      return {
+        id: spec.id || `DNA__${baseRule.id}__${gates.map((g) => g.id).join('_')}__${rp.pid}__${beR || 0}`,
+        ruleId: baseRule.id,
+        riskPid: rp.pid,
+        beTriggerR: beR,
+        isRefined: true,
+        isSavedDna: Boolean(spec.isSavedDna),
+        dnaSpec: {
+          id: spec.id,
+          name: spec.name,
+          baseRuleId: baseRule.id,
+          gateIds: gates.map((g) => g.id),
+          riskPid: rp.pid,
+          beTriggerR: beR,
+          isSavedDna: Boolean(spec.isSavedDna)
+        },
+        name: spec.name || `🧬 ${baseRule.name}`,
+        riskLabel: `${rp.label}${beR ? ` + BE ${beR}R` : ''}`,
+        stopLabel: beR ? `${rp.stopLabel}+BE` : rp.stopLabel,
+        rrLabel: rp.rrLabel,
+        isSweepOnly: baseRule.isSweepOnly,
+        tags: [...baseRule.tags, ...extraTags],
+        check: (f) => {
+          const side = baseRule.check(f);
+          if (!side) return null;
+          for (let i = 0; i < gates.length; i++) {
+            if (!gates[i].test(f, side)) return null;
+          }
+          return side;
+        },
+        calcLevels: rp.calcLevels
+      };
+    }
+
+    function getCandidateStrategies(mode) {
+      const catalog = getBaseRulesCatalog();
+      const baseRules = mode === 'SWEEP_ONLY' ? catalog.sweepRules : catalog.all;
+      const riskProfiles = getRiskProfilesCatalog().filter((r) => r.isCore);
+
+      const combos = [];
+      for (const r of baseRules) {
+        for (const rp of riskProfiles) {
+          combos.push({
+            id: `${r.id}__${rp.pid}`,
+            ruleId: r.id,
+            riskPid: rp.pid,
+            beTriggerR: null,
+            isRefined: false,
+            name: r.name,
+            riskLabel: rp.label,
+            stopLabel: rp.stopLabel,
+            rrLabel: rp.rrLabel,
+            isSweepOnly: r.isSweepOnly,
+            tags: r.tags,
+            check: r.check,
+            calcLevels: rp.calcLevels
+          });
+        }
+      }
+
+      // Inclui também estratégias personalizadas salvas pelo usuário no laboratório ("💾 DNA Salvo")
+      if (STATE.savedDnaSpecs && STATE.savedDnaSpecs.length) {
+        const rulesMap = new Map(catalog.all.map((r) => [r.id, r]));
+        const riskMap = new Map(getRiskProfilesCatalog().map((r) => [r.pid, r]));
+        for (const spec of STATE.savedDnaSpecs) {
+          const built = buildStrategyFromDnaSpec({ ...spec, isSavedDna: true }, rulesMap, riskMap);
+          if (built && (mode !== 'SWEEP_ONLY' || built.isSweepOnly)) {
+            combos.push(built);
+          }
+        }
+      }
+
+      return combos;
+    }
+
+    function simulateStrategyBacktest(strategy, features) {
+      const FEE_SLIP_PCT = 0.15; // 0.10% taxas Taker ida/volta + 0.05% slippage real
+      const beTriggerR = strategy.beTriggerR || null;
+      const signals = [];
+      let wins = 0, losses = 0, scratches = 0;
+      let longWins = 0, longTotal = 0, shortWins = 0, shortTotal = 0;
+      let netReturnPct = 0, grossWinPct = 0, grossLossPct = 0;
+      let equityCurve = 0, peakEquity = 0, maxDrawdownPct = 0;
+      let lastExitIdx = 20;
+
+      for (let i = 21; i < features.length - 1; i++) {
+        if (i < lastExitIdx + 2) continue;
+        const f = features[i];
+        const side = strategy.check(f);
+        if (!side) continue;
+
+        const { entry, stop, target } = strategy.calcLevels(f, side);
+        const unitRisk = Math.max(Math.abs(entry - stop), entry * 0.0005);
+        const beActivationPrice = beTriggerR
+          ? (side === 'LONG' ? entry + unitRisk * beTriggerR : entry - unitRisk * beTriggerR)
+          : null;
+        // Preço de saída no Break-Even já cobrindo os 0.15% de taxas + slippage (empate líquido real)
+        const beExitPrice = side === 'LONG' ? entry * 1.0016 : entry * 0.9984;
+
+        let beArmed = false;
+        let maxFavR = 0;
+        let maxAdvR = 0;
+        let outcome = 'OPEN';
+        let exitIdx = features.length - 1;
+        let grossPct = side === 'LONG'
+          ? ((features[features.length - 1].close - entry) / entry) * 100
+          : ((entry - features[features.length - 1].close) / entry) * 100;
+
+        for (let k = i + 1; k < Math.min(features.length, i + 36); k++) {
+          const fut = features[k];
+          const favMove = side === 'LONG' ? (fut.high - entry) / unitRisk : (entry - fut.low) / unitRisk;
+          const advMove = side === 'LONG' ? (entry - fut.low) / unitRisk : (fut.high - entry) / unitRisk;
+          if (favMove > maxFavR) maxFavR = favMove;
+          if (advMove > maxAdvR) maxAdvR = advMove;
+
+          // Conservador: checa primeiro o stop ativo antes de armar BE na mesma vela (zero viés intravela)
+          const activeStop = beArmed ? beExitPrice : stop;
+          if (side === 'LONG') {
+            if (fut.low <= activeStop) {
+              outcome = beArmed ? 'BE' : 'LOSS';
+              grossPct = ((activeStop - entry) / entry) * 100;
+              exitIdx = k;
+              break;
+            }
+            if (fut.high >= target) {
+              outcome = 'WIN';
+              grossPct = ((target - entry) / entry) * 100;
+              exitIdx = k;
+              break;
+            }
+            if (beActivationPrice && !beArmed && fut.high >= beActivationPrice) {
+              beArmed = true;
+            }
+          } else {
+            if (fut.high >= activeStop) {
+              outcome = beArmed ? 'BE' : 'LOSS';
+              grossPct = ((entry - activeStop) / entry) * 100;
+              exitIdx = k;
+              break;
+            }
+            if (fut.low <= target) {
+              outcome = 'WIN';
+              grossPct = ((entry - target) / entry) * 100;
+              exitIdx = k;
+              break;
+            }
+            if (beActivationPrice && !beArmed && fut.low <= beActivationPrice) {
+              beArmed = true;
+            }
+          }
+        }
+
+        const resultPct = grossPct - FEE_SLIP_PCT;
+        lastExitIdx = outcome === 'OPEN' ? i + 4 : exitIdx;
+
+        if (outcome === 'WIN') {
+          wins++;
+          grossWinPct += Math.max(0, resultPct);
+          netReturnPct += resultPct;
+          if (side === 'LONG') { longWins++; longTotal++; } else { shortWins++; shortTotal++; }
+        } else if (outcome === 'LOSS') {
+          losses++;
+          grossLossPct += Math.abs(Math.min(0, resultPct));
+          netReturnPct += resultPct;
+          if (side === 'LONG') longTotal++; else shortTotal++;
+        } else if (outcome === 'BE') {
+          scratches++;
+          netReturnPct += resultPct;
+        }
+
+        if (outcome !== 'OPEN') {
+          equityCurve += resultPct;
+          if (equityCurve > peakEquity) peakEquity = equityCurve;
+          const dd = peakEquity - equityCurve;
+          if (dd > maxDrawdownPct) maxDrawdownPct = dd;
+        }
+
+        // Grava a assinatura exata dos indicadores (DNA) para o Refinador comparar Acertos vs Erros
+        signals.push({
+          candleIdx: i,
+          time: f.time,
+          side,
+          isSweep: f.sweepLong || f.sweepShort,
+          entry,
+          stop,
+          target,
+          outcome,
+          resultPct,
+          reasons: strategy.tags,
+          dna: {
+            wickPct: side === 'LONG' ? f.lowerWickPct : f.upperWickPct,
+            volRatio: f.volRatio,
+            trdLvl: f.trdLvl,
+            range: f.maxRecentRange,
+            favRsi: side === 'LONG' ? (100 - f.rsi) : f.rsi,
+            emaDir: side === 'LONG' ? f.ema : -f.ema,
+            expBtcDir: side === 'LONG' ? f.expBtc : -f.expBtc,
+            favBoxDist: side === 'LONG' ? f.boxPos : (1 - f.boxPos), // menor = mais na borda favorável
+            candleOk: side === 'LONG' ? (f.close >= f.open ? 1 : 0) : (f.close <= f.open ? 1 : 0),
+            maxFavR,
+            maxAdvR
+          }
+        });
+      }
+
+      const decisive = wins + losses;
+      const closed = decisive + scratches;
+      const winRate = decisive > 0 ? (wins / decisive) * 100 : 0;
+      const profitFactor = grossLossPct > 0 ? grossWinPct / grossLossPct : (grossWinPct > 0 ? 6.0 : 0);
+      const avgPct = closed > 0 ? netReturnPct / closed : 0;
+
+      // Fitness Anti-Overfitting: equilibra retorno líquido, taxa de acerto, profit factor e tamanho de amostra
+      const sampleWeight = decisive >= 6 ? 1.05 : decisive >= 4 ? 1.0 : decisive === 3 ? 0.85 : decisive === 2 ? 0.55 : decisive === 1 ? 0.2 : -99;
+      const fitness = decisive === 0
+        ? -999
+        : (netReturnPct * 1.55 + (winRate - 50) * 0.22 + (Math.min(6, profitFactor) - 1) * 4.5 - maxDrawdownPct * 0.75) * sampleWeight;
+
+      return {
+        id: strategy.id,
+        ruleId: strategy.ruleId,
+        riskPid: strategy.riskPid,
+        beTriggerR: strategy.beTriggerR || null,
+        isRefined: Boolean(strategy.isRefined),
+        isSavedDna: Boolean(strategy.isSavedDna),
+        dnaSpec: strategy.dnaSpec || null,
+        name: strategy.name,
+        riskLabel: strategy.riskLabel,
+        stopLabel: strategy.stopLabel,
+        rrLabel: strategy.rrLabel,
+        isSweepOnly: strategy.isSweepOnly,
+        tags: strategy.tags,
+        strategyRef: strategy,
+        signals,
+        stats: {
+          total: signals.length,
+          closed,
+          decisive,
+          wins,
+          losses,
+          scratches,
+          winRate,
+          netReturnPct,
+          profitFactor: Math.min(9.99, profitFactor),
+          maxDrawdownPct,
+          avgPct,
+          longRate: longTotal > 0 ? (longWins / longTotal) * 100 : 0,
+          shortRate: shortTotal > 0 ? (shortWins / shortTotal) * 100 : 0,
+          longTotal,
+          shortTotal,
+          fitness
+        }
+      };
+    }
+
+    // MOTOR DE REFINAMENTO: Compara os Acertos (W) contra os Erros (L) da estratégia ativa e sintetiza um novo modelo
+    function refineActiveAiStrategy() {
+      const features = STATE._lastFeatures;
+      if (!STATE.aiAnalyzed || !features || !features.length || !STATE.aiStrategies.length) {
+        showToast('Toque em "🤖 Ler com IA" primeiro para gerar a base.', 'info');
+        return;
+      }
+
+      const currentStrat = STATE.aiStrategies.find((s) => s.id === STATE.aiSelectedStratId) || STATE.aiStrategies[0];
+      const winsList = currentStrat.signals.filter((s) => s.outcome === 'WIN' && s.dna);
+      const lossList = currentStrat.signals.filter((s) => s.outcome === 'LOSS' && s.dna);
+
+      if (winsList.length < 2) {
+        showToast('Poucos acertos na janela atual. Mude para 500v ou 1000v acima para minerar mais trades!', 'info');
+        return;
+      }
+      if (lossList.length === 0) {
+        showToast('Essa estratégia já teve 0 erros! Amplie para 1000v para testar mais cenários.', 'ok');
+        return;
+      }
+
+      // 1. Radiografia Forense: o que diferencia estatisticamente os Acertos dos Erros?
+      const avg = (arr, fn) => arr.reduce((s, x) => s + fn(x), 0) / Math.max(1, arr.length);
+      const insights = [];
+
+      const wWick = avg(winsList, (s) => s.dna.wickPct) * 100;
+      const lWick = avg(lossList, (s) => s.dna.wickPct) * 100;
+      if (wWick >= lWick + 3) {
+        insights.push(`Pavio nos Acertos foi maior (${wWick.toFixed(0)}% vs ${lWick.toFixed(0)}% nos Erros)`);
+      }
+
+      const wVol = avg(winsList, (s) => s.dna.volRatio);
+      const lVol = avg(lossList, (s) => s.dna.volRatio);
+      if (wVol >= lVol + 0.15) {
+        insights.push(`Acertos tiveram mais explosão de Volume (${wVol.toFixed(2)}x vs ${lVol.toFixed(2)}x)`);
+      }
+
+      const wBox = avg(winsList, (s) => s.dna.favBoxDist) * 100;
+      const lBox = avg(lossList, (s) => s.dna.favBoxDist) * 100;
+      if (wBox + 5 <= lBox) {
+        insights.push(`Acertos entraram mais colados na borda Wyckoff (${wBox.toFixed(0)}% da caixa vs ${lBox.toFixed(0)}%)`);
+      }
+
+      const counterEmaLosses = lossList.filter((s) => s.dna.emaDir <= -4).length;
+      if (counterEmaLosses / lossList.length >= 0.35) {
+        insights.push(`${Math.round((counterEmaLosses / lossList.length) * 100)}% dos Erros foram contra tendência forte (EMA ±6)`);
+      }
+
+      const reversalsFromProfit = lossList.filter((s) => s.dna.maxFavR >= 1.15).length;
+      if (reversalsFromProfit > 0) {
+        insights.push(`${reversalsFromProfit} de ${lossList.length} Erros chegaram a +1.15R positivo antes de voltar`);
+      }
+
+      // 2. Pontua cada filtro atômico pelo poder de cortar Erros preservando os Acertos
+      const scoredGates = AI_ATOMIC_GATES.map((g) => {
+        const keptWins = winsList.filter((s) => g.test(features[s.candleIdx], s.side)).length;
+        const cutLosses = lossList.filter((s) => !g.test(features[s.candleIdx], s.side)).length;
+        const winKeepRatio = keptWins / winsList.length;
+        const lossCutRatio = cutLosses / lossList.length;
+        // Descarta filtros que destroem mais de 65% dos acertos
+        const lift = winKeepRatio < 0.35 ? -99 : (lossCutRatio * 1.35 + winKeepRatio * 0.85);
+        return { gate: g, keptWins, cutLosses, lift };
+      })
+        .filter((x) => x.lift > 0 && x.cutLosses > 0)
+        .sort((a, b) => b.lift - a.lift)
+        .slice(0, 6);
+
+      // 3. Gera combinações de 1, 2 e 3 filtros vencedores + variações de Break-Even e Risco/Retorno
+      const gateCombos = [[]];
+      for (let i = 0; i < scoredGates.length; i++) {
+        gateCombos.push([scoredGates[i].gate.id]);
+        for (let j = i + 1; j < scoredGates.length; j++) {
+          gateCombos.push([scoredGates[i].gate.id, scoredGates[j].gate.id]);
+          if (gateCombos.length < 28 && j + 1 < scoredGates.length) {
+            gateCombos.push([scoredGates[i].gate.id, scoredGates[j].gate.id, scoredGates[j + 1].gate.id]);
+          }
+        }
+      }
+
+      const catalog = getBaseRulesCatalog();
+      const rulesMap = new Map(catalog.all.map((r) => [r.id, r]));
+      const allRisks = getRiskProfilesCatalog();
+      const riskMap = new Map(allRisks.map((r) => [r.pid, r]));
+
+      const baseRuleId = currentStrat.ruleId || 'SWP_PURE';
+      const baseRule = rulesMap.get(baseRuleId) || catalog.sweepRules[0];
+      const existingGates = currentStrat.dnaSpec?.gateIds || [];
+
+      const execVariants = [
+        { riskPid: currentStrat.riskPid || 'WICK_22R', beTriggerR: null },
+        { riskPid: currentStrat.riskPid || 'WICK_22R', beTriggerR: 1.15 },
+        { riskPid: 'WICK_18R', beTriggerR: 1.05 },
+        { riskPid: 'WICK_32R', beTriggerR: 1.20 }
+      ];
+
+      const minRequiredWins = winsList.length >= 8 ? Math.max(4, Math.floor(winsList.length * 0.42)) : Math.max(2, winsList.length - 1);
+      let bestCandidate = null;
+      let bestRefinedScore = -Infinity;
+
+      for (const gIds of gateCombos) {
+        const mergedGates = Array.from(new Set([...existingGates, ...gIds]));
+        for (const ev of execVariants) {
+          // Ignora se for exatamente igual à estratégia atual sem filtro nem BE novo
+          if (mergedGates.length === existingGates.length && ev.riskPid === currentStrat.riskPid && ev.beTriggerR === currentStrat.beTriggerR) {
+            continue;
+          }
+
+          const gateLabels = mergedGates.map((id) => AI_GATE_MAP.get(id)?.label).filter(Boolean);
+          const shortTitle = `🧬 Refinada: ${baseRule.name.split('(')[0].trim()}`;
+          const spec = {
+            id: `REF_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: gateLabels.length ? `${shortTitle} + ${gateLabels.slice(0, 2).join(' + ')}` : `${shortTitle} (Gestão BE)`,
+            baseRuleId: baseRule.id,
+            gateIds: mergedGates,
+            riskPid: ev.riskPid,
+            beTriggerR: ev.beTriggerR
+          };
+
+          const stratObj = buildStrategyFromDnaSpec(spec, rulesMap, riskMap);
+          if (!stratObj) continue;
+
+          const sim = simulateStrategyBacktest(stratObj, features);
+          if (sim.stats.wins < minRequiredWins || sim.stats.decisive < 3) continue;
+
+          // Score focado em salto real de Assertividade (WinRate) + corte de Stops + Retorno Líquido
+          const winRateGain = sim.stats.winRate - currentStrat.stats.winRate;
+          const returnGain = sim.stats.netReturnPct - currentStrat.stats.netReturnPct;
+          const lossReduction = currentStrat.stats.losses - sim.stats.losses;
+
+          const refScore =
+            sim.stats.winRate * 1.45 +
+            sim.stats.netReturnPct * 1.85 +
+            Math.min(8, sim.stats.profitFactor) * 6.0 -
+            sim.stats.maxDrawdownPct * 1.1 +
+            (winRateGain > 0 ? winRateGain * 0.9 : -12) +
+            (returnGain >= -1.5 ? returnGain * 0.6 : -10) +
+            lossReduction * 1.8;
+
+          if (refScore > bestRefinedScore) {
+            bestRefinedScore = refScore;
+            bestCandidate = sim;
+          }
+        }
+      }
+
+      if (!bestCandidate || (bestCandidate.stats.winRate <= currentStrat.stats.winRate && bestCandidate.stats.netReturnPct <= currentStrat.stats.netReturnPct)) {
+        showToast('Esta estratégia já está no pico máximo de assertividade para as velas atuais!', 'ok');
+        return;
+      }
+
+      if (!insights.length) {
+        insights.push('Filtros combinados eliminaram entradas de baixa probabilidade mantendo o núcleo vencedor.');
+      }
+
+      const learnedPills = (bestCandidate.dnaSpec?.gateIds || []).map((id) => AI_GATE_MAP.get(id)?.label).filter(Boolean);
+      if (bestCandidate.beTriggerR) learnedPills.push(`🛡️ Break-Even @ +${bestCandidate.beTriggerR}R`);
+      learnedPills.push(`Alvo ${bestCandidate.rrLabel}`);
+
+      STATE.aiRefinementReport = {
+        parentId: currentStrat.id,
+        refinedId: bestCandidate.id,
+        before: {
+          name: currentStrat.name,
+          wins: currentStrat.stats.wins,
+          losses: currentStrat.stats.losses,
+          scratches: currentStrat.stats.scratches || 0,
+          winRate: currentStrat.stats.winRate,
+          netReturnPct: currentStrat.stats.netReturnPct,
+          profitFactor: currentStrat.stats.profitFactor,
+          maxDrawdownPct: currentStrat.stats.maxDrawdownPct
+        },
+        after: {
+          name: bestCandidate.name,
+          wins: bestCandidate.stats.wins,
+          losses: bestCandidate.stats.losses,
+          scratches: bestCandidate.stats.scratches || 0,
+          winRate: bestCandidate.stats.winRate,
+          netReturnPct: bestCandidate.stats.netReturnPct,
+          profitFactor: bestCandidate.stats.profitFactor,
+          maxDrawdownPct: bestCandidate.stats.maxDrawdownPct
+        },
+        insights: insights.slice(0, 4),
+        learnedPills
+      };
+
+      // Coloca a nova estratégia refinada no topo do ranking e plota imediatamente nos candles
+      STATE.aiStrategies = [bestCandidate, ...STATE.aiStrategies.filter((s) => s.id !== bestCandidate.id)];
+      applySelectedAiStrategy(bestCandidate, features);
+
+      showToast(
+        `🧬 Estratégia refinada! Acerto subiu de ${currentStrat.stats.winRate.toFixed(0)}% p/ ${bestCandidate.stats.winRate.toFixed(0)}% (${bestCandidate.stats.wins}W / ${bestCandidate.stats.losses}L)`,
+        'ok'
+      );
+    }
+
+    function saveCurrentRefinedDna() {
+      const cur = STATE.aiStrategies.find((s) => s.id === STATE.aiSelectedStratId);
+      if (!cur || !cur.dnaSpec) {
+        showToast('Refine uma estratégia primeiro para salvar o DNA dela.', 'info');
+        return;
+      }
+      const cleanId = `SAVED_${cur.dnaSpec.baseRuleId}_${(cur.dnaSpec.gateIds || []).join('_')}_${cur.dnaSpec.riskPid}_${cur.dnaSpec.beTriggerR || 0}`;
+      if (STATE.savedDnaSpecs.some((x) => x.id === cleanId)) {
+        showToast('Este DNA de estratégia já está salvo na sua biblioteca!', 'info');
+        return;
+      }
+      const savedEntry = {
+        ...cur.dnaSpec,
+        id: cleanId,
+        name: cur.name.replace(/^🧬\s*(Refinada:\s*)?/, '💾 DNA: '),
+        isSavedDna: true
+      };
+      STATE.savedDnaSpecs.unshift(savedEntry);
+      STATE.savedDnaSpecs = STATE.savedDnaSpecs.slice(0, 8);
+      try {
+        localStorage.setItem('eq_tv_saved_dna_v1', JSON.stringify(STATE.savedDnaSpecs));
+      } catch (_) {}
+      renderAiUI();
+      showToast('💾 DNA salvo! Agora ele será testado automaticamente em qualquer moeda ou timeframe.', 'ok');
+    }
+
+    function clearSavedDnas() {
+      STATE.savedDnaSpecs = [];
+      try { localStorage.removeItem('eq_tv_saved_dna_v1'); } catch (_) {}
+      if (STATE.aiAnalyzed) runAiHistoricalEngine();
+      else renderAiUI();
+      showToast('Biblioteca de DNAs salvos limpa.', 'info');
+    }
+
+    function applySelectedAiStrategy(stratResult, features) {
+      if (!stratResult || !features.length) return;
+      STATE.aiSelectedStratId = stratResult.id;
+      STATE.aiSignals = stratResult.signals.slice(-30);
+      STATE.aiStats = stratResult.stats;
+
+      // Avalia a vela atual + fusão com dados reais do eAssets da moeda
+      const lastF = features[features.length - 1];
+      const liveSide = stratResult.strategyRef.check(lastF);
+      const easRow = STATE.eassetsMap[STATE.symbol];
+      const usedEassetsData = Boolean(easRow);
+
+      let longScore = 0;
+      let shortScore = 0;
+      const checklist = [];
+
+      if (lastF.sweepLong) { longScore += 45; checklist.push('✅ Sweep Inferior (Spring)'); }
+      else if (lastF.sweepShort) { shortScore += 45; checklist.push('✅ Sweep Superior (UTAD)'); }
+      else { checklist.push('⏳ Aguardando Sweep na borda'); }
+
+      if (lastF.trdLvl >= 1 || lastF.volRatio >= 1.3) {
+        if (lastF.close >= lastF.open) { longScore += 18; checklist.push(`✅ HFT/Vol ${lastF.volRatio.toFixed(1)}x↑`); }
+        else { shortScore += 18; checklist.push(`✅ HFT/Vol ${lastF.volRatio.toFixed(1)}x↓`); }
+      }
+      if (lastF.maxRecentRange >= 3) {
+        longScore += 12; shortScore += 12;
+        checklist.push(`✅ Range R${lastF.maxRecentRange}`);
+      }
+      if (lastF.ema >= 2) { longScore += 10; } else if (lastF.ema <= -2) { shortScore += 10; }
+      if (lastF.oiUp && lastF.lsrDown) { longScore += 15; checklist.push('✅ OI↑ + LSR↓'); }
+      if (lastF.oiDown && lastF.lsrUp) { shortScore += 15; checklist.push('✅ OI↓ + LSR↑'); }
+
+      if (easRow) {
+        const easTps = readEassetsVal(easRow, 'trades_second:1m') ?? 0;
+        const easExpBtc = readEassetsVal(easRow, 'exp_btc:5m') ?? readEassetsVal(easRow, 'exp_btc:1h') ?? 0;
+        const easOi4h = readEassetsVal(easRow, 'oi_trend:4h') ?? 0;
+        const easLsrTrend = readEassetsVal(easRow, 'lsr_trend:5m') ?? 0;
+        if (easExpBtc > 2) { longScore += 12; checklist.push(`✅ eAssets EXP BTC +${easExpBtc.toFixed(1)}`); }
+        else if (easExpBtc < -2) { shortScore += 12; checklist.push(`✅ eAssets EXP BTC ${easExpBtc.toFixed(1)}`); }
+        if (easOi4h > 10 && easLsrTrend < -2) { longScore += 12; checklist.push('✅ eAssets OI↑ LSR↓'); }
+        if (easTps >= 20) checklist.push(`⚡ eAssets TPS ${easTps}/s`);
+      }
+
+      longScore = Math.max(0, Math.min(99, Math.round(longScore)));
+      shortScore = Math.max(0, Math.min(99, Math.round(shortScore)));
+
+      let verdict = 'AGUARDAR SWEEP DE LIQUIDEZ';
+      let tone = 'slate';
+      let livePlan = null;
+
+      if (liveSide) {
+        const lvls = stratResult.strategyRef.calcLevels(lastF, liveSide);
+        verdict = liveSide === 'LONG' ? '🎯 DISPARO LONG (ESTR. ATIVA)' : '🎯 DISPARO SHORT (ESTR. ATIVA)';
+        tone = liveSide === 'LONG' ? 'emerald' : 'rose';
+        livePlan = {
+          side: liveSide,
+          entry: lvls.entry,
+          stop: lvls.stop,
+          target: lvls.target,
+          stopLabel: stratResult.stopLabel,
+          rrLabel: stratResult.rrLabel
+        };
+      } else if (longScore >= 55 || shortScore >= 55) {
+        verdict = longScore >= shortScore ? 'VIGIAR SWEEP P/ LONG' : 'VIGIAR SWEEP P/ SHORT';
+        tone = 'cyan';
+      }
+
+      STATE.aiCurrent = {
+        longScore,
+        shortScore,
+        verdict,
+        tone,
+        price: lastF.close,
+        usedEassetsData,
+        livePlan,
+        checklist,
+        isRefined: Boolean(stratResult.isRefined),
+        canSaveDna: Boolean(stratResult.dnaSpec && !stratResult.isSavedDna),
+        championName: stratResult.name,
+        championRisk: stratResult.riskLabel,
+        testedCount: STATE.aiStrategies.length
+      };
+
+      STATE.aiAnalyzed = true;
+      STATE.showAi = true;
+      syncAiToggleButton();
+      applyChartMarkers();
+      renderAiPriceLines();
+      renderAiUI();
+    }
+
+    function runAiHistoricalEngine() {
+      const features = buildCandleFeatureMatrix();
+      if (!features.length) {
+        STATE.aiSignals = [];
+        STATE.aiStrategies = [];
+        STATE.aiCurrent = null;
+        STATE.aiStats = null;
+        STATE.aiRefinementReport = null;
+        clearAiPriceLines();
+        renderAiUI();
+        return;
+      }
+
+      STATE.aiRefinementReport = null;
+      const candidates = getCandidateStrategies(STATE.aiMode);
+      const results = candidates.map((strat) => simulateStrategyBacktest(strat, features));
+
+      results.sort((a, b) =>
+        (b.stats.fitness - a.stats.fitness) ||
+        (b.stats.netReturnPct - a.stats.netReturnPct) ||
+        (b.stats.profitFactor - a.stats.profitFactor)
+      );
+
+      STATE.aiStrategies = results;
+      STATE._lastFeatures = features;
+
+      const best = results[0];
+      applySelectedAiStrategy(best, features);
+    }
+
+    function triggerAiAnalysis() {
+      if (!STATE.candles.length) {
+        showToast('Aguarde os candles carregarem antes de ler com IA.', 'info');
+        return;
+      }
+      computeCandleIndicatorSeries();
+      runAiHistoricalEngine();
+
+      const runBtn = document.getElementById('btn-run-ai');
+      if (runBtn) runBtn.classList.remove('animate-pulse');
+
+      const best = STATE.aiStrategies[0];
+      const retTxt = best ? `${best.stats.netReturnPct >= 0 ? '+' : ''}${best.stats.netReturnPct.toFixed(1)}%` : '--';
+      showToast(
+        `🤖 IA testou ${STATE.aiStrategies.length} modelos (${STATE.candles.length}v)! Campeã: ${best?.stats.wins || 0}W/${best?.stats.losses || 0}L (${retTxt})`,
+        'ok'
+      );
+    }
+
+    function renderAiUI() {
+      const pill = document.getElementById('ai-verdict-pill');
+      const panel = document.getElementById('side-panel-ai');
+      const cur = STATE.aiCurrent;
+      const st = STATE.aiStats;
+
+      if (pill) {
+        if (!STATE.aiAnalyzed || !STATE.showAi || !cur || !st) {
+          pill.classList.add('hidden');
+        } else {
+          pill.classList.remove('hidden');
+          const cCls = cur.tone === 'emerald' ? 'text-[#00d992]' : cur.tone === 'rose' ? 'text-[#ff4d6d]' : 'text-[#38bdf8]';
+          const retStr = `${st.netReturnPct >= 0 ? '+' : ''}${st.netReturnPct.toFixed(1)}%`;
+          const prefix = cur.isRefined ? '🧬' : '🏆';
+          pill.innerHTML = `<strong class="text-[#c084fc]">${prefix} ${cur.championName}</strong> • <strong class="${cCls}">${retStr}</strong> (${st.wins}W/${st.losses}L · ${st.winRate.toFixed(0)}%)`;
+        }
+      }
+
+      if (!panel) return;
+
+      const candleSelectorHtml = `
+        <div class="flex items-center justify-between gap-1 bg-[#090c10] px-2 py-1 rounded-xl border border-[#202938] text-[9px]">
+          <span class="text-[#7c8b9e] font-semibold">Janela Backtest:</span>
+          <div class="flex items-center gap-1">
+            ${[300, 500, 1000].map((lim) => `
+              <button type="button" data-candle-limit="${lim}" class="px-2 py-0.5 rounded-md font-bold transition ${
+                STATE.candleLimit === lim ? 'bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/40' : 'text-[#7c8b9e] hover:text-white'
+              }">${lim}v</button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+
+      const modeSwitcherHtml = `
+        <div class="grid grid-cols-2 gap-1 bg-[#090c10] p-1 rounded-xl border border-[#202938] text-[10px] font-bold">
+          <button type="button" data-ai-mode="SWEEP_ONLY" class="py-1.5 rounded-lg transition ${STATE.aiMode === 'SWEEP_ONLY' ? 'bg-[#c084fc]/20 text-[#c084fc] border border-[#c084fc]/40' : 'text-[#7c8b9e] hover:text-white'}">
+            🎯 Só Sweeps
+          </button>
+          <button type="button" data-ai-mode="ALL_FLOW" class="py-1.5 rounded-lg transition ${STATE.aiMode === 'ALL_FLOW' ? 'bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40' : 'text-[#7c8b9e] hover:text-white'}">
+            ⚡ Sweep + Fluxo
+          </button>
+        </div>
+      `;
+
+      const savedDnaBarHtml = STATE.savedDnaSpecs.length
+        ? `<div class="flex items-center justify-between bg-[#090c10] border border-[#00d992]/30 rounded-lg px-2 py-1 text-[9px]">
+            <span class="text-[#00d992] font-bold">💾 ${STATE.savedDnaSpecs.length} DNA(s) Refinado(s) Ativo(s)</span>
+            <button type="button" data-clear-dnas="1" class="text-[#7c8b9e] hover:text-[#ff4d6d] font-bold">Limpar</button>
+          </div>`
+        : '';
+
+      if (!STATE.aiAnalyzed || !cur || !st) {
+        const hasEas = Boolean(STATE.eassetsMap[STATE.symbol]);
+        panel.innerHTML = `
+          ${candleSelectorHtml}
+          ${modeSwitcherHtml}
+          ${savedDnaBarHtml}
+          <div class="rounded-xl border border-[#202938] bg-[#090c10] p-3 space-y-3">
+            <div class="text-[11px] font-extrabold text-[#c084fc]">🤖 AUTO-OTIMIZADOR & REFINADOR (${STATE.symbol})</div>
+            <p class="text-[10px] text-[#7c8b9e] leading-relaxed">
+              1. Testa <strong class="text-white">30+ estratégias</strong> nas últimas <strong class="text-white">${STATE.candles.length || STATE.candleLimit} velas</strong> (descontando 0.15% de taxas).<br/>
+              2. Depois, use o botão <strong class="text-[#00d992]">🧬 Refinar Acertos vs Erros</strong> para isolar o padrão das vencedoras e criar uma estratégia mais assertiva!
+              ${hasEas ? '<br/><span class="text-[#00d992] font-bold">✅ JSON do eAssets pronto para fusão!</span>' : ''}
+            </p>
+            <button type="button" data-trigger-ai="1" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#c084fc] to-[#00d992] text-[#090c10] font-extrabold text-xs shadow-lg transition hover:opacity-95">
+              🤖 Otimizar & Plotar Campeã
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      const toneBox = {
+        emerald: 'border-[#00d992]/50 bg-[#00d992]/10 text-[#00d992]',
+        rose: 'border-[#ff4d6d]/50 bg-[#ff4d6d]/10 text-[#ff4d6d]',
+        cyan: 'border-[#38bdf8]/40 bg-[#38bdf8]/10 text-[#38bdf8]',
+        slate: 'border-[#202938] bg-[#090c10] text-slate-300'
+      }[cur.tone] || 'border-[#202938] bg-[#090c10] text-slate-300';
+
+      const refRep = STATE.aiRefinementReport && STATE.aiRefinementReport.refinedId === STATE.aiSelectedStratId
+        ? STATE.aiRefinementReport
+        : null;
+
+      const refReportHtml = refRep ? `
+        <div class="rounded-xl border border-[#00d992]/50 bg-[#00d992]/5 p-2.5 space-y-2">
+          <div class="flex items-center justify-between text-[10px]">
+            <span class="font-extrabold text-[#00d992]">🧬 RAIO-X DO REFINAMENTO</span>
+            <button type="button" data-revert-parent="${refRep.parentId}" class="px-1.5 py-0.5 rounded bg-[#171e28] text-[#7c8b9e] hover:text-white text-[9px] font-bold">↩ Ver Antes</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 text-[9px] bg-[#090c10] rounded-lg p-2 border border-[#202938]">
+            <div>
+              <span class="text-[#7c8b9e] block">ANTES (Base)</span>
+              <strong class="text-slate-300">${refRep.before.wins}W / ${refRep.before.losses}L (${refRep.before.winRate.toFixed(0)}%)</strong>
+              <span class="block text-[#7c8b9e]">${refRep.before.netReturnPct >= 0 ? '+' : ''}${refRep.before.netReturnPct.toFixed(1)}% · PF ${refRep.before.profitFactor.toFixed(2)}</span>
+            </div>
+            <div class="border-l border-[#202938] pl-2">
+              <span class="text-[#00d992] font-bold block">DEPOIS (Refinada)</span>
+              <strong class="text-white">${refRep.after.wins}W / ${refRep.after.losses}L${refRep.after.scratches ? ` / ${refRep.after.scratches}🛡️` : ''} (${refRep.after.winRate.toFixed(0)}%)</strong>
+              <span class="block text-[#00d992] font-bold">${refRep.after.netReturnPct >= 0 ? '+' : ''}${refRep.after.netReturnPct.toFixed(1)}% · PF ${refRep.after.profitFactor.toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="space-y-1 text-[9px] text-slate-300">
+            ${refRep.insights.map((ins) => `<div class="leading-snug">🔍 ${ins}</div>`).join('')}
+          </div>
+          <div class="flex flex-wrap gap-1">
+            ${refRep.learnedPills.map((p) => `<span class="px-1.5 py-0.5 rounded bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/30 text-[9px] font-bold">+ ${p}</span>`).join('')}
+          </div>
+          ${cur.canSaveDna ? `
+            <button type="button" data-save-dna="1" class="w-full py-1.5 rounded-lg bg-[#171e28] hover:bg-[#00d992] hover:text-[#090c10] text-[#00d992] border border-[#00d992]/40 font-extrabold text-[10px] transition">
+              💾 Salvar DNA p/ Usar em Outras Moedas
+            </button>
+          ` : ''}
+        </div>
+      ` : '';
+
+      const topList = STATE.aiStrategies.slice(0, 6);
+      const recentSigs = [...STATE.aiSignals].reverse().slice(0, 12);
+
+      panel.innerHTML = `
+        ${candleSelectorHtml}
+        ${modeSwitcherHtml}
+        ${savedDnaBarHtml}
+
+        <!-- Card da Estratégia Selecionada + Botão de Refinar Acertos vs Erros -->
+        <div class="rounded-xl border ${cur.isRefined ? 'border-[#00d992]/60' : 'border-[#c084fc]/40'} bg-[#090c10] p-2.5 space-y-2">
+          <div class="flex items-center justify-between gap-1 text-[9px] text-[#7c8b9e]">
+            <span class="${cur.isRefined ? 'text-[#00d992]' : 'text-[#c084fc]'} font-extrabold">
+              ${cur.isRefined ? '🧬 ESTRATÉGIA REFINADA' : `🏆 CAMPEÃ (${cur.testedCount} MODELOS)`}
+            </span>
+            <span class="px-1.5 py-0.5 rounded bg-[#171e28] text-[#f5b700]">${cur.championRisk}</span>
+          </div>
+          <div class="text-xs font-extrabold text-white leading-tight">${cur.championName}</div>
+
+          <div class="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+            <div class="bg-[#11161d] rounded-lg p-1.5 border border-[#202938]">
+              <div class="text-[9px] text-[#7c8b9e]">Retorno Líq.</div>
+              <strong class="${st.netReturnPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${st.netReturnPct >= 0 ? '+' : ''}${st.netReturnPct.toFixed(1)}%</strong>
+            </div>
+            <div class="bg-[#11161d] rounded-lg p-1.5 border border-[#202938]">
+              <div class="text-[9px] text-[#7c8b9e]">Assertividade</div>
+              <strong class="text-white">${st.decisive ? st.winRate.toFixed(0) + '%' : '--'}</strong>
+              <span class="block text-[8px] text-[#7c8b9e]">${st.wins}W / ${st.losses}L${st.scratches ? ` / ${st.scratches}🛡️` : ''}</span>
+            </div>
+            <div class="bg-[#11161d] rounded-lg p-1.5 border border-[#202938]">
+              <div class="text-[9px] text-[#7c8b9e]">Profit Fac.</div>
+              <strong class="${st.profitFactor >= 1.5 ? 'text-[#00d992]' : 'text-[#f5b700]'}">${st.profitFactor.toFixed(2)}</strong>
+              <span class="block text-[8px] text-[#7c8b9e]">DD -${st.maxDrawdownPct.toFixed(1)}%</span>
+            </div>
+          </div>
+
+          ${st.losses > 0 && st.wins >= 2 ? `
+            <button type="button" data-refine-ai="1" class="w-full py-2 px-2.5 rounded-xl bg-gradient-to-r from-[#f5b700] via-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold text-[10.5px] shadow-md hover:opacity-95 transition">
+              🧬 Refinar (${st.wins} Acertos vs ${st.losses} Erros)
+            </button>
+          ` : ''}
+        </div>
+
+        ${refReportHtml}
+
+        <!-- Veredito na Vela Atual -->
+        <div class="rounded-xl border p-2.5 space-y-1.5 ${toneBox}">
+          <div class="flex items-center justify-between text-[10px] font-bold">
+            <span>VELA ATUAL (${STATE.tf.toUpperCase()})</span>
+            ${cur.usedEassetsData ? '<span class="px-1.5 py-0.5 rounded bg-[#00d992]/20 text-[#00d992] text-[9px]">eAssets OK</span>' : ''}
+          </div>
+          <div class="text-xs font-extrabold">${cur.verdict}</div>
+          ${cur.livePlan ? `
+            <div class="grid grid-cols-3 gap-1 pt-1 text-[9px] text-center">
+              <div class="bg-[#090c10]/85 rounded p-1"><span class="text-[#7c8b9e] block">Entrada</span><strong class="text-white">$${fmtPrice(cur.livePlan.entry)}</strong></div>
+              <div class="bg-[#090c10]/85 rounded p-1"><span class="text-[#7c8b9e] block">Alvo</span><strong class="text-[#00d992]">$${fmtPrice(cur.livePlan.target)}</strong></div>
+              <div class="bg-[#090c10]/85 rounded p-1"><span class="text-[#7c8b9e] block">Stop</span><strong class="text-[#ff4d6d]">$${fmtPrice(cur.livePlan.stop)}</strong></div>
+            </div>
+          ` : ''}
+          <div class="flex flex-wrap gap-1 pt-1">
+            ${cur.checklist.map((item) => `<span class="px-1.5 py-0.5 rounded bg-[#090c10]/80 text-[9px] text-slate-200 border border-white/10">${item}</span>`).join('')}
+          </div>
+        </div>
+
+        <!-- Ranking de Confluências Testadas (Clicável) -->
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-[#38bdf8]">🥇 MELHORES ESTRATÉGIAS (TOQUE P/ PLOTAR)</div>
+          ${topList.map((item, idx) => {
+            const active = item.id === STATE.aiSelectedStratId;
+            const rCls = item.stats.netReturnPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]';
+            return `
+              <button type="button" data-select-strat="${item.id}" class="w-full text-left rounded-lg p-2 border transition ${
+                active ? 'bg-[#c084fc]/15 border-[#c084fc]/60' : 'bg-[#090c10] border-[#202938] hover:border-[#38bdf8]/40'
+              }">
+                <div class="flex items-center justify-between gap-1 text-[10px]">
+                  <strong class="text-white truncate">#${idx + 1} ${item.name}</strong>
+                  <strong class="${rCls} shrink-0">${item.stats.netReturnPct >= 0 ? '+' : ''}${item.stats.netReturnPct.toFixed(1)}%</strong>
+                </div>
+                <div class="flex items-center justify-between text-[9px] text-[#7c8b9e] mt-0.5">
+                  <span>${item.stats.wins}W / ${item.stats.losses}L${item.stats.scratches ? ` / ${item.stats.scratches}🛡️` : ''}</span>
+                  <span>Acerto ${item.stats.winRate.toFixed(0)}% · PF ${item.stats.profitFactor.toFixed(2)}</span>
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+
+        <!-- Histórico de Entradas da Estratégia Selecionada -->
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-[#7c8b9e]">ENTRADAS NO HISTÓRICO (LÍQ. PÓS-TAXAS)</div>
+          ${recentSigs.length ? recentSigs.map((s) => {
+            const dt = new Date(s.time * 1000);
+            const hm = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+            const badge = s.outcome === 'WIN'
+              ? '<span class="text-[#00d992] font-extrabold">✅ GAIN</span>'
+              : s.outcome === 'BE'
+                ? '<span class="text-[#38bdf8] font-extrabold">🛡️ 0x0 BE</span>'
+                : s.outcome === 'LOSS'
+                  ? '<span class="text-[#ff4d6d] font-extrabold">🛑 STOP</span>'
+                  : '<span class="text-[#f5b700] font-bold">⏳ ABERTO</span>';
+            return `
+              <div class="bg-[#090c10] border border-[#202938] rounded-lg p-2 space-y-0.5">
+                <div class="flex items-center justify-between text-[10px]">
+                  <span class="${s.side === 'LONG' ? 'text-[#00d992]' : 'text-[#ff4d6d]'} font-extrabold">${s.side} ${s.isSweep ? '(SWEEP)' : '(FLUXO)'}</span>
+                  ${badge}
+                </div>
+                <div class="flex items-center justify-between text-[9px] text-[#7c8b9e]">
+                  <span>@$${fmtPrice(s.entry)} • ${hm}</span>
+                  <strong class="${s.resultPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${s.resultPct >= 0 ? '+' : ''}${s.resultPct.toFixed(2)}%</strong>
+                </div>
+              </div>`;
+          }).join('') : '<div class="text-[#7c8b9e] text-[10px]">Nenhum sinal gerado nesta estratégia.</div>'}
+        </div>
+      `;
+    }
+
+    function renderSignalsSidebar() {
+      const el = document.getElementById('side-panel-signals');
+      if (!el) return;
+      const rev = [...STATE.markers].reverse().slice(0, 14);
+      el.innerHTML = `
+        <div class="bg-[#0b0e14] border border-[#2a2e39] rounded-xl p-2 space-y-1 text-[10px]">
+          <div class="text-cyan-300 font-bold">CAIXA WYCKOFF (${STATE.tf.toUpperCase()})</div>
+          <div class="flex justify-between"><span>Topo (AR/UT):</span><strong class="text-white">$${fmtPrice(STATE.wyckoffBox.high)}</strong></div>
+          <div class="flex justify-between"><span>Fundo (SC/ST):</span><strong class="text-white">$${fmtPrice(STATE.wyckoffBox.low)}</strong></div>
+          ${STATE.eqhEql.eqHigh ? `<div class="flex justify-between text-fuchsia-300"><span>EQH (${STATE.eqhEql.eqHighTouches}x):</span><strong>$${fmtPrice(STATE.eqhEql.eqHigh)}</strong></div>` : ''}
+          ${STATE.eqhEql.eqLow ? `<div class="flex justify-between text-purple-300"><span>EQL (${STATE.eqhEql.eqLowTouches}x):</span><strong>$${fmtPrice(STATE.eqhEql.eqLow)}</strong></div>` : ''}
+        </div>
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-emerald-300">ÚLTIMOS SINAIS DETECTADOS</div>
+          ${rev.length ? rev.map((m) => {
+            const dt = new Date(m.time * 1000);
+            const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+            return `
+              <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1.5 rounded-lg border border-[#2a2e39]/80">
+                <span style="color:${m.color}" class="font-extrabold">${m.text}</span>
+                <span class="text-slate-400 text-[10px]">$${fmtPrice(m.price)} • ${hm}</span>
+              </div>`;
+          }).join('') : '<div class="text-slate-500 text-[10px]">Sem sinais no período atual.</div>'}
+        </div>
+      `;
+    }
+
+    function renderWatchlist() {
+      const el = document.getElementById('side-panel-watchlist');
+      if (!el) return;
+      const eassetsSyms = Object.keys(STATE.eassetsMap);
+      const list = eassetsSyms.length ? Array.from(new Set([...eassetsSyms.slice(0, 32), ...STATE.watchlist])) : STATE.watchlist;
+
+      el.innerHTML = `
+        <div class="text-[10px] text-slate-400 font-bold mb-1">
+          ${eassetsSyms.length ? `⚡ MOEDAS DO EASSETS (${eassetsSyms.length})` : '⭐ FAVORITAS'}
+        </div>
+        <div class="space-y-1">
+          ${list.map((s) => {
+            const active = s === STATE.symbol;
+            const eas = STATE.eassetsMap[s];
+            const tps = eas ? readEassetsVal(eas, 'trades_second:1m') : null;
+            return `
+              <button type="button" data-wl-sym="${s}" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-left transition ${
+                active ? 'bg-cyan-500/20 border-cyan-400 text-white' : 'bg-[#0b0e14] border-[#2a2e39] text-slate-300 hover:border-slate-600'
+              }">
+                <strong class="font-mono text-xs">${s}</strong>
+                <span class="text-[10px] text-cyan-300">${tps !== null ? tps + ' tr/s' : 'Abrir →'}</span>
+              </button>`;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    /* ---------------------------------------------------------------------
+     * E. PAINEL LATERAL DE PAREDES + FORÇA RELATIVA BTC + FLUXO OI/LSR
+     * --------------------------------------------------------------------- */
+    function renderWallsSidebar(walls) {
+      const el = document.getElementById('side-panel-walls');
+      if (!el) return;
+      const asks = (walls || []).filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 10);
+      const bids = (walls || []).filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 10);
+      const totAsk = asks.reduce((s, w) => s + w.usd, 0);
+      const totBid = bids.reduce((s, w) => s + w.usd, 0);
+
+      el.innerHTML = `
+        <div class="bg-[#0b0e14] border border-[#2a2e39] rounded-xl p-2 space-y-1 text-[10px]">
+          <div class="text-amber-300 font-extrabold">LIQUIDEZ MULTI-EX (±45%)</div>
+          <div class="flex justify-between"><span class="text-rose-400">ASK Acima:</span><strong>${fmtUsd(totAsk)}</strong></div>
+          <div class="flex justify-between"><span class="text-emerald-400">BID Abaixo:</span><strong>${fmtUsd(totBid)}</strong></div>
+        </div>
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-rose-400">🔴 MAIORES VENDAS (ASK)</div>
+          ${asks.length ? asks.map((w) => `
+            <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1.5 rounded-lg border border-[#2a2e39]/80">
+              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-rose-300 text-[9px]">+${w.distPct.toFixed(1)}%</span> <span class="text-slate-500 text-[9px]">${w.mkt}</span></span>
+              <strong class="text-amber-300">${fmtUsd(w.usd)}</strong>
+            </div>`).join('') : '<div class="text-slate-500 text-[10px]">Sem paredes ASK neste filtro.</div>'}
+        </div>
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-emerald-400">🟢 MAIORES COMPRAS (BID)</div>
+          ${bids.length ? bids.map((w) => `
+            <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1.5 rounded-lg border border-[#2a2e39]/80">
+              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-emerald-300 text-[9px]">${w.distPct.toFixed(1)}%</span> <span class="text-slate-500 text-[9px]">${w.mkt}</span></span>
+              <strong class="text-amber-300">${fmtUsd(w.usd)}</strong>
+            </div>`).join('') : '<div class="text-slate-500 text-[10px]">Sem paredes BID neste filtro.</div>'}
+        </div>
+      `;
+    }
+
+    async function fetchDerivativesFlow(sym, tf) {
+      const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
+      const period = periodMap[tf] || '15m';
+      const [oiRaw, lsrRaw] = await Promise.all([
+        fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${period}&limit=60`),
+        fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${period}&limit=60`)
+      ]);
+
+      STATE.oiPoints = Array.isArray(oiRaw)
+        ? oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((x) => Number.isFinite(x.time) && Number.isFinite(x.value))
+        : [];
+      STATE.lsrPoints = Array.isArray(lsrRaw)
+        ? lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((x) => Number.isFinite(x.time) && Number.isFinite(x.value))
+        : [];
+
+      STATE.oiSeries = STATE.oiPoints.map((x) => x.value);
+      STATE.lsrSeries = STATE.lsrPoints.map((x) => x.value);
+    }
+
+    async function checkBtcRelativeStrength(sym, candles, tf) {
+      const badge = document.getElementById('hdr-btc-badge');
+      STATE.btcHigherLow = false;
+      STATE.btcCandles = [];
+
+      if (sym === 'BTCUSDT') {
+        STATE.btcCandles = candles || [];
+        if (badge) badge.classList.add('hidden');
+        return;
+      }
+
+      const lim = STATE.candleLimit || 500;
+      const btcRaw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=${lim}`);
+      if (!Array.isArray(btcRaw) || btcRaw.length < 20) {
+        if (badge) badge.classList.add('hidden');
+        return;
+      }
+
+      STATE.btcCandles = btcRaw.map((k) => ({
+        time: Math.floor(k[0] / 1000),
+        open: parseFloat(k[1]),
+        high: parseFloat(k[2]),
+        low: parseFloat(k[3]),
+        close: parseFloat(k[4])
+      }));
+
+      const btcLows = STATE.btcCandles.slice(-20).map((c) => c.low);
+      const altLows = (candles || []).slice(-20).map((c) => c.low);
+      if (btcLows.length >= 16 && altLows.length >= 16) {
+        const btcPrev = Math.min(...btcLows.slice(0, 10));
+        const btcLast = Math.min(...btcLows.slice(10));
+        const altPrev = Math.min(...altLows.slice(0, 10));
+        const altLast = Math.min(...altLows.slice(10));
+        if (btcLast < btcPrev * 0.9995 && altLast > altPrev * 1.0005) {
+          STATE.btcHigherLow = true;
+        }
+      }
+      if (badge) badge.classList.toggle('hidden', !STATE.btcHigherLow);
+    }
+
+    function drawFlowCanvas() {
+      const canvas = document.getElementById('flow-canvas');
+      const diagEl = document.getElementById('flow-diagnosis');
+      if (!canvas || !STATE.showFlow) return;
+
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = Math.max(240, rect.width || 320);
+      const h = Math.max(70, rect.height || 90);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const oi = STATE.oiSeries;
+      const lsr = STATE.lsrSeries;
+      const vols = STATE.candles.slice(-50).map((c) => c.volume);
+      const padL = 6, padR = 68, padT = 8, padB = 8;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+
+      if (vols.length > 1) {
+        const maxV = Math.max(...vols, 1);
+        const bw = Math.max(2, (plotW / vols.length) * 0.65);
+        for (let i = 0; i < vols.length; i++) {
+          const bx = padL + (i / (vols.length - 1)) * plotW - bw / 2;
+          const bh = (vols[i] / maxV) * (plotH * 0.55);
+          ctx.fillStyle = vols[i] >= maxV * 0.7 ? 'rgba(56,189,248,0.55)' : 'rgba(51,65,85,0.45)';
+          ctx.fillRect(bx, h - padB - bh, bw, bh);
+        }
+      }
+
+      const drawCurve = (arr, color) => {
+        if (!arr || arr.length < 2) return;
+        const mn = Math.min(...arr);
+        const mx = Math.max(...arr);
+        const span = mx - mn || 1;
+        ctx.beginPath();
+        for (let i = 0; i < arr.length; i++) {
+          const x = padL + (i / (arr.length - 1)) * plotW;
+          const y = padT + (1 - (arr[i] - mn) / span) * plotH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      };
+
+      drawCurve(oi, '#34d399');
+      drawCurve(lsr, '#fb7185');
+
+      const oiPct = oi.length >= 2 && oi[0] > 0 ? ((oi[oi.length - 1] - oi[0]) / oi[0]) * 100 : 0;
+      const lsrLast = lsr.length ? lsr[lsr.length - 1] : 0;
+      const lsrPct = lsr.length >= 2 && lsr[0] > 0 ? ((lsrLast - lsr[0]) / lsr[0]) * 100 : 0;
+
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#34d399';
+      ctx.fillText(`OI ${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(1)}%`, w - padR + 4, 20);
+      ctx.fillStyle = '#fb7185';
+      ctx.fillText(`LSR ${lsrLast ? lsrLast.toFixed(2) : '--'}`, w - padR + 4, 38);
+
+      if (diagEl) {
+        if (!oi.length && !lsr.length) {
+          diagEl.textContent = 'Ativo Spot / Sem histórico de Futuros OI-LSR';
+          diagEl.className = 'font-bold text-slate-400 truncate';
+        } else if (oiPct > 1.0 && lsrPct < -0.8) {
+          diagEl.textContent = `🟢 ACUMULAÇÃO INSTITUCIONAL (OI ${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(1)}% | LSR ${lsrLast.toFixed(2)}↓)`;
+          diagEl.className = 'font-bold text-emerald-400 truncate';
+        } else if (oiPct < -1.0 && lsrLast >= 1.9) {
+          diagEl.textContent = `🔴 VAREJO PRESO EM LONGS (OI ${oiPct.toFixed(1)}% | LSR ${lsrLast.toFixed(2)} ALTO)`;
+          diagEl.className = 'font-bold text-rose-400 truncate';
+        } else {
+          diagEl.textContent = `⚖️ Fluxo Neutro • OI: ${fmtUsd(oi[oi.length - 1] || 0)} (${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(1)}%) | LSR: ${lsrLast.toFixed(2)}`;
+          diagEl.className = 'font-bold text-slate-300 truncate';
+        }
+      }
+    }
+
+    /* ---------------------------------------------------------------------
+     * F. DADOS EASSETS (INGESTÃO, BOTÕES ON/OFF & HUD SOBREPOSTO)
+     * --------------------------------------------------------------------- */
+    function readEassetsVal(obj, key) {
+      if (!obj || typeof obj !== 'object') return null;
+      const raw = obj[key];
+      if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+      if (Array.isArray(raw) && raw.length) {
+        const last = raw[raw.length - 1];
+        const n = Array.isArray(last) ? parseFloat(last[last.length - 1]) : parseFloat(last);
+        return Number.isFinite(n) ? n : null;
+      }
+      const n = parseFloat(raw);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function ingestEassetsJson(input, sourceLabel = 'eAssets') {
+      let parsed = null;
+      try {
+        parsed = typeof input === 'string' ? JSON.parse(input) : input;
+      } catch (_) {
+        showToast('JSON do eAssets inválido.', 'err');
+        return 0;
+      }
+      if (!parsed || typeof parsed !== 'object') return 0;
+
+      const root = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+      const skip = new Set(['timestamp', 'exchange', 'setup', 'mode', 'scope', 'symbols', 'limit', 'manifest']);
+      const map = {};
+      for (const [k, v] of Object.entries(root)) {
+        if (skip.has(k.toLowerCase()) || !v || typeof v !== 'object') continue;
+        map[normSym(k)] = v;
+      }
+
+      const count = Object.keys(map).length;
+      if (!count) {
+        showToast('Nenhuma moeda encontrada no JSON.', 'err');
+        return 0;
+      }
+
+      STATE.eassetsMap = map;
+      STATE.eassetsMeta = { count, setup: parsed.setup || sourceLabel, ts: parsed.timestamp || new Date().toISOString() };
+      try {
+        localStorage.setItem('eq_tv_eassets_cache', JSON.stringify({ data: map, meta: STATE.eassetsMeta }));
+      } catch (_) {}
+
+      const badge = document.getElementById('eassets-count-badge');
+      if (badge) {
+        badge.textContent = `(${count})`;
+        badge.className = 'text-emerald-400 font-extrabold';
+      }
+
+      renderEassetsChartOverlay();
+      renderWatchlist();
+      renderAiUI();
+
+      const runBtn = document.getElementById('btn-run-ai');
+      if (runBtn && !STATE.aiAnalyzed) runBtn.classList.add('animate-pulse');
+
+      showToast(`⚡ ${count} moedas do eAssets carregadas! Toque em "🤖 Ler com IA" para plotar as entradas.`, 'ok');
+      return count;
+    }
+
+    function renderEassetsToggleButtons() {
+      const bar = document.getElementById('eassets-toggles-bar');
+      if (!bar) return;
+      bar.innerHTML = EASSETS_METRICS.map((m) => {
+        const on = Boolean(STATE.eassetsToggles[m.key]);
+        const cls = on
+          ? `${m.color} border`
+          : 'bg-[#0b0e14] text-slate-500 border-[#2a2e39] hover:text-slate-300 border';
+        return `<button type="button" data-eas-toggle="${m.key}" class="px-2 py-1 rounded-lg transition shrink-0">${m.label}</button>`.replace('class="', `class="${cls} `);
+      }).join('');
+    }
+
+    function renderEassetsChartOverlay() {
+      const hud = document.getElementById('eassets-chart-hud');
+      if (!hud) return;
+
+      if (STATE.candleSeries && STATE.eassetsLines.length) {
+        STATE.eassetsLines.forEach((l) => STATE.candleSeries.removePriceLine(l));
+        STATE.eassetsLines = [];
+      }
+
+      const row = STATE.eassetsMap[STATE.symbol];
+      if (!STATE.showHud || !row) {
+        hud.classList.add('hidden');
+        hud.innerHTML = '';
+        return;
+      }
+
+      const chips = [];
+      const tfKey = STATE.tf === '1d' ? '1D' : STATE.tf;
+      if (STATE.eassetsToggles.ema_trend) {
+        const v1 = readEassetsVal(row, 'ema_trend:1m');
+        const vd = readEassetsVal(row, 'ema_trend:1D');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-cyan-500/40 text-cyan-300">EMA 1m:${fmtNum(v1, 0, true)} | 1D:${fmtNum(vd, 0, true)}</span>`);
+      }
+      if (STATE.eassetsToggles.rsi) {
+        const r1 = readEassetsVal(row, 'rsi:1m');
+        const r5 = readEassetsVal(row, 'rsi:5m');
+        const r30 = readEassetsVal(row, 'rsi:30m');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-violet-500/40 text-violet-300">RSI 1m:${fmtNum(r1, 0)} | 5m:${fmtNum(r5, 0)} | 30m:${fmtNum(r30, 0)}</span>`);
+      }
+      if (STATE.eassetsToggles.trades_second) {
+        const t1 = readEassetsVal(row, 'trades_second:1m');
+        const t5 = readEassetsVal(row, 'trades_second:5m');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-sky-500/40 text-sky-300">TPS 1m:${fmtNum(t1, 0)}/s | 5m:${fmtNum(t5, 0)}/s</span>`);
+      }
+      if (STATE.eassetsToggles.trades_minute) {
+        const tm = readEassetsVal(row, 'trades_minute:1m');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-blue-500/40 text-blue-300">Trd/Min 1m:${fmtNum(tm, 0)}</span>`);
+      }
+      if (STATE.eassetsToggles.trades_level) {
+        const tl1 = readEassetsVal(row, 'trades_level:1m');
+        const tl5 = readEassetsVal(row, 'trades_level:5m');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-amber-500/40 text-amber-300">Trd Lvl 1m:${fmtNum(tl1, 0)} | 5m:${fmtNum(tl5, 0)}</span>`);
+      }
+      if (STATE.eassetsToggles.exp) {
+        const e5 = readEassetsVal(row, 'exp:5m');
+        const e1h = readEassetsVal(row, 'exp:1h');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-emerald-500/40 text-emerald-300">EXP 5m:${fmtNum(e5, 1, true)} | 1h:${fmtNum(e1h, 1, true)}</span>`);
+      }
+      if (STATE.eassetsToggles.exp_btc) {
+        const eb5 = readEassetsVal(row, 'exp_btc:5m');
+        const eb1h = readEassetsVal(row, 'exp_btc:1h');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-teal-500/40 text-teal-300">EXP BTC 5m:${fmtNum(eb5, 1, true)} | 1h:${fmtNum(eb1h, 1, true)}</span>`);
+      }
+      if (STATE.eassetsToggles.range_level) {
+        const rg = readEassetsVal(row, `range_level:${tfKey}`) ?? readEassetsVal(row, 'range_level:1m');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-orange-500/40 text-orange-300">Range (${tfKey}): R${fmtNum(rg, 0)}</span>`);
+      }
+      if (STATE.eassetsToggles.lsr) {
+        const lsr = readEassetsVal(row, 'lsr:5m');
+        const lt = readEassetsVal(row, 'lsr_trend:5m');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-rose-500/40 text-rose-300">LSR 5m:${fmtNum(lsr, 2)} (${fmtNum(lt, 1, true)})</span>`);
+      }
+      if (STATE.eassetsToggles.oi) {
+        const oi4 = readEassetsVal(row, 'oi_trend:4h');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-lime-500/40 text-lime-300">OI Trend 4h:${fmtNum(oi4, 1, true)}</span>`);
+      }
+      if (STATE.eassetsToggles.daily) {
+        const ch = readEassetsVal(row, 'price_change:1D');
+        chips.push(`<span class="px-2 py-0.5 rounded bg-[#131722]/90 border border-fuchsia-500/40 text-fuchsia-300">1D Var:${fmtNum(ch, 2, true)}%</span>`);
+      }
+
+      if (!chips.length) {
+        hud.classList.add('hidden');
+        hud.innerHTML = '';
+        return;
+      }
+
+      hud.classList.remove('hidden');
+      hud.innerHTML = `<div class="flex flex-wrap gap-1">${chips.join('')}</div>`;
+    }
+
+    /* ---------------------------------------------------------------------
+     * G. CÁLCULO VELA A VELA + SUB-PAINÉIS INDEPENDENTES SINCRONIZADOS
+     * --------------------------------------------------------------------- */
+    function computeCandleIndicatorSeries() {
+      const c = STATE.candles;
+      if (!c || c.length < 10) {
+        STATE.computedSeries = {};
+        return;
+      }
+
+      const tfSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+      const tfSec = tfSecMap[STATE.tf] || 900;
+      const tfMin = tfSec / 60;
+
+      const e5 = calcEma(c, 5);
+      const e13 = calcEma(c, 13);
+      const e21 = calcEma(c, 21);
+      const e50 = calcEma(c, 50);
+
+      // 1. EMA Trend (-6 a +6)
+      const emaTrendData = c.map((bar, i) => {
+        let sc = 0;
+        if (e5[i].value > e13[i].value) sc += 2; else sc -= 2;
+        if (e13[i].value > e21[i].value) sc += 2; else sc -= 2;
+        if (e21[i].value > e50[i].value) sc += 2; else sc -= 2;
+        return { time: bar.time, value: sc, color: sc >= 2 ? '#22d3ee' : sc <= -2 ? '#f43f5e' : '#64748b' };
+      });
+
+      // 2. RSI(14)
+      const rsiData = [];
+      let avgGain = 0, avgLoss = 0;
+      for (let i = 0; i < c.length; i++) {
+        if (i === 0) { rsiData.push({ time: c[i].time, value: 50 }); continue; }
+        const diff = c[i].close - c[i - 1].close;
+        const gain = diff > 0 ? diff : 0;
+        const loss = diff < 0 ? -diff : 0;
+        if (i <= 14) {
+          avgGain = (avgGain * (i - 1) + gain) / i;
+          avgLoss = (avgLoss * (i - 1) + loss) / i;
+        } else {
+          avgGain = (avgGain * 13 + gain) / 14;
+          avgLoss = (avgLoss * 13 + loss) / 14;
+        }
+        const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+        const val = avgLoss === 0 ? 100 : 100 - 100 / (1 + rs);
+        rsiData.push({ time: c[i].time, value: Number(val.toFixed(2)) });
+      }
+
+      // 3. TPS, Trd/Min e Trd Lvl (Anomalia HFT)
+      const tpsData = [];
+      const trdMinData = [];
+      const trdLvlData = [];
+      for (let i = 0; i < c.length; i++) {
+        const bar = c[i];
+        const tps = Number((bar.trades / tfSec).toFixed(2));
+        const tpm = Number((bar.trades / tfMin).toFixed(1));
+        const win = c.slice(Math.max(0, i - 20), i);
+        const avgTrd = win.length ? win.reduce((s, x) => s + x.trades, 0) / win.length : Math.max(1, bar.trades);
+        const ratio = bar.trades / Math.max(1, avgTrd);
+        const lvl = ratio >= 3.2 ? 5 : ratio >= 2.4 ? 4 : ratio >= 1.85 ? 3 : ratio >= 1.45 ? 2 : ratio >= 1.15 ? 1 : 0;
+        const bull = bar.close >= bar.open;
+
+        tpsData.push({ time: bar.time, value: tps, color: lvl >= 2 ? '#facc15' : (bull ? 'rgba(56,189,248,0.7)' : 'rgba(244,63,94,0.6)') });
+        trdMinData.push({ time: bar.time, value: tpm, color: bull ? 'rgba(59,130,246,0.75)' : 'rgba(244,63,94,0.6)' });
+        trdLvlData.push({ time: bar.time, value: lvl, color: lvl >= 3 ? '#f59e0b' : (bull ? '#10b981' : '#f43f5e') });
+      }
+
+      // 4. EXP USD & EXP BTC
+      const btcMap = new Map();
+      for (const b of STATE.btcCandles || []) btcMap.set(b.time, b.close);
+      const expData = [];
+      const expBtcData = [];
+      for (let i = 0; i < c.length; i++) {
+        const baseIdx = Math.max(0, i - 10);
+        const altPct = c[baseIdx].close > 0 ? ((c[i].close - c[baseIdx].close) / c[baseIdx].close) * 100 : 0;
+        const expVal = Number((altPct * 6).toFixed(2));
+        expData.push({ time: c[i].time, value: expVal });
+
+        const btcNow = btcMap.get(c[i].time);
+        const btcPrev = btcMap.get(c[baseIdx].time);
+        const btcPct = btcNow && btcPrev ? ((btcNow - btcPrev) / btcPrev) * 100 : 0;
+        const relVal = STATE.symbol === 'BTCUSDT' ? 0 : Number(((altPct - btcPct) * 6).toFixed(2));
+        expBtcData.push({ time: c[i].time, value: relVal });
+      }
+
+      // 5. Range Level (R0–R5 Compressão Wyckoff)
+      const rangeData = [];
+      for (let i = 0; i < c.length; i++) {
+        if (i < 15) { rangeData.push({ time: c[i].time, value: 0, color: '#334155' }); continue; }
+        const shortWin = c.slice(i - 10, i + 1);
+        const longWin = c.slice(Math.max(0, i - 45), i + 1);
+        const sSpan = (Math.max(...shortWin.map((x) => x.high)) - Math.min(...shortWin.map((x) => x.low))) / Math.max(1e-9, c[i].close);
+        const lSpan = (Math.max(...longWin.map((x) => x.high)) - Math.min(...longWin.map((x) => x.low))) / Math.max(1e-9, c[i].close);
+        const ratio = sSpan / Math.max(1e-6, lSpan);
+        const rLvl = ratio <= 0.22 ? 5 : ratio <= 0.34 ? 4 : ratio <= 0.48 ? 3 : ratio <= 0.62 ? 2 : ratio <= 0.78 ? 1 : 0;
+        const col = rLvl >= 5 ? '#f43f5e' : rLvl === 4 ? '#fb923c' : rLvl === 3 ? '#facc15' : '#475569';
+        rangeData.push({ time: c[i].time, value: rLvl, color: col });
+      }
+
+      // 6. Variação % Acumulada na Janela
+      const firstOpen = c[0].open || c[0].close || 1;
+      const dailyData = c.map((bar) => ({
+        time: bar.time,
+        value: Number((((bar.close - firstOpen) / firstOpen) * 100).toFixed(2))
+      }));
+
+      // Alinha OI e LSR ao eixo de tempo dos candles
+      const alignAuxSeries = (pts) => {
+        if (!pts || !pts.length) return [];
+        const sorted = [...pts].sort((a, b) => a.time - b.time);
+        const out = [];
+        let j = 0;
+        for (const bar of c) {
+          while (j + 1 < sorted.length && sorted[j + 1].time <= bar.time) j++;
+          if (sorted[j].time <= bar.time + tfSec) {
+            out.push({ time: bar.time, value: sorted[j].value });
+          }
+        }
+        return out;
+      };
+
+      STATE.computedSeries = {
+        ema_trend: { type: 'histogram', label: 'EMA Trend (-6/+6)', color: '#22d3ee', data: emaTrendData, dec: 0, signed: true },
+        rsi: { type: 'line', label: 'RSI (14)', color: '#a855f7', data: rsiData, dec: 1 },
+        trades_second: { type: 'histogram', label: 'TPS (Trades/seg)', color: '#38bdf8', data: tpsData, dec: 1, unit: '/s' },
+        trades_minute: { type: 'histogram', label: 'Trades / Min', color: '#60a5fa', data: trdMinData, dec: 0 },
+        trades_level: { type: 'histogram', label: 'Trades Level (HFT 0–5)', color: '#f59e0b', data: trdLvlData, dec: 0 },
+        exp: { type: 'line', label: 'EXP USD (Ângulo)', color: '#10b981', data: expData, dec: 1, signed: true },
+        exp_btc: { type: 'line', label: 'EXP BTC (Força Rel.)', color: '#14b8a6', data: expBtcData, dec: 1, signed: true },
+        range_level: { type: 'histogram', label: 'Range Compressão (R0–R5)', color: '#fb923c', data: rangeData, dec: 0 },
+        lsr: { type: 'line', label: 'Long/Short Ratio (LSR)', color: '#fb7185', data: alignAuxSeries(STATE.lsrPoints), dec: 2 },
+        oi: { type: 'line', label: 'Open Interest (USD)', color: '#84cc16', data: alignAuxSeries(STATE.oiPoints), dec: 0, isUsd: true },
+        daily: { type: 'line', label: 'Variação % Janela', color: '#e879f9', data: dailyData, dec: 2, signed: true, unit: '%' }
+      };
+    }
+
+    function destroySubPanes() {
+      STATE.subCharts.forEach((entry) => {
+        try { entry.ro?.disconnect(); } catch (_) {}
+        try { entry.chart?.remove(); } catch (_) {}
+      });
+      STATE.subCharts.clear();
+    }
+
+    function renderIndicatorSubPanes() {
+      const wrap = document.getElementById('eassets-subpanes-wrap');
+      if (!wrap) return;
+      destroySubPanes();
+
+      const activeKeys = EASSETS_METRICS.map((m) => m.key).filter((k) => STATE.eassetsToggles[k]);
+      if (!STATE.showSubPanes || !activeKeys.length || !window.LightweightCharts || !STATE.candles.length) {
+        wrap.classList.add('hidden');
+        wrap.innerHTML = '';
+        return;
+      }
+
+      wrap.classList.remove('hidden');
+      wrap.innerHTML = '';
+
+      const mainRange = STATE.chart?.timeScale().getVisibleLogicalRange();
+
+      for (const key of activeKeys) {
+        const cfg = STATE.computedSeries[key];
+        if (!cfg || !cfg.data || !cfg.data.length) continue;
+
+        const pane = document.createElement('div');
+        pane.className = 'w-full bg-[#0d1118] px-3 py-1.5 flex flex-col gap-1';
+        const lastPt = cfg.data[cfg.data.length - 1];
+        const initValTxt = cfg.isUsd ? fmtUsd(lastPt.value) : `${fmtNum(lastPt.value, cfg.dec, cfg.signed)}${cfg.unit || ''}`;
+
+        pane.innerHTML = `
+          <div class="flex items-center justify-between font-mono text-[10px]">
+            <div class="flex items-center gap-2 min-w-0">
+              <strong style="color:${cfg.color}">${cfg.label}</strong>
+              <span id="subpane-val-${key}" class="text-white font-semibold">${initValTxt}</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" data-auto-pane="${key}" title="Auto-ajustar escala deste indicador" class="px-1.5 py-0.5 rounded-md bg-[#171e28] hover:bg-[#00d992]/20 text-[#00d992] text-[9px] font-bold">Auto</button>
+              <button type="button" data-close-pane="${key}" class="px-1.5 py-0.5 rounded-md bg-[#171e28] hover:bg-[#ff4d6d]/20 text-[#7c8b9e] hover:text-[#ff4d6d] font-bold">✕</button>
+            </div>
+          </div>
+          <div id="subpane-mount-${key}" class="w-full h-[78px]"></div>
+        `;
+        wrap.appendChild(pane);
+
+        const mountEl = document.getElementById(`subpane-mount-${key}`);
+        const subChart = window.LightweightCharts.createChart(mountEl, {
+          width: mountEl.clientWidth || wrap.clientWidth || 320,
+          height: 78,
+          layout: { background: { color: '#090c10' }, textColor: '#7c8b9e', fontFamily: '"JetBrains Mono", monospace', fontSize: 10 },
+          grid: { vertLines: { color: 'rgba(32,41,56,0.3)' }, horzLines: { color: 'rgba(32,41,56,0.3)' } },
+          rightPriceScale: { borderColor: '#202938', autoScale: STATE.autoSnap, scaleMargins: { top: 0.14, bottom: 0.14 } },
+          timeScale: { visible: false, borderColor: '#202938' },
+          handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+          handleScale: { mouseWheel: true, pinch: true }
+        });
+
+        const series = cfg.type === 'histogram'
+          ? subChart.addHistogramSeries({ color: cfg.color, priceLineVisible: false })
+          : subChart.addLineSeries({ color: cfg.color, lineWidth: 1.8, priceLineVisible: false });
+
+        series.setData(cfg.data);
+
+        if (mainRange) {
+          try { subChart.timeScale().setVisibleLogicalRange(mainRange); } catch (_) {}
+        }
+
+        subChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+          if (STATE.isSyncingRange || !range || !STATE.chart) return;
+          STATE.isSyncingRange = true;
+          try { STATE.chart.timeScale().setVisibleLogicalRange(range); } catch (_) {}
+          STATE.subCharts.forEach((other, oKey) => {
+            if (oKey !== key) {
+              try { other.chart.timeScale().setVisibleLogicalRange(range); } catch (_) {}
+            }
+          });
+          STATE.isSyncingRange = false;
+          scheduleHeatmapDraw();
+        });
+
+        const valMap = new Map();
+        for (const p of cfg.data) valMap.set(p.time, p.value);
+
+        let ro = null;
+        if (typeof ResizeObserver !== 'undefined') {
+          ro = new ResizeObserver(() => {
+            if (mountEl.clientWidth > 0) subChart.applyOptions({ width: mountEl.clientWidth, height: 78 });
+          });
+          ro.observe(mountEl);
+        }
+
+        STATE.subCharts.set(key, { chart: subChart, series, cfg, valMap, ro });
+      }
+    }
+
+    function updateSubPanesReadoutAtTime(time) {
+      STATE.subCharts.forEach((entry, key) => {
+        const el = document.getElementById(`subpane-val-${key}`);
+        if (!el) return;
+        const v = entry.valMap.get(time);
+        if (v === undefined || v === null) return;
+        el.textContent = entry.cfg.isUsd
+          ? fmtUsd(v)
+          : `${fmtNum(v, entry.cfg.dec, entry.cfg.signed)}${entry.cfg.unit || ''}`;
+      });
+    }
+
+    /* ---------------------------------------------------------------------
+     * H. CARREGAMENTO DE CANDLES + WEBSOCKET TEMPO REAL
+     * --------------------------------------------------------------------- */
+    function connectWs(sym, tf, isSpotOnly) {
+      if (STATE.ws) { try { STATE.ws.close(); } catch (_) {} STATE.ws = null; }
+      const url = isSpotOnly
+        ? `wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@kline_${tf}`
+        : `wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}`;
+      try {
+        const ws = new WebSocket(url);
+        STATE.ws = ws;
+        ws.onmessage = (ev) => {
+          try {
+            const k = JSON.parse(ev.data)?.k;
+            if (!k || !STATE.candleSeries) return;
+            const bar = {
+              time: Math.floor(k.t / 1000),
+              open: parseFloat(k.o),
+              high: parseFloat(k.h),
+              low: parseFloat(k.l),
+              close: parseFloat(k.c)
+            };
+            STATE.candleSeries.update(bar);
+            if (STATE.volumeSeries) {
+              STATE.volumeSeries.update({
+                time: bar.time,
+                value: parseFloat(k.q) || parseFloat(k.v) * bar.close,
+                color: bar.close >= bar.open ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'
+              });
+            }
+            const hdrP = document.getElementById('hdr-price');
+            if (hdrP) hdrP.textContent = '$' + fmtPrice(bar.close);
+          } catch (_) {}
+        };
+      } catch (_) {}
+    }
+
+    async function loadAllData() {
+      const lim = STATE.candleLimit || 500;
+      setLoading(true, `⏳ Carregando ${STATE.symbol} (${STATE.tf.toUpperCase()} • ${lim}v)...`);
+      document.getElementById('sym-input').value = STATE.symbol;
+      try { localStorage.setItem('eq_tv_last_sym', STATE.symbol); } catch (_) {}
+
+      try {
+        if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+          const url = new URL(window.location.href);
+          url.searchParams.set('symbol', STATE.symbol);
+          history.replaceState(null, '', url.toString());
+        }
+      } catch (_) {}
+
+      let raw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=${lim}`);
+      let isSpotOnly = false;
+      if (!Array.isArray(raw) || raw.length < 10) {
+        raw = await fetchJson(`https://api.binance.com/api/v3/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=${lim}`);
+        isSpotOnly = true;
+      }
+
+      if (!Array.isArray(raw) || raw.length < 10) {
+        setLoading(false);
+        showToast(`Par ${STATE.symbol} não encontrado na Binance.`, 'err');
+        return;
+      }
+
+      STATE.candles = raw.map((k) => ({
+        time: Math.floor(k[0] / 1000),
+        open: parseFloat(k[1]),
+        high: parseFloat(k[2]),
+        low: parseFloat(k[3]),
+        close: parseFloat(k[4]),
+        volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
+        trades: parseInt(k[8], 10) || 0
+      }));
+
+      STATE.candleSeries.setData(STATE.candles);
+      STATE.volumeSeries.setData(STATE.candles.map((x) => ({
+        time: x.time,
+        value: x.volume,
+        color: x.close >= x.open ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'
+      })));
+      renderEmaOverlay();
+      STATE.chart.timeScale().fitContent();
+
+      const last = STATE.candles[STATE.candles.length - 1];
+      const first = STATE.candles[0];
+      const chgPct = first?.open ? ((last.close - first.open) / first.open) * 100 : 0;
+      const hdrP = document.getElementById('hdr-price');
+      const hdrC = document.getElementById('hdr-chg');
+      if (hdrP) hdrP.textContent = '$' + fmtPrice(last.close);
+      if (hdrC) {
+        hdrC.textContent = `${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%`;
+        hdrC.className = `text-[11px] font-bold ${chgPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+      }
+      updateOhlcLegend(last);
+
+      const [walls] = await Promise.all([
+        fetchMultiExchangeLiquidity(STATE.symbol, last.close),
+        fetchDerivativesFlow(STATE.symbol, STATE.tf),
+        checkBtcRelativeStrength(STATE.symbol, STATE.candles, STATE.tf)
+      ]);
+      STATE.walls = mergeCoinGlassWalls(walls, STATE.cgPack);
+
+      // Reseta a leitura da IA ao trocar moeda/timeframe para aguardar o clique em "🤖 Ler com IA"
+      const shouldReRunAi = STATE.autoReRunAi;
+      STATE.autoReRunAi = false;
+      STATE.aiAnalyzed = false;
+      STATE.showAi = false;
+      STATE.aiSignals = [];
+      STATE.aiStrategies = [];
+      STATE.aiSelectedStratId = null;
+      STATE.aiCurrent = null;
+      STATE.aiStats = null;
+      STATE.aiRefinementReport = null;
+      clearAiPriceLines();
+      syncAiToggleButton();
+
+      renderLiquidityOverlay();
+      renderWyckoffOverlay();
+      computeCandleIndicatorSeries();
+      renderAiUI();
+      renderIndicatorSubPanes();
+      renderEassetsChartOverlay();
+      drawFlowCanvas();
+      renderWatchlist();
+      connectWs(STATE.symbol, STATE.tf, isSpotOnly);
+      setLoading(false);
+
+      if (shouldReRunAi) {
+        triggerAiAnalysis();
+      } else {
+        const runBtn = document.getElementById('btn-run-ai');
+        if (runBtn) runBtn.classList.toggle('animate-pulse', Boolean(STATE.eassetsMap[STATE.symbol]));
+      }
+
+      window.dispatchEvent(new CustomEvent('eq94:request-data', { detail: { symbol: STATE.symbol } }));
+      window.dispatchEvent(new CustomEvent('eq93:request-liquidity', { detail: { symbol: STATE.symbol } }));
+    }
+
+    /* ---------------------------------------------------------------------
+     * I. EVENTOS & BOOT
+     * --------------------------------------------------------------------- */
+    function bindEvents() {
+      document.getElementById('sym-form').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        STATE.symbol = normSym(document.getElementById('sym-input').value);
+        loadAllData();
+      });
+
+      document.getElementById('tf-bar').addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-tf]');
+        if (!btn) return;
+        STATE.tf = btn.getAttribute('data-tf');
+        document.querySelectorAll('#tf-bar [data-tf]').forEach((b) => {
+          b.className = b === btn
+            ? 'px-2.5 py-1 rounded-lg font-bold bg-[#171e28] text-[#00d992] shadow-sm transition'
+            : 'px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition';
+        });
+        loadAllData();
+      });
+
+      const styleToggle = (btn, on, onCls, label) => {
+        btn.textContent = label;
+        btn.className = on
+          ? `px-2.5 py-1 rounded-xl border ${onCls} transition`
+          : 'px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+      };
+
+      // Gaveta retrátil dos 11 indicadores do eAssets
+      document.getElementById('btn-toggle-ind-drawer').addEventListener('click', (ev) => {
+        const drawer = document.getElementById('eassets-drawer');
+        const open = drawer.classList.toggle('hidden') === false;
+        ev.currentTarget.textContent = open ? 'Indicadores ▴' : 'Indicadores ▾';
+      });
+
+      document.getElementById('btn-run-ai').addEventListener('click', triggerAiAnalysis);
+
+      // Modal eAssets (Colar JSON manualmente)
+      const pasteModal = document.getElementById('eassets-paste-modal');
+      const pasteInput = document.getElementById('eassets-paste-input');
+      document.getElementById('btn-open-eassets-paste').addEventListener('click', () => {
+        pasteModal.classList.remove('hidden');
+        setTimeout(() => pasteInput?.focus(), 60);
+      });
+      document.getElementById('btn-close-eassets-modal').addEventListener('click', () => {
+        pasteModal.classList.add('hidden');
+      });
+      document.getElementById('btn-apply-eassets-json').addEventListener('click', () => {
+        const raw = (pasteInput?.value || '').trim();
+        if (!raw) { showToast('Cole o JSON do eAssets primeiro.', 'err'); return; }
+        const n = ingestEassetsJson(raw, 'Colagem Manual');
+        if (n > 0) {
+          pasteModal.classList.add('hidden');
+          pasteInput.value = '';
+          renderIndicatorSubPanes();
+        }
+      });
+
+      // Botão Atualizar (↻)
+      document.getElementById('btn-refresh').addEventListener('click', () => {
+        loadAllData();
+      });
+
+      // Camadas principais: IA, Wyckoff, Heatmap, EMAs, OI/LSR
+      document.getElementById('btn-ind-ai').addEventListener('click', () => {
+        if (!STATE.aiAnalyzed) {
+          triggerAiAnalysis();
+          return;
+        }
+        STATE.showAi = !STATE.showAi;
+        syncAiToggleButton();
+        applyChartMarkers();
+        renderAiPriceLines();
+        renderAiUI();
+      });
+
+      document.getElementById('btn-ind-wyckoff').addEventListener('click', (ev) => {
+        STATE.showWyckoff = !STATE.showWyckoff;
+        styleToggle(ev.currentTarget, STATE.showWyckoff, 'bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40', 'Wyckoff');
+        renderWyckoffOverlay();
+      });
+
+      document.getElementById('btn-ind-liq').addEventListener('click', (ev) => {
+        STATE.showLiquidity = !STATE.showLiquidity;
+        styleToggle(ev.currentTarget, STATE.showLiquidity, 'bg-[#f5b700]/15 text-[#f5b700] border-[#f5b700]/40', 'Heatmap');
+        renderLiquidityOverlay();
+      });
+
+      document.getElementById('btn-ind-ema').addEventListener('click', (ev) => {
+        STATE.showEma = !STATE.showEma;
+        styleToggle(ev.currentTarget, STATE.showEma, 'bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40', 'EMAs');
+        renderEmaOverlay();
+      });
+
+      document.getElementById('btn-ind-flow').addEventListener('click', (ev) => {
+        STATE.showFlow = !STATE.showFlow;
+        styleToggle(ev.currentTarget, STATE.showFlow, 'bg-[#818cf8]/15 text-[#818cf8] border-[#818cf8]/40', 'OI/LSR');
+        const wrap = document.getElementById('flow-panel-wrap');
+        if (wrap) wrap.classList.toggle('hidden', !STATE.showFlow);
+        if (STATE.showFlow) setTimeout(drawFlowCanvas, 40);
+      });
+
+      // Botão Auto (travar escala automática grudada nos candles e sub-painéis)
+      document.getElementById('btn-auto-snap').addEventListener('click', (ev) => {
+        STATE.autoSnap = !STATE.autoSnap;
+        styleToggle(ev.currentTarget, STATE.autoSnap, 'bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold', '📌 Auto');
+        if (STATE.chart) {
+          STATE.chart.priceScale('right').applyOptions({ autoScale: STATE.autoSnap });
+        }
+        STATE.subCharts.forEach((entry) => {
+          try { entry.chart.priceScale('right').applyOptions({ autoScale: STATE.autoSnap }); } catch (_) {}
+        });
+        scheduleHeatmapDraw();
+      });
+
+      // Filtro de tamanho mínimo das paredes do Heatmap
+      document.getElementById('sel-min-wall').addEventListener('change', (ev) => {
+        STATE.minWallUsd = Number(ev.target.value || 0);
+        renderLiquidityOverlay();
+      });
+
+      // Controles de Zoom (+, −, Reset ⤢)
+      const adjustZoom = (factor) => {
+        if (!STATE.chart) return;
+        const ts = STATE.chart.timeScale();
+        const range = ts.getVisibleLogicalRange();
+        if (!range) return;
+        const center = (range.from + range.to) / 2;
+        const half = ((range.to - range.from) / 2) * factor;
+        ts.setVisibleLogicalRange({ from: center - half, to: center + half });
+        scheduleHeatmapDraw();
+      };
+      document.getElementById('btn-zoom-in').addEventListener('click', () => adjustZoom(0.65));
+      document.getElementById('btn-zoom-out').addEventListener('click', () => adjustZoom(1.45));
+      document.getElementById('btn-zoom-reset').addEventListener('click', () => {
+        if (!STATE.chart) return;
+        STATE.chart.timeScale().fitContent();
+        STATE.chart.priceScale('right').applyOptions({ autoScale: true });
+        scheduleHeatmapDraw();
+      });
+
+      // Controles da Gaveta de Indicadores (Abaixo / Grudar Candles / HUD / 11 botões individuais)
+      document.getElementById('btn-toggle-subpanes').addEventListener('click', (ev) => {
+        STATE.showSubPanes = !STATE.showSubPanes;
+        ev.currentTarget.textContent = STATE.showSubPanes ? 'Abaixo: ON' : 'Abaixo: OFF';
+        ev.currentTarget.className = STATE.showSubPanes
+          ? 'px-2 py-1 rounded-lg border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition'
+          : 'px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+        renderIndicatorSubPanes();
+      });
+
+      document.getElementById('btn-toggle-glue').addEventListener('click', (ev) => {
+        STATE.glueToCandles = !STATE.glueToCandles;
+        ev.currentTarget.textContent = STATE.glueToCandles ? 'Grudar Candles: ON' : 'Grudar Candles: OFF';
+        ev.currentTarget.className = STATE.glueToCandles
+          ? 'px-2 py-1 rounded-lg border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-semibold transition'
+          : 'px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+        applyChartMarkers();
+      });
+
+      document.getElementById('btn-toggle-hud').addEventListener('click', (ev) => {
+        STATE.showHud = !STATE.showHud;
+        ev.currentTarget.textContent = STATE.showHud ? 'HUD: ON' : 'HUD: OFF';
+        ev.currentTarget.className = STATE.showHud
+          ? 'px-2 py-1 rounded-lg border bg-[#f5b700]/15 text-[#f5b700] border-[#f5b700]/40 font-semibold transition'
+          : 'px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+        renderEassetsChartOverlay();
+      });
+
+      document.getElementById('eassets-toggles-bar').addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-eas-toggle]');
+        if (!btn) return;
+        const k = btn.getAttribute('data-eas-toggle');
+        STATE.eassetsToggles[k] = !STATE.eassetsToggles[k];
+        try { localStorage.setItem('eq_tv_eassets_toggles_v2', JSON.stringify(STATE.eassetsToggles)); } catch (_) {}
+        renderEassetsToggleButtons();
+        renderIndicatorSubPanes();
+        renderEassetsChartOverlay();
+        applyChartMarkers();
+      });
+
+      document.getElementById('eassets-subpanes-wrap').addEventListener('click', (ev) => {
+        const closeBtn = ev.target.closest('[data-close-pane]');
+        if (closeBtn) {
+          const k = closeBtn.getAttribute('data-close-pane');
+          STATE.eassetsToggles[k] = false;
+          try { localStorage.setItem('eq_tv_eassets_toggles_v2', JSON.stringify(STATE.eassetsToggles)); } catch (_) {}
+          renderEassetsToggleButtons();
+          renderIndicatorSubPanes();
+          applyChartMarkers();
+          return;
+        }
+        const autoBtn = ev.target.closest('[data-auto-pane]');
+        if (autoBtn) {
+          const k = autoBtn.getAttribute('data-auto-pane');
+          const entry = STATE.subCharts.get(k);
+          if (entry) {
+            try { entry.chart.priceScale('right').applyOptions({ autoScale: true }); } catch (_) {}
+          }
+        }
+      });
+
+      document.getElementById('side-panel-ai').addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-trigger-ai]')) {
+          triggerAiAnalysis();
+          return;
+        }
+        if (ev.target.closest('[data-refine-ai]')) {
+          refineActiveAiStrategy();
+          return;
+        }
+        if (ev.target.closest('[data-save-dna]')) {
+          saveCurrentRefinedDna();
+          return;
+        }
+        if (ev.target.closest('[data-clear-dnas]')) {
+          clearSavedDnas();
+          return;
+        }
+        const revBtn = ev.target.closest('[data-revert-parent]');
+        if (revBtn && STATE._lastFeatures) {
+          const pid = revBtn.getAttribute('data-revert-parent');
+          const parentStrat = STATE.aiStrategies.find((s) => s.id === pid);
+          if (parentStrat) applySelectedAiStrategy(parentStrat, STATE._lastFeatures);
+          return;
+        }
+        const limBtn = ev.target.closest('[data-candle-limit]');
+        if (limBtn) {
+          const newLim = Number(limBtn.getAttribute('data-candle-limit')) || 500;
+          if (newLim !== STATE.candleLimit) {
+            STATE.candleLimit = newLim;
+            STATE.autoReRunAi = STATE.aiAnalyzed;
+            loadAllData();
+          }
+          return;
+        }
+        const modeBtn = ev.target.closest('[data-ai-mode]');
+        if (modeBtn) {
+          STATE.aiMode = modeBtn.getAttribute('data-ai-mode');
+          if (STATE.aiAnalyzed) runAiHistoricalEngine();
+          else renderAiUI();
+          return;
+        }
+        const stratBtn = ev.target.closest('[data-select-strat]');
+        if (stratBtn && STATE._lastFeatures) {
+          const sid = stratBtn.getAttribute('data-select-strat');
+          const found = STATE.aiStrategies.find((s) => s.id === sid);
+          if (found) applySelectedAiStrategy(found, STATE._lastFeatures);
+        }
+      });
+
+      // Eventos vindos do Userscript v9.4 (eAssets + CoinGlass)
+      window.addEventListener('eq94:eassets-data', (ev) => {
+        if (ev?.detail) {
+          ingestEassetsJson(ev.detail, ev.detail.setup || 'Userscript Bridge');
+          renderIndicatorSubPanes();
+        }
+      });
+
+      window.addEventListener('eq93:liquidity-pack', (ev) => {
+        const pack = ev?.detail;
+        if (!pack || !Array.isArray(pack.walls)) return;
+        STATE.cgPack = pack;
+        const cgBadge = document.getElementById('hdr-cg-badge');
+        if (cgBadge) cgBadge.classList.remove('hidden');
+        if (normSym(pack.symbol) === STATE.symbol) {
+          STATE.walls = mergeCoinGlassWalls(STATE.walls, pack);
+          renderLiquidityOverlay();
+        }
+      });
+
+      // Painel lateral mobile + abas
+      const sidebar = document.getElementById('right-sidebar');
+      document.getElementById('btn-toggle-sidebar').addEventListener('click', () => sidebar.classList.toggle('hidden'));
+      document.getElementById('btn-close-sidebar').addEventListener('click', () => sidebar.classList.add('hidden'));
+
+      document.querySelectorAll('.side-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const t = btn.getAttribute('data-side-tab');
+          document.querySelectorAll('.side-tab-btn').forEach((b) => {
+            b.className = b === btn
+              ? 'side-tab-btn px-2 py-1 rounded bg-cyan-500/20 text-cyan-300'
+              : 'side-tab-btn px-2 py-1 rounded text-slate-400 hover:text-white';
+          });
+          document.getElementById('side-panel-ai').classList.toggle('hidden', t !== 'ai');
+          document.getElementById('side-panel-walls').classList.toggle('hidden', t !== 'walls');
+          document.getElementById('side-panel-signals').classList.toggle('hidden', t !== 'signals');
+          document.getElementById('side-panel-watchlist').classList.toggle('hidden', t !== 'watchlist');
+        });
+      });
+
+      document.getElementById('side-panel-watchlist').addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-wl-sym]');
+        if (!btn) return;
+        STATE.symbol = normSym(btn.getAttribute('data-wl-sym'));
+        if (window.innerWidth < 1024) sidebar.classList.add('hidden');
+        loadAllData();
+      });
+
+      window.addEventListener('resize', () => {
+        if (STATE.showFlow) drawFlowCanvas();
+        scheduleHeatmapDraw();
+      });
+    }
+
+    async function boot() {
+      bindEvents();
+      renderEassetsToggleButtons();
+
+      // Restaura último JSON do eAssets salvo no navegador (se existir)
+      try {
+        const cached = JSON.parse(localStorage.getItem('eq_tv_eassets_cache') || 'null');
+        if (cached && cached.data && Object.keys(cached.data).length) {
+          STATE.eassetsMap = cached.data;
+          STATE.eassetsMeta = cached.meta || { count: Object.keys(cached.data).length };
+          const b = document.getElementById('eassets-count-badge');
+          if (b) {
+            b.textContent = `(${Object.keys(cached.data).length})`;
+            b.className = 'text-emerald-400 font-extrabold';
+          }
+        }
+      } catch (_) {}
+
+      const ok = await ensureChartLib();
+      if (!ok) {
+        showToast('Erro ao carregar biblioteca TradingView. Verifique a internet.', 'err');
+        return;
+      }
+      initChart();
+      loadAllData();
+    }
+
+    window.addEventListener('load', boot);
+  })();
+  </script>
+</body>
+</html>
