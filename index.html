@@ -3946,5 +3946,358 @@
   }, 700);
 })();
 </script>
+<!-- ======================================================================= -->
+<!-- MURAL NEON MULTI-GRÁFICOS EM TEMPO REAL (TESTE VISUAL + LIVE CANDLES)   -->
+<!-- ======================================================================= -->
+<script>
+(function () {
+  'use strict';
+
+  const DEFAULT_SYMS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BCHUSDT'];
+
+  function loadSymbols() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('eq_live_wall_syms') || 'null');
+      if (Array.isArray(parsed)) {
+        const clean = parsed
+          .map((s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''))
+          .filter(Boolean);
+        return [...new Set(clean)];
+      }
+    } catch (_) {}
+    return DEFAULT_SYMS.slice();
+  }
+
+  const LIVE_WALL = {
+    symbols: loadSymbols(),
+    tf: '1m',
+    data: new Map(), // symbol -> { candles: [] }
+    ws: null,
+    reconnectTimer: null,
+    bootId: 0
+  };
+
+  function saveSymbols() {
+    try { localStorage.setItem('eq_live_wall_syms', JSON.stringify(LIVE_WALL.symbols)); } catch (_) {}
+  }
+
+  function fmtP(p) {
+    if (!Number.isFinite(p) || p <= 0) return '--';
+    if (p >= 1000) return p.toFixed(1);
+    if (p >= 10) return p.toFixed(2);
+    if (p >= 1) return p.toFixed(3);
+    return p.toFixed(5);
+  }
+
+  function mountNeonWall() {
+    const main = document.querySelector('main') || document.body;
+    if (!main || document.getElementById('neon-live-wall')) return;
+
+    const section = document.createElement('section');
+    section.id = 'neon-live-wall';
+    section.className = 'mb-5 rounded-2xl p-3.5 sm:p-4 border-2 border-fuchsia-500/70 bg-gradient-to-br from-[#140a26] via-[#0b1226] to-[#061822] shadow-[0_0_28px_rgba(217,70,239,0.22)] space-y-3';
+    section.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded-full bg-fuchsia-500 text-slate-950 font-mono text-[10px] font-black tracking-wider animate-pulse">● AO VIVO</span>
+          <h2 class="text-sm sm:text-base font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-fuchsia-300 via-cyan-300 to-emerald-300">
+            MURAL MULTI-GRÁFICOS EM TEMPO REAL
+          </h2>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <div class="flex items-center gap-1 bg-slate-950/80 p-1 rounded-lg border border-fuchsia-500/30 text-[11px] font-mono">
+            ${['1m', '5m', '15m'].map((t) => `
+              <button type="button" data-wall-tf="${t}" class="px-2 py-0.5 rounded font-bold transition ${
+                t === LIVE_WALL.tf ? 'bg-fuchsia-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              }">${t}</button>
+            `).join('')}
+          </div>
+
+          <form id="wall-add-form" class="flex items-center gap-1">
+            <input id="wall-add-input" type="text" autocapitalize="characters" autocomplete="off" placeholder="+ Moeda (ex: SUI)" class="w-28 sm:w-32 px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-500/40 text-xs font-mono text-white placeholder-slate-500 uppercase focus:outline-none focus:border-fuchsia-400" />
+            <button type="submit" class="px-2.5 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs">+</button>
+          </form>
+        </div>
+      </div>
+
+      <div id="wall-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+    `;
+
+    main.prepend(section);
+
+    section.addEventListener('click', (ev) => {
+      const tfBtn = ev.target.closest('[data-wall-tf]');
+      if (tfBtn) {
+        const nextTf = tfBtn.getAttribute('data-wall-tf');
+        if (nextTf === LIVE_WALL.tf) return;
+        LIVE_WALL.tf = nextTf;
+        LIVE_WALL.data.clear();
+        section.querySelectorAll('[data-wall-tf]').forEach((b) => {
+          b.className = b === tfBtn
+            ? 'px-2 py-0.5 rounded font-bold transition bg-fuchsia-500 text-slate-950'
+            : 'px-2 py-0.5 rounded font-bold transition text-slate-300 hover:text-white';
+        });
+        renderWallCards();
+        bootWallStreams();
+        return;
+      }
+
+      const rmBtn = ev.target.closest('[data-wall-rm]');
+      if (rmBtn) {
+        const sym = rmBtn.getAttribute('data-wall-rm');
+        LIVE_WALL.symbols = LIVE_WALL.symbols.filter((s) => s !== sym);
+        LIVE_WALL.data.delete(sym);
+        saveSymbols();
+        renderWallCards();
+        bootWallStreams();
+      }
+    });
+
+    document.getElementById('wall-add-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const inp = document.getElementById('wall-add-input');
+      let sym = (inp.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!sym) return;
+      if (!sym.endsWith('USDT') && !sym.endsWith('USDC')) sym += 'USDT';
+      if (!LIVE_WALL.symbols.includes(sym)) {
+        LIVE_WALL.symbols.push(sym);
+        saveSymbols();
+        renderWallCards();
+        bootWallStreams();
+      }
+      inp.value = '';
+    });
+  }
+
+  function renderWallCards() {
+    const grid = document.getElementById('wall-cards-grid');
+    if (!grid) return;
+
+    if (!LIVE_WALL.symbols.length) {
+      grid.innerHTML = '<p class="col-span-full text-center text-xs font-mono text-slate-400 py-6">Nenhuma moeda no mural. Use o campo “+ Moeda” para adicionar.</p>';
+      return;
+    }
+
+    grid.innerHTML = LIVE_WALL.symbols.map((sym) => `
+      <div class="rounded-xl bg-[#070d1a]/95 border border-slate-800 hover:border-cyan-500/50 p-2.5 flex flex-col gap-2 transition">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+            <strong class="font-mono text-xs font-extrabold text-white truncate">${sym}</strong>
+            <span class="text-[10px] font-mono text-fuchsia-300">${LIVE_WALL.tf}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="wall-price-${sym}" class="font-mono text-xs font-extrabold text-cyan-300">$--</span>
+            <button type="button" data-wall-rm="${sym}" title="Remover" class="text-slate-500 hover:text-rose-400 text-xs font-bold">✕</button>
+          </div>
+        </div>
+        <div class="relative w-full h-32 bg-[#040812] rounded-lg border border-slate-800/80 overflow-hidden">
+          <canvas id="wall-canvas-${sym}" class="w-full h-full block"></canvas>
+          <span id="wall-status-${sym}" class="absolute inset-0 flex items-center justify-center text-[10px] font-mono text-slate-500 pointer-events-none">Carregando...</span>
+        </div>
+      </div>
+    `).join('');
+
+    LIVE_WALL.symbols.forEach(drawMiniCandles);
+  }
+
+  function setCardStatus(sym, text) {
+    const el = document.getElementById(`wall-status-${sym}`);
+    if (!el) return;
+    el.textContent = text || '';
+    el.style.display = text ? '' : 'none';
+  }
+
+  function drawMiniCandles(sym) {
+    const canvas = document.getElementById(`wall-canvas-${sym}`);
+    const entry = LIVE_WALL.data.get(sym);
+    if (!canvas || !canvas.parentElement || !entry || entry.candles.length < 3) return;
+
+    const rect = canvas.parentElement.getBoundingClientRect();
+    if (rect.width < 20 || rect.height < 20) return;
+
+    setCardStatus(sym, '');
+
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    const W = rect.width;
+    const H = rect.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const candles = entry.candles.slice(-36);
+    let minV = Math.min(...candles.map((c) => c.l));
+    let maxV = Math.max(...candles.map((c) => c.h));
+    const pad = (maxV - minV) * 0.12 || maxV * 0.002;
+    minV -= pad;
+    maxV += pad;
+
+    const padL = 6, padR = 6, padT = 8, padB = 8;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const yOf = (v) => padT + ((maxV - v) / (maxV - minV)) * plotH;
+    const stepX = plotW / candles.length;
+    const bodyW = Math.max(2, Math.min(7, stepX * 0.65));
+
+    candles.forEach((c, i) => {
+      const cx = padL + i * stepX + stepX / 2;
+      const up = c.c >= c.o;
+      const color = up ? '#10b981' : '#f43f5e';
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(cx, yOf(c.h));
+      ctx.lineTo(cx, yOf(c.l));
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      const yO = yOf(c.o);
+      const yC = yOf(c.c);
+      ctx.fillRect(cx - bodyW / 2, Math.min(yO, yC), bodyW, Math.max(1.5, Math.abs(yC - yO)));
+    });
+
+    // Linha tracejada do preço atual em tempo real
+    const last = candles[candles.length - 1];
+    const yLast = yOf(last.c);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(padL, yLast);
+    ctx.lineTo(W - padR, yLast);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const priceEl = document.getElementById(`wall-price-${sym}`);
+    if (priceEl) {
+      priceEl.textContent = `$${fmtP(last.c)}`;
+      priceEl.className = `font-mono text-xs font-extrabold ${last.c >= last.o ? 'text-emerald-400' : 'text-rose-400'}`;
+    }
+  }
+
+  async function loadInitialHistory(sym, bootId) {
+    const tf = LIVE_WALL.tf;
+    try {
+      const res = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=40`);
+      if (bootId !== LIVE_WALL.bootId || tf !== LIVE_WALL.tf) return;
+      if (!res.ok) {
+        if (!LIVE_WALL.data.has(sym)) setCardStatus(sym, 'Par não encontrado na Binance Futures');
+        return;
+      }
+      const raw = await res.json();
+      if (bootId !== LIVE_WALL.bootId || tf !== LIVE_WALL.tf || !Array.isArray(raw)) return;
+      LIVE_WALL.data.set(sym, {
+        candles: raw.map((k) => ({
+          t: k[0],
+          o: parseFloat(k[1]),
+          h: parseFloat(k[2]),
+          l: parseFloat(k[3]),
+          c: parseFloat(k[4])
+        }))
+      });
+      drawMiniCandles(sym);
+    } catch (_) {
+      if (!LIVE_WALL.data.has(sym)) setCardStatus(sym, 'Sem conexão');
+    }
+  }
+
+  function closeSocket() {
+    clearTimeout(LIVE_WALL.reconnectTimer);
+    LIVE_WALL.reconnectTimer = null;
+    if (LIVE_WALL.ws) {
+      const old = LIVE_WALL.ws;
+      LIVE_WALL.ws = null;
+      old.onmessage = null;
+      old.onclose = null;
+      old.onerror = null;
+      try { old.close(); } catch (_) {}
+    }
+  }
+
+  function connectCombinedWebSocket() {
+    closeSocket();
+    if (!LIVE_WALL.symbols.length) return;
+
+    const tf = LIVE_WALL.tf;
+    const streams = LIVE_WALL.symbols.map((s) => `${s.toLowerCase()}@kline_${tf}`).join('/');
+    let ws;
+    try {
+      ws = new WebSocket(`wss://fstream.binance.com/stream?streams=${streams}`);
+    } catch (_) {
+      return;
+    }
+    LIVE_WALL.ws = ws;
+
+    ws.onmessage = (ev) => {
+      if (ws !== LIVE_WALL.ws || tf !== LIVE_WALL.tf) return;
+      try {
+        const msg = JSON.parse(ev.data);
+        const k = msg?.data?.k;
+        const sym = msg?.data?.s;
+        if (!k || !sym || !LIVE_WALL.symbols.includes(sym)) return;
+
+        let entry = LIVE_WALL.data.get(sym);
+        if (!entry) {
+          entry = { candles: [] };
+          LIVE_WALL.data.set(sym, entry);
+        }
+
+        const candle = {
+          t: k.t,
+          o: parseFloat(k.o),
+          h: parseFloat(k.h),
+          l: parseFloat(k.l),
+          c: parseFloat(k.c)
+        };
+
+        const arr = entry.candles;
+        if (arr.length > 0 && arr[arr.length - 1].t === candle.t) {
+          arr[arr.length - 1] = candle;
+        } else {
+          arr.push(candle);
+          if (arr.length > 45) arr.shift();
+        }
+
+        drawMiniCandles(sym);
+      } catch (_) {}
+    };
+
+    // Reconecta automaticamente (Safari/iPhone derruba o socket em segundo plano)
+    ws.onclose = () => {
+      if (ws !== LIVE_WALL.ws) return;
+      LIVE_WALL.ws = null;
+      clearTimeout(LIVE_WALL.reconnectTimer);
+      LIVE_WALL.reconnectTimer = setTimeout(bootWallStreams, 3000);
+    };
+  }
+
+  async function bootWallStreams() {
+    const bootId = ++LIVE_WALL.bootId;
+    closeSocket();
+    await Promise.all(LIVE_WALL.symbols.map((s) => loadInitialHistory(s, bootId)));
+    if (bootId !== LIVE_WALL.bootId) return;
+    connectCombinedWebSocket();
+  }
+
+  window.addEventListener('resize', () => {
+    LIVE_WALL.symbols.forEach(drawMiniCandles);
+  });
+
+  // Ao voltar para a aba, recarrega histórico e reabre o stream se tiver caído
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !LIVE_WALL.ws) bootWallStreams();
+  });
+
+  setTimeout(() => {
+    mountNeonWall();
+    renderWallCards();
+    bootWallStreams();
+  }, 400);
+})();
+</script>
 </body>
 </html>
