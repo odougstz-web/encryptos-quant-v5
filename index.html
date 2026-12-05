@@ -1636,30 +1636,57 @@
             ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40'
             : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800';
       }
-      if (btn) btn.textContent = s.enabled ? '⏸️ Pausar Loop' : '▶️ Ligar Loop';
+      if (btn) {
+        btn.textContent = s.enabled ? '⏸️ Pausar Loop' : '▶️ Ligar Loop';
+        btn.className = s.enabled
+          ? 'px-3 py-1.5 rounded-xl bg-[#ff4d6d]/15 hover:bg-[#ff4d6d]/25 text-[#ff4d6d] border border-[#ff4d6d]/40 font-extrabold transition'
+          : 'px-3 py-1.5 rounded-xl bg-[#00d992]/15 hover:bg-[#00d992]/25 text-[#00d992] border border-[#00d992]/40 font-extrabold transition';
+      }
       if (meta) {
-        const lastTxt = s.lastRunTs ? `Último ciclo #${s.cycleCount || 0}: ${new Date(s.lastRunTs).toLocaleTimeString('pt-BR')} (${s.lastEvaluatedCount || 0} pares)` : 'Aguardando 1º ciclo';
-        meta.textContent = `TF ${String(s.tf || '5m').toUpperCase()} · Corte A+ ≥ ${s.minScoreAPlus || 74} pts · ${lastTxt}`;
+        const lastTxt = s.lastRunTs ? `Último ciclo: ${new Date(s.lastRunTs).toLocaleTimeString('pt-BR')} (${s.lastEvaluatedCount || 0} pares)` : 'Aguardando 1º ciclo';
+        meta.textContent = `TF ${String(s.tf || '5m').toUpperCase()} • Score ≥ ${s.minScoreAPlus || 74} • ${lastTxt}`;
       }
       if (logEl) {
         if (Array.isArray(s.recentHits) && s.recentHits.length) {
-          logEl.innerHTML = s.recentHits.slice(0, 4).map((h) => {
-            const hr = new Date(h.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-            return `<div class="flex items-center justify-between py-0.5"><span class="text-[#edf2f7]"><strong class="text-[#00d992]">${h.symbol}</strong> (${h.plan?.side || 'LONG'} · Score ${h.score} · Q:${h.indicativeQty || 0})</span><span class="text-[10px] text-[#7c8b9e]">${hr}</span></div>`;
-          }).join('');
+          logEl.innerHTML = s.recentHits.slice(0, 5).map((h) => `
+            <div class="flex items-center justify-between py-1 border-b border-terminal-800/60 last:border-0">
+              <span class="text-[#00d992] font-bold">${h.symbol} (${h.plan?.side || 'LONG'} • ${h.score}pts)</span>
+              <span class="text-[#7c8b9e]">${new Date(h.ts).toLocaleTimeString('pt-BR')}</span>
+            </div>
+          `).join('');
         } else if (Array.isArray(s.auditLog) && s.auditLog.length) {
           logEl.textContent = s.auditLog[0].msg;
+        } else {
+          logEl.textContent = 'Nenhum sinal A+ disparado pelo loop neste turno ainda.';
         }
       }
     }
 
-    window.toggleAutoScannerLoop = () => autoLoopCtrl?.toggleEnabled?.();
-    window.runAutoScannerLoopNow = () => autoLoopCtrl?.runCycleNow?.(true);
+    window.toggleAutoScannerLoop = () => {
+      if (!autoLoopCtrl) {
+        showToast('⚠️ Módulo js/auto-scanner-loop.js não carregou. Confirme a pasta js/ no GitHub.', 'warn');
+        return;
+      }
+      autoLoopCtrl.toggleEnabled();
+    };
+    window.runAutoScannerLoopNow = () => {
+      if (!autoLoopCtrl) {
+        showToast('⚠️ Módulo js/auto-scanner-loop.js não carregou. Confirme a pasta js/ no GitHub.', 'warn');
+        return;
+      }
+      autoLoopCtrl.runCycleNow(true);
+    };
     window.handleAutoLoopIntervalChange = (val) => autoLoopCtrl?.updateConfig?.({ intervalSec: Number(val) || 180 });
     window.handleAutoLoopTfChange = (val) => autoLoopCtrl?.updateConfig?.({ tf: String(val || '5m') });
 
     function initAutoLoopBridge() {
-      if (!window.EncryptosAutoLoop || autoLoopCtrl) return;
+      if (!window.EncryptosAutoLoop || autoLoopCtrl) {
+        if (!window.EncryptosAutoLoop) {
+          const meta = document.getElementById('autoLoopMetaText');
+          if (meta) meta.textContent = '⚠️ Aguardando js/auto-scanner-loop.js e js/backtest-engine.js na pasta js/ do GitHub Pages.';
+        }
+        return;
+      }
       autoLoopCtrl = new window.EncryptosAutoLoop.AutoScannerLoopController(() => ({
         validAssets: state.validAssets,
         getRawAsset: (sym) => state.rawSymbolsMap[normSym(sym)] || null,
