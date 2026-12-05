@@ -540,9 +540,20 @@
       };
 
       try {
-        updateProg(`Baixando benchmark BTCUSDT (${STATE.tf.toUpperCase()})...`, 4);
-        const btcRaw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${STATE.tf}&limit=${STATE.limit}`);
+        updateProg(`Baixando benchmark BTCUSDT + Funding Rates (${STATE.tf.toUpperCase()})...`, 4);
+        const [btcRaw, premList] = await Promise.all([
+          fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${STATE.tf}&limit=${STATE.limit}`),
+          fetchJson('https://fapi.binance.com/fapi/v1/premiumIndex')
+        ]);
         const btcCandles = Array.isArray(btcRaw) ? btcRaw.map(mapBinanceKline) : [];
+        const fundingMap = new Map();
+        if (Array.isArray(premList)) {
+          for (const it of premList) {
+            if (it?.symbol && it.lastFundingRate !== undefined) {
+              fundingMap.set(it.symbol.toUpperCase(), parseFloat(it.lastFundingRate));
+            }
+          }
+        }
 
         const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
         const derivPeriod = periodMap[STATE.tf] || '15m';
@@ -584,6 +595,7 @@
               btcCandles: sym === 'BTCUSDT' ? candles : btcCandles,
               oiPoints,
               lsrPoints,
+              fundingRate: fundingMap.get(sym) ?? null,
               eassetsSnapshot: STATE.eassetsMap[sym] || null,
               savedDnaSpecs: savedDna
             });
