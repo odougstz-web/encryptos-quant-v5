@@ -39,6 +39,109 @@
   });
 
   /* =========================================================================
+   * 2. FUNÇÕES AUXILIARES & INDICADORES BASE (RESTAURADAS)
+   * ========================================================================= */
+  function normSym(raw) {
+    let s = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (s && !s.endsWith('USDT') && !s.endsWith('USDC')) s += 'USDT';
+    return s || 'BTCUSDT';
+  }
+
+  function fmtPrice(p) {
+    if (!Number.isFinite(p) || p <= 0) return '--';
+    if (p >= 10000) return p.toFixed(1);
+    if (p >= 100) return p.toFixed(2);
+    if (p >= 1) return p.toFixed(3);
+    if (p >= 0.01) return p.toFixed(5);
+    return p.toFixed(6);
+  }
+
+  function fmtUsd(v) {
+    if (!Number.isFinite(v)) return '--';
+    const abs = Math.abs(v);
+    const sign = v < 0 ? '-' : '';
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(0)}K`;
+    return `${sign}$${abs.toFixed(0)}`;
+  }
+
+  function calcEmaValues(values, period) {
+    if (!Array.isArray(values) || !values.length) return [];
+    const k = 2 / (period + 1);
+    const out = new Array(values.length);
+    let ema = values[0];
+    for (let i = 0; i < values.length; i++) {
+      ema = i === 0 ? values[i] : values[i] * k + ema * (1 - k);
+      out[i] = ema;
+    }
+    return out;
+  }
+
+  function calcRsiValues(closes, period = 14) {
+    const out = new Array(closes.length).fill(50);
+    if (!closes || closes.length < 2) return out;
+    let avgGain = 0;
+    let avgLoss = 0;
+    for (let i = 1; i < closes.length; i++) {
+      const diff = closes[i] - closes[i - 1];
+      const gain = diff > 0 ? diff : 0;
+      const loss = diff < 0 ? -diff : 0;
+      if (i <= period) {
+        avgGain = (avgGain * (i - 1) + gain) / i;
+        avgLoss = (avgLoss * (i - 1) + loss) / i;
+      } else {
+        avgGain = (avgGain * (period - 1) + gain) / period;
+        avgLoss = (avgLoss * (period - 1) + loss) / period;
+      }
+      const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+      out[i] = Number((100 - 100 / (1 + rs)).toFixed(2));
+    }
+    return out;
+  }
+
+  function calcAtrValues(candles, period = 14) {
+    const out = new Array(candles.length).fill(0);
+    if (!candles || !candles.length) return out;
+    out[0] = Math.max(candles[0].high - candles[0].low, candles[0].close * 0.002);
+    for (let i = 1; i < candles.length; i++) {
+      const tr = Math.max(
+        candles[i].high - candles[i].low,
+        Math.abs(candles[i].high - candles[i - 1].close),
+        Math.abs(candles[i].low - candles[i - 1].close)
+      );
+      out[i] = i < period
+        ? ((out[i - 1] * (i - 1) + tr) / i)
+        : ((out[i - 1] * (period - 1) + tr) / period);
+    }
+    return out;
+  }
+
+  function readEassetsScalar(symObj, baseKey, tf) {
+    if (!symObj || typeof symObj !== 'object') return null;
+    if (baseKey.includes(':') && symObj[baseKey] !== undefined && symObj[baseKey] !== null) {
+      const raw = symObj[baseKey];
+      const last = Array.isArray(raw) ? raw[raw.length - 1] : raw;
+      const n = Number(last);
+      return Number.isFinite(n) ? n : null;
+    }
+    const tfMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1D', '1D': '1D' };
+    const mapped = tf ? (tfMap[tf] || tf) : null;
+    const candidates = mapped
+      ? [`${baseKey}:${mapped}`, `${baseKey}:${tf}`, `${baseKey}:5m`, `${baseKey}:1m`, `${baseKey}:4h`, baseKey]
+      : [baseKey, `${baseKey}:5m`, `${baseKey}:1m`, `${baseKey}:4h`];
+    for (const ck of candidates) {
+      if (symObj[ck] !== undefined && symObj[ck] !== null) {
+        const raw = symObj[ck];
+        const last = Array.isArray(raw) ? raw[raw.length - 1] : raw;
+        const n = Number(last);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+    return null;
+  }
+
+  /* =========================================================================
    * 3. MATRIZ DE FEATURES VELA A VELA v2.0 (CVD + COMPRESSÃO + BTC + ANTI-TRAP)
    * ========================================================================= */
   function buildFeatureMatrix(ctx = {}) {
