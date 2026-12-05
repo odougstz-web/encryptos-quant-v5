@@ -1275,6 +1275,460 @@
 
     window.addEventListener('load', boot);
   })();
+    <!-- ... existing code ... -->
+  <!-- TOAST DE NOTIFICAÇÕES (Sem alert/confirm) -->
+  <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-2 pointer-events-none max-w-xs"></div>
+
+  <!-- MODAL RÁPIDO PARA COLAR JSON DO EASSETS DIRETO NO GRÁFICO (FALLBACK iOS) -->
+  <div id="eassets-paste-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4">
+    <div class="w-full max-w-lg bg-[#131722] border border-[#2a2e39] rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <span class="font-mono text-xs font-extrabold text-cyan-300">⚡ Colar JSON do eAssets no Gráfico</span>
+        <button id="btn-close-eassets-modal" type="button" class="px-2 py-1 rounded-lg bg-[#1e222d] text-slate-300 text-xs font-bold">✕</button>
+      </div>
+      <textarea id="eassets-paste-input" rows="5" placeholder="Cole aqui o JSON do eAssets (mode: rows ou full)..."
+        class="w-full rounded-xl bg-[#0b0e14] border border-[#2a2e39] focus:border-cyan-400 p-2.5 text-xs font-mono text-white outline-none select-text"></textarea>
+      <div class="flex items-center justify-end gap-2">
+        <button id="btn-apply-eassets-json" type="button" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">
+          Plotar Dados no Gráfico
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+<!-- ... existing code ... -->
+        <div class="flex items-center gap-0.5 bg-[#0b0e14] p-0.5 rounded-lg border border-[#2a2e39]">
+          <button id="btn-zoom-in" type="button" title="Zoom +" class="px-2 py-0.5 rounded hover:bg-[#1e222d] text-white font-mono font-bold text-xs">+</button>
+          <button id="btn-zoom-out" type="button" title="Zoom -" class="px-2 py-0.5 rounded hover:bg-[#1e222d] text-white font-mono font-bold text-xs">−</button>
+          <button id="btn-zoom-reset" type="button" title="Resetar Escala" class="px-2 py-0.5 rounded hover:bg-[#1e222d] text-cyan-300 font-mono font-bold text-xs">⤢</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Linha 3: Botões Individuais ON/OFF para cada dado do eAssets -->
+    <div class="flex items-center justify-between gap-2 overflow-x-auto pb-0.5 pt-0.5 border-t border-[#2a2e39]/70 [&::-webkit-scrollbar]:hidden">
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-open-eassets-paste" type="button" class="px-2 py-1 rounded-lg bg-[#1e222d] hover:bg-[#2a2e39] border border-cyan-500/40 font-mono text-[10px] font-extrabold text-cyan-300 transition">
+          ⚡ eAssets <span id="eassets-count-badge" class="text-slate-400">(0)</span>
+        </button>
+        <div id="eassets-toggles-bar" class="flex items-center gap-1 font-mono text-[10px] font-bold"></div>
+      </div>
+      <span id="hdr-cg-badge" class="hidden shrink-0 px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono text-[10px] font-extrabold">
+        🧲 COINGLASS SYNC
+      </span>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+<!-- ... existing code ... -->
+      <!-- CONTAINER DO GRÁFICO TRADINGVIEW -->
+      <div class="relative flex-1 min-h-[240px] w-full overflow-hidden">
+        <!-- Legenda Flutuante OHLCV estilo TradingView -->
+        <div id="tv-ohlc-legend" class="pointer-events-none absolute top-2 left-2.5 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono bg-[#0b0e14]/75 backdrop-blur-sm px-2 py-1 rounded-lg border border-[#2a2e39]/60 max-w-[92%]">
+          <span id="leg-sym" class="font-extrabold text-white">BTCUSDT • 15M</span>
+          <span id="leg-ohlc" class="text-slate-300">O:-- H:-- L:-- C:--</span>
+          <span id="leg-ema" class="text-[10px] hidden sm:inline">
+            <span class="text-cyan-400">EMA9</span> / <span class="text-purple-400">EMA21</span>
+          </span>
+        </div>
+
+        <!-- HUD FLUTUANTE DOS DADOS EASSETS PLOTADOS NO GRÁFICO (CONTROLADO POR CADA BOTÃO) -->
+        <div id="eassets-chart-hud" class="hidden pointer-events-none absolute top-10 left-2.5 z-10 flex flex-col gap-1 max-w-[92%] sm:max-w-[520px] font-mono text-[10px]"></div>
+
+        <!-- Status Flutuante de Carregamento -->
+<!-- ... existing code ... -->
+    const DEFAULT_WL = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BCHUSDT', 'SUIUSDT', 'AVAUSDT', 'LINKUSDT', 'DOGEUSDT'];
+
+    // Definição de cada métrica do eAssets com botão individual ON/OFF
+    const EASSETS_METRICS = [
+      { key: 'ema_trend', label: 'EMA Trend', color: 'text-cyan-300 border-cyan-500/50 bg-cyan-500/15' },
+      { key: 'rsi', label: 'RSI', color: 'text-violet-300 border-violet-500/50 bg-violet-500/15' },
+      { key: 'trades_second', label: 'TPS', color: 'text-sky-300 border-sky-500/50 bg-sky-500/15' },
+      { key: 'trades_minute', label: 'Trd/Min', color: 'text-blue-300 border-blue-500/50 bg-blue-500/15' },
+      { key: 'trades_level', label: 'Trd Lvl', color: 'text-amber-300 border-amber-500/50 bg-amber-500/15' },
+      { key: 'exp', label: 'EXP USD', color: 'text-emerald-300 border-emerald-500/50 bg-emerald-500/15' },
+      { key: 'exp_btc', label: 'EXP BTC', color: 'text-teal-300 border-teal-500/50 bg-teal-500/15' },
+      { key: 'range_level', label: 'Range R4/R5', color: 'text-orange-300 border-orange-500/50 bg-orange-500/15' },
+      { key: 'lsr', label: 'LSR', color: 'text-rose-300 border-rose-500/50 bg-rose-500/15' },
+      { key: 'oi', label: 'OI Trend', color: 'text-lime-300 border-lime-500/50 bg-lime-500/15' },
+      { key: 'daily', label: '1D Var/Trd', color: 'text-fuchsia-300 border-fuchsia-500/50 bg-fuchsia-500/15' }
+    ];
+
+    function loadEassetsToggles() {
+      const defaults = {};
+      EASSETS_METRICS.forEach((m) => { defaults[m.key] = true; });
+      try {
+        const saved = JSON.parse(localStorage.getItem('eq_tv_eassets_toggles') || 'null');
+        if (saved && typeof saved === 'object') return { ...defaults, ...saved };
+      } catch (_) {}
+      return defaults;
+    }
+
+    function getInitialSymbol() {
+<!-- ... existing code ... -->
+      liqLines: [],
+      wyckoffLines: [],
+      eassetsLines: [],
+
+      candles: [],
+      walls: [],
+      cgPack: null,
+      eassetsMap: {},
+      eassetsMeta: null,
+      eassetsToggles: loadEassetsToggles(),
+      markers: [],
+      wyckoffBox: { high: 0, low: 0 },
+<!-- ... existing code ... -->
+      const topAsks = all.filter((x) => x.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 14);
+      const topBids = all.filter((x) => x.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 14);
+      return [...topAsks, ...topBids];
+    }
+
+    // Mescla ordens vindas do CoinGlass (Userscript) com o Book 4-Ex sem duplicar
+    function mergeCoinGlassWalls(baseWalls, cgPack) {
+      if (!cgPack || cgPack.symbol !== STATE.symbol || !Array.isArray(cgPack.walls)) return baseWalls;
+      const merged = [...baseWalls];
+      for (const w of cgPack.walls) {
+        if (!Number.isFinite(w.price) || !Number.isFinite(w.usd)) continue;
+        merged.push({
+          price: w.price,
+          usd: w.usd,
+          side: w.side,
+          distPct: w.distPct ?? ((w.price - (cgPack.refPrice || w.price)) / (cgPack.refPrice || 1)) * 100,
+          mkt: 'CG'
+        });
+      }
+      const asks = merged.filter((x) => x.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 16);
+      const bids = merged.filter((x) => x.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 16);
+      return [...asks, ...bids];
+    }
+
+    function renderLiquidityOverlay() {
+<!-- ... existing code ... -->
+      renderSignalsSidebar();
+    }
+
+    /* ---------------------------------------------------------------------
+     * E2. PLOTAGEM DOS DADOS DO EASSETS NO GRÁFICO (1 BOTÃO ON/OFF POR DADO)
+     * --------------------------------------------------------------------- */
+    function readEassetsVal(obj, key) {
+      if (!obj || !(key in obj)) return null;
+      const v = obj[key];
+      if (v === null || v === undefined) return null;
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+      if (Array.isArray(v) && v.length) {
+        const last = v[v.length - 1];
+        const n = Array.isArray(last) ? parseFloat(last[last.length - 1]) : parseFloat(last);
+        return Number.isFinite(n) ? n : null;
+      }
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function fmtNum(v, dec = 2, signed = false) {
+      if (v === null || !Number.isFinite(v)) return '--';
+      return `${signed && v > 0 ? '+' : ''}${v.toFixed(dec)}`;
+    }
+
+    function ingestEassetsJson(rawInput, sourceLabel = 'eAssets') {
+      try {
+        const parsed = typeof rawInput === 'string' ? JSON.parse(rawInput) : rawInput;
+        if (!parsed || typeof parsed !== 'object') return 0;
+        const container = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+        const nextMap = {};
+        let count = 0;
+
+        for (const [rawKey, val] of Object.entries(container)) {
+          if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+          const sym = normSym(rawKey);
+          if (!sym || sym.length < 4) continue;
+          if (readEassetsVal(val, 'price') !== null || readEassetsVal(val, 'price:1m') !== null || readEassetsVal(val, 'trades_second:1m') !== null) {
+            nextMap[sym] = val;
+            count++;
+          }
+        }
+
+        if (count > 0) {
+          STATE.eassetsMap = nextMap;
+          STATE.eassetsMeta = {
+            count,
+            setup: parsed.setup || sourceLabel,
+            timestamp: parsed.timestamp || new Date().toISOString()
+          };
+          try {
+            localStorage.setItem('eq_tv_eassets_cache', JSON.stringify({ meta: STATE.eassetsMeta, data: nextMap }));
+          } catch (_) {}
+
+          const badge = document.getElementById('eassets-count-badge');
+          if (badge) {
+            badge.textContent = `(${count})`;
+            badge.className = 'text-emerald-400 font-extrabold';
+          }
+          renderEassetsChartOverlay();
+          showToast(`⚡ eAssets carregado: ${count} moedas (${sourceLabel})`, 'ok');
+        }
+        return count;
+      } catch (_) {
+        showToast('Erro ao ler JSON do eAssets.', 'err');
+        return 0;
+      }
+    }
+
+    function renderEassetsToggleButtons() {
+      const bar = document.getElementById('eassets-toggles-bar');
+      if (!bar) return;
+      bar.innerHTML = EASSETS_METRICS.map((m) => {
+        const on = Boolean(STATE.eassetsToggles[m.key]);
+        return `
+          <button type="button" data-eas-toggle="${m.key}" class="px-2 py-1 rounded-lg border transition shrink-0 ${
+            on ? m.color : 'bg-[#0b0e14] text-slate-500 border-[#2a2e39]'
+          }">${m.label}: ${on ? 'ON' : 'OFF'}</button>
+        `;
+      }).join('');
+    }
+
+    function renderEassetsChartOverlay() {
+      const hud = document.getElementById('eassets-chart-hud');
+      if (!hud) return;
+
+      // Limpa linhas anteriores do eAssets no gráfico
+      if (STATE.candleSeries && STATE.eassetsLines.length) {
+        STATE.eassetsLines.forEach((l) => STATE.candleSeries.removePriceLine(l));
+        STATE.eassetsLines = [];
+      }
+
+      const row = STATE.eassetsMap[STATE.symbol];
+      if (!row) {
+        hud.classList.add('hidden');
+        hud.innerHTML = '';
+        return;
+      }
+
+      const t = STATE.eassetsToggles;
+      const lines = [];
+      const valCls = (v) => (v === null ? 'text-slate-500' : v > 0 ? 'text-emerald-400' : v < 0 ? 'text-rose-400' : 'text-slate-300');
+
+      // 1. EMA Trend
+      if (t.ema_trend) {
+        const e1m = readEassetsVal(row, 'ema_trend:1m');
+        const e1d = readEassetsVal(row, 'ema_trend:1D');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-cyan-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-cyan-300">EMA</strong> 1m:<span class="${valCls(e1m)} font-bold">${fmtNum(e1m, 0, true)}</span> 1D:<span class="${valCls(e1d)} font-bold">${fmtNum(e1d, 0, true)}</span></div>`);
+      }
+
+      // 2. RSI Multi-TF
+      if (t.rsi) {
+        const r1 = readEassetsVal(row, 'rsi:1m');
+        const r5 = readEassetsVal(row, 'rsi:5m');
+        const r30 = readEassetsVal(row, 'rsi:30m');
+        const r1d = readEassetsVal(row, 'rsi:1D');
+        const rCls = (v) => (v === null ? 'text-slate-500' : v >= 70 ? 'text-rose-400 font-bold' : v <= 30 ? 'text-emerald-400 font-bold' : 'text-slate-200');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-violet-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-violet-300">RSI</strong> 1m:<span class="${rCls(r1)}">${fmtNum(r1, 1)}</span> 5m:<span class="${rCls(r5)}">${fmtNum(r5, 1)}</span> 30m:<span class="${rCls(r30)}">${fmtNum(r30, 1)}</span> 1D:<span class="${rCls(r1d)}">${fmtNum(r1d, 1)}</span></div>`);
+      }
+
+      // 3. Trades por Segundo (TPS)
+      if (t.trades_second) {
+        const t1 = readEassetsVal(row, 'trades_second:1m');
+        const t5 = readEassetsVal(row, 'trades_second:5m');
+        const t30 = readEassetsVal(row, 'trades_second:30m');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-sky-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-sky-300">TPS</strong> 1m:<span class="text-white font-bold">${fmtNum(t1, 0)}/s</span> 5m:<span class="text-slate-300">${fmtNum(t5, 0)}/s</span> 30m:<span class="text-slate-300">${fmtNum(t30, 0)}/s</span></div>`);
+      }
+
+      // 4. Trades por Minuto
+      if (t.trades_minute) {
+        const m1 = readEassetsVal(row, 'trades_minute:1m');
+        const m5 = readEassetsVal(row, 'trades_minute:5m');
+        const m30 = readEassetsVal(row, 'trades_minute:30m');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-blue-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-blue-300">TRD/M</strong> 1m:<span class="text-white">${fmtNum(m1, 0)}</span> 5m:<span class="text-slate-300">${fmtNum(m5, 0)}</span> 30m:<span class="text-slate-300">${fmtNum(m30, 0)}</span></div>`);
+      }
+
+      // 5. Trades Level (Spike HFT)
+      if (t.trades_level) {
+        const lvls = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
+          .map((tf) => {
+            const v = readEassetsVal(row, `trades_level:${tf}`);
+            const hi = v !== null && v >= 2 ? 'text-amber-300 font-extrabold' : 'text-slate-300';
+            return `${tf}:<span class="${hi}">${fmtNum(v, 0)}</span>`;
+          }).join(' ');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-amber-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-amber-300">TRD LVL</strong> ${lvls}</div>`);
+      }
+
+      // 6. EXP USD
+      if (t.exp) {
+        const items = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
+          .map((tf) => {
+            const v = readEassetsVal(row, `exp:${tf}`);
+            return `${tf}:<span class="${valCls(v)} font-bold">${fmtNum(v, 1, true)}</span>`;
+          }).join(' ');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-emerald-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-emerald-300">EXP</strong> ${items}</div>`);
+      }
+
+      // 7. EXP BTC (Força Relativa)
+      if (t.exp_btc) {
+        const items = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
+          .map((tf) => {
+            const v = readEassetsVal(row, `exp_btc:${tf}`);
+            return `${tf}:<span class="${valCls(v)} font-bold">${fmtNum(v, 1, true)}</span>`;
+          }).join(' ');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-teal-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-teal-300">EXP BTC</strong> ${items}</div>`);
+      }
+
+      // 8. Range Level (Compressão R4 Laranja / R5 Vermelho)
+      if (t.range_level) {
+        let maxR = 0;
+        const items = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
+          .map((tf) => {
+            const v = readEassetsVal(row, `range_level:${tf}`) || 0;
+            if (v > maxR) maxR = v;
+            const c = v >= 5 ? 'text-rose-400 font-extrabold' : v === 4 ? 'text-orange-400 font-extrabold' : v === 3 ? 'text-yellow-300' : 'text-slate-400';
+            return `${tf}:<span class="${c}">R${v}</span>`;
+          }).join(' ');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-orange-500/40 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-orange-300">RANGE</strong> ${items}</div>`);
+
+        // Plota linha de alerta no gráfico se houver compressão R4/R5 no preço do eAssets
+        const easPrice = readEassetsVal(row, 'price') || readEassetsVal(row, 'price:1m');
+        if (maxR >= 4 && easPrice && STATE.candleSeries) {
+          STATE.eassetsLines.push(
+            STATE.candleSeries.createPriceLine({
+              price: easPrice,
+              color: maxR >= 5 ? '#f43f5e' : '#fb923c',
+              lineWidth: 1,
+              lineStyle: window.LightweightCharts.LineStyle.LargeDashed,
+              axisLabelVisible: true,
+              title: `⚡ eAssets R${maxR} ($${fmtPrice(easPrice)})`
+            })
+          );
+        }
+      }
+
+      // 9. LSR & LSR Trend
+      if (t.lsr) {
+        const lsr5 = readEassetsVal(row, 'lsr:5m');
+        const lt5 = readEassetsVal(row, 'lsr_trend:5m');
+        const lt4 = readEassetsVal(row, 'lsr_trend:4h');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-rose-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-rose-300">LSR</strong> 5m:<span class="text-white font-bold">${fmtNum(lsr5, 3)}</span> Tr5m:<span class="${valCls(lt5 !== null ? -lt5 : null)}">${fmtNum(lt5, 1, true)}</span> Tr4h:<span class="${valCls(lt4 !== null ? -lt4 : null)}">${fmtNum(lt4, 1, true)}</span></div>`);
+      }
+
+      // 10. OI & OI Trend
+      if (t.oi) {
+        const oi5 = readEassetsVal(row, 'oi:5m');
+        const ot5 = readEassetsVal(row, 'oi_trend:5m');
+        const ot4 = readEassetsVal(row, 'oi_trend:4h');
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-lime-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-lime-300">OI</strong> 5m:<span class="text-white">${oi5 !== null ? fmtUsd(oi5) : 'N/D'}</span> Tr5m:<span class="${valCls(ot5)}">${fmtNum(ot5, 1, true)}</span> Tr4h:<span class="${valCls(ot4)} font-bold">${fmtNum(ot4, 1, true)}</span></div>`);
+      }
+
+      // 11. Variação 1D & Trades 1D
+      if (t.daily) {
+        const ch1d = readEassetsVal(row, 'price_change:1D');
+        const tr1d = readEassetsVal(row, 'trades:1D');
+        const trFmt = tr1d !== null ? (tr1d >= 1e6 ? (tr1d / 1e6).toFixed(2) + 'M' : (tr1d / 1e3).toFixed(0) + 'K') : '--';
+        lines.push(`<div class="bg-[#0b0e14]/80 border border-fuchsia-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-fuchsia-300">1D</strong> Var:<span class="${valCls(ch1d)} font-bold">${fmtNum(ch1d, 2, true)}%</span> Trades:<span class="text-white">${trFmt}</span></div>`);
+      }
+
+      if (lines.length === 0) {
+        hud.classList.add('hidden');
+        hud.innerHTML = '';
+      } else {
+        hud.classList.remove('hidden');
+        hud.innerHTML = lines.join('');
+      }
+    }
+
+    function renderSignalsSidebar() {
+<!-- ... existing code ... -->
+      const [walls] = await Promise.all([
+        fetchMultiExchangeLiquidity(STATE.symbol, last.close),
+        fetchDerivativesFlow(STATE.symbol, STATE.tf),
+        checkBtcRelativeStrength(STATE.symbol, STATE.candles, STATE.tf)
+      ]);
+      STATE.walls = mergeCoinGlassWalls(walls, STATE.cgPack);
+
+      renderLiquidityOverlay();
+      renderWyckoffOverlay();
+      renderEassetsChartOverlay();
+      drawFlowCanvas();
+      connectWs(STATE.symbol, STATE.tf, isSpotOnly);
+      setLoading(false);
+
+      // Solicita ao Userscript (v9.4) os dados mais recentes de eAssets e CoinGlass para esta moeda
+      window.dispatchEvent(new CustomEvent('eq94:request-data', { detail: { symbol: STATE.symbol } }));
+      window.dispatchEvent(new CustomEvent('eq93:request-liquidity', { detail: { symbol: STATE.symbol } }));
+    }
+
+    function renderEmaOverlay() {
+<!-- ... existing code ... -->
+      document.getElementById('btn-refresh').addEventListener('click', () => {
+        loadAllData();
+        showToast(`Atualizando ${STATE.symbol}...`, 'info');
+      });
+
+      // Botões individuais ON/OFF de cada dado do eAssets
+      document.getElementById('eassets-toggles-bar').addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-eas-toggle]');
+        if (!btn) return;
+        const key = btn.getAttribute('data-eas-toggle');
+        STATE.eassetsToggles[key] = !STATE.eassetsToggles[key];
+        try { localStorage.setItem('eq_tv_eassets_toggles', JSON.stringify(STATE.eassetsToggles)); } catch (_) {}
+        renderEassetsToggleButtons();
+        renderEassetsChartOverlay();
+      });
+
+      // Modal manual para colar JSON do eAssets direto no gráfico
+      const modal = document.getElementById('eassets-paste-modal');
+      const input = document.getElementById('eassets-paste-input');
+      document.getElementById('btn-open-eassets-paste').addEventListener('click', () => {
+        modal.classList.remove('hidden');
+        setTimeout(() => input.focus(), 80);
+      });
+      document.getElementById('btn-close-eassets-modal').addEventListener('click', () => modal.classList.add('hidden'));
+      document.getElementById('btn-apply-eassets-json').addEventListener('click', () => {
+        const txt = (input.value || '').trim();
+        if (!txt) return;
+        if (ingestEassetsJson(txt, 'Colado Manual') > 0) {
+          input.value = '';
+          modal.classList.add('hidden');
+        }
+      });
+
+      // Recebe dados do Userscript v9.4 (eAssets + CoinGlass)
+      window.addEventListener('eq94:eassets-data', (ev) => {
+        if (ev?.detail) ingestEassetsJson(ev.detail, ev.detail.setup || 'Userscript Bridge');
+      });
+      window.addEventListener('eq93:liquidity-pack', (ev) => {
+        const pk = ev?.detail;
+        if (!pk || !pk.symbol) return;
+        STATE.cgPack = pk;
+        const cgBadge = document.getElementById('hdr-cg-badge');
+        if (cgBadge) cgBadge.classList.toggle('hidden', pk.symbol !== STATE.symbol);
+        if (pk.symbol === STATE.symbol) {
+          STATE.walls = mergeCoinGlassWalls(STATE.walls, pk);
+          renderLiquidityOverlay();
+        }
+      });
+
+      // Sidebar Mobile Drawer
+<!-- ... existing code ... -->
+    async function boot() {
+      bindEvents();
+      renderWatchlist();
+      renderEassetsToggleButtons();
+
+      // Restaura último JSON do eAssets salvo localmente no navegador (se houver)
+      try {
+        const cached = JSON.parse(localStorage.getItem('eq_tv_eassets_cache') || 'null');
+        if (cached && cached.data && Object.keys(cached.data).length) {
+          STATE.eassetsMap = cached.data;
+          STATE.eassetsMeta = cached.meta || { count: Object.keys(cached.data).length };
+          const b = document.getElementById('eassets-count-badge');
+          if (b) {
+            b.textContent = `(${Object.keys(cached.data).length})`;
+            b.className = 'text-emerald-400 font-extrabold';
+          }
+        }
+      } catch (_) {}
+
+      const ok = await ensureChartLib();
+<!-- ... existing code ... -->
   </script>
 </body>
 </html>
