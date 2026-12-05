@@ -2,23 +2,22 @@
  * MÓDULO 3 — js/3-wyckoff-scanner.js
  * Depende exclusivamente de: ./1-ingest-bridge.js e ./2-btc-liquidity.js
  * Responsabilidades:
- * 1. Juiz Institucional Wyckoff (As 3 Leis: Causa & Efeito, Esforço vs. Resultado, Oferta & Demanda).
- * 2. Funil Top-Down: Macro (1D/4h) -> Ponte (1h) -> Gatilho & Agulhadas (15m/5m/1m).
- * 3. Sincronia Encryptos (6 Pilares) + Layout HF (TPS 1m + Range R4 Laranja / R5 Vermelho).
- * 4. Caça a Reversões de Exaustão (Short -> Long / Long -> Short, Spring e UTAD) e Fases 1–8.
- * 5. Classificação determinística nas 6 Gavetas de Ação Wyckoff + Rankings do Scanner.
+ * 1. Juiz Gráfico e de Fluxo Wyckoff (Causa & Efeito, Esforço vs. Resultado, Oferta & Demanda).
+ * 2. Detecção de Spring (Short -> Long), UTAD / Long Trap (Long -> Short) e Reversões de Exaustão.
+ * 3. Integração com Zonas de Liquidez / Paredes (CoinGlass / Legend / Large Orders) e filtro de ruído.
+ * 4. Funil Top-Down (Macro 1D/4h -> Ponte 1h -> Gatilho 15m/5m/1m), 6 Gavetas e Rankings.
  */
 
 import { INGEST_STATE } from './1-ingest-bridge.js';
-import { BTC_LIQ_STATE, runBtcAndLiquidityPass } from './2-btc-liquidity.js';
+import { runBtcAndLiquidityPass } from './2-btc-liquidity.js';
 
 export const WYCKOFF_DRAWERS = Object.freeze({
-  BUY_NOW: 'BUY_NOW',                     // 1. Comprar Agora (Spring / SOS + LPS 15m-5m)
-  SELL_NOW: 'SELL_NOW',                   // 2. Vender Agora (UTAD / SOW + LPSY 15m-5m)
-  BORDER_ALARM: 'BORDER_ALARM',           // 3. Alarme na Borda (Fase B / Causa intensa R4-R5)
-  HFT_IGNITION: 'HFT_IGNITION',           // 4. Ignição HFT (Anomalia TPS 1m + OI + Range)
-  EXHAUSTION_PROFIT: 'EXHAUSTION_PROFIT', // 5. Exaustão / Realizar Lucro (Clímax S->L / L->S)
-  FORBIDDEN_NOISE: 'FORBIDDEN_NOISE'      // 6. Proibido / Ruído HFT / Dados Truncados
+  BUY_NOW: 'BUY_NOW',
+  SELL_NOW: 'SELL_NOW',
+  BORDER_ALARM: 'BORDER_ALARM',
+  HFT_IGNITION: 'HFT_IGNITION',
+  EXHAUSTION_PROFIT: 'EXHAUSTION_PROFIT',
+  FORBIDDEN_NOISE: 'FORBIDDEN_NOISE'
 });
 
 export const DRAWER_META = Object.freeze({
@@ -92,7 +91,7 @@ export const WYCKOFF_STATE = {
 };
 
 /* =========================================================================
- * 1. MOTOR DE JULGAMENTO WYCKOFF + SINCRONIA ENCRYPTOS + REVERSÕES
+ * 1. MOTOR GRÁFICO E DE FLUXO WYCKOFF
  * ========================================================================= */
 export class WyckoffFlowJudge {
   static evaluateAsset(asset, btcContext) {
@@ -125,6 +124,13 @@ export class WyckoffFlowJudge {
           smartMoneyBuyingDivergence: false,
           retailTrappedLongs: false
         },
+        patterns: {
+          springConfirmed: false,
+          utadConfirmed: false,
+          shortToLongExhaustion: false,
+          longToShortExhaustion: false,
+          liquidityTargetBias: 'NEUTRO'
+        },
         traps: { longTrapRisk: false, shortTrapSignal: false, wickNeedleReclaim: false, spoofingWarning: false },
         topDown: {
           macroBias: 'INDEFINIDO',
@@ -145,7 +151,6 @@ export class WyckoffFlowJudge {
     // -----------------------------------------------------------------------
     // A. AS 3 LEIS DE WYCKOFF EM MICROESTRUTURA
     // -----------------------------------------------------------------------
-    // Lei 1: Causa & Efeito (Compressão R4 Laranja / R5 Vermelho + construção de OI)
     const maxIntradayRange = asset.maxIntradayRange;
     const maxRange = asset.maxRangeAny;
     const causeStrength = Math.round(
@@ -162,22 +167,18 @@ export class WyckoffFlowJudge {
           ? 'AMARELO (R3 Moderado)'
           : `NORMAL (R${Math.round(maxRange)})`;
 
-    // Lei 2: Esforço vs. Resultado (Anomalia de TPS/Trades vs. Deslocamento real)
     const highEffort = asset.tradesLevel['1m'] >= 2 || asset.tpsAccelRatio >= 1.65;
     const smallMove = Math.abs(asset.priceDelta5BarsPct) <= 0.18;
     const effortAbsorption = highEffort && smallMove;
     const cleanDisplacementUp = highEffort && asset.priceDelta5BarsPct > 0.22;
     const cleanDisplacementDown = highEffort && asset.priceDelta5BarsPct < -0.22;
 
-    // Lei 3: Oferta & Demanda (Força relativa exp_btc + OI + LSR + Funding)
     const rsAllPositive = !isBtc &&
       asset.expBtc['5m'] > 0 && asset.expBtc['15m'] > 0 && asset.expBtc['1h'] > 0 && asset.expBtc['4h'] > 0;
     const rsAllNegative = !isBtc &&
       asset.expBtc['5m'] < 0 && asset.expBtc['15m'] < 0 && asset.expBtc['1h'] < 0 && asset.expBtc['4h'] < 0;
 
-    // Divergência Institucional Compradora: OI sobe + Varejo reduz longs (LSR cai)
     const smartMoneyBuyingDivergence = asset.oiTrend['5m'] > 0.4 && asset.lsrTrend['5m'] < -0.4;
-    // Varejo preso comprado no topo/queda: OI derretendo + LSR alto
     const retailTrappedLongs = asset.oiTrend['5m'] < -1.0 && (asset.lsr || 0) > 1.95 && asset.lsrTrend['5m'] >= -1.2;
 
     // -----------------------------------------------------------------------
@@ -210,47 +211,80 @@ export class WyckoffFlowJudge {
         : 'AGUARDANDO DISPARO';
 
     // -----------------------------------------------------------------------
-    // C. DETECÇÃO DE AGULHADAS, ARMADILHAS & REVERSÕES DE EXAUSTÃO
+    // C. SPRING, UTAD / LONG TRAP, EXAUSTÃO & ZONAS DE LIQUIDEZ
     // -----------------------------------------------------------------------
     const nearTop = asset.price >= liq.highPool * 0.9982;
     const nearBottom = asset.price <= liq.lowPool * 1.0018;
 
-    // Agulhada na série 1m (preço varreu fundo/topo nos últimos candles e já devolveu)
     const recentSlice = asset.priceSeries.slice(-10);
     const minRecent = recentSlice.length ? Math.min(...recentSlice) : asset.price;
     const maxRecent = recentSlice.length ? Math.max(...recentSlice) : asset.price;
+
+    // Varredura inferior com retorno rápido para dentro da faixa (reclaim)
     const wickSweepLowReclaim = recentSlice.length >= 4 &&
       minRecent <= liq.lowPool * 1.0005 &&
       asset.price > minRecent * 1.0018 &&
-      asset.emaTrend['1m'] > 0;
+      asset.price >= liq.lowPool * 0.9995 &&
+      asset.emaTrend['1m'] >= 0;
+
+    // Varredura superior com rejeição de volta para baixo da estrutura
     const wickSweepHighReject = recentSlice.length >= 4 &&
       maxRecent >= liq.highPool * 0.9995 &&
       asset.price < maxRecent * 0.9982 &&
-      asset.emaTrend['1m'] < 0;
+      asset.price <= liq.highPool * 1.0005 &&
+      asset.emaTrend['1m'] <= 0;
 
-    const shortTrapSignal =
+    const flowSupportsLongReversal =
+      asset.lsrTrend['5m'] < -0.5 &&
+      asset.oiTrend['5m'] >= -0.5 &&
+      (asset.tpsAccelRatio >= 1.2 || asset.tradesLevel['1m'] >= 1) &&
+      (isBtc || asset.expBtc['5m'] >= -0.4);
+
+    const flowSupportsShortReversal =
+      ((asset.lsr || 0) >= 1.9 || asset.lsrTrend['5m'] > 0.3 || retailTrappedLongs) &&
+      (effortAbsorption || asset.oiTrend['5m'] < -0.5 || asset.emaTrend['1m'] <= -2) &&
+      (isBtc || asset.expBtc['5m'] <= 0.4);
+
+    // SPRING: varredura da mínima/liquidez inferior + reclaim + fluxo comprador/saída de varejo
+    const springConfirmed = !liq.channelTooTight && (
       wickSweepLowReclaim ||
-      (nearBottom && (effortAbsorption || asset.emaTrend['1m'] > 0) && asset.lsrTrend['5m'] < -1.0 && asset.oiTrend['5m'] >= 0) ||
+      (nearBottom && flowSupportsLongReversal && asset.emaTrend['1m'] > 0)
+    );
+
+    // UTAD: varredura da máxima/liquidez superior + rejeição + fluxo vendedor/absorção
+    const utadConfirmed = !liq.channelTooTight && (
+      wickSweepHighReject ||
+      (nearTop && flowSupportsShortReversal && asset.emaTrend['1m'] < 0)
+    );
+
+    const shortTrapSignal = springConfirmed ||
       ((asset.fundingRate || 0) < -0.0001 && smartMoneyBuyingDivergence && asset.exp['5m'] > 0);
 
-    const longTrapRisk =
-      wickSweepHighReject ||
+    const longTrapRisk = utadConfirmed ||
       (nearTop && effortAbsorption && (asset.lsr || 0) >= 2.15 && (asset.fundingRate || 0) >= 0.0002) ||
       (asset.priceDelta5BarsPct < -0.15 && asset.oiTrend['4h'] > 8 && (asset.lsr || 0) > 2.2 && asset.oiTrend['5m'] < -1.8);
 
-    // Exaustão de Clímax para Reversão (Short -> Long ou Long -> Short)
-    const sellingClimaxReversal =
-      (asset.rsi['1D'] <= 30 || asset.rsi['1h'] <= 30) &&
-      asset.oiTrend['5m'] < -0.5 &&
-      (asset.emaTrend['1m'] >= 2 || asset.lsrTrend['5m'] < -1.5);
+    // Exaustão direcional (Short -> Long e Long -> Short)
+    const shortToLongExhaustion =
+      springConfirmed ||
+      ((asset.rsi['1D'] <= 30 || asset.rsi['1h'] <= 30) &&
+        asset.oiTrend['5m'] < -0.5 &&
+        (asset.emaTrend['1m'] >= 2 || asset.lsrTrend['5m'] < -1.5));
 
-    const buyingClimaxReversal =
-      (asset.rsi['15m'] >= 78 || asset.rsi['1h'] >= 78) &&
-      asset.oiTrend['5m'] < -0.5 &&
-      (asset.emaTrend['1m'] <= -2 || effortAbsorption);
+    const longToShortExhaustion =
+      utadConfirmed ||
+      ((asset.rsi['15m'] >= 78 || asset.rsi['1h'] >= 78) &&
+        asset.oiTrend['5m'] < -0.5 &&
+        (asset.emaTrend['1m'] <= -2 || effortAbsorption));
+
+    const liquidityTargetBias = liq.totalAboveUsd > liq.totalBelowUsd * 1.25
+      ? `Alvos superiores / Buy-Stops (+${liq.distHighPct}%)`
+      : liq.totalBelowUsd > liq.totalAboveUsd * 1.25
+        ? `Alvos inferiores / Sell-Stops (-${liq.distLowPct}%)`
+        : `Zonas bilaterais (+${liq.distHighPct}% / -${liq.distLowPct}%)`;
 
     // -----------------------------------------------------------------------
-    // D. SINCRONIA ENCRYPTOS (6 PILARES) & SCORES DE RANQUEAMENTO
+    // D. SINCRONIA ENCRYPTOS (6 PILARES) & SCORES
     // -----------------------------------------------------------------------
     const p1 = isBtc ? (asset.exp['1h'] > 0 && asset.exp['5m'] >= -0.3) : (asset.expBtc['5m'] > 0.25 && asset.expBtc['1h'] > 0.25);
     const p2 = asset.oiTrend['5m'] > 0.4 || (asset.oiTrend['5m'] > 0 && asset.oiTrend['4h'] > 2.5);
@@ -270,7 +304,8 @@ export class WyckoffFlowJudge {
     scoreLong += Math.max(-10, Math.min(16, -asset.lsrTrend['5m'] * 1.9 - asset.lsrTrend['4h'] * 0.15));
     scoreLong += Math.min(15, asset.tradesLevel['1m'] * 3.2 + Math.max(0, (asset.tpsAccelRatio - 1) * 8));
     scoreLong += maxIntradayRange >= 4 ? 12 : (maxIntradayRange === 3 ? 7 : (asset.rangeLevel['4h'] >= 4 ? 6 : 0));
-    if (shortTrapSignal) scoreLong += 8;
+    if (springConfirmed) scoreLong += 11;
+    else if (shortTrapSignal) scoreLong += 8;
     if ((asset.fundingRate || 0) < 0 && p2) scoreLong += 5;
     if (asset.rsi['5m'] > 78) scoreLong -= 9;
     scoreLong = Math.round(Math.max(4, Math.min(99, scoreLong)));
@@ -284,7 +319,8 @@ export class WyckoffFlowJudge {
     } else if (asset.oiTrend['5m'] > 1.0 && asset.exp['5m'] < -0.5 && asset.emaTrend['1m'] <= -4) {
       scoreShort += Math.min(20, asset.oiTrend['5m'] * 2.5);
     }
-    if (longTrapRisk) scoreShort += 10;
+    if (utadConfirmed) scoreShort += 11;
+    else if (longTrapRisk) scoreShort += 10;
     if (asset.lsrTrend['5m'] > 0.5 && asset.exp['5m'] < 0) scoreShort += 9;
     if (asset.emaTrend['1m'] <= -4) scoreShort += 7;
     if (asset.tradesLevel['1m'] >= 1 && asset.exp['5m'] < 0) scoreShort += 7;
@@ -298,22 +334,22 @@ export class WyckoffFlowJudge {
       (smartMoneyBuyingDivergence ? 18 : 0)
     ).toFixed(1));
 
-    // Score Pré-Explosão (Causa R4/R5 + Injeção de OI + Despertar HFT antes de esticar RSI)
     const preExplosionScore = Math.round(Math.min(99, Math.max(5,
       (maxRange >= 4 ? 28 : maxRange === 3 ? 16 : 4) +
       Math.max(0, Math.min(24, asset.oiTrend['5m'] * 4 + asset.oiTrend['4h'] * 1.2)) +
       Math.max(0, Math.min(20, -asset.lsrTrend['5m'] * 2.2)) +
       Math.min(18, (asset.tpsAccelRatio - 1) * 12 + asset.tradesLevel['1m'] * 4) +
-      (rsAllPositive ? 12 : 0) -
+      (rsAllPositive ? 12 : 0) +
+      (springConfirmed ? 8 : 0) -
       (asset.rsi['5m'] > 74 ? 15 : 0)
     )));
 
     // -----------------------------------------------------------------------
-    // E. CLASSIFICAÇÃO NAS 8 FASES DE EXPANSÃO
+    // E. FASES DE EXPANSÃO (1 A 8) & CLASSIFICAÇÃO NAS 6 GAVETAS
     // -----------------------------------------------------------------------
     let expansionPhase = 3;
     let phaseLabel = 'Fase 3 • Transição / Ajuste';
-    if (buyingClimaxReversal || sellingClimaxReversal) {
+    if (longToShortExhaustion || shortToLongExhaustion) {
       expansionPhase = 8;
       phaseLabel = 'Fase 8 • Exaustão / Reversão de Clímax';
     } else if (cleanDisplacementUp && smartMoneyBuyingDivergence && asset.price >= liq.highPool * 0.999) {
@@ -330,9 +366,6 @@ export class WyckoffFlowJudge {
       phaseLabel = 'Fase 2 • Ignição Algorítmica (HFT)';
     }
 
-    // -----------------------------------------------------------------------
-    // F. JUIZ DAS 6 GAVETAS DE AÇÃO WYCKOFF
-    // -----------------------------------------------------------------------
     let drawer = WYCKOFF_DRAWERS.BORDER_ALARM;
     let wyckoffSetup = 'FASE_B_CONSTRUCAO_DE_CAUSA';
     let setupLabel = 'Fase B • Construção de Causa';
@@ -353,30 +386,30 @@ export class WyckoffFlowJudge {
       setupLabel = btcContext?.label || 'Filtro Mestre BTC';
       bias = 'OBSERVE';
       conclusionLabel = 'Observar Bordas BTC';
-    } else if (buyingClimaxReversal || sellingClimaxReversal) {
-      drawer = WYCKOFF_DRAWERS.EXHAUSTION_PROFIT;
-      wyckoffSetup = buyingClimaxReversal ? 'BUYING_CLIMAX_L_PARA_S' : 'SELLING_CLIMAX_S_PARA_L';
-      setupLabel = buyingClimaxReversal ? 'Exaustão Topo (Long ➔ Short)' : 'Exaustão Fundo (Short ➔ Long)';
-      bias = 'OBSERVE';
-      conclusionLabel = buyingClimaxReversal ? 'Realizar Long / Vigiar UTAD' : 'Exaustão Fundo / Vigiar Spring';
     } else if (
-      (shortTrapSignal && macroScore >= 0 && btcAllowsLong && scoreLong >= 62) ||
+      (springConfirmed && macroScore >= -0.5 && btcAllowsLong && scoreLong >= 60) ||
       (pillarCount >= 4 && scoreLong >= 68 && macroScore >= 1.5 && triggerScore >= 1.5 && btcAllowsLong)
     ) {
       drawer = WYCKOFF_DRAWERS.BUY_NOW;
-      wyckoffSetup = shortTrapSignal ? 'WYCKOFF_SPRING_RECLAIM_15M_5M' : 'WYCKOFF_SOS_LPS_15M_5M';
-      setupLabel = shortTrapSignal ? 'Spring & Reclaim (15m/5m)' : 'SOS + LPS Expansão (15m/5m)';
+      wyckoffSetup = springConfirmed ? 'WYCKOFF_SPRING_RECLAIM_15M_5M' : 'WYCKOFF_SOS_LPS_15M_5M';
+      setupLabel = springConfirmed ? 'Spring & Reclaim (Short ➔ Long)' : 'SOS + LPS Expansão (15m/5m)';
       bias = 'LONG';
       conclusionLabel = 'Possível Long';
     } else if (
-      (longTrapRisk && triggerScore <= -1.5 && scoreShort >= 62) ||
+      (utadConfirmed && triggerScore <= -1.0 && scoreShort >= 60) ||
       (scoreShort >= 66 && scoreShort > scoreLong + 8 && macroScore <= -1.0 && triggerScore <= -2.0)
     ) {
       drawer = WYCKOFF_DRAWERS.SELL_NOW;
-      wyckoffSetup = longTrapRisk ? 'WYCKOFF_UTAD_LONG_TRAP_15M_5M' : 'WYCKOFF_SOW_LPSY_15M_5M';
-      setupLabel = longTrapRisk ? 'UTAD / Long Trap (15m/5m)' : 'SOW + LPSY Queda (15m/5m)';
+      wyckoffSetup = utadConfirmed ? 'WYCKOFF_UTAD_LONG_TRAP_15M_5M' : 'WYCKOFF_SOW_LPSY_15M_5M';
+      setupLabel = utadConfirmed ? 'UTAD / Long Trap (Long ➔ Short)' : 'SOW + LPSY Queda (15m/5m)';
       bias = 'SHORT';
       conclusionLabel = 'Possível Short';
+    } else if (longToShortExhaustion || shortToLongExhaustion) {
+      drawer = WYCKOFF_DRAWERS.EXHAUSTION_PROFIT;
+      wyckoffSetup = longToShortExhaustion ? 'EXAUSTAO_TOPO_LONG_PARA_SHORT' : 'EXAUSTAO_FUNDO_SHORT_PARA_LONG';
+      setupLabel = longToShortExhaustion ? 'Exaustão Topo (Long ➔ Short)' : 'Exaustão Fundo (Short ➔ Long)';
+      bias = 'OBSERVE';
+      conclusionLabel = longToShortExhaustion ? 'Realizar Long / Vigiar Reversão Short' : 'Exaustão Queda / Vigiar Reversão Long';
     } else if (
       (asset.tpsAccelRatio >= 1.55 || asset.tradesLevel['1m'] >= 2) &&
       maxRange >= 3 &&
@@ -385,7 +418,7 @@ export class WyckoffFlowJudge {
       drawer = WYCKOFF_DRAWERS.HFT_IGNITION;
       wyckoffSetup = 'IGNICAO_HFT_TPS_SPIKE';
       setupLabel = 'Ignição HFT (Robôs Ativos)';
-      bias = scoreLong >= scoreShort ? 'OBSERVE' : 'OBSERVE';
+      bias = 'OBSERVE';
       conclusionLabel = 'Observar Ignição HFT';
     } else if (maxRange >= 3 || Math.abs(macroScore) >= 2.0 || scoreLong >= 56 || scoreShort >= 56) {
       drawer = WYCKOFF_DRAWERS.BORDER_ALARM;
@@ -405,7 +438,8 @@ export class WyckoffFlowJudge {
       pillarCount * 11 +
       Math.max(scoreLong, scoreShort) * 0.45 +
       (drawer === WYCKOFF_DRAWERS.BUY_NOW || drawer === WYCKOFF_DRAWERS.SELL_NOW ? 18 : 0) +
-      (drawer === WYCKOFF_DRAWERS.HFT_IGNITION ? 10 : 0) -
+      (drawer === WYCKOFF_DRAWERS.HFT_IGNITION ? 10 : 0) +
+      (springConfirmed || utadConfirmed ? 8 : 0) -
       (drawer === WYCKOFF_DRAWERS.FORBIDDEN_NOISE ? 40 : 0)
     ).toFixed(1));
 
@@ -436,6 +470,13 @@ export class WyckoffFlowJudge {
         rsAllNegative,
         smartMoneyBuyingDivergence,
         retailTrappedLongs
+      },
+      patterns: {
+        springConfirmed,
+        utadConfirmed,
+        shortToLongExhaustion,
+        longToShortExhaustion,
+        liquidityTargetBias
       },
       traps: {
         longTrapRisk,
@@ -512,18 +553,17 @@ export function getRankedOpportunities(mode = 'pre_explosion', limit = 10) {
   if (mode === 'reversals') {
     return [...validTradable]
       .sort((a, b) => {
-        const aScore = (a.evaluation?.drawer === WYCKOFF_DRAWERS.EXHAUSTION_PROFIT ? 40 : 0) +
-          (a.evaluation?.traps?.shortTrapSignal || a.evaluation?.traps?.longTrapRisk ? 25 : 0) +
+        const aRev = (a.evaluation?.drawer === WYCKOFF_DRAWERS.EXHAUSTION_PROFIT ? 40 : 0) +
+          (a.evaluation?.patterns?.springConfirmed || a.evaluation?.patterns?.utadConfirmed ? 30 : 0) +
           (a.evaluation?.compositeScore || 0);
-        const bScore = (b.evaluation?.drawer === WYCKOFF_DRAWERS.EXHAUSTION_PROFIT ? 40 : 0) +
-          (b.evaluation?.traps?.shortTrapSignal || b.evaluation?.traps?.longTrapRisk ? 25 : 0) +
+        const bRev = (b.evaluation?.drawer === WYCKOFF_DRAWERS.EXHAUSTION_PROFIT ? 40 : 0) +
+          (b.evaluation?.patterns?.springConfirmed || b.evaluation?.patterns?.utadConfirmed ? 30 : 0) +
           (b.evaluation?.compositeScore || 0);
-        return bScore - aScore;
+        return bRev - aRev;
       })
       .slice(0, limit);
   }
 
-  // Padrão: 'pre_explosion' (Sincronia + Causa R4/R5 + Gatilhos Wyckoff)
   return [...validTradable]
     .sort((a, b) => {
       const aBoost = (a.evaluation?.drawer === WYCKOFF_DRAWERS.BUY_NOW || a.evaluation?.drawer === WYCKOFF_DRAWERS.SELL_NOW) ? 18 : 0;
