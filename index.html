@@ -16,6 +16,7 @@
 
   <!-- Motor Isolado Compartilhado -->
   <script src="./js/backtest-engine.js"></script>
+  <script src="./js/auto-scanner-loop.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -411,6 +412,41 @@
         </div>
       </div>
 
+      <!-- RADAR AUTOMÁTICO EM LOOP (ETAPA 2: 1m / 3m / 5m -> PAPER BOT) -->
+      <div class="bg-terminal-900 border border-[#38bdf8]/35 rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="text-xs sm:text-sm font-extrabold text-[#38bdf8]">🤖 Radar Automático em Loop (A+ → Paper Bot)</h3>
+              <span id="autoLoopStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800">PAUSADO</span>
+            </div>
+            <p id="autoLoopMetaText" class="text-[10px] text-[#7c8b9e] mt-0.5">Varre automaticamente as melhores moedas no motor v2.0 e abre no Paper Bot respeitando os disjuntores.</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <select id="autoLoopIntervalSel" onchange="window.handleAutoLoopIntervalChange(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-white font-bold outline-none">
+              <option value="60">Ciclo: 1m</option>
+              <option value="180" selected>Ciclo: 3m</option>
+              <option value="300">Ciclo: 5m</option>
+            </select>
+            <select id="autoLoopTfSel" onchange="window.handleAutoLoopTfChange(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[#38bdf8] font-bold outline-none">
+              <option value="1m">TF: 1m</option>
+              <option value="5m" selected>TF: 5m</option>
+              <option value="15m">TF: 15m</option>
+            </select>
+            <button id="btnToggleAutoLoop" type="button" onclick="window.toggleAutoScannerLoop()" class="px-3 py-1.5 rounded-xl bg-[#00d992]/15 hover:bg-[#00d992]/25 text-[#00d992] border border-[#00d992]/40 font-extrabold transition">
+              ▶️ Ligar Loop
+            </button>
+            <button id="btnRunLoopNow" type="button" onclick="window.runAutoScannerLoopNow()" class="px-3 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 text-white border border-terminal-800 font-bold transition">
+              ⚡ Rodar Agora
+            </button>
+          </div>
+        </div>
+        <div id="autoLoopHitsLog" class="text-[11px] text-[#7c8b9e] bg-terminal-950 border border-terminal-800/80 rounded-xl px-3 py-2">
+          Nenhum sinal A+ disparado pelo loop neste turno ainda.
+        </div>
+      </div>
+
       <!-- Calculadora Determinística + Disparo -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div class="lg:col-span-7 bg-terminal-900 border border-terminal-800 rounded-2xl p-4 space-y-3">
@@ -636,11 +672,11 @@
         maxConsecutiveLosses: 2
       },
       openPositions: [],
-      journal: []
+      journal: [],
+      rawSymbolsMap: {}
     };
 
-    /* =====================================================================
-     * 1. UTILITÁRIOS VISUAIS, FORMATAÇÃO E CLIPBOARD SEGURO (SAFARI iOS)
+    let autoLoopCtrl = null;
      * ===================================================================== */
     function showToast(msg, tone = 'info') {
       const wrap = document.getElementById('toastContainer');
@@ -1318,6 +1354,7 @@
       valid.sort((a, b) => b.bestSetupScore - a.bestSetupScore);
       state.allAssets = analyzed;
       state.validAssets = valid;
+      state.rawSymbolsMap = rawMap || {};
       state.assetMap = {};
       for (const a of valid) state.assetMap[a.symbol] = a;
 
@@ -2119,6 +2156,110 @@
     };
 
     /* =====================================================================
+     * 7.5 CONTROLE DO RADAR EM LOOP (ETAPA 2) + PONTE P/ PAPER BOT
+     * ===================================================================== */
+    function renderAutoLoopStatusUI(summary) {
+      const s = summary || autoLoopCtrl?.getStateSummary();
+      if (!s) return;
+
+      const badge = document.getElementById('autoLoopStatusBadge');
+      const btn = document.getElementById('btnToggleAutoLoop');
+      const meta = document.getElementById('autoLoopMetaText');
+      const logEl = document.getElementById('autoLoopHitsLog');
+      const selInt = document.getElementById('autoLoopIntervalSel');
+      const selTf = document.getElementById('autoLoopTfSel');
+
+      if (selInt) selInt.value = String(s.intervalSec || 180);
+      if (selTf) selTf.value = String(s.tf || '5m');
+
+      if (badge) {
+        if (s.runningCycle) {
+          badge.textContent = 'VARRENDO...';
+          badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/40 animate-pulse';
+        } else if (s.enabled) {
+          badge.textContent = `ATIVO (${(s.intervalSec / 60).toFixed(0)}m)`;
+          badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40';
+        } else {
+          badge.textContent = 'PAUSADO';
+          badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800';
+        }
+      }
+
+      if (btn) {
+        btn.textContent = s.enabled ? '⏸️ Pausar Loop' : '▶️ Ligar Loop';
+      }
+
+      if (meta) {
+        const lastTxt = s.lastRunTs ? `Última varredura: ${new Date(s.lastRunTs).toLocaleTimeString('pt-BR')}` : 'Aguardando 1º ciclo';
+        meta.textContent = `TF ${String(s.tf).toUpperCase()} · Corte A+ ≥ ${s.minScoreAPlus} pts · ${lastTxt}`;
+      }
+
+      if (logEl) {
+        if (!s.recentHits || !s.recentHits.length) {
+          logEl.textContent = 'Nenhum sinal A+ disparado pelo loop neste turno ainda.';
+        } else {
+          logEl.innerHTML = s.recentHits.slice(0, 4).map((h) => {
+            const hr = new Date(h.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+            return `<div class="flex items-center justify-between py-0.5"><span class="text-[#edf2f7]"><strong class="text-[#00d992]">${h.symbol}</strong> (${h.plan.side} · Score ${h.score}) — ${h.strategyName}</span><span class="text-[10px] text-[#7c8b9e]">${hr}</span></div>`;
+          }).join('');
+        }
+      }
+    }
+
+    window.toggleAutoScannerLoop = function () {
+      if (!autoLoopCtrl) return;
+      autoLoopCtrl.toggleEnabled();
+    };
+
+    window.runAutoScannerLoopNow = function () {
+      if (!autoLoopCtrl) return;
+      autoLoopCtrl.runCycleNow(true);
+    };
+
+    window.handleAutoLoopIntervalChange = function (val) {
+      autoLoopCtrl?.updateConfig({ intervalSec: Number(val) || 180 });
+    };
+
+    window.handleAutoLoopTfChange = function (val) {
+      autoLoopCtrl?.updateConfig({ tf: String(val || '5m') });
+    };
+
+    function initAutoLoopBridge() {
+      if (!window.EncryptosAutoLoop || autoLoopCtrl) return;
+      autoLoopCtrl = new window.EncryptosAutoLoop.AutoScannerLoopController(() => ({
+        validAssets: state.validAssets,
+        getRawAsset: (sym) => state.rawSymbolsMap[normSym(sym)] || null,
+        getFundingRate: (sym) => state.liveFundingMap[normSym(sym)]?.rate ?? null,
+        toast: showToast,
+        dispatchToPaperBot: (hit) => {
+          const hasAlready = state.openPositions.some((p) => p.symbol === hit.symbol);
+          if (hasAlready) return;
+          const dd = (state.risk.currentEquity - state.risk.startingEquity) / state.risk.startingEquity;
+          if (dd <= -state.risk.maxDailyDrawdown || state.risk.tradesToday >= state.risk.maxTradesPerDay || state.risk.consecutiveLosses >= state.risk.maxConsecutiveLosses) {
+            return;
+          }
+          applyOrderObjectToCalculator({
+            symbol: hit.symbol,
+            tf: hit.tf,
+            side: hit.plan.side,
+            entry: hit.plan.entry,
+            stop: hit.plan.stop,
+            liq1: hit.plan.liq1,
+            target: hit.plan.target
+          });
+          document.getElementById('calcViaLabel').value = `Auto-Loop ${hit.tf.toUpperCase()} (${hit.score}pts)`;
+          window.executePaperTrade();
+        }
+      }));
+
+      window.addEventListener('eq2:loop-state', (ev) => renderAutoLoopStatusUI(ev?.detail));
+      renderAutoLoopStatusUI(autoLoopCtrl.getStateSummary());
+      if (autoLoopCtrl.cfg.enabled) {
+        autoLoopCtrl.startTimer();
+      }
+    }
+
+    /* =====================================================================
      * 8. NAVEGAÇÃO, LISTENERS DE PONTE E SNAPSHOT DEMO INICIAL
      * ===================================================================== */
     window.switchMainTab = function (tab) {
@@ -2158,6 +2299,7 @@
     async function boot() {
       loadPersistedRisk();
       renderRiskAndJournalUI();
+      initAutoLoopBridge();
 
       document.getElementById('btnOpenCacheModal')?.addEventListener('click', () => window.openModal('cacheModal'));
 
