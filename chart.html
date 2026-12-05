@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0b0e14" />
-  <title>Encryptos Chart Pro — TradingView + Wyckoff + eAssets</title>
+  <meta name="theme-color" content="#090c10" />
+  <title>Encryptos Chart Pro — Confluência 4D (eAssets × Liquidez × Estrutura × Wyckoff)</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -26,197 +26,251 @@
       }
     };
   </script>
+  <style>
+    :root {
+      --bg-canvas: #090c10;
+      --bg-surface: #11161d;
+      --bg-elevated: #171e28;
+      --border-subtle: #202938;
+      --text-primary: #edf2f7;
+      --text-muted: #7c8b9e;
+      --accent-bull: #00d992;
+      --accent-bear: #ff4d6d;
+      --accent-gold: #f5b700;
+      --accent-cyan: #38bdf8;
+      --accent-ai: #c084fc;
+    }
+    body {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+    }
+    .clean-scroll::-webkit-scrollbar { height: 4px; width: 4px; }
+    .clean-scroll::-webkit-scrollbar-track { background: transparent; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #243042; border-radius: 99px; }
+  </style>
 </head>
-<body class="bg-[#0b0e14] text-slate-100 font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none">
+<body class="font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none">
 
-  <!-- TOAST DE NOTIFICAÇÕES (Sem alert/confirm) -->
+  <!-- TOAST DE NOTIFICAÇÕES -->
   <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-2 pointer-events-none max-w-xs"></div>
 
-  <!-- MODAL RÁPIDO PARA COLAR JSON DO EASSETS DIRETO NO GRÁFICO -->
-  <div id="eassets-paste-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4">
-    <div class="w-full max-w-lg bg-[#131722] border border-[#2a2e39] rounded-2xl p-4 space-y-3 shadow-2xl">
+  <!-- MODAL RÁPIDO PARA COLAR JSON DO EASSETS -->
+  <div id="eassets-paste-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-lg bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3 shadow-2xl">
       <div class="flex items-center justify-between">
-        <span class="font-mono text-xs font-extrabold text-cyan-300">⚡ Colar JSON do eAssets no Gráfico</span>
-        <button id="btn-close-eassets-modal" type="button" class="px-2.5 py-1 rounded-lg bg-[#1e222d] text-slate-300 text-xs font-bold">✕</button>
+        <span class="font-mono text-xs font-semibold text-[#38bdf8]">Colar JSON do eAssets (Fusão 4D)</span>
+        <button id="btn-close-eassets-modal" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] hover:bg-[#202938] text-[#7c8b9e] hover:text-white text-xs">✕</button>
       </div>
       <textarea id="eassets-paste-input" rows="5" placeholder="Cole aqui o JSON do eAssets (mode: rows ou full)..."
-        class="w-full rounded-xl bg-[#0b0e14] border border-[#2a2e39] focus:border-cyan-400 p-2.5 text-xs font-mono text-white outline-none select-text"></textarea>
+        class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#00d992] p-3 text-xs font-mono text-white outline-none select-text"></textarea>
       <div class="flex items-center justify-end gap-2">
-        <button id="btn-apply-eassets-json" type="button" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">
-          Plotar Dados no Gráfico
+        <button id="btn-apply-eassets-json" type="button" class="px-4 py-2 rounded-xl bg-[#00d992] hover:opacity-90 text-[#090c10] font-bold text-xs transition">
+          Fundir Dados no Motor 4D
         </button>
       </div>
     </div>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- BARRA SUPERIOR ESTILO TRADINGVIEW (3 LINHAS COMPACTAS)                -->
+  <!-- CABEÇALHO CLEAN UX (2 LINHAS MINIMALISTAS + GAVETA DE INDICADORES)    -->
   <!-- ===================================================================== -->
-  <header class="shrink-0 bg-[#131722] border-b border-[#2a2e39] px-2.5 sm:px-3 py-1.5 space-y-1.5 pt-[max(0.35rem,env(safe-area-inset-top))]">
-    <!-- Linha 1: Voltar, Busca de Moeda, Preço Live, Selos e Drawer Mobile -->
+  <header class="relative z-40 shrink-0 bg-[#11161d]/95 backdrop-blur-md border-b border-[#202938] px-3 py-2 space-y-2 pt-[max(0.45rem,env(safe-area-inset-top))]">
+    <!-- Linha 1: Navegação, Ativo, Cotação Live e Ações -->
     <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-        <a href="./index.html" title="Voltar ao Terminal" class="shrink-0 px-2 py-1 rounded-lg bg-[#1e222d] hover:bg-[#2a2e39] border border-[#2a2e39] text-[11px] font-bold text-slate-300">
-          ← Terminal
+      <div class="flex items-center gap-2 min-w-0">
+        <a href="./index.html" title="Voltar ao Terminal" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[11px] font-medium text-[#7c8b9e] hover:text-white transition">
+          ←
         </a>
-        <form id="sym-form" class="flex items-center gap-1">
+
+        <form id="sym-form" class="flex items-center bg-[#090c10] border border-[#202938] focus-within:border-[#38bdf8] rounded-xl p-0.5 transition">
           <input id="sym-input" type="text" value="BTCUSDT" autocomplete="off" spellcheck="false"
-            class="w-24 sm:w-32 px-2 py-1 rounded-lg bg-[#0b0e14] border border-[#2a2e39] focus:border-cyan-400 text-xs font-mono font-extrabold text-white uppercase outline-none select-text" />
-          <button type="submit" class="px-2.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs">Ir</button>
+            class="w-24 sm:w-28 px-2 py-1 bg-transparent text-xs font-mono font-bold text-white uppercase outline-none select-text" />
+          <button type="submit" class="px-2.5 py-1 rounded-lg bg-[#171e28] hover:bg-[#00d992] hover:text-[#090c10] text-[#edf2f7] font-semibold text-[11px] transition">Ir</button>
         </form>
-        <div class="hidden sm:flex items-center gap-2 font-mono text-xs pl-1">
-          <strong id="hdr-price" class="text-white font-extrabold">$--</strong>
-          <span id="hdr-chg" class="text-[11px] font-bold text-slate-400">--%</span>
+
+        <div class="hidden sm:flex items-baseline gap-2 font-mono pl-1">
+          <strong id="hdr-price" class="text-sm text-white font-bold tracking-tight">$--</strong>
+          <span id="hdr-chg" class="text-[11px] font-semibold text-[#7c8b9e]">--%</span>
         </div>
-        <span id="hdr-btc-badge" class="hidden px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono text-[10px] font-extrabold truncate">
-          🛡️ FORTE VS BTC
+
+        <span id="hdr-btc-badge" class="hidden px-2 py-0.5 rounded-lg bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/30 font-mono text-[10px] font-semibold truncate">
+          HL vs BTC
+        </span>
+        <span id="hdr-cg-badge" class="hidden shrink-0 px-2 py-0.5 rounded-lg bg-[#f5b700]/15 text-[#f5b700] border border-[#f5b700]/30 font-mono text-[10px] font-semibold">
+          CoinGlass
         </span>
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-refresh" type="button" title="Atualizar Dados" class="px-2 py-1 rounded-lg bg-[#1e222d] hover:bg-[#2a2e39] border border-[#2a2e39] text-xs font-bold text-cyan-300">
-          🔄
+        <button id="btn-open-eassets-paste" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#38bdf8] transition">
+          eAssets <span id="eassets-count-badge" class="text-[#7c8b9e]">(0)</span>
         </button>
-        <button id="btn-toggle-sidebar" type="button" class="lg:hidden px-2.5 py-1 rounded-lg bg-[#1e222d] hover:bg-[#2a2e39] border border-[#2a2e39] text-[11px] font-bold text-amber-300">
-          📊 Painel
+        <button id="btn-run-ai" type="button" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#c084fc] to-[#00d992] hover:opacity-95 text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition">
+          🤖 Ler com IA 4D
+        </button>
+        <button id="btn-toggle-ind-drawer" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#edf2f7] transition">
+          Indicadores ▾
+        </button>
+        <button id="btn-refresh" type="button" title="Atualizar" class="w-8 h-8 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-xs text-[#7c8b9e] hover:text-white transition">
+          ↻
+        </button>
+        <button id="btn-toggle-sidebar" type="button" class="lg:hidden px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[11px] font-semibold text-[#f5b700] transition">
+          Painel
         </button>
       </div>
     </div>
 
-    <!-- Linha 2: Timeframes + Indicadores Principais ON/OFF + Filtro Ordens + Zoom -->
-    <div class="flex items-center justify-between gap-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden">
-      <div id="tf-bar" class="flex items-center gap-0.5 bg-[#0b0e14] p-0.5 rounded-lg border border-[#2a2e39] font-mono text-[11px] shrink-0">
-        <button type="button" data-tf="1m" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white">1m</button>
-        <button type="button" data-tf="5m" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white">5m</button>
-        <button type="button" data-tf="15m" class="px-2 py-0.5 rounded font-bold bg-cyan-500 text-slate-950">15m</button>
-        <button type="button" data-tf="1h" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white">1H</button>
-        <button type="button" data-tf="4h" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white">4H</button>
-        <button type="button" data-tf="1d" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white">1D</button>
+    <!-- Linha 2: Timeframes + Camadas Principais + Modo Auto/Grudar + Zoom -->
+    <div class="flex items-center justify-between gap-2 overflow-x-auto pb-0.5 clean-scroll">
+      <div id="tf-bar" class="flex items-center gap-0.5 bg-[#090c10] p-0.5 rounded-xl border border-[#202938] font-mono text-[11px] shrink-0">
+        <button type="button" data-tf="1m" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">1m</button>
+        <button type="button" data-tf="5m" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">5m</button>
+        <button type="button" data-tf="15m" class="px-2.5 py-1 rounded-lg font-bold bg-[#171e28] text-[#00d992] shadow-sm transition">15m</button>
+        <button type="button" data-tf="1h" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">1H</button>
+        <button type="button" data-tf="4h" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">4H</button>
+        <button type="button" data-tf="1d" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">1D</button>
       </div>
 
-      <div class="flex items-center gap-1.5 shrink-0 text-[11px] font-mono font-bold">
-        <button id="btn-ind-wyckoff" type="button" class="px-2 py-1 rounded-lg border bg-emerald-500/20 text-emerald-300 border-emerald-500/50 transition">
-          📐 Wyckoff: ON
+      <div class="flex items-center gap-1.5 shrink-0 text-[11px] font-mono font-medium">
+        <button id="btn-ind-ai" type="button" class="px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
+          🤖 IA: OFF
         </button>
-        <button id="btn-ind-liq" type="button" class="px-2 py-1 rounded-lg border bg-amber-500/20 text-amber-300 border-amber-500/50 transition">
-          💧 Liquidez: ON
+        <button id="btn-ind-wyckoff" type="button" class="px-2.5 py-1 rounded-xl border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 transition">
+          Wyckoff
         </button>
-        <button id="btn-ind-ema" type="button" class="px-2 py-1 rounded-lg border bg-cyan-500/20 text-cyan-300 border-cyan-500/50 transition">
-          〰️ EMAs: ON
+        <button id="btn-ind-liq" type="button" class="px-2.5 py-1 rounded-xl border bg-[#f5b700]/15 text-[#f5b700] border-[#f5b700]/40 transition">
+          Heatmap
         </button>
-        <button id="btn-ind-flow" type="button" class="px-2 py-1 rounded-lg border bg-violet-500/20 text-violet-300 border-violet-500/50 transition">
-          📊 OI/LSR: ON
+        <button id="btn-ind-ema" type="button" class="px-2.5 py-1 rounded-xl border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 transition">
+          EMAs
         </button>
-        <select id="sel-min-wall" class="px-2 py-1 rounded-lg bg-[#0b0e14] border border-[#2a2e39] text-[11px] font-mono text-amber-300 outline-none">
-          <option value="0">Ordens: Todas</option>
+        <button id="btn-ind-flow" type="button" class="px-2.5 py-1 rounded-xl border bg-[#818cf8]/15 text-[#818cf8] border-[#818cf8]/40 transition">
+          OI/LSR
+        </button>
+
+        <div class="w-px h-4 bg-[#202938] mx-0.5"></div>
+
+        <!-- Botão Auto: Grudar escala e indicadores nos candles -->
+        <button id="btn-auto-snap" type="button" title="Travar escala automática grudada nos candles" class="px-2.5 py-1 rounded-xl border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition">
+          📌 Auto
+        </button>
+
+        <select id="sel-min-wall" class="px-2 py-1 rounded-xl bg-[#090c10] border border-[#202938] text-[11px] font-mono text-[#f5b700] outline-none">
+          <option value="0">Todas</option>
           <option value="50000">&gt; $50K</option>
           <option value="250000">&gt; $250K</option>
           <option value="1000000">&gt; $1M</option>
         </select>
-        <div class="flex items-center gap-0.5 bg-[#0b0e14] p-0.5 rounded-lg border border-[#2a2e39]">
-          <button id="btn-zoom-in" type="button" title="Zoom +" class="px-2 py-0.5 rounded hover:bg-[#1e222d] text-white font-mono font-bold text-xs">+</button>
-          <button id="btn-zoom-out" type="button" title="Zoom -" class="px-2 py-0.5 rounded hover:bg-[#1e222d] text-white font-mono font-bold text-xs">−</button>
-          <button id="btn-zoom-reset" type="button" title="Resetar Escala" class="px-2 py-0.5 rounded hover:bg-[#1e222d] text-cyan-300 font-mono font-bold text-xs">⤢</button>
+
+        <div class="flex items-center gap-0.5 bg-[#090c10] p-0.5 rounded-xl border border-[#202938]">
+          <button id="btn-zoom-in" type="button" title="Zoom +" class="px-2 py-0.5 rounded-lg hover:bg-[#171e28] text-white font-bold text-xs">+</button>
+          <button id="btn-zoom-out" type="button" title="Zoom -" class="px-2 py-0.5 rounded-lg hover:bg-[#171e28] text-white font-bold text-xs">−</button>
+          <button id="btn-zoom-reset" type="button" title="Resetar Escala" class="px-2 py-0.5 rounded-lg hover:bg-[#171e28] text-[#38bdf8] font-bold text-xs">⤢</button>
         </div>
       </div>
     </div>
 
-    <!-- Linha 3: Botões Individuais ON/OFF para cada dado do eAssets -->
-    <div class="flex items-center justify-between gap-2 overflow-x-auto pb-0.5 pt-0.5 border-t border-[#2a2e39]/70 [&::-webkit-scrollbar]:hidden">
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-open-eassets-paste" type="button" class="px-2 py-1 rounded-lg bg-[#1e222d] hover:bg-[#2a2e39] border border-cyan-500/40 font-mono text-[10px] font-extrabold text-cyan-300 transition">
-          ⚡ eAssets <span id="eassets-count-badge" class="text-slate-400">(0)</span>
+    <!-- Gaveta Clean Retrátil dos 11 Indicadores eAssets + Modo Grudar/Abaixo/HUD -->
+    <div id="eassets-drawer" class="hidden pt-2 border-t border-[#202938] flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+        <span class="text-[#7c8b9e] mr-1">Exibição:</span>
+        <button id="btn-toggle-subpanes" type="button" class="px-2 py-1 rounded-lg border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition">
+          Abaixo: ON
         </button>
-        <button id="btn-toggle-subpanes" type="button" title="Mostrar indicadores como painéis independentes abaixo do gráfico" class="px-2 py-1 rounded-lg border bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-mono text-[10px] font-extrabold transition shrink-0">
-          📉 Abaixo: ON
+        <button id="btn-toggle-glue" type="button" title="Grudar sinais dos indicadores diretamente nos candles" class="px-2 py-1 rounded-lg border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-semibold transition">
+          Grudar Candles: ON
         </button>
-        <button id="btn-toggle-hud" type="button" title="Mostrar resumo flutuante sobre o gráfico" class="px-2 py-1 rounded-lg border bg-[#0b0e14] text-slate-400 border-[#2a2e39] font-mono text-[10px] font-bold transition shrink-0">
-          💬 HUD: OFF
+        <button id="btn-toggle-hud" type="button" class="px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
+          HUD: OFF
         </button>
-        <div id="eassets-toggles-bar" class="flex items-center gap-1 font-mono text-[10px] font-bold"></div>
       </div>
-      <span id="hdr-cg-badge" class="hidden shrink-0 px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono text-[10px] font-extrabold">
-        🧲 COINGLASS SYNC
-      </span>
+      <div id="eassets-toggles-bar" class="flex flex-wrap items-center gap-1 font-mono text-[10px] font-medium"></div>
     </div>
   </header>
 
   <!-- ===================================================================== -->
-  <!-- CORPO PRINCIPAL: GRÁFICO TELA CHEIA + PAINEL LATERAL                  -->
+  <!-- CORPO PRINCIPAL: GRÁFICO + HEATMAP OVERLAY + PAINEL LATERAL           -->
   <!-- ===================================================================== -->
   <div class="flex-1 min-h-0 flex relative overflow-hidden">
-    <!-- Coluna Esquerda: TradingView Canvas + Indicadores Independentes + Painel OI/LSR -->
-    <main class="flex-1 min-w-0 flex flex-col bg-[#0b0e14] overflow-hidden">
-      <!-- CONTAINER DO GRÁFICO TRADINGVIEW -->
+    <main class="flex-1 min-w-0 flex flex-col bg-[#090c10] overflow-hidden">
+      <!-- CONTAINER DO GRÁFICO TRADINGVIEW + CANVAS HEATMAP -->
       <div class="relative flex-1 min-h-[240px] w-full overflow-hidden">
-        <!-- Legenda Flutuante OHLCV estilo TradingView -->
-        <div id="tv-ohlc-legend" class="pointer-events-none absolute top-2 left-2.5 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono bg-[#0b0e14]/75 backdrop-blur-sm px-2 py-1 rounded-lg border border-[#2a2e39]/60 max-w-[92%]">
-          <span id="leg-sym" class="font-extrabold text-white">BTCUSDT • 15M</span>
-          <span id="leg-ohlc" class="text-slate-300">O:-- H:-- L:-- C:--</span>
+        <!-- Legenda Flutuante Clean OHLCV -->
+        <div id="tv-ohlc-legend" class="pointer-events-none absolute top-2.5 left-3 z-20 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono bg-[#11161d]/75 backdrop-blur-md px-2.5 py-1 rounded-xl border border-[#202938]/80 max-w-[90%]">
+          <span id="leg-sym" class="font-bold text-white">BTCUSDT • 15M</span>
+          <span id="leg-ohlc" class="text-[#7c8b9e]">O:-- H:-- L:-- C:--</span>
           <span id="leg-ema" class="text-[10px] hidden sm:inline">
-            <span class="text-cyan-400">EMA9</span> / <span class="text-purple-400">EMA21</span>
+            <span class="text-[#38bdf8]">EMA9</span> · <span class="text-[#c084fc]">EMA21</span>
           </span>
         </div>
 
-        <!-- HUD FLUTUANTE DOS DADOS EASSETS PLOTADOS NO GRÁFICO -->
-        <div id="eassets-chart-hud" class="hidden pointer-events-none absolute top-11 left-2.5 z-10 flex flex-col gap-1 max-w-[92%] sm:max-w-[540px] font-mono text-[10px]"></div>
+        <!-- HUD FLUTUANTE DOS DADOS EASSETS -->
+        <div id="eassets-chart-hud" class="hidden pointer-events-none absolute top-11 left-3 z-20 flex flex-col gap-1 max-w-[90%] sm:max-w-[520px] font-mono text-[10px]"></div>
 
         <!-- Status Flutuante de Carregamento -->
-        <div id="chart-loading-pill" class="hidden pointer-events-none absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded-lg bg-[#131722]/90 border border-cyan-500/40 font-mono text-[11px] text-cyan-300">
-          ⏳ Carregando candles e liquidez...
+        <div id="chart-loading-pill" class="hidden pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 rounded-xl bg-[#11161d]/90 border border-[#38bdf8]/40 font-mono text-[11px] text-[#38bdf8]">
+          Carregando candles, derivativos e heatmap...
+        </div>
+
+        <!-- Selo Flutuante Clean do Veredito IA 4D -->
+        <div id="ai-verdict-pill" class="hidden pointer-events-none absolute bottom-3 right-20 z-20 px-2.5 py-1 rounded-xl bg-[#11161d]/85 backdrop-blur-md border border-[#202938] font-mono text-[10px] text-[#edf2f7] shadow-lg max-w-[74%] truncate">
+          IA 4D: Analisando...
         </div>
 
         <!-- Montagem do Lightweight Charts -->
         <div id="tv-chart-mount" class="w-full h-full"></div>
+
+        <!-- CAMADA DE MAPA DE CALOR HD (SOBREPOSTA SEM BLOQUEAR TOQUE/ZOOM) -->
+        <canvas id="heatmap-overlay-canvas" class="pointer-events-none absolute inset-0 z-10 w-full h-full"></canvas>
       </div>
 
-      <!-- PAINÉIS INDEPENDENTES DE INDICADORES (SINCRONIZADOS CANDLE A CANDLE) -->
-      <div id="eassets-subpanes-wrap" class="hidden shrink-0 max-h-[42vh] overflow-y-auto bg-[#0b0e14] border-t border-[#2a2e39] divide-y divide-[#2a2e39]"></div>
+      <!-- PAINÉIS INDEPENDENTES DE INDICADORES (SINCRONIZADOS & AUTO-SCALED) -->
+      <div id="eassets-subpanes-wrap" class="hidden shrink-0 max-h-[38vh] overflow-y-auto clean-scroll bg-[#090c10] border-t border-[#202938] divide-y divide-[#202938]"></div>
 
       <!-- PAINEL INFERIOR EMPILHADO: FLUXO OI × LSR × VOLUME -->
-      <div id="flow-panel-wrap" class="shrink-0 h-[126px] bg-[#10141f] border-t border-[#2a2e39] px-2.5 py-1.5 flex flex-col gap-1">
+      <div id="flow-panel-wrap" class="shrink-0 h-[116px] bg-[#11161d] border-t border-[#202938] px-3 py-1.5 flex flex-col gap-1">
         <div class="flex items-center justify-between gap-2 font-mono text-[10px]">
-          <span id="flow-diagnosis" class="font-bold text-slate-300 truncate">⏳ Carregando OI & LSR...</span>
-          <div class="flex items-center gap-2.5 shrink-0 text-slate-400">
-            <span><strong class="text-emerald-400">━</strong> OI</span>
-            <span><strong class="text-rose-400">━</strong> LSR</span>
-            <span><strong class="text-sky-400">▮</strong> Vol</span>
+          <span id="flow-diagnosis" class="font-semibold text-[#edf2f7] truncate">Carregando OI, LSR & Agressão...</span>
+          <div class="flex items-center gap-3 shrink-0 text-[#7c8b9e]">
+            <span><strong class="text-[#00d992]">━</strong> OI</span>
+            <span><strong class="text-[#ff4d6d]">━</strong> LSR</span>
+            <span><strong class="text-[#38bdf8]">▮</strong> Vol</span>
           </div>
         </div>
-        <div class="flex-1 min-h-0 w-full rounded-lg bg-[#0b0e14] border border-[#2a2e39]/70 overflow-hidden relative">
+        <div class="flex-1 min-h-0 w-full rounded-xl bg-[#090c10] border border-[#202938]/70 overflow-hidden relative">
           <canvas id="flow-canvas" class="block w-full h-full"></canvas>
         </div>
       </div>
     </main>
 
-    <!-- Coluna Direita: Painel Lateral (Desktop fixo / Mobile gaveta deslizável) -->
-    <aside id="right-sidebar" class="hidden lg:flex flex-col w-[300px] xl:w-[320px] shrink-0 bg-[#131722] border-l border-[#2a2e39] overflow-hidden z-30 fixed lg:static inset-y-0 right-0 shadow-2xl lg:shadow-none">
-      <div class="flex items-center justify-between px-3 py-2 border-b border-[#2a2e39] bg-[#171c29]">
-        <div class="flex items-center gap-1 font-mono text-[11px] font-bold">
-          <button type="button" data-side-tab="walls" class="side-tab-btn px-2 py-1 rounded bg-cyan-500/20 text-cyan-300">💧 Paredes</button>
-          <button type="button" data-side-tab="signals" class="side-tab-btn px-2 py-1 rounded text-slate-400 hover:text-white">📐 Sinais</button>
-          <button type="button" data-side-tab="watchlist" class="side-tab-btn px-2 py-1 rounded text-slate-400 hover:text-white">⭐ Lista</button>
+    <!-- Coluna Direita: Painel Lateral Clean -->
+    <aside id="right-sidebar" class="hidden lg:flex flex-col w-[310px] xl:w-[340px] shrink-0 bg-[#11161d] border-l border-[#202938] overflow-hidden z-30 fixed lg:static inset-y-0 right-0 shadow-2xl lg:shadow-none">
+      <div class="flex items-center justify-between px-3 py-2.5 border-b border-[#202938]">
+        <div class="flex items-center gap-1 font-mono text-[11px] font-semibold">
+          <button type="button" data-side-tab="ai" class="side-tab-btn px-2.5 py-1 rounded-lg bg-[#c084fc]/15 text-[#c084fc]">🤖 4D IA</button>
+          <button type="button" data-side-tab="walls" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Heatmap</button>
+          <button type="button" data-side-tab="signals" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Wyckoff</button>
+          <button type="button" data-side-tab="watchlist" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Lista</button>
         </div>
-        <button id="btn-close-sidebar" type="button" class="lg:hidden px-2 py-0.5 rounded bg-[#1e222d] text-slate-300 text-xs font-bold">✕</button>
+        <button id="btn-close-sidebar" type="button" class="lg:hidden w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] text-xs font-bold">✕</button>
       </div>
 
-      <!-- Conteúdo das Abas Laterais -->
-      <div id="side-panel-walls" class="flex-1 overflow-y-auto p-2.5 space-y-2.5 font-mono text-[11px]"></div>
-      <div id="side-panel-signals" class="hidden flex-1 overflow-y-auto p-2.5 space-y-2 font-mono text-[11px]"></div>
-      <div id="side-panel-watchlist" class="hidden flex-1 overflow-y-auto p-2.5 space-y-2 font-mono text-[11px]"></div>
+      <div id="side-panel-ai" class="flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
+      <div id="side-panel-walls" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
+      <div id="side-panel-signals" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2.5 font-mono text-[11px]"></div>
+      <div id="side-panel-watchlist" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2 font-mono text-[11px]"></div>
     </aside>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MOTOR COMPLETO DO SUPERGRÁFICO TRADINGVIEW + WYCKOFF + EASSETS        -->
+  <!-- MOTOR COMPLETO 4D: EASSETS × LIQUIDEZ × ESTRUTURA GRÁFICA × WYCKOFF   -->
   <!-- ===================================================================== -->
   <script>
   (function () {
     'use strict';
 
-    const DEFAULT_WL = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'UAIUSDT', 'CKBUSDT', 'STRKUSDT', 'FIGHTUSDT', 'DOGEUSDT'];
+    const DEFAULT_WL = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'UAIUSDT', 'CKBUSDT', 'STRKUSDT', 'FIGHTUSDT', 'HYPEUSDT'];
 
-    // Definição dos 11 botões individuais ON/OFF para os dados do eAssets
     const EASSETS_METRICS = [
       { key: 'ema_trend', label: 'EMA Trend', color: 'text-cyan-300 border-cyan-500/50 bg-cyan-500/15' },
       { key: 'rsi', label: 'RSI', color: 'text-violet-300 border-violet-500/50 bg-violet-500/15' },
@@ -248,10 +302,12 @@
 
     function fmtUsd(v) {
       if (!Number.isFinite(v)) return '--';
-      if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
-      if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
-      if (v >= 1e3) return '$' + (v / 1e3).toFixed(0) + 'K';
-      return '$' + v.toFixed(0);
+      const sign = v < 0 ? '-' : '';
+      const abs = Math.abs(v);
+      if (abs >= 1e9) return sign + '$' + (abs / 1e9).toFixed(2) + 'B';
+      if (abs >= 1e6) return sign + '$' + (abs / 1e6).toFixed(2) + 'M';
+      if (abs >= 1e3) return sign + '$' + (abs / 1e3).toFixed(0) + 'K';
+      return sign + '$' + abs.toFixed(0);
     }
 
     function fmtNum(v, dec = 2, signed = false) {
@@ -261,7 +317,6 @@
 
     function loadEassetsToggles() {
       const defaults = {};
-      // Inicia com 3 indicadores-chave de confluência ativos para manter a tela limpa no mobile
       const initialOn = new Set(['rsi', 'trades_second', 'range_level']);
       EASSETS_METRICS.forEach((m) => { defaults[m.key] = initialOn.has(m.key); });
       try {
@@ -279,6 +334,14 @@
       return [...DEFAULT_WL];
     }
 
+    function loadSavedDnaSpecs() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('eq_tv_saved_dna_v2') || 'null');
+        if (Array.isArray(saved)) return saved;
+      } catch (_) {}
+      return [];
+    }
+
     function getInitialSymbol() {
       const q = new URLSearchParams(window.location.search).get('symbol');
       if (q) return normSym(q);
@@ -292,12 +355,19 @@
     const STATE = {
       symbol: getInitialSymbol(),
       tf: '15m',
+      candleLimit: 500,
+      autoReRunAi: false,
       minWallUsd: 0,
+      showAi: false,
+      aiAnalyzed: false,
+      aiMode: 'SWEEP_ONLY', // 'SWEEP_ONLY' (Fase C Sweeps 4D) | 'ALL_FLOW' (Ciclo Completo Wyckoff 4D)
       showWyckoff: true,
       showLiquidity: true,
       showEma: true,
       showFlow: true,
       showSubPanes: true,
+      glueToCandles: true,
+      autoSnap: true,
       showHud: false,
 
       chart: null,
@@ -305,9 +375,10 @@
       volumeSeries: null,
       ema9Series: null,
       ema21Series: null,
-
       liqLines: [],
       wyckoffLines: [],
+      aiLines: [],
+      heatmapRaf: 0,
       eassetsLines: [],
 
       candles: [],
@@ -321,30 +392,45 @@
       computedSeries: {},
       isSyncingRange: false,
       markers: [],
+
+      // Estado 4D IA
+      aiSignals: [],
+      aiStrategies: [],
+      aiSelectedStratId: null,
+      aiCurrent: null,
+      aiStats: null,
+      aiLiveJudge: null,
+      aiRefinementReport: null,
+      savedDnaSpecs: loadSavedDnaSpecs(),
+      _lastFeatures: null,
+
+      // Derivativos & Liquidez Live
       wyckoffBox: { high: 0, low: 0 },
       eqhEql: { eqHigh: null, eqLow: null, eqHighTouches: 0, eqLowTouches: 0 },
       oiSeries: [],
       lsrSeries: [],
       oiPoints: [],
       lsrPoints: [],
+      takerPoints: [],
+      fundingRate: null,
       btcHigherLow: false,
       watchlist: loadWatchlist(),
       ws: null
     };
 
     /* ---------------------------------------------------------------------
-     * A. UTILITÁRIOS DE UI & CARREGAMENTO DA LIB TRADINGVIEW
+     * A. UTILITÁRIOS DE UI, CLIPBOARD SEGURO E REDE
      * --------------------------------------------------------------------- */
     function showToast(msg, tone = 'info') {
       const wrap = document.getElementById('toast-wrap');
       if (!wrap) return;
-      const el = document.createElement('div');
       const cls = tone === 'ok'
-        ? 'bg-emerald-950/95 border-emerald-400/60 text-emerald-200'
+        ? 'bg-[#0b1f18]/95 border-[#00d992]/50 text-[#00d992]'
         : tone === 'err'
-          ? 'bg-rose-950/95 border-rose-400/60 text-rose-200'
-          : 'bg-[#131722]/95 border-cyan-400/50 text-cyan-200';
-      el.className = `pointer-events-auto border rounded-xl px-3 py-2 text-xs font-mono font-bold shadow-xl transition-opacity duration-300 ${cls}`;
+          ? 'bg-[#260f16]/95 border-[#ff4d6d]/50 text-[#ff4d6d]'
+          : 'bg-[#11161d]/95 border-[#38bdf8]/40 text-[#edf2f7]';
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-3 py-2 rounded-xl border font-mono text-[11px] shadow-xl backdrop-blur-md transition-opacity duration-300 ${cls}`;
       el.textContent = msg;
       wrap.appendChild(el);
       setTimeout(() => {
@@ -353,11 +439,35 @@
       }, 3200);
     }
 
-    function setLoading(isLoading, text = '⏳ Carregando candles e liquidez...') {
+    function copyTextSafe(text, okMsg = 'Plano copiado!') {
+      const fallback = () => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.left = '-9999px';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          showToast(okMsg, 'ok');
+        } catch (_) {
+          showToast('Não foi possível copiar automaticamente.', 'err');
+        }
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(() => showToast(okMsg, 'ok')).catch(fallback);
+      } else {
+        fallback();
+      }
+    }
+
+    function setLoading(visible, text = '') {
       const pill = document.getElementById('chart-loading-pill');
       if (!pill) return;
-      pill.textContent = text;
-      pill.classList.toggle('hidden', !isLoading);
+      if (text) pill.textContent = text;
+      pill.classList.toggle('hidden', !visible);
     }
 
     async function fetchJson(url) {
@@ -369,7 +479,7 @@
       }
     }
 
-    function loadScript(src) {
+    function loadScriptTag(src) {
       return new Promise((resolve) => {
         const sc = document.createElement('script');
         sc.src = src;
@@ -382,45 +492,79 @@
 
     async function ensureChartLib() {
       if (window.LightweightCharts) return true;
-      if (await loadScript('https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js')) return true;
-      return await loadScript('https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js');
+      const okPrimary = await loadScriptTag('https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js');
+      if (okPrimary) return true;
+      return await loadScriptTag('https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js');
     }
 
     /* ---------------------------------------------------------------------
-     * B. INICIALIZAÇÃO DO TRADINGVIEW LIGHTWEIGHT CHARTS
+     * B. INICIALIZAÇÃO DO GRÁFICO TRADINGVIEW, EMAS E LEGENDA OHLC
      * --------------------------------------------------------------------- */
+    function calcEma(candles, period) {
+      if (!candles || !candles.length) return [];
+      const k = 2 / (period + 1);
+      const out = [];
+      let ema = candles[0].close;
+      for (let i = 0; i < candles.length; i++) {
+        ema = i === 0 ? candles[i].close : candles[i].close * k + ema * (1 - k);
+        out.push({ time: candles[i].time, value: Number(ema.toPrecision(7)) });
+      }
+      return out;
+    }
+
+    function renderEmaOverlay() {
+      if (!STATE.ema9Series || !STATE.ema21Series) return;
+      if (!STATE.showEma || STATE.candles.length < 5) {
+        STATE.ema9Series.setData([]);
+        STATE.ema21Series.setData([]);
+        return;
+      }
+      STATE.ema9Series.setData(calcEma(STATE.candles, 9));
+      STATE.ema21Series.setData(calcEma(STATE.candles, 21));
+    }
+
+    function updateOhlcLegend(bar) {
+      const symEl = document.getElementById('leg-sym');
+      const ohlcEl = document.getElementById('leg-ohlc');
+      if (symEl) symEl.textContent = `${STATE.symbol} • ${STATE.tf.toUpperCase()}`;
+      if (!ohlcEl || !bar) return;
+      const bull = bar.close >= bar.open;
+      const col = bull ? 'text-[#00d992]' : 'text-[#ff4d6d]';
+      ohlcEl.innerHTML =
+        `O:<span class="${col}">${fmtPrice(bar.open)}</span> ` +
+        `H:<span class="${col}">${fmtPrice(bar.high)}</span> ` +
+        `L:<span class="${col}">${fmtPrice(bar.low)}</span> ` +
+        `C:<span class="${col}">${fmtPrice(bar.close)}</span>`;
+    }
+
     function initChart() {
       const mountEl = document.getElementById('tv-chart-mount');
-      if (!mountEl || !window.LightweightCharts) return false;
+      if (!mountEl || !window.LightweightCharts) return;
 
       STATE.chart = window.LightweightCharts.createChart(mountEl, {
-        width: mountEl.clientWidth || window.innerWidth,
-        height: mountEl.clientHeight || 420,
+        width: mountEl.clientWidth || 340,
+        height: mountEl.clientHeight || 380,
         layout: {
-          background: { color: '#0b0e14' },
-          textColor: '#94a3b8',
+          background: { color: '#090c10' },
+          textColor: '#7c8b9e',
           fontFamily: '"JetBrains Mono", monospace',
           fontSize: 11
         },
         grid: {
-          vertLines: { color: 'rgba(42, 46, 57, 0.35)' },
-          horzLines: { color: 'rgba(42, 46, 57, 0.35)' }
+          vertLines: { color: 'rgba(32, 41, 56, 0.35)' },
+          horzLines: { color: 'rgba(32, 41, 56, 0.35)' }
         },
-        crosshair: {
-          mode: window.LightweightCharts.CrosshairMode.Normal,
-          vertLine: { color: 'rgba(148, 163, 184, 0.4)', labelBackgroundColor: '#1e222d' },
-          horzLine: { color: 'rgba(148, 163, 184, 0.4)', labelBackgroundColor: '#1e222d' }
-        },
+        crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
         rightPriceScale: {
-          borderColor: '#2a2e39',
-          autoScale: true,
-          scaleMargins: { top: 0.1, bottom: 0.2 }
+          borderColor: '#202938',
+          autoScale: STATE.autoSnap,
+          scaleMargins: { top: 0.12, bottom: 0.22 }
         },
         timeScale: {
-          borderColor: '#2a2e39',
+          borderColor: '#202938',
           timeVisible: true,
           secondsVisible: false,
-          rightOffset: 10
+          rightOffset: 8
         },
         handleScroll: {
           mouseWheel: true,
@@ -436,11 +580,11 @@
       });
 
       STATE.candleSeries = STATE.chart.addCandlestickSeries({
-        upColor: '#10b981',
-        downColor: '#ef4444',
+        upColor: '#00d992',
+        downColor: '#ff4d6d',
         borderVisible: false,
-        wickUpColor: '#10b981',
-        wickDownColor: '#ef4444'
+        wickUpColor: '#00d992',
+        wickDownColor: '#ff4d6d'
       });
 
       STATE.volumeSeries = STATE.chart.addHistogramSeries({
@@ -452,28 +596,33 @@
       });
 
       STATE.ema9Series = STATE.chart.addLineSeries({
-        color: '#22d3ee',
-        lineWidth: 1.5,
+        color: '#38bdf8',
+        lineWidth: 1.4,
         priceLineVisible: false,
         lastValueVisible: false
       });
 
       STATE.ema21Series = STATE.chart.addLineSeries({
-        color: '#a855f7',
-        lineWidth: 1.5,
+        color: '#c084fc',
+        lineWidth: 1.4,
         priceLineVisible: false,
         lastValueVisible: false
       });
 
       STATE.chart.subscribeCrosshairMove((param) => {
-        if (!param || !param.time) return;
+        if (!param || !param.time) {
+          const last = STATE.candles[STATE.candles.length - 1];
+          if (last) updateOhlcLegend(last);
+          return;
+        }
         const bar = param.seriesData.get(STATE.candleSeries);
         if (bar) updateOhlcLegend(bar);
         updateSubPanesReadoutAtTime(param.time);
+        scheduleHeatmapDraw();
       });
 
-      // Sincroniza zoom e arraste horizontal do gráfico principal para todos os painéis abaixo
       STATE.chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        scheduleHeatmapDraw();
         if (STATE.isSyncingRange || !range) return;
         STATE.isSyncingRange = true;
         STATE.subCharts.forEach((entry) => {
@@ -482,59 +631,23 @@
         STATE.isSyncingRange = false;
       });
 
+      mountEl.addEventListener('wheel', scheduleHeatmapDraw, { passive: true });
+      mountEl.addEventListener('pointermove', (ev) => {
+        if (ev.buttons > 0) scheduleHeatmapDraw();
+      }, { passive: true });
+
       if (typeof ResizeObserver !== 'undefined') {
         new ResizeObserver(() => {
           if (STATE.chart && mountEl.clientWidth > 0 && mountEl.clientHeight > 0) {
             STATE.chart.applyOptions({ width: mountEl.clientWidth, height: mountEl.clientHeight });
+            scheduleHeatmapDraw();
           }
         }).observe(mountEl);
       }
-
-      return true;
-    }
-
-    function updateOhlcLegend(bar) {
-      const legSym = document.getElementById('leg-sym');
-      const legOhlc = document.getElementById('leg-ohlc');
-      if (legSym) legSym.textContent = `${STATE.symbol} • ${STATE.tf.toUpperCase()}`;
-      if (legOhlc && bar) {
-        const up = bar.close >= bar.open;
-        const cls = up ? 'text-emerald-400' : 'text-rose-400';
-        legOhlc.innerHTML =
-          `O:<span class="${cls}">${fmtPrice(bar.open)}</span> ` +
-          `H:<span class="${cls}">${fmtPrice(bar.high)}</span> ` +
-          `L:<span class="${cls}">${fmtPrice(bar.low)}</span> ` +
-          `C:<span class="${cls} font-bold">${fmtPrice(bar.close)}</span>`;
-      }
-    }
-
-    function calcEma(candles, period) {
-      const k = 2 / (period + 1);
-      const out = [];
-      let ema = candles[0]?.close || 0;
-      for (let i = 0; i < candles.length; i++) {
-        ema = i === 0 ? candles[i].close : candles[i].close * k + ema * (1 - k);
-        out.push({ time: candles[i].time, value: ema });
-      }
-      return out;
-    }
-
-    function renderEmaOverlay() {
-      if (!STATE.ema9Series || !STATE.ema21Series) return;
-      const legEma = document.getElementById('leg-ema');
-      if (!STATE.showEma || STATE.candles.length < 22) {
-        STATE.ema9Series.setData([]);
-        STATE.ema21Series.setData([]);
-        if (legEma) legEma.classList.add('hidden');
-        return;
-      }
-      STATE.ema9Series.setData(calcEma(STATE.candles, 9));
-      STATE.ema21Series.setData(calcEma(STATE.candles, 21));
-      if (legEma) legEma.classList.remove('hidden');
     }
 
     /* ---------------------------------------------------------------------
-     * C. AGREGADOR DE LIQUIDEZ MULTI-CORRETORAS (±45%) + COINGLASS SYNC
+     * C. LIQUIDEZ MULTI-CORRETORAS (BINANCE PERP+SPOT 5000 + BYBIT + OKX)
      * --------------------------------------------------------------------- */
     async function fetchMultiExchangeLiquidity(sym, refPrice) {
       const base = sym.replace(/(USDT|USDC)$/, '');
@@ -587,22 +700,117 @@
     }
 
     function mergeCoinGlassWalls(baseWalls, cgPack) {
-      if (!cgPack || normSym(cgPack.symbol) !== STATE.symbol || !Array.isArray(cgPack.walls)) return baseWalls;
-      const lastClose = STATE.candles[STATE.candles.length - 1]?.close || cgPack.refPrice || 1;
-      const merged = [...baseWalls];
-      for (const w of cgPack.walls) {
-        if (!Number.isFinite(w.price) || !Number.isFinite(w.usd)) continue;
-        merged.push({
-          price: w.price,
-          usd: w.usd,
-          side: w.side || (w.price >= lastClose ? 'ASK' : 'BID'),
-          distPct: w.distPct ?? ((w.price - lastClose) / lastClose) * 100,
-          mkt: 'CG'
-        });
+      const out = [...(baseWalls || [])];
+      if (!cgPack || normSym(cgPack.symbol) !== STATE.symbol || !Array.isArray(cgPack.walls)) {
+        return out;
       }
-      const asks = merged.filter((x) => x.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 16);
-      const bids = merged.filter((x) => x.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 16);
-      return [...asks, ...bids];
+      const ref = STATE.candles[STATE.candles.length - 1]?.close || cgPack.refPrice || 1;
+      for (const w of cgPack.walls) {
+        if (!w || !Number.isFinite(w.price) || !Number.isFinite(w.usd) || w.usd < 5000) continue;
+        const side = w.side || (w.price >= ref ? 'ASK' : 'BID');
+        const distPct = ((w.price - ref) / ref) * 100;
+        const exists = out.some((x) => x.side === side && Math.abs(x.price - w.price) / w.price <= 0.003);
+        if (!exists) {
+          out.push({ price: w.price, usd: w.usd, side, distPct, mkt: 'CG' });
+        }
+      }
+      return out;
+    }
+
+    function scheduleHeatmapDraw() {
+      if (STATE.heatmapRaf) cancelAnimationFrame(STATE.heatmapRaf);
+      STATE.heatmapRaf = requestAnimationFrame(drawHeatmapOverlay);
+    }
+
+    function drawHeatmapOverlay() {
+      const canvas = document.getElementById('heatmap-overlay-canvas');
+      const mountEl = document.getElementById('tv-chart-mount');
+      if (!canvas || !mountEl) return;
+
+      const w = mountEl.clientWidth || 320;
+      const h = mountEl.clientHeight || 300;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      if (!STATE.showLiquidity || !STATE.candleSeries || !STATE.walls.length) return;
+
+      const filtered = STATE.walls.filter((wall) => wall.usd >= STATE.minWallUsd);
+      if (!filtered.length) return;
+
+      const maxUsd = Math.max(...filtered.map((wall) => wall.usd), 1);
+      const axisReserve = 66;
+      const plotW = Math.max(80, w - axisReserve);
+      const profileMaxW = Math.min(110, plotW * 0.24);
+      const usedLabelYs = [];
+
+      const sorted = [...filtered].sort((a, b) => a.usd - b.usd);
+
+      for (const wall of sorted) {
+        const y = STATE.candleSeries.priceToCoordinate(wall.price);
+        if (y === null || y < 8 || y > h - 26) continue;
+
+        const ratio = Math.min(1, Math.pow(wall.usd / maxUsd, 0.58));
+        const isAsk = wall.side === 'ASK';
+        const isMega = ratio >= 0.72;
+        const bandH = Math.max(4, Math.min(16, 4 + ratio * 12));
+
+        const grad = ctx.createLinearGradient(0, y, plotW, y);
+        if (isMega) {
+          grad.addColorStop(0, 'rgba(245, 183, 0, 0.04)');
+          grad.addColorStop(0.55, 'rgba(245, 183, 0, 0.14)');
+          grad.addColorStop(1, 'rgba(250, 204, 21, 0.34)');
+        } else if (isAsk) {
+          grad.addColorStop(0, 'rgba(255, 77, 109, 0.02)');
+          grad.addColorStop(0.6, `rgba(255, 77, 109, ${(0.06 + ratio * 0.12).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(255, 77, 109, ${(0.14 + ratio * 0.20).toFixed(3)})`);
+        } else {
+          grad.addColorStop(0, 'rgba(0, 217, 146, 0.02)');
+          grad.addColorStop(0.6, `rgba(0, 217, 146, ${(0.06 + ratio * 0.12).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(0, 217, 146, ${(0.14 + ratio * 0.20).toFixed(3)})`);
+        }
+
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, y - bandH / 2, plotW, bandH);
+
+        const barW = Math.max(8, ratio * profileMaxW);
+        const barH = Math.max(3, bandH * 0.52);
+        const solidColor = isMega ? '#f5b700' : (isAsk ? '#ff4d6d' : '#00d992');
+
+        ctx.fillStyle = solidColor;
+        ctx.globalAlpha = isMega ? 0.85 : 0.6;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(plotW - barW, y - barH / 2, barW, barH, 3);
+        else ctx.fillRect(plotW - barW, y - barH / 2, barW, barH);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        if ((isMega || ratio >= 0.42) && !usedLabelYs.some((uy) => Math.abs(uy - y) < 18)) {
+          usedLabelYs.push(y);
+          const lbl = `${fmtUsd(wall.usd)} · ${wall.mkt}`;
+          ctx.font = '600 9.5px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(lbl).width + 10;
+          const tx = Math.max(8, plotW - barW - tw - 6);
+
+          ctx.fillStyle = 'rgba(17, 22, 29, 0.86)';
+          ctx.strokeStyle = isMega ? 'rgba(245, 183, 0, 0.65)' : (isAsk ? 'rgba(255, 77, 109, 0.5)' : 'rgba(0, 217, 146, 0.5)');
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(tx, y - 8, tw, 16, 5);
+          else ctx.rect(tx, y - 8, tw, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isMega ? '#fde047' : '#edf2f7';
+          ctx.fillText(lbl, tx + 5, y + 3);
+        }
+      }
     }
 
     function renderLiquidityOverlay() {
@@ -611,27 +819,27 @@
       STATE.liqLines = [];
 
       const filtered = STATE.walls.filter((w) => w.usd >= STATE.minWallUsd);
-      if (STATE.showLiquidity) {
-        const maxUsd = Math.max(...filtered.map((w) => w.usd), 1);
-        for (const w of filtered) {
-          const isMega = w.usd >= maxUsd * 0.55;
-          const isAsk = w.side === 'ASK';
+      if (STATE.showLiquidity && filtered.length) {
+        const topAsk = filtered.filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd)[0];
+        const topBid = filtered.filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd)[0];
+        [topAsk, topBid].filter(Boolean).forEach((w) => {
           const line = STATE.candleSeries.createPriceLine({
             price: w.price,
-            color: isMega ? '#facc15' : (isAsk ? 'rgba(244, 63, 94, 0.85)' : 'rgba(16, 185, 129, 0.85)'),
-            lineWidth: isMega ? 2 : 1,
-            lineStyle: isMega ? window.LightweightCharts.LineStyle.Solid : window.LightweightCharts.LineStyle.Dashed,
+            color: w.side === 'ASK' ? 'rgba(255, 77, 109, 0.65)' : 'rgba(0, 217, 146, 0.65)',
+            lineWidth: 1,
+            lineStyle: window.LightweightCharts.LineStyle.Dotted,
             axisLabelVisible: true,
-            title: `${isMega ? '🔥' : isAsk ? 'ASK' : 'BID'} ${fmtUsd(w.usd)} [${w.mkt}] (${w.distPct > 0 ? '+' : ''}${w.distPct.toFixed(1)}%)`
+            title: `${w.side === 'ASK' ? 'MAX ASK' : 'MAX BID'} ${fmtUsd(w.usd)}`
           });
           STATE.liqLines.push(line);
-        }
+        });
       }
+      scheduleHeatmapDraw();
       renderWallsSidebar(filtered);
     }
 
     /* ---------------------------------------------------------------------
-     * D. MOTOR WYCKOFF (SPRING, UTAD, SOS, SOW, PAVIOS, CAIXA & EQH/EQL)
+     * D. CAMADA VISUAL WYCKOFF + MARCADORES UNIFICADOS
      * --------------------------------------------------------------------- */
     function detectEqhEql(candles) {
       if (!candles || candles.length < 20) return { eqHigh: null, eqLow: null, eqHighTouches: 0, eqLowTouches: 0 };
@@ -672,7 +880,7 @@
       STATE.markers = [];
 
       if (!STATE.showWyckoff || STATE.candles.length < 25) {
-        STATE.candleSeries.setMarkers([]);
+        applyChartMarkers();
         renderSignalsSidebar();
         return;
       }
@@ -701,14 +909,14 @@
         } else if (cur.close < localLow && cur.close < cur.open && cur.volume > avgVol * 1.6) {
           markers.push({ time: cur.time, position: 'aboveBar', color: '#fb7185', shape: 'arrowDown', text: 'SOW', price: cur.close });
         } else if (lowerWick > body * 2.2 && cur.close >= cur.open) {
-          markers.push({ time: cur.time, position: 'belowBar', color: '#38bdf8', shape: 'circle', text: 'Pavio Compra', price: cur.low });
+          markers.push({ time: cur.time, position: 'belowBar', color: '#38bdf8', shape: 'circle', text: 'Absorção↑', price: cur.low });
         } else if (upperWick > body * 2.2 && cur.close <= cur.open) {
-          markers.push({ time: cur.time, position: 'aboveBar', color: '#f59e0b', shape: 'circle', text: 'Pavio Venda', price: cur.high });
+          markers.push({ time: cur.time, position: 'aboveBar', color: '#f59e0b', shape: 'circle', text: 'Absorção↓', price: cur.high });
         }
       }
 
       STATE.markers = markers.slice(-24);
-      STATE.candleSeries.setMarkers(STATE.markers);
+      applyChartMarkers();
 
       const boxSlice = c.slice(-48, -3);
       const boxHigh = Math.max(...boxSlice.map((x) => x.high));
@@ -743,7 +951,7 @@
             lineWidth: 1,
             lineStyle: window.LightweightCharts.LineStyle.Dashed,
             axisLabelVisible: true,
-            title: `EQH (${STATE.eqhEql.eqHighTouches}x Stops↑)`
+            title: `EQH (${STATE.eqhEql.eqHighTouches}x Stops)`
           })
         );
       }
@@ -755,7 +963,7 @@
             lineWidth: 1,
             lineStyle: window.LightweightCharts.LineStyle.Dashed,
             axisLabelVisible: true,
-            title: `EQL (${STATE.eqhEql.eqLowTouches}x Stops↓)`
+            title: `EQL (${STATE.eqhEql.eqLowTouches}x Stops)`
           })
         );
       }
@@ -763,1196 +971,93 @@
       renderSignalsSidebar();
     }
 
-    /* ---------------------------------------------------------------------
-     * E. PLOTAGEM DOS DADOS DO EASSETS NO GRÁFICO (1 BOTÃO ON/OFF POR DADO)
-     * --------------------------------------------------------------------- */
-    function readEassetsVal(obj, key) {
-      if (!obj || !(key in obj)) return null;
-      const v = obj[key];
-      if (v === null || v === undefined) return null;
-      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-      if (Array.isArray(v) && v.length) {
-        const last = v[v.length - 1];
-        const n = Array.isArray(last) ? parseFloat(last[last.length - 1]) : parseFloat(last);
-        return Number.isFinite(n) ? n : null;
+    function applyChartMarkers() {
+      if (!STATE.candleSeries) return;
+      const combined = [];
+      if (STATE.showWyckoff && STATE.markers.length) {
+        combined.push(...STATE.markers);
       }
-      const n = parseFloat(v);
-      return Number.isFinite(n) ? n : null;
-    }
+      if (STATE.aiAnalyzed && STATE.showAi && STATE.aiSignals.length) {
+        const icon = STATE.aiCurrent?.isRefined ? '🧬' : '🎯';
+        for (const sig of STATE.aiSignals) {
+          const tag = sig.outcome === 'WIN' ? '✅' : sig.outcome === 'BE' ? '🛡️' : sig.outcome === 'LOSS' ? '✕' : '⏳';
+          combined.push({
+            time: sig.time,
+            position: sig.side === 'LONG' ? 'belowBar' : 'aboveBar',
+            color: sig.outcome === 'BE' ? '#38bdf8' : (sig.side === 'LONG' ? '#00d992' : '#c084fc'),
+            shape: sig.side === 'LONG' ? 'arrowUp' : 'arrowDown',
+            text: `${icon}${sig.setupCode || (sig.side === 'LONG' ? '4D-L' : '4D-S')} ${tag}`
+          });
+        }
+      }
+      if (STATE.glueToCandles && STATE.computedSeries) {
+        const rangeArr = STATE.eassetsToggles.range_level ? (STATE.computedSeries.range_level?.data || []) : [];
+        const hftArr = STATE.eassetsToggles.trades_level ? (STATE.computedSeries.trades_level?.data || []) : [];
+        const usedT = new Set(combined.map((m) => m.time));
 
-    function ingestEassetsJson(rawInput, sourceLabel = 'eAssets') {
-      try {
-        const parsed = typeof rawInput === 'string' ? JSON.parse(rawInput) : rawInput;
-        if (!parsed || typeof parsed !== 'object') return 0;
-        const container = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-        const nextMap = {};
-        let count = 0;
-
-        for (const [rawKey, val] of Object.entries(container)) {
-          if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
-          const sym = normSym(rawKey);
-          if (!sym || sym.length < 4) continue;
-          if (readEassetsVal(val, 'price') !== null || readEassetsVal(val, 'price:1m') !== null || readEassetsVal(val, 'trades_second:1m') !== null) {
-            nextMap[sym] = val;
-            count++;
+        for (let i = Math.max(0, rangeArr.length - 60); i < rangeArr.length; i++) {
+          const r = rangeArr[i];
+          if (r.value >= 4 && !usedT.has(r.time) && (i === 0 || rangeArr[i - 1].value < 4)) {
+            usedT.add(r.time);
+            combined.push({ time: r.time, position: 'belowBar', color: '#f5b700', shape: 'circle', text: `R${r.value}` });
           }
         }
-
-        if (count > 0) {
-          STATE.eassetsMap = nextMap;
-          STATE.eassetsMeta = {
-            count,
-            setup: parsed.setup || sourceLabel,
-            timestamp: parsed.timestamp || new Date().toISOString()
-          };
-          try {
-            localStorage.setItem('eq_tv_eassets_cache', JSON.stringify({ meta: STATE.eassetsMeta, data: nextMap }));
-          } catch (_) {}
-
-          const badge = document.getElementById('eassets-count-badge');
-          if (badge) {
-            badge.textContent = `(${count})`;
-            badge.className = 'text-emerald-400 font-extrabold';
-          }
-          renderEassetsChartOverlay();
-          renderWatchlist();
-          showToast(`⚡ eAssets carregado: ${count} moedas (${sourceLabel})`, 'ok');
-        }
-        return count;
-      } catch (_) {
-        showToast('Erro ao ler JSON do eAssets.', 'err');
-        return 0;
-      }
-    }
-
-    function renderEassetsToggleButtons() {
-      const bar = document.getElementById('eassets-toggles-bar');
-      if (!bar) return;
-      bar.innerHTML = EASSETS_METRICS.map((m) => {
-        const on = Boolean(STATE.eassetsToggles[m.key]);
-        return `
-          <button type="button" data-eas-toggle="${m.key}" class="px-2 py-1 rounded-lg border transition shrink-0 ${
-            on ? m.color : 'bg-[#0b0e14] text-slate-500 border-[#2a2e39]'
-          }">${m.label}: ${on ? 'ON' : 'OFF'}</button>
-        `;
-      }).join('');
-    }
-
-    function renderEassetsChartOverlay() {
-      const hud = document.getElementById('eassets-chart-hud');
-      if (!hud) return;
-
-      if (STATE.candleSeries && STATE.eassetsLines.length) {
-        STATE.eassetsLines.forEach((l) => STATE.candleSeries.removePriceLine(l));
-        STATE.eassetsLines = [];
-      }
-
-      const row = STATE.eassetsMap[STATE.symbol];
-      if (!row || !STATE.showHud) {
-        hud.classList.add('hidden');
-        hud.innerHTML = '';
-        // Mesmo com HUD desligado, mantém a linha de alerta R4/R5 se range_level estiver ativo
-        if (row && STATE.eassetsToggles.range_level) {
-          let maxR = 0;
-          ['1m', '5m', '15m', '30m', '1h', '4h', '1D'].forEach((tf) => {
-            const v = readEassetsVal(row, `range_level:${tf}`) || 0;
-            if (v > maxR) maxR = v;
-          });
-          const easPrice = readEassetsVal(row, 'price') || readEassetsVal(row, 'price:1m');
-          if (maxR >= 4 && easPrice && STATE.candleSeries) {
-            STATE.eassetsLines.push(
-              STATE.candleSeries.createPriceLine({
-                price: easPrice,
-                color: maxR >= 5 ? '#f43f5e' : '#fb923c',
-                lineWidth: 1,
-                lineStyle: window.LightweightCharts.LineStyle.LargeDashed,
-                axisLabelVisible: true,
-                title: `⚡ eAssets R${maxR} ($${fmtPrice(easPrice)})`
-              })
-            );
+        for (let i = Math.max(0, hftArr.length - 60); i < hftArr.length; i++) {
+          const h = hftArr[i];
+          if (h.value >= 3 && !usedT.has(h.time)) {
+            usedT.add(h.time);
+            combined.push({ time: h.time, position: 'aboveBar', color: '#38bdf8', shape: 'circle', text: `HFT${h.value}` });
           }
         }
-        return;
       }
 
-      const t = STATE.eassetsToggles;
-      const lines = [];
-      const valCls = (v) => (v === null ? 'text-slate-500' : v > 0 ? 'text-emerald-400' : v < 0 ? 'text-rose-400' : 'text-slate-300');
-
-      if (t.ema_trend) {
-        const e1m = readEassetsVal(row, 'ema_trend:1m');
-        const e1d = readEassetsVal(row, 'ema_trend:1D');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-cyan-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-cyan-300">EMA</strong> 1m:<span class="${valCls(e1m)} font-bold">${fmtNum(e1m, 0, true)}</span> 1D:<span class="${valCls(e1d)} font-bold">${fmtNum(e1d, 0, true)}</span></div>`);
-      }
-
-      if (t.rsi) {
-        const r1 = readEassetsVal(row, 'rsi:1m');
-        const r5 = readEassetsVal(row, 'rsi:5m');
-        const r30 = readEassetsVal(row, 'rsi:30m');
-        const r1d = readEassetsVal(row, 'rsi:1D');
-        const rCls = (v) => (v === null ? 'text-slate-500' : v >= 70 ? 'text-rose-400 font-bold' : v <= 30 ? 'text-emerald-400 font-bold' : 'text-slate-200');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-violet-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-violet-300">RSI</strong> 1m:<span class="${rCls(r1)}">${fmtNum(r1, 1)}</span> 5m:<span class="${rCls(r5)}">${fmtNum(r5, 1)}</span> 30m:<span class="${rCls(r30)}">${fmtNum(r30, 1)}</span> 1D:<span class="${rCls(r1d)}">${fmtNum(r1d, 1)}</span></div>`);
-      }
-
-      if (t.trades_second) {
-        const t1 = readEassetsVal(row, 'trades_second:1m');
-        const t5 = readEassetsVal(row, 'trades_second:5m');
-        const t30 = readEassetsVal(row, 'trades_second:30m');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-sky-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-sky-300">TPS</strong> 1m:<span class="text-white font-bold">${fmtNum(t1, 0)}/s</span> 5m:<span class="text-slate-300">${fmtNum(t5, 0)}/s</span> 30m:<span class="text-slate-300">${fmtNum(t30, 0)}/s</span></div>`);
-      }
-
-      if (t.trades_minute) {
-        const m1 = readEassetsVal(row, 'trades_minute:1m');
-        const m5 = readEassetsVal(row, 'trades_minute:5m');
-        const m30 = readEassetsVal(row, 'trades_minute:30m');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-blue-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-blue-300">TRD/M</strong> 1m:<span class="text-white">${fmtNum(m1, 0)}</span> 5m:<span class="text-slate-300">${fmtNum(m5, 0)}</span> 30m:<span class="text-slate-300">${fmtNum(m30, 0)}</span></div>`);
-      }
-
-      if (t.trades_level) {
-        const lvls = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
-          .map((tf) => {
-            const v = readEassetsVal(row, `trades_level:${tf}`);
-            const hi = v !== null && v >= 2 ? 'text-amber-300 font-extrabold' : 'text-slate-300';
-            return `${tf}:<span class="${hi}">${fmtNum(v, 0)}</span>`;
-          }).join(' ');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-amber-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-amber-300">TRD LVL</strong> ${lvls}</div>`);
-      }
-
-      if (t.exp) {
-        const items = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
-          .map((tf) => {
-            const v = readEassetsVal(row, `exp:${tf}`);
-            return `${tf}:<span class="${valCls(v)} font-bold">${fmtNum(v, 1, true)}</span>`;
-          }).join(' ');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-emerald-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-emerald-300">EXP</strong> ${items}</div>`);
-      }
-
-      if (t.exp_btc) {
-        const items = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
-          .map((tf) => {
-            const v = readEassetsVal(row, `exp_btc:${tf}`);
-            return `${tf}:<span class="${valCls(v)} font-bold">${fmtNum(v, 1, true)}</span>`;
-          }).join(' ');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-teal-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-teal-300">EXP BTC</strong> ${items}</div>`);
-      }
-
-      if (t.range_level) {
-        let maxR = 0;
-        const items = ['1m', '5m', '15m', '30m', '1h', '4h', '1D']
-          .map((tf) => {
-            const v = readEassetsVal(row, `range_level:${tf}`) || 0;
-            if (v > maxR) maxR = v;
-            const c = v >= 5 ? 'text-rose-400 font-extrabold' : v === 4 ? 'text-orange-400 font-extrabold' : v === 3 ? 'text-yellow-300' : 'text-slate-400';
-            return `${tf}:<span class="${c}">R${v}</span>`;
-          }).join(' ');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-orange-500/40 rounded-md px-2 py-0.5 flex flex-wrap gap-1.5"><strong class="text-orange-300">RANGE</strong> ${items}</div>`);
-
-        const easPrice = readEassetsVal(row, 'price') || readEassetsVal(row, 'price:1m');
-        if (maxR >= 4 && easPrice && STATE.candleSeries) {
-          STATE.eassetsLines.push(
-            STATE.candleSeries.createPriceLine({
-              price: easPrice,
-              color: maxR >= 5 ? '#f43f5e' : '#fb923c',
-              lineWidth: 1,
-              lineStyle: window.LightweightCharts.LineStyle.LargeDashed,
-              axisLabelVisible: true,
-              title: `⚡ eAssets R${maxR} ($${fmtPrice(easPrice)})`
-            })
-          );
-        }
-      }
-
-      if (t.lsr) {
-        const lsr5 = readEassetsVal(row, 'lsr:5m');
-        const lt5 = readEassetsVal(row, 'lsr_trend:5m');
-        const lt4 = readEassetsVal(row, 'lsr_trend:4h');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-rose-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-rose-300">LSR</strong> 5m:<span class="text-white font-bold">${fmtNum(lsr5, 3)}</span> Tr5m:<span class="${valCls(lt5 !== null ? -lt5 : null)}">${fmtNum(lt5, 1, true)}</span> Tr4h:<span class="${valCls(lt4 !== null ? -lt4 : null)}">${fmtNum(lt4, 1, true)}</span></div>`);
-      }
-
-      if (t.oi) {
-        const oi5 = readEassetsVal(row, 'oi:5m');
-        const ot5 = readEassetsVal(row, 'oi_trend:5m');
-        const ot4 = readEassetsVal(row, 'oi_trend:4h');
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-lime-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-lime-300">OI</strong> 5m:<span class="text-white">${oi5 !== null ? fmtUsd(oi5) : 'N/D'}</span> Tr5m:<span class="${valCls(ot5)}">${fmtNum(ot5, 1, true)}</span> Tr4h:<span class="${valCls(ot4)} font-bold">${fmtNum(ot4, 1, true)}</span></div>`);
-      }
-
-      if (t.daily) {
-        const ch1d = readEassetsVal(row, 'price_change:1D');
-        const tr1d = readEassetsVal(row, 'trades:1D');
-        const trFmt = tr1d !== null ? (tr1d >= 1e6 ? (tr1d / 1e6).toFixed(2) + 'M' : (tr1d / 1e3).toFixed(0) + 'K') : '--';
-        lines.push(`<div class="bg-[#0b0e14]/80 border border-fuchsia-500/35 rounded-md px-2 py-0.5 flex flex-wrap gap-2"><strong class="text-fuchsia-300">1D</strong> Var:<span class="${valCls(ch1d)} font-bold">${fmtNum(ch1d, 2, true)}%</span> Trades:<span class="text-white">${trFmt}</span></div>`);
-      }
-
-      if (lines.length === 0) {
-        hud.classList.add('hidden');
-        hud.innerHTML = '';
-      } else {
-        hud.classList.remove('hidden');
-        hud.innerHTML = lines.join('');
-      }
+      combined.sort((a, b) => a.time - b.time);
+      STATE.candleSeries.setMarkers(combined);
     }
 
-    /* ---------------------------------------------------------------------
-     * E2. MOTOR DE INDICADORES INDEPENDENTES POR CANDLE (CONFLUÊNCIA TOTAL)
-     * --------------------------------------------------------------------- */
-    function getTfSeconds(tf) {
-      return { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 }[tf] || 900;
+    function clearAiPriceLines() {
+      if (!STATE.candleSeries || !STATE.aiLines.length) return;
+      STATE.aiLines.forEach((l) => {
+        try { STATE.candleSeries.removePriceLine(l); } catch (_) {}
+      });
+      STATE.aiLines = [];
     }
 
-    function calcEmaValues(values, period) {
-      const k = 2 / (period + 1);
-      const out = [];
-      let ema = values[0] || 0;
-      for (let i = 0; i < values.length; i++) {
-        ema = i === 0 ? values[i] : values[i] * k + ema * (1 - k);
-        out.push(ema);
-      }
-      return out;
+    function renderAiPriceLines() {
+      clearAiPriceLines();
+      if (!STATE.candleSeries || !STATE.aiAnalyzed || !STATE.showAi || !STATE.aiLiveJudge?.primaryPlan) return;
+      const plan = STATE.aiLiveJudge.primaryPlan;
+      if (!plan.entry || !plan.stop || !plan.target1) return;
+
+      const isActionNow = STATE.aiLiveJudge.drawerCode === 'BUY_NOW' || STATE.aiLiveJudge.drawerCode === 'SELL_NOW';
+      STATE.aiLines.push(
+        STATE.candleSeries.createPriceLine({
+          price: plan.entry,
+          color: plan.side === 'LONG' ? '#00d992' : '#c084fc',
+          lineWidth: isActionNow ? 2 : 1.2,
+          lineStyle: isActionNow ? window.LightweightCharts.LineStyle.Solid : window.LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `${isActionNow ? '🎯 ENTRADA 4D' : '🔔 GATILHO BORDA'} ${plan.side}`
+        }),
+        STATE.candleSeries.createPriceLine({
+          price: plan.target1,
+          color: '#00d992',
+          lineWidth: 1.2,
+          lineStyle: window.LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `🧲 ALVO LIQ (${plan.rrNet1.toFixed(1)}R Líq)`
+        }),
+        STATE.candleSeries.createPriceLine({
+          price: plan.stop,
+          color: '#ff4d6d',
+          lineWidth: 1.2,
+          lineStyle: window.LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `🛑 STOP ESTRUTURAL`
+        })
+      );
     }
 
-    function calcRsiValues(closes, period = 14) {
-      const out = new Array(closes.length).fill(50);
-      if (closes.length <= period) return out;
-      let gain = 0, loss = 0;
-      for (let i = 1; i <= period; i++) {
-        const d = closes[i] - closes[i - 1];
-        if (d >= 0) gain += d;
-        else loss -= d;
-      }
-      let avgG = gain / period;
-      let avgL = loss / period;
-      out[period] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
-      for (let i = period + 1; i < closes.length; i++) {
-        const d = closes[i] - closes[i - 1];
-        avgG = (avgG * (period - 1) + (d > 0 ? d : 0)) / period;
-        avgL = (avgL * (period - 1) + (d < 0 ? -d : 0)) / period;
-        out[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
-      }
-      return out;
-    }
-
-    function alignExternalSeriesToCandles(candles, extPoints) {
-      if (!candles.length || !extPoints.length) return [];
-      const out = [];
-      let ptr = 0;
-      for (let i = 0; i < candles.length; i++) {
-        const ct = candles[i].time;
-        while (ptr + 1 < extPoints.length && extPoints[ptr + 1].time <= ct) ptr++;
-        const pt = extPoints[ptr];
-        if (pt && Math.abs(ct - pt.time) <= getTfSeconds(STATE.tf) * 6) {
-          out.push({ time: ct, value: pt.value });
-        }
-      }
-      return out;
-    }
-
-    function computeCandleIndicatorSeries() {
-      const c = STATE.candles;
-      if (!c.length) { STATE.computedSeries = {}; return; }
-
-      const tfSec = getTfSeconds(STATE.tf);
-      const tfMin = tfSec / 60;
-      const closes = c.map((x) => x.close);
-      const e9 = calcEmaValues(closes, 9);
-      const e21 = calcEmaValues(closes, 21);
-      const e50 = calcEmaValues(closes, 50);
-      const e100 = calcEmaValues(closes, 100);
-      const rsiArr = calcRsiValues(closes, 14);
-
-      // Mapa de fechamento do BTC por timestamp para calcular EXP BTC candle a candle
-      const btcCloseMap = new Map();
-      for (const b of STATE.btcCandles) btcCloseMap.set(b.time, b.close);
-
-      const emaTrendPts = [];
-      const rsiPts = [];
-      const tpsPts = [];
-      const trdMinPts = [];
-      const trdLvlPts = [];
-      const expPts = [];
-      const expBtcPts = [];
-      const rangePts = [];
-      const dailyPts = [];
-
-      const ratios = [];
-      for (let i = 0; i < c.length; i++) {
-        const cur = c[i];
-        const isBull = cur.close >= cur.open;
-
-        // 1. EMA Trend (-6 a +6)
-        let score = 0;
-        score += cur.close >= e9[i] ? 1.5 : -1.5;
-        score += e9[i] >= e21[i] ? 1.5 : -1.5;
-        score += e21[i] >= e50[i] ? 1.5 : -1.5;
-        score += e50[i] >= e100[i] ? 1.5 : -1.5;
-        score = Math.round(score);
-        emaTrendPts.push({
-          time: cur.time,
-          value: score,
-          color: score > 0 ? 'rgba(16,185,129,0.85)' : score < 0 ? 'rgba(244,63,94,0.85)' : '#64748b'
-        });
-
-        // 2. RSI (14)
-        rsiPts.push({ time: cur.time, value: Number(rsiArr[i].toFixed(2)) });
-
-        // 3. TPS (trades/seg) e Trd/Min calculados do número real de trades da vela (k[8])
-        const tps = cur.trades / tfSec;
-        const trdMin = cur.trades / tfMin;
-        const winStart = Math.max(0, i - 20);
-        let avgTrades = 0;
-        for (let j = winStart; j <= i; j++) avgTrades += c[j].trades;
-        avgTrades = Math.max(1, avgTrades / (i - winStart + 1));
-        const trdRatio = cur.trades / avgTrades;
-
-        tpsPts.push({
-          time: cur.time,
-          value: Number(tps.toFixed(2)),
-          color: trdRatio >= 2.0 ? '#facc15' : (isBull ? 'rgba(56,189,248,0.8)' : 'rgba(244,63,94,0.7)')
-        });
-        trdMinPts.push({
-          time: cur.time,
-          value: Number(trdMin.toFixed(0)),
-          color: trdRatio >= 2.0 ? '#60a5fa' : 'rgba(96,165,250,0.55)'
-        });
-
-        // 4. Trades Level (0 a 5+, cor acompanha direção da vela e intensidade do pico)
-        const lvl = trdRatio >= 3.2 ? 5 : trdRatio >= 2.4 ? 4 : trdRatio >= 1.85 ? 3 : trdRatio >= 1.45 ? 2 : trdRatio >= 1.2 ? 1 : 0;
-        trdLvlPts.push({
-          time: cur.time,
-          value: lvl,
-          color: lvl === 0 ? '#334155' : (isBull ? (lvl >= 3 ? '#10b981' : '#34d399') : (lvl >= 3 ? '#ef4444' : '#fb7185'))
-        });
-
-        // 5. EXP USD (inclinação normalizada da tendência exponencial de preço em 12 velas)
-        const prevIdx = Math.max(0, i - 12);
-        const expVal = e9[prevIdx] > 0 ? ((e9[i] - e9[prevIdx]) / e9[prevIdx]) * 1000 : 0;
-        expPts.push({
-          time: cur.time,
-          value: Number(expVal.toFixed(2)),
-          color: expVal >= 0 ? 'rgba(16,185,129,0.8)' : 'rgba(244,63,94,0.8)'
-        });
-
-        // 6. EXP BTC (força relativa exponencial do ativo contra BTCUSDT no mesmo candle)
-        const btcC = btcCloseMap.get(cur.time);
-        const rel = btcC && btcC > 0 ? cur.close / btcC : (ratios[i - 1] || 1);
-        ratios.push(rel);
-        const prevRel = ratios[prevIdx] || rel;
-        const expBtcVal = STATE.symbol === 'BTCUSDT' ? 0 : (prevRel > 0 ? ((rel - prevRel) / prevRel) * 1000 : 0);
-        expBtcPts.push({
-          time: cur.time,
-          value: Number(expBtcVal.toFixed(2)),
-          color: expBtcVal >= 0 ? 'rgba(45,212,191,0.85)' : 'rgba(251,113,133,0.8)'
-        });
-
-        // 7. Range Level (R0 a R5: compressão de volatilidade curta vs média de 40 velas)
-        const shortSlice = c.slice(Math.max(0, i - 9), i + 1);
-        const longSlice = c.slice(Math.max(0, i - 39), i + 1);
-        const sHi = Math.max(...shortSlice.map((x) => x.high));
-        const sLo = Math.min(...shortSlice.map((x) => x.low));
-        const lHi = Math.max(...longSlice.map((x) => x.high));
-        const lLo = Math.min(...longSlice.map((x) => x.low));
-        const sRng = (sHi - sLo) / Math.max(1e-9, cur.close);
-        const lRng = Math.max(1e-9, (lHi - lLo) / Math.max(1e-9, cur.close));
-        const compRatio = sRng / lRng;
-        const rLvl = i < 12 ? 0 : compRatio <= 0.24 ? 5 : compRatio <= 0.34 ? 4 : compRatio <= 0.46 ? 3 : compRatio <= 0.60 ? 2 : compRatio <= 0.75 ? 1 : 0;
-        rangePts.push({
-          time: cur.time,
-          value: rLvl,
-          color: rLvl >= 5 ? '#f43f5e' : rLvl === 4 ? '#fb923c' : rLvl === 3 ? '#facc15' : '#475569'
-        });
-
-        // 8. Variação % da Vela (1D Var / Candle %)
-        const chg = cur.open > 0 ? ((cur.close - cur.open) / cur.open) * 100 : 0;
-        dailyPts.push({
-          time: cur.time,
-          value: Number(chg.toFixed(3)),
-          color: chg >= 0 ? 'rgba(217,70,239,0.75)' : 'rgba(244,63,94,0.75)'
-        });
-      }
-
-      // 9. OI e LSR alinhados aos timestamps dos candles do timeframe ativo
-      const oiAligned = alignExternalSeriesToCandles(c, STATE.oiPoints);
-      const lsrAligned = alignExternalSeriesToCandles(c, STATE.lsrPoints);
-
-      STATE.computedSeries = {
-        ema_trend: { type: 'histogram', data: emaTrendPts, unit: '', dec: 0, refLines: [0] },
-        rsi: { type: 'line', color: '#a78bfa', data: rsiPts, unit: '', dec: 1, refLines: [70, 30] },
-        trades_second: { type: 'histogram', data: tpsPts, unit: '/s', dec: 1, refLines: [] },
-        trades_minute: { type: 'histogram', data: trdMinPts, unit: '/m', dec: 0, refLines: [] },
-        trades_level: { type: 'histogram', data: trdLvlPts, unit: ' Lvl', dec: 0, refLines: [] },
-        exp: { type: 'histogram', data: expPts, unit: '', dec: 1, refLines: [0] },
-        exp_btc: { type: 'histogram', data: expBtcPts, unit: '', dec: 1, refLines: [0] },
-        range_level: { type: 'histogram', data: rangePts, unit: 'R', dec: 0, refLines: [4] },
-        lsr: { type: 'line', color: '#fb7185', data: lsrAligned, unit: '', dec: 3, refLines: [1] },
-        oi: { type: 'line', color: '#84cc16', data: oiAligned, unit: '$', dec: 0, refLines: [] },
-        daily: { type: 'histogram', data: dailyPts, unit: '%', dec: 2, refLines: [0] }
-      };
-    }
-
-    function formatPaneValue(key, val) {
-      if (val === null || val === undefined || !Number.isFinite(val)) return '--';
-      if (key === 'oi') return fmtUsd(val);
-      if (key === 'range_level') return `R${Math.round(val)}`;
-      const spec = STATE.computedSeries[key];
-      const dec = spec ? spec.dec : 2;
-      const unit = spec ? spec.unit : '';
-      const signed = ['ema_trend', 'exp', 'exp_btc', 'daily'].includes(key);
-      return `${signed && val > 0 ? '+' : ''}${val.toFixed(dec)}${unit}`;
-    }
-
-    function getEassetsSnapshotTag(key) {
-      const row = STATE.eassetsMap[STATE.symbol];
-      if (!row) return '';
-      const tf = STATE.tf === '1d' ? '1D' : STATE.tf;
-      if (key === 'ema_trend') {
-        const v = readEassetsVal(row, `ema_trend:${tf}`) ?? readEassetsVal(row, 'ema_trend:1m');
-        return v !== null ? `eAssets: ${fmtNum(v, 0, true)}` : '';
-      }
-      if (key === 'rsi') {
-        const v = readEassetsVal(row, `rsi:${tf}`) ?? readEassetsVal(row, 'rsi:5m');
-        return v !== null ? `eAssets: ${fmtNum(v, 1)}` : '';
-      }
-      if (key === 'trades_second') {
-        const v = readEassetsVal(row, `trades_second:${tf}`) ?? readEassetsVal(row, 'trades_second:1m');
-        return v !== null ? `eAssets: ${fmtNum(v, 0)}/s` : '';
-      }
-      if (key === 'trades_minute') {
-        const v = readEassetsVal(row, `trades_minute:${tf}`) ?? readEassetsVal(row, 'trades_minute:1m');
-        return v !== null ? `eAssets: ${fmtNum(v, 0)}/m` : '';
-      }
-      if (key === 'trades_level') {
-        const v = readEassetsVal(row, `trades_level:${tf}`) ?? readEassetsVal(row, 'trades_level:1m');
-        return v !== null ? `eAssets: L${fmtNum(v, 0)}` : '';
-      }
-      if (key === 'exp') {
-        const v = readEassetsVal(row, `exp:${tf}`) ?? readEassetsVal(row, 'exp:15m');
-        return v !== null ? `eAssets: ${fmtNum(v, 1, true)}` : '';
-      }
-      if (key === 'exp_btc') {
-        const v = readEassetsVal(row, `exp_btc:${tf}`) ?? readEassetsVal(row, 'exp_btc:15m');
-        return v !== null ? `eAssets: ${fmtNum(v, 1, true)}` : '';
-      }
-      if (key === 'range_level') {
-        const v = readEassetsVal(row, `range_level:${tf}`) ?? readEassetsVal(row, 'range_level:1m');
-        return v !== null ? `eAssets: R${fmtNum(v, 0)}` : '';
-      }
-      if (key === 'lsr') {
-        const v = readEassetsVal(row, 'lsr:5m');
-        const tr = readEassetsVal(row, 'lsr_trend:5m');
-        return v !== null ? `eAssets: ${fmtNum(v, 3)} (${fmtNum(tr, 1, true)})` : '';
-      }
-      if (key === 'oi') {
-        const tr4 = readEassetsVal(row, 'oi_trend:4h');
-        return tr4 !== null ? `eAssets 4h: ${fmtNum(tr4, 1, true)}` : '';
-      }
-      if (key === 'daily') {
-        const v = readEassetsVal(row, 'price_change:1D');
-        return v !== null ? `eAssets 1D: ${fmtNum(v, 2, true)}%` : '';
-      }
-      return '';
-    }
-
-    function updateSubPanesReadoutAtTime(timeSec) {
-      STATE.subCharts.forEach((entry, key) => {
-        const pt = entry.timeMap.get(timeSec);
-        if (entry.valEl && pt !== undefined) {
-          entry.valEl.textContent = formatPaneValue(key, pt);
-        }
-      });
-    }
-
-    function destroyAllSubPanes() {
-      STATE.subCharts.forEach((entry) => {
-        try { entry.resizeObs?.disconnect(); } catch (_) {}
-        try { entry.chart?.remove(); } catch (_) {}
-      });
-      STATE.subCharts.clear();
-    }
-
-    function renderIndicatorSubPanes() {
-      const wrap = document.getElementById('eassets-subpanes-wrap');
-      if (!wrap || !window.LightweightCharts) return;
-
-      destroyAllSubPanes();
-
-      const activeKeys = EASSETS_METRICS.filter((m) => STATE.eassetsToggles[m.key]);
-      if (!STATE.showSubPanes || activeKeys.length === 0 || !STATE.candles.length) {
-        wrap.classList.add('hidden');
-        wrap.innerHTML = '';
-        return;
-      }
-
-      wrap.classList.remove('hidden');
-      wrap.innerHTML = '';
-
-      const mainRange = STATE.chart?.timeScale().getVisibleLogicalRange();
-
-      for (const meta of activeKeys) {
-        const spec = STATE.computedSeries[meta.key];
-        if (!spec) continue;
-
-        const pane = document.createElement('div');
-        pane.className = 'w-full h-[94px] bg-[#0e121b] flex flex-col';
-        const lastPt = spec.data.length ? spec.data[spec.data.length - 1].value : null;
-        const easTag = getEassetsSnapshotTag(meta.key);
-
-        pane.innerHTML = `
-          <div class="shrink-0 h-[22px] px-2.5 flex items-center justify-between gap-2 bg-[#131722]/90 border-b border-[#2a2e39]/60 font-mono text-[10px]">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="font-extrabold text-white">${meta.label}</span>
-              <span class="text-slate-500">[${STATE.tf.toUpperCase()}]</span>
-              <strong data-pane-val="${meta.key}" class="text-cyan-300 font-extrabold">${formatPaneValue(meta.key, lastPt)}</strong>
-              ${easTag ? `<span class="px-1.5 py-0 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/30 truncate">${easTag}</span>` : ''}
-            </div>
-            <button type="button" data-close-pane="${meta.key}" title="Fechar indicador" class="text-slate-400 hover:text-rose-400 font-bold px-1">✕</button>
-          </div>
-          <div data-pane-canvas="${meta.key}" class="flex-1 min-h-0 w-full"></div>
-        `;
-        wrap.appendChild(pane);
-
-        const canvasHost = pane.querySelector(`[data-pane-canvas="${meta.key}"]`);
-        const valEl = pane.querySelector(`[data-pane-val="${meta.key}"]`);
-
-        const subChart = window.LightweightCharts.createChart(canvasHost, {
-          width: canvasHost.clientWidth || wrap.clientWidth || 320,
-          height: 70,
-          layout: {
-            background: { color: '#0b0e14' },
-            textColor: '#64748b',
-            fontFamily: '"JetBrains Mono", monospace',
-            fontSize: 9
-          },
-          grid: {
-            vertLines: { color: 'rgba(42, 46, 57, 0.25)' },
-            horzLines: { color: 'rgba(42, 46, 57, 0.25)' }
-          },
-          crosshair: {
-            mode: window.LightweightCharts.CrosshairMode.Normal,
-            vertLine: { color: 'rgba(148, 163, 184, 0.35)', labelVisible: false },
-            horzLine: { color: 'rgba(148, 163, 184, 0.35)', labelBackgroundColor: '#1e222d' }
-          },
-          rightPriceScale: {
-            borderColor: '#2a2e39',
-            scaleMargins: { top: 0.14, bottom: 0.12 }
-          },
-          timeScale: {
-            visible: false,
-            borderColor: '#2a2e39',
-            rightOffset: 10
-          },
-          handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-          handleScale: { axisPressedMouseMove: { time: true, price: false }, mouseWheel: true, pinch: true }
-        });
-
-        let series;
-        if (spec.type === 'line') {
-          series = subChart.addLineSeries({
-            color: spec.color || '#38bdf8',
-            lineWidth: 1.8,
-            priceLineVisible: false,
-            lastValueVisible: true
-          });
-        } else {
-          series = subChart.addHistogramSeries({
-            priceLineVisible: false,
-            lastValueVisible: true
-          });
-        }
-
-        if (spec.data.length) {
-          series.setData(spec.data);
-        }
-
-        for (const lvl of spec.refLines || []) {
-          series.createPriceLine({
-            price: lvl,
-            color: 'rgba(148, 163, 184, 0.4)',
-            lineWidth: 1,
-            lineStyle: window.LightweightCharts.LineStyle.Dashed,
-            axisLabelVisible: false,
-            title: ''
-          });
-        }
-
-        if (mainRange) {
-          try { subChart.timeScale().setVisibleLogicalRange(mainRange); } catch (_) {}
-        }
-
-        // Sincronização reversa: arrastar/dar zoom no sub-painel também move o gráfico principal
-        subChart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
-          if (STATE.isSyncingRange || !r) return;
-          STATE.isSyncingRange = true;
-          try { STATE.chart?.timeScale().setVisibleLogicalRange(r); } catch (_) {}
-          STATE.subCharts.forEach((other, oKey) => {
-            if (oKey !== meta.key) {
-              try { other.chart.timeScale().setVisibleLogicalRange(r); } catch (_) {}
-            }
-          });
-          STATE.isSyncingRange = false;
-        });
-
-        subChart.subscribeCrosshairMove((param) => {
-          if (param && param.time) updateSubPanesReadoutAtTime(param.time);
-        });
-
-        const timeMap = new Map();
-        for (const p of spec.data) timeMap.set(p.time, p.value);
-
-        let resizeObs = null;
-        if (typeof ResizeObserver !== 'undefined') {
-          resizeObs = new ResizeObserver(() => {
-            if (canvasHost.clientWidth > 0) {
-              subChart.applyOptions({ width: canvasHost.clientWidth, height: 70 });
-            }
-          });
-          resizeObs.observe(canvasHost);
-        }
-
-        STATE.subCharts.set(meta.key, { chart: subChart, series, valEl, timeMap, resizeObs });
-      }
-    }
-
-    /* ---------------------------------------------------------------------
-     * F. PAINEL INFERIOR DE FLUXO (OI × LSR × VOLUME) & FORÇA CONTRA BTC
-     * --------------------------------------------------------------------- */
-    async function fetchDerivativesFlow(sym, tf) {
-      const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
-      const period = periodMap[tf] || '15m';
-      const [oiRaw, lsrRaw] = await Promise.all([
-        fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${period}&limit=120`),
-        fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${period}&limit=120`)
-      ]);
-      const parsePts = (arr, field1, field2) => {
-        if (!Array.isArray(arr)) return [];
-        const seen = new Set();
-        return arr
-          .map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x[field1] ?? x[field2]) }))
-          .filter((x) => Number.isFinite(x.time) && Number.isFinite(x.value))
-          .sort((a, b) => a.time - b.time)
-          .filter((x) => { if (seen.has(x.time)) return false; seen.add(x.time); return true; });
-      };
-      STATE.oiPoints = parsePts(oiRaw, 'sumOpenInterestValue', 'sumOpenInterest');
-      STATE.lsrPoints = parsePts(lsrRaw, 'longShortRatio', 'longShortRatio');
-      STATE.oiSeries = STATE.oiPoints.slice(-50).map((x) => x.value);
-      STATE.lsrSeries = STATE.lsrPoints.slice(-50).map((x) => x.value);
-    }
-
-    async function checkBtcRelativeStrength(sym, candles, tf) {
-      const badge = document.getElementById('hdr-btc-badge');
-      STATE.btcHigherLow = false;
-      const btcRaw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=280`);
-      STATE.btcCandles = Array.isArray(btcRaw)
-        ? btcRaw.map((k) => ({ time: Math.floor(k[0] / 1000), low: parseFloat(k[3]), close: parseFloat(k[4]) }))
-        : [];
-      if (!badge) return;
-      if (sym === 'BTCUSDT' || candles.length < 20 || STATE.btcCandles.length < 20) {
-        badge.classList.add('hidden');
-        return;
-      }
-      const btcLows = STATE.btcCandles.slice(-20).map((k) => k.low);
-      const altLows = candles.slice(-20).map((x) => x.low);
-      const btcPrev = Math.min(...btcLows.slice(0, 10));
-      const btcLast = Math.min(...btcLows.slice(10));
-      const altPrev = Math.min(...altLows.slice(0, 10));
-      const altLast = Math.min(...altLows.slice(10));
-
-      if (btcLast < btcPrev * 0.9995 && altLast > altPrev * 1.0005) {
-        STATE.btcHigherLow = true;
-        badge.classList.remove('hidden');
-      } else {
-        badge.classList.add('hidden');
-      }
-    }
-
-    function drawFlowCanvas() {
-      const canvas = document.getElementById('flow-canvas');
-      const diag = document.getElementById('flow-diagnosis');
-      if (!canvas || !STATE.showFlow) return;
-
-      const rect = canvas.parentElement.getBoundingClientRect();
-      if (rect.width < 40 || rect.height < 30) return;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(rect.width * dpr);
-      canvas.height = Math.round(rect.height * dpr);
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, rect.width, rect.height);
-
-      const padL = 8, padR = 76, padT = 8, padB = 8;
-      const plotW = rect.width - padL - padR;
-      const plotH = rect.height - padT - padB;
-
-      const vols = STATE.candles.slice(-50).map((c) => c.volume);
-      if (vols.length > 1) {
-        const maxV = Math.max(...vols, 1);
-        const bw = Math.max(2, (plotW / vols.length) * 0.65);
-        for (let i = 0; i < vols.length; i++) {
-          const bx = padL + (i / (vols.length - 1)) * plotW - bw / 2;
-          const bh = (vols[i] / maxV) * (plotH * 0.55);
-          ctx.fillStyle = vols[i] >= maxV * 0.7 ? 'rgba(56,189,248,0.55)' : 'rgba(51,65,85,0.45)';
-          ctx.fillRect(bx, rect.height - padB - bh, bw, bh);
-        }
-      }
-
-      const drawCurve = (arr, color) => {
-        if (!arr || arr.length < 2) return;
-        const mn = Math.min(...arr);
-        const mx = Math.max(...arr);
-        const span = mx - mn || 1;
-        ctx.beginPath();
-        for (let i = 0; i < arr.length; i++) {
-          const x = padL + (i / (arr.length - 1)) * plotW;
-          const y = padT + (1 - (arr[i] - mn) / span) * plotH;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      };
-
-      drawCurve(STATE.oiSeries, '#34d399');
-      drawCurve(STATE.lsrSeries, '#fb7185');
-
-      const oi = STATE.oiSeries;
-      const lsr = STATE.lsrSeries;
-      const oiPct = oi.length >= 2 && oi[0] > 0 ? ((oi[oi.length - 1] - oi[0]) / oi[0]) * 100 : 0;
-      const lsrLast = lsr.length ? lsr[lsr.length - 1] : 0;
-      const lsrPct = lsr.length >= 2 && lsr[0] > 0 ? ((lsrLast - lsr[0]) / lsr[0]) * 100 : 0;
-
-      ctx.font = 'bold 10px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#34d399';
-      ctx.fillText(`OI ${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(1)}%`, rect.width - padR + 5, 20);
-      ctx.fillStyle = '#fb7185';
-      ctx.fillText(`LSR ${lsrLast ? lsrLast.toFixed(2) : 'N/D'}`, rect.width - padR + 5, 38);
-
-      if (diag) {
-        if (!oi.length && !lsr.length) {
-          diag.className = 'font-bold text-slate-400 truncate';
-          diag.textContent = 'Ativo Spot / Sem histórico Futuros OI-LSR';
-        } else if (oiPct > 1.2 && lsrPct < -1.0) {
-          diag.className = 'font-bold text-emerald-400 truncate';
-          diag.textContent = `🟢 ACUMULAÇÃO INSTITUCIONAL (OI ${oiPct.toFixed(1)}% ↑ | LSR ${lsrLast.toFixed(2)} ↓)`;
-        } else if (oiPct < -1.2 && lsrLast >= 1.95) {
-          diag.className = 'font-bold text-rose-400 truncate';
-          diag.textContent = `🔴 VAREJO PRESO EM LONGS (OI ${oiPct.toFixed(1)}% ↓ | LSR ${lsrLast.toFixed(2)})`;
-        } else {
-          diag.className = 'font-bold text-slate-300 truncate';
-          diag.textContent = `OI: ${fmtUsd(oi[oi.length - 1])} (${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(1)}%) • LSR: ${lsrLast.toFixed(2)}`;
-        }
-      }
-    }
-
-    /* ---------------------------------------------------------------------
-     * G. PAINEL LATERAL (PAREDES, SINAIS WYCKOFF E WATCHLIST)
-     * --------------------------------------------------------------------- */
-    function renderWallsSidebar(walls) {
-      const el = document.getElementById('side-panel-walls');
-      if (!el) return;
-      const asks = walls.filter((w) => w.side === 'ASK').sort((a, b) => a.price - b.price).slice(0, 10).reverse();
-      const bids = walls.filter((w) => w.side === 'BID').sort((a, b) => b.price - a.price).slice(0, 10);
-      const totAsk = asks.reduce((a, b) => a + b.usd, 0);
-      const totBid = bids.reduce((a, b) => a + b.usd, 0);
-
-      el.innerHTML = `
-        <div class="bg-[#0b0e14] border border-[#2a2e39] rounded-xl p-2 space-y-1">
-          <div class="text-[10px] text-slate-400">BOOK 4-EX + COINGLASS (±45%)</div>
-          <div class="flex justify-between text-xs">
-            <span class="text-rose-400 font-bold">ASK: ${fmtUsd(totAsk)}</span>
-            <span class="text-emerald-400 font-bold">BID: ${fmtUsd(totBid)}</span>
-          </div>
-        </div>
-        <div class="space-y-1">
-          <div class="text-[10px] font-extrabold text-rose-400">🔴 PAREDES DE VENDA (ACIMA)</div>
-          ${asks.length ? asks.map((w) => `
-            <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1 rounded-lg border border-[#2a2e39]/80">
-              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-rose-300 text-[10px]">+${w.distPct.toFixed(1)}%</span></span>
-              <span class="text-amber-300 font-bold">${fmtUsd(w.usd)} <span class="text-[9px] text-slate-500">${w.mkt}</span></span>
-            </div>`).join('') : '<div class="text-slate-500 text-[10px]">Nenhuma parede acima.</div>'}
-        </div>
-        <div class="space-y-1 pt-1">
-          <div class="text-[10px] font-extrabold text-emerald-400">🟢 PAREDES DE COMPRA (ABAIXO)</div>
-          ${bids.length ? bids.map((w) => `
-            <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1 rounded-lg border border-[#2a2e39]/80">
-              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-emerald-300 text-[10px]">${w.distPct.toFixed(1)}%</span></span>
-              <span class="text-amber-300 font-bold">${fmtUsd(w.usd)} <span class="text-[9px] text-slate-500">${w.mkt}</span></span>
-            </div>`).join('') : '<div class="text-slate-500 text-[10px]">Nenhuma parede abaixo.</div>'}
-        </div>
-      `;
-    }
-
-    function renderSignalsSidebar() {
-      const el = document.getElementById('side-panel-signals');
-      if (!el) return;
-      const rev = [...STATE.markers].reverse().slice(0, 14);
-      el.innerHTML = `
-        <div class="bg-[#0b0e14] border border-[#2a2e39] rounded-xl p-2 space-y-1 text-[10px]">
-          <div class="text-cyan-300 font-bold">CAIXA WYCKOFF (${STATE.tf.toUpperCase()})</div>
-          <div class="flex justify-between"><span>Topo (AR/UT):</span><strong class="text-white">$${fmtPrice(STATE.wyckoffBox.high)}</strong></div>
-          <div class="flex justify-between"><span>Fundo (SC/ST):</span><strong class="text-white">$${fmtPrice(STATE.wyckoffBox.low)}</strong></div>
-          ${STATE.eqhEql.eqHigh ? `<div class="flex justify-between text-fuchsia-300"><span>EQH (${STATE.eqhEql.eqHighTouches}x):</span><strong>$${fmtPrice(STATE.eqhEql.eqHigh)}</strong></div>` : ''}
-          ${STATE.eqhEql.eqLow ? `<div class="flex justify-between text-purple-300"><span>EQL (${STATE.eqhEql.eqLowTouches}x):</span><strong>$${fmtPrice(STATE.eqhEql.eqLow)}</strong></div>` : ''}
-        </div>
-        <div class="space-y-1">
-          <div class="text-[10px] font-extrabold text-emerald-300">ÚLTIMOS SINAIS DETECTADOS</div>
-          ${rev.length ? rev.map((m) => {
-            const dt = new Date(m.time * 1000);
-            const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-            return `
-              <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1.5 rounded-lg border border-[#2a2e39]/80">
-                <span style="color:${m.color}" class="font-extrabold">${m.text}</span>
-                <span class="text-slate-400 text-[10px]">$${fmtPrice(m.price)} • ${hm}</span>
-              </div>`;
-          }).join('') : '<div class="text-slate-500 text-[10px]">Sem sinais no período atual.</div>'}
-        </div>
-      `;
-    }
-
-    function renderWatchlist() {
-      const el = document.getElementById('side-panel-watchlist');
-      if (!el) return;
-      const eassetsSyms = Object.keys(STATE.eassetsMap);
-      const list = eassetsSyms.length ? Array.from(new Set([...eassetsSyms.slice(0, 32), ...STATE.watchlist])) : STATE.watchlist;
-
-      el.innerHTML = `
-        <div class="text-[10px] text-slate-400 font-bold mb-1">
-          ${eassetsSyms.length ? `⚡ MOEDAS DO EASSETS (${eassetsSyms.length})` : '⭐ FAVORITAS'}
-        </div>
-        <div class="space-y-1">
-          ${list.map((s) => {
-            const active = s === STATE.symbol;
-            const eas = STATE.eassetsMap[s];
-            const tps = eas ? readEassetsVal(eas, 'trades_second:1m') : null;
-            return `
-              <button type="button" data-wl-sym="${s}" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-left transition ${
-                active ? 'bg-cyan-500/20 border-cyan-400 text-white' : 'bg-[#0b0e14] border-[#2a2e39] text-slate-300 hover:border-slate-600'
-              }">
-                <strong class="font-mono text-xs">${s}</strong>
-                <span class="text-[10px] text-cyan-300">${tps !== null ? tps + ' tr/s' : 'Abrir →'}</span>
-              </button>`;
-          }).join('')}
-        </div>
-      `;
-    }
-
-    /* ---------------------------------------------------------------------
-     * H. CARREGAMENTO DE CANDLES + WEBSOCKET TEMPO REAL
-     * --------------------------------------------------------------------- */
-    function connectWs(sym, tf, isSpotOnly) {
-      if (STATE.ws) { try { STATE.ws.close(); } catch (_) {} STATE.ws = null; }
-      const url = isSpotOnly
-        ? `wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@kline_${tf}`
-        : `wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}`;
-      try {
-        const ws = new WebSocket(url);
-        STATE.ws = ws;
-        ws.onmessage = (ev) => {
-          try {
-            const k = JSON.parse(ev.data)?.k;
-            if (!k || !STATE.candleSeries) return;
-            const bar = {
-              time: Math.floor(k.t / 1000),
-              open: parseFloat(k.o),
-              high: parseFloat(k.h),
-              low: parseFloat(k.l),
-              close: parseFloat(k.c)
-            };
-            STATE.candleSeries.update(bar);
-            if (STATE.volumeSeries) {
-              STATE.volumeSeries.update({
-                time: bar.time,
-                value: parseFloat(k.q) || parseFloat(k.v) * bar.close,
-                color: bar.close >= bar.open ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'
-              });
-            }
-            const hdrP = document.getElementById('hdr-price');
-            if (hdrP) hdrP.textContent = '$' + fmtPrice(bar.close);
-          } catch (_) {}
-        };
-      } catch (_) {}
-    }
-
-    async function loadAllData() {
-      setLoading(true, `⏳ Carregando ${STATE.symbol} (${STATE.tf.toUpperCase()})...`);
-      document.getElementById('sym-input').value = STATE.symbol;
-      try { localStorage.setItem('eq_tv_last_sym', STATE.symbol); } catch (_) {}
-
-      try {
-        if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
-          const url = new URL(window.location.href);
-          url.searchParams.set('symbol', STATE.symbol);
-          history.replaceState(null, '', url.toString());
-        }
-      } catch (_) {}
-
-      let raw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=280`);
-      let isSpotOnly = false;
-      if (!Array.isArray(raw) || raw.length < 10) {
-        raw = await fetchJson(`https://api.binance.com/api/v3/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=280`);
-        isSpotOnly = true;
-      }
-
-      if (!Array.isArray(raw) || raw.length < 10) {
-        setLoading(false);
-        showToast(`Par ${STATE.symbol} não encontrado na Binance.`, 'err');
-        return;
-      }
-
-      STATE.candles = raw.map((k) => ({
-        time: Math.floor(k[0] / 1000),
-        open: parseFloat(k[1]),
-        high: parseFloat(k[2]),
-        low: parseFloat(k[3]),
-        close: parseFloat(k[4]),
-        volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
-        trades: parseInt(k[8], 10) || 0
-      }));
-
-      STATE.candleSeries.setData(STATE.candles);
-      STATE.volumeSeries.setData(STATE.candles.map((x) => ({
-        time: x.time,
-        value: x.volume,
-        color: x.close >= x.open ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'
-      })));
-      renderEmaOverlay();
-      STATE.chart.timeScale().fitContent();
-
-      const last = STATE.candles[STATE.candles.length - 1];
-      const first = STATE.candles[0];
-      const chgPct = first?.open ? ((last.close - first.open) / first.open) * 100 : 0;
-      const hdrP = document.getElementById('hdr-price');
-      const hdrC = document.getElementById('hdr-chg');
-      if (hdrP) hdrP.textContent = '$' + fmtPrice(last.close);
-      if (hdrC) {
-        hdrC.textContent = `${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%`;
-        hdrC.className = `text-[11px] font-bold ${chgPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
-      }
-      updateOhlcLegend(last);
-
-      const [walls] = await Promise.all([
-        fetchMultiExchangeLiquidity(STATE.symbol, last.close),
-        fetchDerivativesFlow(STATE.symbol, STATE.tf),
-        checkBtcRelativeStrength(STATE.symbol, STATE.candles, STATE.tf)
-      ]);
-      STATE.walls = mergeCoinGlassWalls(walls, STATE.cgPack);
-
-      renderLiquidityOverlay();
-      renderWyckoffOverlay();
-      computeCandleIndicatorSeries();
-      renderIndicatorSubPanes();
-      renderEassetsChartOverlay();
-      drawFlowCanvas();
-      renderWatchlist();
-      connectWs(STATE.symbol, STATE.tf, isSpotOnly);
-      setLoading(false);
-
-      window.dispatchEvent(new CustomEvent('eq94:request-data', { detail: { symbol: STATE.symbol } }));
-      window.dispatchEvent(new CustomEvent('eq93:request-liquidity', { detail: { symbol: STATE.symbol } }));
-    }
-
-    /* ---------------------------------------------------------------------
-     * I. EVENTOS & BOOT
-     * --------------------------------------------------------------------- */
-    function bindEvents() {
-      document.getElementById('sym-form').addEventListener('submit', (ev) => {
-        ev.preventDefault();
-        STATE.symbol = normSym(document.getElementById('sym-input').value);
-        loadAllData();
-      });
-
-      document.getElementById('tf-bar').addEventListener('click', (ev) => {
-        const btn = ev.target.closest('[data-tf]');
-        if (!btn) return;
-        STATE.tf = btn.getAttribute('data-tf');
-        document.querySelectorAll('#tf-bar [data-tf]').forEach((b) => {
-          b.className = b === btn
-            ? 'px-2 py-0.5 rounded font-bold bg-cyan-500 text-slate-950'
-            : 'px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white';
-        });
-        loadAllData();
-      });
-
-      const styleToggle = (btn, on, onCls, label) => {
-        btn.textContent = `${label}: ${on ? 'ON' : 'OFF'}`;
-        btn.className = on
-          ? `px-2 py-1 rounded-lg border transition ${onCls}`
-          : 'px-2 py-1 rounded-lg border bg-[#0b0e14] text-slate-500 border-[#2a2e39] transition';
-      };
-
-      document.getElementById('btn-ind-wyckoff').addEventListener('click', (ev) => {
-        STATE.showWyckoff = !STATE.showWyckoff;
-        styleToggle(ev.currentTarget, STATE.showWyckoff, 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50', '📐 Wyckoff');
-        renderWyckoffOverlay();
-      });
-
-      document.getElementById('btn-ind-liq').addEventListener('click', (ev) => {
-        STATE.showLiquidity = !STATE.showLiquidity;
-        styleToggle(ev.currentTarget, STATE.showLiquidity, 'bg-amber-500/20 text-amber-300 border-amber-500/50', '💧 Liquidez');
-        renderLiquidityOverlay();
-      });
-
-      document.getElementById('btn-ind-ema').addEventListener('click', (ev) => {
-        STATE.showEma = !STATE.showEma;
-        styleToggle(ev.currentTarget, STATE.showEma, 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50', '〰️ EMAs');
-        renderEmaOverlay();
-      });
-
-      document.getElementById('btn-ind-flow').addEventListener('click', (ev) => {
-        STATE.showFlow = !STATE.showFlow;
-        styleToggle(ev.currentTarget, STATE.showFlow, 'bg-violet-500/20 text-violet-300 border-violet-500/50', '📊 OI/LSR');
-        document.getElementById('flow-panel-wrap').classList.toggle('hidden', !STATE.showFlow);
-        if (STATE.showFlow) setTimeout(drawFlowCanvas, 50);
-      });
-
-      document.getElementById('sel-min-wall').addEventListener('change', (ev) => {
-        STATE.minWallUsd = Number(ev.target.value || 0);
-        renderLiquidityOverlay();
-      });
-
-      const zoomBy = (factor) => {
-        if (!STATE.chart) return;
-        const ts = STATE.chart.timeScale();
-        const r = ts.getVisibleLogicalRange();
-        if (!r) return;
-        const mid = (r.from + r.to) / 2;
-        const half = ((r.to - r.from) / 2) * factor;
-        ts.setVisibleLogicalRange({ from: mid - half, to: mid + half });
-      };
-      document.getElementById('btn-zoom-in').addEventListener('click', () => zoomBy(0.65));
-      document.getElementById('btn-zoom-out').addEventListener('click', () => zoomBy(1.45));
-      document.getElementById('btn-zoom-reset').addEventListener('click', () => {
-        STATE.chart?.timeScale().fitContent();
-        STATE.chart?.priceScale('right').applyOptions({ autoScale: true });
-      });
-
-      document.getElementById('btn-refresh').addEventListener('click', () => {
-        loadAllData();
-        showToast(`Atualizando ${STATE.symbol}...`, 'info');
-      });
-
-      // Botões individuais ON/OFF de cada métrica do eAssets
-      document.getElementById('eassets-toggles-bar').addEventListener('click', (ev) => {
-        const btn = ev.target.closest('[data-eas-toggle]');
-        if (!btn) return;
-        const key = btn.getAttribute('data-eas-toggle');
-        STATE.eassetsToggles[key] = !STATE.eassetsToggles[key];
-        try { localStorage.setItem('eq_tv_eassets_toggles_v2', JSON.stringify(STATE.eassetsToggles)); } catch (_) {}
-        renderEassetsToggleButtons();
-        renderIndicatorSubPanes();
-        renderEassetsChartOverlay();
-      });
-
-      // Alternar exibição dos indicadores abaixo do gráfico (Sub-Painéis) ou sobrepostos (HUD)
-      document.getElementById('btn-toggle-subpanes').addEventListener('click', (ev) => {
-        STATE.showSubPanes = !STATE.showSubPanes;
-        styleToggle(ev.currentTarget, STATE.showSubPanes, 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50', '📉 Abaixo');
-        renderIndicatorSubPanes();
-      });
-
-      document.getElementById('btn-toggle-hud').addEventListener('click', (ev) => {
-        STATE.showHud = !STATE.showHud;
-        styleToggle(ev.currentTarget, STATE.showHud, 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50', '💬 HUD');
-        renderEassetsChartOverlay();
-      });
-
-      // Botão ✕ dentro do cabeçalho de cada sub-painel independente
-      document.getElementById('eassets-subpanes-wrap').addEventListener('click', (ev) => {
-        const closeBtn = ev.target.closest('[data-close-pane]');
-        if (!closeBtn) return;
-        const key = closeBtn.getAttribute('data-close-pane');
-        STATE.eassetsToggles[key] = false;
-        try { localStorage.setItem('eq_tv_eassets_toggles_v2', JSON.stringify(STATE.eassetsToggles)); } catch (_) {}
-        renderEassetsToggleButtons();
-        renderIndicatorSubPanes();
-        renderEassetsChartOverlay();
-      });
-
-      // Modal manual para colar JSON do eAssets
-      const modal = document.getElementById('eassets-paste-modal');
-      const input = document.getElementById('eassets-paste-input');
-      document.getElementById('btn-open-eassets-paste').addEventListener('click', () => {
-        modal.classList.remove('hidden');
-        setTimeout(() => input.focus(), 80);
-      });
-      document.getElementById('btn-close-eassets-modal').addEventListener('click', () => modal.classList.add('hidden'));
-      document.getElementById('btn-apply-eassets-json').addEventListener('click', () => {
-        const txt = (input.value || '').trim();
-        if (!txt) return;
-        if (ingestEassetsJson(txt, 'Colado Manual') > 0) {
-          input.value = '';
-          modal.classList.add('hidden');
-        }
-      });
-
-      // Eventos vindos do Userscript v9.4 (eAssets + CoinGlass)
-      window.addEventListener('eq94:eassets-data', (ev) => {
-        if (ev?.detail) {
-          ingestEassetsJson(ev.detail, ev.detail.setup || 'Userscript Bridge');
-          renderIndicatorSubPanes();
-        }
-      });
-
-      // Painel lateral mobile + abas
-      const sidebar = document.getElementById('right-sidebar');
-      document.getElementById('btn-toggle-sidebar').addEventListener('click', () => sidebar.classList.toggle('hidden'));
-      document.getElementById('btn-close-sidebar').addEventListener('click', () => sidebar.classList.add('hidden'));
-
-      document.querySelectorAll('.side-tab-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const t = btn.getAttribute('data-side-tab');
-          document.querySelectorAll('.side-tab-btn').forEach((b) => {
-            b.className = b === btn
-              ? 'side-tab-btn px-2 py-1 rounded bg-cyan-500/20 text-cyan-300'
-              : 'side-tab-btn px-2 py-1 rounded text-slate-400 hover:text-white';
-          });
-          document.getElementById('side-panel-walls').classList.toggle('hidden', t !== 'walls');
-          document.getElementById('side-panel-signals').classList.toggle('hidden', t !== 'signals');
-          document.getElementById('side-panel-watchlist').classList.toggle('hidden', t !== 'watchlist');
-        });
-      });
-
-      document.getElementById('side-panel-watchlist').addEventListener('click', (ev) => {
-        const btn = ev.target.closest('[data-wl-sym]');
-        if (!btn) return;
-        STATE.symbol = normSym(btn.getAttribute('data-wl-sym'));
-        if (window.innerWidth < 1024) sidebar.classList.add('hidden');
-        loadAllData();
-      });
-
-      window.addEventListener('resize', () => {
-        if (STATE.showFlow) drawFlowCanvas();
-      });
-    }
-
-    async function boot() {
-      bindEvents();
-      renderEassetsToggleButtons();
-
-      // Restaura último JSON do eAssets salvo no navegador (se existir)
-      try {
-        const cached = JSON.parse(localStorage.getItem('eq_tv_eassets_cache') || 'null');
-        if (cached && cached.data && Object.keys(cached.data).length) {
-          STATE.eassetsMap = cached.data;
-          STATE.eassetsMeta = cached.meta || { count: Object.keys(cached.data).length };
-          const b = document.getElementById('eassets-count-badge');
-          if (b) {
-            b.textContent = `(${Object.keys(cached.data).length})`;
-            b.className = 'text-emerald-400 font-extrabold';
-          }
-        }
-      } catch (_) {}
-
-      const ok = await ensureChartLib();
-      if (!ok) {
-        showToast('Erro ao carregar biblioteca TradingView. Verifique a internet.', 'err');
-        return;
-      }
-      initChart();
-      loadAllData();
-    }
-
-    window.addEventListener('load', boot);
-  })();
-  </script>
-</body>
-</html>
+    function syncAiToggleButton() {
+      const btn = document.getElementById('btn-ind-ai');
+      if (!
