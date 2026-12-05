@@ -54,18 +54,18 @@
   <!-- TOAST DE NOTIFICAÇÕES -->
   <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-2 pointer-events-none max-w-xs"></div>
 
-  <!-- MODAL RÁPIDO PARA COLAR JSON DO EASSETS -->
+  <!-- MODAL RÁPIDO PARA COLAR JSON OU TIMELINE DO EASSETS -->
   <div id="eassets-paste-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-end sm:items-center justify-center p-3">
     <div class="w-full max-w-lg bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3 shadow-2xl">
       <div class="flex items-center justify-between">
-        <span class="font-mono text-xs font-semibold text-[#38bdf8]">Colar JSON do eAssets</span>
+        <span class="font-mono text-xs font-semibold text-[#38bdf8]">Colar JSON ou Timeline 1m do eAssets</span>
         <button id="btn-close-eassets-modal" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] hover:bg-[#202938] text-[#7c8b9e] hover:text-white text-xs">✕</button>
       </div>
-      <textarea id="eassets-paste-input" rows="5" placeholder="Cole aqui o JSON do eAssets (mode: rows ou full)..."
+      <textarea id="eassets-paste-input" rows="5" placeholder="Cole aqui o JSON do eAssets (rows/full) OU as linhas copiadas direto do Timeline 1m..."
         class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#00d992] p-3 text-xs font-mono text-white outline-none select-text"></textarea>
       <div class="flex items-center justify-end gap-2">
         <button id="btn-apply-eassets-json" type="button" class="px-4 py-2 rounded-xl bg-[#00d992] hover:opacity-90 text-[#090c10] font-bold text-xs transition">
-          Plotar no Gráfico
+          Plotar Dados &amp; Virada 1m
         </button>
       </div>
     </div>
@@ -134,6 +134,9 @@
       <div class="flex items-center gap-1.5 shrink-0 text-[11px] font-mono font-medium">
         <button id="btn-ind-ai" type="button" class="px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
           🤖 IA: OFF
+        </button>
+        <button id="btn-ind-flip" type="button" title="Plota a Virada de Tendência 1m (EXP + EXP_BTC + TPS + RSI + EMA + Range)" class="px-2.5 py-1 rounded-xl border bg-[#22d3ee]/15 text-[#22d3ee] border-[#22d3ee]/45 font-bold transition">
+          ⚡ Virada 1m
         </button>
         <button id="btn-ind-wyckoff" type="button" class="px-2.5 py-1 rounded-xl border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 transition">
           Wyckoff
@@ -361,6 +364,7 @@
       showAi: false,
       aiAnalyzed: false,
       aiMode: 'SWEEP_ONLY', // 'SWEEP_ONLY' (Somente Sweeps de Liquidez) | 'ALL_FLOW' (Sweeps + Fluxo/Rompimento)
+      showFlip1m: true,
       showWyckoff: true,
       showLiquidity: true,
       showEma: true,
@@ -385,8 +389,11 @@
       btcCandles: [],
       walls: [],
       cgPack: null,
+      fundingRate: null,
       eassetsMap: {},
       eassetsMeta: null,
+      timelineMap: {},
+      flipMarkers: [],
       eassetsToggles: loadEassetsToggles(),
       subCharts: new Map(),
       computedSeries: {},
@@ -951,18 +958,166 @@
       renderSignalsSidebar();
     }
 
-    // Mescla marcadores Wyckoff + marcadores da IA + Sinais grudados nos candles (modo Grudar)
+    /* ---------------------------------------------------------------------
+     * D1.5 DETECTOR DE VIRADA DE TENDÊNCIA 1M (ANATOMIA TIMELINE EASSETS)
+     *      Base Range R3/R4 -> EXP & EXP_BTC viram > 0 + TPS/TrdLvl salta
+     *      + RSI entra na faixa de força (>58) + EMA Trend liga seta ^
+     * --------------------------------------------------------------------- */
+    function computeTimelineFlipMarkers() {
+      STATE.flipMarkers = [];
+      const c = STATE.candles;
+      const cs = STATE.computedSeries;
+      if (!c || c.length < 15 || !cs || !cs.exp) return;
+
+      const toValMap = (arr) => {
+        const m = new Map();
+        for (const p of arr || []) m.set(p.time, p.value);
+        return m;
+      };
+      const emaMap = toValMap(cs.ema_trend?.data);
+      const rsiMap = toValMap(cs.rsi?.data);
+      const tpsMap = toValMap(cs.trades_second?.data);
+      const trdLvlMap = toValMap(cs.trades_level?.data);
+      const expMap = toValMap(cs.exp?.data);
+      const expBtcMap = toValMap(cs.exp_btc?.data);
+      const rangeMap = toValMap(cs.range_level?.data);
+
+      // Se houver linhas reais do Timeline do eAssets sincronizadas para este ativo, indexa por minuto
+      const tlRows = STATE.timelineMap[STATE.symbol] || [];
+      const tlByMin = new Map();
+      for (const r of tlRows) {
+        if (r && Number.isFinite(r.time)) {
+          tlByMin.set(Math.floor(r.time / 60) * 60, r);
+        }
+      }
+
+      const flips = [];
+      let lastFlipIdx = -10;
+
+      for (let i = 6; i < c.length; i++) {
+        if (i - lastFlipIdx < 5) continue;
+        const bar = c[i];
+        const minKey = Math.floor(bar.time / 60) * 60;
+        const tlCur = tlByMin.get(minKey);
+        const tlPrev1 = tlByMin.get(minKey - 60);
+        const tlPrev2 = tlByMin.get(minKey - 120);
+
+        // Usa valores exatos do Timeline eAssets quando presentes naquele minuto, ou a série calculada nos candles
+        const emaNow = tlCur?.emaDir !== undefined ? tlCur.emaDir * 4 : (emaMap.get(bar.time) ?? 0);
+        const emaPrev = tlPrev1?.emaDir !== undefined ? tlPrev1.emaDir * 4 : (emaMap.get(c[i - 1].time) ?? 0);
+        const rsiNow = tlCur?.rsi ?? rsiMap.get(bar.time) ?? 50;
+        const tpsNow = tlCur?.tps ?? tpsMap.get(bar.time) ?? 0;
+        const trdLvl = tlCur?.trdLvl ?? trdLvlMap.get(bar.time) ?? 0;
+        const expNow = tlCur?.exp ?? expMap.get(bar.time) ?? 0;
+        const expBtcNow = tlCur?.expBtc ?? expBtcMap.get(bar.time) ?? 0;
+
+        // Média basal de TPS das 5 barras anteriores (detecta secagem seguida de ignição 142 -> 231 -> 297/s)
+        let prevTpsSum = 0;
+        let hadNegativeFlow = false;
+        let hadPositiveFlow = false;
+        let maxRecentRange = tlCur?.rangeLvl ?? 0;
+
+        for (let k = i - 5; k < i; k++) {
+          const pk = Math.floor(c[k].time / 60) * 60;
+          const tlk = tlByMin.get(pk);
+          prevTpsSum += tlk?.tps ?? tpsMap.get(c[k].time) ?? 0;
+          const ek = tlk?.exp ?? expMap.get(c[k].time) ?? 0;
+          const ebk = tlk?.expBtc ?? expBtcMap.get(c[k].time) ?? 0;
+          const emk = tlk?.emaDir !== undefined ? tlk.emaDir * 4 : (emaMap.get(c[k].time) ?? 0);
+          const rgk = tlk?.rangeLvl ?? rangeMap.get(c[k].time) ?? 0;
+          if (rgk > maxRecentRange) maxRecentRange = rgk;
+          if (ek <= 0 || (STATE.symbol !== 'BTCUSDT' && ebk <= 0) || emk <= 0) hadNegativeFlow = true;
+          if (ek >= 0 || (STATE.symbol !== 'BTCUSDT' && ebk >= 0) || emk >= 0) hadPositiveFlow = true;
+        }
+        const curRange = rangeMap.get(bar.time) ?? 0;
+        if (curRange > maxRecentRange) maxRecentRange = curRange;
+        if (tlPrev1?.rangeLvl && tlPrev1.rangeLvl > maxRecentRange) maxRecentRange = tlPrev1.rangeLvl;
+        if (tlPrev2?.rangeLvl && tlPrev2.rangeLvl > maxRecentRange) maxRecentRange = tlPrev2.rangeLvl;
+
+        const avgPrevTps = Math.max(0.2, prevTpsSum / 5);
+        const tpsJump = tpsNow / avgPrevTps;
+        const hftBurst = trdLvl >= 1 || tpsJump >= 1.32;
+
+        const relBullOk = STATE.symbol === 'BTCUSDT' ? expNow > 0 : (expBtcNow > 0);
+        const relBearOk = STATE.symbol === 'BTCUSDT' ? expNow < 0 : (expBtcNow < 0);
+
+        // 1. VIRADA 1M ALTA (Exatamente como 14:41->14:42: vinha negativo em Range R4, EXP & EXP_BTC viram >0, TPS salta, RSI 58-76, EMA vira ^)
+        const bullFlip =
+          hadNegativeFlow &&
+          expNow > 0 &&
+          relBullOk &&
+          hftBurst &&
+          rsiNow >= 57.5 && rsiNow <= 76 &&
+          bar.close > bar.open &&
+          (emaNow > 0 || (emaPrev <= 0 && expNow >= 6 && expBtcNow >= 3));
+
+        // 2. VIRADA 1M BAIXA (Espelho institucional para reversão Short)
+        const bearFlip =
+          hadPositiveFlow &&
+          expNow < 0 &&
+          relBearOk &&
+          hftBurst &&
+          rsiNow <= 42.5 && rsiNow >= 24 &&
+          bar.close < bar.open &&
+          (emaNow < 0 || (emaPrev >= 0 && expNow <= -6 && expBtcNow <= -3));
+
+        if (bullFlip && maxRecentRange >= 2) {
+          lastFlipIdx = i;
+          const tagR = maxRecentRange >= 4 ? ' ★R4' : '';
+          const srcTag = tlCur ? ' [TL]' : '';
+          flips.push({
+            time: bar.time,
+            side: 'LONG',
+            price: bar.close,
+            tps: tpsNow,
+            exp: expNow,
+            expBtc: expBtcNow,
+            rsi: rsiNow,
+            range: maxRecentRange,
+            position: 'belowBar',
+            color: '#22d3ee',
+            shape: 'arrowUp',
+            text: `⚡ VIRADA 1M ▲${tagR}${srcTag}`
+          });
+        } else if (bearFlip && maxRecentRange >= 2) {
+          lastFlipIdx = i;
+          const tagR = maxRecentRange >= 4 ? ' ★R4' : '';
+          const srcTag = tlCur ? ' [TL]' : '';
+          flips.push({
+            time: bar.time,
+            side: 'SHORT',
+            price: bar.close,
+            tps: tpsNow,
+            exp: expNow,
+            expBtc: expBtcNow,
+            rsi: rsiNow,
+            range: maxRecentRange,
+            position: 'aboveBar',
+            color: '#f97316',
+            shape: 'arrowDown',
+            text: `⚡ VIRADA 1M ▼${tagR}${srcTag}`
+          });
+        }
+      }
+
+      STATE.flipMarkers = flips.slice(-28);
+    }
+
+    // Mescla marcadores Wyckoff + Virada 1m + marcadores da IA + Sinais grudados nos candles
     function applyChartMarkers() {
       if (!STATE.candleSeries) return;
       const combined = [];
       if (STATE.showWyckoff && STATE.markers.length) {
         combined.push(...STATE.markers);
       }
+      if (STATE.showFlip1m && STATE.flipMarkers.length) {
+        combined.push(...STATE.flipMarkers);
+      }
       if (STATE.aiAnalyzed && STATE.showAi && STATE.aiSignals.length) {
         const icon = STATE.aiCurrent?.isRefined ? '🧬' : '🤖';
         for (const sig of STATE.aiSignals) {
           const tag = sig.outcome === 'WIN' ? '✅' : sig.outcome === 'BE' ? '🛡️' : sig.outcome === 'LOSS' ? '✕' : '⏳';
-          const kind = sig.isSweep ? 'SWP' : 'FLW';
+          const kind = sig.setupTag || (sig.isSweep ? 'SWP' : '4D');
           combined.push({
             time: sig.time,
             position: sig.side === 'LONG' ? 'belowBar' : 'aboveBar',
@@ -1049,26 +1204,27 @@
     }
 
     /* ---------------------------------------------------------------------
-     * D2. IA AUTO-OTIMIZADORA + REFINADOR EVOLUTIVO (ACERTOS VS ERROS)
+     * D2. JUIZ & MOTOR DE BACKTEST DE CONFLUÊNCIA 4D + REFINADOR EVOLUTIVO
+     *     D1: Fluxo Multi-TF (eAssets + CVD/Taker Delta + OI/LSR + Funding)
+     *     D2: Liquidez Real (Paredes 4-Ex + CoinGlass + Piscinas EQH/EQL)
+     *     D3: Estrutura Gráfica (Swings, BOS, CHoCH, Desconto/Prêmio, HL vs BTC)
+     *     D4: Ciclo Wyckoff Autêntico (3 Leis + Creek/Ice + Spring/UTAD/LPS/LPSY)
      * --------------------------------------------------------------------- */
-    // Biblioteca de filtros atômicos de microestrutura que a IA combina ao minerar Acertos vs Erros
     const AI_ATOMIC_GATES = [
-      { id: 'WICK_38', label: 'Pavio ≥38%', test: (f, s) => (s === 'LONG' ? f.lowerWickPct : f.upperWickPct) >= 0.38 },
-      { id: 'WICK_46', label: 'Pavio ≥46%', test: (f, s) => (s === 'LONG' ? f.lowerWickPct : f.upperWickPct) >= 0.46 },
-      { id: 'VOL_115', label: 'Vol ≥1.15x/HFT', test: (f) => f.volRatio >= 1.15 || f.trdLvl >= 1 },
-      { id: 'VOL_140', label: 'Vol ≥1.4x/HFT≥2', test: (f) => f.volRatio >= 1.40 || f.trdLvl >= 2 },
-      { id: 'RSI_NO_EXH', label: 'RSI s/ Exaustão', test: (f, s) => s === 'LONG' ? f.rsi <= 60 : f.rsi >= 40 },
-      { id: 'RSI_DEEP_REV', label: 'RSI Exaustão Rev.', test: (f, s) => s === 'LONG' ? f.rsi <= 46 : f.rsi >= 54 },
-      { id: 'NO_COUNTER_EMA', label: 'Bloq. EMA -6/+6', test: (f, s) => s === 'LONG' ? f.ema >= -2 : f.ema <= 2 },
-      { id: 'EMA_FAVOR', label: 'EMA Alinhada', test: (f, s) => s === 'LONG' ? f.ema >= 0 : f.ema <= 0 },
-      { id: 'WYCKOFF_ZONE', label: 'Zona Nobre Wyckoff', test: (f, s) => s === 'LONG' ? f.boxPos <= 0.44 : f.boxPos >= 0.56 },
-      { id: 'WYCKOFF_EXTREME', label: 'Borda Extrema Caixa', test: (f, s) => s === 'LONG' ? f.boxPos <= 0.28 : f.boxPos >= 0.72 },
-      { id: 'RANGE_CAUSE_2', label: 'Causa ≥R2', test: (f) => f.maxRecentRange >= 2 },
-      { id: 'RANGE_CAUSE_3', label: 'Causa ≥R3', test: (f) => f.maxRecentRange >= 3 },
-      { id: 'CANDLE_CONFIRM', label: 'Vela Confirmada', test: (f, s) => s === 'LONG' ? f.close >= f.open : f.close <= f.open },
-      { id: 'EXPBTC_GUARD', label: 'EXP BTC Estável', test: (f, s) => STATE.symbol === 'BTCUSDT' ? true : (s === 'LONG' ? f.expBtc >= -1.2 : f.expBtc <= 1.2) },
-      { id: 'EXPBTC_STRONG', label: 'EXP BTC Forte', test: (f, s) => STATE.symbol === 'BTCUSDT' ? (s === 'LONG' ? f.exp >= 0 : f.exp <= 0) : (s === 'LONG' ? f.expBtc > 0 : f.expBtc < 0) },
-      { id: 'SWEEP_20_REQ', label: 'Sweep Macro 20v', test: (f, s) => s === 'LONG' ? f.sweepLong20 : f.sweepShort20 }
+      { id: 'D1_CVD_FAVOR', label: 'D1: Agressão CVD/Taker', test: (f, s) => s === 'LONG' ? (f.takerBuyPct >= 52.5 || f.cvdAbsorbBull) : (f.takerBuyPct <= 47.5 || f.cvdAbsorbBear) },
+      { id: 'D1_HFT_VOL', label: 'D1: Ignição HFT/Vol', test: (f) => f.volRatio >= 1.20 || f.trdLvl >= 1 },
+      { id: 'D1_EXPBTC_GUARD', label: 'D1: Força Rel. BTC', test: (f, s) => STATE.symbol === 'BTCUSDT' ? true : (s === 'LONG' ? (f.expBtc >= -0.8 || f.hlVsBtc) : (f.expBtc <= 0.8 || f.lhVsBtc)) },
+      { id: 'D1_RSI_CLEAN', label: 'D1: RSI Anti-Exaustão', test: (f, s) => s === 'LONG' ? f.rsi <= 62 : f.rsi >= 38 },
+      { id: 'D2_EQ_OR_WALL', label: 'D2: Piscina EQH/EQL ou Parede', test: (f, s) => s === 'LONG' ? (f.sweptEql || f.nearBidWall || f.sweepLong20) : (f.sweptEqh || f.nearAskWall || f.sweepShort20) },
+      { id: 'D2_WICK_38', label: 'D2: Pavio Varredura ≥38%', test: (f, s) => (s === 'LONG' ? f.lowerWickPct : f.upperWickPct) >= 0.38 },
+      { id: 'D3_DISC_PREM', label: 'D3: Zona Desconto/Prêmio', test: (f, s) => s === 'LONG' ? f.boxPos <= 0.45 : f.boxPos >= 0.55 },
+      { id: 'D3_BOS_CHOCH', label: 'D3: Estrutura BOS/CHoCH', test: (f, s) => s === 'LONG' ? (f.chochBull || f.bosBull || f.structTrend >= 0) : (f.chochBear || f.bosBear || f.structTrend <= 0) },
+      { id: 'D3_NO_COUNTER_EMA', label: 'D3: Bloq. Contra-EMA ±6', test: (f, s) => s === 'LONG' ? f.ema >= -2 : f.ema <= 2 },
+      { id: 'D4_CAUSE_R2', label: 'D4: Lei Causa ≥R2', test: (f) => f.maxRecentRange >= 2 },
+      { id: 'D4_CAUSE_R3', label: 'D4: Lei Causa ≥R3', test: (f) => f.maxRecentRange >= 3 },
+      { id: 'D4_EFFORT_ABSORB', label: 'D4: Lei Esforço×Resultado', test: (f, s) => s === 'LONG' ? (f.effortAbsorbBull || f.lowerWickPct >= 0.45) : (f.effortAbsorbBear || f.upperWickPct >= 0.45) },
+      { id: 'D4_SCORE_62', label: '4D Score ≥62', test: (f, s) => (s === 'LONG' ? f.score4dLong : f.score4dShort) >= 62 },
+      { id: 'D4_SCORE_70', label: '4D Score ≥70', test: (f, s) => (s === 'LONG' ? f.score4dLong : f.score4dShort) >= 70 }
     ];
 
     const AI_GATE_MAP = new Map(AI_ATOMIC_GATES.map((g) => [g.id, g]));
@@ -1076,7 +1232,7 @@
     function buildCandleFeatureMatrix() {
       const c = STATE.candles;
       const cs = STATE.computedSeries;
-      if (!c || c.length < 30 || !cs || !cs.rsi) return [];
+      if (!c || c.length < 35 || !cs || !cs.rsi) return [];
 
       const toMap = (arr) => {
         const m = new Map();
@@ -1085,14 +1241,26 @@
       };
       const emaMap = toMap(cs.ema_trend?.data);
       const rsiMap = toMap(cs.rsi?.data);
+      const tpsMap = toMap(cs.trades_second?.data);
       const trdLvlMap = toMap(cs.trades_level?.data);
       const expMap = toMap(cs.exp?.data);
       const expBtcMap = toMap(cs.exp_btc?.data);
       const rangeMap = toMap(cs.range_level?.data);
       const oiMap = toMap(cs.oi?.data);
       const lsrMap = toMap(cs.lsr?.data);
+      const btcLowMap = new Map();
+      const btcHighMap = new Map();
+      for (const b of STATE.btcCandles || []) {
+        btcLowMap.set(b.time, b.low);
+        btcHighMap.set(b.time, b.high);
+      }
+      const tlRows = STATE.timelineMap[STATE.symbol] || [];
+      const tlByMin = new Map();
+      for (const r of tlRows) {
+        if (r && Number.isFinite(r.time)) tlByMin.set(Math.floor(r.time / 60) * 60, r);
+      }
 
-      // ATR(14) para cálculo de volatilidade e stops dinâmicos
+      // ATR(14) determinístico sem look-ahead
       const atrArr = new Array(c.length).fill(0);
       for (let i = 1; i < c.length; i++) {
         const tr = Math.max(
@@ -1103,56 +1271,262 @@
         atrArr[i] = i < 14 ? tr : (atrArr[i - 1] * 13 + tr) / 14;
       }
 
+      // Paredes reais ativas (Book 4-Ex + CoinGlass) p/ checagem na região atual
+      const askWalls = (STATE.walls || []).filter((w) => w.side === 'ASK');
+      const bidWalls = (STATE.walls || []).filter((w) => w.side === 'BID');
+
+      // Estado progressivo de Estrutura Gráfica (Swings confirmados c/ 2 barras à direita -> zero look-ahead!)
+      let lastSwingHigh = c[0].high;
+      let lastSwingLow = c[0].low;
+      let prevSwingHigh = c[0].high;
+      let prevSwingLow = c[0].low;
+      let structTrend = 0; // +1 Alta (HH+HL), -1 Baixa (LH+LL), 0 Transição
+      const recentPivotHighs = [];
+      const recentPivotLows = [];
+      let lastSosIdx = -999;
+      let lastSosLevel = 0;
+      let lastSowIdx = -999;
+      let lastSowLevel = 0;
+
       const features = new Array(c.length);
+
       for (let i = 0; i < c.length; i++) {
+        // Confirma pivô fractal em p = i - 2 (usando apenas barras <= i, 100% causal!)
+        if (i >= 4) {
+          const p = i - 2;
+          const cp = c[p];
+          if (cp.high >= c[p - 1].high && cp.high >= c[p - 2].high && cp.high >= c[p + 1].high && cp.high >= c[p + 2].high) {
+            prevSwingHigh = lastSwingHigh;
+            lastSwingHigh = cp.high;
+            recentPivotHighs.push(cp.high);
+            if (recentPivotHighs.length > 10) recentPivotHighs.shift();
+          }
+          if (cp.low <= c[p - 1].low && cp.low <= c[p - 2].low && cp.low <= c[p + 1].low && cp.low <= c[p + 2].low) {
+            prevSwingLow = lastSwingLow;
+            lastSwingLow = cp.low;
+            recentPivotLows.push(cp.low);
+            if (recentPivotLows.length > 10) recentPivotLows.shift();
+          }
+        }
+
         const cur = c[i];
         const t = cur.time;
+        const atr = Math.max(atrArr[i], cur.close * 0.0025);
         const fullRange = Math.max(cur.high - cur.low, cur.close * 0.0002);
         const body = Math.abs(cur.close - cur.open);
+        const bodyPct = body / fullRange;
         const lowerWick = Math.min(cur.open, cur.close) - cur.low;
         const upperWick = cur.high - Math.max(cur.open, cur.close);
         const lowerWickPct = lowerWick / fullRange;
         const upperWickPct = upperWick / fullRange;
 
-        // Janela estrutural curta (10v), média (20v) e caixa Wyckoff (45v) sem look-ahead bias
+        // D1: CVD / Taker Delta da vela + divergência de absorção
+        const totVol = Math.max(cur.volume, 1e-9);
+        const takerBuyUsd = Number.isFinite(cur.takerBuyVol) && cur.takerBuyVol > 0 ? cur.takerBuyVol : totVol * (cur.close >= cur.open ? 0.54 : 0.46);
+        const takerSellUsd = Math.max(0, totVol - takerBuyUsd);
+        const cvdDelta = takerBuyUsd - takerSellUsd;
+        const takerBuyPct = (takerBuyUsd / totVol) * 100;
+
+        // Janelas causais (10v, 20v e Caixa Wyckoff Creek/Ice de 45v)
         const prev10 = i >= 10 ? c.slice(i - 10, i) : [];
         const prev20 = i >= 20 ? c.slice(i - 20, i) : prev10;
-        const prev45 = i >= 15 ? c.slice(Math.max(0, i - 45), i) : prev20;
+        const prev45 = i >= 16 ? c.slice(Math.max(0, i - 45), i) : prev20;
 
         const low10 = prev10.length ? Math.min(...prev10.map((x) => x.low)) : cur.low;
         const high10 = prev10.length ? Math.max(...prev10.map((x) => x.high)) : cur.high;
         const low20 = prev20.length ? Math.min(...prev20.map((x) => x.low)) : low10;
         const high20 = prev20.length ? Math.max(...prev20.map((x) => x.high)) : high10;
-        const boxLow45 = prev45.length ? Math.min(...prev45.map((x) => x.low)) : low20;
-        const boxHigh45 = prev45.length ? Math.max(...prev45.map((x) => x.high)) : high20;
-        const boxSpan45 = Math.max(boxHigh45 - boxLow45, cur.close * 0.001);
-        const boxPos = Math.max(0, Math.min(1, (cur.close - boxLow45) / boxSpan45));
+
+        // Creek (Resistência da Caixa Wyckoff) e Ice (Suporte da Caixa Wyckoff)
+        const wyckoffCreek = prev45.length ? Math.max(...prev45.map((x) => x.high)) : high20;
+        const wyckoffIce = prev45.length ? Math.min(...prev45.map((x) => x.low)) : low20;
+        const boxSpan45 = Math.max(wyckoffCreek - wyckoffIce, cur.close * 0.001);
+        const boxPos = Math.max(0, Math.min(1, (cur.close - wyckoffIce) / boxSpan45)); // <0.40 Desconto | >0.60 Prêmio
 
         const avgVol = prev20.length ? prev20.reduce((s, x) => s + x.volume, 0) / prev20.length : cur.volume;
+        const volRatio = cur.volume / Math.max(1e-9, avgVol);
 
-        // Sweep de Liquidez Comprador (Spring) e Vendedor (UTAD)
-        const sweepLong10 = prev10.length >= 10 && cur.low < low10 && cur.close > low10 && lowerWickPct >= 0.30;
-        const sweepLong20 = prev20.length >= 20 && cur.low < low20 && cur.close > low20 && lowerWickPct >= 0.32;
-        const sweepLongStrongWick = (sweepLong10 || sweepLong20) && lowerWickPct >= 0.48 && cur.close >= cur.open * 0.999;
+        // D2: Piscinas de Liquidez EQH / EQL (Topos e Fundos Iguais históricos) + Paredes Book/CoinGlass
+        const eqlCluster = recentPivotLows.filter((l) => Math.abs(l - low20) / Math.max(1e-9, low20) <= 0.0022);
+        const eqhCluster = recentPivotHighs.filter((h) => Math.abs(h - high20) / Math.max(1e-9, high20) <= 0.0022);
+        const hasEql = eqlCluster.length >= 2;
+        const hasEqh = eqhCluster.length >= 2;
 
-        const sweepShort10 = prev10.length >= 10 && cur.high > high10 && cur.close < high10 && upperWickPct >= 0.30;
-        const sweepShort20 = prev20.length >= 20 && cur.high > high20 && cur.close < high20 && upperWickPct >= 0.32;
-        const sweepShortStrongWick = (sweepShort10 || sweepShort20) && upperWickPct >= 0.48 && cur.close <= cur.open * 1.001;
+        const sweptEql = hasEql && cur.low < low20 && cur.close > low20;
+        const sweptEqh = hasEqh && cur.high > high20 && cur.close < high20;
 
-        // Rompimentos com volume (SOS / SOW) para modo ALL_FLOW
-        const sosBreak = prev20.length >= 20 && cur.close > high20 && cur.close > cur.open && cur.volume > avgVol * 1.45;
-        const sowBreak = prev20.length >= 20 && cur.close < low20 && cur.close < cur.open && cur.volume > avgVol * 1.45;
+        const isRecentRegion = i >= c.length - 45;
+        const nearBidWall = isRecentRegion && bidWalls.some((w) => Math.abs(cur.low - w.price) / cur.close <= 0.0065);
+        const nearAskWall = isRecentRegion && askWalls.some((w) => Math.abs(cur.high - w.price) / cur.close <= 0.0065);
 
+        // D3: Estrutura Gráfica — BOS (Continuação) & CHoCH (Mudança de Caráter / Reversão)
+        let bosBull = false, bosBear = false, chochBull = false, chochBear = false;
+        if (i >= 12 && cur.close > lastSwingHigh && c[i - 1].close <= lastSwingHigh) {
+          if (structTrend <= -1) chochBull = true;
+          else bosBull = true;
+          structTrend = 1;
+        } else if (i >= 12 && cur.close < lastSwingLow && c[i - 1].close >= lastSwingLow) {
+          if (structTrend >= 1) chochBear = true;
+          else bosBear = true;
+          structTrend = -1;
+        }
+        // Micro-CHoCH intradiário (rompe máxima/mínima das últimas 4 barras logo após varrer liquidez)
+        const high4 = i >= 4 ? Math.max(c[i - 1].high, c[i - 2].high, c[i - 3].high) : cur.high;
+        const low4 = i >= 4 ? Math.min(c[i - 1].low, c[i - 2].low, c[i - 3].low) : cur.low;
+        const microReclaimBull = i >= 4 && cur.close > c[i - 1].high && (cur.low <= low10 || c[i - 1].low <= low10);
+        const microReclaimBear = i >= 4 && cur.close < c[i - 1].low && (cur.high >= high10 || c[i - 1].high >= high10);
+        if (microReclaimBull) chochBull = true;
+        if (microReclaimBear) chochBear = true;
+
+        // D3: Força Estrutural vs BTC (Fundo Ascendente enquanto BTC faz mínima / Topo Descendente enquanto BTC faz máxima)
+        let hlVsBtc = false, lhVsBtc = false;
+        if (STATE.symbol !== 'BTCUSDT' && i >= 12) {
+          const bNowLow = btcLowMap.get(t);
+          const bPrevLow = btcLowMap.get(c[i - 8].time);
+          if (bNowLow && bPrevLow && bNowLow <= bPrevLow * 0.9995 && cur.low > c[i - 8].low * 1.0005) hlVsBtc = true;
+          const bNowHigh = btcHighMap.get(t);
+          const bPrevHigh = btcHighMap.get(c[i - 8].time);
+          if (bNowHigh && bPrevHigh && bNowHigh >= bPrevHigh * 1.0005 && cur.high < c[i - 8].high * 0.9995) lhVsBtc = true;
+        }
+
+        // D4: As 3 Leis de Wyckoff + 4 Eventos Autênticos (Spring, UTAD, SOS+LPS, SOW+LPSY)
         let maxRecentRange = 0;
         for (let k = Math.max(0, i - 8); k <= i; k++) {
           const r = rangeMap.get(c[k].time) ?? 0;
           if (r > maxRecentRange) maxRecentRange = r;
         }
+        const minKey = Math.floor(t / 60) * 60;
+        const tlCur = tlByMin.get(minKey);
+        if (tlCur?.rangeLvl && tlCur.rangeLvl > maxRecentRange) maxRecentRange = tlCur.rangeLvl;
+
+        const trdLvl = tlCur?.trdLvl ?? trdLvlMap.get(t) ?? 0;
+        const tpsNow = tlCur?.tps ?? tpsMap.get(t) ?? 0;
+        const ema = tlCur?.emaDir !== undefined ? tlCur.emaDir * 4 : (emaMap.get(t) ?? 0);
+        const rsi = tlCur?.rsi ?? rsiMap.get(t) ?? 50;
+        const exp = tlCur?.exp ?? expMap.get(t) ?? 0;
+        const expBtc = tlCur?.expBtc ?? expBtcMap.get(t) ?? 0;
+
+        // Virada de Tendência estilo Timeline 1m (EXP + EXP_BTC cruzam 0 + salto TPS/HFT + RSI 57.5-76 + EMA ^ saindo de Range)
+        let prev5Tps = 0, hadNeg = false, hadPos = false;
+        if (i >= 6) {
+          for (let k = i - 5; k < i; k++) {
+            prev5Tps += tpsMap.get(c[k].time) ?? 0;
+            const ek = expMap.get(c[k].time) ?? 0;
+            const ebk = expBtcMap.get(c[k].time) ?? 0;
+            const emk = emaMap.get(c[k].time) ?? 0;
+            if (ek <= 0 || (STATE.symbol !== 'BTCUSDT' && ebk <= 0) || emk <= 0) hadNeg = true;
+            if (ek >= 0 || (STATE.symbol !== 'BTCUSDT' && ebk >= 0) || emk >= 0) hadPos = true;
+          }
+        }
+        const tpsBurst = (tpsNow / Math.max(0.2, prev5Tps / 5)) >= 1.30 || trdLvl >= 1;
+        const timelineFlipBull = i >= 6 && hadNeg && maxRecentRange >= 2 && exp > 0 && (STATE.symbol === 'BTCUSDT' || expBtc > 0) && tpsBurst && rsi >= 57.5 && rsi <= 76 && cur.close > cur.open && (ema > 0 || (exp >= 6 && expBtc >= 3));
+        const timelineFlipBear = i >= 6 && hadPos && maxRecentRange >= 2 && exp < 0 && (STATE.symbol === 'BTCUSDT' || expBtc < 0) && tpsBurst && rsi <= 42.5 && rsi >= 24 && cur.close < cur.open && (ema < 0 || (exp <= -6 && expBtc <= -3));
+
+        // Capturas de Liquidez (Sweeps 10v e 20v) + Eventos Wyckoff Fase C (Spring / UTAD) e Fase D (SOS / SOW)
+        const sweepLong10 = i >= 10 && cur.low < low10 && cur.close > low10 && lowerWickPct >= 0.28;
+        const sweepLong20 = i >= 20 && cur.low < low20 && cur.close > low20 && lowerWickPct >= 0.28;
+        const sweepShort10 = i >= 10 && cur.high > high10 && cur.close < high10 && upperWickPct >= 0.28;
+        const sweepShort20 = i >= 20 && cur.high > high20 && cur.close < high20 && upperWickPct >= 0.28;
+
+        const springBull = sweepLong10 || sweepLong20 || sweptEql;
+        const utadBear = sweepShort10 || sweepShort20 || sweptEqh;
+
+        // Lei 2 de Wyckoff: Esforço vs. Resultado & Absorção CVD
+        const highEffortBar = volRatio >= 1.35 || trdLvl >= 2;
+        const effortAbsorbBull = highEffortBar && (lowerWickPct >= 0.38 || (bodyPct <= 0.32 && cur.close >= cur.open));
+        const effortAbsorbBear = highEffortBar && (upperWickPct >= 0.38 || (bodyPct <= 0.32 && cur.close <= cur.open));
+        const cvdAbsorbBull = (cur.close < cur.open && takerBuyPct >= 53) || (springBull && takerBuyPct >= 51.5);
+        const cvdAbsorbBear = (cur.close > cur.open && takerBuyPct <= 47) || (utadBear && takerBuyPct <= 48.5);
+
+        const sosBreak = i >= 20 && cur.close > high20 && cur.close > cur.open && (volRatio >= 1.35 || trdLvl >= 1) && bodyPct >= 0.42;
+        const sowBreak = i >= 20 && cur.close < low20 && cur.close < cur.open && (volRatio >= 1.35 || trdLvl >= 1) && bodyPct >= 0.42;
+        if (sosBreak) { lastSosIdx = i; lastSosLevel = high20; }
+        if (sowBreak) { lastSowIdx = i; lastSowLevel = low20; }
+
+        // LPS: 2 a 14 barras após um SOS, preço retesta perto do nível rompido com recuo controlado e retoma força compradora
+        const lpsBull = (i - lastSosIdx >= 2 && i - lastSosIdx <= 14) &&
+          lastSosLevel > 0 &&
+          cur.low <= lastSosLevel * 1.006 &&
+          cur.close > lastSosLevel &&
+          cur.close > cur.open &&
+          (c[i - 1].volume < avgVol * 1.15 || lowerWickPct >= 0.32) &&
+          takerBuyPct >= 51;
+
+        // LPSY: 2 a 14 barras após um SOW, preço repica até a região perdida sem força compradora e rejeita para baixo
+        const lpsyBear = (i - lastSowIdx >= 2 && i - lastSowIdx <= 14) &&
+          lastSowLevel > 0 &&
+          cur.high >= lastSowLevel * 0.994 &&
+          cur.close < lastSowLevel &&
+          cur.close < cur.open &&
+          (c[i - 1].volume < avgVol * 1.15 || upperWickPct >= 0.32) &&
+          takerBuyPct <= 49;
 
         const oiNow = oiMap.get(t);
         const oiPrev = i >= 4 ? oiMap.get(c[i - 4].time) : null;
         const lsrNow = lsrMap.get(t);
         const lsrPrev = i >= 4 ? lsrMap.get(c[i - 4].time) : null;
+        const oiUp = Boolean(oiNow && oiPrev && oiNow > oiPrev * 1.002);
+        const oiDown = Boolean(oiNow && oiPrev && oiNow < oiPrev * 0.998);
+        const lsrDown = Boolean(lsrNow && lsrPrev && lsrNow < lsrPrev * 0.997);
+        const lsrUp = Boolean(lsrNow && lsrPrev && lsrNow > lsrPrev * 1.003);
+
+        // ===================================================================
+        // CÁLCULO DO SCORE INSTITUCIONAL 4D (0 a 25 pts por Dimensão = 0–100)
+        // ===================================================================
+        // D1: Fluxo, CVD/Taker, OI/LSR & Força Relativa (0–25)
+        let d1L = 4, d1S = 4;
+        if (takerBuyPct >= 53) d1L += 7; else if (takerBuyPct <= 47) d1S += 7;
+        if (volRatio >= 1.25 || trdLvl >= 1) { d1L += 5; d1S += 5; }
+        if (STATE.symbol === 'BTCUSDT') {
+          if (exp >= 0) d1L += 5; else d1S += 5;
+        } else {
+          if (expBtc > 0 || hlVsBtc) d1L += 6;
+          if (expBtc < 0 || lhVsBtc) d1S += 6;
+        }
+        if (oiUp && lsrDown) d1L += 7;
+        if (oiDown && lsrUp) d1S += 7;
+        if (rsi > 70) d1L -= 8;
+        if (rsi < 30) d1S -= 8;
+        d1L = Math.max(0, Math.min(25, d1L));
+        d1S = Math.max(0, Math.min(25, d1S));
+
+        // D2: Liquidez Real & Piscinas de Stops (0–25)
+        let d2L = 0, d2S = 0;
+        if (sweepLong20) d2L += 15; else if (sweepLong10) d2L += 11;
+        if (sweepShort20) d2S += 15; else if (sweepShort10) d2S += 11;
+        if (sweptEql || nearBidWall) d2L += 7;
+        if (sweptEqh || nearAskWall) d2S += 7;
+        if (lowerWickPct >= 0.42) d2L += 5;
+        if (upperWickPct >= 0.42) d2S += 5;
+        if (lpsBull && !springBull) d2L += 12; // Reteste da zona de liquidez rompida
+        if (lpsyBear && !utadBear) d2S += 12;
+        d2L = Math.max(0, Math.min(25, d2L));
+        d2S = Math.max(0, Math.min(25, d2S));
+
+        // D3: Estrutura Gráfica (Desconto/Prêmio, BOS/CHoCH, Tendência) (0–25)
+        let d3L = 0, d3S = 0;
+        if (boxPos <= 0.38) d3L += 10; else if (boxPos <= 0.50) d3L += 5;
+        if (boxPos >= 0.62) d3S += 10; else if (boxPos >= 0.50) d3S += 5;
+        if (chochBull || bosBull) d3L += 9;
+        if (chochBear || bosBear) d3S += 9;
+        if (ema >= 0 || structTrend >= 0) d3L += 6;
+        if (ema <= 0 || structTrend <= 0) d3S += 6;
+        d3L = Math.max(0, Math.min(25, d3L));
+        d3S = Math.max(0, Math.min(25, d3S));
+
+        // D4: Ciclo Wyckoff & As 3 Leis (Causa, Absorção, Gatilho Fase C/D) (0–25)
+        let d4L = 0, d4S = 0;
+        if (maxRecentRange >= 4) { d4L += 8; d4S += 8; }
+        else if (maxRecentRange >= 2) { d4L += 5; d4S += 5; }
+        if (effortAbsorbBull) d4L += 7;
+        if (effortAbsorbBear) d4S += 7;
+        if (springBull || lpsBull || sosBreak || timelineFlipBull) d4L += 10;
+        if (utadBear || lpsyBear || sowBreak || timelineFlipBear) d4S += 10;
+        d4L = Math.max(0, Math.min(25, d4L));
+        d4S = Math.max(0, Math.min(25, d4S));
+
+        const score4dLong = d1L + d2L + d3L + d4L;
+        const score4dShort = d1S + d2S + d3S + d4S;
 
         features[i] = {
           i,
@@ -1161,30 +1535,65 @@
           high: cur.high,
           low: cur.low,
           close: cur.close,
-          atr: Math.max(atrArr[i], cur.close * 0.0025),
-          volRatio: cur.volume / Math.max(1e-9, avgVol),
-          bodyPct: body / fullRange,
+          atr,
+          volRatio,
+          bodyPct,
           lowerWickPct,
           upperWickPct,
+          cvdDelta,
+          takerBuyPct,
+          cvdAbsorbBull,
+          cvdAbsorbBear,
           boxPos,
-          sweepLong: sweepLong10 || sweepLong20,
+          wyckoffCreek,
+          wyckoffIce,
+          lastSwingHigh,
+          lastSwingLow,
+          prevSwingHigh,
+          prevSwingLow,
+          structTrend,
+          bosBull,
+          bosBear,
+          chochBull,
+          chochBear,
+          hlVsBtc,
+          lhVsBtc,
+          hasEql,
+          hasEqh,
+          sweptEql,
+          sweptEqh,
+          nearBidWall,
+          nearAskWall,
+          sweepLong: springBull,
           sweepLong20,
-          sweepLongStrongWick,
-          sweepShort: sweepShort10 || sweepShort20,
+          sweepLongStrongWick: springBull && lowerWickPct >= 0.46,
+          sweepShort: utadBear,
           sweepShort20,
-          sweepShortStrongWick,
+          sweepShortStrongWick: utadBear && upperWickPct >= 0.46,
+          springBull,
+          utadBear,
+          lpsBull,
+          lpsyBear,
           sosBreak,
           sowBreak,
-          ema: emaMap.get(t) ?? 0,
-          rsi: rsiMap.get(t) ?? 50,
-          trdLvl: trdLvlMap.get(t) ?? 0,
-          exp: expMap.get(t) ?? 0,
-          expBtc: expBtcMap.get(t) ?? 0,
+          timelineFlipBull,
+          timelineFlipBear,
+          effortAbsorbBull,
+          effortAbsorbBear,
+          ema,
+          rsi,
+          trdLvl,
+          exp,
+          expBtc,
           maxRecentRange,
-          oiUp: Boolean(oiNow && oiPrev && oiNow > oiPrev * 1.002),
-          oiDown: Boolean(oiNow && oiPrev && oiNow < oiPrev * 0.998),
-          lsrDown: Boolean(lsrNow && lsrPrev && lsrNow < lsrPrev * 0.997),
-          lsrUp: Boolean(lsrNow && lsrPrev && lsrNow > lsrPrev * 1.003)
+          oiUp,
+          oiDown,
+          lsrDown,
+          lsrUp,
+          d1L, d2L, d3L, d4L,
+          d1S, d2S, d3S, d4S,
+          score4dLong,
+          score4dShort
         };
       }
       return features;
@@ -1193,104 +1602,93 @@
     function getBaseRulesCatalog() {
       const sweepRules = [
         {
-          id: 'SWP_PURE',
-          name: 'Sweep Puro (Spring / UTAD)',
+          id: 'W4D_SPRING_UTAD_CORE',
+          name: '4D Fase C: Spring / UTAD + Desconto/Prêmio',
           isSweepOnly: true,
-          tags: ['Varredura 10-20v', 'Reclaim', 'Pavio ≥30%'],
-          check: (f) => f.sweepLong ? 'LONG' : f.sweepShort ? 'SHORT' : null
-        },
-        {
-          id: 'SWP_20_STRUCT',
-          name: 'Sweep Macro 20v (Liquidez Forte)',
-          isSweepOnly: true,
-          tags: ['Varredura 20v', 'Reclaim', 'Stop Pavio'],
-          check: (f) => f.sweepLong20 ? 'LONG' : f.sweepShort20 ? 'SHORT' : null
-        },
-        {
-          id: 'SWP_WICK_ABSORB',
-          name: 'Sweep + Pavio Extremo (Absorção)',
-          isSweepOnly: true,
-          tags: ['Sweep', 'Pavio ≥48%', 'Rejeição'],
-          check: (f) => f.sweepLongStrongWick ? 'LONG' : f.sweepShortStrongWick ? 'SHORT' : null
-        },
-        {
-          id: 'SWP_HFT_VOL',
-          name: 'Sweep + Ignição HFT / Volume',
-          isSweepOnly: true,
-          tags: ['Sweep', 'HFT ≥1 ou Vol ≥1.3x'],
+          tags: ['Spring/UTAD', 'Desconto/Prêmio', 'Score 4D ≥55'],
           check: (f) => {
-            const active = f.trdLvl >= 1 || f.volRatio >= 1.3;
-            if (!active) return null;
-            return f.sweepLong ? 'LONG' : f.sweepShort ? 'SHORT' : null;
+            if (f.springBull && f.boxPos <= 0.48 && f.score4dLong >= 55 && f.rsi <= 64) return 'LONG';
+            if (f.utadBear && f.boxPos >= 0.52 && f.score4dShort >= 55 && f.rsi >= 36) return 'SHORT';
+            return null;
           }
         },
         {
-          id: 'SWP_RANGE',
-          name: 'Sweep + Causa Wyckoff (Range R3-R5)',
+          id: 'W4D_SWEEP_ABSORB_CVD',
+          name: '4D Absorção Institucional (Sweep + CVD/Pavio)',
           isSweepOnly: true,
-          tags: ['Sweep', 'Range ≥R3'],
+          tags: ['Spring/UTAD', 'Esforço×Resultado', 'Agressão Taker'],
+          check: (f) => {
+            if (f.springBull && (f.effortAbsorbBull || f.takerBuyPct >= 53) && f.rsi <= 62) return 'LONG';
+            if (f.utadBear && (f.effortAbsorbBear || f.takerBuyPct <= 47) && f.rsi >= 38) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'W4D_SWEEP_CHOCH_STRUCT',
+          name: '4D Sweep + Mudança de Estrutura (CHoCH / Reclaim)',
+          isSweepOnly: true,
+          tags: ['Sweep Liquidez', 'CHoCH/Reclaim', 'Zona Nobre'],
+          check: (f) => {
+            if (f.springBull && (f.chochBull || f.close >= f.open) && f.boxPos <= 0.45) return 'LONG';
+            if (f.utadBear && (f.chochBear || f.close <= f.open) && f.boxPos >= 0.55) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'W4D_EQ_POOL_SNIPER',
+          name: '4D Caça-Stops EQH/EQL & Macro 20v',
+          isSweepOnly: true,
+          tags: ['Piscina EQH/EQL ou 20v', 'Pavio ≥36%', 'Anti-Exaustão'],
+          check: (f) => {
+            if ((f.sweptEql || f.sweepLong20 || f.nearBidWall) && f.lowerWickPct >= 0.36 && f.rsi <= 60) return 'LONG';
+            if ((f.sweptEqh || f.sweepShort20 || f.nearAskWall) && f.upperWickPct >= 0.36 && f.rsi >= 40) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'W4D_CAUSE_R3_SPRING',
+          name: '4D Lei da Causa (Range R3-R5 + Spring/UTAD)',
+          isSweepOnly: true,
+          tags: ['Compressão R3-R5', 'Spring/UTAD', 'HFT/Vol'],
           check: (f) => {
             if (f.maxRecentRange < 3) return null;
-            return f.sweepLong ? 'LONG' : f.sweepShort ? 'SHORT' : null;
-          }
-        },
-        {
-          id: 'SWP_EXPBTC',
-          name: 'Sweep + Força Relativa (EXP BTC)',
-          isSweepOnly: true,
-          tags: ['Sweep', 'EXP BTC Favorável'],
-          check: (f) => {
-            if (STATE.symbol === 'BTCUSDT') {
-              if (f.sweepLong && f.exp >= -1) return 'LONG';
-              if (f.sweepShort && f.exp <= 1) return 'SHORT';
-              return null;
-            }
-            if (f.sweepLong && f.expBtc > 0) return 'LONG';
-            if (f.sweepShort && f.expBtc < 0) return 'SHORT';
+            if (f.springBull && (f.volRatio >= 1.15 || f.trdLvl >= 1)) return 'LONG';
+            if (f.utadBear && (f.volRatio >= 1.15 || f.trdLvl >= 1)) return 'SHORT';
             return null;
           }
         },
         {
-          id: 'SWP_RSI_EXTREME',
-          name: 'Sweep + Exaustão RSI (Reversão)',
+          id: 'W4D_REL_BTC_SWEEP',
+          name: '4D Força Relativa vs BTC + Captura Fase C',
           isSweepOnly: true,
-          tags: ['Sweep', 'RSI ≤46 / ≥54'],
+          tags: ['EXP BTC / HL vs BTC', 'Spring/UTAD', 'EMA Guard'],
           check: (f) => {
-            if (f.sweepLong && f.rsi <= 46) return 'LONG';
-            if (f.sweepShort && f.rsi >= 54) return 'SHORT';
+            const bullRel = STATE.symbol === 'BTCUSDT' ? f.exp >= -1 : (f.expBtc > 0 || f.hlVsBtc);
+            const bearRel = STATE.symbol === 'BTCUSDT' ? f.exp <= 1 : (f.expBtc < 0 || f.lhVsBtc);
+            if (f.springBull && bullRel && f.ema >= -4) return 'LONG';
+            if (f.utadBear && bearRel && f.ema <= 4) return 'SHORT';
             return null;
           }
         },
         {
-          id: 'SWP_EMA_TREND',
-          name: 'Sweep a Favor da Tendência (EMA)',
+          id: 'W4D_HIGH_CONVICTION_68',
+          name: '4D Juiz Institucional (4 Dimensões ≥68 pts)',
           isSweepOnly: true,
-          tags: ['Sweep', 'EMA Trend Alinhado'],
+          tags: ['Fluxo+Liq+Estrut+Wyckoff ≥68', 'Fase C'],
           check: (f) => {
-            if (f.sweepLong && f.ema >= 0) return 'LONG';
-            if (f.sweepShort && f.ema <= 0) return 'SHORT';
+            if (f.springBull && f.score4dLong >= 68 && f.score4dLong > f.score4dShort + 12) return 'LONG';
+            if (f.utadBear && f.score4dShort >= 68 && f.score4dShort > f.score4dLong + 12) return 'SHORT';
             return null;
           }
         },
         {
-          id: 'SWP_OI_LSR',
-          name: 'Sweep + Fluxo Institucional (OI/LSR)',
+          id: 'W4D_DERIV_SQUEEZE',
+          name: '4D Divergência OI×LSR + Exaustão de Fundo/Topo',
           isSweepOnly: true,
-          tags: ['Sweep', 'Divergência OI/LSR ou HFT'],
+          tags: ['OI↑LSR↓ ou RSI Extremo', 'Spring/UTAD'],
           check: (f) => {
-            if (f.sweepLong && ((f.oiUp && f.lsrDown) || (f.volRatio >= 1.5 && f.rsi <= 48))) return 'LONG';
-            if (f.sweepShort && ((f.oiDown && f.lsrUp) || (f.volRatio >= 1.5 && f.rsi >= 52))) return 'SHORT';
-            return null;
-          }
-        },
-        {
-          id: 'SWP_SNIPER',
-          name: 'Sweep Sniper (Pavio + HFT + Anti-Exaustão)',
-          isSweepOnly: true,
-          tags: ['Sweep', 'Pavio ≥40%', 'Vol ≥1.2x', 'RSI Limpo'],
-          check: (f) => {
-            if (f.sweepLong && f.lowerWickPct >= 0.40 && (f.volRatio >= 1.2 || f.trdLvl >= 1) && f.rsi <= 62) return 'LONG';
-            if (f.sweepShort && f.upperWickPct >= 0.40 && (f.volRatio >= 1.2 || f.trdLvl >= 1) && f.rsi >= 38) return 'SHORT';
+            if (f.springBull && ((f.oiUp && f.lsrDown) || (f.rsi <= 44 && f.takerBuyPct >= 52))) return 'LONG';
+            if (f.utadBear && ((f.oiDown && f.lsrUp) || (f.rsi >= 56 && f.takerBuyPct <= 48))) return 'SHORT';
             return null;
           }
         }
@@ -1298,36 +1696,46 @@
 
       const flowRules = [
         {
-          id: 'FLOW_SOS_SOW',
-          name: 'Rompimento SOS/SOW + HFT + EMA',
+          id: 'W4D_TIMELINE_FLIP_1M',
+          name: '4D Virada Timeline 1m (EXP+EXP_BTC>0 + TPS + RSI + EMA^ + Range)',
           isSweepOnly: false,
-          tags: ['SOS/SOW', 'Vol ≥1.45x', 'EMA Alinhado'],
+          tags: ['Virada Timeline 1m', 'EXP & EXP_BTC Flip', 'TPS Spike + Range'],
           check: (f) => {
-            if (f.sosBreak && f.ema >= 2 && f.rsi <= 70) return 'LONG';
-            if (f.sowBreak && f.ema <= -2 && f.rsi >= 30) return 'SHORT';
+            if (f.timelineFlipBull) return 'LONG';
+            if (f.timelineFlipBear) return 'SHORT';
             return null;
           }
         },
         {
-          id: 'FLOW_RANGE_IGN',
-          name: 'Pré-Explosão (Range R4 + HFT + EXP BTC)',
+          id: 'W4D_PHASE_D_LPS_LPSY',
+          name: '4D Fase D: SOS + LPS / SOW + LPSY (Reteste Seco)',
           isSweepOnly: false,
-          tags: ['Range ≥R4', 'HFT ≥2', 'EXP BTC'],
+          tags: ['SOS→LPS / SOW→LPSY', 'Creek/Ice Retest', 'CVD Favor'],
           check: (f) => {
-            if (f.maxRecentRange < 4 || f.trdLvl < 2) return null;
-            if (f.close >= f.open && f.ema >= 0 && f.rsi <= 68) return 'LONG';
-            if (f.close < f.open && f.ema <= 0 && f.rsi >= 32) return 'SHORT';
+            if (f.lpsBull && f.rsi <= 68 && f.ema >= -2) return 'LONG';
+            if (f.lpsyBear && f.rsi >= 32 && f.ema <= 2) return 'SHORT';
             return null;
           }
         },
         {
-          id: 'HYBRID_SWEEP_SOS',
-          name: 'Híbrido (Sweep ou SOS + Filtro Fluxo)',
+          id: 'W4D_FULL_CYCLE_CD',
+          name: '4D Ciclo Completo Wyckoff (Spring/LPS & UTAD/LPSY)',
           isSweepOnly: false,
-          tags: ['Sweep/SOS', 'Vol/HFT', 'Anti-Exaustão'],
+          tags: ['Fase C (Spring/UTAD)', 'Fase D (LPS/LPSY)', 'Score 4D ≥60'],
           check: (f) => {
-            if ((f.sweepLong || f.sosBreak) && (f.trdLvl >= 1 || f.volRatio >= 1.3) && f.rsi <= 68) return 'LONG';
-            if ((f.sweepShort || f.sowBreak) && (f.trdLvl >= 1 || f.volRatio >= 1.3) && f.rsi >= 32) return 'SHORT';
+            if ((f.springBull || f.lpsBull) && f.score4dLong >= 60 && f.rsi <= 66) return 'LONG';
+            if ((f.utadBear || f.lpsyBear) && f.score4dShort >= 60 && f.rsi >= 34) return 'SHORT';
+            return null;
+          }
+        },
+        {
+          id: 'W4D_BOS_EXPANSION',
+          name: '4D Ignição Fase E (BOS + Causa R3 + Taker/HFT)',
+          isSweepOnly: false,
+          tags: ['BOS/SOS', 'Causa ≥R3', 'Taker ≥54% + HFT'],
+          check: (f) => {
+            if ((f.sosBreak || f.bosBull) && f.maxRecentRange >= 3 && (f.trdLvl >= 2 || f.volRatio >= 1.5) && f.takerBuyPct >= 54 && f.rsi <= 70) return 'LONG';
+            if ((f.sowBreak || f.bosBear) && f.maxRecentRange >= 3 && (f.trdLvl >= 2 || f.volRatio >= 1.5) && f.takerBuyPct <= 46 && f.rsi >= 30) return 'SHORT';
             return null;
           }
         }
@@ -1337,33 +1745,31 @@
     }
 
     function getRiskProfilesCatalog() {
-      const buildWickCalc = (rrMult) => (f, side) => {
+      const buildStructCalc = (rrMult, snapToOppositeBox = false) => (f, side) => {
         const entry = f.close;
         const minRisk = Math.max(f.atr * 0.65, entry * 0.0025);
-        const rawStop = side === 'LONG' ? f.low - f.atr * 0.18 : f.high + f.atr * 0.18;
-        const risk = Math.max(minRisk, Math.abs(entry - rawStop));
+        const structAnchor = side === 'LONG' ? Math.min(f.low, f.lpsBull && !f.springBull ? f.lastSwingLow : f.low) : Math.max(f.high, f.lpsyBear && !f.utadBear ? f.lastSwingHigh : f.high);
+        const rawStop = side === 'LONG' ? structAnchor - f.atr * 0.18 : structAnchor + f.atr * 0.18;
+        const risk = Math.min(f.atr * 2.4, Math.max(minRisk, Math.abs(entry - rawStop)));
         const stop = side === 'LONG' ? entry - risk : entry + risk;
-        const target = side === 'LONG' ? entry + risk * rrMult : entry - risk * rrMult;
+
+        let target = side === 'LONG' ? entry + risk * rrMult : entry - risk * rrMult;
+        if (snapToOppositeBox) {
+          // Alvo inteligente ancorado na liquidez oposta da Caixa Wyckoff (Creek / Ice), respeitando no mínimo 1.9R
+          const liqTarget = side === 'LONG' ? f.wyckoffCreek * 0.999 : f.wyckoffIce * 1.001;
+          const liqDist = side === 'LONG' ? (liqTarget - entry) : (entry - liqTarget);
+          if (liqDist >= risk * 1.9 && liqDist <= risk * 4.5) {
+            target = liqTarget;
+          }
+        }
         return { entry, stop, target };
       };
 
       return [
-        { pid: 'WICK_18R', label: 'Stop Pavio / 1.8R', stopLabel: 'Pavio', rrLabel: '1.8R', isCore: false, calcLevels: buildWickCalc(1.8) },
-        { pid: 'WICK_22R', label: 'Stop Pavio / 2.2R', stopLabel: 'Pavio', rrLabel: '2.2R', isCore: true, calcLevels: buildWickCalc(2.2) },
-        { pid: 'WICK_32R', label: 'Stop Pavio / 3.2R', stopLabel: 'Pavio', rrLabel: '3.2R', isCore: true, calcLevels: buildWickCalc(3.2) },
-        {
-          pid: 'ATR_13_26',
-          label: 'ATR 1.3 / 2.6',
-          stopLabel: '1.3×ATR',
-          rrLabel: '2.6×ATR',
-          isCore: true,
-          calcLevels: (f, side) => {
-            const entry = f.close;
-            const stop = side === 'LONG' ? entry - f.atr * 1.3 : entry + f.atr * 1.3;
-            const target = side === 'LONG' ? entry + f.atr * 2.6 : entry - f.atr * 2.6;
-            return { entry, stop, target };
-          }
-        }
+        { pid: 'WICK_18R', label: 'Stop Estrut. / 1.8R', stopLabel: 'Pavio/Swing', rrLabel: '1.8R', isCore: false, calcLevels: buildStructCalc(1.8, false) },
+        { pid: 'WICK_22R', label: 'Stop Estrut. / 2.2R', stopLabel: 'Pavio/Swing', rrLabel: '2.2R', isCore: true, calcLevels: buildStructCalc(2.2, false) },
+        { pid: 'LIQ_POOL_RR', label: 'Stop Estrut. / Alvo Liquidez (Creek/Ice)', stopLabel: 'Estrut. 4D', rrLabel: 'Pool Liq.', isCore: true, calcLevels: buildStructCalc(2.6, true) },
+        { pid: 'WICK_32R', label: 'Stop Estrut. / 3.2R (Runner)', stopLabel: 'Pavio/Swing', rrLabel: '3.2R', isCore: true, calcLevels: buildStructCalc(3.2, false) }
       ];
     }
 
@@ -1419,25 +1825,27 @@
       const combos = [];
       for (const r of baseRules) {
         for (const rp of riskProfiles) {
-          combos.push({
-            id: `${r.id}__${rp.pid}`,
-            ruleId: r.id,
-            riskPid: rp.pid,
-            beTriggerR: null,
-            isRefined: false,
-            name: r.name,
-            riskLabel: rp.label,
-            stopLabel: rp.stopLabel,
-            rrLabel: rp.rrLabel,
-            isSweepOnly: r.isSweepOnly,
-            tags: r.tags,
-            check: r.check,
-            calcLevels: rp.calcLevels
-          });
+          // Combinações nativas + versão com proteção Break-Even automática em +1.15R
+          for (const beVal of [null, 1.15]) {
+            combos.push({
+              id: `${r.id}__${rp.pid}${beVal ? '__BE115' : ''}`,
+              ruleId: r.id,
+              riskPid: rp.pid,
+              beTriggerR: beVal,
+              isRefined: false,
+              name: beVal ? `${r.name} [BE]` : r.name,
+              riskLabel: beVal ? `${rp.label} + BE 1.15R` : rp.label,
+              stopLabel: beVal ? `${rp.stopLabel}+BE` : rp.stopLabel,
+              rrLabel: rp.rrLabel,
+              isSweepOnly: r.isSweepOnly,
+              tags: beVal ? [...r.tags, 'BE @1.15R'] : r.tags,
+              check: r.check,
+              calcLevels: rp.calcLevels
+            });
+          }
         }
       }
 
-      // Inclui também estratégias personalizadas salvas pelo usuário no laboratório ("💾 DNA Salvo")
       if (STATE.savedDnaSpecs && STATE.savedDnaSpecs.length) {
         const rulesMap = new Map(catalog.all.map((r) => [r.id, r]));
         const riskMap = new Map(getRiskProfilesCatalog().map((r) => [r.pid, r]));
@@ -1452,17 +1860,34 @@
       return combos;
     }
 
+    function classifySetupTag(f, side) {
+      if (side === 'LONG') {
+        if (f.timelineFlipBull) return 'VIR1M';
+        if (f.springBull) return 'SPR';
+        if (f.lpsBull) return 'LPS';
+        if (f.sosBreak || f.bosBull) return 'SOS';
+        return '4D';
+      }
+      if (f.timelineFlipBear) return 'VIR1M';
+      if (f.utadBear) return 'UTAD';
+      if (f.lpsyBear) return 'LPSY';
+      if (f.sowBreak || f.bosBear) return 'SOW';
+      return '4D';
+    }
+
     function simulateStrategyBacktest(strategy, features) {
       const FEE_SLIP_PCT = 0.15; // 0.10% taxas Taker ida/volta + 0.05% slippage real
       const beTriggerR = strategy.beTriggerR || null;
+      const oosSplitIdx = Math.floor(features.length * 0.70); // 70% Treino / 30% Fora da Amostra (Walk-Forward)
       const signals = [];
       let wins = 0, losses = 0, scratches = 0;
+      let oosWins = 0, oosLosses = 0, oosNetPct = 0;
       let longWins = 0, longTotal = 0, shortWins = 0, shortTotal = 0;
       let netReturnPct = 0, grossWinPct = 0, grossLossPct = 0;
       let equityCurve = 0, peakEquity = 0, maxDrawdownPct = 0;
-      let lastExitIdx = 20;
+      let lastExitIdx = 22;
 
-      for (let i = 21; i < features.length - 1; i++) {
+      for (let i = 23; i < features.length - 1; i++) {
         if (i < lastExitIdx + 2) continue;
         const f = features[i];
         const side = strategy.check(f);
@@ -1473,7 +1898,6 @@
         const beActivationPrice = beTriggerR
           ? (side === 'LONG' ? entry + unitRisk * beTriggerR : entry - unitRisk * beTriggerR)
           : null;
-        // Preço de saída no Break-Even já cobrindo os 0.15% de taxas + slippage (empate líquido real)
         const beExitPrice = side === 'LONG' ? entry * 1.0016 : entry * 0.9984;
 
         let beArmed = false;
@@ -1485,14 +1909,13 @@
           ? ((features[features.length - 1].close - entry) / entry) * 100
           : ((entry - features[features.length - 1].close) / entry) * 100;
 
-        for (let k = i + 1; k < Math.min(features.length, i + 36); k++) {
+        for (let k = i + 1; k < Math.min(features.length, i + 40); k++) {
           const fut = features[k];
           const favMove = side === 'LONG' ? (fut.high - entry) / unitRisk : (entry - fut.low) / unitRisk;
           const advMove = side === 'LONG' ? (entry - fut.low) / unitRisk : (fut.high - entry) / unitRisk;
           if (favMove > maxFavR) maxFavR = favMove;
           if (advMove > maxAdvR) maxAdvR = advMove;
 
-          // Conservador: checa primeiro o stop ativo antes de armar BE na mesma vela (zero viés intravela)
           const activeStop = beArmed ? beExitPrice : stop;
           if (side === 'LONG') {
             if (fut.low <= activeStop) {
@@ -1530,20 +1953,24 @@
         }
 
         const resultPct = grossPct - FEE_SLIP_PCT;
+        const isOos = i >= oosSplitIdx;
         lastExitIdx = outcome === 'OPEN' ? i + 4 : exitIdx;
 
         if (outcome === 'WIN') {
           wins++;
+          if (isOos) { oosWins++; oosNetPct += resultPct; }
           grossWinPct += Math.max(0, resultPct);
           netReturnPct += resultPct;
           if (side === 'LONG') { longWins++; longTotal++; } else { shortWins++; shortTotal++; }
         } else if (outcome === 'LOSS') {
           losses++;
+          if (isOos) { oosLosses++; oosNetPct += resultPct; }
           grossLossPct += Math.abs(Math.min(0, resultPct));
           netReturnPct += resultPct;
           if (side === 'LONG') longTotal++; else shortTotal++;
         } else if (outcome === 'BE') {
           scratches++;
+          if (isOos) oosNetPct += resultPct;
           netReturnPct += resultPct;
         }
 
@@ -1554,12 +1981,17 @@
           if (dd > maxDrawdownPct) maxDrawdownPct = dd;
         }
 
-        // Grava a assinatura exata dos indicadores (DNA) para o Refinador comparar Acertos vs Erros
+        const setupTag = classifySetupTag(f, side);
+        const s4d = side === 'LONG' ? f.score4dLong : f.score4dShort;
+
         signals.push({
           candleIdx: i,
           time: f.time,
           side,
-          isSweep: f.sweepLong || f.sweepShort,
+          setupTag,
+          score4d: s4d,
+          isOos,
+          isSweep: f.springBull || f.utadBear,
           entry,
           stop,
           target,
@@ -1571,11 +2003,11 @@
             volRatio: f.volRatio,
             trdLvl: f.trdLvl,
             range: f.maxRecentRange,
-            favRsi: side === 'LONG' ? (100 - f.rsi) : f.rsi,
+            takerFavor: side === 'LONG' ? f.takerBuyPct : (100 - f.takerBuyPct),
+            score4d: s4d,
             emaDir: side === 'LONG' ? f.ema : -f.ema,
-            expBtcDir: side === 'LONG' ? f.expBtc : -f.expBtc,
-            favBoxDist: side === 'LONG' ? f.boxPos : (1 - f.boxPos), // menor = mais na borda favorável
-            candleOk: side === 'LONG' ? (f.close >= f.open ? 1 : 0) : (f.close <= f.open ? 1 : 0),
+            favBoxDist: side === 'LONG' ? f.boxPos : (1 - f.boxPos),
+            chochOk: side === 'LONG' ? (f.chochBull || f.bosBull ? 1 : 0) : (f.chochBear || f.bosBear ? 1 : 0),
             maxFavR,
             maxAdvR
           }
@@ -1588,11 +2020,15 @@
       const profitFactor = grossLossPct > 0 ? grossWinPct / grossLossPct : (grossWinPct > 0 ? 6.0 : 0);
       const avgPct = closed > 0 ? netReturnPct / closed : 0;
 
-      // Fitness Anti-Overfitting: equilibra retorno líquido, taxa de acerto, profit factor e tamanho de amostra
-      const sampleWeight = decisive >= 6 ? 1.05 : decisive >= 4 ? 1.0 : decisive === 3 ? 0.85 : decisive === 2 ? 0.55 : decisive === 1 ? 0.2 : -99;
+      const oosDecisive = oosWins + oosLosses;
+      const oosWinRate = oosDecisive > 0 ? (oosWins / oosDecisive) * 100 : winRate;
+
+      // Fitness Institucional 4D: premia consistência na janela cega (Walk-Forward OOS), PF, WinRate e penaliza Drawdown
+      const sampleWeight = decisive >= 6 ? 1.08 : decisive >= 4 ? 1.0 : decisive === 3 ? 0.85 : decisive === 2 ? 0.50 : decisive === 1 ? 0.18 : -99;
+      const oosBonus = oosDecisive >= 2 ? (oosNetPct > 0 ? Math.min(8, oosNetPct * 0.9) : -4) : 0;
       const fitness = decisive === 0
         ? -999
-        : (netReturnPct * 1.55 + (winRate - 50) * 0.22 + (Math.min(6, profitFactor) - 1) * 4.5 - maxDrawdownPct * 0.75) * sampleWeight;
+        : (netReturnPct * 1.50 + (winRate - 50) * 0.25 + (Math.min(6, profitFactor) - 1) * 4.8 - maxDrawdownPct * 0.85 + oosBonus) * sampleWeight;
 
       return {
         id: strategy.id,
@@ -1622,6 +2058,10 @@
           profitFactor: Math.min(9.99, profitFactor),
           maxDrawdownPct,
           avgPct,
+          oosWins,
+          oosLosses,
+          oosWinRate,
+          oosNetPct,
           longRate: longTotal > 0 ? (longWins / longTotal) * 100 : 0,
           shortRate: shortTotal > 0 ? (shortWins / shortTotal) * 100 : 0,
           longTotal,
@@ -1631,11 +2071,10 @@
       };
     }
 
-    // MOTOR DE REFINAMENTO: Compara os Acertos (W) contra os Erros (L) da estratégia ativa e sintetiza um novo modelo
     function refineActiveAiStrategy() {
       const features = STATE._lastFeatures;
       if (!STATE.aiAnalyzed || !features || !features.length || !STATE.aiStrategies.length) {
-        showToast('Toque em "🤖 Ler com IA" primeiro para gerar a base.', 'info');
+        showToast('Toque em "🤖 Ler com IA" primeiro para gerar a base 4D.', 'info');
         return;
       }
 
@@ -1648,63 +2087,54 @@
         return;
       }
       if (lossList.length === 0) {
-        showToast('Essa estratégia já teve 0 erros! Amplie para 1000v para testar mais cenários.', 'ok');
+        showToast('Essa estratégia 4D já teve 0 stops! Amplie para 1000v para testar mais cenários.', 'ok');
         return;
       }
 
-      // 1. Radiografia Forense: o que diferencia estatisticamente os Acertos dos Erros?
       const avg = (arr, fn) => arr.reduce((s, x) => s + fn(x), 0) / Math.max(1, arr.length);
       const insights = [];
 
-      const wWick = avg(winsList, (s) => s.dna.wickPct) * 100;
-      const lWick = avg(lossList, (s) => s.dna.wickPct) * 100;
-      if (wWick >= lWick + 3) {
-        insights.push(`Pavio nos Acertos foi maior (${wWick.toFixed(0)}% vs ${lWick.toFixed(0)}% nos Erros)`);
+      const w4d = avg(winsList, (s) => s.dna.score4d);
+      const l4d = avg(lossList, (s) => s.dna.score4d);
+      if (w4d >= l4d + 3) {
+        insights.push(`Acertos tiveram Score 4D superior (${w4d.toFixed(0)} pts vs ${l4d.toFixed(0)} pts nos Stops)`);
       }
 
-      const wVol = avg(winsList, (s) => s.dna.volRatio);
-      const lVol = avg(lossList, (s) => s.dna.volRatio);
-      if (wVol >= lVol + 0.15) {
-        insights.push(`Acertos tiveram mais explosão de Volume (${wVol.toFixed(2)}x vs ${lVol.toFixed(2)}x)`);
+      const wTaker = avg(winsList, (s) => s.dna.takerFavor);
+      const lTaker = avg(lossList, (s) => s.dna.takerFavor);
+      if (wTaker >= lTaker + 1.5) {
+        insights.push(`Fluxo Taker/CVD mais forte nos Gains (${wTaker.toFixed(1)}% vs ${lTaker.toFixed(1)}%)`);
       }
 
       const wBox = avg(winsList, (s) => s.dna.favBoxDist) * 100;
       const lBox = avg(lossList, (s) => s.dna.favBoxDist) * 100;
-      if (wBox + 5 <= lBox) {
-        insights.push(`Acertos entraram mais colados na borda Wyckoff (${wBox.toFixed(0)}% da caixa vs ${lBox.toFixed(0)}%)`);
-      }
-
-      const counterEmaLosses = lossList.filter((s) => s.dna.emaDir <= -4).length;
-      if (counterEmaLosses / lossList.length >= 0.35) {
-        insights.push(`${Math.round((counterEmaLosses / lossList.length) * 100)}% dos Erros foram contra tendência forte (EMA ±6)`);
+      if (wBox + 4 <= lBox) {
+        insights.push(`Acertos entraram mais em Desconto/Prêmio (${wBox.toFixed(0)}% da caixa vs ${lBox.toFixed(0)}%)`);
       }
 
       const reversalsFromProfit = lossList.filter((s) => s.dna.maxFavR >= 1.15).length;
       if (reversalsFromProfit > 0) {
-        insights.push(`${reversalsFromProfit} de ${lossList.length} Erros chegaram a +1.15R positivo antes de voltar`);
+        insights.push(`${reversalsFromProfit} de ${lossList.length} Stops andaram +1.15R a favor antes de voltar`);
       }
 
-      // 2. Pontua cada filtro atômico pelo poder de cortar Erros preservando os Acertos
       const scoredGates = AI_ATOMIC_GATES.map((g) => {
         const keptWins = winsList.filter((s) => g.test(features[s.candleIdx], s.side)).length;
         const cutLosses = lossList.filter((s) => !g.test(features[s.candleIdx], s.side)).length;
         const winKeepRatio = keptWins / winsList.length;
         const lossCutRatio = cutLosses / lossList.length;
-        // Descarta filtros que destroem mais de 65% dos acertos
-        const lift = winKeepRatio < 0.35 ? -99 : (lossCutRatio * 1.35 + winKeepRatio * 0.85);
+        const lift = winKeepRatio < 0.38 ? -99 : (lossCutRatio * 1.40 + winKeepRatio * 0.85);
         return { gate: g, keptWins, cutLosses, lift };
       })
         .filter((x) => x.lift > 0 && x.cutLosses > 0)
         .sort((a, b) => b.lift - a.lift)
         .slice(0, 6);
 
-      // 3. Gera combinações de 1, 2 e 3 filtros vencedores + variações de Break-Even e Risco/Retorno
       const gateCombos = [[]];
       for (let i = 0; i < scoredGates.length; i++) {
         gateCombos.push([scoredGates[i].gate.id]);
         for (let j = i + 1; j < scoredGates.length; j++) {
           gateCombos.push([scoredGates[i].gate.id, scoredGates[j].gate.id]);
-          if (gateCombos.length < 28 && j + 1 < scoredGates.length) {
+          if (gateCombos.length < 30 && j + 1 < scoredGates.length) {
             gateCombos.push([scoredGates[i].gate.id, scoredGates[j].gate.id, scoredGates[j + 1].gate.id]);
           }
         }
@@ -1715,15 +2145,16 @@
       const allRisks = getRiskProfilesCatalog();
       const riskMap = new Map(allRisks.map((r) => [r.pid, r]));
 
-      const baseRuleId = currentStrat.ruleId || 'SWP_PURE';
+      const baseRuleId = currentStrat.ruleId || 'W4D_SPRING_UTAD_CORE';
       const baseRule = rulesMap.get(baseRuleId) || catalog.sweepRules[0];
       const existingGates = currentStrat.dnaSpec?.gateIds || [];
 
       const execVariants = [
-        { riskPid: currentStrat.riskPid || 'WICK_22R', beTriggerR: null },
-        { riskPid: currentStrat.riskPid || 'WICK_22R', beTriggerR: 1.15 },
-        { riskPid: 'WICK_18R', beTriggerR: 1.05 },
-        { riskPid: 'WICK_32R', beTriggerR: 1.20 }
+        { riskPid: currentStrat.riskPid || 'LIQ_POOL_RR', beTriggerR: currentStrat.beTriggerR },
+        { riskPid: currentStrat.riskPid || 'LIQ_POOL_RR', beTriggerR: 1.15 },
+        { riskPid: 'LIQ_POOL_RR', beTriggerR: 1.10 },
+        { riskPid: 'WICK_22R', beTriggerR: 1.15 },
+        { riskPid: 'WICK_18R', beTriggerR: 1.05 }
       ];
 
       const minRequiredWins = winsList.length >= 8 ? Math.max(4, Math.floor(winsList.length * 0.42)) : Math.max(2, winsList.length - 1);
@@ -1733,13 +2164,12 @@
       for (const gIds of gateCombos) {
         const mergedGates = Array.from(new Set([...existingGates, ...gIds]));
         for (const ev of execVariants) {
-          // Ignora se for exatamente igual à estratégia atual sem filtro nem BE novo
           if (mergedGates.length === existingGates.length && ev.riskPid === currentStrat.riskPid && ev.beTriggerR === currentStrat.beTriggerR) {
             continue;
           }
 
           const gateLabels = mergedGates.map((id) => AI_GATE_MAP.get(id)?.label).filter(Boolean);
-          const shortTitle = `🧬 Refinada: ${baseRule.name.split('(')[0].trim()}`;
+          const shortTitle = `🧬 4D: ${baseRule.name.replace(/^4D\s*/, '').split('(')[0].trim()}`;
           const spec = {
             id: `REF_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             name: gateLabels.length ? `${shortTitle} + ${gateLabels.slice(0, 2).join(' + ')}` : `${shortTitle} (Gestão BE)`,
@@ -1755,19 +2185,18 @@
           const sim = simulateStrategyBacktest(stratObj, features);
           if (sim.stats.wins < minRequiredWins || sim.stats.decisive < 3) continue;
 
-          // Score focado em salto real de Assertividade (WinRate) + corte de Stops + Retorno Líquido
           const winRateGain = sim.stats.winRate - currentStrat.stats.winRate;
           const returnGain = sim.stats.netReturnPct - currentStrat.stats.netReturnPct;
           const lossReduction = currentStrat.stats.losses - sim.stats.losses;
 
           const refScore =
-            sim.stats.winRate * 1.45 +
+            sim.stats.winRate * 1.50 +
             sim.stats.netReturnPct * 1.85 +
-            Math.min(8, sim.stats.profitFactor) * 6.0 -
+            Math.min(8, sim.stats.profitFactor) * 6.2 -
             sim.stats.maxDrawdownPct * 1.1 +
-            (winRateGain > 0 ? winRateGain * 0.9 : -12) +
+            (winRateGain > 0 ? winRateGain * 0.95 : -12) +
             (returnGain >= -1.5 ? returnGain * 0.6 : -10) +
-            lossReduction * 1.8;
+            lossReduction * 1.9;
 
           if (refScore > bestRefinedScore) {
             bestRefinedScore = refScore;
@@ -1777,12 +2206,12 @@
       }
 
       if (!bestCandidate || (bestCandidate.stats.winRate <= currentStrat.stats.winRate && bestCandidate.stats.netReturnPct <= currentStrat.stats.netReturnPct)) {
-        showToast('Esta estratégia já está no pico máximo de assertividade para as velas atuais!', 'ok');
+        showToast('Esta tese 4D já está no pico máximo de assertividade para as velas atuais!', 'ok');
         return;
       }
 
       if (!insights.length) {
-        insights.push('Filtros combinados eliminaram entradas de baixa probabilidade mantendo o núcleo vencedor.');
+        insights.push('Confluências 4D filtraram ruídos preservando as capturas institucionais.');
       }
 
       const learnedPills = (bestCandidate.dnaSpec?.gateIds || []).map((id) => AI_GATE_MAP.get(id)?.label).filter(Boolean);
@@ -1816,12 +2245,11 @@
         learnedPills
       };
 
-      // Coloca a nova estratégia refinada no topo do ranking e plota imediatamente nos candles
       STATE.aiStrategies = [bestCandidate, ...STATE.aiStrategies.filter((s) => s.id !== bestCandidate.id)];
       applySelectedAiStrategy(bestCandidate, features);
 
       showToast(
-        `🧬 Estratégia refinada! Acerto subiu de ${currentStrat.stats.winRate.toFixed(0)}% p/ ${bestCandidate.stats.winRate.toFixed(0)}% (${bestCandidate.stats.wins}W / ${bestCandidate.stats.losses}L)`,
+        `🧬 Refinamento 4D concluído! Assertividade: ${currentStrat.stats.winRate.toFixed(0)}% ➔ ${bestCandidate.stats.winRate.toFixed(0)}% (${bestCandidate.stats.wins}W/${bestCandidate.stats.losses}L)`,
         'ok'
       );
     }
@@ -1829,18 +2257,18 @@
     function saveCurrentRefinedDna() {
       const cur = STATE.aiStrategies.find((s) => s.id === STATE.aiSelectedStratId);
       if (!cur || !cur.dnaSpec) {
-        showToast('Refine uma estratégia primeiro para salvar o DNA dela.', 'info');
+        showToast('Refine uma estratégia primeiro para salvar o DNA 4D dela.', 'info');
         return;
       }
       const cleanId = `SAVED_${cur.dnaSpec.baseRuleId}_${(cur.dnaSpec.gateIds || []).join('_')}_${cur.dnaSpec.riskPid}_${cur.dnaSpec.beTriggerR || 0}`;
       if (STATE.savedDnaSpecs.some((x) => x.id === cleanId)) {
-        showToast('Este DNA de estratégia já está salvo na sua biblioteca!', 'info');
+        showToast('Este DNA 4D já está salvo na sua biblioteca!', 'info');
         return;
       }
       const savedEntry = {
         ...cur.dnaSpec,
         id: cleanId,
-        name: cur.name.replace(/^🧬\s*(Refinada:\s*)?/, '💾 DNA: '),
+        name: cur.name.replace(/^🧬\s*(4D:\s*)?/, '💾 4D: '),
         isSavedDna: true
       };
       STATE.savedDnaSpecs.unshift(savedEntry);
@@ -1849,7 +2277,7 @@
         localStorage.setItem('eq_tv_saved_dna_v1', JSON.stringify(STATE.savedDnaSpecs));
       } catch (_) {}
       renderAiUI();
-      showToast('💾 DNA salvo! Agora ele será testado automaticamente em qualquer moeda ou timeframe.', 'ok');
+      showToast('💾 DNA 4D salvo! Ele será testado automaticamente em qualquer moeda ou timeframe.', 'ok');
     }
 
     function clearSavedDnas() {
@@ -1860,82 +2288,201 @@
       showToast('Biblioteca de DNAs salvos limpa.', 'info');
     }
 
+    function copyActive4dPlan() {
+      const cur = STATE.aiCurrent;
+      if (!cur || !cur.tacticalPlan) {
+        showToast('Execute a leitura 4D primeiro.', 'info');
+        return;
+      }
+      const p = cur.tacticalPlan;
+      const feeSlip = 0.0015;
+      const techRisk = Math.abs(p.entry - p.stop);
+      const realRisk = techRisk + p.entry * feeSlip;
+      const netReward = Math.max(0, Math.abs(p.target - p.entry) - p.entry * feeSlip);
+      const netRR = realRisk > 0 ? (netReward / realRisk).toFixed(2) : '--';
+      // Dimensionamento padrão p/ banca $10k (0.5% risco = $50)
+      const qty10k = realRisk > 0 ? Math.min((10000 * 0.005) / realRisk, (10000 * 3) / p.entry) : 0;
+
+      const text = [
+        `⚡ PLANO INSTITUCIONAL 4D — ${STATE.symbol} (${STATE.tf.toUpperCase()})`,
+        `Direção: ${p.side} (${p.modeLabel}) • Score 4D: ${cur.dominantScore}/100`,
+        `Estratégia Base: ${cur.championName}`,
+        `Entrada: $${fmtPrice(p.entry)} | Stop: $${fmtPrice(p.stop)} | Alvo Liq.: $${fmtPrice(p.target)}`,
+        `R/R Líquido (pós 0.15% taxas): ${netRR}:1 | Lote ref. ($10k / 0.5%): ${qty10k.toPrecision(4)}`,
+        `Matriz 4D: D1 Fluxo ${cur.dims.d1}/25 | D2 Liq ${cur.dims.d2}/25 | D3 Estrut ${cur.dims.d3}/25 | D4 Wyckoff ${cur.dims.d4}/25`
+      ].join('\n');
+
+      try {
+        localStorage.setItem('eq5_pending_4d_order', JSON.stringify({
+          ts: Date.now(),
+          symbol: STATE.symbol,
+          tf: STATE.tf,
+          ...p,
+          netRR: Number(netRR) || 0,
+          championName: cur.championName
+        }));
+      } catch (_) {}
+
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(() => showToast('📋 Plano 4D copiado e salvo p/ o Guardião de Risco!', 'ok'));
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('📋 Plano 4D copiado!', 'ok'); } catch (_) {}
+        ta.remove();
+      }
+    }
+
     function applySelectedAiStrategy(stratResult, features) {
       if (!stratResult || !features.length) return;
       STATE.aiSelectedStratId = stratResult.id;
-      STATE.aiSignals = stratResult.signals.slice(-30);
+      STATE.aiSignals = stratResult.signals.slice(-32);
       STATE.aiStats = stratResult.stats;
 
-      // Avalia a vela atual + fusão com dados reais do eAssets da moeda
       const lastF = features[features.length - 1];
       const liveSide = stratResult.strategyRef.check(lastF);
       const easRow = STATE.eassetsMap[STATE.symbol];
       const usedEassetsData = Boolean(easRow);
 
-      let longScore = 0;
-      let shortScore = 0;
+      // Fusão em Tempo Real na Vela Atual: Matriz 4D + JSON Multi-TF do eAssets + Paredes Reais Book/CoinGlass
+      let d1L = lastF.d1L, d1S = lastF.d1S;
+      let d2L = lastF.d2L, d2S = lastF.d2S;
+      const d3L = lastF.d3L, d3S = lastF.d3S;
+      const d4L = lastF.d4L, d4S = lastF.d4S;
       const checklist = [];
 
-      if (lastF.sweepLong) { longScore += 45; checklist.push('✅ Sweep Inferior (Spring)'); }
-      else if (lastF.sweepShort) { shortScore += 45; checklist.push('✅ Sweep Superior (UTAD)'); }
-      else { checklist.push('⏳ Aguardando Sweep na borda'); }
-
-      if (lastF.trdLvl >= 1 || lastF.volRatio >= 1.3) {
-        if (lastF.close >= lastF.open) { longScore += 18; checklist.push(`✅ HFT/Vol ${lastF.volRatio.toFixed(1)}x↑`); }
-        else { shortScore += 18; checklist.push(`✅ HFT/Vol ${lastF.volRatio.toFixed(1)}x↓`); }
-      }
-      if (lastF.maxRecentRange >= 3) {
-        longScore += 12; shortScore += 12;
-        checklist.push(`✅ Range R${lastF.maxRecentRange}`);
-      }
-      if (lastF.ema >= 2) { longScore += 10; } else if (lastF.ema <= -2) { shortScore += 10; }
-      if (lastF.oiUp && lastF.lsrDown) { longScore += 15; checklist.push('✅ OI↑ + LSR↓'); }
-      if (lastF.oiDown && lastF.lsrUp) { shortScore += 15; checklist.push('✅ OI↓ + LSR↑'); }
-
+      // Enriquece D1 com o JSON completo do eAssets e Funding Rate ao vivo
       if (easRow) {
-        const easTps = readEassetsVal(easRow, 'trades_second:1m') ?? 0;
-        const easExpBtc = readEassetsVal(easRow, 'exp_btc:5m') ?? readEassetsVal(easRow, 'exp_btc:1h') ?? 0;
-        const easOi4h = readEassetsVal(easRow, 'oi_trend:4h') ?? 0;
-        const easLsrTrend = readEassetsVal(easRow, 'lsr_trend:5m') ?? 0;
-        if (easExpBtc > 2) { longScore += 12; checklist.push(`✅ eAssets EXP BTC +${easExpBtc.toFixed(1)}`); }
-        else if (easExpBtc < -2) { shortScore += 12; checklist.push(`✅ eAssets EXP BTC ${easExpBtc.toFixed(1)}`); }
-        if (easOi4h > 10 && easLsrTrend < -2) { longScore += 12; checklist.push('✅ eAssets OI↑ LSR↓'); }
-        if (easTps >= 20) checklist.push(`⚡ eAssets TPS ${easTps}/s`);
+        const eb5 = readEassetsVal(easRow, 'exp_btc:5m') ?? 0;
+        const eb1h = readEassetsVal(easRow, 'exp_btc:1h') ?? 0;
+        const eb4h = readEassetsVal(easRow, 'exp_btc:4h') ?? 0;
+        const oi4h = readEassetsVal(easRow, 'oi_trend:4h') ?? 0;
+        const oi5m = readEassetsVal(easRow, 'oi_trend:5m') ?? 0;
+        const lsr5m = readEassetsVal(easRow, 'lsr_trend:5m') ?? 0;
+        const tps1m = readEassetsVal(easRow, 'trades_second:1m') ?? 0;
+
+        if (eb5 > 0 && eb1h > 0) { d1L = Math.min(25, d1L + 5); checklist.push(`D1: EXP BTC 5m/1h +${eb1h.toFixed(1)}`); }
+        else if (eb5 < 0 && eb1h < 0) { d1S = Math.min(25, d1S + 5); checklist.push(`D1: EXP BTC Fraco ${eb1h.toFixed(1)}`); }
+        if ((oi5m > 0 || oi4h > 5) && lsr5m < 0) { d1L = Math.min(25, d1L + 5); checklist.push('D1: OI↑ + LSR↓ (Inst.)'); }
+        else if (oi4h < -10 && lsr5m > 0) { d1S = Math.min(25, d1S + 5); checklist.push('D1: OI↓ + LSR↑ (Varejo Preso)'); }
+        if (tps1m >= 25) checklist.push(`D1: HFT ${tps1m}/s`);
+        if (eb4h > 15 && STATE.btcHigherLow) checklist.push('D3: 🛡️ HL vs BTC');
       }
 
-      longScore = Math.max(0, Math.min(99, Math.round(longScore)));
-      shortScore = Math.max(0, Math.min(99, Math.round(shortScore)));
+      if (STATE.fundingRate !== null) {
+        const frPct = (STATE.fundingRate * 100).toFixed(4);
+        if (STATE.fundingRate < -0.0001) { d1L = Math.min(25, d1L + 3); checklist.push(`D1: Funding Neg. (${frPct}%)`); }
+        else if (STATE.fundingRate > 0.0003) { d1S = Math.min(25, d1S + 3); checklist.push(`D1: Crowded Longs (${frPct}%)`); }
+      }
 
-      let verdict = 'AGUARDAR SWEEP DE LIQUIDEZ';
+      // Enriquece D2 com as paredes reais do Book 4-Ex + CoinGlass
+      const topAskWall = STATE.walls.filter((w) => w.side === 'ASK' && w.price > lastF.close).sort((a, b) => b.usd - a.usd)[0];
+      const topBidWall = STATE.walls.filter((w) => w.side === 'BID' && w.price < lastF.close).sort((a, b) => b.usd - a.usd)[0];
+      if (topBidWall && Math.abs(lastF.close - topBidWall.price) / lastF.close <= 0.012) {
+        d2L = Math.min(25, d2L + 5);
+        checklist.push(`D2: Escudo BID ${fmtUsd(topBidWall.usd)}`);
+      }
+      if (topAskWall && Math.abs(topAskWall.price - lastF.close) / lastF.close <= 0.012) {
+        d2S = Math.min(25, d2S + 5);
+        checklist.push(`D2: Barreira ASK ${fmtUsd(topAskWall.usd)}`);
+      }
+
+      // Diagnósticos D3 (Estrutura) e D4 (Wyckoff)
+      if (lastF.boxPos <= 0.38) checklist.push(`D3: Desconto (${Math.round(lastF.boxPos * 100)}%)`);
+      else if (lastF.boxPos >= 0.62) checklist.push(`D3: Prêmio (${Math.round(lastF.boxPos * 100)}%)`);
+      if (lastF.chochBull) checklist.push('D3: CHoCH Alta');
+      else if (lastF.chochBear) checklist.push('D3: CHoCH Baixa');
+      else if (lastF.bosBull) checklist.push('D3: BOS Alta');
+      else if (lastF.bosBear) checklist.push('D3: BOS Baixa');
+
+      if (lastF.springBull) checklist.push('D4: ▲ SPRING (Fase C)');
+      else if (lastF.timelineFlipBull) checklist.push('⚡ VIRADA TIMELINE 1M ▲');
+      else if (lastF.lpsBull) checklist.push('D4: ▲ SOS+LPS (Fase D)');
+      else if (lastF.utadBear) checklist.push('D4: ▼ UTAD (Fase C)');
+      else if (lastF.timelineFlipBear) checklist.push('⚡ VIRADA TIMELINE 1M ▼');
+      else if (lastF.lpsyBear) checklist.push('D4: ▼ SOW+LPSY (Fase D)');
+      else if (lastF.maxRecentRange >= 3) checklist.push(`D4: Fase B Causa R${lastF.maxRecentRange}`);
+
+      checklist.push(`CVD Taker: ${lastF.takerBuyPct.toFixed(0)}% Compra`);
+
+      const longScore = Math.min(99, d1L + d2L + d3L + d4L);
+      const shortScore = Math.min(99, d1S + d2S + d3S + d4S);
+      const favorLong = longScore >= shortScore;
+      const dominantScore = favorLong ? longScore : shortScore;
+      const dims = favorLong
+        ? { d1: d1L, d2: d2L, d3: d3L, d4: d4L }
+        : { d1: d1S, d2: d2S, d3: d3S, d4: d4S };
+
+      let verdict = 'FASE B • AGUARDAR BORDA (SEM GATILHO 4D)';
       let tone = 'slate';
       let livePlan = null;
+      let tacticalPlan = null;
 
       if (liveSide) {
         const lvls = stratResult.strategyRef.calcLevels(lastF, liveSide);
-        verdict = liveSide === 'LONG' ? '🎯 DISPARO LONG (ESTR. ATIVA)' : '🎯 DISPARO SHORT (ESTR. ATIVA)';
+        // Ajusta alvo ao ímã real de liquidez (Parede Book/CoinGlass ou EQH/EQL) se oferecer >= 1.9R
+        const unitR = Math.abs(lvls.entry - lvls.stop);
+        let smartTarget = lvls.target;
+        if (liveSide === 'LONG' && topAskWall && (topAskWall.price - lvls.entry) >= unitR * 1.9 && (topAskWall.price - lvls.entry) <= unitR * 4.5) {
+          smartTarget = topAskWall.price * 0.999;
+        } else if (liveSide === 'SHORT' && topBidWall && (lvls.entry - topBidWall.price) >= unitR * 1.9 && (lvls.entry - topBidWall.price) <= unitR * 4.5) {
+          smartTarget = topBidWall.price * 1.001;
+        }
+
+        const tag = classifySetupTag(lastF, liveSide);
+        verdict = liveSide === 'LONG' ? `🎯 GATILHO 4D LONG (${tag})` : `🎯 GATILHO 4D SHORT (${tag})`;
         tone = liveSide === 'LONG' ? 'emerald' : 'rose';
         livePlan = {
           side: liveSide,
+          modeLabel: `Disparo ${tag}`,
           entry: lvls.entry,
           stop: lvls.stop,
-          target: lvls.target,
+          target: smartTarget,
           stopLabel: stratResult.stopLabel,
           rrLabel: stratResult.rrLabel
         };
-      } else if (longScore >= 55 || shortScore >= 55) {
-        verdict = longScore >= shortScore ? 'VIGIAR SWEEP P/ LONG' : 'VIGIAR SWEEP P/ SHORT';
-        tone = 'cyan';
+        tacticalPlan = livePlan;
+      } else {
+        // Monta Via Tática Limite na Borda (Ice / Bid Wall p/ Long ou Creek / Ask Wall p/ Short) sem perseguir meio de caixa!
+        const sidePlan = favorLong ? 'LONG' : 'SHORT';
+        const borderEntry = sidePlan === 'LONG'
+          ? (STATE.eqhEql.eqLow || topBidWall?.price || lastF.wyckoffIce) * 1.0008
+          : (STATE.eqhEql.eqHigh || topAskWall?.price || lastF.wyckoffCreek) * 0.9992;
+        const stopDist = Math.max(lastF.atr * 0.9, borderEntry * 0.004);
+        const borderStop = sidePlan === 'LONG' ? borderEntry - stopDist : borderEntry + stopDist;
+        const borderTarget = sidePlan === 'LONG'
+          ? Math.max(borderEntry + stopDist * 2.4, (topAskWall?.price || lastF.wyckoffCreek) * 0.999)
+          : Math.min(borderEntry - stopDist * 2.4, (topBidWall?.price || lastF.wyckoffIce) * 1.001);
+
+        tacticalPlan = {
+          side: sidePlan,
+          modeLabel: sidePlan === 'LONG' ? 'Ordem Tática Borda Ice/Spring' : 'Ordem Tática Borda Creek/UTAD',
+          entry: borderEntry,
+          stop: borderStop,
+          target: borderTarget
+        };
+
+        if (dominantScore >= 60) {
+          verdict = favorLong ? '🔔 ALARME NA BORDA P/ LONG (VIGIAR SPRING/LPS)' : '🔔 ALARME NA BORDA P/ SHORT (VIGIAR UTAD/LPSY)';
+          tone = 'cyan';
+        }
       }
 
       STATE.aiCurrent = {
         longScore,
         shortScore,
+        dominantScore,
+        favorLong,
+        dims,
         verdict,
         tone,
         price: lastF.close,
         usedEassetsData,
         livePlan,
-        checklist,
+        tacticalPlan,
+        checklist: checklist.slice(0, 7),
         isRefined: Boolean(stratResult.isRefined),
         canSaveDna: Boolean(stratResult.dnaSpec && !stratResult.isSavedDna),
         championName: stratResult.name,
@@ -1983,7 +2530,7 @@
 
     function triggerAiAnalysis() {
       if (!STATE.candles.length) {
-        showToast('Aguarde os candles carregarem antes de ler com IA.', 'info');
+        showToast('Aguarde os candles carregarem antes de rodar o Juiz 4D.', 'info');
         return;
       }
       computeCandleIndicatorSeries();
@@ -1995,7 +2542,7 @@
       const best = STATE.aiStrategies[0];
       const retTxt = best ? `${best.stats.netReturnPct >= 0 ? '+' : ''}${best.stats.netReturnPct.toFixed(1)}%` : '--';
       showToast(
-        `🤖 IA testou ${STATE.aiStrategies.length} modelos (${STATE.candles.length}v)! Campeã: ${best?.stats.wins || 0}W/${best?.stats.losses || 0}L (${retTxt})`,
+        `🤖 Juiz 4D testou ${STATE.aiStrategies.length} teses (${STATE.candles.length}v)! Campeã: ${best?.stats.wins || 0}W/${best?.stats.losses || 0}L (${retTxt})`,
         'ok'
       );
     }
@@ -2013,8 +2560,8 @@
           pill.classList.remove('hidden');
           const cCls = cur.tone === 'emerald' ? 'text-[#00d992]' : cur.tone === 'rose' ? 'text-[#ff4d6d]' : 'text-[#38bdf8]';
           const retStr = `${st.netReturnPct >= 0 ? '+' : ''}${st.netReturnPct.toFixed(1)}%`;
-          const prefix = cur.isRefined ? '🧬' : '🏆';
-          pill.innerHTML = `<strong class="text-[#c084fc]">${prefix} ${cur.championName}</strong> • <strong class="${cCls}">${retStr}</strong> (${st.wins}W/${st.losses}L · ${st.winRate.toFixed(0)}%)`;
+          const prefix = cur.isRefined ? '🧬' : '🏛️ 4D';
+          pill.innerHTML = `<strong class="text-[#c084fc]">${prefix} ${cur.championName}</strong> • <strong class="${cCls}">${retStr}</strong> (${st.wins}W/${st.losses}L · ${st.winRate.toFixed(0)}% | Score 4D: ${cur.dominantScore})`;
         }
       }
 
@@ -2022,7 +2569,7 @@
 
       const candleSelectorHtml = `
         <div class="flex items-center justify-between gap-1 bg-[#090c10] px-2 py-1 rounded-xl border border-[#202938] text-[9px]">
-          <span class="text-[#7c8b9e] font-semibold">Janela Backtest:</span>
+          <span class="text-[#7c8b9e] font-semibold">Amostra 4D:</span>
           <div class="flex items-center gap-1">
             ${[300, 500, 1000].map((lim) => `
               <button type="button" data-candle-limit="${lim}" class="px-2 py-0.5 rounded-md font-bold transition ${
@@ -2036,17 +2583,17 @@
       const modeSwitcherHtml = `
         <div class="grid grid-cols-2 gap-1 bg-[#090c10] p-1 rounded-xl border border-[#202938] text-[10px] font-bold">
           <button type="button" data-ai-mode="SWEEP_ONLY" class="py-1.5 rounded-lg transition ${STATE.aiMode === 'SWEEP_ONLY' ? 'bg-[#c084fc]/20 text-[#c084fc] border border-[#c084fc]/40' : 'text-[#7c8b9e] hover:text-white'}">
-            🎯 Só Sweeps
+            🎯 Fase C (Spring/UTAD)
           </button>
           <button type="button" data-ai-mode="ALL_FLOW" class="py-1.5 rounded-lg transition ${STATE.aiMode === 'ALL_FLOW' ? 'bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40' : 'text-[#7c8b9e] hover:text-white'}">
-            ⚡ Sweep + Fluxo
+            🏛️ Ciclo 4D (+LPS/LPSY)
           </button>
         </div>
       `;
 
       const savedDnaBarHtml = STATE.savedDnaSpecs.length
         ? `<div class="flex items-center justify-between bg-[#090c10] border border-[#00d992]/30 rounded-lg px-2 py-1 text-[9px]">
-            <span class="text-[#00d992] font-bold">💾 ${STATE.savedDnaSpecs.length} DNA(s) Refinado(s) Ativo(s)</span>
+            <span class="text-[#00d992] font-bold">💾 ${STATE.savedDnaSpecs.length} DNA(s) 4D Salvo(s)</span>
             <button type="button" data-clear-dnas="1" class="text-[#7c8b9e] hover:text-[#ff4d6d] font-bold">Limpar</button>
           </div>`
         : '';
@@ -2058,14 +2605,17 @@
           ${modeSwitcherHtml}
           ${savedDnaBarHtml}
           <div class="rounded-xl border border-[#202938] bg-[#090c10] p-3 space-y-3">
-            <div class="text-[11px] font-extrabold text-[#c084fc]">🤖 AUTO-OTIMIZADOR & REFINADOR (${STATE.symbol})</div>
+            <div class="text-[11px] font-extrabold text-[#c084fc]">🏛️ JUIZ DE CONFLUÊNCIA 4D (${STATE.symbol})</div>
             <p class="text-[10px] text-[#7c8b9e] leading-relaxed">
-              1. Testa <strong class="text-white">30+ estratégias</strong> nas últimas <strong class="text-white">${STATE.candles.length || STATE.candleLimit} velas</strong> (descontando 0.15% de taxas).<br/>
-              2. Depois, use o botão <strong class="text-[#00d992]">🧬 Refinar Acertos vs Erros</strong> para isolar o padrão das vencedoras e criar uma estratégia mais assertiva!
-              ${hasEas ? '<br/><span class="text-[#00d992] font-bold">✅ JSON do eAssets pronto para fusão!</span>' : ''}
+              Cruza simultaneamente nas últimas <strong class="text-white">${STATE.candles.length || STATE.candleLimit} velas</strong>:<br/>
+              • <strong class="text-[#38bdf8]">D1 Fluxo:</strong> eAssets Multi-TF + CVD Taker + OI/LSR + Funding<br/>
+              • <strong class="text-[#f5b700]">D2 Liquidez:</strong> Paredes 4-Ex + CoinGlass + EQH/EQL<br/>
+              • <strong class="text-[#c084fc]">D3 Estrutura:</strong> BOS, CHoCH, Desconto/Prêmio e HL vs BTC<br/>
+              • <strong class="text-[#00d992]">D4 Wyckoff:</strong> 3 Leis + Spring, UTAD, SOS+LPS e SOW+LPSY
+              ${hasEas ? '<br/><span class="text-[#00d992] font-bold">✅ JSON do eAssets acoplado!</span>' : ''}
             </p>
             <button type="button" data-trigger-ai="1" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#c084fc] to-[#00d992] text-[#090c10] font-extrabold text-xs shadow-lg transition hover:opacity-95">
-              🤖 Otimizar & Plotar Campeã
+              🤖 Rodar Juiz & Backtest 4D
             </button>
           </div>
         `;
@@ -2079,6 +2629,15 @@
         slate: 'border-[#202938] bg-[#090c10] text-slate-300'
       }[cur.tone] || 'border-[#202938] bg-[#090c10] text-slate-300';
 
+      const dimBar = (lbl, val, col) => `
+        <div class="space-y-0.5">
+          <div class="flex justify-between text-[8.5px]"><span class="text-[#7c8b9e]">${lbl}</span><strong style="color:${col}">${val}/25</strong></div>
+          <div class="w-full h-1.5 rounded-full bg-[#171e28] overflow-hidden">
+            <div class="h-full rounded-full" style="width:${Math.round((val / 25) * 100)}%;background:${col}"></div>
+          </div>
+        </div>
+      `;
+
       const refRep = STATE.aiRefinementReport && STATE.aiRefinementReport.refinedId === STATE.aiSelectedStratId
         ? STATE.aiRefinementReport
         : null;
@@ -2086,17 +2645,17 @@
       const refReportHtml = refRep ? `
         <div class="rounded-xl border border-[#00d992]/50 bg-[#00d992]/5 p-2.5 space-y-2">
           <div class="flex items-center justify-between text-[10px]">
-            <span class="font-extrabold text-[#00d992]">🧬 RAIO-X DO REFINAMENTO</span>
-            <button type="button" data-revert-parent="${refRep.parentId}" class="px-1.5 py-0.5 rounded bg-[#171e28] text-[#7c8b9e] hover:text-white text-[9px] font-bold">↩ Ver Antes</button>
+            <span class="font-extrabold text-[#00d992]">🧬 RAIO-X REFINAMENTO 4D</span>
+            <button type="button" data-revert-parent="${refRep.parentId}" class="px-1.5 py-0.5 rounded bg-[#171e28] text-[#7c8b9e] hover:text-white text-[9px] font-bold">↩ Antes</button>
           </div>
           <div class="grid grid-cols-2 gap-1.5 text-[9px] bg-[#090c10] rounded-lg p-2 border border-[#202938]">
             <div>
-              <span class="text-[#7c8b9e] block">ANTES (Base)</span>
+              <span class="text-[#7c8b9e] block">ANTES</span>
               <strong class="text-slate-300">${refRep.before.wins}W / ${refRep.before.losses}L (${refRep.before.winRate.toFixed(0)}%)</strong>
               <span class="block text-[#7c8b9e]">${refRep.before.netReturnPct >= 0 ? '+' : ''}${refRep.before.netReturnPct.toFixed(1)}% · PF ${refRep.before.profitFactor.toFixed(2)}</span>
             </div>
             <div class="border-l border-[#202938] pl-2">
-              <span class="text-[#00d992] font-bold block">DEPOIS (Refinada)</span>
+              <span class="text-[#00d992] font-bold block">DEPOIS (4D)</span>
               <strong class="text-white">${refRep.after.wins}W / ${refRep.after.losses}L${refRep.after.scratches ? ` / ${refRep.after.scratches}🛡️` : ''} (${refRep.after.winRate.toFixed(0)}%)</strong>
               <span class="block text-[#00d992] font-bold">${refRep.after.netReturnPct >= 0 ? '+' : ''}${refRep.after.netReturnPct.toFixed(1)}% · PF ${refRep.after.profitFactor.toFixed(2)}</span>
             </div>
@@ -2109,7 +2668,7 @@
           </div>
           ${cur.canSaveDna ? `
             <button type="button" data-save-dna="1" class="w-full py-1.5 rounded-lg bg-[#171e28] hover:bg-[#00d992] hover:text-[#090c10] text-[#00d992] border border-[#00d992]/40 font-extrabold text-[10px] transition">
-              💾 Salvar DNA p/ Usar em Outras Moedas
+              💾 Salvar DNA 4D p/ Outras Moedas
             </button>
           ` : ''}
         </div>
@@ -2117,17 +2676,18 @@
 
       const topList = STATE.aiStrategies.slice(0, 6);
       const recentSigs = [...STATE.aiSignals].reverse().slice(0, 12);
+      const activePlan = cur.livePlan || cur.tacticalPlan;
 
       panel.innerHTML = `
         ${candleSelectorHtml}
         ${modeSwitcherHtml}
         ${savedDnaBarHtml}
 
-        <!-- Card da Estratégia Selecionada + Botão de Refinar Acertos vs Erros -->
+        <!-- Card da Estratégia 4D Selecionada + Walk-Forward OOS + Refinador -->
         <div class="rounded-xl border ${cur.isRefined ? 'border-[#00d992]/60' : 'border-[#c084fc]/40'} bg-[#090c10] p-2.5 space-y-2">
           <div class="flex items-center justify-between gap-1 text-[9px] text-[#7c8b9e]">
             <span class="${cur.isRefined ? 'text-[#00d992]' : 'text-[#c084fc]'} font-extrabold">
-              ${cur.isRefined ? '🧬 ESTRATÉGIA REFINADA' : `🏆 CAMPEÃ (${cur.testedCount} MODELOS)`}
+              ${cur.isRefined ? '🧬 TESE 4D REFINADA' : `🏆 CAMPEÃ (${cur.testedCount} MODELOS 4D)`}
             </span>
             <span class="px-1.5 py-0.5 rounded bg-[#171e28] text-[#f5b700]">${cur.championRisk}</span>
           </div>
@@ -2137,11 +2697,12 @@
             <div class="bg-[#11161d] rounded-lg p-1.5 border border-[#202938]">
               <div class="text-[9px] text-[#7c8b9e]">Retorno Líq.</div>
               <strong class="${st.netReturnPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${st.netReturnPct >= 0 ? '+' : ''}${st.netReturnPct.toFixed(1)}%</strong>
+              <span class="block text-[8px] text-[#7c8b9e]">OOS: ${st.oosNetPct >= 0 ? '+' : ''}${st.oosNetPct.toFixed(1)}%</span>
             </div>
             <div class="bg-[#11161d] rounded-lg p-1.5 border border-[#202938]">
               <div class="text-[9px] text-[#7c8b9e]">Assertividade</div>
               <strong class="text-white">${st.decisive ? st.winRate.toFixed(0) + '%' : '--'}</strong>
-              <span class="block text-[8px] text-[#7c8b9e]">${st.wins}W / ${st.losses}L${st.scratches ? ` / ${st.scratches}🛡️` : ''}</span>
+              <span class="block text-[8px] text-[#7c8b9e]">${st.wins}W/${st.losses}L${st.scratches ? `/${st.scratches}🛡️` : ''}</span>
             </div>
             <div class="bg-[#11161d] rounded-lg p-1.5 border border-[#202938]">
               <div class="text-[9px] text-[#7c8b9e]">Profit Fac.</div>
@@ -2152,35 +2713,50 @@
 
           ${st.losses > 0 && st.wins >= 2 ? `
             <button type="button" data-refine-ai="1" class="w-full py-2 px-2.5 rounded-xl bg-gradient-to-r from-[#f5b700] via-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold text-[10.5px] shadow-md hover:opacity-95 transition">
-              🧬 Refinar (${st.wins} Acertos vs ${st.losses} Erros)
+              🧬 Refinar 4D (${st.wins} Acertos vs ${st.losses} Erros)
             </button>
           ` : ''}
         </div>
 
         ${refReportHtml}
 
-        <!-- Veredito na Vela Atual -->
-        <div class="rounded-xl border p-2.5 space-y-1.5 ${toneBox}">
+        <!-- Radar Institucional 4D na Vela Atual + Plano Tático -->
+        <div class="rounded-xl border p-2.5 space-y-2 ${toneBox}">
           <div class="flex items-center justify-between text-[10px] font-bold">
-            <span>VELA ATUAL (${STATE.tf.toUpperCase()})</span>
-            ${cur.usedEassetsData ? '<span class="px-1.5 py-0.5 rounded bg-[#00d992]/20 text-[#00d992] text-[9px]">eAssets OK</span>' : ''}
+            <span>MATRIZ 4D AO VIVO (L:${cur.longScore} | S:${cur.shortScore})</span>
+            ${cur.usedEassetsData ? '<span class="px-1.5 py-0.5 rounded bg-[#00d992]/20 text-[#00d992] text-[9px]">eAssets 4D</span>' : ''}
           </div>
           <div class="text-xs font-extrabold">${cur.verdict}</div>
-          ${cur.livePlan ? `
-            <div class="grid grid-cols-3 gap-1 pt-1 text-[9px] text-center">
-              <div class="bg-[#090c10]/85 rounded p-1"><span class="text-[#7c8b9e] block">Entrada</span><strong class="text-white">$${fmtPrice(cur.livePlan.entry)}</strong></div>
-              <div class="bg-[#090c10]/85 rounded p-1"><span class="text-[#7c8b9e] block">Alvo</span><strong class="text-[#00d992]">$${fmtPrice(cur.livePlan.target)}</strong></div>
-              <div class="bg-[#090c10]/85 rounded p-1"><span class="text-[#7c8b9e] block">Stop</span><strong class="text-[#ff4d6d]">$${fmtPrice(cur.livePlan.stop)}</strong></div>
+
+          <div class="grid grid-cols-2 gap-x-2.5 gap-y-1.5 bg-[#090c10]/90 rounded-lg p-2 border border-[#202938]">
+            ${dimBar('D1 Fluxo/CVD', cur.dims.d1, '#38bdf8')}
+            ${dimBar('D2 Liquidez', cur.dims.d2, '#f5b700')}
+            ${dimBar('D3 Estrutura', cur.dims.d3, '#c084fc')}
+            ${dimBar('D4 Wyckoff', cur.dims.d4, '#00d992')}
+          </div>
+
+          ${activePlan ? `
+            <div class="space-y-1.5 pt-0.5">
+              <div class="text-[9px] text-[#7c8b9e] font-semibold">${activePlan.modeLabel} (${activePlan.side}):</div>
+              <div class="grid grid-cols-3 gap-1 text-[9px] text-center">
+                <div class="bg-[#090c10]/90 rounded p-1 border border-[#202938]"><span class="text-[#7c8b9e] block">Entrada</span><strong class="text-white">$${fmtPrice(activePlan.entry)}</strong></div>
+                <div class="bg-[#090c10]/90 rounded p-1 border border-[#202938]"><span class="text-[#7c8b9e] block">Alvo Liq.</span><strong class="text-[#00d992]">$${fmtPrice(activePlan.target)}</strong></div>
+                <div class="bg-[#090c10]/90 rounded p-1 border border-[#202938]"><span class="text-[#7c8b9e] block">Stop</span><strong class="text-[#ff4d6d]">$${fmtPrice(activePlan.stop)}</strong></div>
+              </div>
+              <button type="button" data-copy-4d-plan="1" class="w-full py-1.5 rounded-lg bg-[#171e28] hover:bg-[#38bdf8] hover:text-[#090c10] text-[#38bdf8] border border-[#38bdf8]/40 font-extrabold text-[10px] transition">
+                📋 Copiar Ordem 4D (c/ Lote Pós-Taxas)
+              </button>
             </div>
           ` : ''}
-          <div class="flex flex-wrap gap-1 pt-1">
-            ${cur.checklist.map((item) => `<span class="px-1.5 py-0.5 rounded bg-[#090c10]/80 text-[9px] text-slate-200 border border-white/10">${item}</span>`).join('')}
+
+          <div class="flex flex-wrap gap-1 pt-0.5">
+            ${cur.checklist.map((item) => `<span class="px-1.5 py-0.5 rounded bg-[#090c10]/85 text-[9px] text-slate-200 border border-white/10">${item}</span>`).join('')}
           </div>
         </div>
 
-        <!-- Ranking de Confluências Testadas (Clicável) -->
+        <!-- Ranking de Teses 4D Testadas -->
         <div class="space-y-1">
-          <div class="text-[10px] font-extrabold text-[#38bdf8]">🥇 MELHORES ESTRATÉGIAS (TOQUE P/ PLOTAR)</div>
+          <div class="text-[10px] font-extrabold text-[#38bdf8]">🥇 RANKING 4D (TOQUE P/ PLOTAR)</div>
           ${topList.map((item, idx) => {
             const active = item.id === STATE.aiSelectedStratId;
             const rCls = item.stats.netReturnPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]';
@@ -2193,16 +2769,16 @@
                   <strong class="${rCls} shrink-0">${item.stats.netReturnPct >= 0 ? '+' : ''}${item.stats.netReturnPct.toFixed(1)}%</strong>
                 </div>
                 <div class="flex items-center justify-between text-[9px] text-[#7c8b9e] mt-0.5">
-                  <span>${item.stats.wins}W / ${item.stats.losses}L${item.stats.scratches ? ` / ${item.stats.scratches}🛡️` : ''}</span>
+                  <span>${item.stats.wins}W/${item.stats.losses}L${item.stats.scratches ? `/${item.stats.scratches}🛡️` : ''} · OOS ${item.stats.oosWinRate.toFixed(0)}%</span>
                   <span>Acerto ${item.stats.winRate.toFixed(0)}% · PF ${item.stats.profitFactor.toFixed(2)}</span>
                 </div>
               </button>`;
           }).join('')}
         </div>
 
-        <!-- Histórico de Entradas da Estratégia Selecionada -->
+        <!-- Histórico Auditável de Entradas 4D -->
         <div class="space-y-1">
-          <div class="text-[10px] font-extrabold text-[#7c8b9e]">ENTRADAS NO HISTÓRICO (LÍQ. PÓS-TAXAS)</div>
+          <div class="text-[10px] font-extrabold text-[#7c8b9e]">HISTÓRICO 4D (LÍQ. PÓS 0.15% TAXAS)</div>
           ${recentSigs.length ? recentSigs.map((s) => {
             const dt = new Date(s.time * 1000);
             const hm = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
@@ -2216,15 +2792,15 @@
             return `
               <div class="bg-[#090c10] border border-[#202938] rounded-lg p-2 space-y-0.5">
                 <div class="flex items-center justify-between text-[10px]">
-                  <span class="${s.side === 'LONG' ? 'text-[#00d992]' : 'text-[#ff4d6d]'} font-extrabold">${s.side} ${s.isSweep ? '(SWEEP)' : '(FLUXO)'}</span>
+                  <span class="${s.side === 'LONG' ? 'text-[#00d992]' : 'text-[#ff4d6d]'} font-extrabold">${s.side} [${s.setupTag}] • 4D:${s.score4d}</span>
                   ${badge}
                 </div>
                 <div class="flex items-center justify-between text-[9px] text-[#7c8b9e]">
-                  <span>@$${fmtPrice(s.entry)} • ${hm}</span>
+                  <span>@$${fmtPrice(s.entry)} • ${hm}${s.isOos ? ' · OOS' : ''}</span>
                   <strong class="${s.resultPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${s.resultPct >= 0 ? '+' : ''}${s.resultPct.toFixed(2)}%</strong>
                 </div>
               </div>`;
-          }).join('') : '<div class="text-[#7c8b9e] text-[10px]">Nenhum sinal gerado nesta estratégia.</div>'}
+          }).join('') : '<div class="text-[#7c8b9e] text-[10px]">Nenhum sinal gerado nesta tese 4D.</div>'}
         </div>
       `;
     }
@@ -2232,7 +2808,8 @@
     function renderSignalsSidebar() {
       const el = document.getElementById('side-panel-signals');
       if (!el) return;
-      const rev = [...STATE.markers].reverse().slice(0, 14);
+      const revFlips = [...(STATE.flipMarkers || [])].reverse().slice(0, 8);
+      const rev = [...STATE.markers].reverse().slice(0, 12);
       el.innerHTML = `
         <div class="bg-[#0b0e14] border border-[#2a2e39] rounded-xl p-2 space-y-1 text-[10px]">
           <div class="text-cyan-300 font-bold">CAIXA WYCKOFF (${STATE.tf.toUpperCase()})</div>
@@ -2242,7 +2819,22 @@
           ${STATE.eqhEql.eqLow ? `<div class="flex justify-between text-purple-300"><span>EQL (${STATE.eqhEql.eqLowTouches}x):</span><strong>$${fmtPrice(STATE.eqhEql.eqLow)}</strong></div>` : ''}
         </div>
         <div class="space-y-1">
-          <div class="text-[10px] font-extrabold text-emerald-300">ÚLTIMOS SINAIS DETECTADOS</div>
+          <div class="text-[10px] font-extrabold text-[#22d3ee]">⚡ VIRADAS DE TENDÊNCIA 1M</div>
+          ${revFlips.length ? revFlips.map((f) => {
+            const dt = new Date(f.time * 1000);
+            const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+            return `
+              <div class="bg-[#0b0e14] px-2 py-1.5 rounded-lg border border-[#22d3ee]/30 space-y-0.5">
+                <div class="flex items-center justify-between">
+                  <span style="color:${f.color}" class="font-extrabold">${f.text}</span>
+                  <span class="text-white font-bold">$${fmtPrice(f.price)} • ${hm}</span>
+                </div>
+                <div class="text-[9px] text-[#7c8b9e]">TPS:${f.tps.toFixed(0)}/s • RSI:${f.rsi.toFixed(1)} • EXP:${fmtNum(f.exp, 1, true)} • BTC:${fmtNum(f.expBtc, 1, true)}</div>
+              </div>`;
+          }).join('') : '<div class="text-slate-500 text-[10px]">Sem virada limpa na janela atual.</div>'}
+        </div>
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-emerald-300">ÚLTIMOS SINAIS WYCKOFF</div>
           ${rev.length ? rev.map((m) => {
             const dt = new Date(m.time * 1000);
             const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
@@ -2255,66 +2847,163 @@
         </div>
       `;
     }
+    function parseCompactK(str) {
+      if (typeof str === 'number') return Number.isFinite(str) ? str : 0;
+      if (!str) return 0;
+      const m = String(str).trim().replace(/,/g, '').match(/^([+-]?\d+(?:\.\d+)?)\s*([kKmMbB])?$/);
+      if (!m) return NaN;
+      const n = parseFloat(m[1]);
+      const u = (m[2] || '').toLowerCase();
+      return u === 'b' ? n * 1e9 : u === 'm' ? n * 1e6 : u === 'k' ? n * 1e3 : n;
+    }
 
-    function renderWatchlist() {
-      const el = document.getElementById('side-panel-watchlist');
+    // Ingere linhas do Timeline 1m (vindas do Bridge v9.4/v9.5 ou texto colado da tabela do eAssets)
+    function ingestEassetsTimeline(payload, fallbackSymbol = STATE.symbol) {
+      let targetSym = normSym(payload?.symbol || fallbackSymbol);
+      let rowsOut = [];
+
+      if (payload && Array.isArray(payload.rows)) {
+        rowsOut = payload.rows.filter((r) => r && Number.isFinite(r.time) && Number.isFinite(r.price));
+      } else if (typeof payload === 'string') {
+        // Parser de texto bruto copiado direto da tela Timeline do eAssets (ex: "36  2026-12-05 14:42  0.42  2.56%  ^  25K  1  18k  297  68.06  16  9")
+        const symMatch = payload.match(/\b([A-Z0-9]{2,15}(?:USDT|USDC))\b/i);
+        if (symMatch) targetSym = normSym(symMatch[1]);
+        const lines = payload.split(/\r?\n/);
+        for (const ln of lines) {
+          const dtMatch = ln.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)/);
+          if (!dtMatch) continue;
+          const tsSec = Math.floor(new Date(dtMatch[1].replace(' ', 'T')).getTime() / 1000);
+          if (!Number.isFinite(tsSec) || tsSec <= 0) continue;
+
+          const rest = ln.slice(dtMatch.index + dtMatch[1].length).trim();
+          const hasUp = /[⌃^▲↑]/.test(rest);
+          const hasDn = /[⌄∨▼↓]/.test(rest);
+          const emaDir = hasUp ? 1 : hasDn ? -1 : 0;
+
+          const tokens = rest
+            .replace(/[⌃^▲↑⌄∨▼↓—–]/g, ' ')
+            .split(/\s+/)
+            .filter(Boolean);
+
+          const nums = [];
+          for (const tk of tokens) {
+            if (tk.endsWith('%')) continue;
+            const v = parseCompactK(tk);
+            if (Number.isFinite(v)) nums.push({ raw: tk, val: v });
+          }
+          // Estrutura padrão de colunas numéricas após data/hora e %:
+          // [0]=price, [1]=trades(25K), ([2]=trdLvl opcional se houver 7 nums), [next]=trdMin(18k), [next]=tps(297), [next]=rsi(68.06), [next]=exp(16), [next]=expBtc(9)
+          if (nums.length >= 6) {
+            const price = nums[0].val;
+            const hasTrdLvlCol = nums.length >= 7 && nums[2].val <= 15 && !/[kKmM]/.test(nums[2].raw);
+            const offset = hasTrdLvlCol ? 1 : 0;
+            const trdLvl = hasTrdLvlCol ? nums[2].val : 0;
+            const trdMin = nums[2 + offset]?.val ?? 0;
+            const tps = nums[3 + offset]?.val ?? 0;
+            const rsi = nums[4 + offset]?.val ?? 50;
+            const exp = nums[5 + offset]?.val ?? 0;
+            const expBtc = nums[6 + offset]?.val ?? 0;
+            rowsOut.push({
+              time: tsSec,
+              price,
+              emaDir,
+              trdLvl,
+              trdMin,
+              tps,
+              rsi,
+              exp,
+              expBtc,
+              rangeLvl: /[■▪🟧🟥]/.test(rest) ? 4 : 3
+            });
+          }
+        }
+      }
+
+      if (!rowsOut.length) return 0;
+      rowsOut.sort((a, b) => a.time - b.time);
+      STATE.timelineMap[targetSym] = rowsOut;
+      try {
+        localStorage.setItem('eq_tv_timeline_cache', JSON.stringify(STATE.timelineMap));
+      } catch (_) {}
+
+      computeCandleIndicatorSeries();
+      computeTimelineFlipMarkers();
+      applyChartMarkers();
+      renderSignalsSidebar();
+      showToast(`⚡ Timeline 1m de ${targetSym} (${rowsOut.length} min) sincronizado e Viradas plotadas!`, 'ok');
+      return rowsOut.length;
+    }
+
+    /* ---------------------------------------------------------------------
+     * E. PAINÉIS LATERAIS (HEATMAP, WATCHLIST) & FLUXO DERIVATIVOS / BTC
+     * --------------------------------------------------------------------- */
+    function renderWallsSidebar(filteredWalls) {
+      const el = document.getElementById('side-panel-walls');
       if (!el) return;
-      const eassetsSyms = Object.keys(STATE.eassetsMap);
-      const list = eassetsSyms.length ? Array.from(new Set([...eassetsSyms.slice(0, 32), ...STATE.watchlist])) : STATE.watchlist;
+      const list = Array.isArray(filteredWalls) ? filteredWalls : STATE.walls;
+      const asks = list.filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd);
+      const bids = list.filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd);
+      const totAsk = asks.reduce((s, x) => s + x.usd, 0);
+      const totBid = bids.reduce((s, x) => s + x.usd, 0);
+      const magnet = totAsk > totBid * 1.18
+        ? 'ACIMA (Ímã Short Squeeze)'
+        : totBid > totAsk * 1.18
+          ? 'ABAIXO (Ímã Long Flush)'
+          : 'EQUILIBRADO';
 
       el.innerHTML = `
-        <div class="text-[10px] text-slate-400 font-bold mb-1">
-          ${eassetsSyms.length ? `⚡ MOEDAS DO EASSETS (${eassetsSyms.length})` : '⭐ FAVORITAS'}
+        <div class="bg-[#090c10] border border-[#202938] rounded-xl p-2.5 space-y-1 text-[10px]">
+          <div class="text-[#f5b700] font-extrabold">MAPA DE LIQUIDEZ (${STATE.symbol})</div>
+          <div class="flex justify-between"><span>ASK Acima:</span><strong class="text-[#ff4d6d]">${fmtUsd(totAsk)}</strong></div>
+          <div class="flex justify-between"><span>BID Abaixo:</span><strong class="text-[#00d992]">${fmtUsd(totBid)}</strong></div>
+          <div class="flex justify-between"><span>Ímã Dominante:</span><strong class="text-[#38bdf8]">${magnet}</strong></div>
         </div>
         <div class="space-y-1">
-          ${list.map((s) => {
-            const active = s === STATE.symbol;
-            const eas = STATE.eassetsMap[s];
-            const tps = eas ? readEassetsVal(eas, 'trades_second:1m') : null;
-            return `
-              <button type="button" data-wl-sym="${s}" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-left transition ${
-                active ? 'bg-cyan-500/20 border-cyan-400 text-white' : 'bg-[#0b0e14] border-[#2a2e39] text-slate-300 hover:border-slate-600'
-              }">
-                <strong class="font-mono text-xs">${s}</strong>
-                <span class="text-[10px] text-cyan-300">${tps !== null ? tps + ' tr/s' : 'Abrir →'}</span>
-              </button>`;
-          }).join('')}
+          <div class="text-[10px] font-extrabold text-[#ff4d6d]">🔴 MAIORES PAREDES ASK</div>
+          ${asks.slice(0, 8).map((w) => `
+            <div class="flex items-center justify-between bg-[#090c10] px-2 py-1.5 rounded-lg border border-[#202938]">
+              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-[#ff4d6d] text-[9px]">(+${w.distPct.toFixed(1)}%)</span> <span class="text-[#7c8b9e] text-[9px]">${w.mkt}</span></span>
+              <strong class="text-[#f5b700]">${fmtUsd(w.usd)}</strong>
+            </div>
+          `).join('') || '<div class="text-[#7c8b9e] text-[10px]">Sem paredes ASK no filtro.</div>'}
+        </div>
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-[#00d992]">🟢 MAIORES PAREDES BID</div>
+          ${bids.slice(0, 8).map((w) => `
+            <div class="flex items-center justify-between bg-[#090c10] px-2 py-1.5 rounded-lg border border-[#202938]">
+              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-[#00d992] text-[9px]">(${w.distPct.toFixed(1)}%)</span> <span class="text-[#7c8b9e] text-[9px]">${w.mkt}</span></span>
+              <strong class="text-[#f5b700]">${fmtUsd(w.usd)}</strong>
+            </div>
+          `).join('') || '<div class="text-[#7c8b9e] text-[10px]">Sem paredes BID no filtro.</div>'}
         </div>
       `;
     }
 
-    /* ---------------------------------------------------------------------
-     * E. PAINEL LATERAL DE PAREDES + FORÇA RELATIVA BTC + FLUXO OI/LSR
-     * --------------------------------------------------------------------- */
-    function renderWallsSidebar(walls) {
-      const el = document.getElementById('side-panel-walls');
+    function renderWatchlist() {
+      const el = document.getElementById('side-panel-watchlist');
       if (!el) return;
-      const asks = (walls || []).filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 10);
-      const bids = (walls || []).filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 10);
-      const totAsk = asks.reduce((s, w) => s + w.usd, 0);
-      const totBid = bids.reduce((s, w) => s + w.usd, 0);
-
+      const easSyms = Object.keys(STATE.eassetsMap || {});
+      const merged = Array.from(new Set([STATE.symbol, ...STATE.watchlist, ...easSyms])).slice(0, 40);
       el.innerHTML = `
-        <div class="bg-[#0b0e14] border border-[#2a2e39] rounded-xl p-2 space-y-1 text-[10px]">
-          <div class="text-amber-300 font-extrabold">LIQUIDEZ MULTI-EX (±45%)</div>
-          <div class="flex justify-between"><span class="text-rose-400">ASK Acima:</span><strong>${fmtUsd(totAsk)}</strong></div>
-          <div class="flex justify-between"><span class="text-emerald-400">BID Abaixo:</span><strong>${fmtUsd(totBid)}</strong></div>
-        </div>
+        <div class="text-[10px] font-extrabold text-[#38bdf8] mb-1">ATIVOS RÁPIDOS (${merged.length})</div>
         <div class="space-y-1">
-          <div class="text-[10px] font-extrabold text-rose-400">🔴 MAIORES VENDAS (ASK)</div>
-          ${asks.length ? asks.map((w) => `
-            <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1.5 rounded-lg border border-[#2a2e39]/80">
-              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-rose-300 text-[9px]">+${w.distPct.toFixed(1)}%</span> <span class="text-slate-500 text-[9px]">${w.mkt}</span></span>
-              <strong class="text-amber-300">${fmtUsd(w.usd)}</strong>
-            </div>`).join('') : '<div class="text-slate-500 text-[10px]">Sem paredes ASK neste filtro.</div>'}
-        </div>
-        <div class="space-y-1">
-          <div class="text-[10px] font-extrabold text-emerald-400">🟢 MAIORES COMPRAS (BID)</div>
-          ${bids.length ? bids.map((w) => `
-            <div class="flex items-center justify-between bg-[#0b0e14] px-2 py-1.5 rounded-lg border border-[#2a2e39]/80">
-              <span><strong class="text-white">$${fmtPrice(w.price)}</strong> <span class="text-emerald-300 text-[9px]">${w.distPct.toFixed(1)}%</span> <span class="text-slate-500 text-[9px]">${w.mkt}</span></span>
-              <strong class="text-amber-300">${fmtUsd(w.usd)}</strong>
-            </div>`).join('') : '<div class="text-slate-500 text-[10px]">Sem paredes BID neste filtro.</div>'}
+          ${merged.map((sym) => {
+            const row = STATE.eassetsMap[sym];
+            const tps = row ? readEassetsVal(row, 'trades_second:1m') : null;
+            const expB = row ? readEassetsVal(row, 'exp_btc:15m') : null;
+            const active = sym === STATE.symbol;
+            return `
+              <button type="button" data-wl-sym="${sym}" class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl border text-left transition ${
+                active ? 'bg-[#00d992]/15 border-[#00d992]/50 text-white' : 'bg-[#090c10] border-[#202938] text-slate-300 hover:border-[#38bdf8]/40'
+              }">
+                <strong class="text-xs">${sym}</strong>
+                <span class="text-[9.5px] text-[#7c8b9e]">
+                  ${tps !== null ? `TPS:${tps.toFixed(0)}/s` : ''}
+                  ${expB !== null ? ` · BTC:${fmtNum(expB, 1, true)}` : ''}
+                </span>
+              </button>
+            `;
+          }).join('')}
         </div>
       `;
     }
@@ -2328,23 +3017,30 @@
       ]);
 
       STATE.oiPoints = Array.isArray(oiRaw)
-        ? oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((x) => Number.isFinite(x.time) && Number.isFinite(x.value))
-        : [];
-      STATE.lsrPoints = Array.isArray(lsrRaw)
-        ? lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((x) => Number.isFinite(x.time) && Number.isFinite(x.value))
+        ? oiRaw.map((x) => ({
+            time: Math.floor(Number(x.timestamp) / 1000),
+            value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest)
+          })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value))
         : [];
 
-      STATE.oiSeries = STATE.oiPoints.map((x) => x.value);
-      STATE.lsrSeries = STATE.lsrPoints.map((x) => x.value);
+      STATE.lsrPoints = Array.isArray(lsrRaw)
+        ? lsrRaw.map((x) => ({
+            time: Math.floor(Number(x.timestamp) / 1000),
+            value: parseFloat(x.longShortRatio)
+          })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value))
+        : [];
+
+      STATE.oiSeries = STATE.oiPoints.map((p) => p.value);
+      STATE.lsrSeries = STATE.lsrPoints.map((p) => p.value);
     }
 
     async function checkBtcRelativeStrength(sym, candles, tf) {
       const badge = document.getElementById('hdr-btc-badge');
       STATE.btcHigherLow = false;
-      STATE.btcCandles = [];
-
       if (sym === 'BTCUSDT') {
-        STATE.btcCandles = candles || [];
+        STATE.btcCandles = (candles || []).map((c) => ({
+          time: c.time, open: c.open, high: c.high, low: c.low, close: c.close
+        }));
         if (badge) badge.classList.add('hidden');
         return;
       }
@@ -2475,14 +3171,22 @@
     }
 
     function ingestEassetsJson(input, sourceLabel = 'eAssets') {
+      if (typeof input === 'string' && !input.trim().startsWith('{') && !input.trim().startsWith('[')) {
+        return ingestEassetsTimeline(input, STATE.symbol);
+      }
       let parsed = null;
       try {
         parsed = typeof input === 'string' ? JSON.parse(input) : input;
       } catch (_) {
-        showToast('JSON do eAssets inválido.', 'err');
+        const tlCount = ingestEassetsTimeline(input, STATE.symbol);
+        if (tlCount > 0) return tlCount;
+        showToast('JSON ou Timeline do eAssets inválido.', 'err');
         return 0;
       }
       if (!parsed || typeof parsed !== 'object') return 0;
+      if (parsed.__timeline && Array.isArray(parsed.rows)) {
+        return ingestEassetsTimeline(parsed, parsed.symbol || STATE.symbol);
+      }
 
       const root = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
       const skip = new Set(['timestamp', 'exchange', 'setup', 'mode', 'scope', 'symbols', 'limit', 'manifest']);
@@ -2932,7 +3636,8 @@
         low: parseFloat(k[3]),
         close: parseFloat(k[4]),
         volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
-        trades: parseInt(k[8], 10) || 0
+        trades: parseInt(k[8], 10) || 0,
+        takerBuyVol: parseFloat(k[10]) || (parseFloat(k[5]) * parseFloat(k[4]) * 0.5)
       }));
 
       STATE.candleSeries.setData(STATE.candles);
@@ -2954,13 +3659,13 @@
         hdrC.textContent = `${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%`;
         hdrC.className = `text-[11px] font-bold ${chgPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
       }
-      updateOhlcLegend(last);
-
-      const [walls] = await Promise.all([
+      const [walls, , , premInfo] = await Promise.all([
         fetchMultiExchangeLiquidity(STATE.symbol, last.close),
         fetchDerivativesFlow(STATE.symbol, STATE.tf),
-        checkBtcRelativeStrength(STATE.symbol, STATE.candles, STATE.tf)
+        checkBtcRelativeStrength(STATE.symbol, STATE.candles, STATE.tf),
+        isSpotOnly ? Promise.resolve(null) : fetchJson(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${STATE.symbol}`)
       ]);
+      STATE.fundingRate = premInfo && premInfo.lastFundingRate !== undefined ? parseFloat(premInfo.lastFundingRate) : null;
       STATE.walls = mergeCoinGlassWalls(walls, STATE.cgPack);
 
       // Reseta a leitura da IA ao trocar moeda/timeframe para aguardar o clique em "🤖 Ler com IA"
@@ -2980,6 +3685,9 @@
       renderLiquidityOverlay();
       renderWyckoffOverlay();
       computeCandleIndicatorSeries();
+      computeTimelineFlipMarkers();
+      applyChartMarkers();
+      renderSignalsSidebar();
       renderAiUI();
       renderIndicatorSubPanes();
       renderEassetsChartOverlay();
@@ -3080,6 +3788,12 @@
         STATE.showWyckoff = !STATE.showWyckoff;
         styleToggle(ev.currentTarget, STATE.showWyckoff, 'bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40', 'Wyckoff');
         renderWyckoffOverlay();
+      });
+
+      document.getElementById('btn-ind-flip').addEventListener('click', (ev) => {
+        STATE.showFlip1m = !STATE.showFlip1m;
+        styleToggle(ev.currentTarget, STATE.showFlip1m, 'bg-[#22d3ee]/15 text-[#22d3ee] border-[#22d3ee]/45 font-bold', '⚡ Virada 1m');
+        applyChartMarkers();
       });
 
       document.getElementById('btn-ind-liq').addEventListener('click', (ev) => {
@@ -3207,6 +3921,10 @@
           triggerAiAnalysis();
           return;
         }
+        if (ev.target.closest('[data-copy-4d-plan]')) {
+          copyActive4dPlan();
+          return;
+        }
         if (ev.target.closest('[data-refine-ai]')) {
           refineActiveAiStrategy();
           return;
@@ -3246,16 +3964,22 @@
         const stratBtn = ev.target.closest('[data-select-strat]');
         if (stratBtn && STATE._lastFeatures) {
           const sid = stratBtn.getAttribute('data-select-strat');
-          const found = STATE.aiStrategies.find((s) => s.id === sid);
-          if (found) applySelectedAiStrategy(found, STATE._lastFeatures);
+          const chosen = STATE.aiStrategies.find((s) => s.id === sid);
+          if (chosen) applySelectedAiStrategy(chosen, STATE._lastFeatures);
         }
       });
 
-      // Eventos vindos do Userscript v9.4 (eAssets + CoinGlass)
+      // Eventos vindos do Userscript v9.4/v9.5 (eAssets + Timeline 1m + CoinGlass)
       window.addEventListener('eq94:eassets-data', (ev) => {
         if (ev?.detail) {
           ingestEassetsJson(ev.detail, ev.detail.setup || 'Userscript Bridge');
           renderIndicatorSubPanes();
+        }
+      });
+
+      window.addEventListener('eq94:timeline-data', (ev) => {
+        if (ev?.detail && Array.isArray(ev.detail.rows)) {
+          ingestEassetsTimeline(ev.detail, ev.detail.symbol || STATE.symbol);
         }
       });
 
@@ -3309,16 +4033,35 @@
       bindEvents();
       renderEassetsToggleButtons();
 
-      // Restaura último JSON do eAssets salvo no navegador (se existir)
+      // Restaura último JSON e Timeline do eAssets salvos no navegador (se existirem)
       try {
-        const cached = JSON.parse(localStorage.getItem('eq_tv_eassets_cache') || 'null');
-        if (cached && cached.data && Object.keys(cached.data).length) {
-          STATE.eassetsMap = cached.data;
-          STATE.eassetsMeta = cached.meta || { count: Object.keys(cached.data).length };
-          const b = document.getElementById('eassets-count-badge');
-          if (b) {
-            b.textContent = `(${Object.keys(cached.data).length})`;
-            b.className = 'text-emerald-400 font-extrabold';
+        const cachedEas = JSON.parse(localStorage.getItem('eq_tv_eassets_cache') || 'null');
+        if (cachedEas && cachedEas.data && typeof cachedEas.data === 'object') {
+          STATE.eassetsMap = cachedEas.data;
+          STATE.eassetsMeta = cachedEas.meta || null;
+          const cnt = Object.keys(STATE.eassetsMap).length;
+          const badge = document.getElementById('eassets-count-badge');
+          if (badge && cnt > 0) {
+            badge.textContent = `(${cnt})`;
+            badge.className = 'text-[#00d992] font-extrabold';
+          }
+        }
+        const cachedTl = JSON.parse(localStorage.getItem('eq_tv_timeline_cache') || 'null');
+        if (cachedTl && typeof cachedTl === 'object') {
+          STATE.timelineMap = cachedTl;
+        }
+        // Recebe pacote direto via hash (#eq94_tl=...) enviado pelo botão "📈 Enviar p/ Chart" no Safari iOS
+        const hashTl = (window.location.hash || '').match(/eq94_tl=([^&]+)/);
+        if (hashTl && hashTl[1]) {
+          const decoded = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(hashTl[1])))));
+          if (decoded && decoded.__timeline && Array.isArray(decoded.rows) && decoded.rows.length) {
+            const sym = normSym(decoded.symbol || STATE.symbol);
+            STATE.symbol = sym;
+            STATE.timelineMap[sym] = decoded.rows.sort((a, b) => a.time - b.time);
+            localStorage.setItem('eq_tv_timeline_cache', JSON.stringify(STATE.timelineMap));
+            if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+              history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
           }
         }
       } catch (_) {}
