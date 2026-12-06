@@ -141,17 +141,297 @@
     return null;
   }
 
+  /**
+   * Lê uma série numérica completa (ex.: 50 períodos do modo "full") do eAssets da moeda específica
+   */
+  function readEassetsSeries(symObj, baseKey, tf) {
+    if (!symObj || typeof symObj !== 'object') return [];
+    const tfMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1D', '1D': '1D' };
+    const mapped = tf ? (tfMap[tf] || tf) : null;
+    const candidates = baseKey.includes(':')
+      ? [baseKey]
+      : (mapped ? [`${baseKey}:${mapped}`, `${baseKey}:${tf}`, baseKey] : [baseKey]);
+
+    for (const ck of candidates) {
+      const raw = symObj[ck];
+      if (Array.isArray(raw) && raw.length > 0) {
+        const out = [];
+        for (let i = 0; i < raw.length; i++) {
+          const item = raw[i];
+          const v = Array.isArray(item) ? parseFloat(item[item.length - 1]) : parseFloat(item);
+          out.push(Number.isFinite(v) ? v : null);
+        }
+        if (out.some((x) => x !== null)) return out;
+      }
+    }
+    return [];
+  }
+
+  /**
+   * Converte texto bruto do Timeline do eAssets em linhas estruturadas minuto a minuto
+   */
+  function parseTimelineRawText(rawText) {
+    if (!rawText || typeof rawText !== 'string') return [];
+    const lines = rawText.split(/\r?\n/);
+    const rows = [];
+    const dtRe = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
+    const parseShort = (tk) => {
+      if (!tk) return NaN;
+      const m = String(tk).trim().replace(/,/g, '').replace(/%/g, '').match(/^([+−-]?\d+(?:\.\d+)?)([kKmMbB])?$/);
+      if (!m) return NaN;
+      const n = parseFloat(m[1].replace('−', '-'));
+      const u = (m[2] || '').toLowerCase();
+      return u === 'b' ? n * 1e9 : u === 'm' ? n * 1e6 : u === 'k' ? n * 1e3 : n;
+    };
+
+    for (const ln of lines) {
+      const m = ln.match(dtRe);
+      if (!m) continue;
+      const dtStr = m[1];
+      const tsSec = Math.floor(new Date(dtStr.replace(/\//g, '-').replace(/\s+/, 'T')).getTime() / 1000);
+      if (!Number.isFinite(tsSec) || tsSec <= 0) continue;
+      const after = ln.slice(ln.indexOf(dtStr) + dtStr.length);
+      const chgM = after.match(/([+−-]?\d+(?:\.\d+)?)%/);
+      const chgPct = chgM ? parseFloat(chgM[1].replace('−', '-')) : 0;
+      const emaDir = /[⌃^▲↑]/.test(after) ? 1 : /[⌄∨▼↓]/.test(after) ? -1 : 0;
+      const tks = after.replace(/([+−-]?\d+(?:\.\d+)?)%/g, ' ').replace(/[⌃^▲↑⌄∨▼↓—–■▪]/g, ' ').trim().split(/\s+/);
+      const nums = tks.map((t) => ({ raw: t, val: parseShort(t) })).filter((x) => Number.isFinite(x.val));
+      if (nums.length < 6 || nums[0].val <= 0) continue;
+      const hasLvl = nums.length >= 7 && nums[2].val >= 1 && nums[2].val <= 20 && !/[kKmMbB]/.test(nums[2].raw);
+      const off = hasLvl ? 1 : 0;
+      rows.push({
+        time: tsSec,
+        price: nums[0].val,
+        chgPct,
+        emaDir,
+        trades: nums[1]?.val ?? 0,
+        trdLvl: hasLvl ? nums[2].val : 0,
+        trdMin: nums[2 + off]?.val ?? 0,
+        tps: nums[3 + off]?.val ?? 0,
+        rsi: nums[4 + off]?.val ?? 50,
+        exp: nums[5 + off]?.val ?? 0,
+        expBtc: nums[6 + off]?.val ?? 0,
+        rangeLvl: 0
+      });
+    }
+    return rows.sort((a, b) => a.time - b.time);
+  }
+
+  /**
+   * Isola e hidrata automaticamente os dados do eAssets e do Timeline EXCLUSIVOS da moeda analisada
+   */
+  function resolveCoinExternalFeeds(symbol, ctx = {}) {
+    const cleanSym = normSym(symbol);
+    let coinEas = null;
+
+    // 1. Resolve snapshot do eAssets específico da moeda (aceita objeto direto da moeda ou container data[symbol])
+    const rawEas = ctx.eassetsSnapshot || ctx.eassetsMap || null;
+    if (rawEas && typeof rawEas === 'object') {
+      const root = (rawEas.data && typeof rawEas.data === 'object' && !Array.isArray(rawEas.data)) ? rawEas.data : rawEas;
+      if (root[cleanSym] && typeof root[cleanSym] === 'object') {
+        coinEas = root[cleanSym];
+      } else {
+        const keys = Object.keys(rawEas);
+        const looksLikeSingleCoin = keys.some((k) => /^(price|oi|lsr|rsi|exp|trades_second|ema_trend|range_level)/i.test(k));
+        if (looksLikeSingleCoin) coinEas = rawEas;
+      }
+    }
+
+    // 2. Resolve linhas do Timeline específicas da moeda (ctx.timelineRows, rawTimelineText ou cache local do AutoBridge)
+    let rawTlRows = [];
+    if (Array.isArray(ctx.timelineRows) && ctx.timelineRows.length) {
+      rawTlRows = ctx.timelineRows;
+    } else if (ctx.timelinePack && normSym(ctx.timelinePack.symbol || cleanSym) === cleanSym && Array.isArray(ctx.timelinePack.rows)) {
+      rawTlRows = ctx.timelinePack.rows;
+    } else if (typeof ctx.timelineText === 'string' && ctx.timelineText.trim().length > 20) {
+      rawTlRows = parseTimelineRawText(ctx.timelineText);
+    } else if (typeof localStorage !== 'undefined') {
+      for (const lsKey of ['eq10_eas_timeline', 'eq94_eas_timeline_ev']) {
+        try {
+          const saved = JSON.parse(localStorage.getItem(lsKey) || 'null');
+          if (saved && normSym(saved.symbol) === cleanSym && Array.isArray(saved.rows) && saved.rows.length) {
+            rawTlRows = saved.rows;
+            break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    // Deduplica e ordena cronologicamente o Timeline da moeda
+    const dedupTl = new Map();
+    for (const r of rawTlRows) {
+      if (!r || !Number.isFinite(Number(r.time))) continue;
+      const tSec = Number(r.time) > 1e11 ? Math.floor(Number(r.time) / 1000) : Math.floor(Number(r.time));
+      dedupTl.set(tSec, {
+        time: tSec,
+        price: Number(r.price) || 0,
+        chgPct: Number(r.chgPct ?? 0),
+        emaDir: Number(r.emaDir ?? 0),
+        trades: Number(r.trades ?? 0),
+        trdLvl: Number(r.trdLvl ?? 0),
+        trdMin: Number(r.trdMin ?? 0),
+        tps: Number(r.tps ?? r.trades_second ?? 0),
+        rsi: Number.isFinite(Number(r.rsi)) ? Number(r.rsi) : null,
+        exp: Number.isFinite(Number(r.exp)) ? Number(r.exp) : null,
+        expBtc: Number.isFinite(Number(r.expBtc ?? r.exp_btc)) ? Number(r.expBtc ?? r.exp_btc) : null,
+        rangeLvl: Number(r.rangeLvl ?? r.range_level ?? 0)
+      });
+    }
+    const timelineRows = Array.from(dedupTl.values()).sort((a, b) => a.time - b.time);
+
+    // 3. Extrai Contexto Multi-Timeframe (MTF) do eAssets da moeda específica (5m, 15m, 1h, 4h, 1D)
+    const isBtc = cleanSym === 'BTCUSDT';
+    const mtf = {
+      hasEassets: Boolean(coinEas),
+      hasTimeline: timelineRows.length > 0,
+      timelineCount: timelineRows.length,
+      expBtc5m: readEassetsScalar(coinEas, 'exp_btc', '5m'),
+      expBtc15m: readEassetsScalar(coinEas, 'exp_btc', '15m'),
+      expBtc1h: readEassetsScalar(coinEas, 'exp_btc', '1h'),
+      expBtc4h: readEassetsScalar(coinEas, 'exp_btc', '4h'),
+      exp1h: readEassetsScalar(coinEas, 'exp', '1h'),
+      exp4h: readEassetsScalar(coinEas, 'exp', '4h'),
+      ema1h: readEassetsScalar(coinEas, 'ema_trend', '1h'),
+      ema4h: readEassetsScalar(coinEas, 'ema_trend', '4h'),
+      oiTrend5m: readEassetsScalar(coinEas, 'oi_trend', '5m'),
+      oiTrend4h: readEassetsScalar(coinEas, 'oi_trend', '4h'),
+      lsr5m: readEassetsScalar(coinEas, 'lsr', '5m'),
+      lsrTrend5m: readEassetsScalar(coinEas, 'lsr_trend', '5m'),
+      lsrTrend4h: readEassetsScalar(coinEas, 'lsr_trend', '4h'),
+      tps1m: readEassetsScalar(coinEas, 'trades_second', '1m'),
+      trdLvl1m: readEassetsScalar(coinEas, 'trades_level', '1m'),
+      range15m: readEassetsScalar(coinEas, 'range_level', '15m'),
+      range1h: readEassetsScalar(coinEas, 'range_level', '1h'),
+      range4h: readEassetsScalar(coinEas, 'range_level', '4h'),
+      mtfBullAligned: false,
+      mtfBearAligned: false
+    };
+
+    if (coinEas) {
+      const rsBull = isBtc
+        ? ((mtf.exp1h ?? 0) > 0 && (mtf.exp4h ?? 0) >= -1)
+        : ((mtf.expBtc5m ?? 0) > 0 && (mtf.expBtc15m ?? 0) >= 0 && ((mtf.expBtc1h ?? 0) > 0 || (mtf.expBtc4h ?? 0) > 0));
+      const derivBull = ((mtf.oiTrend5m ?? 0) > 0 || (mtf.oiTrend4h ?? 0) > 1.5) && ((mtf.lsrTrend5m ?? 0) <= 0 || (mtf.lsrTrend4h ?? 0) < -2);
+      mtf.mtfBullAligned = Boolean(rsBull && derivBull);
+
+      const rsBear = isBtc
+        ? ((mtf.exp1h ?? 0) < 0 && (mtf.exp4h ?? 0) <= 1)
+        : ((mtf.expBtc5m ?? 0) < 0 && (mtf.expBtc15m ?? 0) <= 0 && ((mtf.expBtc1h ?? 0) < 0 || (mtf.expBtc4h ?? 0) < 0));
+      const derivBear = ((mtf.lsr5m ?? 0) >= 1.85 || (mtf.lsrTrend5m ?? 0) > 0 || (mtf.oiTrend5m ?? 0) < -0.5);
+      mtf.mtfBearAligned = Boolean(rsBear && derivBear);
+    }
+
+    return { coinEas, timelineRows, mtf };
+  }
+
+  /**
+   * Agrega todos os minutos do Timeline que caem dentro da janela [barStart, barEnd) de um candle (1m, 5m, 15m, 1h, 4h)
+   */
+  function aggregateTimelineWindow(tlRows, startPtr, barStart, barEnd, isBtc) {
+    let ptr = startPtr;
+    while (ptr < tlRows.length && tlRows[ptr].time < barStart - 30) ptr++;
+    if (ptr >= tlRows.length || tlRows[ptr].time >= barEnd) {
+      return { nextPtr: ptr, matched: null };
+    }
+
+    const bucket = [];
+    let scan = ptr;
+    while (scan < tlRows.length && tlRows[scan].time < barEnd) {
+      if (tlRows[scan].time >= barStart - 30) bucket.push(tlRows[scan]);
+      scan++;
+    }
+    if (!bucket.length) return { nextPtr: ptr, matched: null };
+
+    const first = bucket[0];
+    const last = bucket[bucket.length - 1];
+    let maxTps = 0, sumTps = 0, maxTrdLvl = 0, maxRangeLvl = 0;
+    let hadQuietMinute = false, hadBullMinuteBefore = false;
+
+    for (let k = 0; k < bucket.length; k++) {
+      const r = bucket[k];
+      if (r.tps > maxTps) maxTps = r.tps;
+      sumTps += r.tps;
+      if (r.trdLvl > maxTrdLvl) maxTrdLvl = r.trdLvl;
+      if (r.rangeLvl > maxRangeLvl) maxRangeLvl = r.rangeLvl;
+      if ((r.exp !== null && r.exp <= 1.2) || (!isBtc && r.expBtc !== null && r.expBtc <= 1.2) || r.emaDir <= 0) {
+        hadQuietMinute = true;
+      }
+      if ((r.exp !== null && r.exp >= -1.2) || (!isBtc && r.expBtc !== null && r.expBtc >= -1.2) || r.emaDir >= 0) {
+        hadBullMinuteBefore = true;
+      }
+    }
+
+    // Olha também até 4 minutos do Timeline imediatamente anteriores à abertura da vela para detectar a transição 1m
+    for (let p = Math.max(0, ptr - 4); p < ptr; p++) {
+      const pr = tlRows[p];
+      if (barStart - pr.time <= 360) {
+        if (pr.rangeLvl > maxRangeLvl) maxRangeLvl = pr.rangeLvl;
+        if ((pr.exp !== null && pr.exp <= 1.0) || (!isBtc && pr.expBtc !== null && pr.expBtc <= 1.0) || pr.emaDir <= 0) {
+          hadQuietMinute = true;
+        }
+        if ((pr.exp !== null && pr.exp >= -1.0) || (!isBtc && pr.expBtc !== null && pr.expBtc >= -1.0) || pr.emaDir >= 0) {
+          hadBullMinuteBefore = true;
+        }
+      }
+    }
+
+    const avgTps = sumTps / bucket.length;
+    const effectiveTps = Number((maxTps * 0.65 + avgTps * 0.35).toFixed(2));
+    const endExp = last.exp;
+    const endExpBtc = last.expBtc;
+    const endRsi = last.rsi;
+
+    const tlFlipBull = Boolean(
+      hadQuietMinute &&
+      endExp !== null && endExp > 0 &&
+      (isBtc || (endExpBtc !== null && endExpBtc > 0)) &&
+      (last.emaDir > 0 || (endExp >= 4 && (isBtc || endExpBtc >= 2))) &&
+      (maxTrdLvl >= 1 || maxTps >= Math.max(4, first.tps * 1.35)) &&
+      (endRsi === null || (endRsi >= 52 && endRsi <= 76))
+    );
+
+    const tlFlipBear = Boolean(
+      hadBullMinuteBefore &&
+      endExp !== null && endExp < 0 &&
+      (isBtc || (endExpBtc !== null && endExpBtc < 0)) &&
+      (last.emaDir < 0 || (endExp <= -4 && (isBtc || endExpBtc <= -2))) &&
+      (maxTrdLvl >= 1 || maxTps >= Math.max(4, first.tps * 1.35)) &&
+      (endRsi === null || (endRsi <= 48 && endRsi >= 24))
+    );
+
+    return {
+      nextPtr: scan,
+      matched: {
+        minutesCount: bucket.length,
+        tps: effectiveTps,
+        maxTps,
+        trdLvl: maxTrdLvl,
+        emaDir: last.emaDir,
+        rsi: endRsi,
+        exp: endExp,
+        expBtc: endExpBtc,
+        rangeLvl: maxRangeLvl,
+        tlFlipBull,
+        tlFlipBear
+      }
+    };
+  }
+
   /* =========================================================================
-   * 3. MATRIZ DE FEATURES VELA A VELA v2.0 (CVD + COMPRESSÃO + BTC + ANTI-TRAP)
+   * 3. MATRIZ DE FEATURES VELA A VELA v2.5 (FUSÃO EASSETS + TIMELINE POR MOEDA)
    * ========================================================================= */
   function buildFeatureMatrix(ctx = {}) {
     const symbol = normSym(ctx.symbol || 'BTCUSDT');
+    const isBtc = symbol === 'BTCUSDT';
     const tf = String(ctx.tf || '15m').toLowerCase();
     const c = Array.isArray(ctx.candles) ? ctx.candles : [];
     if (c.length < 35) return [];
 
     const tfSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
     const tfSec = tfSecMap[tf] || 900;
+
+    // Resolve dados específicos da moeda no eAssets (séries + MTF) e no Timeline
+    const { coinEas, timelineRows, mtf } = resolveCoinExternalFeeds(symbol, ctx);
 
     const closes = c.map((x) => x.close);
     const e9 = calcEmaValues(closes, 9);
@@ -190,22 +470,36 @@
     const rFast = calcEmaValues(ratioCloses, 6);
     const rSlow = calcEmaValues(ratioCloses, 18);
 
-    // Funding Rate atual (usado como trava anti-crowded na janela recente e bônus de squeeze)
+    // Funding Rate atual (prioriza valor ao vivo ou do snapshot da moeda específica no eAssets)
     const liveFunding = Number.isFinite(ctx.fundingRate)
       ? ctx.fundingRate
-      : readEassetsScalar(ctx.eassetsSnapshot, 'funding_rate', null);
+      : readEassetsScalar(coinEas, 'funding_rate', null);
 
-    // Mapeamento de OI e LSR históricos por timestamp (sem vazamento de futuro)
-    const oiPts = Array.isArray(ctx.oiPoints) ? ctx.oiPoints : [];
-    const lsrPts = Array.isArray(ctx.lsrPoints) ? ctx.lsrPoints : [];
+    // Mapeamento de OI e LSR históricos: combina API Binance + fallback automático das séries de 50 barras do eAssets!
+    let oiPts = Array.isArray(ctx.oiPoints) ? [...ctx.oiPoints] : [];
+    let lsrPts = Array.isArray(ctx.lsrPoints) ? [...ctx.lsrPoints] : [];
+
+    if (!oiPts.length && coinEas) {
+      const easOiArr = readEassetsSeries(coinEas, 'oi', '5m');
+      if (easOiArr.length >= 3) {
+        const lastBarT = c[c.length - 1].time;
+        oiPts = easOiArr
+          .map((v, idx) => ({ time: lastBarT - (easOiArr.length - 1 - idx) * 300, value: v }))
+          .filter((p) => Number.isFinite(p.value) && p.value > 0);
+      }
+    }
+    if (!lsrPts.length && coinEas) {
+      const easLsrArr = readEassetsSeries(coinEas, 'lsr', '5m');
+      if (easLsrArr.length >= 3) {
+        const lastBarT = c[c.length - 1].time;
+        lsrPts = easLsrArr
+          .map((v, idx) => ({ time: lastBarT - (easLsrArr.length - 1 - idx) * 300, value: v }))
+          .filter((p) => Number.isFinite(p.value) && p.value > 0);
+      }
+    }
+
     let oiPtr = 0;
     let lsrPtr = 0;
-
-    // Mapeamento opcional do Timeline 1m do eAssets
-    const tlByMin = new Map();
-    for (const r of ctx.timelineRows || []) {
-      if (r && Number.isFinite(r.time)) tlByMin.set(Math.floor(r.time / 60) * 60, r);
-    }
 
     // Pré-cálculo de TPS, Trades Level, EXP, Compressão (R0-R5) e CVD líquido por vela
     const tpsSeries = new Array(c.length).fill(0);
@@ -215,6 +509,7 @@
     const emaScoreSeries = new Array(c.length).fill(0);
     const rangeLvlSeries = new Array(c.length).fill(0);
     const barDeltaUsdSeries = new Array(c.length).fill(0);
+    const easTailFlags = new Array(c.length).fill(false);
 
     for (let i = 0; i < c.length; i++) {
       const bar = c[i];
@@ -256,19 +551,70 @@
       barDeltaUsdSeries[i] = 2 * buyV - totV; // buyVol - sellVol
     }
 
-    // Sobrescreve última vela com snapshot oficial do eAssets caso presente
-    if (ctx.eassetsSnapshot && c.length > 0) {
-      const last = c.length - 1;
-      const ovTps = readEassetsScalar(ctx.eassetsSnapshot, 'trades_second', tf);
-      const ovLvl = readEassetsScalar(ctx.eassetsSnapshot, 'trades_level', tf);
-      const ovExp = readEassetsScalar(ctx.eassetsSnapshot, 'exp', tf);
-      const ovExpBtc = readEassetsScalar(ctx.eassetsSnapshot, 'exp_btc', tf);
-      const ovRng = readEassetsScalar(ctx.eassetsSnapshot, 'range_level', tf);
-      if (ovTps !== null) tpsSeries[last] = ovTps;
-      if (ovLvl !== null) trdLvlSeries[last] = ovLvl;
-      if (ovExp !== null) expSeries[last] = ovExp;
-      if (ovExpBtc !== null && symbol !== 'BTCUSDT') expBtcSeries[last] = ovExpBtc;
-      if (ovRng !== null) rangeLvlSeries[last] = ovRng;
+    // Injeta as SÉRIES HISTÓRICAS REAIS (até 50 velas no modo "full") do eAssets da moeda específica!
+    const easOiTrendTail = new Array(c.length).fill(null);
+    const easLsrTrendTail = new Array(c.length).fill(null);
+    let eassetsInjectedBars = 0;
+
+    if (coinEas && c.length > 0) {
+      const injectSeriesTail = (baseKey, targetArr, transformFn = null) => {
+        const ser = readEassetsSeries(coinEas, baseKey, tf);
+        if (ser.length > 1) {
+          const offset = c.length - ser.length;
+          for (let sIdx = 0; sIdx < ser.length; sIdx++) {
+            const cIdx = offset + sIdx;
+            if (cIdx >= 0 && cIdx < c.length && ser[sIdx] !== null) {
+              targetArr[cIdx] = transformFn ? transformFn(ser[sIdx]) : ser[sIdx];
+              easTailFlags[cIdx] = true;
+            }
+          }
+          if (ser.length > eassetsInjectedBars) eassetsInjectedBars = Math.min(c.length, ser.length);
+        } else {
+          const scalar = readEassetsScalar(coinEas, baseKey, tf);
+          if (scalar !== null) {
+            targetArr[c.length - 1] = transformFn ? transformFn(scalar) : scalar;
+            easTailFlags[c.length - 1] = true;
+            if (eassetsInjectedBars === 0) eassetsInjectedBars = 1;
+          }
+        }
+      };
+
+      injectSeriesTail('trades_second', tpsSeries);
+      injectSeriesTail('trades_level', trdLvlSeries);
+      injectSeriesTail('exp', expSeries);
+      if (!isBtc) injectSeriesTail('exp_btc', expBtcSeries);
+      injectSeriesTail('range_level', rangeLvlSeries);
+      injectSeriesTail('ema_trend', emaScoreSeries);
+      injectSeriesTail('rsi', rsiArr);
+
+      // Séries de inclinação OI Trend e LSR Trend caso o TF seja compatível (1m/5m/15m)
+      if (tf === '5m' || tf === '1m' || tf === '15m') {
+        injectSeriesTail('oi_trend:5m', easOiTrendTail);
+        injectSeriesTail('lsr_trend:5m', easLsrTrendTail);
+      } else if (tf === '4h') {
+        injectSeriesTail('oi_trend:4h', easOiTrendTail);
+        injectSeriesTail('lsr_trend:4h', easLsrTrendTail);
+      }
+    }
+
+    // Pré-alinha janelas do Timeline 1m para cada vela do gráfico (funciona em 1m, 5m, 15m, 1h e 4h!)
+    const tlWindowByBar = new Array(c.length).fill(null);
+    let tlPtr = 0;
+    let timelineMatchedBars = 0;
+    if (timelineRows.length > 0) {
+      for (let i = 0; i < c.length; i++) {
+        const res = aggregateTimelineWindow(timelineRows, tlPtr, c[i].time, c[i].time + tfSec, isBtc);
+        tlPtr = res.nextPtr;
+        if (res.matched) {
+          tlWindowByBar[i] = res.matched;
+          timelineMatchedBars++;
+          if (res.matched.tps > 0) tpsSeries[i] = res.matched.tps;
+          if (res.matched.trdLvl > trdLvlSeries[i]) trdLvlSeries[i] = res.matched.trdLvl;
+          if (res.matched.exp !== null) expSeries[i] = res.matched.exp;
+          if (!isBtc && res.matched.expBtc !== null) expBtcSeries[i] = res.matched.expBtc;
+          if (res.matched.rangeLvl > rangeLvlSeries[i]) rangeLvlSeries[i] = res.matched.rangeLvl;
+        }
+      }
     }
 
     let oiFast = 0, oiSlow = 0, lsrFast = 0, lsrSlow = 0;
@@ -354,17 +700,25 @@
       for (let k = Math.max(0, i - 6); k < i; k++) {
         if (rangeLvlSeries[k] > preMaxRangeLvl) preMaxRangeLvl = rangeLvlSeries[k];
       }
+      // Na janela recente, incorpora também a compressão de 15m/1h/4h vinda do eAssets da moeda
+      if (i >= c.length - 16 && coinEas) {
+        const mtfMaxRng = Math.max(mtf.range15m || 0, mtf.range1h || 0, mtf.range4h || 0);
+        if (mtfMaxRng > preMaxRangeLvl) preMaxRangeLvl = mtfMaxRng;
+      }
       const coiledFuel = preMaxRangeLvl >= 3 || (i >= 6 && atrArr[i - 1] <= avgAtr20 * 0.86);
 
-      const minKey = Math.floor(t / 60) * 60;
-      const tlCur = tlByMin.get(minKey);
-      const trdLvl = tlCur?.trdLvl ?? trdLvlSeries[i];
-      const tpsNow = tlCur?.tps ?? tpsSeries[i];
-      const ema = tlCur?.emaDir !== undefined ? tlCur.emaDir * 4 : emaScoreSeries[i];
-      const rsi = tlCur?.rsi ?? rsiArr[i];
-      const exp = tlCur?.exp ?? expSeries[i];
-      const expBtc = tlCur?.expBtc ?? expBtcSeries[i];
-      const rangeLvl = tlCur?.rangeLvl || rangeLvlSeries[i];
+      const tlCur = tlWindowByBar[i];
+      const hasTimelineBar = Boolean(tlCur);
+      const hasEassetsBar = Boolean(easTailFlags[i]);
+      const trdLvl = tlCur ? Math.max(tlCur.trdLvl, trdLvlSeries[i]) : trdLvlSeries[i];
+      const tpsNow = tlCur?.tps || tpsSeries[i];
+      const ema = tlCur && tlCur.emaDir !== 0 ? tlCur.emaDir * 4 : emaScoreSeries[i];
+      const rsi = (tlCur && tlCur.rsi !== null) ? tlCur.rsi : rsiArr[i];
+      const exp = (tlCur && tlCur.exp !== null) ? tlCur.exp : expSeries[i];
+      const expBtc = (tlCur && tlCur.expBtc !== null && !isBtc) ? tlCur.expBtc : expBtcSeries[i];
+      const rangeLvl = tlCur ? Math.max(tlCur.rangeLvl, rangeLvlSeries[i]) : rangeLvlSeries[i];
+      const tlFlipBull = Boolean(tlCur?.tlFlipBull);
+      const tlFlipBear = Boolean(tlCur?.tlFlipBear);
 
       const expPrev3 = i >= 3 ? expSeries[i - 3] : 0;
       const expBtcPrev3 = i >= 3 ? expBtcSeries[i - 3] : 0;
@@ -435,10 +789,29 @@
         if (lsrPrev && lsrPrev > 0) lsrDeltaPct = ((lsrNow - lsrPrev) / lsrPrev) * 100;
       }
 
-      const oiGreenBull = hasRealOi ? (oiDeltaPct > 0.04 || oiTrend > 0.08) : (volRatio >= 1.25 && cvdBullConfirmed);
-      const lsrGreenBull = hasRealLsr ? (lsrDeltaPct < -0.03 || lsrTrend < -0.05 || lsrNow <= 1.20) : (cvdBullConfirmed && rsi <= 70);
-      const oiGreenBear = hasRealOi ? (Math.abs(oiDeltaPct) > 0.05 && cur.close < cur.open) : (volRatio >= 1.25 && cvdBearConfirmed);
-      const lsrGreenBear = hasRealLsr ? (lsrNow >= 1.75 || lsrDeltaPct > 0.04 || lsrTrend > 0.05) : (cvdBearConfirmed && rsi >= 30);
+      // Sobrescreve/enriquece inclinação OI e LSR com a série nativa do eAssets quando presente na vela
+      const easOiTr = easOiTrendTail[i];
+      const easLsrTr = easLsrTrendTail[i];
+      if (easOiTr !== null) oiTrend = easOiTr;
+      if (easLsrTr !== null) lsrTrend = easLsrTr;
+
+      const oiGreenBull = (hasRealOi || easOiTr !== null)
+        ? (oiDeltaPct > 0.04 || oiTrend > 0.08)
+        : (volRatio >= 1.25 && cvdBullConfirmed);
+      const lsrGreenBull = (hasRealLsr || easLsrTr !== null)
+        ? (lsrDeltaPct < -0.03 || lsrTrend < -0.05 || (hasRealLsr && lsrNow <= 1.20))
+        : (cvdBullConfirmed && rsi <= 70);
+      const oiGreenBear = (hasRealOi || easOiTr !== null)
+        ? ((Math.abs(oiDeltaPct) > 0.05 || easOiTr < -0.4) && cur.close < cur.open)
+        : (volRatio >= 1.25 && cvdBearConfirmed);
+      const lsrGreenBear = (hasRealLsr || easLsrTr !== null)
+        ? ((hasRealLsr && lsrNow >= 1.75) || lsrDeltaPct > 0.04 || lsrTrend > 0.05)
+        : (cvdBearConfirmed && rsi >= 30);
+
+      // Confluência MTF do eAssets aplicada na janela recente (últimas 30 velas)
+      const isMtfWindow = i >= c.length - 30;
+      const easMtfBull = isMtfWindow && mtf.mtfBullAligned;
+      const easMtfBear = isMtfWindow && mtf.mtfBearAligned;
 
       const poolsAbove = confirmedSwingHighs.filter((h) => h.price > cur.close * 1.002).map((h) => h.price).sort((a, b) => a - b);
       const poolsBelow = confirmedSwingLows.filter((l) => l.price < cur.close * 0.998).map((l) => l.price).sort((a, b) => b - a);
@@ -446,29 +819,29 @@
       const roomToSupAtr = (cur.close - (poolsBelow[0] || cur.close - atr * 3.5)) / atr;
 
       const freshBullStart =
-        i >= 10 && wasQuietFlow && cur.close > cur.open &&
+        i >= 10 && (wasQuietFlow || tlFlipBull) && cur.close > cur.open &&
         noBullRejectWick && btcRegimeOkBull && fundingSafeBull &&
         exp > 0 && (symbol === 'BTCUSDT' || expBtc > 0) &&
         distFromBaseAtr <= 2.6 && rsi >= 48 && rsi <= 73;
 
       const freshBearStart =
-        i >= 10 && wasBullFlow && cur.close < cur.open &&
+        i >= 10 && (wasBullFlow || tlFlipBear) && cur.close < cur.open &&
         noBearRejectWick && btcRegimeOkBear && fundingSafeBear &&
         exp < 0 && (symbol === 'BTCUSDT' || expBtc < 0) &&
         distFromTopAtr <= 2.6 && rsi <= 52 && rsi >= 27;
 
-      // Pontuação 0–100 Refinada v2.0 (4 Pilares + Bônus de Compressão/CVD/Squeeze - Penalidade Trap)
-      const p1L = Math.min(25, (oiGreenBull ? 15 : 3) + (oiDeltaPct > 0.25 ? 5 : 0) + (cvdBullConfirmed ? 5 : 0));
-      const p2L = Math.min(25, (lsrGreenBull ? 15 : 3) + (lsrDeltaPct < -0.25 || (hasRealLsr && lsrNow < 1.15) ? 6 : 0) + (negativeFundingSqueeze ? 4 : 0));
-      const p3L = Math.min(25, (trdLvl >= 2 ? 12 : trdLvl >= 1 ? 7 : 0) + (tpsJumpRatio >= 1.8 ? 9 : tpsJumpRatio >= 1.35 ? 6 : volRatio >= 1.3 ? 3 : 0) + (coiledFuel ? 4 : 0));
-      let p4L = (exp > 0 ? (expRising ? 9 : 5) : 0) + ((symbol === 'BTCUSDT' ? exp > 2 : expBtc > 0) ? (expBtcRising ? 9 : 5) : 0) + (heldHigherLowVsBtc ? 4 : 0) + (freshBullStart ? 5 : 0);
+      // Pontuação 0–100 v2.5 (4 Pilares + Bônus Real de Virada Timeline & Sincronia MTF eAssets)
+      const p1L = Math.min(25, (oiGreenBull ? 15 : 3) + (oiDeltaPct > 0.25 || (easOiTr !== null && easOiTr > 0.8) ? 5 : 0) + (cvdBullConfirmed ? 5 : 0));
+      const p2L = Math.min(25, (lsrGreenBull ? 15 : 3) + (lsrDeltaPct < -0.25 || (easLsrTr !== null && easLsrTr < -0.8) || (hasRealLsr && lsrNow < 1.15) ? 6 : 0) + (negativeFundingSqueeze ? 4 : 0));
+      const p3L = Math.min(25, (trdLvl >= 2 ? 12 : trdLvl >= 1 ? 7 : 0) + (tpsJumpRatio >= 1.8 ? 9 : tpsJumpRatio >= 1.35 ? 6 : volRatio >= 1.3 ? 3 : 0) + (coiledFuel ? 4 : 0) + (tlFlipBull ? 4 : 0));
+      let p4L = (exp > 0 ? (expRising ? 9 : 5) : 0) + ((symbol === 'BTCUSDT' ? exp > 2 : expBtc > 0) ? (expBtcRising ? 9 : 5) : 0) + (heldHigherLowVsBtc ? 4 : 0) + (easMtfBull ? 4 : 0) + (freshBullStart ? 4 : 0);
       if (rsi > 74 || distFromBaseAtr > 3.2 || !noBullRejectWick || !fundingSafeBull) p4L = Math.max(0, p4L - 16);
       p4L = Math.min(25, p4L);
 
       const p1S = Math.min(25, (oiGreenBear ? 15 : 3) + (cvdBearConfirmed ? 10 : 0));
       const p2S = Math.min(25, (lsrGreenBear ? 16 : 3) + (hasRealLsr && lsrNow >= 2.05 ? 9 : 0));
-      const p3S = p3L;
-      let p4S = (exp < 0 ? (expFalling ? 10 : 6) : 0) + ((symbol === 'BTCUSDT' ? exp < -2 : expBtc < 0) ? (expBtcFalling ? 10 : 6) : 0) + (freshBearStart ? 5 : 0);
+      const p3S = Math.min(25, (trdLvl >= 2 ? 12 : trdLvl >= 1 ? 7 : 0) + (tpsJumpRatio >= 1.8 ? 9 : tpsJumpRatio >= 1.35 ? 6 : volRatio >= 1.3 ? 3 : 0) + (tlFlipBear ? 4 : 0));
+      let p4S = (exp < 0 ? (expFalling ? 10 : 6) : 0) + ((symbol === 'BTCUSDT' ? exp < -2 : expBtc < 0) ? (expBtcFalling ? 10 : 6) : 0) + (easMtfBear ? 4 : 0) + (freshBearStart ? 4 : 0);
       if (rsi < 26 || distFromTopAtr > 3.2 || !noBearRejectWick || !fundingSafeBear) p4S = Math.max(0, p4S - 16);
       p4S = Math.min(25, p4S);
 
@@ -481,6 +854,7 @@
         coiledFuel, preMaxRangeLvl, rangeLvl,
         heldHigherLowVsBtc, btcRegimeOkBull, btcRegimeOkBear,
         fundingSafeBull, fundingSafeBear, negativeFundingSqueeze,
+        hasTimelineBar, hasEassetsBar, tlFlipBull, tlFlipBear, easMtfBull, easMtfBear,
         low4, high4, low10, high10, lastSwingLow, lastSwingHigh, newPivotLow, newPivotHigh,
         poolsAbove: poolsAbove.slice(0, 6), poolsBelow: poolsBelow.slice(0, 6),
         roomToResAtr, roomToSupAtr, distFromBaseAtr, distFromTopAtr,
@@ -494,15 +868,29 @@
       };
     }
 
+    // Anexa metadados de cobertura real da moeda específica na própria matriz
+    features.dataFeedMeta = {
+      symbol,
+      tf,
+      hasEassets: mtf.hasEassets,
+      eassetsBars: eassetsInjectedBars,
+      hasTimeline: mtf.hasTimeline,
+      timelineMinutes: timelineRows.length,
+      timelineBarsMatched: timelineMatchedBars,
+      mtf
+    };
+
     return features;
   }
 
   /* =========================================================================
-   * 4. REGRAS DE ENTRADA v2.0 (SINAIS A+ DE IGNIÇÃO) + PORTÕES DNA
+   * 4. REGRAS DE ENTRADA v2.5 (FUSÃO EASSETS + TIMELINE) + PORTÕES DNA
    * ========================================================================= */
   const ATOMIC_GATES = [
     { id: 'G_OI_GREEN', label: 'OI Entrando (Verde)', test: (f, s) => s === 'LONG' ? f.oiGreenBull : f.oiGreenBear },
     { id: 'G_LSR_GREEN', label: 'LSR Caindo (Verde)', test: (f, s) => s === 'LONG' ? f.lsrGreenBull : f.lsrGreenBear },
+    { id: 'G_TL_IGNITION', label: 'Virada Confirmada Timeline / HFT', test: (f, s) => s === 'LONG' ? (f.tlFlipBull || (f.freshBullStart && f.tpsJumpRatio >= 1.6)) : (f.tlFlipBear || (f.freshBearStart && f.tpsJumpRatio >= 1.6)) },
+    { id: 'G_EAS_MTF', label: 'Força MTF eAssets / EXP Acelerando', test: (f, s) => s === 'LONG' ? (f.easMtfBull || (f.expRising && f.expBtcRising)) : (f.easMtfBear || (f.expFalling && f.expBtcFalling)) },
     { id: 'G_COIL_FUEL', label: 'Combustível Compressão (R3–R5)', test: (f) => f.coiledFuel },
     { id: 'G_CVD_FLOW', label: 'CVD 4v Agressor Confirmado', test: (f, s) => s === 'LONG' ? f.cvdBullConfirmed : f.cvdBearConfirmed },
     { id: 'G_NO_WICK_TRAP', label: 'Fechamento Cheio (Sem Pavio Trap)', test: (f, s) => s === 'LONG' ? f.noBullRejectWick : f.noBearRejectWick },
@@ -524,6 +912,18 @@
     const isBtc = normSym(symbol) === 'BTCUSDT';
 
     const longRules = [
+      {
+        id: 'IGN_EASSETS_TIMELINE_FUSION',
+        name: '⚡ Fusão eAssets + Virada Timeline (OI↑ + LSR↓ + TPS/TL + BTC/USD)',
+        isLongOnly: true,
+        tags: ['Timeline/eAssets Sync', 'OI↑ + LSR↓', 'Salto TPS/Lvl', 'EXP & BTC > 0'],
+        check: (f) => (
+          (f.tlFlipBull || (f.freshBullStart && (f.hasEassetsBar || f.easMtfBull || f.coiledFuel))) &&
+          f.noBullRejectWick && f.btcRegimeOkBull && f.fundingSafeBull &&
+          f.oiGreenBull && f.lsrGreenBull && f.hftIgnited &&
+          f.exp > 0 && (isBtc || f.expBtc > 0) && f.distFromBaseAtr <= 2.45
+        ) ? 'LONG' : null
+      },
       {
         id: 'IGN_A_PLUS_COIL_SQUEEZE',
         name: '💎 A+ Explosão Pós-Compressão (Coil + OI↑ + LSR↓ + CVD + TPS↑)',
@@ -934,11 +1334,11 @@
         const dd = peakEquity - equityCurve;
         if (dd > maxDrawdownPct) maxDrawdownPct = dd;
         equityCurvePts.push({ time: features[exitIdx]?.time || f.time, equityPct: equityCurve });
-      }
-
-      const setupTag = f.coiledFuel
-        ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
-        : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
+      const setupTag = f.tlFlipBull || f.tlFlipBear
+        ? `TL ${f.tpsJumpRatio.toFixed(1)}x`
+        : f.coiledFuel
+          ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
+          : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
 
       signals.push({
         idx: i,
@@ -1050,16 +1450,13 @@
 
     const symbol = normSym(ctx.symbol || f.symbol);
     const tf = ctx.tf || '15m';
-    const eas = ctx.eassetsSnapshot || null;
-    const easOi4h = readEassetsScalar(eas, 'oi_trend', '4h');
-    const easLsr5m = readEassetsScalar(eas, 'lsr_trend', '5m');
-    const easTps1m = readEassetsScalar(eas, 'trades_second', '1m');
-    const easExpBtc = readEassetsScalar(eas, 'exp_btc', tf);
+    const feedMeta = features.dataFeedMeta || resolveCoinExternalFeeds(symbol, ctx);
+    const mtf = feedMeta.mtf || {};
 
-    const p1 = Math.min(25, f.p1L + (easOi4h !== null && easOi4h > 0 ? 3 : 0));
-    const p2 = Math.min(25, f.p2L + (easLsr5m !== null && easLsr5m < 0 ? 3 : 0));
-    const p3 = Math.min(25, f.p3L + (easTps1m !== null && easTps1m > 15 ? 3 : 0));
-    const p4 = Math.min(25, f.p4L + (easExpBtc !== null && easExpBtc > 0 ? 3 : 0));
+    const p1 = Math.min(25, f.p1L + ((mtf.oiTrend4h ?? 0) > 0 ? 3 : 0));
+    const p2 = Math.min(25, f.p2L + ((mtf.lsrTrend5m ?? 0) < 0 ? 3 : 0));
+    const p3 = Math.min(25, f.p3L + ((mtf.tps1m ?? 0) > 15 || f.tlFlipBull ? 3 : 0));
+    const p4 = Math.min(25, f.p4L + (mtf.mtfBullAligned ? 4 : ((mtf.expBtc1h ?? 0) > 0 ? 2 : 0)));
     const scoreLong = Math.min(100, p1 + p2 + p3 + p4);
 
     const directSide = stratResult.strategy.check(f);
@@ -1075,9 +1472,17 @@
     };
 
     const reasons = [];
+    if (feedMeta.hasEassets || feedMeta.hasTimeline) {
+      const srcParts = [];
+      if (feedMeta.hasEassets) srcParts.push(`eAssets (${feedMeta.eassetsBars || 1}v)`);
+      if (feedMeta.hasTimeline) srcParts.push(`Timeline (${feedMeta.timelineMinutes || 0}m)`);
+      reasons.push(`📡 Dados ${symbol}: ${srcParts.join(' + ')}`);
+    }
+    if (f.tlFlipBull) reasons.push('⚡ Virada 1m Confirmada no Timeline');
+    if (mtf.mtfBullAligned) reasons.push('🌐 eAssets Multi-TF Alinhado (5m➔4h)');
     if (f.coiledFuel) reasons.push(`🔥 Compressão R${Math.max(3, f.preMaxRangeLvl)} Armou Explosão`);
-    if (f.oiGreenBull || (easOi4h !== null && easOi4h > 0)) reasons.push('🟢 OI Entrando / Trend Verde');
-    if (f.lsrGreenBull || (easLsr5m !== null && easLsr5m < 0)) reasons.push('🟢 LSR Caindo / Trend Verde');
+    if (f.oiGreenBull || (mtf.oiTrend4h ?? 0) > 0) reasons.push('🟢 OI Entrando / Trend Verde');
+    if (f.lsrGreenBull || (mtf.lsrTrend5m ?? 0) < 0) reasons.push('🟢 LSR Caindo / Trend Verde');
     if (f.cvdBullConfirmed) reasons.push(`💥 CVD Comprador (+${f.cvdImb4Pct.toFixed(1)}%)`);
     if (f.hftIgnited) reasons.push(`⚡ TPS ${f.tpsJumpRatio.toFixed(1)}x (Lvl ${f.trdLvl})`);
     if (f.heldHigherLowVsBtc) reasons.push('🛡️ Fundo Ascendente vs BTC');
@@ -1091,7 +1496,13 @@
       isRefined: Boolean(stratResult.strategy.isRefined),
       strategyName: stratResult.strategy.name,
       scoreLong,
-      isAPlus: Boolean(directSide && scoreLong >= 74 && f.coiledFuel && f.cvdBullConfirmed),
+      isAPlus: Boolean(directSide && scoreLong >= 74 && (f.coiledFuel || f.tlFlipBull || mtf.mtfBullAligned) && f.cvdBullConfirmed),
+      dataFeed: {
+        hasEassets: Boolean(feedMeta.hasEassets),
+        eassetsBars: feedMeta.eassetsBars || 0,
+        hasTimeline: Boolean(feedMeta.hasTimeline),
+        timelineMinutes: feedMeta.timelineMinutes || 0
+      },
       pillars: { p1, p2, p3, p4 },
       directTrigger: Boolean(directSide),
       livePlan: directSide ? planObj : null,
@@ -1262,9 +1673,11 @@
   }
 
   return {
-    VERSION: '2.0.0',
+    VERSION: '2.5.0',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
+    parseTimelineRawText,
+    resolveCoinExternalFeeds,
     buildFeatureMatrix,
     getBaseRulesCatalog,
     getRiskProfilesCatalog,
