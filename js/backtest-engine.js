@@ -695,18 +695,9 @@
       const distFromBaseAtr = (cur.close - low10) / atr;
       const distFromTopAtr = (high10 - cur.close) / atr;
 
-      // Combustível Pré-Ignição: compressão R3–R5 ou contração de ATR nas 6 velas imediatamente anteriores
-      let preMaxRangeLvl = 0;
-      for (let k = Math.max(0, i - 6); k < i; k++) {
-        if (rangeLvlSeries[k] > preMaxRangeLvl) preMaxRangeLvl = rangeLvlSeries[k];
-      }
-      // Na janela recente, incorpora também a compressão de 15m/1h/4h vinda do eAssets da moeda
-      if (i >= c.length - 16 && coinEas) {
-        const mtfMaxRng = Math.max(mtf.range15m || 0, mtf.range1h || 0, mtf.range4h || 0);
-        if (mtfMaxRng > preMaxRangeLvl) preMaxRangeLvl = mtfMaxRng;
-      }
-      const coiledFuel = preMaxRangeLvl >= 3 || (i >= 6 && atrArr[i - 1] <= avgAtr20 * 0.86);
-
+      // =====================================================================
+      // MÁQUINA DE ESTADOS DE 3 FASES: ACUMULAÇÃO (R3-R5) ➔ REGIÃO DE DECISÃO ➔ SAÍDA
+      // =====================================================================
       const tlCur = tlWindowByBar[i];
       const hasTimelineBar = Boolean(tlCur);
       const hasEassetsBar = Boolean(easTailFlags[i]);
@@ -719,6 +710,53 @@
       const rangeLvl = tlCur ? Math.max(tlCur.rangeLvl, rangeLvlSeries[i]) : rangeLvlSeries[i];
       const tlFlipBull = Boolean(tlCur?.tlFlipBull);
       const tlFlipBear = Boolean(tlCur?.tlFlipBear);
+
+      // Conta duração e intensidade da compressão (Range R3/R4/R5) nas 14 velas anteriores à vela atual
+      let coilDurationBars = 0;
+      let preMaxRangeLvl = 0;
+      let boxHigh = -Infinity;
+      let boxLow = Infinity;
+
+      const lookbackStart = Math.max(0, i - 14);
+      for (let k = lookbackStart; k < i; k++) {
+        const rk = tlWindowByBar[k]
+          ? Math.max(tlWindowByBar[k].rangeLvl, rangeLvlSeries[k])
+          : rangeLvlSeries[k];
+        if (rk > preMaxRangeLvl) preMaxRangeLvl = rk;
+        if (rk >= 3 || (k >= 6 && atrArr[k] <= avgAtr20 * 0.88)) {
+          coilDurationBars++;
+          if (c[k].high > boxHigh) boxHigh = c[k].high;
+          if (c[k].low < boxLow) boxLow = c[k].low;
+        }
+      }
+
+      // Na janela recente, considera também o range_level 15m/1h/4h do eAssets da moeda
+      if (i >= c.length - 16 && coinEas) {
+        const mtfMaxRng = Math.max(mtf.range15m || 0, mtf.range1h || 0, mtf.range4h || 0);
+        if (mtfMaxRng > preMaxRangeLvl) preMaxRangeLvl = mtfMaxRng;
+        if (mtfMaxRng >= 4 && coilDurationBars < 4) coilDurationBars = 4;
+      }
+
+      // Fallback da caixa de decisão para as últimas 8 velas fechadas caso não tenha havido R3+ explícito
+      if (!Number.isFinite(boxHigh) || !Number.isFinite(boxLow) || boxHigh <= boxLow) {
+        const fallbackSlice = i >= 8 ? c.slice(i - 8, i) : prev10;
+        boxHigh = fallbackSlice.length ? Math.max(...fallbackSlice.map((x) => x.high)) : high10;
+        boxLow = fallbackSlice.length ? Math.min(...fallbackSlice.map((x) => x.low)) : low10;
+      }
+
+      const decisionBoxMid = (boxHigh + boxLow) / 2;
+      const decisionBoxWidthPct = boxLow > 0 ? ((boxHigh - boxLow) / boxLow) * 100 : 0;
+      const coiledFuel = (preMaxRangeLvl >= 3 && coilDurationBars >= 3) || (i >= 6 && atrArr[i - 1] <= avgAtr20 * 0.85);
+      const intenseAccumulation = (preMaxRangeLvl >= 4 && coilDurationBars >= 3) || coilDurationBars >= 5;
+
+      // Estágio 2 vs Estágio 3: Dentro da Região de Decisão vs Rompendo na Saída do Range
+      const inDecisionZone = coiledFuel && cur.close <= boxHigh * 1.0005 && cur.close >= boxLow * 0.9995;
+      const boxBreakoutUp = coiledFuel && cur.close > boxHigh && cur.open <= boxHigh * 1.004 && (cur.close - boxHigh) <= atr * 1.85;
+      const boxBreakoutDown = coiledFuel && cur.close < boxLow && cur.open >= boxLow * 0.996 && (boxLow - cur.close) <= atr * 1.85;
+      // Liberação do Range (quadrado laranja/vermelho estava em R4/R5 e diminui na saída ou estoura a borda com expansão)
+      const rangeDroppingFromPeak = preMaxRangeLvl >= 4 && rangeLvl < preMaxRangeLvl;
+      const rangeReleaseUp = boxBreakoutUp || (intenseAccumulation && rangeDroppingFromPeak && cur.close > decisionBoxMid && cur.close > cur.open);
+      const rangeReleaseDown = boxBreakoutDown || (intenseAccumulation && rangeDroppingFromPeak && cur.close < decisionBoxMid && cur.close < cur.open);
 
       const expPrev3 = i >= 3 ? expSeries[i - 3] : 0;
       const expBtcPrev3 = i >= 3 ? expBtcSeries[i - 3] : 0;
@@ -826,24 +864,22 @@
 
       const freshBearStart =
         i >= 10 && (wasBullFlow || tlFlipBear) && cur.close < cur.open &&
-        noBearRejectWick && btcRegimeOkBear && fundingSafeBear &&
-        exp < 0 && (symbol === 'BTCUSDT' || expBtc < 0) &&
-        distFromTopAtr <= 2.6 && rsi <= 52 && rsi >= 27;
-
-      // Pontuação 0–100 v2.5 (4 Pilares + Bônus Real de Virada Timeline & Sincronia MTF eAssets)
+      // Pontuação 0–100 v3.0 (Causa Range R4/R5 + Região de Decisão + Confluência na Saída)
       const p1L = Math.min(25, (oiGreenBull ? 15 : 3) + (oiDeltaPct > 0.25 || (easOiTr !== null && easOiTr > 0.8) ? 5 : 0) + (cvdBullConfirmed ? 5 : 0));
       const p2L = Math.min(25, (lsrGreenBull ? 15 : 3) + (lsrDeltaPct < -0.25 || (easLsrTr !== null && easLsrTr < -0.8) || (hasRealLsr && lsrNow < 1.15) ? 6 : 0) + (negativeFundingSqueeze ? 4 : 0));
-      const p3L = Math.min(25, (trdLvl >= 2 ? 12 : trdLvl >= 1 ? 7 : 0) + (tpsJumpRatio >= 1.8 ? 9 : tpsJumpRatio >= 1.35 ? 6 : volRatio >= 1.3 ? 3 : 0) + (coiledFuel ? 4 : 0) + (tlFlipBull ? 4 : 0));
+      const p3L = Math.min(25, (intenseAccumulation ? 8 : coiledFuel ? 5 : 0) + (rangeReleaseUp ? 6 : 0) + (trdLvl >= 2 ? 7 : trdLvl >= 1 ? 4 : 0) + (tpsJumpRatio >= 1.6 ? 6 : tpsJumpRatio >= 1.3 ? 4 : 0) + (tlFlipBull ? 3 : 0));
       let p4L = (exp > 0 ? (expRising ? 9 : 5) : 0) + ((symbol === 'BTCUSDT' ? exp > 2 : expBtc > 0) ? (expBtcRising ? 9 : 5) : 0) + (heldHigherLowVsBtc ? 4 : 0) + (easMtfBull ? 4 : 0) + (freshBullStart ? 4 : 0);
       if (rsi > 74 || distFromBaseAtr > 3.2 || !noBullRejectWick || !fundingSafeBull) p4L = Math.max(0, p4L - 16);
       p4L = Math.min(25, p4L);
 
       const p1S = Math.min(25, (oiGreenBear ? 15 : 3) + (cvdBearConfirmed ? 10 : 0));
       const p2S = Math.min(25, (lsrGreenBear ? 16 : 3) + (hasRealLsr && lsrNow >= 2.05 ? 9 : 0));
-      const p3S = Math.min(25, (trdLvl >= 2 ? 12 : trdLvl >= 1 ? 7 : 0) + (tpsJumpRatio >= 1.8 ? 9 : tpsJumpRatio >= 1.35 ? 6 : volRatio >= 1.3 ? 3 : 0) + (tlFlipBear ? 4 : 0));
+      const p3S = Math.min(25, (intenseAccumulation ? 8 : coiledFuel ? 5 : 0) + (rangeReleaseDown ? 6 : 0) + (trdLvl >= 2 ? 7 : trdLvl >= 1 ? 4 : 0) + (tpsJumpRatio >= 1.6 ? 6 : tpsJumpRatio >= 1.3 ? 4 : 0) + (tlFlipBear ? 3 : 0));
       let p4S = (exp < 0 ? (expFalling ? 10 : 6) : 0) + ((symbol === 'BTCUSDT' ? exp < -2 : expBtc < 0) ? (expBtcFalling ? 10 : 6) : 0) + (easMtfBear ? 4 : 0) + (freshBearStart ? 4 : 0);
       if (rsi < 26 || distFromTopAtr > 3.2 || !noBearRejectWick || !fundingSafeBear) p4S = Math.max(0, p4S - 16);
       p4S = Math.min(25, p4S);
+
+      const accumFlowBull = inDecisionZone && (oiGreenBull || lsrGreenBull) && (isBtc || expBtc >= -1.5);
 
       features[i] = {
         symbol, i, time: t,
@@ -851,7 +887,9 @@
         ema9: e9[i], ema21: e21[i], volRatio, takerBuyPct, cvdImb4Pct,
         cvdBullConfirmed, cvdBearConfirmed,
         closePos, upperWickPct, lowerWickPct, noBullRejectWick, noBearRejectWick,
-        coiledFuel, preMaxRangeLvl, rangeLvl,
+        coiledFuel, intenseAccumulation, coilDurationBars, preMaxRangeLvl, rangeLvl,
+        decisionBoxHigh: boxHigh, decisionBoxLow: boxLow, decisionBoxMid, decisionBoxWidthPct,
+        inDecisionZone, accumFlowBull, boxBreakoutUp, boxBreakoutDown, rangeReleaseUp, rangeReleaseDown,
         heldHigherLowVsBtc, btcRegimeOkBull, btcRegimeOkBear,
         fundingSafeBull, fundingSafeBear, negativeFundingSqueeze,
         hasTimelineBar, hasEassetsBar, tlFlipBull, tlFlipBear, easMtfBull, easMtfBear,
@@ -887,6 +925,8 @@
    * 4. REGRAS DE ENTRADA v2.5 (FUSÃO EASSETS + TIMELINE) + PORTÕES DNA
    * ========================================================================= */
   const ATOMIC_GATES = [
+    { id: 'G_DECISION_RELEASE', label: 'Saída Confirmada da Região de Decisão', test: (f, s) => s === 'LONG' ? f.rangeReleaseUp : f.rangeReleaseDown },
+    { id: 'G_BOX_ACCUM', label: 'Acumulação R4/R5 Sustentada (≥3v)', test: (f) => f.intenseAccumulation },
     { id: 'G_OI_GREEN', label: 'OI Entrando (Verde)', test: (f, s) => s === 'LONG' ? f.oiGreenBull : f.oiGreenBear },
     { id: 'G_LSR_GREEN', label: 'LSR Caindo (Verde)', test: (f, s) => s === 'LONG' ? f.lsrGreenBull : f.lsrGreenBear },
     { id: 'G_TL_IGNITION', label: 'Virada Confirmada Timeline / HFT', test: (f, s) => s === 'LONG' ? (f.tlFlipBull || (f.freshBullStart && f.tpsJumpRatio >= 1.6)) : (f.tlFlipBear || (f.freshBearStart && f.tpsJumpRatio >= 1.6)) },
@@ -912,6 +952,34 @@
     const isBtc = normSym(symbol) === 'BTCUSDT';
 
     const longRules = [
+      {
+        id: 'IGN_DECISION_ZONE_RELEASE',
+        name: '📦➔🚀 Saída da Região de Decisão (Acumulação R4/R5 + Confluência Total)',
+        isLongOnly: true,
+        tags: ['Acumulação R4/R5', 'Rompeu Região Decisão', 'OI↑ + LSR↓ + TPS↑', 'Virada EXP & BTC > 0'],
+        check: (f) => (
+          f.rangeReleaseUp &&
+          !f.inDecisionZone &&
+          f.noBullRejectWick && f.btcRegimeOkBull && f.fundingSafeBull &&
+          f.oiGreenBull && f.lsrGreenBull && f.hftIgnited &&
+          (f.cvdBullConfirmed || f.tlFlipBull || f.tpsJumpRatio >= 1.6) &&
+          f.exp > 0 && (isBtc || f.expBtc > 0) &&
+          (f.ema >= 0 || (f.expRising && f.expBtcRising)) &&
+          f.rsi >= 50 && f.rsi <= 74 && f.distFromBaseAtr <= 2.45
+        ) ? 'LONG' : null
+      },
+      {
+        id: 'IGN_INTENSE_BOX_BREAKOUT',
+        name: '🔥 Estouro de Caixa R4/R5 Longa (≥3v Comprimido + Virada Timeline)',
+        isLongOnly: true,
+        tags: ['Caixa R4/R5 ≥3v', 'Breakout Teto Decisão', 'TPS ≥1.4x + CVD', 'Forte vs BTC'],
+        check: (f) => (
+          f.intenseAccumulation && f.boxBreakoutUp &&
+          f.noBullRejectWick && f.btcRegimeOkBull && f.fundingSafeBull &&
+          (f.oiGreenBull || f.lsrGreenBull) && f.cvdBullConfirmed && f.hftIgnited &&
+          f.exp > 0 && (isBtc || f.expBtc > 0) && f.rsi >= 52 && f.rsi <= 73
+        ) ? 'LONG' : null
+      },
       {
         id: 'IGN_EASSETS_TIMELINE_FUSION',
         name: '⚡ Fusão eAssets + Virada Timeline (OI↑ + LSR↓ + TPS/TL + BTC/USD)',
@@ -988,6 +1056,17 @@
 
     const bothRules = [
       {
+        id: 'IGN_DECISION_RELEASE_BOTH',
+        name: '📦➔⚡ Saída da Região de Decisão Dupla (Breakout Long & Breakdown Short)',
+        isLongOnly: false,
+        tags: ['Caixa Decisão R4/R5', 'Saída Confirmada', 'OI + LSR + TPS + CVD'],
+        check: (f) => {
+          if (f.rangeReleaseUp && !f.inDecisionZone && f.noBullRejectWick && f.btcRegimeOkBull && f.fundingSafeBull && f.oiGreenBull && f.lsrGreenBull && f.hftIgnited && f.exp > 0 && (isBtc || f.expBtc > 0) && f.rsi >= 50 && f.rsi <= 74) return 'LONG';
+          if (f.rangeReleaseDown && !f.inDecisionZone && f.noBearRejectWick && f.btcRegimeOkBear && f.fundingSafeBear && f.oiGreenBear && f.lsrGreenBear && f.hftIgnited && f.exp < 0 && (isBtc || f.expBtc < 0) && f.rsi <= 50 && f.rsi >= 26) return 'SHORT';
+          return null;
+        }
+      },
+      {
         id: 'IGN_BIDIRECTIONAL_CORE',
         name: '⚡ Transição Explosiva Dupla A+ (Ignição Long & Flush Short)',
         isLongOnly: false,
@@ -1019,10 +1098,20 @@
    * ========================================================================= */
   function mapPostEntryWaveLevels(f, side, liveLiquidity = null) {
     const entry = f.close;
-    const minRisk = Math.max(f.atr * 0.65, entry * 0.0030);
-    const baseAnchor = side === 'LONG' ? Math.min(f.low, f.low4) : Math.max(f.high, f.high4);
-    const rawStop = side === 'LONG' ? baseAnchor - f.atr * 0.22 : baseAnchor + f.atr * 0.22;
-    const risk = Math.min(f.atr * 2.15, Math.max(minRisk, Math.abs(entry - rawStop)));
+    const minRisk = Math.max(f.atr * 0.58, entry * 0.0028);
+    // Quando sai da Região de Decisão, ancora o Stop de forma cirúrgica atrás da base/meio da caixa acumulada!
+    let baseAnchor = side === 'LONG' ? Math.min(f.low, f.low4) : Math.max(f.high, f.high4);
+    if (f.coiledFuel && Number.isFinite(f.decisionBoxLow) && Number.isFinite(f.decisionBoxHigh)) {
+      if (side === 'LONG' && f.decisionBoxLow < entry) {
+        const boxAnchor = f.decisionBoxWidthPct > 2.2 ? f.decisionBoxMid : f.decisionBoxLow;
+        baseAnchor = Math.max(baseAnchor, Math.min(f.low, boxAnchor));
+      } else if (side === 'SHORT' && f.decisionBoxHigh > entry) {
+        const boxAnchor = f.decisionBoxWidthPct > 2.2 ? f.decisionBoxMid : f.decisionBoxHigh;
+        baseAnchor = Math.min(baseAnchor, Math.max(f.high, boxAnchor));
+      }
+    }
+    const rawStop = side === 'LONG' ? baseAnchor - f.atr * 0.18 : baseAnchor + f.atr * 0.18;
+    const risk = Math.min(f.atr * 2.05, Math.max(minRisk, Math.abs(entry - rawStop)));
     const stop = side === 'LONG' ? entry - risk : entry + risk;
 
     const walls = liveLiquidity?.walls || [];
@@ -1334,11 +1423,14 @@
         const dd = peakEquity - equityCurve;
         if (dd > maxDrawdownPct) maxDrawdownPct = dd;
         equityCurvePts.push({ time: features[exitIdx]?.time || f.time, equityPct: equityCurve });
-      const setupTag = f.tlFlipBull || f.tlFlipBear
-        ? `TL ${f.tpsJumpRatio.toFixed(1)}x`
-        : f.coiledFuel
-          ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
-          : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
+      }
+      const setupTag = (f.rangeReleaseUp || f.rangeReleaseDown)
+        ? `BOX➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
+        : (f.tlFlipBull || f.tlFlipBear)
+          ? `TL ${f.tpsJumpRatio.toFixed(1)}x`
+          : f.coiledFuel
+            ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
+            : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
 
       signals.push({
         idx: i,
@@ -1467,9 +1559,29 @@
     const planObj = {
       ...mapped,
       side: preferredSide,
+      decisionBoxHigh: f.decisionBoxHigh,
+      decisionBoxLow: f.decisionBoxLow,
+      coilBars: f.coilDurationBars,
       stopLabel: stratResult.strategy.stopLabel,
       rrLabel: `${mapped.maxLabel} (${((Math.abs(mapped.target - mapped.entry) / mapped.risk)).toFixed(1)}R)`
     };
+
+    // Diagnóstico claro do Estágio da Região de Decisão para o usuário
+    let decisionPhase = 'SEM_COMPRESSAO';
+    let decisionLabel = 'Sem Região de Decisão';
+    if (f.rangeReleaseUp && directSide === 'LONG') {
+      decisionPhase = 'RELEASE_LONG';
+      decisionLabel = `💥 SAINDO DA DECISÃO ▲ (R${Math.max(3, f.preMaxRangeLvl)} • ${f.coilDurationBars}v)`;
+    } else if (f.rangeReleaseDown && directSide === 'SHORT') {
+      decisionPhase = 'RELEASE_SHORT';
+      decisionLabel = `🩸 PERDENDO DECISÃO ▼ (R${Math.max(3, f.preMaxRangeLvl)} • ${f.coilDurationBars}v)`;
+    } else if (f.inDecisionZone) {
+      decisionPhase = 'IN_DECISION_BOX';
+      decisionLabel = `📦 EM REGIÃO DE DECISÃO (R${Math.max(3, f.rangeLvl || f.preMaxRangeLvl)} • ${f.coilDurationBars}v)`;
+    } else if (f.coiledFuel) {
+      decisionPhase = 'TESTING_BORDER';
+      decisionLabel = `🎯 Testando Borda R${Math.max(3, f.preMaxRangeLvl)} (${f.coilDurationBars}v)`;
+    }
 
     const reasons = [];
     if (feedMeta.hasEassets || feedMeta.hasTimeline) {
@@ -1478,9 +1590,14 @@
       if (feedMeta.hasTimeline) srcParts.push(`Timeline (${feedMeta.timelineMinutes || 0}m)`);
       reasons.push(`📡 Dados ${symbol}: ${srcParts.join(' + ')}`);
     }
+    if (decisionPhase === 'RELEASE_LONG' || decisionPhase === 'RELEASE_SHORT') {
+      reasons.push(`📦➔🚀 Rompeu Região de Decisão ($${fmtPrice(f.decisionBoxLow)}–$${fmtPrice(f.decisionBoxHigh)})`);
+    } else if (decisionPhase === 'IN_DECISION_BOX') {
+      reasons.push(`📦 Acumulando na Caixa ($${fmtPrice(f.decisionBoxLow)}–$${fmtPrice(f.decisionBoxHigh)}) — Aguardar Saída!`);
+    }
     if (f.tlFlipBull) reasons.push('⚡ Virada 1m Confirmada no Timeline');
     if (mtf.mtfBullAligned) reasons.push('🌐 eAssets Multi-TF Alinhado (5m➔4h)');
-    if (f.coiledFuel) reasons.push(`🔥 Compressão R${Math.max(3, f.preMaxRangeLvl)} Armou Explosão`);
+    if (f.coiledFuel) reasons.push(`🔥 Range R${Math.max(3, f.preMaxRangeLvl)} (${f.coilDurationBars}v acumuladas)`);
     if (f.oiGreenBull || (mtf.oiTrend4h ?? 0) > 0) reasons.push('🟢 OI Entrando / Trend Verde');
     if (f.lsrGreenBull || (mtf.lsrTrend5m ?? 0) < 0) reasons.push('🟢 LSR Caindo / Trend Verde');
     if (f.cvdBullConfirmed) reasons.push(`💥 CVD Comprador (+${f.cvdImb4Pct.toFixed(1)}%)`);
@@ -1490,13 +1607,24 @@
     if (f.negativeFundingSqueeze) reasons.push('🧲 Funding Negativo (Squeeze)');
     if (!f.fundingSafeBull) reasons.push('⛔ Veto: Funding Comprado Extremo');
     if (!f.noBullRejectWick) reasons.push('⚠️ Pavio Superior de Absorção');
-    reasons.push(f.distFromBaseAtr <= 2.3 ? '🎯 Base Curta' : '⚠️ Afastado da Base');
 
     return {
       isRefined: Boolean(stratResult.strategy.isRefined),
       strategyName: stratResult.strategy.name,
       scoreLong,
-      isAPlus: Boolean(directSide && scoreLong >= 74 && (f.coiledFuel || f.tlFlipBull || mtf.mtfBullAligned) && f.cvdBullConfirmed),
+      decisionZone: {
+        phase: decisionPhase,
+        label: decisionLabel,
+        inBox: Boolean(f.inDecisionZone),
+        releaseUp: Boolean(f.rangeReleaseUp),
+        releaseDown: Boolean(f.rangeReleaseDown),
+        coilBars: f.coilDurationBars,
+        maxRangeLvl: Math.max(f.rangeLvl || 0, f.preMaxRangeLvl || 0),
+        boxHigh: f.decisionBoxHigh,
+        boxLow: f.decisionBoxLow,
+        widthPct: Number((f.decisionBoxWidthPct || 0).toFixed(2))
+      },
+      isAPlus: Boolean(directSide && scoreLong >= 74 && (f.rangeReleaseUp || f.tlFlipBull || mtf.mtfBullAligned) && f.cvdBullConfirmed),
       dataFeed: {
         hasEassets: Boolean(feedMeta.hasEassets),
         eassetsBars: feedMeta.eassetsBars || 0,
@@ -1673,7 +1801,7 @@
   }
 
   return {
-    VERSION: '2.5.0',
+    VERSION: '3.0.0',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
     parseTimelineRawText,
