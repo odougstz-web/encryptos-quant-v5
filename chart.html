@@ -112,7 +112,7 @@
   <!-- CABEÇALHO CLEAN UX -->
   <header class="relative z-40 shrink-0 bg-[#11161d]/95 backdrop-blur-md border-b border-[#202938] px-3 py-2 space-y-2 pt-[max(0.45rem,env(safe-area-inset-top))]">
     <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2 min-w-0">
+      <div class="flex items-center gap-2 shrink-0">
         <a href="./index.html" title="Voltar ao Terminal" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[11px] font-medium text-[#7c8b9e] hover:text-white transition">
           ←
         </a>
@@ -136,28 +136,32 @@
         </span>
       </div>
 
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-cloud-sync" type="button" title="Configurar ou sincronizar Timeline &amp; Painel em tempo real na Nuvem" class="px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 font-mono text-[11px] font-extrabold text-[#38bdf8] transition">
+      <div class="flex items-center gap-1.5 min-w-0 overflow-x-auto whitespace-nowrap clean-scroll">
+        <button id="btn-cloud-sync" type="button" title="Configurar ou sincronizar Timeline &amp; Painel em tempo real na Nuvem" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 font-mono text-[11px] font-extrabold text-[#38bdf8] transition">
           ☁️ Nuvem
-        <button id="btn-open-eassets-paste" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#38bdf8] transition">
+        </button>
+        <button id="btn-auto-pull-tl" type="button" title="Buscar Timeline 1m desta moeda" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#f5b700]/15 hover:bg-[#f5b700]/25 border border-[#f5b700]/45 font-mono text-[11px] font-extrabold text-[#f5b700] transition">
+          ⚡ Auto-TL <span id="tl-count-badge" class="text-[#edf2f7]">(0m)</span>
+        </button>
+        <button id="btn-open-eassets-paste" type="button" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#38bdf8] transition">
           eAssets <span id="eassets-count-badge" class="text-[#7c8b9e]">(0)</span>
         </button>
-        <button id="btn-run-ai" type="button" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] hover:opacity-95 text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition">
+        <button id="btn-run-ai" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] hover:opacity-95 text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition">
           🤖 Ler com IA
         </button>
-        <button id="btn-open-ai-chat" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/50 text-[#e9d5ff] font-mono text-[11px] font-extrabold transition">
+        <button id="btn-open-ai-chat" type="button" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/50 text-[#e9d5ff] font-mono text-[11px] font-extrabold transition">
           💬 Chat IA
         </button>
-        <button id="btn-open-ml-tab" type="button" title="Clique em qualquer candle do gráfico para extrair todos os TFs e alimentar a Machine Learning" class="px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/20 hover:bg-[#38bdf8]/30 border border-[#38bdf8]/50 text-[#38bdf8] font-mono text-[11px] font-extrabold transition">
+        <button id="btn-open-ml-tab" type="button" title="Clique em qualquer candle do gráfico para extrair todos os TFs e alimentar a Machine Learning" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/20 hover:bg-[#38bdf8]/30 border border-[#38bdf8]/50 text-[#38bdf8] font-mono text-[11px] font-extrabold transition">
           🧬 ML Vela
         </button>
-        <button id="btn-toggle-ind-drawer" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#edf2f7] transition">
+        <button id="btn-toggle-ind-drawer" type="button" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#edf2f7] transition">
           Indicadores ▾
         </button>
-        <button id="btn-refresh" type="button" title="Atualizar" class="w-8 h-8 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-xs text-[#7c8b9e] hover:text-white transition">
+        <button id="btn-refresh" type="button" title="Atualizar" class="shrink-0 w-8 h-8 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-xs text-[#7c8b9e] hover:text-white transition">
           ↻
         </button>
-        <button id="btn-toggle-sidebar" type="button" class="lg:hidden px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[11px] font-semibold text-[#f5b700] transition">
+        <button id="btn-toggle-sidebar" type="button" class="shrink-0 lg:hidden px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[11px] font-semibold text-[#f5b700] transition">
           Painel
         </button>
       </div>
@@ -2270,28 +2274,57 @@
       return null;
     }
 
+    function updateTimelineBadgeUI() {
+      const el = document.getElementById('tl-count-badge');
+      if (!el) return;
+      const count = (STATE.timelineMap[STATE.symbol] || []).length;
+      el.textContent = `(${count}m)`;
+      el.className = count ? 'text-[#00d992] font-bold' : 'text-[#edf2f7]';
+    }
+
+    function runCloudOperation(operation) {
+      try {
+        Promise.resolve(operation()).then((result) => {
+          if (result === false) showToast('Não foi possível sincronizar com a Nuvem.', 'err');
+        }).catch(() => showToast('Não foi possível sincronizar com a Nuvem.', 'err'));
+      } catch (_) { showToast('Não foi possível sincronizar com a Nuvem.', 'err'); }
+    }
+
     function ingestTimelinePack(pack) {
       if (!pack || !Array.isArray(pack.rows) || !pack.rows.length) return false;
+      const rows = pack.rows.filter((r) => r && Number.isFinite(r.time) && Number.isFinite(r.price));
+      if (!rows.length) return false;
       const sym = normSym(pack.symbol || STATE.symbol);
-      const mapByTime = new Map();
-      for (const r of STATE.timelineMap[sym] || []) {
-        if (r && Number.isFinite(r.time)) mapByTime.set(r.time, r);
+      const mapByTime = new Map((STATE.timelineMap[sym] || []).filter((r) => r && Number.isFinite(r.time)).map((r) => [r.time, r]));
+      let changed = false;
+      for (const row of rows) {
+        if (JSON.stringify(mapByTime.get(row.time)) !== JSON.stringify(row)) changed = true;
+        mapByTime.set(row.time, row);
       }
-      for (const r of pack.rows) {
-        if (r && Number.isFinite(r.time) && Number.isFinite(r.price)) mapByTime.set(r.time, r);
+      if (!changed) {
+        if (pack.autoRunAi && sym === STATE.symbol && STATE.candles.length) {
+          setTimeout(() => { if (STATE.symbol === sym) runAiIgnitionOptimizer(); }, 120);
+        }
+        return true;
       }
       STATE.timelineMap[sym] = Array.from(mapByTime.values()).sort((a, b) => a.time - b.time);
-
+      updateTimelineBadgeUI();
       if (sym === STATE.symbol && STATE.candles.length) {
         computeCandleIndicatorSeries();
         computeTimelineFlipMarkers();
         applyChartMarkers();
         renderIndicatorSubPanes();
         renderSignalsSidebar();
+        if (pack.autoRunAi) setTimeout(() => { if (STATE.symbol === sym) runAiIgnitionOptimizer(); }, 120);
       }
-      showToast(`⚡ Timeline ${sym}: ${STATE.timelineMap[sym].length} min sincronizados!`, 'ok');
+      if (!pack.fromCloud && window.EncryptosCloudSync?.isConfigured?.()) {
+        runCloudOperation(() => window.EncryptosCloudSync.pushTimelineToCloud?.(sym, { symbol: sym, rows: STATE.timelineMap[sym] }));
+      }
+      showToast(`${pack.fromCloud ? '☁️ Nuvem' : '⚡ Timeline'} ${sym}: ${STATE.timelineMap[sym].length} min sincronizados!`, 'ok');
       return true;
     }
+
+    window.EncryptosChart = { ...window.EncryptosChart, ingestTimelinePack };
 
     function parseRawTimelineTextLines(rawText) {
       const lines = String(rawText || '').split(/\r?\n/);
@@ -2367,6 +2400,10 @@
       STATE.eassetsMeta = { count, ts: parsed.timestamp || new Date().toISOString() };
       const badge = document.getElementById('eassets-count-badge');
       if (badge) badge.textContent = `(${Object.keys(STATE.eassetsMap).length})`;
+
+      if (!parsed.fromCloud && Object.entries(container).some(([key, value]) => value && typeof value === 'object' && normSym(key) === STATE.symbol) && window.EncryptosCloudSync?.isConfigured?.()) {
+        runCloudOperation(() => window.EncryptosCloudSync.pushCoinPanelToCloud?.(STATE.symbol, STATE.eassetsMap[STATE.symbol]));
+      }
 
       computeCandleIndicatorSeries();
       computeTimelineFlipMarkers();
@@ -3960,12 +3997,15 @@
       const next = normSym(rawSym);
       if (!next) return;
       STATE.symbol = next;
+      updateTimelineBadgeUI();
       if (!STATE.watchlist.includes(next)) {
         STATE.watchlist.unshift(next);
         STATE.watchlist = STATE.watchlist.slice(0, 16);
         try { localStorage.setItem('eq_tv_watchlist', JSON.stringify(STATE.watchlist)); } catch (_) {}
       }
       loadAllData();
+      window.dispatchEvent(new CustomEvent('eq:chart-context-updated', { detail: { symbol: next } }));
+      window.dispatchEvent(new CustomEvent('eq10:request-coin-timeline', { detail: { symbol: next } }));
     }
 
     function styleHeaderBtn(el, on, activeClasses) {
@@ -3979,6 +4019,34 @@
       document.getElementById('sym-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();
         changeSymbol(document.getElementById('sym-input')?.value || 'BTCUSDT');
+      });
+
+      document.getElementById('btn-cloud-sync')?.addEventListener('click', () => {
+        if (window.EncryptosCloudSync?.openCloudModal) window.EncryptosCloudSync.openCloudModal();
+        else showToast('Adicione o arquivo js/cloud-sync.js para configurar a Nuvem.', 'err');
+      });
+
+      document.getElementById('btn-auto-pull-tl')?.addEventListener('click', async () => {
+        const sym = STATE.symbol;
+        const cloud = window.EncryptosCloudSync;
+        if (cloud?.isConfigured?.() && cloud.pullCoinFromCloud) {
+          try {
+            const result = await cloud.pullCoinFromCloud(sym, { force: true, allowRemoteQueue: false });
+            if (STATE.symbol !== sym || result?.timelineFresh || result?.cancelled) return;
+            if (result?.error) { showToast('Não foi possível buscar o Timeline na Nuvem.', 'err'); return; }
+            if (!document.getElementById('eq10SiteEasPill') && cloud.requestRemoteTimelineHarvest) {
+              await cloud.requestRemoteTimelineHarvest(sym, false);
+              return;
+            }
+          } catch (_) { showToast('Não foi possível buscar o Timeline na Nuvem.', 'err'); return; }
+        }
+        if (document.getElementById('eq10SiteEasPill')) {
+          showToast(`🤖 Buscando Timeline 1m de ${sym} automaticamente no eAssets...`, 'info');
+          window.dispatchEvent(new CustomEvent('eq10:pull-timeline', { detail: { symbol: sym } }));
+        } else {
+          document.getElementById('eassets-paste-modal')?.classList.remove('hidden');
+          showToast('Configure ☁️ Nuvem ou instale o Script 1 (v11.2) p/ puxar 100% automático!', 'info');
+        }
       });
 
       document.getElementById('btn-open-eassets-paste')?.addEventListener('click', () => {
@@ -4312,6 +4380,7 @@
 
       window.addEventListener('eq94:eassets-data', (ev) => { if (ev?.detail) ingestEassetsJson(ev.detail); });
       window.addEventListener('eq94:timeline-data', (ev) => { if (ev?.detail) ingestTimelinePack(ev.detail); });
+      window.addEventListener('eq10:timeline-pack', (ev) => { if (ev?.detail) ingestTimelinePack(ev.detail); });
       window.addEventListener('eq93:liquidity-pack', (ev) => {
         const pk = ev?.detail;
         if (!pk || normSym(pk.symbol) !== STATE.symbol) return;
@@ -4373,7 +4442,9 @@
       renderAiSidebar();
       renderMlSidebar();
       bindEvents();
+      updateTimelineBadgeUI();
       checkUrlTimelineHash();
+      window.dispatchEvent(new CustomEvent('eq10:request-coin-timeline', { detail: { symbol: STATE.symbol } }));
 
       const ok = await ensureChartLib();
       if (!ok) {
