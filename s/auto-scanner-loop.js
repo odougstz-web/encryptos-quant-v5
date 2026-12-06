@@ -287,6 +287,7 @@
         const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
         const derivPeriod = periodMap[tf] || '5m';
         const savedDna = engine.loadSavedDnaSpecs ? engine.loadSavedDnaSpecs() : [];
+        const panelMaster = engine.getGlobalPanelStrategy ? engine.getGlobalPanelStrategy() : null;
 
         for (const sym of candidates) {
           if (document.hidden && !manual) break;
@@ -322,7 +323,8 @@
               fundingRate: bridge?.getFundingRate?.(sym) ?? null,
               eassetsSnapshot: bridge?.getRawAsset?.(sym) || null,
               timelineRows: bridge?.getTimelineRows?.(sym) || null,
-              savedDnaSpecs: savedDna
+              savedDnaSpecs: savedDna,
+              usePanelMaster: Boolean(panelMaster)
             });
           } catch (err) {
             this._pushAudit(`Erro ao avaliar ${sym}: ${err?.message || 'falha no motor'}`, 'warn');
