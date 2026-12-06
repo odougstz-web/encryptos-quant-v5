@@ -16,7 +16,9 @@
   <script src="./js/backtest-engine.js"></script>
   <!-- Copiloto Conversacional Inteligente por Moeda (Microestrutura + Liquidez + LLM Opcional) -->
   <script src="./js/chart-ai-chat.js"></script>
-
+  <!-- Motor de Nuvem Gratuita em Tempo Real (Timeline 1m + Painel eAssets) -->
+  <script src="./js/cloud-sync.js"></script>
+  
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -135,6 +137,8 @@
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-cloud-sync" type="button" title="Configurar ou sincronizar Timeline &amp; Painel em tempo real na Nuvem" class="px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 font-mono text-[11px] font-extrabold text-[#38bdf8] transition">
+          ☁️ Nuvem
         <button id="btn-open-eassets-paste" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#38bdf8] transition">
           eAssets <span id="eassets-count-badge" class="text-[#7c8b9e]">(0)</span>
         </button>
