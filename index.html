@@ -122,18 +122,30 @@
           📡 2. Scanner (<span id="navCountBadge">0</span>)
         </button>
         <button data-tab="report" onclick="window.switchMainTab('report')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition text-[#7c8b9e] hover:text-white border border-transparent">
-          🎯 3. Análise 12 Pts (<span id="navSelectedSym" class="text-[#38bdf8]">SOLUSDT</span>)
+          🎯 3. Análise 12 Pts (<span id="navSelectedSym">SOLUSDT</span>)
         </button>
         <button data-tab="risk" onclick="window.switchMainTab('risk')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition text-[#7c8b9e] hover:text-white border border-transparent">
           🛡️ 4. Guardião &amp; Paper Bot (<span id="navOpenPosCount">0</span>)
         </button>
-        <div class="ml-auto flex items-center gap-3 text-[11px] text-[#7c8b9e]">
-          <span>Funding Live: <strong id="fundingSyncStatus" class="text-[#edf2f7]">Sincronizando...</strong></span>
-          <button type="button" onclick="window.loadDemoSnapshot()" class="hover:text-[#38bdf8] underline decoration-dotted">Demo</button>
-        </div>
+        <span class="ml-auto text-[10px] text-[#7c8b9e]">Funding: <strong id="fundingSyncStatus" class="text-[#38bdf8]">Sincronizando...</strong></span>
       </nav>
     </div>
   </header>
+
+  <!-- BANNER ESTRATÉGIA MESTRE REPLICADA EM TODO O PAINEL -->
+  <div id="globalStrategyBanner" class="hidden max-w-[1440px] mx-auto px-3 sm:px-5 mt-3">
+    <div class="bg-terminal-900 border border-[#c084fc]/50 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-xs shadow-xl">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="px-2 py-0.5 rounded-lg bg-[#c084fc]/20 text-[#e9d5ff] border border-[#c084fc]/40 font-extrabold text-[10px]">🌐 ESTRATÉGIA MESTRE ATIVA</span>
+        <strong id="globalStrategyName" class="text-white truncate">--</strong>
+        <span id="globalStrategyMeta" class="text-[10px] text-[#7c8b9e] hidden md:inline">Aplicada no Radar Loop, Lote e Chart</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <a href="./backtest.html" class="px-2.5 py-1 rounded-xl bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40 font-bold text-[11px]">🧪 Rodar no Painel Lote</a>
+        <button type="button" onclick="window.clearActiveGlobalStrategy()" class="px-2.5 py-1 rounded-xl bg-terminal-850 hover:bg-terminal-800 text-[#ff4d6d] font-bold text-[11px]">✕ Desafixar</button>
+      </div>
+    </div>
+  </div>
 
   <!-- BANNER ORDEM EXTERNA PENDENTE (eq5_pending_4d_order) -->
   <div id="pendingOrderBanner" class="hidden max-w-[1440px] mx-auto px-3 sm:px-5 mt-3">
@@ -1500,6 +1512,29 @@
       try { localStorage.removeItem(PENDING_ORDER_KEY); } catch (_) {}
     };
 
+    function syncGlobalMasterStrategyBanner() {
+      const banner = document.getElementById('globalStrategyBanner');
+      const nameEl = document.getElementById('globalStrategyName');
+      const metaEl = document.getElementById('globalStrategyMeta');
+      if (!banner || !nameEl) return;
+      const master = window.EncryptosBacktestEngine?.getGlobalPanelStrategy?.();
+      if (master) {
+        banner.classList.remove('hidden');
+        nameEl.textContent = master.name;
+        if (metaEl) {
+          metaEl.textContent = `${master.originSymbol ? `Origem: ${master.originSymbol} • ` : ''}Surf: ${master.riskPid} • Ativa no Loop & Lote`;
+        }
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    window.clearActiveGlobalStrategy = function () {
+      window.EncryptosBacktestEngine?.clearGlobalPanelStrategy?.();
+      syncGlobalMasterStrategyBanner();
+      showToast('🔓 Estratégia Mestre desafixada do Painel.', 'info');
+    };
+
     /* =====================================================================
      * 6. WEBSOCKET LIVE BINANCE + FUNDING RATE + MONITOR DO PAPER BOT
      * ===================================================================== */
@@ -1882,9 +1917,14 @@
 
       syncLiveFundingRates();
       initAutoLoopBridge();
+      syncGlobalMasterStrategyBanner();
       renderRiskAndPaperBot();
       window.checkPendingExternalOrder(false);
-      window.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) window.checkPendingExternalOrder(false); });
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === PENDING_ORDER_KEY) window.checkPendingExternalOrder(false);
+        if (ev.key === 'eq_active_panel_strategy_v1' || ev.key === 'eq_tv_saved_dna_v1') syncGlobalMasterStrategyBanner();
+      });
+      window.addEventListener('eq:panel-master-changed', syncGlobalMasterStrategyBanner);
 
       // Carrega o último snapshot salvo no IndexedDB ou inicia com Demo
       const saved = await listSnapshotsFromDb();
