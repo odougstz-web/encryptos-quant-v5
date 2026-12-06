@@ -242,7 +242,8 @@
         <div>
           <label class="block text-[10px] text-[#7c8b9e] mb-1">Gatilho / Setup</label>
           <select id="sel-rule-lock" class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#f5b700] font-bold outline-none">
-            <option value="AUTO" selected>🤖 Auto (Melhor p/ Moeda)</option>
+            <option value="AUTO" selected>🤖 Auto (Melhor ou Mestre)</option>
+            <option value="IGN_SUPER_WAVE_RUNNER">🏄 Super Onda (Caixa + 1º LPS)</option>
             <option value="IGN_DECISION_ZONE_RELEASE">📦➔🚀 Saída Região Decisão</option>
             <option value="IGN_INTENSE_BOX_BREAKOUT">🔥 Estouro Caixa R4/R5</option>
             <option value="IGN_EASSETS_TIMELINE_FUSION">⚡ Fusão eAssets + Timeline</option>
@@ -250,6 +251,7 @@
             <option value="IGN_A_PLUS_COIL_SQUEEZE">💎 A+ Pós-Compressão</option>
             <option value="IGN_SHORT_SQUEEZE_WAVE">🧲 Short Squeeze (OI↑+LSR↓)</option>
             <option value="IGN_BTC_DECOUPLED_LEADER">🛡️ Líder Forte vs BTC</option>
+            <optgroup id="optgrp-saved-vault" label="⭐ Minhas Estratégias Salvas"></optgroup>
           </select>
         </div>
 
@@ -257,11 +259,25 @@
           <label class="block text-[10px] text-[#7c8b9e] mb-1">Surf Pós-Entrada</label>
           <select id="sel-surf-lock" class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#c084fc] font-bold outline-none">
             <option value="AUTO" selected>🤖 Auto Surf Campeão</option>
+            <option value="SURF_MEGA_RUNNER">🏄 Super Surf Runner (Sem Teto)</option>
             <option value="SURF_CHANDELIER_CLIMAX">💎 Chandelier + Clímax</option>
             <option value="SURF_HL_STRUCT">🌊 Pivôs Estruturais (HL)</option>
             <option value="SURF_EMA21_WAVE">🚀 Tendência EMA21</option>
             <option value="LIQ_POOLS_SPLIT">🧲 Piscinas Liq 1 &amp; Liq 2</option>
           </select>
+        </div>
+      </div>
+
+      <!-- Barra da Estratégia Mestre Replicada no Painel + Backup Cofre -->
+      <div id="panel-master-bar" class="hidden bg-[#00d992]/10 border border-[#00d992]/40 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 rounded bg-[#00d992] text-[#090c10] font-extrabold text-[10px]">🌐 MESTRE ATIVA</span>
+          <strong id="panel-master-name" class="text-white truncate">--</strong>
+          <span class="text-[#7c8b9e] hidden sm:inline">(Replicada automaticamente em todas as moedas do Lote, Chart e Loop)</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-export-vault" type="button" class="px-2.5 py-1 rounded-lg bg-terminal-950 border border-terminal-800 text-[#38bdf8] font-bold text-[10px]">📋 Copiar Cofre</button>
+          <button id="btn-unpin-master" type="button" class="px-2.5 py-1 rounded-lg bg-[#ff4d6d]/15 border border-[#ff4d6d]/40 text-[#ff4d6d] font-bold text-[10px]">✕ Desafixar</button>
         </div>
       </div>
 
@@ -978,19 +994,27 @@
         .filter((t) => t.symbol && t.symbol.endsWith('USDT') && !t.symbol.includes('_'))
         .sort((a, b) => parseFloat(b.quoteVolume || 0) - parseFloat(a.quoteVolume || 0))
         .slice(0, batchMax)
-        .map((t) => t.symbol);
+        .map((t) => normSym(t.symbol));
+
       if (top.length) {
         document.getElementById('symbols-input').value = top.join(', ');
-        showToast(`✅ Top ${top.length} moedas por volume Binance carregadas!`, 'ok');
+        showToast(`✅ Top ${top.length} pares de maior giro 24h carregados da Binance!`, 'ok');
       }
     }
 
-    /* =====================================================================
-     * 5. EXECUÇÃO ASSÍNCRONA DO BACKTEST EM LOTE (RESPEITANDO FILTROS/TRAVAS)
-     * ===================================================================== */
+    async function syncLiveFundingMap() {
+      const arr = await fetchJson('https://fapi.binance.com/fapi/v1/premiumIndex');
+      if (!Array.isArray(arr)) return;
+      for (const it of arr) {
+        if (it && it.symbol && it.lastFundingRate !== undefined) {
+          STATE.liveFundingMap[normSym(it.symbol)] = parseFloat(it.lastFundingRate);
+        }
+      }
+    }
+
     function mapKline(k) {
       return {
-        time: Math.floor(k[0] / 1000),
+        time: Math.floor(Number(k[0]) / 1000),
         open: parseFloat(k[1]),
         high: parseFloat(k[2]),
         low: parseFloat(k[3]),
@@ -1001,24 +1025,48 @@
       };
     }
 
-    async function syncLiveFundingMap() {
-      const arr = await fetchJson('https://fapi.binance.com/fapi/v1/premiumIndex');
-      if (!Array.isArray(arr)) return;
-      for (const it of arr) {
-        if (it?.symbol && it.lastFundingRate !== undefined) {
-          STATE.liveFundingMap[it.symbol] = parseFloat(it.lastFundingRate);
-        }
+    function refreshVaultAndMasterUI() {
+      const engine = window.EncryptosBacktestEngine;
+      if (!engine) return;
+
+      const vault = typeof engine.loadSavedDnaSpecs === 'function' ? engine.loadSavedDnaSpecs() : [];
+      const master = typeof engine.getGlobalPanelStrategy === 'function' ? engine.getGlobalPanelStrategy() : null;
+      const optGrp = document.getElementById('optgrp-saved-vault');
+
+      if (optGrp) {
+        optGrp.innerHTML = vault.length
+          ? vault.map((sp) => `<option value="VAULT:${sp.id}">${sp.name}${sp.netReturnPct !== null && sp.netReturnPct !== undefined ? ` (${sp.netReturnPct >= 0 ? '+' : ''}${sp.netReturnPct}%)` : ''}</option>`).join('')
+          : '<option value="AUTO" disabled>(Nenhuma salva ainda — clique em 🌐 Replicar numa moeda)</option>';
       }
-      const btcPrem = arr.find((x) => x.symbol === 'BTCUSDT');
-      if (btcPrem && !STATE.scannerBySym['BTCUSDT']) {
-        document.getElementById('btc-price-pill').textContent = '$' + fmtPrice(parseFloat(btcPrem.markPrice));
-        document.getElementById('btc-regime-pill').textContent = 'LIVE BINANCE';
+
+      const bar = document.getElementById('panel-master-bar');
+      const nameEl = document.getElementById('panel-master-name');
+      if (bar && nameEl) {
+        if (master) {
+          bar.classList.remove('hidden');
+          nameEl.textContent = `${master.name}${master.originSymbol ? ` [Origem: ${master.originSymbol}]` : ''}`;
+        } else {
+          bar.classList.add('hidden');
+        }
       }
     }
 
     function pickBestMatchingStrategy(optRes, features, ctx) {
       const engine = window.EncryptosBacktestEngine;
       if (!optRes || !Array.isArray(optRes.strategies) || !optRes.strategies.length) return optRes;
+
+      // Caso o usuário tenha escolhido diretamente uma Estratégia Salva do Cofre
+      if (String(STATE.ruleLock).startsWith('VAULT:')) {
+        const vid = STATE.ruleLock.slice(6);
+        const foundVault = optRes.strategies.find((s) => s.id === vid || s.strategy?.dnaSpec?.id === vid);
+        if (foundVault) {
+          const lv = (engine && typeof engine.evaluateLiveStatus === 'function' && features?.length)
+            ? engine.evaluateLiveStatus(foundVault, features, ctx)
+            : optRes.liveStatus;
+          return { ...optRes, best: foundVault, liveStatus: lv };
+        }
+      }
+
       if (STATE.ruleLock === 'AUTO' && STATE.surfLock === 'AUTO') return optRes;
 
       const matching = optRes.strategies.filter((s) => {
@@ -1132,7 +1180,8 @@
             fundingRate: STATE.liveFundingMap[sym] ?? null,
             eassetsSnapshot: STATE.eassetsRawMap[sym] || null,
             timelineRows: STATE.timelineMap[sym] || null,
-            savedDnaSpecs: savedDna
+            savedDnaSpecs: savedDna,
+            respectPanelMaster: STATE.ruleLock === 'AUTO' && STATE.surfLock === 'AUTO'
           };
 
           let opt = null;
@@ -1487,8 +1536,8 @@
               </td>
               <td class="py-2.5 px-2.5 text-right whitespace-nowrap space-x-1">
                 <button type="button" data-audit-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-[#edf2f7] text-[10px]">🔍 Trades</button>
-                <button type="button" data-paper-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-[#f5b700]/20 hover:bg-[#f5b700]/30 text-[#f5b700] font-bold text-[10px]">🚀 Paper/Ordem</button>
-                <a href="./index.html" data-open12-sym="${r.symbol}" class="inline-block px-2 py-1 rounded-lg bg-[#38bdf8]/15 text-[#38bdf8] font-bold text-[10px]">12 Pts</a>
+                <button type="button" data-pin-sym="${r.symbol}" title="Salvar esta estratégia e replicar no Painel Todo" class="px-2 py-1 rounded-lg bg-[#c084fc]/20 hover:bg-[#c084fc]/30 text-[#e9d5ff] font-bold text-[10px]">🌐 Replicar</button>
+                <button type="button" data-paper-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-[#f5b700]/20 hover:bg-[#f5b700]/30 text-[#f5b700] font-bold text-[10px]">🚀 Ordem</button>
                 <a href="./chart.html?symbol=${r.symbol}" class="inline-block px-2 py-1 rounded-lg bg-[#00d992] text-[#090c10] font-extrabold text-[10px]">Chart</a>
               </td>
             </tr>
@@ -1534,8 +1583,8 @@
 
               <div class="grid grid-cols-4 gap-1.5 pt-0.5 text-[10px]">
                 <button type="button" data-audit-sym="${r.symbol}" class="py-1.5 rounded-xl bg-terminal-850 text-white font-semibold">🔍 ${st.totalExec}</button>
+                <button type="button" data-pin-sym="${r.symbol}" class="py-1.5 rounded-xl bg-[#c084fc]/20 text-[#e9d5ff] font-bold">🌐 Replicar</button>
                 <button type="button" data-paper-sym="${r.symbol}" class="py-1.5 rounded-xl bg-[#f5b700]/20 text-[#f5b700] font-bold">🚀 Ordem</button>
-                <a href="./index.html" data-open12-sym="${r.symbol}" class="py-1.5 rounded-xl bg-[#38bdf8]/15 text-[#38bdf8] font-bold text-center">12 Pts</a>
                 <a href="./chart.html?symbol=${r.symbol}" class="py-1.5 rounded-xl bg-[#00d992] text-[#090c10] font-extrabold text-center">📈 Chart</a>
               </div>
             </div>
@@ -1780,6 +1829,23 @@
         const auditBtn = ev.target.closest('[data-audit-sym]');
         if (auditBtn) { openTradeAuditModal(auditBtn.getAttribute('data-audit-sym')); return; }
 
+        const pinBtn = ev.target.closest('[data-pin-sym]');
+        if (pinBtn && window.EncryptosBacktestEngine?.setGlobalPanelStrategy) {
+          const sym = pinBtn.getAttribute('data-pin-sym');
+          const item = STATE.results.find((r) => r.symbol === sym);
+          if (item && item.best) {
+            const sp = window.EncryptosBacktestEngine.setGlobalPanelStrategy(item.best, {
+              symbol: sym,
+              tf: item.tf,
+              stats: item.best.stats,
+              customName: `⭐ ${sym.replace('USDT', '')} (${item.tf}) · ${item.best.strategy.stopLabel}`
+            });
+            refreshVaultAndMasterUI();
+            showToast(`🌐 Estratégia de ${sym} salva e replicada para TODO o Painel!`, 'ok');
+          }
+          return;
+        }
+
         const paperBtn = ev.target.closest('[data-paper-sym]');
         if (paperBtn) { sendOrderToPaperBotBridge(paperBtn.getAttribute('data-paper-sym')); return; }
 
@@ -1788,6 +1854,20 @@
           try { localStorage.setItem('eq_tv_last_sym', open12.getAttribute('data-open12-sym')); } catch (_) {}
         }
       };
+
+      document.getElementById('btn-unpin-master')?.addEventListener('click', () => {
+        window.EncryptosBacktestEngine?.clearGlobalPanelStrategy?.();
+        refreshVaultAndMasterUI();
+        showToast('🔓 Estratégia Mestre desafixada — voltando ao modo Auto por moeda.', 'info');
+      });
+
+      document.getElementById('btn-export-vault')?.addEventListener('click', () => {
+        const json = window.EncryptosBacktestEngine?.exportVaultJson?.();
+        if (json) copyTextSafe(json, '📋 Cofre de Estratégias copiado em JSON!');
+      });
+
+      window.addEventListener('eq:vault-updated', refreshVaultAndMasterUI);
+      window.addEventListener('eq:panel-master-changed', refreshVaultAndMasterUI);
 
       document.getElementById('results-desktop-tbody')?.addEventListener('click', onResultAction);
       document.getElementById('results-mobile-cards')?.addEventListener('click', onResultAction);
@@ -1809,6 +1889,7 @@
 
     async function boot() {
       bindEvents();
+      refreshVaultAndMasterUI();
       renderEquityCurveCanvas();
       renderResultsViews();
       syncLiveFundingMap();
