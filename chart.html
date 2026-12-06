@@ -1042,6 +1042,28 @@
       const plan = STATE.aiCurrent?.livePlan || STATE.aiCurrent?.tacticalPlan;
       if (!plan) return;
       const isLive = Boolean(STATE.aiCurrent?.livePlan);
+      const dz = STATE.aiCurrent?.decisionZone;
+
+      if (dz && dz.boxHigh && dz.boxLow && (dz.inBox || dz.releaseUp || dz.releaseDown)) {
+        STATE.aiLines.push(
+          STATE.candleSeries.createPriceLine({
+            price: dz.boxHigh,
+            color: '#f5b700',
+            lineWidth: 1,
+            lineStyle: window.LightweightCharts.LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `📦 TETO DECISÃO R${dz.maxRangeLvl || 4}`
+          }),
+          STATE.candleSeries.createPriceLine({
+            price: dz.boxLow,
+            color: '#f5b700',
+            lineWidth: 1,
+            lineStyle: window.LightweightCharts.LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `📦 BASE DECISÃO R${dz.maxRangeLvl || 4}`
+          })
+        );
+      }
 
       STATE.aiLines.push(
         STATE.candleSeries.createPriceLine({
@@ -1959,6 +1981,7 @@
       const st = STATE.aiStats;
       const plan = cur.livePlan || cur.tacticalPlan;
       const p = cur.pillars;
+      const dz = cur.decisionZone;
       const refRep = STATE.aiRefinementReport;
 
       box.innerHTML = `
@@ -1972,13 +1995,19 @@
           </div>
         </div>
 
-        <div class="bg-[#171e28] border ${cur.directTrigger ? 'border-[#00d992]' : 'border-[#202938]'} rounded-xl p-2.5 space-y-2">
+        <div class="bg-[#171e28] border ${cur.directTrigger ? 'border-[#00d992]' : dz?.inBox ? 'border-[#f5b700]/60' : 'border-[#202938]'} rounded-xl p-2.5 space-y-2">
           <div class="flex items-center justify-between">
-            <span class="font-bold text-xs ${cur.directTrigger ? 'text-[#00d992]' : 'text-white'}">
-              ${cur.directTrigger ? `🚀 IGNIÇÃO ATIVA (${plan.side})` : '⏳ Monitorando Início de Onda'}
+            <span class="font-bold text-xs ${cur.directTrigger ? 'text-[#00d992]' : dz?.inBox ? 'text-[#f5b700]' : 'text-white'}">
+              ${cur.directTrigger ? `💥 SAÍDA DA DECISÃO (${plan.side})` : (dz?.label || '⏳ Monitorando Região de Decisão')}
             </span>
             <span class="px-2 py-0.5 rounded bg-[#090c10] text-[#00d992] font-bold text-[11px]">${cur.scoreLong}/100</span>
           </div>
+          ${dz && dz.boxHigh && dz.boxLow ? `
+            <div class="bg-[#090c10] border border-[#f5b700]/30 rounded-lg px-2 py-1.5 text-[9.5px] flex items-center justify-between">
+              <span class="text-[#f5b700] font-bold">📦 Caixa (${dz.widthPct}%):</span>
+              <span class="text-white">$${fmtPrice(dz.boxLow)} ➔ <strong>$${fmtPrice(dz.boxHigh)}</strong></span>
+            </div>
+          ` : ''}
           <div class="grid grid-cols-4 gap-1 text-[9px] text-center">
             <div class="bg-[#090c10] rounded p-1 border border-[#202938]"><div class="text-[#7c8b9e]">OI↑</div><strong class="${p.p1 >= 16 ? 'text-[#00d992]' : 'text-[#7c8b9e]'}">${p.p1}/25</strong></div>
             <div class="bg-[#090c10] rounded p-1 border border-[#202938]"><div class="text-[#7c8b9e]">LSR↓</div><strong class="${p.p2 >= 16 ? 'text-[#00d992]' : 'text-[#7c8b9e]'}">${p.p2}/25</strong></div>
