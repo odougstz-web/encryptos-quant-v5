@@ -1760,12 +1760,14 @@
           eassetsSnapshot: STATE.eassetsMap[STATE.symbol] || null,
           walls: STATE.walls,
           eqhEql: STATE.eqhEql,
-          savedDnaSpecs: STATE.savedDnaSpecs
+          savedDnaSpecs: window.EncryptosBacktestEngine.loadSavedDnaSpecs(),
+          respectPanelMaster: true
         });
         if (!extRes.ok) {
           showToast(extRes.reason || 'Velas insuficientes.', 'err');
           return;
         }
+        STATE.savedDnaSpecs = window.EncryptosBacktestEngine.loadSavedDnaSpecs();
         STATE.aiStrategies = extRes.strategies;
         STATE.aiAnalyzed = true;
         STATE.showAi = true;
@@ -1776,7 +1778,8 @@
           sidebar.classList.remove('hidden');
           sidebar.classList.add('flex');
         }
-        showToast(`🚀 [Engine v${window.EncryptosBacktestEngine.VERSION}] ${extRes.strategies.length} modelos! Campeão: ${extRes.best.stats.netReturnPct >= 0 ? '+' : ''}${extRes.best.stats.netReturnPct}%`, 'ok');
+        const msgTag = extRes.panelMasterActive ? '🌐 Mestre do Painel aplicada!' : `Campeão: ${extRes.best.stats.netReturnPct >= 0 ? '+' : ''}${extRes.best.stats.netReturnPct}%`;
+        showToast(`🚀 [Engine v${window.EncryptosBacktestEngine.VERSION}] ${msgTag}`, 'ok');
         return;
       }
 
@@ -1874,7 +1877,9 @@
           const strat = buildStrategyFromDnaSpec(spec, rulesMap, riskMap);
           if (!strat) continue;
           const sim = simulateStrategyBacktest(strat, features);
-          if (sim.stats.totalExec >= 2 && (!bestRefined || sim.stats.rankScore > bestRefined.stats.rankScore)) bestRefined = sim;
+          if (sim.stats.totalExec >= 2 && (!bestRefined || sim.stats.rankScore > bestRefined.stats.rankScore)) {
+            bestRefined = sim;
+          }
         }
       }
 
@@ -1884,31 +1889,61 @@
       }
 
       STATE.aiRefinementReport = {
-        beforeWins: currentRes.stats.wins, beforeLosses: currentRes.stats.losses,
-        beforeWinRate: currentRes.stats.winRate, beforeNet: currentRes.stats.netReturnPct,
-        afterWins: bestRefined.stats.wins, afterLosses: bestRefined.stats.losses,
-        afterWinRate: bestRefined.stats.winRate, afterNet: bestRefined.stats.netReturnPct,
+        beforeWins: currentRes.stats.wins,
+        beforeLosses: currentRes.stats.losses,
+        beforeWinRate: currentRes.stats.winRate,
+        beforeNet: currentRes.stats.netReturnPct,
+        afterWins: bestRefined.stats.wins,
+        afterLosses: bestRefined.stats.losses,
+        afterWinRate: bestRefined.stats.winRate,
+        afterNet: bestRefined.stats.netReturnPct,
         addedTags: (bestRefined.strategy.dnaSpec?.gateIds || []).map((id) => AI_GATE_MAP.get(id)?.label).filter(Boolean)
       };
 
       STATE.aiStrategies = [bestRefined, ...STATE.aiStrategies.filter((x) => x.id !== bestRefined.id)];
       applySelectedStrategyResult(bestRefined, features);
-      showToast(`🧬 Estratégia refinada: ${bestRefined.stats.winRate}% acerto (${bestRefined.stats.netReturnPct >= 0 ? '+' : ''}${bestRefined.stats.netReturnPct}%)!`, 'ok');
+      showToast(`🧬 DNA Refinado: ${bestRefined.stats.winRate}% acerto (${bestRefined.stats.netReturnPct >= 0 ? '+' : ''}${bestRefined.stats.netReturnPct}%)!`, 'ok');
     }
 
-    function saveCurrentDnaSpec() {
-      const cur = STATE.aiStrategies.find((s) => s.id === STATE.aiSelectedStratId);
-      if (!cur || !cur.strategy.dnaSpec) {
-        showToast('Refine uma estratégia primeiro para salvar seu DNA.', 'info');
+    function saveCurrentDnaSpec(replicateGlobal = false) {
+      const cur = STATE.aiStrategies.find((s) => s.id === STATE.aiSelectedStratId) || STATE.aiStrategies[0];
+      if (!cur) {
+        showToast('Rode "🤖 Ler com IA" primeiro para salvar uma estratégia.', 'info');
+        return;
+      }
+
+      if (window.EncryptosBacktestEngine?.saveStrategyToVault) {
+        const meta = {
+          symbol: STATE.symbol,
+          tf: STATE.tf,
+          stats: cur.stats,
+          customName: `⭐ ${STATE.symbol.replace('USDT', '')} (${STATE.tf}) · ${cur.strategy.stopLabel}`
+        };
+        if (replicateGlobal) {
+          const master = window.EncryptosBacktestEngine.setGlobalPanelStrategy(cur, meta);
+          STATE.savedDnaSpecs = window.EncryptosBacktestEngine.loadSavedDnaSpecs();
+          renderAiSidebar();
+          showToast(`🌐 "${master?.name || cur.strategy.name}" replicada para TODO o Painel!`, 'ok');
+        } else {
+          const res = window.EncryptosBacktestEngine.saveStrategyToVault(cur, meta);
+          STATE.savedDnaSpecs = res.list;
+          renderAiSidebar();
+          showToast(`💾 Estratégia salva no Cofre (${res.list.length} salvas)!`, 'ok');
+        }
+        return;
+      }
+
+      if (!cur.strategy.dnaSpec) {
+        showToast('Carregue js/backtest-engine.js v3.2 para salvar qualquer estratégia.', 'info');
         return;
       }
       const spec = { ...cur.strategy.dnaSpec, isSavedDna: true };
       if (!STATE.savedDnaSpecs.some((x) => x.id === spec.id)) {
         STATE.savedDnaSpecs.unshift(spec);
-        STATE.savedDnaSpecs = STATE.savedDnaSpecs.slice(0, 8);
+        STATE.savedDnaSpecs = STATE.savedDnaSpecs.slice(0, 12);
         try { localStorage.setItem('eq_tv_saved_dna_v1', JSON.stringify(STATE.savedDnaSpecs)); } catch (_) {}
       }
-      showToast('💾 DNA salvo para todas as moedas!', 'ok');
+      showToast('💾 Estratégia salva!', 'ok');
     }
 
     function copyTacticalOrderPlan() {
@@ -2030,11 +2065,16 @@
             <span>PF: <strong class="text-white">${st.profitFactor}</strong> · DD: <strong class="text-[#ff4d6d]">-${st.maxDrawdownPct}%</strong></span>
             <span>OOS (30%): <strong class="${st.oosNetPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${st.oosNetPct >= 0 ? '+' : ''}${st.oosNetPct}%</strong></span>
           </div>
-          <div class="flex gap-1.5 pt-0.5">
-            <button type="button" id="btn-refine-dna" class="flex-1 py-1.5 px-2 rounded-lg bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/50 text-[#e9d5ff] font-bold text-[10px] transition">
-              🧬 Refinar (${st.wins}W vs ${st.losses}L)
+          <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+            <button type="button" id="btn-refine-dna" class="col-span-2 py-1.5 px-2 rounded-lg bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/50 text-[#e9d5ff] font-bold text-[10px] transition">
+              🧬 Refinar DNA (${st.wins}W vs ${st.losses}L)
             </button>
-            ${cur.isRefined ? `<button type="button" id="btn-save-dna" class="py-1.5 px-2.5 rounded-lg bg-[#00d992]/20 border border-[#00d992]/40 text-[#00d992] font-bold text-[10px]">💾 DNA</button>` : ''}
+            <button type="button" id="btn-save-dna" class="py-1.5 px-2 rounded-lg bg-[#11161d] hover:bg-[#202938] border border-[#00d992]/45 text-[#00d992] font-bold text-[10px] transition">
+              💾 Salvar no Cofre
+            </button>
+            <button type="button" id="btn-replicate-panel" class="py-1.5 px-2 rounded-lg bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold text-[10px] transition">
+              🌐 Replicar Painel
+            </button>
           </div>
           ${refRep ? `
             <div class="bg-[#090c10] border border-[#c084fc]/40 rounded-lg p-2 text-[9.5px] space-y-1">
@@ -2044,6 +2084,36 @@
             </div>
           ` : ''}
         </div>
+
+        ${(() => {
+          const master = window.EncryptosBacktestEngine?.getGlobalPanelStrategy?.();
+          const vault = window.EncryptosBacktestEngine?.loadSavedDnaSpecs?.() || STATE.savedDnaSpecs || [];
+          if (!master && !vault.length) return '';
+          return `
+            <div class="bg-[#171e28] border border-[#38bdf8]/35 rounded-xl p-2.5 space-y-2">
+              <div class="flex items-center justify-between text-[10px]">
+                <span class="font-bold text-[#38bdf8]">⭐ Cofre (${vault.length}) &amp; Mestre do Painel</span>
+                ${master ? `<button type="button" id="btn-clear-master" class="text-[9.5px] text-[#ff4d6d] hover:underline">Desafixar</button>` : ''}
+              </div>
+              ${master ? `
+                <div class="bg-[#00d992]/10 border border-[#00d992]/40 rounded-lg px-2 py-1.5 text-[9.5px]">
+                  <div class="text-[#00d992] font-bold truncate">🌐 Ativa no Painel: ${master.name}</div>
+                </div>
+              ` : ''}
+              <div class="space-y-1 max-h-36 overflow-y-auto clean-scroll">
+                ${vault.slice(0, 8).map((sp) => `
+                  <div class="flex items-center justify-between gap-1 bg-[#090c10] border ${master && master.id === sp.id ? 'border-[#00d992]/60' : 'border-[#202938]'} rounded-lg px-2 py-1 text-[9.5px]">
+                    <button type="button" data-vault-apply="${sp.id}" class="text-left flex-1 truncate text-white hover:text-[#38bdf8]">
+                      ${sp.name} ${sp.netReturnPct !== null && sp.netReturnPct !== undefined ? `<span class="text-[#00d992]">(${sp.netReturnPct >= 0 ? '+' : ''}${sp.netReturnPct}%)</span>` : ''}
+                    </button>
+                    <button type="button" data-vault-pin="${sp.id}" title="Replicar no Painel Todo" class="px-1.5 py-0.5 rounded bg-[#00d992]/15 text-[#00d992] font-bold">🌐</button>
+                    <button type="button" data-vault-del="${sp.id}" title="Excluir" class="px-1 py-0.5 text-[#7c8b9e] hover:text-[#ff4d6d]">✕</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        })()}
 
         ${plan ? `
           <div class="bg-[#171e28] border border-[#202938] rounded-xl p-2.5 space-y-1.5">
@@ -3012,12 +3082,63 @@
         const stratBtn = ev.target.closest('[data-strat-id]');
         if (stratBtn) {
           const chosen = STATE.aiStrategies.find((s) => s.id === stratBtn.getAttribute('data-strat-id'));
-          if (chosen) applySelectedStrategyResult(chosen, buildCandleFeatureMatrix());
+          if (chosen) {
+            const feats = window.EncryptosBacktestEngine
+              ? window.EncryptosBacktestEngine.buildFeatureMatrix({
+                  symbol: STATE.symbol, tf: STATE.tf, candles: STATE.candles, btcCandles: STATE.btcCandles,
+                  oiPoints: STATE.oiPoints, lsrPoints: STATE.lsrPoints, fundingRate: STATE.fundingRate,
+                  timelineRows: STATE.timelineMap[STATE.symbol] || [], eassetsSnapshot: STATE.eassetsMap[STATE.symbol] || null
+                })
+              : buildCandleFeatureMatrix();
+            applySelectedStrategyResult(chosen, feats);
+          }
+          return;
+        }
+
+        const vaultApply = ev.target.closest('[data-vault-apply]');
+        if (vaultApply && window.EncryptosBacktestEngine) {
+          const vid = vaultApply.getAttribute('data-vault-apply');
+          const extRes = window.EncryptosBacktestEngine.runFullOptimization({
+            symbol: STATE.symbol, tf: STATE.tf, mode: STATE.aiMode,
+            candles: STATE.candles, btcCandles: STATE.btcCandles,
+            oiPoints: STATE.oiPoints, lsrPoints: STATE.lsrPoints, fundingRate: STATE.fundingRate,
+            timelineRows: STATE.timelineMap[STATE.symbol] || [], eassetsSnapshot: STATE.eassetsMap[STATE.symbol] || null,
+            walls: STATE.walls, eqhEql: STATE.eqhEql, forceStrategyId: vid
+          });
+          if (extRes.ok) {
+            STATE.aiStrategies = extRes.strategies;
+            applySelectedStrategyResult(extRes.best, extRes.features);
+            showToast('⭐ Estratégia do Cofre aplicada nesta moeda!', 'ok');
+          }
+          return;
+        }
+
+        const vaultPin = ev.target.closest('[data-vault-pin]');
+        if (vaultPin && window.EncryptosBacktestEngine) {
+          const sp = window.EncryptosBacktestEngine.setGlobalPanelStrategy(vaultPin.getAttribute('data-vault-pin'));
+          renderAiSidebar();
+          if (sp) showToast(`🌐 "${sp.name}" ativa para o Painel Todo!`, 'ok');
+          return;
+        }
+
+        const vaultDel = ev.target.closest('[data-vault-del]');
+        if (vaultDel && window.EncryptosBacktestEngine) {
+          STATE.savedDnaSpecs = window.EncryptosBacktestEngine.deleteStrategyFromVault(vaultDel.getAttribute('data-vault-del'));
+          renderAiSidebar();
+          showToast('🗑️ Estratégia removida do Cofre.', 'info');
+          return;
+        }
+
+        if (ev.target.closest('#btn-clear-master') && window.EncryptosBacktestEngine) {
+          window.EncryptosBacktestEngine.clearGlobalPanelStrategy();
+          renderAiSidebar();
+          showToast('🔓 Estratégia Mestre desafixada.', 'info');
           return;
         }
 
         if (ev.target.closest('#btn-refine-dna')) { refineCurrentStrategyDna(); return; }
-        if (ev.target.closest('#btn-save-dna')) { saveCurrentDnaSpec(); return; }
+        if (ev.target.closest('#btn-save-dna')) { saveCurrentDnaSpec(false); return; }
+        if (ev.target.closest('#btn-replicate-panel')) { saveCurrentDnaSpec(true); return; }
         if (ev.target.closest('#btn-copy-ai-order')) { copyTacticalOrderPlan(); }
       });
 
