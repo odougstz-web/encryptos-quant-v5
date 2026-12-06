@@ -61,6 +61,35 @@
   <!-- TOAST DE NOTIFICAÇÕES -->
   <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-2 pointer-events-none max-w-xs"></div>
 
+  <!-- ABA / WORKSPACE EXPANDIDO: LABORATÓRIO MACHINE LEARNING MULTI-TF POR VELA -->
+  <div id="ml-workspace-modal" class="hidden fixed inset-0 z-50 bg-[#090c10]/95 backdrop-blur-xl flex flex-col overflow-hidden font-mono">
+    <div class="shrink-0 bg-[#11161d] border-b border-[#202938] px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded-lg bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/40 text-[10px] font-extrabold">🧬 ML LAB MULTI-TF</span>
+        <h2 id="ml-ws-title" class="text-xs sm:text-sm font-extrabold text-white">Inspetor de Confluências por Vela &amp; Dataset Machine Learning</h2>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <button id="btn-ml-mine-chart" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#f5b700]/20 hover:bg-[#f5b700]/30 border border-[#f5b700]/45 text-[#f5b700] font-bold transition">
+          ⚡ Auto-Minerar Gráfico
+        </button>
+        <button id="btn-ml-train-now" type="button" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold transition">
+          🧠 Treinar Modelo ML
+        </button>
+        <button id="btn-ml-export-csv" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[#00d992] font-bold transition">
+          ⬇️ .CSV (Python/XGBoost)
+        </button>
+        <button id="btn-ml-export-json" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[#38bdf8] font-bold transition">
+          ⬇️ .JSON
+        </button>
+        <button id="btn-close-ml-ws" type="button" class="px-3 py-1.5 rounded-xl bg-[#ff4d6d]/20 hover:bg-[#ff4d6d]/30 border border-[#ff4d6d]/40 text-[#ff4d6d] font-bold transition">
+          ✕ Voltar ao Gráfico
+        </button>
+      </div>
+    </div>
+
+    <div id="ml-ws-body" class="flex-1 overflow-y-auto clean-scroll p-3 sm:p-5 max-w-[1440px] w-full mx-auto space-y-4 text-xs"></div>
+  </div>
+
   <!-- MODAL PARA COLAR JSON OU TIMELINE DO EASSETS -->
   <div id="eassets-paste-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-3">
     <div class="w-full max-w-lg bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3 shadow-2xl">
@@ -114,6 +143,9 @@
         </button>
         <button id="btn-open-ai-chat" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/50 text-[#e9d5ff] font-mono text-[11px] font-extrabold transition">
           💬 Chat IA
+        </button>
+        <button id="btn-open-ml-tab" type="button" title="Clique em qualquer candle do gráfico para extrair todos os TFs e alimentar a Machine Learning" class="px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/20 hover:bg-[#38bdf8]/30 border border-[#38bdf8]/50 text-[#38bdf8] font-mono text-[11px] font-extrabold transition">
+          🧬 ML Vela
         </button>
         <button id="btn-toggle-ind-drawer" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#edf2f7] transition">
           Indicadores ▾
@@ -249,6 +281,7 @@
         <div class="flex items-center gap-1 font-mono text-[10.5px] font-semibold overflow-x-auto clean-scroll">
           <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]">🚀 IA</button>
           <button type="button" data-side-tab="chat" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#e9d5ff] hover:text-white">💬 Chat</button>
+          <button type="button" data-side-tab="ml" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#38bdf8] hover:text-white">🧬 ML</button>
           <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Heatmap</button>
           <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Ignições</button>
           <button type="button" data-side-tab="watchlist" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Lista</button>
@@ -258,6 +291,7 @@
 
       <div id="side-panel-ai" class="flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
       <div id="side-panel-chat" class="hidden flex-1 min-h-0 flex flex-col overflow-hidden font-mono text-[11px]"></div>
+      <div id="side-panel-ml" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
       <div id="side-panel-walls" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
       <div id="side-panel-signals" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2.5 font-mono text-[11px]"></div>
       <div id="side-panel-watchlist" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2 font-mono text-[11px]"></div>
@@ -412,7 +446,18 @@
       lsrPoints: [],
       btcHigherLow: false,
       watchlist: loadWatchlist(),
-      ws: null
+      ws: null,
+
+      // Estado do Inspetor Multi-TF por Vela & Machine Learning
+      mlClickMode: false,
+      mlSelectedTime: null,
+      mlSelectedSnapshot: null,
+      mlLoading: false,
+      mlTfs: { '1m': true, '5m': true, '15m': true, '1h': true, '4h': true, '1d': false },
+      mlHorizonBars: 20,
+      mlTargetR: 2.5,
+      mlDataset: [],
+      mlModel: null
     };
 
     /* ---------------------------------------------------------------------
@@ -596,6 +641,14 @@
         if (bar) updateOhlcLegend(bar);
         updateSubPanesReadoutAtTime(param.time);
         scheduleHeatmapDraw();
+      });
+
+      // Clique / Toque em qualquer candle para Inspeção Multi-TF & Coleta Machine Learning
+      STATE.chart.subscribeClick((param) => {
+        if (!param || !param.time) return;
+        const mlPanelVisible = !document.getElementById('side-panel-ml')?.classList.contains('hidden');
+        if (!STATE.mlClickMode && !mlPanelVisible) return;
+        inspectCandleForMl(param.time);
       });
 
       STATE.chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
@@ -1030,6 +1083,16 @@
             combined.push({ time: h.time, position: 'aboveBar', color: '#38bdf8', shape: 'circle', text: `HFT${h.value}` });
           }
         }
+      }
+
+      if (STATE.mlSelectedTime) {
+        combined.push({
+          time: STATE.mlSelectedTime,
+          position: 'aboveBar',
+          color: '#38bdf8',
+          shape: 'arrowDown',
+          text: '🧬 VELA ML'
+        });
       }
 
       // Lightweight Charts exige tempos únicos ou ordenados estritamente em setMarkers
@@ -2896,12 +2959,979 @@
           ? 'side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]'
           : 'side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white';
       });
-      ['ai', 'chat', 'walls', 'signals', 'watchlist'].forEach((t) => {
+      ['ai', 'chat', 'ml', 'walls', 'signals', 'watchlist'].forEach((t) => {
         document.getElementById(`side-panel-${t}`)?.classList.toggle('hidden', t !== tabName);
       });
       if (tabName === 'chat') {
         window.EncryptosChartAIChat?.openChatAndAsk?.();
       }
+      if (tabName === 'ml') {
+        STATE.mlClickMode = true;
+        syncMlHeaderBtn();
+        renderMlSidebar();
+      }
+    }
+
+    /* ---------------------------------------------------------------------
+     * I. INSPETOR MULTI-TF POR VELA & LABORATÓRIO MACHINE LEARNING (ZERO LOOK-AHEAD)
+     * --------------------------------------------------------------------- */
+    const ML_DATASET_KEY = 'eq_ml_candle_dataset_v1';
+    const ML_MODEL_KEY = 'eq_ml_trained_model_v1';
+    const ML_ALL_TFS = ['1m', '5m', '15m', '1h', '4h', '1d'];
+    const TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+
+    const ML_FEATURE_KEYS = [
+      'base_rsi', 'base_ema_score', 'base_exp_usd', 'base_exp_btc',
+      'base_tps_ratio', 'base_trd_lvl', 'base_range_lvl', 'base_cvd_imb',
+      'base_upper_wick', 'base_lower_wick', 'base_dist_base_atr', 'base_in_box',
+      'oi_chg_4', 'lsr_val', 'lsr_chg_4',
+      'mtf_ema_align_avg', 'mtf_rsi_avg', 'mtf_exp_btc_avg', 'mtf_range_max', 'mtf_tps_ratio_max'
+    ];
+
+    const ML_FEATURE_LABELS = {
+      base_rsi: 'RSI Vela Base',
+      base_ema_score: 'Alinhamento EMAs Base',
+      base_exp_usd: 'Inclinação EXP USD',
+      base_exp_btc: 'Força vs BTC (EXP_BTC)',
+      base_tps_ratio: 'Salto de TPS vs Basal',
+      base_trd_lvl: 'Trades Level (HFT)',
+      base_range_lvl: 'Compressão Range (R0-R5)',
+      base_cvd_imb: 'Saldo Agressor CVD (%)',
+      base_upper_wick: 'Pavio Superior (%)',
+      base_lower_wick: 'Pavio Inferior (%)',
+      base_dist_base_atr: 'Distância da Base (ATR)',
+      base_in_box: 'Dentro da Caixa Decisão',
+      oi_chg_4: 'Variação Open Interest (%)',
+      lsr_val: 'Long/Short Ratio (LSR)',
+      lsr_chg_4: 'Variação LSR (%)',
+      mtf_ema_align_avg: 'Confluência EMAs Multi-TF',
+      mtf_rsi_avg: 'Média RSI Multi-TF',
+      mtf_exp_btc_avg: 'Força Relativa BTC Multi-TF',
+      mtf_range_max: 'Maior Range R4/R5 Multi-TF',
+      mtf_tps_ratio_max: 'Maior Explosão TPS Multi-TF'
+    };
+
+    function loadMlStorage() {
+      try {
+        const ds = JSON.parse(localStorage.getItem(ML_DATASET_KEY) || '[]');
+        if (Array.isArray(ds)) STATE.mlDataset = ds;
+      } catch (_) {}
+      try {
+        const mdl = JSON.parse(localStorage.getItem(ML_MODEL_KEY) || 'null');
+        if (mdl && Array.isArray(mdl.weights)) STATE.mlModel = mdl;
+      } catch (_) {}
+    }
+
+    function saveMlDataset() {
+      try {
+        localStorage.setItem(ML_DATASET_KEY, JSON.stringify(STATE.mlDataset.slice(-1500)));
+      } catch (_) {}
+    }
+
+    function syncMlHeaderBtn() {
+      const btn = document.getElementById('btn-open-ml-tab');
+      if (!btn) return;
+      btn.className = STATE.mlClickMode
+        ? 'px-2.5 py-1.5 rounded-xl bg-[#38bdf8] text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition'
+        : 'px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/20 hover:bg-[#38bdf8]/30 border border-[#38bdf8]/50 text-[#38bdf8] font-mono text-[11px] font-extrabold transition';
+      btn.textContent = STATE.mlClickMode ? '🧬 Clique Vela: ON' : '🧬 ML Vela';
+    }
+
+    function calcArrEma(vals, per) {
+      if (!vals.length) return [];
+      const k = 2 / (per + 1);
+      const out = new Array(vals.length);
+      let e = vals[0];
+      for (let i = 0; i < vals.length; i++) {
+        e = i === 0 ? vals[i] : vals[i] * k + e * (1 - k);
+        out[i] = e;
+      }
+      return out;
+    }
+
+    function calcSingleTfSnapshot(candles, btcCandles, tfKey, isBtcSym) {
+      if (!Array.isArray(candles) || candles.length < 15) return null;
+      const tfSec = TF_SECONDS[tfKey] || 900;
+      const last = candles[candles.length - 1];
+      const closes = candles.map((x) => x.close);
+      const e9 = calcArrEma(closes, 9);
+      const e21 = calcArrEma(closes, 21);
+      const e50 = calcArrEma(closes, Math.min(50, closes.length));
+      const n = candles.length - 1;
+
+      // RSI(14)
+      let avgG = 0, avgL = 0;
+      for (let i = 1; i <= n; i++) {
+        const d = closes[i] - closes[i - 1];
+        const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+        if (i <= 14) { avgG = (avgG * (i - 1) + g) / i; avgL = (avgL * (i - 1) + l) / i; }
+        else { avgG = (avgG * 13 + g) / 14; avgL = (avgL * 13 + l) / 14; }
+      }
+      const rsi = Number((avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL)).toFixed(2));
+
+      // ATR(14)
+      let atr = Math.max(last.high - last.low, last.close * 0.002);
+      for (let i = Math.max(1, n - 14); i <= n; i++) {
+        const tr = Math.max(candles[i].high - candles[i].low, Math.abs(candles[i].high - candles[i - 1].close), Math.abs(candles[i].low - candles[i - 1].close));
+        atr = (atr * 13 + tr) / 14;
+      }
+
+      const emaScore = (last.close > e9[n] ? 2 : -2) + (e9[n] > e21[n] ? 2 : -2) + (e21[n] > e50[n] ? 2 : -2);
+      const expUsd = Number((((e9[n] - e21[n]) / Math.max(1e-9, e21[n])) * 1000).toFixed(2));
+
+      // EXP_BTC pareado no mesmo TF até o mesmo segundo
+      let expBtc = 0;
+      if (!isBtcSym && Array.isArray(btcCandles) && btcCandles.length >= 15) {
+        const btcMap = new Map(btcCandles.map((b) => [b.time, b.close]));
+        let lastB = btcCandles[0].close || 1;
+        const ratios = candles.map((bar) => {
+          if (btcMap.has(bar.time)) lastB = btcMap.get(bar.time);
+          return bar.close / Math.max(1e-9, lastB);
+        });
+        const rf = calcArrEma(ratios, 6);
+        const rs = calcArrEma(ratios, 18);
+        expBtc = Number((((rf[n] - rs[n]) / Math.max(1e-9, rs[n])) * 1000).toFixed(2));
+      }
+
+      // TPS, Salto vs Basal e Trades Level
+      const calcTps = (b) => {
+        const trd = b.trades > 0 ? b.trades : Math.round((b.volume / Math.max(1e-9, b.close)) * 0.25);
+        return trd / tfSec;
+      };
+      const tpsNow = Number(calcTps(last).toFixed(2));
+      let baseSum = 0, baseCnt = 0;
+      for (let i = Math.max(0, n - 18); i < n; i++) { baseSum += calcTps(candles[i]); baseCnt++; }
+      const baseTps = Math.max(0.15, baseCnt ? baseSum / baseCnt : tpsNow);
+      const tpsRatio = Number((tpsNow / baseTps).toFixed(2));
+      const trdLvl = tpsRatio >= 3.2 ? 5 : tpsRatio >= 2.4 ? 4 : tpsRatio >= 1.8 ? 3 : tpsRatio >= 1.45 ? 2 : tpsRatio >= 1.2 ? 1 : 0;
+
+      // Range Level (R0-R5) & Caixa de Decisão
+      const w10 = candles.slice(Math.max(0, n - 10), n);
+      const w36 = candles.slice(Math.max(0, n - 36), n + 1);
+      const boxHigh = w10.length ? Math.max(...w10.map((x) => x.high)) : last.high;
+      const boxLow = w10.length ? Math.min(...w10.map((x) => x.low)) : last.low;
+      const span10 = Math.max(...candles.slice(Math.max(0, n - 10), n + 1).map((x) => x.high)) - Math.min(...candles.slice(Math.max(0, n - 10), n + 1).map((x) => x.low));
+      const span36 = Math.max(1e-9, Math.max(...w36.map((x) => x.high)) - Math.min(...w36.map((x) => x.low)));
+      const comp = span10 / span36;
+      const rangeLvl = comp <= 0.25 ? 5 : comp <= 0.35 ? 4 : comp <= 0.46 ? 3 : comp <= 0.60 ? 2 : comp <= 0.75 ? 1 : 0;
+      const inBox = (rangeLvl >= 3) && last.close <= boxHigh * 1.0005 && last.close >= boxLow * 0.9995 ? 1 : 0;
+
+      // CVD Agressor (4 velas) e Pavios
+      let sumDelta4 = 0, sumVol4 = 0;
+      for (let i = Math.max(0, n - 3); i <= n; i++) {
+        const v = Math.max(candles[i].volume, 1e-9);
+        const buy = Number.isFinite(candles[i].takerBuyVol) && candles[i].takerBuyVol > 0 ? candles[i].takerBuyVol : v * (candles[i].close >= candles[i].open ? 0.54 : 0.46);
+        sumDelta4 += (2 * buy - v);
+        sumVol4 += v;
+      }
+      const cvdImbPct = Number(((sumDelta4 / Math.max(1e-9, sumVol4)) * 100).toFixed(2));
+      const barSpan = Math.max(last.high - last.low, last.close * 0.0002);
+      const upperWickPct = Number((((last.high - Math.max(last.open, last.close)) / barSpan) * 100).toFixed(1));
+      const lowerWickPct = Number((((Math.min(last.open, last.close) - last.low) / barSpan) * 100).toFixed(1));
+      const distBaseAtr = Number(((last.close - boxLow) / Math.max(1e-9, atr)).toFixed(2));
+
+      return {
+        tf: tfKey,
+        close: last.close,
+        chgBarPct: Number((((last.close - last.open) / Math.max(1e-9, last.open)) * 100).toFixed(2)),
+        emaScore,
+        rsi,
+        atr,
+        expUsd,
+        expBtc,
+        tpsNow,
+        tpsRatio,
+        trdLvl,
+        rangeLvl,
+        inBox,
+        boxHigh,
+        boxLow,
+        cvdImbPct,
+        upperWickPct,
+        lowerWickPct,
+        distBaseAtr
+      };
+    }
+
+    function computeForwardOutcomeOnChart(barIdx, atrRef) {
+      const c = STATE.candles;
+      const cur = c[barIdx];
+      const horizon = STATE.mlHorizonBars || 20;
+      const targetR = STATE.mlTargetR || 2.5;
+      if (!cur || barIdx >= c.length - 2) {
+        return { available: false, barsAhead: 0, mfePct: 0, maePct: 0, retHorizonPct: 0, label: null, outcomeTag: 'AO VIVO (Sem Futuro)' };
+      }
+
+      const entry = cur.close;
+      const low4 = Math.min(...c.slice(Math.max(0, barIdx - 3), barIdx + 1).map((x) => x.low));
+      const risk = Math.max(entry * 0.004, Math.min(entry * 0.025, Math.max(atrRef || entry * 0.008, entry - low4 + (atrRef || 0) * 0.15)));
+      const stopPrice = entry - risk;
+      const targetPrice = entry + risk * targetR + entry * 0.0015; // Já compensa 0,15% de taxas!
+
+      let maxHigh = entry, minLow = entry;
+      let hitTargetFirst = false, hitStopFirst = false;
+      const endIdx = Math.min(c.length - 1, barIdx + horizon);
+
+      for (let k = barIdx + 1; k <= endIdx; k++) {
+        if (c[k].high > maxHigh) maxHigh = c[k].high;
+        if (c[k].low < minLow) minLow = c[k].low;
+        if (!hitTargetFirst && !hitStopFirst) {
+          if (c[k].low <= stopPrice) hitStopFirst = true;
+          else if (c[k].high >= targetPrice) hitTargetFirst = true;
+        }
+      }
+
+      const mfePct = Number((((maxHigh - entry) / entry) * 100).toFixed(2));
+      const maePct = Number((((minLow - entry) / entry) * 100).toFixed(2));
+      const retHorizonPct = Number((((c[endIdx].close - entry) / entry) * 100 - 0.15).toFixed(2));
+      const label = hitTargetFirst ? 1 : (hitStopFirst ? 0 : (retHorizonPct >= ((risk / entry) * 100 * 1.3) ? 1 : 0));
+
+      return {
+        available: true,
+        barsAhead: endIdx - barIdx,
+        entry,
+        stopPrice,
+        targetPrice,
+        mfePct,
+        maePct,
+        retHorizonPct,
+        label,
+        outcomeTag: label === 1 ? `✅ EXPLODIU (+${targetR}R / MFE +${mfePct}%)` : `❌ FALHOU / STOP (MAE ${maePct}%)`
+      };
+    }
+
+    function buildFlatMlFeatureVector(baseSnap, tfMap, oiChg4, lsrVal, lsrChg4) {
+      const activeSnaps = Object.values(tfMap).filter(Boolean);
+      const avg = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+      return {
+        base_rsi: baseSnap.rsi,
+        base_ema_score: baseSnap.emaScore,
+        base_exp_usd: baseSnap.expUsd,
+        base_exp_btc: baseSnap.expBtc,
+        base_tps_ratio: baseSnap.tpsRatio,
+        base_trd_lvl: baseSnap.trdLvl,
+        base_range_lvl: baseSnap.rangeLvl,
+        base_cvd_imb: baseSnap.cvdImbPct,
+        base_upper_wick: baseSnap.upperWickPct,
+        base_lower_wick: baseSnap.lowerWickPct,
+        base_dist_base_atr: baseSnap.distBaseAtr,
+        base_in_box: baseSnap.inBox,
+        oi_chg_4: Number.isFinite(oiChg4) ? Number(oiChg4.toFixed(3)) : 0,
+        lsr_val: Number.isFinite(lsrVal) ? Number(lsrVal.toFixed(3)) : 1.5,
+        lsr_chg_4: Number.isFinite(lsrChg4) ? Number(lsrChg4.toFixed(3)) : 0,
+        mtf_ema_align_avg: Number(avg(activeSnaps.map((s) => s.emaScore)).toFixed(2)),
+        mtf_rsi_avg: Number(avg(activeSnaps.map((s) => s.rsi)).toFixed(2)),
+        mtf_exp_btc_avg: Number(avg(activeSnaps.map((s) => s.expBtc)).toFixed(2)),
+        mtf_range_max: activeSnaps.length ? Math.max(...activeSnaps.map((s) => s.rangeLvl)) : baseSnap.rangeLvl,
+        mtf_tps_ratio_max: activeSnaps.length ? Math.max(...activeSnaps.map((s) => s.tpsRatio)) : baseSnap.tpsRatio
+      };
+    }
+
+    function predictWithMlModel(featureVec) {
+      const m = STATE.mlModel;
+      if (!m || !Array.isArray(m.weights) || !featureVec) return null;
+      let z = m.bias || 0;
+      for (let j = 0; j < ML_FEATURE_KEYS.length; j++) {
+        const k = ML_FEATURE_KEYS[j];
+        const raw = Number(featureVec[k]) || 0;
+        const mean = m.means[j] || 0;
+        const std = m.stds[j] || 1;
+        const norm = (raw - mean) / std;
+        z += (m.weights[j] || 0) * norm;
+      }
+      const prob = 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, z))));
+      return Number((prob * 100).toFixed(1));
+    }
+
+    async function inspectCandleForMl(barTimeSec) {
+      const idx = STATE.candles.findIndex((x) => x.time === barTimeSec);
+      if (idx === -1) return;
+
+      STATE.mlSelectedTime = barTimeSec;
+      STATE.mlLoading = true;
+      applyChartMarkers();
+      renderMlSidebar();
+
+      const sym = STATE.symbol;
+      const isBtc = sym === 'BTCUSDT';
+      const baseTf = STATE.tf;
+      const baseSec = TF_SECONDS[baseTf] || 900;
+      // Fim exato da vela selecionada (impede olhar 1 milissegundo sequer no futuro!)
+      const candleCloseMs = (barTimeSec + baseSec) * 1000 - 1;
+
+      const selectedTfs = ML_ALL_TFS.filter((t) => STATE.mlTfs[t]);
+      if (!selectedTfs.includes(baseTf)) selectedTfs.push(baseTf);
+
+      const mapRawKl = (k) => ({
+        time: Math.floor(Number(k[0]) / 1000),
+        open: parseFloat(k[1]), high: parseFloat(k[2]), low: parseFloat(k[3]), close: parseFloat(k[4]),
+        volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
+        trades: Number(k[8]) || 0,
+        takerBuyVol: parseFloat(k[10]) || parseFloat(k[7]) * 0.5
+      });
+
+      const tfSnapshots = {};
+
+      await Promise.all(selectedTfs.map(async (tfKey) => {
+        // Para o próprio TF do gráfico aberto, fatia localmente até idx (instantâneo)
+        if (tfKey === baseTf && idx >= 36) {
+          const localSlice = STATE.candles.slice(Math.max(0, idx - 55), idx + 1);
+          const localBtc = STATE.btcCandles.filter((b) => b.time <= barTimeSec).slice(-56);
+          tfSnapshots[tfKey] = calcSingleTfSnapshot(localSlice, localBtc, tfKey, isBtc);
+          return;
+        }
+        const [coinRaw, btcRaw] = await Promise.all([
+          fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tfKey}&endTime=${candleCloseMs}&limit=55`),
+          isBtc ? Promise.resolve(null) : fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tfKey}&endTime=${candleCloseMs}&limit=55`)
+        ]);
+        const coinKl = Array.isArray(coinRaw) ? coinRaw.map(mapRawKl) : [];
+        const btcKl = isBtc ? coinKl : (Array.isArray(btcRaw) ? btcRaw.map(mapRawKl) : []);
+        if (coinKl.length >= 15) {
+          tfSnapshots[tfKey] = calcSingleTfSnapshot(coinKl, btcKl, tfKey, isBtc);
+        }
+      }));
+
+      // Alinha OI e LSR históricos exatamente até o fechamento da vela clicada
+      const oiBefore = (STATE.oiPoints || []).filter((p) => p.time <= barTimeSec + baseSec);
+      const lsrBefore = (STATE.lsrPoints || []).filter((p) => p.time <= barTimeSec + baseSec);
+
+      let oiNow = oiBefore.length ? oiBefore[oiBefore.length - 1].value : null;
+      let oiPrev4 = oiBefore.length >= 5 ? oiBefore[oiBefore.length - 5].value : null;
+      let lsrNow = lsrBefore.length ? lsrBefore[lsrBefore.length - 1].value : null;
+      let lsrPrev4 = lsrBefore.length >= 5 ? lsrBefore[lsrBefore.length - 5].value : null;
+
+      // Caso a vela clicada seja mais antiga que o cache em memória, consulta com endTime na Binance
+      if (oiNow === null) {
+        const period = baseTf === '1m' ? '5m' : (['5m', '15m', '1h', '4h', '1d'].includes(baseTf) ? baseTf : '15m');
+        const [oiHist, lsrHist] = await Promise.all([
+          fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${period}&endTime=${candleCloseMs}&limit=8`),
+          fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${period}&endTime=${candleCloseMs}&limit=8`)
+        ]);
+        if (Array.isArray(oiHist) && oiHist.length) {
+          oiNow = parseFloat(oiHist[oiHist.length - 1].sumOpenInterestValue || oiHist[oiHist.length - 1].sumOpenInterest);
+          if (oiHist.length >= 5) oiPrev4 = parseFloat(oiHist[oiHist.length - 5].sumOpenInterestValue || oiHist[oiHist.length - 5].sumOpenInterest);
+        }
+        if (Array.isArray(lsrHist) && lsrHist.length) {
+          lsrNow = parseFloat(lsrHist[lsrHist.length - 1].longShortRatio);
+          if (lsrHist.length >= 5) lsrPrev4 = parseFloat(lsrHist[lsrHist.length - 5].longShortRatio);
+        }
+      }
+
+      const oiChg4 = (oiNow && oiPrev4) ? ((oiNow - oiPrev4) / oiPrev4) * 100 : null;
+      const lsrChg4 = (lsrNow && lsrPrev4) ? ((lsrNow - lsrPrev4) / lsrPrev4) * 100 : null;
+
+      // Verifica se há minuto correspondente no Timeline 1m importado
+      const tlRows = STATE.timelineMap[sym] || [];
+      const tlMatch = tlRows.find((r) => Math.abs(r.time - barTimeSec) <= Math.max(60, baseSec / 2)) || null;
+
+      const baseSnap = tfSnapshots[baseTf] || Object.values(tfSnapshots)[0];
+      if (tlMatch && baseSnap) {
+        if (tlMatch.tps > 0) baseSnap.tpsNow = tlMatch.tps;
+        if (tlMatch.trdLvl > baseSnap.trdLvl) baseSnap.trdLvl = tlMatch.trdLvl;
+      }
+
+      const outcome = computeForwardOutcomeOnChart(idx, baseSnap?.atr || STATE.candles[idx].close * 0.008);
+      const features = baseSnap ? buildFlatMlFeatureVector(baseSnap, tfSnapshots, oiChg4, lsrNow, lsrChg4) : null;
+      const mlProb = features ? predictWithMlModel(features) : null;
+
+      // Conta quantas confluências objetivas estavam acesas naquele exato candle
+      const confluences = [];
+      if (baseSnap) {
+        if (oiChg4 !== null && oiChg4 > 0.05) confluences.push(`🟢 OI Entrando (+${oiChg4.toFixed(2)}%)`);
+        if (lsrChg4 !== null && lsrChg4 < -0.04) confluences.push(`🟢 LSR Caindo (${lsrChg4.toFixed(2)}%)`);
+        if (baseSnap.tpsRatio >= 1.4 || baseSnap.trdLvl >= 1) confluences.push(`⚡ Salto TPS ${baseSnap.tpsRatio}x (Lvl ${baseSnap.trdLvl})`);
+        if (baseSnap.expUsd > 0 && (isBtc || baseSnap.expBtc > 0)) confluences.push('💪 Forte vs USD & BTC');
+        if (baseSnap.cvdImbPct >= 2.2) confluences.push(`💥 CVD Comprador (+${baseSnap.cvdImbPct}%)`);
+        if (features?.mtf_range_max >= 4) confluences.push(`📦 Causa Intensa R${features.mtf_range_max} em Multi-TF`);
+        if (features?.mtf_ema_align_avg >= 2.5) confluences.push('🌐 EMAs Multi-TF Alinhadas em Alta');
+        if (baseSnap.upperWickPct >= 42) confluences.push(`⚠️ Pavio Rejeição Topo (${baseSnap.upperWickPct}%)`);
+      }
+
+      STATE.mlSelectedSnapshot = {
+        id: `${sym}_${baseTf}_${barTimeSec}`,
+        symbol: sym,
+        baseTf,
+        time: barTimeSec,
+        isoTime: new Date(barTimeSec * 1000).toISOString(),
+        localTime: new Date(barTimeSec * 1000).toLocaleString('pt-BR'),
+        price: STATE.candles[idx].close,
+        oiNow,
+        oiChg4,
+        lsrNow,
+        lsrChg4,
+        tfSnapshots,
+        features,
+        outcome,
+        confluences,
+        mlProb
+      };
+
+      STATE.mlLoading = false;
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) {
+        renderMlWorkspaceModal();
+      }
+      showToast(`🧬 Vela ${new Date(barTimeSec * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} analisada em ${ Object.keys(tfSnapshots).length } TFs!`, 'ok');
+    }
+
+    function saveSelectedCandleToMlDataset(forcedLabel = null) {
+      const snap = STATE.mlSelectedSnapshot;
+      if (!snap || !snap.features) {
+        showToast('Clique em uma vela do gráfico primeiro.', 'info');
+        return;
+      }
+      const label = forcedLabel !== null ? forcedLabel : (snap.outcome?.label ?? 0);
+      const row = {
+        id: snap.id,
+        symbol: snap.symbol,
+        tf: snap.baseTf,
+        time: snap.time,
+        isoTime: snap.isoTime,
+        price: snap.price,
+        label: Number(label),
+        mfePct: snap.outcome?.mfePct ?? 0,
+        maePct: snap.outcome?.maePct ?? 0,
+        retHorizonPct: snap.outcome?.retHorizonPct ?? 0,
+        features: { ...snap.features }
+      };
+      STATE.mlDataset = [row, ...STATE.mlDataset.filter((x) => x.id !== row.id)];
+      saveMlDataset();
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) renderMlWorkspaceModal();
+      showToast(`➕ Amostra salva (${label === 1 ? 'WIN=1' : 'LOSS=0'})! Total: ${STATE.mlDataset.length} velas.`, 'ok');
+    }
+
+    function autoMineChartForMlDataset() {
+      const c = STATE.candles;
+      if (!c || c.length < 65) {
+        showToast('Carregue pelo menos 65 velas no gráfico para minerar.', 'err');
+        return;
+      }
+      const sym = STATE.symbol;
+      const isBtc = sym === 'BTCUSDT';
+      const tf = STATE.tf;
+      const tfSec = TF_SECONDS[tf] || 900;
+      const horizon = STATE.mlHorizonBars || 20;
+      let added = 0;
+
+      // Pré-indexa OI e LSR locais para alinhamento rápido sem travar o iPhone
+      const oiPts = STATE.oiPoints || [];
+      const lsrPts = STATE.lsrPoints || [];
+      let oiPtr = 0, lsrPtr = 0;
+      const existingIds = new Set(STATE.mlDataset.map((x) => x.id));
+
+      for (let i = 40; i < c.length - horizon - 1; i += 2) {
+        const bar = c[i];
+        const id = `${sym}_${tf}_${bar.time}`;
+        if (existingIds.has(id)) continue;
+
+        const slice = c.slice(i - 40, i + 1);
+        const btcSlice = isBtc ? slice : STATE.btcCandles.filter((b) => b.time <= bar.time).slice(-41);
+        const baseSnap = calcSingleTfSnapshot(slice, btcSlice, tf, isBtc);
+        if (!baseSnap) continue;
+
+        // Filtra momentos minimamente ativos ou em compressão para não poluir com ruído morto da madrugada
+        if (baseSnap.tpsRatio < 1.05 && baseSnap.rangeLvl < 3 && Math.abs(baseSnap.cvdImbPct) < 1.8) continue;
+
+        while (oiPtr + 1 < oiPts.length && oiPts[oiPtr + 1].time <= bar.time + tfSec) oiPtr++;
+        const oiNow = oiPts[oiPtr]?.value ?? null;
+        const oiPrev4 = oiPtr >= 4 ? oiPts[oiPtr - 4]?.value : null;
+        const oiChg4 = (oiNow && oiPrev4) ? ((oiNow - oiPrev4) / oiPrev4) * 100 : 0;
+
+        while (lsrPtr + 1 < lsrPts.length && lsrPts[lsrPtr + 1].time <= bar.time + tfSec) lsrPtr++;
+        const lsrNow = lsrPts[lsrPtr]?.value ?? 1.5;
+        const lsrPrev4 = lsrPtr >= 4 ? lsrPts[lsrPtr - 4]?.value : null;
+        const lsrChg4 = (lsrNow && lsrPrev4) ? ((lsrNow - lsrPrev4) / lsrPrev4) * 100 : 0;
+
+        // Sintetiza visão macro 4x maior a partir das próprias velas anteriores (zero look-ahead)
+        const macroSlice = c.slice(Math.max(0, i - 55), i + 1);
+        const macroSnap = calcSingleTfSnapshot(macroSlice, btcSlice, tf, isBtc);
+        const feats = buildFlatMlFeatureVector(baseSnap, { [tf]: baseSnap, macro: macroSnap }, oiChg4, lsrNow, lsrChg4);
+        const out = computeForwardOutcomeOnChart(i, baseSnap.atr);
+        if (!out.available) continue;
+
+        STATE.mlDataset.push({
+          id,
+          symbol: sym,
+          tf,
+          time: bar.time,
+          isoTime: new Date(bar.time * 1000).toISOString(),
+          price: bar.close,
+          label: out.label,
+          mfePct: out.mfePct,
+          maePct: out.maePct,
+          retHorizonPct: out.retHorizonPct,
+          features: feats
+        });
+        existingIds.add(id);
+        added++;
+      }
+
+      saveMlDataset();
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) renderMlWorkspaceModal();
+      showToast(`⚡ ${added} velas mineradas de ${sym} (${tf.toUpperCase()})! Dataset: ${STATE.mlDataset.length} amostras.`, 'ok');
+    }
+
+    function trainInBrowserLogisticRegression() {
+      const ds = STATE.mlDataset;
+      if (ds.length < 16) {
+        showToast('Colete ou minere pelo menos 16 amostras antes de treinar o modelo ML.', 'err');
+        return;
+      }
+
+      const posTotal = ds.filter((d) => d.label === 1).length;
+      const negTotal = ds.length - posTotal;
+      if (posTotal < 2 || negTotal < 2) {
+        showToast('O Dataset precisa ter exemplos de WIN (1) e LOSS (0) para aprender.', 'err');
+        return;
+      }
+
+      // Separação Cronológica 75% Treino / 25% Teste Fora da Amostra (OOS)
+      const sorted = [...ds].sort((a, b) => a.time - b.time);
+      const splitIdx = Math.max(10, Math.floor(sorted.length * 0.75));
+      const trainSet = sorted.slice(0, splitIdx);
+      const testSet = sorted.slice(splitIdx);
+
+      const numF = ML_FEATURE_KEYS.length;
+      const means = new Array(numF).fill(0);
+      const stds = new Array(numF).fill(1);
+
+      for (let j = 0; j < numF; j++) {
+        const k = ML_FEATURE_KEYS[j];
+        const vals = trainSet.map((r) => Number(r.features?.[k]) || 0);
+        const m = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const variance = vals.reduce((a, v) => a + (v - m) * (v - m), 0) / vals.length;
+        means[j] = m;
+        stds[j] = Math.sqrt(variance) > 1e-6 ? Math.sqrt(variance) : 1;
+      }
+
+      const normRow = (r) => ML_FEATURE_KEYS.map((k, j) => ((Number(r.features?.[k]) || 0) - means[j]) / stds[j]);
+      const Xtrain = trainSet.map(normRow);
+      const Ytrain = trainSet.map((r) => (r.label === 1 ? 1 : 0));
+
+      // Balanceamento automático de classes + Regressão Logística com Regularização L2
+      const posW = trainSet.length / (2 * Math.max(1, Ytrain.filter((y) => y === 1).length));
+      const negW = trainSet.length / (2 * Math.max(1, Ytrain.filter((y) => y === 0).length));
+
+      const weights = new Array(numF).fill(0);
+      let bias = 0;
+      const lr = 0.08;
+      const l2 = 0.035;
+      const epochs = 320;
+
+      for (let ep = 0; ep < epochs; ep++) {
+        const gradW = new Array(numF).fill(0);
+        let gradB = 0;
+        for (let i = 0; i < Xtrain.length; i++) {
+          let z = bias;
+          for (let j = 0; j < numF; j++) z += weights[j] * Xtrain[i][j];
+          const p = 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, z))));
+          const sampleWeight = Ytrain[i] === 1 ? posW : negW;
+          const err = (p - Ytrain[i]) * sampleWeight;
+          gradB += err;
+          for (let j = 0; j < numF; j++) gradW[j] += err * Xtrain[i][j];
+        }
+        bias -= (lr * gradB) / Xtrain.length;
+        for (let j = 0; j < numF; j++) {
+          weights[j] -= lr * ((gradW[j] / Xtrain.length) + l2 * weights[j]);
+        }
+      }
+
+      const evalSubset = (subset) => {
+        if (!subset.length) return { acc: 0, precision: 0, count: 0 };
+        let correct = 0, tp = 0, fp = 0;
+        for (const r of subset) {
+          const x = normRow(r);
+          let z = bias;
+          for (let j = 0; j < numF; j++) z += weights[j] * x[j];
+          const pred = 1 / (1 + Math.exp(-z)) >= 0.52 ? 1 : 0;
+          if (pred === r.label) correct++;
+          if (pred === 1 && r.label === 1) tp++;
+          if (pred === 1 && r.label === 0) fp++;
+        }
+        return {
+          count: subset.length,
+          acc: Number(((correct / subset.length) * 100).toFixed(1)),
+          precision: (tp + fp) > 0 ? Number(((tp / (tp + fp)) * 100).toFixed(1)) : 0
+        };
+      };
+
+      const trainMetrics = evalSubset(trainSet);
+      const oosMetrics = evalSubset(testSet);
+
+      const rankedFeatures = ML_FEATURE_KEYS.map((k, j) => ({
+        key: k,
+        label: ML_FEATURE_LABELS[k] || k,
+        weight: Number(weights[j].toFixed(4))
+      })).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
+
+      STATE.mlModel = {
+        trainedAt: new Date().toISOString(),
+        sampleCount: ds.length,
+        posTotal,
+        negTotal,
+        means,
+        stds,
+        weights,
+        bias,
+        trainMetrics,
+        oosMetrics,
+        rankedFeatures
+      };
+
+      try { localStorage.setItem(ML_MODEL_KEY, JSON.stringify(STATE.mlModel)); } catch (_) {}
+
+      if (STATE.mlSelectedSnapshot?.features) {
+        STATE.mlSelectedSnapshot.mlProb = predictWithMlModel(STATE.mlSelectedSnapshot.features);
+      }
+
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) renderMlWorkspaceModal();
+      showToast(`🧠 Modelo ML Treinado! Acurácia OOS: ${oosMetrics.acc}% | Precisão: ${oosMetrics.precision}%`, 'ok');
+    }
+
+    function exportMlDatasetFile(format = 'csv') {
+      if (!STATE.mlDataset.length) {
+        showToast('Dataset vazio. Clique em velas ou use Auto-Minerar primeiro.', 'info');
+        return;
+      }
+      if (format === 'json') {
+        const blob = new Blob([JSON.stringify({ model: STATE.mlModel, samples: STATE.mlDataset }, null, 2)], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `encryptos_ml_dataset_${STATE.mlDataset.length}v_${Date.now()}.json`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1200);
+        showToast('⬇️ Dataset + Pesos do Modelo exportados em .JSON!', 'ok');
+        return;
+      }
+
+      const headers = ['id', 'symbol', 'tf', 'iso_time', 'price', ...ML_FEATURE_KEYS, 'mfe_pct', 'mae_pct', 'ret_horizon_pct', 'target_label'];
+      const rows = STATE.mlDataset.map((r) => [
+        r.id, r.symbol, r.tf, r.isoTime, r.price,
+        ...ML_FEATURE_KEYS.map((k) => r.features?.[k] ?? 0),
+        r.mfePct, r.maePct, r.retHorizonPct, r.label
+      ].join(','));
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `encryptos_ml_dataset_${STATE.mlDataset.length}v_${Date.now()}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1200);
+      showToast(`⬇️ ${STATE.mlDataset.length} amostras exportadas em .CSV p/ Python/XGBoost!`, 'ok');
+    }
+
+    function renderMlSidebar() {
+      const box = document.getElementById('side-panel-ml');
+      if (!box) return;
+
+      const snap = STATE.mlSelectedSnapshot;
+      const mdl = STATE.mlModel;
+
+      // Calcula probabilidade ML da vela atual ao vivo caso já exista modelo treinado
+      let liveCandleProb = null;
+      if (mdl && STATE.candles.length >= 42) {
+        const isBtc = STATE.symbol === 'BTCUSDT';
+        const liveBase = calcSingleTfSnapshot(STATE.candles.slice(-45), STATE.btcCandles.slice(-45), STATE.tf, isBtc);
+        if (liveBase) {
+          const oiL = STATE.oiPoints.length >= 5 ? ((STATE.oiPoints[STATE.oiPoints.length - 1].value - STATE.oiPoints[STATE.oiPoints.length - 5].value) / STATE.oiPoints[STATE.oiPoints.length - 5].value) * 100 : 0;
+          const lsrNow = STATE.lsrPoints.length ? STATE.lsrPoints[STATE.lsrPoints.length - 1].value : 1.5;
+          const lsrChg = STATE.lsrPoints.length >= 5 ? ((lsrNow - STATE.lsrPoints[STATE.lsrPoints.length - 5].value) / STATE.lsrPoints[STATE.lsrPoints.length - 5].value) * 100 : 0;
+          liveCandleProb = predictWithMlModel(buildFlatMlFeatureVector(liveBase, { [STATE.tf]: liveBase }, oiL, lsrNow, lsrChg));
+        }
+      }
+
+      box.innerHTML = `
+        <!-- Controle Modo Clique na Vela + Abrir Aba Tela Cheia -->
+        <div class="bg-[#171e28] border border-[#38bdf8]/40 rounded-xl p-2.5 space-y-2">
+          <div class="flex items-center justify-between gap-1">
+            <button type="button" id="btn-ml-toggle-click" class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition ${STATE.mlClickMode ? 'bg-[#38bdf8] text-[#090c10]' : 'bg-[#090c10] text-[#7c8b9e] border border-[#202938]'}">
+              🎯 Clique no Candle: ${STATE.mlClickMode ? 'ON' : 'OFF'}
+            </button>
+            <button type="button" id="btn-ml-open-full" class="px-2.5 py-1 rounded-lg bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/45 text-[#e9d5ff] font-bold text-[10px]">
+              ⤢ Aba Completa ML
+            </button>
+          </div>
+          <div class="text-[9.5px] text-[#7c8b9e]">
+            Toque em <strong class="text-white">qualquer vela</strong> do gráfico para puxar todos os TFs exatos daquele segundo:
+          </div>
+          <div class="flex flex-wrap gap-1">
+            ${ML_ALL_TFS.map((tfk) => `
+              <button type="button" data-ml-tf="${tfk}" class="px-2 py-0.5 rounded border text-[9.5px] font-bold ${STATE.mlTfs[tfk] ? 'bg-[#00d992]/20 text-[#00d992] border-[#00d992]/50' : 'bg-[#090c10] text-[#7c8b9e] border-[#202938]'}">
+                ${tfk.toUpperCase()}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        ${STATE.mlLoading ? `
+          <div class="bg-[#171e28] border border-[#38bdf8]/40 rounded-xl p-4 text-center text-[#38bdf8] animate-pulse">
+            ⏳ Buscando Multi-TF na Binance exatamente até o fechamento da vela...
+          </div>
+        ` : snap ? `
+          <!-- Raio-X da Vela Selecionada -->
+          <div class="bg-[#171e28] border border-[#202938] rounded-xl p-2.5 space-y-2">
+            <div class="flex items-center justify-between">
+              <div>
+                <strong class="text-white text-xs">${snap.symbol} • ${snap.baseTf.toUpperCase()}</strong>
+                <div class="text-[9.5px] text-[#38bdf8]">${snap.localTime} ($${fmtPrice(snap.price)})</div>
+              </div>
+              ${snap.mlProb !== null ? `
+                <div class="text-right">
+                  <div class="text-[8.5px] text-[#7c8b9e]">PROB. ML</div>
+                  <strong class="text-xs ${snap.mlProb >= 62 ? 'text-[#00d992]' : snap.mlProb <= 38 ? 'text-[#ff4d6d]' : 'text-[#f5b700]'}">${snap.mlProb}%</strong>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Tabela Compacta Multi-TF -->
+            <div class="overflow-x-auto bg-[#090c10] rounded-lg border border-[#202938] p-1.5">
+              <table class="w-full text-[9.5px] text-left">
+                <thead>
+                  <tr class="text-[#7c8b9e] border-b border-[#202938]">
+                    <th class="py-1">TF</th><th>EMA</th><th>RSI</th><th>BTC</th><th>TPS</th><th>Rng</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#202938]/50">
+                  ${Object.values(snap.tfSnapshots).filter(Boolean).map((s) => `
+                    <tr>
+                      <td class="py-1 font-bold text-white">${s.tf.toUpperCase()}</td>
+                      <td class="${s.emaScore > 0 ? 'text-[#00d992]' : s.emaScore < 0 ? 'text-[#ff4d6d]' : 'text-[#7c8b9e]'}">${s.emaScore > 0 ? '+' : ''}${s.emaScore}</td>
+                      <td>${s.rsi.toFixed(0)}</td>
+                      <td class="${s.expBtc >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtNum(s.expBtc, 1, true)}</td>
+                      <td class="text-[#38bdf8]">${s.tpsRatio}x</td>
+                      <td class="${s.rangeLvl >= 4 ? 'text-[#f5b700] font-bold' : 'text-[#7c8b9e]'}">R${s.rangeLvl}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Confluências + Desfecho Real Pós-Vela -->
+            <div class="flex flex-wrap gap-1">
+              ${snap.confluences.length ? snap.confluences.map((c) => `<span class="px-1.5 py-0.5 rounded bg-[#090c10] border border-[#202938] text-[9px] text-[#edf2f7]">${c}</span>`).join('') : '<span class="text-[9.5px] text-[#7c8b9e]">Sem confluência forte nesta vela.</span>'}
+            </div>
+
+            <div class="bg-[#090c10] rounded-lg p-2 border border-[#202938] text-[9.5px] space-y-1">
+              <div class="font-bold ${snap.outcome.label === 1 ? 'text-[#00d992]' : snap.outcome.label === 0 ? 'text-[#ff4d6d]' : 'text-[#38bdf8]'}">
+                Pós-Vela (${snap.outcome.barsAhead}v): ${snap.outcome.outcomeTag}
+              </div>
+              ${snap.outcome.available ? `<div class="text-[#7c8b9e]">MFE: <strong class="text-[#00d992]">+${snap.outcome.mfePct}%</strong> · MAE: <strong class="text-[#ff4d6d]">${snap.outcome.maePct}%</strong> · Fecho: <strong>${snap.outcome.retHorizonPct >= 0 ? '+' : ''}${snap.outcome.retHorizonPct}%</strong></div>` : ''}
+            </div>
+
+            <!-- Botões de Rotulagem para o Dataset ML -->
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" data-ml-save="1" class="py-1.5 rounded-lg bg-[#00d992]/20 hover:bg-[#00d992]/30 border border-[#00d992]/50 text-[#00d992] font-bold text-[10px]">
+                ➕ Salvar WIN (1)
+              </button>
+              <button type="button" data-ml-save="0" class="py-1.5 rounded-lg bg-[#ff4d6d]/20 hover:bg-[#ff4d6d]/30 border border-[#ff4d6d]/50 text-[#ff4d6d] font-bold text-[10px]">
+                ➕ Salvar LOSS (0)
+              </button>
+            </div>
+          </div>
+        ` : `
+          <div class="bg-[#090c10] border border-[#202938] rounded-xl p-3 text-[10px] text-[#7c8b9e] text-center">
+            👆 Toque em qualquer candle no gráfico à esquerda para abrir a radiografia Multi-TF daquela vela!
+          </div>
+        `}
+
+        <!-- Painel do Dataset & Modelo Machine Learning -->
+        <div class="bg-[#171e28] border border-[#202938] rounded-xl p-2.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-white text-[10.5px]">🧠 Dataset ML (${STATE.mlDataset.length} velas)</span>
+            ${liveCandleProb !== null ? `<span class="px-1.5 py-0.5 rounded bg-[#090c10] text-[9.5px] font-bold ${liveCandleProb >= 62 ? 'text-[#00d992]' : 'text-[#f5b700]'}">Live: ${liveCandleProb}%</span>` : ''}
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5 text-[10px]">
+            <button type="button" id="btn-side-ml-mine" class="py-1.5 rounded-lg bg-[#f5b700]/20 hover:bg-[#f5b700]/30 border border-[#f5b700]/45 text-[#f5b700] font-bold">
+              ⚡ Minerar Gráfico
+            </button>
+            <button type="button" id="btn-side-ml-train" class="py-1.5 rounded-lg bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold">
+              🧠 Treinar ML
+            </button>
+          </div>
+
+          ${mdl ? `
+            <div class="bg-[#090c10] border border-[#202938] rounded-lg p-2 text-[9.5px] space-y-1">
+              <div class="flex justify-between">
+                <span class="text-[#7c8b9e]">Teste Cego OOS:</span>
+                <strong class="text-[#00d992]">Acc ${mdl.oosMetrics.acc}% · Prec ${mdl.oosMetrics.precision}%</strong>
+              </div>
+              <div class="text-[#38bdf8] font-bold pt-0.5">Top Confluências Aprendidas:</div>
+              ${mdl.rankedFeatures.slice(0, 4).map((f) => `
+                <div class="flex justify-between">
+                  <span class="truncate pr-1 text-[#edf2f7]">${f.label}</span>
+                  <strong class="${f.weight >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${f.weight >= 0 ? '+' : ''}${f.weight.toFixed(2)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <div class="flex items-center justify-between gap-1 pt-0.5 text-[9.5px]">
+            <button type="button" id="btn-side-ml-csv" class="flex-1 py-1 rounded bg-[#090c10] border border-[#202938] text-[#00d992] font-bold">⬇️ Exportar .CSV</button>
+            <button type="button" id="btn-side-ml-clear" class="px-2 py-1 rounded bg-[#090c10] border border-[#202938] text-[#7c8b9e] hover:text-[#ff4d6d]">🗑️</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMlWorkspaceModal() {
+      const body = document.getElementById('ml-ws-body');
+      if (!body) return;
+      const snap = STATE.mlSelectedSnapshot;
+      const mdl = STATE.mlModel;
+      const winsCnt = STATE.mlDataset.filter((x) => x.label === 1).length;
+      const lossCnt = STATE.mlDataset.length - winsCnt;
+
+      body.innerHTML = `
+        <!-- 1. KPIs do Laboratório ML & Configuração Triple-Barrier -->
+        <div class="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <div class="text-[10px] text-[#7c8b9e]">AMOSTRAS COLETADAS</div>
+            <div class="text-lg font-extrabold text-white mt-0.5">${STATE.mlDataset.length}</div>
+            <div class="text-[10px] text-[#00d992]">${winsCnt} WIN (1) <span class="text-[#7c8b9e]">/</span> <span class="text-[#ff4d6d]">${lossCnt} LOSS (0)</span></div>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <div class="text-[10px] text-[#7c8b9e]">ACURÁCIA OOS (25% CEGO)</div>
+            <div class="text-lg font-extrabold text-[#00d992] mt-0.5">${mdl ? mdl.oosMetrics.acc + '%' : '--'}</div>
+            <div class="text-[10px] text-[#7c8b9e]">Treino: ${mdl ? mdl.trainMetrics.acc + '%' : '--'}</div>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <div class="text-[10px] text-[#7c8b9e]">PRECISÃO DE COMPRA ML</div>
+            <div class="text-lg font-extrabold text-[#38bdf8] mt-0.5">${mdl ? mdl.oosMetrics.precision + '%' : '--'}</div>
+            <div class="text-[10px] text-[#7c8b9e]">Regressão Logística L2</div>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <label class="block text-[10px] text-[#7c8b9e] mb-1">HORIZONTE PÓS-VELA</label>
+            <select id="sel-ml-horizon" class="w-full bg-[#090c10] border border-[#202938] rounded-xl px-2.5 py-1.5 text-white font-bold outline-none">
+              ${[12, 20, 32, 48].map((h) => `<option value="${h}" ${STATE.mlHorizonBars === h ? 'selected' : ''}>${h} velas à frente</option>`).join('')}
+            </select>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <label class="block text-[10px] text-[#7c8b9e] mb-1">ALVO TRIPLE-BARRIER</label>
+            <select id="sel-ml-targetr" class="w-full bg-[#090c10] border border-[#202938] rounded-xl px-2.5 py-1.5 text-[#f5b700] font-bold outline-none">
+              ${[2.0, 2.5, 3.0, 4.0].map((r) => `<option value="${r}" ${STATE.mlTargetR === r ? 'selected' : ''}>+${r.toFixed(1)}R antes de -1R</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <!-- 2. Matriz Completa Multi-Timeframe da Vela Selecionada -->
+        <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-xs sm:text-sm font-extrabold text-white">
+                🔬 Matriz Multi-Timeframe Sem Vazamento de Futuro ${snap ? `— ${snap.symbol} (${snap.localTime})` : ''}
+              </h3>
+              <p class="text-[11px] text-[#7c8b9e]">Todos os tempos gráficos abaixo foram consultados exatamente até o milissegundo de fechamento da vela clicada.</p>
+            </div>
+            ${snap ? `
+              <div class="flex items-center gap-2">
+                <button type="button" data-ws-save="1" class="px-3 py-1.5 rounded-xl bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40 font-bold text-[11px]">➕ Rotular WIN (1)</button>
+                <button type="button" data-ws-save="0" class="px-3 py-1.5 rounded-xl bg-[#ff4d6d]/20 text-[#ff4d6d] border border-[#ff4d6d]/40 font-bold text-[11px]">➕ Rotular LOSS (0)</button>
+              </div>
+            ` : ''}
+          </div>
+
+          ${snap ? `
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr class="border-b border-[#202938] bg-[#090c10] text-[10px] text-[#7c8b9e] uppercase">
+                    <th class="py-2.5 px-2.5">TF</th>
+                    <th class="py-2.5 px-2.5">Fechamento</th>
+                    <th class="py-2.5 px-2.5">EMA Score</th>
+                    <th class="py-2.5 px-2.5">RSI (14)</th>
+                    <th class="py-2.5 px-2.5">EXP USD</th>
+                    <th class="py-2.5 px-2.5">EXP BTC</th>
+                    <th class="py-2.5 px-2.5">TPS (Salto)</th>
+                    <th class="py-2.5 px-2.5">Trd Lvl</th>
+                    <th class="py-2.5 px-2.5">Range</th>
+                    <th class="py-2.5 px-2.5">CVD 4v %</th>
+                    <th class="py-2.5 px-2.5">Pavios (Sup/Inf)</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#202938]/60">
+                  ${Object.values(snap.tfSnapshots).filter(Boolean).map((s) => `
+                    <tr class="hover:bg-[#171e28]">
+                      <td class="py-2 px-2.5 font-extrabold text-[#38bdf8]">${s.tf.toUpperCase()}</td>
+                      <td class="py-2 px-2.5 text-white">$${fmtPrice(s.close)} <span class="${s.chgBarPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">(${s.chgBarPct >= 0 ? '+' : ''}${s.chgBarPct}%)</span></td>
+                      <td class="py-2 px-2.5 font-bold ${s.emaScore > 0 ? 'text-[#00d992]' : s.emaScore < 0 ? 'text-[#ff4d6d]' : 'text-[#7c8b9e]'}">${s.emaScore > 0 ? '+' : ''}${s.emaScore}</td>
+                      <td class="py-2 px-2.5">${s.rsi}</td>
+                      <td class="py-2 px-2.5 ${s.expUsd >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtNum(s.expUsd, 2, true)}</td>
+                      <td class="py-2 px-2.5 font-bold ${s.expBtc >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtNum(s.expBtc, 2, true)}</td>
+                      <td class="py-2 px-2.5">${s.tpsNow}/s <strong class="text-[#38bdf8]">(${s.tpsRatio}x)</strong></td>
+                      <td class="py-2 px-2.5 text-[#f5b700] font-bold">Lvl ${s.trdLvl}</td>
+                      <td class="py-2 px-2.5 ${s.rangeLvl >= 4 ? 'text-[#fb923c] font-bold' : 'text-[#edf2f7]'}">R${s.rangeLvl} ${s.inBox ? '📦' : ''}</td>
+                      <td class="py-2 px-2.5 font-bold ${s.cvdImbPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${s.cvdImbPct >= 0 ? '+' : ''}${s.cvdImbPct}%</td>
+                      <td class="py-2 px-2.5 text-[#7c8b9e]">${s.upperWickPct}% / ${s.lowerWickPct}%</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-[#090c10] border border-[#202938] rounded-xl px-3 py-2 text-[11px]">
+              <span>Derivativos no Candle: OI Δ4 = <strong class="${(snap.oiChg4 || 0) >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${snap.oiChg4 !== null ? fmtNum(snap.oiChg4, 2, true) + '%' : 'N/D'}</strong> · LSR = <strong>${snap.lsrNow !== null ? snap.lsrNow.toFixed(2) : 'N/D'}</strong> (${snap.lsrChg4 !== null ? fmtNum(snap.lsrChg4, 2, true) + '%' : '--'})</span>
+              <strong class="${snap.outcome.label === 1 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${snap.outcome.outcomeTag}</strong>
+            </div>
+          ` : `<div class="text-[#7c8b9e] py-4 text-center bg-[#090c10] rounded-xl border border-[#202938]">Volte ao gráfico e toque em qualquer candle para preencher esta matriz Multi-TF, ou clique em <strong>⚡ Auto-Minerar Gráfico</strong> no topo!</div>`}
+        </div>
+
+        <!-- 3. Importância das Variáveis (Feature Importance) + Últimas Amostras do Dataset -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-5 bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-2.5">
+            <h3 class="text-xs font-extrabold text-[#c084fc]">🧬 Pesos Aprendidos pelo Modelo (Feature Importance)</h3>
+            ${mdl ? `
+              <div class="space-y-1.5">
+                ${mdl.rankedFeatures.slice(0, 10).map((f) => {
+                  const pctW = Math.min(100, Math.round(Math.abs(f.weight) * 55));
+                  const pos = f.weight >= 0;
+                  return `
+                    <div class="space-y-0.5 text-[10.5px]">
+                      <div class="flex justify-between"><span class="text-[#edf2f7]">${f.label}</span><strong class="${pos ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${pos ? '+' : ''}${f.weight.toFixed(3)}</strong></div>
+                      <div class="w-full h-1.5 bg-[#090c10] rounded-full overflow-hidden"><div class="h-full ${pos ? 'bg-[#00d992]' : 'bg-[#ff4d6d]'}" style="width:${pctW}%"></div></div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `<div class="text-[#7c8b9e] text-[11px] py-6 text-center">Clique em <strong>⚡ Auto-Minerar Gráfico</strong> e depois em <strong>🧠 Treinar Modelo ML</strong> para descobrir quais indicadores mais explicam as explosões!</div>`}
+          </div>
+
+          <div class="lg:col-span-7 bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-extrabold text-white">🗂️ Amostras Salvas no Dataset (${STATE.mlDataset.length})</h3>
+              <button type="button" id="btn-ws-clear-ds" class="text-[10px] text-[#ff4d6d] hover:underline">Limpar Dataset</button>
+            </div>
+            <div class="overflow-x-auto max-h-72 clean-scroll">
+              <table class="w-full text-left border-collapse text-[10.5px]">
+                <thead>
+                  <tr class="border-b border-[#202938] text-[#7c8b9e]">
+                    <th class="py-1.5 px-2">Ativo/TF</th><th>Horário</th><th>TPS</th><th>BTC</th><th>CVD</th><th>MFE / MAE</th><th>Target Y</th><th>Prob ML</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#202938]/50">
+                  ${STATE.mlDataset.slice(0, 50).map((r) => {
+                    const pr = mdl ? predictWithMlModel(r.features) : null;
+                    return `
+                      <tr>
+                        <td class="py-1.5 px-2 font-bold text-white">${r.symbol} <span class="text-[#7c8b9e]">${r.tf}</span></td>
+                        <td class="py-1.5 px-2 text-[#7c8b9e]">${new Date(r.time * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
+                        <td class="py-1.5 px-2 text-[#38bdf8]">${r.features?.base_tps_ratio ?? '--'}x</td>
+                        <td class="py-1.5 px-2 ${(r.features?.base_exp_btc || 0) >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${r.features?.base_exp_btc ?? '--'}</td>
+                        <td class="py-1.5 px-2">${r.features?.base_cvd_imb ?? '--'}%</td>
+                        <td class="py-1.5 px-2"><span class="text-[#00d992]">+${r.mfePct}%</span> / <span class="text-[#ff4d6d]">${r.maePct}%</span></td>
+                        <td class="py-1.5 px-2 font-extrabold ${r.label === 1 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${r.label === 1 ? '1 (WIN)' : '0 (LOSS)'}</td>
+                        <td class="py-1.5 px-2 font-bold text-[#e9d5ff]">${pr !== null ? pr + '%' : '--'}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
     }
 
     function changeSymbol(rawSym) {
@@ -2943,6 +3973,17 @@
       document.getElementById('btn-run-ai')?.addEventListener('click', runAiIgnitionOptimizer);
       document.getElementById('btn-open-ai-chat')?.addEventListener('click', () => {
         activateSidebarTab('chat', true);
+      });
+      document.getElementById('btn-open-ml-tab')?.addEventListener('click', () => {
+        const mlPanel = document.getElementById('side-panel-ml');
+        const alreadyOpen = mlPanel && !mlPanel.classList.contains('hidden');
+        if (alreadyOpen) {
+          STATE.mlClickMode = !STATE.mlClickMode;
+          syncMlHeaderBtn();
+          renderMlSidebar();
+        } else {
+          activateSidebarTab('ml', true);
+        }
       });
       document.getElementById('btn-refresh')?.addEventListener('click', loadAllData);
       document.getElementById('btn-toggle-ind-drawer')?.addEventListener('click', () => {
@@ -3171,6 +4212,77 @@
         if (btn) changeSymbol(btn.getAttribute('data-wl-sym'));
       });
 
+      // Eventos da Aba Lateral ML + Workspace Tela Cheia ML
+      document.getElementById('side-panel-ml')?.addEventListener('click', (ev) => {
+        if (ev.target.closest('#btn-ml-toggle-click')) {
+          STATE.mlClickMode = !STATE.mlClickMode;
+          syncMlHeaderBtn();
+          renderMlSidebar();
+          return;
+        }
+        if (ev.target.closest('#btn-ml-open-full')) {
+          renderMlWorkspaceModal();
+          document.getElementById('ml-workspace-modal')?.classList.remove('hidden');
+          return;
+        }
+        const tfBtn = ev.target.closest('[data-ml-tf]');
+        if (tfBtn) {
+          const k = tfBtn.getAttribute('data-ml-tf');
+          STATE.mlTfs[k] = !STATE.mlTfs[k];
+          if (STATE.mlSelectedTime) inspectCandleForMl(STATE.mlSelectedTime);
+          else renderMlSidebar();
+          return;
+        }
+        const saveBtn = ev.target.closest('[data-ml-save]');
+        if (saveBtn) {
+          saveSelectedCandleToMlDataset(Number(saveBtn.getAttribute('data-ml-save')));
+          return;
+        }
+        if (ev.target.closest('#btn-side-ml-mine')) { autoMineChartForMlDataset(); return; }
+        if (ev.target.closest('#btn-side-ml-train')) { trainInBrowserLogisticRegression(); return; }
+        if (ev.target.closest('#btn-side-ml-csv')) { exportMlDatasetFile('csv'); return; }
+        if (ev.target.closest('#btn-side-ml-clear')) {
+          STATE.mlDataset = [];
+          STATE.mlModel = null;
+          saveMlDataset();
+          try { localStorage.removeItem(ML_MODEL_KEY); } catch (_) {}
+          renderMlSidebar();
+          showToast('🗑️ Dataset e modelo ML resetados.', 'info');
+        }
+      });
+
+      document.getElementById('btn-close-ml-ws')?.addEventListener('click', () => {
+        document.getElementById('ml-workspace-modal')?.classList.add('hidden');
+      });
+      document.getElementById('btn-ml-mine-chart')?.addEventListener('click', autoMineChartForMlDataset);
+      document.getElementById('btn-ml-train-now')?.addEventListener('click', trainInBrowserLogisticRegression);
+      document.getElementById('btn-ml-export-csv')?.addEventListener('click', () => exportMlDatasetFile('csv'));
+      document.getElementById('btn-ml-export-json')?.addEventListener('click', () => exportMlDatasetFile('json'));
+
+      document.getElementById('ml-ws-body')?.addEventListener('click', (ev) => {
+        const wsSave = ev.target.closest('[data-ws-save]');
+        if (wsSave) { saveSelectedCandleToMlDataset(Number(wsSave.getAttribute('data-ws-save'))); return; }
+        if (ev.target.closest('#btn-ws-clear-ds')) {
+          STATE.mlDataset = [];
+          STATE.mlModel = null;
+          saveMlDataset();
+          try { localStorage.removeItem(ML_MODEL_KEY); } catch (_) {}
+          renderMlWorkspaceModal();
+          renderMlSidebar();
+          showToast('🗑️ Dataset ML limpo.', 'info');
+        }
+      });
+
+      document.getElementById('ml-ws-body')?.addEventListener('change', (ev) => {
+        if (ev.target.id === 'sel-ml-horizon') {
+          STATE.mlHorizonBars = Number(ev.target.value) || 20;
+          if (STATE.mlSelectedTime) inspectCandleForMl(STATE.mlSelectedTime);
+        } else if (ev.target.id === 'sel-ml-targetr') {
+          STATE.mlTargetR = Number(ev.target.value) || 2.5;
+          if (STATE.mlSelectedTime) inspectCandleForMl(STATE.mlSelectedTime);
+        }
+      });
+
       window.addEventListener('resize', () => {
         drawFlowCanvas();
         scheduleHeatmapDraw();
@@ -3235,7 +4347,9 @@
       };
 
       renderEassetsToggleButtons();
+      loadMlStorage();
       renderAiSidebar();
+      renderMlSidebar();
       bindEvents();
       checkUrlTimelineHash();
 
