@@ -14,6 +14,8 @@
 
   <!-- Motor Isolado de Backtest (edite apenas js/backtest-engine.js no iPhone para ajustar regras/alvos!) -->
   <script src="./js/backtest-engine.js"></script>
+  <!-- Copiloto Conversacional Inteligente por Moeda (Microestrutura + Liquidez + LLM Opcional) -->
+  <script src="./js/chart-ai-chat.js"></script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -109,6 +111,9 @@
         </button>
         <button id="btn-run-ai" type="button" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] hover:opacity-95 text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition">
           🤖 Ler com IA
+        </button>
+        <button id="btn-open-ai-chat" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/50 text-[#e9d5ff] font-mono text-[11px] font-extrabold transition">
+          💬 Chat IA
         </button>
         <button id="btn-toggle-ind-drawer" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#edf2f7] transition">
           Indicadores ▾
@@ -239,18 +244,20 @@
     </main>
 
     <!-- PAINEL LATERAL DIREITO -->
-    <aside id="right-sidebar" class="hidden lg:flex flex-col w-[305px] xl:w-[325px] shrink-0 bg-[#11161d] border-l border-[#202938] overflow-hidden z-30 fixed lg:static inset-y-0 right-0 shadow-2xl lg:shadow-none">
-      <div class="flex items-center justify-between px-3 py-2.5 border-b border-[#202938]">
-        <div class="flex items-center gap-1 font-mono text-[11px] font-semibold">
-          <button type="button" data-side-tab="ai" class="side-tab-btn px-2.5 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]">🚀 IA</button>
-          <button type="button" data-side-tab="walls" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Heatmap</button>
-          <button type="button" data-side-tab="signals" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Ignições</button>
-          <button type="button" data-side-tab="watchlist" class="side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Lista</button>
+    <aside id="right-sidebar" class="hidden lg:flex flex-col w-full sm:w-[355px] lg:w-[335px] xl:w-[365px] shrink-0 bg-[#11161d] border-l border-[#202938] overflow-hidden z-30 fixed lg:static inset-y-0 right-0 shadow-2xl lg:shadow-none">
+      <div class="flex items-center justify-between px-2.5 py-2.5 border-b border-[#202938]">
+        <div class="flex items-center gap-1 font-mono text-[10.5px] font-semibold overflow-x-auto clean-scroll">
+          <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]">🚀 IA</button>
+          <button type="button" data-side-tab="chat" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#e9d5ff] hover:text-white">💬 Chat</button>
+          <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Heatmap</button>
+          <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Ignições</button>
+          <button type="button" data-side-tab="watchlist" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Lista</button>
         </div>
-        <button id="btn-close-sidebar" type="button" class="lg:hidden w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] text-xs font-bold">✕</button>
+        <button id="btn-close-sidebar" type="button" class="lg:hidden shrink-0 w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] text-xs font-bold ml-1">✕</button>
       </div>
 
       <div id="side-panel-ai" class="flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
+      <div id="side-panel-chat" class="hidden flex-1 min-h-0 flex flex-col overflow-hidden font-mono text-[11px]"></div>
       <div id="side-panel-walls" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
       <div id="side-panel-signals" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2.5 font-mono text-[11px]"></div>
       <div id="side-panel-watchlist" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2 font-mono text-[11px]"></div>
@@ -1740,6 +1747,7 @@
       applyChartMarkers();
       renderAiPriceLines();
       renderAiSidebar();
+      window.dispatchEvent(new CustomEvent('eq:chart-context-updated', { detail: { symbol: STATE.symbol, tf: STATE.tf } }));
     }
 
     function runAiIgnitionOptimizer() {
@@ -2872,7 +2880,28 @@
 
       connectLiveWs(STATE.symbol, STATE.tf, isSpotOnly);
       window.dispatchEvent(new CustomEvent('eq93:request-liquidity', { detail: { symbol: STATE.symbol } }));
+      window.dispatchEvent(new CustomEvent('eq:chart-context-updated', { detail: { symbol: STATE.symbol, tf: STATE.tf } }));
       setLoading(false);
+    }
+
+    function activateSidebarTab(tabName, openOnMobile = false) {
+      if (openOnMobile) {
+        const sb = document.getElementById('right-sidebar');
+        sb?.classList.remove('hidden');
+        sb?.classList.add('flex');
+      }
+      document.querySelectorAll('.side-tab-btn').forEach((b) => {
+        const isTarget = b.getAttribute('data-side-tab') === tabName;
+        b.className = isTarget
+          ? 'side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]'
+          : 'side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white';
+      });
+      ['ai', 'chat', 'walls', 'signals', 'watchlist'].forEach((t) => {
+        document.getElementById(`side-panel-${t}`)?.classList.toggle('hidden', t !== tabName);
+      });
+      if (tabName === 'chat') {
+        window.EncryptosChartAIChat?.openChatAndAsk?.();
+      }
     }
 
     function changeSymbol(rawSym) {
@@ -2912,6 +2941,9 @@
       });
 
       document.getElementById('btn-run-ai')?.addEventListener('click', runAiIgnitionOptimizer);
+      document.getElementById('btn-open-ai-chat')?.addEventListener('click', () => {
+        activateSidebarTab('chat', true);
+      });
       document.getElementById('btn-refresh')?.addEventListener('click', loadAllData);
       document.getElementById('btn-toggle-ind-drawer')?.addEventListener('click', () => {
         document.getElementById('eassets-drawer')?.classList.toggle('hidden');
@@ -3049,15 +3081,7 @@
 
       document.querySelectorAll('.side-tab-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const tab = btn.getAttribute('data-side-tab');
-          document.querySelectorAll('.side-tab-btn').forEach((b) => {
-            b.className = b === btn
-              ? 'side-tab-btn px-2.5 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]'
-              : 'side-tab-btn px-2.5 py-1 rounded-lg text-[#7c8b9e] hover:text-white';
-          });
-          ['ai', 'walls', 'signals', 'watchlist'].forEach((t) => {
-            document.getElementById(`side-panel-${t}`)?.classList.toggle('hidden', t !== tab);
-          });
+          activateSidebarTab(btn.getAttribute('data-side-tab'), false);
         });
       });
 
@@ -3178,6 +3202,38 @@
     }
 
     async function boot() {
+      // Ponte oficial em tempo real para o Copiloto Conversacional (js/chart-ai-chat.js)
+      window.__EQ_CHART_BRIDGE__ = {
+        getState: () => ({
+          symbol: STATE.symbol,
+          tf: STATE.tf,
+          candles: STATE.candles,
+          btcCandles: STATE.btcCandles,
+          walls: STATE.walls,
+          oiPoints: STATE.oiPoints,
+          lsrPoints: STATE.lsrPoints,
+          fundingRate: STATE.fundingRate,
+          eassetsCoin: STATE.eassetsMap[STATE.symbol] || null,
+          timelineRows: STATE.timelineMap[STATE.symbol] || [],
+          eqhEql: STATE.eqhEql,
+          aiCurrent: STATE.aiCurrent,
+          aiStats: STATE.aiStats
+        }),
+        plotCustomPlan: (plan) => {
+          if (!plan) return;
+          STATE.aiAnalyzed = true;
+          STATE.showAi = true;
+          STATE.aiCurrent = {
+            ...(STATE.aiCurrent || { scoreLong: 70, pillars: { p1: 18, p2: 18, p3: 17, p4: 17 }, reasons: [], strategyName: plan.label || 'Plano Copiloto' }),
+            directTrigger: true,
+            livePlan: plan
+          };
+          syncAiToggleButton();
+          renderAiPriceLines();
+        },
+        toast: showToast
+      };
+
       renderEassetsToggleButtons();
       renderAiSidebar();
       bindEvents();
