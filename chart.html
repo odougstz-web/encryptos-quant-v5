@@ -18,7 +18,7 @@
   <script src="./js/chart-ai-chat.js"></script>
   <!-- Motor de Nuvem Gratuita em Tempo Real (Timeline 1m + Painel eAssets) -->
   <script src="./js/cloud-sync.js"></script>
-
+  
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -139,10 +139,6 @@
       <div class="flex items-center gap-1.5 shrink-0">
         <button id="btn-cloud-sync" type="button" title="Configurar ou sincronizar Timeline &amp; Painel em tempo real na Nuvem" class="px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 font-mono text-[11px] font-extrabold text-[#38bdf8] transition">
           ☁️ Nuvem
-        </button>
-        <button id="btn-auto-pull-tl" type="button" title="Busca automaticamente o Timeline 1m desta moeda no eAssets (Nuvem / PC 2º plano / iPhone Bate-Volta)" class="px-2.5 py-1.5 rounded-xl bg-[#f5b700]/15 hover:bg-[#f5b700]/25 border border-[#f5b700]/45 font-mono text-[11px] font-extrabold text-[#f5b700] transition">
-          ⚡ Auto-TL <span id="tl-count-badge" class="text-[#edf2f7]">(0m)</span>
-        </button>
         <button id="btn-open-eassets-paste" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#38bdf8] transition">
           eAssets <span id="eassets-count-badge" class="text-[#7c8b9e]">(0)</span>
         </button>
@@ -456,6 +452,7 @@
       watchlist: loadWatchlist(),
       ws: null,
 
+      // Estado do Inspetor Multi-TF por Vela & Machine Learning
       mlClickMode: false,
       mlSelectedTime: null,
       mlSelectedSnapshot: null,
@@ -467,6 +464,9 @@
       mlModel: null
     };
 
+    /* ---------------------------------------------------------------------
+- A. UTILITÁRIOS DE UI E REDE
+- --------------------------------------------------------------------- */
     function showToast(msg, tone = 'info') {
       const wrap = document.getElementById('toast-wrap');
       if (!wrap) return;
@@ -519,6 +519,9 @@
       return await loadScriptTag('https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js');
     }
 
+    /* ---------------------------------------------------------------------
+- B. GRÁFICO TRADINGVIEW, EMAS E LEGENDA OHLC
+- --------------------------------------------------------------------- */
     function calcEma(candles, period) {
       if (!candles || !candles.length) return [];
       const k = 2 / (period + 1);
@@ -644,6 +647,7 @@
         scheduleHeatmapDraw();
       });
 
+      // Clique / Toque em qualquer candle para Inspeção Multi-TF & Coleta Machine Learning
       STATE.chart.subscribeClick((param) => {
         if (!param || !param.time) return;
         const mlPanelVisible = !document.getElementById('side-panel-ml')?.classList.contains('hidden');
@@ -679,6 +683,9 @@
       }
     }
 
+    /* ---------------------------------------------------------------------
+- C. LIQUIDEZ MULTI-CORRETORAS + MAPA DE CALOR HD SOBREPOSTO
+- --------------------------------------------------------------------- */
     async function fetchMultiExchangeLiquidity(sym, refPrice) {
       const base = sym.replace(/(USDT|USDC)$/, '');
       const [binPerp, binSpot, bybit, okx] = await Promise.all([
@@ -854,6 +861,9 @@
       renderWallsSidebar(filtered);
     }
 
+    /* ---------------------------------------------------------------------
+- D. EQH/EQL + WYCKOFF OPCIONAL + IGNIÇÃO PURA DE FLUXO NO INÍCIO
+- --------------------------------------------------------------------- */
     function detectEqhEql(candles) {
       if (!candles || candles.length < 20) return { eqHigh: null, eqLow: null, eqHighTouches: 0, eqLowTouches: 0 };
       const slice = candles.slice(-90);
@@ -1089,6 +1099,7 @@
         });
       }
 
+      // Lightweight Charts exige tempos únicos ou ordenados estritamente em setMarkers
       combined.sort((a, b) => a.time - b.time);
       STATE.candleSeries.setMarkers(combined);
     }
@@ -1176,6 +1187,9 @@
         : 'px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
     }
 
+    /* ---------------------------------------------------------------------
+- E. MOTOR IA: IGNIÇÃO EXPLOSIVA NO INÍCIO + SURF DE ONDA PÓS-ENTRADA
+- --------------------------------------------------------------------- */
     const AI_ATOMIC_GATES = [
       { id: 'G_OI_GREEN', label: 'OI Entrando (Verde)', test: (f, s) => s === 'LONG' ? f.oiGreenBull : f.oiGreenBear },
       { id: 'G_LSR_GREEN', label: 'LSR Caindo (Verde)', test: (f, s) => s === 'LONG' ? f.lsrGreenBull : f.lsrGreenBear },
@@ -1806,6 +1820,7 @@
     function runAiIgnitionOptimizer() {
       computeCandleIndicatorSeries();
 
+      // Delega prioritariamente para o motor separado js/backtest-engine.js quando carregado
       if (window.EncryptosBacktestEngine) {
         const extRes = window.EncryptosBacktestEngine.runFullOptimization({
           symbol: STATE.symbol,
@@ -2079,6 +2094,7 @@
       const dz = cur.decisionZone;
       const refRep = STATE.aiRefinementReport;
 
+      // Calcula confluência em tempo real com o Modelo ML caso o usuário já tenha treinado na aba 🧬 ML
       let liveMlBadgeHtml = '';
       if (STATE.mlModel && STATE.candles.length >= 42) {
         const isBtc = STATE.symbol === 'BTCUSDT';
@@ -2229,6 +2245,9 @@
       `;
     }
 
+    /* ---------------------------------------------------------------------
+- F. EASSETS / TIMELINE 1M + 11 SUB-PAINÉIS SINCRONIZADOS
+- --------------------------------------------------------------------- */
     function readEassetsVal(symObj, baseKey, tf) {
       if (!symObj || typeof symObj !== 'object') return null;
       if (baseKey.includes(':') && symObj[baseKey] !== undefined && symObj[baseKey] !== null) {
@@ -2251,14 +2270,6 @@
       return null;
     }
 
-    function updateTimelineBadgeUI() {
-      const el = document.getElementById('tl-count-badge');
-      if (!el) return;
-      const cnt = (STATE.timelineMap[STATE.symbol] || []).length;
-      el.textContent = `(${cnt}m)`;
-      el.className = cnt > 0 ? 'text-[#00d992] font-bold' : 'text-[#edf2f7]';
-    }
-
     function ingestTimelinePack(pack) {
       if (!pack || !Array.isArray(pack.rows) || !pack.rows.length) return false;
       const sym = normSym(pack.symbol || STATE.symbol);
@@ -2270,7 +2281,6 @@
         if (r && Number.isFinite(r.time) && Number.isFinite(r.price)) mapByTime.set(r.time, r);
       }
       STATE.timelineMap[sym] = Array.from(mapByTime.values()).sort((a, b) => a.time - b.time);
-      updateTimelineBadgeUI();
 
       if (sym === STATE.symbol && STATE.candles.length) {
         computeCandleIndicatorSeries();
@@ -2278,571 +2288,1512 @@
         applyChartMarkers();
         renderIndicatorSubPanes();
         renderSignalsSidebar();
-        if (pack.autoRunAi) {
-          setTimeout(() => runAiIgnitionOptimizer(), 120);
-        }
       }
-      if (!pack.fromCloud && window.EncryptosCloudSync?.isConfigured?.()) {
-        window.EncryptosCloudSync.pushTimelineToCloud(sym, { symbol: sym, rows: STATE.timelineMap[sym] });
-      }
-      showToast(`${pack.fromCloud ? '☁️ Nuvem' : '⚡ Timeline'} ${sym}: ${STATE.timelineMap[sym].length} min sincronizados!`, 'ok');
+      showToast(`⚡ Timeline ${sym}: ${STATE.timelineMap[sym].length} min sincronizados!`, 'ok');
       return true;
     }
 
     function parseRawTimelineTextLines(rawText) {
-      if (!rawText || typeof rawText !== 'string') return [];
-      const lines = rawText.split(/\r?\n/);
+      const lines = String(rawText || '').split(/\r?\n/);
       const rows = [];
       const dtRe = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
-      const parseShort = (tk) => {
+      const parseNum = (tk) => {
         if (!tk) return NaN;
-        const m = String(tk).trim().replace(/,/g, '').replace(/%/g, '').match(/^([+−-]?\d+(?:\.\d+)?)([kKmMbB])?$/);
+        const m = String(tk).replace(/,/g, '').replace(/%/g, '').match(/^([+−-]?\d+(?:\.\d+)?)([kKmMbB])?$/);
         if (!m) return NaN;
         const n = parseFloat(m[1].replace('−', '-'));
         const u = (m[2] || '').toLowerCase();
         return u === 'b' ? n * 1e9 : u === 'm' ? n * 1e6 : u === 'k' ? n * 1e3 : n;
       };
+
       for (const ln of lines) {
         const m = ln.match(dtRe);
         if (!m) continue;
         const dtStr = m[1];
         const tsSec = Math.floor(new Date(dtStr.replace(/\//g, '-').replace(/\s+/, 'T')).getTime() / 1000);
-        if (!Number.isFinite(tsSec) || tsSec <= 0) continue;
+        if (!Number.isFinite(tsSec)) continue;
         const after = ln.slice(ln.indexOf(dtStr) + dtStr.length);
         const chgM = after.match(/([+−-]?\d+(?:\.\d+)?)%/);
         const chgPct = chgM ? parseFloat(chgM[1].replace('−', '-')) : 0;
         const emaDir = /[⌃^▲↑]/.test(after) ? 1 : /[⌄∨▼↓]/.test(after) ? -1 : 0;
         const tks = after.replace(/([+−-]?\d+(?:\.\d+)?)%/g, ' ').replace(/[⌃^▲↑⌄∨▼↓—–■▪]/g, ' ').trim().split(/\s+/);
-        const nums = tks.map((t) => ({ raw: t, val: parseShort(t) })).filter((x) => Number.isFinite(x.val));
-        if (nums.length < 6 || nums[0].val <= 0) continue;
+        const nums = tks.map((t) => ({ raw: t, val: parseNum(t) })).filter((x) => Number.isFinite(x.val));
+        if (nums.length < 6) continue;
         const hasLvl = nums.length >= 7 && nums[2].val >= 1 && nums[2].val <= 20 && !/[kKmMbB]/.test(nums[2].raw);
         const off = hasLvl ? 1 : 0;
         rows.push({
-          time: tsSec,
-          price: nums[0].val,
-          chgPct,
-          emaDir,
-          trades: nums[1]?.val ?? 0,
-          trdLvl: hasLvl ? nums[2].val : 0,
-          trdMin: nums[2 + off]?.val ?? 0,
-          tps: nums[3 + off]?.val ?? 0,
-          rsi: nums[4 + off]?.val ?? 50,
-          exp: nums[5 + off]?.val ?? 0,
-          expBtc: nums[6 + off]?.val ?? 0,
-          rangeLvl: 0
+          time: tsSec, dt: dtStr, price: nums[0].val, chgPct, emaDir,
+          trades: nums[1]?.val ?? 0, trdLvl: hasLvl ? nums[2].val : 0,
+          trdMin: nums[2 + off]?.val ?? 0, tps: nums[3 + off]?.val ?? 0,
+          rsi: nums[4 + off]?.val ?? 50, exp: nums[5 + off]?.val ?? 0,
+          expBtc: nums[6 + off]?.val ?? 0, rangeLvl: 0
         });
       }
-      return rows.sort((a, b) => a.time - b.time);
+      return rows;
     }
 
-    function fmtSigned(v, dec = 1, suf = '') {
-      if (!Number.isFinite(v)) return '--';
-      return `${v > 0 ? '+' : ''}${v.toFixed(dec)}${suf}`;
+    function ingestEassetsJson(rawInput) {
+      if (!rawInput) return false;
+      let parsed = null;
+      if (typeof rawInput === 'string') {
+        const trimmed = rawInput.trim();
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch (_) {
+          const tlRows = parseRawTimelineTextLines(trimmed);
+          if (tlRows.length > 0) return ingestTimelinePack({ __timeline: true, symbol: STATE.symbol, rows: tlRows });
+          showToast('Formato inválido. Cole o JSON do eAssets ou texto do Timeline.', 'err');
+          return false;
+        }
+      } else if (typeof rawInput === 'object') {
+        parsed = rawInput;
+      }
+
+      if (!parsed || typeof parsed !== 'object') return false;
+      if (parsed.__timeline || Array.isArray(parsed.rows)) return ingestTimelinePack(parsed);
+
+      const container = (parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)) ? parsed.data : parsed;
+      const skip = new Set(['manifest', 'timestamp', 'exchange', 'setup', 'mode', 'scope', 'symbols', 'limit', 'meta']);
+      let count = 0;
+      for (const [k, v] of Object.entries(container)) {
+        if (skip.has(k.toLowerCase()) || !v || typeof v !== 'object') continue;
+        const sym = normSym(k);
+        if (!sym) continue;
+        STATE.eassetsMap[sym] = v;
+        count++;
+      }
+
+      if (!count) return false;
+      STATE.eassetsMeta = { count, ts: parsed.timestamp || new Date().toISOString() };
+      const badge = document.getElementById('eassets-count-badge');
+      if (badge) badge.textContent = `(${Object.keys(STATE.eassetsMap).length})`;
+
+      computeCandleIndicatorSeries();
+      computeTimelineFlipMarkers();
+      applyChartMarkers();
+      renderEassetsChartOverlay();
+      renderIndicatorSubPanes();
+      renderWatchlist();
+      showToast(`✅ eAssets sincronizado (${count} moedas)! Toque em "🤖 Ler com IA".`, 'ok');
+      return true;
+    }
+
+    function renderEassetsToggleButtons() {
+      const bar = document.getElementById('eassets-toggles-bar');
+      if (!bar) return;
+      bar.innerHTML = EASSETS_METRICS.map((m) => {
+        const on = Boolean(STATE.eassetsToggles[m.key]);
+        const cls = on ? m.color : 'text-[#7c8b9e] border-[#202938] bg-[#090c10]';
+        return `<button type="button" data-eas-key="${m.key}" class="px-2 py-1 rounded-lg border transition ${cls}">${m.label}</button>`;
+      }).join('');
+    }
+
+    function renderEassetsChartOverlay() {
+      const hud = document.getElementById('eassets-chart-hud');
+      if (!hud) return;
+      const symObj = STATE.eassetsMap[STATE.symbol];
+      if (!STATE.showHud || !symObj) {
+        hud.classList.add('hidden');
+        return;
+      }
+      hud.classList.remove('hidden');
+      const pills = [];
+      for (const m of EASSETS_METRICS) {
+        if (!STATE.eassetsToggles[m.key]) continue;
+        let val = null;
+        if (m.key === 'daily') val = readEassetsVal(symObj, 'price_change', '1d');
+        else if (m.key === 'oi') val = readEassetsVal(symObj, 'oi_trend', STATE.tf);
+        else val = readEassetsVal(symObj, m.key, STATE.tf);
+        if (val !== null) pills.push(`<span class="px-2 py-0.5 rounded border backdrop-blur-md ${m.color}">${m.label}: <strong>${fmtNum(val, 2, true)}</strong></span>`);
+      }
+      hud.innerHTML = `<div class="flex flex-wrap gap-1">${pills.join('')}</div>`;
+    }
+
+    function calcRsiSeries(candles, period = 14) {
+      const out = [];
+      if (!candles.length) return out;
+      let avgGain = 0, avgLoss = 0;
+      for (let i = 0; i < candles.length; i++) {
+        if (i === 0) { out.push({ time: candles[i].time, value: 50 }); continue; }
+        const diff = candles[i].close - candles[i - 1].close;
+        const gain = diff > 0 ? diff : 0;
+        const loss = diff < 0 ? -diff : 0;
+        if (i <= period) {
+          avgGain = (avgGain * (i - 1) + gain) / i;
+          avgLoss = (avgLoss * (i - 1) + loss) / i;
+        } else {
+          avgGain = (avgGain * (period - 1) + gain) / period;
+          avgLoss = (avgLoss * (period - 1) + loss) / period;
+        }
+        const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+        out.push({ time: candles[i].time, value: Number((100 - 100 / (1 + rs)).toFixed(2)) });
+      }
+      return out;
+    }
+
+    function computeCandleIndicatorSeries() {
+      const c = STATE.candles;
+      if (!c || c.length < 5) { STATE.computedSeries = {}; return; }
+
+      const tfSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+      const tfSec = tfSecMap[STATE.tf] || 900;
+
+      const e9 = calcEma(c, 9);
+      const e21 = calcEma(c, 21);
+      const e50 = calcEma(c, 50);
+      const e100 = calcEma(c, 100);
+      const rsiArr = calcRsiSeries(c, 14);
+
+      const btcByTime = new Map();
+      for (const b of STATE.btcCandles || []) btcByTime.set(b.time, b.close);
+      let lastBtc = STATE.btcCandles?.[0]?.close || 1;
+      const ratioSeries = c.map((bar) => {
+        if (btcByTime.has(bar.time)) lastBtc = btcByTime.get(bar.time);
+        return { time: bar.time, close: STATE.symbol === 'BTCUSDT' ? bar.close : bar.close / Math.max(1e-9, lastBtc) };
+      });
+      const rEmaFast = calcEma(ratioSeries, 6);
+      const rEmaSlow = calcEma(ratioSeries, 18);
+
+      const emaTrendData = [], tpsData = [], trdMinData = [], trdLvlData = [];
+      const expData = [], expBtcData = [], rangeData = [], oiData = [], lsrData = [], dailyData = [];
+
+      let oiPtr = 0, lsrPtr = 0;
+      const oiPts = STATE.oiPoints || [];
+      const lsrPts = STATE.lsrPoints || [];
+
+      for (let i = 0; i < c.length; i++) {
+        const bar = c[i];
+        const t = bar.time;
+
+        let score = (bar.close > e9[i].value ? 2 : -2) + (e9[i].value > e21[i].value ? 2 : -2) + (e21[i].value > e50[i].value ? 1 : -1) + (e50[i].value > e100[i].value ? 1 : -1);
+        emaTrendData.push({ time: t, value: score, color: score >= 2 ? '#00d992' : score <= -2 ? '#ff4d6d' : '#7c8b9e' });
+
+        const rawTrades = bar.trades > 0 ? bar.trades : Math.round((bar.volume / Math.max(1e-9, bar.close)) * 0.25);
+        const tps = Number((rawTrades / tfSec).toFixed(2));
+        tpsData.push({ time: t, value: tps, color: bar.close >= bar.open ? 'rgba(56,189,248,0.75)' : 'rgba(255,77,109,0.65)' });
+        trdMinData.push({ time: t, value: Math.round((rawTrades / tfSec) * 60) });
+
+        let baseSum = 0, cnt = 0;
+        for (let k = Math.max(0, i - 20); k < i; k++) { baseSum += tpsData[k].value; cnt++; }
+        const baseTps = cnt > 0 ? Math.max(0.2, baseSum / cnt) : Math.max(0.2, tps);
+        const ratio = tps / baseTps;
+        const lvl = ratio >= 3.2 ? 5 : ratio >= 2.4 ? 4 : ratio >= 1.8 ? 3 : ratio >= 1.45 ? 2 : ratio >= 1.2 ? 1 : 0;
+        trdLvlData.push({ time: t, value: lvl, color: lvl >= 3 ? '#f5b700' : lvl >= 1 ? '#38bdf8' : '#243042' });
+
+        const expUsd = ((e9[i].value - e21[i].value) / Math.max(1e-9, e21[i].value)) * 1000;
+        expData.push({ time: t, value: Number(expUsd.toFixed(2)), color: expUsd >= 0 ? '#00d992' : '#ff4d6d' });
+
+        const expBtc = STATE.symbol === 'BTCUSDT' ? 0 : ((rEmaFast[i].value - rEmaSlow[i].value) / Math.max(1e-9, rEmaSlow[i].value)) * 1000;
+        expBtcData.push({ time: t, value: Number(expBtc.toFixed(2)), color: expBtc >= 0 ? '#00d992' : '#ff4d6d' });
+
+        if (i >= 20) {
+          const w12 = c.slice(i - 12, i + 1);
+          const w40 = c.slice(Math.max(0, i - 40), i + 1);
+          const comp = (Math.max(...w12.map((x) => x.high)) - Math.min(...w12.map((x) => x.low))) / Math.max(1e-9, Math.max(...w40.map((x) => x.high)) - Math.min(...w40.map((x) => x.low)));
+          const rLvl = comp <= 0.24 ? 5 : comp <= 0.34 ? 4 : comp <= 0.45 ? 3 : comp <= 0.58 ? 2 : comp <= 0.72 ? 1 : 0;
+          rangeData.push({ time: t, value: rLvl, color: rLvl >= 5 ? '#ff4d6d' : rLvl === 4 ? '#fb923c' : '#475569' });
+        } else {
+          rangeData.push({ time: t, value: 0, color: '#475569' });
+        }
+
+        while (oiPtr + 1 < oiPts.length && oiPts[oiPtr + 1].time <= t + tfSec) oiPtr++;
+        if (oiPts.length && oiPts[oiPtr].time <= t + tfSec * 2) oiData.push({ time: t, value: oiPts[oiPtr].value });
+
+        while (lsrPtr + 1 < lsrPts.length && lsrPts[lsrPtr + 1].time <= t + tfSec) lsrPtr++;
+        if (lsrPts.length && lsrPts[lsrPtr].time <= t + tfSec * 2) lsrData.push({ time: t, value: lsrPts[lsrPtr].value });
+
+        const prevClose = c[Math.max(0, i - 1)].close;
+        const chgBar = ((bar.close - prevClose) / Math.max(1e-9, prevClose)) * 100;
+        dailyData.push({ time: t, value: Number(chgBar.toFixed(2)), color: chgBar >= 0 ? '#00d992' : '#ff4d6d' });
+      }
+
+      const symObj = STATE.eassetsMap[STATE.symbol];
+      if (symObj && c.length > 0) {
+        const lastIdx = c.length - 1;
+        const ovTps = readEassetsVal(symObj, 'trades_second', STATE.tf);
+        const ovLvl = readEassetsVal(symObj, 'trades_level', STATE.tf);
+        const ovExp = readEassetsVal(symObj, 'exp', STATE.tf);
+        const ovExpBtc = readEassetsVal(symObj, 'exp_btc', STATE.tf);
+        const ovLsr = readEassetsVal(symObj, 'lsr', '5m');
+        if (ovTps !== null) tpsData[lastIdx].value = ovTps;
+        if (ovLvl !== null) trdLvlData[lastIdx].value = ovLvl;
+        if (ovExp !== null) expData[lastIdx].value = ovExp;
+        if (ovExpBtc !== null && STATE.symbol !== 'BTCUSDT') expBtcData[lastIdx].value = ovExpBtc;
+        if (ovLsr !== null && lsrData.length) lsrData[lsrData.length - 1].value = ovLsr;
+      }
+
+      STATE.computedSeries = {
+        ema_trend: { type: 'hist', label: 'EMA Trend (-6 a +6)', data: emaTrendData },
+        rsi: { type: 'line', label: 'RSI (14)', color: '#c084fc', data: rsiArr },
+        trades_second: { type: 'hist', label: 'Trades / Seg (TPS)', data: tpsData },
+        trades_minute: { type: 'line', label: 'Trades / Min', color: '#38bdf8', data: trdMinData },
+        trades_level: { type: 'hist', label: 'Trades Level (Spike HFT)', data: trdLvlData },
+        exp: { type: 'hist', label: 'EXP USD (Inclinação)', data: expData },
+        exp_btc: { type: 'hist', label: 'EXP BTC (Força vs BTC)', data: expBtcData },
+        range_level: { type: 'hist', label: 'Range Level (R0–R5)', data: rangeData },
+        lsr: { type: 'line', label: 'Long/Short Ratio (LSR)', color: '#ff4d6d', data: lsrData },
+        oi: { type: 'line', label: 'Open Interest (USD)', color: '#00d992', data: oiData },
+        daily: { type: 'hist', label: 'Variação % Vela', data: dailyData }
+      };
+    }
+
+    function destroySubCharts() {
+      STATE.subCharts.forEach((entry) => {
+        try { entry.ro?.disconnect(); entry.chart.remove(); } catch (_) {}
+      });
+      STATE.subCharts.clear();
+    }
+
+    function renderIndicatorSubPanes() {
+      const wrap = document.getElementById('eassets-subpanes-wrap');
+      if (!wrap || !window.LightweightCharts) return;
+      destroySubCharts();
+
+      const activeKeys = EASSETS_METRICS.map((m) => m.key).filter((k) => STATE.eassetsToggles[k]);
+      if (!STATE.showSubPanes || !activeKeys.length || !STATE.candles.length) {
+        wrap.classList.add('hidden');
+        wrap.innerHTML = '';
+        return;
+      }
+
+      wrap.classList.remove('hidden');
+      wrap.innerHTML = activeKeys.map((key) => {
+        const cfg = STATE.computedSeries[key];
+        if (!cfg || !cfg.data?.length) return '';
+        const lastV = cfg.data[cfg.data.length - 1]?.value;
+        const disp = key === 'oi' ? fmtUsd(lastV) : fmtNum(lastV, 2, false);
+        return `
+          <div class="px-3 py-1 bg-[#090c10]">
+            <div class="flex items-center justify-between text-[10px] font-mono mb-0.5">
+              <span class="font-semibold text-[#edf2f7]">${cfg.label}: <strong id="sub-val-${key}" class="text-[#38bdf8]">${disp}</strong></span>
+              <button type="button" data-close-pane="${key}" class="text-[#7c8b9e] hover:text-white px-1">✕</button>
+            </div>
+            <div id="sub-mount-${key}" class="w-full h-[64px]"></div>
+          </div>
+        `;
+      }).join('');
+
+      const mainRange = STATE.chart?.timeScale().getVisibleLogicalRange();
+
+      for (const key of activeKeys) {
+        const cfg = STATE.computedSeries[key];
+        const mount = document.getElementById(`sub-mount-${key}`);
+        if (!cfg || !mount || !cfg.data.length) continue;
+
+        const subChart = window.LightweightCharts.createChart(mount, {
+          width: mount.clientWidth || 320,
+          height: 64,
+          layout: { background: { color: '#090c10' }, textColor: '#7c8b9e', fontFamily: '"JetBrains Mono", monospace', fontSize: 9 },
+          grid: { vertLines: { color: 'rgba(32,41,56,0.25)' }, horzLines: { color: 'rgba(32,41,56,0.25)' } },
+          rightPriceScale: { borderColor: '#202938', autoScale: true, scaleMargins: { top: 0.12, bottom: 0.12 } },
+          timeScale: { visible: false },
+          crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal }
+        });
+
+        const series = cfg.type === 'hist'
+          ? subChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false })
+          : subChart.addLineSeries({ color: cfg.color || '#38bdf8', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
+
+        series.setData(cfg.data);
+        if (mainRange) {
+          try { subChart.timeScale().setVisibleLogicalRange(mainRange); } catch (_) {}
+        }
+
+        subChart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+          if (STATE.isSyncingRange || !r || !STATE.chart) return;
+          STATE.isSyncingRange = true;
+          try { STATE.chart.timeScale().setVisibleLogicalRange(r); } catch (_) {}
+          STATE.isSyncingRange = false;
+        });
+
+        const ro = typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(() => {
+              if (mount.clientWidth > 0) subChart.applyOptions({ width: mount.clientWidth });
+            })
+          : null;
+        ro?.observe(mount);
+
+        STATE.subCharts.set(key, { chart: subChart, series, valByTime: new Map(cfg.data.map((d) => [d.time, d.value])), ro });
+      }
+    }
+
+    function updateSubPanesReadoutAtTime(timeSec) {
+      STATE.subCharts.forEach((entry, key) => {
+        const el = document.getElementById(`sub-val-${key}`);
+        if (!el || !entry.valByTime.has(timeSec)) return;
+        const v = entry.valByTime.get(timeSec);
+        el.textContent = key === 'oi' ? fmtUsd(v) : fmtNum(v, 2, false);
+      });
+    }
+
+    /* ---------------------------------------------------------------------
+- G. FLUXO OI × LSR (500 PERÍODOS) + PAINÉIS LATERAIS
+- --------------------------------------------------------------------- */
+    async function fetchDerivativesFlow(sym, tf) {
+      const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
+      const period = periodMap[tf] || '15m';
+
+      const [oiRaw, lsrRaw, prem] = await Promise.all([
+        fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${period}&limit=500`),
+        fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${period}&limit=500`),
+        fetchJson(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`)
+      ]);
+
+      STATE.fundingRate = prem && prem.lastFundingRate !== undefined ? parseFloat(prem.lastFundingRate) : null;
+
+      STATE.oiPoints = Array.isArray(oiRaw)
+        ? oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value))
+        : [];
+
+      STATE.lsrPoints = Array.isArray(lsrRaw)
+        ? lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value))
+        : [];
+
+      STATE.oiSeries = STATE.oiPoints.slice(-60).map((x) => x.value);
+      STATE.lsrSeries = STATE.lsrPoints.slice(-60).map((x) => x.value);
+    }
+
+    function checkBtcRelativeStrength(sym, candles, btcCandles) {
+      const badge = document.getElementById('hdr-btc-badge');
+      STATE.btcHigherLow = false;
+      if (!badge || sym === 'BTCUSDT' || !candles.length || !btcCandles.length) {
+        badge?.classList.add('hidden');
+        return;
+      }
+      const aSlice = candles.slice(-16);
+      const bSlice = btcCandles.slice(-16);
+      if (aSlice.length < 10 || bSlice.length < 10) { badge.classList.add('hidden'); return; }
+
+      const altChg = (aSlice[aSlice.length - 1].close - aSlice[0].close) / aSlice[0].close;
+      const btcChg = (bSlice[bSlice.length - 1].close - bSlice[0].close) / bSlice[0].close;
+      if (altChg > btcChg + 0.004) {
+        STATE.btcHigherLow = true;
+        badge.textContent = `💪 +${((altChg - btcChg) * 100).toFixed(1)}% vs BTC`;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function drawFlowCanvas() {
+      const wrap = document.getElementById('flow-panel-wrap');
+      const canvas = document.getElementById('flow-canvas');
+      const diag = document.getElementById('flow-diagnosis');
+      if (!wrap || !canvas) return;
+
+      wrap.classList.toggle('hidden', !STATE.showFlow);
+      if (!STATE.showFlow) return;
+
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = Math.max(240, rect.width || 320);
+      const h = Math.max(60, rect.height || 74);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const oi = STATE.oiSeries;
+      const lsr = STATE.lsrSeries;
+      const vols = STATE.candles.slice(-60).map((c) => c.volume);
+      const padL = 6, padR = 72, padT = 8, padB = 8;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+
+      if (vols.length > 1) {
+        const maxV = Math.max(...vols, 1);
+        const bw = Math.max(2, (plotW / vols.length) * 0.65);
+        for (let i = 0; i < vols.length; i++) {
+          const bx = padL + (i / (vols.length - 1)) * plotW - bw / 2;
+          const bh = (vols[i] / maxV) * (plotH * 0.52);
+          ctx.fillStyle = vols[i] >= maxV * 0.68 ? 'rgba(56,189,248,0.45)' : 'rgba(36,48,66,0.55)';
+          ctx.fillRect(bx, h - padB - bh, bw, bh);
+        }
+      }
+
+      const drawCurve = (arr, color) => {
+        if (!arr || arr.length < 2) return;
+        const mn = Math.min(...arr), mx = Math.max(...arr), sp = mx - mn || 1;
+        ctx.beginPath();
+        for (let i = 0; i < arr.length; i++) {
+          const x = padL + (i / (arr.length - 1)) * plotW;
+          const y = padT + (1 - (arr[i] - mn) / sp) * plotH;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      };
+
+      drawCurve(oi, '#00d992');
+      drawCurve(lsr, '#ff4d6d');
+
+      const oiPct = oi.length >= 4 && oi[oi.length - 4] > 0 ? ((oi[oi.length - 1] - oi[oi.length - 4]) / oi[oi.length - 4]) * 100 : 0;
+      const lsrLast = lsr.length ? lsr[lsr.length - 1] : 0;
+      const lsrPct = lsr.length >= 4 && lsr[lsr.length - 4] > 0 ? ((lsrLast - lsr[lsr.length - 4]) / lsr[lsr.length - 4]) * 100 : 0;
+
+      ctx.font = '600 9.5px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#00d992';
+      ctx.fillText(`OI ${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(2)}%`, w - padR + 4, 18);
+      ctx.fillStyle = '#ff4d6d';
+      ctx.fillText(`LSR ${lsrLast ? lsrLast.toFixed(2) : '--'}`, w - padR + 4, 34);
+
+      if (diag) {
+        if (oiPct > 0.08 && lsrPct < -0.05) {
+          diag.innerHTML = `<span class="text-[#00d992]">🚀 IGNIÇÃO DE FLUXO: OI Entrando (+${oiPct.toFixed(2)}%) + LSR Caindo (${lsrPct.toFixed(2)}%)</span>`;
+        } else if (oiPct < -0.2 && lsrLast >= 1.9) {
+          diag.innerHTML = `<span class="text-[#ff4d6d]">🩸 RISCO LONG FLUSH: OI Caindo + Varejo Comprado (LSR ${lsrLast.toFixed(2)})</span>`;
+        } else {
+          diag.textContent = `OI: ${oi.length ? fmtUsd(oi[oi.length - 1]) : 'N/D'} (${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(2)}%) · LSR: ${lsrLast ? lsrLast.toFixed(2) : 'N/D'}${STATE.fundingRate !== null ? ` · Fund: ${(STATE.fundingRate * 100).toFixed(4)}%` : ''}`;
+        }
+      }
+    }
+
+    function renderWallsSidebar(filtered) {
+      const box = document.getElementById('side-panel-walls');
+      if (!box) return;
+      const asks = (filtered || []).filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 8);
+      const bids = (filtered || []).filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 8);
+
+      box.innerHTML = `
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-bold text-[#ff4d6d]">🔴 MAIORES PAREDES ACIMA (ALVOS)</div>
+          ${asks.length ? asks.map((w) => `
+            <div class="flex items-center justify-between bg-[#090c10] px-2.5 py-1.5 rounded-lg border border-[#202938]">
+              <span>$${fmtPrice(w.price)} <span class="text-[#ff4d6d] text-[9.5px]">(+${w.distPct.toFixed(1)}%)</span> <span class="text-[#7c8b9e] text-[9px]">${w.mkt}</span></span>
+              <strong class="text-[#f5b700]">${fmtUsd(w.usd)}</strong>
+            </div>
+          `).join('') : '<div class="text-[#7c8b9e] text-[10px]">Nenhuma parede acima neste filtro.</div>'}
+        </div>
+        <div class="space-y-1.5 pt-2">
+          <div class="text-[10px] font-bold text-[#00d992]">🟢 MAIORES PAREDES ABAIXO (DEFESA)</div>
+          ${bids.length ? bids.map((w) => `
+            <div class="flex items-center justify-between bg-[#090c10] px-2.5 py-1.5 rounded-lg border border-[#202938]">
+              <span>$${fmtPrice(w.price)} <span class="text-[#00d992] text-[9.5px]">(${w.distPct.toFixed(1)}%)</span> <span class="text-[#7c8b9e] text-[9px]">${w.mkt}</span></span>
+              <strong class="text-[#f5b700]">${fmtUsd(w.usd)}</strong>
+            </div>
+          `).join('') : '<div class="text-[#7c8b9e] text-[10px]">Nenhuma parede abaixo neste filtro.</div>'}
+        </div>
+      `;
+    }
+
+    function renderSignalsSidebar() {
+      const box = document.getElementById('side-panel-signals');
+      if (!box) return;
+      const list = [...STATE.flipMarkers].reverse();
+      if (!list.length) {
+        box.innerHTML = `<div class="text-[#7c8b9e] text-[11px] bg-[#171e28] p-3 rounded-xl border border-[#202938]">Nenhuma transição explosiva recente neste timeframe.</div>`;
+        return;
+      }
+      box.innerHTML = list.map((f) => {
+        const dt = new Date(f.time * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        return `
+          <div class="bg-[#090c10] border border-[#202938] rounded-xl p-2.5 space-y-1">
+            <div class="flex items-center justify-between">
+              <strong class="${f.side === 'LONG' ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${f.text}</strong>
+              <span class="text-[10px] text-[#7c8b9e]">${dt}</span>
+            </div>
+            <div class="text-[10px] text-[#edf2f7] flex justify-between">
+              <span>Preço: $${fmtPrice(f.price)}</span>
+              <span>EXP: ${fmtNum(f.exp, 1, true)} · BTC: ${fmtNum(f.expBtc, 1, true)}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderWatchlist() {
+      const box = document.getElementById('side-panel-watchlist');
+      if (!box) return;
+      const merged = Array.from(new Set([...STATE.watchlist, ...Object.keys(STATE.eassetsMap).slice(0, 24)]));
+      box.innerHTML = merged.map((sym) => {
+        const eas = STATE.eassetsMap[sym];
+        const tps = eas ? readEassetsVal(eas, 'trades_second', '1m') : null;
+        const expB = eas ? readEassetsVal(eas, 'exp_btc', '5m') : null;
+        return `
+          <button type="button" data-wl-sym="${sym}" class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl border transition ${sym === STATE.symbol ? 'bg-[#171e28] border-[#00d992]/60 text-white' : 'bg-[#090c10] border-[#202938] text-[#edf2f7] hover:border-[#38bdf8]/40'}">
+            <span class="font-bold">${sym}</span>
+            <span class="text-[10px] text-[#7c8b9e]">${tps !== null ? `TPS:${tps}` : ''} ${expB !== null ? `· BTC:${fmtNum(expB, 1, true)}` : ''}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    /* ---------------------------------------------------------------------
+- H. CARREGADOR DE DADOS, WEBSOCKET E EVENTOS DE INTERFACE
+- --------------------------------------------------------------------- */
+    function connectLiveWs(sym, tf, isSpotOnly) {
+      if (STATE.ws) { try { STATE.ws.close(); } catch (_) {} STATE.ws = null; }
+      const url = isSpotOnly
+        ? `wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@kline_${tf}`
+        : `wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}`;
+      try {
+        const ws = new WebSocket(url);
+        STATE.ws = ws;
+        ws.onmessage = (ev) => {
+          try {
+            const k = JSON.parse(ev.data)?.k;
+            if (!k || !STATE.candleSeries) return;
+            const bar = {
+              time: Math.floor(k.t / 1000),
+              open: parseFloat(k.o), high: parseFloat(k.h), low: parseFloat(k.l), close: parseFloat(k.c),
+              volume: parseFloat(k.q) || parseFloat(k.v) * parseFloat(k.c),
+              trades: Number(k.n) || 0, takerBuyVol: parseFloat(k.Q) || 0
+            };
+            STATE.candleSeries.update(bar);
+            STATE.volumeSeries?.update({
+              time: bar.time, value: bar.volume,
+              color: bar.close >= bar.open ? 'rgba(0, 217, 146, 0.35)' : 'rgba(255, 77, 109, 0.35)'
+            });
+
+            if (STATE.candles.length) {
+              const last = STATE.candles[STATE.candles.length - 1];
+              if (last.time === bar.time) STATE.candles[STATE.candles.length - 1] = bar;
+              else if (bar.time > last.time) STATE.candles.push(bar);
+              const first = STATE.candles[0];
+              const chg = ((bar.close - first.open) / Math.max(1e-9, first.open)) * 100;
+              const pEl = document.getElementById('hdr-price');
+              const cEl = document.getElementById('hdr-chg');
+              if (pEl) pEl.textContent = '$' + fmtPrice(bar.close);
+              if (cEl) {
+                cEl.textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+                cEl.className = `text-[11px] font-semibold ${chg >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}`;
+              }
+            }
+            updateOhlcLegend(bar);
+            scheduleHeatmapDraw();
+          } catch (_) {}
+        };
+      } catch (_) {}
+    }
+
+    async function loadAllData() {
+      if (!STATE.candleSeries) return;
+      setLoading(true, `Carregando ${STATE.symbol} (${STATE.tf.toUpperCase()})...`);
+
+      try {
+        if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+          const url = new URL(window.location.href);
+          url.searchParams.set('symbol', STATE.symbol);
+          window.history.replaceState(null, '', url.toString());
+        }
+      } catch (_) {}
+      try { localStorage.setItem('eq_tv_last_sym', STATE.symbol); } catch (_) {}
+
+      const symInput = document.getElementById('sym-input');
+      if (symInput) symInput.value = STATE.symbol;
+
+      const lim = STATE.candleLimit || 500;
+      let raw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=${lim}`);
+      let isSpotOnly = false;
+      if (!Array.isArray(raw) || raw.length < 10) {
+        raw = await fetchJson(`https://api.binance.com/api/v3/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=${lim}`);
+        isSpotOnly = true;
+      }
+
+      if (!Array.isArray(raw) || raw.length < 10) {
+        setLoading(false);
+        showToast(`Par ${STATE.symbol} não encontrado na Binance.`, 'err');
+        return;
+      }
+
+      const mapKline = (k) => ({
+        time: Math.floor(k[0] / 1000),
+        open: parseFloat(k[1]), high: parseFloat(k[2]), low: parseFloat(k[3]), close: parseFloat(k[4]),
+        volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
+        trades: Number(k[8]) || 0,
+        takerBuyVol: parseFloat(k[10]) || (parseFloat(k[7]) * 0.5)
+      });
+
+      STATE.candles = raw.map(mapKline);
+      if (STATE.symbol === 'BTCUSDT') {
+        STATE.btcCandles = STATE.candles;
+      } else {
+        const btcRaw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${STATE.tf}&limit=${lim}`);
+        STATE.btcCandles = Array.isArray(btcRaw) ? btcRaw.map(mapKline) : [];
+      }
+
+      STATE.candleSeries.setData(STATE.candles);
+      STATE.volumeSeries.setData(STATE.candles.map((x) => ({
+        time: x.time, value: x.volume,
+        color: x.close >= x.open ? 'rgba(0, 217, 146, 0.32)' : 'rgba(255, 77, 109, 0.32)'
+      })));
+      STATE.chart.timeScale().fitContent();
+
+      const lastBar = STATE.candles[STATE.candles.length - 1];
+      const firstBar = STATE.candles[0];
+      const chg = ((lastBar.close - firstBar.open) / Math.max(1e-9, firstBar.open)) * 100;
+      const pEl = document.getElementById('hdr-price');
+      const cEl = document.getElementById('hdr-chg');
+      if (pEl) pEl.textContent = '$' + fmtPrice(lastBar.close);
+      if (cEl) {
+        cEl.textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+        cEl.className = `text-[11px] font-semibold ${chg >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}`;
+      }
+      updateOhlcLegend(lastBar);
+
+      const [baseWalls] = await Promise.all([
+        fetchMultiExchangeLiquidity(STATE.symbol, lastBar.close),
+        fetchDerivativesFlow(STATE.symbol, STATE.tf)
+      ]);
+
+      STATE.walls = mergeCoinGlassWalls(baseWalls, STATE.cgPack);
+      checkBtcRelativeStrength(STATE.symbol, STATE.candles, STATE.btcCandles);
+
+      renderEmaOverlay();
+      computeCandleIndicatorSeries();
+      computeTimelineFlipMarkers();
+      renderLiquidityOverlay();
+      renderWyckoffOverlay();
+      renderEassetsChartOverlay();
+      renderIndicatorSubPanes();
+      drawFlowCanvas();
+      renderWatchlist();
+
+      if (STATE.autoReRunAi) {
+        STATE.autoReRunAi = false;
+        runAiIgnitionOptimizer();
+      } else {
+        STATE.aiAnalyzed = false;
+        clearAiPriceLines();
+        syncAiToggleButton();
+        document.getElementById('ai-verdict-pill')?.classList.add('hidden');
+        applyChartMarkers();
+        renderAiSidebar();
+      }
+
+      connectLiveWs(STATE.symbol, STATE.tf, isSpotOnly);
+      window.dispatchEvent(new CustomEvent('eq93:request-liquidity', { detail: { symbol: STATE.symbol } }));
+      window.dispatchEvent(new CustomEvent('eq:chart-context-updated', { detail: { symbol: STATE.symbol, tf: STATE.tf } }));
+      setLoading(false);
     }
 
     function activateSidebarTab(tabName, openOnMobile = false) {
-      const targetTab = tabName || 'ai';
-      const panels = ['ai', 'chat', 'ml', 'walls', 'signals', 'watchlist'];
-      panels.forEach((p) => {
-        document.getElementById(`side-panel-${p}`)?.classList.toggle('hidden', p !== targetTab);
-      });
-
-      document.querySelectorAll('.side-tab-btn').forEach((btn) => {
-        const isAct = btn.getAttribute('data-side-tab') === targetTab;
-        btn.className = isAct
-          ? 'side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992] font-bold'
-          : 'side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white';
-      });
-
-      if (targetTab === 'chat' && window.EncryptosChartAIChat) {
-        window.EncryptosChartAIChat.mountChatPanel();
-        window.EncryptosChartAIChat.openChatAndAsk();
-      } else if (targetTab === 'ml') {
-        renderMlSidebar();
-      }
-
       if (openOnMobile) {
         const sb = document.getElementById('right-sidebar');
         sb?.classList.remove('hidden');
         sb?.classList.add('flex');
       }
+      document.querySelectorAll('.side-tab-btn').forEach((b) => {
+        const isTarget = b.getAttribute('data-side-tab') === tabName;
+        b.className = isTarget
+          ? 'side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]'
+          : 'side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white';
+      });
+      ['ai', 'chat', 'ml', 'walls', 'signals', 'watchlist'].forEach((t) => {
+        document.getElementById(`side-panel-${t}`)?.classList.toggle('hidden', t !== tabName);
+      });
+      if (tabName === 'chat') {
+        window.EncryptosChartAIChat?.openChatAndAsk?.();
+      }
+      if (tabName === 'ml') {
+        STATE.mlClickMode = true;
+        syncMlHeaderBtn();
+        renderMlSidebar();
+      }
     }
 
-    const ML_DS_KEY = 'eq_chart_ml_dataset_v1';
-    const ML_MODEL_KEY = 'eq_chart_ml_model_v1';
+    /* ---------------------------------------------------------------------
+- I. INSPETOR MULTI-TF POR VELA & LABORATÓRIO MACHINE LEARNING (ZERO LOOK-AHEAD)
+- --------------------------------------------------------------------- */
+    const ML_DATASET_KEY = 'eq_ml_candle_dataset_v1';
+    const ML_MODEL_KEY = 'eq_ml_trained_model_v1';
+    const ML_ALL_TFS = ['1m', '5m', '15m', '1h', '4h', '1d'];
+    const TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+
+    const ML_FEATURE_KEYS = [
+      'base_rsi', 'base_ema_score', 'base_exp_usd', 'base_exp_btc',
+      'base_tps_ratio', 'base_trd_lvl', 'base_range_lvl', 'base_cvd_imb',
+      'base_upper_wick', 'base_lower_wick', 'base_dist_base_atr', 'base_in_box',
+      'oi_chg_4', 'lsr_val', 'lsr_chg_4',
+      'mtf_ema_align_avg', 'mtf_rsi_avg', 'mtf_exp_btc_avg', 'mtf_range_max', 'mtf_tps_ratio_max'
+    ];
+
+    const ML_FEATURE_LABELS = {
+      base_rsi: 'RSI Vela Base',
+      base_ema_score: 'Alinhamento EMAs Base',
+      base_exp_usd: 'Inclinação EXP USD',
+      base_exp_btc: 'Força vs BTC (EXP_BTC)',
+      base_tps_ratio: 'Salto de TPS vs Basal',
+      base_trd_lvl: 'Trades Level (HFT)',
+      base_range_lvl: 'Compressão Range (R0-R5)',
+      base_cvd_imb: 'Saldo Agressor CVD (%)',
+      base_upper_wick: 'Pavio Superior (%)',
+      base_lower_wick: 'Pavio Inferior (%)',
+      base_dist_base_atr: 'Distância da Base (ATR)',
+      base_in_box: 'Dentro da Caixa Decisão',
+      oi_chg_4: 'Variação Open Interest (%)',
+      lsr_val: 'Long/Short Ratio (LSR)',
+      lsr_chg_4: 'Variação LSR (%)',
+      mtf_ema_align_avg: 'Confluência EMAs Multi-TF',
+      mtf_rsi_avg: 'Média RSI Multi-TF',
+      mtf_exp_btc_avg: 'Força Relativa BTC Multi-TF',
+      mtf_range_max: 'Maior Range R4/R5 Multi-TF',
+      mtf_tps_ratio_max: 'Maior Explosão TPS Multi-TF'
+    };
 
     function loadMlStorage() {
       try {
-        const ds = JSON.parse(localStorage.getItem(ML_DS_KEY) || '[]');
+        const ds = JSON.parse(localStorage.getItem(ML_DATASET_KEY) || '[]');
         if (Array.isArray(ds)) STATE.mlDataset = ds;
       } catch (_) {}
       try {
-        const md = JSON.parse(localStorage.getItem(ML_MODEL_KEY) || 'null');
-        if (md && Array.isArray(md.weights)) STATE.mlModel = md;
+        const mdl = JSON.parse(localStorage.getItem(ML_MODEL_KEY) || 'null');
+        if (mdl && Array.isArray(mdl.weights)) STATE.mlModel = mdl;
       } catch (_) {}
     }
 
     function saveMlDataset() {
-      try { localStorage.setItem(ML_DS_KEY, JSON.stringify(STATE.mlDataset.slice(0, 300))); } catch (_) {}
-    }
-
-    function calcSingleTfSnapshot(seriesCandles, btcSeries, tfLabel, isBtcSym) {
-      if (!Array.isArray(seriesCandles) || seriesCandles.length < 25) return null;
-      const closes = seriesCandles.map((x) => x.close);
-      const e9 = calcEma(seriesCandles, 9).map((x) => x.value);
-      const e21 = calcEma(seriesCandles, 21).map((x) => x.value);
-      const idx = seriesCandles.length - 1;
-      const cur = seriesCandles[idx];
-      const p9 = e9[idx] || cur.close;
-      const p21 = e21[idx] || cur.close;
-      const emaScore = Number((((p9 - p21) / Math.max(1e-9, p21)) * 1000).toFixed(2));
-
-      let gains = 0, losses = 0;
-      for (let i = Math.max(1, idx - 13); i <= idx; i++) {
-        const d = seriesCandles[i].close - seriesCandles[i - 1].close;
-        if (d > 0) gains += d; else losses += Math.abs(d);
-      }
-      const rsi = Number((100 - 100 / (1 + (gains / Math.max(1e-9, losses)))).toFixed(1));
-
-      let atrSum = 0;
-      for (let i = Math.max(1, idx - 13); i <= idx; i++) {
-        atrSum += Math.max(
-          seriesCandles[i].high - seriesCandles[i].low,
-          Math.abs(seriesCandles[i].high - seriesCandles[i - 1].close),
-          Math.abs(seriesCandles[i].low - seriesCandles[i - 1].close)
-        );
-      }
-      const atr = Math.max(cur.close * 0.0025, atrSum / 14);
-      const w8 = seriesCandles.slice(Math.max(0, idx - 8), idx + 1);
-      const w24 = seriesCandles.slice(Math.max(0, idx - 24), idx + 1);
-      const span8 = Math.max(...w8.map((x) => x.high)) - Math.min(...w8.map((x) => x.low));
-      const span24 = Math.max(1e-9, Math.max(...w24.map((x) => x.high)) - Math.min(...w24.map((x) => x.low)));
-      const rangeCompRatio = Number((span8 / span24).toFixed(2));
-
-      let bUsd = 0, tUsd = 0;
-      for (let i = Math.max(0, idx - 3); i <= idx; i++) {
-        const v = Math.max(seriesCandles[i].volume || 0, 1e-9);
-        const b = Number.isFinite(seriesCandles[i].takerBuyVol) && seriesCandles[i].takerBuyVol > 0 ? seriesCandles[i].takerBuyVol : v * (seriesCandles[i].close >= seriesCandles[i].open ? 0.54 : 0.46);
-        bUsd += b; tUsd += v;
-      }
-      const cvdImbPct = Number((((2 * bUsd - tUsd) / Math.max(1e-9, tUsd)) * 100).toFixed(2));
-
-      let expBtc = 0;
-      if (!isBtcSym && Array.isArray(btcSeries) && btcSeries.length >= 10) {
-        const bLast = btcSeries[btcSeries.length - 1];
-        const bPrev = btcSeries[Math.max(0, btcSeries.length - 7)];
-        const aPrev = seriesCandles[Math.max(0, idx - 6)];
-        const bChg = ((bLast.close - bPrev.close) / Math.max(1e-9, bPrev.close)) * 100;
-        const aChg = ((cur.close - aPrev.close) / Math.max(1e-9, aPrev.close)) * 100;
-        expBtc = Number(((aChg - bChg) * 10).toFixed(2));
-      }
-
-      const sp = Math.max(cur.high - cur.low, cur.close * 0.0002);
-      const upperWickPct = Number((((cur.high - Math.max(cur.open, cur.close)) / sp) * 100).toFixed(0));
-      const lowerWickPct = Number((((Math.min(cur.open, cur.close) - cur.low) / sp) * 100).toFixed(0));
-
-      return {
-        tf: tfLabel,
-        close: cur.close,
-        atr,
-        emaScore,
-        rsi,
-        expBtc,
-        rangeCompRatio,
-        cvdImbPct,
-        upperWickPct,
-        lowerWickPct
-      };
-    }
-
-    function buildFlatMlFeatureVector(baseSnap, tfSnaps, oiChg4Pct, lsrNow, lsrChg4Pct) {
-      const f15 = tfSnaps['15m'] || baseSnap;
-      const f1h = tfSnaps['1h'] || f15;
-      const f5 = tfSnaps['5m'] || baseSnap;
-      return [
-        Math.max(-1, Math.min(1, (baseSnap.rsi - 50) / 25)),
-        Math.max(-1, Math.min(1, (f15.rsi - 50) / 25)),
-        Math.max(-1, Math.min(1, (f1h.rsi - 50) / 25)),
-        Math.max(-1, Math.min(1, baseSnap.emaScore / 15)),
-        Math.max(-1, Math.min(1, f1h.emaScore / 15)),
-        Math.max(-1, Math.min(1, (baseSnap.expBtc || f5.expBtc || 0) / 15)),
-        Math.max(-1, Math.min(1, (f1h.expBtc || 0) / 15)),
-        Math.max(-1, Math.min(1, (oiChg4Pct || 0) / 3)),
-        Math.max(-1, Math.min(1, -(lsrChg4Pct || 0) / 4)),
-        Math.max(-1, Math.min(1, (1.5 - (lsrNow || 1.5)) / 1.2)),
-        Math.max(-1, Math.min(1, (baseSnap.cvdImbPct || 0) / 15)),
-        Math.max(-1, Math.min(1, (0.55 - (baseSnap.rangeCompRatio || 0.5)) * 2.5)),
-        Math.max(-1, Math.min(1, (35 - (baseSnap.upperWickPct || 0)) / 35))
-      ];
-    }
-
-    const ML_FEATURE_LABELS = [
-      'RSI Base (50–70)', 'RSI 15m', 'RSI 1H', 'EMA Tendência Base', 'EMA Tendência 1H',
-      'Força vs BTC (Base/5m)', 'Força vs BTC (1H)', 'OI Entrando (Δ%)', 'LSR Caindo (Δ%)',
-      'LSR Baixo / Squeeze', 'CVD Agressor (%)', 'Compressão Range', 'Sem Pavio Topo Trap'
-    ];
-
-    function predictWithMlModel(vec) {
-      if (!STATE.mlModel || !Array.isArray(STATE.mlModel.weights) || STATE.mlModel.weights.length !== vec.length) return null;
-      let z = STATE.mlModel.bias || 0;
-      for (let i = 0; i < vec.length; i++) z += vec[i] * STATE.mlModel.weights[i];
-      const p = 1 / (1 + Math.exp(-Math.max(-12, Math.min(12, z))));
-      return Math.round(p * 100);
-    }
-
-    function computeTripleBarrierLabel(futureBars, entryPrice, atrVal, targetR = 2.5) {
-      const riskUnit = Math.max(atrVal * 1.1, entryPrice * 0.004);
-      const stopPrice = entryPrice - riskUnit;
-      const targetPrice = entryPrice + riskUnit * targetR;
-      const feeCostPct = 0.15;
-
-      let mfePrice = entryPrice;
-      let maePrice = entryPrice;
-      let label = 0;
-      let hitBarOffset = futureBars.length;
-
-      for (let k = 0; k < futureBars.length; k++) {
-        const fb = futureBars[k];
-        if (fb.high > mfePrice) mfePrice = fb.high;
-        if (fb.low < maePrice) maePrice = fb.low;
-        if (fb.low <= stopPrice) {
-          label = 0;
-          hitBarOffset = k + 1;
-          break;
-        }
-        if (fb.high >= targetPrice) {
-          label = 1;
-          hitBarOffset = k + 1;
-          break;
-        }
-      }
-
-      if (hitBarOffset > futureBars.length && futureBars.length > 0) {
-        const endClose = futureBars[futureBars.length - 1].close;
-        const netPct = ((endClose - entryPrice) / entryPrice) * 100 - feeCostPct;
-        label = netPct >= 0.8 ? 1 : 0;
-      }
-
-      return {
-        label,
-        mfePct: Number((((mfePrice - entryPrice) / entryPrice) * 100).toFixed(2)),
-        maePct: Number((((maePrice - entryPrice) / entryPrice) * 100).toFixed(2)),
-        targetR
-      };
-    }
-
-    async function inspectCandleForMl(candleTimeSec) {
-      const idx = STATE.candles.findIndex((b) => b.time === candleTimeSec);
-      if (idx < 25 || idx >= STATE.candles.length - 2) {
-        showToast('Selecione um candle com histórico anterior e futuro disponível.', 'info');
-        return;
-      }
-
-      STATE.mlSelectedTime = candleTimeSec;
-      STATE.mlLoading = true;
-      applyChartMarkers();
-      renderMlSidebar();
-
-      const targetBar = STATE.candles[idx];
-      const endMs = (targetBar.time + 1) * 1000;
-      const isBtc = STATE.symbol === 'BTCUSDT';
-
-      const baseSlice = STATE.candles.slice(Math.max(0, idx - 80), idx + 1);
-      const btcSlice = STATE.btcCandles.filter((b) => b.time <= targetBar.time).slice(-80);
-      const baseSnap = calcSingleTfSnapshot(baseSlice, btcSlice, STATE.tf, isBtc);
-
-      const selectedTfs = Object.keys(STATE.mlTfs).filter((t) => STATE.mlTfs[t]);
-      const tfSnaps = { [STATE.tf]: baseSnap };
-
-      await Promise.all(selectedTfs.map(async (tKey) => {
-        if (tKey === STATE.tf) return;
-        const rawK = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${STATE.symbol}&interval=${tKey}&endTime=${endMs}&limit=60`);
-        if (Array.isArray(rawK) && rawK.length >= 25) {
-          const parsedK = rawK.map((k) => ({
-            time: Math.floor(Number(k[0]) / 1000),
-            open: parseFloat(k[1]),
-            high: parseFloat(k[2]),
-            low: parseFloat(k[3]),
-            close: parseFloat(k[4]),
-            volume: parseFloat(k[7]) || 0,
-            takerBuyVol: parseFloat(k[10]) || 0
-          }));
-          tfSnaps[tKey] = calcSingleTfSnapshot(parsedK, btcSlice, tKey, isBtc);
-        }
-      }));
-
-      const oiAtT = (STATE.oiPoints || []).filter((p) => p.time <= targetBar.time);
-      const oiLast = oiAtT.length ? oiAtT[oiAtT.length - 1].value : null;
-      const oiPrev = oiAtT.length >= 5 ? oiAtT[oiAtT.length - 5].value : null;
-      const oiChg4Pct = (oiLast && oiPrev) ? Number((((oiLast - oiPrev) / oiPrev) * 100).toFixed(2)) : 0;
-
-      const lsrAtT = (STATE.lsrPoints || []).filter((p) => p.time <= targetBar.time);
-      const lsrNow = lsrAtT.length ? lsrAtT[lsrAtT.length - 1].value : null;
-      const lsrPrev = lsrAtT.length >= 5 ? lsrAtT[lsrAtT.length - 5].value : null;
-      const lsrChg4Pct = (lsrNow && lsrPrev) ? Number((((lsrNow - lsrPrev) / lsrPrev) * 100).toFixed(2)) : 0;
-
-      const futureSlice = STATE.candles.slice(idx + 1, Math.min(STATE.candles.length, idx + 1 + STATE.mlHorizonBars));
-      const outcome = computeTripleBarrierLabel(futureSlice, targetBar.close, baseSnap.atr, STATE.mlTargetR);
-      const vector = buildFlatMlFeatureVector(baseSnap, tfSnaps, oiChg4Pct, lsrNow, lsrChg4Pct);
-      const mlProbPct = predictWithMlModel(vector);
-
-      STATE.mlSelectedSnapshot = {
-        symbol: STATE.symbol,
-        tf: STATE.tf,
-        time: targetBar.time,
-        price: targetBar.close,
-        baseSnap,
-        tfSnaps,
-        oiChg4Pct,
-        lsrNow,
-        lsrChg4Pct,
-        outcome,
-        vector,
-        mlProbPct
-      };
-      STATE.mlLoading = false;
-      renderMlSidebar();
-      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) {
-        renderMlWorkspaceModal();
-      }
-    }
-
-    function saveSelectedCandleToMlDataset(forcedLabel = null) {
-      const snap = STATE.mlSelectedSnapshot;
-      if (!snap || !Array.isArray(snap.vector)) return;
-      const finalLabel = forcedLabel !== null ? forcedLabel : snap.outcome.label;
-      const idKey = `${snap.symbol}_${snap.tf}_${snap.time}`;
-      const record = {
-        id: idKey,
-        symbol: snap.symbol,
-        tf: snap.tf,
-        time: snap.time,
-        price: snap.price,
-        label: finalLabel,
-        mfePct: snap.outcome.mfePct,
-        maePct: snap.outcome.maePct,
-        features: snap.vector
-      };
-      STATE.mlDataset = [record, ...STATE.mlDataset.filter((x) => x.id !== idKey)].slice(0, 300);
-      saveMlDataset();
-      renderMlSidebar();
-      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) {
-        renderMlWorkspaceModal();
-      }
-      showToast(`🧬 Vela salva no Dataset ML (Label ${finalLabel === 1 ? 'WIN 1' : 'LOSS 0'})!`, 'ok');
-    }
-
-    async function autoMineChartForMlDataset() {
-      if (!STATE.candles || STATE.candles.length < 50) {
-        showToast('Aguarde carregar mais velas no gráfico.', 'err');
-        return;
-      }
-      const isBtc = STATE.symbol === 'BTCUSDT';
-      let added = 0;
-      const step = Math.max(2, Math.floor((STATE.candles.length - 35) / 35));
-      for (let i = 26; i < STATE.candles.length - 12; i += step) {
-        const bar = STATE.candles[i];
-        const subC = STATE.candles.slice(Math.max(0, i - 45), i + 1);
-        const subBtc = STATE.btcCandles.filter((b) => b.time <= bar.time).slice(-45);
-        const snap = calcSingleTfSnapshot(subC, subBtc, STATE.tf, isBtc);
-        if (!snap) continue;
-
-        const fut = STATE.candles.slice(i + 1, Math.min(STATE.candles.length, i + 1 + STATE.mlHorizonBars));
-        const lbl = computeTripleBarrierLabel(fut, bar.close, snap.atr, STATE.mlTargetR);
-        const vec = buildFlatMlFeatureVector(snap, { [STATE.tf]: snap }, 0, 1.4, 0);
-        const idKey = `${STATE.symbol}_${STATE.tf}_${bar.time}`;
-
-        if (!STATE.mlDataset.some((x) => x.id === idKey)) {
-          STATE.mlDataset.unshift({
-            id: idKey,
-            symbol: STATE.symbol,
-            tf: STATE.tf,
-            time: bar.time,
-            price: bar.close,
-            label: lbl.label,
-            mfePct: lbl.mfePct,
-            maePct: lbl.maePct,
-            features: vec
-          });
-          added++;
-        }
-      }
-      STATE.mlDataset = STATE.mlDataset.slice(0, 300);
-      saveMlDataset();
-      renderMlSidebar();
-      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) {
-        renderMlWorkspaceModal();
-      }
-      showToast(`⚡ Mineração concluída: +${added} velas rotuladas adicionadas ao Dataset ML!`, 'ok');
-    }
-
-    function trainInBrowserLogisticRegression() {
-      if (!Array.isArray(STATE.mlDataset) || STATE.mlDataset.length < 8) {
-        showToast('Colete ou minere pelo menos 8 velas antes de treinar o modelo.', 'info');
-        return;
-      }
-      const dim = ML_FEATURE_LABELS.length;
-      const weights = new Array(dim).fill(0);
-      let bias = 0;
-      const lr = 0.08;
-      const l2 = 0.01;
-
-      for (let epoch = 0; epoch < 260; epoch++) {
-        for (let r = 0; r < STATE.mlDataset.length; r++) {
-          const row = STATE.mlDataset[r];
-          if (!Array.isArray(row.features) || row.features.length !== dim) continue;
-          let z = bias;
-          for (let j = 0; j < dim; j++) z += row.features[j] * weights[j];
-          const pred = 1 / (1 + Math.exp(-Math.max(-12, Math.min(12, z))));
-          const err = row.label - pred;
-          bias += lr * err;
-          for (let j = 0; j < dim; j++) {
-            weights[j] += lr * (err * row.features[j] - l2 * weights[j]);
-          }
-        }
-      }
-
-      let correct = 0;
-      for (const row of STATE.mlDataset) {
-        let z = bias;
-        for (let j = 0; j < dim; j++) z += row.features[j] * weights[j];
-        const p = 1 / (1 + Math.exp(-Math.max(-12, Math.min(12, z))));
-        if ((p >= 0.5 ? 1 : 0) === row.label) correct++;
-      }
-
-      STATE.mlModel = {
-        weights,
-        bias,
-        samples: STATE.mlDataset.length,
-        accPct: Math.round((correct / STATE.mlDataset.length) * 100),
-        trainedAt: Date.now()
-      };
-      try { localStorage.setItem(ML_MODEL_KEY, JSON.stringify(STATE.mlModel)); } catch (_) {}
-
-      if (STATE.mlSelectedSnapshot) {
-        STATE.mlSelectedSnapshot.mlProbPct = predictWithMlModel(STATE.mlSelectedSnapshot.vector);
-      }
-
-      renderMlSidebar();
-      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) {
-        renderMlWorkspaceModal();
-      }
-      showToast(`🧠 Modelo ML treinado (${STATE.mlModel.samples} velas · Acurácia treino ${STATE.mlModel.accPct}%)!`, 'ok');
-    }
-
-    function exportMlDatasetFile(fmt = 'csv') {
-      if (!STATE.mlDataset.length) {
-        showToast('Dataset ML vazio.', 'info');
-        return;
-      }
-      let content = '';
-      let mime = 'text/csv;charset=utf-8;';
-      let ext = 'csv';
-
-      if (fmt === 'json') {
-        content = JSON.stringify(STATE.mlDataset, null, 2);
-        mime = 'application/json;charset=utf-8;';
-        ext = 'json';
-      } else {
-        const hdr = ['symbol', 'tf', 'timestamp', 'price', 'mfe_pct', 'mae_pct', ...ML_FEATURE_LABELS.map((_, i) => `f${i}`), 'label'].join(',');
-        const lines = STATE.mlDataset.map((r) => [
-          r.symbol, r.tf, r.time, r.price, r.mfePct, r.maePct, ...(r.features || []), r.label
-        ].join(','));
-        content = [hdr, ...lines].join('\n');
-      }
-
-      const blob = new Blob([content], { type: mime });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `ml_candles_${STATE.symbol}_${Date.now()}.${ext}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1200);
-      showToast(`⬇️ Dataset ML exportado (.${ext.toUpperCase()})!`, 'ok');
+      try {
+        localStorage.setItem(ML_DATASET_KEY, JSON.stringify(STATE.mlDataset.slice(-1500)));
+      } catch (_) {}
     }
 
     function syncMlHeaderBtn() {
       const btn = document.getElementById('btn-open-ml-tab');
       if (!btn) return;
-      btn.textContent = STATE.mlClickMode ? '🧬 ML Vela: ATIVO' : '🧬 ML Vela';
+      btn.className = STATE.mlClickMode
+        ? 'px-2.5 py-1.5 rounded-xl bg-[#38bdf8] text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition'
+        : 'px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/20 hover:bg-[#38bdf8]/30 border border-[#38bdf8]/50 text-[#38bdf8] font-mono text-[11px] font-extrabold transition';
+      btn.textContent = STATE.mlClickMode ? '🧬 Clique Vela: ON' : '🧬 ML Vela';
+    }
+
+    function calcArrEma(vals, per) {
+      if (!vals.length) return [];
+      const k = 2 / (per + 1);
+      const out = new Array(vals.length);
+      let e = vals[0];
+      for (let i = 0; i < vals.length; i++) {
+        e = i === 0 ? vals[i] : vals[i] * k + e * (1 - k);
+        out[i] = e;
+      }
+      return out;
+    }
+
+    function calcSingleTfSnapshot(candles, btcCandles, tfKey, isBtcSym) {
+      if (!Array.isArray(candles) || candles.length < 15) return null;
+      const tfSec = TF_SECONDS[tfKey] || 900;
+      const last = candles[candles.length - 1];
+      const closes = candles.map((x) => x.close);
+      const e9 = calcArrEma(closes, 9);
+      const e21 = calcArrEma(closes, 21);
+      const e50 = calcArrEma(closes, Math.min(50, closes.length));
+      const n = candles.length - 1;
+
+      // RSI(14)
+      let avgG = 0, avgL = 0;
+      for (let i = 1; i <= n; i++) {
+        const d = closes[i] - closes[i - 1];
+        const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+        if (i <= 14) { avgG = (avgG * (i - 1) + g) / i; avgL = (avgL * (i - 1) + l) / i; }
+        else { avgG = (avgG * 13 + g) / 14; avgL = (avgL * 13 + l) / 14; }
+      }
+      const rsi = Number((avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL)).toFixed(2));
+
+      // ATR(14)
+      let atr = Math.max(last.high - last.low, last.close * 0.002);
+      for (let i = Math.max(1, n - 14); i <= n; i++) {
+        const tr = Math.max(candles[i].high - candles[i].low, Math.abs(candles[i].high - candles[i - 1].close), Math.abs(candles[i].low - candles[i - 1].close));
+        atr = (atr * 13 + tr) / 14;
+      }
+
+      const emaScore = (last.close > e9[n] ? 2 : -2) + (e9[n] > e21[n] ? 2 : -2) + (e21[n] > e50[n] ? 2 : -2);
+      const expUsd = Number((((e9[n] - e21[n]) / Math.max(1e-9, e21[n])) * 1000).toFixed(2));
+
+      // EXP_BTC pareado no mesmo TF até o mesmo segundo
+      let expBtc = 0;
+      if (!isBtcSym && Array.isArray(btcCandles) && btcCandles.length >= 15) {
+        const btcMap = new Map(btcCandles.map((b) => [b.time, b.close]));
+        let lastB = btcCandles[0].close || 1;
+        const ratios = candles.map((bar) => {
+          if (btcMap.has(bar.time)) lastB = btcMap.get(bar.time);
+          return bar.close / Math.max(1e-9, lastB);
+        });
+        const rf = calcArrEma(ratios, 6);
+        const rs = calcArrEma(ratios, 18);
+        expBtc = Number((((rf[n] - rs[n]) / Math.max(1e-9, rs[n])) * 1000).toFixed(2));
+      }
+
+      // TPS, Salto vs Basal e Trades Level
+      const calcTps = (b) => {
+        const trd = b.trades > 0 ? b.trades : Math.round((b.volume / Math.max(1e-9, b.close)) * 0.25);
+        return trd / tfSec;
+      };
+      const tpsNow = Number(calcTps(last).toFixed(2));
+      let baseSum = 0, baseCnt = 0;
+      for (let i = Math.max(0, n - 18); i < n; i++) { baseSum += calcTps(candles[i]); baseCnt++; }
+      const baseTps = Math.max(0.15, baseCnt ? baseSum / baseCnt : tpsNow);
+      const tpsRatio = Number((tpsNow / baseTps).toFixed(2));
+      const trdLvl = tpsRatio >= 3.2 ? 5 : tpsRatio >= 2.4 ? 4 : tpsRatio >= 1.8 ? 3 : tpsRatio >= 1.45 ? 2 : tpsRatio >= 1.2 ? 1 : 0;
+
+      // Range Level (R0-R5) & Caixa de Decisão
+      const w10 = candles.slice(Math.max(0, n - 10), n);
+      const w36 = candles.slice(Math.max(0, n - 36), n + 1);
+      const boxHigh = w10.length ? Math.max(...w10.map((x) => x.high)) : last.high;
+      const boxLow = w10.length ? Math.min(...w10.map((x) => x.low)) : last.low;
+      const span10 = Math.max(...candles.slice(Math.max(0, n - 10), n + 1).map((x) => x.high)) - Math.min(...candles.slice(Math.max(0, n - 10), n + 1).map((x) => x.low));
+      const span36 = Math.max(1e-9, Math.max(...w36.map((x) => x.high)) - Math.min(...w36.map((x) => x.low)));
+      const comp = span10 / span36;
+      const rangeLvl = comp <= 0.25 ? 5 : comp <= 0.35 ? 4 : comp <= 0.46 ? 3 : comp <= 0.60 ? 2 : comp <= 0.75 ? 1 : 0;
+      const inBox = (rangeLvl >= 3) && last.close <= boxHigh * 1.0005 && last.close >= boxLow * 0.9995 ? 1 : 0;
+
+      // CVD Agressor (4 velas) e Pavios
+      let sumDelta4 = 0, sumVol4 = 0;
+      for (let i = Math.max(0, n - 3); i <= n; i++) {
+        const v = Math.max(candles[i].volume, 1e-9);
+        const buy = Number.isFinite(candles[i].takerBuyVol) && candles[i].takerBuyVol > 0 ? candles[i].takerBuyVol : v * (candles[i].close >= candles[i].open ? 0.54 : 0.46);
+        sumDelta4 += (2 * buy - v);
+        sumVol4 += v;
+      }
+      const cvdImbPct = Number(((sumDelta4 / Math.max(1e-9, sumVol4)) * 100).toFixed(2));
+      const barSpan = Math.max(last.high - last.low, last.close * 0.0002);
+      const upperWickPct = Number((((last.high - Math.max(last.open, last.close)) / barSpan) * 100).toFixed(1));
+      const lowerWickPct = Number((((Math.min(last.open, last.close) - last.low) / barSpan) * 100).toFixed(1));
+      const distBaseAtr = Number(((last.close - boxLow) / Math.max(1e-9, atr)).toFixed(2));
+
+      return {
+        tf: tfKey,
+        close: last.close,
+        chgBarPct: Number((((last.close - last.open) / Math.max(1e-9, last.open)) * 100).toFixed(2)),
+        emaScore,
+        rsi,
+        atr,
+        expUsd,
+        expBtc,
+        tpsNow,
+        tpsRatio,
+        trdLvl,
+        rangeLvl,
+        inBox,
+        boxHigh,
+        boxLow,
+        cvdImbPct,
+        upperWickPct,
+        lowerWickPct,
+        distBaseAtr
+      };
+    }
+
+    function computeForwardOutcomeOnChart(barIdx, atrRef) {
+      const c = STATE.candles;
+      const cur = c[barIdx];
+      const horizon = STATE.mlHorizonBars || 20;
+      const targetR = STATE.mlTargetR || 2.5;
+      if (!cur || barIdx >= c.length - 2) {
+        return { available: false, barsAhead: 0, mfePct: 0, maePct: 0, retHorizonPct: 0, label: null, outcomeTag: 'AO VIVO (Sem Futuro)' };
+      }
+
+      const entry = cur.close;
+      const low4 = Math.min(...c.slice(Math.max(0, barIdx - 3), barIdx + 1).map((x) => x.low));
+      const risk = Math.max(entry * 0.004, Math.min(entry * 0.025, Math.max(atrRef || entry * 0.008, entry - low4 + (atrRef || 0) * 0.15)));
+      const stopPrice = entry - risk;
+      const targetPrice = entry + risk * targetR + entry * 0.0015; // Já compensa 0,15% de taxas!
+
+      let maxHigh = entry, minLow = entry;
+      let hitTargetFirst = false, hitStopFirst = false;
+      const endIdx = Math.min(c.length - 1, barIdx + horizon);
+
+      for (let k = barIdx + 1; k <= endIdx; k++) {
+        if (c[k].high > maxHigh) maxHigh = c[k].high;
+        if (c[k].low < minLow) minLow = c[k].low;
+        if (!hitTargetFirst && !hitStopFirst) {
+          if (c[k].low <= stopPrice) hitStopFirst = true;
+          else if (c[k].high >= targetPrice) hitTargetFirst = true;
+        }
+      }
+
+      const mfePct = Number((((maxHigh - entry) / entry) * 100).toFixed(2));
+      const maePct = Number((((minLow - entry) / entry) * 100).toFixed(2));
+      const retHorizonPct = Number((((c[endIdx].close - entry) / entry) * 100 - 0.15).toFixed(2));
+      const label = hitTargetFirst ? 1 : (hitStopFirst ? 0 : (retHorizonPct >= ((risk / entry) * 100 * 1.3) ? 1 : 0));
+
+      return {
+        available: true,
+        barsAhead: endIdx - barIdx,
+        entry,
+        stopPrice,
+        targetPrice,
+        mfePct,
+        maePct,
+        retHorizonPct,
+        label,
+        outcomeTag: label === 1 ? `✅ EXPLODIU (+${targetR}R / MFE +${mfePct}%)` : `❌ FALHOU / STOP (MAE ${maePct}%)`
+      };
+    }
+
+    function buildFlatMlFeatureVector(baseSnap, tfMap, oiChg4, lsrVal, lsrChg4) {
+      const activeSnaps = Object.values(tfMap).filter(Boolean);
+      const avg = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+      return {
+        base_rsi: baseSnap.rsi,
+        base_ema_score: baseSnap.emaScore,
+        base_exp_usd: baseSnap.expUsd,
+        base_exp_btc: baseSnap.expBtc,
+        base_tps_ratio: baseSnap.tpsRatio,
+        base_trd_lvl: baseSnap.trdLvl,
+        base_range_lvl: baseSnap.rangeLvl,
+        base_cvd_imb: baseSnap.cvdImbPct,
+        base_upper_wick: baseSnap.upperWickPct,
+        base_lower_wick: baseSnap.lowerWickPct,
+        base_dist_base_atr: baseSnap.distBaseAtr,
+        base_in_box: baseSnap.inBox,
+        oi_chg_4: Number.isFinite(oiChg4) ? Number(oiChg4.toFixed(3)) : 0,
+        lsr_val: Number.isFinite(lsrVal) ? Number(lsrVal.toFixed(3)) : 1.5,
+        lsr_chg_4: Number.isFinite(lsrChg4) ? Number(lsrChg4.toFixed(3)) : 0,
+        mtf_ema_align_avg: Number(avg(activeSnaps.map((s) => s.emaScore)).toFixed(2)),
+        mtf_rsi_avg: Number(avg(activeSnaps.map((s) => s.rsi)).toFixed(2)),
+        mtf_exp_btc_avg: Number(avg(activeSnaps.map((s) => s.expBtc)).toFixed(2)),
+        mtf_range_max: activeSnaps.length ? Math.max(...activeSnaps.map((s) => s.rangeLvl)) : baseSnap.rangeLvl,
+        mtf_tps_ratio_max: activeSnaps.length ? Math.max(...activeSnaps.map((s) => s.tpsRatio)) : baseSnap.tpsRatio
+      };
+    }
+
+    function predictWithMlModel(featureVec) {
+      const m = STATE.mlModel;
+      if (!m || !Array.isArray(m.weights) || !featureVec) return null;
+      let z = m.bias || 0;
+      for (let j = 0; j < ML_FEATURE_KEYS.length; j++) {
+        const k = ML_FEATURE_KEYS[j];
+        const raw = Number(featureVec[k]) || 0;
+        const mean = m.means[j] || 0;
+        const std = m.stds[j] || 1;
+        const norm = (raw - mean) / std;
+        z += (m.weights[j] || 0) * norm;
+      }
+      const prob = 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, z))));
+      return Number((prob * 100).toFixed(1));
+    }
+
+    async function inspectCandleForMl(barTimeSec) {
+      const idx = STATE.candles.findIndex((x) => x.time === barTimeSec);
+      if (idx === -1) return;
+
+      STATE.mlSelectedTime = barTimeSec;
+      STATE.mlLoading = true;
+      applyChartMarkers();
+      renderMlSidebar();
+
+      const sym = STATE.symbol;
+      const isBtc = sym === 'BTCUSDT';
+      const baseTf = STATE.tf;
+      const baseSec = TF_SECONDS[baseTf] || 900;
+      // Fim exato da vela selecionada (impede olhar 1 milissegundo sequer no futuro!)
+      const candleCloseMs = (barTimeSec + baseSec) * 1000 - 1;
+
+      const selectedTfs = ML_ALL_TFS.filter((t) => STATE.mlTfs[t]);
+      if (!selectedTfs.includes(baseTf)) selectedTfs.push(baseTf);
+
+      const mapRawKl = (k) => ({
+        time: Math.floor(Number(k[0]) / 1000),
+        open: parseFloat(k[1]), high: parseFloat(k[2]), low: parseFloat(k[3]), close: parseFloat(k[4]),
+        volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
+        trades: Number(k[8]) || 0,
+        takerBuyVol: parseFloat(k[10]) || parseFloat(k[7]) * 0.5
+      });
+
+      const tfSnapshots = {};
+
+      await Promise.all(selectedTfs.map(async (tfKey) => {
+        // Para o próprio TF do gráfico aberto, fatia localmente até idx (instantâneo)
+        if (tfKey === baseTf && idx >= 36) {
+          const localSlice = STATE.candles.slice(Math.max(0, idx - 55), idx + 1);
+          const localBtc = STATE.btcCandles.filter((b) => b.time <= barTimeSec).slice(-56);
+          tfSnapshots[tfKey] = calcSingleTfSnapshot(localSlice, localBtc, tfKey, isBtc);
+          return;
+        }
+        const [coinRaw, btcRaw] = await Promise.all([
+          fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tfKey}&endTime=${candleCloseMs}&limit=55`),
+          isBtc ? Promise.resolve(null) : fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tfKey}&endTime=${candleCloseMs}&limit=55`)
+        ]);
+        const coinKl = Array.isArray(coinRaw) ? coinRaw.map(mapRawKl) : [];
+        const btcKl = isBtc ? coinKl : (Array.isArray(btcRaw) ? btcRaw.map(mapRawKl) : []);
+        if (coinKl.length >= 15) {
+          tfSnapshots[tfKey] = calcSingleTfSnapshot(coinKl, btcKl, tfKey, isBtc);
+        }
+      }));
+
+      // Alinha OI e LSR históricos exatamente até o fechamento da vela clicada
+      const oiBefore = (STATE.oiPoints || []).filter((p) => p.time <= barTimeSec + baseSec);
+      const lsrBefore = (STATE.lsrPoints || []).filter((p) => p.time <= barTimeSec + baseSec);
+
+      let oiNow = oiBefore.length ? oiBefore[oiBefore.length - 1].value : null;
+      let oiPrev4 = oiBefore.length >= 5 ? oiBefore[oiBefore.length - 5].value : null;
+      let lsrNow = lsrBefore.length ? lsrBefore[lsrBefore.length - 1].value : null;
+      let lsrPrev4 = lsrBefore.length >= 5 ? lsrBefore[lsrBefore.length - 5].value : null;
+
+      // Caso a vela clicada seja mais antiga que o cache em memória, consulta com endTime na Binance
+      if (oiNow === null) {
+        const period = baseTf === '1m' ? '5m' : (['5m', '15m', '1h', '4h', '1d'].includes(baseTf) ? baseTf : '15m');
+        const [oiHist, lsrHist] = await Promise.all([
+          fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${period}&endTime=${candleCloseMs}&limit=8`),
+          fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${period}&endTime=${candleCloseMs}&limit=8`)
+        ]);
+        if (Array.isArray(oiHist) && oiHist.length) {
+          oiNow = parseFloat(oiHist[oiHist.length - 1].sumOpenInterestValue || oiHist[oiHist.length - 1].sumOpenInterest);
+          if (oiHist.length >= 5) oiPrev4 = parseFloat(oiHist[oiHist.length - 5].sumOpenInterestValue || oiHist[oiHist.length - 5].sumOpenInterest);
+        }
+        if (Array.isArray(lsrHist) && lsrHist.length) {
+          lsrNow = parseFloat(lsrHist[lsrHist.length - 1].longShortRatio);
+          if (lsrHist.length >= 5) lsrPrev4 = parseFloat(lsrHist[lsrHist.length - 5].longShortRatio);
+        }
+      }
+
+      const oiChg4 = (oiNow && oiPrev4) ? ((oiNow - oiPrev4) / oiPrev4) * 100 : null;
+      const lsrChg4 = (lsrNow && lsrPrev4) ? ((lsrNow - lsrPrev4) / lsrPrev4) * 100 : null;
+
+      // Verifica se há minuto correspondente no Timeline 1m importado
+      const tlRows = STATE.timelineMap[sym] || [];
+      const tlMatch = tlRows.find((r) => Math.abs(r.time - barTimeSec) <= Math.max(60, baseSec / 2)) || null;
+
+      const baseSnap = tfSnapshots[baseTf] || Object.values(tfSnapshots)[0];
+      if (tlMatch && baseSnap) {
+        if (tlMatch.tps > 0) baseSnap.tpsNow = tlMatch.tps;
+        if (tlMatch.trdLvl > baseSnap.trdLvl) baseSnap.trdLvl = tlMatch.trdLvl;
+      }
+
+      const outcome = computeForwardOutcomeOnChart(idx, baseSnap?.atr || STATE.candles[idx].close * 0.008);
+      const features = baseSnap ? buildFlatMlFeatureVector(baseSnap, tfSnapshots, oiChg4, lsrNow, lsrChg4) : null;
+      const mlProb = features ? predictWithMlModel(features) : null;
+
+      // Conta quantas confluências objetivas estavam acesas naquele exato candle
+      const confluences = [];
+      if (baseSnap) {
+        if (oiChg4 !== null && oiChg4 > 0.05) confluences.push(`🟢 OI Entrando (+${oiChg4.toFixed(2)}%)`);
+        if (lsrChg4 !== null && lsrChg4 < -0.04) confluences.push(`🟢 LSR Caindo (${lsrChg4.toFixed(2)}%)`);
+        if (baseSnap.tpsRatio >= 1.4 || baseSnap.trdLvl >= 1) confluences.push(`⚡ Salto TPS ${baseSnap.tpsRatio}x (Lvl ${baseSnap.trdLvl})`);
+        if (baseSnap.expUsd > 0 && (isBtc || baseSnap.expBtc > 0)) confluences.push('💪 Forte vs USD & BTC');
+        if (baseSnap.cvdImbPct >= 2.2) confluences.push(`💥 CVD Comprador (+${baseSnap.cvdImbPct}%)`);
+        if (features?.mtf_range_max >= 4) confluences.push(`📦 Causa Intensa R${features.mtf_range_max} em Multi-TF`);
+        if (features?.mtf_ema_align_avg >= 2.5) confluences.push('🌐 EMAs Multi-TF Alinhadas em Alta');
+        if (baseSnap.upperWickPct >= 42) confluences.push(`⚠️ Pavio Rejeição Topo (${baseSnap.upperWickPct}%)`);
+      }
+
+      STATE.mlSelectedSnapshot = {
+        id: `${sym}_${baseTf}_${barTimeSec}`,
+        symbol: sym,
+        baseTf,
+        time: barTimeSec,
+        isoTime: new Date(barTimeSec * 1000).toISOString(),
+        localTime: new Date(barTimeSec * 1000).toLocaleString('pt-BR'),
+        price: STATE.candles[idx].close,
+        oiNow,
+        oiChg4,
+        lsrNow,
+        lsrChg4,
+        tfSnapshots,
+        features,
+        outcome,
+        confluences,
+        mlProb
+      };
+
+      STATE.mlLoading = false;
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) {
+        renderMlWorkspaceModal();
+      }
+      showToast(`🧬 Vela ${new Date(barTimeSec * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} analisada em ${ Object.keys(tfSnapshots).length } TFs!`, 'ok');
+    }
+
+    function saveSelectedCandleToMlDataset(forcedLabel = null) {
+      const snap = STATE.mlSelectedSnapshot;
+      if (!snap || !snap.features) {
+        showToast('Clique em uma vela do gráfico primeiro.', 'info');
+        return;
+      }
+      const label = forcedLabel !== null ? forcedLabel : (snap.outcome?.label ?? 0);
+      const row = {
+        id: snap.id,
+        symbol: snap.symbol,
+        tf: snap.baseTf,
+        time: snap.time,
+        isoTime: snap.isoTime,
+        price: snap.price,
+        label: Number(label),
+        mfePct: snap.outcome?.mfePct ?? 0,
+        maePct: snap.outcome?.maePct ?? 0,
+        retHorizonPct: snap.outcome?.retHorizonPct ?? 0,
+        features: { ...snap.features }
+      };
+      STATE.mlDataset = [row, ...STATE.mlDataset.filter((x) => x.id !== row.id)];
+      saveMlDataset();
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) renderMlWorkspaceModal();
+      showToast(`➕ Amostra salva (${label === 1 ? 'WIN=1' : 'LOSS=0'})! Total: ${STATE.mlDataset.length} velas.`, 'ok');
+    }
+
+    function autoMineChartForMlDataset() {
+      const c = STATE.candles;
+      if (!c || c.length < 65) {
+        showToast('Carregue pelo menos 65 velas no gráfico para minerar.', 'err');
+        return;
+      }
+      const sym = STATE.symbol;
+      const isBtc = sym === 'BTCUSDT';
+      const tf = STATE.tf;
+      const tfSec = TF_SECONDS[tf] || 900;
+      const horizon = STATE.mlHorizonBars || 20;
+      let added = 0;
+
+      // Pré-indexa OI e LSR locais para alinhamento rápido sem travar o iPhone
+      const oiPts = STATE.oiPoints || [];
+      const lsrPts = STATE.lsrPoints || [];
+      let oiPtr = 0, lsrPtr = 0;
+      const existingIds = new Set(STATE.mlDataset.map((x) => x.id));
+
+      for (let i = 40; i < c.length - horizon - 1; i += 2) {
+        const bar = c[i];
+        const id = `${sym}_${tf}_${bar.time}`;
+        if (existingIds.has(id)) continue;
+
+        const slice = c.slice(i - 40, i + 1);
+        const btcSlice = isBtc ? slice : STATE.btcCandles.filter((b) => b.time <= bar.time).slice(-41);
+        const baseSnap = calcSingleTfSnapshot(slice, btcSlice, tf, isBtc);
+        if (!baseSnap) continue;
+
+        // Filtra momentos minimamente ativos ou em compressão para não poluir com ruído morto da madrugada
+        if (baseSnap.tpsRatio < 1.05 && baseSnap.rangeLvl < 3 && Math.abs(baseSnap.cvdImbPct) < 1.8) continue;
+
+        while (oiPtr + 1 < oiPts.length && oiPts[oiPtr + 1].time <= bar.time + tfSec) oiPtr++;
+        const oiNow = oiPts[oiPtr]?.value ?? null;
+        const oiPrev4 = oiPtr >= 4 ? oiPts[oiPtr - 4]?.value : null;
+        const oiChg4 = (oiNow && oiPrev4) ? ((oiNow - oiPrev4) / oiPrev4) * 100 : 0;
+
+        while (lsrPtr + 1 < lsrPts.length && lsrPts[lsrPtr + 1].time <= bar.time + tfSec) lsrPtr++;
+        const lsrNow = lsrPts[lsrPtr]?.value ?? 1.5;
+        const lsrPrev4 = lsrPtr >= 4 ? lsrPts[lsrPtr - 4]?.value : null;
+        const lsrChg4 = (lsrNow && lsrPrev4) ? ((lsrNow - lsrPrev4) / lsrPrev4) * 100 : 0;
+
+        // Sintetiza visão macro 4x maior a partir das próprias velas anteriores (zero look-ahead)
+        const macroSlice = c.slice(Math.max(0, i - 55), i + 1);
+        const macroSnap = calcSingleTfSnapshot(macroSlice, btcSlice, tf, isBtc);
+        const feats = buildFlatMlFeatureVector(baseSnap, { [tf]: baseSnap, macro: macroSnap }, oiChg4, lsrNow, lsrChg4);
+        const out = computeForwardOutcomeOnChart(i, baseSnap.atr);
+        if (!out.available) continue;
+
+        STATE.mlDataset.push({
+          id,
+          symbol: sym,
+          tf,
+          time: bar.time,
+          isoTime: new Date(bar.time * 1000).toISOString(),
+          price: bar.close,
+          label: out.label,
+          mfePct: out.mfePct,
+          maePct: out.maePct,
+          retHorizonPct: out.retHorizonPct,
+          features: feats
+        });
+        existingIds.add(id);
+        added++;
+      }
+
+      saveMlDataset();
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) renderMlWorkspaceModal();
+      showToast(`⚡ ${added} velas mineradas de ${sym} (${tf.toUpperCase()})! Dataset: ${STATE.mlDataset.length} amostras.`, 'ok');
+    }
+
+    function trainInBrowserLogisticRegression() {
+      const ds = STATE.mlDataset;
+      if (ds.length < 16) {
+        showToast('Colete ou minere pelo menos 16 amostras antes de treinar o modelo ML.', 'err');
+        return;
+      }
+
+      const posTotal = ds.filter((d) => d.label === 1).length;
+      const negTotal = ds.length - posTotal;
+      if (posTotal < 2 || negTotal < 2) {
+        showToast('O Dataset precisa ter exemplos de WIN (1) e LOSS (0) para aprender.', 'err');
+        return;
+      }
+
+      // Separação Cronológica 75% Treino / 25% Teste Fora da Amostra (OOS)
+      const sorted = [...ds].sort((a, b) => a.time - b.time);
+      const splitIdx = Math.max(10, Math.floor(sorted.length * 0.75));
+      const trainSet = sorted.slice(0, splitIdx);
+      const testSet = sorted.slice(splitIdx);
+
+      const numF = ML_FEATURE_KEYS.length;
+      const means = new Array(numF).fill(0);
+      const stds = new Array(numF).fill(1);
+
+      for (let j = 0; j < numF; j++) {
+        const k = ML_FEATURE_KEYS[j];
+        const vals = trainSet.map((r) => Number(r.features?.[k]) || 0);
+        const m = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const variance = vals.reduce((a, v) => a + (v - m) * (v - m), 0) / vals.length;
+        means[j] = m;
+        stds[j] = Math.sqrt(variance) > 1e-6 ? Math.sqrt(variance) : 1;
+      }
+
+      const normRow = (r) => ML_FEATURE_KEYS.map((k, j) => ((Number(r.features?.[k]) || 0) - means[j]) / stds[j]);
+      const Xtrain = trainSet.map(normRow);
+      const Ytrain = trainSet.map((r) => (r.label === 1 ? 1 : 0));
+
+      // Balanceamento automático de classes + Regressão Logística com Regularização L2
+      const posW = trainSet.length / (2 * Math.max(1, Ytrain.filter((y) => y === 1).length));
+      const negW = trainSet.length / (2 * Math.max(1, Ytrain.filter((y) => y === 0).length));
+
+      const weights = new Array(numF).fill(0);
+      let bias = 0;
+      const lr = 0.08;
+      const l2 = 0.035;
+      const epochs = 320;
+
+      for (let ep = 0; ep < epochs; ep++) {
+        const gradW = new Array(numF).fill(0);
+        let gradB = 0;
+        for (let i = 0; i < Xtrain.length; i++) {
+          let z = bias;
+          for (let j = 0; j < numF; j++) z += weights[j] * Xtrain[i][j];
+          const p = 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, z))));
+          const sampleWeight = Ytrain[i] === 1 ? posW : negW;
+          const err = (p - Ytrain[i]) * sampleWeight;
+          gradB += err;
+          for (let j = 0; j < numF; j++) gradW[j] += err * Xtrain[i][j];
+        }
+        bias -= (lr * gradB) / Xtrain.length;
+        for (let j = 0; j < numF; j++) {
+          weights[j] -= lr * ((gradW[j] / Xtrain.length) + l2 * weights[j]);
+        }
+      }
+
+      const evalSubset = (subset) => {
+        if (!subset.length) return { acc: 0, precision: 0, count: 0 };
+        let correct = 0, tp = 0, fp = 0;
+        for (const r of subset) {
+          const x = normRow(r);
+          let z = bias;
+          for (let j = 0; j < numF; j++) z += weights[j] * x[j];
+          const pred = 1 / (1 + Math.exp(-z)) >= 0.52 ? 1 : 0;
+          if (pred === r.label) correct++;
+          if (pred === 1 && r.label === 1) tp++;
+          if (pred === 1 && r.label === 0) fp++;
+        }
+        return {
+          count: subset.length,
+          acc: Number(((correct / subset.length) * 100).toFixed(1)),
+          precision: (tp + fp) > 0 ? Number(((tp / (tp + fp)) * 100).toFixed(1)) : 0
+        };
+      };
+
+      const trainMetrics = evalSubset(trainSet);
+      const oosMetrics = evalSubset(testSet);
+
+      const rankedFeatures = ML_FEATURE_KEYS.map((k, j) => ({
+        key: k,
+        label: ML_FEATURE_LABELS[k] || k,
+        weight: Number(weights[j].toFixed(4))
+      })).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
+
+      STATE.mlModel = {
+        trainedAt: new Date().toISOString(),
+        sampleCount: ds.length,
+        posTotal,
+        negTotal,
+        means,
+        stds,
+        weights,
+        bias,
+        trainMetrics,
+        oosMetrics,
+        rankedFeatures
+      };
+
+      try { localStorage.setItem(ML_MODEL_KEY, JSON.stringify(STATE.mlModel)); } catch (_) {}
+
+      if (STATE.mlSelectedSnapshot?.features) {
+        STATE.mlSelectedSnapshot.mlProb = predictWithMlModel(STATE.mlSelectedSnapshot.features);
+      }
+
+      renderMlSidebar();
+      if (!document.getElementById('ml-workspace-modal')?.classList.contains('hidden')) renderMlWorkspaceModal();
+      showToast(`🧠 Modelo ML Treinado! Acurácia OOS: ${oosMetrics.acc}% | Precisão: ${oosMetrics.precision}%`, 'ok');
+    }
+
+    function exportMlDatasetFile(format = 'csv') {
+      if (!STATE.mlDataset.length) {
+        showToast('Dataset vazio. Clique em velas ou use Auto-Minerar primeiro.', 'info');
+        return;
+      }
+      if (format === 'json') {
+        const blob = new Blob([JSON.stringify({ model: STATE.mlModel, samples: STATE.mlDataset }, null, 2)], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `encryptos_ml_dataset_${STATE.mlDataset.length}v_${Date.now()}.json`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1200);
+        showToast('⬇️ Dataset + Pesos do Modelo exportados em .JSON!', 'ok');
+        return;
+      }
+
+      const headers = ['id', 'symbol', 'tf', 'iso_time', 'price', ...ML_FEATURE_KEYS, 'mfe_pct', 'mae_pct', 'ret_horizon_pct', 'target_label'];
+      const rows = STATE.mlDataset.map((r) => [
+        r.id, r.symbol, r.tf, r.isoTime, r.price,
+        ...ML_FEATURE_KEYS.map((k) => r.features?.[k] ?? 0),
+        r.mfePct, r.maePct, r.retHorizonPct, r.label
+      ].join(','));
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `encryptos_ml_dataset_${STATE.mlDataset.length}v_${Date.now()}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1200);
+      showToast(`⬇️ ${STATE.mlDataset.length} amostras exportadas em .CSV p/ Python/XGBoost!`, 'ok');
     }
 
     function renderMlSidebar() {
       const box = document.getElementById('side-panel-ml');
       if (!box) return;
-      syncMlHeaderBtn();
 
       const snap = STATE.mlSelectedSnapshot;
-      const tfKeys = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      const mdl = STATE.mlModel;
+
+      // Calcula probabilidade ML da vela atual ao vivo caso já exista modelo treinado
+      let liveCandleProb = null;
+      if (mdl && STATE.candles.length >= 42) {
+        const isBtc = STATE.symbol === 'BTCUSDT';
+        const liveBase = calcSingleTfSnapshot(STATE.candles.slice(-45), STATE.btcCandles.slice(-45), STATE.tf, isBtc);
+        if (liveBase) {
+          const oiL = STATE.oiPoints.length >= 5 ? ((STATE.oiPoints[STATE.oiPoints.length - 1].value - STATE.oiPoints[STATE.oiPoints.length - 5].value) / STATE.oiPoints[STATE.oiPoints.length - 5].value) * 100 : 0;
+          const lsrNow = STATE.lsrPoints.length ? STATE.lsrPoints[STATE.lsrPoints.length - 1].value : 1.5;
+          const lsrChg = STATE.lsrPoints.length >= 5 ? ((lsrNow - STATE.lsrPoints[STATE.lsrPoints.length - 5].value) / STATE.lsrPoints[STATE.lsrPoints.length - 5].value) * 100 : 0;
+          liveCandleProb = predictWithMlModel(buildFlatMlFeatureVector(liveBase, { [STATE.tf]: liveBase }, oiL, lsrNow, lsrChg));
+        }
+      }
 
       box.innerHTML = `
+        <!-- Controle Modo Clique na Vela + Abrir Aba Tela Cheia -->
         <div class="bg-[#171e28] border border-[#38bdf8]/40 rounded-xl p-2.5 space-y-2">
           <div class="flex items-center justify-between gap-1">
-            <button id="btn-ml-toggle-click" type="button" class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold border transition ${STATE.mlClickMode ? 'bg-[#00d992] text-[#090c10] border-[#00d992]' : 'bg-[#090c10] text-[#38bdf8] border-[#38bdf8]/40'}">
-              ${STATE.mlClickMode ? '🎯 Clique na Vela: ON' : '🎯 Ativar Clique na Vela'}
+            <button type="button" id="btn-ml-toggle-click" class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition ${STATE.mlClickMode ? 'bg-[#38bdf8] text-[#090c10]' : 'bg-[#090c10] text-[#7c8b9e] border border-[#202938]'}">
+              🎯 Clique no Candle: ${STATE.mlClickMode ? 'ON' : 'OFF'}
             </button>
-            <button id="btn-ml-open-full" type="button" class="px-2 py-1 rounded-lg bg-[#090c10] hover:bg-[#11161d] border border-[#202938] text-[10px] text-[#e9d5ff] font-bold">
-              ⤢ Tela Cheia
+            <button type="button" id="btn-ml-open-full" class="px-2.5 py-1 rounded-lg bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/45 text-[#e9d5ff] font-bold text-[10px]">
+              ⤢ Aba Completa ML
             </button>
           </div>
-          <p class="text-[10px] text-[#7c8b9e] leading-snug">
-            Toque em qualquer vela do gráfico para capturar todos os TFs naquele exato instante (sem olhar o futuro).
-          </p>
+          <div class="text-[9.5px] text-[#7c8b9e]">
+            Toque em <strong class="text-white">qualquer vela</strong> do gráfico para puxar todos os TFs exatos daquele segundo:
+          </div>
           <div class="flex flex-wrap gap-1">
-            ${tfKeys.map((tk) => `
-              <button type="button" data-ml-tf="${tk}" class="px-2 py-0.5 rounded border text-[9.5px] font-bold ${STATE.mlTfs[tk] ? 'bg-[#38bdf8]/20 text-[#38bdf8] border-[#38bdf8]/50' : 'bg-[#090c10] text-[#7c8b9e] border-[#202938]'}">${tk.toUpperCase()}</button>
+            ${ML_ALL_TFS.map((tfk) => `
+              <button type="button" data-ml-tf="${tfk}" class="px-2 py-0.5 rounded border text-[9.5px] font-bold ${STATE.mlTfs[tfk] ? 'bg-[#00d992]/20 text-[#00d992] border-[#00d992]/50' : 'bg-[#090c10] text-[#7c8b9e] border-[#202938]'}">
+                ${tfk.toUpperCase()}
+              </button>
             `).join('')}
           </div>
         </div>
 
         ${STATE.mlLoading ? `
-          <div class="bg-[#171e28] border border-[#38bdf8]/30 rounded-xl p-3 text-center text-[10.5px] text-[#38bdf8] animate-pulse">
-            ⏳ Buscando TFs históricos na Binance para o candle...
+          <div class="bg-[#171e28] border border-[#38bdf8]/40 rounded-xl p-4 text-center text-[#38bdf8] animate-pulse">
+            ⏳ Buscando Multi-TF na Binance exatamente até o fechamento da vela...
           </div>
         ` : snap ? `
+          <!-- Raio-X da Vela Selecionada -->
           <div class="bg-[#171e28] border border-[#202938] rounded-xl p-2.5 space-y-2">
-            <div class="flex items-center justify-between text-[10.5px]">
-              <strong class="text-white">${snap.symbol} @ $${fmtPrice(snap.price)}</strong>
-              <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold ${snap.outcome.label === 1 ? 'bg-[#00d992]/15 text-[#00d992]' : 'bg-[#ff4d6d]/15 text-[#ff4d6d]'}">
-                ${snap.outcome.label === 1 ? '✅ WIN' : '🛑 LOSS'} (${snap.outcome.mfePct >= 0 ? '+' : ''}${snap.outcome.mfePct}%)
-              </span>
-            </div>
-            <div class="text-[9.5px] text-[#7c8b9e]">
-              ${new Date(snap.time * 1000).toLocaleString('pt-BR')} · MFE +${snap.outcome.mfePct}% / MAE ${snap.outcome.maePct}%
-              ${snap.mlProbPct !== null && snap.mlProbPct !== undefined ? ` · <strong class="text-[#c084fc]">ML ${snap.mlProbPct}%</strong>` : ''}
-            </div>
-            <div class="space-y-1 bg-[#090c10] border border-[#202938] rounded-lg p-2 text-[9.5px]">
-              ${Object.values(snap.tfSnaps || {}).filter(Boolean).map((ts) => `
-                <div class="flex items-center justify-between">
-                  <strong class="text-[#38bdf8]">${ts.tf.toUpperCase()}</strong>
-                  <span>RSI ${ts.rsi} · EMA ${fmtNum(ts.emaScore, 1)} · BTC ${fmtSigned(ts.expBtc, 1)} · CVD ${fmtSigned(ts.cvdImbPct, 1, '%')}</span>
+            <div class="flex items-center justify-between">
+              <div>
+                <strong class="text-white text-xs">${snap.symbol} • ${snap.baseTf.toUpperCase()}</strong>
+                <div class="text-[9.5px] text-[#38bdf8]">${snap.localTime} ($${fmtPrice(snap.price)})</div>
+              </div>
+              ${snap.mlProb !== null ? `
+                <div class="text-right">
+                  <div class="text-[8.5px] text-[#7c8b9e]">PROB. ML</div>
+                  <strong class="text-xs ${snap.mlProb >= 62 ? 'text-[#00d992]' : snap.mlProb <= 38 ? 'text-[#ff4d6d]' : 'text-[#f5b700]'}">${snap.mlProb}%</strong>
                 </div>
-              `).join('')}
+              ` : ''}
             </div>
-            <div class="grid grid-cols-3 gap-1 text-[9.5px] font-bold">
-              <button type="button" data-ml-save="" class="py-1.5 rounded-lg bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/40">💾 Auto</button>
-              <button type="button" data-ml-save="1" class="py-1.5 rounded-lg bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40">+ WIN (1)</button>
-              <button type="button" data-ml-save="0" class="py-1.5 rounded-lg bg-[#ff4d6d]/20 text-[#ff4d6d] border border-[#ff4d6d]/40">- LOSS (0)</button>
+
+            <!-- Tabela Compacta Multi-TF -->
+            <div class="overflow-x-auto bg-[#090c10] rounded-lg border border-[#202938] p-1.5">
+              <table class="w-full text-[9.5px] text-left">
+                <thead>
+                  <tr class="text-[#7c8b9e] border-b border-[#202938]">
+                    <th class="py-1">TF</th><th>EMA</th><th>RSI</th><th>BTC</th><th>TPS</th><th>Rng</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#202938]/50">
+                  ${Object.values(snap.tfSnapshots).filter(Boolean).map((s) => `
+                    <tr>
+                      <td class="py-1 font-bold text-white">${s.tf.toUpperCase()}</td>
+                      <td class="${s.emaScore > 0 ? 'text-[#00d992]' : s.emaScore < 0 ? 'text-[#ff4d6d]' : 'text-[#7c8b9e]'}">${s.emaScore > 0 ? '+' : ''}${s.emaScore}</td>
+                      <td>${s.rsi.toFixed(0)}</td>
+                      <td class="${s.expBtc >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtNum(s.expBtc, 1, true)}</td>
+                      <td class="text-[#38bdf8]">${s.tpsRatio}x</td>
+                      <td class="${s.rangeLvl >= 4 ? 'text-[#f5b700] font-bold' : 'text-[#7c8b9e]'}">R${s.rangeLvl}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Confluências + Desfecho Real Pós-Vela -->
+            <div class="flex flex-wrap gap-1">
+              ${snap.confluences.length ? snap.confluences.map((c) => `<span class="px-1.5 py-0.5 rounded bg-[#090c10] border border-[#202938] text-[9px] text-[#edf2f7]">${c}</span>`).join('') : '<span class="text-[9.5px] text-[#7c8b9e]">Sem confluência forte nesta vela.</span>'}
+            </div>
+
+            <div class="bg-[#090c10] rounded-lg p-2 border border-[#202938] text-[9.5px] space-y-1">
+              <div class="font-bold ${snap.outcome.label === 1 ? 'text-[#00d992]' : snap.outcome.label === 0 ? 'text-[#ff4d6d]' : 'text-[#38bdf8]'}">
+                Pós-Vela (${snap.outcome.barsAhead}v): ${snap.outcome.outcomeTag}
+              </div>
+              ${snap.outcome.available ? `<div class="text-[#7c8b9e]">MFE: <strong class="text-[#00d992]">+${snap.outcome.mfePct}%</strong> · MAE: <strong class="text-[#ff4d6d]">${snap.outcome.maePct}%</strong> · Fecho: <strong>${snap.outcome.retHorizonPct >= 0 ? '+' : ''}${snap.outcome.retHorizonPct}%</strong></div>` : ''}
+            </div>
+
+            <!-- Botões de Rotulagem para o Dataset ML -->
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" data-ml-save="1" class="py-1.5 rounded-lg bg-[#00d992]/20 hover:bg-[#00d992]/30 border border-[#00d992]/50 text-[#00d992] font-bold text-[10px]">
+                ➕ Salvar WIN (1)
+              </button>
+              <button type="button" data-ml-save="0" class="py-1.5 rounded-lg bg-[#ff4d6d]/20 hover:bg-[#ff4d6d]/30 border border-[#ff4d6d]/50 text-[#ff4d6d] font-bold text-[10px]">
+                ➕ Salvar LOSS (0)
+              </button>
             </div>
           </div>
         ` : `
-          <div class="bg-[#171e28] border border-[#202938] rounded-xl p-3 text-[10px] text-[#7c8b9e] text-center">
-            Nenhuma vela selecionada ainda. Ative o clique e toque em um candle do gráfico.
+          <div class="bg-[#090c10] border border-[#202938] rounded-xl p-3 text-[10px] text-[#7c8b9e] text-center">
+            👆 Toque em qualquer candle no gráfico à esquerda para abrir a radiografia Multi-TF daquela vela!
           </div>
         `}
 
+        <!-- Painel do Dataset & Modelo Machine Learning -->
         <div class="bg-[#171e28] border border-[#202938] rounded-xl p-2.5 space-y-2">
-          <div class="flex items-center justify-between text-[10.5px]">
-            <strong class="text-[#c084fc]">🧠 Dataset &amp; Modelo (${STATE.mlDataset.length} velas)</strong>
-            ${STATE.mlModel ? `<span class="text-[#00d992] font-bold">Acc ${STATE.mlModel.accPct}%</span>` : '<span class="text-[#7c8b9e]">Não treinado</span>'}
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-white text-[10.5px]">🧠 Dataset ML (${STATE.mlDataset.length} velas)</span>
+            ${liveCandleProb !== null ? `<span class="px-1.5 py-0.5 rounded bg-[#090c10] text-[9.5px] font-bold ${liveCandleProb >= 62 ? 'text-[#00d992]' : 'text-[#f5b700]'}">Live: ${liveCandleProb}%</span>` : ''}
           </div>
-          <div class="grid grid-cols-2 gap-1.5 text-[10px] font-bold">
-            <button id="btn-side-ml-mine" type="button" class="py-1.5 px-2 rounded-lg bg-[#f5b700]/15 text-[#f5b700] border border-[#f5b700]/40">⚡ Auto-Minerar</button>
-            <button id="btn-side-ml-train" type="button" class="py-1.5 px-2 rounded-lg bg-[#00d992] text-[#090c10] font-extrabold">🧠 Treinar ML</button>
-            <button id="btn-side-ml-csv" type="button" class="py-1.5 px-2 rounded-lg bg-[#090c10] text-[#38bdf8] border border-[#202938]">⬇️ .CSV</button>
-            <button id="btn-side-ml-clear" type="button" class="py-1.5 px-2 rounded-lg bg-[#090c10] text-[#ff4d6d] border border-[#202938]">🗑️ Limpar</button>
+
+          <div class="grid grid-cols-2 gap-1.5 text-[10px]">
+            <button type="button" id="btn-side-ml-mine" class="py-1.5 rounded-lg bg-[#f5b700]/20 hover:bg-[#f5b700]/30 border border-[#f5b700]/45 text-[#f5b700] font-bold">
+              ⚡ Minerar Gráfico
+            </button>
+            <button type="button" id="btn-side-ml-train" class="py-1.5 rounded-lg bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold">
+              🧠 Treinar ML
+            </button>
+          </div>
+
+          ${mdl ? `
+            <div class="bg-[#090c10] border border-[#202938] rounded-lg p-2 text-[9.5px] space-y-1">
+              <div class="flex justify-between">
+                <span class="text-[#7c8b9e]">Teste Cego OOS:</span>
+                <strong class="text-[#00d992]">Acc ${mdl.oosMetrics.acc}% · Prec ${mdl.oosMetrics.precision}%</strong>
+              </div>
+              <div class="text-[#38bdf8] font-bold pt-0.5">Top Confluências Aprendidas:</div>
+              ${mdl.rankedFeatures.slice(0, 4).map((f) => `
+                <div class="flex justify-between">
+                  <span class="truncate pr-1 text-[#edf2f7]">${f.label}</span>
+                  <strong class="${f.weight >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${f.weight >= 0 ? '+' : ''}${f.weight.toFixed(2)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <div class="flex items-center justify-between gap-1 pt-0.5 text-[9.5px]">
+            <button type="button" id="btn-side-ml-csv" class="flex-1 py-1 rounded bg-[#090c10] border border-[#202938] text-[#00d992] font-bold">⬇️ Exportar .CSV</button>
+            <button type="button" id="btn-side-ml-clear" class="px-2 py-1 rounded bg-[#090c10] border border-[#202938] text-[#7c8b9e] hover:text-[#ff4d6d]">🗑️</button>
           </div>
         </div>
       `;
@@ -2850,77 +3801,117 @@
 
     function renderMlWorkspaceModal() {
       const body = document.getElementById('ml-ws-body');
-      const titleEl = document.getElementById('ml-ws-title');
       if (!body) return;
-      if (titleEl) titleEl.textContent = `ML Multi-TF — ${STATE.symbol} (${STATE.tf.toUpperCase()}) • ${STATE.mlDataset.length} Amostras`;
-
       const snap = STATE.mlSelectedSnapshot;
-      const topWeights = STATE.mlModel
-        ? ML_FEATURE_LABELS.map((lbl, idx) => ({ label: lbl, weight: STATE.mlModel.weights[idx] || 0 }))
-            .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
-        : [];
+      const mdl = STATE.mlModel;
+      const winsCnt = STATE.mlDataset.filter((x) => x.label === 1).length;
+      const lossCnt = STATE.mlDataset.length - winsCnt;
 
       body.innerHTML = `
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div class="lg:col-span-5 bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold text-[#38bdf8]">🎯 Parâmetros do Rótulo (Triple-Barrier)</h3>
-              <span class="text-[10px] text-[#7c8b9e]">Zero Look-Ahead</span>
-            </div>
-            <div class="grid grid-cols-2 gap-2 text-[11px]">
-              <div>
-                <label class="block text-[10px] text-[#7c8b9e] mb-1">Horizonte Futuro (Velas)</label>
-                <select id="sel-ml-horizon" class="w-full bg-[#090c10] border border-[#202938] rounded-xl px-2.5 py-1.5 text-white font-bold outline-none">
-                  ${[10, 20, 35, 50].map((hVal) => `<option value="${hVal}" ${STATE.mlHorizonBars === hVal ? 'selected' : ''}>${hVal} velas</option>`).join('')}
-                </select>
-              </div>
-              <div>
-                <label class="block text-[10px] text-[#7c8b9e] mb-1">Alvo Rótulo WIN (R)</label>
-                <select id="sel-ml-targetr" class="w-full bg-[#090c10] border border-[#202938] rounded-xl px-2.5 py-1.5 text-[#00d992] font-bold outline-none">
-                  ${[1.5, 2.0, 2.5, 3.5].map((rVal) => `<option value="${rVal}" ${STATE.mlTargetR === rVal ? 'selected' : ''}>+${rVal}R vs -1R</option>`).join('')}
-                </select>
-              </div>
-            </div>
+        <!-- 1. KPIs do Laboratório ML & Configuração Triple-Barrier -->
+        <div class="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <div class="text-[10px] text-[#7c8b9e]">AMOSTRAS COLETADAS</div>
+            <div class="text-lg font-extrabold text-white mt-0.5">${STATE.mlDataset.length}</div>
+            <div class="text-[10px] text-[#00d992]">${winsCnt} WIN (1) <span class="text-[#7c8b9e]">/</span> <span class="text-[#ff4d6d]">${lossCnt} LOSS (0)</span></div>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <div class="text-[10px] text-[#7c8b9e]">ACURÁCIA OOS (25% CEGO)</div>
+            <div class="text-lg font-extrabold text-[#00d992] mt-0.5">${mdl ? mdl.oosMetrics.acc + '%' : '--'}</div>
+            <div class="text-[10px] text-[#7c8b9e]">Treino: ${mdl ? mdl.trainMetrics.acc + '%' : '--'}</div>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <div class="text-[10px] text-[#7c8b9e]">PRECISÃO DE COMPRA ML</div>
+            <div class="text-lg font-extrabold text-[#38bdf8] mt-0.5">${mdl ? mdl.oosMetrics.precision + '%' : '--'}</div>
+            <div class="text-[10px] text-[#7c8b9e]">Regressão Logística L2</div>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <label class="block text-[10px] text-[#7c8b9e] mb-1">HORIZONTE PÓS-VELA</label>
+            <select id="sel-ml-horizon" class="w-full bg-[#090c10] border border-[#202938] rounded-xl px-2.5 py-1.5 text-white font-bold outline-none">
+              ${[12, 20, 32, 48].map((h) => `<option value="${h}" ${STATE.mlHorizonBars === h ? 'selected' : ''}>${h} velas à frente</option>`).join('')}
+            </select>
+          </div>
+          <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-3">
+            <label class="block text-[10px] text-[#7c8b9e] mb-1">ALVO TRIPLE-BARRIER</label>
+            <select id="sel-ml-targetr" class="w-full bg-[#090c10] border border-[#202938] rounded-xl px-2.5 py-1.5 text-[#f5b700] font-bold outline-none">
+              ${[2.0, 2.5, 3.0, 4.0].map((r) => `<option value="${r}" ${STATE.mlTargetR === r ? 'selected' : ''}>+${r.toFixed(1)}R antes de -1R</option>`).join('')}
+            </select>
+          </div>
+        </div>
 
+        <!-- 2. Matriz Completa Multi-Timeframe da Vela Selecionada -->
+        <div class="bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-xs sm:text-sm font-extrabold text-white">
+                🔬 Matriz Multi-Timeframe Sem Vazamento de Futuro ${snap ? `— ${snap.symbol} (${snap.localTime})` : ''}
+              </h3>
+              <p class="text-[11px] text-[#7c8b9e]">Todos os tempos gráficos abaixo foram consultados exatamente até o milissegundo de fechamento da vela clicada.</p>
+            </div>
             ${snap ? `
-              <div class="bg-[#090c10] border border-[#202938] rounded-xl p-3 space-y-2 text-[11px]">
-                <div class="flex items-center justify-between">
-                  <strong class="text-white">${snap.symbol} @ $${fmtPrice(snap.price)}</strong>
-                  <span class="px-2 py-0.5 rounded text-[10px] font-bold ${snap.outcome.label === 1 ? 'bg-[#00d992]/15 text-[#00d992]' : 'bg-[#ff4d6d]/15 text-[#ff4d6d]'}">
-                    Rótulo ${snap.outcome.label === 1 ? 'WIN (1)' : 'LOSS (0)'}
-                  </span>
-                </div>
-                <div class="text-[10px] text-[#7c8b9e]">MFE Máx: +${snap.outcome.mfePct}% | MAE Mín: ${snap.outcome.maePct}%</div>
-                <div class="space-y-1 pt-1 border-t border-[#202938] text-[10px]">
-                  ${Object.values(snap.tfSnaps || {}).filter(Boolean).map((ts) => `
-                    <div class="flex justify-between">
-                      <strong class="text-[#38bdf8]">${ts.tf.toUpperCase()}</strong>
-                      <span>RSI ${ts.rsi} · EMA ${fmtNum(ts.emaScore, 1)} · BTC ${fmtSigned(ts.expBtc, 1)} · CVD ${fmtSigned(ts.cvdImbPct, 1, '%')}</span>
-                    </div>
-                  `).join('')}
-                </div>
-                <div class="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-bold">
-                  <button type="button" data-ws-save="" class="py-1.5 rounded-lg bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/40">💾 Salvar Auto</button>
-                  <button type="button" data-ws-save="1" class="py-1.5 rounded-lg bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40">Marcar WIN (1)</button>
-                  <button type="button" data-ws-save="0" class="py-1.5 rounded-lg bg-[#ff4d6d]/20 text-[#ff4d6d] border border-[#ff4d6d]/40">Marcar LOSS (0)</button>
-                </div>
+              <div class="flex items-center gap-2">
+                <button type="button" data-ws-save="1" class="px-3 py-1.5 rounded-xl bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40 font-bold text-[11px]">➕ Rotular WIN (1)</button>
+                <button type="button" data-ws-save="0" class="px-3 py-1.5 rounded-xl bg-[#ff4d6d]/20 text-[#ff4d6d] border border-[#ff4d6d]/40 font-bold text-[11px]">➕ Rotular LOSS (0)</button>
               </div>
-            ` : `<div class="text-[#7c8b9e] text-[11px] py-4 text-center bg-[#090c10] rounded-xl border border-[#202938]">Clique em uma vela do gráfico para inspecionar aqui.</div>`}
+            ` : ''}
           </div>
 
-          <div class="lg:col-span-7 bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold text-[#c084fc]">📊 Pesos Aprendidos pelo Modelo ML</h3>
-              ${STATE.mlModel ? `<span class="text-[10px] text-[#00d992] font-bold">${STATE.mlModel.samples} amostras · Acurácia ${STATE.mlModel.accPct}%</span>` : ''}
+          ${snap ? `
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr class="border-b border-[#202938] bg-[#090c10] text-[10px] text-[#7c8b9e] uppercase">
+                    <th class="py-2.5 px-2.5">TF</th>
+                    <th class="py-2.5 px-2.5">Fechamento</th>
+                    <th class="py-2.5 px-2.5">EMA Score</th>
+                    <th class="py-2.5 px-2.5">RSI (14)</th>
+                    <th class="py-2.5 px-2.5">EXP USD</th>
+                    <th class="py-2.5 px-2.5">EXP BTC</th>
+                    <th class="py-2.5 px-2.5">TPS (Salto)</th>
+                    <th class="py-2.5 px-2.5">Trd Lvl</th>
+                    <th class="py-2.5 px-2.5">Range</th>
+                    <th class="py-2.5 px-2.5">CVD 4v %</th>
+                    <th class="py-2.5 px-2.5">Pavios (Sup/Inf)</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#202938]/60">
+                  ${Object.values(snap.tfSnapshots).filter(Boolean).map((s) => `
+                    <tr class="hover:bg-[#171e28]">
+                      <td class="py-2 px-2.5 font-extrabold text-[#38bdf8]">${s.tf.toUpperCase()}</td>
+                      <td class="py-2 px-2.5 text-white">$${fmtPrice(s.close)} <span class="${s.chgBarPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">(${s.chgBarPct >= 0 ? '+' : ''}${s.chgBarPct}%)</span></td>
+                      <td class="py-2 px-2.5 font-bold ${s.emaScore > 0 ? 'text-[#00d992]' : s.emaScore < 0 ? 'text-[#ff4d6d]' : 'text-[#7c8b9e]'}">${s.emaScore > 0 ? '+' : ''}${s.emaScore}</td>
+                      <td class="py-2 px-2.5">${s.rsi}</td>
+                      <td class="py-2 px-2.5 ${s.expUsd >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtNum(s.expUsd, 2, true)}</td>
+                      <td class="py-2 px-2.5 font-bold ${s.expBtc >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtNum(s.expBtc, 2, true)}</td>
+                      <td class="py-2 px-2.5">${s.tpsNow}/s <strong class="text-[#38bdf8]">(${s.tpsRatio}x)</strong></td>
+                      <td class="py-2 px-2.5 text-[#f5b700] font-bold">Lvl ${s.trdLvl}</td>
+                      <td class="py-2 px-2.5 ${s.rangeLvl >= 4 ? 'text-[#fb923c] font-bold' : 'text-[#edf2f7]'}">R${s.rangeLvl} ${s.inBox ? '📦' : ''}</td>
+                      <td class="py-2 px-2.5 font-bold ${s.cvdImbPct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${s.cvdImbPct >= 0 ? '+' : ''}${s.cvdImbPct}%</td>
+                      <td class="py-2 px-2.5 text-[#7c8b9e]">${s.upperWickPct}% / ${s.lowerWickPct}%</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
             </div>
-            ${topWeights.length ? `
-              <div class="space-y-2 max-h-64 overflow-y-auto clean-scroll pr-1">
-                ${topWeights.map((fw) => {
-                  const pos = fw.weight >= 0;
-                  const pctW = Math.min(100, Math.round(Math.abs(fw.weight) * 45));
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-[#090c10] border border-[#202938] rounded-xl px-3 py-2 text-[11px]">
+              <span>Derivativos no Candle: OI Δ4 = <strong class="${(snap.oiChg4 || 0) >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${snap.oiChg4 !== null ? fmtNum(snap.oiChg4, 2, true) + '%' : 'N/D'}</strong> · LSR = <strong>${snap.lsrNow !== null ? snap.lsrNow.toFixed(2) : 'N/D'}</strong> (${snap.lsrChg4 !== null ? fmtNum(snap.lsrChg4, 2, true) + '%' : '--'})</span>
+              <strong class="${snap.outcome.label === 1 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${snap.outcome.outcomeTag}</strong>
+            </div>
+          ` : `<div class="text-[#7c8b9e] py-4 text-center bg-[#090c10] rounded-xl border border-[#202938]">Volte ao gráfico e toque em qualquer candle para preencher esta matriz Multi-TF, ou clique em <strong>⚡ Auto-Minerar Gráfico</strong> no topo!</div>`}
+        </div>
+
+        <!-- 3. Importância das Variáveis (Feature Importance) + Últimas Amostras do Dataset -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-5 bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-2.5">
+            <h3 class="text-xs font-extrabold text-[#c084fc]">🧬 Pesos Aprendidos pelo Modelo (Feature Importance)</h3>
+            ${mdl ? `
+              <div class="space-y-1.5">
+                ${mdl.rankedFeatures.slice(0, 10).map((f) => {
+                  const pctW = Math.min(100, Math.round(Math.abs(f.weight) * 55));
+                  const pos = f.weight >= 0;
                   return `
                     <div class="space-y-0.5 text-[10.5px]">
-                      <div class="flex justify-between"><span class="text-[#edf2f7]">${fw.label}</span><strong class="${pos ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${pos ? '+' : ''}${fw.weight.toFixed(3)}</strong></div>
+                      <div class="flex justify-between"><span class="text-[#edf2f7]">${f.label}</span><strong class="${pos ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${pos ? '+' : ''}${f.weight.toFixed(3)}</strong></div>
                       <div class="w-full h-1.5 bg-[#090c10] rounded-full overflow-hidden"><div class="h-full ${pos ? 'bg-[#00d992]' : 'bg-[#ff4d6d]'}" style="width:${pctW}%"></div></div>
                     </div>
                   `;
@@ -2931,22 +3922,34 @@
 
           <div class="lg:col-span-7 bg-[#11161d] border border-[#202938] rounded-2xl p-4 space-y-2.5">
             <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold text-[#38bdf8]">🗂️ Últimas Velas Salvas no Dataset (${STATE.mlDataset.length})</h3>
-              ${STATE.mlDataset.length ? `<button id="btn-ws-clear-ds" type="button" class="px-2.5 py-1 rounded-lg bg-[#ff4d6d]/15 text-[#ff4d6d] border border-[#ff4d6d]/40 text-[10px] font-bold">🗑️ Limpar Dataset</button>` : ''}
+              <h3 class="text-xs font-extrabold text-white">🗂️ Amostras Salvas no Dataset (${STATE.mlDataset.length})</h3>
+              <button type="button" id="btn-ws-clear-ds" class="text-[10px] text-[#ff4d6d] hover:underline">Limpar Dataset</button>
             </div>
-            <div class="max-h-64 overflow-y-auto clean-scroll divide-y divide-[#202938]/60 text-[10.5px]">
-              ${STATE.mlDataset.slice(0, 40).map((r) => `
-                <div class="py-1.5 flex items-center justify-between gap-2">
-                  <div>
-                    <strong class="text-white">${r.symbol}</strong>
-                    <span class="text-[#7c8b9e] ml-1">${r.tf.toUpperCase()} · ${new Date(r.time * 1000).toLocaleString('pt-BR')}</span>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <span class="text-[#7c8b9e]">MFE +${r.mfePct}% / MAE ${r.maePct}%</span>
-                    <strong class="px-1.5 py-0.5 rounded ${r.label === 1 ? 'bg-[#00d992]/15 text-[#00d992]' : 'bg-[#ff4d6d]/15 text-[#ff4d6d]'}">${r.label === 1 ? 'WIN (1)' : 'LOSS (0)'}</strong>
-                  </div>
-                </div>
-              `).join('') || '<div class="text-[#7c8b9e] py-6 text-center">Nenhuma vela salva ainda.</div>'}
+            <div class="overflow-x-auto max-h-72 clean-scroll">
+              <table class="w-full text-left border-collapse text-[10.5px]">
+                <thead>
+                  <tr class="border-b border-[#202938] text-[#7c8b9e]">
+                    <th class="py-1.5 px-2">Ativo/TF</th><th>Horário</th><th>TPS</th><th>BTC</th><th>CVD</th><th>MFE / MAE</th><th>Target Y</th><th>Prob ML</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#202938]/50">
+                  ${STATE.mlDataset.slice(0, 50).map((r) => {
+                    const pr = mdl ? predictWithMlModel(r.features) : null;
+                    return `
+                      <tr>
+                        <td class="py-1.5 px-2 font-bold text-white">${r.symbol} <span class="text-[#7c8b9e]">${r.tf}</span></td>
+                        <td class="py-1.5 px-2 text-[#7c8b9e]">${new Date(r.time * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
+                        <td class="py-1.5 px-2 text-[#38bdf8]">${r.features?.base_tps_ratio ?? '--'}x</td>
+                        <td class="py-1.5 px-2 ${(r.features?.base_exp_btc || 0) >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${r.features?.base_exp_btc ?? '--'}</td>
+                        <td class="py-1.5 px-2">${r.features?.base_cvd_imb ?? '--'}%</td>
+                        <td class="py-1.5 px-2"><span class="text-[#00d992]">+${r.mfePct}%</span> / <span class="text-[#ff4d6d]">${r.maePct}%</span></td>
+                        <td class="py-1.5 px-2 font-extrabold ${r.label === 1 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${r.label === 1 ? '1 (WIN)' : '0 (LOSS)'}</td>
+                        <td class="py-1.5 px-2 font-bold text-[#e9d5ff]">${pr !== null ? pr + '%' : '--'}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -2957,17 +3960,17 @@
       const next = normSym(rawSym);
       if (!next) return;
       STATE.symbol = next;
-      STATE.mlSelectedTime = null;
-      STATE.mlSelectedSnapshot = null;
-      loadAllData();
-      if (window.EncryptosCloudSync?.isConfigured?.()) {
-        window.EncryptosCloudSync.pullCoinFromCloud(next, { force: true, allowRemoteQueue: true });
+      if (!STATE.watchlist.includes(next)) {
+        STATE.watchlist.unshift(next);
+        STATE.watchlist = STATE.watchlist.slice(0, 16);
+        try { localStorage.setItem('eq_tv_watchlist', JSON.stringify(STATE.watchlist)); } catch (_) {}
       }
+      loadAllData();
     }
 
-    function styleHeaderBtn(btn, isOn, activeClasses) {
-      if (!btn) return;
-      btn.className = isOn
+    function styleHeaderBtn(el, on, activeClasses) {
+      if (!el) return;
+      el.className = on
         ? `px-2.5 py-1 rounded-xl border font-bold transition ${activeClasses}`
         : 'px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
     }
@@ -2976,32 +3979,6 @@
       document.getElementById('sym-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();
         changeSymbol(document.getElementById('sym-input')?.value || 'BTCUSDT');
-      });
-
-      document.getElementById('btn-cloud-sync')?.addEventListener('click', () => {
-        if (window.EncryptosCloudSync?.openCloudModal) {
-          window.EncryptosCloudSync.openCloudModal();
-        } else {
-          showToast('Suba o arquivo js/cloud-sync.js na pasta js/ do GitHub!', 'err');
-        }
-      });
-
-      document.getElementById('btn-auto-pull-tl')?.addEventListener('click', async () => {
-        if (window.EncryptosCloudSync?.isConfigured?.()) {
-          const cloudRes = await window.EncryptosCloudSync.pullCoinFromCloud(STATE.symbol, { force: true, allowRemoteQueue: false });
-          if (cloudRes?.timelineFresh) return;
-          if (!document.getElementById('eq10SiteEasPill')) {
-            window.EncryptosCloudSync.requestRemoteTimelineHarvest(STATE.symbol, false);
-            return;
-          }
-        }
-        if (document.getElementById('eq10SiteEasPill')) {
-          showToast(`🤖 Buscando Timeline 1m de ${STATE.symbol} automaticamente no eAssets...`, 'info');
-          window.dispatchEvent(new CustomEvent('eq10:pull-timeline', { detail: { symbol: STATE.symbol } }));
-        } else {
-          document.getElementById('eassets-paste-modal')?.classList.remove('hidden');
-          showToast('Configure ☁️ Nuvem ou instale o Script 1 (v11.2) p/ puxar 100% automático!', 'info');
-        }
       });
 
       document.getElementById('btn-open-eassets-paste')?.addEventListener('click', () => {
@@ -3257,6 +4234,7 @@
         if (btn) changeSymbol(btn.getAttribute('data-wl-sym'));
       });
 
+      // Eventos da Aba Lateral ML + Workspace Tela Cheia ML
       document.getElementById('side-panel-ml')?.addEventListener('click', (ev) => {
         if (ev.target.closest('#btn-ml-toggle-click')) {
           STATE.mlClickMode = !STATE.mlClickMode;
@@ -3344,473 +4322,45 @@
       });
     }
 
-    function ingestEassetsJson(rawInput) {
-      if (!rawInput) return false;
-      let obj = null;
-      if (typeof rawInput === 'string') {
-        const trimmed = rawInput.trim();
-        if (trimmed.length < 20) return false;
-        try {
-          obj = JSON.parse(trimmed);
-        } catch (_) {
-          const tlRows = parseRawTimelineTextLines(trimmed);
-          if (tlRows.length) {
-            return ingestTimelinePack({ symbol: STATE.symbol, rows: tlRows });
-          }
-          return false;
-        }
-      } else if (typeof rawInput === 'object') {
-        obj = rawInput;
-      }
-      if (!obj || typeof obj !== 'object') return false;
-
-      if (obj.__timeline || Array.isArray(obj.rows)) {
-        return ingestTimelinePack(obj);
-      }
-
-      const dataMap = (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)) ? obj.data : obj;
-      const nextMap = {};
-      for (const [k, v] of Object.entries(dataMap || {})) {
-        if (!v || typeof v !== 'object') continue;
-        const sym = normSym(k);
-        if (sym.length >= 5) nextMap[sym] = v;
-      }
-
-      const keys = Object.keys(nextMap);
-      if (!keys.length) return false;
-
-      STATE.eassetsMap = { ...STATE.eassetsMap, ...nextMap };
-      STATE.eassetsMeta = obj.meta || null;
-      const badge = document.getElementById('eassets-count-badge');
-      if (badge) badge.textContent = `(${Object.keys(STATE.eassetsMap).length})`;
-
-      if (STATE.eassetsMap[STATE.symbol] && window.EncryptosCloudSync?.isConfigured?.() && keys.length > 1) {
-        window.EncryptosCloudSync.pushCoinPanelToCloud(STATE.symbol, STATE.eassetsMap[STATE.symbol]);
-      }
-
-      if (STATE.candles.length) {
-        computeCandleIndicatorSeries();
-        computeTimelineFlipMarkers();
-        applyChartMarkers();
-        renderEassetsChartOverlay();
-        renderIndicatorSubPanes();
-      }
-      showToast(`📡 eAssets sincronizado (${keys.length} moedas)!`, 'ok');
-      return true;
-    }
-
-    function computeCandleIndicatorSeries() {
-      const c = STATE.candles;
-      if (!c || !c.length) {
-        STATE.computedSeries = {};
-        return;
-      }
-
-      const closes = c.map((x) => x.close);
-      const e9 = calcEma(c, 9).map((x) => x.value);
-      const e21 = calcEma(c, 21).map((x) => x.value);
-      const isBtc = STATE.symbol === 'BTCUSDT';
-      const btcMap = new Map((STATE.btcCandles || []).map((b) => [b.time, b.close]));
-
-      const emaPts = [], rsiPts = [], tpsPts = [], trdMinPts = [], trdLvlPts = [], expPts = [], expBtcPts = [], rngPts = [], lsrPts = [], oiPts = [], dailyPts = [];
-      let gains = 0, losses = 0;
-
-      for (let i = 0; i < c.length; i++) {
-        const bar = c[i];
-        const t = bar.time;
-        if (i > 0) {
-          const diff = bar.close - c[i - 1].close;
-          if (diff > 0) gains += diff;
-          else losses += Math.abs(diff);
-        }
-        const rsiVal = Number((100 - 100 / (1 + (gains / Math.max(1e-9, losses)))).toFixed(1));
-        const emaVal = Number((((e9[i] - e21[i]) / Math.max(1e-9, e21[i])) * 1000).toFixed(2));
-        const tpsVal = Number(((bar.trades || Math.max(1, Math.round(bar.volume / Math.max(1e-9, bar.close) * 0.2))) / 60).toFixed(1));
-        const trdMinVal = Math.round(tpsVal * 60);
-        const trdLvlVal = tpsVal >= 35 ? 3 : tpsVal >= 15 ? 2 : tpsVal >= 6 ? 1 : 0;
-        const expVal = emaVal;
-
-        const bNow = btcMap.get(t);
-        const bPrev = i >= 6 ? btcMap.get(c[i - 6].time) : null;
-        const aPrev = i >= 6 ? c[i - 6].close : bar.close;
-        const expBtcVal = (!isBtc && bNow && bPrev)
-          ? Number(((((bar.close - aPrev) / Math.max(1e-9, aPrev)) - ((bNow - bPrev) / Math.max(1e-9, bPrev))) * 1000).toFixed(2))
-          : 0;
-
-        const w8 = c.slice(Math.max(0, i - 8), i + 1);
-        const w24 = c.slice(Math.max(0, i - 24), i + 1);
-        const span8 = Math.max(...w8.map((x) => x.high)) - Math.min(...w8.map((x) => x.low));
-        const span24 = Math.max(1e-9, Math.max(...w24.map((x) => x.high)) - Math.min(...w24.map((x) => x.low)));
-        const compR = span8 / span24;
-        const rngVal = compR <= 0.25 ? 5 : compR <= 0.35 ? 4 : compR <= 0.48 ? 3 : 1;
-
-        const dailyVal = Number((((bar.close - closes[0]) / Math.max(1e-9, closes[0])) * 100).toFixed(2));
-
-        emaPts.push({ time: t, value: emaVal });
-        rsiPts.push({ time: t, value: rsiVal });
-        tpsPts.push({ time: t, value: tpsVal });
-        trdMinPts.push({ time: t, value: trdMinVal });
-        trdLvlPts.push({ time: t, value: trdLvlVal });
-        expPts.push({ time: t, value: expVal });
-        expBtcPts.push({ time: t, value: expBtcVal });
-        rngPts.push({ time: t, value: rngVal });
-        dailyPts.push({ time: t, value: dailyVal });
-      }
-
-      for (const p of STATE.lsrPoints || []) lsrPts.push({ time: p.time, value: p.value });
-      for (const p of STATE.oiPoints || []) oiPts.push({ time: p.time, value: p.value });
-
-      STATE.computedSeries = {
-        ema_trend: { label: 'EMA Trend', data: emaPts },
-        rsi: { label: 'RSI', data: rsiPts },
-        trades_second: { label: 'TPS', data: tpsPts },
-        trades_minute: { label: 'Trd/Min', data: trdMinPts },
-        trades_level: { label: 'Trd Lvl', data: trdLvlPts },
-        exp: { label: 'EXP USD', data: expPts },
-        exp_btc: { label: 'EXP BTC', data: expBtcPts },
-        range_level: { label: 'Range R4/R5', data: rngPts },
-        lsr: { label: 'LSR', data: lsrPts },
-        oi: { label: 'OI Trend', data: oiPts },
-        daily: { label: '1D Var/Trd', data: dailyPts }
-      };
-    }
-
-    function renderEassetsToggleButtons() {
-      const bar = document.getElementById('eassets-toggles-bar');
-      if (!bar) return;
-      bar.innerHTML = EASSETS_METRICS.map((m) => {
-        const on = Boolean(STATE.eassetsToggles[m.key]);
-        return `<button type="button" data-eas-key="${m.key}" class="px-2 py-0.5 rounded-lg border transition ${on ? m.color + ' font-bold' : 'bg-[#090c10] text-[#7c8b9e] border-[#202938]'}">${m.label}</button>`;
-      }).join('');
-    }
-
-    function renderEassetsChartOverlay() {
-      const hud = document.getElementById('eassets-chart-hud');
-      if (!hud) return;
-      if (!STATE.showHud) {
-        hud.classList.add('hidden');
-        hud.innerHTML = '';
-        return;
-      }
-      const active = EASSETS_METRICS.filter((m) => STATE.eassetsToggles[m.key]);
-      if (!active.length) {
-        hud.classList.add('hidden');
-        return;
-      }
-      hud.classList.remove('hidden');
-      hud.innerHTML = active.map((m) => {
-        const arr = STATE.computedSeries[m.key]?.data || [];
-        const last = arr.length ? arr[arr.length - 1].value : '--';
-        return `<span class="px-2 py-0.5 rounded bg-[#11161d]/85 border border-[#202938] text-[#edf2f7]">${m.label}: <strong>${last}</strong></span>`;
-      }).join('');
-    }
-
-    function updateSubPanesReadoutAtTime(timeSec) {
-      STATE.subCharts.forEach((entry) => {
-        const map = entry.valByTime;
-        const v = map?.get(timeSec);
-        if (v !== undefined && entry.readoutEl) {
-          entry.readoutEl.textContent = `${entry.label}: ${fmtNum(v, 2, true)}`;
-        }
-      });
-    }
-
-    function renderIndicatorSubPanes() {
-      const wrap = document.getElementById('eassets-subpanes-wrap');
-      if (!wrap) return;
-
-      STATE.subCharts.forEach((entry) => {
-        try { entry.chart.remove(); } catch (_) {}
-      });
-      STATE.subCharts.clear();
-
-      const activeKeys = EASSETS_METRICS.filter((m) => STATE.eassetsToggles[m.key]);
-      if (!STATE.showSubPanes || !activeKeys.length || !window.LightweightCharts || !STATE.candles.length) {
-        wrap.classList.add('hidden');
-        wrap.innerHTML = '';
-        return;
-      }
-
-      wrap.classList.remove('hidden');
-      wrap.innerHTML = activeKeys.map((m) => `
-        <div class="px-3 py-1 space-y-0.5">
-          <div class="flex items-center justify-between text-[9.5px] font-mono">
-            <span id="sub-ro-${m.key}" class="text-[#38bdf8] font-bold">${m.label}: --</span>
-            <button type="button" data-close-pane="${m.key}" class="text-[#7c8b9e] hover:text-[#ff4d6d]">✕</button>
-          </div>
-          <div id="sub-mount-${m.key}" class="w-full h-[54px]"></div>
-        </div>
-      `).join('');
-
-      const visRange = STATE.chart?.timeScale()?.getVisibleLogicalRange();
-      for (const m of activeKeys) {
-        const mount = document.getElementById(`sub-mount-${m.key}`);
-        const roEl = document.getElementById(`sub-ro-${m.key}`);
-        const seriesArr = STATE.computedSeries[m.key]?.data || [];
-        if (!mount || !seriesArr.length) continue;
-
-        const sc = window.LightweightCharts.createChart(mount, {
-          width: mount.clientWidth || 320,
-          height: 54,
-          layout: { background: { color: '#090c10' }, textColor: '#7c8b9e', fontSize: 9 },
-          grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(32,41,56,0.3)' } },
-          rightPriceScale: { borderColor: '#202938', scaleMargins: { top: 0.15, bottom: 0.15 } },
-          timeScale: { visible: false },
-          handleScroll: false,
-          handleScale: false
-        });
-        const ls = sc.addLineSeries({ color: '#38bdf8', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true });
-        ls.setData(seriesArr);
-        if (visRange) {
-          try { sc.timeScale().setVisibleLogicalRange(visRange); } catch (_) {}
-        }
-        const valByTime = new Map(seriesArr.map((p) => [p.time, p.value]));
-        const lastV = seriesArr[seriesArr.length - 1]?.value;
-        if (roEl && lastV !== undefined) roEl.textContent = `${m.label}: ${fmtNum(lastV, 2, true)}`;
-        STATE.subCharts.set(m.key, { chart: sc, label: m.label, readoutEl: roEl, valByTime });
-      }
-    }
-
-    function renderWallsSidebar(filteredWalls) {
-      const box = document.getElementById('side-panel-walls');
-      if (!box) return;
-      const asks = filteredWalls.filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 8);
-      const bids = filteredWalls.filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 8);
-      box.innerHTML = `
-        <div class="space-y-1.5">
-          <div class="text-[#ff4d6d] font-bold text-[10px]">🔴 Paredes ASK (Acima)</div>
-          ${asks.map((w) => `<div class="flex justify-between bg-[#090c10] border border-[#202938] rounded-lg px-2 py-1 text-[10px]"><span>$${fmtPrice(w.price)} <span class="text-[#7c8b9e]">(${w.mkt})</span></span><strong class="text-[#f5b700]">${fmtUsd(w.usd)}</strong></div>`).join('') || '<div class="text-[#7c8b9e] text-[10px]">Sem paredes ASK.</div>'}
-        </div>
-        <div class="space-y-1.5 pt-2">
-          <div class="text-[#00d992] font-bold text-[10px]">🟢 Paredes BID (Abaixo)</div>
-          ${bids.map((w) => `<div class="flex justify-between bg-[#090c10] border border-[#202938] rounded-lg px-2 py-1 text-[10px]"><span>$${fmtPrice(w.price)} <span class="text-[#7c8b9e]">(${w.mkt})</span></span><strong class="text-[#00d992]">${fmtUsd(w.usd)}</strong></div>`).join('') || '<div class="text-[#7c8b9e] text-[10px]">Sem paredes BID.</div>'}
-        </div>
-      `;
-    }
-
-    function renderSignalsSidebar() {
-      const box = document.getElementById('side-panel-signals');
-      const wlBox = document.getElementById('side-panel-watchlist');
-      if (box) {
-        const list = [...STATE.flipMarkers, ...STATE.markers].sort((a, b) => b.time - a.time).slice(0, 16);
-        box.innerHTML = list.length
-          ? list.map((m) => `<div class="bg-[#090c10] border border-[#202938] rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px]"><strong style="color:${m.color}">${m.text}</strong><span class="text-[#7c8b9e]">${new Date(m.time * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`).join('')
-          : '<div class="text-[#7c8b9e] text-[10px] py-4 text-center">Nenhum gatilho recente nesta janela.</div>';
-      }
-      if (wlBox) {
-        wlBox.innerHTML = STATE.watchlist.map((sym) => `
-          <button type="button" data-wl-sym="${sym}" class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg border ${sym === STATE.symbol ? 'bg-[#171e28] border-[#00d992]/60 text-[#00d992] font-bold' : 'bg-[#090c10] border-[#202938] text-white hover:border-[#38bdf8]/40'} text-[11px]">
-            <span>${sym}</span><span class="text-[10px] text-[#7c8b9e]">Abrir →</span>
-          </button>
-        `).join('');
-      }
-    }
-
-    function drawFlowCanvas() {
-      const canvas = document.getElementById('flow-canvas');
-      const diagEl = document.getElementById('flow-diagnosis');
-      if (!canvas) return;
-      const rect = canvas.parentElement.getBoundingClientRect();
-      const w = Math.max(240, rect.width || 320);
-      const h = Math.max(64, rect.height || 76);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-
-      if (!STATE.showFlow || !STATE.candles.length) return;
-
-      const vols = STATE.candles.slice(-45).map((c) => c.volume || 0);
-      const maxV = Math.max(...vols, 1);
-      const padL = 8, padR = 8, padT = 8, padB = 8;
-      const plotW = w - padL - padR;
-      const plotH = h - padT - padB;
-
-      const bw = Math.max(2, (plotW / Math.max(1, vols.length)) * 0.65);
-      for (let i = 0; i < vols.length; i++) {
-        const x = padL + (vols.length > 1 ? (i / (vols.length - 1)) * plotW : plotW / 2) - bw / 2;
-        const bh = (vols[i] / maxV) * (plotH * 0.55);
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
-        ctx.fillRect(x, h - padB - bh, bw, bh);
-      }
-
-      const plotSeries = (pts, color) => {
-        if (!Array.isArray(pts) || pts.length < 2) return;
-        const vals = pts.slice(-45).map((x) => x.value);
-        const mn = Math.min(...vals);
-        const mx = Math.max(...vals);
-        const sp = Math.max(1e-9, mx - mn);
-        ctx.beginPath();
-        for (let i = 0; i < vals.length; i++) {
-          const x = padL + (i / (vals.length - 1)) * plotW;
-          const y = padT + (1 - (vals[i] - mn) / sp) * plotH;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-      };
-
-      plotSeries(STATE.oiPoints, '#00d992');
-      plotSeries(STATE.lsrPoints, '#ff4d6d');
-
-      if (diagEl) {
-        const oiL = STATE.oiPoints.length >= 4 ? ((STATE.oiPoints[STATE.oiPoints.length - 1].value - STATE.oiPoints[STATE.oiPoints.length - 4].value) / STATE.oiPoints[STATE.oiPoints.length - 4].value) * 100 : 0;
-        const lsrN = STATE.lsrPoints.length ? STATE.lsrPoints[STATE.lsrPoints.length - 1].value : null;
-        diagEl.textContent = `${STATE.symbol} (${STATE.tf.toUpperCase()}) · ΔOI: ${fmtSigned(oiL, 2, '%')} · LSR: ${lsrN ? lsrN.toFixed(2) : '--'}`;
-      }
-    }
-
-    async function loadAllData() {
-      const inp = document.getElementById('sym-input');
-      if (inp) inp.value = STATE.symbol;
-      try { localStorage.setItem('eq_tv_last_sym', STATE.symbol); } catch (_) {}
-      updateTimelineBadgeUI();
-      setLoading(true, `Carregando ${STATE.symbol} (${STATE.tf.toUpperCase()})...`);
-
+    function checkUrlTimelineHash() {
       try {
-        const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
-        const derivPeriod = periodMap[STATE.tf] || '15m';
-
-        let klRaw = await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=${STATE.candleLimit}`);
-        if (!Array.isArray(klRaw) || klRaw.length < 10) {
-          klRaw = await fetchJson(`https://api.binance.com/api/v3/klines?symbol=${STATE.symbol}&interval=${STATE.tf}&limit=${STATE.candleLimit}`);
-        }
-        if (!Array.isArray(klRaw) || klRaw.length < 10) {
-          showToast(`Par ${STATE.symbol} sem candles na Binance.`, 'err');
-          return;
-        }
-
-        STATE.candles = klRaw.map((k) => ({
-          time: Math.floor(Number(k[0]) / 1000),
-          open: parseFloat(k[1]),
-          high: parseFloat(k[2]),
-          low: parseFloat(k[3]),
-          close: parseFloat(k[4]),
-          volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
-          trades: Number(k[8]) || 0,
-          takerBuyVol: parseFloat(k[10]) || 0
-        }));
-
-        if (STATE.candleSeries) STATE.candleSeries.setData(STATE.candles);
-        if (STATE.volumeSeries) {
-          STATE.volumeSeries.setData(STATE.candles.map((x) => ({
-            time: x.time,
-            value: x.volume,
-            color: x.close >= x.open ? 'rgba(0, 217, 146, 0.30)' : 'rgba(255, 77, 109, 0.30)'
-          })));
-        }
-        renderEmaOverlay();
-        STATE.chart?.timeScale()?.fitContent();
-        updateOhlcLegend(STATE.candles[STATE.candles.length - 1]);
-
-        const [btcRaw, oiRaw, lsrRaw, premData, bookWalls] = await Promise.all([
-          STATE.symbol === 'BTCUSDT' ? Promise.resolve(klRaw) : fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${STATE.tf}&limit=${Math.min(STATE.candleLimit, 300)}`),
-          fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${STATE.symbol}&period=${derivPeriod}&limit=120`),
-          fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${STATE.symbol}&period=${derivPeriod}&limit=120`),
-          fetchJson(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${STATE.symbol}`),
-          fetchMultiExchangeLiquidity(STATE.symbol, STATE.candles[STATE.candles.length - 1].close)
-        ]);
-
-        STATE.btcCandles = Array.isArray(btcRaw) ? btcRaw.map((k) => ({
-          time: Math.floor(Number(k[0]) / 1000),
-          open: parseFloat(k[1]), high: parseFloat(k[2]), low: parseFloat(k[3]), close: parseFloat(k[4])
-        })) : [];
-
-        STATE.oiPoints = Array.isArray(oiRaw)
-          ? oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((p) => Number.isFinite(p.value))
-          : [];
-        STATE.lsrPoints = Array.isArray(lsrRaw)
-          ? lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.value))
-          : [];
-        STATE.fundingRate = premData && premData.lastFundingRate !== undefined ? parseFloat(premData.lastFundingRate) : null;
-        STATE.walls = mergeCoinGlassWalls(bookWalls || [], STATE.cgPack);
-
-        checkBtcRelativeStrength(STATE.symbol, STATE.candles, STATE.btcCandles);
-        computeCandleIndicatorSeries();
-        computeTimelineFlipMarkers();
-        renderLiquidityOverlay();
-        renderWyckoffOverlay();
-        renderEassetsChartOverlay();
-        renderIndicatorSubPanes();
-        drawFlowCanvas();
-        renderWatchlist();
-        window.dispatchEvent(new CustomEvent('eq10:request-coin-timeline', { detail: { symbol: STATE.symbol } }));
-
-        if (!document.getElementById('side-panel-ai')?.classList.contains('hidden') && !STATE.aiAnalyzed) {
-          renderAiSidebar();
-        }
-        if (STATE.autoReRunAi) {
-          STATE.autoReRunAi = false;
-          runAiIgnitionOptimizer();
-        }
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    function consumeUrlBridgeHash() {
-      const h = window.location.hash || '';
-      if (!h) return;
-
-      const mTl = h.match(/eq94_tl=([^&]+)/);
-      if (mTl && mTl[1]) {
-        try {
-          const tlPack = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(mTl[1])))));
-          try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) {}
-          if (tlPack && Array.isArray(tlPack.rows)) ingestTimelinePack(tlPack);
-        } catch (_) {}
-      }
-
-      const mLiq = h.match(/eq10_liq=([^&]+)/);
-      if (mLiq && mLiq[1]) {
-        try {
-          const cgPack = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(mLiq[1])))));
-          try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) {}
-          if (cgPack && normSym(cgPack.symbol) === STATE.symbol && Array.isArray(cgPack.walls)) {
-            STATE.cgPack = cgPack;
-            document.getElementById('hdr-cg-badge')?.classList.remove('hidden');
-            STATE.walls = mergeCoinGlassWalls(STATE.walls, cgPack);
-            renderLiquidityOverlay();
-            showToast(`🧲 Liquidez CoinGlass (${cgPack.walls.length} paredes) sincronizada!`, 'ok');
+        const m = window.location.hash.match(/eq94_tl=([^&]+)/);
+        if (m && m[1]) {
+          const obj = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+          if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
           }
-        } catch (_) {}
-      }
+          setTimeout(() => ingestTimelinePack(obj), 350);
+        }
+      } catch (_) {}
     }
 
-    async function bootChartApp() {
-      loadMlStorage();
-      renderEassetsToggleButtons();
-      bindEvents();
-      window.addEventListener('hashchange', consumeUrlBridgeHash);
-
+    async function boot() {
+      // Ponte oficial em tempo real para o Copiloto Conversacional (js/chart-ai-chat.js)
       window.__EQ_CHART_BRIDGE__ = {
         getState: () => ({
           symbol: STATE.symbol,
           tf: STATE.tf,
           candles: STATE.candles,
           btcCandles: STATE.btcCandles,
+          walls: STATE.walls,
           oiPoints: STATE.oiPoints,
           lsrPoints: STATE.lsrPoints,
           fundingRate: STATE.fundingRate,
-          walls: STATE.walls,
-          eqhEql: STATE.eqhEql,
           eassetsCoin: STATE.eassetsMap[STATE.symbol] || null,
           timelineRows: STATE.timelineMap[STATE.symbol] || [],
+          eqhEql: STATE.eqhEql,
           aiCurrent: STATE.aiCurrent,
           aiStats: STATE.aiStats
         }),
-        plotCustomPlan: (customPlan) => {
-          if (!customPlan) return;
+        plotCustomPlan: (plan) => {
+          if (!plan) return;
           STATE.aiAnalyzed = true;
           STATE.showAi = true;
           STATE.aiCurrent = {
-            ...(STATE.aiCurrent || {}),
-            livePlan: customPlan,
-            tacticalPlan: customPlan
+            ...(STATE.aiCurrent || { scoreLong: 70, pillars: { p1: 18, p2: 18, p3: 17, p4: 17 }, reasons: [], strategyName: plan.label || 'Plano Copiloto' }),
+            directTrigger: true,
+            livePlan: plan
           };
           syncAiToggleButton();
           renderAiPriceLines();
@@ -3818,22 +4368,28 @@
         toast: showToast
       };
 
-      const okLib = await ensureChartLib();
-      if (!okLib) {
-        showToast('Falha ao carregar biblioteca Lightweight Charts.', 'err');
+      renderEassetsToggleButtons();
+      loadMlStorage();
+      renderAiSidebar();
+      renderMlSidebar();
+      bindEvents();
+      checkUrlTimelineHash();
+
+      const ok = await ensureChartLib();
+      if (!ok) {
+        showToast('Erro ao carregar biblioteca TradingView.', 'err');
         return;
       }
 
       initChart();
       await loadAllData();
-      consumeUrlBridgeHash();
       window.dispatchEvent(new CustomEvent('eq94:request-data'));
     }
 
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', bootChartApp);
+      document.addEventListener('DOMContentLoaded', boot);
     } else {
-      bootChartApp();
+      boot();
     }
   })();
   </script>
