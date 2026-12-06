@@ -2090,6 +2090,23 @@
       const dz = cur.decisionZone;
       const refRep = STATE.aiRefinementReport;
 
+      // Calcula confluência em tempo real com o Modelo ML caso o usuário já tenha treinado na aba 🧬 ML
+      let liveMlBadgeHtml = '';
+      if (STATE.mlModel && STATE.candles.length >= 42) {
+        const isBtc = STATE.symbol === 'BTCUSDT';
+        const liveBase = calcSingleTfSnapshot(STATE.candles.slice(-45), STATE.btcCandles.slice(-45), STATE.tf, isBtc);
+        if (liveBase) {
+          const oiL = STATE.oiPoints.length >= 5 ? ((STATE.oiPoints[STATE.oiPoints.length - 1].value - STATE.oiPoints[STATE.oiPoints.length - 5].value) / STATE.oiPoints[STATE.oiPoints.length - 5].value) * 100 : 0;
+          const lsrN = STATE.lsrPoints.length ? STATE.lsrPoints[STATE.lsrPoints.length - 1].value : 1.5;
+          const lsrC = STATE.lsrPoints.length >= 5 ? ((lsrN - STATE.lsrPoints[STATE.lsrPoints.length - 5].value) / STATE.lsrPoints[STATE.lsrPoints.length - 5].value) * 100 : 0;
+          const mlP = predictWithMlModel(buildFlatMlFeatureVector(liveBase, { [STATE.tf]: liveBase }, oiL, lsrN, lsrC));
+          if (mlP !== null) {
+            const mlCol = mlP >= 62 ? 'text-[#00d992] border-[#00d992]/40 bg-[#00d992]/10' : mlP <= 40 ? 'text-[#ff4d6d] border-[#ff4d6d]/40 bg-[#ff4d6d]/10' : 'text-[#38bdf8] border-[#38bdf8]/40 bg-[#38bdf8]/10';
+            liveMlBadgeHtml = `<div class="rounded-lg border px-2 py-1 text-[9.5px] flex items-center justify-between ${mlCol}"><span>🧬 Confluência Machine Learning:</span><strong>${mlP}% Prob. Explosão</strong></div>`;
+          }
+        }
+      }
+
       box.innerHTML = `
         <div class="flex items-center justify-between gap-1">
           <div class="flex gap-1 text-[10px]">
@@ -2120,6 +2137,7 @@
             <div class="bg-[#090c10] rounded p-1 border border-[#202938]"><div class="text-[#7c8b9e]">TPS/Lvl</div><strong class="${p.p3 >= 15 ? 'text-[#38bdf8]' : 'text-[#7c8b9e]'}">${p.p3}/25</strong></div>
             <div class="bg-[#090c10] rounded p-1 border border-[#202938]"><div class="text-[#7c8b9e]">BTC/USD</div><strong class="${p.p4 >= 16 ? 'text-[#f5b700]' : 'text-[#7c8b9e]'}">${p.p4}/25</strong></div>
           </div>
+          ${liveMlBadgeHtml}
           <div class="flex flex-wrap gap-1">
             ${cur.reasons.map((r) => `<span class="px-1.5 py-0.5 rounded bg-[#090c10] text-[9.5px] text-[#edf2f7] border border-[#202938]">${r}</span>`).join('')}
           </div>
