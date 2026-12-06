@@ -1,62 +1,47 @@
-name: Encryptos Cloud Collector (50 Moedas 15s + Timeline + 5-Ex)
-on:
-Roda automaticamente a cada hora (24/7 grátis em repositório público)
+name: "Encryptos Cloud Collector"
+"on":
 schedule:
-- cron: '0 * * * *'
-Permite ligar manualmente pelo iPhone na aba Actions escolhendo Compacted ou Raw
+- cron: "0 * * * *"
 workflow_dispatch:
 inputs:
 json_format:
-description: 'Formato do JSON no eAssets (compacted ou raw)'
+description: "Formato do JSON (compacted ou raw)"
 required: true
-default: 'compacted'
+default: "compacted"
 type: choice
 options:
 - compacted
 - raw
 coin_limit:
-description: 'Quantidade de moedas do Painel'
+description: "Quantidade de moedas do Painel"
 required: true
-default: '50'
+default: "50"
 type: string
 loop_sec:
-description: 'Intervalo em segundos entre cada coleta'
+description: "Intervalo em segundos"
 required: true
-default: '15'
+default: "15"
 type: string
 run_minutes:
-description: 'Duração deste turno em minutos (renova a cada hora)'
+description: "Duracao do turno em minutos"
 required: true
-default: '55'
+default: "55"
 type: string
-watchlist:
-description: 'Moedas prioritárias p/ Liquidez 5-Ex + CoinGlass'
-required: false
-default: 'BTCUSDT,ETHUSDT,SOLUSDT,SUIUSDT,XRPUSDT,DOGEUSDT,BNBUSDT,LINKUSDT'
-type: string
-Garante apenas 1 coletor ativo por vez (evita duplicar gravações no Firebase)
 concurrency:
-group: encryptos-cloud-collector-v1
+group: "encryptos-cloud-collector-v1"
 cancel-in-progress: true
 jobs:
-run-cloud-collector:
+collector:
 runs-on: ubuntu-latest
 timeout-minutes: 60
 steps:
-- name: 1. Baixar código do repositório
+- name: "1. Baixar repositorio"
 uses: actions/checkout@v4
-- name: 2. Configurar Node.js 20
+- name: "2. Configurar Node 20"
 uses: actions/setup-node@v4
 with:
-node-version: '20'
-- name: 3. Instalar Playwright + Chromium Headless (automático)
-working-directory: ./cloud-worker
-run: |
-if [ ! -f package.json ]; then npm init -y; fi
-npm install playwright@1.49.1
-npx playwright install --with-deps chromium
-- name: 4. Rodar Coletor em Tempo Real (50 Moedas / 15s + Timeline + CoinGlass)
-working-directory: ./cloud-worker
+node-version: "20"
+- name: "3. Instalar navegador e rodar Coletor 15s"
 env:
 FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
 FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET }}
@@ -67,5 +52,11 @@ EASSETS_JSON_FORMAT: ${{ inputs.json_format || 'compacted' }}
 EASSETS_COIN_LIMIT: ${{ inputs.coin_limit || '50' }}
 PANEL_LOOP_SEC: ${{ inputs.loop_sec || '15' }}
 MAX_RUN_MINUTES: ${{ inputs.run_minutes || '55' }}
-WATCHLIST_COINS: ${{ inputs.watchlist || 'BTCUSDT,ETHUSDT,SOLUSDT,SUIUSDT,XRPUSDT,DOGEUSDT,BNBUSDT,LINKUSDT' }}
-run: node collector.js
+run: |
+mkdir -p cloud-worker
+if [ -f collector.js ] && [ ! -f cloud-worker/collector.js ]; then cp collector.js cloud-worker/collector.js; fi
+cd cloud-worker
+if [ ! -f package.json ]; then npm init -y; fi
+npm install playwright@1.49.1
+npx playwright install --with-deps chromium
+node collector.js
