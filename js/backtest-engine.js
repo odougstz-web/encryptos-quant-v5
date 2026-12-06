@@ -752,8 +752,39 @@
 
       // Estágio 2 vs Estágio 3: Dentro da Região de Decisão vs Rompendo na Saída do Range
       const inDecisionZone = coiledFuel && cur.close <= boxHigh * 1.0005 && cur.close >= boxLow * 0.9995;
+      const bodyRatio = Math.abs(cur.close - cur.open) / candleSpan;
+      const trueDisplacementUp = cur.close > cur.open && bodyRatio >= 0.48 && closePos >= 0.62;
+      const trueDisplacementDown = cur.close < cur.open && bodyRatio >= 0.48 && closePos <= 0.38;
+
       const boxBreakoutUp = coiledFuel && cur.close > boxHigh && cur.open <= boxHigh * 1.004 && (cur.close - boxHigh) <= atr * 1.85;
       const boxBreakoutDown = coiledFuel && cur.close < boxLow && cur.open >= boxLow * 0.996 && (boxLow - cur.close) <= atr * 1.85;
+
+      // Gatilho Ouro A: Agulhada de Limpeza (Sweep abaixo da Caixa de Decisão + Reclaim imediato)
+      const prevLow2 = i >= 1 ? Math.min(cur.low, c[i - 1].low) : cur.low;
+      const prevHigh2 = i >= 1 ? Math.max(cur.high, c[i - 1].high) : cur.high;
+      const boxSweepReclaimUp = coiledFuel &&
+        prevLow2 < boxLow * 0.9992 &&
+        cur.close > boxLow * 1.0004 &&
+        cur.close > cur.open &&
+        (lowerWickPct >= 0.28 || (i >= 1 && c[i - 1].low < boxLow && bodyRatio >= 0.50)) &&
+        (cur.close - boxLow) <= atr * 1.4;
+
+      const boxSweepRejectDown = coiledFuel &&
+        prevHigh2 > boxHigh * 1.0008 &&
+        cur.close < boxHigh * 0.9996 &&
+        cur.close < cur.open &&
+        (upperWickPct >= 0.28 || (i >= 1 && c[i - 1].high > boxHigh && bodyRatio >= 0.50)) &&
+        (boxHigh - cur.close) <= atr * 1.4;
+
+      // Persistência de Fluxo (evita espasmo isolado de 1 vela)
+      let posDeltaBars3 = 0, negDeltaBars3 = 0;
+      for (let k = Math.max(0, i - 2); k <= i; k++) {
+        if (barDeltaUsdSeries[k] > 0) posDeltaBars3++;
+        else if (barDeltaUsdSeries[k] < 0) negDeltaBars3++;
+      }
+      const flowPersistenceBull = posDeltaBars3 >= 2 && exp > (i >= 1 ? expSeries[i - 1] - 0.2 : -99);
+      const flowPersistenceBear = negDeltaBars3 >= 2 && exp < (i >= 1 ? expSeries[i - 1] + 0.2 : 99);
+
       // Liberação do Range (quadrado laranja/vermelho estava em R4/R5 e diminui na saída ou estoura a borda com expansão)
       const rangeDroppingFromPeak = preMaxRangeLvl >= 4 && rangeLvl < preMaxRangeLvl;
       const rangeReleaseUp = boxBreakoutUp || (intenseAccumulation && rangeDroppingFromPeak && cur.close > decisionBoxMid && cur.close > cur.open);
@@ -885,12 +916,19 @@
       p4S = Math.min(25, p4S);
 
       const accumFlowBull = inDecisionZone && (oiGreenBull || lsrGreenBull) && (isBtc || expBtc >= -1.5);
+      // Detector Institucional de Exaustão de Topo/Fundo (para o Super Surf Runner embolsar na máxima!)
+      const institutionalExhaustionTop = rsi >= 79 && (cur.close < cur.open || upperWickPct >= 0.42) && (!oiGreenBull || !lsrGreenBull);
+      const institutionalExhaustionBot = rsi <= 21 && (cur.close > cur.open || lowerWickPct >= 0.42) && (!oiGreenBear || !lsrGreenBear);
 
       features[i] = {
         symbol, i, time: t,
         open: cur.open, high: cur.high, low: cur.low, close: cur.close, atr,
         ema9: e9[i], ema21: e21[i], volRatio, takerBuyPct, cvdImb4Pct,
         cvdBullConfirmed, cvdBearConfirmed,
+        bodyRatio, trueDisplacementUp, trueDisplacementDown,
+        flowPersistenceBull, flowPersistenceBear,
+        boxSweepReclaimUp, boxSweepRejectDown,
+        institutionalExhaustionTop, institutionalExhaustionBot,
         closePos, upperWickPct, lowerWickPct, noBullRejectWick, noBearRejectWick,
         coiledFuel, intenseAccumulation, coilDurationBars, preMaxRangeLvl, rangeLvl,
         decisionBoxHigh: boxHigh, decisionBoxLow: boxLow, decisionBoxMid, decisionBoxWidthPct,
@@ -957,6 +995,26 @@
     const isBtc = normSym(symbol) === 'BTCUSDT';
 
     const longRules = [
+      {
+        id: 'IGN_SNIPER_COMPLETE_V35',
+        name: '🎯 Mestre v3.5 (Limpeza na Base ou Saída Limpa da Decisão + Persistência)',
+        isLongOnly: true,
+        tags: ['Sweep+Reclaim ou Breakout Cheio', 'Persistência CVD 3v', 'OI↑ + LSR↓ + TPS↑', 'Espaço Livre ≥1.3R'],
+        check: (f) => {
+          if (!f.noBullRejectWick || !f.btcRegimeOkBull || !f.fundingSafeBull || f.roomToResAtr < 1.25) return null;
+          const coreFlow = f.oiGreenBull && f.lsrGreenBull && f.exp > 0 && (isBtc || f.expBtc > 0) && f.flowPersistenceBull;
+          if (!coreFlow) return null;
+
+          // Janela A: Agulhada abaixo da Caixa R3-R5 + Retomada imediata (Stop curtíssimo!)
+          const sweepEntry = f.boxSweepReclaimUp && f.hftIgnited && f.rsi >= 45 && f.rsi <= 69;
+          // Janela B: Saída limpa da Região de Decisão com corpo cheio + aceleração HFT
+          const releaseEntry = f.rangeReleaseUp && !f.inDecisionZone && f.trueDisplacementUp &&
+            f.hftIgnited && (f.cvdBullConfirmed || f.tpsJumpRatio >= 1.5) &&
+            f.rsi >= 50 && f.rsi <= 73 && f.distFromBaseAtr <= 2.4;
+
+          return (sweepEntry || releaseEntry) ? 'LONG' : null;
+        }
+      },
       {
         id: 'IGN_SUPER_WAVE_RUNNER',
         name: '🏄 Super Onda Explosiva (Saída de Caixa ou 1º Pullback Raso + Fluxo Total)',
@@ -1497,8 +1555,8 @@
                 remainingWeight -= 0.20;
                 if (liq2 > activeStop) activeStop = liq2;
               }
-              // Clímax extremo apenas após esticar >= 7.5R com RSI >= 83 e pavio forte de rejeição
-              if (favMoveR >= 7.5 && fut.rsi >= 83 && fut.close < fut.open && fut.upperWickPct >= 0.45) {
+              // Saída Inteligente por Divergência Institucional de Topo (OI parou de subir / LSR subiu em RSI >= 79 após >= 5R)
+              if ((favMoveR >= 5.0 && fut.institutionalExhaustionTop) || (favMoveR >= 7.5 && fut.rsi >= 83 && fut.close < fut.open && fut.upperWickPct >= 0.45)) {
                 realizedPctWeighted += remainingWeight * (((fut.close - entry) / entry) * 100);
                 remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
               }
@@ -1576,7 +1634,7 @@
                 remainingWeight -= 0.20;
                 if (liq2 < activeStop) activeStop = liq2;
               }
-              if (favMoveR >= 7.5 && fut.rsi <= 17 && fut.close > fut.open && fut.lowerWickPct >= 0.45) {
+              if ((favMoveR >= 5.0 && fut.institutionalExhaustionBot) || (favMoveR >= 7.5 && fut.rsi <= 17 && fut.close > fut.open && fut.lowerWickPct >= 0.45)) {
                 realizedPctWeighted += remainingWeight * (((entry - fut.close) / entry) * 100);
                 remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
               }
@@ -1645,15 +1703,15 @@
         if (equityCurve > peakEquity) peakEquity = equityCurve;
         const dd = peakEquity - equityCurve;
         if (dd > maxDrawdownPct) maxDrawdownPct = dd;
-        equityCurvePts.push({ time: features[exitIdx]?.time || f.time, equityPct: equityCurve });
-      }
-      const setupTag = (f.rangeReleaseUp || f.rangeReleaseDown)
-        ? `BOX➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
-        : (f.tlFlipBull || f.tlFlipBear)
-          ? `TL ${f.tpsJumpRatio.toFixed(1)}x`
-          : f.coiledFuel
-            ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
-            : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
+      const setupTag = f.boxSweepReclaimUp
+        ? `SWEEP➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
+        : (f.rangeReleaseUp || f.rangeReleaseDown)
+          ? `BOX➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
+          : (f.tlFlipBull || f.tlFlipBear)
+            ? `TL ${f.tpsJumpRatio.toFixed(1)}x`
+            : f.coiledFuel
+              ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
+              : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
 
       signals.push({
         idx: i,
@@ -1827,6 +1885,8 @@
     } else if (decisionPhase === 'IN_DECISION_BOX') {
       reasons.push(`📦 Acumulando na Caixa ($${fmtPrice(f.decisionBoxLow)}–$${fmtPrice(f.decisionBoxHigh)}) — Aguardar Saída!`);
     }
+    if (f.boxSweepReclaimUp) reasons.push('🧲 Agulhada de Limpeza + Reclaim na Base da Caixa!');
+    if (f.flowPersistenceBull) reasons.push('🔥 Persistência Compradora (CVD 3v)');
     if (f.tlFlipBull) reasons.push('⚡ Virada 1m Confirmada no Timeline');
     if (mtf.mtfBullAligned) reasons.push('🌐 eAssets Multi-TF Alinhado (5m➔4h)');
     if (f.coiledFuel) reasons.push(`🔥 Range R${Math.max(3, f.preMaxRangeLvl)} (${f.coilDurationBars}v acumuladas)`);
@@ -2058,7 +2118,7 @@
   }
 
   return {
-    VERSION: '3.2.0',
+    VERSION: '3.5.0',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
     parseTimelineRawText,
