@@ -864,6 +864,10 @@
 
       const freshBearStart =
         i >= 10 && (wasBullFlow || tlFlipBear) && cur.close < cur.open &&
+        noBearRejectWick && btcRegimeOkBear && fundingSafeBear &&
+        exp < 0 && (symbol === 'BTCUSDT' || expBtc < 0) &&
+        distFromTopAtr <= 2.6 && rsi <= 52 && rsi >= 27;
+
       // Pontuação 0–100 v3.0 (Causa Range R4/R5 + Região de Decisão + Confluência na Saída)
       const p1L = Math.min(25, (oiGreenBull ? 15 : 3) + (oiDeltaPct > 0.25 || (easOiTr !== null && easOiTr > 0.8) ? 5 : 0) + (cvdBullConfirmed ? 5 : 0));
       const p2L = Math.min(25, (lsrGreenBull ? 15 : 3) + (lsrDeltaPct < -0.25 || (easLsrTr !== null && easLsrTr < -0.8) || (hasRealLsr && lsrNow < 1.15) ? 6 : 0) + (negativeFundingSqueeze ? 4 : 0));
