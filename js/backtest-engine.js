@@ -1,14 +1,11 @@
 /**
- * MOTOR ISOLADO DE BACKTEST — js/backtest-engine.js (v3.2 Universal: Safari iOS / GitHub Pages / Node)
+ * MOTOR ISOLADO DE BACKTEST — js/backtest-engine.js (v3.6 Cloud-Fed: Safari iOS / GitHub Pages / Node)
  * Zero dependências externas | Zero Build Step | Compatível com <script src="./js/backtest-engine.js">
  *
- * Estratégia Central (Ignição no Início + Surf Pós-Entrada, sem dependência de Wyckoff):
- * 1. Entrada na Transição Explosiva: OI entrando (verde) + LSR caindo (verde) + Salto de TPS / Trades Lvl
- *    + Moeda ganhando força contra USD (EXP > 0) e contra BTC (EXP_BTC > 0) antes de esticar.
- * 2. Gestão Pós-Entrada (Surf da Onda): Calcula pivôs estruturais (HL/LH), EMA21 e Piscinas/Paredes de
- *    Liquidez (Liq 1 = parcial 25% + Break-Even, Liq 2 = Pool/Parede, Alvo Surf = Mega Parede / Onda).
- * 3. Rigor Estatístico: Desconta 0,15% (taxas Taker + slippage), separa Treino (70%) de Fora da Amostra (30% OOS),
- *    faz Raio-X Acertos vs. Erros (DNA Refiner) e calcula lote determinístico pós-custos.
+ * Novidades v3.6 (Alimentação Direta da Nuvem 15s):
+ * - Auto-carrega ./js/cloud-sync.js em todas as telas (index.html, backtest.html e chart.html) sem editar HTML.
+ * - Hidrata automaticamente cada moeda com o pacote ao vivo da Nuvem (standardized_latest + timelines/{SYM}).
+ * - Calcula aceleração HFT real do eAssets (trades_second:1m vs trades_second:30m/5m) e séries acumuladas de OI/LSR.
  */
 (function (root, factory) {
   'use strict';
@@ -220,12 +217,14 @@
 
   /**
    * Isola e hidrata automaticamente os dados do eAssets e do Timeline EXCLUSIVOS da moeda analisada
+   * (Prioriza ctx -> Memória Ao Vivo EncryptosCloudSync 15s -> Cache Local Firebase)
    */
   function resolveCoinExternalFeeds(symbol, ctx = {}) {
     const cleanSym = normSym(symbol);
     let coinEas = null;
+    let fromCloudEas = false;
 
-    // 1. Resolve snapshot do eAssets específico da moeda (aceita objeto direto da moeda ou container data[symbol])
+    // 1. Resolve snapshot do eAssets específico da moeda (ctx direto ou Alimentação Automática da Nuvem 15s!)
     const rawEas = ctx.eassetsSnapshot || ctx.eassetsMap || null;
     if (rawEas && typeof rawEas === 'object') {
       const root = (rawEas.data && typeof rawEas.data === 'object' && !Array.isArray(rawEas.data)) ? rawEas.data : rawEas;
@@ -236,6 +235,156 @@
         const looksLikeSingleCoin = keys.some((k) => /^(price|oi|lsr|rsi|exp|trades_second|ema_trend|range_level)/i.test(k));
         if (looksLikeSingleCoin) coinEas = rawEas;
       }
+    }
+
+    if (!coinEas && typeof globalThis !== 'undefined') {
+      const liveCloudCoin =
+        globalThis.EncryptosCloudSync?.getCoinSnapshot?.(cleanSym) ||
+        globalThis.__ENCRYPTOS_CLOUD_LATEST__?.coins?.[cleanSym] ||
+        null;
+      if (liveCloudCoin && typeof liveCloudCoin === 'object') {
+        coinEas = liveCloudCoin;
+        fromCloudEas = true;
+      }
+    }
+
+    if (!coinEas && typeof localStorage !== 'undefined') {
+      try {
+        const latestBatch = JSON.parse(localStorage.getItem('eq_cloud_standardized_latest_v1') || 'null');
+        if (latestBatch?.coins?.[cleanSym]) {
+          coinEas = latestBatch.coins[cleanSym];
+          fromCloudEas = true;
+        } else {
+          const singleCoin = JSON.parse(localStorage.getItem(`eq_cloud_cache_coin_${cleanSym}`) || 'null');
+          if (singleCoin?.data) {
+            coinEas = singleCoin.data;
+            fromCloudEas = true;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Resolve linhas do Timeline específicas da moeda (ctx -> Nuvem 1m -> cache local do AutoBridge)
+    let rawTlRows = [];
+    let fromCloudTl = false;
+    if (Array.isArray(ctx.timelineRows) && ctx.timelineRows.length) {
+      rawTlRows = ctx.timelineRows;
+    } else if (ctx.timelinePack && normSym(ctx.timelinePack.symbol || cleanSym) === cleanSym && Array.isArray(ctx.timelinePack.rows)) {
+      rawTlRows = ctx.timelinePack.rows;
+    } else if (typeof ctx.timelineText === 'string' && ctx.timelineText.trim().length > 20) {
+      rawTlRows = parseTimelineRawText(ctx.timelineText);
+    } else {
+      if (typeof globalThis !== 'undefined' && typeof globalThis.EncryptosCloudSync?.getCoinTimeline === 'function') {
+        const cloudTl = globalThis.EncryptosCloudSync.getCoinTimeline(cleanSym);
+        if (Array.isArray(cloudTl) && cloudTl.length) {
+          rawTlRows = cloudTl;
+          fromCloudTl = true;
+        }
+      }
+      if (!rawTlRows.length && typeof localStorage !== 'undefined') {
+        for (const lsKey of [`eq_cloud_cache_tl_${cleanSym}`, 'eq10_eas_timeline', 'eq94_eas_timeline_ev']) {
+          try {
+            const saved = JSON.parse(localStorage.getItem(lsKey) || 'null');
+            if (saved && normSym(saved.symbol || cleanSym) === cleanSym && Array.isArray(saved.rows) && saved.rows.length) {
+              rawTlRows = saved.rows;
+              if (lsKey.startsWith('eq_cloud_')) fromCloudTl = true;
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    // Deduplica e ordena cronologicamente o Timeline da moeda
+    const dedupTl = new Map();
+    for (const r of rawTlRows) {
+      if (!r || !Number.isFinite(Number(r.time))) continue;
+      const tSec = Number(r.time) > 1e11 ? Math.floor(Number(r.time) / 1000) : Math.floor(Number(r.time));
+      dedupTl.set(tSec, {
+        time: tSec,
+        price: Number(r.price) || 0,
+        chgPct: Number(r.chgPct ?? 0),
+        emaDir: Number(r.emaDir ?? 0),
+        trades: Number(r.trades ?? 0),
+        trdLvl: Number(r.trdLvl ?? 0),
+        trdMin: Number(r.trdMin ?? 0),
+        tps: Number(r.tps ?? r.trades_second ?? 0),
+        rsi: Number.isFinite(Number(r.rsi)) ? Number(r.rsi) : null,
+        exp: Number.isFinite(Number(r.exp)) ? Number(r.exp) : null,
+        expBtc: Number.isFinite(Number(r.expBtc ?? r.exp_btc)) ? Number(r.expBtc ?? r.exp_btc) : null,
+        rangeLvl: Number(r.rangeLvl ?? r.range_level ?? 0)
+      });
+    }
+    const timelineRows = Array.from(dedupTl.values()).sort((a, b) => a.time - b.time);
+
+    // 3. Extrai Contexto Multi-Timeframe (MTF) completo do eAssets (1m, 5m, 15m, 30m, 1h, 4h, 1D)
+    const isBtc = cleanSym === 'BTCUSDT';
+    const cloudHistory = Array.isArray(coinEas?.__cloudHistory) ? coinEas.__cloudHistory : [];
+    const tps1mVal = readEassetsScalar(coinEas, 'trades_second', '1m');
+    const tps5mVal = readEassetsScalar(coinEas, 'trades_second', '5m');
+    const tps30mVal = readEassetsScalar(coinEas, 'trades_second', '30m');
+    const trdMin1mVal = readEassetsScalar(coinEas, 'trades_minute', '1m');
+    const trdMin30mVal = readEassetsScalar(coinEas, 'trades_minute', '30m');
+
+    let easTpsAccelRatio = null;
+    if (tps1mVal !== null && (tps30mVal !== null || tps5mVal !== null)) {
+      const baseTpsRef = Math.max(0.25, (tps30mVal !== null && tps30mVal > 0) ? tps30mVal : (tps5mVal || tps1mVal));
+      easTpsAccelRatio = Number((tps1mVal / baseTpsRef).toFixed(2));
+    } else if (trdMin1mVal !== null && trdMin30mVal !== null && trdMin30mVal > 0) {
+      easTpsAccelRatio = Number((trdMin1mVal / trdMin30mVal).toFixed(2));
+    }
+
+    const mtf = {
+      hasEassets: Boolean(coinEas),
+      fromCloud: Boolean(fromCloudEas || fromCloudTl),
+      cloudTicks: cloudHistory.length,
+      hasTimeline: timelineRows.length > 0,
+      timelineCount: timelineRows.length,
+      exp1m: readEassetsScalar(coinEas, 'exp', '1m'),
+      exp5m: readEassetsScalar(coinEas, 'exp', '5m'),
+      exp15m: readEassetsScalar(coinEas, 'exp', '15m'),
+      exp1h: readEassetsScalar(coinEas, 'exp', '1h'),
+      exp4h: readEassetsScalar(coinEas, 'exp', '4h'),
+      expBtc1m: readEassetsScalar(coinEas, 'exp_btc', '1m'),
+      expBtc5m: readEassetsScalar(coinEas, 'exp_btc', '5m'),
+      expBtc15m: readEassetsScalar(coinEas, 'exp_btc', '15m'),
+      expBtc1h: readEassetsScalar(coinEas, 'exp_btc', '1h'),
+      expBtc4h: readEassetsScalar(coinEas, 'exp_btc', '4h'),
+      ema1h: readEassetsScalar(coinEas, 'ema_trend', '1h'),
+      ema4h: readEassetsScalar(coinEas, 'ema_trend', '4h'),
+      oiTrend5m: readEassetsScalar(coinEas, 'oi_trend', '5m'),
+      oiTrend4h: readEassetsScalar(coinEas, 'oi_trend', '4h'),
+      lsr5m: readEassetsScalar(coinEas, 'lsr', '5m'),
+      lsrTrend5m: readEassetsScalar(coinEas, 'lsr_trend', '5m'),
+      lsrTrend4h: readEassetsScalar(coinEas, 'lsr_trend', '4h'),
+      tps1m: tps1mVal,
+      tps5m: tps5mVal,
+      tps30m: tps30mVal,
+      easTpsAccelRatio,
+      trdLvl1m: readEassetsScalar(coinEas, 'trades_level', '1m'),
+      range15m: readEassetsScalar(coinEas, 'range_level', '15m'),
+      range1h: readEassetsScalar(coinEas, 'range_level', '1h'),
+      range4h: readEassetsScalar(coinEas, 'range_level', '4h'),
+      mtfBullAligned: false,
+      mtfBearAligned: false
+    };
+
+    if (coinEas) {
+      const rsBull = isBtc
+        ? ((mtf.exp1h ?? mtf.exp15m ?? 0) > 0 && (mtf.exp4h ?? 0) >= -1)
+        : ((mtf.expBtc5m ?? 0) > 0 && (mtf.expBtc15m ?? 0) >= 0 && ((mtf.expBtc1h ?? 0) > 0 || (mtf.expBtc4h ?? 0) > 0));
+      const derivBull = ((mtf.oiTrend5m ?? 0) > 0 || (mtf.oiTrend4h ?? 0) > 1.5) && ((mtf.lsrTrend5m ?? 0) <= 0 || (mtf.lsrTrend4h ?? 0) < -2);
+      mtf.mtfBullAligned = Boolean(rsBull && derivBull);
+
+      const rsBear = isBtc
+        ? ((mtf.exp1h ?? mtf.exp15m ?? 0) < 0 && (mtf.exp4h ?? 0) <= 1)
+        : ((mtf.expBtc5m ?? 0) < 0 && (mtf.expBtc15m ?? 0) <= 0 && ((mtf.expBtc1h ?? 0) < 0 || (mtf.expBtc4h ?? 0) < 0));
+      const derivBear = ((mtf.lsr5m ?? 0) >= 1.85 || (mtf.lsrTrend5m ?? 0) > 0 || (mtf.oiTrend5m ?? 0) < -0.5);
+      mtf.mtfBearAligned = Boolean(rsBear && derivBear);
+    }
+
+    return { coinEas, timelineRows, cloudHistory, mtf };
+  }
     }
 
     // 2. Resolve linhas do Timeline específicas da moeda (ctx.timelineRows, rawTimelineText ou cache local do AutoBridge)
@@ -431,8 +580,8 @@
     const tfSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
     const tfSec = tfSecMap[tf] || 900;
 
-    // Resolve dados específicos da moeda no eAssets (séries + MTF) e no Timeline
-    const { coinEas, timelineRows, mtf } = resolveCoinExternalFeeds(symbol, ctx);
+    // Resolve dados específicos da moeda no eAssets (séries + Nuvem 15s + MTF) e no Timeline
+    const { coinEas, timelineRows, cloudHistory, mtf } = resolveCoinExternalFeeds(symbol, ctx);
 
     const closes = c.map((x) => x.close);
     const e9 = calcEmaValues(closes, 9);
@@ -465,20 +614,20 @@
 
     let lastBtcInfo = { close: btcList[0]?.close || 1, ret4Pct: 0, bullTrend: true, madeLowerLow: false };
     const ratioCloses = c.map((bar) => {
-      if (btcInfoByTime.has(bar.time)) lastBtcInfo = btcInfoByTime.get(bar.time);
-      return symbol === 'BTCUSDT' ? bar.close : bar.close / Math.max(1e-9, lastBtcInfo.close);
-    });
-    const rFast = calcEmaValues(ratioCloses, 6);
-    const rSlow = calcEmaValues(ratioCloses, 18);
-
-    // Funding Rate atual (prioriza valor ao vivo ou do snapshot da moeda específica no eAssets)
-    const liveFunding = Number.isFinite(ctx.fundingRate)
-      ? ctx.fundingRate
-      : readEassetsScalar(coinEas, 'funding_rate', null);
-
-    // Mapeamento de OI e LSR históricos: combina API Binance + fallback automático das séries de 50 barras do eAssets!
+    // Mapeamento de OI e LSR históricos: API Binance -> Rolling Buffer Nuvem 15s -> Série 50 barras eAssets
     let oiPts = Array.isArray(ctx.oiPoints) ? [...ctx.oiPoints] : [];
     let lsrPts = Array.isArray(ctx.lsrPoints) ? [...ctx.lsrPoints] : [];
+
+    if (!oiPts.length && Array.isArray(cloudHistory) && cloudHistory.length >= 2) {
+      oiPts = cloudHistory
+        .filter((h) => Number.isFinite(h.oi) && h.oi > 0 && Number.isFinite(h.ts))
+        .map((h) => ({ time: Math.floor(h.ts / 1000), value: h.oi }));
+    }
+    if (!lsrPts.length && Array.isArray(cloudHistory) && cloudHistory.length >= 2) {
+      lsrPts = cloudHistory
+        .filter((h) => Number.isFinite(h.lsr) && h.lsr > 0 && Number.isFinite(h.ts))
+        .map((h) => ({ time: Math.floor(h.ts / 1000), value: h.lsr }));
+    }
 
     if (!oiPts.length && coinEas) {
       const easOiArr = readEassetsSeries(coinEas, 'oi', '5m');
@@ -558,7 +707,7 @@
     let eassetsInjectedBars = 0;
 
     if (coinEas && c.length > 0) {
-      const injectSeriesTail = (baseKey, targetArr, transformFn = null) => {
+      const injectSeriesTail = (baseKey, targetArr, transformFn = null, allowSingleScalar = true) => {
         const ser = readEassetsSeries(coinEas, baseKey, tf);
         if (ser.length > 1) {
           const offset = c.length - ser.length;
@@ -570,7 +719,7 @@
             }
           }
           if (ser.length > eassetsInjectedBars) eassetsInjectedBars = Math.min(c.length, ser.length);
-        } else {
+        } else if (allowSingleScalar) {
           const scalar = readEassetsScalar(coinEas, baseKey, tf);
           if (scalar !== null) {
             targetArr[c.length - 1] = transformFn ? transformFn(scalar) : scalar;
@@ -580,7 +729,8 @@
         }
       };
 
-      injectSeriesTail('trades_second', tpsSeries);
+      // Só injeta TPS em série completa; no modo compacted (escalar 1m), preserva escala do TF e aplica easTpsAccelRatio na última vela
+      injectSeriesTail('trades_second', tpsSeries, null, tf === '1m');
       injectSeriesTail('trades_level', trdLvlSeries);
       injectSeriesTail('exp', expSeries);
       if (!isBtc) injectSeriesTail('exp_btc', expBtcSeries);
@@ -588,11 +738,11 @@
       injectSeriesTail('ema_trend', emaScoreSeries);
       injectSeriesTail('rsi', rsiArr);
 
-      // Séries de inclinação OI Trend e LSR Trend caso o TF seja compatível (1m/5m/15m)
+      // Séries/escalares de inclinação OI Trend e LSR Trend em todos os TFs operacionais
       if (tf === '5m' || tf === '1m' || tf === '15m') {
         injectSeriesTail('oi_trend:5m', easOiTrendTail);
         injectSeriesTail('lsr_trend:5m', easLsrTrendTail);
-      } else if (tf === '4h') {
+      } else {
         injectSeriesTail('oi_trend:4h', easOiTrendTail);
         injectSeriesTail('lsr_trend:4h', easLsrTrendTail);
       }
@@ -827,7 +977,14 @@
         if (ek >= -1.8 || (symbol !== 'BTCUSDT' && ebk >= -1.8) || emk >= 0) wasBullFlow = true;
       }
       const avgBaseTps = Math.max(0.15, baseTpsCnt > 0 ? baseTpsSum / baseTpsCnt : tpsNow);
-      const tpsJumpRatio = tpsNow / avgBaseTps;
+      const rawCandleTpsJump = tpsNow / avgBaseTps;
+      const isLiveTailBar = i >= c.length - 2;
+      const tpsJumpRatio = (isLiveTailBar && Number.isFinite(mtf.easTpsAccelRatio) && mtf.easTpsAccelRatio > rawCandleTpsJump)
+        ? mtf.easTpsAccelRatio
+        : rawCandleTpsJump;
+      const effectiveTpsDisplay = (i === c.length - 1 && Number.isFinite(mtf.tps1m) && mtf.tps1m > 0)
+        ? mtf.tps1m
+        : tpsNow;
       const hftIgnited = trdLvl >= 1 || tpsJumpRatio >= 1.35;
 
       // Alinha OI e LSR sem olhar além do fechamento da vela t
@@ -939,7 +1096,7 @@
         low4, high4, low10, high10, lastSwingLow, lastSwingHigh, newPivotLow, newPivotHigh,
         poolsAbove: poolsAbove.slice(0, 6), poolsBelow: poolsBelow.slice(0, 6),
         roomToResAtr, roomToSupAtr, distFromBaseAtr, distFromTopAtr,
-        trdLvl, tpsNow, tpsJumpRatio, hftIgnited, ema, rsi, exp, expBtc,
+        trdLvl, tpsNow: effectiveTpsDisplay, tpsJumpRatio, hftIgnited, ema, rsi, exp, expBtc,
         expRising, expFalling, expBtcRising, expBtcFalling,
         oiGreenBull, lsrGreenBull, oiGreenBear, lsrGreenBear,
         freshBullStart, freshBearStart,
@@ -1703,6 +1860,9 @@
         if (equityCurve > peakEquity) peakEquity = equityCurve;
         const dd = peakEquity - equityCurve;
         if (dd > maxDrawdownPct) maxDrawdownPct = dd;
+        equityCurvePts.push({ time: features[exitIdx]?.time || f.time, equityPct: equityCurve });
+      }
+
       const setupTag = f.boxSweepReclaimUp
         ? `SWEEP➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
         : (f.rangeReleaseUp || f.rangeReleaseDown)
@@ -1876,9 +2036,13 @@
     const reasons = [];
     if (feedMeta.hasEassets || feedMeta.hasTimeline) {
       const srcParts = [];
-      if (feedMeta.hasEassets) srcParts.push(`eAssets (${feedMeta.eassetsBars || 1}v)`);
+      if (feedMeta.hasEassets) {
+        const cloudTag = mtf.fromCloud ? '☁️ Nuvem Live 15s' : `eAssets (${feedMeta.eassetsBars || 1}v)`;
+        srcParts.push(cloudTag);
+      }
       if (feedMeta.hasTimeline) srcParts.push(`Timeline (${feedMeta.timelineMinutes || 0}m)`);
-      reasons.push(`📡 Dados ${symbol}: ${srcParts.join(' + ')}`);
+      const accelTag = Number.isFinite(mtf.easTpsAccelRatio) ? ` · TPS 1m: ${mtf.tps1m}/s (${mtf.easTpsAccelRatio}x vs 30m)` : '';
+      reasons.push(`📡 Dados ${symbol}: ${srcParts.join(' + ')}${accelTag}`);
     }
     if (decisionPhase === 'RELEASE_LONG' || decisionPhase === 'RELEASE_SHORT') {
       reasons.push(`📦➔🚀 Rompeu Região de Decisão ($${fmtPrice(f.decisionBoxLow)}–$${fmtPrice(f.decisionBoxHigh)})`);
@@ -2117,8 +2281,26 @@
     return [header.join(','), ...rows].join('\n');
   }
 
+  // Auto-conecta o Alimentador Universal da Nuvem (./js/cloud-sync.js) em todas as páginas (index.html, backtest.html, chart.html) sem editar HTML!
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const ensureCloudFeederLoaded = () => {
+      try {
+        if (window.EncryptosCloudSync || document.querySelector('script[src*="cloud-sync.js"]')) return;
+        const sc = document.createElement('script');
+        sc.src = './js/cloud-sync.js';
+        sc.async = true;
+        (document.head || document.documentElement).appendChild(sc);
+      } catch (_) {}
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', ensureCloudFeederLoaded);
+    } else {
+      ensureCloudFeederLoaded();
+    }
+  }
+
   return {
-    VERSION: '3.5.0',
+    VERSION: '3.6.0',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
     parseTimelineRawText,
