@@ -4,25 +4,6 @@ on:
   schedule:
     - cron: "0 * * * *"
   workflow_dispatch:
-    inputs:
-      json_format:
-        description: Formato JSON (compacted ou raw)
-        required: true
-        default: compacted
-        type: choice
-        options:
-          - compacted
-          - raw
-      coin_limit:
-        description: Quantidade de moedas
-        required: true
-        default: "50"
-        type: string
-      loop_sec:
-        description: Intervalo em segundos
-        required: true
-        default: "15"
-        type: string
 
 concurrency:
   group: encryptos-cloud-collector-v1
@@ -30,7 +11,7 @@ concurrency:
 
 jobs:
   collector:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     steps:
@@ -55,7 +36,7 @@ jobs:
           EASSETS_EMAIL: ${{ secrets.EASSETS_EMAIL }}
           EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
           EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
-          EASSETS_JSON_FORMAT: ${{ inputs.json_format || 'compacted' }}
+          EASSETS_JSON_FORMAT: ${{ inputs.json_format || 'compact' }}
           EASSETS_COIN_LIMIT: ${{ inputs.coin_limit || '50' }}
           PANEL_LOOP_SEC: ${{ inputs.loop_sec || '15' }}
           INITIAL_HYDRATION_SEC: "120"
