@@ -28,8 +28,8 @@ const EASSETS_EMAIL = String(process.env.EASSETS_EMAIL || '').trim();
 const EASSETS_PASSWORD = String(process.env.EASSETS_PASSWORD || '').trim();
 const EASSETS_COOKIES_JSON = String(process.env.EASSETS_COOKIES_JSON || '').trim();
 
-// Espera de até 180 segundos (3 minutos) na 1ª carga para ter certeza que o painel carregou tudo!
-const INITIAL_HYDRATION_SEC = Math.max(40, Number(process.env.INITIAL_HYDRATION_SEC || 180));
+// Espera exata de 120 segundos APÓS confirmar o login e entrar em /panel
+const INITIAL_HYDRATION_SEC = Math.max(40, Number(process.env.INITIAL_HYDRATION_SEC || 120));
 const PANEL_LOOP_MS = Math.max(10000, Number(process.env.PANEL_LOOP_SEC || 15) * 1000);
 const EASSETS_COIN_LIMIT = Math.max(10, Number(process.env.EASSETS_COIN_LIMIT || 50));
 const EASSETS_CANDLES_LIMIT = Math.max(1, Number(process.env.EASSETS_CANDLES_LIMIT || 1));
@@ -37,6 +37,7 @@ const EASSETS_JSON_FORMAT = String(process.env.EASSETS_JSON_FORMAT || 'compacted
 
 const MAX_RUN_MINUTES = Math.max(10, Number(process.env.MAX_RUN_MINUTES || 55));
 const TIMELINE_WAIT_MS = 15000;
+const EASSETS_HOME_URL = 'https://eassets.ai/';
 const EASSETS_PANEL_URL = 'https://eassets.ai/panel';
 const EASSETS_LOGIN_URL = 'https://eassets.ai/login';
 
@@ -48,179 +49,7 @@ const SKIP_META_KEYS = new Set([
 const DT_REGEX = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
 
 /* =========================================================================
- * 2. UTILITÁRIOS E CLIENTE FIREBASE
- * ========================================================================= */
-function log(tag, msg) {
-  const ts = new Date().toISOString().slice(11, 19);
-  console.log(`[${ts}] [${tag}] ${msg}`);
-}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function normSym(raw) {
-  if (!raw || typeof raw !== 'string') return '';
-  let s = raw.toUpperCase().trim()
-    .replace(/^(BINANCE|BYBIT|OKX|BITGET|HYPERLIQUID)[_:\s-]/, '')
-    .replace(/[_:\s-]?(PERP|PERPETUAL|SWAP|SPOT|UM|LINEAR|FUTURES)$/, '')
-    .replace(/[^A-Z0-9]/g, '');
-  if (!s || ['USDT', 'USDC', 'TIMELINE', 'PANEL', 'LIVE'].includes(s)) return '';
-  if (s.length >= 2 && s.length <= 12 && !/(USDT|USDC|USD|BUSD|FDUSD)$/.test(s)) s += 'USDT';
-  return /^[A-Z0-9]{4,22}$/.test(s) ? s : '';
-}
-
-async function fbRequest(path, method = 'GET', bodyObj = null) {
-  if (!FIREBASE_DB_URL || !FIREBASE_DB_URL.startsWith('http')) return null;
-  const cleanPath = String(path || '').replace(/^\/+/, '');
-  const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
-  const url = `${FIREBASE_DB_URL}/encryptos_v5/${cleanPath}.json${authQ}`;
-
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12000);
-  try {
-    const res = await fetch(url, {
-      method,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: bodyObj !== null && method !== 'GET' ? JSON.stringify(bodyObj) : undefined,
-      signal: ctrl.signal
-    });
-    if (!res.ok) {
-      log('FB-WARN', `HTTP ${res.status} em ${cleanPath}`);
-      return null;
-    }
-    return await res.json();
-  } catch (err) {
-    log('FB-ERR', `Falha de rede Firebase (${cleanPath}): ${err.message}`);
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/* =========================================================================
- * 3. HOOKS DE CAPTURA (CLIPBOARD + BLOB + DATATRANSFER + REDE + APRENDIZADO)
- * ========================================================================= */
-async function attachEassetsCaptureHooks(context) {
-  await context.addInitScript(() => {
-    if (window.__eqCloudHooksInstalled) return;
-    window.__eqCloudHooksInstalled = true;
-
-    window.__cloudCapturedJson = '';
-    window.__cloudCaptureVia = '';
-    window.__cloudLatestApiJson = '';
-    window.__cloudRecentClicks = [];
-
-    const isLikelyEassetsJson = (txt) => {
-      if (typeof txt !== 'string' || txt.length < 80) return false;
-      const trimmed = txt.trim();
-      if (!/^[\[{]/.test(trimmed)) return false;
-      const head = trimmed.slice(0, 15000);
-      return head.includes('USDT') && (
-        head.includes('"trades_second') ||
-        head.includes('"exp_btc') ||
-        head.includes('"oi_trend') ||
-        head.includes('"range_level') ||
-        head.includes('"lsr') ||
-        head.includes('"manifest"') ||
-        head.includes('"price')
-      );
-    };
-
-    const storeCapture = (txt, via) => {
-      if (isLikelyEassetsJson(txt)) {
-        window.__cloudCapturedJson = txt;
-        window.__cloudCaptureVia = via;
-      }
-    };
-
-    // Grava cliques reais caso você queira treinar o botão exato na 1ª vez
-    document.addEventListener('click', (ev) => {
-      if (!ev.isTrusted) return;
-      const btn = ev.target?.closest?.('button, a, [role="button"], [role="menuitem"], [data-slot="popover-trigger"]');
-      if (!btn) return;
-      const rect = btn.getBoundingClientRect();
-      window.__cloudRecentClicks.push({
-        ts: Date.now(),
-        sig: {
-          id: btn.id || '',
-          text: (btn.innerText || btn.textContent || '').trim().slice(0, 60),
-          aria: btn.getAttribute('aria-label') || '',
-          title: btn.getAttribute('title') || '',
-          dataSlot: btn.getAttribute('data-slot') || '',
-          cls: typeof btn.className === 'string' ? btn.className.slice(0, 140) : '',
-          x: Math.round(rect.left + rect.width / 2),
-          y: Math.round(rect.top + rect.height / 2)
-        }
-      });
-      while (window.__cloudRecentClicks.length > 3) window.__cloudRecentClicks.shift();
-    }, true);
-
-    try {
-      const clipProto = window.Clipboard?.prototype;
-      if (clipProto && typeof clipProto.writeText === 'function') {
-        const origProtoWrite = clipProto.writeText;
-        clipProto.writeText = async function (txt) {
-          storeCapture(txt, 'Clipboard.prototype');
-          try { return await origProtoWrite.call(this, txt); } catch (_) { return undefined; }
-        };
-      }
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText = async function (txt) {
-          storeCapture(txt, 'navigator.clipboard');
-          return undefined;
-        };
-      }
-    } catch (_) {}
-
-    try {
-      if (window.DataTransfer?.prototype?.setData) {
-        const origSetData = window.DataTransfer.prototype.setData;
-        window.DataTransfer.prototype.setData = function (fmt, data) {
-          if (typeof data === 'string') storeCapture(data, 'DataTransfer');
-          return origSetData.apply(this, arguments);
-        };
-      }
-      document.addEventListener('copy', (ev) => {
-        try {
-          const sel = window.getSelection()?.toString() || '';
-          if (sel) storeCapture(sel, 'SelectionCopy');
-          const cd = ev.clipboardData?.getData('text/plain') || '';
-          if (cd) storeCapture(cd, 'CopyEvent');
-        } catch (_) {}
-      }, true);
-    } catch (_) {}
-
-    try {
-      const OrigBlob = window.Blob;
-      window.Blob = function (parts, opts) {
-        const b = new OrigBlob(parts, opts);
-        try {
-          if (Array.isArray(parts) && b.size > 100 && b.size < 25000000) {
-            const joined = parts.map((p) => (typeof p === 'string' ? p : '')).join('');
-            storeCapture(joined, 'Blob');
-          }
-        } catch (_) {}
-        return b;
-      };
-      window.Blob.prototype = OrigBlob.prototype;
-    } catch (_) {}
-
-    try {
-      const origParse = JSON.parse;
-      JSON.parse = function (txt, rev) {
-        const res = origParse.call(this, txt, rev);
-        if (typeof txt === 'string' && txt.length > 200 && txt.length < 25000000 && res && typeof res === 'object') {
-          if (isLikelyEassetsJson(txt)) {
-            window.__cloudLatestApiJson = txt;
-          }
-        }
-        return res;
-      };
-    } catch (_) {}
-  });
-}
-
-/* =========================================================================
- * 4. LOGIN + HIDRATAÇÃO COMPLETA DE ATÉ 3 MINUTOS (180s) NA 1ª ABERTURA
+ * 4. LOGIN REACT REAL + ESPERA DE 120s EM /PANEL NA 1ª ABERTURA
  * ========================================================================= */
 async function loginAndHydratePanelOnce(context, easPage) {
   if (EASSETS_COOKIES_JSON) {
@@ -235,83 +64,107 @@ async function loginAndHydratePanelOnce(context, easPage) {
     }
   }
 
-  log('NAV', `Abrindo ${EASSETS_PANEL_URL}...`);
-  await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await sleep(4000);
+  // Passo 1: Acessa o site principal e verifica se já está logado ou precisa abrir o Login
+  log('NAV', `Acessando ${EASSETS_HOME_URL}...`);
+  await easPage.goto(EASSETS_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await sleep(3000);
 
-  const checkNeedsLogin = async () => {
-    const url = easPage.url();
-    if (/\/login|\/signin|\/auth/i.test(url)) return true;
-    const pwdCount = await easPage.locator('input[type="password"]').count().catch(() => 0);
-    if (pwdCount > 0) return true;
-    const loginBtnCount = await easPage.locator('a[href*="login"], button:has-text("Sign in"), button:has-text("Login"), button:has-text("Entrar")').count().catch(() => 0);
-    const hasCoins = await easPage.evaluate(() => (document.body?.innerText || '').includes('USDT')).catch(() => false);
-    return loginBtnCount > 0 && !hasCoins;
+  const isLoggedInPanel = async () => {
+    const u = easPage.url().toLowerCase();
+    const hasPwd = (await easPage.locator('input[type="password"]').count().catch(() => 0)) > 0;
+    if (hasPwd || u.includes('/login') || u.includes('/signin')) return false;
+    const hasExportOrTable = await easPage.evaluate(() => {
+      const txt = document.body?.innerText || '';
+      const hasExport = Array.from(document.querySelectorAll('button')).some((b) => /export\s*for\s*ai/i.test(`${b.title || ''} ${b.innerText || ''}`));
+      return hasExport || /\bBTCUSDT\b/.test(txt);
+    }).catch(() => false);
+    return u.includes('/panel') && hasExportOrTable;
   };
 
-  if (await checkNeedsLogin()) {
+  if (!(await isLoggedInPanel())) {
     if (!EASSETS_EMAIL || !EASSETS_PASSWORD) {
-      log('ERR', 'Login exigido, mas EASSETS_EMAIL / EASSETS_PASSWORD não estão nos Secrets!');
+      log('ERR', 'Secrets EASSETS_EMAIL e EASSETS_PASSWORD vazios no GitHub!');
     } else {
-      log('AUTH', `Fazendo login com ${EASSETS_EMAIL.slice(0, 3)}***...`);
-      if (!/\/login|\/signin/i.test(easPage.url())) {
-        await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-        await sleep(2500);
+      log('AUTH', `Abrindo tela de login para ${EASSETS_EMAIL.slice(0, 3)}***...`);
+
+      // Tenta clicar no botão/link de Login na página inicial antes de forçar /login
+      const homeLoginBtn = easPage.locator('a[href*="login"], a[href*="signin"], button:has-text("Login"), button:has-text("Sign in"), button:has-text("Entrar"), a:has-text("Login"), a:has-text("Sign in")').first();
+      if (await homeLoginBtn.count()) {
+        await homeLoginBtn.click().catch(() => {});
+        await sleep(3000);
       }
 
-      const emailLoc = easPage.locator('input[type="email"], input[name*="email" i], input[autocomplete="email"], input[type="text"]').first();
+      if ((await easPage.locator('input[type="password"]').count().catch(() => 0)) === 0) {
+        await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 35000 }).catch(() => {});
+        await sleep(3500);
+      }
+
+      // Aguarda os inputs do formulário de login aparecerem no React/Next.js
       const passLoc = easPage.locator('input[type="password"]').first();
+      await passLoc.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
 
-      await emailLoc.waitFor({ state: 'visible', timeout: 15000 });
-      await emailLoc.fill(EASSETS_EMAIL);
-      await sleep(300);
-      await passLoc.fill(EASSETS_PASSWORD);
-      await sleep(300);
+      const emailLoc = easPage.locator('input[type="email"], input[name*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[type="text"]').first();
 
-      const submitBtn = easPage.locator('button[type="submit"], button:has-text("Sign in"), button:has-text("Login"), button:has-text("Entrar"), button:has-text("Continue")').first();
-      if (await submitBtn.count()) await submitBtn.click();
-      else await passLoc.press('Enter');
+      if ((await emailLoc.count()) > 0 && (await passLoc.count()) > 0) {
+        await emailLoc.click();
+        await emailLoc.fill('');
+        await emailLoc.pressSequentially(EASSETS_EMAIL, { delay: 35 });
+        await sleep(300);
 
-      await sleep(6000);
-      if (!easPage.url().includes('/panel')) {
-        await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 35000 });
+        await passLoc.click();
+        await passLoc.fill('');
+        await passLoc.pressSequentially(EASSETS_PASSWORD, { delay: 35 });
+        await sleep(400);
+
+        const submitBtn = easPage.locator('button[type="submit"], form button, button:has-text("Sign in"), button:has-text("Login"), button:has-text("Entrar"), button:has-text("Continue")').first();
+        if (await submitBtn.count()) {
+          await submitBtn.click();
+        } else {
+          await passLoc.press('Enter');
+        }
+
+        // Aguarda o redirecionamento pós-login (até 25s)
+        for (let w = 0; w < 25; w++) {
+          await sleep(1000);
+          const curUrl = easPage.url().toLowerCase();
+          const pwdStillThere = (await easPage.locator('input[type="password"]').count().catch(() => 0)) > 0;
+          if (!pwdStillThere && !curUrl.includes('/login') && !curUrl.includes('/signin')) {
+            log('AUTH', `Login aprovado! Redirecionado para: ${easPage.url()}`);
+            break;
+          }
+        }
+      } else {
+        const pageTitle = await easPage.title().catch(() => '');
+        log('AUTH-ERR', `Formulário de login não apareceu (URL: ${easPage.url()} | Título: ${pageTitle}).`);
+      }
+
+      // Garante navegação final para https://eassets.ai/panel já autenticado
+      if (!easPage.url().toLowerCase().includes('/panel')) {
+        log('NAV', `Entrando em ${EASSETS_PANEL_URL}...`);
+        await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        await sleep(3000);
       }
     }
   }
 
-  // Espera até 3 minutos (180s) monitorando estabilização real das moedas e colunas do painel
-  log('HYDRATE', `Aguardando até ${INITIAL_HYDRATION_SEC}s (3 min) para carregar 100% de todas as moedas e colunas do painel...`);
-  let prevCoins = 0;
-  let stableChecks = 0;
+  // Agora sim, já logado dentro de /panel, aguarda os 120 segundos completos para carregar todas as moedas!
+  log('HYDRATE', `Login concluído (${easPage.url()}). Aguardando ${INITIAL_HYDRATION_SEC}s (2 min) para carregar todas as moedas antes do Export...`);
 
-  for (let elapsed = 0; elapsed < INITIAL_HYDRATION_SEC; elapsed += 10) {
-    await sleep(10000);
+  for (let elapsed = 0; elapsed < INITIAL_HYDRATION_SEC; elapsed += 15) {
+    await sleep(15000);
+    const secNow = Math.min(INITIAL_HYDRATION_SEC, elapsed + 15);
     const st = await easPage.evaluate(() => {
       const txt = document.body?.innerText || '';
       const matches = txt.match(/\b[A-Z0-9]{2,14}USDT\b/g);
       const uniqueCoins = matches ? new Set(matches).size : 0;
-      const hasMetrics = /(trades|tps|oi|lsr|exp|rsi)/i.test(txt);
-      const loadingIndicators = document.querySelectorAll('[class*="animate-pulse"], [class*="skeleton"], [aria-busy="true"]').length;
-      return { uniqueCoins, hasMetrics, loadingIndicators, apiReady: Boolean(window.__cloudLatestApiJson) };
-    }).catch(() => ({ uniqueCoins: 0, hasMetrics: false, loadingIndicators: 0, apiReady: false }));
+      const hasExport = Array.from(document.querySelectorAll('button')).some((b) => /export\s*for\s*ai/i.test(`${b.title || ''} ${b.innerText || ''}`));
+      return { uniqueCoins, hasExport, url: window.location.pathname };
+    }).catch(() => ({ uniqueCoins: 0, hasExport: false, url: '' }));
 
-    const secNow = Math.min(INITIAL_HYDRATION_SEC, elapsed + 10);
-    log('HYDRATE', `[${secNow}s/${INITIAL_HYDRATION_SEC}s] Pares na tabela: ${st.uniqueCoins} | Métricas OK: ${st.hasMetrics} | Skeletons: ${st.loadingIndicators}`);
-
-    if (st.uniqueCoins >= 40 && st.hasMetrics && st.loadingIndicators === 0 && st.uniqueCoins === prevCoins) {
-      stableChecks++;
-      // Só encerra antes dos 3 minutos se passar 40 segundos seguidos (4 checagens de 10s) já 100% carregado e estável!
-      if (secNow >= 90 && stableChecks >= 4) {
-        log('HYDRATE', `Painel 100% estabilizado com ${st.uniqueCoins} moedas aos ${secNow}s!`);
-        break;
-      }
-    } else {
-      stableChecks = 0;
-    }
-    prevCoins = st.uniqueCoins;
+    log('HYDRATE', `[${secNow}s/${INITIAL_HYDRATION_SEC}s] Rota: ${st.url} | Moedas carregadas: ${st.uniqueCoins} | Botão Export AI: ${st.hasExport}`);
   }
 
-  log('READY', 'Carga inicial concluída! Mantendo o painel vivo na nuvem sem F5.');
+  log('READY', 'Espera de 120s concluída! Iniciando coleta contínua no Export for AI.');
 }
 
 /* =========================================================================
