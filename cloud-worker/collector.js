@@ -315,7 +315,11 @@ async function loginAndHydratePanelOnce(context, easPage) {
 }
 
 /* =========================================================================
- * 5. LOCALIZAÇÃO DO BOTÃO DE COLETA (TREINADO OU BUSCA COMPLETA NO PAINEL)
+ * 5. LOCALIZAÇÃO EXATA DO BOTÃO DE COLETA (CALIBRADO PELO TREINO v12.0)
+ * Passos gravados:
+ *   1. button[data-slot="button"] ("Export for AI")
+ *   2. Dentro de <aside>: botão "Rows" (ou "Raw") + quantidade de moedas (50)
+ *   3. Dentro de <aside>: botão "Copy" (title="Copy to clipboard")
  * ========================================================================= */
 async function triggerPanelJsonModalAndCapture(easPage) {
   await easPage.evaluate(() => {
@@ -323,12 +327,8 @@ async function triggerPanelJsonModalAndCapture(easPage) {
     window.__cloudCaptureVia = '';
   });
 
-  // Busca assinatura de botão treinado salva no Firebase (se existir)
-  const learnedSteps = await fbRequest('collector_learned_btn', 'GET');
-
-  const triggerOpened = await easPage.evaluate(async (savedSteps) => {
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    const firePointerClick = (el) => {
+  const step1Result = await easPage.evaluate(async () => {
+    const fireClick = (el) => {
       if (!el) return;
       el.scrollIntoView({ block: 'center', inline: 'center' });
       el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
@@ -338,59 +338,41 @@ async function triggerPanelJsonModalAndCapture(easPage) {
       el.click();
     };
 
-    // 1. Se já existir um botão treinado salvo no banco, executa exatamente ele!
-    if (Array.isArray(savedSteps) && savedSteps.length > 0) {
-      const allClickable = Array.from(document.querySelectorAll('button, a, [role="button"], [role="menuitem"], [data-slot="popover-trigger"]'));
-      let clickedTrained = false;
-      for (const sig of savedSteps) {
-        const match = (sig.id && document.getElementById(sig.id)) ||
-          allClickable.find((el) => {
-            const t = (el.innerText || el.textContent || '').trim();
-            const ar = el.getAttribute('aria-label') || '';
-            const ti = el.getAttribute('title') || '';
-            return (sig.text && t === sig.text) || (sig.aria && ar === sig.aria) || (sig.title && ti === sig.title);
-          });
-        if (match) {
-          firePointerClick(match);
-          clickedTrained = true;
-          await wait(350);
-        }
-      }
-      if (clickedTrained) return { opened: true, label: 'trained-btn' };
-    }
-
-    // 2. Se o modal/popover já estiver aberto na tela, aproveita direto
-    const existingOpen = document.querySelector(
-      '[role="dialog"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dialog-content"]'
+    // Verifica se o <aside> de exportação já está aberto
+    const openAside = Array.from(document.querySelectorAll('aside')).find(
+      (a) => a.offsetParent !== null && /export|rows|copy|clipboard/i.test(a.innerText || '')
     );
-    if (existingOpen && /json|compact|raw|rows|full|copy|copiar/i.test(existingOpen.innerText || '')) {
-      return { opened: true, label: 'already-open' };
-    }
+    if (openAside) return { opened: true, label: 'aside-already-open' };
 
-    // 3. Varre TODOS os botões da página inteira (não apenas o topo — inclui barra da tabela, rodapé e menus)
-    const buttons = Array.from(document.querySelectorAll('button, [role="button"], [data-slot="popover-trigger"], [data-slot="dialog-trigger"]'))
+    // Passo 1 exato do treino: button[data-slot="button"] com title/texto "Export for AI"
+    const allBtns = Array.from(document.querySelectorAll('button[data-slot="button"], button'))
       .filter((el) => el.offsetParent !== null);
 
-    const jsonBtn = buttons.find((el) => {
-      const txt = `${el.innerText || ''} ${el.getAttribute('title') || ''} ${el.getAttribute('aria-label') || ''}`.trim();
-      if (/timeline|\b[A-Z0-9]{2,12}USDT\b/i.test(txt)) return false;
-      if (/\bjson\b|copiar json|copy json|export|ai\b|ia\b|llm|claude|prompt|raw|compact/i.test(txt)) return true;
-      return Boolean(el.querySelector('.lucide-braces, .lucide-file-json, .lucide-code, .lucide-sparkles, .lucide-bot, .lucide-share-2, .lucide-download, .lucide-copy'));
-    });
+    const exportAiBtn =
+      allBtns.find((el) => /export\s*for\s*ai/i.test(`${el.title || ''} ${el.innerText || ''}`)) ||
+      allBtns.find((el) => el.getAttribute('data-slot') === 'button' && /\bai\b|export|json/i.test(`${el.title || ''} ${el.innerText || ''}`));
 
-    if (!jsonBtn) return { opened: false, label: 'not-found' };
-    firePointerClick(jsonBtn);
-    return { opened: true, label: (jsonBtn.innerText || jsonBtn.title || 'panel-btn').trim().slice(0, 35) };
-  }, learnedSteps);
+    if (!exportAiBtn) return { opened: false, label: 'export-for-ai-not-found' };
+    fireClick(exportAiBtn);
+    return { opened: true, label: 'Export for AI' };
+  });
 
-  if (triggerOpened.opened) {
-    await sleep(500);
+  if (step1Result.opened) {
+    await sleep(600);
 
-    // Configura 50 moedas, candles e Compacted/Raw dentro do modal/popover que abriu
-    await easPage.evaluate(async ({ coinLimit, candlesLimit, jsonFormat }) => {
+    // Passos 2 e 3 exatos dentro de <aside>: selecionar "Rows" (ou "Raw"), ajustar 50 moedas e clicar "Copy"
+    const asideStatus = await easPage.evaluate(async ({ coinLimit, candlesLimit, jsonFormat }) => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const fireClick = (el) => {
+        if (!el) return;
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+        el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0 }));
+        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0 }));
+        el.click();
+      };
 
-      const setReactValue = (inp, val) => {
+      const setReactVal = (inp, val) => {
         if (!inp) return;
         const prev = inp.value;
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
@@ -403,102 +385,74 @@ async function triggerPanelJsonModalAndCapture(easPage) {
         inp.dispatchEvent(new Event('change', { bubbles: true }));
       };
 
-      const clickClean = (el) => {
-        if (!el) return;
-        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
-        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0 }));
-        el.click();
-      };
+      const aside =
+        Array.from(document.querySelectorAll('aside')).find((a) => a.offsetParent !== null && /copy|rows|export/i.test(a.innerText || '')) ||
+        document.querySelector('div:nth-of-type(2) > aside') ||
+        document.body;
 
-      const dialog = document.querySelector(
-        '[role="dialog"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dialog-content"], [data-radix-popper-content-wrapper]'
-      ) || document.body;
+      const asideBtns = Array.from(aside.querySelectorAll('button')).filter((b) => b.offsetParent !== null);
 
+      // Passo 2A: Seleciona o modo ("Rows" no modo compacted/padrão, ou "Raw"/"Full" se configurado)
       const wantRaw = jsonFormat === 'raw' || jsonFormat === 'full' || jsonFormat === 'completo';
-      const fmtRegex = wantRaw
-        ? /\b(raw|full|completo|complete|series)\b/i
-        : /\b(compacted|compact|rows|compacto|compactado|summary|resumo)\b/i;
+      const modeBtn = wantRaw
+        ? asideBtns.find((b) => /^(raw|full|complete)$/i.test((b.innerText || '').trim()))
+        : (asideBtns.find((b) => /^rows$/i.test((b.innerText || '').trim())) ||
+           aside.querySelector('div:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(3)'));
 
-      // A) Marca Compacted ou Raw
-      const fmtBtn = Array.from(dialog.querySelectorAll('button, [role="tab"], [role="radio"], [role="option"], [role="menuitem"], label'))
-        .find((el) => {
-          const t = `${el.innerText || ''} ${el.getAttribute('value') || ''} ${el.getAttribute('aria-label') || ''}`.trim();
-          return t.length > 0 && t.length <= 36 && fmtRegex.test(t) && !/copy|copiar/i.test(t);
-        });
-      if (fmtBtn) {
-        clickClean(fmtBtn);
+      if (modeBtn) {
+        fireClick(modeBtn);
+        await wait(250);
+      }
+
+      // Passo 2B: Ajusta a quantidade de moedas de 10 para 50 (se houver botão "50" ou input numérico no <aside>)
+      const limitStr = String(coinLimit);
+      const coin50Btn = asideBtns.find((b) => (b.innerText || '').trim() === limitStr);
+      if (coin50Btn) {
+        fireClick(coin50Btn);
         await wait(220);
-      }
-
-      // B) Define 50 moedas e candles (se houver input ou botão de quantidade)
-      const inputs = Array.from(dialog.querySelectorAll('input[type="number"], input[type="text"], input:not([type])'));
-      let coinSet = false;
-      for (const inp of inputs) {
-        const ctx = `${inp.name || ''} ${inp.placeholder || ''} ${inp.closest('label, div')?.innerText || ''}`.toLowerCase();
-        if (/symbol|coin|moeda|ativ|par|top|row/i.test(ctx)) {
-          setReactValue(inp, coinLimit);
-          coinSet = true;
-        } else if (/candle|bar|min|limit|period|hist|vela/i.test(ctx) && wantRaw) {
-          setReactValue(inp, candlesLimit);
-        }
-      }
-
-      if (!coinSet) {
-        const limitStr = String(coinLimit);
-        const coinBtn = Array.from(dialog.querySelectorAll('button, [role="radio"], [role="tab"], [role="option"]'))
-          .find((el) => {
-            const t = (el.innerText || '').trim();
-            const pTxt = (el.parentElement?.innerText || '').toLowerCase();
-            if (/candle|vela|minuto/i.test(pTxt) && !/coin|symbol|moeda/i.test(pTxt)) return false;
-            return t === limitStr || new RegExp(`^(top\\s*)?${limitStr}(\\s*(coins|symbols|moedas|ativos))?$`, 'i').test(t);
-          });
-        if (coinBtn) {
-          clickClean(coinBtn);
+      } else {
+        const numInps = Array.from(aside.querySelectorAll('input[type="number"], input[type="text"], input:not([type])'));
+        if (numInps.length > 0) {
+          setReactVal(numInps[0], coinLimit);
           await wait(200);
+          if (wantRaw && candlesLimit > 1 && numInps[1]) {
+            setReactVal(numInps[1], candlesLimit);
+            await wait(200);
+          }
         }
       }
 
-      if (wantRaw && candlesLimit > 1) {
-        const cStr = String(candlesLimit);
-        const candleBtn = Array.from(dialog.querySelectorAll('button, [role="radio"], [role="tab"]'))
-          .find((el) => {
-            const t = (el.innerText || '').trim();
-            const pTxt = (el.parentElement?.innerText || '').toLowerCase();
-            return /candle|bar|vela|min|limit/i.test(pTxt) && (t === cStr || t === `${cStr}m` || t === `${cStr}v`);
-          });
-        if (candleBtn) {
-          clickClean(candleBtn);
-          await wait(200);
-        }
-      }
+      // Passo 3 exato do treino: botão title="Copy to clipboard" ("Copy")
+      const copyBtn =
+        aside.querySelector('button[title="Copy to clipboard"]') ||
+        asideBtns.find((b) => /copy\s*to\s*clipboard/i.test(b.title || '') || /^copy$/i.test((b.innerText || '').trim())) ||
+        aside.querySelector('div:nth-of-type(2) > div:nth-of-type(6) > button:nth-of-type(1)');
 
-      // C) Clica no botão de Copiar JSON
-      const finalBtns = Array.from(dialog.querySelectorAll('button, [role="button"], [role="menuitem"]'));
-      const copyBtn = finalBtns.find((el) => {
-        const t = `${el.innerText || ''} ${el.getAttribute('title') || ''} ${el.getAttribute('aria-label') || ''}`.trim();
-        if (wantRaw && /\b(compacted|compact|rows)\b/i.test(t)) return false;
-        if (!wantRaw && /\b(raw|full|completo)\b/i.test(t)) return false;
-        return /\b(copy|copiar)\b/i.test(t) || Boolean(el.querySelector('.lucide-copy, .lucide-clipboard, .lucide-check'));
-      }) || finalBtns.find((el) => fmtRegex.test((el.innerText || '').trim()));
-
-      if (copyBtn) {
-        clickClean(copyBtn);
-        await wait(350);
-      }
+      if (!copyBtn) return { copied: false };
+      fireClick(copyBtn);
+      await wait(450);
 
       if (!window.__cloudCapturedJson || window.__cloudCapturedJson.length < 80) {
-        const codeEl = dialog.querySelector('textarea, pre, code');
-        const rawTxt = codeEl ? (codeEl.value || codeEl.textContent || '').trim() : '';
-        if (rawTxt.length > 80 && /^[\[{]/.test(rawTxt)) {
-          window.__cloudCapturedJson = rawTxt;
-          window.__cloudCaptureVia = 'DialogPreview';
+        const preEl = aside.querySelector('pre, code, textarea');
+        const txt = preEl ? (preEl.value || preEl.textContent || '').trim() : '';
+        if (txt.length > 80 && /^[\[{]/.test(txt)) {
+          window.__cloudCapturedJson = txt;
+          window.__cloudCaptureVia = 'AsidePreFallback';
         }
       }
+
+      return { copied: true };
     }, {
       coinLimit: EASSETS_COIN_LIMIT,
       candlesLimit: EASSETS_CANDLES_LIMIT,
       jsonFormat: EASSETS_JSON_FORMAT
     });
+
+    if (!asideStatus.copied) {
+      log('WARN', 'Botão "Copy to clipboard" não apareceu dentro do <aside>.');
+    }
+  } else {
+    log('WARN', 'Botão "Export for AI" ainda não visível na tela.');
   }
 
   let captured = { raw: '', via: '' };
@@ -510,8 +464,6 @@ async function triggerPanelJsonModalAndCapture(easPage) {
     if (captured.raw && captured.raw.length > 80) break;
     await sleep(200);
   }
-
-  await easPage.keyboard.press('Escape').catch(() => {});
 
   // Fallback 1: API interna interceptada
   if (!captured.raw || captured.raw.length < 80) {
