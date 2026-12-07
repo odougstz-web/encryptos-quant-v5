@@ -1,34 +1,55 @@
 /**
- * ENCRYPTOS CLOUD COLLECTOR v4.2 — cloud-worker/collector.js
- * Utilitários, captura do Export for AI, login, hidratação e publicação Firebase.
+ * ENCRYPTOS CLOUD COLLECTOR v4.6 — cloud-worker/collector.js
+ * Fix Pós-Login (/en/login -> /en/panel) + Full Chromium New Headless + Destrave WebSocket & 50 Moedas
  */
+
 'use strict';
 
 const { chromium } = require('playwright');
 
-const FIREBASE_DB_URL = String(process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\/+$/, '');
+/* =========================================================================
+ * 1. CONFIGURAÇÕES DO ROBÔ NA NUVEM
+ * ========================================================================= */
+const FIREBASE_DB_URL = String(
+  process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
+).trim().replace(/\/+$/, '');
+
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
 const EASSETS_EMAIL = String(process.env.EASSETS_EMAIL || '').trim();
 const EASSETS_PASSWORD = String(process.env.EASSETS_PASSWORD || '').trim();
 const EASSETS_COOKIES_JSON = String(process.env.EASSETS_COOKIES_JSON || '').trim();
+
 const INITIAL_HYDRATION_SEC = Math.max(40, Number(process.env.INITIAL_HYDRATION_SEC || 120));
 const PANEL_LOOP_MS = Math.max(10000, Number(process.env.PANEL_LOOP_SEC || 15) * 1000);
 const EASSETS_COIN_LIMIT = Math.max(10, Number(process.env.EASSETS_COIN_LIMIT || 50));
 const EASSETS_CANDLES_LIMIT = Math.max(1, Number(process.env.EASSETS_CANDLES_LIMIT || 1));
 const EASSETS_JSON_FORMAT = String(process.env.EASSETS_JSON_FORMAT || 'compacted').toLowerCase();
+
 const MAX_RUN_MINUTES = Math.max(10, Number(process.env.MAX_RUN_MINUTES || 55));
 const TIMELINE_WAIT_MS = 15000;
-const EASSETS_HOME_URL = 'https://eassets.ai/';
+const EASSETS_HOME_URL = 'https://eassets.ai/en';
+const EASSETS_PANEL_EN_URL = 'https://eassets.ai/en/panel';
 const EASSETS_PANEL_URL = 'https://eassets.ai/panel';
 const EASSETS_LOGIN_URL = 'https://eassets.ai/en/login';
-const SKIP_META_KEYS = new Set(['manifest', 'timestamp', 'exchange', 'setup', 'mode', 'scope', 'symbols', 'limit', 'meta', 'metadata', 'schema', 'source', 'ts', 'coincount']);
-const DT_REGEX = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
-let debugSnapshotSent = false;
 
+const SKIP_META_KEYS = new Set([
+  'manifest', 'timestamp', 'exchange', 'setup', 'mode', 'scope',
+  'symbols', 'limit', 'meta', 'metadata', 'schema', 'source', 'ts', 'coincount'
+]);
+
+const DT_REGEX = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
+
+/* =========================================================================
+ * 2. UTILITÁRIOS (log, sleep, normSym, fbRequest)
+ * ========================================================================= */
 function log(tag, msg) {
-  console.log(`[${new Date().toISOString().slice(11, 19)}] [${tag}] ${msg}`);
+  const ts = new Date().toISOString().slice(11, 19);
+  console.log(`[${ts}] [${tag}] ${msg}`);
 }
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function normSym(raw) {
   if (!raw || typeof raw !== 'string') return '';
@@ -37,23 +58,28 @@ function normSym(raw) {
     .replace(/[_:\s-]?(PERP|PERPETUAL|SWAP|SPOT|UM|LINEAR|FUTURES)$/, '')
     .replace(/[^A-Z0-9]/g, '');
   if (!s || ['USDT', 'USDC', 'PANEL', 'TIMELINE', 'LIVE'].includes(s)) return '';
-  if (s.length >= 2 && s.length <= 12 && !/(USDT|USDC|BUSD|FDUSD|USD)$/.test(s)) s += 'USDT';
+  if (s.length >= 2 && s.length <= 12 && !/(USDT|USDC|BUSD|FDUSD|USD)$/.test(s)) {
+    s += 'USDT';
+  }
   return /^[A-Z0-9]{4,22}$/.test(s) ? s : '';
 }
 
 async function fbRequest(path, method = 'GET', bodyObj = null) {
-  if (!FIREBASE_DB_URL.startsWith('https://')) return null;
+  if (!FIREBASE_DB_URL || !FIREBASE_DB_URL.startsWith('https://')) return null;
   const cleanPath = String(path || '').replace(/^\/+/, '');
   const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const url = `${FIREBASE_DB_URL}/encryptos_v5/${cleanPath}.json${authQ}`;
+
   try {
-    const opts = { method, headers: { Accept: 'application/json' }, signal: controller.signal };
+    const opts = {
+      method,
+      headers: { Accept: 'application/json' }
+    };
     if (bodyObj !== null && method !== 'GET') {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(bodyObj);
     }
-    const res = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${cleanPath}.json${authQ}`, opts);
+    const res = await fetch(url, opts);
     if (!res.ok) {
       log('FB-WARN', `HTTP ${res.status} em ${cleanPath}`);
       return null;
@@ -62,13 +88,28 @@ async function fbRequest(path, method = 'GET', bodyObj = null) {
   } catch (err) {
     log('FB-ERR', `${cleanPath}: ${err.message}`);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
+/* =========================================================================
+ * 3. HOOKS ANTI-BOT + VISIBILIDADE ATIVA + CAPTURA (CLIPBOARD + BLOB + REDE)
+ * ========================================================================= */
 async function attachEassetsCaptureHooks(context) {
+  // Se alguma chamada direta do frontend bater na API Spot da Binance nos EUA (HTTP 451), redireciona p/ espelho global
+  await context.route('https://api.binance.com/**', async (route) => {
+    const newUrl = route.request().url().replace('https://api.binance.com', 'https://data-api.binance.vision');
+    await route.continue({ url: newUrl }).catch(() => route.continue());
+  });
+
   await context.addInitScript(() => {
+    // Camuflagem anti-headless e visibilidade sempre ativa p/ não pausar WebSockets/tabelas virtuais
+    try {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+      Object.defineProperty(document, 'hidden', { get: () => false });
+      Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });
+      if (!window.chrome) window.chrome = { runtime: {} };
+    } catch (_) {}
+
     if (window.__eqCloudHooksReady) return;
     window.__eqCloudHooksReady = true;
     window.__cloudCapturedJson = '';
@@ -76,10 +117,18 @@ async function attachEassetsCaptureHooks(context) {
     window.__cloudLatestApiJson = '';
 
     const looksLikePanelJson = (txt) => {
-      if (typeof txt !== 'string' || txt.length < 120 || !/^[\[{]/.test(txt.trim())) return false;
-      const head = txt.slice(0, 12000);
-      return head.includes('USDT') || head.includes('"trades_second') || head.includes('"exp_btc') || head.includes('"oi_trend') || head.includes('"range_level');
+      if (typeof txt !== 'string' || txt.length < 120) return false;
+      const head = txt.slice(0, 15000);
+      return /^[\[{]/.test(txt.trim()) && (
+        head.includes('USDT') ||
+        head.includes('"trades_second') ||
+        head.includes('"exp_btc') ||
+        head.includes('"oi_trend') ||
+        head.includes('"range_level') ||
+        head.includes('"price"')
+      );
     };
+
     const record = (txt, via) => {
       if (!looksLikePanelJson(txt)) return;
       window.__cloudCapturedJson = txt;
@@ -87,50 +136,276 @@ async function attachEassetsCaptureHooks(context) {
       window.__cloudLatestApiJson = txt;
     };
 
-    try {
-      if (navigator.clipboard?.writeText) {
-        const original = navigator.clipboard.writeText.bind(navigator.clipboard);
-        navigator.clipboard.writeText = async (text) => {
-          record(text, 'CLIPBOARD_API');
-          return original(text).catch(() => undefined);
+    if (navigator.clipboard) {
+      if (navigator.clipboard.writeText) {
+        const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+        navigator.clipboard.writeText = async function (t) {
+          record(t, 'CLIPBOARD_API');
+          return origWrite(t).catch(() => undefined);
         };
       }
-    } catch (_) {}
-    try {
-      const originalExec = document.execCommand?.bind(document);
-      if (originalExec) document.execCommand = function (cmd, showUI, value) {
+      if (navigator.clipboard.write) {
+        const origWriteItems = navigator.clipboard.write.bind(navigator.clipboard);
+        navigator.clipboard.write = async function (items) {
+          try {
+            for (const item of items || []) {
+              if (item.types && item.types.includes('text/plain')) {
+                const blob = await item.getType('text/plain');
+                const txt = await blob.text();
+                record(txt, 'CLIPBOARD_ITEM');
+              }
+            }
+          } catch (_) {}
+          return origWriteItems(items).catch(() => undefined);
+        };
+      }
+    }
+
+    const origExec = document.execCommand?.bind(document);
+    if (origExec) {
+      document.execCommand = function (cmd, showUI, val) {
         if (String(cmd).toLowerCase() === 'copy') {
           const active = document.activeElement;
-          record((active && (active.value || active.textContent)) || window.getSelection?.().toString() || '', 'EXEC_COPY');
+          const sel = window.getSelection ? window.getSelection().toString() : '';
+          const candidate = (active && (active.value || active.textContent)) || sel || '';
+          record(candidate, 'EXEC_COPY');
         }
-        return originalExec(cmd, showUI, value);
+        return origExec(cmd, showUI, val);
       };
-    } catch (_) {}
-    try {
-      const OriginalBlob = window.Blob;
-      window.Blob = function (parts, opts) {
-        const blob = new OriginalBlob(parts, opts);
+    }
+
+    const OrigBlob = window.Blob;
+    window.Blob = function (parts, opts) {
+      const b = new OrigBlob(parts, opts);
+      try {
+        if (Array.isArray(parts) && b.size > 120 && b.size < 25000000) {
+          const joined = parts.map((p) => (typeof p === 'string' ? p : '')).join('');
+          record(joined, 'BLOB_EXPORT');
+        }
+      } catch (_) {}
+      return b;
+    };
+    window.Blob.prototype = OrigBlob.prototype;
+
+    const origParse = JSON.parse;
+    JSON.parse = function (txt, rev) {
+      const res = origParse.call(this, txt, rev);
+      if (typeof txt === 'string' && txt.length > 300 && txt.length < 25000000) {
         try {
-          if (Array.isArray(parts) && blob.size > 120 && blob.size < 25000000) {
-            record(parts.map((part) => typeof part === 'string' ? part : '').join(''), 'BLOB_EXPORT');
+          if (looksLikePanelJson(txt)) {
+            window.__cloudLatestApiJson = txt;
           }
         } catch (_) {}
-        return blob;
-      };
-      window.Blob.prototype = OriginalBlob.prototype;
-    } catch (_) {}
-    const originalParse = JSON.parse;
-    JSON.parse = function (text, reviver) {
-      const result = originalParse.call(this, text, reviver);
-      if (typeof text === 'string' && text.length > 300 && text.length < 25000000 && looksLikePanelJson(text)) {
-        window.__cloudLatestApiJson = text;
       }
-      return result;
+      return res;
     };
   });
 }
 
-async function loginAndHydratePanelOnce(context, page) {
+function attachPageDiagnostics(easPage, netStats) {
+  easPage.on('websocket', (ws) => {
+    netStats.wsOpened++;
+    log('WS-OPEN', `Stream conectado (${netStats.wsOpened}): ${ws.url().slice(0, 95)}`);
+    ws.on('framereceived', () => { netStats.wsFrames++; });
+    ws.on('close', () => log('WS-CLOSE', `Stream fechado: ${ws.url().slice(0, 85)}`));
+  });
+
+  easPage.on('response', async (res) => {
+    const status = res.status();
+    const u = res.url();
+    if (/\.(png|jpg|jpeg|gif|svg|woff2?|ttf|css|ico)(\?|$)/i.test(u)) return;
+
+    if (status >= 400 && netStats.warnCount < 20) {
+      netStats.warnCount++;
+      let errSnippet = '';
+      if (u.includes('login') || u.includes('auth') || u.includes('eassets') || status === 451) {
+        errSnippet = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 160);
+      }
+      log('NET-WARN', `HTTP ${status} em ${u.slice(0, 100)}${errSnippet ? ` -> ${errSnippet}` : ''}`);
+      return;
+    }
+
+    // Sniffer CDP direto: captura JSONs grandes da API do eAssets mesmo quando res.json() não passa por window.JSON.parse
+    const ct = (res.headers()['content-type'] || '').toLowerCase();
+    if (status === 200 && ct.includes('application/json') && u.includes('eassets')) {
+      try {
+        const txt = await res.text();
+        if (txt && txt.length > 400 && txt.includes('USDT')) {
+          netStats.apiJsonCount++;
+          netStats.latestNetworkJson = txt;
+        }
+      } catch (_) {}
+    }
+  });
+
+  easPage.on('pageerror', (err) => {
+    if (netStats.warnCount < 20) {
+      netStats.warnCount++;
+      log('PAGE-ERR', err.message.slice(0, 160));
+    }
+  });
+}
+
+/* =========================================================================
+ * 4. LOGIN REAL + TRANSIÇÃO SPA PARA /EN/PANEL + HIDRATAÇÃO DAS MOEDAS
+ * ========================================================================= */
+async function submitLoginAttempt(easPage, emailValue, passwordValue) {
+  const passLoc = easPage.locator('input[type="password"]').first();
+  await passLoc.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+
+  const emailLoc = easPage.locator(
+    'input[type="email"], input[name*="email" i], input[autocomplete="email"], input[placeholder*="email" i], form input:not([type="password"]):not([type="hidden"]):not([type="checkbox"])'
+  ).first();
+
+  if ((await emailLoc.count()) === 0 || (await passLoc.count()) === 0) {
+    return { ok: false, reason: 'inputs-not-found' };
+  }
+
+  await emailLoc.click();
+  await emailLoc.fill('');
+  await emailLoc.pressSequentially(emailValue, { delay: 35 });
+  await sleep(250);
+
+  await passLoc.click();
+  await passLoc.fill('');
+  await passLoc.pressSequentially(passwordValue, { delay: 35 });
+  await sleep(400);
+
+  // Seleciona EXCLUSIVAMENTE o botão de submit do formulário (nunca .last(), que clicava no botão EN do rodapé!)
+  const submitCandidates = [
+    easPage.locator('form button[type="submit"]').first(),
+    easPage.locator('button[type="submit"]').first(),
+    easPage.locator('form button:has-text("Sign in"), form button:has-text("Log in"), form button:has-text("Login"), form button:has-text("Entrar")').first(),
+    easPage.getByRole('button', { name: /^sign in$|^log in$|^login$|^entrar$/i }).first()
+  ];
+
+  let clickedSubmit = false;
+  for (const cand of submitCandidates) {
+    if ((await cand.count().catch(() => 0)) > 0) {
+      await cand.click();
+      clickedSubmit = true;
+      break;
+    }
+  }
+  if (!clickedSubmit) {
+    await passLoc.press('Enter');
+  }
+
+  for (let w = 0; w < 20; w++) {
+    await sleep(1000);
+    const curUrl = easPage.url().toLowerCase();
+    const pwdCount = await easPage.locator('input[type="password"]').count().catch(() => 0);
+
+    const toastErr = await easPage.evaluate(() => {
+      const alerts = Array.from(document.querySelectorAll('[role="alert"], [data-sonner-toast], .toast, form p, form span'))
+        .map((el) => (el.innerText || '').replace(/\s+/g, ' ').trim())
+        .filter((t) => /invalid|incorrect|wrong|error|failed|blocked|verify|captcha|too many/i.test(t));
+      return alerts[0] || '';
+    }).catch(() => '');
+
+    if (toastErr && w >= 2) {
+      return { ok: false, reason: toastErr };
+    }
+
+    if (pwdCount === 0 && !curUrl.includes('/login') && !curUrl.includes('/signin')) {
+      return { ok: true, landedUrl: easPage.url() };
+    }
+  }
+
+  return { ok: false, reason: `timeout-still-on-${easPage.url()}` };
+}
+
+async function inspectPanelHydrationState(easPage) {
+  return await easPage.evaluate(() => {
+    // textContent junta <span>BTC</span><span>USDT</span> em "BTCUSDT" mesmo quando innerText quebra linha!
+    const rawText = document.body?.textContent || '';
+    const visText = document.body?.innerText || '';
+    const pairMatches = rawText.match(/[A-Z0-9]{2,12}(?:USDT|USDC)/g);
+    const uniqueCoins = pairMatches ? new Set(pairMatches).size : 0;
+
+    const rows = document.querySelectorAll('tbody tr, [role="row"], [data-row-index], [data-index]');
+    const rowCount = rows ? rows.length : 0;
+
+    const majorsFound = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP'].filter((m) =>
+      new RegExp(`\\b${m}(?:USDT|/USDT)?\\b`).test(visText)
+    ).length;
+
+    const btns = Array.from(document.querySelectorAll('button, [role="button"], a'));
+    const hasExport = btns.some((b) =>
+      /export\s*for\s*ai/i.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`)
+    );
+
+    const visibleBtns = btns
+      .map((b) => (b.title || b.getAttribute('aria-label') || b.innerText || '').replace(/\s+/g, ' ').trim())
+      .filter((t) => t.length > 0 && t.length <= 36)
+      .slice(0, 14);
+
+    return {
+      uniqueCoins,
+      rowCount,
+      majorsFound,
+      hasExport,
+      url: window.location.pathname + window.location.search,
+      visibleBtns
+    };
+  }).catch(() => ({ uniqueCoins: 0, rowCount: 0, majorsFound: 0, hasExport: false, url: '', visibleBtns: [] }));
+}
+
+async function wakeUpPanelGridAndDismissPopups(easPage) {
+  await easPage.bringToFront().catch(() => {});
+  await easPage.evaluate(() => {
+    // Fecha banners de cookies / welcome modals que possam bloquear o carregamento inicial num navegador limpo
+    const dismissBtns = Array.from(document.querySelectorAll('button')).filter((b) => {
+      const t = (b.innerText || '').trim();
+      return /^(accept|accept all|got it|i understand|dismiss|continue to panel|close)$/i.test(t);
+    });
+    for (const b of dismissBtns) {
+      try { b.click(); } catch (_) {}
+    }
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('resize'));
+  }).catch(() => {});
+
+  await easPage.mouse.move(720, 420).catch(() => {});
+  await easPage.mouse.wheel(0, 280).catch(() => {});
+  await sleep(300);
+  await easPage.mouse.wheel(0, -280).catch(() => {});
+}
+
+async function navigateAuthenticatedToPanel(easPage) {
+  // Aguarda cookies e tokens do localStorage (Supabase / NextAuth) estabilizarem antes de trocar de rota
+  await sleep(3000);
+
+  if (!easPage.url().toLowerCase().includes('/panel')) {
+    // Prioridade 1: clicar no link/botão interno "Panel" da própria SPA para manter o estado de autenticação em memória
+    const panelLink = easPage.locator(
+      'a[href*="/panel"], button:has-text("Panel"), a:has-text("Panel"), a:has-text("Open Panel"), button:has-text("Open Panel"), a:has-text("Dashboard"), a:has-text("App")'
+    ).first();
+
+    if ((await panelLink.count().catch(() => 0)) > 0) {
+      log('NAV', 'Clicando no atalho interno para abrir o Painel...');
+      await panelLink.click().catch(() => {});
+      await easPage.waitForLoadState('domcontentloaded', { timeout: 20000 }).catch(() => {});
+      await sleep(4000);
+    }
+  }
+
+  // Prioridade 2: rota localizada /en/panel (evita redirect extra de /panel -> /en/panel que pode perder estado)
+  if (!easPage.url().toLowerCase().includes('/panel')) {
+    log('NAV', `Navegando para ${EASSETS_PANEL_EN_URL}...`);
+    await easPage.goto(EASSETS_PANEL_EN_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await sleep(4500);
+  }
+
+  // Prioridade 3: fallback /panel
+  if (!easPage.url().toLowerCase().includes('/panel') && !easPage.url().toLowerCase().includes('/login')) {
+    log('NAV', `Tentando rota direta ${EASSETS_PANEL_URL}...`);
+    await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await sleep(4500);
+  }
+}
+
+async function loginAndHydratePanelOnce(context, easPage, netStats = { wsOpened: 0, wsFrames: 0, apiJsonCount: 0 }) {
   if (EASSETS_COOKIES_JSON) {
     try {
       const cookies = JSON.parse(EASSETS_COOKIES_JSON);
@@ -139,111 +414,112 @@ async function loginAndHydratePanelOnce(context, page) {
         log('AUTH', `Cookies restaurados (${cookies.length} itens).`);
       }
     } catch (_) {
-      log('WARN', 'EASSETS_COOKIES_JSON inválido; usando login via e-mail e senha.');
+      log('WARN', 'EASSETS_COOKIES_JSON inválido; seguindo com login via e-mail e senha.');
     }
   }
-  log('NAV', `Acessando ${EASSETS_HOME_URL}...`);
-  await page.goto(EASSETS_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await sleep(3000);
 
-  const isLoggedInPanel = async () => {
-    const url = page.url().toLowerCase();
-    const hasPassword = (await page.locator('input[type="password"]').count().catch(() => 0)) > 0;
-    if (hasPassword || url.includes('/login') || url.includes('/signin')) return false;
-    const panelReady = await page.evaluate(() => {
-      const text = document.body?.innerText || '';
-      const hasExport = Array.from(document.querySelectorAll('button,[role="button"]')).some((b) => /export\s*for\s*ai/i.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`));
-      return hasExport || /\bBTCUSDT\b/.test(text);
-    }).catch(() => false);
-    return url.includes('/panel') && panelReady;
+  log('NAV', `Testando acesso direto ao painel ${EASSETS_PANEL_EN_URL}...`);
+  await easPage.goto(EASSETS_PANEL_EN_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+  await sleep(3500);
+
+  const needsLogin = () => {
+    const u = easPage.url().toLowerCase();
+    return u.includes('/login') || u.includes('/signin');
   };
 
-  if (!(await isLoggedInPanel())) {
+  if (needsLogin() || (await easPage.locator('input[type="password"]').count().catch(() => 0)) > 0) {
     if (!EASSETS_EMAIL || !EASSETS_PASSWORD) {
-      log('ERR', 'Secrets EASSETS_EMAIL e EASSETS_PASSWORD vazios no GitHub!');
-    } else {
-      log('AUTH', `Abrindo tela de login para ${EASSETS_EMAIL.slice(0, 3)}***...`);
-      const loginLink = page.locator('a[href*="login"], a[href*="signin"], button:has-text("Login"), button:has-text("Sign in"), button:has-text("Entrar"), a:has-text("Login"), a:has-text("Sign in")').first();
-      if (await loginLink.count()) {
-        await loginLink.click().catch(() => {});
-        await sleep(3000);
+      throw new Error('Secrets EASSETS_EMAIL e EASSETS_PASSWORD não configurados no GitHub!');
+    }
+
+    if (!needsLogin()) {
+      await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'networkidle', timeout: 45000 }).catch(() => {});
+      await sleep(2500);
+    }
+
+    const emailCandidates = [EASSETS_EMAIL];
+    if (EASSETS_EMAIL.toLowerCase() !== EASSETS_EMAIL) {
+      emailCandidates.push(EASSETS_EMAIL.toLowerCase());
+    }
+
+    let authSuccess = false;
+    for (let idx = 0; idx < emailCandidates.length; idx++) {
+      const candidateEmail = emailCandidates[idx];
+      log('AUTH', `Tentativa ${idx + 1}/${emailCandidates.length} de login em ${easPage.url()} (${candidateEmail.slice(0, 3)}***)...`);
+      const res = await submitLoginAttempt(easPage, candidateEmail, EASSETS_PASSWORD);
+      if (res.ok) {
+        log('AUTH-OK', `Login aprovado! Redirecionado para: ${res.landedUrl}`);
+        authSuccess = true;
+        break;
       }
-      if ((await page.locator('input[type="password"]').count().catch(() => 0)) === 0) {
-        await page.goto(EASSETS_LOGIN_URL, { waitUntil: 'networkidle', timeout: 45000 }).catch((err) => log('AUTH-NAV-WARN', `Navegação para login: ${err.message}`));
-        await sleep(3500);
+      log('AUTH-WARN', `Tentativa ${idx + 1} não entrou (${res.reason}).`);
+      if (idx + 1 < emailCandidates.length) {
+        await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        await sleep(2500);
       }
-      const pass = page.locator('input[type="password"]').first();
-      await pass.waitFor({ state: 'visible', timeout: 25000 }).catch(() => {});
-      const email = page.locator('input[type="email"], input[name*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[type="text"]').first();
-      if (await email.count() && await pass.count()) {
-        await email.click();
-        await email.fill('');
-        await email.pressSequentially(EASSETS_EMAIL, { delay: 40 });
-        await sleep(300);
-        await pass.click();
-        await pass.fill('');
-        await pass.pressSequentially(EASSETS_PASSWORD, { delay: 40 });
-        await sleep(500);
-        const submit = page.locator('form button[type="submit"], form button, button:has-text("Sign in"), button:has-text("Login"), button:has-text("Continue")').last();
-        if (await submit.count()) await submit.click();
-        else await pass.press('Enter');
-        let loggedIn = false;
-        for (let i = 0; i < 30; i++) {
-          await sleep(1000);
-          const url = page.url().toLowerCase();
-          const passwordStillThere = (await page.locator('input[type="password"]').count().catch(() => 0)) > 0;
-          if (!passwordStillThere && !url.includes('/login') && !url.includes('/signin')) {
-            log('AUTH', `Login aprovado! Redirecionado para: ${page.url()}`);
-            loggedIn = true;
-            break;
-          }
-        }
-        if (!loggedIn) {
-          const notice = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 350)).catch(() => '');
-          log('AUTH-WARN', `Ainda em ${page.url()} após enviar credenciais. Tela: ${notice}`);
-        }
-      } else {
-        const title = await page.title().catch(() => '');
-        const preview = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 350)).catch(() => '');
-        log('AUTH-ERR', `Campos de e-mail/senha não encontrados (URL: ${page.url()} | Título: ${title} | Tela: ${preview}).`);
-      }
-      if (!page.url().toLowerCase().includes('/panel')) {
-        log('NAV', `Entrando em ${EASSETS_PANEL_URL}...`);
-        await page.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-        await sleep(4000);
-      }
+    }
+
+    if (!authSuccess) {
+      const screenTxt = await easPage.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 400)).catch(() => '');
+      throw new Error(`Falha ao autenticar em ${easPage.url()}. Verifique EASSETS_EMAIL/EASSETS_PASSWORD ou bloqueio Captcha. Tela: ${screenTxt}`);
+    }
+
+    await navigateAuthenticatedToPanel(easPage);
+  }
+
+  if (needsLogin()) {
+    throw new Error(`Sessão redirecionou de volta para ${easPage.url()} ao tentar abrir /panel.`);
+  }
+
+  await wakeUpPanelGridAndDismissPopups(easPage);
+  log('HYDRATE', `Painel aberto em ${easPage.url()}! Aguardando ${INITIAL_HYDRATION_SEC}s para hidratar 100% das moedas e colunas...`);
+
+  let reloadedOnceAt45s = false;
+
+  for (let elapsed = 0; elapsed < INITIAL_HYDRATION_SEC; elapsed += 15) {
+    await sleep(15000);
+    const secNow = Math.min(INITIAL_HYDRATION_SEC, elapsed + 15);
+    await wakeUpPanelGridAndDismissPopups(easPage);
+    const st = await inspectPanelHydrationState(easPage);
+
+    log(
+      'HYDRATE',
+      `[${secNow}s/${INITIAL_HYDRATION_SEC}s] Rota: ${st.url} | Pares USDT: ${st.uniqueCoins} | Linhas DOM: ${st.rowCount} | Majors: ${st.majorsFound}/5 | WS frames: ${netStats.wsFrames} | Export AI: ${st.hasExport} | Botões: [${st.visibleBtns.slice(0, 8).join(' | ')}]`
+    );
+
+    // Se aos 45s estiver autenticado em /panel mas o WebSocket/tabela tiver travado em 0 moedas na transição SPA, dá 1 F5 limpo com o cookie já salvo!
+    if (!reloadedOnceAt45s && secNow >= 45 && st.uniqueCoins === 0 && st.rowCount <= 2 && st.majorsFound === 0) {
+      reloadedOnceAt45s = true;
+      log('HYDRATE-KICK', '0 moedas detectadas aos 45s após login — dando 1 reload limpo em /panel com sessão autenticada para destravar o stream...');
+      await easPage.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      await sleep(5000);
+      await wakeUpPanelGridAndDismissPopups(easPage);
     }
   }
 
-  log('HYDRATE', `Login concluído (${page.url()}). Aguardando ${INITIAL_HYDRATION_SEC}s para carregar as moedas antes do Export...`);
-  for (let elapsed = 0; elapsed < INITIAL_HYDRATION_SEC; elapsed += 15) {
-    await sleep(15000);
-    const sec = Math.min(INITIAL_HYDRATION_SEC, elapsed + 15);
-    const state = await page.evaluate(() => {
-      const text = document.body?.innerText || '';
-      const matches = text.match(/\b[A-Z0-9]{2,14}USDT\b/g);
-      const buttons = Array.from(document.querySelectorAll('button,[role="button"]'));
-      const hasExport = buttons.some((b) => /export\s*for\s*ai/i.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`));
-      const visibleBtns = buttons.map((b) => (b.title || b.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 12);
-      return { coins: matches ? new Set(matches).size : 0, hasExport, url: location.pathname, title: document.title, visibleBtns };
-    }).catch(() => ({ coins: 0, hasExport: false, url: '', title: '', visibleBtns: [] }));
-    log('HYDRATE', `[${sec}s/${INITIAL_HYDRATION_SEC}s] Rota: ${state.url} | Título: ${state.title} | Moedas: ${state.coins} | Export AI: ${state.hasExport} | Botões: [${state.visibleBtns.join(' | ')}]`);
-  }
-  log('READY', 'Espera inicial concluída; iniciando coleta contínua.');
+  log('READY', 'Hidratação inicial concluída! Iniciando extração contínua de 50 moedas a cada 15s.');
 }
 
-async function triggerPanelJsonModalAndCapture(page) {
-  await page.evaluate(() => {
+/* =========================================================================
+ * 5. EXTRAÇÃO CALIBRADA (EXPORT FOR AI -> ROWS/RAW -> 50 MOEDAS -> COPY)
+ * ========================================================================= */
+let debugSnapshotSent = false;
+let asideLoggedOnce = false;
+
+async function triggerPanelJsonModalAndCapture(easPage, netStats = null) {
+  await easPage.evaluate(() => {
     window.__cloudCapturedJson = '';
     window.__cloudCaptureVia = '';
   });
-  if (!page.url().toLowerCase().includes('/panel')) {
-    log('NAV-FIX', `Fora de /panel (${page.url()}), redirecionando...`);
-    await page.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 35000 }).catch(() => {});
-    await sleep(5000);
+
+  const curUrl = easPage.url().toLowerCase();
+  if (!curUrl.includes('/panel')) {
+    log('NAV-FIX', `Fora de /panel (${easPage.url()}), retornando para ${EASSETS_PANEL_EN_URL}...`);
+    await navigateAuthenticatedToPanel(easPage);
+    await wakeUpPanelGridAndDismissPopups(easPage);
   }
 
-  const step = await page.evaluate(() => {
+  const step1Result = await easPage.evaluate(async () => {
     const fireClick = (el) => {
       if (!el) return;
       el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -253,23 +529,37 @@ async function triggerPanelJsonModalAndCapture(page) {
       el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0 }));
       el.click();
     };
-    if (Array.from(document.querySelectorAll('aside')).some((a) => /export|rows|copy|clipboard/i.test(a.innerText || ''))) return { opened: true, label: 'aside-already-open' };
-    const buttons = Array.from(document.querySelectorAll('button[data-slot="button"],button,[role="button"]'));
-    const exportBtn = buttons.find((b) => /export\s*for\s*ai/i.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`)) ||
-      buttons.find((b) => b.getAttribute('data-slot') === 'button' && /\bai\b|export|json/i.test(`${b.title || ''} ${b.innerText || ''}`));
-    if (!exportBtn) return {
-      opened: false, url: location.href,
-      sample: buttons.map((b) => (b.title || b.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 15)
-    };
-    fireClick(exportBtn);
+
+    const openAside = Array.from(document.querySelectorAll('aside, [role="dialog"]')).find(
+      (a) => /copy to clipboard|rows|compacted|export for ai/i.test(`${a.innerText || ''} ${a.innerHTML || ''}`)
+    );
+    if (openAside && openAside.querySelector('button[title="Copy to clipboard"]')) {
+      return { opened: true, label: 'aside-already-open' };
+    }
+
+    const allBtns = Array.from(document.querySelectorAll('button[data-slot="button"], button, [role="button"]'));
+    const exportAiBtn =
+      allBtns.find((el) => /export\s*for\s*ai/i.test(`${el.title || ''} ${el.getAttribute('aria-label') || ''} ${el.innerText || ''}`)) ||
+      allBtns.find((el) => el.getAttribute('data-slot') === 'button' && /\bexport\b|\bjson\b/i.test(`${el.title || ''} ${el.innerText || ''}`));
+
+    if (!exportAiBtn) {
+      const sample = allBtns
+        .map((b) => (b.title || b.getAttribute('aria-label') || b.innerText || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .slice(0, 15);
+      return { opened: false, label: 'export-for-ai-not-found', url: window.location.href, sample };
+    }
+
+    fireClick(exportAiBtn);
     return { opened: true, label: 'Export for AI' };
   });
 
-  if (step.opened) {
-    await sleep(600);
-    const status = await page.evaluate(async ({ coinLimit, candlesLimit, jsonFormat }) => {
-      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      const click = (el) => {
+  if (step1Result.opened) {
+    await sleep(650);
+
+    const asideStatus = await easPage.evaluate(async ({ coinLimit, candlesLimit, jsonFormat }) => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const fireClick = (el) => {
         if (!el) return;
         el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
         el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
@@ -277,297 +567,556 @@ async function triggerPanelJsonModalAndCapture(page) {
         el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0 }));
         el.click();
       };
-      const aside = Array.from(document.querySelectorAll('aside')).find((a) => a.offsetParent !== null && /copy|rows|export/i.test(a.innerText || '')) ||
-        document.querySelector('div:nth-of-type(2) > aside') || document.body;
-      const buttons = Array.from(aside.querySelectorAll('button')).filter((b) => b.offsetParent !== null);
-      const raw = ['raw', 'full', 'completo'].includes(jsonFormat);
-      const mode = raw ? buttons.find((b) => /^(raw|full|complete)$/i.test((b.innerText || '').trim())) :
-        (buttons.find((b) => /^rows$/i.test((b.innerText || '').trim())) || aside.querySelector('div:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(3)'));
-      if (mode) { click(mode); await wait(250); }
-      const limitButton = buttons.find((b) => (b.innerText || '').trim() === String(coinLimit));
-      if (limitButton) { click(limitButton); await wait(220); }
-      else {
-        const inputs = Array.from(aside.querySelectorAll('input[type="number"],input[type="text"],input:not([type])'));
-        const setValue = (input, value) => {
-          const previous = input.value;
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-          if (setter) setter.call(input, String(value)); else input.value = String(value);
-          try { input._valueTracker?.setValue(previous); } catch (_) {}
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          input.dispatchEvent(new Event('change', { bubbles: true }));
-        };
-        if (inputs[0]) { setValue(inputs[0], coinLimit); await wait(200); }
-        if (raw && candlesLimit > 1 && inputs[1]) { setValue(inputs[1], candlesLimit); await wait(200); }
+
+      const setReactVal = (inp, val) => {
+        if (!inp) return;
+        const prev = inp.value;
+        const proto = inp.tagName === 'SELECT' ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(inp, String(val));
+        else inp.value = String(val);
+        if (inp._valueTracker) {
+          try { inp._valueTracker.setValue(prev); } catch (_) {}
+        }
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+
+      const aside =
+        Array.from(document.querySelectorAll('aside, [role="dialog"]')).find(
+          (a) => /copy|rows|export/i.test(`${a.innerText || ''} ${a.innerHTML || ''}`)
+        ) ||
+        document.querySelector('div:nth-of-type(2) > aside') ||
+        document.body;
+
+      const asideBtns = Array.from(aside.querySelectorAll('button'));
+      const asideControls = asideBtns
+        .map((b) => (b.title || b.innerText || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .slice(0, 25);
+
+      const wantRaw = jsonFormat === 'raw' || jsonFormat === 'full' || jsonFormat === 'completo';
+      const modeBtn = wantRaw
+        ? asideBtns.find((b) => /^(raw|full|complete)$/i.test((b.innerText || '').trim()))
+        : (asideBtns.find((b) => /^(compacted|compact|rows)$/i.test((b.innerText || '').trim())) ||
+           aside.querySelector('div:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(3)'));
+
+      if (modeBtn) {
+        fireClick(modeBtn);
+        await wait(260);
       }
-      const copy = aside.querySelector('button[title="Copy to clipboard"]') ||
-        buttons.find((b) => /copy\s*to\s*clipboard/i.test(b.title || '') || /^copy$/i.test((b.innerText || '').trim())) ||
+
+      const limitStr = String(coinLimit);
+      const limitBtn = asideBtns.find((b) => {
+        const t = (b.innerText || '').trim();
+        return t === limitStr || new RegExp(`^${limitStr}\\s*(symbols|coins|rows|moedas)?$`, 'i').test(t);
+      });
+
+      if (limitBtn) {
+        fireClick(limitBtn);
+        await wait(240);
+      } else {
+        const selects = Array.from(aside.querySelectorAll('select'));
+        const matchingSel = selects.find((s) => Array.from(s.options).some((o) => o.value === limitStr || o.text.includes(limitStr)));
+        if (matchingSel) {
+          const opt = Array.from(matchingSel.options).find((o) => o.value === limitStr || o.text.includes(limitStr));
+          if (opt) setReactVal(matchingSel, opt.value);
+          await wait(220);
+        } else {
+          const numInps = Array.from(aside.querySelectorAll('input[type="number"], input[type="range"], input[type="text"], input:not([type])'));
+          if (numInps.length > 0) {
+            setReactVal(numInps[0], coinLimit);
+            await wait(220);
+            if (wantRaw && candlesLimit > 1 && numInps[1]) {
+              setReactVal(numInps[1], candlesLimit);
+              await wait(200);
+            }
+          }
+        }
+      }
+
+      const copyBtn =
+        aside.querySelector('button[title="Copy to clipboard"]') ||
+        asideBtns.find((b) => /copy\s*to\s*clipboard/i.test(b.title || '') || /^copy(\s+json)?$/i.test((b.innerText || '').trim())) ||
         aside.querySelector('div:nth-of-type(2) > div:nth-of-type(6) > button:nth-of-type(1)');
-      if (!copy) return { copied: false };
-      click(copy);
-      await wait(450);
+
+      if (!copyBtn) return { copied: false, asideControls };
+      fireClick(copyBtn);
+      await wait(500);
+
+      // Leitura direta do clipboard do Chromium caso o app tenha usado API nativa sem passar pelo hook
+      if ((!window.__cloudCapturedJson || window.__cloudCapturedJson.length < 80) && navigator.clipboard?.readText) {
+        try {
+          const clipTxt = await navigator.clipboard.readText();
+          if (clipTxt && clipTxt.length > 80 && /^[\[{]/.test(clipTxt.trim())) {
+            window.__cloudCapturedJson = clipTxt;
+            window.__cloudCaptureVia = 'CLIPBOARD_READ';
+          }
+        } catch (_) {}
+      }
+
       if (!window.__cloudCapturedJson || window.__cloudCapturedJson.length < 80) {
-        const pre = aside.querySelector('pre,code,textarea');
-        const text = pre ? (pre.value || pre.textContent || '').trim() : '';
-        if (text.length > 80 && /^[\[{]/.test(text)) {
-          window.__cloudCapturedJson = text;
+        const preEl = aside.querySelector('pre, code, textarea');
+        const txt = preEl ? (preEl.value || preEl.textContent || '').trim() : '';
+        if (txt.length > 80 && /^[\[{]/.test(txt)) {
+          window.__cloudCapturedJson = txt;
           window.__cloudCaptureVia = 'AsidePreFallback';
         }
       }
-      return { copied: true };
-    }, { coinLimit: EASSETS_COIN_LIMIT, candlesLimit: EASSETS_CANDLES_LIMIT, jsonFormat: EASSETS_JSON_FORMAT });
-    if (!status.copied) log('WARN', 'Botão Copy to clipboard não apareceu no painel.');
+
+      return { copied: true, asideControls };
+    }, {
+      coinLimit: EASSETS_COIN_LIMIT,
+      candlesLimit: EASSETS_CANDLES_LIMIT,
+      jsonFormat: EASSETS_JSON_FORMAT
+    });
+
+    if (!asideLoggedOnce && asideStatus.asideControls?.length) {
+      asideLoggedOnce = true;
+      log('ASIDE-UI', `Opções detectadas no Export for AI: [${asideStatus.asideControls.join(' | ')}]`);
+    }
+
+    if (!asideStatus.copied) {
+      log('WARN', 'Botão "Copy to clipboard" não apareceu dentro do painel Export for AI.');
+    }
   } else {
-    log('WARN', `Export for AI não encontrado em ${step.url || page.url()} | Botões: [${(step.sample || []).join(' | ')}]`);
+    log('WARN', `Botão "Export for AI" não encontrado em ${step1Result.url || easPage.url()} | Visíveis: [${(step1Result.sample || []).join(' | ')}]`);
     if (!debugSnapshotSent) {
       debugSnapshotSent = true;
-      const bodyPreview = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600)).catch(() => '');
+      const bodyPreview = await easPage.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600)).catch(() => '');
       log('DEBUG-SCREEN', `Texto atual da tela: ${bodyPreview}`);
-      await fbRequest('collector_debug', 'PUT', { ts: Date.now(), url: page.url(), buttons: step.sample || [], bodyPreview });
+      await fbRequest('collector_debug', 'PUT', {
+        ts: Date.now(),
+        url: easPage.url(),
+        buttons: step1Result.sample || [],
+        bodyPreview
+      });
     }
   }
 
   let captured = { raw: '', via: '' };
   for (let attempt = 0; attempt < 6; attempt++) {
-    captured = await page.evaluate(() => ({ raw: window.__cloudCapturedJson || '', via: window.__cloudCaptureVia || '' }));
-    if (captured.raw.length > 80) break;
-    await sleep(200);
+    captured = await easPage.evaluate(() => ({
+      raw: window.__cloudCapturedJson || '',
+      via: window.__cloudCaptureVia || ''
+    }));
+    if (captured.raw && captured.raw.length > 80) break;
+    await sleep(220);
   }
-  if (captured.raw.length < 80) {
-    const api = await page.evaluate(() => window.__cloudLatestApiJson || '');
-    if (api.length > 80) captured = { raw: api, via: 'API-Intercept' };
+
+  if (!captured.raw || captured.raw.length < 80) {
+    const apiFallback = await easPage.evaluate(() => window.__cloudLatestApiJson || '');
+    if (apiFallback && apiFallback.length > 80) {
+      captured = { raw: apiFallback, via: 'API-Intercept' };
+    } else if (netStats?.latestNetworkJson && netStats.latestNetworkJson.length > 80) {
+      captured = { raw: netStats.latestNetworkJson, via: 'CDP-Network-Sniffer' };
+    }
   }
-  if (captured.raw.length < 80) {
-    const dom = await page.evaluate(() => {
+
+  if (!captured.raw || captured.raw.length < 80) {
+    const domFallback = await easPage.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('tbody tr, [role="row"]'));
       const coins = {};
-      for (const row of document.querySelectorAll('tr,[role="row"]')) {
-        const text = (row.innerText || '').replace(/\s+/g, ' ').trim();
-        const match = text.match(/\b([A-Z0-9]{2,14}(?:USDT|USDC))\b/);
-        if (!match || coins[match[1].toUpperCase()]) continue;
-        const nums = text.slice(text.indexOf(match[1]) + match[1].length).replace(/%/g, ' ').split(/\s+/)
-          .map((x) => parseFloat(x.replace(/,/g, ''))).filter(Number.isFinite);
-        if (nums.length >= 3 && nums[0] > 0) coins[match[1].toUpperCase()] = { price: nums[0], scrapedFromDom: true, rawNumbers: nums.slice(0, 12) };
+      let count = 0;
+      for (const r of rows) {
+        const txt = (r.textContent || '').replace(/\s+/g, ' ').trim();
+        const m = txt.match(/([A-Z0-9]{2,12}(?:USDT|USDC))/);
+        if (!m) continue;
+        const sym = m[1].toUpperCase();
+        if (coins[sym]) continue;
+        const nums = (r.innerText || '')
+          .replace(/%/g, ' ')
+          .split(/\s+/)
+          .map((t) => parseFloat(t.replace(/,/g, '')))
+          .filter((n) => Number.isFinite(n));
+        if (nums.length >= 3 && nums[0] > 0) {
+          coins[sym] = { price: nums[0], scrapedFromDom: true, rawNumbers: nums.slice(0, 12) };
+          count++;
+        }
       }
-      return Object.keys(coins).length ? JSON.stringify({ data: coins }) : '';
+      return count > 0 ? JSON.stringify({ data: coins }) : '';
     });
-    if (dom) captured = { raw: dom, via: 'DOM-Table' };
+    if (domFallback) {
+      captured = { raw: domFallback, via: 'DOM-Table' };
+    }
   }
+
   return captured;
 }
 
+/* =========================================================================
+ * 6. PADRONIZAÇÃO DE 50 MOEDAS & GRAVAÇÃO NO FIREBASE
+ * ========================================================================= */
 async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
   if (!rawJson || rawJson.length < 60) return false;
-  let parsed;
-  try { parsed = JSON.parse(rawJson); }
-  catch (err) { log('PARSE-ERR', `JSON inválido ignorado (${err.message})`); return false; }
-  const container = parsed?.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data) ? parsed.data :
-    parsed?.coins && typeof parsed.coins === 'object' && !Array.isArray(parsed.coins) ? parsed.coins :
-      parsed?.symbols && typeof parsed.symbols === 'object' && !Array.isArray(parsed.symbols) ? parsed.symbols : parsed;
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    log('PARSE-ERR', `JSON inválido ignorado (${err.message})`);
+    return false;
+  }
+
+  const container = (parsed?.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data))
+    ? parsed.data
+    : (parsed?.coins && typeof parsed.coins === 'object' && !Array.isArray(parsed.coins)
+      ? parsed.coins
+      : (parsed?.symbols && typeof parsed.symbols === 'object' && !Array.isArray(parsed.symbols) ? parsed.symbols : parsed));
+
   if (!container || typeof container !== 'object') return false;
-  const entries = Object.entries(container).filter(([key, value]) => !SKIP_META_KEYS.has(key.toLowerCase()) && normSym(key) && value && typeof value === 'object');
+
+  const entries = Object.entries(container).filter(([k, v]) => {
+    if (SKIP_META_KEYS.has(k.toLowerCase())) return false;
+    return Boolean(normSym(k) && v && typeof v === 'object');
+  });
+
   if (!entries.length) return false;
 
   const now = Date.now();
-  const maxSeries = ['raw', 'full'].includes(EASSETS_JSON_FORMAT) ? Math.max(16, EASSETS_CANDLES_LIMIT) : 16;
-  const coins = {};
-  const patch = {};
-  const add = (key, value) => {
-    const symbol = normSym(key);
-    if (!symbol || coins[symbol]) return;
-    const data = Object.fromEntries(Object.entries(value).map(([field, item]) => [field, Array.isArray(item) ? item.slice(-maxSeries) : item]));
-    coins[symbol] = data;
-    patch[symbol] = { symbol, ts: now, data };
+  const maxSeriesKeep = (EASSETS_JSON_FORMAT === 'raw' || EASSETS_JSON_FORMAT === 'full')
+    ? Math.max(16, EASSETS_CANDLES_LIMIT)
+    : 16;
+
+  const stdCoins = {};
+  const batchPatch = {};
+
+  const addCoin = (rawKey, valObj) => {
+    const sym = normSym(rawKey);
+    if (!sym || stdCoins[sym]) return;
+    const slimCoin = {};
+    for (const [mk, mv] of Object.entries(valObj)) {
+      slimCoin[mk] = Array.isArray(mv) ? mv.slice(-maxSeriesKeep) : mv;
+    }
+    stdCoins[sym] = slimCoin;
+    batchPatch[sym] = { symbol: sym, ts: now, data: slimCoin };
   };
-  const btc = entries.find(([key]) => normSym(key) === 'BTCUSDT');
-  if (btc) add(btc[0], btc[1]);
-  for (const [key, value] of entries) {
-    if (Object.keys(coins).length >= EASSETS_COIN_LIMIT) break;
-    add(key, value);
+
+  const btcPair = entries.find(([k]) => normSym(k) === 'BTCUSDT');
+  if (btcPair) addCoin(btcPair[0], btcPair[1]);
+
+  for (const [k, v] of entries) {
+    if (Object.keys(stdCoins).length >= EASSETS_COIN_LIMIT) break;
+    addCoin(k, v);
   }
-  const count = Object.keys(coins).length;
-  if (!count) return false;
-  const payload = {
-    schema: 'encryptos.eassets.v1', source: `Cloud-${viaLabel || 'Panel'}`, format: EASSETS_JSON_FORMAT,
-    limit: EASSETS_COIN_LIMIT, ts: now, updatedIso: new Date().toISOString(), coinCount: count,
-    manifest: parsed.manifest || undefined, coins, data: coins
+
+  const finalCount = Object.keys(stdCoins).length;
+  if (finalCount === 0) return false;
+
+  const stdPayload = {
+    schema: 'encryptos.eassets.v1',
+    source: `Cloud-${viaLabel || 'Panel'}`,
+    format: EASSETS_JSON_FORMAT,
+    limit: EASSETS_COIN_LIMIT,
+    ts: now,
+    updatedIso: new Date().toISOString(),
+    coinCount: finalCount,
+    manifest: parsed.manifest || undefined,
+    coins: stdCoins,
+    data: stdCoins
   };
-  const [latest] = await Promise.all([
-    fbRequest('standardized_latest', 'PUT', payload),
-    fbRequest('coins', 'PATCH', patch)
+
+  const [resLatest] = await Promise.all([
+    fbRequest('standardized_latest', 'PUT', stdPayload),
+    fbRequest('coins', 'PATCH', batchPatch)
   ]);
-  if (!latest) return false;
-  log('CLOUD-OK', `☁️ ${count} moedas (${EASSETS_JSON_FORMAT} · ${(JSON.stringify(payload).length / 1024).toFixed(1)}KB · via ${viaLabel}) gravadas no Firebase!`);
-  return true;
+
+  if (resLatest) {
+    const kb = (JSON.stringify(stdPayload).length / 1024).toFixed(1);
+    log('CLOUD-OK', `☁️ ${finalCount} moedas (${EASSETS_JSON_FORMAT} · ${kb}KB · via ${viaLabel}) gravadas no Firebase!`);
+    return true;
+  }
+  return false;
 }
 
-async function harvestCoinTimelineInDedicatedTab(context, pageRef, rawSymbol) {
-  const symbol = normSym(rawSymbol);
-  if (!symbol) { log('TL-WARN', `Símbolo inválido ignorado: ${rawSymbol}`); return false; }
-  const base = symbol.replace(/(USDT|USDC)$/, '');
-  log('TIMELINE', `Coletando Timeline 1m de ${symbol} em aba secundária...`);
+/* =========================================================================
+ * 7. ABA DEDICADA AO TIMELINE SOB DEMANDA (SEM TOCAR NA ABA DO PAINEL!)
+ * ========================================================================= */
+async function harvestCoinTimelineInDedicatedTab(context, tlPageRef, rawSymbol) {
+  const cleanSym = normSym(rawSymbol);
+  const baseCoin = cleanSym.replace(/(USDT|USDC)$/, '');
+  log('TIMELINE', `Coletando Timeline 1m de ${cleanSym} em aba secundária isolada...`);
+
   try {
-    if (!pageRef.page || pageRef.page.isClosed()) {
-      pageRef.page = await context.newPage();
-      await pageRef.page.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (!tlPageRef.page || tlPageRef.page.isClosed()) {
+      tlPageRef.page = await context.newPage();
+      await tlPageRef.page.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await sleep(8000);
     }
-    const page = pageRef.page;
+    const page = tlPageRef.page;
+
     await page.evaluate(() => {
-      const btn = Array.from(document.querySelectorAll('button[data-slot="popover-trigger"],button'))
-        .find((b) => /\btimeline\b/i.test((b.innerText || '').trim()) || b.querySelector('.lucide-activity'));
-      if (btn && btn.getAttribute('data-state') === 'closed') btn.click();
+      const btns = Array.from(document.querySelectorAll('button[data-slot="popover-trigger"], button'));
+      const tlBtn = btns.find((b) => /\btimeline\b/i.test((b.innerText || '').trim()) || b.querySelector('.lucide-activity'));
+      if (tlBtn && tlBtn.getAttribute('data-state') === 'closed') tlBtn.click();
     });
     await sleep(700);
-    const selection = await page.evaluate((target) => {
-      const triggers = Array.from(document.querySelectorAll('button[data-slot="popover-trigger"],button[aria-haspopup="dialog"]'));
-      const btn = triggers.find((b) => !/timeline/i.test(b.innerText || '') && (/\b[A-Z0-9]{2,15}(?:USDT|USDC)\b/i.test((b.innerText || '').trim()) || b.querySelector('.lucide-chevrons-up-down')));
-      if (!btn) return { found: false, same: false };
-      if ((btn.innerText || '').trim().toUpperCase() === target) return { found: true, same: true };
-      btn.click(); return { found: true, same: false };
-    }, symbol);
-    if (selection.found && !selection.same) {
+
+    const selStatus = await page.evaluate((targetSym) => {
+      const triggers = Array.from(document.querySelectorAll('button[data-slot="popover-trigger"], button[aria-haspopup="dialog"]'));
+      const coinBtn = triggers.find((b) =>
+        !/timeline/i.test(b.innerText || '') &&
+        (/\b[A-Z0-9]{2,15}(?:USDT|USDC)\b/i.test((b.innerText || '').trim()) || b.querySelector('.lucide-chevrons-up-down'))
+      );
+      if (!coinBtn) return { found: false, same: false };
+      if ((coinBtn.innerText || '').trim().toUpperCase() === targetSym) return { found: true, same: true };
+      coinBtn.click();
+      return { found: true, same: false };
+    }, cleanSym);
+
+    if (selStatus.found && !selStatus.same) {
       await sleep(500);
-      const input = page.locator('input[data-slot="command-input"],input[cmdk-input],[role="dialog"] input').first();
-      if (await input.count()) {
-        await input.fill(''); await input.fill(symbol); await sleep(600);
-        const option = page.locator('[data-slot="command-item"],[cmdk-item],[role="option"]')
-          .filter({ hasText: new RegExp(`^${symbol}\\b|^${base}\\b`, 'i') }).first();
-        if (await option.count()) await option.click(); else await input.press('Enter');
+      const inp = page.locator('input[data-slot="command-input"], input[cmdk-input], [role="dialog"] input').first();
+      if (await inp.count()) {
+        await inp.fill('');
+        await sleep(80);
+        await inp.fill(cleanSym);
+        await sleep(600);
+        const opt = page.locator('[data-slot="command-item"], [cmdk-item], [role="option"]')
+          .filter({ hasText: new RegExp(`^${cleanSym}\\b|^${baseCoin}\\b`, 'i') })
+          .first();
+        if (await opt.count()) await opt.click();
+        else await inp.press('Enter');
       }
     }
+
     await sleep(TIMELINE_WAIT_MS);
-    const rows = await page.evaluate(async (pattern) => {
-      const dateRegex = new RegExp(pattern);
-      const byTime = new Map();
-      const parseShort = (value) => {
-        const m = String(value || '').trim().replace(/,/g, '').replace(/%/g, '').match(/^([+−-]?\d+(?:\.\d+)?)\s*([kKmMbB])?$/);
+
+    const rows = await page.evaluate(async (dtPattern) => {
+      const dtRe = new RegExp(dtPattern);
+      const mapByTime = new Map();
+      const parseShort = (str) => {
+        if (!str) return NaN;
+        const m = String(str).trim().replace(/,/g, '').replace(/%/g, '').match(/^([+−-]?\d+(?:\.\d+)?)\s*([kKmMbB])?$/);
         if (!m) return NaN;
         const n = parseFloat(m[1].replace('−', '-'));
-        const unit = (m[2] || '').toLowerCase();
-        return unit === 'b' ? n * 1e9 : unit === 'm' ? n * 1e6 : unit === 'k' ? n * 1e3 : n;
+        const u = (m[2] || '').toLowerCase();
+        return u === 'b' ? n * 1e9 : u === 'm' ? n * 1e6 : u === 'k' ? n * 1e3 : n;
       };
+
       const scan = () => {
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        let node;
-        while ((node = walker.nextNode())) {
-          const value = node.nodeValue || '';
-          if (value.length < 14 || value.length > 120) continue;
-          const match = value.match(dateRegex);
-          if (!match) continue;
-          const dt = match[1];
-          const time = Math.floor(new Date(dt.replace(/\//g, '-').replace(/\s+/, 'T')).getTime() / 1000);
-          if (!Number.isFinite(time) || time <= 0) continue;
-          let row = node.parentElement;
-          let current = row;
-          for (let depth = 0; depth < 6 && current && current !== document.body; depth++) {
-            const parent = current.parentElement;
-            if (!parent || parent === document.body) break;
-            const dates = (parent.innerText || '').match(/20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}/g);
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+        let n;
+        while ((n = walker.nextNode())) {
+          const v = n.nodeValue || '';
+          if (v.length < 14 || v.length > 120) continue;
+          const m = v.match(dtRe);
+          if (!m) continue;
+          const dtStr = m[1];
+          const tsSec = Math.floor(new Date(dtStr.replace(/\//g, '-').replace(/\s+/, 'T')).getTime() / 1000);
+          if (!Number.isFinite(tsSec) || tsSec <= 0) continue;
+
+          let rowEl = n.parentElement;
+          let cur = rowEl;
+          for (let d = 0; d < 6 && cur && cur !== document.body; d++) {
+            const par = cur.parentElement;
+            if (!par || par === document.body) break;
+            const dates = (par.innerText || '').match(/20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}/g);
             if (dates && dates.length > 1) break;
-            row = parent; current = parent;
+            rowEl = par;
+            cur = par;
           }
-          const text = (row.innerText || '').replace(/\s+/g, ' ').trim();
-          const after = text.slice(text.indexOf(dt) + dt.length).trim();
-          const changeMatch = after.match(/([+−-]?\d+(?:\.\d+)?)%/);
-          const change = changeMatch ? parseFloat(changeMatch[1].replace('−', '-')) : 0;
-          const tokens = after.replace(/([+−-]?\d+(?:\.\d+)?)%/g, ' ').replace(/[⌃^▲↑⌄∨▼↓—–■▪]/g, ' ').split(/\s+/).filter(Boolean);
-          const nums = tokens.map((raw) => ({ raw, val: parseShort(raw) })).filter((item) => Number.isFinite(item.val));
+
+          const rowText = (rowEl.innerText || '').replace(/\s+/g, ' ').trim();
+          const after = rowText.slice(rowText.indexOf(dtStr) + dtStr.length).trim();
+          const chgM = after.match(/([+−-]?\d+(?:\.\d+)?)%/);
+          const chgPct = chgM ? parseFloat(chgM[1].replace('−', '-')) : 0;
+          const tks = after.replace(/([+−-]?\d+(?:\.\d+)?)%/g, ' ').replace(/[⌃^▲↑⌄∨▼↓—–■▪]/g, ' ').split(/\s+/).filter(Boolean);
+          const nums = tks.map((tk) => ({ raw: tk, val: parseShort(tk) })).filter((x) => Number.isFinite(x.val));
           if (nums.length < 6 || nums[0].val <= 0) continue;
-          const hasLevel = nums.length >= 7 && nums[2].val >= 1 && nums[2].val <= 20 && !/[kKmMbB]/.test(nums[2].raw);
-          const offset = hasLevel ? 1 : 0;
-          byTime.set(time, {
-            time, dt, price: nums[0].val, chgPct: Number.isFinite(change) ? change : 0,
+
+          const hasLvl = nums.length >= 7 && nums[2].val >= 1 && nums[2].val <= 20 && !/[kKmMbB]/.test(nums[2].raw);
+          const off = hasLvl ? 1 : 0;
+          mapByTime.set(tsSec, {
+            time: tsSec,
+            dt: dtStr,
+            price: nums[0].val,
+            chgPct: Number.isFinite(chgPct) ? chgPct : 0,
             emaDir: /[⌃^▲↑]/.test(after) ? 1 : /[⌄∨▼↓]/.test(after) ? -1 : 0,
-            trades: nums[1]?.val ?? 0, trdLvl: hasLevel ? nums[2].val : 0,
-            trdMin: nums[2 + offset]?.val ?? 0, tps: nums[3 + offset]?.val ?? 0,
-            rsi: nums[4 + offset]?.val ?? 50, exp: nums[5 + offset]?.val ?? 0,
-            expBtc: nums[6 + offset]?.val ?? 0, rangeLvl: 0
+            trades: nums[1]?.val ?? 0,
+            trdLvl: hasLvl ? nums[2].val : 0,
+            trdMin: nums[2 + off]?.val ?? 0,
+            tps: nums[3 + off]?.val ?? 0,
+            rsi: nums[4 + off]?.val ?? 50,
+            exp: nums[5 + off]?.val ?? 0,
+            expBtc: nums[6 + off]?.val ?? 0,
+            rangeLvl: 0
           });
         }
       };
+
       scan();
+      const allDivs = Array.from(document.querySelectorAll('div, main, section'));
       let scroller = document.scrollingElement || document.documentElement;
       let maxDiff = 40;
-      for (const el of document.querySelectorAll('div,main,section')) {
-        const diff = el.scrollHeight - el.clientHeight;
-        if (diff > maxDiff && /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) { maxDiff = diff; scroller = el; }
-      }
-      const top = scroller.scrollTop;
-      for (let i = 0; i < 12; i++) {
-        scroller.scrollTop += 320; scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-        await new Promise((resolve) => setTimeout(resolve, 240)); scan();
-      }
-      scroller.scrollTop = top;
-      return Array.from(byTime.values()).sort((a, b) => a.time - b.time).slice(-240);
-    }, DT_REGEX.source);
-    if (!Array.isArray(rows) || !rows.length) return false;
-    const pack = { __timeline: true, symbol, count: rows.length, ts: Date.now(), updatedIso: new Date().toISOString(), source: 'CloudTimelineTab', rows };
-    await fbRequest(`timelines/${symbol}`, 'PUT', pack);
-    log('TL-OK', `⚡ Timeline ${symbol} (${rows.length}m) salvo no Firebase!`);
-    return true;
-  } catch (err) {
-    log('TL-ERR', `Falha no Timeline ${symbol}: ${err.message}`);
-    return false;
-  }
-}
-
-async function main() {
-  log('BOOT', `Coletor eAssets v4.2 | Hidratação: ${INITIAL_HYDRATION_SEC}s | Loop: ${PANEL_LOOP_MS / 1000}s | Moedas: ${EASSETS_COIN_LIMIT} (${EASSETS_JSON_FORMAT})`);
-  const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] });
-  try {
-    const context = await browser.newContext({
-      viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'],
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
-    });
-    await attachEassetsCaptureHooks(context);
-    // Replace the closed Page reference on recovery so future cycles use the new page.
-    let easPage = await context.newPage();
-    const timelinePage = { page: null };
-    await fbRequest('collector_heartbeat', 'PUT', { status: 'HYDRATING_120S', startedAt: Date.now(), coinLimit: EASSETS_COIN_LIMIT, format: EASSETS_JSON_FORMAT });
-    await loginAndHydratePanelOnce(context, easPage);
-
-    let lastPanelTick = 0;
-    let cycle = 0;
-    let lastQueueId = '';
-    let timelineBusy = false;
-    while (Date.now() < deadline) {
-      if (Date.now() - lastPanelTick >= PANEL_LOOP_MS) {
-        lastPanelTick = Date.now(); cycle++;
-        try {
-          if (easPage.isClosed()) {
-            log('WARN', 'Aba principal fechou; criando uma nova e refazendo login/hidratação...');
-            easPage = await context.newPage();
-            await loginAndHydratePanelOnce(context, easPage);
-          }
-          const captured = await triggerPanelJsonModalAndCapture(easPage);
-          const ok = await publishStandardizedJsonToCloud(captured.raw, captured.via || 'Panel-15s');
-          await fbRequest('collector_heartbeat', 'PUT', {
-            status: ok ? 'ONLINE_STREAMING' : 'WAITING_DATA', cycle,
-            lastCaptureVia: captured.via || 'none', ts: Date.now(), intervalSec: PANEL_LOOP_MS / 1000,
-            coinLimit: EASSETS_COIN_LIMIT, format: EASSETS_JSON_FORMAT
-          });
-        } catch (err) { log('LOOP-ERR', `Erro no ciclo #${cycle}: ${err.message}`); }
-      }
-      if (!timelineBusy) {
-        const queue = await fbRequest('remote_queue', 'GET');
-        if (queue?.symbol && queue.status === 'PENDING' && queue.id !== lastQueueId && Date.now() - Number(queue.ts || 0) < 120000) {
-          lastQueueId = queue.id; timelineBusy = true;
-          fbRequest('remote_queue', 'PATCH', { status: 'PROCESSING', startedAt: Date.now() })
-            .then(() => harvestCoinTimelineInDedicatedTab(context, timelinePage, queue.symbol))
-            .then(() => fbRequest('remote_queue', 'PATCH', { status: 'DONE', completedAt: Date.now() }))
-            .catch((err) => log('QUEUE-ERR', err.message))
-            .finally(() => { timelineBusy = false; });
+      for (const d of allDivs) {
+        const diff = d.scrollHeight - d.clientHeight;
+        if (diff > maxDiff && /(auto|scroll|overlay)/.test(window.getComputedStyle(d).overflowY)) {
+          maxDiff = diff;
+          scroller = d;
         }
       }
+      const top0 = scroller.scrollTop;
+      for (let s = 0; s < 12; s++) {
+        scroller.scrollTop += 320;
+        scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 240));
+        scan();
+      }
+      scroller.scrollTop = top0;
+      return Array.from(mapByTime.values()).sort((a, b) => a.time - b.time).slice(-240);
+    }, DT_REGEX.source);
+
+    if (Array.isArray(rows) && rows.length > 0) {
+      const pack = {
+        __timeline: true,
+        symbol: cleanSym,
+        count: rows.length,
+        ts: Date.now(),
+        updatedIso: new Date().toISOString(),
+        source: 'CloudTimelineTab',
+        rows
+      };
+      await fbRequest(`timelines/${cleanSym}`, 'PUT', pack);
+      log('TL-OK', `⚡ Timeline ${cleanSym} (${rows.length}m) salvo no Firebase!`);
+      return true;
+    }
+  } catch (err) {
+    log('TL-ERR', `Falha no Timeline ${cleanSym}: ${err.message}`);
+  }
+  return false;
+}
+
+/* =========================================================================
+ * 8. LOOP PRINCIPAL CONTÍNUO NA NUVEM
+ * ========================================================================= */
+async function main() {
+  log('BOOT', `Iniciando Coletor eAssets Nuvem v4.6 | Hidratação: ${INITIAL_HYDRATION_SEC}s | Loop: ${PANEL_LOOP_MS / 1000}s | Moedas: ${EASSETS_COIN_LIMIT} (${EASSETS_JSON_FORMAT})`);
+
+  const deadlineMs = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
+  const launchArgs = [
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-blink-features=AutomationControlled',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--window-size=1920,1080'
+  ];
+
+  let browser;
+  try {
+    // Usa o Chromium completo (New Headless) em vez do headless_shell capado p/ suportar WebSockets e tabelas virtuais
+    browser = await chromium.launch({ channel: 'chromium', headless: true, args: launchArgs });
+    log('BOOT', 'Chromium completo (New Headless) iniciado com sucesso.');
+  } catch (_) {
+    browser = await chromium.launch({ headless: true, args: launchArgs });
+    log('BOOT', 'Chromium padrão iniciado.');
+  }
+
+  const rawVer = browser.version() || '131.0.0.0';
+  const majorVer = rawVer.split('.')[0] || '131';
+  const cleanLinuxUa = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${rawVer} Safari/537.36`;
+
+  const context = await browser.newContext({
+    viewport: { width: 1920, height: 1080 },
+    permissions: ['clipboard-read', 'clipboard-write'],
+    userAgent: cleanLinuxUa,
+    locale: 'en-US',
+    extraHTTPHeaders: {
+      'sec-ch-ua': `"Chromium";v="${majorVer}", "Not_A Brand";v="24", "Google Chrome";v="${majorVer}"`,
+      'sec-ch-ua-mobile': '?0',
+      'sec-ch-ua-platform': '"Linux"'
+    }
+  });
+
+  await attachEassetsCaptureHooks(context);
+
+  const netStats = { wsOpened: 0, wsFrames: 0, apiJsonCount: 0, warnCount: 0, latestNetworkJson: '' };
+  let easPage = await context.newPage();
+  attachPageDiagnostics(easPage, netStats);
+  const tlPageRef = { page: null };
+
+  try {
+    await fbRequest('collector_heartbeat', 'PUT', {
+      status: 'HYDRATING_120S',
+      version: '4.6',
+      startedAt: Date.now(),
+      coinLimit: EASSETS_COIN_LIMIT,
+      format: EASSETS_JSON_FORMAT
+    });
+
+    await loginAndHydratePanelOnce(context, easPage, netStats);
+
+    let lastPanelTick = 0;
+    let cycleCount = 0;
+    let lastHandledQueueId = '';
+    let tlBusy = false;
+
+    while (Date.now() < deadlineMs) {
+      const now = Date.now();
+
+      if (now - lastPanelTick >= PANEL_LOOP_MS) {
+        lastPanelTick = now;
+        cycleCount++;
+
+        try {
+          if (easPage.isClosed()) {
+            log('WARN', 'Aba principal fechou; reabrindo...');
+            easPage = await context.newPage();
+            attachPageDiagnostics(easPage, netStats);
+            await loginAndHydratePanelOnce(context, easPage, netStats);
+          }
+
+          const captured = await triggerPanelJsonModalAndCapture(easPage, netStats);
+          const ok = await publishStandardizedJsonToCloud(captured.raw, captured.via || 'Panel-15s');
+
+          await fbRequest('collector_heartbeat', 'PUT', {
+            status: ok ? 'ONLINE_STREAMING' : 'WAITING_DATA',
+            version: '4.6',
+            cycle: cycleCount,
+            wsFrames: netStats.wsFrames,
+            lastCaptureVia: captured.via || 'none',
+            ts: Date.now(),
+            intervalSec: PANEL_LOOP_MS / 1000,
+            coinLimit: EASSETS_COIN_LIMIT,
+            format: EASSETS_JSON_FORMAT
+          });
+        } catch (loopErr) {
+          log('LOOP-ERR', `Erro no ciclo #${cycleCount}: ${loopErr.message}`);
+        }
+      }
+
+      if (!tlBusy) {
+        const q = await fbRequest('remote_queue', 'GET');
+        if (
+          q &&
+          q.symbol &&
+          q.status === 'PENDING' &&
+          q.id !== lastHandledQueueId &&
+          Date.now() - Number(q.ts || 0) < 120000
+        ) {
+          lastHandledQueueId = q.id;
+          tlBusy = true;
+          fbRequest('remote_queue', 'PATCH', { status: 'PROCESSING', startedAt: Date.now() })
+            .then(() => harvestCoinTimelineInDedicatedTab(context, tlPageRef, q.symbol))
+            .then(() => fbRequest('remote_queue', 'PATCH', { status: 'DONE', completedAt: Date.now() }))
+            .catch(() => {})
+            .finally(() => { tlBusy = false; });
+        }
+      }
+
       await sleep(2000);
     }
-    log('DONE', `Turno de ${MAX_RUN_MINUTES} min concluído (${cycle} ciclos).`);
+
+    log('DONE', `Turno de ${MAX_RUN_MINUTES} min concluído (${cycleCount} extrações enviadas).`);
   } finally {
     await browser.close();
   }
 }
 
 main().catch((err) => {
-  console.error('[FATAL]', err);
+  console.error('[FATAL]', err.message || err);
   process.exit(1);
 });
