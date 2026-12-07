@@ -1,15 +1,6 @@
 /**
- * ENCRYPTOS CLOUD COLLECTOR v3.0 — cloud-worker/collector.js
- * 1 Arquivo por Vez | Hidratação Real (até 3 min) + Botão de Coleta Treinado
- *
- * Como funciona na nuvem:
- * 1. Abre https://eassets.ai/panel, loga e aguarda até 180s (3 minutos) para garantir que
- *    todas as moedas e colunas (OI, LSR, TPS, EXP_BTC) carreguem 100% na página.
- * 2. Localiza o botão real de coleta/exportação de JSON do painel (usando o botão treinado
- *    salvo no Firebase em `/encryptos_v5/collector_learned_btn.json` ou varredura inteligente
- *    em todo o DOM, sem depender apenas do topo).
- * 3. Após a 1ª carga completa, mantém a aba viva sem recarregar e extrai 50 moedas a cada 15s
- *    gravando direto em `/encryptos_v5/standardized_latest.json` e `/encryptos_v5/coins.json`.
+ * ENCRYPTOS CLOUD COLLECTOR v4.2 — cloud-worker/collector.js
+ * 100% Íntegro | Utilitários + Hooks + Login React Real + Espera 120s + Export for AI (50 moedas)
  */
 
 'use strict';
@@ -28,7 +19,6 @@ const EASSETS_EMAIL = String(process.env.EASSETS_EMAIL || '').trim();
 const EASSETS_PASSWORD = String(process.env.EASSETS_PASSWORD || '').trim();
 const EASSETS_COOKIES_JSON = String(process.env.EASSETS_COOKIES_JSON || '').trim();
 
-// Espera exata de 120 segundos APÓS confirmar o login e entrar em /panel
 const INITIAL_HYDRATION_SEC = Math.max(40, Number(process.env.INITIAL_HYDRATION_SEC || 120));
 const PANEL_LOOP_MS = Math.max(10000, Number(process.env.PANEL_LOOP_SEC || 15) * 1000);
 const EASSETS_COIN_LIMIT = Math.max(10, Number(process.env.EASSETS_COIN_LIMIT || 50));
@@ -49,6 +39,142 @@ const SKIP_META_KEYS = new Set([
 const DT_REGEX = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
 
 /* =========================================================================
+ * 2. UTILITÁRIOS RESTAURADOS (log, sleep, normSym, fbRequest)
+ * ========================================================================= */
+function log(tag, msg) {
+  const ts = new Date().toISOString().slice(11, 19);
+  console.log(`[${ts}] [${tag}] ${msg}`);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normSym(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  let s = raw.toUpperCase().trim()
+    .replace(/^(BINANCE|BYBIT|OKX|BITGET|HYPERLIQUID)[_:\s-]/, '')
+    .replace(/[_:\s-]?(PERP|PERPETUAL|SWAP|SPOT|UM|LINEAR|FUTURES)$/, '')
+    .replace(/[^A-Z0-9]/g, '');
+  if (!s || ['USDT', 'USDC', 'PANEL', 'TIMELINE', 'LIVE'].includes(s)) return '';
+  if (s.length >= 2 && s.length <= 12 && !/(USDT|USDC|BUSD|FDUSD|USD)$/.test(s)) {
+    s += 'USDT';
+  }
+  return /^[A-Z0-9]{4,22}$/.test(s) ? s : '';
+}
+
+async function fbRequest(path, method = 'GET', bodyObj = null) {
+  if (!FIREBASE_DB_URL || !FIREBASE_DB_URL.startsWith('https://')) return null;
+  const cleanPath = String(path || '').replace(/^\/+/, '');
+  const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
+  const url = `${FIREBASE_DB_URL}/encryptos_v5/${cleanPath}.json${authQ}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const opts = {
+      method,
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    };
+    if (bodyObj !== null && method !== 'GET') {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(bodyObj);
+    }
+    const res = await fetch(url, opts);
+    if (!res.ok) {
+      log('FB-WARN', `HTTP ${res.status} em ${cleanPath}`);
+      return null;
+    }
+    return await res.json();
+  } catch (err) {
+    log('FB-ERR', `${cleanPath}: ${err.message}`);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/* =========================================================================
+ * 3. HOOKS DE INTERCEPTAÇÃO NA PÁGINA (CLIPBOARD + BLOB + JSON.PARSE)
+ * ========================================================================= */
+async function attachEassetsCaptureHooks(context) {
+  await context.addInitScript(() => {
+    if (window.__eqCloudHooksReady) return;
+    window.__eqCloudHooksReady = true;
+    window.__cloudCapturedJson = '';
+    window.__cloudCaptureVia = '';
+    window.__cloudLatestApiJson = '';
+
+    const looksLikePanelJson = (txt) => {
+      if (typeof txt !== 'string' || txt.length < 120) return false;
+      const head = txt.slice(0, 12000);
+      return /^[\[{]/.test(txt.trim()) && (
+        head.includes('USDT') ||
+        head.includes('"trades_second') ||
+        head.includes('"exp_btc') ||
+        head.includes('"oi_trend') ||
+        head.includes('"range_level')
+      );
+    };
+
+    const record = (txt, via) => {
+      if (!looksLikePanelJson(txt)) return;
+      window.__cloudCapturedJson = txt;
+      window.__cloudCaptureVia = via;
+      window.__cloudLatestApiJson = txt;
+    };
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = async function (t) {
+        record(t, 'CLIPBOARD_API');
+        return origWrite(t).catch(() => undefined);
+      };
+    }
+
+    const origExec = document.execCommand?.bind(document);
+    if (origExec) {
+      document.execCommand = function (cmd, showUI, val) {
+        if (String(cmd).toLowerCase() === 'copy') {
+          const active = document.activeElement;
+          const sel = window.getSelection ? window.getSelection().toString() : '';
+          const candidate = (active && (active.value || active.textContent)) || sel || '';
+          record(candidate, 'EXEC_COPY');
+        }
+        return origExec(cmd, showUI, val);
+      };
+    }
+
+    const OrigBlob = window.Blob;
+    window.Blob = function (parts, opts) {
+      const b = new OrigBlob(parts, opts);
+      try {
+        if (Array.isArray(parts) && b.size > 120 && b.size < 25000000) {
+          const joined = parts.map((p) => (typeof p === 'string' ? p : '')).join('');
+          record(joined, 'BLOB_EXPORT');
+        }
+      } catch (_) {}
+      return b;
+    };
+    window.Blob.prototype = OrigBlob.prototype;
+
+    const origParse = JSON.parse;
+    JSON.parse = function (txt, rev) {
+      const res = origParse.call(this, txt, rev);
+      if (typeof txt === 'string' && txt.length > 300 && txt.length < 25000000) {
+        try {
+          if (looksLikePanelJson(txt)) {
+            window.__cloudLatestApiJson = txt;
+          }
+        } catch (_) {}
+      }
+      return res;
+    };
+  });
+}
+
+/* =========================================================================
  * 4. LOGIN REACT REAL + ESPERA DE 120s EM /PANEL NA 1ª ABERTURA
  * ========================================================================= */
 async function loginAndHydratePanelOnce(context, easPage) {
@@ -64,7 +190,6 @@ async function loginAndHydratePanelOnce(context, easPage) {
     }
   }
 
-  // Passo 1: Acessa o site principal e verifica se já está logado ou precisa abrir o Login
   log('NAV', `Acessando ${EASSETS_HOME_URL}...`);
   await easPage.goto(EASSETS_HOME_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await sleep(3000);
@@ -87,7 +212,6 @@ async function loginAndHydratePanelOnce(context, easPage) {
     } else {
       log('AUTH', `Abrindo tela de login para ${EASSETS_EMAIL.slice(0, 3)}***...`);
 
-      // Tenta clicar no botão/link de Login na página inicial antes de forçar /login
       const homeLoginBtn = easPage.locator('a[href*="login"], a[href*="signin"], button:has-text("Login"), button:has-text("Sign in"), button:has-text("Entrar"), a:has-text("Login"), a:has-text("Sign in")').first();
       if (await homeLoginBtn.count()) {
         await homeLoginBtn.click().catch(() => {});
@@ -99,7 +223,6 @@ async function loginAndHydratePanelOnce(context, easPage) {
         await sleep(3500);
       }
 
-      // Aguarda os inputs do formulário de login aparecerem no React/Next.js
       const passLoc = easPage.locator('input[type="password"]').first();
       await passLoc.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
 
@@ -123,7 +246,6 @@ async function loginAndHydratePanelOnce(context, easPage) {
           await passLoc.press('Enter');
         }
 
-        // Aguarda o redirecionamento pós-login (até 25s)
         for (let w = 0; w < 25; w++) {
           await sleep(1000);
           const curUrl = easPage.url().toLowerCase();
@@ -138,7 +260,6 @@ async function loginAndHydratePanelOnce(context, easPage) {
         log('AUTH-ERR', `Formulário de login não apareceu (URL: ${easPage.url()} | Título: ${pageTitle}).`);
       }
 
-      // Garante navegação final para https://eassets.ai/panel já autenticado
       if (!easPage.url().toLowerCase().includes('/panel')) {
         log('NAV', `Entrando em ${EASSETS_PANEL_URL}...`);
         await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
@@ -147,8 +268,7 @@ async function loginAndHydratePanelOnce(context, easPage) {
     }
   }
 
-  // Agora sim, já logado dentro de /panel, aguarda os 120 segundos completos para carregar todas as moedas!
-  log('HYDRATE', `Login concluído (${easPage.url()}). Aguardando ${INITIAL_HYDRATION_SEC}s (2 min) para carregar todas as moedas antes do Export...`);
+  log('HYDRATE', `Login concluído (${easPage.url()}). Aguardando ${INITIAL_HYDRATION_SEC}s para carregar todas as moedas antes do Export...`);
 
   for (let elapsed = 0; elapsed < INITIAL_HYDRATION_SEC; elapsed += 15) {
     await sleep(15000);
@@ -164,15 +284,11 @@ async function loginAndHydratePanelOnce(context, easPage) {
     log('HYDRATE', `[${secNow}s/${INITIAL_HYDRATION_SEC}s] Rota: ${st.url} | Moedas carregadas: ${st.uniqueCoins} | Botão Export AI: ${st.hasExport}`);
   }
 
-  log('READY', 'Espera de 120s concluída! Iniciando coleta contínua no Export for AI.');
+  log('READY', 'Espera inicial concluída! Iniciando coleta contínua no Export for AI.');
 }
 
 /* =========================================================================
  * 5. LOCALIZAÇÃO EXATA DO BOTÃO DE COLETA (CALIBRADO PELO TREINO v12.0)
- * Passos gravados:
- *   1. button[data-slot="button"] ("Export for AI")
- *   2. Dentro de <aside>: botão "Rows" (ou "Raw") + quantidade de moedas (50)
- *   3. Dentro de <aside>: botão "Copy" (title="Copy to clipboard")
  * ========================================================================= */
 async function triggerPanelJsonModalAndCapture(easPage) {
   await easPage.evaluate(() => {
@@ -191,13 +307,11 @@ async function triggerPanelJsonModalAndCapture(easPage) {
       el.click();
     };
 
-    // Verifica se o <aside> de exportação já está aberto
     const openAside = Array.from(document.querySelectorAll('aside')).find(
       (a) => a.offsetParent !== null && /export|rows|copy|clipboard/i.test(a.innerText || '')
     );
     if (openAside) return { opened: true, label: 'aside-already-open' };
 
-    // Passo 1 exato do treino: button[data-slot="button"] com title/texto "Export for AI"
     const allBtns = Array.from(document.querySelectorAll('button[data-slot="button"], button'))
       .filter((el) => el.offsetParent !== null);
 
@@ -213,7 +327,6 @@ async function triggerPanelJsonModalAndCapture(easPage) {
   if (step1Result.opened) {
     await sleep(600);
 
-    // Passos 2 e 3 exatos dentro de <aside>: selecionar "Rows" (ou "Raw"), ajustar 50 moedas e clicar "Copy"
     const asideStatus = await easPage.evaluate(async ({ coinLimit, candlesLimit, jsonFormat }) => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const fireClick = (el) => {
@@ -245,7 +358,6 @@ async function triggerPanelJsonModalAndCapture(easPage) {
 
       const asideBtns = Array.from(aside.querySelectorAll('button')).filter((b) => b.offsetParent !== null);
 
-      // Passo 2A: Seleciona o modo ("Rows" no modo compacted/padrão, ou "Raw"/"Full" se configurado)
       const wantRaw = jsonFormat === 'raw' || jsonFormat === 'full' || jsonFormat === 'completo';
       const modeBtn = wantRaw
         ? asideBtns.find((b) => /^(raw|full|complete)$/i.test((b.innerText || '').trim()))
@@ -257,7 +369,6 @@ async function triggerPanelJsonModalAndCapture(easPage) {
         await wait(250);
       }
 
-      // Passo 2B: Ajusta a quantidade de moedas de 10 para 50 (se houver botão "50" ou input numérico no <aside>)
       const limitStr = String(coinLimit);
       const coin50Btn = asideBtns.find((b) => (b.innerText || '').trim() === limitStr);
       if (coin50Btn) {
@@ -275,7 +386,6 @@ async function triggerPanelJsonModalAndCapture(easPage) {
         }
       }
 
-      // Passo 3 exato do treino: botão title="Copy to clipboard" ("Copy")
       const copyBtn =
         aside.querySelector('button[title="Copy to clipboard"]') ||
         asideBtns.find((b) => /copy\s*to\s*clipboard/i.test(b.title || '') || /^copy$/i.test((b.innerText || '').trim())) ||
@@ -318,7 +428,6 @@ async function triggerPanelJsonModalAndCapture(easPage) {
     await sleep(200);
   }
 
-  // Fallback 1: API interna interceptada
   if (!captured.raw || captured.raw.length < 80) {
     const apiFallback = await easPage.evaluate(() => window.__cloudLatestApiJson || '');
     if (apiFallback && apiFallback.length > 80) {
@@ -326,7 +435,6 @@ async function triggerPanelJsonModalAndCapture(easPage) {
     }
   }
 
-  // Fallback 2: Leitura direta da tabela DOM visível
   if (!captured.raw || captured.raw.length < 80) {
     const domFallback = await easPage.evaluate(() => {
       const rows = Array.from(document.querySelectorAll('tr, [role="row"]'));
@@ -448,6 +556,10 @@ async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
  * ========================================================================= */
 async function harvestCoinTimelineInDedicatedTab(context, tlPageRef, rawSymbol) {
   const cleanSym = normSym(rawSymbol);
+  if (!cleanSym) {
+    log('TL-WARN', `Símbolo inválido ignorado: ${rawSymbol}`);
+    return false;
+  }
   const baseCoin = cleanSym.replace(/(USDT|USDC)$/, '');
   log('TIMELINE', `Coletando Timeline 1m de ${cleanSym} em aba secundária isolada...`);
 
@@ -605,7 +717,7 @@ async function harvestCoinTimelineInDedicatedTab(context, tlPageRef, rawSymbol) 
  * 8. LOOP PRINCIPAL CONTÍNUO NA NUVEM
  * ========================================================================= */
 async function main() {
-  log('BOOT', `Iniciando Coletor eAssets Nuvem v3.0 | Espera 1ª Carga: ${INITIAL_HYDRATION_SEC}s (3 min) | Loop: ${PANEL_LOOP_MS / 1000}s | Moedas: ${EASSETS_COIN_LIMIT} (${EASSETS_JSON_FORMAT})`);
+  log('BOOT', `Iniciando Coletor eAssets Nuvem v4.2 | Espera 1ª Carga: ${INITIAL_HYDRATION_SEC}s | Loop: ${PANEL_LOOP_MS / 1000}s | Moedas: ${EASSETS_COIN_LIMIT} (${EASSETS_JSON_FORMAT})`);
 
   const deadlineMs = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
   const browser = await chromium.launch({
@@ -626,7 +738,7 @@ async function main() {
 
   try {
     await fbRequest('collector_heartbeat', 'PUT', {
-      status: 'HYDRATING_3MIN',
+      status: 'HYDRATING_120S',
       startedAt: Date.now(),
       coinLimit: EASSETS_COIN_LIMIT,
       format: EASSETS_JSON_FORMAT
@@ -649,7 +761,9 @@ async function main() {
         try {
           if (easPage.isClosed()) {
             log('WARN', 'Aba principal fechou; reabrindo...');
-            await loginAndHydratePanelOnce(context, easPage);
+            // Page fechada não pode ser reutilizada; crie uma nova página no contexto.
+            const replacementPage = await context.newPage();
+            await loginAndHydratePanelOnce(context, replacementPage);
           }
 
           const captured = await triggerPanelJsonModalAndCapture(easPage);
@@ -683,7 +797,7 @@ async function main() {
           fbRequest('remote_queue', 'PATCH', { status: 'PROCESSING', startedAt: Date.now() })
             .then(() => harvestCoinTimelineInDedicatedTab(context, tlPageRef, q.symbol))
             .then(() => fbRequest('remote_queue', 'PATCH', { status: 'DONE', completedAt: Date.now() }))
-            .catch(() => {})
+            .catch((err) => log('QUEUE-ERR', err.message))
             .finally(() => { tlBusy = false; });
         }
       }
