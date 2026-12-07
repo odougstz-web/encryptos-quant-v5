@@ -60,10 +60,9 @@ jobs:
           EASSETS_CANDLES_LIMIT: "1"
           MAX_RUN_MINUTES: "55"
         run: |
-          mkdir -p .run_worker
-          cp cloud-worker/collector.js .run_worker/collector.js
-          cd .run_worker
-          npm init -y
-          npm install playwright@1.49.1
+          mkdir -p run-worker
+          cp cloud-worker/collector.js run-worker/collector.js
+          cd run-worker
+          npm install --no-package-lock playwright@1.49.1
           npx playwright install --with-deps chromium
           node collector.js
