@@ -20,7 +20,7 @@ const MAX_RUN_MINUTES = Math.max(10, Number(process.env.MAX_RUN_MINUTES || 55));
 const TIMELINE_WAIT_MS = 15000;
 const EASSETS_HOME_URL = 'https://eassets.ai/';
 const EASSETS_PANEL_URL = 'https://eassets.ai/panel';
-const EASSETS_LOGIN_URL = 'https://eassets.ai/login';
+const EASSETS_LOGIN_URL = 'https://eassets.ai/en/login';
 const SKIP_META_KEYS = new Set(['manifest', 'timestamp', 'exchange', 'setup', 'mode', 'scope', 'symbols', 'limit', 'meta', 'metadata', 'schema', 'source', 'ts', 'coincount']);
 const DT_REGEX = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
 let debugSnapshotSent = false;
@@ -169,36 +169,48 @@ async function loginAndHydratePanelOnce(context, page) {
         await sleep(3000);
       }
       if ((await page.locator('input[type="password"]').count().catch(() => 0)) === 0) {
-        await page.goto(EASSETS_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 35000 }).catch(() => {});
+        await page.goto(EASSETS_LOGIN_URL, { waitUntil: 'networkidle', timeout: 45000 }).catch((err) => log('AUTH-NAV-WARN', `Navegação para login: ${err.message}`));
         await sleep(3500);
       }
       const pass = page.locator('input[type="password"]').first();
-      await pass.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+      await pass.waitFor({ state: 'visible', timeout: 25000 }).catch(() => {});
       const email = page.locator('input[type="email"], input[name*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[type="text"]').first();
       if (await email.count() && await pass.count()) {
+        await email.click();
         await email.fill('');
-        await email.pressSequentially(EASSETS_EMAIL, { delay: 35 });
+        await email.pressSequentially(EASSETS_EMAIL, { delay: 40 });
+        await sleep(300);
+        await pass.click();
         await pass.fill('');
-        await pass.pressSequentially(EASSETS_PASSWORD, { delay: 35 });
-        const submit = page.locator('button[type="submit"], form button, button:has-text("Sign in"), button:has-text("Login"), button:has-text("Entrar"), button:has-text("Continue")').first();
+        await pass.pressSequentially(EASSETS_PASSWORD, { delay: 40 });
+        await sleep(500);
+        const submit = page.locator('form button[type="submit"], form button, button:has-text("Sign in"), button:has-text("Login"), button:has-text("Continue")').last();
         if (await submit.count()) await submit.click();
         else await pass.press('Enter');
-        for (let i = 0; i < 25; i++) {
+        let loggedIn = false;
+        for (let i = 0; i < 30; i++) {
           await sleep(1000);
           const url = page.url().toLowerCase();
           const passwordStillThere = (await page.locator('input[type="password"]').count().catch(() => 0)) > 0;
           if (!passwordStillThere && !url.includes('/login') && !url.includes('/signin')) {
             log('AUTH', `Login aprovado! Redirecionado para: ${page.url()}`);
+            loggedIn = true;
             break;
           }
         }
+        if (!loggedIn) {
+          const notice = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 350)).catch(() => '');
+          log('AUTH-WARN', `Ainda em ${page.url()} após enviar credenciais. Tela: ${notice}`);
+        }
       } else {
-        log('AUTH-ERR', `Formulário de login não apareceu (URL: ${page.url()} | Título: ${await page.title().catch(() => '')}).`);
+        const title = await page.title().catch(() => '');
+        const preview = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 350)).catch(() => '');
+        log('AUTH-ERR', `Campos de e-mail/senha não encontrados (URL: ${page.url()} | Título: ${title} | Tela: ${preview}).`);
       }
       if (!page.url().toLowerCase().includes('/panel')) {
         log('NAV', `Entrando em ${EASSETS_PANEL_URL}...`);
         await page.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-        await sleep(3000);
+        await sleep(4000);
       }
     }
   }
@@ -213,9 +225,9 @@ async function loginAndHydratePanelOnce(context, page) {
       const buttons = Array.from(document.querySelectorAll('button,[role="button"]'));
       const hasExport = buttons.some((b) => /export\s*for\s*ai/i.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`));
       const visibleBtns = buttons.map((b) => (b.title || b.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 12);
-      return { coins: matches ? new Set(matches).size : 0, hasExport, url: location.pathname, visibleBtns };
-    }).catch(() => ({ coins: 0, hasExport: false, url: '', visibleBtns: [] }));
-    log('HYDRATE', `[${sec}s/${INITIAL_HYDRATION_SEC}s] Rota: ${state.url} | Moedas: ${state.coins} | Export AI: ${state.hasExport} | Botões: [${state.visibleBtns.join(' | ')}]`);
+      return { coins: matches ? new Set(matches).size : 0, hasExport, url: location.pathname, title: document.title, visibleBtns };
+    }).catch(() => ({ coins: 0, hasExport: false, url: '', title: '', visibleBtns: [] }));
+    log('HYDRATE', `[${sec}s/${INITIAL_HYDRATION_SEC}s] Rota: ${state.url} | Título: ${state.title} | Moedas: ${state.coins} | Export AI: ${state.hasExport} | Botões: [${state.visibleBtns.join(' | ')}]`);
   }
   log('READY', 'Espera inicial concluída; iniciando coleta contínua.');
 }
@@ -241,9 +253,7 @@ async function triggerPanelJsonModalAndCapture(page) {
       el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0 }));
       el.click();
     };
-    if (Array.from(document.querySelectorAll('aside')).some((a) => /export|rows|copy|clipboard/i.test(a.innerText || ''))) {
-      return { opened: true, label: 'aside-already-open' };
-    }
+    if (Array.from(document.querySelectorAll('aside')).some((a) => /export|rows|copy|clipboard/i.test(a.innerText || ''))) return { opened: true, label: 'aside-already-open' };
     const buttons = Array.from(document.querySelectorAll('button[data-slot="button"],button,[role="button"]'));
     const exportBtn = buttons.find((b) => /export\s*for\s*ai/i.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`)) ||
       buttons.find((b) => b.getAttribute('data-slot') === 'button' && /\bai\b|export|json/i.test(`${b.title || ''} ${b.innerText || ''}`));
@@ -510,7 +520,7 @@ async function main() {
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
     });
     await attachEassetsCaptureHooks(context);
-    // Use let so recovery replaces the closed Playwright Page for subsequent cycles.
+    // Replace the closed Page reference on recovery so future cycles use the new page.
     let easPage = await context.newPage();
     const timelinePage = { page: null };
     await fbRequest('collector_heartbeat', 'PUT', { status: 'HYDRATING_120S', startedAt: Date.now(), coinLimit: EASSETS_COIN_LIMIT, format: EASSETS_JSON_FORMAT });
