@@ -1,5 +1,5 @@
 /**
- * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.0 Universal Feeder)
+ * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.1 Universal Feeder)
  * Zero Build Step | Zero API Paga | Compatível com Safari iOS & PC
  *
  * Alimenta automaticamente TODO o ecossistema a cada 15s + Stream SSE em tempo real:
@@ -13,7 +13,9 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
   } else {
-    root.EncryptosCloudSync = factory();
+    const api = factory();
+    root.EncryptosCloudSync = api;
+    root.CloudSync = api;
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
@@ -22,9 +24,9 @@
   const CLOUD_LATEST_KEY = 'eq_cloud_standardized_latest_v1';
   const CLOUD_ROLLING_KEY = 'eq_cloud_rolling_series_v1';
   const DEFAULT_FIREBASE_DB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
-  const DEFAULT_STALE_MS = 4 * 60 * 1000; // 4 minutos para considerar Timeline "fresco"
-  const BATCH_POLL_MS = 15000;            // Ciclo de 15s sincronizado com o coletor na nuvem
-  const MAX_ROLLING_POINTS = 36;          // Histórico deslizante em memória (~9 min de ticks de 15s)
+  const DEFAULT_STALE_MS = 4 * 60 * 1000;
+  const BATCH_POLL_MS = 15000;
+  const MAX_ROLLING_POINTS = 36;
 
   const state = {
     cfg: loadConfig(),
@@ -132,15 +134,12 @@
     return Boolean(state.cfg.enabled && state.cfg.dbUrl && state.cfg.dbUrl.startsWith('https://'));
   }
 
-  function buildEndpoint(path, opts = {}) {
+  function buildEndpoint(path) {
     if (!isConfigured()) return '';
     const cleanPath = String(path || '').replace(/^\/+/, '');
     const base = `${state.cfg.dbUrl}/encryptos_v5/${cleanPath}.json`;
-    const params = [];
     const secret = (state.cfg.authSecret || '').trim();
-    if (secret) params.push(`auth=${encodeURIComponent(secret)}`);
-    if (opts.sse) params.push('sse=1');
-    return params.length ? `${base}?${params.join('&')}` : base;
+    return secret ? `${base}?auth=${encodeURIComponent(secret)}` : base;
   }
 
   function readLocalCoinCache(sym) {
@@ -168,7 +167,7 @@
     if (!el) {
       el = document.createElement('div');
       el.id = 'eq-cloud-toast';
-      el.style.cssText = 'position:fixed;top:64px;right:14px;z-index:2147483646;padding:9px 13px;border-radius:12px;font:700 11px "JetBrains Mono",monospace;background:#11161d;color:#00d992;border:1px solid rgba(0,217,146,0.45);box-shadow:0 10px 28px rgba(0,0,0,0.7);transition:opacity 0.25s;pointer-events:none;';
+      el.style.cssText = 'position:fixed;top:64px;right:14px;z-index:2147483647;padding:9px 13px;border-radius:12px;font:700 11px "JetBrains Mono",monospace;background:#11161d;color:#00d992;border:1px solid rgba(0,217,146,0.45);box-shadow:0 10px 28px rgba(0,0,0,0.7);transition:opacity 0.25s;pointer-events:none;';
       if (document.body) document.body.appendChild(el);
     }
     if (!el.parentNode && document.body) document.body.appendChild(el);
@@ -218,7 +217,7 @@
       state.cfg = prevCfg;
       return {
         ok: false,
-        reason: 'Falha ao gravar. Verifique se a URL termina em firebaseio.com / firebasedatabase.app e se as Regras (Rules) permitem escrita.'
+        reason: 'Falha ao gravar. Verifique se a URL termina em firebaseio.com / firebasedatabase.app e se as Regras (Rules) permitem leitura/escrita.'
       };
     }
     saveConfig({ dbUrl: state.cfg.dbUrl, authSecret: state.cfg.authSecret, enabled: true });
@@ -350,7 +349,6 @@
 
       const hist = state.rollingSeries[sym];
 
-      // No modo compacted ("Rows"), reconstrói a linha de base real 30m/5m para o cálculo exato de tpsRatio!
       if (!Array.isArray(copy['trades_second:1m'])) {
         const liveTps = readScalarNum(copy['trades_second:1m'] ?? copy.trades_second);
         if (liveTps !== null) {
@@ -462,7 +460,6 @@
       }));
     } catch (_) {}
 
-    // 1. Alimenta chart.html (e qualquer listener eq94:eassets-data) com flag fromCloud para evitar eco
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('eq94:eassets-data', {
         detail: {
@@ -477,7 +474,6 @@
       }));
     }
 
-    // 2. Alimenta index.html e backtest.html automaticamente via window.onEAssetsSync
     const timeStr = new Date(batchTs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     deliverToActiveScannerPage(pureCoins, `☁️ Nuvem Live ${timeStr}`, isFirstOrManual);
 
@@ -507,7 +503,7 @@
       state.batchStream = null;
     }
     if (!isConfigured() || typeof EventSource === 'undefined') return;
-    const url = buildEndpoint('standardized_latest', { sse: true });
+    const url = buildEndpoint('standardized_latest');
     if (!url) return;
 
     try {
@@ -521,9 +517,7 @@
           }
         } catch (_) {}
       });
-      es.onerror = () => {
-        // O polling de 15s mantém a entrega contínua caso o Safari suspenda o SSE
-      };
+      es.onerror = () => {};
     } catch (_) {}
   }
 
@@ -576,7 +570,26 @@
     }
     return hb;
   }
-    }));
+
+  function applyTimelinePayload(sym, tlPack, force = false, autoRunAi = false) {
+    if (!tlPack || !Array.isArray(tlPack.rows) || !tlPack.rows.length) return false;
+    const ts = Number(tlPack.ts || 0);
+    const prevTs = state.lastPulledTsBySym.get(sym) || 0;
+    if (!force && ts > 0 && ts <= prevTs) return false;
+    if (ts > 0) state.lastPulledTsBySym.set(sym, ts);
+    writeLocalCoinCache(sym, 'tl', tlPack);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('eq94:timeline-data', {
+        detail: {
+          __timeline: true,
+          symbol: sym,
+          ts: ts || Date.now(),
+          autoRunAi: Boolean(autoRunAi),
+          rows: tlPack.rows,
+          fromCloud: true
+        }
+      }));
+    }
     return true;
   }
 
@@ -588,7 +601,7 @@
       state.liveStreamSym = '';
     }
     if (!isConfigured() || typeof EventSource === 'undefined') return;
-    const url = buildEndpoint(`timelines/${sym}`, { sse: true });
+    const url = buildEndpoint(`timelines/${sym}`);
     if (!url) return;
 
     try {
@@ -608,16 +621,10 @@
           }
         } catch (_) {}
       });
-      es.onerror = () => {
-        // Fallback silencioso para o polling periódico se o navegador fechar o SSE
-      };
+      es.onerror = () => {};
     } catch (_) {}
   }
 
-  /**
-   * Puxa simultaneamente o Timeline 1m e o Snapshot eAssets da moeda na Nuvem
-   * e injeta direto no gráfico/backtest via eventos nativos!
-   */
   async function pullCoinFromCloud(rawSymbol, opts = {}) {
     const sym = normSym(rawSymbol);
     const force = Boolean(opts.force);
@@ -670,10 +677,6 @@
     return { foundTimeline, timelineFresh, foundCoin, tlCloud };
   }
 
-  /**
-   * Envia um pedido para `/encryptos_v5/remote_queue.json` para que o PC com eAssets aberto
-   * troque automaticamente para esta moeda, aguarde 10s lendo o Timeline e grave na nuvem!
-   */
   async function requestRemoteTimelineHarvest(rawSymbol, silent = true) {
     if (!isConfigured()) {
       if (!silent) openCloudModal();
@@ -694,7 +697,6 @@
       notifyToast(`☁️ Pedido enviado p/ Nuvem (${sym})! Aguardando coletor eAssets...`, 'info');
     }
 
-    // Monitora a nuvem pelos próximos 22s esperando o PC subir os dados frescos de `sym`
     for (let step = 0; step < 9; step++) {
       await new Promise((r) => setTimeout(r, 2500));
       if (state.pollingRemoteId !== myPollId) break;
@@ -720,133 +722,19 @@
   }
 
   /* =========================================================================
-   * 4. MODAL CLEAN DE CONFIGURAÇÃO DA NUVEM (100% GRATUITO / ZERO ALERT)
-   * ========================================================================= */
-  function updateCloudBadgeUI(sym = '', rowCount = 0, isFresh = false) {
-    const btn = document.getElementById('btn-cloud-sync');
-    if (!btn) return;
-    if (!isConfigured()) {
-      btn.textContent = '☁️ Nuvem: OFF';
-      btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#7c8b9e] transition';
-      return;
-    }
-    if (rowCount > 0) {
-      btn.textContent = `☁️ ${rowCount}m${isFresh ? ' ●' : ''}`;
-      btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#00d992]/15 hover:bg-[#00d992]/25 border border-[#00d992]/45 font-mono text-[11px] font-extrabold text-[#00d992] transition';
-    } else {
-      btn.textContent = '☁️ Nuvem: ON';
-      btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 font-mono text-[11px] font-extrabold text-[#38bdf8] transition';
-    }
-  }
-
-  function openCloudModal() {
-    let modal = document.getElementById('eq-cloud-config-modal');
-    if (!modal) {
-      modal = document.createElement('div');
-      modal.id = 'eq-cloud-config-modal';
-      modal.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono';
-      modal.innerHTML = `
-        <div class="w-full max-w-lg bg-[#11161d] border border-[#38bdf8]/50 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-[#edf2f7]">
-          <div class="flex items-center justify-between border-b border-[#202938] pb-2.5">
-            <span class="font-extrabold text-[#38bdf8]">☁️ Nuvem Gratuita em Tempo Real (Timeline &amp; Painel)</span>
-            <button id="eq-cloud-close" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] hover:text-white">✕</button>
-          </div>
-
-          <div class="bg-[#090c10] border border-[#202938] rounded-xl p-2.5 text-[10.5px] text-[#7c8b9e] space-y-1 leading-relaxed">
-            <div class="text-white font-bold">Como criar seu banco gratuito em 1 minuto (sem cartão/API paga):</div>
-            <div>1. Acesse <strong class="text-[#38bdf8]">console.firebase.google.com</strong> ➔ Criar Projeto.</div>
-            <div>2. Menu <strong class="text-white">Build ➔ Realtime Database</strong> ➔ Criar Banco (Modo Teste).</div>
-            <div>3. Copie o link <code class="text-[#00d992]">https://seu-app-default-rtdb.firebaseio.com</code> e cole abaixo!</div>
-          </div>
-
-          <div class="space-y-2">
-            <div>
-              <label class="block text-[10px] text-[#7c8b9e] mb-1">URL do Realtime Database</label>
-              <input id="eq-cloud-url-inp" type="url" placeholder="https://meu-cripto-default-rtdb.firebaseio.com"
-                class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#00d992] px-3 py-2 text-xs text-white outline-none select-text" />
-            </div>
-            <div>
-              <label class="block text-[10px] text-[#7c8b9e] mb-1">Database Secret / Token (Opcional — deixe vazio no Modo Teste)</label>
-              <input id="eq-cloud-secret-inp" type="password" placeholder="Opcional"
-                class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#38bdf8] px-3 py-2 text-xs text-white outline-none select-text" />
-            </div>
-            <label class="flex items-center gap-2 text-[11px] cursor-pointer pt-1">
-              <input id="eq-cloud-autoremote-chk" type="checkbox" class="accent-[#00d992]" />
-              <span>Pedir moeda automaticamente ao PC na nuvem quando abrir no gráfico</span>
-            </label>
-          </div>
-
-          <div id="eq-cloud-test-msg" class="hidden rounded-xl px-3 py-2 text-[10.5px] border"></div>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button id="eq-cloud-pull-now" type="button" class="px-3 py-2 rounded-xl bg-[#f5b700]/20 border border-[#f5b700]/45 text-[#f5b700] font-bold text-[11px]">
-              ⚡ Pedir Moeda Atual p/ Nuvem
-            </button>
-            <div class="flex items-center gap-2">
-              <button id="eq-cloud-disable" type="button" class="px-3 py-2 rounded-xl bg-[#171e28] text-[#ff4d6d] font-bold text-[11px]">Desligar</button>
-              <button id="eq-cloud-save-test" type="button" class="px-4 py-2 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold text-[11px]">
-                🧪 Testar &amp; Salvar
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-      document.body.appendChild(modal);
-
-      document.getElementById('eq-cloud-close').onclick = () => modal.classList.add('hidden');
-      document.getElementById('eq-cloud-disable').onclick = () => {
-        saveConfig({ enabled: false });
-        modal.classList.add('hidden');
-        notifyToast('☁️ Sincronia em nuvem pausada.', 'info');
-      };
-      document.getElementById('eq-cloud-pull-now').onclick = async () => {
-        const curSym = window.__EQ_CHART_BRIDGE__?.getState?.()?.symbol || document.getElementById('sym-input')?.value || 'BTCUSDT';
-        modal.classList.add('hidden');
-        await requestRemoteTimelineHarvest(curSym, false);
-      };
-      document.getElementById('eq-cloud-save-test').onclick = async () => {
-        const urlVal = document.getElementById('eq-cloud-url-inp').value;
-        const secVal = document.getElementById('eq-cloud-secret-inp').value;
-        const autoRem = document.getElementById('eq-cloud-autoremote-chk').checked;
-        const msgBox = document.getElementById('eq-cloud-test-msg');
-        msgBox.classList.remove('hidden');
-        msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#38bdf8]/40 bg-[#38bdf8]/10 text-[#38bdf8]';
-        msgBox.textContent = '⏳ Testando gravação e leitura na nuvem...';
-
-        const res = await testCloudConnection(urlVal, secVal);
-        if (res.ok) {
-          saveConfig({ autoRemoteRequest: autoRem, enabled: true });
-          msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#00d992]/40 bg-[#00d992]/10 text-[#00d992]';
-          msgBox.textContent = '✅ Nuvem conectada com sucesso! Puxando dados da moeda atual...';
-          const curSym = window.__EQ_CHART_BRIDGE__?.getState?.()?.symbol || document.getElementById('sym-input')?.value || 'BTCUSDT';
-          await pullCoinFromCloud(curSym, { force: true });
-          setTimeout(() => modal.classList.add('hidden'), 900);
-        } else {
-          msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#ff4d6d]/40 bg-[#ff4d6d]/10 text-[#ff4d6d]';
-          msgBox.textContent = `❌ ${res.reason}`;
-        }
-      };
-    }
-
-    document.getElementById('eq-cloud-url-inp').value = state.cfg.dbUrl || '';
-    document.getElementById('eq-cloud-secret-inp').value = state.cfg.authSecret || '';
-    document.getElementById('eq-cloud-autoremote-chk').checked = state.cfg.autoRemoteRequest !== false;
-    document.getElementById('eq-cloud-test-msg')?.classList.add('hidden');
-    modal.classList.remove('hidden');
-  }
-
-  /* =========================================================================
    * 4. BOTÃO AUTO-INJETADO EM TODAS AS PÁGINAS + MODAL DE SAÚDE DO COLETOR
    * ========================================================================= */
   function ensureHeaderCloudButton() {
     if (typeof document === 'undefined') return null;
     let btn = document.getElementById('btn-cloud-sync');
     if (btn) {
-      btn.onclick = openCloudModal;
+      btn.onclick = (ev) => {
+        if (ev) ev.preventDefault();
+        openCloudModal();
+      };
       return btn;
     }
 
-    // Injeta automaticamente no cabeçalho do index.html ou backtest.html sem precisar editar o HTML!
     const anchor =
       document.getElementById('btn-one-tap-paste') ||
       document.querySelector('header button[onclick*="handleOneTapClipboard"]') ||
@@ -860,7 +748,10 @@
     btn.title = 'Status da Nuvem Firebase 15s & Robô Coletor';
     btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 font-mono text-xs font-extrabold text-[#38bdf8] transition shrink-0';
     btn.textContent = '☁️ Nuvem';
-    btn.onclick = openCloudModal;
+    btn.onclick = (ev) => {
+      if (ev) ev.preventDefault();
+      openCloudModal();
+    };
     anchor.parentElement.insertBefore(btn, anchor);
     return btn;
   }
@@ -882,7 +773,7 @@
       btn.textContent = `☁️ ${batchCount ? batchCount + 'm · ' : ''}${rowCount}m TL${isFresh ? ' ●' : ''}`;
       btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#00d992]/15 hover:bg-[#00d992]/25 border border-[#00d992]/45 font-mono text-[11px] font-extrabold text-[#00d992] transition shrink-0';
     } else if (batchCount > 0) {
-      btn.textContent = batchLive ? `☁️ LIVE • ${batchCount}m` : `☁️ ${batchCount}m (${ Math.round(batchAgeSec / 60) }m)`;
+      btn.textContent = batchLive ? `☁️ LIVE • ${batchCount}m` : `☁️ ${batchCount}m (${Math.round(batchAgeSec / 60)}m)`;
       btn.className = batchLive
         ? 'px-2.5 py-1.5 rounded-xl bg-[#00d992]/15 hover:bg-[#00d992]/25 border border-[#00d992]/45 font-mono text-[11px] font-extrabold text-[#00d992] transition shrink-0'
         : 'px-2.5 py-1.5 rounded-xl bg-[#f5b700]/15 hover:bg-[#f5b700]/25 border border-[#f5b700]/45 font-mono text-[11px] font-extrabold text-[#f5b700] transition shrink-0';
@@ -920,12 +811,21 @@
     `;
   }
 
+  function closeCloudModal() {
+    const modal = document.getElementById('eq-cloud-config-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.style.display = 'none';
+    }
+  }
+
   function openCloudModal() {
     let modal = document.getElementById('eq-cloud-config-modal');
     if (!modal) {
       modal = document.createElement('div');
       modal.id = 'eq-cloud-config-modal';
-      modal.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono';
+      modal.style.cssText = 'position:fixed;inset:0;z-index:2147483645;background:rgba(0,0,0,0.82);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:12px;';
+      modal.className = 'font-mono';
       modal.innerHTML = `
         <div class="w-full max-w-lg bg-[#11161d] border border-[#38bdf8]/50 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-[#edf2f7]">
           <div class="flex items-center justify-between border-b border-[#202938] pb-2.5">
@@ -974,20 +874,27 @@
       `;
       document.body.appendChild(modal);
 
-      document.getElementById('eq-cloud-close').onclick = () => modal.classList.add('hidden');
+      modal.addEventListener('click', (ev) => {
+        if (ev.target === modal) closeCloudModal();
+      });
+      document.getElementById('eq-cloud-close').onclick = closeCloudModal;
       document.getElementById('eq-cloud-disable').onclick = () => {
         saveConfig({ enabled: false });
-        modal.classList.add('hidden');
+        closeCloudModal();
         notifyToast('☁️ Sincronia em nuvem pausada.', 'info');
       };
       document.getElementById('eq-cloud-force-batch').onclick = async () => {
+        const urlInputVal = sanitizeDbUrl(document.getElementById('eq-cloud-url-inp')?.value || '');
+        if (urlInputVal && urlInputVal !== state.cfg.dbUrl) {
+          saveConfig({ dbUrl: urlInputVal, enabled: true });
+        }
         const res = await pullStandardizedBatchFromCloud(true);
         await fetchCollectorHeartbeat();
         const hbBox = document.getElementById('eq-cloud-hb-box');
         if (hbBox) hbBox.innerHTML = renderHeartbeatBoxHtml();
         if (res.ok && res.coinCount > 0) {
           notifyToast(`☁️ ${res.coinCount} moedas sincronizadas da Nuvem!`, 'success');
-          modal.classList.add('hidden');
+          closeCloudModal();
         } else {
           notifyToast('⚠️ Nenhum pacote em standardized_latest ainda. Confira a URL do Firebase.', 'error');
         }
@@ -998,7 +905,7 @@
           document.getElementById('sym-input')?.value ||
           document.getElementById('reportSymbolSelect')?.value ||
           'BTCUSDT';
-        modal.classList.add('hidden');
+        closeCloudModal();
         await requestRemoteTimelineHarvest(curSym, false);
       };
       document.getElementById('eq-cloud-save-test').onclick = async () => {
@@ -1016,7 +923,7 @@
           const batchRes = await pullStandardizedBatchFromCloud(true);
           msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#00d992]/40 bg-[#00d992]/10 text-[#00d992]';
           msgBox.textContent = `✅ Conectado! ${batchRes.coinCount || 0} moedas carregadas da nuvem.`;
-          setTimeout(() => modal.classList.add('hidden'), 900);
+          setTimeout(closeCloudModal, 900);
         } else {
           msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#ff4d6d]/40 bg-[#ff4d6d]/10 text-[#ff4d6d]';
           msgBox.textContent = `❌ ${res.reason}`;
@@ -1031,6 +938,7 @@
     const hbBox = document.getElementById('eq-cloud-hb-box');
     if (hbBox) hbBox.innerHTML = renderHeartbeatBoxHtml();
     modal.classList.remove('hidden');
+    modal.style.display = 'flex';
 
     fetchCollectorHeartbeat().then(() => {
       const box = document.getElementById('eq-cloud-hb-box');
@@ -1070,7 +978,6 @@
       });
     };
 
-    // Espelha apenas capturas locais reais (ignora pacotes vindos da própria nuvem com fromCloud: true)
     window.addEventListener('eq94:timeline-data', (ev) => {
       const pk = ev?.detail;
       if (!pk || pk.fromCloud || !Array.isArray(pk.rows) || !pk.rows.length) return;
@@ -1088,7 +995,6 @@
       }
     });
 
-    // Aplica imediatamente qualquer pacote retido enquanto o usuário digitava num input
     document.addEventListener('focusout', () => {
       if (state.pendingScannerDelivery && !isUserTypingInControl()) {
         const pending = state.pendingScannerDelivery;
@@ -1114,7 +1020,6 @@
       checkActiveCoin(false);
     });
 
-    // Inicia Stream SSE em tempo real + 1ª puxada das 50 moedas logo após o boot da página
     setTimeout(async () => {
       ensureHeaderCloudButton();
       updateCloudBadgeUI();
@@ -1122,9 +1027,8 @@
       await pullStandardizedBatchFromCloud(true);
       fetchCollectorHeartbeat();
       checkActiveCoin(true);
-    }, 850);
+    }, 650);
 
-    // Loop de segurança de 15s (sincronizado com o coletor)
     state.batchTimer = setInterval(() => {
       if (!document.hidden) pullStandardizedBatchFromCloud(false);
     }, BATCH_POLL_MS);
@@ -1143,18 +1047,22 @@
   }
 
   return {
-    VERSION: '2.0.0',
+    VERSION: '2.1.0',
     CLOUD_CFG_KEY,
     CLOUD_LATEST_KEY,
     getConfig,
     saveConfig,
     isConfigured,
     openCloudModal,
+    openModal: openCloudModal,
+    openConfigModal: openCloudModal,
+    closeCloudModal,
     testCloudConnection,
     pushTimelineToCloud,
     pushCoinPanelToCloud,
     pullCoinFromCloud,
     pullStandardizedBatchFromCloud,
+    syncNow: () => pullStandardizedBatchFromCloud(true),
     getLatestBatch,
     getCoinSnapshot,
     getCoinTimeline,
