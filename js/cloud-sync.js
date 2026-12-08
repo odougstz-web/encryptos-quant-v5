@@ -1,5 +1,5 @@
 /**
- * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.4 Universal Feeder)
+ * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.5 Universal Feeder)
  * Zero Build Step | Zero API Paga | Compatível com Safari iOS & PC
  *
  * Alimenta automaticamente TODO o ecossistema a cada 15s + Stream SSE em tempo real:
@@ -23,7 +23,6 @@
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const CLOUD_LATEST_KEY = 'eq_cloud_standardized_latest_v1';
   const CLOUD_ROLLING_KEY = 'eq_cloud_rolling_series_v1';
-  const EXAMPLE_PLACEHOLDER_HOST = 'encryptos-cloud-default-rtdb.firebaseio.com';
   const DEFAULT_FIREBASE_DB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   const DEFAULT_STALE_MS = 4 * 60 * 1000;
   const BATCH_POLL_MS = 15000;
@@ -170,11 +169,15 @@
     return Boolean(state.cfg.enabled && state.cfg.dbUrl && state.cfg.dbUrl.startsWith('https://'));
   }
 
-  function buildEndpoint(path) {
-    if (!isConfigured()) return '';
+  function buildEndpoint(path, overrideOpts = null) {
+    const useUrl = overrideOpts?.dbUrl !== undefined ? overrideOpts.dbUrl : state.cfg.dbUrl;
+    const ignoreEnabled = Boolean(overrideOpts?.ignoreEnabled);
+    if ((!ignoreEnabled && !state.cfg.enabled) || !useUrl || !useUrl.startsWith('https://')) return '';
     const cleanPath = String(path || '').replace(/^\/+/, '');
-    const base = `${state.cfg.dbUrl}/encryptos_v5/${cleanPath}.json`;
-    const secret = (state.cfg.authSecret || '').trim();
+    const base = `${useUrl.replace(/\/+$/, '')}/encryptos_v5/${cleanPath}.json`;
+    const secret = String(
+      overrideOpts?.authSecret !== undefined ? overrideOpts.authSecret : (state.cfg.authSecret || '')
+    ).trim();
     return secret ? `${base}?auth=${encodeURIComponent(secret)}` : base;
   }
 
@@ -217,12 +220,13 @@
   /* =========================================================================
    * 2. CLIENTE REST PURO (GET / PUT / PATCH SEM SDK EXTERNO)
    * ========================================================================= */
-  async function cloudRequestDetailed(path, method = 'GET', bodyObj = null) {
-    const url = buildEndpoint(path);
+  async function cloudRequestDetailed(path, method = 'GET', bodyObj = null, overrideOpts = null) {
+    const url = buildEndpoint(path, overrideOpts);
     if (!url) return { ok: false, status: 0, data: null, errorText: 'URL vazia' };
     try {
       const opts = {
         method,
+        cache: 'no-store',
         headers: { Accept: 'application/json' }
       };
       if (bodyObj !== null && method !== 'GET') {
@@ -238,7 +242,7 @@
           ok: false,
           status: res.status,
           data: parsed,
-          errorText: (parsed && parsed.error) ? String(parsed.error) : rawTxt.slice(0, 140)
+          errorText: (parsed && parsed.error) ? String(parsed.error) : rawTxt.slice(0, 160)
         };
       }
       return { ok: true, status: res.status, data: parsed, errorText: '' };
@@ -272,15 +276,15 @@
   }
 
   async function testCloudConnection(customUrl, customSecret) {
-    const prevCfg = { ...state.cfg };
-    const cleanInput = customUrl !== undefined ? sanitizeDbUrl(customUrl) : state.cfg.dbUrl;
-    if (customSecret !== undefined) state.cfg.authSecret = String(customSecret || '').trim();
+    const rawInput = customUrl !== undefined ? String(customUrl || '').trim() : state.cfg.dbUrl;
+    const effectiveInput = rawInput || state.cfg.dbUrl || DEFAULT_FIREBASE_DB_URL;
+    const cleanInput = sanitizeDbUrl(effectiveInput);
+    let secretToUse = customSecret !== undefined ? String(customSecret || '').trim() : String(state.cfg.authSecret || '').trim();
 
     if (!cleanInput) {
-      state.cfg = prevCfg;
       return {
         ok: false,
-        reason: 'Formato não reconhecido. Cole o link do Realtime Database (.firebaseio.com / .firebasedatabase.app), o link da barra do seu Firebase Console ou o bloco firebaseConfig.'
+        reason: 'Formato inválido. Cole a URL do seu Realtime Database (ex: https://encryptos-cloud-default-rtdb.firebaseio.com).'
       };
     }
 
@@ -289,49 +293,74 @@
     let workingUrl = cleanInput;
 
     for (const candUrl of candidates) {
-      state.cfg.dbUrl = candUrl;
-      const attempt = await cloudRequestDetailed('standardized_latest', 'GET');
+      // Testa SEMPRE com ignoreEnabled: true para nunca travar caso o botão estivesse em OFF
+      let attempt = await cloudRequestDetailed('standardized_latest', 'GET', null, {
+        dbUrl: candUrl,
+        authSecret: secretToUse,
+        ignoreEnabled: true
+      });
+
+      // Se o navegador preencheu uma senha salva por engano no campo Secret e gerou 401, retesta sem token
+      if ((attempt.status === 401 || attempt.status === 403) && secretToUse) {
+        const retryNoAuth = await cloudRequestDetailed('standardized_latest', 'GET', null, {
+          dbUrl: candUrl,
+          authSecret: '',
+          ignoreEnabled: true
+        });
+        if (retryNoAuth.ok) {
+          secretToUse = '';
+          const secInp = document.getElementById('eq-cloud-secret-inp');
+          if (secInp) secInp.value = '';
+          attempt = retryNoAuth;
+        }
+      }
+
       if (attempt.ok || attempt.status === 401 || attempt.status === 403 || /permission denied/i.test(attempt.errorText)) {
         readRes = attempt;
         workingUrl = candUrl;
         break;
       }
-      if (!readRes.status && attempt.status) {
+      if (!readRes.status && (attempt.status || attempt.errorText)) {
         readRes = attempt;
       }
     }
 
+    const inp = document.getElementById('eq-cloud-url-inp');
+    if (inp && workingUrl) inp.value = workingUrl;
+
     if (readRes.status === 401 || readRes.status === 403 || /permission denied/i.test(readRes.errorText)) {
-      state.cfg = prevCfg;
-      const inp = document.getElementById('eq-cloud-url-inp');
-      if (inp && workingUrl) inp.value = workingUrl;
       return {
         ok: false,
         code: 401,
-        reason: `Banco encontrado em ${workingUrl}, mas bloqueado pelas Regras (HTTP 401). Toque em "📋 2. Copiar Regras", cole na aba "Regras" (Rules) do Firebase e clique em Publicar!`
+        reason: `Permissão negada em ${workingUrl} (HTTP ${readRes.status || 401}: ${readRes.errorText || 'Permission denied'}). As Regras de Modo Teste de 30 dias do Firebase podem ter expirado! Toque em "📋 2. Copiar Regras", cole na aba "Regras" (Rules) do Firebase e clique em Publicar.`
+      };
+    }
+
+    if (readRes.status === 402 || /quota|payment|limit/i.test(readRes.errorText)) {
+      return {
+        ok: false,
+        code: 402,
+        reason: `Limite gratuito do plano Firebase Spark atingido temporariamente (HTTP ${readRes.status || 402}: ${readRes.errorText}).`
       };
     }
 
     if (!readRes.ok) {
-      state.cfg = prevCfg;
-      const isExampleUrl = cleanInput.includes(EXAMPLE_PLACEHOLDER_HOST);
+      const detail = readRes.status ? `HTTP ${readRes.status} (${readRes.errorText || 'Sem resposta'})` : `Erro de rede/CORS (${readRes.errorText || 'bloqueado pelo navegador'})`;
       return {
         ok: false,
         code: readRes.status,
-        reason: isExampleUrl
-          ? '⚠️ "encryptos-cloud-default-rtdb" é apenas o link fictício de exemplo! Apague esse campo e cole o MESMO link real do seu Firebase (ou o link da barra do navegador do seu Firebase Console) que você usou no Secret FIREBASE_DB_URL do GitHub.'
-          : `Nenhum Realtime Database ativo respondeu em ${cleanInput}. Confira se você criou o "Realtime Database" (e não apenas o Firestore) e cole o link exato do topo da aba Dados.`
+        reason: `Falha ao acessar ${cleanInput}: ${detail}. Confirme o link no topo de Realtime Database ➔ Dados.`
       };
     }
 
-    state.cfg.dbUrl = workingUrl;
-    const inp = document.getElementById('eq-cloud-url-inp');
-    if (inp) inp.value = workingUrl;
-
     const pingPayload = { status: 'OK', testedAt: Date.now(), client: 'EncryptosQuantV5' };
-    const writeRes = await cloudRequestDetailed('healthcheck', 'PUT', pingPayload);
+    const writeRes = await cloudRequestDetailed('healthcheck', 'PUT', pingPayload, {
+      dbUrl: workingUrl,
+      authSecret: secretToUse,
+      ignoreEnabled: true
+    });
 
-    saveConfig({ dbUrl: workingUrl, authSecret: state.cfg.authSecret, enabled: true });
+    saveConfig({ dbUrl: workingUrl, authSecret: secretToUse, enabled: true });
     return {
       ok: true,
       url: workingUrl,
@@ -946,7 +975,7 @@
       modal.innerHTML = `
         <div class="w-full max-w-lg bg-[#11161d] border border-[#38bdf8]/50 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-[#edf2f7]">
           <div class="flex items-center justify-between border-b border-[#202938] pb-2.5">
-            <span class="font-extrabold text-[#38bdf8]">☁️ Alimentação Nuvem v2.4 (Scanner + Chart + Motor IA)</span>
+            <span class="font-extrabold text-[#38bdf8]">☁️ Alimentação Nuvem v2.5 (Scanner + Chart + Motor IA)</span>
             <button id="eq-cloud-close" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] hover:text-white">✕</button>
           </div>
 
@@ -956,13 +985,13 @@
 
           <div class="space-y-2">
             <div>
-              <label class="block text-[10px] text-[#7c8b9e] mb-1">Cole o link do seu Realtime Database, link do Console Firebase ou bloco firebaseConfig:</label>
-              <input id="eq-cloud-url-inp" type="text" placeholder="Cole aqui a sua FIREBASE_DB_URL real..."
+              <label class="block text-[10px] text-[#7c8b9e] mb-1">URL do seu Firebase Realtime Database (ou link do Console Firebase):</label>
+              <input id="eq-cloud-url-inp" type="url" autocomplete="off" spellcheck="false" placeholder="https://encryptos-cloud-default-rtdb.firebaseio.com"
                 class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#00d992] px-3 py-2 text-xs text-white outline-none select-text" />
             </div>
             <div>
-              <label class="block text-[10px] text-[#7c8b9e] mb-1">Database Secret / Token (Opcional — deixe vazio no Modo Teste)</label>
-              <input id="eq-cloud-secret-inp" type="password" placeholder="Vazio no Modo Teste"
+              <label class="block text-[10px] text-[#7c8b9e] mb-1">Database Secret / Token (Opcional — deixe VAZIO no Modo Teste)</label>
+              <input id="eq-cloud-secret-inp" type="text" autocomplete="off" spellcheck="false" placeholder="Deixe vazio se as Regras estiverem .read: true"
                 class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#38bdf8] px-3 py-1.5 text-xs text-white outline-none select-text" />
             </div>
             <label class="flex items-center gap-2 text-[10.5px] text-[#7c8b9e] pt-0.5 cursor-pointer">
@@ -1024,10 +1053,8 @@
         notifyToast('☁️ Sincronia em nuvem pausada.', 'info');
       };
       document.getElementById('eq-cloud-force-batch').onclick = async () => {
-        const urlInputVal = sanitizeDbUrl(document.getElementById('eq-cloud-url-inp')?.value || '');
-        if (urlInputVal && urlInputVal !== state.cfg.dbUrl) {
-          saveConfig({ dbUrl: urlInputVal, enabled: true });
-        }
+        const urlInputVal = sanitizeDbUrl(document.getElementById('eq-cloud-url-inp')?.value || '') || state.cfg.dbUrl || DEFAULT_FIREBASE_DB_URL;
+        saveConfig({ dbUrl: urlInputVal, enabled: true });
         const res = await pullStandardizedBatchFromCloud(true);
         await fetchCollectorHeartbeat();
         const hbBox = document.getElementById('eq-cloud-hb-box');
@@ -1036,7 +1063,15 @@
           notifyToast(`☁️ ${res.coinCount} moedas sincronizadas da Nuvem!`, 'success');
           closeCloudModal();
         } else {
-          notifyToast('⚠️ Nenhum pacote em standardized_latest ainda. Confira as Regras/URL do Firebase.', 'error');
+          const diag = await testCloudConnection(urlInputVal, document.getElementById('eq-cloud-secret-inp')?.value || '');
+          const msgBox = document.getElementById('eq-cloud-test-msg');
+          if (msgBox && !diag.ok) {
+            msgBox.classList.remove('hidden');
+            msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#ff4d6d]/40 bg-[#ff4d6d]/10 text-[#ff4d6d]';
+            msgBox.textContent = `❌ ${diag.reason}`;
+          } else {
+            notifyToast('⚠️ Banco conectado, mas standardized_latest ainda está vazio. Rode o coletor no GitHub Actions!', 'error');
+          }
         }
       };
       document.getElementById('eq-cloud-pull-now').onclick = async () => {
@@ -1074,7 +1109,7 @@
       };
     }
 
-    const currentSavedUrl = state.cfg.dbUrl && !state.cfg.dbUrl.includes(EXAMPLE_PLACEHOLDER_HOST) ? state.cfg.dbUrl : '';
+    const currentSavedUrl = state.cfg.dbUrl || DEFAULT_FIREBASE_DB_URL;
     const urlInp = document.getElementById('eq-cloud-url-inp');
     const secInp = document.getElementById('eq-cloud-secret-inp');
     const autoChk = document.getElementById('eq-cloud-autoremote-chk');
@@ -1164,20 +1199,20 @@
     });
     window.addEventListener('focus', () => {
       pullStandardizedBatchFromCloud(false);
-      checkActiveCoin(false);
-    });
-
-    setTimeout(async () => {
-      ensureHeaderCloudButton();
-      updateCloudBadgeUI();
-      connectBatchRealtimeStream();
-      await pullStandardizedBatchFromCloud(true);
-      fetchCollectorHeartbeat();
-      checkActiveCoin(true);
-    }, 650);
-
-    state.batchTimer = setInterval(() => {
-      if (!document.hidden) pullStandardizedBatchFromCloud(false);
+    state.batchTimer = setInterval(async () => {
+      if (document.hidden || !isConfigured()) return;
+      // Quando o EventSource em tempo real já está conectado, vigia apenas o heartbeat leve (0.2KB) p/ economizar banda do plano Spark
+      if (state.batchStream && state.batchStream.readyState === 1 && state.lastBatchTs > 0) {
+        const hb = await fetchCollectorHeartbeat();
+        const remoteTs = Number(hb?.ts || 0);
+        if (remoteTs > state.lastBatchTs + 22000) {
+          await pullStandardizedBatchFromCloud(false);
+        } else {
+          updateCloudBadgeUI();
+        }
+        return;
+      }
+      await pullStandardizedBatchFromCloud(false);
     }, BATCH_POLL_MS);
 
     if (isChartPage) {
@@ -1194,7 +1229,7 @@
   }
 
   return {
-    VERSION: '2.4.0',
+    VERSION: '2.5.0',
     CLOUD_CFG_KEY,
     CLOUD_LATEST_KEY,
     getConfig,
