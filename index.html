@@ -15,9 +15,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Motores Isolados Compartilhados -->
-  <script src="./js/backtest-engine.js"></script>
-  <script src="./js/cloud-sync.js"></script>
-  <script src="./js/auto-scanner-loop.js"></script>
+  <script src="./js/backtest-engine.js?v=3.6"></script>
+  <script src="./js/cloud-sync.js?v=2.1"></script>
+  <script src="./js/auto-scanner-loop.js?v=2.1"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -98,7 +98,9 @@
 
         <!-- Ações Rápidas -->
         <div class="flex items-center gap-1.5 w-full sm:w-auto justify-end mt-1 sm:mt-0 font-mono">
-          <button id="btn-cloud-sync"...>☁️ Nuvem</button>
+          <button id="btn-cloud-sync" type="button" onclick="window.handleCloudSyncClick()" class="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-xs font-extrabold bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 text-[#38bdf8] border border-[#38bdf8]/45 transition shrink-0">
+            ☁️ Nuvem
+          </button>
           <button type="button" onclick="window.handleOneTapClipboard()" class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] shadow-lg active:scale-95 transition">
             ⚡ Colar JSON
           </button>
@@ -1909,6 +1911,29 @@
         parseAndIngestRawText(ev.data.rawJson, 'PostMessage Bridge');
       }
     });
+
+    window.handleCloudSyncClick = async function () {
+      if (window.EncryptosCloudSync && typeof window.EncryptosCloudSync.openCloudModal === 'function') {
+        window.EncryptosCloudSync.openCloudModal();
+        return;
+      }
+      showToast('⏳ Carregando módulo js/cloud-sync.js...', 'info');
+      const candidates = ['./js/cloud-sync.js', './js/Cloud-sync.js', './cloud-sync.js'];
+      for (const path of candidates) {
+        const loaded = await new Promise((resolve) => {
+          const sc = document.createElement('script');
+          sc.src = `${path}?t=${Date.now()}`;
+          sc.onload = () => resolve(Boolean(window.EncryptosCloudSync));
+          sc.onerror = () => resolve(false);
+          document.head.appendChild(sc);
+        });
+        if (loaded && window.EncryptosCloudSync) {
+          window.EncryptosCloudSync.openCloudModal();
+          return;
+        }
+      }
+      showToast('❌ js/cloud-sync.js não carregou! Confira no GitHub se o arquivo está em js/cloud-sync.js (minúsculo e sem crases ```).', 'error');
+    };
 
     async function boot() {
       loadRiskState();
