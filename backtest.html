@@ -13,9 +13,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
-  <!-- Motor Isolado Oficial v3.7 + Alimentador Nuvem 15s v2.4 + Descompactador ZIP -->
+  <!-- Motor Isolado Oficial v3.7 + Alimentador Nuvem 15s v2.5 + Descompactador ZIP -->
   <script src="./js/backtest-engine.js?v=3.7"></script>
-  <script src="./js/cloud-sync.js?v=2.4"></script>
+  <script src="./js/cloud-sync.js?v=2.5"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -2159,7 +2159,7 @@
       showToast('⏳ Carregando módulo js/cloud-sync.js...', 'info');
       const loaded = await new Promise((resolve) => {
         const sc = document.createElement('script');
-        sc.src = `./js/cloud-sync.js?v=2.4&t=${Date.now()}`;
+        sc.src = `./js/cloud-sync.js?v=2.5&t=${Date.now()}`;
         sc.onload = () => resolve(Boolean(window.EncryptosCloudSync));
         sc.onerror = () => resolve(false);
         document.head.appendChild(sc);
