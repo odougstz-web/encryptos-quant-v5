@@ -1,5 +1,5 @@
 /**
- * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.5 Universal Feeder)
+ * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.6 Universal Feeder)
  * Zero Build Step | Zero API Paga | Compatível com Safari iOS & PC
  *
  * Alimenta automaticamente TODO o ecossistema a cada 15s + Stream SSE em tempo real:
@@ -60,7 +60,6 @@
     if (!rawUrl || typeof rawUrl !== 'string') return '';
     let u = rawUrl.trim();
 
-    // 1. Se colou o bloco firebaseConfig inteiro, extrai databaseURL, projectId ou authDomain automaticamente
     const dbUrlField = u.match(/databaseURL\s*:\s*["']([^"']+)["']/i);
     if (dbUrlField && dbUrlField[1]) {
       u = dbUrlField[1].trim();
@@ -77,7 +76,6 @@
 
     u = u.replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
 
-    // 2. Se colou qualquer link da barra de endereços do Console do Firebase
     const consoleDbMatch = u.match(/console\.firebase\.google\.com\/.*\/database\/([a-zA-Z0-9-]+)(?:\/|$)/i);
     if (consoleDbMatch && consoleDbMatch[1] && consoleDbMatch[1].toLowerCase() !== 'data') {
       return `https://${consoleDbMatch[1]}.firebaseio.com`;
@@ -87,7 +85,6 @@
       return `https://${consoleProjMatch[1]}-default-rtdb.firebaseio.com`;
     }
 
-    // 3. Se digitou apenas o ID do projeto (ex: meu-projeto-12345)
     if (/^[a-z][a-z0-9-]{3,36}$/i.test(u) && !u.includes('.')) {
       const slug = u.toLowerCase().replace(/-default-rtdb$/, '');
       return `https://${slug}-default-rtdb.firebaseio.com`;
@@ -293,14 +290,12 @@
     let workingUrl = cleanInput;
 
     for (const candUrl of candidates) {
-      // Testa SEMPRE com ignoreEnabled: true para nunca travar caso o botão estivesse em OFF
       let attempt = await cloudRequestDetailed('standardized_latest', 'GET', null, {
         dbUrl: candUrl,
         authSecret: secretToUse,
         ignoreEnabled: true
       });
 
-      // Se o navegador preencheu uma senha salva por engano no campo Secret e gerou 401, retesta sem token
       if ((attempt.status === 401 || attempt.status === 403) && secretToUse) {
         const retryNoAuth = await cloudRequestDetailed('standardized_latest', 'GET', null, {
           dbUrl: candUrl,
@@ -678,6 +673,7 @@
           format: saved.format || 'compacted',
           source: saved.source || 'Cache Nuvem'
         };
+        state.lastBatchTs = Number(saved.ts || 0);
         if (typeof window !== 'undefined') {
           window.__ENCRYPTOS_CLOUD_LATEST__ = { ...state.latestMeta, coins: saved.coins };
         }
@@ -975,7 +971,7 @@
       modal.innerHTML = `
         <div class="w-full max-w-lg bg-[#11161d] border border-[#38bdf8]/50 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-[#edf2f7]">
           <div class="flex items-center justify-between border-b border-[#202938] pb-2.5">
-            <span class="font-extrabold text-[#38bdf8]">☁️ Alimentação Nuvem v2.5 (Scanner + Chart + Motor IA)</span>
+            <span class="font-extrabold text-[#38bdf8]">☁️ Alimentação Nuvem v2.6 (Scanner + Chart + Motor IA)</span>
             <button id="eq-cloud-close" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] hover:text-white">✕</button>
           </div>
 
@@ -1125,7 +1121,7 @@
     fetchCollectorHeartbeat().then(() => {
       const box = document.getElementById('eq-cloud-hb-box');
       if (box) box.innerHTML = renderHeartbeatBoxHtml();
-    });
+    }).catch(() => {});
   }
 
   /* =========================================================================
@@ -1137,6 +1133,7 @@
 
     hydrateBatchFromLocalStorageCache();
     ensureHeaderCloudButton();
+    updateCloudBadgeUI();
 
     const isChartPage = Boolean(document.getElementById('tv-chart-mount') || /\/chart\.html/i.test(window.location.pathname || ''));
 
@@ -1197,11 +1194,24 @@
         checkActiveCoin(true);
       }
     });
+
     window.addEventListener('focus', () => {
+      if (!isConfigured()) return;
       pullStandardizedBatchFromCloud(false);
+      if (isChartPage) checkActiveCoin(false);
+    });
+
+    if (isConfigured()) {
+      connectBatchRealtimeStream();
+      pullStandardizedBatchFromCloud(false);
+      fetchCollectorHeartbeat().then(() => updateCloudBadgeUI()).catch(() => {});
+      if (isChartPage) {
+        setTimeout(() => checkActiveCoin(true), 450);
+      }
+    }
+
     state.batchTimer = setInterval(async () => {
       if (document.hidden || !isConfigured()) return;
-      // Quando o EventSource em tempo real já está conectado, vigia apenas o heartbeat leve (0.2KB) p/ economizar banda do plano Spark
       if (state.batchStream && state.batchStream.readyState === 1 && state.lastBatchTs > 0) {
         const hb = await fetchCollectorHeartbeat();
         const remoteTs = Number(hb?.ts || 0);
@@ -1221,15 +1231,22 @@
   }
 
   if (typeof document !== 'undefined') {
+    const safeStart = () => {
+      try {
+        startLiveCloudWatcher();
+      } catch (err) {
+        console.error('[EncryptosCloudSync]', err);
+      }
+    };
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', startLiveCloudWatcher);
+      document.addEventListener('DOMContentLoaded', safeStart);
     } else {
-      startLiveCloudWatcher();
+      safeStart();
     }
   }
 
   return {
-    VERSION: '2.5.0',
+    VERSION: '2.6.0',
     CLOUD_CFG_KEY,
     CLOUD_LATEST_KEY,
     getConfig,
