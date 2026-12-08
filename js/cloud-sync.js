@@ -1,5 +1,5 @@
 /**
- * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.3 Universal Feeder)
+ * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.4 Universal Feeder)
  * Zero Build Step | Zero API Paga | Compatível com Safari iOS & PC
  *
  * Alimenta automaticamente TODO o ecossistema a cada 15s + Stream SSE em tempo real:
@@ -23,6 +23,7 @@
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const CLOUD_LATEST_KEY = 'eq_cloud_standardized_latest_v1';
   const CLOUD_ROLLING_KEY = 'eq_cloud_rolling_series_v1';
+  const EXAMPLE_PLACEHOLDER_HOST = 'encryptos-cloud-default-rtdb.firebaseio.com';
   const DEFAULT_FIREBASE_DB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   const DEFAULT_STALE_MS = 4 * 60 * 1000;
   const BATCH_POLL_MS = 15000;
@@ -58,12 +59,41 @@
 
   function sanitizeDbUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return '';
-    let u = rawUrl.trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
-    // Converte automaticamente caso o usuário tenha colado o link da barra do navegador do Console Firebase
-    const consoleMatch = u.match(/console\.firebase\.google\.com\/.*\/database\/([a-zA-Z0-9-]+)\/data/i);
-    if (consoleMatch && consoleMatch[1]) {
-      return `https://${consoleMatch[1]}.firebaseio.com`;
+    let u = rawUrl.trim();
+
+    // 1. Se colou o bloco firebaseConfig inteiro, extrai databaseURL, projectId ou authDomain automaticamente
+    const dbUrlField = u.match(/databaseURL\s*:\s*["']([^"']+)["']/i);
+    if (dbUrlField && dbUrlField[1]) {
+      u = dbUrlField[1].trim();
+    } else {
+      const projField = u.match(/projectId\s*:\s*["']([a-z0-9-]+)["']/i);
+      if (projField && projField[1]) {
+        return `https://${projField[1]}-default-rtdb.firebaseio.com`;
+      }
+      const authField = u.match(/authDomain\s*:\s*["']([a-z0-9-]+)\.firebaseapp\.com["']/i);
+      if (authField && authField[1]) {
+        return `https://${authField[1]}-default-rtdb.firebaseio.com`;
+      }
     }
+
+    u = u.replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+
+    // 2. Se colou qualquer link da barra de endereços do Console do Firebase
+    const consoleDbMatch = u.match(/console\.firebase\.google\.com\/.*\/database\/([a-zA-Z0-9-]+)(?:\/|$)/i);
+    if (consoleDbMatch && consoleDbMatch[1] && consoleDbMatch[1].toLowerCase() !== 'data') {
+      return `https://${consoleDbMatch[1]}.firebaseio.com`;
+    }
+    const consoleProjMatch = u.match(/console\.firebase\.google\.com\/.*\/project\/([a-zA-Z0-9-]+)(?:\/|$)/i);
+    if (consoleProjMatch && consoleProjMatch[1]) {
+      return `https://${consoleProjMatch[1]}-default-rtdb.firebaseio.com`;
+    }
+
+    // 3. Se digitou apenas o ID do projeto (ex: meu-projeto-12345)
+    if (/^[a-z][a-z0-9-]{3,36}$/i.test(u) && !u.includes('.')) {
+      const slug = u.toLowerCase().replace(/-default-rtdb$/, '');
+      return `https://${slug}-default-rtdb.firebaseio.com`;
+    }
+
     u = u.replace(/\/encryptos_v5.*$/i, '').replace(/\.json(?:\?.*)?$/i, '');
     if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
     try {
@@ -226,15 +256,17 @@
     const list = [];
     if (cleanUrl) list.push(cleanUrl);
     const m = String(cleanUrl || '').match(/^https?:\/\/([a-z0-9-]+?)(?:-default-rtdb)?\.(?:firebaseio\.com|(?:[a-z0-9-]+\.)?firebasedatabase\.app)$/i);
-    const projectSlug = m && m[1] ? m[1] : 'encryptos-cloud';
-    const extras = [
-      `https://${projectSlug}-default-rtdb.firebaseio.com`,
-      `https://${projectSlug}.firebaseio.com`,
-      `https://${projectSlug}-default-rtdb.europe-west1.firebasedatabase.app`,
-      `https://${projectSlug}-default-rtdb.asia-southeast1.firebasedatabase.app`
-    ];
-    for (const u of extras) {
-      if (!list.includes(u)) list.push(u);
+    const projectSlug = m && m[1] ? m[1] : '';
+    if (projectSlug) {
+      const extras = [
+        `https://${projectSlug}-default-rtdb.firebaseio.com`,
+        `https://${projectSlug}.firebaseio.com`,
+        `https://${projectSlug}-default-rtdb.europe-west1.firebasedatabase.app`,
+        `https://${projectSlug}-default-rtdb.asia-southeast1.firebasedatabase.app`
+      ];
+      for (const u of extras) {
+        if (!list.includes(u)) list.push(u);
+      }
     }
     return list;
   }
@@ -248,11 +280,10 @@
       state.cfg = prevCfg;
       return {
         ok: false,
-        reason: 'URL inválida. Copie o link da aba "Dados" do Realtime Database (termina em .firebaseio.com ou .firebasedatabase.app).'
+        reason: 'Formato não reconhecido. Cole o link do Realtime Database (.firebaseio.com / .firebasedatabase.app), o link da barra do seu Firebase Console ou o bloco firebaseConfig.'
       };
     }
 
-    // 1. Testa a URL informada e, se der bloqueio/404, varre automaticamente as regiões EUA, Europa e Ásia do projeto
     const candidates = buildCandidateDbUrls(cleanInput);
     let readRes = { ok: false, status: 0, data: null, errorText: '' };
     let workingUrl = cleanInput;
@@ -277,16 +308,19 @@
       return {
         ok: false,
         code: 401,
-        reason: `Banco encontrado em ${workingUrl}, mas bloqueado pelas Regras (HTTP 401). Toque em "📋 Copiar Regras", cole na aba "Regras" (Rules) do Firebase e clique em Publicar!`
+        reason: `Banco encontrado em ${workingUrl}, mas bloqueado pelas Regras (HTTP 401). Toque em "📋 2. Copiar Regras", cole na aba "Regras" (Rules) do Firebase e clique em Publicar!`
       };
     }
 
     if (!readRes.ok) {
       state.cfg = prevCfg;
+      const isExampleUrl = cleanInput.includes(EXAMPLE_PLACEHOLDER_HOST);
       return {
         ok: false,
         code: readRes.status,
-        reason: 'O Realtime Database ainda não foi ativado dentro do seu projeto Firebase! Toque no botão azul "🔗 1. Ativar Banco no Firebase" abaixo, clique em "Criar banco de dados" ➔ "Modo de teste" e copie o link gerado.'
+        reason: isExampleUrl
+          ? '⚠️ "encryptos-cloud-default-rtdb" é apenas o link fictício de exemplo! Apague esse campo e cole o MESMO link real do seu Firebase (ou o link da barra do navegador do seu Firebase Console) que você usou no Secret FIREBASE_DB_URL do GitHub.'
+          : `Nenhum Realtime Database ativo respondeu em ${cleanInput}. Confira se você criou o "Realtime Database" (e não apenas o Firestore) e cole o link exato do topo da aba Dados.`
       };
     }
 
@@ -294,7 +328,6 @@
     const inp = document.getElementById('eq-cloud-url-inp');
     if (inp) inp.value = workingUrl;
 
-    // 2. Testa a GRAVAÇÃO (PUT) para verificar se a fila bidirecional do Timeline também está aberta
     const pingPayload = { status: 'OK', testedAt: Date.now(), client: 'EncryptosQuantV5' };
     const writeRes = await cloudRequestDetailed('healthcheck', 'PUT', pingPayload);
 
@@ -913,7 +946,7 @@
       modal.innerHTML = `
         <div class="w-full max-w-lg bg-[#11161d] border border-[#38bdf8]/50 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-[#edf2f7]">
           <div class="flex items-center justify-between border-b border-[#202938] pb-2.5">
-            <span class="font-extrabold text-[#38bdf8]">☁️ Alimentação Nuvem 15s (Scanner + Chart + Motor IA)</span>
+            <span class="font-extrabold text-[#38bdf8]">☁️ Alimentação Nuvem v2.4 (Scanner + Chart + Motor IA)</span>
             <button id="eq-cloud-close" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] hover:text-white">✕</button>
           </div>
 
@@ -923,18 +956,27 @@
 
           <div class="space-y-2">
             <div>
-              <label class="block text-[10px] text-[#7c8b9e] mb-1">URL do seu Firebase Realtime Database (mesma do Secret FIREBASE_DB_URL)</label>
-              <input id="eq-cloud-url-inp" type="url" placeholder="https://encryptos-cloud-default-rtdb.firebaseio.com"
+              <label class="block text-[10px] text-[#7c8b9e] mb-1">Cole o link do seu Realtime Database, link do Console Firebase ou bloco firebaseConfig:</label>
+              <input id="eq-cloud-url-inp" type="text" placeholder="Cole aqui a sua FIREBASE_DB_URL real..."
                 class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#00d992] px-3 py-2 text-xs text-white outline-none select-text" />
             </div>
             <div>
               <label class="block text-[10px] text-[#7c8b9e] mb-1">Database Secret / Token (Opcional — deixe vazio no Modo Teste)</label>
+              <input id="eq-cloud-secret-inp" type="password" placeholder="Vazio no Modo Teste"
+                class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#38bdf8] px-3 py-1.5 text-xs text-white outline-none select-text" />
+            </div>
+            <label class="flex items-center gap-2 text-[10.5px] text-[#7c8b9e] pt-0.5 cursor-pointer">
+              <input id="eq-cloud-autoremote-chk" type="checkbox" checked class="accent-[#00d992]" />
+              <span>Solicitar Timeline 1m automaticamente ao abrir uma moeda no Chart</span>
+            </label>
+          </div>
+
           <div class="bg-[#090c10] border border-[#202938] rounded-xl p-2.5 space-y-2 text-[10.5px]">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[#7c8b9e]">Ainda não criou o banco dentro do projeto <strong class="text-white">encryptos-cloud</strong>?</span>
-              <a href="https://console.firebase.google.com/project/encryptos-cloud/database" target="_blank" rel="noopener"
+              <span class="text-[#7c8b9e]">Abra seu projeto no Firebase e copie o link da aba <strong class="text-white">Realtime Database ➔ Dados</strong>:</span>
+              <a href="https://console.firebase.google.com/" target="_blank" rel="noopener"
                 class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#00d992]/15 border border-[#00d992]/45 text-[#00d992] font-extrabold no-underline">
-                🔗 1. Ativar Banco no Firebase
+                🔗 1. Abrir Firebase
               </a>
             </div>
             <div class="flex items-center justify-between gap-2 border-t border-[#202938] pt-2">
@@ -1007,9 +1049,9 @@
         await requestRemoteTimelineHarvest(curSym, false);
       };
       document.getElementById('eq-cloud-save-test').onclick = async () => {
-        const urlVal = document.getElementById('eq-cloud-url-inp').value;
-        const secVal = document.getElementById('eq-cloud-secret-inp').value;
-        const autoRem = document.getElementById('eq-cloud-autoremote-chk').checked;
+        const urlVal = document.getElementById('eq-cloud-url-inp')?.value || '';
+        const secVal = document.getElementById('eq-cloud-secret-inp')?.value || '';
+        const autoRem = document.getElementById('eq-cloud-autoremote-chk')?.checked !== false;
         const msgBox = document.getElementById('eq-cloud-test-msg');
         msgBox.classList.remove('hidden');
         msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#38bdf8]/40 bg-[#38bdf8]/10 text-[#38bdf8]';
@@ -1032,9 +1074,13 @@
       };
     }
 
-    document.getElementById('eq-cloud-url-inp').value = state.cfg.dbUrl || DEFAULT_FIREBASE_DB_URL;
-    document.getElementById('eq-cloud-secret-inp').value = state.cfg.authSecret || '';
-    document.getElementById('eq-cloud-autoremote-chk').checked = state.cfg.autoRemoteRequest !== false;
+    const currentSavedUrl = state.cfg.dbUrl && !state.cfg.dbUrl.includes(EXAMPLE_PLACEHOLDER_HOST) ? state.cfg.dbUrl : '';
+    const urlInp = document.getElementById('eq-cloud-url-inp');
+    const secInp = document.getElementById('eq-cloud-secret-inp');
+    const autoChk = document.getElementById('eq-cloud-autoremote-chk');
+    if (urlInp) urlInp.value = currentSavedUrl;
+    if (secInp) secInp.value = state.cfg.authSecret || '';
+    if (autoChk) autoChk.checked = state.cfg.autoRemoteRequest !== false;
     document.getElementById('eq-cloud-test-msg')?.classList.add('hidden');
     const hbBox = document.getElementById('eq-cloud-hb-box');
     if (hbBox) hbBox.innerHTML = renderHeartbeatBoxHtml();
@@ -1148,7 +1194,7 @@
   }
 
   return {
-    VERSION: '2.3.0',
+    VERSION: '2.4.0',
     CLOUD_CFG_KEY,
     CLOUD_LATEST_KEY,
     getConfig,
