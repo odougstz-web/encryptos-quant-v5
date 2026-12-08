@@ -1,13 +1,12 @@
 /**
- * ETAPA 2 — RADAR AUTOMÁTICO EM LOOP & AUTO-PAPERBOT (js/auto-scanner-loop.js)
+ * ETAPA 2 — RADAR AUTOMÁTICO EM LOOP & AUTO-PAPERBOT v2.2 (js/auto-scanner-loop.js)
  * Zero dependências externas | Zero Build Step | Compatível com Safari iOS & GitHub Pages
  *
- * Responsabilidades:
- * 1. Roda em loop configurável (OFF / 1m / 3m / 5m) sobre o eAssets carregado e/ou top pares Binance USD-M.
- * 2. Avalia cada ativo no EncryptosBacktestEngine v2.0 (Ignição Pura + Compressão R3-R5 + CVD + BTC + Anti-Trap).
- * 3. Dispara automaticamente para o Paper Bot do index.html apenas sinais A+ (score >= 74, direto ou pré-ignição),
- *    respeitando o Guardião de Risco (disjuntor -1,5%, máx 3 trades/turno, pausa após 2 stops e anti-duplicidade).
- * 4. Emite evento customizado 'eq2:auto-signal' pronto para a Etapa 3 (Alertas Telegram).
+ * Novidades v2.2 (Integração com Cérebro Multi-Timeframe js/adaptive-tf-learner.js):
+ * 1. Auto-carrega ./js/adaptive-tf-learner.js sem precisar editar o index.html.
+ * 2. Opera cada moeda no seu PRÓPRIO Timeframe Campeão aprendido (ex: SOL em 15m, SUI em 5m, LINK em 1h, e 1m só quando aprovado pós-taxas).
+ * 3. Aplica a Estratégia & DNA específico que mais acertou no passado daquela moeda e valida a Assinatura dos Gains.
+ * 4. Pula automaticamente moedas marcadas em QUARENTENA (que deram prejuízo no Teste Cego OOS).
  */
 (function (root, factory) {
   'use strict';
@@ -23,12 +22,14 @@
 
   const DEFAULT_LOOP_CFG = Object.freeze({
     enabled: false,
-    intervalSec: 180,       // 180s (3m) padrão — seguro p/ Safari iOS e rate-limit
-    tf: '5m',
+    intervalSec: 180,          // 180s (3m) padrão — seguro p/ Safari iOS e rate-limit
+    tf: '15m',                 // Fallback inteligente p/ moedas ainda não treinadas (15m > 5m >> 1m)
     candleLimit: 240,
-    autoOpenPaperBot: true, // Abre no Paper Bot respeitando o Guardião de Risco
-    minScoreAPlus: 74,      // Score mínimo de Ignição Pura A+
-    maxCoinsPerCycle: 18,   // Limite por ciclo p/ não sobrecarregar o celular
+    useLearnedProfiles: true,  // Usa o Melhor Timeframe + Estratégia aprendidos p/ cada moeda!
+    skipQuarantinedCoins: true,// Ignora moedas reprovadas em todos os TFs no Teste Cego OOS
+    autoOpenPaperBot: true,    // Abre no Paper Bot respeitando o Guardião de Risco
+    minScoreAPlus: 74,         // Score mínimo de Ignição Pura A+
+    maxCoinsPerCycle: 18,      // Limite por ciclo p/ não sobrecarregar o celular
     dedupeWindowMs: 45 * 60 * 1000 // Evita reabrir a mesma moeda em 45 min
   });
 
@@ -55,10 +56,6 @@
     return plan.entry >= 100 ? Number(qty.toFixed(3)) : plan.entry >= 1 ? Number(qty.toFixed(2)) : Math.round(qty);
   }
 
-  /**
-   * Avalia se uma vela ou feature específica já está em estado de exaustão
-   * (esticamento tardio após sequência de velas, RSI elevado ou distância excessiva da base).
-   */
   function isExhaustionContext(sample, exhaustionWindowBars = DEFAULT_EXHAUSTION_WINDOW_BARS) {
     if (!sample || typeof sample !== 'object') return false;
     const win = Math.max(2, Number(exhaustionWindowBars) || DEFAULT_EXHAUSTION_WINDOW_BARS);
@@ -75,8 +72,9 @@
   function formatHitSummaryLine(hit) {
     if (!hit || !hit.plan) return '';
     const p = hit.plan;
+    const learnedTag = hit.learnedProfileUsed ? ` [🧠 TF Campeão ${String(hit.tf).toUpperCase()} · Conf ${hit.learnedConfidence}%]` : '';
     return [
-      `🚀 ${hit.symbol} (${p.side} • ${String(hit.tf || '5m').toUpperCase()})`,
+      `🚀 ${hit.symbol} (${p.side} • ${String(hit.tf || '15m').toUpperCase()})${learnedTag}`,
       `Score A+: ${hit.score}/100 | Lote ref: ${hit.indicativeQty || 0}`,
       `Entrada: ${p.entry} | Stop: ${p.stop} | Liq1(BE): ${p.liq1 ?? '--'} | Surf: ${p.target ?? '--'}`,
       `Tese: ${hit.strategyName || 'Ignição Pura'}`
@@ -133,7 +131,8 @@
       this.lastSkippedCooldown = 0;
       this.lastSkippedGuard = 0;
       this.lastSkippedExhaustion = 0;
-      this.lastTriggeredMap = new Map(); // symbol -> timestamp
+      this.lastSkippedQuarantine = 0;
+      this.lastTriggeredMap = new Map();
       this.recentHits = [];
       this.auditLog = [];
     }
@@ -150,6 +149,7 @@
         lastSkippedCooldown: this.lastSkippedCooldown,
         lastSkippedGuard: this.lastSkippedGuard,
         lastSkippedExhaustion: this.lastSkippedExhaustion,
+        lastSkippedQuarantine: this.lastSkippedQuarantine,
         recentHits: this.recentHits.slice(0, 10),
         auditLog: this.auditLog.slice(0, 15)
       };
@@ -197,7 +197,8 @@
       const next = !this.cfg.enabled;
       this.updateConfig({ enabled: next });
       if (next) {
-        this._pushAudit(`Radar automático ligado (${this.cfg.tf.toUpperCase()} a cada ${this.cfg.intervalSec}s).`, 'ok');
+        const modeTxt = this.cfg.useLearnedProfiles !== false ? 'Multi-TF Adaptativo por Moeda' : this.cfg.tf.toUpperCase();
+        this._pushAudit(`Radar automático ligado (${modeTxt} a cada ${this.cfg.intervalSec}s).`, 'ok');
         this.runCycleNow(true);
       } else {
         this._pushAudit('Radar automático pausado pelo usuário.', 'info');
@@ -231,13 +232,32 @@
     }
 
     _pickCandidateSymbols(bridge) {
+      const learner = typeof globalThis !== 'undefined' ? globalThis.EncryptosAdaptiveLearner : null;
+      const useLearned = this.cfg.useLearnedProfiles !== false && Boolean(learner);
+      const skipQuar = this.cfg.skipQuarantinedCoins !== false && Boolean(learner);
+
       const out = [];
       const validAssets = Array.isArray(bridge?.validAssets) ? bridge.validAssets : [];
 
-      // Prioriza moedas com maior score de Ignição Pura no snapshot atual do eAssets (exclui exaustão)
+      // Ordena somando o Score Ao Vivo do Scanner + Bônus de Confiança da Memória Aprendida da Moeda!
       const rankedFromSnap = validAssets
-        .filter((a) => a && a.symbol && a.symbol !== 'BTCUSDT' && !isExhaustionContext(a, this.exhaustionWindowBars))
-        .sort((a, b) => (b.ignitionLong || 0) - (a.ignitionLong || 0))
+        .filter((a) => {
+          if (!a || !a.symbol || a.symbol === 'BTCUSDT') return false;
+          if (isExhaustionContext(a, this.exhaustionWindowBars)) return false;
+          const sym = normSym(a.symbol);
+          if (skipQuar && learner.isQuarantined(sym)) {
+            this.lastSkippedQuarantine += 1;
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          const profA = useLearned ? learner.getApprovedProfile(a.symbol) : null;
+          const profB = useLearned ? learner.getApprovedProfile(b.symbol) : null;
+          const scoreA = (a.ignitionLong || 0) + (profA ? (profA.confidence || 60) * 0.22 : 0);
+          const scoreB = (b.ignitionLong || 0) + (profB ? (profB.confidence || 60) * 0.22 : 0);
+          return scoreB - scoreA;
+        })
         .slice(0, this.cfg.maxCoinsPerCycle)
         .map((a) => normSym(a.symbol));
 
@@ -245,10 +265,21 @@
         if (!out.includes(s)) out.push(s);
       }
 
-      // Completa com pares líquidos caso o snapshot não tenha itens suficientes
-      const fallbackPool = ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', '1000PEPEUSDT'];
+      // Inclui também moedas A+ já aprendidas na memória caso o snapshot demo seja curto
+      if (useLearned && out.length < this.cfg.maxCoinsPerCycle) {
+        const learnedSum = learner.getSummaryStats?.();
+        for (const p of learnedSum?.profiles || []) {
+          if (out.length >= this.cfg.maxCoinsPerCycle) break;
+          if (p.status !== 'QUARANTINE' && !out.includes(p.symbol)) {
+            out.push(p.symbol);
+          }
+        }
+      }
+
+      const fallbackPool = ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'BNBUSDT'];
       for (const s of fallbackPool) {
         if (out.length >= this.cfg.maxCoinsPerCycle) break;
+        if (skipQuar && learner.isQuarantined(s)) continue;
         if (!out.includes(s)) out.push(s);
       }
       return out.slice(0, this.cfg.maxCoinsPerCycle);
@@ -264,6 +295,9 @@
       }
       if (this.runningCycle) return [];
 
+      const learner = typeof globalThis !== 'undefined' ? globalThis.EncryptosAdaptiveLearner : null;
+      const useLearned = this.cfg.useLearnedProfiles !== false && Boolean(learner);
+
       const bridge = this.getBridge();
       const startedAt = Date.now();
       this.runningCycle = true;
@@ -273,27 +307,46 @@
       this.lastSkippedCooldown = 0;
       this.lastSkippedGuard = 0;
       this.lastSkippedExhaustion = 0;
+      this.lastSkippedQuarantine = 0;
       this._notifyUi();
 
       const foundSignals = [];
-      const tf = this.cfg.tf || '5m';
+      const fallbackTf = this.cfg.tf || '15m';
       const lim = Number(this.cfg.candleLimit) || 240;
+      const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
+
+      // Cache de candles do BTC por timeframe no mesmo ciclo (evita baixar BTC repetido!)
+      const btcCandlesCacheByTf = new Map();
+      const getBtcForTf = async (targetTf) => {
+        if (btcCandlesCacheByTf.has(targetTf)) return btcCandlesCacheByTf.get(targetTf);
+        const raw = await fetchJsonSafe(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${targetTf}&limit=${lim}`);
+        const mapped = Array.isArray(raw) ? raw.map(mapKline) : [];
+        btcCandlesCacheByTf.set(targetTf, mapped);
+        return mapped;
+      };
 
       try {
         const candidates = this._pickCandidateSymbols(bridge);
-        const btcRaw = await fetchJsonSafe(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=${lim}`);
-        const btcCandles = Array.isArray(btcRaw) ? btcRaw.map(mapKline) : [];
-
-        const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
-        const derivPeriod = periodMap[tf] || '5m';
-        const savedDna = engine.loadSavedDnaSpecs ? engine.loadSavedDnaSpecs() : [];
+        const baseSavedDna = engine.loadSavedDnaSpecs ? engine.loadSavedDnaSpecs() : [];
         const panelMaster = engine.getGlobalPanelStrategy ? engine.getGlobalPanelStrategy() : null;
 
         for (const sym of candidates) {
           if (document.hidden && !manual) break;
 
-          const [klRaw, oiRaw, lsrRaw] = await Promise.all([
-            fetchJsonSafe(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${lim}`),
+          // Consulta o Timeframe Campeão e Estratégia aprendida especificamente para esta moeda!
+          const learnedProf = useLearned ? learner.getApprovedProfile(sym) : null;
+          let coinTf = learnedProf?.bestTf || fallbackTf;
+
+          // Proteção extra: nunca roda 1m às cegas em moeda não aprovada explicitamente para 1m!
+          if (coinTf === '1m' && (!learnedProf || learnedProf.bestTf !== '1m')) {
+            coinTf = '5m';
+          }
+
+          const derivPeriod = periodMap[coinTf] || '15m';
+
+          const [btcCandles, klRaw, oiRaw, lsrRaw] = await Promise.all([
+            getBtcForTf(coinTf),
+            fetchJsonSafe(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${coinTf}&limit=${lim}`),
             fetchJsonSafe(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=120`),
             fetchJsonSafe(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${derivPeriod}&limit=120`)
           ]);
@@ -310,11 +363,17 @@
             ? lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.value))
             : [];
 
+          // Injeta o DNA aprendido da própria moeda na lista de candidatos do motor
+          const coinDnaList = [...baseSavedDna];
+          if (learnedProf?.dnaSpec && !coinDnaList.some((d) => d.id === learnedProf.dnaSpec.id)) {
+            coinDnaList.unshift(learnedProf.dnaSpec);
+          }
+
           let opt = null;
           try {
             opt = engine.runFullOptimization({
               symbol: sym,
-              tf,
+              tf: coinTf,
               mode: 'IGNITION_LONG',
               candles,
               btcCandles: sym === 'BTCUSDT' ? candles : btcCandles,
@@ -323,12 +382,12 @@
               fundingRate: bridge?.getFundingRate?.(sym) ?? null,
               eassetsSnapshot: bridge?.getRawAsset?.(sym) || null,
               timelineRows: bridge?.getTimelineRows?.(sym) || null,
-              savedDnaSpecs: savedDna,
+              savedDnaSpecs: coinDnaList,
+              forceStrategyId: (!panelMaster && learnedProf) ? (learnedProf.dnaSpec?.id || learnedProf.rawStrategyId) : undefined,
               usePanelMaster: Boolean(panelMaster)
             });
           } catch (err) {
             this._pushAudit(`Erro ao avaliar ${sym}: ${err?.message || 'falha no motor'}`, 'warn');
-            if (manual) bridge?.toast?.(`⚠️ Erro no motor (${sym}): ${err?.message || 'verifique js/backtest-engine.js'}`, 'error');
             continue;
           }
 
@@ -341,12 +400,19 @@
             continue;
           }
 
+          // Checa aderência à Assinatura Histórica dos Gains aprendida para esta moeda
+          const sigAlign = (learnedProf && learner?.evaluateSignatureAlignment)
+            ? learner.evaluateSignatureAlignment(sym, lastFeat)
+            : { matched: false, score: 50, details: [] };
+
+          const effectiveScore = Math.min(100, Math.round((lv?.scoreLong || 0) + (sigAlign.matched ? 4 : 0)));
+
           const isQualified = Boolean(
             opt?.ok &&
             lv &&
             plan &&
-            (lv.scoreLong || 0) >= this.cfg.minScoreAPlus &&
-            (lv.directTrigger || (lv.scoreLong || 0) >= 80)
+            effectiveScore >= this.cfg.minScoreAPlus &&
+            (lv.directTrigger || (effectiveScore >= 80 && sigAlign.matched))
           );
 
           if (!isQualified) continue;
@@ -365,13 +431,16 @@
             id: `${sym}_${Date.now()}`,
             cycleNumber: this.cycleCount,
             symbol: sym,
-            tf,
-            score: lv.scoreLong,
-            isAPlus: Boolean(lv.isAPlus),
+            tf: coinTf,
+            learnedProfileUsed: Boolean(learnedProf),
+            learnedConfidence: learnedProf?.confidence || null,
+            signatureMatched: sigAlign.matched,
+            score: effectiveScore,
+            isAPlus: Boolean(lv.isAPlus || sigAlign.matched),
             directTrigger: Boolean(lv.directTrigger),
             exhaustionWindowBars: this.exhaustionWindowBars,
             strategyName: lv.strategyName,
-            reasons: lv.reasons || [],
+            reasons: [...(lv.reasons || []), ...(sigAlign.details || [])],
             plan,
             indicativeQty,
             formattedSummary: '',
@@ -382,14 +451,15 @@
           foundSignals.push(hit);
           this.recentHits.unshift(hit);
           if (this.recentHits.length > MAX_RECENT_HITS) this.recentHits.pop();
-          this._pushAudit(`🚀 ${sym} (${plan.side} · Score ${lv.scoreLong} · Q:${indicativeQty})`, 'ok');
+          this._pushAudit(
+            `🚀 ${sym} [${coinTf.toUpperCase()}${learnedProf ? ' 🧠' : ''}] (${plan.side} · Score ${effectiveScore} · Q:${indicativeQty})`,
+            'ok'
+          );
 
-          // Dispara evento para futura conexão com Telegram (Etapa 3)
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('eq2:auto-signal', { detail: hit }));
           }
 
-          // Aciona o Paper Bot respeitando o Guardião de Risco
           if (this.cfg.autoOpenPaperBot && typeof bridge?.dispatchToPaperBot === 'function') {
             const dispatched = bridge.dispatchToPaperBot(hit);
             if (dispatched === false) {
@@ -401,17 +471,18 @@
 
         this.lastCycleDurationMs = Date.now() - startedAt;
         if (!foundSignals.length) {
+          const quarTxt = this.lastSkippedQuarantine > 0 ? ` (${this.lastSkippedQuarantine} em quarentena)` : '';
           this._pushAudit(
-            `Ciclo #${this.cycleCount} ${tf.toUpperCase()} (${(this.lastCycleDurationMs / 1000).toFixed(1)}s): ${this.lastEvaluatedCount} pares, nenhum A+ (≥${this.cfg.minScoreAPlus}).`,
+            `Ciclo #${this.cycleCount} (${(this.lastCycleDurationMs / 1000).toFixed(1)}s): ${this.lastEvaluatedCount} pares no seu TF campeão${quarTxt}, nenhum A+ (≥${this.cfg.minScoreAPlus}).`,
             'info'
           );
         }
 
         if (manual) {
           if (foundSignals.length) {
-            bridge?.toast?.(`🤖 Radar Loop: ${foundSignals.length} sinal(is) A+ encontrado(s)!`, 'success');
+            bridge?.toast?.(`🤖 Radar Multi-TF: ${foundSignals.length} sinal(is) A+ encontrado(s)!`, 'success');
           } else {
-            bridge?.toast?.(`🤖 Radar Loop varreu ${this.lastEvaluatedCount} moedas: nenhum sinal A+ (≥${this.cfg.minScoreAPlus}) agora.`, 'info');
+            bridge?.toast?.(`🤖 Radar Multi-TF varreu ${this.lastEvaluatedCount} moedas nos seus TFs campeões: nenhum A+ agora.`, 'info');
           }
         }
 
@@ -424,8 +495,26 @@
     }
   }
 
+  // Auto-carrega o Cérebro Multi-TF (./js/adaptive-tf-learner.js) dentro do index.html sem exigir edição no HTML!
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const ensureLearnerLoaded = () => {
+      setTimeout(() => {
+        if (window.EncryptosAdaptiveLearner) return;
+        const sc = document.createElement('script');
+        sc.src = './js/adaptive-tf-learner.js?v=1.0';
+        sc.async = true;
+        (document.head || document.documentElement).appendChild(sc);
+      }, 320);
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', ensureLearnerLoaded);
+    } else {
+      ensureLearnerLoaded();
+    }
+  }
+
   return {
-    VERSION: '2.1.0-loop',
+    VERSION: '2.2.0-adaptive-tf',
     DEFAULT_LOOP_CFG,
     DEFAULT_EXHAUSTION_WINDOW_BARS,
     AutoScannerLoopController,
