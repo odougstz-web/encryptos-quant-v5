@@ -1,5 +1,5 @@
 /**
- * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.1 Universal Feeder)
+ * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.2 Universal Feeder)
  * Zero Build Step | Zero API Paga | Compatível com Safari iOS & PC
  *
  * Alimenta automaticamente TODO o ecossistema a cada 15s + Stream SSE em tempo real:
@@ -58,12 +58,18 @@
 
   function sanitizeDbUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return '';
-    let u = rawUrl.trim().replace(/\/+$/, '');
-    u = u.replace(/\/encryptos_v5.*$/i, '').replace(/\.json$/i, '');
+    let u = rawUrl.trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+    // Converte automaticamente caso o usuário tenha colado o link da barra do navegador do Console Firebase
+    const consoleMatch = u.match(/console\.firebase\.google\.com\/.*\/database\/([a-zA-Z0-9-]+)\/data/i);
+    if (consoleMatch && consoleMatch[1]) {
+      return `https://${consoleMatch[1]}.firebaseio.com`;
+    }
+    u = u.replace(/\/encryptos_v5.*$/i, '').replace(/\.json(?:\?.*)?$/i, '');
     if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
     try {
       const parsed = new URL(u);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+      if (parsed.hostname.includes('console.firebase.google.com')) return '';
       return parsed.origin + parsed.pathname.replace(/\/+$/, '');
     } catch (_) {
       return '';
@@ -181,9 +187,9 @@
   /* =========================================================================
    * 2. CLIENTE REST PURO (GET / PUT / PATCH SEM SDK EXTERNO)
    * ========================================================================= */
-  async function cloudRequest(path, method = 'GET', bodyObj = null) {
+  async function cloudRequestDetailed(path, method = 'GET', bodyObj = null) {
     const url = buildEndpoint(path);
-    if (!url) return null;
+    if (!url) return { ok: false, status: 0, data: null, errorText: 'URL vazia' };
     try {
       const opts = {
         method,
@@ -194,11 +200,26 @@
         opts.body = JSON.stringify(bodyObj);
       }
       const res = await fetch(url, opts);
-      if (!res.ok) return null;
-      return await res.json();
-    } catch (_) {
-      return null;
+      const rawTxt = await res.text().catch(() => '');
+      let parsed = null;
+      try { parsed = rawTxt ? JSON.parse(rawTxt) : null; } catch (_) {}
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          data: parsed,
+          errorText: (parsed && parsed.error) ? String(parsed.error) : rawTxt.slice(0, 140)
+        };
+      }
+      return { ok: true, status: res.status, data: parsed, errorText: '' };
+    } catch (err) {
+      return { ok: false, status: 0, data: null, errorText: String(err?.message || 'CORS / Rede') };
     }
+  }
+
+  async function cloudRequest(path, method = 'GET', bodyObj = null) {
+    const res = await cloudRequestDetailed(path, method, bodyObj);
+    return res.ok ? res.data : null;
   }
 
   async function testCloudConnection(customUrl, customSecret) {
@@ -208,20 +229,44 @@
 
     if (!state.cfg.dbUrl) {
       state.cfg = prevCfg;
-      return { ok: false, reason: 'Informe a URL do seu Firebase Realtime Database.' };
+      return {
+        ok: false,
+        reason: 'URL inválida. Copie o link da aba "Dados" do Realtime Database (termina em .firebaseio.com ou .firebasedatabase.app).'
+      };
     }
 
-    const pingPayload = { status: 'OK', testedAt: Date.now(), client: 'EncryptosQuantV5' };
-    const writeRes = await cloudRequest('healthcheck', 'PUT', pingPayload);
-    if (!writeRes || writeRes.status !== 'OK') {
+    // 1. Testa primeiro a LEITURA (GET), que é o que o site precisa para receber as 50 moedas a cada 15s
+    const readRes = await cloudRequestDetailed('standardized_latest', 'GET');
+
+    if (readRes.status === 401 || readRes.status === 403 || /permission denied/i.test(readRes.errorText)) {
       state.cfg = prevCfg;
       return {
         ok: false,
-        reason: 'Falha ao gravar. Verifique se a URL termina em firebaseio.com / firebasedatabase.app e se as Regras (Rules) permitem leitura/escrita.'
+        code: 401,
+        reason: 'Permissão negada pelas Regras do Firebase (HTTP 401). No Firebase ➔ Realtime Database ➔ aba "Regras" (Rules), toque em "📋 Copiar Regras" abaixo, cole lá e clique em Publicar!'
       };
     }
+
+    if (!readRes.ok) {
+      state.cfg = prevCfg;
+      return {
+        ok: false,
+        code: readRes.status,
+        reason: `Banco não encontrado nessa URL (${readRes.status ? 'HTTP ' + readRes.status : 'Banco inexistente ou bloqueio CORS'}). No Firebase Console, clique em "Realtime Database" ➔ "Criar banco de dados" e copie o link que aparece no topo da aba Dados.`
+      };
+    }
+
+    // 2. Testa a GRAVAÇÃO (PUT) apenas para verificar se a fila bidirecional do Timeline também está aberta
+    const pingPayload = { status: 'OK', testedAt: Date.now(), client: 'EncryptosQuantV5' };
+    const writeRes = await cloudRequestDetailed('healthcheck', 'PUT', pingPayload);
+
     saveConfig({ dbUrl: state.cfg.dbUrl, authSecret: state.cfg.authSecret, enabled: true });
-    return { ok: true, ts: writeRes.testedAt };
+    return {
+      ok: true,
+      readOnly: !writeRes.ok,
+      hasData: Boolean(readRes.data),
+      ts: Date.now()
+    };
   }
 
   /* =========================================================================
@@ -854,6 +899,13 @@
             </label>
           </div>
 
+          <div class="bg-[#090c10] border border-[#202938] rounded-xl p-2.5 flex items-center justify-between gap-2 text-[10.5px]">
+            <span class="text-[#7c8b9e]">Se der erro de Regras (401), cole isto na aba <strong class="text-white">Regras (Rules)</strong> do Firebase:</span>
+            <button id="eq-cloud-copy-rules" type="button" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#38bdf8] font-bold">
+              📋 Copiar Regras
+            </button>
+          </div>
+
           <div id="eq-cloud-test-msg" class="hidden rounded-xl px-3 py-2 text-[10.5px] border"></div>
 
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -878,6 +930,13 @@
         if (ev.target === modal) closeCloudModal();
       });
       document.getElementById('eq-cloud-close').onclick = closeCloudModal;
+      document.getElementById('eq-cloud-copy-rules').onclick = () => {
+        const rulesJson = '{\n  "rules": {\n    ".read": true,\n    ".write": true\n  }\n}';
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(rulesJson).catch(() => {});
+        }
+        notifyToast('📋 Regras copiadas! Cole na aba Regras (Rules) do Realtime Database e clique em Publicar.', 'success');
+      };
       document.getElementById('eq-cloud-disable').onclick = () => {
         saveConfig({ enabled: false });
         closeCloudModal();
@@ -896,7 +955,7 @@
           notifyToast(`☁️ ${res.coinCount} moedas sincronizadas da Nuvem!`, 'success');
           closeCloudModal();
         } else {
-          notifyToast('⚠️ Nenhum pacote em standardized_latest ainda. Confira a URL do Firebase.', 'error');
+          notifyToast('⚠️ Nenhum pacote em standardized_latest ainda. Confira as Regras/URL do Firebase.', 'error');
         }
       };
       document.getElementById('eq-cloud-pull-now').onclick = async () => {
@@ -915,15 +974,18 @@
         const msgBox = document.getElementById('eq-cloud-test-msg');
         msgBox.classList.remove('hidden');
         msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#38bdf8]/40 bg-[#38bdf8]/10 text-[#38bdf8]';
-        msgBox.textContent = '⏳ Conectando ao Firebase e puxando as 50 moedas...';
+        msgBox.textContent = '⏳ Testando conexão com seu Firebase e buscando as 50 moedas...';
 
         const res = await testCloudConnection(urlVal, secVal);
         if (res.ok) {
           saveConfig({ autoRemoteRequest: autoRem, enabled: true });
           const batchRes = await pullStandardizedBatchFromCloud(true);
           msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#00d992]/40 bg-[#00d992]/10 text-[#00d992]';
-          msgBox.textContent = `✅ Conectado! ${batchRes.coinCount || 0} moedas carregadas da nuvem.`;
-          setTimeout(closeCloudModal, 900);
+          const modeNote = res.readOnly ? ' (Modo Leitura)' : '';
+          msgBox.textContent = batchRes.coinCount > 0
+            ? `✅ Conectado${modeNote}! ${batchRes.coinCount} moedas carregadas ao vivo da nuvem.`
+            : `✅ Firebase conectado${modeNote}! Aguardando o próximo envio de 15s do coletor no GitHub Actions.`;
+          setTimeout(closeCloudModal, 1200);
         } else {
           msgBox.className = 'rounded-xl px-3 py-2 text-[10.5px] border border-[#ff4d6d]/40 bg-[#ff4d6d]/10 text-[#ff4d6d]';
           msgBox.textContent = `❌ ${res.reason}`;
@@ -1047,7 +1109,7 @@
   }
 
   return {
-    VERSION: '2.1.0',
+    VERSION: '2.2.0',
     CLOUD_CFG_KEY,
     CLOUD_LATEST_KEY,
     getConfig,
