@@ -1,5 +1,5 @@
 /**
- * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.2 Universal Feeder)
+ * MOTOR DE NUVEM GRATUITA EM TEMPO REAL — js/cloud-sync.js (v2.3 Universal Feeder)
  * Zero Build Step | Zero API Paga | Compatível com Safari iOS & PC
  *
  * Alimenta automaticamente TODO o ecossistema a cada 15s + Stream SSE em tempo real:
@@ -222,12 +222,29 @@
     return res.ok ? res.data : null;
   }
 
+  function buildCandidateDbUrls(cleanUrl) {
+    const list = [];
+    if (cleanUrl) list.push(cleanUrl);
+    const m = String(cleanUrl || '').match(/^https?:\/\/([a-z0-9-]+?)(?:-default-rtdb)?\.(?:firebaseio\.com|(?:[a-z0-9-]+\.)?firebasedatabase\.app)$/i);
+    const projectSlug = m && m[1] ? m[1] : 'encryptos-cloud';
+    const extras = [
+      `https://${projectSlug}-default-rtdb.firebaseio.com`,
+      `https://${projectSlug}.firebaseio.com`,
+      `https://${projectSlug}-default-rtdb.europe-west1.firebasedatabase.app`,
+      `https://${projectSlug}-default-rtdb.asia-southeast1.firebasedatabase.app`
+    ];
+    for (const u of extras) {
+      if (!list.includes(u)) list.push(u);
+    }
+    return list;
+  }
+
   async function testCloudConnection(customUrl, customSecret) {
     const prevCfg = { ...state.cfg };
-    if (customUrl !== undefined) state.cfg.dbUrl = sanitizeDbUrl(customUrl);
+    const cleanInput = customUrl !== undefined ? sanitizeDbUrl(customUrl) : state.cfg.dbUrl;
     if (customSecret !== undefined) state.cfg.authSecret = String(customSecret || '').trim();
 
-    if (!state.cfg.dbUrl) {
+    if (!cleanInput) {
       state.cfg = prevCfg;
       return {
         ok: false,
@@ -235,15 +252,32 @@
       };
     }
 
-    // 1. Testa primeiro a LEITURA (GET), que é o que o site precisa para receber as 50 moedas a cada 15s
-    const readRes = await cloudRequestDetailed('standardized_latest', 'GET');
+    // 1. Testa a URL informada e, se der bloqueio/404, varre automaticamente as regiões EUA, Europa e Ásia do projeto
+    const candidates = buildCandidateDbUrls(cleanInput);
+    let readRes = { ok: false, status: 0, data: null, errorText: '' };
+    let workingUrl = cleanInput;
+
+    for (const candUrl of candidates) {
+      state.cfg.dbUrl = candUrl;
+      const attempt = await cloudRequestDetailed('standardized_latest', 'GET');
+      if (attempt.ok || attempt.status === 401 || attempt.status === 403 || /permission denied/i.test(attempt.errorText)) {
+        readRes = attempt;
+        workingUrl = candUrl;
+        break;
+      }
+      if (!readRes.status && attempt.status) {
+        readRes = attempt;
+      }
+    }
 
     if (readRes.status === 401 || readRes.status === 403 || /permission denied/i.test(readRes.errorText)) {
       state.cfg = prevCfg;
+      const inp = document.getElementById('eq-cloud-url-inp');
+      if (inp && workingUrl) inp.value = workingUrl;
       return {
         ok: false,
         code: 401,
-        reason: 'Permissão negada pelas Regras do Firebase (HTTP 401). No Firebase ➔ Realtime Database ➔ aba "Regras" (Rules), toque em "📋 Copiar Regras" abaixo, cole lá e clique em Publicar!'
+        reason: `Banco encontrado em ${workingUrl}, mas bloqueado pelas Regras (HTTP 401). Toque em "📋 Copiar Regras", cole na aba "Regras" (Rules) do Firebase e clique em Publicar!`
       };
     }
 
@@ -252,17 +286,22 @@
       return {
         ok: false,
         code: readRes.status,
-        reason: `Banco não encontrado nessa URL (${readRes.status ? 'HTTP ' + readRes.status : 'Banco inexistente ou bloqueio CORS'}). No Firebase Console, clique em "Realtime Database" ➔ "Criar banco de dados" e copie o link que aparece no topo da aba Dados.`
+        reason: 'O Realtime Database ainda não foi ativado dentro do seu projeto Firebase! Toque no botão azul "🔗 1. Ativar Banco no Firebase" abaixo, clique em "Criar banco de dados" ➔ "Modo de teste" e copie o link gerado.'
       };
     }
 
-    // 2. Testa a GRAVAÇÃO (PUT) apenas para verificar se a fila bidirecional do Timeline também está aberta
+    state.cfg.dbUrl = workingUrl;
+    const inp = document.getElementById('eq-cloud-url-inp');
+    if (inp) inp.value = workingUrl;
+
+    // 2. Testa a GRAVAÇÃO (PUT) para verificar se a fila bidirecional do Timeline também está aberta
     const pingPayload = { status: 'OK', testedAt: Date.now(), client: 'EncryptosQuantV5' };
     const writeRes = await cloudRequestDetailed('healthcheck', 'PUT', pingPayload);
 
-    saveConfig({ dbUrl: state.cfg.dbUrl, authSecret: state.cfg.authSecret, enabled: true });
+    saveConfig({ dbUrl: workingUrl, authSecret: state.cfg.authSecret, enabled: true });
     return {
       ok: true,
+      url: workingUrl,
       readOnly: !writeRes.ok,
       hasData: Boolean(readRes.data),
       ts: Date.now()
@@ -890,20 +929,20 @@
             </div>
             <div>
               <label class="block text-[10px] text-[#7c8b9e] mb-1">Database Secret / Token (Opcional — deixe vazio no Modo Teste)</label>
-              <input id="eq-cloud-secret-inp" type="password" placeholder="Opcional"
-                class="w-full rounded-xl bg-[#090c10] border border-[#202938] focus:border-[#38bdf8] px-3 py-2 text-xs text-white outline-none select-text" />
+          <div class="bg-[#090c10] border border-[#202938] rounded-xl p-2.5 space-y-2 text-[10.5px]">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[#7c8b9e]">Ainda não criou o banco dentro do projeto <strong class="text-white">encryptos-cloud</strong>?</span>
+              <a href="https://console.firebase.google.com/project/encryptos-cloud/database" target="_blank" rel="noopener"
+                class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#00d992]/15 border border-[#00d992]/45 text-[#00d992] font-extrabold no-underline">
+                🔗 1. Ativar Banco no Firebase
+              </a>
             </div>
-            <label class="flex items-center gap-2 text-[11px] cursor-pointer pt-1">
-              <input id="eq-cloud-autoremote-chk" type="checkbox" class="accent-[#00d992]" />
-              <span>Solicitar Timeline 1m automaticamente ao robô na nuvem ao abrir moeda no gráfico</span>
-            </label>
-          </div>
-
-          <div class="bg-[#090c10] border border-[#202938] rounded-xl p-2.5 flex items-center justify-between gap-2 text-[10.5px]">
-            <span class="text-[#7c8b9e]">Se der erro de Regras (401), cole isto na aba <strong class="text-white">Regras (Rules)</strong> do Firebase:</span>
-            <button id="eq-cloud-copy-rules" type="button" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#38bdf8] font-bold">
-              📋 Copiar Regras
-            </button>
+            <div class="flex items-center justify-between gap-2 border-t border-[#202938] pt-2">
+              <span class="text-[#7c8b9e]">Se pedir permissão (401), cole na aba <strong class="text-white">Regras (Rules)</strong>:</span>
+              <button id="eq-cloud-copy-rules" type="button" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#38bdf8] font-bold">
+                📋 2. Copiar Regras
+              </button>
+            </div>
           </div>
 
           <div id="eq-cloud-test-msg" class="hidden rounded-xl px-3 py-2 text-[10.5px] border"></div>
@@ -1109,7 +1148,7 @@
   }
 
   return {
-    VERSION: '2.2.0',
+    VERSION: '2.3.0',
     CLOUD_CFG_KEY,
     CLOUD_LATEST_KEY,
     getConfig,
