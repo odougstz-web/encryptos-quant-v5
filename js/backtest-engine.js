@@ -2208,7 +2208,7 @@
     const ensureCloudFeederLoaded = () => {
       setTimeout(() => {
         if (window.EncryptosCloudSync) return;
-        const tryPaths = ['./js/cloud-sync.js?v=2.4', './js/Cloud-sync.js?v=2.4', './cloud-sync.js?v=2.4'];
+        const tryPaths = ['./js/cloud-sync.js?v=2.5', './js/Cloud-sync.js?v=2.5', './cloud-sync.js?v=2.5'];
         const loadNext = (idx) => {
           if (idx >= tryPaths.length || window.EncryptosCloudSync) return;
           const sc = document.createElement('script');
