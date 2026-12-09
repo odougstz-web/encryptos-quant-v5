@@ -1077,4 +1077,891 @@
 
     return {
       id: baseSpec.id && String(baseSpec.id).startsWith('SAVED__') ? baseSpec.id : canonicalId,
-      name: extra
+      name: extraMeta.customName || baseSpec.name || defaultName,
+      baseRuleId,
+      gateIds,
+      riskPid,
+      originSymbol: originSym ? normSym(originSym) : '',
+      originTf: extraMeta.tf || baseSpec.originTf || '15m',
+      winRate: stats?.winRate ?? baseSpec.winRate ?? null,
+      netReturnPct: stats?.netReturnPct ?? baseSpec.netReturnPct ?? null,
+      oosNetPct: stats?.oosNetPct ?? baseSpec.oosNetPct ?? null,
+      isSavedDna: true,
+      savedAt: Date.now()
+    };
+  }
+
+  function loadSavedDnaSpecs(storageKey = DEFAULT_CONFIG.dnaStorageKey) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        if (Array.isArray(saved)) return saved.filter((s) => s && s.baseRuleId && s.riskPid);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveStrategyToVault(strategyOrSpec, extraMeta = {}, storageKey = DEFAULT_CONFIG.dnaStorageKey) {
+    const spec = extractStrategySpec(strategyOrSpec, extraMeta);
+    if (!spec) return { ok: false, spec: null, list: loadSavedDnaSpecs(storageKey) };
+
+    const list = loadSavedDnaSpecs(storageKey);
+    const sigKey = `${spec.baseRuleId}|${(spec.gateIds || []).join(',')}|${spec.riskPid}`;
+    const filtered = list.filter((x) => {
+      const xSig = `${x.baseRuleId}|${(x.gateIds || []).join(',')}|${x.riskPid}`;
+      return x.id !== spec.id && xSig !== sigKey;
+    });
+    filtered.unshift(spec);
+    const trimmed = filtered.slice(0, 20);
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(storageKey, JSON.stringify(trimmed));
+      }
+      if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('eq:vault-updated', { detail: { saved: spec, list: trimmed } }));
+      }
+    } catch (_) {}
+    return { ok: true, spec, list: trimmed };
+  }
+
+  function saveDnaSpecToStorage(dnaSpec, storageKey = DEFAULT_CONFIG.dnaStorageKey) {
+    return saveStrategyToVault(dnaSpec, {}, storageKey).list;
+  }
+
+  function deleteStrategyFromVault(specId, storageKey = DEFAULT_CONFIG.dnaStorageKey) {
+    const list = loadSavedDnaSpecs(storageKey).filter((x) => x.id !== specId);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(storageKey, JSON.stringify(list));
+      }
+      const master = getGlobalPanelStrategy();
+      if (master && master.id === specId) clearGlobalPanelStrategy();
+      if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('eq:vault-updated', { detail: { deletedId: specId, list } }));
+      }
+    } catch (_) {}
+    return list;
+  }
+
+  function getGlobalPanelStrategy(masterKey = DEFAULT_CONFIG.panelMasterKey) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = JSON.parse(localStorage.getItem(masterKey) || 'null');
+        if (raw && raw.baseRuleId && raw.riskPid) return raw;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function setGlobalPanelStrategy(strategyOrSpecOrId, extraMeta = {}, masterKey = DEFAULT_CONFIG.panelMasterKey) {
+    let spec = null;
+    if (typeof strategyOrSpecOrId === 'string') {
+      spec = loadSavedDnaSpecs().find((x) => x.id === strategyOrSpecOrId) || null;
+    } else {
+      const savedRes = saveStrategyToVault(strategyOrSpecOrId, extraMeta);
+      spec = savedRes.spec;
+    }
+    if (!spec) return null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(masterKey, JSON.stringify(spec));
+      }
+      if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('eq:panel-master-changed', { detail: spec }));
+      }
+    } catch (_) {}
+    return spec;
+  }
+
+  function clearGlobalPanelStrategy(masterKey = DEFAULT_CONFIG.panelMasterKey) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(masterKey);
+      }
+      if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('eq:panel-master-changed', { detail: null }));
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  function exportVaultJson() {
+    return JSON.stringify({
+      version: '3.2',
+      exportedAt: new Date().toISOString(),
+      panelMaster: getGlobalPanelStrategy(),
+      strategies: loadSavedDnaSpecs()
+    }, null, 2);
+  }
+
+  function importVaultJson(rawText) {
+    try {
+      const parsed = typeof rawText === 'string' ? JSON.parse(rawText.trim()) : rawText;
+      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.strategies) ? parsed.strategies : []);
+      let imported = 0;
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const res = saveStrategyToVault(arr[i]);
+        if (res.ok) imported++;
+      }
+      if (parsed?.panelMaster?.baseRuleId) {
+        setGlobalPanelStrategy(parsed.panelMaster);
+      }
+      return { ok: imported > 0, count: imported, list: loadSavedDnaSpecs() };
+    } catch (_) {
+      return { ok: false, count: 0, list: loadSavedDnaSpecs() };
+    }
+  }
+
+  function buildStrategyFromDnaSpec(spec, rulesMap, riskMap) {
+    if (!spec) return null;
+    const baseRule = rulesMap.get(spec.baseRuleId);
+    const rp = riskMap.get(spec.riskPid);
+    if (!baseRule || !rp) return null;
+    const gates = (spec.gateIds || []).map((gid) => GATE_MAP.get(gid)).filter(Boolean);
+    const gatePart = gates.length ? gates.map((g) => g.id).join('_') : 'BASE';
+
+    return {
+      id: spec.id || `SAVED__${baseRule.id}__${gatePart}__${rp.pid}`,
+      ruleId: baseRule.id,
+      riskPid: rp.pid,
+      surfMode: rp.mode,
+      isRefined: gates.length > 0,
+      isSavedDna: Boolean(spec.isSavedDna),
+      dnaSpec: {
+        id: spec.id || `SAVED__${baseRule.id}__${gatePart}__${rp.pid}`,
+        name: spec.name || `⭐ ${baseRule.name}`,
+        baseRuleId: baseRule.id,
+        gateIds: gates.map((g) => g.id),
+        riskPid: rp.pid,
+        originSymbol: spec.originSymbol || '',
+        originTf: spec.originTf || '',
+        winRate: spec.winRate ?? null,
+        netReturnPct: spec.netReturnPct ?? null,
+        oosNetPct: spec.oosNetPct ?? null,
+        isSavedDna: Boolean(spec.isSavedDna)
+      },
+      name: spec.name || `⭐ ${baseRule.name}`,
+      riskLabel: rp.label,
+      stopLabel: rp.stopLabel,
+      rrLabel: rp.rrLabel,
+      isLongOnly: baseRule.isLongOnly,
+      tags: [...baseRule.tags, ...gates.map((g) => g.label)],
+      check: (f) => {
+        const side = baseRule.check(f);
+        if (!side) return null;
+        for (let i = 0; i < gates.length; i++) {
+          if (!gates[i].test(f, side)) return null;
+        }
+        return side;
+      },
+      calcLevels: (f, side, liveLiq) => mapPostEntryWaveLevels(f, side, liveLiq)
+    };
+  }
+
+  /* =========================================================================
+   * 6. SIMULADOR VELA A VELA v3.2 (MEGA WAVE RUNNER + CHANDELIER + WALK-FORWARD)
+   * ========================================================================= */
+  function simulateStrategy(strategy, features, customCfg = {}) {
+    const cfg = { ...DEFAULT_CONFIG, ...customCfg };
+    const surfMode = strategy.surfMode || 'MEGA_WAVE_RUNNER';
+    const isMegaRunner = surfMode === 'MEGA_WAVE_RUNNER';
+    const oosSplitIdx = Math.floor(features.length * cfg.oosSplitRatio);
+
+    const signals = [];
+    const equityCurvePts = [];
+    let wins = 0, losses = 0, scratches = 0;
+    let oosWins = 0, oosLosses = 0, oosNetPct = 0;
+    let netReturnPct = 0, grossWinPct = 0, grossLossPct = 0;
+    let maxWavePct = 0, equityCurve = 0, peakEquity = 0, maxDrawdownPct = 0;
+    let lastExitIdx = 15;
+
+    for (let i = 16; i < features.length - 1; i++) {
+      if (i < lastExitIdx + cfg.cooldownBars) continue;
+      const f = features[i];
+      const side = strategy.check(f);
+      if (!side) continue;
+
+      const { entry, stop, risk, liq1, liq2, target } = strategy.calcLevels(f, side, null);
+      const beStopPrice = side === 'LONG' ? entry * 1.0018 : entry * 0.9982;
+
+      let activeStop = stop;
+      let hitLiq1 = false, hitLiq2 = false, hitLiq3 = false;
+      let highestSinceEntry = f.high;
+      let lowestSinceEntry = f.low;
+      let realizedPctWeighted = 0, remainingWeight = 1.0;
+      let outcome = 'OPEN', exitIdx = features.length - 1;
+      const holdMax = isMegaRunner ? Math.max(cfg.maxHoldBars, 200) : cfg.maxHoldBars;
+      const horizon = Math.min(features.length, i + holdMax);
+
+      for (let k = i + 1; k < horizon; k++) {
+        const fut = features[k];
+        if (fut.high > highestSinceEntry) highestSinceEntry = fut.high;
+        if (fut.low < lowestSinceEntry) lowestSinceEntry = fut.low;
+        const favMoveR = side === 'LONG' ? (fut.high - entry) / risk : (entry - fut.low) / risk;
+
+        if (side === 'LONG') {
+          if (fut.low <= activeStop) {
+            realizedPctWeighted += remainingWeight * (((activeStop - entry) / entry) * 100);
+            remainingWeight = 0; exitIdx = k;
+            outcome = realizedPctWeighted > 0.28 ? 'WIN' : (hitLiq1 ? 'BE' : 'LOSS');
+            break;
+          }
+          if (!hitLiq1 && fut.high >= liq1) {
+            hitLiq1 = true;
+            const w1 = isMegaRunner ? 0.20 : 0.25;
+            realizedPctWeighted += w1 * (((liq1 - entry) / entry) * 100);
+            remainingWeight -= w1;
+            if (beStopPrice > activeStop) activeStop = beStopPrice;
+          }
+          if (surfMode === 'LIQ_TARGETS' && hitLiq1 && fut.high >= liq2) {
+            realizedPctWeighted += remainingWeight * (((liq2 - entry) / entry) * 100);
+            remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+          }
+          if (!isMegaRunner && fut.high >= target) {
+            realizedPctWeighted += remainingWeight * (((target - entry) / entry) * 100);
+            remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+          }
+          if (hitLiq1) {
+            if (!hitLiq2 && fut.high >= liq2) {
+              hitLiq2 = true;
+              if (surfMode === 'CHANDELIER_CLIMAX' || isMegaRunner) {
+                const w2 = isMegaRunner ? 0.20 : 0.25;
+                realizedPctWeighted += w2 * (((liq2 - entry) / entry) * 100);
+                remainingWeight -= w2;
+              }
+              const lockProf = entry + (liq1 - entry) * (isMegaRunner ? 0.95 : 0.90);
+              if (lockProf > activeStop) activeStop = lockProf;
+            }
+
+            if (isMegaRunner) {
+              // Checkpoint 3 no target (~7R): realiza mais 20% e deixa 40% LIVRES SEM TETO p/ surfar explosões de +30% a +100%!
+              if (!hitLiq3 && fut.high >= target) {
+                hitLiq3 = true;
+                realizedPctWeighted += 0.20 * (((target - entry) / entry) * 100);
+                remainingWeight -= 0.20;
+                if (liq2 > activeStop) activeStop = liq2;
+              }
+              // Saída Inteligente por Divergência Institucional de Topo (OI parou de subir / LSR subiu em RSI >= 79 após >= 5R)
+              if ((favMoveR >= 5.0 && fut.institutionalExhaustionTop) || (favMoveR >= 7.5 && fut.rsi >= 83 && fut.close < fut.open && fut.upperWickPct >= 0.45)) {
+                realizedPctWeighted += remainingWeight * (((fut.close - entry) / entry) * 100);
+                remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+              }
+              if (hitLiq2) {
+                const wideChand = highestSinceEntry - fut.atr * (hitLiq3 ? 2.65 : 3.05);
+                if (wideChand > activeStop && wideChand < fut.close) activeStop = wideChand;
+                if (fut.newPivotLow && fut.newPivotLow > liq1) {
+                  const runnerHl = fut.newPivotLow - fut.atr * 0.32;
+                  if (runnerHl > activeStop && runnerHl < fut.close) activeStop = runnerHl;
+                }
+              }
+            } else if (surfMode === 'CHANDELIER_CLIMAX') {
+              // Saída de Clímax: onda já esticou >= 4.2R, RSI > 79 e candle virou vendedor/rejeição no topo
+              if (favMoveR >= 4.2 && fut.rsi >= 79 && (fut.close < fut.open || fut.upperWickPct >= 0.45)) {
+                realizedPctWeighted += remainingWeight * (((fut.close - entry) / entry) * 100);
+                remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+              }
+              // Chandelier Stop dinâmico + Pivô HL
+              if (hitLiq2) {
+                const chandStop = highestSinceEntry - fut.atr * 2.25;
+                if (chandStop > activeStop && chandStop < fut.close) activeStop = chandStop;
+              }
+              if (fut.newPivotLow && fut.newPivotLow > entry) {
+                const structTrail = fut.newPivotLow - fut.atr * 0.18;
+                if (structTrail > activeStop && structTrail < fut.close) activeStop = structTrail;
+              }
+            } else if (surfMode === 'HL_TRAIL' && fut.newPivotLow && fut.newPivotLow > entry) {
+              const structTrail = fut.newPivotLow - fut.atr * 0.18;
+              if (structTrail > activeStop && structTrail < fut.close) activeStop = structTrail;
+            } else if (surfMode === 'EMA21_TRAIL' && favMoveR >= 2.0 && fut.close < fut.ema21) {
+              realizedPctWeighted += remainingWeight * (((fut.close - entry) / entry) * 100);
+              remainingWeight = 0; exitIdx = k;
+              outcome = realizedPctWeighted > 0.25 ? 'WIN' : 'BE';
+              break;
+            }
+          }
+        } else {
+          if (fut.high >= activeStop) {
+            realizedPctWeighted += remainingWeight * (((entry - activeStop) / entry) * 100);
+            remainingWeight = 0; exitIdx = k;
+            outcome = realizedPctWeighted > 0.28 ? 'WIN' : (hitLiq1 ? 'BE' : 'LOSS');
+            break;
+          }
+          if (!hitLiq1 && fut.low <= liq1) {
+            hitLiq1 = true;
+            const w1 = isMegaRunner ? 0.20 : 0.25;
+            realizedPctWeighted += w1 * (((entry - liq1) / entry) * 100);
+            remainingWeight -= w1;
+            if (beStopPrice < activeStop) activeStop = beStopPrice;
+          }
+          if (surfMode === 'LIQ_TARGETS' && hitLiq1 && fut.low <= liq2) {
+            realizedPctWeighted += remainingWeight * (((entry - liq2) / entry) * 100);
+            remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+          }
+          if (!isMegaRunner && fut.low <= target) {
+            realizedPctWeighted += remainingWeight * (((entry - target) / entry) * 100);
+            remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+          }
+          if (hitLiq1) {
+            if (!hitLiq2 && fut.low <= liq2) {
+              hitLiq2 = true;
+              if (surfMode === 'CHANDELIER_CLIMAX' || isMegaRunner) {
+                const w2 = isMegaRunner ? 0.20 : 0.25;
+                realizedPctWeighted += w2 * (((entry - liq2) / entry) * 100);
+                remainingWeight -= w2;
+              }
+              const lockProf = entry - (entry - liq1) * (isMegaRunner ? 0.95 : 0.90);
+              if (lockProf < activeStop) activeStop = lockProf;
+            }
+
+            if (isMegaRunner) {
+              if (!hitLiq3 && fut.low <= target) {
+                hitLiq3 = true;
+                realizedPctWeighted += 0.20 * (((entry - target) / entry) * 100);
+                remainingWeight -= 0.20;
+                if (liq2 < activeStop) activeStop = liq2;
+              }
+              if ((favMoveR >= 5.0 && fut.institutionalExhaustionBot) || (favMoveR >= 7.5 && fut.rsi <= 17 && fut.close > fut.open && fut.lowerWickPct >= 0.45)) {
+                realizedPctWeighted += remainingWeight * (((entry - fut.close) / entry) * 100);
+                remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+              }
+              if (hitLiq2) {
+                const wideChand = lowestSinceEntry + fut.atr * (hitLiq3 ? 2.65 : 3.05);
+                if (wideChand < activeStop && wideChand > fut.close) activeStop = wideChand;
+                if (fut.newPivotHigh && fut.newPivotHigh < liq1) {
+                  const runnerLh = fut.newPivotHigh + fut.atr * 0.32;
+                  if (runnerLh < activeStop && runnerLh > fut.close) activeStop = runnerLh;
+                }
+              }
+            } else if (surfMode === 'CHANDELIER_CLIMAX') {
+              if (favMoveR >= 4.2 && fut.rsi <= 21 && (fut.close > fut.open || fut.lowerWickPct >= 0.45)) {
+                realizedPctWeighted += remainingWeight * (((entry - fut.close) / entry) * 100);
+                remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+              }
+              if (hitLiq2) {
+                const chandStop = lowestSinceEntry + fut.atr * 2.25;
+                if (chandStop < activeStop && chandStop > fut.close) activeStop = chandStop;
+              }
+              if (fut.newPivotHigh && fut.newPivotHigh < entry) {
+                const structTrail = fut.newPivotHigh + fut.atr * 0.18;
+                if (structTrail < activeStop && structTrail > fut.close) activeStop = structTrail;
+              }
+            } else if (surfMode === 'HL_TRAIL' && fut.newPivotHigh && fut.newPivotHigh < entry) {
+              const structTrail = fut.newPivotHigh + fut.atr * 0.18;
+              if (structTrail < activeStop && structTrail > fut.close) activeStop = structTrail;
+            } else if (surfMode === 'EMA21_TRAIL' && favMoveR >= 2.0 && fut.close > fut.ema21) {
+              realizedPctWeighted += remainingWeight * (((entry - fut.close) / entry) * 100);
+              remainingWeight = 0; exitIdx = k;
+              outcome = realizedPctWeighted > 0.25 ? 'WIN' : 'BE';
+              break;
+            }
+          }
+        }
+      }
+
+      if (remainingWeight > 0) {
+        const lastBar = features[Math.min(features.length - 1, horizon - 1)];
+        const openLegPct = side === 'LONG' ? ((lastBar.close - entry) / entry) * 100 : ((entry - lastBar.close) / entry) * 100;
+        realizedPctWeighted += remainingWeight * openLegPct;
+        if (horizon < features.length) {
+          exitIdx = horizon - 1;
+          outcome = realizedPctWeighted > 0.28 ? 'WIN' : (realizedPctWeighted >= -0.15 ? 'BE' : 'LOSS');
+        }
+      }
+
+      const resultPct = Number((realizedPctWeighted - cfg.totalCostPct).toFixed(2));
+      if (outcome !== 'OPEN') lastExitIdx = Math.max(i + 1, Math.min(exitIdx, i + 18));
+
+      if (outcome === 'WIN') {
+        wins++; grossWinPct += Math.max(0, resultPct);
+        if (resultPct > maxWavePct) maxWavePct = resultPct;
+        if (i >= oosSplitIdx) { oosWins++; oosNetPct += resultPct; }
+      } else if (outcome === 'LOSS') {
+        losses++; grossLossPct += Math.abs(Math.min(0, resultPct));
+        if (i >= oosSplitIdx) { oosLosses++; oosNetPct += resultPct; }
+      } else if (outcome === 'BE') {
+        scratches++;
+        if (i >= oosSplitIdx) oosNetPct += resultPct;
+      }
+
+      if (outcome !== 'OPEN') {
+        netReturnPct += resultPct;
+        equityCurve = Number((equityCurve + resultPct).toFixed(2));
+        if (equityCurve > peakEquity) peakEquity = equityCurve;
+        const dd = peakEquity - equityCurve;
+        if (dd > maxDrawdownPct) maxDrawdownPct = dd;
+        equityCurvePts.push({ time: features[exitIdx]?.time || f.time, equityPct: equityCurve });
+      }
+
+      const setupTag = f.boxSweepReclaimUp
+        ? `SWEEP➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
+        : (f.rangeReleaseUp || f.rangeReleaseDown)
+          ? `BOX➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
+          : (f.tlFlipBull || f.tlFlipBear)
+            ? `TL ${f.tpsJumpRatio.toFixed(1)}x`
+            : f.coiledFuel
+              ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
+              : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
+
+      signals.push({
+        idx: i,
+        time: f.time,
+        exitTime: features[exitIdx]?.time || f.time,
+        inOutSample: i >= oosSplitIdx ? 'OOS' : 'IS',
+        side,
+        setupTag,
+        entry,
+        stop,
+        liq1,
+        liq2,
+        target,
+        outcome,
+        resultPct,
+        featureSnap: f
+      });
+    }
+
+    const closedCount = wins + losses;
+    const totalExec = wins + losses + scratches;
+    const winRate = closedCount > 0 ? Math.round((wins / closedCount) * 100) : 0;
+    const oosClosed = oosWins + oosLosses;
+    const oosWinRate = oosClosed > 0 ? Math.round((oosWins / oosClosed) * 100) : 0;
+    const expectancyPct = totalExec > 0 ? Number((netReturnPct / totalExec).toFixed(2)) : 0;
+    const profitFactor = grossLossPct > 0.05 ? Number((grossWinPct / grossLossPct).toFixed(2)) : (grossWinPct > 0 ? 9.9 : 0);
+    const samplePenalty = totalExec < 3 ? -35 : (totalExec < 5 ? -12 : 0);
+
+    // Prioriza estratégias que mantêm lucro também no Teste Cego (30% OOS) e drawdown controlado
+    const oosConsistencyBonus = oosNetPct > 0 ? Math.min(18, oosNetPct * 1.1) : oosNetPct * 1.35;
+    const rankScore = Number((
+      netReturnPct * 1.40 +
+      winRate * 0.50 +
+      Math.min(5, profitFactor) * 9 +
+      oosConsistencyBonus -
+      maxDrawdownPct * 1.25 +
+      samplePenalty
+    ).toFixed(1));
+
+    return {
+      id: strategy.id,
+      strategy,
+      signals,
+      equityCurve: equityCurvePts,
+      stats: {
+        wins,
+        losses,
+        scratches,
+        totalExec,
+        winRate,
+        oosWins,
+        oosLosses,
+        oosWinRate,
+        oosNetPct: Number(oosNetPct.toFixed(2)),
+        expectancyPct,
+        netReturnPct: Number(netReturnPct.toFixed(2)),
+        maxWavePct: Number(maxWavePct.toFixed(2)),
+        maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+        profitFactor,
+        rankScore
+      }
+    };
+  }
+
+  /* =========================================================================
+   * 7. AUTO-OTIMIZADOR, REFINADOR DE DNA & PLANO AO VIVO + LOTE DETERMINÍSTICO
+   * ========================================================================= */
+  function getCandidateStrategies(mode = 'IGNITION_LONG', symbol = 'BTCUSDT', savedDnaSpecs = null) {
+    const catalog = api.getBaseRulesCatalog(symbol);
+    const baseRules = mode === 'IGNITION_LONG' ? catalog.longRules : catalog.all;
+    const riskProfiles = getRiskProfilesCatalog();
+    const combos = [];
+
+    for (const r of baseRules) {
+      for (const rp of riskProfiles) {
+        combos.push({
+          id: `${r.id}__${rp.pid}`,
+          ruleId: r.id,
+          riskPid: rp.pid,
+          surfMode: rp.mode,
+          isRefined: false,
+          name: r.name,
+          riskLabel: rp.label,
+          stopLabel: rp.stopLabel,
+          rrLabel: rp.rrLabel,
+          isLongOnly: r.isLongOnly,
+          tags: r.tags,
+          check: r.check,
+          calcLevels: (f, side, liveLiq) => mapPostEntryWaveLevels(f, side, liveLiq)
+        });
+      }
+    }
+
+    const dnaList = Array.isArray(savedDnaSpecs) ? [...savedDnaSpecs] : loadSavedDnaSpecs();
+    const panelMaster = getGlobalPanelStrategy();
+    if (panelMaster && !dnaList.some((x) => x.id === panelMaster.id)) {
+      dnaList.unshift(panelMaster);
+    }
+
+    if (dnaList.length) {
+      const rulesMap = new Map(catalog.all.map((r) => [r.id, r]));
+      const riskMap = new Map(riskProfiles.map((r) => [r.pid, r]));
+      const existingIds = new Set(combos.map((c) => c.id));
+      for (const spec of dnaList) {
+        const built = buildStrategyFromDnaSpec({ ...spec, isSavedDna: true }, rulesMap, riskMap);
+        if (built && !existingIds.has(built.id) && (mode !== 'IGNITION_LONG' || built.isLongOnly || (panelMaster && built.id === panelMaster.id))) {
+          existingIds.add(built.id);
+          combos.push(built);
+        }
+      }
+    }
+    return combos;
+  }
+
+  function evaluateLiveStatus(stratResult, features, ctx = {}) {
+    const f = features[features.length - 1];
+    if (!f || !stratResult) return null;
+
+    const symbol = normSym(ctx.symbol || f.symbol);
+    const tf = ctx.tf || '15m';
+    const feedMeta = features.dataFeedMeta || resolveCoinExternalFeeds(symbol, ctx);
+    const mtf = feedMeta.mtf || {};
+
+    const p1 = Math.min(25, f.p1L + ((mtf.oiTrend4h ?? 0) > 0 ? 3 : 0));
+    const p2 = Math.min(25, f.p2L + ((mtf.lsrTrend5m ?? 0) < 0 ? 3 : 0));
+    const p3 = Math.min(25, f.p3L + ((mtf.tps1m ?? 0) > 15 || f.tlFlipBull ? 3 : 0));
+    const p4 = Math.min(25, f.p4L + (mtf.mtfBullAligned ? 4 : ((mtf.expBtc1h ?? 0) > 0 ? 2 : 0)));
+    const scoreLong = Math.min(100, p1 + p2 + p3 + p4);
+
+    const directSide = stratResult.strategy.check(f);
+    const mode = ctx.mode || 'IGNITION_LONG';
+    const preferredSide = directSide || (mode === 'IGNITION_LONG' ? 'LONG' : (scoreLong >= f.ignitionScoreShort ? 'LONG' : 'SHORT'));
+    const mapped = stratResult.strategy.calcLevels(f, preferredSide, { walls: ctx.walls || [], eqhEql: ctx.eqhEql || null });
+
+    const planObj = {
+      ...mapped,
+      side: preferredSide,
+      decisionBoxHigh: f.decisionBoxHigh,
+      decisionBoxLow: f.decisionBoxLow,
+      coilBars: f.coilDurationBars,
+      stopLabel: stratResult.strategy.stopLabel,
+      rrLabel: `${mapped.maxLabel} (${((Math.abs(mapped.target - mapped.entry) / mapped.risk)).toFixed(1)}R)`
+    };
+
+    // Diagnóstico claro do Estágio da Região de Decisão para o usuário
+    let decisionPhase = 'SEM_COMPRESSAO';
+    let decisionLabel = 'Sem Região de Decisão';
+    if (f.rangeReleaseUp && directSide === 'LONG') {
+      decisionPhase = 'RELEASE_LONG';
+      decisionLabel = `💥 SAINDO DA DECISÃO ▲ (R${Math.max(3, f.preMaxRangeLvl)} • ${f.coilDurationBars}v)`;
+    } else if (f.rangeReleaseDown && directSide === 'SHORT') {
+      decisionPhase = 'RELEASE_SHORT';
+      decisionLabel = `🩸 PERDENDO DECISÃO ▼ (R${Math.max(3, f.preMaxRangeLvl)} • ${f.coilDurationBars}v)`;
+    } else if (f.inDecisionZone) {
+      decisionPhase = 'IN_DECISION_BOX';
+      decisionLabel = `📦 EM REGIÃO DE DECISÃO (R${Math.max(3, f.rangeLvl || f.preMaxRangeLvl)} • ${f.coilDurationBars}v)`;
+    } else if (f.coiledFuel) {
+      decisionPhase = 'TESTING_BORDER';
+      decisionLabel = `🎯 Testando Borda R${Math.max(3, f.preMaxRangeLvl)} (${f.coilDurationBars}v)`;
+    }
+
+    const reasons = [];
+    if (feedMeta.hasEassets || feedMeta.hasTimeline) {
+      const srcParts = [];
+      if (feedMeta.hasEassets) {
+        const cloudTag = mtf.fromCloud ? '☁️ Nuvem Live 15s' : `eAssets (${feedMeta.eassetsBars || 1}v)`;
+        srcParts.push(cloudTag);
+      }
+      if (feedMeta.hasTimeline) srcParts.push(`Timeline (${feedMeta.timelineMinutes || 0}m)`);
+      const accelTag = Number.isFinite(mtf.easTpsAccelRatio) ? ` · TPS 1m: ${mtf.tps1m}/s (${mtf.easTpsAccelRatio}x vs 30m)` : '';
+      reasons.push(`📡 Dados ${symbol}: ${srcParts.join(' + ')}${accelTag}`);
+    }
+    if (decisionPhase === 'RELEASE_LONG' || decisionPhase === 'RELEASE_SHORT') {
+      reasons.push(`📦➔🚀 Rompeu Região de Decisão ($${fmtPrice(f.decisionBoxLow)}–$${fmtPrice(f.decisionBoxHigh)})`);
+    } else if (decisionPhase === 'IN_DECISION_BOX') {
+      reasons.push(`📦 Acumulando na Caixa ($${fmtPrice(f.decisionBoxLow)}–$${fmtPrice(f.decisionBoxHigh)}) — Aguardar Saída!`);
+    }
+    if (f.boxSweepReclaimUp) reasons.push('🧲 Agulhada de Limpeza + Reclaim na Base da Caixa!');
+    if (f.flowPersistenceBull) reasons.push('🔥 Persistência Compradora (CVD 3v)');
+    if (f.tlFlipBull) reasons.push('⚡ Virada 1m Confirmada no Timeline');
+    if (mtf.mtfBullAligned) reasons.push('🌐 eAssets Multi-TF Alinhado (5m➔4h)');
+    if (f.coiledFuel) reasons.push(`🔥 Range R${Math.max(3, f.preMaxRangeLvl)} (${f.coilDurationBars}v acumuladas)`);
+    if (f.oiGreenBull || (mtf.oiTrend4h ?? 0) > 0) reasons.push('🟢 OI Entrando / Trend Verde');
+    if (f.lsrGreenBull || (mtf.lsrTrend5m ?? 0) < 0) reasons.push('🟢 LSR Caindo / Trend Verde');
+    if (f.cvdBullConfirmed) reasons.push(`💥 CVD Comprador (+${f.cvdImb4Pct.toFixed(1)}%)`);
+    if (f.hftIgnited) reasons.push(`⚡ TPS ${f.tpsJumpRatio.toFixed(1)}x (Lvl ${f.trdLvl})`);
+    if (f.heldHigherLowVsBtc) reasons.push('🛡️ Fundo Ascendente vs BTC');
+    else if (f.exp > 0 && (symbol === 'BTCUSDT' || f.expBtc > 0)) reasons.push('💪 Forte vs BTC & USD');
+    if (f.negativeFundingSqueeze) reasons.push('🧲 Funding Negativo (Squeeze)');
+    if (!f.fundingSafeBull) reasons.push('⛔ Veto: Funding Comprado Extremo');
+    if (!f.noBullRejectWick) reasons.push('⚠️ Pavio Superior de Absorção');
+
+    return {
+      isRefined: Boolean(stratResult.strategy.isRefined),
+      strategyName: stratResult.strategy.name,
+      scoreLong,
+      decisionZone: {
+        phase: decisionPhase,
+        label: decisionLabel,
+        inBox: Boolean(f.inDecisionZone),
+        releaseUp: Boolean(f.rangeReleaseUp),
+        releaseDown: Boolean(f.rangeReleaseDown),
+        coilBars: f.coilDurationBars,
+        maxRangeLvl: Math.max(f.rangeLvl || 0, f.preMaxRangeLvl || 0),
+        boxHigh: f.decisionBoxHigh,
+        boxLow: f.decisionBoxLow,
+        widthPct: Number((f.decisionBoxWidthPct || 0).toFixed(2))
+      },
+      isAPlus: Boolean(directSide && scoreLong >= 74 && (f.rangeReleaseUp || f.tlFlipBull || mtf.mtfBullAligned) && f.cvdBullConfirmed),
+      dataFeed: {
+        hasEassets: Boolean(feedMeta.hasEassets),
+        eassetsBars: feedMeta.eassetsBars || 0,
+        hasTimeline: Boolean(feedMeta.hasTimeline),
+        timelineMinutes: feedMeta.timelineMinutes || 0
+      },
+      pillars: { p1, p2, p3, p4 },
+      directTrigger: Boolean(directSide),
+      livePlan: directSide ? planObj : null,
+      tacticalPlan: !directSide ? planObj : null,
+      reasons
+    };
+  }
+
+  function runFullOptimization(ctx = {}) {
+    const features = Array.isArray(ctx.features) && ctx.features.length
+      ? ctx.features
+      : buildFeatureMatrix(ctx);
+
+    if (features.length < 35) {
+      return { ok: false, reason: 'Velas insuficientes (mínimo 35).', strategies: [], features: [] };
+    }
+
+    const mode = ctx.mode || 'IGNITION_LONG';
+    const symbol = normSym(ctx.symbol || features[0].symbol);
+    const candidates = getCandidateStrategies(mode, symbol, ctx.savedDnaSpecs);
+    const evaluated = candidates.map((st) => simulateStrategy(st, features, ctx.config));
+    evaluated.sort((a, b) => b.stats.rankScore - a.stats.rankScore);
+
+    let best = evaluated[0];
+    const panelMaster = getGlobalPanelStrategy();
+    let panelMasterActive = false;
+
+    // Permite forçar uma estratégia específica salva ou aplicar automaticamente a Estratégia Mestre do Painel!
+    if (ctx.forceStrategyId) {
+      const forced = evaluated.find((e) => e.id === ctx.forceStrategyId || e.strategy?.dnaSpec?.id === ctx.forceStrategyId);
+      if (forced) best = forced;
+    } else if ((ctx.usePanelMaster || ctx.respectPanelMaster) && panelMaster) {
+      const masterMatch = evaluated.find((e) =>
+        e.id === panelMaster.id ||
+        e.strategy?.dnaSpec?.id === panelMaster.id ||
+        (e.strategy?.ruleId === panelMaster.baseRuleId && e.strategy?.riskPid === panelMaster.riskPid && (!panelMaster.gateIds || !panelMaster.gateIds.length))
+      );
+      if (masterMatch) {
+        best = masterMatch;
+        panelMasterActive = true;
+      }
+    }
+
+    const liveStatus = api.evaluateLiveStatus(best, features, ctx);
+    if (liveStatus && panelMasterActive) {
+      liveStatus.panelMasterActive = true;
+      liveStatus.panelMasterName = panelMaster.name;
+    }
+
+    return {
+      ok: true,
+      symbol,
+      tf: ctx.tf || '15m',
+      features,
+      strategies: evaluated,
+      best,
+      panelMasterActive,
+      panelMaster,
+      liveStatus
+    };
+  }
+
+  function refineStrategyDna(currentRes, features, symbol = 'BTCUSDT', customCfg = {}) {
+    if (!currentRes || !features || features.length < 35) {
+      return { ok: false, reason: 'Dados insuficientes para refinar.' };
+    }
+
+    const winsList = currentRes.signals.filter((s) => s.outcome === 'WIN');
+    const lossList = currentRes.signals.filter((s) => s.outcome === 'LOSS');
+    if (!lossList.length) {
+      return { ok: false, reason: 'Estratégia já está com 0 stops nesta janela!' };
+    }
+
+    const scoredGates = ATOMIC_GATES.map((g) => {
+      const winKeep = winsList.length ? winsList.filter((s) => g.test(s.featureSnap, s.side)).length / winsList.length : 0;
+      const lossCut = lossList.filter((s) => !g.test(s.featureSnap, s.side)).length / lossList.length;
+      return { gate: g, edge: lossCut * 1.25 - (1 - winKeep), winKeep, lossCut };
+    }).filter((x) => x.winKeep >= 0.45 && x.lossCut >= 0.20).sort((a, b) => b.edge - a.edge);
+
+    const catalog = api.getBaseRulesCatalog(symbol);
+    const rulesMap = new Map(catalog.all.map((r) => [r.id, r]));
+    const riskList = getRiskProfilesCatalog();
+    const riskMap = new Map(riskList.map((r) => [r.pid, r]));
+
+    const topGates = scoredGates.slice(0, 4).map((x) => x.gate.id);
+    const comboCandidates = [];
+    for (let i = 0; i < topGates.length; i++) {
+      comboCandidates.push([topGates[i]]);
+      for (let j = i + 1; j < topGates.length; j++) comboCandidates.push([topGates[i], topGates[j]]);
+    }
+
+    let bestRefined = null;
+    for (const gateIds of comboCandidates) {
+      for (const rp of riskList) {
+        const spec = {
+          id: `REF_${currentRes.strategy.ruleId}_${gateIds.join('_')}_${rp.pid}`,
+          name: `🧬 Refinada (${gateIds.length} Filtros + ${rp.stopLabel})`,
+          baseRuleId: currentRes.strategy.ruleId,
+          gateIds,
+          riskPid: rp.pid
+        };
+        const strat = buildStrategyFromDnaSpec(spec, rulesMap, riskMap);
+        if (!strat) continue;
+        const sim = simulateStrategy(strat, features, customCfg);
+        if (sim.stats.totalExec >= 2 && (!bestRefined || sim.stats.rankScore > bestRefined.stats.rankScore)) {
+          bestRefined = sim;
+        }
+      }
+    }
+
+    if (!bestRefined) {
+      return { ok: false, reason: 'Nenhum filtro adicional superou o retorno atual.' };
+    }
+
+    const report = {
+      beforeWins: currentRes.stats.wins,
+      beforeLosses: currentRes.stats.losses,
+      beforeWinRate: currentRes.stats.winRate,
+      beforeNet: currentRes.stats.netReturnPct,
+      afterWins: bestRefined.stats.wins,
+      afterLosses: bestRefined.stats.losses,
+      afterWinRate: bestRefined.stats.winRate,
+      afterNet: bestRefined.stats.netReturnPct,
+      addedTags: (bestRefined.strategy.dnaSpec?.gateIds || []).map((id) => GATE_MAP.get(id)?.label).filter(Boolean)
+    };
+
+    return { ok: true, refined: bestRefined, report };
+  }
+
+  /**
+   * Cálculo Determinístico de Lote Pós-Taxas: Q = (C * R%) / (|Pe - Ps| + Pe * (f + s))
+   */
+  function calculateDeterministicOrder(plan, symbol, tf = '15m', capital = DEFAULT_CONFIG.defaultCapital) {
+    if (!plan || !plan.entry || !plan.stop) return null;
+    const costFrac = DEFAULT_CONFIG.totalCostPct / 100;
+    const unitRisk = Math.abs(plan.entry - plan.stop) + plan.entry * costFrac;
+    const rawQty = (capital * DEFAULT_CONFIG.riskPerTradeFrac) / Math.max(1e-9, unitRisk);
+    const maxQtyByLev = (capital * DEFAULT_CONFIG.maxLeverageCap) / plan.entry;
+    const qty = Math.min(rawQty, maxQtyByLev);
+    const qtyFmt = plan.entry >= 100 ? qty.toFixed(3) : plan.entry >= 1 ? qty.toFixed(2) : qty.toFixed(0);
+
+    const payload = {
+      symbol: normSym(symbol),
+      tf,
+      side: plan.side,
+      entry: Number(fmtPrice(plan.entry)),
+      stop: Number(fmtPrice(plan.stop)),
+      liq1: Number(fmtPrice(plan.liq1)),
+      liq2: Number(fmtPrice(plan.liq2)),
+      target: Number(fmtPrice(plan.target)),
+      qty: Number(qtyFmt),
+      ts: Date.now()
+    };
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(DEFAULT_CONFIG.pendingOrderKey, JSON.stringify(payload));
+      }
+    } catch (_) {}
+
+    const text = [
+      `🚀 PLANO IGNIÇÃO & SURF — ${payload.symbol} (${String(tf).toUpperCase()})`,
+      `Direção: ${plan.side} | Lote (0.5% risco pós-taxas): ${qtyFmt}`,
+      `Entrada Início da Onda: $${fmtPrice(plan.entry)}`,
+      `Stop Estrutural: $${fmtPrice(plan.stop)}`,
+      `Liq 1 (25% + BE): $${fmtPrice(plan.liq1)} (${plan.liq1Label})`,
+      `Liq 2 (Pool/Parede): $${fmtPrice(plan.liq2)} (${plan.liq2Label})`,
+      `Surf Máximo: $${fmtPrice(plan.target)} (${plan.maxLabel})`
+    ].join('\n');
+
+    return { payload, text, qtyFmt };
+  }
+
+  function exportSignalsCsv(symbol, tf, stratResult) {
+    if (!stratResult || !Array.isArray(stratResult.signals)) return '';
+    const header = ['Ativo', 'TF', 'Amostra', 'Data_Entrada', 'Lado', 'Setup', 'Entrada', 'Stop', 'Liq1_BE', 'Liq2', 'Alvo_Surf', 'Resultado', 'Retorno_Liq_Pct'];
+    const rows = stratResult.signals.map((s) => [
+      normSym(symbol),
+      tf,
+      s.inOutSample || 'IS',
+      new Date(s.time * 1000).toISOString(),
+      s.side,
+      s.setupTag,
+      fmtPrice(s.entry),
+      fmtPrice(s.stop),
+      fmtPrice(s.liq1),
+      fmtPrice(s.liq2),
+      fmtPrice(s.target),
+      s.outcome,
+      s.resultPct
+    ].join(','));
+    return [header.join(','), ...rows].join('\n');
+  }
+
+  // Auto-conecta o Alimentador Universal da Nuvem (./js/cloud-sync.js) em todas as páginas (index.html, backtest.html, chart.html) sem editar HTML!
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const ensureCloudFeederLoaded = () => {
+      setTimeout(() => {
+        if (window.EncryptosCloudSync) return;
+        const tryPaths = ['./js/cloud-sync.js?v=2.8', './js/Cloud-sync.js?v=2.8', './cloud-sync.js?v=2.8'];
+        const loadNext = (idx) => {
+          if (idx >= tryPaths.length || window.EncryptosCloudSync) return;
+          const sc = document.createElement('script');
+          sc.src = tryPaths[idx];
+          sc.async = true;
+          sc.onerror = () => loadNext(idx + 1);
+          (document.head || document.documentElement).appendChild(sc);
+        };
+        loadNext(0);
+      }, 300);
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', ensureCloudFeederLoaded);
+    } else {
+      ensureCloudFeederLoaded();
+    }
+  }
+
+  const api = {
+    VERSION: '3.6.0',
+    DEFAULT_CONFIG,
+    ATOMIC_GATES,
+    parseTimelineRawText,
+    resolveCoinExternalFeeds,
+    buildFeatureMatrix,
+    getBaseRulesCatalog,
+    getRiskProfilesCatalog,
+    mapPostEntryWaveLevels,
+    simulateStrategy,
+    getCandidateStrategies,
+    runFullOptimization,
+    evaluateLiveStatus,
+    refineStrategyDna,
+    extractStrategySpec,
+    loadSavedDnaSpecs,
+    saveDnaSpecToStorage,
+    saveStrategyToVault,
+    deleteStrategyFromVault,
+    getGlobalPanelStrategy,
+    setGlobalPanelStrategy,
+    clearGlobalPanelStrategy,
+    exportVaultJson,
+    importVaultJson,
+    calculateDeterministicOrder,
+    exportSignalsCsv
+  };
+  return api;
+});

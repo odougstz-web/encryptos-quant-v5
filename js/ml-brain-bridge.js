@@ -1,5 +1,5 @@
 /**
- * PONTE ATIVA DO CÉREBRO ML REAL NAS DECISÕES DO MOTOR — js/ml-brain-bridge.js (v2.0)
+ * PONTE ATIVA DO CÉREBRO ML REAL NAS DECISÕES DO MOTOR — js/ml-brain-bridge.js (v2.1)
  * ~225 linhas | Zero Build Step | Aplica pesos SGD 16D diretamente em runFullOptimization, Veto Live e Lote
  */
 (function (root, factory) {
@@ -70,6 +70,12 @@
     const isBtc = f.symbol === 'BTCUSDT';
     const expBtc = isBtc ? (Number(f.exp) || 0) : (Number(f.expBtc) || 0);
     const rsi = Number(f.rsi) || 50;
+    const sweepReload = f.wyckoffReaccumSweepLps
+      ? 0.92
+      : ((f.wyckoffSpringBull || f.boxSweepReclaimUp) ? 0.85 : -0.15) + ((f.lowerWickPct || 0) >= 0.26 ? 0.15 : 0);
+    const liqCorridor = f.liquidityVacuumTop
+      ? -0.90
+      : (f.hasLiquidityAbove ? 0.82 : Math.tanh(((Number(f.roomToResAtr) || 2) - 1.35) / 1.8));
 
     return [
       clamp((f.oiGreenBull ? 0.65 : -0.45) + (f.cvdBullConfirmed ? 0.25 : 0)),
@@ -78,14 +84,14 @@
       clamp(Math.tanh(((Number(f.tpsJumpRatio) || 1) - 1.15) / 0.95)),
       clamp(Math.tanh((Number(f.cvdImb4Pct) || 0) / 5.5) * 0.72 + (f.flowPersistenceBull ? 0.28 : -0.20)),
       clamp(Math.tanh(expBtc / 4.5)),
-      clamp((f.boxSweepReclaimUp ? 0.85 : -0.15) + ((f.lowerWickPct || 0) >= 0.26 ? 0.20 : 0)),
+      clamp(sweepReload),
       clamp((f.rangeReleaseUp ? 0.75 : 0) + ((f.closePos || 0.5) >= 0.62 ? 0.25 : -0.25)),
       clamp(f.noBullRejectWick ? 0.60 : -0.65),
-      clamp(1.0 - (Number(f.distFromBaseAtr) || 1.5) / 2.3),
+      clamp(f.wyckoffReaccumSweepLps ? 0.75 : (1.0 - (Number(f.distFromBaseAtr) || 1.5) / 2.3)),
       clamp(Math.tanh((Number(f.exp) || 0) / 5.0)),
       clamp(rsi >= 48 && rsi <= 68 ? 0.85 : rsi > 73 ? -0.90 : 0.20),
       clamp(f.btcRegimeOkBull && f.fundingSafeBull ? 0.75 : -0.65),
-      clamp(Math.tanh(((Number(f.roomToResAtr) || 2) - 1.35) / 1.8)),
+      clamp(liqCorridor),
       clamp(Math.tanh(((Number(f.volRatio) || 1) - 1.0) / 1.1)),
       clamp((Number(f.ema) || 0) / 6)
     ];
@@ -143,7 +149,7 @@
 
     const b = customBrain || state.brain;
     const sym = normSym(lastFeat.symbol);
-    state.lastDecisionBySym[sym] = pred;
+    if (!customBrain) state.lastDecisionBySym[sym] = pred;
     liveStatus.realMl = pred;
     liveStatus.mlDecision = pred.action;
 
@@ -308,21 +314,23 @@
     return state.lastValidationReport;
   }
 
-  async function pullBrainFromCloud(manual = false) {
-    try {
-      const r = await fetch(getFirebaseBrainUrl(), { cache: 'no-store' });
-      if (r.ok) {
-        const data = await r.json();
-        if (data && data.isRealTrainedModel) {
-          state.brain = data;
-          syncLearnedTfsToBotMemory(data);
-          try { localStorage.setItem(BRAIN_CACHE_KEY, JSON.stringify(data)); } catch (_) {}
-        }
-      }
-    } catch (_) {}
+  function setLiveBrain(brainPayload) {
+    if (!brainPayload?.isRealTrainedModel) return false;
+    if (state.brain !== brainPayload) state.lastDecisionBySym = {};
+    state.brain = brainPayload;
+    syncLearnedTfsToBotMemory(brainPayload);
+    try { localStorage.setItem(BRAIN_CACHE_KEY, JSON.stringify(brainPayload)); } catch (_) {}
     hookEngine();
     validateEngineIntegration();
     updateHeaderBadge();
+    return true;
+  }
+
+  async function pullBrainFromCloud(manual = false) {
+    try {
+      const r = await fetch(getFirebaseBrainUrl(), { cache: 'no-store' });
+      if (r.ok) setLiveBrain(await r.json());
+    } catch (_) {}
     if (manual) openAuditModal();
     return state.brain;
   }
@@ -385,7 +393,7 @@
 
     m.innerHTML = `<div style="max-width:510px;width:100%;background:#11161d;border:1px solid #00d992;border-radius:16px;padding:15px;color:#edf2f7;font-size:11.5px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <strong style="color:#00d992;">🧠 Cérebro ML Real Governando o Motor (v2.0)</strong>
+        <strong style="color:#00d992;">🧠 Cérebro ML Real Governando o Motor (v2.1)</strong>
         <button onclick="document.getElementById('eq-real-ml-modal').style.display='none'" style="background:#171e28;color:#fff;border:0;border-radius:6px;padding:3px 9px;">✕</button>
       </div>
       ${proofHtml}
@@ -417,9 +425,10 @@
   }
 
   return {
-    VERSION: '2.0.0',
+    VERSION: '2.1.0',
     THRESHOLDS,
     hookEngine,
+    setLiveBrain,
     encodeEngineFeature16,
     predictWithTrainedBrain,
     applyMlDecisionToLiveStatus,
