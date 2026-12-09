@@ -90,3 +90,23 @@ test('não gera rótulo quando há uma lacuna no horizonte futuro', () => {
   assert(samples.length > 0);
   assert.equal(samples.some(crossesGap), false);
 });
+
+test('indisponibilidade das velas preserva o modelo publicado', async () => {
+  const original = global.fetch;
+  const writes = [];
+  try {
+    global.fetch = async (url, options = {}) => {
+      const u = new URL(url);
+      if (u.hostname === 'firebase.example.test') {
+        if (options.method !== 'GET') writes.push(u.pathname);
+        return { ok: true, json: async () => null };
+      }
+      if (u.hostname === 'supabase.example.test' && options.method === 'POST') {
+        writes.push(u.pathname);
+      }
+      return { ok: false, status: 503, text: async () => 'unavailable' };
+    };
+    await assert.rejects(trainer.main(), /Nenhuma série de velas disponível/);
+    assert.deepEqual(writes, []);
+  } finally { global.fetch = original; }
+});

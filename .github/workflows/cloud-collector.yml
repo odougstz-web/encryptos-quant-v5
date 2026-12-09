@@ -30,8 +30,6 @@ jobs:
       max_coins: "24"
     secrets: inherit
   collector:
-    needs: train_ml
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:

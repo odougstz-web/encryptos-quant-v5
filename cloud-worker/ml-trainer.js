@@ -46,6 +46,7 @@ const HAS_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const requestCoins = Number(process.env.ML_MAX_COINS || 24);
 const MAX_COINS = Number.isFinite(requestCoins) ? Math.max(8, Math.min(40, Math.trunc(requestCoins))) : 24;
 const TFS = ['5m', '15m', '1h', '4h'];
+const CANDLE_FETCH_CONCURRENCY = 4;
 
 const FEATURE_NAMES = [
   'OI_Fluxo', 'LSR_Squeeze', 'Compressao_R3_R5', 'Salto_TPS_HFT',
@@ -255,21 +256,27 @@ async function main() {
     .filter((s) => /^[A-Z0-9]{1,24}USDT$/.test(s) && s !== 'BTCUSDT')
     .slice(0, MAX_COINS);
 
-  const btcByTf = {};
-  for (const tf of TFS) btcByTf[tf] = await fetchKlinesVision('BTCUSDT', tf, 320);
+  const btcByTf = Object.fromEntries(await Promise.all(TFS.map(async tf =>
+    [tf, await fetchKlinesVision('BTCUSDT', tf, 320)])));
 
   const freshSamples = [];
-
-  for (const sym of symbols) {
-    for (const tf of TFS) {
-      const kl = await fetchKlinesVision(sym, tf, 320);
-      if (!kl) continue;
-      const mined = mineCausalSamplesForTf(sym, tf, kl, btcByTf[tf]);
-      freshSamples.push(...mined);
+  let missingSeries = 0;
+  const requests = symbols.flatMap(sym => TFS.map(tf => ({ sym, tf })));
+  for (let i = 0; i < requests.length; i += CANDLE_FETCH_CONCURRENCY) {
+    const batch = await Promise.all(requests.slice(i, i + CANDLE_FETCH_CONCURRENCY).map(async ({ sym, tf }) => {
+      const candles = await fetchKlinesVision(sym, tf, 320);
+      return candles ? mineCausalSamplesForTf(sym, tf, candles, btcByTf[tf]) : null;
+    }));
+    for (const samples of batch) {
+      if (samples) freshSamples.push(...samples);
+      else missingSeries++;
     }
   }
 
-  log('ML-HARVEST', `${freshSamples.length} amostras causais extraídas em ${symbols.length} moedas × 4 TFs.`);
+  log('ML-HARVEST', `${freshSamples.length} amostras causais extraídas em ${symbols.length} moedas × ${TFS.length} TFs; ${missingSeries}/${requests.length} séries indisponíveis.`);
+  if (missingSeries === requests.length) {
+    throw new Error('Nenhuma série de velas disponível para as moedas selecionadas. O modelo anterior no Firebase foi preservado.');
+  }
 
   // 1. Grava em lotes de 200 no Banco Geral Separado (Supabase PostgreSQL)
   let sbSaved = 0;
