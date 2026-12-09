@@ -17,12 +17,12 @@
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
   <!-- Módulos Isolados Oficiais (Rápidos de editar pelo iPhone) -->
-  <script src="./js/backtest-engine.js?v=3.9.0"></script>
-  <script src="./js/ml-brain-bridge.js?v=2.1.1"></script>
-  <script src="./js/supabase-wyckoff-trainer.js?v=1.0.1"></script>
+  <script src="./js/backtest-engine.js?v=3.10.0"></script>
+  <script src="./js/ml-brain-bridge.js?v=2.2.0"></script>
+  <script src="./js/supabase-wyckoff-trainer.js?v=1.1.0"></script>
   <script src="./js/chart-ai-chat.js?v=1.1"></script>
-  <script src="./js/cloud-sync.js?v=2.7"></script>
-  <script src="./js/neural-pattern-vault.js?v=2.1"></script>
+  <script src="./js/cloud-sync.js?v=2.8"></script>
+  <script src="./js/neural-pattern-vault.js?v=2.2"></script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -829,10 +829,10 @@
         return true;
       }
       const candidates = [
-        `./js/backtest-engine.js?v=3.9.0&t=${Date.now()}`,
-        `js/backtest-engine.js?v=3.9.0`,
-        `./backtest-engine.js?v=3.9.0`,
-        `https://odougstz-web.github.io/encryptos-quant-v5/js/backtest-engine.js?v=3.9.0`
+        `./js/backtest-engine.js?v=3.10.0&t=${Date.now()}`,
+        `js/backtest-engine.js?v=3.10.0`,
+        `./backtest-engine.js?v=3.10.0`,
+        `https://odougstz-web.github.io/encryptos-quant-v5/js/backtest-engine.js?v=3.10.0`
       ];
       for (const src of candidates) {
         const ok = await loadEngineScriptOnce(src, 4500);

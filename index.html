@@ -15,10 +15,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Motores Isolados Compartilhados -->
-  <script src="./js/backtest-engine.js?v=3.9"></script>
-  <script src="./js/ml-brain-bridge.js?v=2.1"></script>
+  <script src="./js/backtest-engine.js?v=3.10.0"></script>
+  <script src="./js/ml-brain-bridge.js?v=2.2.0"></script>
   <script src="./js/cloud-sync.js?v=2.8"></script>
-  <script src="./js/auto-scanner-loop.js?v=2.3"></script>
+  <script src="./js/auto-scanner-loop.js?v=2.4"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -540,6 +540,8 @@
         currentEquity: 10000,
         tradesToday: 0,
         consecutiveLosses: 0,
+        riskDateUtc: null,
+        cooldownUntil: 0,
         maxDailyDrawdown: 0.015,
         maxTradesPerDay: 3,
         maxConsecutiveLosses: 2
@@ -1231,19 +1233,42 @@
     /* =====================================================================
      * 5. GUARDIÃO DE RISCO DETERMINÍSTICO, PONTE EXTERNA & PAPER BOT LIVE
      * ===================================================================== */
+    function rollRiskDate() {
+      const date = new Date().toISOString().slice(0, 10);
+      if (state.risk.riskDateUtc === date) return false;
+      if (state.risk.riskDateUtc) {
+        state.risk.startingEquity = state.risk.currentEquity;
+        state.risk.tradesToday = 0;
+      }
+      state.risk.riskDateUtc = date;
+      saveRiskState();
+      return true;
+    }
+
     function checkRiskGuards() {
-      const dd = (state.risk.currentEquity - state.risk.startingEquity) / Math.max(1, state.risk.startingEquity);
+      rollRiskDate();
+      const openPnl = state.openPositions.reduce((pnl, pos) => {
+        const direction = pos.side === 'LONG' ? 1 : -1;
+        return pnl + pos.realizedUsd + ((pos.lastPrice || pos.entry) - pos.entry) * direction * pos.remQty
+          - pos.entry * pos.initialQty * pos.feeFrac;
+      }, 0);
+      const dd = (state.risk.currentEquity + openPnl - state.risk.startingEquity) / Math.max(1, state.risk.startingEquity);
       if (dd <= -state.risk.maxDailyDrawdown) return { ok: false, reason: 'DISJUNTOR DIÁRIO (-1,5%) ATIVADO!' };
       if (state.risk.tradesToday >= state.risk.maxTradesPerDay) return { ok: false, reason: 'LIMITE DE 3 TRADES NO TURNO ATINGIDO!' };
-      if (state.risk.consecutiveLosses >= state.risk.maxConsecutiveLosses) return { ok: false, reason: 'PAUSA OBRIGATÓRIA (2 STOPS SEGUIDOS)!' };
+      if (Date.now() < state.risk.cooldownUntil) return { ok: false, reason: 'PAUSA DE 60 MINUTOS (2 STOPS SEGUIDOS)!' };
+      if (state.risk.cooldownUntil) {
+        state.risk.cooldownUntil = 0;
+        state.risk.consecutiveLosses = 0;
+        saveRiskState();
+      }
       return { ok: true, reason: 'LIBERADO' };
     }
 
     window.recalcPosition = function () {
       const cap = parseFloat(document.getElementById('calcCapital')?.value) || state.risk.currentEquity;
-      const riskPct = (parseFloat(document.getElementById('calcRiskPct')?.value) || 0.5) / 100;
-      const maxLev = parseFloat(document.getElementById('calcMaxLev')?.value) || 3.0;
-      const feeSlip = (parseFloat(document.getElementById('calcFeeSlipPct')?.value) || 0.15) / 100;
+      const riskPct = Math.min(0.5, parseFloat(document.getElementById('calcRiskPct')?.value) || 0.5) / 100;
+      const maxLev = Math.min(3, parseFloat(document.getElementById('calcMaxLev')?.value) || 3);
+      const feeSlip = Math.max(0.15, parseFloat(document.getElementById('calcFeeSlipPct')?.value) || 0.15) / 100;
       const entry = parseFloat(document.getElementById('calcEntry')?.value) || 0;
       const stop = parseFloat(document.getElementById('calcStop')?.value) || 0;
       const t1 = parseFloat(document.getElementById('calcTarget1')?.value) || 0;
@@ -1252,7 +1277,7 @@
       const warnEl = document.getElementById('calcGuardWarning');
       const guard = checkRiskGuards();
 
-      if (entry <= 0 || stop <= 0 || entry === stop) {
+      if (![cap, riskPct, maxLev, feeSlip, entry, stop].every(n => Number.isFinite(n) && n > 0) || entry === stop) {
         document.getElementById('resQty').textContent = '--';
         return null;
       }
@@ -1261,7 +1286,8 @@
       const rawQty = (cap * riskPct) / unitRisk;
       const maxQty = (cap * maxLev) / entry;
       const qty = Math.min(rawQty, maxQty);
-      const qtyFmt = entry >= 100 ? Number(qty.toFixed(3)) : entry >= 1 ? Number(qty.toFixed(2)) : Math.round(qty);
+      const scale = entry >= 100 ? 1000 : entry >= 1 ? 100 : 1;
+      const qtyFmt = Math.floor(qty * scale) / scale;
       const notional = qtyFmt * entry;
       const effLev = notional / Math.max(1, cap);
       const maxLoss = qtyFmt * unitRisk;
@@ -1339,6 +1365,11 @@
 
       const sym = normSym(document.getElementById('calcSymbol').value);
       const side = document.getElementById('calcSide').value;
+      if ((side === 'LONG' ? calc.stop >= calc.entry : calc.stop <= calc.entry) ||
+          calc.notional > state.risk.currentEquity * 3 || calc.maxLoss > state.risk.currentEquity * 0.005) {
+        showToast('⛔ Stop inválido ou lote acima dos limites de risco da banca.', 'error');
+        return;
+      }
       const via = document.getElementById('calcViaLabel').value || 'Ignição Pura';
 
       state.openPositions.unshift({
@@ -1369,15 +1400,20 @@
     function closePaperPosition(pos, exitPrice, reason) {
       const idx = state.openPositions.findIndex((p) => p.id === pos.id);
       if (idx === -1) return;
+      rollRiskDate();
       const dir = pos.side === 'LONG' ? 1 : -1;
       const legPnl = (exitPrice - pos.entry) * dir * pos.remQty;
-      const fees = (pos.entry + exitPrice) * pos.initialQty * (pos.feeFrac / 2);
+      const fees = pos.entry * pos.initialQty * pos.feeFrac; // 0,15% sobre nocional de entrada, igual ao backtest
       const netUsd = Number((pos.realizedUsd + legPnl - fees).toFixed(2));
 
       state.openPositions.splice(idx, 1);
       state.risk.currentEquity = Number((state.risk.currentEquity + netUsd).toFixed(2));
-      if (netUsd < 0) state.risk.consecutiveLosses += 1;
-      else state.risk.consecutiveLosses = 0;
+      if (netUsd < 0 && reason === 'Stop Loss') {
+        state.risk.consecutiveLosses += 1;
+        if (state.risk.consecutiveLosses >= state.risk.maxConsecutiveLosses) state.risk.cooldownUntil = Date.now() + 3600000;
+      } else {
+        state.risk.consecutiveLosses = 0;
+      }
 
       state.journal.unshift({
         id: pos.id, closedAt: new Date().toISOString(), symbol: pos.symbol, side: pos.side,
@@ -1397,12 +1433,9 @@
     };
 
     window.resetDailyRiskCounters = function () {
-      state.risk.startingEquity = state.risk.currentEquity;
-      state.risk.tradesToday = 0;
-      state.risk.consecutiveLosses = 0;
-      saveRiskState();
+      const rolled = rollRiskDate();
       renderRiskAndPaperBot();
-      showToast('🔄 Turno e disjuntores resetados.', 'info');
+      showToast(rolled ? '🔄 Novo dia UTC registrado.' : 'Os limites diários são renovados na virada do dia UTC.', 'info');
     };
 
     window.exportJournalCsv = function () {
@@ -1562,6 +1595,7 @@
     }
 
     function tickPaperBotPrice(sym, price) {
+      if (!Number.isFinite(price) || price <= 0) return;
       state.livePrices[sym] = price;
       if (sym === 'BTCUSDT') {
         state.wsStats.btcPrice = price;
@@ -1580,25 +1614,25 @@
         pos.lastPrice = price;
         touched = true;
         if (pos.side === 'LONG') {
-          if (price <= pos.activeStop) { closePaperPosition(pos, pos.activeStop, pos.hitLiq1 ? 'Break-Even' : 'Stop Loss'); continue; }
+          if (price <= pos.activeStop) { closePaperPosition(pos, price, pos.hitLiq1 ? 'Stop após parcial' : 'Stop Loss'); continue; }
           if (!pos.hitLiq1 && pos.target1 > 0 && price >= pos.target1) {
             pos.hitLiq1 = true;
             const partQty = pos.initialQty * 0.25;
             pos.realizedUsd += (pos.target1 - pos.entry) * partQty;
             pos.remQty = Math.max(0, pos.remQty - partQty);
-            pos.activeStop = Number((pos.entry * 1.0018).toPrecision(7));
+            pos.activeStop = Math.max(pos.activeStop, pos.entry * (1 + pos.feeFrac));
             saveRiskState();
             showToast(`🛡️ ${pos.symbol} bateu Liq 1! Parcial 25% + Stop no Break-Even.`, 'success');
           }
           if (pos.target2 > 0 && price >= pos.target2) { closePaperPosition(pos, pos.target2, 'Alvo Surf Máx'); }
         } else {
-          if (price >= pos.activeStop) { closePaperPosition(pos, pos.activeStop, pos.hitLiq1 ? 'Break-Even' : 'Stop Loss'); continue; }
+          if (price >= pos.activeStop) { closePaperPosition(pos, price, pos.hitLiq1 ? 'Stop após parcial' : 'Stop Loss'); continue; }
           if (!pos.hitLiq1 && pos.target1 > 0 && price <= pos.target1) {
             pos.hitLiq1 = true;
             const partQty = pos.initialQty * 0.25;
             pos.realizedUsd += (pos.entry - pos.target1) * partQty;
             pos.remQty = Math.max(0, pos.remQty - partQty);
-            pos.activeStop = Number((pos.entry * 0.9982).toPrecision(7));
+            pos.activeStop = Math.min(pos.activeStop, pos.entry * (1 - pos.feeFrac));
             saveRiskState();
             showToast(`🛡️ ${pos.symbol} bateu Liq 1! Parcial 25% + Stop no Break-Even.`, 'success');
           }
@@ -1607,6 +1641,8 @@
       }
       if (touched && state.activeTab === 'risk') renderRiskAndPaperBot();
     }
+
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) connectLiveWebSocket(); });
 
     function connectLiveWebSocket() {
       const syms = new Set(['BTCUSDT', state.selectedSymbol, ...state.openPositions.map((p) => p.symbol)]);
@@ -1617,7 +1653,7 @@
       });
       streams.push(`${state.selectedSymbol.toLowerCase()}@aggTrade`);
       const key = streams.sort().join('/');
-      if (key === state.wsStreamKey && state.ws && state.ws.readyState === WebSocket.OPEN) return;
+      if (key === state.wsStreamKey && state.ws && [WebSocket.OPEN, WebSocket.CONNECTING].includes(state.ws.readyState)) return;
       state.wsStreamKey = key;
 
       if (state.ws) { try { state.ws.close(); } catch (_) {} }
@@ -1652,6 +1688,9 @@
           } catch (_) {}
         };
         ws.onclose = () => {
+          if (state.ws !== ws) return;
+          state.wsStats.connected = false;
+          setTimeout(() => { if (state.ws === ws && !document.hidden) connectLiveWebSocket(); }, 2000);
           document.getElementById('liveStreamDot').className = 'w-1.5 h-1.5 rounded-full bg-[#f5b700]';
           document.getElementById('liveStreamLabel').textContent = 'SYNC';
         };
@@ -1736,13 +1775,19 @@
         dispatchToPaperBot: (hit) => {
           if (!hit?.plan || state.openPositions.some((p) => p.symbol === hit.symbol)) return false;
           if (!checkRiskGuards().ok) return false;
+          const { entry, stop, side } = hit.plan;
+          const capital = state.risk.currentEquity;
+          if (![entry, stop, capital].every(n => Number.isFinite(n) && n > 0) ||
+              !['LONG', 'SHORT'].includes(side) || (side === 'LONG' ? stop >= entry : stop <= entry)) return false;
+          const qty = Math.min(capital * 0.005 / (Math.abs(entry - stop) + entry * 0.0015), capital * 3 / entry);
+          if (!Number.isFinite(qty) || qty <= 0) return false;
           state.openPositions.unshift({
             id: 'PB-' + Date.now().toString().slice(-6),
             symbol: hit.symbol,
             side: hit.plan.side || 'LONG',
             viaLabel: `Auto-Loop ${String(hit.tf || '5m').toUpperCase()} (${hit.score}pts)`,
-            initialQty: hit.indicativeQty || 1,
-            remQty: hit.indicativeQty || 1,
+            initialQty: qty,
+            remQty: qty,
             entry: hit.plan.entry,
             activeStop: hit.plan.stop,
             target1: hit.plan.liq1,
