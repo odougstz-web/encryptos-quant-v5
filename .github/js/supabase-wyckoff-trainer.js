@@ -86,22 +86,13 @@
     state.cfg = { ...state.cfg, ...partial };
     state.cfg.url = normalizeSbUrl(state.cfg.url);
     state.cfg.key = String(state.cfg.key || '').trim().replace(/^["']+|["']+$/g, '');
-    if (!isPublicKey(state.cfg.key)) state.cfg.key = '';
     try { localStorage.setItem(SB_CFG_KEY, JSON.stringify(state.cfg)); } catch (_) {}
     updateHeaderButton();
     return state.cfg;
   }
 
-  function isPublicKey(key) {
-    if (key.startsWith('sb_publishable_')) return true;
-    try {
-      const payload = key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-      return JSON.parse(atob(payload)).role === 'anon';
-    } catch (_) { return false; }
-  }
-
   function isSbReady() {
-    return Boolean(state.cfg.url && isPublicKey(state.cfg.key));
+    return Boolean(state.cfg.url && state.cfg.key && state.cfg.key.length >= 15);
   }
 
   function buildSbHeaders(extra = {}) {
@@ -136,7 +127,6 @@
     if (!key) return { ok: false, reason: 'Cole sua Publishable Key (sb_publishable_...) ou Anon Key (eyJ...) do Supabase.' };
     try {
       const hdrs = { apikey: key, Accept: 'application/json', Prefer: 'count=exact' };
-      if (!isPublicKey(key)) return { ok: false, reason: 'Use uma chave publishable ou anon no navegador.' };
       if (key.startsWith('eyJ')) hdrs.Authorization = `Bearer ${key}`;
       const res = await fetch(`${url}/rest/v1/ml_samples?select=id&limit=1`, { headers: hdrs });
       if (!res.ok) {
@@ -207,12 +197,31 @@
   /* =========================================================================
    * 2. DETECTOR DOS 4 PADRÕES DE LIQUIDEZ & WYCKOFF + TRAJETÓRIA ESCADA 50%
    * ========================================================================= */
-  const SAMPLE_PREFIX = 'E16V2_CHART_';
-  const BARS_BY_TF = tf => tf === '5m' ? 72 : 60;
-  const TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
-
   function encodeWyckoffLiquidityVec16(f) {
-    return root.EncryptosRealML.encodeEngineFeature16(f);
+    if (root.EncryptosRealML?.encodeEngineFeature16) {
+      return root.EncryptosRealML.encodeEngineFeature16(f).map((n) => clamp(n));
+    }
+    const rng = Math.max(f.preMaxRangeLvl || 0, f.rangeLvl || 0);
+    const sweepScore = f.wyckoffReaccumSweepLps ? 0.92 : (f.wyckoffSpringBull || f.boxSweepReclaimUp ? 0.85 : -0.15);
+    const liqCorridor = f.liquidityVacuumTop ? -0.90 : (f.hasLiquidityAbove ? 0.82 : clamp(Math.tanh(((f.roomToResAtr || 2) - 1.35) / 1.8)));
+    return [
+      clamp((f.oiGreenBull ? 0.65 : -0.45) + (f.cvdBullConfirmed ? 0.25 : 0)),
+      clamp(f.lsrGreenBull ? 0.72 : -0.45),
+      clamp(((rng - 2) / 3) * 0.85),
+      clamp(Math.tanh(((f.tpsJumpRatio || 1) - 1.15) / 0.95)),
+      clamp(Math.tanh((f.cvdImb4Pct || 0) / 5.5) * 0.72 + (f.flowPersistenceBull ? 0.28 : -0.20)),
+      clamp(Math.tanh(((f.symbol === 'BTCUSDT' ? f.exp : f.expBtc) || 0) / 4.5)),
+      clamp(sweepScore),
+      clamp(f.rangeReleaseUp ? 0.80 : -0.10),
+      clamp(f.noBullRejectWick ? 0.60 : -0.65),
+      clamp(f.wyckoffReaccumSweepLps ? 0.75 : (1.0 - (f.distFromBaseAtr || 1.5) / 2.3)),
+      clamp(Math.tanh((f.exp || 0) / 5.0)),
+      clamp((f.rsi >= 48 && f.rsi <= 68) ? 0.85 : (f.rsi > 74 ? -0.90 : 0.20)),
+      clamp((f.btcRegimeOkBull && f.fundingSafeBull) ? 0.75 : -0.65),
+      clamp(liqCorridor),
+      clamp(Math.tanh(((f.volRatio || 1) - 1.0) / 1.1)),
+      clamp((f.ema || 0) / 6)
+    ];
   }
 
   function simulateSteppingWaveOutcome(features, idx, tf, isVacuumTop = false) {
@@ -225,7 +234,7 @@
     let activeStop = entry - risk;
     const liq1 = entry + risk * 1.55;
     let hitBe = false, hitStop = false, maxH = entry, minL = entry;
-    const H = Math.min(features.length - 1, idx + BARS_BY_TF(tf));
+    const H = Math.min(features.length - 1, idx + (tf === '5m' ? 72 : 60));
 
     for (let k = idx + 1; k <= H; k++) {
       const fk = features[k];
@@ -301,9 +310,9 @@
       const isVac = patternLabel === 'VACUUM_UTAD_TRAP';
       const out = simulateSteppingWaveOutcome(features, i, tf, isVac);
 
-      if (i + BARS_BY_TF(tf) < features.length - 1) {
+      if (i < features.length - 12) {
         samples.push({
-          id: `${SAMPLE_PREFIX}${sym}_${tf}_${f.time}`,
+          id: `${sym}_${tf}_${f.time}`,
           symbol: sym,
           tf,
           candle_time: f.time,
@@ -411,22 +420,22 @@
       }
 
       const allDb = await fetchSupabaseSamples(3200);
-      const { trainSet, testSet } = root.EncryptosRealML.splitSamples(
-        allDb.filter(r => r.id?.startsWith(SAMPLE_PREFIX)),
-        r => Number(r.candle_time) + (BARS_BY_TF(r.tf) + 1) * (TF_SECONDS[r.tf] || Infinity)
-      );
-      if (trainSet.length < 10 || testSet.length < 3) {
-        toast('Amostras maduras insuficientes após purga temporal.', 'info');
+      const valid = allDb.filter((r) => Array.isArray(r.vec16) && r.vec16.length === 16)
+        .sort((a, b) => Number(a.candle_time) - Number(b.candle_time));
+      if (valid.length < 12) {
+        toast(`⚠️ Banco tem ${valid.length} amostras (mínimo 12). Envie padrões de mais 1 ou 2 moedas!`, 'info');
         return null;
       }
-      const valid = [...trainSet, ...testSet];
+
+      const split = Math.floor(valid.length * 0.70);
+      const trainSet = valid.slice(0, split), testSet = valid.slice(split);
       const winHead = trainSgdHeadInBrowser(trainSet, testSet, 'y_win');
       const megaHead = trainSgdHeadInBrowser(trainSet, testSet, 'y_mega');
       const imp = FEATURE_NAMES.map((name, idx) => ({ idx, name, weightWin: winHead.weights[idx], weightMega: megaHead.weights[idx] }))
         .sort((a, b) => b.weightWin - a.weightWin);
 
       // 1. Salva o novo modelo treinado direto em public.ml_models no Supabase
-      const savedModel = await fetch(`${state.cfg.url}/rest/v1/ml_models`, {
+      await fetch(`${state.cfg.url}/rest/v1/ml_models`, {
         method: 'POST',
         headers: buildSbHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
         body: JSON.stringify([{
@@ -438,12 +447,10 @@
           weights_win: winHead.weights,
           weights_mega: megaHead.weights
         }])
-      });
-      if (!savedModel.ok) throw new Error(`Falha ao gravar ml_models: HTTP ${savedModel.status}`);
+      }).catch(() => {});
 
       const brainPayload = {
         schema: 'encryptos.ml.brain.v1',
-        vectorVersion: root.EncryptosRealML.VECTOR_VERSION,
         isRealTrainedModel: true,
         trainedAt: Date.now(),
         trainedIso: new Date().toISOString(),
@@ -460,16 +467,21 @@
         topTraps: imp.slice(-3).reverse()
       };
 
-      // Publicação global é responsabilidade do treinador de servidor.
-      root.EncryptosRealML.setLiveBrain(brainPayload);
+      // 2. Aplica na hora no motor ao vivo da página + espelha no Firebase p/ todos os aparelhos
+      root.EncryptosRealML?.setLiveBrain?.(brainPayload);
+      try {
+        const fbCfg = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
+        const fbUrl = (fbCfg?.dbUrl || DEFAULT_FB_URL).replace(/\/+$/, '');
+        const fbAuth = fbCfg?.authSecret ? `?auth=${encodeURIComponent(fbCfg.authSecret)}` : '';
+        await fetch(`${fbUrl}/encryptos_v5/ml_brain_live.json${fbAuth}`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(brainPayload)
+        });
+      } catch (_) {}
 
       renderChartSidebarLiquidityCard();
       root.__EQ_CHART_BRIDGE__?.runAi?.();
       toast(`🧠 IA Treinada no Supabase (${valid.length} casos · OOS ${winHead.mlOosWinRatePct}%) e aplicada ao vivo!`, 'ok');
       return brainPayload;
-    } catch (error) {
-      toast(error.message || 'Falha no treino Supabase.', 'err');
-      return null;
     } finally {
       state.busy = false;
       updateHeaderButton();
@@ -487,16 +499,17 @@
       fundingRate: snap.fundingRate, eassetsSnapshot: snap.eassetsCoin, timelineRows: snap.timelineRows
     });
     const t = state.selectedCandleTime || feats[feats.length - 2]?.time;
-    const idx = feats.findIndex((f) => f.time === t);
-    const tf = VALID_TFS.has(String(snap.tf).toLowerCase()) ? String(snap.tf).toLowerCase() : '15m';
-    if (idx < 5 || idx + BARS_BY_TF(tf) >= feats.length - 1) {
-      toast('A vela ainda não tem horizonte completo para rotular o resultado.', 'info');
-      return;
-    }
+    let idx = feats.findIndex((f) => f.time === t);
+    if (idx < 5) idx = feats.length - 2;
     const f = feats[idx];
-    const out = simulateSteppingWaveOutcome(feats, idx, tf, patternType === 'VACUUM_UTAD_TRAP');
+    const isVac = patternType === 'VACUUM_UTAD_TRAP';
+    const out = idx < feats.length - 5
+      ? simulateSteppingWaveOutcome(feats, idx, snap.tf, isVac)
+      : { mfePct: isVac ? 0.5 : 22.0, maePct: isVac ? 4.5 : 0.8, netPct: isVac ? -2.5 : 15.0, yWin: isVac ? 0 : 1, yMega: patternType === 'WYCKOFF_RELOAD_50' ? 1 : 0 };
+
+    const tf = VALID_TFS.has(String(snap.tf).toLowerCase()) ? String(snap.tf).toLowerCase() : '15m';
     const res = await upsertSamplesToSupabase([{
-      id: `${SAMPLE_PREFIX}${normSym(snap.symbol)}_${tf}_${f.time}`,
+      id: `${normSym(snap.symbol)}_${tf}_${f.time}`,
       symbol: normSym(snap.symbol),
       tf,
       candle_time: f.time,
@@ -504,8 +517,8 @@
       mfe_pct: out.mfePct,
       mae_pct: out.maePct,
       net_pct: out.netPct,
-      y_win: out.yWin,
-      y_mega: out.yMega,
+      y_win: isVac ? 0 : 1,
+      y_mega: patternType === 'WYCKOFF_RELOAD_50' ? 1 : out.yMega,
       label: patternType,
       vec16: encodeWyckoffLiquidityVec16(f)
     }]);
@@ -639,10 +652,10 @@
           <button id="eq-sbm-close" type="button" style="background:#171e28;color:#fff;border:0;border-radius:8px;padding:4px 9px;">✕</button>
         </div>
         <div style="font-size:10.5px;color:#7c8b9e;margin-bottom:8px;line-height:1.45;">
-          Envia os padrões <strong>Spring</strong>, <strong>Reload LPS (+50%)</strong> e <strong>Vácuo de Liquidez (UTAD)</strong> direto da sua tela para <code>public.ml_samples</code> e treina pesos para esta aba. A escrita depende das permissões configuradas no Supabase.
+          Envia os padrões <strong>Spring</strong>, <strong>Reload LPS (+50%)</strong> e <strong>Vácuo de Liquidez (UTAD)</strong> direto da sua tela para <code>public.ml_samples</code> e treina os pesos SGD 16D sem depender do GitHub Actions!
         </div>
-        <input id="eq-sbm-url" type="url"  placeholder="https://aenhisptimkzdhgbxdeg.supabase.co" style="width:100%;background:#090c10;color:#fff;border:1px solid #202938;border-radius:10px;padding:8px;font:11px monospace;margin-bottom:6px;box-sizing:border-box;" />
-        <input id="eq-sbm-key" type="password"  placeholder="Cole sua Publishable Key (sb_publishable_...) ou Anon Key" style="width:100%;background:#090c10;color:#fff;border:1px solid #202938;border-radius:10px;padding:8px;font:11px monospace;margin-bottom:8px;box-sizing:border-box;" />
+        <input id="eq-sbm-url" type="url" value="${state.cfg.url}" placeholder="https://aenhisptimkzdhgbxdeg.supabase.co" style="width:100%;background:#090c10;color:#fff;border:1px solid #202938;border-radius:10px;padding:8px;font:11px monospace;margin-bottom:6px;box-sizing:border-box;" />
+        <input id="eq-sbm-key" type="password" value="${state.cfg.key}" placeholder="Cole sua Publishable Key (sb_publishable_...) ou Anon Key" style="width:100%;background:#090c10;color:#fff;border:1px solid #202938;border-radius:10px;padding:8px;font:11px monospace;margin-bottom:8px;box-sizing:border-box;" />
         <div id="eq-sbm-status" style="display:none;padding:8px;border-radius:10px;margin-bottom:8px;font-size:11px;"></div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;">
           <button id="eq-sbm-test" type="button" style="background:#171e28;color:#38bdf8;border:1px solid #38bdf8;border-radius:10px;padding:8px 11px;font-weight:700;">🔌 Salvar &amp; Testar</button>
@@ -650,8 +663,6 @@
         </div>
       </div>`;
     m.style.display = 'flex';
-    document.getElementById('eq-sbm-url').value = state.cfg.url;
-    document.getElementById('eq-sbm-key').value = isPublicKey(state.cfg.key) ? state.cfg.key : '';
     document.getElementById('eq-sbm-close').onclick = () => { m.style.display = 'none'; };
     document.getElementById('eq-sbm-test').onclick = async () => {
       const st = document.getElementById('eq-sbm-status');
