@@ -13,9 +13,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
-  <!-- Motor Isolado Oficial v3.7 + Alimentador Nuvem 15s v2.5 + Descompactador ZIP -->
-  <script src="./js/backtest-engine.js?v=3.7"></script>
-  <script src="./js/cloud-sync.js?v=2.5"></script>
+  <!-- Motor Isolado Oficial v3.9 + Alimentador Nuvem 15s v2.7 + Descompactador ZIP -->
+  <script src="./js/backtest-engine.js?v=3.9.0"></script>
+  <script src="./js/cloud-sync.js?v=2.7"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -310,9 +310,11 @@
         </div>
 
         <div class="col-span-2 sm:col-span-1 lg:col-span-2">
-          <label class="block text-[10px] text-[#7c8b9e] mb-1">Gatilho / Setup (v3.7 + Cofre)</label>
+          <label class="block text-[10px] text-[#7c8b9e] mb-1">Gatilho / Setup (v3.9 Variado por Moeda)</label>
           <select id="sel-rule-lock" class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#f5b700] font-bold outline-none">
-            <option value="AUTO" selected>🤖 Auto (Campeã ou Mestre Fixada)</option>
+            <option value="AUTO" selected>🤖 Auto Variada por Moeda (Maior Assertividade Individual)</option>
+            <option value="PANEL_MASTER">🌐 Forçar Estratégia Mestre Fixada</option>
+            <option value="IGN_LIQUIDITY_SWEEP_SNIPER">🧲 Sniper Sweep de Liquidez (Agulhada + Reclaim)</option>
             <option value="IGN_SNIPER_COMPLETE_V35">🎯 Mestre v3.5 (Sweep Limpeza + Saída Decisão)</option>
             <option value="IGN_SUPER_WAVE_RUNNER">🏄 Super Onda (Caixa + 1º Pullback EMA9)</option>
             <option value="IGN_DECISION_ZONE_RELEASE">📦➔🚀 Saída da Região de Decisão (R4/R5)</option>
@@ -322,6 +324,7 @@
             <option value="IGN_PURE_TRANSITION">🚀 Ignição Pura (4 Pilares Alinhados)</option>
             <option value="IGN_BTC_DECOUPLED_LEADER">🛡️ Líder Desacoplada vs BTC (Fundo Asc.)</option>
             <option value="IGN_SHORT_SQUEEZE_WAVE">🧲 Short Squeeze (OI↑ + Queda LSR)</option>
+            <option value="WYCKOFF_LIQ_RELOAD_50">🔄 Ciclo Liquidez &amp; Wyckoff 50% (Reload LPS)</option>
             <option value="IGN_DECISION_RELEASE_BOTH">📦➔⚡ Saída Decisão Dupla (Long &amp; Short)</option>
             <optgroup id="optgrp-saved-vault" label="⭐ Minhas Estratégias Salvas no Cofre"></optgroup>
           </select>
@@ -1360,6 +1363,7 @@
       }
 
       if (STATE.ruleLock === 'AUTO' && STATE.surfLock === 'AUTO') return optRes;
+      if (STATE.ruleLock === 'PANEL_MASTER') return optRes;
 
       const matching = optRes.strategies.filter((s) => {
         const ruleOk = STATE.ruleLock === 'AUTO' ||
@@ -1416,7 +1420,9 @@
         eassetsSnapshot: STATE.eassetsRawMap[sym] || liveCloudSnap || null,
         timelineRows: STATE.timelineMap[sym] || (Array.isArray(liveCloudTl) && liveCloudTl.length ? liveCloudTl : null),
         savedDnaSpecs: savedDna,
-        respectPanelMaster: STATE.ruleLock === 'AUTO' && STATE.surfLock === 'AUTO'
+        autoRefinePerCoin: STATE.ruleLock === 'AUTO',
+        forcePanelMaster: STATE.ruleLock === 'PANEL_MASTER',
+        respectPanelMaster: false
       };
 
       let opt = engine.runFullOptimization(ctx);
