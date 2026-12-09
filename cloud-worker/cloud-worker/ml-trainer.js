@@ -13,8 +13,17 @@
 
 const FIREBASE_DB_URL = String(process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\/+$/, '');
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
-const SUPABASE_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-const SUPABASE_KEY = String(process.env.SUPABASE_KEY || '').trim();
+
+function normalizeSupabaseUrl(raw) {
+  const s = String(raw || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+  if (!s) return '';
+  if (/^[a-z0-9]{15,32}$/i.test(s)) return `https://${s.toLowerCase()}.supabase.co`;
+  if (!/^https?:\/\//i.test(s)) return `https://${s}`;
+  return s.replace(/\/rest\/v1.*$/i, '');
+}
+
+const SUPABASE_URL = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+const SUPABASE_KEY = String(process.env.SUPABASE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
 const MAX_COINS = Math.max(8, Math.min(40, Number(process.env.ML_MAX_COINS || 24)));
 const TFS = ['5m', '15m', '1h', '4h'];
 
@@ -39,11 +48,13 @@ async function fbReq(path, method = 'GET', body = null) {
   try {
     const r = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${path}.json${auth}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-      body: body ? JSON.stringify(body) : undefined
-    });
-    return r.ok ? await r.json() : null;
-  } catch (_) { return null; }
+function buildSbHeaders(extra = {}) {
+  const hdrs = { apikey: SUPABASE_KEY, ...extra };
+  // Chaves novas do Supabase (sb_publishable_ / sb_secret_) usam apenas 'apikey'; JWT legado (eyJ...) usa também Bearer
+  if (SUPABASE_KEY.startsWith('eyJ')) {
+    hdrs.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  return hdrs;
 }
 
 async function sbInsert(table, rows, upsert = false) {
@@ -52,12 +63,10 @@ async function sbInsert(table, rows, upsert = false) {
     const prefer = upsert ? 'resolution=merge-duplicates,return=minimal' : 'return=minimal';
     const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
       method: 'POST',
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
+      headers: buildSbHeaders({
         'Content-Type': 'application/json',
         Prefer: prefer
-      },
+      }),
       body: JSON.stringify(rows)
     });
     if (!r.ok) log('SB-WARN', `HTTP ${r.status} em ${table}: ${(await r.text()).slice(0, 120)}`);
@@ -72,7 +81,7 @@ async function sbFetchRecentSamples(limit = 3500) {
   if (!SUPABASE_URL || !SUPABASE_KEY) return [];
   try {
     const r = await fetch(`${SUPABASE_URL}/rest/v1/ml_samples?select=*&order=candle_time.desc&limit=${limit}`, {
-      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, Accept: 'application/json' }
+      headers: buildSbHeaders({ Accept: 'application/json' })
     });
     if (!r.ok) return [];
     const data = await r.json();
