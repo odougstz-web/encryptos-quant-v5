@@ -287,6 +287,118 @@
     });
 
     document.getElementById('wtv-min-wall').addEventListener('change', (ev) => {
+      STATE.minWallUsd = Number(ev.target.value || 0);
+      renderLiquidityOverlay();
+    });
+
+    const zoomBy = (factor) => {
+      if (!STATE.chart) return;
+      const ts = STATE.chart.timeScale();
+      const rng = ts.getVisibleLogicalRange();
+      if (!rng) return;
+      const mid = (rng.from + rng.to) / 2;
+      const half = ((rng.to - rng.from) / 2) * factor;
+      ts.setVisibleLogicalRange({ from: mid - half, to: mid + half });
+    };
+
+    document.getElementById('wtv-zoom-in').addEventListener('click', () => zoomBy(0.65));
+    document.getElementById('wtv-zoom-out').addEventListener('click', () => zoomBy(1.45));
+    document.getElementById('wtv-zoom-reset').addEventListener('click', () => {
+      STATE.chart.timeScale().fitContent();
+      STATE.chart.priceScale('right').applyOptions({ autoScale: true });
+    });
+
+    // Sincronização automática com cliques no restante do site
+    document.addEventListener('click', (ev) => {
+      const el = ev.target.closest('[data-open-symbol]');
+      if (el) {
+        setTimeout(() => loadSymbol(el.getAttribute('data-open-symbol')), 90);
+      } else if (ev.target.closest('#btc-banner-select')) {
+        setTimeout(() => loadSymbol('BTCUSDT'), 90);
+      }
+    });
+
+    document.addEventListener('change', (ev) => {
+      if (ev.target && (ev.target.id === 'analysis-symbol-picker' || ev.target.id === 'reportSymbolSelect')) {
+        loadSymbol(ev.target.value);
+      }
+    });
+  }
+
+  async function fetchMultiExchangeLiquidity(sym, refPrice) {
+    const base = sym.replace(/(USDT|USDC)$/, '');
+    const [binPerp, binSpot, bybit, okx] = await Promise.all([
+      fetchJsonSafe('https://fapi.binance.com/fapi/v1/depth?symbol=' + sym + '&limit=1000'),
+      fetchJsonSafe('https://api.binance.com/api/v3/depth?symbol=' + sym + '&limit=5000'),
+      fetchJsonSafe('https://api.bybit.com/v5/market/orderbook?category=linear&symbol=' + sym + '&limit=200'),
+      fetchJsonSafe('https://www.okx.com/api/v5/market/books?instId=' + base + '-USDT-SWAP&sz=400')
+    ]);
+
+    const step = refPrice * 0.004;
+    const buckets = new Map();
+    const minP = refPrice * 0.55;
+    const maxP = refPrice * 1.45;
+
+    const ingest = (levels, side, tag) => {
+      if (!Array.isArray(levels)) return;
+      for (const lv of levels) {
+        const p = parseFloat(lv[0]);
+        const q = parseFloat(lv[1]);
+        if (!Number.isFinite(p) || !Number.isFinite(q) || p < minP || p > maxP) continue;
+        const usd = p * q;
+        if (usd < 2500) continue;
+        const key = side + '|' + Math.round(p / step);
+        const cur = buckets.get(key) || { wp: 0, usd: 0, side, tags: new Set() };
+        cur.wp += p * usd;
+        cur.usd += usd;
+        cur.tags.add(tag);
+        buckets.set(key, cur);
+      }
+    };
+
+    if (binPerp) { ingest(binPerp.asks, 'ASK', 'PERP'); ingest(binPerp.bids, 'BID', 'PERP'); }
+    if (binSpot) { ingest(binSpot.asks, 'ASK', 'SPOT'); ingest(binSpot.bids, 'BID', 'SPOT'); }
+    if (bybit && bybit.result) { ingest(bybit.result.a, 'ASK', 'PERP'); ingest(bybit.result.b, 'BID', 'PERP'); }
+    if (okx && okx.data && okx.data[0]) { ingest(okx.data[0].asks, 'ASK', 'PERP'); ingest(okx.data[0].bids, 'BID', 'PERP'); }
+
+    const all = [];
+    buckets.forEach((b) => {
+      if (b.usd <= 0) return;
+      const price = b.wp / b.usd;
+      const distPct = ((price - refPrice) / refPrice) * 100;
+      const mkt = b.tags.size > 1 ? 'P+S' : Array.from(b.tags)[0];
+      all.push({ price, usd: b.usd, side: b.side, distPct, mkt });
+    });
+
+    const asks = all.filter((x) => x.side === 'ASK').sort((a, b) => b.usd - a.usd).slice(0, 12);
+    const bids = all.filter((x) => x.side === 'BID').sort((a, b) => b.usd - a.usd).slice(0, 12);
+    return asks.concat(bids);
+  }
+
+  function renderLiquidityOverlay() {
+    if (!STATE.candleSeries) return;
+    STATE.liqLines.forEach((l) => STATE.candleSeries.removePriceLine(l));
+    STATE.liqLines = [];
+    if (!STATE.showLiquidity) return;
+
+    const filtered = STATE.walls.filter((w) => w.usd >= STATE.minWallUsd);
+    const maxUsd = Math.max.apply(null, filtered.map((w) => w.usd).concat([1]));
+
+    for (const w of filtered) {
+      const isMega = w.usd >= maxUsd * 0.55;
+      const isAsk = w.side === 'ASK';
+      const line = STATE.candleSeries.createPriceLine({
+        price: w.price,
+        color: isMega ? '#facc15' : (isAsk ? 'rgba(244,63,94,0.85)' : 'rgba(16,185,129,0.85)'),
+        lineWidth: isMega ? 2 : 1,
+        lineStyle: isMega ? window.LightweightCharts.LineStyle.Solid : window.LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: (isMega ? '🔥 ' : (isAsk ? 'ASK ' : 'BID ')) + fmtUsd(w.usd) + ' [' + w.mkt + '] (' + (w.distPct > 0 ? '+' : '') + w.distPct.toFixed(1) + '%)'
+      });
+      STATE.liqLines.push(line);
+    }
+  }
+
   function detectEqhEql(candles) {
     if (!candles || candles.length < 20) {
       return { eqHigh: null, eqLow: null, eqHighTouches: 0, eqLowTouches: 0 };

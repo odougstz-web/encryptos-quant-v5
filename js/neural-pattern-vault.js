@@ -16,11 +16,11 @@
 (function (root, factory) {
   'use strict';
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(root);
   } else {
-    root.EncryptosNeuralVault = factory();
+    root.EncryptosNeuralVault = factory(root);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : window, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : window, function (root) {
   'use strict';
 
   const IDB_NAME = 'EncryptosNeuralVaultDB_v1';
@@ -700,6 +700,11 @@
 
     state.patternsMap.forEach((rec) => {
       if (rec.side !== side) return;
+      // A memória só pode usar desfechos já conhecidos no instante avaliado.
+      if (excludeTimeSec) {
+        const savedAtSec = Number(rec.savedAt) / 1000;
+        if (!Number.isFinite(savedAtSec) || savedAtSec <= 0 || savedAtSec > excludeTimeSec) return;
+      }
       if (excludeSymbol && rec.symbol === excludeSymbol && Math.abs((rec.time || 0) - excludeTimeSec) <= 14400) return;
       const sim = computeWeightedSimilarityPct(queryVec, rec.vec16);
       if (sim >= 55) candidates.push({ rec, sim });

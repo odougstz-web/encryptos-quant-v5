@@ -410,6 +410,7 @@
           const isQualified = Boolean(
             opt?.ok &&
             lv &&
+            lv.neural16D?.verdict !== 'TRAP_VETO' &&
             plan &&
             effectiveScore >= this.cfg.minScoreAPlus &&
             (lv.directTrigger || (effectiveScore >= 80 && sigAlign.matched))

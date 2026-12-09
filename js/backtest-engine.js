@@ -1862,7 +1862,7 @@
    * 7. AUTO-OTIMIZADOR, REFINADOR DE DNA & PLANO AO VIVO + LOTE DETERMINÍSTICO
    * ========================================================================= */
   function getCandidateStrategies(mode = 'IGNITION_LONG', symbol = 'BTCUSDT', savedDnaSpecs = null) {
-    const catalog = getBaseRulesCatalog(symbol);
+    const catalog = api.getBaseRulesCatalog(symbol);
     const baseRules = mode === 'IGNITION_LONG' ? catalog.longRules : catalog.all;
     const riskProfiles = getRiskProfilesCatalog();
     const combos = [];
@@ -2052,7 +2052,7 @@
       }
     }
 
-    const liveStatus = evaluateLiveStatus(best, features, ctx);
+    const liveStatus = api.evaluateLiveStatus(best, features, ctx);
     if (liveStatus && panelMasterActive) {
       liveStatus.panelMasterActive = true;
       liveStatus.panelMasterName = panelMaster.name;
@@ -2088,7 +2088,7 @@
       return { gate: g, edge: lossCut * 1.25 - (1 - winKeep), winKeep, lossCut };
     }).filter((x) => x.winKeep >= 0.45 && x.lossCut >= 0.20).sort((a, b) => b.edge - a.edge);
 
-    const catalog = getBaseRulesCatalog(symbol);
+    const catalog = api.getBaseRulesCatalog(symbol);
     const rulesMap = new Map(catalog.all.map((r) => [r.id, r]));
     const riskList = getRiskProfilesCatalog();
     const riskMap = new Map(riskList.map((r) => [r.pid, r]));
@@ -2208,7 +2208,7 @@
     const ensureCloudFeederLoaded = () => {
       setTimeout(() => {
         if (window.EncryptosCloudSync) return;
-        const tryPaths = ['./js/cloud-sync.js?v=2.5', './js/Cloud-sync.js?v=2.5', './cloud-sync.js?v=2.5'];
+        const tryPaths = ['./js/cloud-sync.js?v=2.8', './js/Cloud-sync.js?v=2.8', './cloud-sync.js?v=2.8'];
         const loadNext = (idx) => {
           if (idx >= tryPaths.length || window.EncryptosCloudSync) return;
           const sc = document.createElement('script');
@@ -2227,7 +2227,7 @@
     }
   }
 
-  return {
+  const api = {
     VERSION: '3.6.0',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
@@ -2255,4 +2255,5 @@
     calculateDeterministicOrder,
     exportSignalsCsv
   };
+  return api;
 });

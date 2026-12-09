@@ -90,6 +90,6 @@ test('indica ausência de modelo e descarta respostas da configuração anterior
 test('as três páginas carregam a ponte imediatamente após o motor', () => {
   for (const page of ['index.html', 'backtest.html', 'chart.html']) {
     const html = fs.readFileSync(path.join(__dirname, '..', page), 'utf8');
-    assert.match(html, /<script src="\.\/js\/backtest-engine\.js\?v=3\.7"><\/script>\s*<script src="\.\/js\/ml-brain-bridge\.js\?v=1\.0"><\/script>/);
+    assert.match(html, /<script src="\.\/js\/backtest-engine\.js\?v=3\.8"><\/script>\s*<script src="\.\/js\/ml-brain-bridge\.js\?v=1\.0"><\/script>/);
   }
 });
