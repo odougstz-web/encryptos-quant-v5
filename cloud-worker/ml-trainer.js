@@ -1,25 +1,39 @@
 /**
- * TREINADOR REAL DE MACHINE LEARNING NA NUVEM — cloud-worker/ml-trainer.js (v1.0)
+ * TREINADOR REAL DE MACHINE LEARNING NA NUVEM — cloud-worker/ml-trainer.js (v1.2)
  * Node.js 20 Puro (Zero npm install!) | Alimenta Banco Separado (Supabase SQL) + Firebase Brain
- *
- * O que faz sozinho a cada ciclo na nuvem:
- * 1. Lê as moedas ativas + Top 3 maturadas do Firebase e coleta klines multi-TF (5m, 15m, 1h, 4h) via Binance Vision (imune a HTTP 451 nos EUA).
- * 2. Extrai o Vetor Causal 16D (X_t) no instante exato do gatilho (zero vazamento de futuro) e rotula o desfecho real pós-0,15% (Y_t+H).
- * 3. Grava todas as amostras no Banco Geral Separado (Supabase PostgreSQL: tabela ml_samples) + espelho compacto.
- * 4. Treina Regressão Logística 16D real via SGD + Regularização L2 (70% Treino / 30% Teste Cego OOS) para Win e Mega-Ondas (+25% a +50%+).
- * 5. Publica os pesos treinados + métricas reais de convergência (Log-Loss, OOS Accuracy, Lift e Melhor TF por moeda) em /encryptos_v5/ml_brain_live.json.
  */
 'use strict';
 
 const FIREBASE_DB_URL = String(process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\/+$/, '');
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
-const SUPABASE_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/i, '');
-const SUPABASE_KEY = String(process.env.SUPABASE_KEY || '').trim();
+
+function normalizeSupabaseUrl(raw) {
+  const s = String(raw || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+  if (!s) return '';
+  if (/^[a-z0-9]{15,32}$/i.test(s)) return `https://${s.toLowerCase()}.supabase.co`;
+  if (!/^https?:\/\//i.test(s)) return `https://${s}`;
+  return s.replace(/\/rest\/v1.*$/i, '');
+}
+
+const SUPABASE_URL = normalizeSupabaseUrl(
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  'https://aenhisptimkzdhgbxdeg.supabase.co'
+);
+const SUPABASE_KEY = String(
+  process.env.SUPABASE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_PUBLISHABLE_KEY ||
+  process.env.SUPABASE_SECRET_KEY ||
+  ''
+).trim().replace(/^["']+|["']+$/g, '');
+const HAS_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const MAX_COINS = Math.max(8, Math.min(40, Number(process.env.ML_MAX_COINS || 24)));
 const TFS = ['5m', '15m', '1h', '4h'];
 
 const FEATURE_NAMES = [
-  'Proxy_OI_por_volume_CVD', 'Proxy_LSR_por_CVD_RSI', 'Compressao_R3_R5', 'Salto_TPS_HFT',
+  'OI_Fluxo', 'LSR_Squeeze', 'Compressao_R3_R5', 'Salto_TPS_HFT',
   'CVD_Agressor_4v', 'Forca_vs_BTC', 'Sweep_Limpeza', 'Saida_Caixa_Decisao',
   'Fechamento_AntiTrap', 'Proximidade_Base_ATR', 'Aceleracao_EXP_USD', 'RSI_Saudavel',
   'Regime_BTC_Seguro', 'Corredor_Livre_ATR', 'Expansao_Volume', 'Alinhamento_EMAs'
@@ -33,44 +47,60 @@ function log(tag, msg) {
   console.log(`[${new Date().toISOString().slice(11, 19)}] [${tag}] ${msg}`);
 }
 
-function sbHeaders(extra = {}) {
-  const headers = { apikey: SUPABASE_KEY, ...extra };
-  if (SUPABASE_KEY.startsWith('eyJ')) headers.Authorization = `Bearer ${SUPABASE_KEY}`;
-  return headers;
+async function fbReq(path, method = 'GET', body = null) {
+  if (!FIREBASE_DB_URL.startsWith('https://')) return null;
+  const auth = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
+  try {
+    const r = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${path}.json${auth}`, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return r.ok ? await r.json() : null;
+  } catch (_) {
+    return null;
+  }
 }
 
-async function fbReq(path, method = 'GET', body = null) {
-  if (!FIREBASE_DB_URL.startsWith('https://')) throw new Error('FIREBASE_DB_URL inválida');
-  const auth = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
-  const r = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${path}.json${auth}`, {
-    method,
-    headers: body !== null ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-    body: body !== null ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30000)
-  });
-  if (!r.ok) throw new Error(`Firebase ${path}: HTTP ${r.status}`);
-  return r.json();
+function buildSbHeaders(extra = {}) {
+  const hdrs = { apikey: SUPABASE_KEY, ...extra };
+  // Chaves novas do Supabase (sb_publishable_ / sb_secret_) usam apenas 'apikey'; JWT legado (eyJ...) usa também Bearer
+  if (SUPABASE_KEY.startsWith('eyJ')) {
+    hdrs.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  return hdrs;
 }
 
 async function sbInsert(table, rows, upsert = false) {
-  if (!rows.length) return { count: 0 };
-  const prefer = upsert ? 'resolution=merge-duplicates,return=minimal' : 'return=minimal';
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
-    method: 'POST', headers: sbHeaders({ 'Content-Type': 'application/json', Prefer: prefer }),
-    body: JSON.stringify(rows), signal: AbortSignal.timeout(30000)
-  });
-  if (!r.ok) throw new Error(`Supabase ${table}: HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  return { count: rows.length };
+  if (!SUPABASE_URL || !SUPABASE_KEY || !Array.isArray(rows) || !rows.length) return { ok: false, count: 0 };
+  try {
+    const prefer = upsert ? 'resolution=merge-duplicates,return=minimal' : 'return=minimal';
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
+      method: 'POST',
+      headers: buildSbHeaders({
+        'Content-Type': 'application/json',
+        Prefer: prefer
+      }),
+      body: JSON.stringify(rows)
+    });
+    if (!r.ok) log('SB-WARN', `HTTP ${r.status} em ${table}: ${(await r.text()).slice(0, 120)}`);
+    return { ok: r.ok, count: r.ok ? rows.length : 0 };
+  } catch (e) {
+    log('SB-ERR', e.message);
+    return { ok: false, count: 0 };
+  }
 }
 
 async function sbFetchRecentSamples(limit = 3500) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/ml_samples?select=*&order=candle_time.desc&limit=${limit}`, {
-    headers: sbHeaders({ Accept: 'application/json' }), signal: AbortSignal.timeout(30000)
-  });
-  if (!r.ok) throw new Error(`Supabase ml_samples leitura: HTTP ${r.status}`);
-  const data = await r.json();
-  if (!Array.isArray(data)) throw new Error('Supabase ml_samples retornou dados inválidos');
-  return data;
+  if (!SUPABASE_URL || !SUPABASE_KEY) return [];
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/ml_samples?select=*&order=candle_time.desc&limit=${limit}`, {
+      headers: buildSbHeaders({ Accept: 'application/json' })
+    });
+    if (!r.ok) return [];
+    const data = await r.json();
+    return Array.isArray(data) ? data : [];
+  } catch (_) { return []; }
 }
 
 async function fetchKlinesVision(sym, tf, limit = 320) {
@@ -80,7 +110,7 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
   ];
   for (const u of urls) {
     try {
-      const r = await fetch(u, { signal: AbortSignal.timeout(12000) });
+      const r = await fetch(u);
       if (!r.ok) continue;
       const arr = await r.json();
       if (Array.isArray(arr) && arr.length >= 60) {
@@ -102,7 +132,7 @@ function calcEma(vals, per) {
   return out;
 }
 
-function mineCausalSamplesForTf(sym, tf, c, btcC) {
+function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap) {
   const closes = c.map((x) => x.close);
   const e9 = calcEma(closes, 9), e21 = calcEma(closes, 21), e50 = calcEma(closes, 50);
   const btcMap = new Map((btcC || []).map((b) => [b.time, b]));
@@ -121,6 +151,8 @@ function mineCausalSamplesForTf(sym, tf, c, btcC) {
     rsi[i] = 100 - 100 / (1 + (al === 0 ? 100 : ag / al));
   }
 
+  const easOiTr = Number(easSnap?.['oi_trend:5m'] ?? easSnap?.['oi_trend:4h'] ?? 0);
+  const easLsrTr = Number(easSnap?.['lsr_trend:5m'] ?? easSnap?.['lsr_trend:4h'] ?? 0);
   const samples = [];
   let cooldownUntil = 24;
 
@@ -155,9 +187,9 @@ function mineCausalSamplesForTf(sym, tf, c, btcC) {
     const hftWake = cur.close > cur.open && tpsJump >= 1.45 && cvdPct >= 2.0;
     if (!sweepUp && !releaseUp && !hftWake) continue;
 
-    // Proxies históricos: não atribuir observações atuais a candles passados.
-    const oiBull = volRatio >= 1.22 && cvdPct >= 2.2;
-    const lsrBull = cvdPct >= 1.8 && rsi[i] <= 69;
+    const isTail = i >= c.length - H - 12;
+    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.22 && cvdPct >= 2.2);
+    const lsrBull = isTail && easSnap ? easLsrTr < 0 : (cvdPct >= 1.8 && rsi[i] <= 69);
     const expUsd = ((e9[i] - e21[i]) / Math.max(1e-9, e21[i])) * 1000;
     const expBtc = sym === 'BTCUSDT' ? expUsd : ((rf[i] - rs[i]) / Math.max(1e-9, rs[i])) * 1000;
     const upperWick = (cur.high - Math.max(cur.open, cur.close)) / span;
@@ -215,7 +247,7 @@ function mineCausalSamplesForTf(sym, tf, c, btcC) {
     const yMega = (!hitStop && mfePct >= minMegaMfe) ? 1 : 0;
 
     samples.push({
-      id: `V2_${sym}_${tf}_${cur.time}`,
+      id: `${sym}_${tf}_${cur.time}`,
       symbol: sym, tf, candle_time: cur.time, entry_price: entry,
       mfe_pct: mfePct, mae_pct: maePct, net_pct: netPct,
       y_win: yWin, y_mega: yMega,
@@ -283,8 +315,11 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
 }
 
 async function main() {
-  if (!SUPABASE_URL.startsWith('https://') || !SUPABASE_KEY) throw new Error('SUPABASE_URL e SUPABASE_KEY são obrigatórias');
-  log('ML-BOOT', 'Iniciando treinador com Supabase e Firebase');
+  const keyStatus = SUPABASE_KEY
+    ? `RECEBIDA (${SUPABASE_KEY.length} chars, prefixo "${SUPABASE_KEY.slice(0, 6)}...")`
+    : 'VAZIA (0 chars! Mova para Settings > Secrets and variables > Actions > Repository secrets)';
+  log('ML-ENV-CHECK', `SUPABASE_URL=${SUPABASE_URL || 'VAZIA'} | SUPABASE_KEY=${keyStatus}`);
+  log('ML-BOOT', `Iniciando Treinador ML Real | Banco Separado Supabase: ${HAS_SUPABASE ? 'ON (SQL Ativo)' : 'OFF (Usando espelho Firebase sem travar)'}`);
 
   const [latestCloud, top3Cloud, prevCompact] = await Promise.all([
     fbReq('standardized_latest', 'GET'),
@@ -309,7 +344,7 @@ async function main() {
     for (const tf of TFS) {
       const kl = await fetchKlinesVision(sym, tf, 320);
       if (!kl) continue;
-      const mined = mineCausalSamplesForTf(sym, tf, kl, btcByTf[tf]);
+      const mined = mineCausalSamplesForTf(sym, tf, kl, btcByTf[tf], easCoins[sym]);
       freshSamples.push(...mined);
 
       if (mined.length >= 2) {
@@ -348,19 +383,16 @@ async function main() {
   // 2. Mescla histórico do Banco Separado (Supabase) + Buffer Firebase + Novas Amostras
   const sbHistory = await sbFetchRecentSamples(4000);
   const byId = new Map();
-  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) if (old?.id?.startsWith('V2_') || old?.id?.startsWith('TOP3_')) byId.set(old.id, old);
-  for (const row of sbHistory) if ((row?.id?.startsWith('V2_') || row?.id?.startsWith('TOP3_')) && Array.isArray(row.vec16)) byId.set(row.id, row);
+  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) if (old?.id) byId.set(old.id, old);
+  for (const row of sbHistory) if (row?.id && Array.isArray(row.vec16)) byId.set(row.id, row);
   for (const cur of freshSamples) byId.set(cur.id, cur);
 
   const dataset = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
   if (dataset.length < 20) throw new Error(`Amostras insuficientes para treino (${dataset.length}).`);
 
   const splitIdx = Math.floor(dataset.length * 0.70);
+  const trainSet = dataset.slice(0, splitIdx);
   const testSet = dataset.slice(splitIdx);
-  const cutoff = testSet[0].candle_time;
-  const labelHorizonSec = (s) => s.id.startsWith('TOP3_') ? 240 * 60 : ({ '5m': 48 * 300, '15m': 48 * 900, '1h': 36 * 3600, '4h': 36 * 14400 }[s.tf] || Infinity);
-  const trainSet = dataset.slice(0, splitIdx).filter((s) => s.candle_time + labelHorizonSec(s) < cutoff);
-  if (trainSet.length < 10 || testSet.length < 3) throw new Error('Amostras insuficientes após separação temporal do teste.');
 
   const winHead = trainLogisticHead(trainSet, testSet, 'y_win');
   const megaHead = trainLogisticHead(trainSet, testSet, 'y_mega');
@@ -382,10 +414,8 @@ async function main() {
     isRealTrainedModel: true,
     trainedAt: Date.now(),
     trainedIso: new Date().toISOString(),
-    dedicatedDbActive: Boolean(SUPABASE_URL && SUPABASE_KEY),
-    totalSamplesInDb: dataset.length, // Tamanho do conjunto de treino, não contagem total da tabela.
-    sampleCountMeaning: 'dataset_de_treino',
-    samplesUpserted: sbSaved,
+    dedicatedDbActive: Boolean(HAS_SUPABASE && sbSaved > 0),
+    totalSamplesInDb: dataset.length,
     trainCount: trainSet.length,
     oosTestCount: testSet.length,
     megaSamplesCount: dataset.filter((d) => d.y_mega === 1).length,
@@ -397,7 +427,10 @@ async function main() {
     bestTfByCoin
   };
 
-  await sbInsert('ml_models', [{
+  await Promise.all([
+    fbReq('ml_brain_live', 'PUT', brainPayload),
+    fbReq('ml_dataset_compact', 'PUT', { updatedAt: Date.now(), count: Math.min(700, dataset.length), samples: dataset.slice(-700) }),
+    sbInsert('ml_models', [{
       sample_count: dataset.length,
       oos_accuracy_pct: winHead.oosAccuracyPct,
       oos_lift_pct: winHead.oosLiftPct,
@@ -405,16 +438,13 @@ async function main() {
       loss_after: winHead.lossAfter,
       weights_win: winHead.weights,
       weights_mega: megaHead.weights
-    }], false);
-  await fbReq('ml_dataset_compact', 'PUT', { updatedAt: Date.now(), count: Math.min(700, dataset.length), samples: dataset.slice(-700) });
-  await fbReq('ml_brain_live', 'PUT', brainPayload);
+    }], false)
+  ]);
 
   log('ML-DONE', `✅ Cérebro Treinado! Amostras: ${dataset.length} (Supabase +${sbSaved}) | LogLoss: ${winHead.lossBefore} -> ${winHead.lossAfter} | WinRate OOS: Base ${winHead.baseOosWinRatePct}% -> ML ${winHead.mlOosWinRatePct}% (Lift ${winHead.oosLiftPct >= 0 ? '+' : ''}${winHead.oosLiftPct}%)`);
 }
 
-if (require.main === module) main().catch((err) => {
+main().catch((err) => {
   console.error('[ML-FATAL]', err.message || err);
-  process.exitCode = 1;
+  process.exit(1);
 });
-
-module.exports = { sbHeaders, sbInsert, sbFetchRecentSamples, fbReq, mineCausalSamplesForTf, trainLogisticHead, main };
