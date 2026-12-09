@@ -17,7 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
   <!-- Módulos Isolados Oficiais (Rápidos de editar pelo iPhone) -->
-  <script src="./js/backtest-engine.js?v=3.8.2"></script>
+  <script src="./js/backtest-engine.js?v=3.9.0"></script>
   <script src="./js/ml-brain-bridge.js?v=2.1.1"></script>
   <script src="./js/supabase-wyckoff-trainer.js?v=1.0.1"></script>
   <script src="./js/chart-ai-chat.js?v=1.1"></script>
@@ -824,19 +824,19 @@
     }
 
     async function ensureBacktestEngine() {
-      if (isEngineValid()) {
+      if (isEngineValid() && !String(window.EncryptosBacktestEngine.VERSION || '').includes('inline')) {
         updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
         return true;
       }
       const candidates = [
-        `./js/backtest-engine.js?v=3.8.2&t=${Date.now()}`,
-        `js/backtest-engine.js?v=3.8.2`,
-        `./backtest-engine.js?v=3.8.2`,
-        `https://odougstz-web.github.io/encryptos-quant-v5/js/backtest-engine.js?v=3.8.2`
+        `./js/backtest-engine.js?v=3.9.0&t=${Date.now()}`,
+        `js/backtest-engine.js?v=3.9.0`,
+        `./backtest-engine.js?v=3.9.0`,
+        `https://odougstz-web.github.io/encryptos-quant-v5/js/backtest-engine.js?v=3.9.0`
       ];
       for (const src of candidates) {
         const ok = await loadEngineScriptOnce(src, 4500);
-        if (ok && isEngineValid()) {
+        if (ok && isEngineValid() && !String(window.EncryptosBacktestEngine.VERSION || '').includes('inline')) {
           updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
           return true;
         }
@@ -2086,7 +2086,8 @@
           walls: STATE.walls,
           eqhEql: STATE.eqhEql,
           forceStrategyId: STATE.aiSelectedStratId || undefined,
-          respectPanelMaster: !STATE.aiSelectedStratId
+          autoRefinePerCoin: !STATE.aiSelectedStratId,
+          respectPanelMaster: false
         });
       } catch (err) {
         showToast(`⚠️ Erro ao executar IA: ${err?.message || 'falha interna'}`, 'err');
