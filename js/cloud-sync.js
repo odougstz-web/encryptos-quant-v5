@@ -30,6 +30,7 @@
 
   const state = {
     cfg: loadConfig(),
+    configVersion: 0,
     lastPulledSym: '',
     lastPulledTsBySym: new Map(),
     watchTimer: null,
@@ -141,6 +142,11 @@
   }
 
   function saveConfig(partial = {}) {
+    state.configVersion++;
+    state.pollingRemoteId++;
+    state.lastPulledSym = '';
+    if (state.liveStream) { state.liveStream.close(); state.liveStream = null; }
+    if (state.batchStream) { state.batchStream.close(); state.batchStream = null; }
     state.cfg = {
       ...state.cfg,
       ...partial
@@ -327,7 +333,7 @@
       return {
         ok: false,
         code: 401,
-        reason: `Permissão negada em ${workingUrl} (HTTP ${readRes.status || 401}: ${readRes.errorText || 'Permission denied'}). As Regras de Modo Teste de 30 dias do Firebase podem ter expirado! Toque em "📋 2. Copiar Regras", cole na aba "Regras" (Rules) do Firebase e clique em Publicar.`
+        reason: `Permissão negada em ${workingUrl} (HTTP ${readRes.status || 401}: ${readRes.errorText || 'Permission denied'}). Confira autenticação e regras de acesso no Firebase.`
       };
     }
 
@@ -628,7 +634,9 @@
       return { ok: false, coinCount: 0 };
     }
 
+    const configVersion = state.configVersion;
     const batch = await cloudRequest('standardized_latest', 'GET');
+    if (configVersion !== state.configVersion) return { ok: false, cancelled: true, coinCount: 0 };
     if (batch) {
       const updated = ingestStandardizedBatchObject(batch, force);
       return { ok: true, updated, coinCount: Object.keys(state.latestCoinsMap).length };
@@ -717,7 +725,7 @@
     if (!tlPack || !Array.isArray(tlPack.rows) || !tlPack.rows.length) return false;
     const ts = Number(tlPack.ts || 0);
     const prevTs = state.lastPulledTsBySym.get(sym) || 0;
-    if (!force && ts > 0 && ts <= prevTs) return false;
+    if (ts > 0 && (ts < prevTs || (!force && ts === prevTs))) return false;
     if (ts > 0) state.lastPulledTsBySym.set(sym, ts);
     writeLocalCoinCache(sym, 'tl', tlPack);
     if (typeof window !== 'undefined') {
@@ -780,16 +788,21 @@
     const memCoin = state.latestCoinsMap[sym] || cached.coin?.data || null;
     if (memCoin && typeof memCoin === 'object') {
       window.dispatchEvent(new CustomEvent('eq94:eassets-data', {
-        detail: { [sym]: memCoin, fromCloud: true }
+        detail: { data: { [sym]: memCoin }, fromCloud: true }
       }));
     }
 
     if (!isConfigured()) return { foundTimeline: Boolean(cached.tl), foundCoin: Boolean(memCoin) };
 
-    const [tlCloud, coinCloud] = await Promise.all([
-      cloudRequest(`timelines/${sym}`, 'GET'),
-      state.latestCoinsMap[sym] ? Promise.resolve({ data: state.latestCoinsMap[sym] }) : cloudRequest(`coins/${sym}`, 'GET')
+    const configVersion = state.configVersion;
+    const [tlResult, coinResult] = await Promise.all([
+      cloudRequestDetailed(`timelines/${sym}`, 'GET'),
+      state.latestCoinsMap[sym] ? Promise.resolve({ ok: true, data: { data: state.latestCoinsMap[sym] } }) : cloudRequestDetailed(`coins/${sym}`, 'GET')
     ]);
+    if (configVersion !== state.configVersion) return { cancelled: true };
+    if (!tlResult.ok || !coinResult.ok) return { error: true };
+    const tlCloud = tlResult.data;
+    const coinCloud = coinResult.data;
 
     let foundTimeline = false;
     let timelineFresh = false;
@@ -806,7 +819,7 @@
       foundCoin = true;
       writeLocalCoinCache(sym, 'coin', coinCloud);
       window.dispatchEvent(new CustomEvent('eq94:eassets-data', {
-        detail: { [sym]: coinCloud.data, fromCloud: true }
+        detail: { data: { [sym]: coinCloud.data }, fromCloud: true }
       }));
     }
 
@@ -828,12 +841,16 @@
     const reqTs = Date.now();
     const myPollId = ++state.pollingRemoteId;
 
-    await cloudRequest('remote_queue', 'PUT', {
+    const queued = await cloudRequestDetailed('remote_queue', 'PUT', {
       id: `${sym}_${reqTs}`,
       symbol: sym,
       ts: reqTs,
       status: 'PENDING'
     });
+    if (!queued.ok) {
+      if (!silent) notifyToast('Falha ao solicitar Timeline na Nuvem.', 'error');
+      return false;
+    }
 
     if (!silent) {
       notifyToast(`☁️ Pedido enviado p/ Nuvem (${sym})! Aguardando coletor eAssets...`, 'info');
@@ -843,6 +860,7 @@
       await new Promise((r) => setTimeout(r, 2500));
       if (state.pollingRemoteId !== myPollId) break;
       const tlCloud = await cloudRequest(`timelines/${sym}`, 'GET');
+      if (state.pollingRemoteId !== myPollId) return false;
       if (tlCloud && Array.isArray(tlCloud.rows) && tlCloud.rows.length > 0 && Number(tlCloud.ts || 0) >= reqTs) {
         state.lastPulledTsBySym.set(sym, Number(tlCloud.ts));
         window.dispatchEvent(new CustomEvent('eq94:timeline-data', {
@@ -1004,11 +1022,8 @@
                 🔗 1. Abrir Firebase
               </a>
             </div>
-            <div class="flex items-center justify-between gap-2 border-t border-[#202938] pt-2">
-              <span class="text-[#7c8b9e]">Se pedir permissão (401), cole na aba <strong class="text-white">Regras (Rules)</strong>:</span>
-              <button id="eq-cloud-copy-rules" type="button" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#38bdf8] font-bold">
-                📋 2. Copiar Regras
-              </button>
+            <div class="border-t border-[#202938] pt-2 text-[#7c8b9e]">
+              Configure as regras de acesso e autenticação no Firebase para seu projeto.
             </div>
           </div>
 
@@ -1036,13 +1051,6 @@
         if (ev.target === modal) closeCloudModal();
       });
       document.getElementById('eq-cloud-close').onclick = closeCloudModal;
-      document.getElementById('eq-cloud-copy-rules').onclick = () => {
-        const rulesJson = '{\n  "rules": {\n    ".read": true,\n    ".write": true\n  }\n}';
-        if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(rulesJson).catch(() => {});
-        }
-        notifyToast('📋 Regras copiadas! Cole na aba Regras (Rules) do Realtime Database e clique em Publicar.', 'success');
-      };
       document.getElementById('eq-cloud-disable').onclick = () => {
         saveConfig({ enabled: false });
         closeCloudModal();

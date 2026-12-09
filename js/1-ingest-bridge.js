@@ -935,7 +935,7 @@ export function buildPreconfiguredUserscript() {
     '  };',
     '  if (!isEAssets) {',
     '    const boot = () => {',
-    '      if (pageWin.__EASSETS_TERMINAL__ !== true && !document.querySelector('meta[name="eassets-terminal"]')) return;',
+    `      if (pageWin.__EASSETS_TERMINAL__ !== true && !document.querySelector('meta[name="eassets-terminal"]')) return;`,
     '      Store.set("cfg_site_url", location.origin + location.pathname);',
     '      const deliver = (pkt) => { if (pkt && pkt.rawJson) pageWin.postMessage({ type: "EASSETS_SYNC_PAYLOAD", source: "userscript-bus", timestamp: pkt.timestamp || Date.now(), rawJson: pkt.rawJson }, location.origin); };',
     '      const cached = Store.get("latest_snapshot_packet", null);',

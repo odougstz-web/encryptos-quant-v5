@@ -25,7 +25,7 @@ function setup() {
     document: {
       readyState: 'loading', hidden: false,
       addEventListener: (name, fn) => { documentHandlers[name] = fn; },
-      getElementById: () => null
+      getElementById: () => null, querySelector: () => null
     },
     setInterval: () => 1, clearInterval: () => {},
     setTimeout: fn => { queueMicrotask(fn); return 1; }, clearTimeout: () => {},
@@ -33,14 +33,14 @@ function setup() {
       const key = new URL(url).pathname.replace('/encryptos_v5/', '').replace(/\.json$/, '');
       calls.push({ key, url, method: opts.method });
       if (hold) await hold;
-      if (fail) return { ok: false };
+      if (fail) return { ok: false, status: 500, text: async () => '' };
       if (opts.method === 'PUT') {
         const value = JSON.parse(opts.body);
         records.set(key, value);
         if (key === 'remote_queue') records.set(`timelines/${value.symbol}`, { symbol: value.symbol, ts: value.ts, rows: [{ time: 60, price: 42 }] });
-        return { ok: true, json: async () => value };
+        return { ok: true, status: 200, text: async () => JSON.stringify(value) };
       }
-      return { ok: true, json: async () => records.get(key) ?? null };
+      return { ok: true, status: 200, text: async () => JSON.stringify(records.get(key) ?? null) };
     }
   };
   ctx.window = {

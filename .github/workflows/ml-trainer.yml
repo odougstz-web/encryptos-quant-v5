@@ -1,0 +1,32 @@
+name: Encryptos Real ML Trainer
+on:
+  schedule:
+    - cron: "15 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      max_coins:
+        description: Quantidade de moedas
+        default: "24"
+        type: string
+concurrency:
+  group: encryptos-ml-trainer-v1
+  cancel-in-progress: true
+jobs:
+  train_ml:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Treinar e publicar ML
+        env:
+          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL }}
+          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          ML_MAX_COINS: ${{ inputs.max_coins || '24' }}
+        run: |
+          node --check cloud-worker/ml-trainer.js
+          node cloud-worker/ml-trainer.js

@@ -1605,7 +1605,8 @@ async function harvestCoinTimelineInDedicatedTab(context, tlPageRef, rawSymbol) 
         source: 'CloudTimelineTab',
         rows
       };
-      await fbRequest(`timelines/${cleanSym}`, 'PUT', pack);
+      const saved = await fbRequest(`timelines/${cleanSym}`, 'PUT', pack);
+      if (!saved) return false;
       log('TL-OK', `⚡ Timeline ${cleanSym} (${rows.length}m) salvo no Firebase!`);
       return true;
     }
@@ -1765,7 +1766,7 @@ async function main() {
           tlBusy = true;
           fbRequest('remote_queue', 'PATCH', { status: 'PROCESSING', startedAt: Date.now() })
             .then(() => harvestCoinTimelineInDedicatedTab(context, tlPageRef, q.symbol))
-            .then(() => fbRequest('remote_queue', 'PATCH', { status: 'DONE', completedAt: Date.now() }))
+            .then((ok) => fbRequest('remote_queue', 'PATCH', { status: ok ? 'DONE' : 'FAILED', completedAt: Date.now() }))
             .catch(() => {})
             .finally(() => { tlBusy = false; });
         }
@@ -1773,6 +1774,8 @@ async function main() {
 
       await sleep(2000);
     }
+
+    if (!lastStdCoins) throw new Error('Nenhuma captura foi gravada no Firebase durante o turno.');
 
     // Salva checkpoint final das Top 3 antes da troca de turno (o próximo turno retoma de onde parou!)
     if (lastStdCoins) {
