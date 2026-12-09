@@ -411,6 +411,7 @@
             opt?.ok &&
             lv &&
             lv.neural16D?.verdict !== 'TRAP_VETO' &&
+            lv.realMl?.action !== 'VETO_TRAP' && !lv.blockedByWall && !lv.blockedByRisk &&
             plan &&
             effectiveScore >= this.cfg.minScoreAPlus &&
             (lv.directTrigger || (effectiveScore >= 80 && sigAlign.matched))
@@ -502,7 +503,7 @@
       setTimeout(() => {
         if (window.EncryptosAdaptiveLearner) return;
         const sc = document.createElement('script');
-        sc.src = './js/adaptive-tf-learner.js?v=1.0';
+        sc.src = './js/adaptive-tf-learner.js?v=1.1';
         sc.async = true;
         (document.head || document.documentElement).appendChild(sc);
       }, 320);
