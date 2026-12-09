@@ -1121,17 +1121,29 @@
 
     const longRules = [
       {
-        id: 'WYCKOFF_LIQ_RELOAD_50',
-        name: '🧲 Ciclo Liquidez & Wyckoff 50% (Spring Base + Reload LPS + Liquidez Acima)',
+        id: 'IGN_LIQUIDITY_SWEEP_SNIPER',
+        name: '🧲 Sniper Sweep de Liquidez (Agulhada no Fundo + Absorção + Reclaim)',
         isLongOnly: true,
-        tags: ['Spring ou Reload LPS', 'Nova Liquidez Acima (OI↑/LSR↓)', 'Veto Vácuo Topo', 'Surf Escada 50%'],
+        tags: ['Sweep Mínima/Caixa', 'Pavio Absorção ≥28%', 'OI↑/LSR↓ ou CVD+', 'Stop Atrás do Pavio'],
         check: (f) => {
-          if (f.liquidityVacuumTop || !f.noBullRejectWick || !f.btcRegimeOkBull || !f.fundingSafeBull) return null;
-          const quantFuel = (f.oiGreenBull || f.lsrGreenBull) && (isBtc || f.expBtc > -0.5);
-          if (!quantFuel) return null;
-          if (f.wyckoffSpringBull && (f.hftIgnited || f.cvdBullConfirmed) && f.rsi <= 69) return 'LONG';
-          if (f.wyckoffReaccumSweepLps && f.hasLiquidityAbove) return 'LONG';
-          if (f.rangeReleaseUp && !f.inDecisionZone && f.trueDisplacementUp && f.hasLiquidityAbove && f.hftIgnited && f.rsi >= 50 && f.rsi <= 72) return 'LONG';
+          if (!f.noBullRejectWick || !f.btcRegimeOkBull || !f.fundingSafeBull) return null;
+          const sweptBase = f.boxSweepReclaimUp || (f.low < f.low10 * 0.9995 && f.close > f.low10 && f.lowerWickPct >= 0.28 && f.close > f.open);
+          if (!sweptBase) return null;
+          const flowConfirm = (f.oiGreenBull && f.lsrGreenBull) || (f.cvdBullConfirmed && f.hftIgnited);
+          return (flowConfirm && f.rsi >= 40 && f.rsi <= 68 && f.distFromBaseAtr <= 2.1) ? 'LONG' : null;
+        }
+      },
+      {
+        id: 'WYCKOFF_LIQ_RELOAD_50',
+        name: '🔄 Ciclo Liquidez & Wyckoff 50% (Spring Estrito + Reload LPS Confirmado)',
+        isLongOnly: true,
+        tags: ['Spring ou Reload LPS', 'OI↑ + LSR↓ + CVD 3v', 'Veto Vácuo Topo', 'Surf Escada 50%'],
+        check: (f) => {
+          if (f.liquidityVacuumTop || !f.noBullRejectWick || !f.btcRegimeOkBull || !f.fundingSafeBull || f.roomToResAtr < 1.25) return null;
+          const strictFuel = f.oiGreenBull && f.lsrGreenBull && (f.cvdBullConfirmed || f.flowPersistenceBull) && f.exp > 0 && (isBtc || f.expBtc > 0);
+          if (!strictFuel) return null;
+          if (f.wyckoffSpringBull && f.hftIgnited && f.rsi >= 44 && f.rsi <= 68) return 'LONG';
+          if (f.wyckoffReaccumSweepLps && f.hasLiquidityAbove && f.hftIgnited) return 'LONG';
           return null;
         }
       },
@@ -1614,11 +1626,11 @@
   }
 
   /* =========================================================================
-   * 6. SIMULADOR VELA A VELA v3.2 (MEGA WAVE RUNNER + CHANDELIER + WALK-FORWARD)
+   * 6. SIMULADOR VELA A VELA v3.9 (ALTA ASSERTIVIDADE + MULTI-SURF POR MOEDA)
    * ========================================================================= */
   function simulateStrategy(strategy, features, customCfg = {}) {
     const cfg = { ...DEFAULT_CONFIG, ...customCfg };
-    const surfMode = strategy.surfMode || 'LIQ_WYCKOFF_STEP';
+    const surfMode = strategy.surfMode || 'MEGA_WAVE_RUNNER';
     const isLiqStep = surfMode === 'LIQ_WYCKOFF_STEP';
     const isMegaRunner = surfMode === 'MEGA_WAVE_RUNNER' || isLiqStep;
     const oosSplitIdx = Math.floor(features.length * cfg.oosSplitRatio);
@@ -1904,14 +1916,20 @@
     const profitFactor = grossLossPct > 0.05 ? Number((grossWinPct / grossLossPct).toFixed(2)) : (grossWinPct > 0 ? 9.9 : 0);
     const samplePenalty = totalExec < 3 ? -35 : (totalExec < 5 ? -12 : 0);
 
-    // Prioriza estratégias que mantêm lucro também no Teste Cego (30% OOS) e drawdown controlado
-    const oosConsistencyBonus = oosNetPct > 0 ? Math.min(18, oosNetPct * 1.1) : oosNetPct * 1.35;
+    // Prioriza ALTA ASSERTIVIDADE (Win Rate IS + OOS + Profit Factor + Expectância/Trade) específica p/ cada moeda
+    const oosConsistencyBonus = oosNetPct > 0 ? Math.min(20, oosNetPct * 1.25) : oosNetPct * 1.45;
+    const assertivenessScore =
+      winRate * 0.95 +
+      (oosClosed > 0 ? oosWinRate * 0.45 : winRate * 0.20) +
+      (winRate >= 72 ? 14 : winRate >= 62 ? 7 : winRate < 50 ? -18 : 0);
+
     const rankScore = Number((
-      netReturnPct * 1.40 +
-      winRate * 0.50 +
-      Math.min(5, profitFactor) * 9 +
+      netReturnPct * 1.15 +
+      assertivenessScore +
+      expectancyPct * 6.5 +
+      Math.min(6, profitFactor) * 11 +
       oosConsistencyBonus -
-      maxDrawdownPct * 1.25 +
+      maxDrawdownPct * 1.35 +
       samplePenalty
     ).toFixed(1));
 
@@ -2120,14 +2138,31 @@
     evaluated.sort((a, b) => b.stats.rankScore - a.stats.rankScore);
 
     let best = evaluated[0];
+
+    // Auto-Refinamento Individual por Moeda: se um filtro adicional cortar stops e subir a assertividade desta moeda, aplica!
+    if (ctx.autoRefinePerCoin !== false && !ctx.forceStrategyId && !ctx.forcePanelMaster && best && best.stats.losses >= 2) {
+      const quickRef = refineStrategyDna(best, features, symbol, ctx.config);
+      if (
+        quickRef?.ok &&
+        quickRef.refined &&
+        quickRef.refined.stats.totalExec >= 3 &&
+        quickRef.refined.stats.winRate > best.stats.winRate &&
+        quickRef.refined.stats.oosNetPct >= best.stats.oosNetPct &&
+        quickRef.refined.stats.rankScore > best.stats.rankScore
+      ) {
+        evaluated.unshift(quickRef.refined);
+        best = quickRef.refined;
+      }
+    }
+
     const panelMaster = getGlobalPanelStrategy();
     let panelMasterActive = false;
 
-    // Permite forçar uma estratégia específica salva ou aplicar automaticamente a Estratégia Mestre do Painel!
+    // Só trava na Estratégia Mestre se forçado explicitamente (por padrão cada moeda usa sua própria campeã variada!)
     if (ctx.forceStrategyId) {
       const forced = evaluated.find((e) => e.id === ctx.forceStrategyId || e.strategy?.dnaSpec?.id === ctx.forceStrategyId);
       if (forced) best = forced;
-    } else if ((ctx.usePanelMaster || ctx.respectPanelMaster) && panelMaster) {
+    } else if ((ctx.forcePanelMaster === true || ctx.usePanelMaster === true) && panelMaster) {
       const masterMatch = evaluated.find((e) =>
         e.id === panelMaster.id ||
         e.strategy?.dnaSpec?.id === panelMaster.id ||
@@ -2289,30 +2324,30 @@
     ].join(','));
     return [header.join(','), ...rows].join('\n');
   }
-
-  // Auto-conecta o Alimentador Universal da Nuvem (./js/cloud-sync.js) em todas as páginas (index.html, backtest.html, chart.html) sem editar HTML!
-  // Auto-conecta Nuvem 15s + Ponte ML Real + Treinador Direto Supabase em todas as páginas!
+  // Auto-conecta Nuvem 15s + Ponte ML Real + Treinador Direto Supabase em todas as páginas (sem risco de crash)!
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-    const ensureCloudFeederLoaded = () => {
-      setTimeout(() => {
-        const loadOnce = (globalName, src) => {
-          if (window[globalName]) return;
-          const sc = document.createElement('script');
-          sc.src = src;
-          sc.async = true;
-          (document.head || document.documentElement).appendChild(sc);
-        };
-        loadOnce('EncryptosCloudSync', './js/cloud-sync.js?v=2.7');
-        loadOnce('EncryptosRealML', './js/ml-brain-bridge.js?v=2.1.1');
-        loadOnce('EncryptosSupabaseTrainer', './js/supabase-wyckoff-trainer.js?v=1.0.1');
-      }, 300);
+    const ensureModules = () => {
+      try {
+        setTimeout(() => {
+          const loadOnce = (globalName, src) => {
+            if (window[globalName]) return;
+            const sc = document.createElement('script');
+            sc.src = src;
+            sc.async = true;
+            (document.head || document.documentElement).appendChild(sc);
+          };
+          loadOnce('EncryptosCloudSync', './js/cloud-sync.js?v=2.7');
+          loadOnce('EncryptosRealML', './js/ml-brain-bridge.js?v=2.1.1');
+          loadOnce('EncryptosSupabaseTrainer', './js/supabase-wyckoff-trainer.js?v=1.0.1');
+        }, 300);
+      } catch (_) {}
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ensureModules);
     else ensureModules();
   }
 
   return {
-    VERSION: '3.8.2',
+    VERSION: '3.9.0',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
     parseTimelineRawText,
