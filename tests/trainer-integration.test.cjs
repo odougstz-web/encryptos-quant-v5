@@ -64,3 +64,29 @@ test('treina, grava nas tabelas e publica no Firebase com dados sintéticos', as
     assert(brain.trainCount < Math.floor(brain.totalSamplesInDb * 0.7), 'OOS needs a temporal embargo');
   } finally { global.fetch = original; }
 });
+
+test('normaliza URLs de projeto Supabase e rejeita formatos inválidos antes do acesso', () => {
+  const normalize = trainer.normalizeSupabaseUrl;
+  assert.equal(normalize(' "example.supabase.co/rest/v1/ml_samples/" '), 'https://example.supabase.co');
+  assert.equal(normalize('abcdefghijklmno12345'), 'https://abcdefghijklmno12345.supabase.co');
+  for (const value of ['SUPABASE_URL=https://example.supabase.co', 'https://https://example.supabase.co',
+    'https://user:password@example.supabase.co', 'http://example.supabase.co', 'https://example.supabase.co?key=secret']) {
+    assert.equal(normalize(value), '');
+  }
+});
+
+test('não gera rótulo quando há uma lacuna no horizonte futuro', () => {
+  const candles = Array.from({ length: 320 }, (_, i) => {
+    const time = 1700000000 + i * 300;
+    const close = 100 + i * 0.1 + (i % 7 === 0 ? 1 : 0);
+    return { time, open: close - .1, high: close + .4, low: close - .3, close,
+      volume: 10000, trades: i % 7 === 0 ? 400 : 100, takerBuyVol: 6000 };
+  });
+  const missingTime = candles[150].time;
+  const crossesGap = row => row.candle_time < missingTime && row.candle_time + 48 * 300 >= missingTime;
+  assert(trainer.mineCausalSamplesForTf('SOLUSDT', '5m', candles, candles).some(crossesGap));
+  const withGap = candles.filter(candle => candle.time !== missingTime);
+  const samples = trainer.mineCausalSamplesForTf('SOLUSDT', '5m', withGap, candles);
+  assert(samples.length > 0);
+  assert.equal(samples.some(crossesGap), false);
+});

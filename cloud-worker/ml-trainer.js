@@ -14,11 +14,19 @@ const FIREBASE_DB_URL = String(process.env.FIREBASE_DB_URL || 'https://encryptos
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
 
 function normalizeSupabaseUrl(raw) {
-  const s = String(raw || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
-  if (!s) return '';
-  if (/^[a-z0-9]{15,32}$/i.test(s)) return `https://${s.toLowerCase()}.supabase.co`;
-  if (!/^https?:\/\//i.test(s)) return `https://${s}`;
-  return s.replace(/\/rest\/v1.*$/i, '');
+  const configured = String(raw || '').trim().replace(/^["']+|["']+$/g, '');
+  if (!configured || /\s/.test(configured)) return '';
+  const value = /^[a-z0-9]{15,32}$/i.test(configured)
+    ? `https://${configured.toLowerCase()}.supabase.co`
+    : (/^[a-z][a-z0-9+.-]*:/i.test(configured) ? configured : `https://${configured}`);
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+        !/^(?:\/|\/rest\/v1(?:\/[a-z0-9_]+)?\/?)$/i.test(url.pathname)) return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
 }
 
 const SUPABASE_URL = normalizeSupabaseUrl(
@@ -27,15 +35,16 @@ const SUPABASE_URL = normalizeSupabaseUrl(
   'https://aenhisptimkzdhgbxdeg.supabase.co'
 );
 const SUPABASE_KEY = String(
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_KEY ||
   process.env.SUPABASE_ANON_KEY ||
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_PUBLISHABLE_KEY ||
-  process.env.SUPABASE_SECRET_KEY ||
   ''
 ).trim().replace(/^["']+|["']+$/g, '');
 const HAS_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
-const MAX_COINS = Math.max(8, Math.min(40, Number(process.env.ML_MAX_COINS || 24)));
+const requestCoins = Number(process.env.ML_MAX_COINS || 24);
+const MAX_COINS = Number.isFinite(requestCoins) ? Math.max(8, Math.min(40, Math.trunc(requestCoins))) : 24;
 const TFS = ['5m', '15m', '1h', '4h'];
 
 const FEATURE_NAMES = [
@@ -118,10 +127,15 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
 function mineCausalSamplesForTf(sym, tf, c, btcC) {
   const features = buildFeatureMatrix({ symbol: sym, tf, candles: c, btcCandles: btcC });
   const samples = [];
-  const H = horizonBars(tf);
+  const H = horizonBars(tf), interval = TF_SECONDS[tf];
+  if (!interval) return samples;
+  const gaps = c.reduce((counts, candle, i) => {
+    counts.push(i === 0 ? 0 : counts[i - 1] + (candle.time - c[i - 1].time !== interval ? 1 : 0));
+    return counts;
+  }, []);
   let cooldownUntil = 24;
   for (let i = 25; i < features.length - H; i++) {
-    if (i < cooldownUntil) continue;
+    if (i < cooldownUntil || gaps[i + H] !== gaps[i]) continue;
     const cur = c[i], f = features[i], at = f.atr;
     const boxL = Math.min(...c.slice(i - 12, i).map(bar => bar.low));
     const sweep = f.wyckoffSpringBull || f.boxSweepReclaimUp || f.wyckoffReaccumSweepLps;
@@ -228,7 +242,8 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
 }
 
 async function main() {
-  if (!HAS_SUPABASE || !SUPABASE_URL.startsWith('https://')) throw new Error('Configure SUPABASE_URL e SUPABASE_KEY.');
+  if (!SUPABASE_URL) throw new Error('SUPABASE_URL inválida. Informe a URL HTTPS do projeto ou a referência do projeto, sem parâmetros.');
+  if (!SUPABASE_KEY) throw new Error('Chave Supabase ausente. Configure SUPABASE_SECRET_KEY ou SUPABASE_SERVICE_ROLE_KEY nos Secrets do Actions.');
   const [latestCloud, prevCompact] = await Promise.all([
     fbReq('standardized_latest', 'GET'),
     fbReq('ml_dataset_compact', 'GET')
@@ -237,7 +252,7 @@ async function main() {
   const easCoins = latestCloud?.coins || latestCloud?.data || {};
   const fallbackPool = ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'XRPUSDT', 'BNBUSDT', 'ADAUSDT', 'FETUSDT', 'PENDLEUSDT', 'TAOUSDT', 'CKBUSDT', 'ARBUSDT', 'TIAUSDT'];
   const symbols = Array.from(new Set([...Object.keys(easCoins), ...fallbackPool]))
-    .filter((s) => s.endsWith('USDT') && s !== 'BTCUSDT')
+    .filter((s) => /^[A-Z0-9]{1,24}USDT$/.test(s) && s !== 'BTCUSDT')
     .slice(0, MAX_COINS);
 
   const btcByTf = {};
@@ -251,8 +266,6 @@ async function main() {
       if (!kl) continue;
       const mined = mineCausalSamplesForTf(sym, tf, kl, btcByTf[tf]);
       freshSamples.push(...mined);
-
-
     }
   }
 
@@ -270,8 +283,8 @@ async function main() {
   // 2. Mescla histórico do Banco Separado (Supabase) + Buffer Firebase + Novas Amostras
   const sbHistory = await sbFetchRecentSamples(4000);
   const byId = new Map();
-  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) if (old?.id) byId.set(old.id, old);
-  for (const row of sbHistory) if (row?.id && Array.isArray(row.vec16)) byId.set(row.id, row);
+  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) if (typeof old?.id === 'string') byId.set(old.id, old);
+  for (const row of sbHistory) if (typeof row?.id === 'string' && Array.isArray(row.vec16)) byId.set(row.id, row);
   for (const cur of freshSamples) byId.set(cur.id, cur);
 
   const { trainSet, testSet } = splitSamples([...byId.values()].filter(row => row.id.startsWith(SAMPLE_PREFIX)), row =>
@@ -347,4 +360,4 @@ if (require.main === module) main().catch((err) => {
   process.exit(1);
 });
 
-module.exports = { sbHeaders, sbInsert, sbFetchRecentSamples, fbReq, main };
+module.exports = { normalizeSupabaseUrl, mineCausalSamplesForTf, sbHeaders, sbInsert, sbFetchRecentSamples, fbReq, main };
