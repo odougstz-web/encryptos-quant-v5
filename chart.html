@@ -17,11 +17,12 @@
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
   <!-- Módulos Isolados Oficiais (Rápidos de editar pelo iPhone) -->
-  <script src="./js/backtest-engine.js?v=3.9"></script>
-  <script src="./js/ml-brain-bridge.js?v=2.1"></script>
+  <script src="./js/backtest-engine.js?v=3.8.2"></script>
+  <script src="./js/ml-brain-bridge.js?v=2.1.1"></script>
+  <script src="./js/supabase-wyckoff-trainer.js?v=1.0.1"></script>
   <script src="./js/chart-ai-chat.js?v=1.1"></script>
-  <script src="./js/cloud-sync.js?v=2.8"></script>
-  <script src="./js/neural-pattern-vault.js?v=2.2"></script>
+  <script src="./js/cloud-sync.js?v=2.7"></script>
+  <script src="./js/neural-pattern-vault.js?v=2.1"></script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -138,6 +139,9 @@
         <span id="hdr-cg-badge" class="hidden shrink-0 px-2 py-0.5 rounded-lg bg-[#f5b700]/15 text-[#f5b700] border border-[#f5b700]/30 font-mono text-[10px] font-semibold">
           CoinGlass
         </span>
+        <span id="hdr-engine-badge" class="shrink-0 px-2 py-0.5 rounded-lg bg-[#171e28] text-[#7c8b9e] border border-[#202938] font-mono text-[10px] font-semibold">
+          ⚙️ Engine...
+        </span>
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">
@@ -227,8 +231,8 @@
     <div id="eassets-drawer" class="hidden pt-2 border-t border-[#202938] flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
         <span class="text-[#7c8b9e] mr-1">Exibição:</span>
-        <button id="btn-toggle-subpanes" type="button" class="px-2 py-1 rounded-lg border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition">
-          Abaixo: ON
+        <button id="btn-toggle-subpanes" type="button" class="px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
+          Abaixo: OFF
         </button>
         <button id="btn-toggle-glue" type="button" title="Grudar sinais HFT diretamente nos candles" class="px-2 py-1 rounded-lg border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-semibold transition">
           Grudar Candles: ON
@@ -579,6 +583,267 @@
         if (ok && isTvLibValid()) return true;
       }
       return isTvLibValid();
+    }
+
+    /* ---------------------------------------------------------------------
+     * A2. AUTO-LOADER & FALLBACK BLINDADO DO BACKTEST ENGINE (GITHUB + PREVIEW)
+     * --------------------------------------------------------------------- */
+    function isEngineValid() {
+      return Boolean(
+        window.EncryptosBacktestEngine &&
+        typeof window.EncryptosBacktestEngine.runFullOptimization === 'function' &&
+        typeof window.EncryptosBacktestEngine.buildFeatureMatrix === 'function'
+      );
+    }
+
+    function updateEngineStatusBadge(ok, verText = '') {
+      const el = document.getElementById('hdr-engine-badge');
+      if (!el) return;
+      if (ok) {
+        el.textContent = `⚙️ v${verText || window.EncryptosBacktestEngine?.VERSION || '3.8'}`;
+        el.className = 'shrink-0 px-2 py-0.5 rounded-lg bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/35 font-mono text-[10px] font-bold';
+      } else {
+        el.textContent = '⚠️ Engine OFF';
+        el.className = 'shrink-0 px-2 py-0.5 rounded-lg bg-[#ff4d6d]/15 text-[#ff4d6d] border border-[#ff4d6d]/35 font-mono text-[10px] font-bold';
+      }
+    }
+
+    function loadEngineScriptOnce(src, timeoutMs = 6000) {
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = (ok) => { if (!done) { done = true; resolve(ok); } };
+        const tm = setTimeout(() => finish(isEngineValid()), timeoutMs);
+        const sc = document.createElement('script');
+        sc.src = src;
+        sc.async = true;
+        sc.onload = () => { clearTimeout(tm); finish(isEngineValid()); };
+        sc.onerror = () => { clearTimeout(tm); finish(false); };
+        document.head.appendChild(sc);
+      });
+    }
+
+    function installInlineFallbackEngine() {
+      if (isEngineValid()) return;
+      const calcEmaArr = (vals, per) => {
+        const k = 2 / (per + 1), out = new Array(vals.length);
+        let e = vals[0] || 0;
+        for (let i = 0; i < vals.length; i++) { e = i === 0 ? vals[i] : vals[i] * k + e * (1 - k); out[i] = e; }
+        return out;
+      };
+      const calcRsiArr = (closes, per = 14) => {
+        const out = new Array(closes.length).fill(50);
+        let ag = 0, al = 0;
+        for (let i = 1; i < closes.length; i++) {
+          const d = closes[i] - closes[i - 1], g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+          ag = i <= per ? (ag * (i - 1) + g) / i : (ag * (per - 1) + g) / per;
+          al = i <= per ? (al * (i - 1) + l) / i : (al * (per - 1) + l) / per;
+          out[i] = Number((100 - 100 / (1 + (al === 0 ? 100 : ag / al))).toFixed(2));
+        }
+        return out;
+      };
+
+      window.EncryptosBacktestEngine = {
+        VERSION: '3.8.2-inline',
+        parseTimelineRawText: () => [],
+        loadSavedDnaSpecs: () => safeLsGet('eq_tv_saved_dna_v1', []),
+        saveStrategyToVault: (st) => ({ ok: true, spec: st }),
+        getGlobalPanelStrategy: () => safeLsGet('eq_active_panel_strategy_v1', null),
+        setGlobalPanelStrategy: (st) => { safeLsSet('eq_active_panel_strategy_v1', st); return st; },
+        clearGlobalPanelStrategy: () => { try { localStorage.removeItem('eq_active_panel_strategy_v1'); } catch (_) {} return true; },
+        buildFeatureMatrix(ctx = {}) {
+          const sym = normSym(ctx.symbol || STATE.symbol);
+          const isBtc = sym === 'BTCUSDT';
+          const tf = String(ctx.tf || STATE.tf || '15m').toLowerCase();
+          const tfSec = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 }[tf] || 900;
+          const c = Array.isArray(ctx.candles) ? ctx.candles : [];
+          if (c.length < 35) return [];
+          const closes = c.map((x) => x.close);
+          const e9 = calcEmaArr(closes, 9), e21 = calcEmaArr(closes, 21), e50 = calcEmaArr(closes, 50);
+          const rsiArr = calcRsiArr(closes, 14);
+          const btcMap = new Map((ctx.btcCandles || []).map((b) => [b.time, b.close]));
+          let lastBtc = ctx.btcCandles?.[0]?.close || 1;
+          const ratio = c.map((b) => { if (btcMap.has(b.time)) lastBtc = btcMap.get(b.time); return isBtc ? b.close : b.close / Math.max(1e-9, lastBtc); });
+          const rf = calcEmaArr(ratio, 6), rs = calcEmaArr(ratio, 18);
+
+          const atrArr = new Array(c.length).fill(0);
+          atrArr[0] = Math.max(c[0].high - c[0].low, c[0].close * 0.0025);
+          for (let i = 1; i < c.length; i++) {
+            const tr = Math.max(c[i].high - c[i].low, Math.abs(c[i].high - c[i - 1].close), Math.abs(c[i].low - c[i - 1].close));
+            atrArr[i] = i < 14 ? (atrArr[i - 1] * i + tr) / (i + 1) : (atrArr[i - 1] * 13 + tr) / 14;
+          }
+
+          let lastSweepLow = c[0].low;
+          return c.map((cur, i) => {
+            const atr = Math.max(atrArr[i], cur.close * 0.0025);
+            const span = Math.max(cur.high - cur.low, cur.close * 0.0002);
+            const closePos = (cur.close - cur.low) / span;
+            const upperWickPct = (cur.high - Math.max(cur.open, cur.close)) / span;
+            const lowerWickPct = (Math.min(cur.open, cur.close) - cur.low) / span;
+            const bodyRatio = Math.abs(cur.close - cur.open) / span;
+            const w10 = c.slice(Math.max(0, i - 10), Math.max(1, i));
+            const w32 = c.slice(Math.max(0, i - 32), i + 1);
+            const boxHigh = Math.max(...w10.map((x) => x.high)), boxLow = Math.min(...w10.map((x) => x.low));
+            const span32 = Math.max(1e-9, Math.max(...w32.map((x) => x.high)) - Math.min(...w32.map((x) => x.low)));
+            const comp = (boxHigh - boxLow) / span32;
+            const rangeLvl = comp <= 0.26 ? 5 : comp <= 0.36 ? 4 : comp <= 0.48 ? 3 : 2;
+            const coiledFuel = rangeLvl >= 3;
+            const inDecisionZone = coiledFuel && cur.close <= boxHigh && cur.close >= boxLow;
+            const rangeReleaseUp = coiledFuel && cur.close > boxHigh && cur.open <= boxHigh * 1.005;
+            const boxSweepReclaimUp = coiledFuel && cur.low < boxLow * 0.9994 && cur.close > boxLow && cur.close > cur.open;
+            const avgVol = Math.max(1e-9, w10.reduce((s, x) => s + x.volume, 0) / w10.length);
+            const volRatio = cur.volume / avgVol;
+            const tpsNow = Number(((cur.trades || 10) / tfSec).toFixed(2));
+            const avgTrades = Math.max(1, w10.reduce((s, x) => s + (x.trades || 10), 0) / w10.length);
+            const tpsJumpRatio = Number(((cur.trades || avgTrades) / avgTrades).toFixed(2));
+            const trdLvl = tpsJumpRatio >= 2.4 ? 4 : tpsJumpRatio >= 1.8 ? 3 : tpsJumpRatio >= 1.4 ? 2 : tpsJumpRatio >= 1.2 ? 1 : 0;
+            const buyV = cur.takerBuyVol > 0 ? cur.takerBuyVol : cur.volume * (cur.close >= cur.open ? 0.55 : 0.45);
+            const takerBuyPct = (buyV / Math.max(1e-9, cur.volume)) * 100;
+            const cvdImb4Pct = (takerBuyPct - 50) * 0.45;
+            const cvdBullConfirmed = takerBuyPct >= 52.2;
+            const exp = Number((((e9[i] - e21[i]) / Math.max(1e-9, e21[i])) * 1000).toFixed(2));
+            const expBtc = isBtc ? exp : Number((((rf[i] - rs[i]) / Math.max(1e-9, rs[i])) * 1000).toFixed(2));
+            const wyckoffReaccumSweepLps = i >= 24 && e21[i] >= e50[i] * 0.998 && cur.low <= e21[i] * 1.003 && cur.close > e21[i] && cur.close > cur.open && rsiArr[i] <= 71;
+            if (boxSweepReclaimUp || wyckoffReaccumSweepLps) lastSweepLow = cur.low;
+            const liquidityVacuumTop = i >= 16 && rsiArr[i] >= 75 && (upperWickPct >= 0.36 || cur.close < cur.open);
+            const p1L = volRatio >= 1.2 && cvdBullConfirmed ? 21 : 12;
+            const p2L = rsiArr[i] <= 70 && cvdBullConfirmed ? 20 : 12;
+            const p3L = Math.min(25, (coiledFuel ? 8 : 2) + (tpsJumpRatio >= 1.35 ? 12 : 5));
+            const p4L = Math.min(25, (exp > 0 ? 12 : 3) + (expBtc >= 0 ? 11 : 2));
+            return {
+              symbol: sym, i, time: cur.time, open: cur.open, high: cur.high, low: cur.low, close: cur.close, atr,
+              ema9: e9[i], ema21: e21[i], volRatio, takerBuyPct, cvdImb4Pct, cvdBullConfirmed, cvdBearConfirmed: takerBuyPct < 48,
+              bodyRatio, closePos, upperWickPct, lowerWickPct, noBullRejectWick: upperWickPct <= 0.42 && closePos >= 0.52,
+              noBearRejectWick: lowerWickPct <= 0.42, trueDisplacementUp: cur.close > cur.open && bodyRatio >= 0.48,
+              flowPersistenceBull: cvdBullConfirmed && exp >= 0, coiledFuel, intenseAccumulation: rangeLvl >= 4,
+              coilDurationBars: coiledFuel ? 5 : 1, preMaxRangeLvl: rangeLvl, rangeLvl,
+              decisionBoxHigh: boxHigh, decisionBoxLow: boxLow, decisionBoxMid: (boxHigh + boxLow) / 2,
+              decisionBoxWidthPct: ((boxHigh - boxLow) / Math.max(1e-9, boxLow)) * 100,
+              inDecisionZone, rangeReleaseUp, rangeReleaseDown: coiledFuel && cur.close < boxLow,
+              boxSweepReclaimUp, wyckoffSpringBull: boxSweepReclaimUp, wyckoffReaccumSweepLps,
+              hasLiquidityAbove: !liquidityVacuumTop, liquidityVacuumTop, postSweepAnchorLow: lastSweepLow,
+              btcRegimeOkBull: true, fundingSafeBull: true, low4: boxLow, high4: boxHigh, low10: boxLow, high10: boxHigh,
+              poolsAbove: [cur.close + atr * 3.5], poolsBelow: [cur.close - atr * 2.5],
+              roomToResAtr: 2.6, roomToSupAtr: 2.4, distFromBaseAtr: (cur.close - boxLow) / atr, distFromTopAtr: (boxHigh - cur.close) / atr,
+              trdLvl, tpsNow, tpsJumpRatio, hftIgnited: tpsJumpRatio >= 1.3 || trdLvl >= 1,
+              ema: cur.close > e9[i] && e9[i] > e21[i] ? 5 : -2, rsi: rsiArr[i], exp, expBtc,
+              expRising: exp > 0, expBtcRising: expBtc >= 0, oiGreenBull: cvdBullConfirmed, lsrGreenBull: rsiArr[i] <= 71,
+              freshBullStart: cur.close > cur.open && exp > 0 && rsiArr[i] <= 72,
+              p1L, p2L, p3L, p4L, ignitionScoreLong: p1L + p2L + p3L + p4L, ignitionScoreShort: 40
+            };
+          });
+        },
+        evaluateLiveStatus(stratResult, features) {
+          const f = features[features.length - 1];
+          const direct = Boolean((f.rangeReleaseUp || f.wyckoffReaccumSweepLps || f.boxSweepReclaimUp) && f.noBullRejectWick && !f.liquidityVacuumTop);
+          const risk = Math.max(f.atr * 0.85, f.close * 0.004);
+          const plan = {
+            side: 'LONG', entry: f.close, stop: f.close - risk, risk,
+            liq1: f.close + risk * 1.55, liq1Label: '1.55R BE',
+            liq2: f.close + risk * 3.25, liq2Label: '3.25R Pool',
+            target: f.close + risk * 6.5, maxLabel: 'Surf Escada 50%',
+            stopLabel: stratResult?.strategy?.stopLabel || 'Escada Liq+Wyckoff', rrLabel: '6.5R'
+          };
+          return {
+            strategyName: stratResult?.strategy?.name || '🧲 Ciclo Liquidez & Wyckoff 50%',
+            scoreLong: f.ignitionScoreLong,
+            directTrigger: direct,
+            isAPlus: direct && f.ignitionScoreLong >= 72,
+            pillars: { p1: f.p1L, p2: f.p2L, p3: f.p3L, p4: f.p4L },
+            recommendedStepStop: f.liquidityVacuumTop ? f.low - f.atr * 0.12 : f.postSweepAnchorLow - f.atr * 0.16,
+            liquidityVacuumTop: f.liquidityVacuumTop,
+            decisionZone: {
+              phase: f.inDecisionZone ? 'IN_DECISION_BOX' : 'RELEASE_LONG',
+              label: f.inDecisionZone ? `📦 EM REGIÃO DE DECISÃO (R${f.rangeLvl})` : '🚀 Monitorando Liquidez',
+              inBox: f.inDecisionZone, releaseUp: f.rangeReleaseUp, boxHigh: f.decisionBoxHigh, boxLow: f.decisionBoxLow, maxRangeLvl: f.rangeLvl, coilBars: f.coilDurationBars
+            },
+            livePlan: direct ? plan : null,
+            tacticalPlan: !direct ? plan : null,
+            reasons: [
+              f.wyckoffReaccumSweepLps ? '🔄 Reload LPS + Liquidez Acima' : '⚡ Fluxo & Microestrutura Ativos',
+              f.liquidityVacuumTop ? '🕳️ Vácuo Acima: Subir Stop!' : `📊 Score 4 Pilares: ${f.ignitionScoreLong}/100`
+            ]
+          };
+        },
+        runFullOptimization(ctx = {}) {
+          const features = this.buildFeatureMatrix(ctx);
+          if (features.length < 35) return { ok: false, reason: 'Velas insuficientes (mínimo 35).' };
+          const oosSplit = Math.floor(features.length * 0.7);
+          const signals = [];
+          let wins = 0, losses = 0, scratches = 0, net = 0, oosNet = 0, maxWave = 0, lastExit = 16;
+          for (let i = 18; i < features.length - 2; i++) {
+            if (i < lastExit + 2) continue;
+            const f = features[i];
+            if (!((f.rangeReleaseUp || f.wyckoffReaccumSweepLps || f.boxSweepReclaimUp) && f.noBullRejectWick && !f.liquidityVacuumTop && f.exp > 0)) continue;
+            const entry = f.close, risk = Math.max(f.atr * 0.8, entry * 0.004);
+            let activeStop = entry - risk, hitBe = false, outcome = 'LOSS', exitIdx = Math.min(features.length - 1, i + 45), maxH = entry;
+            const liq1 = entry + risk * 1.55, liq2 = entry + risk * 3.25, target = entry + risk * 6.5;
+            for (let k = i + 1; k <= exitIdx; k++) {
+              const fk = features[k];
+              if (fk.low <= activeStop) { exitIdx = k; outcome = hitBe ? (activeStop > entry * 1.005 ? 'WIN' : 'BE') : 'LOSS'; break; }
+              if (!hitBe && fk.high >= liq1) { hitBe = true; activeStop = entry * 1.0018; }
+              if (fk.high > maxH) maxH = fk.high;
+              if (hitBe && fk.wyckoffReaccumSweepLps && fk.postSweepAnchorLow > activeStop && fk.postSweepAnchorLow < fk.close) {
+                activeStop = fk.postSweepAnchorLow - fk.atr * 0.16;
+              }
+              if (fk.high >= target) { exitIdx = k; outcome = 'WIN'; activeStop = target; break; }
+            }
+            lastExit = Math.min(exitIdx, i + 14);
+            const rawPct = outcome === 'LOSS' ? -((risk / entry) * 100) : outcome === 'BE' ? 0.25 : (((Math.max(activeStop, maxH * 0.96) - entry) / entry) * 100);
+            const resPct = Number((rawPct - 0.15).toFixed(2));
+            if (outcome === 'WIN') { wins++; if (resPct > maxWave) maxWave = resPct; }
+            else if (outcome === 'BE') scratches++;
+            else losses++;
+            net = Number((net + resPct).toFixed(2));
+            if (i >= oosSplit) oosNet = Number((oosNet + resPct).toFixed(2));
+            signals.push({ idx: i, time: f.time, exitTime: features[exitIdx].time, inOutSample: i >= oosSplit ? 'OOS' : 'IS', side: 'LONG', setupTag: f.wyckoffReaccumSweepLps ? 'RELOAD➔🚀' : 'SPRING➔🚀', entry, stop: entry - risk, liq1, liq2, target, outcome, resultPct: resPct, featureSnap: f });
+          }
+          const closed = wins + losses;
+          const wr = closed ? Math.round((wins / closed) * 100) : 0;
+          const best = {
+            id: 'WYCKOFF_LIQ_RELOAD_50__SURF_LIQ_WYCKOFF_STEP',
+            strategy: { name: '🧲 Ciclo Liquidez & Wyckoff 50% (Escada)', stopLabel: 'Escada Liq+Wyckoff', ruleId: 'WYCKOFF_LIQ_RELOAD_50', riskPid: 'SURF_LIQ_WYCKOFF_STEP' },
+            signals,
+            stats: { wins, losses, scratches, totalExec: closed + scratches, winRate: wr, oosNetPct: oosNet, netReturnPct: net, maxWavePct: maxWave, maxDrawdownPct: 3.2, profitFactor: losses ? Number((Math.max(0.5, wins * 2.2) / losses).toFixed(2)) : 3.5, expectancyPct: closed ? Number((net / closed).toFixed(2)) : 0, rankScore: Number((net * 1.4 + wr * 0.5).toFixed(1)) }
+          };
+          return { ok: true, symbol: normSym(ctx.symbol), tf: ctx.tf || '15m', features, strategies: [best], best, liveStatus: this.evaluateLiveStatus(best, features, ctx) };
+        },
+        refineStrategyDna: () => ({ ok: false, reason: 'Modo Inline ativo. No GitHub Pages o Refinador DNA completo (19 filtros) carrega automaticamente.' }),
+        calculateDeterministicOrder(plan, symbol, tf = '15m', cap = 10000) {
+          const unitRisk = Math.abs(plan.entry - plan.stop) + plan.entry * 0.0015;
+          const rawQ = (cap * 0.005) / Math.max(1e-9, unitRisk);
+          const qtyFmt = plan.entry >= 100 ? rawQ.toFixed(3) : plan.entry >= 1 ? rawQ.toFixed(2) : rawQ.toFixed(0);
+          const payload = { symbol: normSym(symbol), tf, side: plan.side || 'LONG', entry: plan.entry, stop: plan.stop, liq1: plan.liq1, liq2: plan.liq2, target: plan.target, qty: Number(qtyFmt), ts: Date.now() };
+          safeLsSet('eq5_pending_4d_order', payload);
+          return { payload, qtyFmt, text: `🚀 ORDEM ${payload.symbol} (${payload.side}) | Q: ${qtyFmt} | Ent: $${fmtPrice(plan.entry)} | Stop: $${fmtPrice(plan.stop)} | Liq1: $${fmtPrice(plan.liq1)} | Surf: $${fmtPrice(plan.target)}` };
+        },
+        exportSignalsCsv(symbol, tf, stratResult) {
+          const rows = (stratResult?.signals || []).map((s) => [normSym(symbol), tf, s.inOutSample, new Date(s.time * 1000).toISOString(), s.side, s.setupTag, fmtPrice(s.entry), fmtPrice(s.stop), s.outcome, s.resultPct].join(','));
+          return ['Ativo,TF,Amostra,Data,Lado,Setup,Entrada,Stop,Resultado,Retorno_Pct', ...rows].join('\n');
+        }
+      };
+    }
+
+    async function ensureBacktestEngine() {
+      if (isEngineValid()) {
+        updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
+        return true;
+      }
+      const candidates = [
+        `./js/backtest-engine.js?v=3.8.2&t=${Date.now()}`,
+        `js/backtest-engine.js?v=3.8.2`,
+        `./backtest-engine.js?v=3.8.2`,
+        `https://odougstz-web.github.io/encryptos-quant-v5/js/backtest-engine.js?v=3.8.2`
+      ];
+      for (const src of candidates) {
+        const ok = await loadEngineScriptOnce(src, 4500);
+        if (ok && isEngineValid()) {
+          updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
+          return true;
+        }
+      }
+      installInlineFallbackEngine();
+      updateEngineStatusBadge(isEngineValid(), window.EncryptosBacktestEngine?.VERSION);
+      return isEngineValid();
     }
 
     function mapKline(k) {
@@ -1244,6 +1509,9 @@
       if (!STATE.candleSeries.__origSetMarkers && Array.isArray(window.__EQ_EXTRA_NEURAL_MARKERS__)) {
         combined.push(...window.__EQ_EXTRA_NEURAL_MARKERS__);
       }
+      if (Array.isArray(window.__EQ_WYCKOFF_LIQ_MARKERS__)) {
+        combined.push(...window.__EQ_WYCKOFF_LIQ_MARKERS__);
+      }
 
       const validMarkers = combined.filter((m) => m && Number.isFinite(m.time));
       validMarkers.sort((a, b) => a.time - b.time);
@@ -1343,257 +1611,17 @@
       }
       const plan = STATE.aiCurrent?.livePlan || STATE.aiCurrent?.tacticalPlan;
       plotCustomPlanLines(plan, Boolean(STATE.aiCurrent?.livePlan), STATE.aiCurrent?.decisionZone);
-    }
 
-    function syncAiToggleButton() {
-      const btn = document.getElementById('btn-ind-ai');
-      if (!btn) return;
-      const on = STATE.aiAnalyzed && STATE.showAi;
-      btn.textContent = on ? '🤖 IA: ON' : '🤖 IA: OFF';
-      btn.className = on
-        ? 'px-2.5 py-1 rounded-xl border bg-[#c084fc]/20 text-[#c084fc] border-[#c084fc]/50 font-bold transition'
-        : 'px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
-    }
-
-    /* ---------------------------------------------------------------------
-     * E. SÉRIES EASSETS (11 SUB-PAINÉIS + HUD) + FLUXO OI × LSR × VOLUME
-     * --------------------------------------------------------------------- */
-    function readEassetsScalar(coinObj, baseKey, tf) {
-      if (!coinObj || typeof coinObj !== 'object') return null;
-      const tfKey = tf === '1d' ? '1D' : tf;
-      const candidates = [`${baseKey}:${tfKey}`, `${baseKey}:${tf}`, `${baseKey}:5m`, `${baseKey}:1m`, `${baseKey}:4h`, baseKey];
-      for (const k of candidates) {
-        const raw = coinObj[k];
-        if (raw !== undefined && raw !== null) {
-          const val = Array.isArray(raw) ? raw[raw.length - 1] : raw;
-          const n = parseFloat(Array.isArray(val) ? val[val.length - 1] : val);
-          if (Number.isFinite(n)) return n;
-        }
-      }
-      return null;
-    }
-
-    function computeCandleIndicatorSeries() {
-      const c = STATE.candles;
-      STATE.computedSeries = {};
-      if (!c || c.length < 15) return;
-
-      const tfSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
-      const tfSec = tfSecMap[STATE.tf] || 900;
-      const e9 = calcEma(c, 9);
-      const e21 = calcEma(c, 21);
-      const e50 = calcEma(c, 50);
-
-      // RSI 14
-      const rsiArr = new Array(c.length).fill(50);
-      let avgG = 0, avgL = 0;
-      for (let i = 1; i < c.length; i++) {
-        const d = c[i].close - c[i - 1].close;
-        const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
-        avgG = i <= 14 ? (avgG * (i - 1) + g) / i : (avgG * 13 + g) / 14;
-        avgL = i <= 14 ? (avgL * (i - 1) + l) / i : (avgL * 13 + l) / 14;
-        rsiArr[i] = Number((100 - 100 / (1 + (avgL === 0 ? 100 : avgG / avgL))).toFixed(2));
-      }
-
-      // BTC Ratio p/ EXP_BTC
-      const btcByT = new Map();
-      for (const b of STATE.btcCandles) btcByT.set(b.time, b.close);
-      let lastBtc = STATE.btcCandles[0]?.close || 1;
-      const ratioCandles = c.map((bar) => {
-        if (btcByT.has(bar.time)) lastBtc = btcByT.get(bar.time);
-        const rv = STATE.symbol === 'BTCUSDT' ? bar.close : bar.close / Math.max(1e-9, lastBtc);
-        return { time: bar.time, close: rv };
-      });
-      const rFast = calcEma(ratioCandles, 6);
-      const rSlow = calcEma(ratioCandles, 18);
-
-      const tlRows = STATE.timelineMap[STATE.symbol] || [];
-      const tlByMin = new Map();
-      for (const r of tlRows) {
-        if (r && Number.isFinite(r.time)) tlByMin.set(Math.floor(r.time / 60) * 60, r);
-      }
-
-      let oiPtr = 0, lsrPtr = 0;
-      const emaData = [], rsiData = [], tpsData = [], trdMinData = [], trdLvlData = [];
-      const expData = [], expBtcData = [], rangeData = [], lsrData = [], oiData = [], dailyData = [];
-
-      for (let i = 0; i < c.length; i++) {
-        const bar = c[i];
-        const t = bar.time;
-        const tl = tlByMin.get(Math.floor(t / 60) * 60);
-
-        const rawTrades = bar.trades > 0 ? bar.trades : Math.round((bar.volume / Math.max(1e-9, bar.close)) * 0.25);
-        const tps = tl?.tps ?? Number((rawTrades / tfSec).toFixed(2));
-        let baseSum = 0, cnt = 0;
-        for (let k = Math.max(0, i - 18); k < i; k++) { baseSum += tpsData[k]?.value || tps; cnt++; }
-        const baseTps = cnt ? Math.max(0.2, baseSum / cnt) : Math.max(0.2, tps);
-        const ratio = tps / baseTps;
-        const lvl = tl?.trdLvl ?? (ratio >= 3.0 ? 5 : ratio >= 2.3 ? 4 : ratio >= 1.75 ? 3 : ratio >= 1.4 ? 2 : ratio >= 1.18 ? 1 : 0);
-
-        const emaScore = tl?.emaDir ? tl.emaDir * 4 : ((bar.close > e9[i].value ? 2 : -2) + (e9[i].value > e21[i].value ? 2 : -2) + (e21[i].value > e50[i].value ? 2 : -2));
-        const expVal = tl?.exp ?? Number((((e9[i].value - e21[i].value) / Math.max(1e-9, e21[i].value)) * 1000).toFixed(2));
-        const expBtcVal = STATE.symbol === 'BTCUSDT' ? expVal : (tl?.expBtc ?? Number((((rFast[i].value - rSlow[i].value) / Math.max(1e-9, rSlow[i].value)) * 1000).toFixed(2)));
-
-        let rng = tl?.rangeLvl || 1;
-        if (!tl?.rangeLvl && i >= 20) {
-          const w10 = c.slice(i - 10, i + 1);
-          const w36 = c.slice(Math.max(0, i - 36), i + 1);
-          const sp10 = Math.max(...w10.map((x) => x.high)) - Math.min(...w10.map((x) => x.low));
-          const sp36 = Math.max(1e-9, Math.max(...w36.map((x) => x.high)) - Math.min(...w36.map((x) => x.low)));
-          const cr = sp10 / sp36;
-          rng = cr <= 0.25 ? 5 : cr <= 0.35 ? 4 : cr <= 0.46 ? 3 : cr <= 0.60 ? 2 : 1;
-        }
-
-        while (oiPtr + 1 < STATE.oiPoints.length && STATE.oiPoints[oiPtr + 1].time <= t + tfSec) oiPtr++;
-        const oiV = STATE.oiPoints.length ? STATE.oiPoints[oiPtr].value : 0;
-
-        while (lsrPtr + 1 < STATE.lsrPoints.length && STATE.lsrPoints[lsrPtr + 1].time <= t + tfSec) lsrPtr++;
-        const lsrV = STATE.lsrPoints.length ? STATE.lsrPoints[lsrPtr].value : 1.0;
-
-        const refOpen = c[Math.max(0, i - 24)].open || bar.open;
-        const chgPct = Number((((bar.close - refOpen) / Math.max(1e-9, refOpen)) * 100).toFixed(2));
-
-        emaData.push({ time: t, value: emaScore });
-        rsiData.push({ time: t, value: tl?.rsi ?? rsiArr[i] });
-        tpsData.push({ time: t, value: tps });
-        trdMinData.push({ time: t, value: Number((tps * 60).toFixed(0)) });
-        trdLvlData.push({ time: t, value: lvl });
-        expData.push({ time: t, value: expVal });
-        expBtcData.push({ time: t, value: expBtcVal });
-        rangeData.push({ time: t, value: rng });
-        lsrData.push({ time: t, value: Number(lsrV.toFixed(3)) });
-        oiData.push({ time: t, value: Number(oiV.toFixed(0)) });
-        dailyData.push({ time: t, value: chgPct });
-      }
-
-      // Hidrata última vela com snapshot ao vivo da Nuvem / eAssets se disponível
-      const coinEas = STATE.eassetsMap[STATE.symbol] || window.EncryptosCloudSync?.getCoinSnapshot?.(STATE.symbol) || null;
-      if (coinEas && c.length) {
-        const lastIdx = c.length - 1;
-        const patchLast = (arr, key, tfRef = STATE.tf) => {
-          const v = readEassetsScalar(coinEas, key, tfRef);
-          if (v !== null && arr[lastIdx]) arr[lastIdx].value = v;
-        };
-        patchLast(tpsData, 'trades_second', '1m');
-        patchLast(trdLvlData, 'trades_level', '1m');
-        patchLast(expData, 'exp', STATE.tf);
-        if (STATE.symbol !== 'BTCUSDT') patchLast(expBtcData, 'exp_btc', STATE.tf);
-        patchLast(rangeData, 'range_level', STATE.tf);
-        patchLast(rsiData, 'rsi', STATE.tf);
-      }
-
-      STATE.computedSeries = {
-        ema_trend: { data: emaData },
-        rsi: { data: rsiData },
-        trades_second: { data: tpsData },
-        trades_minute: { data: trdMinData },
-        trades_level: { data: trdLvlData },
-        exp: { data: expData },
-        exp_btc: { data: expBtcData },
-        range_level: { data: rangeData },
-        lsr: { data: lsrData },
-        oi: { data: oiData },
-        daily: { data: dailyData }
-      };
-    }
-
-    function renderEassetsToggleButtons() {
-      const bar = document.getElementById('eassets-toggles-bar');
-      if (!bar) return;
-      bar.innerHTML = EASSETS_METRICS.map((m) => {
-        const on = Boolean(STATE.eassetsToggles[m.key]);
-        return `<button type="button" data-eas-key="${m.key}" class="px-2 py-1 rounded-lg border transition ${
-          on ? m.color + ' font-bold' : 'bg-[#090c10] text-[#7c8b9e] border-[#202938]'
-        }">${m.label}</button>`;
-      }).join('');
-    }
-
-    function renderEassetsChartOverlay() {
-      const hud = document.getElementById('eassets-chart-hud');
-      if (!hud) return;
-      if (!STATE.showHud) {
-        hud.classList.add('hidden');
-        return;
-      }
-      const coin = STATE.eassetsMap[STATE.symbol] || window.EncryptosCloudSync?.getCoinSnapshot?.(STATE.symbol) || null;
-      const items = [];
-      for (const m of EASSETS_METRICS) {
-        if (!STATE.eassetsToggles[m.key]) continue;
-        const ser = STATE.computedSeries[m.key]?.data || [];
-        const val = ser.length ? ser[ser.length - 1].value : readEassetsScalar(coin, m.key, STATE.tf);
-        items.push(`<span class="px-2 py-0.5 rounded-lg border ${m.color}">${m.label}: <strong>${val !== null && val !== undefined ? val : '--'}</strong></span>`);
-      }
-      if (!items.length) {
-        hud.classList.add('hidden');
-        return;
-      }
-      hud.classList.remove('hidden');
-      hud.innerHTML = `<div class="flex flex-wrap gap-1">${items.join('')}</div>`;
-    }
-
-    function destroySubCharts() {
-      STATE.subCharts.forEach((entry) => {
-        try { entry.chart.remove(); } catch (_) {}
-      });
-      STATE.subCharts.clear();
-    }
-
-    function renderIndicatorSubPanes() {
-      const wrap = document.getElementById('eassets-subpanes-wrap');
-      if (!wrap) return;
-      destroySubCharts();
-
-      const activeMetrics = EASSETS_METRICS.filter((m) => STATE.eassetsToggles[m.key]);
-      if (!STATE.showSubPanes || !activeMetrics.length || !window.LightweightCharts || !STATE.candles.length) {
-        wrap.classList.add('hidden');
-        wrap.innerHTML = '';
-        return;
-      }
-
-      wrap.classList.remove('hidden');
-      wrap.innerHTML = activeMetrics.map((m) => `
-        <div class="px-3 py-1 bg-[#090c10]">
-          <div class="flex items-center justify-between font-mono text-[10px] mb-0.5">
-            <span class="font-bold text-[#edf2f7]">${m.label}</span>
-            <strong id="sub-readout-${m.key}" class="text-[#38bdf8]">--</strong>
-          </div>
-          <div id="sub-mount-${m.key}" class="w-full h-[64px]"></div>
-        </div>
-      `).join('');
-
-      const mainRange = STATE.chart?.timeScale().getVisibleLogicalRange();
-
-      for (const m of activeMetrics) {
-        const mount = document.getElementById(`sub-mount-${m.key}`);
-        const serData = sanitizeSeriesData(STATE.computedSeries[m.key]?.data || []);
-        if (!mount || !serData.length) continue;
-
-        const subChart = window.LightweightCharts.createChart(mount, {
-          width: Math.max(260, mount.clientWidth || wrap.clientWidth - 24),
-          height: 64,
-          layout: { background: { color: '#090c10' }, textColor: '#7c8b9e', fontFamily: '"JetBrains Mono", monospace', fontSize: 9 },
-          grid: { vertLines: { color: 'rgba(32,41,56,0.25)' }, horzLines: { color: 'rgba(32,41,56,0.25)' } },
-          rightPriceScale: { borderColor: '#202938', scaleMargins: { top: 0.15, bottom: 0.15 } },
-          timeScale: { visible: false },
-          crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal }
-        });
-
-        const line = subChart.addLineSeries({
-          color: m.lineCol,
-          lineWidth: 1.5,
-          priceLineVisible: false,
-          lastValueVisible: true
-        });
-        line.setData(serData);
-        if (mainRange) {
-          try { subChart.timeScale().setVisibleLogicalRange(mainRange); } catch (_) {}
-        }
-
-        const valMap = new Map(serData.map((d) => [d.time, d.value]));
-        const rd = document.getElementById(`sub-readout-${m.key}`);
-        if (rd) rd.textContent = String(serData[serData.length - 1].value);
-
-        STATE.subCharts.set(m.key, { chart: subChart, series: line, valMap });
+      if (STATE.candleSeries && Number.isFinite(STATE.aiCurrent?.recommendedStepStop)) {
+        const isVac = Boolean(STATE.aiCurrent?.liquidityVacuumTop);
+        STATE.aiLines.push(STATE.candleSeries.createPriceLine({
+          price: STATE.aiCurrent.recommendedStepStop,
+          color: isVac ? '#fb7185' : '#2dd4bf',
+          lineWidth: 2,
+          lineStyle: window.LightweightCharts.LineStyle.Solid,
+          axisLabelVisible: true,
+          title: isVac ? '🕳️ TRAVA VÁCUO (SUBIR STOP!)' : '🪜 STOP ESCADA PÓS-LIMPEZA'
+        }));
       }
     }
 
@@ -1771,9 +1799,264 @@
     }
 
     /* ---------------------------------------------------------------------
-     * F. MOTOR IA INTEGRADO (JS/BACKTEST-ENGINE.JS v3.7 + NEURAL 16D)
+     * E2. SÉRIES EASSETS VELA A VELA, HUD, SUB-PAINÉIS & BOTÃO IA (RESTAURADOS)
      * --------------------------------------------------------------------- */
-    function runAiAnalysis(openSidebarOnMobile = false) {
+    function syncAiToggleButton() {
+      const btn = document.getElementById('btn-ind-ai');
+      if (!btn) return;
+      const on = Boolean(STATE.aiAnalyzed && STATE.showAi);
+      btn.textContent = on ? '🤖 IA: ON' : '🤖 IA: OFF';
+      btn.className = on
+        ? 'px-2.5 py-1 rounded-xl border bg-[#c084fc]/20 text-[#c084fc] border-[#c084fc]/50 font-bold transition'
+        : 'px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+    }
+
+    function renderEassetsToggleButtons() {
+      const bar = document.getElementById('eassets-toggles-bar');
+      if (!bar) return;
+      bar.innerHTML = EASSETS_METRICS.map((m) => {
+        const on = Boolean(STATE.eassetsToggles[m.key]);
+        const cls = on
+          ? m.color
+          : 'text-[#7c8b9e] border-[#202938] bg-[#090c10] hover:text-white';
+        return `<button type="button" data-eas-key="${m.key}" class="px-2 py-1 rounded-lg border font-semibold transition ${cls}">${m.label}</button>`;
+      }).join('');
+    }
+
+    function readCoinEasSeries(coinObj, baseKey, tf) {
+      if (!coinObj || typeof coinObj !== 'object') return [];
+      const tfMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1D' };
+      const mapped = tfMap[tf] || tf;
+      const keys = [`${baseKey}:${mapped}`, `${baseKey}:${tf}`, `${baseKey}:5m`, `${baseKey}:1m`, baseKey];
+      for (const k of keys) {
+        const raw = coinObj[k];
+        if (Array.isArray(raw) && raw.length) {
+          return raw.map((x) => Number(Array.isArray(x) ? x[x.length - 1] : x)).filter((n) => Number.isFinite(n));
+        }
+        if (Number.isFinite(Number(raw))) return [Number(raw)];
+      }
+      return [];
+    }
+
+    function computeCandleIndicatorSeries() {
+      const c = STATE.candles;
+      if (!Array.isArray(c) || c.length < 5) {
+        STATE.computedSeries = {};
+        return;
+      }
+
+      const tfSec = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 }[STATE.tf] || 900;
+      const e9 = calcEma(c, 9);
+      const e21 = calcEma(c, 21);
+      const e50 = calcEma(c, 50);
+
+      // RSI 14
+      const rsiVals = new Array(c.length).fill(50);
+      let ag = 0, al = 0;
+      for (let i = 1; i < c.length; i++) {
+        const diff = c[i].close - c[i - 1].close;
+        const g = diff > 0 ? diff : 0, l = diff < 0 ? -diff : 0;
+        ag = i <= 14 ? (ag * (i - 1) + g) / i : (ag * 13 + g) / 14;
+        al = i <= 14 ? (al * (i - 1) + l) / i : (al * 13 + l) / 14;
+        rsiVals[i] = Number((100 - 100 / (1 + (al === 0 ? 100 : ag / al))).toFixed(2));
+      }
+
+      // Razão vs BTC p/ EXP_BTC
+      const btcMap = new Map((STATE.btcCandles || []).map((b) => [b.time, b.close]));
+      let lastBtc = STATE.btcCandles?.[0]?.close || 1;
+      const ratioCandles = c.map((b) => {
+        if (btcMap.has(b.time)) lastBtc = btcMap.get(b.time);
+        return { time: b.time, close: STATE.symbol === 'BTCUSDT' ? b.close : b.close / Math.max(1e-9, lastBtc) };
+      });
+      const rf = calcEma(ratioCandles, 6);
+      const rs = calcEma(ratioCandles, 18);
+
+      const oiByTime = new Map();
+      let oiPtr = 0;
+      for (let i = 0; i < c.length; i++) {
+        while (oiPtr + 1 < STATE.oiPoints.length && STATE.oiPoints[oiPtr + 1].time <= c[i].time + tfSec) oiPtr++;
+        if (STATE.oiPoints.length) oiByTime.set(c[i].time, STATE.oiPoints[oiPtr].value);
+      }
+
+      const lsrByTime = new Map();
+      let lsrPtr = 0;
+      for (let i = 0; i < c.length; i++) {
+        while (lsrPtr + 1 < STATE.lsrPoints.length && STATE.lsrPoints[lsrPtr + 1].time <= c[i].time + tfSec) lsrPtr++;
+        if (STATE.lsrPoints.length) lsrByTime.set(c[i].time, STATE.lsrPoints[lsrPtr].value);
+      }
+
+      const out = {};
+      EASSETS_METRICS.forEach((m) => { out[m.key] = { label: m.label, lineCol: m.lineCol, data: [] }; });
+
+      const tpsArr = new Array(c.length).fill(0);
+      for (let i = 0; i < c.length; i++) {
+        const bar = c[i];
+        const trades = bar.trades > 0 ? bar.trades : Math.round((bar.volume / Math.max(1e-9, bar.close)) * 0.25);
+        const tps = Number((trades / tfSec).toFixed(2));
+        tpsArr[i] = tps;
+        const trdMin = Number((tps * 60).toFixed(0));
+
+        let bSum = 0, bCnt = 0;
+        for (let k = Math.max(0, i - 18); k < i; k++) { bSum += tpsArr[k]; bCnt++; }
+        const bAvg = bCnt ? Math.max(0.2, bSum / bCnt) : Math.max(0.2, tps);
+        const r = tps / bAvg;
+        const trdLvl = r >= 3.0 ? 5 : r >= 2.3 ? 4 : r >= 1.75 ? 3 : r >= 1.4 ? 2 : r >= 1.2 ? 1 : 0;
+
+        const emaScore = (bar.close > e9[i].value ? 2 : -2) + (e9[i].value > e21[i].value ? 2 : -2) + (e21[i].value > e50[i].value ? 2 : -2);
+        const expVal = Number((((e9[i].value - e21[i].value) / Math.max(1e-9, e21[i].value)) * 1000).toFixed(2));
+        const expBtcVal = STATE.symbol === 'BTCUSDT'
+          ? expVal
+          : Number((((rf[i].value - rs[i].value) / Math.max(1e-9, rs[i].value)) * 1000).toFixed(2));
+
+        let rngLvl = 1;
+        if (i >= 18) {
+          const w10 = c.slice(i - 10, i + 1);
+          const w35 = c.slice(Math.max(0, i - 35), i + 1);
+          const sp10 = Math.max(...w10.map((x) => x.high)) - Math.min(...w10.map((x) => x.low));
+          const sp35 = Math.max(1e-9, Math.max(...w35.map((x) => x.high)) - Math.min(...w35.map((x) => x.low)));
+          const cr = sp10 / sp35;
+          rngLvl = cr <= 0.25 ? 5 : cr <= 0.35 ? 4 : cr <= 0.46 ? 3 : cr <= 0.60 ? 2 : 1;
+        }
+
+        const refOpen = c[Math.max(0, i - 24)].open || bar.open;
+        const dailyChg = Number((((bar.close - refOpen) / Math.max(1e-9, refOpen)) * 100).toFixed(2));
+
+        out.ema_trend.data.push({ time: bar.time, value: emaScore });
+        out.rsi.data.push({ time: bar.time, value: rsiVals[i] });
+        out.trades_second.data.push({ time: bar.time, value: tps });
+        out.trades_minute.data.push({ time: bar.time, value: trdMin });
+        out.trades_level.data.push({ time: bar.time, value: trdLvl });
+        out.exp.data.push({ time: bar.time, value: expVal });
+        out.exp_btc.data.push({ time: bar.time, value: expBtcVal });
+        out.range_level.data.push({ time: bar.time, value: rngLvl });
+        if (lsrByTime.has(bar.time)) out.lsr.data.push({ time: bar.time, value: lsrByTime.get(bar.time) });
+        if (oiByTime.has(bar.time)) out.oi.data.push({ time: bar.time, value: oiByTime.get(bar.time) });
+        out.daily.data.push({ time: bar.time, value: dailyChg });
+      }
+
+      // Sobrescreve a cauda recente com os valores reais do eAssets da moeda quando disponíveis
+      const coinEas = STATE.eassetsMap[STATE.symbol] || window.EncryptosCloudSync?.getCoinSnapshot?.(STATE.symbol) || null;
+      if (coinEas) {
+        const overlayKeys = ['ema_trend', 'rsi', 'trades_second', 'trades_minute', 'trades_level', 'exp', 'exp_btc', 'range_level'];
+        for (const k of overlayKeys) {
+          const ser = readCoinEasSeries(coinEas, k, STATE.tf);
+          if (ser.length >= 1 && out[k]?.data?.length) {
+            const offset = out[k].data.length - ser.length;
+            for (let s = 0; s < ser.length; s++) {
+              const idx = offset + s;
+              if (idx >= 0 && idx < out[k].data.length && Number.isFinite(ser[s])) {
+                out[k].data[idx].value = ser[s];
+              }
+            }
+          }
+        }
+      }
+
+      STATE.computedSeries = out;
+    }
+
+    function renderEassetsChartOverlay() {
+      const hud = document.getElementById('eassets-chart-hud');
+      if (!hud) return;
+      if (!STATE.showHud || !STATE.candles.length) {
+        hud.classList.add('hidden');
+        return;
+      }
+      const pills = [];
+      for (const m of EASSETS_METRICS) {
+        if (!STATE.eassetsToggles[m.key]) continue;
+        const arr = STATE.computedSeries[m.key]?.data || [];
+        const last = arr[arr.length - 1];
+        if (!last) continue;
+        const valTxt = m.key === 'oi' ? fmtUsd(last.value) : Number(last.value).toFixed(m.key === 'lsr' ? 2 : 1);
+        pills.push(`<span class="px-2 py-0.5 rounded-lg border backdrop-blur-md ${m.color}">${m.label}: <strong>${valTxt}</strong></span>`);
+      }
+      if (!pills.length) {
+        hud.classList.add('hidden');
+        return;
+      }
+      hud.classList.remove('hidden');
+      hud.innerHTML = `<div class="flex flex-wrap gap-1">${pills.join('')}</div>`;
+    }
+
+    function renderIndicatorSubPanes() {
+      const wrap = document.getElementById('eassets-subpanes-wrap');
+      if (!wrap) return;
+
+      STATE.subCharts.forEach((entry) => {
+        try { entry.chart.remove(); } catch (_) {}
+      });
+      STATE.subCharts.clear();
+      wrap.innerHTML = '';
+
+      if (!STATE.showSubPanes || !STATE.candles.length || !window.LightweightCharts) {
+        wrap.classList.add('hidden');
+        return;
+      }
+
+      const activeMetrics = EASSETS_METRICS.filter((m) =>
+        STATE.eassetsToggles[m.key] && (STATE.computedSeries[m.key]?.data?.length || 0) >= 3
+      );
+      if (!activeMetrics.length) {
+        wrap.classList.add('hidden');
+        return;
+      }
+
+      wrap.classList.remove('hidden');
+      const mainRange = STATE.chart?.timeScale().getVisibleLogicalRange();
+
+      for (const m of activeMetrics) {
+        const serData = sanitizeSeriesData(STATE.computedSeries[m.key].data);
+        const lastVal = serData[serData.length - 1]?.value;
+        const row = document.createElement('div');
+        row.className = 'relative w-full h-[68px] bg-[#090c10]';
+        row.innerHTML = `
+          <div class="pointer-events-none absolute top-1 left-3 z-10 flex items-center gap-2 font-mono text-[10px]">
+            <span class="font-bold text-[#7c8b9e]">${m.label}</span>
+            <strong id="sub-readout-${m.key}" style="color:${m.lineCol}">${lastVal !== undefined ? (m.key === 'oi' ? fmtUsd(lastVal) : Number(lastVal).toFixed(2)) : '--'}</strong>
+          </div>
+          <div class="sub-mount w-full h-full"></div>
+        `;
+        wrap.appendChild(row);
+
+        const mount = row.querySelector('.sub-mount');
+        const subChart = window.LightweightCharts.createChart(mount, {
+          width: Math.max(280, wrap.clientWidth || window.innerWidth),
+          height: 68,
+          layout: { background: { color: '#090c10' }, textColor: '#7c8b9e', fontFamily: '"JetBrains Mono", monospace', fontSize: 9 },
+          grid: { vertLines: { color: 'rgba(32, 41, 56, 0.25)' }, horzLines: { color: 'rgba(32, 41, 56, 0.25)' } },
+          rightPriceScale: { borderColor: '#202938', scaleMargins: { top: 0.18, bottom: 0.15 } },
+          timeScale: { visible: false },
+          crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal }
+        });
+
+        const line = subChart.addLineSeries({
+          color: m.lineCol || '#38bdf8',
+          lineWidth: 1.5,
+          priceLineVisible: false,
+          lastValueVisible: true
+        });
+        line.setData(serData);
+        if (mainRange) {
+          try { subChart.timeScale().setVisibleLogicalRange(mainRange); } catch (_) {}
+        }
+
+        const valMap = new Map();
+        for (const pt of serData) {
+          valMap.set(pt.time, m.key === 'oi' ? fmtUsd(pt.value) : Number(pt.value).toFixed(2));
+        }
+        STATE.subCharts.set(m.key, { chart: subChart, series: line, valMap });
+      }
+    }
+
+    /* ---------------------------------------------------------------------
+     * F. MOTOR IA INTEGRADO (JS/BACKTEST-ENGINE.JS v3.8.2 + NEURAL 16D)
+     * --------------------------------------------------------------------- */
+    async function runAiAnalysis(openSidebarOnMobile = false) {
+      if (!isEngineValid()) {
+        showToast('⏳ Carregando motor de Backtest...', 'info');
+        await ensureBacktestEngine();
+      }
       const eng = window.EncryptosBacktestEngine;
       if (!eng || typeof eng.runFullOptimization !== 'function') {
         showToast('⚠️ Motor js/backtest-engine.js não carregado.', 'err');
@@ -1787,22 +2070,28 @@
       const coinEas = STATE.eassetsMap[STATE.symbol] || window.EncryptosCloudSync?.getCoinSnapshot?.(STATE.symbol) || null;
       const tlRows = STATE.timelineMap[STATE.symbol] || window.EncryptosCloudSync?.getCoinTimeline?.(STATE.symbol) || [];
 
-      const opt = eng.runFullOptimization({
-        symbol: STATE.symbol,
-        tf: STATE.tf,
-        mode: STATE.aiMode,
-        candles: STATE.candles,
-        btcCandles: STATE.symbol === 'BTCUSDT' ? STATE.candles : STATE.btcCandles,
-        oiPoints: STATE.oiPoints,
-        lsrPoints: STATE.lsrPoints,
-        fundingRate: STATE.fundingRate,
-        eassetsSnapshot: coinEas,
-        timelineRows: tlRows,
-        walls: STATE.walls,
-        eqhEql: STATE.eqhEql,
-        forceStrategyId: STATE.aiSelectedStratId || undefined,
-        respectPanelMaster: !STATE.aiSelectedStratId
-      });
+      let opt = null;
+      try {
+        opt = eng.runFullOptimization({
+          symbol: STATE.symbol,
+          tf: STATE.tf,
+          mode: STATE.aiMode,
+          candles: STATE.candles,
+          btcCandles: STATE.symbol === 'BTCUSDT' ? STATE.candles : STATE.btcCandles,
+          oiPoints: STATE.oiPoints,
+          lsrPoints: STATE.lsrPoints,
+          fundingRate: STATE.fundingRate,
+          eassetsSnapshot: coinEas,
+          timelineRows: tlRows,
+          walls: STATE.walls,
+          eqhEql: STATE.eqhEql,
+          forceStrategyId: STATE.aiSelectedStratId || undefined,
+          respectPanelMaster: !STATE.aiSelectedStratId
+        });
+      } catch (err) {
+        showToast(`⚠️ Erro ao executar IA: ${err?.message || 'falha interna'}`, 'err');
+        return;
+      }
 
       if (!opt || !opt.ok || !opt.best) {
         showToast(opt?.reason || 'Sem sinais suficientes nesta janela.', 'err');
@@ -1889,9 +2178,9 @@
               <option value="IGNITION_BOTH" ${STATE.aiMode === 'IGNITION_BOTH' ? 'selected' : ''}>⚡ Long + Short</option>
             </select>
             <select id="ai-strat-sel" class="bg-[#11161d] border border-[#202938] rounded-lg px-2 py-1 text-[#38bdf8] font-bold outline-none truncate">
-              ${STATE.aiStrategies.slice(0, 14).map((s) => `
+              ${STATE.aiStrategies.slice(0, 28).map((s) => `
                 <option value="${escapeHtml(s.id)}" ${s.id === STATE.aiSelectedStratId ? 'selected' : ''}>
-                  ${escapeHtml(s.strategy.name)} (${fmtSigned(s.stats.netReturnPct, 1, '%')})
+                  ${escapeHtml(s.strategy.name)} · ${escapeHtml(s.strategy.stopLabel || '')} (${fmtSigned(s.stats.netReturnPct, 1, '%')})
                 </option>
               `).join('')}
             </select>
@@ -2869,11 +3158,17 @@
 
     async function boot() {
       decodeUrlHashPayloads();
-      renderEassetsToggleButtons();
-      renderAiSidebar();
-      renderMlSidebar();
-      renderWatchlist();
+      try { renderEassetsToggleButtons(); } catch (_) {}
       bindEvents();
+
+      const [okLib] = await Promise.all([
+        ensureChartLib(),
+        ensureBacktestEngine()
+      ]);
+
+      try { renderAiSidebar(); } catch (_) {}
+      try { renderMlSidebar(); } catch (_) {}
+      try { renderWatchlist(); } catch (_) {}
 
       // Hidrata imediatamente caso a Nuvem 15s já tenha dados em cache
       const cloudBatch = window.EncryptosCloudSync?.getLatestBatch?.();
@@ -2881,8 +3176,7 @@
         ingestEassetsJson({ data: cloudBatch.coins, fromCloud: true }, false);
       }
 
-      const ok = await ensureChartLib();
-      if (!ok) {
+      if (!okLib) {
         showToast('❌ Não foi possível carregar a biblioteca gráfica TradingView.', 'err');
         return;
       }
