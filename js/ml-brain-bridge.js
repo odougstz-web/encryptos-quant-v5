@@ -1,5 +1,5 @@
 /**
- * PONTE REAL DO CÉREBRO ML 16D — js/ml-brain-bridge.js (v2.2.0)
+ * PONTE REAL DO CÉREBRO ML 16D — js/ml-brain-bridge.js (v2.1.1)
  * Zero Build Step | 100% Completo e Sem Cortes | Aplica Pesos SGD 16D (Supabase/Firebase) no Motor
  */
 (function (root, factory) {
@@ -14,11 +14,6 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (root) {
   'use strict';
-
-  const VECTOR_VERSION = 'encryptos.engine16.v2';
-  const SAMPLE_PREFIX = 'E16V2_';
-  const appliedStatuses = new WeakSet();
-  let cloudRequestId = 0;
 
   const BRAIN_CACHE_KEY = 'eq_real_ml_brain_live_v1';
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
@@ -45,31 +40,10 @@
     return 1 / (1 + Math.exp(-Math.max(-14, Math.min(14, z))));
   }
 
-  function isCompatibleBrain(brain) {
-    const validHead = head => Array.isArray(head?.weights) && head.weights.length === 16 &&
-      head.weights.every(Number.isFinite) && Number.isFinite(head.bias ?? 0);
-    return brain?.isRealTrainedModel === true && brain.vectorVersion === VECTOR_VERSION &&
-      validHead(brain.winModel) && (!brain.megaModel || validHead(brain.megaModel));
-  }
-
-  function splitSamples(rows, labelEndTime) {
-    const ordered = rows.filter(r => String(r?.id || '').startsWith(SAMPLE_PREFIX) &&
-      Number.isFinite(Number(r.candle_time)) && r.candle_time > 0 &&
-      Array.isArray(r.vec16) && r.vec16.length === 16 && r.vec16.every(n => Number.isFinite(n) && Math.abs(n) <= 1))
-      .sort((a, b) => Number(a.candle_time) - Number(b.candle_time));
-    const cut = ordered[Math.floor(ordered.length * 0.70)];
-    if (!cut) return { trainSet: [], testSet: [] };
-    const cutoff = Number(cut.candle_time);
-    return {
-      trainSet: ordered.filter(r => Number(r.candle_time) < cutoff && labelEndTime(r) < cutoff),
-      testSet: ordered.filter(r => Number(r.candle_time) >= cutoff)
-    };
-  }
-
   function loadCachedBrain() {
     try {
       const raw = JSON.parse(localStorage.getItem(BRAIN_CACHE_KEY) || 'null');
-      if (isCompatibleBrain(raw)) return raw;
+      if (raw && raw.isRealTrainedModel && Array.isArray(raw.winModel?.weights)) return raw;
     } catch (_) {}
     return null;
   }
@@ -132,14 +106,11 @@
   }
 
   function applyMlDecisionToLiveStatus(liveStatus, lastFeature) {
-    if (!liveStatus || !lastFeature || appliedStatuses.has(liveStatus) ||
-      (liveStatus.livePlan || liveStatus.tacticalPlan)?.side === 'SHORT') return liveStatus;
+    if (!liveStatus || !lastFeature) return liveStatus;
     const pred = predictWithTrainedBrain(lastFeature);
     if (!pred) return liveStatus;
 
-    appliedStatuses.add(liveStatus);
     liveStatus.realMl = pred;
-    liveStatus.mlDecision = pred.action;
     const reasons = Array.isArray(liveStatus.reasons) ? liveStatus.reasons : [];
 
     if (pred.action === 'VETO_TRAP') {
@@ -216,7 +187,7 @@
   }
 
   function setLiveBrain(brainPayload) {
-    if (!isCompatibleBrain(brainPayload)) return false;
+    if (!brainPayload || !brainPayload.isRealTrainedModel) return false;
     state.brain = brainPayload;
     syncLearnedTfsToBotMemory(brainPayload);
     try { localStorage.setItem(BRAIN_CACHE_KEY, JSON.stringify(brainPayload)); } catch (_) {}
@@ -226,10 +197,9 @@
   }
 
   async function pullBrainFromCloud() {
-    const requestId = ++cloudRequestId;
     let dbUrl = DEFAULT_FB_URL, secret = '';
     try {
-      const cfg = root.EncryptosCloudSync?.getConfig?.() || JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
+      const cfg = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
       if (cfg?.enabled === false) return null;
       if (cfg?.dbUrl?.startsWith('https://')) dbUrl = cfg.dbUrl.trim().replace(/\/+$/, '');
       if (cfg?.authSecret) secret = cfg.authSecret.trim();
@@ -240,17 +210,11 @@
       const r = await fetch(`${dbUrl}/encryptos_v5/ml_brain_live.json${auth}`, { cache: 'no-store' });
       if (!r.ok) return null;
       const data = await r.json();
-      if (requestId === cloudRequestId && data?.isRealTrainedModel) setLiveBrain(data);
+      if (data && data.isRealTrainedModel) setLiveBrain(data);
       return data;
     } catch (_) {
       return null;
     }
-  }
-
-  function escapeHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, char => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    })[char]);
   }
 
   function openAuditModal() {
@@ -272,12 +236,11 @@
         </div>
         ${b ? `
           <div style="background:#090c10;border:1px solid #202938;border-radius:12px;padding:10px;space-y:6px;line-height:1.55;">
-            <div>🗄️ Amostras Reais: <strong style="color:#00d992;">${escapeHtml(b.totalSamplesInDb)}</strong> (Supabase: ${b.dedicatedDbActive ? 'ATIVO' : 'Espelho FB'})</div>
-            <div>🧪 Teste Cego OOS 30%: Base <strong>${escapeHtml(b.winModel?.baseOosWinRatePct ?? '--')}%</strong> ➔ ML <strong style="color:#38bdf8;">${escapeHtml(b.winModel?.mlOosWinRatePct ?? '--')}%</strong></div>
-            <div>📉 Queda Log-Loss: <strong>${escapeHtml(b.winModel?.lossBefore ?? '--')}</strong> ➔ <strong style="color:#00d992;">${escapeHtml(b.winModel?.lossAfter ?? '--')}</strong></div>
+            <div>🗄️ Amostras Reais: <strong style="color:#00d992;">${b.totalSamplesInDb}</strong> (Supabase: ${b.dedicatedDbActive ? 'ATIVO' : 'Espelho FB'})</div>
+            <div>🧪 Teste Cego OOS 30%: Base <strong>${b.winModel?.baseOosWinRatePct ?? '--'}%</strong> ➔ ML <strong style="color:#38bdf8;">${b.winModel?.mlOosWinRatePct ?? '--'}%</strong></div>
+            <div>📉 Queda Log-Loss: <strong>${b.winModel?.lossBefore ?? '--'}</strong> ➔ <strong style="color:#00d992;">${b.winModel?.lossAfter ?? '--'}</strong></div>
             <div>⚙️ Motor Acoplado: <strong style="color:#00d992;">${state.hooked ? 'SIM (Veto ≤42% / Boost ≥65%)' : 'Aguardando Engine'}</strong></div>
-            <div style="margin-top:6px;color:#f5b700;">🏆 Top Pesos Aprendidos: ${b.winModel.weights.map((weight, i) =>
-              `<div>${escapeHtml(b.featureNames?.[i] ?? ('Dimensão ' + (i + 1)))}: Win ${weight.toFixed(4)} · Mega ${b.megaModel?.weights[i]?.toFixed(4) ?? '--'}</div>`).join('')}</div>
+            <div style="margin-top:6px;color:#f5b700;">🏆 Top Pesos Aprendidos: ${(b.topDrivers || []).slice(0, 3).map((d) => `${d.name} (${d.weightWin > 0 ? '+' : ''}${d.weightWin})`).join(' · ')}</div>
           </div>
         ` : `
           <div style="background:#090c10;border:1px solid #202938;border-radius:12px;padding:12px;color:#7c8b9e;">
@@ -303,7 +266,7 @@
     }
     const b = state.brain;
     btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#c084fc]/15 hover:bg-[#c084fc]/25 border border-[#c084fc]/50 font-mono text-[11px] font-extrabold text-[#e9d5ff] transition shrink-0';
-    btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.oosAccuracyPct ?? b.winModel?.mlOosWinRatePct ?? '--'}%` : '🧠 ML Off';
+    btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.mlOosWinRatePct ?? b.winModel?.oosAccuracyPct ?? '--'}%` : '🧠 ML Off';
   }
 
   function boot() {
@@ -311,13 +274,6 @@
     updateHeaderBadge();
     pullBrainFromCloud();
     setInterval(() => { if (!state.hooked) hookEngine(); }, 1500);
-    root.addEventListener?.('eq:cloud-config-updated', () => {
-      state.brain = null;
-      try { localStorage.removeItem(BRAIN_CACHE_KEY); } catch (_) {}
-      updateHeaderBadge();
-      pullBrainFromCloud();
-    });
-    setInterval(() => { if (!document.hidden) pullBrainFromCloud(); }, 15000);
   }
 
   if (typeof document !== 'undefined') {
@@ -326,11 +282,8 @@
   }
 
   return {
-    VERSION: '2.2.0',
+    VERSION: '2.1.1',
     THRESHOLDS,
-    VECTOR_VERSION,
-    SAMPLE_PREFIX,
-    splitSamples,
     hookEngine,
     setLiveBrain,
     encodeEngineFeature16,

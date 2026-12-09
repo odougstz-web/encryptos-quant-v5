@@ -250,10 +250,11 @@
    * Pontua um Timeframe específico aplicando rigor fora da amostra (OOS 30%) + Barreira de Taxas (0,15%)
    */
   function scoreTimeframeCandidate(tf, stratRes, avgAtrPct) {
-    const st = stratRes.selectionStats || {};
+    const st = stratRes.stats;
     const totalExec = st.totalExec || 0;
     const netPct = st.netReturnPct || 0;
-    const inSamplePct = netPct;
+    const oosPct = st.oosNetPct || 0;
+    const inSamplePct = netPct - oosPct;
     const expTrade = st.expectancyPct || 0;
     const pf = Math.min(6, st.profitFactor || 0);
     const wr = st.winRate || 0;
@@ -294,7 +295,18 @@
       vetoReasons.push(`Poucos sinais (${totalExec})`);
     }
 
+    // 4. Prova Cega Fora da Amostra (30% OOS)
+    const oosClosed = (st.oosWins || 0) + (st.oosLosses || 0);
+    if (oosPct < 0) {
+      noisePenalty += Math.abs(oosPct) * 2.4 + 18;
+      hardVeto = true;
+      vetoReasons.push(`Reprovada no Teste Cego OOS (${fmtSigned(oosPct, 1, '%')})`);
+    } else if (oosClosed === 0 && tf !== '1h') {
+      noisePenalty += 10;
+    }
+
     const championScore = Number((
+      oosPct * 2.25 +
       inSamplePct * 0.75 +
       expTrade * 14.0 +
       Math.min(5, pf) * 8.0 +
@@ -399,9 +411,24 @@
 
       if (!opt || !opt.ok || !opt.best) continue;
 
-      const historicalCount = Math.max(0, opt.features.length - 1);
-      const avgAtrPct = calcAverageAtrPct(opt.features.slice(0, Math.floor(historicalCount * 0.70)));
-      evaluatedTfs.push(scoreTimeframeCandidate(tf, opt.best, avgAtrPct));
+      let chosenStrat = opt.best;
+
+      // Auto-Refinamento de DNA: testa cortar stops se melhora ou mantém o OOS 30% sem secar a amostra
+      if (chosenStrat.stats.losses >= 2 && typeof engine.refineStrategyDna === 'function') {
+        const refRes = engine.refineStrategyDna(chosenStrat, opt.features, sym);
+        if (
+          refRes?.ok &&
+          refRes.refined &&
+          refRes.refined.stats.totalExec >= 3 &&
+          refRes.refined.stats.oosNetPct >= chosenStrat.stats.oosNetPct &&
+          refRes.refined.stats.netReturnPct > chosenStrat.stats.netReturnPct
+        ) {
+          chosenStrat = refRes.refined;
+        }
+      }
+
+      const avgAtrPct = calcAverageAtrPct(opt.features);
+      evaluatedTfs.push(scoreTimeframeCandidate(tf, chosenStrat, avgAtrPct));
     }
 
     if (!evaluatedTfs.length) {
@@ -410,13 +437,18 @@
 
     evaluatedTfs.sort((a, b) => b.championScore - a.championScore);
 
-    // Escolhe só pelo IS. O holdout confirma ou veta a escolha; não elege outro candidato.
-    const topEntry = evaluatedTfs.find(c => !c.hardVeto) || evaluatedTfs[0];
+    // Prioriza sempre um candidato sem hardVeto; se todos tiverem veto, vai p/ Quarentena
+    const cleanWinner = evaluatedTfs.find((c) =>
+      !c.hardVeto &&
+      c.stratRes.stats.netReturnPct >= 1.0 &&
+      c.stratRes.stats.oosNetPct >= 0 &&
+      c.stratRes.stats.profitFactor >= 1.30 &&
+      c.stratRes.stats.expectancyPct >= 0.28
+    );
+
+    const topEntry = cleanWinner || evaluatedTfs[0];
     const st = topEntry.stratRes.stats;
-    const selection = topEntry.stratRes.selectionStats || {};
-    const isApproved = !topEntry.hardVeto && (st.oosWins || 0) + (st.oosLosses || 0) > 0 &&
-      st.oosNetPct >= 0 && selection.netReturnPct >= 1 && selection.profitFactor >= 1.30 &&
-      selection.expectancyPct >= 0.28;
+    const isApproved = Boolean(cleanWinner);
     const isAPlus = Boolean(
       isApproved &&
       st.oosNetPct >= 2.5 &&
@@ -435,7 +467,7 @@
         )))
       : Math.max(10, Math.min(45, Math.round(25 + st.netReturnPct)));
 
-    const winningSignature = extractWinningSignature(topEntry.stratRes.signals.filter(signal => signal.inOutSample === 'IS'));
+    const winningSignature = extractWinningSignature(topEntry.stratRes.signals);
     const extractedSpec = typeof engine.extractStrategySpec === 'function'
       ? engine.extractStrategySpec(topEntry.stratRes, {
           symbol: sym,

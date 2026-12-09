@@ -699,8 +699,7 @@
     const candidates = [];
 
     state.patternsMap.forEach((rec) => {
-      // O retrato Top 3 usa outro espaço vetorial: não entra no cálculo k-NN do motor.
-      if (rec.side !== side || String(rec.id).endsWith('_TOP3ML')) return;
+      if (rec.side !== side) return;
       // A memória só pode usar desfechos já conhecidos no instante avaliado.
       if (excludeTimeSec) {
         const savedAtSec = Number(rec.savedAt) / 1000;

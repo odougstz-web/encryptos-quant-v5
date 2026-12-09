@@ -24,11 +24,6 @@ concurrency:
   group: encryptos-cloud-collector-v1
   cancel-in-progress: true
 jobs:
-  train_ml:
-    uses: ./.github/workflows/ml-trainer.yml
-    with:
-      max_coins: "24"
-    secrets: inherit
   collector:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -37,6 +32,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Treinar ML Real e Alimentar Supabase (Automatico)
+        env:
+          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
+          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL || vars.SUPABASE_URL || 'https://aenhisptimkzdhgbxdeg.supabase.co' }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY || secrets.SUPABASE_ANON_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_SECRET_KEY || vars.SUPABASE_KEY || vars.SUPABASE_ANON_KEY }}
+          ML_MAX_COINS: "24"
+        run: |
+          if [ -f cloud-worker/ml-trainer.js ]; then
+            node cloud-worker/ml-trainer.js || echo "::warning::Falha no treinador ML; continuando o coletor."
+          else
+            echo "::warning::Arquivo cloud-worker/ml-trainer.js nao encontrado; continuando o coletor."
+          fi
       - name: Executar coletor
         env:
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}

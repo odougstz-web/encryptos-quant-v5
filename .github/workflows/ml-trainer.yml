@@ -8,16 +8,11 @@ on:
         description: Quantidade de moedas
         default: "24"
         type: string
-  workflow_call:
-    inputs:
-      max_coins:
-        default: "24"
-        type: string
+concurrency:
+  group: encryptos-ml-trainer-v1
+  cancel-in-progress: true
 jobs:
   train_ml:
-    concurrency:
-      group: encryptos-ml-trainer-v1
-      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -30,7 +25,7 @@ jobs:
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
           FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL || vars.SUPABASE_URL || 'https://aenhisptimkzdhgbxdeg.supabase.co' }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_SECRET_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_KEY || secrets.SUPABASE_ANON_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_KEY || vars.SUPABASE_ANON_KEY }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY || secrets.SUPABASE_ANON_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_SECRET_KEY || vars.SUPABASE_KEY || vars.SUPABASE_ANON_KEY }}
           ML_MAX_COINS: ${{ inputs.max_coins || '24' }}
         run: |
           node --check cloud-worker/ml-trainer.js

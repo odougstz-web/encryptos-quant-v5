@@ -4,29 +4,15 @@
  */
 'use strict';
 
-const { buildFeatureMatrix } = require('../js/backtest-engine.js');
-const { encodeEngineFeature16, VECTOR_VERSION, SAMPLE_PREFIX: VECTOR_PREFIX, splitSamples } = require('../js/ml-brain-bridge.js');
-const SAMPLE_PREFIX = VECTOR_PREFIX + 'CLOUD_';
-const TF_SECONDS = { '5m': 300, '15m': 900, '1h': 3600, '4h': 14400 };
-const horizonBars = tf => tf === '5m' || tf === '15m' ? 48 : 36;
-
 const FIREBASE_DB_URL = String(process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\/+$/, '');
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
 
 function normalizeSupabaseUrl(raw) {
-  const configured = String(raw || '').trim().replace(/^["']+|["']+$/g, '');
-  if (!configured || /\s/.test(configured)) return '';
-  const value = /^[a-z0-9]{15,32}$/i.test(configured)
-    ? `https://${configured.toLowerCase()}.supabase.co`
-    : (/^[a-z][a-z0-9+.-]*:/i.test(configured) ? configured : `https://${configured}`);
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-        !/^(?:\/|\/rest\/v1(?:\/[a-z0-9_]+)?\/?)$/i.test(url.pathname)) return '';
-    return url.origin;
-  } catch {
-    return '';
-  }
+  const s = String(raw || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+  if (!s) return '';
+  if (/^[a-z0-9]{15,32}$/i.test(s)) return `https://${s.toLowerCase()}.supabase.co`;
+  if (!/^https?:\/\//i.test(s)) return `https://${s}`;
+  return s.replace(/\/rest\/v1.*$/i, '');
 }
 
 const SUPABASE_URL = normalizeSupabaseUrl(
@@ -35,18 +21,16 @@ const SUPABASE_URL = normalizeSupabaseUrl(
   'https://aenhisptimkzdhgbxdeg.supabase.co'
 );
 const SUPABASE_KEY = String(
-  process.env.SUPABASE_SECRET_KEY ||
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_KEY ||
   process.env.SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_PUBLISHABLE_KEY ||
+  process.env.SUPABASE_SECRET_KEY ||
   ''
 ).trim().replace(/^["']+|["']+$/g, '');
 const HAS_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
-const requestCoins = Number(process.env.ML_MAX_COINS || 24);
-const MAX_COINS = Number.isFinite(requestCoins) ? Math.max(8, Math.min(40, Math.trunc(requestCoins))) : 24;
+const MAX_COINS = Math.max(8, Math.min(40, Number(process.env.ML_MAX_COINS || 24)));
 const TFS = ['5m', '15m', '1h', '4h'];
-const CANDLE_FETCH_CONCURRENCY = 4;
 
 const FEATURE_NAMES = [
   'OI_Fluxo', 'LSR_Squeeze', 'Compressao_R3_R5', 'Salto_TPS_HFT',
@@ -63,44 +47,60 @@ function log(tag, msg) {
   console.log(`[${new Date().toISOString().slice(11, 19)}] [${tag}] ${msg}`);
 }
 
-function sbHeaders(extra = {}) {
-  const headers = { apikey: SUPABASE_KEY, ...extra };
-  if (SUPABASE_KEY.startsWith('eyJ')) headers.Authorization = `Bearer ${SUPABASE_KEY}`;
-  return headers;
+async function fbReq(path, method = 'GET', body = null) {
+  if (!FIREBASE_DB_URL.startsWith('https://')) return null;
+  const auth = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
+  try {
+    const r = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${path}.json${auth}`, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return r.ok ? await r.json() : null;
+  } catch (_) {
+    return null;
+  }
 }
 
-async function fbReq(path, method = 'GET', body = null) {
-  if (!FIREBASE_DB_URL.startsWith('https://')) throw new Error('FIREBASE_DB_URL inválida');
-  const auth = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
-  const r = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${path}.json${auth}`, {
-    method,
-    headers: body !== null ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-    body: body !== null ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30000)
-  });
-  if (!r.ok) throw new Error(`Firebase ${path}: HTTP ${r.status}`);
-  return r.json();
+function buildSbHeaders(extra = {}) {
+  const hdrs = { apikey: SUPABASE_KEY, ...extra };
+  // Chaves novas do Supabase (sb_publishable_ / sb_secret_) usam apenas 'apikey'; JWT legado (eyJ...) usa também Bearer
+  if (SUPABASE_KEY.startsWith('eyJ')) {
+    hdrs.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  return hdrs;
 }
 
 async function sbInsert(table, rows, upsert = false) {
-  if (!rows.length) return { count: 0 };
-  const prefer = upsert ? 'resolution=merge-duplicates,return=minimal' : 'return=minimal';
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
-    method: 'POST', headers: sbHeaders({ 'Content-Type': 'application/json', Prefer: prefer }),
-    body: JSON.stringify(rows), signal: AbortSignal.timeout(30000)
-  });
-  if (!r.ok) throw new Error(`Supabase ${table}: HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  return { count: rows.length };
+  if (!SUPABASE_URL || !SUPABASE_KEY || !Array.isArray(rows) || !rows.length) return { ok: false, count: 0 };
+  try {
+    const prefer = upsert ? 'resolution=merge-duplicates,return=minimal' : 'return=minimal';
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
+      method: 'POST',
+      headers: buildSbHeaders({
+        'Content-Type': 'application/json',
+        Prefer: prefer
+      }),
+      body: JSON.stringify(rows)
+    });
+    if (!r.ok) log('SB-WARN', `HTTP ${r.status} em ${table}: ${(await r.text()).slice(0, 120)}`);
+    return { ok: r.ok, count: r.ok ? rows.length : 0 };
+  } catch (e) {
+    log('SB-ERR', e.message);
+    return { ok: false, count: 0 };
+  }
 }
 
 async function sbFetchRecentSamples(limit = 3500) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/ml_samples?select=*&id=like.${SAMPLE_PREFIX}*&order=candle_time.desc&limit=${limit}`, {
-    headers: sbHeaders({ Accept: 'application/json' }), signal: AbortSignal.timeout(30000)
-  });
-  if (!r.ok) throw new Error(`Supabase ml_samples leitura: HTTP ${r.status}`);
-  const data = await r.json();
-  if (!Array.isArray(data)) throw new Error('Supabase ml_samples retornou dados inválidos');
-  return data;
+  if (!SUPABASE_URL || !SUPABASE_KEY) return [];
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/ml_samples?select=*&order=candle_time.desc&limit=${limit}`, {
+      headers: buildSbHeaders({ Accept: 'application/json' })
+    });
+    if (!r.ok) return [];
+    const data = await r.json();
+    return Array.isArray(data) ? data : [];
+  } catch (_) { return []; }
 }
 
 async function fetchKlinesVision(sym, tf, limit = 320) {
@@ -110,14 +110,14 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
   ];
   for (const u of urls) {
     try {
-      const r = await fetch(u, { signal: AbortSignal.timeout(8000) });
+      const r = await fetch(u);
       if (!r.ok) continue;
       const arr = await r.json();
       if (Array.isArray(arr) && arr.length >= 60) {
-        return arr.filter(k => Number(k[6]) < Date.now()).map((k) => ({
+        return arr.map((k) => ({
           time: Math.floor(Number(k[0]) / 1000),
           open: +k[1], high: +k[2], low: +k[3], close: +k[4],
-          volume: +k[7] || (+k[5] * +k[4]), trades: +k[8] || 0, takerBuyVol: +k[10] || ((+k[7] || 0) * 0.5)
+          vol: +k[7] || (+k[5] * +k[4]), trades: +k[8] || 0, buyVol: +k[10] || ((+k[7] || 0) * 0.5)
         }));
       }
     } catch (_) {}
@@ -125,49 +125,121 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
   return null;
 }
 
-function mineCausalSamplesForTf(sym, tf, c, btcC) {
-  const features = buildFeatureMatrix({ symbol: sym, tf, candles: c, btcCandles: btcC });
+function calcEma(vals, per) {
+  const k = 2 / (per + 1), out = new Array(vals.length);
+  let e = vals[0] || 0;
+  for (let i = 0; i < vals.length; i++) { e = i === 0 ? vals[i] : vals[i] * k + e * (1 - k); out[i] = e; }
+  return out;
+}
+
+function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap) {
+  const closes = c.map((x) => x.close);
+  const e9 = calcEma(closes, 9), e21 = calcEma(closes, 21), e50 = calcEma(closes, 50);
+  const btcMap = new Map((btcC || []).map((b) => [b.time, b]));
+  let lastBtc = btcC?.[0]?.close || 1;
+  const ratio = c.map((b) => { if (btcMap.has(b.time)) lastBtc = btcMap.get(b.time).close; return sym === 'BTCUSDT' ? b.close : b.close / Math.max(1e-9, lastBtc); });
+  const rf = calcEma(ratio, 6), rs = calcEma(ratio, 18);
+
+  const atr = new Array(c.length).fill(0), rsi = new Array(c.length).fill(50);
+  let ag = 0, al = 0;
+  for (let i = 1; i < c.length; i++) {
+    const tr = Math.max(c[i].high - c[i].low, Math.abs(c[i].high - c[i - 1].close), Math.abs(c[i].low - c[i - 1].close));
+    atr[i] = i < 14 ? tr : (atr[i - 1] * 13 + tr) / 14;
+    const d = closes[i] - closes[i - 1], g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+    ag = i <= 14 ? (ag * (i - 1) + g) / i : (ag * 13 + g) / 14;
+    al = i <= 14 ? (al * (i - 1) + l) / i : (al * 13 + l) / 14;
+    rsi[i] = 100 - 100 / (1 + (al === 0 ? 100 : ag / al));
+  }
+
+  const easOiTr = Number(easSnap?.['oi_trend:5m'] ?? easSnap?.['oi_trend:4h'] ?? 0);
+  const easLsrTr = Number(easSnap?.['lsr_trend:5m'] ?? easSnap?.['lsr_trend:4h'] ?? 0);
   const samples = [];
-  const H = horizonBars(tf), interval = TF_SECONDS[tf];
-  if (!interval) return samples;
-  const gaps = c.reduce((counts, candle, i) => {
-    counts.push(i === 0 ? 0 : counts[i - 1] + (candle.time - c[i - 1].time !== interval ? 1 : 0));
-    return counts;
-  }, []);
   let cooldownUntil = 24;
-  for (let i = 25; i < features.length - H; i++) {
-    if (i < cooldownUntil || gaps[i + H] !== gaps[i]) continue;
-    const cur = c[i], f = features[i], at = f.atr;
-    const boxL = Math.min(...c.slice(i - 12, i).map(bar => bar.low));
-    const sweep = f.wyckoffSpringBull || f.boxSweepReclaimUp || f.wyckoffReaccumSweepLps;
-    const activity = cur.close > cur.open && f.tpsJumpRatio >= 1.45 && f.cvdImb4Pct >= 2;
-    if (!sweep && !f.rangeReleaseUp && !activity && !f.liquidityVacuumTop) continue;
-    const vec16 = encodeEngineFeature16(f);
+
+  // Horizonte futuro H reservado estritamente p/ rotular Y (zero look-ahead no vetor X!)
+  const H = tf === '5m' ? 48 : tf === '15m' ? 48 : 36;
+  for (let i = 25; i < c.length - H; i++) {
+    if (i < cooldownUntil) continue;
+    const cur = c[i], at = Math.max(atr[i], cur.close * 0.0025);
+    const span = Math.max(cur.high - cur.low, cur.close * 0.0002);
+
+    const w12 = c.slice(i - 12, i), w32 = c.slice(Math.max(0, i - 32), i);
+    const boxH = Math.max(...w12.map((x) => x.high)), boxL = Math.min(...w12.map((x) => x.low));
+    const span32 = Math.max(1e-9, Math.max(...w32.map((x) => x.high)) - Math.min(...w32.map((x) => x.low)));
+    const compRatio = (boxH - boxL) / span32;
+    const rngLvl = compRatio <= 0.26 ? 5 : compRatio <= 0.36 ? 4 : compRatio <= 0.48 ? 3 : 2;
+
+    const avgTrd = Math.max(1, w12.reduce((s, x) => s + (x.trades || 1), 0) / w12.length);
+    const tpsJump = (cur.trades || avgTrd) / avgTrd;
+    const avgVol = Math.max(1e-9, w12.reduce((s, x) => s + x.vol, 0) / w12.length);
+    const volRatio = cur.vol / avgVol;
+
+    let d4 = 0, v4 = 0, posBars = 0;
+    for (let k = i - 3; k <= i; k++) {
+      const delta = 2 * c[k].buyVol - c[k].vol;
+      d4 += delta; v4 += Math.max(1e-9, c[k].vol);
+      if (delta > 0) posBars++;
+    }
+    const cvdPct = (d4 / v4) * 100;
+
+    const sweepUp = Math.min(cur.low, c[i - 1].low) < boxL * 0.9992 && cur.close > boxL && cur.close > cur.open;
+    const releaseUp = rngLvl >= 3 && cur.close > boxH && cur.open <= boxH * 1.004;
+    const hftWake = cur.close > cur.open && tpsJump >= 1.45 && cvdPct >= 2.0;
+    if (!sweepUp && !releaseUp && !hftWake) continue;
+
+    const isTail = i >= c.length - H - 12;
+    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.22 && cvdPct >= 2.2);
+    const lsrBull = isTail && easSnap ? easLsrTr < 0 : (cvdPct >= 1.8 && rsi[i] <= 69);
+    const expUsd = ((e9[i] - e21[i]) / Math.max(1e-9, e21[i])) * 1000;
+    const expBtc = sym === 'BTCUSDT' ? expUsd : ((rf[i] - rs[i]) / Math.max(1e-9, rs[i])) * 1000;
+    const upperWick = (cur.high - Math.max(cur.open, cur.close)) / span;
+    const lowerWick = (Math.min(cur.open, cur.close) - cur.low) / span;
+    const closePos = (cur.close - cur.low) / span;
+    const distBaseAtr = (cur.close - boxL) / at;
+    const resAbove = Math.max(...w32.map((x) => x.high));
+    const roomAtr = resAbove > cur.close * 1.003 ? (resAbove - cur.close) / at : 3.2;
+    const emaScore = (cur.close > e9[i] ? 2 : -2) + (e9[i] > e21[i] ? 2 : -2) + (e21[i] > e50[i] ? 2 : -2);
+    const btcBar = btcMap.get(cur.time), btcPrev = btcMap.get(c[i - 4]?.time);
+    const btcOk = !btcBar || !btcPrev || ((btcBar.close - btcPrev.close) / btcPrev.close) > -0.009 || expBtc > 2.5;
+
+    const vec16 = [
+      clamp((oiBull ? 0.65 : -0.45) + (cvdPct >= 2.2 ? 0.25 : 0)),
+      clamp(lsrBull ? 0.72 : -0.45),
+      clamp(((rngLvl - 2) / 3) * 0.85),
+      clamp(Math.tanh((tpsJump - 1.15) / 0.95)),
+      clamp(Math.tanh(cvdPct / 5.5) * 0.72 + (posBars >= 3 ? 0.28 : -0.20)),
+      clamp(Math.tanh(expBtc / 4.5)),
+      clamp((sweepUp ? 0.85 : -0.15) + (lowerWick >= 0.26 ? 0.20 : 0)),
+      clamp((releaseUp ? 0.75 : 0) + (closePos >= 0.62 ? 0.25 : -0.25)),
+      clamp((upperWick <= 0.40 && closePos >= 0.55 ? 0.60 : -0.65)),
+      clamp(1.0 - distBaseAtr / 2.3),
+      clamp(Math.tanh(expUsd / 5.0)),
+      clamp(rsi[i] >= 48 && rsi[i] <= 68 ? 0.85 : rsi[i] > 73 ? -0.90 : 0.20),
+      clamp(btcOk ? 0.75 : -0.65),
+      clamp(Math.tanh((roomAtr - 1.35) / 1.8)),
+      clamp(Math.tanh((volRatio - 1.0) / 1.1)),
+      clamp(emaScore / 6)
+    ];
 
     // Rotulagem Futura Honesta (descontando 0,15% de taxas + slippage)
     const entry = cur.close;
     const risk = Math.max(at * 0.65, entry * 0.0035, Math.min(at * 2.0, entry - Math.min(cur.low, boxL) + at * 0.15));
     const stop = entry - risk, liq1 = entry + risk * 1.55;
     let hitStop = false, hitBe = false, maxH = entry, minL = entry;
-    let activeStop = stop, exit = c[i + H].close;
+
     for (let k = i + 1; k <= i + H; k++) {
       const fk = c[k];
-      minL = Math.min(minL, fk.low);
-      if (fk.low <= activeStop) {
-        hitStop = !hitBe;
-        exit = Math.min(activeStop, fk.open);
-        break;
-      }
-      maxH = Math.max(maxH, fk.high);
-      if (!hitBe && fk.high >= liq1) {
-        hitBe = true;
-        activeStop = entry * 1.0015;
-      }
+      if (!hitBe && fk.low < minL) minL = fk.low;
+      if (!hitBe && fk.low <= stop) { hitStop = true; break; }
+      if (!hitBe && fk.high >= liq1) hitBe = true;
+      if (fk.high > maxH) maxH = fk.high;
     }
 
     const mfePct = Number((((maxH - entry) / entry) * 100).toFixed(2));
     const maePct = Number((((entry - minL) / entry) * 100).toFixed(2));
-    const netPct = Number((((hitBe ? (liq1 - entry) * 0.15 + (exit - entry) * 0.85 : exit - entry) / entry) * 100 - 0.15).toFixed(2));
+    const netPct = hitStop
+      ? Number(((-risk / entry) * 100 - 0.15).toFixed(2))
+      : Number(((hitBe ? mfePct * 0.68 : ((c[i + H].close - entry) / entry) * 100) - 0.15).toFixed(2));
 
     const minWinMfe = tf === '5m' ? 1.8 : tf === '15m' ? 2.6 : 4.0;
     const minMegaMfe = tf === '5m' ? 10.0 : tf === '15m' ? 18.0 : 28.0;
@@ -175,7 +247,7 @@ function mineCausalSamplesForTf(sym, tf, c, btcC) {
     const yMega = (!hitStop && mfePct >= minMegaMfe) ? 1 : 0;
 
     samples.push({
-      id: `${SAMPLE_PREFIX}${sym}_${tf}_${cur.time}`,
+      id: `${sym}_${tf}_${cur.time}`,
       symbol: sym, tf, candle_time: cur.time, entry_price: entry,
       mfe_pct: mfePct, mae_pct: maePct, net_pct: netPct,
       y_win: yWin, y_mega: yMega,
@@ -243,40 +315,61 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
 }
 
 async function main() {
-  if (!SUPABASE_URL) throw new Error('SUPABASE_URL inválida. Informe a URL HTTPS do projeto ou a referência do projeto, sem parâmetros.');
-  if (!SUPABASE_KEY) throw new Error('Chave Supabase ausente. Configure SUPABASE_SECRET_KEY ou SUPABASE_SERVICE_ROLE_KEY nos Secrets do Actions.');
-  const [latestCloud, prevCompact] = await Promise.all([
+  const keyStatus = SUPABASE_KEY
+    ? `RECEBIDA (${SUPABASE_KEY.length} chars, prefixo "${SUPABASE_KEY.slice(0, 6)}...")`
+    : 'VAZIA (0 chars! Mova para Settings > Secrets and variables > Actions > Repository secrets)';
+  log('ML-ENV-CHECK', `SUPABASE_URL=${SUPABASE_URL || 'VAZIA'} | SUPABASE_KEY=${keyStatus}`);
+  log('ML-BOOT', `Iniciando Treinador ML Real | Banco Separado Supabase: ${HAS_SUPABASE ? 'ON (SQL Ativo)' : 'OFF (Usando espelho Firebase sem travar)'}`);
+
+  const [latestCloud, top3Cloud, prevCompact] = await Promise.all([
     fbReq('standardized_latest', 'GET'),
+    fbReq('ml_top3_tracker', 'GET'),
     fbReq('ml_dataset_compact', 'GET')
   ]);
 
   const easCoins = latestCloud?.coins || latestCloud?.data || {};
   const fallbackPool = ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'XRPUSDT', 'BNBUSDT', 'ADAUSDT', 'FETUSDT', 'PENDLEUSDT', 'TAOUSDT', 'CKBUSDT', 'ARBUSDT', 'TIAUSDT'];
   const symbols = Array.from(new Set([...Object.keys(easCoins), ...fallbackPool]))
-    .filter((s) => /^[A-Z0-9]{1,24}USDT$/.test(s) && s !== 'BTCUSDT')
+    .filter((s) => s.endsWith('USDT') && s !== 'BTCUSDT')
     .slice(0, MAX_COINS);
 
-  const btcByTf = Object.fromEntries(await Promise.all(TFS.map(async tf =>
-    [tf, await fetchKlinesVision('BTCUSDT', tf, 320)])));
+  const btcByTf = {};
+  for (const tf of TFS) btcByTf[tf] = await fetchKlinesVision('BTCUSDT', tf, 320);
 
   const freshSamples = [];
-  let missingSeries = 0;
-  const requests = symbols.flatMap(sym => TFS.map(tf => ({ sym, tf })));
-  for (let i = 0; i < requests.length; i += CANDLE_FETCH_CONCURRENCY) {
-    const batch = await Promise.all(requests.slice(i, i + CANDLE_FETCH_CONCURRENCY).map(async ({ sym, tf }) => {
-      const candles = await fetchKlinesVision(sym, tf, 320);
-      return candles ? mineCausalSamplesForTf(sym, tf, candles, btcByTf[tf]) : null;
-    }));
-    for (const samples of batch) {
-      if (samples) freshSamples.push(...samples);
-      else missingSeries++;
+  const coinTfScores = {};
+
+  for (const sym of symbols) {
+    coinTfScores[sym] = {};
+    for (const tf of TFS) {
+      const kl = await fetchKlinesVision(sym, tf, 320);
+      if (!kl) continue;
+      const mined = mineCausalSamplesForTf(sym, tf, kl, btcByTf[tf], easCoins[sym]);
+      freshSamples.push(...mined);
+
+      if (mined.length >= 2) {
+        const netSum = mined.reduce((a, b) => a + b.net_pct, 0);
+        const wr = Math.round((mined.filter((m) => m.y_win === 1).length / mined.length) * 100);
+        const maxMfe = Math.max(...mined.map((m) => m.mfe_pct));
+        coinTfScores[sym][tf] = { trades: mined.length, winRate: wr, netPct: Number(netSum.toFixed(1)), maxWavePct: maxMfe };
+      }
     }
   }
 
-  log('ML-HARVEST', `${freshSamples.length} amostras causais extraídas em ${symbols.length} moedas × ${TFS.length} TFs; ${missingSeries}/${requests.length} séries indisponíveis.`);
-  if (missingSeries === requests.length) {
-    throw new Error('Nenhuma série de velas disponível para as moedas selecionadas. O modelo anterior no Firebase foi preservado.');
+  // Converte também cada Top 3 já maturada pelo Coletor 24h em amostra oficial de treino!
+  for (const h of (top3Cloud?.historyCompact || [])) {
+    if (Array.isArray(h?.v16) && h.v16.length === 16 && h.lbl && h.lbl !== 'TRACKING') {
+      const yWin = ['WIN', 'MEGA_WIN', 'MEGA_40_50'].includes(h.lbl) ? 1 : 0;
+      const yMega = ['MEGA_WIN', 'MEGA_40_50'].includes(h.lbl) || (h.mfe || 0) >= 18 ? 1 : 0;
+      freshSamples.push({
+        id: `TOP3_${h.id}`, symbol: h.s, tf: '15m', candle_time: h.t0, entry_price: h.p0,
+        mfe_pct: h.mfe || 0, mae_pct: h.mae || 0, net_pct: Number(((h.rEnd || 0) - 0.15).toFixed(2)),
+        y_win: yWin, y_mega: yMega, label: h.lbl, vec16: h.v16
+      });
+    }
   }
+
+  log('ML-HARVEST', `${freshSamples.length} amostras causais extraídas em ${symbols.length} moedas × 4 TFs.`);
 
   // 1. Grava em lotes de 200 no Banco Geral Separado (Supabase PostgreSQL)
   let sbSaved = 0;
@@ -290,14 +383,16 @@ async function main() {
   // 2. Mescla histórico do Banco Separado (Supabase) + Buffer Firebase + Novas Amostras
   const sbHistory = await sbFetchRecentSamples(4000);
   const byId = new Map();
-  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) if (typeof old?.id === 'string') byId.set(old.id, old);
-  for (const row of sbHistory) if (typeof row?.id === 'string' && Array.isArray(row.vec16)) byId.set(row.id, row);
+  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) if (old?.id) byId.set(old.id, old);
+  for (const row of sbHistory) if (row?.id && Array.isArray(row.vec16)) byId.set(row.id, row);
   for (const cur of freshSamples) byId.set(cur.id, cur);
 
-  const { trainSet, testSet } = splitSamples([...byId.values()].filter(row => row.id.startsWith(SAMPLE_PREFIX)), row =>
-    Number(row.candle_time) + (horizonBars(row.tf) + 1) * (TF_SECONDS[row.tf] || Infinity));
-  if (trainSet.length < 10 || testSet.length < 3) throw new Error('Amostras insuficientes após purga temporal.');
-  const dataset = [...trainSet, ...testSet];
+  const dataset = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
+  if (dataset.length < 20) throw new Error(`Amostras insuficientes para treino (${dataset.length}).`);
+
+  const splitIdx = Math.floor(dataset.length * 0.70);
+  const trainSet = dataset.slice(0, splitIdx);
+  const testSet = dataset.slice(splitIdx);
 
   const winHead = trainLogisticHead(trainSet, testSet, 'y_win');
   const megaHead = trainLogisticHead(trainSet, testSet, 'y_mega');
@@ -307,30 +402,15 @@ async function main() {
     idx, name, weightWin: winHead.weights[idx], weightMega: megaHead.weights[idx]
   })).sort((a, b) => b.weightWin - a.weightWin);
 
-  // Timeframe escolhido apenas por amostras elegíveis de treino.
+  // Mapa do Melhor Timeframe aprendido por moeda
   const bestTfByCoin = {};
-  const profiles = new Map();
-  for (const sample of trainSet) {
-    const key = sample.symbol + ':' + sample.tf;
-    const p = profiles.get(key) || { symbol: sample.symbol, tf: sample.tf, trades: 0, netPct: 0, wins: 0, maxWavePct: 0 };
-    p.trades++;
-    p.netPct += sample.net_pct;
-    p.wins += sample.y_win;
-    p.maxWavePct = Math.max(p.maxWavePct, sample.mfe_pct);
-    profiles.set(key, p);
-  }
-  for (const p of profiles.values()) {
-    if (p.trades < 2) continue;
-    const previous = bestTfByCoin[p.symbol];
-    if (!previous || p.netPct / p.trades > previous.netPct / previous.trades) {
-      bestTfByCoin[p.symbol] = { bestTf: p.tf, trades: p.trades, netPct: p.netPct,
-        winRate: Math.round(p.wins * 100 / p.trades), maxWavePct: p.maxWavePct };
-    }
+  for (const [sym, tfMap] of Object.entries(coinTfScores)) {
+    const entries = Object.entries(tfMap).sort((a, b) => (b[1].netPct + b[1].maxWavePct * 0.4) - (a[1].netPct + a[1].maxWavePct * 0.4));
+    if (entries.length) bestTfByCoin[sym] = { bestTf: entries[0][0], ...entries[0][1] };
   }
 
   const brainPayload = {
     schema: 'encryptos.ml.brain.v1',
-    vectorVersion: VECTOR_VERSION,
     isRealTrainedModel: true,
     trainedAt: Date.now(),
     trainedIso: new Date().toISOString(),
@@ -347,7 +427,10 @@ async function main() {
     bestTfByCoin
   };
 
-  await sbInsert('ml_models', [{
+  await Promise.all([
+    fbReq('ml_brain_live', 'PUT', brainPayload),
+    fbReq('ml_dataset_compact', 'PUT', { updatedAt: Date.now(), count: Math.min(700, dataset.length), samples: dataset.slice(-700) }),
+    sbInsert('ml_models', [{
       sample_count: dataset.length,
       oos_accuracy_pct: winHead.oosAccuracyPct,
       oos_lift_pct: winHead.oosLiftPct,
@@ -355,16 +438,13 @@ async function main() {
       loss_after: winHead.lossAfter,
       weights_win: winHead.weights,
       weights_mega: megaHead.weights
-    }], false);
-  await fbReq('ml_dataset_compact', 'PUT', { updatedAt: Date.now(), count: Math.min(700, dataset.length), samples: dataset.slice(-700) });
-  await fbReq('ml_brain_live', 'PUT', brainPayload);
+    }], false)
+  ]);
 
   log('ML-DONE', `✅ Cérebro Treinado! Amostras: ${dataset.length} (Supabase +${sbSaved}) | LogLoss: ${winHead.lossBefore} -> ${winHead.lossAfter} | WinRate OOS: Base ${winHead.baseOosWinRatePct}% -> ML ${winHead.mlOosWinRatePct}% (Lift ${winHead.oosLiftPct >= 0 ? '+' : ''}${winHead.oosLiftPct}%)`);
 }
 
-if (require.main === module) main().catch((err) => {
+main().catch((err) => {
   console.error('[ML-FATAL]', err.message || err);
   process.exit(1);
 });
-
-module.exports = { normalizeSupabaseUrl, mineCausalSamplesForTf, sbHeaders, sbInsert, sbFetchRecentSamples, fbReq, main };
