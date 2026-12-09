@@ -5,8 +5,6 @@
 
 'use strict';
 
-const { chromium } = require('playwright');
-
 /* =========================================================================
  * 1. CONFIGURAÇÕES DO ROBÔ NA NUVEM (TURNO LONGO + LIMPEZA 2H + TOP 3 ML)
  * ========================================================================= */
@@ -28,6 +26,7 @@ const EASSETS_JSON_FORMAT = String(process.env.EASSETS_JSON_FORMAT || 'compacted
 const MAX_RUN_MINUTES = Math.max(10, Number(process.env.MAX_RUN_MINUTES || 236));
 const CLEANUP_INTERVAL_MIN = Math.max(30, Number(process.env.CLEANUP_INTERVAL_MIN || 120));
 const CLEANUP_INTERVAL_MS = CLEANUP_INTERVAL_MIN * 60 * 1000;
+const AUTH_RETRY_MS = 120000;
 const TOP3_LIMIT = 3;
 const MAX_ACTIVE_TRACKERS = 9;         // Até 3 safras das Top 3 acompanhadas simultaneamente
 const SYMBOL_COOLDOWN_SEC = 3600;      // Cooldown de 1h por moeda p/ evitar duplicatas no ML
@@ -206,6 +205,26 @@ async function attachEassetsCaptureHooks(context) {
   });
 }
 
+function isWorkspaceAuthFailure(status, url) {
+  if (status !== 401) return false;
+  try {
+    const { origin, pathname } = new URL(url);
+    return origin === 'https://api.eassets.ai' &&
+      /^\/v1\/(?:workspaces|watchlists|setups|filter-templates)(?:\/|$)/.test(pathname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isEassetsLoginPage(easPage) {
+  try {
+    const { origin, pathname } = new URL(easPage.url());
+    return origin === 'https://eassets.ai' && /\/(?:login|signin)(?:\/|$)/i.test(pathname);
+  } catch (_) {
+    return false;
+  }
+}
+
 function attachPageDiagnostics(easPage, netStats) {
   easPage.on('websocket', (ws) => {
     netStats.wsOpened++;
@@ -219,6 +238,11 @@ function attachPageDiagnostics(easPage, netStats) {
     const method = res.request().method();
     const u = res.url();
     if (/\.(png|jpg|jpeg|gif|svg|woff2?|ttf|css|ico)(\?|$)/i.test(u)) return;
+
+    if (isWorkspaceAuthFailure(status, u)) {
+      netStats.sessionRejected = true;
+      netStats.latestNetworkJson = '';
+    }
 
     if (netStats.inAuthPhase && method === 'POST') {
       const cleanUrl = u.split('?')[0].slice(0, 95);
@@ -428,8 +452,8 @@ async function ensureOnRealPanelRoute(easPage) {
   }
 }
 
-async function loginAndHydratePanelOnce(context, easPage, netStats) {
-  if (EASSETS_COOKIES_JSON) {
+async function loginAndHydratePanelOnce(context, easPage, netStats, { restoreCookies = false } = {}) {
+  if (restoreCookies && EASSETS_COOKIES_JSON) {
     try {
       const cookies = JSON.parse(EASSETS_COOKIES_JSON);
       if (Array.isArray(cookies) && cookies.length) {
@@ -441,11 +465,14 @@ async function loginAndHydratePanelOnce(context, easPage, netStats) {
     }
   }
 
-  log('NAV', `Acessando ${EASSETS_PANEL_URL}...`);
-  await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-  await sleep(4000);
+  if (!netStats.sessionRejected) {
+    log('NAV', `Acessando ${EASSETS_PANEL_URL}...`);
+    await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await sleep(4000);
+  }
 
   const checkNeedsAuth = async () => {
+    if (netStats.sessionRejected) return true;
     const u = easPage.url().toLowerCase();
     if (u.includes('/login') || u.includes('/signin')) return true;
     const pwdCnt = await easPage.locator('input[type="password"]').count().catch(() => 0);
@@ -457,7 +484,20 @@ async function loginAndHydratePanelOnce(context, easPage, netStats) {
 
   if (await checkNeedsAuth()) {
     if (!EASSETS_EMAIL || !EASSETS_PASSWORD) {
-      throw new Error('Secrets EASSETS_EMAIL e EASSETS_PASSWORD não configurados no GitHub!');
+      throw new Error('Sessão do eAssets inválida. Configure EASSETS_EMAIL e EASSETS_PASSWORD para renová-la.');
+    }
+
+    if (netStats.sessionRejected) {
+      log('AUTH', 'O eAssets recusou a sessão; iniciando um novo login.');
+      await context.clearCookies();
+      await easPage.evaluate(() => {
+        if (location.origin === 'https://eassets.ai') {
+          localStorage.clear();
+          sessionStorage.clear();
+        }
+      }).catch(() => {});
+      netStats.latestNetworkJson = '';
+      netStats.sessionRejected = false;
     }
 
     if (!easPage.url().toLowerCase().includes('/login')) {
@@ -471,25 +511,28 @@ async function loginAndHydratePanelOnce(context, easPage, netStats) {
       emailCandidates.push(EASSETS_EMAIL.toLowerCase());
     }
 
-    netStats.inAuthPhase = true;
     let authSuccess = false;
 
-    for (let idx = 0; idx < emailCandidates.length; idx++) {
-      const candidateEmail = emailCandidates[idx];
-      log('AUTH', `Tentativa ${idx + 1}/${emailCandidates.length} em ${easPage.url()} (${candidateEmail.slice(0, 3)}***)...`);
-      const res = await submitLoginAttempt(easPage, candidateEmail, EASSETS_PASSWORD);
-      if (res.ok) {
-        log('AUTH-OK', `Login aprovado! Redirecionado para: ${res.landedUrl}`);
-        authSuccess = true;
-        break;
+    netStats.inAuthPhase = true;
+    try {
+      for (let idx = 0; idx < emailCandidates.length; idx++) {
+        const candidateEmail = emailCandidates[idx];
+        log('AUTH', `Tentativa ${idx + 1}/${emailCandidates.length} em ${easPage.url()} (${candidateEmail.slice(0, 3)}***)...`);
+        const res = await submitLoginAttempt(easPage, candidateEmail, EASSETS_PASSWORD);
+        if (res.ok) {
+          log('AUTH-OK', `Login aprovado! Redirecionado para: ${res.landedUrl}`);
+          authSuccess = true;
+          break;
+        }
+        log('AUTH-WARN', `Tentativa ${idx + 1} não concluiu (${res.reason}).`);
+        if (idx + 1 < emailCandidates.length) {
+          await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+          await sleep(2500);
+        }
       }
-      log('AUTH-WARN', `Tentativa ${idx + 1} não concluiu (${res.reason}).`);
-      if (idx + 1 < emailCandidates.length) {
-        await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-        await sleep(2500);
-      }
+    } finally {
+      netStats.inAuthPhase = false;
     }
-    netStats.inAuthPhase = false;
 
     if (!authSuccess) {
       const screenTxt = await easPage.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 420)).catch(() => '');
@@ -510,6 +553,10 @@ async function loginAndHydratePanelOnce(context, easPage, netStats) {
 
   for (let elapsed = 0; elapsed < INITIAL_HYDRATION_SEC; elapsed += 15) {
     await sleep(15000);
+    if (netStats.sessionRejected || isEassetsLoginPage(easPage)) {
+      netStats.sessionRejected = true;
+      throw new Error('O painel do eAssets recusou a sessão durante a hidratação.');
+    }
     const secNow = Math.min(INITIAL_HYDRATION_SEC, elapsed + 15);
     await wakeUpPanelGridAndDismissPopups(easPage);
     const st = await inspectPanelHydrationState(easPage);
@@ -817,6 +864,18 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats = null) {
   }
 
   return captured;
+}
+
+async function captureLivePanel(easPage, netStats) {
+  if (isEassetsLoginPage(easPage)) netStats.sessionRejected = true;
+  if (netStats.sessionRejected) return { via: 'none', coins: null };
+
+  const captured = await triggerPanelJsonModalAndCapture(easPage, netStats);
+  if (isEassetsLoginPage(easPage)) netStats.sessionRejected = true;
+  return {
+    via: captured.via || 'none',
+    coins: await publishStandardizedJsonToCloud(captured.raw, captured.via || 'Panel-15s', netStats)
+  };
 }
 
 /* =========================================================================
@@ -1361,7 +1420,7 @@ async function performTwoHourCleanupAndCompactSync(easPage, tlPageRef, tlBusy, n
   netStats.latestNetworkJson = '';
   netStats.warnCount = 0;
 
-  if (easPage && !easPage.isClosed()) {
+  if (easPage && !easPage.isClosed() && !netStats.sessionRejected) {
     await easPage.evaluate(() => {
       window.__cloudCapturedJson = '';
       window.__cloudLatestApiJson = '';
@@ -1379,7 +1438,8 @@ async function performTwoHourCleanupAndCompactSync(easPage, tlPageRef, tlBusy, n
   log('CLEANUP-OK', `✅ Limpeza 2h concluída! Top 3 Compactadas: [${top3Summary}] | Acompanhando: ${Object.keys(mlState.active).length} | Treinos ML: ${mlState.model.samples}`);
 }
 
-async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
+async function publishStandardizedJsonToCloud(rawJson, viaLabel, netStats) {
+  if (netStats.sessionRejected) return null;
   if (!rawJson || rawJson.length < 60) return null;
 
   let parsed = null;
@@ -1431,7 +1491,10 @@ async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
   }
 
   const finalCount = Object.keys(stdCoins).length;
-  if (finalCount === 0) return null;
+  if (finalCount < TOP3_LIMIT) {
+    log('CAPTURE-PARTIAL', `Captura descartada: ${finalCount} moedas via ${viaLabel}. Último lote no Firebase preservado.`);
+    return null;
+  }
 
   const stdPayload = {
     schema: 'encryptos.eassets.v1',
@@ -1620,6 +1683,7 @@ async function harvestCoinTimelineInDedicatedTab(context, tlPageRef, rawSymbol) 
  * 8. LOOP PRINCIPAL CONTÍNUO NA NUVEM (COM LIMPEZA 2H + TOP 3 ML TRACKER)
  * ========================================================================= */
 async function main() {
+  const { chromium } = require('playwright');
   log(
     'BOOT',
     `Iniciando Coletor eAssets Nuvem v4.9 | Turno: ${MAX_RUN_MINUTES}m | Limpeza: ${CLEANUP_INTERVAL_MIN}m | Loop: ${PANEL_LOOP_MS / 1000}s | Moedas: ${EASSETS_COIN_LIMIT} (${EASSETS_JSON_FORMAT}) + Top 3 Auto-ML`
@@ -1666,6 +1730,7 @@ async function main() {
 
   const netStats = {
     inAuthPhase: false,
+    sessionRejected: false,
     wsOpened: 0,
     wsFrames: 0,
     apiJsonCount: 0,
@@ -1689,10 +1754,16 @@ async function main() {
       format: EASSETS_JSON_FORMAT
     });
 
-    await loginAndHydratePanelOnce(context, easPage, netStats);
+    try {
+      await loginAndHydratePanelOnce(context, easPage, netStats, { restoreCookies: true });
+    } catch (err) {
+      if (!netStats.sessionRejected || !EASSETS_EMAIL || !EASSETS_PASSWORD) throw err;
+      log('AUTH-WARN', 'Sessão inicial recusada; renovando no próximo ciclo.');
+    }
 
     let lastPanelTick = 0;
     let lastCleanupTs = Date.now();
+    let nextAuthRetryAt = 0;
     let lastStdCoins = null;
     let emptyStreak = 0;
     let cycleCount = 0;
@@ -1703,7 +1774,7 @@ async function main() {
       const now = Date.now();
 
       // Auto-Limpeza a cada 2 horas (120 min) ou se 5 capturas seguidas falharem
-      if (now - lastCleanupTs >= CLEANUP_INTERVAL_MS || emptyStreak >= 5) {
+      if (!netStats.sessionRejected && (now - lastCleanupTs >= CLEANUP_INTERVAL_MS || emptyStreak >= 5)) {
         lastCleanupTs = now;
         emptyStreak = 0;
         await performTwoHourCleanupAndCompactSync(easPage, tlPageRef, tlBusy, netStats, mlTrackerState, lastStdCoins);
@@ -1718,11 +1789,24 @@ async function main() {
             log('WARN', 'Aba principal fechou; reabrindo...');
             easPage = await context.newPage();
             attachPageDiagnostics(easPage, netStats);
-            await loginAndHydratePanelOnce(context, easPage, netStats);
+            netStats.latestNetworkJson = '';
+            if (!netStats.sessionRejected) await loginAndHydratePanelOnce(context, easPage, netStats);
           }
 
-          const captured = await triggerPanelJsonModalAndCapture(easPage, netStats);
-          const stdCoins = await publishStandardizedJsonToCloud(captured.raw, captured.via || 'Panel-15s');
+          if (isEassetsLoginPage(easPage)) netStats.sessionRejected = true;
+          if (netStats.sessionRejected && !tlBusy && now >= nextAuthRetryAt) {
+            await fbRequest('collector_heartbeat', 'PATCH', { status: 'WAITING_AUTH', ts: Date.now() });
+            try {
+              await loginAndHydratePanelOnce(context, easPage, netStats);
+              log('AUTH-OK', 'Sessão do coletor renovada.');
+            } catch (err) {
+              netStats.sessionRejected = true;
+              nextAuthRetryAt = Date.now() + AUTH_RETRY_MS;
+              log('AUTH-WARN', `${err.message} Nova tentativa em ${AUTH_RETRY_MS / 1000}s.`);
+            }
+          }
+
+          const { via, coins: stdCoins } = await captureLivePanel(easPage, netStats);
 
           if (stdCoins) {
             emptyStreak = 0;
@@ -1733,11 +1817,11 @@ async function main() {
           }
 
           await fbRequest('collector_heartbeat', 'PUT', {
-            status: stdCoins ? 'ONLINE_STREAMING' : 'WAITING_DATA',
+            status: netStats.sessionRejected ? 'WAITING_AUTH' : stdCoins ? 'ONLINE_STREAMING' : 'WAITING_DATA',
             version: '4.9',
             cycle: cycleCount,
             wsFrames: netStats.wsFrames,
-            lastCaptureVia: captured.via || 'none',
+            lastCaptureVia: via,
             top3Now: (mlTrackerState.top3Now || []).map((x) => `#${x.rk} ${x.s}:${x.sc}(ML:${x.ml}%)`),
             mlTrackedActive: Object.keys(mlTrackerState.active).length,
             mlHistoryCount: mlTrackerState.historyCompact.length,
@@ -1753,7 +1837,7 @@ async function main() {
         }
       }
 
-      if (!tlBusy) {
+      if (!tlBusy && !netStats.sessionRejected) {
         const q = await fbRequest('remote_queue', 'GET');
         if (
           q &&
@@ -1787,7 +1871,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('[FATAL]', err.message || err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[FATAL]', err.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = { attachPageDiagnostics, captureLivePanel, loginAndHydratePanelOnce };
