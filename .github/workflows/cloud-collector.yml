@@ -1,68 +1,82 @@
-name: Encryptos Cloud Collector
-
-on:
-  schedule:
-    - cron: "0 * * * *"
-  workflow_dispatch:
-    inputs:
-      json_format:
-        description: "Formato JSON (compacted ou raw)"
-        required: true
-        default: "compacted"
-        type: choice
-        options:
-          - compacted
-          - raw
-      coin_limit:
-        description: "Quantidade de moedas (ex: 50)"
-        required: true
-        default: "50"
-        type: string
-      loop_sec:
-        description: "Intervalo em segundos (ex: 15)"
-        required: true
-        default: "15"
-        type: string
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/cloud-collector.yml
-
-concurrency:
-  group: encryptos-cloud-collector-v1
-  cancel-in-progress: true
-
-jobs:
-  collector:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - name: Baixar repositorio
-        uses: actions/checkout@v4
-
-      - name: Configurar Node 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Instalar Playwright e Executar Coletor
-        env:
-          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
-          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET }}
-          EASSETS_EMAIL: ${{ secrets.EASSETS_EMAIL }}
-          EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
-          EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
-          EASSETS_JSON_FORMAT: ${{ inputs.json_format || 'compacted' }}
-          EASSETS_COIN_LIMIT: ${{ inputs.coin_limit || '50' }}
-          PANEL_LOOP_SEC: ${{ inputs.loop_sec || '15' }}
-          INITIAL_HYDRATION_SEC: "120"
-          EASSETS_CANDLES_LIMIT: "1"
-          MAX_RUN_MINUTES: "55"
-        run: |
-          mkdir -p run-worker
-          cp cloud-worker/collector.js run-worker/collector.js
-          cd run-worker
-          npm install --no-package-lock playwright@1.49.1
-          npx playwright install --with-deps chromium
-          node collector.js
+{
+"name": "Encryptos Cloud Collector",
+"on": {
+"schedule": [
+{ "cron": "0 */4 * * *" }
+],
+"workflow_dispatch": {
+"inputs": {
+"json_format": {
+"description": "Formato do JSON (compacted ou raw)",
+"required": false,
+"default": "compacted"
+},
+"coin_limit": {
+"description": "Quantidade de moedas por ciclo",
+"required": false,
+"default": "50"
+},
+"loop_sec": {
+"description": "Intervalo de captura em segundos",
+"required": false,
+"default": "15"
+},
+"run_minutes": {
+"description": "Duracao do turno em minutos (236 = 4h | 345 = 5h45)",
+"required": false,
+"default": "236"
+}
+}
+}
+},
+"concurrency": {
+"group": "encryptos-cloud-collector-v1",
+"cancel-in-progress": true
+},
+"jobs": {
+"collector": {
+"runs-on": "ubuntu-24.04",
+"timeout-minutes": 355,
+"steps": [
+{
+"name": "Baixar repositorio",
+"uses": "actions/checkout@v4"
+},
+{
+"name": "Configurar Node.js 20",
+"uses": "actions/setup-node@v4",
+"with": { "node-version": "20" }
+},
+{
+"name": "Treinar ML Real e Alimentar Supabase (Automatico)",
+"env": {
+"FIREBASE_DB_URL": "${{ secrets.FIREBASE_DB_URL }}",
+"FIREBASE_SECRET": "${{ secrets.FIREBASE_SECRET }}",
+"SUPABASE_URL": "${{ secrets.SUPABASE_URL }}",
+"SUPABASE_KEY": "${{ secrets.SUPABASE_KEY }}",
+"ML_MAX_COINS": "24"
+},
+"run": "TR_FILE=$(find . -iname 'ml-trainer.js' \vert{} head -n 1); if [ -n "$TR_FILE" ]; then node "$TR_FILE" || true; fi"
+},
+{
+"name": "Validar sintaxe, instalar Playwright e rodar Coletor",
+"env": {
+"FIREBASE_DB_URL": "${{ secrets.FIREBASE_DB_URL }}",
+"FIREBASE_SECRET": "${{ secrets.FIREBASE_SECRET }}",
+"EASSETS_EMAIL": "${{ secrets.EASSETS_EMAIL }}",
+"EASSETS_PASSWORD": "${{ secrets.EASSETS_PASSWORD }}",
+"EASSETS_COOKIES_JSON": "${{ secrets.EASSETS_COOKIES_JSON }}",
+"EASSETS_JSON_FORMAT": "${{ inputs.json_format || 'compacted' }}",
+"EASSETS_COIN_LIMIT": "${{ inputs.coin_limit || '50' }}",
+"PANEL_LOOP_SEC": "${{ inputs.loop_sec || '15' }}",
+"INITIAL_HYDRATION_SEC": "120",
+"EASSETS_CANDLES_LIMIT": "1",
+"MAX_RUN_MINUTES": "${{ inputs.run_minutes || '236' }}",
+"CLEANUP_INTERVAL_MIN": "120"
+},
+"run": "COL_FILE=$(find . -iname 'collector.js' | head -n 1); node --check "$COL_FILE" && mkdir -p .run_worker && cp "$COL_FILE" .run_worker/collector.js && cd .run_worker && npm init -y && npm install playwright@1.55.1 && npx playwright install --with-deps chromium && node collector.js"
+}
+]
+}
+}
+}
