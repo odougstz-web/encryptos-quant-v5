@@ -830,12 +830,26 @@
   /* =========================================================================
    * 6. AUTÓPSIA FORENSE NO HOVER (MOUSE OU DEDO) + SALVAR DIRETO NO ML
    * ========================================================================= */
+  function syncSignalMarkersMap() {
+    state.signalTextByTime.clear();
+    const activeList = (typeof window !== 'undefined' && Array.isArray(window.__EQ_ACTIVE_CHART_MARKERS__))
+      ? window.__EQ_ACTIVE_CHART_MARKERS__
+      : state.baseMarkers;
+    for (const m of activeList || []) {
+      if (!m || !Number.isFinite(m.time) || !m.text) continue;
+      if (/^(💎\s*RAIZ|⭐\s*OURO)/i.test(String(m.text).trim())) continue;
+      const prev = state.signalTextByTime.get(m.time);
+      state.signalTextByTime.set(m.time, prev ? `${prev} | ${m.text}` : m.text);
+    }
+  }
+
   function buildLiveChartContext() {
     const { symbol, tf } = readDomSymbolAndTf();
     const bridgeSnap = typeof window !== 'undefined' ? window.__EQ_CHART_BRIDGE__?.getState?.() : null;
-    const candles = (Array.isArray(state.liveCandles) && state.liveCandles.length)
-      ? state.liveCandles
-      : (bridgeSnap?.candles || []);
+    const globalCandles = (typeof window !== 'undefined' && Array.isArray(window.__EQ_MAIN_CANDLES__)) ? window.__EQ_MAIN_CANDLES__ : [];
+    const candles = (Array.isArray(bridgeSnap?.candles) && bridgeSnap.candles.length)
+      ? bridgeSnap.candles
+      : (globalCandles.length ? globalCandles : state.liveCandles);
 
     return {
       symbol,
@@ -904,6 +918,7 @@
   }
 
   function buildAdHocForensicRecord(time, forceType = null) {
+    syncSignalMarkersMap();
     const idx = state.idxByTime.get(time);
     if (!Number.isFinite(idx) || !state.featuresArray[idx]) return null;
     const f0 = state.featuresArray[idx];
@@ -981,6 +996,7 @@
     const hud = document.getElementById('eq-neural-hover-hud');
     if (!hud || state.hoverMode === 'OFF') return;
 
+    syncSignalMarkersMap();
     const time = findNearestCandleTime(rawTime);
     if (!time) return;
     const f = state.featuresByTime.get(time);
@@ -1334,8 +1350,23 @@
   }
 
   function refreshChartRootMarkers() {
-    if (state.candleSeries && typeof state.candleSeries.__origSetMarkers === 'function') {
-      state.candleSeries.__origSetMarkers(mergeMarkersWithNeuralRoots(state.baseMarkers));
+    if (typeof window !== 'undefined') {
+      const extra = [];
+      if (state.plotMegaRoots && Array.isArray(state.lastChartRoots) && state.lastChartRoots.length) {
+        for (const r of state.lastChartRoots) {
+          extra.push({
+            time: r.time,
+            position: 'belowBar',
+            color: r.isGold ? '#f5b700' : '#c084fc',
+            shape: 'circle',
+            text: r.isGold ? `⭐ OURO +${r.mfePct.toFixed(0)}%` : `💎 RAIZ +${r.mfePct.toFixed(0)}%`
+          });
+        }
+      }
+      window.__EQ_EXTRA_NEURAL_MARKERS__ = extra;
+      if (typeof window.__EQ_REFRESH_MERGED_MARKERS__ === 'function') {
+        window.__EQ_REFRESH_MERGED_MARKERS__();
+      }
     }
     const btn = document.getElementById('btn-ind-mega-roots');
     if (btn) {
@@ -1610,110 +1641,6 @@
     };
   }
 
-  function bindToMainChart(chart) {
-    if (!chart || state.chartInstance === chart) return;
-    state.chartInstance = chart;
-
-    const origAddCandles = chart.addCandlestickSeries.bind(chart);
-    chart.addCandlestickSeries = function (opts) {
-      const series = origAddCandles(opts);
-      state.candleSeries = series;
-
-      const origSetData = series.setData.bind(series);
-      series.setData = function (data) {
-        const out = origSetData(data);
-        if (Array.isArray(data) && data.length >= 30) {
-          state.liveCandles = data;
-          state.pinnedTime = null;
-          setTimeout(() => recomputeLiveChartForensics(), 90);
-        }
-        return out;
-      };
-
-      const origUpdate = series.update.bind(series);
-      series.update = function (bar) {
-        const out = origUpdate(bar);
-        if (bar && Number.isFinite(bar.time) && state.liveCandles.length) {
-          const last = state.liveCandles[state.liveCandles.length - 1];
-          if (last && last.time === bar.time) state.liveCandles[state.liveCandles.length - 1] = { ...last, ...bar };
-          else if (last && bar.time > last.time) state.liveCandles.push(bar);
-        }
-        return out;
-      };
-
-      const origSetMarkers = series.setMarkers.bind(series);
-      series.__origSetMarkers = origSetMarkers;
-      series.setMarkers = function (markers) {
-        state.baseMarkers = Array.isArray(markers) ? [...markers] : [];
-        state.signalTextByTime.clear();
-        for (const m of state.baseMarkers) {
-          if (m && m.time && m.text) {
-            const prev = state.signalTextByTime.get(m.time);
-            state.signalTextByTime.set(m.time, prev ? `${prev} | ${m.text}` : m.text);
-          }
-        }
-        return origSetMarkers(mergeMarkersWithNeuralRoots(state.baseMarkers));
-      };
-
-      return series;
-    };
-
-    // Hover com Mouse ou Deslize de Dedo -> Autópsia Forense Instantânea!
-    chart.subscribeCrosshairMove((param) => {
-      if (state.pinnedTime !== null || state.hoverMode === 'OFF') return;
-      if (!param || !param.time) {
-        if (!state.hudHovered && !state.hudHideTimer) {
-          state.hudHideTimer = setTimeout(() => {
-            if (!state.hudHovered && state.pinnedTime === null) {
-              document.getElementById('eq-neural-hover-hud')?.classList.add('hidden');
-            }
-          }, 1500);
-        }
-        return;
-      }
-      renderHoverAutopsyHud(Number(param.time), false);
-    });
-
-    // Clique ou Toque no Candle -> Fixa o Card de Autópsia p/ clicar em ⭐ Salvar ML ou 📋 16D!
-    chart.subscribeClick((param) => {
-      if (!param || !param.time || state.hoverMode === 'OFF') return;
-      const mlPanelOpen = !document.getElementById('side-panel-ml')?.classList.contains('hidden');
-      if (mlPanelOpen) return;
-      const t = findNearestCandleTime(Number(param.time));
-      if (!t) return;
-      state.pinnedTime = t;
-      renderHoverAutopsyHud(t, true);
-    });
-  }
-
-  function hookLightweightCharts() {
-    if (typeof window === 'undefined') return;
-    const wrapLib = (lib) => {
-      if (!lib || typeof lib.createChart !== 'function' || lib.__eqNeuralWrapped) return lib;
-      lib.__eqNeuralWrapped = true;
-      const origCreate = lib.createChart.bind(lib);
-      lib.createChart = function (container, opts) {
-        const c = origCreate(container, opts);
-        if (container && container.id === 'tv-chart-mount') bindToMainChart(c);
-        return c;
-      };
-      return lib;
-    };
-
-    if (window.LightweightCharts) {
-      wrapLib(window.LightweightCharts);
-    } else {
-      let _lw = undefined;
-      try {
-        Object.defineProperty(window, 'LightweightCharts', {
-          configurable: true,
-          get: () => _lw,
-          set: (val) => { _lw = wrapLib(val); }
-        });
-      } catch (_) {}
-    }
-  }
-
   function installChartDomIntegration() {
     if (typeof document === 'undefined' || state.observerInstalled) return;
     state.observerInstalled = true;
@@ -1779,7 +1706,48 @@
       chartWrap.appendChild(hud);
     }
 
-    // 4. Mantém o Card Neural sempre no topo da aba IA
+    // 4. Eventos diretos do Gráfico (Zero interferência em window.LightweightCharts!)
+    window.addEventListener('eq:main-candles-updated', () => {
+      state.pinnedTime = null;
+      setTimeout(() => recomputeLiveChartForensics(), 80);
+    });
+
+    window.addEventListener('eq:main-chart-hover', (ev) => {
+      if (state.pinnedTime !== null || state.hoverMode === 'OFF') return;
+      const param = ev?.detail;
+      if (!param || !param.time) {
+        if (!state.hudHovered && !state.hudHideTimer) {
+          state.hudHideTimer = setTimeout(() => {
+            if (!state.hudHovered && state.pinnedTime === null) {
+              document.getElementById('eq-neural-hover-hud')?.classList.add('hidden');
+            }
+          }, 1500);
+        }
+        return;
+      }
+      if (!state.featuresByTime.size) {
+        recomputeLiveChartForensics().then(() => renderHoverAutopsyHud(Number(param.time), false));
+        return;
+      }
+      renderHoverAutopsyHud(Number(param.time), false);
+    });
+
+    window.addEventListener('eq:main-chart-click', (ev) => {
+      const param = ev?.detail;
+      if (!param || !param.time || state.hoverMode === 'OFF') return;
+      const mlPanelOpen = !document.getElementById('side-panel-ml')?.classList.contains('hidden');
+      if (mlPanelOpen) return;
+      const showPinned = () => {
+        const t = findNearestCandleTime(Number(param.time));
+        if (!t) return;
+        state.pinnedTime = t;
+        renderHoverAutopsyHud(t, true);
+      };
+      if (!state.featuresByTime.size) recomputeLiveChartForensics().then(showPinned);
+      else showPinned();
+    });
+
+    // 5. Mantém o Card Neural sempre no topo da aba IA
     const sideAi = document.getElementById('side-panel-ai');
     if (sideAi && typeof MutationObserver !== 'undefined') {
       new MutationObserver(() => {
@@ -1787,10 +1755,15 @@
       }).observe(sideAi, { childList: true });
     }
     renderSidebarNeuralCard();
+
+    // Caso as velas já tenham carregado antes deste módulo terminar de iniciar
+    const initialCtx = buildLiveChartContext();
+    if (Array.isArray(initialCtx.candles) && initialCtx.candles.length >= 35) {
+      setTimeout(() => recomputeLiveChartForensics(), 120);
+    }
   }
 
   installPassiveFeedSniffer();
-  hookLightweightCharts();
 
   async function bootNeuralVault() {
     hookBacktestEngineWithNeural16D();
@@ -1807,7 +1780,7 @@
   }
 
   return {
-    VERSION: '2.0.0',
+    VERSION: '2.1.0',
     IDB_NAME,
     DNA_DIMENSIONS,
     encodeFeatureToDna16,
