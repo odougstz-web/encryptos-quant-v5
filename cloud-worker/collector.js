@@ -1,6 +1,6 @@
-/**
- * ENCRYPTOS CLOUD COLLECTOR v4.7 — cloud-worker/collector.js
- * Rota Real https://eassets.ai/panel + Login https://eassets.ai/en/login + Re-query Rows 50 Moedas
+m/**
+ * ENCRYPTOS CLOUD COLLECTOR v4.9 — cloud-worker/collector.js
+ * Rota Real https://eassets.ai/panel + Auto-Limpeza 2h + Top 3 Compactado & Auto-Aprendizado ML
  */
 
 'use strict';
@@ -8,7 +8,7 @@
 const { chromium } = require('playwright');
 
 /* =========================================================================
- * 1. CONFIGURAÇÕES DO ROBÔ NA NUVEM
+ * 1. CONFIGURAÇÕES DO ROBÔ NA NUVEM (TURNO LONGO + LIMPEZA 2H + TOP 3 ML)
  * ========================================================================= */
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -25,7 +25,13 @@ const EASSETS_COIN_LIMIT = Math.max(10, Number(process.env.EASSETS_COIN_LIMIT ||
 const EASSETS_CANDLES_LIMIT = Math.max(1, Number(process.env.EASSETS_CANDLES_LIMIT || 1));
 const EASSETS_JSON_FORMAT = String(process.env.EASSETS_JSON_FORMAT || 'compacted').toLowerCase();
 
-const MAX_RUN_MINUTES = Math.max(10, Number(process.env.MAX_RUN_MINUTES || 55));
+const MAX_RUN_MINUTES = Math.max(10, Number(process.env.MAX_RUN_MINUTES || 236));
+const CLEANUP_INTERVAL_MIN = Math.max(30, Number(process.env.CLEANUP_INTERVAL_MIN || 120));
+const CLEANUP_INTERVAL_MS = CLEANUP_INTERVAL_MIN * 60 * 1000;
+const TOP3_LIMIT = 3;
+const MAX_ACTIVE_TRACKERS = 9;         // Até 3 safras das Top 3 acompanhadas simultaneamente
+const SYMBOL_COOLDOWN_SEC = 3600;      // Cooldown de 1h por moeda p/ evitar duplicatas no ML
+const MAX_COMPACT_ML_HISTORY = 300;    // Buffer circular enxuto pronto p/ drenar ao Banco ML Geral
 const TIMELINE_WAIT_MS = 15000;
 
 // IMPORTANTE: O painel real é /panel (sem /en/), enquanto o login é /en/login!
@@ -814,17 +820,574 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats = null) {
 }
 
 /* =========================================================================
- * 6. PADRONIZAÇÃO DE 50 MOEDAS & GRAVAÇÃO NO FIREBASE
+ * 6. PADRONIZAÇÃO 50 MOEDAS + TOP 3 ULTRA-COMPACTADO + AUTO-ML + LIMPEZA 2H
  * ========================================================================= */
+function numScalar(v, fb = null) {
+  if (Array.isArray(v)) {
+    if (!v.length) return fb;
+    const last = v[v.length - 1];
+    const n = parseFloat(Array.isArray(last) ? last[last.length - 1] : last);
+    return Number.isFinite(n) ? n : fb;
+  }
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : fb;
+}
+
+function clamp1(v) {
+  if (!Number.isFinite(v)) return 0;
+  return v < -1 ? -1 : v > 1 ? 1 : Number(v.toFixed(3));
+}
+
+function defaultOnlineMlModel() {
+  return {
+    samples: 0,
+    wins: 0,
+    megaWins: 0,
+    traps: 0,
+    // Pesos auto-calibrados [OI, LSR_Squeeze, Range_R4_R5, TPS_HFT, EXP_BTC, RSI_Clean]
+    weights: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    updatedAt: 0
+  };
+}
+
+function predictOnlineMlProb(norm6, model) {
+  const w = Array.isArray(model?.weights) && model.weights.length === 6
+    ? model.weights
+    : [1, 1, 1, 1, 1, 1];
+  let z = 0;
+  for (let i = 0; i < 6; i++) z += (Number(norm6[i]) || 0) * (Number(w[i]) || 1);
+  const prob = 1 / (1 + Math.exp(-Math.max(-8, Math.min(8, z * 0.62))));
+  return Math.round(prob * 100);
+}
+
+/**
+ * Atualiza os pesos do ML na própria nuvem conforme cada moeda Top 3 acompanhada vence ou dá Trap
+ */
+function trainOnlineMlModel(model, norm6, lbl) {
+  if (!model || !Array.isArray(norm6) || norm6.length !== 6) return;
+  if (lbl === 'SCRATCH') return;
+
+  const isWin = lbl === 'WIN' || lbl === 'MEGA_WIN' || lbl === 'MEGA_40_50';
+  const isMega = lbl === 'MEGA_WIN' || lbl === 'MEGA_40_50';
+  const y = isWin ? 1 : 0;
+
+  if (!Array.isArray(model.weights) || model.weights.length !== 6) {
+    model.weights = [1, 1, 1, 1, 1, 1];
+  }
+
+  let z = 0;
+  for (let i = 0; i < 6; i++) z += norm6[i] * model.weights[i];
+  const pred = 1 / (1 + Math.exp(-Math.max(-8, Math.min(8, z * 0.62))));
+  const err = y - pred;
+  const lr = isMega ? 0.11 : 0.065;
+
+  for (let i = 0; i < 6; i++) {
+    // Atualização gradiente com regularização leve p/ nunca viciar em amostra curta
+    const nextW = model.weights[i] + lr * err * norm6[i] - 0.006 * (model.weights[i] - 1.0);
+    model.weights[i] = Number(Math.max(0.35, Math.min(2.45, nextW)).toFixed(4));
+  }
+
+  model.samples = (model.samples || 0) + 1;
+  if (isWin) {
+    model.wins = (model.wins || 0) + 1;
+    if (isMega) model.megaWins = (model.megaWins || 0) + 1;
+  } else {
+    model.traps = (model.traps || 0) + 1;
+  }
+  model.updatedAt = Date.now();
+}
+
+/**
+ * Filtra as 50 moedas e elege SOMENTE as Top 3 melhores combinando 4 Pilares + Probabilidade ML Aprendida
+ */
+function rankTop3CoinsCompact(stdCoins, mlModel) {
+  const priceMap = {};
+  const btcRaw = stdCoins.BTCUSDT || null;
+  const btcExp5m = btcRaw ? numScalar(btcRaw['exp:5m'] ?? btcRaw['exp:1m'] ?? btcRaw.exp, 0) : 0;
+
+  const candidates = [];
+
+  for (const [sym, raw] of Object.entries(stdCoins || {})) {
+    if (!raw || typeof raw !== 'object') continue;
+    const price = numScalar(raw['price:1m'] ?? raw.price ?? raw['price:5m'], 0);
+    if (price > 0) priceMap[sym] = price;
+    if (sym === 'BTCUSDT' || price <= 0) continue;
+
+    const oiTr5mRaw = numScalar(raw['oi_trend:5m'] ?? raw.oi_trend, null);
+    const oiTr4h = numScalar(raw['oi_trend:4h'], 0);
+    const oiTr = oiTr5mRaw !== null ? oiTr5mRaw : Number((oiTr4h * 0.22).toFixed(2));
+
+    const lsr5m = numScalar(raw['lsr:5m'] ?? raw.lsr, 1.45);
+    const lsrTr5m = numScalar(raw['lsr_trend:5m'] ?? raw.lsr_trend, 0);
+
+    const tps1m = numScalar(raw['trades_second:1m'] ?? raw.trades_second, 0);
+    const tps30m = numScalar(raw['trades_second:30m'], null);
+    const tps5m = numScalar(raw['trades_second:5m'], null);
+    const tpsBase = Math.max(0.25, (tps30m !== null && tps30m > 0) ? tps30m : (tps5m || tps1m || 1));
+    const tpsRatio = Number((tps1m / tpsBase).toFixed(2));
+    const trdLvl = Math.max(numScalar(raw['trades_level:1m'], 0), numScalar(raw['trades_level:5m'], 0));
+
+    const exp1m = numScalar(raw['exp:1m'], 0);
+    const exp5m = numScalar(raw['exp:5m'] ?? raw.exp, exp1m);
+    const expBtc1m = numScalar(raw['exp_btc:1m'], 0);
+    const expBtc5m = numScalar(raw['exp_btc:5m'] ?? raw.exp_btc, expBtc1m);
+    const expBtc1h = numScalar(raw['exp_btc:1h'] ?? raw['exp_btc:30m'], expBtc5m);
+
+    const rsi5m = numScalar(raw['rsi:5m'] ?? raw['rsi:1m'] ?? raw.rsi, 50);
+    const rsi15m = numScalar(raw['rsi:15m'], rsi5m);
+    const ema15m = numScalar(raw['ema_trend:15m'] ?? raw['ema_trend:5m'], 0);
+    const funding = numScalar(raw.funding_rate, 0);
+    const maxRange = Math.max(
+      numScalar(raw['range_level:5m'], 0),
+      numScalar(raw['range_level:15m'], 0),
+      numScalar(raw['range_level:1h'], 0),
+      numScalar(raw['range_level:4h'], 0)
+    );
+
+    const exhausted = rsi5m > 74 || rsi15m > 76 || funding >= 0.00045;
+    if (exhausted) continue;
+
+    // Score Base 4 Pilares (0-100)
+    const p1 = Math.min(25, (oiTr > 0.3 ? 16 : oiTr > 0 ? 10 : 2) + (oiTr > 2.0 ? 6 : 0) + (oiTr4h > 2 ? 3 : 0));
+    const p2 = Math.min(25, (lsrTr5m < -0.3 ? 16 : lsrTr5m < 0 ? 10 : 2) + (lsrTr5m < -2.5 ? 6 : 0) + (lsr5m < 1.35 ? 3 : 0));
+    const p3 = Math.min(25, (trdLvl >= 2 ? 11 : trdLvl >= 1 ? 6 : 0) + (tpsRatio >= 1.8 ? 10 : tpsRatio >= 1.3 ? 6 : 1) + (maxRange >= 4 ? 4 : maxRange === 3 ? 2 : 0));
+    const p4 = Math.min(25, Math.max(0, (exp5m > 0 ? 8 : 0) + (expBtc5m > 0 ? 10 : 0) + (expBtc1h > 0 ? 7 : 0)));
+    const pillarScore = Math.round(p1 + p2 + p3 + p4);
+
+    // 6 Sinais Normalizados p/ Auto-Calibração Online ML
+    const norm6 = [
+      clamp1(oiTr > 0.3 ? 0.85 : oiTr > 0 ? 0.45 : -0.55),
+      clamp1(lsrTr5m < -0.3 ? 0.85 : lsrTr5m < 0 ? 0.45 : -0.55),
+      clamp1(maxRange >= 4 ? 0.90 : maxRange === 3 ? 0.45 : -0.25),
+      clamp1(Math.tanh((tpsRatio - 1.15) / 0.9) * 0.72 + Math.min(1, trdLvl / 3) * 0.35),
+      clamp1(Math.tanh(expBtc5m / 4.2)),
+      clamp1((rsi5m >= 48 && rsi5m <= 67) ? 0.80 : 0.20)
+    ];
+    const mlProb = predictOnlineMlProb(norm6, mlModel);
+    const hasTrainedSamples = (mlModel?.samples || 0) >= 6;
+    const rankScore = hasTrainedSamples
+      ? Math.round(pillarScore * 0.78 + mlProb * 0.22)
+      : pillarScore;
+
+    // Array ultra-compacto f10 [oiTr, lsrTr, lsr, tps1m, tpsRatio, trdLvl, exp5m, expBtc5m, maxRange, rsi5m]
+    const f10 = [
+      Number(oiTr.toFixed(2)),
+      Number(lsrTr5m.toFixed(2)),
+      Number(lsr5m.toFixed(2)),
+      Number(tps1m.toFixed(1)),
+      tpsRatio,
+      trdLvl,
+      Number(exp5m.toFixed(2)),
+      Number(expBtc5m.toFixed(2)),
+      maxRange,
+      Math.round(rsi5m)
+    ];
+
+    // Vetor 16D Normalizado [-1..+1] (compatível com Banco Neural 16D e futuro Banco ML Geral)
+    const v16 = [
+      norm6[0],
+      norm6[1],
+      clamp1((maxRange - 2) / 3),
+      norm6[3],
+      clamp1(oiTr > 0 && exp5m > 0 ? 0.65 : -0.25),
+      norm6[4],
+      clamp1(maxRange >= 4 && lsrTr5m < -1.0 ? 0.78 : 0.10),
+      clamp1(maxRange >= 3 && exp1m > 0 && tpsRatio >= 1.35 ? 0.74 : 0.15),
+      clamp1(exp1m >= 0 ? 0.55 : -0.45),
+      clamp1(rsi5m <= 66 ? 0.65 : 0.20),
+      clamp1(Math.tanh(exp5m / 5.0)),
+      norm6[5],
+      clamp1((btcExp5m >= -1.5 ? 0.5 : -0.4) + (funding < 0.00045 ? 0.45 : -0.75)),
+      0.50,
+      clamp1(Math.tanh((tpsRatio - 1.0) / 1.1)),
+      clamp1(ema15m / 6)
+    ];
+
+    candidates.push({ sym, price, score: pillarScore, mlProb, rankScore, tpsRatio, norm6, f10, v16 });
+  }
+
+  candidates.sort((a, b) => (b.rankScore - a.rankScore) || (b.tpsRatio - a.tpsRatio));
+  return {
+    top3: candidates.slice(0, TOP3_LIMIT),
+    priceMap
+  };
+}
+
+/**
+ * Busca cotação pública na Binance Vision caso uma Top 3 acompanhada saia temporariamente das 50 da tela
+ */
+async function fetchFallbackPricesForTracked(missingSyms) {
+  const out = {};
+  for (const sym of missingSyms) {
+    try {
+      const res = await fetch(`https://data-api.binance.vision/api/v3/ticker/price?symbol=${encodeURIComponent(sym)}`);
+      if (res.ok) {
+        const d = await res.json();
+        const p = parseFloat(d?.price);
+        if (Number.isFinite(p) && p > 0) out[sym] = p;
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+/**
+ * Injeta automaticamente cada Top 3 maturada (WIN, MEGA_WIN, MEGA_40_50 ou TRAP_LOSS) no Banco Neural 16D do site
+ */
+async function feedMaturedTop3ToNeuralVault(rec, finalRetPct) {
+  if (!rec || !Array.isArray(rec.v16) || rec.v16.length !== 16) return;
+  if (!['MEGA_40_50', 'MEGA_WIN', 'WIN', 'TRAP_LOSS'].includes(rec.lbl)) return;
+
+  const isLoss = rec.lbl === 'TRAP_LOSS';
+  const isMega = rec.lbl === 'MEGA_40_50' || rec.lbl === 'MEGA_WIN' || rec.mfe >= 20;
+  const id = `${rec.s}_15m_${rec.t0}_LONG_TOP3ML`;
+  const safeKey = id.replace(/[.#$/[\]]/g, '_');
+
+  const vaultRecord = {
+    id,
+    symbol: rec.s,
+    tf: '15m',
+    time: rec.t0,
+    side: 'LONG',
+    kind: isMega ? 'MEGA_ROOT' : (isLoss ? 'TRAP_STOP' : 'STRATEGY_TRADE'),
+    outcome: isLoss ? 'LOSS' : 'WIN',
+    isGold: Boolean(isMega || rec.mfe >= 25),
+    entryPrice: rec.p0,
+    stopPrice: Number((rec.p0 * 0.975).toPrecision(6)),
+    liq1Price: Number((rec.p0 * 1.02).toPrecision(6)),
+    mfePct: rec.mfe,
+    mfeR: Number((rec.mfe / 2.2).toFixed(2)),
+    maePct: rec.mae,
+    maeR: Number((rec.mae / 2.2).toFixed(2)),
+    netPct: Number((finalRetPct - 0.15).toFixed(2)),
+    barsToBe: rec.tBe !== null && rec.tBe !== undefined ? Math.max(1, Math.round(rec.tBe / 15)) : null,
+    holdBars: Math.max(1, Math.round((rec.tPk || rec.ageMin || 15) / 15)),
+    setupTag: `🏆 TOP#${rec.rk || 1} CLOUD (${rec.sc}pts · ML ${rec.ml || 50}%)`,
+    exitReason: rec.lbl === 'MEGA_40_50'
+      ? `Mega-Explosão Top 3 (+${rec.mfe}%)`
+      : isMega
+        ? `Top 3 Nuvem Explodiu (+${rec.mfe}%)`
+        : isLoss
+          ? `Top 3 Falhou / Trap (-${rec.mae}%)`
+          : `Top 3 Confirmou Alta (+${rec.mfe}%)`,
+    whyEntered: [
+      `Top #${rec.rk || 1} Nuvem (Score ${rec.sc}/100 · ML ${rec.ml || 50}%): OI_Tr=${rec.f[0]}, LSR_Tr=${rec.f[1]}, TPS=${rec.f[3]}/s (${rec.f[4]}x), EXP_BTC=${rec.f[7]}, Range=R${rec.f[8]}, RSI=${rec.f[9]}.`
+    ],
+    whyOutcome: `Monitorada por ${rec.ageMin}m: Pico +${rec.mfe}% (em ${rec.tPk || 0}m), Calor -${rec.mae}%, BE(+2%)=${rec.tBe !== null ? rec.tBe + 'm' : 'não'}, 15m=${rec.r15 ?? '--'}%, 1h=${rec.r60 ?? '--'}%, 2h=${rec.r120 ?? '--'}%.`,
+    vec16: rec.v16,
+    savedAt: Date.now()
+  };
+
+  await fbRequest('neural_pattern_vault', 'PATCH', { [safeKey]: vaultRecord });
+}
+
+async function loadInitialMlTrackerState() {
+  const base = {
+    seq: 0,
+    model: defaultOnlineMlModel(),
+    cooldownBySym: {},
+    active: {},
+    historyCompact: [],
+    top3Now: [],
+    lastFirebaseSaveTs: 0,
+    lastExtFetchTs: 0
+  };
+  const saved = await fbRequest('ml_top3_tracker', 'GET');
+  if (saved && typeof saved === 'object') {
+    if (Number.isFinite(saved.seq)) base.seq = saved.seq;
+    if (saved.model && typeof saved.model === 'object') base.model = { ...defaultOnlineMlModel(), ...saved.model };
+    if (saved.active && typeof saved.active === 'object') base.active = saved.active;
+    if (Array.isArray(saved.historyCompact)) {
+      base.historyCompact = saved.historyCompact.slice(-MAX_COMPACT_ML_HISTORY);
+      if (!base.seq && base.historyCompact.length) {
+        base.seq = base.historyCompact[base.historyCompact.length - 1]?.seq || base.historyCompact.length;
+      }
+    }
+    if (Array.isArray(saved.top3Now)) base.top3Now = saved.top3Now;
+    log('ML-BOOT', `Banco Compacto Top 3 restaurado: ${Object.keys(base.active).length} acompanhadas | ${base.historyCompact.length} maturadas | Pesos ML=${base.model.samples} amostras.`);
+  }
+  return base;
+}
+
+/**
+ * Seleciona somente as Top 3, acompanha sua evolução real (5m..4h) e retroalimenta o modelo ML
+ */
+async function updateTop3TrackerAndMl(stdCoins, mlState, forceCheckpoint = false) {
+  if (!stdCoins || typeof stdCoins !== 'object') return;
+  const now = Date.now();
+  const nowSec = Math.floor(now / 1000);
+  const { top3, priceMap } = rankTop3CoinsCompact(stdCoins, mlState.model);
+
+  // Mantém no snapshot atual SOMENTE as Top 3 ultra-compactadas
+  mlState.top3Now = top3.map((c, idx) => ({
+    rk: idx + 1,
+    s: c.sym,
+    p: c.price,
+    sc: c.score,
+    ml: c.mlProb,
+    rkSc: c.rankScore,
+    f: c.f10
+  }));
+
+  // 1. Preço de reserva a cada 60s para Top 3 em acompanhamento que saíram da grade das 50
+  const activeList = Object.values(mlState.active);
+  const missingSyms = activeList.map((r) => r.s).filter((s) => !priceMap[s]);
+  if (missingSyms.length > 0 && (now - mlState.lastExtFetchTs >= 60000 || forceCheckpoint)) {
+    mlState.lastExtFetchTs = now;
+    const extPrices = await fetchFallbackPricesForTracked(Array.from(new Set(missingSyms)));
+    Object.assign(priceMap, extPrices);
+  }
+
+  // 2. Acompanha trajetória real pós-seleção (MFE, MAE, tempo até Break-Even +2%, retornos 5m..240m)
+  let dirty = forceCheckpoint;
+  for (const [trackId, rec] of Object.entries(mlState.active)) {
+    const curP = priceMap[rec.s];
+    if (!Number.isFinite(curP) || curP <= 0 || !rec.p0) continue;
+
+    const ageMin = Math.max(0, Math.round((now - rec.t0 * 1000) / 60000));
+    rec.ageMin = ageMin;
+    rec.pNow = curP;
+
+    const retNow = Number((((curP - rec.p0) / rec.p0) * 100).toFixed(2));
+    rec.retNow = retNow;
+
+    if (curP < rec.pMin) {
+      rec.pMin = curP;
+      if (rec.tBe === null) {
+        rec.mae = Number((((rec.p0 - curP) / rec.p0) * 100).toFixed(2));
+      }
+    }
+    if (curP > rec.pMax) {
+      rec.pMax = curP;
+      rec.mfe = Number((((curP - rec.p0) / rec.p0) * 100).toFixed(2));
+      rec.tPk = ageMin;
+      if (rec.tBe === null && rec.mfe >= 2.0) {
+        rec.tBe = ageMin; // Minuto exato em que destravou Break-Even (+2%)
+        dirty = true;
+      }
+    }
+
+    if (ageMin >= 5 && rec.r5 === null) { rec.r5 = retNow; }
+    if (ageMin >= 15 && rec.r15 === null) { rec.r15 = retNow; dirty = true; }
+    if (ageMin >= 30 && rec.r30 === null) { rec.r30 = retNow; }
+    if (ageMin >= 60 && rec.r60 === null) { rec.r60 = retNow; dirty = true; }
+    if (ageMin >= 120 && rec.r120 === null) { rec.r120 = retNow; dirty = true; }
+    if (ageMin >= 240 && rec.r240 === null) { rec.r240 = retNow; dirty = true; }
+
+    // Classificação contínua de Ground-Truth para o Machine Learning
+    if (rec.tBe === null && rec.mae >= 2.8 && rec.mfe < 1.8) rec.lbl = 'TRAP_LOSS';
+    else if (rec.mfe >= 35.0 && rec.mae < 3.5) rec.lbl = 'MEGA_40_50';
+    else if (rec.mfe >= 15.0 && rec.mae < 3.2) rec.lbl = 'MEGA_WIN';
+    else if (rec.mfe >= 3.5 && rec.mfe >= Math.max(1.2, rec.mae * 1.6)) rec.lbl = 'WIN';
+
+    // Consolida o aprendizado ao completar 4h, ao estopar cedo (TRAP_LOSS após 30m) ou na limpeza de 2h (>=115m)
+    const earlyTrapConfirmed = rec.lbl === 'TRAP_LOSS' && ageMin >= 30;
+    const shouldFinalize =
+      ageMin >= 240 ||
+      earlyTrapConfirmed ||
+      (forceCheckpoint && ageMin >= 115 && (rec.lbl !== 'TRACKING' || rec.mfe < 2.2));
+
+    if (shouldFinalize) {
+      if (rec.lbl === 'TRACKING') {
+        rec.lbl = rec.mfe >= 35.0
+          ? 'MEGA_40_50'
+          : rec.mfe >= 15.0
+            ? 'MEGA_WIN'
+            : (rec.mfe >= 3.2 && rec.mfe > rec.mae * 1.5)
+              ? 'WIN'
+              : (rec.mae >= 2.6 || retNow <= -1.5)
+                ? 'TRAP_LOSS'
+                : 'SCRATCH';
+      }
+
+      // Retroalimenta os pesos Online ML com o desfecho real dessa Top 3!
+      if (Array.isArray(rec.n6)) {
+        trainOnlineMlModel(mlState.model, rec.n6, rec.lbl);
+      }
+
+      mlState.seq = (mlState.seq || 0) + 1;
+      mlState.historyCompact.push({
+        seq: mlState.seq,
+        id: rec.id,
+        s: rec.s,
+        rk: rec.rk || 1,
+        t0: rec.t0,
+        p0: rec.p0,
+        sc: rec.sc,
+        ml: rec.ml,
+        f: rec.f,
+        v16: rec.v16,
+        mfe: rec.mfe,
+        mae: rec.mae,
+        tBe: rec.tBe,
+        tPk: rec.tPk,
+        r15: rec.r15,
+        r60: rec.r60,
+        r120: rec.r120 ?? retNow,
+        rEnd: retNow,
+        age: ageMin,
+        lbl: rec.lbl
+      });
+
+      if (mlState.historyCompact.length > MAX_COMPACT_ML_HISTORY) {
+        mlState.historyCompact = mlState.historyCompact.slice(-MAX_COMPACT_ML_HISTORY);
+      }
+
+      await feedMaturedTop3ToNeuralVault(rec, retNow);
+      log('ML-LEARN', `🧬 Top #${rec.rk || 1} [${rec.s}] maturada -> ${rec.lbl} | MFE +${rec.mfe}% | MAE -${rec.mae}% | Pesos ML recalibrados (${mlState.model.samples} casos)!`);
+      delete mlState.active[trackId];
+      dirty = true;
+    }
+  }
+
+  // 3. Registra SOMENTE novas Top 3 (respeitando cooldown de 1h por moeda e limite estrito)
+  const activeSyms = new Set(Object.values(mlState.active).map((r) => r.s));
+  const needInitialSeed = Object.keys(mlState.active).length === 0;
+
+  for (let i = 0; i < top3.length; i++) {
+    const item = top3[i];
+    if (activeSyms.has(item.sym)) continue;
+    const lastSeenSec = mlState.cooldownBySym[item.sym] || 0;
+    if (!forceCheckpoint && nowSec - lastSeenSec < SYMBOL_COOLDOWN_SEC) continue;
+    if (!needInitialSeed && !forceCheckpoint && item.rankScore < 70) continue;
+
+    const curKeys = Object.keys(mlState.active);
+    if (curKeys.length >= MAX_ACTIVE_TRACKERS) {
+      const oldestKey = curKeys.sort((a, b) => (mlState.active[a].t0 || 0) - (mlState.active[b].t0 || 0))[0];
+      if (oldestKey) delete mlState.active[oldestKey];
+    }
+
+    const id = `${item.sym}_${nowSec}`;
+    mlState.cooldownBySym[item.sym] = nowSec;
+    mlState.active[id] = {
+      id,
+      s: item.sym,
+      rk: i + 1,
+      t0: nowSec,
+      p0: item.price,
+      pNow: item.price,
+      pMax: item.price,
+      pMin: item.price,
+      sc: item.score,
+      ml: item.mlProb,
+      n6: item.norm6,
+      f: item.f10,
+      v16: item.v16,
+      mfe: 0,
+      mae: 0,
+      tBe: null,
+      tPk: 0,
+      retNow: 0,
+      r5: null,
+      r15: null,
+      r30: null,
+      r60: null,
+      r120: null,
+      r240: null,
+      ageMin: 0,
+      lbl: 'TRACKING'
+    };
+    activeSyms.add(item.sym);
+    dirty = true;
+    log('TOP3-TRACK', `🏆 Top #${i + 1} selecionada p/ acompanhamento ML: ${item.sym} ($${item.price} · Score ${item.score} · ML ${item.mlProb}%)`);
+  }
+
+  // 4. Salva o Banco Compactado das Top 3 no Firebase (a cada 60s ou em eventos/limpeza 2h)
+  if (dirty || now - mlState.lastFirebaseSaveTs >= 60000) {
+    mlState.lastFirebaseSaveTs = now;
+    const hist = mlState.historyCompact;
+    const wins = hist.filter((h) => h.lbl === 'WIN' || h.lbl === 'MEGA_WIN' || h.lbl === 'MEGA_40_50').length;
+    const megaWins = hist.filter((h) => h.lbl === 'MEGA_WIN' || h.lbl === 'MEGA_40_50').length;
+    const traps = hist.filter((h) => h.lbl === 'TRAP_LOSS').length;
+    const closed = wins + traps;
+
+    await fbRequest('ml_top3_tracker', 'PUT', {
+      schema: 'encryptos.ml.top3.v2',
+      seq: mlState.seq || 0,
+      updatedAt: now,
+      updatedIso: new Date().toISOString(),
+      model: mlState.model,
+      stats: {
+        activeCount: Object.keys(mlState.active).length,
+        historyCount: hist.length,
+        totalMaturedSeq: mlState.seq || 0,
+        wins,
+        megaWins,
+        traps,
+        winRatePct: closed > 0 ? Math.round((wins / closed) * 100) : 0
+      },
+      top3Now: mlState.top3Now,
+      active: mlState.active,
+      historyCompact: hist
+    });
+  }
+}
+
+/**
+ * ROTINA DE AUTO-LIMPEZA A CADA 2 HORAS (120 MIN):
+ * 1. Consolida e grava de forma compactada SOMENTE as Top 3 + pesos ML atualizados.
+ * 2. Limpa lixo/nós pesados efêmeros do Firebase sem interromper o standardized_latest do site.
+ * 3. Zera vazamento de RAM/DOM do Chromium recarregando https://eassets.ai/panel autenticado.
+ */
+async function performTwoHourCleanupAndCompactSync(easPage, tlPageRef, tlBusy, netStats, mlState, lastStdCoins) {
+  log('CLEANUP-2H', `🧹 Executando limpeza de ${CLEANUP_INTERVAL_MIN}m + salvamento compactado exclusivo das Top 3 p/ ML...`);
+
+  if (lastStdCoins && Object.keys(lastStdCoins).length > 0) {
+    await updateTop3TrackerAndMl(lastStdCoins, mlState, true);
+  }
+
+  // Remove caches antigos de cooldown (>6h) da memória local do worker
+  const cutoffSec = Math.floor(Date.now() / 1000) - 21600;
+  for (const [sym, tsSec] of Object.entries(mlState.cooldownBySym || {})) {
+    if (tsSec < cutoffSec) delete mlState.cooldownBySym[sym];
+  }
+
+  // Enxuga nós acumulativos/efêmeros no Firebase preservando o banco Top 3 ML e o feed live
+  const q = await fbRequest('remote_queue', 'GET');
+  const cleanTasks = [
+    fbRequest('coins', 'DELETE'),
+    fbRequest('collector_debug', 'DELETE')
+  ];
+  if (q && q.status === 'DONE') {
+    cleanTasks.push(fbRequest('remote_queue', 'DELETE'));
+  }
+  await Promise.all(cleanTasks).catch(() => {});
+
+  if (!tlBusy && tlPageRef.page && !tlPageRef.page.isClosed()) {
+    await tlPageRef.page.close().catch(() => {});
+    tlPageRef.page = null;
+  }
+
+  netStats.latestNetworkJson = '';
+  netStats.warnCount = 0;
+
+  if (easPage && !easPage.isClosed()) {
+    await easPage.evaluate(() => {
+      window.__cloudCapturedJson = '';
+      window.__cloudLatestApiJson = '';
+      try { console.clear(); } catch (_) {}
+      try { performance.clearResourceTimings(); } catch (_) {}
+    }).catch(() => {});
+
+    log('CLEANUP-2H', 'Recarregando https://eassets.ai/panel autenticado para liberar RAM do Chromium...');
+    await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await sleep(18000);
+    await wakeUpPanelGridAndDismissPopups(easPage);
+  }
+
+  const top3Summary = (mlState.top3Now || []).map((x) => `#${x.rk} ${x.s}(${x.sc}pts|ML:${x.ml}%)`).join(' | ') || 'aguardando';
+  log('CLEANUP-OK', `✅ Limpeza 2h concluída! Top 3 Compactadas: [${top3Summary}] | Acompanhando: ${Object.keys(mlState.active).length} | Treinos ML: ${mlState.model.samples}`);
+}
+
 async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
-  if (!rawJson || rawJson.length < 60) return false;
+  if (!rawJson || rawJson.length < 60) return null;
 
   let parsed = null;
   try {
     parsed = JSON.parse(rawJson);
   } catch (err) {
     log('PARSE-ERR', `JSON inválido ignorado (${err.message})`);
-    return false;
+    return null;
   }
 
   const container = (parsed?.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data))
@@ -833,14 +1396,14 @@ async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
       ? parsed.coins
       : (parsed?.symbols && typeof parsed.symbols === 'object' && !Array.isArray(parsed.symbols) ? parsed.symbols : parsed));
 
-  if (!container || typeof container !== 'object') return false;
+  if (!container || typeof container !== 'object') return null;
 
   const entries = Object.entries(container).filter(([k, v]) => {
     if (SKIP_META_KEYS.has(k.toLowerCase())) return false;
     return Boolean(normSym(k) && v && typeof v === 'object');
   });
 
-  if (!entries.length) return false;
+  if (!entries.length) return null;
 
   const now = Date.now();
   const maxSeriesKeep = (EASSETS_JSON_FORMAT === 'raw' || EASSETS_JSON_FORMAT === 'full')
@@ -848,7 +1411,6 @@ async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
     : 16;
 
   const stdCoins = {};
-  const batchPatch = {};
 
   const addCoin = (rawKey, valObj) => {
     const sym = normSym(rawKey);
@@ -858,7 +1420,6 @@ async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
       slimCoin[mk] = Array.isArray(mv) ? mv.slice(-maxSeriesKeep) : mv;
     }
     stdCoins[sym] = slimCoin;
-    batchPatch[sym] = { symbol: sym, ts: now, data: slimCoin };
   };
 
   const btcPair = entries.find(([k]) => normSym(k) === 'BTCUSDT');
@@ -870,7 +1431,7 @@ async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
   }
 
   const finalCount = Object.keys(stdCoins).length;
-  if (finalCount === 0) return false;
+  if (finalCount === 0) return null;
 
   const stdPayload = {
     schema: 'encryptos.eassets.v1',
@@ -885,17 +1446,15 @@ async function publishStandardizedJsonToCloud(rawJson, viaLabel) {
     data: stdCoins
   };
 
-  const [resLatest] = await Promise.all([
-    fbRequest('standardized_latest', 'PUT', stdPayload),
-    fbRequest('coins', 'PATCH', batchPatch)
-  ]);
+  // Grava apenas o pacote único enxuto standardized_latest (sem duplicar 50 nós separados em /coins!)
+  const resLatest = await fbRequest('standardized_latest', 'PUT', stdPayload);
 
   if (resLatest) {
     const kb = (JSON.stringify(stdPayload).length / 1024).toFixed(1);
     log('CLOUD-OK', `☁️ ${finalCount} moedas (${EASSETS_JSON_FORMAT} · ${kb}KB · via ${viaLabel}) gravadas no Firebase!`);
-    return true;
+    return stdCoins;
   }
-  return false;
+  return null;
 }
 
 /* =========================================================================
@@ -1057,10 +1616,13 @@ async function harvestCoinTimelineInDedicatedTab(context, tlPageRef, rawSymbol) 
 }
 
 /* =========================================================================
- * 8. LOOP PRINCIPAL CONTÍNUO NA NUVEM
+ * 8. LOOP PRINCIPAL CONTÍNUO NA NUVEM (COM LIMPEZA 2H + TOP 3 ML TRACKER)
  * ========================================================================= */
 async function main() {
-  log('BOOT', `Iniciando Coletor eAssets Nuvem v4.7 | Hidratação: ${INITIAL_HYDRATION_SEC}s | Loop: ${PANEL_LOOP_MS / 1000}s | Moedas: ${EASSETS_COIN_LIMIT} (${EASSETS_JSON_FORMAT})`);
+  log(
+    'BOOT',
+    `Iniciando Coletor eAssets Nuvem v4.9 | Turno: ${MAX_RUN_MINUTES}m | Limpeza: ${CLEANUP_INTERVAL_MIN}m | Loop: ${PANEL_LOOP_MS / 1000}s | Moedas: ${EASSETS_COIN_LIMIT} (${EASSETS_JSON_FORMAT}) + Top 3 Auto-ML`
+  );
 
   const deadlineMs = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
   const launchArgs = [
@@ -1115,10 +1677,13 @@ async function main() {
   const tlPageRef = { page: null };
 
   try {
+    const mlTrackerState = await loadInitialMlTrackerState();
+
     await fbRequest('collector_heartbeat', 'PUT', {
       status: 'HYDRATING_120S',
-      version: '4.7',
+      version: '4.9',
       startedAt: Date.now(),
+      cleanupEveryMin: CLEANUP_INTERVAL_MIN,
       coinLimit: EASSETS_COIN_LIMIT,
       format: EASSETS_JSON_FORMAT
     });
@@ -1126,12 +1691,22 @@ async function main() {
     await loginAndHydratePanelOnce(context, easPage, netStats);
 
     let lastPanelTick = 0;
+    let lastCleanupTs = Date.now();
+    let lastStdCoins = null;
+    let emptyStreak = 0;
     let cycleCount = 0;
     let lastHandledQueueId = '';
     let tlBusy = false;
 
     while (Date.now() < deadlineMs) {
       const now = Date.now();
+
+      // Auto-Limpeza a cada 2 horas (120 min) ou se 5 capturas seguidas falharem
+      if (now - lastCleanupTs >= CLEANUP_INTERVAL_MS || emptyStreak >= 5) {
+        lastCleanupTs = now;
+        emptyStreak = 0;
+        await performTwoHourCleanupAndCompactSync(easPage, tlPageRef, tlBusy, netStats, mlTrackerState, lastStdCoins);
+      }
 
       if (now - lastPanelTick >= PANEL_LOOP_MS) {
         lastPanelTick = now;
@@ -1146,14 +1721,27 @@ async function main() {
           }
 
           const captured = await triggerPanelJsonModalAndCapture(easPage, netStats);
-          const ok = await publishStandardizedJsonToCloud(captured.raw, captured.via || 'Panel-15s');
+          const stdCoins = await publishStandardizedJsonToCloud(captured.raw, captured.via || 'Panel-15s');
+
+          if (stdCoins) {
+            emptyStreak = 0;
+            lastStdCoins = stdCoins;
+            await updateTop3TrackerAndMl(stdCoins, mlTrackerState, false);
+          } else {
+            emptyStreak++;
+          }
 
           await fbRequest('collector_heartbeat', 'PUT', {
-            status: ok ? 'ONLINE_STREAMING' : 'WAITING_DATA',
-            version: '4.7',
+            status: stdCoins ? 'ONLINE_STREAMING' : 'WAITING_DATA',
+            version: '4.9',
             cycle: cycleCount,
             wsFrames: netStats.wsFrames,
             lastCaptureVia: captured.via || 'none',
+            top3Now: (mlTrackerState.top3Now || []).map((x) => `#${x.rk} ${x.s}:${x.sc}(ML:${x.ml}%)`),
+            mlTrackedActive: Object.keys(mlTrackerState.active).length,
+            mlHistoryCount: mlTrackerState.historyCompact.length,
+            mlLearnedSamples: mlTrackerState.model?.samples || 0,
+            nextCleanupInMin: Math.max(0, Math.round((CLEANUP_INTERVAL_MS - (Date.now() - lastCleanupTs)) / 60000)),
             ts: Date.now(),
             intervalSec: PANEL_LOOP_MS / 1000,
             coinLimit: EASSETS_COIN_LIMIT,
@@ -1186,7 +1774,11 @@ async function main() {
       await sleep(2000);
     }
 
-    log('DONE', `Turno de ${MAX_RUN_MINUTES} min concluído (${cycleCount} extrações enviadas).`);
+    // Salva checkpoint final das Top 3 antes da troca de turno (o próximo turno retoma de onde parou!)
+    if (lastStdCoins) {
+      await updateTop3TrackerAndMl(lastStdCoins, mlTrackerState, false);
+    }
+    log('DONE', `Turno de ${MAX_RUN_MINUTES}m concluído (${cycleCount} ciclos | ${mlTrackerState.historyCompact.length} Top 3 no banco | ${mlTrackerState.model.samples} treinos ML).`);
   } finally {
     await browser.close();
   }
