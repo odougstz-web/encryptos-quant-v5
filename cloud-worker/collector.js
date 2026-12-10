@@ -1,5 +1,5 @@
 /**
- * ENCRYPTOS CLOUD COLLECTOR v5.0 — cloud-worker/collector.js
+ * ENCRYPTOS CLOUD COLLECTOR v5.0.1 — cloud-worker/collector.js
  * Coleta 500+ Moedas (ALL) em https://eassets.ai/panel + Memória Sessions + 4 Estágios + Matriz Compacta
  * Node.js 20 + Playwright | Compatível com Plano Gratuito Firebase RTDB + Top 3 Auto-ML na Raiz
  */
@@ -22,10 +22,12 @@ const EASSETS_COOKIES_JSON = String(process.env.EASSETS_COOKIES_JSON || '').trim
 
 const INITIAL_HYDRATION_SEC = Math.max(40, Number(process.env.INITIAL_HYDRATION_SEC || 120));
 const PANEL_LOOP_MS = Math.max(15000, Number(process.env.PANEL_LOOP_SEC || 20) * 1000);
+const EASSETS_JSON_FORMAT = String(process.env.EASSETS_JSON_FORMAT || 'compacted').trim().toLowerCase();
+const EASSETS_CANDLES_LIMIT = Math.max(1, Number(process.env.EASSETS_CANDLES_LIMIT || 1));
 // 'ALL' (ou >= 500) coleta todas as 520+ moedas da corretora em modo Rows (compacted)
 const RAW_COIN_LIMIT = String(process.env.EASSETS_COIN_LIMIT || 'ALL').trim().toUpperCase();
 const WANT_ALL_COINS = RAW_COIN_LIMIT === 'ALL' || Number(RAW_COIN_LIMIT) >= 500 || Number(RAW_COIN_LIMIT) <= 0;
-const TARGET_COIN_LIMIT = WANT_ALL_COINS ? 600 : Math.max(50, Number(RAW_COIN_LIMIT) || 500);
+const TARGET_COIN_LIMIT = WANT_ALL_COINS ? Math.max(550, Number(RAW_COIN_LIMIT) || 600) : Math.max(50, Number(RAW_COIN_LIMIT) || 500);
 const LEGACY_COINS_CAP = 64; // Dicionário curado multi-estágios p/ retrocompatibilidade imediata
 
 const MAX_RUN_MINUTES = Math.max(10, Number(process.env.MAX_RUN_MINUTES || 236));
@@ -131,6 +133,7 @@ async function attachEassetsCaptureHooks(context) {
     await route.continue({ url: nextUrl }).catch(() => route.continue());
   });
 
+  // Hooks leves somente em Clipboard (sem sobrescrever window.Blob nem JSON.parse p/ não travar Auth/Next.js!)
   await context.addInitScript(() => {
     try {
       Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
@@ -147,8 +150,10 @@ async function attachEassetsCaptureHooks(context) {
 
     const looksLikePanelJson = (txt) => {
       if (typeof txt !== 'string' || txt.length < 120) return false;
-      const head = txt.slice(0, 15000);
-      return /^[\[{]/.test(txt.trim()) && (
+      const trimmed = txt.trim();
+      if (!/^[\[{]/.test(trimmed)) return false;
+      const head = trimmed.slice(0, 15000);
+      return (
         head.includes('USDT') || head.includes('"trades_second') ||
         head.includes('"exp_btc') || head.includes('"oi_trend') ||
         head.includes('"range_level') || head.includes('"price"')
@@ -165,14 +170,19 @@ async function attachEassetsCaptureHooks(context) {
     if (navigator.clipboard) {
       if (navigator.clipboard.writeText) {
         const origW = navigator.clipboard.writeText.bind(navigator.clipboard);
-        navigator.clipboard.writeText = async (t) => { record(t, 'CLIPBOARD_API'); return origW(t).catch(() => undefined); };
+        navigator.clipboard.writeText = async (t) => {
+          record(t, 'CLIPBOARD_API');
+          return origW(t).catch(() => undefined);
+        };
       }
       if (navigator.clipboard.write) {
         const origWI = navigator.clipboard.write.bind(navigator.clipboard);
         navigator.clipboard.write = async (items) => {
           try {
             for (const it of items || []) {
-              if (it.types?.includes('text/plain')) record(await (await it.getType('text/plain')).text(), 'CLIPBOARD_ITEM');
+              if (it.types?.includes('text/plain')) {
+                record(await (await it.getType('text/plain')).text(), 'CLIPBOARD_ITEM');
+              }
             }
           } catch (_) {}
           return origWI(items).catch(() => undefined);
@@ -191,27 +201,6 @@ async function attachEassetsCaptureHooks(context) {
         return origExec(cmd, ui, val);
       };
     }
-
-    const OrigBlob = window.Blob;
-    window.Blob = function (parts, opts) {
-      const b = new OrigBlob(parts, opts);
-      try {
-        if (Array.isArray(parts) && b.size > 120 && b.size < 35000000) {
-          record(parts.map((p) => (typeof p === 'string' ? p : '')).join(''), 'BLOB_EXPORT');
-        }
-      } catch (_) {}
-      return b;
-    };
-    window.Blob.prototype = OrigBlob.prototype;
-
-    const origParse = JSON.parse;
-    JSON.parse = function (txt, rev) {
-      const res = origParse.call(this, txt, rev);
-      if (typeof txt === 'string' && txt.length > 300 && txt.length < 35000000 && looksLikePanelJson(txt)) {
-        window.__cloudLatestApiJson = txt;
-      }
-      return res;
-    };
   });
 }
 
@@ -223,6 +212,9 @@ function attachPageDiagnostics(easPage, netStats) {
   easPage.on('response', async (res) => {
     const status = res.status(), u = res.url();
     if (/\.(png|jpg|jpeg|gif|svg|woff2?|ttf|css|ico)(\?|$)/i.test(u)) return;
+    if ((u.includes('auth') || u.includes('login') || u.includes('token') || u.includes('supabase')) && status >= 400) {
+      netStats.lastAuthErr = `HTTP ${status} em ${u.split('?')[0].slice(-65)}`;
+    }
     const ct = (res.headers()['content-type'] || '').toLowerCase();
     if (status === 200 && ct.includes('application/json') && u.includes('eassets')) {
       try {
@@ -233,14 +225,33 @@ function attachPageDiagnostics(easPage, netStats) {
   });
 }
 
-async function fillInputGuaranteed(locator, value) {
+async function fillReactInputGuaranteed(easPage, locator, value) {
+  await locator.waitFor({ state: 'visible', timeout: 15000 });
   await locator.click({ timeout: 8000 }).catch(() => {});
-  await locator.fill('');
-  await locator.fill(value);
+  await sleep(120);
+
+  // Limpa valor prévio com teclado real + fill('')
+  await easPage.keyboard.press('Control+A').catch(() => {});
+  await easPage.keyboard.press('Backspace').catch(() => {});
+  await locator.fill('').catch(() => {});
+
+  // Digitação sequencial dispara keydown/input/keyup/change reais no React Hook Form / Next.js
+  await locator.pressSequentially(value, { delay: 22 }).catch(() => {});
+  await sleep(150);
+
   let cur = await locator.inputValue().catch(() => '');
   if (cur !== value) {
-    await locator.fill('');
-    await locator.pressSequentially(value, { delay: 28 });
+    await locator.fill(value).catch(() => {});
+    cur = await locator.inputValue().catch(() => '');
+  }
+  if (cur !== value) {
+    await locator.evaluate((el, val) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(el, val);
+      else el.value = val;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value).catch(() => {});
     cur = await locator.inputValue().catch(() => '');
   }
   return cur.length;
@@ -278,55 +289,161 @@ async function inspectHydration(easPage) {
   }).catch(() => ({ is404: false, uniqueCoins: 0, hasExport: false, url: '' }));
 }
 
+function isLoginUrl(urlStr) {
+  try {
+    const p = new URL(urlStr).pathname.toLowerCase();
+    return /\/(login|signin|sign-in)(\/|$)/.test(p);
+  } catch (_) {
+    return String(urlStr || '').toLowerCase().includes('/login');
+  }
+}
+
+async function performDirectLoginAttempt(easPage, netStats, attemptNum) {
+  netStats.lastAuthErr = '';
+  log('AUTH', `Abrindo ${EASSETS_LOGIN_URL} (tentativa ${attemptNum}/2) e aguardando hidratação React...`);
+  await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'networkidle', timeout: 45000 }).catch(() => {});
+  await sleep(3000);
+
+  // Se já redirecionou logado direto para fora de /login, segue em frente
+  const initialPwdCnt = await easPage.locator('input[type="password"]').count().catch(() => 0);
+  if (!isLoginUrl(easPage.url()) && initialPwdCnt === 0) {
+    log('AUTH', `Sessão já autenticada (${easPage.url()}).`);
+    return true;
+  }
+
+  // Fecha eventual banner de cookies que cubra o formulário
+  await easPage.evaluate(() => {
+    Array.from(document.querySelectorAll('button')).forEach((b) => {
+      if (/^(accept|accept all|allow|got it|agree)$/i.test((b.innerText || '').trim())) {
+        try { b.click(); } catch (_) {}
+      }
+    });
+  }).catch(() => {});
+
+  // Isola estritamente o <form> que contém o campo de senha (nunca clica em inputs/botões da navbar!)
+  const formLoc = easPage.locator('form').filter({ has: easPage.locator('input[type="password"]') }).first();
+  const hasForm = (await formLoc.count().catch(() => 0)) > 0;
+  const scope = hasForm ? formLoc : easPage;
+
+  const passLoc = scope.locator('input[type="password"]').first();
+  await passLoc.waitFor({ state: 'visible', timeout: 20000 });
+
+  // Prioridade estrita para localizar o campo de e-mail dentro do formulário
+  let emailLoc = scope.locator('input[type="email"]').first();
+  if ((await emailLoc.count().catch(() => 0)) === 0) {
+    emailLoc = scope.locator('input[name*="email" i], input[id*="email" i], input[placeholder*="email" i], input[autocomplete="email"], input[autocomplete="username"]').first();
+  }
+  if ((await emailLoc.count().catch(() => 0)) === 0) {
+    emailLoc = scope.locator('input[type="text"]').first();
+  }
+
+  const eLen = await fillReactInputGuaranteed(easPage, emailLoc, EASSETS_EMAIL);
+  await sleep(220);
+  const pLen = await fillReactInputGuaranteed(easPage, passLoc, EASSETS_PASSWORD);
+  await easPage.keyboard.press('Tab').catch(() => {}); // Dispara onBlur p/ validação do formulário
+  await sleep(320);
+
+  // Prioriza button[type="submit"] dentro do <form> (evita clicar no link "Sign in" do cabeçalho!)
+  let submitBtn = scope.locator('button[type="submit"], input[type="submit"]').first();
+  if ((await submitBtn.count().catch(() => 0)) === 0) {
+    submitBtn = scope.locator('button').filter({
+      hasText: /sign\s*in|log\s*in|entrar|login|continue/i,
+      hasNotText: /google|github|discord|apple|forgot|sign\s*up|register|create/i
+    }).first();
+  }
+
+  const btnCount = await submitBtn.count().catch(() => 0);
+  const btnLabel = btnCount > 0 ? ((await submitBtn.innerText().catch(() => 'submit')) || '').replace(/\s+/g, ' ').trim() : 'ENTER_KEY';
+  log('AUTH', `Credenciais preenchidas (email=${eLen}c, pass=${pLen}c, form=${hasForm}) -> acionando [${btnLabel}]...`);
+
+  if (btnCount > 0) {
+    await submitBtn.click({ timeout: 8000 }).catch(async () => {
+      await passLoc.press('Enter').catch(() => {});
+    });
+  } else {
+    await passLoc.press('Enter').catch(() => {});
+  }
+
+  // Aguarda até 30s pela transição de rota/sessão (com re-disparo em t=10s caso o 1º clique tenha hidratado no meio)
+  for (let w = 0; w < 30; w++) {
+    await sleep(1000);
+    const curUrl = easPage.url();
+    const pwdCnt = await easPage.locator('input[type="password"]').count().catch(() => 0);
+    if (!isLoginUrl(curUrl) && pwdCnt === 0) {
+      log('AUTH', `✅ Login confirmado em ${w + 1}s! Redirecionado para: ${curUrl}`);
+      return true;
+    }
+    if (w === 9 && isLoginUrl(curUrl) && pwdCnt > 0) {
+      log('AUTH', 'Reenviando submit de contingência (Enter / requestSubmit)...');
+      const curE = await emailLoc.inputValue().catch(() => '');
+      const curP = await passLoc.inputValue().catch(() => '');
+      if (!curE) await fillReactInputGuaranteed(easPage, emailLoc, EASSETS_EMAIL).catch(() => {});
+      if (!curP) await fillReactInputGuaranteed(easPage, passLoc, EASSETS_PASSWORD).catch(() => {});
+      await passLoc.press('Enter').catch(() => {});
+      await easPage.evaluate(() => {
+        const f = Array.from(document.querySelectorAll('form')).find((x) => x.querySelector('input[type="password"]'));
+        if (f && typeof f.requestSubmit === 'function') f.requestSubmit();
+      }).catch(() => {});
+    }
+  }
+
+  const pageAlert = await easPage.evaluate(() => {
+    const errEl = document.querySelector('[role="alert"], [data-sonner-toast], .text-destructive, [class*="error" i], [class*="destructive" i]');
+    return errEl ? (errEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+  }).catch(() => '');
+
+  log('AUTH-WARN', `Tentativa ${attemptNum} não saiu de ${easPage.url()} | AuthNet: ${netStats.lastAuthErr || 'sem erro HTTP'} | Alerta UI: ${pageAlert || 'nenhum'}`);
+  return false;
+}
+
 async function loginAndHydratePanelOnce(context, easPage, netStats) {
+  let needLogin = true;
+
   if (EASSETS_COOKIES_JSON) {
     try {
       const ck = JSON.parse(EASSETS_COOKIES_JSON);
-      if (Array.isArray(ck) && ck.length) await context.addCookies(ck);
+      if (Array.isArray(ck) && ck.length) {
+        await context.addCookies(ck);
+        await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        await sleep(4500);
+        const stCk = await inspectHydration(easPage);
+        const pwdCk = await easPage.locator('input[type="password"]').count().catch(() => 0);
+        if (!isLoginUrl(easPage.url()) && pwdCk === 0 && !stCk.is404) {
+          needLogin = false;
+          log('AUTH', 'Sessão restaurada via EASSETS_COOKIES_JSON.');
+        }
+      }
     } catch (_) {}
   }
 
-  await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-  await sleep(4000);
-
-  const u0 = easPage.url().toLowerCase();
-  const st0 = await inspectHydration(easPage);
-  const pwd0 = await easPage.locator('input[type="password"]').count().catch(() => 0);
-
-  if (u0.includes('/login') || pwd0 > 0 || st0.is404 || !u0.includes('/panel')) {
-    if (!EASSETS_EMAIL || !EASSETS_PASSWORD) throw new Error('Configure EASSETS_EMAIL e EASSETS_PASSWORD nos Secrets!');
-    if (!easPage.url().toLowerCase().includes('/login')) {
-      await easPage.goto(EASSETS_LOGIN_URL, { waitUntil: 'networkidle', timeout: 45000 }).catch(() => {});
-      await sleep(2500);
+  if (needLogin) {
+    if (!EASSETS_EMAIL || !EASSETS_PASSWORD) {
+      throw new Error('Configure EASSETS_EMAIL e EASSETS_PASSWORD nos Secrets do GitHub!');
     }
-
-    const passLoc = easPage.locator('input[type="password"]').first();
-    await passLoc.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
-    const emailLoc = easPage.locator('input[type="email"], input[name*="email" i], input:not([type="password"]):not([type="hidden"])').first();
-
-    await fillInputGuaranteed(emailLoc, EASSETS_EMAIL);
-    await sleep(200);
-    await fillInputGuaranteed(passLoc, EASSETS_PASSWORD);
-    await sleep(300);
-
-    const signBtn = easPage.locator('button').filter({ hasText: /^\s*(Sign in|Log in|Login|Entrar|Continue)\s*$/i }).first();
-    if ((await signBtn.count().catch(() => 0)) > 0) await signBtn.click();
-    else await passLoc.press('Enter');
-
-    let logged = false;
-    for (let w = 0; w < 22; w++) {
-      await sleep(1000);
-      const curU = easPage.url().toLowerCase();
-      const pCnt = await easPage.locator('input[type="password"]').count().catch(() => 0);
-      if (pCnt === 0 && !curU.includes('/login')) { logged = true; break; }
+    let logged = await performDirectLoginAttempt(easPage, netStats, 1);
+    if (!logged) {
+      await sleep(1500);
+      logged = await performDirectLoginAttempt(easPage, netStats, 2);
     }
-    if (!logged) throw new Error('Falha de login em /en/login.');
-
-    await sleep(2500);
-    if (!easPage.url().toLowerCase().includes('/panel') || easPage.url().toLowerCase().includes('/en/panel')) {
-      await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-      await sleep(4000);
+    if (!logged) {
+      throw new Error(`Falha de login em /en/login (${netStats.lastAuthErr || 'verifique EASSETS_EMAIL / EASSETS_PASSWORD nos Secrets'}).`);
     }
+  }
+
+  await sleep(2500);
+  if (!easPage.url().toLowerCase().includes('/panel') || easPage.url().toLowerCase().includes('/en/panel')) {
+    await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await sleep(4500);
+  }
+
+  // Caso a sessão recém-criada tenha pedido mais 1 ciclo de cookie p/ abrir /panel
+  if (isLoginUrl(easPage.url())) {
+    log('AUTH', 'Sessão solicitou confirmação extra ao abrir /panel; reautenticando...');
+    const okRetry = await performDirectLoginAttempt(easPage, netStats, 2);
+    if (!okRetry) throw new Error('Redirecionado de volta para /login ao abrir /panel.');
+    await sleep(2000);
+    await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await sleep(4500);
   }
 
   await wakeUpPanelGrid(easPage);
@@ -347,7 +464,7 @@ async function loginAndHydratePanelOnce(context, easPage, netStats) {
 }
 
 /* =========================================================================
- * 4. EXTRAÇÃO DE TODAS AS 500+ MOEDAS (EXPORT FOR AI -> ROWS -> ALL/EXCHANGE)
+ * 4. EXTRAÇÃO DE TODAS AS 500+ MOEDAS (EXPORT FOR AI -> ROWS -> ALL/550)
  * ========================================================================= */
 let asideLoggedOnce = false;
 
@@ -368,7 +485,7 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
       el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       el.click();
     };
-    const openAside = Array.from(document.querySelectorAll('aside, [role="dialog"]')).find((a) =>
+    const openAside = Array.from(document.querySelectorAll('aside, [role="dialog"], [data-slot*="sheet"], [data-slot*="drawer"]')).find((a) =>
       /copy to clipboard|export for ai/i.test(`${a.innerText || ''} ${a.innerHTML || ''}`)
     );
     if (openAside && openAside.querySelector('button[title="Copy to clipboard"]')) return true;
@@ -383,8 +500,8 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
   });
 
   if (opened) {
-    await sleep(600);
-    const info = await easPage.evaluate(async ({ wantAll, targetLimit }) => {
+    await sleep(650);
+    const info = await easPage.evaluate(async ({ wantAll, targetLimit, jsonFormat, candlesLimit }) => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const fire = (el) => {
         if (!el) return;
@@ -403,28 +520,39 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
         inp.dispatchEvent(new Event('input', { bubbles: true }));
         inp.dispatchEvent(new Event('change', { bubbles: true }));
       };
-      const findAside = () => Array.from(document.querySelectorAll('aside, [role="dialog"]')).find((a) =>
-        /copy|rows|export/i.test(`${a.innerText || ''} ${a.innerHTML || ''}`)
-      ) || document.body;
+
+      // Nunca cai em document.body p/ evitar alterar o campo de busca da tabela principal!
+      const findAside = () => {
+        const direct = Array.from(document.querySelectorAll('aside, [role="dialog"], [data-slot*="sheet"], [data-slot*="drawer"]')).find((a) =>
+          /copy to clipboard|export for ai|compacted|rows/i.test(`${a.innerText || ''} ${a.innerHTML || ''}`)
+        );
+        if (direct) return direct;
+        const cp = document.querySelector('button[title="Copy to clipboard"]');
+        return cp ? (cp.closest('aside, [role="dialog"], section, div[class*="panel"], div[class*="drawer"]') || cp.parentElement) : null;
+      };
 
       let aside = findAside();
+      if (!aside) return { copied: false, limitVia: 'aside_not_found' };
       let btns = Array.from(aside.querySelectorAll('button'));
 
-      // 1. Garante modo Rows / Compacted (1 linha resumida por moeda p/ todas as 520+)
-      const rowsBtn = btns.find((b) => /^(rows|compacted|compact)$/i.test((b.innerText || '').trim()));
-      if (rowsBtn) { fire(rowsBtn); await wait(320); }
+      // 1. Garante modo Rows / Compacted (ou Raw/Full se solicitado)
+      const wantRaw = jsonFormat === 'raw' || jsonFormat === 'full';
+      const fmtBtn = wantRaw
+        ? btns.find((b) => /^(full|raw|series|complete)$/i.test((b.innerText || '').trim()))
+        : btns.find((b) => /^(rows|compacted|compact)$/i.test((b.innerText || '').trim()));
+      if (fmtBtn) { fire(fmtBtn); await wait(300); }
 
-      aside = findAside();
+      aside = findAside() || aside;
       btns = Array.from(aside.querySelectorAll('button'));
 
-      // 2. Seleciona escopo Exchange / All (todas as 520+ moedas!)
-      let limitVia = 'default';
+      // 2. Seleciona escopo Exchange / All ou limite de 550+ moedas (sem tocar no input de busca!)
+      let limitVia = fmtBtn ? `fmt:${(fmtBtn.innerText || '').trim()}` : 'fmt:default';
       const exchScopeBtn = btns.find((b) => /^(exchange|all\s*symbols|all\s*coins)$/i.test((b.innerText || '').trim()));
       if (wantAll && exchScopeBtn) {
         fire(exchScopeBtn);
-        limitVia = `scope:${(exchScopeBtn.innerText || '').trim()}`;
+        limitVia += `+scope:${(exchScopeBtn.innerText || '').trim()}`;
         await wait(260);
-        aside = findAside();
+        aside = findAside() || aside;
         btns = Array.from(aside.querySelectorAll('button'));
       }
 
@@ -439,29 +567,26 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
         await wait(260);
       }
 
-      const numInps = Array.from(findAside().querySelectorAll('input[type="number"], input[type="range"], input[type="text"]'));
-      if (numInps.length > 0) {
-        const maxAttr = Number(numInps[0].max) || 0;
-        const desired = wantAll ? (maxAttr >= 200 ? maxAttr : 600) : targetLimit;
-        setVal(numInps[0], desired);
-        limitVia += `+inp:${desired}`;
-        await wait(240);
-      } else {
-        const combo = btns.find((b) => /^(10|20|25|30|50|100)$/.test((b.innerText || '').trim()) || b.getAttribute('role') === 'combobox');
-        if (combo && wantAll) {
-          fire(combo);
-          await wait(280);
-          const opts = Array.from(document.querySelectorAll('[role="option"], [data-slot="select-item"]'));
-          const bestOpt = opts.find((o) => /all|500|1000|max/i.test((o.innerText || '').trim())) || opts[opts.length - 1];
-          if (bestOpt) {
-            fire(bestOpt);
-            limitVia += `+opt:${(bestOpt.innerText || '').trim()}`;
-            await wait(250);
+      // Diferencia inputs numéricos de Moedas vs Candles pelo rótulo vizinho
+      const numInps = Array.from((findAside() || aside).querySelectorAll('input[type="number"], input[type="range"]'));
+      for (const inp of numInps) {
+        const ctxTxt = `${inp.name || ''} ${inp.placeholder || ''} ${inp.getAttribute('aria-label') || ''} ${inp.parentElement?.innerText || ''}`.toLowerCase();
+        const isCandlesInp = /candle|bar|period|history|point|velas/.test(ctxTxt);
+        if (isCandlesInp) {
+          if (!wantRaw) {
+            setVal(inp, candlesLimit);
+            limitVia += `+candles:${candlesLimit}`;
           }
+        } else {
+          const maxAttr = Number(inp.max) || 0;
+          const desired = wantAll ? (maxAttr >= 100 ? maxAttr : targetLimit) : (maxAttr > 0 ? Math.min(maxAttr, targetLimit) : targetLimit);
+          setVal(inp, desired);
+          limitVia += `+coinsInp:${desired}`;
         }
+        await wait(180);
       }
 
-      aside = findAside();
+      aside = findAside() || aside;
       btns = Array.from(aside.querySelectorAll('button'));
       const copyBtn = aside.querySelector('button[title="Copy to clipboard"]') ||
         btns.find((b) => /copy\s*to\s*clipboard/i.test(b.title || '') || /^copy(\s+json)?$/i.test((b.innerText || '').trim()));
@@ -487,7 +612,12 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
         }
       }
       return { copied: true, limitVia };
-    }, { wantAll: WANT_ALL_COINS, targetLimit: TARGET_COIN_LIMIT });
+    }, {
+      wantAll: WANT_ALL_COINS,
+      targetLimit: TARGET_COIN_LIMIT,
+      jsonFormat: EASSETS_JSON_FORMAT,
+      candlesLimit: EASSETS_CANDLES_LIMIT
+    });
 
     if (!asideLoggedOnce) {
       asideLoggedOnce = true;
@@ -1034,10 +1164,10 @@ async function harvestCoinTimelineInDedicatedTab(context, tlPageRef, rawSymbol) 
 }
 
 /* =========================================================================
- * 8. LOOP PRINCIPAL 24/7 NA NUVEM (v5.0 RADAR 500+ & SESSIONS)
+ * 8. LOOP PRINCIPAL 24/7 NA NUVEM (v5.0.1 RADAR 500+ & SESSIONS)
  * ========================================================================= */
 async function main() {
-  log('BOOT', `Iniciando Collector v5.0 (500+ Moedas ALL + Sessions + 4 Estágios) | Turno ${MAX_RUN_MINUTES}m | Loop ${PANEL_LOOP_MS / 1000}s`);
+  log('BOOT', `Iniciando Collector v5.0.1 (500+ Moedas ALL + Sessions + 4 Estágios) | Turno ${MAX_RUN_MINUTES}m | Loop ${PANEL_LOOP_MS / 1000}s`);
   const deadlineMs = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
   const args = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled', '--window-size=1920,1080'];
   const browser = await chromium.launch({ headless: true, args });
@@ -1051,7 +1181,7 @@ async function main() {
   });
   await attachEassetsCaptureHooks(context);
 
-  const netStats = { wsOpened: 0, wsFrames: 0, latestNetworkJson: '' };
+  const netStats = { wsOpened: 0, wsFrames: 0, latestNetworkJson: '', lastAuthErr: '' };
   let easPage = await context.newPage();
   attachPageDiagnostics(easPage, netStats);
   const tlPageRef = { page: null };
