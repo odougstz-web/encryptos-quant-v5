@@ -17,7 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
   <!-- Módulos Isolados Oficiais -->
-  <script src="./js/backtest-engine.js?v=3.9.0"></script>
+  <script src="./js/backtest-engine.js?v=3.9.6"></script>
   <script src="./js/ml-brain-bridge.js?v=2.1.1"></script>
   <script src="./js/supabase-wyckoff-trainer.js?v=1.0.1"></script>
   <script src="./js/chart-ai-chat.js?v=1.1"></script>
@@ -439,7 +439,7 @@
   </div>
 
   <!-- HUD DOCK INFERIOR EXCLUSIVO PARA MOBILE (ACESSO 1-TOQUE COM POLEGAR) -->
-  <nav id="mobile-bottom-dock" class="lg:hidden fixed bottom-0 left-0 right-0 z-25 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 bg-terminal-950/92 backdrop-blur-xl border-t border-terminal-800 font-mono">
+  <nav id="mobile-bottom-dock" class="lg:hidden fixed bottom-0 left-0 right-0 z-[25] px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 bg-terminal-950/92 backdrop-blur-xl border-t border-terminal-800 font-mono">
     <div class="grid grid-cols-5 gap-1">
       <button type="button" data-mob-dock="ai" class="mob-dock-btn flex flex-col items-center justify-center py-1 rounded-xl bg-terminal-850 border border-terminal-700 text-white text-[9.5px] font-bold active:scale-95 transition">
         <span class="text-xs leading-none">🤖</span><span class="mt-0.5">IA</span>
@@ -602,6 +602,10 @@
       showAi: false,
       aiAnalyzed: false,
       aiMode: 'IGNITION_LONG',
+      aiLeverage: 10,
+      aiStopMode: 'MARGIN_100',
+      aiStopFixedPct: 5,
+      aiBeTriggerPct: 5,
       showFlip1m: true,
       showWyckoff: false,
       showLiquidity: true,
@@ -858,7 +862,7 @@
       };
 
       window.EncryptosBacktestEngine = {
-        VERSION: '3.9-inline',
+        VERSION: '3.9.5-inline',
         parseTimelineRawText: () => [],
         loadSavedDnaSpecs: () => safeLsGet('eq_tv_saved_dna_v1', []),
         saveStrategyToVault: (st) => ({ ok: true, spec: st }),
@@ -920,43 +924,101 @@
             const wyckoffReaccumSweepLps = i >= 24 && e21[i] >= e50[i] * 0.998 && cur.low <= e21[i] * 1.003 && cur.close > e21[i] && cur.close > cur.open && rsiArr[i] <= 71;
             if (boxSweepReclaimUp || wyckoffReaccumSweepLps) lastSweepLow = cur.low;
             const liquidityVacuumTop = i >= 16 && rsiArr[i] >= 75 && (upperWickPct >= 0.36 || cur.close < cur.open);
-            const p1L = volRatio >= 1.2 && cvdBullConfirmed ? 21 : 12;
-            const p2L = rsiArr[i] <= 70 && cvdBullConfirmed ? 20 : 12;
-            const p3L = Math.min(25, (coiledFuel ? 8 : 2) + (tpsJumpRatio >= 1.35 ? 12 : 5));
-            const p4L = Math.min(25, (exp > 0 ? 12 : 3) + (expBtc >= 0 ? 11 : 2));
+            const noBullRejectWick = upperWickPct <= 0.42 && closePos >= 0.54;
+            const oiGreenBull = volRatio >= 1.2 && cvdBullConfirmed;
+            const lsrGreenBull = cvdBullConfirmed && rsiArr[i] <= 71;
+            const hftIgnited = trdLvl >= 1 || tpsJumpRatio >= 1.35;
+            const emaScore = (cur.close > e9[i] ? 2 : -2) + (e9[i] > e21[i] ? 2 : -2) + (e21[i] > e50[i] ? 2 : -2);
+            const low4 = i >= 3 ? Math.min(cur.low, c[i - 1].low, c[i - 2].low, c[i - 3].low) : cur.low;
+            const distFromBaseAtr = (cur.close - boxLow) / atr;
+            const p1L = oiGreenBull ? 21 : 12;
+            const p2L = lsrGreenBull ? 20 : 12;
+            const p3L = hftIgnited ? 20 : 11;
+            const p4L = (exp > 0 && (isBtc || expBtc > 0)) ? 20 : 10;
+
             return {
-              symbol: sym, i, time: cur.time, open: cur.open, high: cur.high, low: cur.low, close: cur.close, atr,
-              ema9: e9[i], ema21: e21[i], volRatio, takerBuyPct, cvdImb4Pct, cvdBullConfirmed, cvdBearConfirmed: takerBuyPct < 48,
-              bodyRatio, closePos, upperWickPct, lowerWickPct, noBullRejectWick: upperWickPct <= 0.42 && closePos >= 0.52,
-              noBearRejectWick: lowerWickPct <= 0.42, trueDisplacementUp: cur.close > cur.open && bodyRatio >= 0.48,
-              flowPersistenceBull: cvdBullConfirmed && exp >= 0, coiledFuel, intenseAccumulation: rangeLvl >= 4,
-              coilDurationBars: coiledFuel ? 5 : 1, preMaxRangeLvl: rangeLvl, rangeLvl,
-              decisionBoxHigh: boxHigh, decisionBoxLow: boxLow, decisionBoxMid: (boxHigh + boxLow) / 2,
-              decisionBoxWidthPct: ((boxHigh - boxLow) / Math.max(1e-9, boxLow)) * 100,
-              inDecisionZone, rangeReleaseUp, rangeReleaseDown: coiledFuel && cur.close < boxLow,
-              boxSweepReclaimUp, wyckoffSpringBull: boxSweepReclaimUp, wyckoffReaccumSweepLps,
-              hasLiquidityAbove: !liquidityVacuumTop, liquidityVacuumTop, postSweepAnchorLow: lastSweepLow,
-              btcRegimeOkBull: true, fundingSafeBull: true, low4: boxLow, high4: boxHigh, low10: boxLow, high10: boxHigh,
-              poolsAbove: [cur.close + atr * 3.5], poolsBelow: [cur.close - atr * 2.5],
-              roomToResAtr: 2.6, roomToSupAtr: 2.4, distFromBaseAtr: (cur.close - boxLow) / atr, distFromTopAtr: (boxHigh - cur.close) / atr,
-              trdLvl, tpsNow, tpsJumpRatio, hftIgnited: tpsJumpRatio >= 1.3 || trdLvl >= 1,
-              ema: cur.close > e9[i] && e9[i] > e21[i] ? 5 : -2, rsi: rsiArr[i], exp, expBtc,
-              expRising: exp > 0, expBtcRising: expBtc >= 0, oiGreenBull: cvdBullConfirmed, lsrGreenBull: rsiArr[i] <= 71,
-              freshBullStart: cur.close > cur.open && exp > 0 && rsiArr[i] <= 72,
-              p1L, p2L, p3L, p4L, ignitionScoreLong: p1L + p2L + p3L + p4L, ignitionScoreShort: 40
+              symbol: sym,
+              i,
+              time: cur.time,
+              open: cur.open,
+              high: cur.high,
+              low: cur.low,
+              close: cur.close,
+              atr,
+              ema9: e9[i],
+              ema21: e21[i],
+              ema: emaScore,
+              volRatio,
+              takerBuyPct,
+              cvdImb4Pct,
+              cvdBullConfirmed,
+              bodyRatio,
+              closePos,
+              upperWickPct,
+              lowerWickPct,
+              noBullRejectWick,
+              coiledFuel,
+              coilDurationBars: coiledFuel ? 4 : 1,
+              preMaxRangeLvl: rangeLvl,
+              rangeLvl,
+              decisionBoxHigh: boxHigh,
+              decisionBoxLow: boxLow,
+              inDecisionZone,
+              rangeReleaseUp,
+              boxSweepReclaimUp,
+              wyckoffSpringBull: boxSweepReclaimUp,
+              wyckoffReaccumSweepLps,
+              hasLiquidityAbove: !liquidityVacuumTop,
+              liquidityVacuumTop,
+              postSweepAnchorLow: lastSweepLow,
+              low4,
+              distFromBaseAtr,
+              roomToResAtr: 2.8,
+              btcRegimeOkBull: true,
+              fundingSafeBull: true,
+              tpsNow,
+              tpsJumpRatio,
+              trdLvl,
+              hftIgnited,
+              rsi: rsiArr[i],
+              exp,
+              expBtc,
+              oiGreenBull,
+              lsrGreenBull,
+              p1L,
+              p2L,
+              p3L,
+              p4L,
+              ignitionScoreLong: Math.min(100, p1L + p2L + p3L + p4L)
             };
           });
         },
-        evaluateLiveStatus(stratResult, features) {
+        evaluateLiveStatus(stratResult, features, ctx = {}) {
           const f = features[features.length - 1];
+          const cfg = ctx.config || {};
+          const lev = Math.max(1, Number(cfg.leverage) || 1);
+          const stopMode = String(cfg.stopMode || 'STRUCTURAL').toUpperCase();
+          const bePct = Number(cfg.beTriggerPct ?? 0);
           const direct = Boolean((f.rangeReleaseUp || f.wyckoffReaccumSweepLps || f.boxSweepReclaimUp) && f.noBullRejectWick && !f.liquidityVacuumTop);
-          const risk = Math.max(f.atr * 0.85, f.close * 0.004);
+          let risk = Math.max(f.atr * 0.85, f.close * 0.004);
+          let stopTag = stratResult?.strategy?.stopLabel || 'Escada Liq+Wyckoff';
+          if (stopMode === 'MARGIN_100') {
+            const frac = Math.min(0.95, (100 / lev) / 100);
+            risk = f.close * frac;
+            stopTag = `Stop 100% (${lev}x • ${(frac * 100).toFixed(1)}%)`;
+          } else if (stopMode === 'FIXED_PCT') {
+            const frac = Math.max(0.004, Math.min(0.95, (Number(cfg.stopFixedPct) || 5) / 100));
+            risk = f.close * frac;
+            stopTag = `Stop Fixo ${(frac * 100).toFixed(1)}%`;
+          }
+          const liq1 = bePct > 0 ? f.close * (1 + bePct / 100) : f.close + Math.max(f.atr * 1.3, f.close * 0.018);
           const plan = {
-            side: 'LONG', entry: f.close, stop: f.close - risk, risk,
-            liq1: f.close + risk * 1.55, liq1Label: '1.55R BE',
-            liq2: f.close + risk * 3.25, liq2Label: '3.25R Pool',
-            target: f.close + risk * 6.5, maxLabel: 'Surf Escada 50%',
-            stopLabel: stratResult?.strategy?.stopLabel || 'Escada Liq+Wyckoff', rrLabel: '6.5R'
+            side: 'LONG', entry: f.close, stop: Math.max(f.close * 0.01, f.close - risk), risk,
+            liq1, liq1Label: bePct > 0 ? `+${bePct}% (0 a 0 / BE)` : '1.55R BE',
+            liq2: Math.max(liq1 * 1.05, f.close * 1.09), liq2Label: 'Pool Expansão',
+            target: Math.max(liq1 * 1.15, f.close * 1.22), maxLabel: 'Surf Escada 50%',
+            leverage: lev, stopMode, beTriggerPct: bePct,
+            stopLabel: stopTag, rrLabel: 'Onda Máx'
           };
           return {
             strategyName: stratResult?.strategy?.name || '🧲 Ciclo Liquidez & Wyckoff 50%',
@@ -982,6 +1044,10 @@
         runFullOptimization(ctx = {}) {
           const features = this.buildFeatureMatrix(ctx);
           if (features.length < 35) return { ok: false, reason: 'Velas insuficientes (mínimo 35).' };
+          const cfg = ctx.config || {};
+          const lev = Math.max(1, Number(cfg.leverage) || 1);
+          const stopMode = String(cfg.stopMode || 'STRUCTURAL').toUpperCase();
+          const bePct = Number(cfg.beTriggerPct ?? 0);
           const oosSplit = Math.floor(features.length * 0.7);
           const signals = [];
           let wins = 0, losses = 0, scratches = 0, net = 0, oosNet = 0, maxWave = 0, lastExit = 16;
@@ -989,13 +1055,19 @@
             if (i < lastExit + 2) continue;
             const f = features[i];
             if (!((f.rangeReleaseUp || f.wyckoffReaccumSweepLps || f.boxSweepReclaimUp) && f.noBullRejectWick && !f.liquidityVacuumTop && f.exp > 0)) continue;
-            const entry = f.close, risk = Math.max(f.atr * 0.8, entry * 0.004);
-            let activeStop = entry - risk, hitBe = false, outcome = 'LOSS', exitIdx = Math.min(features.length - 1, i + 45), maxH = entry;
-            const liq1 = entry + risk * 1.55, liq2 = entry + risk * 3.25, target = entry + risk * 6.5;
+            const entry = f.close;
+            const risk = stopMode === 'MARGIN_100'
+              ? entry * Math.min(0.95, (100 / lev) / 100)
+              : stopMode === 'FIXED_PCT'
+                ? entry * Math.max(0.004, Math.min(0.95, (Number(cfg.stopFixedPct) || 5) / 100))
+                : Math.max(f.atr * 0.8, entry * 0.004);
+            let activeStop = Math.max(entry * 0.01, entry - risk), hitBe = false, outcome = 'LOSS', exitIdx = Math.min(features.length - 1, i + 60), maxH = entry;
+            const liq1 = bePct > 0 ? entry * (1 + bePct / 100) : entry + Math.max(f.atr * 1.4, entry * 0.018);
+            const liq2 = Math.max(liq1 * 1.05, entry * 1.09), target = Math.max(liq2 * 1.12, entry * 1.24);
             for (let k = i + 1; k <= exitIdx; k++) {
               const fk = features[k];
               if (fk.low <= activeStop) { exitIdx = k; outcome = hitBe ? (activeStop > entry * 1.005 ? 'WIN' : 'BE') : 'LOSS'; break; }
-              if (!hitBe && fk.high >= liq1) { hitBe = true; activeStop = entry * 1.0018; }
+              if (bePct >= 0 && !hitBe && fk.high >= liq1) { hitBe = true; activeStop = entry * 1.0018; }
               if (fk.high > maxH) maxH = fk.high;
               if (hitBe && fk.wyckoffReaccumSweepLps && fk.postSweepAnchorLow > activeStop && fk.postSweepAnchorLow < fk.close) {
                 activeStop = fk.postSweepAnchorLow - fk.atr * 0.16;
@@ -1004,21 +1076,21 @@
             }
             lastExit = Math.min(exitIdx, i + 14);
             const rawPct = outcome === 'LOSS' ? -((risk / entry) * 100) : outcome === 'BE' ? 0.25 : (((Math.max(activeStop, maxH * 0.96) - entry) / entry) * 100);
-            const resPct = Number((rawPct - 0.15).toFixed(2));
+            const resPct = Number(Math.max(-100, (rawPct - 0.15) * lev).toFixed(2));
             if (outcome === 'WIN') { wins++; if (resPct > maxWave) maxWave = resPct; }
             else if (outcome === 'BE') scratches++;
             else losses++;
             net = Number((net + resPct).toFixed(2));
             if (i >= oosSplit) oosNet = Number((oosNet + resPct).toFixed(2));
-            signals.push({ idx: i, time: f.time, exitTime: features[exitIdx].time, inOutSample: i >= oosSplit ? 'OOS' : 'IS', side: 'LONG', setupTag: f.wyckoffReaccumSweepLps ? 'RELOAD➔🚀' : 'SPRING➔🚀', entry, stop: entry - risk, liq1, liq2, target, outcome, resultPct: resPct, featureSnap: f });
+            signals.push({ idx: i, time: f.time, exitTime: features[exitIdx].time, inOutSample: i >= oosSplit ? 'OOS' : 'IS', side: 'LONG', setupTag: f.wyckoffReaccumSweepLps ? 'RELOAD➔🚀' : 'SPRING➔🚀', entry, stop: Math.max(entry * 0.01, entry - risk), liq1, liq2, target, outcome, resultPct: resPct, featureSnap: f });
           }
           const closed = wins + losses;
           const wr = closed ? Math.round((wins / closed) * 100) : 0;
           const best = {
             id: 'WYCKOFF_LIQ_RELOAD_50__SURF_LIQ_WYCKOFF_STEP',
-            strategy: { name: '🧲 Ciclo Liquidez & Wyckoff 50% (Escada)', stopLabel: 'Escada Liq+Wyckoff', ruleId: 'WYCKOFF_LIQ_RELOAD_50', riskPid: 'SURF_LIQ_WYCKOFF_STEP' },
+            strategy: { name: '🧲 Ciclo Liquidez & Wyckoff 50% (Escada)', stopLabel: stopMode === 'MARGIN_100' ? `100% (${lev}x)` : 'Escada Liq+Wyckoff', ruleId: 'WYCKOFF_LIQ_RELOAD_50', riskPid: 'SURF_LIQ_WYCKOFF_STEP' },
             signals,
-            stats: { wins, losses, scratches, totalExec: closed + scratches, winRate: wr, oosNetPct: oosNet, netReturnPct: net, maxWavePct: maxWave, maxDrawdownPct: 3.2, profitFactor: losses ? Number((Math.max(0.5, wins * 2.2) / losses).toFixed(2)) : 3.5, expectancyPct: closed ? Number((net / closed).toFixed(2)) : 0, rankScore: Number((net * 1.4 + wr * 0.5).toFixed(1)) }
+            stats: { wins, losses, scratches, totalExec: closed + scratches, winRate: wr, oosNetPct: oosNet, netReturnPct: net, maxWavePct: maxWave, maxDrawdownPct: 3.2, profitFactor: losses ? Number((Math.max(0.5, wins * 2.2) / losses).toFixed(2)) : 3.5, expectancyPct: closed ? Number((net / closed).toFixed(2)) : 0, leverage: lev, stopMode, beTriggerPct: bePct, rankScore: Number((net * 1.4 + wr * 0.5).toFixed(1)) }
           };
           return { ok: true, symbol: normSym(ctx.symbol), tf: ctx.tf || '15m', features, strategies: [best], best, liveStatus: this.evaluateLiveStatus(best, features, ctx) };
         },
@@ -1043,18 +1115,10 @@
         updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
         return true;
       }
-      const candidates = [
-        `./js/backtest-engine.js?v=3.9.0&t=${Date.now()}`,
-        `js/backtest-engine.js?v=3.9.0`,
-        `./backtest-engine.js?v=3.9.0`,
-        `https://odougstz-web.github.io/encryptos-quant-v5/js/backtest-engine.js?v=3.9.0`
-      ];
-      for (const src of candidates) {
-        const ok = await loadEngineScriptOnce(src, 4500);
-        if (ok && isEngineValid() && !String(window.EncryptosBacktestEngine.VERSION || '').includes('inline')) {
-          updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
-          return true;
-        }
+      const ok = await loadEngineScriptOnce(`./js/backtest-engine.js?v=3.9.6&t=${Date.now()}`, 2200);
+      if (ok && isEngineValid() && !String(window.EncryptosBacktestEngine.VERSION || '').includes('inline')) {
+        updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
+        return true;
       }
       installInlineFallbackEngine();
       updateEngineStatusBadge(isEngineValid(), window.EncryptosBacktestEngine?.VERSION);
@@ -1831,7 +1895,7 @@
         STATE.aiLines.push(STATE.candleSeries.createPriceLine({
           price: plan.liq1, color: '#22c55e', lineWidth: 1,
           lineStyle: window.LightweightCharts.LineStyle.Dotted, axisLabelVisible: true,
-          title: '🛡️ LIQ 1 (25% + BE)'
+          title: `🛡️ ${plan.liq1Label || 'LIQ 1 (0 a 0 / BE)'}`
         }));
       }
       if (Number.isFinite(plan.liq2)) {
@@ -2341,6 +2405,12 @@
           timelineRows: tlRows,
           walls: STATE.walls,
           eqhEql: STATE.eqhEql,
+          config: {
+            leverage: STATE.aiLeverage,
+            stopMode: STATE.aiStopMode,
+            stopFixedPct: STATE.aiStopFixedPct,
+            beTriggerPct: STATE.aiBeTriggerPct
+          },
           forceStrategyId: STATE.aiSelectedStratId || undefined,
           autoRefinePerCoin: !STATE.aiSelectedStratId,
           respectPanelMaster: false
@@ -2398,16 +2468,52 @@
 
       if (!STATE.aiAnalyzed || !STATE.aiCurrent || !STATE.aiStats) {
         bodyWrap.innerHTML = `
-          <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-4 text-center space-y-2.5">
-            <div class="text-xs font-extrabold text-white">🤖 Motor IA v3.9 + Neural 16D</div>
-            <p class="text-[10.5px] text-[#8a8a95] leading-relaxed">
-              Testa estratégias de Ignição, Limpeza (Box Sweep) e Surf em Escada pós-custos (0,15%) com Validação Cega 30% OOS.
-            </p>
+          <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3.5 space-y-2.5">
+            <div class="text-xs font-extrabold text-white text-center">🤖 Motor IA v3.9.5 + Neural 16D</div>
+            <div class="grid grid-cols-3 gap-1.5 text-[10px]">
+              <div>
+                <span class="text-[9px] text-[#8a8a95] block mb-0.5">Alavancagem</span>
+                <select id="ai-pre-lev" class="w-full bg-terminal-900 border border-terminal-700 rounded-lg px-1.5 py-1 text-white font-bold outline-none">
+                  <option value="1" ${STATE.aiLeverage === 1 ? 'selected' : ''}>1x</option>
+                  <option value="3" ${STATE.aiLeverage === 3 ? 'selected' : ''}>3x</option>
+                  <option value="5" ${STATE.aiLeverage === 5 ? 'selected' : ''}>5x</option>
+                  <option value="10" ${STATE.aiLeverage === 10 ? 'selected' : ''}>10x</option>
+                  <option value="20" ${STATE.aiLeverage === 20 ? 'selected' : ''}>20x</option>
+                </select>
+              </div>
+              <div>
+                <span class="text-[9px] text-[#8a8a95] block mb-0.5">Stop Loss</span>
+                <select id="ai-pre-stop" class="w-full bg-terminal-900 border border-terminal-700 rounded-lg px-1.5 py-1 text-white font-bold outline-none">
+                  <option value="MARGIN_100" ${STATE.aiStopMode === 'MARGIN_100' ? 'selected' : ''}>100% Marg.</option>
+                  <option value="STRUCTURAL" ${STATE.aiStopMode === 'STRUCTURAL' ? 'selected' : ''}>Estrutural</option>
+                  <option value="FIXED_2" ${STATE.aiStopMode === 'FIXED_PCT' && STATE.aiStopFixedPct === 2 ? 'selected' : ''}>Fixo 2%</option>
+                  <option value="FIXED_5" ${STATE.aiStopMode === 'FIXED_PCT' && STATE.aiStopFixedPct === 5 ? 'selected' : ''}>Fixo 5%</option>
+                  <option value="FIXED_10" ${STATE.aiStopMode === 'FIXED_PCT' && STATE.aiStopFixedPct === 10 ? 'selected' : ''}>Fixo 10%</option>
+                </select>
+              </div>
+              <div>
+                <span class="text-[9px] text-[#8a8a95] block mb-0.5">0 a 0 (BE)</span>
+                <select id="ai-pre-be" class="w-full bg-terminal-900 border border-terminal-700 rounded-lg px-1.5 py-1 text-white font-bold outline-none">
+                  <option value="5" ${STATE.aiBeTriggerPct === 5 ? 'selected' : ''}>+5% ➔ 0x0</option>
+                  <option value="3" ${STATE.aiBeTriggerPct === 3 ? 'selected' : ''}>+3% ➔ 0x0</option>
+                  <option value="8" ${STATE.aiBeTriggerPct === 8 ? 'selected' : ''}>+8% ➔ 0x0</option>
+                  <option value="0" ${STATE.aiBeTriggerPct === 0 ? 'selected' : ''}>Auto Liq1</option>
+                  <option value="-1" ${STATE.aiBeTriggerPct === -1 ? 'selected' : ''}>Sem BE</option>
+                </select>
+              </div>
+            </div>
             <button type="button" id="btn-side-run-ai" class="w-full py-2.5 rounded-xl bg-white hover:bg-[#e4e4e7] text-[#050506] font-extrabold text-xs shadow-lg">
-              🤖 Ler ${STATE.symbol} (${STATE.tf.toUpperCase()}) com IA
+              🤖 Ler ${STATE.symbol} (${STATE.tf.toUpperCase()} • ${STATE.aiLeverage}x)
             </button>
           </div>
         `;
+        document.getElementById('ai-pre-lev')?.addEventListener('change', (ev) => { STATE.aiLeverage = Number(ev.target.value) || 10; renderAiSidebar(); });
+        document.getElementById('ai-pre-stop')?.addEventListener('change', (ev) => {
+          const v = ev.target.value;
+          if (v.startsWith('FIXED_')) { STATE.aiStopMode = 'FIXED_PCT'; STATE.aiStopFixedPct = Number(v.split('_')[1]) || 5; }
+          else { STATE.aiStopMode = v; }
+        });
+        document.getElementById('ai-pre-be')?.addEventListener('change', (ev) => { STATE.aiBeTriggerPct = Number(ev.target.value); });
         document.getElementById('btn-side-run-ai')?.addEventListener('click', () => runAiAnalysis(false));
         return;
       }
@@ -2416,6 +2522,7 @@
       const cur = STATE.aiCurrent;
       const plan = cur.livePlan || cur.tacticalPlan;
       const rep = STATE.aiRefinementReport;
+      const curStopVal = STATE.aiStopMode === 'FIXED_PCT' ? `FIXED_${STATE.aiStopFixedPct}` : STATE.aiStopMode;
 
       bodyWrap.innerHTML = `
         <div class="bg-terminal-950 border ${cur.directTrigger ? 'border-[#00ff88]/55' : 'border-terminal-800'} rounded-2xl p-3 space-y-2">
@@ -2440,11 +2547,49 @@
             </select>
           </div>
 
+          <!-- Controles de Alavancagem, Stop e 0 a 0 (Break-Even) direto no Ler com IA -->
+          <div class="grid grid-cols-3 gap-1.5 text-[10px]">
+            <div>
+              <span class="text-[9px] text-[#8a8a95] block mb-0.5">Alavancagem</span>
+              <select id="ai-lev-sel" class="w-full bg-terminal-900 border border-terminal-700 rounded-lg px-1.5 py-1 text-white font-bold outline-none">
+                <option value="1" ${STATE.aiLeverage === 1 ? 'selected' : ''}>1x</option>
+                <option value="2" ${STATE.aiLeverage === 2 ? 'selected' : ''}>2x</option>
+                <option value="3" ${STATE.aiLeverage === 3 ? 'selected' : ''}>3x</option>
+                <option value="5" ${STATE.aiLeverage === 5 ? 'selected' : ''}>5x</option>
+                <option value="10" ${STATE.aiLeverage === 10 ? 'selected' : ''}>10x</option>
+                <option value="20" ${STATE.aiLeverage === 20 ? 'selected' : ''}>20x</option>
+              </select>
+            </div>
+            <div>
+              <span class="text-[9px] text-[#8a8a95] block mb-0.5">Stop Loss</span>
+              <select id="ai-stop-sel" class="w-full bg-terminal-900 border border-terminal-700 rounded-lg px-1.5 py-1 text-white font-bold outline-none">
+                <option value="MARGIN_100" ${curStopVal === 'MARGIN_100' ? 'selected' : ''}>100% Marg.</option>
+                <option value="STRUCTURAL" ${curStopVal === 'STRUCTURAL' ? 'selected' : ''}>Estrutural</option>
+                <option value="FIXED_2" ${curStopVal === 'FIXED_2' ? 'selected' : ''}>Fixo 2%</option>
+                <option value="FIXED_3" ${curStopVal === 'FIXED_3' ? 'selected' : ''}>Fixo 3%</option>
+                <option value="FIXED_5" ${curStopVal === 'FIXED_5' ? 'selected' : ''}>Fixo 5%</option>
+                <option value="FIXED_10" ${curStopVal === 'FIXED_10' ? 'selected' : ''}>Fixo 10%</option>
+              </select>
+            </div>
+            <div>
+              <span class="text-[9px] text-[#8a8a95] block mb-0.5">0 a 0 (BE)</span>
+              <select id="ai-be-sel" class="w-full bg-terminal-900 border border-terminal-700 rounded-lg px-1.5 py-1 text-white font-bold outline-none">
+                <option value="5" ${STATE.aiBeTriggerPct === 5 ? 'selected' : ''}>+5% ➔ 0x0</option>
+                <option value="2" ${STATE.aiBeTriggerPct === 2 ? 'selected' : ''}>+2% ➔ 0x0</option>
+                <option value="3" ${STATE.aiBeTriggerPct === 3 ? 'selected' : ''}>+3% ➔ 0x0</option>
+                <option value="8" ${STATE.aiBeTriggerPct === 8 ? 'selected' : ''}>+8% ➔ 0x0</option>
+                <option value="10" ${STATE.aiBeTriggerPct === 10 ? 'selected' : ''}>+10% ➔ 0x0</option>
+                <option value="0" ${STATE.aiBeTriggerPct === 0 ? 'selected' : ''}>Auto Liq1</option>
+                <option value="-1" ${STATE.aiBeTriggerPct === -1 ? 'selected' : ''}>Sem BE</option>
+              </select>
+            </div>
+          </div>
+
           <div class="grid grid-cols-4 gap-1 text-center bg-terminal-900 border border-terminal-800 rounded-xl p-2 text-[10px]">
             <div><span class="text-[9px] text-[#8a8a95] block">Win</span><strong class="${winRateToneText(st.winRate)}">${st.winRate}%</strong></div>
-            <div><span class="text-[9px] text-[#8a8a95] block">Líquido</span><strong class="${signedToneText(st.netReturnPct, 12, 0.5, -0.5, -5)}">${fmtSigned(st.netReturnPct, 1, '%')}</strong></div>
-            <div><span class="text-[9px] text-[#8a8a95] block">OOS 30%</span><strong class="${signedToneText(st.oosNetPct, 4, 0.2, -0.2, -3)}">${fmtSigned(st.oosNetPct, 1, '%')}</strong></div>
-            <div><span class="text-[9px] text-[#8a8a95] block">Maior</span><strong class="${signedToneText(st.maxWavePct, 15, 3, 0, -1)}">+${st.maxWavePct}%</strong></div>
+            <div><span class="text-[9px] text-[#8a8a95] block">${STATE.aiLeverage > 1 ? `ROE ${STATE.aiLeverage}x` : 'Líquido'}</span><strong class="${signedToneText(st.netReturnPct, 25, 1, -1, -15)}">${fmtSigned(st.netReturnPct, 1, '%')}</strong></div>
+            <div><span class="text-[9px] text-[#8a8a95] block">OOS 30%</span><strong class="${signedToneText(st.oosNetPct, 10, 0.5, -0.5, -10)}">${fmtSigned(st.oosNetPct, 1, '%')}</strong></div>
+            <div><span class="text-[9px] text-[#8a8a95] block">Maior</span><strong class="${signedToneText(st.maxWavePct, 30, 5, 0, -1)}">+${st.maxWavePct}%</strong></div>
           </div>
 
           ${rep ? `
@@ -2465,10 +2610,10 @@
 
         ${plan ? `
           <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3 space-y-1.5 text-[10.5px]">
-            <div class="font-extrabold text-white">🎯 PLANO DE SURF (${plan.side})</div>
+            <div class="font-extrabold text-white">🎯 PLANO DE SURF (${plan.side} • ${STATE.aiLeverage}x)</div>
             <div class="flex justify-between"><span class="text-[#8a8a95]">Entrada:</span><strong class="text-white">$${fmtPrice(plan.entry)}</strong></div>
-            <div class="flex justify-between"><span class="text-[#8a8a95]">Stop Estrutural:</span><strong class="sem-bad">$${fmtPrice(plan.stop)}</strong></div>
-            <div class="flex justify-between"><span class="text-[#8a8a95]">🛡️ Liq 1 (25% + BE):</span><strong class="sem-good">$${fmtPrice(plan.liq1)}</strong></div>
+            <div class="flex justify-between"><span class="text-[#8a8a95]">Stop (${plan.stopLabel || 'Estrut.'}):</span><strong class="sem-bad">$${fmtPrice(plan.stop)}</strong></div>
+            <div class="flex justify-between"><span class="text-[#8a8a95]">🛡️ ${plan.liq1Label || 'Liq 1 (BE)'}:</span><strong class="sem-good">$${fmtPrice(plan.liq1)}</strong></div>
             <div class="flex justify-between"><span class="text-[#8a8a95]">🧲 Liq 2 (Pool):</span><strong class="sem-good">$${fmtPrice(plan.liq2)}</strong></div>
             <div class="flex justify-between"><span class="text-[#8a8a95]">🌊 Surf Máximo:</span><strong class="sem-great">$${fmtPrice(plan.target)}</strong></div>
             <div class="flex gap-1.5 pt-2">
@@ -2497,11 +2642,31 @@
         STATE.aiSelectedStratId = ev.target.value;
         runAiAnalysis(false);
       });
+      document.getElementById('ai-lev-sel')?.addEventListener('change', (ev) => {
+        STATE.aiLeverage = Number(ev.target.value) || 10;
+        runAiAnalysis(false);
+      });
+      document.getElementById('ai-stop-sel')?.addEventListener('change', (ev) => {
+        const v = ev.target.value;
+        if (v.startsWith('FIXED_')) { STATE.aiStopMode = 'FIXED_PCT'; STATE.aiStopFixedPct = Number(v.split('_')[1]) || 5; }
+        else { STATE.aiStopMode = v; }
+        runAiAnalysis(false);
+      });
+      document.getElementById('ai-be-sel')?.addEventListener('change', (ev) => {
+        STATE.aiBeTriggerPct = Number(ev.target.value);
+        runAiAnalysis(false);
+      });
       document.getElementById('btn-ai-refine-dna')?.addEventListener('click', () => {
         const eng = window.EncryptosBacktestEngine;
         if (!eng?.refineStrategyDna || !STATE.aiOptResult) return;
+        const activeCfg = {
+          leverage: STATE.aiLeverage,
+          stopMode: STATE.aiStopMode,
+          stopFixedPct: STATE.aiStopFixedPct,
+          beTriggerPct: STATE.aiBeTriggerPct
+        };
         const currentStrat = STATE.aiStrategies.find((s) => s.id === STATE.aiSelectedStratId) || STATE.aiOptResult.best;
-        const res = eng.refineStrategyDna(currentStrat, STATE.aiOptResult.features, STATE.symbol);
+        const res = eng.refineStrategyDna(currentStrat, STATE.aiOptResult.features, STATE.symbol, activeCfg);
         if (!res.ok || !res.refined) {
           showToast(res.reason || 'Estratégia atual já está otimizada!', 'info');
           return;
@@ -2513,7 +2678,7 @@
         STATE.aiSignals = res.refined.signals;
         STATE.aiStats = res.refined.stats;
         STATE.aiCurrent = eng.evaluateLiveStatus(res.refined, STATE.aiOptResult.features, {
-          symbol: STATE.symbol, tf: STATE.tf, mode: STATE.aiMode, walls: STATE.walls, eqhEql: STATE.eqhEql
+          symbol: STATE.symbol, tf: STATE.tf, mode: STATE.aiMode, walls: STATE.walls, eqhEql: STATE.eqhEql, config: activeCfg
         });
         applyChartMarkers();
         renderAiPriceLines();
