@@ -1,6 +1,6 @@
 /**
- * OBSIDIAN TACTICAL HUD & MOTION ENGINE 120FPS — js/obsidian-hud-fx.js (v1.0.0)
- * Zero Build Step | Alta Densidade (~250 linhas) | Safari iOS & Desktop | Zero Risco de Quebra
+ * OBSIDIAN TACTICAL HUD & MOTION ENGINE 120FPS — js/obsidian-hud-fx.js (v1.1.0)
+ * Zero Build Step | Alta Densidade (~310 linhas) | Safari iOS & Desktop | Zero Risco de Quebra
  *
  * O que este micro-módulo entrega nas 3 telas (index.html, chart.html e backtest.html):
  * 1. Acabamento Obsidian Glass + Rim-Light especular 1px (Preto Carbono + Escala Semântica 5 Níveis).
@@ -31,6 +31,10 @@
     const st = document.createElement('style');
     st.id = STYLE_ID;
     st.textContent = `
+      /* Substitui o fallback branco (#e5e7eb) do Tailwind Preflight por Grafite Carbono (#232329) */
+      html :where(*, ::before, ::after) {
+        border-color: #232329;
+      }
       body {
         background-image: radial-gradient(ellipse 80% 45% at 50% -15%, rgba(255,255,255,0.038), transparent 70%);
       }
@@ -127,6 +131,121 @@
         background-image: linear-gradient(90deg, #00ff88 0%, #86efac 50%, #00ff88 100%);
         background-size: 200% 100%;
         animation: eqProgressBeam 1.6s linear infinite;
+      }
+
+      /* Blindagem CSS Nativa do Cabeçalho (evita botão "Colar JSON" quadrado de 3 linhas e padroniza ML) */
+      header:not(#app-header) button[onclick*="handleOneTapClipboard"],
+      header:not(#app-header) #btn-cloud-sync,
+      header:not(#app-header) #btn-real-ml-audit,
+      header:not(#app-header) #btn-supabase-trainer,
+      header:not(#app-header) #btn-context-ml-router,
+      header:not(#app-header) label[for="universalFileInput"],
+      header:not(#app-header) #hdrChartProLink,
+      header:not(#app-header) a[href*="backtest.html"] {
+        flex: 0 0 auto !important;
+        white-space: nowrap !important;
+        height: 34px !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+      }
+      #btn-real-ml-audit, #btn-supabase-trainer {
+        background: #141418 !important;
+        border: 1px solid #32323b !important;
+        color: #e4e4e7 !important;
+      }
+
+      /* Blindagem CSS Nativa dos Cards Top 10 & Scanner (imune ao drop dinâmico do Tailwind CDN no iOS) */
+      @media (max-width: 1023px) {
+        #top10CardsContainer {
+          display: flex !important;
+          flex-wrap: nowrap !important;
+          overflow-x: auto !important;
+          gap: 10px !important;
+          padding-bottom: 8px !important;
+          scroll-snap-type: x mandatory;
+          -webkit-overflow-scrolling: touch;
+        }
+        #top10CardsContainer > div {
+          flex: 0 0 278px !important;
+          width: 278px !important;
+          min-width: 278px !important;
+          max-width: 84vw !important;
+          scroll-snap-align: start;
+        }
+      }
+      #top10CardsContainer > div {
+        background-color: #050506;
+        border-radius: 16px !important;
+        padding: 12px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
+        gap: 10px !important;
+        box-sizing: border-box !important;
+      }
+      #top10CardsContainer > div > .grid-cols-4 {
+        display: grid !important;
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        gap: 4px !important;
+      }
+      #top10CardsContainer > div > .grid-cols-4 > div {
+        background-color: #0c0c0e !important;
+        border: 1px solid #232329 !important;
+        border-radius: 8px !important;
+        padding: 5px 4px !important;
+        text-align: center !important;
+      }
+      #top10CardsContainer > div > div:nth-child(3) {
+        background-color: rgba(12, 12, 14, 0.9) !important;
+        border: 1px solid #232329 !important;
+        border-radius: 12px !important;
+        padding: 8px 10px !important;
+        font-size: 10.5px !important;
+        line-height: 1.4 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 4px !important;
+      }
+      #top10CardsContainer > div > div:nth-child(3) > div {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 6px !important;
+        white-space: nowrap !important;
+      }
+      #top10CardsContainer > div > div:nth-child(3) > div:last-child {
+        border-top: 1px solid #232329 !important;
+        padding-top: 5px !important;
+        margin-top: 2px !important;
+      }
+      #top10CardsContainer > div > div:nth-child(4) {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+      }
+      #top10CardsContainer > div > div:nth-child(4) > button,
+      #top10CardsContainer > div > div:nth-child(4) > a {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        height: 34px !important;
+        padding: 0 10px !important;
+        border-radius: 11px !important;
+        font-size: 11px !important;
+        white-space: nowrap !important;
+      }
+      #scannerMobileCards > div, #results-mobile-cards > div {
+        padding: 12px !important;
+        border-radius: 16px !important;
+      }
+      #scannerMobileCards > div .grid-cols-3 {
+        padding: 8px 10px !important;
+        background-color: #050506 !important;
+        border: 1px solid #232329 !important;
+        border-radius: 12px !important;
       }
 
       @media (prefers-reduced-motion: reduce) {
@@ -283,7 +402,7 @@
   }
 
   root.EncryptosObsidianHUD = {
-    VERSION: '1.0.0',
+    VERSION: '1.1.0',
     refresh: () => CARD_CONTAINERS.forEach((id) => enhanceContainerCards(document.getElementById(id)))
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
