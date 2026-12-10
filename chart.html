@@ -41,10 +41,10 @@
   </script>
   <style>
     :root {
-      --bg-canvas: #090c10;
-      --bg-surface: #11161d;
-      --bg-elevated: #171e28;
-      --border-subtle: #202938;
+      --bg-canvas: #080b0f;
+      --bg-surface: #0e131a;
+      --bg-elevated: #151c26;
+      --border-subtle: #1e2736;
       --text-primary: #edf2f7;
       --text-muted: #7c8b9e;
       --accent-bull: #00d992;
@@ -58,16 +58,84 @@
       color: var(--text-primary);
       margin: 0;
       padding: 0;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
     }
-    .clean-scroll::-webkit-scrollbar { height: 4px; width: 4px; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .clean-scroll { scrollbar-width: thin; scrollbar-color: #222d3d transparent; }
+    .clean-scroll::-webkit-scrollbar { height: 3px; width: 4px; }
     .clean-scroll::-webkit-scrollbar-track { background: transparent; }
-    .clean-scroll::-webkit-scrollbar-thumb { background: #243042; border-radius: 99px; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #222d3d; border-radius: 99px; }
+
+    /* Isolamento de GPU & Layout Containment p/ 60fps constantes no gráfico */
+    #chart-stage {
+      contain: layout paint size;
+      isolation: isolate;
+    }
+    #heatmap-overlay-canvas, #flow-canvas {
+      will-change: contents;
+      transform: translateZ(0);
+    }
+
+    /* Uniformiza automaticamente botões nativos e botões injetados por módulos externos */
+    #app-header .hdr-cluster > button,
+    #app-header .hdr-cluster > a {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      font-size: 10.5px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    #toolbar-row button,
+    #toolbar-row select {
+      height: 25px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      line-height: 1;
+    }
+
+    /* Evita colisão entre a legenda OHLC e o HUD flutuante da Autópsia Forense no iPhone */
+    #eq-neural-hover-pill {
+      top: 6px !important;
+      right: 70px !important;
+      padding: 3px 8px !important;
+      border-radius: 8px !important;
+      font-size: 9.5px !important;
+      backdrop-filter: blur(6px);
+    }
+    #eq-neural-hover-hud {
+      top: 34px !important;
+      right: 68px !important;
+      max-height: calc(100% - 44px);
+      overflow-y: auto;
+    }
+    @media (max-width: 639px) {
+      #eq-neural-hover-pill { top: 34px !important; left: 8px !important; right: auto !important; }
+      #eq-neural-hover-hud { top: 62px !important; left: 8px !important; right: 8px !important; width: auto !important; }
+    }
+
+    /* Modo Zen (Foco Total nos Candles) */
+    body.zen-mode #toolbar-row,
+    body.zen-mode #eassets-drawer,
+    body.zen-mode #flow-panel-wrap,
+    body.zen-mode #eassets-subpanes-wrap {
+      display: none !important;
+    }
+    body.zen-mode #right-sidebar {
+      display: none !important;
+    }
   </style>
 </head>
-<body class="font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none">
+<body class="font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-[#080b0f]">
 
   <!-- TOAST DE NOTIFICAÇÕES -->
-  <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-2 pointer-events-none max-w-xs"></div>
+  <div id="toast-wrap" class="fixed top-12 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs"></div>
 
   <!-- WORKSPACE EXPANDIDO: LABORATÓRIO MACHINE LEARNING MULTI-TF POR VELA -->
   <div id="ml-workspace-modal" class="hidden fixed inset-0 z-50 bg-[#090c10]/95 backdrop-blur-xl flex flex-col overflow-hidden font-mono">
@@ -114,130 +182,150 @@
     </div>
   </div>
 
-  <!-- CABEÇALHO CLEAN UX -->
-  <header class="relative z-40 shrink-0 bg-[#11161d]/95 backdrop-blur-md border-b border-[#202938] px-3 py-2 space-y-2 pt-[max(0.45rem,env(safe-area-inset-top))]">
-    <div class="flex items-center justify-between gap-2 overflow-x-auto clean-scroll">
-      <div class="flex items-center gap-2 min-w-0 shrink-0">
-        <a href="./index.html" title="Voltar ao Terminal" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[11px] font-medium text-[#7c8b9e] hover:text-white transition">
+  <!-- BACKDROP MOBILE DO DRAWER LATERAL -->
+  <div id="sidebar-backdrop" class="hidden lg:hidden fixed inset-0 z-20 bg-black/55 backdrop-blur-[2px] transition-opacity"></div>
+
+  <!-- CABEÇALHO COCKPIT TRADINGVIEW PRO (ULTRA-COMPACTO & ZERO COLISÃO) -->
+  <header id="app-header" class="relative z-40 shrink-0 bg-[#0e131a]/95 backdrop-blur-md border-b border-[#1e2736] px-2 sm:px-3 py-1.5 space-y-1 pt-[max(0.35rem,env(safe-area-inset-top))]">
+    <!-- Linha 1: Ticker Ao Vivo + Clusters de IA, Nuvem & Workspace -->
+    <div class="flex items-center justify-between gap-1.5 overflow-x-auto clean-scroll">
+      <!-- Cluster Esquerdo: Voltar + Busca de Par + Preço Live (Visível no Mobile e PC) -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <a href="./index.html" title="Voltar ao Terminal" class="h-7 px-2 rounded-lg bg-[#151c26] hover:bg-[#1e2736] border border-[#1e2736] text-[11px] font-mono font-bold text-[#7c8b9e] hover:text-white inline-flex items-center justify-center transition">
           ←
         </a>
 
-        <form id="sym-form" class="flex items-center bg-[#090c10] border border-[#202938] focus-within:border-[#38bdf8] rounded-xl p-0.5 transition">
+        <form id="sym-form" class="h-7 flex items-center bg-[#080b0f] border border-[#1e2736] focus-within:border-[#38bdf8] rounded-lg px-1 transition">
           <input id="sym-input" type="text" value="BTCUSDT" autocomplete="off" spellcheck="false"
-            class="w-24 sm:w-28 px-2 py-1 bg-transparent text-xs font-mono font-bold text-white uppercase outline-none select-text" />
-          <button type="submit" class="px-2.5 py-1 rounded-lg bg-[#171e28] hover:bg-[#00d992] hover:text-[#090c10] text-[#edf2f7] font-semibold text-[11px] transition">Ir</button>
+            class="w-[74px] sm:w-24 px-1 bg-transparent text-[11.5px] font-mono font-extrabold text-white uppercase outline-none select-text" />
+          <button type="submit" class="h-5 px-2 rounded bg-[#151c26] hover:bg-[#00d992] hover:text-[#080b0f] text-[#edf2f7] font-mono font-bold text-[10px] transition">Ir</button>
         </form>
 
-        <div class="hidden sm:flex items-baseline gap-2 font-mono pl-1">
-          <strong id="hdr-price" class="text-sm text-white font-bold tracking-tight">$--</strong>
-          <span id="hdr-chg" class="text-[11px] font-semibold text-[#7c8b9e]">--%</span>
+        <div class="flex items-baseline gap-1.5 font-mono tabular-nums px-1.5 py-0.5 rounded-lg bg-[#080b0f]/80 border border-[#1e2736]/70">
+          <strong id="hdr-price" class="text-xs sm:text-[13px] text-white font-extrabold tracking-tight">$--</strong>
+          <span id="hdr-chg" class="text-[10px] font-bold text-[#7c8b9e]">--%</span>
         </div>
 
-        <span id="hdr-btc-badge" class="hidden px-2 py-0.5 rounded-lg bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/30 font-mono text-[10px] font-semibold truncate">
+        <span id="hdr-btc-badge" class="hidden px-1.5 py-0.5 rounded-md bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/30 font-mono text-[9.5px] font-bold truncate">
           Forte vs BTC
         </span>
-        <span id="hdr-cg-badge" class="hidden shrink-0 px-2 py-0.5 rounded-lg bg-[#f5b700]/15 text-[#f5b700] border border-[#f5b700]/30 font-mono text-[10px] font-semibold">
-          CoinGlass
+        <span id="hdr-cg-badge" class="hidden shrink-0 px-1.5 py-0.5 rounded-md bg-[#f5b700]/15 text-[#f5b700] border border-[#f5b700]/30 font-mono text-[9.5px] font-bold">
+          CG
         </span>
-        <span id="hdr-engine-badge" class="shrink-0 px-2 py-0.5 rounded-lg bg-[#171e28] text-[#7c8b9e] border border-[#202938] font-mono text-[10px] font-semibold">
+        <span id="hdr-engine-badge" class="hidden xl:inline-flex shrink-0 px-1.5 py-0.5 rounded-md bg-[#151c26] text-[#7c8b9e] border border-[#1e2736] font-mono text-[9.5px] font-semibold">
           ⚙️ Engine...
         </span>
       </div>
 
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-cloud-sync" type="button" title="Configurar ou sincronizar Timeline &amp; Painel em tempo real na Nuvem" class="px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 font-mono text-[11px] font-extrabold text-[#38bdf8] transition">
-          ☁️ Nuvem
-        </button>
-        <button id="btn-auto-pull-tl" type="button" title="Busca automaticamente o Timeline 1m desta moeda (Nuvem / PC 2º plano / iPhone Bate-Volta)" class="px-2.5 py-1.5 rounded-xl bg-[#f5b700]/15 hover:bg-[#f5b700]/25 border border-[#f5b700]/45 font-mono text-[11px] font-extrabold text-[#f5b700] transition">
-          ⚡ Auto-TL <span id="tl-count-badge" class="text-[#edf2f7]">(0m)</span>
-        </button>
-        <button id="btn-open-eassets-paste" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#38bdf8] transition">
-          eAssets <span id="eassets-count-badge" class="text-[#7c8b9e]">(0)</span>
-        </button>
-        <button id="btn-run-ai" type="button" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] hover:opacity-95 text-[#090c10] font-mono text-[11px] font-extrabold shadow-lg transition">
-          🤖 Ler com IA
-        </button>
-        <button id="btn-open-ai-chat" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#c084fc]/20 hover:bg-[#c084fc]/30 border border-[#c084fc]/50 text-[#e9d5ff] font-mono text-[11px] font-extrabold transition">
-          💬 Chat IA
-        </button>
-        <button id="btn-open-ml-tab" type="button" title="Clique em qualquer candle do gráfico para extrair todos os TFs e alimentar a Machine Learning" class="px-2.5 py-1.5 rounded-xl bg-[#38bdf8]/20 hover:bg-[#38bdf8]/30 border border-[#38bdf8]/50 text-[#38bdf8] font-mono text-[11px] font-extrabold transition">
-          🧬 ML Vela
-        </button>
-        <button id="btn-toggle-ind-drawer" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] font-mono text-[11px] font-semibold text-[#edf2f7] transition">
-          Indicadores ▾
-        </button>
-        <button id="btn-refresh" type="button" title="Atualizar" class="w-8 h-8 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-xs text-[#7c8b9e] hover:text-white transition">
-          ↻
-        </button>
-        <button id="btn-toggle-sidebar" type="button" class="lg:hidden px-2.5 py-1.5 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#202938] text-[11px] font-semibold text-[#f5b700] transition">
-          Painel
-        </button>
+      <!-- Cluster Direito: Inteligência, Nuvem/Feeds e Controle de Layout -->
+      <div class="flex items-center gap-1 shrink-0 font-mono">
+        <!-- Grupo IA (Recebe também 🏆 Melhor TF e 🔬 Prova Real automaticamente) -->
+        <div class="hdr-cluster flex items-center gap-1 bg-[#080b0f]/75 p-0.5 rounded-lg border border-[#1e2736]">
+          <button id="btn-run-ai" type="button" class="bg-gradient-to-r from-[#00d992] to-[#38bdf8] hover:opacity-95 text-[#080b0f] font-extrabold shadow-sm transition">
+            🤖 Ler com IA
+          </button>
+          <button id="btn-open-ai-chat" type="button" class="bg-[#c084fc]/15 hover:bg-[#c084fc]/25 border border-[#c084fc]/45 text-[#e9d5ff] font-extrabold transition">
+            💬 Chat
+          </button>
+          <button id="btn-open-ml-tab" type="button" title="Inspecionar candle Multi-TF & Dataset ML" class="bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/45 text-[#38bdf8] font-extrabold transition">
+            🧬 ML
+          </button>
+        </div>
+
+        <!-- Grupo Dados & Nuvem (Recebe também 🧠 ML e 🗄️ Supabase automaticamente) -->
+        <div class="hdr-cluster flex items-center gap-1 bg-[#080b0f]/75 p-0.5 rounded-lg border border-[#1e2736]">
+          <button id="btn-cloud-sync" type="button" title="Sincronia Nuvem 15s" class="bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/40 font-extrabold text-[#38bdf8] transition">
+            ☁️ Nuvem
+          </button>
+          <button id="btn-auto-pull-tl" type="button" title="Buscar Timeline 1m" class="bg-[#f5b700]/15 hover:bg-[#f5b700]/25 border border-[#f5b700]/40 font-extrabold text-[#f5b700] transition">
+            ⚡ TL <span id="tl-count-badge" class="text-[#edf2f7]">(0m)</span>
+          </button>
+          <button id="btn-open-eassets-paste" type="button" title="Colar JSON ou Timeline eAssets" class="bg-[#151c26] hover:bg-[#1e2736] border border-[#1e2736] font-semibold text-[#38bdf8] transition">
+            eAssets <span id="eassets-count-badge" class="text-[#7c8b9e]">(0)</span>
+          </button>
+        </div>
+
+        <!-- Grupo Workspace: Indicadores, Refresh, Modo Zen & Painel Lateral (PC + Mobile) -->
+        <div class="hdr-cluster flex items-center gap-1 bg-[#080b0f]/75 p-0.5 rounded-lg border border-[#1e2736]">
+          <button id="btn-toggle-ind-drawer" type="button" class="bg-[#151c26] hover:bg-[#1e2736] border border-[#1e2736] font-semibold text-[#edf2f7] transition">
+            Indicadores ▾
+          </button>
+          <button id="btn-zen-mode" type="button" title="Modo Foco / Tela Cheia (Atalho: F)" class="bg-[#151c26] hover:bg-[#1e2736] border border-[#1e2736] font-bold text-[#7c8b9e] hover:text-white transition">
+            ⛶ Zen
+          </button>
+          <button id="btn-refresh" type="button" title="Recarregar Dados" class="bg-[#151c26] hover:bg-[#1e2736] border border-[#1e2736] text-[#7c8b9e] hover:text-white transition">
+            ↻
+          </button>
+          <button id="btn-toggle-sidebar" type="button" title="Mostrar / Recolher Painel Lateral" class="bg-[#151c26] hover:bg-[#1e2736] border border-[#f5b700]/40 font-bold text-[#f5b700] transition">
+            ◫ Painel
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- Linha 2: Timeframes + Camadas + Zoom -->
-    <div class="flex items-center justify-between gap-2 overflow-x-auto pb-0.5 clean-scroll">
-      <div id="tf-bar" class="flex items-center gap-0.5 bg-[#090c10] p-0.5 rounded-xl border border-[#202938] font-mono text-[11px] shrink-0">
-        <button type="button" data-tf="1m" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">1m</button>
-        <button type="button" data-tf="5m" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">5m</button>
-        <button type="button" data-tf="15m" class="px-2.5 py-1 rounded-lg font-bold bg-[#171e28] text-[#00d992] shadow-sm transition">15m</button>
-        <button type="button" data-tf="1h" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">1H</button>
-        <button type="button" data-tf="4h" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">4H</button>
-        <button type="button" data-tf="1d" class="px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition">1D</button>
+    <!-- Linha 2: Barra Tática Compacta (Timeframes + Overlays + Escala/Zoom) -->
+    <div id="toolbar-row" class="flex items-center justify-between gap-1.5 overflow-x-auto clean-scroll pt-0.5">
+      <div id="tf-bar" class="flex items-center gap-0.5 bg-[#080b0f] p-0.5 rounded-lg border border-[#1e2736] font-mono shrink-0">
+        <button type="button" data-tf="1m" class="px-2 rounded font-medium text-[#7c8b9e] hover:text-white transition">1m</button>
+        <button type="button" data-tf="5m" class="px-2 rounded font-medium text-[#7c8b9e] hover:text-white transition">5m</button>
+        <button type="button" data-tf="15m" class="px-2 rounded font-bold bg-[#151c26] text-[#00d992] shadow-sm transition">15m</button>
+        <button type="button" data-tf="1h" class="px-2 rounded font-medium text-[#7c8b9e] hover:text-white transition">1H</button>
+        <button type="button" data-tf="4h" class="px-2 rounded font-medium text-[#7c8b9e] hover:text-white transition">4H</button>
+        <button type="button" data-tf="1d" class="px-2 rounded font-medium text-[#7c8b9e] hover:text-white transition">1D</button>
       </div>
 
-      <div class="flex items-center gap-1.5 shrink-0 text-[11px] font-mono font-medium">
-        <button id="btn-ind-ai" type="button" class="px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
+      <div class="flex items-center gap-1 shrink-0 font-mono font-medium">
+        <button id="btn-ind-ai" type="button" class="px-2 border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition">
           🤖 IA: OFF
         </button>
-        <button id="btn-ind-flip" type="button" title="Plota o Gatilho de Ignição no Início (OI↑ + LSR↓ + TPS/TrdLvl↑ + EXP & EXP_BTC > 0)" class="px-2.5 py-1 rounded-xl border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/45 font-bold transition">
+        <button id="btn-ind-flip" type="button" title="Gatilho de Ignição no Início da Onda" class="px-2 border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/45 font-bold transition">
           🚀 Ignição
         </button>
-        <button id="btn-ind-wyckoff" type="button" class="px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
+        <button id="btn-ind-wyckoff" type="button" class="px-2 border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition">
           Wyckoff
         </button>
-        <button id="btn-ind-liq" type="button" class="px-2.5 py-1 rounded-xl border bg-[#f5b700]/15 text-[#f5b700] border-[#f5b700]/40 font-bold transition">
+        <button id="btn-ind-liq" type="button" class="px-2 border bg-[#f5b700]/15 text-[#f5b700] border-[#f5b700]/40 font-bold transition">
           Heatmap
         </button>
-        <button id="btn-ind-ema" type="button" class="px-2.5 py-1 rounded-xl border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-bold transition">
+        <button id="btn-ind-ema" type="button" class="px-2 border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-bold transition">
           EMAs
         </button>
-        <button id="btn-ind-flow" type="button" class="px-2.5 py-1 rounded-xl border bg-[#818cf8]/15 text-[#818cf8] border-[#818cf8]/40 font-bold transition">
+        <button id="btn-ind-flow" type="button" class="px-2 border bg-[#818cf8]/15 text-[#818cf8] border-[#818cf8]/40 font-bold transition">
           OI/LSR
         </button>
 
-        <div class="w-px h-4 bg-[#202938] mx-0.5"></div>
+        <div class="w-px h-3.5 bg-[#1e2736] mx-0.5"></div>
 
-        <button id="btn-auto-snap" type="button" title="Travar escala automática grudada nos candles" class="px-2.5 py-1 rounded-xl border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition">
+        <button id="btn-auto-snap" type="button" title="Auto-escala vertical grudada nas velas" class="px-2 border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition">
           📌 Auto
         </button>
 
-        <select id="sel-min-wall" class="px-2 py-1 rounded-xl bg-[#090c10] border border-[#202938] text-[11px] font-mono text-[#f5b700] outline-none">
-          <option value="0">Todas</option>
+        <select id="sel-min-wall" title="Filtro mínimo das paredes de liquidez" class="px-1.5 bg-[#080b0f] border border-[#1e2736] font-mono text-[#f5b700] outline-none">
+          <option value="0">Book: Todas</option>
           <option value="50000">&gt; $50K</option>
           <option value="250000">&gt; $250K</option>
           <option value="1000000">&gt; $1M</option>
         </select>
 
-        <div class="flex items-center gap-0.5 bg-[#090c10] p-0.5 rounded-xl border border-[#202938]">
-          <button id="btn-zoom-in" type="button" title="Zoom +" class="px-2 py-0.5 rounded-lg hover:bg-[#171e28] text-white font-bold text-xs">+</button>
-          <button id="btn-zoom-out" type="button" title="Zoom -" class="px-2 py-0.5 rounded-lg hover:bg-[#171e28] text-white font-bold text-xs">−</button>
-          <button id="btn-zoom-reset" type="button" title="Resetar Escala" class="px-2 py-0.5 rounded-lg hover:bg-[#171e28] text-[#38bdf8] font-bold text-xs">⤢</button>
+        <div class="flex items-center bg-[#080b0f] p-0.5 rounded-lg border border-[#1e2736]">
+          <button id="btn-zoom-in" type="button" title="Zoom +" class="px-1.5 hover:bg-[#151c26] text-white font-bold">+</button>
+          <button id="btn-zoom-out" type="button" title="Zoom -" class="px-1.5 hover:bg-[#151c26] text-white font-bold">−</button>
+          <button id="btn-zoom-reset" type="button" title="Resetar Escala (Atalho: Alt+R)" class="px-1.5 hover:bg-[#151c26] text-[#38bdf8] font-bold">⤢</button>
         </div>
       </div>
     </div>
 
     <!-- Gaveta Retrátil dos 11 Indicadores eAssets -->
-    <div id="eassets-drawer" class="hidden pt-2 border-t border-[#202938] flex flex-wrap items-center justify-between gap-2">
-      <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-        <span class="text-[#7c8b9e] mr-1">Exibição:</span>
-        <button id="btn-toggle-subpanes" type="button" class="px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
+    <div id="eassets-drawer" class="hidden pt-1.5 border-t border-[#1e2736] flex flex-wrap items-center justify-between gap-1.5">
+      <div class="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+        <span class="text-[#7c8b9e] mr-0.5">Modo:</span>
+        <button id="btn-toggle-subpanes" type="button" class="px-2 py-0.5 rounded-md border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition">
           Abaixo: OFF
         </button>
-        <button id="btn-toggle-glue" type="button" title="Grudar sinais HFT diretamente nos candles" class="px-2 py-1 rounded-lg border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-semibold transition">
+        <button id="btn-toggle-glue" type="button" title="Grudar sinais HFT diretamente nos candles" class="px-2 py-0.5 rounded-md border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-semibold transition">
           Grudar Candles: ON
         </button>
-        <button id="btn-toggle-hud" type="button" class="px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition">
+        <button id="btn-toggle-hud" type="button" class="px-2 py-0.5 rounded-md border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition">
           HUD: OFF
         </button>
       </div>
@@ -245,26 +333,29 @@
     </div>
   </header>
 
-  <!-- CORPO PRINCIPAL -->
+  <!-- CORPO PRINCIPAL (PALCO DO GRÁFICO GPU-ISOLADO + SIDEBAR RETRÁTIL / BOTTOM-SHEET MOBILE) -->
   <div class="flex-1 min-h-0 flex relative overflow-hidden">
-    <main class="flex-1 min-w-0 flex flex-col bg-[#090c10] overflow-hidden">
-      <!-- Container do Gráfico -->
-      <div class="relative flex-1 min-h-[220px] w-full overflow-hidden">
-        <div id="tv-ohlc-legend" class="pointer-events-none absolute top-2.5 left-3 z-20 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono bg-[#11161d]/80 backdrop-blur-md px-2.5 py-1 rounded-xl border border-[#202938]/80 max-w-[90%]">
-          <span id="leg-sym" class="font-bold text-white">BTCUSDT • 15M</span>
-          <span id="leg-ohlc" class="text-[#7c8b9e]">O:-- H:-- L:-- C:--</span>
-          <span id="leg-ema" class="text-[10px] hidden sm:inline">
-            <span class="text-[#38bdf8]">EMA9</span> · <span class="text-[#c084fc]">EMA21</span>
+    <main class="flex-1 min-w-0 flex flex-col bg-[#080b0f] overflow-hidden">
+      <!-- Palco Principal do Gráfico -->
+      <div id="chart-stage" class="relative flex-1 min-h-[200px] w-full overflow-hidden">
+        <!-- Legenda OHLC Pré-Alocada (Zero innerHTML a 60fps!) -->
+        <div id="tv-ohlc-legend" class="pointer-events-none absolute top-1.5 left-2.5 z-20 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono tabular-nums bg-[#0e131a]/85 backdrop-blur-md px-2 py-0.5 rounded-lg border border-[#1e2736]/80 max-w-[calc(100%-82px)] sm:max-w-[68%]">
+          <span id="leg-sym" class="font-extrabold text-white">BTCUSDT • 15M</span>
+          <span id="leg-ohlc" class="text-[#7c8b9e]">
+            O:<span id="leg-o">--</span> H:<span id="leg-h">--</span> L:<span id="leg-l">--</span> C:<span id="leg-c">--</span>
+          </span>
+          <span id="leg-ema" class="text-[9.5px] hidden md:inline">
+            <span class="text-[#38bdf8]">EMA9</span>·<span class="text-[#c084fc]">EMA21</span>
           </span>
         </div>
 
-        <div id="eassets-chart-hud" class="hidden pointer-events-none absolute top-11 left-3 z-20 flex flex-col gap-1 max-w-[90%] sm:max-w-[520px] font-mono text-[10px]"></div>
+        <div id="eassets-chart-hud" class="hidden pointer-events-none absolute top-9 left-2.5 z-20 flex flex-col gap-1 max-w-[90%] sm:max-w-[520px] font-mono text-[10px]"></div>
 
-        <div id="chart-loading-pill" class="hidden pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 rounded-xl bg-[#11161d]/90 border border-[#38bdf8]/40 font-mono text-[11px] text-[#38bdf8]">
+        <div id="chart-loading-pill" class="hidden pointer-events-none absolute bottom-2.5 left-2.5 z-20 px-2.5 py-1 rounded-lg bg-[#0e131a]/95 border border-[#38bdf8]/40 font-mono text-[10.5px] text-[#38bdf8] shadow-lg">
           Carregando candles e liquidez...
         </div>
 
-        <div id="ai-verdict-pill" class="hidden pointer-events-none absolute bottom-3 right-20 z-20 px-2.5 py-1 rounded-xl bg-[#11161d]/90 backdrop-blur-md border border-[#202938] font-mono text-[10px] text-[#edf2f7] shadow-lg max-w-[74%] truncate">
+        <div id="ai-verdict-pill" class="hidden pointer-events-none absolute bottom-2.5 left-2.5 z-20 px-2.5 py-1 rounded-lg bg-[#0e131a]/92 backdrop-blur-md border border-[#1e2736] font-mono text-[10px] text-[#edf2f7] shadow-lg max-w-[78%] truncate">
           IA: Pronta
         </div>
 
@@ -273,44 +364,50 @@
       </div>
 
       <!-- SUB-PAINÉIS INDEPENDENTES SINCRONIZADOS -->
-      <div id="eassets-subpanes-wrap" class="hidden shrink-0 max-h-[34vh] overflow-y-auto clean-scroll bg-[#090c10] border-t border-[#202938] divide-y divide-[#202938]"></div>
+      <div id="eassets-subpanes-wrap" class="hidden shrink-0 max-h-[30vh] overflow-y-auto clean-scroll bg-[#080b0f] border-t border-[#1e2736] divide-y divide-[#1e2736]"></div>
 
-      <!-- PAINEL FLUXO OI × LSR × VOLUME -->
-      <div id="flow-panel-wrap" class="shrink-0 h-[108px] bg-[#11161d] border-t border-[#202938] px-3 py-1.5 flex flex-col gap-1">
+      <!-- FAIXA RETRÁTIL FLUXO OI × LSR × VOLUME -->
+      <div id="flow-panel-wrap" class="shrink-0 h-[78px] sm:h-[92px] bg-[#0e131a] border-t border-[#1e2736] px-2.5 py-1 flex flex-col gap-1 transition-all duration-150">
         <div class="flex items-center justify-between gap-2 font-mono text-[10px]">
-          <span id="flow-diagnosis" class="font-semibold text-[#edf2f7] truncate">Carregando OI &amp; LSR...</span>
-          <div class="flex items-center gap-3 shrink-0 text-[#7c8b9e]">
+          <button id="btn-collapse-flow" type="button" title="Minimizar / Expandir gráfico OI × LSR" class="flex items-center gap-1.5 min-w-0 text-left hover:opacity-90">
+            <span id="flow-collapse-icon" class="text-[#38bdf8] font-bold">▾</span>
+            <span id="flow-diagnosis" class="font-semibold text-[#edf2f7] truncate">Carregando OI &amp; LSR...</span>
+          </button>
+          <div class="flex items-center gap-2.5 shrink-0 text-[#7c8b9e] text-[9.5px]">
             <span><strong class="text-[#00d992]">━</strong> OI</span>
             <span><strong class="text-[#ff4d6d]">━</strong> LSR</span>
             <span><strong class="text-[#38bdf8]">▮</strong> Vol</span>
           </div>
         </div>
-        <div class="flex-1 min-h-0 w-full rounded-xl bg-[#090c10] border border-[#202938]/70 overflow-hidden relative">
+        <div id="flow-canvas-box" class="flex-1 min-h-0 w-full rounded-lg bg-[#080b0f] border border-[#1e2736]/70 overflow-hidden relative">
           <canvas id="flow-canvas" class="block w-full h-full"></canvas>
         </div>
       </div>
     </main>
 
-    <!-- PAINEL LATERAL DIREITO -->
-    <aside id="right-sidebar" class="hidden lg:flex flex-col w-full sm:w-[355px] lg:w-[345px] xl:w-[375px] shrink-0 bg-[#11161d] border-l border-[#202938] overflow-hidden z-30 fixed lg:static inset-y-0 right-0 shadow-2xl lg:shadow-none">
-      <div class="flex items-center justify-between px-2.5 py-2.5 border-b border-[#202938]">
+    <!-- PAINEL LATERAL DIREITO (RETRÁTIL NO PC & BOTTOM-SHEET ERGONÔMICO NO IPHONE) -->
+    <aside id="right-sidebar" class="hidden lg:flex flex-col w-full lg:w-[340px] xl:w-[368px] h-[64dvh] lg:h-auto shrink-0 bg-[#0e131a] border-t lg:border-t-0 lg:border-l border-[#1e2736] rounded-t-2xl lg:rounded-none overflow-hidden z-30 fixed lg:static inset-x-0 bottom-0 lg:inset-auto shadow-[0_-16px_40px_rgba(0,0,0,0.75)] lg:shadow-none pb-[env(safe-area-inset-bottom)] lg:pb-0">
+      <div class="flex items-center justify-between px-2.5 py-2 border-b border-[#1e2736] bg-[#121821]/80">
         <div class="flex items-center gap-1 font-mono text-[10.5px] font-semibold overflow-x-auto clean-scroll">
-          <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992]">🚀 IA</button>
+          <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992] font-bold">🚀 IA</button>
           <button type="button" data-side-tab="chat" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#e9d5ff] hover:text-white">💬 Chat</button>
           <button type="button" data-side-tab="ml" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#38bdf8] hover:text-white">🧬 ML</button>
-          <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Heatmap</button>
-          <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Ignições</button>
+          <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Book</button>
+          <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Sinais</button>
           <button type="button" data-side-tab="watchlist" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#7c8b9e] hover:text-white">Lista</button>
         </div>
-        <button id="btn-close-sidebar" type="button" class="lg:hidden shrink-0 w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] text-xs font-bold ml-1">✕</button>
+        <div class="flex items-center gap-1 shrink-0 ml-1">
+          <button id="btn-expand-sidebar-mobile" type="button" title="Alternar altura 64% / 92% no celular" class="lg:hidden w-7 h-6 rounded-md bg-[#151c26] text-[#38bdf8] text-[11px] font-bold">⤢</button>
+          <button id="btn-close-sidebar" type="button" title="Recolher Painel" class="w-7 h-6 rounded-md bg-[#151c26] hover:bg-[#1e2736] text-[#7c8b9e] hover:text-white text-xs font-bold">✕</button>
+        </div>
       </div>
 
-      <div id="side-panel-ai" class="flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
+      <div id="side-panel-ai" class="flex-1 overflow-y-auto clean-scroll p-2.5 space-y-2.5 font-mono text-[11px]"></div>
       <div id="side-panel-chat" class="hidden flex-1 min-h-0 flex flex-col overflow-hidden font-mono text-[11px]"></div>
-      <div id="side-panel-ml" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
-      <div id="side-panel-walls" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-3 font-mono text-[11px]"></div>
-      <div id="side-panel-signals" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2.5 font-mono text-[11px]"></div>
-      <div id="side-panel-watchlist" class="hidden flex-1 overflow-y-auto clean-scroll p-3 space-y-2 font-mono text-[11px]"></div>
+      <div id="side-panel-ml" class="hidden flex-1 overflow-y-auto clean-scroll p-2.5 space-y-2.5 font-mono text-[11px]"></div>
+      <div id="side-panel-walls" class="hidden flex-1 overflow-y-auto clean-scroll p-2.5 space-y-2.5 font-mono text-[11px]"></div>
+      <div id="side-panel-signals" class="hidden flex-1 overflow-y-auto clean-scroll p-2.5 space-y-2 font-mono text-[11px]"></div>
+      <div id="side-panel-watchlist" class="hidden flex-1 overflow-y-auto clean-scroll p-2.5 space-y-2 font-mono text-[11px]"></div>
     </aside>
   </div>
 
@@ -428,6 +525,10 @@
       showLiquidity: true,
       showEma: true,
       showFlow: true,
+      flowCollapsed: false,
+      zenMode: false,
+      sidebarDesktopOpen: true,
+      mobileSheetTall: false,
       showSubPanes: false,
       glueToCandles: true,
       autoSnap: true,
@@ -447,6 +548,8 @@
       candles: [],
       btcCandles: [],
       walls: [],
+      sortedWalls: [],
+      maxSortedWallUsd: 1,
       cgPack: null,
       fundingRate: null,
       eassetsMap: {},
@@ -458,7 +561,7 @@
       isSyncingRange: false,
       markers: [],
 
-      // Resultado da IA v3.7 + Neural 16D
+      // Resultado da IA v3.9 + Neural 16D
       aiOptResult: null,
       aiSignals: [],
       aiStrategies: [],
@@ -474,6 +577,8 @@
       btcHigherLow: false,
       watchlist: safeLsGet('eq_tv_watchlist', [...DEFAULT_WL]),
       ws: null,
+      wsIsSpot: false,
+      abortCtrl: null,
       loadSeq: 0,
 
       // Estado do Inspetor Multi-TF por Vela & Machine Learning
@@ -486,6 +591,45 @@
       mlDataset: safeLsGet(ML_DATASET_KEY, []),
       mlModel: safeLsGet(ML_MODEL_KEY, null)
     };
+
+    /* Cache de Referências DOM & Scheduler 60fps (Zero reflow / Zero innerHTML em hot-paths) */
+    const DOM = {};
+    const PERF = {
+      chartW: 0,
+      chartH: 0,
+      heatmapCtx: null,
+      flowCtx: null,
+      wsPendingBar: null,
+      wsRaf: 0,
+      resizeRaf: 0,
+      rangeRaf: 0,
+      flowRaf: 0,
+      lastDomTickTs: 0,
+      lastHoverTime: null,
+      lastHdrPriceTxt: '',
+      lastHdrChgTxt: '',
+      lastLegSymTxt: ''
+    };
+
+    function cacheDomRefs() {
+      DOM.mount = document.getElementById('tv-chart-mount');
+      DOM.stage = document.getElementById('chart-stage');
+      DOM.heatmapCanvas = document.getElementById('heatmap-overlay-canvas');
+      DOM.flowWrap = document.getElementById('flow-panel-wrap');
+      DOM.flowCanvasBox = document.getElementById('flow-canvas-box');
+      DOM.flowCanvas = document.getElementById('flow-canvas');
+      DOM.flowDiag = document.getElementById('flow-diagnosis');
+      DOM.hdrPrice = document.getElementById('hdr-price');
+      DOM.hdrChg = document.getElementById('hdr-chg');
+      DOM.legSym = document.getElementById('leg-sym');
+      DOM.legOhlc = document.getElementById('leg-ohlc');
+      DOM.legO = document.getElementById('leg-o');
+      DOM.legH = document.getElementById('leg-h');
+      DOM.legL = document.getElementById('leg-l');
+      DOM.legC = document.getElementById('leg-c');
+      DOM.sidebar = document.getElementById('right-sidebar');
+      DOM.backdrop = document.getElementById('sidebar-backdrop');
+    }
 
     function showToast(msg, tone = 'info') {
       const wrap = document.getElementById('toast-wrap');
@@ -530,34 +674,34 @@
         navigator.clipboard.writeText(text).then(() => showToast(okMsg, 'ok')).catch(fb);
       } else fb();
     }
+      document.getElementById('btn-cloud-sync')?.addEventListener('click', async () => {
+        if (window.EncryptosCloudSync?.openCloudModal) {
+          window.EncryptosCloudSync.openCloudModal();
+          return;
+        }
 
-    async function fetchJson(url) {
-      try {
-        const res = await fetch(url);
-        return res.ok ? await res.json() : null;
-      } catch (_) { return null; }
-    }
+        showToast('⏳ Carregando módulo js/cloud-sync.js...', 'info');
+        const loaded = await new Promise((resolve) => {
+          const existing = document.querySelector('script[data-eq-cloud-loader="1"]');
+          if (existing) {
+            setTimeout(() => resolve(Boolean(window.EncryptosCloudSync?.openCloudModal)), 800);
+            return;
+          }
+          const sc = document.createElement('script');
+          sc.src = `./js/cloud-sync.js?v=2.7.2&t=${Date.now()}`;
+          sc.async = true;
+          sc.setAttribute('data-eq-cloud-loader', '1');
+          sc.onload = () => setTimeout(() => resolve(Boolean(window.EncryptosCloudSync?.openCloudModal)), 120);
+          sc.onerror = () => resolve(false);
+          (document.head || document.documentElement).appendChild(sc);
+        });
 
-    function isTvLibValid() {
-      return Boolean(window.LightweightCharts && typeof window.LightweightCharts.createChart === 'function');
-    }
+        if (loaded && window.EncryptosCloudSync?.openCloudModal) {
+          window.EncryptosCloudSync.openCloudModal();
+          return;
+        }
 
-    function loadScriptTag(src, timeoutMs = 7500) {
-      return new Promise((resolve) => {
-        let settled = false;
-        const done = (ok) => {
-          if (settled) return;
-          settled = true;
-          resolve(ok);
-        };
-        const timer = setTimeout(() => done(isTvLibValid()), timeoutMs);
-        const sc = document.createElement('script');
-        sc.src = src;
-        sc.async = true;
-        sc.crossOrigin = 'anonymous';
-        sc.onload = () => { clearTimeout(timer); done(isTvLibValid()); };
-        sc.onerror = () => { clearTimeout(timer); done(false); };
-        document.head.appendChild(sc);
+        openFallbackCloudSyncModal();
       });
     }
 
@@ -860,16 +1004,17 @@
     }
 
     /* ---------------------------------------------------------------------
-     * B. GRÁFICO TRADINGVIEW, EMAS, LEGENDA E EVENTOS DE CANDLE
+     * B. GRÁFICO TRADINGVIEW 60FPS, EMAS, LEGENDA ZERO-GC E EVENTOS
      * --------------------------------------------------------------------- */
     function calcEma(candles, period) {
       if (!candles || !candles.length) return [];
       const k = 2 / (period + 1);
-      const out = [];
+      const len = candles.length;
+      const out = new Array(len);
       let ema = candles[0].close;
-      for (let i = 0; i < candles.length; i++) {
+      for (let i = 0; i < len; i++) {
         ema = i === 0 ? candles[i].close : candles[i].close * k + ema * (1 - k);
-        out.push({ time: candles[i].time, value: Number(ema.toPrecision(7)) });
+        out[i] = { time: candles[i].time, value: Number(ema.toPrecision(7)) };
       }
       return out;
     }
@@ -886,65 +1031,104 @@
     }
 
     function updateOhlcLegend(bar) {
-      const symEl = document.getElementById('leg-sym');
-      const ohlcEl = document.getElementById('leg-ohlc');
-      if (symEl) symEl.textContent = `${STATE.symbol} • ${STATE.tf.toUpperCase()}`;
-      if (!ohlcEl || !bar) return;
+      const symTxt = `${STATE.symbol} • ${STATE.tf.toUpperCase()}`;
+      if (DOM.legSym && PERF.lastLegSymTxt !== symTxt) {
+        PERF.lastLegSymTxt = symTxt;
+        DOM.legSym.textContent = symTxt;
+      }
+      if (!bar || !DOM.legO) return;
       const bull = bar.close >= bar.open;
-      const col = bull ? 'text-[#00d992]' : 'text-[#ff4d6d]';
-      ohlcEl.innerHTML =
-        `O:<span class="${col}">${fmtPrice(bar.open)}</span> ` +
-        `H:<span class="${col}">${fmtPrice(bar.high)}</span> ` +
-        `L:<span class="${col}">${fmtPrice(bar.low)}</span> ` +
-        `C:<span class="${col}">${fmtPrice(bar.close)}</span>`;
+      if (DOM.legOhlc) {
+        DOM.legOhlc.className = bull ? 'text-[#00d992]' : 'text-[#ff4d6d]';
+      }
+      DOM.legO.textContent = fmtPrice(bar.open);
+      DOM.legH.textContent = fmtPrice(bar.high);
+      DOM.legL.textContent = fmtPrice(bar.low);
+      DOM.legC.textContent = fmtPrice(bar.close);
     }
 
     function updateHeaderPrice() {
-      if (!STATE.candles.length) return;
-      const last = STATE.candles[STATE.candles.length - 1];
-      const ref = STATE.candles[Math.max(0, STATE.candles.length - 25)].open || last.open;
+      const len = STATE.candles.length;
+      if (!len) return;
+      const last = STATE.candles[len - 1];
+      const ref = STATE.candles[Math.max(0, len - 25)].open || last.open;
       const pct = ((last.close - ref) / Math.max(1e-9, ref)) * 100;
-      const pEl = document.getElementById('hdr-price');
-      const cEl = document.getElementById('hdr-chg');
-      if (pEl) pEl.textContent = '$' + fmtPrice(last.close);
-      if (cEl) {
-        cEl.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
-        cEl.className = `text-[11px] font-semibold ${pct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}`;
+      const pTxt = '$' + fmtPrice(last.close);
+      const cTxt = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+
+      if (DOM.hdrPrice && PERF.lastHdrPriceTxt !== pTxt) {
+        PERF.lastHdrPriceTxt = pTxt;
+        DOM.hdrPrice.textContent = pTxt;
+      }
+      if (DOM.hdrChg && PERF.lastHdrChgTxt !== cTxt) {
+        PERF.lastHdrChgTxt = cTxt;
+        DOM.hdrChg.textContent = cTxt;
+        DOM.hdrChg.className = `text-[10px] font-bold ${pct >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}`;
       }
     }
 
+    function syncChartDimensionsNow() {
+      const stage = DOM.stage || DOM.mount?.parentElement;
+      if (!stage || !STATE.chart) return;
+      const w = stage.clientWidth;
+      const h = stage.clientHeight;
+      if (w > 0 && h > 0 && (w !== PERF.chartW || h !== PERF.chartH)) {
+        PERF.chartW = w;
+        PERF.chartH = h;
+        STATE.chart.applyOptions({ width: w, height: h });
+        if (STATE.subCharts.size > 0) {
+          const wrapW = document.getElementById('eassets-subpanes-wrap')?.clientWidth || w;
+          STATE.subCharts.forEach((entry) => {
+            try { entry.chart.applyOptions({ width: Math.max(260, wrapW) }); } catch (_) {}
+          });
+        }
+        drawHeatmapOverlay();
+      }
+      scheduleFlowDraw();
+    }
+
+    function scheduleChartResize() {
+      if (PERF.resizeRaf) cancelAnimationFrame(PERF.resizeRaf);
+      PERF.resizeRaf = requestAnimationFrame(() => {
+        PERF.resizeRaf = 0;
+        syncChartDimensionsNow();
+      });
+    }
+
     function initChart() {
-      const mountEl = document.getElementById('tv-chart-mount');
+      const mountEl = DOM.mount || document.getElementById('tv-chart-mount');
       if (!mountEl || !window.LightweightCharts) return;
 
-      const rect = mountEl.parentElement.getBoundingClientRect();
-      const initW = Math.max(300, mountEl.clientWidth || rect.width || window.innerWidth);
-      const initH = Math.max(240, mountEl.clientHeight || rect.height || 380);
+      const stage = DOM.stage || mountEl.parentElement;
+      const initW = Math.max(300, stage.clientWidth || window.innerWidth);
+      const initH = Math.max(200, stage.clientHeight || 380);
+      PERF.chartW = initW;
+      PERF.chartH = initH;
 
       STATE.chart = window.LightweightCharts.createChart(mountEl, {
         width: initW,
         height: initH,
         layout: {
-          background: { color: '#090c10' },
+          background: { color: '#080b0f' },
           textColor: '#7c8b9e',
           fontFamily: '"JetBrains Mono", monospace',
-          fontSize: 11
+          fontSize: 10.5
         },
         grid: {
-          vertLines: { color: 'rgba(32, 41, 56, 0.35)' },
-          horzLines: { color: 'rgba(32, 41, 56, 0.35)' }
+          vertLines: { color: 'rgba(30, 39, 54, 0.32)' },
+          horzLines: { color: 'rgba(30, 39, 54, 0.32)' }
         },
         crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
         rightPriceScale: {
-          borderColor: '#202938',
+          borderColor: '#1e2736',
           autoScale: STATE.autoSnap,
-          scaleMargins: { top: 0.12, bottom: 0.22 }
+          scaleMargins: { top: 0.10, bottom: 0.18 }
         },
         timeScale: {
-          borderColor: '#202938',
+          borderColor: '#1e2736',
           timeVisible: true,
           secondsVisible: false,
-          rightOffset: 8
+          rightOffset: 7
         },
         handleScroll: {
           mouseWheel: true,
@@ -972,34 +1156,38 @@
         priceScaleId: ''
       });
       STATE.volumeSeries.priceScale().applyOptions({
-        scaleMargins: { top: 0.82, bottom: 0 }
+        scaleMargins: { top: 0.84, bottom: 0 }
       });
 
       STATE.ema9Series = STATE.chart.addLineSeries({
         color: '#38bdf8',
-        lineWidth: 1.4,
+        lineWidth: 1.3,
         priceLineVisible: false,
         lastValueVisible: false
       });
 
       STATE.ema21Series = STATE.chart.addLineSeries({
         color: '#c084fc',
-        lineWidth: 1.4,
+        lineWidth: 1.3,
         priceLineVisible: false,
         lastValueVisible: false
       });
 
+      // Crosshair Memoizado por Candle: corta 95% de trabalho redundante no movimento do mouse/dedo!
       STATE.chart.subscribeCrosshairMove((param) => {
+        const t = param && param.time ? Number(param.time) : null;
+        if (t === PERF.lastHoverTime) return;
+        PERF.lastHoverTime = t;
+
         window.dispatchEvent(new CustomEvent('eq:main-chart-hover', { detail: param || null }));
-        if (!param || !param.time) {
+        if (!t) {
           const last = STATE.candles[STATE.candles.length - 1];
           if (last) updateOhlcLegend(last);
           return;
         }
         const bar = param.seriesData.get(STATE.candleSeries);
         if (bar) updateOhlcLegend(bar);
-        updateSubPanesReadoutAtTime(param.time);
-        scheduleHeatmapDraw();
+        updateSubPanesReadoutAtTime(t);
       });
 
       STATE.chart.subscribeClick((param) => {
@@ -1013,43 +1201,40 @@
 
       STATE.chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
         scheduleHeatmapDraw();
-        if (STATE.isSyncingRange || !range) return;
-        STATE.isSyncingRange = true;
-        STATE.subCharts.forEach((entry) => {
-          try { entry.chart.timeScale().setVisibleLogicalRange(range); } catch (_) {}
+        if (STATE.isSyncingRange || !range || !STATE.subCharts.size) return;
+        if (PERF.rangeRaf) cancelAnimationFrame(PERF.rangeRaf);
+        PERF.rangeRaf = requestAnimationFrame(() => {
+          PERF.rangeRaf = 0;
+          STATE.isSyncingRange = true;
+          STATE.subCharts.forEach((entry) => {
+            try { entry.chart.timeScale().setVisibleLogicalRange(range); } catch (_) {}
+          });
+          STATE.isSyncingRange = false;
         });
-        STATE.isSyncingRange = false;
       });
 
+      // Redesenha o Heatmap somente durante zoom, roda ou arraste vertical de escala
       mountEl.addEventListener('wheel', scheduleHeatmapDraw, { passive: true });
       mountEl.addEventListener('pointermove', (ev) => {
         if (ev.buttons > 0) scheduleHeatmapDraw();
       }, { passive: true });
+      mountEl.addEventListener('touchmove', scheduleHeatmapDraw, { passive: true });
 
       if (typeof ResizeObserver !== 'undefined') {
-        new ResizeObserver(() => {
-          const r = mountEl.parentElement.getBoundingClientRect();
-          const w = Math.floor(r.width);
-          const h = Math.floor(r.height);
-          if (STATE.chart && w > 0 && h > 0) {
-            STATE.chart.applyOptions({ width: w, height: h });
-            scheduleHeatmapDraw();
-          }
-          drawFlowCanvas();
-        }).observe(mountEl.parentElement);
+        new ResizeObserver(scheduleChartResize).observe(stage);
       }
     }
 
     /* ---------------------------------------------------------------------
-     * C. LIQUIDEZ MULTI-CORRETORAS + MAPA DE CALOR HD SOBREPOSTO
+     * C. LIQUIDEZ MULTI-CORRETORAS + HEATMAP HD ZERO-REFLOW A 60FPS
      * --------------------------------------------------------------------- */
-    async function fetchMultiExchangeLiquidity(sym, refPrice) {
+    async function fetchMultiExchangeLiquidity(sym, refPrice, signal) {
       const base = sym.replace(/(USDT|USDC)$/, '');
       const [binPerp, binSpot, bybit, okx] = await Promise.all([
-        fetchJson(`https://fapi.binance.com/fapi/v1/depth?symbol=${sym}&limit=1000`),
-        fetchJson(`https://api.binance.com/api/v3/depth?symbol=${sym}&limit=5000`),
-        fetchJson(`https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${sym}&limit=200`),
-        fetchJson(`https://www.okx.com/api/v5/market/books?instId=${base}-USDT-SWAP&sz=400`)
+        fetchJson(`https://fapi.binance.com/fapi/v1/depth?symbol=${sym}&limit=1000`, signal),
+        fetchJson(`https://api.binance.com/api/v3/depth?symbol=${sym}&limit=5000`, signal),
+        fetchJson(`https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${sym}&limit=200`, signal),
+        fetchJson(`https://www.okx.com/api/v5/market/books?instId=${base}-USDT-SWAP&sz=400`, signal)
       ]);
 
       const step = refPrice * 0.004;
@@ -1059,7 +1244,8 @@
 
       const ingest = (levels, side, tag) => {
         if (!Array.isArray(levels)) return;
-        for (const lv of levels) {
+        for (let i = 0; i < levels.length; i++) {
+          const lv = levels[i];
           const p = parseFloat(lv[0]);
           const q = parseFloat(lv[1]);
           if (!Number.isFinite(p) || !Number.isFinite(q) || p < minP || p > maxP) continue;
@@ -1107,87 +1293,103 @@
       return out;
     }
 
+    function rebuildSortedWallsCache() {
+      const filtered = STATE.walls.filter((w) => w.usd >= STATE.minWallUsd);
+      let maxU = 1;
+      for (let i = 0; i < filtered.length; i++) {
+        if (filtered[i].usd > maxU) maxU = filtered[i].usd;
+      }
+      STATE.maxSortedWallUsd = maxU;
+      STATE.sortedWalls = filtered.sort((a, b) => a.usd - b.usd).map((w) => ({
+        ...w,
+        ratio: Math.min(1, Math.pow(w.usd / maxU, 0.58)),
+        lbl: `${fmtUsd(w.usd)} · ${w.mkt}`
+      }));
+      return filtered;
+    }
+
     function scheduleHeatmapDraw() {
-      if (STATE.heatmapRaf) cancelAnimationFrame(STATE.heatmapRaf);
-      STATE.heatmapRaf = requestAnimationFrame(drawHeatmapOverlay);
+      if (STATE.heatmapRaf) return;
+      STATE.heatmapRaf = requestAnimationFrame(() => {
+        STATE.heatmapRaf = 0;
+        drawHeatmapOverlay();
+      });
     }
 
     function drawHeatmapOverlay() {
-      const canvas = document.getElementById('heatmap-overlay-canvas');
-      const mountEl = document.getElementById('tv-chart-mount');
-      if (!canvas || !mountEl) return;
+      const canvas = DOM.heatmapCanvas || document.getElementById('heatmap-overlay-canvas');
+      if (!canvas) return;
 
-      const w = mountEl.clientWidth || 320;
-      const h = mountEl.clientHeight || 300;
+      const w = PERF.chartW || DOM.mount?.clientWidth || 320;
+      const h = PERF.chartH || DOM.mount?.clientHeight || 300;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
 
-      const ctx = canvas.getContext('2d');
+      const ctx = PERF.heatmapCtx || (PERF.heatmapCtx = canvas.getContext('2d'));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      if (!STATE.showLiquidity || !STATE.candleSeries || !STATE.walls.length) return;
-      const filtered = STATE.walls.filter((wall) => wall.usd >= STATE.minWallUsd);
-      if (!filtered.length) return;
+      if (!STATE.showLiquidity || !STATE.candleSeries || !STATE.sortedWalls.length) return;
 
-      const maxUsd = Math.max(...filtered.map((wall) => wall.usd), 1);
-      const axisReserve = 66;
+      const axisReserve = 64;
       const plotW = Math.max(80, w - axisReserve);
-      const profileMaxW = Math.min(110, plotW * 0.24);
+      const profileMaxW = Math.min(104, plotW * 0.22);
       const usedLabelYs = [];
-      const sorted = [...filtered].sort((a, b) => a.usd - b.usd);
+      const sorted = STATE.sortedWalls;
+      ctx.font = '600 9.5px "JetBrains Mono", monospace';
 
-      for (const wall of sorted) {
+      for (let i = 0; i < sorted.length; i++) {
+        const wall = sorted[i];
         const y = STATE.candleSeries.priceToCoordinate(wall.price);
-        if (y === null || y < 8 || y > h - 26) continue;
+        if (y === null || y < 6 || y > h - 24) continue;
 
-        const ratio = Math.min(1, Math.pow(wall.usd / maxUsd, 0.58));
+        const ratio = wall.ratio;
         const isAsk = wall.side === 'ASK';
         const isMega = ratio >= 0.72;
-        const bandH = Math.max(4, Math.min(16, 4 + ratio * 12));
+        const bandH = Math.max(3.5, Math.min(15, 3.5 + ratio * 11.5));
 
-        const grad = ctx.createLinearGradient(0, y, plotW, y);
-        if (isMega) {
-          grad.addColorStop(0, 'rgba(245, 183, 0, 0.04)');
-          grad.addColorStop(0.55, 'rgba(245, 183, 0, 0.14)');
-          grad.addColorStop(1, 'rgba(250, 204, 21, 0.34)');
-        } else if (isAsk) {
-          grad.addColorStop(0, 'rgba(255, 77, 109, 0.02)');
-          grad.addColorStop(0.6, `rgba(255, 77, 109, ${(0.06 + ratio * 0.12).toFixed(3)})`);
-          grad.addColorStop(1, `rgba(255, 77, 109, ${(0.14 + ratio * 0.20).toFixed(3)})`);
+        // Faixa térmica otimizada sem alocação pesada desnecessária em paredes fracas
+        if (isMega || ratio >= 0.38) {
+          const grad = ctx.createLinearGradient(0, 0, plotW, 0);
+          if (isMega) {
+            grad.addColorStop(0, 'rgba(245, 183, 0, 0.03)');
+            grad.addColorStop(0.6, 'rgba(245, 183, 0, 0.13)');
+            grad.addColorStop(1, 'rgba(250, 204, 21, 0.32)');
+          } else if (isAsk) {
+            grad.addColorStop(0, 'rgba(255, 77, 109, 0.02)');
+            grad.addColorStop(1, `rgba(255, 77, 109, ${(0.14 + ratio * 0.18).toFixed(2)})`);
+          } else {
+            grad.addColorStop(0, 'rgba(0, 217, 146, 0.02)');
+            grad.addColorStop(1, `rgba(0, 217, 146, ${(0.14 + ratio * 0.18).toFixed(2)})`);
+          }
+          ctx.fillStyle = grad;
         } else {
-          grad.addColorStop(0, 'rgba(0, 217, 146, 0.02)');
-          grad.addColorStop(0.6, `rgba(0, 217, 146, ${(0.06 + ratio * 0.12).toFixed(3)})`);
-          grad.addColorStop(1, `rgba(0, 217, 146, ${(0.14 + ratio * 0.20).toFixed(3)})`);
+          ctx.fillStyle = isAsk ? 'rgba(255, 77, 109, 0.07)' : 'rgba(0, 217, 146, 0.07)';
         }
-
-        ctx.fillStyle = grad;
         ctx.fillRect(0, y - bandH / 2, plotW, bandH);
 
         const barW = Math.max(8, ratio * profileMaxW);
         const barH = Math.max(3, bandH * 0.52);
-        ctx.fillStyle = isMega ? '#f5b700' : (isAsk ? '#ff4d6d' : '#00d992');
-        ctx.globalAlpha = isMega ? 0.85 : 0.6;
+        ctx.fillStyle = isMega ? 'rgba(245, 183, 0, 0.86)' : (isAsk ? 'rgba(255, 77, 109, 0.62)' : 'rgba(0, 217, 146, 0.62)');
         ctx.fillRect(plotW - barW, y - barH / 2, barW, barH);
-        ctx.globalAlpha = 1;
 
-        if ((isMega || ratio >= 0.42) && !usedLabelYs.some((uy) => Math.abs(uy - y) < 18)) {
+        if ((isMega || ratio >= 0.44) && !usedLabelYs.some((uy) => Math.abs(uy - y) < 17)) {
           usedLabelYs.push(y);
-          const lbl = `${fmtUsd(wall.usd)} · ${wall.mkt}`;
-          ctx.font = '600 9.5px "JetBrains Mono", monospace';
-          const tw = ctx.measureText(lbl).width + 10;
-          const tx = Math.max(8, plotW - barW - tw - 6);
+          const tw = ctx.measureText(wall.lbl).width + 10;
+          const tx = Math.max(8, plotW - barW - tw - 5);
 
-          ctx.fillStyle = 'rgba(17, 22, 29, 0.88)';
-          ctx.strokeStyle = isMega ? 'rgba(245, 183, 0, 0.65)' : (isAsk ? 'rgba(255, 77, 109, 0.5)' : 'rgba(0, 217, 146, 0.5)');
+          ctx.fillStyle = 'rgba(14, 19, 26, 0.90)';
+          ctx.strokeStyle = isMega ? 'rgba(245, 183, 0, 0.65)' : (isAsk ? 'rgba(255, 77, 109, 0.48)' : 'rgba(0, 217, 146, 0.48)');
           ctx.lineWidth = 1;
-          ctx.fillRect(tx, y - 8, tw, 16);
-          ctx.strokeRect(tx, y - 8, tw, 16);
+          ctx.fillRect(tx, y - 7.5, tw, 15);
+          ctx.strokeRect(tx, y - 7.5, tw, 15);
           ctx.fillStyle = isMega ? '#fde047' : '#edf2f7';
-          ctx.fillText(lbl, tx + 5, y + 3);
+          ctx.fillText(wall.lbl, tx + 5, y + 3);
         }
       }
     }
@@ -1242,7 +1444,7 @@
       STATE.liqLines.forEach((l) => { try { STATE.candleSeries.removePriceLine(l); } catch (_) {} });
       STATE.liqLines = [];
 
-      const filtered = STATE.walls.filter((w) => w.usd >= STATE.minWallUsd);
+      const filtered = rebuildSortedWallsCache();
       if (STATE.showLiquidity && filtered.length) {
         const topAsk = filtered.filter((w) => w.side === 'ASK').sort((a, b) => b.usd - a.usd)[0];
         const topBid = filtered.filter((w) => w.side === 'BID').sort((a, b) => b.usd - a.usd)[0];
@@ -1626,61 +1828,29 @@
     }
 
     function updateSubPanesReadoutAtTime(t) {
-      STATE.subCharts.forEach((entry, key) => {
-        const rd = document.getElementById(`sub-readout-${key}`);
-        if (rd && entry.valMap.has(t)) rd.textContent = String(entry.valMap.get(t));
+      STATE.subCharts.forEach((entry) => {
+        if (entry.rdEl && entry.valMap.has(t)) entry.rdEl.textContent = entry.valMap.get(t);
+      });
+    }
+
+    function scheduleFlowDraw() {
+      if (PERF.flowRaf) return;
+      PERF.flowRaf = requestAnimationFrame(() => {
+        PERF.flowRaf = 0;
+        drawFlowCanvas();
       });
     }
 
     function drawFlowCanvas() {
-      const wrap = document.getElementById('flow-panel-wrap');
-      const canvas = document.getElementById('flow-canvas');
-      const diagEl = document.getElementById('flow-diagnosis');
+      const wrap = DOM.flowWrap || document.getElementById('flow-panel-wrap');
+      const canvasBox = DOM.flowCanvasBox || document.getElementById('flow-canvas-box');
+      const canvas = DOM.flowCanvas || document.getElementById('flow-canvas');
+      const diagEl = DOM.flowDiag || document.getElementById('flow-diagnosis');
       if (!wrap || !canvas) return;
-      wrap.classList.toggle('hidden', !STATE.showFlow);
-      if (!STATE.showFlow) return;
 
-      const rect = canvas.parentElement.getBoundingClientRect();
-      const w = Math.max(240, rect.width || 320);
-      const h = Math.max(48, rect.height || 72);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-
-      const c = STATE.candles.slice(-80);
-      if (c.length < 5) return;
-
-      // Barras de Volume no fundo
-      const maxVol = Math.max(...c.map((x) => x.volume || 0), 1);
-      const stepX = w / c.length;
-      for (let i = 0; i < c.length; i++) {
-        const bh = ((c[i].volume || 0) / maxVol) * (h * 0.48);
-        ctx.fillStyle = c[i].close >= c[i].open ? 'rgba(56, 189, 248, 0.25)' : 'rgba(124, 139, 158, 0.20)';
-        ctx.fillRect(i * stepX + 1, h - bh, Math.max(1.5, stepX - 2), bh);
-      }
-
-      const drawNormLine = (pts, color) => {
-        if (!pts || pts.length < 3) return;
-        const slice = pts.slice(-80);
-        const vals = slice.map((p) => p.value);
-        const minV = Math.min(...vals), maxV = Math.max(...vals);
-        const span = Math.max(1e-9, maxV - minV);
-        ctx.beginPath();
-        for (let i = 0; i < slice.length; i++) {
-          const px = (i / (slice.length - 1)) * (w - 8) + 4;
-          const py = 6 + (1 - (slice[i].value - minV) / span) * (h - 12);
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        }
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.7;
-        ctx.stroke();
-      };
-
-      drawNormLine(STATE.oiPoints, '#00d992');
-      drawNormLine(STATE.lsrPoints, '#ff4d6d');
+      const visible = STATE.showFlow && !STATE.zenMode;
+      wrap.classList.toggle('hidden', !visible);
+      if (!visible) return;
 
       if (diagEl) {
         if (STATE.oiPoints.length >= 4 && STATE.lsrPoints.length >= 4) {
@@ -1690,16 +1860,90 @@
           const lsrOld = STATE.lsrPoints[STATE.lsrPoints.length - 4].value;
           const oiChg = ((oiNow - oiOld) / Math.max(1e-9, oiOld)) * 100;
           const lsrChg = lsrNow - lsrOld;
-          const msg = (oiChg > 0.04 && lsrChg < -0.01)
+          diagEl.textContent = (oiChg > 0.04 && lsrChg < -0.01)
             ? `🟢 ACUMULAÇÃO / SQUEEZE (OI ${fmtSigned(oiChg, 2, '%')} · LSR ${lsrNow.toFixed(2)} ↓)`
             : (oiChg < -0.10 && lsrNow >= 1.85)
               ? `🔴 VAREJO PRESO EM LONGS (OI ${fmtSigned(oiChg, 2, '%')} · LSR ${lsrNow.toFixed(2)})`
               : `Fluxo Derivativos: OI ${fmtUsd(oiNow)} (${fmtSigned(oiChg, 2, '%')}) · LSR ${lsrNow.toFixed(2)}`;
-          diagEl.textContent = msg;
         } else {
-          diagEl.textContent = `${STATE.symbol}: Fluxo de Volume Ativo (Sem OI/LSR público para este par)`;
+          diagEl.textContent = `${STATE.symbol}: Fluxo de Volume Ativo`;
         }
       }
+
+      if (STATE.flowCollapsed) {
+        canvasBox?.classList.add('hidden');
+        wrap.style.height = '26px';
+        return;
+      }
+      canvasBox?.classList.remove('hidden');
+      wrap.style.height = '';
+
+      const box = canvas.parentElement;
+      const w = Math.max(200, box.clientWidth || 320);
+      const h = Math.max(36, box.clientHeight || 60);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const tw = Math.round(w * dpr);
+      const th = Math.round(h * dpr);
+      if (canvas.width !== tw || canvas.height !== th) {
+        canvas.width = tw;
+        canvas.height = th;
+      }
+
+      const ctx = PERF.flowCtx || (PERF.flowCtx = canvas.getContext('2d'));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const c = STATE.candles.slice(-80);
+      if (c.length < 5) return;
+
+      // Desenho em lote (2 chamadas fill em vez de 80 trocas de estado)
+      let maxVol = 1;
+      for (let i = 0; i < c.length; i++) if ((c[i].volume || 0) > maxVol) maxVol = c[i].volume;
+      const stepX = w / c.length;
+      const barW = Math.max(1.5, stepX - 2);
+
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
+      ctx.beginPath();
+      for (let i = 0; i < c.length; i++) {
+        if (c[i].close >= c[i].open) {
+          const bh = ((c[i].volume || 0) / maxVol) * (h * 0.46);
+          ctx.rect(i * stepX + 1, h - bh, barW, bh);
+        }
+      }
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(124, 139, 158, 0.18)';
+      ctx.beginPath();
+      for (let i = 0; i < c.length; i++) {
+        if (c[i].close < c[i].open) {
+          const bh = ((c[i].volume || 0) / maxVol) * (h * 0.46);
+          ctx.rect(i * stepX + 1, h - bh, barW, bh);
+        }
+      }
+      ctx.fill();
+
+      const drawNormLine = (pts, color) => {
+        if (!pts || pts.length < 3) return;
+        const slice = pts.slice(-80);
+        let minV = Infinity, maxV = -Infinity;
+        for (let i = 0; i < slice.length; i++) {
+          if (slice[i].value < minV) minV = slice[i].value;
+          if (slice[i].value > maxV) maxV = slice[i].value;
+        }
+        const span = Math.max(1e-9, maxV - minV);
+        ctx.beginPath();
+        for (let i = 0; i < slice.length; i++) {
+          const px = (i / (slice.length - 1)) * (w - 8) + 4;
+          const py = 5 + (1 - (slice[i].value - minV) / span) * (h - 10);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      };
+
+      drawNormLine(STATE.oiPoints, '#00d992');
+      drawNormLine(STATE.lsrPoints, '#ff4d6d');
     }
 
     function checkBtcRelativeStrength() {
@@ -2045,7 +2289,12 @@
         for (const pt of serData) {
           valMap.set(pt.time, m.key === 'oi' ? fmtUsd(pt.value) : Number(pt.value).toFixed(2));
         }
-        STATE.subCharts.set(m.key, { chart: subChart, series: line, valMap });
+        STATE.subCharts.set(m.key, {
+          chart: subChart,
+          series: line,
+          valMap,
+          rdEl: row.querySelector(`#sub-readout-${m.key}`)
+        });
       }
     }
 
@@ -2687,13 +2936,24 @@
 
     function activateSidebarTab(tabName, toggleIfMobile = false) {
       STATE.activeSideTab = tabName;
-      const sb = document.getElementById('right-sidebar');
-      if (sb && sb.classList.contains('hidden')) {
-        sb.classList.remove('hidden');
-        sb.classList.add('flex');
-      } else if (toggleIfMobile && window.innerWidth < 1024 && sb) {
-        sb.classList.add('hidden');
-        sb.classList.remove('flex');
+      const sb = DOM.sidebar || document.getElementById('right-sidebar');
+      const isDesktop = window.innerWidth >= 1024;
+
+      if (sb) {
+        if (isDesktop) {
+          STATE.sidebarDesktopOpen = true;
+          sb.classList.remove('lg:hidden');
+          sb.classList.add('lg:flex');
+        } else {
+          const currentlyHidden = sb.classList.contains('hidden');
+          if (currentlyHidden) {
+            sb.classList.remove('hidden');
+            sb.classList.add('flex');
+            DOM.backdrop?.classList.remove('hidden');
+          } else if (toggleIfMobile) {
+            closeSidebarPanel();
+          }
+        }
       }
 
       ['ai', 'chat', 'ml', 'walls', 'signals', 'watchlist'].forEach((t) => {
@@ -2710,10 +2970,96 @@
       if (tabName === 'chat') window.EncryptosChartAIChat?.openChatAndAsk?.();
       if (tabName === 'ml') renderMlSidebar();
       if (tabName === 'watchlist') renderWatchlist();
+      scheduleChartResize();
+    }
+
+    function closeSidebarPanel() {
+      const sb = DOM.sidebar || document.getElementById('right-sidebar');
+      if (!sb) return;
+      if (window.innerWidth >= 1024) {
+        STATE.sidebarDesktopOpen = false;
+        sb.classList.remove('lg:flex');
+        sb.classList.add('lg:hidden');
+      } else {
+        sb.classList.add('hidden');
+        sb.classList.remove('flex');
+        DOM.backdrop?.classList.add('hidden');
+      }
+      syncSidebarButtonStyle();
+      scheduleChartResize();
+    }
+
+    function toggleSidebarPanel() {
+      const sb = DOM.sidebar || document.getElementById('right-sidebar');
+      if (!sb) return;
+      if (window.innerWidth >= 1024) {
+        STATE.sidebarDesktopOpen = !STATE.sidebarDesktopOpen;
+        sb.classList.toggle('lg:flex', STATE.sidebarDesktopOpen);
+        sb.classList.toggle('lg:hidden', !STATE.sidebarDesktopOpen);
+      } else {
+        const openNow = sb.classList.contains('hidden');
+        sb.classList.toggle('hidden', !openNow);
+        sb.classList.toggle('flex', openNow);
+        DOM.backdrop?.classList.toggle('hidden', !openNow);
+      }
+      syncSidebarButtonStyle();
+      scheduleChartResize();
+    }
+
+    function syncSidebarButtonStyle() {
+      const btn = document.getElementById('btn-toggle-sidebar');
+      if (!btn) return;
+      const isOpen = window.innerWidth >= 1024
+        ? STATE.sidebarDesktopOpen
+        : !DOM.sidebar?.classList.contains('hidden');
+      btn.className = isOpen
+        ? 'bg-[#f5b700]/20 hover:bg-[#f5b700]/30 border border-[#f5b700]/55 font-extrabold text-[#f5b700] transition'
+        : 'bg-[#151c26] hover:bg-[#1e2736] border border-[#1e2736] font-semibold text-[#7c8b9e] hover:text-white transition';
+    }
+
+    function toggleZenMode() {
+      STATE.zenMode = !STATE.zenMode;
+      document.body.classList.toggle('zen-mode', STATE.zenMode);
+      const btn = document.getElementById('btn-zen-mode');
+      if (btn) {
+        btn.textContent = STATE.zenMode ? '⛶ Sair Zen' : '⛶ Zen';
+        btn.className = STATE.zenMode
+          ? 'bg-[#00d992]/20 border border-[#00d992]/55 font-extrabold text-[#00d992] transition'
+          : 'bg-[#151c26] hover:bg-[#1e2736] border border-[#1e2736] font-bold text-[#7c8b9e] hover:text-white transition';
+      }
+      DOM.backdrop?.classList.add('hidden');
+      scheduleChartResize();
+    }
+
+    /* Batcher rAF 60fps para Ticks WebSocket (Zero travamento em alta volatilidade) */
+    function flushLiveKlineTick() {
+      PERF.wsRaf = 0;
+      const bar = PERF.wsPendingBar;
+      if (!bar || !STATE.candleSeries) return;
+      PERF.wsPendingBar = null;
+
+      STATE.candleSeries.update(bar);
+      STATE.volumeSeries?.update({
+        time: bar.time,
+        value: bar.volume,
+        color: bar.close >= bar.open ? 'rgba(0, 217, 146, 0.26)' : 'rgba(255, 77, 109, 0.26)'
+      });
+
+      const last = STATE.candles[STATE.candles.length - 1];
+      if (last && last.time === bar.time) STATE.candles[STATE.candles.length - 1] = bar;
+      else if (!last || bar.time > last.time) STATE.candles.push(bar);
+
+      const now = performance.now();
+      if (now - PERF.lastDomTickTs >= 140) {
+        PERF.lastDomTickTs = now;
+        updateHeaderPrice();
+        if (PERF.lastHoverTime === null) updateOhlcLegend(bar);
+      }
     }
 
     function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
       if (STATE.ws) { try { STATE.ws.close(); } catch (_) {} STATE.ws = null; }
+      STATE.wsIsSpot = isSpotOnly;
       const baseWs = isSpotOnly ? 'wss://stream.binance.com:9443/ws' : 'wss://fstream.binance.com/ws';
       try {
         const ws = new WebSocket(`${baseWs}/${sym.toLowerCase()}@kline_${tf}`);
@@ -2721,8 +3067,8 @@
         ws.onmessage = (ev) => {
           try {
             const k = JSON.parse(ev.data)?.k;
-            if (!k || !STATE.candleSeries) return;
-            const bar = {
+            if (!k) return;
+            PERF.wsPendingBar = {
               time: Math.floor(Number(k.t) / 1000),
               open: parseFloat(k.o),
               high: parseFloat(k.h),
@@ -2732,17 +3078,7 @@
               trades: Number(k.n) || 0,
               takerBuyVol: parseFloat(k.Q) || (parseFloat(k.q) || 0) * 0.5
             };
-            STATE.candleSeries.update(bar);
-            STATE.volumeSeries?.update({
-              time: bar.time,
-              value: bar.volume,
-              color: bar.close >= bar.open ? 'rgba(0, 217, 146, 0.28)' : 'rgba(255, 77, 109, 0.28)'
-            });
-            const last = STATE.candles[STATE.candles.length - 1];
-            if (last && last.time === bar.time) STATE.candles[STATE.candles.length - 1] = bar;
-            else if (!last || bar.time > last.time) STATE.candles.push(bar);
-            updateHeaderPrice();
-            updateOhlcLegend(bar);
+            if (!PERF.wsRaf) PERF.wsRaf = requestAnimationFrame(flushLiveKlineTick);
           } catch (_) {}
         };
       } catch (_) {}
@@ -2750,6 +3086,13 @@
 
     async function loadAllData() {
       const seq = ++STATE.loadSeq;
+      if (STATE.abortCtrl) {
+        try { STATE.abortCtrl.abort(); } catch (_) {}
+      }
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      STATE.abortCtrl = ctrl;
+      const sig = ctrl?.signal;
+
       const sym = STATE.symbol;
       const tf = STATE.tf;
       const inp = document.getElementById('sym-input');
@@ -2764,26 +3107,29 @@
         }
       } catch (_) {}
 
-      setLoading(true, `Carregando ${sym} (${tf.toUpperCase()}) + Liquidez + OI/LSR...`);
+      setLoading(true, `Carregando ${sym} (${tf.toUpperCase()})...`);
 
       const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
       const derivPeriod = periodMap[tf] || '15m';
 
+      // Fase 1 Ultra-Rápida: Renderiza Candles + Derivativos imediatamente (First-Paint instantâneo!)
       let [klRaw, btcRaw, oiRaw, lsrRaw, fundObj] = await Promise.all([
-        fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${STATE.candleLimit}`),
-        sym === 'BTCUSDT' ? Promise.resolve(null) : fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=${STATE.candleLimit}`),
-        fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=200`),
-        fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${derivPeriod}&limit=200`),
-        fetchJson(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`)
+        fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${STATE.candleLimit}`, sig),
+        sym === 'BTCUSDT' ? Promise.resolve(null) : fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=${STATE.candleLimit}`, sig),
+        fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=200`, sig),
+        fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${derivPeriod}&limit=200`, sig),
+        fetchJson(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`, sig)
       ]);
 
       if (seq !== STATE.loadSeq) return;
 
       let isSpotOnly = false;
       if (!Array.isArray(klRaw) || klRaw.length < 15) {
-        klRaw = await fetchJson(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${STATE.candleLimit}`);
+        klRaw = await fetchJson(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${STATE.candleLimit}`, sig);
         isSpotOnly = true;
       }
+
+      if (seq !== STATE.loadSeq) return;
 
       if (!Array.isArray(klRaw) || klRaw.length < 15) {
         setLoading(false);
@@ -2810,50 +3156,54 @@
         STATE.volumeSeries?.setData(STATE.candles.map((b) => ({
           time: b.time,
           value: b.volume,
-          color: b.close >= b.open ? 'rgba(0, 217, 146, 0.28)' : 'rgba(255, 77, 109, 0.28)'
+          color: b.close >= b.open ? 'rgba(0, 217, 146, 0.26)' : 'rgba(255, 77, 109, 0.26)'
         })));
         STATE.chart.timeScale().fitContent();
       }
 
       const lastBar = STATE.candles[STATE.candles.length - 1];
+      PERF.lastHoverTime = null;
       updateOhlcLegend(lastBar);
       updateHeaderPrice();
       renderEmaOverlay();
-      checkBtcRelativeStrength();
-
-      // Puxa Timeline 1m da Nuvem / Cache da moeda
-      const tlRows = STATE.timelineMap[sym] || window.EncryptosCloudSync?.getCoinTimeline?.(sym) || [];
-      if (tlRows.length) STATE.timelineMap[sym] = tlRows;
-      const tlBadge = document.getElementById('tl-count-badge');
-      if (tlBadge) tlBadge.textContent = `(${(STATE.timelineMap[sym] || []).length}m)`;
-
-      window.EncryptosCloudSync?.pullCoinFromCloud?.(sym).catch(() => {});
-      window.dispatchEvent(new CustomEvent('eq10:request-coin-timeline', { detail: { symbol: sym } }));
-
-      computeCandleIndicatorSeries();
-      computeTimelineFlipMarkers();
-      renderEassetsChartOverlay();
-      renderIndicatorSubPanes();
-      renderWyckoffOverlay();
-      drawFlowCanvas();
-
-      // Liquidez Multi-Corretoras + CoinGlass
-      const baseWalls = await fetchMultiExchangeLiquidity(sym, lastBar.close);
-      if (seq !== STATE.loadSeq) return;
-      STATE.walls = mergeCoinGlassWalls(baseWalls, STATE.cgPack);
-      renderLiquidityOverlay();
-
-      if (STATE.aiAnalyzed && STATE.showAi) {
-        runAiAnalysis(false);
-      } else {
-        clearAiPriceLines();
-        renderAiSidebar();
-      }
-
-      setLoading(false);
       connectLiveKlineWs(sym, tf, isSpotOnly);
-      window.dispatchEvent(new CustomEvent('eq:main-candles-updated'));
-      window.dispatchEvent(new CustomEvent('eq:chart-context-updated'));
+      setLoading(false);
+
+      // Fase 2 Assíncrona (Próximo Frame): Indicadores, Fluxo, Nuvem e Orderbook 4-Ex sem travar a UI
+      requestAnimationFrame(async () => {
+        if (seq !== STATE.loadSeq) return;
+        checkBtcRelativeStrength();
+
+        const tlRows = STATE.timelineMap[sym] || window.EncryptosCloudSync?.getCoinTimeline?.(sym) || [];
+        if (tlRows.length) STATE.timelineMap[sym] = tlRows;
+        const tlBadge = document.getElementById('tl-count-badge');
+        if (tlBadge) tlBadge.textContent = `(${(STATE.timelineMap[sym] || []).length}m)`;
+
+        window.EncryptosCloudSync?.pullCoinFromCloud?.(sym).catch(() => {});
+        window.dispatchEvent(new CustomEvent('eq10:request-coin-timeline', { detail: { symbol: sym } }));
+
+        computeCandleIndicatorSeries();
+        computeTimelineFlipMarkers();
+        renderEassetsChartOverlay();
+        renderIndicatorSubPanes();
+        renderWyckoffOverlay();
+        scheduleFlowDraw();
+
+        const baseWalls = await fetchMultiExchangeLiquidity(sym, lastBar.close, sig);
+        if (seq !== STATE.loadSeq) return;
+        STATE.walls = mergeCoinGlassWalls(baseWalls, STATE.cgPack);
+        renderLiquidityOverlay();
+
+        if (STATE.aiAnalyzed && STATE.showAi) {
+          runAiAnalysis(false);
+        } else {
+          clearAiPriceLines();
+          renderAiSidebar();
+        }
+
+        window.dispatchEvent(new CustomEvent('eq:main-candles-updated'));
+        window.dispatchEvent(new CustomEvent('eq:chart-context-updated'));
+      });
     }
 
     function changeSymbol(newSym) {
@@ -2875,8 +3225,8 @@
       document.querySelectorAll('#tf-bar button[data-tf]').forEach((btn) => {
         const on = btn.getAttribute('data-tf') === STATE.tf;
         btn.className = on
-          ? 'px-2.5 py-1 rounded-lg font-bold bg-[#171e28] text-[#00d992] shadow-sm transition'
-          : 'px-2.5 py-1 rounded-lg font-medium text-[#7c8b9e] hover:text-white transition';
+          ? 'px-2 rounded font-bold bg-[#151c26] text-[#00d992] shadow-sm transition'
+          : 'px-2 rounded font-medium text-[#7c8b9e] hover:text-white transition';
       });
       loadAllData();
     }
@@ -2909,13 +3259,14 @@
       if (!btn) return;
       if (textOn) btn.textContent = active ? textOn : (textOff || textOn);
       btn.className = active
-        ? `px-2.5 py-1 rounded-xl border font-bold transition ${activeClasses}`
-        : 'px-2.5 py-1 rounded-xl border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+        ? `px-2 border font-bold transition ${activeClasses}`
+        : 'px-2 border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition';
     }
 
     function bindEvents() {
       document.getElementById('sym-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();
+        document.getElementById('sym-input')?.blur();
         changeSymbol(document.getElementById('sym-input')?.value);
       });
 
@@ -2961,7 +3312,6 @@
       });
 
       document.getElementById('btn-run-ai')?.addEventListener('click', () => runAiAnalysis(true));
-
       document.getElementById('btn-open-ai-chat')?.addEventListener('click', () => activateSidebarTab('chat', false));
 
       document.getElementById('btn-open-ml-tab')?.addEventListener('click', () => {
@@ -2972,21 +3322,34 @@
 
       document.getElementById('btn-toggle-ind-drawer')?.addEventListener('click', () => {
         document.getElementById('eassets-drawer')?.classList.toggle('hidden');
+        scheduleChartResize();
       });
 
+      document.getElementById('btn-zen-mode')?.addEventListener('click', toggleZenMode);
       document.getElementById('btn-refresh')?.addEventListener('click', () => loadAllData());
 
-      document.getElementById('btn-toggle-sidebar')?.addEventListener('click', () => {
-        const sb = document.getElementById('right-sidebar');
-        if (!sb) return;
-        const hidden = sb.classList.contains('hidden');
-        sb.classList.toggle('hidden', !hidden);
-        sb.classList.toggle('flex', hidden);
+      // Controle unificado do Painel Lateral (PC + Bottom-Sheet Mobile)
+      document.getElementById('btn-toggle-sidebar')?.addEventListener('click', toggleSidebarPanel);
+      document.getElementById('btn-close-sidebar')?.addEventListener('click', closeSidebarPanel);
+      DOM.backdrop?.addEventListener('click', closeSidebarPanel);
+
+      document.getElementById('btn-expand-sidebar-mobile')?.addEventListener('click', (ev) => {
+        STATE.mobileSheetTall = !STATE.mobileSheetTall;
+        const sb = DOM.sidebar || document.getElementById('right-sidebar');
+        if (sb) {
+          sb.classList.toggle('h-[64dvh]', !STATE.mobileSheetTall);
+          sb.classList.toggle('h-[90dvh]', STATE.mobileSheetTall);
+        }
+        ev.currentTarget.textContent = STATE.mobileSheetTall ? '⤡' : '⤢';
       });
-      document.getElementById('btn-close-sidebar')?.addEventListener('click', () => {
-        const sb = document.getElementById('right-sidebar');
-        sb?.classList.add('hidden');
-        sb?.classList.remove('flex');
+
+      // Minimizar / Expandir faixa OI × LSR com 1 toque
+      document.getElementById('btn-collapse-flow')?.addEventListener('click', () => {
+        STATE.flowCollapsed = !STATE.flowCollapsed;
+        const ic = document.getElementById('flow-collapse-icon');
+        if (ic) ic.textContent = STATE.flowCollapsed ? '▸' : '▾';
+        drawFlowCanvas();
+        scheduleChartResize();
       });
 
       document.querySelectorAll('.side-tab-btn').forEach((btn) => {
@@ -3033,13 +3396,14 @@
         STATE.showFlow = !STATE.showFlow;
         styleToggleBtn('btn-ind-flow', STATE.showFlow, 'bg-[#818cf8]/15 text-[#818cf8] border-[#818cf8]/40');
         drawFlowCanvas();
-        setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+        scheduleChartResize();
       });
 
       document.getElementById('btn-auto-snap')?.addEventListener('click', () => {
         STATE.autoSnap = !STATE.autoSnap;
         STATE.chart?.priceScale('right').applyOptions({ autoScale: STATE.autoSnap });
         styleToggleBtn('btn-auto-snap', STATE.autoSnap, 'bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40');
+        scheduleHeatmapDraw();
       });
 
       document.getElementById('sel-min-wall')?.addEventListener('change', (ev) => {
@@ -3064,6 +3428,7 @@
       document.getElementById('btn-zoom-reset')?.addEventListener('click', () => {
         STATE.chart?.timeScale().fitContent();
         STATE.chart?.priceScale('right').applyOptions({ autoScale: true });
+        scheduleHeatmapDraw();
       });
 
       // Gaveta dos 11 Indicadores eAssets
@@ -3071,17 +3436,18 @@
         STATE.showSubPanes = !STATE.showSubPanes;
         ev.currentTarget.textContent = STATE.showSubPanes ? 'Abaixo: ON' : 'Abaixo: OFF';
         ev.currentTarget.className = STATE.showSubPanes
-          ? 'px-2 py-1 rounded-lg border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition'
-          : 'px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+          ? 'px-2 py-0.5 rounded-md border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition'
+          : 'px-2 py-0.5 rounded-md border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition';
         renderIndicatorSubPanes();
+        scheduleChartResize();
       });
 
       document.getElementById('btn-toggle-glue')?.addEventListener('click', (ev) => {
         STATE.glueToCandles = !STATE.glueToCandles;
         ev.currentTarget.textContent = STATE.glueToCandles ? 'Grudar Candles: ON' : 'Grudar Candles: OFF';
         ev.currentTarget.className = STATE.glueToCandles
-          ? 'px-2 py-1 rounded-lg border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-semibold transition'
-          : 'px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+          ? 'px-2 py-0.5 rounded-md border bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40 font-semibold transition'
+          : 'px-2 py-0.5 rounded-md border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition';
         applyChartMarkers();
       });
 
@@ -3089,8 +3455,8 @@
         STATE.showHud = !STATE.showHud;
         ev.currentTarget.textContent = STATE.showHud ? 'HUD: ON' : 'HUD: OFF';
         ev.currentTarget.className = STATE.showHud
-          ? 'px-2 py-1 rounded-lg border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition'
-          : 'px-2 py-1 rounded-lg border bg-[#090c10] text-[#7c8b9e] border-[#202938] transition';
+          ? 'px-2 py-0.5 rounded-md border bg-[#00d992]/15 text-[#00d992] border-[#00d992]/40 font-semibold transition'
+          : 'px-2 py-0.5 rounded-md border bg-[#080b0f] text-[#7c8b9e] border-[#1e2736] transition';
         renderEassetsChartOverlay();
       });
 
@@ -3104,6 +3470,29 @@
         renderEassetsChartOverlay();
         renderIndicatorSubPanes();
         applyChartMarkers();
+        scheduleChartResize();
+      });
+
+      // Atalhos rápidos estilo TradingView no teclado (F = Modo Zen, Alt+R = Reset Zoom)
+      document.addEventListener('keydown', (ev) => {
+        const tag = (ev.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if ((ev.key === 'f' || ev.key === 'F') && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+          ev.preventDefault();
+          toggleZenMode();
+        } else if (ev.altKey && (ev.key === 'r' || ev.key === 'R')) {
+          ev.preventDefault();
+          document.getElementById('btn-zoom-reset')?.click();
+        } else if (ev.key === 'Escape' && STATE.zenMode) {
+          toggleZenMode();
+        }
+      });
+
+      // Auto-reconexão limpa do WebSocket ao desbloquear a tela do iPhone
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && STATE.candles.length && (!STATE.ws || STATE.ws.readyState > 1)) {
+          connectLiveKlineWs(STATE.symbol, STATE.tf, STATE.wsIsSpot);
+        }
       });
 
       // Workspace ML Modal
@@ -3134,6 +3523,91 @@
       });
     }
 
+    function openFallbackCloudSyncModal() {
+      const cfgKey = 'eq_cloud_sync_cfg_v1';
+      const defUrl = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+      let cur = { enabled: true, dbUrl: defUrl, authSecret: '' };
+      try {
+        const saved = JSON.parse(localStorage.getItem(cfgKey) || 'null');
+        if (saved && typeof saved === 'object') cur = { ...cur, ...saved };
+      } catch (_) {}
+
+      let modal = document.getElementById('eq-fallback-cloud-modal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'eq-fallback-cloud-modal';
+        modal.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono';
+        document.body.appendChild(modal);
+      }
+
+      modal.innerHTML = `
+        <div class="w-full max-w-md bg-[#11161d] border border-[#38bdf8]/50 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-[#edf2f7]">
+          <div class="flex items-center justify-between border-b border-[#202938] pb-2">
+            <strong class="text-[#38bdf8]">☁️ Sincronia Nuvem (Firebase RTDB)</strong>
+            <button id="fb-cloud-close" type="button" class="w-7 h-7 rounded-lg bg-[#171e28] text-[#7c8b9e] hover:text-white font-bold">✕</button>
+          </div>
+          <p class="text-[10.5px] text-[#7c8b9e] leading-relaxed">
+            Modo de contingência ativo: configure a URL do Firebase para buscar os dados em tempo real sem depender do carregamento externo.
+          </p>
+          <div class="space-y-2">
+            <div>
+              <label class="block text-[10px] text-[#7c8b9e] mb-1">URL do Realtime Database</label>
+              <input id="fb-cloud-url" type="url" value="${cur.dbUrl || defUrl}" class="w-full rounded-xl bg-[#090c10] border border-[#202938] px-3 py-2 text-xs text-white outline-none select-text" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-[#7c8b9e] mb-1">Auth Secret / Token (Opcional)</label>
+              <input id="fb-cloud-secret" type="password" value="${cur.authSecret || ''}" placeholder="Opcional" class="w-full rounded-xl bg-[#090c10] border border-[#202938] px-3 py-2 text-xs text-white outline-none select-text" />
+            </div>
+          </div>
+          <div id="fb-cloud-status" class="text-[10.5px] text-[#38bdf8]"></div>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button id="fb-cloud-pull" type="button" class="px-3 py-2 rounded-xl bg-[#171e28] hover:bg-[#202938] border border-[#38bdf8]/40 text-[#38bdf8] font-bold">🔄 Puxar Agora</button>
+            <button id="fb-cloud-save" type="button" class="px-4 py-2 rounded-xl bg-[#00d992] text-[#090c10] font-extrabold">Salvar &amp; Conectar</button>
+          </div>
+        </div>
+      `;
+
+      modal.classList.remove('hidden');
+
+      const pullFromFirebase = async (urlVal, secVal) => {
+        const cleanUrl = String(urlVal || defUrl).trim().replace(/\/+$/, '');
+        const authQ = secVal ? `?auth=${encodeURIComponent(String(secVal).trim())}` : '';
+        const stEl = document.getElementById('fb-cloud-status');
+        if (stEl) { stEl.style.color = '#38bdf8'; stEl.textContent = '⏳ Consultando Firebase...'; }
+        try {
+          const res = await fetch(`${cleanUrl}/encryptos_v5/standardized_latest.json${authQ}`, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const payload = await res.json();
+          const coins = payload?.coins || payload?.data;
+          if (coins && typeof coins === 'object') {
+            ingestEassetsJson({ data: coins, fromCloud: true }, false);
+            try { localStorage.setItem('eq_cloud_standardized_latest_v1', JSON.stringify({ ...payload, coins })); } catch (_) {}
+            if (stEl) { stEl.style.color = '#00d992'; stEl.textContent = `✅ Sincronizado (${Object.keys(coins).length} moedas)!`; }
+            showToast(`☁️ Nuvem sincronizada (${Object.keys(coins).length} moedas)!`, 'ok');
+          } else {
+            if (stEl) { stEl.style.color = '#f5b700'; stEl.textContent = '⚠️ Conectado, mas sem moedas em standardized_latest.'; }
+          }
+        } catch (err) {
+          if (stEl) { stEl.style.color = '#ff4d6d'; stEl.textContent = `❌ Falha: ${err.message}`; }
+        }
+      };
+
+      document.getElementById('fb-cloud-close').onclick = () => modal.classList.add('hidden');
+      document.getElementById('fb-cloud-pull').onclick = () => {
+        pullFromFirebase(document.getElementById('fb-cloud-url').value, document.getElementById('fb-cloud-secret').value);
+      };
+      document.getElementById('fb-cloud-save').onclick = async () => {
+        const nextCfg = {
+          enabled: true,
+          dbUrl: String(document.getElementById('fb-cloud-url').value || defUrl).trim().replace(/\/+$/, ''),
+          authSecret: String(document.getElementById('fb-cloud-secret').value || '').trim()
+        };
+        try { localStorage.setItem(cfgKey, JSON.stringify(nextCfg)); } catch (_) {}
+        await pullFromFirebase(nextCfg.dbUrl, nextCfg.authSecret);
+        setTimeout(() => modal.classList.add('hidden'), 650);
+      };
+    }
+
     // Ponte Oficial p/ Copiloto Chat IA (js/chart-ai-chat.js) & Cérebro Neural 16D (js/neural-pattern-vault.js)
     window.__EQ_CHART_BRIDGE__ = {
       toast: showToast,
@@ -3158,9 +3632,11 @@
     };
 
     async function boot() {
+      cacheDomRefs();
       decodeUrlHashPayloads();
       try { renderEassetsToggleButtons(); } catch (_) {}
       bindEvents();
+      syncSidebarButtonStyle();
 
       const [okLib] = await Promise.all([
         ensureChartLib(),
@@ -3171,7 +3647,6 @@
       try { renderMlSidebar(); } catch (_) {}
       try { renderWatchlist(); } catch (_) {}
 
-      // Hidrata imediatamente caso a Nuvem 15s já tenha dados em cache
       const cloudBatch = window.EncryptosCloudSync?.getLatestBatch?.();
       if (cloudBatch?.coins && Object.keys(cloudBatch.coins).length) {
         ingestEassetsJson({ data: cloudBatch.coins, fromCloud: true }, false);
