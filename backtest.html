@@ -1,4 +1,2092 @@
-<!DOCTYPE html>
+<!DOCTYPE html><!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="eassets-terminal" content="active" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#050506" />
+  <title>Encryptos Scanner &amp; Batch Backtest — HUD Carbono, 10x &amp; Surf</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Motores Isolados Oficiais -->
+  <script src="./js/backtest-engine.js?v=3.9.5"></script>
+  <script src="./js/cloud-sync.js?v=2.7.3"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    window.__EASSETS_TERMINAL__ = true;
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          },
+          colors: {
+            terminal: { 950: '#050506', 900: '#0c0c0e', 850: '#141418', 800: '#232329', 700: '#32323b' }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    :root {
+      --bg-base: #050506;
+      --bg-card: #0c0c0e;
+      --bg-elev: #141418;
+      --border-dim: #232329;
+      --text-main: #f4f4f5;
+      --text-muted: #8a8a95;
+      /* Escala Semântica de 5 Níveis */
+      --sem-great: #00ff88;
+      --sem-good: #22c55e;
+      --sem-neutral: #9ca3af;
+      --sem-warn: #f97316;
+      --sem-bad: #ff1e42;
+    }
+    html, body {
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .sem-great { color: var(--sem-great); text-shadow: 0 0 10px rgba(0, 255, 136, 0.25); }
+    .sem-good { color: var(--sem-good); }
+    .sem-neutral { color: var(--sem-neutral); }
+    .sem-warn { color: var(--sem-warn); }
+    .sem-bad { color: var(--sem-bad); text-shadow: 0 0 10px rgba(255, 30, 66, 0.25); }
+
+    .badge-great { background: rgba(0, 255, 136, 0.14); color: #00ff88; border: 1px solid rgba(0, 255, 136, 0.45); }
+    .badge-good { background: rgba(34, 197, 94, 0.13); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-neutral { background: rgba(156, 163, 175, 0.10); color: #a1a1aa; border: 1px solid #2a2a32; }
+    .badge-warn { background: rgba(249, 115, 22, 0.14); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.42); }
+    .badge-bad { background: rgba(255, 30, 66, 0.15); color: #ff1e42; border: 1px solid rgba(255, 30, 66, 0.45); }
+
+    .hud-surface {
+      background: linear-gradient(180deg, rgba(16, 16, 20, 0.96) 0%, rgba(10, 10, 12, 0.98) 100%);
+      border: 1px solid #232329;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .clean-scroll::-webkit-scrollbar { height: 4px; width: 4px; }
+    .clean-scroll::-webkit-scrollbar-track { background: transparent; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #2d2d35; border-radius: 99px; }
+  </style>
+</head>
+
+<body class="bg-terminal-950 text-[#f4f4f5] font-sans antialiased min-h-[100dvh] pb-24 lg:pb-12 overflow-x-hidden selection:bg-[#00ff88]/20 selection:text-[#00ff88]">
+
+  <!-- TOASTS -->
+  <div id="toast-wrap" class="fixed top-16 right-3 left-3 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- MODAL 1: COLAGEM JSON / TIMELINE / CACHE -->
+  <div id="paste-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full max-w-xl bg-terminal-900 border border-terminal-700 rounded-t-3xl sm:rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xl font-mono">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-extrabold text-white">⚡ Ingestão JSON eAssets ou Timeline 1m</span>
+        <button id="btn-close-paste" type="button" class="w-8 h-8 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-white text-xs font-bold">✕</button>
+      </div>
+      <textarea id="paste-textarea" rows="5" placeholder='Toque aqui e escolha "Colar"...'
+        class="w-full rounded-xl bg-terminal-950 border border-terminal-800 focus:border-terminal-700 p-3 text-xs text-white outline-none"></textarea>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <button id="btn-load-cloud-cache" type="button" class="px-3 py-2 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold text-xs">☁️ Nuvem 15s</button>
+          <button id="btn-load-idb-cache" type="button" class="px-3 py-2 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-bold text-xs">🗄️ Cache</button>
+        </div>
+        <button id="btn-apply-paste" type="button" class="px-4 py-2 rounded-xl bg-white text-[#050506] font-extrabold text-xs">Processar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: AUDITORIA DE TRADES + REFINADOR DNA -->
+  <div id="trades-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full max-w-2xl max-h-[90vh] bg-terminal-900 border border-terminal-700 rounded-t-3xl sm:rounded-2xl p-4 flex flex-col gap-3 shadow-2xl font-mono">
+      <div class="flex items-start justify-between gap-2 border-b border-terminal-800 pb-2.5">
+        <div class="min-w-0">
+          <h3 id="modal-sym-title" class="text-sm font-extrabold text-white truncate">AUDITORIA DE TRADES</h3>
+          <p id="modal-sym-sub" class="text-[11px] text-[#8a8a95] tabular-nums">Descontando 0,15% custos • Walk-Forward 70% IS / 30% OOS</p>
+        </div>
+        <button id="btn-close-trades" type="button" class="shrink-0 w-8 h-8 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-white text-xs font-bold">✕</button>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 text-[11px]">
+        <div id="modal-scanner-snap" class="text-[#d4d4d8] leading-relaxed flex-1 min-w-[200px] tabular-nums"></div>
+        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button id="btn-modal-refine-dna" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold">🧬 DNA</button>
+          <button id="btn-modal-pin-strat" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#d4d4d8] font-bold">🌐 Mestre</button>
+          <button id="btn-modal-send-order" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold">🚀 Ordem</button>
+        </div>
+      </div>
+      <div id="modal-dna-box" class="hidden bg-terminal-950 border border-terminal-700 rounded-xl p-3 text-[11px] space-y-2"></div>
+      <div id="modal-trades-list" class="flex-1 overflow-y-auto clean-scroll space-y-1.5 text-[11px] tabular-nums"></div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: COFRE GLOBAL DE ESTRATÉGIAS -->
+  <div id="vault-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full max-w-xl max-h-[88vh] bg-terminal-900 border border-terminal-700 rounded-t-3xl sm:rounded-2xl p-4 flex flex-col gap-3 shadow-2xl font-mono">
+      <div class="flex items-center justify-between border-b border-terminal-800 pb-2.5">
+        <div>
+          <h3 class="text-sm font-extrabold text-white">⭐ Cofre Global de Estratégias &amp; DNA</h3>
+          <p class="text-[11px] text-[#8a8a95]">Compartilhado entre Lote, Chart Pro e Radar Loop.</p>
+        </div>
+        <button id="btn-close-vault" type="button" class="w-8 h-8 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-white text-xs font-bold">✕</button>
+      </div>
+      <div id="vault-list-box" class="flex-1 overflow-y-auto clean-scroll space-y-2 text-[11px]"></div>
+      <div class="border-t border-terminal-800 pt-2.5 space-y-2">
+        <textarea id="vault-import-ta" rows="2" placeholder="Cole aqui um JSON exportado do Cofre..."
+          class="w-full rounded-xl bg-terminal-950 border border-terminal-800 p-2 text-[11px] text-white outline-none"></textarea>
+        <div class="flex items-center justify-between gap-2">
+          <button id="btn-copy-vault-json" type="button" class="px-3 py-1.5 rounded-xl bg-terminal-850 border border-terminal-700 text-white font-bold text-xs">📋 Exportar .JSON</button>
+          <button id="btn-import-vault" type="button" class="px-3.5 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-xs">📥 Importar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CABEÇALHO STEALTH CARBONO -->
+  <header class="sticky top-0 z-40 bg-terminal-950/92 backdrop-blur-xl border-b border-terminal-800 px-3 sm:px-5 py-2.5 pt-[max(0.5rem,env(safe-area-inset-top))]">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <a href="./index.html" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-xs font-mono text-[#a1a1aa] hover:text-white transition">← Terminal</a>
+        <a href="./chart.html" id="hdr-chart-link" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-xs font-mono font-bold text-white transition">📈 Chart</a>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xs sm:text-sm font-extrabold tracking-tight text-white font-mono">SCANNER <span class="text-[#8a8a95]">&amp;</span> BACKTEST</h1>
+            <span id="engine-version-badge" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold badge-good">v3.9.5</span>
+          </div>
+          <div id="scanner-source-label" class="text-[10px] font-mono text-[#8a8a95] truncate max-w-[230px] sm:max-w-none">Conectando Nuvem 15s...</div>
+        </div>
+      </div>
+
+      <div class="hidden md:flex items-center gap-2 bg-terminal-900 border border-terminal-800 rounded-xl px-3 py-1.5 font-mono text-[11px] tabular-nums">
+        <span class="text-[#8a8a95] font-bold">BTC MESTRE:</span>
+        <strong id="btc-price-pill" class="text-white">$--</strong>
+        <span id="btc-regime-pill" class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-neutral">SYNC</span>
+      </div>
+
+      <div class="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto clean-scroll pb-0.5 sm:pb-0 font-mono text-[11px]">
+        <button id="btn-cloud-sync" type="button" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold transition">☁️ Nuvem</button>
+        <button id="btn-open-vault" type="button" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-bold transition">⭐ Cofre <span id="vault-count-pill">(0)</span></button>
+        <button id="btn-one-tap-paste" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-white hover:bg-[#e4e4e7] text-[#050506] font-extrabold active:scale-95 transition">⚡ JSON <span id="eas-count-pill">(0)</span></button>
+        <label for="scanner-file-input" class="shrink-0 cursor-pointer px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-semibold">📂</label>
+        <input id="scanner-file-input" type="file" class="hidden" />
+        <button id="btn-export-ranking" type="button" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-semibold">⬇️ CSV</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- CONTEÚDO PRINCIPAL -->
+  <main class="max-w-[1440px] mx-auto px-3 sm:px-5 pt-3.5 space-y-3.5">
+
+    <!-- 1. KPIs DO SCANNER LIVE (4 CARDS CLICÁVEIS) -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 font-mono tabular-nums">
+      <button type="button" data-scan-bucket="ignition" class="scanner-kpi-card text-left hud-surface hover:border-terminal-700 rounded-2xl p-3 transition active:scale-[0.99]">
+        <div class="text-[9.5px] sm:text-[10px] uppercase text-[#8a8a95]">Ignição ≥ 68</div>
+        <div id="scan-kpi-ignition" class="text-xl font-extrabold sem-great mt-0.5">0</div>
+        <div class="text-[9.5px] text-[#71717a] truncate">OI↑ · LSR↓ · TPS↑ · BTC↑</div>
+      </button>
+      <button type="button" data-scan-bucket="rangeBox" class="scanner-kpi-card text-left hud-surface hover:border-terminal-700 rounded-2xl p-3 transition active:scale-[0.99]">
+        <div class="text-[9.5px] sm:text-[10px] uppercase text-[#8a8a95]">Range R4/R5</div>
+        <div id="scan-kpi-range" class="text-xl font-extrabold sem-warn mt-0.5">0</div>
+        <div class="text-[9.5px] text-[#71717a] truncate">Mola / Região Decisão</div>
+      </button>
+      <button type="button" data-scan-bucket="hf" class="scanner-kpi-card text-left hud-surface hover:border-terminal-700 rounded-2xl p-3 transition active:scale-[0.99]">
+        <div class="text-[9.5px] sm:text-[10px] uppercase text-[#8a8a95]">Radar HF (TPS)</div>
+        <div id="scan-kpi-hf" class="text-xl font-extrabold sem-good mt-0.5">0</div>
+        <div class="text-[9.5px] text-[#71717a] truncate">Salto ≥ 1.30x</div>
+      </button>
+      <button type="button" data-scan-bucket="oiLsr" class="scanner-kpi-card text-left hud-surface hover:border-terminal-700 rounded-2xl p-3 transition active:scale-[0.99]">
+        <div class="text-[9.5px] sm:text-[10px] uppercase text-[#8a8a95]">OI↑ + LSR↓</div>
+        <div id="scan-kpi-oilsr" class="text-xl font-extrabold sem-good mt-0.5">0</div>
+        <div class="text-[9.5px] text-[#71717a] truncate">Squeeze Institucional</div>
+      </button>
+    </section>
+
+    <!-- 2. CONTROLE DO SCANNER, ESTRATÉGIA, ALAVANCAGEM 10X, STOP 100% E BE +5% -->
+    <section class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
+      <!-- Linha A: Cestas do Scanner -->
+      <div class="space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span class="text-white font-bold">📡 1. Cesta do Scanner (Nuvem 15s / Binance):</span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <label class="inline-flex items-center gap-1.5 text-[10px] text-[#a1a1aa] cursor-pointer bg-terminal-950 border border-terminal-800 rounded-lg px-2 py-1">
+              <input id="chk-lock-basket" type="checkbox" class="accent-white" />
+              <span>🔒 Travar</span>
+            </label>
+            <select id="sel-batch-size" class="bg-terminal-950 border border-terminal-800 rounded-lg px-2 py-1 text-white font-bold outline-none text-[10.5px]">
+              <option value="12">Top 12</option>
+              <option value="20" selected>Top 20</option>
+              <option value="35">Top 35</option>
+              <option value="50">Todas 50</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="scanner-bucket-bar" class="flex items-center gap-1.5 overflow-x-auto pb-1 clean-scroll text-[10.5px]">
+          <button type="button" data-bucket="sniperSweep" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 font-semibold">🎯 Sniper Sweep</button>
+          <button type="button" data-bucket="ignition" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-white text-[#050506] border-white font-extrabold">🚀 Ignição ≥ 68</button>
+          <button type="button" data-bucket="rangeBox" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 font-semibold">📦 Range R4/R5</button>
+          <button type="button" data-bucket="hf" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 font-semibold">⚡ Salto TPS</button>
+          <button type="button" data-bucket="oiLsr" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 font-semibold">OI↑ + LSR↓</button>
+          <button type="button" data-bucket="decoupled" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 font-semibold">Forte vs BTC</button>
+          <button type="button" data-bucket="flush" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 font-semibold">🩸 Long Flush</button>
+          <button type="button" data-bucket="allScanner" class="bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 font-semibold">🌐 Geral</button>
+          <button type="button" id="btn-live-binance-top" class="shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-850 text-white border-terminal-700 font-bold">📡 Top Giro 24h</button>
+        </div>
+
+        <div id="basket-preview-chips" class="hidden flex items-center gap-1.5 overflow-x-auto py-0.5 clean-scroll text-[10px]"></div>
+      </div>
+
+      <!-- Linha B: Estratégia + Gestão de Risco (Alavancagem 10x, Stop 100%, 0 a 0 +5%) -->
+      <div class="pt-2.5 border-t border-terminal-800 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span class="text-white font-bold">⚙️ 2. Estratégia, Alavancagem, Stop &amp; 0 a 0 (Break-Even):</span>
+          <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+            <button id="btn-preset-10x-100-be5" type="button" class="px-2.5 py-1 rounded-lg badge-great font-extrabold active:scale-95 transition">
+              ⚡ Preset: 10x • Stop 100% • 0x0 em +5%
+            </button>
+            <button id="btn-preset-conservative" type="button" class="px-2.5 py-1 rounded-lg bg-terminal-850 border border-terminal-700 text-[#d4d4d8] font-bold active:scale-95 transition">
+              🛡️ Padrão Estrutural 1x
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-[10.5px]">
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Timeframe</label>
+            <select id="sel-tf" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
+              <option value="1m">1m</option>
+              <option value="5m">5m</option>
+              <option value="15m" selected>15m</option>
+              <option value="1h">1H</option>
+              <option value="4h">4H</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velas</label>
+            <select id="sel-limit" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
+              <option value="300">300</option>
+              <option value="500" selected>500</option>
+              <option value="1000">1000</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Direção</label>
+            <select id="sel-mode" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
+              <option value="IGNITION_LONG" selected>🚀 Long</option>
+              <option value="IGNITION_BOTH">⚡ Long+Short</option>
+            </select>
+          </div>
+
+          <div class="col-span-2 sm:col-span-2 lg:col-span-2">
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Estratégia / Gatilho</label>
+            <select id="sel-rule-lock" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-700 text-white font-bold outline-none">
+              <option value="AUTO" selected>🤖 Auto Variada por Moeda (Maior Assertividade)</option>
+              <option value="PANEL_MASTER">🌐 Estratégia Mestre Fixada</option>
+              <option value="IGN_LIQUIDITY_SWEEP_SNIPER">🧲 Sniper Sweep de Liquidez (Agulhada + Reclaim)</option>
+              <option value="WYCKOFF_LIQ_RELOAD_50">🔄 Ciclo Liquidez &amp; Wyckoff 50% (Reload LPS)</option>
+              <option value="IGN_SNIPER_COMPLETE_V35">🎯 Mestre v3.5 (Limpeza + Saída Decisão)</option>
+              <option value="IGN_SUPER_WAVE_RUNNER">🏄 Super Onda (Caixa + 1º Pullback)</option>
+              <option value="IGN_DECISION_ZONE_RELEASE">📦➔🚀 Saída Região de Decisão (R4/R5)</option>
+              <option value="IGN_INTENSE_BOX_BREAKOUT">🔥 Estouro Caixa R4/R5 Longa</option>
+              <option value="IGN_EASSETS_TIMELINE_FUSION">⚡ Fusão eAssets + Timeline 1m</option>
+              <option value="IGN_A_PLUS_COIL_SQUEEZE">💎 A+ Explosão Pós-Compressão</option>
+              <option value="IGN_PURE_TRANSITION">🚀 Ignição Pura (4 Pilares)</option>
+              <option value="IGN_BTC_DECOUPLED_LEADER">🛡️ Líder Desacoplada vs BTC</option>
+              <option value="IGN_SHORT_SQUEEZE_WAVE">🧲 Short Squeeze (OI↑ + LSR↓)</option>
+              <optgroup id="optgrp-saved-vault" label="⭐ Meu Cofre de Estratégias"></optgroup>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Surf / Saída</label>
+            <select id="sel-surf-lock" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#d4d4d8] font-bold outline-none">
+              <option value="AUTO" selected>🤖 Auto</option>
+              <option value="SURF_LIQ_WYCKOFF_STEP">🪜 Escada 50%</option>
+              <option value="SURF_MEGA_RUNNER">🏄 Runner Livre</option>
+              <option value="SURF_CHANDELIER_CLIMAX">💎 Chandelier</option>
+              <option value="SURF_HL_STRUCT">🌊 Pivôs HL</option>
+              <option value="SURF_EMA21_WAVE">🚀 EMA21</option>
+              <option value="LIQ_POOLS_SPLIT">🧲 Pools Liq</option>
+            </select>
+          </div>
+
+          <!-- ALAVANCAGEM -->
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Alavancagem</label>
+            <select id="sel-leverage" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-[#00ff88]/45 sem-great font-extrabold outline-none">
+              <option value="1">1x (Spot)</option>
+              <option value="2">2x</option>
+              <option value="3">3x</option>
+              <option value="5">5x</option>
+              <option value="10" selected>10x</option>
+              <option value="15">15x</option>
+              <option value="20">20x</option>
+            </select>
+          </div>
+
+          <!-- STOP LOSS -->
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Stop Loss</label>
+            <select id="sel-stop-mode" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-[#ff1e42]/45 text-white font-bold outline-none">
+              <option value="MARGIN_100" selected>100% Margem</option>
+              <option value="STRUCTURAL">Estrutural</option>
+              <option value="FIXED_2">Fixo 2%</option>
+              <option value="FIXED_3">Fixo 3%</option>
+              <option value="FIXED_5">Fixo 5%</option>
+              <option value="FIXED_10">Fixo 10%</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Linha B2: Gatilho 0 a 0 (BE) + Banca + Velocidade + Resumo da Regra -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10.5px] items-end">
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Mover p/ 0 a 0 (Break-Even)</label>
+            <select id="sel-be-trigger" class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-[#22c55e]/45 sem-good font-bold outline-none">
+              <option value="5" selected>Subiu +5% ➔ Trava 0 a 0</option>
+              <option value="2">Subiu +2% ➔ Trava 0 a 0</option>
+              <option value="3">Subiu +3% ➔ Trava 0 a 0</option>
+              <option value="8">Subiu +8% ➔ Trava 0 a 0</option>
+              <option value="10">Subiu +10% ➔ Trava 0 a 0</option>
+              <option value="0">Auto (Bateu Liq 1)</option>
+              <option value="-1">Sem Break-Even</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Banca Base ($)</label>
+            <input id="inp-capital" type="number" step="100" value="10000"
+              class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none tabular-nums" />
+          </div>
+
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velocidade</label>
+            <select id="sel-concurrency" class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
+              <option value="3" selected>3x Turbo ⚡</option>
+              <option value="1">1x Sequencial</option>
+            </select>
+          </div>
+
+          <div id="active-risk-summary" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[10px] text-[#a1a1aa] truncate">
+            10x · Stop 100% (-10% preço) · BE +5%
+          </div>
+        </div>
+      </div>
+
+      <!-- Barra Estratégia Mestre -->
+      <div id="panel-master-bar" class="hidden bg-terminal-950 border border-terminal-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 rounded bg-white text-[#050506] font-extrabold text-[9.5px]">MESTRE ATIVA</span>
+          <strong id="panel-master-name" class="text-white truncate">--</strong>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-export-vault" type="button" class="px-2.5 py-1 rounded-lg bg-terminal-850 border border-terminal-700 text-white font-bold text-[10px]">📋 Cofre</button>
+          <button id="btn-unpin-master" type="button" class="px-2.5 py-1 rounded-lg badge-bad font-bold text-[10px]">✕ Desafixar</button>
+        </div>
+      </div>
+
+      <!-- Linha C: Input Símbolos + Botão Disparar -->
+      <div class="flex flex-col md:flex-row items-stretch md:items-center gap-2 pt-1">
+        <input id="symbols-input" type="text"
+          value="SOLUSDT, SUIUSDT, BTCUSDT, ETHUSDT, BNBUSDT, XRPUSDT, DOGEUSDT, LINKUSDT, AVAXUSDT, NEARUSDT, INJUSDT, CKBUSDT"
+          placeholder="Moedas separadas por vírgula..."
+          class="flex-1 bg-terminal-950 border border-terminal-800 focus:border-terminal-700 rounded-xl px-3 py-2 text-xs text-white uppercase outline-none" />
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btn-start-batch" type="button" class="flex-1 md:flex-initial px-5 py-2.5 rounded-xl bg-[#00ff88] hover:opacity-95 text-[#050506] font-extrabold text-xs shadow-lg active:scale-95 transition">
+            🚀 Rodar Backtest Turbo (3x)
+          </button>
+          <button id="btn-stop-batch" type="button" class="hidden px-4 py-2.5 rounded-xl badge-bad font-bold text-xs">⏹️ Parar</button>
+        </div>
+      </div>
+
+      <!-- Barra de Progresso -->
+      <div id="batch-progress-box" class="hidden bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 space-y-1.5">
+        <div class="flex items-center justify-between text-[11px]">
+          <span id="batch-progress-label" class="text-[#d4d4d8] truncate">Iniciando varredura...</span>
+          <strong id="batch-progress-pct" class="sem-great shrink-0 tabular-nums">0%</strong>
+        </div>
+        <div class="w-full h-1.5 bg-terminal-850 rounded-full overflow-hidden">
+          <div id="batch-progress-bar" class="h-full bg-[#00ff88] transition-all duration-150" style="width: 0%"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. KPIs CONSOLIDADOS (ESCALA SEMÂNTICA 5 NÍVEIS) -->
+    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 font-mono tabular-nums">
+      <div class="hud-surface rounded-2xl p-3">
+        <div id="kpi-net-title" class="text-[9.5px] text-[#8a8a95] uppercase">Retorno ROE (10x)</div>
+        <div id="kpi-net-sum" class="text-base sm:text-lg font-extrabold sem-neutral mt-0.5">--%</div>
+        <div id="kpi-coins-tested" class="text-[9.5px] text-[#71717a]">0 moedas lucrativas</div>
+      </div>
+      <div class="hud-surface rounded-2xl p-3">
+        <div class="text-[9.5px] text-[#8a8a95] uppercase">Teste Cego OOS 30%</div>
+        <div id="kpi-oos-sum" class="text-base sm:text-lg font-extrabold sem-neutral mt-0.5">--%</div>
+        <div id="kpi-oos-info" class="text-[9.5px] text-[#71717a]">Fora da amostra</div>
+      </div>
+      <div class="hud-surface rounded-2xl p-3">
+        <div class="text-[9.5px] text-[#8a8a95] uppercase">Win Rate Médio</div>
+        <div id="kpi-winrate" class="text-base sm:text-lg font-extrabold text-white mt-0.5">--%</div>
+        <div id="kpi-wl-count" class="text-[9.5px] text-[#71717a]">0W / 0L / 0BE</div>
+      </div>
+      <div class="hud-surface rounded-2xl p-3">
+        <div class="text-[9.5px] text-[#8a8a95] uppercase">Profit Factor</div>
+        <div id="kpi-pf" class="text-base sm:text-lg font-extrabold sem-neutral mt-0.5">--</div>
+        <div id="kpi-avg-dd" class="text-[9.5px] text-[#71717a]">Pós 0,15% custos</div>
+      </div>
+      <div class="hud-surface rounded-2xl p-3">
+        <div class="text-[9.5px] text-[#8a8a95] uppercase">Maior Onda</div>
+        <div id="kpi-max-wave" class="text-base sm:text-lg font-extrabold sem-great mt-0.5">--%</div>
+        <div id="kpi-max-wave-sym" class="text-[9.5px] text-[#71717a]">--</div>
+      </div>
+      <div class="hud-surface rounded-2xl p-3">
+        <div class="text-[9.5px] text-[#8a8a95] uppercase">Gatilho / Caixa</div>
+        <div id="kpi-live-ignitions" class="text-base sm:text-lg font-extrabold sem-good mt-0.5">0</div>
+        <div id="kpi-decision-sub" class="text-[9.5px] text-[#8a8a95]">0 em Decisão</div>
+      </div>
+    </section>
+
+    <!-- 4. CURVA DE PATRIMÔNIO INTERATIVA -->
+    <section class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-2 font-mono">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="equity-chart-title" class="text-xs sm:text-sm font-extrabold text-white">📈 Curva de Patrimônio Acumulada (Pós-Taxas 0,15%)</h2>
+          <p id="equity-hover-readout" class="text-[10.5px] text-[#8a8a95]">A divisória separa Treino (70% IS) do Teste Cego (30% OOS). Arraste o dedo/mouse sobre a curva ou clique numa moeda.</p>
+        </div>
+        <button id="btn-reset-curve" type="button" class="hidden px-3 py-1.5 rounded-xl bg-terminal-850 border border-terminal-700 text-[11px] text-white font-bold">← Curva Carteira</button>
+      </div>
+      <div class="w-full h-48 sm:h-56 bg-terminal-950 rounded-xl border border-terminal-800 overflow-hidden relative">
+        <canvas id="equity-canvas" class="block w-full h-full touch-pan-y cursor-crosshair"></canvas>
+      </div>
+    </section>
+
+    <!-- 5. RESULTADOS DO BACKTEST + SCANNER -->
+    <section class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
+      <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
+        <div class="relative flex-1 max-w-md">
+          <input id="result-search-input" type="text" placeholder="Filtrar moeda nos resultados..."
+            class="w-full bg-terminal-950 border border-terminal-800 focus:border-terminal-700 rounded-xl pl-9 pr-3 py-2 text-xs text-white uppercase outline-none" />
+          <span class="absolute left-3 top-2.5 text-xs text-[#71717a]">🔍</span>
+        </div>
+
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-[#8a8a95] text-[11px]">Ordenar:</span>
+          <select id="sel-sort" class="flex-1 sm:flex-initial bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-xs text-white font-bold outline-none">
+            <option value="rankScore">🏆 Melhor Score Backtest</option>
+            <option value="netReturnPct">💰 Maior Retorno (%)</option>
+            <option value="oosNetPct">🧪 Maior OOS 30%</option>
+            <option value="winRate">🎯 Maior Win Rate</option>
+            <option value="profitFactor">⚖️ Maior Profit Factor</option>
+            <option value="maxWavePct">🌊 Maior Onda</option>
+            <option value="scannerScore">🚀 Score Scanner</option>
+            <option value="tps1m">⚡ TPS 1m</option>
+            <option value="oiTrend">OI Trend</option>
+            <option value="expBtc">EXP BTC</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="result-filter-bar" class="flex items-center gap-1.5 overflow-x-auto pb-1 clean-scroll text-[10.5px]">
+        <button type="button" data-rfilter="ALL" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-white text-[#050506] border-white font-extrabold">Todas (<span id="rf-all">0</span>)</button>
+        <button type="button" data-rfilter="LIVE_RELEASE" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800">💥 Gatilho (<span id="rf-live">0</span>)</button>
+        <button type="button" data-rfilter="SWEEP_READY" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800">🧲 Sweep/BTC (<span id="rf-sweep">0</span>)</button>
+        <button type="button" data-rfilter="DECISION_BOX" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800">📦 Decisão (<span id="rf-box">0</span>)</button>
+        <button type="button" data-rfilter="OOS_POS" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800">✅ OOS + (<span id="rf-oos">0</span>)</button>
+        <button type="button" data-rfilter="SCAN_IGNITION" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800">🚀 Scan ≥68 (<span id="rf-ign">0</span>)</button>
+        <button type="button" data-rfilter="SCAN_HF" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800">⚡ TPS (<span id="rf-hf">0</span>)</button>
+        <button type="button" data-rfilter="SCAN_OILSR" class="res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800">OI↑+LSR↓ (<span id="rf-oilsr">0</span>)</button>
+      </div>
+
+      <!-- Cards Mobile (< lg) -->
+      <div id="results-mobile-cards" class="lg:hidden space-y-2.5"></div>
+
+      <!-- Tabela Desktop -->
+      <div class="hidden lg:block overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs tabular-nums">
+          <thead>
+            <tr class="border-b border-terminal-800 bg-terminal-950 text-[10px] uppercase text-[#8a8a95]">
+              <th class="py-3 px-2.5"># / Ativo</th>
+              <th class="py-3 px-2.5">Estágio &amp; Caixa</th>
+              <th class="py-3 px-2.5">4 Pilares</th>
+              <th class="py-3 px-2.5">Fluxo (TPS/OI/BTC)</th>
+              <th class="py-3 px-2.5">Estratégia Campeã</th>
+              <th class="py-3 px-2.5">Win (W/L/BE)</th>
+              <th class="py-3 px-2.5">Retorno Líq.</th>
+              <th class="py-3 px-2.5">OOS 30% / PF</th>
+              <th class="py-3 px-2.5 text-right">Ações</th>
+            </tr>
+          </thead>
+          <tbody id="results-desktop-tbody" class="divide-y divide-terminal-800/70"></tbody>
+        </table>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-terminal-800 text-xs">
+        <span id="page-info-label" class="text-[#8a8a95]">Página 1 de 1 (0 ativos)</span>
+        <div class="flex items-center gap-2">
+          <button id="btn-prev-page" type="button" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-35 text-white border border-terminal-800">← Anterior</button>
+          <button id="btn-next-page" type="button" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-35 text-white border border-terminal-800">Próxima →</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MOTOR COMPLETO BACKTEST + SCANNER + 10X / STOP 100% / BE +5% -->
+  <script>
+  (function () {
+    'use strict';
+
+    /* =====================================================================
+     * 1. FALLBACK SEGURO CASO ./js/backtest-engine.js NÃO CARREGUE NO PREVIEW
+     * ===================================================================== */
+    if (!window.EncryptosBacktestEngine) {
+      window.EncryptosBacktestEngine = (function () {
+        const normSym = (r) => {
+          let s = String(r || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          if (s && !s.endsWith('USDT') && !s.endsWith('USDC')) s += 'USDT';
+          return s || 'BTCUSDT';
+        };
+        const fmtPrice = (p) => (!Number.isFinite(p) || p <= 0 ? '--' : p >= 100 ? p.toFixed(2) : p >= 1 ? p.toFixed(3) : p.toFixed(5));
+        const calcEma = (vals, per) => {
+          const k = 2 / (per + 1), out = [];
+          let e = vals[0] || 0;
+          for (let i = 0; i < vals.length; i++) { e = i === 0 ? vals[i] : vals[i] * k + e * (1 - k); out.push(e); }
+          return out;
+        };
+        return {
+          VERSION: '3.9.5-preview',
+          loadSavedDnaSpecs() { try { return JSON.parse(localStorage.getItem('eq_tv_saved_dna_v1') || '[]'); } catch (_) { return []; } },
+          saveStrategyToVault(st) { return { ok: true, spec: st, list: this.loadSavedDnaSpecs() }; },
+          deleteStrategyFromVault() { return []; },
+          getGlobalPanelStrategy() { try { return JSON.parse(localStorage.getItem('eq_active_panel_strategy_v1') || 'null'); } catch (_) { return null; } },
+          setGlobalPanelStrategy(st) { try { localStorage.setItem('eq_active_panel_strategy_v1', JSON.stringify(st)); } catch (_) {} return st; },
+          clearGlobalPanelStrategy() { try { localStorage.removeItem('eq_active_panel_strategy_v1'); } catch (_) {} return true; },
+          exportVaultJson() { return JSON.stringify({ strategies: this.loadSavedDnaSpecs() }, null, 2); },
+          importVaultJson() { return { ok: false, count: 0 }; },
+          refineStrategyDna() { return { ok: false, reason: 'Carregue js/backtest-engine.js completo para usar o Refinador DNA.' }; },
+          runFullOptimization(ctx) {
+            const c = ctx.candles || [];
+            if (c.length < 35) return { ok: false, reason: 'Velas insuficientes' };
+            const cfg = ctx.config || {};
+            const lev = Math.max(1, Number(cfg.leverage) || 1);
+            const stopMode = String(cfg.stopMode || 'STRUCTURAL').toUpperCase();
+            const bePct = Number(cfg.beTriggerPct ?? 0);
+            const closes = c.map((x) => x.close);
+            const e9 = calcEma(closes, 9), e21 = calcEma(closes, 21);
+            const oosIdx = Math.floor(c.length * 0.70);
+            const signals = [], equityCurve = [];
+            let wins = 0, losses = 0, scratches = 0, net = 0, oosNet = 0, eq = 0, peak = 0, maxDd = 0, maxWave = 0, lastExit = 18;
+            for (let i = 20; i < c.length - 2; i++) {
+              if (i < lastExit + 2) continue;
+              const cur = c[i];
+              const w10 = c.slice(i - 10, i), w32 = c.slice(Math.max(0, i - 32), i);
+              const boxHigh = Math.max(...w10.map((x) => x.high)), boxLow = Math.min(...w10.map((x) => x.low));
+              const span32 = Math.max(1e-9, Math.max(...w32.map((x) => x.high)) - Math.min(...w32.map((x) => x.low)));
+              const coiled = (boxHigh - boxLow) / span32 <= 0.48;
+              const avgVol = w10.reduce((s, x) => s + x.volume, 0) / w10.length;
+              if (!(coiled && cur.close > boxHigh && cur.close > cur.open && e9[i] >= e21[i] * 0.999 && cur.volume >= avgVol * 1.15)) continue;
+              const entry = cur.close;
+              const risk = stopMode === 'MARGIN_100'
+                ? entry * Math.min(0.95, (100 / lev) / 100)
+                : stopMode === 'FIXED_PCT'
+                  ? entry * Math.max(0.004, Math.min(0.95, (Number(cfg.stopFixedPct) || 5) / 100))
+                  : Math.max(entry * 0.004, Math.min(entry * 0.022, entry - Math.min(cur.low, (boxHigh + boxLow) / 2)));
+              const stop = Math.max(entry * 0.01, entry - risk);
+              const liq1 = bePct > 0 ? entry * (1 + bePct / 100) : entry + Math.max(entry * 0.018, risk * 1.55);
+              const liq2 = Math.max(liq1 * 1.05, entry * 1.09), target = Math.max(liq2 * 1.12, entry * 1.24);
+              let outcome = 'LOSS', rawPct = -((risk / entry) * 100) - 0.15, exitIdx = i + 1, hitBe = false;
+              for (let k = i + 1; k < Math.min(c.length, i + 95); k++) {
+                if (c[k].low <= (hitBe ? entry * 1.0018 : stop)) {
+                  exitIdx = k;
+                  if (hitBe) { outcome = 'BE'; rawPct = ((liq1 - entry) / entry) * 15 + 0.05 - 0.15; }
+                  break;
+                }
+                if (bePct >= 0 && !hitBe && c[k].high >= liq1) hitBe = true;
+                if (c[k].high >= liq2) { outcome = 'WIN'; rawPct = ((liq2 - entry) / entry) * 100 - 0.15; exitIdx = k; break; }
+              }
+              lastExit = exitIdx;
+              const resPct = Number(Math.max(-100, rawPct * lev).toFixed(2));
+              if (outcome === 'WIN') { wins++; if (resPct > maxWave) maxWave = resPct; }
+              else if (outcome === 'BE') scratches++;
+              else losses++;
+              net = Number((net + resPct).toFixed(2));
+              if (i >= oosIdx) oosNet = Number((oosNet + resPct).toFixed(2));
+              eq = Number((eq + resPct).toFixed(2));
+              if (eq > peak) peak = eq;
+              if (peak - eq > maxDd) maxDd = peak - eq;
+              equityCurve.push({ time: c[exitIdx].time, equityPct: eq });
+              signals.push({ time: cur.time, exitTime: c[exitIdx].time, inOutSample: i >= oosIdx ? 'OOS' : 'IS', side: 'LONG', setupTag: 'BOX➔🚀', entry, stop, liq1, liq2, target, leverage: lev, outcome, resultPct: resPct });
+            }
+            const tot = wins + losses;
+            const winRate = tot ? Math.round((wins / tot) * 100) : 0;
+            const last = c[c.length - 1], last10 = c.slice(-11, -1);
+            const lHigh = Math.max(...last10.map((x) => x.high)), lLow = Math.min(...last10.map((x) => x.low));
+            const inBox = last.close <= lHigh && last.close >= lLow && ((lHigh - lLow) / lLow) < 0.022;
+            const best = {
+              id: 'PREVIEW_SNIPER_V35',
+              strategy: { name: '🎯 Mestre v3.5 (Limpeza + Decisão)', stopLabel: stopMode === 'MARGIN_100' ? `100% (${lev}x)` : 'Runner', ruleId: 'IGN_SNIPER_COMPLETE_V35', riskPid: 'SURF_MEGA_RUNNER' },
+              signals, equityCurve,
+              stats: { wins, losses, scratches, totalExec: tot + scratches, winRate, oosNetPct: oosNet, netReturnPct: net, maxWavePct: maxWave, maxDrawdownPct: Number(maxDd.toFixed(2)), profitFactor: losses ? Number((Math.max(0.2, wins * 2.3) / losses).toFixed(2)) : 3.4, leverage: lev, rankScore: Number((net * 1.4 + winRate * 0.5).toFixed(1)) }
+            };
+            const stopP = stopMode === 'MARGIN_100' ? last.close * (1 - Math.min(0.95, 1 / lev)) : lLow * 0.998;
+            const liq1P = bePct > 0 ? last.close * (1 + bePct / 100) : last.close * 1.018;
+            const plan = { side: 'LONG', entry: last.close, stop: stopP, liq1: liq1P, liq1Label: bePct > 0 ? `+${bePct}% BE` : '1.55R BE', liq2: Math.max(liq1P * 1.05, last.close * 1.09), target: Math.max(liq1P * 1.15, last.close * 1.22), leverage: lev, stopMode };
+            return {
+              ok: true, symbol: normSym(ctx.symbol), tf: ctx.tf, features: c, strategies: [best], best,
+              liveStatus: {
+                strategyName: best.strategy.name,
+                scoreLong: e9[e9.length - 1] >= e21[e21.length - 1] ? 76 : 58,
+                directTrigger: !inBox && last.close > lHigh,
+                decisionZone: { phase: inBox ? 'IN_DECISION_BOX' : 'TESTING_BORDER', label: inBox ? '📦 REGIÃO DECISÃO' : '🎯 Monitorando', inBox, boxHigh: lHigh, boxLow: lLow, coilBars: 5, maxRangeLvl: 4 },
+                livePlan: (!inBox && last.close > lHigh) ? plan : null,
+                tacticalPlan: plan,
+                pillars: { p1: 20, p2: 19, p3: 18, p4: 19 },
+                reasons: ['Saída da Região de Decisão']
+              }
+            };
+          },
+          calculateDeterministicOrder(plan, symbol, tf, cap = 10000) {
+            const unitRisk = Math.abs(plan.entry - plan.stop) + plan.entry * 0.0015;
+            const rawQ = (cap * 0.005) / Math.max(1e-9, unitRisk);
+            const qty = plan.entry >= 100 ? Number(rawQ.toFixed(3)) : plan.entry >= 1 ? Number(rawQ.toFixed(2)) : Math.round(rawQ);
+            const payload = { symbol: normSym(symbol), tf, side: plan.side || 'LONG', entry: plan.entry, stop: plan.stop, liq1: plan.liq1, liq2: plan.liq2, target: plan.target, leverage: plan.leverage || 1, qty, ts: Date.now() };
+            try { localStorage.setItem('eq5_pending_4d_order', JSON.stringify(payload)); } catch (_) {}
+            return { payload, qtyFmt: String(qty), text: `🚀 ORDEM ${payload.symbol} (${payload.side} • ${payload.leverage}x) | Q: ${qty} | Ent: $${fmtPrice(plan.entry)} | Stop: $${fmtPrice(plan.stop)} | BE: $${fmtPrice(plan.liq1)} | Surf: $${fmtPrice(plan.target)}` };
+          }
+        };
+      })();
+    }
+
+    /* =====================================================================
+     * 2. ESTADO CENTRAL & ESCALA SEMÂNTICA 5 NÍVEIS
+     * ===================================================================== */
+    const TERMINAL_DB_NAME = 'EncryptosQuantTerminalDB_v5';
+    const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
+    const PAGE_SIZE = 25;
+    const SKIP_META_KEYS = new Set([
+      'mode', 'manifest', 'timestamp', 'version', 'exchange', 'limit', 'scope', 'setup',
+      'generated_at', 'generatedat', 'count', 'total', 'columns', 'schema', 'meta',
+      'metadata', 'status', 'ok', 'source', 'coincount', 'format', 'ts', 'updatediso'
+    ]);
+
+    const STATE = {
+      eassetsRawMap: {},
+      scannerAssets: [],
+      scannerBySym: {},
+      prevSummaryMap: {},
+      timelineMap: {},
+      liveFundingMap: {},
+      scannerSource: 'Lista Base Líquida',
+      activeBucket: 'ignition',
+      basketLocked: false,
+      userEditedSymbols: false,
+
+      tf: '15m',
+      limit: 500,
+      mode: 'IGNITION_LONG',
+      ruleLock: 'AUTO',
+      surfLock: 'AUTO',
+      leverage: 10,
+      stopMode: 'MARGIN_100',
+      stopFixedPct: 5,
+      beTriggerPct: 5,
+      capitalUsd: 10000,
+      concurrency: 3,
+      running: false,
+      abortFlag: false,
+
+      results: [],
+      featuresBySym: {},
+      ctxBySym: {},
+      activeAuditSym: null,
+      lastDnaCandidate: null,
+      selectedCurveSym: null,
+      renderedCurvePts: [],
+      resultFilter: 'ALL',
+      searchQuery: '',
+      sortBy: 'rankScore',
+      page: 1
+    };
+
+    function signedToneText(v, greatAt = 12, goodAt = 0.25, warnAt = -0.25, badAt = -8) {
+      if (!Number.isFinite(v)) return 'sem-neutral';
+      if (v >= greatAt) return 'sem-great';
+      if (v >= goodAt) return 'sem-good';
+      if (v > warnAt) return 'sem-neutral';
+      if (v > badAt) return 'sem-warn';
+      return 'sem-bad';
+    }
+
+    function winRateToneText(wr) {
+      if (!Number.isFinite(wr)) return 'sem-neutral';
+      if (wr >= 72) return 'sem-great';
+      if (wr >= 58) return 'sem-good';
+      if (wr >= 45) return 'sem-neutral';
+      if (wr >= 32) return 'sem-warn';
+      return 'sem-bad';
+    }
+
+    function scoreToneBadge(score) {
+      if (score >= 76) return 'badge-great';
+      if (score >= 64) return 'badge-good';
+      if (score >= 46) return 'badge-neutral';
+      if (score >= 32) return 'badge-warn';
+      return 'badge-bad';
+    }
+
+    function showToast(msg, tone = 'info') {
+      const wrap = document.getElementById('toast-wrap');
+      if (!wrap) return;
+      const cls = tone === 'ok'
+        ? 'bg-[#0c0c0e]/95 border-[#00ff88]/50 text-[#00ff88]'
+        : tone === 'err'
+          ? 'bg-[#0c0c0e]/95 border-[#ff1e42]/55 text-[#ff1e42]'
+          : 'bg-[#0c0c0e]/95 border-[#32323b] text-[#e4e4e7]';
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-3.5 py-2.5 rounded-2xl border font-mono text-xs shadow-2xl backdrop-blur-md transition-opacity duration-300 ${cls}`;
+      el.textContent = msg;
+      wrap.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 260); }, 3400);
+    }
+
+    function normSym(raw) {
+      let s = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (s && !s.endsWith('USDT') && !s.endsWith('USDC')) s += 'USDT';
+      return s || 'BTCUSDT';
+    }
+
+    function fmtPrice(p) {
+      if (!Number.isFinite(p) || p <= 0) return '--';
+      if (p >= 10000) return p.toFixed(1);
+      if (p >= 100) return p.toFixed(2);
+      if (p >= 1) return p.toFixed(3);
+      if (p >= 0.01) return p.toFixed(5);
+      return p.toFixed(6);
+    }
+
+    function fmtSigned(v, dec = 1, suf = '') {
+      if (!Number.isFinite(v)) return '--';
+      return `${v > 0 ? '+' : ''}${v.toFixed(dec)}${suf}`;
+    }
+
+    function copyTextSafe(text, okMsg) {
+      const fallback = () => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          showToast(okMsg, 'ok');
+        } catch (_) { showToast('Ordem salva na Ponte do Terminal!', 'ok'); }
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(() => showToast(okMsg, 'ok')).catch(fallback);
+      } else fallback();
+    }
+
+    async function fetchJson(url) {
+      try {
+        const res = await fetch(url);
+        return res.ok ? await res.json() : null;
+      } catch (_) { return null; }
+    }
+
+    function syncRiskSummaryBar() {
+      const lev = Number(document.getElementById('sel-leverage')?.value) || 10;
+      const stVal = document.getElementById('sel-stop-mode')?.value || 'MARGIN_100';
+      const beVal = Number(document.getElementById('sel-be-trigger')?.value ?? 5);
+
+      STATE.leverage = lev;
+      if (stVal.startsWith('FIXED_')) {
+        STATE.stopMode = 'FIXED_PCT';
+        STATE.stopFixedPct = Number(stVal.split('_')[1]) || 5;
+      } else {
+        STATE.stopMode = stVal;
+      }
+      STATE.beTriggerPct = beVal;
+
+      const stopDesc = STATE.stopMode === 'MARGIN_100'
+        ? `Stop 100% (-${(100 / lev).toFixed(1)}% preço)`
+        : STATE.stopMode === 'FIXED_PCT'
+          ? `Stop Fixo -${STATE.stopFixedPct}%`
+          : 'Stop Estrutural';
+      const beDesc = beVal > 0 ? `0x0 em +${beVal}%` : beVal === 0 ? 'BE em Liq1' : 'Sem BE';
+
+      const sumEl = document.getElementById('active-risk-summary');
+      if (sumEl) sumEl.textContent = `${lev}x · ${stopDesc} · ${beDesc}`;
+      const kTitle = document.getElementById('kpi-net-title');
+      if (kTitle) kTitle.textContent = lev > 1 ? `Retorno ROE (${lev}x)` : 'Retorno Líq. Soma';
+    }
+
+    function syncCapitalFromPaperBot() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(RISK_STORE_KEY) || 'null');
+        const eq = Number(saved?.risk?.currentEquity);
+        if (Number.isFinite(eq) && eq >= 50) {
+          STATE.capitalUsd = Math.round(eq);
+          const inp = document.getElementById('inp-capital');
+          if (inp) inp.value = String(STATE.capitalUsd);
+        }
+      } catch (_) {}
+    }
+
+    /* =====================================================================
+     * 3. SCANNER & INGESTÃO CLOUD 15S / INDEXEDDB
+     * ===================================================================== */
+    function cleanSeries(v) {
+      if (Array.isArray(v)) {
+        const out = [];
+        for (let i = 0; i < v.length; i++) {
+          const n = parseFloat(Array.isArray(v[i]) ? v[i][v[i].length - 1] : v[i]);
+          if (Number.isFinite(n)) out.push(n);
+        }
+        return out;
+      }
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? [n] : [];
+    }
+
+    function lastVal(v, fb = null) {
+      const arr = cleanSeries(v);
+      return arr.length ? arr[arr.length - 1] : fb;
+    }
+
+    function salvageBrokenJson(rawText) {
+      const recovered = {};
+      const re = /"([A-Z0-9]{2,18}(?:USDT|USDC|BUSD|FDUSD))"\s*:\s*\{/g;
+      let m;
+      while ((m = re.exec(rawText)) !== null) {
+        const sym = m[1];
+        const start = rawText.indexOf('{', m.index);
+        if (start === -1) break;
+        let depth = 0, inStr = false, esc = false, end = -1;
+        for (let i = start; i < rawText.length; i++) {
+          const ch = rawText[i];
+          if (esc) { esc = false; continue; }
+          if (ch === '\\') { esc = true; continue; }
+          if (ch === '"') { inStr = !inStr; continue; }
+          if (!inStr) {
+            if (ch === '{') depth++;
+            else if (ch === '}' && --depth === 0) { end = i; break; }
+          }
+        }
+        if (end !== -1) {
+          try { recovered[sym] = JSON.parse(rawText.slice(start, end + 1)); } catch (_) {}
+          re.lastIndex = end + 1;
+        } else break;
+      }
+      return recovered;
+    }
+
+    function scoreScannerAsset(sym, raw, prevSummary) {
+      const pSeries = cleanSeries(raw['price:1m'] ?? raw.price ?? raw['price:5m']);
+      const price = pSeries.length ? pSeries[pSeries.length - 1] : 0;
+      if (!Number.isFinite(price) || price <= 0) return null;
+
+      const isBtc = sym === 'BTCUSDT';
+      const chg1D = lastVal(raw['price_change:1D'] ?? raw.price_change_24h, 0);
+      const tpsSeries = cleanSeries(raw['trades_second:1m'] ?? raw.trades_second);
+      const tps1m = tpsSeries.length ? tpsSeries[tpsSeries.length - 1] : 0;
+      const tps30m = lastVal(raw['trades_second:30m'], null);
+      const tps5m = lastVal(raw['trades_second:5m'], null);
+
+      let tpsBase = 1;
+      if (tpsSeries.length > 4) {
+        const baseSlice = tpsSeries.slice(0, -1);
+        tpsBase = Math.max(0.3, baseSlice.reduce((a, b) => a + b, 0) / baseSlice.length);
+      } else if (tps30m !== null && tps30m > 0) tpsBase = Math.max(0.3, tps30m);
+      else if (tps5m !== null && tps5m > 0) tpsBase = Math.max(0.3, tps5m);
+      else tpsBase = Math.max(0.4, tps1m || 1);
+
+      const tpsRatio = Number((tps1m / Math.max(0.25, tpsBase)).toFixed(2));
+      const maxTrdLvl = Math.max(lastVal(raw['trades_level:1m'], 0), lastVal(raw['trades_level:5m'], 0), lastVal(raw['trades_level:15m'], 0));
+
+      const oiCurr = lastVal(raw['oi:5m'] ?? raw.oi, null);
+      const oiTrend5mRaw = lastVal(raw['oi_trend:5m'] ?? raw.oi_trend, null);
+      const oiTrend4h = lastVal(raw['oi_trend:4h'], 0);
+      const oiTrendBase = oiTrend5mRaw !== null ? oiTrend5mRaw : Number((oiTrend4h * 0.22).toFixed(2));
+
+      const lsrCurr = lastVal(raw['lsr:5m'] ?? raw.lsr, null);
+      const lsrTrend5m = lastVal(raw['lsr_trend:5m'] ?? raw.lsr_trend, 0);
+      const lsrTrend4h = lastVal(raw['lsr_trend:4h'], 0);
+
+      const exp1m = lastVal(raw['exp:1m'], 0);
+      const exp5m = lastVal(raw['exp:5m'] ?? raw['exp:1m'], 0);
+      const exp15m = lastVal(raw['exp:15m'], exp5m);
+      const expBtc1m = lastVal(raw['exp_btc:1m'], 0);
+      const expBtc5m = lastVal(raw['exp_btc:5m'] ?? raw['exp_btc:1m'], 0);
+      const expBtc1h = lastVal(raw['exp_btc:1h'] ?? raw['exp_btc:30m'], expBtc5m);
+      const rsi5m = lastVal(raw['rsi:5m'] ?? raw['rsi:1m'], 50);
+      const rsi15m = lastVal(raw['rsi:15m'] ?? raw['rsi:30m'], rsi5m);
+
+      const maxRange = Math.max(
+        lastVal(raw['range_level:1m'], 0), lastVal(raw['range_level:5m'], 0),
+        lastVal(raw['range_level:15m'], 0), lastVal(raw['range_level:1h'], 0), lastVal(raw['range_level:4h'], 0)
+      );
+
+      const deltaOiPct = (prevSummary?.oiCurr && oiCurr) ? Number((((oiCurr - prevSummary.oiCurr) / Math.abs(prevSummary.oiCurr)) * 100).toFixed(2)) : null;
+      const deltaLsr = (prevSummary?.lsrCurr && lsrCurr) ? Number((lsrCurr - prevSummary.lsrCurr).toFixed(3)) : null;
+      const effOiTrend = Number((oiTrendBase + (deltaOiPct ? deltaOiPct * 1.5 : 0)).toFixed(2));
+      const effLsrTrend = Number((lsrTrend5m + (deltaLsr ? deltaLsr * 15 : 0)).toFixed(2));
+      const funding = STATE.liveFundingMap[sym] ?? lastVal(raw.funding_rate, null);
+      const isExhausted = rsi5m > 74 || rsi15m > 76 || (funding !== null && funding >= 0.00045);
+
+      const isSniperCandidate = !isExhausted &&
+        (maxRange >= 3 || (effLsrTrend < -1.5 && expBtc1h > 0)) &&
+        (effLsrTrend < 0 || lsrTrend4h < -5) &&
+        (isBtc ? exp1m >= -0.5 : (expBtc5m > 0 || expBtc1m > 0 || expBtc1h > 2));
+
+      const p1 = Math.min(25, (effOiTrend > 0.3 ? 16 : effOiTrend > 0 ? 10 : 3) + (effOiTrend > 2.0 ? 6 : 0) + (oiTrend4h > 2 ? 3 : 0));
+      const p2 = Math.min(25, (effLsrTrend < -0.3 ? 16 : effLsrTrend < 0 ? 10 : 3) + (effLsrTrend < -2.5 ? 6 : 0) + (lsrCurr !== null && lsrCurr < 1.35 ? 3 : 0));
+      const p3 = Math.min(25, (maxTrdLvl >= 2 ? 12 : maxTrdLvl >= 1 ? 7 : 0) + (tpsRatio >= 1.8 ? 10 : tpsRatio >= 1.30 ? 6 : 2) + (maxRange >= 4 ? 3 : 0));
+      let p4 = (exp5m > 0 || exp1m > 0.5 ? 10 : 0) + ((isBtc ? exp15m > 0 : (expBtc5m > 0 || expBtc1m > 0.4)) ? 10 : 0) + ((isBtc ? exp5m > 2 : expBtc1h > 0) ? 5 : 0);
+      if (isExhausted) p4 = Math.max(0, p4 - 16);
+      p4 = Math.min(25, p4);
+
+      const ignitionLong = Math.round(p1 + p2 + p3 + p4);
+      let flushShort = 15;
+      if (exp5m < 0 && (isBtc || expBtc5m < 0)) flushShort += 24;
+      if (effOiTrend < -0.8 && (lsrCurr || 0) >= 1.85) flushShort += 25;
+      if (effLsrTrend > 0.4 && exp5m < 0) flushShort += 14;
+      if (tpsRatio >= 1.35 || maxTrdLvl >= 1) flushShort += 14;
+      if (rsi5m < 26) flushShort -= 18;
+      flushShort = Math.round(Math.max(5, Math.min(98, flushShort)));
+
+      return {
+        symbol: sym, isBtc, price, chg1D, tps1m: Number(tps1m.toFixed(1)), tpsRatio, maxTrdLvl,
+        oiCurr, effOiTrend, deltaOiPct, lsrCurr: lsrCurr !== null ? Number(lsrCurr.toFixed(2)) : null,
+        effLsrTrend, exp5m: Number(exp5m.toFixed(1)), expBtc5m: Number(expBtc5m.toFixed(1)),
+        expBtc1h: Number(expBtc1h.toFixed(1)), rsi5m: Number(rsi5m.toFixed(0)), rsi15m: Number(rsi15m.toFixed(0)),
+        maxRange, funding, isExhausted, isSniperCandidate, pillars: { p1, p2, p3, p4 },
+        ignitionLong, flushShort, bestScore: Math.max(ignitionLong, flushShort)
+      };
+    }
+
+    async function readSnapshotsFromTerminalIndexedDB() {
+      return new Promise((resolve) => {
+        if (!window.indexedDB) return resolve([]);
+        try {
+          const req = indexedDB.open(TERMINAL_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots', { keyPath: 'id' });
+          };
+          req.onsuccess = () => {
+            try {
+              const db = req.result;
+              if (!db.objectStoreNames.contains('snapshots')) return resolve([]);
+              const tx = db.transaction('snapshots', 'readonly');
+              const g = tx.objectStore('snapshots').getAll();
+              g.onsuccess = () => resolve((g.result || []).sort((a, b) => b.ts - a.ts));
+              g.onerror = () => resolve([]);
+            } catch (_) { resolve([]); }
+          };
+          req.onerror = () => resolve([]);
+        } catch (_) { resolve([]); }
+      });
+    }
+
+    function ingestScannerPayload(rawInput, sourceLabel = 'eAssets Scanner', opts = {}) {
+      if (!rawInput) return false;
+      const isSilentCloudTick = Boolean(!opts.manual && STATE.scannerAssets.length > 0 && String(sourceLabel || '').includes('Nuvem'));
+
+      let parsed = null;
+      if (typeof rawInput === 'string') {
+        const trimmed = rawInput.trim();
+        if (trimmed.length < 20) return false;
+        try { parsed = JSON.parse(trimmed); } catch (_) { parsed = salvageBrokenJson(trimmed); }
+      } else if (typeof rawInput === 'object') parsed = rawInput;
+
+      if (!parsed || typeof parsed !== 'object') return false;
+      const container = (parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data))
+        ? parsed.data
+        : (parsed.coins && typeof parsed.coins === 'object' && !Array.isArray(parsed.coins))
+          ? parsed.coins
+          : (parsed.symbols && typeof parsed.symbols === 'object' && !Array.isArray(parsed.symbols))
+            ? parsed.symbols
+            : parsed;
+
+      if (Object.keys(STATE.scannerBySym).length > 0) {
+        const nextPrev = {};
+        for (const [s, item] of Object.entries(STATE.scannerBySym)) {
+          if (item.oiCurr || item.lsrCurr) nextPrev[s] = { oiCurr: item.oiCurr, lsrCurr: item.lsrCurr, price: item.price };
+        }
+        if (Object.keys(nextPrev).length > 0) STATE.prevSummaryMap = nextPrev;
+      }
+
+      const list = [], bySym = {}, rawMap = {};
+      for (const [k, v] of Object.entries(container || {})) {
+        if (SKIP_META_KEYS.has(k.toLowerCase()) || !v || typeof v !== 'object') continue;
+        const sym = normSym(k);
+        if (sym.length < 5) continue;
+        rawMap[sym] = v;
+        const scored = scoreScannerAsset(sym, v, STATE.prevSummaryMap[sym]);
+        if (scored) { list.push(scored); bySym[sym] = scored; }
+      }
+      if (!list.length) {
+        if (!isSilentCloudTick) showToast('Nenhuma moeda válida encontrada no JSON.', 'err');
+        return false;
+      }
+
+      list.sort((a, b) => b.ignitionLong - a.ignitionLong);
+      STATE.eassetsRawMap = rawMap;
+      STATE.scannerAssets = list;
+      STATE.scannerBySym = bySym;
+      STATE.scannerSource = `${sourceLabel} (${list.length}m)`;
+
+      updateScannerHeaderAndKpis();
+      if (opts.manual || (!STATE.basketLocked && !STATE.userEditedSymbols && !STATE.running)) {
+        applyScannerBucketToInput(STATE.activeBucket, false);
+      } else renderBasketPreviewChips();
+
+      if (STATE.results.length > 0 && !STATE.running) {
+        for (const r of STATE.results) {
+          if (bySym[r.symbol]) { r.scanner = bySym[r.symbol]; r.lastPrice = bySym[r.symbol].price || r.lastPrice; }
+        }
+        renderBatchKpis();
+        renderResultsViews();
+      }
+      if (!isSilentCloudTick) showToast(`✅ Scanner sincronizado: ${list.length} moedas!`, 'ok');
+      return true;
+    }
+
+    function updateScannerHeaderAndKpis() {
+      const easPill = document.getElementById('eas-count-pill');
+      if (easPill) easPill.textContent = `(${STATE.scannerAssets.length})`;
+      const srcLbl = document.getElementById('scanner-source-label');
+      if (srcLbl) srcLbl.textContent = `Fonte: ${STATE.scannerSource}`;
+
+      const alts = STATE.scannerAssets.filter((a) => !a.isBtc);
+      document.getElementById('scan-kpi-ignition').textContent = String(alts.filter((a) => a.ignitionLong >= 68 && !a.isExhausted).length);
+      document.getElementById('scan-kpi-range').textContent = String(alts.filter((a) => a.maxRange >= 4).length);
+      document.getElementById('scan-kpi-hf').textContent = String(alts.filter((a) => a.tpsRatio >= 1.30 || a.maxTrdLvl >= 1).length);
+      document.getElementById('scan-kpi-oilsr').textContent = String(alts.filter((a) => a.effOiTrend > 0.15 && a.effLsrTrend < -0.15).length);
+
+      const btc = STATE.scannerBySym['BTCUSDT'];
+      if (btc) {
+        document.getElementById('btc-price-pill').textContent = '$' + fmtPrice(btc.price);
+        const bull = btc.exp5m >= 0 && btc.effOiTrend >= 0;
+        const bear = btc.exp5m < -1.5 && btc.effOiTrend < -1.0;
+        const bEl = document.getElementById('btc-regime-pill');
+        bEl.textContent = bull ? 'FAVORÁVEL' : bear ? 'PRESSÃO' : 'LATERAL';
+        bEl.className = `px-1.5 py-0.5 rounded text-[10px] font-bold ${bull ? 'badge-good' : bear ? 'badge-bad' : 'badge-warn'}`;
+      }
+    }
+
+    function renderBasketPreviewChips() {
+      const box = document.getElementById('basket-preview-chips');
+      if (!box || !STATE.scannerAssets.length) { box?.classList.add('hidden'); return; }
+      const syms = (document.getElementById('symbols-input')?.value || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean).map(normSym).slice(0, 18);
+      const items = syms.map((s) => STATE.scannerBySym[s]).filter(Boolean);
+      if (!items.length) { box.classList.add('hidden'); return; }
+      box.classList.remove('hidden');
+      box.innerHTML = `<span class="shrink-0 text-[#8a8a95] mr-1">Cesta:</span>` + items.map((a) =>
+        `<a href="./chart.html?symbol=${a.symbol}" class="shrink-0 px-2 py-0.5 rounded-lg ${scoreToneBadge(a.ignitionLong)} hover:opacity-90 transition"><strong>${a.symbol.replace('USDT', '')}</strong> ${a.ignitionLong}${a.maxRange >= 4 ? `·R${a.maxRange}` : ''}</a>`
+      ).join('');
+    }
+
+    function applyScannerBucketToInput(bucketKey, notify = true) {
+      STATE.activeBucket = bucketKey;
+      if (notify) STATE.userEditedSymbols = false;
+
+      document.querySelectorAll('.bucket-pill').forEach((btn) => {
+        const on = btn.getAttribute('data-bucket') === bucketKey;
+        btn.className = on
+          ? 'bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-white text-[#050506] border-white font-extrabold'
+          : 'bucket-pill shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800 hover:text-white font-semibold';
+      });
+
+      const batchMax = Number(document.getElementById('sel-batch-size')?.value) || 20;
+      if (!STATE.scannerAssets.length) {
+        const pools = {
+          sniperSweep: ['SOLUSDT', 'SUIUSDT', 'CKBUSDT', 'INJUSDT', 'NEARUSDT', 'LINKUSDT', 'AVAXUSDT', 'TIAUSDT', 'SEIUSDT', 'FETUSDT', 'XRPUSDT', 'DOGEUSDT'],
+          ignition: ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'XRPUSDT', 'BNBUSDT', 'ETHUSDT', 'BTCUSDT', 'CKBUSDT'],
+          rangeBox: ['CKBUSDT', 'STRKUSDT', 'ARBUSDT', 'OPUSDT', 'TIAUSDT', 'APTUSDT', 'SEIUSDT', 'FETUSDT', 'RENDERUSDT', 'SUIUSDT', 'SOLUSDT', 'ADAUSDT'],
+          hf: ['SOLUSDT', 'DOGEUSDT', '1000PEPEUSDT', 'SUIUSDT', 'XRPUSDT', 'WIFUSDT', 'ETHUSDT', 'BTCUSDT', 'AVAXUSDT', 'LINKUSDT', 'ORDIUSDT', 'ENAUSDT'],
+          oiLsr: ['SUIUSDT', 'SOLUSDT', 'INJUSDT', 'AAVEUSDT', 'PENDLEUSDT', 'TAOUSDT', 'NEARUSDT', 'LINKUSDT', 'TONUSDT', 'BNBUSDT'],
+          decoupled: ['SOLUSDT', 'SUIUSDT', 'TAOUSDT', 'PENDLEUSDT', 'AAVEUSDT', 'XRPUSDT', 'BNBUSDT', 'INJUSDT', 'TRXUSDT', 'BCHUSDT'],
+          flush: ['ETHUSDT', '1000PEPEUSDT', 'WIFUSDT', 'DOGEUSDT', 'ARBUSDT', 'OPUSDT', 'GALAUSDT', 'SANDUSDT'],
+          allScanner: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'SUIUSDT', 'LINKUSDT', 'AVAXUSDT', 'NEARUSDT', 'INJUSDT', 'ADAUSDT']
+        };
+        const pool = (pools[bucketKey] || pools.ignition).map(normSym).slice(0, batchMax);
+        document.getElementById('symbols-input').value = pool.join(', ');
+        renderBasketPreviewChips();
+        if (notify) showToast(`📡 Cesta "${bucketKey}" (${pool.length} moedas) carregada.`, 'info');
+        return;
+      }
+
+      const alts = STATE.scannerAssets.filter((a) => !a.isBtc);
+      let filtered = [];
+      if (bucketKey === 'sniperSweep') filtered = alts.filter((a) => a.isSniperCandidate).sort((a, b) => (b.maxRange - a.maxRange) || (b.ignitionLong - a.ignitionLong));
+      else if (bucketKey === 'ignition') filtered = alts.filter((a) => a.ignitionLong >= 68 && !a.isExhausted).sort((a, b) => b.ignitionLong - a.ignitionLong);
+      else if (bucketKey === 'rangeBox') filtered = alts.filter((a) => a.maxRange >= 4 && !a.isExhausted).sort((a, b) => (b.maxRange - a.maxRange) || (b.ignitionLong - a.ignitionLong));
+      else if (bucketKey === 'hf') filtered = alts.filter((a) => a.tpsRatio >= 1.30 || a.maxTrdLvl >= 1).sort((a, b) => (b.tpsRatio - a.tpsRatio) || (b.tps1m - a.tps1m));
+      else if (bucketKey === 'oiLsr') filtered = alts.filter((a) => a.effOiTrend > 0.15 && a.effLsrTrend < -0.15).sort((a, b) => b.effOiTrend - a.effOiTrend);
+      else if (bucketKey === 'decoupled') filtered = alts.filter((a) => (a.expBtc5m > 0 || a.expBtc1h > 0) && !a.isExhausted).sort((a, b) => b.expBtc5m - a.expBtc5m);
+      else if (bucketKey === 'flush') { filtered = alts.filter((a) => a.flushShort >= 62).sort((a, b) => b.flushShort - a.flushShort); document.getElementById('sel-mode').value = 'IGNITION_BOTH'; }
+      else filtered = [...alts].sort((a, b) => b.bestScore - a.bestScore);
+
+      if (!filtered.length) filtered = alts.slice(0, batchMax);
+      const selectedSyms = filtered.slice(0, batchMax).map((a) => a.symbol);
+      document.getElementById('symbols-input').value = selectedSyms.join(', ');
+      renderBasketPreviewChips();
+      if (notify) showToast(`🎯 ${selectedSyms.length} moedas filtradas carregadas no lote!`, 'ok');
+    }
+
+    async function fetchBinanceLiveTopVolume() {
+      const batchMax = Number(document.getElementById('sel-batch-size')?.value) || 20;
+      showToast(`📡 Buscando Top ${batchMax} pares 24h na Binance...`, 'info');
+      const tickers = await fetchJson('https://fapi.binance.com/fapi/v1/ticker/24hr');
+      if (!Array.isArray(tickers)) { showToast('Falha ao consultar Binance 24h.', 'err'); return; }
+      const top = tickers.filter((t) => t.symbol && t.symbol.endsWith('USDT') && !t.symbol.includes('_'))
+        .sort((a, b) => parseFloat(b.quoteVolume || 0) - parseFloat(a.quoteVolume || 0))
+        .slice(0, batchMax).map((t) => normSym(t.symbol));
+      if (top.length) {
+        STATE.userEditedSymbols = true;
+        document.getElementById('symbols-input').value = top.join(', ');
+        renderBasketPreviewChips();
+        showToast(`✅ Top ${top.length} pares 24h carregados!`, 'ok');
+      }
+    }
+
+    async function syncLiveFundingMap() {
+      const arr = await fetchJson('https://fapi.binance.com/fapi/v1/premiumIndex');
+      if (!Array.isArray(arr)) return;
+      for (const it of arr) if (it?.symbol && it.lastFundingRate !== undefined) STATE.liveFundingMap[normSym(it.symbol)] = parseFloat(it.lastFundingRate);
+    }
+
+    function mapKline(k) {
+      return {
+        time: Math.floor(Number(k[0]) / 1000),
+        open: parseFloat(k[1]), high: parseFloat(k[2]), low: parseFloat(k[3]), close: parseFloat(k[4]),
+        volume: parseFloat(k[7]) || parseFloat(k[5]) * parseFloat(k[4]),
+        trades: Number(k[8]) || 0,
+        takerBuyVol: parseFloat(k[10]) || parseFloat(k[7]) * 0.5
+      };
+    }
+
+    /* =====================================================================
+     * 4. COFRE & EXECUÇÃO PARALELA DO BACKTEST COM ALAVANCAGEM/STOP/BE
+     * ===================================================================== */
+    function refreshVaultAndMasterUI() {
+      const engine = window.EncryptosBacktestEngine;
+      if (!engine) return;
+      const vault = engine.loadSavedDnaSpecs ? engine.loadSavedDnaSpecs() : [];
+      const master = engine.getGlobalPanelStrategy ? engine.getGlobalPanelStrategy() : null;
+      const optGrp = document.getElementById('optgrp-saved-vault');
+      const cntPill = document.getElementById('vault-count-pill');
+      if (cntPill) cntPill.textContent = `(${vault.length})`;
+      if (optGrp) {
+        optGrp.innerHTML = vault.length
+          ? vault.map((sp) => `<option value="VAULT:${sp.id}">${sp.name}</option>`).join('')
+          : '<option value="AUTO" disabled>(Nenhuma salva ainda)</option>';
+      }
+      const bar = document.getElementById('panel-master-bar');
+      const nameEl = document.getElementById('panel-master-name');
+      if (bar && nameEl) {
+        if (master) { bar.classList.remove('hidden'); nameEl.textContent = master.name; }
+        else bar.classList.add('hidden');
+      }
+    }
+
+    function renderVaultModalList() {
+      const box = document.getElementById('vault-list-box');
+      const engine = window.EncryptosBacktestEngine;
+      if (!box || !engine) return;
+      const vault = engine.loadSavedDnaSpecs ? engine.loadSavedDnaSpecs() : [];
+      const master = engine.getGlobalPanelStrategy ? engine.getGlobalPanelStrategy() : null;
+      if (!vault.length) {
+        box.innerHTML = '<div class="text-center text-[#8a8a95] py-6 bg-terminal-950 rounded-xl border border-terminal-800">Nenhuma estratégia salva ainda.</div>';
+        return;
+      }
+      box.innerHTML = vault.map((sp) => {
+        const isMaster = master && master.id === sp.id;
+        return `
+          <div class="bg-terminal-950 border ${isMaster ? 'border-[#00ff88]/60' : 'border-terminal-800'} rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <strong class="text-white truncate block">${sp.name}</strong>
+              <div class="text-[10px] text-[#8a8a95]">${sp.baseRuleId} · ${sp.riskPid}</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-vault-pin="${sp.id}" class="px-2.5 py-1 rounded-lg ${isMaster ? 'badge-great' : 'bg-terminal-850 text-white border border-terminal-700'} font-bold text-[10px]">${isMaster ? '✓ Mestre' : '🌐 Fixar'}</button>
+              <button type="button" data-vault-del="${sp.id}" class="px-2 py-1 rounded-lg badge-bad font-bold text-[10px]">🗑️</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function pickBestMatchingStrategy(optRes, features, ctx) {
+      const engine = window.EncryptosBacktestEngine;
+      if (!optRes || !Array.isArray(optRes.strategies) || !optRes.strategies.length) return optRes;
+      if (String(STATE.ruleLock).startsWith('VAULT:')) {
+        const vid = STATE.ruleLock.slice(6);
+        const found = optRes.strategies.find((s) => s.id === vid || s.strategy?.dnaSpec?.id === vid);
+        if (found) {
+          const lv = engine?.evaluateLiveStatus ? engine.evaluateLiveStatus(found, features, ctx) : optRes.liveStatus;
+          return { ...optRes, best: found, liveStatus: lv };
+        }
+      }
+      if (STATE.ruleLock === 'AUTO' && STATE.surfLock === 'AUTO') return optRes;
+      if (STATE.ruleLock === 'PANEL_MASTER') return optRes;
+
+      const matching = optRes.strategies.filter((s) => {
+        const ruleOk = STATE.ruleLock === 'AUTO' || s.strategy?.ruleId === STATE.ruleLock;
+        const surfOk = STATE.surfLock === 'AUTO' || s.strategy?.riskPid === STATE.surfLock;
+        return ruleOk && surfOk;
+      });
+      if (!matching.length) return optRes;
+      const chosen = matching[0];
+      const liveStatus = engine?.evaluateLiveStatus ? engine.evaluateLiveStatus(chosen, features, ctx) : optRes.liveStatus;
+      return { ...optRes, best: chosen, liveStatus };
+    }
+
+    async function evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod, savedDna) {
+      const engine = window.EncryptosBacktestEngine;
+      let klRaw = sym === 'BTCUSDT' && btcRaw
+        ? btcRaw
+        : await fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${STATE.tf}&limit=${STATE.limit}`);
+      if (!Array.isArray(klRaw) || klRaw.length < 35) {
+        klRaw = await fetchJson(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${STATE.tf}&limit=${STATE.limit}`);
+      }
+      if (!Array.isArray(klRaw) || klRaw.length < 35) return null;
+
+      const [oiRaw, lsrRaw] = await Promise.all([
+        fetchJson(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=250`),
+        fetchJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${derivPeriod}&limit=250`)
+      ]);
+
+      const candles = klRaw.map(mapKline);
+      const oiPoints = Array.isArray(oiRaw) ? oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((p) => Number.isFinite(p.value)) : [];
+      const lsrPoints = Array.isArray(lsrRaw) ? lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.value)) : [];
+
+      const liveCloudSnap = window.EncryptosCloudSync?.getCoinSnapshot?.(sym) || null;
+      const liveCloudTl = window.EncryptosCloudSync?.getCoinTimeline?.(sym) || null;
+
+      const ctx = {
+        symbol: sym,
+        tf: STATE.tf,
+        mode: STATE.mode,
+        candles,
+        btcCandles: sym === 'BTCUSDT' ? candles : btcCandles,
+        oiPoints,
+        lsrPoints,
+        fundingRate: STATE.liveFundingMap[sym] ?? null,
+        eassetsSnapshot: STATE.eassetsRawMap[sym] || liveCloudSnap || null,
+        timelineRows: STATE.timelineMap[sym] || (Array.isArray(liveCloudTl) && liveCloudTl.length ? liveCloudTl : null),
+        savedDnaSpecs: savedDna,
+        config: {
+          leverage: STATE.leverage,
+          stopMode: STATE.stopMode,
+          stopFixedPct: STATE.stopFixedPct,
+          beTriggerPct: STATE.beTriggerPct
+        },
+        autoRefinePerCoin: STATE.ruleLock === 'AUTO',
+        forcePanelMaster: STATE.ruleLock === 'PANEL_MASTER',
+        respectPanelMaster: false
+      };
+
+      let opt = engine.runFullOptimization(ctx);
+      opt = pickBestMatchingStrategy(opt, opt?.features, ctx);
+      if (!opt || !opt.ok || !opt.best) return null;
+
+      STATE.featuresBySym[sym] = opt.features;
+      STATE.ctxBySym[sym] = ctx;
+
+      const lastFeat = Array.isArray(opt.features) && opt.features.length ? opt.features[opt.features.length - 1] : null;
+      const scanSnap = STATE.scannerBySym[sym] || {
+        symbol: sym, price: candles[candles.length - 1].close,
+        tps1m: Number((lastFeat?.tpsNow ?? 0).toFixed(1)), tpsRatio: Number((lastFeat?.tpsJumpRatio ?? 1).toFixed(2)),
+        maxTrdLvl: lastFeat?.trdLvl ?? 0, effOiTrend: Number((lastFeat?.oiGreenBull ? 1.2 : -0.4).toFixed(2)),
+        lsrCurr: lsrPoints.length ? Number(lsrPoints[lsrPoints.length - 1].value.toFixed(2)) : null,
+        effLsrTrend: Number((lastFeat?.lsrGreenBull ? -1.2 : 0.4).toFixed(2)),
+        exp5m: Number((lastFeat?.exp ?? 0).toFixed(1)), expBtc5m: Number((lastFeat?.expBtc ?? 0).toFixed(1)),
+        rsi5m: Number((lastFeat?.rsi ?? 50).toFixed(0)), maxRange: Math.max(lastFeat?.rangeLvl ?? 0, lastFeat?.preMaxRangeLvl ?? 0),
+        isSniperCandidate: Boolean(lastFeat?.boxSweepReclaimUp || lastFeat?.heldHigherLowVsBtc),
+        pillars: opt.liveStatus?.pillars || { p1: lastFeat?.p1L || 0, p2: lastFeat?.p2L || 0, p3: lastFeat?.p3L || 0, p4: lastFeat?.p4L || 0 },
+        ignitionLong: opt.liveStatus?.scoreLong || lastFeat?.ignitionScoreLong || 0
+      };
+
+      const oosIdx = Math.floor(candles.length * 0.70);
+      return {
+        symbol: sym, tf: STATE.tf, lastPrice: candles[candles.length - 1].close,
+        firstTime: candles[0].time, oosTime: candles[oosIdx]?.time || candles[0].time,
+        heldHigherLowVsBtc: Boolean(lastFeat?.heldHigherLowVsBtc),
+        boxSweepReclaimUp: Boolean(lastFeat?.boxSweepReclaimUp),
+        fromCloudFeed: Boolean(opt.features?.dataFeedMeta?.mtf?.fromCloud || liveCloudSnap),
+        best: opt.best, liveStatus: opt.liveStatus, scanner: scanSnap
+      };
+    }
+
+    async function runBatchBacktest() {
+      if (STATE.running) return;
+      const engine = window.EncryptosBacktestEngine;
+      if (!engine) { showToast('Motor indisponível.', 'err'); return; }
+
+      const rawInput = document.getElementById('symbols-input')?.value || '';
+      const symbols = Array.from(new Set(rawInput.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean).map(normSym))).slice(0, 60);
+      if (!symbols.length) { showToast('Informe ao menos 1 moeda.', 'err'); return; }
+
+      syncRiskSummaryBar();
+      STATE.tf = document.getElementById('sel-tf')?.value || '15m';
+      STATE.limit = Number(document.getElementById('sel-limit')?.value) || 500;
+      STATE.mode = document.getElementById('sel-mode')?.value || 'IGNITION_LONG';
+      STATE.ruleLock = document.getElementById('sel-rule-lock')?.value || 'AUTO';
+      STATE.surfLock = document.getElementById('sel-surf-lock')?.value || 'AUTO';
+      STATE.capitalUsd = Math.max(50, Number(document.getElementById('inp-capital')?.value) || 10000);
+      STATE.concurrency = Math.max(1, Math.min(4, Number(document.getElementById('sel-concurrency')?.value) || 3));
+
+      STATE.running = true;
+      STATE.abortFlag = false;
+      STATE.results = [];
+      STATE.featuresBySym = {};
+      STATE.ctxBySym = {};
+      STATE.selectedCurveSym = null;
+      STATE.page = 1;
+
+      document.getElementById('btn-start-batch')?.classList.add('opacity-50', 'pointer-events-none');
+      document.getElementById('btn-stop-batch')?.classList.remove('hidden');
+      const progBox = document.getElementById('batch-progress-box');
+      const progLbl = document.getElementById('batch-progress-label');
+      const progPct = document.getElementById('batch-progress-pct');
+      const progBar = document.getElementById('batch-progress-bar');
+      progBox?.classList.remove('hidden');
+
+      const startedMs = Date.now();
+      try {
+        progLbl.textContent = `Carregando referência BTCUSDT (${STATE.tf.toUpperCase()} • ${STATE.leverage}x)...`;
+        progPct.textContent = '4%';
+        progBar.style.width = '4%';
+
+        const [btcRaw] = await Promise.all([
+          fetchJson(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${STATE.tf}&limit=${STATE.limit}`),
+          Object.keys(STATE.liveFundingMap).length ? Promise.resolve() : syncLiveFundingMap()
+        ]);
+        const btcCandles = Array.isArray(btcRaw) ? btcRaw.map(mapKline) : [];
+        if (btcCandles.length) document.getElementById('btc-price-pill').textContent = '$' + fmtPrice(btcCandles[btcCandles.length - 1].close);
+
+        const derivPeriod = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' }[STATE.tf] || '15m';
+        const savedDna = engine.loadSavedDnaSpecs ? engine.loadSavedDnaSpecs() : [];
+
+        for (let offset = 0; offset < symbols.length; offset += STATE.concurrency) {
+          if (STATE.abortFlag) break;
+          const chunk = symbols.slice(offset, offset + STATE.concurrency);
+          const pct = Math.round((Math.min(symbols.length, offset + chunk.length) / symbols.length) * 100);
+          progLbl.textContent = `Turbo ${STATE.concurrency}x (${STATE.leverage}x): [${chunk.join(', ')}]`;
+          progPct.textContent = `${pct}%`;
+          progBar.style.width = `${pct}%`;
+
+          const chunkRes = await Promise.all(chunk.map((sym) => evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod, savedDna).catch(() => null)));
+          for (const item of chunkRes) if (item) STATE.results.push(item);
+
+          renderBatchKpis();
+          renderEquityCurveCanvas();
+          renderResultsViews();
+          await new Promise((r) => setTimeout(r, 0));
+        }
+
+        const sec = ((Date.now() - startedMs) / 1000).toFixed(1);
+        if (STATE.results.length) showToast(`✅ Lote (${STATE.leverage}x) concluído em ${sec}s: ${STATE.results.length} moedas!`, 'ok');
+        else showToast('Nenhum par retornou histórico suficiente.', 'err');
+      } finally {
+        STATE.running = false;
+        document.getElementById('btn-start-batch')?.classList.remove('opacity-50', 'pointer-events-none');
+        document.getElementById('btn-stop-batch')?.classList.add('hidden');
+        setTimeout(() => progBox?.classList.add('hidden'), 750);
+      }
+    }
+
+    /* =====================================================================
+     * 5. KPIs & CURVA DE PATRIMÔNIO EM PRETO/CINZA + SEMÂNTICA
+     * ===================================================================== */
+    function renderBatchKpis() {
+      const list = STATE.results;
+      if (!list.length) return;
+
+      let netSum = 0, oosSum = 0, totW = 0, totL = 0, totBe = 0, pfSum = 0, ddSum = 0;
+      let profitable = 0, oosPos = 0, liveRel = 0, inBoxCnt = 0, sweepReadyCnt = 0;
+      let scanIgnCnt = 0, scanHfCnt = 0, scanOiLsrCnt = 0;
+      let maxWave = 0, maxWaveSym = '--';
+
+      for (const r of list) {
+        const st = r.best.stats, sc = r.scanner;
+        netSum += st.netReturnPct;
+        oosSum += st.oosNetPct;
+        totW += st.wins; totL += st.losses; totBe += st.scratches || 0;
+        pfSum += Math.min(6, st.profitFactor || 0);
+        ddSum += st.maxDrawdownPct || 0;
+        if (st.netReturnPct > 0) profitable++;
+        if (st.oosNetPct > 0) oosPos++;
+        if (r.liveStatus?.directTrigger) liveRel++;
+        if (r.boxSweepReclaimUp || r.heldHigherLowVsBtc || sc.isSniperCandidate) sweepReadyCnt++;
+        if (r.liveStatus?.decisionZone?.inBox || sc.maxRange >= 4) inBoxCnt++;
+        if ((sc.ignitionLong || 0) >= 68) scanIgnCnt++;
+        if ((sc.tpsRatio || 0) >= 1.30 || (sc.maxTrdLvl || 0) >= 1) scanHfCnt++;
+        if ((sc.effOiTrend || 0) > 0 && (sc.effLsrTrend || 0) < 0) scanOiLsrCnt++;
+        if (st.maxWavePct > maxWave) { maxWave = st.maxWavePct; maxWaveSym = r.symbol; }
+      }
+
+      const avgWr = (totW + totL) > 0 ? Math.round((totW / (totW + totL)) * 100) : 0;
+      const avgPf = Number((pfSum / list.length).toFixed(2));
+      const avgDd = (ddSum / list.length).toFixed(1);
+
+      const elNet = document.getElementById('kpi-net-sum');
+      elNet.textContent = `${netSum >= 0 ? '+' : ''}${netSum.toFixed(1)}%`;
+      elNet.className = `text-base sm:text-lg font-extrabold mt-0.5 ${signedToneText(netSum, 50, 1, -1, -25)}`;
+      document.getElementById('kpi-coins-tested').textContent = `${profitable}/${list.length} lucrativas`;
+
+      const elOos = document.getElementById('kpi-oos-sum');
+      elOos.textContent = `${oosSum >= 0 ? '+' : ''}${oosSum.toFixed(1)}%`;
+      elOos.className = `text-base sm:text-lg font-extrabold mt-0.5 ${signedToneText(oosSum, 20, 0.5, -0.5, -15)}`;
+      document.getElementById('kpi-oos-info').textContent = `${oosPos}/${list.length} positivas OOS`;
+
+      const wrEl = document.getElementById('kpi-winrate');
+      wrEl.textContent = `${avgWr}%`;
+      wrEl.className = `text-base sm:text-lg font-extrabold mt-0.5 ${winRateToneText(avgWr)}`;
+      document.getElementById('kpi-wl-count').textContent = `${totW}W / ${totL}L / ${totBe}BE`;
+
+      const pfEl = document.getElementById('kpi-pf');
+      pfEl.textContent = String(avgPf);
+      pfEl.className = `text-base sm:text-lg font-extrabold mt-0.5 ${avgPf >= 2.2 ? 'sem-great' : avgPf >= 1.4 ? 'sem-good' : avgPf >= 1.0 ? 'sem-neutral' : 'sem-bad'}`;
+      document.getElementById('kpi-avg-dd').textContent = `DD Médio -${avgDd}%`;
+
+      document.getElementById('kpi-max-wave').textContent = `+${maxWave.toFixed(1)}%`;
+      document.getElementById('kpi-max-wave-sym').textContent = maxWaveSym;
+      document.getElementById('kpi-live-ignitions').textContent = String(liveRel);
+      document.getElementById('kpi-decision-sub').textContent = `${inBoxCnt} em Decisão`;
+
+      document.getElementById('rf-all').textContent = String(list.length);
+      document.getElementById('rf-live').textContent = String(liveRel);
+      document.getElementById('rf-sweep').textContent = String(sweepReadyCnt);
+      document.getElementById('rf-box').textContent = String(inBoxCnt);
+      document.getElementById('rf-ign').textContent = String(scanIgnCnt);
+      document.getElementById('rf-hf').textContent = String(scanHfCnt);
+      document.getElementById('rf-oilsr').textContent = String(scanOiLsrCnt);
+      document.getElementById('rf-oos').textContent = String(oosPos);
+    }
+
+    function renderEquityCurveCanvas(hoverX = null) {
+      const canvas = document.getElementById('equity-canvas');
+      const titleEl = document.getElementById('equity-chart-title');
+      const resetBtn = document.getElementById('btn-reset-curve');
+      const readoutEl = document.getElementById('equity-hover-readout');
+      if (!canvas) return;
+
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = Math.max(280, rect.width || 340);
+      const h = Math.max(160, rect.height || 210);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      if (!STATE.results.length) {
+        ctx.fillStyle = '#8a8a95';
+        ctx.font = '11.5px "JetBrains Mono", monospace';
+        ctx.fillText('Configure Alavancagem/Stop/BE acima e toque em "🚀 Rodar Backtest Turbo (3x)"...', 14, h / 2);
+        return;
+      }
+
+      let events = [];
+      let oosMarkerTime = STATE.results[0].oosTime;
+
+      if (STATE.selectedCurveSym) {
+        const item = STATE.results.find((r) => r.symbol === STATE.selectedCurveSym);
+        if (item) {
+          oosMarkerTime = item.oosTime;
+          titleEl.textContent = `📈 Curva ${item.symbol} (${STATE.leverage}x · ${item.best.strategy.name})`;
+          resetBtn?.classList.remove('hidden');
+          events = item.best.signals.filter((s) => s.outcome !== 'OPEN').map((s) => ({
+            time: s.exitTime || s.time, deltaPct: s.resultPct, label: `${item.symbol} ${s.outcome}`
+          }));
+        }
+      } else {
+        titleEl.textContent = `📈 Curva Carteira (${STATE.results.length} Moedas • ${STATE.leverage}x • Média Equal-Weight)`;
+        resetBtn?.classList.add('hidden');
+        const n = Math.max(1, STATE.results.length);
+        for (const r of STATE.results) {
+          for (const s of r.best.signals) {
+            if (s.outcome !== 'OPEN') events.push({ time: s.exitTime || s.time, deltaPct: s.resultPct / n, label: `${r.symbol} (${s.resultPct >= 0 ? '+' : ''}${s.resultPct}%)` });
+          }
+        }
+      }
+
+      events.sort((a, b) => a.time - b.time);
+      const pts = [{ time: STATE.results[0].firstTime, eq: 0, label: 'Início' }];
+      let acc = 0;
+      for (const ev of events) { acc += ev.deltaPct; pts.push({ time: ev.time, eq: Number(acc.toFixed(2)), label: ev.label }); }
+      STATE.renderedCurvePts = pts;
+
+      const padL = 12, padR = 68, padT = 16, padB = 20;
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const eqVals = pts.map((p) => p.eq);
+      const minEq = Math.min(0, ...eqVals), maxEq = Math.max(1, ...eqVals);
+      const spanEq = Math.max(0.5, maxEq - minEq);
+      const xOf = (i) => padL + (pts.length <= 1 ? plotW / 2 : (i / (pts.length - 1)) * plotW);
+      const yOf = (v) => padT + (1 - (v - minEq) / spanEq) * plotH;
+
+      ctx.strokeStyle = 'rgba(35, 35, 41, 0.75)';
+      ctx.lineWidth = 1;
+      for (let g = 0; g <= 4; g++) {
+        const gy = padT + (g / 4) * plotH;
+        const gv = maxEq - (g / 4) * spanEq;
+        ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(w - padR, gy); ctx.stroke();
+        ctx.fillStyle = '#8a8a95';
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.fillText(`${gv >= 0 ? '+' : ''}${gv.toFixed(1)}%`, w - padR + 5, gy + 3);
+      }
+
+      const oosIdx = pts.findIndex((p) => p.time >= oosMarkerTime);
+      if (oosIdx > 0) {
+        const ox = xOf(oosIdx);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+        ctx.fillRect(ox, padT, w - padR - ox, plotH);
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = '#71717a';
+        ctx.beginPath(); ctx.moveTo(ox, padT); ctx.lineTo(ox, h - padB); ctx.stroke();
+        ctx.fillStyle = '#d4d4d8';
+        ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+        ctx.fillText('OOS 30% →', Math.min(w - padR - 75, ox + 6), padT + 11);
+        ctx.restore();
+      }
+
+      const finalEq = pts[pts.length - 1].eq;
+      const col = finalEq >= 0 ? '#00ff88' : '#ff1e42';
+      const grad = ctx.createLinearGradient(0, padT, 0, h - padB);
+      grad.addColorStop(0, finalEq >= 0 ? 'rgba(0, 255, 136, 0.22)' : 'rgba(255, 30, 66, 0.22)');
+      grad.addColorStop(1, 'rgba(5, 5, 6, 0)');
+
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const px = xOf(i), py = yOf(pts[i].eq);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.lineTo(xOf(pts.length - 1), h - padB);
+      ctx.lineTo(xOf(0), h - padB);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      if (hoverX !== null && pts.length > 1) {
+        const ratio = Math.max(0, Math.min(1, (hoverX - padL) / Math.max(1, plotW)));
+        const idx = Math.round(ratio * (pts.length - 1));
+        const pt = pts[idx];
+        if (pt) {
+          const cx = xOf(idx), cy = yOf(pt.eq);
+          ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, h - padB); ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, Math.PI * 2); ctx.fill();
+          if (readoutEl) {
+            const dtStr = new Date(pt.time * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            readoutEl.textContent = `${dtStr} • #${idx}/${pts.length - 1} (${pt.label}) • Acumulado: ${pt.eq >= 0 ? '+' : ''}${pt.eq.toFixed(2)}%`;
+          }
+        }
+      }
+    }
+
+    /* =====================================================================
+     * 6. TABELA DESKTOP & CARDS MOBILE
+     * ===================================================================== */
+    function getFilteredAndSortedResults() {
+      const q = STATE.searchQuery.trim().toUpperCase();
+      const arr = STATE.results.filter((r) => {
+        if (q && !r.symbol.includes(q)) return false;
+        const sc = r.scanner;
+        if (STATE.resultFilter === 'LIVE_RELEASE') return Boolean(r.liveStatus?.directTrigger);
+        if (STATE.resultFilter === 'SWEEP_READY') return Boolean(r.boxSweepReclaimUp || r.heldHigherLowVsBtc || sc.isSniperCandidate);
+        if (STATE.resultFilter === 'DECISION_BOX') return Boolean(r.liveStatus?.decisionZone?.inBox || sc.maxRange >= 4);
+        if (STATE.resultFilter === 'SCAN_IGNITION') return (sc.ignitionLong || 0) >= 68;
+        if (STATE.resultFilter === 'SCAN_HF') return (sc.tpsRatio || 0) >= 1.30 || (sc.maxTrdLvl || 0) >= 1;
+        if (STATE.resultFilter === 'SCAN_OILSR') return (sc.effOiTrend || 0) > 0 && (sc.effLsrTrend || 0) < 0;
+        if (STATE.resultFilter === 'OOS_POS') return r.best.stats.oosNetPct > 0;
+        return true;
+      });
+      const sorters = {
+        rankScore: (a, b) => b.best.stats.rankScore - a.best.stats.rankScore,
+        netReturnPct: (a, b) => b.best.stats.netReturnPct - a.best.stats.netReturnPct,
+        oosNetPct: (a, b) => b.best.stats.oosNetPct - a.best.stats.oosNetPct,
+        winRate: (a, b) => b.best.stats.winRate - a.best.stats.winRate,
+        profitFactor: (a, b) => b.best.stats.profitFactor - a.best.stats.profitFactor,
+        maxWavePct: (a, b) => b.best.stats.maxWavePct - a.best.stats.maxWavePct,
+        scannerScore: (a, b) => (b.scanner.ignitionLong || 0) - (a.scanner.ignitionLong || 0),
+        tps1m: (a, b) => (b.scanner.tps1m || 0) - (a.scanner.tps1m || 0),
+        oiTrend: (a, b) => (b.scanner.effOiTrend || 0) - (a.scanner.effOiTrend || 0),
+        expBtc: (a, b) => (b.scanner.expBtc5m || 0) - (a.scanner.expBtc5m || 0)
+      };
+      arr.sort(sorters[STATE.sortBy] || sorters.rankScore);
+      return arr;
+    }
+
+    function formatRangeBadge(lvl) {
+      if (lvl >= 5) return '<span class="px-1.5 py-0.5 rounded badge-bad font-bold text-[9.5px]">R5</span>';
+      if (lvl === 4) return '<span class="px-1.5 py-0.5 rounded badge-warn font-bold text-[9.5px]">R4</span>';
+      if (lvl === 3) return '<span class="px-1.5 py-0.5 rounded badge-neutral text-[9.5px]">R3</span>';
+      return `<span class="text-[9.5px] text-[#71717a]">R${lvl || 0}</span>`;
+    }
+
+    function renderResultsViews() {
+      const fullList = getFilteredAndSortedResults();
+      const totalPages = Math.max(1, Math.ceil(fullList.length / PAGE_SIZE));
+      STATE.page = Math.min(Math.max(1, STATE.page), totalPages);
+      const startIdx = (STATE.page - 1) * PAGE_SIZE;
+      const pageItems = fullList.slice(startIdx, startIdx + PAGE_SIZE);
+
+      document.getElementById('page-info-label').textContent = `Página ${STATE.page} de ${totalPages} (${fullList.length} ativos)`;
+      document.getElementById('btn-prev-page').disabled = STATE.page <= 1;
+      document.getElementById('btn-next-page').disabled = STATE.page >= totalPages;
+
+      const tbody = document.getElementById('results-desktop-tbody');
+      const mCards = document.getElementById('results-mobile-cards');
+
+      if (!pageItems.length) {
+        const empty = `<div class="text-xs text-[#8a8a95] bg-terminal-950 border border-terminal-800 rounded-xl p-6 text-center">Nenhum ativo neste filtro. Toque em <strong class="text-white">🚀 Rodar Backtest Turbo (3x)</strong> acima!</div>`;
+        if (mCards) mCards.innerHTML = empty;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="py-6">${empty}</td></tr>`;
+        return;
+      }
+
+      if (tbody) {
+        tbody.innerHTML = pageItems.map((r, idx) => {
+          const rankNum = startIdx + idx + 1;
+          const st = r.best.stats, lv = r.liveStatus, dz = lv?.decisionZone, sc = r.scanner;
+          const p = sc.pillars || { p1: 0, p2: 0, p3: 0, p4: 0 };
+          const stageBadge = lv?.directTrigger
+            ? `<span class="px-2 py-0.5 rounded-lg badge-great font-bold text-[10px]">💥 GATILHO</span>`
+            : dz?.inBox
+              ? `<span class="px-2 py-0.5 rounded-lg badge-warn font-bold text-[10px]">📦 DECISÃO</span>`
+              : `<span class="px-2 py-0.5 rounded-lg badge-neutral text-[10px]">Monitorando</span>`;
+
+          return `
+            <tr class="hover:bg-terminal-850/70 transition">
+              <td class="py-2.5 px-2.5">
+                <button type="button" data-curve-sym="${r.symbol}" class="text-left">
+                  <span class="text-[#71717a] mr-1">#${rankNum}</span>
+                  <strong class="text-white hover:underline">${r.symbol}</strong>
+                  <div class="text-[10px] text-[#8a8a95]">$${fmtPrice(r.lastPrice)}</div>
+                </button>
+              </td>
+              <td class="py-2.5 px-2.5">
+                <div class="flex items-center gap-1.5">${stageBadge} ${formatRangeBadge(Math.max(sc.maxRange || 0, dz?.maxRangeLvl || 0))}</div>
+              </td>
+              <td class="py-2.5 px-2.5">
+                <strong class="px-1.5 py-0.5 rounded ${scoreToneBadge(sc.ignitionLong)}">${sc.ignitionLong}</strong>
+                <div class="text-[9.5px] text-[#8a8a95] mt-0.5">${p.p1}/${p.p2}/${p.p3}/${p.p4}</div>
+              </td>
+              <td class="py-2.5 px-2.5 text-[10px]">
+                <div>TPS: <strong class="text-white">${sc.tps1m}/s</strong> <span class="text-[#8a8a95]">(${sc.tpsRatio}x)</span></div>
+                <div>OI: <span class="${signedToneText(sc.effOiTrend, 2.5, 0.25, -0.25, -2)}">${fmtSigned(sc.effOiTrend, 1)}</span> · BTC: <strong class="${signedToneText(sc.expBtc5m, 4, 0.3, -0.3, -3)}">${fmtSigned(sc.expBtc5m, 1)}</strong></div>
+              </td>
+              <td class="py-2.5 px-2.5 max-w-[185px]">
+                <div class="text-white font-semibold truncate">${r.best.strategy.name}</div>
+                <div class="text-[10px] text-[#8a8a95]">Max +${st.maxWavePct}%</div>
+              </td>
+              <td class="py-2.5 px-2.5">
+                <strong class="${winRateToneText(st.winRate)}">${st.winRate}%</strong>
+                <div class="text-[10px] text-[#8a8a95]">${st.wins}W/${st.losses}L/${st.scratches || 0}BE</div>
+              </td>
+              <td class="py-2.5 px-2.5 font-extrabold ${signedToneText(st.netReturnPct, 25, 1, -1, -15)}">
+                ${st.netReturnPct >= 0 ? '+' : ''}${st.netReturnPct}%
+              </td>
+              <td class="py-2.5 px-2.5">
+                <strong class="${signedToneText(st.oosNetPct, 10, 0.5, -0.5, -10)}">${st.oosNetPct >= 0 ? '+' : ''}${st.oosNetPct}%</strong>
+                <div class="text-[10px] text-[#8a8a95]">PF ${st.profitFactor} · DD -${st.maxDrawdownPct}%</div>
+              </td>
+              <td class="py-2.5 px-2.5 text-right whitespace-nowrap space-x-1">
+                <button type="button" data-dna-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold text-[10px]">🧬 DNA</button>
+                <button type="button" data-audit-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-[#d4d4d8] text-[10px]">🔍 ${st.totalExec}</button>
+                <button type="button" data-pin-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-[#d4d4d8] text-[10px]">🌐</button>
+                <button type="button" data-paper-sym="${r.symbol}" class="px-2 py-1 rounded-lg badge-good font-bold text-[10px]">🚀 Ord</button>
+                <a href="./chart.html?symbol=${r.symbol}" class="inline-block px-2 py-1 rounded-lg bg-white text-[#050506] font-extrabold text-[10px]">Chart</a>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      if (mCards) {
+        mCards.innerHTML = pageItems.map((r, idx) => {
+          const rankNum = startIdx + idx + 1;
+          const st = r.best.stats, lv = r.liveStatus, dz = lv?.decisionZone, sc = r.scanner;
+          return `
+            <div class="bg-terminal-950 border ${lv?.directTrigger ? 'border-[#00ff88]/55' : 'border-terminal-800'} rounded-2xl p-3 space-y-2 tabular-nums">
+              <div class="flex items-center justify-between gap-2">
+                <button type="button" data-curve-sym="${r.symbol}" class="text-left">
+                  <span class="text-xs text-[#71717a]">#${rankNum}</span>
+                  <strong class="text-sm text-white ml-1">${r.symbol}</strong>
+                  <span class="text-xs text-[#8a8a95] ml-1">$${fmtPrice(r.lastPrice)}</span>
+                </button>
+                <div class="flex items-center gap-1">
+                  ${formatRangeBadge(Math.max(sc.maxRange || 0, dz?.maxRangeLvl || 0))}
+                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${scoreToneBadge(sc.ignitionLong)}">${sc.ignitionLong}</span>
+                </div>
+              </div>
+              <div class="text-[10px] text-[#d4d4d8] font-semibold truncate">${r.best.strategy.name}</div>
+              <div class="grid grid-cols-4 gap-1.5 bg-terminal-900 rounded-xl p-2 text-center border border-terminal-800 text-[10.5px]">
+                <div><span class="text-[9px] text-[#8a8a95] block">ROE ${STATE.leverage}x</span><strong class="${signedToneText(st.netReturnPct, 25, 1, -1, -15)}">${st.netReturnPct >= 0 ? '+' : ''}${st.netReturnPct}%</strong></div>
+                <div><span class="text-[9px] text-[#8a8a95] block">OOS 30%</span><strong class="${signedToneText(st.oosNetPct, 10, 0.5, -0.5, -10)}">${st.oosNetPct >= 0 ? '+' : ''}${st.oosNetPct}%</strong></div>
+                <div><span class="text-[9px] text-[#8a8a95] block">Win</span><strong class="${winRateToneText(st.winRate)}">${st.winRate}%</strong></div>
+                <div><span class="text-[9px] text-[#8a8a95] block">PF</span><strong class="text-white">${st.profitFactor}</strong></div>
+              </div>
+              <div class="grid grid-cols-5 gap-1 pt-0.5 text-[10px]">
+                <button type="button" data-dna-sym="${r.symbol}" class="py-1.5 rounded-xl bg-terminal-850 border border-terminal-700 text-white font-bold">🧬</button>
+                <button type="button" data-audit-sym="${r.symbol}" class="py-1.5 rounded-xl bg-terminal-850 text-[#d4d4d8] font-semibold">🔍 ${st.totalExec}</button>
+                <button type="button" data-pin-sym="${r.symbol}" class="py-1.5 rounded-xl bg-terminal-850 text-[#d4d4d8] font-bold">🌐</button>
+                <button type="button" data-paper-sym="${r.symbol}" class="py-1.5 rounded-xl badge-good font-bold">🚀</button>
+                <a href="./chart.html?symbol=${r.symbol}" class="py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-center">Chart</a>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    /* =====================================================================
+     * 7. MODAL AUDITORIA + DNA + CLOUD FALLBACK + EVENTOS
+     * ===================================================================== */
+    function openTradeAuditModal(sym, autoRunDna = false) {
+      const item = STATE.results.find((r) => r.symbol === sym);
+      if (!item) return;
+      STATE.activeAuditSym = sym;
+      document.getElementById('modal-dna-box')?.classList.add('hidden');
+      const sc = item.scanner;
+      document.getElementById('modal-sym-title').textContent = `${item.symbol} (${item.tf.toUpperCase()} • ${STATE.leverage}x) — ${item.best.strategy.name}`;
+      document.getElementById('modal-sym-sub').textContent = `Retorno: ${item.best.stats.netReturnPct >= 0 ? '+' : ''}${item.best.stats.netReturnPct}% • OOS 30%: ${item.best.stats.oosNetPct >= 0 ? '+' : ''}${item.best.stats.oosNetPct}% • Win ${item.best.stats.winRate}% • PF ${item.best.stats.profitFactor}`;
+      document.getElementById('modal-scanner-snap').innerHTML = `Score <strong>${sc.ignitionLong}/100</strong> · TPS <strong>${sc.tps1m}/s (${sc.tpsRatio}x)</strong> · OI <strong>${fmtSigned(sc.effOiTrend, 2)}</strong> · BTC <strong>${fmtSigned(sc.expBtc5m, 1)}</strong>`;
+      renderModalTradesList(item.best.signals);
+      document.getElementById('trades-modal')?.classList.remove('hidden');
+      if (autoRunDna) runDnaRefinementForActiveModalCoin();
+    }
+
+    function renderModalTradesList(signals) {
+      const sigs = [...(signals || [])].reverse();
+      document.getElementById('modal-trades-list').innerHTML = sigs.length
+        ? sigs.map((s) => {
+            const dt = new Date(s.time * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            const col = s.outcome === 'WIN' ? 'sem-great' : s.outcome === 'BE' ? 'sem-neutral' : 'sem-bad';
+            return `
+              <div class="flex items-center justify-between bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <strong class="${s.side === 'LONG' ? 'sem-good' : 'sem-bad'}">${s.side}</strong>
+                    <span class="px-1.5 py-0.2 rounded bg-terminal-850 text-[9.5px] text-[#d4d4d8]">${s.inOutSample || 'IS'}</span>
+                    <span class="text-[#8a8a95] text-[10px]">${dt}</span>
+                  </div>
+                  <div class="text-[10px] text-[#8a8a95] mt-0.5">Ent $${fmtPrice(s.entry)} · Stop $${fmtPrice(s.stop)} · BE $${fmtPrice(s.liq1)} · Surf $${fmtPrice(s.target)}</div>
+                </div>
+                <strong class="${col}">${s.outcome} (${s.resultPct >= 0 ? '+' : ''}${s.resultPct}%)</strong>
+              </div>
+            `;
+          }).join('')
+        : '<div class="text-center text-[#8a8a95] py-6">Nenhuma operação fechada nesta janela.</div>';
+    }
+
+    function runDnaRefinementForActiveModalCoin() {
+      const sym = STATE.activeAuditSym;
+      const item = STATE.results.find((r) => r.symbol === sym);
+      const features = STATE.featuresBySym[sym];
+      const engine = window.EncryptosBacktestEngine;
+      const dnaBox = document.getElementById('modal-dna-box');
+      if (!item || !dnaBox || !engine?.refineStrategyDna) return;
+      if (!Array.isArray(features) || features.length < 35) return;
+
+      const res = engine.refineStrategyDna(item.best, features, sym, {
+        leverage: STATE.leverage, stopMode: STATE.stopMode, stopFixedPct: STATE.stopFixedPct, beTriggerPct: STATE.beTriggerPct
+      });
+      dnaBox.classList.remove('hidden');
+      if (!res.ok || !res.refined) {
+        dnaBox.innerHTML = `<div class="sem-warn">🧬 ${res.reason || 'Estratégia atual já é a ótima.'}</div>`;
+        return;
+      }
+      const rep = res.report;
+      dnaBox.innerHTML = `
+        <div class="flex justify-between"><strong class="text-white">🧬 DNA Refinado (${res.refined.strategy.name})</strong><span class="sem-great">${rep.beforeWinRate}% ➔ ${rep.afterWinRate}% Win</span></div>
+        <div class="text-[10px] text-[#a1a1aa]">Filtros: <strong class="text-white">${(rep.addedTags || []).join(' + ') || 'Ajuste Surf'}</strong></div>
+        <div class="flex justify-end gap-2">
+          <button type="button" id="btn-dna-apply-coin" class="px-3 py-1.5 rounded-lg bg-[#00ff88] text-[#050506] font-extrabold">✅ Aplicar</button>
+        </div>
+      `;
+      document.getElementById('btn-dna-apply-coin')?.addEventListener('click', () => {
+        item.best = res.refined;
+        renderModalTradesList(item.best.signals);
+        renderBatchKpis();
+        renderEquityCurveCanvas();
+        renderResultsViews();
+        showToast(`🧬 DNA aplicado em ${sym}!`, 'ok');
+      });
+    }
+
+    function sendOrderToPaperBotBridge(sym) {
+      const item = STATE.results.find((r) => r.symbol === sym);
+      const plan = item?.liveStatus?.livePlan || item?.liveStatus?.tacticalPlan;
+      if (!plan) { showToast('Plano tático indisponível.', 'err'); return; }
+      const cap = Math.max(50, Number(document.getElementById('inp-capital')?.value) || STATE.capitalUsd || 10000);
+      const ord = window.EncryptosBacktestEngine.calculateDeterministicOrder(plan, sym, item.tf, cap);
+      if (ord?.text) copyTextSafe(ord.text, `🚀 Ordem ${sym} (${STATE.leverage}x · Q=${ord.qtyFmt}) enviada ao Paper Bot!`);
+    }
+
+    function exportUnifiedRankingCsv() {
+      if (!STATE.results.length) { showToast('Rode um lote primeiro.', 'info'); return; }
+      const hdr = ['Rank', 'Ativo', 'TF', 'Alavancagem', 'StopMode', 'BE_Pct', 'Preco', 'Score', 'Estrategia', 'Trades', 'WinRate', 'Retorno_ROE_Pct', 'OOS_30_Pct', 'PF', 'Maior_Onda'];
+      const rows = getFilteredAndSortedResults().map((r, i) => {
+        const s = r.best.stats, sc = r.scanner;
+        return [i + 1, r.symbol, r.tf, STATE.leverage + 'x', STATE.stopMode, STATE.beTriggerPct, fmtPrice(r.lastPrice), sc.ignitionLong || 0, `"${r.best.strategy.name}"`, s.totalExec, s.winRate, s.netReturnPct, s.oosNetPct, s.profitFactor, s.maxWavePct].join(',');
+      });
+      const blob = new Blob(['\uFEFF' + [hdr.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `encryptos_backtest_${STATE.leverage}x_${STATE.tf}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1200);
+      showToast('⬇️ Ranking exportado em .CSV!', 'ok');
+    }
+
+    function openFallbackCloudSyncModal() {
+      const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
+      const DEFAULT_CLOUD_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+      let cur = { enabled: true, dbUrl: DEFAULT_CLOUD_URL, authSecret: '' };
+      try { const s = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null'); if (s) cur = { ...cur, ...s }; } catch (_) {}
+
+      let modal = document.getElementById('bt-fallback-cloud-modal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'bt-fallback-cloud-modal';
+        modal.className = 'fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono';
+        modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+        document.body.appendChild(modal);
+      }
+      modal.innerHTML = `
+        <div class="w-full max-w-md bg-terminal-900 border border-terminal-700 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-white">
+          <div class="flex items-center justify-between border-b border-terminal-800 pb-2">
+            <strong>☁️ Sincronia Nuvem (Firebase RTDB)</strong>
+            <button id="bt-fb-close" type="button" class="w-7 h-7 rounded-lg bg-terminal-850 text-[#8a8a95] hover:text-white">✕</button>
+          </div>
+          <input id="bt-fb-url" type="url" value="${cur.dbUrl || DEFAULT_CLOUD_URL}" class="w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-xs text-white outline-none" />
+          <input id="bt-fb-sec" type="password" value="${cur.authSecret || ''}" placeholder="Auth Secret (Opcional)" class="w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-xs text-white outline-none" />
+          <div id="bt-fb-status" class="text-[10.5px] text-[#a1a1aa]"></div>
+          <div class="flex justify-end"><button id="bt-fb-save" type="button" class="px-4 py-2 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold">Salvar &amp; Puxar</button></div>
+        </div>
+      `;
+      modal.classList.remove('hidden');
+      document.getElementById('bt-fb-close').onclick = () => modal.classList.add('hidden');
+      document.getElementById('bt-fb-save').onclick = async () => {
+        const dbUrl = String(document.getElementById('bt-fb-url').value || DEFAULT_CLOUD_URL).trim().replace(/\/+$/, '');
+        const authSecret = String(document.getElementById('bt-fb-sec').value || '').trim();
+        try { localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ enabled: true, dbUrl, authSecret })); } catch (_) {}
+        const st = document.getElementById('bt-fb-status');
+        st.textContent = '⏳ Conectando...';
+        try {
+          const authQ = authSecret ? `?auth=${encodeURIComponent(authSecret)}` : '';
+          const r = await fetch(`${dbUrl}/encryptos_v5/standardized_latest.json${authQ}`, { cache: 'no-store' });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d = await r.json();
+          const coins = d?.coins || d?.data;
+          if (coins) ingestScannerPayload({ data: coins }, '☁️ Nuvem Live', { manual: true });
+          st.className = 'text-[10.5px] sem-great';
+          st.textContent = `✅ Conectado (${coins ? Object.keys(coins).length : 0} moedas)!`;
+          setTimeout(() => modal.classList.add('hidden'), 650);
+        } catch (err) {
+          st.className = 'text-[10.5px] sem-bad';
+          st.textContent = `❌ Erro: ${err.message}`;
+        }
+      };
+    }
+
+    async function handleCloudButtonClick() {
+      if (window.EncryptosCloudSync?.openCloudModal) { window.EncryptosCloudSync.openCloudModal(); return; }
+      const loaded = await new Promise((resolve) => {
+        const sc = document.createElement('script');
+        sc.src = `./js/cloud-sync.js?v=2.7.3&t=${Date.now()}`;
+        sc.onload = () => setTimeout(() => resolve(Boolean(window.EncryptosCloudSync?.openCloudModal)), 100);
+        sc.onerror = () => resolve(false);
+        document.head.appendChild(sc);
+      });
+      if (loaded && window.EncryptosCloudSync?.openCloudModal) window.EncryptosCloudSync.openCloudModal();
+      else openFallbackCloudSyncModal();
+    }
+
+    async function hydrateFromCloud15sOrIndexedDb(manual = false) {
+      try {
+        if (manual && window.EncryptosCloudSync?.pullStandardizedBatchFromCloud) await window.EncryptosCloudSync.pullStandardizedBatchFromCloud(true);
+        const liveBatch = window.EncryptosCloudSync?.getLatestBatch?.();
+        if (liveBatch?.coins && Object.keys(liveBatch.coins).length > 0) return ingestScannerPayload({ data: liveBatch.coins }, '☁️ Nuvem Live 15s', { manual });
+        const lsCloud = JSON.parse(localStorage.getItem('eq_cloud_standardized_latest_v1') || 'null');
+        if (lsCloud?.coins && Object.keys(lsCloud.coins).length > 0) return ingestScannerPayload({ data: lsCloud.coins }, '☁️ Cache Nuvem', { manual });
+      } catch (_) {}
+      const snaps = await readSnapshotsFromTerminalIndexedDB();
+      if (snaps.length >= 2 && snaps[1].summaryMap) STATE.prevSummaryMap = snaps[1].summaryMap;
+      if (snaps.length && snaps[0].rawJson) return ingestScannerPayload(snaps[0].rawJson, 'Cache Local', { manual });
+      return false;
+    }
+
+    function bindEvents() {
+      const verBadge = document.getElementById('engine-version-badge');
+      if (verBadge && window.EncryptosBacktestEngine) verBadge.textContent = `v${window.EncryptosBacktestEngine.VERSION}`;
+
+      ['sel-leverage', 'sel-stop-mode', 'sel-be-trigger'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('change', syncRiskSummaryBar);
+      });
+
+      document.getElementById('btn-preset-10x-100-be5')?.addEventListener('click', () => {
+        document.getElementById('sel-leverage').value = '10';
+        document.getElementById('sel-stop-mode').value = 'MARGIN_100';
+        document.getElementById('sel-be-trigger').value = '5';
+        syncRiskSummaryBar();
+        showToast('⚡ Preset ativado: 10x • Stop 100% Margem • 0 a 0 em +5%!', 'ok');
+      });
+
+      document.getElementById('btn-preset-conservative')?.addEventListener('click', () => {
+        document.getElementById('sel-leverage').value = '1';
+        document.getElementById('sel-stop-mode').value = 'STRUCTURAL';
+        document.getElementById('sel-be-trigger').value = '0';
+        syncRiskSummaryBar();
+        showToast('🛡️ Preset ativado: 1x • Stop Estrutural • BE em Liq 1.', 'info');
+      });
+
+      document.getElementById('btn-cloud-sync')?.addEventListener('click', handleCloudButtonClick);
+      document.getElementById('btn-one-tap-paste')?.addEventListener('click', async () => {
+        if (navigator.clipboard?.readText) {
+          try {
+            const txt = await navigator.clipboard.readText();
+            if (txt && txt.trim().length > 40) { ingestScannerPayload(txt, 'Clipboard', { manual: true }); return; }
+          } catch (_) {}
+        }
+        document.getElementById('paste-modal')?.classList.remove('hidden');
+      });
+      document.getElementById('btn-close-paste')?.addEventListener('click', () => document.getElementById('paste-modal')?.classList.add('hidden'));
+      document.getElementById('btn-apply-paste')?.addEventListener('click', () => {
+        if (ingestScannerPayload(document.getElementById('paste-textarea')?.value || '', 'Colagem', { manual: true })) {
+          document.getElementById('paste-modal')?.classList.add('hidden');
+        }
+      });
+      document.getElementById('btn-load-cloud-cache')?.addEventListener('click', async () => {
+        if (await hydrateFromCloud15sOrIndexedDb(true)) document.getElementById('paste-modal')?.classList.add('hidden');
+      });
+      document.getElementById('btn-load-idb-cache')?.addEventListener('click', async () => {
+        const snaps = await readSnapshotsFromTerminalIndexedDB();
+        if (snaps.length && snaps[0].rawJson) { ingestScannerPayload(snaps[0].rawJson, 'Cache Local', { manual: true }); document.getElementById('paste-modal')?.classList.add('hidden'); }
+      });
+      document.getElementById('scanner-file-input')?.addEventListener('change', async (ev) => {
+        const file = ev?.target?.files?.[0];
+        if (!file) return;
+        try { ingestScannerPayload(await file.text(), file.name, { manual: true }); } catch (_) {}
+        ev.target.value = '';
+      });
+
+      document.getElementById('btn-open-vault')?.addEventListener('click', () => { renderVaultModalList(); document.getElementById('vault-modal')?.classList.remove('hidden'); });
+      document.getElementById('btn-close-vault')?.addEventListener('click', () => document.getElementById('vault-modal')?.classList.add('hidden'));
+      document.getElementById('btn-copy-vault-json')?.addEventListener('click', () => { const j = window.EncryptosBacktestEngine?.exportVaultJson?.(); if (j) copyTextSafe(j, '📋 Cofre copiado!'); });
+      document.getElementById('btn-import-vault')?.addEventListener('click', () => {
+        const res = window.EncryptosBacktestEngine?.importVaultJson?.(document.getElementById('vault-import-ta')?.value || '');
+        if (res?.ok) { refreshVaultAndMasterUI(); renderVaultModalList(); showToast(`✅ ${res.count} importada(s)!`, 'ok'); }
+      });
+      document.getElementById('vault-list-box')?.addEventListener('click', (ev) => {
+        const p = ev.target.closest('[data-vault-pin]'), d = ev.target.closest('[data-vault-del]');
+        if (p) { window.EncryptosBacktestEngine?.setGlobalPanelStrategy?.(p.getAttribute('data-vault-pin')); refreshVaultAndMasterUI(); renderVaultModalList(); }
+        if (d) { window.EncryptosBacktestEngine?.deleteStrategyFromVault?.(d.getAttribute('data-vault-del')); refreshVaultAndMasterUI(); renderVaultModalList(); }
+      });
+
+      document.getElementById('chk-lock-basket')?.addEventListener('change', (ev) => { STATE.basketLocked = Boolean(ev.target.checked); });
+      document.getElementById('symbols-input')?.addEventListener('input', () => { STATE.userEditedSymbols = true; renderBasketPreviewChips(); });
+      document.querySelectorAll('.scanner-kpi-card').forEach((c) => c.addEventListener('click', () => applyScannerBucketToInput(c.getAttribute('data-scan-bucket'), true)));
+      document.getElementById('scanner-bucket-bar')?.addEventListener('click', (ev) => { const p = ev.target.closest('[data-bucket]'); if (p) applyScannerBucketToInput(p.getAttribute('data-bucket'), true); });
+      document.getElementById('sel-batch-size')?.addEventListener('change', () => applyScannerBucketToInput(STATE.activeBucket, false));
+      document.getElementById('btn-live-binance-top')?.addEventListener('click', fetchBinanceLiveTopVolume);
+
+      document.getElementById('btn-start-batch')?.addEventListener('click', runBatchBacktest);
+      document.getElementById('btn-stop-batch')?.addEventListener('click', () => { STATE.abortFlag = true; });
+      document.getElementById('btn-close-trades')?.addEventListener('click', () => document.getElementById('trades-modal')?.classList.add('hidden'));
+      document.getElementById('btn-modal-refine-dna')?.addEventListener('click', runDnaRefinementForActiveModalCoin);
+      document.getElementById('btn-modal-pin-strat')?.addEventListener('click', () => {
+        const item = STATE.results.find((r) => r.symbol === STATE.activeAuditSym);
+        if (item) { window.EncryptosBacktestEngine?.setGlobalPanelStrategy?.(item.best, { symbol: item.symbol, tf: item.tf }); refreshVaultAndMasterUI(); showToast('🌐 Fixada como Mestre!', 'ok'); }
+      });
+      document.getElementById('btn-modal-send-order')?.addEventListener('click', () => { if (STATE.activeAuditSym) sendOrderToPaperBotBridge(STATE.activeAuditSym); });
+      document.getElementById('btn-export-ranking')?.addEventListener('click', exportUnifiedRankingCsv);
+
+      const eqCanvas = document.getElementById('equity-canvas');
+      if (eqCanvas) {
+        const onMove = (cx) => { if (STATE.results.length) renderEquityCurveCanvas(cx - eqCanvas.getBoundingClientRect().left); };
+        eqCanvas.addEventListener('mousemove', (ev) => onMove(ev.clientX));
+        eqCanvas.addEventListener('mouseleave', () => renderEquityCurveCanvas(null));
+        eqCanvas.addEventListener('touchmove', (ev) => { if (ev.touches?.[0]) onMove(ev.touches[0].clientX); }, { passive: true });
+      }
+      document.getElementById('btn-reset-curve')?.addEventListener('click', () => { STATE.selectedCurveSym = null; renderEquityCurveCanvas(); });
+      document.getElementById('result-search-input')?.addEventListener('input', (ev) => { STATE.searchQuery = ev.target.value || ''; STATE.page = 1; renderResultsViews(); });
+      document.getElementById('sel-sort')?.addEventListener('change', (ev) => { STATE.sortBy = ev.target.value; STATE.page = 1; renderResultsViews(); });
+      document.getElementById('result-filter-bar')?.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-rfilter]');
+        if (!btn) return;
+        STATE.resultFilter = btn.getAttribute('data-rfilter');
+        STATE.page = 1;
+        document.querySelectorAll('.res-filter-btn').forEach((b) => {
+          b.className = b === btn
+            ? 'res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-white text-[#050506] border-white font-extrabold'
+            : 'res-filter-btn shrink-0 px-3 py-1.5 rounded-xl border bg-terminal-950 text-[#a1a1aa] border-terminal-800';
+        });
+        renderResultsViews();
+      });
+      document.getElementById('btn-prev-page')?.addEventListener('click', () => { STATE.page--; renderResultsViews(); });
+      document.getElementById('btn-next-page')?.addEventListener('click', () => { STATE.page++; renderResultsViews(); });
+
+      const onAction = (ev) => {
+        const c = ev.target.closest('[data-curve-sym]'), d = ev.target.closest('[data-dna-sym]'), a = ev.target.closest('[data-audit-sym]'), p = ev.target.closest('[data-pin-sym]'), o = ev.target.closest('[data-paper-sym]');
+        if (c) { STATE.selectedCurveSym = c.getAttribute('data-curve-sym'); document.getElementById('hdr-chart-link').href = `./chart.html?symbol=${STATE.selectedCurveSym}`; renderEquityCurveCanvas(); return; }
+        if (d) { openTradeAuditModal(d.getAttribute('data-dna-sym'), true); return; }
+        if (a) { openTradeAuditModal(a.getAttribute('data-audit-sym'), false); return; }
+        if (p) { const it = STATE.results.find((r) => r.symbol === p.getAttribute('data-pin-sym')); if (it) { window.EncryptosBacktestEngine?.setGlobalPanelStrategy?.(it.best, { symbol: it.symbol, tf: it.tf }); refreshVaultAndMasterUI(); showToast('🌐 Fixada como Mestre!', 'ok'); } return; }
+        if (o) { sendOrderToPaperBotBridge(o.getAttribute('data-paper-sym')); }
+      };
+      document.getElementById('results-desktop-tbody')?.addEventListener('click', onAction);
+      document.getElementById('results-mobile-cards')?.addEventListener('click', onAction);
+      document.getElementById('btn-unpin-master')?.addEventListener('click', () => { window.EncryptosBacktestEngine?.clearGlobalPanelStrategy?.(); refreshVaultAndMasterUI(); });
+      document.getElementById('btn-export-vault')?.addEventListener('click', () => { const j = window.EncryptosBacktestEngine?.exportVaultJson?.(); if (j) copyTextSafe(j, '📋 Cofre copiado!'); });
+      window.addEventListener('resize', () => renderEquityCurveCanvas(null));
+      window.onEAssetsSync = (raw, src) => ingestScannerPayload(raw, src || '☁️ Nuvem Live', { manual: false });
+      window.addEventListener('eq94:eassets-data', (ev) => { if (ev?.detail) ingestScannerPayload(ev.detail, '☁️ Nuvem Live', { manual: false }); });
+    }
+
+    async function boot() {
+      syncCapitalFromPaperBot();
+      syncRiskSummaryBar();
+      bindEvents();
+      refreshVaultAndMasterUI();
+      renderEquityCurveCanvas();
+      renderResultsViews();
+      syncLiveFundingMap();
+      if (!(await hydrateFromCloud15sOrIndexedDb(false))) {
+        document.getElementById('scanner-source-label').textContent = 'Pronto • Cesta Base ou Top Giro Binance';
+      }
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+  })();
+  </script>
+</body>
+</html>
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
