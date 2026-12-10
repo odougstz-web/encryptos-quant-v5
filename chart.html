@@ -17,11 +17,11 @@
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
   <!-- Módulos Isolados Oficiais -->
-  <script src="./js/backtest-engine.js?v=3.9.6"></script>
+  <script src="./js/backtest-engine.js?v=4.0.1"></script>
   <script src="./js/ml-brain-bridge.js?v=2.1.1"></script>
   <script src="./js/supabase-wyckoff-trainer.js?v=1.0.1"></script>
   <script src="./js/chart-ai-chat.js?v=1.1"></script>
-  <script src="./js/cloud-sync.js?v=2.7.3"></script>
+  <script src="./js/cloud-sync.js?v=2.7.4"></script>
   <script src="./js/neural-pattern-vault.js?v=2.1"></script>
 
   <script src="https://cdn.tailwindcss.com"></script>
@@ -1110,17 +1110,25 @@
       };
     }
 
-    async function ensureBacktestEngine() {
-      if (isEngineValid() && !String(window.EncryptosBacktestEngine.VERSION || '').includes('inline')) {
+    function isFreshEngineLoaded() {
+      if (!isEngineValid()) return false;
+      const ver = String(window.EncryptosBacktestEngine.VERSION || '');
+      if (ver.includes('inline') || ver === '4.0.0' || ver.startsWith('3.')) return false;
+      return true;
+    }
+
+    async function ensureBacktestEngine(forceBust = false) {
+      if (!forceBust && isFreshEngineLoaded()) {
         updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
         return true;
       }
-      const ok = await loadEngineScriptOnce(`./js/backtest-engine.js?v=3.9.6&t=${Date.now()}`, 2200);
+      const ok = await loadEngineScriptOnce(`./js/backtest-engine.js?v=4.0.1&nocache=${Date.now()}`, 3200);
       if (ok && isEngineValid() && !String(window.EncryptosBacktestEngine.VERSION || '').includes('inline')) {
+        window.EncryptosRealML?.hookEngine?.();
         updateEngineStatusBadge(true, window.EncryptosBacktestEngine.VERSION);
         return true;
       }
-      installInlineFallbackEngine();
+      if (!isEngineValid()) installInlineFallbackEngine();
       updateEngineStatusBadge(isEngineValid(), window.EncryptosBacktestEngine?.VERSION);
       return isEngineValid();
     }
@@ -2373,11 +2381,10 @@
      * F. MOTOR IA INTEGRADO (ESCALA SEMÂNTICA 5 NÍVEIS NO PAINEL LATERAL)
      * --------------------------------------------------------------------- */
     async function runAiAnalysis(openSidebarOnMobile = false) {
-      if (!isEngineValid()) {
-        showToast('⏳ Carregando motor de Backtest...', 'info');
-        await ensureBacktestEngine();
+      if (!isFreshEngineLoaded()) {
+        await ensureBacktestEngine(true);
       }
-      const eng = window.EncryptosBacktestEngine;
+      let eng = window.EncryptosBacktestEngine;
       if (!eng || typeof eng.runFullOptimization !== 'function') {
         showToast('⚠️ Motor js/backtest-engine.js não carregado.', 'err');
         return;
@@ -2389,35 +2396,43 @@
 
       const coinEas = STATE.eassetsMap[STATE.symbol] || window.EncryptosCloudSync?.getCoinSnapshot?.(STATE.symbol) || null;
       const tlRows = STATE.timelineMap[STATE.symbol] || window.EncryptosCloudSync?.getCoinTimeline?.(STATE.symbol) || [];
+      const runPayload = {
+        symbol: STATE.symbol,
+        tf: STATE.tf,
+        mode: STATE.aiMode,
+        candles: STATE.candles,
+        btcCandles: STATE.symbol === 'BTCUSDT' ? STATE.candles : STATE.btcCandles,
+        oiPoints: STATE.oiPoints,
+        lsrPoints: STATE.lsrPoints,
+        fundingRate: STATE.fundingRate,
+        eassetsSnapshot: coinEas,
+        timelineRows: tlRows,
+        walls: STATE.walls,
+        eqhEql: STATE.eqhEql,
+        config: {
+          leverage: STATE.aiLeverage,
+          stopMode: STATE.aiStopMode,
+          stopFixedPct: STATE.aiStopFixedPct,
+          beTriggerPct: STATE.aiBeTriggerPct
+        },
+        forceStrategyId: STATE.aiSelectedStratId || undefined,
+        autoRefinePerCoin: !STATE.aiSelectedStratId,
+        respectPanelMaster: false
+      };
 
       let opt = null;
       try {
-        opt = eng.runFullOptimization({
-          symbol: STATE.symbol,
-          tf: STATE.tf,
-          mode: STATE.aiMode,
-          candles: STATE.candles,
-          btcCandles: STATE.symbol === 'BTCUSDT' ? STATE.candles : STATE.btcCandles,
-          oiPoints: STATE.oiPoints,
-          lsrPoints: STATE.lsrPoints,
-          fundingRate: STATE.fundingRate,
-          eassetsSnapshot: coinEas,
-          timelineRows: tlRows,
-          walls: STATE.walls,
-          eqhEql: STATE.eqhEql,
-          config: {
-            leverage: STATE.aiLeverage,
-            stopMode: STATE.aiStopMode,
-            stopFixedPct: STATE.aiStopFixedPct,
-            beTriggerPct: STATE.aiBeTriggerPct
-          },
-          forceStrategyId: STATE.aiSelectedStratId || undefined,
-          autoRefinePerCoin: !STATE.aiSelectedStratId,
-          respectPanelMaster: false
-        });
-      } catch (err) {
-        showToast(`⚠️ Erro ao executar IA: ${err?.message || 'falha interna'}`, 'err');
-        return;
+        opt = eng.runFullOptimization(runPayload);
+      } catch (firstErr) {
+        // Se o Safari iOS serviu v4.0.0 do cache, força download limpo com timestamp e reexecuta na hora
+        await ensureBacktestEngine(true);
+        eng = window.EncryptosBacktestEngine;
+        try {
+          opt = eng.runFullOptimization(runPayload);
+        } catch (err) {
+          showToast(`⚠️ Erro IA [v${eng?.VERSION || '?'}]: ${err?.message || firstErr?.message || 'falha interna'}`, 'err');
+          return;
+        }
       }
 
       if (!opt || !opt.ok || !opt.best) {
