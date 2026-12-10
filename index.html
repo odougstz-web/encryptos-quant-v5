@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Quant v5" />
-  <meta name="theme-color" content="#090c10" />
+  <meta name="theme-color" content="#050506" />
   <title>ENCRYPTOS QUANT v5 — Ignição Pura, Surf de Liquidez &amp; Paper Bot</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -15,10 +15,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Motores Isolados Compartilhados -->
-  <script src="./js/backtest-engine.js?v=3.9"></script>
-  <script src="./js/ml-brain-bridge.js?v=2.1"></script>
-  <script src="./js/cloud-sync.js?v=2.8"></script>
-  <script src="./js/auto-scanner-loop.js?v=2.3"></script>
+  <script src="./js/backtest-engine.js?v=3.9.0"></script>
+  <script src="./js/cloud-sync.js?v=2.7.3"></script>
+  <script src="./js/auto-scanner-loop.js?v=2.2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -28,210 +27,262 @@
       theme: {
         extend: {
           fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] },
-          colors: { terminal: { 950: '#090c10', 900: '#11161d', 850: '#171e28', 800: '#202938' } }
+          colors: {
+            terminal: { 950: '#050506', 900: '#0c0c0e', 850: '#141418', 800: '#232329', 700: '#32323b' }
+          }
         }
       }
     };
   </script>
   <style>
-    html, body { background-color: #090c10; color: #edf2f7; }
-    .clean-scroll::-webkit-scrollbar { height: 5px; width: 5px; }
+    :root {
+      --bg-base: #050506;
+      --bg-card: #0c0c0e;
+      --bg-elev: #141418;
+      --border-dim: #232329;
+      --text-main: #f4f4f5;
+      --text-muted: #8a8a95;
+      /* Escala Semântica de 5 Níveis para Números & Indicadores */
+      --sem-great: #00ff88;   /* Muito Bom (Verde Muito Forte) */
+      --sem-good: #22c55e;    /* Bom (Verde Normal) */
+      --sem-neutral: #9ca3af; /* Neutro (Cinza) */
+      --sem-warn: #f97316;    /* Mais ou Menos Ruim (Laranja) */
+      --sem-bad: #ff1e42;     /* Muito Ruim (Vermelhão) */
+    }
+    html, body {
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .sem-great { color: var(--sem-great); text-shadow: 0 0 12px rgba(0, 255, 136, 0.28); }
+    .sem-good { color: var(--sem-good); }
+    .sem-neutral { color: var(--sem-neutral); }
+    .sem-warn { color: var(--sem-warn); }
+    .sem-bad { color: var(--sem-bad); text-shadow: 0 0 10px rgba(255, 30, 66, 0.26); }
+
+    .badge-great { background: rgba(0, 255, 136, 0.14); color: #00ff88; border: 1px solid rgba(0, 255, 136, 0.45); }
+    .badge-good { background: rgba(34, 197, 94, 0.13); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-neutral { background: rgba(156, 163, 175, 0.10); color: #a1a1aa; border: 1px solid #2a2a32; }
+    .badge-warn { background: rgba(249, 115, 22, 0.14); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.42); }
+    .badge-bad { background: rgba(255, 30, 66, 0.15); color: #ff1e42; border: 1px solid rgba(255, 30, 66, 0.45); }
+
+    .hud-surface {
+      background: linear-gradient(180deg, rgba(16, 16, 20, 0.96) 0%, rgba(10, 10, 12, 0.98) 100%);
+      border: 1px solid #232329;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .clean-scroll::-webkit-scrollbar { height: 4px; width: 4px; }
     .clean-scroll::-webkit-scrollbar-track { background: transparent; }
-    .clean-scroll::-webkit-scrollbar-thumb { background: #243042; border-radius: 99px; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #2d2d35; border-radius: 99px; }
   </style>
 </head>
 
-<body class="bg-terminal-950 text-[#edf2f7] font-sans antialiased selection:bg-[#00d992]/25 selection:text-[#00d992] min-h-screen pb-24 lg:pb-10 overflow-x-hidden">
+<body class="bg-terminal-950 text-[#f4f4f5] font-sans antialiased selection:bg-[#00ff88]/20 selection:text-[#00ff88] min-h-screen pb-28 lg:pb-10 overflow-x-hidden">
 
   <!-- BARRA DE PROGRESSO DO PARSER ASSÍNCRONO -->
-  <div id="parseProgressWrap" class="hidden fixed top-0 left-0 right-0 z-50 bg-terminal-900/95 border-b border-[#38bdf8]/40 backdrop-blur-md px-4 py-2.5 shadow-2xl">
+  <div id="parseProgressWrap" class="hidden fixed top-0 left-0 right-0 z-50 bg-terminal-900/95 border-b border-terminal-800 backdrop-blur-md px-4 py-2.5 shadow-2xl">
     <div class="max-w-7xl mx-auto flex items-center justify-between gap-4">
-      <div class="flex items-center gap-2.5 text-xs font-mono text-[#38bdf8]">
-        <span class="inline-block w-2.5 h-2.5 rounded-full bg-[#00d992] animate-ping"></span>
+      <div class="flex items-center gap-2.5 text-xs font-mono text-[#d4d4d8]">
+        <span class="inline-block w-2 h-2 rounded-full bg-[#00ff88] animate-ping"></span>
         <span id="parseProgressText">Processando séries temporais...</span>
       </div>
-      <span id="parseProgressPct" class="text-xs font-mono font-bold text-[#00d992]">0%</span>
+      <span id="parseProgressPct" class="text-xs font-mono font-bold sem-great tabular-nums">0%</span>
     </div>
     <div class="max-w-7xl mx-auto mt-1.5 w-full bg-terminal-850 rounded-full h-1.5 overflow-hidden">
-      <div id="parseProgressBar" class="bg-gradient-to-r from-[#00d992] to-[#38bdf8] h-1.5 rounded-full transition-all duration-150" style="width: 0%"></div>
+      <div id="parseProgressBar" class="bg-[#00ff88] h-1.5 rounded-full transition-all duration-150" style="width: 0%"></div>
     </div>
   </div>
 
   <!-- TOASTS (ZERO ALERT/CONFIRM) -->
   <div id="toastContainer" class="fixed top-16 right-3 left-3 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
-  <!-- CABEÇALHO -->
-  <header class="sticky top-0 z-40 bg-terminal-900/95 backdrop-blur-xl border-b border-terminal-800 pt-[env(safe-area-inset-top)]">
+  <!-- CABEÇALHO HUD STEALTH (ADAPTADO PARA MOBILE & DESKTOP) -->
+  <header class="sticky top-0 z-40 bg-terminal-950/92 backdrop-blur-xl border-b border-terminal-800 pt-[env(safe-area-inset-top)]">
     <div class="max-w-[1440px] mx-auto px-3 sm:px-5 py-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00d992]/20 to-[#38bdf8]/20 border border-[#00d992]/40 flex items-center justify-center">
-            <span class="font-mono font-extrabold text-xs text-[#00d992]">EQ5</span>
+        <!-- Identidade + Status Live -->
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-terminal-850 border border-terminal-700 flex items-center justify-center shrink-0">
+            <span class="font-mono font-extrabold text-xs text-white tracking-tight">EQ<span class="sem-great">5</span></span>
           </div>
-          <div>
+          <div class="min-w-0">
             <div class="flex items-center gap-2">
-              <h1 class="text-xs sm:text-sm font-extrabold tracking-tight text-white font-mono">ENCRYPTOS <span class="text-[#00d992]">IGNITION</span></h1>
-              <span id="liveStreamBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-terminal-850 text-[#edf2f7] border border-terminal-800">
-                <span id="liveStreamDot" class="w-1.5 h-1.5 rounded-full bg-[#f5b700]"></span>
+              <h1 class="text-xs sm:text-sm font-extrabold tracking-tight text-white font-mono truncate">ENCRYPTOS <span class="text-[#8a8a95] font-semibold">HUD</span></h1>
+              <span id="liveStreamBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-terminal-850 text-[#d4d4d8] border border-terminal-800 shrink-0">
+                <span id="liveStreamDot" class="w-1.5 h-1.5 rounded-full bg-[#9ca3af]"></span>
                 <span id="liveStreamLabel">INIT</span>
               </span>
             </div>
-            <div class="flex items-center gap-1.5 text-[11px] text-[#7c8b9e] font-mono">
-              <button id="btnOpenCacheModal" type="button" class="hover:text-[#38bdf8] underline decoration-dotted underline-offset-2 transition">
+            <div class="flex items-center gap-1.5 text-[10.5px] text-[#8a8a95] font-mono truncate">
+              <button id="btnOpenCacheModal" type="button" class="hover:text-white underline decoration-dotted underline-offset-2 transition truncate">
                 <span id="snapshotMetaLabel">Carregando snapshot...</span>
               </button>
-              <span id="deltaBadgeHeader" class="hidden px-1.5 py-0.2 rounded bg-[#c084fc]/15 text-[#c084fc] border border-[#c084fc]/30 text-[10px]">Δ Cache Ativo</span>
+              <span id="deltaBadgeHeader" class="hidden px-1.5 py-0.2 rounded bg-terminal-850 text-[#d4d4d8] border border-terminal-700 text-[9.5px] shrink-0">Δ Ativo</span>
             </div>
           </div>
         </div>
 
-        <!-- Pílula Filtro Mestre BTC -->
-        <button id="btcRegimePill" type="button" onclick="window.appSelectSymbol('BTCUSDT', true)" class="flex-1 sm:flex-initial min-w-[210px] max-w-md bg-terminal-950 hover:bg-terminal-850 border border-terminal-800 hover:border-[#38bdf8]/50 rounded-xl px-3 py-1.5 text-left transition">
+        <!-- Pílula Filtro Mestre BTC (Preto/Cinza + Status Semântico) -->
+        <button id="btcRegimePill" type="button" onclick="window.appSelectSymbol('BTCUSDT', true)" class="w-full sm:w-auto sm:min-w-[230px] max-w-md bg-terminal-900 hover:bg-terminal-850 border border-terminal-800 hover:border-terminal-700 rounded-xl px-3 py-1.5 text-left transition order-3 sm:order-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-[10px] font-mono uppercase text-[#7c8b9e] flex items-center gap-1.5">
-              <span class="text-[#f5b700] font-bold">₿ BTC MESTRE</span>
-              <span id="btcLivePriceHeader" class="text-white font-bold">$--</span>
+            <span class="text-[10px] font-mono uppercase text-[#8a8a95] flex items-center gap-1.5 tabular-nums">
+              <span class="text-[#d4d4d8] font-bold">BTC MESTRE</span>
+              <span id="btcLivePriceHeader" class="text-white font-extrabold">$--</span>
             </span>
-            <span id="btcRegimeBadge" class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-terminal-850 text-[#edf2f7]">--</span>
+            <span id="btcRegimeBadge" class="px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold badge-neutral">--</span>
           </div>
-          <div id="btcRegimeSub" class="text-[10px] font-mono text-[#7c8b9e] truncate mt-0.5">Calculando regime...</div>
+          <div id="btcRegimeSub" class="text-[10px] font-mono text-[#8a8a95] truncate mt-0.5 tabular-nums">Calculando regime...</div>
         </button>
 
-        <!-- Ações Rápidas -->
-        <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-end mt-1 sm:mt-0 font-mono">
-          <button id="btn-cloud-sync" type="button" onclick="window.handleCloudSyncClick()" class="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-xs font-extrabold bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 text-[#38bdf8] border border-[#38bdf8]/45 transition shrink-0">
+        <!-- Ações Rápidas (Scroll horizontal suave no Mobile, inline no Desktop) -->
+        <div class="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto clean-scroll pb-0.5 sm:pb-0 font-mono order-2 sm:order-3">
+          <button id="btn-cloud-sync" type="button" onclick="window.handleCloudSyncClick()" class="shrink-0 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-[11px] font-bold bg-terminal-850 hover:bg-terminal-800 text-[#e4e4e7] border border-terminal-700 active:scale-95 transition">
             ☁️ Nuvem
           </button>
-          <button type="button" onclick="window.handleOneTapClipboard()" class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] shadow-lg active:scale-95 transition">
+          <button type="button" onclick="window.handleOneTapClipboard()" class="shrink-0 flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-[11px] font-extrabold bg-white hover:bg-[#e4e4e7] text-[#050506] shadow active:scale-95 transition">
             ⚡ Colar JSON
           </button>
-          <label for="universalFileInput" class="cursor-pointer inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold bg-terminal-850 hover:bg-terminal-800 text-[#edf2f7] border border-terminal-800 transition">
+          <label for="universalFileInput" class="shrink-0 cursor-pointer inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-[11px] font-semibold bg-terminal-850 hover:bg-terminal-800 text-[#d4d4d8] border border-terminal-800 transition">
             📂 <span class="hidden sm:inline">Arquivo</span>
           </label>
           <input id="universalFileInput" type="file" class="hidden" onchange="window.handleFileUpload(event)" />
-          <a id="hdrChartProLink" href="./chart.html" class="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold bg-[#00d992]/15 hover:bg-[#00d992]/25 text-[#00d992] border border-[#00d992]/40 transition">
+          <a id="hdrChartProLink" href="./chart.html" class="shrink-0 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-[11px] font-bold bg-terminal-850 hover:bg-terminal-800 text-white border border-terminal-700 transition">
             📈 Chart
           </a>
-          <a href="./backtest.html" class="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold bg-[#c084fc]/15 hover:bg-[#c084fc]/25 text-[#c084fc] border border-[#c084fc]/40 transition">
+          <a href="./backtest.html" class="shrink-0 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-[11px] font-bold bg-terminal-850 hover:bg-terminal-800 text-[#d4d4d8] border border-terminal-800 transition">
             🧪 Lote
           </a>
         </div>
       </div>
 
       <!-- Abas Desktop -->
-      <nav class="hidden lg:flex items-center gap-2 mt-2.5 pt-2 border-t border-terminal-800 font-mono">
-        <button data-tab="top10" onclick="window.switchMainTab('top10')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40">
+      <nav class="hidden lg:flex items-center gap-1.5 mt-2.5 pt-2 border-t border-terminal-800 font-mono">
+        <button data-tab="top10" onclick="window.switchMainTab('top10')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition bg-terminal-850 text-white border border-terminal-700">
           🚀 1. Top 10 Ignição &amp; HF
         </button>
-        <button data-tab="scanner" onclick="window.switchMainTab('scanner')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition text-[#7c8b9e] hover:text-white border border-transparent">
+        <button data-tab="scanner" onclick="window.switchMainTab('scanner')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold transition text-[#8a8a95] hover:text-white border border-transparent">
           📡 2. Scanner (<span id="navCountBadge">0</span>)
         </button>
-        <button data-tab="report" onclick="window.switchMainTab('report')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition text-[#7c8b9e] hover:text-white border border-transparent">
+        <button data-tab="report" onclick="window.switchMainTab('report')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold transition text-[#8a8a95] hover:text-white border border-transparent">
           🎯 3. Análise 12 Pts (<span id="navSelectedSym">SOLUSDT</span>)
         </button>
-        <button data-tab="risk" onclick="window.switchMainTab('risk')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition text-[#7c8b9e] hover:text-white border border-transparent">
+        <button data-tab="risk" onclick="window.switchMainTab('risk')" class="nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold transition text-[#8a8a95] hover:text-white border border-transparent">
           🛡️ 4. Guardião &amp; Paper Bot (<span id="navOpenPosCount">0</span>)
         </button>
-        <span class="ml-auto text-[10px] text-[#7c8b9e]">Funding: <strong id="fundingSyncStatus" class="text-[#38bdf8]">Sincronizando...</strong></span>
+        <span class="ml-auto text-[10px] text-[#8a8a95]">Funding: <strong id="fundingSyncStatus" class="text-[#d4d4d8]">Sincronizando...</strong></span>
       </nav>
     </div>
   </header>
 
   <!-- BANNER ESTRATÉGIA MESTRE REPLICADA EM TODO O PAINEL -->
   <div id="globalStrategyBanner" class="hidden max-w-[1440px] mx-auto px-3 sm:px-5 mt-3">
-    <div class="bg-terminal-900 border border-[#c084fc]/50 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-xs shadow-xl">
+    <div class="hud-surface rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="px-2 py-0.5 rounded-lg bg-[#c084fc]/20 text-[#e9d5ff] border border-[#c084fc]/40 font-extrabold text-[10px]">🌐 ESTRATÉGIA MESTRE ATIVA</span>
+        <span class="px-2 py-0.5 rounded-lg bg-terminal-850 text-white border border-terminal-700 font-extrabold text-[10px]">MESTRE ATIVA</span>
         <strong id="globalStrategyName" class="text-white truncate">--</strong>
-        <span id="globalStrategyMeta" class="text-[10px] text-[#7c8b9e] hidden md:inline">Aplicada no Radar Loop, Lote e Chart</span>
+        <span id="globalStrategyMeta" class="text-[10px] text-[#8a8a95] hidden md:inline">Aplicada no Radar Loop, Lote e Chart</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <a href="./backtest.html" class="px-2.5 py-1 rounded-xl bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40 font-bold text-[11px]">🧪 Rodar no Painel Lote</a>
-        <button type="button" onclick="window.clearActiveGlobalStrategy()" class="px-2.5 py-1 rounded-xl bg-terminal-850 hover:bg-terminal-800 text-[#ff4d6d] font-bold text-[11px]">✕ Desafixar</button>
+        <a href="./backtest.html" class="px-2.5 py-1 rounded-xl bg-terminal-850 text-[#e4e4e7] border border-terminal-700 font-bold text-[11px]">🧪 Lote</a>
+        <button type="button" onclick="window.clearActiveGlobalStrategy()" class="px-2.5 py-1 rounded-xl bg-terminal-850 hover:bg-terminal-800 sem-bad font-bold text-[11px]">✕ Desafixar</button>
       </div>
     </div>
   </div>
 
   <!-- BANNER ORDEM EXTERNA PENDENTE (eq5_pending_4d_order) -->
   <div id="pendingOrderBanner" class="hidden max-w-[1440px] mx-auto px-3 sm:px-5 mt-3">
-    <div class="bg-gradient-to-r from-[#0b1f18] via-[#11161d] to-[#171e28] border border-[#00d992]/60 rounded-2xl p-3.5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-2xl font-mono">
+    <div class="hud-surface border-[#00ff88]/40 rounded-2xl p-3.5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-2xl font-mono">
       <div>
-        <div class="text-xs font-extrabold text-[#00d992] flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-[#00d992] animate-ping"></span>
-          <span>PONTE ATIVA — ORDEM DE IGNIÇÃO &amp; SURF RECEBIDA DO CHART / BACKTEST</span>
+        <div class="text-xs font-extrabold sem-great flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-[#00ff88] animate-ping"></span>
+          <span>PONTE ATIVA — ORDEM RECEBIDA DO CHART / BACKTEST</span>
         </div>
-        <p id="pendingOrderSummary" class="text-xs text-[#edf2f7] mt-1">--</p>
+        <p id="pendingOrderSummary" class="text-xs text-[#e4e4e7] mt-1 tabular-nums">--</p>
       </div>
       <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
-        <button type="button" onclick="window.acceptPendingOrder(false)" class="flex-1 md:flex-initial px-3.5 py-2 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-[#38bdf8]/50 text-[#38bdf8] font-bold text-xs transition">🎛️ Revisar no Risco</button>
-        <button type="button" onclick="window.acceptPendingOrder(true)" class="flex-1 md:flex-initial px-4 py-2 rounded-xl bg-[#00d992] hover:opacity-95 text-[#090c10] font-extrabold text-xs shadow-lg transition">🚀 Executar no Paper Bot</button>
-        <button type="button" onclick="window.dismissPendingOrder()" class="px-2.5 py-2 rounded-xl bg-terminal-850 text-[#7c8b9e] hover:text-white text-xs">✕</button>
+        <button type="button" onclick="window.acceptPendingOrder(false)" class="flex-1 md:flex-initial px-3.5 py-2 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold text-xs transition">🎛️ Revisar</button>
+        <button type="button" onclick="window.acceptPendingOrder(true)" class="flex-1 md:flex-initial px-4 py-2 rounded-xl bg-[#00ff88] hover:opacity-95 text-[#050506] font-extrabold text-xs shadow-lg transition">🚀 Executar Paper Bot</button>
+        <button type="button" onclick="window.dismissPendingOrder()" class="px-2.5 py-2 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-white text-xs">✕</button>
       </div>
     </div>
   </div>
 
   <!-- CONTEÚDO PRINCIPAL -->
-  <main class="max-w-[1440px] mx-auto px-3 sm:px-5 pt-3 space-y-4">
+  <main class="max-w-[1440px] mx-auto px-3 sm:px-5 pt-3 space-y-3.5">
 
     <!-- VIEW 1: TOP 10 IGNIÇÃO PURA & RADAR HF -->
-    <section id="view-top10" class="space-y-4">
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Ignição Pura (≥ 68 pts)</div>
-          <div id="statHighSyncCount" class="text-lg sm:text-xl font-extrabold text-[#00d992] mt-0.5">0</div>
-          <div class="text-[10px] text-[#7c8b9e]">OI↑ + LSR↓ + TPS↑ + BTC↑</div>
+    <section id="view-top10" class="space-y-3.5">
+      <!-- HUD DE TELEMETRIA (4 MÉTRICAS EM GRADE 2x2 MOBILE / 4x1 DESKTOP) -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 font-mono tabular-nums">
+        <div class="hud-surface rounded-2xl p-2.5 sm:p-3">
+          <div class="text-[9.5px] sm:text-[10px] uppercase tracking-wider text-[#8a8a95]">Ignição A+ (≥68)</div>
+          <div id="statHighSyncCount" class="text-xl sm:text-2xl font-extrabold sem-great mt-0.5">0</div>
+          <div class="text-[9.5px] text-[#71717a] truncate">OI↑ · LSR↓ · TPS↑ · BTC↑</div>
         </div>
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Explosão HFT (TPS)</div>
-          <div id="statHftIgnitionCount" class="text-lg sm:text-xl font-extrabold text-[#38bdf8] mt-0.5">0</div>
-          <div class="text-[10px] text-[#7c8b9e]">Acima de 1.4x basal</div>
+        <div class="hud-surface rounded-2xl p-2.5 sm:p-3">
+          <div class="text-[9.5px] sm:text-[10px] uppercase tracking-wider text-[#8a8a95]">Explosão HFT</div>
+          <div id="statHftIgnitionCount" class="text-xl sm:text-2xl font-extrabold sem-good mt-0.5">0</div>
+          <div class="text-[9.5px] text-[#71717a] truncate">TPS ≥ 1.4x basal</div>
         </div>
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Mais Fortes vs BTC/USD</div>
-          <div id="statDecoupledCount" class="text-lg sm:text-xl font-extrabold text-[#f5b700] mt-0.5">0</div>
-          <div class="text-[10px] text-[#7c8b9e]">EXP &amp; EXP_BTC positivos</div>
+        <div class="hud-surface rounded-2xl p-2.5 sm:p-3">
+          <div class="text-[9.5px] sm:text-[10px] uppercase tracking-wider text-[#8a8a95]">Forte vs BTC</div>
+          <div id="statDecoupledCount" class="text-xl sm:text-2xl font-extrabold sem-good mt-0.5">0</div>
+          <div class="text-[9.5px] text-[#71717a] truncate">EXP &amp; EXP_BTC &gt; 0</div>
         </div>
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Filtro Anti-Exaustão</div>
-          <div id="statExhaustedCount" class="text-lg sm:text-xl font-extrabold text-[#ff4d6d] mt-0.5">0</div>
-          <div class="text-[10px] text-[#7c8b9e]">Esticadas (RSI &gt; 74)</div>
+        <div class="hud-surface rounded-2xl p-2.5 sm:p-3">
+          <div class="text-[9.5px] sm:text-[10px] uppercase tracking-wider text-[#8a8a95]">Exaustão (Topo)</div>
+          <div id="statExhaustedCount" class="text-xl sm:text-2xl font-extrabold sem-bad mt-0.5">0</div>
+          <div class="text-[9.5px] text-[#71717a] truncate">RSI &gt; 74 (Veto)</div>
         </div>
       </div>
 
-      <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3.5 sm:p-4">
+      <!-- Legenda Compacta da Escala Semântica (5 Níveis) -->
+      <div class="flex items-center justify-between gap-2 px-1 font-mono text-[9.5px] text-[#71717a] overflow-x-auto clean-scroll">
+        <span class="shrink-0 uppercase tracking-wider">Escala HUD:</span>
+        <div class="flex items-center gap-2.5 shrink-0">
+          <span class="sem-great font-bold">● Muito Bom</span>
+          <span class="sem-good font-semibold">● Bom</span>
+          <span class="sem-neutral">● Neutro</span>
+          <span class="sem-warn font-semibold">● Alerta</span>
+          <span class="sem-bad font-bold">● Crítico</span>
+        </div>
+      </div>
+
+      <div class="hud-surface rounded-2xl p-3 sm:p-4">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
-            <h2 class="text-sm sm:text-base font-extrabold text-white font-mono">🚀 Top 10 Ignição no Início da Onda (4 Pilares)</h2>
-            <p class="text-xs text-[#7c8b9e]">OI↑ verde + LSR↓ verde + salto TPS/Lvl + Forte vs BTC/USD, com Liq 1 (BE) e Surf Pós-Entrada.</p>
+            <h2 class="text-xs sm:text-sm font-extrabold text-white font-mono tracking-tight">🚀 TOP 10 IGNIÇÃO NO INÍCIO DA ONDA</h2>
+            <p class="text-[11px] text-[#8a8a95]">4 Pilares em tempo real com Liq 1 (Break-Even) e Surf Pós-Entrada.</p>
           </div>
-          <div class="flex items-center gap-1.5 font-mono">
-            <button id="btnModeSync" type="button" onclick="window.setTopViewMode('sync')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40 transition">🎯 Score 4 Pilares</button>
-            <button id="btnModeHF" type="button" onclick="window.setTopViewMode('hf')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800 hover:text-white transition">⚡ Velocidade TPS 1m</button>
+          <div class="flex items-center gap-1 bg-terminal-950 p-1 rounded-xl border border-terminal-800 font-mono">
+            <button id="btnModeSync" type="button" onclick="window.setTopViewMode('sync')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-terminal-850 text-white border border-terminal-700 transition">Score 4P</button>
+            <button id="btnModeHF" type="button" onclick="window.setTopViewMode('hf')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#8a8a95] hover:text-white border border-transparent transition">TPS 1m</button>
           </div>
         </div>
-        <div id="top10CardsContainer" class="flex lg:grid lg:grid-cols-2 xl:grid-cols-3 gap-3 overflow-x-auto pb-2 snap-x snap-mandatory clean-scroll"></div>
+        <div id="top10CardsContainer" class="flex lg:grid lg:grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-3 overflow-x-auto pb-2 snap-x snap-mandatory clean-scroll"></div>
       </div>
 
-      <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3.5 sm:p-4">
+      <div class="hud-surface rounded-2xl p-3 sm:p-4">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 class="text-xs sm:text-sm font-extrabold text-[#38bdf8] font-mono">⚡ Radar High Frequency (TPS 1m × Entrada de OI × Queda LSR)</h3>
-          <button type="button" onclick="window.switchMainTab('scanner'); window.applyQuickFilter('hf');" class="text-xs font-mono text-[#38bdf8] hover:underline">Ver no Scanner →</button>
+          <h3 class="text-xs sm:text-sm font-extrabold text-white font-mono">⚡ RADAR HIGH FREQUENCY (TPS 1m × OI × LSR)</h3>
+          <button type="button" onclick="window.switchMainTab('scanner'); window.applyQuickFilter('hf');" class="text-[11px] font-mono text-[#a1a1aa] hover:text-white transition">Ver no Scanner →</button>
         </div>
-        <div id="hfTableContainer" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
+        <div id="hfTableContainer" class="grid grid-cols-1 md:grid-cols-2 gap-2"></div>
       </div>
     </section>
 
     <!-- VIEW 2: SCANNER PAGINADO -->
     <section id="view-scanner" class="hidden space-y-3">
-      <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3.5 space-y-3">
-        <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
+      <div class="hud-surface rounded-2xl p-3 space-y-2.5">
+        <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
           <div class="relative flex-1 max-w-md">
-            <input id="scannerSearchInput" type="text" oninput="window.handleScannerSearch(this.value)" placeholder="Buscar moeda (ex: SOL, SUI, CKB)..." class="w-full bg-terminal-950 border border-terminal-800 focus:border-[#38bdf8] rounded-xl pl-9 pr-3 py-2 text-xs font-mono text-white uppercase outline-none" />
-            <span class="absolute left-3 top-2.5 text-xs text-[#7c8b9e]">🔍</span>
+            <input id="scannerSearchInput" type="text" oninput="window.handleScannerSearch(this.value)" placeholder="Buscar moeda (ex: SOL, SUI, CKB)..." class="w-full bg-terminal-950 border border-terminal-800 focus:border-terminal-700 rounded-xl pl-9 pr-3 py-2 text-xs font-mono text-white uppercase outline-none" />
+            <span class="absolute left-3 top-2.5 text-xs text-[#71717a]">🔍</span>
           </div>
           <div class="flex items-center gap-2 font-mono">
-            <label class="text-[11px] text-[#7c8b9e]">Ordenar:</label>
-            <select id="scannerSortSelect" onchange="window.handleScannerSort(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-xs text-white outline-none">
+            <label class="text-[11px] text-[#8a8a95]">Ordenar:</label>
+            <select id="scannerSortSelect" onchange="window.handleScannerSort(this.value)" class="flex-1 sm:flex-initial bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-xs text-white outline-none">
               <option value="bestSetup">Melhor Transição (Long/Short)</option>
               <option value="ignitionLong">Score Ignição Long (4 Pilares)</option>
               <option value="flushShort">Score Flush Short</option>
@@ -243,22 +294,22 @@
           </div>
         </div>
         <div class="flex items-center gap-1.5 overflow-x-auto pb-1 clean-scroll font-mono">
-          <button data-filter="all" onclick="window.applyQuickFilter('all')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40">Todos</button>
-          <button data-filter="ignition" onclick="window.applyQuickFilter('ignition')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-terminal-850 text-[#7c8b9e] border border-terminal-800">🚀 Ignição ≥ 68</button>
-          <button data-filter="hf" onclick="window.applyQuickFilter('hf')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-terminal-850 text-[#7c8b9e] border border-terminal-800">⚡ Salto TPS/HFT</button>
-          <button data-filter="oiLsr" onclick="window.applyQuickFilter('oiLsr')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-terminal-850 text-[#7c8b9e] border border-terminal-800">🟢 OI↑ + LSR↓</button>
-          <button data-filter="decoupled" onclick="window.applyQuickFilter('decoupled')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-terminal-850 text-[#7c8b9e] border border-terminal-800">💪 Forte vs BTC/USD</button>
-          <button data-filter="flush" onclick="window.applyQuickFilter('flush')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-terminal-850 text-[#7c8b9e] border border-terminal-800">🩸 Risco Long Flush</button>
+          <button data-filter="all" onclick="window.applyQuickFilter('all')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-white text-[#050506] border border-white">Todos</button>
+          <button data-filter="ignition" onclick="window.applyQuickFilter('ignition')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">🚀 Ignição ≥ 68</button>
+          <button data-filter="hf" onclick="window.applyQuickFilter('hf')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">⚡ Salto TPS</button>
+          <button data-filter="oiLsr" onclick="window.applyQuickFilter('oiLsr')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">OI↑ + LSR↓</button>
+          <button data-filter="decoupled" onclick="window.applyQuickFilter('decoupled')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">Forte vs BTC</button>
+          <button data-filter="flush" onclick="window.applyQuickFilter('flush')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">Long Flush</button>
         </div>
       </div>
 
-      <div id="scannerMobileCards" class="lg:hidden space-y-2.5"></div>
+      <div id="scannerMobileCards" class="lg:hidden space-y-2"></div>
 
-      <div class="hidden lg:block bg-terminal-900 border border-terminal-800 rounded-2xl overflow-hidden">
+      <div class="hidden lg:block hud-surface rounded-2xl overflow-hidden">
         <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse font-mono text-xs">
+          <table class="w-full text-left border-collapse font-mono text-xs tabular-nums">
             <thead>
-              <tr class="border-b border-terminal-800 bg-terminal-950/70 text-[10px] uppercase text-[#7c8b9e]">
+              <tr class="border-b border-terminal-800 bg-terminal-950/90 text-[10px] uppercase text-[#8a8a95]">
                 <th class="py-3 px-3">Ativo</th>
                 <th class="py-3 px-2.5">Preço &amp; 1D</th>
                 <th class="py-3 px-2.5">4 Pilares (OI/LSR/TPS/BTC)</th>
@@ -269,94 +320,94 @@
                 <th class="py-3 px-3 text-right">Score &amp; Ações</th>
               </tr>
             </thead>
-            <tbody id="scannerDesktopTbody" class="divide-y divide-terminal-800/60"></tbody>
+            <tbody id="scannerDesktopTbody" class="divide-y divide-terminal-800/70"></tbody>
           </table>
         </div>
       </div>
 
-      <div class="flex items-center justify-between bg-terminal-900 border border-terminal-800 rounded-2xl px-4 py-2.5 text-xs font-mono">
-        <span id="scannerPageInfo" class="text-[#7c8b9e]">Página 1 de 1</span>
+      <div class="flex items-center justify-between hud-surface rounded-2xl px-4 py-2.5 text-xs font-mono">
+        <span id="scannerPageInfo" class="text-[#8a8a95]">Página 1 de 1</span>
         <div class="flex items-center gap-2">
-          <button id="btnPrevPage" type="button" onclick="window.changeScannerPage(-1)" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-40 text-white">← Anterior</button>
-          <button id="btnNextPage" type="button" onclick="window.changeScannerPage(1)" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-40 text-white">Próxima →</button>
+          <button id="btnPrevPage" type="button" onclick="window.changeScannerPage(-1)" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-35 text-white border border-terminal-800">← Anterior</button>
+          <button id="btnNextPage" type="button" onclick="window.changeScannerPage(1)" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-35 text-white border border-terminal-800">Próxima →</button>
         </div>
       </div>
     </section>
 
     <!-- VIEW 3: ANÁLISE 12 PONTOS -->
-    <section id="view-report" class="hidden space-y-4">
-      <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3.5 sm:p-4">
+    <section id="view-report" class="hidden space-y-3.5">
+      <div class="hud-surface rounded-2xl p-3.5 sm:p-4">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">
-            <select id="reportSymbolSelect" onchange="window.appSelectSymbol(this.value, false)" class="bg-terminal-950 border border-[#38bdf8]/40 rounded-xl px-3 py-2 text-sm font-mono font-extrabold text-white outline-none"></select>
-            <div id="reportVerdictBadge" class="px-3 py-1 rounded-xl text-xs font-mono font-extrabold bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40">--</div>
-            <a id="reportOpenChartBtn" href="./chart.html" class="px-3 py-1.5 rounded-xl bg-[#00d992] text-[#090c10] font-mono text-xs font-extrabold shadow">📈 Supergráfico Pro</a>
+            <select id="reportSymbolSelect" onchange="window.appSelectSymbol(this.value, false)" class="bg-terminal-950 border border-terminal-700 rounded-xl px-3 py-2 text-sm font-mono font-extrabold text-white outline-none"></select>
+            <div id="reportVerdictBadge" class="px-3 py-1 rounded-xl text-xs font-mono font-extrabold badge-neutral">--</div>
+            <a id="reportOpenChartBtn" href="./chart.html" class="px-3 py-1.5 rounded-xl bg-white text-[#050506] font-mono text-xs font-extrabold shadow">📈 Supergráfico Pro</a>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 text-xs font-mono">
-            <div><div class="text-[10px] text-[#7c8b9e]">Preço Live</div><div id="liveSymPrice" class="font-bold text-white text-sm">$--</div></div>
-            <div><div class="text-[10px] text-[#7c8b9e]">TPS (@aggTrade)</div><div id="liveSymTps" class="font-bold text-[#38bdf8]">--/s</div></div>
-            <div><div class="text-[10px] text-[#7c8b9e]">CVD Sessão</div><div id="liveSymCvd" class="font-bold text-[#edf2f7]">$0</div></div>
-            <div><div class="text-[10px] text-[#7c8b9e]">Funding Rate</div><div id="liveSymFunding" class="font-bold text-[#f5b700]">--</div></div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 text-xs font-mono tabular-nums">
+            <div><div class="text-[10px] text-[#8a8a95]">Preço Live</div><div id="liveSymPrice" class="font-bold text-white text-sm">$--</div></div>
+            <div><div class="text-[10px] text-[#8a8a95]">TPS (@aggTrade)</div><div id="liveSymTps" class="font-bold text-[#e4e4e7]">--/s</div></div>
+            <div><div class="text-[10px] text-[#8a8a95]">CVD Sessão</div><div id="liveSymCvd" class="font-bold sem-neutral">$0</div></div>
+            <div><div class="text-[10px] text-[#8a8a95]">Funding Rate</div><div id="liveSymFunding" class="font-bold sem-neutral">--</div></div>
           </div>
         </div>
       </div>
 
-      <div class="bg-terminal-900 border border-[#38bdf8]/35 rounded-2xl p-4 space-y-3">
+      <div class="hud-surface rounded-2xl p-4 space-y-3">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs sm:text-sm font-mono font-extrabold uppercase text-[#38bdf8]">🧠 Pergunta Central da Microestrutura &amp; Mapa de Surf Pós-Entrada</h3>
-          <span class="text-[10px] font-mono text-[#7c8b9e]">4 PILARES + LIQUIDEZ</span>
+          <h3 class="text-xs sm:text-sm font-mono font-extrabold uppercase text-white">🧠 Pergunta Central &amp; Mapa de Surf Pós-Entrada</h3>
+          <span class="text-[10px] font-mono text-[#8a8a95]">4 PILARES + LIQUIDEZ</span>
         </div>
-        <div id="centralQuestionGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono"></div>
+        <div id="centralQuestionGrid" class="grid grid-cols-1 md:grid-cols-2 gap-2.5 font-mono"></div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 font-mono">
-        <button type="button" onclick="window.sendAssetToRisk(false)" class="px-4 py-3 rounded-xl bg-[#00d992]/15 hover:bg-[#00d992]/25 border border-[#00d992]/40 text-[#00d992] font-bold text-xs transition">🎛️ Carregar Plano no Risco</button>
-        <button type="button" onclick="window.sendAssetToRisk(true)" class="px-4 py-3 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] text-[#090c10] font-extrabold text-xs shadow-lg transition">🚀 Disparar Agora no Paper Bot</button>
-        <button type="button" onclick="window.copyOrderFromReport()" class="px-4 py-3 rounded-xl bg-[#f5b700]/15 hover:bg-[#f5b700]/25 border border-[#f5b700]/40 text-[#f5b700] font-bold text-xs transition">📋 Copiar Ordem p/ Binance</button>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono">
+        <button type="button" onclick="window.sendAssetToRisk(false)" class="px-4 py-3 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold text-xs transition">🎛️ Carregar Plano no Risco</button>
+        <button type="button" onclick="window.sendAssetToRisk(true)" class="px-4 py-3 rounded-xl bg-[#00ff88] hover:opacity-95 text-[#050506] font-extrabold text-xs shadow-lg transition">🚀 Disparar Agora no Paper Bot</button>
+        <button type="button" onclick="window.copyOrderFromReport()" class="px-4 py-3 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#e4e4e7] font-bold text-xs transition">📋 Copiar Ordem p/ Binance</button>
       </div>
 
-      <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-4 space-y-3">
+      <div class="hud-surface rounded-2xl p-4 space-y-3">
         <div class="border-b border-terminal-800 pb-2.5">
           <h3 class="text-sm font-mono font-extrabold text-white">Relatório Operacional Obrigatório (12 Pontos)</h3>
-          <p class="text-xs text-[#7c8b9e]">Separação estrita entre [DADO OBSERVADO], [INTERPRETAÇÃO], [HIPÓTESE], [CONFIRMAÇÃO] e [INCERTEZA].</p>
+          <p class="text-xs text-[#8a8a95]">Separação estrita entre [DADO OBSERVADO], [INTERPRETAÇÃO], [HIPÓTESE], [CONFIRMAÇÃO] e [INCERTEZA].</p>
         </div>
-        <div id="twelvePointReportContainer" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+        <div id="twelvePointReportContainer" class="grid grid-cols-1 lg:grid-cols-2 gap-2.5"></div>
       </div>
     </section>
 
     <!-- VIEW 4: GUARDIÃO DE RISCO, RADAR LOOP & PAPER BOT -->
-    <section id="view-risk" class="hidden space-y-4 font-mono">
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Patrimônio Paper Bot</div>
+    <section id="view-risk" class="hidden space-y-3.5 font-mono tabular-nums">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+        <div class="hud-surface rounded-2xl p-3">
+          <div class="text-[10px] uppercase text-[#8a8a95]">Patrimônio Paper Bot</div>
           <div id="riskEquityDisplay" class="text-lg font-extrabold text-white mt-0.5">$10,000.00</div>
-          <div id="riskDailyPnlDisplay" class="text-[11px] text-[#7c8b9e]">PnL Turno: $0.00 (0.00%)</div>
+          <div id="riskDailyPnlDisplay" class="text-[11px] sem-neutral">PnL Turno: $0.00 (0.00%)</div>
         </div>
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Disjuntor Diário (-1.5%)</div>
-          <div id="riskDrawdownStatus" class="text-xs sm:text-sm font-bold text-[#00d992] mt-1">LIBERADO</div>
-          <div class="text-[10px] text-[#7c8b9e]">Poder de veto ativo</div>
+        <div class="hud-surface rounded-2xl p-3">
+          <div class="text-[10px] uppercase text-[#8a8a95]">Disjuntor Diário (-1.5%)</div>
+          <div id="riskDrawdownStatus" class="text-xs sm:text-sm font-bold sem-good mt-1">LIBERADO</div>
+          <div class="text-[10px] text-[#71717a]">Poder de veto ativo</div>
         </div>
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Trades no Turno</div>
-          <div id="riskTradesCountDisplay" class="text-lg font-extrabold text-[#38bdf8] mt-0.5">0 / 3</div>
-          <div id="riskConsecLossDisplay" class="text-[10px] text-[#7c8b9e]">Stops seguidos: 0 / 2</div>
+        <div class="hud-surface rounded-2xl p-3">
+          <div class="text-[10px] uppercase text-[#8a8a95]">Trades no Turno</div>
+          <div id="riskTradesCountDisplay" class="text-lg font-extrabold text-white mt-0.5">0 / 3</div>
+          <div id="riskConsecLossDisplay" class="text-[10px] text-[#8a8a95]">Stops seguidos: 0 / 2</div>
         </div>
-        <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3">
-          <div class="text-[10px] uppercase text-[#7c8b9e]">Ponte Chart / Backtest</div>
-          <button type="button" onclick="window.checkPendingExternalOrder(true)" class="mt-1 px-2.5 py-1 rounded-lg bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40 text-xs font-bold">🔄 Puxar Última Ordem 4D</button>
+        <div class="hud-surface rounded-2xl p-3">
+          <div class="text-[10px] uppercase text-[#8a8a95]">Ponte Chart / Backtest</div>
+          <button type="button" onclick="window.checkPendingExternalOrder(true)" class="mt-1 px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-white border border-terminal-700 text-[11px] font-bold">🔄 Puxar Ordem 4D</button>
         </div>
       </div>
 
-      <!-- RADAR AUTOMÁTICO EM LOOP (ETAPA 2) -->
-      <div class="bg-terminal-900 border border-[#38bdf8]/35 rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+      <!-- RADAR AUTOMÁTICO EM LOOP -->
+      <div class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div class="flex items-center gap-2">
-              <h3 class="text-xs sm:text-sm font-extrabold text-[#38bdf8]">🤖 Radar Automático em Loop (A+ → Paper Bot)</h3>
-              <span id="autoLoopStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800">PAUSADO</span>
+              <h3 class="text-xs sm:text-sm font-extrabold text-white">🤖 Radar Automático em Loop (A+ → Paper Bot)</h3>
+              <span id="autoLoopStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold badge-neutral">PAUSADO</span>
             </div>
-            <p id="autoLoopMetaText" class="text-[10px] text-[#7c8b9e] mt-0.5">Varre automaticamente as melhores moedas no motor v2.0 e abre no Paper Bot respeitando os disjuntores.</p>
+            <p id="autoLoopMetaText" class="text-[10px] text-[#8a8a95] mt-0.5">Varre automaticamente as melhores moedas no motor e abre no Paper Bot respeitando os disjuntores.</p>
           </div>
           <div class="flex flex-wrap items-center gap-1.5 text-xs">
             <select id="autoLoopIntervalSel" onchange="window.handleAutoLoopIntervalChange(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-white font-bold outline-none">
@@ -364,90 +415,90 @@
               <option value="180" selected>Ciclo: 3m</option>
               <option value="300">Ciclo: 5m</option>
             </select>
-            <select id="autoLoopTfSel" onchange="window.handleAutoLoopTfChange(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[#38bdf8] font-bold outline-none">
+            <select id="autoLoopTfSel" onchange="window.handleAutoLoopTfChange(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[#d4d4d8] font-bold outline-none">
               <option value="1m">TF: 1m</option>
               <option value="5m" selected>TF: 5m</option>
               <option value="15m">TF: 15m</option>
             </select>
-            <button id="btnToggleAutoLoop" type="button" onclick="window.toggleAutoScannerLoop()" class="px-3 py-1.5 rounded-xl bg-[#00d992]/15 hover:bg-[#00d992]/25 text-[#00d992] border border-[#00d992]/40 font-extrabold transition">▶️ Ligar Loop</button>
-            <button id="btnRunLoopNow" type="button" onclick="window.runAutoScannerLoopNow()" class="px-3 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 text-white border border-terminal-800 font-bold transition">⚡ Rodar Agora</button>
+            <button id="btnToggleAutoLoop" type="button" onclick="window.toggleAutoScannerLoop()" class="px-3 py-1.5 rounded-xl badge-good font-extrabold transition">▶️ Ligar Loop</button>
+            <button id="btnRunLoopNow" type="button" onclick="window.runAutoScannerLoopNow()" class="px-3 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 text-white border border-terminal-700 font-bold transition">⚡ Rodar Agora</button>
           </div>
         </div>
-        <div id="autoLoopHitsLog" class="text-[11px] text-[#7c8b9e] bg-terminal-950 border border-terminal-800/80 rounded-xl px-3 py-2">
+        <div id="autoLoopHitsLog" class="text-[11px] text-[#8a8a95] bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2">
           Nenhum sinal A+ disparado pelo loop neste turno ainda.
         </div>
       </div>
 
       <!-- CALCULADORA DETERMINÍSTICA -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div class="lg:col-span-7 bg-terminal-900 border border-terminal-800 rounded-2xl p-4 space-y-3">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        <div class="lg:col-span-7 hud-surface rounded-2xl p-4 space-y-3">
           <div class="flex items-center justify-between border-b border-terminal-800 pb-2">
             <div>
               <h3 class="text-xs sm:text-sm font-extrabold text-white">Dimensionamento Determinístico (Parcial 25% + BE em Liq 1)</h3>
-              <p class="text-[10px] text-[#7c8b9e]">Q = (C × R%) / (|Entrada - Stop| + Entrada × 0,15%)</p>
+              <p class="text-[10px] text-[#8a8a95]">Q = (C × R%) / (|Entrada - Stop| + Entrada × 0,15%)</p>
             </div>
-            <button type="button" onclick="window.loadCurrentAssetIntoCalculator()" class="px-2.5 py-1 rounded-lg bg-terminal-850 text-xs text-[#38bdf8]">Ativo Atual</button>
+            <button type="button" onclick="window.loadCurrentAssetIntoCalculator()" class="px-2.5 py-1 rounded-lg bg-terminal-850 border border-terminal-700 text-xs text-white">Ativo Atual</button>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-            <div><label class="block text-[#7c8b9e] mb-1">Ativo</label><input id="calcSymbol" type="text" value="SOLUSDT" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-white font-bold uppercase" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Direção</label><select id="calcSide" onchange="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-white font-bold"><option value="LONG">LONG (Ignição)</option><option value="SHORT">SHORT (Flush)</option></select></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Capital ($)</label><input id="calcCapital" type="number" step="100" value="10000" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-white font-bold" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Risco Trade (%)</label><input id="calcRiskPct" type="number" step="0.1" value="0.5" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-[#00d992] font-bold" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Teto Alav. (x)</label><input id="calcMaxLev" type="number" step="0.5" value="3.0" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-[#f5b700] font-bold" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Taxas+Slip (%)</label><input id="calcFeeSlipPct" type="number" step="0.01" value="0.15" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-[#edf2f7]" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Entrada Início Onda</label><input id="calcEntry" type="number" step="any" value="144.35" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-[#38bdf8]/50 rounded-xl px-3 py-2 text-white font-bold" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Stop Estrutural</label><input id="calcStop" type="number" step="any" value="142.80" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-[#ff4d6d]/50 rounded-xl px-3 py-2 text-[#ff4d6d] font-bold" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">🛡️ Liq 1 (25% + BE)</label><input id="calcTarget1" type="number" step="any" value="146.70" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-[#38bdf8]/50 rounded-xl px-3 py-2 text-[#38bdf8] font-bold" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Ativo</label><input id="calcSymbol" type="text" value="SOLUSDT" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-white font-bold uppercase" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Direção</label><select id="calcSide" onchange="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-white font-bold"><option value="LONG">LONG (Ignição)</option><option value="SHORT">SHORT (Flush)</option></select></div>
+            <div><label class="block text-[#8a8a95] mb-1">Capital ($)</label><input id="calcCapital" type="number" step="100" value="10000" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-white font-bold" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Risco Trade (%)</label><input id="calcRiskPct" type="number" step="0.1" value="0.5" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 sem-good font-bold" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Teto Alav. (x)</label><input id="calcMaxLev" type="number" step="0.5" value="3.0" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-white font-bold" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Taxas+Slip (%)</label><input id="calcFeeSlipPct" type="number" step="0.01" value="0.15" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-[#d4d4d8]" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Entrada Início Onda</label><input id="calcEntry" type="number" step="any" value="144.35" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-terminal-700 rounded-xl px-3 py-2 text-white font-bold" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Stop Estrutural</label><input id="calcStop" type="number" step="any" value="142.80" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-[#ff1e42]/45 rounded-xl px-3 py-2 sem-bad font-bold" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">🛡️ Liq 1 (25% + BE)</label><input id="calcTarget1" type="number" step="any" value="146.70" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-[#22c55e]/45 rounded-xl px-3 py-2 sem-good font-bold" /></div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-            <div><label class="block text-[#7c8b9e] mb-1">🌊 Surf Máximo (Alvo Onda)</label><input id="calcTarget2" type="number" step="any" value="152.40" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-[#c084fc]/50 rounded-xl px-3 py-2 text-[#c084fc] font-bold" /></div>
-            <div><label class="block text-[#7c8b9e] mb-1">Origem / Tese</label><input id="calcViaLabel" type="text" value="Ignição Pura + Surf Liquidez" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-[#00d992]" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">🌊 Surf Máximo (Alvo Onda)</label><input id="calcTarget2" type="number" step="any" value="152.40" oninput="window.recalcPosition()" class="w-full bg-terminal-950 border border-[#00ff88]/45 rounded-xl px-3 py-2 sem-great font-bold" /></div>
+            <div><label class="block text-[#8a8a95] mb-1">Origem / Tese</label><input id="calcViaLabel" type="text" value="Ignição Pura + Surf Liquidez" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-[#d4d4d8]" /></div>
           </div>
         </div>
 
-        <div class="lg:col-span-5 bg-terminal-900 border border-terminal-800 rounded-2xl p-4 flex flex-col justify-between space-y-3">
+        <div class="lg:col-span-5 hud-surface rounded-2xl p-4 flex flex-col justify-between space-y-3">
           <div class="space-y-2">
-            <h4 class="text-xs uppercase text-[#38bdf8] font-bold">Auditoria Pré-Disparo</h4>
+            <h4 class="text-xs uppercase text-[#a1a1aa] font-bold">Auditoria Pré-Disparo</h4>
             <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 space-y-2 text-xs">
-              <div class="flex justify-between"><span class="text-[#7c8b9e]">Quantidade Exata (Q):</span><strong id="resQty" class="text-white">--</strong></div>
-              <div class="flex justify-between"><span class="text-[#7c8b9e]">Nocional Total ($):</span><strong id="resNotional" class="text-[#38bdf8]">--</strong></div>
-              <div class="flex justify-between"><span class="text-[#7c8b9e]">Alavancagem Efetiva:</span><strong id="resEffLev" class="text-white">--</strong></div>
-              <div class="flex justify-between"><span class="text-[#7c8b9e]">Perda Máx c/ Custos:</span><strong id="resMaxLoss" class="text-[#ff4d6d]">--</strong></div>
-              <div class="flex justify-between border-t border-terminal-800 pt-2"><span class="text-[#7c8b9e]">R/R Líquido (Liq1 / Surf):</span><strong id="resNetRR" class="text-[#00d992]">--</strong></div>
+              <div class="flex justify-between"><span class="text-[#8a8a95]">Quantidade Exata (Q):</span><strong id="resQty" class="text-white">--</strong></div>
+              <div class="flex justify-between"><span class="text-[#8a8a95]">Nocional Total ($):</span><strong id="resNotional" class="text-white">--</strong></div>
+              <div class="flex justify-between"><span class="text-[#8a8a95]">Alavancagem Efetiva:</span><strong id="resEffLev" class="text-white">--</strong></div>
+              <div class="flex justify-between"><span class="text-[#8a8a95]">Perda Máx c/ Custos:</span><strong id="resMaxLoss" class="sem-bad">--</strong></div>
+              <div class="flex justify-between border-t border-terminal-800 pt-2"><span class="text-[#8a8a95]">R/R Líquido (Liq1 / Surf):</span><strong id="resNetRR" class="sem-great">--</strong></div>
             </div>
-            <div id="calcGuardWarning" class="hidden rounded-xl p-2.5 text-[11px] bg-[#f5b700]/15 border border-[#f5b700]/40 text-[#f5b700]"></div>
+            <div id="calcGuardWarning" class="hidden rounded-xl p-2.5 text-[11px] badge-warn"></div>
           </div>
           <div class="space-y-2">
-            <button type="button" onclick="window.copyCalculatedOrder()" class="w-full py-2.5 px-4 rounded-xl bg-[#f5b700] hover:opacity-95 text-[#090c10] font-extrabold text-xs transition">📋 Copiar Ordem p/ Binance</button>
-            <button type="button" onclick="window.executePaperTrade()" class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#00d992] to-[#38bdf8] hover:opacity-95 text-[#090c10] font-extrabold text-xs shadow-lg transition">🚀 Abrir no Paper Bot (Auto BE + Surf Live)</button>
+            <button type="button" onclick="window.copyCalculatedOrder()" class="w-full py-2.5 px-4 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-extrabold text-xs transition">📋 Copiar Ordem p/ Binance</button>
+            <button type="button" onclick="window.executePaperTrade()" class="w-full py-2.5 px-4 rounded-xl bg-[#00ff88] hover:opacity-95 text-[#050506] font-extrabold text-xs shadow-lg transition">🚀 Abrir no Paper Bot (Auto BE + Surf Live)</button>
           </div>
         </div>
       </div>
 
       <!-- POSIÇÕES ABERTAS -->
-      <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-4 space-y-3">
+      <div class="hud-surface rounded-2xl p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-xs sm:text-sm font-extrabold text-white">🌊 Posições Abertas em Tempo Real (WebSocket Multi-Ativos)</h3>
-            <p class="text-[10px] text-[#7c8b9e]">Ao tocar em Liq 1, realiza 25% automaticamente e trava Stop em Break-Even (+0,18%) para surfar a onda.</p>
+            <p class="text-[10px] text-[#8a8a95]">Ao tocar em Liq 1, realiza 25% automaticamente e trava Stop em Break-Even (+0,18%) para surfar a onda.</p>
           </div>
-          <button type="button" onclick="window.resetDailyRiskCounters()" class="text-xs text-[#38bdf8] hover:underline">Novo Turno / Reset Disjuntor</button>
+          <button type="button" onclick="window.resetDailyRiskCounters()" class="text-xs text-[#a1a1aa] hover:text-white underline decoration-dotted">Novo Turno / Reset Disjuntor</button>
         </div>
         <div id="openPositionsContainer" class="space-y-2"></div>
       </div>
 
       <!-- DIÁRIO CSV -->
-      <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-4 space-y-3">
+      <div class="hud-surface rounded-2xl p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-xs sm:text-sm font-extrabold text-white">📊 Diário de Validação Ao Vivo (Fora da Amostra)</h3>
-            <p class="text-[10px] text-[#7c8b9e]">Grava assinatura pré-entrada, parciais e PnL líquido descontando 0,15%.</p>
+            <p class="text-[10px] text-[#8a8a95]">Grava assinatura pré-entrada, parciais e PnL líquido descontando 0,15%.</p>
           </div>
           <div class="flex items-center gap-2">
-            <button type="button" onclick="window.exportJournalCsv()" class="px-3 py-1.5 rounded-xl bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40 text-xs font-bold">⬇️ Exportar .CSV</button>
-            <button type="button" onclick="window.clearJournalHistory()" class="px-3 py-1.5 rounded-xl bg-terminal-850 text-[#7c8b9e] hover:text-[#ff4d6d] text-xs">Limpar</button>
+            <button type="button" onclick="window.exportJournalCsv()" class="px-3 py-1.5 rounded-xl bg-terminal-850 text-white border border-terminal-700 text-xs font-bold">⬇️ Exportar .CSV</button>
+            <button type="button" onclick="window.clearJournalHistory()" class="px-3 py-1.5 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-[#ff1e42] text-xs">Limpar</button>
           </div>
         </div>
         <div id="journalTableWrap" class="overflow-x-auto"></div>
@@ -455,49 +506,49 @@
     </section>
   </main>
 
-  <!-- NAVEGAÇÃO INFERIOR MOBILE -->
-  <nav class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-terminal-900/95 backdrop-blur-xl border-t border-terminal-800 pb-[env(safe-area-inset-bottom)] font-mono">
-    <div class="grid grid-cols-4 gap-1 px-2 py-1.5">
-      <button data-tab="top10" onclick="window.switchMainTab('top10')" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[#00d992] bg-[#00d992]/15"><span class="text-sm leading-none">🚀</span><span class="text-[10px] font-bold mt-1">Top 10</span></button>
-      <button data-tab="scanner" onclick="window.switchMainTab('scanner')" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[#7c8b9e]"><span class="text-sm leading-none">📡</span><span class="text-[10px] font-semibold mt-1">Scanner</span></button>
-      <button data-tab="report" onclick="window.switchMainTab('report')" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[#7c8b9e]"><span class="text-sm leading-none">🎯</span><span class="text-[10px] font-semibold mt-1">12 Pts</span></button>
-      <button data-tab="risk" onclick="window.switchMainTab('risk')" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[#7c8b9e]"><span class="text-sm leading-none">🛡️</span><span class="text-[10px] font-semibold mt-1">Paper Bot</span></button>
+  <!-- NAVEGAÇÃO INFERIOR MOBILE (HUD DOCK FLUTUANTE ESTILO iOS) -->
+  <nav class="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-1 pointer-events-none font-mono">
+    <div class="pointer-events-auto max-w-md mx-auto bg-[#0c0c0e]/95 backdrop-blur-xl border border-terminal-700 rounded-2xl p-1 shadow-[0_12px_36px_rgba(0,0,0,0.85)] grid grid-cols-4 gap-1">
+      <button data-tab="top10" onclick="window.switchMainTab('top10')" class="mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl bg-terminal-850 text-white border border-terminal-700"><span class="text-sm leading-none">🚀</span><span class="text-[10px] font-bold mt-1">Top 10</span></button>
+      <button data-tab="scanner" onclick="window.switchMainTab('scanner')" class="mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl text-[#8a8a95] border border-transparent"><span class="text-sm leading-none">📡</span><span class="text-[10px] font-semibold mt-1">Scanner</span></button>
+      <button data-tab="report" onclick="window.switchMainTab('report')" class="mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl text-[#8a8a95] border border-transparent"><span class="text-sm leading-none">🎯</span><span class="text-[10px] font-semibold mt-1">12 Pts</span></button>
+      <button data-tab="risk" onclick="window.switchMainTab('risk')" class="mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl text-[#8a8a95] border border-transparent"><span class="text-sm leading-none">🛡️</span><span class="text-[10px] font-semibold mt-1">Paper Bot</span></button>
     </div>
   </nav>
 
   <!-- MODAL COLAGEM 1-TOQUE iOS -->
-  <div id="pasteModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-terminal-900 border border-[#00d992]/40 rounded-t-3xl sm:rounded-3xl w-full max-w-xl p-4 sm:p-6 space-y-3 shadow-2xl font-mono">
+  <div id="pasteModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-terminal-900 border border-terminal-700 rounded-t-3xl sm:rounded-3xl w-full max-w-xl p-4 sm:p-6 space-y-3 shadow-2xl font-mono">
       <div class="flex items-center justify-between">
-        <h3 class="text-sm font-extrabold text-[#00d992]">⚡ Colar JSON do eAssets (Safari iOS)</h3>
-        <button type="button" onclick="window.closeModal('pasteModal')" class="w-8 h-8 rounded-full bg-terminal-850 text-[#edf2f7] font-bold">✕</button>
+        <h3 class="text-sm font-extrabold text-white">⚡ Colar JSON do eAssets (Safari iOS)</h3>
+        <button type="button" onclick="window.closeModal('pasteModal')" class="w-8 h-8 rounded-full bg-terminal-850 text-white font-bold">✕</button>
       </div>
-      <textarea id="instantPasteTextarea" oninput="window.handleInstantPasteInput(this)" placeholder="Toque aqui e escolha 'Colar'..." class="w-full h-36 bg-terminal-950 border border-[#00d992]/50 rounded-2xl p-3 text-xs text-white outline-none"></textarea>
+      <textarea id="instantPasteTextarea" oninput="window.handleInstantPasteInput(this)" placeholder="Toque aqui e escolha 'Colar'..." class="w-full h-36 bg-terminal-950 border border-terminal-700 rounded-2xl p-3 text-xs text-white outline-none"></textarea>
       <div class="flex justify-end">
-        <button type="button" onclick="window.processManualTextareaPaste()" class="px-4 py-2.5 rounded-xl bg-[#00d992] text-[#090c10] font-extrabold text-xs">Processar JSON</button>
+        <button type="button" onclick="window.processManualTextareaPaste()" class="px-4 py-2.5 rounded-xl bg-white text-[#050506] font-extrabold text-xs">Processar JSON</button>
       </div>
     </div>
   </div>
 
   <!-- MODAL CACHE INDEXEDDB -->
-  <div id="cacheModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-terminal-900 border border-terminal-800 rounded-t-3xl sm:rounded-3xl w-full max-w-xl p-4 sm:p-6 space-y-4 shadow-2xl font-mono">
+  <div id="cacheModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-terminal-900 border border-terminal-700 rounded-t-3xl sm:rounded-3xl w-full max-w-xl p-4 sm:p-6 space-y-4 shadow-2xl font-mono">
       <div class="flex items-center justify-between border-b border-terminal-800 pb-3">
         <div>
           <h3 class="text-sm font-extrabold text-white">🗄️ Memória IndexedDB (Últimos 5 Snapshots &amp; Δ)</h3>
-          <p class="text-[11px] text-[#7c8b9e]">Calcula ΔOI e ΔLSR automaticamente entre envios.</p>
+          <p class="text-[11px] text-[#8a8a95]">Calcula ΔOI e ΔLSR automaticamente entre envios.</p>
         </div>
         <button type="button" onclick="window.closeModal('cacheModal')" class="w-8 h-8 rounded-full bg-terminal-850 text-white font-bold">✕</button>
       </div>
       <div id="cachedSnapshotsList" class="space-y-2 max-h-72 overflow-y-auto clean-scroll"></div>
       <div class="flex items-center justify-between pt-2 border-t border-terminal-800">
-        <button type="button" onclick="window.clearAllIndexedDbSnapshots()" class="px-3 py-2 rounded-xl bg-[#ff4d6d]/15 text-[#ff4d6d] text-xs font-bold">Limpar Cache</button>
-        <button type="button" onclick="window.loadDemoSnapshot(); window.closeModal('cacheModal');" class="px-3 py-2 rounded-xl bg-terminal-850 text-[#38bdf8] text-xs font-bold">Carregar Demo</button>
+        <button type="button" onclick="window.clearAllIndexedDbSnapshots()" class="px-3 py-2 rounded-xl badge-bad text-xs font-bold">Limpar Cache</button>
+        <button type="button" onclick="window.loadDemoSnapshot(); window.closeModal('cacheModal');" class="px-3 py-2 rounded-xl bg-terminal-850 text-white border border-terminal-700 text-xs font-bold">Carregar Demo</button>
       </div>
     </div>
   </div>
 
-  <!-- MOTOR JAVASCRIPT COMPLETO, ÍNTEGRO E AUDITADO -->
+  <!-- MOTOR JAVASCRIPT 100% COMPLETO, ÍNTEGRO E AUDITADO -->
   <script>
   (function () {
     'use strict';
@@ -507,6 +558,8 @@
     const PAGE_SIZE = 40;
     const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
     const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
+    const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
+    const DEFAULT_CLOUD_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
     const SKIP_META_KEYS = new Set([
       'mode', 'manifest', 'timestamp', 'version', 'exchange', 'limit', 'scope', 'setup',
       'generated_at', 'generatedat', 'count', 'total', 'columns', 'schema', 'meta', 'metadata', 'status', 'ok', 'source'
@@ -550,20 +603,82 @@
 
     let autoLoopCtrl = null;
     let pasteDebounceTimer = null;
+    let fallbackCloudTimer = null;
+    let lastFallbackCloudTs = 0;
 
     /* =====================================================================
-     * 1. UTILITÁRIOS DE FORMATAÇÃO, TOAST E CLIPBOARD (SAFARI iOS SAFE)
+     * 1. UTILITÁRIOS DE FORMATAÇÃO, ESCALA SEMÂNTICA 5 NÍVEIS, TOAST E CLIPBOARD
      * ===================================================================== */
+    function scoreToneText(score, isExhausted = false) {
+      if (isExhausted || score < 32) return 'sem-bad';
+      if (score >= 76) return 'sem-great';
+      if (score >= 62) return 'sem-good';
+      if (score >= 45) return 'sem-neutral';
+      return 'sem-warn';
+    }
+
+    function scoreToneBadge(score, isExhausted = false) {
+      if (isExhausted || score < 32) return 'badge-bad';
+      if (score >= 76) return 'badge-great';
+      if (score >= 62) return 'badge-good';
+      if (score >= 45) return 'badge-neutral';
+      return 'badge-warn';
+    }
+
+    function pillarToneText(pts) {
+      if (pts >= 21) return 'sem-great';
+      if (pts >= 15) return 'sem-good';
+      if (pts >= 9) return 'sem-neutral';
+      if (pts >= 5) return 'sem-warn';
+      return 'sem-bad';
+    }
+
+    function signedToneText(v, greatAt = 3.0, goodAt = 0.25, warnAt = -0.25, badAt = -2.5) {
+      if (!Number.isFinite(v)) return 'sem-neutral';
+      if (v >= greatAt) return 'sem-great';
+      if (v >= goodAt) return 'sem-good';
+      if (v > warnAt) return 'sem-neutral';
+      if (v > badAt) return 'sem-warn';
+      return 'sem-bad';
+    }
+
+    function lsrTrendToneText(v) {
+      // LSR caindo é positivo (short squeeze), LSR subindo é negativo (varejo comprando)
+      if (!Number.isFinite(v)) return 'sem-neutral';
+      if (v <= -3.0) return 'sem-great';
+      if (v <= -0.3) return 'sem-good';
+      if (v < 0.3) return 'sem-neutral';
+      if (v < 2.5) return 'sem-warn';
+      return 'sem-bad';
+    }
+
+    function tpsRatioToneText(r) {
+      if (!Number.isFinite(r)) return 'sem-neutral';
+      if (r >= 2.0) return 'sem-great';
+      if (r >= 1.35) return 'sem-good';
+      if (r >= 0.9) return 'sem-neutral';
+      if (r >= 0.65) return 'sem-warn';
+      return 'sem-bad';
+    }
+
+    function rsiToneText(rsi) {
+      if (!Number.isFinite(rsi)) return 'sem-neutral';
+      if (rsi > 74 || rsi < 24) return 'sem-bad';
+      if (rsi > 69 || rsi < 30) return 'sem-warn';
+      if (rsi >= 52 && rsi <= 66) return 'sem-good';
+      return 'sem-neutral';
+    }
+
     function showToast(msg, tone = 'info') {
       const wrap = document.getElementById('toastContainer');
       if (!wrap) return;
       const cls = tone === 'success'
-        ? 'bg-[#0b1f18]/95 border-[#00d992]/50 text-[#00d992]'
+        ? 'bg-[#0c0c0e]/95 border-[#00ff88]/50 text-[#00ff88]'
         : tone === 'error'
-          ? 'bg-[#260f16]/95 border-[#ff4d6d]/50 text-[#ff4d6d]'
+          ? 'bg-[#0c0c0e]/95 border-[#ff1e42]/55 text-[#ff1e42]'
           : tone === 'warn'
-            ? 'bg-[#241c09]/95 border-[#f5b700]/50 text-[#f5b700]'
-            : 'bg-terminal-900/95 border-[#38bdf8]/40 text-[#edf2f7]';
+            ? 'bg-[#0c0c0e]/95 border-[#f97316]/55 text-[#f97316]'
+            : 'bg-[#0c0c0e]/95 border-[#32323b] text-[#e4e4e7]';
       const el = document.createElement('div');
       el.className = `pointer-events-auto border rounded-2xl px-3.5 py-2.5 text-xs font-mono shadow-2xl backdrop-blur-md transition-all duration-300 ${cls}`;
       el.textContent = msg;
@@ -679,7 +794,6 @@
           tx.oncomplete = () => res();
           tx.onerror = () => rej(tx.error);
         });
-        // Mantém apenas os 5 snapshots mais recentes
         const all = await listSnapshotsFromDb();
         if (all.length > 5) {
           const txDel = db.transaction('snapshots', 'readwrite');
@@ -818,7 +932,6 @@
       const rsi15m = lastVal(raw['rsi:15m'], rsi5m);
       const maxRange = Math.max(lastVal(raw['range_level:5m'], 0), lastVal(raw['range_level:15m'], 0), lastVal(raw['range_level:1h'], 0));
 
-      // Delta entre snapshots IndexedDB
       const deltaOiPct = (prevSummary && prevSummary.oiCurr && oiCurr)
         ? Number((((oiCurr - prevSummary.oiCurr) / Math.abs(prevSummary.oiCurr)) * 100).toFixed(2))
         : null;
@@ -831,7 +944,6 @@
       const funding = state.liveFundingMap[sym]?.rate ?? lastVal(raw.funding_rate, null);
       const isExhausted = rsi5m > 74 || rsi15m > 76 || (funding !== null && funding >= 0.00045);
 
-      // 4 PILARES DA IGNIÇÃO PURA (25 pts cada = 100 pts)
       const p1 = Math.min(25, (effOiTrend > 0.3 ? 16 : effOiTrend > 0 ? 10 : 3) + (effOiTrend > 2.0 ? 6 : 0) + (oiTrend4h > 2 ? 3 : 0));
       const p2 = Math.min(25, (effLsrTrend < -0.3 ? 16 : effLsrTrend < 0 ? 10 : 3) + (effLsrTrend < -2.5 ? 6 : 0) + (lsrCurr !== null && lsrCurr < 1.35 ? 3 : 0));
       const p3 = Math.min(25, (maxTrdLvl >= 2 ? 12 : maxTrdLvl >= 1 ? 7 : 0) + (tpsRatio >= 1.8 ? 10 : tpsRatio >= 1.35 ? 6 : 2) + (maxRange >= 4 ? 3 : 0));
@@ -841,7 +953,6 @@
 
       const ignitionLong = Math.round(p1 + p2 + p3 + p4);
 
-      // Score de Flush Short (varejo preso em topo + fraqueza relativa)
       let flushShort = 15;
       if (exp5m < 0 && (isBtc || expBtc5m < 0)) flushShort += 24;
       if (effOiTrend < -0.8 && (lsrCurr || 0) >= 1.85) flushShort += 25;
@@ -852,7 +963,6 @@
 
       const dominantBias = (flushShort > ignitionLong + 10 && flushShort >= 64) ? 'SHORT' : 'LONG';
 
-      // Mapa Pós-Entrada (Stop estrutural + Liq 1 BE + Surf Máx)
       const recent = pSeries.slice(-24);
       const localLow = recent.length >= 4 ? Math.min(...recent) : price * 0.988;
       const localHigh = recent.length >= 4 ? Math.max(...recent) : price * 1.012;
@@ -941,7 +1051,6 @@
         return false;
       }
 
-      // Carrega último snapshot para calcular ΔOI e ΔLSR
       const prevList = await listSnapshotsFromDb();
       if (prevList.length && prevList[0].summaryMap) {
         state.prevSymbolMap = prevList[0].summaryMap;
@@ -1022,14 +1131,19 @@
       if (btc) {
         const liveP = state.wsStats.btcPrice || btc.price;
         priceEl.textContent = '$' + fmtPrice(liveP);
+        const strongBull = btc.exp5m >= 2.5 && btc.effOiTrend >= 1.2;
         const bull = btc.exp5m >= 0 && btc.effOiTrend >= 0;
-        const bear = btc.exp5m < -1.5 && btc.effOiTrend < -1.0;
-        badgeEl.textContent = bull ? 'FAVORÁVEL' : bear ? 'PRESSÃO VENDA' : 'LATERAL / BASE';
-        badgeEl.className = `px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${bull ? 'bg-[#00d992]/15 text-[#00d992]' : bear ? 'bg-[#ff4d6d]/15 text-[#ff4d6d]' : 'bg-[#f5b700]/15 text-[#f5b700]'}`;
-        subEl.textContent = `EXP 5m: ${fmtSigned(btc.exp5m, 1)} | OI: ${fmtSigned(btc.effOiTrend, 1)} | LSR: ${btc.lsrCurr ?? '--'}`;
+        const hardBear = btc.exp5m < -2.5 && btc.effOiTrend < -1.5;
+        const bear = btc.exp5m < -0.8 || btc.effOiTrend < -0.8;
+        badgeEl.textContent = strongBull ? 'FORTE ALTA' : bull ? 'FAVORÁVEL' : hardBear ? 'FLUSH FORTE' : bear ? 'PRESSÃO' : 'NEUTRO';
+        badgeEl.className = `px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold ${
+          strongBull ? 'badge-great' : bull ? 'badge-good' : hardBear ? 'badge-bad' : bear ? 'badge-warn' : 'badge-neutral'
+        }`;
+        subEl.innerHTML = `EXP 5m: <strong class="${signedToneText(btc.exp5m, 3, 0.2, -0.3, -2.5)}">${fmtSigned(btc.exp5m, 1)}</strong> · OI: <strong class="${signedToneText(btc.effOiTrend, 2, 0.2, -0.2, -2)}">${fmtSigned(btc.effOiTrend, 1)}</strong> · LSR: <strong class="text-[#d4d4d8]">${btc.lsrCurr ?? '--'}</strong>`;
       } else {
         priceEl.textContent = state.wsStats.btcPrice ? '$' + fmtPrice(state.wsStats.btcPrice) : '$--';
         badgeEl.textContent = 'LIVE WS';
+        badgeEl.className = 'px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold badge-neutral';
         subEl.textContent = 'BTC monitorado via Binance USD-M';
       }
     }
@@ -1048,53 +1162,79 @@
       const box = document.getElementById('top10CardsContainer');
       if (box) {
         box.innerHTML = topList.length ? topList.map((a, idx) => {
-          const borderCls = a.ignitionLong >= 72 && !a.isExhausted ? 'border-[#00d992]/60' : 'border-terminal-800';
+          const borderCls = a.isExhausted
+            ? 'border-[#ff1e42]/45'
+            : a.ignitionLong >= 76
+              ? 'border-[#00ff88]/55'
+              : a.ignitionLong >= 64
+                ? 'border-[#22c55e]/35'
+                : 'border-terminal-800';
           return `
-            <div class="min-w-[275px] snap-start bg-terminal-950 border ${borderCls} rounded-2xl p-3.5 space-y-2.5 font-mono flex flex-col justify-between">
-              <div class="flex items-center justify-between gap-2">
-                <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="text-left">
-                  <span class="text-[11px] text-[#7c8b9e]">#${idx + 1}</span>
-                  <strong class="text-sm text-white ml-1 hover:text-[#38bdf8]">${a.symbol}</strong>
-                  <span class="text-xs text-[#7c8b9e] ml-1">$${fmtPrice(a.price)}</span>
+            <div class="min-w-[272px] sm:min-w-[290px] snap-start bg-terminal-950 border ${borderCls} rounded-2xl p-3 space-y-2.5 font-mono tabular-nums flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-2">
+                <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="text-left min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-[10px] text-[#71717a]">#${idx + 1}</span>
+                    <strong class="text-sm text-white hover:underline truncate">${a.symbol}</strong>
+                  </div>
+                  <div class="flex items-center gap-1.5 mt-0.5 text-[11px]">
+                    <span class="text-[#d4d4d8] font-semibold">$${fmtPrice(a.price)}</span>
+                    <span class="text-[10px] font-bold ${signedToneText(a.chg1D, 5, 0.3, -0.3, -4)}">${fmtSigned(a.chg1D, 1, '%')}</span>
+                  </div>
                 </button>
-                <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${a.ignitionLong >= 72 ? 'bg-[#00d992]/15 text-[#00d992]' : 'bg-terminal-850 text-[#edf2f7]'}">${a.ignitionLong}/100</span>
+                <span class="px-2 py-1 rounded-xl text-xs font-extrabold shrink-0 ${scoreToneBadge(a.ignitionLong, a.isExhausted)}">${a.ignitionLong}</span>
               </div>
 
               <div class="grid grid-cols-4 gap-1 text-center text-[9.5px]">
-                <div class="bg-terminal-900 rounded-lg p-1 border border-terminal-800"><span class="text-[#7c8b9e] block">OI↑</span><strong class="${a.pillars.p1 >= 16 ? 'text-[#00d992]' : 'text-[#7c8b9e]'}">${a.pillars.p1}/25</strong></div>
-                <div class="bg-terminal-900 rounded-lg p-1 border border-terminal-800"><span class="text-[#7c8b9e] block">LSR↓</span><strong class="${a.pillars.p2 >= 16 ? 'text-[#00d992]' : 'text-[#7c8b9e]'}">${a.pillars.p2}/25</strong></div>
-                <div class="bg-terminal-900 rounded-lg p-1 border border-terminal-800"><span class="text-[#7c8b9e] block">TPS</span><strong class="${a.pillars.p3 >= 15 ? 'text-[#38bdf8]' : 'text-[#7c8b9e]'}">${a.pillars.p3}/25</strong></div>
-                <div class="bg-terminal-900 rounded-lg p-1 border border-terminal-800"><span class="text-[#7c8b9e] block">BTC</span><strong class="${a.pillars.p4 >= 16 ? 'text-[#f5b700]' : 'text-[#7c8b9e]'}">${a.pillars.p4}/25</strong></div>
+                <div class="bg-terminal-900 rounded-lg py-1 px-1 border border-terminal-800"><span class="text-[#71717a] block">OI↑</span><strong class="${pillarToneText(a.pillars.p1)}">${a.pillars.p1}</strong></div>
+                <div class="bg-terminal-900 rounded-lg py-1 px-1 border border-terminal-800"><span class="text-[#71717a] block">LSR↓</span><strong class="${pillarToneText(a.pillars.p2)}">${a.pillars.p2}</strong></div>
+                <div class="bg-terminal-900 rounded-lg py-1 px-1 border border-terminal-800"><span class="text-[#71717a] block">TPS</span><strong class="${pillarToneText(a.pillars.p3)}">${a.pillars.p3}</strong></div>
+                <div class="bg-terminal-900 rounded-lg py-1 px-1 border border-terminal-800"><span class="text-[#71717a] block">BTC</span><strong class="${pillarToneText(a.pillars.p4)}">${a.pillars.p4}</strong></div>
               </div>
 
-              <div class="text-[10px] text-[#7c8b9e] space-y-0.5">
-                <div class="flex justify-between"><span>OI: <strong class="${a.effOiTrend >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtSigned(a.effOiTrend, 1)}</strong> ${a.deltaOiPct !== null ? `(Δ${fmtSigned(a.deltaOiPct, 1)}%)` : ''}</span><span>LSR: <strong class="text-white">${a.lsrCurr ?? '--'}</strong></span></div>
-                <div class="flex justify-between"><span>TPS: <strong class="text-[#38bdf8]">${a.tps1m}/s (${a.tpsRatio}x)</strong></span><span>EXP BTC: <strong class="${a.expBtc5m >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtSigned(a.expBtc5m, 1)}</strong></span></div>
-                <div class="flex justify-between text-[#c084fc]"><span>Liq1(BE): $${fmtPrice(a.surfPlan.liq1)}</span><span>Surf: $${fmtPrice(a.surfPlan.target)}</span></div>
+              <div class="text-[10.5px] text-[#8a8a95] space-y-1 bg-terminal-900/70 rounded-xl p-2 border border-terminal-800/80">
+                <div class="flex justify-between">
+                  <span>OI: <strong class="${signedToneText(a.effOiTrend, 2.5, 0.25, -0.25, -2)}">${fmtSigned(a.effOiTrend, 1)}</strong></span>
+                  <span>LSR: <strong class="${lsrTrendToneText(a.effLsrTrend)}">${a.lsrCurr ?? '--'}</strong></span>
+                </div>
+                <div class="flex justify-between">
+                  <span>TPS: <strong class="${tpsRatioToneText(a.tpsRatio)}">${a.tps1m}/s (${a.tpsRatio}x)</strong></span>
+                  <span>BTC: <strong class="${signedToneText(a.expBtc5m, 4, 0.3, -0.3, -3)}">${fmtSigned(a.expBtc5m, 1)}</strong></span>
+                </div>
+                <div class="flex justify-between border-t border-terminal-800 pt-1 text-[10px]">
+                  <span>Liq1: <strong class="sem-good">$${fmtPrice(a.surfPlan.liq1)}</strong></span>
+                  <span>Surf: <strong class="sem-great">$${fmtPrice(a.surfPlan.target)}</strong></span>
+                </div>
               </div>
 
-              <div class="flex items-center gap-1.5 pt-1 text-[10px]">
-                <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="flex-1 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 text-white font-bold">🎯 12 Pts</button>
-                <a href="./chart.html?symbol=${a.symbol}" class="flex-1 py-1.5 rounded-xl bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40 font-bold text-center">📈 Chart</a>
+              <div class="grid grid-cols-2 gap-1.5 pt-0.5 text-[10.5px]">
+                <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="py-2 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold active:scale-95 transition">🎯 12 Pts</button>
+                <a href="./chart.html?symbol=${a.symbol}" class="py-2 rounded-xl bg-white hover:bg-[#e4e4e7] text-[#050506] font-extrabold text-center active:scale-95 transition">📈 Chart</a>
               </div>
             </div>
           `;
-        }).join('') : '<div class="text-xs font-mono text-[#7c8b9e] py-4">Cole um JSON do eAssets para ranquear as moedas.</div>';
+        }).join('') : '<div class="text-xs font-mono text-[#8a8a95] py-4">Cole um JSON do eAssets ou conecte a ☁️ Nuvem para ranquear as moedas.</div>';
       }
 
       const hfBox = document.getElementById('hfTableContainer');
       if (hfBox) {
         const hfTop = [...state.validAssets].sort((a, b) => b.tps1m - a.tps1m).slice(0, 8);
         hfBox.innerHTML = hfTop.map((a) => `
-          <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="flex items-center justify-between bg-terminal-950 hover:bg-terminal-850 border border-terminal-800 rounded-xl px-3 py-2 text-left font-mono text-xs transition">
-            <div>
-              <strong class="text-white">${a.symbol}</strong>
-              <span class="text-[10px] text-[#7c8b9e] ml-1.5">$${fmtPrice(a.price)}</span>
-              <div class="text-[10px] text-[#7c8b9e]">OI: ${fmtSigned(a.effOiTrend, 1)} · LSR: ${fmtSigned(a.effLsrTrend, 1)} · BTC: ${fmtSigned(a.expBtc5m, 1)}</div>
+          <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="flex items-center justify-between bg-terminal-950 hover:bg-terminal-850 border border-terminal-800 rounded-xl px-3 py-2.5 text-left font-mono text-xs tabular-nums transition active:scale-[0.99]">
+            <div class="min-w-0 pr-2">
+              <div class="flex items-center gap-1.5">
+                <strong class="text-white">${a.symbol}</strong>
+                <span class="text-[10.5px] text-[#8a8a95]">$${fmtPrice(a.price)}</span>
+              </div>
+              <div class="text-[10px] text-[#71717a] mt-0.5 truncate">
+                OI:<span class="${signedToneText(a.effOiTrend, 2.5, 0.25, -0.25, -2)} font-semibold">${fmtSigned(a.effOiTrend, 1)}</span> ·
+                LSR:<span class="${lsrTrendToneText(a.effLsrTrend)} font-semibold">${fmtSigned(a.effLsrTrend, 1)}</span> ·
+                BTC:<span class="${signedToneText(a.expBtc5m, 4, 0.3, -0.3, -3)} font-semibold">${fmtSigned(a.expBtc5m, 1)}</span>
+              </div>
             </div>
-            <div class="text-right">
-              <div class="text-[#38bdf8] font-extrabold">${a.tps1m}/s <span class="text-[10px] text-[#f5b700]">(${a.tpsRatio}x)</span></div>
-              <div class="text-[10px] ${a.ignitionLong >= 68 ? 'text-[#00d992]' : 'text-[#7c8b9e]'}">Score ${a.ignitionLong}</div>
+            <div class="text-right shrink-0">
+              <div class="${tpsRatioToneText(a.tpsRatio)} font-extrabold">${a.tps1m}/s <span class="text-[10px]">(${a.tpsRatio}x)</span></div>
+              <div class="text-[10px] font-bold ${scoreToneText(a.ignitionLong, a.isExhausted)}">Score ${a.ignitionLong}</div>
             </div>
           </button>
         `).join('');
@@ -1140,18 +1280,18 @@
       const tbody = document.getElementById('scannerDesktopTbody');
       if (tbody) {
         tbody.innerHTML = pageItems.map((a) => `
-          <tr class="hover:bg-terminal-850/70 transition">
-            <td class="py-2.5 px-3"><button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="font-bold text-white hover:text-[#38bdf8]">${a.symbol}</button><div class="text-[10px] text-[#7c8b9e]">${a.conclusion}</div></td>
-            <td class="py-2.5 px-2.5"><div class="text-white font-semibold">$${fmtPrice(a.price)}</div><div class="text-[10px] ${a.chg1D >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtSigned(a.chg1D, 1, '%')}</div></td>
-            <td class="py-2.5 px-2.5 text-[10px]"><span class="text-[#00d992]">${a.pillars.p1}</span> / <span class="text-[#00d992]">${a.pillars.p2}</span> / <span class="text-[#38bdf8]">${a.pillars.p3}</span> / <span class="text-[#f5b700]">${a.pillars.p4}</span></td>
-            <td class="py-2.5 px-2.5"><span class="${a.exp5m >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtSigned(a.exp5m, 1)}</span> / <strong class="${a.expBtc5m >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${fmtSigned(a.expBtc5m, 1)}</strong></td>
-            <td class="py-2.5 px-2.5"><div class="${a.effOiTrend >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">OI ${fmtSigned(a.effOiTrend, 1)}</div><div class="text-[10px] text-[#7c8b9e]">LSR ${a.lsrCurr ?? '--'} (${fmtSigned(a.effLsrTrend, 1)})</div></td>
-            <td class="py-2.5 px-2.5"><strong class="text-[#38bdf8]">${a.tps1m}/s</strong> <span class="text-[10px] text-[#f5b700]">(${a.tpsRatio}x)</span></td>
-            <td class="py-2.5 px-2.5 ${a.isExhausted ? 'text-[#ff4d6d] font-bold' : 'text-[#edf2f7]'}">${a.rsi5m.toFixed(0)} / ${a.rsi15m.toFixed(0)}</td>
+          <tr class="hover:bg-terminal-850/75 transition">
+            <td class="py-2.5 px-3"><button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="font-bold text-white hover:underline">${a.symbol}</button><div class="text-[10px] text-[#8a8a95]">${a.conclusion}</div></td>
+            <td class="py-2.5 px-2.5"><div class="text-white font-semibold">$${fmtPrice(a.price)}</div><div class="text-[10px] font-bold ${signedToneText(a.chg1D, 5, 0.3, -0.3, -4)}">${fmtSigned(a.chg1D, 1, '%')}</div></td>
+            <td class="py-2.5 px-2.5 text-[10.5px] font-semibold"><span class="${pillarToneText(a.pillars.p1)}">${a.pillars.p1}</span> / <span class="${pillarToneText(a.pillars.p2)}">${a.pillars.p2}</span> / <span class="${pillarToneText(a.pillars.p3)}">${a.pillars.p3}</span> / <span class="${pillarToneText(a.pillars.p4)}">${a.pillars.p4}</span></td>
+            <td class="py-2.5 px-2.5"><span class="${signedToneText(a.exp5m, 5, 0.3, -0.3, -4)}">${fmtSigned(a.exp5m, 1)}</span> / <strong class="${signedToneText(a.expBtc5m, 4, 0.3, -0.3, -3)}">${fmtSigned(a.expBtc5m, 1)}</strong></td>
+            <td class="py-2.5 px-2.5"><div class="font-semibold ${signedToneText(a.effOiTrend, 2.5, 0.25, -0.25, -2)}">OI ${fmtSigned(a.effOiTrend, 1)}</div><div class="text-[10px] ${lsrTrendToneText(a.effLsrTrend)}">LSR ${a.lsrCurr ?? '--'} (${fmtSigned(a.effLsrTrend, 1)})</div></td>
+            <td class="py-2.5 px-2.5"><strong class="${tpsRatioToneText(a.tpsRatio)}">${a.tps1m}/s</strong> <span class="text-[10px] text-[#8a8a95]">(${a.tpsRatio}x)</span></td>
+            <td class="py-2.5 px-2.5 font-semibold ${rsiToneText(a.rsi5m)}">${a.rsi5m.toFixed(0)} / ${a.rsi15m.toFixed(0)}</td>
             <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-              <strong class="px-2 py-0.5 rounded bg-terminal-950 ${a.ignitionLong >= 68 ? 'text-[#00d992]' : 'text-white'}">${a.ignitionLong}</strong>
-              <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-white text-[10px]">12 Pts</button>
-              <a href="./chart.html?symbol=${a.symbol}" class="inline-block px-2 py-1 rounded-lg bg-[#00d992] text-[#090c10] font-bold text-[10px]">Chart</a>
+              <strong class="px-2 py-0.5 rounded-lg ${scoreToneBadge(a.ignitionLong, a.isExhausted)}">${a.ignitionLong}</strong>
+              <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white text-[10px]">12 Pts</button>
+              <a href="./chart.html?symbol=${a.symbol}" class="inline-block px-2 py-1 rounded-lg bg-white text-[#050506] font-bold text-[10px]">Chart</a>
             </td>
           </tr>
         `).join('');
@@ -1160,18 +1300,22 @@
       const mob = document.getElementById('scannerMobileCards');
       if (mob) {
         mob.innerHTML = pageItems.map((a) => `
-          <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3 font-mono text-xs space-y-2">
-            <div class="flex items-center justify-between">
-              <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="font-bold text-white">${a.symbol} <span class="text-[#7c8b9e]">$${fmtPrice(a.price)}</span></button>
-              <span class="px-2 py-0.5 rounded bg-[#00d992]/15 text-[#00d992] font-bold text-[10px]">Score ${a.ignitionLong}</span>
+          <div class="hud-surface rounded-2xl p-3 font-mono text-xs tabular-nums space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="font-bold text-white text-left">
+                ${a.symbol} <span class="text-[#8a8a95] font-normal ml-1">$${fmtPrice(a.price)}</span>
+                <span class="text-[10px] ml-1 ${signedToneText(a.chg1D, 5, 0.3, -0.3, -4)}">${fmtSigned(a.chg1D, 1, '%')}</span>
+              </button>
+              <span class="px-2 py-0.5 rounded-lg font-extrabold text-[10.5px] ${scoreToneBadge(a.ignitionLong, a.isExhausted)}">${a.ignitionLong}</span>
             </div>
-            <div class="text-[10px] text-[#7c8b9e] flex justify-between">
-              <span>OI:${fmtSigned(a.effOiTrend, 1)} · LSR:${a.lsrCurr ?? '--'}</span>
-              <span>TPS:${a.tps1m}/s (${a.tpsRatio}x) · BTC:${fmtSigned(a.expBtc5m, 1)}</span>
+            <div class="grid grid-cols-3 gap-1.5 bg-terminal-950 rounded-xl p-2 border border-terminal-800 text-[10px]">
+              <div><span class="text-[#71717a] block">OI / LSR</span><strong class="${signedToneText(a.effOiTrend, 2.5, 0.25, -0.25, -2)}">${fmtSigned(a.effOiTrend, 1)}</strong> · <span class="${lsrTrendToneText(a.effLsrTrend)}">${a.lsrCurr ?? '--'}</span></div>
+              <div><span class="text-[#71717a] block">TPS 1m</span><strong class="${tpsRatioToneText(a.tpsRatio)}">${a.tps1m}/s (${a.tpsRatio}x)</strong></div>
+              <div><span class="text-[#71717a] block">BTC / RSI</span><strong class="${signedToneText(a.expBtc5m, 4, 0.3, -0.3, -3)}">${fmtSigned(a.expBtc5m, 1)}</strong> · <span class="${rsiToneText(a.rsi5m)}">${a.rsi5m.toFixed(0)}</span></div>
             </div>
-            <div class="flex gap-2 text-[11px]">
-              <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="flex-1 py-1.5 rounded-xl bg-terminal-850 text-white font-bold">🎯 Analisar</button>
-              <a href="./chart.html?symbol=${a.symbol}" class="flex-1 py-1.5 rounded-xl bg-[#00d992] text-[#090c10] font-extrabold text-center">📈 Chart</a>
+            <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+              <button type="button" onclick="window.appSelectSymbol('${a.symbol}', true)" class="py-2 rounded-xl bg-terminal-850 border border-terminal-700 text-white font-bold">🎯 Analisar</button>
+              <a href="./chart.html?symbol=${a.symbol}" class="py-2 rounded-xl bg-white text-[#050506] font-extrabold text-center">📈 Chart</a>
             </div>
           </div>
         `).join('');
@@ -1188,20 +1332,24 @@
       const a = state.assetMap[state.selectedSymbol] || state.validAssets[0];
       if (!a) return;
 
-      document.getElementById('reportVerdictBadge').textContent = `${a.conclusion} (${a.ignitionLong}/100)`;
+      const vBadge = document.getElementById('reportVerdictBadge');
+      vBadge.textContent = `${a.conclusion} (${a.ignitionLong}/100)`;
+      vBadge.className = `px-3 py-1 rounded-xl text-xs font-mono font-extrabold ${scoreToneBadge(a.ignitionLong, a.isExhausted)}`;
       document.getElementById('liveSymPrice').textContent = '$' + fmtPrice(state.livePrices[a.symbol] || a.price);
       const fund = state.liveFundingMap[a.symbol]?.rate ?? a.funding;
-      document.getElementById('liveSymFunding').textContent = fund !== null ? `${(fund * 100).toFixed(4)}%` : '--';
+      const fundEl = document.getElementById('liveSymFunding');
+      fundEl.textContent = fund !== null ? `${(fund * 100).toFixed(4)}%` : '--';
+      fundEl.className = `font-bold ${fund === null ? 'sem-neutral' : fund >= 0.00045 ? 'sem-bad' : fund >= 0.00025 ? 'sem-warn' : fund < 0 ? 'sem-great' : 'sem-neutral'}`;
 
       const p = a.surfPlan;
       document.getElementById('centralQuestionGrid').innerHTML = `
         <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 text-xs space-y-1">
-          <div class="text-[#38bdf8] font-bold">1. QUEM ESTÁ POSICIONADO &amp; VULNERÁVEL?</div>
-          <p class="text-[#edf2f7]">OI Trend: <strong>${fmtSigned(a.effOiTrend, 2)}</strong> | LSR: <strong>${a.lsrCurr ?? '--'}</strong> (${fmtSigned(a.effLsrTrend, 2)}). ${a.effOiTrend > 0 && a.effLsrTrend < 0 ? 'Dinheiro institucional entrando enquanto varejo reduz compras (Short Squeeze armando).' : 'Posicionamento misto/cautela com topo.'}</p>
+          <div class="text-[#a1a1aa] font-bold">1. QUEM ESTÁ POSICIONADO &amp; VULNERÁVEL?</div>
+          <p class="text-[#e4e4e7]">OI Trend: <strong class="${signedToneText(a.effOiTrend, 2.5, 0.25, -0.25, -2)}">${fmtSigned(a.effOiTrend, 2)}</strong> | LSR: <strong class="${lsrTrendToneText(a.effLsrTrend)}">${a.lsrCurr ?? '--'}</strong> (${fmtSigned(a.effLsrTrend, 2)}). ${a.effOiTrend > 0 && a.effLsrTrend < 0 ? 'Dinheiro institucional entrando enquanto varejo reduz compras (Short Squeeze armando).' : 'Posicionamento misto/cautela com topo.'}</p>
         </div>
         <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 text-xs space-y-1">
-          <div class="text-[#00d992] font-bold">2. ONDE ESTÁ A LIQUIDEZ &amp; SURF PÓS-ENTRADA?</div>
-          <p class="text-[#edf2f7]">Base: $${fmtPrice(p.localLow)} | Topo: $${fmtPrice(p.localHigh)} | 🛡️ Liq 1 (25%+BE): <strong>$${fmtPrice(p.liq1)}</strong> (${p.rrNet1}R) | 🌊 Surf Máx: <strong>$${fmtPrice(p.target)}</strong> (${p.rrNetSurf}R).</p>
+          <div class="text-[#a1a1aa] font-bold">2. ONDE ESTÁ A LIQUIDEZ &amp; SURF PÓS-ENTRADA?</div>
+          <p class="text-[#e4e4e7]">Base: $${fmtPrice(p.localLow)} | Topo: $${fmtPrice(p.localHigh)} | 🛡️ Liq 1 (25%+BE): <strong class="sem-good">$${fmtPrice(p.liq1)}</strong> (${p.rrNet1}R) | 🌊 Surf Máx: <strong class="sem-great">$${fmtPrice(p.target)}</strong> (${p.rrNetSurf}R).</p>
         </div>
       `;
 
@@ -1222,8 +1370,8 @@
 
       document.getElementById('twelvePointReportContainer').innerHTML = pts.map(([t, body]) => `
         <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 font-mono text-xs">
-          <div class="text-[#38bdf8] font-bold text-[11px] mb-1">${t}</div>
-          <p class="text-[#edf2f7] leading-relaxed">${body}</p>
+          <div class="text-[#a1a1aa] font-bold text-[11px] mb-1">${t}</div>
+          <p class="text-[#e4e4e7] leading-relaxed">${body}</p>
         </div>
       `).join('');
     }
@@ -1434,10 +1582,12 @@
 
       document.getElementById('navOpenPosCount').textContent = String(state.openPositions.length);
       document.getElementById('riskEquityDisplay').textContent = `$${state.risk.currentEquity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      document.getElementById('riskDailyPnlDisplay').textContent = `PnL Turno: ${pnlTurno >= 0 ? '+' : ''}$${pnlTurno.toFixed(2)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`;
+      const pnlEl = document.getElementById('riskDailyPnlDisplay');
+      pnlEl.textContent = `PnL Turno: ${pnlTurno >= 0 ? '+' : ''}$${pnlTurno.toFixed(2)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`;
+      pnlEl.className = `text-[11px] font-semibold ${signedToneText(pnlPct, 2.0, 0.05, -0.05, -1.0)}`;
       const ddEl = document.getElementById('riskDrawdownStatus');
       ddEl.textContent = guard.ok ? 'LIBERADO' : guard.reason;
-      ddEl.className = `text-xs sm:text-sm font-bold mt-1 ${guard.ok ? 'text-[#00d992]' : 'text-[#ff4d6d]'}`;
+      ddEl.className = `text-xs sm:text-sm font-bold mt-1 ${guard.ok ? 'sem-good' : 'sem-bad'}`;
       document.getElementById('riskTradesCountDisplay').textContent = `${state.risk.tradesToday} / ${state.risk.maxTradesPerDay}`;
       document.getElementById('riskConsecLossDisplay').textContent = `Stops seguidos: ${state.risk.consecutiveLosses} / ${state.risk.maxConsecutiveLosses}`;
 
@@ -1448,42 +1598,42 @@
           const dir = p.side === 'LONG' ? 1 : -1;
           const uPnl = p.realizedUsd + (curP - p.entry) * dir * p.remQty;
           return `
-            <div class="bg-terminal-950 border ${p.hitLiq1 ? 'border-[#38bdf8]/60' : 'border-terminal-800'} rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="bg-terminal-950 border ${p.hitLiq1 ? 'border-[#22c55e]/50' : 'border-terminal-800'} rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
                 <div class="flex items-center gap-2">
                   <strong class="text-white">${p.symbol}</strong>
-                  <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${p.side === 'LONG' ? 'bg-[#00d992]/15 text-[#00d992]' : 'bg-[#ff4d6d]/15 text-[#ff4d6d]'}">${p.side}</span>
-                  ${p.hitLiq1 ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#38bdf8]/15 text-[#38bdf8]">🛡️ BE ATIVO</span>' : ''}
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${p.side === 'LONG' ? 'badge-good' : 'badge-bad'}">${p.side}</span>
+                  ${p.hitLiq1 ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-great">🛡️ BE ATIVO</span>' : ''}
                 </div>
-                <div class="text-[10px] text-[#7c8b9e] mt-0.5">Ent:$${fmtPrice(p.entry)} · Live:$${fmtPrice(curP)} · Stop:$${fmtPrice(p.activeStop)} · Surf:$${fmtPrice(p.target2)}</div>
+                <div class="text-[10px] text-[#8a8a95] mt-0.5">Ent:$${fmtPrice(p.entry)} · Live:$${fmtPrice(curP)} · Stop:$${fmtPrice(p.activeStop)} · Surf:$${fmtPrice(p.target2)}</div>
               </div>
               <div class="flex items-center gap-2">
-                <strong class="${uPnl >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${uPnl >= 0 ? '+' : ''}$${uPnl.toFixed(2)}</strong>
-                <button type="button" onclick="window.closePaperPositionManual('${p.id}')" class="px-2.5 py-1 rounded-lg bg-[#ff4d6d]/15 text-[#ff4d6d] border border-[#ff4d6d]/40 text-[10px] font-bold">Fechar</button>
+                <strong class="${signedToneText(uPnl, 80, 1, -1, -40)}">${uPnl >= 0 ? '+' : ''}$${uPnl.toFixed(2)}</strong>
+                <button type="button" onclick="window.closePaperPositionManual('${p.id}')" class="px-2.5 py-1 rounded-lg badge-bad text-[10px] font-bold">Fechar</button>
               </div>
             </div>
           `;
-        }).join('') : '<div class="text-xs text-[#7c8b9e] bg-terminal-950 rounded-xl p-3 border border-terminal-800">Nenhuma posição aberta no Paper Bot.</div>';
+        }).join('') : '<div class="text-xs text-[#8a8a95] bg-terminal-950 rounded-xl p-3 border border-terminal-800">Nenhuma posição aberta no Paper Bot.</div>';
       }
 
       const jBox = document.getElementById('journalTableWrap');
       if (jBox) {
         jBox.innerHTML = state.journal.length ? `
           <table class="w-full text-left font-mono text-[11px] border-collapse">
-            <thead><tr class="border-b border-terminal-800 text-[#7c8b9e] text-[10px]"><th class="py-2 px-2">Ativo</th><th class="py-2 px-2">Lado</th><th class="py-2 px-2">Ent ➔ Saída</th><th class="py-2 px-2">Motivo</th><th class="py-2 px-2 text-right">PnL Líq.</th></tr></thead>
+            <thead><tr class="border-b border-terminal-800 text-[#8a8a95] text-[10px]"><th class="py-2 px-2">Ativo</th><th class="py-2 px-2">Lado</th><th class="py-2 px-2">Ent ➔ Saída</th><th class="py-2 px-2">Motivo</th><th class="py-2 px-2 text-right">PnL Líq.</th></tr></thead>
             <tbody class="divide-y divide-terminal-800/60">
               ${state.journal.slice(0, 20).map((j) => `
                 <tr>
                   <td class="py-2 px-2 font-bold text-white">${j.symbol}</td>
-                  <td class="py-2 px-2 ${j.side === 'LONG' ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${j.side}</td>
-                  <td class="py-2 px-2 text-[#edf2f7]">$${fmtPrice(j.entry)} ➔ $${fmtPrice(j.exitPrice)}</td>
-                  <td class="py-2 px-2 text-[#7c8b9e]">${j.reason}</td>
-                  <td class="py-2 px-2 text-right font-bold ${j.netUsd >= 0 ? 'text-[#00d992]' : 'text-[#ff4d6d]'}">${j.netUsd >= 0 ? '+' : ''}$${j.netUsd.toFixed(2)}</td>
+                  <td class="py-2 px-2 ${j.side === 'LONG' ? 'sem-good' : 'sem-bad'}">${j.side}</td>
+                  <td class="py-2 px-2 text-[#e4e4e7]">$${fmtPrice(j.entry)} ➔ $${fmtPrice(j.exitPrice)}</td>
+                  <td class="py-2 px-2 text-[#8a8a95]">${j.reason}</td>
+                  <td class="py-2 px-2 text-right font-bold ${signedToneText(j.netUsd, 80, 1, -1, -40)}">${j.netUsd >= 0 ? '+' : ''}$${j.netUsd.toFixed(2)}</td>
                 </tr>
               `).join('')}
             </tbody>
           </table>
-        ` : '<div class="text-xs text-[#7c8b9e] py-2">Nenhum trade encerrado ainda.</div>';
+        ` : '<div class="text-xs text-[#8a8a95] py-2">Nenhum trade encerrado ainda.</div>';
       }
       window.recalcPosition();
     }
@@ -1626,7 +1776,7 @@
         state.ws = ws;
         ws.onopen = () => {
           state.wsStats.connected = true;
-          document.getElementById('liveStreamDot').className = 'w-1.5 h-1.5 rounded-full bg-[#00d992]';
+          document.getElementById('liveStreamDot').className = 'w-1.5 h-1.5 rounded-full bg-[#00ff88]';
           document.getElementById('liveStreamLabel').textContent = 'LIVE';
         };
         ws.onmessage = (ev) => {
@@ -1647,12 +1797,15 @@
               const tpsEl = document.getElementById('liveSymTps');
               const cvdEl = document.getElementById('liveSymCvd');
               if (tpsEl) tpsEl.textContent = `${(state.wsStats.symTradesWindow.length / 5).toFixed(1)}/s`;
-              if (cvdEl) cvdEl.textContent = fmtUsd(state.wsStats.symCvdUsd);
+              if (cvdEl) {
+                cvdEl.textContent = fmtUsd(state.wsStats.symCvdUsd);
+                cvdEl.className = `font-bold ${signedToneText(state.wsStats.symCvdUsd, 50000, 1000, -1000, -50000)}`;
+              }
             }
           } catch (_) {}
         };
         ws.onclose = () => {
-          document.getElementById('liveStreamDot').className = 'w-1.5 h-1.5 rounded-full bg-[#f5b700]';
+          document.getElementById('liveStreamDot').className = 'w-1.5 h-1.5 rounded-full bg-[#f97316]';
           document.getElementById('liveStreamLabel').textContent = 'SYNC';
         };
       } catch (_) {}
@@ -1671,10 +1824,16 @@
       if (badge) {
         badge.textContent = s.runningCycle ? 'VARRENDO...' : s.enabled ? `ATIVO (${(s.intervalSec / 60).toFixed(0)}m)` : 'PAUSADO';
         badge.className = s.runningCycle
-          ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#f5b700]/20 text-[#f5b700] border border-[#f5b700]/40'
+          ? 'px-2 py-0.5 rounded-full text-[10px] font-bold badge-warn'
           : s.enabled
-            ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00d992]/20 text-[#00d992] border border-[#00d992]/40'
-            : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800';
+            ? 'px-2 py-0.5 rounded-full text-[10px] font-bold badge-great'
+            : 'px-2 py-0.5 rounded-full text-[10px] font-bold badge-neutral';
+      }
+      if (btn) {
+        btn.textContent = s.enabled ? '⏸️ Pausar Loop' : '▶️ Ligar Loop';
+        btn.className = s.enabled
+          ? 'px-3 py-1.5 rounded-xl badge-bad font-extrabold transition'
+          : 'px-3 py-1.5 rounded-xl badge-good font-extrabold transition';
       }
       if (btn) {
         btn.textContent = s.enabled ? '⏸️ Pausar Loop' : '▶️ Ligar Loop';
@@ -1779,13 +1938,13 @@
       });
       document.querySelectorAll('.nav-tab-btn').forEach((b) => {
         b.className = b.getAttribute('data-tab') === tab
-          ? 'nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40'
-          : 'nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition text-[#7c8b9e] hover:text-white border border-transparent';
+          ? 'nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition bg-terminal-850 text-white border border-terminal-700'
+          : 'nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold transition text-[#8a8a95] hover:text-white border border-transparent';
       });
       document.querySelectorAll('.mobile-nav-btn').forEach((b) => {
         b.className = b.getAttribute('data-tab') === tab
-          ? 'mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[#00d992] bg-[#00d992]/15'
-          : 'mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[#7c8b9e]';
+          ? 'mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl bg-terminal-850 text-white border border-terminal-700'
+          : 'mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl text-[#8a8a95] border border-transparent';
       });
       if (tab === 'risk') renderRiskAndPaperBot();
       if (tab === 'report') renderReportView();
@@ -1807,11 +1966,11 @@
     window.setTopViewMode = function (mode) {
       state.topViewMode = mode;
       document.getElementById('btnModeSync').className = mode === 'sync'
-        ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40 transition'
-        : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800 hover:text-white transition';
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-terminal-850 text-white border border-terminal-700 transition'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#8a8a95] hover:text-white border border-transparent transition';
       document.getElementById('btnModeHF').className = mode === 'hf'
-        ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#38bdf8]/15 text-[#38bdf8] border border-[#38bdf8]/40 transition'
-        : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-terminal-850 text-[#7c8b9e] border border-terminal-800 hover:text-white transition';
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-terminal-850 text-white border border-terminal-700 transition'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#8a8a95] hover:text-white border border-transparent transition';
       renderTop10AndHfView();
     };
 
@@ -1820,8 +1979,8 @@
       state.scannerPage = 1;
       document.querySelectorAll('.scanner-filter-pill').forEach((b) => {
         b.className = b.getAttribute('data-filter') === f
-          ? 'scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#00d992]/15 text-[#00d992] border border-[#00d992]/40'
-          : 'scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-terminal-850 text-[#7c8b9e] border border-terminal-800';
+          ? 'scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-white text-[#050506] border border-white'
+          : 'scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800';
       });
       renderScannerView();
     };
@@ -1901,17 +2060,155 @@
       parseAndIngestRawText(demoJson, 'Demo Ignição Pura', false);
     };
 
-    // Ganchos oficiais para o Script 1 (1_Encryptos_Eassets_AutoBridge.user.js) e Bridges antigos
-    window.onEAssetsSync = (raw, src) => parseAndIngestRawText(raw, src || 'Bridge eAssets');
-    window.__receiveEassetsPayload = (raw, src) => parseAndIngestRawText(raw, src || 'Bridge eAssets');
+    // Ganchos oficiais para Cloud Sync e Userscripts
+    window.onEAssetsSync = (raw, src) => parseAndIngestRawText(raw, src || 'Bridge eAssets', false);
+    window.__receiveEassetsPayload = (raw, src) => parseAndIngestRawText(raw, src || 'Bridge eAssets', false);
     window.addEventListener('eassets-bridge-payload', (ev) => {
-      if (ev?.detail?.payload) parseAndIngestRawText(ev.detail.payload, ev.detail.source || 'Bridge eAssets');
+      if (ev?.detail?.payload) parseAndIngestRawText(ev.detail.payload, ev.detail.source || 'Bridge eAssets', false);
     });
     window.addEventListener('message', (ev) => {
       if (ev?.data?.type === 'EASSETS_SYNC_PAYLOAD' && ev.data.rawJson) {
-        parseAndIngestRawText(ev.data.rawJson, 'PostMessage Bridge');
+        parseAndIngestRawText(ev.data.rawJson, 'PostMessage Bridge', false);
       }
     });
+
+    /* =====================================================================
+     * 9. CONECTOR NUVEM FIREBASE INTEGRADO (CONTINGÊNCIA PARA O BOTÃO ☁️ NUVEM)
+     * ===================================================================== */
+    async function pullFallbackCloudBatch(customUrl, customSecret, silent = false) {
+      let cur = { enabled: true, dbUrl: DEFAULT_CLOUD_URL, authSecret: '' };
+      try {
+        const saved = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
+        if (saved && typeof saved === 'object') cur = { ...cur, ...saved };
+      } catch (_) {}
+
+      const cleanUrl = String(customUrl || cur.dbUrl || DEFAULT_CLOUD_URL)
+        .trim()
+        .replace(/\/+$/, '')
+        .replace(/\/encryptos_v5.*$/i, '')
+        .replace(/\.json$/i, '');
+      const secVal = String(customSecret !== undefined ? customSecret : (cur.authSecret || '')).trim();
+      const authQ = secVal ? `?auth=${encodeURIComponent(secVal)}` : '';
+
+      const stEl = document.getElementById('idx-fb-cloud-status');
+      if (stEl && !silent) {
+        stEl.style.color = '#38bdf8';
+        stEl.textContent = '⏳ Consultando Firebase Realtime Database...';
+      }
+
+      try {
+        const res = await fetch(`${cleanUrl}/encryptos_v5/standardized_latest.json${authQ}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json();
+        const coins = payload?.coins || payload?.data;
+        const ts = Number(payload?.ts || Date.now());
+
+        if (coins && typeof coins === 'object' && Object.keys(coins).length > 0) {
+          const count = Object.keys(coins).length;
+          const btn = document.getElementById('btn-cloud-sync');
+          if (btn) btn.textContent = `☁️ LIVE • ${count}m`;
+
+          if (!silent || ts > lastFallbackCloudTs) {
+            lastFallbackCloudTs = ts;
+            try { localStorage.setItem('eq_cloud_standardized_latest_v1', JSON.stringify({ ...payload, coins })); } catch (_) {}
+            const hr = new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            await parseAndIngestRawText(JSON.stringify({ data: coins }), `☁️ Nuvem Live ${hr}`, false);
+          }
+
+          if (stEl && !silent) {
+            stEl.style.color = '#00d992';
+            stEl.textContent = `✅ Conectado! ${count} moedas sincronizadas.`;
+          }
+          return { ok: true, count };
+        }
+
+        if (stEl && !silent) {
+          stEl.style.color = '#f5b700';
+          stEl.textContent = '⚠️ Banco conectado, mas sem moedas em standardized_latest ainda.';
+        }
+        return { ok: true, count: 0 };
+      } catch (err) {
+        if (stEl && !silent) {
+          stEl.style.color = '#ff4d6d';
+          stEl.textContent = `❌ Falha na conexão: ${err.message}`;
+        }
+        return { ok: false, count: 0 };
+      }
+    }
+
+    function openFallbackCloudSyncModal() {
+      let cur = { enabled: true, dbUrl: DEFAULT_CLOUD_URL, authSecret: '' };
+      try {
+        const saved = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
+        if (saved && typeof saved === 'object') cur = { ...cur, ...saved };
+      } catch (_) {}
+
+      let modal = document.getElementById('idx-fallback-cloud-modal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'idx-fallback-cloud-modal';
+        modal.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono';
+        modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+        document.body.appendChild(modal);
+      }
+
+      modal.innerHTML = `
+        <div class="w-full max-w-md bg-terminal-900 border border-terminal-700 rounded-2xl p-4 space-y-3 shadow-2xl text-xs text-[#f4f4f5]">
+          <div class="flex items-center justify-between border-b border-terminal-800 pb-2">
+            <strong class="text-white">☁️ Sincronia Nuvem (Firebase RTDB)</strong>
+            <button id="idx-fb-cloud-close" type="button" class="w-7 h-7 rounded-lg bg-terminal-850 text-[#8a8a95] hover:text-white font-bold">✕</button>
+          </div>
+          <p class="text-[10.5px] text-[#8a8a95] leading-relaxed">
+            Conecte seu banco Firebase Realtime Database para puxar automaticamente as moedas da nuvem a cada 15s no Terminal.
+          </p>
+          <div class="space-y-2">
+            <div>
+              <label class="block text-[10px] text-[#8a8a95] mb-1">URL do Realtime Database</label>
+              <input id="idx-fb-cloud-url" type="url" value="${cur.dbUrl || DEFAULT_CLOUD_URL}" class="w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-xs text-white outline-none" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-[#8a8a95] mb-1">Auth Secret / Token (Opcional)</label>
+              <input id="idx-fb-cloud-secret" type="password" value="${cur.authSecret || ''}" placeholder="Opcional" class="w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-xs text-white outline-none" />
+            </div>
+          </div>
+          <div id="idx-fb-cloud-status" class="text-[10.5px] text-[#a1a1aa]"></div>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button id="idx-fb-cloud-pull" type="button" class="px-3 py-2 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold">🔄 Puxar Agora</button>
+            <button id="idx-fb-cloud-save" type="button" class="px-4 py-2 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold">Salvar &amp; Conectar</button>
+          </div>
+        </div>
+      `;
+
+      modal.classList.remove('hidden');
+
+      document.getElementById('idx-fb-cloud-close').onclick = () => modal.classList.add('hidden');
+      document.getElementById('idx-fb-cloud-pull').onclick = () => {
+        pullFallbackCloudBatch(
+          document.getElementById('idx-fb-cloud-url').value,
+          document.getElementById('idx-fb-cloud-secret').value,
+          false
+        );
+      };
+      document.getElementById('idx-fb-cloud-save').onclick = async () => {
+        const nextCfg = {
+          enabled: true,
+          dbUrl: String(document.getElementById('idx-fb-cloud-url').value || DEFAULT_CLOUD_URL).trim().replace(/\/+$/, ''),
+          authSecret: String(document.getElementById('idx-fb-cloud-secret').value || '').trim()
+        };
+        try { localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify(nextCfg)); } catch (_) {}
+        const res = await pullFallbackCloudBatch(nextCfg.dbUrl, nextCfg.authSecret, false);
+        if (res.ok) {
+          if (!fallbackCloudTimer) {
+            fallbackCloudTimer = setInterval(() => {
+              if (!document.hidden && !window.EncryptosCloudSync) {
+                pullFallbackCloudBatch(nextCfg.dbUrl, nextCfg.authSecret, true);
+              }
+            }, 15000);
+          }
+          setTimeout(() => modal.classList.add('hidden'), 650);
+        }
+      };
+    }
 
     window.handleCloudSyncClick = async function () {
       if (window.EncryptosCloudSync && typeof window.EncryptosCloudSync.openCloudModal === 'function') {
@@ -1923,19 +2220,22 @@
       for (const path of candidates) {
         const loaded = await new Promise((resolve) => {
           const sc = document.createElement('script');
-          sc.src = `${path}?t=${Date.now()}`;
-          sc.onload = () => resolve(Boolean(window.EncryptosCloudSync));
+          sc.src = `${path}?v=2.7.3&t=${Date.now()}`;
+          sc.onload = () => setTimeout(() => resolve(Boolean(window.EncryptosCloudSync?.openCloudModal)), 100);
           sc.onerror = () => resolve(false);
           document.head.appendChild(sc);
         });
-        if (loaded && window.EncryptosCloudSync) {
+        if (loaded && window.EncryptosCloudSync?.openCloudModal) {
           window.EncryptosCloudSync.openCloudModal();
           return;
         }
       }
-      showToast('❌ js/cloud-sync.js não carregou! Confira no GitHub se o arquivo está em js/cloud-sync.js (minúsculo e sem crases ```).', 'error');
+      openFallbackCloudSyncModal();
     };
 
+    /* =====================================================================
+     * 10. INICIALIZAÇÃO (BOOT)
+     * ===================================================================== */
     async function boot() {
       loadRiskState();
       document.getElementById('btnOpenCacheModal')?.addEventListener('click', () => {
@@ -1954,7 +2254,6 @@
       });
       window.addEventListener('eq:panel-master-changed', syncGlobalMasterStrategyBanner);
 
-      // Carrega o último snapshot salvo no IndexedDB ou inicia com Demo
       const saved = await listSnapshotsFromDb();
       if (saved.length && saved[0].rawJson) {
         await parseAndIngestRawText(saved[0].rawJson, `Cache: ${saved[0].source}`, false);
