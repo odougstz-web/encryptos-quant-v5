@@ -1,5 +1,5 @@
 /**
- * MOTOR ISOLADO DE BACKTEST — js/backtest-engine.js (v4.0.0 Compact Pro • Data-Driven)
+ * MOTOR ISOLADO DE BACKTEST — js/backtest-engine.js (v4.0.1 Compact Pro • Data-Driven)
  * Zero dependências externas | Zero Build Step | Safari iOS, GitHub Pages & Node.js 20
  *
  * O que esta v4.0.0 consolida de forma enxuta e 100% íntegra:
@@ -448,12 +448,12 @@
     }
 
     const tlWindowByBar = new Array(c.length).fill(null);
-    let tlPtr = 0, timelineMatchedBars = 0;
+    let tlPtr = 0, timelineBarsMatched = 0;
     for (let i = 0; i < c.length && timelineRows.length > 0; i++) {
       const res = aggregateTimelineWindow(timelineRows, tlPtr, c[i].time, c[i].time + tfSec, isBtc);
       tlPtr = res.nextPtr;
       if (res.matched) {
-        tlWindowByBar[i] = res.matched; timelineMatchedBars++;
+        tlWindowByBar[i] = res.matched; timelineBarsMatched++;
         if (res.matched.tps > 0) tpsSeries[i] = res.matched.tps;
         if (res.matched.trdLvl > trdLvlSeries[i]) trdLvlSeries[i] = res.matched.trdLvl;
         if (res.matched.exp !== null) expSeries[i] = res.matched.exp;
@@ -729,7 +729,8 @@
 
     features.dataFeedMeta = {
       symbol, tf, hasEassets: mtf.hasEassets, eassetsBars: eassetsInjectedBars,
-      hasTimeline: mtf.hasTimeline, timelineMinutes: timelineRows.length, timelineBarsMatched, mtf
+      hasTimeline: mtf.hasTimeline, timelineMinutes: timelineRows.length,
+      timelineBarsMatched: timelineBarsMatched, mtf
     };
     return features;
   }
@@ -1579,7 +1580,7 @@
   }
 
   return {
-    VERSION: '4.0.0',
+    VERSION: '4.0.1',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
     parseTimelineRawText,
