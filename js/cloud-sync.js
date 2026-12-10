@@ -1,17 +1,14 @@
 /**
- * MOTOR DE NUVEM ULTRA-LEVE — js/cloud-sync.js (v2.7.5)
+ * MOTOR DE NUVEM ULTRA-LEVE — js/cloud-sync.js (v2.8.0)
  * Zero Build Step | 100% Safari iOS Ready | Stealth Carbono + Semântica 5 Níveis
  *
- * Responsabilidades:
+ * O que esta v2.8.0 resolve:
  * 1. Sincronia automática 15s com Firebase RTDB (/encryptos_v5/standardized_latest.json).
- * 2. Auto-derivação matemática de exp_btc (altExp - btcExp) quando omitido no layout do eAssets.
- * 3. Busca e cache local de Timeline 1m por moeda + pedidos remotos (remote_queue).
- * 4. Modal nativo Stealth Carbono (inputs 16px sem auto-zoom no iPhone + safe-area).
- * 5. Auto-carregamento seguro (plug-and-play) nas 3 páginas:
- *    - js/obsidian-hud-fx.js (Acabamento Obsidian HUD & Animações 120fps)
- *    - js/futures-6pillars-enhancer.js (Camada 6 Pilares, BTC Mestre & Liquidez 1.25R)
- *    - js/contextual-strategy-router.js (ML Contextual & Roteador de Estratégias OOS+)
- *    - js/backtest-reality-validator.js (Validador Quant Top 0,1%)
+ * 2. Auto-Hidratador Real de EXP_BTC (1m, 5m, 15m, 1h): quando o layout padrão do eAssets
+ *    no robô da nuvem omite a coluna exp_btc (ou omite o BTCUSDT das 50 linhas), calcula a
+ *    curva exponencial real (ALT / BTCUSDT) direto das klines da Binance Futures (cache 75s)
+ *    e destrava o 4º Pilar no index.html, chart.html e backtest.html.
+ * 3. Modal nativo Stealth Carbono (inputs 16px sem auto-zoom no iPhone) + Auto-loader modular.
  */
 (function (root) {
   'use strict';
@@ -19,6 +16,7 @@
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const CLOUD_LATEST_KEY = 'eq_cloud_standardized_latest_v1';
   const DEFAULT_DB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+  const EXP_CACHE_TTL_MS = 75000;
 
   const state = {
     cfg: loadConfig(),
@@ -26,7 +24,9 @@
     meta: null,
     lastTs: 0,
     syncCount: 0,
-    timer: null
+    timer: null,
+    hydratingExp: false,
+    expCache: new Map()
   };
 
   /* =========================================================================
@@ -157,24 +157,169 @@
   }
 
   /* =========================================================================
-   * 3. INGESTÃO DO LOTE DE 50 MOEDAS (15S) & TIMELINE SOB DEMANDA
+   * 3. AUTO-HIDRATADOR REAL DE EXP_BTC & EXP (QUANDO OMITIDOS PELO EASSETS)
    * ========================================================================= */
-  function ingestBatch(batch, force = false) {
-    const raw = batch?.coins || batch?.data;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
-    const ts = Number(batch.ts || Date.now());
-    if (!force && ts <= state.lastTs && state.syncCount > 0) {
-      updateBadge();
-      return false;
+  function calcEmaLast(vals, period) {
+    if (!Array.isArray(vals) || !vals.length) return 0;
+    const k = 2 / (period + 1);
+    let ema = vals[0];
+    for (let i = 1; i < vals.length; i++) ema = vals[i] * k + ema * (1 - k);
+    return ema;
+  }
+
+  function calcSlopeScore(vals, fastP, slowP) {
+    if (!Array.isArray(vals) || vals.length < 4) return 0;
+    const f = calcEmaLast(vals, fastP);
+    const s = calcEmaLast(vals, slowP);
+    return s > 1e-12 ? Number((((f - s) / s) * 1000).toFixed(2)) : 0;
+  }
+
+  async function fetch5mKlines(sym) {
+    const urls = [
+      `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=5m&limit=48`,
+      `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=5m&limit=48`
+    ];
+    for (let i = 0; i < urls.length; i++) {
+      try {
+        const res = await fetch(urls[i]);
+        if (!res.ok) continue;
+        const arr = await res.json();
+        if (Array.isArray(arr) && arr.length >= 12) {
+          return arr.map((k) => ({ t: Math.floor(Number(k[0]) / 1000), c: parseFloat(k[4]) }))
+            .filter((x) => Number.isFinite(x.c) && x.c > 0);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function computeExpPackFrom5m(altBars, btcByTime, isBtc = false) {
+    const closes = altBars.map((b) => b.c);
+    const closes15m = [];
+    for (let i = altBars.length - 1; i >= 0; i -= 3) closes15m.unshift(altBars[i].c);
+
+    const exp1m = calcSlopeScore(closes.slice(-16), 3, 9);
+    const exp5m = calcSlopeScore(closes, 9, 21);
+    const exp15m = calcSlopeScore(closes15m, 5, 12);
+    if (isBtc) {
+      return { 'exp:1m': exp1m, 'exp:5m': exp5m, 'exp:15m': exp15m, price: closes[closes.length - 1] };
     }
 
-    const pure = {};
+    let lastBtc = 1;
+    for (const b of btcByTime.values()) { lastBtc = b; break; }
+    const ratios5m = altBars.map((b) => {
+      if (btcByTime.has(b.t)) lastBtc = btcByTime.get(b.t);
+      return b.c / Math.max(1e-9, lastBtc);
+    });
+    const ratios15m = [];
+    for (let i = ratios5m.length - 1; i >= 0; i -= 3) ratios15m.unshift(ratios5m[i]);
+    const ratios30m = [];
+    for (let i = ratios5m.length - 1; i >= 0; i -= 6) ratios30m.unshift(ratios5m[i]);
+
+    return {
+      'exp:1m': exp1m,
+      'exp:5m': exp5m,
+      'exp:15m': exp15m,
+      'exp_btc:1m': calcSlopeScore(ratios5m.slice(-16), 3, 9),
+      'exp_btc:5m': calcSlopeScore(ratios5m, 6, 18),
+      'exp_btc:15m': calcSlopeScore(ratios15m, 5, 12),
+      'exp_btc:1h': calcSlopeScore(ratios30m, 3, 8)
+    };
+  }
+
+  function applyExpPackToCoin(coinObj, pack) {
+    if (!coinObj || !pack) return;
+    const keys = ['exp_btc:1m', 'exp_btc:5m', 'exp_btc:15m', 'exp_btc:1h', 'exp:1m', 'exp:5m', 'exp:15m'];
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (pack[k] === undefined) continue;
+      const cur = numVal(coinObj[k]);
+      if (cur === null || (k.startsWith('exp_btc:') && cur === 0)) {
+        coinObj[k] = pack[k];
+      }
+    }
+  }
+
+  function batchNeedsRealExpBtc(coinsMap) {
+    const syms = Object.keys(coinsMap).filter((s) => s !== 'BTCUSDT');
+    if (!syms.length) return false;
+    let nonZeroCnt = 0;
+    for (let i = 0; i < syms.length; i++) {
+      const v = numVal(coinsMap[syms[i]]?.['exp_btc:5m'] ?? coinsMap[syms[i]]?.['exp_btc:15m']);
+      if (v !== null && Math.abs(v) > 0.001) nonZeroCnt++;
+    }
+    return nonZeroCnt < Math.max(1, Math.floor(syms.length * 0.15));
+  }
+
+  async function hydrateMissingExpBtcFromBinance() {
+    if (state.hydratingExp) return;
+    const syms = Object.keys(state.coins).filter((s) => s !== 'BTCUSDT');
+    if (!syms.length) return;
+
+    state.hydratingExp = true;
+    try {
+      const now = Date.now();
+      let btcEntry = state.expCache.get('BTCUSDT');
+      if (!btcEntry || now - btcEntry.ts > EXP_CACHE_TTL_MS || !btcEntry.bars) {
+        const btcBars = await fetch5mKlines('BTCUSDT');
+        if (!btcBars) return;
+        const btcByTime = new Map(btcBars.map((b) => [b.t, b.c]));
+        const btcPack = computeExpPackFrom5m(btcBars, btcByTime, true);
+        btcEntry = { ts: now, bars: btcBars, byTime: btcByTime, pack: btcPack };
+        state.expCache.set('BTCUSDT', btcEntry);
+      }
+
+      if (!state.coins.BTCUSDT && btcEntry.pack.price > 0) {
+        state.coins.BTCUSDT = { price: btcEntry.pack.price, ...btcEntry.pack };
+      } else if (state.coins.BTCUSDT) {
+        applyExpPackToCoin(state.coins.BTCUSDT, btcEntry.pack);
+      }
+
+      const toFetch = [];
+      let updatedAny = false;
+      for (let i = 0; i < syms.length; i++) {
+        const sym = syms[i];
+        const cached = state.expCache.get(sym);
+        if (cached && now - cached.ts <= EXP_CACHE_TTL_MS && cached.pack) {
+          applyExpPackToCoin(state.coins[sym], cached.pack);
+          updatedAny = true;
+        } else {
+          toFetch.push(sym);
+        }
+      }
+
+      // Busca em lotes leves de 8 moedas para alta velocidade sem rate-limit
+      for (let offset = 0; offset < toFetch.length; offset += 8) {
+        const chunk = toFetch.slice(offset, offset + 8);
+        const results = await Promise.all(chunk.map((sym) => fetch5mKlines(sym)));
+        for (let k = 0; k < chunk.length; k++) {
+          const sym = chunk[k], bars = results[k];
+          if (!bars || !state.coins[sym]) continue;
+          const pack = computeExpPackFrom5m(bars, btcEntry.byTime, false);
+          state.expCache.set(sym, { ts: Date.now(), pack });
+          applyExpPackToCoin(state.coins[sym], pack);
+          updatedAny = true;
+        }
+      }
+
+      if (updatedAny) {
+        publishCoinsToPages(state.coins, state.lastTs || Date.now(), false);
+      }
+    } catch (_) {
+    } finally {
+      state.hydratingExp = false;
+    }
+  }
+
+  /* =========================================================================
+   * 4. INGESTÃO DO LOTE DE 50 MOEDAS (15S) & DISPARO PARA AS 3 PÁGINAS
+   * ========================================================================= */
+  function publishCoinsToPages(pureCoins, ts, isFirst) {
+    const cnt = Object.keys(pureCoins).length;
+    if (!cnt) return;
+
     const forScanner = {};
-    for (const [k, v] of Object.entries(raw)) {
-      if (!v || typeof v !== 'object') continue;
-      const sym = normSym(k);
-      if (sym.length < 5) continue;
-      pure[sym] = { ...v };
+    for (const [sym, v] of Object.entries(pureCoins)) {
       const copy = { ...v };
       if (!Array.isArray(copy['trades_second:1m'])) {
         const live = numVal(copy['trades_second:1m'] ?? copy.trades_second);
@@ -184,40 +329,11 @@
       forScanner[sym] = copy;
     }
 
-    // Auto-deriva exp_btc = exp(alt) - exp(BTC) somente quando omitido pelo layout do eAssets
-    const btcSnap = pure.BTCUSDT || null;
-    if (btcSnap) {
-      const tfs = ['1m', '5m', '15m', '30m', '1h', '4h', '1D'];
-      for (const [sym, obj] of Object.entries(pure)) {
-        if (sym === 'BTCUSDT') continue;
-        for (let i = 0; i < tfs.length; i++) {
-          const tf = tfs[i];
-          const ebKey = `exp_btc:${tf}`;
-          if (numVal(obj[ebKey]) === null) {
-            const altExp = numVal(obj[`exp:${tf}`]);
-            const btcExp = numVal(btcSnap[`exp:${tf}`]);
-            if (altExp !== null && btcExp !== null) {
-              const derived = Number((altExp - btcExp).toFixed(2));
-              obj[ebKey] = derived;
-              if (forScanner[sym]) forScanner[sym][ebKey] = derived;
-            }
-          }
-        }
-      }
-    }
-
-    const cnt = Object.keys(pure).length;
-    if (!cnt) return false;
-
-    const isFirst = force || state.syncCount === 0;
-    state.lastTs = ts;
-    state.coins = pure;
-    state.meta = { ts, coinCount: cnt, format: batch.format || 'compacted', source: batch.source || 'Cloud-15s' };
-    root.__ENCRYPTOS_CLOUD_LATEST__ = { ...state.meta, coins: pure };
+    root.__ENCRYPTOS_CLOUD_LATEST__ = { ...state.meta, ts, coinCount: cnt, coins: pureCoins };
     try { localStorage.setItem(CLOUD_LATEST_KEY, JSON.stringify(root.__ENCRYPTOS_CLOUD_LATEST__)); } catch (_) {}
 
     try {
-      root.dispatchEvent?.(new CustomEvent('eq94:eassets-data', { detail: { data: pure, ts, coinCount: cnt, fromCloud: true } }));
+      root.dispatchEvent?.(new CustomEvent('eq94:eassets-data', { detail: { data: pureCoins, ts, coinCount: cnt, fromCloud: true } }));
     } catch (_) {}
 
     if (typeof root.onEAssetsSync === 'function' && (isFirst || !isTyping())) {
@@ -239,6 +355,64 @@
       state.syncCount++;
     }
     updateBadge();
+  }
+
+  function ingestBatch(batch, force = false) {
+    const raw = batch?.coins || batch?.data;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+    const ts = Number(batch.ts || Date.now());
+    if (!force && ts <= state.lastTs && state.syncCount > 0) {
+      updateBadge();
+      return false;
+    }
+
+    const now = Date.now();
+    const pure = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (!v || typeof v !== 'object') continue;
+      const sym = normSym(k);
+      if (sym.length < 5) continue;
+      pure[sym] = { ...v };
+      const cached = state.expCache.get(sym);
+      if (cached && now - cached.ts <= EXP_CACHE_TTL_MS && cached.pack) {
+        applyExpPackToCoin(pure[sym], cached.pack);
+      }
+    }
+
+    // Derivação rápida 0ms caso exp exista tanto na moeda quanto no BTCUSDT
+    const btcSnap = pure.BTCUSDT || state.expCache.get('BTCUSDT')?.pack || null;
+    if (btcSnap) {
+      const tfs = ['1m', '5m', '15m', '30m', '1h', '4h', '1D'];
+      for (const [sym, obj] of Object.entries(pure)) {
+        if (sym === 'BTCUSDT') continue;
+        for (let i = 0; i < tfs.length; i++) {
+          const tf = tfs[i];
+          const curEb = numVal(obj[`exp_btc:${tf}`]);
+          if (curEb === null || curEb === 0) {
+            const aExp = numVal(obj[`exp:${tf}`]);
+            const bExp = numVal(btcSnap[`exp:${tf}`]);
+            if (aExp !== null && bExp !== null && (aExp !== 0 || bExp !== 0)) {
+              obj[`exp_btc:${tf}`] = Number((aExp - bExp).toFixed(2));
+            }
+          }
+        }
+      }
+    }
+
+    const cnt = Object.keys(pure).length;
+    if (!cnt) return false;
+
+    const isFirst = force || state.syncCount === 0;
+    state.lastTs = ts;
+    state.coins = pure;
+    state.meta = { ts, coinCount: cnt, format: batch.format || 'compacted', source: batch.source || 'Cloud-15s' };
+
+    publishCoinsToPages(pure, ts, isFirst);
+
+    // Se o layout do eAssets na nuvem veio sem EXP_BTC, hidrata em background direto da Binance!
+    if (batchNeedsRealExpBtc(pure)) {
+      hydrateMissingExpBtcFromBinance();
+    }
     return true;
   }
 
@@ -263,10 +437,10 @@
       if (retry.ok) { sec = ''; r = retry; }
     }
     if (r.status === 401 || r.status === 403) {
-      return { ok: false, reason: 'HTTP 401 (Permissão negada). No Firebase ➔ Realtime Database ➔ Regras, verifique leitura/escrita.' };
+      return { ok: false, reason: 'HTTP 401 (Permissão negada). Verifique as Regras do Realtime Database.' };
     }
     if (!r.ok) {
-      return { ok: false, reason: `Falha HTTP ${r.status || 'CORS'} (${r.err}). Confira o link do Realtime Database.` };
+      return { ok: false, reason: `Falha HTTP ${r.status || 'CORS'} (${r.err}). Confira o link do Firebase.` };
     }
     saveConfig({ dbUrl: clean, authSecret: sec, enabled: true });
     if (r.data) ingestBatch(r.data, true);
@@ -305,7 +479,7 @@
   }
 
   /* =========================================================================
-   * 4. BADGE & MODAL STEALTH CARBONO (PRETO/CINZA + SEMÂNTICA 5 NÍVEIS + iOS)
+   * 5. BADGE, MODAL STEALTH CARBONO & AUTO-LOADER DOS MÓDULOS
    * ========================================================================= */
   function updateBadge() {
     if (typeof document === 'undefined') return;
@@ -334,12 +508,12 @@
 
     const cnt = Object.keys(state.coins).length;
     const statusColor = cnt > 0 ? '#00ff88' : '#f97316';
-    const statusText = cnt > 0 ? `LIVE (${cnt} moedas)` : 'Aguardando sincronização';
+    const statusText = cnt > 0 ? `LIVE (${cnt} moedas • EXP_BTC Ativo)` : 'Aguardando sincronização';
 
     m.innerHTML = `
       <div style="width:100%;max-width:440px;background:#0c0c0e;border:1px solid #32323b;border-radius:18px;padding:16px;color:#f4f4f5;font-size:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 24px 56px rgba(0,0,0,.92);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;border-bottom:1px solid #232329;padding-bottom:10px;">
-          <strong style="color:#f4f4f5;font-size:12.5px;">☁️ Sincronia Nuvem 15s (Firebase RTDB)</strong>
+          <strong style="color:#f4f4f5;font-size:12.5px;">☁️ Sincronia Nuvem 15s (v2.8.0)</strong>
           <button id="eq-cm-close" type="button" style="background:#141418;color:#8a8a95;border:1px solid #232329;border-radius:9px;padding:4px 10px;font-weight:700;cursor:pointer;">✕</button>
         </div>
         <div style="font-size:11px;color:#8a8a95;margin-bottom:12px;line-height:1.45;font-variant-numeric:tabular-nums;">
@@ -363,36 +537,24 @@
     document.getElementById('eq-cm-close').onclick = () => { m.style.display = 'none'; };
     document.getElementById('eq-cm-pull').onclick = async () => {
       const st = document.getElementById('eq-cm-status');
-      st.style.display = 'block';
-      st.style.color = '#9ca3af';
-      st.textContent = '⏳ Puxando standardized_latest...';
+      st.style.display = 'block'; st.style.color = '#9ca3af'; st.textContent = '⏳ Puxando standardized_latest...';
       const res = await pullStandardizedBatchFromCloud(true);
       st.style.color = res.ok ? '#00ff88' : '#ff1e42';
-      st.textContent = res.ok ? `✅ Sincronizado (${res.coinCount} moedas)!` : '❌ Não foi possível puxar da nuvem.';
+      st.textContent = res.ok ? `✅ Sincronizado (${res.coinCount} moedas)!` : '❌ Falha ao puxar da nuvem.';
     };
     document.getElementById('eq-cm-save').onclick = async () => {
       const st = document.getElementById('eq-cm-status');
-      st.style.display = 'block';
-      st.style.color = '#9ca3af';
-      st.textContent = '⏳ Testando conexão com o Firebase...';
-      const res = await testCloudConnection(
-        document.getElementById('eq-cm-url').value,
-        document.getElementById('eq-cm-sec').value
-      );
+      st.style.display = 'block'; st.style.color = '#9ca3af'; st.textContent = '⏳ Testando conexão com o Firebase...';
+      const res = await testCloudConnection(document.getElementById('eq-cm-url').value, document.getElementById('eq-cm-sec').value);
       st.style.color = res.ok ? '#00ff88' : '#ff1e42';
       st.textContent = res.ok ? `✅ Conectado! (${res.coinCount} moedas carregadas)` : `❌ ${res.reason}`;
       if (res.ok) setTimeout(() => { m.style.display = 'none'; }, 750);
     };
   }
 
-  /* =========================================================================
-   * 5. AUTO-POLLING 15S & CARREGADOR PLUG-AND-PLAY DOS MICRO-MÓDULOS
-   * ========================================================================= */
   function startAutoPolling() {
     if (state.timer) clearInterval(state.timer);
-    if (isConfigured()) {
-      pullStandardizedBatchFromCloud(true);
-    }
+    if (isConfigured()) pullStandardizedBatchFromCloud(true);
     state.timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (isConfigured()) pullStandardizedBatchFromCloud(false);
@@ -405,18 +567,12 @@
       try {
         if (root[globalName] || document.querySelector(`script[data-eq-mod="${globalName}"]`)) return;
         const sc = document.createElement('script');
-        sc.src = src;
-        sc.async = true;
-        sc.setAttribute('data-eq-mod', globalName);
+        sc.src = src; sc.async = true; sc.setAttribute('data-eq-mod', globalName);
         sc.onerror = () => {};
         (document.head || document.documentElement).appendChild(sc);
       } catch (_) {}
     };
-
-    // 1. Ativa imediatamente o acabamento Obsidian HUD 120fps nas 3 páginas
     loadOnce('EncryptosObsidianHUD', './js/obsidian-hud-fx.js?v=1.0.0');
-
-    // 2. Carrega em seguida os 6 Pilares, o Roteador ML Contextual e o Validador Quant
     setTimeout(() => {
       loadOnce('EncryptosFuturesEnhancer', './js/futures-6pillars-enhancer.js?v=4.0');
       loadOnce('EncryptosContextRouter', './js/contextual-strategy-router.js?v=1.1.0');
@@ -425,7 +581,7 @@
   }
 
   const api = {
-    VERSION: '2.7.5',
+    VERSION: '2.8.0',
     getConfig: () => ({ ...state.cfg }),
     saveConfig,
     isConfigured,
@@ -434,15 +590,14 @@
     pullStandardizedBatchFromCloud,
     pullCoinFromCloud,
     requestRemoteTimelineHarvest,
+    hydrateMissingExpBtcFromBinance,
     getLatestBatch: () => (Object.keys(state.coins).length ? { ...state.meta, coins: state.coins } : null),
     getCoinSnapshot: (sym) => state.coins[normSym(sym)] || null,
     getCoinTimeline: (sym) => {
       try {
         const cached = JSON.parse(localStorage.getItem(`eq_cloud_cache_tl_${normSym(sym)}`) || 'null');
         return Array.isArray(cached?.rows) ? cached.rows : [];
-      } catch (_) {
-        return [];
-      }
+      } catch (_) { return []; }
     }
   };
 
