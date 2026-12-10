@@ -28,116 +28,452 @@
     maxCrowdedFunding: 0.00045, // Veto Long se Funding >= +0,045% (comprados lotados)
     defaultCapital: 10000,      // Banca base p/ dimensionamento determinístico
     riskPerTradeFrac: 0.005,    // 0,5% de risco máximo por operação
-    maxLeverageCap: 3.0,        // Teto nocional máximo padrão (ajustável pelo usuário)
-    leverage: 1,                // Alavancagem simulada (1x, 3x, 5x, 10x, 20x)
-    stopMode: 'STRUCTURAL',     // 'STRUCTURAL' | 'MARGIN_100' | 'FIXED_PCT'
-    stopFixedPct: 5.0,          // % de stop fixo no preço quando stopMode === 'FIXED_PCT'
-    beTriggerPct: 0,            // 0 = Auto Liq 1 | >0 = % subida p/ 0 a 0 (ex: 5) | -1 = Sem BE
+    maxLeverageCap: 3.0,        // Teto nocional máximo (3x a banca)
     dnaStorageKey: 'eq_tv_saved_dna_v1',
     panelMasterKey: 'eq_active_panel_strategy_v1',
     pendingOrderKey: 'eq5_pending_4d_order'
   });
 
   /* =========================================================================
-   * 5. MAPEAMENTO PÓS-ENTRADA (ESTRUTURA + LIQUIDEZ + STOP/BE CONFIGURÁVEL)
+   * 2. FUNÇÕES AUXILIARES & INDICADORES BASE (RESTAURADAS)
    * ========================================================================= */
-  function mapPostEntryWaveLevels(f, side, liveLiquidity = null, customCfg = null) {
-    const entry = f.close;
-    const cfg = customCfg ? { ...DEFAULT_CONFIG, ...customCfg } : DEFAULT_CONFIG;
-    const lev = Math.max(1, Number(cfg.leverage) || 1);
-    const stopMode = String(cfg.stopMode || 'STRUCTURAL').toUpperCase();
-    const beTriggerPct = Number(cfg.beTriggerPct ?? 0);
+  function normSym(raw) {
+    let s = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (s && !s.endsWith('USDT') && !s.endsWith('USDC')) s += 'USDT';
+    return s || 'BTCUSDT';
+  }
 
-    let risk = 0;
-    let stop = 0;
-    let stopTag = 'Estrutural';
+  function fmtPrice(p) {
+    if (!Number.isFinite(p) || p <= 0) return '--';
+    if (p >= 10000) return p.toFixed(1);
+    if (p >= 100) return p.toFixed(2);
+    if (p >= 1) return p.toFixed(3);
+    if (p >= 0.01) return p.toFixed(5);
+    return p.toFixed(6);
+  }
 
-    if (stopMode === 'MARGIN_100') {
-      // Stop 100% da margem isolada: em 10x equivale a ~10% no preço; em 5x equivale a ~20%
-      const marginDistFrac = Math.min(0.95, (100 / lev) / 100);
-      risk = entry * marginDistFrac;
-      stop = side === 'LONG' ? Math.max(entry * 0.01, entry - risk) : entry + risk;
-      stopTag = `Stop 100% (${lev}x • ${(marginDistFrac * 100).toFixed(1)}%)`;
-    } else if (stopMode === 'FIXED_PCT') {
-      const fixedFrac = Math.max(0.004, Math.min(0.95, (Number(cfg.stopFixedPct) || 5) / 100));
-      risk = entry * fixedFrac;
-      stop = side === 'LONG' ? Math.max(entry * 0.01, entry - risk) : entry + risk;
-      stopTag = `Stop Fixo ${(fixedFrac * 100).toFixed(1)}%`;
-    } else {
-      const minRisk = Math.max(f.atr * 0.58, entry * 0.0028);
-      // Quando sai da Região de Decisão, ancora o Stop de forma cirúrgica atrás da base/meio da caixa acumulada!
-      let baseAnchor = side === 'LONG' ? Math.min(f.low, f.low4) : Math.max(f.high, f.high4);
-      if (f.coiledFuel && Number.isFinite(f.decisionBoxLow) && Number.isFinite(f.decisionBoxHigh)) {
-        if (side === 'LONG' && f.decisionBoxLow < entry) {
-          const boxAnchor = f.decisionBoxWidthPct > 2.2 ? f.decisionBoxMid : f.decisionBoxLow;
-          baseAnchor = Math.max(baseAnchor, Math.min(f.low, boxAnchor));
-        } else if (side === 'SHORT' && f.decisionBoxHigh > entry) {
-          const boxAnchor = f.decisionBoxWidthPct > 2.2 ? f.decisionBoxMid : f.decisionBoxHigh;
-          baseAnchor = Math.min(baseAnchor, Math.max(f.high, boxAnchor));
-        }
+  function fmtUsd(v) {
+    if (!Number.isFinite(v)) return '--';
+    const abs = Math.abs(v);
+    const sign = v < 0 ? '-' : '';
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(0)}K`;
+    return `${sign}$${abs.toFixed(0)}`;
+  }
+
+  function calcEmaValues(values, period) {
+    if (!Array.isArray(values) || !values.length) return [];
+    const k = 2 / (period + 1);
+    const out = new Array(values.length);
+    let ema = values[0];
+    for (let i = 0; i < values.length; i++) {
+      ema = i === 0 ? values[i] : values[i] * k + ema * (1 - k);
+      out[i] = ema;
+    }
+    return out;
+  }
+
+  function calcRsiValues(closes, period = 14) {
+    const out = new Array(closes.length).fill(50);
+    if (!closes || closes.length < 2) return out;
+    let avgGain = 0;
+    let avgLoss = 0;
+    for (let i = 1; i < closes.length; i++) {
+      const diff = closes[i] - closes[i - 1];
+      const gain = diff > 0 ? diff : 0;
+      const loss = diff < 0 ? -diff : 0;
+      if (i <= period) {
+        avgGain = (avgGain * (i - 1) + gain) / i;
+        avgLoss = (avgLoss * (i - 1) + loss) / i;
+      } else {
+        avgGain = (avgGain * (period - 1) + gain) / period;
+        avgLoss = (avgLoss * (period - 1) + loss) / period;
       }
-      const rawStop = side === 'LONG' ? baseAnchor - f.atr * 0.18 : baseAnchor + f.atr * 0.18;
-      risk = Math.min(f.atr * 2.05, Math.max(minRisk, Math.abs(entry - rawStop)));
-      stop = side === 'LONG' ? entry - risk : entry + risk;
+      const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+      out[i] = Number((100 - 100 / (1 + rs)).toFixed(2));
+    }
+    return out;
+  }
+
+  function calcAtrValues(candles, period = 14) {
+    const out = new Array(candles.length).fill(0);
+    if (!candles || !candles.length) return out;
+    out[0] = Math.max(candles[0].high - candles[0].low, candles[0].close * 0.002);
+    for (let i = 1; i < candles.length; i++) {
+      const tr = Math.max(
+        candles[i].high - candles[i].low,
+        Math.abs(candles[i].high - candles[i - 1].close),
+        Math.abs(candles[i].low - candles[i - 1].close)
+      );
+      out[i] = i < period
+        ? ((out[i - 1] * (i - 1) + tr) / i)
+        : ((out[i - 1] * (period - 1) + tr) / period);
+    }
+    return out;
+  }
+
+  function readEassetsScalar(symObj, baseKey, tf) {
+    if (!symObj || typeof symObj !== 'object') return null;
+    if (baseKey.includes(':') && symObj[baseKey] !== undefined && symObj[baseKey] !== null) {
+      const raw = symObj[baseKey];
+      const last = Array.isArray(raw) ? raw[raw.length - 1] : raw;
+      const n = Number(last);
+      return Number.isFinite(n) ? n : null;
+    }
+    const tfMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1D', '1D': '1D' };
+    const mapped = tf ? (tfMap[tf] || tf) : null;
+    const candidates = mapped
+      ? [`${baseKey}:${mapped}`, `${baseKey}:${tf}`, `${baseKey}:5m`, `${baseKey}:1m`, `${baseKey}:4h`, baseKey]
+      : [baseKey, `${baseKey}:5m`, `${baseKey}:1m`, `${baseKey}:4h`];
+    for (const ck of candidates) {
+      if (symObj[ck] !== undefined && symObj[ck] !== null) {
+        const raw = symObj[ck];
+        const last = Array.isArray(raw) ? raw[raw.length - 1] : raw;
+        const n = Number(last);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Lê uma série numérica completa (ex.: 50 períodos do modo "full") do eAssets da moeda específica
+   */
+  function readEassetsSeries(symObj, baseKey, tf) {
+    if (!symObj || typeof symObj !== 'object') return [];
+    const tfMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1D', '1D': '1D' };
+    const mapped = tf ? (tfMap[tf] || tf) : null;
+    const candidates = baseKey.includes(':')
+      ? [baseKey]
+      : (mapped ? [`${baseKey}:${mapped}`, `${baseKey}:${tf}`, baseKey] : [baseKey]);
+
+    for (const ck of candidates) {
+      const raw = symObj[ck];
+      if (Array.isArray(raw) && raw.length > 0) {
+        const out = [];
+        for (let i = 0; i < raw.length; i++) {
+          const item = raw[i];
+          const v = Array.isArray(item) ? parseFloat(item[item.length - 1]) : parseFloat(item);
+          out.push(Number.isFinite(v) ? v : null);
+        }
+        if (out.some((x) => x !== null)) return out;
+      }
+    }
+    return [];
+  }
+
+  /**
+   * Converte texto bruto do Timeline do eAssets em linhas estruturadas minuto a minuto
+   */
+  function parseTimelineRawText(rawText) {
+    if (!rawText || typeof rawText !== 'string') return [];
+    const lines = rawText.split(/\r?\n/);
+    const rows = [];
+    const dtRe = /\b(20\d{2}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b/;
+    const parseShort = (tk) => {
+      if (!tk) return NaN;
+      const m = String(tk).trim().replace(/,/g, '').replace(/%/g, '').match(/^([+−-]?\d+(?:\.\d+)?)([kKmMbB])?$/);
+      if (!m) return NaN;
+      const n = parseFloat(m[1].replace('−', '-'));
+      const u = (m[2] || '').toLowerCase();
+      return u === 'b' ? n * 1e9 : u === 'm' ? n * 1e6 : u === 'k' ? n * 1e3 : n;
+    };
+
+    for (const ln of lines) {
+      const m = ln.match(dtRe);
+      if (!m) continue;
+      const dtStr = m[1];
+      const tsSec = Math.floor(new Date(dtStr.replace(/\//g, '-').replace(/\s+/, 'T')).getTime() / 1000);
+      if (!Number.isFinite(tsSec) || tsSec <= 0) continue;
+      const after = ln.slice(ln.indexOf(dtStr) + dtStr.length);
+      const chgM = after.match(/([+−-]?\d+(?:\.\d+)?)%/);
+      const chgPct = chgM ? parseFloat(chgM[1].replace('−', '-')) : 0;
+      const emaDir = /[⌃^▲↑]/.test(after) ? 1 : /[⌄∨▼↓]/.test(after) ? -1 : 0;
+      const tks = after.replace(/([+−-]?\d+(?:\.\d+)?)%/g, ' ').replace(/[⌃^▲↑⌄∨▼↓—–■▪]/g, ' ').trim().split(/\s+/);
+      const nums = tks.map((t) => ({ raw: t, val: parseShort(t) })).filter((x) => Number.isFinite(x.val));
+      if (nums.length < 6 || nums[0].val <= 0) continue;
+      const hasLvl = nums.length >= 7 && nums[2].val >= 1 && nums[2].val <= 20 && !/[kKmMbB]/.test(nums[2].raw);
+      const off = hasLvl ? 1 : 0;
+      rows.push({
+        time: tsSec,
+        price: nums[0].val,
+        chgPct,
+        emaDir,
+        trades: nums[1]?.val ?? 0,
+        trdLvl: hasLvl ? nums[2].val : 0,
+        trdMin: nums[2 + off]?.val ?? 0,
+        tps: nums[3 + off]?.val ?? 0,
+        rsi: nums[4 + off]?.val ?? 50,
+        exp: nums[5 + off]?.val ?? 0,
+        expBtc: nums[6 + off]?.val ?? 0,
+        rangeLvl: 0
+      });
+    }
+    return rows.sort((a, b) => a.time - b.time);
+  }
+
+  /**
+   * Isola e hidrata automaticamente os dados do eAssets e do Timeline EXCLUSIVOS da moeda analisada
+   * (Prioriza ctx -> Memória Ao Vivo EncryptosCloudSync 15s -> Cache Local Firebase)
+   */
+  function resolveCoinExternalFeeds(symbol, ctx = {}) {
+    const cleanSym = normSym(symbol);
+    let coinEas = null;
+    let fromCloudEas = false;
+
+    // 1. Resolve snapshot do eAssets específico da moeda (ctx direto ou Alimentação Automática da Nuvem 15s!)
+    const rawEas = ctx.eassetsSnapshot || ctx.eassetsMap || null;
+    if (rawEas && typeof rawEas === 'object') {
+      const root = (rawEas.data && typeof rawEas.data === 'object' && !Array.isArray(rawEas.data)) ? rawEas.data : rawEas;
+      if (root[cleanSym] && typeof root[cleanSym] === 'object') {
+        coinEas = root[cleanSym];
+      } else {
+        const keys = Object.keys(rawEas);
+        const looksLikeSingleCoin = keys.some((k) => /^(price|oi|lsr|rsi|exp|trades_second|ema_trend|range_level)/i.test(k));
+        if (looksLikeSingleCoin) coinEas = rawEas;
+      }
     }
 
-    const refStep = stopMode === 'STRUCTURAL' ? risk : Math.max(f.atr * 1.15, entry * 0.025);
-    const walls = liveLiquidity?.walls || [];
-    const eqhEql = liveLiquidity?.eqhEql || null;
-    const candidates = [];
-
-    if (side === 'LONG') {
-      for (const p of f.poolsAbove || []) {
-        if (p > entry + refStep * 1.15) candidates.push({ price: p, label: 'Topo/Stops', usd: 0 });
+    if (!coinEas && typeof globalThis !== 'undefined') {
+      const liveCloudCoin =
+        globalThis.EncryptosCloudSync?.getCoinSnapshot?.(cleanSym) ||
+        globalThis.__ENCRYPTOS_CLOUD_LATEST__?.coins?.[cleanSym] ||
+        null;
+      if (liveCloudCoin && typeof liveCloudCoin === 'object') {
+        coinEas = liveCloudCoin;
+        fromCloudEas = true;
       }
-      for (const w of walls) {
-        if (w.side === 'ASK' && w.price > entry + refStep * 1.15) {
-          candidates.push({ price: w.price, label: `Parede ${w.mkt || 'BOOK'}`, usd: w.usd || 0 });
-        }
-      }
-      if (eqhEql?.eqHigh && eqhEql.eqHigh > entry + refStep * 1.15) {
-        candidates.push({ price: eqhEql.eqHigh, label: `EQH (${eqhEql.eqHighTouches}x)`, usd: 0 });
-      }
-      candidates.sort((a, b) => a.price - b.price);
-    } else {
-      for (const p of f.poolsBelow || []) {
-        if (p < entry - refStep * 1.15) candidates.push({ price: p, label: 'Fundo/Stops', usd: 0 });
-      }
-      for (const w of walls) {
-        if (w.side === 'BID' && w.price < entry - refStep * 1.15) {
-          candidates.push({ price: w.price, label: `Parede ${w.mkt || 'BOOK'}`, usd: w.usd || 0 });
-        }
-      }
-      if (eqhEql?.eqLow && eqhEql.eqLow < entry - refStep * 1.15) {
-        candidates.push({ price: eqhEql.eqLow, label: `EQL (${eqhEql.eqLowTouches}x)`, usd: 0 });
-      }
-      candidates.sort((a, b) => b.price - a.price);
     }
 
-    let liq1 = 0;
-    let liq1Label = '';
-    if (beTriggerPct > 0) {
-      const beFrac = beTriggerPct / 100;
-      liq1 = side === 'LONG' ? entry * (1 + beFrac) : entry * (1 - beFrac);
-      liq1Label = `+${beTriggerPct}% (Trava 0 a 0)`;
-    } else {
-      const c1 = candidates.find((c) => Math.abs(c.price - entry) >= refStep * 1.30 && Math.abs(c.price - entry) <= refStep * 2.4);
-      liq1 = c1 ? c1.price : (side === 'LONG' ? entry + refStep * 1.55 : entry - refStep * 1.55);
-      liq1Label = c1 ? (c1.usd ? `${c1.label} ${fmtUsd(c1.usd)}` : c1.label) : '1.55R (25% + BE)';
+    if (!coinEas && typeof localStorage !== 'undefined') {
+      try {
+        const latestBatch = JSON.parse(localStorage.getItem('eq_cloud_standardized_latest_v1') || 'null');
+        if (latestBatch?.coins?.[cleanSym]) {
+          coinEas = latestBatch.coins[cleanSym];
+          fromCloudEas = true;
+        } else {
+          const singleCoin = JSON.parse(localStorage.getItem(`eq_cloud_cache_coin_${cleanSym}`) || 'null');
+          if (singleCoin?.data) {
+            coinEas = singleCoin.data;
+            fromCloudEas = true;
+          }
+        }
+      } catch (_) {}
     }
 
-    const c2 = candidates.find((c) => Math.abs(c.price - entry) >= Math.max(refStep * 2.5, Math.abs(liq1 - entry) * 1.65) && Math.abs(c.price - entry) <= refStep * 5.8);
-    const liq2 = c2 ? c2.price : (side === 'LONG' ? Math.max(liq1 * 1.045, entry + refStep * 3.25) : Math.min(liq1 * 0.955, entry - refStep * 3.25));
-    const liq2Label = c2 ? (c2.usd ? `${c2.label} ${fmtUsd(c2.usd)}` : c2.label) : 'Parcial 2 (Expansão)';
+    // 2. Resolve linhas do Timeline específicas da moeda (ctx -> Nuvem 1m -> cache local do AutoBridge)
+    let rawTlRows = [];
+    let fromCloudTl = false;
+    if (Array.isArray(ctx.timelineRows) && ctx.timelineRows.length) {
+      rawTlRows = ctx.timelineRows;
+    } else if (ctx.timelinePack && normSym(ctx.timelinePack.symbol || cleanSym) === cleanSym && Array.isArray(ctx.timelinePack.rows)) {
+      rawTlRows = ctx.timelinePack.rows;
+    } else if (typeof ctx.timelineText === 'string' && ctx.timelineText.trim().length > 20) {
+      rawTlRows = parseTimelineRawText(ctx.timelineText);
+    } else {
+      if (typeof globalThis !== 'undefined' && typeof globalThis.EncryptosCloudSync?.getCoinTimeline === 'function') {
+        const cloudTl = globalThis.EncryptosCloudSync.getCoinTimeline(cleanSym);
+        if (Array.isArray(cloudTl) && cloudTl.length) {
+          rawTlRows = cloudTl;
+          fromCloudTl = true;
+        }
+      }
+      if (!rawTlRows.length && typeof localStorage !== 'undefined') {
+        for (const lsKey of [`eq_cloud_cache_tl_${cleanSym}`, 'eq10_eas_timeline', 'eq94_eas_timeline_ev']) {
+          try {
+            const saved = JSON.parse(localStorage.getItem(lsKey) || 'null');
+            if (saved && normSym(saved.symbol || cleanSym) === cleanSym && Array.isArray(saved.rows) && saved.rows.length) {
+              rawTlRows = saved.rows;
+              if (lsKey.startsWith('eq_cloud_')) fromCloudTl = true;
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+    }
 
-    const megaWalls = candidates.filter((c) => Math.abs(c.price - entry) >= Math.max(refStep * 5.3, Math.abs(liq2 - entry) * 1.45));
-    const biggestWall = megaWalls.sort((a, b) => (b.usd - a.usd) || (Math.abs(b.price - entry) - Math.abs(a.price - entry)))[0];
-    const target = biggestWall ? biggestWall.price : (side === 'LONG' ? Math.max(liq2 * 1.09, entry + refStep * 7.0) : Math.min(liq2 * 0.91, entry - refStep * 7.0));
-    const maxLabel = biggestWall ? (biggestWall.usd ? `Mega ${fmtUsd(biggestWall.usd)}` : 'Pool Macro') : 'Surf Onda Máxima';
+    // Deduplica e ordena cronologicamente o Timeline da moeda
+    const dedupTl = new Map();
+    for (const r of rawTlRows) {
+      if (!r || !Number.isFinite(Number(r.time))) continue;
+      const tSec = Number(r.time) > 1e11 ? Math.floor(Number(r.time) / 1000) : Math.floor(Number(r.time));
+      dedupTl.set(tSec, {
+        time: tSec,
+        price: Number(r.price) || 0,
+        chgPct: Number(r.chgPct ?? 0),
+        emaDir: Number(r.emaDir ?? 0),
+        trades: Number(r.trades ?? 0),
+        trdLvl: Number(r.trdLvl ?? 0),
+        trdMin: Number(r.trdMin ?? 0),
+        tps: Number(r.tps ?? r.trades_second ?? 0),
+        rsi: Number.isFinite(Number(r.rsi)) ? Number(r.rsi) : null,
+        exp: Number.isFinite(Number(r.exp)) ? Number(r.exp) : null,
+        expBtc: Number.isFinite(Number(r.expBtc ?? r.exp_btc)) ? Number(r.expBtc ?? r.exp_btc) : null,
+        rangeLvl: Number(r.rangeLvl ?? r.range_level ?? 0)
+      });
+    }
+    const timelineRows = Array.from(dedupTl.values()).sort((a, b) => a.time - b.time);
+
+    // 3. Extrai Contexto Multi-Timeframe (MTF) completo do eAssets (1m, 5m, 15m, 30m, 1h, 4h, 1D)
+    const isBtc = cleanSym === 'BTCUSDT';
+    const cloudHistory = Array.isArray(coinEas?.__cloudHistory) ? coinEas.__cloudHistory : [];
+    const tps1mVal = readEassetsScalar(coinEas, 'trades_second', '1m');
+    const tps5mVal = readEassetsScalar(coinEas, 'trades_second', '5m');
+    const tps30mVal = readEassetsScalar(coinEas, 'trades_second', '30m');
+    const trdMin1mVal = readEassetsScalar(coinEas, 'trades_minute', '1m');
+    const trdMin30mVal = readEassetsScalar(coinEas, 'trades_minute', '30m');
+
+    let easTpsAccelRatio = null;
+    if (tps1mVal !== null && (tps30mVal !== null || tps5mVal !== null)) {
+      const baseTpsRef = Math.max(0.25, (tps30mVal !== null && tps30mVal > 0) ? tps30mVal : (tps5mVal || tps1mVal));
+      easTpsAccelRatio = Number((tps1mVal / baseTpsRef).toFixed(2));
+    } else if (trdMin1mVal !== null && trdMin30mVal !== null && trdMin30mVal > 0) {
+      easTpsAccelRatio = Number((trdMin1mVal / trdMin30mVal).toFixed(2));
+    }
+
+    const mtf = {
+      hasEassets: Boolean(coinEas),
+      fromCloud: Boolean(fromCloudEas || fromCloudTl),
+      cloudTicks: cloudHistory.length,
+      hasTimeline: timelineRows.length > 0,
+      timelineCount: timelineRows.length,
+      exp1m: readEassetsScalar(coinEas, 'exp', '1m'),
+      exp5m: readEassetsScalar(coinEas, 'exp', '5m'),
+      exp15m: readEassetsScalar(coinEas, 'exp', '15m'),
+      exp1h: readEassetsScalar(coinEas, 'exp', '1h'),
+      exp4h: readEassetsScalar(coinEas, 'exp', '4h'),
+      expBtc1m: readEassetsScalar(coinEas, 'exp_btc', '1m'),
+      expBtc5m: readEassetsScalar(coinEas, 'exp_btc', '5m'),
+      expBtc15m: readEassetsScalar(coinEas, 'exp_btc', '15m'),
+      expBtc1h: readEassetsScalar(coinEas, 'exp_btc', '1h'),
+      expBtc4h: readEassetsScalar(coinEas, 'exp_btc', '4h'),
+      ema1h: readEassetsScalar(coinEas, 'ema_trend', '1h'),
+      ema4h: readEassetsScalar(coinEas, 'ema_trend', '4h'),
+      oiTrend5m: readEassetsScalar(coinEas, 'oi_trend', '5m'),
+      oiTrend4h: readEassetsScalar(coinEas, 'oi_trend', '4h'),
+      lsr5m: readEassetsScalar(coinEas, 'lsr', '5m'),
+      lsrTrend5m: readEassetsScalar(coinEas, 'lsr_trend', '5m'),
+      lsrTrend4h: readEassetsScalar(coinEas, 'lsr_trend', '4h'),
+      tps1m: tps1mVal,
+      tps5m: tps5mVal,
+      tps30m: tps30mVal,
+      easTpsAccelRatio,
+      trdLvl1m: readEassetsScalar(coinEas, 'trades_level', '1m'),
+      range15m: readEassetsScalar(coinEas, 'range_level', '15m'),
+      range1h: readEassetsScalar(coinEas, 'range_level', '1h'),
+      range4h: readEassetsScalar(coinEas, 'range_level', '4h'),
+      mtfBullAligned: false,
+      mtfBearAligned: false
+    };
+
+    if (coinEas) {
+      const rsBull = isBtc
+        ? ((mtf.exp1h ?? mtf.exp15m ?? 0) > 0 && (mtf.exp4h ?? 0) >= -1)
+        : ((mtf.expBtc5m ?? 0) > 0 && (mtf.expBtc15m ?? 0) >= 0 && ((mtf.expBtc1h ?? 0) > 0 || (mtf.expBtc4h ?? 0) > 0));
+      const derivBull = ((mtf.oiTrend5m ?? 0) > 0 || (mtf.oiTrend4h ?? 0) > 1.5) && ((mtf.lsrTrend5m ?? 0) <= 0 || (mtf.lsrTrend4h ?? 0) < -2);
+      mtf.mtfBullAligned = Boolean(rsBull && derivBull);
+
+      const rsBear = isBtc
+        ? ((mtf.exp1h ?? mtf.exp15m ?? 0) < 0 && (mtf.exp4h ?? 0) <= 1)
+        : ((mtf.expBtc5m ?? 0) < 0 && (mtf.expBtc15m ?? 0) <= 0 && ((mtf.expBtc1h ?? 0) < 0 || (mtf.expBtc4h ?? 0) < 0));
+      const derivBear = ((mtf.lsr5m ?? 0) >= 1.85 || (mtf.lsrTrend5m ?? 0) > 0 || (mtf.oiTrend5m ?? 0) < -0.5);
+      mtf.mtfBearAligned = Boolean(rsBear && derivBear);
+    }
+
+    return { coinEas, timelineRows, cloudHistory, mtf };
+  }
+
+  /**
+   * Agrega todos os minutos do Timeline que caem dentro da janela [barStart, barEnd) de um candle (1m, 5m, 15m, 1h, 4h)
+   */
+  function aggregateTimelineWindow(tlRows, startPtr, barStart, barEnd, isBtc) {
+    let ptr = startPtr;
+    while (ptr < tlRows.length && tlRows[ptr].time < barStart - 30) ptr++;
+    if (ptr >= tlRows.length || tlRows[ptr].time >= barEnd) {
+      return { nextPtr: ptr, matched: null };
+    }
+
+    const bucket = [];
+    let scan = ptr;
+    while (scan < tlRows.length && tlRows[scan].time < barEnd) {
+      if (tlRows[scan].time >= barStart - 30) bucket.push(tlRows[scan]);
+      scan++;
+    }
+    if (!bucket.length) return { nextPtr: ptr, matched: null };
+
+    const first = bucket[0];
+    const last = bucket[bucket.length - 1];
+    let maxTps = 0, sumTps = 0, maxTrdLvl = 0, maxRangeLvl = 0;
+    let hadQuietMinute = false, hadBullMinuteBefore = false;
+
+    for (let k = 0; k < bucket.length; k++) {
+      const r = bucket[k];
+      if (r.tps > maxTps) maxTps = r.tps;
+      sumTps += r.tps;
+      if (r.trdLvl > maxTrdLvl) maxTrdLvl = r.trdLvl;
+      if (r.rangeLvl > maxRangeLvl) maxRangeLvl = r.rangeLvl;
+      if ((r.exp !== null && r.exp <= 1.2) || (!isBtc && r.expBtc !== null && r.expBtc <= 1.2) || r.emaDir <= 0) {
+        hadQuietMinute = true;
+      }
+      if ((r.exp !== null && r.exp >= -1.2) || (!isBtc && r.expBtc !== null && r.expBtc >= -1.2) || r.emaDir >= 0) {
+        hadBullMinuteBefore = true;
+      }
+    }
+
+    // Olha também até 4 minutos do Timeline imediatamente anteriores à abertura da vela para detectar a transição 1m
+    for (let p = Math.max(0, ptr - 4); p < ptr; p++) {
+      const pr = tlRows[p];
+      if (barStart - pr.time <= 360) {
+        if (pr.rangeLvl > maxRangeLvl) maxRangeLvl = pr.rangeLvl;
+        if ((pr.exp !== null && pr.exp <= 1.0) || (!isBtc && pr.expBtc !== null && pr.expBtc <= 1.0) || pr.emaDir <= 0) {
+          hadQuietMinute = true;
+        }
+        if ((pr.exp !== null && pr.exp >= -1.0) || (!isBtc && pr.expBtc !== null && pr.expBtc >= -1.0) || pr.emaDir >= 0) {
+          hadBullMinuteBefore = true;
+        }
+      }
+    }
+
+    const avgTps = sumTps / bucket.length;
+    const effectiveTps = Number((maxTps * 0.65 + avgTps * 0.35).toFixed(2));
+    const endExp = last.exp;
+    const endExpBtc = last.expBtc;
+    const endRsi = last.rsi;
+
+    const tlFlipBull = Boolean(
+      hadQuietMinute &&
+      endExp !== null && endExp > 0 &&
+      (isBtc || (endExpBtc !== null && endExpBtc > 0)) &&
+      (last.emaDir > 0 || (endExp >= 4 && (isBtc || endExpBtc >= 2))) &&
+      (maxTrdLvl >= 1 || maxTps >= Math.max(4, first.tps * 1.35)) &&
+      (endRsi === null || (endRsi >= 52 && endRsi <= 76))
+    );
+
+    const tlFlipBear = Boolean(
+      hadBullMinuteBefore &&
+      endExp !== null && endExp < 0 &&
+      (isBtc || (endExpBtc !== null && endExpBtc < 0)) &&
+      (last.emaDir < 0 || (endExp <= -4 && (isBtc || endExpBtc <= -2))) &&
+      (maxTrdLvl >= 1 || maxTps >= Math.max(4, first.tps * 1.35)) &&
+      (endRsi === null || (endRsi <= 48 && endRsi >= 24))
+    );
 
     return {
-      entry, stop, risk, liq1, liq1Label, liq2, liq2Label, target, maxLabel,
-      leverage: lev, stopMode, stopTag, beTriggerPct
+      nextPtr: scan,
+      matched: {
+        minutesCount: bucket.length,
+        tps: effectiveTps,
+        maxTps,
+        trdLvl: maxTrdLvl,
+        emaDir: last.emaDir,
+        rsi: endRsi,
+        exp: endExp,
+        expBtc: endExpBtc,
+        rangeLvl: maxRangeLvl,
+        tlFlipBull,
+        tlFlipBear
+      }
     };
   }
 
@@ -1282,21 +1618,21 @@
         if (!side) return null;
         for (let i = 0; i < gates.length; i++) {
           if (!gates[i].test(f, side)) return null;
-      calcLevels: (f, side, liveLiq, customCfg) => mapPostEntryWaveLevels(f, side, liveLiq, customCfg)
+        }
+        return side;
+      },
+      calcLevels: (f, side, liveLiq) => mapPostEntryWaveLevels(f, side, liveLiq)
     };
   }
 
   /* =========================================================================
-   * 6. SIMULADOR VELA A VELA v3.9.5 (ALAVANCAGEM + STOP 100% + BE +5% + MULTI-SURF)
+   * 6. SIMULADOR VELA A VELA v3.9 (ALTA ASSERTIVIDADE + MULTI-SURF POR MOEDA)
    * ========================================================================= */
   function simulateStrategy(strategy, features, customCfg = {}) {
     const cfg = { ...DEFAULT_CONFIG, ...customCfg };
     const surfMode = strategy.surfMode || 'MEGA_WAVE_RUNNER';
     const isLiqStep = surfMode === 'LIQ_WYCKOFF_STEP';
     const isMegaRunner = surfMode === 'MEGA_WAVE_RUNNER' || isLiqStep;
-    const leverage = Math.max(1, Number(cfg.leverage) || 1);
-    const beTriggerPct = Number(cfg.beTriggerPct ?? 0);
-    const beEnabled = beTriggerPct >= 0;
     const oosSplitIdx = Math.floor(features.length * cfg.oosSplitRatio);
 
     const signals = [];
@@ -1313,9 +1649,8 @@
       const side = strategy.check(f);
       if (!side) continue;
 
-      const { entry, stop, risk, liq1, liq2, target } = strategy.calcLevels(f, side, null, cfg);
+      const { entry, stop, risk, liq1, liq2, target } = strategy.calcLevels(f, side, null);
       const beStopPrice = side === 'LONG' ? entry * 1.0018 : entry * 0.9982;
-      const moveRef = Math.max(f.atr * 1.15, entry * 0.012);
 
       let activeStop = stop;
       let hitLiq1 = false, hitLiq2 = false, hitLiq3 = false;
@@ -1330,7 +1665,7 @@
         const fut = features[k];
         if (fut.high > highestSinceEntry) highestSinceEntry = fut.high;
         if (fut.low < lowestSinceEntry) lowestSinceEntry = fut.low;
-        const favMoveR = side === 'LONG' ? (fut.high - entry) / Math.min(risk, moveRef * 2.2) : (entry - fut.low) / Math.min(risk, moveRef * 2.2);
+        const favMoveR = side === 'LONG' ? (fut.high - entry) / risk : (entry - fut.low) / risk;
 
         if (side === 'LONG') {
           if (fut.low <= activeStop) {
@@ -1339,10 +1674,9 @@
             outcome = realizedPctWeighted > 0.28 ? 'WIN' : (hitLiq1 ? 'BE' : 'LOSS');
             break;
           }
-          if (beEnabled && !hitLiq1 && fut.high >= liq1) {
+          if (!hitLiq1 && fut.high >= liq1) {
             hitLiq1 = true;
-            // Quando usuário escolhe BE fixo (ex: +5% no 0 a 0), mantém 100% ou 85% do lote surfando
-            const w1 = beTriggerPct > 0 ? 0.15 : (isLiqStep ? 0.15 : (isMegaRunner ? 0.20 : 0.25));
+            const w1 = isLiqStep ? 0.15 : (isMegaRunner ? 0.20 : 0.25);
             realizedPctWeighted += w1 * (((liq1 - entry) / entry) * 100);
             remainingWeight -= w1;
             if (beStopPrice > activeStop) activeStop = beStopPrice;
@@ -1368,6 +1702,7 @@
             }
 
             if (isLiqStep) {
+              // 1. Sobe o Stop em ESCADA somente APÓS cada limpeza de liquidez concluída (não violina no pullback!)
               if ((fut.wyckoffReaccumSweepLps || fut.wyckoffSpringBull) && fut.postSweepAnchorLow > entry) {
                 const stepStop = fut.postSweepAnchorLow - fut.atr * 0.16;
                 if (stepStop > activeStop && stepStop < fut.close) activeStop = stepStop;
@@ -1376,6 +1711,7 @@
                 const hlStep = fut.newPivotLow - fut.atr * 0.28;
                 if (hlStep > activeStop && hlStep < fut.close) activeStop = hlStep;
               }
+              // 2. Acabou a liquidez acima (Vácuo/UTAD): aperta o Stop imediatamente antes de voltar p/ limpar embaixo!
               if (favMoveR >= 2.8 && (fut.liquidityVacuumTop || fut.institutionalExhaustionTop)) {
                 if (favMoveR >= 5.5 && fut.close < fut.open) {
                   realizedPctWeighted += remainingWeight * (((fut.close - entry) / entry) * 100);
@@ -1385,12 +1721,14 @@
                 if (vacuumLock > activeStop && vacuumLock < fut.close) activeStop = vacuumLock;
               }
             } else if (isMegaRunner) {
+              // Checkpoint 3 no target (~7R): realiza mais 20% e deixa 40% LIVRES SEM TETO p/ surfar explosões de +30% a +100%!
               if (!hitLiq3 && fut.high >= target) {
                 hitLiq3 = true;
                 realizedPctWeighted += 0.20 * (((target - entry) / entry) * 100);
                 remainingWeight -= 0.20;
                 if (liq2 > activeStop) activeStop = liq2;
               }
+              // Saída Inteligente por Divergência Institucional de Topo (OI parou de subir / LSR subiu em RSI >= 79 após >= 5R)
               if ((favMoveR >= 5.0 && fut.institutionalExhaustionTop) || (favMoveR >= 7.5 && fut.rsi >= 83 && fut.close < fut.open && fut.upperWickPct >= 0.45)) {
                 realizedPctWeighted += remainingWeight * (((fut.close - entry) / entry) * 100);
                 remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
@@ -1404,10 +1742,12 @@
                 }
               }
             } else if (surfMode === 'CHANDELIER_CLIMAX') {
+              // Saída de Clímax: onda já esticou >= 4.2R, RSI > 79 e candle virou vendedor/rejeição no topo
               if (favMoveR >= 4.2 && fut.rsi >= 79 && (fut.close < fut.open || fut.upperWickPct >= 0.45)) {
                 realizedPctWeighted += remainingWeight * (((fut.close - entry) / entry) * 100);
                 remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
               }
+              // Chandelier Stop dinâmico + Pivô HL
               if (hitLiq2) {
                 const chandStop = highestSinceEntry - fut.atr * 2.25;
                 if (chandStop > activeStop && chandStop < fut.close) activeStop = chandStop;
@@ -1433,9 +1773,9 @@
             outcome = realizedPctWeighted > 0.28 ? 'WIN' : (hitLiq1 ? 'BE' : 'LOSS');
             break;
           }
-          if (beEnabled && !hitLiq1 && fut.low <= liq1) {
+          if (!hitLiq1 && fut.low <= liq1) {
             hitLiq1 = true;
-            const w1 = beTriggerPct > 0 ? 0.15 : (isMegaRunner ? 0.20 : 0.25);
+            const w1 = isMegaRunner ? 0.20 : 0.25;
             realizedPctWeighted += w1 * (((entry - liq1) / entry) * 100);
             remainingWeight -= w1;
             if (beStopPrice < activeStop) activeStop = beStopPrice;
@@ -1515,9 +1855,7 @@
         }
       }
 
-      const rawPricePct = Number((realizedPctWeighted - cfg.totalCostPct).toFixed(2));
-      // Retorno ROE% na margem isolada com alavancagem escolhida (limitado a -100% no stop de margem)
-      const resultPct = Number(Math.max(-100, rawPricePct * leverage).toFixed(2));
+      const resultPct = Number((realizedPctWeighted - cfg.totalCostPct).toFixed(2));
       if (outcome !== 'OPEN') lastExitIdx = Math.max(i + 1, Math.min(exitIdx, i + 18));
 
       if (outcome === 'WIN') {
@@ -1563,9 +1901,7 @@
         liq1,
         liq2,
         target,
-        leverage,
         outcome,
-        rawPricePct,
         resultPct,
         featureSnap: f
       });
@@ -1617,9 +1953,6 @@
         maxWavePct: Number(maxWavePct.toFixed(2)),
         maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
         profitFactor,
-        leverage,
-        stopMode: cfg.stopMode,
-        beTriggerPct,
         rankScore
       }
     };
@@ -1649,7 +1982,7 @@
           isLongOnly: r.isLongOnly,
           tags: r.tags,
           check: r.check,
-          calcLevels: (f, side, liveLiq, customCfg) => mapPostEntryWaveLevels(f, side, liveLiq, customCfg)
+          calcLevels: (f, side, liveLiq) => mapPostEntryWaveLevels(f, side, liveLiq)
         });
       }
     }
@@ -1693,7 +2026,7 @@
     const directSide = stratResult.strategy.check(f);
     const mode = ctx.mode || 'IGNITION_LONG';
     const preferredSide = directSide || (mode === 'IGNITION_LONG' ? 'LONG' : (scoreLong >= f.ignitionScoreShort ? 'LONG' : 'SHORT'));
-    const mapped = stratResult.strategy.calcLevels(f, preferredSide, { walls: ctx.walls || [], eqhEql: ctx.eqhEql || null }, ctx.config);
+    const mapped = stratResult.strategy.calcLevels(f, preferredSide, { walls: ctx.walls || [], eqhEql: ctx.eqhEql || null });
 
     const planObj = {
       ...mapped,
@@ -1701,8 +2034,8 @@
       decisionBoxHigh: f.decisionBoxHigh,
       decisionBoxLow: f.decisionBoxLow,
       coilBars: f.coilDurationBars,
-      stopLabel: mapped.stopMode && mapped.stopMode !== 'STRUCTURAL' ? mapped.stopTag : stratResult.strategy.stopLabel,
-      rrLabel: `${mapped.maxLabel} (${((Math.abs(mapped.target - mapped.entry) / Math.max(1e-9, mapped.risk))).toFixed(1)}R)`
+      stopLabel: stratResult.strategy.stopLabel,
+      rrLabel: `${mapped.maxLabel} (${((Math.abs(mapped.target - mapped.entry) / mapped.risk)).toFixed(1)}R)`
     };
 
     // Diagnóstico claro do Estágio da Região de Decisão para o usuário
@@ -1934,9 +2267,8 @@
     if (!plan || !plan.entry || !plan.stop) return null;
     const costFrac = DEFAULT_CONFIG.totalCostPct / 100;
     const unitRisk = Math.abs(plan.entry - plan.stop) + plan.entry * costFrac;
-    const levCap = Math.max(DEFAULT_CONFIG.maxLeverageCap, Number(plan.leverage) || 1);
     const rawQty = (capital * DEFAULT_CONFIG.riskPerTradeFrac) / Math.max(1e-9, unitRisk);
-    const maxQtyByLev = (capital * levCap) / plan.entry;
+    const maxQtyByLev = (capital * DEFAULT_CONFIG.maxLeverageCap) / plan.entry;
     const qty = Math.min(rawQty, maxQtyByLev);
     const qtyFmt = plan.entry >= 100 ? qty.toFixed(3) : plan.entry >= 1 ? qty.toFixed(2) : qty.toFixed(0);
 
@@ -1949,9 +2281,6 @@
       liq1: Number(fmtPrice(plan.liq1)),
       liq2: Number(fmtPrice(plan.liq2)),
       target: Number(fmtPrice(plan.target)),
-      leverage: Number(plan.leverage) || 1,
-      stopMode: plan.stopMode || 'STRUCTURAL',
-      beTriggerPct: Number(plan.beTriggerPct ?? 0),
       qty: Number(qtyFmt),
       ts: Date.now()
     };
@@ -1963,11 +2292,11 @@
     } catch (_) {}
 
     const text = [
-      `🚀 PLANO IGNIÇÃO & SURF — ${payload.symbol} (${String(tf).toUpperCase()} • ${payload.leverage}x)`,
-      `Direção: ${plan.side} | Stop: ${plan.stopLabel || payload.stopMode} | Lote (0.5% risco): ${qtyFmt}`,
+      `🚀 PLANO IGNIÇÃO & SURF — ${payload.symbol} (${String(tf).toUpperCase()})`,
+      `Direção: ${plan.side} | Lote (0.5% risco pós-taxas): ${qtyFmt}`,
       `Entrada Início da Onda: $${fmtPrice(plan.entry)}`,
-      `Stop: $${fmtPrice(plan.stop)}`,
-      `Liq 1 / 0 a 0 (BE): $${fmtPrice(plan.liq1)} (${plan.liq1Label})`,
+      `Stop Estrutural: $${fmtPrice(plan.stop)}`,
+      `Liq 1 (25% + BE): $${fmtPrice(plan.liq1)} (${plan.liq1Label})`,
       `Liq 2 (Pool/Parede): $${fmtPrice(plan.liq2)} (${plan.liq2Label})`,
       `Surf Máximo: $${fmtPrice(plan.target)} (${plan.maxLabel})`
     ].join('\n');
@@ -2018,7 +2347,7 @@
   }
 
   return {
-    VERSION: '3.9.5',
+    VERSION: '3.9.0',
     DEFAULT_CONFIG,
     ATOMIC_GATES,
     parseTimelineRawText,
