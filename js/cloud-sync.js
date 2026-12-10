@@ -1,14 +1,16 @@
 /**
- * MOTOR DE NUVEM ULTRA-LEVE — js/cloud-sync.js (v2.7.4)
+ * MOTOR DE NUVEM ULTRA-LEVE — js/cloud-sync.js (v2.7.5)
  * Zero Build Step | 100% Safari iOS Ready | Stealth Carbono + Semântica 5 Níveis
  *
  * Responsabilidades:
  * 1. Sincronia automática 15s com Firebase RTDB (/encryptos_v5/standardized_latest.json).
- * 2. Busca e cache local de Timeline 1m por moeda + pedidos remotos (remote_queue).
- * 3. Modal nativo Stealth Carbono (inputs 16px sem auto-zoom no iPhone + safe-area).
- * 4. Auto-carregamento seguro (plug-and-play) de:
- *    - js/obsidian-hud-fx.js (Acabamento Obsidian HUD & Animações 120fps nas 3 telas)
+ * 2. Auto-derivação matemática de exp_btc (altExp - btcExp) quando omitido no layout do eAssets.
+ * 3. Busca e cache local de Timeline 1m por moeda + pedidos remotos (remote_queue).
+ * 4. Modal nativo Stealth Carbono (inputs 16px sem auto-zoom no iPhone + safe-area).
+ * 5. Auto-carregamento seguro (plug-and-play) nas 3 páginas:
+ *    - js/obsidian-hud-fx.js (Acabamento Obsidian HUD & Animações 120fps)
  *    - js/futures-6pillars-enhancer.js (Camada 6 Pilares, BTC Mestre & Liquidez 1.25R)
+ *    - js/contextual-strategy-router.js (ML Contextual & Roteador de Estratégias OOS+)
  *    - js/backtest-reality-validator.js (Validador Quant Top 0,1%)
  */
 (function (root) {
@@ -172,7 +174,7 @@
       if (!v || typeof v !== 'object') continue;
       const sym = normSym(k);
       if (sym.length < 5) continue;
-      pure[sym] = v;
+      pure[sym] = { ...v };
       const copy = { ...v };
       if (!Array.isArray(copy['trades_second:1m'])) {
         const live = numVal(copy['trades_second:1m'] ?? copy.trades_second);
@@ -180,6 +182,28 @@
         if (live !== null) copy['trades_second:1m'] = [base, base, base, base, live];
       }
       forScanner[sym] = copy;
+    }
+
+    // Auto-deriva exp_btc = exp(alt) - exp(BTC) somente quando omitido pelo layout do eAssets
+    const btcSnap = pure.BTCUSDT || null;
+    if (btcSnap) {
+      const tfs = ['1m', '5m', '15m', '30m', '1h', '4h', '1D'];
+      for (const [sym, obj] of Object.entries(pure)) {
+        if (sym === 'BTCUSDT') continue;
+        for (let i = 0; i < tfs.length; i++) {
+          const tf = tfs[i];
+          const ebKey = `exp_btc:${tf}`;
+          if (numVal(obj[ebKey]) === null) {
+            const altExp = numVal(obj[`exp:${tf}`]);
+            const btcExp = numVal(btcSnap[`exp:${tf}`]);
+            if (altExp !== null && btcExp !== null) {
+              const derived = Number((altExp - btcExp).toFixed(2));
+              obj[ebKey] = derived;
+              if (forScanner[sym]) forScanner[sym][ebKey] = derived;
+            }
+          }
+        }
+      }
     }
 
     const cnt = Object.keys(pure).length;
@@ -392,15 +416,16 @@
     // 1. Ativa imediatamente o acabamento Obsidian HUD 120fps nas 3 páginas
     loadOnce('EncryptosObsidianHUD', './js/obsidian-hud-fx.js?v=1.0.0');
 
-    // 2. Carrega em seguida a camada dos 6 Pilares e o Validador Quant Top 0,1%
+    // 2. Carrega em seguida os 6 Pilares, o Roteador ML Contextual e o Validador Quant
     setTimeout(() => {
       loadOnce('EncryptosFuturesEnhancer', './js/futures-6pillars-enhancer.js?v=4.0');
+      loadOnce('EncryptosContextRouter', './js/contextual-strategy-router.js?v=1.1.0');
       loadOnce('EncryptosRealityValidator', './js/backtest-reality-validator.js?v=1.0');
     }, 320);
   }
 
   const api = {
-    VERSION: '2.7.4',
+    VERSION: '2.7.5',
     getConfig: () => ({ ...state.cfg }),
     saveConfig,
     isConfigured,
