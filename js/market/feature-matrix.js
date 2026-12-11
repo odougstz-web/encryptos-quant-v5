@@ -26,7 +26,7 @@
   resolveCoinExternalFeeds,
   aggregateTimelineWindow
 }) {
-  'use strict';
+ 
 
   // Escala fractal causal: quantas barras do TF atual equivalem ao TF de Manutenção (Surf) e ao TF de Causa Macro
   const FRACTAL_SCALE = Object.freeze({
