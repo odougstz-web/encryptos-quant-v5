@@ -1,14 +1,13 @@
 /**
- * MOTOR DE NUVEM 500+ MOEDAS & SESSIONS — js/core/cloud-sync.js (v2.9.0)
+ * MOTOR DE NUVEM 500+ MOEDAS & SESSIONS — js/core/cloud-sync.js (v2.9.1 Modular)
  * Zero Build Step | 100% Safari iOS Ready | Stealth Carbono + Semântica 5 Níveis
  *
- * O que esta v2.9.0 entrega:
- * 1. Descompactador ultra-rápido (~2ms) da Matriz 500+ Moedas (encryptos.eassets.v2.matrix500)
- *    gerada pelo collector.js v5.0, hidratando os 33 indicadores + Memória Sessions + 4 Estágios.
- * 2. Fallback inteligente: caso o robô da nuvem ainda esteja no turno antigo (50 moedas) ou em JSON
- *    manual, calcula localmente os 4 Estágios e os contadores Sessions sem quebrar nada.
- * 3. Auto-Hidratador EXP_BTC com trava anti-ban (prioriza Top 48 moedas em estágio + moeda aberta).
- * 4. Catálogo público getStagesCatalog() + evento 'eq:stages-updated' + auto-loader p/ Passo 3.
+ * Correções cirúrgicas v2.9.1 (Dia 1 — Auditoria Modular):
+ * 1. Remove o auto-loader fantasma (radar-sessions-stages.js) que gerava erro 404 nas 3 telas
+ *    e evita injeção duplicada quando o script já estiver declarado no HTML.
+ * 2. Filtra chaves de metadados (manifest/schema/matrix) para nunca criar moedas falsas.
+ * 3. Força o recálculo de Score 4P e Estágios (preservando contadores Sessions da nuvem)
+ *    assim que o Auto-Hidratador preenche o EXP_BTC real via Binance.
  */
 (function (root) {
   'use strict';
@@ -19,6 +18,13 @@
   const EXP_CACHE_TTL_MS = 90000;
   const MAX_BINANCE_HYDRATE_COINS = 48;
   const MAX_RING_HISTORY = 30;
+
+  const SKIP_META_KEYS = new Set([
+    'manifest', 'timestamp', 'exchange', 'setup', 'mode', 'scope', 'symbols',
+    'limit', 'meta', 'metadata', 'schema', 'source', 'ts', 'coincount', 'format',
+    'matrix', 'coins', 'data', 'stagessummary', 'stagescatalog', 'sessionticks',
+    'updatediso', 'updatedat', 'version', 'count', 'total', 'ok', 'status'
+  ]);
 
   const state = {
     cfg: loadConfig(),
@@ -52,7 +58,7 @@
 
   function normSym(raw) {
     let s = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (s && !s.endsWith('USDT') && !s.endsWith('USDC')) s += 'USDT';
+    if (s && !/(USDT|USDC|BUSD|FDUSD)$/.test(s)) s += 'USDT';
     return s || 'BTCUSDT';
   }
 
@@ -183,7 +189,7 @@
   }
 
   /* =========================================================================
-   * 3. DESCOMPACTADOR DA MATRIZ 500+ MOEDAS + FALLBACK LOCAL SESSIONS/ESTÁGIOS
+   * 3. DESCOMPACTADOR DA MATRIZ 500+ MOEDAS + RECÁLCULO SESSIONS/ESTÁGIOS
    * ========================================================================= */
   function unpackMatrix500(matrixObj, curatedCoins) {
     const cols = Array.isArray(matrixObj?.cols) ? matrixObj.cols : null;
@@ -201,6 +207,7 @@
 
     const out = {};
     for (const [rawKey, arr] of Object.entries(rows)) {
+      if (SKIP_META_KEYS.has(String(rawKey || '').toLowerCase())) continue;
       if (!Array.isArray(arr) || !arr.length) continue;
       const sym = normSym(rawKey);
       if (sym.length < 5) continue;
@@ -255,7 +262,6 @@
         }
       };
 
-      // Preserva séries multi-velas das 64 moedas curadas caso presentes
       const cur = curatedCoins?.[sym];
       if (cur && typeof cur === 'object') {
         for (const [ck, cv] of Object.entries(cur)) {
@@ -268,9 +274,9 @@
     return Object.keys(out).length ? out : null;
   }
 
-  function enrichStageAndSessionFallback(sym, obj, updateTick = true) {
+  function enrichStageAndSessionFallback(sym, obj, updateTick = true, forceRecalc = false) {
     if (!obj || typeof obj !== 'object') return;
-    if (Number.isFinite(obj.__stage) && obj.__session && typeof obj.__session === 'object') return;
+    if (!forceRecalc && Number.isFinite(obj.__stage) && obj.__session && typeof obj.__session === 'object') return;
 
     const isBtc = sym === 'BTCUSDT';
     const eb5 = numVal(obj['exp_btc:5m'] ?? obj['exp_btc:1m'], 0);
@@ -290,14 +296,25 @@
     const maxTl = Math.max(numVal(obj['trades_level:1m'], 0), numVal(obj['trades_level:5m'], 0));
     const maxRng = Math.max(numVal(obj['range_level:5m'], 0), numVal(obj['range_level:15m'], 0), numVal(obj['range_level:1h'], 0), numVal(obj['range_level:4h'], 0));
 
-    const sess = state.localSessions.get(sym) || { hEb: 0, pkEb: 0, hOi: 0, hRng: 0, hHft: 0 };
-    if (!isBtc && updateTick) {
-      if (eb5 >= 1.6 || (eb15 >= 1.4 && eb1h > 0)) sess.hEb++;
-      if (eb5 > sess.pkEb) sess.pkEb = Number(eb5.toFixed(2));
-      if (oiTr5 > 0.25 && lsrTr5 < -0.20) sess.hOi++;
-      if (maxRng >= 4) sess.hRng++;
-      if (tpsR >= 1.40 || maxTl >= 2) sess.hHft++;
-      state.localSessions.set(sym, sess);
+    const baseSess = (obj.__session && typeof obj.__session === 'object')
+      ? {
+          hEb: Number(obj.__session.hEb || 0),
+          pkEb: Number(obj.__session.pkEb || 0),
+          hOi: Number(obj.__session.hOi || 0),
+          hRng: Number(obj.__session.hRng || 0),
+          hHft: Number(obj.__session.hHft || 0)
+        }
+      : (state.localSessions.get(sym) || { hEb: 0, pkEb: 0, hOi: 0, hRng: 0, hHft: 0 });
+
+    if (!isBtc && (updateTick || (forceRecalc && baseSess.hEb === 0 && eb5 >= 1.6))) {
+      if (eb5 >= 1.6 || (eb15 >= 1.4 && eb1h > 0)) baseSess.hEb++;
+      if (eb5 > baseSess.pkEb) baseSess.pkEb = Number(eb5.toFixed(2));
+      if (updateTick) {
+        if (oiTr5 > 0.25 && lsrTr5 < -0.20) baseSess.hOi++;
+        if (maxRng >= 4) baseSess.hRng++;
+        if (tpsR >= 1.40 || maxTl >= 2) baseSess.hHft++;
+      }
+      state.localSessions.set(sym, baseSess);
     }
 
     const p1 = Math.min(25, (oiTr5 > 0.3 ? 16 : oiTr5 > 0 ? 10 : 2) + (oiTr5 > 2 ? 6 : 0) + (oiTr4h > 2 ? 3 : 0));
@@ -307,14 +324,14 @@
     if (rsi5 > 74 || rsi15 > 76) p4 = Math.max(0, p4 - 16);
     const sc4p = Math.round(p1 + p2 + p3 + Math.min(25, p4));
 
-    const cooled = !isBtc && (sess.hEb >= 2 || sess.pkEb >= 2.8) && (eb1h > 0 || oiTr4h > 1.2) && rsi5 >= 36 && rsi5 <= 57 && tpsR <= 1.22;
+    const cooled = !isBtc && (baseSess.hEb >= 2 || baseSess.pkEb >= 2.8) && (eb1h > 0 || oiTr4h > 1.2) && rsi5 >= 36 && rsi5 <= 57 && tpsR <= 1.22;
     let stg = 0, stgSc = sc4p;
     if (!isBtc) {
-      const hasCause = maxRng >= 3 || sess.hRng >= 2 || sess.hEb >= 2;
+      const hasCause = maxRng >= 3 || baseSess.hRng >= 2 || baseSess.hEb >= 2;
       if (hasCause && (oiTr5 > 0 || oiTr4h > 1.5) && lsrTr5 <= 0 && (tpsR >= 1.28 || maxTl >= 1) && (e1 > 0 || e5 > 0) && eb5 > 0 && rsi5 >= 45 && rsi5 <= 65 && e5 < 9.5) {
         stg = 3; stgSc = Math.min(99, sc4p + (maxRng >= 4 ? 10 : 5));
       } else if (cooled) {
-        stg = 2; stgSc = Math.min(98, 54 + Math.min(20, sess.hEb * 3) + (maxRng >= 3 ? 8 : 0));
+        stg = 2; stgSc = Math.min(98, 54 + Math.min(20, baseSess.hEb * 3) + (maxRng >= 3 ? 8 : 0));
       } else if (maxRng >= 4 && rsi5 >= 38 && rsi5 <= 61 && Math.abs(e5) <= 4.5 && (oiTr5 >= 0 || oiTr4h > 1.0)) {
         stg = 1; stgSc = Math.min(96, 48 + maxRng * 6 + (oiTr5 > 0 ? 8 : 0));
       } else if ((sc4p >= 64 && (rsi5 > 65 || e5 >= 9.5)) || rsi5 >= 70 || e5 >= 12.0) {
@@ -325,7 +342,7 @@
     obj.__stage = stg;
     obj.__stageScore = stgSc;
     obj.__score4P = sc4p;
-    obj.__session = { ...sess, cooled };
+    obj.__session = { ...baseSess, cooled };
   }
 
   function rebuildStagesCatalog(coinsMap) {
@@ -405,6 +422,7 @@
   async function fetch5mKlines(sym) {
     const urls = [
       `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=5m&limit=48`,
+      `https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=5m&limit=48`,
       `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=5m&limit=48`
     ];
     for (let i = 0; i < urls.length; i++) {
@@ -479,8 +497,11 @@
       }
       if (state.coins.BTCUSDT) applyExpPack(state.coins.BTCUSDT, btcEntry.pack);
 
-      // Prioriza Top 48 moedas operacionais (evita HTTP 429 da Binance ao rodar 520+ moedas!)
-      const activeSym = normSym(typeof document !== 'undefined' ? (document.getElementById('sym-input')?.value || document.getElementById('reportSymbolSelect')?.value || '') : '');
+      const rawActive = typeof document !== 'undefined'
+        ? (document.getElementById('sym-input')?.value || document.getElementById('reportSymbolSelect')?.value || '')
+        : '';
+      const activeSym = rawActive ? normSym(rawActive) : '';
+
       const prioritySyms = allAlts.sort((a, b) => {
         if (a === activeSym) return -1;
         if (b === activeSym) return 1;
@@ -496,7 +517,7 @@
         const c = state.expCache.get(sym);
         if (c && now - c.ts <= EXP_CACHE_TTL_MS) {
           applyExpPack(state.coins[sym], c.pack);
-          enrichStageAndSessionFallback(sym, state.coins[sym], false);
+          enrichStageAndSessionFallback(sym, state.coins[sym], false, true);
           updated = true;
         } else toFetch.push(sym);
       }
@@ -510,7 +531,7 @@
           const pack = computeExpPackFrom5m(bars, btcEntry.byTime, false);
           state.expCache.set(sym, { ts: Date.now(), pack });
           applyExpPack(state.coins[sym], pack);
-          enrichStageAndSessionFallback(sym, state.coins[sym], false);
+          enrichStageAndSessionFallback(sym, state.coins[sym], false, true);
           updated = true;
         }
       }
@@ -596,7 +617,9 @@
       return false;
     }
 
-    const rawDict = (batch.coins && typeof batch.coins === 'object') ? batch.coins : (batch.data || {});
+    const rawDict = (batch.coins && typeof batch.coins === 'object' && !Array.isArray(batch.coins))
+      ? batch.coins
+      : ((batch.data && typeof batch.data === 'object' && !Array.isArray(batch.data)) ? batch.data : {});
     const unpacked500 = batch.matrix ? unpackMatrix500(batch.matrix, rawDict) : null;
     const sourceMap = unpacked500 || rawDict;
     if (!sourceMap || typeof sourceMap !== 'object' || Array.isArray(sourceMap)) return false;
@@ -606,14 +629,20 @@
     const btcSnap = sourceMap.BTCUSDT || state.expCache.get('BTCUSDT')?.pack || null;
 
     for (const [k, v] of Object.entries(sourceMap)) {
-      if (!v || typeof v !== 'object') continue;
+      if (SKIP_META_KEYS.has(String(k || '').toLowerCase())) continue;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const sym = normSym(k);
       if (sym.length < 5) continue;
-      const obj = { ...v };
+      const pCheck = numVal(v.price ?? v['price:1m'] ?? v['price:5m'], 0);
+      if (pCheck <= 0) continue;
 
-      // Aplica cache recente de EXP_BTC e derivação rápida contra BTCUSDT se necessário
+      const obj = { ...v };
       const cachedExp = state.expCache.get(sym);
-      if (cachedExp && now - cachedExp.ts <= EXP_CACHE_TTL_MS) applyExpPack(obj, cachedExp.pack);
+      let hadCachedExp = false;
+      if (cachedExp && now - cachedExp.ts <= EXP_CACHE_TTL_MS) {
+        applyExpPack(obj, cachedExp.pack);
+        hadCachedExp = true;
+      }
       if (btcSnap && sym !== 'BTCUSDT') {
         for (const tf of ['1m', '5m', '15m', '1h', '4h']) {
           const curEb = numVal(obj[`exp_btc:${tf}`]);
@@ -624,14 +653,15 @@
         }
       }
 
-      if (!unpacked500) enrichStageAndSessionFallback(sym, obj, true);
+      if (!unpacked500 || hadCachedExp) {
+        enrichStageAndSessionFallback(sym, obj, !unpacked500, hadCachedExp);
+      }
 
-      // Mantém buffer circular leve em RAM (OI/LSR/Preço) p/ o backtest-engine.js
       let ring = state.ringHistory.get(sym);
       if (!ring) { ring = []; state.ringHistory.set(sym, ring); }
       const lastTick = ring[ring.length - 1];
       if (!lastTick || ts > lastTick.ts) {
-        ring.push({ ts, oi: numVal(obj['oi:5m']), lsr: numVal(obj['lsr:5m']), price: numVal(obj.price ?? obj['price:1m']) });
+        ring.push({ ts, oi: numVal(obj['oi:5m']), lsr: numVal(obj['lsr:5m']), price: pCheck });
         if (ring.length > MAX_RING_HISTORY) ring.shift();
       }
       obj.__cloudHistory = ring;
@@ -655,7 +685,6 @@
       source: batch.source || 'Cloud500'
     };
 
-    // Grava no localStorage a matriz compacta (~55KB) em vez de 520 objetos verbosos (~500KB)
     const compactSave = batch.matrix
       ? { schema: batch.schema, source: batch.source, format: batch.format, ts, coinCount: cnt, sessionTicks: state.sessionTicks, stagesSummary: state.stagesSummary, matrix: batch.matrix, coins: rawDict }
       : { ...state.meta, coins: pure };
@@ -714,7 +743,7 @@
   }
 
   /* =========================================================================
-   * 6. BADGE, MODAL STEALTH CARBONO (COM TELEMETRIA 4 ESTÁGIOS) & AUTO-LOADER
+   * 6. BADGE, MODAL STEALTH CARBONO & AUTO-LOADER MODULAR SEM 404
    * ========================================================================= */
   function updateBadge() {
     if (typeof document === 'undefined') return;
@@ -746,7 +775,7 @@
     m.innerHTML = `
       <div style="width:100%;max-width:450px;background:#0c0c0e;border:1px solid #32323b;border-radius:18px;padding:16px;color:#f4f4f5;font-size:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 24px 56px rgba(0,0,0,.92);font-variant-numeric:tabular-nums;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;border-bottom:1px solid #232329;padding-bottom:10px;">
-          <strong style="color:#f4f4f5;font-size:12.5px;">☁️ Radar 500+ &amp; Sessions (v2.9.0)</strong>
+          <strong style="color:#f4f4f5;font-size:12.5px;">☁️ Radar 500+ &amp; Sessions (v2.9.1)</strong>
           <button id="eq-cm-close" type="button" style="background:#141418;color:#8a8a95;border:1px solid #232329;border-radius:9px;padding:4px 10px;font-weight:700;cursor:pointer;">✕</button>
         </div>
         <div style="font-size:11px;color:#8a8a95;margin-bottom:10px;">
@@ -804,16 +833,19 @@
     if (typeof document === 'undefined') return;
     const loadOnce = (globalName, src) => {
       try {
-        if (root[globalName] || document.querySelector(`script[data-eq-mod="${globalName}"]`)) return;
+        const fileBase = src.split('/').pop().split('?')[0];
+        if (root[globalName] || document.querySelector(`script[data-eq-mod="${globalName}"], script[src*="${fileBase}"]`)) return;
         const sc = document.createElement('script');
-        sc.src = src; sc.async = true; sc.setAttribute('data-eq-mod', globalName);
+        sc.src = src;
+        sc.async = true;
+        sc.setAttribute('data-eq-mod', globalName);
         sc.onerror = () => {};
         (document.head || document.documentElement).appendChild(sc);
       } catch (_) {}
     };
     loadOnce('EncryptosObsidianHUD', './js/ui/obsidian-hud-fx.js?v=1.1.0');
     setTimeout(() => {
-      loadOnce('EncryptosRadarStages', './js/radar-sessions-stages.js?v=1.0.0');
+      loadOnce('EncryptosRealML', './js/ml/ml-brain-bridge.js?v=2.1.1');
       loadOnce('EncryptosFuturesEnhancer', './js/strategy/futures-6pillars-enhancer.js?v=4.0');
       loadOnce('EncryptosContextRouter', './js/ml/contextual-strategy-router.js?v=1.1.0');
       loadOnce('EncryptosRealityValidator', './js/strategy/backtest-reality-validator.js?v=1.0');
@@ -821,7 +853,7 @@
   }
 
   const api = {
-    VERSION: '2.9.0',
+    VERSION: '2.9.1',
     getConfig: () => ({ ...state.cfg }),
     saveConfig,
     isConfigured,
@@ -831,6 +863,7 @@
     pullCoinFromCloud,
     requestRemoteTimelineHarvest,
     hydrateMissingExpBtcFromBinance,
+    unpackMatrix500,
     getStagesCatalog: () => state.stagesCatalog,
     getLatestBatch: () => (Object.keys(state.coins).length ? {
       ...state.meta,
