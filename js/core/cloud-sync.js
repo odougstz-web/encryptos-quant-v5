@@ -899,12 +899,3 @@
     else bootCloud();
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window);
-/* Auto-load do Motor Fractal MTF nas 3 páginas */
-(function () {
-  if (typeof document === 'undefined' || document.getElementById('eq5-fractal-mtf-loader')) return;
-  var s = document.createElement('script');
-  s.id = 'eq5-fractal-mtf-loader';
-  s.src = './js/strategy/fractal-mtf-engine.js?v=2.0.0';
-  s.defer = true;
-  (document.head || document.documentElement).appendChild(s);
-})();
