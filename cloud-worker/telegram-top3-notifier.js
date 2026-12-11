@@ -1,13 +1,19 @@
 /**
- * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER & ONLINE ML — cloud-worker/telegram-top3-notifier.js (v2.1.0)
+ * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — MOTOR REAL DA ENGINE + ML ONLINE
+ * Arquivo: cloud-worker/telegram-top3-notifier.js (v3.0.0)
  * Node.js 20 Puro (Zero Dependências Externas) • 24/7 Sidecar Daemon
- * - Modo Reversões & Surf de Ondas Longas: realiza 25% UMA ÚNICA VEZ ao subir bem (+20% ROE padrão)
- *   e trava os 75% restantes no 0x0 real pós-0,15% (sem stop escada sufocando o surf!)
- * - Escolha completa na nuvem: LONG_ONLY | SHORT_ONLY | BOTH (Env ou Firebase Hot-Reload)
- * - Teto de Stop Loss configurável (padrão 3.0%) + Janela de Surf até 24h + Alerta de Vácuo
- * - Histórico persistente em /encryptos_v5/telegram_cloud_state/history + ML Online (erros e acertos)
+ * - Carrega e executa a SUA engine real (js/strategy/backtest-engine.js + 8 módulos oficiais)
+ *   em sandbox VM seguro no Node.js — usando exatamente as mesmas regras Wyckoff, Ignição,
+ *   Reversões Spring/UTAD, OOS 30% e planos táticos do chart.html / backtest.html!
+ * - Modo Surf de Reversões: realiza 25% UMA ÚNICA VEZ (+20% ROE padrão) e deixa 75% livres no 0x0
+ * - Escolha completa na nuvem (LONG_ONLY | SHORT_ONLY | BOTH) com Hot-Reload via Firebase
+ * - Histórico persistente + Machine Learning Online (aprende com cada erro e acerto real)
  */
 'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -21,22 +27,24 @@ const SITE_BASE_URL = String(
   process.env.ENCRYPTOS_SITE_URL || 'https://odougstz-web.github.io/encryptos-quant-v5'
 ).trim().replace(/\/+$/, '');
 
-const POLL_SEC = Math.max(12, Number(process.env.TG_POLL_SEC || 20));
+const POLL_SEC = Math.max(15, Number(process.env.TG_POLL_SEC || 25));
 const MAX_RUN_MINUTES = Math.max(5, Number(process.env.MAX_RUN_MINUTES || 236));
 const ROUNDTRIP_COST = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
 
 const ENV_DEFAULTS = {
   sideMode: String(process.env.TG_SIDE_MODE || 'BOTH').toUpperCase(), // LONG_ONLY | SHORT_ONLY | BOTH
+  engineTf: String(process.env.TG_ENGINE_TF || '15m'), // 5m | 15m | 1h
+  engineCandlesLimit: Math.max(120, Math.min(400, Number(process.env.TG_ENGINE_CANDLES || 240))),
+  engineMaxCandidates: Math.max(3, Math.min(14, Number(process.env.TG_ENGINE_CANDIDATES || 8))),
+  requireOosPositive: String(process.env.TG_REQUIRE_OOS || 'true').toLowerCase() !== 'false',
+  minBacktestTrades: Math.max(1, Number(process.env.TG_MIN_BT_TRADES || 2)),
   enableReversals: String(process.env.TG_ENABLE_REVERSALS || 'true').toLowerCase() !== 'false',
-  minScoreLong: Number(process.env.TG_MIN_SCORE_LONG || process.env.TG_MIN_SCORE || 72),
-  minScoreShort: Number(process.env.TG_MIN_SCORE_SHORT || 78),
+  minScoreLong: Number(process.env.TG_MIN_SCORE_LONG || process.env.TG_MIN_SCORE || 68),
+  minScoreShort: Number(process.env.TG_MIN_SCORE_SHORT || 72),
   minOiTrend: Number(process.env.TG_MIN_OI_TREND || 5.5),
-  minTpsRatio: Number(process.env.TG_MIN_TPS_RATIO || 1.15),
-  minRangeLevel: Number(process.env.TG_MIN_RANGE_LEVEL || 0),
   maxStopPct: Math.max(0.8, Math.min(9.5, Number(process.env.TG_MAX_STOP_PCT || 3.0))),
   minStopPct: Math.max(0.4, Math.min(3.0, Number(process.env.TG_MIN_STOP_PCT || 1.0))),
   leverage: Math.max(1, Math.min(50, Number(process.env.TG_PRESET_LEVERAGE || 10))),
-  // Regra de Surf de Ondas: realiza 25% UMA vez ao subir bem (+20% ROE = +2% preço em 10x) e trava 75% no 0x0
   partialTakePct: Math.max(10, Math.min(50, Number(process.env.TG_PARTIAL_PCT || 25))),
   partialTriggerRoePct: Math.max(5, Number(process.env.TG_PARTIAL_ROE_PCT || 20)),
   maxHoldHours: Math.max(4, Math.min(72, Number(process.env.TG_MAX_HOLD_HOURS || 24))),
@@ -61,16 +69,32 @@ const FEATURE_NAMES = [
   'Salto_TPS_HFT',
   'Forca_vs_BTC',
   'RSI_Reversao',
-  'AntiTrap_Pavio',
-  'Regime_BTC'
+  'OOS_Engine',
+  'WinRate_Engine'
 ];
+
+const ENGINE_LOAD_ORDER = [
+  'js/ml/feature-vec16.js',
+  'js/ml/pattern-scorer.js',
+  'js/market/indicators.js',
+  'js/market/market-feeds.js',
+  'js/market/feature-matrix.js',
+  'js/strategy/surf-exit.js',
+  'js/strategy/wyckoff-catalog.js',
+  'js/strategy/backtest-engine.js',
+  'js/strategy/futures-6pillars-enhancer.js'
+];
+
+let CACHED_ENGINE = null;
+let CACHED_ENGINE_INFO = { loaded: false, version: 'N/A', files: [] };
+const KLINE_CACHE = new Map();
 
 /* =========================================================================
    1. UTILITÁRIOS PUROS (LOG, ESCAPE, FIREBASE REST & TELEGRAM API)
    ========================================================================= */
 function log(tag, msg) {
   const ts = new Date().toISOString().slice(11, 19);
-  console.log(`[${ts}] [TG-CLOUD:${tag}] ${msg}`);
+  console.log(`[${ts}] [TG-ENGINE:${tag}] ${msg}`);
 }
 
 function sleep(ms) {
@@ -125,6 +149,7 @@ function mergeRuntimeConfig(cloudCfg) {
   }
   const sm = String(merged.sideMode || 'BOTH').toUpperCase();
   merged.sideMode = ['LONG_ONLY', 'SHORT_ONLY', 'BOTH'].includes(sm) ? sm : 'BOTH';
+  merged.engineTf = ['5m', '15m', '1h'].includes(String(merged.engineTf)) ? String(merged.engineTf) : '15m';
   merged.maxStopPct = clamp(merged.maxStopPct, 0.8, 9.5);
   merged.minStopPct = clamp(merged.minStopPct, 0.4, merged.maxStopPct);
   merged.leverage = clamp(merged.leverage, 1, 50);
@@ -135,9 +160,9 @@ function mergeRuntimeConfig(cloudCfg) {
   return merged;
 }
 
-async function fbReq(path, method = 'GET', bodyObj = null) {
+async function fbReq(pathName, method = 'GET', bodyObj = null) {
   if (!FIREBASE_DB_URL.startsWith('https://')) return null;
-  const clean = String(path || '').replace(/^\/+/, '');
+  const clean = String(pathName || '').replace(/^\/+/, '');
   const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
   const url = `${FIREBASE_DB_URL}/encryptos_v5/${clean}.json${authQ}`;
   try {
@@ -166,10 +191,7 @@ async function resolveChatIdIfMissing() {
       for (let i = data.result.length - 1; i >= 0; i--) {
         const u = data.result[i];
         const chat = u?.message?.chat || u?.channel_post?.chat || u?.my_chat_member?.chat;
-        if (chat?.id) {
-          TELEGRAM_CHAT_ID = String(chat.id);
-          return TELEGRAM_CHAT_ID;
-        }
+        if (chat?.id) { TELEGRAM_CHAT_ID = String(chat.id); return TELEGRAM_CHAT_ID; }
       }
     }
   } catch (_) {}
@@ -180,7 +202,6 @@ async function sendTelegramHtml(htmlText) {
   if (!TELEGRAM_BOT_TOKEN) return { ok: false, reason: 'missing-token' };
   const chatId = await resolveChatIdIfMissing();
   if (!chatId) return { ok: false, reason: 'missing-chat-id' };
-
   try {
     const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
@@ -201,73 +222,263 @@ async function sendTelegramHtml(htmlText) {
 }
 
 /* =========================================================================
-   2. MACHINE LEARNING ONLINE SIMPLES E REAL (APRENDE COM ERROS E ACERTOS)
+   2. CARREGADOR REAL DA SUA ENGINE (js/strategy/backtest-engine.js EM NODE VM)
+   ========================================================================= */
+function findRepoRoot() {
+  const candidates = [
+    path.resolve(__dirname, '..'),
+    process.cwd(),
+    path.resolve(process.cwd(), '..')
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'js/strategy/backtest-engine.js'))) return dir;
+  }
+  return path.resolve(__dirname, '..');
+}
+
+function loadRealEncryptosEngine() {
+  if (CACHED_ENGINE) return CACHED_ENGINE;
+
+  const repoRoot = findRepoRoot();
+  const memStore = new Map();
+  const localStorageShim = {
+    getItem: (k) => (memStore.has(String(k)) ? memStore.get(String(k)) : null),
+    setItem: (k, v) => { memStore.set(String(k), String(v)); },
+    removeItem: (k) => { memStore.delete(String(k)); },
+    clear: () => { memStore.clear(); }
+  };
+
+  const sandbox = {
+    console,
+    Math,
+    Date,
+    JSON,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    RegExp,
+    Map,
+    Set,
+    Error,
+    TypeError,
+    RangeError,
+    Promise,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    localStorage: localStorageShim,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+    CustomEvent: function CustomEvent(type, init) { this.type = type; this.detail = init?.detail; },
+    document: undefined, // Impede auto-injeção de <script> DOM no Node.js
+    module: undefined,
+    exports: undefined
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const ctx = vm.createContext(sandbox);
+  const loadedFiles = [];
+
+  for (const relPath of ENGINE_LOAD_ORDER) {
+    const absPath = path.join(repoRoot, relPath);
+    if (!fs.existsSync(absPath)) continue;
+    try {
+      const src = fs.readFileSync(absPath, 'utf8');
+      vm.runInContext(src, ctx, { filename: relPath, timeout: 5000 });
+      loadedFiles.push(relPath);
+    } catch (err) {
+      log('LOAD-WARN', `Aviso ao carregar ${relPath}: ${err?.message || 'erro'}`);
+    }
+  }
+
+  const eng = sandbox.EncryptosBacktestEngine;
+  if (eng && typeof eng.runFullOptimization === 'function') {
+    CACHED_ENGINE = eng;
+    CACHED_ENGINE_INFO = {
+      loaded: true,
+      version: String(eng.VERSION || '5.0.0'),
+      files: loadedFiles
+    };
+    log('ENGINE-OK', `⚙️ Engine Real carregada v${CACHED_ENGINE_INFO.version} (${loadedFiles.length} módulos oficiais)!`);
+    return CACHED_ENGINE;
+  }
+
+  log('ENGINE-ERR', 'Não foi possível inicializar window.EncryptosBacktestEngine nos arquivos locais.');
+  return null;
+}
+
+/* =========================================================================
+   3. FEED DE CANDLES SEM BLOQUEIO HTTP 451 (BINANCE VISION + OKX + BYBIT)
+   ========================================================================= */
+async function fetchKlinesResilient(symbol, tf, limit) {
+  const sym = String(symbol || '').toUpperCase();
+  const cacheKey = `${sym}_${tf}_${limit}`;
+  const ttlMs = sym === 'BTCUSDT' ? 60000 : 45000;
+  const cached = KLINE_CACHE.get(cacheKey);
+  if (cached && (Date.now() - cached.ts < ttlMs)) return cached.rows;
+
+  let rows = [];
+
+  // 1. Binance Vision (sem geo-block nos runners US do GitHub Actions)
+  try {
+    const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${limit}`, {
+      signal: AbortSignal.timeout(7000)
+    });
+    if (r.ok) {
+      const arr = await r.json();
+      if (Array.isArray(arr) && arr.length >= 60) {
+        rows = arr.map((k) => ({
+          time: Math.floor(Number(k[0]) / 1000),
+          open: parseFloat(k[1]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[3]),
+          close: parseFloat(k[4]),
+          volume: parseFloat(k[5]),
+          quoteVolume: parseFloat(k[7]) || 0,
+          takerBuyVol: parseFloat(k[9]) || (parseFloat(k[5]) * (parseFloat(k[4]) >= parseFloat(k[1]) ? 0.56 : 0.44))
+        }));
+      }
+    }
+  } catch (_) {}
+
+  // 2. Fallback OKX Swap (microcaps exclusivas de Futuros)
+  if (rows.length < 60) {
+    try {
+      const base = sym.replace(/USDT$/, '');
+      const barMap = { '5m': '5m', '15m': '15m', '1h': '1H' };
+      const r = await fetch(`https://www.okx.com/api/v5/market/candles?instId=${base}-USDT-SWAP&bar=${barMap[tf] || '15m'}&limit=${Math.min(limit, 300)}`, {
+        signal: AbortSignal.timeout(7000)
+      });
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d?.data) && d.data.length >= 60) {
+          rows = d.data.slice().reverse().map((k) => {
+            const o = parseFloat(k[1]);
+            const h = parseFloat(k[2]);
+            const l = parseFloat(k[3]);
+            const c = parseFloat(k[4]);
+            const v = parseFloat(k[5]) || 1;
+            return {
+              time: Math.floor(Number(k[0]) / 1000),
+              open: o, high: h, low: l, close: c, volume: v,
+              quoteVolume: v * c,
+              takerBuyVol: v * (c >= o ? 0.56 : 0.44)
+            };
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3. Fallback Bybit Linear
+  if (rows.length < 60) {
+    try {
+      const ivMap = { '5m': '5', '15m': '15', '1h': '60' };
+      const r = await fetch(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${sym}&interval=${ivMap[tf] || '15'}&limit=${Math.min(limit, 200)}`, {
+        signal: AbortSignal.timeout(7000)
+      });
+      if (r.ok) {
+        const d = await r.json();
+        const list = d?.result?.list;
+        if (Array.isArray(list) && list.length >= 60) {
+          rows = list.slice().reverse().map((k) => {
+            const o = parseFloat(k[1]);
+            const h = parseFloat(k[2]);
+            const l = parseFloat(k[3]);
+            const c = parseFloat(k[4]);
+            const v = parseFloat(k[5]) || 1;
+            return {
+              time: Math.floor(Number(k[0]) / 1000),
+              open: o, high: h, low: l, close: c, volume: v,
+              quoteVolume: parseFloat(k[6]) || (v * c),
+              takerBuyVol: v * (c >= o ? 0.56 : 0.44)
+            };
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (rows.length >= 60) {
+    KLINE_CACHE.set(cacheKey, { ts: Date.now(), rows });
+    if (KLINE_CACHE.size > 60) {
+      const firstKey = KLINE_CACHE.keys().next().value;
+      KLINE_CACHE.delete(firstKey);
+    }
+  }
+  return rows;
+}
+
+/* =========================================================================
+   4. MACHINE LEARNING ONLINE SIMPLES E REAL (APRENDE COM ERROS E ACERTOS)
    ========================================================================= */
 function createDefaultSideModel() {
   return {
-    samples: 0,
-    wins: 0,
-    megaWins: 0,
-    losses: 0,
-    breakevens: 0,
-    lossStreak: 0,
-    totalRoePct: 0,
+    samples: 0, wins: 0, megaWins: 0, losses: 0, breakevens: 0, lossStreak: 0, totalRoePct: 0,
     bias: 0.15,
-    // Pesos causais [OI, LSR, Range, TPS, EXP_BTC, RSI/Reversão, Pavio, BTC]
-    weights: [0.55, 0.35, 0.40, 0.45, 0.45, 0.30, 0.35, 0.25],
+    weights: [0.55, 0.35, 0.40, 0.45, 0.45, 0.30, 0.50, 0.40],
     updatedAt: 0
   };
 }
 
 function ensureMlModel(raw) {
   const m = (raw && typeof raw === 'object') ? raw : {};
-  const normalizeSide = (s) => {
+  const norm = (s) => {
     const base = createDefaultSideModel();
     const out = Object.assign(base, s && typeof s === 'object' ? s : {});
-    if (!Array.isArray(out.weights) || out.weights.length !== FEATURE_NAMES.length) {
-      out.weights = base.weights.slice();
-    }
+    if (!Array.isArray(out.weights) || out.weights.length !== FEATURE_NAMES.length) out.weights = base.weights.slice();
     return out;
   };
   return {
-    version: '2.1.0',
+    version: '3.0.0',
     featureNames: FEATURE_NAMES,
-    long: normalizeSide(m.long),
-    short: normalizeSide(m.short),
+    long: norm(m.long),
+    short: norm(m.short),
     symbolMemory: (m.symbolMemory && typeof m.symbolMemory === 'object') ? m.symbolMemory : {}
   };
 }
 
-function buildFeatureVec8(cand, struct, btcCtx) {
-  const isLong = cand.side === 'LONG';
-  const fOi = isLong
-    ? clamp((cand.oi5 - 2.0) / 18.0, -1, 1)
-    : clamp((-cand.oi5 - 1.0) / 14.0, -1, 1);
+function buildFeatureVec8FromEngine(side, coinObj, stats) {
+  const isLong = side === 'LONG';
+  const oi5 = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, 0);
+  const lsrVal = numScalar(coinObj?.['lsr:5m'] ?? coinObj?.lsr, 1.0);
+  const lsr5 = numScalar(coinObj?.['lsr_trend:5m'] ?? coinObj?.lsr_trend, 0);
+  const rngMax = Math.max(
+    numScalar(coinObj?.['range_level:5m'], 0),
+    numScalar(coinObj?.['range_level:15m'], 0),
+    numScalar(coinObj?.['range_level:1h'], 0),
+    numScalar(coinObj?.['range_level:4h'], 0)
+  );
+  const tps1 = numScalar(coinObj?.['trades_second:1m'] ?? coinObj?.trades_second, 0);
+  const tps30 = numScalar(coinObj?.['trades_second:30m'] ?? coinObj?.['trades_second:5m'], 1);
+  const tpsRatio = tps1 > 0 ? tps1 / Math.max(0.5, tps30) : 1.0;
+  const eb5 = numScalar(coinObj?.['exp_btc:5m'] ?? coinObj?.exp_btc, 0);
+  const rsi5 = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 52);
 
+  const fOi = isLong ? clamp((oi5 - 2.0) / 18.0, -1, 1) : clamp((-oi5 - 1.0) / 14.0, -1, 1);
   const fLsr = isLong
-    ? clamp((-cand.lsr5 / 4.0) + (cand.lsrVal < 1.5 ? 0.25 : -0.25), -1, 1)
-    : clamp(((cand.lsrVal - 1.85) * 1.4) + (cand.lsr5 > 0 ? 0.25 : -0.15), -1, 1);
+    ? clamp((-lsr5 / 4.0) + (lsrVal < 1.5 ? 0.25 : -0.25), -1, 1)
+    : clamp(((lsrVal - 1.85) * 1.4) + (lsr5 > 0 ? 0.25 : -0.15), -1, 1);
+  const fRange = clamp((rngMax - 2.0) / 3.0, -0.5, 1);
+  const fTps = clamp((tpsRatio - 1.0) / 0.9, -0.5, 1);
+  const fExpBtc = isLong ? clamp(eb5 / 5.0, -1, 1) : clamp(-eb5 / 5.0, -1, 1);
+  const fRsi = isLong ? clamp(1.0 - Math.abs(rsi5 - 55) / 20.0, -1, 1) : clamp(1.0 - Math.abs(rsi5 - 48) / 20.0, -1, 1);
+  const fOos = clamp((Number(stats?.oosNetPct) || 0) / 15.0, -1, 1);
+  const fWr = clamp(((Number(stats?.winRate) || 50) - 50) / 40.0, -1, 1);
 
-  const fRange = clamp((cand.rangeMax - 2.0) / 3.0, -0.5, 1);
-  const fTps = clamp((cand.tpsRatio - 1.0) / 0.9, -0.5, 1);
-  const fExpBtc = isLong
-    ? clamp((cand.eb5 + cand.eb15) / 8.0, -1, 1)
-    : clamp(-(cand.eb5 + cand.eb15) / 8.0, -1, 1);
-
-  // Valoriza RSI saudável ou zona de reversão (fundo 32-50 no LONG / topo 55-76 no SHORT)
-  const fRsi = isLong
-    ? (cand.isReversal ? clamp((52 - cand.rsi5) / 20.0, -0.5, 1) : clamp(1.0 - Math.abs(cand.rsi5 - 56) / 18.0, -1, 1))
-    : (cand.isReversal ? clamp((cand.rsi5 - 48) / 24.0, -0.5, 1) : clamp(1.0 - Math.abs(cand.rsi5 - 46) / 18.0, -1, 1));
-
-  const wickBad = isLong ? (struct?.upperWickRatio ?? 0.2) : (struct?.lowerWickRatio ?? 0.2);
-  const wickGood = isLong ? (struct?.lowerWickRatio ?? 0.1) : (struct?.upperWickRatio ?? 0.1);
-  const fWick = clamp(((0.35 - wickBad) / 0.35) + (wickGood >= 0.30 ? 0.25 : 0), -1, 1);
-
-  const fBtc = isLong
-    ? (btcCtx.favorsLong ? 0.6 : -0.6)
-    : (btcCtx.favorsShort ? 0.6 : -0.6);
-
-  return [fOi, fLsr, fRange, fTps, fExpBtc, fRsi, fWick, fBtc].map((x) => Number(x.toFixed(3)));
+  return [fOi, fLsr, fRange, fTps, fExpBtc, fRsi, fOos, fWr].map((x) => Number(x.toFixed(3)));
 }
 
 function predictMlProb(mlModel, side, vec8, symbol) {
@@ -276,21 +487,15 @@ function predictMlProb(mlModel, side, vec8, symbol) {
   for (let i = 0; i < FEATURE_NAMES.length; i++) {
     z += (Number(vec8[i]) || 0) * (Number(bucket.weights[i]) || 0);
   }
-
   const mem = mlModel.symbolMemory?.[symbol];
   if (mem && mem.losses >= 2 && mem.wins === 0) z -= 0.45;
   else if (mem && mem.wins >= 2 && mem.losses === 0) z += 0.25;
-
-  const prob = 1 / (1 + Math.exp(-clamp(z, -6, 6)));
-  return Math.round(prob * 100);
+  return Math.round((1 / (1 + Math.exp(-clamp(z, -6, 6)))) * 100);
 }
 
 function trainMlFromClosedTrade(mlModel, tradeRec) {
-  if (!mlModel || !tradeRec || !Array.isArray(tradeRec.vec8) || tradeRec.vec8.length !== FEATURE_NAMES.length) {
-    return null;
-  }
-  const sideKey = tradeRec.side === 'SHORT' ? 'short' : 'long';
-  const bucket = mlModel[sideKey];
+  if (!mlModel || !tradeRec || !Array.isArray(tradeRec.vec8) || tradeRec.vec8.length !== FEATURE_NAMES.length) return null;
+  const bucket = mlModel[tradeRec.side === 'SHORT' ? 'short' : 'long'];
   const roe = Number(tradeRec.roePct) || 0;
   const mfe = Number(tradeRec.mfePct) || 0;
 
@@ -299,28 +504,16 @@ function trainMlFromClosedTrade(mlModel, tradeRec) {
   let lr = 0.08;
 
   if (roe >= 25 || mfe >= 5.0) {
-    outcome = 'MEGA_WIN';
-    y = 1.0;
-    lr = 0.14;
-    bucket.wins += 1;
-    bucket.megaWins += 1;
-    bucket.lossStreak = 0;
+    outcome = 'MEGA_WIN'; y = 1.0; lr = 0.14;
+    bucket.wins += 1; bucket.megaWins += 1; bucket.lossStreak = 0;
   } else if (roe >= 3.0) {
-    // Inclui trades que realizaram 25% na subida e os 75% voltaram no 0x0 deixando lucro líquido
-    outcome = 'WIN';
-    y = 1.0;
-    lr = 0.09;
-    bucket.wins += 1;
-    bucket.lossStreak = 0;
+    outcome = 'WIN'; y = 1.0; lr = 0.09;
+    bucket.wins += 1; bucket.lossStreak = 0;
   } else if (roe <= -3.5) {
-    outcome = 'LOSS_TRAP';
-    y = 0.0;
-    lr = 0.12;
-    bucket.losses += 1;
-    bucket.lossStreak = (bucket.lossStreak || 0) + 1;
+    outcome = 'LOSS_TRAP'; y = 0.0; lr = 0.12;
+    bucket.losses += 1; bucket.lossStreak = (bucket.lossStreak || 0) + 1;
   } else {
-    outcome = 'BE_SCRATCH';
-    bucket.breakevens += 1;
+    outcome = 'BE_SCRATCH'; bucket.breakevens += 1;
   }
 
   bucket.totalRoePct = Number(((bucket.totalRoePct || 0) + roe).toFixed(2));
@@ -328,265 +521,175 @@ function trainMlFromClosedTrade(mlModel, tradeRec) {
 
   if (y !== null) {
     let z = Number(bucket.bias) || 0;
-    for (let i = 0; i < FEATURE_NAMES.length; i++) {
-      z += tradeRec.vec8[i] * bucket.weights[i];
-    }
+    for (let i = 0; i < FEATURE_NAMES.length; i++) z += tradeRec.vec8[i] * bucket.weights[i];
     const pred = 1 / (1 + Math.exp(-clamp(z, -6, 6)));
     const err = y - pred;
     bucket.bias = Number(clamp(bucket.bias + lr * err * 0.5, -1.5, 1.5).toFixed(4));
-
     for (let i = 0; i < FEATURE_NAMES.length; i++) {
       const nextW = bucket.weights[i] + lr * err * tradeRec.vec8[i] - 0.008 * (bucket.weights[i] - 0.35);
       bucket.weights[i] = Number(clamp(nextW, -0.5, 2.2).toFixed(4));
     }
     bucket.samples += 1;
 
-    const sym = tradeRec.symbol;
-    const prevMem = mlModel.symbolMemory[sym] || { wins: 0, losses: 0, lastTs: 0 };
+    const prevMem = mlModel.symbolMemory[tradeRec.symbol] || { wins: 0, losses: 0, lastTs: 0 };
     if (y === 1.0) prevMem.wins += 1;
     else prevMem.losses += 1;
     prevMem.lastTs = Date.now();
-    mlModel.symbolMemory[sym] = prevMem;
+    mlModel.symbolMemory[tradeRec.symbol] = prevMem;
   }
-
-  const memKeys = Object.keys(mlModel.symbolMemory);
-  if (memKeys.length > 80) {
-    memKeys.sort((a, b) => (mlModel.symbolMemory[a].lastTs || 0) - (mlModel.symbolMemory[b].lastTs || 0));
-    memKeys.slice(0, memKeys.length - 80).forEach((k) => delete mlModel.symbolMemory[k]);
-  }
-
   return outcome;
 }
 
 /* =========================================================================
-   3. CANDLES 15M SEM BLOQUEIO HTTP 451 (BINANCE VISION + FALLBACK OKX)
+   5. TRIAGEM RÁPIDA DE CANDIDATAS + AVALIAÇÃO PELA SUA ENGINE REAL
    ========================================================================= */
-async function fetch15mStructure(symbol, fallbackPrice) {
-  const sym = String(symbol || '').toUpperCase();
-  let highs = [];
-  let lows = [];
-  let closes = [];
+function selectShortlistForEngine(stdCoins, top3Map, watching, cfg) {
+  const ranked = [];
+  for (const [sym, c] of Object.entries(stdCoins)) {
+    if (!c || typeof c !== 'object' || sym === 'BTCUSDT' || watching[sym]) continue;
+    const price = numScalar(c.price, 0);
+    if (!Number.isFinite(price) || price <= 0) continue;
 
-  try {
-    const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=15m&limit=32`, {
-      signal: AbortSignal.timeout(6500)
-    });
-    if (r.ok) {
-      const arr = await r.json();
-      if (Array.isArray(arr) && arr.length >= 10) {
-        highs = arr.map((k) => parseFloat(k[2]));
-        lows = arr.map((k) => parseFloat(k[3]));
-        closes = arr.map((k) => parseFloat(k[4]));
-      }
+    const oi5 = numScalar(c['oi_trend:5m'] ?? c.oi_trend, 0);
+    const lsrVal = numScalar(c['lsr:5m'] ?? c.lsr, 1.0);
+    const tps1 = numScalar(c['trades_second:1m'] ?? c.trades_second, 0);
+    const tps30 = numScalar(c['trades_second:30m'] ?? c['trades_second:5m'], 1);
+    const tpsRatio = tps1 / Math.max(0.5, tps30);
+    const rngMax = Math.max(
+      numScalar(c['range_level:5m'], 0),
+      numScalar(c['range_level:15m'], 0),
+      numScalar(c['range_level:1h'], 0),
+      numScalar(c['range_level:4h'], 0)
+    );
+    const eb5 = numScalar(c['exp_btc:5m'] ?? c.exp_btc, 0);
+
+    let prio = 0;
+    if (top3Map[sym]) prio += 40;
+    if (cfg.sideMode !== 'SHORT_ONLY' && oi5 >= cfg.minOiTrend) prio += 20 + Math.min(15, oi5 * 0.5);
+    if (cfg.sideMode !== 'LONG_ONLY' && oi5 <= -1.5 && lsrVal >= 1.75) prio += 22;
+    if (rngMax >= 3) prio += rngMax * 3;
+    if (tpsRatio >= 1.1) prio += Math.min(15, (tpsRatio - 1) * 15);
+    prio += Math.min(10, Math.abs(eb5));
+
+    if (prio >= 18) ranked.push({ sym, coinObj: c, prio, rankTop3: top3Map[sym]?.rk || null });
+  }
+  ranked.sort((a, b) => b.prio - a.prio);
+  return ranked.slice(0, cfg.engineMaxCandidates);
+}
+
+function evaluateCoinWithRealEngine(eng, sym, coinObj, candles, btcCandles, cfg, mlModel) {
+  const mode = cfg.sideMode === 'LONG_ONLY' ? 'IGNITION_LONG' : 'IGNITION_BOTH';
+  const opt = eng.runFullOptimization({
+    symbol: sym,
+    tf: cfg.engineTf,
+    mode,
+    candles,
+    btcCandles,
+    oiPoints: [],
+    lsrPoints: [],
+    fundingRate: 0,
+    eassetsSnapshot: coinObj,
+    timelineRows: [],
+    config: {
+      leverage: cfg.leverage,
+      stopMode: 'STRUCTURAL',
+      stopFixedPct: cfg.maxStopPct,
+      beTriggerPct: cfg.partialTriggerRoePct,
+      totalCostPct: 0.15
     }
-  } catch (_) {}
+  });
 
-  if (closes.length < 10) {
-    try {
-      const base = sym.replace(/USDT$/, '');
-      const r = await fetch(`https://www.okx.com/api/v5/market/candles?instId=${base}-USDT-SWAP&bar=15m&limit=32`, {
-        signal: AbortSignal.timeout(6500)
-      });
-      if (r.ok) {
-        const d = await r.json();
-        if (Array.isArray(d?.data) && d.data.length >= 10) {
-          const rev = d.data.slice().reverse();
-          highs = rev.map((k) => parseFloat(k[2]));
-          lows = rev.map((k) => parseFloat(k[3]));
-          closes = rev.map((k) => parseFloat(k[4]));
-        }
-      }
-    } catch (_) {}
+  if (!opt?.ok || !opt.best) return null;
+
+  const best = opt.best;
+  const stats = best.stats || {};
+  const live = opt.liveStatus || eng.evaluateLiveStatus?.(best, opt.features, {
+    symbol: sym, tf: cfg.engineTf, mode
+  });
+
+  if (!live || !live.directTrigger) return null; // Exige GATILHO REAL da sua engine na vela atual!
+
+  const rawPlan = live.livePlan || live.tacticalPlan;
+  if (!rawPlan || !rawPlan.entry) return null;
+
+  const side = String(rawPlan.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+  if (cfg.sideMode === 'LONG_ONLY' && side !== 'LONG') return null;
+  if (cfg.sideMode === 'SHORT_ONLY' && side !== 'SHORT') return null;
+
+  // Filtro anti-ilusão usando as estatísticas reais do backtest da sua engine
+  const totalExec = Number(stats.totalExec || 0);
+  const oosNetPct = Number(stats.oosNetPct || 0);
+  if (cfg.requireOosPositive) {
+    if (totalExec < cfg.minBacktestTrades) return null;
+    if (oosNetPct <= 0) return null;
   }
 
-  const px = Number(fallbackPrice) || (closes.length ? closes[closes.length - 1] : 0);
-  if (closes.length < 10 || px <= 0) {
-    return { atrPct: 1.25, upperWickRatio: 0.2, lowerWickRatio: 0.2 };
-  }
+  // Filtro de dinheiro novo (OI_Trend) no LONG
+  const oi5 = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, 0);
+  if (side === 'LONG' && oi5 < cfg.minOiTrend) return null;
 
-  let trSum = 0;
-  let cnt = 0;
-  for (let i = 1; i < closes.length; i++) {
-    const tr = Math.max(highs[i] - lows[i], Math.abs(highs[i] - closes[i - 1]), Math.abs(lows[i] - closes[i - 1]));
-    if (Number.isFinite(tr)) { trSum += tr; cnt++; }
-  }
-  const atr = cnt > 0 ? trSum / cnt : px * 0.0125;
-  const atrPct = clamp((atr / px) * 100, 0.35, 8.0);
-  const last = closes.length - 1;
-  const rng = Math.max(1e-9, highs[last] - lows[last]);
-  const upperWickRatio = (highs[last] - closes[last]) / rng;
-  const lowerWickRatio = (closes[last] - lows[last]) / rng;
-
-  return { atrPct, upperWickRatio, lowerWickRatio };
-}
-
-/* =========================================================================
-   4. FILTRO MESTRE BTC + 6 PILARES & REVERSÕES (SPRING / UTAD)
-   ========================================================================= */
-function evaluateBtcContext(btcObj) {
-  if (!btcObj || typeof btcObj !== 'object') {
-    return { label: 'NEUTRO', favorsLong: true, favorsShort: true, exp5: 0, exp15: 0 };
-  }
-  const exp5 = numScalar(btcObj['exp:5m'] ?? btcObj.exp, 0);
-  const exp15 = numScalar(btcObj['exp:15m'], exp5);
-  const oi5 = numScalar(btcObj['oi_trend:5m'] ?? btcObj.oi_trend, 0);
-  const rsi5 = numScalar(btcObj['rsi:5m'] ?? btcObj.rsi, 50);
-  const r4h = numScalar(btcObj['range_level:4h'], 0);
-
-  const sharpFlush = exp5 < -2.5 && rsi5 < 34;
-  const favorsLong = !sharpFlush || r4h >= 3;
-  const favorsShort = exp15 < 1.5 || rsi5 >= 68;
-  const label = sharpFlush ? '⚠️ FLUSH INTRADAY' : (exp15 >= 0 && oi5 >= 0 ? '🟢 FAVORÁVEL' : '🟡 CAUTELA');
-  return { label, favorsLong, favorsShort, exp5, exp15 };
-}
-
-function scoreCoin6Pillars(sym, c, btcCtx, top3Meta, cfg, mlModel) {
-  if (!c || typeof c !== 'object' || sym === 'BTCUSDT') return null;
-  const price = numScalar(c.price, 0);
-  if (!Number.isFinite(price) || price <= 0) return null;
-
-  const exp1 = numScalar(c['exp:1m'], 0);
-  const exp5 = numScalar(c['exp:5m'] ?? c.exp, 0);
-  const exp15 = numScalar(c['exp:15m'], exp5);
-  const eb1 = numScalar(c['exp_btc:1m'], exp1 - (btcCtx.exp5 || 0));
-  const eb5 = numScalar(c['exp_btc:5m'] ?? c.exp_btc, exp5 - (btcCtx.exp5 || 0));
-  const eb15 = numScalar(c['exp_btc:15m'], exp15 - (btcCtx.exp15 || 0));
-  const eb1h = numScalar(c['exp_btc:1h'], eb15);
-
-  const oi5 = numScalar(c['oi_trend:5m'] ?? c.oi_trend, 0);
-  const lsrVal = numScalar(c['lsr:5m'] ?? c.lsr, 1.0);
-  const lsr5 = numScalar(c['lsr_trend:5m'] ?? c.lsr_trend, 0);
-
-  const tps1 = numScalar(c['trades_second:1m'] ?? c.trades_second, 0);
-  const tps5 = numScalar(c['trades_second:5m'], 0);
-  const tps30 = numScalar(c['trades_second:30m'], 0);
-  const basalTps = Math.max(0.5, tps30 > 0 ? tps30 : (tps5 > 0 ? tps5 : tps1));
-  const tpsRatio = tps1 > 0 ? (tps1 / basalTps) : 1.0;
-  const trdLvl1 = numScalar(c['trades_level:1m'] ?? c['trades_level:5m'], 0);
-
-  const rangeMax = Math.max(
-    numScalar(c['range_level:5m'], 0),
-    numScalar(c['range_level:15m'], 0),
-    numScalar(c['range_level:1h'], 0),
-    numScalar(c['range_level:4h'], 0)
-  );
-  if (cfg.minRangeLevel > 0 && rangeMax < cfg.minRangeLevel) return null;
-
-  const rsi5 = numScalar(c['rsi:5m'] ?? c.rsi, 52);
-  const ema1 = numScalar(c['ema_trend:1m'] ?? c['ema_trend:5m'], 0);
-
-  const allowLong = cfg.sideMode === 'LONG_ONLY' || cfg.sideMode === 'BOTH';
-  const allowShort = cfg.sideMode === 'SHORT_ONLY' || cfg.sideMode === 'BOTH';
-
-  // 1. LONG por Ignição de Caixa OU Reversão de Fundo (Short -> Long / Spring)
-  const longReversal = allowLong && cfg.enableReversals && (
-    rsi5 >= 28 && rsi5 <= 52 &&
-    exp1 > 0 && eb1 > 0 &&
-    oi5 >= Math.max(2.5, cfg.minOiTrend * 0.65) &&
-    lsr5 < 0 &&
-    (tpsRatio >= cfg.minTpsRatio || trdLvl1 >= 1)
-  );
-
-  const longIgnition = allowLong && (
-    oi5 >= cfg.minOiTrend &&
-    rsi5 <= 73 && rsi5 >= 38 &&
-    !(lsrVal >= 2.15 && lsr5 > 0) &&
-    (eb5 > 0 || eb15 > 0) &&
-    (btcCtx.favorsLong || (eb5 > 1.5 && eb15 > 1.5)) &&
-    (tpsRatio >= cfg.minTpsRatio || trdLvl1 >= 1)
-  );
-
-  // 2. SHORT por Long Flush OU Reversão de Topo (Long -> Short / UTAD)
-  const shortReversal = allowShort && cfg.enableReversals && (
-    rsi5 >= 62 && rsi5 <= 84 &&
-    exp1 < 0 && eb1 < 0 &&
-    lsrVal >= 1.75 &&
-    oi5 <= -1.0 &&
-    (tpsRatio >= cfg.minTpsRatio || trdLvl1 >= 1)
-  );
-
-  const shortFlush = allowShort && (
-    lsrVal >= 1.85 &&
-    oi5 <= -2.5 &&
-    eb5 < -0.8 && eb15 < 0 &&
-    exp5 < -0.3 &&
-    rsi5 >= 30 && rsi5 <= 64 &&
-    btcCtx.favorsShort &&
-    (tpsRatio >= cfg.minTpsRatio || trdLvl1 >= 1)
-  );
-
-  let side = null;
-  let isReversal = false;
-  let setupTag = '';
-  if (longReversal) { side = 'LONG'; isReversal = true; setupTag = '🔄 Reversão Spring (Fundo)'; }
-  else if (longIgnition) { side = 'LONG'; setupTag = '🚀 Ignição 6 Pilares'; }
-  else if (shortReversal) { side = 'SHORT'; isReversal = true; setupTag = '🔄 Reversão UTAD (Topo)'; }
-  else if (shortFlush) { side = 'SHORT'; setupTag = '📉 Long Flush'; }
-  else return null;
-
-  let pillars = 0;
-  let score = 0;
-  if (side === 'LONG') {
-    if ((eb5 > 0 && exp5 > 0) || (isReversal && eb1 > 0 && exp1 > 0)) { pillars++; score += Math.min(20, 11 + Math.max(eb5, eb1) * 1.4); }
-    if (oi5 >= Math.max(2.5, cfg.minOiTrend * 0.65)) { pillars++; score += Math.min(24, 12 + oi5 * 0.45); }
-    if (lsr5 < 0) { pillars++; score += Math.min(16, 10 + Math.abs(lsr5) * 1.5); }
-    else if (lsrVal < 1.65) { score += 6; }
-    if (tpsRatio >= cfg.minTpsRatio || trdLvl1 >= 1) { pillars++; score += Math.min(18, 9 + (tpsRatio - 1) * 10 + trdLvl1 * 2); }
-    if (rangeMax >= 3 || isReversal) { pillars++; score += rangeMax >= 4 ? 14 : 11; }
-    if ((rsi5 >= 30 && rsi5 <= 70) && (ema1 >= 0 || isReversal)) { pillars++; score += 10; }
-  } else {
-    pillars = 5;
-    score = 72 + Math.min(22, Math.abs(oi5) * 0.9 + Math.max(0, lsrVal - 1.75) * 12 + (tpsRatio - 1) * 8 + (isReversal ? 4 : 0));
-  }
-
+  const score = Number(side === 'LONG' ? (live.scoreLong ?? 75) : (live.scoreShort ?? live.scoreLong ?? 75));
   const sideBucket = side === 'SHORT' ? mlModel.short : mlModel.long;
   let reqScore = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
   if (cfg.mlAutoTightenLosingSide && sideBucket.lossStreak >= 2) {
-    reqScore += Math.min(12, sideBucket.lossStreak * 4);
+    reqScore += Math.min(10, sideBucket.lossStreak * 3);
+  }
+  if (score < reqScore) return null;
+
+  // Aplica teto rígido de stop (ex: máx 3.0%) sobre o stop estrutural da engine
+  const entry = Number(rawPlan.entry) || numScalar(coinObj?.price, 0);
+  let stop = Number(rawPlan.stop);
+  const maxDist = entry * (cfg.maxStopPct / 100);
+  const minDist = entry * (cfg.minStopPct / 100);
+  if (!Number.isFinite(stop) || stop <= 0 || (side === 'LONG' && stop >= entry) || (side === 'SHORT' && stop <= entry)) {
+    stop = side === 'LONG' ? entry - maxDist : entry + maxDist;
+  } else {
+    const dist = clamp(Math.abs(entry - stop), minDist, maxDist);
+    stop = side === 'LONG' ? entry - dist : entry + dist;
   }
 
-  const finalScore = Math.round(clamp(score, 0, 99));
-  if (finalScore < reqScore || pillars < 4) return null;
+  const stopDistPct = (Math.abs(entry - stop) / entry) * 100;
+  const partialMovePct = (cfg.partialTriggerRoePct / cfg.leverage) + (ROUNDTRIP_COST * 100);
+  const partialPrice = side === 'LONG' ? entry * (1 + partialMovePct / 100) : entry * (1 - partialMovePct / 100);
+  const target = Number(rawPlan.target) > 0
+    ? Number(rawPlan.target)
+    : (side === 'LONG' ? entry + Math.abs(entry - stop) * 5.0 : entry - Math.abs(entry - stop) * 5.0);
 
   return {
-    symbol: sym, side, isReversal, setupTag, price, score: finalScore, pillars,
-    rankTop3: top3Meta?.rk || null, rangeMax,
-    oi5, lsrVal, lsr5, tps1, tpsRatio, eb5, eb15, eb1h, rsi5
+    symbol: sym,
+    side,
+    entry,
+    stop,
+    stopDistPct,
+    liq1: partialPrice,
+    target,
+    score: Math.round(score),
+    pillars: live.sixPillarsCount || 5,
+    strategyName: String(best.strategy?.name || 'Engine Campeã'),
+    stats: {
+      totalExec,
+      winRate: Number(stats.winRate || 0),
+      netReturnPct: Number(stats.netReturnPct || 0),
+      oosNetPct: Number(oosNetPct.toFixed(2)),
+      maxWavePct: Number(stats.maxWavePct || 0)
+    },
+    reasons: Array.isArray(live.reasons) ? live.reasons.slice(0, 3) : [],
+    vec8: buildFeatureVec8FromEngine(side, coinObj, stats)
   };
 }
 
-function buildTacticalPlan(cand, struct, cfg) {
-  const px = cand.price;
-  const margin100Pct = 98.5 / cfg.leverage;
-  const rawAtrStop = struct.atrPct * 1.4;
-  const stopDistPct = Math.min(cfg.maxStopPct, margin100Pct, Math.max(cfg.minStopPct, rawAtrStop));
-  const rDist = px * (stopDistPct / 100);
-
-  // Alvo único da parcial de 25% + trava 0x0 (ex.: +20% ROE em 10x = +2.15% preço pós-custos)
-  const partialMovePct = (cfg.partialTriggerRoePct / cfg.leverage) + (ROUNDTRIP_COST * 100);
-  const stop = cand.side === 'LONG' ? px - rDist : px + rDist;
-  const partialPrice = cand.side === 'LONG' ? px * (1 + partialMovePct / 100) : px * (1 - partialMovePct / 100);
-  const surfTarget = cand.side === 'LONG' ? px + rDist * 5.0 : px - rDist * 5.0;
-
-  return { entry: px, stop, liq1: partialPrice, target: surfTarget, stopDistPct, partialMovePct };
-}
-
 /* =========================================================================
-   5. GESTÃO DE SURF (1 ÚNICA PARCIAL DE 25% + 75% LIVRE NO 0x0 & TREINO ML)
+   6. GESTÃO DE SURF (1 PARCIAL 25% + 75% LIVRE NO 0x0 & TREINO ML ONLINE)
    ========================================================================= */
 function calcCombinedRoe(w, exitPx, cfg) {
   const lev = Number(w.leverage || cfg.leverage);
   const rawRemPct = w.side === 'SHORT'
     ? ((w.entry - exitPx) / w.entry) * 100
     : ((exitPx - w.entry) / w.entry) * 100;
-  const netRemPct = rawRemPct - (ROUNDTRIP_COST * 100);
-  const remRoePct = netRemPct * lev;
-
+  const remRoePct = (rawRemPct - (ROUNDTRIP_COST * 100)) * lev;
   const remWeight = Number.isFinite(Number(w.remWeight)) ? Number(w.remWeight) : 1.0;
-  const realizedRoePct = Number(w.realizedRoePct || 0);
-  const totalRoePct = realizedRoePct + (remWeight * remRoePct);
-  const totalNetPct = totalRoePct / Math.max(1, lev);
-  return { totalRoePct, totalNetPct, remRoePct, rawRemPct };
+  const totalRoePct = Number(w.realizedRoePct || 0) + (remWeight * remRoePct);
+  return { totalRoePct, totalNetPct: totalRoePct / Math.max(1, lev), remRoePct };
 }
 
 function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
@@ -595,7 +698,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     id: `TG_${sym}_${w.openedSec || Date.now()}`,
     symbol: sym,
     side: w.side,
-    setupTag: w.setupTag || '6 Pilares',
+    setupTag: w.setupTag || 'Engine v5',
     leverage: w.leverage || cfg.leverage,
     entry: w.entry,
     exit: exitPx,
@@ -615,13 +718,10 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     reason
   };
 
-  const outcome = trainMlFromClosedTrade(tgState.mlModel, rec);
-  rec.mlOutcome = outcome || 'N/A';
-
+  rec.mlOutcome = trainMlFromClosedTrade(tgState.mlModel, rec) || 'N/A';
   tgState.history = Array.isArray(tgState.history) ? tgState.history : [];
   tgState.history.unshift(rec);
   if (tgState.history.length > 200) tgState.history.length = 200;
-
   return rec;
 }
 
@@ -650,16 +750,13 @@ async function checkOpenVirtualSignals(stdCoins, tgState, cfg) {
 
     if (!px || !w.entry) continue;
 
-    const rawPct = w.side === 'SHORT'
-      ? ((w.entry - px) / w.entry) * 100
-      : ((px - w.entry) / w.entry) * 100;
-    const netPct = rawPct - (ROUNDTRIP_COST * 100);
-    const currentLegRoePct = netPct * lev;
+    const rawPct = w.side === 'SHORT' ? ((w.entry - px) / w.entry) * 100 : ((px - w.entry) / w.entry) * 100;
+    const currentLegRoePct = (rawPct - (ROUNDTRIP_COST * 100)) * lev;
 
     if (rawPct > (w.mfePct || 0)) { w.mfePct = Number(rawPct.toFixed(2)); changed = true; }
     if (rawPct < (w.maePct || 0)) { w.maePct = Number(rawPct.toFixed(2)); changed = true; }
 
-    // 1. Checa Stop Inicial ou Stop no 0x0 (após parcial de 25%, voltar no 0x0 ainda dá lucro líquido!)
+    // 1. Stop inicial ou 0x0 pós-parcial
     const hitStop = (w.side === 'LONG' && px <= w.stop) || (w.side === 'SHORT' && px >= w.stop);
     if (hitStop) {
       const reason = w.partialTaken ? '🛡️ 0x0 PÓS-PARCIAL 25% (LUCRO NO BOLSO)' : '🛑 STOP LOSS';
@@ -678,7 +775,7 @@ async function checkOpenVirtualSignals(stdCoins, tgState, cfg) {
       continue;
     }
 
-    // 2. ÚNICA TRAVA DO SURF: ao subir bem (+20% ROE padrão), realiza 25% e crava os 75% livres no 0x0
+    // 2. ÚNICA PARCIAL DE 25% + 75% LIVRE NO 0x0
     if (!w.partialTaken && currentLegRoePct >= cfg.partialTriggerRoePct) {
       const pFrac = cfg.partialTakePct / 100;
       const lockedProfitRoe = Number((pFrac * currentLegRoePct).toFixed(2));
@@ -694,13 +791,13 @@ async function checkOpenVirtualSignals(stdCoins, tgState, cfg) {
         await sendTelegramHtml([
           `💰🛡️ <b>PARCIAL ${cfg.partialTakePct}% + 0x0 TRAVADO — ${esc(sym)} (${w.side})</b>`,
           `📈 Onda bateu <b>${fmtSigned(currentLegRoePct, 1, '% ROE')}</b> @ <code>$${fmtPrice(px)}</code>`,
-          `💵 Lucro garantido no bolso: <b>+${lockedProfitRoe.toFixed(1)}% ROE</b> (mesmo se voltar no 0x0)`,
-          `🌊 <b>${Math.round(w.remWeight * 100)}% do lote livre</b> para surfar a reversão sem enforcar • Stop: <code>$${fmtPrice(w.stop)}</code>`
+          `💵 Lucro garantido: <b>+${lockedProfitRoe.toFixed(1)}% ROE</b> • 🌊 <b>${Math.round(w.remWeight * 100)}% livre p/ surfar</b>`,
+          `🔒 Stop no 0x0 pós-0,15%: <code>$${fmtPrice(w.stop)}</code>`
         ].join('\n'));
       }
     }
 
-    // 3. Alerta de Vácuo de Liquidez / Reversão de Fluxo (apenas avisa sem cortar seu surf, salvo se ativar autoTightenVacuum)
+    // 3. Alerta de Vácuo / Exaustão sem cortar o surf
     if (w.partialTaken && !w.vacWarned && rawPct >= 3.0 && c) {
       const rsi5 = numScalar(c['rsi:5m'] ?? c.rsi, 50);
       const oi5 = numScalar(c['oi_trend:5m'] ?? c.oi_trend, 1);
@@ -709,17 +806,13 @@ async function checkOpenVirtualSignals(stdCoins, tgState, cfg) {
       const vacShort = w.side === 'SHORT' && rsi5 <= 24 && oi5 <= 0 && lsr5 < 0;
       if (vacLong || vacShort) {
         w.vacWarned = true;
-        if (cfg.autoTightenVacuum) {
-          const lockPx = w.side === 'LONG' ? w.entry + (px - w.entry) * 0.65 : w.entry - (w.entry - px) * 0.65;
-          if ((w.side === 'LONG' && lockPx > w.stop) || (w.side === 'SHORT' && lockPx < w.stop)) w.stop = lockPx;
-        }
         changed = true;
         if (cfg.notifyVacuum) {
-          const chartUrl = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=15m`;
+          const chartUrl = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${cfg.engineTf}`;
           await sendTelegramHtml([
-            `⚠️ <b>ALERTA DE VÁCUO / EXAUSTÃO NA ONDA — ${esc(sym)}</b>`,
-            `📊 Perna restante em <b>${fmtSigned(currentLegRoePct, 1, '% ROE')}</b> • RSI 5m: <b>${rsi5.toFixed(1)}</b> • OI parou (<b>${oi5.toFixed(2)}</b>)`,
-            `🌊 Stop segue em <code>$${fmtPrice(w.stop)}</code> (${cfg.autoTightenVacuum ? 'apertado' : 'livre no 0x0 p/ você decidir'}) • <a href="${chartUrl}">Ver Gráfico</a>`
+            `⚠️ <b>ALERTA DE VÁCUO / EXAUSTÃO — ${esc(sym)}</b>`,
+            `📊 Perna livre em <b>${fmtSigned(currentLegRoePct, 1, '% ROE')}</b> • RSI: <b>${rsi5.toFixed(1)}</b> • OI parou (<b>${oi5.toFixed(2)}</b>)`,
+            `🌊 Stop segue livre no 0x0 • <a href="${chartUrl}">Abrir Gráfico</a>`
           ].join('\n'));
         }
       }
@@ -729,10 +822,13 @@ async function checkOpenVirtualSignals(stdCoins, tgState, cfg) {
 }
 
 /* =========================================================================
-   6. CICLO PRINCIPAL (HOT-RELOAD CONFIG + ML ONLINE + DISPARO TOP 3)
+   7. CICLO PRINCIPAL (ENGINE REAL + HOT-RELOAD CONFIG + ML ONLINE)
    ========================================================================= */
 async function runCloudAlertCycle() {
   if (!TELEGRAM_BOT_TOKEN) return { ok: false, reason: 'no-token' };
+
+  const eng = loadRealEncryptosEngine();
+  if (!eng) return { ok: false, reason: 'engine-not-loaded' };
 
   const [stdPack, top3Pack, savedState, cloudCfg] = await Promise.all([
     fbReq('standardized_latest', 'GET'),
@@ -757,105 +853,102 @@ async function runCloudAlertCycle() {
     if (nowSec - Number(ts) > 21600) { delete tgState.cooldownBySym[k]; stateDirty = true; }
   }
 
-  const btcCtx = evaluateBtcContext(stdCoins.BTCUSDT);
-  const top3Map = {};
-  if (Array.isArray(top3Pack?.top3Now)) {
-    top3Pack.top3Now.forEach((t) => { if (t?.s) top3Map[t.s] = t; });
-  }
-
   const openVals = Object.values(tgState.watching);
   let openTotal = openVals.length;
   let openLong = openVals.filter((x) => x.side === 'LONG').length;
   let openShort = openVals.filter((x) => x.side === 'SHORT').length;
 
-  const candidatePool = [];
-  for (const [sym, coinObj] of Object.entries(stdCoins)) {
-    if (tgState.watching[sym]) continue;
-    const scored = scoreCoin6Pillars(sym, coinObj, btcCtx, top3Map[sym], cfg, tgState.mlModel);
-    if (scored) candidatePool.push(scored);
-  }
-
-  candidatePool.sort((a, b) => {
-    const aTop = a.rankTop3 ? 1 : 0;
-    const bTop = b.rankTop3 ? 1 : 0;
-    if (aTop !== bTop) return bTop - aTop;
-    return b.score - a.score;
-  });
-
   let sentNow = 0;
-  for (const cand of candidatePool.slice(0, 6)) {
-    if (openTotal >= cfg.maxOpenPositions) break;
-    if (cand.side === 'LONG' && openLong >= cfg.maxOpenLong) continue;
-    if (cand.side === 'SHORT' && openShort >= cfg.maxOpenShort) continue;
-
-    const lastSent = Number(tgState.cooldownBySym[cand.symbol] || 0);
-    if (nowSec - lastSent < cfg.cooldownSec) continue;
-
-    const struct = await fetch15mStructure(cand.symbol, cand.price);
-    if (cand.side === 'LONG' && struct.upperWickRatio > 0.42) continue;
-    if (cand.side === 'SHORT' && struct.lowerWickRatio > 0.42) continue;
-
-    const vec8 = buildFeatureVec8(cand, struct, btcCtx);
-    const mlProb = predictMlProb(tgState.mlModel, cand.side, vec8, cand.symbol);
-    const sideSamples = cand.side === 'SHORT' ? tgState.mlModel.short.samples : tgState.mlModel.long.samples;
-
-    if (cfg.mlEnabled && sideSamples >= 3 && mlProb < cfg.mlMinProb) {
-      log('ML-VETO', `🧠 ${cand.symbol} (${cand.side}) vetada pelo ML (${mlProb}% < ${cfg.mlMinProb}% | ${sideSamples}t).`);
-      continue;
+  if (openTotal < cfg.maxOpenPositions) {
+    const top3Map = {};
+    if (Array.isArray(top3Pack?.top3Now)) {
+      top3Pack.top3Now.forEach((t) => { if (t?.s) top3Map[t.s] = t; });
     }
 
-    const plan = buildTacticalPlan(cand, struct, cfg);
-    const chartUrl = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(cand.symbol)}&tf=15m`;
-    const badgeRank = cand.rankTop3 ? `🏆 TOP #${cand.rankTop3}` : '⚡ RADAR';
-    const dirEmoji = cand.side === 'LONG' ? '🟢' : '🔴';
+    const shortlist = selectShortlistForEngine(stdCoins, top3Map, tgState.watching, cfg);
+    if (shortlist.length > 0) {
+      const btcCandles = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
 
-    const msg = [
-      `${dirEmoji} <b>${badgeRank} — ${esc(cand.symbol)} (${cand.side} ${cfg.leverage}x)</b>`,
-      `📐 ${esc(cand.setupTag)} • Score: <b>${cand.score}/100</b> • 🧠 ML (${sideSamples}t): <b>${mlProb}%</b>`,
-      `📦 Range: <b>R${cand.rangeMax}</b> • ⚡ TPS: <b>${cand.tps1.toFixed(1)}/s (${cand.tpsRatio.toFixed(2)}x)</b>`,
-      `💵 OI_Trend: <b>${fmtSigned(cand.oi5, 2)}</b> • LSR: <b>${cand.lsrVal.toFixed(2)} (${fmtSigned(cand.lsr5, 2)})</b>`,
-      `🚀 EXP_BTC: <b>${fmtSigned(cand.eb5, 1)} / ${fmtSigned(cand.eb15, 1)} / ${fmtSigned(cand.eb1h, 1)}</b> • RSI: <b>${cand.rsi5.toFixed(1)}</b>`,
-      `━━━━━━━━━━━━━━`,
-      `🎯 Entrada: <code>$${fmtPrice(plan.entry)}</code> • 🛑 Stop (${plan.stopDistPct.toFixed(2)}%): <code>$${fmtPrice(plan.stop)}</code>`,
-      `💰 Parcial ${cfg.partialTakePct}% + 0x0 (+${cfg.partialTriggerRoePct}% ROE): <code>$${fmtPrice(plan.liq1)}</code>`,
-      `🌊 75% Livre p/ Surf: <code>$${fmtPrice(plan.target)}</code> • <a href="${chartUrl}">Abrir Gráfico</a>`
-    ].join('\n');
+      for (const item of shortlist) {
+        if (openTotal >= cfg.maxOpenPositions) break;
+        const lastSent = Number(tgState.cooldownBySym[item.sym] || 0);
+        if (nowSec - lastSent < cfg.cooldownSec) continue;
 
-    const sent = await sendTelegramHtml(msg);
-    if (sent.ok) {
-      sentNow++;
-      openTotal++;
-      if (cand.side === 'LONG') openLong++;
-      else openShort++;
+        const candles = await fetchKlinesResilient(item.sym, cfg.engineTf, cfg.engineCandlesLimit);
+        if (candles.length < 60) continue;
 
-      tgState.totalSent = (tgState.totalSent || 0) + 1;
-      tgState.cooldownBySym[cand.symbol] = nowSec;
-      tgState.watching[cand.symbol] = {
-        side: cand.side,
-        setupTag: cand.setupTag,
-        leverage: cfg.leverage,
-        entry: plan.entry,
-        stop: plan.stop,
-        liq1: plan.liq1,
-        partialTaken: false,
-        realizedRoePct: 0,
-        remWeight: 1.0,
-        beLocked: false,
-        vacWarned: false,
-        mfePct: 0,
-        maePct: 0,
-        vec8,
-        mlProb,
-        openedSec: nowSec
-      };
-      stateDirty = true;
-      log('ALERT-OK', `📲 ${cand.symbol} (${cand.side} · ${cand.setupTag} · Score ${cand.score} · ML ${mlProb}%)`);
+        let res = null;
+        try {
+          res = evaluateCoinWithRealEngine(eng, item.sym, item.coinObj, candles, btcCandles, cfg, tgState.mlModel);
+        } catch (err) {
+          log('EVAL-WARN', `Erro da engine em ${item.sym}: ${err?.message || 'erro'}`);
+          continue;
+        }
+        if (!res) continue;
+
+        if (res.side === 'LONG' && openLong >= cfg.maxOpenLong) continue;
+        if (res.side === 'SHORT' && openShort >= cfg.maxOpenShort) continue;
+
+        const mlProb = predictMlProb(tgState.mlModel, res.side, res.vec8, res.symbol);
+        const sideSamples = res.side === 'SHORT' ? tgState.mlModel.short.samples : tgState.mlModel.long.samples;
+        if (cfg.mlEnabled && sideSamples >= 3 && mlProb < cfg.mlMinProb) {
+          log('ML-VETO', `🧠 ${res.symbol} (${res.side}) vetada pelo ML (${mlProb}% < ${cfg.mlMinProb}%).`);
+          continue;
+        }
+
+        const chartUrl = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(res.symbol)}&tf=${cfg.engineTf}`;
+        const dirEmoji = res.side === 'LONG' ? '🟢' : '🔴';
+
+        const msg = [
+          `${dirEmoji} <b>⚙️ ENGINE v${esc(CACHED_ENGINE_INFO.version)} — ${esc(res.symbol)} (${res.side} ${cfg.leverage}x · ${cfg.engineTf.toUpperCase()})</b>`,
+          `🏆 Regra Campeã: <i>${esc(res.strategyName)}</i>`,
+          `📊 Backtest: <b>${res.stats.winRate}% Win (${res.stats.totalExec}t)</b> • OOS 30%: <b>${fmtSigned(res.stats.oosNetPct, 1, '%')}</b> • Maior: <b>+${res.stats.maxWavePct}%</b>`,
+          `🏛️ Score: <b>${res.score}/100</b> • 🧠 ML (${sideSamples}t): <b>${mlProb}%</b>`,
+          `━━━━━━━━━━━━━━`,
+          `🎯 Entrada: <code>$${fmtPrice(res.entry)}</code> • 🛑 Stop (${res.stopDistPct.toFixed(2)}%): <code>$${fmtPrice(res.stop)}</code>`,
+          `💰 Parcial ${cfg.partialTakePct}% + 0x0 (+${cfg.partialTriggerRoePct}% ROE): <code>$${fmtPrice(res.liq1)}</code>`,
+          `🌊 75% Livre p/ Surf: <code>$${fmtPrice(res.target)}</code> • <a href="${chartUrl}">Abrir Gráfico</a>`
+        ].join('\n');
+
+        const sent = await sendTelegramHtml(msg);
+        if (sent.ok) {
+          sentNow++;
+          openTotal++;
+          if (res.side === 'LONG') openLong++;
+          else openShort++;
+
+          tgState.totalSent = (tgState.totalSent || 0) + 1;
+          tgState.cooldownBySym[res.symbol] = nowSec;
+          tgState.watching[res.symbol] = {
+            side: res.side,
+            setupTag: res.strategyName,
+            leverage: cfg.leverage,
+            entry: res.entry,
+            stop: res.stop,
+            liq1: res.liq1,
+            partialTaken: false,
+            realizedRoePct: 0,
+            remWeight: 1.0,
+            beLocked: false,
+            vacWarned: false,
+            mfePct: 0,
+            maePct: 0,
+            vec8: res.vec8,
+            mlProb,
+            openedSec: nowSec
+          };
+          stateDirty = true;
+          log('ALERT-OK', `📲 [ENGINE] ${res.symbol} (${res.side} · ${res.strategyName} · OOS ${res.stats.oosNetPct}% · ML ${mlProb}%)`);
+        }
+      }
     }
   }
 
   if (stateDirty) {
+    tgState.engineVersion = CACHED_ENGINE_INFO.version;
     tgState.activeConfig = {
       sideMode: cfg.sideMode,
+      engineTf: cfg.engineTf,
       maxStopPct: cfg.maxStopPct,
       partialTakePct: cfg.partialTakePct,
       partialTriggerRoePct: cfg.partialTriggerRoePct,
@@ -867,7 +960,7 @@ async function runCloudAlertCycle() {
     await fbReq('telegram_cloud_state', 'PUT', tgState);
   }
 
-  return { ok: true, mode: cfg.sideMode, openTotal, sentNow };
+  return { ok: true, engine: CACHED_ENGINE_INFO.version, mode: cfg.sideMode, openTotal, sentNow };
 }
 
 async function startDaemon() {
@@ -875,14 +968,15 @@ async function startDaemon() {
     log('OFF', 'TELEGRAM_BOT_TOKEN ausente; daemon encerrado.');
     return;
   }
+  loadRealEncryptosEngine();
   const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-  log('START', `Vigília Surf & Reversões v2.1 + ML Online (Parcial ${ENV_DEFAULTS.partialTakePct}% em +${ENV_DEFAULTS.partialTriggerRoePct}% ROE ➔ 75% livre no 0x0).`);
+  log('START', `Vigília conectada à Engine Real v${CACHED_ENGINE_INFO.version} (ciclo ${POLL_SEC}s · TF ${ENV_DEFAULTS.engineTf} · Parcial ${ENV_DEFAULTS.partialTakePct}% em +${ENV_DEFAULTS.partialTriggerRoePct}% ROE).`);
 
   while (Date.now() < deadline) {
     await runCloudAlertCycle().catch((err) => log('WARN', err?.message || 'erro no ciclo'));
     await sleep(POLL_SEC * 1000);
   }
-  log('END', 'Turno do notificador Telegram v2.1 concluído.');
+  log('END', 'Turno do notificador Telegram v3.0 concluído.');
 }
 
 if (require.main === module) {
@@ -894,11 +988,10 @@ if (require.main === module) {
 }
 
 module.exports = {
+  loadRealEncryptosEngine,
+  evaluateCoinWithRealEngine,
   mergeRuntimeConfig,
-  buildFeatureVec8,
-  predictMlProb,
   trainMlFromClosedTrade,
-  calcCombinedRoe,
   runCloudAlertCycle,
   startDaemon
 };
