@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const engine = require('../js/backtest-engine.js');
-const bridge = require('../js/ml-brain-bridge.js');
+const engine = require('../js/strategy/backtest-engine.js');
+const bridge = require('../js/ml/ml-brain-bridge.js');
 
 test('vetor aplicado ao modelo prioriza Reload LPS e penaliza vácuo de liquidez', () => {
   const features = { wyckoffReaccumSweepLps: true, hasLiquidityAbove: true, liquidityVacuumTop: true };

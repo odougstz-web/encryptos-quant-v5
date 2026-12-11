@@ -49,7 +49,7 @@ function setup() {
     dispatchEvent: event => { events.push(event); windowHandlers[event.type]?.(event); }
   };
   ctx.module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/cloud-sync.js'), 'utf8'), ctx);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/core/cloud-sync.js'), 'utf8'), ctx);
   return {
     sync: ctx.module.exports, records, calls, events, storage,
     setFail: value => { fail = value; },

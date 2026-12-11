@@ -62,7 +62,7 @@ jobs:
         run: |
           node --check cloud-worker/collector.js
           mkdir -p .run_worker
-          cp cloud-worker/collector.js .run_worker/collector.js
+          cp cloud-worker/{collector,auth-session,panel-exporter,session-tracker,ml-tracker,timeline-collector}.js .run_worker/
           cd .run_worker
           npm install --no-package-lock playwright@1.55.1
           npx playwright install --with-deps chromium

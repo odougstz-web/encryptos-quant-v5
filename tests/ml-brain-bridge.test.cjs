@@ -39,7 +39,7 @@ function setup() {
   };
   const fetch = url => new Promise((resolve, reject) => calls.push({ url, resolve, reject }));
   const context = { document, window, fetch, setInterval: fn => { timer = fn; }, Date, Number, String, Math, Array, encodeURIComponent };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/ml-brain-bridge.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/ml/ml-brain-bridge.js'), 'utf8'), context);
   listeners.DOMContentLoaded();
   return { elements, content, calls, tick: () => timer(), setConfig: cfg => { config = cfg; windowListeners['eq:cloud-config-updated'](); } };
 }

@@ -1,0 +1,114 @@
+
+    :root {
+      --bg-canvas: #050506;
+      --bg-surface: #0c0c0e;
+      --bg-elevated: #141418;
+      --border-subtle: #232329;
+      --border-strong: #32323b;
+      --text-primary: #f4f4f5;
+      --text-muted: #8a8a95;
+      /* Escala Semântica de 5 Níveis para Números & Indicadores */
+      --sem-great: #00ff88;   /* Muito Bom (Verde Muito Forte) */
+      --sem-good: #22c55e;    /* Bom (Verde Normal) */
+      --sem-neutral: #9ca3af; /* Neutro (Cinza) */
+      --sem-warn: #f97316;    /* Mais ou Menos Ruim (Laranja) */
+      --sem-bad: #ff1e42;     /* Muito Ruim (Vermelhão) */
+    }
+    html, body {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      margin: 0;
+      padding: 0;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .sem-great { color: var(--sem-great); text-shadow: 0 0 10px rgba(0, 255, 136, 0.25); }
+    .sem-good { color: var(--sem-good); }
+    .sem-neutral { color: var(--sem-neutral); }
+    .sem-warn { color: var(--sem-warn); }
+    .sem-bad { color: var(--sem-bad); text-shadow: 0 0 10px rgba(255, 30, 66, 0.24); }
+
+    .badge-great { background: rgba(0, 255, 136, 0.14); color: #00ff88; border: 1px solid rgba(0, 255, 136, 0.45); }
+    .badge-good { background: rgba(34, 197, 94, 0.13); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-neutral { background: rgba(156, 163, 175, 0.10); color: #a1a1aa; border: 1px solid #2a2a32; }
+    .badge-warn { background: rgba(249, 115, 22, 0.14); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.42); }
+    .badge-bad { background: rgba(255, 30, 66, 0.15); color: #ff1e42; border: 1px solid rgba(255, 30, 66, 0.45); }
+
+    .hud-surface {
+      background: linear-gradient(180deg, rgba(16, 16, 20, 0.96) 0%, rgba(10, 10, 12, 0.98) 100%);
+      border: 1px solid #232329;
+    }
+    .clean-scroll { scrollbar-width: thin; scrollbar-color: #2d2d35 transparent; }
+    .clean-scroll::-webkit-scrollbar { height: 3px; width: 4px; }
+    .clean-scroll::-webkit-scrollbar-track { background: transparent; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #2d2d35; border-radius: 99px; }
+
+    /* Isolamento de GPU & Layout Containment p/ 60fps constantes no gráfico */
+    #chart-stage {
+      contain: layout paint size;
+      isolation: isolate;
+    }
+    #heatmap-overlay-canvas, #flow-canvas {
+      will-change: contents;
+      transform: translateZ(0);
+    }
+
+    /* Uniformiza botões nativos e injetados por módulos externos em Preto & Cinza */
+    #app-header .hdr-cluster > button,
+    #app-header .hdr-cluster > a {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      font-size: 10.5px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    #toolbar-row button,
+    #toolbar-row select {
+      height: 25px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      line-height: 1;
+    }
+
+    /* Evita colisão entre legenda OHLC e pílula da Autópsia Forense no iPhone */
+    #eq-neural-hover-pill {
+      top: 6px !important;
+      right: 70px !important;
+      padding: 3px 8px !important;
+      border-radius: 8px !important;
+      font-size: 9.5px !important;
+      background: rgba(12, 12, 14, 0.92) !important;
+      border-color: #32323b !important;
+      color: #d4d4d8 !important;
+      backdrop-filter: blur(6px);
+    }
+    #eq-neural-hover-hud {
+      top: 34px !important;
+      right: 68px !important;
+      max-height: calc(100% - 44px);
+      overflow-y: auto;
+      background: rgba(12, 12, 14, 0.96) !important;
+      border-color: #32323b !important;
+    }
+    @media (max-width: 639px) {
+      #eq-neural-hover-pill { top: 34px !important; left: 8px !important; right: auto !important; }
+      #eq-neural-hover-hud { top: 62px !important; left: 8px !important; right: 8px !important; width: auto !important; }
+    }
+
+    /* Modo Zen (Foco Total nos Candles) */
+    body.zen-mode #toolbar-row,
+    body.zen-mode #eassets-drawer,
+    body.zen-mode #flow-panel-wrap,
+    body.zen-mode #eassets-subpanes-wrap,
+    body.zen-mode #mobile-bottom-dock,
+    body.zen-mode #right-sidebar {
+      display: none !important;
+    }
+  

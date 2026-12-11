@@ -1,0 +1,195 @@
+(function (root) {
+  'use strict';
+  root.EncryptosParts = root.EncryptosParts || {};
+  root.EncryptosParts.chartLive = function (__eqDeps) {
+
+function flushLiveKlineTick() {
+      __eqDeps.PERF.wsRaf = 0;
+      const bar = __eqDeps.PERF.wsPendingBar;
+      if (!bar || !__eqDeps.STATE.candleSeries) return;
+      __eqDeps.PERF.wsPendingBar = null;
+
+      __eqDeps.STATE.candleSeries.update(bar);
+      __eqDeps.STATE.volumeSeries?.update({
+        time: bar.time,
+        value: bar.volume,
+        color: bar.close >= bar.open ? 'rgba(34, 197, 94, 0.24)' : 'rgba(255, 30, 66, 0.24)'
+      });
+
+      const last = __eqDeps.STATE.candles[__eqDeps.STATE.candles.length - 1];
+      if (last && last.time === bar.time) __eqDeps.STATE.candles[__eqDeps.STATE.candles.length - 1] = bar;
+      else if (!last || bar.time > last.time) __eqDeps.STATE.candles.push(bar);
+
+      const now = performance.now();
+      if (now - __eqDeps.PERF.lastDomTickTs >= 140) {
+        __eqDeps.PERF.lastDomTickTs = now;
+        (0, __eqDeps.updateHeaderPrice)();
+        if (__eqDeps.PERF.lastHoverTime === null) (0, __eqDeps.updateOhlcLegend)(bar);
+      }
+    }
+
+function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
+      if (__eqDeps.STATE.ws) { try { __eqDeps.STATE.ws.close(); } catch (_) {} __eqDeps.STATE.ws = null; }
+      __eqDeps.STATE.wsIsSpot = isSpotOnly;
+      const baseWs = isSpotOnly ? 'wss://stream.binance.com:9443/ws' : 'wss://fstream.binance.com/ws';
+      try {
+        const ws = new WebSocket(`${baseWs}/${sym.toLowerCase()}@kline_${tf}`);
+        __eqDeps.STATE.ws = ws;
+        ws.onmessage = (ev) => {
+          try {
+            const k = JSON.parse(ev.data)?.k;
+            if (!k) return;
+            __eqDeps.PERF.wsPendingBar = {
+              time: Math.floor(Number(k.t) / 1000),
+              open: parseFloat(k.o),
+              high: parseFloat(k.h),
+              low: parseFloat(k.l),
+              close: parseFloat(k.c),
+              volume: parseFloat(k.q) || parseFloat(k.v) * parseFloat(k.c),
+              trades: Number(k.n) || 0,
+              takerBuyVol: parseFloat(k.Q) || (parseFloat(k.q) || 0) * 0.5
+            };
+            if (!__eqDeps.PERF.wsRaf) __eqDeps.PERF.wsRaf = requestAnimationFrame(__eqDeps.flushLiveKlineTick);
+          } catch (_) {}
+        };
+      } catch (_) {}
+    }
+
+async function loadAllData() {
+      const seq = ++__eqDeps.STATE.loadSeq;
+      if (__eqDeps.STATE.abortCtrl) { try { __eqDeps.STATE.abortCtrl.abort(); } catch (_) {} }
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      __eqDeps.STATE.abortCtrl = ctrl;
+      const sig = ctrl?.signal;
+
+      const sym = __eqDeps.STATE.symbol, tf = __eqDeps.STATE.tf;
+      const inp = document.getElementById('sym-input');
+      if (inp) inp.value = sym;
+
+      try {
+        localStorage.setItem('eq_tv_last_sym', sym);
+        if (window.location.protocol.startsWith('http')) {
+          const u = new URL(window.location.href);
+          u.searchParams.set('symbol', sym);
+          window.history.replaceState(null, '', u.toString());
+        }
+      } catch (_) {}
+
+      (0, __eqDeps.setLoading)(true, `Carregando ${sym} (${tf.toUpperCase()})...`);
+      const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
+      const derivPeriod = periodMap[tf] || '15m';
+
+      let [klRaw, btcRaw, oiRaw, lsrRaw, fundObj] = await Promise.all([
+        (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${__eqDeps.STATE.candleLimit}`, sig),
+        sym === 'BTCUSDT' ? Promise.resolve(null) : (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=${__eqDeps.STATE.candleLimit}`, sig),
+        (0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=200`, sig),
+        (0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${derivPeriod}&limit=200`, sig),
+        (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`, sig)
+      ]);
+      if (seq !== __eqDeps.STATE.loadSeq) return;
+
+      let isSpotOnly = false;
+      if (!Array.isArray(klRaw) || klRaw.length < 15) {
+        klRaw = await (0, __eqDeps.fetchJson)(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${__eqDeps.STATE.candleLimit}`, sig);
+        isSpotOnly = true;
+      }
+      if (seq !== __eqDeps.STATE.loadSeq) return;
+
+      if (!Array.isArray(klRaw) || klRaw.length < 15) {
+        (0, __eqDeps.setLoading)(false);
+        (0, __eqDeps.showToast)(`⚠️ Par ${sym} não encontrado na Binance.`, 'err');
+        return;
+      }
+
+      __eqDeps.STATE.candles = (0, __eqDeps.sanitizeSeriesData)(klRaw.map(__eqDeps.mapKline));
+      window.__EQ_MAIN_CANDLES__ = __eqDeps.STATE.candles;
+      __eqDeps.STATE.btcCandles = sym === 'BTCUSDT'
+        ? __eqDeps.STATE.candles
+        : (Array.isArray(btcRaw) ? (0, __eqDeps.sanitizeSeriesData)(btcRaw.map(__eqDeps.mapKline)) : []);
+
+      __eqDeps.STATE.oiPoints = Array.isArray(oiRaw)
+        ? (0, __eqDeps.sanitizeSeriesData)(oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((p) => Number.isFinite(p.value)))
+        : [];
+      __eqDeps.STATE.lsrPoints = Array.isArray(lsrRaw)
+        ? (0, __eqDeps.sanitizeSeriesData)(lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.value)))
+        : [];
+      __eqDeps.STATE.fundingRate = (fundObj && fundObj.lastFundingRate !== undefined) ? parseFloat(fundObj.lastFundingRate) : null;
+
+      if (__eqDeps.STATE.candleSeries) {
+        __eqDeps.STATE.candleSeries.setData(__eqDeps.STATE.candles);
+        __eqDeps.STATE.volumeSeries?.setData(__eqDeps.STATE.candles.map((b) => ({
+          time: b.time,
+          value: b.volume,
+          color: b.close >= b.open ? 'rgba(34, 197, 94, 0.24)' : 'rgba(255, 30, 66, 0.24)'
+        })));
+        __eqDeps.STATE.chart.timeScale().fitContent();
+      }
+
+      const lastBar = __eqDeps.STATE.candles[__eqDeps.STATE.candles.length - 1];
+      __eqDeps.PERF.lastHoverTime = null;
+      (0, __eqDeps.updateOhlcLegend)(lastBar);
+      (0, __eqDeps.updateHeaderPrice)();
+      (0, __eqDeps.renderEmaOverlay)();
+      (0, __eqDeps.connectLiveKlineWs)(sym, tf, isSpotOnly);
+      (0, __eqDeps.setLoading)(false);
+
+      requestAnimationFrame(async () => {
+        if (seq !== __eqDeps.STATE.loadSeq) return;
+        (0, __eqDeps.checkBtcRelativeStrength)();
+
+        const tlRows = __eqDeps.STATE.timelineMap[sym] || window.EncryptosCloudSync?.getCoinTimeline?.(sym) || [];
+        if (tlRows.length) __eqDeps.STATE.timelineMap[sym] = tlRows;
+        const tlBadge = document.getElementById('tl-count-badge');
+        if (tlBadge) tlBadge.textContent = `(${(__eqDeps.STATE.timelineMap[sym] || []).length}m)`;
+
+        window.EncryptosCloudSync?.pullCoinFromCloud?.(sym).catch(() => {});
+        window.dispatchEvent(new CustomEvent('eq10:request-coin-timeline', { detail: { symbol: sym } }));
+
+        (0, __eqDeps.computeCandleIndicatorSeries)();
+        (0, __eqDeps.computeTimelineFlipMarkers)();
+        (0, __eqDeps.renderEassetsChartOverlay)();
+        (0, __eqDeps.renderIndicatorSubPanes)();
+        (0, __eqDeps.renderWyckoffOverlay)();
+        (0, __eqDeps.scheduleFlowDraw)();
+
+        const baseWalls = await (0, __eqDeps.fetchMultiExchangeLiquidity)(sym, lastBar.close, sig);
+        if (seq !== __eqDeps.STATE.loadSeq) return;
+        __eqDeps.STATE.walls = (0, __eqDeps.mergeCoinGlassWalls)(baseWalls, __eqDeps.STATE.cgPack);
+        (0, __eqDeps.renderLiquidityOverlay)();
+
+        if (__eqDeps.STATE.aiAnalyzed && __eqDeps.STATE.showAi) (0, __eqDeps.runAiAnalysis)(false);
+        else { (0, __eqDeps.clearAiPriceLines)(); (0, __eqDeps.renderAiSidebar)(); }
+
+        window.dispatchEvent(new CustomEvent('eq:main-candles-updated'));
+        window.dispatchEvent(new CustomEvent('eq:chart-context-updated'));
+      });
+    }
+
+function changeSymbol(newSym) {
+      const clean = (0, __eqDeps.normSym)(newSym);
+      if (!clean) return;
+      __eqDeps.STATE.symbol = clean;
+      __eqDeps.STATE.aiAnalyzed = false;
+      __eqDeps.STATE.aiSignals = [];
+      __eqDeps.STATE.aiRefinementReport = null;
+      __eqDeps.STATE.mlSelectedTime = null;
+      document.getElementById('ai-verdict-pill')?.classList.add('hidden');
+      document.getElementById('hdr-cg-badge')?.classList.add('hidden');
+      (0, __eqDeps.syncAiToggleButton)();
+      (0, __eqDeps.loadAllData)();
+    }
+
+function changeTimeframe(newTf) {
+      __eqDeps.STATE.tf = String(newTf || '15m').toLowerCase();
+      document.querySelectorAll('#tf-bar button[data-tf]').forEach((btn) => {
+        const on = btn.getAttribute('data-tf') === __eqDeps.STATE.tf;
+        btn.className = on
+          ? 'px-2 rounded font-extrabold bg-white text-[#050506] shadow-sm transition'
+          : 'px-2 rounded font-medium text-[#8a8a95] hover:text-white transition';
+      });
+      (0, __eqDeps.loadAllData)();
+    }
+
+    return { flushLiveKlineTick, connectLiveKlineWs, loadAllData, changeSymbol, changeTimeframe };
+  };
+})(window);
