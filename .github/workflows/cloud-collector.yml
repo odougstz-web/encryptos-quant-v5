@@ -1,69 +1,150 @@
 name: Encryptos Cloud Collector
+
 on:
   schedule:
-    - cron: "0 */4 * * *"
+    - cron: '0 */4 * * *'
   workflow_dispatch:
     inputs:
       json_format:
-        description: Formato JSON
-        default: compacted
-        type: string
+        description: 'Formato do JSON no eAssets (compacted ou raw)'
+        required: true
+        default: 'compacted'
+        type: choice
+        options:
+          - compacted
+          - raw
       coin_limit:
-        description: Quantidade de moedas
-        default: "50"
+        description: 'Quantidade de moedas (ex: 50, 120 ou ALL)'
+        required: true
+        default: '50'
         type: string
-      loop_sec:
-        description: Intervalo de captura em segundos
-        default: "15"
+      candles_limit:
+        description: 'Candles no formato raw (1 para compacted)'
+        required: true
+        default: '1'
         type: string
       run_minutes:
-        description: Duracao em minutos
-        default: "236"
+        description: 'Duracao do turno em minutos (max 345)'
+        required: true
+        default: '236'
         type: string
+      cleanup_minutes:
+        description: 'Intervalo da auto-limpeza em minutos'
+        required: true
+        default: '120'
+        type: string
+      tg_min_oi:
+        description: 'Piso minimo de OI_Trend para alerta Telegram'
+        required: true
+        default: '5.5'
+        type: string
+      tg_min_score:
+        description: 'Score minimo (0-99) para alerta Telegram'
+        required: true
+        default: '72'
+        type: string
+      tg_cooldown_min:
+        description: 'Cooldown em minutos por moeda no Telegram'
+        required: true
+        default: '60'
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
 concurrency:
-  group: encryptos-cloud-collector-v1
-  cancel-in-progress: true
+  group: encryptos-cloud-collector-singleton
+  cancel-in-progress: false
+
 jobs:
-  collector:
-    runs-on: ubuntu-24.04
+  collect-and-notify:
+    runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
         with:
-          node-version: "20"
-      - name: Treinar ML Real e Alimentar Supabase (Automatico)
+          node-version: '20'
+
+      - name: Run cloud collector + Telegram Top 3 notifier
         env:
-          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
-          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL || vars.SUPABASE_URL || 'https://aenhisptimkzdhgbxdeg.supabase.co' }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY || secrets.SUPABASE_ANON_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_SECRET_KEY || vars.SUPABASE_KEY || vars.SUPABASE_ANON_KEY }}
-          ML_MAX_COINS: "24"
-        run: |
-          if [ -f cloud-worker/ml-trainer.js ]; then
-            node cloud-worker/ml-trainer.js || echo "::warning::Falha no treinador ML; continuando o coletor."
-          else
-            echo "::warning::Arquivo cloud-worker/ml-trainer.js nao encontrado; continuando o coletor."
-          fi
-      - name: Executar coletor
-        env:
-          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
-          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
+          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL }}
+          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET }}
           EASSETS_EMAIL: ${{ secrets.EASSETS_EMAIL }}
           EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
           EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
-          EASSETS_JSON_FORMAT: ${{ inputs.json_format || 'compacted' }}
-          EASSETS_COIN_LIMIT: ${{ inputs.coin_limit || '50' }}
-          PANEL_LOOP_SEC: ${{ inputs.loop_sec || '15' }}
-          MAX_RUN_MINUTES: ${{ inputs.run_minutes || '236' }}
-          INITIAL_HYDRATION_SEC: "120"
-          EASSETS_CANDLES_LIMIT: "1"
-          CLEANUP_INTERVAL_MIN: "120"
+          EASSETS_JSON_FORMAT: ${{ github.event.inputs.json_format || 'compacted' }}
+          EASSETS_COIN_LIMIT: ${{ github.event.inputs.coin_limit || '50' }}
+          EASSETS_CANDLES_LIMIT: ${{ github.event.inputs.candles_limit || '1' }}
+          PANEL_LOOP_SEC: '15'
+          INITIAL_HYDRATION_SEC: '120'
+          MAX_RUN_MINUTES: ${{ github.event.inputs.run_minutes || '236' }}
+          CLEANUP_INTERVAL_MIN: ${{ github.event.inputs.cleanup_minutes || '120' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ENCRYPTOS_SITE_URL: 'https://odougstz-web.github.io/encryptos-quant-v5'
+          TG_POLL_SEC: '20'
+          TG_MIN_OI_TREND: ${{ github.event.inputs.tg_min_oi || '5.5' }}
+          TG_MIN_SCORE: ${{ github.event.inputs.tg_min_score || '72' }}
+          TG_COOLDOWN_MIN: ${{ github.event.inputs.tg_cooldown_min || '60' }}
+          TG_PRESET_LEVERAGE: '10'
+          TG_BE_ROE_PCT: '5'
+          TG_NOTIFY_UPDATES: 'true'
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
-          node --check cloud-worker/collector.js
+          set -euo pipefail
+          COLLECTOR_FILE=""
+          for cand in cloud-worker/collector.js Cloud-worker/collector.js collector.js; do
+            if [ -f "$cand" ]; then
+              COLLECTOR_FILE="$cand"
+              break
+            fi
+          done
+          if [ -z "$COLLECTOR_FILE" ]; then
+            echo "ERRO: collector.js nao encontrado no repositorio."
+            exit 1
+          fi
+
+          node --check "$COLLECTOR_FILE"
+
+          NOTIFIER_PID=""
+          if [ -f "cloud-worker/telegram-top3-notifier.js" ]; then
+            node --check cloud-worker/telegram-top3-notifier.js
+            if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+              node cloud-worker/telegram-top3-notifier.js &
+              NOTIFIER_PID="$!"
+            else
+              echo "AVISO: TELEGRAM_BOT_TOKEN nao configurado; seguindo apenas com o coletor."
+            fi
+          fi
+
+          cleanup_bg() {
+            if [ -n "$NOTIFIER_PID" ] && kill -0 "$NOTIFIER_PID" 2>/dev/null; then
+              kill "$NOTIFIER_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_bg EXIT
+
           mkdir -p .run_worker
-          cp cloud-worker/{collector,auth-session,panel-exporter,session-tracker,ml-tracker,timeline-collector}.js .run_worker/
+          cp "$COLLECTOR_FILE" .run_worker/collector.js
           cd .run_worker
           npm install --no-package-lock playwright@1.55.1
           npx playwright install --with-deps chromium
           node collector.js
+
+      - name: Auto-chain next 4h turn via GH_PAT (optional 24/7 relay)
+        if: always() && env.GH_PAT != ''
+        run: |
+          WF_ID=$(basename "$(echo "${GITHUB_WORKFLOW_REF:-}" | cut -d'@' -f1)")
+          [ -z "$WF_ID" ] && WF_ID="cloud-collector.yml"
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_PAT}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${WF_ID}/dispatches" \
+            -d '{"ref":"main","inputs":{"json_format":"compacted","coin_limit":"50","candles_limit":"1","run_minutes":"236","cleanup_minutes":"120","tg_min_oi":"5.5","tg_min_score":"72","tg_cooldown_min":"60"}}' || true
