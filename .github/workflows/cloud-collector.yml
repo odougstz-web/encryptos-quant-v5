@@ -18,20 +18,34 @@ on:
         required: true
         default: '50'
         type: string
-      candles_limit:
-        description: 'Candles no formato raw (1 para compacted)'
-        required: true
-        default: '1'
-        type: string
       run_minutes:
         description: 'Duracao do turno em minutos (max 345)'
         required: true
         default: '236'
         type: string
-      cleanup_minutes:
-        description: 'Intervalo da auto-limpeza em minutos'
+      tg_side_mode:
+        description: 'Direcao do Bot Telegram (BOTH, LONG_ONLY ou SHORT_ONLY)'
         required: true
-        default: '120'
+        default: 'BOTH'
+        type: choice
+        options:
+          - BOTH
+          - LONG_ONLY
+          - SHORT_ONLY
+      tg_max_stop_pct:
+        description: 'Teto maximo de Stop Loss em % (ex: 3.0)'
+        required: true
+        default: '3.0'
+        type: string
+      tg_partial_pct:
+        description: 'Parcial unica realizada ao subir bem em % (ex: 25)'
+        required: true
+        default: '25'
+        type: string
+      tg_partial_roe_pct:
+        description: 'Gatilho em ROE% (10x) p/ parcial + trava 0x0 (ex: 20)'
+        required: true
+        default: '20'
         type: string
       tg_min_oi:
         description: 'Piso minimo de OI_Trend para alerta Telegram'
@@ -39,14 +53,14 @@ on:
         default: '5.5'
         type: string
       tg_min_score:
-        description: 'Score minimo (0-99) para alerta Telegram'
+        description: 'Score minimo LONG (0-99) para alerta Telegram'
         required: true
         default: '72'
         type: string
-      tg_cooldown_min:
-        description: 'Cooldown em minutos por moeda no Telegram'
+      tg_ml_min_prob:
+        description: 'Probabilidade minima do ML Online em % (ex: 46)'
         required: true
-        default: '60'
+        default: '46'
         type: string
 
 permissions:
@@ -70,7 +84,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run cloud collector + Telegram Top 3 notifier
+      - name: Run cloud collector + Telegram Top 3 notifier v2.1
         env:
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL }}
           FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET }}
@@ -79,24 +93,34 @@ jobs:
           EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
           EASSETS_JSON_FORMAT: ${{ github.event.inputs.json_format || 'compacted' }}
           EASSETS_COIN_LIMIT: ${{ github.event.inputs.coin_limit || '50' }}
-          EASSETS_CANDLES_LIMIT: ${{ github.event.inputs.candles_limit || '1' }}
+          EASSETS_CANDLES_LIMIT: '1'
           PANEL_LOOP_SEC: '15'
           INITIAL_HYDRATION_SEC: '120'
           MAX_RUN_MINUTES: ${{ github.event.inputs.run_minutes || '236' }}
-          CLEANUP_INTERVAL_MIN: ${{ github.event.inputs.cleanup_minutes || '120' }}
+          CLEANUP_INTERVAL_MIN: '120'
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ENCRYPTOS_SITE_URL: 'https://odougstz-web.github.io/encryptos-quant-v5'
           TG_POLL_SEC: '20'
-          TG_MIN_OI_TREND: ${{ github.event.inputs.tg_min_oi || '5.5' }}
-          TG_MIN_SCORE: ${{ github.event.inputs.tg_min_score || '72' }}
-          TG_COOLDOWN_MIN: ${{ github.event.inputs.tg_cooldown_min || '60' }}
+          TG_SIDE_MODE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
+          TG_ENABLE_REVERSALS: 'true'
+          TG_MAX_STOP_PCT: ${{ github.event.inputs.tg_max_stop_pct || '3.0' }}
+          TG_MIN_STOP_PCT: '1.0'
+          TG_PARTIAL_PCT: ${{ github.event.inputs.tg_partial_pct || '25' }}
+          TG_PARTIAL_ROE_PCT: ${{ github.event.inputs.tg_partial_roe_pct || '20' }}
+          TG_MAX_HOLD_HOURS: '24'
+          TG_AUTO_TIGHTEN_VACUUM: 'false'
           TG_PRESET_LEVERAGE: '10'
-          TG_BE_ROE_PCT: '5'
-          TG_NOTIFY_UPDATES: 'true'
-          GH_PAT: ${{ secrets.GH_PAT }}
-          GITHUB_REPO: ${{ github.repository }}
-          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          TG_MIN_OI_TREND: ${{ github.event.inputs.tg_min_oi || '5.5' }}
+          TG_MIN_SCORE_LONG: ${{ github.event.inputs.tg_min_score || '72' }}
+          TG_MIN_SCORE_SHORT: '78'
+          TG_COOLDOWN_MIN: '60'
+          TG_MAX_OPEN: '6'
+          TG_MAX_OPEN_LONG: '4'
+          TG_MAX_OPEN_SHORT: '2'
+          TG_ML_ENABLED: 'true'
+          TG_ML_MIN_PROB: ${{ github.event.inputs.tg_ml_min_prob || '46' }}
+          TG_ML_AUTO_TIGHTEN: 'true'
         run: |
           set -euo pipefail
           COLLECTOR_FILE=""
@@ -147,12 +171,20 @@ jobs:
           node collector.js
 
       - name: Auto-chain next 4h turn via GH_PAT (optional 24/7 relay)
-        if: always() && env.GH_PAT != ''
+        if: always()
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
+          if [ -z "${GH_PAT:-}" ]; then
+            echo "GH_PAT nao configurado; proximo turno seguira o cron de 4h."
+            exit 0
+          fi
           WF_ID=$(basename "$(echo "${GITHUB_WORKFLOW_REF:-}" | cut -d'@' -f1)")
           [ -z "$WF_ID" ] && WF_ID="cloud-collector.yml"
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${GH_PAT}" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${WF_ID}/dispatches" \
-            -d '{"ref":"main","inputs":{"json_format":"compacted","coin_limit":"50","candles_limit":"1","run_minutes":"236","cleanup_minutes":"120","tg_min_oi":"5.5","tg_min_score":"72","tg_cooldown_min":"60"}}' || true
+            "https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${WF_ID}/dispatches" \
+            -d '{"ref":"main","inputs":{"json_format":"compacted","coin_limit":"50","run_minutes":"236","tg_side_mode":"BOTH","tg_max_stop_pct":"3.0","tg_partial_pct":"25","tg_partial_roe_pct":"20","tg_min_oi":"5.5","tg_min_score":"72","tg_ml_min_prob":"46"}}' || true
