@@ -14,7 +14,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory;
   else root.EncryptosMarketFeeds = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function ({ TF_MAP, normSym, safeLsJson }) {
-  'use strict';
+ 
 
   function unpackSingleCoinFromMatrix500(batchObj, targetSym) {
     const cols = Array.isArray(batchObj?.matrix?.cols) ? batchObj.matrix.cols : null;
