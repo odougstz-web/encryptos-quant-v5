@@ -4,6 +4,8 @@
  */
 'use strict';
 
+const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
+
 const FIREBASE_DB_URL = String(process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\/+$/, '');
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
 
@@ -202,24 +204,7 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap) {
     const btcBar = btcMap.get(cur.time), btcPrev = btcMap.get(c[i - 4]?.time);
     const btcOk = !btcBar || !btcPrev || ((btcBar.close - btcPrev.close) / btcPrev.close) > -0.009 || expBtc > 2.5;
 
-    const vec16 = [
-      clamp((oiBull ? 0.65 : -0.45) + (cvdPct >= 2.2 ? 0.25 : 0)),
-      clamp(lsrBull ? 0.72 : -0.45),
-      clamp(((rngLvl - 2) / 3) * 0.85),
-      clamp(Math.tanh((tpsJump - 1.15) / 0.95)),
-      clamp(Math.tanh(cvdPct / 5.5) * 0.72 + (posBars >= 3 ? 0.28 : -0.20)),
-      clamp(Math.tanh(expBtc / 4.5)),
-      clamp((sweepUp ? 0.85 : -0.15) + (lowerWick >= 0.26 ? 0.20 : 0)),
-      clamp((releaseUp ? 0.75 : 0) + (closePos >= 0.62 ? 0.25 : -0.25)),
-      clamp((upperWick <= 0.40 && closePos >= 0.55 ? 0.60 : -0.65)),
-      clamp(1.0 - distBaseAtr / 2.3),
-      clamp(Math.tanh(expUsd / 5.0)),
-      clamp(rsi[i] >= 48 && rsi[i] <= 68 ? 0.85 : rsi[i] > 73 ? -0.90 : 0.20),
-      clamp(btcOk ? 0.75 : -0.65),
-      clamp(Math.tanh((roomAtr - 1.35) / 1.8)),
-      clamp(Math.tanh((volRatio - 1.0) / 1.1)),
-      clamp(emaScore / 6)
-    ];
+    const vec16 = encodeTrainerVec16({ oiBull, cvdPct, lsrBull, rngLvl, tpsJump, posBars, expBtc, sweepUp, lowerWick, releaseUp, closePos, upperWick, distBaseAtr, expUsd, rsi, i, btcOk, roomAtr, volRatio, emaScore }, clamp);
 
     // Rotulagem Futura Honesta (descontando 0,15% de taxas + slippage)
     const entry = cur.close;

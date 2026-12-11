@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const engine = require('../js/backtest-engine.js');
+const engine = require('../js/strategy/backtest-engine.js');
 
 test('otimização usa os métodos públicos estendidos do motor', () => {
   const originalCatalog = engine.getBaseRulesCatalog;
@@ -33,7 +33,7 @@ test('cofre neural inicia e instala o hook no motor sem ReferenceError', async (
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(require.resolve('../js/neural-pattern-vault.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(require.resolve('../js/ml/neural-pattern-vault.js'), 'utf8'), context);
   await handlers.DOMContentLoaded();
   assert.equal(mockEngine.__neural16DHooked, true);
   assert.equal(mockEngine.getBaseRulesCatalog('BTCUSDT').longRules[0].id, 'NEURAL_16D_MEGA_40_50');
