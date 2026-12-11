@@ -16,7 +16,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory;
   else root.EncryptosWyckoffCatalog = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function ({ normSym }) {
-  'use strict';
+
 
   const ATOMIC_GATES = [
     {
