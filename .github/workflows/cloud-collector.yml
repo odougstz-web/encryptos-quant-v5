@@ -59,7 +59,7 @@ concurrency:
 
 jobs:
   collect-and-notify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:
       - name: Checkout repository
@@ -132,10 +132,18 @@ jobs:
           trap cleanup_bg EXIT
 
           mkdir -p .run_worker
-          cp "$COLLECTOR_FILE" .run_worker/collector.js
+          if [ -d "cloud-worker" ]; then
+            cp -r cloud-worker/. .run_worker/
+          elif [ -d "Cloud-worker" ]; then
+            cp -r Cloud-worker/. .run_worker/
+          else
+            cp "$COLLECTOR_FILE" .run_worker/collector.js
+          fi
+
           cd .run_worker
-          npm install --no-package-lock playwright@1.55.1
-          npx playwright install --with-deps chromium
+          npm install --no-package-lock playwright@latest
+          npx playwright install chromium
+          npx playwright install-deps chromium || true
           node collector.js
 
       - name: Auto-chain next 4h turn via GH_PAT (optional 24/7 relay)
