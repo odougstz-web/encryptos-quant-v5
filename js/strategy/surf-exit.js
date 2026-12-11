@@ -1,3 +1,16 @@
+/**
+ * PARTE 3/5 DO MOTOR — CONDUÇÃO FRACTAL MTF, SAÍDA NA LIQUIDEZ & RANKING ANTI-ILUSÃO
+ * Arquivo Oficial: js/strategy/surf-exit.js
+ * Global / Node:   window.EncryptosSurfExit (v5.0.0 Modular)
+ *
+ * Responsabilidades isoladas deste módulo:
+ *  1. Mapear níveis pós-entrada (Stop Estrutural / 100% Margem / Fixo + Liq 1 BE + Liq 2 Pool + Paredes 5-Ex/CG + EQH/EQL);
+ *  2. Executar o Surf Fractal Multi-Timeframe (FRACTAL_MTF_LIQ): após travar o 0x0 pós-0,15% em Liq 1,
+ *     ignora micro-recuos curtos (mantendo pelos pivôs HTF 15m/1h e Reloads LPS) e só reativa saída rápida
+ *     no gráfico curto quando limpa a piscina de liquidez ou entra em Vácuo/UTAD com exaustão HFT;
+ *  3. Calcular o rankScore normalizado sem distorção da alavancagem 10x, bloqueando falsos campeões de
+ *     1 único trade com OOS = 0% e premiando consistência real no Teste Cego (30% Out-of-Sample).
+ */
 (function (root, factory) {
   'use strict';
   if (typeof module === 'object' && module.exports) module.exports = factory;
@@ -5,8 +18,9 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function ({ DEFAULT_CONFIG, fmtUsd }) {
   'use strict';
 
-function mapPostEntryWaveLevels(f, side, liveLiquidity = null, customCfg = null) {
-    const entry = f.close, dir = side === 'LONG' ? 1 : -1;
+  function mapPostEntryWaveLevels(f, side, liveLiquidity = null, customCfg = null) {
+    const entry = f.close;
+    const dir = side === 'LONG' ? 1 : -1;
     const cfg = customCfg ? { ...DEFAULT_CONFIG, ...customCfg } : DEFAULT_CONFIG;
     const lev = Math.max(1, Number(cfg.leverage) || 1);
     const stopMode = String(cfg.stopMode || 'STRUCTURAL').toUpperCase();
@@ -24,32 +38,45 @@ function mapPostEntryWaveLevels(f, side, liveLiquidity = null, customCfg = null)
       stop = dir === 1 ? Math.max(entry * 0.01, entry - risk) : entry + risk;
       stopTag = `Stop Fixo ${(frac * 100).toFixed(1)}%`;
     } else {
-      const minRisk = Math.max(f.atr * 0.58, entry * 0.0028);
-      let anchor = dir === 1 ? Math.min(f.low, f.low4) : Math.max(f.high, f.high4);
+      const minRisk = Math.max(f.atr * 0.60, entry * 0.0030);
+      let anchor = dir === 1 ? Math.min(f.low, f.low4 ?? f.low) : Math.max(f.high, f.high4 ?? f.high);
       if (f.coiledFuel && Number.isFinite(f.decisionBoxLow) && Number.isFinite(f.decisionBoxHigh)) {
-        if (dir === 1 && f.decisionBoxLow < entry) anchor = Math.max(anchor, Math.min(f.low, f.decisionBoxWidthPct > 2.2 ? f.decisionBoxMid : f.decisionBoxLow));
-        else if (dir === -1 && f.decisionBoxHigh > entry) anchor = Math.min(anchor, Math.max(f.high, f.decisionBoxWidthPct > 2.2 ? f.decisionBoxMid : f.decisionBoxHigh));
+        if (dir === 1 && f.decisionBoxLow < entry) {
+          anchor = Math.max(anchor, Math.min(f.low, (f.decisionBoxWidthPct || 0) > 2.2 ? f.decisionBoxMid : f.decisionBoxLow));
+        } else if (dir === -1 && f.decisionBoxHigh > entry) {
+          anchor = Math.min(anchor, Math.max(f.high, (f.decisionBoxWidthPct || 0) > 2.2 ? f.decisionBoxMid : f.decisionBoxHigh));
+        }
       }
-      const rawStop = anchor - dir * f.atr * 0.18;
-      risk = Math.min(f.atr * 2.05, Math.max(minRisk, Math.abs(entry - rawStop)));
+      const rawStop = anchor - dir * f.atr * 0.20;
+      risk = Math.min(f.atr * 2.15, Math.max(minRisk, Math.abs(entry - rawStop)));
       stop = entry - dir * risk;
     }
 
-    const refStep = stopMode === 'STRUCTURAL' ? risk : Math.max(f.atr * 1.15, entry * 0.025);
-    const walls = liveLiquidity?.walls || [], eqhEql = liveLiquidity?.eqhEql || null;
+    const refStep = stopMode === 'STRUCTURAL' ? risk : Math.max(f.atr * 1.20, entry * 0.022);
+    const walls = Array.isArray(liveLiquidity?.walls) ? liveLiquidity.walls : [];
+    const eqhEql = liveLiquidity?.eqhEql || null;
     const candidates = [];
+
     const pools = dir === 1 ? (f.poolsAbove || []) : (f.poolsBelow || []);
     for (const p of pools) {
-      if ((p - entry) * dir > refStep * 1.15) candidates.push({ price: p, label: dir === 1 ? 'Topo/Stops' : 'Fundo/Stops', usd: 0 });
-    }
-    const wantSide = dir === 1 ? 'ASK' : 'BID';
-    for (const w of walls) {
-      if (w.side === wantSide && (w.price - entry) * dir > refStep * 1.15) {
-        candidates.push({ price: w.price, label: `Parede ${w.mkt || 'BOOK'}`, usd: w.usd || 0 });
+      if ((p - entry) * dir > refStep * 1.15) {
+        candidates.push({ price: p, label: dir === 1 ? 'Topo/Stops' : 'Fundo/Stops', usd: 0 });
       }
     }
-    if (dir === 1 && eqhEql?.eqHigh && eqhEql.eqHigh > entry + refStep * 1.15) candidates.push({ price: eqhEql.eqHigh, label: `EQH (${eqhEql.eqHighTouches}x)`, usd: 0 });
-    if (dir === -1 && eqhEql?.eqLow && eqhEql.eqLow < entry - refStep * 1.15) candidates.push({ price: eqhEql.eqLow, label: `EQL (${eqhEql.eqLowTouches}x)`, usd: 0 });
+
+    const wantSide = dir === 1 ? 'ASK' : 'BID';
+    for (const w of walls) {
+      if (w && w.side === wantSide && Number.isFinite(w.price) && (w.price - entry) * dir > refStep * 1.15) {
+        candidates.push({ price: w.price, label: `Parede ${w.mkt || 'BOOK'}`, usd: Number(w.usd) || 0 });
+      }
+    }
+
+    if (dir === 1 && eqhEql?.eqHigh && eqhEql.eqHigh > entry + refStep * 1.15) {
+      candidates.push({ price: eqhEql.eqHigh, label: `EQH (${eqhEql.eqHighTouches || 2}x)`, usd: 0 });
+    }
+    if (dir === -1 && eqhEql?.eqLow && eqhEql.eqLow < entry - refStep * 1.15) {
+      candidates.push({ price: eqhEql.eqLow, label: `EQL (${eqhEql.eqLowTouches || 2}x)`, usd: 0 });
+    }
     candidates.sort((a, b) => (a.price - b.price) * dir);
 
     let liq1 = 0, liq1Label = '';
@@ -69,65 +96,93 @@ function mapPostEntryWaveLevels(f, side, liveLiquidity = null, customCfg = null)
     const liq2Label = c2 ? (c2.usd ? `${c2.label} ${fmtUsd(c2.usd)}` : c2.label) : '3.25R (Parcial 2)';
 
     const minDist3 = Math.max(refStep * 5.3, Math.abs(liq2 - entry) * 1.45);
-    const biggestWall = candidates.filter((c) => Math.abs(c.price - entry) >= minDist3)
+    const biggestWall = candidates
+      .filter((c) => Math.abs(c.price - entry) >= minDist3)
       .sort((a, b) => (b.usd - a.usd) || (Math.abs(b.price - entry) - Math.abs(a.price - entry)))[0];
     const fallbackTarget = dir === 1 ? Math.max(liq2 * 1.09, entry + refStep * 7.0) : Math.min(liq2 * 0.91, entry - refStep * 7.0);
     const target = biggestWall ? biggestWall.price : fallbackTarget;
-    const maxLabel = biggestWall ? (biggestWall.usd ? `Mega ${fmtUsd(biggestWall.usd)}` : 'Pool Macro') : 'Surf Chandelier + Clímax';
+    const maxLabel = biggestWall ? (biggestWall.usd ? `Mega ${fmtUsd(biggestWall.usd)}` : 'Pool Macro') : 'Surf Fractal + Liquidez';
 
-    return { entry, stop, risk, liq1, liq1Label, liq2, liq2Label, target, maxLabel, leverage: lev, stopMode, stopTag, beTriggerPct };
+    return {
+      entry,
+      stop,
+      risk,
+      liq1,
+      liq1Label,
+      liq2,
+      liq2Label,
+      target,
+      maxLabel,
+      leverage: lev,
+      stopMode,
+      stopTag,
+      beTriggerPct
+    };
   }
 
-function simulateStrategy(strategy, features, customCfg = {}) {
+  function simulateStrategy(strategy, features, customCfg = {}, liveLiq = null) {
     const cfg = { ...DEFAULT_CONFIG, ...customCfg };
-    const surfMode = strategy.surfMode || 'MEGA_WAVE_RUNNER';
-    const isLiqStep = surfMode === 'LIQ_WYCKOFF_STEP';
+    const surfMode = strategy.surfMode || 'FRACTAL_MTF_LIQ';
+    const isFractalMtf = surfMode === 'FRACTAL_MTF_LIQ';
+    const isLiqStep = surfMode === 'LIQ_WYCKOFF_STEP' || isFractalMtf;
     const isMegaRunner = surfMode === 'MEGA_WAVE_RUNNER' || isLiqStep;
     const leverage = Math.max(1, Number(cfg.leverage) || 1);
-    const beTriggerPct = Number(cfg.beTriggerPct ?? 0), beEnabled = beTriggerPct >= 0;
+    const beTriggerPct = Number(cfg.beTriggerPct ?? 0);
+    const beEnabled = beTriggerPct >= 0;
     const oosSplitIdx = Math.floor(features.length * cfg.oosSplitRatio);
 
     const signals = [], equityCurvePts = [];
-    let wins = 0, losses = 0, scratches = 0, oosWins = 0, oosLosses = 0, oosNetPct = 0;
-    let netReturnPct = 0, grossWinPct = 0, grossLossPct = 0, maxWavePct = 0;
+    let wins = 0, losses = 0, scratches = 0;
+    let oosWins = 0, oosLosses = 0, oosNetPct = 0, oosUnlevNet = 0;
+    let netReturnPct = 0, unlevNetSum = 0, grossWinPct = 0, grossLossPct = 0, maxWavePct = 0;
     let equityCurve = 0, peakEquity = 0, maxDrawdownPct = 0, lastExitIdx = 15;
 
     for (let i = 16; i < features.length - 1; i++) {
       if (i < lastExitIdx + cfg.cooldownBars) continue;
-      const f = features[i], side = strategy.check(f);
+      const f = features[i];
+      const side = strategy.check(f);
       if (!side) continue;
 
       const dir = side === 'LONG' ? 1 : -1;
-      const { entry, stop, risk, liq1, liq2, target } = strategy.calcLevels(f, side, null, cfg);
-      const beStopPrice = entry * (1 + dir * 0.0018);
+      // Nas últimas velas da série, acopla também as paredes reais do book se presentes
+      const useLiq = (liveLiq && i >= features.length - 40) ? liveLiq : null;
+      const { entry, stop, risk, liq1, liq2, target } = strategy.calcLevels(f, side, useLiq, cfg);
+      const beStopPrice = entry * (1 + dir * 0.0018); // +0,18% cobre os 0,15% de taxa + slippage com sobra
       const moveRef = Math.min(risk, Math.max(f.atr * 1.15, entry * 0.012) * 2.2);
 
-      let activeStop = stop, hitLiq1 = false, hitLiq2 = false, hitLiq3 = false;
+      let activeStop = stop, hitLiq1 = false, hitLiq2 = false, hitLiq3 = false, poolSwept = false;
       let peakFavPrice = dir === 1 ? f.high : f.low;
       let realizedPctWeighted = 0, remainingWeight = 1.0, outcome = 'OPEN', exitIdx = features.length - 1;
-      const horizon = Math.min(features.length, i + (isMegaRunner ? Math.max(cfg.maxHoldBars, 200) : cfg.maxHoldBars));
+      let exitReason = 'HORIZON';
+      const horizon = Math.min(features.length, i + (isMegaRunner ? Math.max(cfg.maxHoldBars, 210) : cfg.maxHoldBars));
 
       const pctMove = (price) => (((price - entry) * dir) / entry) * 100;
       const reached = (favP, lvl) => dir === 1 ? favP >= lvl : favP <= lvl;
       const improveStop = (cand, closeP) => {
-        if (dir === 1 ? (cand > activeStop && cand < closeP) : (cand < activeStop && cand > closeP)) activeStop = cand;
+        if (!Number.isFinite(cand)) return;
+        if (dir === 1 ? (cand > activeStop && cand < closeP * 0.9992) : (cand < activeStop && cand > closeP * 1.0008)) {
+          activeStop = cand;
+        }
       };
 
       for (let k = i + 1; k < horizon; k++) {
         const fut = features[k];
-        const favP = dir === 1 ? fut.high : fut.low, advP = dir === 1 ? fut.low : fut.high;
+        const favP = dir === 1 ? fut.high : fut.low;
+        const advP = dir === 1 ? fut.low : fut.high;
         if ((favP - peakFavPrice) * dir > 0) peakFavPrice = favP;
         const favMoveR = ((favP - entry) * dir) / Math.max(1e-9, moveRef);
 
-        // 1. Checagem prioritária de Stop / Break-Even / Trailing
+        // 1. Checagem prioritária de Stop / Break-Even / Escada
         if (dir === 1 ? advP <= activeStop : advP >= activeStop) {
           realizedPctWeighted += remainingWeight * pctMove(activeStop);
-          remainingWeight = 0; exitIdx = k;
+          remainingWeight = 0;
+          exitIdx = k;
           outcome = realizedPctWeighted > 0.28 ? 'WIN' : (hitLiq1 ? 'BE' : 'LOSS');
+          exitReason = outcome === 'WIN' ? 'ESCADA_HTF' : (hitLiq1 ? 'BREAK_EVEN_0X0' : 'STOP_LOSS');
           break;
         }
 
-        // 2. Liq 1 / Gatilho de 0 a 0 (Break-Even pós-custos)
+        // 2. Defesa Inicial: Liq 1 / Gatilho de 0 a 0 pós-custos (0,15%)
         if (beEnabled && !hitLiq1 && reached(favP, liq1)) {
           hitLiq1 = true;
           const w1 = beTriggerPct > 0 ? 0.15 : (isLiqStep ? 0.15 : (isMegaRunner ? 0.20 : 0.25));
@@ -138,17 +193,26 @@ function simulateStrategy(strategy, features, customCfg = {}) {
 
         if (surfMode === 'LIQ_TARGETS' && hitLiq1 && reached(favP, liq2)) {
           realizedPctWeighted += remainingWeight * pctMove(liq2);
-          remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+          remainingWeight = 0;
+          exitIdx = k;
+          outcome = 'WIN';
+          exitReason = 'LIQ2_POOL';
+          break;
         }
         if (!isMegaRunner && reached(favP, target)) {
           realizedPctWeighted += remainingWeight * pctMove(target);
-          remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+          remainingWeight = 0;
+          exitIdx = k;
+          outcome = 'WIN';
+          exitReason = 'TARGET_MAX';
+          break;
         }
 
-        // 3. Condução em Escada / Super Surf pós-Liq 1 (Simétrica Long & Short!)
+        // 3. Manutenção pelo Tempo Superior (15m/1h) + Saída Rápida Reativada na Killzone de Liquidez
         if (hitLiq1) {
           if (!hitLiq2 && reached(favP, liq2)) {
             hitLiq2 = true;
+            poolSwept = true;
             if (surfMode === 'CHANDELIER_CLIMAX' || isMegaRunner) {
               const w2 = isLiqStep ? 0.15 : (isMegaRunner ? 0.20 : 0.25);
               realizedPctWeighted += w2 * pctMove(liq2);
@@ -158,23 +222,64 @@ function simulateStrategy(strategy, features, customCfg = {}) {
             if ((lockProf - activeStop) * dir > 0) activeStop = lockProf;
           }
 
-          const newPivot = dir === 1 ? fut.newPivotLow : fut.newPivotHigh;
+          if (reached(favP, target * (dir === 1 ? 0.999 : 1.001))) poolSwept = true;
+
+          // Pivô estrutural de Tempo Superior (15m/1h) para segurar o trade sem violinar em ruído de 1m/5m
+          const htfPivot = dir === 1
+            ? (fut.htfNewPivotLow ?? (hitLiq2 ? fut.newPivotLow : null))
+            : (fut.htfNewPivotHigh ?? (hitLiq2 ? fut.newPivotHigh : null));
+          const microPivot = dir === 1 ? fut.newPivotLow : fut.newPivotHigh;
+          const isVacuum = dir === 1 ? fut.liquidityVacuumTop : fut.liquidityVacuumBottom;
+          const isInstExh = dir === 1 ? fut.institutionalExhaustionTop : fut.institutionalExhaustionBot;
           const isClimax = dir === 1
             ? (fut.rsi >= 79 && (fut.close < fut.open || fut.upperWickPct >= 0.45))
             : (fut.rsi <= 21 && (fut.close > fut.open || fut.lowerWickPct >= 0.45));
-          const isInstExh = dir === 1 ? fut.institutionalExhaustionTop : fut.institutionalExhaustionBot;
 
-          if (isLiqStep) {
+          if (isFractalMtf) {
+            // Sobe Stop apenas abaixo de limpeza Reload LPS/LPSY ou pivô confirmado do 15m/1h
+            const sweptDone = dir === 1 ? fut.wyckoffReaccumSweepLps : fut.wyckoffRedistSweepLpsy;
+            const sweepAnchor = dir === 1 ? fut.postSweepAnchorLow : fut.postSweepAnchorHigh;
+            if (sweptDone && Number.isFinite(sweepAnchor) && (sweepAnchor - entry) * dir > 0) {
+              improveStop(sweepAnchor - dir * fut.atr * 0.20, fut.close);
+            }
+            if (htfPivot && (htfPivot - entry) * dir > 0) {
+              improveStop(htfPivot - dir * fut.atr * 0.25, fut.close);
+            }
+
+            // Reativa Saída Rápida no gráfico curto SOMENTE após limpar liquidez (poolSwept) ou Vácuo + Exaustão!
+            const inKillzone = poolSwept || (favMoveR >= 2.6 && isVacuum);
+            const oiFading = dir === 1
+              ? !(fut.newMoneyOiBull ?? fut.oiGreenBull)
+              : !fut.oiGreenBear;
+            const fastExhaustion = dir === 1
+              ? ((isVacuum || isInstExh || isClimax) && (fut.close < fut.open || (fut.upperWickPct || 0) >= 0.40 || oiFading))
+              : ((isVacuum || isInstExh || isClimax) && (fut.close > fut.open || (fut.lowerWickPct || 0) >= 0.40 || oiFading));
+
+            if (inKillzone && fastExhaustion) {
+              realizedPctWeighted += remainingWeight * pctMove(fut.close);
+              remainingWeight = 0;
+              exitIdx = k;
+              outcome = 'WIN';
+              exitReason = 'KILLZONE_LIQUIDEZ';
+              break;
+            }
+          } else if (isLiqStep) {
             const sweptDone = dir === 1 ? (fut.wyckoffReaccumSweepLps || fut.wyckoffSpringBull) : (fut.wyckoffRedistSweepLpsy || fut.wyckoffUtadBear);
             const sweepAnchor = dir === 1 ? fut.postSweepAnchorLow : fut.postSweepAnchorHigh;
-            if (sweptDone && (sweepAnchor - entry) * dir > 0) improveStop(sweepAnchor - dir * fut.atr * 0.16, fut.close);
-            if (hitLiq2 && newPivot && (newPivot - liq1) * dir > 0) improveStop(newPivot - dir * fut.atr * 0.28, fut.close);
-
-            const isVacuum = dir === 1 ? fut.liquidityVacuumTop : fut.liquidityVacuumBottom;
+            if (sweptDone && Number.isFinite(sweepAnchor) && (sweepAnchor - entry) * dir > 0) {
+              improveStop(sweepAnchor - dir * fut.atr * 0.16, fut.close);
+            }
+            if (hitLiq2 && htfPivot && (htfPivot - liq1) * dir > 0) {
+              improveStop(htfPivot - dir * fut.atr * 0.28, fut.close);
+            }
             if (favMoveR >= 2.8 && (isVacuum || isInstExh)) {
-              if (favMoveR >= 5.5 && (dir === 1 ? fut.close < fut.open : fut.close > fut.open)) {
+              if (favMoveR >= 5.2 && (dir === 1 ? fut.close < fut.open : fut.close > fut.open)) {
                 realizedPctWeighted += remainingWeight * pctMove(fut.close);
-                remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+                remainingWeight = 0;
+                exitIdx = k;
+                outcome = 'WIN';
+                exitReason = 'VACUO_TOPO_LIQ';
+                break;
               }
               improveStop((dir === 1 ? fut.low : fut.high) - dir * fut.atr * 0.12, fut.close);
             }
@@ -186,28 +291,45 @@ function simulateStrategy(strategy, features, customCfg = {}) {
               if ((liq2 - activeStop) * dir > 0) activeStop = liq2;
             }
             const extremeClimax = dir === 1
-              ? (fut.rsi >= 83 && fut.close < fut.open && fut.upperWickPct >= 0.45)
-              : (fut.rsi <= 17 && fut.close > fut.open && fut.lowerWickPct >= 0.45);
+              ? (fut.rsi >= 83 && fut.close < fut.open && (fut.upperWickPct || 0) >= 0.45)
+              : (fut.rsi <= 17 && fut.close > fut.open && (fut.lowerWickPct || 0) >= 0.45);
             if ((favMoveR >= 5.0 && isInstExh) || (favMoveR >= 7.5 && extremeClimax)) {
               realizedPctWeighted += remainingWeight * pctMove(fut.close);
-              remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+              remainingWeight = 0;
+              exitIdx = k;
+              outcome = 'WIN';
+              exitReason = 'CLIMAX_MEGA_WAVE';
+              break;
             }
             if (hitLiq2) {
               improveStop(peakFavPrice - dir * fut.atr * (hitLiq3 ? 2.65 : 3.05), fut.close);
-              if (newPivot && (newPivot - liq1) * dir > 0) improveStop(newPivot - dir * fut.atr * 0.32, fut.close);
+              if (htfPivot && (htfPivot - liq1) * dir > 0) improveStop(htfPivot - dir * fut.atr * 0.30, fut.close);
             }
           } else if (surfMode === 'CHANDELIER_CLIMAX') {
             if (favMoveR >= 4.2 && isClimax) {
               realizedPctWeighted += remainingWeight * pctMove(fut.close);
-              remainingWeight = 0; exitIdx = k; outcome = 'WIN'; break;
+              remainingWeight = 0;
+              exitIdx = k;
+              outcome = 'WIN';
+              exitReason = 'CLIMAX_CHANDELIER';
+              break;
             }
             if (hitLiq2) improveStop(peakFavPrice - dir * fut.atr * 2.25, fut.close);
-            if (newPivot && (newPivot - entry) * dir > 0) improveStop(newPivot - dir * fut.atr * 0.18, fut.close);
-          } else if (surfMode === 'HL_TRAIL' && newPivot && (newPivot - entry) * dir > 0) {
-            improveStop(newPivot - dir * fut.atr * 0.18, fut.close);
-          } else if (surfMode === 'EMA21_TRAIL' && favMoveR >= 2.0 && (dir === 1 ? fut.close < fut.ema21 : fut.close > fut.ema21)) {
-            realizedPctWeighted += remainingWeight * pctMove(fut.close);
-            remainingWeight = 0; exitIdx = k; outcome = realizedPctWeighted > 0.25 ? 'WIN' : 'BE'; break;
+            const piv = htfPivot || microPivot;
+            if (piv && (piv - entry) * dir > 0) improveStop(piv - dir * fut.atr * 0.20, fut.close);
+          } else if (surfMode === 'HL_TRAIL') {
+            const piv = htfPivot || microPivot;
+            if (piv && (piv - entry) * dir > 0) improveStop(piv - dir * fut.atr * 0.20, fut.close);
+          } else if (surfMode === 'EMA21_TRAIL') {
+            const refEma = fut.htfEmaSlow ?? fut.ema21;
+            if (favMoveR >= 2.0 && Number.isFinite(refEma) && (dir === 1 ? fut.close < refEma : fut.close > refEma)) {
+              realizedPctWeighted += remainingWeight * pctMove(fut.close);
+              remainingWeight = 0;
+              exitIdx = k;
+              outcome = realizedPctWeighted > 0.25 ? 'WIN' : 'BE';
+              exitReason = 'HTF_EMA_TRAIL';
+              break;
+            }
           }
         }
       }
@@ -221,24 +343,28 @@ function simulateStrategy(strategy, features, customCfg = {}) {
         }
       }
 
+      const mfePct = Number(Math.max(0, pctMove(peakFavPrice)).toFixed(2));
       const rawPricePct = Number((realizedPctWeighted - cfg.totalCostPct).toFixed(2));
       const resultPct = Number(Math.max(-100, rawPricePct * leverage).toFixed(2));
       if (outcome !== 'OPEN') lastExitIdx = Math.max(i + 1, Math.min(exitIdx, i + 18));
 
       if (outcome === 'WIN') {
-        wins++; grossWinPct += Math.max(0, resultPct);
+        wins++;
+        grossWinPct += Math.max(0, resultPct);
         if (resultPct > maxWavePct) maxWavePct = resultPct;
-        if (i >= oosSplitIdx) { oosWins++; oosNetPct += resultPct; }
+        if (i >= oosSplitIdx) { oosWins++; oosNetPct += resultPct; oosUnlevNet += rawPricePct; }
       } else if (outcome === 'LOSS') {
-        losses++; grossLossPct += Math.abs(Math.min(0, resultPct));
-        if (i >= oosSplitIdx) { oosLosses++; oosNetPct += resultPct; }
+        losses++;
+        grossLossPct += Math.abs(Math.min(0, resultPct));
+        if (i >= oosSplitIdx) { oosLosses++; oosNetPct += resultPct; oosUnlevNet += rawPricePct; }
       } else if (outcome === 'BE') {
         scratches++;
-        if (i >= oosSplitIdx) oosNetPct += resultPct;
+        if (i >= oosSplitIdx) { oosNetPct += resultPct; oosUnlevNet += rawPricePct; }
       }
 
       if (outcome !== 'OPEN') {
         netReturnPct += resultPct;
+        unlevNetSum += rawPricePct;
         equityCurve = Number((equityCurve + resultPct).toFixed(2));
         if (equityCurve > peakEquity) peakEquity = equityCurve;
         const dd = peakEquity - equityCurve;
@@ -246,36 +372,96 @@ function simulateStrategy(strategy, features, customCfg = {}) {
         equityCurvePts.push({ time: features[exitIdx]?.time || f.time, equityPct: equityCurve });
       }
 
-      const setupTag = (f.boxSweepReclaimUp || f.boxSweepRejectDown) ? `SWEEP➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
-        : (f.rangeReleaseUp || f.rangeReleaseDown) ? `BOX➔🚀 ${f.tpsJumpRatio.toFixed(1)}x`
-        : (f.tlFlipBull || f.tlFlipBear) ? `TL ${f.tpsJumpRatio.toFixed(1)}x`
-        : f.coiledFuel ? `COIL ${f.tpsJumpRatio.toFixed(1)}x`
-        : (f.tpsJumpRatio >= 2.0 || f.trdLvl >= 3) ? `IGN ${f.tpsJumpRatio.toFixed(1)}x` : 'IGN';
+      const tpsJump = Number(f.tpsJumpRatio) || 1;
+      const setupTag = (f.boxSweepReclaimUp || f.boxSweepRejectDown || f.wyckoffSpringBull) ? `SWEEP➔🚀 ${tpsJump.toFixed(1)}x`
+        : f.wyckoffReaccumSweepLps ? `RELOAD➔🚀 ${tpsJump.toFixed(1)}x`
+        : (f.rangeReleaseUp || f.rangeReleaseDown) ? `BOX➔🚀 ${tpsJump.toFixed(1)}x`
+        : (f.tlFlipBull || f.tlFlipBear) ? `TL ${tpsJump.toFixed(1)}x`
+        : f.coiledFuel ? `COIL ${tpsJump.toFixed(1)}x`
+        : (tpsJump >= 2.0 || (f.trdLvl || 0) >= 3) ? `IGN ${tpsJump.toFixed(1)}x` : 'IGN';
 
       signals.push({
-        idx: i, time: f.time, exitTime: features[exitIdx]?.time || f.time,
-        inOutSample: i >= oosSplitIdx ? 'OOS' : 'IS', side, setupTag,
-        entry, stop, liq1, liq2, target, leverage, outcome, rawPricePct, resultPct, featureSnap: f
+        idx: i,
+        time: f.time,
+        exitTime: features[exitIdx]?.time || f.time,
+        inOutSample: i >= oosSplitIdx ? 'OOS' : 'IS',
+        side,
+        setupTag,
+        entry,
+        stop,
+        liq1,
+        liq2,
+        target,
+        leverage,
+        outcome,
+        exitReason,
+        mfePct,
+        rawPricePct,
+        resultPct,
+        featureSnap: f
       });
     }
 
-    const closedCount = wins + losses, totalExec = closedCount + scratches;
+    const closedCount = wins + losses;
+    const totalExec = closedCount + scratches;
     const winRate = closedCount > 0 ? Math.round((wins / closedCount) * 100) : 0;
-    const oosClosed = oosWins + oosLosses, oosWinRate = oosClosed > 0 ? Math.round((oosWins / oosClosed) * 100) : 0;
+    const oosClosed = oosWins + oosLosses;
+    const oosWinRate = oosClosed > 0 ? Math.round((oosWins / oosClosed) * 100) : 0;
     const expectancyPct = totalExec > 0 ? Number((netReturnPct / totalExec).toFixed(2)) : 0;
+    const unlevExpectancy = totalExec > 0 ? (unlevNetSum / totalExec) : 0;
+    const unlevDd = maxDrawdownPct / leverage;
     const profitFactor = grossLossPct > 0.05 ? Number((grossWinPct / grossLossPct).toFixed(2)) : (grossWinPct > 0 ? 9.9 : 0);
-    const samplePenalty = totalExec < 3 ? -35 : (totalExec < 5 ? -12 : 0);
-    const oosBonus = oosNetPct > 0 ? Math.min(20, oosNetPct * 1.25) : oosNetPct * 1.45;
-    const assertScore = winRate * 0.95 + (oosClosed > 0 ? oosWinRate * 0.45 : winRate * 0.20) + (winRate >= 72 ? 14 : winRate >= 62 ? 7 : winRate < 50 ? -18 : 0);
-    const rankScore = Number((netReturnPct * 1.15 + assertScore + expectancyPct * 6.5 + Math.min(6, profitFactor) * 11 + oosBonus - maxDrawdownPct * 1.35 + samplePenalty).toFixed(1));
+
+    // Score Anti-Ilusão (normalizado sem inflação artificial de 10x: bloqueia falsos 100% de 1 único trade c/ OOS = 0%)
+    let samplePenalty = 0;
+    if (totalExec === 0) samplePenalty = -220;
+    else if (totalExec === 1) samplePenalty = oosClosed > 0 ? -95 : -165;
+    else if (totalExec === 2) samplePenalty = oosUnlevNet > 0 ? -20 : -72;
+    else if (totalExec < 4) samplePenalty = -10;
+
+    const oosEdgeBonus = oosClosed > 0
+      ? (oosUnlevNet > 0 ? Math.min(42, 16 + oosUnlevNet * 3.2 + oosWinRate * 0.22) : (oosUnlevNet * 4.2 - 18))
+      : -24;
+
+    const assertScore = winRate * 0.90 +
+      (oosClosed > 0 ? oosWinRate * 0.40 : 0) +
+      (winRate >= 75 && closedCount >= 3 ? 18 : winRate >= 64 ? 8 : winRate < 50 ? -22 : 0);
+
+    const rankScore = Number((
+      unlevNetSum * 2.6 +
+      assertScore +
+      unlevExpectancy * 12.0 +
+      Math.min(6, profitFactor) * 10.5 +
+      oosEdgeBonus -
+      unlevDd * 2.4 +
+      samplePenalty +
+      (isFractalMtf ? 3.5 : 0)
+    ).toFixed(1));
 
     return {
-      id: strategy.id, strategy, signals, equityCurve: equityCurvePts,
+      id: strategy.id,
+      strategy,
+      signals,
+      equityCurve: equityCurvePts,
       stats: {
-        wins, losses, scratches, totalExec, winRate, oosWins, oosLosses, oosWinRate,
-        oosNetPct: Number(oosNetPct.toFixed(2)), expectancyPct, netReturnPct: Number(netReturnPct.toFixed(2)),
-        maxWavePct: Number(maxWavePct.toFixed(2)), maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
-        profitFactor, leverage, stopMode: cfg.stopMode, beTriggerPct, rankScore
+        wins,
+        losses,
+        scratches,
+        totalExec,
+        winRate,
+        oosWins,
+        oosLosses,
+        oosWinRate,
+        oosNetPct: Number(oosNetPct.toFixed(2)),
+        expectancyPct,
+        netReturnPct: Number(netReturnPct.toFixed(2)),
+        maxWavePct: Number(maxWavePct.toFixed(2)),
+        maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+        profitFactor,
+        leverage,
+        stopMode: cfg.stopMode,
+        beTriggerPct,
+        rankScore
       }
     };
   }
