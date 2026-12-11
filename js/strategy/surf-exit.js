@@ -16,7 +16,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory;
   else root.EncryptosSurfExit = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function ({ DEFAULT_CONFIG, fmtUsd }) {
-  'use strict';
+ 
 
   function mapPostEntryWaveLevels(f, side, liveLiquidity = null, customCfg = null) {
     const entry = f.close;
