@@ -2,7 +2,7 @@
  * ENCRYPTOS QUANT v5 — MÓDULO 2/5: LTA/LTB AUTOMÁTICAS (PIVÔS 3 VELAS), EMAs 29/46/99,
  * FERRAMENTAS INTERATIVAS (MOVER / LINHA / RÉGUA) & FORÇA DE ALINHAMENTO MULTI-TIMEFRAME
  * Arquivo Oficial: js/market/trendlines-ltb.js
- * Global / Node:   window.EncryptosTrendlinesLtb (v1.0.0)
+ * Global / Node:   window.EncryptosTrendlinesLtb (v1.0.1)
  *
  * Regras Invioláveis & Garantias Técnicas (Zero-Build • UMD/IIFE • Safari iOS & Node.js 20 VM):
  *  1. Pivôs Causais de 3 Velas (gráfico ao vivo, exigindo fechamento da vela à direita) e
@@ -25,7 +25,7 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (root) {
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.0.1';
   var ROUNDTRIP_COST = 0.0015; // 0,10% Taker ida/volta + 0,05% slippage
   var STYLE_ID = 'eq-trendlines-ltb-style-v1';
   var LS_PREFS_KEY = 'eq5_ltb_prefs_v1';
@@ -427,6 +427,7 @@
 
     function selectBestCandidates(pivots, isLtb) {
       if (pivots.length < 2) return { bestPrimary: null, bestActive: null, bestBroken: null };
+      // Prioriza os pivôs mais expressivos + recentes (máx 18 âncoras p/ performance < 1ms)
       var sortedAnchor1 = pivots.slice().sort(function (a, b) {
         return isLtb ? (b.price - a.price) : (a.price - b.price);
       }).slice(0, 14);
@@ -449,7 +450,7 @@
 
           var slopePerBar = (p2.price - p1.price) / spanBars;
           var refAtr = Math.max(atrArr[p2.idx] || 0, p2.price * 0.0025);
-          if (Math.abs(slopePerBar) > refAtr * 1.45) continue;
+          if (Math.abs(slopePerBar) > refAtr * 1.45) continue; // Evita linhas quase verticais
 
           var violatedBetween = false;
           var touches = 0;
@@ -518,6 +519,7 @@
 
           if (broken) {
             var barsSinceBreak = closedIdx - breakIdx;
+            // Mantém rompimentos recentes (até 32 velas) onde o preço sustentou o rompimento!
             var sustained = isLtb ? (curClose >= breakLinePrice * 0.994) : (curClose <= breakLinePrice * 1.006);
             if (barsSinceBreak <= 32 && sustained) {
               var bScore = touches * 22 + Math.min(35, spanBars * 0.9) - barsSinceBreak * 1.8;
@@ -539,6 +541,7 @@
         }
       }
 
+      // Se houve rompimento recente sustentado (ex: WAL/USDT rompeu há poucas velas), destaca-o; senão exibe a linha ativa mais próxima
       var bestPrimary = (bestBroken && (closedIdx - bestBroken.breakIdx <= 18 || !bestActive))
         ? bestBroken
         : (bestActive || bestBroken);
@@ -617,6 +620,7 @@
       }
     }
 
+    // Fallback gratuito via Klines Binance caso o ativo não tenha 1D/4h/1h no lote eAssets
     if (missingTfs.length > 0 && typeof fetch === 'function') {
       await Promise.all(missingTfs.map(async function (mItem) {
         var pair = await Promise.all([
@@ -674,45 +678,12 @@
   }
 
   /* =========================================================================
-   * 5. CAPTURA TRANSPARENTE DE __eqDeps NO chart.html (SEM TOCAR EM LIBS CDN)
+   * 5. LEITURA PASSIVA DO SUPERGRÁFICO (ZERO PROXY EM EncryptosParts / ZERO RISCO)
    * ========================================================================= */
-  function wrapPartFactory(fn) {
-    if (typeof fn !== 'function' || fn.__eqLtbWrapped) return fn;
-    var wrapped = function (deps) {
-      if (deps && deps.STATE) {
-        capturedDeps = deps;
-        setTimeout(function () { attachToLiveChartIfReady(); }, 120);
-      }
-      return fn.apply(this, arguments);
-    };
-    wrapped.__eqLtbWrapped = true;
-    return wrapped;
-  }
-
   function installEncryptosPartsInterceptor() {
-    if (!root) return;
-    try {
-      var existing = root.EncryptosParts || {};
-      Object.keys(existing).forEach(function (k) {
-        existing[k] = wrapPartFactory(existing[k]);
-      });
-      if (typeof Proxy === 'function' && !existing.__isLtbProxy) {
-        root.EncryptosParts = new Proxy(existing, {
-          get: function (target, prop) {
-            if (prop === '__isLtbProxy') return true;
-            return target[prop];
-          },
-          set: function (target, prop, value) {
-            target[prop] = wrapPartFactory(value);
-            return true;
-          }
-        });
-      } else {
-        root.EncryptosParts = existing;
-      }
-    } catch (_) {}
+    // Intencionalmente passivo na v1.0.1: nunca intercepta window.EncryptosParts
+    // para preservar 100% do boot nativo de chart-app.js e chart-setup.js no Safari iOS.
   }
-  installEncryptosPartsInterceptor();
 
   /* =========================================================================
    * 6. INTERFACE VISUAL & OVERLAY INTERATIVO NO chart.html (60FPS CANVAS + HANDLES)
@@ -756,7 +727,8 @@
     draggingHandle: null, // { lineId, end: 1|2 }
 
     rafPending: false,
-    lastCandleHash: ''
+    lastCandleHash: '',
+    fallbackCandles: []
   };
 
   function loadUiPrefs() {
@@ -822,18 +794,33 @@
 
   function getActiveCandles() {
     var st = getChartStateObj();
-    return (st && Array.isArray(st.candles)) ? st.candles : [];
+    if (st && Array.isArray(st.candles) && st.candles.length) return st.candles;
+    var br = root && root.__EQ_CHART_BRIDGE__;
+    if (br && Array.isArray(br.candles) && br.candles.length) return br.candles;
+    return Array.isArray(ui.fallbackCandles) ? ui.fallbackCandles : [];
   }
 
   function findChartDomHost() {
     if (typeof document === 'undefined') return null;
     var st = getChartStateObj();
+    var mountEl = document.getElementById('tv-chart-mount');
+    if (mountEl) return mountEl;
     if (capturedDeps && capturedDeps.DOM && capturedDeps.DOM.chartContainer) {
       return capturedDeps.DOM.chartContainer;
     }
     var tvEl = document.querySelector('.tv-lightweight-charts');
     if (tvEl && tvEl.parentElement) return tvEl.parentElement;
     return document.getElementById('main-chart') || document.getElementById('chart-container') || (st && st.chartContainer) || null;
+  }
+
+  function findChartStageWrapper(host) {
+    if (!host) return null;
+    // No chart.html, #tv-chart-mount fica com position:absolute dentro do wrapper flex-1 de <main>.
+    // Inserir a toolbar/legenda/logstrip como irmãos desse wrapper preserva 100% do layout flex.
+    if (host.id === 'tv-chart-mount' && host.parentElement && host.parentElement.parentElement) {
+      return host.parentElement;
+    }
+    return host;
   }
 
   /* ---- Conversão Sub-Pixel Tempo <-> X (Funciona até para projeção no futuro!) ---- */
@@ -843,11 +830,13 @@
     var ts = ui.chart.timeScale();
     if (!ts) return null;
 
+    // 1. Tentativa direta se bater com candle exato
     try {
       var direct = ts.timeToCoordinate(timeSec);
       if (direct !== null && direct !== undefined && Number.isFinite(Number(direct))) return Number(direct);
     } catch (_) {}
 
+    // 2. Interpolação por índice lógico (suporta timestamps intermediários, 1h/4h e projeção futura)
     var tfSec = TF_SECONDS[normTf(ui.tf)] || 300;
     var n = candles.length;
     var t0 = candles[0].time, tLast = candles[n - 1].time;
@@ -928,6 +917,10 @@
     } catch (_) { return null; }
   }
 
+  /**
+   * Ímã inteligente: ao desenhar ou arrastar a bolinha da ponta perto da máxima/mínima de uma vela,
+   * encaixa suavemente no pavio exato se estiver a <= 14px de distância!
+   */
   function resolvePointerPoint(clientX, clientY, applyMagnet) {
     if (!ui.canvas) return null;
     var rect = ui.canvas.getBoundingClientRect();
@@ -988,6 +981,7 @@
       }
     }
 
+    // Limpa e recria linhas horizontais 24v se ativadas
     if (ui.candleSeries && typeof ui.candleSeries.removePriceLine === 'function') {
       ui.resSupPriceLines.forEach(function (pl) { try { ui.candleSeries.removePriceLine(pl); } catch (_) {} });
     }
@@ -1007,6 +1001,7 @@
     }
   }
 
+  /* ---- Coleta todas as linhas visíveis no TF atual (Auto + Manuais) ---- */
   function getVisibleLinesForCurrentTf() {
     var candles = getActiveCandles();
     var out = [];
@@ -1029,6 +1024,7 @@
     return out;
   }
 
+  /* ---- Renderização 60fps do Canvas Overlay (LTB/LTA + "↑ rompeu" + Régua) ---- */
   function scheduleOverlayRedraw() {
     if (ui.rafPending) return;
     ui.rafPending = true;
@@ -1050,6 +1046,7 @@
       ? (line.broken ? '#00ff88' : '#10b981')
       : (line.broken ? '#ff1e42' : '#38bdf8');
 
+    // Projeta o raio até a vela do rompimento + 6 velas (ou até a vela atual + 5 velas se ativa)
     var tfSec = TF_SECONDS[normTf(ui.tf)] || 300;
     var lastTime = candles[candles.length - 1].time;
     var endProjTime = line.broken && line.breakTime > 0
@@ -1063,6 +1060,7 @@
     if (xEnd === null || yEnd === null) { xEnd = x2; yEnd = y2; }
 
     ctx.save();
+    // Halo luminoso suave
     ctx.strokeStyle = isLtb ? 'rgba(0, 255, 136, 0.18)' : 'rgba(56, 189, 248, 0.18)';
     ctx.lineWidth = 5;
     ctx.beginPath();
@@ -1070,6 +1068,7 @@
     ctx.lineTo(xEnd, yEnd);
     ctx.stroke();
 
+    // Linha principal nítida
     ctx.strokeStyle = mainColor;
     ctx.lineWidth = line.auto ? 2.0 : 2.2;
     if (isDraft) ctx.setLineDash([5, 4]);
@@ -1079,6 +1078,7 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
+    // Bolinhas de âncora nos pivôs (t1,p1), (t2,p2) e ponta projetada
     [
       { x: x1, y: y1, r: 4.2 },
       { x: x2, y: y2, r: 3.8 },
@@ -1093,6 +1093,7 @@
       ctx.stroke();
     });
 
+    // Marcador visual "↑ rompeu" / "↓ perdeu" exatamente na vela do rompimento (estilo Screenshot 8!)
     if (!isDraft && line.broken && line.breakTime > 0) {
       var bx = timeToX(line.breakTime);
       var by = priceToY(line.breakLinePrice);
@@ -1229,6 +1230,7 @@
     syncEndpointHandlesDom(handleSpecs, W, H);
   }
 
+  /* ---- Bolinhas das Pontas Arrastáveis (Funciona mesmo no modo "mover"!) ---- */
   function syncEndpointHandlesDom(specs, W, H) {
     if (!ui.handlesLayer) return;
     if (!specs.length || ui.tool === 'ruler') {
@@ -1267,6 +1269,7 @@
     if (!ui.canvas || !ui.handlesLayer || ui.canvas.__eqBound) return;
     ui.canvas.__eqBound = true;
 
+    // 1. Arrastar a bolinha da ponta de qualquer linha desenhada
     ui.handlesLayer.addEventListener('pointerdown', function (ev) {
       var h = ev.target.closest('.eq-ltb-dot-handle');
       if (!h) return;
@@ -1348,7 +1351,7 @@
             drawnTime: Math.floor(Date.now() / 1000)
           });
           saveCustomLines();
-          setActiveTool('move');
+          setActiveTool('move'); // Volta para mover automaticamente p/ permitir arrastar a bolinha!
           renderBreakoutStripAndCards();
         }
         scheduleOverlayRedraw();
@@ -1359,6 +1362,7 @@
       }
     });
 
+    // 2. Desenhar nova Linha ou Régua diretamente no Canvas
     ui.canvas.addEventListener('pointerdown', function (ev) {
       if (ui.tool === 'line') {
         ev.preventDefault();
@@ -1571,12 +1575,14 @@
       ? allLines.map(function (ln) { return formatTrendlineLogRowHtml(ln, ui.tf); }).join('')
       : '<div class="text-[10.5px] text-[#6b6b76]">Nenhuma LTA/LTB ativa neste recorte — use <strong>╱ linha</strong> para traçar manualmente.</div>';
 
+    // 1. Faixa compacta abaixo do gráfico
     var strip = document.getElementById('eq-ltb-bottom-logstrip');
     if (strip) {
       strip.innerHTML = linesHtml;
       bindDynamicCardActions(strip);
     }
 
+    // 2. Gaveta flutuante (botão 📐 MTF & LTBs na toolbar — perfeita no iPhone e PC!)
     var drawer = document.getElementById('eq-ltb-floating-drawer');
     if (drawer) {
       drawer.classList.toggle('is-open', ui.drawerOpen);
@@ -1596,6 +1602,7 @@
       }
     }
 
+    // 3. Card fixo dentro da aba lateral (#side-panel-ai) logo abaixo do Módulo 1 (F1-F6)
     var aiPanel = document.getElementById('side-panel-ai');
     if (aiPanel) {
       var sideCard = document.getElementById('eq-sidebar-mtf-ltb-card');
@@ -1649,10 +1656,12 @@
     var computedPos = (root.getComputedStyle && root.getComputedStyle(host).position) || '';
     if (!computedPos || computedPos === 'static') host.style.position = 'relative';
 
-    if (!document.getElementById('eq-ltb-top-toolbar') && host.parentElement) {
+    var stageWrap = findChartStageWrapper(host);
+    // 1. Barra de ferramentas [ mover | linha | régua ] + EMAs 29/46/99 + Legenda acima do palco do gráfico
+    if (!document.getElementById('eq-ltb-top-toolbar') && stageWrap && stageWrap.parentElement) {
       var bar = document.createElement('div');
       bar.id = 'eq-ltb-top-toolbar';
-      bar.className = 'eq-ltb-toolbar';
+      bar.className = 'eq-ltb-toolbar shrink-0';
       bar.innerHTML =
         '<div class="eq-ltb-tool-group">' +
           '<button id="eq-tool-move" type="button" class="eq-ltb-btn is-amber">▽ mover</button>' +
@@ -1666,17 +1675,18 @@
           '<button id="eq-toggle-24v" type="button" class="eq-ltb-btn" title="Resistência e Suporte de 24 velas">24v</button>' +
           '<button id="eq-toggle-mtf-drawer" type="button" class="eq-ltb-btn" title="Força de Alinhamento Multi-Timeframe &amp; Rompimentos">🥞 Força MTF</button>' +
         '</div>';
-      host.parentElement.insertBefore(bar, host);
+      stageWrap.parentElement.insertBefore(bar, stageWrap);
 
       var leg = document.createElement('div');
       leg.id = 'eq-ltb-legend-bar';
-      leg.className = 'eq-ltb-legend';
-      host.parentElement.insertBefore(leg, host);
+      leg.className = 'eq-ltb-legend shrink-0';
+      stageWrap.parentElement.insertBefore(leg, stageWrap);
 
+      // Faixa enxuta de log LTB 1h / 4h logo abaixo do palco dos candles
       var strip = document.createElement('div');
       strip.id = 'eq-ltb-bottom-logstrip';
-      strip.className = 'eq-ltb-logstrip';
-      host.insertAdjacentElement('afterend', strip);
+      strip.className = 'eq-ltb-logstrip shrink-0';
+      stageWrap.insertAdjacentElement('afterend', strip);
 
       document.getElementById('eq-tool-move').onclick = function () { setActiveTool('move'); };
       document.getElementById('eq-tool-line').onclick = function () { setActiveTool(ui.tool === 'line' ? 'move' : 'line'); };
@@ -1700,6 +1710,7 @@
       };
     }
 
+    // 2. Canvas HiDPI + Camada de Bolinhas das Pontas dentro do palco do gráfico
     if (!ui.canvas) {
       var cv = document.createElement('canvas');
       cv.id = 'eq-ltb-overlay-canvas';
@@ -1721,6 +1732,7 @@
       }
     }
 
+    // 3. Gaveta flutuante p/ Força de Alinhamento MTF + Lista Completa de Linhas
     if (!document.getElementById('eq-ltb-floating-drawer')) {
       var drw = document.createElement('div');
       drw.id = 'eq-ltb-floating-drawer';
@@ -1735,6 +1747,7 @@
     }
   }
 
+  /* ---- Conecta ao objeto STATE.chart & STATE.candleSeries do Supergráfico ---- */
   function attachToLiveChartIfReady() {
     if (typeof document === 'undefined') return;
     var st = getChartStateObj();
@@ -1761,7 +1774,7 @@
     if (findChartDomHost() && !ui.mounted) {
       mountChartUiOverlays();
     }
-    if (ui.mounted && getActiveCandles().length >= 15) {
+    if (ui.mounted) {
       refreshAllTrendlineAnalytics(false);
     }
   }
@@ -1772,6 +1785,7 @@
     var st = getChartStateObj();
     var candles = getActiveCandles();
     var prevSym = ui.symbol;
+    var prevTf = ui.tf;
 
     if (st && st.symbol) ui.symbol = normSym(st.symbol);
     else {
@@ -1792,6 +1806,16 @@
       syncEmaAnd24vOnChart();
       renderBreakoutStripAndCards();
       scheduleOverlayRedraw();
+    } else if (!refreshBusy) {
+      fetchCandlesSafe(ui.symbol, ui.tf, 140).then(function (fetched) {
+        if (Array.isArray(fetched) && fetched.length >= 16) {
+          ui.fallbackCandles = fetched;
+          ui.autoPackCurrent = computeAutoTrendlines(fetched, ui.tf);
+          syncEmaAnd24vOnChart();
+          renderBreakoutStripAndCards();
+          scheduleOverlayRedraw();
+        }
+      }).catch(function () {});
     }
 
     if (refreshBusy && !forceCrossTf && !symChanged) return;
@@ -1804,7 +1828,7 @@
         ui.tf === '4h' && candles.length >= 20 ? Promise.resolve(candles) : fetchCandlesSafe(targetSym, '4h', 120)
       ];
       var res = await Promise.all(jobs);
-      if (ui.symbol !== targetSym) return;
+      if (ui.symbol !== targetSym) return; // Evita condição de corrida se o usuário trocou de moeda rápido
 
       ui.mtfAlign = res[0];
       if (Array.isArray(res[1]) && res[1].length >= 18) ui.autoPack1h = computeAutoTrendlines(res[1], '1h');
@@ -1834,6 +1858,7 @@
             var bars = features.map(function (f) {
               return { time: f.time, open: f.open, high: f.high, low: f.low, close: f.close, volume: (f.volRatio || 1) * 1000 };
             });
+            // No hook da Engine usa strictBacktest: true (2 velas à direita) para zero look-ahead!
             live.trendlinesLtb = computeAutoTrendlines(bars, tf, { strictBacktest: true });
           }
         } catch (_) {}
@@ -1843,6 +1868,10 @@
     } catch (_) {}
   }
 
+  /**
+   * API para o Módulo 4 (Lente "LTBs" do Scanner) e futuro Bot Telegram:
+   * Audita rompimentos de LTB (1h / 4h / 15m) em lote para uma lista de símbolos.
+   */
   async function scanSymbolsForLtbBreakouts(symbols, tf) {
     var list = Array.isArray(symbols) ? symbols.slice(0, 30) : [];
     var targetTf = normTf(tf || '1h');
@@ -1884,6 +1913,7 @@
       root.addEventListener('resize', function () { scheduleOverlayRedraw(); });
     }
 
+    // Observador leve (1.5s) p/ acompanhar ticks WebSocket em tempo real e montagem tardia do gráfico
     setInterval(function () {
       hookBacktestEngineSafely();
       if (!ui.chart || !ui.mounted) {
