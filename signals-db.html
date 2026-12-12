@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Encryptos Quant v5 • Banco de Sinais & Aprendizado</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            terminal: {
+              950: '#050506',
+              900: '#0c0c0e',
+              850: '#141418',
+              800: '#232329',
+              700: '#32323b'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      background-color: #050506;
+      color: #f4f4f5;
+      font-family: 'Inter', system-ui, sans-serif;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: calc(84px + env(safe-area-inset-bottom));
+    }
+    @media (min-width: 1024px) {
+      body { padding-bottom: 32px; }
+    }
+    .num {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    /* Escala Semântica de 5 Níveis */
+    .sem-great { color: #00ff88; }
+    .sem-good  { color: #22c55e; }
+    .sem-neutral { color: #9ca3af; }
+    .sem-warn  { color: #f97316; }
+    .sem-bad   { color: #ff1e42; }
+
+    .badge-great { background: rgba(0, 255, 136, 0.12); color: #00ff88; border: 1px solid rgba(0, 255, 136, 0.35); }
+    .badge-good  { background: rgba(34, 197, 94, 0.12); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-neutral { background: rgba(156, 163, 175, 0.12); color: #9ca3af; border: 1px solid rgba(156, 163, 175, 0.3); }
+    .badge-warn  { background: rgba(249, 115, 22, 0.12); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.35); }
+    .badge-bad   { background: rgba(255, 30, 66, 0.12); color: #ff1e42; border: 1px solid rgba(255, 30, 66, 0.35); }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-white/20 selection:text-white">
+
+  <!-- Toast Flutuante (Zero alert/confirm/prompt) -->
+  <div id="toastHost" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-[92vw]"></div>
+
+  <!-- Cabeçalho Principal -->
+  <header class="sticky top-0 z-30 bg-terminal-950/90 backdrop-blur-md border-b border-terminal-800">
+    <div class="max-w-7xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-terminal-850 border border-terminal-700 flex items-center justify-center font-mono font-bold text-xs text-white shrink-0">
+          DB
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-semibold tracking-tight text-white truncate">
+            Banco de Sinais &amp; Aprendizado
+          </h1>
+          <p id="syncSubtitle" class="text-[11px] text-[#8a8a95] num truncate">
+            Conectando ao Firebase...
+          </p>
+        </div>
+      </div>
+
+      <!-- Navegação Desktop -->
+      <nav class="hidden lg:flex items-center gap-1.5 bg-terminal-900 border border-terminal-800 rounded-lg p-1">
+        <a href="./index.html" class="px-3 py-1.5 rounded-md text-xs font-medium text-[#8a8a95] hover:text-white hover:bg-terminal-850 transition">Terminal</a>
+        <a href="./chart.html" class="px-3 py-1.5 rounded-md text-xs font-medium text-[#8a8a95] hover:text-white hover:bg-terminal-850 transition">Gráfico</a>
+        <a href="./backtest.html" class="px-3 py-1.5 rounded-md text-xs font-medium text-[#8a8a95] hover:text-white hover:bg-terminal-850 transition">Backtest</a>
+        <span class="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-[#050506]">Banco de Sinais</span>
+      </nav>
+
+      <!-- Ações Rápidas -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btnRefresh" type="button" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-xs font-medium text-white transition active:scale-95">
+          ↻ Atualizar
+        </button>
+        <button id="btnExportCsv" type="button" class="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-xs font-medium text-white transition active:scale-95">
+          .CSV
+        </button>
+        <button id="btnExportJson" type="button" class="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-[#00ff88] hover:brightness-110 text-[#050506] text-xs font-semibold transition active:scale-95">
+          Dataset .JSON
+        </button>
+        <button id="btnConfig" type="button" title="Configurar Firebase / Supabase" class="w-8 h-8 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 flex items-center justify-center text-xs text-[#8a8a95] hover:text-white transition">
+          ⚙
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- KPIs de Aprendizado -->
+    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-3">
+        <div class="text-[11px] text-[#8a8a95]">Sinais Catalogados</div>
+        <div id="kpiTotal" class="text-xl font-bold num text-white mt-0.5">--</div>
+        <div id="kpiActiveSub" class="text-[10px] text-[#8a8a95] num mt-0.5">-- ativos agora</div>
+      </div>
+      <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-3">
+        <div class="text-[11px] text-[#8a8a95]">Win Rate (Fechados)</div>
+        <div id="kpiWinRate" class="text-xl font-bold num sem-neutral mt-0.5">--%</div>
+        <div id="kpiWinSub" class="text-[10px] text-[#8a8a95] num mt-0.5">-- W / -- L</div>
+      </div>
+      <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-3">
+        <div class="text-[11px] text-[#8a8a95]">Mega-Ondas (≥20%)</div>
+        <div id="kpiMega" class="text-xl font-bold num sem-great mt-0.5">--</div>
+        <div id="kpiMaxMfe" class="text-[10px] text-[#8a8a95] num mt-0.5">Pico máx: --%</div>
+      </div>
+      <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-3">
+        <div class="text-[11px] text-[#8a8a95]">Traps / Stops</div>
+        <div id="kpiTraps" class="text-xl font-bold num sem-bad mt-0.5">--</div>
+        <div id="kpiAvgMae" class="text-[10px] text-[#8a8a95] num mt-0.5">Calor méd: --%</div>
+      </div>
+      <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-3">
+        <div class="text-[11px] text-[#8a8a95]">Retorno Médio (ROE)</div>
+        <div id="kpiAvgRoe" class="text-xl font-bold num sem-neutral mt-0.5">--%</div>
+        <div id="kpiNetSub" class="text-[10px] text-[#8a8a95] num mt-0.5">Base pós-0,15%</div>
+      </div>
+      <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-3">
+        <div class="text-[11px] text-[#8a8a95]">Amostras c/ vec16</div>
+        <div id="kpiVec16" class="text-xl font-bold num text-white mt-0.5">--</div>
+        <div id="kpiNotesSub" class="text-[10px] text-[#8a8a95] num mt-0.5">-- anotados</div>
+      </div>
+    </section>
+
+    <!-- Painel de Aprendizado por Setup -->
+    <section class="bg-terminal-900 border border-terminal-800 rounded-xl p-3.5">
+      <div class="flex items-center justify-between gap-2 mb-2.5">
+        <div>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-white">Desempenho por Padrão / Setup (Aprendizado)</h2>
+          <p class="text-[11px] text-[#8a8a95]">Agrupamento automático dos sinais filtrados para identificar padrões vencedores e fontes de Trap.</p>
+        </div>
+        <button id="btnToggleSetupStats" type="button" class="text-[11px] text-[#8a8a95] hover:text-white px-2 py-1 rounded bg-terminal-850 border border-terminal-800">
+          Ocultar
+        </button>
+      </div>
+      <div id="setupStatsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"></div>
+    </section>
+
+    <!-- Barra de Filtros & Busca -->
+    <section class="bg-terminal-900 border border-terminal-800 rounded-xl p-3 space-y-2.5">
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="Buscar moeda, setup, motivo ou anotação (ex: BTWUSDT, Spring, Reload)..."
+          class="flex-1 bg-terminal-950 border border-terminal-700 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-white placeholder-[#8a8a95] focus:outline-none focus:border-white"
+        />
+        <div class="flex gap-2">
+          <select id="filterSource" class="flex-1 sm:flex-none bg-terminal-850 border border-terminal-700 rounded-lg px-2.5 py-2 text-[16px] sm:text-xs text-white focus:outline-none">
+            <option value="ALL">Fonte: Todas</option>
+            <option value="BOT_CLOUD">Bot Nuvem (Telegram)</option>
+            <option value="TOP3_ML">Top 3 Tracker ML</option>
+            <option value="NEURAL_VAULT">Cofre Neural 16D</option>
+            <option value="PAPER_LOCAL">Paper Bot Local</option>
+          </select>
+          <select id="filterSort" class="flex-1 sm:flex-none bg-terminal-850 border border-terminal-700 rounded-lg px-2.5 py-2 text-[16px] sm:text-xs text-white focus:outline-none">
+            <option value="TIME_DESC">Mais Recentes</option>
+            <option value="MFE_DESC">Maior Onda (MFE%)</option>
+            <option value="ROE_DESC">Maior Retorno (ROE%)</option>
+            <option value="SCORE_DESC">Maior Score</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Chips Rápidos -->
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <button data-outcome="ALL" class="chip-outcome px-2.5 py-1 rounded-md text-[11px] font-medium bg-white text-[#050506] shrink-0">Todos</button>
+        <button data-outcome="ACTIVE" class="chip-outcome px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">Em Aberto</button>
+        <button data-outcome="MEGA" class="chip-outcome px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">Mega-Ondas</button>
+        <button data-outcome="WIN" class="chip-outcome px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">Wins</button>
+        <button data-outcome="LOSS" class="chip-outcome px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">Traps / Losses</button>
+        <span class="w-px h-4 bg-terminal-800 mx-1 shrink-0"></span>
+        <button data-side="ALL" class="chip-side px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-700 text-white shrink-0">L + S</button>
+        <button data-side="LONG" class="chip-side px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">LONG</button>
+        <button data-side="SHORT" class="chip-side px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">SHORT</button>
+        <span class="w-px h-4 bg-terminal-800 mx-1 shrink-0"></span>
+        <button id="btnOnlyStarred" type="button" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">★ Favoritos</button>
+        <button id="btnOnlyNoted" type="button" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-terminal-850 text-[#8a8a95] border border-terminal-800 shrink-0">📝 Anotados</button>
+      </div>
+
+      <!-- Exportação Mobile -->
+      <div class="flex sm:hidden gap-2 pt-1 border-t border-terminal-800">
+        <button id="btnExportCsvMob" type="button" class="flex-1 py-2 rounded-lg bg-terminal-850 border border-terminal-700 text-xs font-medium text-white">Exportar .CSV</button>
+        <button id="btnExportJsonMob" type="button" class="flex-1 py-2 rounded-lg bg-[#00ff88] text-[#050506] text-xs font-semibold">Dataset .JSON</button>
+      </div>
+    </section>
+
+    <!-- Tabela Desktop (>= 1024px) -->
+    <section class="hidden lg:block bg-terminal-900 border border-terminal-800 rounded-xl overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-terminal-800 bg-terminal-950/60 text-[11px] uppercase tracking-wider text-[#8a8a95]">
+              <th class="py-2.5 px-3 w-8">★</th>
+              <th class="py-2.5 px-3">Data / Hora</th>
+              <th class="py-2.5 px-3">Ativo &amp; Lado</th>
+              <th class="py-2.5 px-3">Fonte / Setup</th>
+              <th class="py-2.5 px-3 text-right">Entrada ➔ Saída</th>
+              <th class="py-2.5 px-3 text-right">Score / ML</th>
+              <th class="py-2.5 px-3 text-right">Pico (MFE) / Calor</th>
+              <th class="py-2.5 px-3 text-right">Resultado</th>
+              <th class="py-2.5 px-3 text-right">Ações</th>
+            </tr>
+          </thead>
+          <tbody id="signalsTableBody" class="divide-y divide-terminal-800/70 text-xs"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Cartões Mobile (< 1024px) -->
+    <section id="signalsCardsGrid" class="lg:hidden space-y-2.5"></section>
+
+    <!-- Paginação -->
+    <div id="paginationBar" class="flex items-center justify-between bg-terminal-900 border border-terminal-800 rounded-xl px-3.5 py-2.5 text-xs">
+      <span id="pageInfo" class="text-[#8a8a95] num">Mostrando 0 de 0</span>
+      <div class="flex items-center gap-2">
+        <button id="btnPrevPage" type="button" class="px-3 py-1.5 rounded-lg bg-terminal-850 border border-terminal-700 text-white disabled:opacity-40">← Anterior</button>
+        <button id="btnNextPage" type="button" class="px-3 py-1.5 rounded-lg bg-terminal-850 border border-terminal-700 text-white disabled:opacity-40">Próxima →</button>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Dock HUD Inferior Mobile (< 1024px) -->
+  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-terminal-950/95 backdrop-blur-md border-t border-terminal-800 px-2 pt-2" style="padding-bottom: calc(8px + env(safe-area-inset-bottom));">
+    <div class="grid grid-cols-4 gap-1 max-w-md mx-auto">
+      <a href="./index.html" class="flex flex-col items-center py-1.5 rounded-lg text-[11px] text-[#8a8a95]">
+        <span class="text-sm">📡</span><span>Terminal</span>
+      </a>
+      <a href="./chart.html" class="flex flex-col items-center py-1.5 rounded-lg text-[11px] text-[#8a8a95]">
+        <span class="text-sm">📈</span><span>Gráfico</span>
+      </a>
+      <a href="./backtest.html" class="flex flex-col items-center py-1.5 rounded-lg text-[11px] text-[#8a8a95]">
+        <span class="text-sm">🧪</span><span>Backtest</span>
+      </a>
+      <span class="flex flex-col items-center py-1.5 rounded-lg text-[11px] font-semibold bg-terminal-850 text-[#00ff88] border border-terminal-700">
+        <span class="text-sm">🗄️</span><span>Sinais DB</span>
+      </span>
+    </div>
+  </nav>
+
+  <!-- Modal de Dossiê Forense & Anotação de Aprendizado -->
+  <div id="detailModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full sm:max-w-2xl max-h-[90dvh] overflow-y-auto bg-terminal-900 border border-terminal-700 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3 border-b border-terminal-800 pb-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <h3 id="modalTitle" class="text-base font-bold text-white num">--</h3>
+            <span id="modalBadge" class="px-2 py-0.5 rounded text-[10px] font-semibold">--</span>
+          </div>
+          <p id="modalSub" class="text-xs text-[#8a8a95] mt-0.5">--</p>
+        </div>
+        <button id="btnCloseModal" type="button" class="w-8 h-8 rounded-lg bg-terminal-850 border border-terminal-700 text-[#8a8a95] hover:text-white flex items-center justify-center">✕</button>
+      </div>
+
+      <div id="modalMetrics" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+
+      <div id="modalReasonsWrap" class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 space-y-1.5 text-xs">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-[#8a8a95]">Contexto &amp; Motivo</div>
+        <div id="modalReasons" class="text-[#f4f4f5] leading-relaxed"></div>
+      </div>
+
+      <!-- Vetor 16D / 8D -->
+      <div id="modalVecWrap" class="hidden bg-terminal-950 border border-terminal-800 rounded-xl p-3 space-y-2">
+        <div class="flex items-center justify-between">
+          <span id="modalVecTitle" class="text-[11px] font-semibold uppercase tracking-wider text-[#8a8a95]">Assinatura Causal</span>
+          <button id="btnSendSupabase" type="button" class="hidden px-2.5 py-1 rounded-md bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[11px] text-[#00ff88] font-medium">
+            ↑ Enviar ao Supabase ML
+          </button>
+        </div>
+        <div id="modalVecGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]"></div>
+      </div>
+
+      <!-- Diário de Aprendizado (Etiqueta + Nota) -->
+      <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-white">Diário de Aprendizado (Sua Revisão)</span>
+          <select id="modalStudyTag" class="bg-terminal-850 border border-terminal-700 rounded-lg px-2 py-1 text-[16px] sm:text-xs text-white">
+            <option value="">Sem etiqueta</option>
+            <option value="PADRAO_OURO">Padrão Ouro (Repetir)</option>
+            <option value="SPRING_LIMPO">Spring / Sweep Limpo</option>
+            <option value="RELOAD_LPS">Reload LPS (Onda Longa)</option>
+            <option value="ARMADILHA_TRAP">Armadilha / Trap (Evitar)</option>
+            <option value="SAIDA_PRECOCE">Saída Precoce / Violinada</option>
+            <option value="BTC_ATRAPALHOU">BTC Atrapalhou</option>
+          </select>
+        </div>
+        <textarea
+          id="modalStudyNote"
+          rows="3"
+          placeholder="O que aconteceu nesse sinal? Ex.: OI entrou forte na saída da caixa R4, segurou no 15m e entregou +35%..."
+          class="w-full bg-terminal-900 border border-terminal-700 rounded-lg p-2.5 text-[16px] sm:text-xs text-white placeholder-[#8a8a95] focus:outline-none focus:border-white"
+        ></textarea>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <a id="modalChartLink" href="./chart.html" target="_blank" rel="noopener" class="px-3 py-2 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-xs font-medium text-white">
+            📈 Abrir no Supergráfico
+          </a>
+          <button id="btnSaveNote" type="button" class="px-4 py-2 rounded-lg bg-[#00ff88] hover:brightness-110 text-[#050506] text-xs font-semibold">
+            Salvar Aprendizado
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Configuração Firebase / Supabase -->
+  <div id="configModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full sm:max-w-lg bg-terminal-900 border border-terminal-700 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 space-y-3.5">
+      <div class="flex items-center justify-between border-b border-terminal-800 pb-2.5">
+        <h3 class="text-sm font-bold text-white">Conexões do Banco de Sinais</h3>
+        <button id="btnCloseCfg" type="button" class="w-8 h-8 rounded-lg bg-terminal-850 border border-terminal-700 text-[#8a8a95] hover:text-white">✕</button>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <div>
+          <label class="block text-[#8a8a95] mb-1">Firebase RTDB URL</label>
+          <input id="cfgFbUrl" type="url" class="w-full bg-terminal-950 border border-terminal-700 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-white num" />
+        </div>
+        <div>
+          <label class="block text-[#8a8a95] mb-1">Firebase Secret (opcional)</label>
+          <input id="cfgFbSecret" type="password" placeholder="Deixe vazio se não usar auth" class="w-full bg-terminal-950 border border-terminal-700 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-white num" />
+        </div>
+        <div class="pt-2 border-t border-terminal-800">
+          <label class="block text-[#8a8a95] mb-1">Supabase URL (opcional p/ enviar vec16)</label>
+          <input id="cfgSbUrl" type="url" class="w-full bg-terminal-950 border border-terminal-700 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-white num" />
+        </div>
+        <div>
+          <label class="block text-[#8a8a95] mb-1">Supabase API Key (sb_publishable_... ou JWT)</label>
+          <input id="cfgSbKey" type="password" placeholder="Opcional" class="w-full bg-terminal-950 border border-terminal-700 rounded-lg px-3 py-2 text-[16px] sm:text-xs text-white num" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="btnCancelCfg" type="button" class="px-3.5 py-2 rounded-lg bg-terminal-850 border border-terminal-700 text-xs text-[#8a8a95]">Cancelar</button>
+        <button id="btnSaveCfg" type="button" class="px-4 py-2 rounded-lg bg-white text-[#050506] text-xs font-semibold">Salvar e Recarregar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+      const DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
+      const NOTES_LS_KEY = 'eq_signals_db_notes_v1';
+
+      const VEC16_LABELS = [
+        '0. OI_Fluxo', '1. LSR_Squeeze', '2. Compressao_R3_R5', '3. Salto_TPS_HFT',
+        '4. CVD_Agressor_4v', '5. Forca_vs_BTC', '6. Sweep_Reload_LPS', '7. Saida_Caixa_SOS',
+        '8. Fechamento_AntiTrap', '9. Proximidade_Base_ATR', '10. Aceleracao_EXP_USD', '11. RSI_Saudavel',
+        '12. Regime_BTC_Seguro', '13. Ima_vs_Vacuo_Liq', '14. Expansao_Volume', '15. Alinhamento_EMAs'
+      ];
+      const VEC8_LABELS = [
+        '0. OI_Fluxo', '1. LSR_Squeeze', '2. Compressao_R3_R5', '3. Salto_TPS_HFT',
+        '4. Forca_vs_BTC', '5. RSI_Reversao', '6. OOS_Engine', '7. WinRate_Engine'
+      ];
+
+      const state = {
+        signals: [],
+        filtered: [],
+        notesMap: {},
+        page: 1,
+        pageSize: 30,
+        filters: {
+          q: '',
+          source: 'ALL',
+          outcome: 'ALL',
+          side: 'ALL',
+          sort: 'TIME_DESC',
+          onlyStarred: false,
+          onlyNoted: false
+        },
+        selectedId: null,
+        showSetupStats: true
+      };
+
+      /* ---- Storage seguro (Safari iOS) ---- */
+      function lsGet(k, fallback) {
+        try {
+          const raw = localStorage.getItem(k);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch (_) { return fallback; }
+      }
+      function lsSet(k, v) {
+        try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (_) { return false; }
+      }
+
+      function getCloudCfg() {
+        const fb = lsGet('eq_cloud_sync_cfg_v1', {}) || {};
+        const sb = lsGet('eq_supabase_direct_cfg_v1', {}) || {};
+        return {
+          fbUrl: String(fb.url || fb.dbUrl || DEFAULT_FB_URL).trim().replace(/\/+$/, ''),
+          fbSecret: String(fb.secret || fb.auth || '').trim(),
+          sbUrl: String(sb.url || DEFAULT_SB_URL).trim().replace(/\/+$/, ''),
+          sbKey: String(sb.key || '').trim()
+        };
+      }
+
+      function toast(msg, level) {
+        const host = document.getElementById('toastHost');
+        if (!host) return;
+        const el = document.createElement('div');
+        const cls = level === 'bad' ? 'badge-bad' : (level === 'warn' ? 'badge-warn' : 'badge-great');
+        el.className = `pointer-events-auto px-3.5 py-2 rounded-lg text-xs font-medium shadow-xl backdrop-blur-md ${cls}`;
+        el.textContent = msg;
+        host.appendChild(el);
+        setTimeout(() => { el.remove(); }, 3400);
+      }
+
+      function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, (c) => (
+          { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+        ));
+      }
+
+      function num(v, fb) {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+      }
+
+      function fmtPx(p) {
+        const n = Number(p);
+        if (!Number.isFinite(n) || n <= 0) return '--';
+        if (n >= 1000) return n.toFixed(2);
+        if (n >= 10) return n.toFixed(3);
+        if (n >= 1) return n.toFixed(4);
+        return n.toFixed(5);
+      }
+
+      function fmtDate(tsMs) {
+        const n = Number(tsMs);
+        if (!Number.isFinite(n) || n <= 0) return '--';
+        const ms = n < 1e12 ? n * 1000 : n;
+        const d = new Date(ms);
+        const pad = (x) => String(x).padStart(2, '0');
+        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function normalizeOutcome(rawLbl, roePct, mfePct, isActive) {
+        if (isActive) return 'ACTIVE';
+        const lbl = String(rawLbl || '').toUpperCase();
+        if (lbl.includes('MEGA') || mfePct >= 20 || roePct >= 40) return 'MEGA';
+        if (lbl.includes('LOSS') || lbl.includes('TRAP') || lbl.includes('STOP') || roePct <= -3) return 'LOSS';
+        if (lbl.includes('WIN') || roePct >= 3) return 'WIN';
+        return 'BE';
+      }
+
+      function outcomeMeta(out) {
+        if (out === 'MEGA') return { label: 'MEGA-ONDA', badge: 'badge-great', text: 'sem-great' };
+        if (out === 'WIN') return { label: 'WIN', badge: 'badge-good', text: 'sem-good' };
+        if (out === 'LOSS') return { label: 'TRAP / LOSS', badge: 'badge-bad', text: 'sem-bad' };
+        if (out === 'ACTIVE') return { label: 'EM ABERTO', badge: 'badge-warn', text: 'sem-warn' };
+        return { label: '0x0 / BE', badge: 'badge-neutral', text: 'sem-neutral' };
+      }
+
+      function sourceLabel(src) {
+        if (src === 'BOT_CLOUD') return 'Bot Nuvem';
+        if (src === 'TOP3_ML') return 'Top 3 ML';
+        if (src === 'NEURAL_VAULT') return 'Cofre 16D';
+        return 'Paper Local';
+      }
+
+      async function fbGet(pathName) {
+        const cfg = getCloudCfg();
+        const clean = String(pathName || '').replace(/^\/+/, '');
+        const authQ = cfg.fbSecret ? `?auth=${encodeURIComponent(cfg.fbSecret)}` : '';
+        const url = `${cfg.fbUrl}/encryptos_v5/${clean}.json${authQ}`;
+        try {
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) return null;
+          return await res.json();
+        } catch (_) { return null; }
+      }
+
+      async function fbPatch(pathName, bodyObj) {
+        const cfg = getCloudCfg();
+        const clean = String(pathName || '').replace(/^\/+/, '');
+        const authQ = cfg.fbSecret ? `?auth=${encodeURIComponent(cfg.fbSecret)}` : '';
+        const url = `${cfg.fbUrl}/encryptos_v5/${clean}.json${authQ}`;
+        try {
+          const res = await fetch(url, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyObj)
+          });
+          return res.ok;
+        } catch (_) { return false; }
+      }
+
+      /* ---- Ingestão Unificada de Todas as Fontes ---- */
+      async function loadAllSignals() {
+        const sub = document.getElementById('syncSubtitle');
+        if (sub) sub.textContent = 'Sincronizando Firebase + Local...';
+
+        const localNotes = lsGet(NOTES_LS_KEY, {}) || {};
+        const [tgState, top3Pack, vaultObj, cloudNotes] = await Promise.all([
+          fbGet('telegram_cloud_state'),
+          fbGet('ml_top3_tracker'),
+          fbGet('neural_pattern_vault'),
+          fbGet('signals_study_notes')
+        ]);
+
+        state.notesMap = Object.assign({}, cloudNotes && typeof cloudNotes === 'object' ? cloudNotes : {}, localNotes);
+        lsSet(NOTES_LS_KEY, state.notesMap);
+
+        const list = [];
+        const seen = new Set();
+        const pushUnique = (item) => {
+          if (!item || !item.symbol) return;
+          const key = item.id;
+          if (seen.has(key)) return;
+          seen.add(key);
+          list.push(item);
+        };
+
+        // 1. Bot Nuvem — Ativos (watching)
+        if (tgState && tgState.watching && typeof tgState.watching === 'object') {
+          for (const [sym, w] of Object.entries(tgState.watching)) {
+            if (!w || typeof w !== 'object') continue;
+            const ts = num(w.openedSec, 0) * 1000 || Date.now();
+            pushUnique({
+              id: `BOT_ACT_${sym}_${w.openedSec || 0}`,
+              symbol: sym,
+              side: String(w.side || 'LONG').toUpperCase(),
+              tf: '5m/15m',
+              source: 'BOT_CLOUD',
+              setup: String(w.setupTag || 'Engine Nuvem'),
+              entry: num(w.entry, 0),
+              exit: 0,
+              stop: num(w.stop, 0),
+              score: num(w.score, 75),
+              mlProb: num(w.mlProb, null),
+              mfePct: num(w.mfePct, 0),
+              maePct: num(w.maePct, 0),
+              roePct: num(w.realizedRoePct, 0),
+              netPct: 0,
+              outcome: 'ACTIVE',
+              reason: w.partialTaken ? 'Parcial 25% realizada • 75% livre no 0x0' : 'Posição ativa em monitoramento 24/7',
+              vec16: null,
+              vec8: Array.isArray(w.vec8) ? w.vec8 : null,
+              ts
+            });
+          }
+        }
+
+        // 2. Bot Nuvem — Histórico Fechado (history)
+        if (tgState && Array.isArray(tgState.history)) {
+          for (const h of tgState.history) {
+            if (!h || !h.symbol) continue;
+            const mfe = num(h.mfePct, 0);
+            const roe = num(h.roePct, 0);
+            pushUnique({
+              id: String(h.id || `BOT_HIST_${h.symbol}_${h.closedAt || h.openedSec || 0}`),
+              symbol: String(h.symbol),
+              side: String(h.side || 'LONG').toUpperCase(),
+              tf: '15m',
+              source: 'BOT_CLOUD',
+              setup: String(h.setupTag || 'Engine Nuvem'),
+              entry: num(h.entry, 0),
+              exit: num(h.exit, 0),
+              stop: num(h.stop, 0),
+              score: num(h.score, 75),
+              mlProb: num(h.mlProbAtEntry, null),
+              mfePct: mfe,
+              maePct: num(h.maePct, 0),
+              roePct: roe,
+              netPct: num(h.netPct, roe / Math.max(1, num(h.leverage, 10))),
+              outcome: normalizeOutcome(h.mlOutcome, roe, mfe, false),
+              reason: String(h.reason || h.mlOutcome || 'Encerrado pelo Bot Nuvem'),
+              vec16: null,
+              vec8: Array.isArray(h.vec8) ? h.vec8 : null,
+              ts: num(h.closedAt, num(h.openedSec, 0) * 1000)
+            });
+          }
+        }
+
+        // 3. Top 3 Tracker ML — Ativos e Maturados
+        if (top3Pack && typeof top3Pack === 'object') {
+          if (top3Pack.active && typeof top3Pack.active === 'object') {
+            for (const [id, r] of Object.entries(top3Pack.active)) {
+              if (!r || !r.s) continue;
+              pushUnique({
+                id: `TOP3_ACT_${id}`,
+                symbol: String(r.s),
+                side: 'LONG',
+                tf: '15m',
+                source: 'TOP3_ML',
+                setup: `Top #${r.rk || 1} Nuvem (Tracking)`,
+                entry: num(r.p0, 0),
+                exit: num(r.pNow, 0),
+                stop: num(r.p0, 0) * 0.975,
+                score: num(r.sc, 0),
+                mlProb: num(r.ml, null),
+                mfePct: num(r.mfe, 0),
+                maePct: num(r.mae, 0),
+                roePct: num(r.retNow, 0) * 10,
+                netPct: num(r.retNow, 0),
+                outcome: 'ACTIVE',
+                reason: `Monitorado há ${num(r.ageMin, 0)}m • Retorno atual: ${num(r.retNow, 0).toFixed(2)}%`,
+                vec16: Array.isArray(r.v16) && r.v16.length === 16 ? r.v16 : null,
+                vec8: null,
+                ts: num(r.t0, 0) * 1000
+              });
+            }
+          }
+          if (Array.isArray(top3Pack.historyCompact)) {
+            for (const h of top3Pack.historyCompact) {
+              if (!h || !h.s) continue;
+              const mfe = num(h.mfe, 0);
+              const ret = num(h.r120 ?? h.r60 ?? h.retNow, 0);
+              const roe = (ret - 0.15) * 10;
+              pushUnique({
+                id: `TOP3_HIST_${h.s}_${h.t0 || h.seq || 0}`,
+                symbol: String(h.s),
+                side: 'LONG',
+                tf: '15m',
+                source: 'TOP3_ML',
+                setup: `Top #${h.rk || 1} ML (${h.lbl || 'MATURADO'})`,
+                entry: num(h.p0, 0),
+                exit: num(h.pNow, 0),
+                stop: num(h.p0, 0) * 0.975,
+                score: num(h.sc, 0),
+                mlProb: num(h.ml, null),
+                mfePct: mfe,
+                maePct: num(h.mae, 0),
+                roePct: roe,
+                netPct: ret - 0.15,
+                outcome: normalizeOutcome(h.lbl, roe, mfe, false),
+                reason: `Label: ${h.lbl || '--'} | 15m: ${h.r15 ?? '--'}% | 1h: ${h.r60 ?? '--'}% | 2h: ${h.r120 ?? '--'}%`,
+                vec16: Array.isArray(h.v16) && h.v16.length === 16 ? h.v16 : null,
+                vec8: null,
+                ts: num(h.t0, 0) * 1000
+              });
+            }
+          }
+        }
+
+        // 4. Cofre Neural 16D (neural_pattern_vault)
+        if (vaultObj && typeof vaultObj === 'object') {
+          for (const [k, v] of Object.entries(vaultObj)) {
+            if (!v || !v.symbol) continue;
+            const mfe = num(v.mfePct, 0);
+            const net = num(v.netPct, 0);
+            const roe = net * 10;
+            const why = [
+              Array.isArray(v.whyEntered) ? v.whyEntered.join(' ') : '',
+              v.whyOutcome || v.exitReason || ''
+            ].filter(Boolean).join(' • ');
+            pushUnique({
+              id: `VAULT_${v.id || k}`,
+              symbol: String(v.symbol),
+              side: String(v.side || 'LONG').toUpperCase(),
+              tf: String(v.tf || '15m'),
+              source: 'NEURAL_VAULT',
+              setup: String(v.setupTag || v.kind || 'Padrão 16D'),
+              entry: num(v.entryPrice, 0),
+              exit: 0,
+              stop: num(v.stopPrice, 0),
+              score: v.isGold ? 92 : 76,
+              mlProb: null,
+              mfePct: mfe,
+              maePct: num(v.maePct, 0),
+              roePct: roe,
+              netPct: net,
+              outcome: normalizeOutcome(v.kind === 'MEGA_ROOT' ? 'MEGA' : v.outcome, roe, mfe, false),
+              reason: why || 'Padrão forense 16D catalogado',
+              vec16: Array.isArray(v.vec16) && v.vec16.length === 16 ? v.vec16 : null,
+              vec8: null,
+              ts: num(v.savedAt, num(v.time, 0) * 1000)
+            });
+          }
+        }
+
+        // 5. Paper Bot Local (localStorage)
+        const paper = lsGet('eq5_risk_paperbot_state_v1', null);
+        if (paper && Array.isArray(paper.journal)) {
+          for (const j of paper.journal) {
+            if (!j || !j.symbol) continue;
+            const net = num(j.pnlPct, 0);
+            const roe = num(j.roePct, net * num(j.leverage, 10));
+            pushUnique({
+              id: `LOCAL_${j.id || `${j.symbol}_${j.closedAt || j.openedAt || 0}`}`,
+              symbol: String(j.symbol),
+              side: String(j.side || 'LONG').toUpperCase(),
+              tf: String(j.tf || '15m'),
+              source: 'PAPER_LOCAL',
+              setup: String(j.setup || j.strategy || 'Paper Bot Local'),
+              entry: num(j.entry, 0),
+              exit: num(j.exit, 0),
+              stop: num(j.stop, 0),
+              score: num(j.score, 70),
+              mlProb: null,
+              mfePct: num(j.mfePct, Math.max(0, net)),
+              maePct: num(j.maePct, Math.min(0, net)),
+              roePct: roe,
+              netPct: net,
+              outcome: normalizeOutcome(j.result || j.reason, roe, num(j.mfePct, 0), false),
+              reason: String(j.reason || 'Diário Paper Bot local'),
+              vec16: null,
+              vec8: null,
+              ts: num(j.closedAt, num(j.openedAt, Date.now()))
+            });
+          }
+        }
+
+        state.signals = list;
+        if (sub) {
+          sub.textContent = `${list.length} sinais sincronizados • Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`;
+        }
+        applyFiltersAndRender();
+      }
+
+      /* ---- Filtros, KPIs e Renderização ---- */
+      function applyFiltersAndRender() {
+        const f = state.filters;
+        const q = f.q.trim().toLowerCase();
+
+        const filtered = state.signals.filter((s) => {
+          if (f.source !== 'ALL' && s.source !== f.source) return false;
+          if (f.outcome !== 'ALL' && s.outcome !== f.outcome) return false;
+          if (f.side !== 'ALL' && s.side !== f.side) return false;
+
+          const noteObj = state.notesMap[s.id] || {};
+          if (f.onlyStarred && !noteObj.starred) return false;
+          if (f.onlyNoted && !(noteObj.note || noteObj.tag)) return false;
+
+          if (q) {
+            const hay = `${s.symbol} ${s.setup} ${s.reason} ${noteObj.note || ''} ${noteObj.tag || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        filtered.sort((a, b) => {
+          if (f.sort === 'MFE_DESC') return b.mfePct - a.mfePct;
+          if (f.sort === 'ROE_DESC') return b.roePct - a.roePct;
+          if (f.sort === 'SCORE_DESC') return b.score - a.score;
+          return b.ts - a.ts;
+        });
+
+        state.filtered = filtered;
+        const maxPage = Math.max(1, Math.ceil(filtered.length / state.pageSize));
+        if (state.page > maxPage) state.page = 1;
+
+        renderKpis(filtered);
+        renderSetupStats(filtered);
+        renderList();
+      }
+
+      function renderKpis(arr) {
+        const total = arr.length;
+        const active = arr.filter((s) => s.outcome === 'ACTIVE').length;
+        const closed = arr.filter((s) => s.outcome !== 'ACTIVE');
+        const wins = closed.filter((s) => s.outcome === 'WIN' || s.outcome === 'MEGA').length;
+        const losses = closed.filter((s) => s.outcome === 'LOSS').length;
+        const megas = arr.filter((s) => s.outcome === 'MEGA').length;
+        const wr = (wins + losses) > 0 ? (wins / (wins + losses)) * 100 : 0;
+        const maxMfe = arr.reduce((m, s) => Math.max(m, s.mfePct || 0), 0);
+        const avgMae = arr.length ? arr.reduce((a, s) => a + Math.abs(s.maePct || 0), 0) / arr.length : 0;
+        const avgRoe = closed.length ? closed.reduce((a, s) => a + (s.roePct || 0), 0) / closed.length : 0;
+        const vec16Count = arr.filter((s) => Array.isArray(s.vec16)).length;
+        const notedCount = arr.filter((s) => {
+          const n = state.notesMap[s.id];
+          return n && (n.note || n.tag || n.starred);
+        }).length;
+
+        document.getElementById('kpiTotal').textContent = total;
+        document.getElementById('kpiActiveSub').textContent = `${active} ativos agora`;
+
+        const wrEl = document.getElementById('kpiWinRate');
+        wrEl.textContent = (wins + losses) > 0 ? `${wr.toFixed(1)}%` : '--%';
+        wrEl.className = `text-xl font-bold num mt-0.5 ${wr >= 72 ? 'sem-great' : wr >= 58 ? 'sem-good' : wr >= 45 ? 'sem-warn' : 'sem-bad'}`;
+        document.getElementById('kpiWinSub').textContent = `${wins} W / ${losses} L`;
+
+        document.getElementById('kpiMega').textContent = megas;
+        document.getElementById('kpiMaxMfe').textContent = `Pico máx: +${maxMfe.toFixed(1)}%`;
+
+        document.getElementById('kpiTraps').textContent = losses;
+        document.getElementById('kpiAvgMae').textContent = `Calor méd: -${avgMae.toFixed(1)}%`;
+
+        const roeEl = document.getElementById('kpiAvgRoe');
+        roeEl.textContent = closed.length ? `${avgRoe >= 0 ? '+' : ''}${avgRoe.toFixed(1)}%` : '--%';
+        roeEl.className = `text-xl font-bold num mt-0.5 ${avgRoe >= 15 ? 'sem-great' : avgRoe > 0 ? 'sem-good' : avgRoe < 0 ? 'sem-bad' : 'sem-neutral'}`;
+
+        document.getElementById('kpiVec16').textContent = vec16Count;
+        document.getElementById('kpiNotesSub').textContent = `${notedCount} anotados / ★`;
+      }
+
+      function renderSetupStats(arr) {
+        const grid = document.getElementById('setupStatsGrid');
+        if (!grid) return;
+        grid.classList.toggle('hidden', !state.showSetupStats);
+        if (!state.showSetupStats) return;
+
+        const map = new Map();
+        for (const s of arr) {
+          const key = s.setup.replace(/\s*\(.*?\)\s*/g, '').trim() || s.setup;
+          if (!map.has(key)) map.set(key, { name: key, total: 0, wins: 0, losses: 0, megas: 0, sumRoe: 0, closed: 0 });
+          const g = map.get(key);
+          g.total++;
+          if (s.outcome === 'MEGA') { g.megas++; g.wins++; g.closed++; g.sumRoe += s.roePct; }
+          else if (s.outcome === 'WIN') { g.wins++; g.closed++; g.sumRoe += s.roePct; }
+          else if (s.outcome === 'LOSS') { g.losses++; g.closed++; g.sumRoe += s.roePct; }
+          else if (s.outcome === 'BE') { g.closed++; g.sumRoe += s.roePct; }
+        }
+
+        const groups = Array.from(map.values()).sort((a, b) => b.total - a.total).slice(0, 8);
+        if (!groups.length) {
+          grid.innerHTML = '<div class="col-span-full text-xs text-[#8a8a95] py-2">Nenhum padrão encontrado para os filtros atuais.</div>';
+          return;
+        }
+
+        grid.innerHTML = groups.map((g) => {
+          const denom = g.wins + g.losses;
+          const wr = denom > 0 ? (g.wins / denom) * 100 : 0;
+          const avgRoe = g.closed > 0 ? g.sumRoe / g.closed : 0;
+          const wrCls = wr >= 72 ? 'sem-great' : wr >= 58 ? 'sem-good' : wr >= 45 ? 'sem-warn' : 'sem-bad';
+          return `
+            <div class="bg-terminal-950 border border-terminal-800 rounded-lg p-2.5 flex flex-col justify-between gap-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-medium text-white truncate" title="${esc(g.name)}">${esc(g.name)}</span>
+                <span class="text-[10px] num text-[#8a8a95] shrink-0">${g.total}x</span>
+              </div>
+              <div class="flex items-center justify-between text-[11px] num">
+                <span class="${wrCls} font-semibold">Win ${denom > 0 ? wr.toFixed(0) + '%' : '--'}</span>
+                <span class="${avgRoe >= 0 ? 'sem-good' : 'sem-bad'}">${avgRoe >= 0 ? '+' : ''}${avgRoe.toFixed(1)}% ROE</span>
+                <span class="text-[#8a8a95]">💎${g.megas}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function renderList() {
+        const start = (state.page - 1) * state.pageSize;
+        const slice = state.filtered.slice(start, start + state.pageSize);
+        const tbody = document.getElementById('signalsTableBody');
+        const cards = document.getElementById('signalsCardsGrid');
+
+        if (!slice.length) {
+          const emptyHtml = '<div class="text-center py-10 text-xs text-[#8a8a95]">Nenhum sinal encontrado com os filtros atuais.</div>';
+          tbody.innerHTML = `<tr><td colspan="9">${emptyHtml}</td></tr>`;
+          cards.innerHTML = `<div class="bg-terminal-900 border border-terminal-800 rounded-xl">${emptyHtml}</div>`;
+        } else {
+          tbody.innerHTML = slice.map((s) => {
+            const om = outcomeMeta(s.outcome);
+            const noteObj = state.notesMap[s.id] || {};
+            const starCls = noteObj.starred ? 'text-[#00ff88]' : 'text-[#8a8a95]/40 hover:text-white';
+            const sideBadge = s.side === 'SHORT' ? 'badge-bad' : 'badge-good';
+            const hasNote = noteObj.note || noteObj.tag;
+            return `
+              <tr class="hover:bg-terminal-850/60 transition">
+                <td class="py-2.5 px-3">
+                  <button data-star="${esc(s.id)}" type="button" class="text-sm ${starCls}">★</button>
+                </td>
+                <td class="py-2.5 px-3 num text-[#8a8a95] whitespace-nowrap">${fmtDate(s.ts)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-semibold text-white num">${esc(s.symbol)}</span>
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${sideBadge}">${esc(s.side)}</span>
+                    ${s.vec16 ? '<span class="px-1 py-0.5 rounded text-[9px] bg-terminal-800 text-[#8a8a95] num">16D</span>' : ''}
+                  </div>
+                </td>
+                <td class="py-2.5 px-3 max-w-[260px]">
+                  <div class="text-white truncate">${esc(s.setup)}</div>
+                  <div class="text-[10px] text-[#8a8a95] truncate">${sourceLabel(s.source)}${noteObj.tag ? ` • 🏷 ${esc(noteObj.tag)}` : ''}${hasNote ? ' • 📝' : ''}</div>
+                </td>
+                <td class="py-2.5 px-3 text-right num whitespace-nowrap text-[#f4f4f5]">
+                  $${fmtPx(s.entry)}${s.exit > 0 ? ` <span class="text-[#8a8a95]">➔</span> $${fmtPx(s.exit)}` : ''}
+                </td>
+                <td class="py-2.5 px-3 text-right num whitespace-nowrap">
+                  <span class="${s.score >= 76 ? 'sem-great' : s.score >= 62 ? 'sem-good' : 'sem-neutral'} font-semibold">${Math.round(s.score)}</span>
+                  <span class="text-[#8a8a95]"> / ${s.mlProb !== null ? s.mlProb + '%' : '--'}</span>
+                </td>
+                <td class="py-2.5 px-3 text-right num whitespace-nowrap">
+                  <span class="sem-good">+${s.mfePct.toFixed(1)}%</span>
+                  <span class="text-[#8a8a95]"> / </span>
+                  <span class="sem-bad">-${Math.abs(s.maePct).toFixed(1)}%</span>
+                </td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold num ${om.badge}">
+                    ${om.label}${s.outcome !== 'ACTIVE' ? ` (${s.roePct >= 0 ? '+' : ''}${s.roePct.toFixed(1)}%)` : ''}
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                  <div class="inline-flex items-center gap-1.5">
+                    <button data-open="${esc(s.id)}" type="button" class="px-2.5 py-1 rounded-md bg-terminal-850 hover:bg-terminal-700 border border-terminal-700 text-[11px] text-white">Dossiê</button>
+                    <a href="./chart.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf.split('/')[0] || '15m')}" class="px-2 py-1 rounded-md bg-terminal-850 hover:bg-terminal-700 border border-terminal-700 text-[11px] text-[#8a8a95] hover:text-white">📈</a>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('');
+
+          cards.innerHTML = slice.map((s) => {
+            const om = outcomeMeta(s.outcome);
+            const noteObj = state.notesMap[s.id] || {};
+            const starCls = noteObj.starred ? 'text-[#00ff88]' : 'text-[#8a8a95]/50';
+            const sideBadge = s.side === 'SHORT' ? 'badge-bad' : 'badge-good';
+            return `
+              <article class="bg-terminal-900 border border-terminal-800 rounded-xl p-3 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <button data-star="${esc(s.id)}" type="button" class="text-base leading-none ${starCls}">★</button>
+                    <span class="font-bold text-sm text-white num">${esc(s.symbol)}</span>
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${sideBadge}">${esc(s.side)}</span>
+                  </div>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold num shrink-0 ${om.badge}">
+                    ${om.label}${s.outcome !== 'ACTIVE' ? ` ${s.roePct >= 0 ? '+' : ''}${s.roePct.toFixed(1)}%` : ''}
+                  </span>
+                </div>
+
+                <div class="text-xs text-[#f4f4f5] truncate">${esc(s.setup)}</div>
+                <div class="flex items-center justify-between text-[11px] text-[#8a8a95] num">
+                  <span>${sourceLabel(s.source)} • ${fmtDate(s.ts)}</span>
+                  <span>Score ${Math.round(s.score)}${s.mlProb !== null ? ` • ML ${s.mlProb}%` : ''}</span>
+                </div>
+
+                <div class="grid grid-cols-3 gap-1.5 bg-terminal-950 border border-terminal-800 rounded-lg p-2 text-[11px] num">
+                  <div>
+                    <div class="text-[10px] text-[#8a8a95]">Entrada</div>
+                    <div class="text-white">$${fmtPx(s.entry)}</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-[#8a8a95]">Pico MFE</div>
+                    <div class="sem-good">+${s.mfePct.toFixed(1)}%</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-[#8a8a95]">Calor MAE</div>
+                    <div class="sem-bad">-${Math.abs(s.maePct).toFixed(1)}%</div>
+                  </div>
+                </div>
+
+                ${noteObj.note || noteObj.tag ? `<div class="text-[11px] text-[#8a8a95] bg-terminal-850/70 rounded-lg px-2.5 py-1.5 truncate">📝 ${noteObj.tag ? `[${esc(noteObj.tag)}] ` : ''}${esc(noteObj.note || '')}</div>` : ''}
+
+                <div class="flex gap-2 pt-0.5">
+                  <button data-open="${esc(s.id)}" type="button" class="flex-1 py-2 rounded-lg bg-terminal-850 border border-terminal-700 text-xs font-medium text-white">Dossiê &amp; Anotar</button>
+                  <a href="./chart.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf.split('/')[0] || '15m')}" class="px-3.5 py-2 rounded-lg bg-terminal-850 border border-terminal-700 text-xs text-white">📈 Gráfico</a>
+                </div>
+              </article>
+            `;
+          }).join('');
+        }
+
+        const total = state.filtered.length;
+        const maxPage = Math.max(1, Math.ceil(total / state.pageSize));
+        document.getElementById('pageInfo').textContent = `Mostrando ${slice.length ? start + 1 : 0}–${start + slice.length} de ${total} (Pág ${state.page}/${maxPage})`;
+        document.getElementById('btnPrevPage').disabled = state.page <= 1;
+        document.getElementById('btnNextPage').disabled = state.page >= maxPage;
+      }
+
+      /* ---- Modal de Dossiê & Aprendizado ---- */
+      function openDetailModal(id) {
+        const s = state.signals.find((x) => x.id === id);
+        if (!s) return;
+        state.selectedId = id;
+
+        const om = outcomeMeta(s.outcome);
+        const noteObj = state.notesMap[id] || {};
+
+        document.getElementById('modalTitle').textContent = `${s.symbol} • ${s.side}`;
+        const badge = document.getElementById('modalBadge');
+        badge.textContent = om.label;
+        badge.className = `px-2 py-0.5 rounded text-[10px] font-semibold ${om.badge}`;
+        document.getElementById('modalSub').textContent = `${sourceLabel(s.source)} • ${s.setup} • ${fmtDate(s.ts)}`;
+
+        document.getElementById('modalMetrics').innerHTML = [
+          { k: 'Entrada', v: `$${fmtPx(s.entry)}`, c: 'text-white' },
+          { k: 'Stop / Saída', v: s.exit > 0 ? `$${fmtPx(s.exit)}` : `$${fmtPx(s.stop)}`, c: 'text-white' },
+          { k: 'Pico / Calor', v: `+${s.mfePct.toFixed(1)}% / -${Math.abs(s.maePct).toFixed(1)}%`, c: 'sem-good' },
+          { k: 'ROE Líquido', v: `${s.roePct >= 0 ? '+' : ''}${s.roePct.toFixed(1)}%`, c: om.text }
+        ].map((m) => `
+          <div class="bg-terminal-950 border border-terminal-800 rounded-lg p-2.5">
+            <div class="text-[10px] text-[#8a8a95]">${m.k}</div>
+            <div class="text-xs font-bold num mt-0.5 ${m.c}">${m.v}</div>
+          </div>
+        `).join('');
+
+        document.getElementById('modalReasons').textContent = s.reason || 'Sem observações registradas na origem.';
+
+        const vecWrap = document.getElementById('modalVecWrap');
+        const vecGrid = document.getElementById('modalVecGrid');
+        const btnSb = document.getElementById('btnSendSupabase');
+        if (Array.isArray(s.vec16) && s.vec16.length === 16) {
+          vecWrap.classList.remove('hidden');
+          document.getElementById('modalVecTitle').textContent = 'Vetor Causal Canônico (vec16)';
+          btnSb.classList.remove('hidden');
+          vecGrid.innerHTML = s.vec16.map((val, i) => `
+            <div class="bg-terminal-900 border border-terminal-800 rounded px-2 py-1 flex items-center justify-between gap-1">
+              <span class="text-[#8a8a95] truncate">${VEC16_LABELS[i] || `F${i}`}</span>
+              <span class="num font-semibold ${val > 0.2 ? 'sem-good' : val < -0.2 ? 'sem-bad' : 'sem-neutral'}">${Number(val).toFixed(2)}</span>
+            </div>
+          `).join('');
+        } else if (Array.isArray(s.vec8) && s.vec8.length === 8) {
+          vecWrap.classList.remove('hidden');
+          document.getElementById('modalVecTitle').textContent = 'Vetor Online ML do Bot (vec8)';
+          btnSb.classList.add('hidden');
+          vecGrid.innerHTML = s.vec8.map((val, i) => `
+            <div class="bg-terminal-900 border border-terminal-800 rounded px-2 py-1 flex items-center justify-between gap-1">
+              <span class="text-[#8a8a95] truncate">${VEC8_LABELS[i] || `F${i}`}</span>
+              <span class="num font-semibold ${val > 0.2 ? 'sem-good' : val < -0.2 ? 'sem-bad' : 'sem-neutral'}">${Number(val).toFixed(2)}</span>
+            </div>
+          `).join('');
+        } else {
+          vecWrap.classList.add('hidden');
+        }
+
+        document.getElementById('modalStudyTag').value = noteObj.tag || '';
+        document.getElementById('modalStudyNote').value = noteObj.note || '';
+        document.getElementById('modalChartLink').href = `./chart.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf.split('/')[0] || '15m')}`;
+
+        document.getElementById('detailModal').classList.remove('hidden');
+      }
+
+      async function saveCurrentNote() {
+        const id = state.selectedId;
+        if (!id) return;
+        const tag = document.getElementById('modalStudyTag').value;
+        const note = document.getElementById('modalStudyNote').value.trim();
+        const prev = state.notesMap[id] || {};
+        const next = { starred: Boolean(prev.starred), tag, note, updatedAt: Date.now() };
+        state.notesMap[id] = next;
+        lsSet(NOTES_LS_KEY, state.notesMap);
+
+        const safeKey = id.replace(/[.#$/[\]]/g, '_');
+        await fbPatch('signals_study_notes', { [safeKey]: next });
+        toast('Aprendizado salvo no banco local e Firebase!', 'great');
+        document.getElementById('detailModal').classList.add('hidden');
+        applyFiltersAndRender();
+      }
+
+      async function toggleStar(id) {
+        const prev = state.notesMap[id] || {};
+        const next = { ...prev, starred: !prev.starred, updatedAt: Date.now() };
+        state.notesMap[id] = next;
+        lsSet(NOTES_LS_KEY, state.notesMap);
+        const safeKey = id.replace(/[.#$/[\]]/g, '_');
+        fbPatch('signals_study_notes', { [safeKey]: next });
+        applyFiltersAndRender();
+      }
+
+      /* ---- Envio Opcional de Amostra vec16 ao Supabase (Regra de Header) ---- */
+      async function sendSelectedToSupabase() {
+        const s = state.signals.find((x) => x.id === state.selectedId);
+        if (!s || !Array.isArray(s.vec16) || s.vec16.length !== 16) {
+          toast('Este sinal não possui vetor vec16 completo.', 'warn');
+          return;
+        }
+        const cfg = getCloudCfg();
+        if (!cfg.sbKey) {
+          toast('Configure sua Supabase Key no botão ⚙ antes de enviar.', 'warn');
+          return;
+        }
+
+        const headers = {
+          'Content-Type': 'application/json',
+          'apikey': cfg.sbKey,
+          'Prefer': 'resolution=merge-duplicates'
+        };
+        // Regra crítica: somente chaves JWT legadas (eyJ...) enviam Authorization Bearer
+        if (cfg.sbKey.startsWith('eyJ')) {
+          headers.Authorization = `Bearer ${cfg.sbKey}`;
+        }
+
+        const payload = {
+          sample_key: `DB_${s.id}`.slice(0, 120),
+          symbol: s.symbol,
+          tf: ['1m', '5m', '15m', '1h', '4h'].includes(s.tf) ? s.tf : '15m',
+          side: s.side,
+          entry_price: s.entry > 0 ? s.entry : 0.0001,
+          mfe_pct: s.mfePct,
+          mae_pct: s.maePct,
+          net_pct: s.netPct,
+          y_win: s.outcome === 'WIN' || s.outcome === 'MEGA' ? 1 : 0,
+          y_mega: s.outcome === 'MEGA' ? 1 : 0,
+          vec16: s.vec16,
+          source: 'signals_db_page'
+        };
+
+        try {
+          const res = await fetch(`${cfg.sbUrl}/rest/v1/ml_samples`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) toast(`Amostra ${s.symbol} enviada ao Supabase ML!`, 'great');
+          else toast(`Supabase retornou HTTP ${res.status}. Confira a chave/tabela.`, 'bad');
+        } catch (_) {
+          toast('Erro de rede ao enviar para o Supabase.', 'bad');
+        }
+      }
+
+      /* ---- Exportação .CSV e Dataset .JSON ---- */
+      function downloadFile(filename, content, mime) {
+        const blob = new Blob([content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function exportCsv() {
+        const cols = ['id', 'data', 'symbol', 'side', 'tf', 'source', 'setup', 'entry', 'exit', 'stop', 'score', 'mlProb', 'mfePct', 'maePct', 'roePct', 'outcome', 'tag', 'note'];
+        const rows = state.filtered.map((s) => {
+          const n = state.notesMap[s.id] || {};
+          return [
+            s.id, fmtDate(s.ts), s.symbol, s.side, s.tf, s.source, s.setup,
+            s.entry, s.exit, s.stop, s.score, s.mlProb ?? '', s.mfePct, s.maePct, s.roePct, s.outcome,
+            n.tag || '', (n.note || '').replace(/[\r\n]+/g, ' ')
+          ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
+        });
+        downloadFile(`encryptos_banco_sinais_${Date.now()}.csv`, [cols.join(','), ...rows].join('\n'), 'text/csv;charset=utf-8;');
+        toast(`CSV exportado (${state.filtered.length} sinais).`, 'great');
+      }
+
+      function exportJson() {
+        const dataset = state.filtered.map((s) => ({
+          ...s,
+          study: state.notesMap[s.id] || null
+        }));
+        downloadFile(`encryptos_dataset_sinais_${Date.now()}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), count: dataset.length, signals: dataset }, null, 2), 'application/json');
+        toast(`Dataset JSON exportado (${dataset.length} sinais).`, 'great');
+      }
+
+      /* ---- Bindings de Eventos ---- */
+      document.getElementById('btnRefresh').addEventListener('click', loadAllSignals);
+      document.getElementById('btnExportCsv').addEventListener('click', exportCsv);
+      document.getElementById('btnExportJson').addEventListener('click', exportJson);
+      document.getElementById('btnExportCsvMob').addEventListener('click', exportCsv);
+      document.getElementById('btnExportJsonMob').addEventListener('click', exportJson);
+
+      document.getElementById('btnToggleSetupStats').addEventListener('click', (e) => {
+        state.showSetupStats = !state.showSetupStats;
+        e.currentTarget.textContent = state.showSetupStats ? 'Ocultar' : 'Mostrar';
+        renderSetupStats(state.filtered);
+      });
+
+      document.getElementById('searchInput').addEventListener('input', (e) => {
+        state.filters.q = e.target.value;
+        state.page = 1;
+        applyFiltersAndRender();
+      });
+      document.getElementById('filterSource').addEventListener('change', (e) => {
+        state.filters.source = e.target.value;
+        state.page = 1;
+        applyFiltersAndRender();
+      });
+      document.getElementById('filterSort').addEventListener('change', (e) => {
+        state.filters.sort = e.target.value;
+        applyFiltersAndRender();
+      });
+
+      document.querySelectorAll('.chip-outcome').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.filters.outcome = btn.dataset.outcome;
+          state.page = 1;
+          document.querySelectorAll('.chip-outcome').forEach((b) => {
+            const act = b.dataset.outcome === state.filters.outcome;
+            b.className = `chip-outcome px-2.5 py-1 rounded-md text-[11px] font-medium shrink-0 ${act ? 'bg-white text-[#050506]' : 'bg-terminal-850 text-[#8a8a95] border border-terminal-800'}`;
+          });
+          applyFiltersAndRender();
+        });
+      });
+
+      document.querySelectorAll('.chip-side').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.filters.side = btn.dataset.side;
+          state.page = 1;
+          document.querySelectorAll('.chip-side').forEach((b) => {
+            const act = b.dataset.side === state.filters.side;
+            b.className = `chip-side px-2.5 py-1 rounded-md text-[11px] font-medium shrink-0 ${act ? 'bg-terminal-700 text-white' : 'bg-terminal-850 text-[#8a8a95] border border-terminal-800'}`;
+          });
+          applyFiltersAndRender();
+        });
+      });
+
+      document.getElementById('btnOnlyStarred').addEventListener('click', (e) => {
+        state.filters.onlyStarred = !state.filters.onlyStarred;
+        state.page = 1;
+        e.currentTarget.className = `px-2.5 py-1 rounded-md text-[11px] font-medium shrink-0 ${state.filters.onlyStarred ? 'badge-great' : 'bg-terminal-850 text-[#8a8a95] border border-terminal-800'}`;
+        applyFiltersAndRender();
+      });
+
+      document.getElementById('btnOnlyNoted').addEventListener('click', (e) => {
+        state.filters.onlyNoted = !state.filters.onlyNoted;
+        state.page = 1;
+        e.currentTarget.className = `px-2.5 py-1 rounded-md text-[11px] font-medium shrink-0 ${state.filters.onlyNoted ? 'badge-warn' : 'bg-terminal-850 text-[#8a8a95] border border-terminal-800'}`;
+        applyFiltersAndRender();
+      });
+
+      document.getElementById('btnPrevPage').addEventListener('click', () => {
+        if (state.page > 1) { state.page--; renderList(); }
+      });
+      document.getElementById('btnNextPage').addEventListener('click', () => {
+        const maxPage = Math.max(1, Math.ceil(state.filtered.length / state.pageSize));
+        if (state.page < maxPage) { state.page++; renderList(); }
+      });
+
+      // Delegação de clique para Estrela e Dossiê
+      document.addEventListener('click', (e) => {
+        const starBtn = e.target.closest('[data-star]');
+        if (starBtn) { toggleStar(starBtn.getAttribute('data-star')); return; }
+        const openBtn = e.target.closest('[data-open]');
+        if (openBtn) { openDetailModal(openBtn.getAttribute('data-open')); return; }
+      });
+
+      document.getElementById('btnCloseModal').addEventListener('click', () => document.getElementById('detailModal').classList.add('hidden'));
+      document.getElementById('btnSaveNote').addEventListener('click', saveCurrentNote);
+      document.getElementById('btnSendSupabase').addEventListener('click', sendSelectedToSupabase);
+
+      // Modal Config
+      document.getElementById('btnConfig').addEventListener('click', () => {
+        const cfg = getCloudCfg();
+        document.getElementById('cfgFbUrl').value = cfg.fbUrl;
+        document.getElementById('cfgFbSecret').value = cfg.fbSecret;
+        document.getElementById('cfgSbUrl').value = cfg.sbUrl;
+        document.getElementById('cfgSbKey').value = cfg.sbKey;
+        document.getElementById('configModal').classList.remove('hidden');
+      });
+      const closeCfg = () => document.getElementById('configModal').classList.add('hidden');
+      document.getElementById('btnCloseCfg').addEventListener('click', closeCfg);
+      document.getElementById('btnCancelCfg').addEventListener('click', closeCfg);
+      document.getElementById('btnSaveCfg').addEventListener('click', () => {
+        const fbUrl = document.getElementById('cfgFbUrl').value.trim() || DEFAULT_FB_URL;
+        const fbSecret = document.getElementById('cfgFbSecret').value.trim();
+        const sbUrl = document.getElementById('cfgSbUrl').value.trim() || DEFAULT_SB_URL;
+        const sbKey = document.getElementById('cfgSbKey').value.trim();
+        lsSet('eq_cloud_sync_cfg_v1', { ...(lsGet('eq_cloud_sync_cfg_v1', {}) || {}), url: fbUrl, secret: fbSecret });
+        lsSet('eq_supabase_direct_cfg_v1', { ...(lsGet('eq_supabase_direct_cfg_v1', {}) || {}), url: sbUrl, key: sbKey });
+        closeCfg();
+        toast('Configurações salvas!', 'great');
+        loadAllSignals();
+      });
+
+      // Inicialização
+      loadAllSignals();
+    })();
+  </script>
+</body>
+</html>
