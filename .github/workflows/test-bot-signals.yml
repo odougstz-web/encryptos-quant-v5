@@ -1,0 +1,43 @@
+name: Testar Sinais e Avisos do Bot
+
+on:
+  workflow_dispatch:
+    inputs:
+      send_tg_test:
+        description: 'Enviar aviso de diagnostico no Telegram'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  test-bot-signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Rodar Raio-X de Sinais e Teste de Aviso no Telegram
+        env:
+          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL }}
+          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEND_TG_TEST: ${{ inputs.send_tg_test }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "tests/test-telegram-bot-signals.js" ]; then
+            echo "ERRO: arquivo tests/test-telegram-bot-signals.js nao encontrado."
+            echo "Crie esse arquivo primeiro na pasta tests/ da branch main."
+            exit 1
+          fi
+          node --check tests/test-telegram-bot-signals.js
+          node tests/test-telegram-bot-signals.js
