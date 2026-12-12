@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#050506" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="Encryptos" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Encryptos • Mobile</title>
@@ -15,7 +15,7 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
 
   <style>
     :root {
@@ -25,12 +25,14 @@
       --bg-850: #141418;
       --hairline: rgba(255, 255, 255, 0.08);
       --hairline-strong: rgba(255, 255, 255, 0.14);
-      --glass-bar: rgba(10, 10, 12, 0.78);
-      --glass-sheet: rgba(18, 18, 22, 0.94);
+      --glass-sheet: rgba(18, 18, 22, 0.96);
       --txt-1: #f5f5f7;
       --txt-2: #8e8e93;
       --txt-3: #636366;
       --accent: #00ff88;
+      --good: #22c55e;
+      --warn: #f97316;
+      --bad: #ff1e42;
       --safe-top: env(safe-area-inset-top, 0px);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
       --ease-ios: cubic-bezier(0.22, 1, 0.36, 1);
@@ -61,6 +63,19 @@
       font-variant-numeric: tabular-nums;
     }
 
+    /* Escala Semântica 5 Níveis */
+    .sem-great { color: #00ff88; }
+    .sem-good  { color: #22c55e; }
+    .sem-neutral { color: #9ca3af; }
+    .sem-warn  { color: #f97316; }
+    .sem-bad   { color: #ff1e42; }
+
+    .bdg-great { background: rgba(0, 255, 136, 0.12); color: #00ff88; border: 0.5px solid rgba(0, 255, 136, 0.35); }
+    .bdg-good  { background: rgba(34, 197, 94, 0.12); color: #22c55e; border: 0.5px solid rgba(34, 197, 94, 0.35); }
+    .bdg-neutral { background: rgba(156, 163, 175, 0.12); color: #9ca3af; border: 0.5px solid rgba(156, 163, 175, 0.28); }
+    .bdg-warn  { background: rgba(249, 115, 22, 0.14); color: #f97316; border: 0.5px solid rgba(249, 115, 22, 0.38); }
+    .bdg-bad   { background: rgba(255, 30, 66, 0.14); color: #ff1e42; border: 0.5px solid rgba(255, 30, 66, 0.38); }
+
     /* ==================== SHELL PRINCIPAL ==================== */
     .app-shell {
       display: flex;
@@ -71,18 +86,16 @@
       background: var(--bg-950);
     }
 
-    /* Navigation Bar Estilo iOS Minimalista */
+    /* Barra Superior 100% Nítida (ZERO blur, espaçamento seguro abaixo do relógio/Ilha do iPhone) */
     .ios-nav {
       flex-shrink: 0;
-      padding-top: var(--safe-top);
-      background: var(--glass-bar);
-      backdrop-filter: saturate(180%) blur(24px);
-      -webkit-backdrop-filter: saturate(180%) blur(24px);
+      padding-top: calc(var(--safe-top) + 14px);
+      background: #050506;
       border-bottom: 0.5px solid var(--hairline);
       z-index: 40;
     }
     .ios-nav-inner {
-      height: 46px;
+      height: 44px;
       padding: 0 16px;
       display: flex;
       align-items: center;
@@ -97,7 +110,7 @@
     }
     .nav-title {
       font-size: 17px;
-      font-weight: 600;
+      font-weight: 700;
       letter-spacing: -0.025em;
       color: #ffffff;
       white-space: nowrap;
@@ -111,46 +124,12 @@
       flex-shrink: 0;
     }
 
-    /* Pílula Ultra-Clean de Telemetria (BTC + Status Vivo) */
-    .status-pill {
-      height: 28px;
-      padding: 0 10px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 0.5px solid var(--hairline);
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--txt-2);
-      cursor: pointer;
-      transition: background 0.16s var(--ease-ios), transform 0.12s var(--ease-ios);
-    }
-    .status-pill:active {
-      transform: scale(0.95);
-      background: rgba(255, 255, 255, 0.09);
-    }
-    .status-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 999px;
-      background: var(--accent);
-      box-shadow: 0 0 8px rgba(0, 255, 136, 0.55);
-      flex-shrink: 0;
-    }
-    .status-pill strong {
-      color: var(--txt-1);
-      font-weight: 600;
-    }
-
-    /* Botão Circular Minimalista (•••) Estilo iOS */
     .ios-circle-btn {
-      width: 30px;
-      height: 30px;
+      width: 32px;
+      height: 32px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
-      border: 0.5px solid var(--hairline);
+      background: #141418;
+      border: 0.5px solid var(--hairline-strong);
       color: var(--txt-1);
       display: inline-flex;
       align-items: center;
@@ -160,7 +139,155 @@
     }
     .ios-circle-btn:active {
       transform: scale(0.9);
-      background: rgba(255, 255, 255, 0.14);
+      background: #232329;
+    }
+    .ios-pill-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      background: #141418;
+      border: 0.5px solid var(--hairline-strong);
+      color: var(--txt-1);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    .ios-pill-btn:active {
+      transform: scale(0.95);
+      background: #232329;
+    }
+
+    /* ==================== MATRIZ BTC MESTRE DETALHADA (SEMPRE NÍTIDA) ==================== */
+    .btc-matrix-shell {
+      flex-shrink: 0;
+      background: #050506;
+      padding: 8px 12px 10px 12px;
+      border-bottom: 0.5px solid var(--hairline);
+      z-index: 35;
+    }
+    .btc-matrix-card {
+      background: #0c0c0e;
+      border: 0.5px solid var(--hairline-strong);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .btc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .btc-head-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+    .btc-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(0, 255, 136, 0.55);
+      flex-shrink: 0;
+    }
+    .btc-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--txt-2);
+    }
+    .btc-price {
+      font-size: 15px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .btc-chg {
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .btc-regime-badge {
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .btc-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .btc-mini-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 8px;
+      background: #141418;
+      border: 0.5px solid var(--hairline);
+      color: var(--txt-1);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .btc-mini-btn:active {
+      background: #232329;
+    }
+
+    /* Matriz 4x2 de Indicadores BTC */
+    .btc-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .btc-matrix-card.is-collapsed .btc-grid {
+      display: none;
+    }
+    .btc-cell {
+      background: #050506;
+      border: 0.5px solid rgba(255, 255, 255, 0.07);
+      border-radius: 9px;
+      padding: 5px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .btc-cell-k {
+      font-size: 9px;
+      font-weight: 600;
+      color: var(--txt-2);
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .btc-cell-v {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--txt-1);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .btc-cell-s {
+      font-size: 9.5px;
+      color: var(--txt-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     /* ==================== PALCO DE VIEWS (KEEP-ALIVE) ==================== */
@@ -183,7 +310,7 @@
       visibility: hidden;
       pointer-events: none;
       transform: scale(0.992);
-      transition: opacity 0.2s var(--ease-ios), transform 0.22s var(--ease-ios);
+      transition: opacity 0.18s var(--ease-ios), transform 0.2s var(--ease-ios);
     }
     .view-frame.is-active {
       opacity: 1;
@@ -198,9 +325,7 @@
       position: absolute;
       inset: 0;
       z-index: 5;
-      background: rgba(5, 5, 6, 0.82);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: rgba(5, 5, 6, 0.88);
       display: none;
       flex-direction: column;
       align-items: center;
@@ -225,11 +350,9 @@
     /* ==================== TAB BAR NATIVA iPHONE ==================== */
     .ios-tabbar {
       flex-shrink: 0;
-      background: var(--glass-bar);
-      backdrop-filter: saturate(180%) blur(26px);
-      -webkit-backdrop-filter: saturate(180%) blur(26px);
+      background: #08080a;
       border-top: 0.5px solid var(--hairline);
-      padding: 4px 10px calc(4px + var(--safe-bottom)) 10px;
+      padding: 5px 10px calc(5px + var(--safe-bottom)) 10px;
       z-index: 40;
     }
     .ios-tabbar-grid {
@@ -268,7 +391,6 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: color 0.18s var(--ease-ios);
     }
     .tab-label {
       font-size: 10px;
@@ -301,20 +423,19 @@
 
     /* ==================== MODO TELA CHEIA (ZEN) ==================== */
     body.is-zen .ios-nav,
+    body.is-zen .btc-matrix-shell,
     body.is-zen .ios-tabbar {
       display: none;
     }
     .zen-pill {
       position: fixed;
-      top: calc(10px + var(--safe-top));
+      top: calc(14px + var(--safe-top));
       right: 14px;
       z-index: 60;
       height: 30px;
       padding: 0 12px;
       border-radius: 999px;
-      background: rgba(18, 18, 22, 0.84);
-      backdrop-filter: saturate(180%) blur(18px);
-      -webkit-backdrop-filter: saturate(180%) blur(18px);
+      background: #141418;
       border: 0.5px solid var(--hairline-strong);
       color: #ffffff;
       font-size: 11px;
@@ -333,9 +454,7 @@
       position: fixed;
       inset: 0;
       z-index: 70;
-      background: rgba(0, 0, 0, 0.58);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      background: rgba(0, 0, 0, 0.65);
       display: none;
       align-items: flex-end;
       justify-content: center;
@@ -350,7 +469,7 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      animation: sheetRise 0.24s var(--ease-ios);
+      animation: sheetRise 0.22s var(--ease-ios);
     }
     @keyframes sheetRise {
       from { transform: translateY(28px); opacity: 0; }
@@ -358,8 +477,6 @@
     }
     .ios-group {
       background: var(--glass-sheet);
-      backdrop-filter: saturate(180%) blur(28px);
-      -webkit-backdrop-filter: saturate(180%) blur(28px);
       border: 0.5px solid var(--hairline-strong);
       border-radius: 16px;
       overflow: hidden;
@@ -398,27 +515,16 @@
       gap: 10px;
       cursor: pointer;
       text-align: left;
-      transition: background 0.14s ease;
     }
-    .ios-row:last-child {
-      border-bottom: 0;
-    }
-    .ios-row:active {
-      background: rgba(255, 255, 255, 0.08);
-    }
-    .ios-row-sub {
-      font-size: 11.5px;
-      color: var(--txt-2);
-      font-weight: 400;
-    }
-    .ios-row-accent {
-      color: var(--accent);
-    }
+    .ios-row:last-child { border-bottom: 0; }
+    .ios-row:active { background: rgba(255, 255, 255, 0.08); }
+    .ios-row-sub { font-size: 11.5px; color: var(--txt-2); font-weight: 400; }
+    .ios-row-accent { color: var(--accent); }
     .ios-cancel-btn {
       width: 100%;
       height: 50px;
       border-radius: 16px;
-      background: rgba(24, 24, 28, 0.96);
+      background: #18181c;
       border: 0.5px solid var(--hairline-strong);
       color: #ffffff;
       font-family: inherit;
@@ -426,14 +532,11 @@
       font-weight: 600;
       cursor: pointer;
     }
-    .ios-cancel-btn:active {
-      background: rgba(40, 40, 46, 0.96);
-    }
 
-    /* Toast Estilo Dynamic Island */
+    /* Toast Discreto */
     .toast-host {
       position: fixed;
-      top: calc(10px + var(--safe-top));
+      top: calc(18px + var(--safe-top));
       left: 50%;
       transform: translateX(-50%);
       z-index: 95;
@@ -446,23 +549,15 @@
     .toast-island {
       padding: 8px 16px;
       border-radius: 999px;
-      background: rgba(14, 14, 18, 0.95);
+      background: #141418;
       border: 0.5px solid var(--hairline-strong);
       color: #ffffff;
       font-size: 12px;
       font-weight: 500;
-      letter-spacing: -0.01em;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      animation: islandIn 0.2s var(--ease-ios);
-    }
-    @keyframes islandIn {
-      from { transform: translateY(-10px) scale(0.95); opacity: 0; }
-      to { transform: translateY(0) scale(1); opacity: 1; }
     }
   </style>
 </head>
@@ -476,7 +571,7 @@
   </button>
 
   <div class="app-shell">
-    <!-- Barra Superior Minimalista iOS -->
+    <!-- Barra Superior 100% Nítida (posicionada abaixo da status bar do iPhone) -->
     <header class="ios-nav">
       <div class="ios-nav-inner">
         <div class="nav-title-wrap">
@@ -484,9 +579,8 @@
         </div>
 
         <div class="nav-right">
-          <button id="btnStatusPill" type="button" class="status-pill num" title="Abrir gráfico do BTC">
-            <span class="status-dot"></span>
-            <strong id="btcPill">BTC --</strong>
+          <button id="btnToggleInnerOptsTop" type="button" class="ios-pill-btn">
+            <span>⚙ Opções</span>
           </button>
 
           <button id="btnMenu" type="button" class="ios-circle-btn" aria-label="Ações rápidas">
@@ -499,6 +593,68 @@
         </div>
       </div>
     </header>
+
+    <!-- MATRIZ BTC MESTRE DETALHADA (Aberta por padrão para localização imediata) -->
+    <section id="btcMatrixShell" class="btc-matrix-shell">
+      <div id="btcMatrixCard" class="btc-matrix-card">
+        <div class="btc-head">
+          <div class="btc-head-left">
+            <span class="btc-dot"></span>
+            <span class="btc-label">BTC MESTRE</span>
+            <strong id="btcPxVal" class="btc-price num">$--</strong>
+            <span id="btcChgVal" class="btc-chg num sem-neutral">--%</span>
+            <span id="btcRegimeBadge" class="btc-regime-badge num bdg-neutral">SYNC</span>
+          </div>
+          <div class="btc-head-actions">
+            <button id="btnOpenBtcChart" type="button" class="btc-mini-btn" title="Abrir Gráfico do BTC 15m">📈</button>
+            <button id="btnToggleBtcMatrix" type="button" class="btc-mini-btn" title="Recolher/Expandir Matriz BTC">▴</button>
+          </div>
+        </div>
+
+        <div class="btc-grid num">
+          <div class="btc-cell">
+            <span class="btc-cell-k">OI 5m / 4h</span>
+            <span id="btcOi5" class="btc-cell-v sem-neutral">--</span>
+            <span id="btcOi4h" class="btc-cell-s">4h: --</span>
+          </div>
+          <div class="btc-cell">
+            <span class="btc-cell-k">LSR / Trend</span>
+            <span id="btcLsr" class="btc-cell-v sem-neutral">--</span>
+            <span id="btcLsrTr" class="btc-cell-s">Tr: --</span>
+          </div>
+          <div class="btc-cell">
+            <span class="btc-cell-k">RSI 5m / 1D</span>
+            <span id="btcRsi5" class="btc-cell-v sem-neutral">--</span>
+            <span id="btcRsi1d" class="btc-cell-s">1D: --</span>
+          </div>
+          <div class="btc-cell">
+            <span class="btc-cell-k">TPS 1m</span>
+            <span id="btcTps1" class="btc-cell-v sem-neutral">--</span>
+            <span id="btcTpsRatio" class="btc-cell-s">Ratio: --</span>
+          </div>
+          <div class="btc-cell">
+            <span class="btc-cell-k">Range 15·1h·4h</span>
+            <span id="btcRange" class="btc-cell-v sem-neutral">R- · R- · R-</span>
+            <span id="btcRangeSub" class="btc-cell-s">Caixa: --</span>
+          </div>
+          <div class="btc-cell">
+            <span class="btc-cell-k">EXP 5m / 1h</span>
+            <span id="btcExp5" class="btc-cell-v sem-neutral">--</span>
+            <span id="btcExp1h" class="btc-cell-s">1h: --</span>
+          </div>
+          <div class="btc-cell">
+            <span class="btc-cell-k">EMA 1m / 1D</span>
+            <span id="btcEma1m" class="btc-cell-v sem-neutral">--</span>
+            <span id="btcEma1d" class="btc-cell-s">1D: --</span>
+          </div>
+          <div class="btc-cell">
+            <span class="btc-cell-k">Funding / F_liq</span>
+            <span id="btcFunding" class="btc-cell-v sem-neutral">--</span>
+            <span id="btcFliq" class="btc-cell-s">F_liq: --</span>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Palco de Telas Persistentes (Keep-Alive) -->
     <main class="viewport-stage" id="viewportStage">
@@ -574,9 +730,9 @@
           <span class="ios-row-sub">Escada 0–4</span>
         </button>
 
-        <button id="actToggleInnerOpts" type="button" class="ios-row">
-          <span>Opções da Página</span>
-          <span class="ios-row-sub">Mostrar / Ocultar</span>
+        <button id="actToggleBtcSheet" type="button" class="ios-row">
+          <span>Matriz BTC Mestre</span>
+          <span class="ios-row-sub">Expandir / Recolher</span>
         </button>
 
         <button id="actZen" type="button" class="ios-row">
@@ -610,6 +766,7 @@
 
       const DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
       const LS_ACTIVE_TAB_KEY = 'eq_mobile_shell_active_tab_v2';
+      const LS_BTC_COLLAPSED_KEY = 'eq_mobile_btc_matrix_collapsed_v1';
 
       const TABS = {
         terminal: {
@@ -643,7 +800,7 @@
         lastTabTapTs: 0,
         frames: {},
         loadedFlags: {},
-        btcPrice: null,
+        btcCollapsed: false,
         openBotCount: 0
       };
 
@@ -658,13 +815,30 @@
         try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
       }
 
+      function numScalar(v, fb = null) {
+        if (Array.isArray(v)) {
+          if (!v.length) return fb;
+          const last = v[v.length - 1];
+          const n = parseFloat(Array.isArray(last) ? last[last.length - 1] : last);
+          return Number.isFinite(n) ? n : fb;
+        }
+        const n = parseFloat(v);
+        return Number.isFinite(n) ? n : fb;
+      }
+
+      function fmtSigned(v, dec = 1, suf = '') {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '--';
+        return `${n >= 0 ? '+' : ''}${n.toFixed(dec)}${suf}`;
+      }
+
       function toast(msg) {
         const host = document.getElementById('toastHost');
         if (!host) return;
         host.innerHTML = '';
         const el = document.createElement('div');
         el.className = 'toast-island';
-        el.innerHTML = `<span class="status-dot"></span><span>${String(msg)}</span>`;
+        el.innerHTML = `<span class="btc-dot"></span><span>${String(msg)}</span>`;
         host.appendChild(el);
         setTimeout(() => { try { el.remove(); } catch (_) {} }, 2400);
       }
@@ -676,14 +850,135 @@
         if (el) el.classList.toggle('is-visible', Boolean(visible));
       }
 
-      /* ---- Injeta visual Clean iOS dentro de cada página carregada (Same-Origin) ---- */
+      /* ---- Controle da Matriz BTC Mestre ---- */
+      function setBtcMatrixCollapsed(collapsed, persist) {
+        state.btcCollapsed = Boolean(collapsed);
+        const card = document.getElementById('btcMatrixCard');
+        const btn = document.getElementById('btnToggleBtcMatrix');
+        if (card) card.classList.toggle('is-collapsed', state.btcCollapsed);
+        if (btn) btn.textContent = state.btcCollapsed ? '▾' : '▴';
+        if (persist) lsSet(LS_BTC_COLLAPSED_KEY, state.btcCollapsed);
+        setTimeout(() => {
+          try { state.frames[state.activeTab]?.contentWindow?.dispatchEvent(new Event('resize')); } catch (_) {}
+        }, 120);
+      }
+
+      function renderBtcMatrix(btc, liqBtc) {
+        if (!btc || typeof btc !== 'object') return;
+
+        const px = numScalar(btc.price, 0);
+        const chg1d = numScalar(btc['price_change:1D'], null);
+        const oi5 = numScalar(btc['oi_trend:5m'], 0);
+        const oi4h = numScalar(btc['oi_trend:4h'], 0);
+        const lsr5 = numScalar(btc['lsr:5m'], null);
+        const lsrTr5 = numScalar(btc['lsr_trend:5m'], 0);
+        const rsi5 = numScalar(btc['rsi:5m'], 50);
+        const rsi1d = numScalar(btc['rsi:1D'], null);
+        const tps1 = numScalar(btc['trades_second:1m'], 0);
+        const tps30 = numScalar(btc['trades_second:30m'] ?? btc['trades_second:5m'], 1);
+        const tpsRatio = tps1 > 0 ? tps1 / Math.max(0.5, tps30) : 1.0;
+        const rng15 = Math.round(numScalar(btc['range_level:15m'], 0) || 0);
+        const rng1h = Math.round(numScalar(btc['range_level:1h'], 0) || 0);
+        const rng4h = Math.round(numScalar(btc['range_level:4h'], 0) || 0);
+        const rngMax = Math.max(rng15, rng1h, rng4h);
+        const exp5 = numScalar(btc['exp:5m'], 0);
+        const exp1h = numScalar(btc['exp:1h'], 0);
+        const ema1m = Math.round(numScalar(btc['ema_trend:1m'], 0) || 0);
+        const ema1d = Math.round(numScalar(btc['ema_trend:1D'], 0) || 0);
+
+        const pxEl = document.getElementById('btcPxVal');
+        if (pxEl && px > 0) pxEl.textContent = `$${px.toLocaleString('en-US', { maximumFractionDigits: 1 })}`;
+
+        const chgEl = document.getElementById('btcChgVal');
+        if (chgEl && chg1d !== null) {
+          chgEl.textContent = fmtSigned(chg1d, 2, '%');
+          chgEl.className = `btc-chg num ${chg1d >= 2 ? 'sem-great' : chg1d > 0 ? 'sem-good' : chg1d <= -2 ? 'sem-bad' : 'sem-warn'}`;
+        }
+
+        let regTxt = 'NEUTRO';
+        let regCls = 'bdg-neutral';
+        if (rng4h >= 4 && oi4h >= 0 && lsrTr5 <= 0) {
+          regTxt = `ACUMULAÇÃO 4H R${rng4h}`;
+          regCls = 'bdg-warn';
+        } else if (rsi5 <= 32 && exp5 <= -1.5) {
+          regTxt = 'FLUSH 5M';
+          regCls = 'bdg-bad';
+        } else if (rsi5 >= 74) {
+          regTxt = 'ESTICADO 5M';
+          regCls = 'bdg-warn';
+        } else if (exp5 > 0.4 && oi5 > 0 && ema1m >= 2) {
+          regTxt = 'IMPULSO ALTA';
+          regCls = 'bdg-great';
+        } else if (exp5 < -0.4 && ema1m <= -2) {
+          regTxt = 'PRESSÃO BAIXA';
+          regCls = 'bdg-bad';
+        } else if (rngMax >= 3) {
+          regTxt = `CAIXA R${rngMax}`;
+          regCls = 'bdg-warn';
+        }
+        const regEl = document.getElementById('btcRegimeBadge');
+        if (regEl) {
+          regEl.textContent = regTxt;
+          regEl.className = `btc-regime-badge num ${regCls}`;
+        }
+
+        const oi5El = document.getElementById('btcOi5');
+        oi5El.textContent = fmtSigned(oi5, 1, '%');
+        oi5El.className = `btc-cell-v ${oi5 >= 3 ? 'sem-great' : oi5 > 0 ? 'sem-good' : oi5 <= -3 ? 'sem-bad' : 'sem-neutral'}`;
+        document.getElementById('btcOi4h').textContent = `4h: ${fmtSigned(oi4h, 1, '%')}`;
+
+        const lsrEl = document.getElementById('btcLsr');
+        lsrEl.textContent = lsr5 !== null ? lsr5.toFixed(2) : '--';
+        lsrEl.className = `btc-cell-v ${lsr5 !== null && lsr5 < 1.3 ? 'sem-great' : lsr5 !== null && lsr5 >= 1.85 ? 'sem-bad' : 'sem-neutral'}`;
+        document.getElementById('btcLsrTr').textContent = `Tr: ${fmtSigned(lsrTr5, 1, '%')}`;
+
+        const rsiEl = document.getElementById('btcRsi5');
+        rsiEl.textContent = rsi5.toFixed(1);
+        rsiEl.className = `btc-cell-v ${rsi5 > 73 ? 'sem-bad' : rsi5 < 28 ? 'sem-warn' : rsi5 >= 50 ? 'sem-good' : 'sem-neutral'}`;
+        document.getElementById('btcRsi1d').textContent = `1D: ${rsi1d !== null ? rsi1d.toFixed(0) : '--'}`;
+
+        const tpsEl = document.getElementById('btcTps1');
+        tpsEl.textContent = `${Math.round(tps1)}/s`;
+        tpsEl.className = `btc-cell-v ${tpsRatio >= 1.4 ? 'sem-great' : tpsRatio >= 1.1 ? 'sem-good' : 'sem-neutral'}`;
+        document.getElementById('btcTpsRatio').textContent = `${tpsRatio.toFixed(2)}x basal`;
+
+        const rngEl = document.getElementById('btcRange');
+        rngEl.textContent = `R${rng15}·R${rng1h}·R${rng4h}`;
+        rngEl.className = `btc-cell-v ${rngMax >= 5 ? 'sem-bad' : rngMax >= 4 ? 'sem-warn' : rngMax >= 3 ? 'sem-good' : 'sem-neutral'}`;
+        document.getElementById('btcRangeSub').textContent = rngMax >= 4 ? 'Mola Forte' : (rngMax >= 3 ? 'Comprimindo' : 'Livre');
+
+        const expEl = document.getElementById('btcExp5');
+        expEl.textContent = fmtSigned(exp5, 2);
+        expEl.className = `btc-cell-v ${exp5 >= 1 ? 'sem-great' : exp5 > 0 ? 'sem-good' : exp5 <= -1 ? 'sem-bad' : 'sem-warn'}`;
+        document.getElementById('btcExp1h').textContent = `1h: ${fmtSigned(exp1h, 1)}`;
+
+        const emaEl = document.getElementById('btcEma1m');
+        emaEl.textContent = `${ema1m > 0 ? '+' : ''}${ema1m}`;
+        emaEl.className = `btc-cell-v ${ema1m >= 4 ? 'sem-great' : ema1m > 0 ? 'sem-good' : ema1m <= -4 ? 'sem-bad' : 'sem-warn'}`;
+        document.getElementById('btcEma1d').textContent = `1D: ${ema1d > 0 ? '+' : ''}${ema1d}`;
+
+        const frEl = document.getElementById('btcFunding');
+        const fliqEl = document.getElementById('btcFliq');
+        if (liqBtc && typeof liqBtc === 'object') {
+          const fr = numScalar(liqBtc.fundingRate, null);
+          const fl = numScalar(liqBtc.fliRatio, null);
+          if (fr !== null) {
+            const frPct = Math.abs(fr) <= 0.05 ? fr * 100 : fr;
+            frEl.textContent = `${frPct >= 0 ? '+' : ''}${frPct.toFixed(3)}%`;
+            frEl.className = `btc-cell-v ${frPct >= 0.045 ? 'sem-bad' : frPct < 0 ? 'sem-great' : 'sem-neutral'}`;
+          }
+          fliqEl.textContent = `F_liq: ${fl !== null ? fl.toFixed(2) : '--'}`;
+        }
+      }
+
+      /* ---- Injeta visual Clean iOS dentro de cada página (Same-Origin) ---- */
       function optimizeIframeForIos(tabKey, iframe) {
         try {
           const doc = iframe.contentDocument;
           const win = iframe.contentWindow;
           if (!doc || !doc.head) return;
 
-          const STYLE_ID = 'eq-ios-clean-injected-v2';
+          const STYLE_ID = 'eq-ios-clean-injected-v21';
           if (!doc.getElementById(STYLE_ID)) {
             const st = doc.createElement('style');
             st.id = STYLE_ID;
@@ -698,6 +993,7 @@
                 padding-top: 0 !important;
                 padding-bottom: 20px !important;
               }
+              #eq-unified-header-v1,
               #eq-unified-mobile-dock-v1,
               nav.fixed.bottom-0,
               body > nav[class*="bottom-0"] {
@@ -706,31 +1002,9 @@
               body.eq-has-mobile-dock-scroll {
                 padding-bottom: 20px !important;
               }
-              #eq-unified-header-v1 {
-                background: rgba(5, 5, 6, 0.85) !important;
-                border-bottom: 0.5px solid rgba(255, 255, 255, 0.07) !important;
-                padding-top: 0 !important;
-              }
-              #eq-unified-header-v1 .eq-uh-brand {
-                display: none !important;
-              }
-              #eq-unified-header-v1 .eq-uh-inner {
-                min-height: 40px !important;
-                padding: 0 12px !important;
-                justify-content: flex-end !important;
-              }
-              #eq-unified-header-v1 .eq-uh-toggle {
-                height: 28px !important;
-                padding: 0 11px !important;
-                border-radius: 999px !important;
-                background: rgba(255, 255, 255, 0.07) !important;
-                border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
-                font-size: 11px !important;
-                font-weight: 500 !important;
-              }
               ${tabKey === 'signals' ? `
                 body > header {
-                  background: rgba(5, 5, 6, 0.85) !important;
+                  background: #050506 !important;
                   border-bottom: 0.5px solid rgba(255, 255, 255, 0.07) !important;
                 }
                 body > header h1,
@@ -829,7 +1103,6 @@
         const cfg = TABS[tabKey];
         if (!cfg) return;
 
-        // 1 toque na aba ativa sobe ao topo; toque duplo recarrega (padrão iOS)
         const now = Date.now();
         if (!customUrl && state.activeTab === tabKey && state.loadedFlags[tabKey]) {
           if (now - state.lastTabTapTs < 420) {
@@ -849,6 +1122,12 @@
         lsSet(LS_ACTIVE_TAB_KEY, tabKey);
 
         document.getElementById('navTitle').textContent = cfg.title;
+
+        if (tabKey === 'chart') {
+          setBtcMatrixCollapsed(true, false);
+        } else {
+          setBtcMatrixCollapsed(Boolean(lsGet(LS_BTC_COLLAPSED_KEY, false)), false);
+        }
 
         document.querySelectorAll('.tab-btn').forEach((btn) => {
           btn.classList.toggle('is-active', btn.getAttribute('data-tab') === tabKey);
@@ -883,7 +1162,7 @@
         toast(`${cfg.title} atualizado`);
       }
 
-      /* ---- Telemetria Discreta no Topo (BTC + Contagem do Bot) ---- */
+      /* ---- Telemetria Completa do BTC Mestre + Contagem Bot Nuvem (15s) ---- */
       async function refreshTopTelemetry() {
         const fb = lsGet('eq_cloud_sync_cfg_v1', {}) || {};
         let fbUrl = String(fb.url || fb.dbUrl || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
@@ -894,26 +1173,21 @@
         const authQ = secret ? `?auth=${encodeURIComponent(secret)}` : '';
 
         try {
-          const [btcRes, watchRes] = await Promise.all([
-            fetch(`${fbUrl}/encryptos_v5/standardized_latest/coins/BTCUSDT/price.json${authQ}`, { cache: 'no-store' }),
+          const [btcRes, liqRes, watchRes] = await Promise.all([
+            fetch(`${fbUrl}/encryptos_v5/standardized_latest/coins/BTCUSDT.json${authQ}`, { cache: 'no-store' }),
+            fetch(`${fbUrl}/encryptos_v5/liquidity_24x7/coins/BTCUSDT.json${authQ}`, { cache: 'no-store' }),
             fetch(`${fbUrl}/encryptos_v5/telegram_cloud_state/watching.json${authQ}`, { cache: 'no-store' })
           ]);
 
-          if (btcRes.ok) {
-            const p = await btcRes.json();
-            const n = Number(Array.isArray(p) ? p[p.length - 1] : p);
-            if (Number.isFinite(n) && n > 0) state.btcPrice = n;
-          }
+          const btcObj = btcRes.ok ? await btcRes.json() : null;
+          const liqBtc = liqRes.ok ? await liqRes.json() : null;
+          if (btcObj) renderBtcMatrix(btcObj, liqBtc);
+
           if (watchRes.ok) {
             const w = await watchRes.json();
             state.openBotCount = (w && typeof w === 'object') ? Object.keys(w).length : 0;
           }
         } catch (_) {}
-
-        const btcEl = document.getElementById('btcPill');
-        if (btcEl) {
-          btcEl.textContent = state.btcPrice ? `BTC $${Math.round(state.btcPrice).toLocaleString('en-US')}` : 'Nuvem ON';
-        }
 
         const sheetSt = document.getElementById('sheetStatus');
         if (sheetSt) {
@@ -929,6 +1203,21 @@
           b.textContent = String(state.openBotCount);
           b.classList.toggle('is-shown', state.openBotCount > 0);
         });
+      }
+
+      function toggleInnerOptionsDrawer() {
+        try {
+          const win = state.frames[state.activeTab]?.contentWindow;
+          if (win?.EncryptosUnifiedHeader?.toggleOptions) {
+            win.EncryptosUnifiedHeader.toggleOptions();
+            return;
+          }
+          const btn = win?.document?.getElementById('eq-uh-toggle-btn');
+          if (btn) btn.click();
+          else toast('Sem barra extra nesta aba');
+        } catch (_) {
+          toast('Aguarde carregar a aba');
+        }
       }
 
       function setSheetOpen(open) {
@@ -954,9 +1243,9 @@
         });
       });
 
-      document.getElementById('btnStatusPill').addEventListener('click', () => {
-        openTab('chart', './chart.html?symbol=BTCUSDT&tf=15m');
-      });
+      document.getElementById('btnToggleInnerOptsTop').addEventListener('click', toggleInnerOptionsDrawer);
+      document.getElementById('btnOpenBtcChart').addEventListener('click', () => openTab('chart', './chart.html?symbol=BTCUSDT&tf=15m'));
+      document.getElementById('btnToggleBtcMatrix').addEventListener('click', () => setBtcMatrixCollapsed(!state.btcCollapsed, true));
 
       document.getElementById('btnMenu').addEventListener('click', () => setSheetOpen(true));
       document.getElementById('btnCloseSheet').addEventListener('click', () => setSheetOpen(false));
@@ -978,20 +1267,9 @@
         }, 450);
       });
 
-      document.getElementById('actToggleInnerOpts').addEventListener('click', () => {
+      document.getElementById('actToggleBtcSheet').addEventListener('click', () => {
         setSheetOpen(false);
-        try {
-          const win = state.frames[state.activeTab]?.contentWindow;
-          if (win?.EncryptosUnifiedHeader?.toggleOptions) {
-            win.EncryptosUnifiedHeader.toggleOptions();
-            return;
-          }
-          const btn = win?.document?.getElementById('eq-uh-toggle-btn');
-          if (btn) btn.click();
-          else toast('Sem barra extra nesta aba');
-        } catch (_) {
-          toast('Aguarde carregar a aba');
-        }
+        setBtcMatrixCollapsed(!state.btcCollapsed, true);
       });
 
       document.getElementById('actZen').addEventListener('click', () => {
@@ -1028,7 +1306,7 @@
 
       openTab(initialTab);
       refreshTopTelemetry();
-      setInterval(refreshTopTelemetry, 20000);
+      setInterval(refreshTopTelemetry, 15000);
     })();
   </script>
 </body>
