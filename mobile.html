@@ -70,11 +70,11 @@
     .sem-warn  { color: #f97316; }
     .sem-bad   { color: #ff1e42; }
 
-    .bdg-great { background: rgba(0, 255, 136, 0.12); color: #00ff88; border: 0.5px solid rgba(0, 255, 136, 0.35); }
-    .bdg-good  { background: rgba(34, 197, 94, 0.12); color: #22c55e; border: 0.5px solid rgba(34, 197, 94, 0.35); }
+    .bdg-great { background: rgba(0, 255, 136, 0.14); color: #00ff88; border: 0.5px solid rgba(0, 255, 136, 0.4); }
+    .bdg-good  { background: rgba(34, 197, 94, 0.14); color: #22c55e; border: 0.5px solid rgba(34, 197, 94, 0.4); }
     .bdg-neutral { background: rgba(156, 163, 175, 0.12); color: #9ca3af; border: 0.5px solid rgba(156, 163, 175, 0.28); }
-    .bdg-warn  { background: rgba(249, 115, 22, 0.14); color: #f97316; border: 0.5px solid rgba(249, 115, 22, 0.38); }
-    .bdg-bad   { background: rgba(255, 30, 66, 0.14); color: #ff1e42; border: 0.5px solid rgba(255, 30, 66, 0.38); }
+    .bdg-warn  { background: rgba(249, 115, 22, 0.15); color: #f97316; border: 0.5px solid rgba(249, 115, 22, 0.4); }
+    .bdg-bad   { background: rgba(255, 30, 66, 0.15); color: #ff1e42; border: 0.5px solid rgba(255, 30, 66, 0.42); }
 
     /* ==================== SHELL PRINCIPAL ==================== */
     .app-shell {
@@ -86,7 +86,7 @@
       background: var(--bg-950);
     }
 
-    /* Barra Superior 100% Nítida (ZERO blur, espaçamento seguro abaixo do relógio/Ilha do iPhone) */
+    /* Barra Superior 100% Nítida (ZERO blur, abaixo do relógio/Ilha do iPhone) */
     .ios-nav {
       flex-shrink: 0;
       padding-top: calc(var(--safe-top) + 14px);
@@ -101,12 +101,6 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-    }
-    .nav-title-wrap {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
     }
     .nav-title {
       font-size: 17px;
@@ -123,7 +117,6 @@
       gap: 8px;
       flex-shrink: 0;
     }
-
     .ios-circle-btn {
       width: 32px;
       height: 32px;
@@ -135,7 +128,6 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      transition: transform 0.14s var(--ease-ios), background 0.16s ease;
     }
     .ios-circle-btn:active {
       transform: scale(0.9);
@@ -154,74 +146,78 @@
       align-items: center;
       gap: 5px;
       cursor: pointer;
-      transition: transform 0.12s ease, background 0.15s ease;
     }
     .ios-pill-btn:active {
       transform: scale(0.95);
       background: #232329;
     }
 
-    /* ==================== MATRIZ BTC MESTRE DETALHADA (SEMPRE NÍTIDA) ==================== */
-    .btc-matrix-shell {
+    /* ==================== SEMÁFORO BTC PARA ALTCOINS ==================== */
+    .btc-radar-shell {
       flex-shrink: 0;
       background: #050506;
       padding: 8px 12px 10px 12px;
       border-bottom: 0.5px solid var(--hairline);
       z-index: 35;
     }
-    .btc-matrix-card {
+    .btc-radar-card {
       background: #0c0c0e;
       border: 0.5px solid var(--hairline-strong);
-      border-radius: 14px;
+      border-radius: 15px;
       padding: 10px 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
+      transition: border-color 0.2s ease;
     }
-    .btc-head {
+    .btc-radar-card.tone-great { border-color: rgba(0, 255, 136, 0.36); }
+    .btc-radar-card.tone-good  { border-color: rgba(34, 197, 94, 0.32); }
+    .btc-radar-card.tone-warn  { border-color: rgba(249, 115, 22, 0.36); }
+    .btc-radar-card.tone-bad   { border-color: rgba(255, 30, 66, 0.42); }
+
+    .btc-top-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
     }
-    .btc-head-left {
+    .btc-top-left {
       display: flex;
       align-items: center;
       gap: 7px;
       min-width: 0;
       flex-wrap: wrap;
     }
-    .btc-dot {
-      width: 7px;
-      height: 7px;
+    .btc-signal-dot {
+      width: 8px;
+      height: 8px;
       border-radius: 999px;
-      background: var(--accent);
-      box-shadow: 0 0 8px rgba(0, 255, 136, 0.55);
+      background: #9ca3af;
       flex-shrink: 0;
     }
-    .btc-label {
-      font-size: 11px;
+    .btc-signal-dot.dot-great { background: #00ff88; box-shadow: 0 0 9px rgba(0, 255, 136, 0.65); }
+    .btc-signal-dot.dot-good  { background: #22c55e; box-shadow: 0 0 8px rgba(34, 197, 94, 0.55); }
+    .btc-signal-dot.dot-warn  { background: #f97316; box-shadow: 0 0 8px rgba(249, 115, 22, 0.55); }
+    .btc-signal-dot.dot-bad   { background: #ff1e42; box-shadow: 0 0 9px rgba(255, 30, 66, 0.65); }
+
+    .btc-verdict-pill {
+      padding: 3px 8px;
+      border-radius: 7px;
+      font-size: 10.5px;
       font-weight: 700;
-      letter-spacing: 0.04em;
-      color: var(--txt-2);
+      letter-spacing: 0.02em;
+      white-space: nowrap;
     }
-    .btc-price {
-      font-size: 15px;
+    .btc-price-inline {
+      font-size: 13px;
       font-weight: 700;
       color: #ffffff;
     }
-    .btc-chg {
-      font-size: 11.5px;
+    .btc-chg-inline {
+      font-size: 11px;
       font-weight: 600;
     }
-    .btc-regime-badge {
-      padding: 2px 7px;
-      border-radius: 6px;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-    }
-    .btc-head-actions {
+    .btc-top-actions {
       display: flex;
       align-items: center;
       gap: 5px;
@@ -241,20 +237,27 @@
       justify-content: center;
       cursor: pointer;
     }
-    .btc-mini-btn:active {
-      background: #232329;
+    .btc-mini-btn:active { background: #232329; }
+
+    /* Diretriz Tática em 1 Frase */
+    .btc-guidance {
+      font-size: 11.5px;
+      line-height: 1.35;
+      color: #d4d4d8;
+      margin: 0;
+    }
+    .btc-radar-card.is-collapsed .btc-guidance,
+    .btc-radar-card.is-collapsed .btc-pillars {
+      display: none;
     }
 
-    /* Matriz 4x2 de Indicadores BTC */
-    .btc-grid {
+    /* 4 Pilares do Vídeo (Limpo e Escaneável em 1 Olhar) */
+    .btc-pillars {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 6px;
     }
-    .btc-matrix-card.is-collapsed .btc-grid {
-      display: none;
-    }
-    .btc-cell {
+    .pillar-box {
       background: #050506;
       border: 0.5px solid rgba(255, 255, 255, 0.07);
       border-radius: 9px;
@@ -264,8 +267,8 @@
       gap: 2px;
       min-width: 0;
     }
-    .btc-cell-k {
-      font-size: 9px;
+    .pillar-k {
+      font-size: 8.5px;
       font-weight: 600;
       color: var(--txt-2);
       text-transform: uppercase;
@@ -274,16 +277,15 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .btc-cell-v {
-      font-size: 11px;
+    .pillar-v {
+      font-size: 10.5px;
       font-weight: 700;
-      color: var(--txt-1);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .btc-cell-s {
-      font-size: 9.5px;
+    .pillar-s {
+      font-size: 9px;
       color: var(--txt-2);
       white-space: nowrap;
       overflow: hidden;
@@ -320,7 +322,6 @@
       z-index: 2;
     }
 
-    /* Loader Minimalista */
     .frame-loader {
       position: absolute;
       inset: 0;
@@ -332,9 +333,7 @@
       justify-content: center;
       gap: 10px;
     }
-    .frame-loader.is-visible {
-      display: flex;
-    }
+    .frame-loader.is-visible { display: flex; }
     .ios-spinner {
       width: 22px;
       height: 22px;
@@ -343,9 +342,7 @@
       border-top-color: #ffffff;
       animation: spin 0.7s linear infinite;
     }
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
+    @keyframes spin { to { transform: rotate(360deg); } }
 
     /* ==================== TAB BAR NATIVA iPHONE ==================== */
     .ios-tabbar {
@@ -374,33 +371,13 @@
       gap: 3px;
       cursor: pointer;
       font-family: inherit;
-      transition: color 0.18s var(--ease-ios), transform 0.14s var(--ease-ios);
     }
-    .tab-btn:active {
-      transform: scale(0.9);
-    }
-    .tab-btn.is-active {
-      color: #ffffff;
-    }
-    .tab-btn.is-active .tab-icon {
-      color: var(--accent);
-    }
-    .tab-icon {
-      width: 22px;
-      height: 22px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .tab-label {
-      font-size: 10px;
-      font-weight: 500;
-      letter-spacing: -0.01em;
-      line-height: 1;
-    }
-    .tab-btn.is-active .tab-label {
-      font-weight: 600;
-    }
+    .tab-btn:active { transform: scale(0.9); }
+    .tab-btn.is-active { color: #ffffff; }
+    .tab-btn.is-active .tab-icon { color: var(--accent); }
+    .tab-icon { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
+    .tab-label { font-size: 10px; font-weight: 500; letter-spacing: -0.01em; line-height: 1; }
+    .tab-btn.is-active .tab-label { font-weight: 600; }
     .tab-badge {
       position: absolute;
       top: 3px;
@@ -417,16 +394,12 @@
       align-items: center;
       justify-content: center;
     }
-    .tab-badge.is-shown {
-      display: inline-flex;
-    }
+    .tab-badge.is-shown { display: inline-flex; }
 
-    /* ==================== MODO TELA CHEIA (ZEN) ==================== */
+    /* ==================== MODO TELA CHEIA ==================== */
     body.is-zen .ios-nav,
-    body.is-zen .btc-matrix-shell,
-    body.is-zen .ios-tabbar {
-      display: none;
-    }
+    body.is-zen .btc-radar-shell,
+    body.is-zen .ios-tabbar { display: none; }
     .zen-pill {
       position: fixed;
       top: calc(14px + var(--safe-top));
@@ -445,9 +418,7 @@
       gap: 6px;
       cursor: pointer;
     }
-    body.is-zen .zen-pill {
-      display: inline-flex;
-    }
+    body.is-zen .zen-pill { display: inline-flex; }
 
     /* ==================== ACTION SHEET NATIVO iOS ==================== */
     .sheet-backdrop {
@@ -460,9 +431,7 @@
       justify-content: center;
       padding: 0 10px calc(10px + var(--safe-bottom)) 10px;
     }
-    .sheet-backdrop.is-open {
-      display: flex;
-    }
+    .sheet-backdrop.is-open { display: flex; }
     .sheet-stack {
       width: 100%;
       max-width: 440px;
@@ -486,18 +455,8 @@
       border-bottom: 0.5px solid var(--hairline);
       text-align: center;
     }
-    .ios-group-header strong {
-      display: block;
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--txt-1);
-    }
-    .ios-group-header span {
-      display: block;
-      font-size: 10.5px;
-      color: var(--txt-2);
-      margin-top: 2px;
-    }
+    .ios-group-header strong { display: block; font-size: 12.5px; font-weight: 600; color: var(--txt-1); }
+    .ios-group-header span { display: block; font-size: 10.5px; color: var(--txt-2); margin-top: 2px; }
     .ios-row {
       width: 100%;
       min-height: 48px;
@@ -533,7 +492,6 @@
       cursor: pointer;
     }
 
-    /* Toast Discreto */
     .toast-host {
       position: fixed;
       top: calc(18px + var(--safe-top));
@@ -564,19 +522,16 @@
 <body>
   <div class="toast-host" id="toastHost"></div>
 
-  <!-- Sair do Modo Tela Cheia -->
   <button id="btnExitZen" type="button" class="zen-pill">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
     <span>Sair</span>
   </button>
 
   <div class="app-shell">
-    <!-- Barra Superior 100% Nítida (posicionada abaixo da status bar do iPhone) -->
+    <!-- Barra Superior 100% Nítida -->
     <header class="ios-nav">
       <div class="ios-nav-inner">
-        <div class="nav-title-wrap">
-          <div id="navTitle" class="nav-title">Terminal</div>
-        </div>
+        <div id="navTitle" class="nav-title">Terminal</div>
 
         <div class="nav-right">
           <button id="btnToggleInnerOptsTop" type="button" class="ios-pill-btn">
@@ -594,63 +549,46 @@
       </div>
     </header>
 
-    <!-- MATRIZ BTC MESTRE DETALHADA (Aberta por padrão para localização imediata) -->
-    <section id="btcMatrixShell" class="btc-matrix-shell">
-      <div id="btcMatrixCard" class="btc-matrix-card">
-        <div class="btc-head">
-          <div class="btc-head-left">
-            <span class="btc-dot"></span>
-            <span class="btc-label">BTC MESTRE</span>
-            <strong id="btcPxVal" class="btc-price num">$--</strong>
-            <span id="btcChgVal" class="btc-chg num sem-neutral">--%</span>
-            <span id="btcRegimeBadge" class="btc-regime-badge num bdg-neutral">SYNC</span>
+    <!-- SEMÁFORO BTC PARA ALTCOINS (Metodologia Reset + Alavancagem LSR + Liquidez + Força Alts) -->
+    <section id="btcRadarShell" class="btc-radar-shell">
+      <div id="btcRadarCard" class="btc-radar-card">
+        <div class="btc-top-row">
+          <div class="btc-top-left">
+            <span id="btcSignalDot" class="btc-signal-dot"></span>
+            <span id="btcVerdictPill" class="btc-verdict-pill num bdg-neutral">LENDO BTC...</span>
+            <strong id="btcPxVal" class="btc-price-inline num">$--</strong>
+            <span id="btcChgVal" class="btc-chg-inline num sem-neutral">--%</span>
           </div>
-          <div class="btc-head-actions">
+          <div class="btc-top-actions">
             <button id="btnOpenBtcChart" type="button" class="btc-mini-btn" title="Abrir Gráfico do BTC 15m">📈</button>
-            <button id="btnToggleBtcMatrix" type="button" class="btc-mini-btn" title="Recolher/Expandir Matriz BTC">▴</button>
+            <button id="btnToggleBtcCard" type="button" class="btc-mini-btn" title="Recolher/Expandir Semáforo BTC">▴</button>
           </div>
         </div>
 
-        <div class="btc-grid num">
-          <div class="btc-cell">
-            <span class="btc-cell-k">OI 5m / 4h</span>
-            <span id="btcOi5" class="btc-cell-v sem-neutral">--</span>
-            <span id="btcOi4h" class="btc-cell-s">4h: --</span>
+        <p id="btcGuidance" class="btc-guidance">
+          Avaliando Reset, direção da alavancagem (LSR) e liquidez do BTC para liberar entradas em altcoins...
+        </p>
+
+        <div class="btc-pillars num">
+          <div class="pillar-box">
+            <span class="pillar-k">Ciclo / Reset</span>
+            <span id="pilResetV" class="pillar-v sem-neutral">--</span>
+            <span id="pilResetS" class="pillar-s">RSI --</span>
           </div>
-          <div class="btc-cell">
-            <span class="btc-cell-k">LSR / Trend</span>
-            <span id="btcLsr" class="btc-cell-v sem-neutral">--</span>
-            <span id="btcLsrTr" class="btc-cell-s">Tr: --</span>
+          <div class="pillar-box">
+            <span class="pillar-k">Alavancagem</span>
+            <span id="pilLsrV" class="pillar-v sem-neutral">--</span>
+            <span id="pilLsrS" class="pillar-s">LSR --</span>
           </div>
-          <div class="btc-cell">
-            <span class="btc-cell-k">RSI 5m / 1D</span>
-            <span id="btcRsi5" class="btc-cell-v sem-neutral">--</span>
-            <span id="btcRsi1d" class="btc-cell-s">1D: --</span>
+          <div class="pillar-box">
+            <span class="pillar-k">Ímã Liquidez</span>
+            <span id="pilLiqV" class="pillar-v sem-neutral">--</span>
+            <span id="pilLiqS" class="pillar-s">F_liq --</span>
           </div>
-          <div class="btc-cell">
-            <span class="btc-cell-k">TPS 1m</span>
-            <span id="btcTps1" class="btc-cell-v sem-neutral">--</span>
-            <span id="btcTpsRatio" class="btc-cell-s">Ratio: --</span>
-          </div>
-          <div class="btc-cell">
-            <span class="btc-cell-k">Range 15·1h·4h</span>
-            <span id="btcRange" class="btc-cell-v sem-neutral">R- · R- · R-</span>
-            <span id="btcRangeSub" class="btc-cell-s">Caixa: --</span>
-          </div>
-          <div class="btc-cell">
-            <span class="btc-cell-k">EXP 5m / 1h</span>
-            <span id="btcExp5" class="btc-cell-v sem-neutral">--</span>
-            <span id="btcExp1h" class="btc-cell-s">1h: --</span>
-          </div>
-          <div class="btc-cell">
-            <span class="btc-cell-k">EMA 1m / 1D</span>
-            <span id="btcEma1m" class="btc-cell-v sem-neutral">--</span>
-            <span id="btcEma1d" class="btc-cell-s">1D: --</span>
-          </div>
-          <div class="btc-cell">
-            <span class="btc-cell-k">Funding / F_liq</span>
-            <span id="btcFunding" class="btc-cell-v sem-neutral">--</span>
-            <span id="btcFliq" class="btc-cell-s">F_liq: --</span>
+          <div class="pillar-box">
+            <span class="pillar-k">Alts vs BTC</span>
+            <span id="pilAltsV" class="pillar-v sem-neutral">--</span>
+            <span id="pilAltsS" class="pillar-s">EXP_BTC > 0</span>
           </div>
         </div>
       </div>
@@ -731,7 +669,7 @@
         </button>
 
         <button id="actToggleBtcSheet" type="button" class="ios-row">
-          <span>Matriz BTC Mestre</span>
+          <span>Semáforo BTC p/ Alts</span>
           <span class="ios-row-sub">Expandir / Recolher</span>
         </button>
 
@@ -766,33 +704,13 @@
 
       const DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
       const LS_ACTIVE_TAB_KEY = 'eq_mobile_shell_active_tab_v2';
-      const LS_BTC_COLLAPSED_KEY = 'eq_mobile_btc_matrix_collapsed_v1';
+      const LS_BTC_COLLAPSED_KEY = 'eq_mobile_btc_radar_collapsed_v1';
 
       const TABS = {
-        terminal: {
-          key: 'terminal',
-          title: 'Terminal',
-          src: './index.html',
-          match: /index\.html/i
-        },
-        chart: {
-          key: 'chart',
-          title: 'Gráfico',
-          src: './chart.html',
-          match: /chart\.html/i
-        },
-        backtest: {
-          key: 'backtest',
-          title: 'Backtest',
-          src: './backtest.html',
-          match: /backtest\.html/i
-        },
-        signals: {
-          key: 'signals',
-          title: 'Sinais',
-          src: './signals-db.html',
-          match: /signals-db\.html/i
-        }
+        terminal: { key: 'terminal', title: 'Terminal', src: './index.html', match: /index\.html/i },
+        chart:    { key: 'chart',    title: 'Gráfico',  src: './chart.html', match: /chart\.html/i },
+        backtest: { key: 'backtest', title: 'Backtest', src: './backtest.html', match: /backtest\.html/i },
+        signals:  { key: 'signals',  title: 'Sinais',   src: './signals-db.html', match: /signals-db\.html/i }
       };
 
       const state = {
@@ -838,7 +756,7 @@
         host.innerHTML = '';
         const el = document.createElement('div');
         el.className = 'toast-island';
-        el.innerHTML = `<span class="btc-dot"></span><span>${String(msg)}</span>`;
+        el.innerHTML = `<span class="btc-signal-dot dot-great"></span><span>${String(msg)}</span>`;
         host.appendChild(el);
         setTimeout(() => { try { el.remove(); } catch (_) {} }, 2400);
       }
@@ -850,11 +768,10 @@
         if (el) el.classList.toggle('is-visible', Boolean(visible));
       }
 
-      /* ---- Controle da Matriz BTC Mestre ---- */
-      function setBtcMatrixCollapsed(collapsed, persist) {
+      function setBtcCollapsed(collapsed, persist) {
         state.btcCollapsed = Boolean(collapsed);
-        const card = document.getElementById('btcMatrixCard');
-        const btn = document.getElementById('btnToggleBtcMatrix');
+        const card = document.getElementById('btcRadarCard');
+        const btn = document.getElementById('btnToggleBtcCard');
         if (card) card.classList.toggle('is-collapsed', state.btcCollapsed);
         if (btn) btn.textContent = state.btcCollapsed ? '▾' : '▴';
         if (persist) lsSet(LS_BTC_COLLAPSED_KEY, state.btcCollapsed);
@@ -863,122 +780,196 @@
         }, 120);
       }
 
-      function renderBtcMatrix(btc, liqBtc) {
+      /* ---- Calcula Força das Altcoins vs BTC (Proxy em tempo real de Dominância) ---- */
+      function computeAltsBreadthVsBtc() {
+        const cache = lsGet('eq_cloud_standardized_latest_v1', null);
+        const coins = cache?.coins || cache?.data;
+        if (!coins || typeof coins !== 'object') return null;
+
+        let total = 0;
+        let stronger = 0;
+        for (const [sym, c] of Object.entries(coins)) {
+          if (!c || sym === 'BTCUSDT') continue;
+          const eb5 = numScalar(c['exp_btc:5m'] ?? c.exp_btc, null);
+          if (eb5 === null) continue;
+          total++;
+          if (eb5 > 0) stronger++;
+        }
+        if (total < 5) return null;
+        return { total, stronger, pct: Math.round((stronger / total) * 100) };
+      }
+
+      /* ---- Motor do Semáforo BTC para Altcoins (Baseado na Metodologia de Reset + LSR + Liquidez) ---- */
+      function renderBtcAltcoinSemaphore(btc, liqBtc) {
         if (!btc || typeof btc !== 'object') return;
 
         const px = numScalar(btc.price, 0);
         const chg1d = numScalar(btc['price_change:1D'], null);
-        const oi5 = numScalar(btc['oi_trend:5m'], 0);
-        const oi4h = numScalar(btc['oi_trend:4h'], 0);
-        const lsr5 = numScalar(btc['lsr:5m'], null);
-        const lsrTr5 = numScalar(btc['lsr_trend:5m'], 0);
         const rsi5 = numScalar(btc['rsi:5m'], 50);
-        const rsi1d = numScalar(btc['rsi:1D'], null);
-        const tps1 = numScalar(btc['trades_second:1m'], 0);
-        const tps30 = numScalar(btc['trades_second:30m'] ?? btc['trades_second:5m'], 1);
-        const tpsRatio = tps1 > 0 ? tps1 / Math.max(0.5, tps30) : 1.0;
-        const rng15 = Math.round(numScalar(btc['range_level:15m'], 0) || 0);
-        const rng1h = Math.round(numScalar(btc['range_level:1h'], 0) || 0);
-        const rng4h = Math.round(numScalar(btc['range_level:4h'], 0) || 0);
-        const rngMax = Math.max(rng15, rng1h, rng4h);
+        const rsi30 = numScalar(btc['rsi:30m'], 50);
+        const rsi1d = numScalar(btc['rsi:1D'], 50);
+        const lsr5 = numScalar(btc['lsr:5m'], 1.2);
+        const lsrTr5 = numScalar(btc['lsr_trend:5m'], 0);
+        const lsrTr4h = numScalar(btc['lsr_trend:4h'], 0);
+        const oi5 = numScalar(btc['oi_trend:5m'], 0);
         const exp5 = numScalar(btc['exp:5m'], 0);
         const exp1h = numScalar(btc['exp:1h'], 0);
-        const ema1m = Math.round(numScalar(btc['ema_trend:1m'], 0) || 0);
-        const ema1d = Math.round(numScalar(btc['ema_trend:1D'], 0) || 0);
+        const rng4h = Math.round(numScalar(btc['range_level:4h'], 0) || 0);
 
+        const fli = liqBtc ? numScalar(liqBtc.fliRatio, null) : null;
+        const frRaw = liqBtc ? numScalar(liqBtc.fundingRate, null) : null;
+        const frPct = frRaw !== null ? (Math.abs(frRaw) <= 0.05 ? frRaw * 100 : frRaw) : null;
+        const vacAbove = Boolean(liqBtc?.vacuumAbove);
+        const vacBelow = Boolean(liqBtc?.vacuumBelow);
+
+        const breadth = computeAltsBreadthVsBtc();
+
+        // 1. Preço e Variação
         const pxEl = document.getElementById('btcPxVal');
-        if (pxEl && px > 0) pxEl.textContent = `$${px.toLocaleString('en-US', { maximumFractionDigits: 1 })}`;
-
+        if (pxEl && px > 0) pxEl.textContent = `$${px.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
         const chgEl = document.getElementById('btcChgVal');
         if (chgEl && chg1d !== null) {
           chgEl.textContent = fmtSigned(chg1d, 2, '%');
-          chgEl.className = `btc-chg num ${chg1d >= 2 ? 'sem-great' : chg1d > 0 ? 'sem-good' : chg1d <= -2 ? 'sem-bad' : 'sem-warn'}`;
+          chgEl.className = `btc-chg-inline num ${chg1d >= 1.5 ? 'sem-great' : chg1d > 0 ? 'sem-good' : chg1d <= -2 ? 'sem-bad' : 'sem-warn'}`;
         }
 
-        let regTxt = 'NEUTRO';
-        let regCls = 'bdg-neutral';
-        if (rng4h >= 4 && oi4h >= 0 && lsrTr5 <= 0) {
-          regTxt = `ACUMULAÇÃO 4H R${rng4h}`;
-          regCls = 'bdg-warn';
-        } else if (rsi5 <= 32 && exp5 <= -1.5) {
-          regTxt = 'FLUSH 5M';
-          regCls = 'bdg-bad';
-        } else if (rsi5 >= 74) {
-          regTxt = 'ESTICADO 5M';
-          regCls = 'bdg-warn';
-        } else if (exp5 > 0.4 && oi5 > 0 && ema1m >= 2) {
-          regTxt = 'IMPULSO ALTA';
-          regCls = 'bdg-great';
-        } else if (exp5 < -0.4 && ema1m <= -2) {
-          regTxt = 'PRESSÃO BAIXA';
-          regCls = 'bdg-bad';
-        } else if (rngMax >= 3) {
-          regTxt = `CAIXA R${rngMax}`;
-          regCls = 'bdg-warn';
+        // 2. Avalia os 4 Pilares do Vídeo
+        const isResetDaily = rsi1d <= 35;
+        const isResetIntraday = rsi30 <= 34 || rsi5 <= 30;
+        const isOverbought = rsi5 >= 73 || (frPct !== null && frPct >= 0.045);
+
+        // Regra de ouro do vídeo: caindo com LSR subindo = varejo tentando achar fundo -> martelada!
+        const btcFalling = exp5 < -0.35 || (chg1d !== null && chg1d <= -1.8 && exp1h < 0);
+        const retailCatchingKnife = btcFalling && lsr5 >= 1.65 && lsrTr5 > 0.25;
+        const leverageEasing = lsrTr5 < -0.25 || lsrTr4h < -1.0 || lsr5 < 1.25;
+
+        const liqFavorsUp = (fli !== null && fli >= 1.08) || vacBelow;
+        const liqPullsDown = (fli !== null && fli <= 0.78) || vacAbove;
+
+        // 3. Veredito Final do Semáforo para Altcoins
+        let verdict = 'SÓ DESACOPLADAS';
+        let tone = 'warn';
+        let guidance = 'BTC sem definição clara. Priorize apenas alts líderes com EXP_BTC positivo forte e stop curto.';
+
+        if (retailCatchingKnife) {
+          verdict = 'PERIGO DE MARTELADA';
+          tone = 'bad';
+          guidance = `BTC caindo com varejo comprando fundo (LSR ${lsr5.toFixed(2)} ↑). Alto risco de nova liquidação — evite Long em alts.`;
+        } else if (isOverbought) {
+          verdict = 'EXAUSTÃO / TOPO BTC';
+          tone = 'bad';
+          guidance = `BTC esticado (RSI ${rsi5.toFixed(0)}${frPct !== null ? ` · FR ${frPct.toFixed(3)}%` : ''}). Não persiga Long em alts; proteja lucros ou vigie reversões.`;
+        } else if ((isResetDaily || isResetIntraday) && leverageEasing && !liqPullsDown) {
+          verdict = isResetDaily ? 'RESET 1D • LONG ALTS A+' : 'JANELA DE RESET • ALTS';
+          tone = 'great';
+          guidance = 'Liquidação limpa com alavancagem cedendo (LSR ↓). Melhor janela para buscar alts fortes (EXP_BTC > 0) mirando Short Squeeze.';
+        } else if (!btcFalling && leverageEasing && !liqPullsDown) {
+          verdict = 'FAVORÁVEL P/ LONG ALTS';
+          tone = 'good';
+          guidance = 'BTC estável/positivo com alavancagem saudável e sem peso de liquidez abaixo. Ambiente liberado para entradas em alts.';
+        } else if (btcFalling && liqPullsDown) {
+          verdict = 'PRESSÃO BAIXA • CAUTELA';
+          tone = 'bad';
+          guidance = 'BTC pressionado com liquidez puxando para baixo. Prefira Shorts ou aguarde o flush limpar stops e o LSR virar para baixo.';
+        } else if (rng4h >= 4) {
+          verdict = `CAIXA 4H R${rng4h} • SELETIVO`;
+          tone = 'warn';
+          guidance = 'BTC comprimido acumulando causa no 4h. Opere apenas alts já rompendo caixa com EXP_BTC > 0 e OI novo.';
         }
-        const regEl = document.getElementById('btcRegimeBadge');
-        if (regEl) {
-          regEl.textContent = regTxt;
-          regEl.className = `btc-regime-badge num ${regCls}`;
+
+        // Aplica estilos do Veredito
+        const card = document.getElementById('btcRadarCard');
+        const dot = document.getElementById('btcSignalDot');
+        const pill = document.getElementById('btcVerdictPill');
+        const guideEl = document.getElementById('btcGuidance');
+
+        if (card) card.className = `btc-radar-card tone-${tone}${state.btcCollapsed ? ' is-collapsed' : ''}`;
+        if (dot) dot.className = `btc-signal-dot dot-${tone}`;
+        if (pill) {
+          pill.textContent = verdict;
+          pill.className = `btc-verdict-pill num bdg-${tone}`;
         }
+        if (guideEl) guideEl.textContent = guidance;
 
-        const oi5El = document.getElementById('btcOi5');
-        oi5El.textContent = fmtSigned(oi5, 1, '%');
-        oi5El.className = `btc-cell-v ${oi5 >= 3 ? 'sem-great' : oi5 > 0 ? 'sem-good' : oi5 <= -3 ? 'sem-bad' : 'sem-neutral'}`;
-        document.getElementById('btcOi4h').textContent = `4h: ${fmtSigned(oi4h, 1, '%')}`;
+        // Pilar 1: Ciclo / Reset
+        const pResetV = document.getElementById('pilResetV');
+        const pResetS = document.getElementById('pilResetS');
+        if (isResetDaily) {
+          pResetV.textContent = 'Reset 1D';
+          pResetV.className = 'pillar-v sem-great';
+        } else if (isResetIntraday) {
+          pResetV.textContent = 'Reset 30m/5m';
+          pResetV.className = 'pillar-v sem-good';
+        } else if (isOverbought) {
+          pResetV.textContent = 'Esticado';
+          pResetV.className = 'pillar-v sem-bad';
+        } else {
+          pResetV.textContent = 'Saudável';
+          pResetV.className = 'pillar-v sem-neutral';
+        }
+        pResetS.textContent = `RSI ${rsi5.toFixed(0)} · 1D ${rsi1d.toFixed(0)}`;
 
-        const lsrEl = document.getElementById('btcLsr');
-        lsrEl.textContent = lsr5 !== null ? lsr5.toFixed(2) : '--';
-        lsrEl.className = `btc-cell-v ${lsr5 !== null && lsr5 < 1.3 ? 'sem-great' : lsr5 !== null && lsr5 >= 1.85 ? 'sem-bad' : 'sem-neutral'}`;
-        document.getElementById('btcLsrTr').textContent = `Tr: ${fmtSigned(lsrTr5, 1, '%')}`;
+        // Pilar 2: Alavancagem (LSR)
+        const pLsrV = document.getElementById('pilLsrV');
+        const pLsrS = document.getElementById('pilLsrS');
+        if (retailCatchingKnife) {
+          pLsrV.textContent = 'Preso ↑';
+          pLsrV.className = 'pillar-v sem-bad';
+        } else if (leverageEasing) {
+          pLsrV.textContent = 'Aliviando ↓';
+          pLsrV.className = 'pillar-v sem-great';
+        } else if (lsr5 >= 1.85) {
+          pLsrV.textContent = 'Alta ⚠';
+          pLsrV.className = 'pillar-v sem-warn';
+        } else {
+          pLsrV.textContent = 'Equilibr.';
+          pLsrV.className = 'pillar-v sem-neutral';
+        }
+        pLsrS.textContent = `${lsr5.toFixed(2)} (${fmtSigned(lsrTr5, 1)}%)`;
 
-        const rsiEl = document.getElementById('btcRsi5');
-        rsiEl.textContent = rsi5.toFixed(1);
-        rsiEl.className = `btc-cell-v ${rsi5 > 73 ? 'sem-bad' : rsi5 < 28 ? 'sem-warn' : rsi5 >= 50 ? 'sem-good' : 'sem-neutral'}`;
-        document.getElementById('btcRsi1d').textContent = `1D: ${rsi1d !== null ? rsi1d.toFixed(0) : '--'}`;
-
-        const tpsEl = document.getElementById('btcTps1');
-        tpsEl.textContent = `${Math.round(tps1)}/s`;
-        tpsEl.className = `btc-cell-v ${tpsRatio >= 1.4 ? 'sem-great' : tpsRatio >= 1.1 ? 'sem-good' : 'sem-neutral'}`;
-        document.getElementById('btcTpsRatio').textContent = `${tpsRatio.toFixed(2)}x basal`;
-
-        const rngEl = document.getElementById('btcRange');
-        rngEl.textContent = `R${rng15}·R${rng1h}·R${rng4h}`;
-        rngEl.className = `btc-cell-v ${rngMax >= 5 ? 'sem-bad' : rngMax >= 4 ? 'sem-warn' : rngMax >= 3 ? 'sem-good' : 'sem-neutral'}`;
-        document.getElementById('btcRangeSub').textContent = rngMax >= 4 ? 'Mola Forte' : (rngMax >= 3 ? 'Comprimindo' : 'Livre');
-
-        const expEl = document.getElementById('btcExp5');
-        expEl.textContent = fmtSigned(exp5, 2);
-        expEl.className = `btc-cell-v ${exp5 >= 1 ? 'sem-great' : exp5 > 0 ? 'sem-good' : exp5 <= -1 ? 'sem-bad' : 'sem-warn'}`;
-        document.getElementById('btcExp1h').textContent = `1h: ${fmtSigned(exp1h, 1)}`;
-
-        const emaEl = document.getElementById('btcEma1m');
-        emaEl.textContent = `${ema1m > 0 ? '+' : ''}${ema1m}`;
-        emaEl.className = `btc-cell-v ${ema1m >= 4 ? 'sem-great' : ema1m > 0 ? 'sem-good' : ema1m <= -4 ? 'sem-bad' : 'sem-warn'}`;
-        document.getElementById('btcEma1d').textContent = `1D: ${ema1d > 0 ? '+' : ''}${ema1d}`;
-
-        const frEl = document.getElementById('btcFunding');
-        const fliqEl = document.getElementById('btcFliq');
-        if (liqBtc && typeof liqBtc === 'object') {
-          const fr = numScalar(liqBtc.fundingRate, null);
-          const fl = numScalar(liqBtc.fliRatio, null);
-          if (fr !== null) {
-            const frPct = Math.abs(fr) <= 0.05 ? fr * 100 : fr;
-            frEl.textContent = `${frPct >= 0 ? '+' : ''}${frPct.toFixed(3)}%`;
-            frEl.className = `btc-cell-v ${frPct >= 0.045 ? 'sem-bad' : frPct < 0 ? 'sem-great' : 'sem-neutral'}`;
+        // Pilar 3: Ímã de Liquidez
+        const pLiqV = document.getElementById('pilLiqV');
+        const pLiqS = document.getElementById('pilLiqS');
+        if (fli !== null) {
+          if (fli >= 1.15) {
+            pLiqV.textContent = 'Acima ↑';
+            pLiqV.className = 'pillar-v sem-great';
+          } else if (fli <= 0.78) {
+            pLiqV.textContent = 'Abaixo ↓';
+            pLiqV.className = 'pillar-v sem-bad';
+          } else {
+            pLiqV.textContent = 'Balanceada';
+            pLiqV.className = 'pillar-v sem-neutral';
           }
-          fliqEl.textContent = `F_liq: ${fl !== null ? fl.toFixed(2) : '--'}`;
+          pLiqS.textContent = `F_liq ${fli.toFixed(2)}`;
+        } else {
+          pLiqV.textContent = oi5 >= 0 ? 'OI Novo' : 'OI Caindo';
+          pLiqV.className = `pillar-v ${oi5 >= 0 ? 'sem-good' : 'sem-warn'}`;
+          pLiqS.textContent = `OI ${fmtSigned(oi5, 1, '%')}`;
+        }
+
+        // Pilar 4: Força das Alts (Proxy Dominância)
+        const pAltsV = document.getElementById('pilAltsV');
+        const pAltsS = document.getElementById('pilAltsS');
+        if (breadth) {
+          pAltsV.textContent = `${breadth.pct}% > BTC`;
+          pAltsV.className = `pillar-v ${breadth.pct >= 58 ? 'sem-great' : breadth.pct >= 45 ? 'sem-good' : breadth.pct <= 30 ? 'sem-bad' : 'sem-warn'}`;
+          pAltsS.textContent = `${breadth.stronger}/${breadth.total} fortes`;
+        } else {
+          pAltsV.textContent = 'Sincroniz.';
+          pAltsV.className = 'pillar-v sem-neutral';
+          pAltsS.textContent = 'Painel eAssets';
         }
       }
 
-      /* ---- Injeta visual Clean iOS dentro de cada página (Same-Origin) ---- */
+      /* ---- Injeção Clean iOS dentro das páginas ---- */
       function optimizeIframeForIos(tabKey, iframe) {
         try {
           const doc = iframe.contentDocument;
           const win = iframe.contentWindow;
           if (!doc || !doc.head) return;
 
-          const STYLE_ID = 'eq-ios-clean-injected-v21';
+          const STYLE_ID = 'eq-ios-clean-injected-v22';
           if (!doc.getElementById(STYLE_ID)) {
             const st = doc.createElement('style');
             st.id = STYLE_ID;
@@ -1076,9 +1067,7 @@
           iframe.addEventListener('load', () => {
             state.loadedFlags[tabKey] = true;
             optimizeIframeForIos(tabKey, iframe);
-            if (state.activeTab === tabKey) {
-              setLoader(false);
-            }
+            if (state.activeTab === tabKey) setLoader(false);
           });
 
           stage.appendChild(iframe);
@@ -1111,9 +1100,7 @@
             return;
           }
           state.lastTabTapTs = now;
-          try {
-            state.frames[tabKey]?.contentWindow?.scrollTo({ top: 0, behavior: 'smooth' });
-          } catch (_) {}
+          try { state.frames[tabKey]?.contentWindow?.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
           return;
         }
         state.lastTabTapTs = now;
@@ -1124,9 +1111,9 @@
         document.getElementById('navTitle').textContent = cfg.title;
 
         if (tabKey === 'chart') {
-          setBtcMatrixCollapsed(true, false);
+          setBtcCollapsed(true, false);
         } else {
-          setBtcMatrixCollapsed(Boolean(lsGet(LS_BTC_COLLAPSED_KEY, false)), false);
+          setBtcCollapsed(Boolean(lsGet(LS_BTC_COLLAPSED_KEY, false)), false);
         }
 
         document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -1134,9 +1121,7 @@
         });
 
         const targetFrame = ensureFrame(tabKey, customUrl);
-        if (targetFrame && customUrl) {
-          targetFrame.setAttribute('data-last-url', customUrl);
-        }
+        if (targetFrame && customUrl) targetFrame.setAttribute('data-last-url', customUrl);
 
         Object.entries(state.frames).forEach(([k, fr]) => {
           fr.classList.toggle('is-active', k === tabKey);
@@ -1144,9 +1129,7 @@
 
         if (state.loadedFlags[tabKey] && !customUrl) {
           setLoader(false);
-          try {
-            targetFrame.contentWindow.dispatchEvent(new Event('resize'));
-          } catch (_) {}
+          try { targetFrame.contentWindow.dispatchEvent(new Event('resize')); } catch (_) {}
         }
       }
 
@@ -1162,7 +1145,7 @@
         toast(`${cfg.title} atualizado`);
       }
 
-      /* ---- Telemetria Completa do BTC Mestre + Contagem Bot Nuvem (15s) ---- */
+      /* ---- Telemetria em Tempo Real (Firebase 15s) ---- */
       async function refreshTopTelemetry() {
         const fb = lsGet('eq_cloud_sync_cfg_v1', {}) || {};
         let fbUrl = String(fb.url || fb.dbUrl || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
@@ -1181,7 +1164,7 @@
 
           const btcObj = btcRes.ok ? await btcRes.json() : null;
           const liqBtc = liqRes.ok ? await liqRes.json() : null;
-          if (btcObj) renderBtcMatrix(btcObj, liqBtc);
+          if (btcObj) renderBtcAltcoinSemaphore(btcObj, liqBtc);
 
           if (watchRes.ok) {
             const w = await watchRes.json();
@@ -1245,7 +1228,7 @@
 
       document.getElementById('btnToggleInnerOptsTop').addEventListener('click', toggleInnerOptionsDrawer);
       document.getElementById('btnOpenBtcChart').addEventListener('click', () => openTab('chart', './chart.html?symbol=BTCUSDT&tf=15m'));
-      document.getElementById('btnToggleBtcMatrix').addEventListener('click', () => setBtcMatrixCollapsed(!state.btcCollapsed, true));
+      document.getElementById('btnToggleBtcCard').addEventListener('click', () => setBtcCollapsed(!state.btcCollapsed, true));
 
       document.getElementById('btnMenu').addEventListener('click', () => setSheetOpen(true));
       document.getElementById('btnCloseSheet').addEventListener('click', () => setSheetOpen(false));
@@ -1269,7 +1252,7 @@
 
       document.getElementById('actToggleBtcSheet').addEventListener('click', () => {
         setSheetOpen(false);
-        setBtcMatrixCollapsed(!state.btcCollapsed, true);
+        setBtcCollapsed(!state.btcCollapsed, true);
       });
 
       document.getElementById('actZen').addEventListener('click', () => {
