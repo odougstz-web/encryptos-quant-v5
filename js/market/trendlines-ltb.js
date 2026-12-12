@@ -2,7 +2,7 @@
  * ENCRYPTOS QUANT v5 — MÓDULO 2/5: LTA/LTB AUTOMÁTICAS (PIVÔS 3 VELAS), EMAs 29/46/99,
  * FERRAMENTAS INTERATIVAS (MOVER / LINHA / RÉGUA) & FORÇA DE ALINHAMENTO MULTI-TIMEFRAME
  * Arquivo Oficial: js/market/trendlines-ltb.js
- * Global / Node:   window.EncryptosTrendlinesLtb (v1.0.1)
+ * Global / Node:   window.EncryptosTrendlinesLtb (v1.0.2)
  *
  * Regras Invioláveis & Garantias Técnicas (Zero-Build • UMD/IIFE • Safari iOS & Node.js 20 VM):
  *  1. Pivôs Causais de 3 Velas (gráfico ao vivo, exigindo fechamento da vela à direita) e
@@ -25,7 +25,7 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (root) {
 
-  var VERSION = '1.0.1';
+  var VERSION = '1.0.2';
   var ROUNDTRIP_COST = 0.0015; // 0,10% Taker ida/volta + 0,05% slippage
   var STYLE_ID = 'eq-trendlines-ltb-style-v1';
   var LS_PREFS_KEY = 'eq5_ltb_prefs_v1';
@@ -678,12 +678,50 @@
   }
 
   /* =========================================================================
-   * 5. LEITURA PASSIVA DO SUPERGRÁFICO (ZERO PROXY EM EncryptosParts / ZERO RISCO)
+   * 5. CAPTURA LAZY ZERO-TDZ DE __chartDeps (NUNCA LÊ deps.STATE NO BOOT!)
    * ========================================================================= */
-  function installEncryptosPartsInterceptor() {
-    // Intencionalmente passivo na v1.0.1: nunca intercepta window.EncryptosParts
-    // para preservar 100% do boot nativo de chart-app.js e chart-setup.js no Safari iOS.
+  function wrapPartFactorySafe(fn) {
+    if (typeof fn !== 'function' || fn.__eqLtbSafeWrapped) return fn;
+    var wrapped = function (deps) {
+      try {
+        // IMPORTANTE: hasOwnProperty NUNCA dispara o getter get STATE() antes de const STATE ser inicializada (Zero TDZ)!
+        if (!capturedDeps && deps && typeof deps === 'object' && Object.prototype.hasOwnProperty.call(deps, 'STATE')) {
+          capturedDeps = deps;
+          setTimeout(function () { attachToLiveChartIfReady(); }, 250);
+        }
+      } catch (_) {}
+      return fn.apply(this, arguments);
+    };
+    wrapped.__eqLtbSafeWrapped = true;
+    return wrapped;
   }
+
+  function installEncryptosPartsInterceptor() {
+    if (!root) return;
+    try {
+      var existing = root.EncryptosParts || {};
+      Object.keys(existing).forEach(function (k) {
+        if (typeof existing[k] === 'function') {
+          existing[k] = wrapPartFactorySafe(existing[k]);
+        }
+      });
+      if (typeof Proxy === 'function' && !existing.__isLtbSafeProxy) {
+        root.EncryptosParts = new Proxy(existing, {
+          get: function (target, prop) {
+            if (prop === '__isLtbSafeProxy') return true;
+            return target[prop];
+          },
+          set: function (target, prop, value) {
+            target[prop] = (typeof value === 'function') ? wrapPartFactorySafe(value) : value;
+            return true;
+          }
+        });
+      } else {
+        root.EncryptosParts = existing;
+      }
+    } catch (_) {}
+  }
+  installEncryptosPartsInterceptor();
 
   /* =========================================================================
    * 6. INTERFACE VISUAL & OVERLAY INTERATIVO NO chart.html (60FPS CANVAS + HANDLES)
@@ -789,7 +827,23 @@
   }
 
   function getChartStateObj() {
-    return (capturedDeps && capturedDeps.STATE) || (root && root.STATE) || null;
+    try {
+      if (capturedDeps && capturedDeps.STATE) return capturedDeps.STATE;
+    } catch (_) {}
+    try {
+      var br = root && root.__EQ_CHART_BRIDGE__;
+      if (br) {
+        if (typeof br.getState === 'function') {
+          var s = br.getState();
+          if (s) return s;
+        }
+        if (br.STATE) return br.STATE;
+      }
+    } catch (_) {}
+    try {
+      if (root && root.STATE) return root.STATE;
+    } catch (_) {}
+    return null;
   }
 
   function getActiveCandles() {
@@ -1688,19 +1742,22 @@
       strip.className = 'eq-ltb-logstrip shrink-0';
       stageWrap.insertAdjacentElement('afterend', strip);
 
-      document.getElementById('eq-tool-move').onclick = function () { setActiveTool('move'); };
-      document.getElementById('eq-tool-line').onclick = function () { setActiveTool(ui.tool === 'line' ? 'move' : 'line'); };
-      document.getElementById('eq-tool-ruler').onclick = function () { setActiveTool(ui.tool === 'ruler' ? 'move' : 'ruler'); };
+      document.getElementById('eq-tool-move').onclick = function () { attachToLiveChartIfReady(); setActiveTool('move'); };
+      document.getElementById('eq-tool-line').onclick = function () { attachToLiveChartIfReady(); setActiveTool(ui.tool === 'line' ? 'move' : 'line'); };
+      document.getElementById('eq-tool-ruler').onclick = function () { attachToLiveChartIfReady(); setActiveTool(ui.tool === 'ruler' ? 'move' : 'ruler'); };
       document.getElementById('eq-toggle-emas294699').onclick = function () {
+        attachToLiveChartIfReady();
         ui.showEmas294699 = !ui.showEmas294699;
         saveUiPrefs(); updateToolbarButtonsState(); syncEmaAnd24vOnChart();
       };
       document.getElementById('eq-toggle-autoltb').onclick = function () {
+        attachToLiveChartIfReady();
         ui.showAutoLines = !ui.showAutoLines;
         ui.hiddenAutoIds = {};
         saveUiPrefs(); updateToolbarButtonsState(); renderBreakoutStripAndCards(); scheduleOverlayRedraw();
       };
       document.getElementById('eq-toggle-24v').onclick = function () {
+        attachToLiveChartIfReady();
         ui.showResSup24 = !ui.showResSup24;
         saveUiPrefs(); updateToolbarButtonsState(); syncEmaAnd24vOnChart();
       };
@@ -1753,8 +1810,10 @@
     var st = getChartStateObj();
     var br = root && root.__EQ_CHART_BRIDGE__;
 
-    var chartInst = (st && st.chart) || (br && br.chart) || null;
-    var seriesInst = (st && (st.candleSeries || st.mainSeries)) || (br && (br.candleSeries || (br.getCandleSeries && br.getCandleSeries()))) || null;
+    var chartInst = (st && (st.chart || st.mainChart || st.tvChart)) ||
+      (br && (br.chart || br.mainChart || (typeof br.getChart === 'function' && br.getChart()))) || null;
+    var seriesInst = (st && (st.candleSeries || st.candlestickSeries || st.mainSeries)) ||
+      (br && (br.candleSeries || br.candlestickSeries || (typeof br.getCandleSeries === 'function' && br.getCandleSeries()))) || null;
 
     if (chartInst && ui.chart !== chartInst) {
       ui.chart = chartInst;
@@ -1916,9 +1975,9 @@
     // Observador leve (1.5s) p/ acompanhar ticks WebSocket em tempo real e montagem tardia do gráfico
     setInterval(function () {
       hookBacktestEngineSafely();
-      if (!ui.chart || !ui.mounted) {
+      if (!ui.chart || !ui.candleSeries || !ui.mounted) {
         attachToLiveChartIfReady();
-        return;
+        if (!ui.chart || !ui.candleSeries) return;
       }
       var candles = getActiveCandles();
       if (!candles.length) return;
