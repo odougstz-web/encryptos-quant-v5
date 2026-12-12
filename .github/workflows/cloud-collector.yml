@@ -21,7 +21,7 @@ on:
       run_minutes:
         description: 'Duracao do turno em minutos (max 345)'
         required: true
-        default: '236'
+        default: '345'
         type: string
       tg_side_mode:
         description: 'Direcao base do Bot Telegram (sobreposta pela Perp Desk)'
