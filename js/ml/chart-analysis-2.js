@@ -22,7 +22,7 @@ function renderAiSidebar() {
       if (!__eqDeps.STATE.aiAnalyzed || !__eqDeps.STATE.aiCurrent || !__eqDeps.STATE.aiStats) {
         bodyWrap.innerHTML = `
           <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3.5 space-y-2.5">
-            <div class="text-xs font-extrabold text-white text-center">🤖 Motor IA v3.9.5 + Neural 16D</div>
+          <div class="text-xs font-extrabold text-white text-center">🤖 Motor IA v${window.EncryptosBacktestEngine?.VERSION || '5.0.0'} • 6 Pilares &amp; Fractal 16D</div>
             <div class="grid grid-cols-3 gap-1.5 text-[10px]">
               <div>
                 <span class="text-[9px] text-[#8a8a95] block mb-0.5">Alavancagem</span>
