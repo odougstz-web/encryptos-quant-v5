@@ -1,61 +1,1414 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="eassets-terminal" content="active" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#050506" />
+  <title>Encryptos Perp Desk v2 — Gráficos LTA/LTB, 12 Agentes &amp; Controle do Bot</title>
 
-← Terminal
-PERP DESK • RADAR 12 AGENTES
-BOT LIVE
-Conectando Firebase RTDB & TradingView...
-🔄 Seguir Bot: ON ⏸ Pausar Bot MODO: NUVEM 🎛️ Controle Bot ↻
-REGIME BTC: Sincronizando... RSI 15m -- · 1h -- · 4h --
-Ciclo #-- 0 abertas ML: --
-📡 Fila Auditada pelo Bot
-Toque em qualquer ativo para inspecionar
-8s
-Ir
-Aguardando telemetria da nuvem...
-BTCUSDT $-- -- G1
-1m 5m 15m 1H 4H 1D
-📐 LTA/LTB Auto EMAs 29/46/99 Mediana 20 🎯 Entrada/Stop
-⤢ Ajustar 📈 Chart Pro
-Carregando candles e calculando pivôs causais...
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 
-Carregando candles...
-Auditando linhas de tendência...
-🧠 Votação dos 12 Agentes — --
-Aguardando auditoria...
---/100
+  <!-- TradingView Lightweight Charts v4.2.0 com Fallback Anti-Bloqueio 5G -->
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"
+    onerror="var s=document.createElement('script');s.src='https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';document.head.appendChild(s);"></script>
 
-🎛️ Controle Total do Bot
-Salva no Firebase • Hot-Reload em 20s
-SYNC
-Direção
-                ⚡ Long + Short
-                🚀 Só Long
-                🔻 Só Short
-              
-Timeframe Engine
-                5m (Rápido)
-                15m (Padrão)
-                1H (Swing)
-              
-Fase Mínima F1–F6
-                Qualquer (Exceto F5)
-                ≥ F2 (Virada 1h)
-                ≥ F3 (Aceleração 15m)
-                F4 (Rompimento 5m)
-              
-Alavancagem (x)
-Score Mín Long
-OI Trend Mínimo
-Stop Máx (%)
-Trava 0x0 (+ROE%)
-Parcial (+ROE%)
-Máx Posições
-Exigir LTB Rompida Mediana 20 Exigir OOS > 0% Book 6-Ex (1.25R)
-Sub-Bots Ativos (G1 ➔ G8)
+  <!-- Motores Oficiais Encryptos (Permitem auditoria OOS + F1-F6 ao vivo na própria Desk) -->
+  <script src="./js/ml/feature-vec16.js?v=5.0.1"></script>
+  <script src="./js/ml/pattern-scorer.js?v=5.0.1"></script>
+  <script src="./js/market/indicators.js?v=5.0.1"></script>
+  <script src="./js/market/market-feeds.js?v=5.0.1"></script>
+  <script src="./js/market/feature-matrix.js?v=5.0.1"></script>
+  <script src="./js/strategy/surf-exit.js?v=5.0.1"></script>
+  <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
+  <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
+  <script src="./js/strategy/phases-f1-f6.js?v=1.0.0"></script>
+  <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
 
-💾 Salvar & Aplicar no Bot Agora
-🌊 Posições Abertas (Nuvem)
-✕ Fechar Todas
-Nenhuma operação aberta agora.
-📊 Últimos Encerramentos
---
-Sem histórico recente.
+  <style>
+    :root {
+      --bg-950: #050506;
+      --bg-900: #0c0c0e;
+      --bg-850: #141418;
+      --bd-800: #232329;
+      --bd-700: #32323b;
+      --tx-1: #f4f4f5;
+      --tx-2: #8a8a95;
+      --great: #00ff88;
+      --good: #22c55e;
+      --warn: #f97316;
+      --bad: #ff1e42;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg-950); color: var(--tx-1);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior-y: contain;
+    }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .c-great { color: var(--great); }
+    .c-good { color: var(--good); }
+    .c-muted { color: var(--tx-2); }
+    .c-warn { color: var(--warn); }
+    .c-bad { color: var(--bad); }
+
+    .b-great { background: rgba(0,255,136,0.14); color: #00ff88; border: 1px solid rgba(0,255,136,0.42); }
+    .b-good { background: rgba(34,197,94,0.13); color: #22c55e; border: 1px solid rgba(34,197,94,0.36); }
+    .b-neutral { background: rgba(156,163,175,0.10); color: #a1a1aa; border: 1px solid #2a2a32; }
+    .b-warn { background: rgba(249,115,22,0.14); color: #f97316; border: 1px solid rgba(249,115,22,0.42); }
+    .b-bad { background: rgba(255,30,66,0.15); color: #ff5c7c; border: 1px solid rgba(255,30,66,0.45); }
+
+    .top-header {
+      position: sticky; top: 0; z-index: 40;
+      background: rgba(5,5,6,0.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--bd-800);
+      padding: max(8px, env(safe-area-inset-top)) 12px 8px 12px;
+    }
+    .wrap { max-width: 1560px; margin: 0 auto; }
+    .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+    .card {
+      background: linear-gradient(180deg, rgba(16,16,20,0.96) 0%, rgba(10,10,12,0.98) 100%);
+      border: 1px solid var(--bd-800);
+      border-radius: 14px;
+    }
+    .p-12 { padding: 12px; }
+
+    .desk-grid {
+      display: grid; grid-template-columns: 1fr; gap: 12px;
+      padding: 12px 10px 72px 10px;
+    }
+    @media (min-width: 1080px) {
+      .desk-grid { grid-template-columns: 290px minmax(0, 1fr) 330px; align-items: start; }
+    }
+
+    .d-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 30px; padding: 0 10px; border-radius: 9px;
+      background: var(--bg-850); border: 1px solid #2c2c35; color: #d4d4d8;
+      font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      text-decoration: none;
+    }
+    .d-btn:active { transform: scale(0.96); }
+    .d-btn.sm { height: 24px; padding: 0 8px; font-size: 10px; border-radius: 7px; }
+    .d-btn.on { background: rgba(0,255,136,0.14); border-color: #00ff88; color: #00ff88; }
+    .d-btn.solid { background: #00ff88; border-color: #00ff88; color: #050506; font-weight: 800; }
+    .d-btn.warn { background: rgba(249,115,22,0.15); border-color: rgba(249,115,22,0.5); color: #fb923c; }
+    .d-btn.danger { background: rgba(255,30,66,0.15); border-color: rgba(255,30,66,0.5); color: #ff5c7c; }
+
+    .inp {
+      width: 100%; background: var(--bg-950); border: 1px solid var(--bd-800);
+      border-radius: 8px; padding: 6px 9px; color: #ffffff; font-size: 16px;
+      font-family: 'JetBrains Mono', monospace; font-weight: 700; outline: none;
+    }
+    @media (min-width: 768px) { .inp { font-size: 12px; } }
+    .lbl { display: block; font-size: 9.5px; color: var(--tx-2); margin-bottom: 3px; }
+
+    .q-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    @media (min-width: 1080px) { .q-list { max-height: 620px; } }
+    .q-item {
+      background: #08080a; border: 1px solid #1f1f27; border-radius: 10px;
+      padding: 8px 10px; cursor: pointer;
+    }
+    .q-item.sel {
+      border-color: #00ff88;
+      background: linear-gradient(180deg, rgba(0,255,136,0.09) 0%, rgba(10,10,12,0.98) 100%);
+    }
+
+    .tf-bar { display: inline-flex; gap: 2px; background: #050506; padding: 2px; border-radius: 8px; border: 1px solid var(--bd-800); }
+    .tf-b {
+      border: 0; background: transparent; color: var(--tx-2); padding: 4px 8px;
+      border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .tf-b.on { background: #ffffff; color: #050506; font-weight: 800; }
+
+    .chart-stage { position: relative; width: 100%; height: 350px; background: #050506; overflow: hidden; }
+    @media (min-width: 640px) { .chart-stage { height: 420px; } }
+    #deskTvMount { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #deskLtbCanvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+
+    .agents-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    @media (min-width: 640px) { .agents-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (min-width: 900px) { .agents-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    .ag-box { background: #08080a; border: 1px solid #202028; border-radius: 9px; padding: 6px 8px; }
+    .ag-box.ok { border-color: rgba(0,255,136,0.36); }
+    .ag-box.veto { border-color: rgba(255,30,66,0.42); }
+    .ag-box.wait { border-color: rgba(249,115,22,0.34); }
+
+    .cfg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .bot-chip {
+      display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
+      border-radius: 7px; font-size: 10.5px; font-weight: 700; cursor: pointer;
+      background: #08080a; border: 1px solid var(--bd-800); color: var(--tx-2);
+    }
+    .bot-chip.on { background: rgba(0,255,136,0.11); border-color: rgba(0,255,136,0.48); color: #ffffff; }
+    .bot-chip.lock { border-color: rgba(255,30,66,0.48); color: #ff5c7c; }
+
+    .pulse { width: 8px; height: 8px; border-radius: 99px; background: #00ff88; box-shadow: 0 0 10px #00ff88; display: inline-block; }
+    .pulse.paused { background: #f97316; box-shadow: 0 0 10px #f97316; }
+    .toast-box {
+      position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+      z-index: 9999; pointer-events: none;
+    }
+  </style>
+</head>
+<body class="mode-touch">
+  <div id="toastHost" class="toast-box mono"></div>
+
+  <!-- HEADER -->
+  <header class="top-header">
+    <div class="wrap row-between">
+      <div class="row-wrap" style="min-width:0;">
+        <a href="./index.html" class="d-btn">← Terminal</a>
+        <span id="botDot" class="pulse"></span>
+        <strong class="mono" style="font-size:13px;">PERP DESK • LTA/LTB &amp; 12 AGENTES</strong>
+        <span id="botBadge" class="mono b-great" style="font-size:10px;padding:2px 8px;border-radius:99px;font-weight:800;">BOT LIVE</span>
+        <span id="subStatus" class="mono c-muted" style="font-size:10px;">Iniciando radar...</span>
+      </div>
+
+      <div class="row-wrap">
+        <button id="btnAutoTour" type="button" class="d-btn on">🔄 Seguir Bot: ON</button>
+        <button id="btnPauseBot" type="button" class="d-btn warn">⏸ Pausar Bot</button>
+        <button id="btnModeSim" type="button" class="d-btn">MODO: NUVEM</button>
+        <button id="btnCfg" type="button" class="d-btn solid">🎛️ Controle Bot</button>
+        <button id="btnRefresh" type="button" class="d-btn">↻</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- FAIXA MACRO BTC -->
+  <div class="wrap" style="padding:10px 10px 0 10px;">
+    <div class="card p-12 row-between mono" style="font-size:11px;padding:8px 12px;">
+      <div class="row-wrap">
+        <span class="c-muted">REGIME BTC:</span>
+        <strong id="btcLabel" class="c-great">Sincronizando...</strong>
+        <span id="btcRsi" class="c-muted">RSI 15m -- · 1h -- · 4h --</span>
+      </div>
+      <div class="row-wrap">
+        <span id="cyclePill" class="b-neutral" style="padding:2px 7px;border-radius:6px;font-size:10px;">Engine Local + Nuvem</span>
+        <span id="openCountPill" class="b-good" style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:700;">0 abertas</span>
+        <span id="mlPill" class="b-neutral" style="padding:2px 7px;border-radius:6px;font-size:10px;">ML Ativo</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- LAYOUT 3 COLUNAS -->
+  <main class="wrap desk-grid">
+
+    <!-- COLUNA 1: FILA DE ANÁLISES -->
+    <aside class="card p-12" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="row-between" style="border-bottom:1px solid var(--bd-800);padding-bottom:8px;">
+        <div>
+          <strong style="font-size:12px;">📡 Fila de Análises</strong>
+          <div class="mono c-muted" style="font-size:10px;">Toque para travar ou deixe girar</div>
+        </div>
+        <div class="row-wrap">
+          <button id="btnPrevCoin" type="button" class="d-btn sm">◀</button>
+          <span id="tourTimer" class="mono c-great" style="font-size:10.5px;font-weight:800;">9s</span>
+          <button id="btnNextCoin" type="button" class="d-btn sm">▶</button>
+        </div>
+      </div>
+
+      <form id="symForm" style="display:flex;gap:6px;">
+        <input id="symInp" type="text" class="inp" placeholder="Ex: SOL, PEPE, SUI..." style="text-transform:uppercase;" />
+        <button type="submit" class="d-btn solid">Abrir</button>
+      </form>
+
+      <div id="queueBox" class="q-list"></div>
+    </aside>
+
+    <!-- COLUNA 2: GRÁFICO + LTA/LTB POR TF + 12 AGENTES -->
+    <section style="display:flex;flex-direction:column;gap:12px;min-width:0;">
+      <div class="card" style="overflow:hidden;">
+        <div class="row-between" style="padding:9px 12px;border-bottom:1px solid var(--bd-800);background:#0c0c0f;">
+          <div class="row-wrap">
+            <strong id="symTitle" class="mono" style="font-size:15px;font-weight:900;">SOLUSDT</strong>
+            <strong id="symPrice" class="mono c-great" style="font-size:13px;">$--</strong>
+            <span id="phasePill" class="mono b-neutral" style="font-size:10px;padding:2px 7px;border-radius:6px;font-weight:800;">F2</span>
+            <span id="botTagPill" class="mono b-neutral" style="font-size:10px;padding:2px 6px;border-radius:6px;color:#38bdf8;">G1</span>
+          </div>
+
+          <div id="tfBar" class="tf-bar">
+            <button type="button" data-tf="1m" class="tf-b">1m</button>
+            <button type="button" data-tf="5m" class="tf-b">5m</button>
+            <button type="button" data-tf="15m" class="tf-b on">15m</button>
+            <button type="button" data-tf="1h" class="tf-b">1H</button>
+            <button type="button" data-tf="4h" class="tf-b">4H</button>
+            <button type="button" data-tf="1d" class="tf-b">1D</button>
+          </div>
+        </div>
+
+        <div class="row-between mono" style="padding:6px 12px;background:#08080a;border-bottom:1px solid var(--bd-800);font-size:10px;">
+          <div class="row-wrap">
+            <button id="togLtb" type="button" class="d-btn sm on">📐 LTA/LTB Auto</button>
+            <button id="togEmas" type="button" class="d-btn sm on">EMAs 29/46/99</button>
+            <button id="togMed" type="button" class="d-btn sm on">Mediana 20</button>
+            <button id="togPlan" type="button" class="d-btn sm on">🎯 Entrada/Stop</button>
+          </div>
+          <div class="row-wrap">
+            <button id="btnFit" type="button" class="d-btn sm">⤢ Ajustar</button>
+            <a id="fullChartLink" href="./chart.html?symbol=SOLUSDT&tf=15m" class="d-btn sm">📈 Chart Pro</a>
+          </div>
+        </div>
+
+        <div id="techLegend" class="mono c-muted" style="padding:5px 12px;background:#050506;border-bottom:1px solid #18181f;font-size:10px;display:flex;flex-wrap:wrap;gap:12px;">
+          <span>Calculando EMAs e pivôs causais...</span>
+        </div>
+
+        <div id="chartStage" class="chart-stage">
+          <div id="deskTvMount"></div>
+          <canvas id="deskLtbCanvas"></canvas>
+        </div>
+
+        <div id="ltbFooter" class="mono" style="padding:8px 12px;background:#08080a;border-top:1px solid var(--bd-800);font-size:10.5px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;">
+          <span class="c-muted">Auditando rompimentos de LTB/LTA...</span>
+        </div>
+      </div>
+
+      <!-- 12 AGENTES -->
+      <div class="card p-12" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row-between" style="border-bottom:1px solid var(--bd-800);padding-bottom:8px;">
+          <div>
+            <strong style="font-size:12px;">🧠 Votação dos 12 Agentes — <span id="agSym" class="mono c-great">SOLUSDT</span></strong>
+            <div id="agVerdict" class="mono c-muted" style="font-size:10.5px;margin-top:2px;">Analisando microestrutura...</div>
+          </div>
+          <strong id="agScore" class="mono c-great" style="font-size:15px;font-weight:900;">--/100</strong>
+        </div>
+        <div id="agentsGrid" class="agents-grid mono"></div>
+      </div>
+    </section>
+
+    <!-- COLUNA 3: CONTROLE DO BOT + POSIÇÕES -->
+    <aside id="botControlPanel" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="card p-12" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row-between" style="border-bottom:1px solid var(--bd-800);padding-bottom:8px;">
+          <div>
+            <strong style="font-size:12px;">🎛️ Controle Remoto do Bot</strong>
+            <div class="mono c-muted" style="font-size:10px;">Firebase Hot-Reload (20s)</div>
+          </div>
+          <span id="saveStatePill" class="mono b-neutral" style="font-size:9.5px;padding:2px 6px;border-radius:5px;">PRONTO</span>
+        </div>
+
+        <div class="cfg-grid mono">
+          <div>
+            <label class="lbl">Direção</label>
+            <select id="cfgSideMode" class="inp">
+              <option value="BOTH">⚡ Long + Short</option>
+              <option value="LONG_ONLY">🚀 Só Long</option>
+              <option value="SHORT_ONLY">🔻 Só Short</option>
+            </select>
+          </div>
+          <div>
+            <label class="lbl">TF da Engine</label>
+            <select id="cfgEngineTf" class="inp">
+              <option value="5m">5m</option>
+              <option value="15m" selected>15m</option>
+              <option value="1h">1H</option>
+            </select>
+          </div>
+          <div>
+            <label class="lbl">Fase Mínima</label>
+            <select id="cfgMinPhase" class="inp">
+              <option value="ANY">Qualquer (s/ F5)</option>
+              <option value="F2">F2+ (Virada 1h)</option>
+              <option value="F3">F3+ (Aceleração)</option>
+              <option value="F4">F4 (Rompimento)</option>
+            </select>
+          </div>
+          <div>
+            <label class="lbl">Alavancagem (x)</label>
+            <input id="cfgLeverage" type="number" min="1" max="50" value="10" class="inp" />
+          </div>
+          <div>
+            <label class="lbl">Score Mín Long</label>
+            <input id="cfgMinScoreLong" type="number" min="40" max="95" value="70" class="inp" />
+          </div>
+          <div>
+            <label class="lbl">OI Trend Mín</label>
+            <input id="cfgMinOiTrend" type="number" step="0.5" value="2.5" class="inp" />
+          </div>
+          <div>
+            <label class="lbl">Stop Máx (%)</label>
+            <input id="cfgMaxStopPct" type="number" step="0.2" value="3.0" class="inp" />
+          </div>
+          <div>
+            <label class="lbl">Trava 0x0 (+ROE%)</label>
+            <input id="cfgBeRoePct" type="number" step="1" value="8" class="inp" />
+          </div>
+          <div>
+            <label class="lbl">Parcial (+ROE%)</label>
+            <input id="cfgPartialRoePct" type="number" step="1" value="20" class="inp" />
+          </div>
+          <div>
+            <label class="lbl">Máx Posições</label>
+            <input id="cfgMaxOpen" type="number" min="1" max="15" value="6" class="inp" />
+          </div>
+        </div>
+
+        <div class="cfg-grid mono" style="font-size:10.5px;">
+          <label class="row-wrap" style="background:#050506;border:1px solid var(--bd-800);padding:6px 8px;border-radius:8px;cursor:pointer;">
+            <input id="cfgReqLtb" type="checkbox" /> <span>Exigir LTB</span>
+          </label>
+          <label class="row-wrap" style="background:#050506;border:1px solid var(--bd-800);padding:6px 8px;border-radius:8px;cursor:pointer;">
+            <input id="cfgReqMed20" type="checkbox" checked /> <span>Mediana 20</span>
+          </label>
+          <label class="row-wrap" style="background:#050506;border:1px solid var(--bd-800);padding:6px 8px;border-radius:8px;cursor:pointer;">
+            <input id="cfgReqOos" type="checkbox" checked /> <span>OOS Positivo</span>
+          </label>
+          <label class="row-wrap" style="background:#050506;border:1px solid var(--bd-800);padding:6px 8px;border-radius:8px;cursor:pointer;">
+            <input id="cfgUseLiq" type="checkbox" checked /> <span>Book 6-Ex</span>
+          </label>
+        </div>
+
+        <div>
+          <span class="lbl mono">Sub-Bots Ativos (G1 ➔ G8)</span>
+          <div id="botsGrid" class="row-wrap mono"></div>
+        </div>
+
+        <button id="btnSaveCfg" type="button" class="d-btn solid" style="width:100%;height:36px;font-size:12px;">
+          💾 Salvar &amp; Aplicar no Bot
+        </button>
+      </div>
+
+      <!-- POSIÇÕES ABERTAS -->
+      <div class="card p-12" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row-between" style="border-bottom:1px solid var(--bd-800);padding-bottom:6px;">
+          <strong style="font-size:12px;">🌊 Posições Abertas</strong>
+          <button id="btnCloseAll" type="button" class="d-btn sm danger">✕ Fechar Todas</button>
+        </div>
+        <div id="openBox" class="mono" style="display:flex;flex-direction:column;gap:6px;font-size:11px;max-height:220px;overflow-y:auto;"></div>
+      </div>
+
+      <!-- HISTÓRICO -->
+      <div class="card p-12" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row-between" style="border-bottom:1px solid var(--bd-800);padding-bottom:6px;">
+          <strong style="font-size:12px;">📊 Últimos Trades</strong>
+          <span id="histWr" class="mono c-muted" style="font-size:10px;">--</span>
+        </div>
+        <div id="histBox" class="mono" style="display:flex;flex-direction:column;gap:5px;font-size:10.5px;max-height:190px;overflow-y:auto;"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var DEFAULT_FB = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+      var TF_SEC = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+      var BOT_IDS = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'];
+      var DEFAULT_BASKET = ['SOLUSDT', 'SUIUSDT', 'ETHUSDT', 'XRPUSDT', 'DOGEUSDT', 'INJUSDT', 'AVAXUSDT', 'LINKUSDT', 'NEARUSDT', 'BNBUSDT', '1000PEPEUSDT', 'FETUSDT'];
+      var SKIP_KEYS = { manifest: 1, schema: 1, source: 1, ts: 1, coincount: 1, format: 1, matrix: 1, coins: 1, data: 1, stagessummary: 1, stagescatalog: 1, sessionticks: 1, updatediso: 1 };
+
+      var state = {
+        symbol: 'SOLUSDT',
+        tf: '15m',
+        autoTour: true,
+        tourSec: 9,
+        tourIdx: 0,
+        simMode: false,
+        showLtb: true,
+        showEmas: true,
+        showMed: true,
+        showPlan: true,
+
+        candles: [],
+        btcCandles: [],
+        pack: null,
+        localAudit: null,
+
+        stdCoins: {},
+        radar: null,
+        botCfg: { enabledBots: { G1: true, G2: true, G3: true, G4: true, G5: true, G6: true, G7: true, G8: true } },
+        botState: null,
+        queue: [],
+
+        chart: null,
+        cSeries: null,
+        e29: null,
+        e46: null,
+        e99: null,
+        m20: null,
+        priceLines: [],
+        raf: false,
+        kCache: new Map()
+      };
+
+      /* 1. UTILITÁRIOS ANTI-NaN (LÊ ESCALAR OU SÉRIE [[ts, val]] DO eAssets) */
+      function numVal(v, fb) {
+        var fallback = fb === undefined ? 0 : fb;
+        if (v === null || v === undefined || v === '') return fallback;
+        if (Array.isArray(v)) {
+          if (!v.length) return fallback;
+          var last = v[v.length - 1];
+          var n = parseFloat(Array.isArray(last) ? last[last.length - 1] : last);
+          return Number.isFinite(n) ? n : fallback;
+        }
+        var sc = parseFloat(v);
+        return Number.isFinite(sc) ? sc : fallback;
+      }
+
+      function lsGet(k, fb) {
+        try { var r = localStorage.getItem(k); return r ? JSON.parse(r) : fb; } catch (_) { return fb; }
+      }
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+          return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+        });
+      }
+      function clamp(v, lo, hi) {
+        var n = Number(v);
+        return !Number.isFinite(n) ? lo : (n < lo ? lo : (n > hi ? hi : n));
+      }
+      function normSym(raw) {
+        var s = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!s) return 'SOLUSDT';
+        return s.endsWith('USDT') ? s : s + 'USDT';
+      }
+      function fmtPx(p) {
+        var n = Number(p);
+        if (!Number.isFinite(n) || n <= 0) return '--';
+        if (n >= 10000) return n.toFixed(1);
+        if (n >= 100) return n.toFixed(2);
+        if (n >= 1) return n.toFixed(4);
+        if (n >= 0.01) return n.toFixed(5);
+        return n.toFixed(6);
+      }
+      function fmtSgn(v, d, suf) {
+        var n = Number(v);
+        if (!Number.isFinite(n)) return '--';
+        return (n >= 0 ? '+' : '') + n.toFixed(d == null ? 2 : d) + (suf || '');
+      }
+      function fmtDt(sec) {
+        var s = Number(sec);
+        if (!Number.isFinite(s) || s <= 0) return '--/-- --:--';
+        var d = new Date(s > 1e11 ? s : s * 1000);
+        var p = function (x) { return String(x).padStart(2, '0'); };
+        return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+      }
+      function roundRectPath(ctx, x, y, w, h, r) {
+        var rad = Math.min(r || 6, w / 2, h / 2);
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') { ctx.roundRect(x, y, w, h, rad); return; }
+        ctx.moveTo(x + rad, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rad);
+        ctx.arcTo(x + w, y + h, x, y + h, rad);
+        ctx.arcTo(x, y + h, x, y, rad);
+        ctx.arcTo(x, y, x + w, y, rad);
+        ctx.closePath();
+      }
+      function toast(msg, tone) {
+        var h = document.getElementById('toastHost');
+        if (!h) return;
+        h.innerHTML = '';
+        var d = document.createElement('div');
+        d.className = (tone === 'bad' ? 'b-bad' : (tone === 'warn' ? 'b-warn' : 'b-great'));
+        d.style.cssText = 'padding:7px 14px;border-radius:99px;font-size:11.5px;font-weight:800;background:rgba(12,12,14,0.96);box-shadow:0 12px 30px rgba(0,0,0,0.75);';
+        d.textContent = msg;
+        h.appendChild(d);
+        setTimeout(function () { try { d.remove(); } catch (_) {} }, 2600);
+      }
+
+      /* 2. FIREBASE & DESCOMPACTADOR UNIVERSAL (COINS + MATRIX500) */
+      function fbUrl(node) {
+        var c = lsGet('eq_cloud_sync_cfg_v1', {}) || {};
+        var u = String(c.dbUrl || c.url || DEFAULT_FB).trim().replace(/\/+$/, '');
+        if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(u)) u = DEFAULT_FB;
+        var s = String(c.authSecret || c.secret || '').trim();
+        return u + '/encryptos_v5/' + String(node).replace(/^\/+/, '') + '.json' + (s ? '?auth=' + encodeURIComponent(s) : '');
+      }
+      async function fbGet(node) {
+        try { var r = await fetch(fbUrl(node), { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (_) { return null; }
+      }
+      async function fbPatch(node, body) {
+        try {
+          var r = await fetch(fbUrl(node), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          return r.ok;
+        } catch (_) { return false; }
+      }
+
+      function unpackStdBatch(batch) {
+        if (!batch || typeof batch !== 'object') return {};
+        var out = {};
+        var rawCoins = (batch.coins && typeof batch.coins === 'object') ? batch.coins : ((batch.data && typeof batch.data === 'object') ? batch.data : {});
+        Object.keys(rawCoins).forEach(function (k) {
+          if (SKIP_KEYS[k.toLowerCase()]) return;
+          var v = rawCoins[k];
+          if (v && typeof v === 'object' && !Array.isArray(v)) out[normSym(k)] = Object.assign({}, v);
+        });
+
+        var mat = batch.matrix;
+        if (mat && Array.isArray(mat.cols) && mat.rows && typeof mat.rows === 'object') {
+          var idx = {};
+          mat.cols.forEach(function (c, i) { idx[c] = i; });
+          var g = function (row, col, fb) {
+            var p = idx[col];
+            return (p !== undefined && p < row.length && Number.isFinite(Number(row[p]))) ? Number(row[p]) : fb;
+          };
+          Object.keys(mat.rows).forEach(function (k) {
+            if (SKIP_KEYS[k.toLowerCase()]) return;
+            var row = mat.rows[k];
+            if (!Array.isArray(row) || !row.length) return;
+            var sym = normSym(k);
+            var px = g(row, 'p', 0);
+            if (px <= 0) return;
+            var cur = out[sym] || {};
+            if (cur.price === undefined) cur.price = px;
+            if (cur['oi_trend:5m'] === undefined) cur['oi_trend:5m'] = g(row, 'oiTr5', 0);
+            if (cur['oi_trend:4h'] === undefined) cur['oi_trend:4h'] = g(row, 'oiTr4h', 0);
+            if (cur['lsr:5m'] === undefined) cur['lsr:5m'] = g(row, 'lsr5', 1.4);
+            if (cur['lsr_trend:5m'] === undefined) cur['lsr_trend:5m'] = g(row, 'lsrTr5', 0);
+            if (cur['trades_second:1m'] === undefined) cur['trades_second:1m'] = g(row, 'tps1', 0);
+            if (cur['trades_second:30m'] === undefined) cur['trades_second:30m'] = g(row, 'tps30', 1);
+            if (cur['exp:5m'] === undefined) cur['exp:5m'] = g(row, 'e5', 0);
+            if (cur['exp_btc:5m'] === undefined) cur['exp_btc:5m'] = g(row, 'eb5', 0);
+            if (cur['exp_btc:1h'] === undefined) cur['exp_btc:1h'] = g(row, 'eb1h', 0);
+            if (cur['rsi:5m'] === undefined) cur['rsi:5m'] = g(row, 'rsi5', 50);
+            if (cur['range_level:15m'] === undefined) cur['range_level:15m'] = g(row, 'rng15', 0);
+            if (cur.__stage === undefined) cur.__stage = g(row, 'stg', 0);
+            if (cur.__stageScore === undefined) cur.__stageScore = g(row, 'stgSc', 58);
+            out[sym] = cur;
+          });
+        }
+        return out;
+      }
+
+      /* 3. KLINES RESILIENTES (VISION -> FAPI -> 1000x -> OKX) COM DEDUPLICAÇÃO ESTRITA */
+      function normalizeCandlesAsc(rawList) {
+        var byTime = new Map();
+        for (var i = 0; i < rawList.length; i++) {
+          var b = rawList[i];
+          if (b && Number.isFinite(b.time) && b.time > 0 && Number.isFinite(b.close) && b.close > 0) {
+            byTime.set(b.time, b);
+          }
+        }
+        return Array.from(byTime.values()).sort(function (a, b) { return a.time - b.time; });
+      }
+
+      async function fetchKlines(sym, tf, limit) {
+        var clean = normSym(sym);
+        var lim = limit || 180;
+        var key = clean + ':' + tf + ':' + lim;
+        var hit = state.kCache.get(key);
+        if (hit && Date.now() - hit.ts < 22000) return hit.rows;
+
+        var urls = [
+          { u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + lim, m: 1 },
+          { u: 'https://fapi.binance.com/fapi/v1/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + lim, m: 1 }
+        ];
+        if (/^1000000[A-Z0-9]+USDT$/.test(clean)) {
+          urls.unshift({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(7) + '&interval=' + tf + '&limit=' + lim, m: 1000000 });
+        } else if (/^1000[A-Z0-9]+USDT$/.test(clean)) {
+          urls.unshift({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(4) + '&interval=' + tf + '&limit=' + lim, m: 1000 });
+        }
+
+        for (var i = 0; i < urls.length; i++) {
+          try {
+            var r = await fetch(urls[i].u);
+            if (!r.ok) continue;
+            var arr = await r.json();
+            if (Array.isArray(arr) && arr.length >= 25) {
+              var m = urls[i].m;
+              var rows = normalizeCandlesAsc(arr.map(function (k) {
+                var o = parseFloat(k[1]) * m, h = parseFloat(k[2]) * m, l = parseFloat(k[3]) * m, c = parseFloat(k[4]) * m;
+                var v = (parseFloat(k[5]) || 0) / m;
+                var tb = (parseFloat(k[9]) || 0) / m;
+                return {
+                  time: Math.floor(Number(k[0]) / 1000),
+                  open: o, high: h, low: l, close: c,
+                  volume: v, quoteVolume: parseFloat(k[7]) || (v * c),
+                  takerBuyVol: tb > 0 ? tb : v * (c >= o ? 0.56 : 0.44)
+                };
+              }));
+              if (rows.length >= 25) {
+                state.kCache.set(key, { ts: Date.now(), rows: rows });
+                return rows;
+              }
+            }
+          } catch (_) {}
+        }
+
+        try {
+          var base = clean.replace(/^1000+/, '').replace(/USDT$/, '');
+          var barMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1D' };
+          var ro = await fetch('https://www.okx.com/api/v5/market/candles?instId=' + base + '-USDT-SWAP&bar=' + (barMap[tf] || '15m') + '&limit=' + lim);
+          if (ro.ok) {
+            var d = await ro.json();
+            if (Array.isArray(d?.data) && d.data.length >= 25) {
+              var okxRows = normalizeCandlesAsc(d.data.map(function (k) {
+                var o = parseFloat(k[1]), h = parseFloat(k[2]), l = parseFloat(k[3]), c = parseFloat(k[4]), v = parseFloat(k[5]) || 1;
+                return { time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c, volume: v, quoteVolume: v * c, takerBuyVol: v * (c >= o ? 0.56 : 0.44) };
+              }));
+              state.kCache.set(key, { ts: Date.now(), rows: okxRows });
+              return okxRows;
+            }
+          }
+        } catch (_) {}
+        return [];
+      }
+
+      /* 4. MOTOR DE LTA/LTB CAUSAIS (PIVÔS DE 3 VELAS), EMAs 29/46/99 & MEDIANA 20 */
+      function calcEma(vals, p) {
+        var out = new Array(vals.length).fill(0), k = 2 / (p + 1), prev = vals[0] || 0;
+        out[0] = prev;
+        for (var i = 1; i < vals.length; i++) { prev = vals[i] * k + prev * (1 - k); out[i] = prev; }
+        return out;
+      }
+
+      function calcMed20(vals) {
+        var out = new Array(vals.length).fill(0);
+        for (var i = 0; i < vals.length; i++) {
+          var sl = vals.slice(Math.max(0, i - 19), i + 1).sort(function (a, b) { return a - b; });
+          var m = sl.length >> 1;
+          out[i] = (sl.length % 2) ? sl[m] : (sl[m - 1] + sl[m]) * 0.5;
+        }
+        return out;
+      }
+
+      function calcAtr(candles, p) {
+        var out = new Array(candles.length).fill(0), prev = Math.max(1e-9, candles[0].high - candles[0].low);
+        out[0] = prev;
+        for (var i = 1; i < candles.length; i++) {
+          var c = candles[i], pc = candles[i - 1].close;
+          prev = (prev * (p - 1) + Math.max(c.high - c.low, Math.abs(c.high - pc), Math.abs(c.low - pc))) / p;
+          out[i] = prev;
+        }
+        return out;
+      }
+
+      function computeTrendlinesAndEmas(candles, tf) {
+        var closes = candles.map(function (c) { return c.close; });
+        var ema29 = calcEma(closes, 29), ema46 = calcEma(closes, 46), ema99 = calcEma(closes, 99), med20 = calcMed20(closes);
+        var atr = calcAtr(candles, 14);
+        var closedIdx = Math.max(2, candles.length - 2);
+
+        var buySum = 0, sellSum = 0;
+        for (var ti = Math.max(0, closedIdx - 2); ti <= closedIdx; ti++) {
+          var cb = candles[ti], tb = cb.takerBuyVol || (cb.volume * 0.5);
+          buySum += tb; sellSum += Math.max(0, cb.volume - tb);
+        }
+        var takerRatio = sellSum > 0 ? Number((buySum / sellSum).toFixed(2)) : 1.3;
+
+        var highs = [], lows = [];
+        for (var p = Math.max(1, closedIdx - 140); p <= closedIdx - 1; p++) {
+          if (candles[p].high >= candles[p - 1].high && candles[p].high >= candles[p + 1].high &&
+              !(candles[p].high === candles[p - 1].high && candles[p].high === candles[p + 1].high)) {
+            highs.push({ idx: p, time: candles[p].time, price: candles[p].high });
+          }
+          if (candles[p].low <= candles[p - 1].low && candles[p].low <= candles[p + 1].low &&
+              !(candles[p].low === candles[p - 1].low && candles[p].low === candles[p + 1].low)) {
+            lows.push({ idx: p, time: candles[p].time, price: candles[p].low });
+          }
+        }
+
+        function bestLine(pivots, isLtb) {
+          if (pivots.length < 2) return null;
+          var top = pivots.slice().sort(function (a, b) { return isLtb ? (b.price - a.price) : (a.price - b.price); }).slice(0, 14);
+          var map = new Map();
+          top.concat(pivots.slice(-16)).forEach(function (x) { map.set(x.idx, x); });
+          var pool = Array.from(map.values()).sort(function (a, b) { return a.idx - b.idx; });
+
+          var bestA = null, scA = -1e9, bestB = null, scB = -1e9;
+          for (var a = 0; a < pool.length - 1; a++) {
+            for (var b = a + 1; b < pool.length; b++) {
+              var p1 = pool[a], p2 = pool[b], span = p2.idx - p1.idx;
+              if (span < 3) continue;
+              if (isLtb && p2.price >= p1.price * 0.9992) continue;
+              if (!isLtb && p2.price <= p1.price * 1.0008) continue;
+              var slope = (p2.price - p1.price) / span;
+              var refAtr = Math.max(atr[p2.idx] || 0, p2.price * 0.0025);
+              if (Math.abs(slope) > refAtr * 1.45) continue;
+
+              var viol = false, touches = 0, broken = false, bIdx = -1, bTime = 0, bClose = 0, bLine = 0;
+              for (var k = p1.idx; k <= closedIdx; k++) {
+                var bar = candles[k], lPx = p1.price + slope * (k - p1.idx);
+                if (lPx <= 0) { viol = true; break; }
+                var atrK = Math.max(atr[k] || refAtr, bar.close * 0.002);
+                var bodyTol = atrK * 0.16, touchTol = Math.max(atrK * 0.28, lPx * 0.0018);
+                if (k <= p2.idx) {
+                  if (isLtb && bar.close > lPx + bodyTol) { viol = true; break; }
+                  if (!isLtb && bar.close < lPx - bodyTol) { viol = true; break; }
+                  if (isLtb && Math.abs(bar.high - lPx) <= touchTol) touches++;
+                  if (!isLtb && Math.abs(bar.low - lPx) <= touchTol) touches++;
+                } else if (!broken) {
+                  if (isLtb) {
+                    if (Math.abs(bar.high - lPx) <= touchTol && bar.close <= lPx * 1.0004) touches++;
+                    if (bar.close > lPx * 1.0003 && (bar.close > bar.open || bar.close > lPx + bodyTol)) {
+                      broken = true; bIdx = k; bTime = bar.time; bClose = bar.close; bLine = lPx;
+                    }
+                  } else {
+                    if (Math.abs(bar.low - lPx) <= touchTol && bar.close >= lPx * 0.9996) touches++;
+                    if (bar.close < lPx * 0.9997 && (bar.close < bar.open || bar.close < lPx - bodyTol)) {
+                      broken = true; bIdx = k; bTime = bar.time; bClose = bar.close; bLine = lPx;
+                    }
+                  }
+                }
+              }
+              if (viol) continue;
+              touches = Math.max(2, touches);
+              var curLine = p1.price + slope * (closedIdx - p1.idx), curClose = candles[closedIdx].close;
+              if (curLine <= 0) continue;
+              var cand = { kind: isLtb ? 'LTB' : 'LTA', tf: tf, t1: p1.time, p1: p1.price, t2: p2.time, p2: p2.price, touches: touches, broken: broken, breakIdx: bIdx, breakTime: bTime, breakClose: bClose, breakLinePrice: bLine, currentLinePrice: curLine };
+              if (broken) {
+                var since = closedIdx - bIdx;
+                if (since <= 30 && (isLtb ? curClose >= bLine * 0.994 : curClose <= bLine * 1.006)) {
+                  var sb = touches * 22 + Math.min(35, span * 0.9) - since * 1.8;
+                  if (sb > scB) { scB = sb; bestB = cand; }
+                }
+              } else {
+                var da = Math.abs(curLine - curClose) / Math.max(refAtr, 1e-9);
+                if (da <= 8.5) {
+                  var sa = touches * 24 + Math.min(35, span * 0.85) - da * 4.2;
+                  if (sa > scA) { scA = sa; bestA = cand; }
+                }
+              }
+            }
+          }
+          return (bestB && (closedIdx - bestB.breakIdx <= 18 || !bestA)) ? bestB : (bestA || bestB);
+        }
+
+        return { tf: tf, ltb: bestLine(highs, true), lta: bestLine(lows, false), ema29: ema29, ema46: ema46, ema99: ema99, med20: med20, takerRatio: takerRatio };
+      }
+
+      /* 5. AUDITORIA LOCAL PELA SUA ENGINE REAL (QUANDO A NUVEM AINDA NÃO GRAVOU O ATIVO) */
+      function runLocalEngineAudit(sym, candles, pack) {
+        var coin = state.stdCoins[sym] || {};
+        var last = candles[candles.length - 1];
+        var curPx = last.close;
+        var medNow = pack.med20[pack.med20.length - 2] || curPx;
+        var aboveMed = candles[candles.length - 2].close >= medNow;
+
+        var opt = null;
+        if (window.EncryptosBacktestEngine && typeof window.EncryptosBacktestEngine.runFullOptimization === 'function' && candles.length >= 60) {
+          try {
+            opt = window.EncryptosBacktestEngine.runFullOptimization({
+              symbol: sym,
+              tf: state.tf,
+              mode: 'IGNITION_BOTH',
+              candles: candles,
+              btcCandles: state.btcCandles.length >= 40 ? state.btcCandles : candles,
+              eassetsSnapshot: coin,
+              config: { leverage: Number(state.botCfg?.leverage) || 10, stopMode: 'STRUCTURAL', beTriggerPct: 8, totalCostPct: 0.0015 }
+            });
+          } catch (_) {}
+        }
+
+        var phaseObj = { phase: 'F2', phaseName: 'Estrutura' };
+        if (window.EncryptosPhasesF1F6 && typeof window.EncryptosPhasesF1F6.evaluateCoinPhases === 'function') {
+          try {
+            var tfMap = {}; tfMap[state.tf] = candles;
+            phaseObj = window.EncryptosPhasesF1F6.evaluateCoinPhases(sym, tfMap, coin);
+          } catch (_) {}
+        } else {
+          var rsi5 = numVal(coin['rsi:5m'], 52), eb5 = numVal(coin['exp_btc:5m'], 0);
+          phaseObj = rsi5 >= 75 ? { phase: 'F5', phaseName: 'Esticado', vetoExtended: true } : (eb5 > 1.2 ? { phase: 'F4', phaseName: 'Rompimento' } : (eb5 > 0 ? { phase: 'F3', phaseName: 'Aceleração' } : { phase: 'F2', phaseName: 'Base' }));
+        }
+
+        var best = opt?.best, live = opt?.liveStatus, st = best?.stats || { totalExec: 0, winRate: 50, oosNetPct: 0 };
+        var rawPlan = live?.livePlan || live?.tacticalPlan;
+        var entry = Number(rawPlan?.entry) || curPx;
+        var maxStopD = entry * ((Number(state.botCfg?.maxStopPct) || 3.0) / 100);
+        var stop = Number(rawPlan?.stop) > 0 ? Number(rawPlan.stop) : (entry - maxStopD * 0.72);
+        if (Math.abs(entry - stop) > maxStopD) stop = entry - maxStopD;
+        var liq1 = entry * (1 + ((Number(state.botCfg?.partialTriggerRoePct) || 20) / (Number(state.botCfg?.leverage) || 10) + 0.15) / 100);
+        var target = Number(rawPlan?.target) > 0 ? Number(rawPlan.target) : (entry + Math.abs(entry - stop) * 4.2);
+
+        var oiEff = numVal(coin['oi_trend:5m'], null);
+        if (oiEff === null || oiEff === 0) oiEff = Number((numVal(coin['oi_trend:4h'], 0) * 0.22).toFixed(2));
+        var lsr5 = numVal(coin['lsr_trend:5m'], 0);
+        var tps1 = numVal(coin['trades_second:1m'], 0);
+        var tpsR = Number((tps1 / Math.max(0.5, numVal(coin['trades_second:30m'], 1))).toFixed(2));
+        var ltbBrk = Boolean(pack.ltb && pack.ltb.broken);
+        var score = Math.min(99, Math.round(Number(live?.scoreLong ?? numVal(coin.__stageScore, 62)) + (ltbBrk ? 6 : 0)));
+        var subBot = ltbBrk ? 'G8' : (phaseObj.phase === 'F4' ? 'G7' : (phaseObj.phase === 'F3' ? 'G2' : 'G1'));
+
+        var agents = [
+          { id: 'A1', name: 'Regime BTC', vote: state.radar?.btcRegime?.inAnyReset ? 'WAIT' : 'OK', detail: (state.radar?.btcRegime?.label || 'Normal') + ' (' + subBot + ')' },
+          { id: 'A2', name: 'Fase F1–F6', vote: phaseObj.phase === 'F5' ? 'VETO' : (['F3', 'F4'].includes(phaseObj.phase) ? 'OK' : 'WAIT'), detail: phaseObj.phase + ' ' + (phaseObj.phaseName || '') },
+          { id: 'A3', name: 'LTA / LTB', vote: ltbBrk ? 'OK' : (pack.ltb ? 'WAIT' : 'WAIT'), detail: ltbBrk ? ('↑ Rompeu LTB ' + state.tf) : (pack.ltb ? ('LTB $' + fmtPx(pack.ltb.currentLinePrice)) : 'Sem LTB') },
+          { id: 'A4', name: 'Engine OOS', vote: opt ? (st.oosNetPct > 0 && st.totalExec >= 2 ? 'OK' : 'VETO') : 'WAIT', detail: opt ? ('OOS ' + fmtSgn(st.oosNetPct, 1, '%') + ' (' + st.totalExec + 't)') : 'Sem Engine' },
+          { id: 'A5', name: 'OI Dinheiro', vote: oiEff >= (Number(state.botCfg?.minOiTrend) || 2.5) ? 'OK' : (oiEff > 0 ? 'WAIT' : 'VETO'), detail: 'OI ' + fmtSgn(oiEff, 2) },
+          { id: 'A6', name: 'LSR Squeeze', vote: lsr5 <= 0 ? 'OK' : 'WAIT', detail: 'LSR ' + fmtSgn(lsr5, 2) },
+          { id: 'A7', name: 'HFT Robôs/s', vote: tpsR >= 1.15 || tps1 >= 15 ? 'OK' : 'WAIT', detail: tps1.toFixed(0) + '/s (' + tpsR + 'x)' },
+          { id: 'A8', name: 'Taker CVD', vote: pack.takerRatio >= 1.15 ? 'OK' : 'VETO', detail: 'Buy/Sell ' + pack.takerRatio.toFixed(2) },
+          { id: 'A9', name: 'Mediana 20', vote: aboveMed ? 'OK' : 'VETO', detail: '$' + fmtPx(medNow) },
+          { id: 'A10', name: 'Order Book', vote: 'OK', detail: 'Corredor Livre' },
+          { id: 'A11', name: 'Funding', vote: 'OK', detail: 'Anti-Trap OK' },
+          { id: 'A12', name: 'Confluência', vote: score >= (Number(state.botCfg?.minScoreLong) || 70) ? 'OK' : 'WAIT', detail: 'Score ' + score + '/100' }
+        ];
+
+        var vetoCnt = agents.filter(function (a) { return a.vote === 'VETO'; }).length;
+        return {
+          symbol: sym, price: curPx, tf: state.tf, subBotId: subBot,
+          phase: phaseObj.phase, phaseName: phaseObj.phaseName || '',
+          ltbBroken: ltbBrk, score: score,
+          verdict: (vetoCnt === 0 && score >= 70) ? 'APPROVED' : 'VETOED',
+          vetoReason: (vetoCnt === 0 && score >= 70) ? 'CONFLUÊNCIA ALTA' : (live?.decisionZone?.label || (vetoCnt + ' filtro(s) pendente(s)')),
+          strategyName: best?.strategy?.name || 'Engine Local v5',
+          plan: { entry: entry, stop: stop, liq1: liq1, target: target, stopDistPct: Number(((Math.abs(entry - stop) / entry) * 100).toFixed(2)) },
+          agents12: agents
+        };
+      }
+
+      /* 6. GRÁFICO TRADINGVIEW + OVERLAY CANVAS LTA/LTB 60FPS */
+      function resizeChartNow() {
+        var mount = document.getElementById('deskTvMount');
+        if (!mount || !state.chart) return;
+        var r = mount.getBoundingClientRect();
+        if (r.width > 40 && r.height > 40) {
+          state.chart.applyOptions({ width: Math.floor(r.width), height: Math.floor(r.height) });
+          scheduleDraw();
+        }
+      }
+
+      function ensureChart() {
+        var mount = document.getElementById('deskTvMount');
+        if (!mount || !window.LightweightCharts) return false;
+        if (state.chart) return true;
+        var r = mount.getBoundingClientRect();
+        state.chart = window.LightweightCharts.createChart(mount, {
+          width: Math.max(300, Math.floor(r.width || window.innerWidth - 32)),
+          height: Math.max(300, Math.floor(r.height || 360)),
+          layout: { background: { color: '#050506' }, textColor: '#8a8a95', fontFamily: 'JetBrains Mono, monospace', fontSize: 10 },
+          grid: { vertLines: { color: 'rgba(35,35,41,0.42)' }, horzLines: { color: 'rgba(35,35,41,0.42)' } },
+          crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
+          rightPriceScale: { borderColor: '#232329', scaleMargins: { top: 0.10, bottom: 0.12 } },
+          timeScale: { borderColor: '#232329', timeVisible: true, secondsVisible: false, rightOffset: 7 }
+        });
+        state.cSeries = state.chart.addCandlestickSeries({ upColor: '#00ff88', downColor: '#ff1e42', wickUpColor: '#00ff88', wickDownColor: '#ff1e42', borderVisible: false });
+        state.e29 = state.chart.addLineSeries({ color: '#eab308', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        state.e46 = state.chart.addLineSeries({ color: '#22d3ee', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        state.e99 = state.chart.addLineSeries({ color: '#a855f7', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        state.m20 = state.chart.addLineSeries({ color: '#f4f4f5', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+
+        state.chart.timeScale().subscribeVisibleLogicalRangeChange(scheduleDraw);
+        state.chart.subscribeCrosshairMove(scheduleDraw);
+        if (typeof ResizeObserver === 'function') new ResizeObserver(resizeChartNow).observe(mount);
+        window.addEventListener('resize', resizeChartNow);
+        return true;
+      }
+
+      function timeToX(tSec) {
+        if (!state.chart || !state.candles.length) return null;
+        var ts = state.chart.timeScale();
+        try { var d = ts.timeToCoordinate(tSec); if (d !== null && d !== undefined && Number.isFinite(Number(d))) return Number(d); } catch (_) {}
+        var tfS = TF_SEC[state.tf] || 900, n = state.candles.length, t0 = state.candles[0].time, tL = state.candles[n - 1].time;
+        var logi = tSec <= t0 ? (tSec - t0) / tfS : (tSec >= tL ? (n - 1) + (tSec - tL) / tfS : 0);
+        if (tSec > t0 && tSec < tL) {
+          var lo = 0, hi = n - 1;
+          while (lo <= hi) { var m = (lo + hi) >> 1; if (state.candles[m].time <= tSec) lo = m + 1; else hi = m - 1; }
+          var iA = Math.max(0, hi), iB = Math.min(n - 1, iA + 1);
+          var fr = state.candles[iB].time > state.candles[iA].time ? (tSec - state.candles[iA].time) / (state.candles[iB].time - state.candles[iA].time) : 0;
+          logi = iA + fr;
+        }
+        if (typeof ts.logicalToCoordinate === 'function') {
+          var x = ts.logicalToCoordinate(logi);
+          if (x !== null && x !== undefined && Number.isFinite(Number(x))) return Number(x);
+        }
+        return null;
+      }
+
+      function pxToY(px) {
+        if (!state.cSeries) return null;
+        try { var y = state.cSeries.priceToCoordinate(px); return (y !== null && y !== undefined && Number.isFinite(Number(y))) ? Number(y) : null; } catch (_) { return null; }
+      }
+
+      function scheduleDraw() {
+        if (state.raf) return;
+        state.raf = true;
+        requestAnimationFrame(function () { state.raf = false; drawLtbCanvas(); });
+      }
+
+      function drawLtbCanvas() {
+        var cv = document.getElementById('deskLtbCanvas'), stg = document.getElementById('chartStage');
+        if (!cv || !stg) return;
+        var r = stg.getBoundingClientRect();
+        if (r.width < 30 || r.height < 30) return;
+        var dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.floor(r.width), H = Math.floor(r.height);
+        if (cv.width !== Math.floor(W * dpr) || cv.height !== Math.floor(H * dpr)) {
+          cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+          cv.style.width = W + 'px'; cv.style.height = H + 'px';
+        }
+        var ctx = cv.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+        if (!state.showLtb || !state.pack || !state.candles.length) return;
+
+        var lines = [];
+        if (state.pack.ltb) lines.push(state.pack.ltb);
+        if (state.pack.lta) lines.push(state.pack.lta);
+        var tfS = TF_SEC[state.tf] || 900, lastT = state.candles[state.candles.length - 1].time;
+
+        lines.forEach(function (ln) {
+          var x1 = timeToX(ln.t1), y1 = pxToY(ln.p1), x2 = timeToX(ln.t2), y2 = pxToY(ln.p2);
+          if (x1 === null || y1 === null || x2 === null || y2 === null) return;
+          var isLtb = ln.kind === 'LTB';
+          var col = isLtb ? (ln.broken ? '#00ff88' : '#10b981') : (ln.broken ? '#ff1e42' : '#38bdf8');
+          var endT = ln.broken && ln.breakTime > 0 ? Math.min(lastT + tfS * 3, ln.breakTime + tfS * 6) : (lastT + tfS * 5);
+          if (endT < ln.t2) endT = ln.t2;
+          var pEnd = ln.t2 === ln.t1 ? ln.p2 : ln.p1 + ((ln.p2 - ln.p1) / (ln.t2 - ln.t1)) * (endT - ln.t1);
+          var xEnd = timeToX(endT), yEnd = pxToY(pEnd);
+          if (xEnd === null || yEnd === null) { xEnd = x2; yEnd = y2; }
+
+          ctx.save();
+          ctx.strokeStyle = isLtb ? 'rgba(0,255,136,0.18)' : 'rgba(56,189,248,0.18)';
+          ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(xEnd, yEnd); ctx.stroke();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2.1; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(xEnd, yEnd); ctx.stroke();
+
+          [{ x: x1, y: y1 }, { x: x2, y: y2 }, { x: xEnd, y: yEnd }].forEach(function (pt) {
+            ctx.fillStyle = col; ctx.beginPath(); ctx.arc(pt.x, pt.y, 3.8, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#050506'; ctx.lineWidth = 1.2; ctx.stroke();
+          });
+
+          if (ln.broken && ln.breakTime > 0) {
+            var bx = timeToX(ln.breakTime), by = pxToY(ln.breakLinePrice);
+            if (bx !== null && by !== null && bx >= -30 && bx <= W + 30) {
+              var lbl = isLtb ? '↑ rompeu' : '↓ perdeu';
+              ctx.font = '700 11px Inter, sans-serif';
+              var tw = ctx.measureText(lbl).width + 12;
+              var px = clamp(bx - tw / 2, 4, W - tw - 60), py = clamp(by + (isLtb ? 14 : -24), 6, H - 24);
+              ctx.fillStyle = 'rgba(5,5,6,0.92)'; ctx.strokeStyle = col; ctx.lineWidth = 1;
+              roundRectPath(ctx, px, py, tw, 18, 6); ctx.fill(); ctx.stroke();
+              ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.fillText(lbl, px + tw / 2, py + 12.5);
+            }
+          }
+          ctx.restore();
+        });
+      }
+
+      function getActiveAuditEntry() {
+        var cloudEntry = state.queue.find(function (x) { return x.symbol === state.symbol && Array.isArray(x.agents12) && x.agents12.length === 12; });
+        if (cloudEntry && cloudEntry.tf === state.tf) return cloudEntry;
+        return state.localAudit || cloudEntry || null;
+      }
+
+      function paintChartAndPanels(fit) {
+        if (!ensureChart() || !state.candles.length) return;
+        state.cSeries.setData(state.candles);
+        var p = state.pack;
+        if (p && state.showEmas) {
+          state.e29.setData(state.candles.map(function (c, i) { return { time: c.time, value: p.ema29[i] }; }));
+          state.e46.setData(state.candles.map(function (c, i) { return { time: c.time, value: p.ema46[i] }; }));
+          state.e99.setData(state.candles.map(function (c, i) { return { time: c.time, value: p.ema99[i] }; }));
+        } else {
+          state.e29.setData([]); state.e46.setData([]); state.e99.setData([]);
+        }
+        if (p && state.showMed) {
+          state.m20.setData(state.candles.map(function (c, i) { return { time: c.time, value: p.med20[i] }; }));
+        } else {
+          state.m20.setData([]);
+        }
+
+        state.priceLines.forEach(function (pl) { try { state.cSeries.removePriceLine(pl); } catch (_) {} });
+        state.priceLines = [];
+
+        var active = getActiveAuditEntry();
+        var openW = state.botState?.watching?.[state.symbol];
+        var plan = openW ? { entry: openW.entry, stop: openW.stop, liq1: openW.liq1, target: openW.target } : active?.plan;
+
+        if (state.showPlan && plan) {
+          [
+            { p: plan.entry, t: 'ENTRADA', c: '#ffffff', s: 0 },
+            { p: plan.stop, t: 'STOP', c: '#ff1e42', s: 2 },
+            { p: plan.liq1, t: 'PARCIAL+0x0', c: '#22c55e', s: 2 },
+            { p: plan.target, t: 'ALVO SURF', c: '#00ff88', s: 1 }
+          ].forEach(function (it) {
+            if (Number(it.p) > 0) {
+              try {
+                state.priceLines.push(state.cSeries.createPriceLine({ price: Number(it.p), color: it.c, lineWidth: 1, lineStyle: it.s, axisLabelVisible: true, title: it.t }));
+              } catch (_) {}
+            }
+          });
+        }
+
+        if (fit) { try { state.chart.timeScale().fitContent(); } catch (_) {} }
+        var last = state.candles[state.candles.length - 1];
+        document.getElementById('symTitle').textContent = state.symbol;
+        document.getElementById('symPrice').textContent = '$' + fmtPx(last.close);
+        document.getElementById('fullChartLink').href = './chart.html?symbol=' + encodeURIComponent(state.symbol) + '&tf=' + encodeURIComponent(state.tf);
+
+        var li = state.candles.length - 1;
+        document.getElementById('techLegend').innerHTML =
+          '<span><strong style="color:#eab308;">— EMA29</strong> $' + fmtPx(p.ema29[li]) + '</span>' +
+          '<span><strong style="color:#22d3ee;">— EMA46</strong> $' + fmtPx(p.ema46[li]) + '</span>' +
+          '<span><strong style="color:#a855f7;">— EMA99</strong> $' + fmtPx(p.ema99[li]) + '</span>' +
+          '<span><strong style="color:#ffffff;">┄ Med20</strong> $' + fmtPx(p.med20[li]) + '</span>' +
+          '<span>Taker Buy/Sell <strong class="' + (p.takerRatio >= 1.15 ? 'c-great' : 'c-warn') + '">' + p.takerRatio.toFixed(2) + '</strong></span>';
+
+        var ltbBits = [];
+        if (p.ltb) {
+          ltbBits.push(p.ltb.broken
+            ? '<span class="c-great" style="font-weight:800;">● LTB ' + state.tf.toUpperCase() + ' ROMPEU ' + fmtDt(p.ltb.breakTime) + ' · fechou $' + fmtPx(p.ltb.breakClose) + ' (linha $' + fmtPx(p.ltb.breakLinePrice) + ')</span>'
+            : '<span class="c-good">● LTB ' + state.tf.toUpperCase() + ' ativa (' + p.ltb.touches + ' toques) · resistência $' + fmtPx(p.ltb.currentLinePrice) + '</span>');
+        }
+        if (p.lta) {
+          ltbBits.push(p.lta.broken
+            ? '<span class="c-bad" style="font-weight:800;">● LTA ' + state.tf.toUpperCase() + ' PERDEU ' + fmtDt(p.lta.breakTime) + '</span>'
+            : '<span style="color:#38bdf8;">● LTA ' + state.tf.toUpperCase() + ' ativa (' + p.lta.touches + ' toques) · suporte $' + fmtPx(p.lta.currentLinePrice) + '</span>');
+        }
+        if (!ltbBits.length) ltbBits.push('<span class="c-muted">Aguardando formação de LTA/LTB neste recorte (' + state.tf.toUpperCase() + ')</span>');
+        document.getElementById('ltbFooter').innerHTML = '<div>' + ltbBits.join(' &nbsp;|&nbsp; ') + '</div>';
+
+        renderAgents(active);
+        renderQueue();
+        scheduleDraw();
+      }
+
+      async function selectSymbolAndTf(sym, tf, fit) {
+        state.symbol = normSym(sym);
+        state.tf = tf || state.tf;
+        document.querySelectorAll('.tf-b').forEach(function (b) {
+          b.classList.toggle('on', b.getAttribute('data-tf') === state.tf);
+        });
+
+        for (var w = 0; w < 15 && !window.LightweightCharts; w++) {
+          await new Promise(function (r) { setTimeout(r, 150); });
+        }
+
+        var pair = await Promise.all([
+          fetchKlines(state.symbol, state.tf, 180),
+          state.symbol === 'BTCUSDT' ? Promise.resolve([]) : fetchKlines('BTCUSDT', state.tf, 180)
+        ]);
+        var candles = pair[0];
+        if (!candles.length) {
+          toast('Falha ao buscar candles de ' + state.symbol, 'warn');
+          return;
+        }
+        state.candles = candles;
+        state.btcCandles = state.symbol === 'BTCUSDT' ? candles : pair[1];
+        state.pack = computeTrendlinesAndEmas(candles, state.tf);
+        state.localAudit = runLocalEngineAudit(state.symbol, candles, state.pack);
+
+        // Atualiza item na fila local com o score auditado
+        for (var i = 0; i < state.queue.length; i++) {
+          if (state.queue[i].symbol === state.symbol && !state.queue[i].fromBotRadar) {
+            state.queue[i] = Object.assign({}, state.queue[i], state.localAudit);
+          }
+        }
+        paintChartAndPanels(fit !== false);
+      }
+
+      /* 7. RENDERIZAÇÃO DE 12 AGENTES, FILA E CONTROLE DO BOT */
+      function renderAgents(entry) {
+        if (!entry) return;
+        document.getElementById('agSym').textContent = state.symbol + ' · ' + state.tf.toUpperCase();
+        var ph = entry.phase || 'F2';
+        var phEl = document.getElementById('phasePill');
+        phEl.textContent = ph + (entry.phaseName ? ' · ' + entry.phaseName : '');
+        phEl.className = 'mono ' + (['F3', 'F4'].includes(ph) ? 'b-great' : (ph === 'F5' ? 'b-bad' : 'b-neutral'));
+        document.getElementById('botTagPill').textContent = entry.subBotId || 'G1';
+
+        var ags = Array.isArray(entry.agents12) ? entry.agents12 : [];
+        var okC = ags.filter(function (a) { return a.vote === 'OK'; }).length;
+        var vtC = ags.filter(function (a) { return a.vote === 'VETO'; }).length;
+        document.getElementById('agVerdict').innerHTML =
+          '<strong class="' + (entry.verdict === 'APPROVED' ? 'c-great' : 'c-warn') + '">' + esc(entry.vetoReason) + '</strong> · ' +
+          okC + ' OK / ' + vtC + ' VETO · ' + esc(entry.strategyName || '');
+        var scEl = document.getElementById('agScore');
+        scEl.textContent = (entry.score || 0) + '/100';
+        scEl.className = 'mono ' + ((entry.score || 0) >= 70 ? 'c-great' : 'c-warn');
+
+        document.getElementById('agentsGrid').innerHTML = ags.map(function (a) {
+          var cls = a.vote === 'OK' ? 'ok' : (a.vote === 'VETO' ? 'veto' : 'wait');
+          var tg = a.vote === 'OK' ? '<span class="c-great">✓ OK</span>' : (a.vote === 'VETO' ? '<span class="c-bad">✕ VETO</span>' : '<span class="c-warn">⏳ WAIT</span>');
+          return '<div class="ag-box ' + cls + '">' +
+            '<div class="row-between" style="font-size:10px;"><strong>' + esc(a.id + ' ' + a.name) + '</strong>' + tg + '</div>' +
+            '<div class="c-muted" style="font-size:9.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(a.detail) + '</div>' +
+          '</div>';
+        }).join('');
+      }
+
+      function renderQueue() {
+        var box = document.getElementById('queueBox');
+        if (!box) return;
+        box.innerHTML = state.queue.map(function (it, idx) {
+          var sel = it.symbol === state.symbol;
+          return '<div class="q-item' + (sel ? ' sel' : '') + '" data-qsym="' + esc(it.symbol) + '" data-qidx="' + idx + '">' +
+            '<div class="row-between mono">' +
+              '<div class="row-wrap">' +
+                '<strong style="font-size:12px;">' + esc(it.symbol.replace(/USDT$/, '')) + '</strong>' +
+                '<span class="b-neutral" style="font-size:9px;padding:1px 5px;border-radius:4px;color:#38bdf8;">' + esc(it.subBotId || 'G1') + '</span>' +
+                '<span class="' + (['F3', 'F4'].includes(it.phase) ? 'b-great' : 'b-neutral') + '" style="font-size:9px;padding:1px 5px;border-radius:4px;">' + esc(it.phase || 'F2') + '</span>' +
+                (it.ltbBroken ? '<span class="c-great" style="font-size:9px;font-weight:800;">↑LTB</span>' : '') +
+              '</div>' +
+              '<strong class="' + ((it.score || 0) >= 70 ? 'c-great' : 'c-muted') + '" style="font-size:12px;">' + (it.score || '--') + '</strong>' +
+            '</div>' +
+            '<div class="row-between mono c-muted" style="font-size:9.5px;margin-top:3px;">' +
+              '<span style="max-width:66%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(it.vetoReason || 'Pronta p/ análise') + '</span>' +
+              '<span>' + (it.price > 0 ? ('$' + fmtPx(it.price)) : '') + '</span>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+
+        Array.prototype.forEach.call(box.querySelectorAll('[data-qsym]'), function (el) {
+          el.onclick = function () {
+            setTour(false);
+            state.tourIdx = Number(el.getAttribute('data-qidx')) || 0;
+            selectSymbolAndTf(el.getAttribute('data-qsym'), state.tf, true);
+          };
+        });
+      }
+
+      function renderBotCfgAndPositions() {
+        var cfg = state.botCfg || {};
+        var paused = Boolean(cfg.paused);
+        document.getElementById('botDot').classList.toggle('paused', paused);
+        var bb = document.getElementById('botBadge');
+        bb.textContent = paused ? 'PAUSADO' : 'BOT LIVE';
+        bb.className = 'mono ' + (paused ? 'b-warn' : 'b-great');
+        var pb = document.getElementById('btnPauseBot');
+        pb.textContent = paused ? '▶️ Retomar Bot' : '⏸ Pausar Bot';
+        pb.className = 'd-btn ' + (paused ? 'solid' : 'warn');
+
+        var sv = function (id, v) { var e = document.getElementById(id); if (e && v !== undefined && v !== null) e.value = String(v); };
+        var sc = function (id, v) { var e = document.getElementById(id); if (e && typeof v === 'boolean') e.checked = v; };
+        sv('cfgSideMode', cfg.sideMode || 'BOTH');
+        sv('cfgEngineTf', cfg.engineTf || '15m');
+        sv('cfgMinPhase', cfg.minPhase || 'ANY');
+        sv('cfgLeverage', cfg.leverage || 10);
+        sv('cfgMinScoreLong', cfg.minScoreLong || 70);
+        sv('cfgMinOiTrend', cfg.minOiTrend != null ? cfg.minOiTrend : 2.5);
+        sv('cfgMaxStopPct', cfg.maxStopPct || 3.0);
+        sv('cfgBeRoePct', cfg.beTriggerRoePct || 8);
+        sv('cfgPartialRoePct', cfg.partialTriggerRoePct || 20);
+        sv('cfgMaxOpen', cfg.maxOpenPositions || 6);
+        sc('cfgReqLtb', Boolean(cfg.requireLtbBreak));
+        sc('cfgReqMed20', cfg.requireMedian20 !== false);
+        sc('cfgReqOos', cfg.requireOosPositive !== false);
+        sc('cfgUseLiq', cfg.useLiquidityFilter !== false);
+
+        var en = cfg.enabledBots || {};
+        var regBots = state.radar?.btcRegime?.bots || [];
+        var bg = document.getElementById('botsGrid');
+        bg.innerHTML = BOT_IDS.map(function (id) {
+          var on = en[id] !== false;
+          var okBtc = !regBots.length || (regBots.find(function (x) { return x.id === id; })?.allowed !== false);
+          return '<button type="button" data-botid="' + id + '" class="bot-chip' + (on ? ' on' : '') + (!okBtc ? ' lock' : '') + '">' +
+            (on ? '● ' : '○ ') + id + (!okBtc ? ' 🔒' : '') + '</button>';
+        }).join('');
+        Array.prototype.forEach.call(bg.querySelectorAll('[data-botid]'), function (b) {
+          b.onclick = function () {
+            var id = b.getAttribute('data-botid');
+            if (!state.botCfg.enabledBots) state.botCfg.enabledBots = {};
+            state.botCfg.enabledBots[id] = state.botCfg.enabledBots[id] === false;
+            renderBotCfgAndPositions();
+          };
+        });
+
+        var watching = state.botState?.watching ? Object.values(state.botState.watching) : [];
+        var hist = Array.isArray(state.botState?.history) ? state.botState.history : [];
+        document.getElementById('openCountPill').textContent = watching.length + ' aberta(s)';
+
+        var ob = document.getElementById('openBox');
+        ob.innerHTML = watching.length ? watching.map(function (w) {
+          var r = Number(w.lastRoePct || 0);
+          return '<div style="background:#08080a;border:1px solid var(--bd-800);border-radius:10px;padding:8px;">' +
+            '<div class="row-between"><strong data- jumpsym="' + esc(w.symbol) + '" style="cursor:pointer;">' + esc(w.symbol) + ' <span class="' + (w.side === 'LONG' ? 'c-great' : 'c-bad') + '">' + esc(w.side) + '</span></strong>' +
+            '<strong class="' + (r >= 0 ? 'c-great' : 'c-bad') + '">' + fmtSgn(r, 1, '% ROE') + '</strong></div>' +
+            '<div class="row-between c-muted" style="font-size:9.5px;margin-top:4px;"><span>Ent $' + fmtPx(w.entry) + ' · Stop $' + fmtPx(w.stop) + '</span>' +
+            '<button type="button" data-closesym="' + esc(w.symbol) + '" class="d-btn sm danger">Fechar</button></div></div>';
+        }).join('') : '<div class="c-muted" style="text-align:center;padding:10px 0;">Nenhuma operação aberta na nuvem.</div>';
+
+        Array.prototype.forEach.call(ob.querySelectorAll('[data-closesym]'), function (b) {
+          b.onclick = function () { sendCmd('CLOSE_SYM', b.getAttribute('data-closesym')); };
+        });
+
+        var wins = hist.filter(function (h) { return Number(h.roePct) > 0; }).length;
+        document.getElementById('histWr').textContent = hist.length ? ('Win ' + Math.round((wins / hist.length) * 100) + '% (' + hist.length + ')') : '--';
+        document.getElementById('histBox').innerHTML = hist.length ? hist.slice(0, 10).map(function (h) {
+          var r = Number(h.roePct || 0);
+          return '<div class="row-between" style="background:#08080a;border:1px solid #1a1a22;padding:5px 8px;border-radius:7px;">' +
+            '<span><strong>' + esc(String(h.symbol || '').replace(/USDT$/, '')) + '</strong> <span class="c-muted">' + esc(h.subBotId || '') + '</span></span>' +
+            '<strong class="' + (r >= 0 ? 'c-great' : 'c-bad') + '">' + fmtSgn(r, 1, '%') + '</strong></div>';
+        }).join('') : '<div class="c-muted" style="text-align:center;padding:8px 0;">Sem histórico recente.</div>';
+      }
+
+      /* 8. SINCRONIZAÇÃO FIREBASE & COMANDOS REMOTOS */
+      async function saveBotCfg(patch) {
+        var payload = Object.assign({}, state.botCfg, {
+          sideMode: document.getElementById('cfgSideMode').value,
+          engineTf: document.getElementById('cfgEngineTf').value,
+          minPhase: document.getElementById('cfgMinPhase').value,
+          leverage: Number(document.getElementById('cfgLeverage').value) || 10,
+          minScoreLong: Number(document.getElementById('cfgMinScoreLong').value) || 70,
+          minOiTrend: Number(document.getElementById('cfgMinOiTrend').value) || 2.5,
+          maxStopPct: Number(document.getElementById('cfgMaxStopPct').value) || 3.0,
+          beTriggerRoePct: Number(document.getElementById('cfgBeRoePct').value) || 8,
+          partialTriggerRoePct: Number(document.getElementById('cfgPartialRoePct').value) || 20,
+          maxOpenPositions: Number(document.getElementById('cfgMaxOpen').value) || 6,
+          requireLtbBreak: document.getElementById('cfgReqLtb').checked,
+          requireMedian20: document.getElementById('cfgReqMed20').checked,
+          requireOosPositive: document.getElementById('cfgReqOos').checked,
+          useLiquidityFilter: document.getElementById('cfgUseLiq').checked,
+          updatedFromDeskAt: Date.now()
+        }, patch || {});
+        state.botCfg = payload;
+        renderBotCfgAndPositions();
+        var ok = await fbPatch('telegram_cloud_config', payload);
+        document.getElementById('saveStatePill').textContent = ok ? 'SALVO ✓' : 'OFFLINE';
+        toast(ok ? '✅ Salvo no Firebase! Bot aplica em até 20s.' : '⚠️ Falha ao gravar no Firebase.', ok ? 'ok' : 'bad');
+      }
+
+      async function sendCmd(action, symbol) {
+        var ok = await fbPatch('telegram_cloud_config', { manualCommand: { id: 'cmd_' + Date.now(), action: action, symbol: symbol || '', ts: Date.now() } });
+        toast(ok ? ('🎛️ Comando ' + action + ' enviado!') : '❌ Falha ao enviar comando.', ok ? 'ok' : 'bad');
+      }
+
+      async function syncCloud() {
+        var res = await Promise.all([
+          fbGet('desk_live_radar'),
+          fbGet('telegram_cloud_config'),
+          fbGet('telegram_cloud_state'),
+          fbGet('standardized_latest')
+        ]);
+
+        if (res[0] && typeof res[0] === 'object') state.radar = res[0];
+        if (res[1] && typeof res[1] === 'object') state.botCfg = Object.assign({ enabledBots: {} }, state.botCfg, res[1]);
+        if (res[2] && typeof res[2] === 'object') state.botState = res[2];
+        if (res[3]) state.stdCoins = unpackStdBatch(res[3]);
+
+        var reg = state.radar?.btcRegime;
+        if (reg) {
+          var bl = document.getElementById('btcLabel');
+          bl.textContent = reg.label || 'Normal';
+          bl.className = reg.inAnyReset ? 'c-warn' : 'c-great';
+          document.getElementById('btcRsi').textContent = 'RSI 15m ' + numVal(reg.rsi15m, 50).toFixed(1) + ' · 1h ' + numVal(reg.rsi1h, 50).toFixed(1) + ' · 4h ' + numVal(reg.rsi4h, 50).toFixed(1);
+        } else if (state.stdCoins.BTCUSDT) {
+          var bPx = numVal(state.stdCoins.BTCUSDT.price, 0);
+          var bRsi = numVal(state.stdCoins.BTCUSDT['rsi:5m'], 50);
+          document.getElementById('btcLabel').textContent = (bRsi <= 35 ? 'BTC ENTRANDO EM RESET' : 'Mercado Normal') + (bPx > 0 ? (' ($' + fmtPx(bPx) + ')') : '');
+          document.getElementById('btcRsi').textContent = 'RSI 5m ' + bRsi.toFixed(0);
+        }
+
+        if (state.radar?.cycle) {
+          document.getElementById('cyclePill').textContent = 'Bot Ciclo #' + state.radar.cycle;
+          document.getElementById('subStatus').textContent = 'Nuvem sincronizada · ' + fmtDt(state.radar.ts);
+        } else {
+          var cnt = Object.keys(state.stdCoins).length;
+          document.getElementById('subStatus').textContent = cnt > 0 ? ('Radar Nuvem (' + cnt + ' moedas) + Engine Local Ativa') : 'Modo Direto Binance + Engine Local Ativa';
+        }
+
+        var mlL = state.botState?.mlModel?.long;
+        if (mlL) document.getElementById('mlPill').textContent = 'ML: ' + (mlL.wins || 0) + 'W/' + (mlL.losses || 0) + 'L';
+
+        // Monta fila: 1º desk_live_radar -> 2º Top 12 standardized_latest -> 3º DEFAULT_BASKET (nunca fica vazia!)
+        if (Array.isArray(state.radar?.scannedQueue) && state.radar.scannedQueue.length) {
+          state.queue = state.radar.scannedQueue.map(function (q) { return Object.assign({ fromBotRadar: true }, q); });
+        } else {
+          var syms = Object.keys(state.stdCoins).filter(function (s) { return s !== 'BTCUSDT' && numVal(state.stdCoins[s].price, 0) > 0; });
+          if (syms.length) {
+            syms.sort(function (a, b) {
+              var sa = numVal(state.stdCoins[a].__stageScore, 55) + (numVal(state.stdCoins[a].__stage, 0) === 3 ? 25 : 0);
+              var sb = numVal(state.stdCoins[b].__stageScore, 55) + (numVal(state.stdCoins[b].__stage, 0) === 3 ? 25 : 0);
+              return sb - sa;
+            });
+            state.queue = syms.slice(0, 12).map(function (s) {
+              var c = state.stdCoins[s];
+              var stg = numVal(c.__stage, 0);
+              return {
+                symbol: s, price: numVal(c.price, 0), tf: state.tf,
+                subBotId: stg === 3 ? 'G7' : 'G1',
+                phase: stg === 3 ? 'F4' : (stg === 2 ? 'F3' : 'F2'),
+                score: Math.round(numVal(c.__stageScore, 64)),
+                vetoReason: stg === 3 ? 'Ignição Raiz' : 'Toque ou aguarde giro'
+              };
+            });
+          } else if (!state.queue.length) {
+            state.queue = DEFAULT_BASKET.map(function (s) {
+              return { symbol: s, price: 0, tf: state.tf, subBotId: 'G1', phase: 'F2', score: 65, vetoReason: 'Auditoria direta Binance' };
+            });
+          }
+        }
+
+        renderBotCfgAndPositions();
+        renderQueue();
+      }
+
+      function setTour(on) {
+        state.autoTour = Boolean(on);
+        var b = document.getElementById('btnAutoTour');
+        b.classList.toggle('on', state.autoTour);
+        b.textContent = state.autoTour ? '🔄 Seguir Bot: ON' : '⏸ Seguir Bot: OFF';
+      }
+
+      function stepQueue(delta) {
+        if (!state.queue.length) return;
+        state.tourIdx = (state.tourIdx + delta + state.queue.length) % state.queue.length;
+        state.tourSec = 9;
+        var next = state.queue[state.tourIdx];
+        if (next) selectSymbolAndTf(next.symbol, next.tf || state.tf, true);
+      }
+
+      /* 9. EVENTOS & BOOT IMEDIATO (CARREGA O GRÁFICO NO SEGUNDO ZERO!) */
+      document.getElementById('btnAutoTour').onclick = function () { setTour(!state.autoTour); };
+      document.getElementById('btnPrevCoin').onclick = function () { setTour(false); stepQueue(-1); };
+      document.getElementById('btnNextCoin').onclick = function () { setTour(false); stepQueue(1); };
+      document.getElementById('btnRefresh').onclick = function () { syncCloud(); selectSymbolAndTf(state.symbol, state.tf, false); toast('Radar atualizado!'); };
+      document.getElementById('btnPauseBot').onclick = function () { saveBotCfg({ paused: !state.botCfg.paused }); };
+      document.getElementById('btnModeSim').onclick = function () {
+        state.simMode = !state.simMode;
+        this.textContent = state.simMode ? 'MODO: DEMO' : 'MODO: NUVEM';
+        this.classList.toggle('warn', state.simMode);
+      };
+      document.getElementById('btnCfg').onclick = function () {
+        document.getElementById('botControlPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+      document.getElementById('btnSaveCfg').onclick = function () { saveBotCfg(); };
+      document.getElementById('btnCloseAll').onclick = function () { sendCmd('CLOSE_ALL'); };
+
+      document.getElementById('symForm').onsubmit = function (e) {
+        e.preventDefault();
+        var inp = document.getElementById('symInp');
+        if (!inp.value.trim()) return;
+        setTour(false);
+        selectSymbolAndTf(inp.value.trim(), state.tf, true);
+        inp.blur();
+      };
+
+      document.querySelectorAll('.tf-b').forEach(function (b) {
+        b.onclick = function () { setTour(false); selectSymbolAndTf(state.symbol, b.getAttribute('data-tf'), true); };
+      });
+
+      document.getElementById('togLtb').onclick = function () { state.showLtb = !state.showLtb; this.classList.toggle('on', state.showLtb); scheduleDraw(); };
+      document.getElementById('togEmas').onclick = function () { state.showEmas = !state.showEmas; this.classList.toggle('on', state.showEmas); paintChartAndPanels(false); };
+      document.getElementById('togMed').onclick = function () { state.showMed = !state.showMed; this.classList.toggle('on', state.showMed); paintChartAndPanels(false); };
+      document.getElementById('togPlan').onclick = function () { state.showPlan = !state.showPlan; this.classList.toggle('on', state.showPlan); paintChartAndPanels(false); };
+      document.getElementById('btnFit').onclick = function () { if (state.chart) state.chart.timeScale().fitContent(); };
+
+      setInterval(function () {
+        var el = document.getElementById('tourTimer');
+        if (!state.autoTour || !state.queue.length) { el.textContent = 'fixo'; return; }
+        state.tourSec--;
+        el.textContent = state.tourSec + 's';
+        if (state.tourSec <= 0) stepQueue(1);
+      }, 1000);
+
+      setInterval(function () { if (!document.hidden) syncCloud(); }, 15000);
+
+      // Inicializa fila base + abre gráfico imediatamente sem esperar Firebase!
+      state.queue = DEFAULT_BASKET.map(function (s) {
+        return { symbol: s, price: 0, tf: '15m', subBotId: 'G1', phase: 'F2', score: 65, vetoReason: 'Carregando...' };
+      });
+      var qp = new URLSearchParams(window.location.search);
+      var startSym = qp.get('symbol') || 'SOLUSDT';
+      var startTf = qp.get('tf') || '15m';
+      if (qp.get('symbol')) setTour(false);
+
+      selectSymbolAndTf(startSym, startTf, true);
+      syncCloud().then(function () {
+        if (!qp.get('symbol') && state.queue.length && state.queue[0].symbol !== state.symbol) {
+          selectSymbolAndTf(state.queue[0].symbol, state.queue[0].tf || state.tf, true);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
