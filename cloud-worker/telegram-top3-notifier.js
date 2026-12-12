@@ -301,6 +301,8 @@ function loadRealEngineInVm() {
     isNaN,
     setTimeout,
     clearTimeout,
+        setInterval: () => 0,
+    clearInterval: () => {},
     fetch: typeof fetch === 'function' ? fetch : undefined,
     AbortController: typeof AbortController === 'function' ? AbortController : undefined,
     localStorage: {
