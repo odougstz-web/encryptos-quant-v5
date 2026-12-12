@@ -1,12 +1,13 @@
 /**
  * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — MOTOR REAL DA ENGINE + ML ONLINE
- * Arquivo: cloud-worker/telegram-top3-notifier.js (v3.0.0)
+ * Arquivo: cloud-worker/telegram-top3-notifier.js (v3.0.1)
  * Node.js 20 Puro (Zero Dependências Externas) • 24/7 Sidecar Daemon
- * - Carrega e executa a SUA engine real (js/strategy/backtest-engine.js + 8 módulos oficiais)
+ * - Carrega e executa a SUA engine real (js/strategy/backtest-engine.js + módulos oficiais)
  *   em sandbox VM seguro no Node.js — usando exatamente as mesmas regras Wyckoff, Ignição,
  *   Reversões Spring/UTAD, OOS 30% e planos táticos do chart.html / backtest.html!
  * - Modo Surf de Reversões: realiza 25% UMA ÚNICA VEZ (+20% ROE padrão) e deixa 75% livres no 0x0
  * - Escolha completa na nuvem (LONG_ONLY | SHORT_ONLY | BOTH) com Hot-Reload via Firebase
+ * - Fallback automático quando ml_top3_tracker/top3Now vier vazio + Log de vetos por ciclo
  * - Histórico persistente + Machine Learning Online (aprende com cada erro e acerto real)
  */
 'use strict';
@@ -39,10 +40,11 @@ const ENV_DEFAULTS = {
   requireOosPositive: String(process.env.TG_REQUIRE_OOS || 'true').toLowerCase() !== 'false',
   minBacktestTrades: Math.max(1, Number(process.env.TG_MIN_BT_TRADES || 2)),
   enableReversals: String(process.env.TG_ENABLE_REVERSALS || 'true').toLowerCase() !== 'false',
+  allowFallbackShortlist: String(process.env.TG_ALLOW_FALLBACK_SHORTLIST || 'true').toLowerCase() !== 'false',
   minScoreLong: Number(process.env.TG_MIN_SCORE_LONG || process.env.TG_MIN_SCORE || 68),
   minScoreShort: Number(process.env.TG_MIN_SCORE_SHORT || 72),
-  minOiTrend: Number(process.env.TG_MIN_OI_TREND || 5.5),
-  maxStopPct: Math.max(0.8, Math.min(9.5, Number(process.env.TG_MAX_STOP_PCT || 3.0))),
+  minOiTrend: Number(process.env.TG_MIN_OI_TREND || 2.5),
+  maxStopPct: Math.max(0.8, Math.min(9.5, Number(process.env.TG_MAX_STOP_PCT || 4.5))),
   minStopPct: Math.max(0.4, Math.min(3.0, Number(process.env.TG_MIN_STOP_PCT || 1.0))),
   leverage: Math.max(1, Math.min(50, Number(process.env.TG_PRESET_LEVERAGE || 10))),
   partialTakePct: Math.max(10, Math.min(50, Number(process.env.TG_PARTIAL_PCT || 25))),
@@ -56,6 +58,7 @@ const ENV_DEFAULTS = {
   mlEnabled: String(process.env.TG_ML_ENABLED || 'true').toLowerCase() !== 'false',
   mlMinProb: Math.max(20, Math.min(85, Number(process.env.TG_ML_MIN_PROB || 46))),
   mlAutoTightenLosingSide: String(process.env.TG_ML_AUTO_TIGHTEN || 'true').toLowerCase() !== 'false',
+  verboseCycleLog: String(process.env.TG_VERBOSE_LOG || 'true').toLowerCase() !== 'false',
   notifyEntry: true,
   notifyPartialBe: true,
   notifyVacuum: true,
@@ -88,6 +91,7 @@ const ENGINE_LOAD_ORDER = [
 let CACHED_ENGINE = null;
 let CACHED_ENGINE_INFO = { loaded: false, version: 'N/A', files: [] };
 const KLINE_CACHE = new Map();
+let CYCLE_COUNTER = 0;
 
 /* =========================================================================
    1. UTILITÁRIOS PUROS (LOG, ESCAPE, FIREBASE REST & TELEGRAM API)
@@ -146,6 +150,10 @@ function mergeRuntimeConfig(cloudCfg) {
         merged[key] = cloudCfg[key];
       }
     }
+    // Compatibilidade com chaves alternativas de direção no Firebase
+    if (!cloudCfg.sideMode && (cloudCfg.directionMode || cloudCfg.direction)) {
+      merged.sideMode = cloudCfg.directionMode || cloudCfg.direction;
+    }
   }
   const sm = String(merged.sideMode || 'BOTH').toUpperCase();
   merged.sideMode = ['LONG_ONLY', 'SHORT_ONLY', 'BOTH'].includes(sm) ? sm : 'BOTH';
@@ -157,6 +165,14 @@ function mergeRuntimeConfig(cloudCfg) {
   merged.partialTriggerRoePct = clamp(merged.partialTriggerRoePct, 5, 100);
   merged.maxHoldHours = clamp(merged.maxHoldHours, 4, 72);
   merged.cooldownSec = Math.max(900, Number(merged.cooldownMin || 60) * 60);
+
+  // Normaliza mlMinProb caso tenha sido salvo em decimal (0.46 -> 46)
+  const rawProb = Number(merged.mlMinProb);
+  if (Number.isFinite(rawProb) && rawProb > 0 && rawProb <= 1) {
+    merged.mlMinProb = Math.round(rawProb * 100);
+  }
+  merged.mlMinProb = clamp(merged.mlMinProb, 20, 85);
+
   return merged;
 }
 
@@ -315,7 +331,7 @@ function loadRealEncryptosEngine() {
     return CACHED_ENGINE;
   }
 
-  log('ENGINE-ERR', 'Não foi possível inicializar window.EncryptosBacktestEngine nos arquivos locais.');
+  log('ENGINE-ERR', `Não foi possível inicializar window.EncryptosBacktestEngine em ${repoRoot}.`);
   return null;
 }
 
@@ -442,7 +458,7 @@ function ensureMlModel(raw) {
     return out;
   };
   return {
-    version: '3.0.0',
+    version: '3.0.1',
     featureNames: FEATURE_NAMES,
     long: norm(m.long),
     short: norm(m.short),
@@ -541,10 +557,12 @@ function trainMlFromClosedTrade(mlModel, tradeRec) {
 }
 
 /* =========================================================================
-   5. TRIAGEM RÁPIDA DE CANDIDATAS + AVALIAÇÃO PELA SUA ENGINE REAL
+   5. TRIAGEM RÁPIDA DE CANDIDATAS (COM FALLBACK SEGURO SE TOP3 VIER VAZIO)
    ========================================================================= */
 function selectShortlistForEngine(stdCoins, top3Map, watching, cfg) {
   const ranked = [];
+  const fallbackPool = [];
+
   for (const [sym, c] of Object.entries(stdCoins)) {
     if (!c || typeof c !== 'object' || sym === 'BTCUSDT' || watching[sym]) continue;
     const price = numScalar(c.price, 0);
@@ -562,6 +580,7 @@ function selectShortlistForEngine(stdCoins, top3Map, watching, cfg) {
       numScalar(c['range_level:4h'], 0)
     );
     const eb5 = numScalar(c['exp_btc:5m'] ?? c.exp_btc, 0);
+    const stageScore = numScalar(c.sc4p ?? c.__stageScore ?? c.score, 0);
 
     let prio = 0;
     if (top3Map[sym]) prio += 40;
@@ -571,9 +590,27 @@ function selectShortlistForEngine(stdCoins, top3Map, watching, cfg) {
     if (tpsRatio >= 1.1) prio += Math.min(15, (tpsRatio - 1) * 15);
     prio += Math.min(10, Math.abs(eb5));
 
-    if (prio >= 18) ranked.push({ sym, coinObj: c, prio, rankTop3: top3Map[sym]?.rk || null });
+    const entry = { sym, coinObj: c, prio, stageScore, rankTop3: top3Map[sym]?.rk || null, fromFallback: false };
+    if (prio >= 18) {
+      ranked.push(entry);
+    } else if (cfg.allowFallbackShortlist) {
+      // Score auxiliar para fallback quando top3Now vier vazio no Firebase
+      const fbScore = (stageScore * 0.6) + Math.min(20, Math.abs(oi5) * 2) + (rngMax * 3) + Math.min(15, tpsRatio * 6);
+      fallbackPool.push({ ...entry, prio: fbScore, fromFallback: true });
+    }
   }
+
   ranked.sort((a, b) => b.prio - a.prio);
+
+  // Se top3Now veio vazio e a shortlist principal ficou curta (< 3), completa com as melhores do painel
+  if (cfg.allowFallbackShortlist && ranked.length < Math.min(3, cfg.engineMaxCandidates)) {
+    fallbackPool.sort((a, b) => b.prio - a.prio);
+    for (const fb of fallbackPool) {
+      if (ranked.length >= cfg.engineMaxCandidates) break;
+      ranked.push(fb);
+    }
+  }
+
   return ranked.slice(0, cfg.engineMaxCandidates);
 }
 
@@ -599,7 +636,9 @@ function evaluateCoinWithRealEngine(eng, sym, coinObj, candles, btcCandles, cfg,
     }
   });
 
-  if (!opt?.ok || !opt.best) return null;
+  if (!opt?.ok || !opt.best) {
+    return { signal: null, veto: 'engine_no_best' };
+  }
 
   const best = opt.best;
   const stats = best.stats || {};
@@ -607,26 +646,41 @@ function evaluateCoinWithRealEngine(eng, sym, coinObj, candles, btcCandles, cfg,
     symbol: sym, tf: cfg.engineTf, mode
   });
 
-  if (!live || !live.directTrigger) return null; // Exige GATILHO REAL da sua engine na vela atual!
+  if (!live || !live.directTrigger) {
+    const st = live?.status || live?.state || 'sem_gatilho';
+    return { signal: null, veto: `no_directTrigger(${st})` };
+  }
 
   const rawPlan = live.livePlan || live.tacticalPlan;
-  if (!rawPlan || !rawPlan.entry) return null;
+  if (!rawPlan || !rawPlan.entry) {
+    return { signal: null, veto: 'no_tacticalPlan' };
+  }
 
   const side = String(rawPlan.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
-  if (cfg.sideMode === 'LONG_ONLY' && side !== 'LONG') return null;
-  if (cfg.sideMode === 'SHORT_ONLY' && side !== 'SHORT') return null;
+  if (cfg.sideMode === 'LONG_ONLY' && side !== 'LONG') {
+    return { signal: null, veto: 'side_LONG_ONLY' };
+  }
+  if (cfg.sideMode === 'SHORT_ONLY' && side !== 'SHORT') {
+    return { signal: null, veto: 'side_SHORT_ONLY' };
+  }
 
   // Filtro anti-ilusão usando as estatísticas reais do backtest da sua engine
   const totalExec = Number(stats.totalExec || 0);
   const oosNetPct = Number(stats.oosNetPct || 0);
   if (cfg.requireOosPositive) {
-    if (totalExec < cfg.minBacktestTrades) return null;
-    if (oosNetPct <= 0) return null;
+    if (totalExec < cfg.minBacktestTrades) {
+      return { signal: null, veto: `bt_trades(${totalExec}<${cfg.minBacktestTrades})` };
+    }
+    if (oosNetPct <= 0) {
+      return { signal: null, veto: `oos_negativo(${oosNetPct.toFixed(1)}%)` };
+    }
   }
 
   // Filtro de dinheiro novo (OI_Trend) no LONG
   const oi5 = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, 0);
-  if (side === 'LONG' && oi5 < cfg.minOiTrend) return null;
+  if (side === 'LONG' && oi5 < cfg.minOiTrend) {
+    return { signal: null, veto: `oi5m(${oi5.toFixed(2)}<${cfg.minOiTrend})` };
+  }
 
   const score = Number(side === 'LONG' ? (live.scoreLong ?? 75) : (live.scoreShort ?? live.scoreLong ?? 75));
   const sideBucket = side === 'SHORT' ? mlModel.short : mlModel.long;
@@ -634,9 +688,11 @@ function evaluateCoinWithRealEngine(eng, sym, coinObj, candles, btcCandles, cfg,
   if (cfg.mlAutoTightenLosingSide && sideBucket.lossStreak >= 2) {
     reqScore += Math.min(10, sideBucket.lossStreak * 3);
   }
-  if (score < reqScore) return null;
+  if (score < reqScore) {
+    return { signal: null, veto: `score(${Math.round(score)}<${reqScore})` };
+  }
 
-  // Aplica teto rígido de stop (ex: máx 3.0%) sobre o stop estrutural da engine
+  // Aplica teto rígido de stop (ex: máx 4.5%) sobre o stop estrutural da engine
   const entry = Number(rawPlan.entry) || numScalar(coinObj?.price, 0);
   let stop = Number(rawPlan.stop);
   const maxDist = entry * (cfg.maxStopPct / 100);
@@ -656,25 +712,28 @@ function evaluateCoinWithRealEngine(eng, sym, coinObj, candles, btcCandles, cfg,
     : (side === 'LONG' ? entry + Math.abs(entry - stop) * 5.0 : entry - Math.abs(entry - stop) * 5.0);
 
   return {
-    symbol: sym,
-    side,
-    entry,
-    stop,
-    stopDistPct,
-    liq1: partialPrice,
-    target,
-    score: Math.round(score),
-    pillars: live.sixPillarsCount || 5,
-    strategyName: String(best.strategy?.name || 'Engine Campeã'),
-    stats: {
-      totalExec,
-      winRate: Number(stats.winRate || 0),
-      netReturnPct: Number(stats.netReturnPct || 0),
-      oosNetPct: Number(oosNetPct.toFixed(2)),
-      maxWavePct: Number(stats.maxWavePct || 0)
-    },
-    reasons: Array.isArray(live.reasons) ? live.reasons.slice(0, 3) : [],
-    vec8: buildFeatureVec8FromEngine(side, coinObj, stats)
+    veto: null,
+    signal: {
+      symbol: sym,
+      side,
+      entry,
+      stop,
+      stopDistPct,
+      liq1: partialPrice,
+      target,
+      score: Math.round(score),
+      pillars: live.sixPillarsCount || 5,
+      strategyName: String(best.strategy?.name || 'Engine Campeã'),
+      stats: {
+        totalExec,
+        winRate: Number(stats.winRate || 0),
+        netReturnPct: Number(stats.netReturnPct || 0),
+        oosNetPct: Number(oosNetPct.toFixed(2)),
+        maxWavePct: Number(stats.maxWavePct || 0)
+      },
+      reasons: Array.isArray(live.reasons) ? live.reasons.slice(0, 3) : [],
+      vec8: buildFeatureVec8FromEngine(side, coinObj, stats)
+    }
   };
 }
 
@@ -822,13 +881,17 @@ async function checkOpenVirtualSignals(stdCoins, tgState, cfg) {
 }
 
 /* =========================================================================
-   7. CICLO PRINCIPAL (ENGINE REAL + HOT-RELOAD CONFIG + ML ONLINE)
+   7. CICLO PRINCIPAL (ENGINE REAL + HOT-RELOAD CONFIG + DIAGNÓSTICO POR CICLO)
    ========================================================================= */
 async function runCloudAlertCycle() {
+  CYCLE_COUNTER++;
   if (!TELEGRAM_BOT_TOKEN) return { ok: false, reason: 'no-token' };
 
   const eng = loadRealEncryptosEngine();
-  if (!eng) return { ok: false, reason: 'engine-not-loaded' };
+  if (!eng) {
+    log('CYCLE', `#${CYCLE_COUNTER} ABORTADO: Engine não carregada.`);
+    return { ok: false, reason: 'engine-not-loaded' };
+  }
 
   const [stdPack, top3Pack, savedState, cloudCfg] = await Promise.all([
     fbReq('standardized_latest', 'GET'),
@@ -838,7 +901,10 @@ async function runCloudAlertCycle() {
   ]);
 
   const stdCoins = stdPack?.coins || stdPack?.data;
-  if (!stdCoins || typeof stdCoins !== 'object') return { ok: false, reason: 'no-coins' };
+  if (!stdCoins || typeof stdCoins !== 'object') {
+    log('CYCLE', `#${CYCLE_COUNTER} ABORTADO: standardized_latest sem moedas no Firebase.`);
+    return { ok: false, reason: 'no-coins' };
+  }
 
   const cfg = mergeRuntimeConfig(cloudCfg);
   const nowSec = Math.floor(Date.now() / 1000);
@@ -858,41 +924,67 @@ async function runCloudAlertCycle() {
   let openLong = openVals.filter((x) => x.side === 'LONG').length;
   let openShort = openVals.filter((x) => x.side === 'SHORT').length;
 
-  let sentNow = 0;
-  if (openTotal < cfg.maxOpenPositions) {
-    const top3Map = {};
-    if (Array.isArray(top3Pack?.top3Now)) {
-      top3Pack.top3Now.forEach((t) => { if (t?.s) top3Map[t.s] = t; });
-    }
+  const top3Map = {};
+  if (Array.isArray(top3Pack?.top3Now)) {
+    top3Pack.top3Now.forEach((t) => { if (t?.s) top3Map[t.s] = t; });
+  }
+  const top3Count = Object.keys(top3Map).length;
 
+  let sentNow = 0;
+  const cycleVetos = [];
+  let shortlistCount = 0;
+  let fallbackUsed = false;
+
+  if (openTotal < cfg.maxOpenPositions) {
     const shortlist = selectShortlistForEngine(stdCoins, top3Map, tgState.watching, cfg);
+    shortlistCount = shortlist.length;
+    fallbackUsed = shortlist.some((x) => x.fromFallback);
+
     if (shortlist.length > 0) {
       const btcCandles = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
 
       for (const item of shortlist) {
         if (openTotal >= cfg.maxOpenPositions) break;
         const lastSent = Number(tgState.cooldownBySym[item.sym] || 0);
-        if (nowSec - lastSent < cfg.cooldownSec) continue;
-
-        const candles = await fetchKlinesResilient(item.sym, cfg.engineTf, cfg.engineCandlesLimit);
-        if (candles.length < 60) continue;
-
-        let res = null;
-        try {
-          res = evaluateCoinWithRealEngine(eng, item.sym, item.coinObj, candles, btcCandles, cfg, tgState.mlModel);
-        } catch (err) {
-          log('EVAL-WARN', `Erro da engine em ${item.sym}: ${err?.message || 'erro'}`);
+        if (nowSec - lastSent < cfg.cooldownSec) {
+          cycleVetos.push(`${item.sym}:cooldown`);
           continue;
         }
-        if (!res) continue;
 
-        if (res.side === 'LONG' && openLong >= cfg.maxOpenLong) continue;
-        if (res.side === 'SHORT' && openShort >= cfg.maxOpenShort) continue;
+        const candles = await fetchKlinesResilient(item.sym, cfg.engineTf, cfg.engineCandlesLimit);
+        if (candles.length < 60) {
+          cycleVetos.push(`${item.sym}:candles(${candles.length}<60)`);
+          continue;
+        }
+
+        let evalOut = null;
+        try {
+          evalOut = evaluateCoinWithRealEngine(eng, item.sym, item.coinObj, candles, btcCandles, cfg, tgState.mlModel);
+        } catch (err) {
+          log('EVAL-WARN', `Erro da engine em ${item.sym}: ${err?.message || 'erro'}`);
+          cycleVetos.push(`${item.sym}:eval_err`);
+          continue;
+        }
+        if (!evalOut || !evalOut.signal) {
+          cycleVetos.push(`${item.sym}:${evalOut?.veto || 'null'}`);
+          continue;
+        }
+
+        const res = evalOut.signal;
+        if (res.side === 'LONG' && openLong >= cfg.maxOpenLong) {
+          cycleVetos.push(`${res.symbol}:maxLong`);
+          continue;
+        }
+        if (res.side === 'SHORT' && openShort >= cfg.maxOpenShort) {
+          cycleVetos.push(`${res.symbol}:maxShort`);
+          continue;
+        }
 
         const mlProb = predictMlProb(tgState.mlModel, res.side, res.vec8, res.symbol);
         const sideSamples = res.side === 'SHORT' ? tgState.mlModel.short.samples : tgState.mlModel.long.samples;
         if (cfg.mlEnabled && sideSamples >= 3 && mlProb < cfg.mlMinProb) {
           log('ML-VETO', `🧠 ${res.symbol} (${res.side}) vetada pelo ML (${mlProb}% < ${cfg.mlMinProb}%).`);
+          cycleVetos.push(`${res.symbol}:ml(${mlProb}%<${cfg.mlMinProb}%)`);
           continue;
         }
 
@@ -939,16 +1031,32 @@ async function runCloudAlertCycle() {
           };
           stateDirty = true;
           log('ALERT-OK', `📲 [ENGINE] ${res.symbol} (${res.side} · ${res.strategyName} · OOS ${res.stats.oosNetPct}% · ML ${mlProb}%)`);
+        } else {
+          cycleVetos.push(`${res.symbol}:tg_err(${sent.reason || sent.description || 'fail'})`);
         }
       }
     }
+  } else {
+    cycleVetos.push(`maxOpenPositions(${openTotal}/${cfg.maxOpenPositions})`);
   }
 
-  if (stateDirty) {
+  // Log de diagnóstico claro no 1o ciclo, sempre que houver envio, ou a cada 3 ciclos (~75s)
+  if (cfg.verboseCycleLog && (CYCLE_COUNTER === 1 || sentNow > 0 || CYCLE_COUNTER % 3 === 0)) {
+    const vetoStr = cycleVetos.length ? cycleVetos.join(' | ') : 'nenhum';
+    log(
+      'CYCLE',
+      `#${CYCLE_COUNTER} mode=${cfg.sideMode} tf=${cfg.engineTf} oos=${cfg.requireOosPositive ? 'ON' : 'OFF'} OI>=${cfg.minOiTrend} | top3=${top3Count}${fallbackUsed ? '(fallback)' : ''} shortlist=${shortlistCount} abertas=${openTotal}/${cfg.maxOpenPositions} enviadas=${sentNow} | vetos=[${vetoStr}]`
+    );
+  }
+
+  // Atualiza heartbeat leve no Firebase a cada 6 ciclos ou quando o estado mudar
+  if (stateDirty || CYCLE_COUNTER === 1 || CYCLE_COUNTER % 6 === 0) {
     tgState.engineVersion = CACHED_ENGINE_INFO.version;
+    tgState.notifierVersion = '3.0.1';
     tgState.activeConfig = {
       sideMode: cfg.sideMode,
       engineTf: cfg.engineTf,
+      requireOosPositive: cfg.requireOosPositive,
       maxStopPct: cfg.maxStopPct,
       partialTakePct: cfg.partialTakePct,
       partialTriggerRoePct: cfg.partialTriggerRoePct,
@@ -956,11 +1064,20 @@ async function runCloudAlertCycle() {
       mlEnabled: cfg.mlEnabled,
       mlMinProb: cfg.mlMinProb
     };
+    tgState.lastCycleDiag = {
+      cycle: CYCLE_COUNTER,
+      top3Count,
+      fallbackUsed,
+      shortlistCount,
+      sentNow,
+      vetos: cycleVetos.slice(0, 8),
+      ts: Date.now()
+    };
     tgState.updatedAt = Date.now();
     await fbReq('telegram_cloud_state', 'PUT', tgState);
   }
 
-  return { ok: true, engine: CACHED_ENGINE_INFO.version, mode: cfg.sideMode, openTotal, sentNow };
+  return { ok: true, engine: CACHED_ENGINE_INFO.version, mode: cfg.sideMode, openTotal, sentNow, shortlistCount, vetos: cycleVetos };
 }
 
 async function startDaemon() {
@@ -970,13 +1087,13 @@ async function startDaemon() {
   }
   loadRealEncryptosEngine();
   const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-  log('START', `Vigília conectada à Engine Real v${CACHED_ENGINE_INFO.version} (ciclo ${POLL_SEC}s · TF ${ENV_DEFAULTS.engineTf} · Parcial ${ENV_DEFAULTS.partialTakePct}% em +${ENV_DEFAULTS.partialTriggerRoePct}% ROE).`);
+  log('START', `Vigília v3.0.1 conectada à Engine Real v${CACHED_ENGINE_INFO.version} (ciclo ${POLL_SEC}s · TF ${ENV_DEFAULTS.engineTf} · Parcial ${ENV_DEFAULTS.partialTakePct}% em +${ENV_DEFAULTS.partialTriggerRoePct}% ROE).`);
 
   while (Date.now() < deadline) {
     await runCloudAlertCycle().catch((err) => log('WARN', err?.message || 'erro no ciclo'));
     await sleep(POLL_SEC * 1000);
   }
-  log('END', 'Turno do notificador Telegram v3.0 concluído.');
+  log('END', 'Turno do notificador Telegram v3.0.1 concluído.');
 }
 
 if (require.main === module) {
