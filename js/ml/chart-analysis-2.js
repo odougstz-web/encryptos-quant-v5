@@ -3,10 +3,11 @@
   root.EncryptosParts = root.EncryptosParts || {};
   root.EncryptosParts.chartAnalysis2 = function (__eqDeps) {
 
-function renderAiSidebar() {
+    function renderAiSidebar() {
       const box = document.getElementById('side-panel-ai');
       if (!box) return;
 
+      const engVer = window.EncryptosBacktestEngine?.VERSION || '5.0.0';
       const neuralCard = document.getElementById('eq-neural-vault-card');
       let bodyWrap = document.getElementById('eq-ai-main-content');
       if (!bodyWrap) {
@@ -22,7 +23,7 @@ function renderAiSidebar() {
       if (!__eqDeps.STATE.aiAnalyzed || !__eqDeps.STATE.aiCurrent || !__eqDeps.STATE.aiStats) {
         bodyWrap.innerHTML = `
           <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3.5 space-y-2.5">
-          <div class="text-xs font-extrabold text-white text-center">🤖 Motor IA v${window.EncryptosBacktestEngine?.VERSION || '5.0.0'} • 6 Pilares &amp; Fractal 16D</div>
+            <div class="text-xs font-extrabold text-white text-center">🤖 Motor IA v${(0, __eqDeps.escapeHtml)(String(engVer))} • 6 Pilares &amp; Fractal 16D</div>
             <div class="grid grid-cols-3 gap-1.5 text-[10px]">
               <div>
                 <span class="text-[9px] text-[#8a8a95] block mb-0.5">Alavancagem</span>
@@ -76,6 +77,7 @@ function renderAiSidebar() {
       const plan = cur.livePlan || cur.tacticalPlan;
       const rep = __eqDeps.STATE.aiRefinementReport;
       const curStopVal = __eqDeps.STATE.aiStopMode === 'FIXED_PCT' ? `FIXED_${__eqDeps.STATE.aiStopFixedPct}` : __eqDeps.STATE.aiStopMode;
+      const pillarsTag = Number.isFinite(cur.sixPillarsCount) ? `🏛️ ${cur.sixPillarsCount}/6 · ` : '';
 
       bodyWrap.innerHTML = `
         <div class="bg-terminal-950 border ${cur.directTrigger ? 'border-[#00ff88]/55' : 'border-terminal-800'} rounded-2xl p-3 space-y-2">
@@ -83,7 +85,7 @@ function renderAiSidebar() {
             <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cur.directTrigger ? 'badge-great' : 'badge-neutral'}">
               ${cur.directTrigger ? '🚀 GATILHO AO VIVO' : (cur.decisionZone?.label || '⏳ AGUARDANDO')}
             </span>
-            <strong class="text-xs font-extrabold ${(0, __eqDeps.scoreToneText)(cur.scoreLong)}">${cur.scoreLong}/100</strong>
+            <strong class="text-xs font-extrabold ${(0, __eqDeps.scoreToneText)(cur.scoreLong)}">${pillarsTag}${cur.scoreLong}/100</strong>
           </div>
 
           <div class="grid grid-cols-2 gap-1.5 text-[10px] pt-1">
@@ -94,13 +96,12 @@ function renderAiSidebar() {
             <select id="ai-strat-sel" class="bg-terminal-900 border border-terminal-800 rounded-lg px-2 py-1 text-[#d4d4d8] font-bold outline-none truncate">
               ${__eqDeps.STATE.aiStrategies.slice(0, 28).map((s) => `
                 <option value="${(0, __eqDeps.escapeHtml)(s.id)}" ${s.id === __eqDeps.STATE.aiSelectedStratId ? 'selected' : ''}>
-                  ${(0, __eqDeps.escapeHtml)(s.strategy.name)} · ${(0, __eqDeps.escapeHtml)(s.strategy.stopLabel || '')} (${(0, __eqDeps.fmtSigned)(s.stats.netReturnPct, 1, '%')})
+                  ${(0, __eqDeps.escapeHtml)(s.strategy.name)} · ${(0, __eqDeps.escapeHtml)(s.strategy.stopLabel || '')} (${s.stats.totalExec || 0}t • ${(0, __eqDeps.fmtSigned)(s.stats.netReturnPct, 1, '%')})
                 </option>
               `).join('')}
             </select>
           </div>
 
-          <!-- Controles de Alavancagem, Stop e 0 a 0 (Break-Even) direto no Ler com IA -->
           <div class="grid grid-cols-3 gap-1.5 text-[10px]">
             <div>
               <span class="text-[9px] text-[#8a8a95] block mb-0.5">Alavancagem</span>
@@ -139,7 +140,7 @@ function renderAiSidebar() {
           </div>
 
           <div class="grid grid-cols-4 gap-1 text-center bg-terminal-900 border border-terminal-800 rounded-xl p-2 text-[10px]">
-            <div><span class="text-[9px] text-[#8a8a95] block">Win</span><strong class="${(0, __eqDeps.winRateToneText)(st.winRate)}">${st.winRate}%</strong></div>
+            <div><span class="text-[9px] text-[#8a8a95] block">Win (${st.totalExec || 0}t)</span><strong class="${(0, __eqDeps.winRateToneText)(st.winRate)}">${st.winRate}%</strong></div>
             <div><span class="text-[9px] text-[#8a8a95] block">${__eqDeps.STATE.aiLeverage > 1 ? `ROE ${__eqDeps.STATE.aiLeverage}x` : 'Líquido'}</span><strong class="${(0, __eqDeps.signedToneText)(st.netReturnPct, 25, 1, -1, -15)}">${(0, __eqDeps.fmtSigned)(st.netReturnPct, 1, '%')}</strong></div>
             <div><span class="text-[9px] text-[#8a8a95] block">OOS 30%</span><strong class="${(0, __eqDeps.signedToneText)(st.oosNetPct, 10, 0.5, -0.5, -10)}">${(0, __eqDeps.fmtSigned)(st.oosNetPct, 1, '%')}</strong></div>
             <div><span class="text-[9px] text-[#8a8a95] block">Maior</span><strong class="${(0, __eqDeps.signedToneText)(st.maxWavePct, 30, 5, 0, -1)}">+${st.maxWavePct}%</strong></div>
@@ -181,7 +182,7 @@ function renderAiSidebar() {
         ` : ''}
 
         <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3 space-y-1 text-[10px]">
-          <div class="font-bold text-[#8a8a95] uppercase">Evidências na Vela Atual</div>
+          <div class="font-bold text-[#8a8a95] uppercase">Evidências na Vela Atual (v${(0, __eqDeps.escapeHtml)(String(engVer))})</div>
           ${(cur.reasons || []).map((r) => `<div class="text-[#e4e4e7]">• ${(0, __eqDeps.escapeHtml)(r)}</div>`).join('')}
         </div>
       `;
