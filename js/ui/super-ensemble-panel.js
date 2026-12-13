@@ -1,14 +1,17 @@
 /**
- * ENCRYPTOS QUANT v5 — SUPER PAINEL UNIFICADO, DETECTOR BINANCE ALPHA & ROTEADOR ENSEMBLE 3-ENGINES
- * Arquivo Oficial: js/ui/super-ensemble-panel.js (v1.2.0)
+ * ENCRYPTOS QUANT v5 — SUPER PAINEL UNIFICADO, TRIDENTE HFT+OI+BTC & ACUMULAÇÃO MTF eASSETS
+ * Arquivo Oficial: js/ui/super-ensemble-panel.js (v1.3.0)
  * Global / Node:   window.EncryptosSuperEnsemble
  * Padrão UMD / IIFE Zero-Build • Safari iOS Safe • Stealth Carbono + Semântica 5 Níveis
  *
- * Funil Cinético em Tempo Real (v1.2.0):
- *  [516+ Moedas] -> [Portão Cinético 4 Pilares Vivos + Escudo G1-G8 + Trava Só Alpha]
- *  -> [Top 10 Ignição na Raiz (LSR preferencial, zero topo esticado)]
- *  -> [Top 5 Potencial Assimétrico (Alpha / C1-C3 / Caixa R3-R5)]
- *  -> [Auditoria Multi-TF & Eleição Paralela Engine 1 (Caixa), Engine 2 (Reload) ou Engine 3 (Sweep/LTB)].
+ * Lógica Institucional v1.3.0 (Movimento Real vs. Movimento Falso + Resgate do Antigo Painel):
+ *  1. Ciclo Real MTF: Moeda desperta (1º Tiro) -> Acumula no 15m, 1h ou 4h criando range_level (R3-R5)
+ *     visível no eAssets -> Liga o TRIDENTE EXPLÍCITO (Robôs HFT + OI Subindo + Mais Forte que BTC)
+ *     para romper a LTB / Caixa ANTES mesmo de o LSR começar a cair (LSR cai após o rompimento).
+ *  2. Fim do Falso Veto nas Campeãs do Antigo Painel: NÃO bane mais moedas fortes por __stage===4,
+ *     alta no dia (chg1d) ou EXP alto quando há Acumulação 15m/1h/4h + Tridente ativo (caso POWERUSDT).
+ *  3. Filtro Anti-Movimento Falso: barra velas soltas esticadas SEM acumulação 15m/1h/4h, altas vazias
+ *     de Short Covering (preço sobe c/ OI caindo) e topos extremos (Funding >= +0,045% ou RSI >= 78).
  */
 (function (root, factory) {
   'use strict';
@@ -19,7 +22,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
   'use strict';
 
-  var VERSION = '1.2.0';
+  var VERSION = '1.3.0';
   var ROUNDTRIP_COST = 0.0015;
   var STYLE_ID = 'eq-super-ensemble-style-v1';
   var HOST_ID = 'eq-super-ensemble-host';
@@ -54,9 +57,9 @@
   };
 
   var ENGINE_CATALOG = {
-    E1_BOX_IGNITION: { id: 'E1_BOX_IGNITION', code: 'ENGINE 1', icon: '🔥', shortName: 'E1 · Estouro Caixa R4/R5' },
-    E2_RELOAD_INCUBATOR: { id: 'E2_RELOAD_INCUBATOR', code: 'ENGINE 2', icon: '🔄', shortName: 'E2 · Reload / Incubadora' },
-    E3_SWEEP_LTB: { id: 'E3_SWEEP_LTB', code: 'ENGINE 3', icon: '🧲', shortName: 'E3 · Sniper Sweep / LTB' }
+    E1_BOX_IGNITION: { id: 'E1_BOX_IGNITION', code: 'ENGINE 1', icon: '🔥', shortName: 'E1 · Saída Acumulação MTF' },
+    E2_RELOAD_INCUBATOR: { id: 'E2_RELOAD_INCUBATOR', code: 'ENGINE 2', icon: '🔄', shortName: 'E2 · Reload Pós-1º Tiro' },
+    E3_SWEEP_LTB: { id: 'E3_SWEEP_LTB', code: 'ENGINE 3', icon: '🧲', shortName: 'E3 · Rompimento LTB / Sweep' }
   };
 
   var SUBBOT_META = [
@@ -88,8 +91,9 @@
     prevEb5Map: {},
     flippedTsMap: {},
     universeCount: 0,
-    kineticPassCount: 0,
-    shieldVetoCount: 0,
+    triadAliveCount: 0,
+    mtfCauseCount: 0,
+    falseMoveVetoCount: 0,
     nonAlphaSkippedCount: 0,
     btcRegime: null,
     liq24x7: null,
@@ -196,7 +200,7 @@
   }
 
   /* =========================================================================
-   * DETECTOR TRIPLO BINANCE ALPHA (OFICIAL + PERP-ONLY SEM SPOT + FIREBASE)
+   * 1. DETECTOR TRIPLO BINANCE ALPHA (OFICIAL + PERP-ONLY SEM SPOT + FIREBASE)
    * ========================================================================= */
   function hydrateAlphaRegistry(pkg, srcTag) {
     if (!pkg || typeof pkg !== 'object') return false;
@@ -264,7 +268,7 @@
             if (list.length > 0) {
               list.forEach(function (it) {
                 var s1 = String((it && (it.cexCoinName || it.symbol)) || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-                var s2 = String((it && itemSymbol(it)) || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                var s2 = String((it && it.symbol) || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
                 if (s1 && !LEGACY_NON_ALPHA_BASES[s1]) reg.officialBases[s1] = 1;
                 if (s2 && !LEGACY_NON_ALPHA_BASES[s2]) reg.officialBases[s2] = 1;
               });
@@ -286,8 +290,6 @@
     } finally { reg.loading = false; }
     return reg;
   }
-
-  function itemSymbol(it) { return it && it.symbol; }
 
   function classifyBinanceAlphaCoin(sym, oiUsdHint, onboardMapFallback) {
     var cleanSym = normSym(sym);
@@ -313,7 +315,7 @@
   }
 
   /* =========================================================================
-   * DESCOMPACTAÇÃO 516+ MOEDAS & ESCUDO G1–G8
+   * 2. DESCOMPACTAÇÃO 516+ MOEDAS (PRESERVANDO RANGE_LEVEL POR TIMEFRAME!)
    * ========================================================================= */
   function collectUnified500Map(explicitBatch) {
     var batch = explicitBatch || (root && root.__ENCRYPTOS_CLOUD_LATEST__) ||
@@ -332,12 +334,12 @@
       var colMap = {
         p: 'price', c1d: 'price_change:1D', oi5: 'oi:5m', oiTr5: 'oi_trend:5m', oiTr4h: 'oi_trend:4h',
         lsr5: 'lsr:5m', lsrTr5: 'lsr_trend:5m', lsrTr4h: 'lsr_trend:4h', tps1: 'trades_second:1m',
-        tps5: 'trades_second:5m', tps30: 'trades_second:30m', tl1: 'trades_level:1m', tl5: 'trades_level:5m',
+        tps5: 'trades_second:5m', tps30: 'trades_second:30m', tpsR: '__tpsRatio', tl1: 'trades_level:1m', tl5: 'trades_level:5m',
         e1: 'exp:1m', e5: 'exp:5m', e15: 'exp:15m', e1h: 'exp:1h', e4h: 'exp:4h',
         eb1: 'exp_btc:1m', eb5: 'exp_btc:5m', eb15: 'exp_btc:15m', eb1h: 'exp_btc:1h', eb4h: 'exp_btc:4h',
         rsi1: 'rsi:1m', rsi5: 'rsi:5m', rsi15: 'rsi:15m',
         rng5: 'range_level:5m', rng15: 'range_level:15m', rng1h: 'range_level:1h', rng4h: 'range_level:4h',
-        em5: 'ema_trend:5m', em1h: 'ema_trend:1h', stg: '__stage', stgSc: '__stageScore'
+        em5: 'ema_trend:5m', em1h: 'ema_trend:1h', stg: '__stage', stgSc: '__stageScore', sc4p: '__classic4P'
       };
       Object.keys(mat.rows).forEach(function (rawK) {
         var row = mat.rows[rawK]; if (!Array.isArray(row) || !row.length) return;
@@ -388,10 +390,10 @@
   function assignNaturalSubBot(m, btcRegime) {
     if (btcRegime && btcRegime.inAnyReset && m.eb5 > 1.5 && m.eb1h >= 0) return 'G5';
     if (m.flipped || m.ltbHint) return 'G8';
-    if (m.stg === 3 && m.eb1h > 1.2 && m.eb5 > 1.5) return 'G7';
-    if (m.maxRng >= 4 && (m.rsi5 <= 56 || m.cooled)) return 'G6';
+    if (m.hasHtfAccum && m.eb1h > 1.2 && m.eb5 > 1.5) return 'G7';
+    if (m.maxRng >= 4 && (m.rsi5 <= 60 || m.cooled)) return 'G6';
     if (m.isReload && m.inC2OrC3) return 'G4';
-    if (m.isReload || Math.abs(m.exp5) <= 2.2) return 'G2';
+    if (m.isReload || Math.abs(m.exp5) <= 2.5) return 'G2';
     return 'G1';
   }
 
@@ -406,8 +408,35 @@
   }
 
   /* =========================================================================
-   * FUNIL CINÉTICO 516 -> TOP 10 (4 PILARES VIVOS + LSR PREFERENCIAL) -> TOP 5
+   * 3. MAPA DE ACUMULAÇÃO MTF DO eASSETS + TRIDENTE EXPLÍCITO (HFT + OI↑ + BTC↑)
+   *    Separa Movimento Real (Tiro 1 + Base 15m/1h/4h + Tridente) de Movimento Falso!
    * ========================================================================= */
+  function extractEassetsMtfAccumulation(c) {
+    var r5 = Math.round(Math.max(num(c['range_level:5m'], 0), num(c['range_level:1m'], 0)));
+    var r15 = Math.round(Math.max(num(c['range_level:15m'], 0), num(c['range_level:30m'], 0)));
+    var r1h = Math.round(num(c['range_level:1h'], 0));
+    var r4h = Math.round(Math.max(num(c['range_level:4h'], 0), num(c['range_level:1D'], 0)));
+    var maxRng = Math.max(r5, r15, r1h, r4h);
+
+    var badges = [];
+    if (r4h >= 3) badges.push('4H·R' + r4h);
+    if (r1h >= 3) badges.push('1H·R' + r1h);
+    if (r15 >= 3) badges.push('15M·R' + r15);
+    if (!badges.length && r5 >= 3) badges.push('5M·R' + r5);
+
+    var dominantTf = r4h >= 3 ? '4h' : (r1h >= 3 ? '1h' : (r15 >= 3 ? '15m' : (r5 >= 3 ? '5m' : 'none')));
+    var dominantLvl = r4h >= 3 ? r4h : (r1h >= 3 ? r1h : (r15 >= 3 ? r15 : r5));
+    var hasHtfAccum = (r15 >= 3 || r1h >= 3 || r4h >= 3);
+
+    return {
+      r5: r5, r15: r15, r1h: r1h, r4h: r4h, maxRng: maxRng,
+      hasHtfAccum: hasHtfAccum,
+      dominantTf: dominantTf,
+      dominantLvl: dominantLvl,
+      label: badges.length ? ('📦 ' + badges.slice(0, 2).join(' + ')) : 'Sem Caixa MTF'
+    };
+  }
+
   function evaluateSuperFunnel(explicitCoinsMap, customOpts) {
     var coinsMap = explicitCoinsMap || collectUnified500Map();
     var opts = customOpts || {};
@@ -422,7 +451,7 @@
     var onboardPkg = lsGet(LS_ONBOARD_KEY, null), onboardMap = (onboardPkg && onboardPkg.map) || {};
 
     var now = Date.now(), nextPrevEb = {}, approvedPool = [];
-    var vetoCount = 0, nonAlphaSkipped = 0, alphaInUniverse = 0, kineticPassed = 0, totalAlts = 0;
+    var falseMoveVetos = 0, nonAlphaSkipped = 0, alphaInUniverse = 0, triadAliveCnt = 0, mtfCauseCnt = 0, totalAlts = 0;
 
     Object.keys(coinsMap).forEach(function (rawSym) {
       var sym = normSym(rawSym);
@@ -435,7 +464,6 @@
       var oiUsd = num(c['oi:5m'] != null ? c['oi:5m'] : c.oi, 0);
       var alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, onboardMap);
       if (alphaInfo.isAlpha) alphaInUniverse++;
-
       if (onlyAlpha && !alphaInfo.isAlpha) { nonAlphaSkipped++; return; }
 
       var chg1d = num(c['price_change:1D'] != null ? c['price_change:1D'] : c.price_change_24h, 0);
@@ -447,16 +475,14 @@
       var lsrTr5 = num(c['lsr_trend:5m'] != null ? c['lsr_trend:5m'] : c.lsr_trend, 0);
 
       var tps1 = num(c['trades_second:1m'] != null ? c['trades_second:1m'] : c.trades_second, 0);
-      var tps5 = num(c['trades_second:5m'], 0);
-      var tps30 = num(c['trades_second:30m'], 0);
+      var tps5 = num(c['trades_second:5m'], 0), tps30 = num(c['trades_second:30m'], 0);
       var tpsBase = Math.max(0.35, tps30 || tps5 || tps1 || 1);
       var tpsRatio = Number((c.__tpsRatio ? num(c.__tpsRatio, tps1 / tpsBase) : (tps1 / tpsBase)).toFixed(2));
       var tl1 = num(c['trades_level:1m'], 0), tl5 = num(c['trades_level:5m'], 0), maxTl = Math.max(tl1, tl5);
 
       var exp1 = num(c['exp:1m'], 0);
       var exp5 = num(c['exp:5m'] != null ? c['exp:5m'] : c.exp, exp1);
-      var exp15 = num(c['exp:15m'], exp5);
-      var exp1h = num(c['exp:1h'], exp15);
+      var exp15 = num(c['exp:15m'], exp5), exp1h = num(c['exp:1h'], exp15);
       var emaTr5 = num(c['ema_trend:5m'], 0), emaTr1h = num(c['ema_trend:1h'], 0);
 
       var eb1 = num(c['exp_btc:1m'], 0);
@@ -469,117 +495,134 @@
 
       var rsi5 = Math.round(num(c['rsi:5m'] != null ? c['rsi:5m'] : c.rsi, 50));
       var rsi15 = Math.round(num(c['rsi:15m'], rsi5));
-      var maxRng = Math.max(num(c['range_level:5m'], 0), num(c['range_level:15m'], 0), num(c['range_level:1h'], 0), num(c['range_level:4h'], 0));
       var sess = (c.__session && typeof c.__session === 'object') ? c.__session : {};
       var stg = num(c.__stage, 0);
+
+      // Mapeia Acumulação MTF real do eAssets (15m, 1h, 4h) + Histórico de 1º Tiro
+      var accum = extractEassetsMtfAccumulation(c);
+      var hadFirstShot = Boolean(chg1d >= 5.5 || eb1h >= 1.5 || eb4h >= 1.5 || num(sess.hEb, 0) >= 2 || num(sess.pkEb, 0) >= 2.5);
+      var hasSolidCause = Boolean(accum.hasHtfAccum || (accum.r5 >= 4 && hadFirstShot) || num(sess.hRng, 0) >= 4);
+      if (hasSolidCause) mtfCauseCnt++;
 
       var prevEb = state.prevEb5Map[sym]; nextPrevEb[sym] = eb5;
       if (prevEb !== undefined && prevEb <= 0 && eb5 > 0.10) state.flippedTsMap[sym] = now;
       var flipped = Boolean(state.flippedTsMap[sym] && (now - state.flippedTsMap[sym] < 15 * 60 * 1000) && eb5 > 0);
-      var turningUpBtc = Boolean(eb5 > 0 || (eb1 > 0 && eb5 >= -0.9 && eb1h >= 0) || flipped);
 
-      // 1) PORTÃO CINÉTICO OBRIGATÓRIO (4 PILARES VIVOS NA LARGADA):
-      // Moeda parada (sem OI entrando, sem robôs TPS/TrendLevel acesos ou fraca vs BTC) NÃO ocupa vaga no Top 10!
-      var trendUpAlive = Boolean(exp5 > 0 || exp1 > 0.25 || emaTr5 > 0 || emaTr1h > 0);
-      var oiEnteringAlive = Boolean(oiEff > 0.15 || oiTr4h >= 2.0);
-      var hftTurningOn = Boolean(maxTl >= 1 || tpsRatio >= 1.15 || (tps1 >= 6 && tps1 >= tps5));
-      var lsrOvercrowdedTrap = Boolean(lsr5 >= 1.95 && lsrTr5 > 0.35 && oiEff <= 0.4);
+      // SCORE EXATO DO ANTIGO PAINEL (wyckoff-rules.js) — para NUNCA deixar uma campeã do antigo painel para trás!
+      var oldP1 = Math.min(25, (oiEff > 0.3 ? 16 : (oiEff > 0 ? 10 : 3)) + (oiEff > 2.0 ? 6 : 0) + (oiTr4h > 2 ? 3 : 0));
+      var oldP2 = Math.min(25, (lsrTr5 < -0.3 ? 16 : (lsrTr5 < 0 ? 10 : 3)) + (lsrTr5 < -2.5 ? 6 : 0) + (lsr5 < 1.35 ? 3 : 0));
+      var oldP3 = Math.min(25, (maxTl >= 2 ? 12 : (maxTl >= 1 ? 7 : 0)) + (tpsRatio >= 1.8 ? 10 : (tpsRatio >= 1.35 ? 6 : 2)) + (accum.maxRng >= 4 ? 3 : 0));
+      var oldP4 = Math.min(25, (exp5 > 0 ? 10 : 0) + (eb5 > 0 ? 10 : 0) + (eb1h > 0 ? 5 : 0));
+      if (rsi5 > 76 && rsi15 > 76) oldP4 = Math.max(0, oldP4 - 16);
+      var classic4P = Math.round(oldP1 + oldP2 + oldP3 + oldP4);
 
-      if (!trendUpAlive || !turningUpBtc || !oiEnteringAlive || !hftTurningOn) {
-        vetoCount++;
+      // AVALIAÇÃO DO TRIDENTE EXPLÍCITO (HFT + OI↑ + FORTE VS BTC)
+      // Nota: LSR NÃO é obrigatório antes de romper a LTB! Entra como confirmador de Squeeze pós-break.
+      var hftOn = Boolean(maxTl >= 1 || tpsRatio >= 1.18 || (tps1 >= 6 && tps1 >= tps5));
+      var oiOn = Boolean(oiEff > 0.12 || oiTr4h >= 2.0);
+      var btcStrongOn = Boolean(eb5 > 0 || (eb1 > 0.15 && eb1h > 0) || flipped);
+      var trendUpOn = Boolean(exp5 > 0 || exp1 > 0.25 || emaTr5 > 0 || emaTr1h > 0);
+
+      if (!hftOn || !oiOn || !btcStrongOn || !trendUpOn) {
+        falseMoveVetos++;
         return;
       }
-      kineticPassed++;
+      triadAliveCnt++;
 
-      // 2) ESCUDO DE SEGURANÇA (G1–G8 + ANTI-ESTICADA + LSR ARMADILHA + FUNDING)
-      var cooled = Boolean(sess.cooled || ((num(sess.hEb, 0) >= 2 || num(sess.pkEb, 0) >= 2.6) && (eb1h > 0 || eb4h > 0) && rsi5 >= 36 && rsi5 <= 58));
-      var isReload = (eb1h > 0.9 && eb4h > 1.0 && eb5 >= -1.5 && eb5 <= 2.4 && rsi5 >= 38 && rsi5 <= 60);
-      var inC3 = Boolean(c3Map[sym]);
-      var inC2 = inC3 || alphaInfo.isAlpha || (oiUsd >= 1.5e6 && oiUsd <= 38e6) || (oiUsd === 0 && oiTr4h >= 3.5);
-      var curTier = inC3 ? 'C3' : (inC2 ? 'C2' : 'C1');
-      var ltbHint = Boolean(eb1h > 0 && flipped && maxRng >= 3);
-
-      var subBotId = assignNaturalSubBot({
-        eb5: eb5, eb1h: eb1h, flipped: flipped, ltbHint: ltbHint, stg: stg,
-        maxRng: maxRng, rsi5: rsi5, cooled: cooled, isReload: isReload, inC2OrC3: inC2, exp5: exp5
-      }, btcRegime);
-
-      var botPerm = isSubBotPermitted(subBotId, btcRegime, enabledBots);
+      // DIFERENCIAÇÃO MOVIMENTO REAL vs. MOVIMENTO FALSO
       var liqCoin = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym];
       var termState = (root && (root.__EQ_TERMINAL_STATE__ || root.state)) || null;
       var funding = liqCoin && Number.isFinite(liqCoin.fundingRate) ? liqCoin.fundingRate : num((termState && termState.fundingMap && termState.fundingMap[sym]) || c.funding_rate, 0);
 
-      var shieldVeto = null;
-      if (!botPerm.ok) shieldVeto = botPerm.reason;
-      else if (stg === 4 || rsi5 > 69 || rsi15 > 71 || exp5 >= 9.0 || (chg1d >= 26 && rsi5 > 60)) shieldVeto = 'Esticada / Topo (RSI ' + rsi5 + ')';
-      else if (lsrOvercrowdedTrap) shieldVeto = 'LSR Estourado (' + lsr5.toFixed(2) + '↑) sem OI';
-      else if (funding >= 0.00045) shieldVeto = 'Funding Extremo (' + (funding * 100).toFixed(3) + '%)';
+      var cooled = Boolean(sess.cooled || ((num(sess.hEb, 0) >= 2 || num(sess.pkEb, 0) >= 2.5) && (eb1h > 0 || eb4h > 0) && rsi5 >= 36 && rsi5 <= 60));
+      var isReload = Boolean(hadFirstShot && (eb1h > 0.8 || eb4h > 0.8) && rsi5 >= 38 && rsi5 <= 66);
+      var inC3 = Boolean(c3Map[sym]);
+      var inC2 = inC3 || alphaInfo.isAlpha || (oiUsd >= 1.5e6 && oiUsd <= 38e6) || (oiUsd === 0 && oiTr4h >= 3.5);
+      var curTier = inC3 ? 'C3' : (inC2 ? 'C2' : 'C1');
+      var ltbHint = Boolean((eb1h > 0 || hadFirstShot) && accum.maxRng >= 3);
 
-      if (shieldVeto) { vetoCount++; return; }
+      var subBotId = assignNaturalSubBot({
+        eb5: eb5, eb1h: eb1h, flipped: flipped, ltbHint: ltbHint, hasHtfAccum: accum.hasHtfAccum,
+        maxRng: accum.maxRng, rsi5: rsi5, cooled: cooled, isReload: isReload, inC2OrC3: inC2, exp5: exp5
+      }, btcRegime);
 
-      // 3) PONTUAÇÃO DOS 4 PILARES CINÉTICOS (80% DO PESO DO TOP 10)
-      // Premia o COMEÇO da ignição (RSI 46–64, TPS subindo, OI virando, Força BTC nascendo; LSR caindo soma bônus sem vetar minuto 0)
-      var p1 = Math.min(25, (oiEff >= 0.3 && oiEff <= 14 ? 17 : (oiEff > 0 ? 12 : 4)) + (oiEff >= 1.8 ? 5 : 0) + (oiTr4h >= 2.0 ? 3 : 0));
-      var p2 = Math.min(25, (lsrTr5 < -0.25 ? 18 : (lsrTr5 <= 0.12 ? 12 : 6)) + (lsrTr5 < -2.0 ? 4 : 0) + (lsr5 < 1.35 ? 3 : 0));
-      var p3 = Math.min(25, (maxTl >= 2 ? 11 : (tl1 >= 1 ? 8 : 5)) + (tpsRatio >= 1.35 ? 10 : (tpsRatio >= 1.15 ? 7 : 3)) + (tps1 > tps5 ? 4 : 0));
-      var p4 = Math.min(25, (eb5 > 0 && eb5 <= 6.5 ? 12 : (eb5 > 0 ? 8 : 5)) + (flipped || (eb1 > eb5 && eb5 < 2.5) ? 7 : 0) + (eb1h > 0 ? 6 : 0));
-      var score4P = Math.round(p1 + p2 + p3 + p4);
+      var botPerm = isSubBotPermitted(subBotId, btcRegime, enabledBots);
 
-      // Penalidade de clímax tardio para que moedas começando a andar ganhem das já esticadas
-      var lateStretchPenalty = (rsi5 > 64 ? (rsi5 - 64) * 3 : 0) + (eb5 > 7.5 ? 6 : 0);
+      // 1) Falso Movimento = Esticou forte SEM nenhuma caixa 15m/1h/4h no eAssets (vela solta no vácuo!)
+      var isNoCauseSpikeTrap = !hasSolidCause && (rsi5 > 71 || rsi15 > 72 || exp5 >= 10.5 || chg1d >= 28);
+      // 2) Exaustão Extrema Real (mesmo c/ caixa, se RSI já bateu >= 78 nos dois TFs ou Funding estourou)
+      var isExtremeClimaxTrap = (rsi5 >= 78 && rsi15 >= 76) || (funding >= 0.00045) || (lsr5 >= 2.05 && lsrTr5 > 0.40 && oiEff < 0.4);
 
-      // 4) COMPLEMENTO DE CONFLUÊNCIA (20% NO TOP 10 + DESEMPATE DECISIVO P/ PROMOVER AO TOP 5)
-      var oiSeries = Array.isArray(c['oi:5m']) ? c['oi:5m'] : [], oiJumpPct = 0;
-      if (oiSeries.length >= 3) {
-        var oOld = num(oiSeries[oiSeries.length - 3], 0), oNew = num(oiSeries[oiSeries.length - 1], 0);
-        if (oOld > 0) oiJumpPct = Number((((oNew - oOld) / oOld) * 100).toFixed(1));
+      if (!botPerm.ok || isNoCauseSpikeTrap || isExtremeClimaxTrap) {
+        falseMoveVetos++;
+        return;
       }
-      var isGoQueue = !inC3 && (oiJumpPct >= 6.0 || (oiEff >= 4.0 && lsrTr5 <= 0 && maxRng >= 3));
-      var isAlphaLeader = (eb5 > 1.0 && eb15 > 0.8 && eb1h > 1.0);
-      var isBigMoney = (oiEff >= 2.0 && lsrTr5 <= -0.3 && tpsRatio >= 1.25);
 
+      // PONTUAÇÃO DO TRIDENTE EXPLÍCITO + CAUSA MTF eASSETS (0–99)
+      // Pilar Tridente 1 — Robôs HFT (0 a 28 pts)
+      var scHft = Math.min(28,
+        (tpsRatio >= 3.0 ? 18 : tpsRatio >= 2.0 ? 15 : tpsRatio >= 1.5 ? 12 : tpsRatio >= 1.2 ? 8 : 4) +
+        (maxTl >= 3 ? 10 : maxTl === 2 ? 8 : maxTl === 1 ? 5 : (tps1 >= 12 ? 4 : 0))
+      );
+      // Pilar Tridente 2 — Open Interest Entrando (0 a 28 pts)
+      var scOi = Math.min(28,
+        (oiEff >= 5.0 ? 20 : oiEff >= 2.0 ? 17 : oiEff >= 0.6 ? 13 : 9) +
+        (oiTr4h >= 4.0 ? 8 : oiTr4h >= 1.5 ? 5 : 0)
+      );
+      // Pilar Tridente 3 — Força vs BTC (0 a 24 pts — SEM penalizar EXP_BTC forte como +27.5 da POWER!)
+      var scBtc = Math.min(24,
+        (eb5 >= 8.0 ? 14 : eb5 >= 3.0 ? 12 : eb5 >= 0.8 ? 9 : 6) +
+        (eb1h >= 2.0 ? 6 : eb1h > 0 ? 4 : 0) +
+        (eb4h > 0 || flipped ? 4 : 0)
+      );
+      var triadScore = scHft + scOi + scBtc; // Máx 80 pts puros do Tridente
+
+      // Bônus Causa MTF eAssets (1º Tiro + Acumulação 15m / 1h / 4h) + Fase do LSR
+      var mtfCauseBonus =
+        (accum.r4h >= 4 ? 14 : accum.r4h === 3 ? 11 : 0) +
+        (accum.r1h >= 4 ? 12 : accum.r1h === 3 ? 9 : 0) +
+        (accum.r15 >= 4 ? 10 : accum.r15 === 3 ? 7 : 0) +
+        (!accum.hasHtfAccum && accum.r5 >= 4 ? 5 : 0);
+      mtfCauseBonus = Math.min(18, mtfCauseBonus + (hadFirstShot && accum.hasHtfAccum ? 4 : 0));
+
+      // LSR Fase 2 (Squeeze já caindo) soma bônus; LSR Fase 1 (Pré-LTB neutro) NÃO perde pontos!
+      var lsrSqueezeActive = Boolean(lsrTr5 < -0.20 || (lsr5 < 1.32 && lsrTr5 <= 0.05));
+      var lsrPhaseBonus = lsrSqueezeActive ? 9 : (lsrTr5 <= 0.15 ? 4 : 0);
+
+      // Garante fusão com o Antigo Painel: pega o melhor entre o Tridente+MTF e o Classic4P!
+      var rawCombined = Math.max(triadScore + mtfCauseBonus * 0.75 + lsrPhaseBonus * 0.6, classic4P * 0.92 + mtfCauseBonus * 0.6);
+      var extraAlphaC3 = (alphaInfo.isAlpha ? (alphaInfo.isPerpOnly ? 5 : 3) : 0) + (inC3 ? 5 : (inC2 ? 2 : 0));
+      var ensembleScore = Math.round(clamp(rawCombined + extraAlphaC3, 28, 99));
+
+      // Potencial Assimétrico p/ promover do Top 10 ao Top 5 (prioriza Acumulação 1h/4h/15m + Tridente + Alpha)
+      var asymmetryPotential = ensembleScore +
+        (accum.hasHtfAccum && hadFirstShot ? 12 : (accum.hasHtfAccum ? 8 : 0)) +
+        (alphaInfo.isAlpha ? (alphaInfo.isPerpOnly ? 11 : 8) : 0) +
+        (inC3 ? 7 : 0) +
+        (lsrSqueezeActive ? 5 : 0);
+
+      var lsrStageLabel = lsrSqueezeActive ? '🧲 LSR↓ Squeeze' : '⚡ Pré-Break LTB (HFT+OI)';
       var lenses = [];
       if (alphaInfo.isAlpha) lenses.push(alphaInfo.badge);
-      if (flipped) lenses.push('⏰ Viraram');
-      if (cooled) lenses.push('🌱 Incubadora');
-      if (isReload) lenses.push('〰 Reload');
-      if (isAlphaLeader) lenses.push('✦ Forte BTC');
-      if (isBigMoney) lenses.push('🐋 Baleias');
-      if (maxRng >= 4) lenses.push('📦 R' + maxRng);
-
-      var confluenceBonus =
-        (alphaInfo.isAlpha ? (alphaInfo.isPerpOnly ? 7 : 5) : 0) +
-        (inC3 ? 6 : (inC2 ? 3 : 0)) +
-        (isGoQueue ? 4 : 0) +
-        (flipped ? 5 : 0) +
-        (maxRng >= 4 ? 4 : (maxRng === 3 ? 2 : 0)) +
-        (stg === 3 ? 5 : 0);
-
-      var ensembleScore = Math.round(clamp((score4P * 0.80) + confluenceBonus - lateStretchPenalty, 25, 99));
-
-      // Índice de Potencial Assimétrico: decide quem entre as Top 10 sobe para as Top 5 nas Engines
-      var asymmetryPotential = ensembleScore +
-        (alphaInfo.isAlpha ? (alphaInfo.isPerpOnly ? 14 : 10) : 0) +
-        (inC3 ? 8 : 0) +
-        (maxRng >= 4 ? 7 : (maxRng === 3 ? 4 : 0)) +
-        (flipped ? 6 : 0) +
-        (lsrTr5 < -0.3 ? 5 : 0) -
-        (rsi5 > 63 ? 8 : 0);
+      if (accum.label !== 'Sem Caixa MTF') lenses.push(accum.label);
+      lenses.push(lsrStageLabel);
+      if (hadFirstShot && accum.hasHtfAccum) lenses.push('🎯 Tiro1+Base');
+      if (flipped) lenses.push('⏰ Virou BTC');
 
       var preEngine = 'E1_BOX_IGNITION';
-      if (maxRng >= 3 && (stg === 3 || tpsRatio >= 1.22)) preEngine = 'E1_BOX_IGNITION';
-      else if (cooled || isReload) preEngine = 'E2_RELOAD_INCUBATOR';
-      else if (flipped || rsi5 <= 48) preEngine = 'E3_SWEEP_LTB';
+      if (accum.hasHtfAccum && tpsRatio >= 1.30) preEngine = 'E1_BOX_IGNITION';
+      else if (hadFirstShot && (cooled || isReload)) preEngine = 'E2_RELOAD_INCUBATOR';
+      else preEngine = 'E3_SWEEP_LTB';
 
       approvedPool.push({
         symbol: sym, shortSym: shortSym(sym), price: price, chg1d: Number(chg1d.toFixed(1)),
-        oiUsd: oiUsd, oiEff: Number(oiEff.toFixed(2)), oiJumpPct: oiJumpPct,
-        lsr5: Number(lsr5.toFixed(2)), lsrTr5: Number(lsrTr5.toFixed(2)),
+        oiUsd: oiUsd, oiEff: Number(oiEff.toFixed(2)), oiTr4h: Number(oiTr4h.toFixed(1)),
+        lsr5: Number(lsr5.toFixed(2)), lsrTr5: Number(lsrTr5.toFixed(2)), lsrSqueezeActive: lsrSqueezeActive, lsrStageLabel: lsrStageLabel,
         tps1: Number(tps1.toFixed(1)), tpsRatio: tpsRatio, maxTl: maxTl,
         exp5: Number(exp5.toFixed(1)), eb5: Number(eb5.toFixed(1)), eb1h: Number(eb1h.toFixed(1)), eb4h: Number(eb4h.toFixed(1)),
-        rsi5: rsi5, rsi15: rsi15, maxRng: maxRng, stg: stg,
-        pillars: { p1: p1, p2: p2, p3: p3, p4: p4 }, score4P: score4P,
-        curTier: curTier, inC3: inC3, isGoQueue: isGoQueue,
+        rsi5: rsi5, rsi15: rsi15, maxRng: accum.maxRng, accum: accum, hadFirstShot: hadFirstShot, hasSolidCause: hasSolidCause, stg: stg,
+        classic4P: classic4P, triadScore: triadScore,
+        curTier: curTier, inC3: inC3,
         isBinanceAlpha: alphaInfo.isAlpha, isPerpOnly: Boolean(alphaInfo.isPerpOnly), alphaBadge: alphaInfo.badge,
         lenses: lenses, flipped: flipped, cooled: cooled, isReload: isReload,
         subBotId: subBotId, preEngine: preEngine, funding: funding,
@@ -589,13 +632,11 @@
 
     state.prevEb5Map = nextPrevEb; lsSet(LS_PREV_EB5_KEY, nextPrevEb);
 
-    // Top 10 ordenado pela força dos 4 Pilares Cinéticos + Confluência
     approvedPool.sort(function (a, b) {
-      return (b.ensembleScore - a.ensembleScore) || (b.score4P - a.score4P) || (b.asymmetryPotential - a.asymmetryPotential);
+      return (b.ensembleScore - a.ensembleScore) || (b.triadScore - a.triadScore) || (b.classic4P - a.classic4P);
     });
     var top10 = approvedPool.slice(0, 10);
 
-    // Top 5 promovido do Top 10 pelo maior Potencial Assimétrico (Alpha / C3 / Caixa R3-R5 / Virada)
     var top5Seed = top10.slice().sort(function (a, b) {
       return (b.asymmetryPotential - a.asymmetryPotential) || (b.ensembleScore - a.ensembleScore);
     }).slice(0, 5);
@@ -603,15 +644,17 @@
     state.universeCount = totalAlts;
     state.alphaActiveInUniverse = alphaInUniverse;
     state.nonAlphaSkippedCount = nonAlphaSkipped;
-    state.kineticPassCount = kineticPassed;
-    state.shieldVetoCount = vetoCount;
+    state.triadAliveCount = triadAliveCnt;
+    state.mtfCauseCount = mtfCauseCnt;
+    state.falseMoveVetoCount = falseMoveVetos;
     state.top10 = top10;
 
     return { universeCount: totalAlts, top10: top10, top5Seed: top5Seed, btcRegime: btcRegime };
   }
 
   /* =========================================================================
-   * AUDITORIA DE CANDLES & ROTEADOR PARALELO DAS 3 ENGINES (TOP 5)
+   * 4. AUDITORIA DE CANDLES & ROTEADOR PARALELO DAS 3 ENGINES (TOP 5)
+   *    Ancora Base na Caixa MTF / EMA21 (cura falso 4.3 ATR) + Gatilho Pré-LSR!
    * ========================================================================= */
   async function fetchKlinesCached(sym, tf, limit) {
     if (typeof fetch !== 'function') return [];
@@ -648,7 +691,10 @@
     var sym = candidate.symbol, tf = tfOverride || state.tf || '15m', cacheKey = sym + ':' + tf;
     var cached = top5AuditCache.get(cacheKey);
     if (cached && (Date.now() - cached.ts) < 22000) {
-      return Object.assign({}, cached.data, { ensembleScore: candidate.ensembleScore, curTier: candidate.curTier, inC3: candidate.inC3, isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge });
+      return Object.assign({}, cached.data, {
+        ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
+        curTier: candidate.curTier, inC3: candidate.inC3, isBinanceAlpha: candidate.isBinanceAlpha
+      });
     }
 
     var klinePack = await Promise.all([
@@ -659,14 +705,17 @@
     if (!candlesTf || candlesTf.length < 45) {
       return {
         symbol: sym, shortSym: candidate.shortSym, tf: tf, price: candidate.price,
-        isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
+        isBinanceAlpha: candidate.isBinanceAlpha, accumLabel: candidate.accum.label,
         chosenEngine: ENGINE_CATALOG[candidate.preEngine] || ENGINE_CATALOG.E1_BOX_IGNITION,
         scores: { E1: 60, E2: 55, E3: 50 }, readyToEnter: false, reason: 'Aguardando candles da corretora', candidate: candidate
       };
     }
 
     var closedIdx = candlesTf.length - 2, closedBar = candlesTf[closedIdx], liveBar = candlesTf[candlesTf.length - 1], curPx = liveBar.close || candidate.price;
-    var ema29 = calcEmaSeries(candlesTf.map(function (b) { return b.close; }), 29)[closedIdx] || closedBar.close;
+    var closes = candlesTf.map(function (b) { return b.close; });
+    var ema9 = calcEmaSeries(closes, 9)[closedIdx] || closedBar.close;
+    var ema21 = calcEmaSeries(closes, 21)[closedIdx] || closedBar.close;
+    var ema29 = calcEmaSeries(closes, 29)[closedIdx] || closedBar.close;
     var distEma29Pct = ema29 > 0 ? Number((((curPx - ema29) / ema29) * 100).toFixed(2)) : 0;
     var atr = calcAtr14(candlesTf, closedIdx) || (curPx * 0.012);
     var atrPct = curPx > 0 ? Number(((atr / curPx) * 100).toFixed(2)) : 1.0;
@@ -695,47 +744,85 @@
       try { var phRes = root.EncryptosPhasesF1F6.evaluateCoinPhases({ symbol: sym, coinEas: candidate.rawCoin, candles5m: tf === '5m' ? candlesTf : null, candles15m: tf === '15m' ? candlesTf : null, candles1h: c1h, candles4h: c4h }); if (phRes && phRes.highestPhase) phaseInfo = phRes; } catch (_) {}
     }
 
-    var ltbTf = { brokenLtb: false, ltb: null }, ltb1h = { brokenLtb: false, ltb: null };
+    var ltbTf = { brokenLtb: false, ltb: null }, ltb1h = { brokenLtb: false, ltb: null }, ltb4h = { brokenLtb: false, ltb: null };
     if (root && root.EncryptosTrendlinesLtb && typeof root.EncryptosTrendlinesLtb.computeAutoTrendlines === 'function') {
       try {
         var rTf = root.EncryptosTrendlinesLtb.computeAutoTrendlines(candlesTf, tf, { strictBacktest: true });
         if (rTf) ltbTf = { brokenLtb: Boolean(rTf.brokenLtb || (rTf.ltb && rTf.ltb.broken)), ltb: rTf.ltb || null };
         if (c1h.length >= 20) { var r1h = root.EncryptosTrendlinesLtb.computeAutoTrendlines(c1h, '1h', { strictBacktest: true }); if (r1h) ltb1h = { brokenLtb: Boolean(r1h.brokenLtb || (r1h.ltb && r1h.ltb.broken)), ltb: r1h.ltb || null }; }
+        if (c4h.length >= 20) { var r4h = root.EncryptosTrendlinesLtb.computeAutoTrendlines(c4h, '4h', { strictBacktest: true }); if (r4h) ltb4h = { brokenLtb: Boolean(r4h.brokenLtb || (r4h.ltb && r4h.ltb.broken)), ltb: r4h.ltb || null }; }
       } catch (_) {}
     }
-    var anyLtbBroken = Boolean(ltbTf.brokenLtb || ltb1h.brokenLtb);
+    var anyLtbBroken = Boolean(ltbTf.brokenLtb || ltb1h.brokenLtb || ltb4h.brokenLtb);
 
     var plan4h = null;
     if (root && root.EncryptosCuradoriaC1C3 && typeof root.EncryptosCuradoriaC1C3.computePlan4hFromCandles === 'function' && c4h.length >= 24) {
       try { plan4h = root.EncryptosCuradoriaC1C3.computePlan4hFromCandles(sym, c4h); } catch (_) {}
     }
 
-    var baseMaxEmaDist = candidate.isBinanceAlpha ? 4.4 : 3.8;
-    var maxAllowedEmaDist = phaseInfo.highestPhase === 'F4' ? (baseMaxEmaDist + 1.0) : baseMaxEmaDist;
+    // BASE DINÂMICA EM ACUMULAÇÃO MTF / LTA (Cura o erro de "Base: 4.3 ATR" da POWERUSDT!):
+    // Se a moeda tem Acumulação 15m/1h/4h e Tridente ativo, a base real é a prateleira recente (6 velas / EMA21), não o fundo antigo de 20 velas atrás!
+    var win6 = candlesTf.slice(Math.max(0, closedIdx - 5), closedIdx + 1);
+    var win16 = candlesTf.slice(Math.max(0, closedIdx - 15), closedIdx + 1);
+    var shelfLow6 = Math.min.apply(null, win6.map(function (b) { return b.low; }));
+    var low16 = Math.min.apply(null, win16.map(function (b) { return b.low; }));
+    var prevBoxHigh = Math.max.apply(null, candlesTf.slice(Math.max(0, closedIdx - 12), closedIdx).map(function (b) { return b.high; }));
+
+    var boxHigh = Number((fClosed && fClosed.decisionBoxHigh) || prevBoxHigh);
+    var boxLow = candidate.hasSolidCause && ema9 >= ema21 * 0.997
+      ? Math.max(shelfLow6, Math.min(ema21, Number((fClosed && fClosed.decisionBoxLow) || shelfLow6)))
+      : Number((fClosed && fClosed.decisionBoxLow) || low16);
+    var effDistBaseAtr = Number((Math.max(0, curPx - Math.max(boxLow, ema21)) / Math.max(1e-9, atr)).toFixed(2));
+
+    // Margem elástica quando sai de Acumulação 15m/1h/4h com Tridente forte (HFT + OI↑ + BTC↑)
+    var maxAllowedEmaDist = (candidate.accum.hasHtfAccum ? 6.2 : 4.2) + (candidate.isBinanceAlpha ? 0.8 : 0);
     var candleShieldVeto = null;
-    if (distEma29Pct > maxAllowedEmaDist) candleShieldVeto = 'Esticada (' + fmtSigned(distEma29Pct, 2, '%') + ' da EMA29)';
-    else if (upperWickPct > 42 && liveBar.close <= closedBar.high) candleShieldVeto = 'Pavio de Trap (' + upperWickPct + '% > 42%)';
+    if (distEma29Pct > maxAllowedEmaDist && effDistBaseAtr > 3.2) {
+      candleShieldVeto = 'Esticada s/ reteste (' + fmtSigned(distEma29Pct, 2, '%') + ' da EMA29)';
+    } else if (upperWickPct > 44 && liveBar.close < closedBar.close) {
+      candleShieldVeto = 'Pavio de Rejeição (' + upperWickPct + '% > 44%)';
+    }
 
-    var win20 = candlesTf.slice(Math.max(0, closedIdx - 19), closedIdx + 1);
-    var low20 = Math.min.apply(null, win20.map(function (b) { return b.low; }));
-    var high20 = Math.max.apply(null, win20.map(function (b) { return b.high; }));
-    var boxHigh = Number((fClosed && fClosed.decisionBoxHigh) || high20), boxLow = Number((fClosed && fClosed.decisionBoxLow) || low20);
-    var coiled = Boolean((fClosed && fClosed.coiledFuel) || (fLive && fLive.coiledFuel) || candidate.maxRng >= 3);
-    var releaseNow = Boolean((fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp)) || (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp)) || (coiled && curPx > boxHigh && closedBar.open <= boxHigh * 1.006));
     var hftJump = Math.max(candidate.tpsRatio, Number((fClosed && fClosed.tpsJumpRatio) || 1), Number((fLive && fLive.tpsJumpRatio) || 1));
+    var triadPowerConfirmed = Boolean(candidate.oiEff > 0.15 && candidate.eb5 > 0 && (hftJump >= 1.22 || candidate.maxTl >= 1));
 
-    var scoreE1 = clamp(Math.round(35 + (coiled ? 20 : 0) + (candidate.maxRng >= 4 ? 12 : (candidate.maxRng === 3 ? 6 : 0)) + (releaseNow ? 20 : 0) + (candidate.oiEff >= 0.8 ? 8 : 4) + (candidate.lsrTr5 <= 0 ? 6 : 0) + (hftJump >= 1.25 ? 8 : 0) - (distEma29Pct > 3.2 ? 12 : 0)), 15, 99);
-    var triggerE1 = Boolean(!candleShieldVeto && coiled && (releaseNow || (candidate.stg === 3 && closedBar.close > closedBar.open && closedTaker >= 1.05)) && (hftJump >= 1.18 || candidate.maxTl >= 1));
+    // -> ENGINE 1: Saída de Acumulação MTF eAssets (15m / 1h / 4h R3-R5) + Tridente (mesmo antes do LSR cair!)
+    var releaseNow = Boolean(
+      (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp)) ||
+      (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp)) ||
+      (candidate.hasSolidCause && (curPx >= boxHigh * 0.999 || closedBar.close > closedBar.open) && effDistBaseAtr <= 2.4)
+    );
+    var scoreE1 = clamp(Math.round(
+      36 + (candidate.accum.hasHtfAccum ? 22 : (candidate.hasSolidCause ? 14 : 0)) +
+      (releaseNow ? 18 : 0) + (triadPowerConfirmed ? 14 : 0) +
+      (candidate.lsrSqueezeActive ? 7 : 3) + (hftJump >= 1.6 ? 6 : 0)
+    ), 15, 99);
+    var triggerE1 = Boolean(!candleShieldVeto && candidate.hasSolidCause && triadPowerConfirmed && releaseNow && (closedTaker >= 1.04 || liveBar.close > closedBar.close));
 
-    var nearEma29 = distEma29Pct >= -1.6 && distEma29Pct <= 2.4;
-    var htfBull = candidate.eb1h > 0.5 || candidate.eb4h > 0.8 || Boolean(plan4h && plan4h.aboveEma46);
-    var reloadSignal = Boolean((fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) || (nearEma29 && closedBar.close > closedBar.open && curPx >= ema29 * 0.998 && (closedTaker >= 1.05 || candidate.oiEff >= 0.4)));
-    var scoreE2 = clamp(Math.round(34 + (htfBull ? 18 : 0) + (candidate.cooled || candidate.isReload ? 16 : 0) + (nearEma29 ? 14 : 0) + (plan4h && plan4h.hasHigherLow ? 9 : 0) + (candidate.inC3 ? 8 : 4) + (reloadSignal ? 10 : 0)), 15, 99);
-    var triggerE2 = Boolean(!candleShieldVeto && htfBull && (candidate.cooled || candidate.isReload || ['F3', 'F4'].indexOf(phaseInfo.highestPhase) !== -1) && reloadSignal && candidate.rsi5 <= 64);
+    // -> ENGINE 2: Reload Pós-1º Tiro (Moeda deu tiro, acumulou perto da EMA21/EMA29 ou 4H EMA46 e religou HFT+OI)
+    var nearDynamicEmas = distEma29Pct >= -1.8 && distEma29Pct <= 3.2;
+    var reloadSignal = Boolean(
+      (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
+      (candidate.hadFirstShot && nearDynamicEmas && (closedBar.close > closedBar.open || liveBar.close > liveBar.open) && curPx >= ema21 * 0.998)
+    );
+    var scoreE2 = clamp(Math.round(
+      34 + (candidate.hadFirstShot ? 18 : 0) + (nearDynamicEmas ? 15 : 0) +
+      (candidate.accum.hasHtfAccum ? 12 : 0) + (plan4h && plan4h.hasHigherLow ? 8 : 0) +
+      (reloadSignal ? 12 : 0)
+    ), 15, 99);
+    var triggerE2 = Boolean(!candleShieldVeto && candidate.hadFirstShot && triadPowerConfirmed && reloadSignal);
 
-    var springSweep = Boolean((fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) || (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) || (lowerWickPct >= 26 && closedBar.close > closedBar.open && closedBar.low <= boxLow * 1.002 && curPx > boxLow));
-    var scoreE3 = clamp(Math.round(32 + (springSweep ? 26 : 0) + (anyLtbBroken ? 24 : 0) + (candidate.flipped ? 12 : 0) + (candidate.lsrTr5 < -0.3 ? 8 : 0) + (closedTaker >= 1.08 ? 7 : 0)), 15, 99);
-    var triggerE3 = Boolean(!candleShieldVeto && (springSweep || (anyLtbBroken && (candidate.eb5 > 0 || candidate.flipped))) && (closedTaker >= 1.05 || candidate.oiEff > 0));
+    // -> ENGINE 3: Rompimento Causal de LTB (15m/1h/4h) ou Spring Sweep c/ Tridente (Caso exato POWERUSDT!)
+    var springSweep = Boolean(
+      (fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) ||
+      (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) ||
+      (lowerWickPct >= 25 && closedBar.close > closedBar.open && curPx > shelfLow6)
+    );
+    var scoreE3 = clamp(Math.round(
+      35 + (anyLtbBroken ? 26 : 0) + (springSweep ? 20 : 0) +
+      (triadPowerConfirmed ? 14 : 0) + (candidate.lsrSqueezeActive ? 6 : 3)
+    ), 15, 99);
+    var triggerE3 = Boolean(!candleShieldVeto && triadPowerConfirmed && (anyLtbBroken || springSweep));
 
     var candidatesE = [
       { key: 'E1_BOX_IGNITION', score: scoreE1, triggered: triggerE1 },
@@ -745,22 +832,21 @@
     candidatesE.sort(function (a, b) { return a.triggered !== b.triggered ? (a.triggered ? -1 : 1) : (b.score - a.score); });
     var winner = candidatesE[0], chosenMeta = ENGINE_CATALOG[winner.key];
 
-    var entry = curPx, rawStop = boxLow - atr * 0.20;
-    if (winner.key === 'E2_RELOAD_INCUBATOR') rawStop = Math.max(entry * 0.968, Math.min(ema29 - atr * 0.85, (plan4h && plan4h.stopPx && plan4h.stopPx < entry) ? plan4h.stopPx : low20));
-    else if (winner.key === 'E3_SWEEP_LTB') { var swLow = Math.min(closedBar.low, liveBar.low) - atr * 0.18; rawStop = swLow < entry ? swLow : (low20 - atr * 0.15); }
-
-    var stopDist = clamp(Math.abs(entry - rawStop), entry * 0.008, entry * (candidate.isBinanceAlpha ? 0.034 : 0.030));
+    var entry = curPx;
+    var structStopBase = Math.min(shelfLow6, ema21) - atr * 0.22;
+    if (winner.key === 'E3_SWEEP_LTB') structStopBase = Math.min(closedBar.low, liveBar.low) - atr * 0.20;
+    var stopDist = clamp(Math.abs(entry - structStopBase), entry * 0.008, entry * (candidate.isBinanceAlpha ? 0.035 : 0.030));
     var stop = Number((entry - stopDist).toPrecision(8));
     var beMoveFrac = Math.max(0.012 + ROUNDTRIP_COST, Math.min(0.024, (atrPct / 100) * 1.15 + ROUNDTRIP_COST));
     var bePx = Number((entry * (1 + beMoveFrac)).toPrecision(8));
     var liq1 = Number((entry + stopDist * 1.70 + entry * ROUNDTRIP_COST).toPrecision(8));
-    var target = Number((entry + stopDist * (candidate.isBinanceAlpha ? 5.5 : 4.6)).toPrecision(8));
+    var target = Number((entry + stopDist * (candidate.isBinanceAlpha || candidate.accum.r1h >= 4 || candidate.accum.r4h >= 3 ? 5.6 : 4.6)).toPrecision(8));
 
     var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym], corridorRR = null;
     if (liqSnap && liqSnap.ok && liqSnap.nearestAskWall && liqSnap.nearestAskWall.distPct > 0) {
       var netRoom = Math.max(0, liqSnap.nearestAskWall.distPct - 0.15), effRiskPct = (stopDist / entry) * 100 + 0.15;
       corridorRR = Number((netRoom / Math.max(0.25, effRiskPct)).toFixed(2));
-      if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 45000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
+      if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
     }
 
     var readyToEnter = Boolean(winner.triggered && !candleShieldVeto);
@@ -769,22 +855,24 @@
     var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * 0.005) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
     var qtyFmt = entry >= 100 ? Number(rawQty.toFixed(3)) : (entry >= 1 ? Number(rawQty.toFixed(2)) : Math.round(rawQty));
 
+    var ltbTag = ltb4h.brokenLtb ? 'LTB 4H' : (ltb1h.brokenLtb ? 'LTB 1H' : (ltbTf.brokenLtb ? ('LTB ' + tf) : 'LTB'));
     var reason = !readyToEnter
       ? (candleShieldVeto ? ('🛡️ Escudo: ' + candleShieldVeto)
-        : winner.key === 'E1_BOX_IGNITION' ? ('Armada na Caixa: rompe em $' + fmtPx(boxHigh) + ' c/ fluxo')
-        : winner.key === 'E2_RELOAD_INCUBATOR' ? ('Armada em Reload: sobre EMA29 ($' + fmtPx(ema29) + ')')
-        : ('Armada p/ Sweep/LTB: base $' + fmtPx(boxLow)))
-      : (winner.key === 'E1_BOX_IGNITION' ? ('Rompeu Caixa R' + Math.max(3, candidate.maxRng) + ' c/ OI↑ + HFT ' + hftJump.toFixed(1) + 'x')
-        : winner.key === 'E2_RELOAD_INCUBATOR' ? ('Reload EMA29 (' + fmtSigned(distEma29Pct, 2, '%') + ') c/ 1h/4h positivo')
-        : (springSweep ? ('Spring / Limpeza de fundo c/ Taker ' + closedTaker + 'x') : 'Rompimento causal de LTB + virada BTC'));
+        : ('Tridente ativo (' + candidate.accum.label + ') · Armada p/ romper $' + fmtPx(boxHigh)))
+      : (winner.key === 'E1_BOX_IGNITION'
+        ? (candidate.accum.label + ' ➔ Ignição HFT ' + hftJump.toFixed(1) + 'x + OI ' + fmtSigned(candidate.oiEff, 1) + ' (' + candidate.lsrStageLabel + ')')
+        : winner.key === 'E2_RELOAD_INCUBATOR'
+          ? ('1º Tiro + Reload sobre EMA21/29 (' + candidate.accum.label + ') c/ OI↑ + HFT ' + hftJump.toFixed(1) + 'x')
+          : (anyLtbBroken ? ('↑ Rompeu ' + ltbTag + ' c/ Tridente HFT ' + hftJump.toFixed(1) + 'x + OI↑ (' + candidate.lsrStageLabel + ')') : ('Spring na base ' + candidate.accum.label + ' c/ Taker ' + closedTaker + 'x')));
 
     var auditedObj = {
       symbol: sym, shortSym: candidate.shortSym, tf: tf, price: curPx, chg1d: candidate.chg1d,
       subBotId: candidate.subBotId, curTier: candidate.curTier, inC3: candidate.inC3,
       isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
-      lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, score4P: candidate.score4P,
-      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct,
-      oiEff: candidate.oiEff, lsrTr5: candidate.lsrTr5, tpsRatio: hftJump, closedTaker: closedTaker,
+      accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
+      lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
+      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr,
+      oiEff: candidate.oiEff, eb5: candidate.eb5, lsrTr5: candidate.lsrTr5, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason,
       plan: {
@@ -831,7 +919,7 @@
     state.onlyBinanceAlpha = !state.onlyBinanceAlpha; savePrefs();
     fbJson('telegram_cloud_config', 'PATCH', { onlyBinanceAlpha: state.onlyBinanceAlpha, updatedAt: Date.now() });
     evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true);
-    toast(state.onlyBinanceAlpha ? '🟡 SÓ BINANCE ALPHA ATIVO (Funil + Bot Nuvem travados em Alpha)!' : '🌐 Todas as Altcoins com 4 Pilares Vivos ativas.', state.onlyBinanceAlpha ? 'warn' : 'ok');
+    toast(state.onlyBinanceAlpha ? '🟡 SÓ BINANCE ALPHA ATIVO (Funil + Bot Nuvem travados em Alpha)!' : '🌐 Todas as Altcoins com Tridente + Base MTF ativas.', state.onlyBinanceAlpha ? 'warn' : 'ok');
   }
 
   function toggleManualAlphaTag(sym) {
@@ -850,7 +938,7 @@
       liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target,
       leverage: 10, stopMode: 'STRUCTURAL', beTriggerPct: 12, qty: p.qty, oiTrend: auditedItem.oiEff,
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),
-      strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.subBotId + ' · ' + auditedItem.curTier + alphaTag + ')',
+      strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.accumLabel + alphaTag + ')',
       ts: Date.now()
     };
     lsSet(PENDING_ORDER_KEY, orderPayload);
@@ -912,7 +1000,7 @@
       '.eq-se-btn.is-alpha{background:rgba(245,158,11,.18);color:#fbbf24;border-color:rgba(245,158,11,.65);font-weight:800}' +
       '.eq-se-alphabadge{padding:1px 5px;border-radius:5px;background:rgba(245,158,11,.15);border:1px solid rgba(245,158,11,.55);color:#fbbf24;font-size:9px;font-weight:800;white-space:nowrap}' +
       '.eq-se-gchip{padding:4px 8px;border-radius:8px;font-size:10px;font-weight:700;border:1px solid #27272f;background:#0c0c0e;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}' +
-      '.eq-se-top10-pill{min-width:176px;background:#070709;border:1px solid #232329;border-radius:12px;padding:8px 10px;cursor:pointer}' +
+      '.eq-se-top10-pill{min-width:188px;background:#070709;border:1px solid #232329;border-radius:12px;padding:8px 10px;cursor:pointer}' +
       '.eq-se-card5{background:#060608;border:1px solid #26262e;border-radius:15px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;gap:9px}' +
       '.eq-se-card5.is-ready{border-color:rgba(0,255,136,.6);box-shadow:0 0 22px rgba(0,255,136,.09)}' +
       '.eq-se-ebar{height:5px;border-radius:99px;background:#18181e;overflow:hidden}';
@@ -947,7 +1035,7 @@
     var top10Html = state.top10.length
       ? '<div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;" class="clean-scroll">' +
           state.top10.map(function (c, idx) {
-            var isTop5 = idx < 5, eMeta = ENGINE_CATALOG[c.preEngine] || ENGINE_CATALOG.E1_BOX_IGNITION;
+            var isTop5 = idx < 5;
             var tierCol = c.curTier === 'C3' ? '#00ff88' : (c.curTier === 'C2' ? '#38bdf8' : '#a1a1aa');
             return '<div data-se-pick-sym="' + esc(c.symbol) + '" class="eq-se-top10-pill" style="' + (isTop5 ? 'border-color:rgba(0,255,136,.38);' : '') + '">' +
               '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;">' +
@@ -960,28 +1048,29 @@
                 '<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ' + scoreBadgeClass(c.ensembleScore) + '">' + c.ensembleScore + '</span>' +
               '</div>' +
               '<div style="display:flex;justify-content:space-between;font-size:9.5px;color:#8a8a95;margin-top:4px;">' +
-                '<span>4P:<strong style="color:#fff;">' + c.score4P + '</strong> · OI ' + fmtSigned(c.oiEff, 1) + '</span>' +
-                '<span class="' + (c.eb5 > 0 ? 'sem-good' : 'sem-neutral') + '">BTC ' + fmtSigned(c.eb5, 1) + '</span>' +
+                '<span>HFT <strong style="color:#fff;">' + c.tpsRatio + 'x</strong> · OI <strong class="sem-good">' + fmtSigned(c.oiEff, 1) + '</strong></span>' +
+                '<span class="sem-great">BTC ' + fmtSigned(c.eb5, 1) + '</span>' +
               '</div>' +
-              '<div style="font-size:9px;color:#a1a1aa;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' +
-                eMeta.icon + ' ' + c.tps1.toFixed(0) + '/s (' + c.tpsRatio + 'x) · LSR ' + fmtSigned(c.lsrTr5, 1) +
+              '<div style="display:flex;justify-content:space-between;font-size:9px;color:#d4d4d8;margin-top:3px;">' +
+                '<span>' + esc(c.accum.label) + '</span>' +
+                '<span style="color:#8a8a95;">Ant:' + c.classic4P + '</span>' +
               '</div></div>';
           }).join('') + '</div>'
       : '<div style="padding:12px;border-radius:12px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
-          (state.onlyBinanceAlpha ? 'Nenhuma moeda 🟡 Binance Alpha com OI↑ + TPS↑ + TrendUp ativa neste segundo.' : 'Aguardando moedas com OI↑ + TPS↑ + Força BTC ligarem na raiz...') + '</div>';
+          (state.onlyBinanceAlpha ? 'Nenhuma moeda 🟡 Binance Alpha com Tridente (HFT + OI↑ + Forte vs BTC) ativa neste segundo.' : 'Aguardando moedas com Tridente (HFT + OI↑ + Forte vs BTC) + Acumulação MTF...') + '</div>';
 
     var top5Html = state.auditingTop5 && !state.top5Audited.length
-      ? '<div style="padding:16px;border-radius:13px;background:#070709;border:1px solid #232329;color:#d4d4d8;font-size:11px;">⏳ Auditando candles das <strong>Top 5</strong> nas <strong>Engines 1, 2 e 3</strong>...</div>'
+      ? '<div style="padding:16px;border-radius:13px;background:#070709;border:1px solid #232329;color:#d4d4d8;font-size:11px;">⏳ Auditando candles e Acumulação MTF das <strong>Top 5</strong> nas <strong>Engines 1, 2 e 3</strong>...</div>'
       : (!state.top5Audited.length
-        ? '<div style="padding:14px;border-radius:13px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">Aguardando ignição cinética na raiz para montar o Top 5.</div>'
-        : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(282px,1fr));gap:10px;">' +
+        ? '<div style="padding:14px;border-radius:13px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">Aguardando Tridente HFT + OI↑ + BTC↑ para montar o Top 5.</div>'
+        : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(284px,1fr));gap:10px;">' +
             state.top5Audited.map(function (it, idx) {
               var p = it.plan || {}, engM = it.chosenEngine || ENGINE_CATALOG.E1_BOX_IGNITION;
-              var stBadge = it.readyToEnter ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO ATIVO</span>'
-                : (it.shieldVeto ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">🛡️ VETO</span>' : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMADA</span>');
+              var stBadge = it.readyToEnter ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO REAL</span>'
+                : (it.shieldVeto ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">🛡️ VETO</span>' : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMADA MTF</span>');
               var lensTags = (it.lenses && it.lenses.length)
-                ? it.lenses.slice(0, 3).map(function (l) { return String(l).indexOf('ALPHA') !== -1 ? '<span class="eq-se-alphabadge">' + esc(l) + '</span>' : '<span style="padding:1px 5px;border-radius:5px;background:#141418;border:1px solid #2a2a33;font-size:9px;color:#d4d4d8;">' + esc(l) + '</span>'; }).join('')
-                : '<span style="font-size:9px;color:#71717a;">4 Pilares Cinéticos</span>';
+                ? it.lenses.slice(0, 4).map(function (l) { return String(l).indexOf('ALPHA') !== -1 ? '<span class="eq-se-alphabadge">' + esc(l) + '</span>' : '<span style="padding:1px 5px;border-radius:5px;background:#141418;border:1px solid #2a2a33;font-size:9px;color:#d4d4d8;">' + esc(l) + '</span>'; }).join('')
+                : '';
 
               return '<div class="eq-se-card5' + (it.readyToEnter ? ' is-ready' : '') + '">' +
                 '<div>' +
@@ -993,13 +1082,13 @@
                     '</div>' + stBadge +
                   '</div>' +
                   '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:#a1a1aa;margin-top:4px;">' +
-                    '<span>Preço <strong style="color:#fff;">$' + fmtPx(it.price) + '</strong> <span class="' + (it.chg1d >= 0 ? 'sem-good' : 'sem-bad') + '">(' + fmtSigned(it.chg1d, 1, '%') + ')</span></span>' +
-                    '<span>4P <strong style="color:#fff;">' + it.score4P + '</strong> · Super <strong class="sem-great">' + it.ensembleScore + '</strong></span>' +
+                    '<span>$' + fmtPx(it.price) + ' <span class="' + (it.chg1d >= 0 ? 'sem-good' : 'sem-bad') + '">(' + fmtSigned(it.chg1d, 1, '%') + ')</span></span>' +
+                    '<span>Antigo <strong style="color:#fff;">' + (it.classic4P || '--') + '</strong> · Super <strong class="sem-great">' + it.ensembleScore + '</strong></span>' +
                   '</div>' +
                   '<div style="margin-top:7px;padding:7px 9px;border-radius:10px;background:#0c0c10;border:1px solid #23232b;">' +
                     '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;">' +
                       '<strong style="color:#00ff88;">' + engM.icon + ' ' + esc(engM.shortName) + '</strong>' +
-                      '<span style="font-size:9.5px;color:#8a8a95;">' + esc(it.phase || 'F3') + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
+                      '<span style="font-size:9.5px;color:#8a8a95;">Base ' + (it.effDistBaseAtr != null ? it.effDistBaseAtr : '--') + ' ATR' + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
                     '</div>' +
                     '<div style="font-size:9.8px;color:#d4d4d8;margin-top:3px;line-height:1.35;">' + esc(it.reason || '') + '</div>' +
                     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +
@@ -1014,8 +1103,8 @@
                     '<div>Stop: <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong> <span style="font-size:9px;">(-' + (p.stopPct || '--') + '%)</span></div>' +
                     '<div>0x0 ATR: <strong class="sem-good">$' + fmtPx(p.bePx) + '</strong></div>' +
                     '<div>Surf: <strong class="sem-great">$' + fmtPx(p.target) + '</strong> <span style="font-size:9px;">(' + (p.netRR || '--') + 'R)</span></div>' +
-                    '<div>OI / Taker: <strong style="color:#e4e4e7;">' + fmtSigned(it.oiEff, 1) + ' / ' + (it.closedTaker || '--') + 'x</strong></div>' +
-                    '<div>ΔEMA29: <strong class="' + (Math.abs(it.distEma29Pct || 0) <= 2.5 ? 'sem-good' : 'sem-warn') + '">' + fmtSigned(it.distEma29Pct || 0, 1, '%') + '</strong></div>' +
+                    '<div>Tridente: <strong style="color:#fff;">' + (it.tpsRatio || 1).toFixed(1) + 'x · OI ' + fmtSigned(it.oiEff, 1) + '</strong></div>' +
+                    '<div>Força BTC: <strong class="sem-great">' + fmtSigned(it.eb5 || 0, 1) + '</strong></div>' +
                   '</div>' +
                 '</div>' +
                 '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px;padding-top:6px;border-top:1px solid #1c1c22;">' +
@@ -1037,11 +1126,11 @@
         '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid #232329;">' +
           '<div>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-              '<strong style="font-size:13.5px;color:#fff;">⚡ SUPER PAINEL ENSEMBLE — 4 PILARES CINÉTICOS + C1–C3 + FORÇA BTC</strong>' +
+              '<strong style="font-size:13.5px;color:#fff;">⚡ SUPER PAINEL — TRIDENTE (HFT + OI↑ + BTC↑) &amp; ACUMULAÇÃO MTF eASSETS</strong>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (rg.inAnyReset ? 'badge-bad' : 'badge-great') + '">' + esc(rg.label) + '</span>' +
             '</div>' +
             '<div style="font-size:10.5px;color:#8a8a95;margin-top:2px;">' +
-              'Funil: <strong style="color:#fff;">' + state.universeCount + ' moedas</strong> ➔ <strong style="color:#38bdf8;">' + state.kineticPassCount + ' c/ Fluxo Vivo</strong> ➔ <strong style="color:#fff;">Top 10</strong> ➔ <strong class="sem-great">Top 5 nas 3 Engines (' + readyCnt + ' prontas)</strong>' +
+              'Universo: <strong style="color:#fff;">' + state.universeCount + '</strong> · Base 15m/1h/4h: <strong style="color:#fff;">' + state.mtfCauseCount + '</strong> · Tridente Vivo: <strong style="color:#38bdf8;">' + state.triadAliveCount + '</strong> ➔ <strong class="sem-great">Top 10 / Top 5 (' + readyCnt + ' gatilhos reais)</strong>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;">' +
@@ -1068,14 +1157,14 @@
         '</div>' +
         '<div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:10.5px;">' +
-            '<strong style="color:#e4e4e7;">1️⃣ TOP 10 IGNIÇÃO NA RAIZ (TrendUp + OI↑ + TPS/Level↑ + Força BTC)</strong>' +
-            '<span style="color:#71717a;font-size:9.5px;">Alpha: ' + esc(state.alphaRegistry.source) + '</span>' +
+            '<strong style="color:#e4e4e7;">1️⃣ TOP 10 MOVIMENTOS REAIS (1º Tiro + Base 15m/1h/4h eAssets + HFT/OI/BTC · LSR Pré ou Pós-LTB)</strong>' +
+            '<span style="color:#71717a;font-size:9.5px;">Resgate Antigo Painel Ativo</span>' +
           '</div>' + top10Html +
         '</div>' +
         '<div>' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;font-size:10.5px;">' +
-            '<strong style="color:#00ff88;">2️⃣ TOP 5 POTENCIAL MÁXIMO ➔ ROTEADOR (🔥 E1 Caixa | 🔄 E2 Reload | 🧲 E3 Sweep/LTB)</strong>' +
-            '<span style="color:#8a8a95;font-size:9.5px;">Custos 0,15% descontados · Vela Atual + Última Fechada</span>' +
+            '<strong style="color:#00ff88;">2️⃣ TOP 5 POTENCIAL MÁXIMO ➔ ROTEADOR (🔥 E1 Base MTF | 🔄 E2 Reload | 🧲 E3 Rompimento LTB)</strong>' +
+            '<span style="color:#8a8a95;font-size:9.5px;">Base Dinâmica EMA21/Caixa · Pós-0,15% custos</span>' +
           '</div>' + top5Html +
         '</div></div>';
 
@@ -1126,6 +1215,7 @@
 
   return {
     VERSION: VERSION, ENGINE_CATALOG: ENGINE_CATALOG, SUBBOT_META: SUBBOT_META,
+    extractEassetsMtfAccumulation: extractEassetsMtfAccumulation,
     ensureBinanceAlphaRegistryLoaded: ensureBinanceAlphaRegistryLoaded, classifyBinanceAlphaCoin: classifyBinanceAlphaCoin,
     toggleOnlyBinanceAlphaMode: toggleOnlyBinanceAlphaMode, toggleManualAlphaTag: toggleManualAlphaTag,
     collectUnified500Map: collectUnified500Map, resolveActiveBtcRegime: resolveActiveBtcRegime,
