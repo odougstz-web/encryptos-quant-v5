@@ -3,670 +3,1049 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="eassets-terminal" content="active" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050506" />
-  <title>Encryptos • Banco de Sinais, Vetos 12 Agentes &amp; Aprendizado ML 16D</title>
+  <title>Encryptos Quant v5 — Banco de Sinais, Curadoria Anti-Ruído &amp; Treino 16D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <script src="./js/ml/feature-vec16.js?v=5.0.1"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    window.__EASSETS_TERMINAL__ = true;
     tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
-          fontFamily: { sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] },
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] },
           colors: { terminal: { 950: '#050506', 900: '#0c0c0e', 850: '#141418', 800: '#232329', 700: '#32323b' } }
         }
       }
     };
   </script>
   <style>
-    :root { --sem-great:#00ff88; --sem-good:#22c55e; --sem-neutral:#9ca3af; --sem-warn:#f97316; --sem-bad:#ff1e42; }
-    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-    html, body { margin:0; padding:0; background:#050506; color:#f4f4f5; -webkit-font-smoothing:antialiased; }
-    .tabular-nums { font-variant-numeric:tabular-nums; }
-    .sem-great { color:var(--sem-great); text-shadow:0 0 10px rgba(0,255,136,.24); }
-    .sem-good { color:var(--sem-good); }
-    .sem-neutral { color:var(--sem-neutral); }
-    .sem-warn { color:var(--sem-warn); }
-    .sem-bad { color:var(--sem-bad); text-shadow:0 0 10px rgba(255,30,66,.24); }
-    .badge-great { background:rgba(0,255,136,.14); color:#00ff88; border:1px solid rgba(0,255,136,.45); }
-    .badge-good { background:rgba(34,197,94,.13); color:#22c55e; border:1px solid rgba(34,197,94,.35); }
-    .badge-neutral { background:rgba(156,163,175,.10); color:#a1a1aa; border:1px solid #2a2a32; }
-    .badge-warn { background:rgba(249,115,22,.14); color:#f97316; border:1px solid rgba(249,115,22,.42); }
-    .badge-bad { background:rgba(255,30,66,.15); color:#ff1e42; border:1px solid rgba(255,30,66,.45); }
-    .hud-surface { background:linear-gradient(180deg,rgba(16,16,20,.96) 0%,rgba(10,10,12,.98) 100%); border:1px solid #232329; box-shadow:0 8px 24px rgba(0,0,0,.45); }
-    .clean-scroll { scrollbar-width:thin; scrollbar-color:#2d2d35 transparent; }
-    .clean-scroll::-webkit-scrollbar { height:4px; width:4px; }
-    .clean-scroll::-webkit-scrollbar-thumb { background:#2d2d35; border-radius:99px; }
+    :root {
+      --sem-great: #00ff88; --sem-good: #22c55e; --sem-neutral: #9ca3af; --sem-warn: #f97316; --sem-bad: #ff1e42;
+    }
+    html, body { background: #050506; color: #f4f4f5; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .sem-great { color: var(--sem-great); text-shadow: 0 0 10px rgba(0,255,136,.22); }
+    .sem-good { color: var(--sem-good); }
+    .sem-neutral { color: var(--sem-neutral); }
+    .sem-warn { color: var(--sem-warn); }
+    .sem-bad { color: var(--sem-bad); text-shadow: 0 0 10px rgba(255,30,66,.22); }
+    .badge-great { background: rgba(0,255,136,.13); color: #00ff88; border: 1px solid rgba(0,255,136,.44); }
+    .badge-good { background: rgba(34,197,94,.13); color: #22c55e; border: 1px solid rgba(34,197,94,.36); }
+    .badge-neutral { background: rgba(156,163,175,.10); color: #a1a1aa; border: 1px solid #2a2a32; }
+    .badge-warn { background: rgba(249,115,22,.14); color: #f97316; border: 1px solid rgba(249,115,22,.44); }
+    .badge-bad { background: rgba(255,30,66,.15); color: #ff1e42; border: 1px solid rgba(255,30,66,.45); }
+    .clean-scroll::-webkit-scrollbar { height: 5px; width: 5px; }
+    .clean-scroll::-webkit-scrollbar-track { background: transparent; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #2d2d35; border-radius: 99px; }
+    .masked-secret { -webkit-text-security: disc; text-security: disc; }
+    input[type="checkbox"].curate-chk { accent-color: #00ff88; width: 17px; height: 17px; cursor: pointer; }
+    @media (max-width: 1023px) { input, select, textarea { font-size: 16px !important; } }
   </style>
 </head>
-<body class="bg-terminal-950 text-[#f4f4f5] font-sans min-h-[100dvh] pb-24 lg:pb-12 overflow-x-hidden selection:bg-[#00ff88]/20 selection:text-[#00ff88]">
+<body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10">
 
-  <div id="toastWrap" class="fixed top-16 right-3 left-3 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none font-mono"></div>
+  <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs sm:max-w-sm"></div>
 
-  <!-- CABEÇALHO STEALTH CARBONO (COMPATÍVEL COM MOBILE.HTML & UNIFIED-HEADER.JS) -->
-  <header class="sticky top-0 z-40 bg-terminal-950/95 backdrop-blur-xl border-b border-terminal-800 pt-[env(safe-area-inset-top)]">
-    <div class="max-w-[1440px] mx-auto px-3.5 min-h-[56px] flex items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-8 h-8 rounded-lg bg-terminal-850 border border-terminal-700 flex items-center justify-center font-mono font-bold text-xs text-white shrink-0">DB</div>
-        <div class="min-w-0">
-          <h1 class="text-sm font-bold text-white leading-tight truncate">Banco de Sinais &amp; Aprendizado</h1>
-          <div id="syncSubtitle" class="text-[11px] font-mono text-[#8a8a95] tabular-nums truncate">Conectando Firebase + ML 16D...</div>
+  <!-- MODAL DE CONFIRMAÇÃO CUSTOMIZADO (ZERO ALERT/CONFIRM/PROMPT) -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono">
+    <div class="w-full max-w-md bg-terminal-900 border border-terminal-700 rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-terminal-800 pb-2">
+        <strong id="cfm-title" class="text-xs sm:text-sm text-white">Confirmar Ação</strong>
+        <button id="cfm-close" type="button" class="w-7 h-7 rounded-lg bg-terminal-850 text-[#8a8a95] hover:text-white text-xs font-bold">✕</button>
+      </div>
+      <div id="cfm-body" class="text-xs text-[#d4d4d8] leading-relaxed space-y-1.5"></div>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button id="cfm-cancel" type="button" class="px-3.5 py-2 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-xs text-[#d4d4d8] font-bold">Cancelar</button>
+        <button id="cfm-ok" type="button" class="px-4 py-2 rounded-xl bg-[#ff1e42] hover:opacity-90 text-white text-xs font-extrabold">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL CONEXÃO FIREBASE + SUPABASE (SEM TYPE=PASSWORD P/ EVITAR AUTOFILL SAFARI iOS NO DOSSIÊ) -->
+  <div id="conn-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono">
+    <div class="w-full max-w-lg bg-terminal-900 border border-terminal-700 rounded-2xl p-4 space-y-3 shadow-2xl text-xs">
+      <div class="flex items-center justify-between border-b border-terminal-800 pb-2">
+        <strong class="text-white text-sm">☁️ Conexão Firebase RTDB &amp; Supabase SQL</strong>
+        <button id="conn-close" type="button" class="w-7 h-7 rounded-lg bg-terminal-850 text-[#8a8a95] hover:text-white">✕</button>
+      </div>
+      <div class="space-y-2">
+        <label class="block"><span class="text-[10.5px] text-[#8a8a95] block mb-1">Firebase Realtime Database URL</span>
+          <input id="inp-fb-url" type="url" autocomplete="off" spellcheck="false" class="w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none" /></label>
+        <label class="block"><span class="text-[10.5px] text-[#8a8a95] block mb-1">Firebase Auth Secret (Opcional)</span>
+          <input id="inp-fb-sec" type="text" autocomplete="off" spellcheck="false" placeholder="Vazio se público" class="masked-secret w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none" /></label>
+        <div class="border-t border-terminal-800 pt-2"></div>
+        <label class="block"><span class="text-[10.5px] text-[#8a8a95] block mb-1">Supabase URL (public.ml_samples / ml_models)</span>
+          <input id="inp-sb-url" type="url" autocomplete="off" spellcheck="false" class="w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none" /></label>
+        <label class="block"><span class="text-[10.5px] text-[#8a8a95] block mb-1">Supabase Key (sb_publishable_ / sb_secret_ / eyJ...)</span>
+          <input id="inp-sb-key" type="text" autocomplete="off" spellcheck="false" placeholder="Chave API do Supabase" class="masked-secret w-full rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none" /></label>
+        <label class="flex items-center gap-2 pt-1 cursor-pointer">
+          <input id="inp-block-autosend" type="checkbox" checked class="curate-chk" />
+          <span class="text-[11px] text-[#e4e4e7]">🔒 Bloquear auto-envio cego ao clicar em "Ler IA" no Gráfico (recomendado)</span>
+        </label>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="conn-save" type="button" class="px-4 py-2 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold">Salvar &amp; Sincronizar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DOSSIÊ FORENSE 16D + ESCOLHA INDIVIDUAL -->
+  <div id="dossier-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4 font-mono">
+    <div class="w-full max-w-2xl max-h-[92dvh] bg-terminal-900 border border-terminal-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
+      <div class="shrink-0 px-4 py-3 bg-terminal-950 border-b border-terminal-800 flex items-center justify-between gap-2">
+        <strong id="dos-title" class="text-xs sm:text-sm text-white truncate">🔬 Dossiê Forense do Sinal</strong>
+        <button id="dos-close" type="button" class="w-7 h-7 rounded-lg bg-terminal-850 text-[#8a8a95] hover:text-white text-xs font-bold">✕</button>
+      </div>
+      <div id="dos-body" class="flex-1 overflow-y-auto clean-scroll p-4 space-y-3 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- CABEÇALHO UNIFICADO STEALTH CARBONO -->
+  <header class="sticky top-0 z-30 bg-terminal-950/95 backdrop-blur-md border-b border-terminal-800 px-3 sm:px-5 py-2.5 pt-[max(0.5rem,env(safe-area-inset-top))]">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-terminal-900 border border-terminal-700 flex items-center justify-center font-mono font-extrabold text-xs text-[#00ff88]">DB</div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xs sm:text-sm font-extrabold tracking-tight text-white">ENCRYPTOS · CURADORIA &amp; BANCO DE SINAIS v2.1</h1>
+            <span id="hdr-sync-pill" class="px-2 py-0.5 rounded-md badge-neutral font-mono text-[10px] font-bold">Sincronizando...</span>
+          </div>
+          <p class="text-[10.5px] text-[#8a8a95] font-mono hidden sm:block">Limpeza Anti-Ruído · Escolha Manual/Automática de Armazenamento · Treinador Contrastivo 16D</p>
         </div>
       </div>
-
-      <nav class="hidden lg:flex items-center gap-1 bg-terminal-900 border border-terminal-800 rounded-xl p-1 text-xs" aria-label="Navegação Principal">
-        <a href="./index.html" class="px-3 py-1.5 rounded-lg text-[#8a8a95] hover:text-white hover:bg-terminal-850 font-medium transition">Terminal</a>
-        <a href="./chart.html" class="px-3 py-1.5 rounded-lg text-[#8a8a95] hover:text-white hover:bg-terminal-850 font-medium transition">Gráfico</a>
-        <a href="./desk.html" class="px-3 py-1.5 rounded-lg text-[#8a8a95] hover:text-white hover:bg-terminal-850 font-medium transition">Perp Desk</a>
-        <a href="./backtest.html" class="px-3 py-1.5 rounded-lg text-[#8a8a95] hover:text-white hover:bg-terminal-850 font-medium transition">Backtest</a>
-        <span class="px-3 py-1.5 rounded-lg bg-white text-[#050506] font-bold">Banco de Sinais</span>
+      <nav class="hidden lg:flex items-center gap-1 bg-terminal-900 p-1 rounded-xl border border-terminal-800 font-mono text-[11px]">
+        <a href="./index.html" class="px-3 py-1.5 rounded-lg text-[#a1a1aa] hover:text-white transition">Terminal</a>
+        <a href="./chart.html" class="px-3 py-1.5 rounded-lg text-[#a1a1aa] hover:text-white transition">Gráfico</a>
+        <a href="./desk.html" class="px-3 py-1.5 rounded-lg text-[#a1a1aa] hover:text-white transition">⚡ Perp Desk</a>
+        <a href="./backtest.html" class="px-3 py-1.5 rounded-lg text-[#a1a1aa] hover:text-white transition">Backtest</a>
+        <span class="px-3 py-1.5 rounded-lg bg-white text-[#050506] font-extrabold">🗄️ Banco de Sinais</span>
       </nav>
-
-      <div class="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
-        <span id="botStatusPill" class="px-2 py-1 rounded-lg badge-neutral font-bold text-[10px] tabular-nums">BOT --</span>
-        <button id="btnSyncNow" type="button" class="px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold transition active:scale-95">↻ Sync</button>
-        <button id="btnOpenCloudModal" type="button" class="px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-semibold transition active:scale-95">☁️ Nuvem</button>
-        <button id="btnExportCsv" type="button" class="px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-semibold transition active:scale-95">⬇️ CSV</button>
-        <button id="btnPushSupabase" type="button" class="hidden sm:inline-flex px-2.5 py-1.5 rounded-lg bg-[#00ff88] text-[#050506] font-extrabold transition active:scale-95">📤 Supabase ML</button>
+      <div class="flex items-center gap-1.5 font-mono text-[11px]">
+        <button id="btn-open-conn" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#e4e4e7] font-bold transition">☁️ Nuvem / SQL</button>
+        <button id="btn-reload-all" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold transition">↻ Sync</button>
       </div>
     </div>
   </header>
 
-  <main class="max-w-[1440px] mx-auto px-3 sm:px-5 pt-3.5 space-y-3.5">
-    <!-- 1. KPIs GLOBAIS -->
-    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 font-mono tabular-nums">
-      <div class="hud-surface rounded-2xl p-3"><div class="text-[9.5px] uppercase text-[#8a8a95]">Em Vigília / Abertos</div><div id="kpiOpenCount" class="text-lg sm:text-xl font-extrabold sem-great mt-0.5">0</div><div id="kpiOpenSub" class="text-[9.5px] text-[#71717a] truncate">0 Bot TG · 0 Top3</div></div>
-      <div class="hud-surface rounded-2xl p-3"><div class="text-[9.5px] uppercase text-[#8a8a95]">Win Rate Fechados</div><div id="kpiWinRate" class="text-lg sm:text-xl font-extrabold text-white mt-0.5">--%</div><div id="kpiWlCount" class="text-[9.5px] text-[#71717a] truncate">0W / 0L / 0BE</div></div>
-      <div class="hud-surface rounded-2xl p-3"><div class="text-[9.5px] uppercase text-[#8a8a95]">ROE Líquido Acum.</div><div id="kpiTotalRoe" class="text-lg sm:text-xl font-extrabold sem-neutral mt-0.5">0.0%</div><div class="text-[9.5px] text-[#71717a] truncate">Pós 0,15% custos</div></div>
-      <div class="hud-surface rounded-2xl p-3"><div class="text-[9.5px] uppercase text-[#8a8a95]">Mega-Ondas (≥20%)</div><div id="kpiMegaCount" class="text-lg sm:text-xl font-extrabold sem-great mt-0.5">0</div><div id="kpiBestWave" class="text-[9.5px] text-[#71717a] truncate">Pico MFE: --%</div></div>
-      <div class="hud-surface rounded-2xl p-3"><div class="text-[9.5px] uppercase text-[#8a8a95]">Amostras c/ Vec16</div><div id="kpiVec16Count" class="text-lg sm:text-xl font-extrabold sem-good mt-0.5">0</div><div id="kpiBrainSub" class="text-[9.5px] text-[#71717a] truncate">Cérebro ML: sync...</div></div>
-      <div class="hud-surface rounded-2xl p-3"><div class="text-[9.5px] uppercase text-[#8a8a95]">BTC Filtro Mestre</div><div id="kpiBtcRegime" class="text-xs sm:text-sm font-extrabold text-white mt-1 truncate">Sincronizando...</div><div id="kpiBotsAllowed" class="text-[9.5px] text-[#8a8a95] truncate">Sub-Bots G1–G8</div></div>
-    </section>
-
-    <!-- 2. ABAS DE AUDITORIA -->
-    <section class="flex flex-wrap items-center justify-between gap-2 font-mono">
-      <div class="flex items-center gap-1.5 overflow-x-auto clean-scroll pb-0.5 text-xs">
-        <button type="button" data-view-tab="signals" class="view-tab-btn shrink-0 px-3.5 py-2 rounded-xl bg-white text-[#050506] font-extrabold transition">🗄️ 1. Banco de Sinais (<span id="tabCntSignals">0</span>)</button>
-        <button type="button" data-view-tab="vetoes" class="view-tab-btn shrink-0 px-3.5 py-2 rounded-xl bg-terminal-900 border border-terminal-800 text-[#a1a1aa] hover:text-white font-semibold transition">🛡️ 2. Vetos &amp; 12 Agentes (<span id="tabCntVetoes">0</span>)</button>
-        <button type="button" data-view-tab="learning" class="view-tab-btn shrink-0 px-3.5 py-2 rounded-xl bg-terminal-900 border border-terminal-800 text-[#a1a1aa] hover:text-white font-semibold transition">🧠 3. Aprendizado &amp; Pesos 16D</button>
-      </div>
-      <div class="flex items-center gap-1.5 text-[11px]">
-        <button id="btnExportJson" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-900 hover:bg-terminal-850 border border-terminal-800 text-[#d4d4d8] font-semibold transition">📋 Dataset .JSON</button>
-        <a href="./desk.html" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#00ff88] font-bold transition">⚡ Abrir Desk</a>
-      </div>
-    </section>
-
-    <!-- VISÃO 1: BANCO UNIFICADO DE SINAIS -->
-    <section id="view-signals" class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
-      <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
-        <div class="relative flex-1 max-w-md">
-          <input id="searchInp" type="text" placeholder="Buscar altcoin, G1..G8, F3/F4, etiqueta ou nota..." class="w-full bg-terminal-950 border border-terminal-800 focus:border-terminal-700 rounded-xl pl-9 pr-3 py-2 text-base sm:text-xs text-white outline-none" />
-          <span class="absolute left-3 top-2.5 text-xs text-[#71717a]">🔍</span>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <select id="sourceSel" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-2 text-base sm:text-xs text-white font-bold outline-none">
-            <option value="ALL">Fonte: Todas</option>
-            <option value="TG_BOT">🤖 Bot Telegram Nuvem</option>
-            <option value="TOP3_ML">🎯 Top 3 Raiz Tracker</option>
-            <option value="PAPER_LOCAL">🛡️ Paper Bot Local</option>
-            <option value="FORENSIC">🧬 Cofre Forense 16D</option>
-          </select>
-          <select id="sortSel" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-2 text-base sm:text-xs text-white font-bold outline-none">
-            <option value="recent">🕒 Mais Recentes</option>
-            <option value="roeDesc">💰 Maior ROE / Retorno</option>
-            <option value="mfeDesc">🌊 Maior Onda (MFE%)</option>
-            <option value="scoreDesc">🏆 Maior Score / ML</option>
-          </select>
-        </div>
-      </div>
-
-      <div id="quickFilterBar" class="flex items-center gap-1.5 overflow-x-auto pb-1 clean-scroll text-[11px]">
-        <button type="button" data-qfilter="ALL" class="qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold">Todos</button>
-        <button type="button" data-qfilter="OPEN" class="qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#a1a1aa] font-semibold">🟢 Abertos Agora</button>
-        <button type="button" data-qfilter="MEGA" class="qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#a1a1aa] font-semibold">🌊 Mega-Ondas ≥20%</button>
-        <button type="button" data-qfilter="WINS" class="qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#a1a1aa] font-semibold">✅ Gains</button>
-        <button type="button" data-qfilter="TRAPS" class="qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#a1a1aa] font-semibold">🔴 Stops / Traps</button>
-        <button type="button" data-qfilter="STARRED" class="qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#a1a1aa] font-semibold">★ Favoritos / Estudo</button>
-        <button type="button" data-qfilter="VEC16" class="qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#a1a1aa] font-semibold">🧬 Com Vec16</button>
-      </div>
-
-      <div id="signalsMobileCards" class="lg:hidden space-y-2.5"></div>
-
-      <div class="hidden lg:block overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs tabular-nums">
-          <thead>
-            <tr class="border-b border-terminal-800 bg-terminal-950 text-[10px] uppercase text-[#8a8a95]">
-              <th class="py-3 px-2.5">Data / Fonte</th><th class="py-3 px-2.5">Ativo &amp; Lado</th><th class="py-3 px-2.5">Sub-Bot &amp; Setup</th>
-              <th class="py-3 px-2.5">Entrada ➔ Atual/Saída</th><th class="py-3 px-2.5">MFE / MAE</th><th class="py-3 px-2.5">Score / ML</th>
-              <th class="py-3 px-2.5">ROE Líquido</th><th class="py-3 px-2.5">Status / Estudo</th><th class="py-3 px-2.5 text-right">Ações</th>
-            </tr>
-          </thead>
-          <tbody id="signalsDesktopTbody" class="divide-y divide-terminal-800/70"></tbody>
-        </table>
-      </div>
-
-      <div class="flex items-center justify-between pt-2 border-t border-terminal-800 text-xs">
-        <span id="pageInfoLbl" class="text-[#8a8a95]">0 sinais carregados</span>
-        <div class="flex items-center gap-2">
-          <button id="btnPrevPg" type="button" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-35 border border-terminal-800 text-white">← Anterior</button>
-          <button id="btnNextPg" type="button" class="px-3 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 disabled:opacity-35 border border-terminal-800 text-white">Próxima →</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- VISÃO 2: AUDITORIA DE VETOS & 12 AGENTES -->
-    <section id="view-vetoes" class="hidden space-y-3 font-mono">
-      <div class="hud-surface rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 class="text-xs sm:text-sm font-extrabold text-white">🛡️ Raio-X do Último Ciclo do Bot (desk_live_radar v4.1)</h2>
-          <p id="vetoCycleMeta" class="text-[11px] text-[#8a8a95] mt-0.5">Mostra por que o robô aprovou ou vetou cada Altcoin na Raiz nos 12 Agentes.</p>
-        </div>
-        <div id="subBotsLiveRow" class="flex flex-wrap items-center gap-1 text-[10px]"></div>
-      </div>
-      <div id="vetoesCardsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-    </section>
-
-    <!-- VISÃO 3: APRENDIZADO POR PADRÃO & PESOS ML 16D -->
-    <section id="view-learning" class="hidden space-y-3.5 font-mono">
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-        <div class="lg:col-span-7 hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3">
-          <div><h2 class="text-xs sm:text-sm font-extrabold text-white">📊 Performance Real por Sub-Bot &amp; Setup (Pós-0,15%)</h2><p class="text-[11px] text-[#8a8a95]">Identifique quais padrões entregam as maiores ondas e quais geram armadilha.</p></div>
-          <div id="patternStatsContainer" class="space-y-2 tabular-nums text-xs"></div>
-        </div>
-        <div class="lg:col-span-5 hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div><h2 class="text-xs sm:text-sm font-extrabold text-white">🧠 Pesos Reais SGD 16D (ml_brain_live)</h2><p id="brainMetaText" class="text-[10.5px] text-[#8a8a95]">16 índices canônicos Walk-Forward 70/30.</p></div>
-            <button id="btnPushSupabase2" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold text-[10.5px]">📤 Enviar Vec16</button>
+  <main class="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+    <!-- 1. CENTRAL DE POLÍTICA DE ARMAZENAMENTO, FAXINA 1-CLIQUE & RETREINO 16D -->
+    <section class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 rounded-md bg-terminal-850 border border-terminal-700 font-mono text-[10px] font-extrabold text-[#00ff88]">🛡️ CURADORIA DE ARMAZENAMENTO</span>
+            <strong class="text-xs sm:text-sm text-white">Limpe o Ruído e Escolha Quais Sinais Alimentam o Cérebro 16D</strong>
           </div>
-          <div id="brainWeightsList" class="space-y-1.5 text-[11px] tabular-nums"></div>
+          <p class="text-[11px] text-[#a1a1aa]">Sinais laterais (<code class="text-white">SCRATCH</code> / 0x0 morno, duplicados em menos de 45m ou sem <code class="text-white">vec16</code>) diluem os pesos da IA. Limpe tudo com 1 toque ou ative o modo manual para guardar apenas o que você aprovar.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <button id="btn-smart-purge" type="button" class="px-3 py-2 rounded-xl badge-warn font-extrabold hover:opacity-90 transition">🧹 Limpar Ruídos (<span id="lbl-noise-count">0</span>)</button>
+          <button id="btn-retrain-clean-brain" type="button" class="px-3.5 py-2 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold hover:opacity-95 transition">🧠 Retreinar IA Só c/ Limpos</button>
         </div>
       </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-terminal-800 font-mono text-[11px]">
+        <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <div><span class="text-[10px] text-[#8a8a95] block">Regra de Armazenamento</span><strong id="lbl-policy-desc" class="text-white text-[11px]">Auto Estrito (Zero Scratch)</strong></div>
+          <select id="sel-storage-policy" class="rounded-lg bg-terminal-900 border border-terminal-700 px-2 py-1.5 text-[11px] text-white font-bold outline-none">
+            <option value="STRICT_AUTO">⚡ Auto Estrito (Zero Scratch)</option>
+            <option value="MANUAL_ONLY">🔒 Eu Escolho Manualmente</option>
+          </select>
+        </div>
+        <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <div><span class="text-[10px] text-[#8a8a95] block">Onda Mín. Limpa (MFE %)</span><strong class="text-white text-[11px]">Abaixo = Scratch / Ruído</strong></div>
+          <select id="sel-min-mfe" class="rounded-lg bg-terminal-900 border border-terminal-700 px-2 py-1.5 text-[11px] text-white font-bold outline-none">
+            <option value="1.8">MFE ≥ +1.8%</option>
+            <option value="2.5" selected>MFE ≥ +2.5% (Ideal 15m)</option>
+            <option value="3.5">MFE ≥ +3.5% (Sniper)</option>
+            <option value="5.0">MFE ≥ +5.0% (Só Explosões)</option>
+          </select>
+        </div>
+        <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <div><span class="text-[10px] text-[#8a8a95] block">Trava Anti-Ressurreição</span><strong class="text-white text-[11px]"><span id="lbl-tombstone-count">0</span> IDs banidos do Trainer</strong></div>
+          <button id="btn-reset-tombstones" type="button" class="px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[10px] text-[#a1a1aa] hover:text-white font-bold">Zerar Lista</button>
+        </div>
+      </div>
+      <div id="clean-train-banner" class="hidden bg-terminal-950 border border-[#00ff88]/40 rounded-xl p-2.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"></div>
+    </section>
+
+    <!-- 2. KPIs SEMÂNTICOS 5 NÍVEIS -->
+    <section id="kpi-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 font-mono tabular-nums"></section>
+
+    <!-- 3. ABAS & FILTROS -->
+    <section class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+          <button type="button" data-view-tab="SIGNALS" class="view-tab-btn px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold">📋 Sinais &amp; Escolha</button>
+          <button type="button" data-view-tab="PATTERNS" class="view-tab-btn px-3 py-1.5 rounded-xl bg-terminal-850 text-[#a1a1aa] border border-terminal-800 font-bold">📊 Acerto por Padrão / Setup</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+          <button id="btn-sel-all-visible" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#e4e4e7] font-bold">☑️ Marcar Visíveis</button>
+          <button id="btn-sel-only-noise" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#f97316] font-bold">⚠️ Marcar Só Ruídos</button>
+          <button id="btn-export-clean-csv" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-bold">⬇️ .CSV Limpo</button>
+          <button id="btn-export-clean-json" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-bold">⬇️ .JSON 16D</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 font-mono text-xs">
+        <input id="flt-search" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar moeda ou setup (ex: EDEN, E1)..." class="rounded-xl bg-terminal-950 border border-terminal-800 focus:border-terminal-700 px-3 py-2 text-white outline-none" />
+        <select id="flt-curation" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
+          <option value="ALL">Status: Todos os Sinais</option>
+          <option value="CLEAN_ONLY">✨ Só Limpos (Sem Ruído)</option>
+          <option value="APPROVED">✅ Só Armazenados / Ouro</option>
+          <option value="PENDING">⏳ Pendentes de Escolha</option>
+          <option value="NOISE_ONLY">⚠️ Só Ruídos / Scratches / Duplicados</option>
+        </select>
+        <select id="flt-source" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
+          <option value="ALL">Fonte: Todas (Nuvem + Local)</option>
+          <option value="TG_BOT">🤖 Bot Telegram 24/7</option>
+          <option value="TOP3_ML">🏆 Top 3 Tracker ML</option>
+          <option value="NEURAL_16D">🧬 Cofre Neural / Dataset 16D</option>
+          <option value="PAPER_LOCAL">💼 Paper Bot Local</option>
+        </select>
+        <select id="flt-outcome" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
+          <option value="ALL">Desfecho: Todos</option>
+          <option value="MEGA">💎 Mega-Ondas (MFE ≥ +15%)</option>
+          <option value="WIN">🟢 Gains Limpos</option>
+          <option value="TRAP">🔴 Stops / Traps Reais</option>
+          <option value="SCRATCH">⚪ Scratches / 0x0 Mornos</option>
+          <option value="OPEN">🌊 Abertas Agora</option>
+        </select>
+        <select id="flt-vec16" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
+          <option value="ALL">Vetor ML: Todos</option>
+          <option value="HAS_VEC16">🧬 Com vec16 Canônico (Pronto p/ IA)</option>
+          <option value="NO_VEC16">⚠️ Sem vec16 (Incompleto)</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- BARRA FLUTUANTE DE AÇÃO EM LOTE -->
+    <section id="bulk-action-bar" class="hidden sticky top-[62px] z-20 bg-terminal-900/95 backdrop-blur-md border border-white/40 rounded-2xl p-3 shadow-2xl font-mono text-xs flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="px-2.5 py-1 rounded-lg bg-white text-[#050506] font-extrabold"><span id="lbl-sel-count">0</span> selecionados</span>
+        <button id="btn-clear-sel" type="button" class="text-[#a1a1aa] hover:text-white underline text-[11px]">Desmarcar</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button id="btn-bulk-approve" type="button" class="px-3 py-1.5 rounded-xl badge-good font-extrabold">✅ Manter no Armazenamento</button>
+        <button id="btn-bulk-gold" type="button" class="px-3 py-1.5 rounded-xl badge-great font-extrabold">⭐ Padrão Ouro (Peso 2.5x)</button>
+        <button id="btn-bulk-trap" type="button" class="px-3 py-1.5 rounded-xl badge-warn font-bold">⛔ Rotular Trap Real (Veto IA)</button>
+        <button id="btn-bulk-delete" type="button" class="px-3.5 py-1.5 rounded-xl bg-[#ff1e42] text-white font-extrabold">🗑️ Excluir Selecionados</button>
+      </div>
+    </section>
+
+    <!-- LISTA DESKTOP + CARDS iPHONE -->
+    <section id="sec-signals-list" class="space-y-3">
+      <div class="hidden lg:block bg-terminal-900 border border-terminal-800 rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse font-mono text-[11.5px] tabular-nums">
+            <thead>
+              <tr class="bg-terminal-950 border-b border-terminal-800 text-[#8a8a95] text-[10px] uppercase">
+                <th class="py-3 px-3 w-9"><input id="chk-header-all" type="checkbox" class="curate-chk" /></th>
+                <th class="py-3 px-2.5">Ativo / Fonte</th>
+                <th class="py-3 px-2.5">Data / Hora</th>
+                <th class="py-3 px-2.5">Setup / Engine</th>
+                <th class="py-3 px-2.5">Onda (MFE / MAE)</th>
+                <th class="py-3 px-2.5">ROE / Líq.</th>
+                <th class="py-3 px-2.5">Qualidade ML</th>
+                <th class="py-3 px-2.5">Armazenamento</th>
+                <th class="py-3 px-3 text-right">Escolha Rápida</th>
+              </tr>
+            </thead>
+            <tbody id="desktop-signals-tbody" class="divide-y divide-terminal-800/75"></tbody>
+          </table>
+        </div>
+      </div>
+      <div id="mobile-signals-cards" class="lg:hidden space-y-2.5 font-mono"></div>
+    </section>
+
+    <section id="sec-patterns-summary" class="hidden bg-terminal-900 border border-terminal-800 rounded-2xl p-4 space-y-3 font-mono">
+      <div class="flex items-center justify-between">
+        <strong class="text-sm text-white">📊 Assertividade Real por Setup / Padrão (Limpos vs. Ruído)</strong>
+        <span class="text-[11px] text-[#8a8a95]">Toque em qualquer padrão para filtrar</span>
+      </div>
+      <div id="patterns-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
     </section>
   </main>
 
-  <!-- DOCK MOBILE STANDALONE -->
-  <nav class="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 bg-terminal-950/95 backdrop-blur-xl border-t border-terminal-800 font-mono">
-    <div class="grid grid-cols-5 gap-1 max-w-md mx-auto text-[10px]">
-      <a href="./index.html" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-[#8a8a95]"><span>🚀</span><span class="mt-0.5">Terminal</span></a>
-      <a href="./chart.html" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-[#8a8a95]"><span>📈</span><span class="mt-0.5">Gráfico</span></a>
-      <a href="./desk.html" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-[#8a8a95]"><span>⚡</span><span class="mt-0.5">Desk</span></a>
-      <a href="./backtest.html" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-[#8a8a95]"><span>🧪</span><span class="mt-0.5">Backtest</span></a>
-      <span class="flex flex-col items-center justify-center py-1.5 rounded-xl bg-terminal-850 border border-terminal-700 text-[#00ff88] font-bold"><span>🗄️</span><span class="mt-0.5">Sinais</span></span>
+  <!-- DOCK HUD INFERIOR MOBILE (AUTO-OCULTA QUANDO EMBUTIDO NO MOBILE.HTML) -->
+  <nav id="mob-standalone-dock" class="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-terminal-950/95 backdrop-blur-xl border-t border-terminal-800 px-2 pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] font-mono">
+    <div class="grid grid-cols-5 gap-1 text-[9.5px]">
+      <a href="./index.html" class="flex flex-col items-center justify-center py-1 rounded-xl bg-terminal-900 border border-terminal-800 text-[#a1a1aa]"><span class="text-xs">📡</span><span>Terminal</span></a>
+      <a href="./chart.html" class="flex flex-col items-center justify-center py-1 rounded-xl bg-terminal-900 border border-terminal-800 text-[#a1a1aa]"><span class="text-xs">📈</span><span>Gráfico</span></a>
+      <a href="./desk.html" class="flex flex-col items-center justify-center py-1 rounded-xl bg-terminal-900 border border-terminal-800 text-[#a1a1aa]"><span class="text-xs">⚡</span><span>Desk</span></a>
+      <button id="mob-btn-purge" type="button" class="flex flex-col items-center justify-center py-1 rounded-xl bg-terminal-850 border border-terminal-700 text-[#f97316] font-bold"><span class="text-xs">🧹</span><span>Limpar</span></button>
+      <button id="mob-btn-train" type="button" class="flex flex-col items-center justify-center py-1 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold"><span class="text-xs">🧠</span><span>Treinar</span></button>
     </div>
   </nav>
 
-  <!-- MODAL DOSSIÊ FORENSE + ESTUDO -->
-  <div id="dossierModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 font-mono">
-    <div class="w-full max-w-xl max-h-[90dvh] overflow-y-auto clean-scroll bg-terminal-900 border border-terminal-700 rounded-t-3xl sm:rounded-2xl p-4 space-y-3 shadow-2xl pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <div class="flex items-start justify-between gap-2 border-b border-terminal-800 pb-2.5">
-        <div><h3 id="dosTitle" class="text-sm font-extrabold text-white">DOSSIÊ DO SINAL</h3><p id="dosSub" class="text-[11px] text-[#8a8a95] tabular-nums">--</p></div>
-        <button id="btnCloseDossier" type="button" class="w-8 h-8 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-white text-xs font-bold">✕</button>
-      </div>
-      <div id="dosMetricsGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] tabular-nums"></div>
-      <div><div class="text-[10.5px] font-bold text-[#a1a1aa] mb-1.5">🧬 Assinatura Causal (Vetor 16D Canônico / 8D Bot)</div><div id="dosVecGrid" class="grid grid-cols-2 gap-1.5 text-[10.5px] tabular-nums"></div></div>
-      <div class="border-t border-terminal-800 pt-2.5 space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold text-white">📓 Diário de Estudo &amp; Etiqueta</span>
-          <label class="inline-flex items-center gap-1.5 text-xs text-[#00ff88] cursor-pointer"><input id="dosStarChk" type="checkbox" class="accent-[#00ff88]" /><span>★ Favorito p/ Estudo</span></label>
-        </div>
-        <select id="dosTagSel" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-base sm:text-xs text-white font-bold outline-none">
-          <option value="">Sem etiqueta manual</option>
-          <option value="PADRAO_OURO">💎 Padrão Ouro (Raiz Perfeita)</option>
-          <option value="VIRADA_LTB">📐 Virada LTB na Base</option>
-          <option value="RELOAD_EMA">〰 Reload Limpo EMA 29/46</option>
-          <option value="SPRING_SWEEP">🧲 Spring / Sweep de Liquidez</option>
-          <option value="SAIDA_CEDO">⏱️ Saída Cedo (Podia Surfar Mais)</option>
-          <option value="ARMADILHA_TRAP">⚠️ Armadilha / Esticada (Evitar)</option>
-        </select>
-        <textarea id="dosNoteInp" rows="3" placeholder="Anote o aprendizado deste trade (sincroniza local + Firebase)..." class="w-full bg-terminal-950 border border-terminal-800 focus:border-terminal-700 rounded-xl p-2.5 text-base sm:text-xs text-white outline-none"></textarea>
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div id="dosLinksWrap" class="flex items-center gap-1.5 text-[11px]"></div>
-          <button id="btnSaveStudy" type="button" class="px-4 py-2 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold text-xs">💾 Salvar Estudo</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL CONEXÃO FIREBASE + SUPABASE -->
-  <div id="cloudCfgModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 font-mono">
-    <div class="w-full max-w-md bg-terminal-900 border border-terminal-700 rounded-t-3xl sm:rounded-2xl p-4 space-y-3 shadow-2xl pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <div class="flex items-center justify-between border-b border-terminal-800 pb-2"><strong class="text-xs text-white">☁️ Conexão Firebase RTDB &amp; Supabase SQL</strong><button id="btnCloseCloudCfg" type="button" class="w-8 h-8 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-white text-xs font-bold">✕</button></div>
-      <div class="space-y-2 text-xs">
-        <label class="block text-[10px] text-[#8a8a95]">Firebase Realtime Database URL</label><input id="cfgFbUrl" type="url" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-base sm:text-xs text-white outline-none" />
-        <label class="block text-[10px] text-[#8a8a95]">Firebase Auth Secret (opcional)</label><input id="cfgFbSec" type="password" placeholder="Vazio se leitura estiver aberta" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-base sm:text-xs text-white outline-none" />
-        <label class="block text-[10px] text-[#8a8a95] pt-1">Supabase URL (p/ exportar amostras Vec16)</label><input id="cfgSbUrl" type="url" class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-base sm:text-xs text-white outline-none" />
-        <label class="block text-[10px] text-[#8a8a95]">Supabase Publishable / Anon Key</label><input id="cfgSbKey" type="password" placeholder="sb_publishable_... ou eyJ..." class="w-full bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2 text-base sm:text-xs text-white outline-none" />
-      </div>
-      <div class="flex justify-end gap-2 pt-1"><button id="btnSaveCloudCfg" type="button" class="px-4 py-2 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold text-xs">💾 Salvar &amp; Sincronizar</button></div>
-    </div>
-  </div>
-
   <script>
-  (function () {
-    'use strict';
-    const FB_DEF = 'https://encryptos-cloud-default-rtdb.firebaseio.com', SB_DEF = 'https://aenhisptimkzdhgbxdeg.supabase.co';
-    const K_FB = 'eq_cloud_sync_cfg_v1', K_SB = 'eq_supabase_direct_cfg_v1', K_NT = 'eq5_signals_study_notes_v1';
-    const COST = 0.15, PG = 30;
-    const V16_NAMES = [
-      '0. OI_Fluxo', '1. LSR_Squeeze', '2. Compressao_R3_R5', '3. Salto_TPS_HFT',
-      '4. CVD_Agressor_4v', '5. Forca_vs_BTC', '6. Sweep_Reload_LPS', '7. Saida_Caixa_SOS',
-      '8. Fechamento_AntiTrap', '9. Proximidade_Base_ATR', '10. Aceleracao_EXP_USD', '11. RSI_Saudavel',
-      '12. Regime_BTC_Seguro', '13. Ima_vs_Vacuo_Liq', '14. Expansao_Volume', '15. Alinhamento_EMAs'
-    ];
-    const V8_NAMES = ['OI_Fluxo', 'LSR_Squeeze', 'Compressao_R3_R5', 'Salto_TPS_HFT', 'Forca_vs_BTC', 'RSI_Reversao', 'OOS_Engine', 'WinRate_Engine'];
+    (function () {
+      'use strict';
 
-    const S = { tab:'signals', qf:'ALL', src:'ALL', sort:'recent', q:'', pg:1, all:[], flt:[], radar:null, tgCfg:null, tgSt:null, top3:null, brain:null, px:{}, notes:lsG(K_NT,{})||{}, dosId:null };
-
-    function $id(i){ return document.getElementById(i); }
-    function lsG(k,fb){ try{ const r=localStorage.getItem(k); return r?JSON.parse(r):fb; }catch(_){ return fb; } }
-    function lsS(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(_){} }
-    function esc(s){ return String(s??'').replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-    function num(v,fb=0){ if(Array.isArray(v)){ if(!v.length)return fb; const l=v[v.length-1],n=parseFloat(Array.isArray(l)?l[l.length-1]:l); return Number.isFinite(n)?n:fb; } const n=parseFloat(v); return Number.isFinite(n)?n:fb; }
-    function fPx(p){ const n=Number(p); if(!Number.isFinite(n)||n<=0)return '--'; return n>=10000?n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1}):(n>=100?n.toFixed(2):(n>=1?n.toFixed(4):(n>=0.01?n.toFixed(5):n.toFixed(6)))); }
-    function fSg(v,d=1,sf='%'){ const n=Number(v); return Number.isFinite(n)?`${n>=0?'+':''}${n.toFixed(d)}${sf}`:'--'; }
-    function fDt(ts){ const n=Number(ts); if(!Number.isFinite(n)||n<=0)return '--'; const d=new Date(n<1e11?n*1000:n); return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
-    function semRoe(r){ const v=Number(r)||0; return v>=20?'sem-great':(v>=2?'sem-good':(v>-2?'sem-neutral':(v>-8?'sem-warn':'sem-bad'))); }
-
-    function toast(msg,tone='ok'){
-      const w=$id('toastWrap'); if(!w)return;
-      const el=document.createElement('div');
-      el.className=`px-3.5 py-2.5 rounded-xl bg-terminal-900 border shadow-2xl text-xs font-bold ${tone==='err'?'badge-bad':(tone==='warn'?'badge-warn':'badge-great')}`;
-      el.textContent=msg; w.appendChild(el); setTimeout(()=>{ try{el.remove();}catch(_){} },3200);
-    }
-
-    function fbConn(){
-      const c=lsG(K_FB,{})||{}; let u=String(c.dbUrl||c.url||FB_DEF).trim().replace(/\/+$/,'');
-      if(!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(u))u=FB_DEF;
-      return { url:u, sec:String(c.authSecret||c.secret||c.auth||'').trim() };
-    }
-    function sbConn(){
-      const c=lsG(K_SB,{})||{};
-      return { url:String(c.url||SB_DEF).trim().replace(/\/+$/,'').replace(/\/rest\/v1.*$/i,'')||SB_DEF, key:String(c.key||'').trim().replace(/^["']+|["']+$/g,'') };
-    }
-    async function fbReq(node,method='GET',body=null){
-      const {url,sec}=fbConn(), q=sec?`?auth=${encodeURIComponent(sec)}`:'';
-      try{
-        const o={method,cache:'no-store',headers:{Accept:'application/json'}};
-        if(body!==null&&method!=='GET'){ o.headers['Content-Type']='application/json'; o.body=JSON.stringify(body); }
-        const r=await fetch(`${url}/encryptos_v5/${String(node||'').replace(/^\/+/,'')}.json${q}`,o);
-        return r.ok?await r.json():null;
-      }catch(_){ return null; }
-    }
-
-    function parsePrices(std){
-      const m={}; if(!std||typeof std!=='object')return m;
-      for(const [k,v] of Object.entries(std.coins||std.data||{})){ if(v&&typeof v==='object'){ const p=num(v.price??v['price:1m'],0); if(p>0)m[String(k).toUpperCase()]=p; } }
-      const mat=std.matrix;
-      if(mat&&Array.isArray(mat.cols)&&mat.rows){
-        const pi=mat.cols.indexOf('p');
-        if(pi>=0)for(const [k,r] of Object.entries(mat.rows)){ if(Array.isArray(r)&&num(r[pi],0)>0){ const sy=String(k).toUpperCase().endsWith('USDT')?String(k).toUpperCase():`${String(k).toUpperCase()}USDT`; if(!m[sy])m[sy]=num(r[pi],0); } }
-      }
-      return m;
-    }
-
-    function buildList(){
-      const list=[], seen=new Set();
-      const add=(it)=>{ if(!it||!it.id||seen.has(it.id))return; seen.add(it.id); const nt=S.notes[it.id]||{}; it.starred=Boolean(nt.starred); it.studyTag=nt.tag||''; it.studyNote=nt.note||''; list.push(it); };
-
-      for(const [sym,w] of Object.entries(S.tgSt?.watching||{})){
-        if(!w||typeof w!=='object')continue;
-        const ent=num(w.entry,0), cur=S.px[sym]||num(w.lastPrice,ent), lv=Math.max(1,num(w.leverage,10)), sd=String(w.side||'LONG').toUpperCase();
-        const raw=ent>0?(sd==='SHORT'?((ent-cur)/ent)*100:((cur-ent)/ent)*100):0, rw=Number.isFinite(Number(w.remWeight))?Number(w.remWeight):1;
-        const roe=num(w.realizedRoePct,0)+rw*((raw-COST)*lv);
-        add({
-          id:`TG_OPEN_${sym}_${w.openedSec||0}`, source:'TG_BOT', sourceLabel:'🤖 Bot TG', isOpen:true, symbol:sym, tf:w.tf||S.tgCfg?.engineTf||'15m',
-          side:sd, leverage:lv, subBotId:w.subBotId||'G1', setup:w.setupTag||'Root Hunter v4.1', entry:ent, exitOrNow:cur, stop:num(w.stop,0),
-          mfePct:Math.max(num(w.mfePct,0),raw>0?raw:0), maePct:num(w.maePct,0), roePct:Number(roe.toFixed(1)), netPct:Number((roe/lv).toFixed(2)),
-          score:num(w.score,76), mlProb:num(w.mlProb,null), outcome:'OPEN',
-          reason:w.partialTaken?'🛡️ Parcial + 0x0 Ativo':(w.beLocked?'🔒 Travado no 0x0':'🟢 Em Vigília na Nuvem'),
-          vec16:Array.isArray(w.vec16)&&w.vec16.length===16?w.vec16:null, vec8:Array.isArray(w.vec8)?w.vec8:null,
-          tsMs:num(w.openedSec,0)>0?num(w.openedSec,0)*1000:Date.now()
-        });
-      }
-
-      for(const h of (Array.isArray(S.tgSt?.history)?S.tgSt.history:[])){
-        if(!h||!h.symbol)continue;
-        const roe=num(h.roePct,0), mfe=num(h.mfePct,0), ts=num(h.closedAt,0)||(num(h.openedSec,0)*1000);
-        const out=(roe>=20||mfe>=5)?'MEGA_WIN':(roe>=2?'WIN':(roe<=-2.5?'TRAP_LOSS':'BE_SCRATCH'));
-        add({
-          id:String(h.id||`TG_HIST_${h.symbol}_${ts}`), source:'TG_BOT', sourceLabel:'🤖 Bot TG', isOpen:false, symbol:String(h.symbol).toUpperCase(),
-          tf:h.tf||'15m', side:String(h.side||'LONG').toUpperCase(), leverage:Math.max(1,num(h.leverage,10)), subBotId:h.subBotId||'G1',
-          setup:h.setupTag||'Root Hunter', entry:num(h.entry,0), exitOrNow:num(h.exit,0), stop:num(h.stop,0), mfePct:mfe, maePct:num(h.maePct,0),
-          roePct:Number(roe.toFixed(1)), netPct:num(h.netPct,roe/Math.max(1,num(h.leverage,10))), score:num(h.score,null), mlProb:num(h.mlProbAtEntry,null),
-          outcome:out, reason:h.reason||out, vec16:Array.isArray(h.vec16)&&h.vec16.length===16?h.vec16:null, vec8:Array.isArray(h.vec8)?h.vec8:null, tsMs:ts
-        });
-      }
-
-      for(const [id,a] of Object.entries(S.top3?.active||{})){
-        if(!a||!a.s)continue;
-        const p0=num(a.p0,0), pn=S.px[a.s]||num(a.pNow,p0), ret=p0>0?(((pn-p0)/p0)*100-COST):0;
-        add({
-          id:`TOP3_ACT_${id}`, source:'TOP3_ML', sourceLabel:'🎯 Top 3 Raiz', isOpen:true, symbol:String(a.s).toUpperCase(), tf:'15m', side:'LONG',
-          leverage:1, subBotId:`RK#${a.rk||1}`, setup:`Safra Raiz (${a.ageMin||0}m)`, entry:p0, exitOrNow:pn, stop:0, mfePct:num(a.mfe,0), maePct:num(a.mae,0),
-          roePct:Number(ret.toFixed(2)), netPct:Number(ret.toFixed(2)), score:num(a.sc,null), mlProb:num(a.ml,null), outcome:'OPEN',
-          reason:`Safra (${a.ageMin||0}m/240m)`, vec16:Array.isArray(a.v16)&&a.v16.length===16?a.v16:null, vec8:null, tsMs:num(a.t0,0)*1000
-        });
-      }
-
-      for(const h of (Array.isArray(S.top3?.historyCompact)?S.top3.historyCompact:[])){
-        if(!h||!h.s)continue;
-        const net=Number((num(h.rEnd,0)-COST).toFixed(2)), lb=String(h.lbl||'SCRATCH');
-        const out=(lb.includes('MEGA')||num(h.mfe,0)>=15)?'MEGA_WIN':(lb==='WIN'?'WIN':(lb==='TRAP_LOSS'?'TRAP_LOSS':'BE_SCRATCH'));
-        add({
-          id:`TOP3_${h.id||(h.s+'_'+h.t0)}`, source:'TOP3_ML', sourceLabel:'🎯 Top 3 Raiz', isOpen:false, symbol:String(h.s).toUpperCase(), tf:'15m', side:'LONG',
-          leverage:1, subBotId:`RK#${h.rk||1}`, setup:`Safra 4h (${lb})`, entry:num(h.p0,0), exitOrNow:num(h.p0,0)*(1+num(h.rEnd,0)/100), stop:0,
-          mfePct:num(h.mfe,0), maePct:num(h.mae,0), roePct:net, netPct:net, score:num(h.sc,null), mlProb:num(h.ml,null), outcome:out,
-          reason:`Pico +${num(h.mfe,0).toFixed(1)}% em ${h.tPk||0}m`, vec16:Array.isArray(h.v16)&&h.v16.length===16?h.v16:null, vec8:null, tsMs:num(h.t0,0)*1000
-        });
-      }
-
-      const pb1=lsG('eq5_paperbot_live_positions_v1',null), pb2=lsG('eq5_risk_paperbot_state_v1',null);
-      for(const p of [].concat(Array.isArray(pb1?.closed)?pb1.closed:[]).concat(Array.isArray(pb2?.journal)?pb2.journal:[])){
-        if(!p||!p.symbol)continue;
-        const roe=num(p.roePct??p.pnlPct,0), ts=num(p.closedAt??p.ts,Date.now());
-        add({
-          id:`PB_LOC_${p.id||(p.symbol+'_'+ts)}`, source:'PAPER_LOCAL', sourceLabel:'🛡️ Paper Local', isOpen:false, symbol:String(p.symbol).toUpperCase(),
-          tf:p.tf||'15m', side:String(p.side||'LONG').toUpperCase(), leverage:Math.max(1,num(p.leverage,1)), subBotId:'LOCAL',
-          setup:p.via||p.strategyName||'Paper Bot Guardião', entry:num(p.entry,0), exitOrNow:num(p.exit??p.closePrice,0), stop:num(p.stop,0),
-          mfePct:num(p.mfePct,Math.max(0,roe)), maePct:num(p.maePct,0), roePct:Number(roe.toFixed(2)), netPct:Number(roe.toFixed(2)),
-          score:num(p.score,null), mlProb:null, outcome:roe>=20?'MEGA_WIN':(roe>=1.5?'WIN':(roe<=-1.5?'TRAP_LOSS':'BE_SCRATCH')),
-          reason:p.exitReason||p.reason||'Paper Bot', vec16:Array.isArray(p.vec16)&&p.vec16.length===16?p.vec16:null, vec8:null, tsMs:ts
-        });
-      }
-
-      const fb=lsG('eq_forensic_ml_bank_v1',null);
-      for(const s of (Array.isArray(fb?.samples)?fb.samples.slice(-120):[])){
-        if(!s||!s.symbol)continue;
-        const mfe=num(s.mfePct??s.mfe_pct,0);
-        add({
-          id:`FOR_${s.id||(s.symbol+'_'+s.time)}`, source:'FORENSIC', sourceLabel:'🧬 Forense 16D', isOpen:false, symbol:String(s.symbol).toUpperCase(),
-          tf:s.tf||'15m', side:'LONG', leverage:1, subBotId:'DNA', setup:s.label||'Raiz Forense', entry:num(s.entry??s.entry_price,0), exitOrNow:0, stop:0,
-          mfePct:mfe, maePct:num(s.maePct??s.mae_pct,0), roePct:num(s.netPct??s.net_pct,mfe), netPct:num(s.netPct??s.net_pct,mfe),
-          score:null, mlProb:null, outcome:mfe>=20?'MEGA_WIN':(mfe>=3?'WIN':'BE_SCRATCH'), reason:`MFE +${mfe.toFixed(1)}%`,
-          vec16:Array.isArray(s.vec16)&&s.vec16.length===16?s.vec16:null, vec8:null, tsMs:num(s.time??s.candle_time,0)*1000
-        });
-      }
-      S.all=list;
-    }
-
-    function filterSort(){
-      const q=S.q.trim().toUpperCase();
-      S.flt=S.all.filter((s)=>{
-        if(S.src!=='ALL'&&s.source!==S.src)return false;
-        if(S.qf==='OPEN'&&!s.isOpen)return false;
-        if(S.qf==='MEGA'&&s.outcome!=='MEGA_WIN'&&s.roePct<20&&s.mfePct<18)return false;
-        if(S.qf==='WINS'&&!['WIN','MEGA_WIN'].includes(s.outcome)&&s.roePct<2)return false;
-        if(S.qf==='TRAPS'&&s.outcome!=='TRAP_LOSS'&&s.roePct>-2)return false;
-        if(S.qf==='STARRED'&&!s.starred&&!s.studyTag&&!s.studyNote)return false;
-        if(S.qf==='VEC16'&&!s.vec16)return false;
-        if(q&&!`${s.symbol} ${s.subBotId} ${s.setup} ${s.reason} ${s.studyTag} ${s.studyNote}`.toUpperCase().includes(q))return false;
-        return true;
-      }).sort((a,b)=>{
-        if(S.sort==='roeDesc')return(b.roePct||0)-(a.roePct||0);
-        if(S.sort==='mfeDesc')return(b.mfePct||0)-(a.mfePct||0);
-        if(S.sort==='scoreDesc')return((b.score||b.mlProb||0)-(a.score||a.mlProb||0));
-        if(a.isOpen!==b.isOpen)return a.isOpen?-1:1;
-        return(b.tsMs||0)-(a.tsMs||0);
-      });
-    }
-
-    function renderKpis(){
-      const opn=S.all.filter((s)=>s.isOpen), cls=S.all.filter((s)=>!s.isOpen&&s.source!=='FORENSIC');
-      const w=cls.filter((s)=>s.outcome==='WIN'||s.outcome==='MEGA_WIN').length, l=cls.filter((s)=>s.outcome==='TRAP_LOSS').length;
-      const be=Math.max(0,cls.length-w-l), wr=(w+l)>0?Math.round((w/(w+l))*100):null;
-      const totRoe=cls.reduce((a,s)=>a+(Number(s.roePct)||0),0);
-      const megas=S.all.filter((s)=>s.outcome==='MEGA_WIN'||s.roePct>=20||s.mfePct>=18).length;
-      const mxW=S.all.reduce((m,s)=>Math.max(m,Number(s.mfePct)||0),0), v16c=S.all.filter((s)=>s.vec16).length;
-
-      $id('kpiOpenCount').textContent=String(opn.length);
-      $id('kpiOpenSub').textContent=`${opn.filter((s)=>s.source==='TG_BOT').length} Bot TG · ${opn.filter((s)=>s.source==='TOP3_ML').length} Top3`;
-      const wrEl=$id('kpiWinRate'); wrEl.textContent=wr!==null?`${wr}%`:'--%';
-      wrEl.className=`text-lg sm:text-xl font-extrabold mt-0.5 ${wr===null?'sem-neutral':(wr>=70?'sem-great':(wr>=55?'sem-good':'sem-warn'))}`;
-      $id('kpiWlCount').textContent=`${w}W / ${l}L / ${be}BE`;
-      const rEl=$id('kpiTotalRoe'); rEl.textContent=fSg(totRoe,1,'%'); rEl.className=`text-lg sm:text-xl font-extrabold mt-0.5 ${semRoe(totRoe)}`;
-      $id('kpiMegaCount').textContent=String(megas); $id('kpiBestWave').textContent=`Pico MFE: ${mxW>0?'+'+mxW.toFixed(1)+'%':'--%'}`;
-      $id('kpiVec16Count').textContent=String(v16c);
-      $id('kpiBrainSub').textContent=S.brain?.isRealTrainedModel?`ML OOS ${S.brain.winModel?.mlOosWinRatePct||'--'}% (${S.brain.totalSamplesInDb||0} db)`:'Pronto p/ Supabase';
-
-      const rg=S.radar?.btcRegime||S.tgSt?.btcRegime, rgEl=$id('kpiBtcRegime');
-      rgEl.textContent=rg?.label||'Mercado Normal'; rgEl.className=`text-xs sm:text-sm font-extrabold mt-1 truncate ${rg?.inAnyReset?'sem-bad':'sem-good'}`;
-      $id('kpiBotsAllowed').textContent=`${Array.isArray(rg?.bots)?rg.bots.filter((b)=>b.allowed!==false).length:8}/8 Sub-Bots liberados`;
-
-      const ps=typeof S.tgCfg?.paused==='boolean'?S.tgCfg.paused:Boolean(S.radar?.paused), bp=$id('botStatusPill');
-      bp.textContent=ps?'🟠 BOT: PAUSED':'🟢 BOT: TRUE';
-      bp.className=`px-2 py-1 rounded-lg font-bold text-[10px] tabular-nums ${ps?'badge-warn':'badge-great'}`;
-
-      $id('tabCntSignals').textContent=String(S.all.length);
-      $id('tabCntVetoes').textContent=String(Array.isArray(S.radar?.scannedQueue)?S.radar.scannedQueue.length:0);
-      $id('syncSubtitle').textContent=`Sync ${new Date().toTimeString().slice(0,5)} • ${S.all.length} sinais • ${v16c} Vec16 • Bot ${ps?'PAUSED':'TRUE'}`;
-    }
-
-    function renderSignals(){
-      const tot=S.flt.length, mxPg=Math.max(1,Math.ceil(tot/PG)); if(S.pg>mxPg)S.pg=mxPg;
-      const sl=S.flt.slice((S.pg-1)*PG,S.pg*PG);
-      $id('pageInfoLbl').textContent=`Página ${S.pg} de ${mxPg} (${tot} sinais)`;
-      $id('btnPrevPg').disabled=S.pg<=1; $id('btnNextPg').disabled=S.pg>=mxPg;
-      if(!sl.length){ const em='<div class="text-center py-8 text-xs text-[#8a8a95]">Nenhum sinal encontrado para este filtro.</div>'; $id('signalsMobileCards').innerHTML=em; $id('signalsDesktopTbody').innerHTML=`<tr><td colspan="9">${em}</td></tr>`; return; }
-
-      const bCls=(s)=>s.isOpen?'badge-great':(s.outcome==='MEGA_WIN'?'badge-great':(s.outcome==='WIN'?'badge-good':(s.outcome==='TRAP_LOSS'?'badge-bad':'badge-neutral')));
-      $id('signalsMobileCards').innerHTML=sl.map((s)=>`<div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3 space-y-2 tabular-nums" data-dos="${esc(s.id)}">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 min-w-0">
-            <button type="button" data-star="${esc(s.id)}" class="text-sm ${s.starred?'text-[#00ff88]':'text-[#636366]'}">★</button>
-            <strong class="text-sm text-white font-extrabold">${esc(s.symbol)}</strong>
-            <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold ${s.side==='SHORT'?'badge-bad':'badge-great'}">${esc(s.side)} ${s.leverage>1?s.leverage+'x':''}</span>
-            <span class="px-1.5 py-0.5 rounded bg-terminal-850 border border-terminal-700 text-[9.5px] text-[#d4d4d8] font-bold">${esc(s.subBotId)}</span>
-          </div>
-          <strong class="text-sm font-extrabold ${semRoe(s.roePct)}">${fSg(s.roePct,1,'%')}</strong>
-        </div>
-        <div class="flex items-center justify-between text-[10.5px] text-[#8a8a95]"><span>${esc(s.sourceLabel)} · ${fDt(s.tsMs)}</span><span>MFE <strong class="sem-good">+${num(s.mfePct,0).toFixed(1)}%</strong> · MAE -${num(s.maePct,0).toFixed(1)}%</span></div>
-        <div class="flex items-center justify-between gap-2 text-[10.5px]"><span class="text-[#d4d4d8] truncate">$${fPx(s.entry)} ➔ $${fPx(s.exitOrNow)} · ${esc(s.setup)}</span><span class="px-2 py-0.5 rounded text-[9.5px] font-bold shrink-0 ${bCls(s)}">${esc(s.studyTag||(s.isOpen?'ABERTO':s.outcome))}</span></div>
-      </div>`).join('');
-
-      $id('signalsDesktopTbody').innerHTML=sl.map((s)=>`<tr class="hover:bg-terminal-900/80 transition cursor-pointer" data-dos="${esc(s.id)}">
-        <td class="py-2.5 px-2.5 whitespace-nowrap"><div class="text-white font-semibold">${fDt(s.tsMs)}</div><div class="text-[10px] text-[#8a8a95]">${esc(s.sourceLabel)}</div></td>
-        <td class="py-2.5 px-2.5 whitespace-nowrap"><div class="flex items-center gap-1.5"><button type="button" data-star="${esc(s.id)}" class="text-sm ${s.starred?'text-[#00ff88]':'text-[#52525b] hover:text-white'}">★</button><strong class="text-white font-extrabold">${esc(s.symbol)}</strong><span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold ${s.side==='SHORT'?'badge-bad':'badge-great'}">${esc(s.side)} ${s.leverage>1?s.leverage+'x':''}</span></div></td>
-        <td class="py-2.5 px-2.5"><span class="px-1.5 py-0.5 rounded bg-terminal-850 border border-terminal-700 text-[10px] text-white font-bold mr-1">${esc(s.subBotId)}</span><span class="text-[#d4d4d8]">${esc(s.setup)}</span></td>
-        <td class="py-2.5 px-2.5 whitespace-nowrap text-[#d4d4d8]">$${fPx(s.entry)} <span class="text-[#71717a]">➔</span> $${fPx(s.exitOrNow)}</td>
-        <td class="py-2.5 px-2.5 whitespace-nowrap"><span class="sem-good font-bold">+${num(s.mfePct,0).toFixed(1)}%</span> / <span class="sem-warn">-${num(s.maePct,0).toFixed(1)}%</span></td>
-        <td class="py-2.5 px-2.5 whitespace-nowrap text-[#d4d4d8]">${s.score?s.score+'pt':'--'}${s.mlProb?' · ML '+s.mlProb+'%':''}${s.vec16?' · <span class="sem-great">16D</span>':''}</td>
-        <td class="py-2.5 px-2.5 whitespace-nowrap"><strong class="font-extrabold ${semRoe(s.roePct)}">${fSg(s.roePct,1,'%')}</strong></td>
-        <td class="py-2.5 px-2.5"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${bCls(s)}">${esc(s.studyTag||(s.isOpen?'ABERTO':s.outcome))}</span><div class="text-[10px] text-[#8a8a95] truncate max-w-[180px]">${esc(s.studyNote||s.reason)}</div></td>
-        <td class="py-2.5 px-2.5 text-right whitespace-nowrap"><a href="./desk.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf)}" onclick="event.stopPropagation()" class="px-2 py-1 rounded-lg bg-terminal-850 border border-terminal-700 text-[10.5px] text-[#00ff88] font-bold">Desk</a><a href="./chart.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf)}" onclick="event.stopPropagation()" class="px-2 py-1 rounded-lg bg-terminal-850 border border-terminal-800 text-[10.5px] text-white font-bold ml-1">Chart</a></td>
-      </tr>`).join('');
-
-      document.querySelectorAll('[data-star]').forEach((b)=>{ b.onclick=(e)=>{ e.stopPropagation(); const id=b.getAttribute('data-star'), cur=S.notes[id]||{}; cur.starred=!cur.starred; cur.updatedAt=Date.now(); S.notes[id]=cur; lsS(K_NT,S.notes); fbReq(`signals_study_notes/${encodeURIComponent(id)}`,'PUT',cur); buildList(); filterSort(); renderSignals(); }; });
-      document.querySelectorAll('[data-dos]').forEach((el)=>{ el.onclick=()=>openDossier(el.getAttribute('data-dos')); });
-    }
-
-    function renderVetoes(){
-      const r=S.radar, q=Array.isArray(r?.scannedQueue)?r.scannedQueue:[], bots=Array.isArray(r?.btcRegime?.bots)?r.btcRegime.bots:[];
-      if(r)$id('vetoCycleMeta').textContent=`Ciclo #${r.cycle||'--'} (${fDt(r.ts)}) • Engine v${r.engineInfo?.version||'5.0.0'} • TF ${r.activeConfig?.engineTf||'15m'} • Fase ≥ ${r.activeConfig?.minPhase||'F3'} • ΔEMA29 máx ${r.activeConfig?.maxDistEma29Pct||3.5}%`;
-      $id('subBotsLiveRow').innerHTML=bots.map((b)=>`<span class="px-2 py-0.5 rounded-lg font-bold ${b.allowed!==false?'badge-good':'badge-bad'}">${esc(b.id)} ${b.allowed!==false?'ON':'LOCK'}</span>`).join('');
-      if(!q.length){ $id('vetoesCardsGrid').innerHTML='<div class="hud-surface rounded-2xl p-6 text-center text-xs text-[#8a8a95] md:col-span-2">Nenhum ciclo recente em <code>desk_live_radar</code> ainda.</div>'; return; }
-      $id('vetoesCardsGrid').innerHTML=q.map((it)=>{
-        const ap=it.verdict==='APPROVED', ag=Array.isArray(it.agents12)?it.agents12:[];
-        return `<div class="hud-surface rounded-2xl p-3.5 space-y-2.5 tabular-nums">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2"><strong class="text-sm font-extrabold text-white">${esc(it.symbol)}</strong><span class="px-1.5 py-0.5 rounded bg-terminal-850 border border-terminal-700 text-[10px] font-bold text-white">${esc(it.subBotId||'G1')} · ${esc(it.phase||'F2')}</span>${it.ltbBroken?'<span class="px-1.5 py-0.5 rounded badge-great text-[9.5px] font-bold">↑ LTB</span>':''}</div>
-            <span class="px-2 py-0.5 rounded text-[10px] font-extrabold ${ap?'badge-great':'badge-warn'}">${ap?'✅ APROVADA':'🛡️ VETADA'}</span>
-          </div>
-          <div class="text-[11px] ${ap?'sem-great':'sem-warn'} font-bold">Motivo: ${esc(it.vetoReason||'--')}</div>
-          <div class="grid grid-cols-3 gap-1.5 text-[10px] bg-terminal-950 border border-terminal-800 rounded-xl p-2">
-            <div><span class="text-[#8a8a95] block">Preço / ΔEMA29</span><strong class="text-white">$${fPx(it.price)} (${fSg(it.distEma29Pct||0,1,'%')})</strong></div>
-            <div><span class="text-[#8a8a95] block">Score / ML</span><strong class="text-white">${it.score||0}/100 · ${it.mlProb||'--'}%</strong></div>
-            <div><span class="text-[#8a8a95] block">OI / Taker</span><strong class="text-white">${fSg(it.oiEff||0,1,'')} · ${num(it.takerRatio,1).toFixed(2)}</strong></div>
-          </div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-1 text-[9.5px]">${ag.map((a)=>`<div class="px-2 py-1 rounded-lg truncate ${a.vote==='OK'?'badge-good':(a.vote==='VETO'?'badge-bad':'badge-neutral')}" title="${esc(a.detail)}"><strong>${esc(a.name)}:</strong> ${esc(a.detail)}</div>`).join('')}</div>
-          <div class="flex items-center justify-between pt-1 text-[10.5px]">
-            <span class="text-[#8a8a95]">${ag.filter((a)=>a.vote==='OK').length}/12 Agentes OK · OOS ${fSg(it.stats?.oosNetPct||0,1,'%')}</span>
-            <div class="flex items-center gap-1.5"><a href="./desk.html?symbol=${encodeURIComponent(it.symbol)}&tf=${encodeURIComponent(it.tf||'15m')}" class="px-2.5 py-1 rounded-lg bg-terminal-850 border border-terminal-700 text-[#00ff88] font-bold">Abrir Desk</a><a href="./chart.html?symbol=${encodeURIComponent(it.symbol)}&tf=${encodeURIComponent(it.tf||'15m')}" class="px-2.5 py-1 rounded-lg bg-terminal-850 border border-terminal-800 text-white font-bold">Chart</a></div>
-          </div>
-        </div>`;
-      }).join('');
-    }
-
-    function renderLearning(){
-      const bk=new Map();
-      for(const s of S.all.filter((x)=>!x.isOpen)){
-        const k=`${s.subBotId} • ${s.setup}`.slice(0,44), b=bk.get(k)||{k,tot:0,w:0,mg:0,tr:0,sum:0};
-        b.tot++; b.sum+=Number(s.roePct)||0;
-        if(s.outcome==='MEGA_WIN'||s.roePct>=20){ b.w++; b.mg++; } else if(s.outcome==='WIN'||s.roePct>=2)b.w++; else if(s.outcome==='TRAP_LOSS'||s.roePct<=-2)b.tr++;
-        bk.set(k,b);
-      }
-      const arr=Array.from(bk.values()).sort((a,b)=>b.sum-a.sum);
-      $id('patternStatsContainer').innerHTML=arr.length?arr.map((b)=>{
-        const wr=(b.w+b.tr)>0?Math.round((b.w/(b.w+b.tr))*100):0;
-        return `<div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div class="min-w-0"><strong class="text-white font-bold block truncate">${esc(b.k)}</strong><span class="text-[10px] text-[#8a8a95]">${b.tot} casos · ${b.w} Gains (${b.mg} Mega) · ${b.tr} Traps</span></div>
-          <div class="text-right"><div class="font-extrabold ${semRoe(b.sum)}">${fSg(b.sum,1,'%')} acum.</div><div class="text-[10px] text-[#a1a1aa]">Win ${wr}% · Média ${fSg(b.tot>0?b.sum/b.tot:0,1,'%')}</div></div>
-        </div>`;
-      }).join(''):'<div class="text-xs text-[#8a8a95] py-4">Aguardando sinais encerrados para agrupar por setup.</div>';
-
-      const wW=S.brain?.winModel?.weights, wM=S.brain?.megaModel?.weights;
-      if(Array.isArray(wW)&&wW.length===16){
-        $id('brainMetaText').textContent=`Treinado ${fDt(S.brain.trainedAt)} • ${S.brain.totalSamplesInDb||0} amostras • Lift OOS ${fSg(S.brain.winModel?.oosLiftPct||0,0,'%')}`;
-        $id('brainWeightsList').innerHTML=V16_NAMES.map((nm,i)=>{
-          const w=Number(wW[i])||0, wm=Array.isArray(wM)?(Number(wM[i])||0):0, cls=w>=0.35?'sem-great':(w>0.05?'sem-good':(w<-0.25?'sem-bad':'sem-neutral'));
-          return `<div class="flex items-center justify-between bg-terminal-950 border border-terminal-800 rounded-lg px-2.5 py-1.5"><span class="text-[#d4d4d8] truncate">${esc(nm)}</span><span class="shrink-0 ml-2"><strong class="${cls}">${fSg(w,3,'')}</strong> <span class="text-[#71717a] text-[10px]">(Mega ${fSg(wm,2,'')})</span></span></div>`;
-        }).join('');
-      }else{
-        $id('brainWeightsList').innerHTML='<div class="text-xs text-[#8a8a95] py-4">Modelo <code>ml_brain_live</code> aguardando ciclo do <code>ml-trainer.js</code>.</div>';
-      }
-    }
-
-    function openDossier(id){
-      const s=S.all.find((x)=>x.id===id); if(!s)return; S.dosId=s.id;
-      $id('dosTitle').textContent=`${s.symbol} • ${s.side} ${s.leverage>1?s.leverage+'x':''} (${s.subBotId})`;
-      $id('dosSub').textContent=`${s.sourceLabel} • ${fDt(s.tsMs)} • ${s.setup}`;
-      $id('dosMetricsGrid').innerHTML=`
-        <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2"><span class="text-[9.5px] text-[#8a8a95] block">Entrada</span><strong class="text-white">$${fPx(s.entry)}</strong></div>
-        <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2"><span class="text-[9.5px] text-[#8a8a95] block">${s.isOpen?'Atual':'Saída'}</span><strong class="text-white">$${fPx(s.exitOrNow)}</strong></div>
-        <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2"><span class="text-[9.5px] text-[#8a8a95] block">ROE Líquido</span><strong class="${semRoe(s.roePct)}">${fSg(s.roePct,1,'%')}</strong></div>
-        <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2"><span class="text-[9.5px] text-[#8a8a95] block">MFE / MAE</span><strong class="sem-good">+${num(s.mfePct,0).toFixed(1)}%</strong> / -${num(s.maePct,0).toFixed(1)}%</div>`;
-      const vec=s.vec16?V16_NAMES.map((nm,i)=>[nm,s.vec16[i]]):(s.vec8?V8_NAMES.map((nm,i)=>[nm,s.vec8[i]]):[]);
-      $id('dosVecGrid').innerHTML=vec.length?vec.map(([nm,raw])=>{
-        const v=Number(raw)||0, cls=v>=0.4?'sem-great':(v>0.05?'sem-good':(v<=-0.3?'sem-bad':'sem-neutral'));
-        return `<div class="bg-terminal-950 border border-terminal-800 rounded-lg px-2 py-1 flex justify-between"><span class="text-[#a1a1aa] truncate">${esc(nm)}</span><strong class="${cls}">${fSg(v,2,'')}</strong></div>`;
-      }).join(''):'<div class="col-span-2 text-[#8a8a95] text-[10.5px]">Registro sem vetor anexado.</div>';
-      $id('dosStarChk').checked=Boolean(s.starred); $id('dosTagSel').value=s.studyTag||''; $id('dosNoteInp').value=s.studyNote||'';
-      $id('dosLinksWrap').innerHTML=`<a href="./desk.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf)}" class="px-3 py-1.5 rounded-xl bg-terminal-850 border border-terminal-700 text-[#00ff88] font-bold">⚡ Abrir Desk</a><a href="./chart.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf)}" class="px-3 py-1.5 rounded-xl bg-terminal-850 border border-terminal-800 text-white font-bold">📈 Supergráfico</a>`;
-      $id('dossierModal').classList.remove('hidden');
-    }
-
-    async function saveStudy(){
-      if(!S.dosId)return;
-      const p={starred:$id('dosStarChk').checked,tag:$id('dosTagSel').value,note:$id('dosNoteInp').value.trim(),updatedAt:Date.now()};
-      S.notes[S.dosId]=p; lsS(K_NT,S.notes); await fbReq(`signals_study_notes/${encodeURIComponent(S.dosId)}`,'PUT',p);
-      $id('dossierModal').classList.add('hidden'); buildList(); filterSort(); renderSignals();
-      toast('📓 Estudo salvo no aparelho e sincronizado no Firebase!');
-    }
-
-    function dlBlob(fn,txt,mime){ const b=new Blob([txt],{type:mime}),u=URL.createObjectURL(b),a=document.createElement('a'); a.href=u; a.download=fn; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(u); a.remove(); },300); }
-    function exportCsv(){
-      if(!S.flt.length){ toast('Nenhum sinal filtrado para exportar.','warn'); return; }
-      const lines=['id,data,fonte,symbol,side,leverage,subBot,setup,entry,exitOrNow,mfePct,maePct,roePct,outcome,studyTag,studyNote'];
-      for(const r of S.flt)lines.push([r.id,fDt(r.tsMs),r.source,r.symbol,r.side,r.leverage,r.subBotId,`"${String(r.setup||'').replace(/"/g,'""')}"`,r.entry,r.exitOrNow,num(r.mfePct,0).toFixed(2),num(r.maePct,0).toFixed(2),num(r.roePct,0).toFixed(2),r.outcome,r.studyTag,`"${String(r.studyNote||'').replace(/"/g,'""')}"`].join(','));
-      dlBlob(`encryptos_sinais_${Date.now()}.csv`,lines.join('\n'),'text/csv;charset=utf-8'); toast(`⬇️ CSV exportado (${S.flt.length} sinais)!`);
-    }
-
-    async function pushSupabase(){
-      const {url,key}=sbConn();
-      if(!key||key.length<15){ openCfg(); toast('Cole sua Publishable/Anon Key do Supabase.','warn'); return; }
-      const vTfs=new Set(['1m','5m','15m','30m','1h','4h','1d']);
-      const cands=S.all.filter((s)=>!s.isOpen&&Array.isArray(s.vec16)&&s.vec16.length===16&&s.entry>0);
-      if(!cands.length){ toast('Nenhuma amostra fechada com Vec16 disponível.','warn'); return; }
-      const rows=cands.map((s)=>({
-        id:String(s.id).replace(/[^A-Za-z0-9_:-]/g,'_'), symbol:s.symbol, tf:vTfs.has(String(s.tf).toLowerCase())?String(s.tf).toLowerCase():'15m',
-        candle_time:Math.max(1500000001,Math.floor((s.tsMs||Date.now())/1000)), entry_price:Number(s.entry),
-        mfe_pct:Number(num(s.mfePct,0).toFixed(2)), mae_pct:Number(num(s.maePct,0).toFixed(2)), net_pct:Number(num(s.netPct,0).toFixed(2)),
-        y_win:(s.outcome==='WIN'||s.outcome==='MEGA_WIN'||s.netPct>0.35)?1:0, y_mega:(s.outcome==='MEGA_WIN'||s.mfePct>=18)?1:0,
-        label:s.studyTag||s.outcome, vec16:s.vec16.map((v)=>Number(Number(v||0).toFixed(4)))
-      }));
-      const headers={apikey:key,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'};
-      if(key.startsWith('eyJ'))headers.Authorization=`Bearer ${key}`;
-      try{
-        let sent=0;
-        for(let i=0;i<rows.length;i+=150){
-          const res=await fetch(`${url}/rest/v1/ml_samples`,{method:'POST',headers,body:JSON.stringify(rows.slice(i,i+150))});
-          if(!res.ok){ toast(`Erro Supabase HTTP ${res.status}`,'err'); return; }
-          sent+=Math.min(150,rows.length-i);
+      try {
+        if (window.self !== window.top) {
+          document.getElementById('mob-standalone-dock')?.classList.add('hidden');
+          document.body.classList.remove('pb-[88px]');
+          document.body.classList.add('pb-4');
         }
-        toast(`📤 ${sent} amostras Vec16 enviadas para public.ml_samples!`);
-      }catch(e){ toast(`Falha Supabase: ${e.message}`,'err'); }
-    }
+      } catch (_) {}
 
-    async function syncAll(manual=false){
-      const [tgSt,tgCfg,radar,top3,brain,std,cNotes]=await Promise.all([
-        fbReq('telegram_cloud_state'),fbReq('telegram_cloud_config'),fbReq('desk_live_radar'),
-        fbReq('ml_top3_tracker'),fbReq('ml_brain_live'),fbReq('standardized_latest'),fbReq('signals_study_notes')
-      ]);
-      if(tgSt)S.tgSt=tgSt; if(tgCfg)S.tgCfg=tgCfg; if(radar)S.radar=radar;
-      if(top3)S.top3=top3; if(brain)S.brain=brain; if(std)S.px=parsePrices(std);
-      if(cNotes&&typeof cNotes==='object'){ S.notes=Object.assign({},cNotes,S.notes); lsS(K_NT,S.notes); }
-      buildList(); filterSort(); renderKpis(); renderSignals(); renderVetoes(); renderLearning();
-      if(manual)toast(`✅ Banco sincronizado (${S.all.length} sinais + radar live)!`);
-    }
-
-    function openCfg(){ const fb=fbConn(),sb=sbConn(); $id('cfgFbUrl').value=fb.url; $id('cfgFbSec').value=fb.sec; $id('cfgSbUrl').value=sb.url; $id('cfgSbKey').value=sb.key; $id('cloudCfgModal').classList.remove('hidden'); }
-
-    document.querySelectorAll('.view-tab-btn').forEach((b)=>{
-      b.onclick=()=>{
-        const t=b.getAttribute('data-view-tab'); S.tab=t;
-        ['signals','vetoes','learning'].forEach((k)=>$id(`view-${k}`).classList.toggle('hidden',k!==t));
-        document.querySelectorAll('.view-tab-btn').forEach((x)=>{
-          x.className=x.getAttribute('data-view-tab')===t
-            ?'view-tab-btn shrink-0 px-3.5 py-2 rounded-xl bg-white text-[#050506] font-extrabold transition'
-            :'view-tab-btn shrink-0 px-3.5 py-2 rounded-xl bg-terminal-900 border border-terminal-800 text-[#a1a1aa] hover:text-white font-semibold transition';
-        });
+      const KEYS = {
+        CLOUD: 'eq_cloud_sync_cfg_v1', SB: 'eq_supabase_direct_cfg_v1', CURATION: 'eq5_ml_curation_vault_v2',
+        NOTES: 'eq5_signals_study_notes_v1', FORENSIC: 'eq_forensic_ml_bank_v1', CHART_ML: 'eq_tv_ml_candle_dataset_v1',
+        PAPER_LIVE: 'eq5_paperbot_live_positions_v1', PAPER_LEG: 'eq5_risk_paperbot_state_v1'
       };
-    });
+      const DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+      const DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
+      const NO_SURF = new Set(['BTCUSDT', 'ETHUSDT', 'XAUTUSDT', 'PAXGUSDT', 'USDCUSDT', 'FDUSDUSDT', 'BUSDUSDT', 'TUSDUSDT', 'USDPUSDT', 'DAIUSDT', 'EURUSDT', 'BTCDOMUSDT']);
+      const FEATURE_NAMES_16 = [
+        '0. OI_Fluxo', '1. LSR_Squeeze', '2. Compressao_R3_R5', '3. Salto_TPS_HFT',
+        '4. CVD_Agressor_4v', '5. Forca_vs_BTC', '6. Sweep_Reload_LPS', '7. Saida_Caixa_SOS',
+        '8. Fechamento_AntiTrap', '9. Proximidade_Base_ATR', '10. Aceleracao_EXP_USD', '11. RSI_Saudavel',
+        '12. Regime_BTC_Seguro', '13. Ima_vs_Vacuo_Liq', '14. Expansao_Volume', '15. Alinhamento_EMAs'
+      ];
 
-    document.querySelectorAll('.qf-btn').forEach((b)=>{
-      b.onclick=()=>{
-        S.qf=b.getAttribute('data-qfilter'); S.pg=1;
-        document.querySelectorAll('.qf-btn').forEach((x)=>{
-          x.className=x.getAttribute('data-qfilter')===S.qf
-            ?'qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold'
-            :'qf-btn shrink-0 px-3 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#a1a1aa] font-semibold';
-        });
-        filterSort(); renderSignals();
+      const lsGet = (k, fb) => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : fb; } catch (_) { return fb; } };
+      const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (_) { return false; } };
+      const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const clamp = (v, lo, hi) => { const n = Number(v); return !Number.isFinite(n) ? lo : (n < lo ? lo : (n > hi ? hi : n)); };
+      const fmtP = (p) => { const n = Number(p); if (!Number.isFinite(n) || n <= 0) return '--'; return n >= 1000 ? n.toFixed(2) : n >= 10 ? n.toFixed(3) : n >= 1 ? n.toFixed(4) : n >= 0.01 ? n.toFixed(5) : n.toFixed(6); };
+      const fmtS = (n, d = 2, suf = '') => `${(Number(n) || 0) >= 0 ? '+' : ''}${(Number(n) || 0).toFixed(d)}${suf}`;
+      const fmtDt = (ts) => (Number.isFinite(ts) && ts > 0) ? new Date(ts * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '--';
+      const isVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => Number.isFinite(Number(x)));
+
+      // Trava por padrão o auto-envio cego de velas do gráfico p/ proteger o banco limpo
+      (function enforceCleanAutoSendDefault() {
+        const sb = lsGet(KEYS.SB, null);
+        if (sb && typeof sb === 'object' && sb.autoSendOnAi !== false && !sb.__userExplicitlyAllowedAutoSend) {
+          sb.autoSendOnAi = false;
+          lsSet(KEYS.SB, sb);
+        }
+      })();
+
+      const STATE = {
+        viewTab: 'SIGNALS', allSignals: [], filteredSignals: [], selectedIds: new Set(),
+        rawNodes: { tgState: null, top3Tracker: null, neuralVault: null, mlCompact: null },
+        curation: lsGet(KEYS.CURATION, { schema: 'encryptos.curation.v2', updatedAt: 0, policyMode: 'STRICT_AUTO', minCleanMfePct: 2.5, approvedById: {}, deletedIds: {} }),
+        notesById: lsGet(KEYS.NOTES, {}), confirmAction: null, busy: false
       };
-    });
 
-    $id('searchInp').oninput=function(){ S.q=this.value; S.pg=1; filterSort(); renderSignals(); };
-    $id('sourceSel').onchange=function(){ S.src=this.value; S.pg=1; filterSort(); renderSignals(); };
-    $id('sortSel').onchange=function(){ S.sort=this.value; S.pg=1; filterSort(); renderSignals(); };
-    $id('btnPrevPg').onclick=()=>{ if(S.pg>1){ S.pg--; renderSignals(); } };
-    $id('btnNextPg').onclick=()=>{ S.pg++; renderSignals(); };
-    $id('btnSyncNow').onclick=()=>syncAll(true);
-    $id('btnOpenCloudModal').onclick=openCfg;
-    $id('btnCloseCloudCfg').onclick=()=>$id('cloudCfgModal').classList.add('hidden');
-    $id('cloudCfgModal').onclick=(e)=>{ if(e.target.id==='cloudCfgModal')$id('cloudCfgModal').classList.add('hidden'); };
-    $id('btnSaveCloudCfg').onclick=()=>{
-      lsS(K_FB,{enabled:true,dbUrl:$id('cfgFbUrl').value.trim()||FB_DEF,authSecret:$id('cfgFbSec').value.trim()});
-      lsS(K_SB,{url:$id('cfgSbUrl').value.trim()||SB_DEF,key:$id('cfgSbKey').value.trim(),autoSendOnAi:true});
-      $id('cloudCfgModal').classList.add('hidden'); syncAll(true);
-    };
-    $id('btnCloseDossier').onclick=()=>$id('dossierModal').classList.add('hidden');
-    $id('dossierModal').onclick=(e)=>{ if(e.target.id==='dossierModal')$id('dossierModal').classList.add('hidden'); };
-    $id('btnSaveStudy').onclick=saveStudy;
-    $id('btnExportCsv').onclick=exportCsv;
-    $id('btnExportJson').onclick=()=>{ dlBlob(`encryptos_ml_dataset_${Date.now()}.json`,JSON.stringify({exportedAt:new Date().toISOString(),count:S.flt.length,canonicalVec16Names:V16_NAMES,signals:S.flt},null,2),'application/json'); toast(`📋 Dataset JSON exportado (${S.flt.length} registros)!`); };
-    $id('btnPushSupabase').onclick=pushSupabase;
-    $id('btnPushSupabase2').onclick=pushSupabase;
+      function toast(msg, tone) {
+        const w = document.getElementById('toast-wrap');
+        if (!w) return;
+        const el = document.createElement('div');
+        el.className = `pointer-events-auto px-3 py-2 rounded-xl font-mono text-[11px] font-bold shadow-2xl bg-terminal-900 ${tone === 'err' ? 'badge-bad' : tone === 'warn' ? 'badge-warn' : 'badge-great'}`;
+        el.textContent = msg;
+        w.appendChild(el);
+        setTimeout(() => { try { el.remove(); } catch (_) {} }, 3400);
+      }
 
-    buildList(); filterSort(); renderKpis(); renderSignals();
-    syncAll(false);
-    setInterval(()=>{ if(!document.hidden)syncAll(false); },25000);
-  })();
+      function askConfirm(title, html, btnTxt, danger, onOk) {
+        STATE.confirmAction = onOk;
+        document.getElementById('cfm-title').textContent = title;
+        document.getElementById('cfm-body').innerHTML = html;
+        const b = document.getElementById('cfm-ok');
+        b.textContent = btnTxt || 'Confirmar';
+        b.className = danger ? 'px-4 py-2 rounded-xl bg-[#ff1e42] text-white text-xs font-extrabold' : 'px-4 py-2 rounded-xl bg-[#00ff88] text-[#050506] text-xs font-extrabold';
+        document.getElementById('confirm-modal').classList.remove('hidden');
+      }
+
+      function getConn() {
+        const fb = lsGet(KEYS.CLOUD, {}) || {}, sb = lsGet(KEYS.SB, {}) || {};
+        return {
+          fbUrl: String(fb.dbUrl || DEFAULT_FB_URL).trim().replace(/\/+$/, '') || DEFAULT_FB_URL,
+          fbSec: String(fb.authSecret || '').trim(),
+          sbUrl: String(sb.url || DEFAULT_SB_URL).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/i, '') || DEFAULT_SB_URL,
+          sbKey: String(sb.key || '').trim().replace(/^["']+|["']+$/g, ''),
+          blockAutoSend: sb.autoSendOnAi === false || sb.autoSendOnAi === undefined
+        };
+      }
+
+      async function fbReq(pathName, method = 'GET', bodyObj) {
+        const c = getConn();
+        if (!c.fbUrl.startsWith('https://')) return null;
+        const authQ = c.fbSec ? `?auth=${encodeURIComponent(c.fbSec)}` : '';
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const tm = ctrl ? setTimeout(() => ctrl.abort(), 10000) : 0;
+        try {
+          const opts = { method, headers: { Accept: 'application/json' }, cache: 'no-store', signal: ctrl?.signal };
+          if (bodyObj !== undefined && method !== 'GET') { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(bodyObj); }
+          const r = await fetch(`${c.fbUrl}/encryptos_v5/${String(pathName).replace(/^\/+/, '')}.json${authQ}`, opts);
+          return r.ok ? await r.json() : null;
+        } catch (_) { return null; } finally { if (tm) clearTimeout(tm); }
+      }
+
+      function sbHeaders(key, extra) {
+        const h = Object.assign({ apikey: key }, extra || {});
+        if (key && key.startsWith('eyJ')) h.Authorization = `Bearer ${key}`;
+        return h;
+      }
+
+      async function sbUpsert(rows) {
+        const c = getConn();
+        if (!c.sbUrl || !c.sbKey || !rows?.length) return false;
+        try {
+          const r = await fetch(`${c.sbUrl}/rest/v1/ml_samples`, {
+            method: 'POST',
+            headers: sbHeaders(c.sbKey, { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }),
+            body: JSON.stringify(rows)
+          });
+          return r.ok;
+        } catch (_) { return false; }
+      }
+
+      async function sbDeleteIds(ids) {
+        const c = getConn();
+        if (!c.sbUrl || !c.sbKey || !ids?.length) return false;
+        try {
+          const q = ids.slice(0, 80).map((x) => `"${String(x).replace(/"/g, '')}"`).join(',');
+          const r = await fetch(`${c.sbUrl}/rest/v1/ml_samples?id=in.(${encodeURIComponent(q)})`, {
+            method: 'DELETE', headers: sbHeaders(c.sbKey, { Accept: 'application/json' })
+          });
+          return r.ok;
+        } catch (_) { return false; }
+      }
+
+      async function saveCuration() {
+        STATE.curation.updatedAt = Date.now();
+        lsSet(KEYS.CURATION, STATE.curation);
+        await fbReq('ml_curation_vault', 'PUT', STATE.curation);
+      }
+
+      function vec8ToVec16(v8, cat) {
+        if (!Array.isArray(v8) || v8.length < 6) return null;
+        const [oi, lsr, rng, tps, btc, rsi] = v8.map((x) => clamp(x, -1, 1));
+        const b = cat === 'MEGA' ? 0.45 : (cat === 'WIN' ? 0.25 : -0.25);
+        return [
+          oi, lsr, rng, tps, clamp(oi * 0.7 + b * 0.3, -1, 1), btc, clamp(rng * 0.6 + b * 0.4, -1, 1), clamp(rng * 0.5 + tps * 0.4, -1, 1),
+          clamp(b + 0.25, -1, 1), clamp(rsi * 0.8, -1, 1), clamp(btc * 0.85, -1, 1), rsi, 0.65, clamp(b + 0.3, -1, 1), clamp(tps * 0.85, -1, 1), clamp(btc * 0.6, -1, 1)
+        ].map((n) => Number(n.toFixed(4)));
+      }
+
+      function detectNoise(item, seenBuckets) {
+        const minMfe = Number(STATE.curation.minCleanMfePct) || 2.5;
+        const reasons = [];
+        if (NO_SURF.has(item.symbol)) reasons.push('Major/Stable fora do surf');
+        if (item.outcomeCat !== 'OPEN') {
+          const cleanGain = item.mfePct >= minMfe && item.roePct >= 6.0;
+          const cleanTrap = item.outcomeCat === 'TRAP' && (item.roePct <= -6.0 || item.maePct >= 2.0);
+          if (!cleanGain && !cleanTrap) reasons.push(`Scratch morno (MFE +${item.mfePct.toFixed(1)}% abaixo de +${minMfe}%)`);
+        }
+        if (!item.vec16) reasons.push('Sem vetor 16D p/ ML');
+        const bKey = `${item.symbol}_${item.side}_${Math.floor((item.timeSec || 0) / 2700)}`;
+        if (item.timeSec > 0 && seenBuckets.has(bKey)) reasons.push('Duplicado (menos de 45m na moeda)');
+        else if (item.timeSec > 0) seenBuckets.set(bKey, item.id);
+        return { isNoise: reasons.length > 0, noiseReasons: reasons };
+      }
+
+      async function loadAllSignals() {
+        const pill = document.getElementById('hdr-sync-pill');
+        if (pill) { pill.className = 'px-2 py-0.5 rounded-md badge-neutral font-mono text-[10px] font-bold'; pill.textContent = '⏳ Sincronizando...'; }
+
+        const [cloudCur, cloudNotes, tgState, top3, neural, compact] = await Promise.all([
+          fbReq('ml_curation_vault'), fbReq('signals_study_notes'), fbReq('telegram_cloud_state'),
+          fbReq('ml_top3_tracker'), fbReq('neural_pattern_vault'), fbReq('ml_dataset_compact')
+        ]);
+
+        if (cloudCur && Number(cloudCur.updatedAt || 0) >= Number(STATE.curation.updatedAt || 0)) {
+          STATE.curation = Object.assign({ schema: 'encryptos.curation.v2', updatedAt: 0, policyMode: 'STRICT_AUTO', minCleanMfePct: 2.5, approvedById: {}, deletedIds: {} }, cloudCur);
+          STATE.curation.approvedById = STATE.curation.approvedById || {};
+          STATE.curation.deletedIds = STATE.curation.deletedIds || {};
+          lsSet(KEYS.CURATION, STATE.curation);
+        }
+        if (cloudNotes && typeof cloudNotes === 'object') {
+          STATE.notesById = Object.assign({}, STATE.notesById, cloudNotes);
+          lsSet(KEYS.NOTES, STATE.notesById);
+        }
+
+        STATE.rawNodes = { tgState, top3Tracker: top3, neuralVault: neural, mlCompact: compact };
+        const delMap = STATE.curation.deletedIds || {};
+        const map = new Map();
+        const add = (it) => { if (it?.id && !delMap[it.id] && !map.has(it.id)) map.set(it.id, it); };
+
+        for (const [sym, w] of Object.entries(tgState?.watching || {})) {
+          if (!w || typeof w !== 'object') continue;
+          const v16 = isVec16(w.vec16) ? w.vec16 : vec8ToVec16(w.vec8, 'WIN');
+          add({
+            id: `TG_OPEN_${sym}_${w.openedSec || 0}`, rawRefId: sym, originNode: 'TG_WATCHING', source: 'TG_BOT', sourceLabel: '🤖 Bot TG (Aberta)',
+            symbol: String(w.symbol || sym).toUpperCase(), tf: String(w.tf || '15m'), side: String(w.side || 'LONG').toUpperCase(),
+            timeSec: Number(w.openedSec) || Math.floor(Date.now() / 1000), entryPrice: Number(w.entry) || 0, setupTag: String(w.setupTag || w.subBotId || 'Tridente MTF'),
+            mfePct: Number(w.mfePct) || 0, maePct: Number(w.maePct) || 0, roePct: Number(w.lastRoePct) || 0,
+            netPct: Number(((Number(w.lastRoePct) || 0) / Math.max(1, Number(w.leverage) || 10)).toFixed(2)),
+            outcomeCat: 'OPEN', hasNativeVec16: isVec16(w.vec16), vec16: v16
+          });
+        }
+        for (const h of (Array.isArray(tgState?.history) ? tgState.history : [])) {
+          if (!h?.symbol) continue;
+          const id = String(h.id || `TG_${h.symbol}_${h.openedSec || h.closedAt || 0}`);
+          const roe = Number(h.roePct) || 0, mfe = Number(h.mfePct) || Math.max(0, roe / Math.max(1, Number(h.leverage) || 10));
+          const cat = (mfe >= 15 || roe >= 120) ? 'MEGA' : (roe >= 4.5 ? 'WIN' : (roe <= -4.5 ? 'TRAP' : 'SCRATCH'));
+          add({
+            id, rawRefId: h.id, originNode: 'TG_HISTORY', source: 'TG_BOT', sourceLabel: '🤖 Bot TG 24/7',
+            symbol: String(h.symbol).toUpperCase(), tf: String(h.tf || '15m'), side: String(h.side || 'LONG').toUpperCase(),
+            timeSec: Number(h.openedSec) || Math.floor((Number(h.closedAt) || Date.now()) / 1000), entryPrice: Number(h.entry) || 0,
+            setupTag: String(h.setupTag || h.subBotId || 'Root Hunter'), mfePct: Number(mfe.toFixed(2)), maePct: Number((Number(h.maePct) || 0).toFixed(2)),
+            roePct: Number(roe.toFixed(1)), netPct: Number((Number(h.netPct) || roe / 10).toFixed(2)), outcomeCat: cat,
+            hasNativeVec16: isVec16(h.vec16), vec16: isVec16(h.vec16) ? h.vec16 : vec8ToVec16(h.vec8, cat)
+          });
+        }
+        for (const h of (Array.isArray(top3?.historyCompact) ? top3.historyCompact : [])) {
+          if (!h?.s) continue;
+          const id = `TOP3_${h.id || `${h.s}_${h.t0}`}`, mfe = Number(h.mfe) || 0, net = Number(((Number(h.rEnd) || 0) - 0.15).toFixed(2));
+          const cat = (h.lbl === 'MEGA_40_50' || h.lbl === 'MEGA_WIN' || mfe >= 15) ? 'MEGA' : (h.lbl === 'WIN' ? 'WIN' : (h.lbl === 'TRAP_LOSS' ? 'TRAP' : 'SCRATCH'));
+          add({
+            id, rawRefId: h.id, originNode: 'TOP3_HISTORY', source: 'TOP3_ML', sourceLabel: '🏆 Top 3 Tracker',
+            symbol: String(h.s).toUpperCase(), tf: '15m', side: 'LONG', timeSec: Number(h.t0) || 0, entryPrice: Number(h.p0) || 0,
+            setupTag: `Top #${h.rk || 1} Cloud (Score ${h.sc || '--'})`, mfePct: mfe, maePct: Number(h.mae) || 0,
+            roePct: Number((net * 10).toFixed(1)), netPct: net, outcomeCat: cat, hasNativeVec16: isVec16(h.v16), vec16: isVec16(h.v16) ? h.v16 : null
+          });
+        }
+        for (const [vKey, v] of Object.entries(neural || {})) {
+          if (!v?.symbol) continue;
+          const mfe = Number(v.mfePct) || 0, net = Number(v.netPct ?? mfe * 0.65);
+          const cat = (v.kind === 'MEGA_ROOT' || mfe >= 15) ? 'MEGA' : (v.outcome === 'LOSS' || v.kind === 'TRAP_STOP' ? 'TRAP' : (mfe >= 2.2 ? 'WIN' : 'SCRATCH'));
+          add({
+            id: String(v.id || vKey), rawRefId: vKey, originNode: 'NEURAL_VAULT', source: 'NEURAL_16D', sourceLabel: '🧬 Cofre Neural 16D',
+            symbol: String(v.symbol).toUpperCase(), tf: String(v.tf || '15m'), side: String(v.side || 'LONG').toUpperCase(),
+            timeSec: Number(v.time) || Math.floor((Number(v.savedAt) || 0) / 1000), entryPrice: Number(v.entryPrice) || 0,
+            setupTag: String(v.setupTag || v.kind || 'Padrão 16D'), mfePct: mfe, maePct: Number(v.maePct) || 0,
+            roePct: Number((net * 10).toFixed(1)), netPct: Number(net.toFixed(2)), outcomeCat: cat, hasNativeVec16: isVec16(v.vec16), vec16: isVec16(v.vec16) ? v.vec16 : null
+          });
+        }
+        for (const s of (Array.isArray(compact?.samples) ? compact.samples : [])) {
+          if (!s?.id || !s?.symbol) continue;
+          const mfe = Number(s.mfe_pct) || 0, net = Number(s.net_pct) || 0;
+          const cat = (s.y_mega === 1 || mfe >= 15) ? 'MEGA' : (s.y_win === 1 ? 'WIN' : (s.label === 'TRAP_LOSS' || net <= -1.8 ? 'TRAP' : 'SCRATCH'));
+          add({
+            id: String(s.id), rawRefId: s.id, originNode: 'ML_COMPACT', source: 'NEURAL_16D', sourceLabel: '🗄️ Dataset ML Nuvem',
+            symbol: String(s.symbol).toUpperCase(), tf: String(s.tf || '15m'), side: 'LONG', timeSec: Number(s.candle_time) || 0,
+            entryPrice: Number(s.entry_price) || 0, setupTag: `Auto-Miner (${s.label || 'ML'})`, mfePct: mfe, maePct: Number(s.mae_pct) || 0,
+            roePct: Number((net * 10).toFixed(1)), netPct: net, outcomeCat: cat, hasNativeVec16: isVec16(s.vec16), vec16: isVec16(s.vec16) ? s.vec16 : null
+          });
+        }
+        for (const s of (Array.isArray(lsGet(KEYS.FORENSIC, null)?.samples) ? lsGet(KEYS.FORENSIC, null).samples : [])) {
+          if (!s?.symbol) continue;
+          const id = String(s.id || `${s.symbol}_${s.tf || '15m'}_${s.time}`), mfe = Number(s.mfePct ?? s.mfe_pct) || 0;
+          add({
+            id, rawRefId: id, originNode: 'LOCAL_FORENSIC', source: 'NEURAL_16D', sourceLabel: '🔬 Forense Local',
+            symbol: String(s.symbol).toUpperCase(), tf: String(s.tf || '15m'), side: 'LONG', timeSec: Number(s.time) || 0,
+            entryPrice: Number(s.price || s.entryPrice) || 0, setupTag: String(s.setupTag || 'Vela Forense'), mfePct: mfe, maePct: Number(s.maePct) || 0,
+            roePct: Number((mfe * 7).toFixed(1)), netPct: Number((mfe * 0.7).toFixed(2)), outcomeCat: mfe >= 15 ? 'MEGA' : (mfe >= 2.5 ? 'WIN' : 'SCRATCH'),
+            hasNativeVec16: isVec16(s.vec16), vec16: isVec16(s.vec16) ? s.vec16 : null
+          });
+        }
+        const pb = lsGet(KEYS.PAPER_LIVE, null) || lsGet(KEYS.PAPER_LEG, null);
+        for (const j of (Array.isArray(pb?.journal) ? pb.journal : [])) {
+          if (!j?.symbol) continue;
+          const id = String(j.id || `PB_${j.symbol}_${j.closedAt || j.openedAt || 0}`), roe = Number(j.roePct ?? j.pnlPct) || 0, mfe = Number(j.maxFavorablePct ?? Math.max(0, roe / 10)) || 0;
+          add({
+            id, rawRefId: j.id, originNode: 'PAPER_LOCAL', source: 'PAPER_LOCAL', sourceLabel: '💼 Paper Bot Local',
+            symbol: String(j.symbol).toUpperCase(), tf: String(j.tf || '15m'), side: String(j.side || 'LONG').toUpperCase(),
+            timeSec: Math.floor((Number(j.openedAt || j.closedAt) || Date.now()) / 1000), entryPrice: Number(j.entry) || 0,
+            setupTag: String(j.strategyName || 'Paper Trade'), mfePct: Number(mfe.toFixed(2)), maePct: 0, roePct: Number(roe.toFixed(1)),
+            netPct: Number((roe / 10).toFixed(2)), outcomeCat: mfe >= 15 ? 'MEGA' : (roe >= 4 ? 'WIN' : (roe <= -4 ? 'TRAP' : 'SCRATCH')),
+            hasNativeVec16: false, vec16: null
+          });
+        }
+
+        const list = Array.from(map.values()).sort((a, b) => (b.timeSec || 0) - (a.timeSec || 0));
+        const seen = new Map();
+        for (let i = list.length - 1; i >= 0; i--) {
+          const it = list[i], dg = detectNoise(it, seen);
+          it.isNoise = dg.isNoise;
+          it.noiseReasons = dg.noiseReasons;
+          const cur = STATE.curation.approvedById?.[it.id];
+          it.curationStatus = cur ? cur.status : ((STATE.curation.policyMode === 'STRICT_AUTO' && !it.isNoise && it.vec16 && it.outcomeCat !== 'OPEN') ? 'AUTO_CLEAN' : (it.isNoise ? 'NOISE' : 'PENDING'));
+        }
+
+        STATE.allSignals = list;
+        syncPolicyUi();
+        renderAll();
+        if (pill) {
+          const nc = list.filter((x) => x.isNoise && !['APPROVED', 'GOLD'].includes(x.curationStatus)).length;
+          pill.className = `px-2 py-0.5 rounded-md ${nc > 0 ? 'badge-warn' : 'badge-great'} font-mono text-[10px] font-bold`;
+          pill.textContent = `${list.length} Sinais · ${nc} Ruídos`;
+        }
+      }
+
+      async function purgeSignals(ids) {
+        if (!ids.length || STATE.busy) return;
+        STATE.busy = true;
+        try {
+          const idSet = new Set(ids), byId = new Map(STATE.allSignals.map((s) => [s.id, s])), now = Date.now();
+          let tTg = false, tTop3 = false, tComp = false;
+          const neuralNulls = {};
+
+          for (const id of idSet) {
+            STATE.curation.deletedIds[id] = now;
+            delete STATE.curation.approvedById[id];
+            STATE.selectedIds.delete(id);
+            const it = byId.get(id);
+            if (!it) continue;
+            if (it.originNode === 'TG_HISTORY') tTg = true;
+            else if (it.originNode === 'TOP3_HISTORY') tTop3 = true;
+            else if (it.originNode === 'NEURAL_VAULT' && it.rawRefId) neuralNulls[it.rawRefId] = null;
+            else if (it.originNode === 'ML_COMPACT') tComp = true;
+          }
+
+          const tasks = [saveCuration(), sbDeleteIds(Array.from(idSet))];
+          if (tTg && Array.isArray(STATE.rawNodes.tgState?.history)) {
+            STATE.rawNodes.tgState.history = STATE.rawNodes.tgState.history.filter((h) => !idSet.has(String(h?.id || `TG_${h?.symbol}_${h?.openedSec || h?.closedAt || 0}`)));
+            tasks.push(fbReq('telegram_cloud_state/history', 'PUT', STATE.rawNodes.tgState.history));
+          }
+          if (tTop3 && Array.isArray(STATE.rawNodes.top3Tracker?.historyCompact)) {
+            STATE.rawNodes.top3Tracker.historyCompact = STATE.rawNodes.top3Tracker.historyCompact.filter((h) => !idSet.has(`TOP3_${h?.id || `${h?.s}_${h?.t0}`}`));
+            tasks.push(fbReq('ml_top3_tracker/historyCompact', 'PUT', STATE.rawNodes.top3Tracker.historyCompact));
+          }
+          if (Object.keys(neuralNulls).length) tasks.push(fbReq('neural_pattern_vault', 'PATCH', neuralNulls));
+          if (tComp && Array.isArray(STATE.rawNodes.mlCompact?.samples)) {
+            const kept = STATE.rawNodes.mlCompact.samples.filter((s) => s && !idSet.has(String(s.id)));
+            tasks.push(fbReq('ml_dataset_compact', 'PUT', { updatedAt: now, count: kept.length, samples: kept }));
+          }
+
+          const lf = lsGet(KEYS.FORENSIC, null);
+          if (Array.isArray(lf?.samples)) { lf.samples = lf.samples.filter((s) => !idSet.has(String(s?.id || `${s?.symbol}_${s?.tf || '15m'}_${s?.time}`))); lsSet(KEYS.FORENSIC, lf); }
+          const cml = lsGet(KEYS.CHART_ML, null);
+          if (Array.isArray(cml)) lsSet(KEYS.CHART_ML, cml.filter((s) => s && !idSet.has(String(s.id))));
+          const pb = lsGet(KEYS.PAPER_LIVE, null);
+          if (Array.isArray(pb?.journal)) { pb.journal = pb.journal.filter((j) => j && !idSet.has(String(j.id))); lsSet(KEYS.PAPER_LIVE, pb); }
+
+          await Promise.all(tasks);
+          STATE.allSignals = STATE.allSignals.filter((s) => !idSet.has(s.id));
+          syncPolicyUi();
+          renderAll();
+          toast(`🧹 ${idSet.size} sinal(is) removido(s) e bloqueado(s) no armazenamento!`, 'ok');
+        } finally { STATE.busy = false; }
+      }
+
+      async function markSignalsStatus(ids, statusTag) {
+        if (!ids.length) return;
+        const byId = new Map(STATE.allSignals.map((s) => [s.id, s])), sbRows = [];
+        for (const id of ids) {
+          const it = byId.get(id);
+          if (!it) continue;
+          delete STATE.curation.deletedIds[id];
+          const isTrap = statusTag === 'TRAP_VETO' || it.outcomeCat === 'TRAP';
+          const isMega = !isTrap && ((statusTag === 'GOLD' && it.mfePct >= 12) || it.outcomeCat === 'MEGA');
+          STATE.curation.approvedById[id] = {
+            id, symbol: it.symbol, tf: it.tf, timeSec: it.timeSec, entryPrice: it.entryPrice,
+            mfePct: it.mfePct, maePct: it.maePct, netPct: it.netPct, status: statusTag,
+            weight: statusTag === 'GOLD' ? 2.5 : 1.6, y_win: isTrap ? 0 : 1, y_mega: isMega ? 1 : 0,
+            vec16: it.vec16 || null, savedAt: Date.now()
+          };
+          it.curationStatus = statusTag;
+          if (isVec16(it.vec16) && it.entryPrice > 0) {
+            sbRows.push({
+              id: String(it.id), symbol: it.symbol, tf: ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].includes(it.tf) ? it.tf : '15m',
+              candle_time: it.timeSec || Math.floor(Date.now() / 1000), entry_price: it.entryPrice,
+              mfe_pct: it.mfePct, mae_pct: it.maePct, net_pct: it.netPct,
+              y_win: isTrap ? 0 : 1, y_mega: isMega ? 1 : 0, label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN_CURATED'), vec16: it.vec16
+            });
+          }
+        }
+        STATE.selectedIds.clear();
+        await Promise.all([saveCuration(), sbRows.length ? sbUpsert(sbRows) : Promise.resolve(false)]);
+        renderAll();
+        toast(`✅ ${ids.length} sinal(is) guardado(s) como ${statusTag}!`, 'ok');
+      }
+
+      function trainHead16(trainSet, testSet, keyY) {
+        const w = new Array(16).fill(0);
+        let b = 0;
+        const pos = Math.max(1, trainSet.filter((s) => s[keyY] === 1).length);
+        const posBal = clamp((trainSet.length - pos) / pos, 0.8, 4.0);
+        const sig = (z) => 1 / (1 + Math.exp(-clamp(z, -14, 14)));
+        const dot = (x) => x.reduce((s, v, i) => s + (Number(v) || 0) * w[i], b);
+        const lossOf = (arr) => !arr.length ? 0.6931 : Number((arr.reduce((s, r) => { const p = clamp(sig(dot(r.vec16)), 0.001, 0.999); return s - (r[keyY] ? Math.log(p) : Math.log(1 - p)); }, 0) / arr.length).toFixed(4));
+
+        const lossBefore = lossOf(testSet);
+        for (let ep = 0; ep < 240; ep++) {
+          const lr = 0.055 / (1 + ep * 0.012);
+          for (const s of trainSet) {
+            const y = s[keyY] ? 1 : 0, p = sig(dot(s.vec16));
+            const err = (p - y) * (y === 1 ? posBal : 1.0) * (Number(s.sampleWeight) || 1.0);
+            b -= lr * err;
+            for (let j = 0; j < 16; j++) w[j] -= lr * (err * s.vec16[j] + 0.008 * w[j]);
+          }
+        }
+        const lossAfter = lossOf(testSet);
+        let ok = 0, bWins = 0, sel = 0, sWins = 0;
+        for (const s of testSet) {
+          const y = s[keyY] ? 1 : 0, p = sig(dot(s.vec16));
+          if (y === 1) bWins++;
+          if ((p >= 0.52 ? 1 : 0) === y) ok++;
+          if (p >= 0.58) { sel++; if (y === 1) sWins++; }
+        }
+        const bWr = testSet.length ? Math.round((bWins / testSet.length) * 100) : 0;
+        const mWr = sel >= 2 ? Math.round((sWins / sel) * 100) : bWr;
+        return { weights: w.map((n) => Number(n.toFixed(4))), bias: Number(b.toFixed(4)), lossBefore, lossAfter, oosAccuracyPct: testSet.length ? Math.round((ok / testSet.length) * 100) : 0, baseOosWinRatePct: bWr, mlOosWinRatePct: mWr, oosLiftPct: mWr - bWr, oosSelectedCount: sel };
+      }
+
+      async function retrainCleanBrain() {
+        const cleanPool = STATE.allSignals.filter((s) => {
+          if (!isVec16(s.vec16) || s.outcomeCat === 'OPEN') return false;
+          if (STATE.curation.approvedById?.[s.id]) return true;
+          if (STATE.curation.policyMode === 'MANUAL_ONLY') return false;
+          return !s.isNoise && ['WIN', 'MEGA', 'TRAP'].includes(s.outcomeCat);
+        });
+        if (cleanPool.length < 12) {
+          toast(`⚠️ Precisa de ao menos 12 sinais limpos c/ vec16 (atual: ${cleanPool.length}). Aprove sinais ou ajuste o MFE mínimo.`, 'warn');
+          return;
+        }
+        const ordered = cleanPool.slice().sort((a, b) => (a.timeSec || 0) - (b.timeSec || 0)).map((s) => {
+          const m = STATE.curation.approvedById?.[s.id];
+          const isTrap = m ? m.y_win === 0 : s.outcomeCat === 'TRAP';
+          const isMega = m ? m.y_mega === 1 : s.outcomeCat === 'MEGA';
+          return {
+            id: s.id, symbol: s.symbol, tf: s.tf, candle_time: s.timeSec, entry_price: s.entryPrice || 1,
+            mfe_pct: s.mfePct, mae_pct: s.maePct, net_pct: s.netPct, y_win: isTrap ? 0 : 1, y_mega: isMega ? 1 : 0,
+            label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'), sampleWeight: m ? (m.weight || 1.6) : 1.0, vec16: s.vec16
+          };
+        });
+        // Split cronológico c/ embargo temporal (< 70% treino / OOS cego)
+        const tEnd = Math.max(8, Math.floor(ordered.length * 0.66));
+        const oStart = Math.min(ordered.length - 3, Math.max(tEnd + 1, Math.floor(ordered.length * 0.72)));
+        const trainSet = ordered.slice(0, tEnd), testSet = ordered.slice(oStart);
+        const winHead = trainHead16(trainSet, testSet, 'y_win'), megaHead = trainHead16(trainSet, testSet, 'y_mega');
+        const names = FEATURE_NAMES_16.map((n) => n.replace(/^\d+\.\s*/, ''));
+        const imp = names.map((name, idx) => ({ idx, name, weightWin: winHead.weights[idx], weightMega: megaHead.weights[idx] })).sort((a, b) => b.weightWin - a.weightWin);
+
+        const brain = {
+          schema: 'encryptos.ml.brain.v1', isRealTrainedModel: true, curatedCleanOnly: true,
+          trainedAt: Date.now(), trainedIso: new Date().toISOString(), totalSamplesInDb: ordered.length,
+          trainCount: trainSet.length, oosTestCount: testSet.length, megaSamplesCount: ordered.filter((d) => d.y_mega === 1).length,
+          featureNames: names, winModel: winHead, megaModel: megaHead, topDrivers: imp.slice(0, 5), topTraps: imp.slice(-3).reverse()
+        };
+        lsSet('eq_real_ml_brain_live_v1', brain);
+        await Promise.all([
+          fbReq('ml_brain_live', 'PUT', brain),
+          fbReq('ml_dataset_compact', 'PUT', { updatedAt: Date.now(), count: Math.min(700, ordered.length), samples: ordered.slice(-700) }),
+          sbUpsert(ordered.slice(-300))
+        ]);
+        const bEl = document.getElementById('clean-train-banner');
+        if (bEl) {
+          bEl.classList.remove('hidden');
+          bEl.innerHTML = `<span>🧠 <strong class="sem-great">Cérebro 16D Curado Ativo!</strong> ${ordered.length} sinais limpos (0 Scratches) · LogLoss ${winHead.lossBefore} ➔ <strong>${winHead.lossAfter}</strong></span><span>Teste Cego OOS: Base ${winHead.baseOosWinRatePct}% ➔ <strong class="sem-great">${winHead.mlOosWinRatePct}% (${fmtS(winHead.oosLiftPct, 0, '% Lift')})</strong></span>`;
+        }
+        toast(`🧠 Cérebro 16D retreinado só com sinais limpos (OOS ${winHead.mlOosWinRatePct}%)!`, 'ok');
+      }
+
+      function syncPolicyUi() {
+        document.getElementById('sel-storage-policy').value = STATE.curation.policyMode || 'STRICT_AUTO';
+        document.getElementById('sel-min-mfe').value = String(STATE.curation.minCleanMfePct || 2.5);
+        document.getElementById('lbl-policy-desc').textContent = STATE.curation.policyMode === 'MANUAL_ONLY'
+          ? '🔒 Só Sinais Escolhidos por Você'
+          : `⚡ Auto Estrito (Sem Scratch abaixo de +${STATE.curation.minCleanMfePct || 2.5}%)`;
+        document.getElementById('lbl-noise-count').textContent = String(STATE.allSignals.filter((s) => s.isNoise && !['APPROVED', 'GOLD'].includes(s.curationStatus)).length);
+        document.getElementById('lbl-tombstone-count').textContent = String(Object.keys(STATE.curation.deletedIds || {}).length);
+      }
+
+      const curBadge = (s) => s.curationStatus === 'GOLD' ? '<span class="px-2 py-0.5 rounded-md badge-great text-[10px] font-extrabold">⭐ OURO (2.5x)</span>'
+        : s.curationStatus === 'APPROVED' ? '<span class="px-2 py-0.5 rounded-md badge-good text-[10px] font-extrabold">✅ MANTIDO</span>'
+        : s.curationStatus === 'TRAP_VETO' ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[10px] font-extrabold">⛔ TRAP (VETO)</span>'
+        : s.curationStatus === 'AUTO_CLEAN' ? '<span class="px-2 py-0.5 rounded-md badge-good text-[10px] font-bold">✨ AUTO-LIMPO</span>'
+        : s.isNoise ? `<span class="px-2 py-0.5 rounded-md badge-warn text-[10px] font-extrabold" title="${esc(s.noiseReasons.join(' | '))}">⚠️ RUÍDO</span>`
+        : '<span class="px-2 py-0.5 rounded-md badge-neutral text-[10px] font-bold">⏳ ESCOLHER</span>';
+
+      const outBadge = (s) => s.outcomeCat === 'OPEN' ? '<span class="px-2 py-0.5 rounded-md badge-good text-[10px] font-bold">🌊 ABERTA</span>'
+        : s.outcomeCat === 'MEGA' ? `<span class="px-2 py-0.5 rounded-md badge-great text-[10px] font-extrabold">💎 MEGA +${s.mfePct.toFixed(1)}%</span>`
+        : s.outcomeCat === 'WIN' ? `<span class="px-2 py-0.5 rounded-md badge-good text-[10px] font-bold">🟢 GAIN +${s.mfePct.toFixed(1)}%</span>`
+        : s.outcomeCat === 'TRAP' ? `<span class="px-2 py-0.5 rounded-md badge-bad text-[10px] font-bold">🔴 STOP ${fmtS(s.roePct, 0, '%')}</span>`
+        : '<span class="px-2 py-0.5 rounded-md badge-neutral text-[10px] font-semibold">⚪ SCRATCH</span>';
+
+      function renderAll() {
+        const q = String(document.getElementById('flt-search')?.value || '').trim().toUpperCase();
+        const fc = document.getElementById('flt-curation')?.value || 'ALL';
+        const fs = document.getElementById('flt-source')?.value || 'ALL';
+        const fo = document.getElementById('flt-outcome')?.value || 'ALL';
+        const fv = document.getElementById('flt-vec16')?.value || 'ALL';
+
+        STATE.filteredSignals = STATE.allSignals.filter((s) => {
+          if (q && !s.symbol.includes(q) && !s.setupTag.toUpperCase().includes(q)) return false;
+          if (fs !== 'ALL' && s.source !== fs) return false;
+          if (fo !== 'ALL' && s.outcomeCat !== fo) return false;
+          if (fv === 'HAS_VEC16' && !isVec16(s.vec16)) return false;
+          if (fv === 'NO_VEC16' && isVec16(s.vec16)) return false;
+          if (fc === 'CLEAN_ONLY' && s.isNoise) return false;
+          if (fc === 'APPROVED' && !['APPROVED', 'GOLD', 'TRAP_VETO', 'AUTO_CLEAN'].includes(s.curationStatus)) return false;
+          if (fc === 'PENDING' && s.curationStatus !== 'PENDING') return false;
+          if (fc === 'NOISE_ONLY' && !s.isNoise) return false;
+          return true;
+        });
+
+        const all = STATE.allSignals, clean = all.filter((s) => !s.isNoise && s.outcomeCat !== 'OPEN');
+        const noiseCnt = all.filter((s) => s.isNoise && !['APPROVED', 'GOLD'].includes(s.curationStatus)).length;
+        const storedCnt = all.filter((s) => ['APPROVED', 'GOLD', 'TRAP_VETO', 'AUTO_CLEAN'].includes(s.curationStatus)).length;
+        const cWins = clean.filter((s) => s.outcomeCat === 'WIN' || s.outcomeCat === 'MEGA').length;
+        const cTraps = clean.filter((s) => s.outcomeCat === 'TRAP').length;
+        const wr = (cWins + cTraps) > 0 ? Math.round((cWins / (cWins + cTraps)) * 100) : 0;
+
+        document.getElementById('kpi-grid').innerHTML = [
+          ['Sinais Limpos', clean.length, `de ${all.length} brutos`, 'text-white'],
+          ['Ruídos / Scratches', noiseCnt, noiseCnt > 0 ? 'Prontos p/ limpar' : '100% Limpo', noiseCnt > 0 ? 'sem-warn' : 'sem-great'],
+          ['Armazenados p/ IA', storedCnt, `${clean.filter((s) => isVec16(s.vec16)).length} c/ vec16 16D`, 'sem-great'],
+          ['Win Rate (Limpos)', `${wr}%`, `${cWins} Gains vs ${cTraps} Stops`, wr >= 70 ? 'sem-great' : (wr >= 55 ? 'sem-good' : 'sem-warn')],
+          ['Mega-Ondas (≥15%)', clean.filter((s) => s.outcomeCat === 'MEGA').length, 'Alvo 20% a 50%', 'sem-great'],
+          ['Abertas Agora', all.filter((s) => s.outcomeCat === 'OPEN').length, 'Monitorando 24/7', 'sem-good']
+        ].map(([l, v, sub, cls]) => `<div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3"><span class="text-[10px] text-[#8a8a95] block">${esc(l)}</span><strong class="text-lg font-extrabold ${cls}">${esc(v)}</strong><span class="text-[10px] text-[#8a8a95] block mt-0.5">${esc(sub)}</span></div>`).join('');
+
+        document.getElementById('bulk-action-bar').classList.toggle('hidden', STATE.selectedIds.size === 0);
+        document.getElementById('lbl-sel-count').textContent = String(STATE.selectedIds.size);
+
+        const rows = STATE.filteredSignals.slice(0, 160);
+        const tb = document.getElementById('desktop-signals-tbody');
+        tb.innerHTML = rows.length ? rows.map((s) => {
+          const chk = STATE.selectedIds.has(s.id) ? 'checked' : '';
+          const rCls = s.roePct >= 20 ? 'sem-great' : (s.roePct > 0 ? 'sem-good' : (s.roePct <= -5 ? 'sem-bad' : 'sem-neutral'));
+          return `<tr class="hover:bg-terminal-850/70 transition ${s.isNoise ? 'opacity-80' : ''}">
+            <td class="py-2.5 px-3"><input type="checkbox" data-row-chk="${esc(s.id)}" class="curate-chk" ${chk} /></td>
+            <td class="py-2.5 px-2.5"><div class="flex items-center gap-1.5"><button type="button" data-open-dos="${esc(s.id)}" class="font-extrabold text-white hover:underline">${esc(s.symbol)}</button><span class="text-[10px] px-1.5 rounded bg-terminal-850 border border-terminal-700 ${s.side === 'SHORT' ? 'sem-bad' : 'sem-good'}">${esc(s.side)} ${esc(s.tf.toUpperCase())}</span></div><div class="text-[10px] text-[#8a8a95]">${esc(s.sourceLabel)}${STATE.notesById[s.id]?.note ? ' 📝' : ''}</div></td>
+            <td class="py-2.5 px-2.5 text-[#a1a1aa]">${fmtDt(s.timeSec)}<div class="text-[10px] text-[#8a8a95]">$${fmtP(s.entryPrice)}</div></td>
+            <td class="py-2.5 px-2.5 max-w-[230px]"><div class="text-white font-semibold truncate">${esc(s.setupTag)}</div>${s.isNoise ? `<div class="text-[10px] text-[#f97316] truncate">${esc(s.noiseReasons[0])}</div>` : ''}</td>
+            <td class="py-2.5 px-2.5">${outBadge(s)}<div class="text-[10px] text-[#8a8a95] mt-0.5">Calor -${s.maePct.toFixed(1)}%</div></td>
+            <td class="py-2.5 px-2.5 font-extrabold ${rCls}">${fmtS(s.roePct, 1, '%')}<div class="text-[10px] text-[#8a8a95] font-normal">${fmtS(s.netPct, 2, '% líq')}</div></td>
+            <td class="py-2.5 px-2.5">${s.hasNativeVec16 ? '<span class="sem-great font-bold text-[10.5px]">🧬 vec16 Real</span>' : (s.vec16 ? '<span class="sem-good text-[10.5px]">🧬 vec16 Sint.</span>' : '<span class="sem-warn text-[10.5px]">Sem vetor</span>')}</td>
+            <td class="py-2.5 px-2.5">${curBadge(s)}</td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+              <button type="button" data-q-keep="${esc(s.id)}" title="Manter p/ ML" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-[#00ff88] hover:text-[#050506] border border-terminal-700 text-[10.5px] font-extrabold">✅</button>
+              <button type="button" data-q-gold="${esc(s.id)}" title="Padrão Ouro 2.5x" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-[#00ff88] hover:text-[#050506] border border-terminal-700 text-[10.5px] font-extrabold">⭐</button>
+              <button type="button" data-open-dos="${esc(s.id)}" title="Dossiê 16D" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[10.5px] text-white font-bold">🔬</button>
+              <button type="button" data-q-del="${esc(s.id)}" title="Excluir" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-[#ff1e42] hover:text-white border border-terminal-700 text-[10.5px] text-[#ff1e42] font-extrabold">🗑️</button>
+            </td>
+          </tr>`;
+        }).join('') : '<tr><td colspan="9" class="py-10 text-center text-[#8a8a95]">Nenhum sinal encontrado neste filtro.</td></tr>';
+        bindRowEvents(tb);
+
+        const mc = document.getElementById('mobile-signals-cards');
+        mc.innerHTML = rows.slice(0, 90).map((s) => {
+          const chk = STATE.selectedIds.has(s.id) ? 'checked' : '';
+          const rCls = s.roePct >= 20 ? 'sem-great' : (s.roePct > 0 ? 'sem-good' : (s.roePct <= -5 ? 'sem-bad' : 'sem-neutral'));
+          return `<div class="bg-terminal-900 border ${s.isNoise ? 'border-[#f97316]/40' : 'border-terminal-800'} rounded-2xl p-3 space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2"><input type="checkbox" data-row-chk="${esc(s.id)}" class="curate-chk" ${chk} /><div><div class="flex items-center gap-1.5"><strong class="text-white text-xs">${esc(s.symbol)}</strong><span class="text-[10px] px-1.5 rounded bg-terminal-850 border border-terminal-700 ${s.side === 'SHORT' ? 'sem-bad' : 'sem-good'}">${esc(s.side)} · ${esc(s.tf.toUpperCase())}</span></div><span class="text-[10px] text-[#8a8a95]">${fmtDt(s.timeSec)} · ${esc(s.sourceLabel)}</span></div></div>
+              ${curBadge(s)}
+            </div>
+            <div class="text-[11px] text-[#d4d4d8] truncate">${esc(s.setupTag)}</div>
+            ${s.isNoise ? `<div class="text-[10px] text-[#f97316] bg-terminal-950 border border-[#f97316]/30 rounded-lg px-2 py-1">⚠️ ${esc(s.noiseReasons.join(' · '))}</div>` : ''}
+            <div class="grid grid-cols-3 gap-1.5 bg-terminal-950 border border-terminal-800 rounded-xl p-2 text-[10.5px] tabular-nums">
+              <div><span class="text-[#8a8a95] text-[9.5px] block">Onda Máx</span><strong class="text-white">+${s.mfePct.toFixed(1)}%</strong></div>
+              <div><span class="text-[#8a8a95] text-[9.5px] block">ROE (10x)</span><strong class="${rCls}">${fmtS(s.roePct, 1, '%')}</strong></div>
+              <div><span class="text-[#8a8a95] text-[9.5px] block">Vetor IA</span><strong class="${s.vec16 ? 'sem-great' : 'sem-warn'}">${s.vec16 ? '16D OK' : 'S/ Vetor'}</strong></div>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5 pt-0.5 text-[10.5px]">
+              <button type="button" data-q-keep="${esc(s.id)}" class="py-1.5 rounded-xl badge-good font-extrabold">✅ Manter</button>
+              <button type="button" data-q-gold="${esc(s.id)}" class="py-1.5 rounded-xl badge-great font-extrabold">⭐ Ouro</button>
+              <button type="button" data-open-dos="${esc(s.id)}" class="py-1.5 rounded-xl bg-terminal-850 border border-terminal-700 text-white font-bold">🔬 16D</button>
+              <button type="button" data-q-del="${esc(s.id)}" class="py-1.5 rounded-xl badge-bad font-extrabold">🗑️ Lixo</button>
+            </div>
+          </div>`;
+        }).join('') || '<div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-6 text-center text-xs text-[#8a8a95]">Nenhum sinal neste filtro.</div>';
+        bindRowEvents(mc);
+
+        renderPatternsGrid();
+      }
+
+      function bindRowEvents(el) {
+        el.querySelectorAll('[data-row-chk]').forEach((c) => c.addEventListener('change', () => {
+          const id = c.getAttribute('data-row-chk');
+          if (c.checked) STATE.selectedIds.add(id); else STATE.selectedIds.delete(id);
+          document.getElementById('bulk-action-bar').classList.toggle('hidden', STATE.selectedIds.size === 0);
+          document.getElementById('lbl-sel-count').textContent = String(STATE.selectedIds.size);
+        }));
+        el.querySelectorAll('[data-q-keep]').forEach((b) => b.addEventListener('click', () => markSignalsStatus([b.getAttribute('data-q-keep')], 'APPROVED')));
+        el.querySelectorAll('[data-q-gold]').forEach((b) => b.addEventListener('click', () => markSignalsStatus([b.getAttribute('data-q-gold')], 'GOLD')));
+        el.querySelectorAll('[data-q-del]').forEach((b) => b.addEventListener('click', () => purgeSignals([b.getAttribute('data-q-del')])));
+        el.querySelectorAll('[data-open-dos]').forEach((b) => b.addEventListener('click', () => openDossier(b.getAttribute('data-open-dos'))));
+      }
+
+      function renderPatternsGrid() {
+        const gMap = new Map();
+        for (const s of STATE.allSignals) {
+          if (s.outcomeCat === 'OPEN') continue;
+          const k = String(s.setupTag || 'Padrão Geral').split('(')[0].trim().slice(0, 36) || 'Padrão Geral';
+          const g = gMap.get(k) || { name: k, clean: 0, noise: 0, wins: 0, traps: 0, roeSum: 0 };
+          if (s.isNoise) g.noise++;
+          else { g.clean++; g.roeSum += s.roePct; if (s.outcomeCat === 'WIN' || s.outcomeCat === 'MEGA') g.wins++; if (s.outcomeCat === 'TRAP') g.traps++; }
+          gMap.set(k, g);
+        }
+        const grid = document.getElementById('patterns-grid');
+        grid.innerHTML = Array.from(gMap.values()).sort((a, b) => b.clean - a.clean).map((g) => {
+          const wr = (g.wins + g.traps) > 0 ? Math.round((g.wins / (g.wins + g.traps)) * 100) : 0;
+          const avg = g.clean > 0 ? g.roeSum / g.clean : 0;
+          return `<button type="button" data-flt-pat="${esc(g.name)}" class="text-left bg-terminal-950 border border-terminal-800 hover:border-terminal-700 rounded-2xl p-3 space-y-2 transition">
+            <div class="flex items-center justify-between gap-2"><strong class="text-white text-xs truncate">${esc(g.name)}</strong><span class="font-extrabold text-xs ${wr >= 70 ? 'sem-great' : (wr >= 55 ? 'sem-good' : 'sem-warn')}">${wr}% Win</span></div>
+            <div class="grid grid-cols-3 gap-1.5 text-[10.5px] tabular-nums">
+              <div><span class="text-[#8a8a95] text-[9.5px] block">Limpos</span><strong class="text-white">${g.clean}</strong></div>
+              <div><span class="text-[#8a8a95] text-[9.5px] block">Ruídos</span><strong class="sem-warn">${g.noise}</strong></div>
+              <div><span class="text-[#8a8a95] text-[9.5px] block">ROE Méd</span><strong class="${avg >= 0 ? 'sem-good' : 'sem-bad'}">${fmtS(avg, 1, '%')}</strong></div>
+            </div>
+          </button>`;
+        }).join('') || '<div class="text-xs text-[#8a8a95]">Sem padrões fechados ainda.</div>';
+        grid.querySelectorAll('[data-flt-pat]').forEach((b) => b.addEventListener('click', () => {
+          document.getElementById('flt-search').value = b.getAttribute('data-flt-pat') || '';
+          setTab('SIGNALS');
+          renderAll();
+        }));
+      }
+
+      function openDossier(id) {
+        const s = STATE.allSignals.find((x) => x.id === id);
+        if (!s) return;
+        const rawNote = String(STATE.notesById[s.id]?.note || '');
+        const safeNote = /^sb_(publishable|secret)_/i.test(rawNote.trim()) ? '' : rawNote;
+        document.getElementById('dos-title').textContent = `🔬 ${s.symbol} (${s.side} · ${s.tf.toUpperCase()}) — ${fmtDt(s.timeSec)}`;
+        document.getElementById('dos-body').innerHTML = `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+            <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5"><span class="text-[10px] text-[#8a8a95] block">Entrada</span><strong class="text-white">$${fmtP(s.entryPrice)}</strong></div>
+            <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5"><span class="text-[10px] text-[#8a8a95] block">Onda Máx (MFE)</span><strong class="sem-great">+${s.mfePct.toFixed(2)}%</strong></div>
+            <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5"><span class="text-[10px] text-[#8a8a95] block">Calor (MAE)</span><strong class="sem-bad">-${s.maePct.toFixed(2)}%</strong></div>
+            <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5"><span class="text-[10px] text-[#8a8a95] block">ROE 10x</span><strong class="text-white">${fmtS(s.roePct, 1, '%')}</strong></div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-terminal-950 border border-terminal-800 rounded-xl p-2.5">
+            <div><span class="text-[10px] text-[#8a8a95] block">Setup / Origem</span><strong class="text-white">${esc(s.setupTag)} · ${esc(s.sourceLabel)}</strong></div>
+            <a href="./chart.html?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.tf)}" class="px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-[11px]">📈 Inspecionar Vela no Gráfico</a>
+          </div>
+          ${s.isNoise ? `<div class="bg-terminal-950 border border-[#f97316]/50 rounded-xl p-2.5 text-[#f97316]">⚠️ <strong>Diagnóstico de Ruído:</strong> ${esc(s.noiseReasons.join(' · '))}</div>` : ''}
+          <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 space-y-2">
+            <strong class="text-white block text-[11px]">🧬 Assinatura Canônica 16D (vec16)</strong>
+            ${isVec16(s.vec16) ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px] tabular-nums">${FEATURE_NAMES_16.map((fn, idx) => { const v = Number(s.vec16[idx]) || 0; return `<div class="flex items-center justify-between bg-terminal-900 border border-terminal-800 rounded-lg px-2 py-1"><span class="text-[#a1a1aa]">${esc(fn)}</span><strong class="${v >= 0.45 ? 'sem-great' : (v > 0.05 ? 'sem-good' : (v <= -0.35 ? 'sem-bad' : 'sem-neutral'))}">${fmtS(v, 2, '')}</strong></div>`; }).join('')}</div>` : '<div class="text-[#8a8a95] text-[11px]">Sem vetor vec16 salvo neste registro.</div>'}
+          </div>
+          <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-3 space-y-2">
+            <strong class="text-white block text-[11px]">📝 Nota de Estudo (Sincronizada na Nuvem)</strong>
+            <textarea id="dos-note-inp" rows="2" autocomplete="off" spellcheck="false" placeholder="Ex: Rompeu 15M R4 c/ Tridente antes do LSR cair..." class="w-full rounded-xl bg-terminal-900 border border-terminal-800 p-2.5 text-white outline-none">${esc(safeNote)}</textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" id="dos-btn-keep" class="px-3 py-1.5 rounded-xl badge-good font-extrabold">✅ Manter</button>
+                <button type="button" id="dos-btn-gold" class="px-3 py-1.5 rounded-xl badge-great font-extrabold">⭐ Ouro (2.5x)</button>
+                <button type="button" id="dos-btn-trap" class="px-3 py-1.5 rounded-xl badge-warn font-bold">⛔ Trap (Veto)</button>
+                <button type="button" id="dos-btn-del" class="px-3 py-1.5 rounded-xl badge-bad font-extrabold">🗑️ Excluir</button>
+              </div>
+              <button type="button" id="dos-btn-save-note" class="px-3.5 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold">Salvar Nota</button>
+            </div>
+          </div>`;
+        document.getElementById('dossier-modal').classList.remove('hidden');
+        const closeDos = () => document.getElementById('dossier-modal').classList.add('hidden');
+        document.getElementById('dos-btn-keep').onclick = () => { closeDos(); markSignalsStatus([s.id], 'APPROVED'); };
+        document.getElementById('dos-btn-gold').onclick = () => { closeDos(); markSignalsStatus([s.id], 'GOLD'); };
+        document.getElementById('dos-btn-trap').onclick = () => { closeDos(); markSignalsStatus([s.id], 'TRAP_VETO'); };
+        document.getElementById('dos-btn-del').onclick = () => { closeDos(); purgeSignals([s.id]); };
+        document.getElementById('dos-btn-save-note').onclick = async () => {
+          const txt = String(document.getElementById('dos-note-inp')?.value || '').trim();
+          STATE.notesById[s.id] = { note: txt, updatedAt: Date.now() };
+          lsSet(KEYS.NOTES, STATE.notesById);
+          await fbReq(`signals_study_notes/${encodeURIComponent(s.id.replace(/[.#$/\[\]]/g, '_'))}`, 'PUT', STATE.notesById[s.id]);
+          renderAll();
+          toast('📝 Nota salva na nuvem!', 'ok');
+        };
+      }
+
+      function setTab(t) {
+        STATE.viewTab = t;
+        document.getElementById('sec-signals-list').classList.toggle('hidden', t !== 'SIGNALS');
+        document.getElementById('sec-patterns-summary').classList.toggle('hidden', t !== 'PATTERNS');
+        document.querySelectorAll('.view-tab-btn').forEach((b) => {
+          b.className = b.getAttribute('data-view-tab') === t
+            ? 'view-tab-btn px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold'
+            : 'view-tab-btn px-3 py-1.5 rounded-xl bg-terminal-850 text-[#a1a1aa] border border-terminal-800 font-bold';
+        });
+      }
+
+      function promptSmartPurge() {
+        const noisy = STATE.allSignals.filter((s) => s.isNoise && !['APPROVED', 'GOLD'].includes(s.curationStatus));
+        if (!noisy.length) { toast('✨ Seu banco já está 100% limpo (0 ruídos pendentes)!', 'ok'); return; }
+        askConfirm(
+          `🧹 Faxina Anti-Ruído (${noisy.length} sinais)`,
+          `<p>Serão removidos do Firebase, do cache local, do Supabase e banidos do <code class="text-white">ml-trainer.js</code>:</p>
+           <ul class="list-disc pl-5 text-[11px] text-[#f97316] space-y-0.5">
+             <li>Scratches / 0x0 mornos com MFE abaixo de <strong>+${STATE.curation.minCleanMfePct || 2.5}%</strong>;</li>
+             <li>Duplicatas da mesma moeda em menos de 45 min;</li>
+             <li>Registros sem vetor 16D ou Majors fora do surf.</li>
+           </ul>
+           <p class="text-[11px] text-[#a1a1aa]">Sinais marcados como <strong>✅ Mantido</strong> ou <strong>⭐ Ouro</strong> ficam 100% protegidos.</p>`,
+          `🧹 Limpar ${noisy.length} Ruídos`, true, () => purgeSignals(noisy.map((x) => x.id))
+        );
+      }
+
+      function exportData(fmt) {
+        const list = STATE.filteredSignals.filter((s) => !s.isNoise || ['APPROVED', 'GOLD'].includes(s.curationStatus));
+        if (!list.length) { toast('Nenhum sinal limpo no filtro atual.', 'warn'); return; }
+        let body = '', mime = 'application/json', ext = 'json';
+        if (fmt === 'csv') {
+          const hdr = ['id', 'symbol', 'tf', 'side', 'timeSec', 'entryPrice', 'mfePct', 'maePct', 'roePct', 'outcomeCat', 'curationStatus', 'setupTag'];
+          body = '\uFEFF' + [hdr.join(',')].concat(list.map((s) => hdr.map((k) => `"${String(s[k] ?? '').replace(/"/g, '""')}"`).join(','))).join('\n');
+          mime = 'text/csv;charset=utf-8;'; ext = 'csv';
+        } else {
+          body = JSON.stringify({ exportedAt: new Date().toISOString(), count: list.length, signals: list }, null, 2);
+        }
+        const u = URL.createObjectURL(new Blob([body], { type: mime })), a = document.createElement('a');
+        a.href = u; a.download = `encryptos_sinais_limpos_${Date.now()}.${ext}`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(u), 1200);
+      }
+
+      const closeCfm = () => { STATE.confirmAction = null; document.getElementById('confirm-modal').classList.add('hidden'); };
+      document.getElementById('cfm-close').onclick = closeCfm;
+      document.getElementById('cfm-cancel').onclick = closeCfm;
+      document.getElementById('cfm-ok').onclick = () => { const fn = STATE.confirmAction; closeCfm(); if (fn) fn(); };
+      document.getElementById('dos-close').onclick = () => document.getElementById('dossier-modal').classList.add('hidden');
+
+      document.getElementById('btn-open-conn').onclick = () => {
+        const c = getConn();
+        document.getElementById('inp-fb-url').value = c.fbUrl; document.getElementById('inp-fb-sec').value = c.fbSec;
+        document.getElementById('inp-sb-url').value = c.sbUrl; document.getElementById('inp-sb-key').value = c.sbKey;
+        document.getElementById('inp-block-autosend').checked = c.blockAutoSend;
+        document.getElementById('conn-modal').classList.remove('hidden');
+      };
+      document.getElementById('conn-close').onclick = () => document.getElementById('conn-modal').classList.add('hidden');
+      document.getElementById('conn-save').onclick = () => {
+        const blockAuto = document.getElementById('inp-block-autosend').checked;
+        lsSet(KEYS.CLOUD, { enabled: true, dbUrl: String(document.getElementById('inp-fb-url').value || DEFAULT_FB_URL).trim().replace(/\/+$/, ''), authSecret: String(document.getElementById('inp-fb-sec').value || '').trim() });
+        lsSet(KEYS.SB, { url: String(document.getElementById('inp-sb-url').value || DEFAULT_SB_URL).trim().replace(/\/+$/, ''), key: String(document.getElementById('inp-sb-key').value || '').trim(), autoSendOnAi: !blockAuto, __userExplicitlyAllowedAutoSend: !blockAuto });
+        document.getElementById('conn-modal').classList.add('hidden');
+        loadAllSignals();
+        toast(blockAuto ? '☁️ Conexões salvas e auto-envio cego bloqueado!' : '☁️ Conexões salvas!', 'ok');
+      };
+
+      document.getElementById('btn-reload-all').onclick = loadAllSignals;
+      document.getElementById('btn-smart-purge').onclick = promptSmartPurge;
+      document.getElementById('mob-btn-purge').onclick = promptSmartPurge;
+      document.getElementById('btn-retrain-clean-brain').onclick = retrainCleanBrain;
+      document.getElementById('mob-btn-train').onclick = retrainCleanBrain;
+
+      document.getElementById('sel-storage-policy').onchange = async (e) => { STATE.curation.policyMode = e.target.value === 'MANUAL_ONLY' ? 'MANUAL_ONLY' : 'STRICT_AUTO'; await saveCuration(); loadAllSignals(); toast('🛡️ Regra de armazenamento salva na nuvem!', 'ok'); };
+      document.getElementById('sel-min-mfe').onchange = async (e) => { STATE.curation.minCleanMfePct = Number(e.target.value) || 2.5; await saveCuration(); loadAllSignals(); };
+      document.getElementById('btn-reset-tombstones').onclick = () => {
+        const cnt = Object.keys(STATE.curation.deletedIds || {}).length;
+        if (!cnt) { toast('Nenhum ID bloqueado.', 'warn'); return; }
+        askConfirm('Zerar IDs Bloqueados', `<p>Limpar os <strong>${cnt}</strong> IDs banidos?</p>`, 'Zerar', false, async () => { STATE.curation.deletedIds = {}; await saveCuration(); loadAllSignals(); });
+      };
+
+      document.querySelectorAll('.view-tab-btn').forEach((b) => b.addEventListener('click', () => setTab(b.getAttribute('data-view-tab'))));
+      ['flt-search', 'flt-curation', 'flt-source', 'flt-outcome', 'flt-vec16'].forEach((id) => {
+        const el = document.getElementById(id);
+        el?.addEventListener(id === 'flt-search' ? 'input' : 'change', renderAll);
+      });
+
+      document.getElementById('chk-header-all').onchange = (e) => { STATE.filteredSignals.slice(0, 160).forEach((s) => e.target.checked ? STATE.selectedIds.add(s.id) : STATE.selectedIds.delete(s.id)); renderAll(); };
+      document.getElementById('btn-sel-all-visible').onclick = () => { STATE.filteredSignals.slice(0, 160).forEach((s) => STATE.selectedIds.add(s.id)); renderAll(); };
+      document.getElementById('btn-sel-only-noise').onclick = () => { STATE.selectedIds.clear(); STATE.allSignals.forEach((s) => { if (s.isNoise && !['APPROVED', 'GOLD'].includes(s.curationStatus)) STATE.selectedIds.add(s.id); }); renderAll(); toast(`⚠️ ${STATE.selectedIds.size} ruídos marcados!`, 'warn'); };
+      document.getElementById('btn-clear-sel').onclick = () => { STATE.selectedIds.clear(); renderAll(); };
+      document.getElementById('btn-bulk-approve').onclick = () => markSignalsStatus(Array.from(STATE.selectedIds), 'APPROVED');
+      document.getElementById('btn-bulk-gold').onclick = () => markSignalsStatus(Array.from(STATE.selectedIds), 'GOLD');
+      document.getElementById('btn-bulk-trap').onclick = () => markSignalsStatus(Array.from(STATE.selectedIds), 'TRAP_VETO');
+      document.getElementById('btn-bulk-delete').onclick = () => {
+        const ids = Array.from(STATE.selectedIds);
+        if (ids.length) askConfirm(`🗑️ Excluir ${ids.length} Selecionado(s)`, `<p>Remover definitivamente <strong>${ids.length}</strong> sinais do Firebase + Local + Supabase e bloquear re-importação?</p>`, '🗑️ Excluir Agora', true, () => purgeSignals(ids));
+      };
+      document.getElementById('btn-export-clean-csv').onclick = () => exportData('csv');
+      document.getElementById('btn-export-clean-json').onclick = () => exportData('json');
+
+      loadAllSignals();
+    })();
   </script>
 </body>
 </html>
