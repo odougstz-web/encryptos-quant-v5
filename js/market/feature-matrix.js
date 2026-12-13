@@ -1,17 +1,23 @@
 /**
- * PARTE 2/5 DO MOTOR — MATRIZ CAUSAL VELA A VELA, 6 PILARES NATIVOS & ESTRUTURA FRACTAL MTF
+ * PARTE 2/5 DO MOTOR — MATRIZ CAUSAL VELA A VELA, BASE DINÂMICA MTF, TRIDENTE PRÉ-LTB & 6 PILARES
  * Arquivo Oficial: js/market/feature-matrix.js
- * Global / Node:   window.EncryptosFeatureMatrix (v5.0.2 Modular — Raiz Anti-Caixa-Fantasma)
+ * Global / Node:   window.EncryptosFeatureMatrix (v5.2.0 Modular — Base Dinâmica EMA21/Caixa + Anti-Falso-Vácuo + TPS 1D)
  *
- * Responsabilidades isoladas deste módulo:
- *  1. Fundir candles, BTC Mestre, OI/LSR alinhados sem olhar o futuro, Funding, eAssets 500+ (Sessions) e Timeline 1m;
- *  2. Ancorar a Região de Decisão (Caixa R3–R5) estritamente no bloco contínuo de compressão pós-deslocamento/Flush,
- *     impedindo que topos antigos de crash rotulem rompimentos limpos de raiz como "📦 MEIO DA CAIXA";
- *  3. Calcular o Salto HFT (tpsJumpRatio e trdLvl) contra a MEDIANA das velas calmas da base (imune a distorção
- *     da média simples por velas anteriores de pânico/Flush);
- *  4. Reconhecer tanto fluxo sustentado de 4 velas quanto Ignição Pós-Absorção Wyckoff (cvdBullConfirmed / cvdBearConfirmed
- *     quando a vela de saída desloca com agressão própria + OI/LSR após absorção passiva no suporte);
- *  5. Anexar o vetor canônico vec16 (16 índices oficiais) em cada vela para o ML Real 16D e Roteador Contextual.
+ * O que mudou na v5.2.0:
+ *  1. BASE DINÂMICA EM ESTRUTURA ASCENDENTE / ACUMULAÇÃO MTF (Cura do "Base: 4.3 ATR"):
+ *     Quando a moeda constrói fundos ascendentes sobre a EMA 21 / prateleira curta ou acumulação MTF (15m/1h/4h R3-R5),
+ *     ancora distFromBaseAtr no degrau estrutural real (Caixa / Prateleira 5v / EMA 21) em vez do fundo antigo de 10 velas,
+ *     destravando rompimentos de LTB/Caixa (caso POWERUSDT/EDENUSDT) enquanto continua vetando velas soltas esticadas.
+ *  2. FIM DO FALSO "VÁCUO/UTAD" EM SQUEEZE / TRIDENTE REAL:
+ *     Impede que liquidityVacuumTop dispare falsamente durante rompimentos sustentados pelo Tridente
+ *     (Dinheiro Novo OI↑ + Robôs HFT + Força vs BTC > 0) antes de o LSR começar a cair, mantendo o alerta
+ *     100% ativo para exaustões reais (OI caindo / Short Covering + pavio de rejeição >= 38% em topo).
+ *  3. BASE FIEL DE HFT (TPS) SEM 30M NO eASSETS:
+ *     Calcula a aceleração real usando trades_minute:1m/5m contra a média diária real (trades:1D / 86400) e a mediana
+ *     da compressão quando a coluna 30m está desligada no painel (evitando o falso 0.98x em 121/s vs 124/s).
+ *  4. FASE 1 PRÉ-LTB DO LSR + INJEÇÃO MTF 15M/1H/4H:
+ *     Reconhece dominância estrutural vendida (LSR <= 1.05 c/ OI↑) e ignição Pré-Break LTB com Tridente completo,
+ *     preservando 100% os 16 índices canônicos de vec16 e zero look-ahead bias.
  */
 (function (root, factory) {
   'use strict';
@@ -99,7 +105,7 @@
       clamp16(f.noBullRejectWick ? 0.60 : -0.65),
       clamp16(f.wyckoffReaccumSweepLps ? 0.75 : (1.0 - (Number(f.distFromBaseAtr) || 1.5) / 2.3)),
       clamp16(Math.tanh((Number(f.exp) || 0) / 5.0)),
-      clamp16(rsi >= 48 && rsi <= 68 ? 0.85 : rsi > 73 ? -0.90 : 0.20),
+      clamp16(rsi >= 48 && rsi <= 68 ? 0.85 : rsi > 75 ? -0.90 : 0.20),
       clamp16(f.btcRegimeOkBull && f.fundingSafeBull ? 0.75 : -0.65),
       clamp16(liqCorridor),
       clamp16(Math.tanh(((Number(f.volRatio) || 1) - 1.0) / 1.1)),
@@ -159,7 +165,51 @@
     });
     const rFast = calcEmaValues(ratioCloses, 6);
     const rSlow = calcEmaValues(ratioCloses, 18);
-    const liveFunding = Number.isFinite(ctx.fundingRate) ? ctx.fundingRate : readEassetsScalar(coinEas, 'funding_rate', null);
+
+    const easFrScalar = readEassetsScalar(coinEas, 'fr', null);
+    const liveFunding = Number.isFinite(ctx.fundingRate)
+      ? ctx.fundingRate
+      : (easFrScalar !== null ? easFrScalar : readEassetsScalar(coinEas, 'funding_rate', null));
+
+    // Telemetria HFT robusta do eAssets (funciona mesmo com o intervalo 30m desligado!)
+    let easTrueBurstTps = 0;
+    let easTrueDailyAvgTps = 0;
+    let easTrue30mTps = 0;
+    let easTrue5mTps = 0;
+    let easTrueMaxTrdLvl = 0;
+    let easPreRatio = 0;
+    let easHtfAccumMax = 0;
+
+    if (coinEas) {
+      const trMin1 = readEassetsScalar(coinEas, 'trades_minute:1m', null);
+      const trMin5 = readEassetsScalar(coinEas, 'trades_minute:5m', null);
+      const trMin30 = readEassetsScalar(coinEas, 'trades_minute:30m', null);
+      const trades1D = readEassetsScalar(coinEas, 'trades:1D', null);
+      const tps1Raw = readEassetsScalar(coinEas, 'trades_second:1m', null);
+      const tps5Raw = readEassetsScalar(coinEas, 'trades_second:5m', null);
+      const tps30Raw = readEassetsScalar(coinEas, 'trades_second:30m', null);
+
+      const tps1Eff = (tps1Raw !== null && tps1Raw > 0) ? tps1Raw : (trMin1 !== null && trMin1 > 0 ? trMin1 / 60 : 0);
+      easTrue5mTps = (tps5Raw !== null && tps5Raw > 0) ? tps5Raw : (trMin5 !== null && trMin5 > 0 ? trMin5 / 60 : tps1Eff);
+      easTrue30mTps = (tps30Raw !== null && tps30Raw > 0) ? tps30Raw : (trMin30 !== null && trMin30 > 0 ? trMin30 / 60 : 0);
+      easTrueDailyAvgTps = (trades1D !== null && trades1D > 0) ? (trades1D / 86400) : 0;
+      easTrueBurstTps = Math.max(tps1Eff, easTrue5mTps * 0.92);
+
+      const tl1 = readEassetsScalar(coinEas, 'trades_level:1m', null) || 0;
+      const tl5 = readEassetsScalar(coinEas, 'trades_level:5m', null) || 0;
+      const tl15 = readEassetsScalar(coinEas, 'trades_level:15m', null) || 0;
+      const tl1h = readEassetsScalar(coinEas, 'trades_level:1h', null) || 0;
+      easTrueMaxTrdLvl = Math.max(tl1, tl5, tl15, tl1h, (trMin1 || 0) >= 1200 ? 2 : ((trMin1 || 0) >= 750 ? 1 : 0));
+
+      if (Number.isFinite(Number(coinEas.__tpsRatio)) && Number(coinEas.__tpsRatio) > 0) {
+        easPreRatio = Number(coinEas.__tpsRatio);
+      }
+
+      const r15 = readEassetsScalar(coinEas, 'range_level:15m', null) || readEassetsScalar(coinEas, 'range_level:30m', null) || 0;
+      const r1h = readEassetsScalar(coinEas, 'range_level:1h', null) || 0;
+      const r4h = readEassetsScalar(coinEas, 'range_level:4h', null) || 0;
+      easHtfAccumMax = Math.max(r15, r1h, r4h);
+    }
 
     const hydrateDerivPts = (directPts, histField, easKey) => {
       if (Array.isArray(directPts) && directPts.length) return [...directPts];
@@ -266,9 +316,18 @@
       injectTail('range_level', rangeLvlSeries);
       injectTail('ema_trend', emaScoreSeries);
       injectTail('rsi', rsiArr);
-      const derivSuffix = (tf === '1m' || tf === '5m' || tf === '15m') ? '5m' : '4h';
-      injectTail(`oi_trend:${derivSuffix}`, easOiTrendTail);
-      injectTail(`lsr_trend:${derivSuffix}`, easLsrTrendTail);
+
+      const derivCandidates = tf === '15m'
+        ? ['15m', '5m', '30m', '4h']
+        : ((tf === '1m' || tf === '3m' || tf === '5m') ? ['5m', '15m'] : [tf, '1h', '4h', '5m']);
+      for (let dc = 0; dc < derivCandidates.length; dc++) {
+        const sfx = derivCandidates[dc];
+        if (coinEas[`oi_trend:${sfx}`] != null) { injectTail(`oi_trend:${sfx}`, easOiTrendTail); break; }
+      }
+      for (let dc = 0; dc < derivCandidates.length; dc++) {
+        const sfx = derivCandidates[dc];
+        if (coinEas[`lsr_trend:${sfx}`] != null) { injectTail(`lsr_trend:${sfx}`, easLsrTrendTail); break; }
+      }
     }
 
     const tlWindowByBar = new Array(c.length).fill(null);
@@ -353,10 +412,13 @@
       }
       const cvdImb4Pct = (sumDelta4 / Math.max(1e-9, sumVol4)) * 100;
 
+      const prev5 = i >= 5 ? c.slice(i - 5, i) : c.slice(0, Math.max(1, i));
       const prev10 = i >= 10 ? c.slice(i - 10, i) : c.slice(0, Math.max(1, i));
       const prev20 = i >= 20 ? c.slice(i - 20, i) : prev10;
       const low4 = i >= 4 ? Math.min(cur.low, c[i - 1].low, c[i - 2].low, c[i - 3].low) : cur.low;
       const high4 = i >= 4 ? Math.max(cur.high, c[i - 1].high, c[i - 2].high, c[i - 3].high) : cur.high;
+      const shelfLow5 = prev5.length ? Math.min(...prev5.map((x) => x.low)) : cur.low;
+      const shelfHigh5 = prev5.length ? Math.max(...prev5.map((x) => x.high)) : cur.high;
       const low10 = prev10.length ? Math.min(...prev10.map((x) => x.low)) : cur.low;
       const high10 = prev10.length ? Math.max(...prev10.map((x) => x.high)) : cur.high;
       const avgVol = prev20.length ? prev20.reduce((s, x) => s + x.volume, 0) / prev20.length : cur.volume;
@@ -365,6 +427,8 @@
 
       const tlCur = tlWindowByBar[i];
       let trdLvl = tlCur ? Math.max(tlCur.trdLvl, trdLvlSeries[i]) : trdLvlSeries[i];
+      if (i >= c.length - 2 && easTrueMaxTrdLvl > trdLvl) trdLvl = easTrueMaxTrdLvl;
+
       const tpsNow = tlCur?.tps || tpsSeries[i];
       const ema = tlCur && tlCur.emaDir !== 0 ? tlCur.emaDir * 4 : emaScoreSeries[i];
       const rsi = (tlCur && tlCur.rsi !== null) ? tlCur.rsi : rsiArr[i];
@@ -376,9 +440,7 @@
       const tlFlipBear = Boolean(tlCur?.tlFlipBear);
 
       /* ---------------------------------------------------------------------
-       * FIX 1: ANCORAGEM CONTÍNUA DA CAIXA R3–R5 PÓS-FLUSH (ZERO CAIXA FANTASMA)
-       * Varre de trás para frente (i - 1 -> i - boxLookback) parando assim que
-       * encontra uma pernada/Flush violento anterior à base comprimida atual.
+       * FIX 1: ANCORAGEM CONTÍNUA DA CAIXA R3–R5 PÓS-FLUSH + BASE DINÂMICA LTA/EMA21
        * --------------------------------------------------------------------- */
       const boxLookback = Math.max(14, Math.min(36, fScale.surfBars * 5));
       const maxCoherentBoxSpan = Math.max(atr * 3.6, cur.close * 0.062);
@@ -403,7 +465,6 @@
         if (isCalmBar) {
           const candHigh = Math.max(boxHigh, c[k].high);
           const candLow = Math.min(boxLow, c[k].low);
-          // Se já formamos uma prateleira de >= 3 velas e incluir uma vela mais antiga estouraria a altura da caixa, encerra no bloco atual
           if (coilDurationBars >= 3 && (candHigh - candLow) > maxCoherentBoxSpan) {
             break;
           }
@@ -424,16 +485,15 @@
           }
           break;
         } else if (isViolentFlushOrImpulse && (i - 1 - k) <= 1) {
-          // O Flush acabou de acontecer na vela imediatamente anterior: ainda não há caixa formada
           break;
         }
       }
 
       if (i >= c.length - 20 && coinEas) {
-        const mtfRng = Math.max(mtf.range5m || 0, mtf.range15m || 0, mtf.range1h || 0, mtf.range4h || 0);
+        const mtfRng = Math.max(easHtfAccumMax, mtf.range5m || 0, mtf.range15m || 0, mtf.range1h || 0, mtf.range4h || 0);
         if (mtfRng > preMaxRangeLvl) preMaxRangeLvl = mtfRng;
         if (mtfRng > macroRangeLvl) macroRangeLvl = mtfRng;
-        if ((mtfRng >= 4 || mtf.stage === 1 || mtf.stage === 2 || mtf.stage === 3) && coilDurationBars < 4) {
+        if ((mtfRng >= 3 || mtf.stage === 1 || mtf.stage === 2 || mtf.stage === 3) && coilDurationBars < 4) {
           coilDurationBars = 4;
         }
       }
@@ -444,15 +504,45 @@
         boxLow = fb.length ? Math.min(...fb.map((x) => x.low)) : low10;
       }
 
-      // Ancora a distância da base na prateleira real quando houver compressão pós-agulhada
-      const effectiveBaseLow = (coilDurationBars >= 3 && Number.isFinite(boxLow) && boxLow > low10 && cur.close >= boxLow)
+      const htfTrendBull = htfEmaFast[i] >= htfEmaSlow[i] * 0.9985;
+      const htfTrendBear = htfEmaFast[i] <= htfEmaSlow[i] * 1.0015;
+
+      // BASE DINÂMICA EM LTA / PRATELEIRA / EMA 21:
+      // Quando a moeda sobe em estrutura ascendente limpa (fundos ascendentes sobre EMA 21 + causa MTF/fractal)
+      // sem dar vela única de exaustão (> 2.85 ATR), o suporte real do rompimento é o degrau atual (shelfLow5 / EMA 21)
+      // e não a mínima antiga de 10 velas atrás (cura o falso "Base: 4.3 ATR" da POWERUSDT!).
+      const coilBaseLow = (coilDurationBars >= 3 && Number.isFinite(boxLow) && boxLow > low10 && cur.close >= boxLow)
         ? boxLow
         : low10;
-      const effectiveTopHigh = (coilDurationBars >= 3 && Number.isFinite(boxHigh) && boxHigh < high10 && cur.close <= boxHigh)
+      const singleBarBlowoffUp = (cur.close - cur.open) > atr * 2.85;
+      const ascendingTrendShelf = Boolean(
+        !singleBarBlowoffUp &&
+        e9[i] >= e21[i] * 0.998 &&
+        cur.close >= e21[i] * 0.996 &&
+        shelfLow5 > low10 * 1.003 &&
+        (macroRangeLvl >= 3 || preMaxRangeLvl >= 3 || (htfTrendBull && e21[i] >= e50[i] * 0.998))
+      );
+      const dynamicBullBase = ascendingTrendShelf
+        ? Math.min(cur.open, Math.max(coilBaseLow, Math.min(shelfLow5, e21[i])))
+        : coilBaseLow;
+
+      const coilTopHigh = (coilDurationBars >= 3 && Number.isFinite(boxHigh) && boxHigh < high10 && cur.close <= boxHigh)
         ? boxHigh
         : high10;
-      const distFromBaseAtr = Math.max(0, (cur.close - effectiveBaseLow) / atr);
-      const distFromTopAtr = Math.max(0, (effectiveTopHigh - cur.close) / atr);
+      const singleBarBlowoffDown = (cur.open - cur.close) > atr * 2.85;
+      const descendingTrendShelf = Boolean(
+        !singleBarBlowoffDown &&
+        e9[i] <= e21[i] * 1.002 &&
+        cur.close <= e21[i] * 1.004 &&
+        shelfHigh5 < high10 * 0.997 &&
+        (macroRangeLvl >= 3 || preMaxRangeLvl >= 3 || (htfTrendBear && e21[i] <= e50[i] * 1.002))
+      );
+      const dynamicBearTop = descendingTrendShelf
+        ? Math.max(cur.open, Math.min(coilTopHigh, Math.max(shelfHigh5, e21[i])))
+        : coilTopHigh;
+
+      const distFromBaseAtr = Math.max(0, (cur.close - dynamicBullBase) / atr);
+      const distFromTopAtr = Math.max(0, (dynamicBearTop - cur.close) / atr);
 
       const decisionBoxMid = (boxHigh + boxLow) / 2;
       const decisionBoxWidthPct = boxLow > 0 ? ((boxHigh - boxLow) / boxLow) * 100 : 0;
@@ -466,8 +556,8 @@
       const trueDisplacementUp = cur.close > cur.open && bodyRatio >= 0.46 && closePos >= 0.60;
       const trueDisplacementDown = cur.close < cur.open && bodyRatio >= 0.46 && closePos <= 0.40;
 
-      const boxBreakoutUp = coiledFuel && cur.close > boxHigh && cur.open <= boxHigh * 1.0065 && (cur.close - boxHigh) <= atr * 2.65;
-      const boxBreakoutDown = coiledFuel && cur.close < boxLow && cur.open >= boxLow * 0.9935 && (boxLow - cur.close) <= atr * 2.65;
+      const boxBreakoutUp = coiledFuel && cur.close > boxHigh && cur.open <= boxHigh * 1.0065 && (cur.close - boxHigh) <= atr * 2.85;
+      const boxBreakoutDown = coiledFuel && cur.close < boxLow && cur.open >= boxLow * 0.9935 && (boxLow - cur.close) <= atr * 2.85;
       const prevLow2 = i >= 1 ? Math.min(cur.low, c[i - 1].low) : cur.low;
       const prevHigh2 = i >= 1 ? Math.max(cur.high, c[i - 1].high) : cur.high;
 
@@ -481,7 +571,7 @@
       const rangeReleaseDown = boxBreakoutDown || (intenseAccumulation && rangeDrop && !inDeadMidBox && cur.close < decisionBoxMid && cur.close < cur.open);
 
       /* ---------------------------------------------------------------------
-       * FIX 2: SALTO HFT (TPS) PELA MEDIANA DA COMPRESSÃO (IMUNE A FLUSH 30M)
+       * FIX 2: SALTO HFT (TPS) PELA MEDIANA DA COMPRESSÃO + MÉDIA 1D QUANDO SEM 30M
        * --------------------------------------------------------------------- */
       let wasQuietFlow = false, wasBullFlow = false;
       for (let k = Math.max(0, i - 7); k < i; k++) {
@@ -494,14 +584,24 @@
       const calmBaseTps = Math.max(0.15, Math.min(medRecentTps, medCoilTps));
 
       const rawTpsJump = tpsNow / calmBaseTps;
-      const tpsJumpRatio = (i >= c.length - 2 && Number.isFinite(mtf.easTpsAccelRatio) && mtf.easTpsAccelRatio > rawTpsJump)
-        ? mtf.easTpsAccelRatio
+      let liveEasJump = Number.isFinite(mtf.easTpsAccelRatio) ? mtf.easTpsAccelRatio : 0;
+      if (i >= c.length - 2 && coinEas) {
+        const refPool = [easTrue30mTps, easTrueDailyAvgTps, medCoilTps, easTrue5mTps].filter((x) => Number.isFinite(x) && x > 0);
+        const trueCalmBase = Math.max(0.25, refPool.length ? Math.min(...refPool) : calmBaseTps);
+        const burstRef = Math.max(easTrueBurstTps, tpsNow);
+        liveEasJump = Math.max(liveEasJump, easPreRatio, Number((burstRef / trueCalmBase).toFixed(2)));
+      }
+
+      const tpsJumpRatio = (i >= c.length - 2 && liveEasJump > rawTpsJump)
+        ? Number(liveEasJump.toFixed(2))
         : Number(rawTpsJump.toFixed(2));
       const medianLvl = tpsJumpRatio >= 3.2 ? 5 : tpsJumpRatio >= 2.4 ? 4 : tpsJumpRatio >= 1.8 ? 3 : tpsJumpRatio >= 1.45 ? 2 : tpsJumpRatio >= 1.22 ? 1 : 0;
       if (medianLvl > trdLvl) trdLvl = medianLvl;
 
-      const effectiveTpsDisplay = (i === c.length - 1 && Number.isFinite(mtf.tps1m) && mtf.tps1m > 0) ? mtf.tps1m : tpsNow;
-      const hftIgnited = trdLvl >= 1 || tpsJumpRatio >= 1.32;
+      const effectiveTpsDisplay = (i === c.length - 1 && (Number.isFinite(mtf.tps1m) && mtf.tps1m > 0 || easTrueBurstTps > 0))
+        ? Number((mtf.tps1m > 0 ? mtf.tps1m : easTrueBurstTps).toFixed(2))
+        : tpsNow;
+      const hftIgnited = trdLvl >= 1 || tpsJumpRatio >= 1.28;
 
       const expPrev3 = i >= 3 ? expSeries[i - 3] : 0;
       const expBtcPrev3 = i >= 3 ? expBtcSeries[i - 3] : 0;
@@ -541,9 +641,12 @@
       }
 
       while (lsrPtr + 1 < lsrPts.length && lsrPts[lsrPtr + 1].time <= t + tfSec) lsrPtr++;
-      const lsrNow = (lsrPts.length && lsrPts[lsrPtr].time <= t + tfSec && Math.abs(t + tfSec - lsrPts[lsrPtr].time) <= tfSec * 8)
+      let lsrNow = (lsrPts.length && lsrPts[lsrPtr].time <= t + tfSec && Math.abs(t + tfSec - lsrPts[lsrPtr].time) <= tfSec * 8)
         ? lsrPts[lsrPtr].value
         : null;
+      if (lsrNow === null && i >= c.length - 2 && Number.isFinite(mtf.lsr5m) && mtf.lsr5m > 0) {
+        lsrNow = mtf.lsr5m;
+      }
       lsrAligned[i] = lsrNow;
       const lsrPrev = i >= 3 ? lsrAligned[i - 3] : null;
       let lsrTrend = 0, lsrDeltaPct = 0;
@@ -562,12 +665,10 @@
 
       /* ---------------------------------------------------------------------
        * FIX 3: CONFIRMAÇÃO CVD 4V + IGNIÇÃO PÓS-ABSORÇÃO WYCKOFF NA BASE
-       * Reconhece a vela de ignição/rompimento mesmo quando as 2–3 velas finais
-       * da caixa tiveram venda absorvida passivamente no suporte (OI↑ + LSR↓).
        * --------------------------------------------------------------------- */
       const derivBullSupport = (hasRealOi && (oiDeltaPct > 0.04 || oiTrend > 0.08)) ||
         (easOiTr !== null && easOiTr > 0.08) ||
-        (hasRealLsr && (lsrDeltaPct < -0.03 || lsrTrend < -0.05)) ||
+        (hasRealLsr && (lsrDeltaPct < -0.03 || lsrTrend < -0.05 || lsrNow <= 1.05)) ||
         (easLsrTr !== null && easLsrTr < -0.05);
 
       const derivBearSupport = (hasRealOi && (oiDeltaPct < -0.06 || oiDeltaPct > 0.08)) ||
@@ -614,18 +715,29 @@
       const newMoneyOiBull = Boolean(rawOiBull && !shortCoveringOnly);
       const oiGreenBull = newMoneyOiBull;
 
-      // Pilar 3: Queda real do LSR (Squeeze) + Permissão de Largada no Minuto Zero (sem Long Trap)
+      // Pilar 3: Duas Fases do LSR — Fase 2 (Queda ativa / Dominância Short <= 1.05) & Fase 1 (Pré-LTB com Tridente HFT+OI+BTC)
+      const structuralShortDominance = Boolean(hasRealLsr && lsrNow <= 1.05 && newMoneyOiBull);
       const strictLsrDrop = (hasRealLsr || easLsrTr !== null)
-        ? (lsrDeltaPct < -0.03 || lsrTrend < -0.05 || (hasRealLsr && lsrNow <= 1.22))
-        : (cvdBullConfirmed && rsi <= 69);
+        ? (lsrDeltaPct < -0.03 || lsrTrend < -0.05 || (hasRealLsr && lsrNow <= 1.18) || structuralShortDominance)
+        : (cvdBullConfirmed && rsi <= 70);
+
+      const triadPreBreakAlive = Boolean(
+        newMoneyOiBull &&
+        hftIgnited &&
+        exp > 0 &&
+        (isBtc || expBtc > 0) &&
+        fundingSafeBull &&
+        (!hasRealLsr || lsrNow < 1.92)
+      );
 
       const lsrSafeMinutoZero = Boolean(
-        (!hasRealLsr || lsrNow < 1.98) &&
-        (easLsrTr === null || easLsrTr <= 0.45) &&
+        (!hasRealLsr || lsrNow < 1.95) &&
         fundingSafeBull &&
-        (rangeReleaseUp || boxSweepReclaimUp || tlFlipBull) &&
         newMoneyOiBull &&
-        tpsJumpRatio >= 1.38
+        (
+          ((easLsrTr === null || easLsrTr <= 0.65) && (rangeReleaseUp || boxSweepReclaimUp || tlFlipBull) && tpsJumpRatio >= 1.32) ||
+          (triadPreBreakAlive && (coiledFuel || macroRangeLvl >= 3 || rangeReleaseUp || boxSweepReclaimUp || ascendingTrendShelf))
+        )
       );
       const lsrGreenBull = Boolean(strictLsrDrop || lsrSafeMinutoZero);
 
@@ -640,78 +752,77 @@
       const isMtfWindow = i >= c.length - 30;
       const easMtfBull = isMtfWindow && (mtf.mtfBullAligned || mtf.stage === 3 || mtf.stage === 2);
       const easMtfBear = isMtfWindow && mtf.mtfBearAligned;
-      const htfTrendBull = htfEmaFast[i] >= htfEmaSlow[i] * 0.9985;
-      const htfTrendBear = htfEmaFast[i] <= htfEmaSlow[i] * 1.0015;
 
       const poolsAbove = confirmedSwingHighs.filter((h) => h.price > cur.close * 1.002).map((h) => h.price).sort((a, b) => a - b);
       const poolsBelow = confirmedSwingLows.filter((l) => l.price < cur.close * 0.998).map((l) => l.price).sort((a, b) => b - a);
       const roomToResAtr = ((poolsAbove[0] || cur.close + atr * 3.5) - cur.close) / atr;
       const roomToSupAtr = (cur.close - (poolsBelow[0] || cur.close - atr * 3.5)) / atr;
 
-      const freshBullStart = i >= 10 && !inDeadMidBox && (wasQuietFlow || tlFlipBull) && cur.close > cur.open &&
-        noBullRejectWick && btcRegimeOkBull && fundingSafeBull && exp > 0 && (isBtc || expBtc > 0) &&
-        distFromBaseAtr <= 2.55 && rsi >= 46 && rsi <= 72;
+      const maxBullRsi = (triadPreBreakAlive && (coiledFuel || macroRangeLvl >= 3)) ? 76 : 73;
 
-      const freshBearStart = i >= 10 && !inDeadMidBox && (wasBullFlow || tlFlipBear) && cur.close < cur.open &&
+      const freshBullStart = i >= 10 && !inDeadMidBox && (wasQuietFlow || tlFlipBull || ascendingTrendShelf) && cur.close > cur.open &&
+        noBullRejectWick && btcRegimeOkBull && fundingSafeBull && exp > 0 && (isBtc || expBtc > 0) &&
+        distFromBaseAtr <= 2.55 && rsi >= 46 && rsi <= maxBullRsi;
+
+      const freshBearStart = i >= 10 && !inDeadMidBox && (wasBullFlow || tlFlipBear || descendingTrendShelf) && cur.close < cur.open &&
         noBearRejectWick && btcRegimeOkBear && fundingSafeBear && exp < 0 && (isBtc || expBtc < 0) &&
         distFromTopAtr <= 2.55 && rsi <= 54 && rsi >= 28;
 
       const p1L = Math.min(25, (newMoneyOiBull ? 16 : 2) + (oiDeltaPct > 0.25 || (easOiTr !== null && easOiTr > 0.8) ? 5 : 0) + (cvdBullConfirmed ? 4 : 0));
-      const p2L = Math.min(25, (strictLsrDrop ? 16 : (lsrSafeMinutoZero ? 11 : 3)) + (lsrDeltaPct < -0.25 || (easLsrTr !== null && easLsrTr < -0.8) || (hasRealLsr && lsrNow < 1.15) ? 5 : 0) + (negativeFundingSqueeze ? 4 : 0));
+      const p2L = Math.min(25, (strictLsrDrop ? 16 : (lsrSafeMinutoZero ? 12 : 3)) + (lsrDeltaPct < -0.25 || (easLsrTr !== null && easLsrTr < -0.8) || (hasRealLsr && lsrNow < 1.15) ? 5 : 0) + (negativeFundingSqueeze ? 4 : 0));
       const p3L = Math.min(25, (intenseAccumulation ? 8 : coiledFuel ? 5 : 0) + (rangeReleaseUp ? 6 : 0) + (trdLvl >= 2 ? 7 : trdLvl >= 1 ? 4 : 0) + (tpsJumpRatio >= 1.6 ? 6 : tpsJumpRatio >= 1.3 ? 4 : 0) + (tlFlipBull ? 3 : 0));
       let p4L = (exp > 0 ? (expRising ? 9 : 5) : 0) + ((isBtc ? exp > 2 : expBtc > 0) ? (expBtcRising ? 9 : 5) : 0) + (heldHigherLowVsBtc ? 4 : 0) + (easMtfBull ? 4 : 0) + (freshBullStart ? 3 : 0);
-      if (rsi > 73 || distFromBaseAtr > 3.1 || !noBullRejectWick || !fundingSafeBull || inDeadMidBox) p4L = Math.max(0, p4L - 16);
+      if (rsi > maxBullRsi || distFromBaseAtr > 3.15 || !noBullRejectWick || !fundingSafeBull || inDeadMidBox) p4L = Math.max(0, p4L - 16);
       p4L = Math.min(25, p4L);
 
       const p1S = Math.min(25, (oiGreenBear ? 15 : 3) + (cvdBearConfirmed ? 10 : 0));
       const p2S = Math.min(25, (lsrGreenBear ? 16 : 3) + (hasRealLsr && lsrNow >= 2.05 ? 9 : 0));
       const p3S = Math.min(25, (intenseAccumulation ? 8 : coiledFuel ? 5 : 0) + (rangeReleaseDown ? 6 : 0) + (trdLvl >= 2 ? 7 : trdLvl >= 1 ? 4 : 0) + (tpsJumpRatio >= 1.6 ? 6 : tpsJumpRatio >= 1.3 ? 4 : 0) + (tlFlipBear ? 3 : 0));
       let p4S = (exp < 0 ? (expFalling ? 10 : 6) : 0) + ((isBtc ? exp < -2 : expBtc < 0) ? (expBtcFalling ? 10 : 6) : 0) + (easMtfBear ? 4 : 0) + (freshBearStart ? 3 : 0);
-      if (rsi < 27 || distFromTopAtr > 3.1 || !noBearRejectWick || !fundingSafeBear || inDeadMidBox) p4S = Math.max(0, p4S - 16);
+      if (rsi < 27 || distFromTopAtr > 3.15 || !noBearRejectWick || !fundingSafeBear || inDeadMidBox) p4S = Math.max(0, p4S - 16);
       p4S = Math.min(25, p4S);
 
       const accumFlowBull = inDecisionZone && (newMoneyOiBull || strictLsrDrop) && (isBtc || expBtc >= -1.2);
       const institutionalExhaustionTop = (rsi >= 77 && (cur.close < cur.open || upperWickPct >= 0.40) && (!newMoneyOiBull || !strictLsrDrop)) ||
-        (tpsJumpRatio >= 1.65 && upperWickPct >= 0.44 && bodyRatio <= 0.25 && rsi >= 71);
+        (tpsJumpRatio >= 1.65 && upperWickPct >= 0.44 && bodyRatio <= 0.25 && rsi >= 72);
       const institutionalExhaustionBot = (rsi <= 23 && (cur.close > cur.open || lowerWickPct >= 0.40) && (!oiGreenBear || !lsrGreenBear)) ||
-        (tpsJumpRatio >= 1.65 && lowerWickPct >= 0.44 && bodyRatio <= 0.25 && rsi <= 29);
+        (tpsJumpRatio >= 1.65 && lowerWickPct >= 0.44 && bodyRatio <= 0.25 && rsi <= 28);
 
       // Ciclo Completo Wyckoff & Liquidez 50% (Simétrico Long & Short)
       const eqhCnt = confirmedSwingHighs.filter((h) => h.price > cur.close && Math.abs(h.price - (poolsAbove[0] || h.price)) / cur.close <= 0.004).length;
       const eqlCnt = confirmedSwingLows.filter((l) => l.price < cur.close && Math.abs(l.price - (poolsBelow[0] || l.price)) / cur.close <= 0.004).length;
-      const hasLiquidityAbove = (poolsAbove.length > 0 && roomToResAtr >= 1.15) || eqhCnt >= 2 || (strictLsrDrop && newMoneyOiBull);
+      const hasLiquidityAbove = (poolsAbove.length > 0 && roomToResAtr >= 1.15) || eqhCnt >= 2 || (strictLsrDrop && newMoneyOiBull) || triadPreBreakAlive;
       const hasLiquidityBelow = (poolsBelow.length > 0 && roomToSupAtr >= 1.15) || eqlCnt >= 2 || (lsrGreenBear && oiGreenBear);
 
       const wyckoffSpringBull = Boolean(
         (boxSweepReclaimUp || (i >= 6 && cur.low < low10 * 0.9994 && cur.close > low10 && lowerWickPct >= 0.26 && cur.close > cur.open)) &&
-        (newMoneyOiBull || strictLsrDrop || (cvdBullConfirmed && tpsJumpRatio >= 1.32))
+        (newMoneyOiBull || strictLsrDrop || (cvdBullConfirmed && tpsJumpRatio >= 1.30))
       );
       const wyckoffUtadBear = Boolean(
         (boxSweepRejectDown || (i >= 6 && cur.high > high10 * 1.0006 && cur.close < high10 && upperWickPct >= 0.26 && cur.close < cur.open)) &&
-        (longFlushOiBear || lsrGreenBear || (cvdBearConfirmed && tpsJumpRatio >= 1.32))
+        (oiGreenBear || lsrGreenBear || (cvdBearConfirmed && tpsJumpRatio >= 1.30))
       );
 
       const macroFloor32 = i >= 24 ? Math.min(...c.slice(Math.max(0, i - 32), i - 4).map((x) => x.low)) : low10;
       const sweptMinorLow = cur.low < (i >= 6 ? Math.min(...c.slice(i - 6, i).map((x) => x.low)) : low4) ||
-        (i >= 2 && c[i - 1].low < Math.min(...c.slice(Math.max(0, i - 7), i - 1).map((x) => x.low))) ||
-        (cur.low <= e21[i] * 1.003 && cur.close > e21[i]);
+        (cur.low <= e21[i] * 1.004 && cur.close > e21[i]);
 
       const wyckoffReaccumSweepLps = Boolean(
         i >= 24 && htfTrendBull && e21[i] >= e50[i] * 0.998 && cur.low > macroFloor32 * 1.010 && sweptMinorLow &&
         cur.close > cur.open && closePos >= 0.56 && cur.close >= e21[i] * 0.999 &&
         (strictLsrDrop || newMoneyOiBull || (isMtfWindow && mtf.sessionCooled)) &&
-        (cvdBullConfirmed || barDeltaUsdSeries[i] > 0) && rsi >= 43 && rsi <= 70 && hasLiquidityAbove
+        (cvdBullConfirmed || barDeltaUsdSeries[i] > 0) && rsi >= 43 && rsi <= 72 && hasLiquidityAbove
       );
 
       const macroCeil32 = i >= 24 ? Math.max(...c.slice(Math.max(0, i - 32), i - 4).map((x) => x.high)) : high10;
       const sweptMinorHigh = cur.high > (i >= 6 ? Math.max(...c.slice(i - 6, i).map((x) => x.high)) : high4) ||
-        (cur.high >= e21[i] * 0.997 && cur.close < e21[i]);
+        (cur.high >= e21[i] * 0.996 && cur.close < e21[i]);
 
       const wyckoffRedistSweepLpsy = Boolean(
         i >= 24 && htfTrendBear && e21[i] <= e50[i] * 1.002 && cur.high < macroCeil32 * 0.990 && sweptMinorHigh &&
         cur.close < cur.open && closePos <= 0.44 && cur.close <= e21[i] * 1.001 &&
         (lsrGreenBear || oiGreenBear) && (cvdBearConfirmed || barDeltaUsdSeries[i] < 0) &&
-        rsi >= 30 && rsi <= 57 && hasLiquidityBelow
+        rsi >= 28 && rsi <= 57 && hasLiquidityBelow
       );
 
       if (wyckoffSpringBull || wyckoffReaccumSweepLps) lastSweptLiquidityLow = Math.min(cur.low, i >= 1 ? c[i - 1].low : cur.low);
@@ -720,16 +831,32 @@
       const recentPeak20 = i >= 12 ? Math.max(...c.slice(Math.max(0, i - 20), i).map((x) => x.high)) : high10;
       const recentLow20 = i >= 12 ? Math.min(...c.slice(Math.max(0, i - 20), i).map((x) => x.low)) : low10;
 
+      /* ---------------------------------------------------------------------
+       * FIX 4: FIM DO FALSO "VÁCUO/UTAD" EM SQUEEZE / TRIDENTE REAL
+       * Só sinaliza Vácuo no topo se houver rejeição/exaustão real SEM Tridente
+       * limpo na base (protege rompimentos de LTB como POWERUSDT e EDENUSDT!).
+       * --------------------------------------------------------------------- */
+      const triadProtectedBreakout = Boolean(
+        triadPreBreakAlive &&
+        noBullRejectWick &&
+        distFromBaseAtr <= 2.45 &&
+        rsi <= 76
+      );
+
       const liquidityVacuumTop = Boolean(
-        i >= 15 && cur.high >= recentPeak20 * 0.999 &&
-        (roomToResAtr < 0.80 || rsi >= 74 || distFromBaseAtr >= 3.15) &&
-        (upperWickPct >= 0.36 || cur.close < cur.open) &&
+        i >= 15 &&
+        !triadProtectedBreakout &&
+        cur.high >= recentPeak20 * 0.999 &&
+        (roomToResAtr < 0.75 || rsi >= 76 || distFromBaseAtr >= 3.25) &&
+        (upperWickPct >= 0.38 || (cur.close < cur.open && (!newMoneyOiBull || shortCoveringOnly || rsi >= 75))) &&
         (!newMoneyOiBull || !strictLsrDrop)
       );
+
       const liquidityVacuumBottom = Boolean(
-        i >= 15 && cur.low <= recentLow20 * 1.001 &&
-        (roomToSupAtr < 0.80 || rsi <= 26 || distFromTopAtr >= 3.15) &&
-        (lowerWickPct >= 0.36 || cur.close > cur.open) &&
+        i >= 15 &&
+        cur.low <= recentLow20 * 1.001 &&
+        (roomToSupAtr < 0.75 || rsi <= 24 || distFromTopAtr >= 3.25) &&
+        (lowerWickPct >= 0.38 || (cur.close > cur.open && (!oiGreenBear || rsi <= 25))) &&
         (!oiGreenBear || !lsrGreenBear)
       );
 
@@ -739,7 +866,7 @@
       const pil3L = lsrGreenBull;
       const pil4L = Boolean(hftIgnited && (cvdBullConfirmed || takerBuyPct >= 52.2));
       const pil5L = Boolean((coiledFuel || macroRangeLvl >= 3 || wyckoffReaccumSweepLps) && (!inDeadMidBox || boxSweepReclaimUp));
-      const pil6L = Boolean(rsi <= 73 && rsi >= 42 && (distFromBaseAtr <= 2.45 || wyckoffReaccumSweepLps) && fundingSafeBull && noBullRejectWick);
+      const pil6L = Boolean(rsi <= maxBullRsi && rsi >= 42 && (distFromBaseAtr <= 2.50 || wyckoffReaccumSweepLps) && fundingSafeBull && noBullRejectWick);
       const pillars6Long = [pil1L, pil2L, pil3L, pil4L, pil5L, pil6L];
       const pillars6CountLong = pillars6Long.filter(Boolean).length;
 
@@ -748,7 +875,7 @@
       const pil3S = Boolean((hasRealLsr && lsrNow >= 1.85) || lsrGreenBear);
       const pil4S = Boolean(hftIgnited && (cvdBearConfirmed || takerBuyPct <= 47.8));
       const pil5S = Boolean((coiledFuel || macroRangeLvl >= 3 || wyckoffRedistSweepLpsy) && (!inDeadMidBox || boxSweepRejectDown));
-      const pil6S = Boolean(rsi >= 27 && rsi <= 58 && (distFromTopAtr <= 2.45 || wyckoffRedistSweepLpsy) && fundingSafeBear && noBearRejectWick);
+      const pil6S = Boolean(rsi >= 25 && rsi <= 58 && (distFromTopAtr <= 2.50 || wyckoffRedistSweepLpsy) && fundingSafeBear && noBearRejectWick);
       const pillars6Short = [pil1S, pil2S, pil3S, pil4S, pil5S, pil6S];
       const pillars6CountShort = pillars6Short.filter(Boolean).length;
 
