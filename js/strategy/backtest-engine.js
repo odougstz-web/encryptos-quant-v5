@@ -21,7 +21,8 @@
     isNode ? require('./surf-exit.js') : root.EncryptosSurfExit,
     isNode ? require('./wyckoff-catalog.js') : root.EncryptosWyckoffCatalog,
     isNode ? require('../market/market-feeds.js') : root.EncryptosMarketFeeds,
-    isNode ? require('../market/feature-matrix.js') : root.EncryptosFeatureMatrix
+    isNode ? require('../market/feature-matrix.js') : root.EncryptosFeatureMatrix,
+    isNode ? require('./adaptive-leverage-risk.js') : root.EncryptosAdaptiveRisk
   );
   if (isNode) module.exports = api;
   root.EncryptosBacktestEngine = api;
@@ -32,7 +33,8 @@
   createSurfExit,
   createWyckoffCatalog,
   createMarketFeeds,
-  createFeatureMatrix
+  createFeatureMatrix,
+  adaptiveRisk
 ) {
   'use strict';
 
@@ -873,6 +875,10 @@
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ensureModules);
     else ensureModules();
+  }
+
+  if (adaptiveRisk && typeof adaptiveRisk.hookIntoEngine === 'function') {
+    adaptiveRisk.hookIntoEngine(api);
   }
 
   return api;

@@ -399,6 +399,7 @@ jobs:
                 'js/market/feature-matrix.js',
                 'js/strategy/surf-exit.js',
                 'js/strategy/wyckoff-catalog.js',
+                'js/strategy/adaptive-leverage-risk.js',
                 'js/strategy/backtest-engine.js',
                 'js/backtest-engine.js',
                 'js/strategy/futures-6pillars-enhancer.js',
