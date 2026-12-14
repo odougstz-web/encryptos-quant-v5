@@ -107,7 +107,7 @@ const FEATURE_NAMES = ['OI_Fluxo', 'LSR_Squeeze', 'Compressao_R3_R5', 'Salto_TPS
 const ENGINE_LOAD_ORDER = [
   'js/ml/feature-vec16.js', 'js/ml/pattern-scorer.js', 'js/market/indicators.js',
   'js/market/market-feeds.js', 'js/market/feature-matrix.js', 'js/strategy/surf-exit.js',
-  'js/strategy/wyckoff-catalog.js', 'js/strategy/adaptive-leverage-risk.js', 'js/strategy/backtest-engine.js', 'js/strategy/futures-6pillars-enhancer.js'
+  'js/strategy/wyckoff-catalog.js', 'js/strategy/adaptive-leverage-risk.js', 'js/strategy/institutional-trap-engine.js', 'js/strategy/backtest-engine.js', 'js/strategy/futures-6pillars-enhancer.js'
 ];
 const FIVE_NEW_MODULES_ORDER = [
   'js/strategy/phases-f1-f6.js', 'js/market/trendlines-ltb.js', 'js/strategy/btc-regime-bots.js',

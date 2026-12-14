@@ -400,6 +400,7 @@ jobs:
                 'js/strategy/surf-exit.js',
                 'js/strategy/wyckoff-catalog.js',
                 'js/strategy/adaptive-leverage-risk.js',
+                'js/strategy/institutional-trap-engine.js',
                 'js/strategy/backtest-engine.js',
                 'js/backtest-engine.js',
                 'js/strategy/futures-6pillars-enhancer.js',

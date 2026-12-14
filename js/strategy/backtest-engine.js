@@ -22,7 +22,8 @@
     isNode ? require('./wyckoff-catalog.js') : root.EncryptosWyckoffCatalog,
     isNode ? require('../market/market-feeds.js') : root.EncryptosMarketFeeds,
     isNode ? require('../market/feature-matrix.js') : root.EncryptosFeatureMatrix,
-    isNode ? require('./adaptive-leverage-risk.js') : root.EncryptosAdaptiveRisk
+    isNode ? require('./adaptive-leverage-risk.js') : root.EncryptosAdaptiveRisk,
+    isNode ? require('./institutional-trap-engine.js') : root.EncryptosTrapEngine
   );
   if (isNode) module.exports = api;
   root.EncryptosBacktestEngine = api;
@@ -34,7 +35,8 @@
   createWyckoffCatalog,
   createMarketFeeds,
   createFeatureMatrix,
-  adaptiveRisk
+  adaptiveRisk,
+  trapEngine
 ) {
   'use strict';
 
@@ -879,6 +881,9 @@
 
   if (adaptiveRisk && typeof adaptiveRisk.hookIntoEngine === 'function') {
     adaptiveRisk.hookIntoEngine(api);
+  }
+  if (trapEngine && typeof trapEngine.hookIntoEngine === 'function') {
+    trapEngine.hookIntoEngine(api);
   }
 
   return api;
