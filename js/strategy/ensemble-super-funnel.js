@@ -236,4 +236,23 @@
     }
     if (typeof document === 'undefined' || !document.body) return;
     var el = document.getElementById('eq-sf-toast');
-    if (!el
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'eq-sf-toast';
+      el.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:99999;padding:10px 16px;border-radius:8px;font-size:13px;font-family:sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.3);transition:opacity 0.3s;';
+      document.body.appendChild(el);
+    }
+    el.style.background = tone === 'err' ? '#ef4444' : '#10b981';
+    el.style.color = '#fff';
+    el.textContent = msg;
+    el.style.opacity = '1';
+    clearTimeout(window._eqSfToastTimer);
+    window._eqSfToastTimer = setTimeout(function() {
+      el.style.opacity = '0';
+    }, 3000);
+  }
+
+  return {
+    render: render
+  };
+})(typeof window !== 'undefined' ? window : this);
