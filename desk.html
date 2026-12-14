@@ -141,7 +141,16 @@ body.mode-touch .fl-bot{flex:none;height:190px}
 .gb-btn{padding:4px 7px;border-radius:6px;font-size:9.5px;font-weight:800;cursor:pointer;background:#07060d;border:1px solid #2b2640;color:var(--tx2)}
 .gb-btn.on{background:rgba(0,255,136,.13);border-color:var(--grn);color:#fff}
 .gb-btn.lk{border-color:var(--red);color:#ff8fa3}
-</style>
+.gb-btn.lk{border-color:var(--red);color:#ff8fa3}
+	/* J.A.R.V.I.S. HOLO-HUD & ARC REACTOR STYLES */
+	body.jarvis-mode { --bg0:#020617; --bg1:#080f2b; --bg2:#0f172a; --bd1:rgba(56,189,248,.35); --purp:#38bdf8; }
+	.jarvis-hud { border: 1px solid rgba(56,189,248,.45)!important; box-shadow: 0 0 20px rgba(56,189,248,.2); position: relative; }
+	.jarvis-hud::before { content:''; position: absolute; top:0; left:0; right:0; height:1px; background: linear-gradient(90deg, transparent, rgba(56,189,248,.8), transparent); animation: scan 3s linear infinite; pointer-events: none; }
+	@keyframes scan { 0% { transform: translateY(0); opacity: 0.8; } 100% { transform: translateY(120px); opacity: 0; } }
+	.jarvis-pulse { animation: jpulse 2s infinite; }
+	@keyframes jpulse { 0% { box-shadow: 0 0 0 0 rgba(56,189,248, 0.6); } 70% { box-shadow: 0 0 0 10px rgba(56,189,248, 0); } 100% { box-shadow: 0 0 0 0 rgba(56,189,248, 0); } }
+	.jarvis-banner { background: linear-gradient(90deg, rgba(8,15,43,0.95), rgba(15,23,42,0.95)); border-bottom: 1px solid rgba(56,189,248,.3); padding: 3px 10px; font-size: 8.5px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between; }
+	</style>
 </head>
 <body class="mode-cockpit">
 <div id="topToast" class="top-toast mono">
@@ -170,6 +179,7 @@ body.mode-touch .fl-bot{flex:none;height:190px}
         <div class="ctrl-r mono">
           <button id="btnBotTgToggle" type="button" class="chip grn" title="Liga ou pausa os disparos reais do Bot no Telegram">🟢 Bot TG: TRUE</button>
           <button id="btnAutoRadar" type="button" class="chip grn">🔄 Giro Alts: ON</button>
+          <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
           <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
           <button id="btnModeSim" type="button" class="chip">NUVEM</button>
           <button id="btnCfg" type="button" class="chip on">🎛️ Config</button>
@@ -1182,6 +1192,22 @@ body.mode-touch .fl-bot{flex:none;height:190px}
     saveCfg({ paused:nextPaused, enabled:!nextPaused, botActive:!nextPaused });
   };
   $id('btnAutoRadar').onclick=function(){setRadar(!S.autoRadar,false);};
+  var jarvisOn = false;
+  $id('btnJarvis').onclick = function() {
+    jarvisOn = !jarvisOn;
+    document.body.classList.toggle('jarvis-mode', jarvisOn);
+    document.querySelectorAll('.panel').forEach(function(p){ p.classList.toggle('jarvis-hud', jarvisOn); });
+    this.classList.toggle('on', jarvisOn);
+    this.style.background = jarvisOn ? 'rgba(56,189,248,0.25)' : '';
+    showToast('J.A.R.V.I.S. PROTOCOL', jarvisOn ? 'Holographic Tactical HUD Online. Sir.' : 'Standard Cockpit Mode Active', jarvisOn ? 'ONLINE' : 'NORMAL', true);
+    if(jarvisOn && 'speechSynthesis' in window) {
+      try {
+        var u = new SpeechSynthesisUtterance('Holographic tactical HUD online, sir. Encryptos altcoin radar fully synchronized.');
+        u.pitch = 0.9; u.rate = 1.05;
+        window.speechSynthesis.speak(u);
+      } catch(_) {}
+    }
+  };
   $id('btnScale').onclick=function(){S.oneScreen=!S.oneScreen;savePrefs();applyMode();};
   $id('lensSel').onchange=function(){
     S.lens=this.value; savePrefs();
