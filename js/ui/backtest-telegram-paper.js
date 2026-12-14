@@ -1,77 +1,107 @@
 /**
- * ENCRYPTOS QUANT v5 — PONTE UNIFICADA PAPER BOT & BOT TELEGRAM NUVEM (ESCADA 0–4)
- * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.2.0)
- * Padrão UMD / IIFE Zero-Build • 100% Compatível com Safari iOS (iPhone), Desktop & Node.js 20 VM
+ * ENCRYPTOS QUANT v5 — PAPER BOT & BOT TELEGRAM 24/7 (ESCADA 0-4) + MODAL FORENSE DE ENTRADAS REAIS
+ * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.4.0)
+ * Carregado em:    backtest.html e index.html
+ * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
- * O que este módulo conecta sem quebrar nenhum HTML:
- *  1. Elimina o erro 404 no rodapé do index.html e do backtest.html;
- *  2. Expõe o gatilho oficial #eq-tgp-tab-paper acionado pelo Action Sheet (•••) do mobile.html;
- *  3. Sincroniza em tempo real o Bot Telegram Nuvem 24/7 (/encryptos_v5/telegram_cloud_state,
- *     telegram_cloud_config e desk_live_radar) com controle direto BOT TG: TRUE / PAUSED,
- *     fechamento remoto de posições e Ping de teste no Telegram;
- *  4. Exibe a Escada de Surf 0–4 pós-0,15% de custos reais roundtrip:
- *     [0] Raiz / Entrada -> [1] 0x0 Pós-Custos -> [2] Parcial 25% -> [3] Surf 15m/1h -> [4] Vácuo/Topo;
- *  5. Integra-se automaticamente ao js/core/paperbot-telegram-live.js e à ponte eq5_pending_4d_order
- *     para simular ordens enviadas do Backtest em Lote, Supergráfico Pro ou Terminal.
+ * O que entrega na v2.4.0:
+ *  1. Painel unificado Escada 0–4 com as 3 abas (#eq-tgp-tab-cloud, #eq-tgp-tab-paper, #eq-tgp-tab-closed)
+ *     sincronizando Nuvem 24/7 (Firebase telegram_cloud_state) + Simulador Local (Paper Bot) + Últimos Fechados.
+ *  2. Ao tocar em QUALQUER moeda entrada (Nuvem 24/7, Simulador Local ou Últimos Fechados), abre a Tela Completa
+ *     de Análise Forense & Treino ML 16D com 4 abas:
+ *     - 🎯 Sua Entrada (Autópsia da vela exata da entrada real + por que deu Gain/Stop + Treinar A+ / Veto Trap / Ruído)
+ *     - 🕵️ Por Que Não Entrou? (Vela Atual Ao Vivo [AGORA] + Ondas sem entrada & Traps evitadas c/ filtros Todos/Ondas/Traps)
+ *     - 📊 Sinais Executados (Trades da Engine Campeã nas 240 velas pós-0,15% de custos)
+ *     - 🧹 Faxina & Cérebro ML (Curadoria sincronizada c/ ml_curation_vault, neural_pattern_vault, localStorage & Supabase)
  */
-(function (root, factory) {
+(function (root) {
   'use strict';
-  if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root);
-  } else {
-    root.EncryptosTelegramPaper = factory(root);
+
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.4.0') {
+    return;
   }
-})(typeof globalThis !== 'undefined' ? globalThis : window, function (root) {
-  'use strict';
 
-  var VERSION = '2.2.0';
+  var VERSION = '2.4.0';
+  var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
-  var CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
-  var LOCAL_POS_KEY = 'eq5_paperbot_live_positions_v1';
-  var PENDING_ORDER_KEY = 'eq5_pending_4d_order';
-  var PANEL_PREF_KEY = 'eq5_tgp_panel_pref_v22';
-  var STYLE_ID = 'eq-tgp-stealth-style-v22';
-  var ROUNDTRIP_COST_PCT = 0.15; // 0,10% Taker ida/volta + 0,05% slippage
+  var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
 
-  var LADDER_STEPS = [
-    { step: 0, short: 'E0 · Raiz', label: 'Entrada na Raiz (Stop Estrutural)' },
-    { step: 1, short: 'E1 · 0x0', label: 'Break-Even Real Travado (+0,15%)' },
-    { step: 2, short: 'E2 · Parcial', label: 'Parcial 25% Realizada + Lote Livre' },
-    { step: 3, short: 'E3 · Surf', label: 'Surf Institucional 15m/1h em Onda' },
-    { step: 4, short: 'E4 · Vácuo', label: 'Vácuo de Liquidez / Stop Apertado' }
+  var KEYS = {
+    CLOUD_CFG: 'eq_cloud_sync_cfg_v1',
+    CLOUD_LATEST: 'eq_cloud_standardized_latest_v1',
+    SB_CFG: 'eq_supabase_direct_cfg_v1',
+    CURATION: 'eq5_ml_curation_vault_v2',
+    FORENSIC: 'eq_forensic_ml_bank_v1',
+    BRAIN_LIVE: 'eq_real_ml_brain_live_v1',
+    PAPER_LIVE: 'eq5_paperbot_live_positions_v1',
+    PAPER_LEG: 'eq5_risk_paperbot_state_v1',
+    PENDING_4D: 'eq5_pending_4d_order'
+  };
+
+  var FEATURE_NAMES_16 = [
+    'OI_Fluxo', 'LSR_Squeeze', 'Compressao_R3_R5', 'Salto_TPS_HFT',
+    'CVD_Agressor_4v', 'Forca_vs_BTC', 'Sweep_Limpeza', 'Saida_Caixa_Decisao',
+    'Fechamento_AntiTrap', 'Proximidade_Base_ATR', 'Aceleracao_EXP_USD', 'RSI_Saudavel',
+    'Regime_BTC_Seguro', 'Corredor_Livre_ATR', 'Expansao_Volume', 'Alinhamento_EMAs'
   ];
 
-  var state = {
-    open: false,
-    activeSubTab: 'cloud', // 'cloud' | 'local' | 'history'
-    pageType: 'other',
-    tgConfig: null,
-    tgState: null,
-    radar: null,
-    livePrices: {},
-    busy: false,
-    lastSyncTs: 0
+  var STYLE_ID = 'eq-tgp-forensic-style-v24';
+  var WIDGET_ID = 'eq-tgp-widget-root';
+  var MODAL_ID = 'eq-tgp-forensic-modal';
+  var CONFIRM_ID = 'eq-tgp-confirm-modal';
+
+  var klineCache = new Map();
+
+  var STATE = {
+    activeTab: 'closed', // 'cloud' | 'paper' | 'closed'
+    collapsed: false,
+    syncing: false,
+    cloudConfig: { paused: false, entryTf: '15m', minPhase: 'F3', leverage: 10 },
+    cloudState: { watching: {}, history: [] },
+    heartbeat: null,
+    latestBatch: null,
+    curation: lsGet(KEYS.CURATION, {
+      schema: 'encryptos.curation.v2',
+      updatedAt: 0,
+      policyMode: 'STRICT_AUTO',
+      minCleanMfePct: 2.5,
+      approvedById: {},
+      deletedIds: {}
+    }),
+    modal: {
+      open: false,
+      loading: false,
+      tab: 'entry', // 'entry' | 'missed' | 'executed' | 'ml'
+      missedFilter: 'ALL', // 'ALL' | 'WAVES' | 'TRAPS'
+      symbol: '',
+      tf: '15m',
+      leverage: 10,
+      tradeRec: null,
+      analysis: null
+    },
+    confirmFn: null
   };
 
   /* =========================================================================
-   * 1. UTILITÁRIOS SEGUROS (SAFARI iOS SAFE • ZERO ALERT/CONFIRM)
+   * 1. UTILITÁRIOS SEGUROS (SAFARI iOS SAFE) & CONEXÕES FIREBASE / SUPABASE
    * ========================================================================= */
-  function lsGet(key, fb) {
+  function lsGet(k, fb) {
     try {
-      if (!root || !root.localStorage) return fb;
-      var raw = root.localStorage.getItem(key);
+      var raw = typeof localStorage !== 'undefined' ? localStorage.getItem(k) : null;
       return raw ? JSON.parse(raw) : fb;
     } catch (_) {
       return fb;
     }
   }
 
-  function lsSet(key, val) {
+  function lsSet(k, v) {
     try {
-      if (root && root.localStorage) {
-        root.localStorage.setItem(key, JSON.stringify(val));
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(k, JSON.stringify(v));
+        return true;
       }
     } catch (_) {}
+    return false;
   }
 
   function esc(s) {
@@ -80,681 +110,1828 @@
     });
   }
 
+  function normSym(raw) {
+    var s = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!s) return '';
+    return /(USDT|USDC|BUSD|FDUSD)$/.test(s) ? s : (s + 'USDT');
+  }
+
   function num(v, fb) {
-    var fallback = fb === undefined ? 0 : fb;
+    var d = fb === undefined ? 0 : fb;
+    if (v === null || v === undefined || v === '') return d;
     if (Array.isArray(v)) {
-      if (!v.length) return fallback;
+      if (!v.length) return d;
       var last = v[v.length - 1];
       var n = parseFloat(Array.isArray(last) ? last[last.length - 1] : last);
-      return Number.isFinite(n) ? n : fallback;
+      return Number.isFinite(n) ? n : d;
     }
     var p = parseFloat(v);
-    return Number.isFinite(p) ? p : fallback;
+    return Number.isFinite(p) ? p : d;
+  }
+
+  function clamp(v, lo, hi) {
+    var n = Number(v);
+    if (!Number.isFinite(n)) return lo;
+    return n < lo ? lo : (n > hi ? hi : n);
   }
 
   function fmtPx(p) {
     var n = Number(p);
     if (!Number.isFinite(n) || n <= 0) return '--';
-    if (n >= 10000) return n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    if (n >= 10000) return n.toFixed(1);
     if (n >= 100) return n.toFixed(2);
     if (n >= 1) return n.toFixed(4);
     if (n >= 0.01) return n.toFixed(5);
     return n.toFixed(6);
   }
 
-  function fmtSigned(v, d, suf) {
-    var dec = d === undefined ? 1 : d;
-    var suffix = suf === undefined ? '%' : suf;
+  function fmtSigned(v, dec, suf) {
     var n = Number(v);
     if (!Number.isFinite(n)) return '--';
-    return (n >= 0 ? '+' : '') + n.toFixed(dec) + suffix;
+    var d = dec === undefined ? 1 : dec;
+    return (n >= 0 ? '+' : '') + n.toFixed(d) + (suf || '');
   }
 
-  function roeClass(roe) {
-    var r = Number(roe) || 0;
-    if (r >= 20) return 'sem-great';
-    if (r >= 2) return 'sem-good';
-    if (r > -2) return 'sem-neutral';
-    if (r > -8) return 'sem-warn';
-    return 'sem-bad';
+  function fmtDt(tsSec) {
+    var n = Number(tsSec);
+    if (!Number.isFinite(n) || n <= 0) return '--';
+    var ms = n > 1e11 ? n : n * 1000;
+    return new Date(ms).toLocaleString('pt-BR', {
+      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+    });
   }
 
-  function notifyToast(msg, tone) {
-    if (typeof document === 'undefined') return;
+  function isVec16(v) {
+    return Array.isArray(v) && v.length === 16 && v.every(function (x) { return Number.isFinite(Number(x)); });
+  }
+
+  function toast(msg, tone) {
+    if (root && typeof root.showToast === 'function') {
+      try {
+        root.showToast(msg, tone === 'err' ? 'error' : (tone === 'warn' ? 'warning' : 'success'));
+        return;
+      } catch (_) {}
+    }
+    if (typeof document === 'undefined' || !document.body) return;
     var el = document.getElementById('eq-tgp-toast');
-    if (!el && document.body) {
+    if (!el) {
       el = document.createElement('div');
       el.id = 'eq-tgp-toast';
-      el.style.cssText = 'position:fixed;top:64px;right:12px;z-index:9999;padding:9px 13px;border-radius:12px;font:700 11px "JetBrains Mono",monospace;background:#0c0c0e;border:1px solid #32323b;box-shadow:0 12px 28px rgba(0,0,0,.82);pointer-events:none;transition:opacity .2s;max-width:90vw;';
+      el.style.cssText = 'position:fixed;top:62px;right:12px;z-index:100000;padding:10px 14px;border-radius:12px;background:#0c0c0e;border:1px solid #32323b;font:700 11px "JetBrains Mono",monospace;box-shadow:0 14px 32px rgba(0,0,0,.85);max-width:90vw;pointer-events:none;transition:opacity .2s;';
       document.body.appendChild(el);
     }
-    if (!el) return;
-    el.style.borderColor = tone === 'err' ? '#ff1e42' : (tone === 'warn' ? '#f97316' : '#00ff88');
-    el.style.color = tone === 'err' ? '#ff1e42' : (tone === 'warn' ? '#f97316' : '#00ff88');
+    var col = tone === 'err' ? '#ff1e42' : (tone === 'warn' ? '#f97316' : '#00ff88');
+    el.style.color = col;
+    el.style.borderColor = col;
     el.textContent = msg;
     el.style.opacity = '1';
     clearTimeout(el.__tm);
-    el.__tm = setTimeout(function () { el.style.opacity = '0'; }, 3000);
+    el.__tm = setTimeout(function () { el.style.opacity = '0'; }, 3300);
   }
 
-  /* =========================================================================
-   * 2. CÁLCULO DETERMINÍSTICO DA ESCADA DE SURF 0–4 (PÓS-0,15% CUSTOS)
-   * ========================================================================= */
-  function computeLadderStage(pos, curPrice, leverage) {
-    var entry = num(pos && pos.entry, 0);
-    var px = num(curPrice, entry);
-    var lev = Math.max(1, num((pos && pos.leverage) || leverage, 10));
-    var side = String((pos && pos.side) || 'LONG').toUpperCase();
-    var rawPct = entry > 0
-      ? (side === 'SHORT' ? ((entry - px) / entry) * 100 : ((px - entry) / entry) * 100)
-      : 0;
-    var remWeight = Number.isFinite(Number(pos && pos.remWeight)) ? Number(pos.remWeight) : (pos && pos.partialDone ? 0.75 : 1.0);
-    var realizedRoe = num(pos && pos.realizedRoePct, 0);
-    var netRoePct = Number((realizedRoe + remWeight * ((rawPct - ROUNDTRIP_COST_PCT) * lev)).toFixed(1));
-
-    var stage = 0;
-    if (pos && (pos.vacWarned || pos.vacuumTightened)) {
-      stage = 4;
-    } else if (pos && (pos.partialTaken || pos.partialDone) && (rawPct >= 4.0 || netRoePct >= 35)) {
-      stage = 3;
-    } else if (pos && (pos.partialTaken || pos.partialDone)) {
-      stage = 2;
-    } else if (pos && pos.beLocked) {
-      stage = 1;
-    }
-
-    var meta = LADDER_STEPS[stage] || LADDER_STEPS[0];
-    return {
-      stage: stage,
-      shortLabel: meta.short,
-      fullLabel: meta.label,
-      rawMovePct: Number(rawPct.toFixed(2)),
-      netRoePct: netRoePct,
-      curPrice: px,
-      leverage: lev,
-      remPct: Math.round(remWeight * 100)
-    };
+  function getConn() {
+    var fb = (root.EncryptosCloudSync && root.EncryptosCloudSync.getConfig && root.EncryptosCloudSync.getConfig()) || lsGet(KEYS.CLOUD_CFG, {}) || {};
+    var sb = lsGet(KEYS.SB_CFG, {}) || {};
+    var fbUrl = String(fb.dbUrl || fb.url || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(fbUrl)) fbUrl = DEFAULT_FB_URL;
+    var sbUrl = String(sb.url || DEFAULT_SB_URL).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/i, '') || DEFAULT_SB_URL;
+    var sbKey = String(sb.key || '').trim().replace(/^["']+|["']+$/g, '');
+    return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
   }
 
-  /* =========================================================================
-   * 3. CLIENTE FIREBASE RTDB (LEITURA E COMANDOS REMOTOS DA NUVEM)
-   * ========================================================================= */
-  function getFbConn() {
-    var c = lsGet(CLOUD_CFG_KEY, {}) || {};
-    var url = String(c.dbUrl || c.url || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
-    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(url)) {
-      url = DEFAULT_FB_URL;
-    }
-    var sec = String(c.authSecret || c.secret || c.auth || '').trim();
-    return { url: url, sec: sec };
-  }
-
-  async function fbRequest(node, method, body) {
+  async function fbReq(pathName, method, bodyObj) {
     if (typeof fetch !== 'function') return null;
-    var conn = getFbConn();
-    var authQ = conn.sec ? ('?auth=' + encodeURIComponent(conn.sec)) : '';
-    var clean = String(node || '').replace(/^\/+/, '');
+    var c = getConn();
+    var authQ = c.fbSec ? ('?auth=' + encodeURIComponent(c.fbSec)) : '';
+    var m = method || 'GET';
     try {
-      var opts = {
-        method: method || 'GET',
-        cache: 'no-store',
-        headers: { Accept: 'application/json' }
-      };
-      if (body !== undefined && body !== null && opts.method !== 'GET') {
+      var opts = { method: m, cache: 'no-store', headers: { Accept: 'application/json' } };
+      if (bodyObj !== undefined && m !== 'GET') {
         opts.headers['Content-Type'] = 'application/json';
-        opts.body = JSON.stringify(body);
+        opts.body = JSON.stringify(bodyObj);
       }
-      var res = await fetch(conn.url + '/encryptos_v5/' + clean + '.json' + authQ, opts);
-      if (!res.ok) return { __httpError: res.status };
-      return await res.json();
+      var r = await fetch(c.fbUrl + '/encryptos_v5/' + String(pathName || '').replace(/^\/+/, '') + '.json' + authQ, opts);
+      return r.ok ? await r.json() : null;
     } catch (_) {
       return null;
     }
   }
 
-  function isCloudBotPaused() {
-    if (state.tgConfig && typeof state.tgConfig.paused === 'boolean') return state.tgConfig.paused;
-    if (state.tgConfig && typeof state.tgConfig.botActive === 'boolean') return !state.tgConfig.botActive;
-    if (state.radar && typeof state.radar.paused === 'boolean') return state.radar.paused;
-    return false;
+  function sbHeaders(key, extra) {
+    var h = Object.assign({ apikey: key }, extra || {});
+    if (key && key.indexOf('eyJ') === 0) h.Authorization = 'Bearer ' + key;
+    return h;
   }
 
-  function extractPricesFromBatch(std) {
-    if (!std || typeof std !== 'object') return;
-    var coins = std.coins || std.data || {};
-    Object.keys(coins).forEach(function (k) {
-      var p = num(coins[k] && (coins[k].price || coins[k]['price:1m']), 0);
-      if (p > 0) state.livePrices[k.toUpperCase()] = p;
-    });
-    var mat = std.matrix;
-    if (mat && Array.isArray(mat.cols) && mat.rows) {
-      var pIdx = mat.cols.indexOf('p');
-      if (pIdx >= 0) {
-        Object.keys(mat.rows).forEach(function (k) {
-          var r = mat.rows[k];
-          if (Array.isArray(r) && num(r[pIdx], 0) > 0) {
-            var sy = k.toUpperCase().endsWith('USDT') ? k.toUpperCase() : (k.toUpperCase() + 'USDT');
-            state.livePrices[sy] = num(r[pIdx], 0);
-          }
-        });
-      }
-    }
-  }
-
-  async function syncCloudPaperState(manual) {
-    if (state.busy) return;
-    state.busy = true;
+  async function sbUpsertSamples(rows) {
+    var c = getConn();
+    if (!c.sbUrl || !c.sbKey || !Array.isArray(rows) || !rows.length || typeof fetch !== 'function') return false;
     try {
-      var latestMem = root.__ENCRYPTOS_CLOUD_LATEST__ || (root.EncryptosCloudSync && root.EncryptosCloudSync.getLatestBatch && root.EncryptosCloudSync.getLatestBatch());
-      if (latestMem) extractPricesFromBatch(latestMem);
-
-      var res = await Promise.all([
-        fbRequest('telegram_cloud_state', 'GET'),
-        fbRequest('telegram_cloud_config', 'GET'),
-        fbRequest('desk_live_radar', 'GET'),
-        Object.keys(state.livePrices).length ? Promise.resolve(null) : fbRequest('standardized_latest', 'GET')
-      ]);
-
-      if (res[0] && !res[0].__httpError) state.tgState = res[0];
-      if (res[1] && !res[1].__httpError) state.tgConfig = res[1];
-      if (res[2] && !res[2].__httpError) state.radar = res[2];
-      if (res[3] && !res[3].__httpError) extractPricesFromBatch(res[3]);
-
-      state.lastSyncTs = Date.now();
-      updateShortcutBadges();
-      renderPanelDom();
-      if (manual) notifyToast('☁️ Paper Bot & Bot Telegram Nuvem sincronizados!', 'ok');
-    } finally {
-      state.busy = false;
+      var r = await fetch(c.sbUrl + '/rest/v1/ml_samples', {
+        method: 'POST',
+        headers: sbHeaders(c.sbKey, { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }),
+        body: JSON.stringify(rows)
+      });
+      return r.ok;
+    } catch (_) {
+      return false;
     }
   }
 
-  async function toggleCloudBotStatus() {
-    var nextPaused = !isCloudBotPaused();
-    var patch = {
-      paused: nextPaused,
-      enabled: !nextPaused,
-      botActive: !nextPaused,
-      updatedFromPaperBridgeAt: Date.now()
-    };
-    var r = await fbRequest('telegram_cloud_config', 'PATCH', patch);
-    if (!r || r.__httpError) {
-      notifyToast('❌ Permissão negada no Firebase (configure o Secret no botão ☁️ Nuvem).', 'err');
-      return;
+  async function sbDeleteSampleIds(ids) {
+    var c = getConn();
+    if (!c.sbUrl || !c.sbKey || !Array.isArray(ids) || !ids.length || typeof fetch !== 'function') return false;
+    try {
+      var q = ids.slice(0, 60).map(function (x) { return '"' + String(x).replace(/"/g, '') + '"'; }).join(',');
+      var r = await fetch(c.sbUrl + '/rest/v1/ml_samples?id=in.(' + encodeURIComponent(q) + ')', {
+        method: 'DELETE',
+        headers: sbHeaders(c.sbKey, { Accept: 'application/json' })
+      });
+      return r.ok;
+    } catch (_) {
+      return false;
     }
-    state.tgConfig = Object.assign({}, state.tgConfig || {}, patch);
-    updateShortcutBadges();
-    renderPanelDom();
-    notifyToast(nextPaused ? '🟠 Bot Telegram PAUSADO na nuvem.' : '🟢 Bot Telegram ATIVADO (STATUS: TRUE em até 20s)!', nextPaused ? 'warn' : 'ok');
-  }
-
-  async function sendRemoteBotCommand(action, symbol) {
-    var cmd = {
-      id: 'tgp_' + Date.now(),
-      action: action,
-      symbol: symbol || '',
-      ts: Date.now()
-    };
-    var r = await fbRequest('telegram_cloud_config', 'PATCH', { manualCommand: cmd });
-    if (!r || r.__httpError) {
-      notifyToast('❌ Falha ao enviar comando ao Firebase (verifique Auth Secret).', 'err');
-      return;
-    }
-    notifyToast('📡 Comando ' + action + (symbol ? ' (' + symbol + ')' : '') + ' enviado ao Bot na nuvem!', 'ok');
-    setTimeout(function () { syncCloudPaperState(false); }, 4000);
   }
 
   /* =========================================================================
-   * 4. ESTILOS STEALTH CARBONO & MONTAGEM NÃO-DESTRUTIVA NO DOM
+   * 2. LEITURA UNIFICADA: NUVEM 24/7 + SIMULADOR LOCAL + ÚLTIMOS FECHADOS
+   * ========================================================================= */
+  function getEassetsCoinSnapshot(sym) {
+    var clean = normSym(sym);
+    var batch = STATE.latestBatch || root.__ENCRYPTOS_CLOUD_LATEST__ || lsGet(KEYS.CLOUD_LATEST, null) || {};
+    var coins = (batch && (batch.coins || batch.data)) || {};
+    if (coins[clean] && typeof coins[clean] === 'object') return coins[clean];
+
+    if (root.EncryptosSuperEnsemble && typeof root.EncryptosSuperEnsemble.collectUnified500Map === 'function') {
+      try {
+        var map500 = root.EncryptosSuperEnsemble.collectUnified500Map(batch);
+        if (map500 && map500[clean]) return map500[clean];
+      } catch (_) {}
+    }
+
+    var mat = batch && batch.matrix;
+    if (mat && Array.isArray(mat.cols) && mat.rows && mat.rows[clean]) {
+      var row = mat.rows[clean], idx = {};
+      mat.cols.forEach(function (col, i) { idx[col] = i; });
+      var g = function (col, fb) { var p = idx[col]; return (p !== undefined && Number.isFinite(Number(row[p]))) ? Number(row[p]) : fb; };
+      return {
+        price: g('p', 0),
+        'oi_trend:5m': g('oiTr5', 0),
+        'oi_trend:4h': g('oiTr4h', 0),
+        'lsr:5m': g('lsr5', 1.35),
+        'lsr_trend:5m': g('lsrTr5', 0),
+        'trades_second:1m': g('tps1', 0),
+        'trades_second:5m': g('tps5', 0),
+        'trades_second:30m': g('tps30', 0),
+        __tpsRatio: g('tpsR', 1),
+        'trades_level:1m': g('tl1', 0),
+        'exp:5m': g('e5', 0),
+        'exp_btc:5m': g('eb5', 0),
+        'exp_btc:1h': g('eb1h', 0),
+        'rsi:5m': g('rsi5', 50),
+        'range_level:5m': g('rng5', 0),
+        'range_level:15m': g('rng15', 0),
+        'range_level:1h': g('rng1h', 0),
+        'range_level:4h': g('rng4h', 0)
+      };
+    }
+    return null;
+  }
+
+  function computeLadderStep(rec) {
+    if (Number.isFinite(Number(rec.ladderStep))) return clamp(Math.round(Number(rec.ladderStep)), 0, 4);
+    if (rec.vacWarned) return 4;
+    if (rec.partialTaken && Number(rec.mfePct || 0) >= 6) return 3;
+    if (rec.partialTaken) return 2;
+    if (rec.beLocked) return 1;
+    return 0;
+  }
+
+  function getCloudOpenTrades() {
+    var wMap = (STATE.cloudState && STATE.cloudState.watching) || {};
+    var out = [];
+    Object.keys(wMap).forEach(function (k) {
+      var w = wMap[k];
+      if (!w || typeof w !== 'object') return;
+      var sym = normSym(w.symbol || k);
+      if (!sym) return;
+      var snap = getEassetsCoinSnapshot(sym);
+      var entry = num(w.entry, 0);
+      var curPx = num(w.lastPrice, 0) || num(snap && snap.price, entry);
+      var lev = Math.max(1, num(w.leverage, STATE.cloudConfig.leverage || 10));
+      var side = String(w.side || 'LONG').toUpperCase();
+      var rawPct = entry > 0 && curPx > 0
+        ? (side === 'SHORT' ? (((entry - curPx) / entry) * 100) : (((curPx - entry) / entry) * 100))
+        : 0;
+      var liveRoe = Number.isFinite(Number(w.lastRoePct))
+        ? Number(w.lastRoePct)
+        : Number(((rawPct - ROUNDTRIP_COST * 100) * lev).toFixed(1));
+      var openedSec = num(w.openedSec, 0) || Math.floor(num(w.openedAt, Date.now()) / 1000);
+      out.push({
+        uid: String(w.id || ('TG_OPEN_' + sym + '_' + openedSec)),
+        origin: 'CLOUD_OPEN',
+        originBadge: '☁️ Nuvem 24/7 (Aberta)',
+        symbol: sym,
+        side: side,
+        tf: String(w.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
+        subBotId: String(w.subBotId || w.botId || 'G1'),
+        setupTag: String(w.setupTag || w.strategyName || 'Engine MTF Nuvem'),
+        leverage: lev,
+        entry: entry,
+        exit: curPx,
+        stop: num(w.stop, 0),
+        liq1: num(w.liq1 || w.partialPrice, 0),
+        target: num(w.target, 0),
+        mfePct: Number(Math.max(num(w.mfePct, 0), rawPct).toFixed(2)),
+        maePct: Number(Math.max(num(w.maePct, 0), rawPct < 0 ? Math.abs(rawPct) : 0).toFixed(2)),
+        roePct: Number(liveRoe.toFixed(1)),
+        netPct: Number((liveRoe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(w),
+        beLocked: Boolean(w.beLocked),
+        partialTaken: Boolean(w.partialTaken),
+        openedSec: openedSec,
+        closedSec: 0,
+        reason: w.vacWarned ? '🕳️ VÁCUO TOPO (STOP APERTADO)' : (w.partialTaken ? '🟢 PARCIAL FEITA · SURF LIVRE' : (w.beLocked ? '🛡️ TRAVADO NO 0x0' : '🌊 MONITORANDO ESCADA')),
+        vec16: isVec16(w.vec16) ? w.vec16 : null,
+        vec8: Array.isArray(w.vec8) ? w.vec8 : null,
+        isOpen: true
+      });
+    });
+    return out.sort(function (a, b) { return b.openedSec - a.openedSec; });
+  }
+
+  function getLocalOpenTrades() {
+    var out = [], seen = {};
+    var pLive = lsGet(KEYS.PAPER_LIVE, null);
+    var pLeg = lsGet(KEYS.PAPER_LEG, null);
+    var sources = [];
+    if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
+      try {
+        var st = root.EncryptosPaperTelegram.getState();
+        if (st && Array.isArray(st.positions)) sources = sources.concat(st.positions);
+        else if (st && st.positions && typeof st.positions === 'object') sources = sources.concat(Object.values(st.positions));
+      } catch (_) {}
+    }
+    if (pLive) {
+      if (Array.isArray(pLive.positions)) sources = sources.concat(pLive.positions);
+      else if (pLive.positions && typeof pLive.positions === 'object') sources = sources.concat(Object.values(pLive.positions));
+    }
+    if (pLeg && Array.isArray(pLeg.positions)) sources = sources.concat(pLeg.positions);
+
+    sources.forEach(function (p) {
+      if (!p || typeof p !== 'object') return;
+      var sym = normSym(p.symbol);
+      if (!sym) return;
+      var openedSec = num(p.openedSec, 0) || Math.floor(num(p.openedAt || p.ts, Date.now()) / 1000);
+      var uid = String(p.id || ('LOC_OPEN_' + sym + '_' + openedSec));
+      if (seen[uid]) return;
+      seen[uid] = 1;
+      var snap = getEassetsCoinSnapshot(sym);
+      var entry = num(p.entry || p.entryPrice, 0);
+      var curPx = num(p.currentPrice || p.lastPrice, 0) || num(snap && snap.price, entry);
+      var lev = Math.max(1, num(p.leverage, 10));
+      var side = String(p.side || 'LONG').toUpperCase();
+      var rawPct = entry > 0 && curPx > 0
+        ? (side === 'SHORT' ? (((entry - curPx) / entry) * 100) : (((curPx - entry) / entry) * 100))
+        : 0;
+      var roe = Number.isFinite(Number(p.roePct)) ? Number(p.roePct) : Number(((rawPct - ROUNDTRIP_COST * 100) * lev).toFixed(1));
+      out.push({
+        uid: uid,
+        rawLocalId: p.id || sym,
+        origin: 'LOCAL_OPEN',
+        originBadge: '🛡️ Simulador Local (Aberta)',
+        symbol: sym,
+        side: side,
+        tf: String(p.tf || '15m').toLowerCase(),
+        subBotId: String(p.subBotId || 'LOC'),
+        setupTag: String(p.strategyName || p.setupTag || 'Paper Bot Local'),
+        leverage: lev,
+        entry: entry,
+        exit: curPx,
+        stop: num(p.stop || p.stopPrice, 0),
+        liq1: num(p.liq1, 0),
+        target: num(p.target, 0),
+        mfePct: Number(Math.max(num(p.mfePct || p.maxFavorablePct, 0), rawPct).toFixed(2)),
+        maePct: Number(Math.max(num(p.maePct || p.maxAdversePct, 0), rawPct < 0 ? Math.abs(rawPct) : 0).toFixed(2)),
+        roePct: Number(roe.toFixed(1)),
+        netPct: Number((roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(p),
+        beLocked: Boolean(p.beLocked || p.beMoved),
+        partialTaken: Boolean(p.partialTaken || p.liq1Hit),
+        openedSec: openedSec,
+        closedSec: 0,
+        reason: p.beLocked || p.beMoved ? '🛡️ TRAVADO NO 0x0' : '🌊 POSIÇÃO LOCAL ATIVA',
+        vec16: isVec16(p.vec16) ? p.vec16 : null,
+        vec8: null,
+        isOpen: true
+      });
+    });
+    return out.sort(function (a, b) { return b.openedSec - a.openedSec; });
+  }
+
+  function getClosedTradesUnified() {
+    var out = [], seen = {};
+    var delMap = (STATE.curation && STATE.curation.deletedIds) || {};
+    var tgHist = Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [];
+
+    tgHist.forEach(function (h) {
+      if (!h || !h.symbol) return;
+      var sym = normSym(h.symbol);
+      var openedSec = num(h.openedSec, 0) || Math.floor((num(h.closedAt, Date.now()) - 900000) / 1000);
+      var uid = String(h.id || ('TG_' + sym + '_' + openedSec));
+      if (seen[uid] || delMap[uid]) return;
+      seen[uid] = 1;
+      var lev = Math.max(1, num(h.leverage, 10));
+      var roe = num(h.roePct, 0);
+      out.push({
+        uid: uid,
+        origin: 'CLOUD_CLOSED',
+        originBadge: '☁️ Bot Nuvem 24/7',
+        symbol: sym,
+        side: String(h.side || 'LONG').toUpperCase(),
+        tf: String(h.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
+        subBotId: String(h.subBotId || extractSubBotTag(h.setupTag) || 'G8'),
+        setupTag: String(h.setupTag || 'Engine MTF Nuvem'),
+        leverage: lev,
+        entry: num(h.entry, 0),
+        exit: num(h.exit, 0),
+        stop: num(h.stop, 0),
+        liq1: num(h.liq1, 0),
+        target: num(h.target, 0),
+        mfePct: Number(num(h.mfePct, Math.max(0, roe / lev)).toFixed(2)),
+        maePct: Number(num(h.maePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
+        roePct: Number(roe.toFixed(1)),
+        netPct: Number(num(h.netPct, roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(h),
+        beLocked: Boolean(h.beLocked),
+        partialTaken: Boolean(h.partialTaken),
+        openedSec: openedSec,
+        closedSec: Math.floor(num(h.closedAt, Date.now()) / 1000),
+        reason: String(h.reason || (roe >= 0 ? 'TAKE PROFIT / SURF' : 'STOP LOSS')),
+        vec16: isVec16(h.vec16) ? h.vec16 : null,
+        vec8: Array.isArray(h.vec8) ? h.vec8 : null,
+        isOpen: false
+      });
+    });
+
+    var pLive = lsGet(KEYS.PAPER_LIVE, null);
+    var pLeg = lsGet(KEYS.PAPER_LEG, null);
+    var journals = [];
+    if (Array.isArray(pLive && pLive.journal)) journals = journals.concat(pLive.journal);
+    if (Array.isArray(pLeg && pLeg.journal)) journals = journals.concat(pLeg.journal);
+
+    journals.forEach(function (j) {
+      if (!j || !j.symbol) return;
+      var sym = normSym(j.symbol);
+      var openedSec = Math.floor(num(j.openedAt || j.closedAt, Date.now()) / 1000);
+      var uid = String(j.id || ('PB_' + sym + '_' + openedSec));
+      if (seen[uid] || delMap[uid]) return;
+      seen[uid] = 1;
+      var lev = Math.max(1, num(j.leverage, 10));
+      var roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
+      out.push({
+        uid: uid,
+        origin: 'LOCAL_CLOSED',
+        originBadge: '🛡️ Simulador Local',
+        symbol: sym,
+        side: String(j.side || 'LONG').toUpperCase(),
+        tf: String(j.tf || '15m').toLowerCase(),
+        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName) || 'LOC'),
+        setupTag: String(j.strategyName || j.setupTag || 'Paper Trade Local'),
+        leverage: lev,
+        entry: num(j.entry || j.entryPrice, 0),
+        exit: num(j.exit || j.exitPrice, 0),
+        stop: num(j.stop || j.stopPrice, 0),
+        liq1: num(j.liq1, 0),
+        target: num(j.target, 0),
+        mfePct: Number(num(j.mfePct != null ? j.mfePct : j.maxFavorablePct, Math.max(0, roe / lev)).toFixed(2)),
+        maePct: Number(num(j.maePct != null ? j.maePct : j.maxAdversePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
+        roePct: Number(roe.toFixed(1)),
+        netPct: Number((roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(j),
+        beLocked: Boolean(j.beLocked),
+        partialTaken: Boolean(j.partialTaken),
+        openedSec: openedSec,
+        closedSec: Math.floor(num(j.closedAt || Date.now()) / 1000),
+        reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF LOCAL' : 'STOP LOSS LOCAL')),
+        vec16: isVec16(j.vec16) ? j.vec16 : null,
+        vec8: null,
+        isOpen: false
+      });
+    });
+
+    return out.sort(function (a, b) { return (b.closedSec || b.openedSec) - (a.closedSec || a.openedSec); });
+  }
+
+  function extractSubBotTag(txt) {
+    var m = String(txt || '').match(/\b(G[1-8])\b/i);
+    return m ? m[1].toUpperCase() : '';
+  }
+
+  /* =========================================================================
+   * 3. MOTOR FORENSE DE CANDLES: AUTÓPSIA DA SUA ENTRADA + ONDAS SEM ENTRADA
+   * ========================================================================= */
+  async function fetchKlinesPerpFirst(sym, tf, limit) {
+    if (typeof fetch !== 'function') return [];
+    var clean = normSym(sym), lim = limit || 240;
+    var key = clean + ':' + tf + ':' + lim;
+    var hit = klineCache.get(key);
+    if (hit && (Date.now() - hit.ts) < 35000) return hit.rows;
+
+    var mapRows = function (arr, mult) {
+      return arr.map(function (k) {
+        var o = +k[1] * mult, h = +k[2] * mult, l = +k[3] * mult, c = +k[4] * mult;
+        var v = (+k[5] || 0) / mult, qv = +k[7] || (v * c);
+        return {
+          time: Math.floor(+k[0] / 1000),
+          open: o, high: h, low: l, close: c,
+          volume: qv > 0 ? qv : v * c,
+          trades: +k[8] || 0,
+          takerBuyVol: +k[10] || (qv * (c >= o ? 0.54 : 0.46))
+        };
+      });
+    };
+
+    var urls = [
+      { u: 'https://fapi.binance.com/fapi/v1/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + lim, m: 1 },
+      { u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + lim, m: 1 }
+    ];
+    if (/^1000000[A-Z0-9]+USDT$/.test(clean)) {
+      urls.push({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(7) + '&interval=' + tf + '&limit=' + lim, m: 1000000 });
+    } else if (/^1000[A-Z0-9]+USDT$/.test(clean)) {
+      urls.push({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(4) + '&interval=' + tf + '&limit=' + lim, m: 1000 });
+    }
+
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        var r = await fetch(urls[i].u);
+        if (!r.ok) continue;
+        var arr = await r.json();
+        if (Array.isArray(arr) && arr.length >= 40) {
+          var parsed = mapRows(arr, urls[i].m);
+          klineCache.set(key, { ts: Date.now(), rows: parsed });
+          if (klineCache.size > 60) klineCache.delete(klineCache.keys().next().value);
+          return parsed;
+        }
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  function encodeFeatureToCanonicalVec16(f) {
+    if (!f) return null;
+    if (root.EncryptosFeature16 && typeof root.EncryptosFeature16.encodeEngineVec16 === 'function') {
+      try {
+        var v = root.EncryptosFeature16.encodeEngineVec16(f, function (x, lo, hi) { return clamp(x, lo === undefined ? -1 : lo, hi === undefined ? 1 : hi); });
+        if (isVec16(v)) return v.map(function (n) { return Number(Number(n).toFixed(4)); });
+      } catch (_) {}
+    }
+    var span = Math.max(1e-9, (f.high || 1) - (f.low || 0));
+    var upWick = (f.high - Math.max(f.open || f.close, f.close)) / span;
+    var distAtr = f.atr > 0 ? Math.max(0, (f.close - (f.decisionBoxLow || f.low)) / f.atr) : 1.2;
+    var rsiVal = num(f.rsi, 54);
+    var roomR = num(f.corridorRR, 1.8);
+    return [
+      clamp((f.newMoneyOiBull || f.oiGreenBull) ? 0.78 : -0.45, -1, 1),
+      clamp(f.strictLsrDrop ? 0.80 : (f.lsrSafeMinutoZero ? 0.35 : -0.35), -1, 1),
+      clamp(((num(f.rangeLvl || f.preMaxRangeLvl, 2) - 2) / 3), -0.5, 1),
+      clamp(Math.tanh((num(f.tpsJumpRatio, 1) - 1.0) / 1.1), -1, 1),
+      clamp(Math.tanh(num(f.cvdImb4Pct, 0) / 8.0), -1, 1),
+      clamp(Math.tanh(num(f.expBtc, 0) / 6.0), -1, 1),
+      clamp((f.wyckoffSpringBull || f.boxSweepReclaimUp || f.wyckoffReaccumSweepLps) ? 0.85 : 0.0, -1, 1),
+      clamp(f.rangeReleaseUp ? 0.88 : (f.inDeadMidBox ? -0.70 : 0.10), -1, 1),
+      clamp(upWick > 0.42 ? -0.85 : (1 - upWick * 1.5), -1, 1),
+      clamp(1.0 - (distAtr / 3.2), -1, 1),
+      clamp(Math.tanh(num(f.exp, 0) / 8.0), -1, 1),
+      clamp(rsiVal > 73 ? -0.85 : (1.0 - Math.abs(rsiVal - 56) / 22.0), -1, 1),
+      clamp(f.fundingSafeBull === false ? -0.85 : 0.65, -1, 1),
+      clamp(Math.tanh((roomR - 1.25) / 1.5), -1, 1),
+      clamp(Math.tanh((num(f.volRatio, 1) - 1.0) / 1.2), -1, 1),
+      clamp(num(f.emaAlignScore, 2) / 6.0, -1, 1)
+    ].map(function (n) { return Number(n.toFixed(4)); });
+  }
+
+  function diagnoseFeatureGates(f, candles, idx, stratCheckPassed) {
+    var missing = [], ready = [];
+    if (!f) return { missing: ['Dados insuficientes na vela'], ready: [], distAtr: 0, corridorR: 1.5, upWickPct: 0, rsiVal: 50, tpsJump: 1 };
+
+    var c = candles[idx] || f;
+    var span = Math.max(1e-9, c.high - c.low);
+    var upWickPct = Number((((c.high - Math.max(c.open, c.close)) / span) * 100).toFixed(1));
+    var atr = Math.max(1e-9, num(f.atr, c.close * 0.012));
+    var w12 = candles.slice(Math.max(0, idx - 12), idx);
+    var boxLow = num(f.decisionBoxLow, w12.length ? Math.min.apply(null, w12.map(function (b) { return b.low; })) : c.low);
+    var boxHigh = num(f.decisionBoxHigh, w12.length ? Math.max.apply(null, w12.map(function (b) { return b.high; })) : c.high);
+    var distAtr = Number((Math.max(0, c.close - boxLow) / atr).toFixed(2));
+
+    var w30 = candles.slice(Math.max(0, idx - 30), idx);
+    var resHigh = w30.length ? Math.max.apply(null, w30.map(function (b) { return b.high; })) : c.high * 1.03;
+    var riskUnit = Math.max(atr * 1.1, c.close * 0.008);
+    var corridorR = resHigh > c.close * 1.002
+      ? Number(((resHigh - c.close) / riskUnit).toFixed(2))
+      : 2.60;
+
+    var avgTrd = w12.length
+      ? (w12.reduce(function (s, x) { return s + (x.trades || 1); }, 0) / w12.length)
+      : Math.max(1, c.trades || 1);
+    var tpsJump = Number(num(f.tpsJumpRatio, (c.trades || avgTrd) / Math.max(1, avgTrd)).toFixed(2));
+    var cvd4 = num(f.cvdImb4Pct, ((2 * (c.takerBuyVol || c.volume * 0.5) - c.volume) / Math.max(1e-9, c.volume)) * 100);
+    var rsiVal = Math.round(num(f.rsi, 54));
+
+    var hasExactGraphTrigger = Boolean(
+      f.wyckoffSpringBull || f.boxSweepReclaimUp || f.wyckoffReaccumSweepLps ||
+      f.rangeReleaseUp || (c.close > boxHigh && c.open <= boxHigh * 1.006)
+    );
+
+    if (cvd4 < 1.2 && !f.cvdBullConfirmed) {
+      missing.push('CVD agressor Taker de 4 velas ainda fraco / absorção passiva (' + cvd4.toFixed(1) + '%)');
+    } else {
+      ready.push('CVD+');
+    }
+
+    if (!hasExactGraphTrigger && !stratCheckPassed) {
+      missing.push('Faltou o gatilho gráfico exato (Spring, Reload LPS ou Saída limpa da Região de Decisão)');
+    } else {
+      ready.push('Gatilho Gráfico OK');
+    }
+
+    if (tpsJump < 1.18 && !f.hftIgnited) {
+      missing.push('Frequência HFT / TPS abaixo do gatilho (' + tpsJump.toFixed(2) + 'x vs basal)');
+    } else {
+      ready.push('TPS ' + tpsJump.toFixed(2) + 'x');
+    }
+
+    if (rsiVal > 68 || distAtr > 2.45) {
+      missing.push('Trava Anti-Esticada: RSI ' + rsiVal + ' • Distância base ' + distAtr.toFixed(2) + ' ATR');
+    } else {
+      ready.push('Base ' + distAtr.toFixed(2) + ' ATR');
+    }
+
+    if (upWickPct > 42) {
+      missing.push('Pavio superior de rejeição / absorção (' + upWickPct + '% > 42%)');
+    } else {
+      ready.push('Sem pavio trap');
+    }
+
+    if (corridorR < 1.25) {
+      missing.push('Corredor até resistência curto (' + corridorR.toFixed(2) + 'R < 1,25R)');
+    } else {
+      ready.push('Corredor ' + corridorR.toFixed(2) + 'R');
+    }
+
+    if (f.newMoneyOiBull || f.oiGreenBull !== false) ready.push('OI↑');
+    else missing.push('Sem entrada confirmada de Open Interest novo (risco de Short Covering)');
+
+    if (f.strictLsrDrop || f.lsrSafeMinutoZero !== false) ready.push('LSR↓');
+    if (num(f.expBtc, 0.5) > 0) ready.push('Forte vs BTC');
+    else missing.push('Força relativa contra o BTC negativa na vela (' + fmtSigned(num(f.expBtc, 0), 1) + ')');
+
+    if (!missing.length && !stratCheckPassed) {
+      missing.push('Aguardando alinhamento completo da regra campeã no fechamento da vela');
+    }
+
+    return {
+      missing: missing,
+      ready: ready,
+      distAtr: distAtr,
+      corridorR: corridorR,
+      upWickPct: upWickPct,
+      rsiVal: rsiVal,
+      tpsJump: tpsJump,
+      cvd4: Number(cvd4.toFixed(1))
+    };
+  }
+
+  async function buildFullCoinForensicAnalysis(symbol, tf, lev, tradeRec) {
+    var cleanSym = normSym(symbol);
+    var cleanTf = String(tf || '15m').toLowerCase();
+    var leverage = Math.max(1, num(lev, 10));
+    var easSnap = getEassetsCoinSnapshot(cleanSym);
+
+    var pair = await Promise.all([
+      fetchKlinesPerpFirst(cleanSym, cleanTf, 240),
+      cleanSym === 'BTCUSDT' ? Promise.resolve([]) : fetchKlinesPerpFirst('BTCUSDT', cleanTf, 240)
+    ]);
+    var candles = pair[0];
+    var btcCandles = cleanSym === 'BTCUSDT' ? candles : pair[1];
+
+    if (!candles.length) {
+      return { ok: false, symbol: cleanSym, tf: cleanTf, error: 'Não foi possível carregar candles da corretora para ' + cleanSym + '.' };
+    }
+
+    var eng = root.EncryptosBacktestEngine;
+    var opt = null, features = [], best = null, liveStatus = null;
+    if (eng && typeof eng.runFullOptimization === 'function') {
+      try {
+        opt = eng.runFullOptimization({
+          symbol: cleanSym,
+          tf: cleanTf,
+          mode: 'IGNITION_LONG',
+          candles: candles,
+          btcCandles: btcCandles,
+          eassetsSnapshot: easSnap,
+          config: { leverage: leverage, stopMode: 'STRUCTURAL', beTriggerPct: 5, totalCostPct: ROUNDTRIP_COST }
+        });
+        features = Array.isArray(opt && opt.features) ? opt.features : [];
+        best = (opt && opt.best) || null;
+        liveStatus = (opt && opt.liveStatus) || null;
+      } catch (_) {}
+    }
+
+    var stratName = (best && best.strategy && best.strategy.name) || (tradeRec && tradeRec.setupTag) || '🏄 Super Onda Explosiva (Saída de Caixa + Fluxo)';
+    var stats = (best && best.stats) || { netReturnPct: 0, oosNetPct: 0, winRate: 0, profitFactor: 0, totalExec: 0 };
+    var execTrades = Array.isArray(best && best.trades) ? best.trades.slice().reverse() : [];
+    var enteredIdxSet = new Set();
+    execTrades.forEach(function (t) {
+      if (Number.isFinite(t.entryIndex)) {
+        for (var k = t.entryIndex - 2; k <= t.entryIndex + 2; k++) enteredIdxSet.add(k);
+      }
+    });
+
+    // 1. Vela Atual Ao Vivo (Por que não entrou agora)
+    var lastIdx = candles.length - 1;
+    var liveBar = candles[lastIdx];
+    var liveFeat = features[lastIdx] || null;
+    var liveCheck = best && best.strategy && typeof best.strategy.check === 'function' && liveFeat ? best.strategy.check(liveFeat) : null;
+    var liveDiag = diagnoseFeatureGates(liveFeat || liveBar, candles, lastIdx, Boolean(liveCheck));
+
+    // 2. Varre histórico procurando Ondas Sem Entrada e Traps Evitadas (igual ao Print 1!)
+    var missedEvents = [];
+    var H = cleanTf === '5m' ? 24 : 18;
+    var minWavePct = cleanTf === '5m' ? 2.4 : 3.2;
+    var cd = 20;
+
+    for (var i = 20; i < candles.length - H; i++) {
+      if (i < cd || enteredIdxSet.has(i)) continue;
+      var bar = candles[i];
+      var feat = features[i] || null;
+      var maxH = bar.close, minL = bar.close;
+      for (var fIdx = i + 1; fIdx <= i + H; fIdx++) {
+        if (candles[fIdx].high > maxH) maxH = candles[fIdx].high;
+        if (candles[fIdx].low < minL) minL = candles[fIdx].low;
+      }
+      var upSpotPct = Number((((maxH - bar.close) / bar.close) * 100).toFixed(2));
+      var dnSpotPct = Number((((bar.close - minL) / bar.close) * 100).toFixed(2));
+
+      var isMissedWave = upSpotPct >= minWavePct && upSpotPct > dnSpotPct * 1.6 && bar.close >= bar.open;
+      var isAvoidedTrap = bar.close > bar.open && dnSpotPct >= minWavePct && dnSpotPct > upSpotPct * 1.35;
+
+      if (!isMissedWave && !isAvoidedTrap) continue;
+
+      var diag = diagnoseFeatureGates(feat || bar, candles, i, false);
+      if (!diag.missing.length) continue;
+
+      var netSpot = isMissedWave ? (upSpotPct - ROUNDTRIP_COST * 100) : (-dnSpotPct - ROUNDTRIP_COST * 100);
+      missedEvents.push({
+        id: cleanSym + '_' + cleanTf + '_' + bar.time + (isMissedWave ? '_MISSED' : '_TRAP'),
+        kind: isMissedWave ? 'WAVE' : 'TRAP',
+        timeSec: bar.time,
+        price: bar.close,
+        upSpotPct: upSpotPct,
+        dnSpotPct: dnSpotPct,
+        roeEqPct: Number((netSpot * leverage).toFixed(1)),
+        missing: diag.missing,
+        ready: diag.ready,
+        vec16: encodeFeatureToCanonicalVec16(feat || bar)
+      });
+      cd = i + 4;
+    }
+    missedEvents.reverse();
+
+    // 3. Autópsia Exata da Sua Entrada Real (Nuvem ou Local)
+    var entryAutopsy = null;
+    if (tradeRec) {
+      var targetSec = num(tradeRec.openedSec, 0);
+      var bestIdx = candles.length - 2;
+      var minDiff = Infinity;
+      if (targetSec > 0) {
+        for (var ci = 0; ci < candles.length; ci++) {
+          var df = Math.abs(candles[ci].time - targetSec);
+          if (df < minDiff) { minDiff = df; bestIdx = ci; }
+        }
+      }
+      var eBar = candles[bestIdx] || liveBar;
+      var eFeat = features[bestIdx] || liveFeat || eBar;
+      var eDiag = diagnoseFeatureGates(eFeat, candles, bestIdx, true);
+      var v16 = isVec16(tradeRec.vec16) ? tradeRec.vec16 : encodeFeatureToCanonicalVec16(eFeat);
+
+      var verdictBullets = [];
+      var isStop = tradeRec.roePct < -2;
+      if (isStop && tradeRec.mfePct < 1.2) {
+        verdictBullets.push('Preço não desenvolveu onda após a entrada (MFE +' + tradeRec.mfePct.toFixed(1) + '%) — entrada vulnerável a falso rompimento / absorção.');
+      } else if (isStop && tradeRec.mfePct >= 2.2) {
+        verdictBullets.push('A operação chegou a andar +' + tradeRec.mfePct.toFixed(1) + '% spot (+' + (tradeRec.mfePct * leverage).toFixed(0) + '% ROE bruto) a favor antes de voltar no Stop — faltou travar 0x0 adaptativo na limpeza.');
+      } else if (tradeRec.roePct >= 15) {
+        verdictBullets.push('Explosão limpa a favor do fluxo (MFE +' + tradeRec.mfePct.toFixed(1) + '% / ' + fmtSigned(tradeRec.roePct, 1, '% ROE') + ') — excelente candidata a ⭐ Padrão Ouro (Treinar A+).');
+      }
+      if (/BTC RESET/i.test(tradeRec.reason || '')) {
+        verdictBullets.push('Encerrada pelo Disjuntor de Defesa BTC Reset (-15% ROE) protegendo contra queda sistêmica do Bitcoin no Sub-Bot ' + tradeRec.subBotId + '.');
+      }
+      eDiag.missing.forEach(function (m) { verdictBullets.push('Alerta técnico presente na vela da entrada: ' + m); });
+
+      entryAutopsy = {
+        candleTimeSec: eBar.time,
+        candlePrice: eBar.close,
+        ready: eDiag.ready,
+        warnings: verdictBullets,
+        distAtr: eDiag.distAtr,
+        corridorR: eDiag.corridorR,
+        upWickPct: eDiag.upWickPct,
+        rsiVal: eDiag.rsiVal,
+        tpsJump: eDiag.tpsJump,
+        vec16: v16
+      };
+    }
+
+    var tpsNow = num(easSnap && easSnap['trades_second:1m'], 0) || Number(((liveBar.trades || 0) / (cleanTf === '5m' ? 300 : 900)).toFixed(1));
+    var tpsRatioNow = num(easSnap && easSnap.__tpsRatio, liveDiag.tpsJump);
+    var oiNow = num(easSnap && easSnap['oi_trend:5m'], num(easSnap && easSnap['oi_trend:4h'], 0) * 0.22);
+    var ebNow = num(easSnap && easSnap['exp_btc:5m'], 0);
+    var scoreNow = num(liveStatus && liveStatus.scoreLong, 68);
+
+    return {
+      ok: true,
+      symbol: cleanSym,
+      tf: cleanTf,
+      leverage: leverage,
+      strategyName: stratName,
+      stats: stats,
+      best: best,
+      features: features,
+      telemetry: {
+        score: scoreNow,
+        tps: Number(tpsNow.toFixed(1)),
+        tpsRatio: Number(tpsRatioNow.toFixed(2)),
+        oi: Number(oiNow.toFixed(2)),
+        eb5: Number(ebNow.toFixed(1)),
+        livePrice: liveBar.close
+      },
+      liveCandleDiag: liveDiag,
+      entryAutopsy: entryAutopsy,
+      missedEvents: missedEvents,
+      execTrades: execTrades.map(function (t, idx) {
+        var fAt = Number.isFinite(t.entryIndex) && features[t.entryIndex] ? features[t.entryIndex] : liveFeat;
+        var netP = num(t.netReturnPct != null ? t.netReturnPct : t.pnlPct, 0);
+        var roeP = num(t.roePct, netP * leverage);
+        return {
+          id: cleanSym + '_' + cleanTf + '_' + (t.entryTime || idx) + '_EXEC',
+          entryTime: t.entryTime || 0,
+          exitTime: t.exitTime || 0,
+          side: t.side || 'LONG',
+          entryPrice: num(t.entryPrice || t.entry, 0),
+          exitPrice: num(t.exitPrice || t.exit, 0),
+          mfePct: num(t.mfePct, Math.max(0, netP)),
+          maePct: num(t.maePct, 0),
+          netPct: Number(netP.toFixed(2)),
+          roePct: Number(roeP.toFixed(1)),
+          reason: String(t.exitReason || t.reason || 'Saída Estratégia'),
+          vec16: encodeFeatureToCanonicalVec16(fAt)
+        };
+      })
+    };
+  }
+
+  /* =========================================================================
+   * 4. CURADORIA ML 1-TOQUE (TREINAR A+ / VETO TRAP / LIMPAR RUÍDO + RETREINO 16D)
+   * ========================================================================= */
+  async function curateForensicSample(sampleObj, modeTag) {
+    if (!sampleObj || !sampleObj.id) return;
+    var id = String(sampleObj.id);
+    STATE.curation.approvedById = STATE.curation.approvedById || {};
+    STATE.curation.deletedIds = STATE.curation.deletedIds || {};
+
+    if (modeTag === 'NOISE_DELETE') {
+      STATE.curation.deletedIds[id] = Date.now();
+      delete STATE.curation.approvedById[id];
+      STATE.curation.updatedAt = Date.now();
+      lsSet(KEYS.CURATION, STATE.curation);
+
+      // Se for um trade fechado real, remove também do histórico Nuvem / Local
+      var tasks = [
+        fbReq('ml_curation_vault', 'PUT', STATE.curation),
+        sbDeleteSampleIds([id])
+      ];
+      if (Array.isArray(STATE.cloudState && STATE.cloudState.history)) {
+        var beforeLen = STATE.cloudState.history.length;
+        STATE.cloudState.history = STATE.cloudState.history.filter(function (h) {
+          var hid = String(h && (h.id || ('TG_' + normSym(h.symbol) + '_' + (h.openedSec || 0))));
+          return hid !== id;
+        });
+        if (STATE.cloudState.history.length !== beforeLen) {
+          tasks.push(fbReq('telegram_cloud_state/history', 'PUT', STATE.cloudState.history));
+        }
+      }
+      var pLive = lsGet(KEYS.PAPER_LIVE, null);
+      if (pLive && Array.isArray(pLive.journal)) {
+        pLive.journal = pLive.journal.filter(function (j) { return String(j && j.id) !== id; });
+        lsSet(KEYS.PAPER_LIVE, pLive);
+      }
+      await Promise.all(tasks);
+      renderWidget();
+      renderForensicModal();
+      toast('🗑️ Ruído removido e bloqueado do treinamento ML!', 'warn');
+      return;
+    }
+
+    var isTrap = modeTag === 'TRAP_VETO';
+    var mfe = num(sampleObj.mfePct, isTrap ? 0.4 : 8.0);
+    var mae = num(sampleObj.maePct, isTrap ? 3.2 : 0.6);
+    var net = num(sampleObj.netPct, isTrap ? -2.6 : Math.max(1.5, mfe * 0.68));
+    var isMega = !isTrap && mfe >= 15;
+    var v16 = isVec16(sampleObj.vec16) ? sampleObj.vec16 : null;
+
+    delete STATE.curation.deletedIds[id];
+    STATE.curation.approvedById[id] = {
+      id: id,
+      symbol: sampleObj.symbol,
+      tf: sampleObj.tf || '15m',
+      timeSec: sampleObj.timeSec || Math.floor(Date.now() / 1000),
+      entryPrice: num(sampleObj.price, 1),
+      mfePct: mfe,
+      maePct: mae,
+      netPct: net,
+      status: isTrap ? 'TRAP_VETO' : 'GOLD',
+      weight: isTrap ? 2.0 : 2.5,
+      y_win: isTrap ? 0 : 1,
+      y_mega: isMega ? 1 : 0,
+      vec16: v16,
+      note: sampleObj.note || '',
+      savedAt: Date.now()
+    };
+    STATE.curation.updatedAt = Date.now();
+    lsSet(KEYS.CURATION, STATE.curation);
+
+    // Salva também no banco forense local p/ k-NN 16D imediato no gráfico
+    var fBank = lsGet(KEYS.FORENSIC, { version: 1, updatedAt: 0, samples: [] }) || { version: 1, updatedAt: 0, samples: [] };
+    fBank.samples = Array.isArray(fBank.samples) ? fBank.samples.filter(function (s) { return String(s && s.id) !== id; }) : [];
+    if (v16) {
+      fBank.samples.unshift({
+        id: id,
+        symbol: sampleObj.symbol,
+        tf: sampleObj.tf || '15m',
+        time: sampleObj.timeSec || Math.floor(Date.now() / 1000),
+        price: num(sampleObj.price, 1),
+        mfePct: mfe,
+        maePct: mae,
+        netPct: net,
+        outcome: isTrap ? 'LOSS' : 'WIN',
+        setupTag: isTrap ? '🪤 Veto Trap Curada' : '⭐ Onda A+ Curada',
+        vec16: v16
+      });
+      fBank.updatedAt = Date.now();
+      lsSet(KEYS.FORENSIC, fBank);
+    }
+
+    var cloudTasks = [fbReq('ml_curation_vault', 'PUT', STATE.curation)];
+    if (v16 && num(sampleObj.price, 0) > 0) {
+      var safeKey = id.replace(/[.#$/\[\]]/g, '_');
+      var patchObj = {};
+      patchObj[safeKey] = {
+        id: id,
+        symbol: sampleObj.symbol,
+        tf: sampleObj.tf || '15m',
+        time: sampleObj.timeSec || Math.floor(Date.now() / 1000),
+        side: 'LONG',
+        kind: isTrap ? 'TRAP_STOP' : (isMega ? 'MEGA_ROOT' : 'STRATEGY_TRADE'),
+        outcome: isTrap ? 'LOSS' : 'WIN',
+        isGold: !isTrap,
+        entryPrice: num(sampleObj.price, 1),
+        mfePct: mfe,
+        maePct: mae,
+        netPct: net,
+        setupTag: sampleObj.note || (isTrap ? 'Trap Curada pelo Usuário' : 'Padrão Ouro A+'),
+        vec16: v16,
+        savedAt: Date.now()
+      };
+      cloudTasks.push(fbReq('neural_pattern_vault', 'PATCH', patchObj));
+      cloudTasks.push(sbUpsertSamples([{
+        id: id,
+        symbol: sampleObj.symbol,
+        tf: ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].indexOf(sampleObj.tf) !== -1 ? sampleObj.tf : '15m',
+        candle_time: Math.floor(sampleObj.timeSec || (Date.now() / 1000)),
+        entry_price: num(sampleObj.price, 1),
+        mfe_pct: Number(mfe.toFixed(2)),
+        mae_pct: Number(mae.toFixed(2)),
+        net_pct: Number(net.toFixed(2)),
+        y_win: isTrap ? 0 : 1,
+        y_mega: isMega ? 1 : 0,
+        label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN_CURATED'),
+        vec16: v16
+      }]));
+    }
+
+    await Promise.all(cloudTasks);
+    renderForensicModal();
+    toast(isTrap ? '🪤 Rotulada como TRAP (IA treinada para vetar esse padrão)!' : '🚀 Salva como Padrão Ouro A+ (peso 2.5x no Cérebro 16D)!', 'ok');
+  }
+
+  async function retrainBrainFromCuratedModal() {
+    var curList = Object.values(STATE.curation.approvedById || {}).filter(function (x) { return x && isVec16(x.vec16); });
+    var compact = await fbReq('ml_dataset_compact', 'GET');
+    var delMap = STATE.curation.deletedIds || {};
+    var poolMap = new Map();
+
+    if (compact && Array.isArray(compact.samples)) {
+      compact.samples.forEach(function (s) {
+        if (!s || !s.id || delMap[s.id] || !isVec16(s.vec16) || s.label === 'SCRATCH') return;
+        poolMap.set(String(s.id), {
+          candle_time: num(s.candle_time, 0),
+          y_win: s.y_win ? 1 : 0,
+          y_mega: s.y_mega ? 1 : 0,
+          weight: 1.0,
+          vec16: s.vec16
+        });
+      });
+    }
+    curList.forEach(function (c) {
+      poolMap.set(String(c.id), {
+        candle_time: num(c.timeSec, Math.floor(Date.now() / 1000)),
+        y_win: c.y_win ? 1 : 0,
+        y_mega: c.y_mega ? 1 : 0,
+        weight: num(c.weight, 2.2),
+        vec16: c.vec16
+      });
+    });
+
+    var arr = Array.from(poolMap.values()).sort(function (a, b) { return a.candle_time - b.candle_time; });
+    if (arr.length < 10) {
+      toast('⚠️ Rotule mais alguns exemplos (atual: ' + arr.length + '/10 c/ vec16) para retreinar os pesos.', 'warn');
+      return;
+    }
+
+    var splitIdx = Math.max(6, Math.floor(arr.length * 0.70));
+    var trainSet = arr.slice(0, splitIdx), testSet = arr.slice(splitIdx);
+    var fit = function (keyY) {
+      var w = new Array(16).fill(0), b = 0;
+      var sig = function (z) { return 1 / (1 + Math.exp(-clamp(z, -14, 14))); };
+      var dot = function (v) { return v.reduce(function (s, x, i) { return s + Number(x) * w[i]; }, b); };
+      for (var ep = 0; ep < 220; ep++) {
+        var lr = 0.055 / (1 + ep * 0.012);
+        for (var k = 0; k < trainSet.length; k++) {
+          var row = trainSet[k], y = row[keyY] ? 1 : 0, p = sig(dot(row.vec16));
+          var err = (p - y) * (row.weight || 1.0);
+          b -= lr * err;
+          for (var j = 0; j < 16; j++) w[j] -= lr * (err * Number(row.vec16[j]) + 0.008 * w[j]);
+        }
+      }
+      var ok = 0;
+      testSet.forEach(function (r) { if ((sig(dot(r.vec16)) >= 0.52 ? 1 : 0) === (r[keyY] ? 1 : 0)) ok++; });
+      return {
+        weights: w.map(function (n) { return Number(n.toFixed(4)); }),
+        bias: Number(b.toFixed(4)),
+        oosAccuracyPct: testSet.length ? Math.round((ok / testSet.length) * 100) : 75
+      };
+    };
+
+    var winM = fit('y_win'), megaM = fit('y_mega');
+    var brain = Object.assign(lsGet(KEYS.BRAIN_LIVE, {}) || {}, {
+      schema: 'encryptos.ml.brain.v1',
+      isRealTrainedModel: true,
+      curatedCleanOnly: true,
+      trainedAt: Date.now(),
+      totalSamplesInDb: arr.length,
+      featureNames: FEATURE_NAMES_16,
+      winModel: Object.assign({}, winM, { mlOosWinRatePct: winM.oosAccuracyPct }),
+      megaModel: megaM
+    });
+    lsSet(KEYS.BRAIN_LIVE, brain);
+    await fbReq('ml_brain_live', 'PUT', brain);
+    toast('🧠 Cérebro 16D atualizado na nuvem (' + arr.length + ' amostras · Acurácia OOS ' + winM.oosAccuracyPct + '%)!', 'ok');
+  }
+
+  /* =========================================================================
+   * 5. SINCRONIA & COMANDOS DO PAINEL ESCADA 0-4 (PAUSAR, PING, FECHAR, ZERAR)
+   * ========================================================================= */
+  async function syncAllCloudAndLocal(showFeedback) {
+    if (STATE.syncing) return;
+    STATE.syncing = true;
+    renderWidget();
+    try {
+      var res = await Promise.all([
+        fbReq('telegram_cloud_state', 'GET'),
+        fbReq('telegram_cloud_config', 'GET'),
+        fbReq('collector_heartbeat', 'GET'),
+        fbReq('ml_curation_vault', 'GET'),
+        !STATE.latestBatch ? fbReq('standardized_latest', 'GET') : Promise.resolve(STATE.latestBatch)
+      ]);
+      if (res[0] && typeof res[0] === 'object') {
+        STATE.cloudState = {
+          watching: res[0].watching && typeof res[0].watching === 'object' ? res[0].watching : {},
+          history: Array.isArray(res[0].history) ? res[0].history : [],
+          mlModel: res[0].mlModel || null
+        };
+      }
+      if (res[1] && typeof res[1] === 'object') {
+        STATE.cloudConfig = Object.assign({}, STATE.cloudConfig, res[1]);
+      }
+      if (res[2] && typeof res[2] === 'object') STATE.heartbeat = res[2];
+      if (res[3] && typeof res[3] === 'object' && num(res[3].updatedAt, 0) >= num(STATE.curation.updatedAt, 0)) {
+        STATE.curation = Object.assign({ approvedById: {}, deletedIds: {} }, res[3]);
+        lsSet(KEYS.CURATION, STATE.curation);
+      }
+      if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
+      if (showFeedback) toast('☁️ Bot Nuvem 24/7 & Simulador Local sincronizados!', 'ok');
+    } finally {
+      STATE.syncing = false;
+      renderWidget();
+    }
+  }
+
+  async function togglePauseCloudBot() {
+    var nextPaused = !Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
+    STATE.cloudConfig.paused = nextPaused;
+    renderWidget();
+    await fbReq('telegram_cloud_config', 'PATCH', { paused: nextPaused, updatedAt: Date.now() });
+    toast(nextPaused ? '⏸️ Bot Telegram Nuvem PAUSADO!' : '▶️ Bot Telegram Nuvem RETOMADO (24/7)!', nextPaused ? 'warn' : 'ok');
+  }
+
+  async function pingCloudBot() {
+    await syncAllCloudAndLocal(false);
+    var hb = STATE.heartbeat;
+    var ageSec = hb && hb.ts ? Math.max(0, Math.round((Date.now() - Number(hb.ts)) / 1000)) : null;
+    var openCnt = getCloudOpenTrades().length;
+    var msg = ageSec !== null
+      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's atrás) · Bot TG ' + (STATE.cloudConfig.paused ? 'PAUSADO' : 'ATIVO') + ' · ' + openCnt + ' aberta(s)')
+      : ('📡 Firebase OK · Bot TG ' + (STATE.cloudConfig.paused ? 'PAUSADO' : 'ATIVO') + ' · ' + openCnt + ' aberta(s)');
+    toast(msg, 'ok');
+  }
+
+  async function closeSinglePosition(trade) {
+    if (!trade) return;
+    if (trade.origin === 'CLOUD_OPEN') {
+      var curList = Array.isArray(STATE.cloudConfig.remoteCloseSymbols) ? STATE.cloudConfig.remoteCloseSymbols : [];
+      if (curList.indexOf(trade.symbol) === -1) curList.push(trade.symbol);
+      await fbReq('telegram_cloud_config', 'PATCH', { remoteCloseSymbols: curList, updatedAt: Date.now() });
+      toast('📡 Comando de fechamento enviado para ' + trade.symbol + ' na nuvem!', 'warn');
+      setTimeout(function () { syncAllCloudAndLocal(false); }, 3500);
+    } else if (trade.origin === 'LOCAL_OPEN') {
+      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.closePaperPosition === 'function') {
+        try { root.EncryptosPaperTelegram.closePaperPosition(trade.rawLocalId || trade.symbol, 'FECHADO PELO USUÁRIO'); } catch (_) {}
+      }
+      var pLive = lsGet(KEYS.PAPER_LIVE, null);
+      if (pLive && Array.isArray(pLive.positions)) {
+        pLive.positions = pLive.positions.filter(function (p) { return normSym(p && p.symbol) !== trade.symbol; });
+        lsSet(KEYS.PAPER_LIVE, pLive);
+      }
+      renderWidget();
+      toast('🛡️ Posição local ' + trade.symbol + ' encerrada!', 'ok');
+    }
+  }
+
+  function openCustomConfirm(title, bodyHtml, okLabel, onConfirm) {
+    STATE.confirmFn = onConfirm;
+    var m = document.getElementById(CONFIRM_ID);
+    if (!m) return;
+    document.getElementById('eq-tgp-cfm-title').textContent = title;
+    document.getElementById('eq-tgp-cfm-body').innerHTML = bodyHtml;
+    document.getElementById('eq-tgp-cfm-ok').textContent = okLabel || 'Confirmar';
+    m.classList.remove('hidden');
+  }
+
+  function askZeroAction() {
+    if (STATE.activeTab === 'paper') {
+      openCustomConfirm(
+        '🛡️ Zerar Simulador Local',
+        'Deseja fechar as posições locais abertas e limpar o histórico local do Paper Bot neste navegador?',
+        'Zerar Simulador Local',
+        function () {
+          lsSet(KEYS.PAPER_LIVE, { positions: [], journal: [], updatedAt: Date.now() });
+          renderWidget();
+          toast('🧹 Simulador Local zerado!', 'warn');
+        }
+      );
+      return;
+    }
+    var isCloudOpenTab = STATE.activeTab === 'cloud';
+    openCustomConfirm(
+      isCloudOpenTab ? '☁️ Fechar Posições Abertas na Nuvem' : '🧹 Limpar Histórico Fechado da Nuvem',
+      isCloudOpenTab
+        ? 'Enviar comando <strong>CLOSE_ALL</strong> para o robô encerrar as posições abertas em <code>telegram_cloud_state/watching</code> no próximo ciclo?'
+        : 'Limpar a lista de últimos trades fechados em <code>telegram_cloud_state/history</code> (mantendo posições abertas intactas)?',
+      isCloudOpenTab ? 'Fechar Abertas (CLOSE_ALL)' : 'Limpar Últimos Fechados',
+      async function () {
+        if (isCloudOpenTab) {
+          await fbReq('telegram_cloud_config', 'PATCH', { remoteCloseAllTs: Date.now(), updatedAt: Date.now() });
+          toast('📡 Comando CLOSE_ALL enviado ao Bot 24/7!', 'warn');
+        } else {
+          STATE.cloudState.history = [];
+          await fbReq('telegram_cloud_state/history', 'PUT', []);
+          renderWidget();
+          toast('🧹 Histórico fechado da nuvem limpo!', 'ok');
+        }
+      }
+    );
+  }
+
+  /* =========================================================================
+   * 6. ABERTURA E RENDERIZAÇÃO DA TELA DE ANÁLISES FORENSES (PRINT 1 + ENTRADA)
+   * ========================================================================= */
+  async function openTradeAnalysis(tradeOrSym, explicitTf) {
+    ensureDomMounted();
+    var rec = (tradeOrSym && typeof tradeOrSym === 'object') ? tradeOrSym : null;
+    var sym = normSym(rec ? rec.symbol : tradeOrSym);
+    if (!sym) return;
+
+    var tf = String((rec && rec.tf) || explicitTf || STATE.cloudConfig.entryTf || '15m').toLowerCase();
+    if (['1m', '5m', '15m', '1h', '4h'].indexOf(tf) === -1) tf = '15m';
+    var lev = Math.max(1, num(rec && rec.leverage, STATE.cloudConfig.leverage || 10));
+
+    STATE.modal.open = true;
+    STATE.modal.loading = true;
+    STATE.modal.symbol = sym;
+    STATE.modal.tf = tf;
+    STATE.modal.leverage = lev;
+    STATE.modal.tradeRec = rec;
+    STATE.modal.tab = rec ? 'entry' : 'missed';
+    STATE.modal.missedFilter = 'ALL';
+    STATE.modal.analysis = null;
+    renderForensicModal();
+
+    var res = await buildFullCoinForensicAnalysis(sym, tf, lev, rec);
+    STATE.modal.loading = false;
+    STATE.modal.analysis = res;
+    renderForensicModal();
+  }
+
+  function renderForensicModal() {
+    var wrap = document.getElementById(MODAL_ID);
+    if (!wrap) return;
+    if (!STATE.modal.open) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+
+    var m = STATE.modal;
+    var box = document.getElementById('eq-tgp-modal-inner');
+    if (!box) return;
+
+    if (m.loading || !m.analysis) {
+      box.innerHTML =
+        '<div class="p-5 flex items-center justify-between border-b border-[#232329]">' +
+          '<strong class="text-sm text-white">🔬 Carregando Autópsia Forense — ' + esc(m.symbol) + ' (' + esc(m.tf.toUpperCase()) + ')...</strong>' +
+          '<button type="button" data-tgp-mclose="1" class="w-8 h-8 rounded-full bg-[#141418] border border-[#32323b] text-[#a1a1aa] hover:text-white">✕</button>' +
+        '</div>' +
+        '<div class="p-8 text-center text-xs text-[#a1a1aa]">⏳ Baixando 240 velas perpétuas (FAPI) e auditando cada gatilho, stop e onda perdida...</div>';
+      bindModalEvents(box);
+      return;
+    }
+
+    var a = m.analysis;
+    if (!a.ok) {
+      box.innerHTML =
+        '<div class="p-4 flex items-center justify-between border-b border-[#232329]">' +
+          '<strong class="text-sm text-white">' + esc(m.symbol) + '</strong>' +
+          '<button type="button" data-tgp-mclose="1" class="w-8 h-8 rounded-full bg-[#141418] text-white">✕</button>' +
+        '</div>' +
+        '<div class="p-6 text-xs sem-bad">' + esc(a.error || 'Erro ao analisar ativo.') + '</div>';
+      bindModalEvents(box);
+      return;
+    }
+
+    var st = a.stats || {}, tel = a.telemetry || {};
+    var curAll = Object.values(STATE.curation.approvedById || {});
+    var curSymCnt = curAll.filter(function (x) { return x && x.symbol === a.symbol; }).length;
+
+    var tabBtn = function (id, label, active) {
+      var cls = active
+        ? 'px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-[11px]'
+        : 'px-3 py-1.5 rounded-xl bg-[#141418] text-[#d4d4d8] border border-[#2c2c35] font-bold text-[11px] hover:border-[#4b4b57]';
+      return '<button type="button" data-tgp-mtab="' + id + '" class="' + cls + '">' + label + '</button>';
+    };
+
+    var tabsHtml =
+      '<div class="flex flex-wrap items-center gap-1.5">' +
+        (m.tradeRec ? tabBtn('entry', '🎯 Sua Entrada (' + (m.tradeRec.isOpen ? 'Aberta' : fmtSigned(m.tradeRec.roePct, 1, '%')) + ')', m.tab === 'entry') : '') +
+        tabBtn('missed', '🕵️ Por Que Não Entrou? (' + a.missedEvents.length + ')', m.tab === 'missed') +
+        tabBtn('executed', '📊 Sinais Executados (' + a.execTrades.length + ')', m.tab === 'executed') +
+        tabBtn('ml', '🧹 Faxina &amp; Cérebro ML (' + curAll.length + ' curadas)', m.tab === 'ml') +
+      '</div>';
+
+    var bodyContent = '';
+
+    // ABA 1: SUA ENTRADA REAL (NUVEM 24/7 OU SIMULADOR LOCAL)
+    if (m.tab === 'entry' && m.tradeRec && a.entryAutopsy) {
+      var tr = m.tradeRec, ea = a.entryAutopsy;
+      var roeCls = tr.roePct >= 20 ? 'sem-great' : (tr.roePct > 0 ? 'sem-good' : (tr.roePct < 0 ? 'sem-bad' : 'sem-neutral'));
+      var curStatus = STATE.curation.approvedById && STATE.curation.approvedById[tr.uid];
+      var statusPill = curStatus
+        ? '<span class="px-2 py-0.5 rounded-md badge-great text-[10px] font-extrabold">Curado: ' + esc(curStatus.status) + '</span>'
+        : '<span class="px-2 py-0.5 rounded-md badge-neutral text-[10px] font-bold">' + esc(tr.originBadge) + '</span>';
+
+      var warnListHtml = ea.warnings.map(function (w) {
+        return '<li class="text-[#f97316] leading-relaxed">• ' + esc(w) + '</li>';
+      }).join('');
+
+      bodyContent =
+        '<div class="space-y-3">' +
+          '<div class="rounded-2xl bg-[#0b0b0e] border border-[#2a2a33] p-3.5 space-y-3">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+              '<div class="flex items-center gap-2 flex-wrap">' +
+                '<strong class="text-white text-xs sm:text-sm">' + esc(tr.symbol) + ' · ' + esc(tr.side) + ' · ' + esc(tr.subBotId) + '</strong>' +
+                statusPill +
+              '</div>' +
+              '<span class="text-[11px] text-[#a1a1aa]">Vela Entrada: <strong class="text-white">' + fmtDt(tr.openedSec) + '</strong></span>' +
+            '</div>' +
+            '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] tabular-nums">' +
+              '<div class="bg-[#060608] border border-[#22222a] rounded-xl p-2.5"><span class="text-[#8a8a95] text-[10px] block">Entrada ➔ ' + (tr.isOpen ? 'Atual' : 'Saída') + '</span><strong class="text-white">$' + fmtPx(tr.entry) + ' ➔ $' + fmtPx(tr.exit) + '</strong></div>' +
+              '<div class="bg-[#060608] border border-[#22222a] rounded-xl p-2.5"><span class="text-[#8a8a95] text-[10px] block">Onda Máx (MFE)</span><strong class="sem-great">+' + tr.mfePct.toFixed(2) + '%</strong></div>' +
+              '<div class="bg-[#060608] border border-[#22222a] rounded-xl p-2.5"><span class="text-[#8a8a95] text-[10px] block">Calor (MAE)</span><strong class="sem-bad">-' + tr.maePct.toFixed(2) + '%</strong></div>' +
+              '<div class="bg-[#060608] border border-[#22222a] rounded-xl p-2.5"><span class="text-[#8a8a95] text-[10px] block">Resultado (' + tr.leverage + 'x)</span><strong class="' + roeCls + '">' + fmtSigned(tr.roePct, 1, '% ROE') + '</strong></div>' +
+            '</div>' +
+            '<div class="rounded-xl bg-[#070709] border border-[#23232b] p-3 space-y-2 text-[11.5px]">' +
+              '<div class="text-white font-bold">Motivo / Status: <span class="' + roeCls + '">' + esc(tr.reason) + '</span> · Setup: <span class="text-[#d4d4d8]">' + esc(tr.setupTag) + '</span></div>' +
+              '<ul class="space-y-1 text-[11px]">' + warnListHtml + '</ul>' +
+              '<div class="text-[10.5px] text-[#00ff88] pt-1 border-t border-[#1e1e26]">Confluências na vela da entrada: ' + esc(ea.ready.join(' • ') || 'Fluxo em formação') + ' · RSI ' + ea.rsiVal + ' · Base ' + ea.distAtr + ' ATR · Corredor ' + ea.corridorR + 'R</div>' +
+            '</div>' +
+            '<div class="flex flex-wrap items-center gap-2 pt-1">' +
+              '<button type="button" data-curate-entry="GOLD" class="px-3 py-2 rounded-xl badge-great font-extrabold text-[11px]">🚀 Entrada Ouro (Treinar A+)</button>' +
+              '<button type="button" data-curate-entry="TRAP_VETO" class="px-3 py-2 rounded-xl badge-bad font-extrabold text-[11px]">🪤 Foi Trap / Stop Ruim (Treinar Veto IA)</button>' +
+              (!tr.isOpen ? '<button type="button" data-curate-entry="NOISE_DELETE" class="px-3 py-2 rounded-xl bg-[#18181f] border border-[#32323b] text-[#a1a1aa] hover:text-white font-bold text-[11px]">🗑️ Ruído (Excluir)</button>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // ABA 2: POR QUE NÃO ENTROU? (IDÊNTICA AO PRINT 1!)
+    if (m.tab === 'missed') {
+      var flt = m.missedFilter;
+      var filteredMissed = a.missedEvents.filter(function (ev) {
+        if (flt === 'WAVES') return ev.kind === 'WAVE';
+        if (flt === 'TRAPS') return ev.kind === 'TRAP';
+        return true;
+      });
+
+      var liveBullets = a.liveCandleDiag.missing.map(function (msg) {
+        return '<li class="text-[#f97316]">• ' + esc(msg) + '</li>';
+      }).join('');
+
+      var cardsHtml = filteredMissed.slice(0, 35).map(function (ev) {
+        var isW = ev.kind === 'WAVE';
+        var cur = STATE.curation.approvedById && STATE.curation.approvedById[ev.id];
+        var pillHtml = isW
+          ? '<span class="inline-block px-2.5 py-1 rounded-lg badge-warn text-[10.5px] font-extrabold">🚀 ONDA SEM ENTRADA (+' + ev.upSpotPct.toFixed(2) + '% spot / ' + fmtSigned(ev.roeEqPct, 1, '% ROE') + ')</span>'
+          : '<span class="inline-block px-2.5 py-1 rounded-lg badge-good text-[10.5px] font-extrabold">🪤 TRAP EVITADA (-' + ev.dnSpotPct.toFixed(2) + '% queda evitada)</span>';
+        var missLines = ev.missing.map(function (x) {
+          return '<div class="text-[#f97316]">✖ ' + esc(x) + '</div>';
+        }).join('');
+
+        return '<div class="rounded-2xl bg-[#0b0b0e] border border-[#25252e] p-3.5 space-y-2.5">' +
+          '<div class="flex items-center justify-between gap-2 flex-wrap">' +
+            '<div class="text-xs font-extrabold text-white">' + esc(a.symbol) + ' • ' + fmtDt(ev.timeSec) + ' <span class="text-[#8a8a95] font-normal">Preço $' + fmtPx(ev.price) + '</span></div>' +
+            (cur ? '<span class="px-2 py-0.5 rounded badge-great text-[9.5px] font-extrabold">' + esc(cur.status) + '</span>' : '') +
+          '</div>' +
+          pillHtml +
+          '<div class="rounded-xl bg-[#070709] border border-[#22222a] p-3 space-y-1.5 text-[11px]">' +
+            '<div class="text-[#e4e4e7] font-bold">Por que ' + esc(a.strategyName) + ' NÃO entrou nesta vela:</div>' +
+            missLines +
+            '<div class="text-[#00ff88] text-[10.5px] pt-1">Confluências que já estavam prontas: ' + esc(ev.ready.join(' • ') || 'Nenhuma') + '</div>' +
+          '</div>' +
+          '<div class="text-[11px] text-[#a1a1aa]">Desfecho após essa vela: Máx <strong class="sem-great">+' + ev.upSpotPct.toFixed(2) + '%</strong> • Mín <strong class="sem-bad">-' + ev.dnSpotPct.toFixed(2) + '%</strong></div>' +
+          '<div class="flex flex-wrap items-center gap-2">' +
+            '<button type="button" data-curate-missed="' + esc(ev.id) + '" data-curate-mode="GOLD" class="px-3 py-1.5 rounded-xl badge-great font-extrabold text-[10.5px]">🚀 Perda de Oportunidade (Treinar A+)</button>' +
+            '<button type="button" data-curate-missed="' + esc(ev.id) + '" data-curate-mode="TRAP_VETO" class="px-3 py-1.5 rounded-xl badge-bad font-extrabold text-[10.5px]">🪤 Você Acertou: Foi Trap</button>' +
+            '<button type="button" data-curate-missed="' + esc(ev.id) + '" data-curate-mode="NOISE_DELETE" class="px-3 py-1.5 rounded-xl bg-[#18181f] border border-[#32323b] text-[#a1a1aa] font-bold text-[10.5px]">🗑️ Ruído</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      bodyContent =
+        '<div class="space-y-3">' +
+          '<div class="flex items-center gap-1.5">' +
+            '<button type="button" data-missed-flt="ALL" class="px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold ' + (flt === 'ALL' ? 'badge-great' : 'bg-[#141418] text-[#a1a1aa] border border-[#2a2a33]') + '">Todos</button>' +
+            '<button type="button" data-missed-flt="WAVES" class="px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold ' + (flt === 'WAVES' ? 'badge-great' : 'bg-[#141418] text-[#a1a1aa] border border-[#2a2a33]') + '">🚀 Ondas</button>' +
+            '<button type="button" data-missed-flt="TRAPS" class="px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold ' + (flt === 'TRAPS' ? 'badge-great' : 'bg-[#141418] text-[#a1a1aa] border border-[#2a2a33]') + '">🪤 Traps</button>' +
+          '</div>' +
+          '<div class="rounded-2xl bg-[#0b0b0e] border border-[#282832] p-3.5 space-y-1.5">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<strong class="text-white text-xs">📡 Vela Atual Ao Vivo ($' + fmtPx(tel.livePrice) + ') — Por que não entrou agora:</strong>' +
+              '<span class="px-2 py-0.5 rounded bg-[#181820] border border-[#32323b] text-[9.5px] text-[#a1a1aa] font-bold">AGORA</span>' +
+            '</div>' +
+            '<ul class="space-y-1 text-[11px]">' + (liveBullets || '<li class="sem-great">• Gatilho ativo na vela atual!</li>') + '</ul>' +
+          '</div>' +
+          (cardsHtml || '<div class="p-6 text-center text-xs text-[#8a8a95] rounded-2xl bg-[#0b0b0e] border border-[#232329]">Nenhuma onda perdida relevante neste filtro.</div>') +
+        '</div>';
+    }
+
+    // ABA 3: SINAIS EXECUTADOS PELA ENGINE NAS 240 VELAS
+    if (m.tab === 'executed') {
+      bodyContent = a.execTrades.length
+        ? '<div class="space-y-2.5">' + a.execTrades.map(function (t) {
+            var cls = t.roePct >= 20 ? 'sem-great' : (t.roePct > 0 ? 'sem-good' : 'sem-bad');
+            return '<div class="rounded-2xl bg-[#0b0b0e] border border-[#25252e] p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[11px]">' +
+              '<div>' +
+                '<div class="font-extrabold text-white">' + esc(a.symbol) + ' · ' + esc(t.side) + ' · ' + fmtDt(t.entryTime) + '</div>' +
+                '<div class="text-[#8a8a95] text-[10.5px]">Entrada $' + fmtPx(t.entryPrice) + ' ➔ Saída $' + fmtPx(t.exitPrice) + ' · MFE +' + t.mfePct.toFixed(1) + '% · ' + esc(t.reason) + '</div>' +
+              '</div>' +
+              '<div class="flex items-center gap-2">' +
+                '<strong class="text-xs ' + cls + '">' + fmtSigned(t.roePct, 1, '% ROE') + '</strong>' +
+                '<button type="button" data-curate-exec="' + esc(t.id) + '" data-curate-mode="GOLD" class="px-2.5 py-1 rounded-lg badge-great text-[10px] font-extrabold">🚀 A+</button>' +
+                '<button type="button" data-curate-exec="' + esc(t.id) + '" data-curate-mode="TRAP_VETO" class="px-2.5 py-1 rounded-lg badge-bad text-[10px] font-extrabold">🪤 Trap</button>' +
+              '</div>' +
+            '</div>';
+          }).join('') + '</div>'
+        : '<div class="p-6 text-center text-xs text-[#8a8a95] rounded-2xl bg-[#0b0b0e] border border-[#232329]">Nenhum sinal executado pela Engine nestas 240 velas.</div>';
+    }
+
+    // ABA 4: FAXINA & CÉREBRO ML
+    if (m.tab === 'ml') {
+      var sortedCur = curAll.slice().sort(function (x, y) { return num(y.savedAt, 0) - num(x.savedAt, 0); });
+      bodyContent =
+        '<div class="space-y-3">' +
+          '<div class="rounded-2xl bg-[#0b0b0e] border border-[#282832] p-3.5 flex flex-wrap items-center justify-between gap-2">' +
+            '<div>' +
+              '<strong class="text-white text-xs block">🧠 Cofre Curado Anti-Ruído (' + curAll.length + ' globais · ' + curSymCnt + ' de ' + esc(a.symbol) + ')</strong>' +
+              '<span class="text-[10.5px] text-[#8a8a95]">IDs banidos (Ruído): ' + Object.keys(STATE.curation.deletedIds || {}).length + ' · Sincronizado c/ Firebase &amp; Supabase</span>' +
+            '</div>' +
+            '<div class="flex items-center gap-2">' +
+              '<a href="./signals-db.html" class="px-3 py-1.5 rounded-xl bg-[#141418] border border-[#32323b] text-white font-bold text-[11px]">🗄️ Abrir Sinais DB</a>' +
+              '<button type="button" id="eq-tgp-btn-retrain16" class="px-3.5 py-1.5 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold text-[11px]">🧠 Retreinar Cérebro 16D</button>' +
+            '</div>' +
+          '</div>' +
+          (sortedCur.length
+            ? '<div class="space-y-2">' + sortedCur.slice(0, 40).map(function (c) {
+                var isT = c.status === 'TRAP_VETO' || c.y_win === 0;
+                return '<div class="rounded-xl bg-[#0b0b0e] border border-[#23232b] p-2.5 flex items-center justify-between gap-2 text-[11px]">' +
+                  '<div><strong class="text-white">' + esc(c.symbol) + '</strong> <span class="text-[#8a8a95]">(' + esc((c.tf || '15m').toUpperCase()) + ' · ' + fmtDt(c.timeSec) + ')</span> ' +
+                  '<span class="px-1.5 py-0.5 rounded text-[9.5px] font-extrabold ' + (isT ? 'badge-bad' : 'badge-great') + '">' + esc(c.status) + '</span></div>' +
+                  '<button type="button" data-del-curated="' + esc(c.id) + '" class="px-2 py-1 rounded-lg bg-[#18181f] border border-[#32323b] text-[#ff1e42] text-[10px] font-extrabold">🗑️ Remover</button>' +
+                '</div>';
+              }).join('') + '</div>'
+            : '<div class="p-6 text-center text-xs text-[#8a8a95] rounded-2xl bg-[#0b0b0e] border border-[#232329]">Nenhuma amostra curada ainda — use os botões A+ ou Foi Trap nas abas ao lado!</div>') +
+        '</div>';
+    }
+
+    box.innerHTML =
+      '<div class="shrink-0 p-3.5 sm:p-4 bg-[#09090b] border-b border-[#232329] space-y-2.5">' +
+        '<div class="flex items-start justify-between gap-2">' +
+          '<div class="min-w-0">' +
+            '<div class="text-xs sm:text-sm font-extrabold text-white truncate">' + esc(a.symbol) + ' (' + esc(a.tf.toUpperCase()) + ' • ' + a.leverage + 'x) — ' + esc(a.strategyName) + '</div>' +
+            '<div class="text-[10.5px] text-[#a1a1aa] tabular-nums mt-0.5">' +
+              'Retorno: <strong class="' + (num(st.netReturnPct, 0) >= 0 ? 'sem-great' : 'sem-bad') + '">' + fmtSigned(num(st.netReturnPct, 0), 1, '%') + '</strong> • ' +
+              'OOS 30%: <strong class="' + (num(st.oosNetPct, 0) >= 0 ? 'sem-great' : 'sem-bad') + '">' + fmtSigned(num(st.oosNetPct, 0), 1, '%') + '</strong> • ' +
+              'Win <strong class="text-white">' + Math.round(num(st.winRate, 0)) + '%</strong> • PF <strong class="text-white">' + Number(num(st.profitFactor, 0)).toFixed(2) + '</strong>' +
+            '</div>' +
+          '</div>' +
+          '<button type="button" data-tgp-mclose="1" class="shrink-0 w-8 h-8 rounded-full bg-[#141418] border border-[#32323b] text-[#a1a1aa] hover:text-white font-bold">✕</button>' +
+        '</div>' +
+        '<div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#1d1d24] text-[11px] tabular-nums">' +
+          '<div class="text-[#d4d4d8]">Score <strong class="text-white">' + tel.score + '/100</strong> • TPS <strong class="text-white">' + tel.tps + '/s (' + tel.tpsRatio + 'x)</strong> • OI <strong class="' + (tel.oi >= 0 ? 'sem-great' : 'sem-bad') + '">' + fmtSigned(tel.oi, 2) + '</strong> • BTC <strong class="' + (tel.eb5 >= 0 ? 'sem-great' : 'sem-bad') + '">' + fmtSigned(tel.eb5, 1) + '</strong></div>' +
+          '<div class="flex items-center gap-1.5">' +
+            '<select id="eq-tgp-modal-tf" class="rounded-lg bg-[#141418] border border-[#32323b] px-2 py-1 text-[10.5px] text-white font-bold outline-none">' +
+              ['5m', '15m', '1h', '4h'].map(function (t) { return '<option value="' + t + '"' + (a.tf === t ? ' selected' : '') + '>' + t.toUpperCase() + '</option>'; }).join('') +
+            '</select>' +
+            '<button type="button" id="eq-tgp-btn-dna" class="px-2.5 py-1 rounded-xl bg-[#141418] border border-[#32323b] text-white font-bold text-[10.5px]">🧬 DNA</button>' +
+            '<button type="button" id="eq-tgp-btn-master" class="px-2.5 py-1 rounded-xl bg-[#141418] border border-[#32323b] text-white font-bold text-[10.5px]">🌐 Mestre</button>' +
+            '<a href="./chart.html?symbol=' + encodeURIComponent(a.symbol) + '&tf=' + encodeURIComponent(a.tf) + '" class="px-2.5 py-1 rounded-xl bg-[#141418] border border-[#32323b] text-white font-bold text-[10.5px]">📈 Chart</a>' +
+            '<button type="button" id="eq-tgp-btn-order" class="px-3 py-1 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold text-[10.5px]">🚀 Ordem</button>' +
+          '</div>' +
+        '</div>' +
+        tabsHtml +
+      '</div>' +
+      '<div class="flex-1 overflow-y-auto clean-scroll p-3.5 sm:p-4">' + bodyContent + '</div>';
+
+    bindModalEvents(box);
+  }
+
+  function bindModalEvents(box) {
+    Array.prototype.forEach.call(box.querySelectorAll('[data-tgp-mclose]'), function (b) {
+      b.onclick = function () { STATE.modal.open = false; renderForensicModal(); };
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-tgp-mtab]'), function (b) {
+      b.onclick = function () { STATE.modal.tab = b.getAttribute('data-tgp-mtab'); renderForensicModal(); };
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-missed-flt]'), function (b) {
+      b.onclick = function () { STATE.modal.missedFilter = b.getAttribute('data-missed-flt'); renderForensicModal(); };
+    });
+
+    var tfSel = box.querySelector('#eq-tgp-modal-tf');
+    if (tfSel) {
+      tfSel.onchange = function () { openTradeAnalysis(STATE.modal.tradeRec || STATE.modal.symbol, tfSel.value); };
+    }
+
+    Array.prototype.forEach.call(box.querySelectorAll('[data-curate-entry]'), function (b) {
+      b.onclick = function () {
+        var tr = STATE.modal.tradeRec, ea = STATE.modal.analysis && STATE.modal.analysis.entryAutopsy;
+        if (!tr || !ea) return;
+        curateForensicSample({
+          id: tr.uid,
+          symbol: tr.symbol,
+          tf: STATE.modal.tf,
+          timeSec: tr.openedSec || ea.candleTimeSec,
+          price: tr.entry || ea.candlePrice,
+          mfePct: tr.mfePct,
+          maePct: tr.maePct,
+          netPct: tr.netPct,
+          note: tr.setupTag + ' (' + tr.reason + ')',
+          vec16: ea.vec16
+        }, b.getAttribute('data-curate-entry'));
+      };
+    });
+
+    Array.prototype.forEach.call(box.querySelectorAll('[data-curate-missed]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-curate-missed');
+        var mode = b.getAttribute('data-curate-mode');
+        var ev = (STATE.modal.analysis && STATE.modal.analysis.missedEvents || []).find(function (x) { return x.id === id; });
+        if (!ev) return;
+        curateForensicSample({
+          id: ev.id,
+          symbol: STATE.modal.symbol,
+          tf: STATE.modal.tf,
+          timeSec: ev.timeSec,
+          price: ev.price,
+          mfePct: ev.upSpotPct,
+          maePct: ev.dnSpotPct,
+          netPct: mode === 'TRAP_VETO' ? -ev.dnSpotPct : (ev.upSpotPct * 0.68),
+          note: 'Onda Forense ' + STATE.modal.symbol,
+          vec16: ev.vec16
+        }, mode);
+      };
+    });
+
+    Array.prototype.forEach.call(box.querySelectorAll('[data-curate-exec]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-curate-exec');
+        var mode = b.getAttribute('data-curate-mode');
+        var ex = (STATE.modal.analysis && STATE.modal.analysis.execTrades || []).find(function (x) { return x.id === id; });
+        if (!ex) return;
+        curateForensicSample({
+          id: ex.id,
+          symbol: STATE.modal.symbol,
+          tf: STATE.modal.tf,
+          timeSec: ex.entryTime,
+          price: ex.entryPrice,
+          mfePct: ex.mfePct,
+          maePct: ex.maePct,
+          netPct: ex.netPct,
+          note: ex.reason,
+          vec16: ex.vec16
+        }, mode);
+      };
+    });
+
+    Array.prototype.forEach.call(box.querySelectorAll('[data-del-curated]'), function (b) {
+      b.onclick = function () {
+        curateForensicSample({ id: b.getAttribute('data-del-curated') }, 'NOISE_DELETE');
+      };
+    });
+
+    var btnRetrain = box.querySelector('#eq-tgp-btn-retrain16');
+    if (btnRetrain) btnRetrain.onclick = retrainBrainFromCuratedModal;
+
+    var btnDna = box.querySelector('#eq-tgp-btn-dna');
+    if (btnDna) {
+      btnDna.onclick = function () {
+        var eng = root.EncryptosBacktestEngine, a = STATE.modal.analysis;
+        if (!eng || !a || !a.best || typeof eng.refineStrategyDna !== 'function') {
+          toast('Motor DNA indisponível nesta página.', 'warn');
+          return;
+        }
+        var ref = eng.refineStrategyDna(a.best, a.features, a.symbol, { leverage: a.leverage, totalCostPct: ROUNDTRIP_COST });
+        if (ref && ref.refined && typeof eng.saveStrategyToVault === 'function') {
+          eng.saveStrategyToVault(ref.refined, a.symbol, a.tf);
+          toast('🧬 DNA refinado e salvo no Cofre Global!', 'ok');
+        } else {
+          toast('🧬 Estratégia atual já está no pico de assertividade OOS.', 'ok');
+        }
+      };
+    }
+
+    var btnMaster = box.querySelector('#eq-tgp-btn-master');
+    if (btnMaster) {
+      btnMaster.onclick = function () {
+        var eng = root.EncryptosBacktestEngine, a = STATE.modal.analysis;
+        if (eng && a && a.best && typeof eng.setGlobalPanelStrategy === 'function') {
+          eng.setGlobalPanelStrategy(a.best, a.symbol, a.tf);
+          toast('🌐 Definida como Estratégia Mestre Global!', 'ok');
+        }
+      };
+    }
+
+    var btnOrder = box.querySelector('#eq-tgp-btn-order');
+    if (btnOrder) {
+      btnOrder.onclick = function () {
+        var a = STATE.modal.analysis;
+        if (!a) return;
+        var px = a.telemetry.livePrice || 1;
+        var payload = {
+          symbol: a.symbol,
+          tf: a.tf,
+          side: 'LONG',
+          entry: px,
+          stop: Number((px * 0.975).toPrecision(7)),
+          liq1: Number((px * 1.022).toPrecision(7)),
+          liq2: Number((px * 1.045).toPrecision(7)),
+          target: Number((px * 1.085).toPrecision(7)),
+          leverage: a.leverage,
+          stopMode: 'STRUCTURAL',
+          beTriggerPct: 5,
+          strategyName: a.strategyName,
+          ts: Date.now()
+        };
+        lsSet(KEYS.PENDING_4D, payload);
+        if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
+          root.EncryptosPaperTelegram.openPaperPosition(payload, { manual: true, source: 'ForensicModal' });
+        }
+        toast('🚀 Ordem de ' + a.symbol + ' enviada ao Simulador Paper Bot!', 'ok');
+        renderWidget();
+      };
+    }
+  }
+
+  /* =========================================================================
+   * 7. RENDERIZAÇÃO DO CARD ESCADA 0-4 (FIEL AO PRINT 2 + LINHAS CLICÁVEIS)
+   * ========================================================================= */
+  function renderTradeRowHtml(t) {
+    var roeCls = t.roePct >= 20 ? 'sem-great' : (t.roePct > 0 ? 'sem-good' : (t.roePct < 0 ? 'sem-bad' : 'sem-neutral'));
+    var icon = t.isOpen ? '🌊' : (/DESK/i.test(t.reason) ? '🎛️' : (/RESET/i.test(t.reason) ? '⚠️' : (t.roePct > 0 ? '🟢' : '🔴')));
+    var cur = STATE.curation.approvedById && STATE.curation.approvedById[t.uid];
+    var curBadge = cur ? '<span class="px-1.5 py-0.5 rounded badge-great text-[9px] font-extrabold">' + esc(cur.status) + '</span>' : '';
+
+    var ladderBar = t.isOpen
+      ? '<div class="flex items-center gap-1 mt-1.5">' +
+          [0, 1, 2, 3, 4].map(function (st) {
+            var on = t.ladderStep >= st;
+            return '<div class="h-1 flex-1 rounded-full ' + (on ? 'bg-[#00ff88]' : 'bg-[#23232b]') + '"></div>';
+          }).join('') +
+          '<span class="text-[9.5px] text-[#8a8a95] ml-1">Escada ' + t.ladderStep + '/4 · Ent $' + fmtPx(t.entry) + '</span>' +
+        '</div>'
+      : '';
+
+    var closeBtn = t.isOpen
+      ? '<button type="button" data-tgp-close-pos="' + esc(t.uid) + '" class="px-2 py-0.5 rounded-lg bg-[#1c1c24] hover:bg-[#ff1e42] text-[#d4d4d8] hover:text-white border border-[#32323b] text-[9.5px] font-extrabold">✕ Fechar</button>'
+      : '';
+
+    return '<div data-tgp-open-forensic="' + esc(t.uid) + '" class="group cursor-pointer rounded-xl bg-[#070709] hover:bg-[#111116] border border-[#22222a] hover:border-[#3b3b48] px-3 py-2.5 transition">' +
+      '<div class="flex items-center justify-between gap-2 flex-wrap">' +
+        '<div class="flex items-center gap-1.5 min-w-0 flex-wrap text-[11px]">' +
+          '<strong class="text-white font-extrabold group-hover:underline">' + esc(t.symbol) + '</strong>' +
+          '<span class="text-[#8a8a95]">' + esc(t.side) + ' • ' + esc(t.subBotId) + '</span>' +
+          '<span>' + icon + '</span>' +
+          '<span class="text-[#d4d4d8] truncate max-w-[190px] sm:max-w-[320px]">' + esc(t.reason) + '</span>' +
+          curBadge +
+        '</div>' +
+        '<div class="flex items-center gap-2 tabular-nums text-[11px]">' +
+          '<span class="text-[#8a8a95]">MFE +' + t.mfePct.toFixed(1) + '%</span>' +
+          '<strong class="' + roeCls + '">' + fmtSigned(t.roePct, 1, '% ROE') + '</strong>' +
+          '<span class="px-1.5 py-0.5 rounded-md bg-[#141418] border border-[#2e2e38] text-[9.5px] text-[#a1a1aa] group-hover:text-white font-bold">🔬 Análise</span>' +
+          closeBtn +
+        '</div>' +
+      '</div>' +
+      ladderBar +
+    '</div>';
+  }
+
+  function renderWidget() {
+    var host = document.getElementById(WIDGET_ID);
+    if (!host) return;
+
+    var cloudOpen = getCloudOpenTrades();
+    var localOpen = getLocalOpenTrades();
+    var closedAll = getClosedTradesUnified();
+    var paused = Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
+    var entryTf = String((STATE.cloudConfig && STATE.cloudConfig.entryTf) || '5m');
+    var minPhase = String((STATE.cloudConfig && STATE.cloudConfig.minPhase) || 'F3');
+    var btcPill = (typeof document !== 'undefined' && document.getElementById('btc-regime-pill') && document.getElementById('btc-regime-pill').textContent) || 'Mercado lateral';
+
+    var activeList = STATE.activeTab === 'cloud'
+      ? cloudOpen
+      : (STATE.activeTab === 'paper' ? localOpen : closedAll.slice(0, 25));
+
+    var rowsHtml = activeList.length
+      ? activeList.map(renderTradeRowHtml).join('')
+      : '<div class="rounded-xl bg-[#070709] border border-[#22222a] p-4 text-center text-[11px] text-[#8a8a95]">' +
+          (STATE.activeTab === 'cloud'
+            ? 'Nenhuma posição aberta na Nuvem 24/7 neste instante.'
+            : (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta no Simulador Local agora.' : 'Nenhum trade fechado registrado ainda.')) +
+        '</div>';
+
+    var tabCls = function (tKey) {
+      return STATE.activeTab === tKey
+        ? 'px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-[11px]'
+        : 'px-3 py-1.5 rounded-xl bg-[#141418] text-[#d4d4d8] border border-[#2a2a33] font-bold text-[11px] hover:border-[#3e3e4a]';
+    };
+
+    host.innerHTML =
+      '<section class="bg-[#0c0c0e] border border-[#25252e] rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono my-3">' +
+        '<div class="flex flex-wrap items-start justify-between gap-2">' +
+          '<div class="space-y-1">' +
+            '<div class="flex items-center gap-2 flex-wrap">' +
+              '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 Paper Bot &amp; Bot Telegram 24/7 (Escada 0-4)</strong>' +
+              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (paused ? 'badge-warn' : 'badge-great') + '">' +
+                (paused ? '🟠 BOT TG: PAUSADO' : '🟢 BOT TG: TRUE') +
+              '</span>' +
+            '</div>' +
+            '<div class="text-[10.5px] text-[#8a8a95]">' +
+              'BTC Mestre: <span class="text-[#d4d4d8]">' + esc(btcPill) + '</span> • Filtro Raiz: <strong class="text-white">TF ' + esc(entryTf) + ' / ≥ ' + esc(minPhase) + '</strong> • Custos 0,15% incluídos • <span class="text-[#00ff88]">Toque na moeda p/ Análise Forense</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="flex flex-wrap items-center gap-1.5 text-[11px]">' +
+          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (paused ? '▶️ Retomar Bot' : '⏸️ Pausar Bot') + '</button>' +
+          '<button type="button" id="eq-tgp-btn-ping" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">📡 Ping TG</button>' +
+          '<button type="button" id="eq-tgp-btn-sync" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (STATE.syncing ? '⏳ Sync...' : '↻ Sync') + '</button>' +
+          '<a href="./desk.html" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">🎛️ Desk</a>' +
+          '<a href="./signals-db.html" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">🗄️ Sinais DB</a>' +
+          '<button type="button" id="eq-tgp-btn-collapse" class="px-2.5 py-1.5 rounded-xl bg-[#141418] border border-[#2a2a33] text-[#8a8a95] hover:text-white font-bold">' + (STATE.collapsed ? '▾' : '✕') + '</button>' +
+        '</div>' +
+
+        (STATE.collapsed ? '' : (
+          '<div class="space-y-2.5 pt-1 border-t border-[#1e1e26]">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+              '<div class="flex flex-wrap items-center gap-1.5">' +
+                '<button type="button" id="eq-tgp-tab-cloud" class="' + tabCls('cloud') + '">☁️ Nuvem 24/7 (' + cloudOpen.length + ')</button>' +
+                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Simulador Local (' + localOpen.length + ')</button>' +
+                '<button type="button" id="eq-tgp-tab-closed" class="' + tabCls('closed') + '">📊 Últimos Fechados (' + closedAll.length + ')</button>' +
+              '</div>' +
+              '<button type="button" id="eq-tgp-btn-zero" class="px-2.5 py-1 rounded-xl badge-bad text-[10.5px] font-extrabold">' +
+                (STATE.activeTab === 'paper' ? '✕ Zerar Local' : '✕ Zerar Nuvem') +
+              '</button>' +
+            '</div>' +
+            '<div class="space-y-1.5 max-h-[340px] overflow-y-auto clean-scroll pr-0.5">' + rowsHtml + '</div>' +
+          '</div>'
+        )) +
+      '</section>';
+
+    var bPause = document.getElementById('eq-tgp-btn-pause'); if (bPause) bPause.onclick = togglePauseCloudBot;
+    var bPing = document.getElementById('eq-tgp-btn-ping'); if (bPing) bPing.onclick = pingCloudBot;
+    var bSync = document.getElementById('eq-tgp-btn-sync'); if (bSync) bSync.onclick = function () { syncAllCloudAndLocal(true); };
+    var bCol = document.getElementById('eq-tgp-btn-collapse'); if (bCol) bCol.onclick = function () { STATE.collapsed = !STATE.collapsed; renderWidget(); };
+
+    var tCloud = document.getElementById('eq-tgp-tab-cloud'); if (tCloud) tCloud.onclick = function () { STATE.activeTab = 'cloud'; renderWidget(); };
+    var tPaper = document.getElementById('eq-tgp-tab-paper'); if (tPaper) tPaper.onclick = function () { STATE.activeTab = 'paper'; renderWidget(); };
+    var tClosed = document.getElementById('eq-tgp-tab-closed'); if (tClosed) tClosed.onclick = function () { STATE.activeTab = 'closed'; renderWidget(); };
+    var bZero = document.getElementById('eq-tgp-btn-zero'); if (bZero) bZero.onclick = askZeroAction;
+
+    var allMap = {};
+    cloudOpen.concat(localOpen).concat(closedAll).forEach(function (t) { allMap[t.uid] = t; });
+
+    Array.prototype.forEach.call(host.querySelectorAll('[data-tgp-close-pos]'), function (btn) {
+      btn.onclick = function (ev) {
+        ev.stopPropagation();
+        var rec = allMap[btn.getAttribute('data-tgp-close-pos')];
+        if (rec) closeSinglePosition(rec);
+      };
+    });
+
+    Array.prototype.forEach.call(host.querySelectorAll('[data-tgp-open-forensic]'), function (row) {
+      row.onclick = function () {
+        var rec = allMap[row.getAttribute('data-tgp-open-forensic')];
+        if (rec) openTradeAnalysis(rec);
+      };
+    });
+  }
+
+  /* =========================================================================
+   * 8. MONTAGEM NO DOM (BACKTEST.HTML + INDEX.HTML) & PONTE DE CLIQUE GLOBAL
    * ========================================================================= */
   function injectStyles() {
     if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
     var st = document.createElement('style');
     st.id = STYLE_ID;
-    st.textContent = [
-      '.eq-tgp-wrap{background:linear-gradient(180deg,rgba(16,16,20,.97) 0%,rgba(10,10,12,.99) 100%);border:1px solid #232329;border-radius:16px;padding:14px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;box-shadow:0 10px 28px rgba(0,0,0,.5)}',
-      '.eq-tgp-ladder{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-top:6px}',
-      '.eq-tgp-step{height:6px;border-radius:99px;background:#1c1c22;transition:background .2s}',
-      '.eq-tgp-step.is-on{background:#00ff88;box-shadow:0 0 8px rgba(0,255,136,.4)}',
-      '.eq-tgp-step.is-vac{background:#f97316;box-shadow:0 0 8px rgba(249,115,22,.45)}',
-      '.eq-tgp-btn{height:30px;padding:0 10px;border-radius:9px;border:1px solid #32323b;background:#141418;color:#e4e4e7;font:700 11px "JetBrains Mono",monospace;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}',
-      '.eq-tgp-btn:hover{background:#232329;color:#fff}',
-      '.eq-tgp-btn.is-active{background:#ffffff;color:#050506;border-color:#ffffff;font-weight:800}',
-      '.eq-tgp-btn.is-green{background:rgba(0,255,136,.14);color:#00ff88;border-color:rgba(0,255,136,.45)}',
-      '.eq-tgp-btn.is-warn{background:rgba(249,115,22,.15);color:#f97316;border-color:rgba(249,115,22,.45)}',
-      '.eq-tgp-btn.is-bad{background:rgba(255,30,66,.14);color:#ff1e42;border-color:rgba(255,30,66,.42)}'
-    ].join('\n');
+    st.textContent =
+      '@media (max-width:1023px){#' + MODAL_ID + ' select,#' + MODAL_ID + ' input{font-size:16px !important;}}';
     document.head.appendChild(st);
   }
 
-  function ensureLocalPaperEngineLoaded() {
-    if (typeof document === 'undefined') return;
-    if (root.EncryptosPaperTelegram || document.querySelector('script[src*="paperbot-telegram-live.js"]')) return;
-    var sc = document.createElement('script');
-    sc.src = './js/core/paperbot-telegram-live.js?v=1.0.0';
-    sc.async = true;
-    (document.head || document.documentElement).appendChild(sc);
-  }
-
-  function getOpenCounts() {
-    var cloudOpen = state.tgState && state.tgState.watching ? Object.keys(state.tgState.watching).length : 0;
-    var locData = (root.EncryptosPaperTelegram && root.EncryptosPaperTelegram.getState && root.EncryptosPaperTelegram.getState()) || lsGet(LOCAL_POS_KEY, null);
-    var localOpen = locData && Array.isArray(locData.openPositions) ? locData.openPositions.length : 0;
-    return { cloud: cloudOpen, local: localOpen, total: cloudOpen + localOpen };
-  }
-
-  function updateShortcutBadges() {
-    if (typeof document === 'undefined') return;
-    var cnts = getOpenCounts();
-    var paused = isCloudBotPaused();
-    var btn = document.getElementById('eq-tgp-tab-paper');
-    if (btn) {
-      btn.innerHTML = '<span>' + (paused ? '🟠' : '🤖') + ' Paper &amp; Bot TG</span>' +
-        '<span style="padding:0 6px;border-radius:99px;background:' + (cnts.total > 0 ? 'rgba(0,255,136,.18)' : '#232329') + ';color:' + (cnts.total > 0 ? '#00ff88' : '#a1a1aa') + ';font-size:10px;">' + cnts.total + '</span>';
-    }
-    var navCnt = document.getElementById('navOpenPosCount');
-    if (navCnt && cnts.total > 0 && Number(navCnt.textContent) === 0) {
-      navCnt.textContent = String(cnts.total);
-    }
-  }
-
-  function openAndFocusPanel() {
-    if (typeof document === 'undefined') return;
-    state.open = true;
-    lsSet(PANEL_PREF_KEY, { open: true, subTab: state.activeSubTab });
-
-    if (state.pageType === 'index' && typeof root.switchMainTab === 'function') {
-      root.switchMainTab('risk');
+  function findOrCreateHost() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    var existing = document.getElementById(WIDGET_ID) ||
+      document.getElementById('eq-bt-tg-paper-host') ||
+      document.getElementById('bt-telegram-paper-host');
+    if (existing) {
+      existing.id = WIDGET_ID;
+      return existing;
     }
 
-    renderPanelDom();
-    var host = document.getElementById('eq-tgp-host-section');
-    if (host && typeof host.scrollIntoView === 'function') {
-      setTimeout(function () {
-        host.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 90);
+    var host = document.createElement('div');
+    host.id = WIDGET_ID;
+
+    // Em backtest.html: posiciona logo acima de "1. Cesta do Scanner" (igual ao Print 2!)
+    var basketAnchor = document.getElementById('scanner-basket-section') ||
+      document.getElementById('scanner-basket-pills') ||
+      document.getElementById('basket-pills');
+    if (basketAnchor) {
+      var cardSec = basketAnchor.closest('section') || basketAnchor.parentElement;
+      if (cardSec && cardSec.parentElement) {
+        cardSec.parentElement.insertBefore(host, cardSec);
+        return host;
+      }
     }
-    syncCloudPaperState(false);
+
+    // Em index.html: posiciona no topo da aba Guardião & Paper Bot (#view-risk)
+    var viewRisk = document.getElementById('view-risk');
+    if (viewRisk) {
+      viewRisk.insertBefore(host, viewRisk.firstChild);
+      return host;
+    }
+
+    var mainEl = document.querySelector('main');
+    if (mainEl) {
+      mainEl.insertBefore(host, mainEl.firstChild);
+      return host;
+    }
+    return null;
   }
 
-  function mountDomHosts() {
-    if (typeof document === 'undefined') return;
+  function ensureDomMounted() {
+    if (typeof document === 'undefined' || !document.body) return;
     injectStyles();
-    ensureLocalPaperEngineLoaded();
+    findOrCreateHost();
 
-    var path = '';
-    try { path = String((root.location && root.location.pathname) || '').toLowerCase(); } catch (_) {}
-    var isBacktest = path.indexOf('backtest') !== -1 || Boolean(document.getElementById('btn-start-batch'));
-    var isIndex = !isBacktest && Boolean(document.getElementById('view-risk'));
-    state.pageType = isBacktest ? 'backtest' : (isIndex ? 'index' : 'other');
-
-    var savedPref = lsGet(PANEL_PREF_KEY, null);
-    if (savedPref && typeof savedPref.open === 'boolean') state.open = savedPref.open;
-    else state.open = isIndex; // Na aba Guardião do index.html já abre visível; no backtest abre sob demanda
-    if (savedPref && savedPref.subTab) state.activeSubTab = savedPref.subTab;
-
-    // 1. Injeta o botão oficial #eq-tgp-tab-paper (usado também pelo mobile.html!)
-    if (!document.getElementById('eq-tgp-tab-paper')) {
-      var tBtn = document.createElement('button');
-      tBtn.id = 'eq-tgp-tab-paper';
-      tBtn.type = 'button';
-      tBtn.className = 'eq-tgp-btn is-green shrink-0';
-      tBtn.title = 'Abrir Painel Paper Bot & Bot Telegram Nuvem (Escada 0–4)';
-      tBtn.onclick = function () {
-        if (state.pageType === 'backtest' && state.open) {
-          var h = document.getElementById('eq-tgp-host-section');
-          var rect = h ? h.getBoundingClientRect() : null;
-          if (rect && rect.top >= 0 && rect.top <= 260) {
-            state.open = false;
-            lsSet(PANEL_PREF_KEY, { open: false, subTab: state.activeSubTab });
-            renderPanelDom();
-            return;
-          }
-        }
-        openAndFocusPanel();
-      };
-
-      var uhActions = document.querySelector('#eq-unified-header-v1 .eq-uh-actions');
-      var vaultBtn = document.getElementById('btn-open-vault');
-      var cloudBtn = document.getElementById('btn-cloud-sync');
-
-      if (uhActions) {
-        uhActions.insertBefore(tBtn, uhActions.firstChild);
-      } else if (vaultBtn && vaultBtn.parentElement) {
-        vaultBtn.parentElement.insertBefore(tBtn, vaultBtn);
-      } else if (cloudBtn && cloudBtn.parentElement) {
-        cloudBtn.insertAdjacentElement('afterend', tBtn);
-      }
+    if (!document.getElementById(MODAL_ID)) {
+      var m = document.createElement('div');
+      m.id = MODAL_ID;
+      m.className = 'hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-1.5 sm:p-4 font-mono';
+      m.innerHTML =
+        '<div id="eq-tgp-modal-inner" class="w-full max-w-3xl max-h-[92dvh] bg-[#0c0c0e] border border-[#32323b] rounded-2xl flex flex-col overflow-hidden shadow-2xl"></div>';
+      m.addEventListener('click', function (ev) {
+        if (ev.target === m) { STATE.modal.open = false; renderForensicModal(); }
+      });
+      document.body.appendChild(m);
     }
 
-    // 2. Cria o container do painel Stealth Carbono na posição ideal de cada tela
-    if (!document.getElementById('eq-tgp-host-section')) {
-      var sec = document.createElement('section');
-      sec.id = 'eq-tgp-host-section';
-      if (isIndex) {
-        var viewRisk = document.getElementById('view-risk');
-        var openPosWrap = document.getElementById('openPositionsContainer');
-        var openPosCard = openPosWrap ? openPosWrap.closest('.hud-surface') : null;
-        if (viewRisk && openPosCard) {
-          viewRisk.insertBefore(sec, openPosCard);
-        } else if (viewRisk) {
-          viewRisk.appendChild(sec);
-        }
-      } else {
-        var mainEl = document.querySelector('main');
-        if (mainEl) {
-          var secondChild = mainEl.children[1] || mainEl.firstChild;
-          mainEl.insertBefore(sec, secondChild);
-        }
-      }
-    }
-
-    updateShortcutBadges();
-    renderPanelDom();
-  }
-
-  /* =========================================================================
-   * 5. RENDERIZAÇÃO COMPLETA (NUVEM + ESCADA 0–4 + PAPER LOCAL + HISTÓRICO)
-   * ========================================================================= */
-  function renderLadderBar(stage) {
-    var html = '<div class="eq-tgp-ladder">';
-    for (var i = 0; i <= 4; i++) {
-      var cls = i <= stage ? (stage === 4 && i === 4 ? ' is-vac' : ' is-on') : '';
-      html += '<div class="eq-tgp-step' + cls + '" title="' + esc(LADDER_STEPS[i].label) + '"></div>';
-    }
-    html += '</div>';
-    return html;
-  }
-
-  function renderCloudPositionsHtml() {
-    var watching = (state.tgState && state.tgState.watching) || {};
-    var syms = Object.keys(watching);
-    var cfgLev = num(state.tgConfig && state.tgConfig.leverage, 10);
-
-    if (!syms.length) {
-      var q = (state.radar && Array.isArray(state.radar.scannedQueue)) ? state.radar.scannedQueue.slice(0, 4) : [];
-      var qTxt = q.length
-        ? 'Vigiando na Raiz agora: ' + q.map(function (x) { return x.symbol + ' (' + (x.phase || 'F2') + ' · ' + (x.score || 0) + 'pt)'; }).join(' · ')
-        : 'Bot em vigília 24/7 aguardando gatilho limpo na Raiz (F3/F4 + 12 Agentes).';
-      return '<div style="padding:14px;border-radius:12px;background:#050506;border:1px solid #232329;color:#8a8a95;font-size:11px;line-height:1.5;">' +
-        '<strong style="color:#f4f4f5;display:block;margin-bottom:3px;">🌊 Nenhuma posição aberta na nuvem neste instante</strong>' +
-        esc(qTxt) + '</div>';
-    }
-
-    return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:10px;">' +
-      syms.map(function (sym) {
-        var w = watching[sym] || {};
-        var curPx = state.livePrices[sym] || num(w.lastPrice, w.entry);
-        var lad = computeLadderStage(w, curPx, cfgLev);
-        var sideBadge = w.side === 'SHORT' ? 'badge-bad' : 'badge-great';
-
-        return '<div style="background:#050506;border:1px solid #232329;border-radius:13px;padding:11px;display:flex;flex-direction:column;gap:7px;">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">' +
-            '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
-              '<strong style="color:#fff;font-size:13px;">' + esc(sym) + '</strong>' +
-              '<span class="' + sideBadge + '" style="padding:1px 6px;border-radius:6px;font-size:9.5px;font-weight:800;">' + esc(w.side || 'LONG') + ' ' + lad.leverage + 'x</span>' +
-              '<span style="padding:1px 6px;border-radius:6px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:9.5px;font-weight:700;">' + esc(w.subBotId || 'G1') + '</span>' +
-            '</div>' +
-            '<strong class="' + roeClass(lad.netRoePct) + '" style="font-size:13.5px;font-weight:800;">' + fmtSigned(lad.netRoePct, 1, '% ROE') + '</strong>' +
+    if (!document.getElementById(CONFIRM_ID)) {
+      var c = document.createElement('div');
+      c.id = CONFIRM_ID;
+      c.className = 'hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono';
+      c.innerHTML =
+        '<div class="w-full max-w-md bg-[#0c0c0e] border border-[#32323b] rounded-2xl p-4 space-y-3 shadow-2xl text-xs">' +
+          '<div class="flex items-center justify-between border-b border-[#232329] pb-2">' +
+            '<strong id="eq-tgp-cfm-title" class="text-white text-sm">Confirmar</strong>' +
+            '<button type="button" id="eq-tgp-cfm-x" class="w-7 h-7 rounded-lg bg-[#141418] text-[#8a8a95] hover:text-white">✕</button>' +
           '</div>' +
-
-          '<div style="display:flex;justify-content:space-between;font-size:10.5px;color:#a1a1aa;">' +
-            '<span>Ent <strong style="color:#fff;">$' + fmtPx(w.entry) + '</strong> ➔ <strong style="color:#fff;">$' + fmtPx(lad.curPrice) + '</strong></span>' +
-            '<span>Stop <strong class="sem-bad">$' + fmtPx(w.stop) + '</strong></span>' +
-          '</div>' +
-
-          '<div>' +
-            '<div style="display:flex;justify-content:space-between;font-size:9.8px;color:#8a8a95;">' +
-              '<strong style="color:#00ff88;">🪜 ' + esc(lad.shortLabel) + ' — ' + esc(lad.fullLabel) + '</strong>' +
-              '<span>Lote ' + lad.remPct + '%</span>' +
-            '</div>' +
-            renderLadderBar(lad.stage) +
-          '</div>' +
-
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid #18181d;font-size:10px;">' +
-            '<div style="display:flex;gap:5px;">' +
-              '<a href="./desk.html?symbol=' + encodeURIComponent(sym) + '&tf=' + encodeURIComponent(w.tf || '15m') + '" class="eq-tgp-btn" style="height:25px;font-size:10px;text-decoration:none;color:#00ff88;">⚡ Desk</a>' +
-              '<a href="./chart.html?symbol=' + encodeURIComponent(sym) + '&tf=' + encodeURIComponent(w.tf || '15m') + '" class="eq-tgp-btn" style="height:25px;font-size:10px;text-decoration:none;">📈 Chart</a>' +
-            '</div>' +
-            '<button type="button" data-tgp-close-cloud="' + esc(sym) + '" class="eq-tgp-btn is-bad" style="height:25px;font-size:10px;">✕ Fechar Nuvem</button>' +
+          '<div id="eq-tgp-cfm-body" class="text-[#d4d4d8] leading-relaxed"></div>' +
+          '<div class="flex justify-end gap-2 pt-1">' +
+            '<button type="button" id="eq-tgp-cfm-cancel" class="px-3.5 py-2 rounded-xl bg-[#141418] border border-[#32323b] text-[#d4d4d8] font-bold">Cancelar</button>' +
+            '<button type="button" id="eq-tgp-cfm-ok" class="px-4 py-2 rounded-xl bg-[#ff1e42] text-white font-extrabold">Confirmar</button>' +
           '</div>' +
         '</div>';
-      }).join('') +
-    '</div>';
-  }
-
-  function renderLocalPaperHtml() {
-    var pb = root.EncryptosPaperTelegram;
-    var locState = (pb && pb.getState && pb.getState()) || lsGet(LOCAL_POS_KEY, { equity: 1000, openPositions: [] }) || {};
-    var openList = Array.isArray(locState.openPositions) ? locState.openPositions : [];
-
-    var topBar = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding:9px 11px;border-radius:11px;background:#050506;border:1px solid #232329;font-size:11px;">' +
-      '<div><span style="color:#8a8a95;">Banca Simulador Local:</span> <strong style="color:#fff;">$' + Number(locState.equity || 1000).toFixed(2) + '</strong> <span style="color:#71717a;">(Ponte 4D ativa c/ Chart &amp; Backtest)</span></div>' +
-      '<div style="display:flex;gap:6px;">' +
-        (pb && pb.openModal ? '<button type="button" id="eq-tgp-open-local-cfg" class="eq-tgp-btn" style="height:26px;font-size:10px;">⚙️ Config Paper Local</button>' : '') +
-        (pb && pb.exportJournalCsv ? '<button type="button" id="eq-tgp-exp-local-csv" class="eq-tgp-btn" style="height:26px;font-size:10px;">⬇️ CSV Local</button>' : '') +
-      '</div>' +
-    '</div>';
-
-    if (!openList.length) {
-      return topBar + '<div style="padding:12px;border-radius:11px;background:#050506;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
-        'Nenhuma ordem aberta no Paper Bot Local do navegador. Clique em <strong style="color:#fff;">🚀 Ordem</strong> em qualquer resultado do Backtest ou do Supergráfico para simular com WebSocket ao vivo.</div>';
-    }
-
-    return topBar + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:10px;">' +
-      openList.map(function (p) {
-        var curPx = state.livePrices[p.symbol] || num(p.lastPrice, p.entry);
-        var lad = computeLadderStage(p, curPx, p.leverage || 10);
-        return '<div style="background:#050506;border:1px solid #232329;border-radius:13px;padding:11px;display:flex;flex-direction:column;gap:6px;">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-            '<div><strong style="color:#fff;font-size:13px;">' + esc(p.symbol) + '</strong> <span class="' + (p.side === 'SHORT' ? 'sem-bad' : 'sem-great') + '" style="font-size:10px;font-weight:800;">' + esc(p.side) + ' ' + lad.leverage + 'x</span></div>' +
-            '<strong class="' + roeClass(lad.netRoePct) + '" style="font-size:13px;">' + fmtSigned(lad.netRoePct, 1, '% ROE') + '</strong>' +
-          '</div>' +
-          '<div style="display:flex;justify-content:space-between;font-size:10px;color:#a1a1aa;">' +
-            '<span>Ent $' + fmtPx(p.entry) + ' ➔ $' + fmtPx(lad.curPrice) + '</span>' +
-            '<span>Stop <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong></span>' +
-          '</div>' +
-          renderLadderBar(lad.stage) +
-          '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;">' +
-            '<span style="font-size:9.5px;color:#8a8a95;">' + esc(lad.shortLabel) + '</span>' +
-            '<button type="button" data-tgp-close-local="' + esc(p.id || p.symbol) + '" class="eq-tgp-btn is-bad" style="height:24px;font-size:10px;">✕ Encerrar</button>' +
-          '</div>' +
-        '</div>';
-      }).join('') +
-    '</div>';
-  }
-
-  function renderHistoryHtml() {
-    var hist = (state.tgState && Array.isArray(state.tgState.history)) ? state.tgState.history.slice(0, 12) : [];
-    if (!hist.length) {
-      return '<div style="padding:12px;border-radius:11px;background:#050506;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
-        'Nenhum trade encerrado recente em <code>telegram_cloud_state/history</code>. Veja o histórico completo em <a href="./signals-db.html" style="color:#00ff88;">🗄️ Banco de Sinais</a>.</div>';
-    }
-    return '<div style="display:flex;flex-direction:column;gap:6px;max-height:250px;overflow-y:auto;" class="clean-scroll">' +
-      hist.map(function (h) {
-        var roe = num(h.roePct, 0);
-        return '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;border-radius:10px;background:#050506;border:1px solid #232329;font-size:11px;">' +
-          '<div style="display:flex;align-items:center;gap:7px;">' +
-            '<strong style="color:#fff;">' + esc(h.symbol) + '</strong>' +
-            '<span style="color:#8a8a95;font-size:10px;">' + esc(h.side || 'LONG') + ' · ' + esc(h.subBotId || 'G1') + '</span>' +
-            '<span style="color:#a1a1aa;font-size:10px;">' + esc(h.reason || '') + '</span>' +
-          '</div>' +
-          '<div><span style="color:#71717a;font-size:10px;margin-right:8px;">MFE +' + num(h.mfePct, 0).toFixed(1) + '%</span><strong class="' + roeClass(roe) + '">' + fmtSigned(roe, 1, '% ROE') + '</strong></div>' +
-        '</div>';
-      }).join('') +
-    '</div>';
-  }
-
-  function renderPanelDom() {
-    if (typeof document === 'undefined') return;
-    var host = document.getElementById('eq-tgp-host-section');
-    if (!host) return;
-
-    if (!state.open) {
-      host.style.display = 'none';
-      return;
-    }
-    host.style.display = 'block';
-
-    var paused = isCloudBotPaused();
-    var cnts = getOpenCounts();
-    var rgLabel = (state.radar && state.radar.btcRegime && state.radar.btcRegime.label) ||
-      (state.tgState && state.tgState.btcRegime && state.tgState.btcRegime.label) || 'Sincronizando...';
-    var activeTf = (state.tgConfig && state.tgConfig.engineTf) || (state.radar && state.radar.activeConfig && state.radar.activeConfig.engineTf) || '15m';
-    var minPhase = (state.tgConfig && state.tgConfig.minPhase) || 'F3';
-
-    var bodyHtml = state.activeSubTab === 'local'
-      ? renderLocalPaperHtml()
-      : (state.activeSubTab === 'history' ? renderHistoryHtml() : renderCloudPositionsHtml());
-
-    host.innerHTML =
-      '<div class="eq-tgp-wrap">' +
-        '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid #232329;margin-bottom:10px;">' +
-          '<div>' +
-            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-              '<strong style="font-size:13px;color:#fff;">🤖 Paper Bot &amp; Bot Telegram 24/7 (Escada 0–4)</strong>' +
-              '<span class="' + (paused ? 'badge-warn' : 'badge-great') + '" style="padding:2px 8px;border-radius:99px;font-size:10px;font-weight:800;">' + (paused ? '🟠 BOT TG: PAUSED' : '🟢 BOT TG: TRUE') + '</span>' +
-            '</div>' +
-            '<div style="font-size:10.5px;color:#8a8a95;margin-top:2px;">BTC Mestre: <strong style="color:#e4e4e7;">' + esc(rgLabel) + '</strong> · Filtro Raiz: <strong style="color:#e4e4e7;">TF ' + esc(activeTf) + ' / ≥ ' + esc(minPhase) + '</strong> · Custos 0,15% incluídos</div>' +
-          '</div>' +
-
-          '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">' +
-            '<button type="button" id="eq-tgp-btn-toggle-bot" class="eq-tgp-btn ' + (paused ? 'is-green' : 'is-warn') + '">' + (paused ? '▶️ Ativar TRUE' : '⏸ Pausar Bot') + '</button>' +
-            '<button type="button" id="eq-tgp-btn-ping" class="eq-tgp-btn" title="Disparar mensagem de teste no seu Telegram">📡 Ping TG</button>' +
-            '<button type="button" id="eq-tgp-btn-sync" class="eq-tgp-btn">↻ Sync</button>' +
-            '<a href="./desk.html" class="eq-tgp-btn" style="text-decoration:none;color:#00ff88;">🎛️ Desk</a>' +
-            '<a href="./signals-db.html" class="eq-tgp-btn" style="text-decoration:none;">🗄️ Sinais DB</a>' +
-            (state.pageType === 'backtest' ? '<button type="button" id="eq-tgp-btn-hide" class="eq-tgp-btn">✕</button>' : '') +
-          '</div>' +
-        '</div>' +
-
-        '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">' +
-          '<div style="display:flex;gap:6px;overflow-x:auto;" class="clean-scroll">' +
-            '<button type="button" data-tgp-sub="cloud" class="eq-tgp-btn ' + (state.activeSubTab === 'cloud' ? 'is-active' : '') + '">☁️ Nuvem 24/7 (' + cnts.cloud + ')</button>' +
-            '<button type="button" data-tgp-sub="local" class="eq-tgp-btn ' + (state.activeSubTab === 'local' ? 'is-active' : '') + '">🛡️ Simulador Local (' + cnts.local + ')</button>' +
-            '<button type="button" data-tgp-sub="history" class="eq-tgp-btn ' + (state.activeSubTab === 'history' ? 'is-active' : '') + '">📊 Últimos Fechados</button>' +
-          '</div>' +
-          (cnts.cloud > 0 ? '<button type="button" id="eq-tgp-close-all-cloud" class="eq-tgp-btn is-bad" style="height:27px;font-size:10px;">✕ Zerar Nuvem</button>' : '') +
-        '</div>' +
-
-        bodyHtml +
-      '</div>';
-
-    // Bindings internos do painel
-    var btnTog = document.getElementById('eq-tgp-btn-toggle-bot');
-    if (btnTog) btnTog.onclick = toggleCloudBotStatus;
-
-    var btnPing = document.getElementById('eq-tgp-btn-ping');
-    if (btnPing) btnPing.onclick = function () { sendRemoteBotCommand('PING_TG', ''); };
-
-    var btnSync = document.getElementById('eq-tgp-btn-sync');
-    if (btnSync) btnSync.onclick = function () { syncCloudPaperState(true); };
-
-    var btnHide = document.getElementById('eq-tgp-btn-hide');
-    if (btnHide) {
-      btnHide.onclick = function () {
-        state.open = false;
-        lsSet(PANEL_PREF_KEY, { open: false, subTab: state.activeSubTab });
-        renderPanelDom();
+      document.body.appendChild(c);
+      var closeC = function () { STATE.confirmFn = null; c.classList.add('hidden'); };
+      document.getElementById('eq-tgp-cfm-x').onclick = closeC;
+      document.getElementById('eq-tgp-cfm-cancel').onclick = closeC;
+      document.getElementById('eq-tgp-cfm-ok').onclick = function () {
+        var fn = STATE.confirmFn;
+        closeC();
+        if (typeof fn === 'function') fn();
       };
     }
-
-    var btnCloseAll = document.getElementById('eq-tgp-close-all-cloud');
-    if (btnCloseAll) btnCloseAll.onclick = function () { sendRemoteBotCommand('CLOSE_ALL', ''); };
-
-    Array.prototype.forEach.call(host.querySelectorAll('[data-tgp-sub]'), function (b) {
-      b.onclick = function () {
-        state.activeSubTab = b.getAttribute('data-tgp-sub');
-        lsSet(PANEL_PREF_KEY, { open: state.open, subTab: state.activeSubTab });
-        renderPanelDom();
-      };
-    });
-
-    Array.prototype.forEach.call(host.querySelectorAll('[data-tgp-close-cloud]'), function (b) {
-      b.onclick = function () { sendRemoteBotCommand('CLOSE_SYM', b.getAttribute('data-tgp-close-cloud')); };
-    });
-
-    Array.prototype.forEach.call(host.querySelectorAll('[data-tgp-close-local]'), function (b) {
-      b.onclick = function () {
-        var idOrSym = b.getAttribute('data-tgp-close-local');
-        if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.closePaperPosition === 'function') {
-          root.EncryptosPaperTelegram.closePaperPosition(idOrSym, '🎛️ Fechado Manual');
-          setTimeout(function () { updateShortcutBadges(); renderPanelDom(); }, 120);
-        }
-      };
-    });
-
-    var btnLocCfg = document.getElementById('eq-tgp-open-local-cfg');
-    if (btnLocCfg && root.EncryptosPaperTelegram && root.EncryptosPaperTelegram.openModal) {
-      btnLocCfg.onclick = function () { root.EncryptosPaperTelegram.openModal(); };
-    }
-
-    var btnLocCsv = document.getElementById('eq-tgp-exp-local-csv');
-    if (btnLocCsv && root.EncryptosPaperTelegram && root.EncryptosPaperTelegram.exportJournalCsv) {
-      btnLocCsv.onclick = function () { root.EncryptosPaperTelegram.exportJournalCsv(); };
-    }
   }
 
-  /* =========================================================================
-   * 6. BOOT E HOOKS DE EVENTOS (100% SEGURO EM BROWSER E NODE VM)
-   * ========================================================================= */
+  function attachTerminalJournalDelegation() {
+    if (typeof document === 'undefined' || document.__eqTgpDelegated) return;
+    document.__eqTgpDelegated = true;
+    document.addEventListener('click', function (ev) {
+      var trg = ev.target && ev.target.closest ? ev.target.closest('[data-open-trade-forensics]') : null;
+      if (!trg) return;
+      var sym = trg.getAttribute('data-open-trade-forensics');
+      if (sym) openTradeAnalysis(sym);
+    });
+  }
+
   function boot() {
-    if (typeof document === 'undefined') return;
-    mountDomHosts();
-    syncCloudPaperState(false);
-
-    // Re-verifica após o unified-header.js montar sua barra Stealth Carbono
-    setTimeout(mountDomHosts, 550);
+    ensureDomMounted();
+    attachTerminalJournalDelegation();
+    renderWidget();
+    syncAllCloudAndLocal(false);
 
     if (root && typeof root.addEventListener === 'function') {
       root.addEventListener('eq94:eassets-data', function (ev) {
-        if (ev && ev.detail) extractPricesFromBatch(ev.detail);
-        if (state.open) renderPanelDom();
+        if (ev && ev.detail) STATE.latestBatch = ev.detail;
+        renderWidget();
       });
-
       root.addEventListener('storage', function (ev) {
-        if (ev && (ev.key === PENDING_ORDER_KEY || ev.key === LOCAL_POS_KEY)) {
-          updateShortcutBadges();
-          if (state.open) renderPanelDom();
+        if (!ev || !ev.key || ev.key === KEYS.PAPER_LIVE || ev.key === KEYS.PAPER_LEG || ev.key === KEYS.CURATION) {
+          STATE.curation = lsGet(KEYS.CURATION, STATE.curation);
+          renderWidget();
         }
-      });
-    }
-
-    // No backtest.html, quando o usuário clicar em "🚀 Ordem", foca automaticamente a aba Local
-    var sendModalBtn = document.getElementById('btn-modal-send-order');
-    if (sendModalBtn) {
-      sendModalBtn.addEventListener('click', function () {
-        setTimeout(function () {
-          state.open = true;
-          state.activeSubTab = 'local';
-          updateShortcutBadges();
-          renderPanelDom();
-        }, 350);
       });
     }
 
     setInterval(function () {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        syncCloudPaperState(false);
-      }
+      if (typeof document !== 'undefined' && !document.hidden) syncAllCloudAndLocal(false);
     }, 20000);
   }
 
   if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', boot);
-    } else {
-      boot();
-    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
   }
 
-  return {
+  var api = {
     VERSION: VERSION,
-    LADDER_STEPS: LADDER_STEPS,
-    computeLadderStage: computeLadderStage,
-    openPanel: openAndFocusPanel,
-    syncNow: function () { return syncCloudPaperState(true); },
-    toggleCloudBot: toggleCloudBotStatus,
-    sendRemoteCommand: sendRemoteBotCommand
+    openTradeAnalysis: openTradeAnalysis,
+    syncAllCloudAndLocal: syncAllCloudAndLocal,
+    curateForensicSample: curateForensicSample,
+    retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
+    getCloudOpenTrades: getCloudOpenTrades,
+    getLocalOpenTrades: getLocalOpenTrades,
+    getClosedTradesUnified: getClosedTradesUnified
   };
-});
+
+  root.EncryptosBacktestTelegramPaper = api;
+  root.openEnteredTradeForensics = openTradeAnalysis;
+})(typeof globalThis !== 'undefined' ? globalThis : window);
