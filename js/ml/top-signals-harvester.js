@@ -1506,7 +1506,7 @@
             '<div style="display:flex;align-items:center;gap:7px;">' +
               '<span style="padding:2px 7px;border-radius:6px;background:rgba(0,255,136,0.14);border:1px solid rgba(0,255,136,0.45);color:#00ff88;font:800 10px \'JetBrains Mono\',monospace;">SUPER MOTOR LAB v2.0</span>' +
               '<strong style="font-size:13.5px;color:#fff;">Coletor Sincronizado c/ Banco de Sinais 16D</strong>' +
-            </div>' +
+            '</div>' +
             '<div id="eq-th-progress-lbl" style="font:500 10.5px \'JetBrains Mono\',monospace;color:#8a8a95;margin-top:2px;">Conectando aos nós oficiais do Banco de Sinais...</div>' +
           '</div>' +
           '<button type="button" id="eq-th-close-btn" style="width:32px;height:32px;border-radius:10px;background:#141418;border:1px solid #232329;color:#a1a1aa;font-weight:700;cursor:pointer;">✕</button>' +
