@@ -1,838 +1,709 @@
 /**
- * ENCRYPTOS PAPER BOT LIVE & TELEGRAM ALERTS — js/core/paperbot-telegram-live.js (v1.0.0)
- * Zero-Build IIFE • Safari iOS Safe • Stealth Carbono • Custos Reais 0.15% • WebSocket + eAssets 15s
+ * ENCRYPTOS QUANT v5 — PAPER BOT UNIFICADO (ESPELHO NUVEM 24/7 + ESCADA 4 DEGRAUS)
+ * Arquivo Oficial: js/ui/paperbot-telegram-live.js (v3.1.0 — Passo 2 do Protocolo 24/7)
+ * Global / Node:   window.EncryptosPaperBotLive
+ * Padrão IIFE / UMD Zero-Build • 100% Safari iOS & Desktop • Stealth Carbono
+ *
+ * O que o Passo 2 corrige definitivamente neste módulo:
+ *  1. FIM DOS DOIS PAPER BOTS BRIGANDO NO NAVEGADOR:
+ *     - Desativa de vez o scanner paralelo antigo que abria ordens em `10x` fixo competindo com o
+ *       `auto-scanner-loop.js` e com o `trade-panel.js`.
+ *     - Opera por padrão em `CLOUD_MIRROR` (Espelho Direto 0ms do Bot 24/7 da Nuvem em
+ *       `/encryptos_v5/telegram_cloud_state`), ou em `LOCAL_CLOSED_CANDLE` recebendo exclusivamente
+ *       sinais validados na última vela fechada (`length - 2`) pelo `EncryptosAutoLoop`.
+ *  2. FIM DA VIOLINADA NO 0x0 CURTO (+5% ROE = +0,50% SPOT):
+ *     - Substitui o antigo preset fixo (`10x` + `0x0` em `+0,50%` Spot) pela Alavancagem Adaptativa
+ *       pelo Stop Anti-Violino (`2x–12x`) + Escada de 4 Degraus pós-0,15% de custos:
+ *       • Degrau 1 (+1,50% Spot): realiza 25% + trava 0x0 real (+0,18% Spot coberto);
+ *       • Degrau 2 (+4,50% Spot): sobe stop para +1,60% Spot;
+ *       • Degrau 3 (+6,50% Spot): realiza +15% + trava piso em +3,00% Spot;
+ *       • Degrau 4 (>= +14,0% Spot): 60% livre em Surf sem teto.
+ *  3. ATUALIZAÇÃO DE ROE EM 0ms + EXPORTAÇÃO .CSV COMPLETA (ABERTAS + FECHADAS):
+ *     - Conectado ao stream global `eq:live-tickers-0ms` e `eq:cloud-bot-state` do Passo 1.
  */
-(function (root) {
+(function (root, factory) {
+  'use strict';
+  var api = factory(root);
+  if (typeof module === 'object' && module && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.EncryptosPaperBotLive = api;
+  }
+  if (typeof window !== 'undefined') {
+    window.EncryptosPaperBotLive = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
   'use strict';
 
-  if (root.EncryptosPaperTelegram) return;
+  var VERSION = '3.1.0';
+  var STORE_KEY = 'eq5_unified_paperbot_v31';
+  var RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
+  var CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
+  var DEFAULT_DB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+  var STYLE_ID = 'eq-paperbot-unified-style-v31';
+  var ROUNDTRIP_COST_PCT = 0.15;
 
-  const CFG_KEY = 'eq5_telegram_paperbot_cfg_v1';
-  const STATE_KEY = 'eq5_paperbot_live_positions_v1';
-  const LEGACY_STATE_KEY = 'eq5_risk_paperbot_state_v1';
-  const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
-  const COST_PCT = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
-
-  const DEFAULT_CFG = {
-    enabled: true,
-    autoFromLoop: true,
-    autoFromPending4d: true,
-    mode: 'PRESET_10X', // 'PRESET_10X' | 'GUARDIAN_05'
-    capital: 1000,
-    marginUsd: 50,
-    leverage: 10,
-    riskPct: 0.5,
-    maxLevCap: 3.0,
-    beTriggerRoePct: 5.0,
-    minOiTrend: 5.5,
-    requireOosPositive: true,
-    minBacktestTrades: 2,
-    maxDailyDdPct: 1.5,
-    maxTradesShift: 3,
-    cooldownMin: 45,
-    autoTightenVacuum: true,
-    tgEnabled: false,
-    botToken: '',
-    chatId: '',
-    notifyEntry: true,
-    notifyBe: true,
-    notifyVacuum: true,
-    notifyClose: true
+  var LADDER = {
+    step1MfeSpot: 1.50,
+    step1PartialFrac: 0.25,
+    step1LockSpot: 0.18,
+    step2MfeSpot: 4.50,
+    step2LockSpot: 1.60,
+    step3MfeSpot: 6.50,
+    step3PartialFrac: 0.15,
+    step3LockSpot: 3.00,
+    step4MegaSpot: 14.0
   };
 
-  function safeRead(key, fb) {
-    try { const r = root.localStorage.getItem(key); return r ? JSON.parse(r) : fb; } catch (_) { return fb; }
-  }
-  function safeWrite(key, val) {
-    try { root.localStorage.setItem(key, JSON.stringify(val)); return true; } catch (_) { return false; }
-  }
+  var state = {
+    booted: false,
+    mode: 'CLOUD_MIRROR', // 'CLOUD_MIRROR' (Espelho Bot 24/7 Nuvem) | 'LOCAL_CLOSED_CANDLE'
+    livePrices: {},
+    cloudWatching: {},
+    cloudHistory: [],
+    cloudBotPaused: false,
+    localData: loadLocalData()
+  };
 
-  const cfg = Object.assign({}, DEFAULT_CFG, safeRead(CFG_KEY, {}) || {});
-  const runtime = Object.assign({
-    equity: Number(cfg.capital) || 1000,
-    dayKey: new Date().toISOString().slice(0, 10),
-    dayStartEquity: Number(cfg.capital) || 1000,
-    tradesToday: 0,
-    consecutiveLosses: 0,
-    pauseUntilTs: 0,
-    lastPendingTs: 0,
-    cooldownMap: {},
-    sentAlerts: {},
-    openPositions: [],
-    journal: []
-  }, safeRead(STATE_KEY, {}) || {});
-
-  let ws = null;
-  let wsKey = '';
-  const livePrices = {};
-  let latestCoins = {};
-
-  function saveAll() {
-    safeWrite(CFG_KEY, cfg);
-    safeWrite(STATE_KEY, runtime);
+  /* =========================================================================
+   * 1. UTILITÁRIOS PUROS (SAFARI iOS SAFE, ZERO ALERT/CONFIRM/PROMPT)
+   * ========================================================================= */
+  function safeLsGet(key, fallback) {
     try {
-      const leg = safeRead(LEGACY_STATE_KEY, {}) || {};
-      leg.equity = Number(runtime.equity.toFixed(2));
-      leg.openPositions = runtime.openPositions;
-      leg.journal = runtime.journal.slice(0, 250);
-      leg.updatedAt = Date.now();
-      safeWrite(LEGACY_STATE_KEY, leg);
+      if (typeof localStorage !== 'undefined') {
+        var raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      }
     } catch (_) {}
-    updateHeaderBadge();
+    return fallback;
   }
 
-  function resetDayIfNeeded() {
-    const today = new Date().toISOString().slice(0, 10);
-    if (runtime.dayKey !== today) {
-      runtime.dayKey = today;
-      runtime.dayStartEquity = runtime.equity;
-      runtime.tradesToday = 0;
-      runtime.consecutiveLosses = 0;
-    }
+  function safeLsSet(key, val) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, JSON.stringify(val));
+      }
+    } catch (_) {}
   }
 
-  function fmtPrice(p) {
-    const n = Number(p);
-    if (!Number.isFinite(n) || n <= 0) return '--';
-    if (n >= 1000) return n.toFixed(2);
-    if (n >= 10) return n.toFixed(3);
-    if (n >= 1) return n.toFixed(4);
-    return n.toFixed(5);
+  function normSym(raw) {
+    var s = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!s) return '';
+    return /(USDT|USDC|BUSD|FDUSD)$/.test(s) ? s : (s + 'USDT');
   }
 
-  function fmtSigned(n, d = 2, suf = '%') {
-    const v = Number(n) || 0;
-    return `${v >= 0 ? '+' : ''}${v.toFixed(d)}${suf}`;
+  function num(v, fb) {
+    var d = fb === undefined ? 0 : fb;
+    var p = parseFloat(v);
+    return Number.isFinite(p) ? p : d;
+  }
+
+  function clamp(v, lo, hi) {
+    var n = Number(v);
+    return !Number.isFinite(n) ? lo : (n < lo ? lo : (n > hi ? hi : n));
   }
 
   function esc(s) {
-    return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c;
+    });
   }
 
-  function notifyToast(msg, tone) {
-    if (typeof root.showToast === 'function' && root.showToast !== notifyToast) {
-      try { root.showToast(msg, tone || 'info'); return; } catch (_) {}
-    }
-    let el = document.getElementById('eq-ptg-toast');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'eq-ptg-toast';
-      el.style.cssText = 'position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));right:16px;z-index:99999;max-width:340px;padding:10px 14px;border-radius:12px;font:700 12px Inter,system-ui,sans-serif;border:1px solid #32323b;background:#0c0c0e;color:#f4f4f5;box-shadow:0 12px 30px rgba(0,0,0,.7);transition:opacity .2s';
-      document.body.appendChild(el);
-    }
-    el.style.borderColor = tone === 'bad' ? '#ff1e42' : (tone === 'warn' ? '#f97316' : '#00ff88');
-    el.textContent = msg;
-    el.style.opacity = '1';
-    clearTimeout(el.__t);
-    el.__t = setTimeout(() => { el.style.opacity = '0'; }, 3800);
+  function fmtPx(p) {
+    var n = Number(p);
+    if (!Number.isFinite(n) || n <= 0) return '--';
+    if (n >= 10000) return n.toFixed(1);
+    if (n >= 100) return n.toFixed(2);
+    if (n >= 1) return n.toFixed(4);
+    if (n >= 0.01) return n.toFixed(5);
+    return n.toFixed(6);
   }
 
-  /* 1. TELEGRAM BOT API (POST + FALLBACK GET + AUTO CHAT ID) */
-  async function sendTelegram(htmlText, dedupeKey) {
-    if (!cfg.tgEnabled || !cfg.botToken || !cfg.chatId) return { ok: false, reason: 'disabled' };
-    if (dedupeKey && runtime.sentAlerts[dedupeKey] && (Date.now() - runtime.sentAlerts[dedupeKey] < 180000)) {
-      return { ok: false, reason: 'deduped' };
+  function fmtSign(v, dec, suf) {
+    var n = num(v, 0);
+    return (n >= 0 ? '+' : '') + n.toFixed(dec === undefined ? 1 : dec) + (suf || '');
+  }
+
+  function loadLocalData() {
+    var saved = safeLsGet(STORE_KEY, null);
+    if (saved && typeof saved === 'object') {
+      return {
+        mode: saved.mode === 'LOCAL_CLOSED_CANDLE' ? 'LOCAL_CLOSED_CANDLE' : 'CLOUD_MIRROR',
+        baseBankUsd: Math.max(50, num(saved.baseBankUsd, 1000)),
+        marginPerTradeUsd: Math.max(10, num(saved.marginPerTradeUsd, 100)),
+        positions: Array.isArray(saved.positions) ? saved.positions : [],
+        history: Array.isArray(saved.history) ? saved.history : []
+      };
     }
-    if (dedupeKey) runtime.sentAlerts[dedupeKey] = Date.now();
+    return {
+      mode: 'CLOUD_MIRROR',
+      baseBankUsd: 1000,
+      marginPerTradeUsd: 100,
+      positions: [],
+      history: []
+    };
+  }
 
-    const token = String(cfg.botToken).trim();
-    const chatId = String(cfg.chatId).trim();
-    const base = `https://api.telegram.org/bot${token}/sendMessage`;
+  function saveLocalData() {
+    state.localData.mode = state.mode;
+    safeLsSet(STORE_KEY, state.localData);
+  }
 
+  function buildFbUrl(nodePath) {
+    var cfg = safeLsGet(CLOUD_CFG_KEY, {}) || {};
+    var url = String(cfg.dbUrl || cfg.url || DEFAULT_DB_URL).trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(url)) {
+      url = DEFAULT_DB_URL;
+    }
+    var sec = String(cfg.authSecret || cfg.secret || '').trim();
+    return url + '/encryptos_v5/' + String(nodePath || '').replace(/^\/+/, '') + '.json' + (sec ? ('?auth=' + encodeURIComponent(sec)) : '');
+  }
+
+  async function patchCloudBotConfig(patch) {
     try {
-      const r1 = await fetch(base, {
-        method: 'POST',
+      var res = await fetch(buildFbUrl('telegram_cloud_config'), {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: htmlText, parse_mode: 'HTML', disable_web_page_preview: true })
+        body: JSON.stringify(Object.assign({}, patch, { updatedAt: Date.now() }))
       });
-      const d1 = await r1.json().catch(() => ({}));
-      if (r1.ok && d1.ok) return { ok: true };
-    } catch (_) {}
-
-    try {
-      const q = `chat_id=${encodeURIComponent(chatId)}&parse_mode=HTML&disable_web_page_preview=true&text=${encodeURIComponent(htmlText)}`;
-      const r2 = await fetch(`${base}?${q}`);
-      const d2 = await r2.json().catch(() => ({}));
-      return { ok: Boolean(r2.ok && d2.ok) };
-    } catch (err) {
-      return { ok: false, reason: err?.message || 'network' };
+      return res.ok;
+    } catch (_) {
+      return false;
     }
   }
 
-  async function discoverTelegramChatId(rawToken) {
-    const token = String(rawToken || cfg.botToken || '').trim();
-    if (!token) return { ok: false, msg: 'Cole primeiro o Bot Token do @BotFather.' };
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=10`);
-      const data = await res.json();
-      if (!data.ok || !Array.isArray(data.result) || !data.result.length) {
-        return { ok: false, msg: 'Abra seu bot no Telegram, envie /start e toque novamente.' };
-      }
-      for (let i = data.result.length - 1; i >= 0; i--) {
-        const u = data.result[i];
-        const chat = u?.message?.chat || u?.channel_post?.chat || u?.my_chat_member?.chat;
-        if (chat && chat.id) return { ok: true, chatId: String(chat.id), title: chat.username || chat.first_name || 'Chat' };
-      }
-      return { ok: false, msg: 'Envie /start para o bot no Telegram e tente de novo.' };
-    } catch (err) {
-      return { ok: false, msg: `Falha de rede: ${err?.message || 'erro'}` };
-    }
+  /* =========================================================================
+   * 2. GESTÃO DA ESCADA DE 4 DEGRAUS (ZERO VIOLINADA EM +0,50% SPOT!)
+   * ========================================================================= */
+  function hasOpenPosition(rawSym) {
+    var sym = normSym(rawSym);
+    if (state.cloudWatching && state.cloudWatching[sym]) return true;
+    return state.localData.positions.some(function (p) { return normSym(p.symbol) === sym; });
   }
 
-  /* 2. GUARDIÃO DETERMINÍSTICO & DIMENSIONAMENTO PÓS-CUSTOS (0.15%) */
-  function checkGuardrails(sym, meta, isManual) {
-    resetDayIfNeeded();
-    if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado' };
-    if (!sym) return { ok: false, reason: 'Símbolo inválido' };
-    if (runtime.openPositions.some((p) => p.symbol === sym)) return { ok: false, reason: `${sym} já aberta` };
-
-    if (!isManual) {
-      if (runtime.pauseUntilTs > Date.now()) {
-        return { ok: false, reason: `Pausa disciplinar (${Math.ceil((runtime.pauseUntilTs - Date.now()) / 60000)}m)` };
+  function checkDeterministicDisjuntores() {
+    var riskObj = safeLsGet(RISK_STORE_KEY, null);
+    if (riskObj && riskObj.risk) {
+      if (num(riskObj.risk.dailyPnlPct, 0) <= -Math.abs(num(riskObj.risk.maxDailyDdPct, 1.5))) {
+        return { ok: false, reason: 'DISJUNTOR_DIARIO_-1.5%' };
       }
-      const ddPct = ((runtime.equity - runtime.dayStartEquity) / Math.max(1, runtime.dayStartEquity)) * 100;
-      if (ddPct <= -Math.abs(Number(cfg.maxDailyDdPct) || 1.5)) return { ok: false, reason: `Disjuntor diário (${ddPct.toFixed(2)}%)` };
-      if (runtime.tradesToday >= (Number(cfg.maxTradesShift) || 3)) return { ok: false, reason: 'Limite de trades do turno' };
-      if (Date.now() - (runtime.cooldownMap[sym] || 0) < (Number(cfg.cooldownMin) || 45) * 60000) return { ok: false, reason: 'Cooldown ativo' };
-
-      const oiVal = Number(meta?.oiTrend);
-      if (Number(cfg.minOiTrend) > 0 && Number.isFinite(oiVal) && oiVal < Number(cfg.minOiTrend)) {
-        return { ok: false, reason: `OI_Trend ${oiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
+      if (num(riskObj.risk.consecLosses, 0) >= num(riskObj.risk.maxConsecLosses, 2)) {
+        return { ok: false, reason: 'TRAVA_2_STOPS_SEGUIDOS' };
       }
-      if (cfg.requireOosPositive) {
-        if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 2)) {
-          return { ok: false, reason: 'Veto 1 trade isolado' };
-        }
-        if (Number.isFinite(Number(meta?.oosPct)) && Number(meta.oosPct) <= 0) {
-          return { ok: false, reason: 'Veto OOS não-positivo' };
-        }
-      }
-      if (Number.isFinite(Number(meta?.mlProb)) && Number(meta.mlProb) <= 42) return { ok: false, reason: 'Veto ML Trap' };
+    }
+    if (state.localData.positions.length >= 4) {
+      return { ok: false, reason: 'LIMITE_4_ABERTAS' };
     }
     return { ok: true };
   }
 
-  function computeSizing(entry, stop, customLev) {
-    const eq = Math.max(10, Number(runtime.equity) || Number(cfg.capital) || 1000);
-    const unitRisk = Math.abs(entry - stop) + entry * COST_PCT;
-    if (cfg.mode === 'GUARDIAN_05') {
-      const riskUsd = eq * ((Number(cfg.riskPct) || 0.5) / 100);
-      const rawQty = unitRisk > 0 ? (riskUsd / unitRisk) : 0;
-      const maxQty = (eq * (Number(cfg.maxLevCap) || 3.0)) / entry;
-      const qty = Math.max(0, Math.min(rawQty, maxQty));
-      const lev = Math.max(1, Math.min(20, Number(customLev) || 3));
-      return { qty, notional: qty * entry, marginUsd: (qty * entry) / lev, leverage: lev };
+  /**
+   * Abre posição local APENAS quando vier de um sinal auditado na última vela fechada (`length - 2`).
+   */
+  function openValidatedSignal(sig) {
+    if (!sig || !sig.triggered || !sig.closedCandleTime) {
+      return { ok: false, reason: 'REJEITADO_SEM_VELA_FECHADA' };
     }
-    const lev = Math.max(1, Math.min(50, Number(customLev) || Number(cfg.leverage) || 10));
-    const marginUsd = Math.min(eq * 0.5, Math.max(5, Number(cfg.marginUsd) || 50));
-    const notional = marginUsd * lev;
-    return { qty: notional / entry, notional, marginUsd, leverage: lev };
-  }
+    var sym = normSym(sig.symbol);
+    if (hasOpenPosition(sym)) {
+      return { ok: false, reason: 'JA_ABERTA_' + sym };
+    }
+    var guard = checkDeterministicDisjuntores();
+    if (!guard.ok) return guard;
 
-  function openPaperPosition(rawOrder, opts) {
-    const options = opts || {};
-    const symbol = String(rawOrder?.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const sideRaw = String(rawOrder?.side || 'LONG').toUpperCase();
-    const side = (sideRaw === 'SHORT' || sideRaw === 'SELL') ? 'SHORT' : 'LONG';
-    const entry = Number(rawOrder?.entry || rawOrder?.price || livePrices[symbol]);
-    if (!symbol || !Number.isFinite(entry) || entry <= 0) return { ok: false, reason: 'Entrada ausente' };
-
-    const snap = latestCoins[symbol] || {};
-    const oiTrend = rawOrder?.oiTrend ?? rawOrder?.oi_trend ?? snap['oi_trend:5m'] ?? snap.oi_trend;
-    const guard = checkGuardrails(symbol, {
-      oiTrend: Number.isFinite(Number(oiTrend)) ? Number(oiTrend) : undefined,
-      trades: rawOrder?.stats?.totalExec ?? rawOrder?.trades,
-      oosPct: rawOrder?.stats?.oosNetPct ?? rawOrder?.oosPct,
-      mlProb: rawOrder?.mlProb
-    }, Boolean(options.manual));
-
-    if (!guard.ok) {
-      if (options.manual) notifyToast(`🛑 ${guard.reason}`, 'warn');
-      return guard;
+    var entry = num(sig.entry, 0);
+    var stop = num(sig.stop, 0);
+    if (!(entry > 0) || !(stop > 0)) {
+      return { ok: false, reason: 'PRECO_INVALIDO' };
     }
 
-    const lev = Number(rawOrder?.leverage) || Number(cfg.leverage) || 10;
-    const defDist = cfg.mode === 'PRESET_10X' ? (entry * (0.985 / lev)) : (entry * 0.015);
-    let stop = Number(rawOrder?.stop);
-    if (!Number.isFinite(stop) || stop <= 0 || (side === 'LONG' && stop >= entry) || (side === 'SHORT' && stop <= entry)) {
-      stop = side === 'LONG' ? (entry - defDist) : (entry + defDist);
-    }
-
-    const rDist = Math.abs(entry - stop);
-    const liq1 = Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : (side === 'LONG' ? entry + rDist * 1.4 : entry - rDist * 1.4);
-    const liq2 = Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : (side === 'LONG' ? entry + rDist * 2.6 : entry - rDist * 2.6);
-    const target = Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : (side === 'LONG' ? entry + rDist * 4.5 : entry - rDist * 4.5);
-
-    const sz = computeSizing(entry, stop, lev);
-    if (sz.qty <= 0) return { ok: false, reason: 'Lote zero' };
-
-    const pos = {
-      id: `PB_${symbol}_${Date.now()}`,
-      symbol,
-      tf: String(rawOrder?.tf || '15m'),
-      side,
-      entry,
-      stop,
-      liq1,
-      liq2,
-      target,
-      qtyInitial: sz.qty,
-      qtyOpen: sz.qty,
-      notionalInitial: sz.notional,
-      marginUsd: sz.marginUsd,
-      leverage: sz.leverage,
-      beTriggerRoePct: Number(rawOrder?.beTriggerPct ?? cfg.beTriggerRoePct ?? 5),
-      beLocked: false,
-      hitLiq1: false,
-      hitLiq2: false,
-      vacuumWarned: false,
-      realizedUsd: 0,
+    var pos = {
+      id: 'PBL_' + sym + '_' + sig.closedCandleTime,
+      symbol: sym,
+      tf: sig.tf || '15m',
+      side: String(sig.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG',
+      subBotId: sig.subBotId || 'G7',
+      leverage: clamp(num(sig.leverage, 8), 2, 15),
+      entry: entry,
       lastPrice: entry,
-      maxFavorablePct: 0,
-      strategyName: String(rawOrder?.strategyName || rawOrder?.strategy?.name || options.source || 'Sincronia 6 Pilares'),
-      oiTrend: Number.isFinite(Number(oiTrend)) ? Number(oiTrend) : null,
+      peakPrice: entry,
+      stop: stop,
+      initialStop: stop,
+      beTriggerSpotPct: Math.max(LADDER.step1MfeSpot, num(sig.beTriggerSpotPct, 1.50)),
+      target: num(sig.target, entry * (sig.side === 'SHORT' ? 0.85 : 1.15)),
+      marginUsd: state.localData.marginPerTradeUsd,
+      remFrac: 1.0,
+      realizedSpotPct: 0,
+      mfePct: 0,
+      maePct: 0,
+      stepLevel: 0,
+      beLocked: false,
+      closedCandleTime: sig.closedCandleTime,
+      strategyName: sig.strategyName || 'Vela Fechada',
       openedAt: Date.now()
     };
 
-    runtime.openPositions.unshift(pos);
-    runtime.tradesToday += 1;
-    runtime.cooldownMap[symbol] = Date.now();
-    livePrices[symbol] = entry;
-    saveAll();
-    ensureLiveStreams();
-    renderModalBodyIfOpen();
-
-    notifyToast(`🚀 Paper Bot: ${side} ${symbol} (${pos.leverage}x)`, 'ok');
-    root.dispatchEvent(new CustomEvent('eq5:paperbot-opened', { detail: pos }));
-
-    if (cfg.notifyEntry) {
-      const oiTxt = pos.oiTrend !== null ? ` • OI_Trend: <b>${fmtSigned(pos.oiTrend, 2, '')}</b>` : '';
-      sendTelegram([
-        `🟢 <b>NOVA ENTRADA PAPER BOT (${pos.side} ${pos.leverage}x)</b>`,
-        `🪙 Ativo: <b>${pos.symbol}</b> (${pos.tf.toUpperCase()})`,
-        `📐 Molde: <i>${esc(pos.strategyName)}</i>`,
-        `🎯 Entrada: <code>$${fmtPrice(pos.entry)}</code> | 🛑 Stop: <code>$${fmtPrice(pos.stop)}</code>`,
-        `🛡️ Liq 1 (0x0): <code>$${fmtPrice(pos.liq1)}</code> | 🧲 Liq 2: <code>$${fmtPrice(pos.liq2)}</code>`,
-        `🌊 Surf Máx: <code>$${fmtPrice(pos.target)}</code>`,
-        `💼 Margem: <b>$${pos.marginUsd.toFixed(2)}</b> (Nocional $${pos.notionalInitial.toFixed(2)})${oiTxt}`
-      ].join('\n'), `OPEN_${pos.symbol}_${pos.side}`);
-    }
+    state.localData.positions.unshift(pos);
+    saveLocalData();
+    renderWidget();
     return { ok: true, position: pos };
   }
 
-  /* 3. GESTÃO TICK A TICK + VÁCUO DE LIQUIDEZ (15s eAssets) */
-  function calcLegNetUsd(side, entry, exitPx, qty) {
-    const gross = side === 'LONG' ? (exitPx - entry) * qty : (entry - exitPx) * qty;
-    return gross - (((entry + exitPx) * 0.5) * qty * COST_PCT);
+  function closeLocalPosition(posId, customExitPx, reason) {
+    var idx = state.localData.positions.findIndex(function (p) { return p.id === posId || p.symbol === posId; });
+    if (idx === -1) return;
+    var p = state.localData.positions.splice(idx, 1)[0];
+    var exitPx = num(customExitPx, p.lastPrice || p.entry);
+    var dir = p.side === 'SHORT' ? -1 : 1;
+
+    var remMoveSpotPct = (((exitPx - p.entry) * dir) / p.entry) * 100;
+    var totalNetSpotPct = Number((p.realizedSpotPct + remMoveSpotPct * p.remFrac - ROUNDTRIP_COST_PCT).toFixed(2));
+    var roePct = Number((totalNetSpotPct * p.leverage).toFixed(1));
+    var pnlUsd = Number(((p.marginUsd * roePct) / 100).toFixed(2));
+
+    state.localData.history.unshift({
+      id: p.id,
+      symbol: p.symbol,
+      tf: p.tf,
+      side: p.side,
+      leverage: p.leverage,
+      entry: p.entry,
+      exit: exitPx,
+      stop: p.stop,
+      mfePct: p.mfePct,
+      stepLevel: p.stepLevel,
+      beLocked: p.beLocked,
+      roePct: roePct,
+      pnlUsd: pnlUsd,
+      reason: reason || 'Encerramento Manual',
+      closedAt: Date.now()
+    });
+    if (state.localData.history.length > 200) state.localData.history.length = 200;
+
+    /* Atualiza contadores de disjuntor no Guardião compartilhado */
+    var riskObj = safeLsGet(RISK_STORE_KEY, null);
+    if (riskObj && riskObj.risk) {
+      riskObj.risk.dailyPnlUsd = Number((num(riskObj.risk.dailyPnlUsd, 0) + pnlUsd).toFixed(2));
+      var baseCap = Math.max(50, num(riskObj.risk.baseCapital, 10000));
+      riskObj.risk.dailyPnlPct = Number(((riskObj.risk.dailyPnlUsd / baseCap) * 100).toFixed(2));
+      if (roePct <= -3.0) riskObj.risk.consecLosses = num(riskObj.risk.consecLosses, 0) + 1;
+      else if (roePct >= 3.0) riskObj.risk.consecLosses = 0;
+      safeLsSet(RISK_STORE_KEY, riskObj);
+    }
+
+    saveLocalData();
+    renderWidget();
   }
 
-  function evaluatePositionTick(pos, price) {
-    if (!Number.isFinite(price) || price <= 0) return;
-    pos.lastPrice = price;
-    const rawMovePct = pos.side === 'LONG' ? ((price - pos.entry) / pos.entry) * 100 : ((pos.entry - price) / pos.entry) * 100;
-    const roePct = rawMovePct * pos.leverage;
-    if (rawMovePct > pos.maxFavorablePct) pos.maxFavorablePct = rawMovePct;
+  function stepLocalPositionsOnPrices(pricesBatch) {
+    if (!state.localData.positions.length || !pricesBatch) return;
+    var toClose = [];
+    var changed = false;
 
-    if ((pos.side === 'LONG' && price <= pos.stop) || (pos.side === 'SHORT' && price >= pos.stop)) {
-      closePaperPosition(pos.id, price, pos.beLocked ? '🛡️ STOP 0x0 / ESCADA' : '🛑 STOP LOSS');
-      return;
-    }
+    for (var i = 0; i < state.localData.positions.length; i++) {
+      var p = state.localData.positions[i];
+      var px = num(pricesBatch[p.symbol], 0);
+      if (!(px > 0)) continue;
 
-    if (!pos.beLocked && pos.beTriggerRoePct > 0 && roePct >= pos.beTriggerRoePct) {
-      pos.beLocked = true;
-      const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
-      if ((pos.side === 'LONG' && bePx > pos.stop) || (pos.side === 'SHORT' && bePx < pos.stop)) pos.stop = bePx;
-      saveAll();
-      if (cfg.notifyBe) {
-        sendTelegram([
-          `🛡️ <b>0x0 TRAVADO PÓS-CUSTOS — ${pos.symbol}</b>`,
-          `📈 ROE bateu <b>${fmtSigned(roePct, 1, '%')}</b> @ <code>$${fmtPrice(price)}</code>`,
-          `🔒 Stop protegido em <code>$${fmtPrice(pos.stop)}</code> (0,15% coberto)`
-        ].join('\n'), `BE_${pos.id}`);
+      p.lastPrice = px;
+      var dir = p.side === 'SHORT' ? -1 : 1;
+      var spotMovePct = (((px - p.entry) * dir) / p.entry) * 100;
+
+      if (spotMovePct > p.mfePct) {
+        p.mfePct = Number(spotMovePct.toFixed(2));
+        p.peakPrice = px;
+      }
+      if (p.stepLevel === 0 && -spotMovePct > p.maePct) {
+        p.maePct = Number((-spotMovePct).toFixed(2));
+      }
+
+      /* 1. Verifica Stop / Piso da Escada */
+      if (dir === 1 ? (px <= p.stop) : (px >= p.stop)) {
+        var rsn = p.stepLevel >= 3 ? 'Escada D3 (+3.0% Spot Travado)'
+          : (p.stepLevel === 2 ? 'Escada D2 (+1.6% Spot Travado)'
+            : (p.stepLevel === 1 ? '0x0 Pós-Parcial 25%' : 'Stop Anti-Violino'));
+        toClose.push({ id: p.id, px: p.stop, reason: rsn });
+        continue;
+      }
+
+      /* 2. Degrau 1 (+1,50% Spot): Parcial 25% + Trava 0x0 Real (+0,18% Spot) */
+      if (p.stepLevel < 1 && spotMovePct >= p.beTriggerSpotPct) {
+        p.realizedSpotPct = Number((p.realizedSpotPct + spotMovePct * LADDER.step1PartialFrac).toFixed(4));
+        p.remFrac = Number((p.remFrac - LADDER.step1PartialFrac).toFixed(4));
+        var lock1 = p.entry * (1 + dir * (LADDER.step1LockSpot / 100));
+        p.stop = dir === 1 ? Math.max(p.stop, lock1) : Math.min(p.stop, lock1);
+        p.stepLevel = 1;
+        p.beLocked = true;
+        changed = true;
+      }
+
+      /* 3. Degrau 2 (+4,50% Spot): Trava +1,60% Spot */
+      if (p.stepLevel < 2 && spotMovePct >= LADDER.step2MfeSpot) {
+        var lock2 = p.entry * (1 + dir * (LADDER.step2LockSpot / 100));
+        p.stop = dir === 1 ? Math.max(p.stop, lock2) : Math.min(p.stop, lock2);
+        p.stepLevel = 2;
+        changed = true;
+      }
+
+      /* 4. Degrau 3 (+6,50% Spot): +15% Parcial + Piso +3,00% Spot */
+      if (p.stepLevel < 3 && spotMovePct >= LADDER.step3MfeSpot) {
+        p.realizedSpotPct = Number((p.realizedSpotPct + spotMovePct * LADDER.step3PartialFrac).toFixed(4));
+        p.remFrac = Number((p.remFrac - LADDER.step3PartialFrac).toFixed(4));
+        var lock3 = p.entry * (1 + dir * (LADDER.step3LockSpot / 100));
+        p.stop = dir === 1 ? Math.max(p.stop, lock3) : Math.min(p.stop, lock3);
+        p.stepLevel = 3;
+        changed = true;
+      }
+
+      /* 5. Degrau 4 (>= +14% Spot): Trailing de 2,8% abaixo do pico para os 60% finais */
+      if (p.mfePct >= LADDER.step4MegaSpot) {
+        p.stepLevel = 4;
+        var trailPx = p.peakPrice * (1 - dir * 0.028);
+        if (dir === 1 ? (trailPx > p.stop) : (trailPx < p.stop)) {
+          p.stop = trailPx;
+          changed = true;
+        }
+      }
+
+      /* 6. Alvo Máximo se definido */
+      if (p.target > 0 && (dir === 1 ? (px >= p.target) : (px <= p.target))) {
+        toClose.push({ id: p.id, px: p.target, reason: 'Alvo Surf Atingido' });
       }
     }
 
-    if (!pos.hitLiq1 && ((pos.side === 'LONG' && price >= pos.liq1) || (pos.side === 'SHORT' && price <= pos.liq1))) {
-      pos.hitLiq1 = true;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * 0.25);
-      const net = calcLegNetUsd(pos.side, pos.entry, price, q);
-      pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
-      pos.realizedUsd += net;
-      runtime.equity += net;
-      pos.beLocked = true;
-      const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
-      if ((pos.side === 'LONG' && bePx > pos.stop) || (pos.side === 'SHORT' && bePx < pos.stop)) pos.stop = bePx;
-      saveAll();
-      if (cfg.notifyBe) {
-        sendTelegram(`🧲 <b>PARCIAL LIQ 1 (25%) + 0x0 — ${pos.symbol}</b>\n💵 Realizado: <b>${fmtSigned(net, 2, ' USD')}</b> | Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L1_${pos.id}`);
-      }
+    for (var k = 0; k < toClose.length; k++) {
+      closeLocalPosition(toClose[k].id, toClose[k].px, toClose[k].reason);
     }
-
-    if (!pos.hitLiq2 && pos.qtyOpen > 0 && ((pos.side === 'LONG' && price >= pos.liq2) || (pos.side === 'SHORT' && price <= pos.liq2))) {
-      pos.hitLiq2 = true;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * 0.25);
-      const net = calcLegNetUsd(pos.side, pos.entry, price, q);
-      pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
-      pos.realizedUsd += net;
-      runtime.equity += net;
-      if ((pos.side === 'LONG' && pos.liq1 > pos.stop) || (pos.side === 'SHORT' && pos.liq1 < pos.stop)) pos.stop = pos.liq1;
-      saveAll();
-      if (cfg.notifyBe) {
-        sendTelegram(`🪜 <b>PARCIAL LIQ 2 (25%) + STOP ESCADA — ${pos.symbol}</b>\n💵 Acumulado: <b>${fmtSigned(pos.realizedUsd, 2, ' USD')}</b> | Novo Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L2_${pos.id}`);
-      }
-    }
-
-    if (pos.qtyOpen > 0 && ((pos.side === 'LONG' && price >= pos.target) || (pos.side === 'SHORT' && price <= pos.target))) {
-      closePaperPosition(pos.id, price, '🌊 ALVO SURF MÁXIMO');
+    if (changed) {
+      saveLocalData();
+      renderWidget();
     }
   }
 
-  function auditLiveVacuumFromEassets() {
-    runtime.openPositions.forEach((pos) => {
-      if (pos.vacuumWarned) return;
-      const c = latestCoins[pos.symbol];
-      const px = livePrices[pos.symbol] || pos.lastPrice;
-      if (!c || !px) return;
-      const movePct = pos.side === 'LONG' ? ((px - pos.entry) / pos.entry) * 100 : ((pos.entry - px) / pos.entry) * 100;
-      if (movePct < 1.2) return;
+  /* =========================================================================
+   * 3. CÁLCULO DE MÉTRICAS AO VIVO (0ms) & EXPORTAÇÃO .CSV COMPLETA
+   * ========================================================================= */
+  function computePositionDisplay(rawPos, isCloud) {
+    var sym = normSym(rawPos.symbol);
+    var entry = Math.max(1e-12, num(rawPos.entry, 1));
+    var curPx = state.livePrices[sym] || num(rawPos.lastPrice, entry);
+    var lev = Math.max(1, num(rawPos.leverage, 8));
+    var side = String(rawPos.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+    var dir = side === 'SHORT' ? -1 : 1;
 
-      const rsi5 = Number(c['rsi:5m'] ?? c.rsi);
-      const oi5 = Number(c['oi_trend:5m'] ?? c.oi_trend);
-      const lsr5 = Number(c['lsr_trend:5m'] ?? c.lsr_trend);
-      const isLongVac = pos.side === 'LONG' && rsi5 >= 74 && oi5 <= 0 && lsr5 > 0;
-      const isShortVac = pos.side === 'SHORT' && rsi5 <= 26 && oi5 <= 0 && lsr5 < 0;
+    var curSpotPct = (((curPx - entry) * dir) / entry) * 100;
+    var remFrac = rawPos.remFrac != null ? num(rawPos.remFrac, 1) : (rawPos.partialDone ? 0.75 : 1);
+    var realizedSpot = num(rawPos.realizedSpotPct, 0);
+    var netSpotPct = realizedSpot + curSpotPct * remFrac - ROUNDTRIP_COST_PCT;
+    var roePct = Number((netSpotPct * lev).toFixed(1));
+    var mfe = Math.max(num(rawPos.mfePct, 0), curSpotPct);
 
-      if (isLongVac || isShortVac) {
-        pos.vacuumWarned = true;
-        if (cfg.autoTightenVacuum) {
-          const lockPx = pos.side === 'LONG' ? pos.entry + (px - pos.entry) * 0.68 : pos.entry - (pos.entry - px) * 0.68;
-          if ((pos.side === 'LONG' && lockPx > pos.stop) || (pos.side === 'SHORT' && lockPx < pos.stop)) {
-            pos.stop = lockPx;
-            pos.beLocked = true;
-          }
-        }
-        saveAll();
-        if (cfg.notifyVacuum) {
-          sendTelegram([
-            `⚠️ <b>VÁCUO DE LIQUIDEZ / EXAUSTÃO — ${pos.symbol}</b>`,
-            `📊 RSI 5m: <b>${rsi5.toFixed(1)}</b> • OI_Trend parou (<b>${oi5.toFixed(2)}</b>) • Varejo entrando contra`,
-            `🔒 Stop apertado em escada para <code>$${fmtPrice(pos.stop)}</code>`
-          ].join('\n'), `VAC_${pos.id}`);
-        }
-      }
+    var step = num(rawPos.stepLevel, 0);
+    if (step === 0) {
+      if (mfe >= 14.0) step = 4;
+      else if (mfe >= 6.5) step = 3;
+      else if (mfe >= 4.5) step = 2;
+      else if (rawPos.beLocked || mfe >= 1.5) step = 1;
+    }
+
+    var stepLabels = [
+      'D0 • Stop Anti-Violino',
+      'D1 • 25% + 0x0 (+0,18%)',
+      'D2 • Lucro +1,6% Travado',
+      'D3 • 40% Bolso + Piso +3%',
+      'D4 • Surf 60% Livre'
+    ];
+
+    return {
+      id: rawPos.id || sym,
+      symbol: sym,
+      isCloud: Boolean(isCloud),
+      side: side,
+      leverage: lev,
+      entry: entry,
+      curPx: curPx,
+      stop: num(rawPos.stop, 0),
+      target: num(rawPos.target, 0),
+      roePct: roePct,
+      mfePct: Number(mfe.toFixed(2)),
+      step: clamp(step, 0, 4),
+      stepLabel: stepLabels[clamp(step, 0, 4)]
+    };
+  }
+
+  function getActivePositionsList() {
+    if (state.mode === 'CLOUD_MIRROR') {
+      return Object.keys(state.cloudWatching || {}).map(function (k) {
+        return computePositionDisplay(Object.assign({ symbol: k }, state.cloudWatching[k]), true);
+      });
+    }
+    return state.localData.positions.map(function (p) {
+      return computePositionDisplay(p, false);
     });
   }
 
-  function closePaperPosition(posId, exitPxRaw, reason) {
-    const idx = runtime.openPositions.findIndex((p) => p.id === posId);
-    if (idx === -1) return null;
-    const pos = runtime.openPositions[idx];
-    const exitPx = Number(exitPxRaw) || Number(pos.lastPrice) || pos.entry;
-    const remNet = pos.qtyOpen > 0 ? calcLegNetUsd(pos.side, pos.entry, exitPx, pos.qtyOpen) : 0;
-    const totalNet = pos.realizedUsd + remNet;
-    runtime.equity += remNet;
-
-    if (totalNet < -0.05) {
-      runtime.consecutiveLosses += 1;
-      if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
-    } else if (totalNet > 0.05) {
-      runtime.consecutiveLosses = 0;
-    }
-
-    const rec = {
-      id: pos.id,
-      symbol: pos.symbol,
-      tf: pos.tf,
-      side: pos.side,
-      leverage: pos.leverage,
-      strategyName: pos.strategyName,
-      entry: pos.entry,
-      exit: exitPx,
-      netUsd: Number(totalNet.toFixed(2)),
-      netPct: Number(((totalNet / Math.max(1, pos.notionalInitial)) * 100).toFixed(2)),
-      roePct: Number(((totalNet / Math.max(1, pos.marginUsd)) * 100).toFixed(2)),
-      maxWavePct: Number((pos.maxFavorablePct || 0).toFixed(2)),
-      oiTrend: pos.oiTrend,
-      reason: reason || 'MANUAL',
-      closedAt: Date.now()
-    };
-
-    runtime.openPositions.splice(idx, 1);
-    runtime.journal.unshift(rec);
-    if (runtime.journal.length > 400) runtime.journal.length = 400;
-    saveAll();
-    ensureLiveStreams();
-    renderModalBodyIfOpen();
-    root.dispatchEvent(new CustomEvent('eq5:paperbot-closed', { detail: rec }));
-
-    const ic = rec.netUsd >= 0 ? '✅' : '🔴';
-    notifyToast(`${ic} ${rec.symbol}: ${fmtSigned(rec.netUsd, 2, ' USD')} (${fmtSigned(rec.roePct, 1, '% ROE')})`, rec.netUsd >= 0 ? 'ok' : 'bad');
-
-    if (cfg.notifyClose) {
-      sendTelegram([
-        `${ic} <b>TRADE ENCERRADO — ${rec.symbol} (${rec.side} ${rec.leverage}x)</b>`,
-        `🏁 Motivo: <b>${esc(rec.reason)}</b>`,
-        `🎯 <code>$${fmtPrice(rec.entry)}</code> ➔ <code>$${fmtPrice(rec.exit)}</code>`,
-        `💰 Líquido (pós-0,15%): <b>${fmtSigned(rec.netUsd, 2, ' USD')}</b> (<b>${fmtSigned(rec.roePct, 1, '% ROE')}</b>)`,
-        `🏦 Banca Paper: <b>$${runtime.equity.toFixed(2)}</b>`
-      ].join('\n'), `CL_${rec.id}`);
-    }
-    return rec;
+  function getActiveHistoryList() {
+    return state.mode === 'CLOUD_MIRROR' ? state.cloudHistory : state.localData.history;
   }
 
-  /* 4. WEBSOCKET BINANCE USD-M + FALLBACK REST 12s + LISTENERS */
-  function ensureLiveStreams() {
-    const syms = Array.from(new Set(runtime.openPositions.map((p) => p.symbol)));
-    const nextKey = syms.slice().sort().join(',');
-    if (!syms.length) {
-      if (ws) { try { ws.close(); } catch (_) {} ws = null; wsKey = ''; }
+  function exportCompleteCsv() {
+    var openRows = getActivePositionsList();
+    var closedRows = getActiveHistoryList();
+    var lines = [['Status', 'Origem', 'DataHora', 'Ativo', 'Lado', 'Alav', 'Entrada', 'Atual_ou_Saida', 'Stop', 'Degrau_Escada', 'ROE_Pct', 'Motivo']];
+
+    openRows.forEach(function (o) {
+      lines.push([
+        'ABERTA_AO_VIVO', o.isCloud ? 'NUVEM_24X7' : 'LOCAL_VELA_FECHADA', new Date().toISOString(),
+        o.symbol, o.side, o.leverage + 'x', o.entry, o.curPx, o.stop, 'D' + o.step, o.roePct.toFixed(2), o.stepLabel
+      ]);
+    });
+
+    closedRows.forEach(function (c) {
+      var iso = c.closedAt ? new Date(c.closedAt).toISOString() : '';
+      lines.push([
+        'ENCERRADA', state.mode, iso, c.symbol || '', c.side || 'LONG', (c.leverage || 8) + 'x',
+        c.entry || '', c.exit || '', c.stop || '', 'D' + num(c.stepLevel, c.beLocked ? 1 : 0),
+        num(c.roePct, 0).toFixed(2), String(c.reason || '').replace(/[,;\n]/g, ' ')
+      ]);
+    });
+
+    var blob = new Blob(['\uFEFF' + lines.map(function (r) { return r.join(','); }).join('\n')], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'encryptos_paperbot_24x7_' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  /* =========================================================================
+   * 4. INTERFACE STEALTH CARBONO (MONTAGEM NÃO-DESTRUTIVA NO INDEX.HTML)
+   * ========================================================================= */
+  function findMountContainer() {
+    if (typeof document === 'undefined') return null;
+    var candidates = [
+      '#paperbot-telegram-live-host',
+      '#paper-bot-live-root',
+      '#telegram-paperbot-panel',
+      '#paperbot-container'
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var el = document.querySelector(candidates[i]);
+      if (el) return el;
+    }
+    var riskTab = document.getElementById('view-risk');
+    if (riskTab) {
+      var created = document.createElement('div');
+      created.id = 'paperbot-telegram-live-host';
+      created.style.marginTop = '12px';
+      riskTab.appendChild(created);
+      return created;
+    }
+    return null;
+  }
+
+  function injectStyles() {
+    if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
+    var st = document.createElement('style');
+    st.id = STYLE_ID;
+    st.textContent = [
+      '.eq-pbu-card { background:#0c0c0e; border:1px solid #232329; border-radius:16px; padding:13px; color:#f4f4f5; font-family:"Inter",system-ui,sans-serif; }',
+      '.eq-pbu-mono { font-family:"JetBrains Mono",monospace; font-variant-numeric:tabular-nums; }',
+      '.eq-pbu-btn { height:30px; padding:0 10px; border-radius:9px; border:1px solid #32323b; background:#141418; color:#e4e4e7; font:700 11px "Inter",sans-serif; cursor:pointer; }',
+      '.eq-pbu-btn.is-on { background:#ffffff; color:#050506; border-color:#ffffff; }',
+      '.eq-pbu-pos { background:#050506; border:1px solid #232329; border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; gap:6px; }',
+      '.eq-pbu-steps { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }',
+      '.eq-pbu-step { height:5px; border-radius:99px; background:#232329; }',
+      '.eq-pbu-step.s-warn { background:#f97316; }',
+      '.eq-pbu-step.s-good { background:#22c55e; }',
+      '.eq-pbu-step.s-great { background:#00ff88; }'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
+  function updateLiveRoeDomOnly() {
+    if (typeof document === 'undefined' || document.hidden) return;
+    var list = getActivePositionsList();
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      var roeEl = document.querySelector('[data-pbu-roe="' + m.id + '"]');
+      var pxEl = document.querySelector('[data-pbu-px="' + m.id + '"]');
+      if (roeEl) {
+        roeEl.textContent = fmtSign(m.roePct, 1, '% ROE');
+        roeEl.style.color = m.roePct >= 0.5 ? '#00ff88' : (m.roePct <= -0.5 ? '#ff1e42' : '#9ca3af');
+      }
+      if (pxEl) pxEl.textContent = '$' + fmtPx(m.curPx);
+    }
+  }
+
+  function renderWidget() {
+    var host = findMountContainer();
+    if (!host) return;
+    injectStyles();
+
+    var openList = getActivePositionsList();
+    var histList = getActiveHistoryList();
+    var wins = 0, losses = 0, accRoe = 0;
+    histList.slice(0, 30).forEach(function (h) {
+      var r = num(h.roePct, 0);
+      accRoe += r;
+      if (r >= 2.0) wins++;
+      else if (r <= -2.5) losses++;
+    });
+    var wr = (wins + losses) > 0 ? (Math.round((wins / (wins + losses)) * 100) + '%') : '--%';
+
+    var cardsHtml = openList.length
+      ? openList.map(function (m) {
+          var roeCol = m.roePct >= 0.5 ? '#00ff88' : (m.roePct <= -0.5 ? '#ff1e42' : '#9ca3af');
+          var sideCol = m.side === 'SHORT' ? '#ff1e42' : '#00ff88';
+          var stepsHtml = [1, 2, 3, 4].map(function (lv) {
+            var cls = m.step >= lv ? (lv === 4 ? 's-great' : (lv >= 2 ? 's-good' : 's-warn')) : '';
+            return '<div class="eq-pbu-step ' + cls + '"></div>';
+          }).join('');
+
+          return '<div class="eq-pbu-pos eq-pbu-mono">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+              '<div style="display:flex;align-items:center;gap:6px;">' +
+                '<strong style="font-size:12.5px;color:#fff;">' + esc(m.symbol) + '</strong>' +
+                '<span style="font-size:10px;font-weight:800;color:' + sideCol + ';">' + m.side + ' ' + m.leverage + 'x</span>' +
+              '</div>' +
+              '<strong data-pbu-roe="' + esc(m.id) + '" style="font-size:13px;color:' + roeCol + ';">' + fmtSign(m.roePct, 1, '% ROE') + '</strong>' +
+            '</div>' +
+            '<div style="display:flex;justify-content:space-between;font-size:10.5px;color:#8a8a95;">' +
+              '<span>Ent $' + fmtPx(m.entry) + ' ➔ <strong data-pbu-px="' + esc(m.id) + '" style="color:#e4e4e7;">$' + fmtPx(m.curPx) + '</strong></span>' +
+              '<span>Stop $' + fmtPx(m.stop) + '</span>' +
+            '</div>' +
+            '<div class="eq-pbu-steps">' + stepsHtml + '</div>' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#8a8a95;">' +
+              '<span>' + esc(m.stepLabel) + '</span>' +
+              '<button type="button" data-pbu-close="' + esc(m.id) + '" data-pbu-cloud="' + (m.isCloud ? '1' : '0') + '" style="background:transparent;border:0;color:#ff1e42;font:700 10.5px \'JetBrains Mono\',monospace;cursor:pointer;">Encerrar</button>' +
+            '</div>' +
+          '</div>';
+        }).join('')
+      : '<div class="eq-pbu-mono" style="padding:18px 10px;text-align:center;font-size:11px;color:#8a8a95;">Nenhuma posição aberta agora • Zero entradas sem gatilho em vela fechada (length - 2).</div>';
+
+    host.innerHTML =
+      '<section class="eq-pbu-card">' +
+        '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">' +
+          '<div>' +
+            '<strong style="font-size:13px;color:#fff;">Paper Bot Unificado • Escada 4 Degraus</strong>' +
+            '<div class="eq-pbu-mono" style="font-size:10.5px;color:#8a8a95;margin-top:2px;">' +
+              'Abertas: <strong style="color:#fff;">' + openList.length + '</strong> · WinRate: <strong style="color:#00ff88;">' + wr + '</strong> · Acumulado: <strong style="color:' + (accRoe >= 0 ? '#00ff88' : '#ff1e42') + ';">' + fmtSign(accRoe, 1, '% ROE') + '</strong>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">' +
+            '<button type="button" data-pbu-mode="CLOUD_MIRROR" class="eq-pbu-btn' + (state.mode === 'CLOUD_MIRROR' ? ' is-on' : '') + '">☁️ Espelho Nuvem 24/7</button>' +
+            '<button type="button" data-pbu-mode="LOCAL_CLOSED_CANDLE" class="eq-pbu-btn' + (state.mode === 'LOCAL_CLOSED_CANDLE' ? ' is-on' : '') + '">🕯️ Local Vela Fechada</button>' +
+            '<button type="button" id="btnPbuCsv" class="eq-pbu-btn eq-pbu-mono">CSV ↓</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;">' + cardsHtml + '</div>' +
+      '</section>';
+
+    host.querySelectorAll('[data-pbu-mode]').forEach(function (btn) {
+      btn.onclick = function () {
+        state.mode = btn.getAttribute('data-pbu-mode');
+        saveLocalData();
+        renderWidget();
+      };
+    });
+
+    var csvBtn = document.getElementById('btnPbuCsv');
+    if (csvBtn) csvBtn.onclick = exportCompleteCsv;
+
+    host.querySelectorAll('[data-pbu-close]').forEach(function (btn) {
+      btn.onclick = function () {
+        var id = btn.getAttribute('data-pbu-close');
+        if (btn.getAttribute('data-pbu-cloud') === '1') {
+          patchCloudBotConfig({
+            manualCommand: { id: 'PBU_' + Date.now(), action: 'CLOSE_SYM', symbol: id, ts: Date.now() }
+          });
+        } else {
+          closeLocalPosition(id, null, 'Fechamento Manual');
+        }
+      };
+    });
+  }
+
+  /* =========================================================================
+   * 5. SINCRONIA NUVEM + BOOT
+   * ========================================================================= */
+  function ingestCloudState(botSt) {
+    if (!botSt || typeof botSt !== 'object') return;
+    state.cloudWatching = (botSt.watching && typeof botSt.watching === 'object') ? botSt.watching : {};
+    if (Array.isArray(botSt.history)) state.cloudHistory = botSt.history;
+    if (state.mode === 'CLOUD_MIRROR') renderWidget();
+  }
+
+  async function pullInitialCloudState() {
+    if (root && root.__ENCRYPTOS_BOT_STATE__) {
+      ingestCloudState(root.__ENCRYPTOS_BOT_STATE__);
       return;
     }
-    if (ws && wsKey === nextKey && ws.readyState <= 1) return;
-    if (ws) { try { ws.close(); } catch (_) {} ws = null; }
-    wsKey = nextKey;
-
     try {
-      const sock = new WebSocket(`wss://fstream.binance.com/stream?streams=${syms.map((s) => `${s.toLowerCase()}@miniTicker`).join('/')}`);
-      ws = sock;
-      sock.onmessage = (ev) => {
-        try {
-          const d = JSON.parse(ev.data)?.data;
-          const px = parseFloat(d?.c);
-          if (!d?.s || !Number.isFinite(px) || px <= 0) return;
-          livePrices[d.s] = px;
-          runtime.openPositions.filter((p) => p.symbol === d.s).forEach((p) => evaluatePositionTick(p, px));
-          updateLiveRowsDom();
-        } catch (_) {}
-      };
-      sock.onclose = () => { if (runtime.openPositions.length) setTimeout(ensureLiveStreams, 3500); };
+      var res = await fetch(buildFbUrl('telegram_cloud_state'), { cache: 'no-store' });
+      if (res.ok) {
+        var d = await res.json();
+        if (d) ingestCloudState(d);
+      }
     } catch (_) {}
   }
 
-  async function pollRestFallback() {
-    if (!runtime.openPositions.length) return;
-    for (const sym of Array.from(new Set(runtime.openPositions.map((p) => p.symbol)))) {
-      try {
-        const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${sym}`);
-        const d = r.ok ? await r.json() : null;
-        const px = parseFloat(d?.price);
-        if (Number.isFinite(px) && px > 0) {
-          livePrices[sym] = px;
-          runtime.openPositions.filter((p) => p.symbol === sym).forEach((p) => evaluatePositionTick(p, px));
-        }
-      } catch (_) {}
-    }
-    updateLiveRowsDom();
-  }
-
-  function checkPendingOrderBridge() {
-    if (!cfg.autoFromPending4d) return;
-    const ord = safeRead(PENDING_ORDER_KEY, null);
-    if (!ord?.symbol || !ord?.ts || Number(ord.ts) <= Number(runtime.lastPendingTs || 0)) return;
-    runtime.lastPendingTs = Number(ord.ts);
-    saveAll();
-    openPaperPosition(ord, { manual: true, source: 'Ordem 4D Gráfico/Lote' });
-  }
-
-  function exportJournalCsv() {
-    const hdr = 'Data_Fechamento,Ativo,TF,Lado,Alavancagem,Estrategia,Entrada,Saida,PnL_Liq_USD,Retorno_Pct,ROE_Pct,Maior_Onda_Pct,OI_Trend,Motivo';
-    const lines = runtime.journal.map((j) => [
-      new Date(j.closedAt).toISOString(), j.symbol, j.tf, j.side, `${j.leverage}x`,
-      `"${String(j.strategyName || '').replace(/"/g, '""')}"`, j.entry, j.exit,
-      j.netUsd, j.netPct, j.roePct, j.maxWavePct, j.oiTrend ?? '',
-      `"${String(j.reason || '').replace(/"/g, '""')}"`
-    ].join(','));
-    const blob = new Blob(['\uFEFF' + [hdr].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `encryptos_paperbot_diario_${runtime.dayKey}.csv`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-  }
-
-  /* 5. HUD STEALTH CARBONO (BOTÃO NO TOPO + BOTTOM-SHEET MOBILE iOS) */
-  function updateHeaderBadge() {
-    const btn = document.getElementById('eq-ptg-header-btn');
-    if (!btn) return;
-    const n = runtime.openPositions.length;
-    const dot = cfg.enabled ? ((cfg.tgEnabled && cfg.botToken && cfg.chatId) ? '#00ff88' : '#22c55e') : '#9ca3af';
-    btn.innerHTML = `<span style="width:7px;height:7px;border-radius:99px;background:${dot};display:inline-block"></span><span>🤖📲 Paper+TG</span><strong style="color:${n > 0 ? '#00ff88' : '#d4d4d8'}">${n}</strong>`;
-  }
-
-  function updateLiveRowsDom() {
-    const eqEl = document.getElementById('eq-ptg-equity-val');
-    if (eqEl) eqEl.textContent = `$${runtime.equity.toFixed(2)}`;
-    runtime.openPositions.forEach((pos) => {
-      const el = document.getElementById(`eq-ptg-pnl-${pos.id}`);
-      if (!el) return;
-      const px = livePrices[pos.symbol] || pos.lastPrice || pos.entry;
-      const net = calcLegNetUsd(pos.side, pos.entry, px, pos.qtyOpen) + pos.realizedUsd;
-      const roe = (net / Math.max(1, pos.marginUsd)) * 100;
-      el.textContent = `${fmtSigned(net, 2, ' USD')} (${fmtSigned(roe, 1, '%')})`;
-      el.style.color = net >= 0 ? '#00ff88' : '#ff1e42';
-    });
-  }
-
-  function mountHeaderButton() {
-    if (document.getElementById('eq-ptg-header-btn')) return;
-    const btn = document.createElement('button');
-    btn.id = 'eq-ptg-header-btn';
-    btn.type = 'button';
-    btn.addEventListener('click', openModal);
-    const bar = document.querySelector('header .flex.items-center.gap-1\\.5, header .flex.items-center.gap-2, header nav');
-    if (bar) {
-      btn.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font:700 11px Inter,system-ui,sans-serif;cursor:pointer;font-variant-numeric:tabular-nums';
-      bar.appendChild(btn);
-    } else {
-      btn.style.cssText = 'position:fixed;top:calc(10px + env(safe-area-inset-top,0px));right:12px;z-index:9990;display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:11px;background:#0c0c0e;border:1px solid #32323b;color:#f4f4f5;font:700 11px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.6);font-variant-numeric:tabular-nums';
-      document.body.appendChild(btn);
-    }
-    updateHeaderBadge();
-  }
-
-  function openModal() {
-    let m = document.getElementById('eq-ptg-modal');
-    if (!m) {
-      m = document.createElement('div');
-      m.id = 'eq-ptg-modal';
-      m.style.cssText = 'position:fixed;inset:0;z-index:99980;background:rgba(5,5,6,.82);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center';
-      m.addEventListener('click', (e) => { if (e.target === m) m.style.display = 'none'; });
-      document.body.appendChild(m);
-    }
-    m.style.display = 'flex';
-    renderModalBodyIfOpen();
-  }
-
-  function renderModalBodyIfOpen() {
-    const m = document.getElementById('eq-ptg-modal');
-    if (!m || m.style.display === 'none') return;
-    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
-    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
-
-    m.innerHTML = `
-      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-          <div>
-            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
-            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
-          </div>
-          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
-        </div>
-
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
-          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
-            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
-            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
-          </div>
-          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
-            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
-            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
-          </div>
-          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
-            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
-            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
-          </div>
-        </div>
-
-        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
-          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
-            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
-            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
-              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
-            </label>
-          </div>
-          <div style="display:grid;gap:8px">
-            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
-            <div style="display:flex;gap:6px">
-              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
-              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
-            </div>
-            <div style="display:flex;gap:6px">
-              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
-              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
-            </div>
-          </div>
-        </div>
-
-        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
-          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
-            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
-            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
-              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
-            </label>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-            <div>
-              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
-              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
-                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
-                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
-              </select>
-            </div>
-            <div>
-              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
-              <div style="display:flex;gap:5px">
-                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
-                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
-              </div>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
-            <div>
-              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
-              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
-            </div>
-            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
-              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
-            </label>
-          </div>
-        </div>
-
-        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
-            <div style="display:flex;gap:6px">
-              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
-              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
-            </div>
-          </div>
-          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px">
-              <div>
-                <strong style="color:#fff">${esc(p.symbol)}</strong>
-                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
-                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
-                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
-              </div>
-              <div style="text-align:right">
-                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
-                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    `;
-
-    updateLiveRowsDom();
-    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
-
-    const pullForm = () => {
-      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
-      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
-      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
-      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
-      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
-      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
-      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
-      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
-      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
-      saveAll();
-    };
-
-    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
-
-    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
-      notifyToast('🔍 Consultando Telegram...', 'info');
-      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
-      if (r.ok) {
-        const inp = document.getElementById('eq-ptg-chatid');
-        if (inp) inp.value = r.chatId;
-        pullForm();
-        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
-      } else {
-        notifyToast(`⚠️ ${r.msg}`, 'warn');
-      }
-    });
-
-    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
-      pullForm();
-      cfg.tgEnabled = true;
-      saveAll();
-      const r = await sendTelegram([
-        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
-        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
-        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
-      ].join('\n'));
-      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
-      renderModalBodyIfOpen();
-    });
-
-    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
-      pullForm();
-      let px = livePrices.BTCUSDT || 0;
-      if (!px) {
-        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
-      }
-      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
-    });
-
-    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
-
-    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const id = b.getAttribute('data-ptg-cl');
-        const pos = runtime.openPositions.find((x) => x.id === id);
-        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
-      });
-    });
-  }
-
   function boot() {
-    mountHeaderButton();
-    root.addEventListener('eq94:eassets-data', (ev) => {
-      const coins = ev?.detail?.coins || ev?.detail?.data || {};
-      if (coins && typeof coins === 'object') {
-        latestCoins = coins;
-        auditLiveVacuumFromEassets();
-      }
-    });
-    root.addEventListener('eq2:auto-signal', (ev) => {
-      if (!cfg.autoFromLoop) return;
-      const d = ev?.detail || {};
-      const sig = d.signal || d.hit || d;
-      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
-      openPaperPosition({
-        symbol: sig.symbol,
-        tf: sig.tf || '15m',
-        side: plan.side || sig.side || 'LONG',
-        entry: plan.entry || sig.entry || sig.price,
-        stop: plan.stop || sig.stop,
-        liq1: plan.liq1 || sig.liq1,
-        liq2: plan.liq2 || sig.liq2,
-        target: plan.target || sig.target,
-        leverage: cfg.leverage,
-        oiTrend: sig.oiTrend ?? sig.oi_trend,
-        stats: sig.stats,
-        trades: sig.trades,
-        oosPct: sig.oosPct,
-        mlProb: sig.mlProb,
-        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
-      }, { manual: false, source: 'Radar Auto-Loop A+' });
-    });
-    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+    if (state.booted) return;
+    state.booted = true;
+    state.mode = state.localData.mode || 'CLOUD_MIRROR';
 
-    const initOrd = safeRead(PENDING_ORDER_KEY, null);
-    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+    if (typeof window !== 'undefined') {
+      renderWidget();
+      pullInitialCloudState();
 
-    setInterval(checkPendingOrderBridge, 1600);
-    setInterval(pollRestFallback, 12000);
-    ensureLiveStreams();
-    if (runtime.openPositions.length) pollRestFallback();
+      window.addEventListener('eq:cloud-bot-state', function (ev) {
+        if (ev && ev.detail && ev.detail.state) {
+          ingestCloudState(ev.detail.state);
+        }
+      });
+
+      window.addEventListener('eq:live-tickers-0ms', function (ev) {
+        var batch = ev && ev.detail && ev.detail.prices;
+        if (!batch) return;
+        Object.assign(state.livePrices, batch);
+        if (state.mode === 'LOCAL_CLOSED_CANDLE') {
+          stepLocalPositionsOnPrices(batch);
+        }
+        updateLiveRoeDomOnly();
+      });
+
+      window.addEventListener('eq2:auto-signal', function (ev) {
+        var hit = ev && ev.detail;
+        if (hit && state.mode === 'LOCAL_CLOSED_CANDLE') {
+          openValidatedSignal(hit);
+        }
+      });
+    }
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+  }
 
-  root.EncryptosPaperTelegram = {
-    VERSION: '1.0.0',
-    openModal,
-    openPaperPosition,
-    closePaperPosition,
-    sendTelegram,
-    discoverTelegramChatId,
-    exportJournalCsv,
-    getConfig: () => Object.assign({}, cfg),
-    getState: () => runtime
+  return {
+    VERSION: VERSION,
+    boot: boot,
+    getMode: function () { return state.mode; },
+    setMode: function (m) {
+      state.mode = m === 'LOCAL_CLOSED_CANDLE' ? 'LOCAL_CLOSED_CANDLE' : 'CLOUD_MIRROR';
+      saveLocalData();
+      renderWidget();
+    },
+    hasOpenPosition: hasOpenPosition,
+    openValidatedSignal: openValidatedSignal,
+    closeLocalPosition: closeLocalPosition,
+    exportCompleteCsv: exportCompleteCsv,
+    renderWidget: renderWidget
   };
-})(window);
+});
