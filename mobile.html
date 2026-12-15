@@ -8,14 +8,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Encryptos" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>Encryptos • Mobile</title>
+  <title>Encryptos Quant • Terminal Institucional</title>
 
-  <!-- Ícone Minimalista iOS (SVG Data URI — Zero arquivos extras) -->
-  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%23050506'/%3E%3Crect x='14' y='14' width='152' height='152' rx='36' fill='%230c0c0e' stroke='%23232329' stroke-width='2'/%3E%3Cpath d='M52 118 L78 86 L100 102 L130 62' fill='none' stroke='%2300ff88' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='130' cy='62' r='6' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <!-- Ícone Vetorial Minimalista iOS (Stealth Carbono + Curva Quant) -->
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%23050506'/%3E%3Crect x='14' y='14' width='152' height='152' rx='38' fill='%230c0c0e' stroke='%23232329' stroke-width='2'/%3E%3Cpath d='M48 118 L76 86 L99 101 L132 58' fill='none' stroke='%2300ff88' stroke-width='8.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='132' cy='58' r='5.5' fill='%23ffffff'/%3E%3C/svg%3E" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
 
   <style>
     :root {
@@ -23,17 +23,24 @@
       --bg-950: #050506;
       --bg-900: #0c0c0e;
       --bg-850: #141418;
+      --border-subtle: #232329;
+      --border-strong: #32323b;
       --hairline: rgba(255, 255, 255, 0.08);
-      --hairline-strong: rgba(255, 255, 255, 0.14);
-      --glass-bar: rgba(10, 10, 12, 0.78);
-      --glass-sheet: rgba(18, 18, 22, 0.94);
-      --txt-1: #f5f5f7;
-      --txt-2: #8e8e93;
-      --txt-3: #636366;
-      --accent: #00ff88;
+      --hairline-strong: rgba(255, 255, 255, 0.15);
+      --glass-bar: rgba(8, 8, 10, 0.88);
+      --glass-sheet: rgba(14, 14, 18, 0.96);
+      --txt-1: #f4f4f5;
+      --txt-2: #8a8a95;
+      --txt-3: #63636b;
+      /* Escala Semântica Obrigatória de 5 Níveis */
+      --sem-great: #00ff88;
+      --sem-good: #22c55e;
+      --sem-neutral: #9ca3af;
+      --sem-warn: #f97316;
+      --sem-bad: #ff1e42;
       --safe-top: env(safe-area-inset-top, 0px);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
-      --ease-ios: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     * {
@@ -50,7 +57,7 @@
       overflow: hidden;
       background-color: var(--bg-950);
       color: var(--txt-1);
-      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui, sans-serif;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
       overscroll-behavior: none;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
@@ -60,6 +67,12 @@
       font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
       font-variant-numeric: tabular-nums;
     }
+
+    .sem-great { color: var(--sem-great); }
+    .sem-good { color: var(--sem-good); }
+    .sem-neutral { color: var(--sem-neutral); }
+    .sem-warn { color: var(--sem-warn); }
+    .sem-bad { color: var(--sem-bad); }
 
     /* ==================== SHELL PRINCIPAL ==================== */
     .app-shell {
@@ -71,35 +84,65 @@
       background: var(--bg-950);
     }
 
-    /* Navigation Bar Estilo iOS Minimalista */
+    /* Barra Superior Institucional Minimalista */
     .ios-nav {
       flex-shrink: 0;
       padding-top: var(--safe-top);
       background: var(--glass-bar);
-      backdrop-filter: saturate(180%) blur(24px);
-      -webkit-backdrop-filter: saturate(180%) blur(24px);
-      border-bottom: 0.5px solid var(--hairline);
+      backdrop-filter: saturate(180%) blur(22px);
+      -webkit-backdrop-filter: saturate(180%) blur(22px);
+      border-bottom: 1px solid var(--hairline);
       z-index: 40;
     }
     .ios-nav-inner {
-      height: 46px;
-      padding: 0 16px;
+      height: 44px;
+      padding: 0 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
     }
-    .nav-title-wrap {
+    .nav-brand {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 9px;
+      min-width: 0;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--bg-850);
+      border: 1px solid var(--hairline-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--sem-great);
+      box-shadow: 0 0 8px rgba(0, 255, 136, 0.55);
+    }
+    .nav-titles {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
       min-width: 0;
     }
     .nav-title {
-      font-size: 17px;
-      font-weight: 600;
+      font-size: 15.5px;
+      font-weight: 700;
       letter-spacing: -0.025em;
       color: #ffffff;
+      white-space: nowrap;
+    }
+    .nav-sub {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--txt-2);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -107,17 +150,17 @@
     .nav-right {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       flex-shrink: 0;
     }
 
-    /* Pílula Ultra-Clean de Telemetria (BTC + Status Vivo) */
+    /* Pílula Live 0ms do BTC Mestre */
     .status-pill {
       height: 28px;
       padding: 0 10px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 0.5px solid var(--hairline);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--hairline);
       display: inline-flex;
       align-items: center;
       gap: 6px;
@@ -125,45 +168,93 @@
       font-weight: 500;
       color: var(--txt-2);
       cursor: pointer;
-      transition: background 0.16s var(--ease-ios), transform 0.12s var(--ease-ios);
+      transition: background 0.15s ease, transform 0.12s var(--ease-out);
     }
     .status-pill:active {
-      transform: scale(0.95);
+      transform: scale(0.96);
       background: rgba(255, 255, 255, 0.09);
     }
     .status-dot {
       width: 6px;
       height: 6px;
       border-radius: 999px;
-      background: var(--accent);
-      box-shadow: 0 0 8px rgba(0, 255, 136, 0.55);
+      background: var(--sem-great);
+      box-shadow: 0 0 8px rgba(0, 255, 136, 0.5);
       flex-shrink: 0;
+    }
+    .status-dot.is-warn {
+      background: var(--sem-warn);
+      box-shadow: 0 0 8px rgba(249, 115, 22, 0.5);
+    }
+    .status-dot.is-bad {
+      background: var(--sem-bad);
+      box-shadow: 0 0 8px rgba(255, 30, 66, 0.5);
     }
     .status-pill strong {
       color: var(--txt-1);
       font-weight: 600;
     }
 
-    /* Botão Circular Minimalista (•••) Estilo iOS */
+    /* Botão Circular Studio (•••) */
     .ios-circle-btn {
       width: 30px;
       height: 30px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
-      border: 0.5px solid var(--hairline);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--hairline);
       color: var(--txt-1);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      transition: transform 0.14s var(--ease-ios), background 0.16s ease;
+      transition: transform 0.14s var(--ease-out), background 0.15s ease;
     }
     .ios-circle-btn:active {
-      transform: scale(0.9);
-      background: rgba(255, 255, 255, 0.14);
+      transform: scale(0.91);
+      background: rgba(255, 255, 255, 0.12);
     }
 
-    /* ==================== PALCO DE VIEWS (KEEP-ALIVE) ==================== */
+    /* Sub-Barra Segmentada Contextual (Radar & Lab IA — Oculta no Gráfico e Desk) */
+    .sub-seg-wrap {
+      display: none;
+      padding: 0 12px 8px 12px;
+    }
+    .sub-seg-wrap.is-visible {
+      display: block;
+    }
+    .sub-seg-track {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      gap: 3px;
+      padding: 3px;
+      background: #0b0b0e;
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+    }
+    .sub-seg-btn {
+      height: 27px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--txt-2);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .sub-seg-btn.is-active {
+      background: #ffffff;
+      color: #050506;
+      font-weight: 700;
+    }
+
+    /* ==================== PALCO PERSISTENTE (KEEP-ALIVE) ==================== */
     .viewport-stage {
       position: relative;
       flex: 1 1 auto;
@@ -182,8 +273,8 @@
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
-      transform: scale(0.992);
-      transition: opacity 0.2s var(--ease-ios), transform 0.22s var(--ease-ios);
+      transform: scale(0.995);
+      transition: opacity 0.18s var(--ease-out), transform 0.2s var(--ease-out);
     }
     .view-frame.is-active {
       opacity: 1;
@@ -193,12 +284,12 @@
       z-index: 2;
     }
 
-    /* Loader Minimalista */
+    /* Loader Discreto */
     .frame-loader {
       position: absolute;
       inset: 0;
       z-index: 5;
-      background: rgba(5, 5, 6, 0.82);
+      background: rgba(5, 5, 6, 0.84);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       display: none;
@@ -211,31 +302,31 @@
       display: flex;
     }
     .ios-spinner {
-      width: 22px;
-      height: 22px;
+      width: 20px;
+      height: 20px;
       border-radius: 999px;
       border: 2px solid rgba(255, 255, 255, 0.12);
       border-top-color: #ffffff;
-      animation: spin 0.7s linear infinite;
+      animation: spin 0.68s linear infinite;
     }
     @keyframes spin {
       to { transform: rotate(360deg); }
     }
 
-    /* ==================== TAB BAR NATIVA iPHONE (5 ABAS) ==================== */
+    /* ==================== 4 ABAS MESTRAS HIGH-TICKET ==================== */
     .ios-tabbar {
       flex-shrink: 0;
       background: var(--glass-bar);
-      backdrop-filter: saturate(180%) blur(26px);
-      -webkit-backdrop-filter: saturate(180%) blur(26px);
-      border-top: 0.5px solid var(--hairline);
-      padding: 4px 6px calc(4px + var(--safe-bottom)) 6px;
+      backdrop-filter: saturate(180%) blur(24px);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
+      border-top: 1px solid var(--hairline);
+      padding: 4px 8px calc(4px + var(--safe-bottom)) 8px;
       z-index: 40;
     }
     .ios-tabbar-grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      max-width: 520px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      max-width: 480px;
       margin: 0 auto;
     }
     .tab-btn {
@@ -251,27 +342,27 @@
       gap: 3px;
       cursor: pointer;
       font-family: inherit;
-      transition: color 0.18s var(--ease-ios), transform 0.14s var(--ease-ios);
+      transition: color 0.16s var(--ease-out), transform 0.12s var(--ease-out);
     }
     .tab-btn:active {
-      transform: scale(0.9);
+      transform: scale(0.92);
     }
     .tab-btn.is-active {
       color: #ffffff;
     }
     .tab-btn.is-active .tab-icon {
-      color: var(--accent);
+      color: var(--sem-great);
     }
     .tab-icon {
-      width: 22px;
-      height: 22px;
+      width: 21px;
+      height: 21px;
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: color 0.18s var(--ease-ios);
+      transition: color 0.16s var(--ease-out);
     }
     .tab-label {
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 500;
       letter-spacing: -0.01em;
       line-height: 1;
@@ -283,12 +374,12 @@
     .tab-badge {
       position: absolute;
       top: 3px;
-      right: calc(50% - 19px);
+      right: calc(50% - 21px);
       min-width: 15px;
       height: 15px;
       padding: 0 4px;
       border-radius: 999px;
-      background: var(--accent);
+      background: var(--sem-great);
       color: #050506;
       font-size: 9px;
       font-weight: 700;
@@ -300,7 +391,7 @@
       display: inline-flex;
     }
 
-    /* ==================== MODO TELA CHEIA (ZEN) ==================== */
+    /* ==================== MODO FOCO TOTAL (ZEN) ==================== */
     body.is-zen .ios-nav,
     body.is-zen .ios-tabbar {
       display: none;
@@ -312,33 +403,34 @@
     .zen-pill {
       position: fixed;
       top: calc(10px + var(--safe-top));
-      right: 14px;
+      right: 12px;
       z-index: 60;
-      height: 30px;
-      padding: 0 12px;
+      height: 29px;
+      padding: 0 11px;
       border-radius: 999px;
-      background: rgba(18, 18, 22, 0.84);
-      backdrop-filter: saturate(180%) blur(18px);
-      -webkit-backdrop-filter: saturate(180%) blur(18px);
-      border: 0.5px solid var(--hairline-strong);
+      background: rgba(14, 14, 18, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--hairline-strong);
       color: #ffffff;
       font-size: 11px;
       font-weight: 600;
       display: none;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       cursor: pointer;
     }
     body.is-zen .zen-pill {
       display: inline-flex;
     }
 
-    /* ==================== ACTION SHEET NATIVO iOS ==================== */
-    .sheet-backdrop {
+    /* ==================== ACTION SHEET & GAVETA CAIXA-PRETA / CAMPEÃS ==================== */
+    .sheet-backdrop,
+    .drawer-backdrop {
       position: fixed;
       inset: 0;
-      z-index: 70;
-      background: rgba(0, 0, 0, 0.58);
+      z-index: 75;
+      background: rgba(0, 0, 0, 0.65);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       display: none;
@@ -346,7 +438,8 @@
       justify-content: center;
       padding: 0 10px calc(10px + var(--safe-bottom)) 10px;
     }
-    .sheet-backdrop.is-open {
+    .sheet-backdrop.is-open,
+    .drawer-backdrop.is-open {
       display: flex;
     }
     .sheet-stack {
@@ -355,47 +448,45 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      animation: sheetRise 0.24s var(--ease-ios);
+      animation: sheetRise 0.22s var(--ease-out);
     }
     @keyframes sheetRise {
-      from { transform: translateY(28px); opacity: 0; }
+      from { transform: translateY(24px); opacity: 0; }
       to { transform: translateY(0); opacity: 1; }
     }
     .ios-group {
       background: var(--glass-sheet);
-      backdrop-filter: saturate(180%) blur(28px);
-      -webkit-backdrop-filter: saturate(180%) blur(28px);
-      border: 0.5px solid var(--hairline-strong);
-      border-radius: 16px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 18px;
       overflow: hidden;
     }
     .ios-group-header {
       padding: 12px 16px 10px 16px;
-      border-bottom: 0.5px solid var(--hairline);
-      text-align: center;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
     .ios-group-header strong {
-      display: block;
       font-size: 12.5px;
       font-weight: 600;
       color: var(--txt-1);
     }
     .ios-group-header span {
-      display: block;
       font-size: 10.5px;
       color: var(--txt-2);
-      margin-top: 2px;
     }
     .ios-row {
       width: 100%;
-      min-height: 48px;
-      padding: 11px 16px;
+      min-height: 46px;
+      padding: 10px 16px;
       background: transparent;
       border: 0;
-      border-bottom: 0.5px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
       color: var(--txt-1);
       font-family: inherit;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 500;
       display: flex;
       align-items: center;
@@ -409,33 +500,132 @@
       border-bottom: 0;
     }
     .ios-row:active {
-      background: rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.07);
+    }
+    .ios-row.is-hidden {
+      display: none;
+    }
+    .ios-row-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .ios-row-icon {
+      width: 18px;
+      height: 18px;
+      color: var(--txt-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .ios-row-accent .ios-row-icon,
+    .ios-row-accent span:first-child {
+      color: var(--sem-great);
     }
     .ios-row-sub {
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--txt-2);
       font-weight: 400;
-    }
-    .ios-row-accent {
-      color: var(--accent);
+      white-space: nowrap;
     }
     .ios-cancel-btn {
       width: 100%;
-      height: 50px;
+      height: 48px;
       border-radius: 16px;
-      background: rgba(24, 24, 28, 0.96);
-      border: 0.5px solid var(--hairline-strong);
+      background: rgba(20, 20, 24, 0.96);
+      border: 1px solid var(--hairline-strong);
       color: #ffffff;
       font-family: inherit;
-      font-size: 15.5px;
+      font-size: 14.5px;
       font-weight: 600;
       cursor: pointer;
     }
-    .ios-cancel-btn:active {
-      background: rgba(40, 40, 46, 0.96);
+
+    /* Gaveta Nativa: Caixa-Preta 24h & Moldes Campeões */
+    .intel-drawer {
+      width: 100%;
+      max-width: 460px;
+      max-height: 80dvh;
+      background: var(--glass-sheet);
+      border: 1px solid var(--hairline-strong);
+      border-radius: 20px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      animation: sheetRise 0.22s var(--ease-out);
+    }
+    .intel-head {
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .intel-filters {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .intel-chip {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline);
+      background: #0b0b0e;
+      color: var(--txt-2);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .intel-chip.is-active {
+      background: #ffffff;
+      color: #050506;
+      border-color: #ffffff;
+    }
+    .intel-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .intel-card {
+      background: #08080a;
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .intel-card:active {
+      border-color: var(--border-strong);
+      background: #0d0d11;
+    }
+    .intel-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .intel-card-reason {
+      font-size: 11px;
+      color: var(--txt-2);
+      line-height: 1.38;
+      word-break: break-word;
     }
 
-    /* Toast Estilo Dynamic Island */
+    /* Toast Dynamic Island */
     .toast-host {
       position: fixed;
       top: calc(10px + var(--safe-top));
@@ -446,27 +636,26 @@
       flex-direction: column;
       gap: 6px;
       pointer-events: none;
-      max-width: 88vw;
+      max-width: 90vw;
     }
     .toast-island {
-      padding: 8px 16px;
+      padding: 8px 15px;
       border-radius: 999px;
-      background: rgba(14, 14, 18, 0.95);
-      border: 0.5px solid var(--hairline-strong);
+      background: rgba(12, 12, 16, 0.96);
+      border: 1px solid var(--hairline-strong);
       color: #ffffff;
       font-size: 12px;
       font-weight: 500;
-      letter-spacing: -0.01em;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      animation: islandIn 0.2s var(--ease-ios);
+      animation: islandIn 0.18s var(--ease-out);
     }
     @keyframes islandIn {
-      from { transform: translateY(-10px) scale(0.95); opacity: 0; }
+      from { transform: translateY(-8px) scale(0.96); opacity: 0; }
       to { transform: translateY(0) scale(1); opacity: 1; }
     }
   </style>
@@ -474,66 +663,76 @@
 <body>
   <div class="toast-host" id="toastHost"></div>
 
-  <!-- Sair do Modo Tela Cheia -->
+  <!-- Pílula para Sair do Modo Foco Total -->
   <button id="btnExitZen" type="button" class="zen-pill">
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
-    <span>Sair</span>
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    <span>Sair do Foco</span>
   </button>
 
   <div class="app-shell">
-    <!-- Barra Superior Minimalista iOS -->
+    <!-- Cabeçalho Institucional Minimalista -->
     <header class="ios-nav">
       <div class="ios-nav-inner">
-        <div class="nav-title-wrap">
-          <div id="navTitle" class="nav-title">Terminal</div>
+        <div class="nav-brand">
+          <span class="brand-mark"><span class="brand-dot" id="brandLiveDot"></span></span>
+          <div class="nav-titles">
+            <span id="navTitle" class="nav-title">Radar</span>
+            <span id="navSub" class="nav-sub num">Live 0ms</span>
+          </div>
         </div>
 
         <div class="nav-right">
-          <button id="btnStatusPill" type="button" class="status-pill num" title="Abrir gráfico do BTC">
-            <span class="status-dot"></span>
+          <button id="btnStatusPill" type="button" class="status-pill num" title="Abrir gráfico do BTCUSDT">
+            <span id="btcStatusDot" class="status-dot"></span>
             <strong id="btcPill">BTC --</strong>
           </button>
 
-          <button id="btnMenu" type="button" class="ios-circle-btn" aria-label="Ações rápidas">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-              <circle cx="5" cy="12" r="1.8"></circle>
-              <circle cx="12" cy="12" r="1.8"></circle>
-              <circle cx="19" cy="12" r="1.8"></circle>
+          <button id="btnMenu" type="button" class="ios-circle-btn" aria-label="Studio e Conexões">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="5" cy="12" r="1.75"></circle>
+              <circle cx="12" cy="12" r="1.75"></circle>
+              <circle cx="19" cy="12" r="1.75"></circle>
             </svg>
           </button>
         </div>
       </div>
+
+      <!-- Sub-Navegação Contextual (Aparece apenas em Radar e Lab IA) -->
+      <div id="subSegWrap" class="sub-seg-wrap is-visible">
+        <div id="subSegTrack" class="sub-seg-track"></div>
+      </div>
     </header>
 
-    <!-- Palco de Telas Persistentes (Keep-Alive) -->
+    <!-- Palco Persistente Keep-Alive -->
     <main class="viewport-stage" id="viewportStage">
       <div id="frameLoader" class="frame-loader">
         <div class="ios-spinner"></div>
-        <div id="loaderLabel" style="font-size:12px;color:#8e8e93;font-weight:500;">Carregando...</div>
+        <div id="loaderLabel" style="font-size:11.5px;color:#8a8a95;font-weight:500;">Sincronizando ambiente...</div>
       </div>
     </main>
 
-    <!-- Tab Bar Inferior Nativa iPhone (5 Abas) -->
-    <nav class="ios-tabbar" aria-label="Navegação Principal">
+    <!-- 4 Abas Mestras Minimalistas High-Ticket -->
+    <nav class="ios-tabbar" aria-label="Ambientes Principais">
       <div class="ios-tabbar-grid">
-        <button class="tab-btn is-active" data-tab="terminal" type="button">
+        <button class="tab-btn is-active" data-tab="radar" type="button">
           <span class="tab-icon" aria-hidden="true">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3.5" y="3.5" width="7" height="7" rx="2"></rect>
-              <rect x="13.5" y="3.5" width="7" height="7" rx="2"></rect>
-              <rect x="3.5" y="13.5" width="7" height="7" rx="2"></rect>
-              <rect x="13.5" y="13.5" width="7" height="7" rx="2"></rect>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="4.5"></circle>
+              <line x1="12" y1="3" x2="12" y2="7.5"></line>
+              <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"></circle>
             </svg>
           </span>
-          <span class="tab-label">Terminal</span>
+          <span class="tab-label">Radar</span>
         </button>
 
         <button class="tab-btn" data-tab="chart" type="button">
           <span class="tab-icon" aria-hidden="true">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 19h16"></path>
-              <path d="M5 14l4.5-4.5 3.5 3 6-7"></path>
-              <circle cx="19" cy="5.5" r="1.2" fill="currentColor" stroke="none"></circle>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="7" y1="4" x2="7" y2="20"></line>
+              <rect x="4.8" y="8" width="4.4" height="7" rx="1"></rect>
+              <line x1="17" y1="4" x2="17" y2="20"></line>
+              <rect x="14.8" y="6.5" width="4.4" height="8" rx="1"></rect>
             </svg>
           </span>
           <span class="tab-label">Gráfico</span>
@@ -541,85 +740,141 @@
 
         <button class="tab-btn" data-tab="desk" type="button">
           <span class="tab-icon" aria-hidden="true">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M13 2.5L5 13.5h6.2L10.2 21.5L19 10.5h-6.2L13 2.5z"></path>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+              <path d="M7 14l3-3 2.5 2.5L17 9"></path>
             </svg>
           </span>
-          <span class="tab-label">Desk</span>
+          <span class="tab-label">Desk 24/7</span>
+          <span id="badgeDesk" class="tab-badge num">0</span>
         </button>
 
-        <button class="tab-btn" data-tab="backtest" type="button">
+        <button class="tab-btn" data-tab="lab" type="button">
           <span class="tab-icon" aria-hidden="true">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9.5 3.5h5"></path>
-              <path d="M10.5 3.5v5.8L5.5 18a2 2 0 0 0 1.7 3h9.6a2 2 0 0 0 1.7-3l-5-8.7V3.5"></path>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 12 12 17 22 12"></polyline>
+              <polyline points="2 17 12 22 22 17"></polyline>
             </svg>
           </span>
-          <span class="tab-label">Backtest</span>
-          <span id="badgeBacktest" class="tab-badge num">0</span>
-        </button>
-
-        <button class="tab-btn" data-tab="signals" type="button">
-          <span class="tab-icon" aria-hidden="true">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"></ellipse>
-              <path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13"></path>
-              <path d="M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"></path>
-            </svg>
-          </span>
-          <span class="tab-label">Sinais</span>
-          <span id="badgeSignals" class="tab-badge num">0</span>
+          <span class="tab-label">Lab IA</span>
         </button>
       </div>
     </nav>
   </div>
 
-  <!-- Action Sheet Nativo iOS -->
+  <!-- Menu Studio & Controles Contextuais (Sincronizado c/ unified-header.js v2.0.0) -->
   <div id="menuBackdrop" class="sheet-backdrop">
     <div class="sheet-stack">
       <div class="ios-group">
         <div class="ios-group-header">
-          <strong>Encryptos Quant v5</strong>
-          <span id="sheetStatus" class="num">Sincronizado com a nuvem</span>
+          <strong>Encryptos Studio</strong>
+          <span id="sheetStatus" class="num">Bot 24/7 em vigília</span>
         </div>
 
-        <button id="actOpenDeskDemo" type="button" class="ios-row ios-row-accent">
-          <span>Perp Desk • Real / Demo</span>
-          <span class="ios-row-sub">12 Agentes Live</span>
+        <!-- Ações exclusivas quando o Supergráfico está aberto -->
+        <button id="actChartLayers" type="button" class="ios-row ios-row-accent is-hidden">
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+            </span>
+            <span>Camadas, Pools 10x–50x &amp; Bolhas</span>
+          </span>
+          <span class="ios-row-sub">Gráfico</span>
         </button>
 
-        <button id="actOpenPaper" type="button" class="ios-row">
-          <span>Paper Bot Telegram</span>
-          <span class="ios-row-sub">Escada 0–4</span>
+        <button id="actCloneChampion" type="button" class="ios-row is-hidden">
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z"/></svg>
+            </span>
+            <span>Clonar Moeda Campeã</span>
+          </span>
+          <span class="ios-row-sub">Stop ATR + Surf</span>
+        </button>
+
+        <button id="actOpenBlackBox" type="button" class="ios-row">
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+            </span>
+            <span>Caixa-Preta do Bot (24h)</span>
+          </span>
+          <span class="ios-row-sub num" id="subBlackBoxCnt">Auditoria</span>
+        </button>
+
+        <button id="actOpenPlaybooks" type="button" class="ios-row">
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+            </span>
+            <span>Moldes de Campeãs Salvos</span>
+          </span>
+          <span class="ios-row-sub num" id="subPlaybooksCnt">Playbooks</span>
         </button>
 
         <button id="actToggleInnerOpts" type="button" class="ios-row">
-          <span>Opções da Página</span>
-          <span class="ios-row-sub">Mostrar / Ocultar</span>
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
+            </span>
+            <span>Conexões Nuvem &amp; Parâmetros</span>
+          </span>
+          <span class="ios-row-sub">Abrir Studio</span>
+        </button>
+
+        <button id="actOpenDeskDemo" type="button" class="ios-row">
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </span>
+            <span>Alternar Desk Real / Demo</span>
+          </span>
+          <span class="ios-row-sub">12 Agentes</span>
         </button>
 
         <button id="actZen" type="button" class="ios-row">
-          <span>Modo Tela Cheia</span>
-          <span class="ios-row-sub">Foco total</span>
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </span>
+            <span>Modo Foco Total</span>
+          </span>
+          <span class="ios-row-sub">Tela Cheia</span>
         </button>
 
         <button id="actReloadTab" type="button" class="ios-row">
-          <span>Recarregar Aba Atual</span>
-          <span class="ios-row-sub">Atualizar dados</span>
-        </button>
-
-        <button id="actReloadAll" type="button" class="ios-row">
-          <span>Recarregar Tudo</span>
-          <span class="ios-row-sub">Limpar cache</span>
-        </button>
-
-        <button id="actOpenDirect" type="button" class="ios-row">
-          <span>Abrir Fora da Moldura</span>
-          <span class="ios-row-sub">Modo desktop</span>
+          <span class="ios-row-left">
+            <span class="ios-row-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><polyline points="21 3 21 8 16 8"/></svg>
+            </span>
+            <span>Atualizar Ambiente Atual</span>
+          </span>
+          <span class="ios-row-sub">Sync Live</span>
         </button>
       </div>
 
-      <button id="btnCloseSheet" type="button" class="ios-cancel-btn">Cancelar</button>
+      <button id="btnCloseSheet" type="button" class="ios-cancel-btn">Fechar</button>
+    </div>
+  </div>
+
+  <!-- Gaveta Nativa: Caixa-Preta 24h (/bot_decision_log) & Moldes Campeões (/champion_playbooks) -->
+  <div id="intelBackdrop" class="drawer-backdrop">
+    <div class="intel-drawer">
+      <div class="intel-head">
+        <div>
+          <strong id="intelTitle" style="font-size:13.5px;color:#fff;display:block;">Caixa-Preta do Bot (24h)</strong>
+          <span id="intelSub" class="num" style="font-size:10.5px;color:#8a8a95;">Toque em qualquer ativo para inspecionar no Gráfico</span>
+        </div>
+        <button id="btnCloseIntel" type="button" class="ios-circle-btn" aria-label="Fechar">✕</button>
+      </div>
+      <div id="intelFilters" class="intel-filters">
+        <button type="button" data-flt="ALL" class="intel-chip is-active">Todas</button>
+        <button type="button" data-flt="APPROVED_OPENED" class="intel-chip">Aprovadas</button>
+        <button type="button" data-flt="VETOED" class="intel-chip">Vetadas (5 Pilares)</button>
+        <button type="button" data-flt="SKIPPED" class="intel-chip">Triagem</button>
+      </div>
+      <div id="intelBody" class="intel-body num"></div>
     </div>
   </div>
 
@@ -627,274 +882,342 @@
     (function () {
       'use strict';
 
-      const DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
-      const LS_ACTIVE_TAB_KEY = 'eq_mobile_shell_active_tab_v2';
+      var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+      var LS_ACTIVE_TAB_KEY = 'eq_mobile_master_tab_v3';
 
-      const TABS = {
-        terminal: {
-          key: 'terminal',
-          title: 'Terminal',
-          src: './index.html',
-          match: /index\.html/i
+      /* Mapeamento das 4 Abas Mestras + Sub-Ambientes Keep-Alive */
+      var MASTER_TABS = {
+        radar: {
+          key: 'radar',
+          title: 'Radar',
+          defaultFrame: 'radar_main',
+          subItems: [
+            { id: 'top10', label: 'Oportunidades' },
+            { id: 'scanner', label: 'Scanner 500+' },
+            { id: 'report', label: 'Dossiê' },
+            { id: 'risk', label: 'Risco & Bot' }
+          ]
         },
         chart: {
           key: 'chart',
           title: 'Gráfico',
-          src: './chart.html',
-          match: /chart\.html/i
+          defaultFrame: 'chart_main',
+          subItems: []
         },
         desk: {
           key: 'desk',
-          title: 'Perp Desk',
-          src: './desk.html',
-          match: /desk\.html/i
+          title: 'Desk 24/7',
+          defaultFrame: 'desk_main',
+          subItems: []
         },
-        backtest: {
-          key: 'backtest',
-          title: 'Backtest',
-          src: './backtest.html',
-          match: /backtest\.html/i
-        },
-        signals: {
-          key: 'signals',
-          title: 'Sinais',
-          src: './signals-db.html',
-          match: /signals-db\.html/i
+        lab: {
+          key: 'lab',
+          title: 'Lab IA',
+          defaultFrame: 'lab_bt',
+          subItems: [
+            { id: 'lab_bt', label: 'Backtest Lote' },
+            { id: 'lab_db', label: 'Banco de Sinais' },
+            { id: 'blackbox', label: 'Caixa-Preta 24h' }
+          ]
         }
       };
 
-      const state = {
-        activeTab: 'terminal',
+      var FRAME_SPECS = {
+        radar_main: { key: 'radar_main', master: 'radar', title: 'Radar', src: './index.html' },
+        chart_main: { key: 'chart_main', master: 'chart', title: 'Gráfico', src: './chart.html' },
+        desk_main:  { key: 'desk_main',  master: 'desk',  title: 'Desk 24/7', src: './desk.html' },
+        lab_bt:     { key: 'lab_bt',     master: 'lab',   title: 'Backtest Lote', src: './backtest.html' },
+        lab_db:     { key: 'lab_db',     master: 'lab',   title: 'Banco de Sinais', src: './signals-db.html' }
+      };
+
+      var state = {
+        activeTab: 'radar',
+        activeFrameKey: 'radar_main',
+        radarSubTab: 'top10',
+        labSubTab: 'lab_bt',
         lastTabTapTs: 0,
         frames: {},
         loadedFlags: {},
         btcPrice: null,
-        openBotCount: 0
+        btcChg24h: 0,
+        openBotCount: 0,
+        decisions: [],
+        playbooks: [],
+        intelMode: 'blackbox',
+        intelFilter: 'ALL',
+        wsBtc: null
       };
 
       function lsGet(key, fb) {
         try {
-          const raw = localStorage.getItem(key);
+          var raw = localStorage.getItem(key);
           return raw ? JSON.parse(raw) : fb;
-        } catch (_) { return fb; }
+        } catch (_) {
+          return fb;
+        }
       }
 
       function lsSet(key, val) {
         try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
       }
 
+      function esc(s) {
+        return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
+          return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c;
+        });
+      }
+
+      function normalizeLegacyTabName(raw) {
+        var t = String(raw || '').toLowerCase();
+        if (t === 'terminal' || t === 'radar') return { tab: 'radar', sub: null };
+        if (t === 'chart') return { tab: 'chart', sub: null };
+        if (t === 'desk') return { tab: 'desk', sub: null };
+        if (t === 'signals') return { tab: 'lab', sub: 'lab_db' };
+        if (t === 'backtest' || t === 'lab') return { tab: 'lab', sub: 'lab_bt' };
+        return null;
+      }
+
+      function getFirebaseCredentials() {
+        var fb = lsGet('eq_cloud_sync_cfg_v1', {}) || {};
+        var fbUrl = String(fb.dbUrl || fb.url || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
+        if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(fbUrl)) {
+          fbUrl = DEFAULT_FB_URL;
+        }
+        var secret = String(fb.authSecret || fb.secret || fb.auth || '').trim();
+        return { url: fbUrl, authQ: secret ? ('?auth=' + encodeURIComponent(secret)) : '' };
+      }
+
       function toast(msg) {
-        const host = document.getElementById('toastHost');
+        var host = document.getElementById('toastHost');
         if (!host) return;
         host.innerHTML = '';
-        const el = document.createElement('div');
+        var el = document.createElement('div');
         el.className = 'toast-island';
-        el.innerHTML = `<span class="status-dot"></span><span>${String(msg)}</span>`;
+        el.innerHTML = '<span class="status-dot"></span><span>' + esc(msg) + '</span>';
         host.appendChild(el);
-        setTimeout(() => { try { el.remove(); } catch (_) {} }, 2400);
+        setTimeout(function () { try { el.remove(); } catch (_) {} }, 2300);
       }
 
       function setLoader(visible, text) {
-        const el = document.getElementById('frameLoader');
-        const lbl = document.getElementById('loaderLabel');
+        var el = document.getElementById('frameLoader');
+        var lbl = document.getElementById('loaderLabel');
         if (lbl && text) lbl.textContent = text;
         if (el) el.classList.toggle('is-visible', Boolean(visible));
       }
 
-      /* ---- Injeta visual Clean iOS dentro de cada página carregada (Same-Origin) ---- */
-      function optimizeIframeForIos(tabKey, iframe) {
+      /* =========================================================================
+       * 1. SINCRONIA CIRÚRGICA COM unified-header.js v2.0.0 DENTRO DOS IFRAMES
+       * ========================================================================= */
+      function optimizeIframeForHighTicketIos(frameKey, iframe) {
         try {
-          const doc = iframe.contentDocument;
-          const win = iframe.contentWindow;
+          var doc = iframe.contentDocument;
+          var win = iframe.contentWindow;
           if (!doc || !doc.head) return;
 
-          const STYLE_ID = 'eq-ios-clean-injected-v2';
+          var STYLE_ID = 'eq-ios-master-shell-v3';
           if (!doc.getElementById(STYLE_ID)) {
-            const st = doc.createElement('style');
+            var st = doc.createElement('style');
             st.id = STYLE_ID;
 
-            if (tabKey === 'desk') {
-              /* Preserva 100% da altura exata dos 5 andares e temas Neon/Carbono do Perp Desk */
-              st.textContent = `
-                html, body {
-                  max-width: 100vw !important;
-                  overflow-x: hidden !important;
-                  padding-top: 0 !important;
-                  padding-bottom: 0 !important;
-                }
-                body.mode-cockpit,
-                body.mode-cockpit .desk-root {
-                  height: 100% !important;
-                  height: 100dvh !important;
-                }
-                body.mode-touch {
-                  -webkit-overflow-scrolling: touch !important;
-                  overscroll-behavior-y: contain !important;
-                }
-                .top-header a[href*="index.html"] {
-                  display: none !important;
-                }
-                input, select, textarea {
-                  font-size: 16px !important;
-                }
-              `;
+            if (frameKey === 'desk_main') {
+              st.textContent = [
+                'html, body { max-width: 100vw !important; overflow-x: hidden !important; padding-top: 0 !important; padding-bottom: 0 !important; }',
+                'body.mode-cockpit, body.mode-cockpit .desk-root { height: 100% !important; height: 100dvh !important; }',
+                'body.mode-touch { -webkit-overflow-scrolling: touch !important; overscroll-behavior-y: contain !important; }',
+                '.top-header a[href*="index.html"] { display: none !important; }',
+                'input, select, textarea { font-size: 16px !important; }'
+              ].join('\n');
+            } else if (frameKey === 'chart_main') {
+              /* No Gráfico: remove o dock inferior duplicado, libera +52px verticais p/ as velas
+                 e garante o botão ◫ (#btn-toggle-sidebar) visível na barra de 44px para abrir o Bottom-Sheet! */
+              st.textContent = [
+                'html, body { max-width: 100vw !important; overflow-x: hidden !important; background: #050506 !important; }',
+                '#mobile-bottom-dock { display: none !important; }',
+                'main.pb-\\[52px\\] { padding-bottom: 0 !important; }',
+                '#eq-chart-cockpit-v2 #btn-toggle-sidebar {',
+                '  display: inline-flex !important; width: 30px !important; height: 30px !important;',
+                '  padding: 0 !important; border-radius: 8px !important; align-items: center !important; justify-content: center !important;',
+                '}',
+                'input, select, textarea { font-size: 16px !important; }'
+              ].join('\n');
             } else {
-              st.textContent = `
-                html, body {
-                  max-width: 100vw !important;
-                  overflow-x: hidden !important;
-                  -webkit-overflow-scrolling: touch !important;
-                  overscroll-behavior-y: contain !important;
-                  background-color: #050506 !important;
-                  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif !important;
-                  padding-top: 0 !important;
-                  padding-bottom: 20px !important;
-                }
-                #eq-unified-mobile-dock-v1,
-                nav.fixed.bottom-0,
-                body > nav[class*="bottom-0"] {
-                  display: none !important;
-                }
-                body.eq-has-mobile-dock-scroll {
-                  padding-bottom: 20px !important;
-                }
-                #eq-unified-header-v1 {
-                  background: rgba(5, 5, 6, 0.85) !important;
-                  border-bottom: 0.5px solid rgba(255, 255, 255, 0.07) !important;
-                  padding-top: 0 !important;
-                }
-                #eq-unified-header-v1 .eq-uh-brand {
-                  display: none !important;
-                }
-                #eq-unified-header-v1 .eq-uh-inner {
-                  min-height: 40px !important;
-                  padding: 0 12px !important;
-                  justify-content: flex-end !important;
-                }
-                #eq-unified-header-v1 .eq-uh-toggle {
-                  height: 28px !important;
-                  padding: 0 11px !important;
-                  border-radius: 999px !important;
-                  background: rgba(255, 255, 255, 0.07) !important;
-                  border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
-                  font-size: 11px !important;
-                  font-weight: 500 !important;
-                }
-                ${tabKey === 'signals' ? `
-                  body > header {
-                    background: rgba(5, 5, 6, 0.85) !important;
-                    border-bottom: 0.5px solid rgba(255, 255, 255, 0.07) !important;
-                  }
-                  body > header h1,
-                  body > header #syncSubtitle,
-                  body > header .w-8.h-8 {
-                    display: none !important;
-                  }
-                  body > header > div {
-                    height: 42px !important;
-                    justify-content: flex-end !important;
-                  }
-                ` : ''}
-                .rounded-xl, .eq-card {
-                  border-radius: 16px !important;
-                  border-color: rgba(255, 255, 255, 0.08) !important;
-                }
-                input, select, textarea {
-                  font-size: 16px !important;
-                }
-                ::-webkit-scrollbar {
-                  display: none !important;
-                  width: 0 !important;
-                  height: 0 !important;
-                }
-              `;
+              /* Em Radar, Backtest e Sinais DB: oculta barras superiores/inferiores redundantes
+                 mantendo a gaveta #eq-unified-options-drawer-v1 100% funcional via botão Studio (•••)! */
+              st.textContent = [
+                'html, body {',
+                '  max-width: 100vw !important; overflow-x: hidden !important;',
+                '  -webkit-overflow-scrolling: touch !important; overscroll-behavior-y: contain !important;',
+                '  background-color: #050506 !important; padding-top: 0 !important; padding-bottom: 18px !important;',
+                '}',
+                '#eq-unified-header-v1, nav.fixed.bottom-0, body > nav[class*="bottom-0"] { display: none !important; }',
+                frameKey === 'lab_db' ? 'body > header h1, body > header #syncSubtitle, body > header .w-8.h-8 { display: none !important; } body > header > div { height: 40px !important; justify-content: flex-end !important; }' : '',
+                'input, select, textarea { font-size: 16px !important; }',
+                '::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }'
+              ].join('\n');
             }
-
             doc.head.appendChild(st);
           }
 
-          if (!doc.__eqIosLinkHooked) {
-            doc.__eqIosLinkHooked = true;
-            doc.addEventListener('click', (ev) => {
-              const link = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
-              if (!link) return;
-              const rawHref = link.getAttribute('href') || '';
-              if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('http://') || rawHref.startsWith('https://')) return;
+          /* Espelha mudanças internas de sub-aba do index.html (ex: tocar num card abre Dossiê 12 Pts) */
+          if (frameKey === 'radar_main' && win && typeof win.switchMainTab === 'function' && !win.__eqSubTabHooked) {
+            win.__eqSubTabHooked = true;
+            var origSwitch = win.switchMainTab;
+            win.switchMainTab = function (subId) {
+              var res = origSwitch.apply(this, arguments);
+              if (subId && state.radarSubTab !== subId) {
+                state.radarSubTab = subId;
+                if (state.activeTab === 'radar') renderContextualSubBar();
+              }
+              return res;
+            };
+          }
 
-              for (const t of Object.values(TABS)) {
-                if (t.match.test(rawHref)) {
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  openTab(t.key, rawHref);
-                  return;
-                }
+          /* Intercepta links entre páginas internas p/ navegar sem sair do Keep-Alive */
+          if (!doc.__eqMasterLinkHooked) {
+            doc.__eqMasterLinkHooked = true;
+            doc.addEventListener('click', function (ev) {
+              var link = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+              if (!link) return;
+              var rawHref = link.getAttribute('href') || '';
+              if (!rawHref || rawHref.indexOf('#') === 0 || /^https?:\/\//i.test(rawHref)) return;
+
+              if (/chart\.html/i.test(rawHref)) {
+                ev.preventDefault(); ev.stopPropagation();
+                openMasterTab('chart', rawHref);
+              } else if (/desk\.html/i.test(rawHref)) {
+                ev.preventDefault(); ev.stopPropagation();
+                openMasterTab('desk', rawHref);
+              } else if (/signals-db\.html/i.test(rawHref)) {
+                ev.preventDefault(); ev.stopPropagation();
+                state.labSubTab = 'lab_db';
+                openMasterTab('lab', rawHref);
+              } else if (/backtest\.html/i.test(rawHref)) {
+                ev.preventDefault(); ev.stopPropagation();
+                state.labSubTab = 'lab_bt';
+                openMasterTab('lab', rawHref);
+              } else if (/index\.html/i.test(rawHref)) {
+                ev.preventDefault(); ev.stopPropagation();
+                openMasterTab('radar', rawHref);
               }
             }, true);
           }
 
-          setTimeout(() => {
+          setTimeout(function () {
             try { win.dispatchEvent(new Event('resize')); } catch (_) {}
           }, 120);
         } catch (_) {}
       }
 
-      /* ---- Keep-Alive das Abas ---- */
-      function ensureFrame(tabKey, customUrl) {
-        const cfg = TABS[tabKey];
-        if (!cfg) return null;
+      /* =========================================================================
+       * 2. SUB-BARRA SEGMENTADA CONTEXTUAL & NAVEGAÇÃO KEEP-ALIVE
+       * ========================================================================= */
+      function renderContextualSubBar() {
+        var wrap = document.getElementById('subSegWrap');
+        var track = document.getElementById('subSegTrack');
+        var cfg = MASTER_TABS[state.activeTab];
+        if (!wrap || !track || !cfg || !cfg.subItems.length) {
+          if (wrap) wrap.classList.remove('is-visible');
+          return;
+        }
 
-        let iframe = state.frames[tabKey];
-        const stage = document.getElementById('viewportStage');
+        wrap.classList.add('is-visible');
+        var currentSub = state.activeTab === 'radar' ? state.radarSubTab : state.labSubTab;
+
+        track.innerHTML = cfg.subItems.map(function (it) {
+          var active = it.id === currentSub;
+          return '<button type="button" data-sub-id="' + it.id + '" class="sub-seg-btn' + (active ? ' is-active' : '') + '">' + esc(it.label) + '</button>';
+        }).join('');
+
+        track.querySelectorAll('[data-sub-id]').forEach(function (btn) {
+          btn.onclick = function () {
+            var subId = btn.getAttribute('data-sub-id');
+            if (state.activeTab === 'radar') {
+              state.radarSubTab = subId;
+              renderContextualSubBar();
+              try {
+                var rWin = state.frames.radar_main && state.frames.radar_main.contentWindow;
+                if (rWin && typeof rWin.switchMainTab === 'function') rWin.switchMainTab(subId);
+              } catch (_) {}
+            } else if (state.activeTab === 'lab') {
+              if (subId === 'blackbox') {
+                openIntelDrawer('blackbox');
+                return;
+              }
+              state.labSubTab = subId;
+              renderContextualSubBar();
+              activateFrame(subId, null);
+            }
+          };
+        });
+      }
+
+      function ensureFrame(frameKey, customUrl) {
+        var spec = FRAME_SPECS[frameKey];
+        if (!spec) return null;
+
+        var iframe = state.frames[frameKey];
+        var stage = document.getElementById('viewportStage');
 
         if (!iframe) {
           iframe = document.createElement('iframe');
           iframe.className = 'view-frame';
-          iframe.setAttribute('data-tab', tabKey);
-          iframe.setAttribute('title', cfg.title);
+          iframe.setAttribute('data-frame', frameKey);
+          iframe.setAttribute('title', spec.title);
           iframe.setAttribute('allow', 'clipboard-read; clipboard-write; fullscreen');
 
-          iframe.addEventListener('load', () => {
-            state.loadedFlags[tabKey] = true;
-            optimizeIframeForIos(tabKey, iframe);
-            if (state.activeTab === tabKey) {
-              setLoader(false);
-            }
+          iframe.addEventListener('load', function () {
+            state.loadedFlags[frameKey] = true;
+            optimizeIframeForHighTicketIos(frameKey, iframe);
+            if (state.activeFrameKey === frameKey) setLoader(false);
           });
 
           stage.appendChild(iframe);
-          state.frames[tabKey] = iframe;
-          setLoader(true, `Carregando ${cfg.title}...`);
-          iframe.src = customUrl || cfg.src;
+          state.frames[frameKey] = iframe;
+          setLoader(true, 'Carregando ' + spec.title + '...');
+          var targetUrl = customUrl || spec.src;
+          iframe.setAttribute('data-last-url', targetUrl);
+          iframe.src = targetUrl;
           return iframe;
         }
 
         if (customUrl) {
-          const currentPath = iframe.getAttribute('data-last-url') || cfg.src;
-          if (currentPath !== customUrl) {
+          var curUrl = iframe.getAttribute('data-last-url') || spec.src;
+          if (curUrl !== customUrl) {
             iframe.setAttribute('data-last-url', customUrl);
-            setLoader(true, `Abrindo ${cfg.title}...`);
+            setLoader(true, 'Abrindo ' + spec.title + '...');
             iframe.src = customUrl;
           }
         }
         return iframe;
       }
 
-      function openTab(tabKey, customUrl) {
-        const cfg = TABS[tabKey];
+      function activateFrame(frameKey, customUrl) {
+        state.activeFrameKey = frameKey;
+        var fr = ensureFrame(frameKey, customUrl);
+        Object.keys(state.frames).forEach(function (k) {
+          state.frames[k].classList.toggle('is-active', k === frameKey);
+        });
+        if (state.loadedFlags[frameKey] && !customUrl) {
+          setLoader(false);
+          try { fr.contentWindow.dispatchEvent(new Event('resize')); } catch (_) {}
+        }
+      }
+
+      function openMasterTab(tabKey, customUrl) {
+        var cfg = MASTER_TABS[tabKey];
         if (!cfg) return;
 
-        // 1 toque na aba ativa sobe ao topo; toque duplo recarrega (padrão iOS)
-        const now = Date.now();
-        if (!customUrl && state.activeTab === tabKey && state.loadedFlags[tabKey]) {
-          if (now - state.lastTabTapTs < 420) {
+        var targetFrameKey = tabKey === 'lab' ? state.labSubTab : cfg.defaultFrame;
+        var now = Date.now();
+
+        if (!customUrl && state.activeTab === tabKey && state.loadedFlags[targetFrameKey]) {
+          if (now - state.lastTabTapTs < 400) {
             state.lastTabTapTs = 0;
-            reloadCurrentTab();
+            reloadCurrentFrame();
             return;
           }
           state.lastTabTapTs = now;
-          try {
-            state.frames[tabKey]?.contentWindow?.scrollTo({ top: 0, behavior: 'smooth' });
-          } catch (_) {}
+          try { state.frames[targetFrameKey].contentWindow.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
           return;
         }
         state.lastTabTapTs = now;
@@ -903,211 +1226,327 @@
         lsSet(LS_ACTIVE_TAB_KEY, tabKey);
 
         document.getElementById('navTitle').textContent = cfg.title;
-
-        document.querySelectorAll('.tab-btn').forEach((btn) => {
-          btn.classList.toggle('is-active', btn.getAttribute('data-tab') === tabKey);
+        document.querySelectorAll('.tab-btn').forEach(function (b) {
+          b.classList.toggle('is-active', b.getAttribute('data-tab') === tabKey);
         });
 
-        const targetFrame = ensureFrame(tabKey, customUrl);
-        if (targetFrame && customUrl) {
-          targetFrame.setAttribute('data-last-url', customUrl);
+        renderContextualSubBar();
+        activateFrame(targetFrameKey, customUrl);
+      }
+
+      function reloadCurrentFrame() {
+        var fKey = state.activeFrameKey;
+        var fr = state.frames[fKey];
+        var spec = FRAME_SPECS[fKey];
+        if (!fr || !spec) return;
+        setLoader(true, 'Atualizando ' + spec.title + '...');
+        var base = fr.getAttribute('data-last-url') || spec.src;
+        var sep = base.indexOf('?') !== -1 ? '&' : '?';
+        fr.src = base.replace(/([?&])_m=\d+/g, '') + sep + '_m=' + Date.now();
+        toast(spec.title + ' atualizado');
+      }
+
+      /* =========================================================================
+       * 3. TELEMETRIA BTC 0ms (WEBSOCKET) + CAIXA-PRETA 24H & PLAYBOOKS
+       * ========================================================================= */
+      function renderBtcPill() {
+        var btcEl = document.getElementById('btcPill');
+        var dotEl = document.getElementById('btcStatusDot');
+        if (btcEl && state.btcPrice) {
+          btcEl.textContent = 'BTC $' + Math.round(state.btcPrice).toLocaleString('en-US');
         }
-
-        Object.entries(state.frames).forEach(([k, fr]) => {
-          fr.classList.toggle('is-active', k === tabKey);
-        });
-
-        if (state.loadedFlags[tabKey] && !customUrl) {
-          setLoader(false);
-          try {
-            targetFrame.contentWindow.dispatchEvent(new Event('resize'));
-          } catch (_) {}
+        if (dotEl) {
+          dotEl.className = 'status-dot' + (state.btcChg24h <= -2.2 ? ' is-bad' : (state.btcChg24h <= -0.9 ? ' is-warn' : ''));
         }
       }
 
-      function reloadCurrentTab() {
-        const key = state.activeTab;
-        const fr = state.frames[key];
-        const cfg = TABS[key];
-        if (!fr || !cfg) return;
-        setLoader(true, `Atualizando ${cfg.title}...`);
-        const base = fr.getAttribute('data-last-url') || cfg.src;
-        const sep = base.includes('?') ? '&' : '?';
-        fr.src = `${base.replace(/([?&])_m=\d+/g, '')}${sep}_m=${Date.now()}`;
-        toast(`${cfg.title} atualizado`);
-      }
-
-      /* ---- Telemetria Discreta no Topo (BTC + Contagem do Bot) ---- */
-      async function refreshTopTelemetry() {
-        const fb = lsGet('eq_cloud_sync_cfg_v1', {}) || {};
-        let fbUrl = String(fb.url || fb.dbUrl || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
-        if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(fbUrl)) {
-          fbUrl = DEFAULT_FB_URL;
-        }
-        const secret = String(fb.secret || fb.auth || '').trim();
-        const authQ = secret ? `?auth=${encodeURIComponent(secret)}` : '';
-
+      function startZeroMsBtcSocket() {
+        if (typeof WebSocket !== 'function') return;
+        if (state.wsBtc && state.wsBtc.readyState <= 1) return;
         try {
-          const [btcRes, watchRes] = await Promise.all([
-            fetch(`${fbUrl}/encryptos_v5/standardized_latest/coins/BTCUSDT/price.json${authQ}`, { cache: 'no-store' }),
-            fetch(`${fbUrl}/encryptos_v5/telegram_cloud_state/watching.json${authQ}`, { cache: 'no-store' })
+          var ws = new WebSocket('wss://fstream.binance.com/ws/btcusdt@miniTicker');
+          state.wsBtc = ws;
+          ws.onmessage = function (ev) {
+            try {
+              var d = JSON.parse(ev.data);
+              var c = parseFloat(d && d.c);
+              var o = parseFloat(d && d.o);
+              if (Number.isFinite(c) && c > 0) {
+                state.btcPrice = c;
+                if (Number.isFinite(o) && o > 0) state.btcChg24h = ((c - o) / o) * 100;
+                renderBtcPill();
+              }
+            } catch (_) {}
+          };
+          ws.onclose = function () {
+            if (!document.hidden) setTimeout(startZeroMsBtcSocket, 6000);
+          };
+        } catch (_) {}
+      }
+
+      async function refreshCloudTelemetry() {
+        var cred = getFirebaseCredentials();
+        try {
+          var results = await Promise.all([
+            fetch(cred.url + '/encryptos_v5/telegram_cloud_state/watching.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
+            fetch(cred.url + '/encryptos_v5/bot_decision_log.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
+            fetch(cred.url + '/encryptos_v5/champion_playbooks.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; })
           ]);
 
-          if (btcRes.ok) {
-            const p = await btcRes.json();
-            const n = Number(Array.isArray(p) ? p[p.length - 1] : p);
-            if (Number.isFinite(n) && n > 0) state.btcPrice = n;
-          }
-          if (watchRes.ok) {
-            const w = await watchRes.json();
+          if (results[0] && results[0].ok) {
+            var w = await results[0].json();
             state.openBotCount = (w && typeof w === 'object') ? Object.keys(w).length : 0;
+          }
+          if (results[1] && results[1].ok) {
+            var lg = await results[1].json();
+            if (lg && Array.isArray(lg.items)) state.decisions = lg.items;
+          }
+          if (results[2] && results[2].ok) {
+            var pb = await results[2].json();
+            if (pb && Array.isArray(pb.items)) state.playbooks = pb.items;
           }
         } catch (_) {}
 
-        const btcEl = document.getElementById('btcPill');
-        if (btcEl) {
-          btcEl.textContent = state.btcPrice ? `BTC $${Math.round(state.btcPrice).toLocaleString('en-US')}` : 'Nuvem ON';
+        var navSub = document.getElementById('navSub');
+        if (navSub) {
+          navSub.textContent = state.openBotCount > 0 ? (state.openBotCount + ' ativa(s)') : 'Live 0ms';
+          navSub.className = 'nav-sub num' + (state.openBotCount > 0 ? ' sem-great' : '');
         }
 
-        const sheetSt = document.getElementById('sheetStatus');
+        var bDesk = document.getElementById('badgeDesk');
+        if (bDesk) {
+          bDesk.textContent = String(state.openBotCount);
+          bDesk.classList.toggle('is-shown', state.openBotCount > 0);
+        }
+
+        var sheetSt = document.getElementById('sheetStatus');
         if (sheetSt) {
           sheetSt.textContent = state.openBotCount > 0
-            ? `${state.openBotCount} operação(ões) ativa(s) no Bot`
-            : 'Bot em vigília 24/7';
+            ? (state.openBotCount + ' posição(ões) aberta(s)')
+            : 'Bot 24/7 em vigília';
         }
 
-        const bBt = document.getElementById('badgeBacktest');
-        const bSg = document.getElementById('badgeSignals');
-        [bBt, bSg].forEach((b) => {
-          if (!b) return;
-          b.textContent = String(state.openBotCount);
-          b.classList.toggle('is-shown', state.openBotCount > 0);
+        var bbCnt = document.getElementById('subBlackBoxCnt');
+        if (bbCnt && state.decisions.length) bbCnt.textContent = state.decisions.length + ' eventos';
+
+        var pbCnt = document.getElementById('subPlaybooksCnt');
+        if (pbCnt && state.playbooks.length) pbCnt.textContent = state.playbooks.length + ' moldes';
+      }
+
+      /* =========================================================================
+       * 4. GAVETA NATIVA: CAIXA-PRETA 24H & MOLDES DE CAMPEÃS
+       * ========================================================================= */
+      function renderIntelDrawerContent() {
+        var body = document.getElementById('intelBody');
+        var fltBar = document.getElementById('intelFilters');
+        if (!body) return;
+
+        if (state.intelMode === 'playbooks') {
+          if (fltBar) fltBar.style.display = 'none';
+          if (!state.playbooks.length) {
+            body.innerHTML = '<div style="padding:26px 12px;text-align:center;color:#8a8a95;font-size:12px;">Nenhum molde campeão salvo ainda. Abra uma moeda no Gráfico e use Clonar Moeda Campeã no menu (•••).</div>';
+            return;
+          }
+          body.innerHTML = state.playbooks.map(function (p) {
+            var rec = p.executionRecipe || {};
+            return '<div class="intel-card" data-open-sym="' + esc(p.symbol) + '" data-open-tf="' + esc(p.tf || '15m') + '">' +
+              '<div class="intel-card-top">' +
+                '<strong style="color:#fff;">' + esc(p.symbol) + ' · <span class="' + (p.side === 'SHORT' ? 'sem-bad' : 'sem-great') + '">' + esc(p.side) + '</span></strong>' +
+                '<span class="sem-great">MFE +' + Number(p.avgMfePct || 0).toFixed(1) + '%</span>' +
+              '</div>' +
+              '<div class="intel-card-reason">Stop calibrado: <strong style="color:#e4e4e7;">' + (rec.recommendedStopAtr || 1.3) + ' ATR</strong> (-' + (rec.recommendedStopPct || 1.5) + '%) · 0x0 +' + (rec.recommendedBeSpotPct || 1.2) + '% · ' + esc(rec.bestSurfLabel || 'Surf MTF') + '</div>' +
+            '</div>';
+          }).join('');
+        } else {
+          if (fltBar) fltBar.style.display = 'flex';
+          var list = state.decisions.filter(function (d) {
+            return state.intelFilter === 'ALL' || d.verdict === state.intelFilter;
+          });
+          if (!list.length) {
+            body.innerHTML = '<div style="padding:26px 12px;text-align:center;color:#8a8a95;font-size:12px;">Nenhuma decisão registrada neste filtro ainda (aguardando ciclo do Bot v4.5.0).</div>';
+            return;
+          }
+          body.innerHTML = list.slice(0, 60).map(function (it) {
+            var isOk = it.verdict === 'APPROVED_OPENED';
+            var isVeto = it.verdict === 'VETOED';
+            var tone = isOk ? 'sem-great' : (isVeto ? 'sem-bad' : 'sem-warn');
+            var label = isOk ? 'APROVADA' : (isVeto ? 'VETADA' : 'TRIAGEM');
+            var hr = it.ts ? new Date(it.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--';
+            var levTxt = it.leverage ? (' · ' + it.leverage + 'x') : '';
+            return '<div class="intel-card" data-open-sym="' + esc(it.symbol) + '" data-open-tf="15m">' +
+              '<div class="intel-card-top">' +
+                '<strong style="color:#fff;">' + esc(it.symbol) + ' <span style="color:#8a8a95;font-weight:500;">' + esc(it.side || '') + esc(levTxt) + '</span></strong>' +
+                '<span class="' + tone + '" style="font-weight:700;font-size:10.5px;">' + label + ' · ' + hr + '</span>' +
+              '</div>' +
+              '<div class="intel-card-reason">' + esc(it.reason || '') + '</div>' +
+            '</div>';
+          }).join('');
+        }
+
+        body.querySelectorAll('[data-open-sym]').forEach(function (card) {
+          card.onclick = function () {
+            var sym = card.getAttribute('data-open-sym');
+            var tf = card.getAttribute('data-open-tf') || '15m';
+            document.getElementById('intelBackdrop').classList.remove('is-open');
+            openMasterTab('chart', './chart.html?symbol=' + encodeURIComponent(sym) + '&tf=' + encodeURIComponent(tf));
+          };
         });
       }
 
+      async function openIntelDrawer(mode) {
+        state.intelMode = mode;
+        setSheetOpen(false);
+        document.getElementById('intelTitle').textContent = mode === 'playbooks'
+          ? 'Moldes de Moedas Campeãs'
+          : 'Caixa-Preta do Bot (24h)';
+        document.getElementById('intelBackdrop').classList.add('is-open');
+        renderIntelDrawerContent();
+        await refreshCloudTelemetry();
+        renderIntelDrawerContent();
+      }
+
       function setSheetOpen(open) {
-        const bd = document.getElementById('menuBackdrop');
-        if (bd) bd.classList.toggle('is-open', Boolean(open));
+        var isChart = state.activeTab === 'chart';
+        document.getElementById('actChartLayers').classList.toggle('is-hidden', !isChart);
+        document.getElementById('actCloneChampion').classList.toggle('is-hidden', !isChart);
+        document.getElementById('menuBackdrop').classList.toggle('is-open', Boolean(open));
       }
 
       function setZenMode(on) {
         document.body.classList.toggle('is-zen', Boolean(on));
-        const fr = state.frames[state.activeTab];
+        var fr = state.frames[state.activeFrameKey];
         if (fr) {
-          setTimeout(() => {
+          setTimeout(function () {
             try { fr.contentWindow.dispatchEvent(new Event('resize')); } catch (_) {}
-          }, 150);
+          }, 140);
         }
       }
 
-      /* ---- Bindings ---- */
-      document.querySelectorAll('.tab-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const tab = btn.getAttribute('data-tab');
-          if (tab) openTab(tab);
+      /* =========================================================================
+       * 5. BINDINGS DE EVENTOS & BOOT
+       * ========================================================================= */
+      document.querySelectorAll('.tab-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var tab = btn.getAttribute('data-tab');
+          if (tab) openMasterTab(tab, null);
         });
       });
 
-      document.getElementById('btnStatusPill').addEventListener('click', () => {
-        openTab('chart', './chart.html?symbol=BTCUSDT&tf=15m');
+      document.getElementById('btnStatusPill').addEventListener('click', function () {
+        openMasterTab('chart', './chart.html?symbol=BTCUSDT&tf=15m');
       });
 
-      document.getElementById('btnMenu').addEventListener('click', () => setSheetOpen(true));
-      document.getElementById('btnCloseSheet').addEventListener('click', () => setSheetOpen(false));
-      document.getElementById('menuBackdrop').addEventListener('click', (e) => {
+      document.getElementById('btnMenu').addEventListener('click', function () { setSheetOpen(true); });
+      document.getElementById('btnCloseSheet').addEventListener('click', function () { setSheetOpen(false); });
+      document.getElementById('menuBackdrop').addEventListener('click', function (e) {
         if (e.target.id === 'menuBackdrop') setSheetOpen(false);
       });
 
-      document.getElementById('btnExitZen').addEventListener('click', () => setZenMode(false));
-
-      document.getElementById('actOpenDeskDemo').addEventListener('click', () => {
-        setSheetOpen(false);
-        const wasLoaded = Boolean(state.loadedFlags.desk);
-        openTab('desk');
-        const toggleSim = () => {
-          try {
-            const simBtn = state.frames.desk?.contentDocument?.getElementById('btnModeSim');
-            if (simBtn) {
-              simBtn.click();
-              toast(`Perp Desk: ${simBtn.textContent.trim()}`);
-            }
-          } catch (_) {}
-        };
-        if (wasLoaded) {
-          toggleSim();
-        } else if (state.frames.desk) {
-          state.frames.desk.addEventListener('load', toggleSim, { once: true });
-        }
+      document.getElementById('btnCloseIntel').addEventListener('click', function () {
+        document.getElementById('intelBackdrop').classList.remove('is-open');
+      });
+      document.getElementById('intelBackdrop').addEventListener('click', function (e) {
+        if (e.target.id === 'intelBackdrop') document.getElementById('intelBackdrop').classList.remove('is-open');
+      });
+      document.querySelectorAll('#intelFilters [data-flt]').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          state.intelFilter = chip.getAttribute('data-flt') || 'ALL';
+          document.querySelectorAll('#intelFilters [data-flt]').forEach(function (c) {
+            c.classList.toggle('is-active', c === chip);
+          });
+          renderIntelDrawerContent();
+        });
       });
 
-      document.getElementById('actOpenPaper').addEventListener('click', () => {
-        setSheetOpen(false);
-        openTab('backtest');
-        setTimeout(() => {
-          try {
-            const doc = state.frames.backtest?.contentDocument;
-            const paperBtn = doc?.getElementById('eq-tgp-tab-paper');
-            if (paperBtn) paperBtn.click();
-          } catch (_) {}
-        }, 450);
-      });
+      document.getElementById('btnExitZen').addEventListener('click', function () { setZenMode(false); });
 
-      document.getElementById('actToggleInnerOpts').addEventListener('click', () => {
+      document.getElementById('actChartLayers').addEventListener('click', function () {
         setSheetOpen(false);
         try {
-          const win = state.frames[state.activeTab]?.contentWindow;
-          const deskCfgBtn = win?.document?.getElementById('btnCfg');
-          if (deskCfgBtn) {
-            deskCfgBtn.click();
-            return;
+          var win = state.frames.chart_main && state.frames.chart_main.contentWindow;
+          if (win && win.EncryptosUnifiedHeader && win.EncryptosUnifiedHeader.openLayers) {
+            win.EncryptosUnifiedHeader.openLayers();
           }
-          if (win?.EncryptosUnifiedHeader?.toggleOptions) {
+        } catch (_) {}
+      });
+
+      document.getElementById('actCloneChampion').addEventListener('click', function () {
+        setSheetOpen(false);
+        try {
+          var win = state.frames.chart_main && state.frames.chart_main.contentWindow;
+          if (win && win.EncryptosChampionPlaybook && win.EncryptosChampionPlaybook.cloneActiveChartChampion) {
+            var pb = win.EncryptosChampionPlaybook.cloneActiveChartChampion();
+            if (pb) toast('Molde salvo: ' + pb.symbol);
+          } else {
+            toast('Aguarde carregar o gráfico para clonar');
+          }
+        } catch (_) {}
+      });
+
+      document.getElementById('actOpenBlackBox').addEventListener('click', function () {
+        openIntelDrawer('blackbox');
+      });
+
+      document.getElementById('actOpenPlaybooks').addEventListener('click', function () {
+        openIntelDrawer('playbooks');
+      });
+
+      document.getElementById('actToggleInnerOpts').addEventListener('click', function () {
+        setSheetOpen(false);
+        try {
+          var win = state.frames[state.activeFrameKey] && state.frames[state.activeFrameKey].contentWindow;
+          var deskCfg = win && win.document && win.document.getElementById('btnCfg');
+          if (deskCfg) { deskCfg.click(); return; }
+          if (win && win.EncryptosUnifiedHeader && win.EncryptosUnifiedHeader.toggleOptions) {
             win.EncryptosUnifiedHeader.toggleOptions();
             return;
           }
-          const btn = win?.document?.getElementById('eq-uh-toggle-btn');
-          if (btn) btn.click();
-          else toast('Sem barra extra nesta aba');
-        } catch (_) {
-          toast('Aguarde carregar a aba');
-        }
+          if (win && win.EncryptosCloudSync && win.EncryptosCloudSync.openCloudModal) {
+            win.EncryptosCloudSync.openCloudModal();
+            return;
+          }
+          toast('Abra uma aba para configurar');
+        } catch (_) {}
       });
 
-      document.getElementById('actZen').addEventListener('click', () => {
+      document.getElementById('actOpenDeskDemo').addEventListener('click', function () {
+        setSheetOpen(false);
+        var wasLoaded = Boolean(state.loadedFlags.desk_main);
+        openMasterTab('desk', null);
+        var toggleSim = function () {
+          try {
+            var simBtn = state.frames.desk_main && state.frames.desk_main.contentDocument && state.frames.desk_main.contentDocument.getElementById('btnModeSim');
+            if (simBtn) {
+              simBtn.click();
+              toast('Desk 24/7: ' + simBtn.textContent.trim());
+            }
+          } catch (_) {}
+        };
+        if (wasLoaded) toggleSim();
+        else if (state.frames.desk_main) state.frames.desk_main.addEventListener('load', toggleSim, { once: true });
+      });
+
+      document.getElementById('actZen').addEventListener('click', function () {
         setSheetOpen(false);
         setZenMode(!document.body.classList.contains('is-zen'));
       });
 
-      document.getElementById('actReloadTab').addEventListener('click', () => {
+      document.getElementById('actReloadTab').addEventListener('click', function () {
         setSheetOpen(false);
-        reloadCurrentTab();
+        reloadCurrentFrame();
       });
 
-      document.getElementById('actReloadAll').addEventListener('click', () => {
-        setSheetOpen(false);
-        Object.entries(state.frames).forEach(([k, fr]) => {
-          const base = TABS[k]?.src;
-          if (base) fr.src = `${base}?_m=${Date.now()}`;
-        });
-        toast('Todos os módulos recarregados');
-      });
+      /* Boot com retrocompatibilidade de querystring (?tab=terminal|radar|chart|desk|backtest|signals|lab) */
+      var urlParams = new URLSearchParams(window.location.search);
+      var fromQuery = normalizeLegacyTabName(urlParams.get('tab'));
+      var fromSaved = normalizeLegacyTabName(lsGet(LS_ACTIVE_TAB_KEY, 'radar'));
+      var initChoice = fromQuery || fromSaved || { tab: 'radar', sub: null };
+      if (initChoice.sub) state.labSubTab = initChoice.sub;
 
-      document.getElementById('actOpenDirect').addEventListener('click', () => {
-        const cfg = TABS[state.activeTab];
-        const fr = state.frames[state.activeTab];
-        const url = fr?.getAttribute('data-last-url') || cfg?.src || './index.html';
-        window.location.href = url;
-      });
-
-      /* ---- Boot ---- */
-      const urlParams = new URLSearchParams(window.location.search);
-      const requestedTab = urlParams.get('tab');
-      const savedTab = lsGet(LS_ACTIVE_TAB_KEY, 'terminal');
-      const initialTab = TABS[requestedTab] ? requestedTab : (TABS[savedTab] ? savedTab : 'terminal');
-
-      openTab(initialTab);
-      refreshTopTelemetry();
-      setInterval(refreshTopTelemetry, 20000);
+      openMasterTab(initChoice.tab, null);
+      startZeroMsBtcSocket();
+      refreshCloudTelemetry();
+      setInterval(refreshCloudTelemetry, 18000);
     })();
   </script>
 </body>
