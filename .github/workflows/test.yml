@@ -1,15 +1,18 @@
-name: Testar App Inteiro (E2E Navegador Real)
+name: Testar App Inteiro (Sintaxe + Navegador Real)
 on:
+push:
+branches:
+- main
 workflow_dispatch:
 permissions:
 contents: read
 jobs:
-e2e_browser_audit:
-name: Auditar Todas as Telas (iPhone + Desktop Chromium)
+audit_full_app:
+name: Auditar Codigo + Clicar em Todas as Telas (iPhone & Desktop)
 runs-on: ubuntu-24.04
 timeout-minutes: 8
 steps:
-- name: Checkout do Repositório
+- name: Checkout do Repositorio
 uses: actions/checkout@v4
 - name: Configurar Node.js 20
 uses: actions/setup-node@v4
@@ -22,10 +25,10 @@ path: |
 ~/.npm
 ~/.cache/ms-playwright
 cloud-worker/node_modules
-key: encryptos-pw-v31-￼{{ hashFiles('cloud-worker/package*.json') }}
+key: encryptos-e2e-v32-￼{{ hashFiles('cloud-worker/package*.json') }}
 restore-keys: |
-encryptos-pw-v31-${{ runner.os }}-
-- name: Garantir Playwright + Chromium Instalados
+encryptos-e2e-v32-${{ runner.os }}-
+- name: Garantir Playwright e Chromium Instalados
 run: |
 if [ -f "cloud-worker/package.json" ]; then
 cd cloud-worker && npm install --no-audit --no-fund
@@ -33,10 +36,285 @@ else
 npm install --no-save playwright --no-audit --no-fund
 fi
 NODE_PATH="￼{GITHUB_WORKSPACE}/node_modules" npx playwright install chromium
-- name: Abrir e Clicar em Todas as Páginas do App
+- name: Auditar Sintaxe JS/HTML + Navegador Real + Firebase Live
 env:
 FIREBASE_DB_URL: ￼
 ￼
 ￼{{ github.workspace }}/node_modules"
 run: |
-node tests/e2e-full-app-audit.js
+cat << 'EOF_SCRIPT' > /tmp/encryptos_full_audit.js
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const vm = require('vm');
+const { chromium } = require('playwright');
+const ROOT = process.cwd();
+const PORT = 4173;
+const BASE = 'http://127.0.0.1:' + PORT;
+const FB_URL = String(process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(//+$/, '');
+const FB_SEC = String(process.env.FIREBASE_SECRET || '').trim();
+const MIME = {
+'.html': 'text/html; charset=utf-8',
+'.js': 'application/javascript; charset=utf-8',
+'.cjs': 'application/javascript; charset=utf-8',
+'.css': 'text/css; charset=utf-8',
+'.json': 'application/json; charset=utf-8',
+'.svg': 'image/svg+xml',
+'.png': 'image/png'
+};
+const PAGES = [
+{ file: 'index.html', label: 'index.html (Principal)', chart: false },
+{ file: 'desk.html', label: 'desk.html (Perp Desk)', chart: true },
+{ file: 'chart.html?symbol=SOLUSDT&tf=15m', label: 'chart.html (Supergrafico)', chart: true },
+{ file: 'backtest.html', label: 'backtest.html (Backtest + Paper 24/7)', chart: false },
+{ file: 'signals-db.html', label: 'signals-db.html (Banco 16D)', chart: false },
+{ file: 'mobile.html', label: 'mobile.html (Shell iPhone)', chart: false }
+];
+function walkDir(dir, out) {
+out = out || [];
+const entries = fs.readdirSync(dir, { withFileTypes: true });
+for (const ent of entries) {
+if (ent.name === '.git' || ent.name === 'node_modules' || ent.name === '.run_worker') continue;
+const full = path.join(dir, ent.name);
+if (ent.isDirectory()) walkDir(full, out);
+else out.push(full);
+}
+return out;
+}
+function checkSyntaxAllFiles() {
+const all = walkDir(ROOT);
+const syntaxErrors = [];
+let checkedJs = 0;
+let checkedHtml = 0;
+for (const abs of all) {
+const rel = path.relative(ROOT, abs).replace(/\/g, '/');
+const raw = fs.readFileSync(abs, 'utf8');
+if (/^(<<<<<<<|=======|>>>>>>>)/m.test(raw)) {
+syntaxErrors.push(rel + ': contem marcadores de conflito Git');
+continue;
+}
+if ((rel.endsWith('.js') || rel.endsWith('.cjs')) && !rel.endsWith('.user.js')) {
+checkedJs++;
+if (/^\s*(import\s+.+\s+from\s+|export\s+(default|const|function))/m.test(raw)) {
+continue;
+}
+try {
+new vm.Script(raw, { filename: rel });
+} catch (err) {
+syntaxErrors.push(rel + ': ' + err.message);
+}
+}
+if (rel.endsWith('.html')) {
+checkedHtml++;
+if (!/</html>\s*$/i.test(raw.trim())) {
+syntaxErrors.push(rel + ': arquivo HTML parece cortado (nao termina com </html>)');
+}
+const re = /<script\b([^>])>([\s\S]?)</script>/gi;
+let m;
+let idx = 0;
+while ((m = re.exec(raw)) !== null) {
+idx++;
+const attrs = m[1] || '';
+const body = (m[2] || '').trim();
+if (!body || /\bsrc\s*=/i.test(attrs) || /application/(ld+)?json/i.test(attrs) || /\bmodule\b/i.test(attrs)) continue;
+try {
+new vm.Script(body, { filename: rel + '#script' + idx });
+} catch (err) {
+syntaxErrors.push(rel + ' (bloco <script> #' + idx + '): ' + err.message);
+}
+}
+}
+}
+return { checkedJs, checkedHtml, syntaxErrors };
+}
+function buildFakeKlines(n) {
+const nowSec = Math.floor(Date.now() / 1000);
+const out = [];
+let px = 142.0;
+for (let i = 0; i < n; i++) {
+const tMs = (nowSec - (n - i) * 900) * 1000;
+const o = px;
+const c = o + Math.sin(i * 0.4) * 0.6 + 0.12;
+const h = Math.max(o, c) + 0.35;
+const l = Math.min(o, c) - 0.32;
+const v = 8000 + (i % 7) * 900;
+out.push([tMs, o.toFixed(3), h.toFixed(3), l.toFixed(3), c.toFixed(3), String(v), tMs + 899999, String(v * c), 210, String(v * 0.56), '0', '0']);
+px = c;
+}
+return out;
+}
+function startServer() {
+return new Promise((resolve) => {
+const srv = http.createServer((req, res) => {
+const u = decodeURIComponent(String(req.url || '/').split('?')[0].split('#')[0]);
+const rel = u === '/' ? '/index.html' : u;
+const abs = path.normalize(path.join(ROOT, rel));
+if (!abs.startsWith(ROOT) || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+res.writeHead(404);
+res.end('Not found');
+return;
+}
+res.writeHead(200, { 'Content-Type': MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream' });
+fs.createReadStream(abs).pipe(res);
+});
+srv.listen(PORT, '127.0.0.1', () => resolve(srv));
+});
+}
+async function checkFirebase() {
+const info = { ok: false, coins: 0, ageSec: -1, openPos: 0, botVer: '--', warnings: [] };
+const q = FB_SEC ? ('?auth=' + encodeURIComponent(FB_SEC)) : '';
+try {
+const [rStd, rSt, rCfg] = await Promise.all([
+fetch(FB_URL + '/encryptos_v5/standardized_latest.json' + q),
+fetch(FB_URL + '/encryptos_v5/telegram_cloud_state.json' + q),
+fetch(FB_URL + '/encryptos_v5/telegram_cloud_config.json' + q)
+]);
+if (rStd.ok) {
+info.ok = true;
+const d = await rStd.json();
+if (d && typeof d === 'object') {
+const c1 = d.coins ? Object.keys(d.coins).length : 0;
+const c2 = (d.matrix && d.matrix.rows) ? Object.keys(d.matrix.rows).length : 0;
+info.coins = Math.max(c1, c2);
+const ts = Number(d.ts || d.updatedAt || d.timestamp || 0);
+if (ts > 0) info.ageSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+}
+}
+if (rSt.ok) {
+const st = await rSt.json();
+if (st && typeof st === 'object') {
+info.openPos = st.watching ? Object.keys(st.watching).length : 0;
+info.botVer = st.notifierVersion || st.version || 'legado';
+}
+}
+if (rCfg.ok) {
+const cfg = await rCfg.json();
+if (cfg && cfg.paused === true) info.warnings.push('Bot 24/7 esta PAUSADO no Firebase (telegram_cloud_config.paused = true)');
+}
+if (info.coins === 0) info.warnings.push('standardized_latest sem moedas no Firebase');
+else if (info.ageSec > 360) info.warnings.push('Dados do eAssets no Firebase com ' + Math.round(info.ageSec / 60) + ' min de atraso (rode Encryptos Cloud Collector)');
+} catch (e) {
+info.warnings.push('Erro Firebase: ' + e.message);
+}
+return info;
+}
+async function safeClick(page, sel, label, acts) {
+try {
+const loc = page.locator(sel).first();
+if (await loc.count() > 0 && await loc.isVisible()) {
+await loc.click({ timeout: 2200 });
+await page.waitForTimeout(350);
+acts.push(label);
+}
+} catch (_) {}
+}
+async function testOnePage(browser, spec, vp) {
+const cleanFile = spec.file.split('?')[0];
+if (!fs.existsSync(path.join(ROOT, cleanFile))) {
+return { vp: vp.name, page: spec.label, ok: true, skipped: true, acts: ['N/A'], errs: [] };
+}
+const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h }, isMobile: vp.mobile, hasTouch: vp.mobile });
+const page = await ctx.newPage();
+const errs = [];
+const acts = [];
+await page.route('/*', async (route) => {
+const req = route.request();
+const u = req.url();
+if ((u.includes('firebaseio.com') || u.includes('firebasedatabase.app') || u.includes('api.telegram.org')) && req.method() !== 'GET') {
+await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+return;
+}
+if (u.includes('fapi.binance.com/fapi/v1/klines')) {
+try {
+const real = await route.fetch({ timeout: 3500 });
+if (real.status() === 200) { await route.fulfill({ response: real }); return; }
+} catch (_) {}
+await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildFakeKlines(160)) });
+return;
+}
+await route.continue();
+});
+page.on('pageerror', (e) => errs.push('JS: ' + String(e && e.message || e).slice(0, 160)));
+page.on('response', (r) => {
+if (r.url().startsWith(BASE) && r.status() >= 400 && !r.url().endsWith('favicon.ico')) {
+errs.push('404: ' + r.url().replace(BASE, ''));
+}
+});
+try {
+await page.goto(BASE + '/' + spec.file, { waitUntil: 'domcontentloaded', timeout: 22000 });
+await page.waitForTimeout(1600);
+if (cleanFile === 'index.html' || cleanFile === 'desk.html') {
+await safeClick(page, '[data-tf="5m"]', 'TF 5m', acts);
+await safeClick(page, '#btnCfg', 'Config', acts);
+await safeClick(page, '#btnCloseCfg', 'Fechar Config', acts);
+} else if (cleanFile === 'chart.html') {
+await safeClick(page, '#btn-ai-read, #btn-read-ai, button:has-text("Ler com IA"), button:has-text("Ler IA")', 'Ler IA', acts);
+await page.waitForTimeout(500);
+} else if (cleanFile === 'backtest.html') {
+await safeClick(page, '#eq-tgp-tab-paper', 'Paper 24/7', acts);
+await safeClick(page, '#btnTgpBackBt', 'Voltar Sim', acts);
+} else if (cleanFile === 'signals-db.html') {
+await safeClick(page, '#btn-th-signals-hdr, #btn-th-signals-fab', 'Coletor TOP', acts);
+await safeClick(page, '#eq-th-close-btn', 'Fechar Coletor', acts);
+}
+if (spec.chart) {
+const cvCnt = await page.evaluate(() => Array.from(document.querySelectorAll('canvas')).filter((c) => c.clientWidth > 50 && c.clientHeight > 40).length);
+if (cvCnt === 0) errs.push('Grafico sem canvas visivel');
+else acts.push('Canvas OK (' + cvCnt + ')');
+}
+} catch (e) {
+errs.push('Load: ' + e.message.slice(0, 140));
+} finally {
+await ctx.close();
+}
+return { vp: vp.name, page: spec.label, ok: errs.length === 0, skipped: false, acts, errs };
+}
+(async () => {
+const t0 = Date.now();
+const syn = checkSyntaxAllFiles();
+const [fb, srv] = await Promise.all([checkFirebase(), startServer()]);
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+const results = [];
+const vps = [
+{ name: 'iPhone', w: 390, h: 844, mobile: true },
+{ name: 'Desktop', w: 1440, h: 900, mobile: false }
+];
+try {
+for (const vp of vps) {
+for (const sp of PAGES) {
+const r = await testOnePage(browser, sp, vp);
+results.push(r);
+console.log((r.ok ? 'OK  ' : 'ERR ') + '[' + r.vp + '] ' + r.page + (r.errs.length ? (' -> ' + r.errs.join(' | ')) : ''));
+}
+}
+} finally {
+await browser.close();
+srv.close();
+}
+const pageFailures = results.filter((r) => !r.ok);
+const allPass = syn.syntaxErrors.length === 0 && pageFailures.length === 0;
+const secs = ((Date.now() - t0) / 1000).toFixed(1);
+const md = [];
+md.push('## ' + (allPass ? '✅ App Inteiro Aprovado (' + secs + 's)' : '❌ Problemas Encontrados na Auditoria (' + secs + 's)'));
+md.push('');
+md.push('- Sintaxe Codigo: ⁠' + syn.checkedJs + '⁠ arquivos JS + ⁠' + syn.checkedHtml + '⁠ telas HTML verificadas (' + (syn.syntaxErrors.length === 0 ? 'Zero erros de sintaxe' : (syn.syntaxErrors.length + ' erro(s)')) + ')');
+md.push('- Nuvem Firebase: ' + (fb.ok ? 'Conectada' : 'Offline') + ' · Moedas: ⁠' + fb.coins + '⁠ · Idade: ⁠' + (fb.ageSec >= 0 ? (fb.ageSec + 's') : 'N/D') + '⁠ · Abertas 24/7: ⁠' + fb.openPos + '⁠ · Bot: ⁠v' + fb.botVer + '⁠');
+for (const w of fb.warnings) md.push('- ⚠️ Aviso Nuvem: ' + w);
+for (const se of syn.syntaxErrors) md.push('- ❌ Erro Sintaxe: ⁠' + se + '⁠');
+md.push('');
+md.push('| Tela / Dispositivo | Pagina | Status | Acoes Testadas | Erros / 404 |');
+md.push('| :--- | :--- | :---: | :--- | :--- |');
+for (const r of results) {
+const st = r.skipped ? '⚪ N/A' : (r.ok ? '✅ OK' : '❌ ERRO');
+md.push('| ' + r.vp + ' | ' + r.page + ' | ' + st + ' | ' + (r.acts.join(', ') || 'Boot OK') + ' | ' + (r.errs.join(' ; ') || 'Zero erros') + ' |');
+}
+const summary = md.join('\n');
+console.log('\n' + summary);
+if (process.env.GITHUB_STEP_SUMMARY) {
+fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n', 'utf8');
+}
+process.exit(allPass ? 0 : 1);
+})();
+EOF_SCRIPT
+node /tmp/encryptos_full_audit.js
