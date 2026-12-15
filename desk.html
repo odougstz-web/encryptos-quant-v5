@@ -5,7 +5,4393 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="eassets-terminal" content="active" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black" /><!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#050506" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Encryptos Quant v5 • Radar &amp; Perp Desk 24/7</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Biblioteca Oficial TradingView Lightweight Charts v4.2.0 -->
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+
+  <!-- Integração Não-Bloqueante com os Motores Locais do Repositório (c/ Fallback Autônomo no Preview) -->
+  <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0" async onerror="void 0"></script>
+  <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0" async onerror="void 0"></script>
+
+  <style>
+    /* =========================================================================
+     * 1. TOKENS STEALTH CARBONO & ESCALA SEMÂNTICA OBRIGATÓRIA DE 5 NÍVEIS
+     * ========================================================================= */
+    :root {
+      color-scheme: dark;
+      --bg-950: #050506;
+      --bg-900: #0a0a0d;
+      --bg-850: #121217;
+      --bg-800: #191920;
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.15);
+      --txt-1: #f4f4f5;
+      --txt-2: #8a8a95;
+      --txt-3: #5c5c66;
+
+      /* Escala Semântica 5 Níveis (Regra 90/10) */
+      --sem-1: #00ff88; /* 1. Muito Bom / Gatilho A+ / Squeeze */
+      --sem-2: #22c55e; /* 2. Bom / Fluxo Favorável / Lucro */
+      --sem-3: #9ca3af; /* 3. Neutro / Aguardando / 0x0 */
+      --sem-4: #f59e0b; /* 4. Alerta / Piscina Magnética / Mola R4 */
+      --sem-5: #ff1e42; /* 5. Crítico / Veto / Long Flush / Stop */
+
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --spring: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      background-color: var(--bg-950);
+      color: var(--txt-1);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      overflow: hidden;
+      overscroll-behavior: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body.mode-touch {
+      overflow-y: auto;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Classes de Cor Semântica */
+    .c-s1 { color: var(--sem-1); }
+    .c-s2 { color: var(--sem-2); }
+    .c-s3 { color: var(--sem-3); }
+    .c-s4 { color: var(--sem-4); }
+    .c-s5 { color: var(--sem-5); }
+
+    .b-s1 { background: rgba(0, 255, 136, 0.12); color: var(--sem-1); border: 1px solid rgba(0, 255, 136, 0.38); }
+    .b-s2 { background: rgba(34, 197, 94, 0.12); color: var(--sem-2); border: 1px solid rgba(34, 197, 94, 0.34); }
+    .b-s3 { background: rgba(156, 163, 175, 0.10); color: var(--sem-3); border: 1px solid rgba(255, 255, 255, 0.12); }
+    .b-s4 { background: rgba(245, 158, 11, 0.13); color: var(--sem-4); border: 1px solid rgba(245, 158, 11, 0.38); }
+    .b-s5 { background: rgba(255, 30, 66, 0.13); color: var(--sem-5); border: 1px solid rgba(255, 30, 66, 0.38); }
+
+    /* Micro-Flashes Zero-Reflow para Ticks de Preço e ROE% */
+    @keyframes tickUpA { 0% { color: #00ff88; text-shadow: 0 0 12px rgba(0, 255, 136, 0.65); } 100% { text-shadow: none; } }
+    @keyframes tickUpB { 0% { color: #00ff88; text-shadow: 0 0 12px rgba(0, 255, 136, 0.65); } 100% { text-shadow: none; } }
+    @keyframes tickDnA { 0% { color: #ff1e42; text-shadow: 0 0 12px rgba(255, 30, 66, 0.65); } 100% { text-shadow: none; } }
+    @keyframes tickDnB { 0% { color: #ff1e42; text-shadow: 0 0 12px rgba(255, 30, 66, 0.65); } 100% { text-shadow: none; } }
+    [data-tick="upA"] { animation: tickUpA 380ms var(--spring); }
+    [data-tick="upB"] { animation: tickUpB 380ms var(--spring); }
+    [data-tick="dnA"] { animation: tickDnA 380ms var(--spring); }
+    [data-tick="dnB"] { animation: tickDnB 380ms var(--spring); }
+
+    /* Scrollbars Limpas */
+    .scroll-y {
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #262630 transparent;
+      -webkit-overflow-scrolling: touch;
+    }
+    .scroll-y::-webkit-scrollbar { width: 4px; height: 4px; }
+    .scroll-y::-webkit-scrollbar-thumb { background: #262630; border-radius: 99px; }
+
+    /* =========================================================================
+     * 2. SHELL RAIZ (.desk-root) & TOP HEADER (46PX)
+     * ========================================================================= */
+    .desk-root {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      padding-top: var(--safe-top);
+      padding-bottom: var(--safe-bottom);
+      background: radial-gradient(ellipse 75% 40% at 50% -12%, rgba(255, 255, 255, 0.035), transparent 70%), var(--bg-950);
+    }
+
+    .top-header {
+      flex-shrink: 0;
+      height: 46px;
+      padding: 0 12px;
+      background: rgba(8, 8, 11, 0.92);
+      backdrop-filter: saturate(180%) blur(18px);
+      -webkit-backdrop-filter: saturate(180%) blur(18px);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 35;
+    }
+
+    .hdr-left, .hdr-right {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .brand-link {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      background: var(--bg-850);
+      border: 1px solid var(--line);
+      color: var(--txt-2);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+    .brand-link:hover { color: #fff; border-color: var(--line-strong); }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+
+    .live-pill {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid var(--line);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10.5px;
+      color: var(--txt-2);
+      white-space: nowrap;
+    }
+
+    .pulse-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--sem-1);
+      box-shadow: 0 0 8px rgba(0, 255, 136, 0.65);
+      flex-shrink: 0;
+    }
+    .pulse-dot.warn { background: var(--sem-4); box-shadow: 0 0 8px rgba(245, 158, 11, 0.6); }
+    .pulse-dot.off { background: var(--sem-5); box-shadow: none; }
+
+    .btc-master-pill {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--bg-900);
+      border: 1px solid var(--line);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 11px;
+      color: var(--txt-1);
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .btc-master-pill:hover { border-color: var(--line-strong); background: var(--bg-850); }
+
+    .g-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 2.5px;
+    }
+    .g-dot {
+      width: 5px;
+      height: 10px;
+      border-radius: 2px;
+      background: rgba(0, 255, 136, 0.72);
+    }
+    .g-dot.blocked { background: rgba(255, 30, 66, 0.55); }
+    .g-dot.g5 { background: #38bdf8; box-shadow: 0 0 5px rgba(56, 189, 248, 0.6); }
+
+    .btn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--bg-850);
+      color: var(--txt-1);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.13s var(--spring), background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { border-color: var(--line-strong); background: var(--bg-800); }
+    .btn:active { transform: scale(0.96); }
+    .btn-icon { width: 30px; padding: 0; }
+
+    .btn-bot-on {
+      background: rgba(0, 255, 136, 0.13);
+      border-color: rgba(0, 255, 136, 0.45);
+      color: var(--sem-1);
+    }
+    .btn-bot-paused {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: var(--sem-4);
+    }
+    .btn-sim-active {
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #050506;
+      font-weight: 700;
+    }
+
+    /* =========================================================================
+     * 3. DYNAMIC ISLAND DE EVENTOS TÁTICOS
+     * ========================================================================= */
+    .dynamic-island-wrap {
+      position: fixed;
+      top: calc(8px + var(--safe-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 95;
+      pointer-events: none;
+    }
+    .dynamic-island {
+      min-width: 210px;
+      max-width: min(460px, 92vw);
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(10, 10, 14, 0.96);
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 11.5px;
+      font-weight: 500;
+      opacity: 0;
+      transform: translateY(-14px) scale(0.92);
+      transition: opacity 0.24s var(--spring), transform 0.28s var(--spring);
+    }
+    .dynamic-island.is-open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    /* =========================================================================
+     * 4. SELETOR MOBILE (4 VISÕES COM SPRING) & BENTO GRID 3 COLUNAS DESKTOP
+     * ========================================================================= */
+    .mobile-seg-bar {
+      display: none;
+      flex-shrink: 0;
+      padding: 6px 10px;
+      background: var(--bg-950);
+      border-bottom: 1px solid var(--line);
+    }
+    .seg-track {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--bg-900);
+      border: 1px solid var(--line);
+    }
+    .seg-btn {
+      height: 28px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--txt-2);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: background 0.18s var(--spring), color 0.18s ease;
+    }
+    .seg-btn.is-active {
+      background: #ffffff;
+      color: #050506;
+      font-weight: 700;
+    }
+
+    .bento-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 332px minmax(0, 1fr) 354px;
+      gap: 8px;
+      padding: 8px;
+      overflow: hidden;
+    }
+
+    .col-pane {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow: hidden;
+    }
+
+    .panel-box {
+      position: relative;
+      background: var(--bg-900);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    }
+
+    .panel-hdr {
+      flex-shrink: 0;
+      height: 36px;
+      padding: 0 11px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.012);
+    }
+    .panel-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      color: #d4d4d8;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    /* =========================================================================
+     * 5. COLUNA ESQUERDA: RADAR INTEGRADO + SCANNER BEAM + SPOTLIGHT CARDS
+     * ========================================================================= */
+    .scanner-beam {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--sem-1), transparent);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 12;
+    }
+    @keyframes beamSweep {
+      0% { transform: translateX(-100%); opacity: 0.85; }
+      100% { transform: translateX(100%); opacity: 0; }
+    }
+    .scanner-beam.is-sweeping {
+      animation: beamSweep 900ms var(--spring);
+    }
+
+    .radar-controls {
+      flex-shrink: 0;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .search-inp {
+      width: 100%;
+      height: 32px;
+      padding: 0 28px 0 30px;
+      border-radius: 8px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      color: var(--txt-1);
+      font-size: 16px; /* Previne auto-zoom no Safari iOS */
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .search-inp:focus { border-color: var(--line-strong); }
+    .search-ic {
+      position: absolute;
+      left: 9px;
+      color: var(--txt-2);
+      pointer-events: none;
+    }
+    .search-kbd {
+      position: absolute;
+      right: 8px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-850);
+      border: 1px solid var(--line);
+      font-size: 10px;
+      color: var(--txt-2);
+      pointer-events: none;
+    }
+
+    .filter-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 3px;
+      padding: 2.5px;
+      border-radius: 8px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+    }
+    .flt-btn {
+      height: 24px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--txt-2);
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .flt-btn.is-active {
+      background: var(--bg-800);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px var(--line-strong);
+    }
+
+    .radar-list {
+      flex: 1 1 auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .r-card {
+      position: relative;
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: transform 0.18s var(--spring), border-color 0.18s ease, background 0.18s ease;
+      overflow: hidden;
+    }
+    .r-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: var(--spot-op, 0);
+      transition: opacity 0.2s ease;
+      background: radial-gradient(220px circle at var(--mx, -200px) var(--my, -200px), rgba(255, 255, 255, 0.065), transparent 70%);
+    }
+    .r-card:hover {
+      border-color: var(--line-strong);
+      transform: translateY(-1px);
+    }
+    .r-card.is-selected {
+      background: #0e0e14;
+      border-color: rgba(255, 255, 255, 0.28);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    }
+    .r-card.is-approved {
+      border-left: 2.5px solid var(--sem-1);
+    }
+    .r-card.is-short-trap {
+      border-left: 2.5px solid var(--sem-5);
+    }
+
+    .rc-row1, .rc-row2, .rc-row3 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .rc-sym {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .rc-tag {
+      padding: 1.5px 5.5px;
+      border-radius: 5px;
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .rc-metrics {
+      font-size: 10px;
+      color: var(--txt-2);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .p5-bars {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 3px;
+      width: 74px;
+    }
+    .p5-seg {
+      height: 3.5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.09);
+    }
+    .p5-seg.ok { background: var(--sem-1); }
+    .p5-seg.ok-short { background: var(--sem-5); }
+    .p5-seg.wait { background: var(--sem-4); }
+
+    .ext-chart-link {
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 5px;
+      background: var(--bg-850);
+      border: 1px solid var(--line);
+      color: var(--txt-2);
+      text-decoration: none;
+      font-size: 9.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .ext-chart-link:hover { color: #fff; border-color: var(--line-strong); }
+
+    /* =========================================================================
+     * 6. COLUNA CENTRAL: GRÁFICO TÁTICO 60FPS + REATOR NEURAL ORBITAL
+     * ========================================================================= */
+    .chart-panel {
+      flex: 1.15 1 0;
+      min-height: 245px;
+    }
+    .tf-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 7px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+    }
+    .tf-btn {
+      height: 22px;
+      padding: 0 7px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--txt-2);
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tf-btn.is-active {
+      background: #ffffff;
+      color: #050506;
+      font-weight: 700;
+    }
+
+    .chart-stage-wrap {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      background: var(--bg-950);
+    }
+    #tvDeskMount {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #poolsOverlayCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 8;
+    }
+    .chart-hud-overlay {
+      position: absolute;
+      top: 7px;
+      left: 9px;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      background: rgba(5, 5, 6, 0.76);
+      border: 1px solid var(--line);
+      font-size: 10.5px;
+    }
+
+    .reactor-panel {
+      flex: 0.95 1 0;
+      min-height: 225px;
+    }
+    .reactor-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(210px, 1.05fr) minmax(0, 1fr);
+      gap: 8px;
+      padding: 8px 10px;
+      overflow: hidden;
+    }
+    .reactor-canvas-box {
+      position: relative;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      overflow: hidden;
+      min-height: 170px;
+    }
+    #neuralReactorCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .plan-box {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+      min-height: 0;
+      overflow-y: auto;
+    }
+    .plan-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .plan-kv {
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      font-size: 10px;
+    }
+    .plan-kv span {
+      display: block;
+      color: var(--txt-2);
+      font-size: 9.2px;
+      margin-bottom: 2px;
+    }
+    .plan-kv strong {
+      font-size: 11px;
+    }
+
+    .a12-accordion-grid {
+      display: none;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+      padding-top: 4px;
+    }
+    .a12-accordion-grid.is-open {
+      display: grid;
+    }
+    .a12-chip {
+      padding: 4px 6px;
+      border-radius: 6px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      font-size: 9.2px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    /* =========================================================================
+     * 7. COLUNA DIREITA: POSIÇÕES ABERTAS (0x0 1M + G5), EQUITY 24H & CAIXA-PRETA
+     * ========================================================================= */
+    .positions-panel {
+      flex: 0.95 1 0;
+      min-height: 185px;
+    }
+    .pos-list {
+      flex: 1 1 auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pos-card {
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .be-meter-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.07);
+      overflow: hidden;
+      position: relative;
+    }
+    .be-meter-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, var(--sem-4), var(--sem-1));
+      transition: width 0.32s var(--spring);
+    }
+    @keyframes g5ShieldPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.38); }
+      50% { box-shadow: 0 0 10px 2px rgba(56, 189, 248, 0.18); }
+    }
+    .g5-badge {
+      padding: 1.5px 6px;
+      border-radius: 5px;
+      background: rgba(56, 189, 248, 0.13);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #38bdf8;
+      font-size: 9px;
+      font-weight: 700;
+      animation: g5ShieldPulse 2.4s infinite;
+    }
+
+    .equity-panel {
+      flex-shrink: 0;
+      height: 128px;
+    }
+    .equity-body {
+      flex: 1 1 auto;
+      padding: 6px 10px 8px 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .eq-kpis {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      font-size: 10px;
+    }
+
+    .intel-panel {
+      flex: 1.1 1 0;
+      min-height: 195px;
+    }
+    .book-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 10px;
+    }
+    .bk-row {
+      position: relative;
+      height: 21px;
+      padding: 0 7px;
+      border-radius: 5px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      overflow: hidden;
+    }
+    .bk-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 0;
+      pointer-events: none;
+      opacity: 0.17;
+    }
+
+    .log-item {
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      font-size: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .log-item:hover { border-color: var(--line-strong); }
+
+    /* =========================================================================
+     * 8. MODAL DE CONFIGURAÇÃO REMOTA DO BOT (#btnCfg -> /telegram_cloud_config)
+     * ========================================================================= */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 85;
+      background: rgba(0, 0, 0, 0.76);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+    }
+    .modal-backdrop.is-open { display: flex; }
+    .cfg-card {
+      width: 100%;
+      max-width: 500px;
+      max-height: 88dvh;
+      background: var(--bg-900);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.92);
+    }
+    .cfg-body {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .cfg-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .cfg-field label {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--txt-2);
+      margin-bottom: 4px;
+    }
+    .cfg-inp {
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      color: var(--txt-1);
+      font-size: 16px; /* Regra Safari iOS */
+      font-family: 'JetBrains Mono', monospace;
+      outline: none;
+    }
+    .cfg-switches {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+    .sw-item {
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--bg-950);
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .bots-matrix {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .bot-chip {
+      height: 30px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--bg-950);
+      color: var(--txt-2);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .bot-chip.is-on {
+      background: rgba(0, 255, 136, 0.13);
+      border-color: rgba(0, 255, 136, 0.45);
+      color: var(--sem-1);
+    }
+
+    /* =========================================================================
+     * 9. RESPONSIVIDADE COCKPIT IPHONE (< 1024PX) & REDUÇÃO DE MOVIMENTO
+     * ========================================================================= */
+    @media (max-width: 1023px) {
+      .mobile-seg-bar { display: block; }
+      .hide-mob { display: none !important; }
+      .bento-grid {
+        display: flex;
+        flex-direction: column;
+        padding: 6px;
+      }
+      .col-pane {
+        display: none;
+        flex: 1 1 auto;
+      }
+      .col-pane.mob-active {
+        display: flex;
+      }
+      .reactor-body {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+      .reactor-canvas-box {
+        min-height: 156px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 1ms !important;
+        transition-duration: 1ms !important;
+      }
+    }
+  </style>
+</head>
+<body class="mode-cockpit">
+  <!-- Dynamic Island de Alertas Táticos -->
+  <div class="dynamic-island-wrap">
+    <div id="dynamicIsland" class="dynamic-island">
+      <span id="diDot" class="pulse-dot"></span>
+      <span id="diText" class="mono">Radar &amp; Perp Desk sincronizados</span>
+    </div>
+  </div>
+
+  <div class="desk-root">
+    <!-- BARRA SUPERIOR ÚNICA (46PX) -->
+    <header class="top-header">
+      <div class="hdr-left">
+        <a href="./index.html" class="brand-link" title="Abrir Radar Clássico">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+          <span class="hide-mob">Terminal</span>
+        </a>
+
+        <div class="brand-title">
+          <span>PERP DESK</span>
+          <span class="mono c-s3" style="font-size:10.5px;font-weight:500;">v5.0</span>
+        </div>
+
+        <div class="live-pill mono" title="Transporte SSE Firebase + WebSocket 0ms Binance">
+          <span id="netDot" class="pulse-dot"></span>
+          <span id="netLabel">SSE + 0ms</span>
+        </div>
+
+        <button id="btnBtcMaster" type="button" class="btc-master-pill mono" title="Selecionar BTCUSDT no Palco Tático">
+          <strong id="btcPxHdr">BTC $--</strong>
+          <span id="btcRegHdr" class="rc-tag b-s3">NEUTRO</span>
+          <span id="btcGDots" class="g-dots hide-mob" title="Escudos G1 a G8"></span>
+        </button>
+      </div>
+
+      <div class="hdr-right">
+        <button id="btnBotToggle" type="button" class="btn btn-bot-on mono" title="Ativar ou Pausar novas entradas do Bot 24/7 na nuvem">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+          <span id="botStateLbl">BOT ATIVO</span>
+        </button>
+
+        <button id="btnModeSim" type="button" class="btn mono" title="Alternar Telemetria Real vs. Simulação Cinematográfica">
+          REAL
+        </button>
+
+        <button id="btnCfg" type="button" class="btn btn-icon" title="Configurações Remotas do Bot 24/7">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- BARRA SEGMENTADA MOBILE (4 VISÕES COM 1 POLEGAR) -->
+    <nav class="mobile-seg-bar" aria-label="Visões da Estação">
+      <div class="seg-track">
+        <button type="button" class="seg-btn" data-mview="radar">Radar</button>
+        <button type="button" class="seg-btn is-active" data-mview="cockpit">Cockpit</button>
+        <button type="button" class="seg-btn" data-mview="positions">Posições <span id="mobPosCnt" class="mono"></span></button>
+        <button type="button" class="seg-btn" data-mview="blackbox">Caixa-Preta</button>
+      </div>
+    </nav>
+
+    <!-- BENTO GRID 3 COLUNAS (RADAR + PALCO NEURAL + EXECUÇÃO/CAIXA-PRETA) -->
+    <main class="bento-grid">
+
+      <!-- ==================== COLUNA 1: RADAR 500+ INTEGRADO ==================== -->
+      <section id="paneRadar" class="col-pane">
+        <div class="panel-box" style="flex:1 1 auto;">
+          <div id="scannerBeam" class="scanner-beam"></div>
+
+          <div class="panel-hdr">
+            <span class="panel-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="3" x2="12" y2="8"/></svg>
+              <span>Radar Anti-Trap</span>
+            </span>
+            <span id="universeCountLbl" class="mono c-s3" style="font-size:10.5px;">0 pares</span>
+          </div>
+
+          <div class="radar-controls">
+            <div class="search-box">
+              <svg class="search-ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="radarSearchInp" type="text" class="search-inp mono" placeholder="Filtrar par (ex: EDEN, EVAA)..." autocomplete="off" spellcheck="false" />
+              <span class="search-kbd mono">/</span>
+            </div>
+
+            <div class="filter-tabs" id="radarFilterTabs">
+              <button type="button" class="flt-btn is-active" data-rflt="bot">Fila Bot</button>
+              <button type="button" class="flt-btn" data-rflt="long_trap">Short Trap ↑</button>
+              <button type="button" class="flt-btn" data-rflt="short_trap">Long Trap ↓</button>
+              <button type="button" class="flt-btn" data-rflt="all">500+ Live</button>
+            </div>
+          </div>
+
+          <div id="radarList" class="radar-list scroll-y"></div>
+        </div>
+      </section>
+
+      <!-- ==================== COLUNA 2: PALCO TÁTICO + REATOR NEURAL ==================== -->
+      <section id="paneCockpit" class="col-pane mob-active">
+        <!-- Metade Superior: Gráfico TradingView + LTA/LTB + Piscinas 10x-50x -->
+        <div class="panel-box chart-panel">
+          <div class="panel-hdr">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <strong id="focusSymLbl" class="mono" style="font-size:13px;color:#fff;">EDENUSDT</strong>
+              <strong id="focusPxLbl" class="mono c-s1" style="font-size:12.5px;">$--</strong>
+              <span id="focusTrapBadge" class="rc-tag b-s1 mono">SHORT TRAP ➔ LONG</span>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:5px;">
+              <div class="tf-group mono" id="tfBar">
+                <button type="button" class="tf-btn" data-tf="1m">1m</button>
+                <button type="button" class="tf-btn" data-tf="5m">5m</button>
+                <button type="button" class="tf-btn is-active" data-tf="15m">15m</button>
+                <button type="button" class="tf-btn" data-tf="1h">1H</button>
+                <button type="button" class="tf-btn" data-tf="4h">4H</button>
+              </div>
+              <button id="btnToggleLtb" type="button" class="btn" style="height:24px;padding:0 7px;font-size:10px;" title="Mostrar/Ocultar LTA/LTB Automática e Piscinas 10x-50x">
+                LTA/Pools
+              </button>
+              <a id="linkFullChart" href="./chart.html?symbol=EDENUSDT&tf=15m" class="btn" style="height:24px;padding:0 7px;font-size:10px;text-decoration:none;" title="Abrir no Supergráfico Completo">
+                Pro ↗
+              </a>
+            </div>
+          </div>
+
+          <div class="chart-stage-wrap" id="chartStageWrap">
+            <div class="chart-hud-overlay mono">
+              <span id="hudOhlc" class="c-s3">O:-- H:-- L:-- C:--</span>
+              <span id="hudPoolMagnet" class="c-s4">Piscina Virgem: calculando...</span>
+            </div>
+            <div id="tvDeskMount"></div>
+            <canvas id="poolsOverlayCanvas"></canvas>
+          </div>
+        </div>
+
+        <!-- Metade Inferior: Reator Neural Orbital 5 Pilares + Plano de Risco Personalizado -->
+        <div class="panel-box reactor-panel">
+          <div class="panel-hdr">
+            <span class="panel-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+              <span>Reator Neural • 5 Pilares &amp; Risco Personalizado</span>
+            </span>
+            <button id="btnToggleA12" type="button" class="btn mono" style="height:23px;padding:0 8px;font-size:10px;">
+              12 Agentes ▾
+            </button>
+          </div>
+
+          <div class="reactor-body">
+            <div class="reactor-canvas-box">
+              <canvas id="neuralReactorCanvas"></canvas>
+            </div>
+
+            <div class="plan-box scroll-y">
+              <div class="plan-grid mono" id="planGridBox">
+                <div class="plan-kv"><span>Alavancagem Sugerida</span><strong id="plLev" class="c-s1">--x</strong></div>
+                <div class="plan-kv"><span>Stop Anti-Violino</span><strong id="plStop" class="c-s5">$-- (--)</strong></div>
+                <div class="plan-kv"><span>Trava 0x0 (High/Low 1m)</span><strong id="plBe" class="c-s4">$-- (+--%)</strong></div>
+                <div class="plan-kv"><span>Alvo Piscina / Surf</span><strong id="plTarget" class="c-s1">$-- (R:R --)</strong></div>
+              </div>
+
+              <div id="verdictBanner" class="plan-kv mono" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span id="verdictReasonTxt" style="margin:0;color:#d4d4d8;font-size:10px;">Aguardando leitura dos 5 Pilares...</span>
+                <strong id="verdictSubBotTag" class="rc-tag b-s1">G5</strong>
+              </div>
+
+              <div id="a12Grid" class="a12-accordion-grid mono"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== COLUNA 3: POSIÇÕES, EQUITY 24H & CAIXA-PRETA ==================== -->
+      <section id="paneRight" class="col-pane">
+        <!-- Posições Abertas na Nuvem (watching) -->
+        <div id="boxPositions" class="panel-box positions-panel">
+          <div class="panel-hdr">
+            <span class="panel-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Posições Ativas</span>
+              <span id="openCountBadge" class="rc-tag b-s1 mono">0/6</span>
+            </span>
+            <button id="btnCloseAllPos" type="button" class="btn mono" style="height:23px;padding:0 8px;font-size:10px;color:var(--sem-5);">
+              Fechar Todas
+            </button>
+          </div>
+
+          <div id="positionsList" class="pos-list scroll-y"></div>
+        </div>
+
+        <!-- Curva Vetorial Animada Equity 24H -->
+        <div id="boxEquity" class="panel-box equity-panel">
+          <div class="panel-hdr" style="height:31px;">
+            <span class="panel-title" style="font-size:10px;">Curva Equity 24H (Pós-0,15%)</span>
+            <strong id="eqTotalRoeLbl" class="mono c-s1" style="font-size:11.5px;">+0.0% ROE</strong>
+          </div>
+          <div class="equity-body">
+            <svg id="equitySvg" viewBox="0 0 320 52" preserveAspectRatio="none" style="width:100%;height:50px;overflow:visible;">
+              <defs>
+                <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#00ff88" stop-opacity="0.28" />
+                  <stop offset="100%" stop-color="#00ff88" stop-opacity="0.0" />
+                </linearGradient>
+              </defs>
+              <path id="eqAreaPath" d="M0,45 L320,45 Z" fill="url(#eqGrad)"></path>
+              <path id="eqLinePath" d="M0,45 L320,45" fill="none" stroke="#00ff88" stroke-width="2" stroke-linecap="round"></path>
+              <circle id="eqEndDot" cx="320" cy="45" r="3.2" fill="#00ff88"></circle>
+            </svg>
+            <div class="eq-kpis mono">
+              <div><span class="c-s3">Win Rate:</span> <strong id="eqWinRateLbl" class="c-s1">--%</strong></div>
+              <div><span class="c-s3">Trades:</span> <strong id="eqTradesLbl">0</strong></div>
+              <div style="text-align:right;"><span class="c-s3">0x0 Salvos:</span> <strong id="eqBeSavedLbl" class="c-s4">0</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Painel Inferior Duplo: Caixa-Preta 24h & Order Book 6-Ex + Liquidações -->
+        <div id="boxBlackBox" class="panel-box intel-panel">
+          <div class="panel-hdr">
+            <div class="tf-group" id="intelTabGroup">
+              <button type="button" class="tf-btn is-active" data-itab="blackbox">Caixa-Preta 24h</button>
+              <button type="button" class="tf-btn" data-itab="book">Book 6-Ex &amp; Liqs</button>
+            </div>
+            <select id="logFilterSel" class="mono" style="height:23px;border-radius:6px;background:var(--bg-950);border:1px solid var(--line);color:var(--txt-2);font-size:10px;outline:none;">
+              <option value="ALL">Todas</option>
+              <option value="APPROVED_OPENED">Aprovadas</option>
+              <option value="VETOED">Vetadas</option>
+              <option value="SKIPPED">Triagem</option>
+            </select>
+          </div>
+
+          <div id="blackBoxPane" class="pos-list scroll-y"></div>
+          <div id="bookLiqPane" class="book-bars scroll-y" style="display:none;"></div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- MODAL DE CONFIGURAÇÃO REMOTA DO BOT 24/7 (#btnCfg) -->
+  <div id="cfgModalBackdrop" class="modal-backdrop">
+    <div class="cfg-card">
+      <div class="panel-hdr" style="height:44px;padding:0 14px;">
+        <span class="panel-title">Configuração Remota • Bot Anti-Trap v4.5</span>
+        <button id="btnCloseCfg" type="button" class="btn btn-icon" style="height:28px;width:28px;">✕</button>
+      </div>
+
+      <div class="cfg-body scroll-y">
+        <div class="cfg-switches">
+          <label class="sw-item">
+            <span>Alavancagem Personalizada</span>
+            <input id="cfgAdaptiveLev" type="checkbox" checked />
+          </label>
+          <label class="sw-item">
+            <span>Apenas Binance Alpha</span>
+            <input id="cfgOnlyAlpha" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="cfg-grid">
+          <div class="cfg-field">
+            <label>Direção Operacional</label>
+            <select id="cfgSideMode" class="cfg-inp">
+              <option value="BOTH">BOTH (Short &amp; Long Traps)</option>
+              <option value="LONG_ONLY">LONG_ONLY (Só Short Trap)</option>
+              <option value="SHORT_ONLY">SHORT_ONLY (Só Long Trap)</option>
+            </select>
+          </div>
+          <div class="cfg-field">
+            <label>Timeframe Mestre da Vela</label>
+            <select id="cfgEngineTf" class="cfg-inp">
+              <option value="5m">5m (Rápido)</option>
+              <option value="15m" selected>15m (Institucional)</option>
+              <option value="1h">1h (Swing)</option>
+            </select>
+          </div>
+
+          <div class="cfg-field">
+            <label>Teto Máx. Alavancagem (x)</label>
+            <input id="cfgMaxLev" type="number" min="2" max="20" step="1" value="12" class="cfg-inp" />
+          </div>
+          <div class="cfg-field">
+            <label>Orçamento Risco por Stop (% ROE)</label>
+            <input id="cfgRiskBudget" type="number" min="6" max="16" step="0.5" value="11.0" class="cfg-inp" />
+          </div>
+
+          <div class="cfg-field">
+            <label>Score Mínimo (Long / Short)</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+              <input id="cfgScoreLong" type="number" min="50" max="95" value="68" class="cfg-inp" />
+              <input id="cfgScoreShort" type="number" min="50" max="95" value="70" class="cfg-inp" />
+            </div>
+          </div>
+          <div class="cfg-field">
+            <label>OI Trend Mínimo (5m)</label>
+            <input id="cfgMinOi" type="number" min="0.05" max="5" step="0.05" value="0.30" class="cfg-inp" />
+          </div>
+
+          <div class="cfg-field">
+            <label>Gatilho 0x0 Base (+ROE%)</label>
+            <input id="cfgBeRoe" type="number" min="4" max="35" step="1" value="10" class="cfg-inp" />
+          </div>
+          <div class="cfg-field">
+            <label>Parcial 1 (% Lote / +ROE%)</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+              <input id="cfgPartPct" type="number" min="10" max="50" value="25" class="cfg-inp" />
+              <input id="cfgPartRoe" type="number" min="8" max="60" value="18" class="cfg-inp" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label style="display:block;font-size:10.5px;font-weight:600;color:var(--txt-2);margin-bottom:6px;">Matriz de Sub-Bots Habilitados (G1 a G8)</label>
+          <div id="cfgBotsMatrix" class="bots-matrix mono"></div>
+        </div>
+
+        <button id="btnSaveCloudCfg" type="button" class="btn btn-sim-active" style="width:100%;height:38px;font-size:12.5px;">
+          Salvar Hot-Reload na Nuvem (Firebase)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =========================================================================
+       * 1. ESTADO CENTRAL, CREDENCIAIS FIREBASE & UTILITÁRIOS SEGUROS
+       * ========================================================================= */
+      var DEFAULT_DB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+      var CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
+      var DESK_PREFS_KEY = 'eq5_perp_desk_v5_prefs';
+      var ROUNDTRIP_COST_PCT = 0.15;
+
+      var NO_SURF = {
+        BTCUSDT: 1, ETHUSDT: 1, USDCUSDT: 1, FDUSDUSDT: 1, BUSDUSDT: 1,
+        TUSDUSDT: 1, DAIUSDT: 1, PAXGUSDT: 1, XAUTUSDT: 1, BTCDOMUSDT: 1
+      };
+
+      var BOT_IDS = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'];
+
+      var S = {
+        sym: getInitialUrlSymbol(),
+        tf: getInitialUrlTf(),
+        demo: false,
+        showLtbPools: true,
+        a12Open: false,
+        radarFilter: 'bot',
+        radarQuery: '',
+        intelTab: 'blackbox',
+        logFilter: 'ALL',
+        mobView: 'cockpit',
+
+        /* Dados Vivos da Nuvem + WebSocket */
+        coins: {},
+        scannedQueue: [],
+        watching: {},
+        history: [],
+        decisionLog: [],
+        liquidityMap: {},
+        liveLiqFeed: [],
+        btcRegime: { code: 'NORMAL', label: 'BTC FAVORÁVEL', inAnyReset: false, bots: BOT_IDS.map(function (id) { return { id: id, allowed: true }; }) },
+
+        cfg: {
+          paused: false,
+          botActive: true,
+          adaptiveLeverageEnabled: true,
+          onlyBinanceAlpha: false,
+          sideMode: 'BOTH',
+          engineTf: '15m',
+          leverage: 12,
+          riskBudgetRoePct: 11.0,
+          minScoreLong: 68,
+          minScoreShort: 70,
+          minOiTrend: 0.30,
+          beTriggerRoePct: 10,
+          partialTakePct: 25,
+          partialTriggerRoePct: 18,
+          enabledBots: { G1: true, G2: true, G3: true, G4: true, G5: true, G6: true, G7: true, G8: true }
+        },
+
+        /* Instâncias Gráficas e Rede */
+        chart: null,
+        candleSeries: null,
+        ltbLineSeries: null,
+        ltaLineSeries: null,
+        priceLines: [],
+        candles: [],
+        sseList: [],
+        sseActive: false,
+        wsAllTickers: null,
+        wsFocus: null,
+        wsActive: false,
+        demoTimer: null,
+        shockwaveTs: 0,
+        lastSseSweepTs: 0
+      };
+
+      function safeLsGet(k, fb) {
+        try {
+          var r = localStorage.getItem(k);
+          return r ? JSON.parse(r) : fb;
+        } catch (_) {
+          return fb;
+        }
+      }
+
+      function safeLsSet(k, v) {
+        try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {}
+      }
+
+      function getInitialUrlSymbol() {
+        try {
+          var p = new URLSearchParams(window.location.search);
+          var s = String(p.get('symbol') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+          if (s) return /(USDT|USDC)$/.test(s) ? s : (s + 'USDT');
+        } catch (_) {}
+        return 'EDENUSDT';
+      }
+
+      function getInitialUrlTf() {
+        try {
+          var p = new URLSearchParams(window.location.search);
+          var t = String(p.get('tf') || '').trim().toLowerCase();
+          if (['1m', '5m', '15m', '1h', '4h'].indexOf(t) !== -1) return t;
+        } catch (_) {}
+        return '15m';
+      }
+
+      function num(v, fb) {
+        var d = fb === undefined ? 0 : fb;
+        if (Array.isArray(v)) {
+          if (!v.length) return d;
+          var last = v[v.length - 1];
+          var n = parseFloat(Array.isArray(last) ? last[last.length - 1] : last);
+          return Number.isFinite(n) ? n : d;
+        }
+        var p = parseFloat(v);
+        return Number.isFinite(p) ? p : d;
+      }
+
+      function clamp(v, lo, hi) {
+        var n = Number(v);
+        return !Number.isFinite(n) ? lo : (n < lo ? lo : (n > hi ? hi : n));
+      }
+
+      function esc(str) {
+        return String(str === null || str === undefined ? '' : str).replace(/[&<>"']/g, function (c) {
+          return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c;
+        });
+      }
+
+      function fmtPx(p) {
+        var n = Number(p);
+        if (!Number.isFinite(n) || n <= 0) return '--';
+        if (n >= 10000) return n.toFixed(1);
+        if (n >= 100) return n.toFixed(2);
+        if (n >= 1) return n.toFixed(4);
+        if (n >= 0.01) return n.toFixed(5);
+        return n.toFixed(6);
+      }
+
+      function fmtUsd(v) {
+        var a = Math.abs(num(v, 0));
+        if (a >= 1e6) return '$' + (a / 1e6).toFixed(2) + 'M';
+        if (a >= 1e3) return '$' + (a / 1e3).toFixed(a >= 10000 ? 0 : 1) + 'K';
+        return '$' + Math.round(a);
+      }
+
+      function fmtSign(v, d, suf) {
+        var n = num(v, 0);
+        return (n >= 0 ? '+' : '') + n.toFixed(d === undefined ? 1 : d) + (suf || '');
+      }
+
+      function flashTickEl(el, newVal) {
+        if (!el || !Number.isFinite(newVal)) return;
+        var prev = el.__prevTickVal;
+        el.__prevTickVal = newVal;
+        if (!Number.isFinite(prev) || prev === newVal) return;
+        var cur = el.getAttribute('data-tick') || '';
+        var next = newVal > prev ? (cur === 'upA' ? 'upB' : 'upA') : (cur === 'dnA' ? 'dnB' : 'dnA');
+        el.setAttribute('data-tick', next);
+      }
+
+      var islandTimer = null;
+      function showIsland(msg, tone) {
+        var box = document.getElementById('dynamicIsland');
+        var txt = document.getElementById('diText');
+        var dot = document.getElementById('diDot');
+        if (!box || !txt) return;
+        txt.textContent = msg;
+        if (dot) {
+          dot.className = 'pulse-dot' + (tone === 'warn' ? ' warn' : (tone === 'bad' ? ' off' : ''));
+        }
+        box.classList.add('is-open');
+        clearTimeout(islandTimer);
+        islandTimer = setTimeout(function () {
+          box.classList.remove('is-open');
+        }, 3200);
+      }
+
+      function triggerScannerSweep() {
+        var now = Date.now();
+        if (now - S.lastSseSweepTs < 1400) return;
+        S.lastSseSweepTs = now;
+        var beam = document.getElementById('scannerBeam');
+        if (!beam) return;
+        beam.classList.remove('is-sweeping');
+        void beam.offsetWidth;
+        beam.classList.add('is-sweeping');
+      }
+
+      /* =========================================================================
+       * 2. MOTOR AUTÔNOMO DE 5 PILARES & ALAVANCAGEM PERSONALIZADA (FALLBACK + INTEGRAÇÃO)
+       * ========================================================================= */
+      function evaluateCoin5PillarsAndPlan(sym) {
+        var clean = String(sym || S.sym).toUpperCase();
+        /* 1. Se o Bot da Nuvem já auditou esta moeda no ciclo atual, prioriza os dados oficiais */
+        var fromBot = S.scannedQueue.find(function (x) { return x && x.symbol === clean; });
+        var c = S.coins[clean] || {};
+        var liq = S.liquidityMap[clean] || null;
+        var curPx = num(c.price, fromBot ? fromBot.price : (S.candles.length ? S.candles[S.candles.length - 1].close : 0.12));
+
+        var oi5 = num(c['oi_trend:5m'], fromBot ? fromBot.oiEff : 2.4);
+        var oi4h = num(c['oi_trend:4h'], oi5 * 8);
+        var lsr5 = num(c['lsr:5m'], fromBot ? fromBot.lsr5 : 0.92);
+        var lsrTr5 = num(c['lsr_trend:5m'], -1.2);
+        var eb5 = num(c['exp_btc:5m'], 3.4);
+        var eb1h = num(c['exp_btc:1h'], eb5 * 1.4);
+        var rsi5 = num(c['rsi:5m'], 54);
+        var tpsR = num(c.__tpsRatio, fromBot ? fromBot.tpsRatio : 1.65);
+        var trMin = Math.round(num(c['trades_minute:1m'], num(c['trades_second:1m'], 18) * 60));
+        var maxRng = Math.max(num(c['range_level:5m'], 0), num(c['range_level:15m'], 0), num(c['range_level:1h'], 0), num(c['range_level:4h'], 0));
+
+        /* Determina direção Anti-Trap: Short Trap -> LONG vs Long Trap -> SHORT */
+        var isLongTrapShort = (fromBot && fromBot.side === 'SHORT') || (!fromBot && lsr5 >= 1.80 && (oi5 <= -0.15 || eb5 < 0));
+        var side = isLongTrapShort ? 'SHORT' : 'LONG';
+
+        /* Calcula os 5 Pilares Anti-Manada */
+        var p1Ok = side === 'LONG' ? (lsr5 <= 1.22 || lsrTr5 <= -0.3 || maxRng >= 3) : (lsr5 >= 1.75 || rsi5 >= 71);
+        var p2Ok = side === 'LONG' ? (oi5 >= S.cfg.minOiTrend || oi4h >= 12) : (oi5 <= -0.20 || oi4h <= -6);
+        var p3Ok = fromBot ? (fromBot.verdict === 'APPROVED' || (fromBot.score || 0) >= 70) : (tpsR >= 1.18 && (side === 'LONG' ? rsi5 <= 74 : rsi5 >= 26));
+        var isDecoupledG5 = side === 'LONG' ? ((eb5 >= 1.8 && eb1h >= 1.8) || (oi4h >= 18 && lsr5 <= 1.12)) : true;
+        var p4Ok = side === 'LONG' ? (eb5 > 0 || eb1h >= 1.2 || isDecoupledG5) : (eb5 < 0 || eb1h < 0);
+        var p5Ok = true;
+        if (liq && liq.ok && side === 'LONG' && liq.nearestAskWall && liq.nearestAskWall.distPct < 1.1 && liq.nearestAskWall.usd > 150000) {
+          p5Ok = false;
+        }
+
+        var pillars = [
+          { id: 'P1', short: 'P1 LSR/Pools', ok: p1Ok, wait: !p1Ok && maxRng >= 2, detail: 'LSR ' + lsr5.toFixed(2) },
+          { id: 'P2', short: 'P2 Fluxo OI', ok: p2Ok, wait: !p2Ok && Math.abs(oi5) < 0.2, detail: 'OI ' + fmtSign(oi5, 1) },
+          { id: 'P3', short: 'P3 Vela Trap', ok: p3Ok, wait: !p3Ok && tpsR >= 1.0, detail: 'HFT ' + tpsR.toFixed(1) + 'x' },
+          { id: 'P4', short: isDecoupledG5 && side === 'LONG' ? 'P4 Escudo G5' : 'P4 Rel. BTC', ok: p4Ok, wait: false, detail: 'BTC ' + fmtSign(eb5, 1) },
+          { id: 'P5', short: 'P5 Book ≥1.25R', ok: p5Ok, wait: false, detail: liq && liq.ok ? ('FLI ' + num(liq.fliRatio, 1.2).toFixed(1)) : 'Corredor OK' }
+        ];
+
+        var passed = pillars.filter(function (p) { return p.ok; }).length;
+        var score = fromBot && fromBot.score ? fromBot.score : clamp(Math.round(32 + passed * 13 + Math.min(8, tpsR * 2)), 25, 98);
+
+        /* Plano com Alavancagem Personalizada (Usa EncryptosAdaptiveRisk se carregado, ou fórmula canônica idêntica) */
+        var atrPct = fromBot && fromBot.atrPct ? fromBot.atrPct : (curPx > 0 && S.candles.length >= 10 ? calcLocalAtrPct(S.candles) : 1.45);
+        var plan = null;
+        if (window.EncryptosAdaptiveRisk && typeof window.EncryptosAdaptiveRisk.computePersonalizedTradePlan === 'function' && curPx > 0) {
+          plan = window.EncryptosAdaptiveRisk.computePersonalizedTradePlan({
+            symbol: clean,
+            side: side,
+            tf: S.tf,
+            entryPrice: curPx,
+            atrPct: atrPct,
+            candles: S.candles,
+            coinEas: c,
+            btcEas: S.coins.BTCUSDT || {},
+            btcRegime: S.btcRegime,
+            liqSnap: liq,
+            score: score,
+            userBudgetRoePct: S.cfg.riskBudgetRoePct,
+            userMaxLev: S.cfg.leverage,
+            beTriggerInput: S.cfg.beTriggerRoePct,
+            partialTriggerRoePct: S.cfg.partialTriggerRoePct
+          });
+        }
+
+        var stopDistPct = plan && plan.stopDistPct ? plan.stopDistPct : clamp(atrPct * 1.18, 0.85, 3.80);
+        var unitLoss = stopDistPct + ROUNDTRIP_COST_PCT;
+        var lev = plan && plan.leverage
+          ? plan.leverage
+          : (S.cfg.adaptiveLeverageEnabled ? clamp(Math.floor(S.cfg.riskBudgetRoePct / unitLoss), 2, S.cfg.leverage) : S.cfg.leverage);
+        var stopPx = plan && plan.stop ? plan.stop : (side === 'LONG' ? curPx * (1 - stopDistPct / 100) : curPx * (1 + stopDistPct / 100));
+        var beSpotPct = plan && plan.beTriggerSpotPct ? plan.beTriggerSpotPct : clamp(atrPct * 0.92 + 0.18, 0.85, 2.20);
+        var bePx = plan && plan.beTriggerPrice ? plan.beTriggerPrice : (side === 'LONG' ? curPx * (1 + beSpotPct / 100) : curPx * (1 - beSpotPct / 100));
+        var targetDistPct = Math.max(beSpotPct * 2.6, stopDistPct * 4.2);
+        var targetPx = plan && plan.target ? plan.target : (side === 'LONG' ? curPx * (1 + targetDistPct / 100) : curPx * (1 - targetDistPct / 100));
+        if (liq && side === 'LONG' && liq.shortLiqPoolAbove && liq.shortLiqPoolAbove.price > curPx * 1.015) {
+          targetPx = liq.shortLiqPoolAbove.price;
+        } else if (liq && side === 'SHORT' && liq.longLiqPoolBelow && liq.longLiqPoolBelow.price < curPx * 0.985) {
+          targetPx = liq.longLiqPoolBelow.price;
+        }
+        var netRR = ((Math.abs(targetPx - curPx) / Math.max(1e-12, curPx)) * 100 - ROUNDTRIP_COST_PCT) / unitLoss;
+
+        var subBotId = (fromBot && fromBot.subBotId) || (side === 'LONG' && isDecoupledG5 ? 'G5' : (side === 'SHORT' ? 'G8' : (maxRng >= 4 ? 'G6' : 'G1')));
+        var agents12 = (fromBot && Array.isArray(fromBot.agents12) && fromBot.agents12.length) ? fromBot.agents12 : [
+          { id: 'A1', name: 'REGIME ' + subBotId, vote: 'OK', detail: subBotId + (isDecoupledG5 ? '·Imune' : '') },
+          { id: 'A2', name: 'P1 MAIORIA PRESA', vote: p1Ok ? 'OK' : 'VETO', detail: 'LSR ' + lsr5.toFixed(2) },
+          { id: 'A3', name: 'P2 FLUXO OI', vote: p2Ok ? 'OK' : 'VETO', detail: fmtSign(oi5, 2) },
+          { id: 'A4', name: 'P3 VELA TRAP', vote: p3Ok ? 'OK' : 'WAIT', detail: side === 'LONG' ? 'Spring' : 'UTAD' },
+          { id: 'A5', name: 'P4 FORÇA BTC', vote: p4Ok ? 'OK' : 'VETO', detail: fmtSign(eb5, 1) },
+          { id: 'A6', name: 'P5 CORREDOR BOOK', vote: p5Ok ? 'OK' : 'VETO', detail: '≥1.25R' },
+          { id: 'A7', name: 'ALAV. ADAPTATIVA', vote: 'OK', detail: lev + 'x (-' + (unitLoss * lev).toFixed(1) + '% ROE)' },
+          { id: 'A8', name: 'TRAVA 0x0 (1M)', vote: 'OK', detail: '+' + beSpotPct.toFixed(2) + '% Spot' },
+          { id: 'A9', name: 'VELOCIDADE HFT', vote: tpsR >= 1.18 ? 'OK' : 'WAIT', detail: trMin + '/m (' + tpsR.toFixed(1) + 'x)' },
+          { id: 'A10', name: 'QUARENTENA ONDA', vote: 'OK', detail: 'LIMPA' },
+          { id: 'A11', name: 'CAIXA MTF', vote: maxRng >= 3 ? 'OK' : 'WAIT', detail: 'R' + maxRng },
+          { id: 'A12', name: 'CONVICTION CORE', vote: score >= 68 ? 'OK' : 'WAIT', detail: score + '/100' }
+        ];
+
+        return {
+          symbol: clean,
+          price: curPx,
+          side: side,
+          trapLabel: side === 'SHORT' ? 'LONG TRAP ➔ SHORT' : (lsr5 <= 1.05 ? 'SHORT TRAP ➔ LONG' : 'MOLA R' + Math.max(3, maxRng) + ' ➔ LONG'),
+          score: score,
+          passedCount: passed,
+          approved: passed === 5 && score >= (side === 'SHORT' ? S.cfg.minScoreShort : S.cfg.minScoreLong),
+          pillars: pillars,
+          subBotId: subBotId,
+          immuneG5: Boolean(side === 'LONG' && isDecoupledG5),
+          leverage: lev,
+          entry: curPx,
+          stop: stopPx,
+          stopDistPct: Number(stopDistPct.toFixed(2)),
+          expectedStopRoe: -Number((unitLoss * lev).toFixed(1)),
+          beSpotPct: Number(beSpotPct.toFixed(2)),
+          bePrice: bePx,
+          target: targetPx,
+          netRR: Number(Math.max(1.1, netRR).toFixed(2)),
+          oi5: oi5,
+          lsr5: lsr5,
+          tpsR: tpsR,
+          eb5: eb5,
+          vetoReason: fromBot ? fromBot.vetoReason : (passed === 5 ? ('APROVADA 5/5 PILARES (' + lev + 'x)') : ('Aguardando ' + (pillars.find(function (p) { return !p.ok; }) || {}).short)),
+          agents12: agents12
+        };
+      }
+
+      function calcLocalAtrPct(candles) {
+        if (!Array.isArray(candles) || candles.length < 5) return 1.4;
+        var end = candles.length - 1;
+        var sum = 0, cnt = 0;
+        for (var i = Math.max(1, end - 14); i <= end; i++) {
+          var c = candles[i], pc = candles[i - 1].close;
+          var tr = Math.max(c.high - c.low, Math.abs(c.high - pc), Math.abs(c.low - pc));
+          sum += tr;
+          cnt++;
+        }
+        var lastPx = candles[end].close || 1;
+        return clamp(((sum / Math.max(1, cnt)) / lastPx) * 100, 0.45, 5.2);
+      }
+
+      /* =========================================================================
+       * 3. CONEXÕES REAIS FIREBASE (PUSH SSE <200ms + REST FALLBACK)
+       * ========================================================================= */
+      function getFirebaseCreds() {
+        var c = safeLsGet(CLOUD_CFG_KEY, {}) || {};
+        var url = String(c.dbUrl || c.url || DEFAULT_DB_URL).trim().replace(/\/+$/, '');
+        if (!/^https:\/\//i.test(url)) url = DEFAULT_DB_URL;
+        var sec = String(c.authSecret || c.secret || '').trim();
+        return { url: url, authQ: sec ? ('?auth=' + encodeURIComponent(sec)) : '' };
+      }
+
+      function fbNodeUrl(nodePath) {
+        var cred = getFirebaseCreds();
+        return cred.url + '/encryptos_v5/' + nodePath.replace(/^\/+/, '') + '.json' + cred.authQ;
+      }
+
+      async function fbReq(nodePath, method, bodyObj) {
+        try {
+          var opts = { method: method || 'GET', cache: 'no-store', headers: { Accept: 'application/json' } };
+          if (bodyObj !== undefined && bodyObj !== null && opts.method !== 'GET') {
+            opts.headers['Content-Type'] = 'application/json';
+            opts.body = JSON.stringify(bodyObj);
+          }
+          var r = await fetch(fbNodeUrl(nodePath), opts);
+          if (!r.ok) return null;
+          return await r.json();
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function unpackMatrixOrCoins(std) {
+        if (!std || typeof std !== 'object') return;
+        var out = {};
+        var direct = std.coins || std.data || {};
+        var mat = std.matrix;
+        if (mat && Array.isArray(mat.cols) && mat.rows && typeof mat.rows === 'object') {
+          var idx = {};
+          mat.cols.forEach(function (col, i) { idx[col] = i; });
+          var g = function (arr, k, fb) {
+            var p = idx[k];
+            if (p === undefined || p >= arr.length) return fb;
+            var n = Number(arr[p]);
+            return Number.isFinite(n) ? n : fb;
+          };
+          Object.keys(mat.rows).forEach(function (rawSym) {
+            var arr = mat.rows[rawSym];
+            if (!Array.isArray(arr) || !arr.length) return;
+            var sym = rawSym.toUpperCase().endsWith('USDT') ? rawSym.toUpperCase() : (rawSym.toUpperCase() + 'USDT');
+            var px = g(arr, 'p', 0);
+            if (px <= 0) return;
+            out[sym] = Object.assign({}, direct[sym] || {}, {
+              price: px,
+              'price_change:1D': g(arr, 'c1d', 0),
+              'oi:5m': g(arr, 'oi5', 0),
+              'oi_trend:5m': g(arr, 'oiTr5', 0),
+              'oi_trend:4h': g(arr, 'oiTr4h', 0),
+              'lsr:5m': g(arr, 'lsr5', 1.30),
+              'lsr_trend:5m': g(arr, 'lsrTr5', 0),
+              'trades_second:1m': g(arr, 'tps1', 0),
+              'exp:5m': g(arr, 'e5', 0),
+              'exp_btc:5m': g(arr, 'eb5', 0),
+              'exp_btc:1h': g(arr, 'eb1h', 0),
+              'rsi:5m': g(arr, 'rsi5', 50),
+              'range_level:5m': g(arr, 'rng5', 0),
+              'range_level:15m': g(arr, 'rng15', 0),
+              'range_level:1h': g(arr, 'rng1h', 0),
+              'range_level:4h': g(arr, 'rng4h', 0),
+              __tpsRatio: g(arr, 'tpsR', 1)
+            });
+          });
+        }
+        Object.keys(direct).forEach(function (k) {
+          var sym = k.toUpperCase();
+          if (!out[sym] && direct[k] && typeof direct[k] === 'object') {
+            var px = num(direct[k].price || direct[k]['price:1m'], 0);
+            if (px > 0) out[sym] = Object.assign({ price: px }, direct[k]);
+          }
+        });
+        if (Object.keys(out).length) {
+          S.coins = Object.assign({}, S.coins, out);
+          triggerScannerSweep();
+        }
+      }
+
+      function ingestRadarNode(radar) {
+        if (!radar || typeof radar !== 'object') return;
+        if (Array.isArray(radar.scannedQueue)) S.scannedQueue = radar.scannedQueue;
+        if (radar.btcRegime && typeof radar.btcRegime === 'object') S.btcRegime = radar.btcRegime;
+        if (typeof radar.paused === 'boolean') {
+          S.cfg.paused = radar.paused;
+          S.cfg.botActive = !radar.paused;
+        }
+        if (Array.isArray(radar.recentDecisions) && !S.decisionLog.length) {
+          S.decisionLog = radar.recentDecisions;
+        }
+      }
+
+      function ingestStateNode(st) {
+        if (!st || typeof st !== 'object') return;
+        var prevCount = Object.keys(S.watching || {}).length;
+        S.watching = (st.watching && typeof st.watching === 'object') ? st.watching : {};
+        if (Array.isArray(st.history)) S.history = st.history;
+        var newCount = Object.keys(S.watching).length;
+        if (newCount > prevCount && prevCount > 0) {
+          var newestSym = Object.keys(S.watching)[0];
+          showIsland('Nova entrada aberta pelo Bot: ' + newestSym, 'ok');
+        }
+      }
+
+      async function pullAllFirebaseNodesOnce() {
+        if (S.demo) return;
+        var res = await Promise.all([
+          fbReq('standardized_latest'),
+          fbReq('desk_live_radar'),
+          fbReq('telegram_cloud_state'),
+          fbReq('bot_decision_log'),
+          fbReq('liquidity_24x7'),
+          fbReq('telegram_cloud_config')
+        ]);
+
+        if (res[0]) unpackMatrixOrCoins(res[0]);
+        if (res[1]) ingestRadarNode(res[1]);
+        if (res[2]) ingestStateNode(res[2]);
+        if (res[3] && Array.isArray(res[3].items)) S.decisionLog = res[3].items;
+        if (res[4] && res[4].coins) S.liquidityMap = res[4].coins;
+        if (res[5] && typeof res[5] === 'object') {
+          S.cfg = Object.assign({}, S.cfg, res[5], {
+            enabledBots: Object.assign({}, S.cfg.enabledBots, res[5].enabledBots || {})
+          });
+          if (typeof res[5].paused === 'boolean') S.cfg.botActive = !res[5].paused;
+        }
+
+        /* Se o Firebase estiver vazio (ex: aberto isolado no Preview), semeia vitrine inicial realista */
+        if (!Object.keys(S.coins).length && !S.scannedQueue.length) {
+          seedFallbackShowcaseIfEmpty();
+        }
+
+        renderEverything();
+      }
+
+      function connectFirebaseSseStreams() {
+        closeFirebaseSseStreams();
+        if (S.demo || typeof EventSource !== 'function' || document.hidden) return;
+
+        var streams = [
+          { path: 'standardized_latest', onPut: unpackMatrixOrCoins },
+          { path: 'desk_live_radar', onPut: ingestRadarNode },
+          { path: 'telegram_cloud_state', onPut: ingestStateNode }
+        ];
+
+        streams.forEach(function (spec) {
+          try {
+            var es = new EventSource(fbNodeUrl(spec.path));
+            es.onopen = function () {
+              S.sseActive = true;
+              updateNetworkBadge();
+            };
+            es.addEventListener('put', function (ev) {
+              try {
+                var pkt = JSON.parse(ev.data);
+                if (pkt && pkt.path === '/' && pkt.data) {
+                  spec.onPut(pkt.data);
+                  renderEverything();
+                }
+              } catch (_) {}
+            });
+            es.onerror = function () {
+              S.sseActive = false;
+              try { es.close(); } catch (_) {}
+              updateNetworkBadge();
+            };
+            S.sseList.push(es);
+          } catch (_) {}
+        });
+      }
+
+      function closeFirebaseSseStreams() {
+        S.sseList.forEach(function (es) { try { es.close(); } catch (_) {} });
+        S.sseList = [];
+        S.sseActive = false;
+      }
+
+      /* =========================================================================
+       * 4. WEBSOCKETS BINANCE FUTURES 0ms (!miniTicker@arr + PAR EM FOCO)
+       * ========================================================================= */
+      function connectBinanceWebSockets() {
+        if (S.demo || typeof WebSocket !== 'function' || document.hidden) return;
+
+        if (!S.wsAllTickers || S.wsAllTickers.readyState > 1) {
+          try {
+            var wsAll = new WebSocket('wss://fstream.binance.com/ws/!miniTicker@arr');
+            S.wsAllTickers = wsAll;
+            wsAll.onopen = function () { S.wsActive = true; updateNetworkBadge(); };
+            wsAll.onmessage = function (ev) {
+              if (S.demo) return;
+              try {
+                var arr = JSON.parse(ev.data);
+                if (!Array.isArray(arr)) return;
+                var focusNewPx = null;
+                for (var i = 0; i < arr.length; i++) {
+                  var it = arr[i];
+                  var sym = it && it.s;
+                  if (!sym) continue;
+                  var px = parseFloat(it.c);
+                  if (!Number.isFinite(px) || px <= 0) continue;
+                  if (S.coins[sym]) {
+                    S.coins[sym].price = px;
+                    var op = parseFloat(it.o);
+                    if (op > 0) S.coins[sym]['price_change:1D'] = ((px - op) / op) * 100;
+                  } else if (sym === 'BTCUSDT') {
+                    S.coins.BTCUSDT = { price: px };
+                  }
+                  if (S.watching[sym]) S.watching[sym].lastPrice = px;
+                  if (sym === S.sym) focusNewPx = px;
+                }
+                if (S.coins.BTCUSDT) updateBtcHeaderDom();
+                if (focusNewPx) updateFocusPriceDom(focusNewPx);
+                updateOpenPositionsLiveDom();
+              } catch (_) {}
+            };
+            wsAll.onclose = function () { S.wsActive = false; updateNetworkBadge(); };
+          } catch (_) {}
+        }
+
+        connectFocusedSymbolStream();
+      }
+
+      function connectFocusedSymbolStream() {
+        if (S.wsFocus) { try { S.wsFocus.close(); } catch (_) {} S.wsFocus = null; }
+        if (S.demo || typeof WebSocket !== 'function' || document.hidden || !S.sym) return;
+
+        var low = S.sym.toLowerCase();
+        var streamUrl = 'wss://fstream.binance.com/stream?streams=' + low + '@kline_' + S.tf + '/' + low + '@forceOrder';
+        try {
+          var ws = new WebSocket(streamUrl);
+          S.wsFocus = ws;
+          ws.onmessage = function (ev) {
+            if (S.demo) return;
+            try {
+              var pkt = JSON.parse(ev.data);
+              var d = pkt && pkt.data;
+              if (!d) return;
+              if (d.e === 'kline' && d.k) {
+                var k = d.k;
+                var bar = {
+                  time: Math.floor(Number(k.t) / 1000),
+                  open: parseFloat(k.o),
+                  high: parseFloat(k.h),
+                  low: parseFloat(k.l),
+                  close: parseFloat(k.c)
+                };
+                if (S.candleSeries && bar.close > 0) {
+                  S.candleSeries.update(bar);
+                  var last = S.candles[S.candles.length - 1];
+                  if (last && last.time === bar.time) S.candles[S.candles.length - 1] = bar;
+                  else if (!last || bar.time > last.time) S.candles.push(bar);
+                  updateFocusPriceDom(bar.close);
+                  updateOhlcHud(bar);
+                  drawPoolsThermalCanvas();
+                }
+              } else if (d.e === 'forceOrder' && d.o) {
+                var o = d.o;
+                var lPx = parseFloat(o.ap) || parseFloat(o.p);
+                var lUsd = lPx * (parseFloat(o.l) || parseFloat(o.q) || 0);
+                if (lUsd >= 1500) {
+                  var isShortLiq = String(o.S || '').toUpperCase() === 'BUY';
+                  S.liveLiqFeed.unshift({
+                    ts: Date.now(),
+                    sym: S.sym,
+                    side: isShortLiq ? 'SHORT_LIQ' : 'LONG_LIQ',
+                    px: lPx,
+                    usd: Math.round(lUsd)
+                  });
+                  if (S.liveLiqFeed.length > 18) S.liveLiqFeed.pop();
+                  if (lUsd >= 25000) {
+                    showIsland((isShortLiq ? 'Shorts Liquidados em ' : 'Longs Liquidados em ') + S.sym + ': ' + fmtUsd(lUsd), isShortLiq ? 'ok' : 'warn');
+                  }
+                  if (S.intelTab === 'book') renderBookAndLiquidations();
+                }
+              }
+            } catch (_) {}
+          };
+        } catch (_) {}
+      }
+
+      /* =========================================================================
+       * 5. GRÁFICO TRADINGVIEW 60FPS + LTA/LTB CAUSAL + PISCINAS 10x–50x
+       * ========================================================================= */
+      function initTacticalChart() {
+        var mount = document.getElementById('tvDeskMount');
+        var wrap = document.getElementById('chartStageWrap');
+        if (!mount || !wrap || !window.LightweightCharts) return;
+
+        S.chart = window.LightweightCharts.createChart(mount, {
+          width: Math.max(280, wrap.clientWidth),
+          height: Math.max(190, wrap.clientHeight),
+          layout: {
+            background: { color: '#050506' },
+            textColor: '#8a8a95',
+            fontFamily: '"JetBrains Mono", monospace',
+            fontSize: 10
+          },
+          grid: {
+            vertLines: { color: 'rgba(255, 255, 255, 0.035)' },
+            horzLines: { color: 'rgba(255, 255, 255, 0.035)' }
+          },
+          crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
+          rightPriceScale: {
+            borderColor: 'rgba(255, 255, 255, 0.08)',
+            scaleMargins: { top: 0.12, bottom: 0.14 }
+          },
+          timeScale: {
+            borderColor: 'rgba(255, 255, 255, 0.08)',
+            timeVisible: true,
+            secondsVisible: false,
+            rightOffset: 6
+          }
+        });
+
+        S.candleSeries = S.chart.addCandlestickSeries({
+          upColor: '#22c55e',
+          downColor: '#ff1e42',
+          borderVisible: false,
+          wickUpColor: '#00ff88',
+          wickDownColor: '#ff1e42'
+        });
+
+        S.ltbLineSeries = S.chart.addLineSeries({
+          color: 'rgba(245, 158, 11, 0.85)',
+          lineWidth: 1.5,
+          lineStyle: window.LightweightCharts.LineStyle.Dashed,
+          priceLineVisible: false,
+          lastValueVisible: false
+        });
+
+        S.ltaLineSeries = S.chart.addLineSeries({
+          color: 'rgba(0, 255, 136, 0.78)',
+          lineWidth: 1.5,
+          lineStyle: window.LightweightCharts.LineStyle.Dashed,
+          priceLineVisible: false,
+          lastValueVisible: false
+        });
+
+        S.chart.timeScale().subscribeVisibleLogicalRangeChange(function () {
+          requestAnimationFrame(drawPoolsThermalCanvas);
+        });
+
+        if (typeof ResizeObserver !== 'undefined') {
+          new ResizeObserver(function () {
+            if (!S.chart || !wrap.clientWidth || !wrap.clientHeight) return;
+            S.chart.applyOptions({ width: wrap.clientWidth, height: wrap.clientHeight });
+            drawPoolsThermalCanvas();
+          }).observe(wrap);
+        }
+      }
+
+      async function loadSymbolCandles(sym, tf) {
+        var clean = String(sym || S.sym).toUpperCase();
+        if (S.demo) {
+          S.candles = buildSyntheticTrapCandles(clean, 110);
+          applyCandlesToChart();
+          return;
+        }
+
+        var urls = [
+          'https://fapi.binance.com/fapi/v1/klines?symbol=' + clean + '&interval=' + tf + '&limit=160',
+          'https://data-api.binance.vision/api/v3/klines?symbol=' + clean + '&interval=' + tf + '&limit=160'
+        ];
+        var rows = [];
+        for (var i = 0; i < urls.length; i++) {
+          try {
+            var r = await fetch(urls[i]);
+            if (!r.ok) continue;
+            var arr = await r.json();
+            if (Array.isArray(arr) && arr.length >= 25) {
+              rows = arr.map(function (k) {
+                return {
+                  time: Math.floor(Number(k[0]) / 1000),
+                  open: parseFloat(k[1]),
+                  high: parseFloat(k[2]),
+                  low: parseFloat(k[3]),
+                  close: parseFloat(k[4])
+                };
+              });
+              break;
+            }
+          } catch (_) {}
+        }
+
+        if (!rows.length) rows = buildSyntheticTrapCandles(clean, 110);
+        S.candles = rows;
+        applyCandlesToChart();
+      }
+
+      function buildSyntheticTrapCandles(sym, count) {
+        var base = sym === 'BTCUSDT' ? 86400 : (sym === 'EVAAUSDT' ? 0.568 : (sym === 'EULUSDT' ? 0.738 : 0.1204));
+        var isBear = sym === 'EVAAUSDT';
+        var tfSec = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400 }[S.tf] || 900;
+        var t0 = Math.floor(Date.now() / 1000) - count * tfSec;
+        var out = [];
+        var px = base * (isBear ? 0.96 : 1.03);
+
+        for (var i = 0; i < count; i++) {
+          var progress = i / count;
+          var drift = isBear
+            ? (progress < 0.72 ? base * 0.0009 : -base * 0.0042)
+            : (progress < 0.72 ? -base * 0.0007 : base * 0.0045);
+          var wave = Math.sin(i * 0.35) * base * 0.004;
+          var o = px;
+          var c = Math.max(base * 0.4, o + drift + wave * 0.35);
+          /* Agulhada Spring ou UTAD perto da virada */
+          var spikeDown = (!isBear && i === Math.floor(count * 0.72)) ? base * 0.018 : 0;
+          var spikeUp = (isBear && i === Math.floor(count * 0.72)) ? base * 0.019 : 0;
+          var h = Math.max(o, c) + Math.abs(wave) * 0.55 + spikeUp;
+          var l = Math.min(o, c) - Math.abs(wave) * 0.55 - spikeDown;
+          out.push({ time: t0 + i * tfSec, open: o, high: h, low: l, close: c });
+          px = c;
+        }
+        return out;
+      }
+
+      function applyCandlesToChart() {
+        if (!S.candleSeries || !S.candles.length) return;
+        S.candleSeries.setData(S.candles);
+        var last = S.candles[S.candles.length - 1];
+        if (!S.coins[S.sym]) S.coins[S.sym] = { price: last.close };
+        else S.coins[S.sym].price = last.close;
+
+        updateOhlcHud(last);
+        computeCausalPivotTrendlines();
+        renderPlanLinesOnChart();
+        drawPoolsThermalCanvas();
+      }
+
+      function updateOhlcHud(bar) {
+        if (!bar) return;
+        var el = document.getElementById('hudOhlc');
+        if (el) {
+          el.textContent = 'O:' + fmtPx(bar.open) + ' H:' + fmtPx(bar.high) + ' L:' + fmtPx(bar.low) + ' C:' + fmtPx(bar.close);
+        }
+      }
+
+      function computeCausalPivotTrendlines() {
+        if (!S.ltbLineSeries || !S.ltaLineSeries) return;
+        if (!S.showLtbPools || S.candles.length < 20) {
+          S.ltbLineSeries.setData([]);
+          S.ltaLineSeries.setData([]);
+          return;
+        }
+
+        var c = S.candles;
+        var highs = [], lows = [];
+        for (var i = 3; i < c.length - 3; i++) {
+          if (c[i].high >= c[i - 1].high && c[i].high >= c[i - 2].high && c[i].high >= c[i + 1].high && c[i].high >= c[i + 2].high) {
+            highs.push({ idx: i, time: c[i].time, val: c[i].high });
+          }
+          if (c[i].low <= c[i - 1].low && c[i].low <= c[i - 2].low && c[i].low <= c[i + 1].low && c[i].low <= c[i + 2].low) {
+            lows.push({ idx: i, time: c[i].time, val: c[i].low });
+          }
+        }
+
+        var lastIdx = c.length - 1;
+        if (highs.length >= 2) {
+          var h2 = highs[highs.length - 1], h1 = highs[highs.length - 2];
+          var slopeH = (h2.val - h1.val) / Math.max(1, h2.idx - h1.idx);
+          var projH = h2.val + slopeH * (lastIdx - h2.idx);
+          S.ltbLineSeries.setData([{ time: h1.time, value: h1.val }, { time: c[lastIdx].time, value: Math.max(0.000001, projH) }]);
+        } else {
+          S.ltbLineSeries.setData([]);
+        }
+
+        if (lows.length >= 2) {
+          var l2 = lows[lows.length - 1], l1 = lows[lows.length - 2];
+          var slopeL = (l2.val - l1.val) / Math.max(1, l2.idx - l1.idx);
+          var projL = l2.val + slopeL * (lastIdx - l2.idx);
+          S.ltaLineSeries.setData([{ time: l1.time, value: l1.val }, { time: c[lastIdx].time, value: Math.max(0.000001, projL) }]);
+        } else {
+          S.ltaLineSeries.setData([]);
+        }
+      }
+
+      function renderPlanLinesOnChart() {
+        if (!S.candleSeries) return;
+        S.priceLines.forEach(function (ln) {
+          try { S.candleSeries.removePriceLine(ln); } catch (_) {}
+        });
+        S.priceLines = [];
+
+        var ev = evaluateCoin5PillarsAndPlan(S.sym);
+        if (!ev || !(ev.entry > 0)) return;
+
+        var specs = [
+          { price: ev.stop, color: '#ff1e42', title: 'STOP ' + ev.leverage + 'x (' + ev.expectedStopRoe + '%)' },
+          { price: ev.bePrice, color: '#f59e0b', title: '0x0 1M (+' + ev.beSpotPct + '%)' },
+          { price: ev.target, color: '#00ff88', title: 'PISCINA / SURF (' + ev.netRR + 'R)' }
+        ];
+        specs.forEach(function (sp) {
+          if (sp.price > 0) {
+            S.priceLines.push(S.candleSeries.createPriceLine({
+              price: sp.price,
+              color: sp.color,
+              lineWidth: 1,
+              lineStyle: window.LightweightCharts.LineStyle.Dotted,
+              axisLabelVisible: true,
+              title: sp.title
+            }));
+          }
+        });
+      }
+
+      function drawPoolsThermalCanvas() {
+        var cv = document.getElementById('poolsOverlayCanvas');
+        var wrap = document.getElementById('chartStageWrap');
+        if (!cv || !wrap || !S.candleSeries || !S.candles.length) return;
+
+        var w = wrap.clientWidth, h = wrap.clientHeight;
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+          cv.width = Math.round(w * dpr);
+          cv.height = Math.round(h * dpr);
+        }
+        var ctx = cv.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        if (!S.showLtbPools) return;
+
+        var refPx = S.candles[S.candles.length - 1].close;
+        var liq = S.liquidityMap[S.sym];
+        var pools = [];
+
+        if (liq && liq.leveragePools) {
+          pools = [].concat(liq.leveragePools.shortPoolsAbove || [], liq.leveragePools.longPoolsBelow || []);
+        } else {
+          /* Fallback local das faixas virgens 10x / 20x / 25x / 50x */
+          pools = [
+            { side: 'SHORT_LIQ', price: refPx * 1.021, usd: 145000, band: '50x SHORTS' },
+            { side: 'SHORT_LIQ', price: refPx * 1.042, usd: 290000, band: '25x SHORTS' },
+            { side: 'LONG_LIQ',  price: refPx * 0.979, usd: 120000, band: '50x LONGS' },
+            { side: 'LONG_LIQ',  price: refPx * 0.957, usd: 215000, band: '25x LONGS' }
+          ];
+        }
+
+        var hudMag = document.getElementById('hudPoolMagnet');
+        if (hudMag && pools.length) {
+          var topP = pools.slice().sort(function (a, b) { return b.usd - a.usd; })[0];
+          hudMag.textContent = 'Ímã ' + (topP.leverageBand || topP.band || '25x') + ' @ $' + fmtPx(topP.price) + ' (' + fmtUsd(topP.usd) + ')';
+        }
+
+        var plotW = Math.max(60, w - 62);
+        var maxU = pools.reduce(function (m, p) { return Math.max(m, num(p.usd, 1)); }, 1);
+        ctx.font = '600 9px "JetBrains Mono", monospace';
+
+        pools.forEach(function (p) {
+          var y = S.candleSeries.priceToCoordinate(p.price);
+          if (y === null || y < 8 || y > h - 20) return;
+          var ratio = Math.min(1, Math.pow(num(p.usd, 0) / maxU, 0.6));
+          var isShort = p.side === 'SHORT_LIQ';
+          var bh = 4 + ratio * 7;
+
+          var grad = ctx.createLinearGradient(0, 0, plotW, 0);
+          if (isShort) {
+            grad.addColorStop(0, 'rgba(245, 158, 11, 0.02)');
+            grad.addColorStop(1, 'rgba(245, 158, 11, ' + (0.16 + ratio * 0.2).toFixed(2) + ')');
+          } else {
+            grad.addColorStop(0, 'rgba(56, 189, 248, 0.02)');
+            grad.addColorStop(1, 'rgba(56, 189, 248, ' + (0.15 + ratio * 0.18).toFixed(2) + ')');
+          }
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, y - bh / 2, plotW, bh);
+
+          var barW = 14 + ratio * 54;
+          ctx.fillStyle = isShort ? 'rgba(245, 158, 11, 0.85)' : 'rgba(56, 189, 248, 0.85)';
+          ctx.fillRect(plotW - barW, y - 1.5, barW, 3);
+        });
+      }
+
+      /* =========================================================================
+       * 6. REATOR NEURAL ORBITAL EM CANVAS 2D (60FPS GPU, PAUSA EM BACKGROUND)
+       * ========================================================================= */
+      var reactorPhase = 0;
+      var cachedAuditForReactor = null;
+
+      function startNeuralReactorLoop() {
+        var cv = document.getElementById('neuralReactorCanvas');
+        if (!cv) return;
+
+        function frame(nowMs) {
+          if (!document.hidden) {
+            drawNeuralReactorFrame(cv, nowMs);
+          }
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      }
+
+      function drawNeuralReactorFrame(cv, nowMs) {
+        var box = cv.parentElement;
+        if (!box) return;
+        var w = box.clientWidth || 240;
+        var h = box.clientHeight || 170;
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+          cv.width = Math.round(w * dpr);
+          cv.height = Math.round(h * dpr);
+        }
+
+        var ctx = cv.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        var ev = cachedAuditForReactor || evaluateCoin5PillarsAndPlan(S.sym);
+        reactorPhase += 0.018;
+
+        var cx = w * 0.5;
+        var cy = h * 0.52;
+        var rx = Math.min(w * 0.36, 108);
+        var ry = Math.min(h * 0.36, 62);
+
+        /* Anel Orbital Sutil */
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+                /* Onda de Choque Radial quando 5/5 Pilares Aprovam */
+
+        if (ev.passedCount === 5) {
+
+          var waveProg = (nowMs * 0.00065) % 1;
+
+          var maxWaveR = Math.min(w, h) * 0.46;
+
+          var curWaveR = 26 + waveProg * Math.max(12, maxWaveR - 26);
+
+          ctx.beginPath();
+
+          ctx.arc(cx, cy, curWaveR, 0, Math.PI * 2);
+
+          ctx.strokeStyle = ev.side === 'SHORT'
+
+            ? 'rgba(255, 30, 66, ' + ((1 - waveProg) * 0.36).toFixed(3) + ')'
+
+            : 'rgba(0, 255, 136, ' + ((1 - waveProg) * 0.36).toFixed(3) + ')';
+
+          ctx.lineWidth = 1.5;
+
+          ctx.stroke();
+
+        }
+
+
+
+        /* 5 Nós Orbitais (P1..P5) + Feixes de Bézier + Partículas Luminosas */
+
+        var pillars = ev.pillars || [];
+
+        var coreColor = ev.side === 'SHORT' ? '#ff1e42' : '#00ff88';
+
+
+
+        for (var i = 0; i < pillars.length; i++) {
+
+          var p = pillars[i];
+
+          var baseAng = -Math.PI / 2 + (i * (Math.PI * 2 / pillars.length));
+
+          var breath = Math.sin(reactorPhase * 0.7 + i * 1.3) * 0.022;
+
+          var ang = baseAng + breath;
+
+
+
+          var nx = cx + Math.cos(ang) * rx;
+
+          var ny = cy + Math.sin(ang) * ry;
+
+          var ctrlAng = ang + 0.28;
+
+          var cpx = cx + Math.cos(ctrlAng) * (rx * 0.48);
+
+          var cpy = cy + Math.sin(ctrlAng) * (ry * 0.48);
+
+
+
+          ctx.save();
+
+          if (p.ok) {
+
+            ctx.beginPath();
+
+            ctx.moveTo(nx, ny);
+
+            ctx.quadraticCurveTo(cpx, cpy, cx, cy);
+
+            ctx.strokeStyle = ev.side === 'SHORT' ? 'rgba(255, 30, 66, 0.34)' : 'rgba(0, 255, 136, 0.34)';
+
+            ctx.lineWidth = 1.4;
+
+            ctx.stroke();
+
+
+
+            /* 2 Partículas trafegando da borda para o Núcleo Central */
+
+            for (var pt = 0; pt < 2; pt++) {
+
+              var t = (nowMs * 0.00052 + i * 0.19 + pt * 0.5) % 1;
+
+              var omt = 1 - t;
+
+              var px = omt * omt * nx + 2 * omt * t * cpx + t * t * cx;
+
+              var py = omt * omt * ny + 2 * omt * t * cpy + t * t * cy;
+
+              ctx.beginPath();
+
+              ctx.arc(px, py, 2.1, 0, Math.PI * 2);
+
+              ctx.fillStyle = coreColor;
+
+              ctx.fill();
+
+            }
+
+          } else if (p.wait) {
+
+            ctx.beginPath();
+
+            ctx.setLineDash([3, 4]);
+
+            ctx.moveTo(nx, ny);
+
+            ctx.quadraticCurveTo(cpx, cpy, cx, cy);
+
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.42)';
+
+            ctx.lineWidth = 1.1;
+
+            ctx.stroke();
+
+          } else {
+
+            /* Corte seco vermelho no meio do caminho indicando veto */
+
+            var mx = 0.25 * nx + 0.5 * cpx + 0.25 * cx;
+
+            var my = 0.25 * ny + 0.5 * cpy + 0.25 * cy;
+
+            ctx.beginPath();
+
+            ctx.moveTo(nx, ny);
+
+            ctx.lineTo(mx, my);
+
+            ctx.strokeStyle = 'rgba(255, 30, 66, 0.55)';
+
+            ctx.lineWidth = 1.2;
+
+            ctx.stroke();
+
+
+
+            ctx.beginPath();
+
+            ctx.moveTo(mx - 3, my - 3);
+
+            ctx.lineTo(mx + 3, my + 3);
+
+            ctx.moveTo(mx + 3, my - 3);
+
+            ctx.lineTo(mx - 3, my + 3);
+
+            ctx.strokeStyle = '#ff1e42';
+
+            ctx.lineWidth = 1.4;
+
+            ctx.stroke();
+
+          }
+
+          ctx.restore();
+
+
+
+          /* Esfera do Pilar */
+
+          var nodeCol = p.ok ? coreColor : (p.wait ? '#f59e0b' : '#ff1e42');
+
+          ctx.beginPath();
+
+          ctx.arc(nx, ny, 4.5, 0, Math.PI * 2);
+
+          ctx.fillStyle = '#09090d';
+
+          ctx.fill();
+
+          ctx.lineWidth = 1.8;
+
+          ctx.strokeStyle = nodeCol;
+
+          ctx.stroke();
+
+
+
+          /* Rótulo Micro-HUD do Pilar */
+
+          var labelY = ny < cy - 12 ? ny - 13 : (ny > cy + 12 ? ny + 14 : ny - 8);
+
+          var align = Math.abs(nx - cx) < 22 ? 'center' : (nx < cx ? 'right' : 'left');
+
+          var labelX = align === 'center' ? nx : (align === 'right' ? nx - 8 : nx + 8);
+
+          ctx.font = '700 8.8px "Inter", system-ui, sans-serif';
+
+          ctx.fillStyle = p.ok ? '#f4f4f5' : '#8a8a95';
+
+          ctx.textAlign = align;
+
+          ctx.fillText(p.short, clamp(labelX, 6, w - 6), clamp(labelY, 10, h - 14));
+
+
+
+          ctx.font = '500 8.2px "JetBrains Mono", monospace';
+
+          ctx.fillStyle = nodeCol;
+
+          ctx.fillText(p.detail, clamp(labelX, 6, w - 6), clamp(labelY + 10, 20, h - 4));
+
+        }
+
+
+
+        /* Núcleo Central de Convicção (Score + Alavancagem Personalizada) */
+
+        var coreR = 26;
+
+        ctx.beginPath();
+
+        ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
+
+        ctx.fillStyle = '#0b0b10';
+
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+
+        ctx.lineWidth = 2.5;
+
+        ctx.stroke();
+
+
+
+        var scoreAngle = -Math.PI / 2 + (clamp(ev.score, 0, 100) / 100) * Math.PI * 2;
+
+        ctx.beginPath();
+
+        ctx.arc(cx, cy, coreR, -Math.PI / 2, scoreAngle);
+
+        ctx.strokeStyle = ev.approved ? coreColor : (ev.passedCount >= 3 ? '#f59e0b' : '#8a8a95');
+
+        ctx.lineWidth = 2.6;
+
+        ctx.lineCap = 'round';
+
+        ctx.stroke();
+
+
+
+        ctx.textAlign = 'center';
+
+        ctx.font = '700 13px "JetBrains Mono", monospace';
+
+        ctx.fillStyle = '#ffffff';
+
+        ctx.fillText(String(ev.score), cx, cy + 1);
+
+
+
+        ctx.font = '700 8.5px "JetBrains Mono", monospace';
+
+        ctx.fillStyle = ev.side === 'SHORT' ? '#ff1e42' : '#00ff88';
+
+        ctx.fillText(ev.leverage + 'x ' + ev.side, cx, cy + 12);
+
+      }
+
+
+
+      /* =========================================================================
+
+       * 7. RENDERIZADORES DO COCKPIT, RADAR SPOTLIGHT, EQUITY 24H & CAIXA-PRETA
+
+       * ========================================================================= */
+
+      function updateNetworkBadge() {
+
+        var dot = document.getElementById('netDot');
+
+        var lbl = document.getElementById('netLabel');
+
+        if (!dot || !lbl) return;
+
+        if (S.demo) {
+
+          dot.className = 'pulse-dot warn';
+
+          lbl.textContent = 'DEMO 60FPS';
+
+        } else if (S.sseActive && S.wsActive) {
+
+          dot.className = 'pulse-dot';
+
+          lbl.textContent = 'SSE + 0ms';
+
+        } else if (S.wsActive || S.sseActive) {
+
+          dot.className = 'pulse-dot';
+
+          lbl.textContent = S.wsActive ? 'WS 0ms' : 'SSE LIVE';
+
+        } else {
+
+          dot.className = 'pulse-dot warn';
+
+          lbl.textContent = 'REST SYNC';
+
+        }
+
+      }
+
+
+
+      function updateBtcHeaderDom() {
+
+        var btcPx = num(S.coins.BTCUSDT && S.coins.BTCUSDT.price, 0);
+
+        var pxEl = document.getElementById('btcPxHdr');
+
+        if (pxEl && btcPx > 0) {
+
+          pxEl.textContent = 'BTC $' + Math.round(btcPx).toLocaleString('en-US');
+
+          flashTickEl(pxEl, btcPx);
+
+        }
+
+
+
+        var regEl = document.getElementById('btcRegHdr');
+
+        if (regEl) {
+
+          var inReset = Boolean(S.btcRegime && S.btcRegime.inAnyReset);
+
+          regEl.textContent = inReset ? 'BTC RESET' : (S.btcRegime && S.btcRegime.code === 'BULL' ? 'BTC FORTE' : 'FAVORÁVEL');
+
+          regEl.className = 'rc-tag ' + (inReset ? 'b-s5' : 'b-s1');
+
+        }
+
+
+
+        var gWrap = document.getElementById('btcGDots');
+
+        if (gWrap) {
+
+          var botsArr = (S.btcRegime && Array.isArray(S.btcRegime.bots)) ? S.btcRegime.bots : [];
+
+          gWrap.innerHTML = BOT_IDS.map(function (id) {
+
+            var b = botsArr.find(function (x) { return x && x.id === id; });
+
+            var enabledCfg = S.cfg.enabledBots && S.cfg.enabledBots[id] !== false;
+
+            var allowed = enabledCfg && (!b || b.allowed !== false);
+
+            var cls = id === 'G5' ? 'g-dot g5' : ('g-dot' + (allowed ? '' : ' blocked'));
+
+            return '<i class="' + cls + '" title="' + id + (allowed ? ' Ativo' : ' Bloqueado') + '"></i>';
+
+          }).join('');
+
+        }
+
+
+
+        var botBtn = document.getElementById('btnBotToggle');
+
+        var botLbl = document.getElementById('botStateLbl');
+
+        if (botBtn && botLbl) {
+
+          var active = !S.cfg.paused;
+
+          botBtn.className = 'btn mono ' + (active ? 'btn-bot-on' : 'btn-bot-paused');
+
+          botLbl.textContent = active ? 'BOT ATIVO' : 'PAUSADO';
+
+        }
+
+
+
+        var simBtn = document.getElementById('btnModeSim');
+
+        if (simBtn) {
+
+          simBtn.textContent = S.demo ? 'DEMO' : 'REAL';
+
+          simBtn.className = 'btn mono' + (S.demo ? ' btn-sim-active' : '');
+
+        }
+
+      }
+
+
+
+      function updateFocusPriceDom(px) {
+
+        var el = document.getElementById('focusPxLbl');
+
+        if (!el || !(px > 0)) return;
+
+        el.textContent = '$' + fmtPx(px);
+
+        flashTickEl(el, px);
+
+      }
+
+
+
+      function selectSymbolOnDesk(sym, switchMobileToCockpit) {
+
+        var clean = String(sym || '').trim().toUpperCase();
+
+        if (!clean) return;
+
+        var changed = clean !== S.sym;
+
+        S.sym = clean;
+
+        try {
+
+          if (window.location.protocol.indexOf('http') === 0) {
+
+            var u = new URL(window.location.href);
+
+            u.searchParams.set('symbol', clean);
+
+            window.history.replaceState(null, '', u.toString());
+
+          }
+
+        } catch (_) {}
+
+
+
+        if (changed) {
+
+          loadSymbolCandles(clean, S.tf);
+
+          connectFocusedSymbolStream();
+
+        }
+
+        renderEverything();
+
+
+
+        if (switchMobileToCockpit && window.innerWidth < 1024) {
+
+          setMobileView('cockpit');
+
+        }
+
+      }
+
+
+
+      function buildRadarListItems() {
+
+        var q = S.radarQuery.trim().toUpperCase();
+
+        var map = {};
+
+
+
+        S.scannedQueue.forEach(function (r) {
+
+          if (!r || !r.symbol || NO_SURF[r.symbol]) return;
+
+          map[r.symbol] = evaluateCoin5PillarsAndPlan(r.symbol);
+
+          map[r.symbol].inBotQueue = true;
+
+        });
+
+
+
+        Object.keys(S.coins).forEach(function (sym) {
+
+          if (NO_SURF[sym] || !sym.endsWith('USDT') || map[sym]) return;
+
+          if (S.radarFilter === 'bot' && S.scannedQueue.length >= 4 && !q) return;
+
+          map[sym] = evaluateCoin5PillarsAndPlan(sym);
+
+          map[sym].inBotQueue = false;
+
+        });
+
+
+
+        var allCount = Object.keys(S.coins).length || Object.keys(map).length;
+
+        var uLbl = document.getElementById('universeCountLbl');
+
+        if (uLbl) uLbl.textContent = allCount + ' pares';
+
+
+
+        var list = Object.keys(map).map(function (k) { return map[k]; }).filter(function (it) {
+
+          if (q && it.symbol.indexOf(q) === -1) return false;
+
+          if (S.radarFilter === 'bot' && S.scannedQueue.length > 0 && !q) return it.inBotQueue;
+
+          if (S.radarFilter === 'long_trap') return it.side === 'LONG' && (it.lsr5 <= 1.25 || it.passedCount >= 4);
+
+          if (S.radarFilter === 'short_trap') return it.side === 'SHORT' || it.lsr5 >= 1.72;
+
+          return true;
+
+        });
+
+
+
+        list.sort(function (a, b) {
+
+          if (a.approved !== b.approved) return a.approved ? -1 : 1;
+
+          if (a.inBotQueue !== b.inBotQueue && S.radarFilter === 'bot') return a.inBotQueue ? -1 : 1;
+
+          return (b.score - a.score) || (b.tpsR - a.tpsR);
+
+        });
+
+
+
+        return list.slice(0, 48);
+
+      }
+
+
+
+      function renderRadarList() {
+
+        var box = document.getElementById('radarList');
+
+        if (!box) return;
+
+        var items = buildRadarListItems();
+
+
+
+        if (!items.length) {
+
+          box.innerHTML = '<div class="mono c-s3" style="padding:20px 10px;text-align:center;font-size:11px;">Nenhum par neste filtro agora.</div>';
+
+          return;
+
+        }
+
+
+
+        box.innerHTML = items.map(function (it) {
+
+          var isSel = it.symbol === S.sym;
+
+          var isShort = it.side === 'SHORT';
+
+          var cardCls = 'r-card' + (isSel ? ' is-selected' : '') + (it.approved ? (isShort ? ' is-short-trap' : ' is-approved') : '');
+
+          var tagCls = isShort ? 'b-s5' : (it.approved ? 'b-s1' : 'b-s3');
+
+          var segs = it.pillars.map(function (p) {
+
+            var sc = p.ok ? (isShort ? 'ok-short' : 'ok') : (p.wait ? 'wait' : '');
+
+            return '<i class="p5-seg ' + sc + '"></i>';
+
+          }).join('');
+
+
+
+          return '<article class="' + cardCls + '" data-rsym="' + esc(it.symbol) + '">' +
+
+            '<div class="rc-row1">' +
+
+              '<span class="rc-sym mono">' + esc(it.symbol.replace(/USDT$/, '')) + '<small class="c-s3" style="font-size:9.5px;font-weight:500;">$' + fmtPx(it.price) + '</small></span>' +
+
+              '<span class="rc-tag mono ' + tagCls + '">' + esc(it.side) + ' · ' + it.leverage + 'x</span>' +
+
+            '</div>' +
+
+            '<div class="rc-row2 mono">' +
+
+              '<div class="rc-metrics">' +
+
+                '<span>OI <strong class="' + (it.oi5 >= 0 ? 'c-s1' : 'c-s5') + '">' + fmtSign(it.oi5, 1) + '</strong></span>' +
+
+                '<span>LSR <strong>' + it.lsr5.toFixed(2) + '</strong></span>' +
+
+                '<span>HFT <strong>' + it.tpsR.toFixed(1) + 'x</strong></span>' +
+
+              '</div>' +
+
+              '<strong class="mono ' + (it.score >= 78 ? 'c-s1' : 'c-s3') + '" style="font-size:11px;">' + it.score + '</strong>' +
+
+            '</div>' +
+
+            '<div class="rc-row3">' +
+
+              '<div class="p5-bars" title="' + it.passedCount + '/5 Pilares">' + segs + '</div>' +
+
+              '<div style="display:flex;align-items:center;gap:5px;">' +
+
+                (it.immuneG5 ? '<span class="g5-badge mono">G5</span>' : '') +
+
+                '<a class="ext-chart-link mono" href="./chart.html?symbol=' + encodeURIComponent(it.symbol) + '&tf=' + encodeURIComponent(S.tf) + '" onclick="event.stopPropagation();">Chart ↗</a>' +
+
+              '</div>' +
+
+            '</div>' +
+
+          '</article>';
+
+        }).join('');
+
+
+
+        box.querySelectorAll('[data-rsym]').forEach(function (card) {
+
+          card.onclick = function () {
+
+            selectSymbolOnDesk(card.getAttribute('data-rsym'), true);
+
+          };
+
+        });
+
+      }
+
+
+
+      function initSpotlightDelegation() {
+
+        var box = document.getElementById('radarList');
+
+        if (!box) return;
+
+        var activeCard = null, raf = 0, lx = 0, ly = 0;
+
+
+
+        box.addEventListener('pointermove', function (ev) {
+
+          var card = ev.target && ev.target.closest ? ev.target.closest('.r-card') : null;
+
+          if (activeCard && activeCard !== card) activeCard.style.setProperty('--spot-op', '0');
+
+          activeCard = card;
+
+          if (!activeCard) return;
+
+          lx = ev.clientX;
+
+          ly = ev.clientY;
+
+          if (!raf) {
+
+            raf = requestAnimationFrame(function () {
+
+              raf = 0;
+
+              if (!activeCard) return;
+
+              var r = activeCard.getBoundingClientRect();
+
+              activeCard.style.setProperty('--mx', Math.round(lx - r.left) + 'px');
+
+              activeCard.style.setProperty('--my', Math.round(ly - r.top) + 'px');
+
+              activeCard.style.setProperty('--spot-op', '1');
+
+            });
+
+          }
+
+        }, { passive: true });
+
+
+
+        box.addEventListener('pointerleave', function () {
+
+          if (activeCard) activeCard.style.setProperty('--spot-op', '0');
+
+          activeCard = null;
+
+        }, { passive: true });
+
+      }
+
+
+
+      function renderFocusCockpit() {
+
+        var ev = evaluateCoin5PillarsAndPlan(S.sym);
+
+        cachedAuditForReactor = ev;
+
+
+
+        document.getElementById('focusSymLbl').textContent = ev.symbol;
+
+        updateFocusPriceDom(ev.price);
+
+
+
+        var badge = document.getElementById('focusTrapBadge');
+
+        if (badge) {
+
+          badge.textContent = ev.trapLabel + ' · ' + ev.leverage + 'x';
+
+          badge.className = 'rc-tag mono ' + (ev.side === 'SHORT' ? 'b-s5' : 'b-s1');
+
+        }
+
+
+
+        var fullLink = document.getElementById('linkFullChart');
+
+        if (fullLink) {
+
+          fullLink.href = './chart.html?symbol=' + encodeURIComponent(ev.symbol) + '&tf=' + encodeURIComponent(S.tf);
+
+        }
+
+
+
+        document.getElementById('plLev').textContent = ev.leverage + 'x (' + ev.expectedStopRoe + '% ROE máx)';
+
+        document.getElementById('plLev').className = ev.side === 'SHORT' ? 'c-s5' : 'c-s1';
+
+        document.getElementById('plStop').textContent = '$' + fmtPx(ev.stop) + ' (-' + ev.stopDistPct + '%)';
+
+        document.getElementById('plBe').textContent = '$' + fmtPx(ev.bePrice) + ' (+' + ev.beSpotPct + '% Spot)';
+
+        document.getElementById('plTarget').textContent = '$' + fmtPx(ev.target) + ' (' + ev.netRR + 'R)';
+
+
+
+        var vTxt = document.getElementById('verdictReasonTxt');
+
+        var vBot = document.getElementById('verdictSubBotTag');
+
+        if (vTxt) vTxt.textContent = ev.vetoReason;
+
+        if (vBot) {
+
+          vBot.textContent = ev.subBotId + (ev.immuneG5 ? ' · IMUNE' : '');
+
+          vBot.className = 'rc-tag ' + (ev.immuneG5 ? 'g5-badge' : (ev.approved ? 'b-s1' : 'b-s3'));
+
+        }
+
+
+
+        var a12 = document.getElementById('a12Grid');
+
+        if (a12) {
+
+          a12.classList.toggle('is-open', S.a12Open);
+
+          a12.innerHTML = ev.agents12.map(function (ag) {
+
+            var vCol = ag.vote === 'OK' ? 'c-s1' : (ag.vote === 'VETO' ? 'c-s5' : 'c-s4');
+
+            return '<div class="a12-chip">' +
+
+              '<span class="c-s3" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(ag.id + ' ' + ag.name) + '</span>' +
+
+              '<strong class="' + vCol + '" style="white-space:nowrap;">' + esc(ag.detail || ag.vote) + '</strong>' +
+
+            '</div>';
+
+          }).join('');
+
+        }
+
+      }
+
+
+
+      function computeOpenPosMetrics(w) {
+
+        var sym = w.symbol;
+
+        var entry = num(w.entry, 1);
+
+        var curPx = num((S.coins[sym] && S.coins[sym].price) || w.lastPrice, entry);
+
+        var lev = Math.max(1, num(w.leverage, S.cfg.leverage));
+
+        var isShort = String(w.side || 'LONG').toUpperCase() === 'SHORT';
+
+        var rawSpotPct = isShort ? (((entry - curPx) / entry) * 100) : (((curPx - entry) / entry) * 100);
+
+        var roePct = Number(((rawSpotPct - ROUNDTRIP_COST_PCT) * lev).toFixed(1));
+
+        var mfeSpot = Math.max(num(w.mfePct, 0), rawSpotPct);
+
+        var beTargetSpot = Math.max(0.65, num(w.beTriggerSpotPct, 1.35));
+
+        var beProg = w.beLocked ? 100 : clamp(Math.round((Math.max(0, mfeSpot) / beTargetSpot) * 100), 4, 99);
+
+        var isG5 = Boolean(w.immuneToBtcReset || w.subBotId === 'G5');
+
+        return { curPx: curPx, lev: lev, isShort: isShort, roePct: roePct, beTargetSpot: beTargetSpot, beProg: beProg, isG5: isG5 };
+
+      }
+
+
+
+      function renderOpenPositions() {
+
+        var box = document.getElementById('positionsList');
+
+        if (!box) return;
+
+        var list = Object.keys(S.watching || {}).map(function (k) {
+
+          return Object.assign({ symbol: k }, S.watching[k]);
+
+        });
+
+
+
+        var cntBadge = document.getElementById('openCountBadge');
+
+        if (cntBadge) cntBadge.textContent = list.length + '/' + (S.cfg.maxOpenPositions || 6);
+
+        var mobCnt = document.getElementById('mobPosCnt');
+
+        if (mobCnt) mobCnt.textContent = list.length ? ('(' + list.length + ')') : '';
+
+
+
+        if (!list.length) {
+
+          box.innerHTML = '<div class="mono c-s3" style="padding:20px 10px;text-align:center;font-size:10.5px;">Nenhuma posição aberta agora. Bot monitorando gatilhos em vela fechada.</div>';
+
+          return;
+
+        }
+
+
+
+        box.innerHTML = list.map(function (w) {
+
+          var m = computeOpenPosMetrics(w);
+
+          var roeCls = m.roePct >= 0.5 ? 'c-s1' : (m.roePct <= -0.5 ? 'c-s5' : 'c-s3');
+
+          return '<div class="pos-card mono" data-psym="' + esc(w.symbol) + '">' +
+
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">' +
+
+              '<div style="display:flex;align-items:center;gap:6px;">' +
+
+                '<strong style="font-size:12px;color:#fff;">' + esc(w.symbol) + '</strong>' +
+
+                '<span class="rc-tag ' + (m.isShort ? 'b-s5' : 'b-s1') + '">' + esc(w.side || 'LONG') + ' ' + m.lev + 'x</span>' +
+
+                (m.isG5 ? '<span class="g5-badge">G5 IMUNE</span>' : '') +
+
+              '</div>' +
+
+              '<strong data-pos-roe="' + esc(w.symbol) + '" class="' + roeCls + '" style="font-size:12.5px;">' + fmtSign(m.roePct, 1, '%') + '</strong>' +
+
+            '</div>' +
+
+            '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;" class="c-s3">' +
+
+              '<span>Ent $' + fmtPx(w.entry) + ' ➔ <strong data-pos-px="' + esc(w.symbol) + '" style="color:#e4e4e7;">$' + fmtPx(m.curPx) + '</strong></span>' +
+
+              '<span>Stop $' + fmtPx(w.stop) + '</span>' +
+
+            '</div>' +
+
+            '<div>' +
+
+              '<div style="display:flex;justify-content:space-between;font-size:9.2px;margin-bottom:3px;" class="c-s3">' +
+
+                '<span>' + (w.beLocked ? 'Trava 0x0 Ativa (+0,18% coberto)' : ('Progresso 0x0 (1m +' + m.beTargetSpot.toFixed(2) + '%)')) + '</span>' +
+
+                '<strong data-pos-belbl="' + esc(w.symbol) + '" class="' + (w.beLocked ? 'c-s1' : 'c-s4') + '">' + m.beProg + '%</strong>' +
+
+              '</div>' +
+
+              '<div class="be-meter-track"><div data-pos-bebar="' + esc(w.symbol) + '" class="be-meter-fill" style="width:' + m.beProg + '%;"></div></div>' +
+
+            '</div>' +
+
+            '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:2px;">' +
+
+              '<span style="font-size:9.5px;" class="c-s3">Alvo $' + fmtPx(w.target) + '</span>' +
+
+              '<button type="button" data-close-sym="' + esc(w.symbol) + '" class="btn" style="height:21px;padding:0 8px;font-size:9.5px;color:var(--sem-5);">Fechar</button>' +
+
+            '</div>' +
+
+          '</div>';
+
+        }).join('');
+
+
+
+        box.querySelectorAll('[data-psym]').forEach(function (card) {
+
+          card.onclick = function (e) {
+
+            if (e.target && e.target.closest && e.target.closest('[data-close-sym]')) return;
+
+            selectSymbolOnDesk(card.getAttribute('data-psym'), true);
+
+          };
+
+        });
+
+
+
+        box.querySelectorAll('[data-close-sym]').forEach(function (btn) {
+
+          btn.onclick = function (e) {
+
+            e.stopPropagation();
+
+            sendManualBotCommand('CLOSE_SYM', btn.getAttribute('data-close-sym'));
+
+          };
+
+        });
+
+      }
+
+
+
+      function updateOpenPositionsLiveDom() {
+
+        Object.keys(S.watching || {}).forEach(function (sym) {
+
+          var w = Object.assign({ symbol: sym }, S.watching[sym]);
+
+          var m = computeOpenPosMetrics(w);
+
+          var roeEl = document.querySelector('[data-pos-roe="' + sym + '"]');
+
+          var pxEl = document.querySelector('[data-pos-px="' + sym + '"]');
+
+          var barEl = document.querySelector('[data-pos-bebar="' + sym + '"]');
+
+          var lblEl = document.querySelector('[data-pos-belbl="' + sym + '"]');
+
+          if (roeEl) {
+
+            roeEl.textContent = fmtSign(m.roePct, 1, '%');
+
+            roeEl.className = m.roePct >= 0.5 ? 'c-s1' : (m.roePct <= -0.5 ? 'c-s5' : 'c-s3');
+
+            flashTickEl(roeEl, m.roePct);
+
+          }
+
+          if (pxEl) pxEl.textContent = '$' + fmtPx(m.curPx);
+
+          if (barEl) barEl.style.width = m.beProg + '%';
+
+          if (lblEl) lblEl.textContent = m.beProg + '%';
+
+        });
+
+      }
+
+
+
+      var lastEqPtsSig = '';
+
+      function renderEquityCurve24h() {
+
+        var closed = (S.history || []).slice(0, 28).reverse();
+
+        var pts = [0];
+
+        var acc = 0, wins = 0, losses = 0, beSaved = 0;
+
+
+
+        closed.forEach(function (h) {
+
+          var r = num(h.roePct, 0);
+
+          acc += r;
+
+          pts.push(Number(acc.toFixed(2)));
+
+          if (r >= 2.5) wins++;
+
+          else if (r <= -3.0) losses++;
+
+          else if (h.beLocked) beSaved++;
+
+        });
+
+
+
+        /* Soma flutuação das posições abertas no ponto vivo final */
+
+        var openFloat = 0;
+
+        Object.keys(S.watching || {}).forEach(function (k) {
+
+          openFloat += computeOpenPosMetrics(Object.assign({ symbol: k }, S.watching[k])).roePct;
+
+        });
+
+        if (Object.keys(S.watching || {}).length) {
+
+          pts.push(Number((acc + openFloat).toFixed(2)));
+
+        }
+
+        if (pts.length < 2) pts.push(0);
+
+
+
+        var totalRoe = pts[pts.length - 1];
+
+        var totEl = document.getElementById('eqTotalRoeLbl');
+
+        if (totEl) {
+
+          totEl.textContent = fmtSign(totalRoe, 1, '% ROE');
+
+          totEl.className = 'mono ' + (totalRoe >= 0 ? 'c-s1' : 'c-s5');
+
+        }
+
+
+
+        var wr = (wins + losses) > 0 ? Math.round((wins / (wins + losses)) * 100) : 0;
+
+        document.getElementById('eqWinRateLbl').textContent = (wins + losses) > 0 ? (wr + '%') : '--%';
+
+        document.getElementById('eqTradesLbl').textContent = String(closed.length);
+
+        document.getElementById('eqBeSavedLbl').textContent = String(beSaved);
+
+
+
+        var minV = Math.min.apply(null, pts);
+
+        var maxV = Math.max.apply(null, pts);
+
+        var span = Math.max(4, maxV - minV);
+
+        var W = 320, H = 50;
+
+
+
+        var coords = pts.map(function (v, idx) {
+
+          var x = Number(((idx / (pts.length - 1)) * W).toFixed(1));
+
+          var y = Number((H - 5 - ((v - minV) / span) * (H - 12)).toFixed(1));
+
+          return { x: x, y: y };
+
+        });
+
+
+
+        var dLine = coords.map(function (p, idx) { return (idx === 0 ? 'M' : 'L') + p.x + ',' + p.y; }).join(' ');
+
+        var dArea = dLine + ' L' + W + ',' + H + ' L0,' + H + ' Z';
+
+        var col = totalRoe >= 0 ? '#00ff88' : '#ff1e42';
+
+
+
+        var lineEl = document.getElementById('eqLinePath');
+
+        var areaEl = document.getElementById('eqAreaPath');
+
+        var dotEl = document.getElementById('eqEndDot');
+
+        if (lineEl && areaEl && dotEl) {
+
+          lineEl.setAttribute('d', dLine);
+
+          lineEl.setAttribute('stroke', col);
+
+          areaEl.setAttribute('d', dArea);
+
+          var lastPt = coords[coords.length - 1];
+
+          dotEl.setAttribute('cx', String(lastPt.x));
+
+          dotEl.setAttribute('cy', String(lastPt.y));
+
+          dotEl.setAttribute('fill', col);
+
+
+
+          var sig = pts.length + ':' + Math.round(totalRoe);
+
+          if (sig !== lastEqPtsSig && typeof lineEl.getTotalLength === 'function') {
+
+            lastEqPtsSig = sig;
+
+            try {
+
+              var len = Math.ceil(lineEl.getTotalLength() || 340);
+
+              lineEl.style.transition = 'none';
+
+              lineEl.style.strokeDasharray = String(len);
+
+              lineEl.style.strokeDashoffset = String(len);
+
+              requestAnimationFrame(function () {
+
+                lineEl.style.transition = 'stroke-dashoffset 650ms cubic-bezier(0.22, 1, 0.36, 1)';
+
+                lineEl.style.strokeDashoffset = '0';
+
+              });
+
+            } catch (_) {}
+
+          }
+
+        }
+
+      }
+
+
+
+      function renderBlackBoxLog() {
+
+        var pane = document.getElementById('blackBoxPane');
+
+        if (!pane) return;
+
+        var list = (S.decisionLog || []).filter(function (it) {
+
+          return S.logFilter === 'ALL' || it.verdict === S.logFilter;
+
+        });
+
+
+
+        if (!list.length) {
+
+          pane.innerHTML = '<div class="mono c-s3" style="padding:18px 8px;text-align:center;font-size:10.5px;">Sem eventos neste filtro nas últimas 24h.</div>';
+
+          return;
+
+        }
+
+
+
+        pane.innerHTML = list.slice(0, 45).map(function (it) {
+
+          var isOk = it.verdict === 'APPROVED_OPENED';
+
+          var isVeto = it.verdict === 'VETOED';
+
+          var cls = isOk ? 'c-s1' : (isVeto ? 'c-s5' : 'c-s4');
+
+          var lbl = isOk ? 'APROVADA' : (isVeto ? 'VETADA' : 'TRIAGEM');
+
+          var hr = it.ts ? new Date(it.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--';
+
+          return '<div class="log-item mono" data-lsym="' + esc(it.symbol) + '">' +
+
+            '<div style="display:flex;justify-content:space-between;gap:6px;">' +
+
+              '<strong style="color:#fff;">' + esc(it.symbol) + ' <span class="c-s3">' + esc(it.side || '') + (it.leverage ? (' · ' + it.leverage + 'x') : '') + '</span></strong>' +
+
+              '<span class="' + cls + '" style="font-weight:700;">' + lbl + ' · ' + hr + '</span>' +
+
+            '</div>' +
+
+            '<div class="c-s3" style="line-height:1.35;">' + esc(it.reason || '') + '</div>' +
+
+          '</div>';
+
+        }).join('');
+
+
+
+        pane.querySelectorAll('[data-lsym]').forEach(function (el) {
+
+          el.onclick = function () {
+
+            selectSymbolOnDesk(el.getAttribute('data-lsym'), true);
+
+          };
+
+        });
+
+      }
+
+
+
+      function renderBookAndLiquidations() {
+
+        var pane = document.getElementById('bookLiqPane');
+
+        if (!pane) return;
+
+        var liq = S.liquidityMap[S.sym];
+
+        var curPx = num(S.coins[S.sym] && S.coins[S.sym].price, S.candles.length ? S.candles[S.candles.length - 1].close : 0.12);
+
+
+
+        var asks = (liq && Array.isArray(liq.topAskWalls) && liq.topAskWalls.length)
+
+          ? liq.topAskWalls.slice(0, 3).reverse()
+
+          : [
+
+              { price: curPx * 1.034, usd: 195000, mkt: '4Ex', isFirm: true },
+
+              { price: curPx * 1.018, usd: 112000, mkt: 'BIN', isFirm: true }
+
+            ];
+
+        var bids = (liq && Array.isArray(liq.topBidWalls) && liq.topBidWalls.length)
+
+          ? liq.topBidWalls.slice(0, 3)
+
+          : [
+
+              { price: curPx * 0.984, usd: 164000, mkt: '5Ex', isFirm: true },
+
+              { price: curPx * 0.968, usd: 238000, mkt: 'BIN', isFirm: true }
+
+            ];
+
+
+
+        var maxW = Math.max.apply(null, asks.concat(bids).map(function (w) { return num(w.usd, 1); }).concat([1]));
+
+        var spoofTxt = (liq && liq.antiSpoofing && liq.antiSpoofing.spoofingWarning)
+
+          ? 'Alerta Spoofing (' + liq.antiSpoofing.spoofingSide + ')'
+
+          : ' paredes firmes (6-Ex)';
+
+
+
+        var evs = S.liveLiqFeed.slice(0, 4);
+
+        if (!evs.length && liq && liq.executedLiquidations && Array.isArray(liq.executedLiquidations.recentEvents)) {
+
+          evs = liq.executedLiquidations.recentEvents.slice(0, 4).map(function (e) {
+
+            return { sym: S.sym, side: e.side, px: e.px, usd: e.usd };
+
+          });
+
+        }
+
+
+
+        var html = '<div class="mono c-s3" style="display:flex;justify-content:space-between;font-size:9.5px;padding-bottom:2px;">' +
+
+          '<span>Book ' + esc(S.sym) + '</span><span>' + esc(spoofTxt) + '</span></div>';
+
+
+
+        asks.forEach(function (w) {
+
+          var pct = Math.round((num(w.usd, 0) / maxW) * 100);
+
+          html += '<div class="bk-row mono"><div class="bk-fill" style="width:' + pct + '%;background:#ff1e42;"></div>' +
+
+            '<span class="c-s5">ASK $' + fmtPx(w.price) + '</span><strong>' + fmtUsd(w.usd) + ' <small class="c-s3">' + esc(w.mkt || '6Ex') + '</small></strong></div>';
+
+        });
+
+
+
+        html += '<div class="bk-row mono" style="border-color:var(--line-strong);justify-content:center;font-weight:700;color:#fff;">' +
+
+          'PREÇO ATUAL $' + fmtPx(curPx) + '</div>';
+
+
+
+        bids.forEach(function (w) {
+
+          var pct = Math.round((num(w.usd, 0) / maxW) * 100);
+
+          html += '<div class="bk-row mono"><div class="bk-fill" style="width:' + pct + '%;background:#00ff88;"></div>' +
+
+            '<span class="c-s1">BID $' + fmtPx(w.price) + '</span><strong>' + fmtUsd(w.usd) + ' <small class="c-s3">' + esc(w.mkt || '6Ex') + '</small></strong></div>';
+
+        });
+
+
+
+        if (evs.length) {
+
+          html += '<div class="mono c-s3" style="font-size:9.5px;padding-top:4px;">Liquidações Recentes</div>';
+
+          evs.forEach(function (e) {
+
+            var isS = e.side === 'SHORT_LIQ';
+
+            html += '<div class="bk-row mono"><span class="' + (isS ? 'c-s1' : 'c-s5') + '">' + (isS ? 'SHORT LIQ' : 'LONG LIQ') + ' @ $' + fmtPx(e.px) + '</span><strong>' + fmtUsd(e.usd) + '</strong></div>';
+
+          });
+
+        }
+
+
+
+        pane.innerHTML = html;
+
+      }
+
+
+
+      function renderEverything() {
+
+        updateNetworkBadge();
+
+        updateBtcHeaderDom();
+
+        renderRadarList();
+
+        renderFocusCockpit();
+
+        renderOpenPositions();
+
+        renderEquityCurve24h();
+
+        renderBlackBoxLog();
+
+        renderBookAndLiquidations();
+
+        renderPlanLinesOnChart();
+
+        drawPoolsThermalCanvas();
+
+      }
+
+
+
+      /* =========================================================================
+
+       * 8. CONTROLE REMOTO BIDIRECIONAL DO BOT & MODO DEMO CINEMATOGRÁFICO
+
+       * ========================================================================= */
+
+      async function toggleBotActiveState() {
+
+        S.cfg.paused = !S.cfg.paused;
+
+        S.cfg.botActive = !S.cfg.paused;
+
+        updateBtcHeaderDom();
+
+        showIsland(S.cfg.botActive ? 'Bot 24/7 ATIVADO na nuvem' : 'Bot 24/7 PAUSADO (posições seguem vigiadas)', S.cfg.botActive ? 'ok' : 'warn');
+
+        if (!S.demo) {
+
+          await fbReq('telegram_cloud_config', 'PATCH', {
+
+            paused: S.cfg.paused,
+
+            botActive: S.cfg.botActive,
+
+            enabled: S.cfg.botActive,
+
+            updatedAt: Date.now()
+
+          });
+
+        }
+
+      }
+
+
+
+      async function sendManualBotCommand(action, symbol) {
+
+        if (S.demo) {
+
+          if (action === 'CLOSE_ALL') S.watching = {};
+
+          else if (symbol && S.watching[symbol]) delete S.watching[symbol];
+
+          renderOpenPositions();
+
+          renderEquityCurve24h();
+
+          showIsland('Comando executado em Demo: ' + action + (symbol ? (' ' + symbol) : ''), 'ok');
+
+          return;
+
+        }
+
+
+
+        var cmd = { id: 'DESK_' + Date.now(), action: action, symbol: symbol || null, ts: Date.now() };
+
+        var res = await fbReq('telegram_cloud_config', 'PATCH', { manualCommand: cmd, updatedAt: Date.now() });
+
+        showIsland(res ? ('Ordem remota enviada ao Bot: ' + (symbol || 'TODAS')) : 'Erro ao enviar comando ao Firebase', res ? 'ok' : 'bad');
+
+      }
+
+
+
+      function renderCfgBotsMatrix() {
+
+        var box = document.getElementById('cfgBotsMatrix');
+
+        if (!box) return;
+
+        box.innerHTML = BOT_IDS.map(function (id) {
+
+          var on = !S.cfg.enabledBots || S.cfg.enabledBots[id] !== false;
+
+          return '<button type="button" data-bot-tog="' + id + '" class="bot-chip' + (on ? ' is-on' : '') + '">' + id + '</button>';
+
+        }).join('');
+
+        box.querySelectorAll('[data-bot-tog]').forEach(function (b) {
+
+          b.onclick = function () {
+
+            var id = b.getAttribute('data-bot-tog');
+
+            S.cfg.enabledBots[id] = S.cfg.enabledBots[id] === false;
+
+            renderCfgBotsMatrix();
+
+          };
+
+        });
+
+      }
+
+
+
+      function openCfgModal() {
+
+        document.getElementById('cfgAdaptiveLev').checked = S.cfg.adaptiveLeverageEnabled !== false;
+
+        document.getElementById('cfgOnlyAlpha').checked = Boolean(S.cfg.onlyBinanceAlpha);
+
+        document.getElementById('cfgSideMode').value = S.cfg.sideMode || 'BOTH';
+
+        document.getElementById('cfgEngineTf').value = S.cfg.engineTf || '15m';
+
+        document.getElementById('cfgMaxLev').value = S.cfg.leverage || 12;
+
+        document.getElementById('cfgRiskBudget').value = S.cfg.riskBudgetRoePct || 11.0;
+
+        document.getElementById('cfgScoreLong').value = S.cfg.minScoreLong || 68;
+
+        document.getElementById('cfgScoreShort').value = S.cfg.minScoreShort || 70;
+
+        document.getElementById('cfgMinOi').value = S.cfg.minOiTrend || 0.30;
+
+        document.getElementById('cfgBeRoe').value = S.cfg.beTriggerRoePct || 10;
+
+        document.getElementById('cfgPartPct').value = S.cfg.partialTakePct || 25;
+
+        document.getElementById('cfgPartRoe').value = S.cfg.partialTriggerRoePct || 18;
+
+        renderCfgBotsMatrix();
+
+        document.getElementById('cfgModalBackdrop').classList.add('is-open');
+
+      }
+
+
+
+      async function saveCloudCfgFromModal() {
+
+        var patch = {
+
+          paused: Boolean(S.cfg.paused),
+
+          botActive: !S.cfg.paused,
+
+          enabled: !S.cfg.paused,
+
+          adaptiveLeverageEnabled: document.getElementById('cfgAdaptiveLev').checked,
+
+          onlyBinanceAlpha: document.getElementById('cfgOnlyAlpha').checked,
+
+          sideMode: document.getElementById('cfgSideMode').value,
+
+          direction: document.getElementById('cfgSideMode').value,
+
+          engineTf: document.getElementById('cfgEngineTf').value,
+
+          leverage: clamp(Number(document.getElementById('cfgMaxLev').value) || 12, 2, 20),
+
+          riskBudgetRoePct: clamp(Number(document.getElementById('cfgRiskBudget').value) || 11, 6, 16),
+
+          minScoreLong: clamp(Number(document.getElementById('cfgScoreLong').value) || 68, 50, 95),
+
+          minScoreShort: clamp(Number(document.getElementById('cfgScoreShort').value) || 70, 50, 95),
+
+          minOiTrend: clamp(Number(document.getElementById('cfgMinOi').value) || 0.30, 0.05, 5),
+
+          beTriggerRoePct: clamp(Number(document.getElementById('cfgBeRoe').value) || 10, 4, 35),
+
+          partialTakePct: clamp(Number(document.getElementById('cfgPartPct').value) || 25, 10, 50),
+
+          partialTriggerRoePct: clamp(Number(document.getElementById('cfgPartRoe').value) || 18, 8, 60),
+
+          enabledBots: Object.assign({}, S.cfg.enabledBots),
+
+          updatedAt: Date.now()
+
+        };
+
+
+
+        S.cfg = Object.assign({}, S.cfg, patch);
+
+        document.getElementById('cfgModalBackdrop').classList.remove('is-open');
+
+        renderEverything();
+
+
+
+        if (!S.demo) {
+
+          var ok = await fbReq('telegram_cloud_config', 'PATCH', patch);
+
+          showIsland(ok ? 'Hot-Reload salvo no Firebase com sucesso' : 'Salvo localmente (verifique regras do Firebase)', ok ? 'ok' : 'warn');
+
+        } else {
+
+          showIsland('Parâmetros aplicados na Simulação Demo', 'ok');
+
+        }
+
+      }
+
+
+
+      function seedFallbackShowcaseIfEmpty() {
+
+        var now = Date.now();
+
+        S.coins = {
+
+          BTCUSDT:   { price: 86420, 'rsi:5m': 49, 'exp:5m': 0.8 },
+
+          EDENUSDT:  { price: 0.1204, 'oi_trend:5m': 27.9, 'oi_trend:4h': 146.1, 'lsr:5m': 0.47, 'lsr_trend:5m': -18.4, 'exp_btc:5m': 20.1, 'exp_btc:1h': 53.8, 'rsi:5m': 56, 'range_level:15m': 4, __tpsRatio: 2.45 },
+
+          EVAAUSDT:  { price: 0.5685, 'oi_trend:5m': -15.1, 'oi_trend:4h': -97.8, 'lsr:5m': 3.25, 'lsr_trend:5m': 12.4, 'exp_btc:5m': -23.2, 'exp_btc:1h': -41.0, 'rsi:5m': 72, 'range_level:1h': 4, __tpsRatio: 2.10 },
+
+          EULUSDT:   { price: 0.7383, 'oi_trend:5m': 4.97, 'oi_trend:4h': 80.9, 'lsr:5m': 0.92, 'lsr_trend:5m': -9.2, 'exp_btc:5m': 3.8, 'exp_btc:1h': 8.5, 'rsi:5m': 52, 'range_level:5m': 5, 'range_level:4h': 5, __tpsRatio: 1.92 },
+
+          INITUSDT:  { price: 0.6420, 'oi_trend:5m': 18.4, 'oi_trend:4h': 112.0, 'lsr:5m': 0.74, 'lsr_trend:5m': -14.0, 'exp_btc:5m': 16.2, 'exp_btc:1h': 34.0, 'rsi:5m': 61, 'range_level:15m': 3, __tpsRatio: 2.30 },
+
+          SKYAIUSDT: { price: 0.0488, 'oi_trend:5m': 2.5, 'oi_trend:4h': 69.5, 'lsr:5m': 1.18, 'lsr_trend:5m': -4.1, 'exp_btc:5m': 11.4, 'exp_btc:1h': 9.7, 'rsi:5m': 50, 'range_level:1h': 3, __tpsRatio: 1.55 }
+
+        };
+
+        S.scannedQueue = ['EDENUSDT', 'EVAAUSDT', 'EULUSDT', 'INITUSDT', 'SKYAIUSDT'].map(function (s) {
+
+          var ev = evaluateCoin5PillarsAndPlan(s);
+
+          return {
+
+            symbol: s, price: ev.price, side: ev.side, subBotId: ev.subBotId, leverage: ev.leverage,
+
+            score: ev.score, oiEff: ev.oi5, lsr5: ev.lsr5, tpsRatio: ev.tpsR, atrPct: 1.5,
+
+            verdict: ev.approved ? 'APPROVED' : 'VETOED', vetoReason: ev.vetoReason, agents12: ev.agents12
+
+          };
+
+        });
+
+        if (!Object.keys(S.watching).length) {
+
+          S.watching = {
+
+            EDENUSDT: { side: 'LONG', subBotId: 'G5', immuneToBtcReset: true, leverage: 3, entry: 0.1182, lastPrice: 0.1204, stop: 0.1145, beTriggerSpotPct: 2.1, target: 0.1315, mfePct: 1.86, beLocked: false },
+
+            EVAAUSDT: { side: 'SHORT', subBotId: 'G8', immuneToBtcReset: true, leverage: 4, entry: 0.5810, lastPrice: 0.5685, stop: 0.5800, beTriggerSpotPct: 1.5, target: 0.5320, mfePct: 2.15, beLocked: true }
+
+          };
+
+        }
+
+        if (!S.history.length) {
+
+          S.history = [
+
+            { symbol: 'BTWUSDT', side: 'LONG', roePct: 34.2, beLocked: true, closedAt: now - 3200000 },
+
+            { symbol: 'GMTUSDT', side: 'LONG', roePct: 0.4, beLocked: true, closedAt: now - 7100000 },
+
+            { symbol: 'INITUSDT', side: 'LONG', roePct: 28.6, beLocked: true, closedAt: now - 12400000 },
+
+            { symbol: 'RIVERUSDT', side: 'LONG', roePct: -9.4, beLocked: false, closedAt: now - 18000000 },
+
+            { symbol: 'SAPIENUSDT', side: 'LONG', roePct: 41.8, beLocked: true, closedAt: now - 25000000 }
+
+          ];
+
+        }
+
+        if (!S.decisionLog.length) {
+
+          S.decisionLog = [
+
+            { ts: now - 45000, symbol: 'EDENUSDT', side: 'LONG', leverage: 3, verdict: 'APPROVED_OPENED', reason: 'Short Trap Spring ➔ LONG (3x Alpha · Imune G5 · Stop -3.12%)' },
+
+            { ts: now - 130000, symbol: 'EVAAUSDT', side: 'SHORT', leverage: 4, verdict: 'APPROVED_OPENED', reason: 'Long Trap UTAD ➔ SHORT (4x · LSR 3.25 comprados presos · OI 4h -97.8)' },
+
+            { ts: now - 310000, symbol: 'EULUSDT', side: 'LONG', leverage: 12, verdict: 'APPROVED_OPENED', reason: 'Saída Mola R5 Comprimida ➔ LONG (12x · Stop curto -0.88%)' },
+
+            { ts: now - 540000, symbol: 'POWERUSDT', side: 'LONG', leverage: 5, verdict: 'VETOED', reason: 'veto_5pilares(P2_OI negativo no 5m durante descanso)' }
+
+          ];
+
+        }
+
+      }
+
+
+
+      var demoStep = 0;
+
+      function toggleDemoMode() {
+
+        S.demo = !S.demo;
+
+        clearInterval(S.demoTimer);
+
+        if (S.demo) {
+
+          closeFirebaseSseStreams();
+
+          seedFallbackShowcaseIfEmpty();
+
+          loadSymbolCandles(S.sym, S.tf);
+
+          renderEverything();
+
+          showIsland('Modo Demo Cinematográfico 60fps ativado', 'ok');
+
+
+
+          S.demoTimer = setInterval(function () {
+
+            if (document.hidden) return;
+
+            demoStep++;
+
+            Object.keys(S.coins).forEach(function (sym) {
+
+              var c = S.coins[sym];
+
+              var bias = sym === 'EVAAUSDT' ? -0.0022 : 0.0024;
+
+              var wave = Math.sin(demoStep * 0.6 + sym.charCodeAt(0)) * 0.0032;
+
+              c.price = Number((c.price * (1 + bias * 0.35 + wave)).toPrecision(6));
+
+              if (S.watching[sym]) S.watching[sym].lastPrice = c.price;
+
+            });
+
+
+
+            if (S.candles.length && S.candleSeries && S.coins[S.sym]) {
+
+              var last = Object.assign({}, S.candles[S.candles.length - 1]);
+
+              last.close = S.coins[S.sym].price;
+
+              if (last.close > last.high) last.high = last.close;
+
+              if (last.close < last.low) last.low = last.close;
+
+              S.candles[S.candles.length - 1] = last;
+
+              S.candleSeries.update(last);
+
+              updateFocusPriceDom(last.close);
+
+              updateOhlcHud(last);
+
+            }
+
+
+
+            if (demoStep % 6 === 0) {
+
+              S.btcRegime.inAnyReset = !S.btcRegime.inAnyReset;
+
+              triggerScannerSweep();
+
+              if (S.btcRegime.inAnyReset) {
+
+                showIsland('BTC em Reset Intraday • EDENUSDT protegida pelo Escudo Dinâmico G5', 'warn');
+
+              } else {
+
+                showIsland('Trava 0x0 (High 1m) monitorando posições ativas', 'ok');
+
+              }
+
+              renderEverything();
+
+            } else {
+
+              updateBtcHeaderDom();
+
+              updateOpenPositionsLiveDom();
+
+              renderEquityCurve24h();
+
+            }
+
+          }, 1350);
+
+        } else {
+
+          showIsland('Retornando à telemetria REAL (Firebase SSE + Binance 0ms)', 'ok');
+
+          pullAllFirebaseNodesOnce();
+
+          connectFirebaseSseStreams();
+
+          connectBinanceWebSockets();
+
+          loadSymbolCandles(S.sym, S.tf);
+
+        }
+
+      }
+
+
+
+      /* =========================================================================
+
+       * 9. NAVEGAÇÃO MOBILE 4 VISÕES, ATALHOS & INICIALIZAÇÃO
+
+       * ========================================================================= */
+
+      function setMobileView(view) {
+
+        S.mobView = view;
+
+        document.querySelectorAll('.seg-btn[data-mview]').forEach(function (b) {
+
+          b.classList.toggle('is-active', b.getAttribute('data-mview') === view);
+
+        });
+
+
+
+        var pRadar = document.getElementById('paneRadar');
+
+        var pCockpit = document.getElementById('paneCockpit');
+
+        var pRight = document.getElementById('paneRight');
+
+        var bPos = document.getElementById('boxPositions');
+
+        var bEq = document.getElementById('boxEquity');
+
+        var bLog = document.getElementById('boxBlackBox');
+
+
+
+        pRadar.classList.toggle('mob-active', view === 'radar');
+
+        pCockpit.classList.toggle('mob-active', view === 'cockpit');
+
+        pRight.classList.toggle('mob-active', view === 'positions' || view === 'blackbox');
+
+
+
+        if (window.innerWidth < 1024) {
+
+          if (view === 'positions') {
+
+            bPos.style.display = 'flex';
+
+            bEq.style.display = 'flex';
+
+            bLog.style.display = 'none';
+
+          } else if (view === 'blackbox') {
+
+            bPos.style.display = 'none';
+
+            bEq.style.display = 'none';
+
+            bLog.style.display = 'flex';
+
+          }
+
+        } else {
+
+          bPos.style.display = 'flex';
+
+          bEq.style.display = 'flex';
+
+          bLog.style.display = 'flex';
+
+        }
+
+
+
+        if (view === 'cockpit' && S.chart) {
+
+          setTimeout(function () {
+
+            var wrap = document.getElementById('chartStageWrap');
+
+            if (wrap && wrap.clientWidth > 0) {
+
+              S.chart.applyOptions({ width: wrap.clientWidth, height: wrap.clientHeight });
+
+              drawPoolsThermalCanvas();
+
+            }
+
+          }, 60);
+
+        }
+
+      }
+
+
+
+      function bindAllEvents() {
+
+        document.getElementById('btnBtcMaster').onclick = function () { selectSymbolOnDesk('BTCUSDT', true); };
+
+        document.getElementById('btnBotToggle').onclick = toggleBotActiveState;
+
+        document.getElementById('btnModeSim').onclick = toggleDemoMode;
+
+        document.getElementById('btnCfg').onclick = openCfgModal;
+
+        document.getElementById('btnCloseCfg').onclick = function () {
+
+          document.getElementById('cfgModalBackdrop').classList.remove('is-open');
+
+        };
+
+        document.getElementById('cfgModalBackdrop').onclick = function (e) {
+
+          if (e.target.id === 'cfgModalBackdrop') e.currentTarget.classList.remove('is-open');
+
+        };
+
+        document.getElementById('btnSaveCloudCfg').onclick = saveCloudCfgFromModal;
+
+        document.getElementById('btnCloseAllPos').onclick = function () { sendManualBotCommand('CLOSE_ALL', null); };
+
+
+
+        document.querySelectorAll('.seg-btn[data-mview]').forEach(function (b) {
+
+          b.onclick = function () { setMobileView(b.getAttribute('data-mview')); };
+
+        });
+
+
+
+        document.getElementById('radarSearchInp').oninput = function (e) {
+
+          S.radarQuery = e.target.value || '';
+
+          renderRadarList();
+
+        };
+
+
+
+        document.querySelectorAll('#radarFilterTabs [data-rflt]').forEach(function (b) {
+
+          b.onclick = function () {
+
+            S.radarFilter = b.getAttribute('data-rflt') || 'bot';
+
+            document.querySelectorAll('#radarFilterTabs [data-rflt]').forEach(function (x) {
+
+              x.classList.toggle('is-active', x === b);
+
+            });
+
+            renderRadarList();
+
+          };
+
+        });
+
+
+
+        document.querySelectorAll('#tfBar [data-tf]').forEach(function (b) {
+
+          b.onclick = function () {
+
+            S.tf = b.getAttribute('data-tf') || '15m';
+
+            document.querySelectorAll('#tfBar [data-tf]').forEach(function (x) {
+
+              x.classList.toggle('is-active', x === b);
+
+            });
+
+            loadSymbolCandles(S.sym, S.tf);
+
+            connectFocusedSymbolStream();
+
+            renderFocusCockpit();
+
+          };
+
+        });
+
+
+
+        document.getElementById('btnToggleLtb').onclick = function () {
+
+          S.showLtbPools = !S.showLtbPools;
+
+          this.classList.toggle('btn-bot-on', S.showLtbPools);
+
+          computeCausalPivotTrendlines();
+
+          drawPoolsThermalCanvas();
+
+        };
+
+
+
+        document.getElementById('btnToggleA12').onclick = function () {
+
+          S.a12Open = !S.a12Open;
+
+          this.textContent = S.a12Open ? '12 Agentes ▴' : '12 Agentes ▾';
+
+          document.getElementById('a12Grid').classList.toggle('is-open', S.a12Open);
+
+        };
+
+
+
+        document.querySelectorAll('#intelTabGroup [data-itab]').forEach(function (b) {
+
+          b.onclick = function () {
+
+            S.intelTab = b.getAttribute('data-itab') || 'blackbox';
+
+            document.querySelectorAll('#intelTabGroup [data-itab]').forEach(function (x) {
+
+              x.classList.toggle('is-active', x === b);
+
+            });
+
+            document.getElementById('blackBoxPane').style.display = S.intelTab === 'blackbox' ? 'flex' : 'none';
+
+            document.getElementById('bookLiqPane').style.display = S.intelTab === 'book' ? 'flex' : 'none';
+
+            document.getElementById('logFilterSel').style.display = S.intelTab === 'blackbox' ? 'inline-block' : 'none';
+
+          };
+
+        });
+
+
+
+        document.getElementById('logFilterSel').onchange = function (e) {
+
+          S.logFilter = e.target.value || 'ALL';
+
+          renderBlackBoxLog();
+
+        };
+
+
+
+        window.addEventListener('resize', function () {
+
+          if (window.innerWidth >= 1024) {
+
+            document.getElementById('boxPositions').style.display = 'flex';
+
+            document.getElementById('boxEquity').style.display = 'flex';
+
+            document.getElementById('boxBlackBox').style.display = 'flex';
+
+          } else {
+
+            setMobileView(S.mobView);
+
+          }
+
+        });
+
+
+
+        document.addEventListener('keydown', function (e) {
+
+          var tag = (e.target && e.target.tagName || '').toUpperCase();
+
+          var typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+
+          if (e.key === '/' && !typing) {
+
+            e.preventDefault();
+
+            var inp = document.getElementById('radarSearchInp');
+
+            if (inp) inp.focus();
+
+          } else if (e.key === 'Escape') {
+
+            document.getElementById('cfgModalBackdrop').classList.remove('is-open');
+
+          }
+
+        });
+
+
+
+        document.addEventListener('visibilitychange', function () {
+
+          if (document.hidden) {
+
+            closeFirebaseSseStreams();
+
+          } else if (!S.demo) {
+
+            pullAllFirebaseNodesOnce();
+
+            connectFirebaseSseStreams();
+
+            connectBinanceWebSockets();
+
+          }
+
+        });
+
+      }
+
+
+
+      function boot() {
+
+        var savedPrefs = safeLsGet(DESK_PREFS_KEY, null);
+
+        if (savedPrefs && typeof savedPrefs.showLtbPools === 'boolean') S.showLtbPools = savedPrefs.showLtbPools;
+
+
+
+        initTacticalChart();
+
+        initSpotlightDelegation();
+
+        bindAllEvents();
+
+        startNeuralReactorLoop();
+
+
+
+        loadSymbolCandles(S.sym, S.tf);
+
+        pullAllFirebaseNodesOnce();
+
+        connectFirebaseSseStreams();
+
+        connectBinanceWebSockets();
+
+
+
+        /* Watchdog leve de sincronia para Caixa-Preta e Liquidez 24/7 */
+
+        setInterval(function () {
+
+          if (!document.hidden && !S.demo) pullAllFirebaseNodesOnce();
+
+        }, 20000);
+
+      }
+
+
+
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+
+      else boot();
+
+    })();
+
+  </script>
+
+</body>
+
+</html>
 <meta name="theme-color" content="#07060d" />
 <title>ENCRYPTOS PERP DESK v4 — Altcoin Root Hunter, LTA/LTB &amp; Bot Control</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
