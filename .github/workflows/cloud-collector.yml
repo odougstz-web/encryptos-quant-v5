@@ -1,257 +1,178 @@
 name: Encryptos Cloud Collector
-
 on:
-  schedule:
-    - cron: '0 */4 * * *'
-  workflow_dispatch:
-    inputs:
-      json_format:
-        description: 'Formato do JSON no eAssets (compacted = Rows 1 vela, raw = serie)'
-        required: true
-        default: 'compacted'
-        type: choice
-        options:
-          - compacted
-          - raw
-      coin_limit:
-        description: 'Top N moedas do F1 Copy por Trades/m 1m (ex: 35, 30 ou ALL)'
-        required: true
-        default: '35'
-        type: string
-      run_minutes:
-        description: 'Duracao do turno em minutos (max 345)'
-        required: true
-        default: '236'
-        type: string
-      tg_side_mode:
-        description: 'Direcao base do Bot Telegram (sobreposta pela Perp Desk)'
-        required: true
-        default: 'BOTH'
-        type: choice
-        options:
-          - BOTH
-          - LONG_ONLY
-          - SHORT_ONLY
-      tg_max_stop_pct:
-        description: 'Teto maximo de Stop Loss estrutural em % (ex: 3.2)'
-        required: true
-        default: '3.2'
-        type: string
-      tg_partial_pct:
-        description: 'Parcial unica realizada em Liq 1 em % (ex: 25)'
-        required: true
-        default: '25'
-        type: string
-      tg_partial_roe_pct:
-        description: 'Gatilho em ROE% (10x) p/ parcial unica + lote livre (ex: 20)'
-        required: true
-        default: '20'
-        type: string
-      tg_min_oi:
-        description: 'Piso base de OI_Trend no Tridente MTF (ex: 0.35)'
-        required: true
-        default: '0.35'
-        type: string
-      tg_min_score:
-        description: 'Score minimo base LONG no Tridente MTF (0-99, ex: 66)'
-        required: true
-        default: '66'
-        type: string
-      tg_ml_min_prob:
-        description: 'Probabilidade minima do ML 16D em % (ex: 45)'
-        required: true
-        default: '45'
-        type: string
-
+schedule:
+# Verificador de segurança a cada 30 min (não derruba turno saudável em andamento)
+- cron: "*/30 * * * *"
+workflow_dispatch:
+inputs:
+json_mode:
+description: "Formato do JSON (compacted ou raw)"
+required: false
+default: "compacted"
+type: string
+max_coins:
+description: "Quantidade de moedas (50, 120 ou ALL)"
+required: false
+default: "ALL"
+type: string
+run_minutes:
+description: "Duração do turno em minutos (recomendado 236)"
+required: false
+default: "236"
+type: string
 permissions:
-  contents: read
-  actions: write
-
-concurrency:
-  group: encryptos-cloud-collector-singleton
-  cancel-in-progress: false
-
+contents: read
+actions: write
 jobs:
-  collect-and-notify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Run Cloud Collector Top-35 F1 Copy + Liquidity 6-Ex + Telegram Tridente v4.3
-        env:
-          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
-          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
-          EASSETS_EMAIL: ${{ secrets.EASSETS_EMAIL }}
-          EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
-          EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
-          EASSETS_JSON_FORMAT: ${{ github.event.inputs.json_format || 'compacted' }}
-          EASSETS_COIN_LIMIT: ${{ github.event.inputs.coin_limit || '35' }}
-          EASSETS_CANDLES_LIMIT: '1'
-          PANEL_LOOP_SEC: '15'
-          INITIAL_HYDRATION_SEC: '120'
-          MAX_RUN_MINUTES: ${{ github.event.inputs.run_minutes || '236' }}
-          CLEANUP_INTERVAL_MIN: '120'
-          LIQ_POLL_SEC: '25'
-          LIQ_CACHE_TTL_MS: '15000'
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          ENCRYPTOS_SITE_URL: 'https://odougstz-web.github.io/encryptos-quant-v5'
-          TG_POLL_SEC: '20'
-          TG_ENGINE_TF: '15m'
-          TG_ENGINE_CANDLES: '360'
-          TG_ENGINE_CANDIDATES: '10'
-          TG_SIDE_MODE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
-          TG_ENABLE_REVERSALS: 'true'
-          TG_MAX_STOP_PCT: ${{ github.event.inputs.tg_max_stop_pct || '3.2' }}
-          TG_MIN_STOP_PCT: '0.8'
-          TG_PARTIAL_PCT: ${{ github.event.inputs.tg_partial_pct || '25' }}
-          TG_PARTIAL_ROE_PCT: ${{ github.event.inputs.tg_partial_roe_pct || '20' }}
-          TG_BE_ROE_PCT: '12'
-          TG_BE_REENTRY_MIN: '5'
-          TG_MAX_HOLD_HOURS: '24'
-          TG_AUTO_TIGHTEN_VACUUM: 'true'
-          TG_PRESET_LEVERAGE: '10'
-          TG_MIN_OI_TREND: ${{ github.event.inputs.tg_min_oi || '0.35' }}
-          TG_MIN_TAKER_RATIO: '1.06'
-          TG_MIN_SCORE_LONG: ${{ github.event.inputs.tg_min_score || '66' }}
-          TG_MIN_SCORE_SHORT: '72'
-          TG_COOLDOWN_MIN: '45'
-          TG_MAX_OPEN: '6'
-          TG_MAX_OPEN_LONG: '4'
-          TG_MAX_OPEN_SHORT: '2'
-          TG_ML_ENABLED: 'true'
-          TG_ML_MIN_PROB: ${{ github.event.inputs.tg_ml_min_prob || '45' }}
-          TG_ML_AUTO_TIGHTEN: 'true'
-        run: |
-          set -euo pipefail
-          ROOT_DIR="$(pwd)"
-
-          COLLECTOR_FILE=""
-          for cand in cloud-worker/collector.js Cloud-worker/collector.js collector.js; do
-            if [ -f "$cand" ]; then
-              COLLECTOR_FILE="$cand"
-              break
-            fi
-          done
-          if [ -z "$COLLECTOR_FILE" ]; then
-            echo "ERRO: collector.js nao encontrado no repositorio."
-            exit 1
-          fi
-
-          node --check "$COLLECTOR_FILE"
-
-          LIQ_SUP_PID=""
-          if [ -f "$ROOT_DIR/cloud-worker/liquidity-24x7.js" ]; then
-            node --check "$ROOT_DIR/cloud-worker/liquidity-24x7.js"
-            (
-              set +e
-              while true; do
-                node "$ROOT_DIR/cloud-worker/liquidity-24x7.js"
-                EXIT_CODE=$?
-                if [ "$EXIT_CODE" -eq 0 ]; then
-                  break
-                fi
-                echo "[LIQ-SUPERVISOR] liquidity-24x7.js encerrou com codigo ${EXIT_CODE}; reiniciando em 12s..."
-                sleep 12
-              done
-            ) &
-            LIQ_SUP_PID="$!"
-          fi
-
-          NOTIFIER_SUP_PID=""
-          if [ -f "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js" ]; then
-            node --check "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
-            if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
-              (
-                set +e
-                while true; do
-                  node "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
-                  EXIT_CODE=$?
-                  if [ "$EXIT_CODE" -eq 0 ]; then
-                    break
-                  fi
-                  echo "[TG-SUPERVISOR] telegram-top3-notifier.js encerrou com codigo ${EXIT_CODE}; reiniciando em 10s..."
-                  sleep 10
-                done
-              ) &
-              NOTIFIER_SUP_PID="$!"
-            else
-              echo "AVISO: TELEGRAM_BOT_TOKEN nao configurado; seguindo sem o notificador Telegram."
-            fi
-          fi
-
-          cleanup_bg() {
-            for pid in "$NOTIFIER_SUP_PID" "$LIQ_SUP_PID"; do
-              if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-                pkill -P "$pid" 2>/dev/null || true
-                kill "$pid" 2>/dev/null || true
-              fi
-            done
-          }
-          trap cleanup_bg EXIT
-
-          mkdir -p "$ROOT_DIR/.run_worker"
-          if [ -d "$ROOT_DIR/cloud-worker" ]; then
-            cp -r "$ROOT_DIR/cloud-worker/." "$ROOT_DIR/.run_worker/"
-          elif [ -d "$ROOT_DIR/Cloud-worker" ]; then
-            cp -r "$ROOT_DIR/Cloud-worker/." "$ROOT_DIR/.run_worker/"
-          else
-            cp "$ROOT_DIR/$COLLECTOR_FILE" "$ROOT_DIR/.run_worker/collector.js"
-          fi
-
-          cd "$ROOT_DIR/.run_worker"
-          npm install --no-package-lock playwright@latest
-          npx playwright install chromium
-          npx playwright install-deps chromium || true
-          node collector.js
-
-      - name: Auto-chain next 4h turn via GH_PAT (24/7 Top-35 F1 Copy relay)
-        if: always()
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-          GITHUB_REPO: ${{ github.repository }}
-          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
-          IN_FMT: ${{ github.event.inputs.json_format || 'compacted' }}
-          IN_LIMIT: ${{ github.event.inputs.coin_limit || '35' }}
-          IN_MIN: ${{ github.event.inputs.run_minutes || '236' }}
-          IN_SIDE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
-          IN_STOP: ${{ github.event.inputs.tg_max_stop_pct || '3.2' }}
-          IN_PPCT: ${{ github.event.inputs.tg_partial_pct || '25' }}
-          IN_PROE: ${{ github.event.inputs.tg_partial_roe_pct || '20' }}
-          IN_OI: ${{ github.event.inputs.tg_min_oi || '0.35' }}
-          IN_SC: ${{ github.event.inputs.tg_min_score || '66' }}
-          IN_ML: ${{ github.event.inputs.tg_ml_min_prob || '45' }}
-        run: |
-          if [ -z "${GH_PAT:-}" ]; then
-            echo "GH_PAT nao configurado; proximo turno seguira o cron automatico de 4h."
-            exit 0
-          fi
-          WF_ID=$(basename "$(echo "${GITHUB_WORKFLOW_REF:-}" | cut -d'@' -f1)")
-          [ -z "$WF_ID" ] && WF_ID="cloud-collector.yml"
-          PAYLOAD=$(node -e 'console.log(JSON.stringify({
-            ref: "main",
-            inputs: {
-              json_format: process.env.IN_FMT || "compacted",
-              coin_limit: process.env.IN_LIMIT || "35",
-              run_minutes: process.env.IN_MIN || "236",
-              tg_side_mode: process.env.IN_SIDE || "BOTH",
-              tg_max_stop_pct: process.env.IN_STOP || "3.2",
-              tg_partial_pct: process.env.IN_PPCT || "25",
-              tg_partial_roe_pct: process.env.IN_PROE || "20",
-              tg_min_oi: process.env.IN_OI || "0.35",
-              tg_min_score: process.env.IN_SC || "66",
-              tg_ml_min_prob: process.env.IN_ML || "45"
-            }
-          }))')
-          curl -fsSL -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${GH_PAT}" \
-            "https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${WF_ID}/dispatches" \
-            -d "$PAYLOAD" || true
+collect_and_notify_24x7:
+runs-on: ubuntu-24.04
+timeout-minutes: 255
+steps:
+- name: Evitar colisão do Cron quando já houver turno 24/7 ativo
+id: guard
+env:
+GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+EVENT_NAME: ${{ github.event_name }}
+CUR_RUN_ID: ${{ github.run_id }}
+REPO: ${{ github.repository }}
+run: |
+if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+echo "should_run=true" >> "$GITHUB_OUTPUT"
+echo "Disparo direto/relay detectado — iniciando turno imediatamente."
+exit 0
+fi
+ACTIVE_COUNT=$(curl -sS -H "Authorization: Bearer {GH_TOKEN}" \
+￼{REPO}/actions/workflows/cloud-collector.yml/runs?status=in_progress&per_page=10" 
+| node -e '
+let d=""; process.stdin.on("data",c=>d+=c);
+process.stdin.on("end",()=>{
+try {
+const j=JSON.parse(d);
+const cur=Number(process.env.CUR_RUN_ID);
+const others=(j.workflow_runs||[]).filter(r=>r.id!cur && r.status="in_progress");
+console.log(others.length);
+} catch(_) { console.log(0); }
+});
+')
+if [ "${ACTIVE_COUNT:-0}" -gt 0 ]; then
+echo "should_run=false" >> "$GITHUB_OUTPUT"
+echo "Já existe ${ACTIVE_COUNT} turno saudável rodando 24/7. Cron encerrado sem interromper o coletor."
+else
+echo "should_run=true" >> "$GITHUB_OUTPUT"
+echo "Nenhum turno ativo encontrado — Cron assumindo a recuperação automática 24/7!"
+fi
+- name: Checkout do Repositório
+if: steps.guard.outputs.should_run == 'true'
+uses: actions/checkout@v4
+- name: Configurar Node.js 20
+if: steps.guard.outputs.should_run == 'true'
+uses: actions/setup-node@v4
+with:
+node-version: "20"
+- name: Cache das Dependências & Chromium Playwright (Partida em ~12s)
+if: steps.guard.outputs.should_run == 'true'
+id: pw_cache
+uses: actions/cache@v4
+with:
+path: |
+~/.npm
+~/.cache/ms-playwright
+cloud-worker/node_modules
+key: encryptos-pw-v31-￼{{ hashFiles('cloud-worker/package*.json') }}
+restore-keys: |
+encryptos-pw-v31-${{ runner.os }}-
+- name: Instalar Playwright + Chromium (somente se não estiver em cache)
+if: steps.guard.outputs.should_run == 'true'
+run: |
+if [ -f "cloud-worker/package.json" ]; then
+cd cloud-worker && npm install --no-audit --no-fund
+else
+mkdir -p .run_worker && cd .run_worker
+npm init -y >/dev/null 2>&1
+npm install playwright --no-audit --no-fund
+fi
+npx playwright install chromium
+- name: Validar Sintaxe dos Daemons antes da Partida
+if: steps.guard.outputs.should_run == 'true'
+run: |
+node --check cloud-worker/collector.js
+if [ -f "cloud-worker/telegram-top3-notifier.js" ]; then
+node --check cloud-worker/telegram-top3-notifier.js
+fi
+if [ -f "cloud-worker/liquidity-24x7.js" ]; then
+node --check cloud-worker/liquidity-24x7.js
+fi
+- name: Executar Turno 24/7 com Watchdog Automático + Auto-Relay sem Janela Cega
+if: steps.guard.outputs.should_run == 'true'
+env:
+FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
+FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
+EASSETS_EMAIL: ${{ secrets.EASSETS_EMAIL }}
+EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
+TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+SUPABASE_KEY: ${{ secrets.SUPABASE_KEY || vars.SUPABASE_KEY }}
+EASSETS_LOCAL_IPC_PATH: "/tmp/eassets_live.json"
+JSON_MODE: ${{ inputs.json_mode || 'compacted' }}
+MAX_COINS: ￼
+￼
+￼{{ github.workspace }}/.run_worker/node_modules"
+RELAY_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+REPO: ${{ github.repository }}
+REF_NAME: ${{ github.ref_name }}
+run: |
+set +e
+STOP_FLAG="/tmp/encryptos_stop_shift"
+rm -f "$STOP_FLAG"
+# 1. Watchdog Sidecar: Liquidez 24/7 (6 Corretoras + Piscinas)
+if [ -f "cloud-worker/liquidity-24x7.js" ]; then
+(
+while [ ! -f "￼
+￼
+￼
+￼?
+if [ -f "$STOP_FLAG" ]; then break; fi
+echo "[WATCHDOG:LIQ] Saiu com código ￼
+￼
+￼
+￼
+￼!
+fi
+# 2. Watchdog Sidecar: Bot Telegram 24/7 (Respeita 100% as configs salvas na Desk)
+if [ -f "cloud-worker/telegram-top3-notifier.js" ]; then
+(
+while [ ! -f "￼
+￼
+￼
+￼?
+if [ -f "$STOP_FLAG" ]; then break; fi
+echo "[WATCHDOG:TG] Saiu com código ￼
+￼
+￼
+￼
+￼!
+fi
+# 3. Auto-Relay com Sobreposição de 90s ANTES do fim do turno (Zero Janela Cega!)
+RELAY_WAIT_SEC=￼{MAX_RUN_MINUTES:-236} * 60) - 90 ))
+if [ "￼
+￼
+￼
+￼
+￼
+curl -sS -X POST \
+-H "Authorization: Bearer ${RELAY_TOKEN}" \
+-H "Accept: application/vnd.github+json" \
+"https://api.github.com/repos/${REPO}/actions/workflows/cloud-collector.yml/dispatches" \
+-d "{\"ref\":\"${REF_NAME}\",\"inputs\":{\"json_mode\":\"${JSON_MODE}\",\"max_coins\":\"{MAX_COINS}","run_minutes":"{MAX_RUN_MINUTES}\"}}" || true
+￼
+￼
+￼!
+# 4. Processo Mestre: Coletor Contínuo do eAssets
+echo "[COLLECTOR:START] Turno ￼{JSON_MODE} \vert{} Moedas=￼
+￼
+￼?
+touch "$STOP_FLAG"
+kill "$RELAY_PID" "$TG_SUP_PID" "￼
+￼{COL_EXIT})."
+exit 0
