@@ -1,0 +1,42 @@
+name: Testar App Inteiro (E2E Navegador Real)
+on:
+workflow_dispatch:
+permissions:
+contents: read
+jobs:
+e2e_browser_audit:
+name: Auditar Todas as Telas (iPhone + Desktop Chromium)
+runs-on: ubuntu-24.04
+timeout-minutes: 8
+steps:
+- name: Checkout do Repositório
+uses: actions/checkout@v4
+- name: Configurar Node.js 20
+uses: actions/setup-node@v4
+with:
+node-version: "20"
+- name: Cache do Chromium Playwright
+uses: actions/cache@v4
+with:
+path: |
+~/.npm
+~/.cache/ms-playwright
+cloud-worker/node_modules
+key: encryptos-pw-v31-￼{{ hashFiles('cloud-worker/package*.json') }}
+restore-keys: |
+encryptos-pw-v31-${{ runner.os }}-
+- name: Garantir Playwright + Chromium Instalados
+run: |
+if [ -f "cloud-worker/package.json" ]; then
+cd cloud-worker && npm install --no-audit --no-fund
+else
+npm install --no-save playwright --no-audit --no-fund
+fi
+NODE_PATH="￼{GITHUB_WORKSPACE}/node_modules" npx playwright install chromium
+- name: Abrir e Clicar em Todas as Páginas do App
+env:
+FIREBASE_DB_URL: ￼
+￼
+￼{{ github.workspace }}/node_modules"
+run: |
+node tests/e2e-full-app-audit.js
