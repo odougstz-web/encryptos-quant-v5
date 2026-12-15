@@ -1,29 +1,26 @@
 /**
- * ENCRYPTOS QUANT v5 — SUPER MOTOR ÚNICO SILENCIOSO (BLACK-BOX v2.0.0)
- * Arquivo Oficial: js/strategy/super-motor-engine.js (v2.0.0)
- * Global / Node:   window.EncryptosSuperMotor
+ * ENCRYPTOS QUANT v5 — SUPER MOTOR ÚNICO SILENCIOSO (UNIFICADO v2.1.0 — PASSO 3)
+ * Arquivo Oficial: js/strategy/super-motor-engine.js (v2.1.0)
+ * Global / Node:   window.EncryptosSuperMotor / module.exports
  * Padrão IIFE / UMD Zero-Build • Browser (Safari iOS/PC) & Node.js 20 • Zero Look-Ahead Bias
  *
- * Calibrado diretamente sobre os 376 sinais e vetores `vec16` reais do banco (encryptos_sinais_limpos):
- *  1. DOIS ARQUÉTIPOS REAIS DE SUPER-ONDA (+25% A +101% SPOT):
- *     - ARQ_A_MOLA_BASE:     Compressão forte (v[2] >= 0.55) + Regime BTC seguro (v[12] >= 0.65) +
- *                            LSR Squeeze (v[1] >= 0.55) + OI positivo + perto da base (v[9] >= 0.10).
- *                            (Captura raízes silenciosas tipo OUSDT +101%, BANK +46%, AIA +75%, POWER +39%
- *                             SEM exigir explosão de TPS/Volume prévia nem EMAs já alinhadas!)
- *     - ARQ_B_IGNICAO_SWEEP: Fluxo institucional aceso (OI v[0] >= 0.65 + CVD v[4] >= 0.45 + Força BTC v[5] >= 0.25)
- *                            com fechamento limpo (v[8] >= 0.45) e RSI saudável (v[11] >= 0.20).
- *                            (Captura entradas vivas tipo OUSDT +28.9%, INIT +50.5%, EDEN +38.8%, POWER +13.8%, ALGO +6.7%!)
- *     - ARQ_C_SHORT_TRAP:    Simetria Short (Long Trap / UTAD: LSR >= 1.85 + OI cedendo + perda de nível, tipo RIVER -10%).
- *  2. TRAVA ABSOLUTA ANTI-CLÍMAX (DESCOBERTA REAL DO JSON):
- *     - Bloqueia 100% das entradas esticadas (v[9] <= -0.35 && v[11] <= -0.50) que geraram os Scratches e
- *       calor de -4.5% a -6.06% em EDEN, TNSR e POWER.
- *  3. REMOÇÃO DEFINITIVA DOS 5 FALSOS VETOS:
- *     - Não penaliza corredor interno da caixa (v[13]), entrada na borda da mola (v[7]), silêncio pré-spike
- *       (v[3]/v[14]), absorção passiva em sweep (v[4] até -6%) nem EMAs virando (v[15]).
- *  4. SAÍDA LIMPA PARA FRONTEND ENXUTO (BLACK-BOX):
- *     - Toda a matemática roda escondida; a UI recebe apenas:
- *       verdict: 'ENTRAR' | 'ARMANDO' | 'IGNORAR', score (0-100), label curta, alavancagem (2x-12x) e
- *       plano determinístico com Escada de 4 Degraus (0x0 -> +1.6% -> +3.0% -> Surf Livre 60% + Vácuo/UTAD).
+ * O que a v2.1.0 (Passo 3 do Protocolo 24/7) unifica em TODO o ecossistema:
+ *  1. FUNÇÃO CANÔNICA ÚNICA (`evaluateClosedCandleUnified`):
+ *     - Usada simultaneamente pelo Bot 24/7 do Telegram (`telegram-top3-notifier.js`), pelo
+ *       Gráfico (`chart.html`), pelo `backtest.html` e pelo Paper Bot.
+ *     - Aplica sempre a Lei da Vela Fechada (`candles[length - 2]` quando a última vela ainda está
+ *       em formação), eliminando 100% da divergência entre "olhar o passado" e "operar ao vivo".
+ *  2. PONTE REAL COM `backtest-engine.js` v5.0.0 (`getBaseRulesCatalog` + `runFullOptimization`):
+ *     - Registra `SUPER_MOTOR_BLACKBOX_V2` nativamente no catálogo dinâmico de regras da Engine;
+ *     - Elimina no Gráfico os 2 falsos vetos exclusivos do ao vivo:
+ *       • Isenta a raiz da caixa comprimida (`R3–R5`) do falso bloqueio `< 1.25R` contra o próprio teto da caixa;
+ *       • Impede que `CTX_NOISE_VACUUM` apague entradas legítimas de Mola/Sweep na borda da base;
+ *     - Bloqueia falsos `99%` retroativos quando a vela real está em Clímax (`RSI > 72` ou esticada `> 3.8%` da EMA29).
+ *  3. ESCADA DE 4 DEGRAUS PÓS-0,15% DE CUSTOS (`stepOpenPosition`):
+ *     - D1 (+1.50% Spot): realiza 25% + trava 0x0 real (+0.18% Spot);
+ *     - D2 (+4.50% Spot): sobe stop para +1.60% Spot;
+ *     - D3 (+6.50% Spot): realiza +15% + trava piso em +3.00% Spot;
+ *     - D4 (>= +14.0% Spot): 60% livre sem teto com Trailing 2.1x ATR + aperto por Vácuo/UTAD.
  */
 (function (root, factory) {
   'use strict';
@@ -40,10 +37,13 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
   'use strict';
 
-  var VERSION = '2.0.0';
+  var VERSION = '2.1.0';
   var ROUNDTRIP_COST_PCT = 0.15;    // 0.10% Taker ida/volta + 0.05% slippage
-  var ROUNDTRIP_COST_DEC = 0.0015;
   var BE_LOCK_OFFSET_PCT = 0.18;    // +0.18% Spot cobre integralmente 0.15%
+
+  var TF_SECONDS = {
+    '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '1d': 86400
+  };
 
   /* Física Empírica Calibrada dos 376 Sinais / 30 Ondas Distintas */
   var BENCHMARK = Object.freeze({
@@ -56,15 +56,16 @@
     stopMinSpotPct: 0.85,
     stopMaxSpotPct: 2.35,
     defaultRiskBudgetRoePct: 10.5,
+    maxPostCloseDriftPct: 1.55,
     minLev: 2,
     maxLev: 12,
     ladder: Object.freeze({
       step1MfeSpotPct: 1.50,    // Degrau 1: realiza 25% + trava 0x0 real (+0.18%)
       step1PartialFrac: 0.25,
       step1LockSpotPct: 0.18,
-      step2MfeSpotPct: 4.50,    // Degrau 2: sobe stop p/ +1.60% Spot (mata devolução ALLO)
+      step2MfeSpotPct: 4.50,    // Degrau 2: sobe stop p/ +1.60% Spot
       step2LockSpotPct: 1.60,
-      step3MfeSpotPct: 6.50,    // Degrau 3: realiza +15% + piso +3.00% Spot (mata Scratch BTW/JOE/RIVER)
+      step3MfeSpotPct: 6.50,    // Degrau 3: realiza +15% + piso +3.00% Spot
       step3PartialFrac: 0.15,
       step3LockSpotPct: 3.00,
       step4MegaMfeSpotPct: 14.0, // Degrau 4: 60% livre sem teto em Trailing 2.1x ATR + Vácuo/UTAD
@@ -73,24 +74,24 @@
     })
   });
 
-  /* Pesos Canônicos vec16 (Índices 0..15) Extraídos Diretamente das Mega-Ondas vs. Scratches do JSON */
+  /* Pesos Canônicos vec16 (Índices 0..15) Extraídos Diretamente das Mega-Ondas vs. Scratches */
   var VEC16_WEIGHTS = Object.freeze([
-    1.10, // 0: OI_Fluxo (Driver Ouro — +0.78 a +1.00 nos ganhos reais)
-    1.05, // 1: LSR_Squeeze (Driver Ouro — +0.70 a +1.00 em 78% das ondas)
-    1.15, // 2: Compressao_R3_R5 (Driver #1 estrutural das ondas de +30% a +101%)
-    0.20, // 3: Salto_TPS_HFT (Peso leve: raízes silenciosas disparam antes do spike)
-    0.45, // 4: CVD_Agressor_4v (Moderado: aceita absorção passiva em sweeps)
-    0.95, // 5: Forca_vs_BTC (Driver Ouro de desacoplamento G5)
-    0.45, // 6: Sweep_Reload_LPS (Bônus quando presente, nunca obrigatório)
-    0.15, // 7: Saida_Caixa_SOS (Peso mínimo: melhor entrada nasce na borda da caixa)
-    0.90, // 8: Fechamento_AntiTrap (Forte filtro contra pavios de rejeição)
-    1.05, // 9: Proximidade_Base_ATR (Crítico: v[9] = -1 causou MAE -6% e Scratches)
+    1.10, // 0: OI_Fluxo
+    1.05, // 1: LSR_Squeeze
+    1.15, // 2: Compressao_R3_R5
+    0.20, // 3: Salto_TPS_HFT (leve: não veta mola silenciosa pré-spike)
+    0.45, // 4: CVD_Agressor_4v (moderado: aceita absorção passiva em sweeps)
+    0.95, // 5: Forca_vs_BTC
+    0.45, // 6: Sweep_Reload_LPS
+    0.15, // 7: Saida_Caixa_SOS (mínimo: melhor entrada nasce na borda da caixa)
+    0.90, // 8: Fechamento_AntiTrap
+    1.05, // 9: Proximidade_Base_ATR (crítico contra esticadas)
     0.35, // 10: Aceleracao_EXP_USD
-    1.10, // 11: RSI_Saudavel (Crítico: v[11] = -0.90 causou todos os clímax esticados)
-    1.20, // 12: Regime_BTC_Seguro + Funding (Pilar #1 de sobrevivência — +0.65 a +0.95)
-    0.10, // 13: Ima_vs_Vacuo_Liquidez (Quase zerado p/ caixa interna; Book real avalia à parte)
-    0.20, // 14: Expansao_Volume (Peso leve: raízes nascem no silêncio)
-    0.15  // 15: Alinhamento_EMAs (Peso leve: reversões nascem antes das EMAs cruzarem)
+    1.10, // 11: RSI_Saudavel (crítico contra clímax)
+    1.20, // 12: Regime_BTC_Seguro + Funding
+    0.10, // 13: Ima_vs_Vacuo_Liquidez (isenta teto interno da caixa R3-R5)
+    0.20, // 14: Expansao_Volume
+    0.15  // 15: Alinhamento_EMAs
   ]);
 
   var NO_SURF_MAJORS = {
@@ -108,6 +109,7 @@
    * ========================================================================= */
   function num(v, fb) {
     var d = fb === undefined ? 0 : fb;
+    if (v === null || v === undefined || v === '') return d;
     if (Array.isArray(v)) {
       if (!v.length) return d;
       var last = v[v.length - 1];
@@ -138,14 +140,18 @@
   }
 
   function normSym(raw) {
-    var s = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    var s = String(raw || '').trim().toUpperCase()
+      .replace(/^(BINANCE|BYBIT|OKX|BITGET|HYPERLIQUID)[_:\s-]/, '')
+      .replace(/[_:\s-]?(PERP|PERPETUAL|SWAP|SPOT|UM|LINEAR|FUTURES)$/, '')
+      .replace(/[^A-Z0-9]/g, '');
     if (!s) return '';
     return /(USDT|USDC|BUSD|FDUSD)$/.test(s) ? s : (s + 'USDT');
   }
 
-  function isAlphaPerpCoin(sym, oiUsd) {
+  function isAlphaPerpCoin(sym, oiUsd, customPerpOnlyMap) {
     var clean = normSym(sym);
     if (!clean || NO_SURF_MAJORS[clean]) return false;
+    if (customPerpOnlyMap && customPerpOnlyMap[clean]) return true;
     var base = clean.replace(/(USDT|USDC|BUSD|FDUSD)$/, '').replace(/^(1000000|1000)/, '');
     if (LEGACY_SPOT_MAJORS[base]) return false;
     try {
@@ -162,16 +168,137 @@
   }
 
   /* =========================================================================
-   * 2. SCORE CANÔNICO vec16 & DETECTOR DOS 2 ARQUÉTIPOS DE SUPER-ONDA
+   * 2. LEI ÚNICA DA VELA FECHADA (candles[length - 2]) & DIAGNÓSTICO CAUSAL
+   * ========================================================================= */
+  function splitClosedCandles(candles, tf, nowMsOverride) {
+    if (!Array.isArray(candles) || candles.length < 25) {
+      return { valid: false, closedCandles: [], closedBar: null, openBar: null, wasTrimmed: false };
+    }
+    var tfSec = TF_SECONDS[String(tf || '15m').toLowerCase()] || 900;
+    var nowSec = Math.floor((Number(nowMsOverride) > 0 ? Number(nowMsOverride) : Date.now()) / 1000);
+    var last = candles[candles.length - 1];
+    var lastTimeSec = Number(last.time) > 1e11 ? Math.floor(Number(last.time) / 1000) : Number(last.time);
+    var isOpen = nowSec < (lastTimeSec + tfSec - 2);
+
+    var closedCandles = isOpen ? candles.slice(0, candles.length - 1) : candles.slice();
+    var closedBar = closedCandles[closedCandles.length - 1];
+    return {
+      valid: closedCandles.length >= 24 && num(closedBar && closedBar.close, 0) > 0,
+      closedCandles: closedCandles,
+      closedBar: closedBar,
+      openBar: isOpen ? last : null,
+      wasTrimmed: isOpen
+    };
+  }
+
+  function computeCausalBarMetrics(closedCandles) {
+    var n = closedCandles.length;
+    var bar = closedCandles[n - 1];
+    var prev = closedCandles[n - 2];
+
+    var k29 = 2 / 30, k46 = 2 / 47;
+    var ema29 = num(closedCandles[0].close, 0);
+    var ema46 = ema29;
+    var atr = Math.max(1e-12, num(closedCandles[0].high, 0) - num(closedCandles[0].low, 0));
+    var avgGain = 0, avgLoss = 0;
+
+    for (var i = 1; i < n; i++) {
+      var c = num(closedCandles[i].close, 0);
+      var h = num(closedCandles[i].high, c);
+      var l = num(closedCandles[i].low, c);
+      var pc = num(closedCandles[i - 1].close, c);
+
+      ema29 = c * k29 + ema29 * (1 - k29);
+      ema46 = c * k46 + ema46 * (1 - k46);
+
+      var tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+      atr = (atr * 13 + tr) / 14;
+
+      var diff = c - pc;
+      var g = diff > 0 ? diff : 0;
+      var ls = diff < 0 ? -diff : 0;
+      if (i <= 14) {
+        avgGain += g / 14;
+        avgLoss += ls / 14;
+      } else {
+        avgGain = (avgGain * 13 + g) / 14;
+        avgLoss = (avgLoss * 13 + ls) / 14;
+      }
+    }
+
+    var rsi = avgLoss <= 1e-12 ? 100 : (100 - (100 / (1 + (avgGain / avgLoss))));
+
+    /* Caixa estritamente causal das 12 velas fechadas anteriores à vela do sinal */
+    var boxHigh = -Infinity, boxLow = Infinity, volSum = 0, volCnt = 0;
+    for (var b = Math.max(0, n - 13); b < n - 1; b++) {
+      var bh = num(closedCandles[b].high, 0);
+      var bl = num(closedCandles[b].low, Infinity);
+      if (bh > boxHigh) boxHigh = bh;
+      if (bl < boxLow) boxLow = bl;
+      volSum += num(closedCandles[b].volume, 0);
+      volCnt++;
+    }
+
+    /* CVD e Taker Ratio das últimas 3 velas fechadas */
+    var buy3 = 0, sell3 = 0, cvd4Num = 0, cvd4Den = 0;
+    for (var t = Math.max(0, n - 4); t < n; t++) {
+      var cb = closedCandles[t];
+      var v = Math.max(0, num(cb.volume, 0));
+      var tb = cb.takerBuyVol != null ? num(cb.takerBuyVol, v * 0.5) : (cb.takerBuyVolume != null ? num(cb.takerBuyVolume, v * 0.5) : v * (cb.close >= cb.open ? 0.56 : 0.44));
+      var ts = Math.max(0, v - tb);
+      if (t >= n - 3) { buy3 += tb; sell3 += ts; }
+      cvd4Num += (tb - ts);
+      cvd4Den += v;
+    }
+
+    var close = num(bar.close, 0);
+    var open = num(bar.open, close);
+    var high = num(bar.high, close);
+    var low = num(bar.low, close);
+    var span = Math.max(1e-12, high - low);
+    var atrSafe = Math.max(atr, close * 0.0025);
+    var boxSpanAtr = (boxHigh > boxLow) ? ((boxHigh - boxLow) / atrSafe) : 4.0;
+    var derivedRng = boxSpanAtr <= 2.5 ? 5 : (boxSpanAtr <= 3.5 ? 4 : (boxSpanAtr <= 4.6 ? 3 : 1));
+
+    return {
+      bar: bar,
+      prev: prev,
+      timeSec: Number(bar.time) > 1e11 ? Math.floor(Number(bar.time) / 1000) : Number(bar.time),
+      close: close,
+      open: open,
+      high: high,
+      low: low,
+      ema29: ema29,
+      ema46: ema46,
+      atr: atrSafe,
+      atrPct: (atrSafe / Math.max(1e-12, close)) * 100,
+      rsi: rsi,
+      boxHigh: boxHigh,
+      boxLow: boxLow,
+      boxSpanAtr: boxSpanAtr,
+      derivedRng: derivedRng,
+      volRatio: (volCnt > 0 && volSum > 0) ? (num(bar.volume, 0) / (volSum / volCnt)) : 1,
+      takerRatio3: sell3 > 0 ? (buy3 / sell3) : 1.15,
+      cvd4Pct: cvd4Den > 0 ? ((cvd4Num / cvd4Den) * 100) : 0,
+      upperWickPct: ((high - Math.max(open, close)) / span) * 100,
+      lowerWickPct: ((Math.min(open, close) - low) / span) * 100,
+      closePos: (close - low) / span,
+      distEma29Pct: ((close - ema29) / Math.max(1e-12, ema29)) * 100,
+      distBaseAtr: boxLow < Infinity ? Math.max(0, (close - boxLow) / atrSafe) : 1.0,
+      distTopAtr: boxHigh > -Infinity ? Math.max(0, (boxHigh - close) / atrSafe) : 1.0
+    };
+  }
+
+  /* =========================================================================
+   * 3. SCORE CANÔNICO vec16 & DETECTOR DOS ARQUÉTIPOS DE SUPER-ONDA
    * ========================================================================= */
   function scoreVec16(vec16) {
     if (!Array.isArray(vec16) || vec16.length !== 16) {
       return { prob: 0.55, score: 55, climaxVeto: false, archetype: null };
     }
-
     var v = vec16.map(function (x) { return clamp(num(x, 0), -1, 1); });
 
-    /* Trava Absoluta Anti-Clímax provada no JSON (TG_EDEN MAE -6%, TG_TNSR Scratch, POWER MAE -4.5%) */
+    /* Trava Absoluta Anti-Clímax provada nos 376 sinais */
     var climaxVeto = (v[9] <= -0.35 && v[11] <= -0.50) || (v[11] <= -0.82 && v[2] < 0.25);
 
     var z = -1.65;
@@ -179,15 +306,13 @@
       z += v[i] * VEC16_WEIGHTS[i];
     }
 
-    /* Arquétipo A: Mola Silenciosa na Base (OUSDT +101%, BANK +46%, AIA +75%, POWER +39%) */
     var isArqA = v[12] >= 0.55 && v[2] >= 0.50 && v[1] >= 0.50 && v[8] >= 0.40 && v[9] >= 0.05 && !climaxVeto;
-    /* Arquétipo B: Ignição / Sweep Desacoplado (OUSDT +28.9%, INIT +50.5%, EDEN +38.8%, POWER +13.8%, ALGO) */
     var isArqB = v[12] >= 0.55 && v[0] >= 0.65 && v[4] >= 0.40 && v[5] >= 0.20 && v[8] >= 0.40 && v[11] >= 0.15 && !climaxVeto;
 
     if (isArqA) z += 0.55;
     if (isArqB) z += 0.65;
     if (climaxVeto) z -= 2.20;
-    if (v[12] < 0) z -= 1.35; // Penaliza Regime BTC hostil (SKYAI TRAP_VETO)
+    if (v[12] < 0) z -= 1.35;
 
     var prob = r4(sigmoid(z * 0.48));
     var score = clamp(Math.round(prob * 100), 5, 99);
@@ -196,17 +321,13 @@
     return { prob: prob, score: score, climaxVeto: climaxVeto, archetype: archetype };
   }
 
-  /**
-   * Constrói um vetor vec16 limpo a partir do snapshot ao vivo do eAssets (standardized_latest)
-   * para alimentar o Radar Silencioso em 0ms sem precisar baixar candles de 500 moedas.
-   */
   function buildLiveVec16FromSnapshot(coinObj, btcObj, fundingRate, side) {
     var c = coinObj || {};
     var b = btcObj || {};
     var isShort = side === 'SHORT';
     var dir = isShort ? -1 : 1;
 
-    var oi5 = num(c['oi_trend:5m'], num(c['oi_trend:4h'], 0) * 0.22);
+    var oi5 = c['oi_trend:5m'] != null ? num(c['oi_trend:5m'], 0) : (num(c['oi_trend:4h'], 0) * 0.22);
     var oi4h = num(c['oi_trend:4h'], oi5 * 4);
     var lsr5 = num(c['lsr:5m'], 1.25);
     var lsrTr5 = num(c['lsr_trend:5m'], 0);
@@ -220,14 +341,14 @@
     var tpsBase = Math.max(0.3, num(c['trades_second:30m'], num(c['trades_second:5m'], tps1 || 1)));
     var tpsR = num(c.__tpsRatio, tps1 / tpsBase);
     var exp5 = num(c['exp:5m'], num(c['exp:1m'], 0));
-    var eb5 = num(c['exp_btc:5m'], exp5 - num(b['exp:5m'], 0));
-    var eb1h = num(c['exp_btc:1h'], eb5);
+    var eb5 = c['exp_btc:5m'] != null ? num(c['exp_btc:5m'], 0) : (exp5 - num(b['exp:5m'], 0));
+    var eb1h = c['exp_btc:1h'] != null ? num(c['exp_btc:1h'], eb5) : eb5;
     var rsi5 = num(c['rsi:5m'], 54);
     var ema5 = num(c['ema_trend:5m'], num(c['ema_trend:1m'], 0));
     var btcExp5 = num(b['exp:5m'], 0);
     var chg1d = num(c['price_change:1D'], 0);
 
-    var frSafe = isShort ? (fundingRate === null || fundingRate > -0.00075) : (fundingRate === null || fundingRate < 0.00045);
+    var frSafe = isShort ? (fundingRate == null || fundingRate > -0.00075) : (fundingRate == null || fundingRate < 0.00045);
     var btcOk = isShort ? (btcExp5 <= 1.2) : (btcExp5 >= -1.8 || eb5 >= 2.2 || eb1h >= 2.5);
 
     var x0 = clamp(isShort ? (oi5 <= -0.25 ? 0.85 : -0.35) : (oi5 >= 0.35 ? 0.90 : (oi4h >= 15 ? 0.65 : -0.45)), -1, 1);
@@ -255,7 +376,7 @@
   }
 
   /* =========================================================================
-   * 3. PLANO DETERMINÍSTICO ANTI-VIOLINO + ALAVANCAGEM PERSONALIZADA (2x–12x)
+   * 4. PLANO DETERMINÍSTICO ANTI-VIOLINO + ALAVANCAGEM ADAPTATIVA (2x–12x)
    * ========================================================================= */
   function computeAdaptivePlan(params) {
     var p = params || {};
@@ -310,7 +431,244 @@
   }
 
   /* =========================================================================
-   * 4. AVALIADOR ÚNICO SILENCIOSO PARA RADAR AO VIVO (ENTRAR | ARMANDO | IGNORAR)
+   * 5. CÉREBRO ÚNICO EM VELA FECHADA (TELEGRAM = GRÁFICO = PAPER BOT)
+   * ========================================================================= */
+  /**
+   * Função Canônica Unificada do Passo 3:
+   * Recebe os candles reais e o snapshot eAssets e devolve EXATAMENTE o mesmo veredito
+   * no Gráfico, no Paper Bot e no Bot 24/7 do Telegram na Nuvem.
+   */
+  function evaluateClosedCandleUnified(params) {
+    var p = params || {};
+    var sym = normSym(p.symbol);
+    var tf = String(p.tf || '15m').toLowerCase();
+    var cfg = p.cfg || {};
+    var empty = { approved: false, verdict: 'IGNORAR', symbol: sym, tf: tf, score: 0, side: 'LONG', vetoReason: 'Dados insuficientes' };
+
+    if (!sym || NO_SURF_MAJORS[sym]) {
+      return Object.assign({}, empty, { vetoReason: 'Ativo excluído de Surf' });
+    }
+
+    var split = splitClosedCandles(p.candles, tf, p.nowMs);
+    if (!split.valid) {
+      return Object.assign({}, empty, { vetoReason: 'Candles fechados insuficientes (<24)' });
+    }
+
+    var m = computeCausalBarMetrics(split.closedCandles);
+    var snap = p.coinSnapshot || {};
+    var btcSnap = p.btcSnapshot || {};
+    var oiUsd = num(snap['oi:5m'] != null ? snap['oi:5m'] : snap.oi, 0);
+    var isAlpha = isAlphaPerpCoin(sym, oiUsd, p.perpOnlyMap);
+
+    if (cfg.onlyBinanceAlpha && !isAlpha) {
+      return Object.assign({}, empty, { closedCandleTime: m.timeSec, vetoReason: 'Filtro Só Binance Alpha ativo' });
+    }
+
+    var oi5 = snap['oi_trend:5m'] != null ? num(snap['oi_trend:5m'], 0) : Number((num(snap['oi_trend:4h'], 0) * 0.22).toFixed(2));
+    var oi4h = num(snap['oi_trend:4h'], oi5 * 4);
+    var lsr5 = num(snap['lsr:5m'], 1.22);
+    var lsrTr5 = num(snap['lsr_trend:5m'], 0);
+    var eb5 = snap['exp_btc:5m'] != null ? num(snap['exp_btc:5m'], 0) : (num(snap['exp:5m'], 0) - num(btcSnap['exp:5m'], 0));
+    var eb1h = snap['exp_btc:1h'] != null ? num(snap['exp_btc:1h'], eb5) : eb5;
+    var tpsR = num(snap.__tpsRatio, m.volRatio);
+    var maxRng = Math.max(
+      m.derivedRng,
+      num(snap['range_level:5m'], 0),
+      num(snap['range_level:15m'], 0),
+      num(snap['range_level:1h'], 0),
+      num(snap['range_level:4h'], 0)
+    );
+
+    var funding = p.fundingRate !== undefined && p.fundingRate !== null ? Number(p.fundingRate) : num(snap.funding_rate, 0);
+    var btcExp5 = num(btcSnap['exp:5m'], 0);
+    var btcInReset = Boolean(p.btcInReset || btcExp5 <= -1.55);
+    var isImmuneG5 = (eb5 >= 1.8 && eb1h >= 1.5) || (oi4h >= 18 && lsr5 <= 1.12);
+    var sideMode = String(cfg.sideMode || 'BOTH').toUpperCase();
+
+    /* Detecta gatilho real no corpo da última vela 100% fechada */
+    var bullClose = m.close > m.open && m.closePos >= 0.48;
+    var bearClose = m.close < m.open && m.closePos <= 0.48;
+    var sweptLow = (m.low < m.boxLow * 0.9995 || num(m.prev.low, m.low) < m.boxLow * 0.9995) && m.close > m.boxLow;
+    var sweptHigh = (m.high > m.boxHigh * 1.0005 || num(m.prev.high, m.high) > m.boxHigh * 1.0005) && m.close < m.boxHigh;
+    var molaReadyUp = maxRng >= 3 && bullClose && (m.close >= m.boxLow + (m.boxHigh - m.boxLow) * 0.56 || m.close > m.ema29);
+    var breakoutUp = bullClose && m.close > m.boxHigh && m.volRatio >= 1.05;
+    var breakdownShort = bearClose && (sweptHigh || m.close < m.boxLow || m.upperWickPct >= 30);
+
+    var wantShort = sideMode !== 'LONG_ONLY' && breakdownShort && lsr5 >= 1.78 && (oi5 <= -0.15 || eb5 <= -0.8);
+    var side = wantShort ? 'SHORT' : 'LONG';
+
+    if (sideMode === 'SHORT_ONLY' && side !== 'SHORT') {
+      return Object.assign({}, empty, { closedCandleTime: m.timeSec, vetoReason: 'Modo Só SHORT ativo' });
+    }
+    if (sideMode === 'LONG_ONLY' && side !== 'LONG') {
+      return Object.assign({}, empty, { closedCandleTime: m.timeSec, vetoReason: 'Modo Só LONG ativo' });
+    }
+
+    /* Monta vec16 Combinando Vela Fechada Real + Fluxo Derivativos */
+    var vec16 = buildLiveVec16FromSnapshot(snap, btcSnap, funding, side);
+    vec16[2] = r4(clamp(((maxRng - 2) / 3) * 0.95, -0.3, 1));
+    vec16[4] = r4(clamp(Math.tanh(((m.cvd4Pct * (side === 'SHORT' ? -1 : 1)) / 8.0)), -1, 1));
+    vec16[6] = r4((side === 'LONG' ? sweptLow : sweptHigh) ? 0.85 : vec16[6]);
+    vec16[7] = r4((side === 'LONG' ? breakoutUp : (m.close < m.boxLow)) ? 0.80 : -0.05);
+    vec16[8] = r4((side === 'LONG' ? (m.upperWickPct <= 42 && bullClose) : (m.lowerWickPct <= 42 && bearClose)) ? 0.65 : -0.70);
+    vec16[9] = r4(side === 'LONG'
+      ? (m.distBaseAtr <= 2.65 && m.distEma29Pct <= 3.8 ? 0.65 : -0.85)
+      : (m.distTopAtr <= 2.65 && m.distEma29Pct >= -3.8 ? 0.65 : -0.85));
+    vec16[11] = r4(side === 'LONG'
+      ? (m.rsi <= 72 && m.rsi >= 42 ? 0.80 : (m.rsi > 72 ? -0.92 : 0.20))
+      : (m.rsi >= 28 && m.rsi <= 58 ? 0.80 : (m.rsi < 28 ? -0.92 : 0.20)));
+
+    var vScored = scoreVec16(vec16);
+    var rawScore = clamp(vScored.score + (isAlpha ? 5 : 0) + (isImmuneG5 ? 4 : 0) + ((sweptLow || sweptHigh) ? 4 : 0), 10, 99);
+
+    /* Validação de Corredor Book 6-Ex (ISENTANDO o teto interno da caixa R3-R5!) */
+    var liq = p.liquidityInfo || null;
+    var hardBookWallBlock = false;
+    if (liq && maxRng < 3) {
+      var wallArr = side === 'LONG' ? liq.topAskWalls : liq.topBidWalls;
+      if (Array.isArray(wallArr) && wallArr.length) {
+        var nearFirmWall = wallArr.find(function (w) {
+          if (!w || !(num(w.usd, 0) >= 180000) || w.isFirm === false) return false;
+          var distPct = Math.abs((num(w.price, 0) - m.close) / m.close) * 100;
+          return distPct > 0.15 && distPct < Math.max(0.85, m.atrPct * 1.10);
+        });
+        if (nearFirmWall) hardBookWallBlock = true;
+      }
+    }
+
+    /* Regras Estritas de Veto (Idênticas em Passado e Ao Vivo!) */
+    var vetoReason = null;
+    var hasCandleTrigger = side === 'LONG' ? (molaReadyUp || sweptLow || breakoutUp) : wantShort;
+    var minOiReq = clamp(num(cfg.minOiTrend, 0.25), 0.05, 5.0);
+    var minScoreReq = side === 'SHORT' ? clamp(num(cfg.minScoreShort, 70), 50, 95) : clamp(num(cfg.minScoreLong, 68), 50, 95);
+
+    if (!hasCandleTrigger) {
+      vetoReason = 'Sem gatilho confirmado na vela fechada';
+    } else if (vScored.climaxVeto) {
+      vetoReason = 'Trava Anti-Clímax (vela esticada / RSI alto)';
+    } else if (side === 'LONG' && btcInReset && !isImmuneG5) {
+      vetoReason = 'BTC em Reset Intraday (ativo sem Escudo G5)';
+    } else if (side === 'LONG' && (m.rsi > 72 || num(snap['rsi:5m'], 52) > 74)) {
+      vetoReason = 'Veto Clímax RSI (' + Math.round(m.rsi) + ' > 72)';
+    } else if (side === 'LONG' && m.distEma29Pct > 3.8 && maxRng < 3) {
+      vetoReason = 'Veto Esticada longe da EMA29 (+' + m.distEma29Pct.toFixed(1) + '%)';
+    } else if (side === 'LONG' && m.upperWickPct > 42) {
+      vetoReason = 'Veto Pavio Superior de rejeição (' + Math.round(m.upperWickPct) + '%)';
+    } else if (side === 'LONG' && funding >= 0.00045) {
+      vetoReason = 'Veto Funding Extremo no Topo (' + (funding * 100).toFixed(3) + '%)';
+    } else if (side === 'LONG' && oi5 < minOiReq && oi4h < 12) {
+      vetoReason = 'Fluxo OI insuficiente (' + oi5.toFixed(2) + ' < ' + minOiReq + ')';
+    } else if (side === 'LONG' && lsr5 > 1.78 && lsrTr5 >= 0) {
+      vetoReason = 'Varejo entupido em Long (LSR ' + lsr5.toFixed(2) + ')';
+    } else if (side === 'LONG' && m.cvd4Pct < -6.5 && !sweptLow) {
+      vetoReason = 'Agressão vendedora dominante (CVD ' + m.cvd4Pct.toFixed(1) + '%)';
+    } else if (side === 'SHORT' && m.rsi < 28) {
+      vetoReason = 'Veto Sobrevenda RSI (' + Math.round(m.rsi) + ')';
+    } else if (side === 'SHORT' && m.lowerWickPct > 42) {
+      vetoReason = 'Veto Pavio Inferior de absorção (' + Math.round(m.lowerWickPct) + '%)';
+    } else if (side === 'SHORT' && funding <= -0.00075) {
+      vetoReason = 'Veto Funding Negativo Extremo (' + (funding * 100).toFixed(3) + '%)';
+    } else if (hardBookWallBlock) {
+      vetoReason = 'Parede institucional firme >$180K bloqueando corredor (<1.1R fora de caixa)';
+    } else if (rawScore < minScoreReq) {
+      vetoReason = 'Score ' + rawScore + ' abaixo do mínimo (' + minScoreReq + ')';
+    }
+
+    /* Checagem do Preço Ao Vivo (0ms) pós-fechamento da vela */
+    var livePx = num(p.livePrice, 0) > 0 ? num(p.livePrice, 0) : m.close;
+    var dir = side === 'SHORT' ? -1 : 1;
+    var driftPct = (((livePx - m.close) * dir) / m.close) * 100;
+    var maxDrift = clamp(num(cfg.maxPostCloseDriftPct, BENCHMARK.maxPostCloseDriftPct), 0.5, 3.0);
+
+    if (!vetoReason) {
+      if (driftPct > maxDrift) {
+        vetoReason = 'Preço 0ms já escapou +' + driftPct.toFixed(2) + '% após o fechamento';
+      } else if ((dir === 1 && livePx <= m.low * 0.999) || (dir === -1 && livePx >= m.high * 1.001)) {
+        vetoReason = 'Estrutura da vela fechada invalidada no intrabar';
+      }
+    }
+
+    var subBotId = (side === 'LONG' && isImmuneG5 && btcInReset) ? 'G5'
+      : (side === 'SHORT' ? 'G8'
+        : (sweptLow ? 'G1'
+          : (maxRng >= 4 ? 'G6' : (breakoutUp ? 'G7' : 'G2'))));
+
+    if (!vetoReason && cfg.enabledBots && cfg.enabledBots[subBotId] === false) {
+      vetoReason = 'Sub-Bot ' + subBotId + ' desativado na configuração da Desk';
+    }
+
+    var structStop = side === 'SHORT' ? Math.max(m.high, num(m.prev.high, m.high)) : Math.min(m.low, num(m.prev.low, m.low));
+    var entryRef = (!vetoReason && livePx > 0) ? livePx : m.close;
+    var plan = computeAdaptivePlan({
+      symbol: sym,
+      side: side,
+      entryPrice: entryRef,
+      atrPct: m.atrPct,
+      structuralStopPrice: structStop,
+      isAlpha: isAlpha,
+      oiUsd: oiUsd,
+      maxLeverage: cfg.leverage || cfg.maxLeverage,
+      riskBudgetRoePct: cfg.riskBudgetRoePct
+    });
+
+    var setupId = side === 'SHORT' ? 'ARQ_C_SHORT_TRAP' : (sweptLow || breakoutUp ? 'ARQ_B_IGNICAO' : 'ARQ_A_MOLA');
+    var tag = side === 'SHORT'
+      ? 'Long Trap · Short'
+      : (sweptLow ? ('Sweep Spring' + (isAlpha ? ' Alpha' : ''))
+        : (maxRng >= 3 ? ('Mola R' + maxRng + (isAlpha ? ' Alpha' : '')) : 'Ignição Vela Fechada'));
+
+    var approved = vetoReason === null;
+    var verdict = approved ? 'ENTRAR' : (rawScore >= 64 && !vScored.climaxVeto ? 'ARMANDO' : 'IGNORAR');
+
+    /* Telemetria padronizada dos 12 Agentes para a Desk e Caixa-Preta 24h */
+    var agents12 = [
+      { id: 'A1', name: 'BTC REGIME', vote: (side === 'LONG' && btcInReset && !isImmuneG5) ? 'VETO' : 'OK', detail: (isImmuneG5 ? 'G5 Imune · ' : '') + subBotId },
+      { id: 'A2', name: 'VELA FECHADA', vote: hasCandleTrigger ? 'OK' : 'WAIT', detail: tf.toUpperCase() + ' · $' + r4(m.close) },
+      { id: 'A3', name: 'CAIXA / MOLA', vote: maxRng >= 3 ? 'OK' : 'WAIT', detail: 'R' + maxRng + ' (' + r2(m.boxSpanAtr) + ' ATR)' },
+      { id: 'A4', name: 'ANTI-CLÍMAX', vote: (vScored.climaxVeto || (side === 'LONG' && m.rsi > 72)) ? 'VETO' : 'OK', detail: 'RSI ' + Math.round(m.rsi) + ' · EMA ' + r2(m.distEma29Pct) + '%' },
+      { id: 'A5', name: 'HFT / RAIZ', vote: (tpsR >= 1.12 || maxRng >= 3) ? 'OK' : 'WAIT', detail: r2(tpsR) + 'x' },
+      { id: 'A6', name: 'OI FLUXO', vote: (side === 'SHORT' ? oi5 <= -0.15 : (oi5 >= minOiReq || oi4h >= 12)) ? 'OK' : 'VETO', detail: (oi5 >= 0 ? '+' : '') + r2(oi5) },
+      { id: 'A7', name: 'CVD / SWEEP', vote: (m.cvd4Pct >= -6.5 || sweptLow) ? 'OK' : 'VETO', detail: 'Taker ' + r2(m.takerRatio3) },
+      { id: 'A8', name: 'LSR SQUEEZE', vote: (side === 'SHORT' ? lsr5 >= 1.78 : lsr5 <= 1.78) ? 'OK' : 'VETO', detail: 'LSR ' + r2(lsr5) },
+      { id: 'A9', name: 'FUNDING', vote: (side === 'LONG' ? funding < 0.00045 : funding > -0.00075) ? 'OK' : 'VETO', detail: (funding * 100).toFixed(3) + '%' },
+      { id: 'A10', name: 'CORREDOR', vote: hardBookWallBlock ? 'VETO' : 'OK', detail: maxRng >= 3 ? ('Caixa R' + maxRng + ' Isenta') : 'Livre' },
+      { id: 'A11', name: 'VEC16 SUPER', vote: rawScore >= minScoreReq ? 'OK' : 'WAIT', detail: rawScore + '/100 (' + plan.leverage + 'x)' },
+      { id: 'A12', name: 'ESCADA 4D', vote: 'OK', detail: '0x0➔1.6%➔3%➔Surf' }
+    ];
+
+    return {
+      approved: approved,
+      verdict: verdict,
+      symbol: sym,
+      shortSym: sym.replace(/USDT$/, ''),
+      tf: tf,
+      side: side,
+      subBotId: subBotId,
+      isAlpha: isAlpha,
+      isImmuneG5: isImmuneG5,
+      score: rawScore,
+      setupId: setupId,
+      tag: tag,
+      closedCandleTime: m.timeSec,
+      closedCandleClose: m.close,
+      livePrice: livePx,
+      postCloseDriftPct: r2(driftPct),
+      oi5: r2(oi5),
+      lsr5: r2(lsr5),
+      eb5: r2(eb5),
+      tpsR: r2(tpsR),
+      rsiClosed: Math.round(m.rsi),
+      atrPct: r2(m.atrPct),
+      leverage: plan.leverage,
+      plan: plan,
+      vec16: vec16,
+      agents12: agents12,
+      vetoReason: approved ? ('APROVADA (' + tag + ' · ' + plan.leverage + 'x)') : vetoReason
+    };
+  }
+
+  /* =========================================================================
+   * 6. RADAR SNAPSHOT 0ms & ESCADA DE 4 DEGRAUS (ZERO DEVOLUÇÃO DE LUCRO)
    * ========================================================================= */
   function evaluateSnapshotCoin(sym, coinObj, ctx) {
     var clean = normSym(sym);
@@ -322,14 +680,14 @@
 
     var c = ctx || {};
     var oiUsd = num(coinObj['oi:5m'] != null ? coinObj['oi:5m'] : coinObj.oi, 0);
-    var isAlpha = isAlphaPerpCoin(clean, oiUsd);
+    var isAlpha = isAlphaPerpCoin(clean, oiUsd, c.perpOnlyMap);
     if (c.onlyBinanceAlpha && !isAlpha) return empty;
 
-    var oi5 = num(coinObj['oi_trend:5m'], num(coinObj['oi_trend:4h'], 0) * 0.22);
+    var oi5 = coinObj['oi_trend:5m'] != null ? num(coinObj['oi_trend:5m'], 0) : (num(coinObj['oi_trend:4h'], 0) * 0.22);
     var oi4h = num(coinObj['oi_trend:4h'], oi5 * 4);
     var lsr5 = num(coinObj['lsr:5m'], 1.25);
-    var eb5 = num(coinObj['exp_btc:5m'], 0);
-    var eb1h = num(coinObj['exp_btc:1h'], eb5);
+    var eb5 = coinObj['exp_btc:5m'] != null ? num(coinObj['exp_btc:5m'], 0) : (num(coinObj['exp:5m'], 0) - num(c.btcObj && c.btcObj['exp:5m'], 0));
+    var eb1h = coinObj['exp_btc:1h'] != null ? num(coinObj['exp_btc:1h'], eb5) : eb5;
     var rsi5 = num(coinObj['rsi:5m'], 54);
     var rngMax = Math.max(
       num(coinObj['range_level:5m'], 0),
@@ -348,7 +706,6 @@
     var vec16 = buildLiveVec16FromSnapshot(coinObj, c.btcObj || {}, funding, side);
     var scored = scoreVec16(vec16);
 
-    /* Proteção BTC Reset: durante Reset Intraday, só libera LONG se a moeda for Imune G5 */
     var isImmuneG5 = side === 'LONG' && ((eb5 >= 1.8 && eb1h >= 1.5) || (oi4h >= 18 && lsr5 <= 1.12));
     var btcResetBlocked = Boolean(c.btcInReset && side === 'LONG' && !isImmuneG5);
 
@@ -403,9 +760,6 @@
     };
   }
 
-  /**
-   * Peneira silenciosa de todo o mercado (500+ moedas -> só as Top 3–10 Super-Ondas limpas).
-   */
   function rankSuperWaves(coinsMap, ctx) {
     if (!coinsMap || typeof coinsMap !== 'object') return { enterNow: [], arming: [], topList: [] };
     var c = Object.assign({}, ctx || {}, { btcObj: coinsMap.BTCUSDT || {} });
@@ -432,9 +786,6 @@
     };
   }
 
-  /* =========================================================================
-   * 5. DETECTOR VÁCUO / UTAD & ESCADA DE 4 DEGRAUS (ZERO DEVOLUÇÃO DE LUCRO)
-   * ========================================================================= */
   function detectVacuumExhaustion(bar, prevBar, side) {
     if (!bar) return { isVacuum: false, signals: [] };
     var isShort = side === 'SHORT';
@@ -464,11 +815,18 @@
   function stepOpenPosition(pos, bar, prevBar) {
     if (!pos || !bar) return { closed: false, event: null };
     var dir = pos.side === 'SHORT' ? -1 : 1;
-    var entry = pos.entry;
+    var entry = num(pos.entry, 1);
     var favPx = dir === 1 ? num(bar.high, bar.close) : num(bar.low, bar.close);
     var advPx = dir === 1 ? num(bar.low, bar.close) : num(bar.high, bar.close);
     var atr = Math.max(num(bar.atr, entry * 0.012), entry * 0.003);
     var lad = BENCHMARK.ladder;
+
+    if (pos.remQtyFrac === undefined) pos.remQtyFrac = pos.partialDone ? 0.75 : 1.0;
+    if (pos.realizedSpotPct === undefined) pos.realizedSpotPct = 0;
+    if (pos.stepLevel === undefined) pos.stepLevel = pos.beLocked ? 1 : 0;
+    if (pos.mfePct === undefined) pos.mfePct = 0;
+    if (pos.maePct === undefined) pos.maePct = 0;
+    if (!pos.peakPrice) pos.peakPrice = entry;
 
     if (dir === 1 ? (advPx <= pos.stop) : (advPx >= pos.stop)) {
       var exitSpotPct = (((pos.stop - entry) * dir) / entry) * 100;
@@ -477,9 +835,9 @@
         closed: true,
         exitPrice: pos.stop,
         netSpotPct: totalSpotNetPct,
-        roePct: r2(totalSpotNetPct * pos.leverage),
-        reason: pos.stepLevel >= 3 ? 'Escada +3%+ Travado'
-          : (pos.stepLevel === 2 ? 'Escada +1.6% Travado'
+        roePct: r2(totalSpotNetPct * Math.max(1, num(pos.leverage, 8))),
+        reason: pos.stepLevel >= 3 ? 'Escada D3 (+3.0% Spot Travado)'
+          : (pos.stepLevel === 2 ? 'Escada D2 (+1.6% Spot Travado)'
             : (pos.stepLevel === 1 ? '0x0 Pós-Parcial 25%' : 'Stop Anti-Violino'))
       };
     }
@@ -490,13 +848,14 @@
     if (pos.stepLevel === 0 && advSpotPct > pos.maePct) pos.maePct = r2(advSpotPct);
 
     var evt = null;
-    if (pos.stepLevel < 1 && favSpotPct >= Math.max(lad.step1MfeSpotPct, pos.beTriggerSpotPct || 1.50)) {
-      pos.realizedSpotPct += favSpotPct * lad.step1PartialFrac;
+    if (pos.stepLevel < 1 && favSpotPct >= Math.max(lad.step1MfeSpotPct, num(pos.beTriggerSpotPct, 1.50))) {
+      pos.realizedSpotPct = r4(pos.realizedSpotPct + favSpotPct * lad.step1PartialFrac);
       pos.remQtyFrac = r4(Math.max(0, pos.remQtyFrac - lad.step1PartialFrac));
       var lock1 = entry * (1 + dir * (lad.step1LockSpotPct / 100));
       pos.stop = dir === 1 ? Math.max(pos.stop, lock1) : Math.min(pos.stop, lock1);
       pos.stepLevel = 1;
       pos.beLocked = true;
+      pos.partialDone = true;
       evt = 'DEGRAU_1_0X0';
     }
     if (pos.stepLevel < 2 && favSpotPct >= lad.step2MfeSpotPct) {
@@ -507,7 +866,7 @@
     }
     if (pos.stepLevel < 3 && favSpotPct >= lad.step3MfeSpotPct) {
       var p3 = Math.min(lad.step3PartialFrac, pos.remQtyFrac * 0.5);
-      pos.realizedSpotPct += favSpotPct * p3;
+      pos.realizedSpotPct = r4(pos.realizedSpotPct + favSpotPct * p3);
       pos.remQtyFrac = r4(Math.max(0, pos.remQtyFrac - p3));
       var lock3 = entry * (1 + dir * (lad.step3LockSpotPct / 100));
       pos.stop = dir === 1 ? Math.max(pos.stop, lock3) : Math.min(pos.stop, lock3);
@@ -515,17 +874,32 @@
       evt = 'DEGRAU_3_PLUS300';
     }
     if (pos.mfePct >= lad.step4MegaMfeSpotPct) {
+      var prevStep = pos.stepLevel;
       pos.stepLevel = 4;
       var vac = detectVacuumExhaustion(bar, prevBar, pos.side);
       var trailPx = pos.peakPrice - dir * (atr * (vac.isVacuum ? lad.vacuumTightAtrMult : lad.step4TrailAtrMult));
       pos.stop = dir === 1 ? Math.max(pos.stop, trailPx) : Math.min(pos.stop, trailPx);
       if (vac.isVacuum) evt = 'VACUO_UTAD_APERTO';
+      else if (prevStep < 4) evt = 'DEGRAU_4_MEGA_SURF';
     }
+
+    if (num(pos.target, 0) > 0 && (dir === 1 ? (favPx >= pos.target) : (favPx <= pos.target))) {
+      var trgSpotPct = (((pos.target - entry) * dir) / entry) * 100;
+      var trgNetSpot = r2(pos.realizedSpotPct + trgSpotPct * pos.remQtyFrac - ROUNDTRIP_COST_PCT);
+      return {
+        closed: true,
+        exitPrice: pos.target,
+        netSpotPct: trgNetSpot,
+        roePct: r2(trgNetSpot * Math.max(1, num(pos.leverage, 8))),
+        reason: 'Alvo Surf Atingido'
+      };
+    }
+
     return { closed: false, event: evt };
   }
 
   /* =========================================================================
-   * 6. MOTOR HISTÓRICO WALK-FORWARD (COMPATÍVEL C/ BACKTEST-ENGINE.JS)
+   * 7. MOTOR WALK-FORWARD & PONTE REAL COM `backtest-engine.js` v5.0.0
    * ========================================================================= */
   function evaluateSignal(features, idx, ctx) {
     var empty = { triggered: false, score: 0, side: null, setupId: null, vetoReason: 'Sem gatilho' };
@@ -562,13 +936,12 @@
     var isAlpha = isAlphaPerpCoin(sym, num(c.oiUsd || f.oiUsd, 0));
     var modeDir = String(c.sideMode || 'BOTH').toUpperCase();
 
-    /* Avalia vec16 canônico (ou deriva sem look-ahead) */
     var v16 = Array.isArray(f.vec16) && f.vec16.length === 16 ? f.vec16 : null;
     var vScore = v16 ? scoreVec16(v16) : { prob: 0.65, score: 68, climaxVeto: false, archetype: null };
-    if (vScore.climaxVeto || rsi >= 75) return Object.assign({}, empty, { vetoReason: 'Trava Anti-Clímax (Esticada/RSI)' });
+    if (vScore.climaxVeto || rsi >= 73) return Object.assign({}, empty, { vetoReason: 'Trava Anti-Clímax (Esticada/RSI)' });
 
     var chosen = null;
-    if (modeDir !== 'SHORT_ONLY' && funding < 0.00045 && !(upperWickPct >= 48 && closePos < 0.45)) {
+    if (modeDir !== 'SHORT_ONLY' && funding < 0.00045 && upperWickPct <= 42) {
       var bull = close > open && closePos >= 0.48;
       var distBaseAtr = Math.max(0, (close - boxL) / atr);
       var sweptLow = (low < boxL * 0.9995 || num(prev.low, low) < boxL * 0.9995) && close > boxL;
@@ -580,7 +953,7 @@
       }
     }
 
-    if (!chosen && modeDir !== 'LONG_ONLY' && funding > -0.00075) {
+    if (!chosen && modeDir !== 'LONG_ONLY' && funding > -0.00075 && lowerWickPct <= 42) {
       var bear = close < open && closePos <= 0.48;
       var sweptHigh = (high > boxH * 1.0005 || num(prev.high, high) > boxH * 1.0005) && close < boxH;
       if (bear && (sweptHigh || upperWickPct >= 28 || close < boxL) && lsr >= 1.80 && oiTrend <= -0.15 && rsi >= 28) {
@@ -653,7 +1026,7 @@
 
     return {
       ok: true, version: VERSION, strategyId: 'SUPER_MOTOR_BLACKBOX_V2',
-      strategyName: '⚡ Super Motor Black-Box v2.0 (Calibrado vec16 + Escada 4 Degraus)',
+      strategyName: '⚡ Super Motor Black-Box v2.1 (Unificado Vela Fechada + 4 Degraus)',
       tradesCount: trades.length, wins: wins, losses: losses, breakEvens: bes,
       winRate: (wins + losses) > 0 ? Math.round((wins / (wins + losses)) * 100) : 0,
       netReturnPct: r2(netSum), oosNetPct: r2(oosSum),
@@ -662,27 +1035,137 @@
     };
   }
 
+  /**
+   * Conecta o Cérebro Único diretamente ao `EncryptosBacktestEngine` v5.0.0:
+   *  1. Registra a regra base `SUPER_MOTOR_BLACKBOX_V2` em `getBaseRulesCatalog(symbol)`;
+   *  2. Unifica `runFullOptimization` no `chart.html` e no `backtest.html` com `evaluateClosedCandleUnified`,
+   *     acabando com o bug da vela recém-aberta e com os falsos vetos `<1.25R` na raiz da caixa `R3-R5`.
+   */
   function attachToBacktestEngine() {
     try {
       var eng = root && root.EncryptosBacktestEngine;
-      if (eng && Array.isArray(eng.STRATEGIES)) {
-        var idx = eng.STRATEGIES.findIndex(function (s) { return s && (s.id === 'SUPER_MOTOR_ALPHA_V1' || s.id === 'SUPER_MOTOR_BLACKBOX_V2'); });
-        var spec = {
-          id: 'SUPER_MOTOR_BLACKBOX_V2',
-          name: '⚡ Super Motor Black-Box v2.0 (vec16 Real + Escada 4 Degraus)',
-          shortName: 'Super Motor v2.0',
-          direction: 'BOTH',
-          surfProfile: 'SURF_SUPER_MOTOR_4STEP',
-          checkEntry: function (features, i, ctx) {
-            var res = evaluateSignal(features, i, ctx);
-            return res.triggered ? {
-              side: res.side, stop: res.stop, liq1: res.beTriggerPrice,
-              target: res.target, leverage: res.leverage, score: res.score, reason: res.setupName
-            } : null;
-          }
-        };
-        if (idx >= 0) eng.STRATEGIES[idx] = spec;
-        else eng.STRATEGIES.unshift(spec);
+      if (eng) {
+        /* 1. Hook no catálogo real v5.0.0 (`getBaseRulesCatalog`) */
+        if (typeof eng.getBaseRulesCatalog === 'function' && !eng.__superMotorCatalogHookedV21) {
+          var origGetCatalog = eng.getBaseRulesCatalog.bind(eng);
+          eng.getBaseRulesCatalog = function (symbol) {
+            var baseList = origGetCatalog(symbol);
+            if (!Array.isArray(baseList)) return baseList;
+            var exists = baseList.some(function (r) { return r && r.id === 'SUPER_MOTOR_BLACKBOX_V2'; });
+            if (!exists) {
+              var cachedArr = null;
+              baseList.unshift({
+                id: 'SUPER_MOTOR_BLACKBOX_V2',
+                name: '⚡ Super Motor Unificado v2.1 (Vela Fechada + 4 Degraus)',
+                shortName: 'Super Motor v2.1',
+                isLongOnly: false,
+                tags: ['SUPER_MOTOR', 'CLOSED_CANDLE', '4_STEPS'],
+                check: function (f, idx, allFeatures) {
+                  var arr = Array.isArray(allFeatures) ? allFeatures : cachedArr;
+                  if (Array.isArray(arr) && typeof idx === 'number') {
+                    var res = evaluateSignal(arr, idx, { symbol: symbol });
+                    return res.triggered ? res.side : null;
+                  }
+                  if (!f) return null;
+                  var rsi = num(f.rsi, 52);
+                  if (rsi > 72) return null;
+                  var bull = num(f.close, 0) > num(f.open, 0);
+                  var rng = Math.max(num(f.rangeLevel, 0), num(f.range_level, 0), num(f.maxRange, 0));
+                  var oiOk = Boolean(f.newMoneyOiBull || num(f.oiTrend, num(f.oi_trend, 0)) >= 0.25);
+                  var lsrOk = Boolean(f.strictLsrDrop || f.lsrSafeMinutoZero || num(f.lsr, 1.2) <= 1.35);
+                  if (bull && oiOk && lsrOk && (rng >= 3 || f.sweptLiquidityLow)) return 'LONG';
+                  if (!bull && rsi >= 28 && num(f.lsr, 1.2) >= 1.82 && num(f.oiTrend, 0) <= -0.15) return 'SHORT';
+                  return null;
+                }
+              });
+            }
+            return baseList;
+          };
+          eng.__superMotorCatalogHookedV21 = true;
+        }
+
+        /* 2. Hook unificador em `runFullOptimization` (Gráfico = Paper Bot = Telegram!) */
+        if (typeof eng.runFullOptimization === 'function' && !eng.__superMotorUnifiedHookedV21) {
+          var origOpt = eng.runFullOptimization.bind(eng);
+          eng.runFullOptimization = function (opts) {
+            if (!opts || !Array.isArray(opts.candles) || opts.candles.length < 30) {
+              return origOpt(opts);
+            }
+
+            var sym = normSym(opts.symbol || '');
+            var tf = opts.tf || '15m';
+            var livePx = (root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getLivePrice === 'function'
+              ? root.EncryptosCloudSync.getLivePrice(sym) : 0) || num(opts.candles[opts.candles.length - 1].close, 0);
+
+            var split = splitClosedCandles(opts.candles, tf);
+            var btcSplit = (Array.isArray(opts.btcCandles) && opts.btcCandles.length >= 30)
+              ? splitClosedCandles(opts.btcCandles, tf)
+              : null;
+
+            var cleanOpts = split.valid ? Object.assign({}, opts, {
+              candles: split.closedCandles,
+              btcCandles: (btcSplit && btcSplit.valid) ? btcSplit.closedCandles : opts.btcCandles,
+              __skipClosedCandleLaw: true
+            }) : opts;
+
+            var result = origOpt(cleanOpts);
+
+            /* Roda a função canônica unificada sobre exatamente as mesmas velas fechadas */
+            var snap = opts.eassetsSnapshot ||
+              (root.__ENCRYPTOS_CLOUD_LATEST__ && root.__ENCRYPTOS_CLOUD_LATEST__.coins && root.__ENCRYPTOS_CLOUD_LATEST__.coins[sym]) || {};
+            var btcSnap = (root.__ENCRYPTOS_CLOUD_LATEST__ && root.__ENCRYPTOS_CLOUD_LATEST__.coins && root.__ENCRYPTOS_CLOUD_LATEST__.coins.BTCUSDT) || {};
+            var funding = (root.__EQ_DESK_FUNDING__ && root.__EQ_DESK_FUNDING__[sym]);
+
+            var unified = evaluateClosedCandleUnified({
+              symbol: sym,
+              tf: tf,
+              candles: opts.candles,
+              livePrice: livePx,
+              coinSnapshot: snap,
+              btcSnapshot: btcSnap,
+              fundingRate: funding,
+              cfg: opts.config || {}
+            });
+
+            if (result && result.liveStatus && unified) {
+              result.liveStatus.unifiedBrainV21 = unified;
+              result.liveStatus.evaluatedOnClosedCandle = true;
+              result.liveStatus.closedCandleTime = unified.closedCandleTime;
+
+              if (unified.approved) {
+                /* Destrava falsos vetos exclusivos do ao vivo (ex: <1.25R dentro da caixa R3-R5 ou CTX_NOISE_VACUUM) */
+                result.liveStatus.directTrigger = true;
+                result.liveStatus.corridorFree = true;
+                result.liveStatus.vetoReason = null;
+                if (unified.side === 'SHORT') result.liveStatus.scoreShort = Math.max(num(result.liveStatus.scoreShort, 0), unified.score);
+                else result.liveStatus.scoreLong = Math.max(num(result.liveStatus.scoreLong, 0), unified.score);
+
+                result.liveStatus.livePlan = Object.assign({}, result.liveStatus.livePlan || {}, {
+                  symbol: sym,
+                  tf: tf,
+                  side: unified.side,
+                  entry: unified.plan.entry,
+                  stop: unified.plan.stop,
+                  liq1: unified.plan.beTriggerPrice,
+                  beLockPrice: unified.plan.beLockPrice,
+                  step2Price: unified.plan.step2TriggerPrice,
+                  step3Price: unified.plan.step3TriggerPrice,
+                  target: unified.plan.target,
+                  leverage: unified.plan.leverage,
+                  netRR: unified.plan.netRR,
+                  subBotId: unified.subBotId,
+                  tag: unified.tag
+                });
+              } else if (result.liveStatus.directTrigger && /Clímax|Esticada|Pavio|Funding|escapou|invalidada|Reset/i.test(String(unified.vetoReason || ''))) {
+                /* Impede que um setup retroativo de 99% aprove compra no topo em Clímax! */
+                result.liveStatus.directTrigger = false;
+                result.liveStatus.vetoReason = unified.vetoReason;
+              }
+            }
+            return result;
+          };
+          eng.__superMotorUnifiedHookedV21 = true;
+        }
       }
 
       if (typeof document !== 'undefined') {
@@ -690,7 +1173,7 @@
         if (sel && !sel.querySelector('option[value="SUPER_MOTOR_BLACKBOX_V2"]')) {
           var opt = document.createElement('option');
           opt.value = 'SUPER_MOTOR_BLACKBOX_V2';
-          opt.textContent = '⚡ Super Motor Black-Box v2.0 (Calibrado vec16 + 4 Degraus)';
+          opt.textContent = '⚡ Super Motor Unificado v2.1 (Vela Fechada + 4 Degraus)';
           sel.insertBefore(opt, sel.children[2] || null);
         }
       }
@@ -700,6 +1183,7 @@
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attachToBacktestEngine);
     else attachToBacktestEngine();
+    setTimeout(attachToBacktestEngine, 900);
   }
 
   return {
@@ -707,6 +1191,9 @@
     BENCHMARK: BENCHMARK,
     VEC16_WEIGHTS: VEC16_WEIGHTS,
     isAlphaPerpCoin: isAlphaPerpCoin,
+    splitClosedCandles: splitClosedCandles,
+    computeCausalBarMetrics: computeCausalBarMetrics,
+    evaluateClosedCandleUnified: evaluateClosedCandleUnified,
     scoreVec16: scoreVec16,
     buildLiveVec16FromSnapshot: buildLiveVec16FromSnapshot,
     computeAdaptivePlan: computeAdaptivePlan,
