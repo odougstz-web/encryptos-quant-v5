@@ -238,6 +238,11 @@
     if (!eng || typeof eng.runFullOptimization !== 'function' || eng.__closedCandleLawV31) {
       return false;
     }
+    /* Se o Super Motor v2.1+ já estiver presente, ele já unifica a vela fechada preservando features.length */
+    if (root && root.EncryptosSuperMotor) {
+      eng.__closedCandleLawV31 = true;
+      return true;
+    }
 
     var origRunFull = eng.runFullOptimization.bind(eng);
 
@@ -246,34 +251,27 @@
         return origRunFull(opts);
       }
 
+      /* Preserva 100% de `opts.candles` para não encurtar `result.features` no chart.html */
+      var res = origRunFull(opts);
+
       var tf = opts.tf || '15m';
       var sym = normSym(opts.symbol || '');
-      var liveTick = state.livePrices[sym] ||
-        (root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getLivePrice === 'function' ? root.EncryptosCloudSync.getLivePrice(sym) : 0);
-
-      var split = splitClosedAndLiveCandles(opts.candles, tf, liveTick);
-      if (!split.valid || !split.wasOpenTrimmed) {
-        return origRunFull(opts);
+      var lastBar = opts.candles[opts.candles.length - 1];
+      var lastSec = Number(lastBar.time) > 1e11 ? Math.floor(Number(lastBar.time) / 1000) : Number(lastBar.time);
+      if (Math.abs(Math.floor(Date.now() / 1000) - lastSec) >= 21600) {
+        return res;
       }
 
-      var btcSplit = Array.isArray(opts.btcCandles) && opts.btcCandles.length >= 30
-        ? splitClosedAndLiveCandles(opts.btcCandles, tf, 0)
-        : null;
+      var liveTick = state.livePrices[sym] ||
+        (root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getLivePrice === 'function' ? root.EncryptosCloudSync.getLivePrice(sym) : 0);
+      var split = splitClosedAndLiveCandles(opts.candles, tf, liveTick);
 
-      var closedOpts = Object.assign({}, opts, {
-        candles: split.closedCandles,
-        btcCandles: (btcSplit && btcSplit.valid) ? btcSplit.closedCandles : opts.btcCandles,
-        __skipClosedCandleLaw: true
-      });
-
-      var res = origRunFull(closedOpts);
-      if (res && res.liveStatus) {
+      if (split.valid && res && res.liveStatus) {
         res.liveStatus.evaluatedOnClosedCandle = true;
         res.liveStatus.closedCandleTime = split.closedBar.time;
         res.liveStatus.closedCandleClose = split.closedBar.close;
         res.liveStatus.livePriceNow = split.livePrice;
 
-        /* Valida se o preço ao vivo já esticou demais após o fechamento da vela do gatilho */
         if (res.liveStatus.directTrigger && res.liveStatus.livePlan) {
           var side = String(res.liveStatus.livePlan.side || 'LONG').toUpperCase();
           var dir = side === 'SHORT' ? -1 : 1;
