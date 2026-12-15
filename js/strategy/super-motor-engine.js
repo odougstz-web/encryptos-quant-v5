@@ -457,6 +457,7 @@
     var m = computeCausalBarMetrics(split.closedCandles);
     var snap = p.coinSnapshot || {};
     var btcSnap = p.btcSnapshot || {};
+    var hasEassetsFlow = (snap['oi_trend:5m'] != null || snap['oi_trend:4h'] != null || snap['lsr:5m'] != null);
     var oiUsd = num(snap['oi:5m'] != null ? snap['oi:5m'] : snap.oi, 0);
     var isAlpha = isAlphaPerpCoin(sym, oiUsd, p.perpOnlyMap);
 
@@ -556,9 +557,11 @@
       vetoReason = 'Veto Pavio Superior de rejeição (' + Math.round(m.upperWickPct) + '%)';
     } else if (side === 'LONG' && funding >= 0.00045) {
       vetoReason = 'Veto Funding Extremo no Topo (' + (funding * 100).toFixed(3) + '%)';
-    } else if (side === 'LONG' && oi5 < minOiReq && oi4h < 12) {
+    } else if (side === 'LONG' && hasEassetsFlow && oi5 < minOiReq && oi4h < 12) {
       vetoReason = 'Fluxo OI insuficiente (' + oi5.toFixed(2) + ' < ' + minOiReq + ')';
-    } else if (side === 'LONG' && lsr5 > 1.78 && lsrTr5 >= 0) {
+    } else if (side === 'LONG' && !hasEassetsFlow && m.volRatio < 1.02 && m.takerRatio3 < 1.03) {
+      vetoReason = 'Volume/Taker da vela fechada sem pressão compradora';
+    } else if (side === 'LONG' && hasEassetsFlow && lsr5 > 1.78 && lsrTr5 >= 0) {
       vetoReason = 'Varejo entupido em Long (LSR ' + lsr5.toFixed(2) + ')';
     } else if (side === 'LONG' && m.cvd4Pct < -6.5 && !sweptLow) {
       vetoReason = 'Agressão vendedora dominante (CVD ' + m.cvd4Pct.toFixed(1) + '%)';
@@ -1045,46 +1048,69 @@
     try {
       var eng = root && root.EncryptosBacktestEngine;
       if (eng) {
-        /* 1. Hook no catálogo real v5.0.0 (`getBaseRulesCatalog`) */
+        /* 1. Hook no catálogo real v5.0.0 (`getBaseRulesCatalog` retorna { longRules, shortRules, all } ou Array) */
         if (typeof eng.getBaseRulesCatalog === 'function' && !eng.__superMotorCatalogHookedV21) {
           var origGetCatalog = eng.getBaseRulesCatalog.bind(eng);
           eng.getBaseRulesCatalog = function (symbol) {
-            var baseList = origGetCatalog(symbol);
-            if (!Array.isArray(baseList)) return baseList;
-            var exists = baseList.some(function (r) { return r && r.id === 'SUPER_MOTOR_BLACKBOX_V2'; });
-            if (!exists) {
-              var cachedArr = null;
-              baseList.unshift({
-                id: 'SUPER_MOTOR_BLACKBOX_V2',
-                name: '⚡ Super Motor Unificado v2.1 (Vela Fechada + 4 Degraus)',
-                shortName: 'Super Motor v2.1',
-                isLongOnly: false,
+            var catalog = origGetCatalog(symbol);
+            if (!catalog) return catalog;
+
+            var buildRule = function (forcedSide) {
+              return {
+                id: forcedSide === 'SHORT' ? 'SUPER_MOTOR_SHORT_V2' : 'SUPER_MOTOR_BLACKBOX_V2',
+                name: forcedSide === 'SHORT'
+                  ? '⚡ Super Motor Short Trap v2.1 (Vela Fechada)'
+                  : '⚡ Super Motor Unificado v2.1 (Vela Fechada + 4 Degraus)',
+                shortName: forcedSide === 'SHORT' ? 'Super Short v2.1' : 'Super Motor v2.1',
+                side: forcedSide || 'BOTH',
+                isLongOnly: forcedSide === 'LONG',
                 tags: ['SUPER_MOTOR', 'CLOSED_CANDLE', '4_STEPS'],
                 check: function (f, idx, allFeatures) {
-                  var arr = Array.isArray(allFeatures) ? allFeatures : cachedArr;
-                  if (Array.isArray(arr) && typeof idx === 'number') {
-                    var res = evaluateSignal(arr, idx, { symbol: symbol });
-                    return res.triggered ? res.side : null;
+                  if (Array.isArray(allFeatures) && typeof idx === 'number') {
+                    var res = evaluateSignal(allFeatures, idx, { symbol: symbol, sideMode: forcedSide ? (forcedSide + '_ONLY') : 'BOTH' });
+                    if (!res.triggered) return forcedSide ? false : null;
+                    return forcedSide ? (res.side === forcedSide) : res.side;
                   }
-                  if (!f) return null;
+                  if (!f) return forcedSide ? false : null;
                   var rsi = num(f.rsi, 52);
-                  if (rsi > 72) return null;
                   var bull = num(f.close, 0) > num(f.open, 0);
                   var rng = Math.max(num(f.rangeLevel, 0), num(f.range_level, 0), num(f.maxRange, 0));
-                  var oiOk = Boolean(f.newMoneyOiBull || num(f.oiTrend, num(f.oi_trend, 0)) >= 0.25);
+                  var oiOk = Boolean(f.newMoneyOiBull || num(f.oiTrend, num(f.oi_trend, 0)) >= 0.25 || f.oiTrend == null);
                   var lsrOk = Boolean(f.strictLsrDrop || f.lsrSafeMinutoZero || num(f.lsr, 1.2) <= 1.35);
-                  if (bull && oiOk && lsrOk && (rng >= 3 || f.sweptLiquidityLow)) return 'LONG';
-                  if (!bull && rsi >= 28 && num(f.lsr, 1.2) >= 1.82 && num(f.oiTrend, 0) <= -0.15) return 'SHORT';
-                  return null;
+                  if (forcedSide !== 'SHORT' && rsi <= 72 && bull && oiOk && lsrOk && (rng >= 3 || f.sweptLiquidityLow)) {
+                    return forcedSide === 'LONG' ? true : 'LONG';
+                  }
+                  if (forcedSide !== 'LONG' && !bull && rsi >= 28 && num(f.lsr, 1.2) >= 1.82 && num(f.oiTrend, 0) <= -0.15) {
+                    return forcedSide === 'SHORT' ? true : 'SHORT';
+                  }
+                  return forcedSide ? false : null;
                 }
-              });
+              };
+            };
+
+            if (Array.isArray(catalog)) {
+              if (!catalog.some(function (r) { return r && r.id === 'SUPER_MOTOR_BLACKBOX_V2'; })) {
+                catalog.push(buildRule(null));
+              }
+              return catalog;
             }
-            return baseList;
+
+            if (Array.isArray(catalog.longRules) && !catalog.longRules.some(function (r) { return r && r.id === 'SUPER_MOTOR_BLACKBOX_V2'; })) {
+              var lRule = buildRule('LONG');
+              catalog.longRules.push(lRule);
+              if (Array.isArray(catalog.all)) catalog.all.push(lRule);
+            }
+            if (Array.isArray(catalog.shortRules) && !catalog.shortRules.some(function (r) { return r && r.id === 'SUPER_MOTOR_SHORT_V2'; })) {
+              var sRule = buildRule('SHORT');
+              catalog.shortRules.push(sRule);
+              if (Array.isArray(catalog.all)) catalog.all.push(sRule);
+            }
+            return catalog;
           };
           eng.__superMotorCatalogHookedV21 = true;
         }
 
-        /* 2. Hook unificador em `runFullOptimization` (Gráfico = Paper Bot = Telegram!) */
+        /* 2. Hook unificador em `runFullOptimization` (Preserva `features.length === candles.length` no Gráfico!) */
         if (typeof eng.runFullOptimization === 'function' && !eng.__superMotorUnifiedHookedV21) {
           var origOpt = eng.runFullOptimization.bind(eng);
           eng.runFullOptimization = function (opts) {
@@ -1092,25 +1118,19 @@
               return origOpt(opts);
             }
 
+            /* Roda `origOpt` com TODOS os candles intactos para nunca desalinhar marcadores/crosshair no chart.html */
+            var result = origOpt(opts);
+
+            var lastBar = opts.candles[opts.candles.length - 1];
+            var lastSec = Number(lastBar.time) > 1e11 ? Math.floor(Number(lastBar.time) / 1000) : Number(lastBar.time);
+            var isRealtimeSeries = Math.abs(Math.floor(Date.now() / 1000) - lastSec) < 21600;
+            if (!isRealtimeSeries) return result;
+
             var sym = normSym(opts.symbol || '');
             var tf = opts.tf || '15m';
             var livePx = (root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getLivePrice === 'function'
-              ? root.EncryptosCloudSync.getLivePrice(sym) : 0) || num(opts.candles[opts.candles.length - 1].close, 0);
+              ? root.EncryptosCloudSync.getLivePrice(sym) : 0) || num(lastBar.close, 0);
 
-            var split = splitClosedCandles(opts.candles, tf);
-            var btcSplit = (Array.isArray(opts.btcCandles) && opts.btcCandles.length >= 30)
-              ? splitClosedCandles(opts.btcCandles, tf)
-              : null;
-
-            var cleanOpts = split.valid ? Object.assign({}, opts, {
-              candles: split.closedCandles,
-              btcCandles: (btcSplit && btcSplit.valid) ? btcSplit.closedCandles : opts.btcCandles,
-              __skipClosedCandleLaw: true
-            }) : opts;
-
-            var result = origOpt(cleanOpts);
-
-            /* Roda a função canônica unificada sobre exatamente as mesmas velas fechadas */
             var snap = opts.eassetsSnapshot ||
               (root.__ENCRYPTOS_CLOUD_LATEST__ && root.__ENCRYPTOS_CLOUD_LATEST__.coins && root.__ENCRYPTOS_CLOUD_LATEST__.coins[sym]) || {};
             var btcSnap = (root.__ENCRYPTOS_CLOUD_LATEST__ && root.__ENCRYPTOS_CLOUD_LATEST__.coins && root.__ENCRYPTOS_CLOUD_LATEST__.coins.BTCUSDT) || {};
@@ -1133,7 +1153,6 @@
               result.liveStatus.closedCandleTime = unified.closedCandleTime;
 
               if (unified.approved) {
-                /* Destrava falsos vetos exclusivos do ao vivo (ex: <1.25R dentro da caixa R3-R5 ou CTX_NOISE_VACUUM) */
                 result.liveStatus.directTrigger = true;
                 result.liveStatus.corridorFree = true;
                 result.liveStatus.vetoReason = null;
@@ -1157,7 +1176,6 @@
                   tag: unified.tag
                 });
               } else if (result.liveStatus.directTrigger && /Clímax|Esticada|Pavio|Funding|escapou|invalidada|Reset/i.test(String(unified.vetoReason || ''))) {
-                /* Impede que um setup retroativo de 99% aprove compra no topo em Clímax! */
                 result.liveStatus.directTrigger = false;
                 result.liveStatus.vetoReason = unified.vetoReason;
               }
