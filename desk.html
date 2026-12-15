@@ -4393,7 +4393,7 @@
 
 </html>
 <meta name="theme-color" content="#07060d" />
-<title>ENCRYPTOS PERP DESK v4 — Altcoin Root Hunter, LTA/LTB &amp; Bot Control</title>
+<title>ENCRYPTOS PERP DESK v4.1 — Altcoin Root Hunter, LTA/LTB &amp; Quant Control</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -4413,6 +4413,7 @@
 <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
 <script src="./js/ui/forca-btc-lenses.js?v=1.0.0"></script>
 <script src="./js/ui/curadoria-c1c3.js?v=1.0.0"></script>
+<script src="./js/ml/champion-playbook-engine.js?v=1.0.0"></script>
 <style>
 :root{--bg0:#06050b;--bg1:#0c0a15;--bg2:#141122;--bd1:rgba(139,92,246,.22);--bd2:rgba(255,255,255,.08);--tx1:#f8fafc;--tx2:#94a3b8;--purp:#a855f7;--grn:#00ff88;--red:#ff4769;--amb:#f59e0b;--cyn:#38bdf8;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
 body.theme-carbon{--bg0:#050506;--bg1:#0c0c0e;--bg2:#141418;--bd1:#232329;--bd2:#2e2e36;--purp:#e4e4e7}
@@ -4436,7 +4437,8 @@ body.mode-touch .desk-root{display:flex;flex-direction:column;width:100%;max-wid
 .live-d{width:5px;height:5px;border-radius:99px;background:var(--red);animation:bl 1.1s infinite}
 @keyframes bl{0%,100%{opacity:1}50%{opacity:.25}}
 .ctrl-r{display:flex;align-items:center;gap:3.5px;flex-wrap:wrap;margin-top:3px}
-.chip{height:20px;padding:0 6.5px;border-radius:5px;border:1px solid var(--bd2);background:var(--bg2);color:var(--tx2);font-size:8.5px;font-weight:800;display:inline-flex;align-items:center;gap:3px;cursor:pointer;text-decoration:none}
+.chip{height:20px;padding:0 6.5px;border-radius:5px;border:1px solid var(--bd2);background:var(--bg2);color:var(--tx2);font-size:8.5px;font-weight:800;display:inline-flex;align-items:center;gap:3px;cursor:pointer;text-decoration:none;transition:all .15s ease}
+.chip:hover{border-color:var(--purp);color:#fff}
 .chip.on{background:rgba(168,85,247,.22);border-color:var(--purp);color:#f3e8ff}
 .chip.grn{background:rgba(0,255,136,.16);border-color:rgba(0,255,136,.55);color:var(--grn)}
 .chip.amb{background:rgba(245,158,11,.2);border-color:rgba(245,158,11,.6);color:#fcd34d}
@@ -4445,14 +4447,15 @@ body.mode-touch .desk-root{display:flex;flex-direction:column;width:100%;max-wid
 .eq-sub{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:8.8px;margin-top:3px}
 .gpill{padding:1px 5.5px;border-radius:5px;font-weight:800;background:rgba(0,255,136,.15);border:1px solid rgba(0,255,136,.42);color:var(--grn)}
 .gpill.neg{background:rgba(255,71,105,.16);border-color:rgba(255,71,105,.45);color:var(--red)}
-.top-toast{position:fixed;top:calc(8px + var(--st));left:10px;z-index:110;max-width:min(370px,82vw);background:rgba(13,11,24,.98);border:1px solid var(--grn);box-shadow:0 10px 28px rgba(0,0,0,.85),0 0 16px rgba(0,255,136,.22);border-radius:10px;padding:6px 10px;display:none;align-items:center;justify-content:space-between;gap:10px}
+.top-toast{position:fixed;top:calc(8px + var(--st));left:10px;z-index:110;max-width:min(370px,82vw);background:rgba(13,11,24,.98);border:1px solid var(--grn);box-shadow:0 10px 28px rgba(0,0,0,.85),0 0 16px rgba(0,255,136,.22);border-radius:10px;padding:6px 10px;display:none;align-items:center;justify-content:space-between;gap:10px;animation:fadeIn .2s ease}
 .top-toast.show{display:flex}
+@keyframes fadeIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
 .fl-chart{display:flex;flex-direction:column;flex:1.38 1 0%;min-height:175px}
 body.mode-touch .fl-chart{flex:none;height:395px}
 .ch-hdr{flex-shrink:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;padding:3.5px 8px;border-bottom:1px solid var(--bd2);background:rgba(10,8,18,.92);font-size:8.8px}
-.lens-sel{height:19px;background:#07060d;border:1px solid rgba(0,255,136,.45);color:#00ff88;border-radius:5px;font-size:8.5px;font-weight:800;padding:0 4px;outline:none}
+.lens-sel{height:19px;background:#07060d;border:1px solid rgba(0,255,136,.45);color:#00ff88;border-radius:5px;font-size:8.5px;font-weight:800;padding:0 4px;outline:none;cursor:pointer}
 .tf-g{display:inline-flex;gap:1.5px;background:var(--bg0);padding:1.5px;border-radius:5px;border:1px solid var(--bd2)}
-.tf-b{border:0;background:transparent;color:var(--tx2);font-size:8.3px;font-weight:800;padding:1.5px 5px;border-radius:4px;cursor:pointer}
+.tf-b{border:0;background:transparent;color:var(--tx2);font-size:8.3px;font-weight:800;padding:1.5px 5px;border-radius:4px;cursor:pointer;transition:all .12s}
 .tf-b.on{background:var(--purp);color:#fff}
 .pos-b{padding:1.5px 6px;border-radius:5px;font-size:8.3px;font-weight:800;background:rgba(255,255,255,.06);color:var(--tx2);border:1px solid var(--bd2)}
 .pos-b.long{background:rgba(0,255,136,.14);color:var(--grn);border-color:rgba(0,255,136,.45)}
@@ -4468,7 +4471,8 @@ body.mode-touch .fl-chart{flex:none;height:395px}
 .cin-hud.pump{background:radial-gradient(circle,rgba(6,95,70,.82) 0%,rgba(6,16,14,.92) 85%);border:1.5px solid rgba(0,255,136,.8)}
 .cin-hud.gold{background:radial-gradient(circle,rgba(120,53,15,.84) 0%,rgba(16,11,6,.92) 85%);border:1.5px solid rgba(245,158,11,.85)}
 .tk-strip{flex-shrink:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:3.5px 6px;background:rgba(8,7,15,.96);border-top:1px solid var(--bd2)}
-.tk-c{background:var(--bg2);border:1px solid var(--bd2);border-radius:7px;padding:2.5px 5px;cursor:pointer;min-width:0}
+.tk-c{background:var(--bg2);border:1px solid var(--bd2);border-radius:7px;padding:2.5px 5px;cursor:pointer;min-width:0;transition:all .15s}
+.tk-c:hover{border-color:var(--purp);transform:translateY(-1px)}
 .tk-c.on{border-color:var(--grn);background:linear-gradient(180deg,rgba(0,255,136,.15) 0%,rgba(20,17,34,.96) 100%)}
 .fl-ag{flex:1.05 1 0%;min-height:146px;display:flex;flex-direction:column;background:radial-gradient(circle at 50% 54%,rgba(124,58,237,.17) 0%,rgba(10,9,18,.98) 72%)}
 body.mode-touch .fl-ag{flex:none;height:262px}
@@ -4479,7 +4483,8 @@ body.mode-touch .fl-ag{flex:none;height:262px}
 .v-s.vt{background:var(--red);box-shadow:0 0 5px rgba(255,71,105,.6)}
 .arena{position:relative;flex:1 1 auto;width:100%;min-height:122px;overflow:hidden}
 #agSvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.ag-n{position:absolute;transform:translate(-50%,-50%);background:rgba(15,13,28,.94);border:1px solid rgba(148,163,184,.22);border-radius:7px;padding:2px 5.5px;min-width:72px;max-width:108px;cursor:pointer;z-index:4}
+.ag-n{position:absolute;transform:translate(-50%,-50%);background:rgba(15,13,28,.94);border:1px solid rgba(148,163,184,.22);border-radius:7px;padding:2px 5.5px;min-width:72px;max-width:108px;cursor:pointer;z-index:4;transition:all .15s}
+.ag-n:hover{transform:translate(-50%,-50%) scale(1.05)}
 .ag-n.ok{border-color:rgba(0,255,136,.58);box-shadow:0 0 8px rgba(0,255,136,.14)}
 .ag-n.vt{border-color:rgba(255,71,105,.58);box-shadow:0 0 8px rgba(255,71,105,.15)}
 .ag-n.wt{border-color:rgba(168,85,247,.42)}
@@ -4502,7 +4507,8 @@ body.mode-touch .fl-mid{flex:none;height:180px}
 .eq-cvw{position:relative;flex:1 1 auto;min-height:42px;width:100%;padding:0 4px 4px 4px}
 #eqCanvas{width:100%;height:100%;display:block}
 .lg-list{flex:1 1 auto;overflow-y:auto;padding:3px 6px;display:flex;flex-direction:column;gap:2px;font-size:8px}
-.lg-r{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:1px 3px;border-radius:4px;cursor:pointer;white-space:nowrap}
+.lg-r{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:1px 3px;border-radius:4px;cursor:pointer;white-space:nowrap;transition:background .1s}
+.lg-r:hover{background:rgba(255,255,255,.04)}
 .ltg{display:inline-block;min-width:33px;text-align:center;padding:.5px 3.5px;border-radius:3px;font-size:7.2px;font-weight:800}
 .ltg.long{background:rgba(0,255,136,.15);color:var(--grn)}
 .ltg.short{background:rgba(255,71,105,.17);color:var(--red)}
@@ -4529,16 +4535,15 @@ body.mode-touch .fl-bot{flex:none;height:190px}
 .gb-btn{padding:4px 7px;border-radius:6px;font-size:9.5px;font-weight:800;cursor:pointer;background:#07060d;border:1px solid #2b2640;color:var(--tx2)}
 .gb-btn.on{background:rgba(0,255,136,.13);border-color:var(--grn);color:#fff}
 .gb-btn.lk{border-color:var(--red);color:#ff8fa3}
-.gb-btn.lk{border-color:var(--red);color:#ff8fa3}
-	/* J.A.R.V.I.S. HOLO-HUD & ARC REACTOR STYLES */
-	body.jarvis-mode { --bg0:#020617; --bg1:#080f2b; --bg2:#0f172a; --bd1:rgba(56,189,248,.35); --purp:#38bdf8; }
-	.jarvis-hud { border: 1px solid rgba(56,189,248,.45)!important; box-shadow: 0 0 20px rgba(56,189,248,.2); position: relative; }
-	.jarvis-hud::before { content:''; position: absolute; top:0; left:0; right:0; height:1px; background: linear-gradient(90deg, transparent, rgba(56,189,248,.8), transparent); animation: scan 3s linear infinite; pointer-events: none; }
-	@keyframes scan { 0% { transform: translateY(0); opacity: 0.8; } 100% { transform: translateY(120px); opacity: 0; } }
-	.jarvis-pulse { animation: jpulse 2s infinite; }
-	@keyframes jpulse { 0% { box-shadow: 0 0 0 0 rgba(56,189,248, 0.6); } 70% { box-shadow: 0 0 0 10px rgba(56,189,248, 0); } 100% { box-shadow: 0 0 0 0 rgba(56,189,248, 0); } }
-	.jarvis-banner { background: linear-gradient(90deg, rgba(8,15,43,0.95), rgba(15,23,42,0.95)); border-bottom: 1px solid rgba(56,189,248,.3); padding: 3px 10px; font-size: 8.5px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between; }
-	</style>
+/* J.A.R.V.I.S. HOLO-HUD & ARC REACTOR STYLES */
+body.jarvis-mode { --bg0:#020617; --bg1:#080f2b; --bg2:#0f172a; --bd1:rgba(56,189,248,.35); --purp:#38bdf8; }
+.jarvis-hud { border: 1px solid rgba(56,189,248,.45)!important; box-shadow: 0 0 20px rgba(56,189,248,.2); position: relative; }
+.jarvis-hud::before { content:''; position: absolute; top:0; left:0; right:0; height:1px; background: linear-gradient(90deg, transparent, rgba(56,189,248,.8), transparent); animation: scan 3s linear infinite; pointer-events: none; }
+@keyframes scan { 0% { transform: translateY(0); opacity: 0.8; } 100% { transform: translateY(120px); opacity: 0; } }
+.jarvis-pulse { animation: jpulse 2s infinite; }
+@keyframes jpulse { 0% { box-shadow: 0 0 0 0 rgba(56,189,248, 0.6); } 70% { box-shadow: 0 0 0 10px rgba(56,189,248, 0); } 100% { box-shadow: 0 0 0 0 rgba(56,189,248, 0); } }
+.jarvis-banner { background: linear-gradient(90deg, rgba(8,15,43,0.95), rgba(15,23,42,0.95)); border-bottom: 1px solid rgba(56,189,248,.3); padding: 3px 10px; font-size: 8.5px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between; }
+</style>
 </head>
 <body class="mode-cockpit">
 <div id="topToast" class="top-toast mono">
@@ -4553,7 +4558,7 @@ body.mode-touch .fl-bot{flex:none;height:190px}
   <!-- ANDAR 1: HEADER + CHAVE DIRETA BOT TG TRUE/PAUSED + FILTRO MESTRE BTC -->
   <header class="top-header">
     <div class="brand-l">
-      <a href="./index.html" class="chip mono">←</a>
+      <a href="./index.html" class="chip mono" title="Voltar ao Terminal Principal">←</a>
       <div id="botAvatar" class="avatar" title="Abrir Controle Total do Bot">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke="#00ff88" stroke-width="3"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke="#00ff88" stroke-width="3"/></svg>
       </div>
@@ -4562,6 +4567,7 @@ body.mode-touch .fl-bot{flex:none;height:190px}
         <div class="b-meta mono">
           <span class="live-b"><span class="live-d"></span><span id="liveClk">LIVE 00:00</span></span>
           <span id="btcMacroPill" style="color:#38bdf8;font-weight:700;">BTC Mestre: sync...</span>
+          <span id="wsStatusTag" style="color:#00ff88;font-weight:700;" title="Status do WebSocket Binance">● WS Live</span>
           <span>·</span><span id="wlHdrTxt">0W / 0L</span>
         </div>
         <div class="ctrl-r mono">
@@ -4747,7 +4753,7 @@ body.mode-touch .fl-bot{flex:none;height:190px}
 <script>
 (function () {
   'use strict';
-  var FB_DEF = 'https://encryptos-cloud-default-rtdb.firebaseio.com', LS_KEY = 'eq5_desk_v40';
+  var FB_DEF = 'https://encryptos-cloud-default-rtdb.firebaseio.com', LS_KEY = 'eq5_desk_v41';
   var TF_S = { '1m':60, '5m':300, '15m':900, '1h':3600, '4h':14400 };
   var BOTS = [{id:'G1',n:'Flush Acum'},{id:'G2',n:'Comp Médias'},{id:'G3',n:'Top20 Reset'},{id:'G4',n:'Corr Top10'},{id:'G5',n:'Alpha Reset'},{id:'G6',n:'Fundo Comp'},{id:'G7',n:'Long Hunter'},{id:'G8',n:'Virada LTB'}];
   var SKIP = { manifest:1,schema:1,source:1,ts:1,coincount:1,format:1,matrix:1,coins:1,data:1,stagessummary:1,stagescatalog:1,sessionticks:1,updatediso:1 };
@@ -5429,6 +5435,8 @@ body.mode-touch .fl-bot{flex:none;height:190px}
     var sl=nSym(sym).toLowerCase();
     try{
       var ws=new WebSocket('wss://fstream.binance.com/stream?streams='+sl+'@kline_'+tf+'/'+sl+'@depth10@500ms'); S.wsM=ws;
+      ws.onopen = function(){ var wsTag=$id('wsStatusTag'); if(wsTag){wsTag.textContent='● WS Live';wsTag.style.color='#00ff88';} };
+      ws.onclose = function(){ var wsTag=$id('wsStatusTag'); if(wsTag){wsTag.textContent='○ WS Reconn';wsTag.style.color='#f59e0b';} };
       ws.onmessage=function(ev){
         try{
           var d=JSON.parse(ev.data)?.data; if(!d)return;
@@ -5441,7 +5449,7 @@ body.mode-touch .fl-bot{flex:none;height:190px}
           }
         }catch(_){}
       };
-    }catch(_){}
+    }catch(_){ var wsTag=$id('wsStatusTag'); if(wsTag){wsTag.textContent='✕ WS Err';wsTag.style.color='#ff4769';} }
   }
   function startLiqWs(){
     S.liqs=[{sym:'SOL',s:'BUY',u:198000},{sym:'SUI',s:'BUY',u:142000},{sym:'INJ',s:'SELL',u:94000},{sym:'XRP',s:'BUY',u:89000},{sym:'NEAR',s:'BUY',u:74000},{sym:'DOGE',s:'BUY',u:63000}]; renderLiqs();
@@ -5477,7 +5485,6 @@ body.mode-touch .fl-bot{flex:none;height:190px}
     }
     S.baseBank = Math.max(10, +$id('cBank').value||50); savePrefs();
 
-    // Por padrão, clicar em Salvar FORÇA paused:false e enabled:true (a menos que extra.paused seja passado!)
     var targetPaused = (extra && typeof extra.paused === 'boolean') ? extra.paused : false;
     var nx = Object.assign({}, S.cfg, {
       paused: targetPaused,
@@ -5555,7 +5562,6 @@ body.mode-touch .fl-bot{flex:none;height:190px}
     var ch=Array.isArray(S.botSt?.history)?S.botSt.history:[];
     if(prevH>0&&ch.length>prevH&&ch[0]){var h0=ch[0],rv=+h0.roePct||0;showToast('BOT TELEGRAM • TRADE',h0.symbol+' '+h0.side+' · '+(h0.reason||''),(rv>=0?'+':'')+rv.toFixed(1)+'% ROE',rv>=0);}
 
-    // Fila SEMPRE filtrada pela nossa estratégia de Altcoins na Raiz (nunca BTC/ETH/Esticadas!)
     S.queue = buildAltSurfQueue();
 
     if(firstBoot && S.queue.length && (NO_SURF[S.sym] || S.sym === 'SOLUSDT')){
@@ -5621,6 +5627,24 @@ body.mode-touch .fl-bot{flex:none;height:190px}
   $id('btnTogEma').onclick=function(){S.showEma=!S.showEma;savePrefs();this.classList.toggle('on',S.showEma);paintAll(false);};
   $id('cinHud').onclick=function(){this.classList.remove('show');};
   $id('coreHub').onclick=function(){window.location.href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);};
+
+  // Keyboard navigation shortcuts: Space = Toggle Auto Radar, Esc = Close modal, ArrowLeft/ArrowRight = Cycle altcoin queue
+  document.addEventListener('keydown', function(e) {
+    var tag = (e.target && e.target.tagName || '').toUpperCase();
+    if(tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if(e.code === 'Space') {
+      e.preventDefault();
+      setRadar(!S.autoRadar, false);
+    } else if(e.code === 'Escape') {
+      $id('cfgBg').classList.remove('open');
+    } else if(e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+      e.preventDefault();
+      if(S.queue.length) {
+        S.rIdx = (e.code === 'ArrowRight') ? (S.rIdx + 1) % S.queue.length : (S.rIdx - 1 + S.queue.length) % S.queue.length;
+        openCoin(S.queue[S.rIdx].symbol, S.tf, true, false);
+      }
+    }
+  });
 
   setInterval(function(){
     var sc=Math.floor((Date.now()-S.t0)/1000);
