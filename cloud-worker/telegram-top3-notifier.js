@@ -127,6 +127,7 @@ const FEATURE_NAMES = [
 const ENGINE_LOAD_ORDER = [
   'js/ml/feature-vec16.js',
   'js/ml/pattern-scorer.js',
+  'js/ml/champion-playbook-engine.js',
   'js/market/indicators.js',
   'js/market/market-feeds.js',
   'js/market/feature-matrix.js',

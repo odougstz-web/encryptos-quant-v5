@@ -48,7 +48,20 @@
     return null;
   }
 
-  const encodeEngineFeature16 = (typeof module === 'object' && module.exports ? require('./feature-vec16.js') : root.EncryptosFeature16).createBrainEncoder({ clamp });
+  const encodeEngineFeature16 = (() => {
+    if (typeof module === 'object' && module.exports) {
+      try {
+        return require('./feature-vec16.js').createBrainEncoder({ clamp });
+      } catch (_) {
+        try {
+          return require('../ml/feature-vec16.js').createBrainEncoder({ clamp });
+        } catch (_) {
+          return require('./js/ml/feature-vec16.js').createBrainEncoder({ clamp });
+        }
+      }
+    }
+    return (root.EncryptosFeature16 || { createBrainEncoder: () => () => [] }).createBrainEncoder({ clamp });
+  })();
 
   function predictWithTrainedBrain(f) {
     const b = state.brain;
