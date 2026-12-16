@@ -62,7 +62,7 @@ test('E1/E2/E3 entry gates remain unchanged while the audit records their decisi
   assert.ok(source.includes('const rsiOk = isLong ? (rsi5 >= 38 && rsi5 <= 68) : (rsi5 >= 32 && rsi5 <= 62);'));
   assert.ok(source.includes('const flowOk = isLong ? (oiEff >= 0.20 || oiTr4h >= 10) : (oiEff <= -0.20 || oiTr4h <= -8);'));
   assert.ok(source.includes('routeVeto = \'E3_aguardando_rompimento_nova_caixa\''));
-  assert.ok(source.includes('routeVeto = \'E3_sem_oi_segunda_pernada('));
+  assert.ok(source.includes('routeVeto = `E3_sem_oi_segunda_pernada('));
   assert.ok(source.includes('trapPillars: pList.map'));
 });
 
