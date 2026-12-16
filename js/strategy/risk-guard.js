@@ -112,12 +112,16 @@
       const telegramRealizedDelta = telegramEquity - telegramInitial;
       const equity = terminalEquity + telegramRealizedDelta;
       const terminalDailyPnl = terminalEquity - terminalStart;
-      const telegramDayStart = finitePaper([ptgState && ptgState.dayStartEquity], telegramInitial);
-      const telegramDailyPnl = telegramEquity - telegramDayStart;
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;
+      const telegramDayStart = radarDayIsCurrent
+        ? finitePaper([ptgState && ptgState.dayStartEquity], telegramInitial)
+        : telegramEquity;
+      const telegramDailyPnl = radarDayIsCurrent ? telegramEquity - telegramDayStart : 0;
       const dailyPnl = terminalDailyPnl + telegramDailyPnl;
       const dailyStartEquity = Math.max(1, terminalStart + (telegramDayStart - telegramInitial));
       const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
-      const tradesToday = finitePaper([risk.tradesToday], 0) + finitePaper([ptgState && ptgState.tradesToday], 0);
+      const tradesToday = finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
 
       const terminalPositions = Array.isArray(terminalState.openPositions) ? terminalState.openPositions : [];
       const telegramPositions = Array.isArray(ptgState && ptgState.openPositions) ? ptgState.openPositions : [];
@@ -264,10 +268,27 @@
       const grossWins = wins.reduce(function (sum, t) { return sum + t.netUsd; }, 0);
       const grossLosses = Math.abs(losses.reduce(function (sum, t) { return sum + t.netUsd; }, 0));
       const profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? Infinity : 0);
-      const consecutiveLosses = Math.max(
-        finitePaper([risk.consecutiveLosses], 0),
-        finitePaper([ptgState && ptgState.consecutiveLosses], 0)
-      );
+      let consecutiveLosses = 0;
+      let lastLossAt = 0;
+      for (const trade of closedTrades) {
+        if (trade.netUsd === null || Math.abs(trade.netUsd) <= 0.005) continue;
+        if (trade.netUsd < 0) {
+          consecutiveLosses += 1;
+          if (!lastLossAt) lastLossAt = trade.closedAtMs || 0;
+        } else {
+          break;
+        }
+      }
+      if (!closedTrades.length) {
+        consecutiveLosses = Math.max(
+          finitePaper([risk.consecutiveLosses], 0),
+          radarDayIsCurrent ? finitePaper([ptgState && ptgState.consecutiveLosses], 0) : 0
+        );
+      }
+      const fallbackPauseUntil = finitePaper([ptgState && ptgState.pauseUntilTs], 0);
+      const pauseUntilTs = consecutiveLosses >= 2 && lastLossAt
+        ? lastLossAt + 60 * 60000
+        : fallbackPauseUntil;
 
       return {
         equity: equity,
@@ -279,6 +300,7 @@
         tradesToday: tradesToday,
         maxTradesPerDay: finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3),
         consecutiveLosses: consecutiveLosses,
+        pauseUntilTs: pauseUntilTs,
         maxConsecutiveLosses: finitePaper([risk.maxConsecutiveLosses], 2),
         openPositions: positions,
         closedTrades: closedTrades,
@@ -305,7 +327,7 @@
       if (account.tradesToday >= account.maxTradesPerDay) {
         return { ok: false, reason: 'LIMITE DE OPERAÇÕES DA CONTA ATINGIDO!' };
       }
-      if (account.consecutiveLosses >= account.maxConsecutiveLosses) {
+      if (account.consecutiveLosses >= account.maxConsecutiveLosses && account.pauseUntilTs > Date.now()) {
         return { ok: false, reason: 'PAUSA OBRIGATÓRIA (STOPS CONSECUTIVOS)!' };
       }
       return { ok: true, reason: 'LIBERADO' };
@@ -532,7 +554,7 @@
         const mae = t.maePct === null ? '—' : pctPaper(t.maePct);
         const when = t.closedAtMs ? new Date(t.closedAtMs).toLocaleString() : '—';
         const detail = renderTradeDetails(t);
-        return '<tr class="border-b border-terminal-800/60">' +
+        return '<tr data-paper-trade-id="' + escapePaperHtml(t.id) + '" class="border-b border-terminal-800/60">' +
           '<td class="py-2 px-2 whitespace-nowrap text-[#a1a1aa]">' + escapePaperHtml(when) + '</td>' +
           '<td class="py-2 px-2"><strong class="text-white">' + escapePaperHtml(t.symbol) + '</strong><div class="text-[9px] text-[#8a8a95]">' + t.sourceLabel + '</div></td>' +
           '<td class="py-2 px-2 whitespace-nowrap">$' + (t.entry === null ? '—' : (0, __eqDeps.fmtPrice)(t.entry)) + ' → $' + (t.exit === null ? '—' : (0, __eqDeps.fmtPrice)(t.exit)) + '</td>' +
@@ -546,9 +568,16 @@
 
       const jBox = document.getElementById('journalTableWrap');
       if (jBox) {
+        const expandedTradeIds = new Set(Array.from(jBox.querySelectorAll('tr[data-paper-trade-id] details[open]'))
+          .map(function (details) { return details.closest('tr')?.getAttribute('data-paper-trade-id'); }).filter(Boolean));
         jBox.innerHTML = summary + controls + (pageTrades.length
           ? '<table class="w-full min-w-[780px] text-left font-mono text-[10px] border-collapse"><thead><tr class="border-b border-terminal-800 text-[#8a8a95]"><th class="py-2 px-2">Fechado em</th><th class="py-2 px-2">Ativo / origem</th><th class="py-2 px-2">Entrada → Saída</th><th class="py-2 px-2">Lado / Setup</th><th class="py-2 px-2">MFE / MAE</th><th class="py-2 px-2">ROE</th><th class="py-2 px-2 text-right">PnL líquido</th><th class="py-2 px-2">Dados</th></tr></thead><tbody>' + rows + '</tbody></table>'
           : '<div class="text-xs text-[#8a8a95] bg-terminal-950 rounded-xl p-3">Nenhuma operação encerrada para este filtro.</div>');
+        jBox.querySelectorAll('tr[data-paper-trade-id]').forEach(function (row) {
+          if (!expandedTradeIds.has(row.getAttribute('data-paper-trade-id'))) return;
+          const details = row.querySelector('details');
+          if (details) details.open = true;
+        });
       }
       const filterEl = document.getElementById('eq-paper-journal-filter');
       if (filterEl) filterEl.onchange = function () { __eqDeps.state.paperJournalFilter = filterEl.value || 'all'; __eqDeps.state.paperJournalPage = 0; renderRiskAndPaperBot(); };
