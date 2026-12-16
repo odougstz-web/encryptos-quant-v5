@@ -1891,8 +1891,9 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       // Only the explicit pause/activate controls may override it.
       var explicitOperationalChange=typeof extra.paused==='boolean'||typeof extra.enabled==='boolean'||typeof extra.botActive==='boolean';
       var currentOperational=readBotOperationalState(S.cfg);
-      // A preference save with no known remote state must fail closed, not infer "active".
-      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:(currentOperational.known?currentOperational.paused:true)));
+      // The boot defaults in S.cfg are not remote confirmation. Unknown remote state must fail closed.
+      var currentOperationalKnown=currentOperational.known&&!S.botStateUnconfirmed;
+      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:(currentOperationalKnown?currentOperational.paused:true)));
       var nextCfg=Object.assign({},S.cfg,{
         paused:targetPaused,
         enabled:!targetPaused,
@@ -1971,8 +1972,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       // Always maintain the shared operational envelope. Legacy configs without a state
       // are initialized as paused during preference saves; only an explicit toggle can start them.
       applyBotOperationalState(nextCfg,targetPaused,{
-        source:explicitOperationalChange?'desk':(currentOperational.known?(currentOperational.source||'desk'):'desk-safe-default'),
-        updatedAt:explicitOperationalChange?configRevisionAt:(currentOperational.known?(currentOperational.updatedAt||configRevisionAt):configRevisionAt)
+        source:explicitOperationalChange?'desk':(currentOperationalKnown?(currentOperational.source||'desk'):'desk-safe-default'),
+        updatedAt:explicitOperationalChange?configRevisionAt:(currentOperationalKnown?(currentOperational.updatedAt||configRevisionAt):configRevisionAt)
       });
 
       S.cfg=nextCfg;
