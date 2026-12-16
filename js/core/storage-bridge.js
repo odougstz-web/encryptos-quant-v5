@@ -52,7 +52,10 @@ function firstFiniteTerminal(values) {
             try {
               const liveBot = JSON.parse(localStorage.getItem('eq5_paperbot_live_positions_v1') || 'null');
               const livePositions = Array.isArray(liveBot?.openPositions) ? liveBot.openPositions : [];
-              telegramIds = new Set(livePositions.map((p) => String(p && p.id || '')).filter(Boolean));
+              const liveJournal = Array.isArray(liveBot?.journal) ? liveBot.journal : [];
+              telegramIds = new Set(
+                livePositions.concat(liveJournal).map((p) => String(p && p.id || '')).filter(Boolean)
+              );
             } catch (_) {}
             __eqDeps.state.openPositions = saved.openPositions
               .filter((p) => !p || !p.id || !telegramIds.has(String(p.id)))

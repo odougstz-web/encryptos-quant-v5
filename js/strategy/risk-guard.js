@@ -118,7 +118,11 @@ function renderRiskAndPaperBot() {
                 <div class="text-[10px] text-[#8a8a95] mt-0.5">Ent:${(0, __eqDeps.fmtPrice)(entry)} · Live:${(0, __eqDeps.fmtPrice)(curP)} · Stop:${(0, __eqDeps.fmtPrice)(stop)} · Surf:${(0, __eqDeps.fmtPrice)(surf)}</div>
               </div>
               <div class="flex items-center gap-2">
-                <strong class="${pnlReady ? (0, __eqDeps.signedToneText)(uPnl, 80, 1, -1, -40) : 'text-[#8a8a95]'}">${pnlReady ? ((uPnl >= 0 ? '+' : '') + '
+                <strong class="${pnlReady ? (0, __eqDeps.signedToneText)(uPnl, 80, 1, -1, -40) : 'text-[#8a8a95]'}">${pnlReady ? ((uPnl >= 0 ? '+' : '') + '$' + uPnl.toFixed(2)) : 'PnL indisponível'}</strong>
+                <button type="button" onclick="window.closePaperPositionManual('${p.id}')" class="px-2.5 py-1 rounded-lg badge-bad text-[10px] font-bold">Fechar</button>
+              </div>
+            </div>
+          `;
         }).join('') : '<div class="text-xs text-[#8a8a95] bg-terminal-950 rounded-xl p-3 border border-terminal-800">Nenhuma posição aberta no Paper Bot.</div>';
       }
 
