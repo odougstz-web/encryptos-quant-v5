@@ -172,10 +172,19 @@
       const moveRef = Math.min(risk, Math.max(f.atr * 1.15, entry * 0.012) * 2.2);
 
       let activeStop = stop, hitBe = false, hitLiq1 = false, hitLiq2 = false, hitLiq3 = false, poolSwept = false;
+      let enteredMegaSurf = false;
       let peakFavPrice = dir === 1 ? f.high : f.low;
       let realizedPctWeighted = 0, remainingWeight = 1.0, outcome = 'OPEN', exitIdx = features.length - 1;
       let exitReason = 'HORIZON';
-      const horizon = Math.min(features.length, i + (isMegaRunner ? Math.max(cfg.maxHoldBars, 210) : cfg.maxHoldBars));
+      const barTimeA = Number(f.time);
+      const barTimeB = Number(features[i + 1]?.time);
+      const rawBarSeconds = Math.abs(barTimeB - barTimeA);
+      const barSeconds = rawBarSeconds > 1e12 ? rawBarSeconds / 1000 : (rawBarSeconds > 0 ? rawBarSeconds : 900);
+      const surfBarsForTimeLimit = Math.max(1, Math.ceil((Number(cfg.surfMaxHoldHours ?? 72) * 3600) / barSeconds));
+      const horizonBars = surfLadderMode
+        ? surfBarsForTimeLimit
+        : (isMegaRunner ? Math.max(cfg.maxHoldBars, 210) : cfg.maxHoldBars);
+      const horizon = Math.min(features.length, i + horizonBars);
 
       const pctMove = (price) => (((price - entry) * dir) / entry) * 100;
       const reached = (favP, lvl) => dir === 1 ? favP >= lvl : favP <= lvl;
@@ -192,6 +201,8 @@
         const advP = dir === 1 ? fut.low : fut.high;
         if ((favP - peakFavPrice) * dir > 0) peakFavPrice = favP;
         const favMoveR = ((favP - entry) * dir) / Math.max(1e-9, moveRef);
+        const favRoeAtPeak = (pctMove(favP) - Number(cfg.totalCostPct ?? 0.15)) * leverage;
+        if (surfLadderMode && favRoeAtPeak >= Number(cfg.surfMegaRoePct ?? 350)) enteredMegaSurf = true;
 
         // 1. Checagem prioritária de Stop / Break-Even / Escada
         if (dir === 1 ? advP <= activeStop : advP >= activeStop) {
@@ -219,7 +230,6 @@
           }
           if (!hitLiq2 && reached(favP, liq2)) {
             hitLiq2 = true;
-            poolSwept = true;
             const partialPct = Math.min(0.25, Number(cfg.surfPartialPct ?? 25) / 100);
             realizedPctWeighted += partialPct * pctMove(liq2);
             remainingWeight = Math.max(0, remainingWeight - partialPct);
@@ -265,7 +275,7 @@
             if ((lockProf - activeStop) * dir > 0) activeStop = lockProf;
           }
 
-          if (reached(favP, target * (dir === 1 ? 0.999 : 1.001))) poolSwept = true;
+          if (!surfLadderMode && reached(favP, target * (dir === 1 ? 0.999 : 1.001))) poolSwept = true;
 
           // Pivô estrutural de Tempo Superior (15m/1h) para segurar o trade sem violinar em ruído de 1m/5m
           const htfPivot = dir === 1
@@ -293,18 +303,30 @@
             if (surfLadderMode) {
               const wick = dir === 1 ? Number(fut.upperWickPct || 0) : Number(fut.lowerWickPct || 0);
               const tps = Number(fut.tpsJumpRatio || 1);
-              const wickHft = wick >= 0.42 && tps >= 1.6;
+              const wickHft = wick >= 0.42 && (tps >= 1.6 || Number(fut.trdLvl || 0) >= 3);
               const oiStopped = dir === 1
                 ? !(fut.newMoneyOiBull ?? fut.oiGreenBull)
                 : !fut.oiGreenBear;
               const lsrTrend = Number(fut.lsrTrend ?? fut.lsrTrend5m ?? 0);
               const rsiHot = Number(fut.rsi || 50);
               const retailClimax = dir === 1 ? (lsrTrend >= 0.45 && rsiHot >= 74) : (lsrTrend <= -0.45 && rsiHot <= 26);
-              const microLoss = Boolean(fut.microLoss1m || fut.microStructureLost1m);
+              const priorStructure = features.slice(Math.max(0, k - 3), k);
+              const localStructureLoss = priorStructure.length >= 3 && (
+                dir === 1
+                  ? fut.close < Math.min(...priorStructure.map((bar) => bar.low))
+                  : fut.close > Math.max(...priorStructure.map((bar) => bar.high))
+              );
+              const microLoss = Boolean(fut.microLoss1m || fut.microStructureLost1m || localStructureLoss);
               const exhaustionCount = [wickHft, oiStopped, retailClimax, microLoss].filter(Boolean).length;
               const fli = Number(fut.fliRatio);
               const fliVacuum = Number.isFinite(fli) && (dir === 1 ? fli < 0.75 : (1 / Math.max(0.05, fli)) < 0.75);
-              const inKillzone = poolSwept || (favMoveR >= 2.6 && (isVacuum || fliVacuum));
+              const poolLevels = dir === 1 ? (fut.poolsAbove || []) : (fut.poolsBelow || []);
+              const poolConsumed = poolLevels.some((level) => {
+                const price = Number(level);
+                if (!Number.isFinite(price) || price <= 0) return false;
+                return dir === 1 ? fut.high >= price * 0.999 : fut.low <= price * 1.001;
+              });
+              const inKillzone = poolConsumed || fliVacuum || (favMoveR >= 2.6 && (isVacuum || isInstExh));
               if (inKillzone && exhaustionCount >= Number(cfg.surfKillzoneExhaustionCount ?? 2)) {
                 realizedPctWeighted += remainingWeight * pctMove(fut.close);
                 remainingWeight = 0;
@@ -456,6 +478,9 @@
         setupTag,
         entry,
         stop,
+        surfPreset: surfLadderMode ? 'FRACTAL_MTF_ROOT_SURF' : surfMode,
+        surfStage: surfLadderMode ? (enteredMegaSurf ? 4 : (hitLiq2 ? 3 : (hitLiq1 ? 2 : (hitBe ? 1 : 0)))) : null,
+        partialStage: surfLadderMode ? (hitLiq2 ? 2 : (hitLiq1 ? 1 : 0)) : null,
         liq1,
         liq2,
         target,
