@@ -390,6 +390,7 @@
         netReturnPct: Number.isFinite(Number(rawOrder.stats.netReturnPct)) ? Number(rawOrder.stats.netReturnPct) : null
       } : null,
       signalMetrics: rawOrder?.signalMetrics && typeof rawOrder.signalMetrics === 'object' ? Object.assign({}, rawOrder.signalMetrics) : null,
+      signalAudit: rawOrder?.signalAudit && typeof rawOrder.signalAudit === 'object' ? JSON.parse(JSON.stringify(rawOrder.signalAudit)) : (rawOrder?.auditContext && typeof rawOrder.auditContext === 'object' ? JSON.parse(JSON.stringify(rawOrder.auditContext)) : null),
       signalReasons: Array.isArray(rawOrder?.reasons) ? rawOrder.reasons.slice(0, 12).map((reason) => String(reason)) : [],
       oiTrend: Number.isFinite(oiTrend) ? oiTrend : null,
       openedAt: Date.now(),
@@ -920,6 +921,7 @@
               </div>
               <div style="text-align:right">
                 <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-detail="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#172033;color:#93c5fd;font-weight:800;font-size:10px">Dossiê</button>
                 <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
               </div>
             </div>
@@ -929,6 +931,10 @@
     `;
 
     updateLiveRowsDom();
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => row.addEventListener('click', () => {
+      const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail'));
+      if (pos) openPositionDossier(pos);
+    }));
     document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
 
     const pullForm = () => {
