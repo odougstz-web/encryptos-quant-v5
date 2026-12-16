@@ -289,10 +289,18 @@ function mergeRuntimeConfig(cloudCfg) {
     if (typeof cloudCfg.onlyBinanceAlpha === 'boolean') m.onlyBinanceAlpha = cloudCfg.onlyBinanceAlpha;
     if (typeof cloudCfg.adaptiveLeverageEnabled === 'boolean') m.adaptiveLeverageEnabled = cloudCfg.adaptiveLeverageEnabled;
     if (typeof cloudCfg.enableExternalRootScanner === 'boolean') m.enableExternalRootScanner = cloudCfg.enableExternalRootScanner;
-    if (typeof cloudCfg.paused === 'boolean') m.paused = cloudCfg.paused;
-    else if (typeof cloudCfg.botActive === 'boolean') m.paused = !cloudCfg.botActive;
-    else if (typeof cloudCfg.enabled === 'boolean') m.paused = !cloudCfg.enabled;
   }
+
+  // Fail closed: without an explicit Desk operational flag, the worker must not open new entries.
+  // The precedence is identical to the browser Paper Bot: paused > enabled > botActive.
+  const operational = cloudCfg && cloudCfg.operational && typeof cloudCfg.operational === 'object'
+    ? cloudCfg.operational : cloudCfg;
+  let operationalEnabled = null;
+  if (operational && typeof operational.paused === 'boolean') operationalEnabled = !operational.paused;
+  else if (operational && typeof operational.enabled === 'boolean') operationalEnabled = operational.enabled;
+  else if (operational && typeof operational.botActive === 'boolean') operationalEnabled = operational.botActive;
+  const operationalStateKnown = operationalEnabled !== null;
+  m.paused = operationalStateKnown ? !operationalEnabled : true;
 
   const sharedSource = cloudCfg && cloudCfg.engineControl
     ? cloudCfg
@@ -304,6 +312,7 @@ function mergeRuntimeConfig(cloudCfg) {
   m.paused = Boolean(m.paused);
   m.botActive = !m.paused;
   m.enabled = !m.paused;
+  m.operationalStateKnown = operationalStateKnown;
   m.onlyAltsRoot = m.onlyAltsRoot !== false;
   m.onlyBinanceAlpha = Boolean(m.onlyBinanceAlpha);
   m.adaptiveLeverageEnabled = m.adaptiveLeverageEnabled !== false;
@@ -325,9 +334,10 @@ function mergeRuntimeConfig(cloudCfg) {
   m.beTriggerRoePct = clamp(Number(m.beTriggerRoePct) || 8, 0, 500);
   m.beAtrMult = clamp(Number(m.beAtrMult) || 0.95, 0.5, 2.0);
   m.maxHoldHours = clamp(m.maxHoldHours, 24, 168);
-  m.minBacktestTrades = Math.max(12, Number(m.minBacktestTrades) || 12);
+  m.minBacktestTrades = clamp(Number.isFinite(Number(m.minBacktestTrades)) ? Number(m.minBacktestTrades) : 12, 1, 500);
   m.minTakerRatio = clamp(Number(m.minTakerRatio) || 1.05, 0.5, 5.0);
-  m.minOiTrend = clamp(Number(m.minOiTrend) || 0.25, 0, 20);
+  m.minOiTrend = clamp(Number.isFinite(Number(m.minOiTrend)) ? Number(m.minOiTrend) : 0.25, 0, 20);
+  m.mlMinProb = clamp(Number.isFinite(Number(m.mlMinProb)) ? Number(m.mlMinProb) : 42, 0, 100);
   m.cooldownSec = Math.max(600, Number(m.cooldownMin || 45) * 60);
   m.beReentrySec = Math.max(180, Number(m.beReentryCooldownMin || 5) * 60);
   return m;
@@ -2647,7 +2657,7 @@ async function runCloudAlertCycle() {
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length) {
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
-    return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused };
+    return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
 
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
@@ -2959,6 +2969,7 @@ async function runCloudAlertCycle() {
     cycle,
     botActive: cfg.botActive,
     paused: cfg.paused,
+    operationalStateKnown: cfg.operationalStateKnown,
     candidatesCount: candidates.length,
     externalRootsCount: externalRoots.length,
     watchingCount: Object.keys(tgState.watching).length,
