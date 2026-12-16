@@ -1167,20 +1167,31 @@
       ts: Date.now()
     };
     lsSet(PENDING_ORDER_KEY, orderPayload);
+    var result = null;
     if (root && root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
-      root.EncryptosPaperTelegram.openPaperPosition(orderPayload, { manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName });
+      result = root.EncryptosPaperTelegram.openPaperPosition(orderPayload, { manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName });
     } else if (isManual && root && typeof root.checkPendingExternalOrder === 'function') {
-      root.checkPendingExternalOrder(true);
+      result = root.checkPendingExternalOrder(true);
     }
-    if (isManual) toast('🚀 ' + auditedItem.symbol + ' (' + auditedItem.chosenEngine.shortName + alphaTag + ') enviada ao Paper Bot!', 'ok');
+    if (isManual) toast(result && result.ok === false ? ('🛑 ' + (result.reason || 'Ordem recusada')) : ('🚀 ' + auditedItem.symbol + ' (' + auditedItem.chosenEngine.shortName + alphaTag + ') enviada ao Paper Bot!'), result && result.ok === false ? 'warn' : 'ok');
+    return result || { ok: false, reason: 'Paper Bot indisponível' };
   }
 
   function maybeAutoExecutePaper(auditedItem) {
     if (!auditedItem.readyToEnter) return;
     if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
-    if (Date.now() - (state.autoExecHistory[auditedItem.symbol] || 0) < 45 * 60 * 1000) return;
-    state.autoExecHistory[auditedItem.symbol] = Date.now();
-    dispatchToPaperBot(auditedItem, false);
+    var now = Date.now();
+    var history = state.autoExecHistory[auditedItem.symbol] || {};
+    if (history.openedAt && now - history.openedAt < 45 * 60 * 1000) return;
+    if (history.retryAfter && now < history.retryAfter) return;
+    var result = dispatchToPaperBot(auditedItem, false);
+    if (result && result.ok) {
+      state.autoExecHistory[auditedItem.symbol] = { openedAt: now, retryAfter: 0, positionId: result.position?.id || null };
+      toast('🤖 Auto-Paper abriu ' + auditedItem.symbol + ' · ' + auditedItem.tf, 'ok');
+    } else {
+      state.autoExecHistory[auditedItem.symbol] = { openedAt: 0, retryAfter: now + 60000, reason: result?.reason || 'abertura_recusada' };
+      toast('🛡️ Auto-Paper não abriu ' + auditedItem.symbol + ': ' + (result?.reason || 'motivo não informado'), 'warn');
+    }
   }
 
   function toggleCoinInC3(sym) {
