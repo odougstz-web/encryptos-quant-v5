@@ -744,12 +744,15 @@
     if (!cfg.autoFromPending4d) return;
     const ord = safeRead(PENDING_ORDER_KEY, null);
     if (!ord?.symbol || !ord?.ts || Number(ord.ts) <= Number(runtime.lastPendingTs || 0)) return;
+    if (Number(runtime.lastPendingAttemptTs) === Number(ord.ts) && Date.now() - Number(runtime.lastPendingAttemptAt || 0) < 30000) return;
     const ageMs = Date.now() - Number(ord.ts);
     if (!Number.isFinite(ageMs) || ageMs < -30000 || ageMs > 120000) {
       runtime.lastPendingTs = Number(ord.ts);
       saveAll();
       return;
     }
+    runtime.lastPendingAttemptTs = Number(ord.ts);
+    runtime.lastPendingAttemptAt = Date.now();
     const result = openPaperPosition(ord, { manual: false, source: 'Ponte Ativa Chart/Backtest' });
     if (result && result.ok) {
       runtime.lastPendingTs = Number(ord.ts);
@@ -757,6 +760,9 @@
       const banner = document.getElementById('pendingOrderBanner');
       if (banner) banner.classList.add('hidden');
     } else {
+      if (String(result?.reason || '').includes('já aberta')) runtime.lastPendingTs = Number(ord.ts);
+      saveAll();
+      notifyToast('🛡️ Ponte Ativa não abriu ' + ord.symbol + ': ' + (result?.reason || 'abertura recusada'), 'warn');
       root.dispatchEvent(new CustomEvent('eq5:paperbot-bridge-veto', { detail: { order: ord, reason: result?.reason || 'abertura_recusada' } }));
     }
   }
