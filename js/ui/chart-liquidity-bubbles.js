@@ -588,7 +588,7 @@
     var ctx = state.ctx;
     var activePoolPack = state.prefs.showPools && state.cloudSnap && state.cloudSnap.leveragePools ? state.cloudSnap.leveragePools : state.localPools;
     if (activePoolPack && Number(activePoolPack.maxContractLeverage) > 0) {
-      cv.title = 'Pools ESTIMADOS por OHLCV, OI, LSR e funding · alavancagem de referência: ' + Number(activePoolPack.maxContractLeverage) + 'x (' + String(activePoolPack.contractLeverageSource || 'HEURISTIC_FALLBACK') + ') · MMR estimado: ' + String(activePoolPack.mmrSource || 'ESTIMATED');
+      cv.title = 'Pools ESTIMADOS por OHLCV, OI, LSR e funding · alavancagem de referência (' + String(activePoolPack.contractLeverageScope || 'CROSS_EXCHANGE_REFERENCE') + '): ' + Number(activePoolPack.maxContractLeverage) + 'x (' + String(activePoolPack.contractLeverageSource || 'HEURISTIC_FALLBACK') + ') · MMR estimado: ' + String(activePoolPack.mmrSource || 'ESTIMATED') + ' · Livro Binance: top 100 níveis, diff sequence 100ms; RPI não visível.';
     } else {
       cv.title = 'Pools de liquidação ESTIMADOS; não representam posições privadas reais.';
     }
