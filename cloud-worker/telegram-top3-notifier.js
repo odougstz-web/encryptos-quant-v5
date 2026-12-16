@@ -2738,10 +2738,19 @@ async function runCloudAlertCycle() {
   // This is additive: System 1 remains untouched and Cloud retains its own bidirectional audit.
   let system1Pack = null;
   try {
+    const setToFlags = (set) => Object.fromEntries(Array.from(set || []).map((sym) => [String(sym).toUpperCase(), true]));
     system1Pack = System1Reference.evaluateSuperFunnel(stdCoins, {
       enabledBots: cfg.enabledBots,
       onlyBinanceAlpha: false,
-      c3Symbols: Array.from(c3Set || [])
+      btcRegime,
+      c3Symbols: Array.from(c3Set || []),
+      alphaRegistry: {
+        loaded: Boolean(ALPHA_REGISTRY.loaded),
+        officialBases: setToFlags(ALPHA_REGISTRY.officialBases),
+        perpOnlySyms: setToFlags(ALPHA_REGISTRY.perpOnlySyms),
+        alphaSubTypeSyms: setToFlags(ALPHA_REGISTRY.alphaSubTypeSyms),
+        onboardMap: Object.fromEntries(Array.from(ALPHA_REGISTRY.onboardMap || new Map()))
+      }
     });
   } catch (err) {
     log('SYSTEM1-REF-WARN', `Ciclo #${cycle}: Super Painel de referência indisponível: ${err.message}`);
