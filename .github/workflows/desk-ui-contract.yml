@@ -1,0 +1,33 @@
+name: Desk UI Contract
+
+on:
+  pull_request:
+    paths:
+      - 'desk.html'
+      - 'tests/desk-ui-contract.test.cjs'
+      - '.github/workflows/desk-ui-contract.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'desk.html'
+      - 'tests/desk-ui-contract.test.cjs'
+      - '.github/workflows/desk-ui-contract.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desk-ui-contract:
+    name: Validate desk UI contracts
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run desk UI contract tests
+        run: node --test tests/desk-ui-contract.test.cjs
