@@ -152,7 +152,7 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
         );
         const copyBtn = aside?.querySelector('button[title="Copy to clipboard"]') ||
           Array.from(aside?.querySelectorAll('button') || []).find((b) =>
-            /copy\\s*to\\s*clipboard/i.test(b.title || '') || /^copy(\\s+json)?$/i.test((b.innerText || '').trim())
+            /copy\s*to\s*clipboard/i.test(b.title || '') || /^copy(\s+json)?$/i.test((b.innerText || '').trim())
           );
         if (!copyBtn) return false;
         fire(copyBtn);
