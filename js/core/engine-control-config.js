@@ -372,6 +372,26 @@
     dispatchChanged('firebase');
     return getConfig();
   }
+  if (root && typeof root.addEventListener === 'function') {
+    root.addEventListener('storage', function (ev) {
+      if (!ev || !ev.key) return;
+      if (ev.key === STORAGE_KEY && ev.newValue) {
+        try {
+          current = normalize(JSON.parse(ev.newValue));
+          dispatchChanged('storage');
+        } catch (_) {}
+      } else if (ev.key === OPERATIONAL_STORAGE_KEY && ev.newValue) {
+        try {
+          var next = JSON.parse(ev.newValue);
+          if (next && typeof next.enabled === 'boolean') {
+            operationalState = copy(next);
+            dispatchChanged('storage');
+          }
+        } catch (_) {}
+      }
+    });
+  }
+
   async function refreshRemote() {
     try {
       if (typeof root === 'undefined' || typeof root.fetch !== 'function') return { ok: false, reason: 'fetch_indisponivel' };
