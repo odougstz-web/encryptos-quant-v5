@@ -3,6 +3,407 @@
   root.EncryptosParts = root.EncryptosParts || {};
   root.EncryptosParts.chartAnalysis2 = function (__eqDeps) {
 
+    const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
+    const DEFAULT_CLOUD_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+
+    function safeNum(v, dec = 4) {
+      const n = Number(v);
+      return Number.isFinite(n) ? Number(n.toFixed(dec)) : null;
+    }
+
+    function scalarLast(v) {
+      if (Array.isArray(v)) {
+        if (!v.length) return null;
+        const last = v[v.length - 1];
+        return safeNum(Array.isArray(last) ? last[last.length - 1] : last, 4);
+      }
+      return safeNum(v, 4);
+    }
+
+    function getCloudCfg() {
+      const base = { dbUrl: DEFAULT_CLOUD_URL, authSecret: '' };
+      try {
+        const saved = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
+        if (saved && typeof saved === 'object') {
+          const url = String(saved.dbUrl || DEFAULT_CLOUD_URL).trim().replace(/\/+$/, '');
+          return {
+            dbUrl: url.startsWith('http') ? url : DEFAULT_CLOUD_URL,
+            authSecret: String(saved.authSecret || '').trim()
+          };
+        }
+      } catch (_) {}
+      return base;
+    }
+
+    async function fetchFbNode(cfg, nodePath, timeoutMs = 4200) {
+      if (!cfg?.dbUrl) return null;
+      const clean = String(nodePath || '').replace(/^\/+/, '');
+      const authQ = cfg.authSecret ? `?auth=${encodeURIComponent(cfg.authSecret)}` : '';
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        const res = await fetch(`${cfg.dbUrl}/encryptos_v5/${clean}.json${authQ}`, {
+          cache: 'no-store',
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (_) {
+        return null;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    function extractBarSnapshot(f) {
+      if (!f || typeof f !== 'object') return null;
+      return {
+        timeSec: safeNum(f.time, 0),
+        timeIso: Number.isFinite(Number(f.time)) ? new Date(Number(f.time) * 1000).toISOString() : null,
+        open: safeNum(f.open, 6),
+        high: safeNum(f.high, 6),
+        low: safeNum(f.low, 6),
+        close: safeNum(f.close, 6),
+        rsi: safeNum(f.rsi, 2),
+        atr: safeNum(f.atr, 6),
+        distFromBaseAtr: safeNum(f.distFromBaseAtr, 2),
+        distFromTopAtr: safeNum(f.distFromTopAtr, 2),
+        exp: safeNum(f.exp, 2),
+        expBtc: safeNum(f.expBtc, 2),
+        ema: safeNum(f.ema, 2),
+        tpsNow: safeNum(f.tpsNow ?? f.effectiveTpsDisplay, 2),
+        tpsJumpRatio: safeNum(f.tpsJumpRatio, 2),
+        trdLvl: safeNum(f.trdLvl, 0),
+        hftIgnited: Boolean(f.hftIgnited),
+        takerBuyPct: safeNum(f.takerBuyPct, 2),
+        cvdImb4Pct: safeNum(f.cvdImb4Pct, 2),
+        cvdBullConfirmed: Boolean(f.cvdBullConfirmed),
+        cvdBearConfirmed: Boolean(f.cvdBearConfirmed),
+        oiNow: safeNum(f.oiNow, 2),
+        oiTrend: safeNum(f.oiTrend ?? f.oiChangePct, 2),
+        lsr: safeNum(f.lsr ?? f.lsrNow, 3),
+        lsrTrend: safeNum(f.lsrTrend, 2),
+        rangeLvl: safeNum(f.rangeLvl, 0),
+        macroRangeLvl: safeNum(f.macroRangeLvl, 0),
+        coilDurationBars: safeNum(f.coilDurationBars, 0),
+        inDecisionZone: Boolean(f.inDecisionZone),
+        inDeadMidBox: Boolean(f.inDeadMidBox),
+        boxHigh: safeNum(f.boxHigh, 6),
+        boxLow: safeNum(f.boxLow, 6),
+        boxBreakoutUp: Boolean(f.boxBreakoutUp),
+        boxSweepReclaimUp: Boolean(f.boxSweepReclaimUp),
+        rangeReleaseUp: Boolean(f.rangeReleaseUp),
+        upperWickPct: safeNum(f.upperWickPct !== undefined ? f.upperWickPct * 100 : null, 1),
+        lowerWickPct: safeNum(f.lowerWickPct !== undefined ? f.lowerWickPct * 100 : null, 1),
+        noBullRejectWick: f.noBullRejectWick !== undefined ? Boolean(f.noBullRejectWick) : null,
+        volRatio: safeNum(f.volRatio, 2),
+        btcRegimeOkBull: f.btcRegimeOkBull !== undefined ? Boolean(f.btcRegimeOkBull) : null,
+        corridorRR: safeNum(f.corridorRR, 2)
+      };
+    }
+
+    function extractEassetsSnapshot(coinObj) {
+      if (!coinObj || typeof coinObj !== 'object') return null;
+      return {
+        price: scalarLast(coinObj['price:1m'] ?? coinObj.price),
+        chg1D: scalarLast(coinObj['price_change:1D'] ?? coinObj.price_change_24h),
+        oi5m: scalarLast(coinObj['oi:5m'] ?? coinObj.oi),
+        oiTrend5m: scalarLast(coinObj['oi_trend:5m'] ?? coinObj.oi_trend),
+        oiTrend4h: scalarLast(coinObj['oi_trend:4h']),
+        lsr5m: scalarLast(coinObj['lsr:5m'] ?? coinObj.lsr),
+        lsrTrend5m: scalarLast(coinObj['lsr_trend:5m'] ?? coinObj.lsr_trend),
+        tps1m: scalarLast(coinObj['trades_second:1m'] ?? coinObj.trades_second),
+        tps5m: scalarLast(coinObj['trades_second:5m']),
+        tps30m: scalarLast(coinObj['trades_second:30m']),
+        tpsRatio: safeNum(coinObj.__tpsRatio, 2),
+        exp5m: scalarLast(coinObj['exp:5m']),
+        exp15m: scalarLast(coinObj['exp:15m']),
+        expBtc5m: scalarLast(coinObj['exp_btc:5m']),
+        expBtc15m: scalarLast(coinObj['exp_btc:15m']),
+        expBtc1h: scalarLast(coinObj['exp_btc:1h']),
+        rsi5m: scalarLast(coinObj['rsi:5m']),
+        rsi15m: scalarLast(coinObj['rsi:15m']),
+        range5m: scalarLast(coinObj['range_level:5m']),
+        range15m: scalarLast(coinObj['range_level:15m']),
+        range1h: scalarLast(coinObj['range_level:1h']),
+        range4h: scalarLast(coinObj['range_level:4h']),
+        stage: safeNum(coinObj.__stage, 0),
+        stageScore: safeNum(coinObj.__stageScore, 0)
+      };
+    }
+
+    function normalizeDecisionLogList(rawLog) {
+      if (!rawLog) return [];
+      const arr = Array.isArray(rawLog)
+        ? rawLog
+        : (Array.isArray(rawLog.entries)
+          ? rawLog.entries
+          : (Array.isArray(rawLog.items)
+            ? rawLog.items
+            : (typeof rawLog === 'object' ? Object.values(rawLog) : [])));
+      return arr.filter((x) => x && typeof x === 'object');
+    }
+
+    function openIosSafeCopyModal(title, payloadText, fileName) {
+      let modal = document.getElementById('eq-sync-copy-modal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'eq-sync-copy-modal';
+        modal.className = 'fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4 font-mono';
+        modal.addEventListener('click', (ev) => {
+          if (ev.target === modal) modal.classList.add('hidden');
+        });
+        document.body.appendChild(modal);
+      }
+
+      modal.innerHTML = `
+        <div class="w-full max-w-2xl bg-[#0c0c0e] border border-[#32323b] rounded-t-3xl sm:rounded-2xl p-4 space-y-3 shadow-2xl text-[#f4f4f5] pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div class="flex items-center justify-between gap-2 border-b border-[#232329] pb-2">
+            <strong class="text-xs sm:text-sm text-white truncate">${(0, __eqDeps.escapeHtml)(title)}</strong>
+            <button id="eq-sync-copy-close" type="button" class="w-8 h-8 rounded-xl bg-[#141418] text-[#8a8a95] hover:text-white font-bold text-xs">✕</button>
+          </div>
+          <textarea id="eq-sync-copy-ta" readonly rows="11"
+            class="w-full rounded-xl bg-[#050506] border border-[#232329] p-2.5 text-[16px] sm:text-[11px] leading-relaxed text-[#e4e4e7] outline-none select-text"></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button id="eq-sync-copy-dl" type="button" class="px-3 py-2.5 rounded-xl bg-[#141418] hover:bg-[#232329] border border-[#32323b] text-[#d4d4d8] font-bold text-xs">
+              ⬇️ Baixar .JSON
+            </button>
+            <button id="eq-sync-copy-now" type="button" class="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold text-xs shadow-lg active:scale-95 transition">
+              📋 Copiar Tudo Agora
+            </button>
+          </div>
+        </div>
+      `;
+
+      const ta = document.getElementById('eq-sync-copy-ta');
+      if (ta) ta.value = payloadText;
+      modal.classList.remove('hidden');
+
+      document.getElementById('eq-sync-copy-close')?.addEventListener('click', () => modal.classList.add('hidden'));
+
+      document.getElementById('eq-sync-copy-now')?.addEventListener('click', () => {
+        let copied = false;
+        try {
+          if (ta) {
+            ta.focus();
+            ta.select();
+            ta.setSelectionRange(0, ta.value.length);
+            copied = document.execCommand('copy');
+          }
+        } catch (_) {}
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(payloadText).then(() => {
+            (0, __eqDeps.showToast)('✅ Raio-X copiado! Cole no chat para analisarmos.', 'ok');
+            modal.classList.add('hidden');
+          }).catch(() => {
+            if (copied) {
+              (0, __eqDeps.showToast)('✅ Raio-X copiado! Cole no chat para analisarmos.', 'ok');
+              modal.classList.add('hidden');
+            } else {
+              (0, __eqDeps.showToast)('Selecione o texto acima e toque em Copiar.', 'info');
+            }
+          });
+        } else if (copied) {
+          (0, __eqDeps.showToast)('✅ Raio-X copiado! Cole no chat para analisarmos.', 'ok');
+          modal.classList.add('hidden');
+        }
+      });
+
+      document.getElementById('eq-sync-copy-dl')?.addEventListener('click', () => {
+        const blob = new Blob([payloadText], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName || 'encryptos_chart_sync.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1200);
+      });
+    }
+
+    async function copyChartSyncDiagnostics() {
+      const sym = String(__eqDeps.STATE.symbol || 'BTCUSDT').toUpperCase();
+      const tf = String(__eqDeps.STATE.tf || '15m').toLowerCase();
+      const eng = window.EncryptosBacktestEngine;
+      const cur = __eqDeps.STATE.aiCurrent || {};
+      const st = __eqDeps.STATE.aiStats || {};
+      const plan = cur.livePlan || cur.tacticalPlan || null;
+      const currentStrat = (__eqDeps.STATE.aiStrategies || []).find((s) => s.id === __eqDeps.STATE.aiSelectedStratId)
+        || __eqDeps.STATE.aiOptResult?.best
+        || null;
+      const feats = Array.isArray(__eqDeps.STATE.aiOptResult?.features) ? __eqDeps.STATE.aiOptResult.features : [];
+      const closedBar = feats.length >= 2 ? extractBarSnapshot(feats[feats.length - 2]) : null;
+      const openBar = feats.length >= 1 ? extractBarSnapshot(feats[feats.length - 1]) : null;
+
+      (0, __eqDeps.showToast)(`⏳ Cruzando Gráfico × Bot Nuvem para ${sym}...`, 'info');
+
+      const cfg = getCloudCfg();
+      const [radarNode, decisionLogNode, tgStateNode, mlBrainNode] = await Promise.all([
+        fetchFbNode(cfg, 'desk_live_radar'),
+        fetchFbNode(cfg, 'bot_decision_log'),
+        fetchFbNode(cfg, 'telegram_cloud_state'),
+        fetchFbNode(cfg, 'ml_brain_live')
+      ]);
+
+      const radarQueue = Array.isArray(radarNode?.scannedQueue) ? radarNode.scannedQueue : [];
+      const radarCoin = radarQueue.find((x) => String(x?.symbol || x?.s || '').toUpperCase() === sym) || null;
+      const logList = normalizeDecisionLogList(decisionLogNode);
+      const coinBlackboxLogs = logList
+        .filter((x) => String(x.symbol || x.sym || x.s || '').toUpperCase() === sym)
+        .slice(-8);
+
+      const tgWatching = tgStateNode?.watching?.[sym] || null;
+      const tgCooldownSec = tgStateNode?.cooldownBySym?.[sym] || null;
+      const tgHistoryCoin = (Array.isArray(tgStateNode?.history) ? tgStateNode.history : [])
+        .filter((h) => String(h?.symbol || '').toUpperCase() === sym)
+        .slice(-3);
+
+      const easRaw = __eqDeps.STATE.eassetsMap?.[sym]
+        || window.EncryptosCloudSync?.getCoinSnapshot?.(sym)
+        || null;
+
+      const reasonsList = Array.isArray(cur.reasons) ? cur.reasons : [];
+      const detectedVetos = [];
+      if (Array.isArray(cur.vetoReasons)) detectedVetos.push(...cur.vetoReasons);
+      if (Array.isArray(cur.vetoes)) detectedVetos.push(...cur.vetoes);
+      if (cur.blockedBy) detectedVetos.push(String(cur.blockedBy));
+      for (const r of reasonsList) {
+        if (/veto|bloq|recus|falh|meio da caixa|exaust|abaixo|negativ|curto|sem entrada|trap/i.test(String(r))) {
+          detectedVetos.push(String(r));
+        }
+      }
+
+      const syncAlerts = [];
+      const botTf = radarNode?.activeConfig?.engineTf ? String(radarNode.activeConfig.engineTf).toLowerCase() : null;
+      if (botTf && botTf !== tf) {
+        syncAlerts.push(`TF divergente: Gráfico em ${tf.toUpperCase()} vs Bot Nuvem em ${botTf.toUpperCase()}`);
+      }
+      const chartEngVer = String(eng?.VERSION || 'N/A');
+      const botEngVer = radarNode?.engineInfo?.version ? String(radarNode.engineInfo.version) : null;
+      if (botEngVer && chartEngVer !== 'N/A' && botEngVer !== chartEngVer) {
+        syncAlerts.push(`Versão Engine divergente: Gráfico v${chartEngVer} vs Bot Nuvem v${botEngVer}`);
+      }
+      if (!radarCoin && !tgWatching) {
+        syncAlerts.push(`${sym} não está na fila ativa (Top ${radarQueue.length || 0}) do desk_live_radar neste ciclo`);
+      } else if (radarCoin) {
+        const botVeto = radarCoin.vetoReason || radarCoin.veto || radarCoin.reason || null;
+        if (cur.directTrigger && botVeto) {
+          syncAlerts.push(`DIVERGÊNCIA: Gráfico deu GATILHO AO VIVO mas Bot Nuvem vetou (${botVeto})`);
+        } else if (!cur.directTrigger && !botVeto && /SIGNAL|OPEN|ENTRY|BUY|SELL/i.test(String(radarCoin.status || ''))) {
+          syncAlerts.push(`DIVERGÊNCIA: Bot Nuvem liberou (${radarCoin.status}) mas Gráfico está aguardando/vetado`);
+        }
+      }
+      if (closedBar && (closedBar.tpsJumpRatio === 1 || closedBar.expBtc === 0 || closedBar.oiTrend === null)) {
+        syncAlerts.push('Atenção dados na vela fechada: TPS=1.00x, EXP_BTC=0 ou OI ausente (verificar fallback Perp-Only)');
+      }
+
+      const recentSignals = (__eqDeps.STATE.aiSignals || []).slice(-6).map((sg) => ({
+        timeSec: safeNum(sg.entryTime ?? sg.time, 0),
+        side: sg.side || null,
+        entry: safeNum(sg.entryPrice ?? sg.entry, 6),
+        stop: safeNum(sg.stopPrice ?? sg.stop, 6),
+        exit: safeNum(sg.exitPrice, 6),
+        netPct: safeNum(sg.netPct ?? sg.roePct, 2),
+        mfePct: safeNum(sg.mfePct, 2),
+        maePct: safeNum(sg.maePct, 2),
+        exitReason: sg.exitReason || sg.reason || null
+      }));
+
+      const report = {
+        schema: 'encryptos.chart.sync_audit.v1',
+        exportedAt: new Date().toISOString(),
+        symbol: sym,
+        tf,
+        chartEngine: {
+          version: chartEngVer,
+          mode: __eqDeps.STATE.aiMode,
+          config: {
+            leverage: __eqDeps.STATE.aiLeverage,
+            stopMode: __eqDeps.STATE.aiStopMode,
+            stopFixedPct: __eqDeps.STATE.aiStopFixedPct,
+            beTriggerPct: __eqDeps.STATE.aiBeTriggerPct
+          },
+          selectedStrategy: currentStrat ? {
+            id: currentStrat.id,
+            ruleId: currentStrat.strategy?.ruleId || null,
+            name: currentStrat.strategy?.name || null,
+            riskPid: currentStrat.strategy?.riskPid || null,
+            stopLabel: currentStrat.strategy?.stopLabel || null
+          } : null,
+          backtestStats: {
+            totalExec: safeNum(st.totalExec, 0),
+            winRate: safeNum(st.winRate, 1),
+            netReturnPct: safeNum(st.netReturnPct, 2),
+            oosNetPct: safeNum(st.oosNetPct, 2),
+            profitFactor: safeNum(st.profitFactor, 2),
+            maxWavePct: safeNum(st.maxWavePct, 2),
+            maxDrawdownPct: safeNum(st.maxDrawdownPct, 2)
+          },
+          liveVerdict: {
+            wouldEnterNow: Boolean(cur.directTrigger),
+            statusLabel: cur.directTrigger ? 'GATILHO_AO_VIVO' : (cur.decisionZone?.label || 'AGUARDANDO_OU_VETADO'),
+            side: cur.side || plan?.side || null,
+            scoreLong: safeNum(cur.scoreLong, 1),
+            scoreShort: safeNum(cur.scoreShort, 1),
+            sixPillarsCount: safeNum(cur.sixPillarsCount, 0),
+            mlProbPct: safeNum(cur.mlProb ?? cur.realMlProb, 1),
+            decisionZone: cur.decisionZone || null,
+            detectedVetos: Array.from(new Set(detectedVetos)),
+            reasons: reasonsList
+          },
+          plan: plan ? {
+            side: plan.side,
+            entry: safeNum(plan.entry, 6),
+            stop: safeNum(plan.stop, 6),
+            stopLabel: plan.stopLabel || null,
+            liq1: safeNum(plan.liq1, 6),
+            liq2: safeNum(plan.liq2, 6),
+            target: safeNum(plan.target, 6)
+          } : null,
+          lastClosedBar: closedBar,
+          currentOpenBar: openBar,
+          recentSignals
+        },
+        eassetsSnapshot: extractEassetsSnapshot(easRaw),
+        cloudBotSync: {
+          radarTsIso: radarNode?.ts ? new Date(Number(radarNode.ts)).toISOString() : null,
+          botActive: radarNode?.botActive ?? null,
+          botEngineInfo: radarNode?.engineInfo || null,
+          botActiveConfig: radarNode?.activeConfig || null,
+          btcRegime: radarNode?.btcRegime || null,
+          radarCoinEntry: radarCoin,
+          watchingPosition: tgWatching,
+          cooldownUntilSec: tgCooldownSec,
+          recentBotHistory: tgHistoryCoin,
+          blackboxDecisionsForCoin: coinBlackboxLogs,
+          mlBrainLive: mlBrainNode ? {
+            version: mlBrainNode.version || null,
+            trainedIso: mlBrainNode.trainedIso || null,
+            totalSamplesInDb: safeNum(mlBrainNode.totalSamplesInDb, 0),
+            mlOosWinRatePct: safeNum(mlBrainNode.winModel?.mlOosWinRatePct, 1),
+            oosLiftPct: safeNum(mlBrainNode.winModel?.oosLiftPct, 1)
+          } : null
+        },
+        syncAlerts
+      };
+
+      const jsonText = JSON.stringify(report, null, 2);
+      const fname = `sync_chart_${sym}_${tf}_${Date.now()}.json`;
+
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(jsonText);
+          const alertNote = syncAlerts.length ? ` (${syncAlerts.length} alerta(s) de sincronia)` : ' (sem alertas)';
+          (0, __eqDeps.showToast)(`📋 Raio-X ${sym} copiado${alertNote}! Cole no chat.`, 'ok');
+          return;
+        } catch (_) {
+          // Safari iOS frequentemente bloqueia writeText após await fetch; abre modal 1-toque seguro
+        }
+      }
+      openIosSafeCopyModal(`📋 Raio-X Sincronia — ${sym} (${tf.toUpperCase()})`, jsonText, fname);
+    }
+
     function renderAiSidebar() {
       const box = document.getElementById('side-panel-ai');
       if (!box) return;
@@ -160,6 +561,10 @@
               🌐 Fixar Mestre
             </button>
           </div>
+
+          <button type="button" id="btn-ai-copy-sync" class="w-full py-2 px-2.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-[#00ff88]/45 text-[#00ff88] font-extrabold text-[10.5px] active:scale-[0.99] transition">
+            📋 Copiar Raio-X Sincronia (Entradas &amp; Vetos)
+          </button>
         </div>
 
         ${plan ? `
@@ -181,8 +586,13 @@
           </div>
         ` : ''}
 
-        <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3 space-y-1 text-[10px]">
-          <div class="font-bold text-[#8a8a95] uppercase">Evidências na Vela Atual (v${(0, __eqDeps.escapeHtml)(String(engVer))})</div>
+        <div class="bg-terminal-950 border border-terminal-800 rounded-2xl p-3 space-y-1.5 text-[10px]">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-[#8a8a95] uppercase">Evidências na Vela Atual (v${(0, __eqDeps.escapeHtml)(String(engVer))})</span>
+            <button type="button" id="btn-ai-copy-evid" class="px-2 py-0.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#e4e4e7] font-bold text-[9.5px]">
+              📋 Copiar
+            </button>
+          </div>
           ${(cur.reasons || []).map((r) => `<div class="text-[#e4e4e7]">• ${(0, __eqDeps.escapeHtml)(r)}</div>`).join('')}
         </div>
       `;
@@ -249,7 +659,13 @@
           stats: currentStrat.stats,
           customName: `⭐ ${__eqDeps.STATE.symbol.replace('USDT', '')} (${__eqDeps.STATE.tf}) · ${currentStrat.strategy.stopLabel}`
         });
-        (0, __eqDeps.showToast)(`🌐 Estratégia replicada como Mestre em todo o Painel!`, 'ok');
+        (0, __eqDeps.showToast)('🌐 Estratégia replicada como Mestre em todo o Painel!', 'ok');
+      });
+      document.getElementById('btn-ai-copy-sync')?.addEventListener('click', () => {
+        copyChartSyncDiagnostics();
+      });
+      document.getElementById('btn-ai-copy-evid')?.addEventListener('click', () => {
+        copyChartSyncDiagnostics();
       });
       document.getElementById('btn-ai-send-order')?.addEventListener('click', () => {
         const eng = window.EncryptosBacktestEngine;
@@ -271,6 +687,6 @@
       });
     }
 
-    return { renderAiSidebar };
+    return { renderAiSidebar, copyChartSyncDiagnostics };
   };
 })(window);
