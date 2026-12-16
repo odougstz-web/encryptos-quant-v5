@@ -418,9 +418,9 @@
 
     var cloud = root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getConfig === 'function'
       ? root.EncryptosCloudSync.getConfig() : {};
-    var url = String(cloud.dbUrl || cloud.url || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\\/+$/, '');
+    var url = String(cloud.dbUrl || cloud.url || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\/+$/, '');
     var secret = String(cloud.authSecret || cloud.secret || cloud.auth || '').trim();
-    if (!/^https:\\/\\/[a-z0-9.-]+(firebaseio\\.com|firebasedatabase\\.app)$/i.test(url)) {
+    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)$/i.test(url)) {
       return { ok: false, reason: 'firebase_url_invalida' };
     }
 
