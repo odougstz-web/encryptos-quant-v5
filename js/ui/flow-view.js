@@ -38,6 +38,30 @@ function scheduleFlowDraw() {
       });
     }
 
+function alignFlowPointsToCandles(points, candles, tfSeconds) {
+      const rows = Array.isArray(points) ? points : [];
+      const bars = Array.isArray(candles) ? candles : [];
+      if (!rows.length || !bars.length) return [];
+      const inferredTf = bars.length > 1 ? Number(bars[bars.length - 1].time) - Number(bars[bars.length - 2].time) : 0;
+      const period = Number(tfSeconds) > 0 ? Number(tfSeconds) : (inferredTf > 0 ? inferredTf : 900);
+      const out = [];
+      let cursor = 0;
+      for (const point of rows) {
+        const time = Number(point && point.time);
+        const value = Number(point && point.value);
+        if (!Number.isFinite(time) || !Number.isFinite(value) || time < Number(bars[0].time)) continue;
+        // Bind each sample to the candle that was open at its event timestamp.
+        // Samples after the last candle timestamp stay on the current bar only while it is open.
+        while (cursor + 1 < bars.length && Number(bars[cursor + 1].time) <= time) cursor++;
+        const barTime = Number(bars[cursor].time);
+        if (!Number.isFinite(barTime) || time < barTime || time >= barTime + period) continue;
+        out.push({ time: barTime, value, sourceTime: time });
+      }
+      const deduped = new Map();
+      out.forEach((row) => deduped.set(row.time, row));
+      return Array.from(deduped.values()).sort((x, y) => x.time - y.time);
+    }
+
 function drawFlowCanvas() {
       const wrap = __eqDeps.DOM.flowWrap || document.getElementById('flow-panel-wrap');
       const canvasBox = __eqDeps.DOM.flowCanvasBox || document.getElementById('flow-canvas-box');
@@ -49,12 +73,14 @@ function drawFlowCanvas() {
       wrap.classList.toggle('hidden', !visible);
       if (!visible) return;
 
+      const oiPoints = __eqDeps.STATE.oiPoints || [];
+      const lsrPoints = __eqDeps.STATE.lsrPoints || [];
       if (diagEl) {
-        if (__eqDeps.STATE.oiPoints.length >= 4 && __eqDeps.STATE.lsrPoints.length >= 4) {
-          const oiNow = __eqDeps.STATE.oiPoints[__eqDeps.STATE.oiPoints.length - 1].value;
-          const oiOld = __eqDeps.STATE.oiPoints[__eqDeps.STATE.oiPoints.length - 4].value;
-          const lsrNow = __eqDeps.STATE.lsrPoints[__eqDeps.STATE.lsrPoints.length - 1].value;
-          const lsrOld = __eqDeps.STATE.lsrPoints[__eqDeps.STATE.lsrPoints.length - 4].value;
+        if (oiPoints.length >= 2 && lsrPoints.length >= 2) {
+          const oiNow = oiPoints[oiPoints.length - 1].value;
+          const oiOld = oiPoints[Math.max(0, oiPoints.length - 4)].value;
+          const lsrNow = lsrPoints[lsrPoints.length - 1].value;
+          const lsrOld = lsrPoints[Math.max(0, lsrPoints.length - 4)].value;
           const oiChg = ((oiNow - oiOld) / Math.max(1e-9, oiOld)) * 100;
           const lsrChg = lsrNow - lsrOld;
           if (oiChg > 0.04 && lsrChg < -0.01) {
@@ -69,7 +95,7 @@ function drawFlowCanvas() {
           }
         } else {
           diagEl.className = 'font-semibold text-[#8a8a95] truncate';
-          diagEl.textContent = `${__eqDeps.STATE.symbol}: Fluxo de Volume Ativo`;
+          diagEl.textContent = `${__eqDeps.STATE.symbol}: aguardando amostras OI/LSR`;
         }
       }
 
@@ -96,58 +122,74 @@ function drawFlowCanvas() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      const c = __eqDeps.STATE.candles.slice(-80);
-      if (c.length < 5) return;
+      const candles = __eqDeps.STATE.candles || [];
+      const chart = __eqDeps.STATE.chart;
+      if (!chart || !candles.length) return;
+      const timeScale = chart.timeScale();
+      const coords = candles.map((bar) => ({
+        time: bar.time,
+        x: timeScale.timeToCoordinate(bar.time),
+        volume: Number(bar.volume) || 0,
+        up: bar.close >= bar.open
+      })).filter((row) => row.x !== null && Number.isFinite(row.x))
+        .filter((row) => row.x >= -20 && row.x <= w + 20);
+      if (!coords.length) return;
 
       let maxVol = 1;
-      for (let i = 0; i < c.length; i++) if ((c[i].volume || 0) > maxVol) maxVol = c[i].volume;
-      const stepX = w / c.length;
-      const barW = Math.max(1.5, stepX - 2);
-
-      ctx.fillStyle = 'rgba(161, 161, 170, 0.24)';
-      ctx.beginPath();
-      for (let i = 0; i < c.length; i++) {
-        if (c[i].close >= c[i].open) {
-          const bh = ((c[i].volume || 0) / maxVol) * (h * 0.46);
-          ctx.rect(i * stepX + 1, h - bh, barW, bh);
-        }
+      coords.forEach((row) => { if (row.volume > maxVol) maxVol = row.volume; });
+      ctx.fillStyle = 'rgba(161, 161, 170, 0.22)';
+      for (let i = 0; i < coords.length; i++) {
+        const row = coords[i];
+        const nextX = i + 1 < coords.length ? coords[i + 1].x : row.x + (i > 0 ? row.x - coords[i - 1].x : 5);
+        const prevX = i > 0 ? coords[i - 1].x : row.x - (nextX - row.x);
+        const barW = Math.max(1, Math.min(12, Math.abs(nextX - prevX) * 0.48));
+        const bh = (row.volume / maxVol) * (h * 0.42);
+        ctx.fillStyle = row.up ? 'rgba(34, 197, 94, 0.24)' : 'rgba(255, 30, 66, 0.20)';
+        ctx.fillRect(row.x - barW / 2, h - bh, barW, bh);
       }
-      ctx.fill();
 
-      ctx.fillStyle = 'rgba(113, 113, 122, 0.16)';
-      ctx.beginPath();
-      for (let i = 0; i < c.length; i++) {
-        if (c[i].close < c[i].open) {
-          const bh = ((c[i].volume || 0) / maxVol) * (h * 0.46);
-          ctx.rect(i * stepX + 1, h - bh, barW, bh);
-        }
-      }
-      ctx.fill();
+      const drawTimedSeries = (source, color) => {
+        const aligned = alignFlowPointsToCandles(source, candles);
+        const visibleRows = aligned.map((row) => ({
+          x: timeScale.timeToCoordinate(row.time),
+          value: row.value,
+          time: row.time
+        })).filter((row) => row.x !== null && Number.isFinite(row.x) && row.x >= -24 && row.x <= w + 24);
+        if (!visibleRows.length) return;
 
-      const drawNormLine = (pts, color) => {
-        if (!pts || pts.length < 3) return;
-        const slice = pts.slice(-80);
         let minV = Infinity, maxV = -Infinity;
-        for (let i = 0; i < slice.length; i++) {
-          if (slice[i].value < minV) minV = slice[i].value;
-          if (slice[i].value > maxV) maxV = slice[i].value;
-        }
+        visibleRows.forEach((row) => { minV = Math.min(minV, row.value); maxV = Math.max(maxV, row.value); });
         const span = Math.max(1e-9, maxV - minV);
+        const yOf = (value) => 5 + (1 - (value - minV) / span) * (h - 10);
+        if (visibleRows.length === 1) {
+          const only = visibleRows[0];
+          ctx.beginPath();
+          ctx.arc(only.x, yOf(only.value), 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+          return;
+        }
         ctx.beginPath();
-        for (let i = 0; i < slice.length; i++) {
-          const px = (i / (slice.length - 1)) * (w - 8) + 4;
-          const py = 5 + (1 - (slice[i].value - minV) / span) * (h - 10);
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        for (let i = 0; i < visibleRows.length; i++) {
+          const row = visibleRows[i];
+          if (i === 0) ctx.moveTo(row.x, yOf(row.value));
+          else {
+            const prev = visibleRows[i - 1];
+            ctx.lineTo(row.x, yOf(prev.value));
+            ctx.lineTo(row.x, yOf(row.value));
+          }
         }
         ctx.strokeStyle = color;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.7;
+        ctx.lineJoin = 'round';
         ctx.stroke();
       };
 
-      drawNormLine(__eqDeps.STATE.oiPoints, '#00ff88');
-      drawNormLine(__eqDeps.STATE.lsrPoints, '#ff1e42');
+      // OI/LSR use their real exchange timestamps and snap to the first candle at/after
+      // the observation timestamp; zoom, scroll and timeframe share the candle time scale.
+      drawTimedSeries(oiPoints, '#00ff88');
+      drawTimedSeries(lsrPoints, '#ff1e42');
     }
-
-    return { renderAiPriceLines, updateSubPanesReadoutAtTime, scheduleFlowDraw, drawFlowCanvas };
+    return { renderAiPriceLines, updateSubPanesReadoutAtTime, scheduleFlowDraw, drawFlowCanvas, alignFlowPointsToCandles };
   };
 })(window);

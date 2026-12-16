@@ -19,6 +19,7 @@
       get checkBtcRelativeStrength() { return checkBtcRelativeStrength; }, set checkBtcRelativeStrength(value) { checkBtcRelativeStrength = value; },
       get clearAiPriceLines() { return clearAiPriceLines; }, set clearAiPriceLines(value) { clearAiPriceLines = value; },
       get closeSidebarPanel() { return closeSidebarPanel; }, set closeSidebarPanel(value) { closeSidebarPanel = value; },
+      get connectLiveLiquidityDepth() { return connectLiveLiquidityDepth; }, set connectLiveLiquidityDepth(value) { connectLiveLiquidityDepth = value; },
       get computeCandleIndicatorSeries() { return computeCandleIndicatorSeries; }, set computeCandleIndicatorSeries(value) { computeCandleIndicatorSeries = value; },
       get computeTimelineFlipMarkers() { return computeTimelineFlipMarkers; }, set computeTimelineFlipMarkers(value) { computeTimelineFlipMarkers = value; },
       get connectLiveKlineWs() { return connectLiveKlineWs; }, set connectLiveKlineWs(value) { connectLiveKlineWs = value; },
@@ -101,7 +102,7 @@
     let { installInlineFallbackEngine } = window.EncryptosParts.chartFallbackEngine(__chartDeps);
     let { isFreshEngineLoaded, ensureBacktestEngine, mapKline, calcEma, renderEmaOverlay, updateOhlcLegend, updateHeaderPrice } = window.EncryptosParts.chartIndicators(__chartDeps);
     let { syncChartDimensionsNow, scheduleChartResize, initChart } = window.EncryptosParts.chartSetup(__chartDeps);
-    let { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw } = window.EncryptosParts.liquidityBook(__chartDeps);
+    let { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth } = window.EncryptosParts.liquidityBook(__chartDeps);
     let { drawHeatmapOverlay, renderWallsSidebar, renderLiquidityOverlay } = window.EncryptosParts.liquidityView(__chartDeps);
     let { detectEqhEql, renderWyckoffOverlay } = window.EncryptosParts.wyckoffOverlay(__chartDeps);
     let { computeTimelineFlipMarkers, applyChartMarkers, clearAiPriceLines, plotCustomPlanLines } = window.EncryptosParts.chartMarkers(__chartDeps);

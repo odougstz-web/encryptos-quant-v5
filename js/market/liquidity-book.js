@@ -3,6 +3,14 @@
   root.EncryptosParts = root.EncryptosParts || {};
   root.EncryptosParts.liquidityBook = function (__eqDeps) {
 
+let depthSocket = null;
+let depthSymbol = '';
+let depthReconnectTimer = null;
+let depthReconnectAttempts = 0;
+let depthRenderRaf = 0;
+let lastDepthSidebarRenderTs = 0;
+let depthVisibilityBound = false;
+
 async function fetchMultiExchangeLiquidity(sym, refPrice, signal) {
       const base = sym.replace(/(USDT|USDC)$/, '');
       const [binPerp, binSpot, bybit, okx] = await Promise.all([
@@ -35,10 +43,10 @@ async function fetchMultiExchangeLiquidity(sym, refPrice, signal) {
         }
       };
 
-      if (binPerp) { ingest(binPerp.asks, 'ASK', 'PERP'); ingest(binPerp.bids, 'BID', 'PERP'); }
-      if (binSpot) { ingest(binSpot.asks, 'ASK', 'SPOT'); ingest(binSpot.bids, 'BID', 'SPOT'); }
-      if (bybit?.result) { ingest(bybit.result.a, 'ASK', 'PERP'); ingest(bybit.result.b, 'BID', 'PERP'); }
-      if (okx?.data?.[0]) { ingest(okx.data[0].asks, 'ASK', 'PERP'); ingest(okx.data[0].bids, 'BID', 'PERP'); }
+      if (binPerp) { ingest(binPerp.asks, 'ASK', 'BINANCE_PERP'); ingest(binPerp.bids, 'BID', 'BINANCE_PERP'); }
+      if (binSpot) { ingest(binSpot.asks, 'ASK', 'BINANCE_SPOT'); ingest(binSpot.bids, 'BID', 'BINANCE_SPOT'); }
+      if (bybit?.result) { ingest(bybit.result.a, 'ASK', 'BYBIT_PERP'); ingest(bybit.result.b, 'BID', 'BYBIT_PERP'); }
+      if (okx?.data?.[0]) { ingest(okx.data[0].asks, 'ASK', 'OKX_PERP'); ingest(okx.data[0].bids, 'BID', 'OKX_PERP'); }
 
       const all = [];
       buckets.forEach((b) => {
@@ -83,6 +91,129 @@ function rebuildSortedWallsCache() {
       return filtered;
     }
 
+
+function aggregateDepthWalls(levels, side, refPrice) {
+      if (!Array.isArray(levels) || !(refPrice > 0)) return [];
+      // Keep the exchange's actual level prices instead of coarsely binning them by %.
+      // This preserves the exact price coordinate of each visible L2 wall.
+      const levelsByPrice = new Map();
+      for (let i = 0; i < levels.length; i++) {
+        const row = levels[i];
+        const price = Number(Array.isArray(row) ? row[0] : row && row.p);
+        const qty = Number(Array.isArray(row) ? row[1] : row && row.q);
+        if (!(price > 0) || !(qty > 0) || price < refPrice * 0.55 || price > refPrice * 1.45) continue;
+        const usd = price * qty;
+        if (usd < 1500) continue;
+        const key = price.toPrecision(14);
+        const level = levelsByPrice.get(key) || { price, usd: 0 };
+        level.usd += usd;
+        levelsByPrice.set(key, level);
+      }
+      return Array.from(levelsByPrice.values()).map((level) => ({
+        price: level.price,
+        usd: level.usd,
+        side,
+        distPct: ((level.price - refPrice) / refPrice) * 100,
+        mkt: 'BINANCE_PERP_WS'
+      })).sort((a, b) => b.usd - a.usd).slice(0, 16);
+    }
+
+function scheduleLiveDepthRender() {
+      if (depthRenderRaf) return;
+      depthRenderRaf = requestAnimationFrame(() => {
+        depthRenderRaf = 0;
+        (0, __eqDeps.rebuildSortedWallsCache)();
+        (0, __eqDeps.scheduleHeatmapDraw)();
+        const now = Date.now();
+        if (now - lastDepthSidebarRenderTs >= 1000) {
+          lastDepthSidebarRenderTs = now;
+          (0, __eqDeps.renderLiquidityOverlay)();
+        }
+      });
+    }
+
+function scheduleDepthReconnect(sym, closedSocket) {
+      if (depthSocket !== closedSocket || document.hidden) return;
+      if (depthReconnectTimer) clearTimeout(depthReconnectTimer);
+      const delay = Math.min(15000, 1000 * Math.pow(2, Math.min(4, depthReconnectAttempts++)));
+      depthReconnectTimer = setTimeout(() => {
+        depthReconnectTimer = null;
+        if (depthSocket === closedSocket && depthSymbol === sym) connectLiveLiquidityDepth(sym);
+      }, delay);
+    }
+
+function connectLiveLiquidityDepth(rawSym) {
+      const sym = String(rawSym || '').toUpperCase();
+      if (!sym) return;
+      if (!depthVisibilityBound && typeof document !== 'undefined') {
+        depthVisibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && depthSymbol && (!depthSocket || depthSocket.readyState >= 2)) connectLiveLiquidityDepth(depthSymbol);
+        });
+        if (typeof window !== 'undefined') {
+          window.addEventListener('online', () => {
+            if (depthSymbol && (!depthSocket || depthSocket.readyState >= 2)) connectLiveLiquidityDepth(depthSymbol);
+          });
+        }
+      }
+      if (depthSymbol === sym && depthSocket && depthSocket.readyState <= 1) return;
+      if (depthReconnectTimer) { clearTimeout(depthReconnectTimer); depthReconnectTimer = null; }
+      if (depthSocket) {
+        const old = depthSocket;
+        depthSocket = null;
+        try { old.close(); } catch (_) {}
+      }
+      depthSymbol = sym;
+      try {
+        const ws = new WebSocket('wss://fstream.binance.com/public/ws/' + sym.toLowerCase() + '@depth20@100ms');
+        depthSocket = ws;
+        ws.onopen = () => {
+          if (depthSocket === ws) {
+            depthReconnectAttempts = 0;
+            __eqDeps.STATE.liquidityDepthStatus = 'connected';
+          }
+        };
+        ws.onmessage = (ev) => {
+          if (depthSocket !== ws) return;
+          try {
+            const message = JSON.parse(ev.data);
+            const data = message && (message.data || message);
+            if (!data || !Array.isArray(data.b) || !Array.isArray(data.a)) return;
+            if (data.s && String(data.s).toUpperCase() !== sym) return;
+            const candles = __eqDeps.STATE.candles || [];
+            const refPrice = Number(candles[candles.length - 1] && candles[candles.length - 1].close);
+            if (!(refPrice > 0)) return;
+            const liveWalls = aggregateDepthWalls(data.a, 'ASK', refPrice)
+              .concat(aggregateDepthWalls(data.b, 'BID', refPrice));
+            // Keep spot, other exchanges and cloud walls. Replace only the Binance perp snapshot.
+            __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
+              wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
+            ).concat(liveWalls);
+            __eqDeps.STATE.liquidityDepthStatus = 'live';
+            __eqDeps.STATE.liquidityDepthUpdatedAt = Number(data.E || data.T) || Date.now();
+            scheduleLiveDepthRender();
+          } catch (_) {}
+        };
+        ws.onerror = () => {
+          if (depthSocket === ws) {
+            try { ws.close(); } catch (_) {}
+          }
+        };
+        ws.onclose = () => {
+          if (depthSocket !== ws) return;
+          __eqDeps.STATE.liquidityDepthStatus = 'stale';
+          __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).map((wall) =>
+            wall.mkt === 'BINANCE_PERP_WS' ? Object.assign({}, wall, { mkt: 'BINANCE_PERP_STALE' }) : wall
+          );
+          scheduleLiveDepthRender();
+          scheduleDepthReconnect(sym, ws);
+        };
+      } catch (_) {
+        depthSocket = null;
+        scheduleDepthReconnect(sym, null);
+      }
+    }
+
 function scheduleHeatmapDraw() {
       if (__eqDeps.STATE.heatmapRaf) return;
       __eqDeps.STATE.heatmapRaf = requestAnimationFrame(() => {
@@ -91,6 +222,6 @@ function scheduleHeatmapDraw() {
       });
     }
 
-    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw };
+    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, aggregateDepthWalls };
   };
 })(window);

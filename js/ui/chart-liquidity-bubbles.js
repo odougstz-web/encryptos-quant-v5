@@ -57,6 +57,8 @@
     wsBybit: null,
     wsSym: '',
     reconnectTimer: null,
+    bybitReconnectTimer: null,
+    bybitPingTimer: null,
     cloudTimer: null,
     rafId: 0,
     hooked: false,
@@ -257,6 +259,11 @@
     };
 
     return {
+      model: 'local_approximation',
+      isEstimated: true,
+      maxContractLeverage: maxLev,
+      contractLeverageSource: 'HEURISTIC_FALLBACK',
+      mmrSource: 'OHLCV_LEVERAGE_TIER_ESTIMATE',
       shortPoolsAbove: toList(sBins, 'SHORT_LIQ'),
       longPoolsBelow: toList(lBins, 'LONG_LIQ')
     };
@@ -304,7 +311,12 @@
             usd: ev.usd,
             isBuy: ev.side === 'SHORT_LIQ',
             isLiq: true,
-            label: (ev.side === 'SHORT_LIQ' ? '⚡ LIQ SHORT ' : '💀 LIQ LONG ') + fmtUsdShort(ev.usd)
+            isEstimated: ev.src === 'OI_FLUSH' || Boolean(ev.estimated),
+            source: ev.src || 'CLOUD',
+            priceType: ev.priceType || (ev.src === 'OI_FLUSH' ? 'OBSERVATION_PRICE_ESTIMATE' : 'BANKRUPTCY_PRICE'),
+            label: ev.src === 'OI_FLUSH'
+              ? 'OI FLUSH ESTIMADO ' + fmtUsdShort(ev.usd)
+              : (ev.side === 'SHORT_LIQ' ? 'LIQ SHORT ' : 'LIQ LONG ') + fmtUsdShort(ev.usd)
           });
         }
         scheduleOverlayRender();
@@ -369,7 +381,9 @@
           usd: Math.round(agg.usd),
           isBuy: agg.isBuy,
           isLiq: false,
-          label: fmtUsdShort(agg.usd)
+          label: fmtUsdShort(agg.usd),
+          source: 'BINANCE_AGG_TRADE',
+          isEstimated: false
         });
         changed = true;
       }
@@ -380,12 +394,14 @@
 
   function connectLiveBubblesWebSockets(rawSym) {
     var sym = normSym(rawSym);
-    if (state.wsSym === sym && state.wsBin && state.wsBin.readyState <= 1) return;
+    if (state.wsSym === sym && state.wsBin && state.wsBin.readyState <= 1 && state.wsBybit && state.wsBybit.readyState <= 1) return;
 
     if (state.reconnectTimer) {
       clearTimeout(state.reconnectTimer);
       state.reconnectTimer = null;
     }
+    if (state.bybitReconnectTimer) { clearTimeout(state.bybitReconnectTimer); state.bybitReconnectTimer = null; }
+    if (state.bybitPingTimer) { clearInterval(state.bybitPingTimer); state.bybitPingTimer = null; }
     if (state.wsBin) { try { state.wsBin.close(); } catch (_) {} state.wsBin = null; }
     if (state.wsBybit) { try { state.wsBybit.close(); } catch (_) {} state.wsBybit = null; }
 
@@ -395,7 +411,7 @@
 
     // 1. Binance Futures Combined Stream: @aggTrade + @forceOrder (0ms no navegador!)
     try {
-      var ws = new WebSocket('wss://fstream.binance.com/stream?streams=' + low + '@aggTrade/' + low + '@forceOrder');
+      var ws = new WebSocket('wss://fstream.binance.com/market/stream?streams=' + low + '@aggTrade/' + low + '@forceOrder');
       state.wsBin = ws;
 
       ws.onmessage = function (ev) {
@@ -410,9 +426,10 @@
             var usd = px * qty;
             if (!Number.isFinite(usd) || usd <= 0) return;
             var isBuy = !Boolean(d.m);
-            var bucketSlot = Math.floor(Date.now() / 250);
+            var tradeTs = Number(d.T || d.E) || Date.now();
+            var bucketSlot = Math.floor(tradeTs / 250);
             var bKey = (isBuy ? 'B_' : 'S_') + bucketSlot;
-            var cur = state.aggBuckets.get(bKey) || { startTs: Date.now(), weightedPx: 0, usd: 0, isBuy: isBuy };
+            var cur = state.aggBuckets.get(bKey) || { startTs: tradeTs, weightedPx: 0, usd: 0, isBuy: isBuy };
             cur.weightedPx += px * usd;
             cur.usd += usd;
             state.aggBuckets.set(bKey, cur);
@@ -434,7 +451,10 @@
               usd: Math.round(lUsd),
               isBuy: shortLiq,
               isLiq: true,
-              label: (shortLiq ? '⚡ LIQ SHORT ' : '💀 LIQ LONG ') + fmtUsdShort(lUsd)
+              isEstimated: false,
+              source: 'BINANCE_FORCE_ORDER',
+              priceType: 'AVERAGE_EXECUTION_PRICE',
+              label: (shortLiq ? 'LIQ SHORT ' : 'LIQ LONG ') + fmtUsdShort(lUsd)
             });
             scheduleOverlayRender();
           }
@@ -442,24 +462,38 @@
       };
 
       ws.onclose = function () {
+        if (state.wsBin !== ws) return;
         if (state.wsSym === sym && typeof document !== 'undefined' && !document.hidden) {
           state.reconnectTimer = setTimeout(function () {
             connectLiveBubblesWebSockets(sym);
-          }, 4000);
+          }, 2500);
         }
       };
     } catch (_) {}
 
     // 2. Bybit V5 Public Linear Stream: allLiquidation.{SYM}
+    connectBybitLiquidationSocket(sym);
+  }
+
+  function connectBybitLiquidationSocket(sym) {
+    if (state.wsBybit && state.wsBybit.readyState <= 1) return;
     try {
       var wsBy = new WebSocket('wss://stream.bybit.com/v5/public/linear');
       state.wsBybit = wsBy;
       wsBy.onopen = function () {
+        if (state.wsBybit !== wsBy || state.wsSym !== sym) return;
         try {
           wsBy.send(JSON.stringify({ op: 'subscribe', args: ['allLiquidation.' + sym] }));
+          if (state.bybitPingTimer) clearInterval(state.bybitPingTimer);
+          state.bybitPingTimer = setInterval(function () {
+            if (state.wsBybit === wsBy && wsBy.readyState === 1) {
+              try { wsBy.send(JSON.stringify({ op: 'ping' })); } catch (_) {}
+            }
+          }, 20000);
         } catch (_) {}
       };
       wsBy.onmessage = function (ev) {
+        if (state.wsBybit !== wsBy || state.wsSym !== sym) return;
         try {
           var msg = JSON.parse(ev.data);
           var rows = Array.isArray(msg && msg.data) ? msg.data : (msg && msg.data ? [msg.data] : []);
@@ -480,11 +514,24 @@
               usd: Math.round(usd),
               isBuy: isShortLiq,
               isLiq: true,
-              label: (isShortLiq ? '⚡ BYB LIQ SHORT ' : '💀 BYB LIQ LONG ') + fmtUsdShort(usd)
+              isEstimated: false,
+              source: 'BYBIT_ALL_LIQ',
+              priceType: 'BANKRUPTCY_PRICE',
+              label: (isShortLiq ? 'BYBIT LIQ SHORT ' : 'BYBIT LIQ LONG ') + fmtUsdShort(usd)
             });
           }
           if (rows.length) scheduleOverlayRender();
         } catch (_) {}
+      };
+      wsBy.onclose = function () {
+        if (state.wsBybit !== wsBy) return;
+        if (state.bybitPingTimer) { clearInterval(state.bybitPingTimer); state.bybitPingTimer = null; }
+        if (state.wsSym === sym && !document.hidden) {
+          state.bybitReconnectTimer = setTimeout(function () {
+            state.bybitReconnectTimer = null;
+            if (state.wsSym === sym) connectBybitLiquidationSocket(sym);
+          }, 3000);
+        }
       };
     } catch (_) {}
   }
@@ -539,6 +586,12 @@
     }
 
     var ctx = state.ctx;
+    var activePoolPack = state.prefs.showPools && state.cloudSnap && state.cloudSnap.leveragePools ? state.cloudSnap.leveragePools : state.localPools;
+    if (activePoolPack && Number(activePoolPack.maxContractLeverage) > 0) {
+      cv.title = 'Pools ESTIMADOS por OHLCV, OI, LSR e funding · alavancagem de referência: ' + Number(activePoolPack.maxContractLeverage) + 'x (' + String(activePoolPack.contractLeverageSource || 'HEURISTIC_FALLBACK') + ') · MMR estimado: ' + String(activePoolPack.mmrSource || 'ESTIMATED');
+    } else {
+      cv.title = 'Pools de liquidação ESTIMADOS; não representam posições privadas reais.';
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
@@ -617,7 +670,12 @@
 
           if (ratio >= 0.42 && !usedYs.some(function (uy) { return Math.abs(uy - y) < 17; })) {
             usedYs.push(y);
-            var tagTxt = (pool.label || (isShortPool ? '🧲 25x SHORTS' : '🩸 25x LONGS')) + ' · ' + fmtUsdShort(pool.usd);
+            var leverageSource = String(poolPack.contractLeverageSource || 'HEURISTIC_FALLBACK');
+            var leverageSourceTag = leverageSource.indexOf('BITGET') >= 0 ? 'BG' : (leverageSource.indexOf('HYPERLIQUID') >= 0 ? 'HL' : 'EST');
+            var maxContractTxt = Number(poolPack.maxContractLeverage) > 0
+              ? ' · REF ' + Number(poolPack.maxContractLeverage) + 'x/' + leverageSourceTag
+              : '';
+            var tagTxt = (pool.label || (isShortPool ? '🧲 25x SHORTS' : '🩸 25x LONGS')) + ' · EST. MMR' + maxContractTxt + ' · ' + fmtUsdShort(pool.usd);
             var twTag = ctx.measureText(tagTxt).width + 10;
             var tx = Math.max(8, plotW - barW - twTag - 6);
 
@@ -670,14 +728,22 @@
         if (bub.isLiq) {
           ctx.beginPath();
           ctx.arc(x, yb, radius + 3.5, 0, Math.PI * 2);
-          ctx.strokeStyle = bub.isBuy ? 'rgba(251, 191, 36, 0.55)' : 'rgba(192, 132, 252, 0.55)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = bub.isEstimated ? 'rgba(249, 115, 22, 0.9)' : (bub.isBuy ? 'rgba(251, 191, 36, 0.72)' : 'rgba(192, 132, 252, 0.72)');
+          ctx.lineWidth = bub.isEstimated ? 1.6 : 1;
+          if (bub.isEstimated && typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 2]);
           ctx.stroke();
+          if (bub.isEstimated && typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
         }
 
         if (radius >= 11) {
           ctx.fillStyle = '#ffffff';
           ctx.fillText(fmtUsdShort(bub.usd), x, yb + 3);
+        }
+        if (bub.isLiq && (bub.isEstimated || bub.priceType === 'BANKRUPTCY_PRICE')) {
+          ctx.font = '700 7px "JetBrains Mono", monospace';
+          ctx.fillStyle = bub.isEstimated ? '#fb923c' : '#c4b5fd';
+          ctx.fillText(bub.isEstimated ? 'EST' : 'BK', x, yb - radius - 3);
+          ctx.font = '700 9px "JetBrains Mono", monospace';
         }
       }
       ctx.textAlign = 'left';
@@ -702,7 +768,7 @@
       var btnPools = document.createElement('button');
       btnPools.id = 'btn-ind-pools-lev';
       btnPools.type = 'button';
-      btnPools.title = 'Piscinas Virgens de Alavancagem (10x–50x)';
+      btnPools.title = 'Pools ESTIMADOS de liquidação por alavancagem (MMR, OI, LSR e funding); não são posições reais de clientes.';
       btnPools.textContent = '🎚️ Pools';
       btnPools.className = makeStyle(state.prefs.showPools);
       btnPools.onclick = function () {
@@ -763,7 +829,13 @@
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('eq:main-candles-updated', function () { handleContextChange(false); });
       window.addEventListener('eq:chart-context-updated', function () { handleContextChange(false); });
+      window.addEventListener('eq:main-chart-range-changed', scheduleOverlayRender);
+      window.addEventListener('eq:main-kline-updated', scheduleOverlayRender);
       window.addEventListener('resize', scheduleOverlayRender);
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && state.wsSym && (!state.wsBin || state.wsBin.readyState >= 2)) connectLiveBubblesWebSockets(state.wsSym);
+        if (!document.hidden && state.wsSym && (!state.wsBybit || state.wsBybit.readyState >= 2)) connectBybitLiquidationSocket(state.wsSym);
+      });
     }
 
     var mount = document.getElementById('tv-chart-mount');
