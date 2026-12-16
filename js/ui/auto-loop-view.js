@@ -7,6 +7,7 @@ function publishAutoLoopRuntimeStatus(summary) {
       const s = summary || __eqDeps.autoLoopCtrl?.getStateSummary?.();
       const statusApi = window.EncryptosEngineRuntimeStatus;
       if (!s || !statusApi || typeof statusApi.publish !== 'function') return;
+      const configUpdatedAt = Number(s.configUpdatedAt) || 0;
       statusApi.publish('autoLoop', {
         enabled: s.enabled === true,
         runningCycle: s.runningCycle === true,
@@ -14,7 +15,10 @@ function publishAutoLoopRuntimeStatus(summary) {
         lastRunTs: Number(s.lastRunTs) || 0,
         lastEvaluatedCount: Number(s.lastEvaluatedCount) || 0,
         intervalSec: Number(s.intervalSec) || 180,
-        tf: String(s.tf || '15m')
+        tf: String(s.tf || '15m'),
+        configSource: 'localStorage',
+        configRevision: configUpdatedAt ? 'local-' + configUpdatedAt : '',
+        configUpdatedAt
       });
     }
 

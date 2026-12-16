@@ -94,6 +94,7 @@
 
   function saveCfg(cfg) {
     try {
+      cfg.configUpdatedAt = Date.now();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
     } catch (_) {}
   }

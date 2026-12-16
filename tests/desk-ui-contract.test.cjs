@@ -244,6 +244,37 @@ test('Desk displays the published per-coin System 1 × Telegram Cloud comparison
   assert.match(html, /renderSystemComparison\(\)/);
 });
 
+
+test('Desk tracks config revision delivery and each actual Firebase consumer separately', () => {
+  assert.match(html, /id="configSyncPanel"/);
+  for (const engine of ['desk', 'system1', 'telegramCloud', 'paperBot', 'autoLoop', 'collector']) {
+    assert.match(html, new RegExp('data-config-sync="' + engine + '"'));
+  }
+  assert.match(html, /configRevision='desk-'\+configRevisionAt/);
+  assert.match(html, /confirmed\.configRevision\|\|''\)===configRevision/);
+  assert.match(html, /engine_config_sync_status/);
+  assert.match(html, /sourceRevision/);
+  assert.match(html, /configSnapshotLabel/);
+  assert.match(html, /currentDeskConfigSnapshot/);
+  assert.match(html, /configSnapshot/);
+  assert.match(html, /CONFIG LEGADA/);
+  assert.match(html, /Usa LocalStorage próprio/);
+  assert.match(html, /não lê telegram_cloud_config/);
+  assert.match(html, /renderConfigSyncStatus\(\)/);
+
+  const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
+  const engine = fs.readFileSync(path.join(__dirname, '..', 'js/core/engine-control-config.js'), 'utf8');
+  const auto = fs.readFileSync(path.join(__dirname, '..', 'js/strategy/auto-scanner-loop.js'), 'utf8');
+  const autoView = fs.readFileSync(path.join(__dirname, '..', 'js/ui/auto-loop-view.js'), 'utf8');
+  const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
+  assert.match(paper, /publishSyncAck\('paperBot'/);
+  assert.match(engine, /engine_config_sync_status\/\s*'\s*\+\s*name/);
+  assert.match(auto, /configUpdatedAt = Date\.now\(\)/);
+  assert.match(autoView, /configSource: 'localStorage'/);
+  assert.match(worker, /publishConfigSyncReceipt\(\s*'telegramCloud'/);
+  assert.match(worker, /publishConfigSyncReceipt\(\s*'system1'/);
+});
+
 test('inline JavaScript parses without syntax errors', () => {
   let index = 0;
   let checked = 0;

@@ -527,6 +527,25 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .compare-empty{padding:12px!important;text-align:center!important;color:#82919c!important;font-size:7.5px!important}
 @media(max-width:600px){.compare-panel{max-height:320px}.compare-scroll{max-height:225px}.compare-summary{grid-template-columns:repeat(5,minmax(105px,1fr));overflow-x:auto}.compare-head{align-items:flex-start}.compare-table{min-width:760px}}
 
+
+/* Config revision delivery and per-consumer receipts */
+.config-sync-panel{flex:0 0 auto;min-width:0;padding:5px 6px;border:1px solid var(--bd1);border-radius:10px;background:linear-gradient(90deg,rgba(88,200,220,.055),rgba(10,12,18,.94));overflow:hidden}
+.config-sync-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 1px 4px;font-size:8px;letter-spacing:.08em;color:var(--tx2);font-weight:900}
+.config-sync-heading small{font-size:6.8px;letter-spacing:0;font-weight:600;color:#7d8b98}
+.config-sync-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;min-width:0}
+.config-sync-card{min-width:0;padding:4px 6px;border:1px solid var(--bd1);border-radius:7px;background:rgba(7,11,16,.78)}
+.config-sync-top{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+.config-sync-name{font-size:7px;font-weight:900;letter-spacing:.025em;color:#dce7ec;white-space:nowrap}
+.config-sync-state{font-size:6.8px;font-weight:900;color:var(--tx2);white-space:nowrap}
+.config-sync-detail{display:block;margin-top:3px;font-size:6.5px;color:#82919c;line-height:1.25;white-space:normal;overflow-wrap:anywhere;max-height:25px;overflow:hidden}
+.config-sync-card[data-tone="good"]{border-color:rgba(85,214,165,.35)}
+.config-sync-card[data-tone="good"] .config-sync-state{color:var(--grn)}
+.config-sync-card[data-tone="warn"]{border-color:rgba(245,184,91,.4)}
+.config-sync-card[data-tone="warn"] .config-sync-state{color:var(--amb)}
+.config-sync-card[data-tone="bad"]{border-color:rgba(251,113,133,.4)}
+.config-sync-card[data-tone="bad"] .config-sync-state{color:var(--red)}
+@media(max-width:700px){.config-sync-grid{grid-template-columns:repeat(6,minmax(125px,1fr));overflow-x:auto;padding-bottom:2px}.config-sync-heading small{font-size:6px}}
+
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
 </head>
@@ -606,6 +625,36 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       <article class="engine-status-card" data-engine-card="autoLoop" data-tone="neutral">
         <div class="engine-status-top"><span class="engine-status-name">AUTO-LOOP</span><strong class="engine-status-state" data-engine-state>SEM PULSO</strong></div>
         <small class="engine-status-detail" data-engine-detail>Telemetria local ainda não recebida</small>
+      </article>
+    </div>
+  </section>
+
+  <section id="configSyncPanel" class="config-sync-panel" aria-label="Entrega e confirmação da configuração Firebase">
+    <div class="config-sync-heading"><strong>CONFIGURAÇÃO · REVISÃO E RECIBOS POR MOTOR</strong><small>Enviado pelo Desk × recebido e aplicado por cada consumidor</small></div>
+    <div class="config-sync-grid">
+      <article class="config-sync-card" data-config-sync="desk" data-tone="neutral">
+        <div class="config-sync-top"><span class="config-sync-name">DESK → FIREBASE</span><strong class="config-sync-state" data-config-state>AGUARDANDO</strong></div>
+        <small class="config-sync-detail" data-config-detail>Revisão de configuração ainda não lida</small>
+      </article>
+      <article class="config-sync-card" data-config-sync="system1" data-tone="neutral">
+        <div class="config-sync-top"><span class="config-sync-name">SISTEMA 1</span><strong class="config-sync-state" data-config-state>AGUARDANDO</strong></div>
+        <small class="config-sync-detail" data-config-detail>Aguardando recibo do funil Cloud</small>
+      </article>
+      <article class="config-sync-card" data-config-sync="telegramCloud" data-tone="neutral">
+        <div class="config-sync-top"><span class="config-sync-name">TELEGRAM CLOUD</span><strong class="config-sync-state" data-config-state>AGUARDANDO</strong></div>
+        <small class="config-sync-detail" data-config-detail>Aguardando recibo do worker</small>
+      </article>
+      <article class="config-sync-card" data-config-sync="paperBot" data-tone="neutral">
+        <div class="config-sync-top"><span class="config-sync-name">PAPER BOT</span><strong class="config-sync-state" data-config-state>AGUARDANDO</strong></div>
+        <small class="config-sync-detail" data-config-detail>Aguardando leitura e aplicação no navegador</small>
+      </article>
+      <article class="config-sync-card" data-config-sync="autoLoop" data-tone="neutral">
+        <div class="config-sync-top"><span class="config-sync-name">AUTO-LOOP</span><strong class="config-sync-state" data-config-state>INDEPENDENTE</strong></div>
+        <small class="config-sync-detail" data-config-detail>Usa configuração local própria; não recebe telegram_cloud_config</small>
+      </article>
+      <article class="config-sync-card" data-config-sync="collector" data-tone="neutral">
+        <div class="config-sync-top"><span class="config-sync-name">COLETOR · S2</span><strong class="config-sync-state" data-config-state>INDEPENDENTE</strong></div>
+        <small class="config-sync-detail" data-config-detail>Usa parâmetros do worker/ambiente; não recebe telegram_cloud_config</small>
       </article>
     </div>
   </section>
@@ -927,7 +976,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   var S = {
     sym:'SOLUSDT', tf:'15m', lens:'raiz_auto', oneScreen:true, carbon:false, autoRadar:true, demo:false, showLtb:true, showEma:true, baseBank:50,
     t0:Date.now(), rIdx:0, rSec:10, dEq:53.54, dCurve:[50,53.54], dW:12, dL:4,
-    cfgDraftDirty:false,
+    cfgDraftDirty:false, configSyncAcks:null, firebaseConfigReadAt:0, configWriteReceipt:null,
     candles:[], c5m:[], c15m:[], c1h:[], c4h:[], btcCandles:[], pack:null, pack1h:null, pack4h:null, plan4h:null, phaseRes:null, locAudit:null,
     std:{}, prevEb5:{}, flippedMap:{}, radar:null, botSt:null, collectorHeartbeat:null, btcRegimeObj:null,
     cfg:{
@@ -1781,6 +1830,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
   async function saveCfg(extra){
     extra=extra||{};
+    var configRevisionAt=Date.now();
+    var configRevision='desk-'+configRevisionAt;
     if(S.cfgSaving)return false;
     var numericFields=$id('cfgBg').querySelectorAll('input[type="number"]');
     for(var ni=0;ni<numericFields.length;ni++){
@@ -1841,8 +1892,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         requireOosPositive:$id('cReqOos').checked,
         mlMinProb:+$id('cMlMinProb').value||46,
         minBacktestTrades:Math.round(+$id('cMinBtTrades').value||20),
-        updatedFromDeskAt:Date.now()
+        updatedFromDeskAt:configRevisionAt
       },extra);
+      nextCfg.configRevision=configRevision;
+      nextCfg.configRevisionAt=configRevisionAt;
+      nextCfg.configRevisionSource='desk';
       if(window.EncryptosEngineControl){
         var baseControl=window.EncryptosEngineControl.fromLegacy(S.cfg);
         var rawControl=JSON.parse(JSON.stringify(baseControl));
@@ -1921,6 +1975,16 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         showToast('CONFIRMAÇÃO INDISPONÍVEL','Não foi possível validar o estado remoto do Bot.','REVISAR',false);
         return false;
       }
+      var revisionConfirmed=String(confirmed.configRevision||'')===configRevision;
+      S.firebaseConfigReadAt=Date.now();
+      S.configWriteReceipt={revision:configRevision,sentAt:configRevisionAt,confirmedAt:Date.now(),confirmed:revisionConfirmed};
+      if(!revisionConfirmed){
+        $id('fbVerifyLine').textContent='Firebase respondeu, mas a revisão gravada não confere com a enviada. Confira a sincronização antes de presumir que os motores receberam os parâmetros.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        renderConfigSyncStatus();
+        showToast('REVISÃO NÃO CONFIRMADA','O Firebase não devolveu o marcador enviado pelo Desk.','REVISAR',false);
+        return false;
+      }
       var confirmedPaused=typeof confirmed.paused==='boolean'?confirmed.paused:(typeof confirmed.enabled==='boolean'?!confirmed.enabled:(typeof confirmed.botActive==='boolean'?!confirmed.botActive:null));
       if(confirmedPaused===null){
         S.botStateUnconfirmed=true;
@@ -1951,6 +2015,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         ?(confirmedPaused?'✅ Bot confirmado como pausado.':'✅ Bot confirmado como ativo.')
         :(confirmedPaused?'✅ Preferências salvas. Estado remoto continua pausado.':'✅ Preferências salvas. Estado remoto ativo preservado.');
       $id('fbVerifyLine').style.color='#4ade80';
+      renderConfigSyncStatus();
       showToast('CONFIGURAÇÕES SALVAS',explicitOperationalChange?'Estado do Bot confirmado no Firebase.':'Preferências salvas sem reenviar flags operacionais.',confirmedPaused?'PAUSADO':'ATIVO',true);
       return true;
     }catch(err){
@@ -2179,20 +2244,142 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     }).join('');
   }
 
+
+  function configRevisionLabel(revision){
+    var value=String(revision||'');
+    return value?value.slice(-18):'sem revisão';
+  }
+  function configSnapshotLabel(snapshot){
+    if(!snapshot||typeof snapshot!=='object')return 'parâmetros não informados';
+    if(Array.isArray(snapshot.enabledBots)){
+      return 'Bots '+(snapshot.enabledBots.length?snapshot.enabledBots.join(','):'nenhum')+' · Alpha '+(snapshot.onlyBinanceAlpha?'ON':'OFF');
+    }
+    var lev=Number(snapshot.maxLeverage)||0,risk=Number(snapshot.riskPerTradePct)||0;
+    var stop=String(snapshot.stopMode||'--'),tf=String(snapshot.entryTf||'--').toUpperCase(),side=String(snapshot.sideMode||'--');
+    return 'Lev '+lev+'x · risco '+risk+'% · stop '+stop+' · TF '+tf+' · '+side;
+  }
+  function currentDeskConfigSnapshot(){
+    var c=window.EncryptosEngineControl&&typeof window.EncryptosEngineControl.getConfig==='function'
+      ?window.EncryptosEngineControl.getConfig():(S.cfg&&S.cfg.engineControl)||{};
+    var r=c.risk||{},m=c.mtf||{},s=c.strategy||{};
+    return {
+      leverageMode:String(r.leverageMode||'ADAPTIVE'),
+      maxLeverage:Number(r.maxLeverage||r.leverage||0),
+      riskPerTradePct:Number(r.riskPerTradePct||0),
+      stopMode:String(r.stopMode||'STRUCTURAL'),
+      fixedStopPct:Number(r.fixedStopPct||0),
+      atrStopMult:Number(r.atrStopMult||0),
+      entryTf:String(m.entryTf||S.cfg.engineTf||'5m'),
+      sideMode:String(s.sideMode||S.cfg.sideMode||'BOTH'),
+      minScoreLong:Number(s.minScoreLong||S.cfg.minScoreLong||0),
+      minScoreShort:Number(s.minScoreShort||S.cfg.minScoreShort||0)
+    };
+  }
+  function setConfigSyncCard(key,state,detail,tone){
+    var card=document.querySelector('[data-config-sync="'+key+'"]');
+    if(!card)return;
+    var stateEl=card.querySelector('[data-config-state]'),detailEl=card.querySelector('[data-config-detail]');
+    if(stateEl)stateEl.textContent=String(state||'INDEFINIDO');
+    if(detailEl){detailEl.textContent=String(detail||'Sem recibo disponível');detailEl.title=String(detail||'Sem recibo disponível');}
+    card.setAttribute('data-tone',tone||'neutral');
+  }
+  function renderConfigConsumerReceipt(key,ack,expectedRevision,freshnessMs){
+    if(!expectedRevision){
+      var legacy=ack&&ack.status==='APPLIED_LEGACY';
+      setConfigSyncCard(key,legacy?'CONFIG LEGADA':'SEM REVISÃO DESK',
+        legacy?'Motor leu configuração sem marcador de revisão. Salve no Desk para rastrear.':'Salve a configuração no Desk para gerar uma revisão comparável.',
+        'warn');
+      return;
+    }
+    if(!ack||typeof ack!=='object'){
+      setConfigSyncCard(key,'AGUARDANDO LEITURA','Nenhum recibo deste motor para a revisão '+configRevisionLabel(expectedRevision),'warn');
+      return;
+    }
+    var received=String(ack.sourceRevision||''),age=Date.now()-(Number(ack.updatedAt)||0);
+    if(received!==expectedRevision){
+      setConfigSyncCard(key,'REVISÃO DIFERENTE',
+        'Desk '+configRevisionLabel(expectedRevision)+' · motor '+configRevisionLabel(received)+' · '+(ack.updatedAt?engineStatusAge(ack.updatedAt):'sem horário'),
+        'bad');
+      return;
+    }
+    if(age>freshnessMs){
+      setConfigSyncCard(key,'RECIBO ANTIGO',
+        'Revisão correta, mas última confirmação '+engineStatusAge(ack.updatedAt),
+        'warn');
+      return;
+    }
+    if(ack.status==='WAITING_FOR_MARKET_DATA'){
+      setConfigSyncCard(key,'AGUARDANDO DADOS',
+        'Configuração lida; funil ainda não executou por falta de dados de mercado · '+engineStatusAge(ack.updatedAt),
+        'warn');
+      return;
+    }
+    if(ack.status==='ENGINE_UNAVAILABLE'){
+      setConfigSyncCard(key,'MOTOR INDISPONÍVEL',
+        'Worker recebeu a revisão, mas não conseguiu carregar o Sistema 1 · '+engineStatusAge(ack.updatedAt),
+        'bad');
+      return;
+    }
+    if(ack.status==='CONFIG_APPLIED_OPERATIONAL_UNCONFIRMED'||ack.operationalConfirmed===false&&key==='paperBot'){
+      setConfigSyncCard(key,'CONFIG APLICADA · ESTADO INCERTO',
+        'Parâmetros recebidos, mas estado operacional não foi confirmado · '+engineStatusAge(ack.updatedAt),
+        'warn');
+      return;
+    }
+    setConfigSyncCard(key,'APLICADA',
+      'Rev. '+configRevisionLabel(received)+' · '+configSnapshotLabel(ack.configSnapshot)+' · '+engineStatusAge(ack.updatedAt),
+      'good');
+  }
+  function renderConfigSyncStatus(){
+    var cfg=S.cfg||{},revision=String(cfg.configRevision||''),acks=S.configSyncAcks||{};
+    var write=S.configWriteReceipt;
+    if(revision){
+      var writeMatches=write&&write.confirmed===true&&String(write.revision||'')===revision;
+      var detail='Rev. '+configRevisionLabel(revision)+' · '+configSnapshotLabel(currentDeskConfigSnapshot())+' · Firebase lido '+(S.firebaseConfigReadAt?engineStatusAge(S.firebaseConfigReadAt):'aguardando leitura');
+      if(writeMatches)detail='Rev. '+configRevisionLabel(revision)+' · '+configSnapshotLabel(currentDeskConfigSnapshot())+' · readback '+engineStatusAge(write.confirmedAt);
+      setConfigSyncCard('desk',writeMatches?'GRAVAÇÃO CONFIRMADA':'REVISÃO RECEBIDA',detail,'good');
+    }else{
+      setConfigSyncCard('desk','SEM REVISÃO','Configuração legada no Firebase. Salve no Desk para criar um marcador rastreável.','warn');
+    }
+    renderConfigConsumerReceipt('system1',acks.system1,revision,120000);
+    renderConfigConsumerReceipt('telegramCloud',acks.telegramCloud,revision,120000);
+    renderConfigConsumerReceipt('paperBot',acks.paperBot,revision,90000);
+
+    var local=window.EncryptosEngineRuntimeStatus&&typeof window.EncryptosEngineRuntimeStatus.read==='function'
+      ?window.EncryptosEngineRuntimeStatus.read():{};
+    var loop=local&&local.autoLoop&&typeof local.autoLoop==='object'?local.autoLoop:{};
+    var localTs=Number(loop.configUpdatedAt)||0;
+    if(localTs){
+      setConfigSyncCard('autoLoop','CONFIG LOCAL',
+        'LocalStorage · TF '+String(loop.tf||'15m').toUpperCase()+' · '+(Number(loop.intervalSec)||180)+'s · score ≥ '+(Number(loop.minScoreAPlus)||74)+' · '+engineStatusAge(localTs)+' · fora do Firebase',
+        'neutral');
+    }else{
+      setConfigSyncCard('autoLoop','CONFIG LOCAL',
+        'Usa LocalStorage próprio; ainda sem data de alteração registrada · fora do Firebase',
+        'neutral');
+    }
+    var collector=S.collectorHeartbeat||{},collectorTs=Number(collector.ts||collector.updatedAt)||0;
+    setConfigSyncCard('collector','CONFIG PRÓPRIA',
+      'ENV · '+String(collector.version||'Worker')+' · modo '+String(collector.coinLimitMode||'não informado')+' · não lê telegram_cloud_config'+(collectorTs?' · '+engineStatusAge(collectorTs):' · sem heartbeat recente'),
+      collectorTs&&Date.now()-collectorTs<=60000?'neutral':'warn');
+  }
+
   async function syncCloud(firstBoot){
     if(S.syncing)return;
     S.syncing=true;
     setCloudUiState('connecting');
     try{
       var prevH=Array.isArray(S.botSt?.history)?S.botSt.history.length:0;
-      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest','collector_heartbeat'].map(fbGetStatus));
+      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest','collector_heartbeat','engine_config_sync_status'].map(fbGetStatus));
       var okCount=pulls.slice(0,4).filter(function(x){return x.ok;}).length;
       S.collectorHeartbeat=pulls[4]&&pulls[4].ok&&pulls[4].data&&typeof pulls[4].data==='object'?pulls[4].data:null;
+      S.configSyncAcks=pulls[5]&&pulls[5].ok&&pulls[5].data&&typeof pulls[5].data==='object'?pulls[5].data:null;
       if(okCount===4)S.cloudLastSyncAt=Date.now();
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
       if(r[1]&&typeof r[1]==='object'){
+        S.firebaseConfigReadAt=Date.now();
         S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
         if(window.EncryptosEngineControl){window.EncryptosEngineControl.applyRemote(r[1]);S.cfg.engineControl=window.EncryptosEngineControl.getConfig();}
         if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
@@ -2212,7 +2399,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       if(firstBoot&&S.queue.length&&(NO_SURF[S.sym]||S.sym==='SOLUSDT')){
         openCoin(S.queue[0].symbol,S.cfg.engineTf||S.tf,true,false);
       }
-      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderCfg();updateReason();renderEngineStatus();renderSystemComparison();
+      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderCfg();updateReason();renderEngineStatus();renderSystemComparison();renderConfigSyncStatus();
     }catch(e){
       setCloudUiState('error');
       showToast('FALHA NA SINCRONIZAÇÃO','Não foi possível atualizar os dados do terminal.','VERIFICAR',false);
@@ -2333,9 +2520,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
   setInterval(renderEngineStatus,5000);
   setInterval(renderSystemComparison,5000);
+  setInterval(renderConfigSyncStatus,5000);
   window.addEventListener('storage',function(ev){if(ev&&ev.key==='eq5_engine_runtime_status_v1')renderEngineStatus();});
   window.addEventListener('eq5:engine-runtime-status-changed',renderEngineStatus);
   renderEngineStatus();
+  renderConfigSyncStatus();
   setInterval(function(){
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');

@@ -4,6 +4,53 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const EngineControl = require('../js/core/engine-control-config.js');
 
+
+test('Paper Bot config receipt writes the exact received Desk revision to Firebase', async () => {
+  const originalFetch = global.fetch;
+  const originalCloudSync = global.EncryptosCloudSync;
+  let request = null;
+  global.EncryptosCloudSync = { getConfig: () => ({ dbUrl: 'https://encryptos-cloud-default-rtdb.firebaseio.com' }) };
+  global.fetch = async (url, options) => {
+    request = { url, options };
+    return { ok: true, status: 200 };
+  };
+  try {
+    const result = await EngineControl.publishSyncAck('paperBot', {
+      configRevision: 'desk-12345',
+      configRevisionAt: 12345,
+      updatedAt: 12000,
+      engineControl: { updatedAt: 12100, version: 1 }
+    }, { operationalConfirmed: true, operationalEnabled: true });
+
+    assert.equal(result.ok, true);
+    assert.match(request.url, /engine_config_sync_status\/paperBot\.json$/);
+    assert.equal(request.options.method, 'PATCH');
+    const receipt = JSON.parse(request.options.body);
+    assert.equal(receipt.sourceRevision, 'desk-12345');
+    assert.equal(receipt.sourceRevisionAt, 12345);
+    assert.equal(receipt.engineControlUpdatedAt, 12100);
+    assert.equal(receipt.operationalConfirmed, true);
+    assert.equal(receipt.operationalEnabled, true);
+    assert.equal(receipt.sourceNode, 'telegram_cloud_config');
+    assert.equal(receipt.configSnapshot.maxLeverage, 10);
+    assert.equal(receipt.configSnapshot.entryTf, '5m');
+    assert.equal(receipt.configSnapshot.sideMode, 'BOTH');
+    assert.equal(receipt.updatedAt > 0, true);
+    assert.equal(JSON.stringify(receipt).includes('botToken'), false);
+  } finally {
+    if (originalFetch === undefined) delete global.fetch;
+    else global.fetch = originalFetch;
+    if (originalCloudSync === undefined) delete global.EncryptosCloudSync;
+    else global.EncryptosCloudSync = originalCloudSync;
+  }
+});
+
+test('config receipt publisher rejects engines outside the browser shared-config contract', async () => {
+  const result = await EngineControl.publishSyncAck('collector', { configRevision: 'desk-1' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'engine_not_supported');
+});
+
 test('default hierarchy checks 4H and 1D macro, 1H confirmation, then a smaller entry TF', () => {
   const cfg = EngineControl.normalize({});
   const layers = EngineControl.resolveTimeframes('15m', null, cfg);

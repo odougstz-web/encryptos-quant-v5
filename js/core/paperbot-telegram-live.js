@@ -168,8 +168,21 @@
     if (!api || typeof api.refreshRemote !== 'function') return { ok: false, reason: 'shared_config_unavailable' };
     const result = await api.refreshRemote();
     if (result && result.ok) {
-      const applied = applyOperationalConfig(result.remote || result.config);
-      if (!applied.operationalConfirmed) return Object.assign({}, result, { ok: false, reason: 'operational_state_missing' });
+      const remote = result.remote || result.config || {};
+      const applied = applyOperationalConfig(remote);
+      let syncAck = null;
+      if (typeof api.publishSyncAck === 'function') {
+        syncAck = await api.publishSyncAck('paperBot', remote, {
+          consumer: 'js/core/paperbot-telegram-live.js',
+          status: applied.operationalConfirmed ? (remote.configRevision ? 'APPLIED' : 'APPLIED_LEGACY') : 'CONFIG_APPLIED_OPERATIONAL_UNCONFIRMED',
+          operationalConfirmed: applied.operationalConfirmed === true,
+          operationalEnabled: typeof applied.enabled === 'boolean' ? applied.enabled : null
+        });
+      }
+      if (!applied.operationalConfirmed) {
+        return Object.assign({}, result, { ok: false, reason: 'operational_state_missing', syncAck });
+      }
+      return Object.assign({}, result, { syncAck });
     }
     return result;
   }
