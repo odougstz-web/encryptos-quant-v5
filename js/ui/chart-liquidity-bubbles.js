@@ -38,6 +38,8 @@
   var VERSION = '1.0.0';
   var CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   var PREFS_KEY = 'eq5_chart_liq_bubbles_prefs_v1';
+  var MOBILE_PRESET_KEY = 'eq5_chart_liq_bubbles_mobile_clean_v1';
+  var IS_COMPACT_MOBILE = !!(root && typeof root.matchMedia === 'function' && root.matchMedia('(max-width: 767px)').matches);
   var DEFAULT_DB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var ROUNDTRIP_COST = 0.0015;
 
@@ -68,11 +70,21 @@
    * 1. UTILITÁRIOS SEGUROS & PREFERÊNCIAS
    * ========================================================================= */
   function loadPrefs() {
-    var base = { showBubbles: true, showPools: true, minBubbleUsd: 0 };
+    var base = { showBubbles: !IS_COMPACT_MOBILE, showPools: !IS_COMPACT_MOBILE, minBubbleUsd: 0 };
     try {
       if (typeof localStorage !== 'undefined') {
         var s = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
+        var presetApplied = localStorage.getItem(MOBILE_PRESET_KEY) === '1';
+        if (IS_COMPACT_MOBILE && !presetApplied) {
+          s = Object.assign(base, s && typeof s === 'object' ? s : {});
+          s.showBubbles = false;
+          s.showPools = false;
+          localStorage.setItem(PREFS_KEY, JSON.stringify(s));
+          localStorage.setItem(MOBILE_PRESET_KEY, '1');
+          return s;
+        }
         if (s && typeof s === 'object') return Object.assign(base, s);
+        if (IS_COMPACT_MOBILE && !presetApplied) localStorage.setItem(MOBILE_PRESET_KEY, '1');
       }
     } catch (_) {}
     return base;
