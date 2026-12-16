@@ -38,20 +38,24 @@ function scheduleFlowDraw() {
       });
     }
 
-function alignFlowPointsToCandles(points, candles) {
+function alignFlowPointsToCandles(points, candles, tfSeconds) {
       const rows = Array.isArray(points) ? points : [];
       const bars = Array.isArray(candles) ? candles : [];
       if (!rows.length || !bars.length) return [];
+      const inferredTf = bars.length > 1 ? Number(bars[bars.length - 1].time) - Number(bars[bars.length - 2].time) : 0;
+      const period = Number(tfSeconds) > 0 ? Number(tfSeconds) : (inferredTf > 0 ? inferredTf : 900);
       const out = [];
       let cursor = 0;
       for (const point of rows) {
         const time = Number(point && point.time);
         const value = Number(point && point.value);
-        if (!Number.isFinite(time) || !Number.isFinite(value)) continue;
-        while (cursor + 1 < bars.length && Number(bars[cursor + 1].time) < time) cursor++;
-        let idx = cursor;
-        if (Number(bars[idx].time) < time && idx + 1 < bars.length) idx++;
-        out.push({ time: Number(bars[idx].time), value, sourceTime: time });
+        if (!Number.isFinite(time) || !Number.isFinite(value) || time < Number(bars[0].time)) continue;
+        // Bind each sample to the candle that was open at its event timestamp.
+        // Samples after the last candle timestamp stay on the current bar only while it is open.
+        while (cursor + 1 < bars.length && Number(bars[cursor + 1].time) <= time) cursor++;
+        const barTime = Number(bars[cursor].time);
+        if (!Number.isFinite(barTime) || time < barTime || time >= barTime + period) continue;
+        out.push({ time: barTime, value, sourceTime: time });
       }
       const deduped = new Map();
       out.forEach((row) => deduped.set(row.time, row));
@@ -144,7 +148,6 @@ function drawFlowCanvas() {
         ctx.fillRect(row.x - barW / 2, h - bh, barW, bh);
       }
 
-      const tfSec = ({ '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 })[__eqDeps.STATE.tf] || 900;
       const drawTimedSeries = (source, color) => {
         const aligned = alignFlowPointsToCandles(source, candles);
         const visibleRows = aligned.map((row) => ({
@@ -152,12 +155,20 @@ function drawFlowCanvas() {
           value: row.value,
           time: row.time
         })).filter((row) => row.x !== null && Number.isFinite(row.x) && row.x >= -24 && row.x <= w + 24);
-        if (visibleRows.length < 2) return;
+        if (!visibleRows.length) return;
 
         let minV = Infinity, maxV = -Infinity;
         visibleRows.forEach((row) => { minV = Math.min(minV, row.value); maxV = Math.max(maxV, row.value); });
         const span = Math.max(1e-9, maxV - minV);
         const yOf = (value) => 5 + (1 - (value - minV) / span) * (h - 10);
+        if (visibleRows.length === 1) {
+          const only = visibleRows[0];
+          ctx.beginPath();
+          ctx.arc(only.x, yOf(only.value), 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+          return;
+        }
         ctx.beginPath();
         for (let i = 0; i < visibleRows.length; i++) {
           const row = visibleRows[i];
@@ -178,7 +189,6 @@ function drawFlowCanvas() {
       // the observation timestamp; zoom, scroll and timeframe share the candle time scale.
       drawTimedSeries(oiPoints, '#00ff88');
       drawTimedSeries(lsrPoints, '#ff1e42');
-      void tfSec;
     }
     return { renderAiPriceLines, updateSubPanesReadoutAtTime, scheduleFlowDraw, drawFlowCanvas, alignFlowPointsToCandles };
   };
