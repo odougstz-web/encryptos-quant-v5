@@ -52,7 +52,7 @@ window.recalcPosition = function () {
           warnEl.classList.add('hidden');
         }
       }
-      return { qty: qtyFmt, entry, stop, t1, t2, feeSlip, notional, maxLoss, rr1, rr2 };
+      return { qty: qtyFmt, entry, stop, t1, t2, feeSlip, notional, maxLoss, rr1, rr2, effLev };
     };
     },
 
