@@ -10,6 +10,7 @@ let derivativesRefreshTimer = null;
 let derivativesBusy = false;
 let lastLsrRefreshTs = 0;
 let onlineReconnectBound = false;
+let depthContextSymbol = '';
 
 function mergeTimedPoints(existing, incoming, maxPoints) {
       const merged = new Map();
@@ -226,7 +227,10 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
 
 async function loadAllData() {
       const seq = ++__eqDeps.STATE.loadSeq;
-      (0, __eqDeps.disconnectLiveLiquidityDepth)();
+      if (depthContextSymbol && depthContextSymbol !== __eqDeps.STATE.symbol) {
+        (0, __eqDeps.disconnectLiveLiquidityDepth)();
+        depthContextSymbol = '';
+      }
       // Close the previous symbol/timeframe feed immediately: an old socket must never
       // write ticks into the new chart while its REST snapshot is still loading.
       if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
@@ -351,8 +355,14 @@ async function loadAllData() {
 
         const baseWalls = await (0, __eqDeps.fetchMultiExchangeLiquidity)(sym, lastBar.close, sig);
         if (seq !== __eqDeps.STATE.loadSeq) return;
-        if (!isSpotOnly) (0, __eqDeps.connectLiveLiquidityDepth)(sym);
-        else __eqDeps.STATE.liquidityDepthStatus = 'spot-fallback';
+        if (!isSpotOnly) {
+          depthContextSymbol = sym;
+          (0, __eqDeps.connectLiveLiquidityDepth)(sym);
+        } else {
+          depthContextSymbol = '';
+          (0, __eqDeps.disconnectLiveLiquidityDepth)();
+          __eqDeps.STATE.liquidityDepthStatus = 'spot-fallback';
+        }
         __eqDeps.STATE.walls = (0, __eqDeps.mergeCoinGlassWalls)(baseWalls, __eqDeps.STATE.cgPack);
         (0, __eqDeps.renderLiquidityOverlay)();
 
