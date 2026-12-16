@@ -982,7 +982,8 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
   const seeds = Array.isArray(system1Pack?.top5Seed)
     ? system1Pack.top5Seed
     : (Array.isArray(system1Pack?.top10) ? system1Pack.top10 : []);
-  const system1Symbols = [];
+  const system1Order = [];
+  const system1OnlySymbols = [];
 
   for (const seed of seeds) {
     const sym = String(seed?.symbol || '').toUpperCase();
@@ -1007,19 +1008,20 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
       subBotId: seed.subBotId || null,
       panelRank: Number.isFinite(Number(seed.panelRank)) ? Number(seed.panelRank) : null
     };
+    system1Order.push(sym);
 
     if (!cloudSet.has(sym)) {
-      system1Symbols.push(sym);
+      system1OnlySymbols.push(sym);
       preferredSideBySym[sym] = 'LONG';
       forcedBucketBySym[sym] = strategyKey;
     }
   }
 
   const maxCandidates = Math.max(
-    system1Symbols.length,
+    system1Order.length,
     Math.min(20, Math.max(1, Number(cfg.engineMaxCandidates) || symbolsFromCloud.length || 14))
   );
-  const symbols = Array.from(new Set([...system1Symbols, ...symbolsFromCloud])).slice(0, maxCandidates);
+  const symbols = Array.from(new Set([...system1Order, ...symbolsFromCloud])).slice(0, maxCandidates);
   const system1SeedCount = Object.keys(system1ReferenceBySym).length;
   return Object.assign({}, base, {
     symbols,
