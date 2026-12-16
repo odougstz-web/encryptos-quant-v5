@@ -161,6 +161,109 @@ test('Desk configuration dialog opens before rendering and tab navigation remain
   assert.ok(html.includes("document.addEventListener('keydown'"));
 });
 
+test('independent Desk config controller opens, switches tabs, closes and provides save fallback', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'js/ui/desk-config-controller.js'), 'utf8');
+  const listeners = {};
+  const elements = new Map();
+
+  function makeClassList() {
+    const names = new Set();
+    return {
+      add(name) { names.add(name); },
+      remove(name) { names.delete(name); },
+      contains(name) { return names.has(name); },
+      toggle(name, force) {
+        const active = force === undefined ? !names.has(name) : Boolean(force);
+        if (active) names.add(name); else names.delete(name);
+        return active;
+      }
+    };
+  }
+
+  class FakeElement {
+    constructor(id, attrs = {}) {
+      this.id = id;
+      this.attrs = { ...attrs };
+      this.classList = makeClassList();
+      this.style = {};
+      this.disabled = false;
+      this.value = '';
+      this.onclick = null;
+    }
+    getAttribute(name) { return this.attrs[name] ?? null; }
+    setAttribute(name, value) { this.attrs[name] = String(value); }
+    closest(selector) {
+      const choices = selector.split(',').map(value => value.trim());
+      if (choices.includes('#' + this.id)) return this;
+      if (choices.includes('[data-cfg-tab]') && this.attrs['data-cfg-tab']) return this;
+      return null;
+    }
+  }
+
+  const ids = ['cfgBg', 'btnCfg', 'botAvatar', 'btnCloseCfg', 'btnSaveCfg', 'cFbSec', 'fbVerifyLine'];
+  for (const id of ids) elements.set(id, new FakeElement(id));
+  const tabs = ['geral', 'risco', 'estrategias', 'bots', 'posicoes', 'firebase', 'telegram', 'visual']
+    .map(key => new FakeElement('tab-' + key, { 'data-cfg-tab': key }));
+  const panes = ['geral', 'risco', 'estrategias', 'bots', 'posicoes', 'firebase', 'telegram', 'visual']
+    .map(key => new FakeElement('pane-' + key, { 'data-cfg-pane': key }));
+
+  const document = {
+    getElementById(id) { return elements.get(id) || null; },
+    querySelectorAll(selector) {
+      if (selector === '[data-cfg-tab]') return tabs;
+      if (selector === '[data-cfg-pane]') return panes;
+      return [];
+    },
+    addEventListener(type, callback) {
+      (listeners[type] ||= []).push(callback);
+    },
+    dispatch(type, event) {
+      for (const callback of listeners[type] || []) callback(event);
+    }
+  };
+  const windowListeners = {};
+  const window = {
+    console: { error() {} },
+    addEventListener(type, callback) {
+      (windowListeners[type] ||= []).push(callback);
+    }
+  };
+  const context = { document, window, Promise, Array, String, Boolean, Object, setTimeout };
+  vm.createContext(context);
+  vm.runInContext(source, context, { filename: 'desk-config-controller.js' });
+
+  const click = target => document.dispatch('click', { target, preventDefault() {} });
+  const bg = elements.get('cfgBg');
+
+  click(elements.get('btnCfg'));
+  assert.equal(bg.classList.contains('open'), true);
+  assert.equal(bg.getAttribute('aria-hidden'), 'false');
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+
+  click(tabs[1]);
+  assert.equal(tabs[1].classList.contains('active'), true);
+  assert.equal(panes[1].classList.contains('active'), true);
+  assert.equal(panes[0].classList.contains('active'), false);
+
+  click(elements.get('btnCloseCfg'));
+  assert.equal(bg.classList.contains('open'), false);
+  assert.equal(bg.getAttribute('aria-hidden'), 'true');
+
+  click(elements.get('btnCfg'));
+  document.dispatch('keydown', { key: 'Escape' });
+  assert.equal(bg.classList.contains('open'), false);
+
+  let saved = 0;
+  window.EncryptosDeskConfigApi = {
+    async save() { saved++; return true; }
+  };
+  click(elements.get('btnCfg'));
+  click(elements.get('btnSaveCfg'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(saved, 1);
+  assert.equal(bg.classList.contains('open'), false);
+});
+
 test('modeled equity and virtual tracking are not presented as broker balance or execution', () => {
   assert.match(html, /EQUITY MODELO/);
   assert.match(html, /não é saldo da corretora/);
