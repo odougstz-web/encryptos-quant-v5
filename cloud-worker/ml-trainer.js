@@ -1,19 +1,25 @@
 /**
- * TREINADOR REAL DE MACHINE LEARNING 16D CURADO & BALANCEADO — cloud-worker/ml-trainer.js (v2.1.1)
- * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Gavetas + Zero SCRATCH
+ * TREINADOR REAL DE MACHINE LEARNING 16D MULTI-ESTRATÉGIA (E1 / E2 / E3) — cloud-worker/ml-trainer.js (v2.2.0)
+ * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Cérebros + Zero SCRATCH
  *
- * O que mudou na v2.1.1:
- *  1. FIX SUPABASE HTTP 500 (POSTGRES 21000): Deduplica estritamente por `id` antes do envio em lotes
- *     de 200 e dentro do próprio `sbInsert('ml_samples')`, eliminando colisão quando o mesmo sinal
- *     existe em `ml_curation_vault` e em `neural_pattern_vault` / `telegram_cloud_state`.
- *  2. FIM DO COLAPSO "ML 100% CEGO" (v2.1.0 preservada): Pesos simétricos por classe + L2 em bias/weights
- *     + mineração contrastiva de armadilhas reais (Traps) + fallback multi-corretora (Bybit/OKX).
+ * O que mudou na v2.2.0:
+ *  1. 3 CÉREBROS INDEPENDENTES (modelsByStrategy: E1, E2, E3):
+ *     - E1 (Início da Arrancada / Raiz): aprende Springs e saídas silenciosas de base R3–R5 sem ser
+ *       esmagado pelos pesos de EMAs/TPS das moedas já em tendência;
+ *     - E2 (Pullback / Reload LPS): aprende recuos limpos em tendência ativa separando de pump & dump;
+ *     - E3 (2ª Pernada / Nova Caixa): aprende reacumulações pós-1º tiro em moedas já em destaque.
+ *  2. REBALANCEAMENTO SIMÉTRICO (2,2x NOS DOIS SENTIDOS):
+ *     - Corrige o desequilíbrio 1:6 da v2.1.1 (Pos:254 / Traps:1513 em MANUAL_ONLY), evitando tanto
+ *       colapso para ML 100% quanto achatamento de Springs limpos para ML 12%.
+ *  3. RETROCOMPATIBILIDADE 100%:
+ *     - Mantém `winModel`, `megaModel`, contrato vec16 canônico (16 índices), dedupe anti-Postgres 21000,
+ *       embargo temporal rigoroso no OOS, custos de 0,15% e fallback multi-corretora (Binance/Bybit/OKX).
  */
 'use strict';
 
 const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
 
-const VERSION = '2.1.1';
+const VERSION = '2.2.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -51,6 +57,12 @@ const HORIZON_BY_TF = Object.freeze({ '5m': 48, '15m': 48, '1h': 36, '4h': 36 })
 const VALID_SQL_TFS = new Set(['1m', '5m', '15m', '30m', '1h', '4h', '1d']);
 const ROUNDTRIP_COST_PCT = 0.15;
 
+const STRATEGY_META = Object.freeze({
+  E1: { id: 'E1_WAVE_START', label: '🚀 E1 · Início da Arrancada (Raiz)' },
+  E2: { id: 'E2_PULLBACK', label: '🔄 E2 · Pullback / Reload LPS' },
+  E3: { id: 'E3_NEW_OPPORTUNITY', label: '🎯 E3 · 2ª Pernada / Nova Caixa' }
+});
+
 const NO_SURF_SYMBOLS = new Set([
   'BTCUSDT', 'ETHUSDT', 'XAUTUSDT', 'PAXGUSDT', 'USDCUSDT', 'FDUSDUSDT',
   'BUSDUSDT', 'TUSDUSDT', 'USDPUSDT', 'DAIUSDT', 'EURUSDT', 'BTCDOMUSDT', 'DEFIUSDT', 'ALLUSDT'
@@ -87,7 +99,7 @@ function getActiveSupabaseKey() {
 function sbHeaders(extra = {}) {
   const key = getActiveSupabaseKey();
   const hdrs = { apikey: key, ...extra };
-  // Regra crítica: chaves modernas (sb_publishable_ / sb_secret_) usam SÓ apikey; JWT legado (eyJ...) usa Bearer
+  // Chaves modernas (sb_publishable_ / sb_secret_) usam SÓ apikey; JWT legado (eyJ...) usa Bearer
   if (key.startsWith('eyJ')) {
     hdrs.Authorization = `Bearer ${key}`;
   }
@@ -201,7 +213,6 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
   const cleanSym = String(sym || '').toUpperCase();
   const baseAsset = cleanSym.replace(/USDT$/, '');
 
-  // 1 & 2: Binance Vision (Spot) e Binance Futures (fapi) primeiro (compatível c/ testes)
   const binanceUrls = [
     `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${tf}&limit=${limit}`,
     `https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${tf}&limit=${limit}`
@@ -230,7 +241,6 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
     } catch (_) {}
   }
 
-  // 3: Fallback Bybit Linear Perp (resolve Perp-Only / Alpha como POWER, ICNT, EVAA quando fapi bloqueia US)
   const bybitInt = BYBIT_TF[tf];
   if (bybitInt) {
     try {
@@ -260,7 +270,6 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
     } catch (_) {}
   }
 
-  // 4: Fallback OKX Perpetual Swap
   const okxBar = OKX_TF[tf];
   if (okxBar && baseAsset) {
     try {
@@ -294,8 +303,35 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
 }
 
 /* =========================================================================
- * 2. REGRAS DE CURADORIA, ANTI-SCRATCH & CONVERSÃO VEC8 -> VEC16
+ * 2. CLASSIFICAÇÃO POR ESTRATÉGIA (E1 / E2 / E3), CURADORIA & ANTI-SCRATCH
  * ========================================================================= */
+function classifyStrategyBucketFromSample(row) {
+  const b = String(row?.bucket || '').toUpperCase();
+  if (b === 'E1' || b === 'E1_WAVE_START') return 'E1';
+  if (b === 'E2' || b === 'E2_PULLBACK') return 'E2';
+  if (b === 'E3' || b === 'E3_NEW_OPPORTUNITY') return 'E3';
+
+  const v = Array.isArray(row?.vec16) ? row.vec16 : null;
+  if (!v || v.length !== 16) return 'E1';
+
+  const comp = Number(v[2]) || 0;      // Compressao_R3_R5
+  const sweep = Number(v[6]) || 0;     // Sweep_Reload_LPS
+  const release = Number(v[7]) || 0;   // Saida_Caixa_SOS
+  const expUsd = Number(v[10]) || 0;   // Aceleracao_EXP_USD
+  const ema = Number(v[15]) || 0;      // Alinhamento_EMAs
+
+  // E3 (2ª Pernada / Nova Caixa): moeda já em tendência/destaque (EMAs alinhadas + caixa R3–R5 ou saída acelerada)
+  if (comp >= 0.30 && ema >= 0.33 && (expUsd >= 0.30 || release >= 0.35)) {
+    return 'E3';
+  }
+  // E2 (Pullback / Reload): tendência já ativa (EMAs >= 0.33) sem caixa longa ou com toque de reload
+  if (ema >= 0.33 && (comp < 0.30 || sweep >= 0.45)) {
+    return 'E2';
+  }
+  // E1 (Início da Arrancada / Raiz): EMAs virando da base, Spring de fundo ou caixa primária silenciosa
+  return 'E1';
+}
+
 function parseCurationConfig(rawVault) {
   const v = rawVault && typeof rawVault === 'object' ? rawVault : {};
   const minMfe = Number(v.minCleanMfePct);
@@ -328,11 +364,9 @@ function isCleanContrastiveSample(row, curation) {
   if (NO_SURF_SYMBOLS.has(sym)) return false;
   if (isIdDeleted(curation.deletedIds, row.id)) return false;
 
-  // Descarta anomalias extremas de preço/MAE (ex: XMR MAE 66%)
   const mae = Math.abs(Number(row.mae_pct) || 0);
   if (mae > 35) return false;
 
-  // Se aprovado manualmente por você no signals-db.html ou Central IA, tem passe soberano!
   if (curation.approvedById[row.id]) return true;
 
   const lbl = String(row.label || '').toUpperCase();
@@ -372,7 +406,7 @@ function vec8ToCanonicalVec16(vec8, isWin, isMega) {
 }
 
 /* =========================================================================
- * 3. MINERAÇÃO CAUSAL CONTRASTIVA (3 GAVETAS DE RAIZ + ARMADILHAS REAIS)
+ * 3. MINERAÇÃO CAUSAL CONTRASTIVA NAS 3 ESTRATÉGIAS (E1 / E2 / E3 + TRAPS)
  * ========================================================================= */
 function calcEma(vals, per) {
   const k = 2 / (per + 1);
@@ -437,7 +471,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
   const minWinMfe = minCleanMfeForTf(tf, curation?.minCleanMfePct || 2.5);
   const minMegaMfe = tf === '5m' ? 10.0 : tf === '15m' ? 18.0 : 28.0;
 
-  // Horizonte futuro H reservado estritamente p/ rotular Y (zero look-ahead no vetor X!)
   for (let i = 25; i < c.length - H; i++) {
     if (i < cooldownUntil) continue;
     const cur = c[i];
@@ -459,7 +492,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
     const compRatio = (boxH - boxL) / span32;
     const rngLvl = compRatio <= 0.26 ? 5 : compRatio <= 0.36 ? 4 : compRatio <= 0.48 ? 3 : 2;
 
-    // Mediana imune a picos de flush antigo (com fallback para volume se trades === 0)
     const medTrd = Math.max(1, calcMedian(w12.map((x) => x.trades || 0)));
     const medVol = Math.max(1e-9, calcMedian(w12.map((x) => x.vol || 0)));
     const volRatio = cur.vol / medVol;
@@ -481,38 +513,42 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
     const upperWick = (cur.high - Math.max(cur.open, cur.close)) / span;
     const lowerWick = (Math.min(cur.open, cur.close) - cur.low) / span;
     const closePos = (cur.close - cur.low) / span;
+    const rawDistBase = Math.max(0, (cur.close - boxL) / at);
 
-    // 3 GAVETAS DE RAIZ (E1 / E2 / E3) + CANDIDATA A ARMADILHA ESTICADA (p/ contraste real de TRAP_LOSS!)
+    // 1) E1 — Início da Arrancada (inclui Spring silencioso colado na base mesmo c/ TPS calmo ou EMAs virando!)
     const sweepUp = Math.min(cur.low, c[i - 1].low) < boxL * 0.9992 && cur.close > boxL && cur.close > cur.open;
     const releaseUp = rngLvl >= 3 && cur.close > boxH && cur.open <= boxH * 1.005;
-    const e1WaveStart = (releaseUp || sweepUp) && (tpsJump >= 1.12 || volRatio >= 1.12 || cvdPct >= 0.8);
+    const quietBaseSpring = sweepUp && rawDistBase <= 1.25 && rsi[i] >= 32 && rsi[i] <= 58;
+    const quietBaseBreak = releaseUp && rawDistBase <= 1.25 && rsi[i] >= 36 && rsi[i] <= 62 && (tpsJump >= 0.88 || volRatio >= 0.95);
+    const e1WaveStart = quietBaseSpring || quietBaseBreak || ((releaseUp || sweepUp) && (tpsJump >= 1.12 || volRatio >= 1.12 || cvdPct >= 0.8));
 
+    // 2) E2 — Pullback / Reload LPS em tendência ativa (moeda já em destaque recuando na EMA21)
     const e2Pullback =
       e21[i] > e50[i] * 1.001 &&
       expBtc > 0 &&
-      cur.low <= e21[i] * 1.008 &&
-      cur.close >= e21[i] * 0.999 &&
+      cur.low <= e21[i] * 1.009 &&
+      cur.close >= e21[i] * 0.998 &&
       cur.close > cur.open &&
       rsi[i] >= 38 &&
       rsi[i] <= 65 &&
-      (cvdPct >= 0.8 || tpsJump >= 1.20);
+      (cvdPct >= 0.6 || tpsJump >= 1.15);
 
-    const hadPriorImpulse = span32 >= at * 5.2 && shelfL6 > min32 * 1.012 && (shelfH6 - shelfL6) <= span32 * 0.46;
+    // 3) E3 — 2ª Pernada / Nova Oportunidade (pós-1º tiro, fundo mais alto, nova caixa rompendo teto)
+    const hadPriorImpulse = span32 >= at * 5.0 && shelfL6 > min32 * 1.012 && (shelfH6 - shelfL6) <= span32 * 0.46;
     const e3NewOpp =
       hadPriorImpulse &&
       cur.close > shelfH6 &&
       cur.close > cur.open &&
-      rsi[i] >= 36 &&
+      rsi[i] >= 38 &&
       rsi[i] <= 66 &&
-      (tpsJump >= 1.20 || cvdPct >= 1.2);
+      (tpsJump >= 1.15 || cvdPct >= 1.0);
 
     const hftWake = cur.close > cur.open && tpsJump >= 1.45 && cvdPct >= 2.0;
 
-    // Candidata a armadilha de vitrine (compra esticada, RSI alto ou pavio superior grande no topo)
-    const rawDistBase = Math.max(0, (cur.close - boxL) / at);
+    // Sonda de Armadilha Esticada (p/ treinar contraste contra topos falsos como FRAX/DODOX/ARK)
     const retailTrapProbe =
       cur.close > cur.open &&
-      tpsJump >= 1.25 &&
+      tpsJump >= 1.20 &&
       (rawDistBase >= 1.85 || rsi[i] >= 67 || (upperWick >= 0.40 && rawDistBase >= 1.35));
 
     const isFallingKnife =
@@ -524,10 +560,10 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
 
     const bucket = !isRootCandidate
       ? 'RETAIL_TRAP_PROBE'
-      : (e3NewOpp ? 'E3_NEW_OPPORTUNITY' : (e1WaveStart ? 'E1_WAVE_START' : (e2Pullback ? 'E2_PULLBACK' : 'E1_WAVE_START')));
+      : (e3NewOpp ? 'E3_NEW_OPPORTUNITY' : (e2Pullback ? 'E2_PULLBACK' : 'E1_WAVE_START'));
 
-    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.18 && cvdPct >= 1.5);
-    const lsrBull = isTail && easSnap ? (easLsrTr < 0 || easLsrVal <= 1.15) : (cvdPct >= 1.4 && rsi[i] <= 68);
+    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.15 && cvdPct >= 1.2);
+    const lsrBull = isTail && easSnap ? (easLsrTr < 0 || easLsrVal <= 1.15) : (cvdPct >= 1.2 && rsi[i] <= 68);
 
     const structBaseLow = (e2Pullback || e3NewOpp) ? Math.max(boxL, Math.min(shelfL6, e21[i])) : boxL;
     const distBaseAtr = Math.max(0, (cur.close - structBaseLow) / at);
@@ -548,7 +584,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       clamp
     );
 
-    // Rotulagem Futura Honesta descontando 0,15% roundtrip (0,10% Taker + 0,05% slippage)
     const entry = cur.close;
     const risk = Math.max(at * 0.65, entry * 0.0035, Math.min(at * 2.1, entry - Math.min(cur.low, structBaseLow) + at * 0.15));
     const stop = entry - risk;
@@ -573,7 +608,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
     const yMega = (yWin === 1 && mfePct >= minMegaMfe) ? 1 : 0;
     const isRealTrap = Boolean(hitStop || maePct >= 2.2 || netPct <= -1.35);
 
-    // Sondas de armadilha só entram no banco quando realmente falham (TRAP_LOSS); SCRATCH é descartado 100%
     if (!isRootCandidate && !isRealTrap) {
       cooldownUntil = i + 2;
       continue;
@@ -608,18 +642,25 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
 }
 
 /* =========================================================================
- * 4. BALANCEAMENTO DE CLASSES, EMBARGO TEMPORAL & SGD 16D CALIBRADO
+ * 4. BALANCEAMENTO SIMÉTRICO (2,2x), EMBARGO TEMPORAL & 3 CÉREBROS (E1/E2/E3)
  * ========================================================================= */
-function rebalanceContrastiveDataset(sortedDataset) {
+function rebalanceContrastiveDataset(sortedDataset, maxRatio = 2.2) {
   const pos = sortedDataset.filter((s) => Number(s.y_win) === 1);
   const neg = sortedDataset.filter((s) => Number(s.y_win) === 0);
 
-  // Evita colapso de 99% positivos que trava o ML em 100% (oosLiftPct = 0%)
-  if (neg.length >= 10 && pos.length > Math.round(neg.length * 2.4)) {
-    const maxPos = Math.round(neg.length * 2.4);
-    const rankedPos = pos.slice().sort((a, b) => ((b.sampleWeight || 1) - (a.sampleWeight || 1)) || (b.candle_time - a.candle_time));
-    const keptPos = rankedPos.slice(0, maxPos);
+  const pickBest = (arr, limit) => arr
+    .slice()
+    .sort((a, b) => ((b.sampleWeight || 1) - (a.sampleWeight || 1)) || (b.candle_time - a.candle_time))
+    .slice(0, limit);
+
+  // Balanceamento simétrico nos dois sentidos: impede 99% Pos (ML 100%) E impede 85% Traps (Springs 12%)!
+  if (neg.length >= 10 && pos.length > Math.round(neg.length * maxRatio)) {
+    const keptPos = pickBest(pos, Math.round(neg.length * maxRatio));
     return [...keptPos, ...neg].sort((a, b) => a.candle_time - b.candle_time);
+  }
+  if (pos.length >= 10 && neg.length > Math.round(pos.length * maxRatio)) {
+    const keptNeg = pickBest(neg, Math.round(pos.length * maxRatio));
+    return [...pos, ...keptNeg].sort((a, b) => a.candle_time - b.candle_time);
   }
   return sortedDataset;
 }
@@ -627,9 +668,9 @@ function rebalanceContrastiveDataset(sortedDataset) {
 function buildBalancedCompactSlice(sortedDataset, cap = 700) {
   const neg = sortedDataset.filter((s) => Number(s.y_win) === 0);
   const pos = sortedDataset.filter((s) => Number(s.y_win) === 1);
-  const negQuota = Math.min(neg.length, Math.max(Math.round(cap * 0.35), cap - pos.length));
-  const posQuota = Math.max(0, cap - negQuota);
-  return [...neg.slice(-negQuota), ...pos.slice(-posQuota)]
+  const targetNeg = Math.min(neg.length, Math.max(Math.round(cap * 0.42), cap - pos.length));
+  const targetPos = Math.min(pos.length, Math.max(0, cap - targetNeg));
+  return [...neg.slice(-targetNeg), ...pos.slice(-targetPos)]
     .sort((a, b) => a.candle_time - b.candle_time)
     .map(sanitizeSqlSampleRow);
 }
@@ -640,7 +681,6 @@ function splitDatasetWithTemporalEmbargo(dataset) {
   const testSet = dataset.slice(oosStartIdx);
   const firstOosTime = testSet[0]?.candle_time || Infinity;
 
-  // Garante embargo temporal físico (candle_time + H * tfSec <= firstOosTime) e trainCount < floor(n * 0.70)
   const maxTrainCap = Math.max(10, Math.floor(n * 0.70) - Math.max(2, Math.ceil(n * 0.04)));
   const embargoed = dataset.slice(0, oosStartIdx).filter((s) => {
     const tfKey = String(s.tf || '15m').toLowerCase();
@@ -662,7 +702,6 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
   const posCnt = trainSet.filter((s) => s[targetKey] === 1).length;
   const negCnt = trainSet.length - posCnt;
 
-  // Pesos inversamente proporcionais simétricos (corrige bug onde posWeight >= 0.85 saturava ML em 100%!)
   const posWeight = posCnt > 0 ? Math.min(4.5, Math.max(0.22, trainTotal / (2 * posCnt))) : 1.0;
   const negWeight = negCnt > 0 ? Math.min(4.5, Math.max(0.22, trainTotal / (2 * negCnt))) : 1.0;
 
@@ -734,6 +773,69 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
   };
 }
 
+function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
+  const allNegs = fullDedup.filter((s) => Number(s.y_win) === 0);
+  const out = {};
+
+  for (const stratKey of ['E1', 'E2', 'E3']) {
+    const meta = STRATEGY_META[stratKey];
+    const ownPos = fullDedup.filter((s) => Number(s.y_win) === 1 && s.strategyKey === stratKey);
+    const ownNeg = fullDedup.filter((s) => Number(s.y_win) === 0 && s.strategyKey === stratKey);
+
+    // Se a gaveta tiver poucos negativos próprios, complementa com armadilhas reais (traps) p/ contraste limpo
+    let negPool = ownNeg.slice();
+    if (negPool.length < Math.max(12, ownPos.length)) {
+      const ownIds = new Set(negPool.map((x) => x.id));
+      const extras = allNegs
+        .filter((x) => !ownIds.has(x.id))
+        .slice(-Math.max(16, Math.round(ownPos.length * 1.5)));
+      negPool = [...negPool, ...extras];
+    }
+
+    const rawSlice = [...ownPos, ...negPool].sort((a, b) => a.candle_time - b.candle_time);
+    const balanced = rebalanceContrastiveDataset(rawSlice, 2.0);
+    const posFinal = balanced.filter((x) => x.y_win === 1).length;
+    const negFinal = balanced.length - posFinal;
+
+    if (posFinal < 8 || negFinal < 8 || balanced.length < 20) {
+      out[stratKey] = {
+        id: meta.id,
+        label: meta.label,
+        isDedicated: false,
+        totalSamples: balanced.length,
+        posSamples: posFinal,
+        negSamples: negFinal,
+        winModel: fallbackGlobalHead,
+        topDrivers: [],
+        topTraps: []
+      };
+      continue;
+    }
+
+    const { trainSet, testSet } = splitDatasetWithTemporalEmbargo(balanced);
+    const head = trainLogisticHead(trainSet, testSet, 'y_win');
+    const ranked = FEATURE_NAMES
+      .map((name, idx) => ({ idx, name, weightWin: head.weights[idx] }))
+      .sort((a, b) => b.weightWin - a.weightWin);
+
+    out[stratKey] = {
+      id: meta.id,
+      label: meta.label,
+      isDedicated: true,
+      totalSamples: balanced.length,
+      posSamples: posFinal,
+      negSamples: negFinal,
+      trainCount: trainSet.length,
+      oosTestCount: testSet.length,
+      winModel: head,
+      topDrivers: ranked.slice(0, 4),
+      topTraps: ranked.slice(-3).reverse()
+    };
+  }
+
+  return out;
+}
+
 function unpackCoinsFromLatest(latestCloud) {
   const out = {};
   if (!latestCloud || typeof latestCloud !== 'object') return out;
@@ -761,7 +863,7 @@ function unpackCoinsFromLatest(latestCloud) {
 }
 
 /* =========================================================================
- * 5. PIPELINE PRINCIPAL DE TREINAMENTO 16D CURADO & BALANCEADO
+ * 5. PIPELINE PRINCIPAL DE TREINAMENTO 16D MULTI-ESTRATÉGIA (E1 / E2 / E3)
  * ========================================================================= */
 async function main() {
   const activeKey = getActiveSupabaseKey();
@@ -826,10 +928,8 @@ async function main() {
     }
   }
 
-  // Coleta sinais reais maturados das fontes da nuvem (ZERO SCRATCH!)
   const realCloudSamples = [];
 
-  // A) Sinais escolhidos manualmente por você (⭐ GOLD 2.4x, ⛔ TRAP_VETO 2.2x, ✅ APPROVED 1.65x)
   for (const ap of approvedEntries) {
     if (!ap || !ap.id || !isValidVec16(ap.vec16) || isIdDeleted(curation.deletedIds, ap.id)) continue;
     const isTrap = ap.status === 'TRAP_VETO' || Number(ap.y_win) === 0;
@@ -838,6 +938,7 @@ async function main() {
       id: String(ap.id),
       symbol: String(ap.symbol || '').toUpperCase(),
       tf: VALID_SQL_TFS.has(String(ap.tf || '').toLowerCase()) ? String(ap.tf).toLowerCase() : '15m',
+      bucket: ap.bucket || null,
       candle_time: Number(ap.timeSec) || Math.floor((Number(ap.savedAt) || Date.now()) / 1000),
       entry_price: Number(ap.entryPrice) > 0 ? Number(ap.entryPrice) : 1,
       mfe_pct: Number(ap.mfePct) || 0,
@@ -851,7 +952,6 @@ async function main() {
     });
   }
 
-  // B) Top 3 Tracker 24h maturados (ignora TRACKING, SCRATCH e anomalias MAE > 35%)
   for (const h of (Array.isArray(top3Cloud?.historyCompact) ? top3Cloud.historyCompact : [])) {
     if (!h || !isValidVec16(h.v16) || !h.lbl || h.lbl === 'TRACKING' || h.lbl === 'SCRATCH') continue;
     const id = `TOP3_${h.id}`;
@@ -862,6 +962,7 @@ async function main() {
       id,
       symbol: String(h.s).toUpperCase(),
       tf: '15m',
+      bucket: h.bkt || null,
       candle_time: Number(h.t0) || 0,
       entry_price: Number(h.p0) > 0 ? Number(h.p0) : 1,
       mfe_pct: Number(h.mfe) || 0,
@@ -876,7 +977,6 @@ async function main() {
     if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
   }
 
-  // C) Cofre Neural 16D (diamantes forenses, raízes e traps salvas)
   if (neuralVault && typeof neuralVault === 'object') {
     for (const [vk, v] of Object.entries(neuralVault)) {
       if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) continue;
@@ -889,6 +989,7 @@ async function main() {
         id,
         symbol: String(v.symbol).toUpperCase(),
         tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
+        bucket: v.bucket || null,
         candle_time: Number(v.time) || Math.floor((Number(v.savedAt) || Date.now()) / 1000),
         entry_price: Number(v.entryPrice) > 0 ? Number(v.entryPrice) : 1,
         mfe_pct: mfe,
@@ -904,7 +1005,6 @@ async function main() {
     }
   }
 
-  // D) Trades reais encerrados do Bot Telegram 24/7 (ignora BE_SCRATCH!)
   for (const t of (Array.isArray(tgState?.history) ? tgState.history : [])) {
     if (!t || !t.symbol || t.mlOutcome === 'BE_SCRATCH') continue;
     const id = String(t.id || `TG_${t.symbol}_${t.openedSec || 0}`);
@@ -920,6 +1020,7 @@ async function main() {
       id,
       symbol: String(t.symbol).toUpperCase(),
       tf: VALID_SQL_TFS.has(String(t.tf || '').toLowerCase()) ? String(t.tf).toLowerCase() : '15m',
+      bucket: t.strategyBucket || null,
       candle_time: Number(t.openedSec) || Math.floor((Number(t.closedAt) || Date.now()) / 1000),
       entry_price: Number(t.entry) > 0 ? Number(t.entry) : 1,
       mfe_pct: mfe,
@@ -947,7 +1048,6 @@ async function main() {
     `Mineradas limpas (0 Scratch): ${minedSamples.length} [E1:${bucketStats.E1_WAVE_START} | E2:${bucketStats.E2_PULLBACK} | E3:${bucketStats.E3_NEW_OPPORTUNITY} | Traps:${bucketStats.RETAIL_TRAP_PROBE}] + Nuvem/Curadas únicas: ${dedupedCloudSamples.length}`
   );
 
-  // 1. Persiste no Supabase apenas amostras limpas e 100% únicas por ID (evita erro Postgres 21000)
   let sbSaved = 0;
   if (hasSupabase && (curation.policyMode !== 'MANUAL_ONLY' || freshToPersist.length > 0)) {
     const allowAutoWrite = curation.policyMode !== 'MANUAL_ONLY';
@@ -960,7 +1060,6 @@ async function main() {
     }
   }
 
-  // 2. Mescla histórico do Supabase + Firebase Compact + Novas, filtrando Scratches, Duplicatas (<45m) e Banidos
   const sbHistory = hasSupabase ? await sbFetchRecentSamples(4000) : [];
   const byId = new Map();
 
@@ -971,9 +1070,11 @@ async function main() {
     const weight = ap
       ? (ap.status === 'GOLD' ? 2.4 : (ap.status === 'TRAP_VETO' ? 2.2 : 1.65))
       : (Number(row.sampleWeight) || defaultWeight);
+    const cleanRow = sanitizeSqlSampleRow(row);
     byId.set(String(row.id), {
-      ...sanitizeSqlSampleRow(row),
+      ...cleanRow,
       bucket: row.bucket || null,
+      strategyKey: classifyStrategyBucketFromSample({ ...cleanRow, bucket: row.bucket || null }),
       sampleWeight: weight
     });
   };
@@ -983,7 +1084,6 @@ async function main() {
   for (const cur of minedSamples) ingestCandidate(cur, cur.sampleWeight || 1.0);
   for (const cl of dedupedCloudSamples) ingestCandidate(cl, cl.sampleWeight || 1.4);
 
-  // Deduplicação temporal (mesma moeda + mesmo TF + mesma classe dentro de 45 min)
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
   const dedupBuckets = new Map();
   for (const item of rawSorted) {
@@ -995,7 +1095,7 @@ async function main() {
   }
 
   const fullDedup = Array.from(dedupBuckets.values()).sort((a, b) => a.candle_time - b.candle_time);
-  const dataset = rebalanceContrastiveDataset(fullDedup);
+  const dataset = rebalanceContrastiveDataset(fullDedup, 2.2);
   if (dataset.length < 20) {
     throw new Error(`Amostras limpas insuficientes para treino (${dataset.length} < 20).`);
   }
@@ -1003,6 +1103,7 @@ async function main() {
   const { trainSet, testSet } = splitDatasetWithTemporalEmbargo(dataset);
   const winHead = trainLogisticHead(trainSet, testSet, 'y_win');
   const megaHead = trainLogisticHead(trainSet, testSet, 'y_mega');
+  const modelsByStrategy = trainStrategySpecialists(fullDedup, winHead);
 
   const featureImportance = FEATURE_NAMES.map((name, idx) => ({
     idx,
@@ -1023,7 +1124,7 @@ async function main() {
   const totalNeg = dataset.length - totalPos;
 
   const brainPayload = {
-    schema: 'encryptos.ml.brain.v1',
+    schema: 'encryptos.ml.brain.v2.multi_strategy',
     version: VERSION,
     isRealTrainedModel: true,
     curatedCleanOnly: true,
@@ -1045,6 +1146,7 @@ async function main() {
     featureNames: FEATURE_NAMES,
     winModel: winHead,
     megaModel: megaHead,
+    modelsByStrategy,
     topDrivers: featureImportance.slice(0, 5),
     topTraps: featureImportance.slice(-3).reverse(),
     bestTfByCoin
@@ -1075,9 +1177,15 @@ async function main() {
       : Promise.resolve({ ok: false, count: 0 })
   ]);
 
+  const stratSummary = ['E1', 'E2', 'E3'].map((k) => {
+    const m = modelsByStrategy[k];
+    const wm = m?.winModel;
+    return `${k}(${m.isDedicated ? `${m.posSamples}+/${m.negSamples}- OOS ${wm.baseOosWinRatePct}%->${wm.mlOosWinRatePct}%` : 'fallback'})`;
+  }).join(' | ');
+
   log(
     'ML-DONE',
-    `✅ Cérebro v${VERSION} Balanceado (0 Scratches)! Limpas: ${dataset.length} (Pos:${totalPos} / Traps:${totalNeg} | Treino ${trainSet.length} | Embargo ${brainPayload.embargoDroppedCount} | OOS ${testSet.length} | SB +${sbSaved}) | LogLoss: ${winHead.lossBefore} -> ${winHead.lossAfter} | WinRate OOS: Base ${winHead.baseOosWinRatePct}% -> ML ${winHead.mlOosWinRatePct}% (${winHead.oosLiftPct >= 0 ? '+' : ''}${winHead.oosLiftPct}% Lift)`
+    `✅ Cérebro v${VERSION} Multi-Estratégia! Global: ${dataset.length} (Pos:${totalPos} / Traps:${totalNeg} | OOS Base ${winHead.baseOosWinRatePct}% -> ML ${winHead.mlOosWinRatePct}% | Lift ${winHead.oosLiftPct >= 0 ? '+' : ''}${winHead.oosLiftPct}% | SB +${sbSaved}) || Especialistas: ${stratSummary}`
   );
   return brainPayload;
 }
@@ -1092,10 +1200,12 @@ if (require.main === module) {
 module.exports = {
   VERSION,
   FEATURE_NAMES,
+  STRATEGY_META,
   NO_SURF_SYMBOLS,
   sbHeaders,
   buildSbHeaders: sbHeaders,
   dedupeRowsById,
+  classifyStrategyBucketFromSample,
   sbInsert,
   sbFetchRecentSamples,
   fbReq,
@@ -1105,5 +1215,6 @@ module.exports = {
   rebalanceContrastiveDataset,
   splitDatasetWithTemporalEmbargo,
   trainLogisticHead,
+  trainStrategySpecialists,
   main
 };
