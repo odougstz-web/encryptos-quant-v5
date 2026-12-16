@@ -1584,7 +1584,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     Number(learnedStats.oosNetPct || 0) > 0 &&
     Number(learnedStats.profitFactor || 0) >= 1.30 &&
     Number(learnedStats.expectancyPct || 0) >= 0.28;
-  const tf = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence ? learnedTf : cfg.engineTf;
+  // A estratégia usa 5m/15m apenas para o gatilho; 1h/4h/1D autorizam a onda e conduzem a posição.
+  const profileTimeframe = learnedTf || null;
+  const tf = learnedTf === '5m' ? '5m' : (learnedIsFresh && learnedIsReliable && learnedHasEvidence ? '15m' : (cfg.engineTf === '5m' ? '5m' : '15m'));
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
   const curPrice = candlesTf[candlesTf.length - 1]?.close || numScalar(coinObj?.price, 0);
@@ -1672,27 +1674,49 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const accum = extractMtfAccumulation(coinObj);
   const hft = getEffectiveHftMetrics(coinObj);
   const oiEff = getEffectiveOiTrend(coinObj);
-  const oiTr4h = numScalar(coinObj?.['oi_trend:4h'], 0) || 0;
-  const lsrVal = numScalar(coinObj?.['lsr:5m'], 1.25) || 1.25;
+  const oi5Raw = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, null);
+  const oi4hRaw = numScalar(coinObj?.['oi_trend:4h'], null);
+  const oiTr4h = oi4hRaw === null ? 0 : oi4hRaw;
+  const oiAvailable = oi5Raw !== null || oi4hRaw !== null;
+  const lsrVal = numScalar(coinObj?.['lsr:5m'], 1.25) ?? 1.25;
   const eb5 = numScalar(coinObj?.['exp_btc:5m'], 0) || 0;
+  const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb5) || 0;
+  const expBtc1h = eb1h;
   const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
+  const fundingRaw = Number.isFinite(Number(liqSnap?.fundingRate))
+    ? Number(liqSnap.fundingRate)
+    : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
+  const fundingRate = fundingRaw === null ? null : Number(fundingRaw);
   const isFreshLtbSide = side === 'LONG' ? freshLtb.freshBreakLong : freshLtb.freshBreakShort;
   const closedEngineConfirmed = Boolean(closedLive?.directTrigger && closedLive?.livePlan?.side === side);
+  const btcSupportsSide = side === 'LONG'
+    ? (!btcRegime?.inAnyReset || eb5 > 0 || eb1h >= 1.5)
+    : (!btcRegime?.inAnyReset || eb5 < 0 || eb1h <= -1.5);
+  const macroPermission = Boolean(btcSupportsSide);
 
-  // Roteador das 3 Estratégias (E1: Início da Arrancada | E2: Pullback | E3: 2ª Pernada)
+  // Roteador oficial: macro autoriza; 5m/15m apenas disparam a entrada.
   const route = classifyAndRouteStrategy({
     side,
     curPrice,
     barInfo,
     accum,
     oiEff,
+    oi5m: oi5Raw,
     oiTr4h,
+    oiAvailable,
     lsr5: lsrVal,
     rsi5: rsi5Val,
     isFreshLtb: isFreshLtbSide,
     closedEngineConfirmed,
     trapAudit,
-    forcedBucket: extras.forcedBucket || null
+    forcedBucket: extras.forcedBucket || null,
+    panelRank: coinObj?.__panelRank,
+    hft,
+    expBtc: eb5,
+    expBtc1h,
+    fundingRate,
+    macroPermission,
+    liqSnap
   });
 
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
@@ -1750,7 +1774,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     : barInfo.distEma29Pct < -cfg.maxDistEma29Pct;
 
   const trapPillarsApproved = Boolean(trapAudit ? trapAudit.approved : closedEngineConfirmed);
-  const effectiveTriggerApproved = Boolean(route.approved && (trapPillarsApproved || closedEngineConfirmed || (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0)));
+  const effectiveTriggerApproved = Boolean(route.approved && (
+    route.rootFivePillarsApproved || trapPillarsApproved || closedEngineConfirmed ||
+    (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0)
+  ));
 
   const baseScore = Math.max(
     Number(trapAudit?.score || 0),
@@ -1768,12 +1795,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     99
   );
 
-  // Não permitir que score, E1 ou trap contornem a validação OOS.
-  const oosApproved = !cfg.requireOosPositive ||
+  // A raiz E1 não exige histórico de tendência OOS na própria moeda; a permissão vem da causa macro e dos cinco pilares.
+  const oosApproved = route.isRootEntry || !cfg.requireOosPositive ||
     (stats.totalExec >= cfg.minBacktestTrades && Number(stats.oosNetPct) > 0);
 
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
-  const mlApproved = !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
+  const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
 
   let veto = null;
   if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
@@ -1783,10 +1810,11 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
+  else if (!riskPlan || Number(riskPlan.netRR) < 1.25) veto = `corredor_livre_inferior_1_25R(${riskPlan?.netRR ?? 'indisponivel'})`;
   else if (!oosApproved) veto = `oos_negativo(${stats.oosNetPct.toFixed(1)}%/${stats.totalExec}t)`;
   else {
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
-    if (finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
+    if (!route.isRootEntry && finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
     else if (!mlApproved) veto = `ml_${route.strategyKey}_veto(${mlProb}%<${cfg.mlMinProb}%)`;
   }
 
@@ -1797,17 +1825,19 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const stop = Number(riskPlan?.stop) || (side === 'LONG' ? entry * 0.982 : entry * 1.018);
   const stopDistPct = Number((((Math.abs(entry - stop) / entry) * 100)).toFixed(2));
 
-  // Na E1 (onde pumps de 1 dia e mega-ondas nascem iguais), trava 0x0 18% mais cedo mantendo 75% livres!
-  const rawBeSpot = Number(riskPlan?.beTriggerSpotPct || prelimBeSpot);
-  const beTriggerSpotPct = route.strategyKey === 'E1'
-    ? Number(Math.max(0.75, rawBeSpot * 0.82).toFixed(2))
-    : rawBeSpot;
+  // Escada Surf oficial: +35% ROE trava BE; +75% ROE realiza 25%; +150% ROE realiza mais 25%.
+  // Os 50% finais permanecem livres para a condução fractal 15m/1h.
+  const beTriggerSpotPct = Number((cfg.beTriggerRoePct / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
   const beTriggerRoePct = Number(((beTriggerSpotPct - ROUNDTRIP_COST_PCT) * effLev).toFixed(1));
   const beTriggerPrice = side === 'LONG' ? entry * (1 + beTriggerSpotPct / 100) : entry * (1 - beTriggerSpotPct / 100);
-  const beLockStopPrice = Number(riskPlan?.beLockStopPrice) || (side === 'LONG' ? entry * (1 + BE_LOCK_OFFSET) : entry * (1 - BE_LOCK_OFFSET));
-  const liq1 = Number(riskPlan?.liq1) || (side === 'LONG' ? entry * (1 + (beTriggerSpotPct * 1.25) / 100) : entry * (1 - (beTriggerSpotPct * 1.25) / 100));
-  const liq2 = Number(riskPlan?.liq2) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 2.8 : entry - Math.abs(entry - stop) * 2.8);
-  const target = Number(riskPlan?.target) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 5.0 : entry - Math.abs(entry - stop) * 4.8);
+  const beLockStopPrice = side === 'LONG' ? entry * (1 + BE_LOCK_OFFSET) : entry * (1 - BE_LOCK_OFFSET);
+  const partial1SpotPct = Number((75 / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
+  const partial2SpotPct = Number((150 / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
+  const partial1Price = side === 'LONG' ? entry * (1 + partial1SpotPct / 100) : entry * (1 - partial1SpotPct / 100);
+  const partial2Price = side === 'LONG' ? entry * (1 + partial2SpotPct / 100) : entry * (1 - partial2SpotPct / 100);
+  const liq1 = partial1Price;
+  const liq2 = partial2Price;
+  const target = Number(riskPlan?.target) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 8.0 : entry - Math.abs(entry - stop) * 8.0);
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
   const agents12 = [
@@ -1830,6 +1860,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     symbol: sym,
     price: curPrice,
     tf,
+    profileTimeframe,
+    surfPresetVersion: 1,
+    partial1Pct: 25,
+    partial2Pct: 25,
     side,
     strategyKey: route.strategyKey,
     strategyBucket: route.strategyBucketId,
@@ -1867,6 +1901,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     audit: {
       routeApproved: Boolean(route.approved),
       routeVeto: route.routeVeto || null,
+      isRootEntry: Boolean(route.isRootEntry),
+      macroRange: route.macroRange,
+      macroOk: Boolean(route.macroOk),
+      boxPosFrac: route.boxPosFrac,
+      f1CopyEligible: Boolean(route.f1CopyEligible),
+      rootFivePillars: route.rootPillars || [],
       effectiveTriggerApproved,
       trapApproved: Boolean(trapAudit?.approved),
       trapVetoReason: trapAudit?.vetoReason || null,
@@ -1906,6 +1946,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       trapType: radarEntry.trapType,
       tier: riskPlan?.tier || 'MIDCAP_MOMENTUM',
       tf,
+      profileTimeframe,
+      surfPresetVersion: 1,
+      partial1Pct: 25,
+      partial2Pct: 25,
       leverage: effLev,
       expectedStopRoePct: radarEntry.expectedStopRoePct,
       approxLiqPrice: riskPlan?.approxLiqPrice || null,
@@ -2536,7 +2580,7 @@ async function runCloudAlertCycle() {
       const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
-      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>$${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
+      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
 
       const entryDelivery = await sendTelegramMessageDetailed([
         `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
