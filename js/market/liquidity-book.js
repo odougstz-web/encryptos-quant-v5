@@ -274,7 +274,7 @@ function disconnectLiveLiquidityDepth() {
       depthSnapshotBusyWs = null;
       if (old) { try { old.close(); } catch (_) {} }
       __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
-        wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
+        wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
       );
       __eqDeps.STATE.liquidityDepthStatus = 'offline';
       __eqDeps.STATE.liquidityDepthUpdatedAt = null;
