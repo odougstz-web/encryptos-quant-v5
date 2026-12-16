@@ -552,3 +552,6 @@ jobs:
 
       - name: Validar ledgers Paper Bot e entrega Telegram
         run: node --test tests/paperbot-ledger-contract.test.cjs
+
+      - name: Validar conta Paper unificada e diário completo
+        run: node --test tests/unified-paper-account-contract.test.cjs

@@ -39,13 +39,25 @@ function tickPaperBotPrice(sym, price) {
         if (pos.symbol !== sym) continue;
         pos.lastPrice = price;
         touched = true;
-        if (pos.side === 'LONG') {
+        const side = String(pos.side || 'LONG').toUpperCase();
+        const rawMovePct = side === 'SHORT' ? ((pos.entry - price) / pos.entry) * 100 : ((price - pos.entry) / pos.entry) * 100;
+        if (Number.isFinite(rawMovePct)) {
+          if (rawMovePct > 0) pos.maxFavorablePct = Math.max(Number(pos.maxFavorablePct) || 0, rawMovePct);
+          else if (rawMovePct < 0) pos.maxAdversePct = Math.max(Number(pos.maxAdversePct) || 0, Math.abs(rawMovePct));
+        }
+        pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
+        const feeFrac = Number(pos.feeFrac) || 0.0015;
+
+        if (side !== 'SHORT') {
           if (price <= pos.activeStop) { (0, __eqDeps.closePaperPosition)(pos, pos.activeStop, pos.hitLiq1 ? 'Break-Even' : 'Stop Loss'); continue; }
           if (!pos.hitLiq1 && pos.target1 > 0 && price >= pos.target1) {
             pos.hitLiq1 = true;
-            const partQty = pos.initialQty * 0.25;
-            pos.realizedUsd += (pos.target1 - pos.entry) * partQty;
-            pos.remQty = Math.max(0, pos.remQty - partQty);
+            const partQty = Math.min(Number(pos.remQty) || 0, (Number(pos.initialQty) || 0) * 0.25);
+            const grossUsd = (pos.target1 - pos.entry) * partQty;
+            const feesUsd = ((pos.entry + pos.target1) * partQty * feeFrac) / 2;
+            pos.realizedUsd = (Number(pos.realizedUsd) || 0) + grossUsd;
+            pos.remQty = Math.max(0, (Number(pos.remQty) || 0) - partQty);
+            pos.partials.push({ step: 'LIQ1', price: pos.target1, qty: partQty, grossUsd, feesUsd, netUsd: grossUsd - feesUsd, at: Date.now() });
             pos.activeStop = Number((pos.entry * 1.0018).toPrecision(7));
             (0, __eqDeps.saveRiskState)();
             (0, __eqDeps.showToast)(`🛡️ ${pos.symbol} bateu Liq 1! Parcial 25% + Stop no Break-Even.`, 'success');
@@ -55,9 +67,12 @@ function tickPaperBotPrice(sym, price) {
           if (price >= pos.activeStop) { (0, __eqDeps.closePaperPosition)(pos, pos.activeStop, pos.hitLiq1 ? 'Break-Even' : 'Stop Loss'); continue; }
           if (!pos.hitLiq1 && pos.target1 > 0 && price <= pos.target1) {
             pos.hitLiq1 = true;
-            const partQty = pos.initialQty * 0.25;
-            pos.realizedUsd += (pos.entry - pos.target1) * partQty;
-            pos.remQty = Math.max(0, pos.remQty - partQty);
+            const partQty = Math.min(Number(pos.remQty) || 0, (Number(pos.initialQty) || 0) * 0.25);
+            const grossUsd = (pos.entry - pos.target1) * partQty;
+            const feesUsd = ((pos.entry + pos.target1) * partQty * feeFrac) / 2;
+            pos.realizedUsd = (Number(pos.realizedUsd) || 0) + grossUsd;
+            pos.remQty = Math.max(0, (Number(pos.remQty) || 0) - partQty);
+            pos.partials.push({ step: 'LIQ1', price: pos.target1, qty: partQty, grossUsd, feesUsd, netUsd: grossUsd - feesUsd, at: Date.now() });
             pos.activeStop = Number((pos.entry * 0.9982).toPrecision(7));
             (0, __eqDeps.saveRiskState)();
             (0, __eqDeps.showToast)(`🛡️ ${pos.symbol} bateu Liq 1! Parcial 25% + Stop no Break-Even.`, 'success');

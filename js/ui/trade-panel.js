@@ -4,7 +4,10 @@
   root.EncryptosParts.tradePanel = {
     recalcPosition(__eqDeps) {
 window.recalcPosition = function () {
-      const cap = parseFloat(document.getElementById('calcCapital')?.value) || __eqDeps.state.risk.currentEquity;
+      const account = typeof window.getUnifiedPaperAccountSnapshot === 'function' ? window.getUnifiedPaperAccountSnapshot() : null;
+      const cap = account && Number(account.equity) > 0
+        ? Number(account.equity)
+        : (parseFloat(document.getElementById('calcCapital')?.value) || __eqDeps.state.risk.currentEquity);
       const riskPct = (parseFloat(document.getElementById('calcRiskPct')?.value) || 0.5) / 100;
       const maxLev = parseFloat(document.getElementById('calcMaxLev')?.value) || 3.0;
       const feeSlip = (parseFloat(document.getElementById('calcFeeSlipPct')?.value) || 0.15) / 100;
@@ -105,19 +108,33 @@ window.executePaperTrade = function () {
 
       __eqDeps.state.openPositions.unshift({
         id: 'PB-' + Date.now().toString().slice(-6),
+        source: 'PAPER_TERMINAL',
         symbol: sym,
+        tf: String((__eqDeps.state.assetMap[sym] && __eqDeps.state.assetMap[sym].tf) || '—'),
+        leverage: calc.effLev,
         side,
         viaLabel: via,
         initialQty: calc.qty,
         remQty: calc.qty,
         entry: calc.entry,
         activeStop: calc.stop,
+        initialStop: calc.stop,
+        stopAtEntry: calc.stop,
         target1: calc.t1,
+        originalTarget1: calc.t1,
         target2: calc.t2,
+        initialTarget2: calc.t2,
         hitLiq1: false,
         realizedUsd: 0,
         feeFrac: calc.feeSlip,
+        notional: calc.notional,
+        notionalInitial: calc.notional,
+        marginUsd: calc.notional / Math.max(1, calc.effLev),
         openedAt: new Date().toISOString(),
+        openedSec: Math.floor(Date.now() / 1000),
+        maxFavorablePct: 0,
+        maxAdversePct: 0,
+        partials: [],
         lastPrice: __eqDeps.state.livePrices[sym] || calc.entry
       });
 
@@ -139,9 +156,16 @@ window.closePaperPositionManual = function (id) {
 
     resetDailyRiskCounters(__eqDeps) {
 window.resetDailyRiskCounters = function () {
-      __eqDeps.state.risk.startingEquity = __eqDeps.state.risk.currentEquity;
+      const account = typeof window.getUnifiedPaperAccountSnapshot === 'function' ? window.getUnifiedPaperAccountSnapshot() : null;
+      // Keep the Terminal ledger base separate; the Radar realized delta is already added by the account projection.
+      __eqDeps.state.risk.startingEquity = account && Number(account.terminalEquity) > 0
+        ? Number(account.terminalEquity)
+        : __eqDeps.state.risk.currentEquity;
       __eqDeps.state.risk.tradesToday = 0;
       __eqDeps.state.risk.consecutiveLosses = 0;
+      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.resetDailyCounters === 'function') {
+        root.EncryptosPaperTelegram.resetDailyCounters();
+      }
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
       (0, __eqDeps.showToast)('🔄 Turno e disjuntores resetados.', 'info');
@@ -150,6 +174,7 @@ window.resetDailyRiskCounters = function () {
 
     exportJournalCsv(__eqDeps) {
 window.exportJournalCsv = function () {
+      if (typeof window.exportUnifiedPaperAccountCsv === 'function') { window.exportUnifiedPaperAccountCsv(); return; }
       if (!__eqDeps.state.journal.length) { (0, __eqDeps.showToast)('Diário vazio.', 'info'); return; }
       const hdr = ['ID', 'Fechamento', 'Ativo', 'Lado', 'Tese', 'Entrada', 'Saida', 'Qtd', 'Parcial_Liq1', 'Motivo', 'PnL_Liq_USD'];
       const rows = __eqDeps.state.journal.map((j) => [
@@ -170,7 +195,7 @@ window.clearJournalHistory = function () {
       __eqDeps.state.journal = [];
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
-      (0, __eqDeps.showToast)('Diário limpo.', 'info');
+      (0, __eqDeps.showToast)('Histórico do Paper Terminal limpo. O diário do Paper Bot Radar foi preservado.', 'info');
     };
     },
 
