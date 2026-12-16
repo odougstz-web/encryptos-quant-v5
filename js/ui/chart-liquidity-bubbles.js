@@ -408,7 +408,7 @@
 
     // 1. Binance Futures Combined Stream: @aggTrade + @forceOrder (0ms no navegador!)
     try {
-      var ws = new WebSocket('wss://fstream.binance.com/stream?streams=' + low + '@aggTrade/' + low + '@forceOrder');
+      var ws = new WebSocket('wss://fstream.binance.com/market/stream?streams=' + low + '@aggTrade/' + low + '@forceOrder');
       state.wsBin = ws;
 
       ws.onmessage = function (ev) {
