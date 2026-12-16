@@ -798,6 +798,10 @@
     overlay.addEventListener('click', (ev) => { if (ev.target === overlay || ev.target.closest('[data-dossier-close]')) overlay.remove(); });
   }
 
+  function renderJournalDossierRows() {
+    return '<div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-top:10px"><strong style="font-size:12px;color:#fff">📚 Histórico recente (' + runtime.journal.length + ')</strong>' +
+      (runtime.journal.slice(0, 6).map((j) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #232329;font-size:10px"><div><strong>' + esc(j.symbol) + '</strong> <span style="color:' + (Number(j.netUsd) >= 0 ? '#00ff88' : '#ff4769') + '">' + esc(j.side) + ' · ' + fmtSigned(j.roePct, 1, '% ROE') + '</span><div style="color:#8a8a95">' + esc(j.strategyName || 'Estratégia') + ' · ' + esc(j.tf || '--') + '</div></div><button type="button" data-ptg-journal="' + esc(j.id) + '" style="padding:5px 8px;background:#141418;border:1px solid #32323b;border-radius:7px;color:#00ff88">Detalhes</button></div>').join('') || '<div style="font-size:10px;color:#8a8a95;margin-top:7px">Nenhuma operação encerrada.</div>') + '</div>';
+  }
   function updateLiveRowsDom() {
     const eqEl = document.getElementById('eq-ptg-equity-val');
     if (eqEl) eqEl.textContent = `$${runtime.equity.toFixed(2)}`;
@@ -951,6 +955,7 @@
             </div>
           `).join('')}
         </div>
+        ${renderJournalDossierRows()}
       </div>
     `;
 
@@ -1016,6 +1021,13 @@
       });
     });
 
+    m.querySelectorAll('[data-ptg-journal]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const rec = runtime.journal.find((x) => x.id === b.getAttribute('data-ptg-journal'));
+        if (rec) openPositionDossier(rec);
+      });
+    });
+
     m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
       b.addEventListener('click', () => {
         const id = b.getAttribute('data-ptg-cl');
@@ -1058,6 +1070,7 @@
         stats: sig.stats,
         signalMetrics: sig.signalMetrics,
         reasons: sig.reasons,
+        signalAudit: sig.signalAudit || sig.audit || null,
         symbol: sig.symbol,
         tf: sig.tf || '15m',
         side: plan.side || sig.side || 'LONG',
