@@ -366,7 +366,8 @@
           // Proteção extra: nunca roda 1m às cegas em moeda não aprovada explicitamente para 1m!
           if (coinTf === '1m' && (!learnedProf || learnedProf.bestTf !== '1m')) coinTf = '5m';
           if ((sharedControl?.mtf?.enabled || sharedStrategy.requireLtbBreak === true) && root.EncryptosFractalEngine?.prefetchHtfContext) {
-            await root.EncryptosFractalEngine.prefetchHtfContext(sym);
+            const filterOnlyTimeframes = sharedControl?.mtf?.enabled ? undefined : ['1h', '4h'];
+            await root.EncryptosFractalEngine.prefetchHtfContext(sym, filterOnlyTimeframes);
           }
 
           const derivPeriod = periodMap[coinTf] || '15m';
