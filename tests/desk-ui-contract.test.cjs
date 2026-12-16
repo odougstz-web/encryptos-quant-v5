@@ -116,6 +116,14 @@ test('manual Bot toggles read the latest remote state before changing it', () =>
   assert.match(toggleFn, /if\(S\.demo\)/);
 });
 
+test('market and cloud indicators mark stale data explicitly', () => {
+  assert.match(html, /MERCADO · DADOS ANTIGOS/);
+  assert.match(html, /CLOUD · DADOS ANTIGOS/);
+  assert.match(html, /function refreshFreshness\\(\\)/);
+  assert.match(html, /now-marketTs>30000/);
+  assert.match(html, /now-S\\.cloudLastSyncAt>45000/);
+});
+
 test('inline JavaScript parses without syntax errors', () => {
   let index = 0;
   let checked = 0;
