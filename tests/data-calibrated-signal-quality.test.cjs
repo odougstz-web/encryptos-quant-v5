@@ -47,29 +47,37 @@ test('the five root pillars reject unavailable funding instead of treating null 
   assert.match(source, /const fundingRaw = liqSnap\?\.fundingRate !== null && liqSnap\?\.fundingRate !== undefined/);
 });
 
-test('new Cloud Telegram positions start with the official 35/75/150 surf ladder', () => {
+test('new Telegram positions use exactly one coherent 35/75/150 surf manager', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /surfPresetVersion: Number\(sig\.surfPresetVersion\) \|\| 1/);
+  assert.match(source, /surfPresetVersion: Number\\(sig\\.surfPresetVersion\\) \\|\\| 1/);
   assert.match(source, /surfStage: 0/);
   assert.match(source, /partialStage: 0/);
-  assert.match(source, /if \(Number\(w\.surfPresetVersion\) === 1\)/);
+  assert.equal((source.match(/if \\(Number\\(w\\.surfPresetVersion\\) === 1\\)/g) || []).length, 1);
+  assert.equal((source.match(/async function manageFractalSurfPosition\\(/g) || []).length, 1);
   assert.match(source, /favRoe >= 35/);
   assert.match(source, /favRoe >= 75/);
   assert.match(source, /favRoe >= 150/);
-  assert.match(source, /exhaustionCount >= 2/);
+  assert.match(source, /favRoe >= 350/);
+  assert.match(source, /Number\\(w\\.surfStage\\) >= 4 && killzone && exhaustionCount >= 2/);
+  assert.match(source, /postStopClosedBars/);
+  assert.doesNotMatch(source, /w\\.targetTouched \\|\\| \\(dir === 1 \\? liquidity\\?\\.vacuumAbove/);
+  assert.doesNotMatch(source, /\\+ fmtPrice\\(w\\.stop\\) \\+ '<\\/code>/);
 });
 
-
-test('fractal backtest simulates the same 35/75/150 ROE ladder and 2-of-4 killzone exit', () => {
+test('fractal backtest matches the 35/75/150 ROE ladder, 72h horizon and mega-surf killzone', () => {
   const engine = read('js/strategy/backtest-engine.js');
   const surf = read('js/strategy/surf-exit.js');
   assert.match(engine, /surfBeTriggerRoePct: 35/);
   assert.match(engine, /surfPartial1RoePct: 75/);
   assert.match(engine, /surfPartial2RoePct: 150/);
-  assert.match(surf, /surfLadderEnabled = cfg\.surfLadderEnabled === true/);
-  assert.match(surf, /const lock25 = entry \* \(1 \+ dir \* \(\(25 \/ leverage/);
-  assert.match(surf, /const lock50 = entry \* \(1 \+ dir \* \(\(50 \/ leverage/);
+  assert.match(engine, /surfMaxHoldHours: 72/);
+  assert.match(engine, /surfMegaRoePct: 350/);
+  assert.match(surf, /surfLadderEnabled = cfg\\.surfLadderEnabled === true/);
+  assert.match(surf, /const lock25 = entry \\* \\(1 \\+ dir \\* \\(\\(25 \\/ leverage/);
+  assert.match(surf, /const lock50 = entry \\* \\(1 \\+ dir \\* \\(\\(50 \\/ leverage/);
   assert.match(surf, /KILLZONE_SURF_2_DE_4/);
-  assert.match(surf, /exhaustionCount >= Number\(cfg\.surfKillzoneExhaustionCount \?\? 2\)/);
-  assert.match(surf, /if \(surfLadderMode \? hitBe : hitLiq1\)/);
+  assert.match(surf, /enteredMegaSurf && inKillzone && exhaustionCount >= Number\\(cfg\\.surfKillzoneExhaustionCount \\?\\? 2\\)/);
+  assert.match(surf, /const surfBarsForTimeLimit = Math\\.max\\(1, Math\\.ceil/);
+  assert.match(surf, /const poolLevels = dir === 1 \\? \\(fut\\.poolsAbove \\|\\| \\[\\]\\) : \\(fut\\.poolsBelow \\|\\| \\[\\]\\)/);
+  assert.match(surf, /if \\(surfLadderMode \\? hitBe : hitLiq1\\)/);
 });
