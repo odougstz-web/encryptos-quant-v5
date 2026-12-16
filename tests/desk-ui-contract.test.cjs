@@ -11,18 +11,18 @@ const html = fs.readFileSync(deskPath, 'utf8');
 
 function getBetween(source, start, end) {
   const a = source.indexOf(start);
-  assert.notEqual(a, -1, `Missing section start: ${start}`);
+  assert.notEqual(a, -1, \`Missing section start: \${start}\`);
   const b = source.indexOf(end, a + start.length);
-  assert.notEqual(b, -1, `Missing section end: ${end}`);
+  assert.notEqual(b, -1, \`Missing section end: \${end}\`);
   return source.slice(a, b);
 }
 
 test('desk keeps unique DOM IDs and all literal $id references resolve', () => {
-  const ids = [...html.matchAll(/\\bid="([^"]+)"/g)].map(match => match[1]);
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(ids.length, new Set(ids).size, 'Duplicate HTML IDs detected');
 
   const idSet = new Set(ids);
-  const refs = [...html.matchAll(/\\$id\\(['"]([^'"]+)['"]\\)/g)].map(match => match[1]);
+  const refs = [...html.matchAll(/\$id\(['"]([^'"]+)['"]\)/g)].map(match => match[1]);
   const missing = [...new Set(refs.filter(id => !idSet.has(id)))];
   assert.deepEqual(missing, [], 'JavaScript references missing HTML IDs');
 });
@@ -31,16 +31,16 @@ test('saving settings preserves the existing Telegram bot state', () => {
   const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
   const saveHandler = getBetween(html, "$id('btnSaveCfg').onclick", "$id('symForm').onsubmit");
 
-  assert.match(saveFn, /typeof extra\\.paused==='boolean'\\)\\?extra\\.paused:isBotPaused\\(S\\.cfg\\)/);
-  assert.match(saveHandler, /saveCfg\\(\\)/);
-  assert.doesNotMatch(saveHandler, /paused\\s*:\\s*false/);
-  assert.match(html, /Salvar configurações \\(sem alterar o estado do Bot\\)/);
+  assert.match(saveFn, /typeof extra\.paused==='boolean'\)\?extra\.paused:isBotPaused\(S\.cfg\)/);
+  assert.match(saveHandler, /saveCfg\(\)/);
+  assert.doesNotMatch(saveHandler, /paused\s*:\s*false/);
+  assert.match(html, /Salvar configurações \(sem alterar o estado do Bot\)/);
 });
 
 test('closing all positions requires an explicit confirmation first', () => {
   const handler = getBetween(html, "$id('btnCloseAll').onclick", "$id('symForm').onsubmit");
-  assert.match(handler, /window\\.confirm\\(/);
-  assert.match(handler, /sendCmd\\('CLOSE_ALL'\\)/);
+  assert.match(handler, /window\.confirm\(/);
+  assert.match(handler, /sendCmd\('CLOSE_ALL'\)/);
   assert.ok(handler.indexOf('window.confirm') < handler.indexOf("sendCmd('CLOSE_ALL')"));
 });
 
@@ -51,7 +51,7 @@ test('premium responsive breakpoints and live connection feedback remain present
   assert.match(html, /id="marketConn"/);
   assert.match(html, /id="cloudConn"/);
   assert.match(html, /id="lqWsStatus"/);
-  assert.match(html, /setCloudUiState\\('degraded'/);
+  assert.match(html, /setCloudUiState\('degraded'/);
 });
 
 test('existing market, strategy and ML modules remain loaded', () => {
@@ -72,7 +72,7 @@ test('existing market, strategy and ML modules remain loaded', () => {
     './js/ui/curadoria-c1c3.js'
   ];
   for (const dependency of dependencies) {
-    assert.ok(html.includes(`src="${dependency}`), `Missing dependency: ${dependency}`);
+    assert.ok(html.includes(\`src="\${dependency}\`), \`Missing dependency: \${dependency}\`);
   }
 });
 
@@ -86,7 +86,7 @@ test('inline JavaScript parses without syntax errors', () => {
     assert.notEqual(closing, -1);
     const openingTag = html.slice(index, openingEnd + 1);
     const body = html.slice(openingEnd + 1, closing);
-    if (!/\\bsrc\\s*=/.test(openingTag) && body.trim()) {
+    if (!/\bsrc\s*=/.test(openingTag) && body.trim()) {
       new vm.Script(body, { filename: 'desk.html:inline-script' });
       checked++;
     }
