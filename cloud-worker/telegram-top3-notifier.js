@@ -1196,7 +1196,8 @@ function classifyAndRouteStrategy({
     : Boolean(barInfo.closedBarBear || barInfo.upperWickPct >= 28 || barInfo.closedBarTakerShort >= 1.02);
   const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 750;
   const lsrOk = isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 0.55;
-  const fundingOk = Number.isFinite(Number(fundingRate)) && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
+  const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
+  const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
   const oiOk = Boolean(oiAvailable) && (isLong
     ? (Number(oiEff) >= 0 || Number(oiTr4h) >= 0)
     : (Number(oiEff) <= 0 || Number(oiTr4h) <= 0));
@@ -1210,7 +1211,7 @@ function classifyAndRouteStrategy({
   const rootPillars = [
     { id: 'OI', ok: oiOk, detail: 'OI 5m ' + Number(oiEff || 0).toFixed(2) + ' · 4h ' + Number(oiTr4h || 0).toFixed(1) },
     { id: 'LSR', ok: lsrOk, detail: 'LSR ' + Number(lsr5 || 0).toFixed(2) },
-    { id: 'LIQ_FUNDING', ok: fundingOk, detail: 'Funding ' + (Number.isFinite(Number(fundingRate)) ? (Number(fundingRate) * 100).toFixed(3) + '%' : 'indisponível') },
+    { id: 'LIQ_FUNDING', ok: fundingOk, detail: 'Funding ' + (fundingAvailable ? (Number(fundingRate) * 100).toFixed(3) + '%' : 'indisponível') },
     { id: 'EXP_BTC', ok: expBtcOk, detail: 'EXP BTC 5m ' + Number(expBtc || 0).toFixed(2) + ' · 1h ' + Number(expBtc1h || 0).toFixed(2) },
     { id: 'ABSORPTION', ok: absorptionOk, detail: 'Sweep/Wick ' + (isLong ? barInfo.lowerWickPct : barInfo.upperWickPct) + '% · Taker ' + (isLong ? barInfo.closedBarTakerLong : barInfo.closedBarTakerShort).toFixed(2) }
   ];
@@ -1775,8 +1776,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   const trapPillarsApproved = Boolean(trapAudit ? trapAudit.approved : closedEngineConfirmed);
   const effectiveTriggerApproved = Boolean(route.approved && (
-    route.rootFivePillarsApproved || trapPillarsApproved || closedEngineConfirmed ||
-    (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0)
+    (route.isRootEntry && route.rootFivePillarsApproved) ||
+    (!route.isRootEntry && (trapPillarsApproved || closedEngineConfirmed ||
+      (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0)))
   ));
 
   const baseScore = Math.max(
@@ -2054,6 +2056,11 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     exit: exitPx,
     stop: w.stop,
     partialTaken: Boolean(w.partialTaken),
+    partialStage: Number(w.partialStage) || 0,
+    surfStage: Number(w.surfStage) || 0,
+    surfPresetVersion: Number(w.surfPresetVersion) || 0,
+    profileTimeframe: w.profileTimeframe || null,
+    targetTouched: Boolean(w.targetTouched),
     realizedRoePct: Number((w.realizedRoePct || 0).toFixed(2)),
     beLocked: Boolean(w.beLocked),
     vacWarned: Boolean(w.vacWarned),
@@ -2546,6 +2553,13 @@ async function runCloudAlertCycle() {
       trapType: sig.trapType,
       tier: sig.tier,
       tf: sig.tf,
+      profileTimeframe: sig.profileTimeframe || null,
+      surfPresetVersion: Number(sig.surfPresetVersion) || 1,
+      surfStage: 0,
+      partialStage: 0,
+      partial1Pct: 25,
+      partial2Pct: 25,
+      targetTouched: false,
       isBinanceAlpha: Boolean(sig.isBinanceAlpha),
       setupTag: sig.strategyName,
       leverage: sig.leverage,
@@ -2614,8 +2628,10 @@ async function runCloudAlertCycle() {
         `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
         `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
         `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Trava 0x0 (1m): <code>$${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) | 🛡️ Parcial ${cfg.partialTakePct}%: <code>$${fmtPrice(sig.liq1)}</code>`,
-        `🌊 Alvo Piscina / Surf: <code>$${fmtPrice(sig.target)}</code> | 📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
+        `🔒 Escudo: +35% ROE · 0x0: <code>${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) · sem parcial`,
+        `💰 Escada: 25% em +75% ROE (<code>${fmtPrice(sig.liq1)}</code>) · 25% em +150% ROE (<code>${fmtPrice(sig.liq2)}</code>)`,
+        `🏄 50% Surf livre · Killzone: vácuo/piscina + 2/4 exaustões · alvo visual: <code>${fmtPrice(sig.target)}</code>`,
+        `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
       const openedPosition = tgState.watching[sym];
