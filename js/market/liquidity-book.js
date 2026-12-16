@@ -171,7 +171,10 @@ function connectLiveLiquidityDepth(rawSym) {
         const ws = new WebSocket('wss://fstream.binance.com/public/ws/' + sym.toLowerCase() + '@depth20@100ms');
         depthSocket = ws;
         ws.onopen = () => {
-          if (depthSocket === ws) depthReconnectAttempts = 0;
+          if (depthSocket === ws) {
+            depthReconnectAttempts = 0;
+            __eqDeps.STATE.liquidityDepthStatus = 'connected';
+          }
         };
         ws.onmessage = (ev) => {
           if (depthSocket !== ws) return;
@@ -187,8 +190,9 @@ function connectLiveLiquidityDepth(rawSym) {
               .concat(aggregateDepthWalls(data.b, 'BID', refPrice));
             // Keep spot, other exchanges and cloud walls. Replace only the Binance perp snapshot.
             __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
-              wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS'
+              wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
             ).concat(liveWalls);
+            __eqDeps.STATE.liquidityDepthStatus = 'live';
             __eqDeps.STATE.liquidityDepthUpdatedAt = Number(data.E || data.T) || Date.now();
             scheduleLiveDepthRender();
           } catch (_) {}
@@ -200,6 +204,11 @@ function connectLiveLiquidityDepth(rawSym) {
         };
         ws.onclose = () => {
           if (depthSocket !== ws) return;
+          __eqDeps.STATE.liquidityDepthStatus = 'stale';
+          __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).map((wall) =>
+            wall.mkt === 'BINANCE_PERP_WS' ? Object.assign({}, wall, { mkt: 'BINANCE_PERP_STALE' }) : wall
+          );
+          scheduleLiveDepthRender();
           scheduleDepthReconnect(sym, ws);
         };
       } catch (_) {
