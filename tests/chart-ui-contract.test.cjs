@@ -204,6 +204,25 @@ test('Safari mobile entry points share the native mobile shell without redirecti
   assert.equal(new URL(chart[0]).searchParams.get('symbol'), 'BTCUSDT');
   assert.equal(new URL(chart[0]).searchParams.get('tf'), '15m');
 
+  const chartWithHash = runRedirect('/chart.html', '?symbol=ETHUSDT&tf=1h', { hash: '#eq94_tl=share' });
+  assert.equal(new URL(chartWithHash[0]).hash, '#eq94_tl=share');
+
+  for (const [path, tab] of [
+    ['/desk.html', 'desk'],
+    ['/backtest.html', 'backtest'],
+    ['/signals-db.html', 'signals']
+  ]) {
+    const routed = runRedirect(path, '');
+    assert.equal(new URL(routed[0]).searchParams.get('tab'), tab);
+  }
+
+  for (const page of ['index.html', 'chart.html', 'desk.html', 'backtest.html', 'signals-db.html']) {
+    assert.match(read(page), /mobile-shell-redirect\\.js/);
+  }
+  const shell = read('mobile.html');
+  assert.match(shell, /urlParams\.has\('symbol'\) \|\| urlParams\.has\('tf'\)/);
+  assert.match(shell, /initialFrameUrl \+= window\.location\.hash/);
+
   assert.equal(runRedirect('/index.html', '', { embedded: true }).length, 0);
   assert.equal(runRedirect('/index.html', '', { mobile: false }).length, 0);
 });
