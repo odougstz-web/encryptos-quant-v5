@@ -109,7 +109,7 @@ test('shared controls are consumed by Paper Bot, Auto-Loop, Super Panel and Clou
   assert.match(paper, /engineControlSnapshot/);
   assert.match(paper, /stopModeApplied/);
   assert.match(loop, /EncryptosEngineControl\.resolveTimeframes/);
-  assert.match(loop, /sharedRisk\.riskPerTradePct/);
+  assert.match(loop, /risk\.riskPerTradePct/);
   assert.match(panel, /controlApi\.resolveTimeframes\(tfOverride \|\| state\.tf/);
   assert.match(panel, /macroPrimary/);
   assert.match(panel, /riskCfg\.riskPerTradePct/);
