@@ -11,9 +11,9 @@ const html = fs.readFileSync(deskPath, 'utf8');
 
 function getBetween(source, start, end) {
   const a = source.indexOf(start);
-  assert.notEqual(a, -1, \`Missing section start: \${start}\`);
+  assert.notEqual(a, -1, 'Missing section start: ' + start);
   const b = source.indexOf(end, a + start.length);
-  assert.notEqual(b, -1, \`Missing section end: \${end}\`);
+  assert.notEqual(b, -1, 'Missing section end: ' + end);
   return source.slice(a, b);
 }
 
@@ -72,7 +72,7 @@ test('existing market, strategy and ML modules remain loaded', () => {
     './js/ui/curadoria-c1c3.js'
   ];
   for (const dependency of dependencies) {
-    assert.ok(html.includes(\`src="\${dependency}\`), \`Missing dependency: \${dependency}\`);
+    assert.ok(html.includes('src="' + dependency), 'Missing dependency: ' + dependency);
   }
 });
 
