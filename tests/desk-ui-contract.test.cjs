@@ -287,8 +287,28 @@ test('saved Firebase secret is not echoed into the password field', () => {
 test('manual Bot toggles read the latest remote state before changing it', () => {
   const toggleFn = getBetween(html, 'async function toggleBotFromRemoteState(){', "$id('btnBotTgToggle').onclick");
   assert.match(toggleFn, /fbGetStatus\('telegram_cloud_config'\)/);
+  assert.match(toggleFn, /readBotOperationalState\(remote\.data\)/);
   assert.match(toggleFn, /currentPaused/);
   assert.match(toggleFn, /if\(S\.demo\)/);
+});
+
+test('Desk uses the same nested operational state contract as Paper Bot and Cloud Worker', () => {
+  const readFn = getBetween(html, 'function readBotOperationalState(c){', 'function applyBotOperationalState(c,paused,metadata){');
+  const applyFn = getBetween(html, 'function applyBotOperationalState(c,paused,metadata){', 'function isBotPaused(c){');
+  const toggleFn = getBetween(html, 'async function toggleBotFromRemoteState(){', "$id('btnBotTgToggle').onclick");
+  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  const syncFn = getBetween(html, 'async function syncCloud(firstBoot){', 'function savePrefs()');
+
+  assert.match(readFn, /c\.operational&&typeof c\.operational==='object'\?c\.operational:c/);
+  assert.match(readFn, /op\.paused/);
+  assert.match(readFn, /op\.enabled/);
+  assert.match(readFn, /op\.botActive/);
+  assert.match(applyFn, /c\.operational=op/);
+  assert.match(toggleFn, /readBotOperationalState\(remote\.data\)/);
+  assert.match(saveFn, /applyBotOperationalState\(nextCfg,targetPaused/);
+  assert.match(saveFn, /readBotOperationalState\(confirmed\)/);
+  assert.match(syncFn, /readBotOperationalState\(r\[1\]\)/);
+  assert.match(syncFn, /S\.botStateUnconfirmed=!remoteOperational\.known/);
 });
 
 test('market and cloud indicators mark stale data explicitly', () => {
