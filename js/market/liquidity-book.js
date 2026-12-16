@@ -263,6 +263,23 @@ async function loadDepthSnapshot(sym, ws) {
       }
     }
 
+function disconnectLiveLiquidityDepth() {
+      if (depthReconnectTimer) { clearTimeout(depthReconnectTimer); depthReconnectTimer = null; }
+      if (depthRenderRaf) { cancelAnimationFrame(depthRenderRaf); depthRenderRaf = 0; }
+      const old = depthSocket;
+      depthSocket = null;
+      depthBook = null;
+      depthBuffer = [];
+      depthSymbol = '';
+      depthSnapshotBusyWs = null;
+      if (old) { try { old.close(); } catch (_) {} }
+      __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
+        wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
+      );
+      __eqDeps.STATE.liquidityDepthStatus = 'offline';
+      __eqDeps.STATE.liquidityDepthUpdatedAt = null;
+    }
+
 function connectLiveLiquidityDepth(rawSym) {
       const sym = String(rawSym || '').toUpperCase();
       if (!sym) return;
@@ -341,6 +358,6 @@ function scheduleHeatmapDraw() {
       });
     }
 
-    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, aggregateDepthWalls, isDepthUpdateContinuous };
+    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, disconnectLiveLiquidityDepth, aggregateDepthWalls, isDepthUpdateContinuous };
   };
 })(window);
