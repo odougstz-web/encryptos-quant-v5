@@ -217,6 +217,7 @@ async function fetchExchangeMaxLeverageAndMmr(symbol, oiUsd = 0) {
     maxLeverage: clamp(Math.round(maxLeverage), 5, 125),
     mmrFrac,
     contractLeverageSource,
+    contractLeverageScope: 'CROSS_EXCHANGE_REFERENCE',
     mmrSource: 'LEVERAGE_TIER_ESTIMATE'
   };
 }
@@ -836,6 +837,7 @@ async function buildSyntheticLiquidationPools(symbol, refPrice, opts = {}) {
     isEstimated: true,
     mmrFrac: spec.mmrFrac,
     contractLeverageSource: spec.contractLeverageSource || 'HEURISTIC_FALLBACK',
+    contractLeverageScope: spec.contractLeverageScope || 'CROSS_EXCHANGE_REFERENCE',
     mmrSource: spec.mmrSource || 'LEVERAGE_TIER_ESTIMATE',
     maxContractLeverage: spec.maxLeverage,
     shortPoolsAbove: shortPoolsAbove.map(stripGravity),
