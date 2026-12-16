@@ -893,16 +893,21 @@
       try { var phRes = root.EncryptosPhasesF1F6.evaluateCoinPhases({ symbol: sym, coinEas: candidate.rawCoin, candles5m: tf === '5m' ? candlesTf : null, candles15m: tf === '15m' ? candlesTf : null, candles1h: c1h, candles4h: c4h }); if (phRes && phRes.highestPhase) phaseInfo = phRes; } catch (_) {}
     }
 
-    var ltbTf = { brokenLtb: false, ltb: null }, ltb1h = { brokenLtb: false, ltb: null }, ltb4h = { brokenLtb: false, ltb: null };
-    if (root && root.EncryptosTrendlinesLtb && typeof root.EncryptosTrendlinesLtb.computeAutoTrendlines === 'function') {
-      try {
-        var rTf = root.EncryptosTrendlinesLtb.computeAutoTrendlines(candlesTf, tf, { strictBacktest: true });
-        if (rTf) ltbTf = { brokenLtb: Boolean(rTf.brokenLtb || (rTf.ltb && rTf.ltb.broken)), ltb: rTf.ltb || null };
-        if (c1h.length >= 20) { var r1h = root.EncryptosTrendlinesLtb.computeAutoTrendlines(c1h, '1h', { strictBacktest: true }); if (r1h) ltb1h = { brokenLtb: Boolean(r1h.brokenLtb || (r1h.ltb && r1h.ltb.broken)), ltb: r1h.ltb || null }; }
-        if (c4h.length >= 20) { var r4h = root.EncryptosTrendlinesLtb.computeAutoTrendlines(c4h, '4h', { strictBacktest: true }); if (r4h) ltb4h = { brokenLtb: Boolean(r4h.brokenLtb || (r4h.ltb && r4h.ltb.broken)), ltb: r4h.ltb || null }; }
-      } catch (_) {}
-    }
-    var anyLtbBroken = Boolean(ltbTf.brokenLtb || ltb1h.brokenLtb || ltb4h.brokenLtb);
+    // Use the same technical pack as Desk and Telegram Cloud for all LTB timeframes.
+    var technicalPackApi = root && root.EncryptosDeskTechnicalPack;
+    var technicalPackTf = technicalPackApi && technicalPackApi.calcTechPack ? technicalPackApi.calcTechPack(candlesTf, tf) : null;
+    var technicalPack1h = c1h.length >= 20 && technicalPackApi && technicalPackApi.calcTechPack ? technicalPackApi.calcTechPack(c1h, '1h') : null;
+    var technicalPack4h = c4h.length >= 20 && technicalPackApi && technicalPackApi.calcTechPack ? technicalPackApi.calcTechPack(c4h, '4h') : null;
+    var ltbTf = { brokenLtb: Boolean(technicalPackTf && technicalPackTf.ltb && technicalPackTf.ltb.broken), ltb: technicalPackTf && technicalPackTf.ltb || null };
+    var ltb1h = { brokenLtb: Boolean(technicalPack1h && technicalPack1h.ltb && technicalPack1h.ltb.broken), ltb: technicalPack1h && technicalPack1h.ltb || null };
+    var ltb4h = { brokenLtb: Boolean(technicalPack4h && technicalPack4h.ltb && technicalPack4h.ltb.broken), ltb: technicalPack4h && technicalPack4h.ltb || null };
+    var ltbBreakTimeframes = [];
+    if (ltbTf.brokenLtb) ltbBreakTimeframes.push(tf);
+    if (ltb1h.brokenLtb) ltbBreakTimeframes.push('1h');
+    if (ltb4h.brokenLtb) ltbBreakTimeframes.push('4h');
+    var anyLtbBroken = ltbBreakTimeframes.length > 0;
+    var median20Value = technicalPackTf && Array.isArray(technicalPackTf.med20) ? Number(technicalPackTf.med20[closedIdx]) : NaN;
+    var aboveMedian20 = Number.isFinite(median20Value) && Number(closedBar.close) >= median20Value;
 
     var plan4h = null;
     if (root && root.EncryptosCuradoriaC1C3 && typeof root.EncryptosCuradoriaC1C3.computePlan4hFromCandles === 'function' && c4h.length >= 24) {
@@ -927,6 +932,13 @@
       candleShieldVeto = 'Esticada s/ reteste (' + fmtSigned(distEma29Pct, 2, '%') + ' da EMA29)';
     } else if (upperWickPct > 44 && liveBar.close < closedBar.close) {
       candleShieldVeto = 'Pavio de Rejeição (' + upperWickPct + '% > 44%)';
+    }
+    var deskStrategyCfg = sharedControl && sharedControl.strategy || {};
+    if (!candleShieldVeto && deskStrategyCfg.requireLtbBreak === true && !anyLtbBroken) {
+      candleShieldVeto = 'Desk exige LTB rompida no timeframe atual, 1H ou 4H';
+    }
+    if (!candleShieldVeto && deskStrategyCfg.requireMedian20 !== false && !aboveMedian20) {
+      candleShieldVeto = 'Desk exige candle fechado acima da Mediana 20';
     }
 
     var hftJump = Math.max(candidate.tpsRatio, Number((fClosed && fClosed.tpsJumpRatio) || 1), Number((fLive && fLive.tpsJumpRatio) || 1));
@@ -1064,7 +1076,7 @@
       isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
       accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
       lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
-      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
+      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, ltbBreakTimeframes: ltbBreakTimeframes.slice(), aboveMedian20: aboveMedian20, deskFilterEvidence: { ltbBroken: anyLtbBroken, ltbBreakTimeframes: ltbBreakTimeframes.slice(), aboveMedian20: aboveMedian20 }, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
       macro: { enabled: macroEnabled, mode: macroMode, primary: macroPrimary, secondary: macroSecondary, confirmation: macroConfirmation, entryTf: tf, layers: layers, veto: Boolean(macroBlock) },
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
@@ -1145,6 +1157,11 @@
     var selectedLev = Number(risk.maxLeverage || 10);
     if (risk.leverageMode !== 'FIXED' && Number(p.leverage) > 0) selectedLev = Math.min(selectedLev, Number(p.leverage));
     var orderPayload = {
+      sourcePipeline: 'SUPER_PANEL_RADAR',
+      deskFilterEvidence: auditedItem.deskFilterEvidence || { ltbBroken: auditedItem.ltbBroken === true, ltbBreakTimeframes: auditedItem.ltbBreakTimeframes || [], aboveMedian20: auditedItem.aboveMedian20 === true },
+      ltbBroken: auditedItem.ltbBroken === true,
+      ltbBreakTimeframes: Array.isArray(auditedItem.ltbBreakTimeframes) ? auditedItem.ltbBreakTimeframes.slice(0, 3) : [],
+      aboveMedian20: auditedItem.aboveMedian20 === true,
       symbol: auditedItem.symbol, tf: auditedItem.tf, side: 'LONG', entry: p.entry, stop: p.stop,
       liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target,
       leverage: selectedLev, stopMode: risk.stopMode || 'STRUCTURAL', beTriggerPct: Number(risk.beTriggerRoePct ?? 8),
