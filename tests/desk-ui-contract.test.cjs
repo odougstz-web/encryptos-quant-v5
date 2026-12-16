@@ -254,6 +254,9 @@ test('Desk tracks config revision delivery and each actual Firebase consumer sep
   assert.match(html, /confirmed\.configRevision\|\|''\)===configRevision/);
   assert.match(html, /engine_config_sync_status/);
   assert.match(html, /sourceRevision/);
+  assert.match(html, /configSnapshotLabel/);
+  assert.match(html, /currentDeskConfigSnapshot/);
+  assert.match(html, /configSnapshot/);
   assert.match(html, /CONFIG LEGADA/);
   assert.match(html, /Usa LocalStorage próprio/);
   assert.match(html, /não lê telegram_cloud_config/);
