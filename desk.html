@@ -689,15 +689,24 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         <div class="c-grid">
           <div><label class="c-lbl" for="cLev">Alavancagem (x)</label><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /></div>
           <div><label class="c-lbl" for="cBank">Banca de referência ($)</label><input id="cBank" type="number" min="10" value="50" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cScL">Score mínimo LONG</label><input id="cScL" type="number" value="70" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cScS">Score mínimo SHORT</label><input id="cScS" type="number" value="74" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cOi">OI Trend mínimo</label><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cTak">Taker mínimo</label><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div>
+          
+          
+          
+          
           <div><label class="c-lbl" for="cStp">Stop máximo (%)</label><input id="cStp" type="number" step="0.2" value="3.0" class="c-inp" /></div>
           <div><label class="c-lbl" for="cBe">Breakeven trigger (ROE%)</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtP">Parcial (% do lote)</label><input id="cPrtP" type="number" value="25" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtR">Gatilho parcial (ROE%)</label><input id="cPrtR" type="number" value="20" class="c-inp" /></div>
         </div>
+        <details class="eq-disclosure">
+          <summary>Parâmetros avançados · pontuação e confirmação de fluxo</summary>
+          <div class="eq-disclosure-content c-grid">
+<div><label class="c-lbl" for="cScL">Score mínimo LONG</label><input id="cScL" type="number" value="70" class="c-inp" /></div>
+<div><label class="c-lbl" for="cScS">Score mínimo SHORT</label><input id="cScS" type="number" value="74" class="c-inp" /></div>
+<div><label class="c-lbl" for="cOi">OI Trend mínimo</label><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /></div>
+<div><label class="c-lbl" for="cTak">Taker mínimo</label><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div>
+          </div>
+        </details>
         <div class="cfg-note">A equity exibida no cabeçalho é um modelo interno baseado na banca de referência e no histórico acompanhado; não é leitura autenticada do saldo da corretora.</div>
       </div>
     </section>
