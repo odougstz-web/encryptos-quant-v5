@@ -1684,7 +1684,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb5) || 0;
   const expBtc1h = eb1h;
   const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
-  const fundingRaw = Number.isFinite(Number(liqSnap?.fundingRate))
+  const fundingRaw = liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate))
     ? Number(liqSnap.fundingRate)
     : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
   const fundingRate = fundingRaw === null ? null : Number(fundingRaw);
@@ -4702,7 +4702,7 @@ module.exports = {
   if (favRoe >= 75) await takePartial(1, 75, w.liq1, 25);
   if (favRoe >= 150) await takePartial(2, 150, w.liq2, 50);
 
-  if ((Number(w.partialStage) || 0) >= 1) {
+  if ((Number(w.surfStage) || 0) >= 1) {
     const [candles15, candles1h] = await Promise.all([
       fetchKlinesResilient(sym, '15m', 80),
       fetchKlinesResilient(sym, '1h', 80)
