@@ -11,9 +11,10 @@
   const STATE_KEY = 'eq5_paperbot_live_positions_v1';
   const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
   const COST_PCT = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
-  const PAPER_TEST_UNLIMITED_ENTRIES = true; // Testing only: disable count caps, keep risk and signal guardrails.
+  const PAPER_TEST_UNLIMITED_ENTRIES = false;
 
   const DEFAULT_CFG = {
+    maxOpenPositions: 6,
     enabled: true,
     autoFromLoop: true,
     autoFromPending4d: true,
@@ -49,7 +50,7 @@
   }
 
   const cfg = Object.assign({}, DEFAULT_CFG, safeRead(CFG_KEY, {}) || {});
-  if (PAPER_TEST_UNLIMITED_ENTRIES) { cfg.maxOpenPositions = 0; cfg.maxTradesShift = 0; }
+
   // The Desk is the master switch. Never allow automatic entries before a live state is confirmed.
   cfg.enabled = false;
   cfg.operationalConfirmed = false;
@@ -319,7 +320,7 @@
 
     const sharedAccount = getUnifiedAccountSnapshot();
     const sharedOpenCount = Array.isArray(sharedAccount?.openPositions) ? sharedAccount.openPositions.length : runtime.openPositions.length;
-    const maxOpen = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(0, Number(cfg.maxOpenPositions) || 0);
+    const maxOpen = Math.max(0, Number(cfg.maxOpenPositions ?? 6) || 0);
     if (maxOpen > 0 && sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
 
     if (!isManual) {
@@ -349,7 +350,7 @@
       const tradesToday = shared && Number.isFinite(Number(shared.tradesToday))
         ? Number(shared.tradesToday)
         : runtime.tradesToday;
-      const maxTrades = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.min(
+      const maxTrades = Math.min(
         Number(cfg.maxTradesShift) || 3,
         Number(shared && shared.maxTradesPerDay) || Number(cfg.maxTradesShift) || 3
       );
