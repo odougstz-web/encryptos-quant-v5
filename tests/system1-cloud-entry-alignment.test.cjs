@@ -191,6 +191,27 @@ test('Cloud keeps its own direction and Alpha restrictions when importing System
   assert.deepEqual(shortOnly.symbols, []);
 });
 
+
+test('Desk comparison receives Cloud side, score, strategy and timeframe without changing decisions', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.resolve(__dirname, '..');
+  const cloud = fs.readFileSync(path.join(root, 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
+  const desk = fs.readFileSync(path.join(root, 'desk.html'), 'utf8');
+
+  assert.match(cloud, /cloudSide: system1Comparison\.cloud\.side/);
+  assert.match(cloud, /cloudScore: candidate\.score/);
+  assert.match(cloud, /cloudMlProb: candidate\.mlProb/);
+  assert.match(cloud, /cloudStrategyKey: candidate\.strategyKey/);
+  assert.match(cloud, /timeframe: candidate\.tf \|\| cfg\.engineTf/);
+  assert.match(cloud, /cloudSide: updatedComparison\.cloud\.side/);
+  assert.match(desk, /row\.cloudScore/);
+  assert.match(desk, /row\.cloudSide/);
+  assert.match(desk, /row\.cloudStrategyKey/);
+  assert.match(desk, /row\.reason\|\|cloud\.reason\|\|s1\.note/);
+  assert.match(desk, /Amostra limitada às moedas que passaram pela auditoria profunda do Telegram Cloud/);
+});
+
 test('System 1 candidate reference is additive and does not alter collector or session tracker code', () => {
   const fs = require('node:fs');
   const path = require('node:path');
