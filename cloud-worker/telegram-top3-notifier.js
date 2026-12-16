@@ -1195,7 +1195,7 @@ function classifyAndRouteStrategy({
     ? Boolean(barInfo.closedBarBull || barInfo.lowerWickPct >= 28 || barInfo.closedBarTakerLong >= 1.02)
     : Boolean(barInfo.closedBarBear || barInfo.upperWickPct >= 28 || barInfo.closedBarTakerShort >= 1.02);
   const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 750;
-  const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 0.55);
+  const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 1.85);
   const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
   const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
   const oiOk = Boolean(oiAvailable) && (isLong
@@ -1815,7 +1815,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
-  else if (isStretchedFromEma29 && !isOppositeTrap) veto = `veto_esticada_ema29(${fmtSigned(barInfo.distEma29Pct, 2)}%>${cfg.maxDistEma29Pct}%)`;
+  else if (isStretchedFromEma29 && !isOppositeTrap && !route.isRootEntry) veto = `veto_esticada_ema29(${fmtSigned(barInfo.distEma29Pct, 2)}%>${cfg.maxDistEma29Pct}%)`;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
