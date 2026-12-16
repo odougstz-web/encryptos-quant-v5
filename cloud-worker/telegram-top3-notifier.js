@@ -25,6 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
+const System1Reference = require('../js/ui/super-ensemble-panel.js');
 
 const VERSION = '4.8.0';
 
@@ -958,6 +959,75 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
 
 function selectAltRootShortlist(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   return selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set, []).symbols;
+}
+
+/**
+ * Add the actual System 1 Super Panel shortlist to the Cloud entry queue.
+ * System 1 seeds get first review, while the Cloud shortlist remains intact
+ * for independent LONG/SHORT discoveries and external Binance Futures roots.
+ * A System 1 seed never overrides an already-selected Cloud side.
+ */
+function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCoins = {}) {
+  const base = cloudPack && typeof cloudPack === 'object' ? cloudPack : {};
+  const symbolsFromCloud = Array.isArray(base.symbols) ? base.symbols : [];
+  const preferredSideBySym = Object.assign({}, base.preferredSideBySym || {});
+  const forcedBucketBySym = Object.assign({}, base.forcedBucketBySym || {});
+  const system1ReferenceBySym = {};
+  const bucketToStrategy = {
+    E1_WAVE_START: 'E1',
+    E2_PULLBACK: 'E2',
+    E3_NEW_OPPORTUNITY: 'E3'
+  };
+  const cloudSet = new Set(symbolsFromCloud);
+  const seeds = Array.isArray(system1Pack?.top5Seed)
+    ? system1Pack.top5Seed
+    : (Array.isArray(system1Pack?.top10) ? system1Pack.top10 : []);
+  const system1Symbols = [];
+
+  for (const seed of seeds) {
+    const sym = String(seed?.symbol || '').toUpperCase();
+    if (!sym.endsWith('USDT') || NO_SURF_SYMBOLS.has(sym) || system1ReferenceBySym[sym]) continue;
+    if (String(cfg.sideMode || 'BOTH').toUpperCase() === 'SHORT_ONLY') continue;
+
+    const coin = stdCoins[sym] || {};
+    if (cfg.onlyBinanceAlpha) {
+      const alpha = classifyBinanceAlphaCoin(sym, numScalar(coin['oi:5m'], 0), coin);
+      if (!alpha.isAlpha) continue;
+    }
+
+    const strategyKey = bucketToStrategy[seed.bucket] || null;
+    if (!strategyKey) continue;
+    system1ReferenceBySym[sym] = {
+      source: 'SYSTEM1_SUPER_PANEL',
+      strategyKey,
+      bucket: seed.bucket,
+      bucketState: seed.bucketState || 'UNKNOWN',
+      score: Number.isFinite(Number(seed.ensembleScore)) ? Number(seed.ensembleScore) : null,
+      classic4P: Number.isFinite(Number(seed.classic4P)) ? Number(seed.classic4P) : null,
+      subBotId: seed.subBotId || null,
+      panelRank: Number.isFinite(Number(seed.panelRank)) ? Number(seed.panelRank) : null
+    };
+
+    if (!cloudSet.has(sym)) {
+      system1Symbols.push(sym);
+      preferredSideBySym[sym] = 'LONG';
+      forcedBucketBySym[sym] = strategyKey;
+    }
+  }
+
+  const maxCandidates = Math.max(
+    system1Symbols.length,
+    Math.min(20, Math.max(1, Number(cfg.engineMaxCandidates) || symbolsFromCloud.length || 14))
+  );
+  const symbols = Array.from(new Set([...system1Symbols, ...symbolsFromCloud])).slice(0, maxCandidates);
+  const system1SeedCount = Object.keys(system1ReferenceBySym).length;
+  return Object.assign({}, base, {
+    symbols,
+    preferredSideBySym,
+    forcedBucketBySym,
+    system1ReferenceBySym,
+    system1SeedCount
+  });
 }
 
 /* =========================================================================
@@ -2664,10 +2734,24 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
   tgState.btcRegime = btcRegime;
 
+  // Reuse the real System 1 funnel on the exact standardized collector snapshot.
+  // This is additive: System 1 remains untouched and Cloud retains its own bidirectional audit.
+  let system1Pack = null;
+  try {
+    system1Pack = System1Reference.evaluateSuperFunnel(stdCoins, {
+      enabledBots: cfg.enabledBots,
+      onlyBinanceAlpha: false,
+      c3Symbols: Array.from(c3Set || [])
+    });
+  } catch (err) {
+    log('SYSTEM1-REF-WARN', `Ciclo #${cycle}: Super Painel de referência indisponível: ${err.message}`);
+  }
+
   const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
-  const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
+  const cloudShortlistPack = selectBidirectionalShortlistWithDiagnostics(
     stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
   );
+  const shortlistPack = mergeSystem1ReferenceCandidates(cloudShortlistPack, system1Pack, cfg, stdCoins);
   const candidates = shortlistPack.symbols;
 
   let logDirty = false;
@@ -2693,9 +2777,12 @@ async function runCloudAlertCycle() {
       preferredSide: shortlistPack.preferredSideBySym[sym],
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
+      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null,
+      system1Reference: shortlistPack.system1ReferenceBySym?.[sym] || null
     });
 
+    const system1Reference = shortlistPack.system1ReferenceBySym?.[sym] || null;
+    if (res.radarEntry && system1Reference) res.radarEntry.system1Reference = system1Reference;
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
     if (res.radarEntry) {
@@ -2735,6 +2822,8 @@ async function runCloudAlertCycle() {
       isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
       entry: candidate.plan?.entry ?? null,
       stop: candidate.plan?.stop ?? null,
+      system1Reference,
+      system1ReferenceStatus: system1Reference?.bucketState || null,
       verdict: res.signal ? 'QUALIFIED' : 'VETOED',
       reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
     });
@@ -2753,6 +2842,7 @@ async function runCloudAlertCycle() {
         distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
         oiEff: res.radarEntry?.oiEff ?? null,
         tpsRatio: res.radarEntry?.tpsRatio ?? null,
+        system1Reference,
         verdict: 'VETOED',
         reason: res.veto || 'vetado_auditoria'
       })) logDirty = true;
@@ -2938,6 +3028,11 @@ async function runCloudAlertCycle() {
       riskBudgetRoePct: cfg.riskBudgetRoePct
     },
     watchingCount: Object.keys(tgState.watching).length,
+    system1Reference: {
+      available: Boolean(system1Pack),
+      seedCount: shortlistPack.system1SeedCount || 0,
+      seedSymbols: Object.keys(shortlistPack.system1ReferenceBySym || {}).slice(0, 5)
+    },
     scannedQueue,
     recentDecisions: (tgState.decisionLog || []).slice(0, 25)
   });
@@ -3020,5 +3115,6 @@ module.exports = {
   calcClosedBarAnalytics,
   auditCandidateFull,
   checkOpenVirtualSignals,
+  mergeSystem1ReferenceCandidates,
   mergeRuntimeConfig
 };
