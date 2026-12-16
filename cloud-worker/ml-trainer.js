@@ -1,25 +1,24 @@
 /**
- * TREINADOR REAL DE MACHINE LEARNING 16D MULTI-ESTRATÉGIA (E1 / E2 / E3) — cloud-worker/ml-trainer.js (v2.2.0)
- * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Cérebros + Zero SCRATCH
+ * TREINADOR REAL DE MACHINE LEARNING 16D MULTI-ESTRATÉGIA (E1 / E2 / E3) — cloud-worker/ml-trainer.js (v2.2.1)
+ * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Cérebros + Zero Falsos Traps
  *
- * O que mudou na v2.2.0:
- *  1. 3 CÉREBROS INDEPENDENTES (modelsByStrategy: E1, E2, E3):
- *     - E1 (Início da Arrancada / Raiz): aprende Springs e saídas silenciosas de base R3–R5 sem ser
- *       esmagado pelos pesos de EMAs/TPS das moedas já em tendência;
- *     - E2 (Pullback / Reload LPS): aprende recuos limpos em tendência ativa separando de pump & dump;
- *     - E3 (2ª Pernada / Nova Caixa): aprende reacumulações pós-1º tiro em moedas já em destaque.
- *  2. REBALANCEAMENTO SIMÉTRICO (2,2x NOS DOIS SENTIDOS):
- *     - Corrige o desequilíbrio 1:6 da v2.1.1 (Pos:254 / Traps:1513 em MANUAL_ONLY), evitando tanto
- *       colapso para ML 100% quanto achatamento de Springs limpos para ML 12%.
- *  3. RETROCOMPATIBILIDADE 100%:
- *     - Mantém `winModel`, `megaModel`, contrato vec16 canônico (16 índices), dedupe anti-Postgres 21000,
- *       embargo temporal rigoroso no OOS, custos de 0,15% e fallback multi-corretora (Binance/Bybit/OKX).
+ * O que mudou na v2.2.1:
+ *  1. FIX FALSOS TRAP_LOSS EM MEGA-ONDAS (FRAX +65%, ARK +27%, INIT +26%):
+ *     - Exige prejuízo real efetivo (`netPct <= -0.5%` e `mfePct < 6.0%`) para gravar `TRAP_LOSS`,
+ *       impedindo que oscilações de `maePct >= 2.2%` em ondas vencedoras entrem como `y_win = 0`.
+ *  2. EXPURGO AUTOMÁTICO DE FALSOS NEGATIVOS LEGADOS:
+ *     - `isCleanContrastiveSample` filtra na leitura do Supabase/Firebase qualquer `TRAP_LOSS` antigo
+ *       com `net_pct > -0.5` ou `mfe_pct >= 6.0` (e anomalias `mae_pct > 35%`), limpando `ml_dataset_compact`
+ *       e os pesos de `E1`, `E2` e `E3` automaticamente.
+ *  3. PRESERVA 100% DA v2.2.0:
+ *     - 3 cérebros independentes (`modelsByStrategy: { E1, E2, E3 }`), balanceamento simétrico 2,2x,
+ *       embargo temporal no OOS, dedupe anti-Postgres 21000, custos 0,15% e fallback Binance/Bybit/OKX.
  */
 'use strict';
 
 const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
 
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -303,7 +302,7 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
 }
 
 /* =========================================================================
- * 2. CLASSIFICAÇÃO POR ESTRATÉGIA (E1 / E2 / E3), CURADORIA & ANTI-SCRATCH
+ * 2. CLASSIFICAÇÃO POR ESTRATÉGIA (E1 / E2 / E3), CURADORIA & EXPURGO
  * ========================================================================= */
 function classifyStrategyBucketFromSample(row) {
   const b = String(row?.bucket || '').toUpperCase();
@@ -358,6 +357,15 @@ function minCleanMfeForTf(tf, base15mMfe = 2.5) {
   return base15mMfe;
 }
 
+function isFalsePositiveTrapRow(row) {
+  if (!row || Number(row.y_win) !== 0) return false;
+  const mfe = Number(row.mfe_pct) || 0;
+  const hasNet = row.net_pct !== undefined && row.net_pct !== null && Number.isFinite(Number(row.net_pct));
+  const net = hasNet ? Number(row.net_pct) : 0;
+  // Expurga falsos TRAP_LOSS que na verdade lucraram ou dispararam >= +6% (ex: FRAX +65%, ARK +27%)
+  return Boolean((hasNet && net > -0.5) || mfe >= 6.0);
+}
+
 function isCleanContrastiveSample(row, curation) {
   if (!row || !row.id || !row.symbol || !isValidVec16(row.vec16)) return false;
   const sym = String(row.symbol).toUpperCase();
@@ -377,7 +385,10 @@ function isCleanContrastiveSample(row, curation) {
   const reqMfe = minCleanMfeForTf(String(row.tf || '15m').toLowerCase(), curation.minCleanMfePct);
 
   const isCleanWin = Number(row.y_win) === 1 && mfe >= reqMfe && net >= 0.35;
-  const isCleanTrap = Number(row.y_win) === 0 && (lbl === 'TRAP_LOSS' || lbl === 'LOSS_TRAP' || mae >= 2.0 || net <= -1.25);
+  const isCleanTrap =
+    Number(row.y_win) === 0 &&
+    !isFalsePositiveTrapRow(row) &&
+    (lbl === 'TRAP_LOSS' || lbl === 'LOSS_TRAP' || mae >= 2.0 || net <= -1.25);
   return isCleanWin || isCleanTrap;
 }
 
@@ -606,7 +617,13 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
 
     const yWin = (isRootCandidate && !hitStop && hitBe && mfePct >= minWinMfe && netPct > 0.35) ? 1 : 0;
     const yMega = (yWin === 1 && mfePct >= minMegaMfe) ? 1 : 0;
-    const isRealTrap = Boolean(hitStop || maePct >= 2.2 || netPct <= -1.35);
+
+    // Fix v2.2.1: Armadilha real exige prejuízo efetivo (netPct <= -0.5%) e ausência de onda forte (mfePct < 6%)
+    const isRealTrap = Boolean(
+      netPct <= -0.5 &&
+      mfePct < 6.0 &&
+      (hitStop || (netPct <= -1.25 && maePct >= 2.0 && mfePct < 4.5))
+    );
 
     if (!isRootCandidate && !isRealTrap) {
       cooldownUntil = i + 2;
@@ -653,7 +670,6 @@ function rebalanceContrastiveDataset(sortedDataset, maxRatio = 2.2) {
     .sort((a, b) => ((b.sampleWeight || 1) - (a.sampleWeight || 1)) || (b.candle_time - a.candle_time))
     .slice(0, limit);
 
-  // Balanceamento simétrico nos dois sentidos: impede 99% Pos (ML 100%) E impede 85% Traps (Springs 12%)!
   if (neg.length >= 10 && pos.length > Math.round(neg.length * maxRatio)) {
     const keptPos = pickBest(pos, Math.round(neg.length * maxRatio));
     return [...keptPos, ...neg].sort((a, b) => a.candle_time - b.candle_time);
@@ -782,7 +798,6 @@ function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
     const ownPos = fullDedup.filter((s) => Number(s.y_win) === 1 && s.strategyKey === stratKey);
     const ownNeg = fullDedup.filter((s) => Number(s.y_win) === 0 && s.strategyKey === stratKey);
 
-    // Se a gaveta tiver poucos negativos próprios, complementa com armadilhas reais (traps) p/ contraste limpo
     let negPool = ownNeg.slice();
     if (negPool.length < Math.max(12, ownPos.length)) {
       const ownIds = new Set(negPool.map((x) => x.id));
@@ -1062,8 +1077,13 @@ async function main() {
 
   const sbHistory = hasSupabase ? await sbFetchRecentSamples(4000) : [];
   const byId = new Map();
+  let purgedFalseTraps = 0;
 
   const ingestCandidate = (row, defaultWeight = 1.0) => {
+    if (row && !curation.approvedById[row.id] && isFalsePositiveTrapRow(row)) {
+      purgedFalseTraps++;
+      return;
+    }
     if (!isCleanContrastiveSample(row, curation)) return;
     if (strictManualActive && !curation.approvedById[row.id] && Number(row.y_win) === 1) return;
     const ap = curation.approvedById[row.id];
@@ -1083,6 +1103,10 @@ async function main() {
   for (const row of sbHistory) ingestCandidate(row, 1.0);
   for (const cur of minedSamples) ingestCandidate(cur, cur.sampleWeight || 1.0);
   for (const cl of dedupedCloudSamples) ingestCandidate(cl, cl.sampleWeight || 1.4);
+
+  if (purgedFalseTraps > 0) {
+    log('ML-PURGE', `🧹 ${purgedFalseTraps} falso(s) TRAP_LOSS com lucro/MFE>=6% expurgado(s) do treino!`);
+  }
 
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
   const dedupBuckets = new Map();
@@ -1129,6 +1153,7 @@ async function main() {
     isRealTrainedModel: true,
     curatedCleanOnly: true,
     balancedClasses: true,
+    purgedFalseTrapsCount: purgedFalseTraps,
     curationPolicyMode: curation.policyMode,
     minCleanMfePct: curation.minCleanMfePct,
     trainedAt: Date.now(),
@@ -1185,7 +1210,7 @@ async function main() {
 
   log(
     'ML-DONE',
-    `✅ Cérebro v${VERSION} Multi-Estratégia! Global: ${dataset.length} (Pos:${totalPos} / Traps:${totalNeg} | OOS Base ${winHead.baseOosWinRatePct}% -> ML ${winHead.mlOosWinRatePct}% | Lift ${winHead.oosLiftPct >= 0 ? '+' : ''}${winHead.oosLiftPct}% | SB +${sbSaved}) || Especialistas: ${stratSummary}`
+    `✅ Cérebro v${VERSION} Multi-Estratégia! Global: ${dataset.length} (Pos:${totalPos} / Traps:${totalNeg} | Purged:${purgedFalseTraps} | OOS Base ${winHead.baseOosWinRatePct}% -> ML ${winHead.mlOosWinRatePct}% | Lift ${winHead.oosLiftPct >= 0 ? '+' : ''}${winHead.oosLiftPct}% | SB +${sbSaved}) || Especialistas: ${stratSummary}`
   );
   return brainPayload;
 }
@@ -1206,6 +1231,7 @@ module.exports = {
   buildSbHeaders: sbHeaders,
   dedupeRowsById,
   classifyStrategyBucketFromSample,
+  isFalsePositiveTrapRow,
   sbInsert,
   sbFetchRecentSamples,
   fbReq,
