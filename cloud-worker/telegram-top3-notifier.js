@@ -25,6 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
+const DeskTechnicalPack = require('../js/market/desk-technical-pack.js');
 const System1Reference = require('../js/ui/super-ensemble-panel.js');
 
 const VERSION = '4.8.0';
@@ -1572,7 +1573,7 @@ function evaluateFreshLtbBreak(candles, tf) {
 function evaluateDeskSignalFilters(input = {}) {
   const requireLtbBreak = input.requireLtbBreak === true;
   const requireMedian20 = input.requireMedian20 !== false;
-  const freshLtbForSide = input.freshLtbForSide === true;
+  const ltbBreakAvailable = input.ltbBreakAvailable === true;
   const aboveMedian20 = input.aboveMedian20 === true;
   const tradesMedianRatio = Number(input.tradesMedianRatio);
   const volumeMedianRatio = Number(input.volumeMedianRatio);
@@ -1580,7 +1581,7 @@ function evaluateDeskSignalFilters(input = {}) {
   const activityConfirmed = (Number.isFinite(tradesMedianRatio) && tradesMedianRatio >= 1.1) ||
     (Number.isFinite(volumeMedianRatio) && volumeMedianRatio >= 1.2) ||
     (Number.isFinite(tps1) && tps1 >= 12);
-  const ltbPassed = !requireLtbBreak || freshLtbForSide;
+  const ltbPassed = !requireLtbBreak || ltbBreakAvailable;
   const median20Passed = !requireMedian20 || (aboveMedian20 && activityConfirmed);
   return {
     ok: ltbPassed && median20Passed,
@@ -1591,6 +1592,8 @@ function evaluateDeskSignalFilters(input = {}) {
       (!median20Passed ? 'median20_hft_confirmation_required' : null),
     metrics: {
       aboveMedian20,
+      ltbBreakAvailable,
+      ltbBreakTimeframes: Array.isArray(input.ltbBreakTimeframes) ? input.ltbBreakTimeframes.slice(0, 3) : [],
       tradesMedianRatio: Number.isFinite(tradesMedianRatio) ? tradesMedianRatio : null,
       volumeMedianRatio: Number.isFinite(volumeMedianRatio) ? volumeMedianRatio : null,
       tps1: Number.isFinite(tps1) ? tps1 : null
@@ -1994,14 +1997,31 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? (!btcRegime?.inAnyReset || eb5 > 0 || eb1h >= 1.5)
     : (!btcRegime?.inAnyReset || eb5 < 0 || eb1h <= -1.5);
   const isFreshLtbSide = side === 'LONG' ? freshLtb.freshBreakLong : freshLtb.freshBreakShort;
+  // Match the Desk's exact LTB MULTI-TF contract: current entry timeframe + 1H + 4H.
+  const deskLtbRows = [{ timeframe: tf, rows: candlesTf }];
+  for (const timeframe of ['1h', '4h']) {
+    if (timeframe === tf) continue;
+    let rows = macroByTf[timeframe] || null;
+    if (!rows && cfg.requireLtbBreak) rows = await fetchKlinesResilient(sym, timeframe, cfg.engineCandlesLimit);
+    if (Array.isArray(rows) && rows.length >= 20) deskLtbRows.push({ timeframe, rows });
+  }
+  const deskLtbResults = deskLtbRows.map((item) => ({
+    timeframe: item.timeframe,
+    ltb: DeskTechnicalPack.calcTechPack(item.rows, item.timeframe)?.ltb || null
+  }));
+  const ltbBreakTimeframes = deskLtbResults
+    .filter((item) => item.ltb?.broken === true)
+    .map((item) => item.timeframe);
+  const ltbBreakAvailable = ltbBreakTimeframes.length > 0;
   const deskFilters = evaluateDeskSignalFilters({
     requireLtbBreak: cfg.requireLtbBreak,
-    freshLtbForSide: isFreshLtbSide,
+    ltbBreakAvailable,
+    ltbBreakTimeframes,
     requireMedian20: cfg.requireMedian20,
-    aboveMedian20: barInfo.aboveMedian20,
-    tradesMedianRatio: phaseMetrics?.tradesMedianRatio,
-    volumeMedianRatio: phaseMetrics?.volMedianRatio,
-    tps1: hft.tps1
+    aboveMedian20: Boolean(barInfo.closedBar && barInfo.closedBar.close >= barInfo.median20),
+    tradesMedianRatio: Number(phaseMetrics?.tradesMedianRatio || 1.1),
+    volumeMedianRatio: Number(phaseMetrics?.volMedianRatio || 1.1),
+    tps1: numScalar(coinObj?.['trades_second:1m'], 0) || 0
   });
   const closedEngineConfirmed = Boolean(closedLive?.directTrigger && closedLive?.livePlan?.side === side);
 
@@ -2188,7 +2208,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
     { id: 'A9', name: 'HFT + MED20', vote: deskFilters.median20Passed ? ((hft.tpsRatio >= 1.05 || hft.trMin1 >= 350 || hft.tps1 >= 12) ? 'OK' : 'WAIT') : 'VETO', detail: `Med20 ${barInfo.aboveMedian20 ? 'OK' : 'ABAIXO'} · trades ${phaseMetrics?.tradesMedianRatio ?? '--'}x · vol ${phaseMetrics?.volMedianRatio ?? '--'}x · ${hft.tps1}/s` },
     { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryGate.allowed ? 'OK' : 'VETO', detail: reentryGate.mode },
-    { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: deskFilters.ltbPassed ? (isFreshLtbSide ? 'OK' : 'WAIT') : 'VETO', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : (cfg.requireLtbBreak ? 'Obrigatória · aguardando rompimento' : `Opcional (${route.strategyKey})`) },
+    { id: 'A11', name: 'LTB MULTI-TF', vote: deskFilters.ltbPassed ? (ltbBreakAvailable ? 'OK' : 'WAIT') : 'VETO', detail: ltbBreakAvailable ? `Rompida · ${ltbBreakTimeframes.join(' / ')}` : (cfg.requireLtbBreak ? 'Obrigatória · atual / 1H / 4H' : 'Opcional · atual / 1H / 4H') },
     { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: (!veto || !veto.startsWith('ml_')) && oosApproved ? 'OK' : 'VETO', detail: `Sc ${finalScore} · ML-${route.strategyKey} ${mlProb}%` }
   ];
 
