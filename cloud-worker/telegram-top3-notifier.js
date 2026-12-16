@@ -2279,7 +2279,7 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
       : last1m.close > Math.max(...previous1m.map((bar) => bar.high))
   ));
   const exhaustionCount = [wickHft, oiStopped, retailClimax, microLoss].filter(Boolean).length;
-  if (Number(w.surfStage) >= 4 && killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
+  if (killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
     const reason = 'KILLZONE SURF (' + exhaustionCount + '/4 exaustoes; FLI ' +
       (Number.isFinite(fli) ? fli.toFixed(2) : 'indisponivel') + ')';
     const rec = recordClosedAndLearn(sym, w, px, reason, cfg, tgState);
