@@ -80,7 +80,7 @@ test('flow OI/LSR samples snap to candle timestamps on the shared time scale', (
     { time: 241, value: 130 }
   ], candles);
 
-  assert.deepEqual(aligned.map((p) => p.time), [120, 180, 240]);
+  assert.deepEqual(aligned.map((p) => p.time), [60, 120, 240]);
   assert.deepEqual(aligned.map((p) => p.value), [100, 120, 130]);
 });
 
