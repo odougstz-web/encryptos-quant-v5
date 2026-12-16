@@ -995,6 +995,7 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
     if (!strategyKey) continue;
     system1ReferenceBySym[sym] = {
       source: 'SYSTEM1_SUPER_PANEL',
+      side: 'LONG',
       strategyKey,
       bucket: row.bucket,
       bucketState: row.bucketState || 'UNKNOWN',
@@ -1041,7 +1042,7 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
   });
 }
 
-function buildSystem1CloudComparison(system1Reference, system1Available, cloudStatus, cloudReason) {
+function buildSystem1CloudComparison(system1Reference, system1Available, cloudStatus, cloudReason, cloudSide) {
   const ref = system1Reference && typeof system1Reference === 'object' ? system1Reference : null;
   const system1Status = !system1Available
     ? 'UNAVAILABLE'
@@ -1050,18 +1051,22 @@ function buildSystem1CloudComparison(system1Reference, system1Available, cloudSt
       : (ref.bucketState === 'TRIGGERED' ? 'TRIGGERED' : 'ARMING');
   const cloud = {
     status: String(cloudStatus || 'UNKNOWN'),
+    side: cloudSide === 'SHORT' ? 'SHORT' : (cloudSide === 'LONG' ? 'LONG' : null),
     reason: cloudReason ? String(cloudReason).slice(0, 180) : null
   };
+  const sideConflict = Boolean(ref && ref.side && cloud.side && ref.side !== cloud.side);
   let divergence = 'NO_DIRECT_COMPARISON';
   if (system1Status === 'TRIGGERED' && cloud.status === 'VETOED') divergence = 'SYSTEM1_TRIGGERED_CLOUD_VETO';
   else if (system1Status === 'TRIGGERED' && cloud.status === 'SKIPPED') divergence = 'SYSTEM1_TRIGGERED_CLOUD_SKIPPED';
+  else if (system1Status === 'TRIGGERED' && ['QUALIFIED', 'OPENED'].includes(cloud.status) && sideConflict) divergence = 'SYSTEM1_CLOUD_SIDE_CONFLICT';
   else if (system1Status === 'TRIGGERED' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'BOTH_SYSTEMS_ALIGNED';
-  else if (system1Status === 'ARMING' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'CLOUD_QUALIFIED_BEFORE_SYSTEM1_TRIGGER';
+  else if (system1Status === 'ARMING' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = sideConflict ? 'SYSTEM1_CLOUD_SIDE_CONFLICT' : 'CLOUD_QUALIFIED_BEFORE_SYSTEM1_TRIGGER';
   else if (system1Status === 'ARMING' && cloud.status === 'VETOED') divergence = 'BOTH_NOT_ENTRY_READY';
   else if (system1Status === 'NOT_IN_QUALIFIED_POOL' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'CLOUD_ONLY_CANDIDATE';
   return {
     system1: {
       status: system1Status,
+      side: ref ? (ref.side || 'LONG') : null,
       qualified: Boolean(ref),
       triggered: Boolean(ref && ref.bucketState === 'TRIGGERED'),
       top5: Boolean(ref && ref.top5),
@@ -1684,10 +1689,10 @@ function updateSignalCandidate(tgState, signalId, patch) {
     const cloudReason = patch.reason !== undefined ? patch.reason : sample.comparison.cloud.reason;
     const s1 = sample.comparison.system1 || {};
     const ref = s1.qualified ? {
-      strategyKey: s1.strategyKey, bucket: s1.bucket, bucketState: s1.bucketState,
+      side: s1.side, strategyKey: s1.strategyKey, bucket: s1.bucket, bucketState: s1.bucketState,
       score: s1.score, subBotId: s1.subBotId, panelRank: s1.panelRank, top5: s1.top5
     } : null;
-    sample.comparison = buildSystem1CloudComparison(ref, s1.status !== 'UNAVAILABLE', cloudStatus, cloudReason);
+    sample.comparison = buildSystem1CloudComparison(ref, s1.status !== 'UNAVAILABLE', cloudStatus, cloudReason, sample.comparison.cloud.side);
   }
   diag.updatedAt = Date.now();
   return true;
@@ -2860,7 +2865,8 @@ async function runCloudAlertCycle() {
       system1Reference,
       Boolean(system1Pack),
       res.signal ? 'QUALIFIED' : 'VETOED',
-      res.veto || null
+      res.veto || null,
+      res.signal?.side || candidate.side || shortlistPack.preferredSideBySym[sym] || null
     );
     if (res.radarEntry && system1Reference) res.radarEntry.system1Reference = system1Reference;
     if (res.radarEntry) res.radarEntry.system1Comparison = system1Comparison;
