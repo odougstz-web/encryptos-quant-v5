@@ -309,6 +309,10 @@ function mergeRuntimeConfig(cloudCfg) {
     : Object.assign({}, ENV_DEFAULTS, cloudCfg || {});
   const sharedControl = EngineControlConfig.fromLegacy(sharedSource);
   Object.assign(m, EngineControlConfig.toLegacy(sharedControl));
+  // Desk owns the total open-position cap; do not keep hidden per-side caps
+  // that would make Cloud stricter than the browser Paper Bot.
+  m.maxOpenLong = 0;
+  m.maxOpenShort = 0;
   m.engineControl = sharedControl;
 
   m.paused = Boolean(m.paused);
