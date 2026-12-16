@@ -156,6 +156,7 @@ test('backtest follows the live 35/75/150 ladder, 72h horizon and 2-of-4 killzon
   assert.match(surf, /exhaustionCount >= Number\(cfg\.surfKillzoneExhaustionCount \?\? 2\)/);
   assert.match(surf, /if \(surfLadderMode \? hitBe : hitLiq1\)/);
   assert.match(surf, /const inKillzone = poolConsumed \|\| fliVacuum \|\| \(favMoveR >= 2\.6 && isVacuum\)/);
-  assert.doesNotMatch(surf, /enteredMegaSurf/);
+  assert.match(surf, /surfStage: surfLadderMode \? \(enteredMegaSurf \? 4/);
+  assert.doesNotMatch(surf, /enteredMegaSurf && inKillzone/);
   assert.match(surf, /Revalida o stop recém-armado na mesma vela/);
 });
