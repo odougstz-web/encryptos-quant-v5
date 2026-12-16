@@ -175,6 +175,7 @@ test('Radar Paper Bot and Terminal share one account snapshot without copying po
 
   assert.equal(account.equity, 10008, 'the Radar ledger contributes only its realized delta to the main account');
   assert.equal(account.tradesToday, 3, 'daily trade count is shared');
+  assert.equal(account.maxTradesPerDay, 0, 'Paper testing has no daily trade-count cap');
   assert.equal(account.openPositions.length, 2, 'both engines appear in the same open-position view');
   assert.equal(account.openPositions[0].source, 'PAPER_TERMINAL');
   assert.equal(account.openPositions[1].source, 'PAPER_RADAR');
@@ -262,7 +263,8 @@ test('the shared account risk and sizing use the same equity and trade limits', 
   assert.ok(paperSource.includes('getUnifiedAccountSnapshot()'));
   assert.ok(paperSource.includes('shared.maxTradesPerDay'));
   assert.ok(paperSource.includes('Number(shared && shared.equity)'));
-  assert.ok(terminalSource.includes('account.tradesToday >= account.maxTradesPerDay'));
+  assert.ok(terminalSource.includes('account.maxTradesPerDay > 0 && account.tradesToday >= account.maxTradesPerDay'));
+  assert.ok(paperSource.includes('maxTrades > 0 && tradesToday >= maxTrades'));
   assert.ok(tradeSource.includes('window.getUnifiedPaperAccountSnapshot()'));
 });
 
