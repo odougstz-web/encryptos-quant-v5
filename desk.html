@@ -763,7 +763,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       <div class="cfg-card">
         <span class="cfg-card-title">Limites de acompanhamento</span>
         <div class="c-grid">
-          <div><label class="c-lbl" for="cMaxO">Máximo de posições acompanhadas (0 = ilimitado no teste)</label><input id="cMaxO" type="number" min="0" max="50" step="1" value="0" class="c-inp" title="Modo de teste: 0 = ilimitado" /></div>
+          <div><label class="c-lbl" for="cMaxO">Limite de posições do Paper Bot</label><input id="cMaxO" type="number" min="0" max="50" step="1" value="0" class="c-inp" title="Modo de teste ativo: limite não aplicado" disabled /><small id="cMaxOHelp" class="cfg-note" style="display:block;margin-top:5px;line-height:1.45;">Modo de teste ativo: o motor Paper Bot ignora o limite configurado e aceita posições sem teto.</small></div>
           <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada (min)</label><input id="cBeCd" type="number" value="15" class="c-inp" /></div>
         </div>
       </div>
@@ -826,6 +826,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   var S = {
     sym:'SOLUSDT', tf:'15m', lens:'raiz_auto', oneScreen:true, carbon:false, autoRadar:true, demo:false, showLtb:true, showEma:true, baseBank:50,
     t0:Date.now(), rIdx:0, rSec:10, dEq:53.54, dCurve:[50,53.54], dW:12, dL:4,
+    cfgDraftDirty:false,
     candles:[], c5m:[], c15m:[], c1h:[], c4h:[], btcCandles:[], pack:null, pack1h:null, pack4h:null, plan4h:null, phaseRes:null, locAudit:null,
     std:{}, prevEb5:{}, flippedMap:{}, radar:null, botSt:null, btcRegimeObj:null,
     cfg:{
@@ -1634,7 +1635,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
   /* ==================== CONFIG MODAL + GRAVAÇÃO CONFIRMADA NO FIREBASE ==================== */
   function renderCfg(){
+    // Firebase refreshes must never overwrite values currently being edited in the modal.
+    if(S.cfgDraftDirty&&$id('cfgBg').classList.contains('open'))return;
     var c=S.cfg; c.maxOpenPositions=0; renderBotTogglePill();
+    var maxPositionsInput=$id('cMaxO');
+    if(maxPositionsInput){maxPositionsInput.disabled=true;maxPositionsInput.title='Indisponível enquanto PAPER_TEST_UNLIMITED_ENTRIES estiver ativo no motor Paper Bot.';maxPositionsInput.setAttribute('aria-describedby','cMaxOHelp');}
     var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
@@ -1655,6 +1660,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       $id('cExitTf').value=ec.mtf.exitTf;
       $id('cUseLearnedTf').checked=ec.mtf.useLearnedTimeframe!==false;
     }
+    var maxPositionsHelp=$id('cMaxOHelp');
+    if(maxPositionsHelp)maxPositionsHelp.textContent='Modo de teste ativo: o motor Paper Bot ignora o limite configurado e aceita posições sem teto. O campo fica bloqueado para não sugerir um limite que não está sendo aplicado.';
     $id('cBank').value=S.baseBank||50;
     $id('cOnlyAlts').checked=c.onlyAltsRoot!==false;
     $id('cReqLtb').checked=Boolean(c.requireLtbBreak);
@@ -1683,6 +1690,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       }
     }
     S.cfgSaving=true;
+    // The draft is now being committed; remote refresh may render the confirmed state again.
+    S.cfgDraftDirty=false;
     var saveBtn=$id('btnSaveCfg');
     var mainToggle=$id('btnBotTgToggle');
     var pauseBtn=$id('btnPauseBot');
@@ -2033,15 +2042,18 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     if(S.queue.length) openCoin(S.queue[0].symbol, S.tf, true, false);
   };
   $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
-  var openM=function(){renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
+  // Track edits at the modal boundary so the 14-second cloud refresh cannot replace a draft.
+  ['input','change'].forEach(function(eventName){$id('cfgBg').addEventListener(eventName,function(e){if(e.target&&e.target.matches('input,select,textarea'))S.cfgDraftDirty=true;});});
+  var closeCfg=function(){S.cfgDraftDirty=false;$id('cfgBg').classList.remove('open');$id('cFbSec').value='';};
+  var openM=function(){S.cfgDraftDirty=false;renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
   $id('btnCfg').onclick=openM; $id('botAvatar').onclick=openM;
-  $id('btnCloseCfg').onclick=function(){$id('cfgBg').classList.remove('open');$id('cFbSec').value='';};
-  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg'){e.currentTarget.classList.remove('open');$id('cFbSec').value='';}};
+  $id('btnCloseCfg').onclick=closeCfg;
+  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg')closeCfg();};
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
   $id('btnPauseBot').onclick=function(){toggleBotFromRemoteState();};
   $id('btnSaveCfg').onclick=async function(){
     var ok=await saveCfg();
-    if(ok)$id('cfgBg').classList.remove('open');
+    if(ok)closeCfg();
   };
   $id('btnCloseAll').onclick=function(){
     var openCount=Object.keys(S.botSt&&S.botSt.watching||{}).length;
