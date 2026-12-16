@@ -78,9 +78,29 @@
     updateHeaderBadge();
   }
 
+  function applyOperationalState(raw) {
+    const operational = raw && raw.operational && typeof raw.operational === 'object' ? raw.operational : raw;
+    const enabled = operational && typeof operational === 'object'
+      ? (typeof operational.paused === 'boolean' ? !operational.paused
+        : (typeof operational.enabled === 'boolean' ? operational.enabled
+          : (typeof operational.botActive === 'boolean' ? operational.botActive : null)))
+      : null;
+    if (enabled === null) return false;
+    cfg.enabled = enabled;
+    cfg.operationalConfirmed = true;
+    cfg.operationalControlSource = String(operational.source || 'desk-firebase');
+    cfg.operationalControlUpdatedAt = Number(operational.updatedAt || Date.now());
+    cfg.deskOperationalSyncAt = Date.now();
+    return true;
+  }
+
   function applyOperationalConfig(raw) {
     const api = root.EncryptosEngineControl;
-    const control = api ? api.normalize(raw && raw.risk ? raw : api.fromLegacy(raw || {})) : (raw || {});
+    const hasConfigPayload = raw && typeof raw === 'object' &&
+      (raw.risk || raw.engineControl || raw.strategy || raw.mtf || raw.leverage !== undefined);
+    const control = api
+      ? (hasConfigPayload ? api.normalize(raw.risk ? raw : api.fromLegacy(raw)) : api.getConfig())
+      : (raw || {});
     const risk = control.risk || control;
     if (Number.isFinite(Number(risk.maxLeverage))) cfg.leverage = Number(risk.maxLeverage);
     else if (Number.isFinite(Number(risk.leverage))) cfg.leverage = Number(risk.leverage);
@@ -118,19 +138,7 @@
     cfg.engineControlUpdatedAt = Number(control.updatedAt || Date.now());
 
     // Accept status from either the raw Firebase contract or the normalized event emitted by Desk.
-    const operational = raw && raw.operational && typeof raw.operational === 'object' ? raw.operational : raw;
-    const remoteEnabled = operational && typeof operational === 'object'
-      ? (typeof operational.paused === 'boolean' ? !operational.paused
-        : (typeof operational.enabled === 'boolean' ? operational.enabled
-          : (typeof operational.botActive === 'boolean' ? operational.botActive : null)))
-      : null;
-    if (remoteEnabled !== null) {
-      cfg.enabled = remoteEnabled;
-      cfg.operationalConfirmed = true;
-      cfg.operationalControlSource = String(operational.source || 'desk-firebase');
-      cfg.operationalControlUpdatedAt = Number(operational.updatedAt || Date.now());
-      cfg.deskOperationalSyncAt = Date.now();
-    }
+    applyOperationalState(raw);
     saveAll();
     return { ok: true, enabled: cfg.enabled, operationalConfirmed: cfg.operationalConfirmed, config: control };
   }
@@ -334,7 +342,7 @@
           return { ok: false, reason: 'Veto OOS não-positivo' };
         }
       }
-      if (Number.isFinite(Number(meta?.mlProb)) && Number(meta.mlProb) < (Number(cfg.mlMinProb) || 46)) return { ok: false, reason: `Veto ML Trap (${Number(meta.mlProb).toFixed(1)}%<${cfg.mlMinProb}%)` };
+      if (Number.isFinite(Number(meta?.mlProb)) && Number(meta.mlProb) < (Number.isFinite(Number(cfg.mlMinProb)) ? Number(cfg.mlMinProb) : 46)) return { ok: false, reason: `Veto ML Trap (${Number(meta.mlProb).toFixed(1)}%<${cfg.mlMinProb}%)` };
     }
     return { ok: true };
   }
@@ -1146,7 +1154,7 @@
       } else if (ev && ev.key === 'eq5_engine_operational_state_v1' && ev.newValue) {
         try {
           const operational = JSON.parse(ev.newValue);
-          applyOperationalConfig({ operational });
+          if (applyOperationalState(operational)) saveAll();
         } catch (_) {}
       }
     });
