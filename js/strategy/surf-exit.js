@@ -172,7 +172,6 @@
       const moveRef = Math.min(risk, Math.max(f.atr * 1.15, entry * 0.012) * 2.2);
 
       let activeStop = stop, hitBe = false, hitLiq1 = false, hitLiq2 = false, hitLiq3 = false, poolSwept = false;
-      let enteredMegaSurf = false;
       let peakFavPrice = dir === 1 ? f.high : f.low;
       let realizedPctWeighted = 0, remainingWeight = 1.0, outcome = 'OPEN', exitIdx = features.length - 1;
       let exitReason = 'HORIZON';
@@ -201,9 +200,6 @@
         const advP = dir === 1 ? fut.low : fut.high;
         if ((favP - peakFavPrice) * dir > 0) peakFavPrice = favP;
         const favMoveR = ((favP - entry) * dir) / Math.max(1e-9, moveRef);
-        const favRoeAtPeak = (pctMove(favP) - Number(cfg.totalCostPct ?? 0.15)) * leverage;
-        if (surfLadderMode && favRoeAtPeak >= Number(cfg.surfMegaRoePct ?? 350)) enteredMegaSurf = true;
-
         // 1. Checagem prioritária de Stop / Break-Even / Escada
         if (dir === 1 ? advP <= activeStop : advP >= activeStop) {
           realizedPctWeighted += remainingWeight * pctMove(activeStop);
@@ -235,6 +231,15 @@
             remainingWeight = Math.max(0, remainingWeight - partialPct);
             const lock50 = entry * (1 + dir * ((50 / leverage + Number(cfg.totalCostPct ?? 0.15)) / 100));
             improveStop(lock50, fut.close);
+          }
+          // Revalida o stop recém-armado na mesma vela: o backtest não pode ignorar o retorno ao nível protegido.
+          if (dir === 1 ? advP <= activeStop : advP >= activeStop) {
+            realizedPctWeighted += remainingWeight * pctMove(activeStop);
+            remainingWeight = 0;
+            exitIdx = k;
+            outcome = realizedPctWeighted > 0.28 ? 'WIN' : (hitLiq1 || hitBe ? 'BE' : 'LOSS');
+            exitReason = hitLiq1 ? 'ESCADA_HTF' : (hitBe ? 'BREAK_EVEN_0X0' : 'STOP_LOSS');
+            break;
           }
         } else if (beEnabled && !hitLiq1 && reached(favP, liq1)) {
           hitLiq1 = true;
@@ -326,8 +331,8 @@
                 if (!Number.isFinite(price) || price <= 0) return false;
                 return dir === 1 ? fut.high >= price * 0.999 : fut.low <= price * 1.001;
               });
-              const inKillzone = poolConsumed || fliVacuum || (favMoveR >= 2.6 && (isVacuum || isInstExh));
-              if (enteredMegaSurf && inKillzone && exhaustionCount >= Number(cfg.surfKillzoneExhaustionCount ?? 2)) {
+              const inKillzone = poolConsumed || fliVacuum || (favMoveR >= 2.6 && isVacuum);
+              if (inKillzone && exhaustionCount >= Number(cfg.surfKillzoneExhaustionCount ?? 2)) {
                 realizedPctWeighted += remainingWeight * pctMove(fut.close);
                 remainingWeight = 0;
                 exitIdx = k;
