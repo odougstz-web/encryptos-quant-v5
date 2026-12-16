@@ -159,6 +159,16 @@ function restartDepthStream(sym, ws) {
       }, 500);
     }
 
+function isDepthUpdateContinuous(lastUpdateId, firstEvent, data) {
+      const currentId = Number(lastUpdateId);
+      const firstId = Number(data && data.U);
+      const finalId = Number(data && data.u);
+      const previousFinalId = Number(data && data.pu);
+      if (!Number.isFinite(currentId) || !Number.isFinite(firstId) || !Number.isFinite(finalId)) return false;
+      if (firstEvent) return firstId <= currentId + 1 && finalId >= currentId + 1;
+      return previousFinalId === currentId;
+    }
+
 function applyDepthUpdates(data, sym, ws) {
       if (depthSocket !== ws || !depthBook || !depthBook.ready) return false;
       if (data.s && String(data.s).toUpperCase() !== sym) return false;
@@ -168,17 +178,11 @@ function applyDepthUpdates(data, sym, ws) {
       if (!Number.isFinite(firstId) || !Number.isFinite(finalId)) return false;
       if (finalId <= depthBook.lastUpdateId) return true;
 
-      const expectedId = depthBook.lastUpdateId + 1;
-      if (depthBook.firstEvent) {
-        if (firstId > expectedId || finalId < expectedId) {
-          restartDepthStream(sym, ws);
-          return false;
-        }
-        depthBook.firstEvent = false;
-      } else if (previousFinalId !== depthBook.lastUpdateId) {
+      if (!isDepthUpdateContinuous(depthBook.lastUpdateId, depthBook.firstEvent, data)) {
         restartDepthStream(sym, ws);
         return false;
       }
+      if (depthBook.firstEvent) depthBook.firstEvent = false;
 
       const applySide = (rows, sideMap) => {
         if (!Array.isArray(rows)) return;
@@ -334,6 +338,6 @@ function scheduleHeatmapDraw() {
       });
     }
 
-    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, aggregateDepthWalls };
+    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, aggregateDepthWalls, isDepthUpdateContinuous };
   };
 })(window);
