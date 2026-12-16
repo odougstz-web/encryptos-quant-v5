@@ -59,6 +59,22 @@
     return plan.entry >= 100 ? Number(qty.toFixed(3)) : plan.entry >= 1 ? Number(qty.toFixed(2)) : Math.round(qty);
   }
 
+  function evaluateDeskAutoLoopFilters(input = {}) {
+    const requireLtbBreak = input.requireLtbBreak === true;
+    const requireMedian20 = input.requireMedian20 !== false;
+    const ltbBreakAvailable = input.ltbBreakAvailable === true;
+    const aboveMedian20 = input.aboveMedian20 === true;
+    const ltbPassed = !requireLtbBreak || ltbBreakAvailable;
+    const median20Passed = !requireMedian20 || aboveMedian20;
+    return {
+      ok: ltbPassed && median20Passed,
+      ltbPassed,
+      median20Passed,
+      veto: !ltbPassed ? 'ltb_break_required_missing_multi_tf' :
+        (!median20Passed ? 'median20_below_required' : null)
+    };
+  }
+
   function isExhaustionContext(sample, exhaustionWindowBars = DEFAULT_EXHAUSTION_WINDOW_BARS) {
     if (!sample || typeof sample !== 'object') return false;
     const win = Math.max(2, Number(exhaustionWindowBars) || DEFAULT_EXHAUSTION_WINDOW_BARS);
@@ -409,9 +425,14 @@
               .filter((frame) => technicalApi?.calcTechPack?.(frame.candles, frame.timeframe)?.ltb?.broken === true)
               .map((frame) => frame.timeframe);
           }
-          const ltbPassed = sharedStrategy.requireLtbBreak !== true || ltbBreakTimeframes.length > 0;
-          const median20Passed = sharedStrategy.requireMedian20 === false || aboveMedian20;
+          const deskFilterResult = evaluateDeskAutoLoopFilters({
+            requireLtbBreak: sharedStrategy.requireLtbBreak,
+            ltbBreakAvailable: ltbBreakTimeframes.length > 0,
+            requireMedian20: sharedStrategy.requireMedian20,
+            aboveMedian20
+          });
           const deskFilterEvidence = {
+            ok: deskFilterResult.ok,
             ltbBroken: ltbBreakTimeframes.length > 0,
             ltbBreakTimeframes,
             aboveMedian20,
@@ -420,9 +441,9 @@
             tps1,
             activityConfirmed
           };
-          if (!ltbPassed || !median20Passed) {
+          if (!deskFilterResult.ok) {
             this.lastSkippedGuard += 1;
-            const reason = !ltbPassed
+            const reason = deskFilterResult.veto === 'ltb_break_required_missing_multi_tf'
               ? 'LTB obrigatória: nenhum rompimento confirmado em TF atual/1H/4H'
               : 'Mediana 20 obrigatória: candle fechado abaixo da mediana';
             this._pushAudit(`🛡️ Desk vetou ${sym}: ${reason}`, 'warn');
@@ -655,6 +676,7 @@
     DEFAULT_EXHAUSTION_WINDOW_BARS,
     AutoScannerLoopController,
     isExhaustionContext,
+    evaluateDeskAutoLoopFilters,
     calcIndicativeQty,
     formatHitSummaryLine
   };
