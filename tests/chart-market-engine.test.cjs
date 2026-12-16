@@ -113,6 +113,7 @@ test('liquidation chart distinguishes confirmed exchange events from estimated O
   assert.match(bubbles, /isEstimated: ev\.src === 'OI_FLUSH'/);
   assert.match(bubbles, /source: 'BINANCE_FORCE_ORDER'/);
   assert.match(bubbles, /source: 'BYBIT_ALL_LIQ'/);
+  assert.ok(bubbles.includes('wss://fstream.binance.com/market/stream?streams='));
   assert.match(bubbles, /eq:main-chart-range-changed/);
   assert.match(bubbles, /ctx\.setLineDash\(\[3, 2\]\)/);
   assert.match(bubbles, /Pools ESTIMADOS/);
@@ -127,13 +128,15 @@ test('live chart has incremental derivatives refresh, reconnect backoff and stre
   assert.match(live, /fapi\/v1\/openInterest\?symbol=/);
   assert.match(live, /futures\/data\/globalLongShortAccountRatio/);
   assert.match(live, /}, 15000\)/);
-  assert.match(live, /}, 60000/);
+  assert.match(live, /lastLsrRefreshTs >= 60000/);
   assert.match(live, /scheduleKlineReconnect/);
   assert.match(live, /requestAnimationFrame\(__eqDeps\.flushLiveKlineTick\)/);
   assert.match(live, /connectLiveLiquidityDepth/);
+  assert.ok(live.includes('wss://fstream.binance.com/market/ws'));
   assert.match(setup, /eq:main-chart-range-changed/);
   assert.match(setup, /scheduleFlowDraw/);
   assert.match(liquidity, /depth20@100ms/);
+  assert.ok(liquidity.includes('wss://fstream.binance.com/public/ws/'));
   assert.match(liquidity, /BINANCE_PERP_WS/);
   assert.match(flow, /timeScale\.timeToCoordinate/);
 });
