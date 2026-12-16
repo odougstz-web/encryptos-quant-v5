@@ -555,3 +555,6 @@ jobs:
 
       - name: Validar conta Paper unificada e diário completo
         run: node --test tests/unified-paper-account-contract.test.cjs
+
+      - name: Validar rastreabilidade de sinais e mensagens Telegram
+        run: node --test tests/telegram-signal-tracing-contract.test.cjs
