@@ -85,7 +85,6 @@ function bindEvents() {
         const item = __eqDeps.STATE.results.find((r) => r.symbol === __eqDeps.STATE.activeAuditSym);
         if (item) { window.EncryptosBacktestEngine?.setGlobalPanelStrategy?.(item.best, { symbol: item.symbol, tf: item.tf }); (0, __eqDeps.refreshVaultAndMasterUI)(); (0, __eqDeps.showToast)('🌐 Fixada como Mestre!', 'ok'); }
       });
-      document.getElementById('btn-modal-send-order')?.addEventListener('click', () => { if (__eqDeps.STATE.activeAuditSym) (0, __eqDeps.sendOrderToPaperBotBridge)(__eqDeps.STATE.activeAuditSym); });
       document.getElementById('btn-export-ranking')?.addEventListener('click', __eqDeps.exportUnifiedRankingCsv);
 
       const eqCanvas = document.getElementById('equity-canvas');
@@ -114,12 +113,11 @@ function bindEvents() {
       document.getElementById('btn-next-page')?.addEventListener('click', () => { __eqDeps.STATE.page++; (0, __eqDeps.renderResultsViews)(); });
 
       const onAction = (ev) => {
-        const c = ev.target.closest('[data-curve-sym]'), d = ev.target.closest('[data-dna-sym]'), a = ev.target.closest('[data-audit-sym]'), p = ev.target.closest('[data-pin-sym]'), o = ev.target.closest('[data-paper-sym]');
+        const c = ev.target.closest('[data-curve-sym]'), d = ev.target.closest('[data-dna-sym]'), a = ev.target.closest('[data-audit-sym]'), p = ev.target.closest('[data-pin-sym]');
         if (c) { __eqDeps.STATE.selectedCurveSym = c.getAttribute('data-curve-sym'); document.getElementById('hdr-chart-link').href = `./chart.html?symbol=${__eqDeps.STATE.selectedCurveSym}`; (0, __eqDeps.renderEquityCurveCanvas)(); return; }
         if (d) { (0, __eqDeps.openTradeAuditModal)(d.getAttribute('data-dna-sym'), true); return; }
         if (a) { (0, __eqDeps.openTradeAuditModal)(a.getAttribute('data-audit-sym'), false); return; }
         if (p) { const it = __eqDeps.STATE.results.find((r) => r.symbol === p.getAttribute('data-pin-sym')); if (it) { window.EncryptosBacktestEngine?.setGlobalPanelStrategy?.(it.best, { symbol: it.symbol, tf: it.tf }); (0, __eqDeps.refreshVaultAndMasterUI)(); (0, __eqDeps.showToast)('🌐 Fixada como Mestre!', 'ok'); } return; }
-        if (o) { (0, __eqDeps.sendOrderToPaperBotBridge)(o.getAttribute('data-paper-sym')); }
       };
       document.getElementById('results-desktop-tbody')?.addEventListener('click', onAction);
       document.getElementById('results-mobile-cards')?.addEventListener('click', onAction);
