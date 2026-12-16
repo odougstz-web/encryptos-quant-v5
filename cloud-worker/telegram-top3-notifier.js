@@ -1195,12 +1195,12 @@ function classifyAndRouteStrategy({
     ? Boolean(barInfo.closedBarBull || barInfo.lowerWickPct >= 28 || barInfo.closedBarTakerLong >= 1.02)
     : Boolean(barInfo.closedBarBear || barInfo.upperWickPct >= 28 || barInfo.closedBarTakerShort >= 1.02);
   const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 750;
-  const lsrOk = isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 0.55;
+  const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 0.55);
   const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
   const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
   const oiOk = Boolean(oiAvailable) && (isLong
-    ? (Number(oiEff) >= 0 || Number(oiTr4h) >= 0)
-    : (Number(oiEff) <= 0 || Number(oiTr4h) <= 0));
+    ? (Number(oiEff) >= 0.15 || Number(oiTr4h) >= 8)
+    : (Number(oiEff) <= -0.15 || Number(oiTr4h) <= -6));
   const expBtcOk = isLong
     ? (Number(expBtc) > 0 || Number(expBtc1h) > 0)
     : (Number(expBtc) < 0 || Number(expBtc1h) < 0);
@@ -1226,7 +1226,10 @@ function classifyAndRouteStrategy({
   let approved = false, routeVeto = null, triggerDetail = '';
   let isRootEntry = false;
   if (strategyKey === 'E1') {
-    const nearBase = distBaseAtr <= 1.15 && (isLong ? boxPosFrac <= 0.35 : boxPosFrac >= 0.65);
+    const nearBase = distBaseAtr <= 1.15 && (
+      (isLong ? boxPosFrac <= 0.35 : boxPosFrac >= 0.65) ||
+      (boxBreakDetected && boxPosFrac >= 0 && boxPosFrac <= 1.20)
+    ) && Math.abs(Number(barInfo.distEma29Pct) || 0) <= 3.3;
     const rootRsiOk = isLong ? (rsi5 >= 34 && rsi5 <= 58) : (rsi5 >= 42 && rsi5 <= 66);
     const rootCause = sweepDetected || isFreshLtb || boxBreakDetected;
     isRootEntry = Boolean(macroOk && nearBase && rootRsiOk && rootCause && rootFivePillarsApproved);
@@ -1679,7 +1682,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const oi4hRaw = numScalar(coinObj?.['oi_trend:4h'], null);
   const oiTr4h = oi4hRaw === null ? 0 : oi4hRaw;
   const oiAvailable = oi5Raw !== null || oi4hRaw !== null;
-  const lsrVal = numScalar(coinObj?.['lsr:5m'], 1.25) ?? 1.25;
+  const lsrRaw = numScalar(coinObj?.['lsr:5m'] ?? coinObj?.lsr, null);
+  const lsrAvailable = lsrRaw !== null && Number.isFinite(lsrRaw) && lsrRaw > 0;
+  const lsrVal = lsrAvailable ? lsrRaw : 1.25;
   const eb5 = numScalar(coinObj?.['exp_btc:5m'], 0) || 0;
   const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb5) || 0;
   const expBtc1h = eb1h;
@@ -1909,6 +1914,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       boxPosFrac: route.boxPosFrac,
       f1CopyEligible: Boolean(route.f1CopyEligible),
       rootFivePillars: route.rootPillars || [],
+      lsrAvailable,
+      oiAvailable,
+      fundingAvailable,
       effectiveTriggerApproved,
       trapApproved: Boolean(trapAudit?.approved),
       trapVetoReason: trapAudit?.vetoReason || null,
@@ -4701,6 +4709,10 @@ module.exports = {
   };
   if (favRoe >= 75) await takePartial(1, 75, w.liq1, 25);
   if (favRoe >= 150) await takePartial(2, 150, w.liq2, 50);
+  if (favRoe >= 350 && Number(w.surfStage) < 4) {
+    w.surfStage = 4;
+    changed = true;
+  }
 
   if ((Number(w.surfStage) || 0) >= 1) {
     const [candles15, candles1h] = await Promise.all([
@@ -4744,7 +4756,7 @@ module.exports = {
     ? Boolean(liqNow?.pocketState?.airPocketAbove || liqNow?.executedLiquidations?.cascadeState === 'SHORT_CASCADE_ACTIVE')
     : Boolean(liqNow?.pocketState?.airPocketBelow || liqNow?.executedLiquidations?.cascadeState === 'LONG_FLUSH_CASCADE');
   const fliVacuum = Number.isFinite(fli) && (dir === 1 ? fli < 0.75 : (1 / Math.max(0.05, fli)) < 0.75) && !airPocketAlive;
-  const poolConsumed = Boolean(w.targetTouched || (dir === 1 ? liqNow?.vacuumAbove : liqNow?.vacuumBelow));
+  const poolConsumed = Boolean(dir === 1 ? liqNow?.vacuumAbove : liqNow?.vacuumBelow);
   const killzone = poolConsumed || fliVacuum;
 
   const candles1m = await fetchKlinesResilient(sym, '1m', 30);
@@ -5220,6 +5232,13 @@ async function runCloudAlertCycle() {
       trapType: sig.trapType,
       tier: sig.tier,
       tf: sig.tf,
+      profileTimeframe: sig.profileTimeframe || null,
+      surfPresetVersion: Number(sig.surfPresetVersion) || 1,
+      surfStage: 0,
+      partialStage: 0,
+      partial1Pct: 25,
+      partial2Pct: 25,
+      targetTouched: false,
       isBinanceAlpha: Boolean(sig.isBinanceAlpha),
       setupTag: sig.strategyName,
       leverage: sig.leverage,
