@@ -1,25 +1,19 @@
 /**
- * TREINADOR REAL DE MACHINE LEARNING 16D CURADO & BALANCEADO — cloud-worker/ml-trainer.js (v2.1.0)
+ * TREINADOR REAL DE MACHINE LEARNING 16D CURADO & BALANCEADO — cloud-worker/ml-trainer.js (v2.1.1)
  * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Gavetas + Zero SCRATCH
  *
- * O que mudou na v2.1.0:
- *  1. FIM DO COLAPSO "ML 100% CEGO" (oosLiftPct: 0%):
- *     - Substitui o piso fixo antigo (posWeight >= 0.85) por pesos inversamente proporcionais
- *       simétricos nas duas classes (posWeight & negWeight) + regularização L2 em weights e bias,
- *       mantendo probabilidades calibradas e discriminantes entre Raiz Limpa e Trap Esticada.
- *  2. MINERAÇÃO CAUSAL CONTRASTIVA (RAIZ E1–E3 vs. ARMADILHA ESTICADA DE VAREJO):
- *     - Minera tanto raízes limpas (Base curta + compressão R3–R5 / Pullback / 2ª Onda) quanto
- *       armadilhas reais que stoparam (esticada >= 1.85 ATR, RSI >= 67 ou pavio >= 42% c/ MAE >= 2.2%),
- *       garantindo contraste real no treino e reservando >= 30% do dataset compacto para TRAP_LOSS.
- *  3. RESILIÊNCIA PERP-ONLY / ALPHA (SEM_CANDLES_SUFICIENTES):
- *     - Mantém Binance Vision e fapi primeiro (100% compatível c/ testes) e adiciona fallback
- *       automático Bybit Linear + OKX Swap para moedas como POWERUSDT, ICNTUSDT e EVAAUSDT.
+ * O que mudou na v2.1.1:
+ *  1. FIX SUPABASE HTTP 500 (POSTGRES 21000): Deduplica estritamente por `id` antes do envio em lotes
+ *     de 200 e dentro do próprio `sbInsert('ml_samples')`, eliminando colisão quando o mesmo sinal
+ *     existe em `ml_curation_vault` e em `neural_pattern_vault` / `telegram_cloud_state`.
+ *  2. FIM DO COLAPSO "ML 100% CEGO" (v2.1.0 preservada): Pesos simétricos por classe + L2 em bias/weights
+ *     + mineração contrastiva de armadilhas reais (Traps) + fallback multi-corretora (Bybit/OKX).
  */
 'use strict';
 
 const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -125,6 +119,20 @@ async function fbGetSafe(path) {
   }
 }
 
+function dedupeRowsById(rows) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const byId = new Map();
+  for (const row of rows) {
+    if (!row || !row.id) continue;
+    const key = String(row.id);
+    const prev = byId.get(key);
+    if (!prev || (Number(row.sampleWeight) || 1) >= (Number(prev.sampleWeight) || 1)) {
+      byId.set(key, row);
+    }
+  }
+  return Array.from(byId.values());
+}
+
 function sanitizeSqlSampleRow(s) {
   const tfClean = String(s?.tf || '15m').toLowerCase();
   return {
@@ -149,7 +157,11 @@ async function sbInsert(table, rows, upsert = false) {
     return { ok: false, count: 0 };
   }
   const prefer = upsert ? 'resolution=merge-duplicates,return=minimal' : 'return=minimal';
-  const payload = table === 'ml_samples' ? rows.map(sanitizeSqlSampleRow) : rows;
+  const payload = table === 'ml_samples'
+    ? dedupeRowsById(rows).map(sanitizeSqlSampleRow)
+    : rows;
+  if (!payload.length) return { ok: false, count: 0 };
+
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
     method: 'POST',
     headers: sbHeaders({
@@ -162,7 +174,7 @@ async function sbInsert(table, rows, upsert = false) {
     const errTxt = typeof r.text === 'function' ? await r.text() : '';
     throw new Error(`Supabase HTTP ${r.status} em ${table}: ${String(errTxt).slice(0, 140)}`);
   }
-  return { ok: true, count: rows.length };
+  return { ok: true, count: payload.length };
 }
 
 async function sbFetchRecentSamples(limit = 3500) {
@@ -605,7 +617,6 @@ function rebalanceContrastiveDataset(sortedDataset) {
   // Evita colapso de 99% positivos que trava o ML em 100% (oosLiftPct = 0%)
   if (neg.length >= 10 && pos.length > Math.round(neg.length * 2.4)) {
     const maxPos = Math.round(neg.length * 2.4);
-    // Preserva prioridades: curados mais pesados e amostras mais recentes distribuídas no tempo
     const rankedPos = pos.slice().sort((a, b) => ((b.sampleWeight || 1) - (a.sampleWeight || 1)) || (b.candle_time - a.candle_time));
     const keptPos = rankedPos.slice(0, maxPos);
     return [...keptPos, ...neg].sort((a, b) => a.candle_time - b.candle_time);
@@ -818,7 +829,7 @@ async function main() {
   // Coleta sinais reais maturados das fontes da nuvem (ZERO SCRATCH!)
   const realCloudSamples = [];
 
-  // A) Sinais escolhidos manualmente por você (⭐ GOLD 2.5x, ⛔ TRAP_VETO 2.2x, ✅ APPROVED 1.65x)
+  // A) Sinais escolhidos manualmente por você (⭐ GOLD 2.4x, ⛔ TRAP_VETO 2.2x, ✅ APPROVED 1.65x)
   for (const ap of approvedEntries) {
     if (!ap || !ap.id || !isValidVec16(ap.vec16) || isIdDeleted(curation.deletedIds, ap.id)) continue;
     const isTrap = ap.status === 'TRAP_VETO' || Number(ap.y_win) === 0;
@@ -923,21 +934,26 @@ async function main() {
     if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
   }
 
+  const dedupedCloudSamples = dedupeRowsById(realCloudSamples);
   const strictManualActive = curation.policyMode === 'MANUAL_ONLY' && approvedEntries.length >= 16;
-  const freshToPersist = strictManualActive
-    ? realCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]))
-    : [...minedSamples, ...realCloudSamples];
+  const freshToPersist = dedupeRowsById(
+    strictManualActive
+      ? dedupedCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]))
+      : [...minedSamples, ...dedupedCloudSamples]
+  );
 
   log(
     'ML-HARVEST',
-    `Mineradas limpas (0 Scratch): ${minedSamples.length} [E1:${bucketStats.E1_WAVE_START} | E2:${bucketStats.E2_PULLBACK} | E3:${bucketStats.E3_NEW_OPPORTUNITY} | Traps:${bucketStats.RETAIL_TRAP_PROBE}] + Nuvem/Curadas: ${realCloudSamples.length}`
+    `Mineradas limpas (0 Scratch): ${minedSamples.length} [E1:${bucketStats.E1_WAVE_START} | E2:${bucketStats.E2_PULLBACK} | E3:${bucketStats.E3_NEW_OPPORTUNITY} | Traps:${bucketStats.RETAIL_TRAP_PROBE}] + Nuvem/Curadas únicas: ${dedupedCloudSamples.length}`
   );
 
-  // 1. Persiste no Supabase apenas amostras limpas
+  // 1. Persiste no Supabase apenas amostras limpas e 100% únicas por ID (evita erro Postgres 21000)
   let sbSaved = 0;
   if (hasSupabase && (curation.policyMode !== 'MANUAL_ONLY' || freshToPersist.length > 0)) {
     const allowAutoWrite = curation.policyMode !== 'MANUAL_ONLY';
-    const rowsForSb = allowAutoWrite ? freshToPersist : realCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]));
+    const rowsForSb = dedupeRowsById(
+      allowAutoWrite ? freshToPersist : dedupedCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]))
+    );
     for (let i = 0; i < rowsForSb.length; i += 200) {
       const r = await sbInsert('ml_samples', rowsForSb.slice(i, i + 200), true);
       sbSaved += r.count;
@@ -965,7 +981,7 @@ async function main() {
   for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) ingestCandidate(old, 1.0);
   for (const row of sbHistory) ingestCandidate(row, 1.0);
   for (const cur of minedSamples) ingestCandidate(cur, cur.sampleWeight || 1.0);
-  for (const cl of realCloudSamples) ingestCandidate(cl, cl.sampleWeight || 1.4);
+  for (const cl of dedupedCloudSamples) ingestCandidate(cl, cl.sampleWeight || 1.4);
 
   // Deduplicação temporal (mesma moeda + mesmo TF + mesma classe dentro de 45 min)
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
@@ -1079,6 +1095,7 @@ module.exports = {
   NO_SURF_SYMBOLS,
   sbHeaders,
   buildSbHeaders: sbHeaders,
+  dedupeRowsById,
   sbInsert,
   sbFetchRecentSamples,
   fbReq,
