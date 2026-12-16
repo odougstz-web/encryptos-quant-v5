@@ -217,6 +217,16 @@ function applyDepthUpdates(data, sym, ws) {
       };
       applySide(data.b, depthBook.bids);
       applySide(data.a, depthBook.asks);
+      const trimSide = (sideMap, isBid) => {
+        if (sideMap.size <= 1200) return;
+        const keep = Array.from(sideMap.values())
+          .sort((a, b) => isBid ? b.price - a.price : a.price - b.price)
+          .slice(0, 1200);
+        sideMap.clear();
+        keep.forEach((level) => sideMap.set(level.price.toPrecision(14), level));
+      };
+      trimSide(depthBook.bids, true);
+      trimSide(depthBook.asks, false);
       depthBook.lastUpdateId = finalId;
 
       depthReconnectAttempts = 0;
