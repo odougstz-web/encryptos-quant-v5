@@ -281,3 +281,23 @@ body.eq-premium .eq-disclosure-quiet > summary {
   body.eq-premium .eq-disclosure > summary { min-height: 44px; }
   body.eq-premium .eq-disclosure > .eq-disclosure-content { padding: 10px; }
 }
+
+
+/* Compact semantic grouping for the Chart intelligence sidebar. */
+body.eq-premium .eq-sidebar-group { display: inline-flex; align-items: center; gap: 3px; }
+body.eq-premium .eq-sidebar-group-label {
+  color: var(--eq-subtle);
+  font: 800 8px/1 "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: .08em;
+  padding: 0 3px;
+}
+body.eq-premium .eq-sidebar-group-divider {
+  width: 1px;
+  height: 20px;
+  flex: 0 0 1px;
+  background: var(--eq-border-strong);
+}
+@media (max-width: 420px) {
+  body.eq-premium .eq-sidebar-group-label { display: none; }
+  body.eq-premium .eq-sidebar-groups { gap: 5px; }
+}
