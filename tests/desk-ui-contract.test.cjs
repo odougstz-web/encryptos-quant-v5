@@ -284,12 +284,24 @@ test('saved Firebase secret is not echoed into the password field', () => {
   assert.match(html, /Deixe em branco para manter o valor atual/);
 });
 
-test('manual Bot toggles read the latest remote state before changing it', () => {
+test('manual Bot toggles read the latest remote state and bootstrap a missing RTDB node', () => {
   const toggleFn = getBetween(html, 'async function toggleBotFromRemoteState(){', "$id('btnBotTgToggle').onclick");
   assert.match(toggleFn, /fbGetStatus\('telegram_cloud_config'\)/);
-  assert.match(toggleFn, /readBotOperationalState\(remote\.data\)/);
+  assert.match(toggleFn, /remote\.data!==null/);
+  assert.match(toggleFn, /var remoteConfig=remote\.data&&typeof remote\.data==='object'\?remote\.data:\{\}/);
+  assert.match(toggleFn, /readBotOperationalState\(remoteConfig\)/);
   assert.match(toggleFn, /currentPaused/);
   assert.match(toggleFn, /if\(S\.demo\)/);
+});
+
+test('saving preferences initializes legacy operational state as paused without auto-starting the Bot', () => {
+  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  assert.match(saveFn, /currentOperational\.known\?currentOperational\.paused:true/);
+  assert.match(saveFn, /Always maintain the shared operational envelope/);
+  assert.match(saveFn, /applyBotOperationalState\(nextCfg,targetPaused/);
+  assert.match(saveFn, /delete writeCfg\.paused/);
+  assert.match(saveFn, /delete writeCfg\.enabled/);
+  assert.match(saveFn, /delete writeCfg\.botActive/);
 });
 
 test('Desk uses the same nested operational state contract as Paper Bot and Cloud Worker', () => {
