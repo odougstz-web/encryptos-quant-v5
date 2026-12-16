@@ -49,6 +49,7 @@
   const cfg = Object.assign({}, DEFAULT_CFG, safeRead(CFG_KEY, {}) || {});
   const runtime = Object.assign({
     equity: Number(cfg.capital) || 1000,
+    initialEquity: Number(cfg.capital) || 1000,
     dayKey: new Date().toISOString().slice(0, 10),
     dayStartEquity: Number(cfg.capital) || 1000,
     tradesToday: 0,
@@ -80,6 +81,25 @@
       runtime.tradesToday = 0;
       runtime.consecutiveLosses = 0;
     }
+  }
+
+  function getUnifiedAccountSnapshot() {
+    try {
+      return typeof root.getUnifiedPaperAccountSnapshot === 'function'
+        ? root.getUnifiedPaperAccountSnapshot()
+        : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function resetDailyCounters() {
+    runtime.dayKey = new Date().toISOString().slice(0, 10);
+    runtime.dayStartEquity = runtime.equity;
+    runtime.tradesToday = 0;
+    runtime.consecutiveLosses = 0;
+    runtime.pauseUntilTs = 0;
+    saveAll();
   }
 
   function fmtPrice(p) {
@@ -186,9 +206,19 @@
       if (runtime.pauseUntilTs > Date.now()) {
         return { ok: false, reason: `Pausa disciplinar (${Math.ceil((runtime.pauseUntilTs - Date.now()) / 60000)}m)` };
       }
-      const ddPct = ((runtime.equity - runtime.dayStartEquity) / Math.max(1, runtime.dayStartEquity)) * 100;
-      if (ddPct <= -Math.abs(Number(cfg.maxDailyDdPct) || 1.5)) return { ok: false, reason: `Disjuntor diário (${ddPct.toFixed(2)}%)` };
-      if (runtime.tradesToday >= (Number(cfg.maxTradesShift) || 3)) return { ok: false, reason: 'Limite de trades do turno' };
+      const shared = getUnifiedAccountSnapshot();
+      const ddPct = shared && Number.isFinite(Number(shared.dailyPnlPct))
+        ? Number(shared.dailyPnlPct)
+        : ((runtime.equity - runtime.dayStartEquity) / Math.max(1, runtime.dayStartEquity)) * 100;
+      const tradesToday = shared && Number.isFinite(Number(shared.tradesToday))
+        ? Number(shared.tradesToday)
+        : runtime.tradesToday;
+      const maxTrades = Math.min(
+        Number(cfg.maxTradesShift) || 3,
+        Number(shared && shared.maxTradesPerDay) || Number(cfg.maxTradesShift) || 3
+      );
+      if (ddPct <= -Math.abs(Number(cfg.maxDailyDdPct) || 1.5)) return { ok: false, reason: `Disjuntor diário da conta (${ddPct.toFixed(2)}%)` };
+      if (tradesToday >= maxTrades) return { ok: false, reason: `Limite de trades da conta (${tradesToday}/${maxTrades})` };
       if (Date.now() - (runtime.cooldownMap[sym] || 0) < (Number(cfg.cooldownMin) || 45) * 60000) return { ok: false, reason: 'Cooldown ativo' };
 
       const oiVal = Number(meta?.oiTrend);
@@ -209,7 +239,11 @@
   }
 
   function computeSizing(entry, stop, customLev) {
-    const eq = Math.max(10, Number(runtime.equity) || Number(cfg.capital) || 1000);
+    const shared = getUnifiedAccountSnapshot();
+    const sharedEquity = Number(shared && shared.equity);
+    const eq = Math.max(10, Number.isFinite(sharedEquity) && sharedEquity > 0
+      ? sharedEquity
+      : (Number(runtime.equity) || Number(cfg.capital) || 1000));
     const unitRisk = Math.abs(entry - stop) + entry * COST_PCT;
     if (cfg.mode === 'GUARDIAN_05') {
       const riskUsd = eq * ((Number(cfg.riskPct) || 0.5) / 100);
@@ -269,9 +303,13 @@
       side,
       entry,
       stop,
+      initialStop: stop,
       liq1,
       liq2,
       target,
+      initialLiq1: liq1,
+      initialLiq2: liq2,
+      initialTarget: target,
       qtyInitial: sz.qty,
       qtyOpen: sz.qty,
       notionalInitial: sz.notional,
@@ -283,8 +321,12 @@
       hitLiq2: false,
       vacuumWarned: false,
       realizedUsd: 0,
+      realizedGrossUsd: 0,
+      feesUsd: 0,
+      partials: [],
       lastPrice: entry,
       maxFavorablePct: 0,
+      maxAdversePct: 0,
       strategyName: String(rawOrder?.strategyName || rawOrder?.strategy?.name || options.source || 'Sincronia 6 Pilares'),
       oiTrend: Number.isFinite(Number(oiTrend)) ? Number(oiTrend) : null,
       openedAt: Date.now(),
@@ -304,6 +346,7 @@
 
     notifyToast(`🚀 Paper Bot: ${side} ${symbol} (${pos.leverage}x)`, 'ok');
     root.dispatchEvent(new CustomEvent('eq5:paperbot-opened', { detail: pos }));
+    root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: pos }));
 
     if (cfg.notifyEntry) {
       const oiTxt = pos.oiTrend !== null ? ` • OI_Trend: <b>${fmtSigned(pos.oiTrend, 2, '')}</b>` : '';
@@ -338,9 +381,14 @@
   }
 
   /* 3. GESTÃO TICK A TICK + VÁCUO DE LIQUIDEZ (15s eAssets) */
+  function calcLegBreakdown(side, entry, exitPx, qty) {
+    const grossUsd = side === 'LONG' ? (exitPx - entry) * qty : (entry - exitPx) * qty;
+    const feesUsd = (((entry + exitPx) * 0.5) * qty * COST_PCT);
+    return { grossUsd, feesUsd, netUsd: grossUsd - feesUsd };
+  }
+
   function calcLegNetUsd(side, entry, exitPx, qty) {
-    const gross = side === 'LONG' ? (exitPx - entry) * qty : (entry - exitPx) * qty;
-    return gross - (((entry + exitPx) * 0.5) * qty * COST_PCT);
+    return calcLegBreakdown(side, entry, exitPx, qty).netUsd;
   }
 
   function evaluatePositionTick(pos, price) {
@@ -349,6 +397,7 @@
     const rawMovePct = pos.side === 'LONG' ? ((price - pos.entry) / pos.entry) * 100 : ((pos.entry - price) / pos.entry) * 100;
     const roePct = rawMovePct * pos.leverage;
     if (rawMovePct > pos.maxFavorablePct) pos.maxFavorablePct = rawMovePct;
+    if (rawMovePct < 0) pos.maxAdversePct = Math.max(Number(pos.maxAdversePct) || 0, Math.abs(rawMovePct));
 
     if ((pos.side === 'LONG' && price <= pos.stop) || (pos.side === 'SHORT' && price >= pos.stop)) {
       closePaperPosition(pos.id, price, pos.beLocked ? '🛡️ STOP 0x0 / ESCADA' : '🛑 STOP LOSS');
@@ -372,9 +421,14 @@
     if (!pos.hitLiq1 && ((pos.side === 'LONG' && price >= pos.liq1) || (pos.side === 'SHORT' && price <= pos.liq1))) {
       pos.hitLiq1 = true;
       const q = Math.min(pos.qtyOpen, pos.qtyInitial * 0.25);
-      const net = calcLegNetUsd(pos.side, pos.entry, price, q);
+      const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
+      const net = leg.netUsd;
       pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
       pos.realizedUsd += net;
+      pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
+      pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
+      pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
+      pos.partials.push({ step: 'LIQ1', price: price, qty: q, grossUsd: leg.grossUsd, feesUsd: leg.feesUsd, netUsd: net, at: Date.now() });
       runtime.equity += net;
       pos.beLocked = true;
       const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
@@ -388,9 +442,14 @@
     if (!pos.hitLiq2 && pos.qtyOpen > 0 && ((pos.side === 'LONG' && price >= pos.liq2) || (pos.side === 'SHORT' && price <= pos.liq2))) {
       pos.hitLiq2 = true;
       const q = Math.min(pos.qtyOpen, pos.qtyInitial * 0.25);
-      const net = calcLegNetUsd(pos.side, pos.entry, price, q);
+      const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
+      const net = leg.netUsd;
       pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
       pos.realizedUsd += net;
+      pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
+      pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
+      pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
+      pos.partials.push({ step: 'LIQ2', price: price, qty: q, grossUsd: leg.grossUsd, feesUsd: leg.feesUsd, netUsd: net, at: Date.now() });
       runtime.equity += net;
       if ((pos.side === 'LONG' && pos.liq1 > pos.stop) || (pos.side === 'SHORT' && pos.liq1 < pos.stop)) pos.stop = pos.liq1;
       saveAll();
@@ -445,9 +504,13 @@
     if (idx === -1) return null;
     const pos = runtime.openPositions[idx];
     const exitPx = Number(exitPxRaw) || Number(pos.lastPrice) || pos.entry;
-    const remNet = pos.qtyOpen > 0 ? calcLegNetUsd(pos.side, pos.entry, exitPx, pos.qtyOpen) : 0;
-    const totalNet = pos.realizedUsd + remNet;
-    runtime.equity += remNet;
+    const remainingLeg = pos.qtyOpen > 0
+      ? calcLegBreakdown(pos.side, pos.entry, exitPx, pos.qtyOpen)
+      : { grossUsd: 0, feesUsd: 0, netUsd: 0 };
+    const totalNet = Number((pos.realizedUsd + remainingLeg.netUsd).toFixed(2));
+    const totalGross = Number(((Number(pos.realizedGrossUsd) || 0) + remainingLeg.grossUsd).toFixed(2));
+    const totalFees = Number(((Number(pos.feesUsd) || 0) + remainingLeg.feesUsd).toFixed(2));
+    runtime.equity += remainingLeg.netUsd;
 
     if (totalNet < -0.05) {
       runtime.consecutiveLosses += 1;
@@ -456,8 +519,10 @@
       runtime.consecutiveLosses = 0;
     }
 
+    const initialQty = Number(pos.qtyInitial) || Number(pos.qtyOpen) || 0;
     const rec = {
       id: pos.id,
+      source: 'PAPER_RADAR',
       symbol: pos.symbol,
       tf: pos.tf,
       side: pos.side,
@@ -465,11 +530,31 @@
       strategyName: pos.strategyName,
       entry: pos.entry,
       exit: exitPx,
-      netUsd: Number(totalNet.toFixed(2)),
+      initialStop: Number(pos.initialStop) || pos.stop,
+      finalStop: pos.stop,
+      liq1: pos.initialLiq1 || pos.liq1,
+      liq2: pos.initialLiq2 || pos.liq2,
+      target: pos.initialTarget || pos.target,
+      qtyInitial: initialQty,
+      qtyClosed: Math.max(0, initialQty - (Number(pos.qtyOpen) || 0)),
+      qtyRemaining: Number(pos.qtyOpen) || 0,
+      notionalInitial: pos.notionalInitial,
+      marginUsd: pos.marginUsd,
+      grossUsd: totalGross,
+      feesUsd: totalFees,
+      realizedUsd: Number(pos.realizedUsd) || 0,
+      netUsd: totalNet,
       netPct: Number(((totalNet / Math.max(1, pos.notionalInitial)) * 100).toFixed(2)),
       roePct: Number(((totalNet / Math.max(1, pos.marginUsd)) * 100).toFixed(2)),
       maxWavePct: Number((pos.maxFavorablePct || 0).toFixed(2)),
+      maxAdversePct: Number((pos.maxAdversePct || 0).toFixed(2)),
       oiTrend: pos.oiTrend,
+      partials: Array.isArray(pos.partials) ? pos.partials.slice() : [],
+      partialCount: Array.isArray(pos.partials) ? pos.partials.length : 0,
+      beLocked: Boolean(pos.beLocked),
+      hitLiq1: Boolean(pos.hitLiq1),
+      hitLiq2: Boolean(pos.hitLiq2),
+      vacuumWarned: Boolean(pos.vacuumWarned),
       openedAt: Number(pos.openedAt) || null,
       openedSec: Number.isFinite(Number(pos.openedAt)) ? Math.floor(Number(pos.openedAt) / 1000) : null,
       telegramEntryStatus: pos.telegramEntryStatus || 'untracked',
@@ -486,6 +571,7 @@
     ensureLiveStreams();
     renderModalBodyIfOpen();
     root.dispatchEvent(new CustomEvent('eq5:paperbot-closed', { detail: rec }));
+    root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: rec }));
 
     const ic = rec.netUsd >= 0 ? '✅' : '🔴';
     notifyToast(`${ic} ${rec.symbol}: ${fmtSigned(rec.netUsd, 2, ' USD')} (${fmtSigned(rec.roePct, 1, '% ROE')})`, rec.netUsd >= 0 ? 'ok' : 'bad');
@@ -524,6 +610,7 @@
           if (!d?.s || !Number.isFinite(px) || px <= 0) return;
           livePrices[d.s] = px;
           runtime.openPositions.filter((p) => p.symbol === d.s).forEach((p) => evaluatePositionTick(p, px));
+          root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: { symbol: d.s } }));
           updateLiveRowsDom();
         } catch (_) {}
       };
@@ -541,6 +628,7 @@
         if (Number.isFinite(px) && px > 0) {
           livePrices[sym] = px;
           runtime.openPositions.filter((p) => p.symbol === sym).forEach((p) => evaluatePositionTick(p, px));
+          root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: { symbol: sym } }));
         }
       } catch (_) {}
     }
@@ -557,14 +645,20 @@
   }
 
   function exportJournalCsv() {
-    const hdr = 'Data_Fechamento,Ativo,TF,Lado,Alavancagem,Estrategia,Entrada,Saida,PnL_Liq_USD,Retorno_Pct,ROE_Pct,Maior_Onda_Pct,OI_Trend,Motivo';
+    const hdr = [
+      'ID', 'Origem', 'Data_Abertura', 'Data_Fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem',
+      'Estrategia', 'Entrada', 'Stop_Inicial', 'Stop_Final', 'Liq1', 'Liq2', 'Surf',
+      'Qtd_Inicial', 'Qtd_Fecha', 'Notional', 'Margem', 'Gross_USD', 'Fees_USD', 'Net_USD',
+      'Retorno_Pct', 'ROE_Pct', 'MFE_Pct', 'MAE_Pct', 'Parciais', 'Motivo', 'Telegram'
+    ];
+    const escCsv = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const lines = runtime.journal.map((j) => [
-      new Date(j.closedAt).toISOString(), j.symbol, j.tf, j.side, `${j.leverage}x`,
-      `"${String(j.strategyName || '').replace(/"/g, '""')}"`, j.entry, j.exit,
-      j.netUsd, j.netPct, j.roePct, j.maxWavePct, j.oiTrend ?? '',
-      `"${String(j.reason || '').replace(/"/g, '""')}"`
-    ].join(','));
-    const blob = new Blob(['\uFEFF' + [hdr].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
+      j.id, 'Paper Bot Radar', j.openedAt, j.closedAt, j.symbol, j.tf, j.side, j.leverage,
+      j.strategyName, j.entry, j.initialStop, j.finalStop, j.liq1, j.liq2, j.target,
+      j.qtyInitial, j.qtyClosed, j.notionalInitial, j.marginUsd, j.grossUsd, j.feesUsd, j.netUsd,
+      j.netPct, j.roePct, j.maxWavePct, j.maxAdversePct, j.partialCount, j.reason, j.telegramEntryStatus
+    ].map(escCsv).join(','));
+    const blob = new Blob(['\uFEFF' + [hdr.map(escCsv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = `encryptos_paperbot_diario_${runtime.dayKey}.csv`;
@@ -855,6 +949,7 @@
     discoverTelegramChatId,
     exportJournalCsv,
     getConfig: () => Object.assign({}, cfg),
-    getState: () => runtime
+    getState: () => runtime,
+    resetDailyCounters
   };
 })(window);

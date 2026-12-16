@@ -476,12 +476,12 @@
       <div class="hud-surface rounded-2xl p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 class="text-xs sm:text-sm font-extrabold text-white">📊 Diário de Validação Ao Vivo (Fora da Amostra)</h3>
-            <p class="text-[10px] text-[#8a8a95]">Grava assinatura pré-entrada, parciais e PnL líquido descontando 0,15%.</p>
+            <h3 class="text-xs sm:text-sm font-extrabold text-white">📊 Diário Consolidado da Conta Paper (Radar + Terminal)</h3>
+            <p class="text-[10px] text-[#8a8a95]">Histórico único dos dois Paper Bots: entradas, stops, alvos, parciais, taxas, PnL líquido, ROE e excursões MFE/MAE.</p>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" onclick="window.exportJournalCsv()" class="px-3 py-1.5 rounded-xl bg-terminal-850 text-white border border-terminal-700 text-xs font-bold">⬇️ Exportar .CSV</button>
-            <button type="button" onclick="window.clearJournalHistory()" class="px-3 py-1.5 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-[#ff1e42] text-xs">Limpar</button>
+            <button type="button" onclick="window.clearJournalHistory()" class="px-3 py-1.5 rounded-xl bg-terminal-850 text-[#8a8a95] hover:text-[#ff1e42] text-xs">Limpar Terminal</button>
           </div>
         </div>
         <div id="journalTableWrap" class="overflow-x-auto"></div>
