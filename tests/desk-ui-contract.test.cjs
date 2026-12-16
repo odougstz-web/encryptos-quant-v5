@@ -158,7 +158,7 @@ test('Desk configuration dialog opens before rendering and tab navigation remain
   assert.match(closeFn, /classList.remove('open')/);
   assert.match(tabFn, /tab.classList.toggle('active',active)/);
   assert.match(tabFn, /pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key)/);
-  assert.match(html, /document.addEventListener('keydown'/);
+  assert.ok(html.includes("document.addEventListener('keydown'"));
 });
 
 test('modeled equity and virtual tracking are not presented as broker balance or execution', () => {
