@@ -145,6 +145,22 @@ test('configuration centre exposes all eight requested categories', () => {
   }
 });
 
+test('Desk configuration dialog opens before rendering and tab navigation remains wired', () => {
+  const openFn = getBetween(html, 'var openM=function(){', "$id('btnCfg').onclick=openM");
+  const closeFn = getBetween(html, 'var closeCfg=function(){', 'var openM=function(){');
+  const tabFn = getBetween(html, 'function setCfgTab(key){', 'async function toggleBotFromRemoteState');
+
+  assert.ok(openFn.indexOf("bg.classList.add('open')") < openFn.indexOf('renderCfg()'));
+  assert.ok(openFn.includes("bg.setAttribute('aria-hidden','false')"));
+  assert.ok(openFn.includes('catch(err)'));
+  assert.ok(openFn.includes("fbVerifyLine"));
+  assert.ok(closeFn.includes("setAttribute('aria-hidden','true')"));
+  assert.ok(closeFn.includes("classList.remove('open')"));
+  assert.ok(tabFn.includes("tab.classList.toggle('active',active)"));
+  assert.ok(tabFn.includes("pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key)"));
+  assert.ok(html.includes("document.addEventListener('keydown'"));
+});
+
 test('modeled equity and virtual tracking are not presented as broker balance or execution', () => {
   assert.match(html, /EQUITY MODELO/);
   assert.match(html, /não é saldo da corretora/);
