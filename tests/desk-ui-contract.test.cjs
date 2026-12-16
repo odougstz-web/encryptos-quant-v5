@@ -145,6 +145,22 @@ test('configuration centre exposes all eight requested categories', () => {
   }
 });
 
+test('Desk configuration dialog opens before rendering and tab navigation remains wired', () => {
+  const openFn = getBetween(html, 'var openM=function(){', "$id('btnCfg').onclick=openM");
+  const closeFn = getBetween(html, 'var closeCfg=function(){', 'var openM=function(){');
+  const tabFn = getBetween(html, 'function setCfgTab(key){', "document.querySelectorAll('[data-cfg-tab]').forEach");
+
+  assert.ok(openFn.indexOf("bg.classList.add('open')") < openFn.indexOf('renderCfg()'));
+  assert.match(openFn, /bg.setAttribute('aria-hidden','false')/);
+  assert.match(openFn, /catch(err)/);
+  assert.match(openFn, /fbVerifyLine/);
+  assert.match(closeFn, /setAttribute('aria-hidden','true')/);
+  assert.match(closeFn, /classList.remove('open')/);
+  assert.match(tabFn, /tab.classList.toggle('active',active)/);
+  assert.match(tabFn, /pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key)/);
+  assert.match(html, /document.addEventListener('keydown'/);
+});
+
 test('modeled equity and virtual tracking are not presented as broker balance or execution', () => {
   assert.match(html, /EQUITY MODELO/);
   assert.match(html, /não é saldo da corretora/);
