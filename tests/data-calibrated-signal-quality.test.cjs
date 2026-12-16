@@ -33,7 +33,7 @@ test('Cloud Telegram uses a fresh approved profile only to choose a 5m/15m trigg
 test('root five-pillar availability is explicit and E1 may bypass trend OOS only as a valid root', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
   assert.match(source, /oiAvailable,\s*lsr5,\s*lsrAvailable,\s*rsi5/);
-  assert.match(source, /lsrOk = Boolean\(lsrAvailable\)/);
+  assert.match(source, /lsrOk = Boolean\(lsrAvailable\) && \(isLong \? Number\(lsr5\) <= 2\.15 : Number\(lsr5\) >= 1\.85\)/);
   assert.match(source, /fundingAvailable &&/);
   assert.match(source, /const oosApproved = route\.isRootEntry \|\|\s*\(stats\.totalExec >= Math\.max\(20, cfg\.minBacktestTrades\) && Number\(stats\.oosNetPct\) > 0\)/);
   assert.match(source, /route\.isRootEntry && route\.rootFivePillarsApproved/);
