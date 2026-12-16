@@ -561,3 +561,6 @@ jobs:
 
       - name: Validar calibração estatística do motor e timeframe por moeda
         run: node --test tests/data-calibrated-signal-quality.test.cjs
+
+      - name: Validar alinhamento da shortlist Cloud com o funil real do Sistema 1
+        run: node --test tests/system1-cloud-entry-alignment.test.cjs

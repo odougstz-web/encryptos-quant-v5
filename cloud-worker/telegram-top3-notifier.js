@@ -25,6 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
+const System1Reference = require('../js/ui/super-ensemble-panel.js');
 
 const VERSION = '4.8.0';
 
@@ -960,6 +961,137 @@ function selectAltRootShortlist(stdCoins, top3Now, watchingMap, cfg, secondChanc
   return selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set, []).symbols;
 }
 
+/**
+ * Add the actual System 1 Super Panel shortlist to the Cloud entry queue.
+ * System 1 seeds get first review, while the Cloud shortlist remains intact
+ * for independent LONG/SHORT discoveries and external Binance Futures roots.
+ * A System 1 seed never overrides an already-selected Cloud side.
+ */
+function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCoins = {}) {
+  const base = cloudPack && typeof cloudPack === 'object' ? cloudPack : {};
+  const symbolsFromCloud = Array.isArray(base.symbols) ? base.symbols : [];
+  const preferredSideBySym = Object.assign({}, base.preferredSideBySym || {});
+  const forcedBucketBySym = Object.assign({}, base.forcedBucketBySym || {});
+  const system1ReferenceBySym = {};
+  const bucketToStrategy = {
+    E1_WAVE_START: 'E1',
+    E2_PULLBACK: 'E2',
+    E3_NEW_OPPORTUNITY: 'E3'
+  };
+  const cloudSet = new Set(symbolsFromCloud);
+  const top5Seeds = Array.isArray(system1Pack?.top5Seed)
+    ? system1Pack.top5Seed
+    : (Array.isArray(system1Pack?.top10) ? system1Pack.top10 : []);
+  const top5Set = new Set(top5Seeds.map((x) => String(x?.symbol || '').toUpperCase()));
+  const qualifiedRows = Array.isArray(system1Pack?.allQualified) ? system1Pack.allQualified : top5Seeds;
+  const system1Order = [];
+
+  // Keep the full qualified pool for comparison, not just the five promoted seeds.
+  // An absent symbol is explicitly "not in qualified pool", never mislabeled as a veto.
+  for (const row of qualifiedRows) {
+    const sym = String(row?.symbol || '').toUpperCase();
+    if (!sym.endsWith('USDT') || NO_SURF_SYMBOLS.has(sym) || system1ReferenceBySym[sym]) continue;
+    const strategyKey = bucketToStrategy[row.bucket] || null;
+    if (!strategyKey) continue;
+    system1ReferenceBySym[sym] = {
+      source: 'SYSTEM1_SUPER_PANEL',
+      side: 'LONG',
+      strategyKey,
+      bucket: row.bucket,
+      bucketState: row.bucketState || 'UNKNOWN',
+      score: Number.isFinite(Number(row.ensembleScore)) ? Number(row.ensembleScore) : null,
+      classic4P: Number.isFinite(Number(row.classic4P)) ? Number(row.classic4P) : null,
+      subBotId: row.subBotId || null,
+      panelRank: Number.isFinite(Number(row.panelRank)) ? Number(row.panelRank) : null,
+      top5: top5Set.has(sym)
+    };
+  }
+
+  // Only the System 1 top seeds are added to the Cloud queue. Respect Cloud-only
+  // side/Alpha filters for new imports, while still comparing overlapping symbols.
+  for (const seed of top5Seeds) {
+    const sym = String(seed?.symbol || '').toUpperCase();
+    const ref = system1ReferenceBySym[sym];
+    if (!ref || !ref.top5) continue;
+
+    // Shared symbols are always promoted to the front, but retain Cloud side/route.
+    if (cloudSet.has(sym)) {
+      system1Order.push(sym);
+      continue;
+    }
+
+    // New System 1 imports are LONG-only and obey the Cloud Alpha/side policy.
+    if (String(cfg.sideMode || 'BOTH').toUpperCase() === 'SHORT_ONLY') continue;
+    const coin = stdCoins[sym] || {};
+    if (cfg.onlyBinanceAlpha) {
+      const alpha = classifyBinanceAlphaCoin(sym, numScalar(coin['oi:5m'], 0), coin);
+      if (!alpha.isAlpha) continue;
+    }
+    system1Order.push(sym);
+    preferredSideBySym[sym] = 'LONG';
+    forcedBucketBySym[sym] = ref.strategyKey;
+  }
+
+  const maxCandidates = Math.max(
+    system1Order.length,
+    Math.min(20, Math.max(1, Number(cfg.engineMaxCandidates) || symbolsFromCloud.length || 14))
+  );
+  const symbols = Array.from(new Set([...system1Order, ...symbolsFromCloud])).slice(0, maxCandidates);
+  const system1Top5Count = Object.keys(system1ReferenceBySym).filter((sym) => system1ReferenceBySym[sym].top5).length;
+  return Object.assign({}, base, {
+    symbols,
+    preferredSideBySym,
+    forcedBucketBySym,
+    system1ReferenceBySym,
+    system1SeedCount: system1Top5Count,
+    system1QualifiedCount: Object.keys(system1ReferenceBySym).length,
+    system1Available: Boolean(system1Pack)
+  });
+}
+
+function buildSystem1CloudComparison(system1Reference, system1Available, cloudStatus, cloudReason, cloudSide) {
+  const ref = system1Reference && typeof system1Reference === 'object' ? system1Reference : null;
+  const system1Status = !system1Available
+    ? 'UNAVAILABLE'
+    : !ref
+      ? 'NOT_IN_QUALIFIED_POOL'
+      : (ref.bucketState === 'TRIGGERED' ? 'TRIGGERED' : 'ARMING');
+  const cloud = {
+    status: String(cloudStatus || 'UNKNOWN'),
+    side: cloudSide === 'SHORT' ? 'SHORT' : (cloudSide === 'LONG' ? 'LONG' : null),
+    reason: cloudReason ? String(cloudReason).slice(0, 180) : null
+  };
+  const sideConflict = Boolean(ref && ref.side && cloud.side && ref.side !== cloud.side);
+  let divergence = 'NO_DIRECT_COMPARISON';
+  if (system1Status === 'TRIGGERED' && cloud.status === 'VETOED') divergence = 'SYSTEM1_TRIGGERED_CLOUD_VETO';
+  else if (system1Status === 'TRIGGERED' && cloud.status === 'SKIPPED') divergence = 'SYSTEM1_TRIGGERED_CLOUD_SKIPPED';
+  else if (system1Status === 'TRIGGERED' && ['QUALIFIED', 'OPENED'].includes(cloud.status) && sideConflict) divergence = 'SYSTEM1_CLOUD_SIDE_CONFLICT';
+  else if (system1Status === 'TRIGGERED' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'BOTH_SYSTEMS_ALIGNED';
+  else if (system1Status === 'ARMING' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = sideConflict ? 'SYSTEM1_CLOUD_SIDE_CONFLICT' : 'CLOUD_QUALIFIED_BEFORE_SYSTEM1_TRIGGER';
+  else if (system1Status === 'ARMING' && cloud.status === 'VETOED') divergence = 'BOTH_NOT_ENTRY_READY';
+  else if (system1Status === 'NOT_IN_QUALIFIED_POOL' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'CLOUD_ONLY_CANDIDATE';
+  return {
+    system1: {
+      status: system1Status,
+      side: ref ? (ref.side || 'LONG') : null,
+      qualified: Boolean(ref),
+      triggered: Boolean(ref && ref.bucketState === 'TRIGGERED'),
+      top5: Boolean(ref && ref.top5),
+      strategyKey: ref?.strategyKey || null,
+      bucket: ref?.bucket || null,
+      bucketState: ref?.bucketState || null,
+      score: Number.isFinite(Number(ref?.score)) ? Number(ref.score) : null,
+      subBotId: ref?.subBotId || null,
+      panelRank: Number.isFinite(Number(ref?.panelRank)) ? Number(ref.panelRank) : null,
+      note: system1Status === 'NOT_IN_QUALIFIED_POOL'
+        ? 'Não consta no pool qualificado do Sistema 1; isso não significa veto explícito.'
+        : null
+    },
+    cloud,
+    divergence
+  };
+}
+
 /* =========================================================================
  * 5. KLINES MULTI-TF RESILIENTES (5 FONTES: FAPI + VISION + BYBIT + OKX + GATE)
  * ========================================================================= */
@@ -1555,6 +1687,20 @@ function updateSignalCandidate(tgState, signalId, patch) {
     diag.totals.telegramFailed += 1; row.telegramFailed += 1;
   }
   Object.assign(sample, patch, { updatedAt: Date.now() });
+  if (sample.comparison && sample.comparison.cloud) {
+    const cloudStatus = patch.verdict === 'OPENED' ? 'OPENED'
+      : patch.verdict === 'SKIPPED' ? 'SKIPPED'
+        : patch.verdict === 'VETOED' ? 'VETOED'
+          : patch.verdict === 'QUALIFIED' ? 'QUALIFIED'
+            : sample.comparison.cloud.status;
+    const cloudReason = patch.reason !== undefined ? patch.reason : sample.comparison.cloud.reason;
+    const s1 = sample.comparison.system1 || {};
+    const ref = s1.qualified ? {
+      side: s1.side, strategyKey: s1.strategyKey, bucket: s1.bucket, bucketState: s1.bucketState,
+      score: s1.score, subBotId: s1.subBotId, panelRank: s1.panelRank, top5: s1.top5
+    } : null;
+    sample.comparison = buildSystem1CloudComparison(ref, s1.status !== 'UNAVAILABLE', cloudStatus, cloudReason, sample.comparison.cloud.side);
+  }
   diag.updatedAt = Date.now();
   return true;
 }
@@ -2664,10 +2810,33 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
   tgState.btcRegime = btcRegime;
 
+  // Reuse the real System 1 funnel on the exact standardized collector snapshot.
+  // This is additive: System 1 remains untouched and Cloud retains its own bidirectional audit.
+  let system1Pack = null;
+  try {
+    const setToFlags = (set) => Object.fromEntries(Array.from(set || []).map((sym) => [String(sym).toUpperCase(), true]));
+    system1Pack = System1Reference.evaluateSuperFunnel(stdCoins, {
+      enabledBots: cfg.enabledBots,
+      onlyBinanceAlpha: Boolean(cfg.onlyBinanceAlpha),
+      btcRegime,
+      c3Symbols: Array.from(c3Set || []),
+      alphaRegistry: {
+        loaded: Boolean(ALPHA_REGISTRY.loaded),
+        officialBases: setToFlags(ALPHA_REGISTRY.officialBases),
+        perpOnlySyms: setToFlags(ALPHA_REGISTRY.perpOnlySyms),
+        alphaSubTypeSyms: setToFlags(ALPHA_REGISTRY.alphaSubTypeSyms),
+        onboardMap: Object.fromEntries(Array.from(ALPHA_REGISTRY.onboardMap || new Map()))
+      }
+    });
+  } catch (err) {
+    log('SYSTEM1-REF-WARN', `Ciclo #${cycle}: Super Painel de referência indisponível: ${err.message}`);
+  }
+
   const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
-  const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
+  const cloudShortlistPack = selectBidirectionalShortlistWithDiagnostics(
     stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
   );
+  const shortlistPack = mergeSystem1ReferenceCandidates(cloudShortlistPack, system1Pack, cfg, stdCoins);
   const candidates = shortlistPack.symbols;
 
   let logDirty = false;
@@ -2681,6 +2850,7 @@ async function runCloudAlertCycle() {
 
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
+  const comparisonRows = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
 
@@ -2693,10 +2863,21 @@ async function runCloudAlertCycle() {
       preferredSide: shortlistPack.preferredSideBySym[sym],
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
+      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null,
+      system1Reference: shortlistPack.system1ReferenceBySym?.[sym] || null
     });
 
+    const system1Reference = shortlistPack.system1ReferenceBySym?.[sym] || null;
     const candidate = res.radarEntry || {};
+    const system1Comparison = buildSystem1CloudComparison(
+      system1Reference,
+      Boolean(system1Pack),
+      res.signal ? 'QUALIFIED' : 'VETOED',
+      res.veto || null,
+      res.signal?.side || candidate.side || shortlistPack.preferredSideBySym[sym] || null
+    );
+    if (res.radarEntry && system1Reference) res.radarEntry.system1Reference = system1Reference;
+    if (res.radarEntry) res.radarEntry.system1Comparison = system1Comparison;
     const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
     if (res.radarEntry) {
       res.radarEntry.signalId = signalId;
@@ -2735,9 +2916,43 @@ async function runCloudAlertCycle() {
       isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
       entry: candidate.plan?.entry ?? null,
       stop: candidate.plan?.stop ?? null,
+      system1Reference,
+      system1ReferenceStatus: system1Comparison.system1.status,
+      comparison: system1Comparison,
+      system1Available: Boolean(system1Pack),
       verdict: res.signal ? 'QUALIFIED' : 'VETOED',
-      reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
+      reason: res.veto || candidate.vetoReason || null
     });
+    comparisonRows.push({
+      signalId,
+      symbol: sym,
+      system1Status: system1Comparison.system1.status,
+      cloudStatus: system1Comparison.cloud.status,
+      divergence: system1Comparison.divergence,
+      reason: system1Comparison.cloud.reason,
+      system1: system1Comparison.system1,
+      comparison: system1Comparison
+    });
+    const updateCycleComparison = (cloudStatus, cloudReason, telegramStatus = null) => {
+      const latest = comparisonRows[comparisonRows.length - 1];
+      const updatedComparison = buildSystem1CloudComparison(
+        system1Reference,
+        Boolean(system1Pack),
+        cloudStatus,
+        cloudReason,
+        res.signal?.side || candidate.side || shortlistPack.preferredSideBySym[sym] || null
+      );
+      Object.assign(latest, {
+        system1Status: updatedComparison.system1.status,
+        cloudStatus: updatedComparison.cloud.status,
+        divergence: updatedComparison.divergence,
+        reason: updatedComparison.cloud.reason,
+        comparison: updatedComparison
+      });
+      if (telegramStatus) latest.telegramStatus = telegramStatus;
+      if (res.radarEntry) res.radarEntry.system1Comparison = updatedComparison;
+    };
+    stateDirty = true;
 
     if (!res.signal) {
       if (appendDecisionToBlackBox(tgState, {
@@ -2753,6 +2968,8 @@ async function runCloudAlertCycle() {
         distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
         oiEff: res.radarEntry?.oiEff ?? null,
         tpsRatio: res.radarEntry?.tpsRatio ?? null,
+        system1Reference,
+        comparison: system1Comparison,
         verdict: 'VETOED',
         reason: res.veto || 'vetado_auditoria'
       })) logDirty = true;
@@ -2760,7 +2977,9 @@ async function runCloudAlertCycle() {
     }
 
     if (cfg.paused || tgState.watching[sym]) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
+      const skippedReason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: skippedReason });
+      updateCycleComparison('SKIPPED', skippedReason);
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
         stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
@@ -2777,6 +2996,7 @@ async function runCloudAlertCycle() {
 
     if (capBlockReason) {
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
+      updateCycleComparison('SKIPPED', capBlockReason);
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
         side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
@@ -2846,6 +3066,7 @@ async function runCloudAlertCycle() {
       telegramMessageId: null
     };
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
+    updateCycleComparison('OPENED', null);
 
     tgState.cooldownBySym[sym] = nowSec;
     if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
@@ -2899,6 +3120,7 @@ async function runCloudAlertCycle() {
         telegramMessageId: entryDelivery.messageId || null,
         telegramReason: entryDelivery.reason || null
       });
+      updateCycleComparison('OPENED', null, entryDelivery.ok ? 'sent' : 'failed');
       stateDirty = true;
     }
   }
@@ -2938,6 +3160,24 @@ async function runCloudAlertCycle() {
       riskBudgetRoePct: cfg.riskBudgetRoePct
     },
     watchingCount: Object.keys(tgState.watching).length,
+    system1Reference: {
+      available: Boolean(system1Pack),
+      seedCount: shortlistPack.system1SeedCount || 0,
+      qualifiedCount: shortlistPack.system1QualifiedCount || 0,
+      seedSymbols: Object.entries(shortlistPack.system1ReferenceBySym || {})
+        .filter(([, ref]) => ref.top5).map(([symbol]) => symbol).slice(0, 5)
+    },
+    comparisonSummary: {
+      evaluated: comparisonRows.length,
+      system1Triggered: comparisonRows.filter((x) => x.system1Status === 'TRIGGERED').length,
+      system1Arming: comparisonRows.filter((x) => x.system1Status === 'ARMING').length,
+      system1NotInPool: comparisonRows.filter((x) => x.system1Status === 'NOT_IN_QUALIFIED_POOL').length,
+      system1Unavailable: comparisonRows.filter((x) => x.system1Status === 'UNAVAILABLE').length,
+      system1TriggeredCloudVeto: comparisonRows.filter((x) => x.divergence === 'SYSTEM1_TRIGGERED_CLOUD_VETO').length,
+      bothAligned: comparisonRows.filter((x) => x.divergence === 'BOTH_SYSTEMS_ALIGNED').length,
+      cloudOnly: comparisonRows.filter((x) => x.divergence === 'CLOUD_ONLY_CANDIDATE').length
+    },
+    system1Comparisons: comparisonRows.slice(0, 20),
     scannedQueue,
     recentDecisions: (tgState.decisionLog || []).slice(0, 25)
   });
@@ -3020,5 +3260,7 @@ module.exports = {
   calcClosedBarAnalytics,
   auditCandidateFull,
   checkOpenVirtualSignals,
+  mergeSystem1ReferenceCandidates,
+  buildSystem1CloudComparison,
   mergeRuntimeConfig
 };

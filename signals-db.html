@@ -812,7 +812,20 @@
         const pct = (v) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : Number(v).toFixed(1) + '%';
         const count = (v) => Number.isFinite(Number(v)) ? String(Number(v)) : '0';
         const strategies = Object.entries(diag.byStrategy || {}).sort((a, b) => b[1].evaluated - a[1].evaluated);
-        const recent = Array.isArray(diag.recent) ? diag.recent.slice(0, 8) : [];
+        const allRecent = Array.isArray(diag.recent) ? diag.recent : [];
+        const recent = allRecent.slice(0, 20);
+        const compared = allRecent.filter((item) => item && item.comparison && item.comparison.system1);
+        const compareCounts = {
+          triggeredCloudVeto: compared.filter((item) => item.comparison.divergence === 'SYSTEM1_TRIGGERED_CLOUD_VETO').length,
+          bothAligned: compared.filter((item) => item.comparison.divergence === 'BOTH_SYSTEMS_ALIGNED').length,
+          cloudOnly: compared.filter((item) => item.comparison.divergence === 'CLOUD_ONLY_CANDIDATE').length,
+          armingCloudVeto: compared.filter((item) => item.comparison.divergence === 'BOTH_NOT_ENTRY_READY').length
+        };
+        const compareSummaryHtml = '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3">' +
+          '<div class="flex items-center justify-between gap-2"><strong class="text-[10px] text-white">Comparativo Sistema 1 × Telegram Cloud</strong><span class="text-[9px] text-[#8a8a95]">' + count(compared.length) + ' amostras recentes</span></div>' +
+          '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">' +
+          [['S1 gatilho · Cloud vetou', compareCounts.triggeredCloudVeto], ['Decisões alinhadas', compareCounts.bothAligned], ['Somente Cloud qualificou', compareCounts.cloudOnly], ['S1 armando · Cloud vetou', compareCounts.armingCloudVeto]].map(([label, n]) => '<div class="rounded-lg bg-terminal-900 border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">' + esc(label) + '</div><strong class="text-sm text-white">' + count(n) + '</strong></div>').join('') +
+          '</div><p class="text-[9px] text-[#8a8a95] mt-2">Amostra limitada aos últimos registros armazenados. “Fora do pool” não significa veto explícito do Sistema 1.</p></div>';
         const kpis = [
           ['Avaliados', count(totals.evaluated)],
           ['Vetados', count(totals.vetoed)],
@@ -840,9 +853,18 @@
           const statusClass = status === 'CLOSED' ? 'sem-good' : (status === 'VETOED' ? 'sem-warn' : (status === 'OPENED' ? 'sem-good' : 'text-[#a1a1aa]'));
           const stamp = Number(item.ts) > 0 ? new Date(Number(item.ts)).toLocaleString() : '—';
           const value = (v) => v === null || v === undefined || v === '' ? '—' : String(v);
+          const cmp = item.comparison || {};
+          const s1 = cmp.system1 || {};
+          const cloud = cmp.cloud || {};
+          const s1Label = ({ TRIGGERED: 'GATILHO ACESO', ARMING: 'AGUARDANDO GATILHO', NOT_IN_QUALIFIED_POOL: 'FORA DO POOL QUALIFICADO', UNAVAILABLE: 'INDISPONÍVEL' })[s1.status] || value(s1.status);
+          const cloudLabel = ({ VETOED: 'VETOU', QUALIFIED: 'QUALIFICOU', OPENED: 'ABRIU PAPER', SKIPPED: 'IGNOROU / BLOQUEIO OPERACIONAL' })[cloud.status] || value(cloud.status);
+          const comparisonLine = cmp.system1
+            ? '<div class="rounded-lg bg-terminal-900 border border-terminal-800 p-2 mt-1"><div class="text-[#d4d4d8]"><strong>Sistema 1:</strong> ' + esc(s1Label) + ' · ' + esc(value(s1.side)) + ' · ' + esc(value(s1.strategyKey)) + ' · Score ' + esc(value(s1.score)) + (s1.top5 ? ' · Top 5' : '') + '</div><div class="text-[#d4d4d8] mt-0.5"><strong>Telegram Cloud:</strong> ' + esc(cloudLabel) + ' · ' + esc(value(cloud.side)) + '</div><div class="text-[#a1a1aa] mt-0.5">Divergência: ' + esc(value(cmp.divergence)) + (cloud.reason ? ' · Motivo: ' + esc(value(cloud.reason)) : '') + '</div>' + (s1.note ? '<div class="text-[#8a8a95] mt-0.5">' + esc(value(s1.note)) + '</div>' : '') + '</div>'
+            : '';
           return '<div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-1 border-b border-terminal-800/60 py-2 text-[10px]">' +
             '<div><strong class="text-white">' + esc(value(item.symbol)) + '</strong> <span class="text-[#8a8a95]">' + esc(value(item.strategyKey)) + ' · ' + esc(value(item.side)) + ' · ' + esc(value(item.tf)) + '</span>' +
             '<div class="text-[#a1a1aa] mt-0.5">Score ' + esc(value(item.score)) + '/' + esc(value(item.scoreThreshold)) + ' · OOS ' + esc(pct(item.oosNetPct)) + ' · ML ' + esc(pct(item.mlProb)) + ' · OI ' + esc(value(item.oiEff)) + ' · RSI ' + esc(value(item.rsi5)) + '</div>' +
+            comparisonLine +
             '<div class="text-[#8a8a95] mt-0.5">' + esc(value(item.reason)) + '</div>' +
             (item.telegramMessageId ? '<div class="text-[#8a8a95]">Telegram message ID: ' + esc(value(item.telegramMessageId)) + '</div>' : '') +
             '</div><div class="text-right"><strong class="' + statusClass + '">' + esc(status) + '</strong><div class="text-[#8a8a95] mt-0.5">' + esc(stamp) + '</div><div class="text-[#8a8a95]">' + esc(value(item.telegramStatus || 'TG não registrado')) + '</div></div></div>';
@@ -851,6 +873,7 @@
           '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + kpis.map(([label, value]) =>
             '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">' + esc(label) + '</div><strong class="text-sm text-white">' + esc(value) + '</strong></div>'
           ).join('') + '</div>' +
+          compareSummaryHtml +
           '<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">' +
           '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><strong class="text-[10px] text-white">Resultado por estratégia · ROE agregado</strong><div class="overflow-x-auto mt-2"><table class="w-full text-left text-[10px]"><thead class="text-[#8a8a95]"><tr><th class="pr-3">Setup</th><th class="px-2">Aval.</th><th class="px-2">Veto</th><th class="px-2">Abertas</th><th class="px-2">TG S/F</th><th class="px-2">W/L</th><th class="px-2 text-right">ROE</th></tr></thead><tbody>' + strategyRows + '</tbody></table></div></div>' +
           '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><strong class="text-[10px] text-white">Principais motivos de veto</strong><div class="mt-2">' + vetoHtml + '</div></div></div>' +

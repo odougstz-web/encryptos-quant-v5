@@ -523,9 +523,16 @@
     var opts = customOpts || {};
     var enabledBots = opts.enabledBots || state.enabledBots;
     var onlyAlpha = typeof opts.onlyBinanceAlpha === 'boolean' ? opts.onlyBinanceAlpha : state.onlyBinanceAlpha;
-    var btcRegime = resolveActiveBtcRegime(coinsMap), btcObj = coinsMap.BTCUSDT || {};
+    if (opts.alphaRegistry && typeof opts.alphaRegistry === 'object') {
+      state.alphaRegistry = Object.assign({}, state.alphaRegistry, opts.alphaRegistry);
+    }
+    var btcRegime = opts.btcRegime && typeof opts.btcRegime === 'object'
+      ? opts.btcRegime : resolveActiveBtcRegime(coinsMap);
+    state.btcRegime = btcRegime;
+    var btcObj = coinsMap.BTCUSDT || {};
 
     var c3Map = lsGet(LS_C3_KEY, {}) || {};
+    if (Array.isArray(opts.c3Symbols)) opts.c3Symbols.forEach(function (s) { var sym = normSym(s); if (sym) c3Map[sym] = c3Map[sym] || { addedAt: Date.now(), source: 'cloud-c3' }; });
     if (root && root.EncryptosCuradoriaC1C3 && typeof root.EncryptosCuradoriaC1C3.getC3Symbols === 'function') {
       try { root.EncryptosCuradoriaC1C3.getC3Symbols().forEach(function (s) { c3Map[s] = c3Map[s] || { addedAt: Date.now() }; }); } catch (_) {}
     }
