@@ -685,6 +685,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       <div class="cfg-card">
         <span class="cfg-card-title">🧭 Hierarquia multi-timeframe por moeda</span>
         <div class="cfg-note">O motor avalia contexto macro antes do gatilho menor. O timeframe aprendido por moeda só tem prioridade quando habilitado e aprovado; os candles macro continuam sendo consultados.</div>
+        <label style="display:flex;align-items:center;gap:7px;margin-bottom:9px;font-size:10px;color:#d4d4d8;"><input id="cMtfEnabled" type="checkbox" checked /> Exigir contexto macro multi-timeframe nos motores</label>
         <div class="c-grid">
           <div><label class="c-lbl" for="cTravelMode">Modo de análise</label><select id="cTravelMode" class="c-inp"><option value="AUTO_TRAVEL">AUTO · adapta a hierarquia</option><option value="CANONICAL_WYCKOFF">Wyckoff · 4H/1D → 5m</option><option value="FAST_HFT_SCALP">HFT · 1H/15m → 1m</option><option value="SWING_MEGA_RUNNER">Swing · 1D/4H → 15m</option><option value="CUSTOM_MATRIX">Matriz manual</option></select></div>
           <div><label class="c-lbl" for="cMacroFilter">Filtro de conflito macro</label><select id="cMacroFilter" class="c-inp"><option value="BALANCED">Balanceado · bloqueia conflito forte</option><option value="STRICT">Rigoroso · exige alinhamento</option><option value="OFF">Somente registrar contexto</option></select></div>
@@ -700,7 +701,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     </section>
 
     <section class="cfg-pane" data-cfg-pane="risco">
-      <div class="cfg-pane-intro">Limites e parâmetros de risco atualmente suportados pelo Desk. Alterar estes campos não modifica a lógica interna dos motores.</div>
+      <div class="cfg-pane-intro">Parâmetros operacionais compartilhados com Paper Bot, Super Painel, Auto-Loop e Cloud Worker. As alterações se aplicam a novas entradas após a confirmação no Firebase; posições abertas preservam seu plano original.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Banca de referência e exposição</span>
         <div class="c-grid">
@@ -710,6 +711,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <div><label class="c-lbl" for="cStopMode">Tipo de stop</label><select id="cStopMode" class="c-inp"><option value="STRUCTURAL">Estrutural · pivô/liquidez</option><option value="ATR">ATR · volatilidade</option><option value="FIXED_PCT">Percentual fixo</option></select></div>
           <div><label class="c-lbl" for="cStopFixed">Stop fixo (%)</label><input id="cStopFixed" type="number" min="0.25" max="15" step="0.05" value="3" class="c-inp" /></div>
           <div><label class="c-lbl" for="cStopAtr">Multiplicador ATR</label><input id="cStopAtr" type="number" min="0.5" max="5" step="0.1" value="1.5" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cRiskPct">Risco máximo por operação (%)</label><input id="cRiskPct" type="number" min="0.1" max="3" step="0.05" value="0.5" class="c-inp" /></div>
           
           
           
@@ -1634,6 +1636,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
     if(ec&&ec.risk&&ec.mtf){
+      $id('cMtfEnabled').checked=ec.mtf.enabled!==false;
+      $id('cRiskPct').value=ec.risk.riskPerTradePct;
       $id('cLevMode').value=ec.risk.leverageMode;
       $id('cStopMode').value=ec.risk.stopMode;
       $id('cStopFixed').value=ec.risk.fixedStopPct;
@@ -1728,6 +1732,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         var baseControl=window.EncryptosEngineControl.fromLegacy(S.cfg);
         var rawControl=JSON.parse(JSON.stringify(baseControl));
         rawControl.risk.leverageMode=$id('cLevMode').value;
+        rawControl.risk.riskPerTradePct=+$id('cRiskPct').value||0.5;
         rawControl.risk.leverage=+$id('cLev').value||10;
         rawControl.risk.maxLeverage=+$id('cLev').value||10;
         rawControl.risk.stopMode=$id('cStopMode').value;
@@ -1739,7 +1744,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.risk.partialTriggerRoePct=+$id('cPrtR').value||20;
         rawControl.risk.maxOpenPositions=+$id('cMaxO').value||6;
         rawControl.risk.cooldownMin=+$id('cBeCd').value||15;
-        rawControl.mtf.enabled=true;
+        rawControl.mtf.enabled=$id('cMtfEnabled').checked;
         rawControl.mtf.travelMode=$id('cTravelMode').value;
         rawControl.mtf.macroFilterMode=$id('cMacroFilter').value;
         rawControl.mtf.macroPrimaryTf=$id('cMacro1').value;
