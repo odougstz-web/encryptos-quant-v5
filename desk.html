@@ -19,6 +19,7 @@
 <script src="./js/market/indicators.js?v=5.0.1"></script>
 <script src="./js/market/market-feeds.js?v=5.0.1"></script>
 <script src="./js/market/feature-matrix.js?v=5.0.1"></script>
+<script src="./js/market/desk-technical-pack.js?v=1.0.0"></script>
 <script src="./js/strategy/surf-exit.js?v=5.0.1"></script>
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
@@ -984,7 +985,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       paused:false, enabled:true, botActive:true, onlyAltsRoot:true, maxDistEma29Pct:3.5, preferredLens:'raiz_auto',
       sideMode:'BOTH', engineTf:'15m', minPhase:'F3', leverage:10, minScoreLong:70, minScoreShort:74,
       minOiTrend:2.0, minTakerRatio:1.15, maxStopPct:3.0, beTriggerRoePct:8, partialTakePct:25, partialTriggerRoePct:20,
-      maxOpenPositions:0, beReentryCooldownMin:15, mlMinProb:46, minBacktestTrades:20, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
+      maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, minBacktestTrades:20, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
       engineControl:(window.EncryptosEngineControl&&window.EncryptosEngineControl.getConfig)?window.EncryptosEngineControl.getConfig():null,
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
@@ -1219,56 +1220,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function atr14(c){ var o=new Array(c.length).fill(0),pr=Math.max(1e-9,c[0].high-c[0].low); o[0]=pr; for(var i=1;i<c.length;i++){var b=c[i],pc=c[i-1].close;pr=(pr*13+Math.max(b.high-b.low,Math.abs(b.high-pc),Math.abs(b.low-pc)))/14;o[i]=pr;} return o; }
 
   function calcTechPack(candles,tf){
-    if(!Array.isArray(candles)||candles.length<20) return null;
-    var cls=candles.map(function(c){return c.close;}),e29=ema(cls,29),e46=ema(cls,46),e99=ema(cls,99),m20=med20(cls),atr=atr14(candles);
-    var ci=Math.max(2,candles.length-2),bS=0,sS=0;
-    for(var t=Math.max(0,ci-2);t<=ci;t++){var cb=candles[t],tb=Math.min(cb.volume,cb.takerBuyVol||cb.volume*0.5);bS+=tb;sS+=Math.max(0,cb.volume-tb);}
-    var tak=sS>0?+((bS/sS).toFixed(2)):1.25,hi=[],lo=[];
-    var w24=candles.slice(Math.max(0,ci-23),ci+1);
-    var res24=Math.max.apply(null,w24.map(function(b){return b.high;})), sup24=Math.min.apply(null,w24.map(function(b){return b.low;}));
-
-    for(var p=Math.max(1,ci-135);p<=ci-1;p++){
-      if(candles[p].high>=candles[p-1].high&&candles[p].high>=candles[p+1].high&&!(candles[p].high===candles[p-1].high&&candles[p].high===candles[p+1].high))hi.push({idx:p,time:candles[p].time,price:candles[p].high});
-      if(candles[p].low<=candles[p-1].low&&candles[p].low<=candles[p+1].low&&!(candles[p].low===candles[p-1].low&&candles[p].low===candles[p+1].low))lo.push({idx:p,time:candles[p].time,price:candles[p].low});
-    }
-    function fitLine(pivs,isLtb){
-      if(pivs.length<2)return null;
-      var top=pivs.slice().sort(function(a,b){return isLtb?(b.price-a.price):(a.price-b.price);}).slice(0,14),mp=new Map();
-      top.concat(pivs.slice(-16)).forEach(function(x){mp.set(x.idx,x);});
-      var pool=Array.from(mp.values()).sort(function(a,b){return a.idx-b.idx;}),bA=null,sA=-1e9,bB=null,sB=-1e9;
-      for(var a=0;a<pool.length-1;a++){
-        for(var b=a+1;b<pool.length;b++){
-          var p1=pool[a],p2=pool[b],sp=p2.idx-p1.idx;
-          if(sp<3||(isLtb&&p2.price>=p1.price*0.9992)||(!isLtb&&p2.price<=p1.price*1.0008))continue;
-          var slp=(p2.price-p1.price)/sp,rA=Math.max(atr[p2.idx]||0,p2.price*0.0025);
-          if(Math.abs(slp)>rA*1.45)continue;
-          var vio=false,tch=0,brk=false,bI=-1,bT=0,bC=0,bL=0;
-          for(var k=p1.idx;k<=ci;k++){
-            var br=candles[k],lp=p1.price+slp*(k-p1.idx); if(lp<=0){vio=true;break;}
-            var aK=Math.max(atr[k]||rA,br.close*0.002),bTol=aK*0.16,tTol=Math.max(aK*0.28,lp*0.0018);
-            if(k<=p2.idx){
-              if((isLtb&&br.close>lp+bTol)||(!isLtb&&br.close<lp-bTol)){vio=true;break;}
-              if((isLtb&&Math.abs(br.high-lp)<=tTol)||(!isLtb&&Math.abs(br.low-lp)<=tTol))tch++;
-            }else if(!brk){
-              if(isLtb){
-                if(Math.abs(br.high-lp)<=tTol&&br.close<=lp*1.0004)tch++;
-                if(br.close>lp*1.0003&&(br.close>br.open||br.close>lp+bTol)){brk=true;bI=k;bT=br.time;bC=br.close;bL=lp;}
-              }else{
-                if(Math.abs(br.low-lp)<=tTol&&br.close>=lp*0.9996)tch++;
-                if(br.close<lp*0.9997&&(br.close<br.open||br.close<lp-bTol)){brk=true;bI=k;bT=br.time;bC=br.close;bL=lp;}
-              }
-            }
-          }
-          if(vio)continue; tch=Math.max(2,tch);
-          var cL=p1.price+slp*(ci-p1.idx),cC=candles[ci].close; if(cL<=0)continue;
-          var cd={kind:isLtb?'LTB':'LTA',tf:tf,t1:p1.time,p1:p1.price,t2:p2.time,p2:p2.price,touches:tch,broken:brk,breakIdx:bI,breakTime:bT,breakClose:bC,breakLinePrice:bL,currentLinePrice:cL};
-          if(brk){var sn=ci-bI;if(sn<=24&&(isLtb?cC>=bL*0.994:cC<=bL*1.006)){var sb=tch*22+Math.min(35,sp*0.9)-sn*1.8;if(sb>sB){sB=sb;bB=cd;}}}
-          else{var da=Math.abs(cL-cC)/Math.max(rA,1e-9);if(da<=8.5){var sa=tch*24+Math.min(35,sp*0.85)-da*4.2;if(sa>sA){sA=sa;bA=cd;}}}
-        }
-      }
-      return(bB&&(ci-bB.breakIdx<=16||!bA))?bB:(bA||bB);
-    }
-    return{tf:tf,ltb:fitLine(hi,true),lta:fitLine(lo,false),ema29:e29,ema46:e46,ema99:e99,med20:m20,takerRatio:tak,res24:res24,sup24:sup24};
+    var api=window.EncryptosDeskTechnicalPack;
+    return api&&typeof api.calcTechPack==='function'?api.calcTechPack(candles,tf):null;
   }
 
   /* ==================== FALLBACK PLANO EMA 46 DO 4H (MÓDULO 5) ==================== */
@@ -1812,7 +1765,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function renderCfg(){
     // Firebase refreshes must never overwrite values currently being edited in the modal.
     if(S.cfgDraftDirty&&$id('cfgBg').classList.contains('open'))return;
-    var c=S.cfg; renderBotTogglePill();
+    var c=S.cfg;
+    // Old Desk builds forced this disabled field to 0; migrate that legacy test value to 6.
+    if(Number(c.deskControlSchemaVersion||0)<2&&Number(c.maxOpenPositions)===0)c.maxOpenPositions=6;
+    renderBotTogglePill();
     var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
@@ -1918,7 +1874,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         requireOosPositive:$id('cReqOos').checked,
         mlMinProb:+$id('cMlMinProb').value||46,
         minBacktestTrades:Math.round(+$id('cMinBtTrades').value||20),
-        updatedFromDeskAt:configRevisionAt
+        updatedFromDeskAt:configRevisionAt,
+        deskControlSchemaVersion:2
       },extra);
       nextCfg.configRevision=configRevision;
       nextCfg.configRevisionAt=configRevisionAt;
@@ -1960,6 +1917,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.strategy.mlMinProb=+$id('cMlMinProb').value||46;
         rawControl.strategy.minBacktestTrades=Math.round(+$id('cMinBtTrades').value||20);
         rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
+        rawControl.strategy.requireLtbBreak=$id('cReqLtb').checked;
+        rawControl.strategy.requireMedian20=$id('cReqMed').checked;
         var unified=window.EncryptosEngineControl.normalize(rawControl);
         nextCfg.engineControl=unified;
         Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
