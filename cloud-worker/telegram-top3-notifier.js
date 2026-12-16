@@ -392,7 +392,8 @@ async function sendTelegramMessage(htmlText) {
       }),
       signal: AbortSignal.timeout(9000)
     });
-    return r.ok;
+    const body = await r.json().catch(() => ({}));
+    return Boolean(r.ok && body && body.ok === true);
   } catch (_) {
     return false;
   }
@@ -1838,6 +1839,8 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     vec16: Array.isArray(w.vec16) ? w.vec16 : null,
     mlProbAtEntry: w.mlProb || null,
     openedSec: w.openedSec || 0,
+    telegramEntryStatus: String(w.telegramEntryStatus || 'untracked'),
+    telegramEntrySentAt: Number(w.telegramEntrySentAt) || 0,
     closedSec: nowSec,
     closedAt: Date.now(),
     reason
@@ -2258,7 +2261,9 @@ async function runCloudAlertCycle() {
       mlProb: sig.mlProb,
       vec8: sig.vec8,
       vec16: sig.vec16,
-      openedSec: nowSec
+      openedSec: nowSec,
+      telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
+      telegramEntrySentAt: 0
     };
 
     tgState.cooldownBySym[sym] = nowSec;
@@ -2289,7 +2294,7 @@ async function runCloudAlertCycle() {
       const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
       const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>$${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
 
-      await sendTelegramMessage([
+      const entryDelivered = await sendTelegramMessage([
         `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
         `🧬 ${esc(sig.strategyName)}${shieldBadge}`,
         `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
@@ -2299,6 +2304,12 @@ async function runCloudAlertCycle() {
         `🌊 Alvo Piscina / Surf: <code>$${fmtPrice(sig.target)}</code> | 📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
+      const openedPosition = tgState.watching[sym];
+      if (openedPosition) {
+        openedPosition.telegramEntryStatus = entryDelivered ? 'sent' : 'failed';
+        openedPosition.telegramEntrySentAt = entryDelivered ? Date.now() : 0;
+      }
+      stateDirty = true;
     }
   }
 

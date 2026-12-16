@@ -11,13 +11,69 @@ function saveRiskState() {
       } catch (_) {}
     }
 
-function loadRiskState() {
+function firstFiniteTerminal(values) {
+      for (const value of values) {
+        if (value === null || value === undefined || value === '') continue;
+        const n = Number(value);
+        if (Number.isFinite(n)) return n;
+      }
+      return null;
+    }
+
+    function normalizeTerminalPosition(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      const entry = firstFiniteTerminal([raw.entry, raw.entryPrice, raw.averageEntry]);
+      const initialQty = firstFiniteTerminal([raw.initialQty, raw.qtyInitial, raw.quantity, raw.qty, raw.qtyOpen, raw.remQty]);
+      const remQty = firstFiniteTerminal([raw.remQty, raw.qtyOpen, raw.remainingQty, initialQty]);
+      const activeStop = firstFiniteTerminal([raw.activeStop, raw.stop, raw.stopPrice]);
+      const target1 = firstFiniteTerminal([raw.target1, raw.liq1, raw.partialPrice]);
+      const target2 = firstFiniteTerminal([raw.target2, raw.target, raw.surfTarget, raw.targetPrice]);
+      return {
+        ...raw,
+        entry: entry === null ? raw.entry : entry,
+        initialQty: initialQty === null ? raw.initialQty : initialQty,
+        remQty: remQty === null ? raw.remQty : remQty,
+        activeStop: activeStop === null ? raw.activeStop : activeStop,
+        target1: target1 === null ? raw.target1 : target1,
+        target2: target2 === null ? raw.target2 : target2,
+        realizedUsd: firstFiniteTerminal([raw.realizedUsd, raw.realizedPnlUsd, 0]),
+        feeFrac: firstFiniteTerminal([raw.feeFrac, raw.costFrac, 0.0015]),
+        side: String(raw.side || 'LONG').toUpperCase()
+      };
+    }
+
+    function loadRiskState() {
       try {
         const saved = JSON.parse(localStorage.getItem(__eqDeps.RISK_STORE_KEY) || 'null');
         if (saved && typeof saved === 'object') {
           if (saved.risk) __eqDeps.state.risk = { ...__eqDeps.state.risk, ...saved.risk };
-          if (Array.isArray(saved.openPositions)) __eqDeps.state.openPositions = saved.openPositions;
-          if (Array.isArray(saved.journal)) __eqDeps.state.journal = saved.journal;
+          if (Array.isArray(saved.openPositions)) {
+            let telegramIds = new Set();
+            try {
+              const liveBot = JSON.parse(localStorage.getItem('eq5_paperbot_live_positions_v1') || 'null');
+              const livePositions = Array.isArray(liveBot?.openPositions) ? liveBot.openPositions : [];
+              const liveJournal = Array.isArray(liveBot?.journal) ? liveBot.journal : [];
+              telegramIds = new Set(
+                livePositions.concat(liveJournal).map((p) => String(p && p.id || '')).filter(Boolean)
+              );
+            } catch (_) {}
+            __eqDeps.state.openPositions = saved.openPositions
+              .filter((p) => !p || !p.id || !telegramIds.has(String(p.id)))
+              .map(normalizeTerminalPosition)
+              .filter(Boolean);
+          }
+          if (Array.isArray(saved.journal)) {
+            let telegramJournalIds = new Set();
+            try {
+              const liveBot = JSON.parse(localStorage.getItem('eq5_paperbot_live_positions_v1') || 'null');
+              const livePositions = Array.isArray(liveBot?.openPositions) ? liveBot.openPositions : [];
+              const liveJournal = Array.isArray(liveBot?.journal) ? liveBot.journal : [];
+              telegramJournalIds = new Set(
+                livePositions.concat(liveJournal).map((p) => String(p && p.id || '')).filter(Boolean)
+              );
+            } catch (_) {}
+            __eqDeps.state.journal = saved.journal.filter((j) => !j || !j.id || !telegramJournalIds.has(String(j.id)));
+          }
         }
       } catch (_) {}
     }

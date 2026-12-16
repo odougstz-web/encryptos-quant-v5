@@ -23,13 +23,33 @@ function fillCalculator(o) {
       window.recalcPosition();
     }
 
-function closePaperPosition(pos, exitPrice, reason) {
+function firstFinitePaper(values) {
+      for (const value of values) {
+        if (value === null || value === undefined || value === '') continue;
+        const n = Number(value);
+        if (Number.isFinite(n)) return n;
+      }
+      return 0;
+    }
+
+    function closePaperPosition(pos, exitPrice, reason) {
       const idx = __eqDeps.state.openPositions.findIndex((p) => p.id === pos.id);
       if (idx === -1) return;
-      const dir = pos.side === 'LONG' ? 1 : -1;
-      const legPnl = (exitPrice - pos.entry) * dir * pos.remQty;
-      const fees = (pos.entry + exitPrice) * pos.initialQty * (pos.feeFrac / 2);
-      const netUsd = Number((pos.realizedUsd + legPnl - fees).toFixed(2));
+      const entry = Number(pos.entry ?? pos.entryPrice);
+      const exit = Number(exitPrice);
+      const remQty = firstFinitePaper([pos.remQty, pos.qtyOpen, pos.remainingQty]);
+      const initialQty = firstFinitePaper([pos.initialQty, pos.qtyInitial, pos.quantity, remQty]);
+      const realizedUsd = firstFinitePaper([pos.realizedUsd, pos.realizedPnlUsd, 0]);
+      if (!Number.isFinite(entry) || entry <= 0 || !Number.isFinite(exit) || exit <= 0 ||
+          !Number.isFinite(remQty) || remQty < 0 || !Number.isFinite(initialQty) || initialQty <= 0 || initialQty < remQty) {
+        (0, __eqDeps.showToast)('⚠️ Posição com preço/quantidade incompletos. Mantida aberta para evitar PnL falso.', 'warn');
+        return;
+      }
+      const dir = String(pos.side || 'LONG').toUpperCase() === 'SHORT' ? -1 : 1;
+      const feeFrac = firstFinitePaper([pos.feeFrac, 0.0015]);
+      const legPnl = (exit - entry) * dir * remQty;
+      const fees = (entry + exit) * initialQty * (feeFrac / 2);
+      const netUsd = Number((realizedUsd + legPnl - fees).toFixed(2));
 
       __eqDeps.state.openPositions.splice(idx, 1);
       __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + netUsd).toFixed(2));
@@ -37,9 +57,20 @@ function closePaperPosition(pos, exitPrice, reason) {
       else __eqDeps.state.risk.consecutiveLosses = 0;
 
       __eqDeps.state.journal.unshift({
-        id: pos.id, closedAt: new Date().toISOString(), symbol: pos.symbol, side: pos.side,
-        viaLabel: pos.viaLabel, entry: pos.entry, exitPrice, qty: pos.initialQty,
-        hitLiq1: pos.hitLiq1, reason, netUsd
+        id: pos.id,
+        openedAt: pos.openedAt || pos.ts || null,
+        openedSec: Number.isFinite(Number(pos.openedSec)) ? Number(pos.openedSec) : (Number.isFinite(Date.parse(pos.openedAt)) ? Math.floor(Date.parse(pos.openedAt) / 1000) : null),
+        closedAt: new Date().toISOString(),
+        symbol: pos.symbol,
+        side: pos.side,
+        viaLabel: pos.viaLabel || pos.strategyName || 'Paper Terminal',
+        entry,
+        exitPrice: exit,
+        qty: initialQty,
+        hitLiq1: Boolean(pos.hitLiq1 || pos.partialTaken),
+        reason,
+        netUsd,
+        telegramEntryStatus: 'not_applicable'
       });
 
       (0, __eqDeps.saveRiskState)();
@@ -66,21 +97,28 @@ function renderRiskAndPaperBot() {
       const posBox = document.getElementById('openPositionsContainer');
       if (posBox) {
         posBox.innerHTML = __eqDeps.state.openPositions.length ? __eqDeps.state.openPositions.map((p) => {
-          const curP = __eqDeps.state.livePrices[p.symbol] || p.lastPrice || p.entry;
-          const dir = p.side === 'LONG' ? 1 : -1;
-          const uPnl = p.realizedUsd + (curP - p.entry) * dir * p.remQty;
+          const entry = Number(p.entry ?? p.entryPrice);
+          const curP = Number(__eqDeps.state.livePrices[p.symbol] || p.lastPrice || p.currentPrice || p.entry || p.entryPrice);
+          const remQty = Number(p.remQty ?? p.qtyOpen ?? p.remainingQty);
+          const realizedUsd = Number(p.realizedUsd ?? p.realizedPnlUsd ?? 0);
+          const dir = String(p.side || 'LONG').toUpperCase() === 'SHORT' ? -1 : 1;
+          const pnlReady = Number.isFinite(entry) && entry > 0 && Number.isFinite(curP) && curP > 0 &&
+            Number.isFinite(remQty) && remQty >= 0 && Number.isFinite(realizedUsd);
+          const uPnl = pnlReady ? realizedUsd + (curP - entry) * dir * remQty : null;
+          const stop = p.activeStop ?? p.stop ?? p.stopPrice;
+          const surf = p.target2 ?? p.target ?? p.surfTarget ?? p.targetPrice;
           return `
-            <div class="bg-terminal-950 border ${p.hitLiq1 ? 'border-[#22c55e]/50' : 'border-terminal-800'} rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="bg-terminal-950 border ${p.hitLiq1 || p.beLocked ? 'border-[#22c55e]/50' : 'border-terminal-800'} rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
                 <div class="flex items-center gap-2">
                   <strong class="text-white">${p.symbol}</strong>
-                  <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${p.side === 'LONG' ? 'badge-good' : 'badge-bad'}">${p.side}</span>
-                  ${p.hitLiq1 ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-great">🛡️ BE ATIVO</span>' : ''}
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${String(p.side || 'LONG').toUpperCase() === 'LONG' ? 'badge-good' : 'badge-bad'}">${String(p.side || 'LONG').toUpperCase()}</span>
+                  ${p.hitLiq1 || p.partialTaken || p.beLocked ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-great">🛡️ BE ATIVO</span>' : ''}
                 </div>
-                <div class="text-[10px] text-[#8a8a95] mt-0.5">Ent:$${(0, __eqDeps.fmtPrice)(p.entry)} · Live:$${(0, __eqDeps.fmtPrice)(curP)} · Stop:$${(0, __eqDeps.fmtPrice)(p.activeStop)} · Surf:$${(0, __eqDeps.fmtPrice)(p.target2)}</div>
+                <div class="text-[10px] text-[#8a8a95] mt-0.5">Ent:${(0, __eqDeps.fmtPrice)(entry)} · Live:${(0, __eqDeps.fmtPrice)(curP)} · Stop:${(0, __eqDeps.fmtPrice)(stop)} · Surf:${(0, __eqDeps.fmtPrice)(surf)}</div>
               </div>
               <div class="flex items-center gap-2">
-                <strong class="${(0, __eqDeps.signedToneText)(uPnl, 80, 1, -1, -40)}">${uPnl >= 0 ? '+' : ''}$${uPnl.toFixed(2)}</strong>
+                <strong class="${pnlReady ? (0, __eqDeps.signedToneText)(uPnl, 80, 1, -1, -40) : 'text-[#8a8a95]'}">${pnlReady ? ((uPnl >= 0 ? '+' : '') + '$' + uPnl.toFixed(2)) : 'PnL indisponível'}</strong>
                 <button type="button" onclick="window.closePaperPositionManual('${p.id}')" class="px-2.5 py-1 rounded-lg badge-bad text-[10px] font-bold">Fechar</button>
               </div>
             </div>
