@@ -154,6 +154,8 @@
     if (strategy.minPhase) cfg.minPhase = String(strategy.minPhase).toUpperCase();
     if (strategy.sideMode) cfg.sideMode = String(strategy.sideMode).toUpperCase();
     cfg.requireOosPositive = strategy.requireOosPositive !== false;
+    cfg.requireLtbBreak = strategy.requireLtbBreak === true;
+    cfg.requireMedian20 = strategy.requireMedian20 !== false;
     cfg.mtfConfig = Object.assign({}, mtf);
     cfg.engineControlSnapshot = control;
     cfg.engineControlUpdatedAt = Number(control.updatedAt || Date.now());
