@@ -1086,6 +1086,26 @@
       leverage: 10, stopMode: 'STRUCTURAL', beTriggerPct: 12, qty: p.qty, oiTrend: auditedItem.oiEff,
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),
       strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.accumLabel + alphaTag + ')',
+      signalAudit: {
+        version: 1, capturedAt: Date.now(), source: 'SUPER_PANEL_RADAR',
+        symbol: auditedItem.symbol, timeframe: auditedItem.tf, phase: auditedItem.phase || null,
+        engine: auditedItem.chosenEngine.shortName, engineId: auditedItem.chosenEngine.id,
+        bucket: auditedItem.bucket, bucketState: auditedItem.bucketState,
+        accumulation: auditedItem.accumLabel, alpha: Boolean(auditedItem.isBinanceAlpha),
+        readyToEnter: Boolean(auditedItem.readyToEnter), reason: auditedItem.reason || null,
+        veto: auditedItem.shieldVeto || null, lenses: Array.isArray(auditedItem.lenses) ? auditedItem.lenses.slice(0, 8) : [],
+        scores: auditedItem.scores || null, ensembleScore: auditedItem.ensembleScore ?? null,
+        metrics: {
+          oiTrend: auditedItem.oiEff ?? null, oi4h: auditedItem.oiTr4h ?? null,
+          expBtc5m: auditedItem.eb5 ?? null, lsrTrend5m: auditedItem.lsrTr5 ?? null,
+          tradesPerMinute: auditedItem.trMin1 ?? null, hftRatio: auditedItem.tpsRatio ?? null,
+          takerRatio: auditedItem.closedTaker ?? null, rsi5m: auditedItem.rsi5 ?? null,
+          rsi15m: auditedItem.rsi15 ?? null, distanceEma29Pct: auditedItem.distEma29Pct ?? null,
+          distanceBaseAtr: auditedItem.effDistBaseAtr ?? null, ltbBroken: Boolean(auditedItem.ltbBroken)
+        },
+        plan: { entry: p.entry, stop: p.stop, stopPct: p.stopPct ?? null, breakEven: p.bePx ?? null, liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target, netRR: p.netRR ?? null },
+        macro: auditedItem.macro || null
+      },
       ts: Date.now()
     };
     lsSet(PENDING_ORDER_KEY, orderPayload);

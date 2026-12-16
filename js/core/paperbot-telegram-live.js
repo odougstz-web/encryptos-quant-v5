@@ -348,6 +348,7 @@
       } : null,
       signalMetrics: rawOrder?.signalMetrics && typeof rawOrder.signalMetrics === 'object' ? Object.assign({}, rawOrder.signalMetrics) : null,
       signalReasons: Array.isArray(rawOrder?.reasons) ? rawOrder.reasons.slice(0, 12).map((reason) => String(reason)) : [],
+      signalAudit: rawOrder?.signalAudit && typeof rawOrder.signalAudit === 'object' ? JSON.parse(JSON.stringify(rawOrder.signalAudit)) : null,
       oiTrend: Number.isFinite(oiTrend) ? oiTrend : null,
       openedAt: Date.now(),
       telegramEntryStatus: cfg.notifyEntry
@@ -559,6 +560,7 @@
       signalStats: pos.signalStats || null,
       signalMetrics: pos.signalMetrics || null,
       signalReasons: Array.isArray(pos.signalReasons) ? pos.signalReasons.slice(0, 12) : [],
+      signalAudit: pos.signalAudit || null,
       symbol: pos.symbol,
       tf: pos.tf,
       side: pos.side,
@@ -755,6 +757,1794 @@
     renderModalBodyIfOpen();
   }
 
+  function openPositionDossier(pos) {
+    const audit = pos.signalAudit && typeof pos.signalAudit === 'object' ? pos.signalAudit : null;
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100020;background:rgba(0,0,0,.88);display:flex;align-items:flex-end;justify-content:center';
+    const val = (v) => v === null || v === undefined || v === '' ? 'Não capturado' : (typeof v === 'number' ? String(Number(v.toFixed(4))) : String(v));
+    const item = (label, value) => '<div style="padding:8px;background:#111116;border:1px solid #292932;border-radius:9px"><div style="font-size:9px;color:#92929d;margin-bottom:3px">' + esc(label) + '</div><strong style="font-size:11px;color:#f4f4f5;overflow-wrap:anywhere">' + esc(val(value)) + '</strong></div>';
+    const metrics = audit && audit.metrics || {}, plan = audit && audit.plan || {};
+    const px = livePrices[pos.symbol] || pos.lastPrice || pos.entry;
+    const pnl = calcLegNetUsd(pos.side,pos.entry,px,pos.qtyOpen) + pos.realizedUsd;
+    overlay.innerHTML = '<section style="width:100%;max-width:560px;max-height:88dvh;overflow:auto;background:#0c0c0e;border:1px solid #32323b;border-radius:20px 20px 0 0;padding:16px 14px calc(22px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif">' +
+      '<header style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><div style="font-size:16px;font-weight:900">' + esc(pos.symbol) + ' · Dossiê</div><div style="font-size:10px;color:#92929d">' + esc(pos.strategyName) + ' · ' + esc(pos.tf) + ' · ' + esc(pos.side) + '</div></div><button type="button" data-dossier-close style="padding:7px 11px;background:#22222a;border:1px solid #393943;border-radius:9px;color:#fff">Fechar</button></header>' +
+      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:10px">' +
+      item('Entrada', '
+    const m = document.getElementById('eq-ptg-modal');
+    if (!m || m.style.display === 'none') return;
+    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
+    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
+
+    m.innerHTML = `
+      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
+            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
+          </div>
+          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
+            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
+            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
+            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
+            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
+            </label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+            <div style="display:flex;gap:6px">
+              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
+              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
+              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
+                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
+              </select>
+            </div>
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
+              <div style="display:flex;gap:5px">
+                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+              </div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+            </div>
+            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+            </label>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
+              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
+            </div>
+          </div>
+          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
+              <div>
+                <strong style="color:#fff">${esc(p.symbol)}</strong>
+                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
+                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
+                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
+              </div>
+              <div style="text-align:right">
+                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    updateLiveRowsDom();
+    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
+
+    const pullForm = () => {
+      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
+      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
+      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
+      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
+      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
+      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
+      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
+      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
+      saveAll();
+    };
+
+    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
+
+    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
+      notifyToast('🔍 Consultando Telegram...', 'info');
+      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
+      if (r.ok) {
+        const inp = document.getElementById('eq-ptg-chatid');
+        if (inp) inp.value = r.chatId;
+        pullForm();
+        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
+      } else {
+        notifyToast(`⚠️ ${r.msg}`, 'warn');
+      }
+    });
+
+    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
+      pullForm();
+      cfg.tgEnabled = true;
+      saveAll();
+      const r = await sendTelegram([
+        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
+        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
+        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
+      ].join('\n'));
+      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
+      renderModalBodyIfOpen();
+    });
+
+    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
+      pullForm();
+      let px = livePrices.BTCUSDT || 0;
+      if (!px) {
+        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
+      }
+      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+    });
+
+    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
+
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
+    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.getAttribute('data-ptg-cl');
+        const pos = runtime.openPositions.find((x) => x.id === id);
+        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+      });
+    });
+  }
+
+  function boot() {
+    mountHeaderButton();
+    root.addEventListener('eq94:eassets-data', (ev) => {
+      const coins = ev?.detail?.coins || ev?.detail?.data || {};
+      if (coins && typeof coins === 'object') {
+        latestCoins = coins;
+        auditLiveVacuumFromEassets();
+      }
+    });
+    root.addEventListener('eq2:auto-signal', (ev) => {
+      if (!cfg.autoFromLoop) return;
+      const d = ev?.detail || {};
+      const sig = d.signal || d.hit || d;
+      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
+      openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
+        symbol: sig.symbol,
+        tf: sig.tf || '15m',
+        side: plan.side || sig.side || 'LONG',
+        entry: plan.entry || sig.entry || sig.price,
+        stop: plan.stop || sig.stop,
+        liq1: plan.liq1 || sig.liq1,
+        liq2: plan.liq2 || sig.liq2,
+        target: plan.target || sig.target,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
+        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
+      }, { manual: false, source: 'Radar Auto-Loop A+' });
+    });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+
+    const initOrd = safeRead(PENDING_ORDER_KEY, null);
+    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+
+    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(pollRestFallback, 12000);
+    ensureLiveStreams();
+    if (runtime.openPositions.length) pollRestFallback();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  root.EncryptosPaperTelegram = {
+    VERSION: '1.0.0',
+    openModal,
+    openPaperPosition,
+    closePaperPosition,
+    sendTelegram,
+    discoverTelegramChatId,
+    exportJournalCsv,
+    getConfig: () => Object.assign({}, cfg),
+    getState: () => runtime,
+    resetDailyCounters
+  };
+})(window);
+ + fmtPrice(pos.entry)) + item('Preço atual', '
+    const m = document.getElementById('eq-ptg-modal');
+    if (!m || m.style.display === 'none') return;
+    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
+    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
+
+    m.innerHTML = `
+      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
+            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
+          </div>
+          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
+            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
+            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
+            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
+            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
+            </label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+            <div style="display:flex;gap:6px">
+              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
+              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
+              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
+                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
+              </select>
+            </div>
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
+              <div style="display:flex;gap:5px">
+                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+              </div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+            </div>
+            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+            </label>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
+              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
+            </div>
+          </div>
+          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
+              <div>
+                <strong style="color:#fff">${esc(p.symbol)}</strong>
+                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
+                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
+                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
+              </div>
+              <div style="text-align:right">
+                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    updateLiveRowsDom();
+    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
+
+    const pullForm = () => {
+      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
+      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
+      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
+      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
+      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
+      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
+      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
+      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
+      saveAll();
+    };
+
+    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
+
+    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
+      notifyToast('🔍 Consultando Telegram...', 'info');
+      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
+      if (r.ok) {
+        const inp = document.getElementById('eq-ptg-chatid');
+        if (inp) inp.value = r.chatId;
+        pullForm();
+        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
+      } else {
+        notifyToast(`⚠️ ${r.msg}`, 'warn');
+      }
+    });
+
+    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
+      pullForm();
+      cfg.tgEnabled = true;
+      saveAll();
+      const r = await sendTelegram([
+        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
+        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
+        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
+      ].join('\n'));
+      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
+      renderModalBodyIfOpen();
+    });
+
+    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
+      pullForm();
+      let px = livePrices.BTCUSDT || 0;
+      if (!px) {
+        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
+      }
+      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+    });
+
+    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
+
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
+    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.getAttribute('data-ptg-cl');
+        const pos = runtime.openPositions.find((x) => x.id === id);
+        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+      });
+    });
+  }
+
+  function boot() {
+    mountHeaderButton();
+    root.addEventListener('eq94:eassets-data', (ev) => {
+      const coins = ev?.detail?.coins || ev?.detail?.data || {};
+      if (coins && typeof coins === 'object') {
+        latestCoins = coins;
+        auditLiveVacuumFromEassets();
+      }
+    });
+    root.addEventListener('eq2:auto-signal', (ev) => {
+      if (!cfg.autoFromLoop) return;
+      const d = ev?.detail || {};
+      const sig = d.signal || d.hit || d;
+      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
+      openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
+        symbol: sig.symbol,
+        tf: sig.tf || '15m',
+        side: plan.side || sig.side || 'LONG',
+        entry: plan.entry || sig.entry || sig.price,
+        stop: plan.stop || sig.stop,
+        liq1: plan.liq1 || sig.liq1,
+        liq2: plan.liq2 || sig.liq2,
+        target: plan.target || sig.target,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
+        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
+      }, { manual: false, source: 'Radar Auto-Loop A+' });
+    });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+
+    const initOrd = safeRead(PENDING_ORDER_KEY, null);
+    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+
+    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(pollRestFallback, 12000);
+    ensureLiveStreams();
+    if (runtime.openPositions.length) pollRestFallback();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  root.EncryptosPaperTelegram = {
+    VERSION: '1.0.0',
+    openModal,
+    openPaperPosition,
+    closePaperPosition,
+    sendTelegram,
+    discoverTelegramChatId,
+    exportJournalCsv,
+    getConfig: () => Object.assign({}, cfg),
+    getState: () => runtime,
+    resetDailyCounters
+  };
+})(window);
+ + fmtPrice(px)) + item('Stop atual', '
+    const m = document.getElementById('eq-ptg-modal');
+    if (!m || m.style.display === 'none') return;
+    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
+    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
+
+    m.innerHTML = `
+      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
+            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
+          </div>
+          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
+            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
+            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
+            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
+            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
+            </label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+            <div style="display:flex;gap:6px">
+              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
+              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
+              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
+                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
+              </select>
+            </div>
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
+              <div style="display:flex;gap:5px">
+                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+              </div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+            </div>
+            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+            </label>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
+              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
+            </div>
+          </div>
+          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
+              <div>
+                <strong style="color:#fff">${esc(p.symbol)}</strong>
+                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
+                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
+                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
+              </div>
+              <div style="text-align:right">
+                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    updateLiveRowsDom();
+    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
+
+    const pullForm = () => {
+      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
+      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
+      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
+      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
+      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
+      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
+      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
+      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
+      saveAll();
+    };
+
+    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
+
+    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
+      notifyToast('🔍 Consultando Telegram...', 'info');
+      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
+      if (r.ok) {
+        const inp = document.getElementById('eq-ptg-chatid');
+        if (inp) inp.value = r.chatId;
+        pullForm();
+        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
+      } else {
+        notifyToast(`⚠️ ${r.msg}`, 'warn');
+      }
+    });
+
+    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
+      pullForm();
+      cfg.tgEnabled = true;
+      saveAll();
+      const r = await sendTelegram([
+        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
+        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
+        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
+      ].join('\n'));
+      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
+      renderModalBodyIfOpen();
+    });
+
+    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
+      pullForm();
+      let px = livePrices.BTCUSDT || 0;
+      if (!px) {
+        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
+      }
+      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+    });
+
+    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
+
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
+    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.getAttribute('data-ptg-cl');
+        const pos = runtime.openPositions.find((x) => x.id === id);
+        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+      });
+    });
+  }
+
+  function boot() {
+    mountHeaderButton();
+    root.addEventListener('eq94:eassets-data', (ev) => {
+      const coins = ev?.detail?.coins || ev?.detail?.data || {};
+      if (coins && typeof coins === 'object') {
+        latestCoins = coins;
+        auditLiveVacuumFromEassets();
+      }
+    });
+    root.addEventListener('eq2:auto-signal', (ev) => {
+      if (!cfg.autoFromLoop) return;
+      const d = ev?.detail || {};
+      const sig = d.signal || d.hit || d;
+      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
+      openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
+        symbol: sig.symbol,
+        tf: sig.tf || '15m',
+        side: plan.side || sig.side || 'LONG',
+        entry: plan.entry || sig.entry || sig.price,
+        stop: plan.stop || sig.stop,
+        liq1: plan.liq1 || sig.liq1,
+        liq2: plan.liq2 || sig.liq2,
+        target: plan.target || sig.target,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
+        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
+      }, { manual: false, source: 'Radar Auto-Loop A+' });
+    });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+
+    const initOrd = safeRead(PENDING_ORDER_KEY, null);
+    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+
+    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(pollRestFallback, 12000);
+    ensureLiveStreams();
+    if (runtime.openPositions.length) pollRestFallback();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  root.EncryptosPaperTelegram = {
+    VERSION: '1.0.0',
+    openModal,
+    openPaperPosition,
+    closePaperPosition,
+    sendTelegram,
+    discoverTelegramChatId,
+    exportJournalCsv,
+    getConfig: () => Object.assign({}, cfg),
+    getState: () => runtime,
+    resetDailyCounters
+  };
+})(window);
+ + fmtPrice(pos.stop)) + item('Stop inicial', '
+    const m = document.getElementById('eq-ptg-modal');
+    if (!m || m.style.display === 'none') return;
+    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
+    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
+
+    m.innerHTML = `
+      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
+            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
+          </div>
+          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
+            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
+            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
+            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
+            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
+            </label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+            <div style="display:flex;gap:6px">
+              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
+              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
+              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
+                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
+              </select>
+            </div>
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
+              <div style="display:flex;gap:5px">
+                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+              </div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+            </div>
+            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+            </label>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
+              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
+            </div>
+          </div>
+          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
+              <div>
+                <strong style="color:#fff">${esc(p.symbol)}</strong>
+                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
+                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
+                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
+              </div>
+              <div style="text-align:right">
+                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    updateLiveRowsDom();
+    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
+
+    const pullForm = () => {
+      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
+      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
+      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
+      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
+      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
+      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
+      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
+      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
+      saveAll();
+    };
+
+    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
+
+    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
+      notifyToast('🔍 Consultando Telegram...', 'info');
+      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
+      if (r.ok) {
+        const inp = document.getElementById('eq-ptg-chatid');
+        if (inp) inp.value = r.chatId;
+        pullForm();
+        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
+      } else {
+        notifyToast(`⚠️ ${r.msg}`, 'warn');
+      }
+    });
+
+    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
+      pullForm();
+      cfg.tgEnabled = true;
+      saveAll();
+      const r = await sendTelegram([
+        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
+        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
+        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
+      ].join('\n'));
+      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
+      renderModalBodyIfOpen();
+    });
+
+    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
+      pullForm();
+      let px = livePrices.BTCUSDT || 0;
+      if (!px) {
+        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
+      }
+      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+    });
+
+    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
+
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
+    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.getAttribute('data-ptg-cl');
+        const pos = runtime.openPositions.find((x) => x.id === id);
+        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+      });
+    });
+  }
+
+  function boot() {
+    mountHeaderButton();
+    root.addEventListener('eq94:eassets-data', (ev) => {
+      const coins = ev?.detail?.coins || ev?.detail?.data || {};
+      if (coins && typeof coins === 'object') {
+        latestCoins = coins;
+        auditLiveVacuumFromEassets();
+      }
+    });
+    root.addEventListener('eq2:auto-signal', (ev) => {
+      if (!cfg.autoFromLoop) return;
+      const d = ev?.detail || {};
+      const sig = d.signal || d.hit || d;
+      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
+      openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
+        symbol: sig.symbol,
+        tf: sig.tf || '15m',
+        side: plan.side || sig.side || 'LONG',
+        entry: plan.entry || sig.entry || sig.price,
+        stop: plan.stop || sig.stop,
+        liq1: plan.liq1 || sig.liq1,
+        liq2: plan.liq2 || sig.liq2,
+        target: plan.target || sig.target,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
+        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
+      }, { manual: false, source: 'Radar Auto-Loop A+' });
+    });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+
+    const initOrd = safeRead(PENDING_ORDER_KEY, null);
+    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+
+    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(pollRestFallback, 12000);
+    ensureLiveStreams();
+    if (runtime.openPositions.length) pollRestFallback();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  root.EncryptosPaperTelegram = {
+    VERSION: '1.0.0',
+    openModal,
+    openPaperPosition,
+    closePaperPosition,
+    sendTelegram,
+    discoverTelegramChatId,
+    exportJournalCsv,
+    getConfig: () => Object.assign({}, cfg),
+    getState: () => runtime,
+    resetDailyCounters
+  };
+})(window);
+ + fmtPrice(pos.initialStop)) +
+      item('P&L líquido estimado', fmtSigned(pnl,2,' USD')) + item('ROE estimado', fmtSigned(pnl/Math.max(1,pos.marginUsd)*100,1,'%')) + item('Proteção 0x0',pos.beLocked?'Ativa':'Não ativada') + item('Parciais', (pos.partials||[]).length) + '</div>' +
+      '<h3 style="font-size:12px;margin:12px 0 7px">🧠 Auditoria do sinal na entrada</h3>' +
+      (audit ? '<div style="font-size:10px;color:#00d98a;margin-bottom:8px">Snapshot ' + esc(new Date(Number(audit.capturedAt || pos.openedAt || Date.now())).toLocaleString()) + ' · ' + esc(audit.engine || 'Radar') + ' · ' + esc(audit.phase || 'Fase não informada') + '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px">' +
+      item('Gaveta / Estado',val(audit.bucket)+' / '+val(audit.bucketState)) + item('Acumulação',audit.accumulation) + item('Score ensemble',audit.ensembleScore) + item('Scores E1/E2/E3',audit.scores?JSON.stringify(audit.scores):null) +
+      item('Motivo',audit.reason) + item('Veto / escudo',audit.veto||'Nenhum registrado') + item('OI Trend',metrics.oiTrend) + item('OI 4h',metrics.oi4h) +
+      item('EXP-BTC 5m',metrics.expBtc5m) + item('LSR Trend 5m',metrics.lsrTrend5m) + item('Trades/min',metrics.tradesPerMinute) + item('HFT ratio',metrics.hftRatio) +
+      item('Taker ratio',metrics.takerRatio) + item('Distância EMA29',metrics.distanceEma29Pct===null?null:val(metrics.distanceEma29Pct)+'%') +
+      item('Distância da base',metrics.distanceBaseAtr===null?null:val(metrics.distanceBaseAtr)+' ATR') + item('LTB rompida',metrics.ltbBroken?'Sim':'Não / não confirmado') + item('Plano inicial',plan?JSON.stringify(plan):null) + '</div>' +
+      '<div style="font-size:10px;color:#92929d;margin-top:9px">Campos ausentes aparecem como “Não capturado”. Snapshot do momento da entrada, sem reconstrução retrospectiva.</div>' :
+      '<div style="padding:12px;border:1px solid #5b4630;border-radius:10px;color:#f5c27a;font-size:11px">Esta posição foi aberta antes da captura detalhada ou veio de uma origem sem auditoria. Indicadores antigos não serão inventados.</div>') +
+      '<h3 style="font-size:12px;margin:14px 0 7px">📈 Gestão ao vivo</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px">' +
+      item('Liq 1','
+    const m = document.getElementById('eq-ptg-modal');
+    if (!m || m.style.display === 'none') return;
+    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
+    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
+
+    m.innerHTML = `
+      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
+            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
+          </div>
+          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
+            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
+            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
+            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
+            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
+            </label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+            <div style="display:flex;gap:6px">
+              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
+              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
+              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
+                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
+              </select>
+            </div>
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
+              <div style="display:flex;gap:5px">
+                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+              </div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+            </div>
+            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+            </label>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
+              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
+            </div>
+          </div>
+          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
+              <div>
+                <strong style="color:#fff">${esc(p.symbol)}</strong>
+                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
+                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
+                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
+              </div>
+              <div style="text-align:right">
+                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    updateLiveRowsDom();
+    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
+
+    const pullForm = () => {
+      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
+      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
+      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
+      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
+      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
+      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
+      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
+      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
+      saveAll();
+    };
+
+    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
+
+    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
+      notifyToast('🔍 Consultando Telegram...', 'info');
+      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
+      if (r.ok) {
+        const inp = document.getElementById('eq-ptg-chatid');
+        if (inp) inp.value = r.chatId;
+        pullForm();
+        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
+      } else {
+        notifyToast(`⚠️ ${r.msg}`, 'warn');
+      }
+    });
+
+    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
+      pullForm();
+      cfg.tgEnabled = true;
+      saveAll();
+      const r = await sendTelegram([
+        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
+        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
+        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
+      ].join('\n'));
+      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
+      renderModalBodyIfOpen();
+    });
+
+    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
+      pullForm();
+      let px = livePrices.BTCUSDT || 0;
+      if (!px) {
+        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
+      }
+      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+    });
+
+    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
+
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
+    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.getAttribute('data-ptg-cl');
+        const pos = runtime.openPositions.find((x) => x.id === id);
+        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+      });
+    });
+  }
+
+  function boot() {
+    mountHeaderButton();
+    root.addEventListener('eq94:eassets-data', (ev) => {
+      const coins = ev?.detail?.coins || ev?.detail?.data || {};
+      if (coins && typeof coins === 'object') {
+        latestCoins = coins;
+        auditLiveVacuumFromEassets();
+      }
+    });
+    root.addEventListener('eq2:auto-signal', (ev) => {
+      if (!cfg.autoFromLoop) return;
+      const d = ev?.detail || {};
+      const sig = d.signal || d.hit || d;
+      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
+      openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
+        symbol: sig.symbol,
+        tf: sig.tf || '15m',
+        side: plan.side || sig.side || 'LONG',
+        entry: plan.entry || sig.entry || sig.price,
+        stop: plan.stop || sig.stop,
+        liq1: plan.liq1 || sig.liq1,
+        liq2: plan.liq2 || sig.liq2,
+        target: plan.target || sig.target,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
+        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
+      }, { manual: false, source: 'Radar Auto-Loop A+' });
+    });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+
+    const initOrd = safeRead(PENDING_ORDER_KEY, null);
+    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+
+    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(pollRestFallback, 12000);
+    ensureLiveStreams();
+    if (runtime.openPositions.length) pollRestFallback();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  root.EncryptosPaperTelegram = {
+    VERSION: '1.0.0',
+    openModal,
+    openPaperPosition,
+    closePaperPosition,
+    sendTelegram,
+    discoverTelegramChatId,
+    exportJournalCsv,
+    getConfig: () => Object.assign({}, cfg),
+    getState: () => runtime,
+    resetDailyCounters
+  };
+})(window);
++fmtPrice(pos.liq1)) + item('Liq 2','
+    const m = document.getElementById('eq-ptg-modal');
+    if (!m || m.style.display === 'none') return;
+    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
+    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
+
+    m.innerHTML = `
+      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
+            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
+          </div>
+          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
+            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
+            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
+            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
+            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
+            </label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+            <div style="display:flex;gap:6px">
+              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
+              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
+              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
+                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
+              </select>
+            </div>
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
+              <div style="display:flex;gap:5px">
+                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+              </div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+            </div>
+            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+            </label>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
+              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
+            </div>
+          </div>
+          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
+              <div>
+                <strong style="color:#fff">${esc(p.symbol)}</strong>
+                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
+                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
+                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
+              </div>
+              <div style="text-align:right">
+                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    updateLiveRowsDom();
+    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
+
+    const pullForm = () => {
+      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
+      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
+      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
+      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
+      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
+      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
+      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
+      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
+      saveAll();
+    };
+
+    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
+
+    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
+      notifyToast('🔍 Consultando Telegram...', 'info');
+      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
+      if (r.ok) {
+        const inp = document.getElementById('eq-ptg-chatid');
+        if (inp) inp.value = r.chatId;
+        pullForm();
+        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
+      } else {
+        notifyToast(`⚠️ ${r.msg}`, 'warn');
+      }
+    });
+
+    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
+      pullForm();
+      cfg.tgEnabled = true;
+      saveAll();
+      const r = await sendTelegram([
+        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
+        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
+        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
+      ].join('\n'));
+      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
+      renderModalBodyIfOpen();
+    });
+
+    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
+      pullForm();
+      let px = livePrices.BTCUSDT || 0;
+      if (!px) {
+        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
+      }
+      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+    });
+
+    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
+
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
+    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.getAttribute('data-ptg-cl');
+        const pos = runtime.openPositions.find((x) => x.id === id);
+        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+      });
+    });
+  }
+
+  function boot() {
+    mountHeaderButton();
+    root.addEventListener('eq94:eassets-data', (ev) => {
+      const coins = ev?.detail?.coins || ev?.detail?.data || {};
+      if (coins && typeof coins === 'object') {
+        latestCoins = coins;
+        auditLiveVacuumFromEassets();
+      }
+    });
+    root.addEventListener('eq2:auto-signal', (ev) => {
+      if (!cfg.autoFromLoop) return;
+      const d = ev?.detail || {};
+      const sig = d.signal || d.hit || d;
+      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
+      openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
+        symbol: sig.symbol,
+        tf: sig.tf || '15m',
+        side: plan.side || sig.side || 'LONG',
+        entry: plan.entry || sig.entry || sig.price,
+        stop: plan.stop || sig.stop,
+        liq1: plan.liq1 || sig.liq1,
+        liq2: plan.liq2 || sig.liq2,
+        target: plan.target || sig.target,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
+        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
+      }, { manual: false, source: 'Radar Auto-Loop A+' });
+    });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+
+    const initOrd = safeRead(PENDING_ORDER_KEY, null);
+    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+
+    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(pollRestFallback, 12000);
+    ensureLiveStreams();
+    if (runtime.openPositions.length) pollRestFallback();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  root.EncryptosPaperTelegram = {
+    VERSION: '1.0.0',
+    openModal,
+    openPaperPosition,
+    closePaperPosition,
+    sendTelegram,
+    discoverTelegramChatId,
+    exportJournalCsv,
+    getConfig: () => Object.assign({}, cfg),
+    getState: () => runtime,
+    resetDailyCounters
+  };
+})(window);
++fmtPrice(pos.liq2)) + item('Alvo Surf','
+    const m = document.getElementById('eq-ptg-modal');
+    if (!m || m.style.display === 'none') return;
+    const wins = runtime.journal.filter((j) => j.netUsd > 0).length;
+    const wr = runtime.journal.length ? Math.round((wins / runtime.journal.length) * 100) : 0;
+
+    m.innerHTML = `
+      <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#0c0c0e;border:1px solid #232329;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));color:#f4f4f5;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:#fff">🤖📲 Paper Bot Live &amp; Alertas Telegram</div>
+            <div style="font-size:11px;color:#8a8a95">Custos 0,15% • WebSocket USD-M • Vácuo 15s • Guardião</div>
+          </div>
+          <button type="button" id="eq-ptg-x" style="padding:6px 10px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-weight:800">✕</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center">
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Banca Paper</div>
+            <strong id="eq-ptg-equity-val" style="font-size:13px;color:#00ff88;font-family:'JetBrains Mono',monospace">$${runtime.equity.toFixed(2)}</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Abertas / Turno</div>
+            <strong style="font-size:13px;color:#fff;font-family:'JetBrains Mono',monospace">${runtime.openPositions.length} / ${runtime.tradesToday}t</strong>
+          </div>
+          <div style="background:#050506;border:1px solid #232329;border-radius:12px;padding:8px">
+            <div style="font-size:10px;color:#8a8a95">Win Rate (${runtime.journal.length}t)</div>
+            <strong style="font-size:13px;color:${wr >= 58 ? '#00ff88' : '#d4d4d8'};font-family:'JetBrains Mono',monospace">${wr}%</strong>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📲 1. Telegram (@BotFather)</strong>
+            <label style="font-size:11px;color:#00ff88;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-tg-on" ${cfg.tgEnabled ? 'checked' : ''} /> Alertas ON
+            </label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <input id="eq-ptg-token" type="password" placeholder="Bot Token (123456:ABC...)" value="${esc(cfg.botToken)}" style="width:100%;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+            <div style="display:flex;gap:6px">
+              <input id="eq-ptg-chatid" type="text" placeholder="Chat ID" value="${esc(cfg.chatId)}" style="flex:1;padding:9px 10px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-family:'JetBrains Mono',monospace;box-sizing:border-box" />
+              <button type="button" id="eq-ptg-find" style="padding:0 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#00ff88;font-weight:800;font-size:11px;white-space:nowrap">🔍 Puxar ID</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-save" style="flex:1;padding:9px;border-radius:10px;background:#00ff88;color:#050506;font-weight:800;font-size:12px">💾 Salvar Tudo</button>
+              <button type="button" id="eq-ptg-test" style="padding:9px 12px;border-radius:10px;background:#141418;border:1px solid #32323b;color:#f4f4f5;font-weight:700;font-size:11px">📨 Testar TG</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
+              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+                <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
+                <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
+              </select>
+            </div>
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
+              <div style="display:flex;gap:5px">
+                <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+              </div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div>
+              <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+            </div>
+            <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+            </label>
+          </div>
+        </div>
+
+        <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong style="font-size:12px;color:#fff">📡 3. Posições Ao Vivo (${runtime.openPositions.length})</strong>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="eq-ptg-sim" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#d4d4d8;font-size:10.5px;font-weight:700">⚡ Simular BTC</button>
+              <button type="button" id="eq-ptg-csv" style="padding:5px 9px;border-radius:8px;background:#141418;border:1px solid #32323b;color:#00ff88;font-size:10.5px;font-weight:700">⬇️ Diário CSV</button>
+            </div>
+          </div>
+          ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
+              <div>
+                <strong style="color:#fff">${esc(p.symbol)}</strong>
+                <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
+                ${p.beLocked ? '<span style="color:#00ff88;font-size:10px"> • 🛡️0x0</span>' : ''}
+                <div style="color:#8a8a95;font-size:10px">Ent $${fmtPrice(p.entry)} • Stop $${fmtPrice(p.stop)}</div>
+              </div>
+              <div style="text-align:right">
+                <strong id="eq-ptg-pnl-${p.id}" style="display:block;font-family:'JetBrains Mono',monospace">$0.00</strong>
+                <button type="button" data-ptg-cl="${p.id}" style="margin-top:3px;padding:2px 7px;border-radius:6px;background:#232329;color:#ff1e42;font-weight:800;font-size:10px">Fechar</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    updateLiveRowsDom();
+    document.getElementById('eq-ptg-x')?.addEventListener('click', () => { m.style.display = 'none'; });
+
+    const pullForm = () => {
+      cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
+      cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
+      cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
+      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
+      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
+      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
+      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
+      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
+      saveAll();
+    };
+
+    document.getElementById('eq-ptg-save')?.addEventListener('click', () => { pullForm(); notifyToast('💾 Paper Bot + Telegram salvos!', 'ok'); });
+
+    document.getElementById('eq-ptg-find')?.addEventListener('click', async () => {
+      notifyToast('🔍 Consultando Telegram...', 'info');
+      const r = await discoverTelegramChatId(document.getElementById('eq-ptg-token')?.value);
+      if (r.ok) {
+        const inp = document.getElementById('eq-ptg-chatid');
+        if (inp) inp.value = r.chatId;
+        pullForm();
+        notifyToast(`✅ Chat ID ${r.chatId} (${r.title}) preenchido!`, 'ok');
+      } else {
+        notifyToast(`⚠️ ${r.msg}`, 'warn');
+      }
+    });
+
+    document.getElementById('eq-ptg-test')?.addEventListener('click', async () => {
+      pullForm();
+      cfg.tgEnabled = true;
+      saveAll();
+      const r = await sendTelegram([
+        `⚡ <b>ENCRYPTOS QUANT v5 — CONECTADO</b>`,
+        `🤖 Modo: <b>${cfg.mode === 'PRESET_10X' ? '10x • 0x0 +' + cfg.beTriggerRoePct + '% ROE' : 'Guardião 0,5%'}</b>`,
+        `🛡️ Filtro OI_Trend ≥ <b>${cfg.minOiTrend}</b> | Banca: <b>$${runtime.equity.toFixed(2)}</b>`
+      ].join('\n'));
+      notifyToast(r.ok ? '📨 Alerta recebido no seu Telegram!' : '❌ Confira Bot Token e Chat ID.', r.ok ? 'ok' : 'bad');
+      renderModalBodyIfOpen();
+    });
+
+    document.getElementById('eq-ptg-sim')?.addEventListener('click', async () => {
+      pullForm();
+      let px = livePrices.BTCUSDT || 0;
+      if (!px) {
+        try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
+      }
+      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+    });
+
+    document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
+
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
+    m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.getAttribute('data-ptg-cl');
+        const pos = runtime.openPositions.find((x) => x.id === id);
+        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+      });
+    });
+  }
+
+  function boot() {
+    mountHeaderButton();
+    root.addEventListener('eq94:eassets-data', (ev) => {
+      const coins = ev?.detail?.coins || ev?.detail?.data || {};
+      if (coins && typeof coins === 'object') {
+        latestCoins = coins;
+        auditLiveVacuumFromEassets();
+      }
+    });
+    root.addEventListener('eq2:auto-signal', (ev) => {
+      if (!cfg.autoFromLoop) return;
+      const d = ev?.detail || {};
+      const sig = d.signal || d.hit || d;
+      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
+      openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
+        symbol: sig.symbol,
+        tf: sig.tf || '15m',
+        side: plan.side || sig.side || 'LONG',
+        entry: plan.entry || sig.entry || sig.price,
+        stop: plan.stop || sig.stop,
+        liq1: plan.liq1 || sig.liq1,
+        liq2: plan.liq2 || sig.liq2,
+        target: plan.target || sig.target,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
+        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
+      }, { manual: false, source: 'Radar Auto-Loop A+' });
+    });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+
+    const initOrd = safeRead(PENDING_ORDER_KEY, null);
+    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
+
+    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(pollRestFallback, 12000);
+    ensureLiveStreams();
+    if (runtime.openPositions.length) pollRestFallback();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  root.EncryptosPaperTelegram = {
+    VERSION: '1.0.0',
+    openModal,
+    openPaperPosition,
+    closePaperPosition,
+    sendTelegram,
+    discoverTelegramChatId,
+    exportJournalCsv,
+    getConfig: () => Object.assign({}, cfg),
+    getState: () => runtime,
+    resetDailyCounters
+  };
+})(window);
++fmtPrice(pos.target)) +
+      item('MFE',(Number(pos.maxFavorablePct)||0).toFixed(2)+'%') + item('MAE',(Number(pos.maxAdversePct)||0).toFixed(2)+'%') + item('Quantidade aberta',pos.qtyOpen) + '</div></section>';
+    overlay.addEventListener('click',(ev)=>{if(ev.target===overlay||ev.target.closest('[data-dossier-close]'))overlay.remove();});
+    document.body.appendChild(overlay);
+  }
+
   function renderModalBodyIfOpen() {
     const m = document.getElementById('eq-ptg-modal');
     if (!m || m.style.display === 'none') return;
@@ -849,7 +2639,7 @@
             </div>
           </div>
           ${runtime.openPositions.length === 0 ? `<div style="font-size:11px;color:#8a8a95;padding:6px 0">Aguardando sinais A+ do Radar Loop ou cliques em "🚀 Copiar &amp; Paper Bot".</div>` : runtime.openPositions.map((p) => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px">
+            <div data-ptg-detail="${p.id}" role="button" tabindex="0" title="Abrir dossiê da operação" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #232329;margin-bottom:6px;font-size:11px;cursor:pointer">
               <div>
                 <strong style="color:#fff">${esc(p.symbol)}</strong>
                 <span style="color:${p.side === 'LONG' ? '#00ff88' : '#ff1e42'};font-weight:800"> ${p.side} ${p.leverage}x</span>
@@ -921,8 +2711,14 @@
 
     document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
 
+    m.querySelectorAll('[data-ptg-detail]').forEach((row) => {
+      const show = () => { const pos = runtime.openPositions.find((x) => x.id === row.getAttribute('data-ptg-detail')); if (pos) openPositionDossier(pos); };
+      row.addEventListener('click', show);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+    });
     m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
-      b.addEventListener('click', () => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         const id = b.getAttribute('data-ptg-cl');
         const pos = runtime.openPositions.find((x) => x.id === id);
         closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
