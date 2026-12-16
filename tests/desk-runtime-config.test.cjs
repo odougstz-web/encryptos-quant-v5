@@ -118,11 +118,11 @@ test('Desk and Cloud load the same LTB/Median20 technical pack', () => {
   const path = require('node:path');
   const desk = fs.readFileSync(path.join(__dirname, '..', 'desk.html'), 'utf8');
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
-  assert.match(desk, /desk-technical-pack\\.js/);
-  assert.match(desk, /window\\.EncryptosDeskTechnicalPack\\.calcTechPack\\(candles,tf\\)/);
-  assert.match(worker, /require\\('..\\/js\\/market\\/desk-technical-pack\\.js'\\)/);
-  assert.match(worker, /DeskTechnicalPack\\.calcTechPack\\(item\\.rows, item\\.timeframe\\)/);
-  assert.match(worker, /ltbBreakTimeframes/);
+  assert.ok(desk.includes('desk-technical-pack.js'));
+  assert.ok(desk.includes('window.EncryptosDeskTechnicalPack.calcTechPack(candles,tf)'));
+  assert.ok(worker.includes("require('../js/market/desk-technical-pack.js')"));
+  assert.ok(worker.includes('DeskTechnicalPack.calcTechPack(item.rows, item.timeframe)'));
+  assert.ok(worker.includes('ltbBreakTimeframes'));
 });
 
 test('shared Desk technical pack executes on candle data and returns all audit series', () => {
