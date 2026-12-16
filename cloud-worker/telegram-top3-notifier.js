@@ -354,18 +354,25 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
   const risk = control.risk || {};
   const strategy = control.strategy || {};
   const mtf = control.mtf || {};
-  const configSnapshot = {
-    leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
-    maxLeverage: Number(risk.maxLeverage || risk.leverage || 0),
-    riskPerTradePct: Number(risk.riskPerTradePct || 0),
-    stopMode: String(risk.stopMode || 'STRUCTURAL'),
-    fixedStopPct: Number(risk.fixedStopPct || 0),
-    atrStopMult: Number(risk.atrStopMult || 0),
-    entryTf: String(mtf.entryTf || '5m'),
-    sideMode: String(strategy.sideMode || 'BOTH'),
-    minScoreLong: Number(strategy.minScoreLong || 0),
-    minScoreShort: Number(strategy.minScoreShort || 0)
-  };
+  const configSnapshot = name === 'system1'
+    ? {
+        consumerSettings: 'System1Reference.evaluateSuperFunnel',
+        enabledBots: Object.keys(source.enabledBots && typeof source.enabledBots === 'object' ? source.enabledBots : {})
+          .filter((botId) => source.enabledBots[botId] === true).sort(),
+        onlyBinanceAlpha: source.onlyBinanceAlpha === true
+      }
+    : {
+        leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
+        maxLeverage: Number(risk.maxLeverage || risk.leverage || 0),
+        riskPerTradePct: Number(risk.riskPerTradePct || 0),
+        stopMode: String(risk.stopMode || 'STRUCTURAL'),
+        fixedStopPct: Number(risk.fixedStopPct || 0),
+        atrStopMult: Number(risk.atrStopMult || 0),
+        entryTf: String(mtf.entryTf || '5m'),
+        sideMode: String(strategy.sideMode || 'BOTH'),
+        minScoreLong: Number(strategy.minScoreLong || 0),
+        minScoreShort: Number(strategy.minScoreShort || 0)
+      };
   const now = Date.now();
   return {
     engine: name,
