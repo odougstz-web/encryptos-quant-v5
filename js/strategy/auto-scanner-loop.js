@@ -316,6 +316,7 @@
       const foundSignals = [];
       const sharedControl = root.EncryptosEngineControl?.getConfig?.() || null;
       const sharedRisk = sharedControl?.risk || {};
+      const sharedRuntimePaused = sharedControl?.runtime?.paused === true || sharedControl?.runtime?.enabled === false;
       const fallbackTf = sharedControl?.mtf?.entryTf || this.cfg.tf || '15m';
       const lim = Number(this.cfg.candleLimit) || 240;
       const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
@@ -521,10 +522,15 @@
           }
 
           if (this.cfg.autoOpenPaperBot && typeof bridge?.dispatchToPaperBot === 'function') {
-            const dispatched = bridge.dispatchToPaperBot(hit);
-            if (dispatched === false) {
+            if (sharedRuntimePaused) {
               this.lastSkippedGuard += 1;
-              this._pushAudit(`🛡️ Guardião vetou abertura automática de ${sym}`, 'warn');
+              this._pushAudit(`⏸️ ${sym}: entradas automáticas pausadas pelo Desk; análise do Radar continua ativa.`, 'info');
+            } else {
+              const dispatched = bridge.dispatchToPaperBot(hit);
+              if (dispatched === false) {
+                this.lastSkippedGuard += 1;
+                this._pushAudit(`🛡️ Guardião vetou abertura automática de ${sym}`, 'warn');
+              }
             }
           }
         }
