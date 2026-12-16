@@ -11,7 +11,7 @@ let depthRenderRaf = 0;
 let lastDepthSidebarRenderTs = 0;
 let depthBook = null;
 let depthBuffer = [];
-let depthSnapshotBusy = false;
+let depthSnapshotBusyWs = null;
 let depthVisibilityBound = false;
 
 async function fetchMultiExchangeLiquidity(sym, refPrice, signal) {
@@ -217,8 +217,8 @@ function applyDepthUpdates(data, sym, ws) {
     }
 
 async function loadDepthSnapshot(sym, ws) {
-      if (depthSnapshotBusy || depthSocket !== ws) return;
-      depthSnapshotBusy = true;
+      if (depthSnapshotBusyWs === ws || depthSocket !== ws) return;
+      depthSnapshotBusyWs = ws;
       try {
         const snapshot = await (0, __eqDeps.fetchJson)(
           'https://fapi.binance.com/fapi/v1/depth?symbol=' + encodeURIComponent(sym) + '&limit=1000'
@@ -251,7 +251,7 @@ async function loadDepthSnapshot(sym, ws) {
       } catch (_) {
         if (depthSocket === ws) restartDepthStream(sym, ws);
       } finally {
-        depthSnapshotBusy = false;
+        if (depthSnapshotBusyWs === ws) depthSnapshotBusyWs = null;
       }
     }
 
@@ -279,7 +279,6 @@ function connectLiveLiquidityDepth(rawSym) {
       depthSymbol = sym;
       depthBook = null;
       depthBuffer = [];
-      depthSnapshotBusy = false;
       try {
         const ws = new WebSocket('wss://fstream.binance.com/public/ws/' + sym.toLowerCase() + '@depth@100ms');
         depthSocket = ws;
