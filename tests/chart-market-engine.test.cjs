@@ -106,6 +106,11 @@ test('live order-book depth aggregates executable levels into price-anchored USD
   assert.ok(asks.length >= 1);
   assert.ok(asks.every((wall) => wall.side === 'ASK' && wall.mkt === 'BINANCE_PERP_WS'));
   assert.ok(asks.every((wall) => wall.price > 100 && wall.usd > 1500));
+  assert.notEqual(asks[0].price, asks[1].price, 'distinct exchange levels retain distinct prices');
+
+  assert.equal(book.isDepthUpdateContinuous(100, true, { U: 99, u: 102, pu: 98 }), true);
+  assert.equal(book.isDepthUpdateContinuous(102, false, { U: 103, u: 104, pu: 102 }), true);
+  assert.equal(book.isDepthUpdateContinuous(102, false, { U: 104, u: 105, pu: 103 }), false);
 });
 
 test('liquidation chart distinguishes confirmed exchange events from estimated OI flushes', () => {
@@ -135,7 +140,10 @@ test('live chart has incremental derivatives refresh, reconnect backoff and stre
   assert.ok(live.includes('wss://fstream.binance.com/market/ws'));
   assert.match(setup, /eq:main-chart-range-changed/);
   assert.match(setup, /scheduleFlowDraw/);
-  assert.match(liquidity, /depth20@100ms/);
+  assert.ok(liquidity.includes('@depth@100ms'));
+  assert.ok(liquidity.includes('/fapi/v1/depth'));
+  assert.ok(liquidity.includes('lastUpdateId'));
+  assert.ok(liquidity.includes('isDepthUpdateContinuous'));
   assert.ok(liquidity.includes('wss://fstream.binance.com/public/ws/'));
   assert.match(liquidity, /BINANCE_PERP_WS/);
   assert.match(flow, /timeScale\.timeToCoordinate/);
