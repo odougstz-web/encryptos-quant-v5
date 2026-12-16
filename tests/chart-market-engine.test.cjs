@@ -122,6 +122,12 @@ test('liquidation chart distinguishes confirmed exchange events from estimated O
   assert.match(bubbles, /eq:main-chart-range-changed/);
   assert.match(bubbles, /ctx\.setLineDash\(\[3, 2\]\)/);
   assert.match(bubbles, /Pools ESTIMADOS/);
+  assert.match(bubbles, /contractLeverageScope/);
+  assert.match(bubbles, /HEURISTIC_FALLBACK/);
+  const worker = read('cloud-worker/liquidity-24x7.js');
+  assert.match(worker, /maxLevSourceBySym/);
+  assert.match(worker, /CROSS_EXCHANGE_REFERENCE/);
+  assert.match(worker, /LEVERAGE_TIER_ESTIMATE/);
 });
 
 test('live chart has incremental derivatives refresh, reconnect backoff and streamed depth hooks', () => {
@@ -141,6 +147,9 @@ test('live chart has incremental derivatives refresh, reconnect backoff and stre
   assert.match(setup, /eq:main-chart-range-changed/);
   assert.match(setup, /scheduleFlowDraw/);
   assert.ok(liquidity.includes('@depth@100ms'));
+  assert.ok(liquidity.includes('/fapi/v1/depth?symbol='));
+  assert.ok(liquidity.includes('U') && liquidity.includes('pu'));
+  assert.ok(liquidity.includes('restartDepthStream'));
   assert.ok(liquidity.includes('/fapi/v1/depth'));
   assert.ok(liquidity.includes('lastUpdateId'));
   assert.ok(liquidity.includes('isDepthUpdateContinuous'));
