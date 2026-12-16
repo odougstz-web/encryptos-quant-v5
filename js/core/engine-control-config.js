@@ -277,6 +277,23 @@
       if (typeof root !== 'undefined' && root && typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
         root.dispatchEvent(new root.CustomEvent('eq5:engine-control-changed', { detail: { config: copy(current), source: source || 'local' } }));
       }
+      try {
+        var fractal = root && root.EncryptosFractalEngine;
+        if (fractal && typeof fractal.saveConfig === 'function') {
+          fractal.saveConfig({
+            enabled: current.mtf.enabled,
+            travelMode: current.mtf.travelMode,
+            customLayers: {
+              causeTfPrimary: current.mtf.macroPrimaryTf,
+              causeTfSecondary: current.mtf.macroSecondaryTf,
+              entryTf: current.mtf.entryTf,
+              surfTfPrimary: current.mtf.surfPrimaryTf,
+              surfTfSecondary: current.mtf.surfSecondaryTf,
+              exitTf: current.mtf.exitTf
+            }
+          });
+        }
+      } catch (_) {}
     } catch (_) {}
   }
 
