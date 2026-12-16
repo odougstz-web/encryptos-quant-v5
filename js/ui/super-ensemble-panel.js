@@ -1166,12 +1166,13 @@
       },
       ts: Date.now()
     };
-    lsSet(PENDING_ORDER_KEY, orderPayload);
     var result = null;
     if (root && root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
       result = root.EncryptosPaperTelegram.openPaperPosition(orderPayload, { manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName });
     } else if (isManual && root && typeof root.checkPendingExternalOrder === 'function') {
       result = root.checkPendingExternalOrder(true);
+    } else {
+      lsSet(PENDING_ORDER_KEY, orderPayload);
     }
     if (isManual) toast(result && result.ok === false ? ('🛑 ' + (result.reason || 'Ordem recusada')) : ('🚀 ' + auditedItem.symbol + ' (' + auditedItem.chosenEngine.shortName + alphaTag + ') enviada ao Paper Bot!'), result && result.ok === false ? 'warn' : 'ok');
     return result || { ok: false, reason: 'Paper Bot indisponível' };
