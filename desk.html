@@ -579,8 +579,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       <div id="agNodes"></div>
       <div id="coreHub" class="core" title="Abrir Supergráfico Pro desta Altcoin">
         <div id="cRing" class="c-ring">
-          <span id="cLev" class="c-lev">10x</span>
-          <strong id="cSide" style="font-size:10px;font-weight:900;color:#fff;">RAIZ</strong>
+          <span id="coreLevBadge" class="c-lev">10x</span>
+          <strong id="coreSideLabel" style="font-size:10px;font-weight:900;color:#fff;">RAIZ</strong>
           <span id="cScore" style="font-size:8px;color:var(--tx2);font-weight:700;">--/100</span>
         </div>
         <div id="cCap" class="c-cap">carregando 5 módulos...</div>
@@ -1259,9 +1259,9 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     Array.prototype.forEach.call($id('agNodes').querySelectorAll('[data-agi]'),function(el){el.onclick=function(){var a=ag[+el.getAttribute('data-agi')];if(a)showToast(a.id+' • '+a.name,a.detail,a.vote,a.vote!=='VETO');};});
     var ap=e.verdict==='APPROVED';
     $id('cRing').className='c-ring '+(ap?'long':(e.isStretched?'short':''));
-    $id('cLev').textContent=(S.cfg.leverage||10)+'x';
-    $id('cSide').textContent=ap?'✓ SURF':(vtC>0?'VETO':'MOLA');
-    $id('cSide').style.color=ap?'#00ff88':(vtC>0?'#ff4769':'#e2e8f0');
+    $id('coreLevBadge').textContent=(S.cfg.leverage||10)+'x';
+    $id('coreSideLabel').textContent=ap?'✓ SURF':(vtC>0?'VETO':'MOLA');
+    $id('coreSideLabel').style.color=ap?'#00ff88':(vtC>0?'#ff4769':'#e2e8f0');
     $id('cScore').textContent=(e.score||0)+'/100';
     $id('cCap').textContent=sSym(S.sym)+' · '+e.subBotId+' · '+e.phase+(e.ltbBroken?' · ↑LTB':'');
   }
