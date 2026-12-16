@@ -106,6 +106,7 @@ function bindEvents() {
 
       document.getElementById('btn-ind-flip')?.addEventListener('click', () => {
         __eqDeps.STATE.showFlip1m = !__eqDeps.STATE.showFlip1m;
+        (0, __eqDeps.persistMobileChartPrefs)();
         (0, __eqDeps.styleToggleBtn)('btn-ind-flip', __eqDeps.STATE.showFlip1m);
         (0, __eqDeps.applyChartMarkers)();
       });
@@ -118,18 +119,21 @@ function bindEvents() {
 
       document.getElementById('btn-ind-liq')?.addEventListener('click', () => {
         __eqDeps.STATE.showLiquidity = !__eqDeps.STATE.showLiquidity;
+        (0, __eqDeps.persistMobileChartPrefs)();
         (0, __eqDeps.styleToggleBtn)('btn-ind-liq', __eqDeps.STATE.showLiquidity);
         (0, __eqDeps.renderLiquidityOverlay)();
       });
 
       document.getElementById('btn-ind-ema')?.addEventListener('click', () => {
         __eqDeps.STATE.showEma = !__eqDeps.STATE.showEma;
+        (0, __eqDeps.persistMobileChartPrefs)();
         (0, __eqDeps.styleToggleBtn)('btn-ind-ema', __eqDeps.STATE.showEma);
         (0, __eqDeps.renderEmaOverlay)();
       });
 
       document.getElementById('btn-ind-flow')?.addEventListener('click', () => {
         __eqDeps.STATE.showFlow = !__eqDeps.STATE.showFlow;
+        (0, __eqDeps.persistMobileChartPrefs)();
         (0, __eqDeps.styleToggleBtn)('btn-ind-flow', __eqDeps.STATE.showFlow);
         (0, __eqDeps.drawFlowCanvas)();
         (0, __eqDeps.scheduleChartResize)();
@@ -173,6 +177,7 @@ function bindEvents() {
 
       document.getElementById('btn-toggle-glue')?.addEventListener('click', (ev) => {
         __eqDeps.STATE.glueToCandles = !__eqDeps.STATE.glueToCandles;
+        (0, __eqDeps.persistMobileChartPrefs)();
         ev.currentTarget.textContent = __eqDeps.STATE.glueToCandles ? 'Grudar Candles: ON' : 'Grudar Candles: OFF';
         ev.currentTarget.className = __eqDeps.STATE.glueToCandles
           ? 'px-2 py-0.5 rounded-md border bg-terminal-850 text-white border-terminal-700 font-semibold transition'
@@ -238,6 +243,7 @@ function bindEvents() {
 
 async function boot() {
       (0, __eqDeps.cacheDomRefs)();
+      (0, __eqDeps.syncChartLayerButtons)();
       (0, __eqDeps.decodeUrlHashPayloads)();
       try { (0, __eqDeps.renderEassetsToggleButtons)(); } catch (_) {}
       (0, __eqDeps.bindEvents)();
