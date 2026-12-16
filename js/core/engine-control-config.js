@@ -452,7 +452,9 @@
       entryTf: String(mtf.entryTf || '5m'),
       sideMode: String(strategy.sideMode || 'BOTH'),
       minScoreLong: Number(strategy.minScoreLong || 0),
-      minScoreShort: Number(strategy.minScoreShort || 0)
+      minScoreShort: Number(strategy.minScoreShort || 0),
+      requireLtbBreak: strategy.requireLtbBreak === true,
+      requireMedian20: strategy.requireMedian20 !== false
     };
     var now = Date.now();
     var ack = {
