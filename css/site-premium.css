@@ -1,0 +1,223 @@
+/* ENCRYPTOS — shared premium design system
+   Shared tokens and presentation primitives for every product surface.
+   Keep trading state, calculations and page-specific layout in their own modules. */
+:root {
+  color-scheme: dark;
+  --eq-bg: #070b10;
+  --eq-surface: #0d131a;
+  --eq-raised: #121b24;
+  --eq-hover: #192631;
+  --eq-border: rgba(149, 174, 191, .14);
+  --eq-border-strong: rgba(149, 174, 191, .24);
+  --eq-text: #edf4f7;
+  --eq-muted: #91a1ad;
+  --eq-subtle: #657581;
+  --eq-mint: #55d6a5;
+  --eq-cyan: #58c8dc;
+  --eq-violet: #9b8cff;
+  --eq-red: #fb7185;
+  --eq-amber: #f5b85b;
+  --eq-radius: 14px;
+  --eq-shadow: 0 16px 42px rgba(0, 0, 0, .28);
+
+  /* Compatibility aliases used by existing static pages. */
+  --bg-base: var(--eq-bg);
+  --bg-card: var(--eq-surface);
+  --bg-elev: var(--eq-raised);
+  --border-dim: #26323d;
+  --text-main: var(--eq-text);
+  --text-muted: var(--eq-muted);
+  --bg-950: var(--eq-bg);
+  --bg-900: var(--eq-surface);
+  --bg-850: var(--eq-raised);
+  --border-subtle: #26323d;
+  --border-strong: #374652;
+  --hairline: var(--eq-border);
+  --hairline-strong: var(--eq-border-strong);
+  --glass-bar: rgba(7, 11, 16, .9);
+  --glass-sheet: rgba(13, 19, 26, .97);
+  --txt-1: var(--eq-text);
+  --txt-2: var(--eq-muted);
+  --txt-3: var(--eq-subtle);
+  --bg0: var(--eq-bg);
+  --bg1: var(--eq-surface);
+  --bg2: var(--eq-raised);
+  --bd1: var(--eq-border);
+  --bd2: var(--eq-border-strong);
+  --tx1: var(--eq-text);
+  --tx2: var(--eq-muted);
+  --purp: var(--eq-cyan);
+  --grn: var(--eq-mint);
+  --red: var(--eq-red);
+  --amb: var(--eq-amber);
+  --cyn: var(--eq-cyan);
+
+  --sem-great: var(--eq-mint);
+  --sem-good: #4cc98a;
+  --sem-neutral: #a2adb6;
+  --sem-warn: var(--eq-amber);
+  --sem-bad: var(--eq-red);
+}
+
+html {
+  background: var(--eq-bg);
+  scrollbar-color: #34434f transparent;
+}
+
+body.eq-premium {
+  color: var(--eq-text);
+  background:
+    radial-gradient(ellipse at 14% -18%, rgba(88, 200, 220, .075), transparent 38rem),
+    radial-gradient(ellipse at 92% 0%, rgba(85, 214, 165, .045), transparent 34rem),
+    var(--eq-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  accent-color: var(--eq-mint);
+}
+
+body.eq-premium ::selection {
+  color: #05110e;
+  background: rgba(85, 214, 165, .34);
+}
+
+body.eq-premium :where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid rgba(88, 200, 220, .9);
+  outline-offset: 2px;
+}
+
+body.eq-premium :where(button, a) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.eq-premium :where(.hud-surface, .card-surface, .surface-card) {
+  background: linear-gradient(180deg, rgba(17, 26, 35, .97), rgba(11, 17, 23, .98));
+  border: 1px solid var(--eq-border);
+  border-radius: var(--eq-radius);
+  box-shadow: var(--eq-shadow);
+}
+
+body.eq-premium :where([class~="bg-terminal-900"], [class*="bg-terminal-900/"]) {
+  background-color: var(--eq-surface) !important;
+}
+body.eq-premium :where([class~="bg-terminal-850"], [class*="bg-terminal-850/"]) {
+  background-color: var(--eq-raised) !important;
+}
+body.eq-premium :where([class*="border-terminal-800"]) {
+  border-color: var(--eq-border) !important;
+}
+body.eq-premium :where([class*="border-terminal-700"]) {
+  border-color: var(--eq-border-strong) !important;
+}
+
+body.eq-premium :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  border-color: var(--eq-border-strong);
+}
+body.eq-premium :where(input, select, textarea):focus {
+  border-color: rgba(88, 200, 220, .75);
+  box-shadow: 0 0 0 3px rgba(88, 200, 220, .1);
+}
+
+body.eq-premium :where(.sem-great, .sem-good) {
+  text-shadow: 0 0 12px rgba(85, 214, 165, .12);
+}
+body.eq-premium .clean-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #34434f transparent;
+}
+body.eq-premium .clean-scroll::-webkit-scrollbar-thumb,
+body.eq-premium *::-webkit-scrollbar-thumb {
+  background: #34434f;
+  border-radius: 99px;
+}
+
+/* Desk: remove the legacy purple/green split and share the product palette. */
+body.eq-premium.mode-cockpit,
+body.eq-premium.mode-touch {
+  --bg0: var(--eq-bg);
+  --bg1: var(--eq-surface);
+  --bg2: var(--eq-raised);
+  --bd1: var(--eq-border);
+  --bd2: var(--eq-border-strong);
+  --tx1: var(--eq-text);
+  --tx2: var(--eq-muted);
+  --purp: var(--eq-cyan);
+  --grn: var(--eq-mint);
+  --red: var(--eq-red);
+  --amb: var(--eq-amber);
+  --cyn: var(--eq-cyan);
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(88, 200, 220, .07), transparent 40%),
+    radial-gradient(ellipse at 92% 18%, rgba(85, 214, 165, .04), transparent 36%),
+    var(--eq-bg);
+}
+body.eq-premium.mode-cockpit :where(.panel, .top-header, .fl-chart, .fl-ag, .eq-p, .lg-p, .fl-mid > .panel, .fl-bot > .panel) {
+  border-color: var(--eq-border);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .025);
+}
+body.eq-premium.mode-cockpit .panel {
+  background: linear-gradient(180deg, rgba(14, 21, 29, .98), rgba(9, 14, 19, .98));
+}
+body.eq-premium.mode-cockpit .top-header {
+  background: linear-gradient(105deg, rgba(88, 200, 220, .09), rgba(13, 19, 26, .97) 52%, rgba(85, 214, 165, .045));
+}
+body.eq-premium.mode-cockpit .avatar {
+  background: radial-gradient(circle at 35% 30%, rgba(88, 200, 220, .32), #091119 76%);
+  border-color: var(--eq-cyan);
+  box-shadow: 0 0 16px rgba(88, 200, 220, .17), inset 0 0 12px rgba(88, 200, 220, .08);
+}
+body.eq-premium.mode-cockpit .b-title span,
+body.eq-premium.mode-cockpit .cfg-card-title {
+  color: var(--eq-cyan);
+  text-shadow: none;
+}
+body.eq-premium.mode-cockpit .chip.on,
+body.eq-premium.mode-cockpit .cfg-tab.active {
+  color: #d8fbf1;
+  background: rgba(85, 214, 165, .13);
+  border-color: rgba(85, 214, 165, .52);
+  box-shadow: inset 0 0 0 1px rgba(85, 214, 165, .07);
+}
+body.eq-premium.mode-cockpit .chip:hover,
+body.eq-premium.mode-cockpit .gb-btn:hover,
+body.eq-premium.mode-cockpit .tf-b:hover,
+body.eq-premium.mode-cockpit .tk-c:hover {
+  border-color: rgba(88, 200, 220, .58);
+}
+body.eq-premium.mode-cockpit .c-inp:focus {
+  border-color: var(--eq-cyan);
+  box-shadow: 0 0 0 3px rgba(88, 200, 220, .1);
+}
+body.eq-premium.mode-cockpit :where(button, a, select, input):focus-visible {
+  outline-color: var(--eq-cyan);
+}
+body.eq-premium.mode-cockpit .ch-hdr,
+body.eq-premium.mode-cockpit .s-hdr {
+  background: rgba(12, 19, 26, .96);
+}
+
+/* Mobile shell shares the same color tokens without changing its navigation. */
+body.eq-premium .ios-nav {
+  background: var(--glass-bar);
+  border-color: var(--eq-border);
+}
+body.eq-premium .ios-sheet,
+body.eq-premium .menu-sheet {
+  background: var(--glass-sheet);
+  border-color: var(--eq-border-strong);
+}
+
+@media (max-width: 639px) {
+  body.eq-premium :where(.hud-surface, .card-surface, .surface-card) {
+    border-radius: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.eq-premium *,
+  body.eq-premium *::before,
+  body.eq-premium *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
