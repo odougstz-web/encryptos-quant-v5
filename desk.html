@@ -1891,7 +1891,9 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       // Only the explicit pause/activate controls may override it.
       var explicitOperationalChange=typeof extra.paused==='boolean'||typeof extra.enabled==='boolean'||typeof extra.botActive==='boolean';
       var currentOperational=readBotOperationalState(S.cfg);
-      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:(currentOperational.known?currentOperational.paused:isBotPaused(S.cfg))));
+      // The boot defaults in S.cfg are not remote confirmation. Unknown remote state must fail closed.
+      var currentOperationalKnown=currentOperational.known&&!S.botStateUnconfirmed;
+      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:(currentOperationalKnown?currentOperational.paused:true)));
       var nextCfg=Object.assign({},S.cfg,{
         paused:targetPaused,
         enabled:!targetPaused,
@@ -1967,14 +1969,12 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       nextCfg.paused=targetPaused;
       nextCfg.enabled=!targetPaused;
       nextCfg.botActive=!targetPaused;
-      // Keep the nested source used by the Cloud Worker and Paper Bot in sync.
-      // Normal preference saves preserve the confirmed state; only explicit toggles change it.
-      if(explicitOperationalChange||currentOperational.known){
-        applyBotOperationalState(nextCfg,targetPaused,{
-          source:explicitOperationalChange?'desk':(currentOperational.source||'desk'),
-          updatedAt:explicitOperationalChange?configRevisionAt:(currentOperational.updatedAt||configRevisionAt)
-        });
-      }
+      // Always maintain the shared operational envelope. Legacy configs without a state
+      // are initialized as paused during preference saves; only an explicit toggle can start them.
+      applyBotOperationalState(nextCfg,targetPaused,{
+        source:explicitOperationalChange?'desk':(currentOperationalKnown?(currentOperational.source||'desk'):'desk-safe-default'),
+        updatedAt:explicitOperationalChange?configRevisionAt:(currentOperationalKnown?(currentOperational.updatedAt||configRevisionAt):configRevisionAt)
+      });
 
       S.cfg=nextCfg;
       renderCfg();
@@ -2484,14 +2484,17 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     [mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=true;});
     try{
       var remote=await fbGetStatus('telegram_cloud_config');
-      if(!remote.ok||!remote.data||typeof remote.data!=='object'){
+      // Firebase RTDB returns HTTP 200 + JSON null for a missing node. Treat that
+      // as an uninitialized, safely-paused config so this explicit click can bootstrap it.
+      if(!remote.ok||(remote.data!==null&&(typeof remote.data!=='object'||Array.isArray(remote.data)))){
         S.botStateUnconfirmed=true;renderBotTogglePill();
         showToast('ESTADO REMOTO INDISPONÍVEL','Não alterei o Bot porque não foi possível ler sua configuração atual.','SEM ALTERAÇÃO',false);
         $id('fbVerifyLine').textContent='Não foi possível ler o estado atual do Bot. Nenhuma alteração operacional foi enviada.';
         $id('fbVerifyLine').style.color='#fbbf24';
         return false;
       }
-      var remoteOperational=readBotOperationalState(remote.data);
+      var remoteConfig=remote.data&&typeof remote.data==='object'?remote.data:{};
+      var remoteOperational=readBotOperationalState(remoteConfig);
       var currentPaused=remoteOperational.known?remoteOperational.paused:null;
       if(currentPaused===null){
         // Existing Firebase configs may predate the shared switch. Treat unknown as safely paused;
