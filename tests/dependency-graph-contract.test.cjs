@@ -27,6 +27,9 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const scriptRefs = (html) => [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)]
   .map((match) => match[1].split(/[?#]/, 1)[0]);
 
+const stylesheetRefs = (html) => [...html.matchAll(/<link\b[^>]*\bhref\s*=\s*["']([^"']+\.css(?:\?[^"']*)?)["']/gi)]
+  .map((match) => match[1].split(/[?#]/, 1)[0]);
+
 test('all local script references on the six main pages resolve and are unique', () => {
   for (const page of pages) {
     const refs = scriptRefs(read(page)).filter((src) => !/^(?:https?:)?\/\//i.test(src) && !/^(?:data:|blob:)/i.test(src));
@@ -112,4 +115,19 @@ test('the separate ESM app entry remains intact and its module dependencies exis
   ]) {
     assert.ok(fs.existsSync(path.join(root, file)), 'Retained ESM graph dependency is missing: ' + file);
   }
+});
+
+
+test('all local stylesheet references resolve and are unique', () => {
+  for (const page of pages) {
+    const refs = stylesheetRefs(read(page)).filter((src) => !/^(?:https?:)?\/\//i.test(src) && !/^(?:data:|blob:)/i.test(src));
+    assert.equal(refs.length, new Set(refs).size, page + ' must not load a local stylesheet twice');
+    for (const src of refs) {
+      const resolved = path.resolve(root, src);
+      assert.ok(resolved.startsWith(root + path.sep), page + ' stylesheet path must stay inside the repository');
+      assert.ok(fs.existsSync(resolved), page + ' points to a missing local stylesheet: ' + src);
+    }
+  }
+  assert.equal(fs.existsSync(path.join(root, 'css/backtest.css')), false);
+  assert.equal(fs.existsSync(path.join(root, 'css/backtest-legacy.css')), false);
 });
