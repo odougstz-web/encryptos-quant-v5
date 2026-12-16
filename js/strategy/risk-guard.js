@@ -458,7 +458,260 @@
 
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
-      (0, __eqDeps.showToast)('🏁 ' + pos.symbol + ' encerrado (' + reason + '): ' + (netUsd >= 0 ? '+' : '') + '$' + netUsd.toFixed(2), netUsd >= 0 ? 'success' : 'warn');
+      if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-closed', { detail: { source: 'PAPER_TERMINAL', trade: __eqDeps.state.journal[0] } }));
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', { detail: { source: 'PAPER_TERMINAL', symbol: pos.symbol } }));
+      }
+      (0, __eqDeps.showToast)('🏁 ' + pos.symbol + ' encerrado (' + reason + '): ' + (netUsd >= 0 ? '+' : '') + '
+    }
+
+    function renderTradeDetails(t) {
+      const fields = [
+        ['Origem / pipeline', t.sourceLabel + ' / ' + t.sourcePipeline],
+        ['Estratégia', t.strategy],
+        ['Signal ID', t.signalId || '—'],
+        ['Ciclo / Score', (t.signalCycle === null ? '—' : t.signalCycle) + ' / ' + (t.signalScore === null ? '—' : t.signalScore) + (t.signalScoreThreshold === null ? '' : ' (mín. ' + t.signalScoreThreshold + ')')],
+        ['OOS / trades / win rate backtest', t.signalStats ? (t.signalStats.oosNetPct === null ? '—' : pctPaper(t.signalStats.oosNetPct)) + ' / ' + (t.signalStats.totalExec === null ? '—' : t.signalStats.totalExec) + ' / ' + (t.signalStats.winRate === null ? '—' : pctPaper(t.signalStats.winRate)) : '—'],
+        ['ML / veredito neural', (t.signalMlProb === null ? '—' : pctPaper(t.signalMlProb)) + ' / ' + (t.signalNeuralVerdict || '—')],
+        ['OI / RSI / TPS', t.signalMetrics ? [t.signalMetrics.oiTrend, t.signalMetrics.rsi, t.signalMetrics.tpsJumpRatio].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
+        ['Timeframe / Alavancagem', t.tf + ' / ' + (t.leverage === null ? '—' : t.leverage + 'x')],
+        ['Stop inicial / final', moneyPaper(t.initialStop) + ' / ' + moneyPaper(t.finalStop)],
+        ['Liq 1 / Liq 2', moneyPaper(t.liq1) + ' / ' + moneyPaper(t.liq2)],
+        ['Surf', moneyPaper(t.target)],
+        ['Quantidade inicial / fechada', t.qtyInitial === null ? '—' : t.qtyInitial + ' / ' + (t.qtyClosed === null ? '—' : t.qtyClosed)],
+        ['Notional / margem', moneyPaper(t.notional) + ' / ' + moneyPaper(t.margin)],
+        ['Gross / taxas', moneyPaper(t.grossUsd) + ' / ' + moneyPaper(t.feesUsd)],
+        ['MFE / MAE', pctPaper(t.mfePct) + ' / ' + pctPaper(t.maePct)],
+        ['Parciais / break-even', String(t.partialCount) + ' / ' + (t.beLocked ? 'Sim' : 'Não')],
+        ['Telegram', t.telegramEntryStatus + (t.telegramMessageId ? ' · msg ' + t.telegramMessageId : '')],
+        ['Motivo', t.reason],
+        ['Razões do sinal', t.signalReasons.length ? t.signalReasons.join(' · ') : '—'],
+        ['Aberta em', t.openedAt ? new Date(t.openedAtMs).toLocaleString() : '—'],
+        ['Fechada em', t.closedAtMs ? new Date(t.closedAtMs).toLocaleString() : '—']
+      ];
+      return fields.map(function (field) {
+        return '<div class="flex justify-between gap-3 border-b border-terminal-800/60 py-1"><span class="text-[#8a8a95]">' +
+          escapePaperHtml(field[0]) + '</span><strong class="text-right text-[#e4e4e7]">' + escapePaperHtml(field[1]) + '</strong></div>';
+      }).join('');
+    }
+
+    function renderRiskAndPaperBot() {
+      const account = getUnifiedPaperAccountSnapshot();
+      const pnlEl = document.getElementById('riskDailyPnlDisplay');
+      const pnlPct = account.dailyPnlPct;
+      document.getElementById('navOpenPosCount').textContent = String(account.openPositions.length);
+      document.getElementById('riskEquityDisplay').textContent = moneyPaper(account.equity);
+      const calcCapitalInput = document.getElementById('calcCapital');
+      if (calcCapitalInput && document.activeElement !== calcCapitalInput) {
+        calcCapitalInput.value = Number(account.equity).toFixed(2);
+      }
+      if (pnlEl) {
+        pnlEl.textContent = 'PnL Conta Consolidada: ' + (account.dailyPnl >= 0 ? '+' : '-') +
+          moneyPaper(Math.abs(account.dailyPnl)) + ' (' + (pnlPct >= 0 ? '+' : '') + pnlPct.toFixed(2) + '%)';
+        pnlEl.className = 'text-[11px] font-semibold ' + (0, __eqDeps.signedToneText)(pnlPct, 2.0, 0.05, -0.05, -1.0);
+      }
+      const ddEl = document.getElementById('riskDrawdownStatus');
+      const guard = checkRiskGuards();
+      ddEl.textContent = guard.ok ? 'LIBERADO' : guard.reason;
+      ddEl.className = 'text-xs sm:text-sm font-bold mt-1 ' + (guard.ok ? 'sem-good' : 'sem-bad');
+      document.getElementById('riskTradesCountDisplay').textContent =
+        account.tradesToday + ' / ' + account.maxTradesPerDay;
+      document.getElementById('riskConsecLossDisplay').textContent =
+        'Stops seguidos: ' + account.consecutiveLosses + ' / ' + account.maxConsecutiveLosses;
+
+      const posBox = document.getElementById('openPositionsContainer');
+      if (posBox) {
+        posBox.innerHTML = account.openPositions.length ? account.openPositions.map(function (p) {
+          const pnl = p.pnlReady ? ((p.pnlUsd >= 0 ? '+' : '-') + moneyPaper(Math.abs(p.pnlUsd))) : 'PnL indisponível';
+          const roe = p.pnlReady && p.margin > 0 ? pctPaper((p.pnlUsd / p.margin) * 100) : '—';
+          const closeButton = '<button type="button" data-paper-account-close="' + escapePaperHtml(p.id) +
+            '" data-paper-account-source="' + p.source + '" class="px-2.5 py-1 rounded-lg badge-bad text-[10px] font-bold">Fechar</button>';
+          return '<div class="bg-terminal-950 border ' + (p.beLocked ? 'border-[#22c55e]/50' : 'border-terminal-800') +
+            ' rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">' +
+            '<div class="min-w-0"><div class="flex items-center gap-2 flex-wrap">' +
+              '<strong class="text-white">' + escapePaperHtml(p.symbol) + '</strong>' +
+              '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold ' + (p.side === 'LONG' ? 'badge-good' : 'badge-bad') + '">' + p.side + '</span>' +
+              '<span class="px-1.5 py-0.5 rounded border border-terminal-700 text-[9px] text-[#a1a1aa]">' + p.sourceLabel + '</span>' +
+              (p.leverage ? '<span class="text-[#a1a1aa]">' + p.leverage + 'x · ' + escapePaperHtml(p.tf) + '</span>' : '') +
+              (p.beLocked ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-great">🛡️ BE ATIVO</span>' : '') +
+            '</div>' +
+            '<div class="text-[10px] text-[#8a8a95] mt-1">Ent:' + moneyPaper(p.entry, 5) +
+              ' · Live:' + moneyPaper(p.mark, 5) +
+              ' · Stop:' + moneyPaper(p.stop, 5) +
+              ' · Liq1:' + moneyPaper(p.liq1, 5) +
+              ' · Surf:' + moneyPaper(p.target, 5) + '</div>' +
+            '<div class="text-[10px] text-[#8a8a95] mt-0.5">Qtd:' + (p.qtyRemaining === null ? '—' : p.qtyRemaining) +
+              ' · MFE:' + pctPaper(p.mfePct) + ' · MAE:' + pctPaper(p.maePct) +
+              ' · Parciais:' + p.partialCount + '</div></div>' +
+            '<div class="flex items-center gap-2 tabular-nums"><div class="text-right"><strong class="' +
+              (p.pnlReady ? (0, __eqDeps.signedToneText)(p.pnlUsd, 80, 1, -1, -40) : 'text-[#8a8a95]') + '">' + pnl +
+              '</strong><div class="text-[9px] text-[#8a8a95]">ROE ' + roe + '</div></div>' + closeButton + '</div></div>';
+        }).join('') : '<div class="text-xs text-[#8a8a95] bg-terminal-950 rounded-xl p-3 border border-terminal-800">Nenhuma posição aberta nos ledgers da conta.</div>';
+      }
+
+      const closed = account.closedTrades;
+      const filter = __eqDeps.state.paperJournalFilter || 'all';
+      const filtered = closed.filter(function (t) {
+        return filter === 'all' || (filter === 'radar' && t.source === 'PAPER_RADAR') ||
+          (filter === 'terminal' && t.source === 'PAPER_TERMINAL');
+      });
+      const pageSize = 8;
+      const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+      __eqDeps.state.paperJournalPage = Math.max(0, Math.min(Number(__eqDeps.state.paperJournalPage) || 0, totalPages - 1));
+      const pageStart = __eqDeps.state.paperJournalPage * pageSize;
+      const pageTrades = filtered.slice(pageStart, pageStart + pageSize);
+      const pageFrom = filtered.length ? pageStart + 1 : 0;
+      const pageTo = Math.min(filtered.length, pageStart + pageSize);
+      const netLabel = account.netClosedUsd >= 0 ? '+' + moneyPaper(account.netClosedUsd) : '-' + moneyPaper(Math.abs(account.netClosedUsd));
+      const summary = '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Conta consolidada</div><strong class="text-sm text-white">' + moneyPaper(account.equity) + '</strong><div class="text-[9px] text-[#8a8a95]">Patrimônio + aberto: ' + moneyPaper(account.totalEquity) + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Fechadas / abertas</div><strong class="text-sm text-white">' + account.closedCount + ' / ' + account.openPositions.length + '</strong><div class="text-[9px] text-[#8a8a95]">Flutuante: ' + (account.unrealizedPnl >= 0 ? '+' : '-') + moneyPaper(Math.abs(account.unrealizedPnl)) + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Win rate</div><strong class="text-sm text-white">' + account.winRate.toFixed(1) + '%</strong><div class="text-[9px] text-[#8a8a95]">' + account.wins + ' ganhos · ' + account.losses + ' perdas</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">PnL fechado</div><strong class="text-sm ' + (account.netClosedUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + netLabel + '</strong><div class="text-[9px] text-[#8a8a95]">Profit factor: ' + (Number.isFinite(account.profitFactor) ? account.profitFactor.toFixed(2) : '∞') + '</div></div>' +
+      '</div>';
+
+      const controls = '<div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-[10px]">' +
+        '<select id="eq-paper-journal-filter" class="px-2 py-1.5 rounded-lg bg-terminal-950 border border-terminal-700 text-[#e4e4e7]">' +
+          '<option value="all" ' + (filter === 'all' ? 'selected' : '') + '>Todas as origens (' + closed.length + ')</option>' +
+          '<option value="radar" ' + (filter === 'radar' ? 'selected' : '') + '>Paper Bot Radar (' + closed.filter(function (t) { return t.source === 'PAPER_RADAR'; }).length + ')</option>' +
+          '<option value="terminal" ' + (filter === 'terminal' ? 'selected' : '') + '>Paper Terminal (' + closed.filter(function (t) { return t.source === 'PAPER_TERMINAL'; }).length + ')</option>' +
+        '</select>' +
+        '<div class="flex items-center gap-2"><span class="text-[#8a8a95]">Página ' + ( __eqDeps.state.paperJournalPage + 1) + '/' + totalPages + ' · ' + pageFrom + '–' + pageTo + ' de ' + filtered.length + '</span>' +
+          '<button id="eq-paper-journal-prev" type="button" ' + (__eqDeps.state.paperJournalPage <= 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">‹</button>' +
+          '<button id="eq-paper-journal-next" type="button" ' + (__eqDeps.state.paperJournalPage >= totalPages - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">›</button></div>' +
+      '</div>';
+
+      const rows = pageTrades.map(function (t) {
+        const pnl = t.netUsd === null ? '—' : ((t.netUsd >= 0 ? '+' : '-') + moneyPaper(Math.abs(t.netUsd)));
+        const roe = t.roePct === null ? '—' : pctPaper(t.roePct);
+        const mfe = t.mfePct === null ? '—' : pctPaper(t.mfePct);
+        const mae = t.maePct === null ? '—' : pctPaper(t.maePct);
+        const when = t.closedAtMs ? new Date(t.closedAtMs).toLocaleString() : '—';
+        const detail = renderTradeDetails(t);
+        return '<tr data-paper-trade-id="' + escapePaperHtml(t.id) + '" class="border-b border-terminal-800/60">' +
+          '<td class="py-2 px-2 whitespace-nowrap text-[#a1a1aa]">' + escapePaperHtml(when) + '</td>' +
+          '<td class="py-2 px-2"><strong class="text-white">' + escapePaperHtml(t.symbol) + '</strong><div class="text-[9px] text-[#8a8a95]">' + t.sourceLabel + '</div></td>' +
+          '<td class="py-2 px-2 whitespace-nowrap">$' + (t.entry === null ? '—' : (0, __eqDeps.fmtPrice)(t.entry)) + ' → $' + (t.exit === null ? '—' : (0, __eqDeps.fmtPrice)(t.exit)) + '</td>' +
+          '<td class="py-2 px-2 min-w-[150px]"><span class="' + (t.side === 'LONG' ? 'sem-good' : 'sem-bad') + '">' + t.side + '</span><div class="text-[9px] text-[#a1a1aa]">' + escapePaperHtml(t.strategy) + ' · ' + escapePaperHtml(t.tf) + '</div><div class="text-[9px] text-[#8a8a95]">' + escapePaperHtml(t.reason) + '</div></td>' +
+          '<td class="py-2 px-2 whitespace-nowrap"><div>MFE ' + mfe + '</div><div class="text-[9px] text-[#8a8a95]">MAE ' + mae + '</div></td>' +
+          '<td class="py-2 px-2 whitespace-nowrap">' + roe + '</td>' +
+          '<td class="py-2 px-2 text-right whitespace-nowrap font-bold ' + (t.netUsd !== null && t.netUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + pnl + '</td>' +
+          '<td class="py-2 px-2"><details class="text-[10px]"><summary class="cursor-pointer text-[#a1a1aa]">Detalhes</summary><div class="min-w-[240px] py-2">' + detail + '</div></details></td>' +
+        '</tr>';
+      }).join('');
+
+      const jBox = document.getElementById('journalTableWrap');
+      if (jBox) {
+        const expandedTradeIds = new Set(Array.from(jBox.querySelectorAll('tr[data-paper-trade-id] details[open]'))
+          .map(function (details) { return details.closest('tr')?.getAttribute('data-paper-trade-id'); }).filter(Boolean));
+        jBox.innerHTML = summary + controls + (pageTrades.length
+          ? '<table class="w-full min-w-[780px] text-left font-mono text-[10px] border-collapse"><thead><tr class="border-b border-terminal-800 text-[#8a8a95]"><th class="py-2 px-2">Fechado em</th><th class="py-2 px-2">Ativo / origem</th><th class="py-2 px-2">Entrada → Saída</th><th class="py-2 px-2">Lado / Setup</th><th class="py-2 px-2">MFE / MAE</th><th class="py-2 px-2">ROE</th><th class="py-2 px-2 text-right">PnL líquido</th><th class="py-2 px-2">Dados</th></tr></thead><tbody>' + rows + '</tbody></table>'
+          : '<div class="text-xs text-[#8a8a95] bg-terminal-950 rounded-xl p-3">Nenhuma operação encerrada para este filtro.</div>');
+        jBox.querySelectorAll('tr[data-paper-trade-id]').forEach(function (row) {
+          if (!expandedTradeIds.has(row.getAttribute('data-paper-trade-id'))) return;
+          const details = row.querySelector('details');
+          if (details) details.open = true;
+        });
+      }
+      const filterEl = document.getElementById('eq-paper-journal-filter');
+      if (filterEl) filterEl.onchange = function () { __eqDeps.state.paperJournalFilter = filterEl.value || 'all'; __eqDeps.state.paperJournalPage = 0; renderRiskAndPaperBot(); };
+      const prev = document.getElementById('eq-paper-journal-prev');
+      if (prev) prev.onclick = function () { __eqDeps.state.paperJournalPage = Math.max(0, __eqDeps.state.paperJournalPage - 1); renderRiskAndPaperBot(); };
+      const next = document.getElementById('eq-paper-journal-next');
+      if (next) next.onclick = function () { __eqDeps.state.paperJournalPage += 1; renderRiskAndPaperBot(); };
+
+      document.querySelectorAll('[data-paper-account-close]').forEach(function (button) {
+        button.onclick = function () {
+          const id = button.getAttribute('data-paper-account-close');
+          const source = button.getAttribute('data-paper-account-source');
+          if (source === 'PAPER_RADAR') {
+            const api = root.EncryptosPaperTelegram;
+            const runtime = api && typeof api.getState === 'function' ? api.getState() : null;
+            const pos = runtime && Array.isArray(runtime.openPositions) ? runtime.openPositions.find(function (p) { return String(p.id) === String(id); }) : null;
+            if (!pos || !api || typeof api.closePaperPosition !== 'function') {
+              (0, __eqDeps.showToast)('Posição do Paper Bot Radar não encontrada; nenhuma alteração foi feita.', 'warn');
+              return;
+            }
+            api.closePaperPosition(id, pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
+          } else {
+            if (typeof window.closePaperPositionManual === 'function') window.closePaperPositionManual(id);
+          }
+        };
+      });
+      if (typeof window.recalcPosition === 'function') window.recalcPosition();
+    }
+
+    function syncGlobalMasterStrategyBanner() {
+      const banner = document.getElementById('globalStrategyBanner');
+      const nameEl = document.getElementById('globalStrategyName');
+      const metaEl = document.getElementById('globalStrategyMeta');
+      if (!banner || !nameEl) return;
+      const master = window.EncryptosBacktestEngine && typeof window.EncryptosBacktestEngine.getGlobalPanelStrategy === 'function'
+        ? window.EncryptosBacktestEngine.getGlobalPanelStrategy()
+        : null;
+      if (master) {
+        banner.classList.remove('hidden');
+        nameEl.textContent = master.name;
+        if (metaEl) metaEl.textContent = (master.originSymbol ? 'Origem: ' + master.originSymbol + ' • ' : '') +
+          'Surf: ' + master.riskPid + ' • Ativa no Loop & Lote';
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    root.exportUnifiedPaperAccountCsv = function () {
+      const account = getUnifiedPaperAccountSnapshot();
+      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio'];
+      const csv = function (v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; };
+      const lines = account.closedTrades.map(function (t) {
+        return [
+          t.id, t.sourceLabel, t.sourcePipeline, t.signalId, t.signalCycle, t.signalScore, t.signalScoreThreshold,
+          t.signalMlProb, t.signalStats?.oosNetPct, t.signalStats?.totalExec, t.signalStats?.winRate,
+          t.signalNeuralVerdict, t.openedAt, t.closedAt, t.symbol, t.tf, t.side, t.leverage, t.strategy,
+          t.entry, t.exit, t.initialStop, t.finalStop, t.liq1, t.liq2, t.target, t.qtyInitial,
+          t.notional, t.margin, t.grossUsd, t.feesUsd, t.netUsd, t.roePct, t.mfePct, t.maePct,
+          t.partialCount, t.reason, t.telegramEntryStatus, t.telegramMessageId,
+          t.signalMetrics?.oiTrend, t.signalMetrics?.rsi, t.signalMetrics?.tpsJumpRatio
+        ].map(csv).join(',');
+      });
+      const blob = new Blob(['\uFEFF' + [headers.map(csv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'encryptos_conta_paper_consolidada_' + Date.now() + '.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1200);
+      (0, __eqDeps.showToast)('Diário unificado exportado em CSV.', 'success');
+    };
+
+    root.getUnifiedPaperAccountSnapshot = getUnifiedPaperAccountSnapshot;
+    root.closeUnifiedPaperPosition = function (id, source) {
+      if (source === 'PAPER_RADAR') {
+        const api = root.EncryptosPaperTelegram;
+        const runtime = api && typeof api.getState === 'function' ? api.getState() : null;
+        const pos = runtime && Array.isArray(runtime.openPositions) ? runtime.openPositions.find(function (p) { return String(p.id) === String(id); }) : null;
+        if (pos && api && typeof api.closePaperPosition === 'function') return api.closePaperPosition(id, pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
+        return null;
+      }
+      const pos = __eqDeps.state.openPositions.find(function (p) { return String(p.id) === String(id); });
+      if (pos) return closePaperPosition(pos, __eqDeps.state.livePrices[pos.symbol] || pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
+      return null;
+    };
+
+    if (typeof root.addEventListener === 'function') {
+      ['eq5:paperbot-opened', 'eq5:paperbot-closed', 'eq5:paperbot-account-updated'].forEach(function (eventName) {
+        root.addEventListener(eventName, function () {
+          if (__eqDeps.state.activeTab === 'risk') renderRiskAndPaperBot();
+        });
+      });
+    }
+
+    return {
+      checkRiskGuards, fillCalculator, closePaperPosition, renderRiskAndPaperBot,
+      syncGlobalMasterStrategyBanner, getUnifiedPaperAccountSnapshot
+    };
+  };
+})(window);
+ + netUsd.toFixed(2), netUsd >= 0 ? 'success' : 'warn');
     }
 
     function renderTradeDetails(t) {
