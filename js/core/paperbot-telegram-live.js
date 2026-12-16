@@ -9,7 +9,6 @@
 
   const CFG_KEY = 'eq5_telegram_paperbot_cfg_v1';
   const STATE_KEY = 'eq5_paperbot_live_positions_v1';
-  const LEGACY_STATE_KEY = 'eq5_risk_paperbot_state_v1';
   const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
   const COST_PCT = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
 
@@ -70,14 +69,6 @@
   function saveAll() {
     safeWrite(CFG_KEY, cfg);
     safeWrite(STATE_KEY, runtime);
-    try {
-      const leg = safeRead(LEGACY_STATE_KEY, {}) || {};
-      leg.equity = Number(runtime.equity.toFixed(2));
-      leg.openPositions = runtime.openPositions;
-      leg.journal = runtime.journal.slice(0, 250);
-      leg.updatedAt = Date.now();
-      safeWrite(LEGACY_STATE_KEY, leg);
-    } catch (_) {}
     updateHeaderBadge();
   }
 
@@ -133,11 +124,15 @@
     if (dedupeKey && runtime.sentAlerts[dedupeKey] && (Date.now() - runtime.sentAlerts[dedupeKey] < 180000)) {
       return { ok: false, reason: 'deduped' };
     }
-    if (dedupeKey) runtime.sentAlerts[dedupeKey] = Date.now();
 
     const token = String(cfg.botToken).trim();
     const chatId = String(cfg.chatId).trim();
     const base = `https://api.telegram.org/bot${token}/sendMessage`;
+    const markDelivered = (data) => {
+      if (dedupeKey) runtime.sentAlerts[dedupeKey] = Date.now();
+      safeWrite(STATE_KEY, runtime);
+      return { ok: true, messageId: data?.result?.message_id || null };
+    };
 
     try {
       const r1 = await fetch(base, {
@@ -146,14 +141,15 @@
         body: JSON.stringify({ chat_id: chatId, text: htmlText, parse_mode: 'HTML', disable_web_page_preview: true })
       });
       const d1 = await r1.json().catch(() => ({}));
-      if (r1.ok && d1.ok) return { ok: true };
+      if (r1.ok && d1.ok === true) return markDelivered(d1);
     } catch (_) {}
 
     try {
       const q = `chat_id=${encodeURIComponent(chatId)}&parse_mode=HTML&disable_web_page_preview=true&text=${encodeURIComponent(htmlText)}`;
       const r2 = await fetch(`${base}?${q}`);
       const d2 = await r2.json().catch(() => ({}));
-      return { ok: Boolean(r2.ok && d2.ok) };
+      if (r2.ok && d2.ok === true) return markDelivered(d2);
+      return { ok: false, reason: d2?.description || 'telegram_rejected' };
     } catch (err) {
       return { ok: false, reason: err?.message || 'network' };
     }
@@ -291,7 +287,11 @@
       maxFavorablePct: 0,
       strategyName: String(rawOrder?.strategyName || rawOrder?.strategy?.name || options.source || 'Sincronia 6 Pilares'),
       oiTrend: Number.isFinite(Number(oiTrend)) ? Number(oiTrend) : null,
-      openedAt: Date.now()
+      openedAt: Date.now(),
+      telegramEntryStatus: cfg.notifyEntry
+        ? ((cfg.tgEnabled && cfg.botToken && cfg.chatId) ? 'pending' : 'disabled')
+        : 'disabled',
+      telegramEntrySentAt: 0
     };
 
     runtime.openPositions.unshift(pos);
@@ -307,7 +307,7 @@
 
     if (cfg.notifyEntry) {
       const oiTxt = pos.oiTrend !== null ? ` • OI_Trend: <b>${fmtSigned(pos.oiTrend, 2, '')}</b>` : '';
-      sendTelegram([
+      const message = [
         `🟢 <b>NOVA ENTRADA PAPER BOT (${pos.side} ${pos.leverage}x)</b>`,
         `🪙 Ativo: <b>${pos.symbol}</b> (${pos.tf.toUpperCase()})`,
         `📐 Molde: <i>${esc(pos.strategyName)}</i>`,
@@ -315,7 +315,24 @@
         `🛡️ Liq 1 (0x0): <code>$${fmtPrice(pos.liq1)}</code> | 🧲 Liq 2: <code>$${fmtPrice(pos.liq2)}</code>`,
         `🌊 Surf Máx: <code>$${fmtPrice(pos.target)}</code>`,
         `💼 Margem: <b>$${pos.marginUsd.toFixed(2)}</b> (Nocional $${pos.notionalInitial.toFixed(2)})${oiTxt}`
-      ].join('\n'), `OPEN_${pos.symbol}_${pos.side}`);
+      ].join('\\n');
+      sendTelegram(message, `OPEN_${pos.symbol}_${pos.side}`).then((result) => {
+        const status = result.ok ? 'sent' : (result.reason === 'disabled' ? 'disabled' : (result.reason === 'deduped' ? 'deduped' : 'failed'));
+        const livePos = runtime.openPositions.find((p) => p.id === pos.id);
+        const closedRec = runtime.journal.find((j) => j.id === pos.id);
+        if (livePos) {
+          livePos.telegramEntryStatus = status;
+          livePos.telegramEntrySentAt = result.ok ? Date.now() : 0;
+          livePos.telegramEntryMessageId = result.messageId || null;
+        }
+        if (closedRec) {
+          closedRec.telegramEntryStatus = status;
+          closedRec.telegramEntrySentAt = result.ok ? Date.now() : 0;
+          closedRec.telegramEntryMessageId = result.messageId || null;
+        }
+        saveAll();
+        renderModalBodyIfOpen();
+      });
     }
     return { ok: true, position: pos };
   }
@@ -453,6 +470,11 @@
       roePct: Number(((totalNet / Math.max(1, pos.marginUsd)) * 100).toFixed(2)),
       maxWavePct: Number((pos.maxFavorablePct || 0).toFixed(2)),
       oiTrend: pos.oiTrend,
+      openedAt: Number(pos.openedAt) || null,
+      openedSec: Number.isFinite(Number(pos.openedAt)) ? Math.floor(Number(pos.openedAt) / 1000) : null,
+      telegramEntryStatus: pos.telegramEntryStatus || 'untracked',
+      telegramEntrySentAt: Number(pos.telegramEntrySentAt) || 0,
+      telegramEntryMessageId: pos.telegramEntryMessageId || null,
       reason: reason || 'MANUAL',
       closedAt: Date.now()
     };

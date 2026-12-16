@@ -54,6 +54,8 @@
 
   var STATE = {
     activeTab: 'closed', // 'cloud' | 'paper' | 'closed'
+    closedPage: 0,
+    historyFilter: 'all',
     collapsed: false,
     syncing: false,
     cloudConfig: { paused: false, entryTf: '15m', minPhase: 'F3', leverage: 10 },
@@ -331,6 +333,7 @@
         uid: String(w.id || ('TG_OPEN_' + sym + '_' + openedSec)),
         origin: 'CLOUD_OPEN',
         originBadge: '☁️ Nuvem 24/7 (Aberta)',
+        telegramEntryStatus: String(w.telegramEntryStatus || 'untracked'),
         symbol: sym,
         side: side,
         tf: String(w.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
@@ -362,71 +365,64 @@
 
   function getLocalOpenTrades() {
     var out = [], seen = {};
-    var pLive = lsGet(KEYS.PAPER_LIVE, null);
-    var pLeg = lsGet(KEYS.PAPER_LEG, null);
-    var sources = [];
+    var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), sources = [];
     if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
       try {
-        var st = root.EncryptosPaperTelegram.getState();
-        if (st && Array.isArray(st.positions)) sources = sources.concat(st.positions);
-        else if (st && st.positions && typeof st.positions === 'object') sources = sources.concat(Object.values(st.positions));
+        var runtime = root.EncryptosPaperTelegram.getState();
+        if (runtime && Array.isArray(runtime.openPositions)) runtime.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
       } catch (_) {}
     }
-    if (pLive) {
-      if (Array.isArray(pLive.positions)) sources = sources.concat(pLive.positions);
-      else if (pLive.positions && typeof pLive.positions === 'object') sources = sources.concat(Object.values(pLive.positions));
-    }
-    if (pLeg && Array.isArray(pLeg.positions)) sources = sources.concat(pLeg.positions);
+    if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
+    if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
 
-    sources.forEach(function (p) {
+    sources.forEach(function (source) {
+      var p = source.record;
       if (!p || typeof p !== 'object') return;
       var sym = normSym(p.symbol);
       if (!sym) return;
-      var openedSec = num(p.openedSec, 0) || Math.floor(num(p.openedAt || p.ts, Date.now()) / 1000);
-      var uid = String(p.id || ('LOC_OPEN_' + sym + '_' + openedSec));
+      var openedSec = num(p.openedSec, 0) || timestampSec(p.openedAt || p.ts, Math.floor(Date.now() / 1000));
+      var uid = String(p.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : 'TERM_') + sym + '_' + openedSec));
       if (seen[uid]) return;
       seen[uid] = 1;
       var snap = getEassetsCoinSnapshot(sym);
-      var entry = num(p.entry || p.entryPrice, 0);
-      var curPx = num(p.currentPrice || p.lastPrice, 0) || num(snap && snap.price, entry);
+      var entry = num(p.entry != null ? p.entry : p.entryPrice, 0);
+      var curPx = num(p.lastPrice || p.currentPrice, 0) || num(snap && snap.price, entry);
       var lev = Math.max(1, num(p.leverage, 10));
       var side = String(p.side || 'LONG').toUpperCase();
-      var rawPct = entry > 0 && curPx > 0
-        ? (side === 'SHORT' ? (((entry - curPx) / entry) * 100) : (((curPx - entry) / entry) * 100))
-        : 0;
-      var roe = Number.isFinite(Number(p.roePct)) ? Number(p.roePct) : Number(((rawPct - ROUNDTRIP_COST * 100) * lev).toFixed(1));
+      var rawPct = entry > 0 && curPx > 0 ? (side === 'SHORT' ? ((entry - curPx) / entry * 100) : ((curPx - entry) / entry * 100)) : 0;
+      var storedRoe = Number(p.roePct);
+      var roe = Number.isFinite(storedRoe) ? storedRoe : Number(((rawPct - ROUNDTRIP_COST * 100) * lev).toFixed(1));
+      var isTg = source.ledger === 'paper-telegram';
       out.push({
-        uid: uid,
-        rawLocalId: p.id || sym,
-        origin: 'LOCAL_OPEN',
-        originBadge: '🛡️ Simulador Local (Aberta)',
-        symbol: sym,
-        side: side,
-        tf: String(p.tf || '15m').toLowerCase(),
-        subBotId: String(p.subBotId || 'LOC'),
-        setupTag: String(p.strategyName || p.setupTag || 'Paper Bot Local'),
-        leverage: lev,
-        entry: entry,
-        exit: curPx,
-        stop: num(p.stop || p.stopPrice, 0),
-        liq1: num(p.liq1, 0),
-        target: num(p.target, 0),
-        mfePct: Number(Math.max(num(p.mfePct || p.maxFavorablePct, 0), rawPct).toFixed(2)),
+        uid: uid, rawLocalId: p.id || sym, ledger: source.ledger, origin: 'LOCAL_OPEN',
+        originBadge: isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local',
+        telegramEntryStatus: isTg ? String(p.telegramEntryStatus || 'untracked') : 'not_applicable',
+        symbol: sym, side: side, tf: String(p.tf || '15m').toLowerCase(),
+        subBotId: String(p.subBotId || (isTg ? 'PTG' : 'LOC')),
+        setupTag: String(p.strategyName || p.viaLabel || p.setupTag || 'Paper Bot Local'),
+        leverage: lev, entry: entry, exit: curPx,
+        stop: num(p.stop || p.activeStop || p.stopPrice, 0),
+        liq1: num(p.liq1 || p.target1 || p.partialPrice, 0),
+        target: num(p.target || p.target2 || p.surfTarget || p.targetPrice, 0),
+        mfePct: Number(Math.max(num(p.mfePct || p.maxFavorablePct || p.maxWavePct, 0), rawPct).toFixed(2)),
         maePct: Number(Math.max(num(p.maePct || p.maxAdversePct, 0), rawPct < 0 ? Math.abs(rawPct) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)),
-        netPct: Number((roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(p),
-        beLocked: Boolean(p.beLocked || p.beMoved),
-        partialTaken: Boolean(p.partialTaken || p.liq1Hit),
-        openedSec: openedSec,
-        closedSec: 0,
-        reason: p.beLocked || p.beMoved ? '🛡️ TRAVADO NO 0x0' : '🌊 POSIÇÃO LOCAL ATIVA',
-        vec16: isVec16(p.vec16) ? p.vec16 : null,
-        vec8: null,
-        isOpen: true
+        roePct: Number(roe.toFixed(1)), netPct: Number((roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(p), beLocked: Boolean(p.beLocked || p.beMoved || p.hitLiq1),
+        partialTaken: Boolean(p.partialTaken || p.liq1Hit || p.hitLiq1),
+        openedSec: openedSec, closedSec: 0,
+        reason: p.vacuumWarned || p.vacWarned ? '⚠️ VÁCUO / STOP APERTADO' : (p.beLocked || p.beMoved || p.hitLiq1 ? '🛡️ TRAVADO NO 0x0' : '🌊 POSIÇÃO LOCAL ATIVA'),
+        vec16: isVec16(p.vec16) ? p.vec16 : null, vec8: Array.isArray(p.vec8) ? p.vec8 : null, isOpen: true
       });
     });
     return out.sort(function (a, b) { return b.openedSec - a.openedSec; });
+  }
+
+  function timestampSec(value, fallback) {
+    if (value === null || value === undefined || value === '') return fallback || 0;
+    var n = Number(value);
+    if (Number.isFinite(n) && n > 0) return n > 100000000000 ? Math.floor(n / 1000) : Math.floor(n);
+    var parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : (fallback || 0);
   }
 
   function getClosedTradesUnified() {
@@ -437,89 +433,63 @@
     tgHist.forEach(function (h) {
       if (!h || !h.symbol) return;
       var sym = normSym(h.symbol);
-      var openedSec = num(h.openedSec, 0) || Math.floor((num(h.closedAt, Date.now()) - 900000) / 1000);
+      var openedSec = timestampSec(h.openedSec || h.openedAt, timestampSec(h.closedAt, Math.floor(Date.now() / 1000)) - 900);
       var uid = String(h.id || ('TG_' + sym + '_' + openedSec));
       if (seen[uid] || delMap[uid]) return;
       seen[uid] = 1;
-      var lev = Math.max(1, num(h.leverage, 10));
-      var roe = num(h.roePct, 0);
+      var lev = Math.max(1, num(h.leverage, 10)), roe = num(h.roePct, 0);
       out.push({
-        uid: uid,
-        origin: 'CLOUD_CLOSED',
-        originBadge: '☁️ Bot Nuvem 24/7',
-        symbol: sym,
-        side: String(h.side || 'LONG').toUpperCase(),
+        uid: uid, origin: 'CLOUD_CLOSED', originBadge: '☁️ Nuvem 24/7 · Telegram',
+        telegramEntryStatus: String(h.telegramEntryStatus || 'untracked'),
+        symbol: sym, side: String(h.side || 'LONG').toUpperCase(),
         tf: String(h.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
         subBotId: String(h.subBotId || extractSubBotTag(h.setupTag) || 'G8'),
-        setupTag: String(h.setupTag || 'Engine MTF Nuvem'),
-        leverage: lev,
-        entry: num(h.entry, 0),
-        exit: num(h.exit, 0),
-        stop: num(h.stop, 0),
-        liq1: num(h.liq1, 0),
-        target: num(h.target, 0),
+        setupTag: String(h.setupTag || 'Engine MTF Nuvem'), leverage: lev,
+        entry: num(h.entry, 0), exit: num(h.exit, 0), stop: num(h.stop, 0),
+        liq1: num(h.liq1, 0), target: num(h.target, 0),
         mfePct: Number(num(h.mfePct, Math.max(0, roe / lev)).toFixed(2)),
         maePct: Number(num(h.maePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)),
-        netPct: Number(num(h.netPct, roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(h),
-        beLocked: Boolean(h.beLocked),
-        partialTaken: Boolean(h.partialTaken),
-        openedSec: openedSec,
-        closedSec: Math.floor(num(h.closedAt, Date.now()) / 1000),
+        roePct: Number(roe.toFixed(1)), netPct: Number(num(h.netPct, roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(h), beLocked: Boolean(h.beLocked), partialTaken: Boolean(h.partialTaken),
+        openedSec: openedSec, closedSec: timestampSec(h.closedSec || h.closedAt, 0),
         reason: String(h.reason || (roe >= 0 ? 'TAKE PROFIT / SURF' : 'STOP LOSS')),
-        vec16: isVec16(h.vec16) ? h.vec16 : null,
-        vec8: Array.isArray(h.vec8) ? h.vec8 : null,
-        isOpen: false
+        vec16: isVec16(h.vec16) ? h.vec16 : null, vec8: Array.isArray(h.vec8) ? h.vec8 : null, isOpen: false
       });
     });
 
-    var pLive = lsGet(KEYS.PAPER_LIVE, null);
-    var pLeg = lsGet(KEYS.PAPER_LEG, null);
-    var journals = [];
-    if (Array.isArray(pLive && pLive.journal)) journals = journals.concat(pLive.journal);
-    if (Array.isArray(pLeg && pLeg.journal)) journals = journals.concat(pLeg.journal);
+    var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), localSources = [];
+    if (Array.isArray(pLive && pLive.journal)) pLive.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
+    if (Array.isArray(pLeg && pLeg.journal)) pLeg.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
 
-    journals.forEach(function (j) {
+    localSources.forEach(function (source) {
+      var j = source.record;
       if (!j || !j.symbol) return;
-      var sym = normSym(j.symbol);
-      var openedSec = Math.floor(num(j.openedAt || j.closedAt, Date.now()) / 1000);
-      var uid = String(j.id || ('PB_' + sym + '_' + openedSec));
+      var sym = normSym(j.symbol), openedSec = timestampSec(j.openedSec || j.openedAt, timestampSec(j.closedAt, Math.floor(Date.now() / 1000)));
+      var uid = String(j.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : 'TERM_') + sym + '_' + openedSec));
       if (seen[uid] || delMap[uid]) return;
       seen[uid] = 1;
-      var lev = Math.max(1, num(j.leverage, 10));
-      var roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
+      var lev = Math.max(1, num(j.leverage, 10)), roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
+      var isTg = source.ledger === 'paper-telegram';
       out.push({
-        uid: uid,
-        origin: 'LOCAL_CLOSED',
-        originBadge: '🛡️ Simulador Local',
-        symbol: sym,
-        side: String(j.side || 'LONG').toUpperCase(),
-        tf: String(j.tf || '15m').toLowerCase(),
-        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName) || 'LOC'),
-        setupTag: String(j.strategyName || j.setupTag || 'Paper Trade Local'),
-        leverage: lev,
-        entry: num(j.entry || j.entryPrice, 0),
-        exit: num(j.exit || j.exitPrice, 0),
-        stop: num(j.stop || j.stopPrice, 0),
-        liq1: num(j.liq1, 0),
-        target: num(j.target, 0),
-        mfePct: Number(num(j.mfePct != null ? j.mfePct : j.maxFavorablePct, Math.max(0, roe / lev)).toFixed(2)),
+        uid: uid, ledger: source.ledger, origin: 'LOCAL_CLOSED',
+        originBadge: isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local',
+        telegramEntryStatus: isTg ? String(j.telegramEntryStatus || 'untracked') : 'not_applicable',
+        symbol: sym, side: String(j.side || 'LONG').toUpperCase(), tf: String(j.tf || '15m').toLowerCase(),
+        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName || j.viaLabel) || (isTg ? 'PTG' : 'LOC')),
+        setupTag: String(j.strategyName || j.viaLabel || j.setupTag || 'Paper Trade Local'), leverage: lev,
+        entry: num(j.entry || j.entryPrice, 0), exit: num(j.exit || j.exitPrice, 0),
+        stop: num(j.stop || j.stopPrice || j.activeStop, 0), liq1: num(j.liq1 || j.target1, 0),
+        target: num(j.target || j.target2 || j.surfTarget, 0),
+        mfePct: Number(num(j.mfePct != null ? j.mfePct : (j.maxFavorablePct != null ? j.maxFavorablePct : j.maxWavePct), Math.max(0, roe / lev)).toFixed(2)),
         maePct: Number(num(j.maePct != null ? j.maePct : j.maxAdversePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)),
-        netPct: Number((roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(j),
-        beLocked: Boolean(j.beLocked),
-        partialTaken: Boolean(j.partialTaken),
-        openedSec: openedSec,
-        closedSec: Math.floor(num(j.closedAt || Date.now()) / 1000),
+        roePct: Number(roe.toFixed(1)), netPct: Number(num(j.netPct, roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(j), beLocked: Boolean(j.beLocked || j.beMoved || j.hitLiq1),
+        partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1), openedSec: openedSec,
+        closedSec: timestampSec(j.closedSec || j.closedAt, 0),
         reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF LOCAL' : 'STOP LOSS LOCAL')),
-        vec16: isVec16(j.vec16) ? j.vec16 : null,
-        vec8: null,
-        isOpen: false
+        vec16: isVec16(j.vec16) ? j.vec16 : null, vec8: Array.isArray(j.vec8) ? j.vec8 : null, isOpen: false
       });
     });
-
     return out.sort(function (a, b) { return (b.closedSec || b.openedSec) - (a.closedSec || a.openedSec); });
   }
 
@@ -1164,17 +1134,24 @@
       await fbReq('telegram_cloud_config', 'PATCH', { remoteCloseSymbols: curList, updatedAt: Date.now() });
       toast('📡 Comando de fechamento enviado para ' + trade.symbol + ' na nuvem!', 'warn');
       setTimeout(function () { syncAllCloudAndLocal(false); }, 3500);
-    } else if (trade.origin === 'LOCAL_OPEN') {
-      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.closePaperPosition === 'function') {
-        try { root.EncryptosPaperTelegram.closePaperPosition(trade.rawLocalId || trade.symbol, 'FECHADO PELO USUÁRIO'); } catch (_) {}
-      }
-      var pLive = lsGet(KEYS.PAPER_LIVE, null);
-      if (pLive && Array.isArray(pLive.positions)) {
-        pLive.positions = pLive.positions.filter(function (p) { return normSym(p && p.symbol) !== trade.symbol; });
-        lsSet(KEYS.PAPER_LIVE, pLive);
+      return;
+    }
+    if (trade.origin === 'LOCAL_OPEN') {
+      if (trade.ledger === 'paper-telegram') {
+        if (!root.EncryptosPaperTelegram || typeof root.EncryptosPaperTelegram.closePaperPosition !== 'function') {
+          toast('Paper Bot Telegram ainda não carregou; posição mantida aberta.', 'warn');
+          return;
+        }
+        root.EncryptosPaperTelegram.closePaperPosition(trade.rawLocalId || trade.symbol, trade.exit, 'FECHADO PELO USUÁRIO');
+      } else if (trade.ledger === 'terminal-paper') {
+        if (typeof root.closePaperPositionManual !== 'function') {
+          toast('Paper Terminal ainda não carregou; posição mantida aberta.', 'warn');
+          return;
+        }
+        root.closePaperPositionManual(trade.rawLocalId || trade.symbol);
       }
       renderWidget();
-      toast('🛡️ Posição local ' + trade.symbol + ' encerrada!', 'ok');
+      toast('🛡️ Posição ' + trade.symbol + ' encaminhada ao ledger correto para fechamento.', 'ok');
     }
   }
 
@@ -1644,41 +1621,43 @@
    * 7. RENDERIZAÇÃO DO CARD ESCADA 0-4 (FIEL AO PRINT 2 + LINHAS CLICÁVEIS)
    * ========================================================================= */
   function renderTradeRowHtml(t) {
-    var roeCls = t.roePct >= 20 ? 'sem-great' : (t.roePct > 0 ? 'sem-good' : (t.roePct < 0 ? 'sem-bad' : 'sem-neutral'));
-    var icon = t.isOpen ? '🌊' : (/DESK/i.test(t.reason) ? '🎛️' : (/RESET/i.test(t.reason) ? '⚠️' : (t.roePct > 0 ? '🟢' : '🔴')));
+    var roe = Number(t.roePct), mfe = Number(t.mfePct);
+    var roeCls = roe >= 20 ? 'sem-great' : (roe > 0 ? 'sem-good' : (roe < 0 ? 'sem-bad' : 'sem-neutral'));
+    var icon = t.isOpen ? '🌊' : (/DESK/i.test(t.reason) ? '🎛️' : (/RESET/i.test(t.reason) ? '⚠️' : (roe > 0 ? '🟢' : '🔴')));
     var cur = STATE.curation.approvedById && STATE.curation.approvedById[t.uid];
     var curBadge = cur ? '<span class="px-1.5 py-0.5 rounded badge-great text-[9px] font-extrabold">' + esc(cur.status) + '</span>' : '';
-
+    var tgStatus = String(t.telegramEntryStatus || 'untracked');
+    var tgLabels = {
+      sent: ['TG ENVIADO', 'badge-great'], failed: ['TG FALHOU', 'badge-bad'],
+      disabled: ['TG DESATIVADO', 'badge-neutral'], deduped: ['TG DUPLICADO', 'badge-warn'],
+      pending: ['TG PENDENTE', 'badge-warn'], not_applicable: ['SEM TELEGRAM', 'badge-neutral'],
+      untracked: ['TG NÃO RASTREADO', 'badge-neutral']
+    };
+    var tgMeta = tgLabels[tgStatus] || tgLabels.untracked;
+    var originBadge = '<span class="px-1.5 py-0.5 rounded border border-[#32323b] bg-[#141418] text-[#b7c0cc] text-[9px] font-bold">' + esc(t.originBadge || 'Origem não identificada') + '</span>';
+    var tgBadge = '<span class="px-1.5 py-0.5 rounded ' + tgMeta[1] + ' text-[9px] font-extrabold">' + tgMeta[0] + '</span>';
     var ladderBar = t.isOpen
       ? '<div class="flex items-center gap-1 mt-1.5">' +
-          [0, 1, 2, 3, 4].map(function (st) {
-            var on = t.ladderStep >= st;
-            return '<div class="h-1 flex-1 rounded-full ' + (on ? 'bg-[#00ff88]' : 'bg-[#23232b]') + '"></div>';
-          }).join('') +
+          [0, 1, 2, 3, 4].map(function (st) { return '<div class="h-1 flex-1 rounded-full ' + (t.ladderStep >= st ? 'bg-[#00ff88]' : 'bg-[#23232b]') + '"></div>'; }).join('') +
           '<span class="text-[9.5px] text-[#8a8a95] ml-1">Escada ' + t.ladderStep + '/4 · Ent $' + fmtPx(t.entry) + '</span>' +
-        '</div>'
-      : '';
-
+        '</div>' : '';
     var closeBtn = t.isOpen
       ? '<button type="button" data-tgp-close-pos="' + esc(t.uid) + '" class="px-2 py-0.5 rounded-lg bg-[#1c1c24] hover:bg-[#ff1e42] text-[#d4d4d8] hover:text-white border border-[#32323b] text-[9.5px] font-extrabold">✕ Fechar</button>'
       : '';
-
     return '<div data-tgp-open-forensic="' + esc(t.uid) + '" class="group cursor-pointer rounded-xl bg-[#070709] hover:bg-[#111116] border border-[#22222a] hover:border-[#3b3b48] px-3 py-2.5 transition">' +
       '<div class="flex items-center justify-between gap-2 flex-wrap">' +
         '<div class="flex items-center gap-1.5 min-w-0 flex-wrap text-[11px]">' +
           '<strong class="text-white font-extrabold group-hover:underline">' + esc(t.symbol) + '</strong>' +
-          '<span class="text-[#8a8a95]">' + esc(t.side) + ' • ' + esc(t.subBotId) + '</span>' +
-          '<span>' + icon + '</span>' +
+          '<span class="text-[#8a8a95]">' + esc(t.side) + ' • ' + esc(t.subBotId) + '</span><span>' + icon + '</span>' +
           '<span class="text-[#d4d4d8] truncate max-w-[190px] sm:max-w-[320px]">' + esc(t.reason) + '</span>' +
-          curBadge +
         '</div>' +
         '<div class="flex items-center gap-2 tabular-nums text-[11px]">' +
-          '<span class="text-[#8a8a95]">MFE +' + t.mfePct.toFixed(1) + '%</span>' +
-          '<strong class="' + roeCls + '">' + fmtSigned(t.roePct, 1, '% ROE') + '</strong>' +
-          '<span class="px-1.5 py-0.5 rounded-md bg-[#141418] border border-[#2e2e38] text-[9.5px] text-[#a1a1aa] group-hover:text-white font-bold">🔬 Análise</span>' +
-          closeBtn +
+          '<span class="text-[#8a8a95]">MFE +' + (Number.isFinite(mfe) ? mfe.toFixed(1) : '0.0') + '%</span>' +
+          '<strong class="' + roeCls + '">' + fmtSigned(Number.isFinite(roe) ? roe : 0, 1, '% ROE') + '</strong>' + closeBtn +
         '</div>' +
       '</div>' +
+      '<div class="flex flex-wrap gap-1.5 mt-1">' + originBadge + tgBadge + curBadge + '</div>' +
+      '<div class="mt-1 text-right"><span class="px-1.5 py-0.5 rounded-md bg-[#141418] border border-[#2e2e38] text-[9.5px] text-[#a1a1aa] font-bold">🔬 Análise</span></div>' +
       ladderBar +
     '</div>';
   }
@@ -1691,22 +1670,51 @@
     var localOpen = getLocalOpenTrades();
     var closedAll = getClosedTradesUnified();
     var paused = Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
+    var cloudEnabled = STATE.cloudConfig.enabled !== false && STATE.cloudConfig.botActive !== false && !paused;
     var entryTf = String((STATE.cloudConfig && STATE.cloudConfig.entryTf) || '5m');
     var minPhase = String((STATE.cloudConfig && STATE.cloudConfig.minPhase) || 'F3');
     var btcPill = (typeof document !== 'undefined' && document.getElementById('btc-regime-pill') && document.getElementById('btc-regime-pill').textContent) || 'Mercado lateral';
 
+    var historyFiltered = closedAll.filter(function (t) {
+      if (STATE.historyFilter === 'telegram') return t.telegramEntryStatus === 'sent';
+      if (STATE.historyFilter === 'cloud') return t.origin === 'CLOUD_CLOSED';
+      if (STATE.historyFilter === 'local') return t.origin === 'LOCAL_CLOSED';
+      return true;
+    });
+    var pageSize = 8;
+    var totalPages = Math.max(1, Math.ceil(historyFiltered.length / pageSize));
+    STATE.closedPage = Math.max(0, Math.min(Number(STATE.closedPage) || 0, totalPages - 1));
     var activeList = STATE.activeTab === 'cloud'
       ? cloudOpen
-      : (STATE.activeTab === 'paper' ? localOpen : closedAll.slice(0, 25));
-
+      : (STATE.activeTab === 'paper' ? localOpen : historyFiltered.slice(STATE.closedPage * pageSize, (STATE.closedPage + 1) * pageSize));
     var rowsHtml = activeList.length
       ? activeList.map(renderTradeRowHtml).join('')
       : '<div class="rounded-xl bg-[#070709] border border-[#22222a] p-4 text-center text-[11px] text-[#8a8a95]">' +
-          (STATE.activeTab === 'cloud'
-            ? 'Nenhuma posição aberta na Nuvem 24/7 neste instante.'
-            : (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta no Simulador Local agora.' : 'Nenhum trade fechado registrado ainda.')) +
+          (STATE.activeTab === 'cloud' ? 'Nenhuma posição aberta na Nuvem 24/7 neste instante.' :
+            (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta nos simuladores locais agora.' : 'Nenhum resultado para este filtro.')) +
         '</div>';
-
+    var historyControls = '';
+    if (STATE.activeTab === 'closed') {
+      var cloudCount = closedAll.filter(function (t) { return t.origin === 'CLOUD_CLOSED'; }).length;
+      var localCount = closedAll.filter(function (t) { return t.origin === 'LOCAL_CLOSED'; }).length;
+      var telegramCount = closedAll.filter(function (t) { return t.telegramEntryStatus === 'sent'; }).length;
+      var from = historyFiltered.length ? STATE.closedPage * pageSize + 1 : 0;
+      var to = Math.min(historyFiltered.length, (STATE.closedPage + 1) * pageSize);
+      historyControls =
+        '<div class="flex flex-wrap items-center justify-between gap-2 text-[10px]">' +
+          '<select id="eq-tgp-history-filter" class="px-2 py-1.5 rounded-lg bg-[#141418] border border-[#32323b] text-[#e4e4e7]">' +
+            '<option value="all" ' + (STATE.historyFilter === 'all' ? 'selected' : '') + '>Todos (' + closedAll.length + ')</option>' +
+            '<option value="telegram" ' + (STATE.historyFilter === 'telegram' ? 'selected' : '') + '>TG enviado (' + telegramCount + ')</option>' +
+            '<option value="cloud" ' + (STATE.historyFilter === 'cloud' ? 'selected' : '') + '>Nuvem (' + cloudCount + ')</option>' +
+            '<option value="local" ' + (STATE.historyFilter === 'local' ? 'selected' : '') + '>Locais (' + localCount + ')</option>' +
+          '</select>' +
+          '<div class="flex items-center gap-2">' +
+            '<span class="text-[#8a8a95]">Página ' + (STATE.closedPage + 1) + '/' + totalPages + ' · ' + from + '–' + to + ' de ' + historyFiltered.length + '</span>' +
+            '<button id="eq-tgp-history-prev" type="button" ' + (STATE.closedPage <= 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-[#32323b] bg-[#141418] text-[#e4e4e7] disabled:opacity-30">‹</button>' +
+            '<button id="eq-tgp-history-next" type="button" ' + (STATE.closedPage >= totalPages - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-[#32323b] bg-[#141418] text-[#e4e4e7] disabled:opacity-30">›</button>' +
+          '</div>' +
+        '</div>';
+    }
     var tabCls = function (tKey) {
       return STATE.activeTab === tKey
         ? 'px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-[11px]'
@@ -1719,8 +1727,8 @@
           '<div class="space-y-1">' +
             '<div class="flex items-center gap-2 flex-wrap">' +
               '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 Paper Bot &amp; Bot Telegram 24/7 (Escada 0-4)</strong>' +
-              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (paused ? 'badge-warn' : 'badge-great') + '">' +
-                (paused ? '🟠 BOT TG: PAUSADO' : '🟢 BOT TG: TRUE') +
+              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (cloudEnabled ? 'badge-great' : 'badge-warn') + '">' +
+                (cloudEnabled ? '☁️ NUVEM: ATIVA' : (paused ? '☁️ NUVEM: PAUSADA' : '☁️ NUVEM: DESLIGADA')) +
               '</span>' +
             '</div>' +
             '<div class="text-[10.5px] text-[#8a8a95]">' +
@@ -1750,7 +1758,8 @@
                 (STATE.activeTab === 'paper' ? '✕ Zerar Local' : '✕ Zerar Nuvem') +
               '</button>' +
             '</div>' +
-            '<div class="space-y-1.5 max-h-[340px] overflow-y-auto clean-scroll pr-0.5">' + rowsHtml + '</div>' +
+            historyControls +
+            '<div class="space-y-1.5 max-h-[480px] overflow-y-auto clean-scroll pr-0.5">' + rowsHtml + '</div>' +
           '</div>'
         )) +
       '</section>';
@@ -1762,7 +1771,10 @@
 
     var tCloud = document.getElementById('eq-tgp-tab-cloud'); if (tCloud) tCloud.onclick = function () { STATE.activeTab = 'cloud'; renderWidget(); };
     var tPaper = document.getElementById('eq-tgp-tab-paper'); if (tPaper) tPaper.onclick = function () { STATE.activeTab = 'paper'; renderWidget(); };
-    var tClosed = document.getElementById('eq-tgp-tab-closed'); if (tClosed) tClosed.onclick = function () { STATE.activeTab = 'closed'; renderWidget(); };
+    var tClosed = document.getElementById('eq-tgp-tab-closed'); if (tClosed) tClosed.onclick = function () { STATE.activeTab = 'closed'; STATE.closedPage = 0; renderWidget(); };
+    var historyFilter = document.getElementById('eq-tgp-history-filter'); if (historyFilter) historyFilter.onchange = function () { STATE.historyFilter = historyFilter.value || 'all'; STATE.closedPage = 0; renderWidget(); };
+    var historyPrev = document.getElementById('eq-tgp-history-prev'); if (historyPrev) historyPrev.onclick = function () { STATE.closedPage = Math.max(0, STATE.closedPage - 1); renderWidget(); };
+    var historyNext = document.getElementById('eq-tgp-history-next'); if (historyNext) historyNext.onclick = function () { STATE.closedPage += 1; renderWidget(); };
     var bZero = document.getElementById('eq-tgp-btn-zero'); if (bZero) bZero.onclick = askZeroAction;
 
     var allMap = {};
