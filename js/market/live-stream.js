@@ -80,7 +80,12 @@ function tickPaperBotPrice(sym, price) {
           if (pos.target2 > 0 && price <= pos.target2) { (0, __eqDeps.closePaperPosition)(pos, pos.target2, 'Alvo Surf Máx'); }
         }
       }
-      if (touched && __eqDeps.state.activeTab === 'risk') (0, __eqDeps.renderRiskAndPaperBot)();
+      if (touched) {
+        if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+          root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', { detail: { source: 'PAPER_TERMINAL', symbol: sym, price: price } }));
+        }
+        if (__eqDeps.state.activeTab === 'risk') (0, __eqDeps.renderRiskAndPaperBot)();
+      }
     }
 
 function connectLiveWebSocket() {
