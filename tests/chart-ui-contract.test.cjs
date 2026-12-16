@@ -217,7 +217,7 @@ test('Safari mobile entry points share the native mobile shell without redirecti
   }
 
   for (const page of ['index.html', 'chart.html', 'desk.html', 'backtest.html', 'signals-db.html']) {
-    assert.match(read(page), /mobile-shell-redirect\\.js/);
+    assert.ok(read(page).includes('mobile-shell-redirect.js'));
   }
   const shell = read('mobile.html');
   assert.match(shell, /urlParams\.has\('symbol'\) \|\| urlParams\.has\('tf'\)/);
