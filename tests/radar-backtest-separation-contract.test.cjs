@@ -100,3 +100,48 @@ test('Paper Bot account events refresh the complete Radar/Paper widget, not only
   assert.match(source, /eq5:paperbot-opened/);
   assert.match(source, /eq5:paperbot-closed/);
 });
+
+
+test('Paper Terminal widget reads the current in-memory open and closed ledgers before localStorage fallbacks', () => {
+  const source = read('js/ui/backtest-telegram-paper.js');
+  const terminalState = {
+    openPositions: [{
+      id: 'TERMINAL-LIVE-1', symbol: 'ETHUSDT', side: 'LONG', tf: '5m',
+      entry: 100, lastPrice: 104, activeStop: 101, target1: 103, target2: 110,
+      initialQty: 2, remQty: 1.5, leverage: 2, openedAt: new Date().toISOString(),
+      maxFavorablePct: 4, maxAdversePct: 0.2, partials: []
+    }],
+    journal: [{
+      id: 'TERMINAL-CLOSED-LIVE-1', symbol: 'SOLUSDT', side: 'LONG', tf: '15m',
+      entry: 20, exitPrice: 22, qty: 2, leverage: 2, netUsd: 3.5,
+      roePct: 35, reason: 'TAKE PROFIT', closedAt: new Date().toISOString()
+    }]
+  };
+  const sandbox = {
+    __EQ_TERMINAL_STATE__: terminalState,
+    localStorage: { getItem() { return null; }, setItem() {} }
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(source, sandbox, { filename: 'js/ui/backtest-telegram-paper.js' });
+  const api = sandbox.EncryptosBacktestTelegramPaper;
+  const opened = api.getLocalOpenTrades();
+  const closed = api.getClosedTradesUnified();
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].uid, 'TERMINAL-LIVE-1');
+  assert.equal(opened[0].origin, 'LOCAL_OPEN');
+  assert.equal(opened[0].exit, 104);
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0].uid, 'TERMINAL-CLOSED-LIVE-1');
+  assert.equal(closed[0].origin, 'LOCAL_CLOSED');
+});
+
+test('Terminal lifecycle publishes the same account events consumed by the Paper Trade widget', () => {
+  const openSource = read('js/ui/trade-panel.js');
+  const closeSource = read('js/strategy/risk-guard.js');
+  const liveSource = read('js/market/live-stream.js');
+  assert.match(openSource, /eq5:paperbot-opened/);
+  assert.match(openSource, /eq5:paperbot-account-updated/);
+  assert.match(closeSource, /eq5:paperbot-closed/);
+  assert.match(closeSource, /eq5:paperbot-account-updated/);
+  assert.match(liveSource, /source: 'PAPER_TERMINAL', symbol: sym, price: price/);
+});

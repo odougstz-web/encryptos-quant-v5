@@ -458,7 +458,11 @@
 
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
-      (0, __eqDeps.showToast)('🏁 ' + pos.symbol + ' encerrado (' + reason + '): ' + (netUsd >= 0 ? '+' : '') + '$' + netUsd.toFixed(2), netUsd >= 0 ? 'success' : 'warn');
+      if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-closed', { detail: { source: 'PAPER_TERMINAL', trade: __eqDeps.state.journal[0] } }));
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', { detail: { source: 'PAPER_TERMINAL', symbol: pos.symbol } }));
+      }
+      (0, __eqDeps.showToast)('🏁 ' + pos.symbol + ' encerrado (' + reason + '): ' + (netUsd >= 0 ? '+' : '') + String.fromCharCode(36) + netUsd.toFixed(2), netUsd >= 0 ? 'success' : 'warn');
     }
 
     function renderTradeDetails(t) {
