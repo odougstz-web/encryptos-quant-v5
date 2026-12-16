@@ -366,6 +366,7 @@
   function getLocalOpenTrades() {
     var out = [], seen = {};
     var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), sources = [];
+    var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
     if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
       try {
         var runtime = root.EncryptosPaperTelegram.getState();
@@ -373,6 +374,10 @@
       } catch (_) {}
     }
     if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
+    // Use the live terminal state first; localStorage is only the persistence fallback.
+    if (terminalState && Array.isArray(terminalState.openPositions)) {
+      terminalState.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
+    }
     var telegramKnownIds = {};
     if (pLive) {
       (Array.isArray(pLive.openPositions) ? pLive.openPositions : []).concat(Array.isArray(pLive.journal) ? pLive.journal : []).forEach(function (p) {
@@ -467,7 +472,15 @@
     });
 
     var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), localSources = [];
+    var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
+    var radarRuntime = null;
+    if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
+      try { radarRuntime = root.EncryptosPaperTelegram.getState() || null; } catch (_) {}
+    }
+    // Live in-memory ledgers take precedence; persistent copies are retained as fallback and deduped by trade ID.
+    if (Array.isArray(radarRuntime && radarRuntime.journal)) radarRuntime.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
     if (Array.isArray(pLive && pLive.journal)) pLive.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
+    if (Array.isArray(terminalState && terminalState.journal)) terminalState.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
     if (Array.isArray(pLeg && pLeg.journal)) pLeg.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
 
     localSources.forEach(function (source) {
