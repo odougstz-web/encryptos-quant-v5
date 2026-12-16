@@ -2251,6 +2251,9 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   }
   function configSnapshotLabel(snapshot){
     if(!snapshot||typeof snapshot!=='object')return 'parâmetros não informados';
+    if(Array.isArray(snapshot.enabledBots)){
+      return 'Bots '+(snapshot.enabledBots.length?snapshot.enabledBots.join(','):'nenhum')+' · Alpha '+(snapshot.onlyBinanceAlpha?'ON':'OFF');
+    }
     var lev=Number(snapshot.maxLeverage)||0,risk=Number(snapshot.riskPerTradePct)||0;
     var stop=String(snapshot.stopMode||'--'),tf=String(snapshot.entryTf||'--').toUpperCase(),side=String(snapshot.sideMode||'--');
     return 'Lev '+lev+'x · risco '+risk+'% · stop '+stop+' · TF '+tf+' · '+side;
