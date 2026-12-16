@@ -13,7 +13,6 @@
   var OPERATIONAL_STORAGE_KEY = 'eq5_engine_operational_state_v1';
   var VERSION = 1;
   var TF = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
-  var PAPER_TEST_UNLIMITED_ENTRIES = false;
   var DEFAULT_CONFIG = {
     version: VERSION,
     updatedAt: 0,
@@ -57,7 +56,9 @@
       minTakerRatio: 1.15,
       minBacktestTrades: 20,
       mlMinProb: 46,
-      requireOosPositive: true
+      requireOosPositive: true,
+      requireLtbBreak: false,
+      requireMedian20: true
     }
   };
 
@@ -111,7 +112,7 @@
     c.risk.beTriggerRoePct = numberIn(c.risk.beTriggerRoePct, 8, 0, 500);
     c.risk.partialTakePct = numberIn(c.risk.partialTakePct, 25, 0, 100);
     c.risk.partialTriggerRoePct = numberIn(c.risk.partialTriggerRoePct, 20, 0, 1000);
-    c.risk.maxOpenPositions = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.round(numberIn(c.risk.maxOpenPositions, 6, 0, 50));
+    c.risk.maxOpenPositions = Math.round(numberIn(c.risk.maxOpenPositions, 6, 0, 50));
     c.risk.cooldownMin = numberIn(c.risk.cooldownMin, 45, 0, 1440);
     c.risk.maxDailyDdPct = numberIn(c.risk.maxDailyDdPct, 1.5, 0.25, 50);
 
@@ -141,6 +142,8 @@
     c.strategy.minBacktestTrades = Math.round(numberIn(c.strategy.minBacktestTrades, 20, 1, 500));
     c.strategy.mlMinProb = numberIn(c.strategy.mlMinProb, 46, 0, 100);
     c.strategy.requireOosPositive = c.strategy.requireOosPositive !== false;
+    c.strategy.requireLtbBreak = c.strategy.requireLtbBreak === true;
+    c.strategy.requireMedian20 = c.strategy.requireMedian20 !== false;
     return c;
   }
 
@@ -186,8 +189,16 @@
       minTakerRatio: source.minTakerRatio,
       minBacktestTrades: source.minBacktestTrades,
       mlMinProb: source.mlMinProb,
-      requireOosPositive: source.requireOosPositive
+      requireOosPositive: source.requireOosPositive,
+      requireLtbBreak: source.requireLtbBreak,
+      requireMedian20: source.requireMedian20
     });
+    // Before schema v2 the Desk forced maxOpenPositions=0 while the field was disabled.
+    // Migrate that legacy test-mode value to the real default cap; schema v2 preserves an
+    // explicitly selected 0 (unlimited).
+    if (Number(source.deskControlSchemaVersion || 0) < 2 && Number(patch.risk.maxOpenPositions) === 0) {
+      patch.risk.maxOpenPositions = 6;
+    }
     return normalize(patch);
   }
 
@@ -227,7 +238,9 @@
       minTakerRatio: c.strategy.minTakerRatio,
       minBacktestTrades: c.strategy.minBacktestTrades,
       mlMinProb: c.strategy.mlMinProb,
-      requireOosPositive: c.strategy.requireOosPositive
+      requireOosPositive: c.strategy.requireOosPositive,
+      requireLtbBreak: c.strategy.requireLtbBreak,
+      requireMedian20: c.strategy.requireMedian20
     };
   }
 
