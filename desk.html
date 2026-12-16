@@ -729,7 +729,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 <div><label class="c-lbl" for="cOi">OI Trend mínimo</label><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /></div>
 <div><label class="c-lbl" for="cTak">Taker mínimo</label><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div>
 <div><label class="c-lbl" for="cMlMinProb">ML mínimo (%)</label><input id="cMlMinProb" type="number" min="0" max="100" step="1" value="46" class="c-inp" /></div>
-<div><label class="c-lbl" for="cMinBtTrades">Amostra mínima do backtest (trades)</label><input id="cMinBtTrades" type="number" min="1" max="500" step="1" value="12" class="c-inp" /></div>
+<div><label class="c-lbl" for="cMinBtTrades">Amostra mínima do backtest (trades)</label><input id="cMinBtTrades" type="number" min="1" max="500" step="1" value="20" class="c-inp" /></div>
           </div>
         </details>
         <div class="cfg-note">A equity exibida no cabeçalho é um modelo interno baseado na banca de referência e no histórico acompanhado; não é leitura autenticada do saldo da corretora.</div>
@@ -832,7 +832,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       paused:false, enabled:true, botActive:true, onlyAltsRoot:true, maxDistEma29Pct:3.5, preferredLens:'raiz_auto',
       sideMode:'BOTH', engineTf:'15m', minPhase:'F3', leverage:10, minScoreLong:70, minScoreShort:74,
       minOiTrend:2.0, minTakerRatio:1.15, maxStopPct:3.0, beTriggerRoePct:8, partialTakePct:25, partialTriggerRoePct:20,
-      maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, minBacktestTrades:12, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
+      maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, minBacktestTrades:20, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
       engineControl:(window.EncryptosEngineControl&&window.EncryptosEngineControl.getConfig)?window.EncryptosEngineControl.getConfig():null,
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
@@ -1201,7 +1201,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       {id:'A9',name:'LSR SQUEEZE',vote:(lsrTr5<=0||lsr5<1.35)?'OK':'WAIT',detail:'ΔLSR '+(lsrTr5>=0?'+':'')+lsrTr5.toFixed(2)+' ('+lsr5.toFixed(2)+')'},
       {id:'A10',name:'HFT + MED20',vote:(abvM&&(trdMedR>=1.1||volMedR>=1.2||tps1>=12))?'OK':(!abvM&&S.cfg.requireMedian20?'VETO':'WAIT'),detail:tps1.toFixed(0)+'/s · Vol '+volMedR.toFixed(1)+'x Med20'},
       {id:'A11',name:'TAKER ≥ 1.15',vote:Math.max(pk.takerRatio,tak5m)>=(+S.cfg.minTakerRatio||1.15)?'OK':'VETO',detail:'Buy/Sell '+Math.max(pk.takerRatio,tak5m).toFixed(2)},
-      {id:'A12',name:'ENGINE OOS',vote:(!opt||!S.cfg.requireOosPositive||(st.oosNetPct>0&&st.totalExec>=2))?'OK':'VETO',detail:'OOS '+(st.oosNetPct>=0?'+':'')+(+st.oosNetPct||0).toFixed(1)+'% ('+(st.totalExec||0)+'t)'}
+      var minBacktestTrades=Math.max(1,Math.round(+S.cfg.minBacktestTrades||20));
+      {id:'A12',name:'ENGINE OOS',vote:(!S.cfg.requireOosPositive||(Boolean(opt)&&st.oosNetPct>0&&st.totalExec>=minBacktestTrades))?'OK':'VETO',detail:'OOS '+(st.oosNetPct>=0?'+':'')+(+st.oosNetPct||0).toFixed(1)+'% ('+(st.totalExec||0)+'/'+minBacktestTrades+'t)'}
     ];
 
     var okC=ag.filter(function(x){return x.vote==='OK';}).length, vtC=ag.filter(function(x){return x.vote==='VETO';}).length;
