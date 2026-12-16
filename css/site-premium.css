@@ -221,3 +221,63 @@ body.eq-premium .menu-sheet {
     transition-duration: .01ms !important;
   }
 }
+
+
+/* Progressive disclosure: keep primary workflows visible and tuck secondary controls away. */
+body.eq-premium .eq-disclosure {
+  border: 1px solid var(--eq-border);
+  border-radius: 12px;
+  background: rgba(7, 12, 17, .58);
+  overflow: clip;
+}
+body.eq-premium .eq-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 10px 12px;
+  color: var(--eq-muted);
+  font: 700 10px/1.35 "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: .055em;
+  text-transform: uppercase;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+body.eq-premium .eq-disclosure > summary::-webkit-details-marker { display: none; }
+body.eq-premium .eq-disclosure > summary::after {
+  content: "+";
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border: 1px solid var(--eq-border-strong);
+  border-radius: 7px;
+  color: var(--eq-cyan);
+  font: 700 14px/1 sans-serif;
+}
+body.eq-premium .eq-disclosure[open] > summary {
+  color: var(--eq-text);
+  border-bottom: 1px solid var(--eq-border);
+  background: rgba(88, 200, 220, .045);
+}
+body.eq-premium .eq-disclosure[open] > summary::after { content: "−"; }
+body.eq-premium .eq-disclosure > .eq-disclosure-content {
+  padding: 11px 12px 12px;
+}
+body.eq-premium .eq-disclosure :where(input, select, button) { min-width: 0; }
+body.eq-premium .eq-disclosure-quiet {
+  border-color: transparent;
+  background: transparent;
+}
+body.eq-premium .eq-disclosure-quiet > summary {
+  min-height: 30px;
+  padding: 3px 4px;
+  font-size: 9px;
+}
+@media (max-width: 639px) {
+  body.eq-premium .eq-disclosure > summary { min-height: 44px; }
+  body.eq-premium .eq-disclosure > .eq-disclosure-content { padding: 10px; }
+}
