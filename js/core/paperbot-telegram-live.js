@@ -11,6 +11,7 @@
   const STATE_KEY = 'eq5_paperbot_live_positions_v1';
   const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
   const COST_PCT = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
+  const PAPER_TEST_UNLIMITED_ENTRIES = true; // Testing only: disable count caps, keep risk and signal guardrails.
 
   const DEFAULT_CFG = {
     enabled: true,
@@ -28,7 +29,7 @@
     requireOosPositive: true,
     minBacktestTrades: 20,
     maxDailyDdPct: 1.5,
-    maxTradesShift: 3,
+    maxTradesShift: 0, // 0 = ilimitado no modo de teste Paper.
     cooldownMin: 45,
     autoTightenVacuum: true,
     tgEnabled: false,
@@ -48,6 +49,7 @@
   }
 
   const cfg = Object.assign({}, DEFAULT_CFG, safeRead(CFG_KEY, {}) || {});
+  if (PAPER_TEST_UNLIMITED_ENTRIES) { cfg.maxOpenPositions = 0; cfg.maxTradesShift = 0; }
   // The Desk is the master switch. Never allow automatic entries before a live state is confirmed.
   cfg.enabled = false;
   cfg.operationalConfirmed = false;
@@ -116,7 +118,8 @@
     if (Number.isFinite(Number(risk.beTriggerRoePct))) cfg.beTriggerRoePct = Number(risk.beTriggerRoePct);
     if (Number.isFinite(Number(risk.partialTakePct))) cfg.partialTakePct = Number(risk.partialTakePct);
     if (Number.isFinite(Number(risk.partialTriggerRoePct))) cfg.partialTriggerRoePct = Number(risk.partialTriggerRoePct);
-    if (Number.isFinite(Number(risk.maxOpenPositions))) cfg.maxOpenPositions = Number(risk.maxOpenPositions);
+    if (PAPER_TEST_UNLIMITED_ENTRIES) cfg.maxOpenPositions = 0;
+    else if (Number.isFinite(Number(risk.maxOpenPositions))) cfg.maxOpenPositions = Number(risk.maxOpenPositions);
     if (Number.isFinite(Number(risk.maxStopPct))) cfg.maxStopPct = Number(risk.maxStopPct);
     if (Number.isFinite(Number(risk.minStopPct))) cfg.minStopPct = Number(risk.minStopPct);
     if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
@@ -286,8 +289,8 @@
 
     const sharedAccount = getUnifiedAccountSnapshot();
     const sharedOpenCount = Array.isArray(sharedAccount?.openPositions) ? sharedAccount.openPositions.length : runtime.openPositions.length;
-    const maxOpen = Math.max(1, Number(cfg.maxOpenPositions) || 3);
-    if (sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
+    const maxOpen = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(0, Number(cfg.maxOpenPositions) || 0);
+    if (maxOpen > 0 && sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
 
     if (!isManual) {
       const sideMode = String(cfg.sideMode || 'BOTH').toUpperCase();
@@ -316,12 +319,12 @@
       const tradesToday = shared && Number.isFinite(Number(shared.tradesToday))
         ? Number(shared.tradesToday)
         : runtime.tradesToday;
-      const maxTrades = Math.min(
+      const maxTrades = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.min(
         Number(cfg.maxTradesShift) || 3,
         Number(shared && shared.maxTradesPerDay) || Number(cfg.maxTradesShift) || 3
       );
       if (ddPct <= -Math.abs(Number(cfg.maxDailyDdPct) || 1.5)) return { ok: false, reason: `Disjuntor diário da conta (${ddPct.toFixed(2)}%)` };
-      if (tradesToday >= maxTrades) return { ok: false, reason: `Limite de trades da conta (${tradesToday}/${maxTrades})` };
+      if (maxTrades > 0 && tradesToday >= maxTrades) return { ok: false, reason: `Limite de trades da conta (${tradesToday}/${maxTrades})` };
       if (Date.now() - (runtime.cooldownMap[sym] || 0) < (Number(cfg.cooldownMin) || 45) * 60000) return { ok: false, reason: 'Cooldown ativo' };
 
       const oiVal = Number(meta?.oiTrend);
