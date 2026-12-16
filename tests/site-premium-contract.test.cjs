@@ -61,3 +61,41 @@ test('main route IDs are unique and the core trading scripts remain loaded', () 
     assert.match(html, /js\/strategy\/backtest-engine\.js/i, page + ' must retain the strategy/backtest engine');
   }
 });
+
+
+test('advanced controls use closed-by-default progressive disclosure', () => {
+  const expectations = [
+    ['index.html', /<details class="eq-disclosure">[\s\S]*?data-filter="hf"/, 'scanner quick filters'],
+    ['desk.html', /<details class="eq-disclosure">[\s\S]*?id="cScL"/, 'advanced Desk scoring thresholds'],
+    ['backtest.html', /<details class="eq-disclosure">[\s\S]*?id="sel-limit"/, 'advanced backtest settings'],
+    ['signals-db.html', /<details class="eq-disclosure">[\s\S]*?id="sel-storage-policy"/, 'advanced curation policy'],
+    ['signals-db.html', /<details class="eq-disclosure">[\s\S]*?id="flt-source"/, 'advanced signal filters']
+  ];
+  for (const [page, pattern, label] of expectations) {
+    const html = read(page);
+    assert.match(html, pattern, page + ' must expose ' + label + ' in a disclosure group');
+    assert.doesNotMatch(html, /<details[^>]*\bopen\b/i, page + ' disclosures must be collapsed by default');
+  }
+});
+
+test('progressive disclosure preserves the original operational control IDs', () => {
+  const expected = {
+    'index.html': ['scannerSearchInput', 'scannerSortSelect'],
+    'desk.html': ['cScL', 'cScS', 'cOi', 'cTak'],
+    'backtest.html': ['sel-limit', 'sel-surf-lock', 'sel-concurrency'],
+    'signals-db.html': ['sel-storage-policy', 'sel-min-mfe', 'btn-reset-tombstones', 'flt-source', 'flt-outcome', 'flt-vec16']
+  };
+  for (const [page, ids] of Object.entries(expected)) {
+    const html = read(page);
+    for (const id of ids) assert.match(html, new RegExp('\\bid=["\\']' + id + '["\\']'), page + ' must preserve #' + id);
+  }
+});
+
+test('Chart sidebar keeps all six existing tabs and groups them by purpose', () => {
+  const chart = read('chart.html');
+  for (const tab of ['ai', 'chat', 'ml', 'walls', 'signals', 'watchlist']) {
+    assert.match(chart, new RegExp('data-side-tab=["\\']' + tab + '["\\']'));
+  }
+  assert.match(chart, /eq-sidebar-group-label">INTEL/);
+  assert.match(chart, /eq-sidebar-group-label">MERCADO/);
+});
