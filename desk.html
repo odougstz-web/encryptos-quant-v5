@@ -467,6 +467,30 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 }
 /* ===== END PREMIUM DESIGN SYSTEM ===== */
 
+
+/* ===== CONFIGURATION CENTER • DESK SAFETY ===== */
+.cfg-nav{position:sticky;top:-1px;z-index:5;display:flex;gap:5px;overflow-x:auto;padding:7px 0;background:#0d0b18;border-bottom:1px solid #26213a;scrollbar-width:thin}
+.cfg-tab{flex:0 0 auto;min-height:32px;padding:0 10px;border:1px solid #29243d;border-radius:8px;background:#100e1d;color:#a5aec2;font:800 9px 'JetBrains Mono',monospace;cursor:pointer;white-space:nowrap}
+.cfg-tab.active{background:rgba(168,139,250,.16);border-color:#a78bfa;color:#f3e8ff;box-shadow:inset 0 0 0 1px rgba(168,139,250,.12)}
+.cfg-pane{display:none;padding:11px 0 4px}
+.cfg-pane.active{display:block;animation:cfgPaneIn .16s ease-out}
+@keyframes cfgPaneIn{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+.cfg-pane-intro{margin:0 0 10px;padding:9px 10px;border:1px solid rgba(148,163,184,.15);border-radius:9px;background:rgba(255,255,255,.025);color:#a5aec2;font-size:9px;line-height:1.5}
+.cfg-card{margin:0 0 9px;padding:10px;border:1px solid rgba(148,163,184,.15);border-radius:10px;background:rgba(255,255,255,.025)}
+.cfg-card-title{display:block;margin:0 0 8px;color:#e9d5ff;font-size:9px;font-weight:900;letter-spacing:.07em;text-transform:uppercase}
+.cfg-note{margin-top:7px;color:#94a3b8;font-size:8.5px;line-height:1.5}
+.cfg-note.warning{color:#fbbf24}
+.cfg-actions{position:sticky;bottom:-1px;z-index:4;padding:9px 0 1px;background:linear-gradient(180deg,rgba(13,11,24,0),#0d0b18 24%)}
+.cfg-state{display:inline-flex;align-items:center;padding:3px 7px;border:1px solid rgba(0,255,136,.35);border-radius:99px;background:rgba(0,255,136,.09);color:#86efac;font-size:8px;font-weight:900}
+.cfg-state.paused{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.1);color:#fcd34d}
+.run-mode-pill{display:inline-flex;align-items:center;padding:1px 6px;border:1px solid rgba(56,189,248,.35);border-radius:99px;background:rgba(56,189,248,.09);color:#7dd3fc;font-size:8px;font-weight:900;white-space:nowrap}
+.run-mode-pill.demo{border-color:rgba(245,158,11,.5);background:rgba(245,158,11,.11);color:#fcd34d}
+.eq-label{margin-bottom:2px;color:var(--tx2);font-size:7.5px;font-weight:900;letter-spacing:.1em}
+.eq-caption{margin-top:3px;max-width:190px;color:#8791a6;font-size:7px;line-height:1.35}
+@media(max-width:600px){.cfg-sh{max-height:93dvh}.cfg-tab{min-height:36px;padding:0 11px}.cfg-pane{padding-top:9px}.cfg-actions{padding-top:8px}.eq-caption{max-width:150px;font-size:6.5px}}
+@media(prefers-reduced-motion:reduce){.cfg-pane.active{animation:none}}
+.conn-pill.stale{border-color:rgba(245,158,11,.58)!important;background:rgba(245,158,11,.09)!important;color:#fcd34d!important}
+
 </style>
 </head>
 <body class="mode-cockpit">
@@ -492,11 +516,12 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <span class="live-b"><span class="live-d"></span><span id="liveClk">SESSÃO 00:00</span></span>
           <span id="marketConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> MERCADO · CONECTANDO</span>
           <span id="cloudConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> CLOUD · CONECTANDO</span>
+          <span id="runModePill" class="run-mode-pill" role="status" aria-live="polite">NUVEM · MONITORAMENTO</span>
           <span id="btcMacroPill" style="color:#38bdf8;font-weight:700;">BTC Mestre: sync...</span>
           <span>·</span><span id="wlHdrTxt">0W / 0L</span>
         </div>
         <div class="ctrl-r mono">
-          <button id="btnBotTgToggle" type="button" class="chip grn" title="Liga ou pausa os disparos reais do Bot no Telegram">🟢 Bot TG: TRUE</button>
+          <button id="btnBotTgToggle" type="button" class="chip grn" title="Alterna o estado do roteador de alertas do Telegram via Firebase">🟢 Bot TG: TRUE</button>
           <button id="btnAutoRadar" type="button" class="chip grn">🔄 Giro Alts: ON</button>
           <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
           <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
@@ -506,8 +531,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       </div>
     </div>
     <div class="eq-r mono">
-      <div id="bigBal" class="eq-big">$50.00</div>
+      <div class="eq-label mono">EQUITY MODELO</div>
+      <div id="bigBal" class="eq-big" title="Estimativa baseada na banca de referência e no histórico virtual/monitorado; não representa saldo confirmado de corretora.">$50.00</div>
       <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">1.0x</span><span id="gainPill" class="gpill">+$0.00</span></div>
+      <div class="eq-caption mono">Banca ref. + ROE monitorado · não é saldo da corretora</div>
     </div>
   </header>
 
@@ -628,58 +655,138 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
 <!-- MODAL DE CONTROLE TOTAL DO BOT -->
 <div id="cfgBg" class="cfg-bg">
-  <div class="cfg-sh mono">
-    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #26213a;padding-bottom:8px;margin-bottom:9px;">
+  <div class="cfg-sh mono" role="dialog" aria-modal="true" aria-labelledby="cfgTitle">
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #26213a;padding-bottom:9px;margin-bottom:7px;gap:10px;">
       <div>
-        <strong style="font-size:13px;color:#fff;">🎛️ Controle Total do Bot Telegram &amp; Filtro Raiz</strong>
-        <div id="fbVerifyLine" style="font-size:9.5px;color:var(--grn);">Sincronizado com /encryptos_v5/telegram_cloud_config</div>
+        <strong id="cfgTitle" style="font-size:13px;color:#fff;">🎛️ Central de Controle ENCRYPTOS</strong>
+        <div id="fbVerifyLine" role="status" aria-live="polite" style="font-size:9.5px;color:var(--grn);margin-top:3px;">Sincronização Firebase · aguardando estado</div>
       </div>
-      <button id="btnCloseCfg" type="button" class="chip" style="height:26px;padding:0 9px;font-size:11px;">✕</button>
+      <button id="btnCloseCfg" type="button" class="chip" style="height:28px;padding:0 10px;font-size:11px;" aria-label="Fechar configurações">✕</button>
     </div>
 
-    <div style="display:flex;gap:5px;margin-bottom:9px;flex-wrap:wrap;">
-      <form id="symForm" style="display:flex;gap:5px;flex:1;min-width:170px;">
-        <input id="symInp" type="text" class="c-inp" placeholder="Analisar altcoin (ex: SUI, PEPE, INJ)..." style="text-transform:uppercase;" />
-        <button type="submit" class="chip grn" style="height:32px;padding:0 11px;font-size:10.5px;">Abrir</button>
-      </form>
-      <button id="btnPauseBot" type="button" class="chip amb" style="height:32px;padding:0 10px;font-size:10.5px;">⏸ Pausar Bot</button>
-      <button id="btnTheme" type="button" class="chip" style="height:32px;padding:0 9px;font-size:10.5px;">🎨 Tema</button>
-    </div>
+    <nav class="cfg-nav" aria-label="Categorias de configuração">
+      <button type="button" class="cfg-tab active" data-cfg-tab="geral" aria-selected="true">01 · GERAL</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="risco" aria-selected="false">02 · RISCO</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="estrategias" aria-selected="false">03 · ESTRATÉGIAS</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="bots" aria-selected="false">04 · BOTS</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="posicoes" aria-selected="false">05 · POSIÇÕES</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="firebase" aria-selected="false">06 · FIREBASE</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="telegram" aria-selected="false">07 · TELEGRAM</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="visual" aria-selected="false">08 · VISUAL</button>
+    </nav>
 
-    <div class="c-grid" style="margin-bottom:9px;">
-      <div><label class="c-lbl">Direção do Bot</label><select id="cSide" class="c-inp"><option value="BOTH">⚡ BOTH (Long+Short)</option><option value="LONG_ONLY">🚀 Só LONG (Surf Raiz)</option><option value="SHORT_ONLY">🔻 Só SHORT (Flush)</option></select></div>
-      <div><label class="c-lbl">Timeframe Gatilho</label><select id="cTf" class="c-inp"><option value="5m">5m (Ignição F3/F4)</option><option value="15m" selected>15m (Sniper Raiz)</option><option value="1h">1H (Swing EMA 46)</option></select></div>
-      <div><label class="c-lbl">Fase Mínima (Módulo 1)</label><select id="cPhase" class="c-inp"><option value="F2">≥ F2 (Acumulação 15m)</option><option value="F3" selected>≥ F3 (Ignição 5m / Raiz)</option><option value="F4">F4 (Rompimento 6v + Vol)</option><option value="ANY">Qualquer (Veta Esticada)</option></select></div>
-      <div><label class="c-lbl">Dist. Máx da EMA 29 (%)</label><input id="cMaxDistEma" type="number" step="0.5" min="1.0" max="12.0" value="3.5" class="c-inp" title="Veta moedas que já arrancaram longe da EMA 29" /></div>
-      <div><label class="c-lbl">Alavancagem (x) / Banca ($)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /><input id="cBank" type="number" min="10" value="50" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Score Mín (Long / Short)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cScL" type="number" value="70" class="c-inp" /><input id="cScS" type="number" value="74" class="c-inp" /></div></div>
-      <div><label class="c-lbl">OI Trend Mín / Taker Mín</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Stop Máx (%) / 0x0 (+ROE%)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cStp" type="number" step="0.2" value="3.0" class="c-inp" /><input id="cBe" type="number" value="8" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Parcial (% Lote / +ROE%)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cPrtP" type="number" value="25" class="c-inp" /><input id="cPrtR" type="number" value="20" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Máx Abertas / Reentrada 0x0(m)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cMaxO" type="number" value="6" class="c-inp" /><input id="cBeCd" type="number" value="15" class="c-inp" /></div></div>
-    </div>
+    <section class="cfg-pane active" data-cfg-pane="geral">
+      <div class="cfg-pane-intro">Parâmetros gerais do terminal e ativo em análise. Os campos mantêm os contratos existentes com o motor de estratégias.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Ativo em análise</span>
+        <form id="symForm" style="display:flex;gap:6px;align-items:center;">
+          <input id="symInp" type="text" class="c-inp" placeholder="Analisar altcoin (ex.: SUI, PEPE, INJ)..." style="text-transform:uppercase;min-width:0;" />
+          <button type="submit" class="chip grn" style="height:34px;padding:0 12px;font-size:10px;flex-shrink:0;">Abrir</button>
+        </form>
+      </div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Direção e contexto de operação</span>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cSide">Direção do Bot</label><select id="cSide" class="c-inp"><option value="BOTH">⚡ BOTH (Long+Short)</option><option value="LONG_ONLY">🚀 Só LONG (Surf Raiz)</option><option value="SHORT_ONLY">🔻 Só SHORT (Flush)</option></select></div>
+          <div><label class="c-lbl" for="cTf">Timeframe Gatilho</label><select id="cTf" class="c-inp"><option value="5m">5m (Ignição F3/F4)</option><option value="15m" selected>15m (Sniper Raiz)</option><option value="1h">1H (Swing EMA 46)</option></select></div>
+          <div><label class="c-lbl" for="cPhase">Fase Mínima (Módulo 1)</label><select id="cPhase" class="c-inp"><option value="F2">≥ F2 (Acumulação 15m)</option><option value="F3" selected>≥ F3 (Ignição 5m / Raiz)</option><option value="F4">F4 (Rompimento 6v + Vol)</option><option value="ANY">Qualquer (Veta Esticada)</option></select></div>
+          <div><label class="c-lbl" for="cMaxDistEma">Dist. Máx da EMA 29 (%)</label><input id="cMaxDistEma" type="number" step="0.5" min="1.0" max="12.0" value="3.5" class="c-inp" title="Veta moedas que já arrancaram longe da EMA 29" /></div>
+        </div>
+      </div>
+    </section>
 
-    <div class="c-grid" style="font-size:10px;margin-bottom:9px;">
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cOnlyAlts" type="checkbox" checked /><span>🚫 Vetar BTC/ETH/Esticadas</span></label>
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cReqLtb" type="checkbox" /><span>📐 Exigir LTB Rompida</span></label>
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cReqMed" type="checkbox" checked /><span>┄ Exigir Mediana 20</span></label>
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cReqOos" type="checkbox" checked /><span>🧪 Walk-Forward OOS &gt; 0%</span></label>
-    </div>
+    <section class="cfg-pane" data-cfg-pane="risco">
+      <div class="cfg-pane-intro">Limites e parâmetros de risco atualmente suportados pelo Desk. Alterar estes campos não modifica a lógica interna dos motores.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Banca de referência e exposição</span>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cLev">Alavancagem (x)</label><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBank">Banca de referência ($)</label><input id="cBank" type="number" min="10" value="50" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cScL">Score mínimo LONG</label><input id="cScL" type="number" value="70" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cScS">Score mínimo SHORT</label><input id="cScS" type="number" value="74" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cOi">OI Trend mínimo</label><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cTak">Taker mínimo</label><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cStp">Stop máximo (%)</label><input id="cStp" type="number" step="0.2" value="3.0" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBe">Breakeven trigger (ROE%)</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cPrtP">Parcial (% do lote)</label><input id="cPrtP" type="number" value="25" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cPrtR">Gatilho parcial (ROE%)</label><input id="cPrtR" type="number" value="20" class="c-inp" /></div>
+        </div>
+        <div class="cfg-note">A equity exibida no cabeçalho é um modelo interno baseado na banca de referência e no histórico acompanhado; não é leitura autenticada do saldo da corretora.</div>
+      </div>
+    </section>
 
-    <div style="margin-bottom:9px;">
-      <label class="c-lbl">Firebase Auth Secret (opcional — só preencha se der erro 401 ao salvar)</label>
-      <input id="cFbSec" type="password" class="c-inp" placeholder="Deixe vazio se o Firebase já aceitar escrita..." />
-    </div>
+    <section class="cfg-pane" data-cfg-pane="estrategias">
+      <div class="cfg-pane-intro">Filtros já existentes no Desk. Nenhum critério novo de entrada, saída ou pontuação é criado por esta interface.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Filtros de estratégia</span>
+        <div class="c-grid" style="font-size:10px;">
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cOnlyAlts" type="checkbox" checked /><span>🚫 Vetar BTC/ETH/Esticadas</span></label>
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqLtb" type="checkbox" /><span>📐 Exigir LTB Rompida</span></label>
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqMed" type="checkbox" checked /><span>┄ Exigir Mediana 20</span></label>
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqOos" type="checkbox" checked /><span>🧪 Walk-Forward OOS &gt; 0%</span></label>
+        </div>
+      </div>
+    </section>
 
-    <div style="margin-bottom:9px;"><span class="c-lbl">Sub-Bots Ativos (G1 ➔ G8)</span><div id="cBots" style="display:flex;flex-wrap:wrap;gap:4px;"></div></div>
+    <section class="cfg-pane" data-cfg-pane="bots">
+      <div class="cfg-pane-intro">Ative ou desative os sub-bots G1 a G8. Um bloqueio do regime BTC continua soberano sobre a preferência local.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Sub-Bots G1 → G8</span>
+        <div id="cBots" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        <div class="cfg-note">Os estados representam habilitação/configuração. Não significam que todos os agentes estejam aprovados para operar neste instante.</div>
+      </div>
+    </section>
 
-    <button id="btnSaveCfg" type="button" style="width:100%;height:38px;border-radius:9px;border:0;background:#00ff88;color:#050506;font-weight:900;font-size:12px;cursor:pointer;margin-bottom:10px;">
-      💾 Salvar configurações (sem alterar o estado do Bot)
-    </button>
+    <section class="cfg-pane" data-cfg-pane="posicoes">
+      <div class="cfg-pane-intro">A área abaixo lista posições virtuais acompanhadas pelo worker na nuvem. As ações removem esse acompanhamento e registram o resultado virtual; não enviam ordens de fechamento à corretora.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Limites de acompanhamento</span>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cMaxO">Máximo de posições acompanhadas</label><input id="cMaxO" type="number" value="6" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada (min)</label><input id="cBeCd" type="number" value="15" class="c-inp" /></div>
+        </div>
+      </div>
+      <div class="cfg-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><strong class="cfg-card-title" style="margin:0;">🌊 Acompanhamentos abertos na nuvem</strong><button id="btnCloseAll" type="button" class="chip" title="Remove todos os acompanhamentos virtuais; não fecha posições na corretora." style="border-color:var(--red);color:#ff8fa3;">Limpar monitoramento</button></div>
+        <div class="cfg-note">Confirme antes de limpar. A ação afeta somente o livro virtual watching usado pelo worker de alertas e aprendizado.</div>
+        <div id="cOpenList" style="display:flex;flex-direction:column;gap:5px;font-size:10px;margin-top:8px;"></div>
+      </div>
+    </section>
 
-    <div style="border-top:1px solid #26213a;padding-top:8px;display:flex;flex-direction:column;gap:6px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;"><strong style="font-size:10.5px;color:#fff;">🌊 Posições Abertas na Nuvem</strong><button id="btnCloseAll" type="button" class="chip" style="border-color:var(--red);color:#ff8fa3;">✕ Fechar Todas</button></div>
-      <div id="cOpenList" style="display:flex;flex-direction:column;gap:4px;font-size:10px;"></div>
+    <section class="cfg-pane" data-cfg-pane="firebase">
+      <div class="cfg-pane-intro">Conectividade e credenciais do Firebase. O estado de conexão exibido no cabeçalho vem das respostas reais de leitura do terminal.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Autenticação opcional</span>
+        <label class="c-lbl" for="cFbSec">Firebase Auth Secret</label>
+        <input id="cFbSec" type="password" autocomplete="new-password" class="c-inp" placeholder="Deixe em branco para manter o valor atual" />
+        <div class="cfg-note warning">Por segurança, o segredo salvo não é preenchido nem exibido aqui. Este campo mantém compatibilidade com o armazenamento local legado do navegador; para produção, prefira mover a autenticação para um serviço no servidor.</div>
+      </div>
+    </section>
+
+    <section class="cfg-pane" data-cfg-pane="telegram">
+      <div class="cfg-pane-intro">Este controle altera o estado operacional do roteador de alertas no Firebase. Não equivale a execução autenticada de ordens em uma corretora.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Estado do Bot Telegram</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span id="cfgBotState" class="cfg-state">AGUARDANDO ESTADO REMOTO</span>
+          <button id="btnPauseBot" type="button" class="chip amb" style="height:34px;padding:0 12px;font-size:10px;">⏸ Pausar Bot</button>
+        </div>
+        <div class="cfg-note">O botão no cabeçalho e este controle usam a confirmação de estado remoto antes de alternar entre ativo e pausado. Salvar preferências não altera esse estado.</div>
+      </div>
+    </section>
+
+    <section class="cfg-pane" data-cfg-pane="visual">
+      <div class="cfg-pane-intro">Preferências de apresentação não alteram sinais, filtros, risco ou configurações operacionais.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Aparência</span>
+        <button id="btnTheme" type="button" class="chip" style="height:34px;padding:0 12px;font-size:10px;">🎨 Alternar tema Carbon</button>
+        <div class="cfg-note">Os atalhos JARVIS, 1-Tela/Scroll e Nuvem/DEMO continuam disponíveis no cabeçalho do Desk.</div>
+      </div>
+    </section>
+
+    <div class="cfg-actions">
+      <button id="btnSaveCfg" type="button" style="width:100%;height:40px;border-radius:9px;border:0;background:#00ff88;color:#050506;font-weight:900;font-size:12px;cursor:pointer;">💾 Salvar preferências</button>
+      <div class="cfg-note" style="text-align:center;">Salvar preferências não liga, pausa ou reativa o Bot.</div>
     </div>
   </div>
 </div>
@@ -708,7 +815,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
     queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
-    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, hudT:null, tstT:null
+    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, hudT:null, tstT:null
   };
 
   function $id(i){ return document.getElementById(i); }
@@ -766,7 +873,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   }
   function setCloudUiState(state){
     var el=$id('cloudConn');if(!el)return;
-    var labels={connecting:'CLOUD · CONECTANDO',online:'CLOUD · ONLINE',degraded:'CLOUD · PARCIAL',error:'CLOUD · ERRO'};
+    var labels={connecting:'CLOUD · CONECTANDO',online:'CLOUD · ONLINE',degraded:'CLOUD · PARCIAL',stale:'CLOUD · DADOS ANTIGOS',error:'CLOUD · ERRO'};
     el.className='conn-pill '+state;
     el.innerHTML='<i></i> '+(labels[state]||'CLOUD · INDEFINIDO');
   }
@@ -1292,14 +1399,37 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
   function renderBotTogglePill(){
     var ps = isBotPaused(S.cfg);
-    $id('botAvatar').classList.toggle('paused', ps);
     var b = $id('btnBotTgToggle');
+    var cfgState=$id('cfgBotState');
+    $id('botAvatar').classList.toggle('paused', S.botStateUnconfirmed || ps);
+    if(S.botStateUnconfirmed){
+      b.textContent='⚠️ Bot TG: DESCONHECIDO';
+      b.className='chip amb';
+      $id('btnPauseBot').textContent='⚠️ Verificar estado remoto';
+      if(cfgState){cfgState.textContent='ESTADO DESCONHECIDO';cfgState.className='cfg-state paused';}
+      return;
+    }
     b.textContent = ps ? '🟠 Bot TG: PAUSED' : '🟢 Bot TG: TRUE';
     b.className = 'chip ' + (ps ? 'amb' : 'grn');
     $id('btnPauseBot').textContent = ps ? '▶️ Ligar Bot (TRUE)' : '⏸ Pausar Bot';
+    if(cfgState){cfgState.textContent=ps?'PAUSADO':'ATIVO';cfgState.className='cfg-state'+(ps?' paused':'');}
+  }
+
+  function renderRunMode(){
+    var b=$id('btnModeSim'),p=$id('runModePill');
+    if(b){
+      b.textContent=S.demo?'🧪 DEMO':'☁ NUVEM';
+      b.className='chip '+(S.demo?'amb':'');
+      b.title=S.demo?'Simulação sintética local; comandos remotos ficam bloqueados.':'Monitoramento da nuvem; não indica execução autenticada em corretora.';
+    }
+    if(p){
+      p.textContent=S.demo?'DEMO · SINTÉTICO':'NUVEM · MONITORAMENTO';
+      p.className='run-mode-pill'+(S.demo?' demo':'');
+    }
   }
 
   function renderEquity(){
+    renderRunMode();
     var bs=Math.max(10,+S.baseBank||50),eq=bs,w=0,l=0,st=0,cv=[bs];
     if(S.demo){eq=S.dEq;w=S.dW;l=S.dL;cv=S.dCurve.slice(-40);st=Math.max(2,w-l);}
     else{
@@ -1317,7 +1447,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     $id('eqWr').textContent=tot>0?(wr+'%'):'--%'; $id('eqTrd').textContent=S.queue.length+' alts';
     var statPnl=$id('statPnl'),statLabel=$id('statPnlLabel'),statWin=$id('statWin');
     if(statPnl){statPnl.textContent=(df>=0?'+':'')+fUsd(df);statPnl.className='stat-value '+(df>=0?'positive':'negative');}
-    if(statLabel)statLabel.textContent=S.demo?'RESULTADO · DEMO':'RESULTADO · ESTIMADO';
+    if(statLabel)statLabel.textContent=S.demo?'RESULTADO · DEMO SINTÉTICO':'RESULTADO · ESTIMADO';
     if(statWin)statWin.textContent=tot>0?(wr+'%'):'--';
     var watching=S.botSt&&S.botSt.watching&&typeof S.botSt.watching==='object'?Object.keys(S.botSt.watching).length:0;
     if($id('statOpen'))$id('statOpen').textContent=String(watching);
@@ -1393,7 +1523,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function setMarketWsState(state){
     var el=$id('marketConn');
     if(!el)return;
-    var labels={connecting:'MERCADO · CONECTANDO',online:'MERCADO · ONLINE',offline:'MERCADO · OFFLINE',error:'MERCADO · ERRO'};
+    var labels={connecting:'MERCADO · CONECTANDO',online:'MERCADO · ONLINE',stale:'MERCADO · DADOS ANTIGOS',offline:'MERCADO · OFFLINE',error:'MERCADO · ERRO'};
     el.className='conn-pill '+state;
     el.innerHTML='<i></i> '+(labels[state]||'MERCADO · INDEFINIDO');
   }
@@ -1405,7 +1535,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     try{
       var ws=new WebSocket('wss://fstream.binance.com/stream?streams='+sl+'@kline_'+tf+'/'+sl+'@depth10@500ms');
       S.wsM=ws;
-      ws.onopen=function(){if(S.wsM!==ws)return;S.wsRetryDelay=2500;setMarketWsState('online');};
+      ws.onopen=function(){if(S.wsM!==ws)return;S.wsRetryDelay=2500;S.marketOpenedAt=Date.now();S.marketLastAt=0;setMarketWsState('online');};
       ws.onerror=function(){if(S.wsM===ws)setMarketWsState('error');};
       ws.onclose=function(){
         if(S.wsM!==ws)return;
@@ -1417,6 +1547,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       ws.onmessage=function(ev){
         try{
           var d=JSON.parse(ev.data)?.data;if(!d)return;
+          S.marketLastAt=Date.now();
+          var marketPill=$id('marketConn');if(marketPill&&marketPill.classList.contains('stale'))setMarketWsState('online');
           if(d.e==='kline'&&d.k&&S.cSer&&nSym(d.s)===S.sym){
             var k=d.k,b={time:Math.floor(+k.t/1000),open:+k.o,high:+k.h,low:+k.l,close:+k.c};
             if(b.close>0&&S.candles.length){
@@ -1487,15 +1619,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     $id('cReqLtb').checked=Boolean(c.requireLtbBreak);
     $id('cReqMed').checked=c.requireMedian20!==false;
     $id('cReqOos').checked=c.requireOosPositive!==false;
-    $id('cFbSec').value=String(getFbCfg().authSecret||'');
+    $id('cFbSec').value='';
 
     var en=c.enabledBots||{},bb=S.btcRegimeObj?.bots||S.radar?.btcRegime?.bots||[];
     $id('cBots').innerHTML=BOTS.map(function(b){var on=en[b.id]!==false,ok=!bb.length||(bb.find(function(x){return x.id===b.id;})?.allowed!==false);return '<button type="button" data-gb="'+b.id+'" class="gb-btn'+(on?' on':'')+(!ok?' lk':'')+'">'+(on?'● ':'○ ')+b.id+' '+esc(b.n)+(!ok?' 🔒':'')+'</button>';}).join('');
     Array.prototype.forEach.call($id('cBots').querySelectorAll('[data-gb]'),function(b){b.onclick=function(){var id=b.getAttribute('data-gb');S.cfg.enabledBots[id]=S.cfg.enabledBots[id]===false;renderCfg();renderNode();};});
 
     var wt=Object.values(S.botSt?.watching||{});
-    $id('cOpenList').innerHTML=wt.length?wt.map(function(w){var r=+w.lastRoePct||0;return '<div style="display:flex;justify-content:space-between;align-items:center;background:#07060d;border:1px solid #252038;padding:5px 8px;border-radius:7px;"><span><strong style="color:#fff;">'+esc(w.symbol)+'</strong> <span style="color:'+(w.side==='SHORT'?'#ff4769':'#00ff88')+';">'+esc(w.side)+' '+(w.leverage||10)+'x</span> · <strong style="color:'+(r>=0?'#00ff88':'#ff4769')+';">'+(r>=0?'+':'')+r.toFixed(1)+'% ROE</strong></span><button type="button" data-cl1="'+esc(w.symbol)+'" class="chip" style="border-color:#ff4769;color:#ff8fa3;">Fechar</button></div>';}).join(''):'<div style="color:var(--tx2);">Nenhuma posição aberta na nuvem agora.</div>';
-    Array.prototype.forEach.call($id('cOpenList').querySelectorAll('[data-cl1]'),function(b){b.onclick=function(){sendCmd('CLOSE_SYM',b.getAttribute('data-cl1'));};});
+    $id('cOpenList').innerHTML=wt.length?wt.map(function(w){var r=+w.lastRoePct||0;return '<div style="display:flex;justify-content:space-between;align-items:center;background:#07060d;border:1px solid #252038;padding:5px 8px;border-radius:7px;"><span><strong style="color:#fff;">'+esc(w.symbol)+'</strong> <span style="color:'+(w.side==='SHORT'?'#ff4769':'#00ff88')+';">'+esc(w.side)+' '+(w.leverage||10)+'x</span> · <strong style="color:'+(r>=0?'#00ff88':'#ff4769')+';">'+(r>=0?'+':'')+r.toFixed(1)+'% ROE</strong></span><button type="button" data-cl1="'+esc(w.symbol)+'" class="chip" title="Remove somente o acompanhamento virtual; não envia ordem à corretora." style="border-color:#ff4769;color:#ff8fa3;">Remover</button></div>';}).join(''):'<div style="color:var(--tx2);">Nenhuma posição aberta na nuvem agora.</div>';
+    Array.prototype.forEach.call($id('cOpenList').querySelectorAll('[data-cl1]'),function(b){b.onclick=function(){var sym=b.getAttribute('data-cl1');if(window.confirm('Remover '+sym+' do monitoramento virtual? Nenhuma ordem será enviada à corretora.'))sendCmd('CLOSE_SYM',sym);};});
   }
 
   async function saveCfg(extra){
@@ -1518,18 +1650,20 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var oldBank=S.baseBank;
     try{
       var secInp=$id('cFbSec').value.trim();
-      if(secInp!==String(getFbCfg().authSecret||'')){
+      if(secInp){
         var curFb=getFbCfg();
         curFb.authSecret=secInp;
-        curFb.enabled=true;
+        // Preserve the existing Firebase integration state; changing a secret must not enable services.
         lsS('eq_cloud_sync_cfg_v1',curFb);
+        $id('cFbSec').value='';
       }
       S.baseBank=Math.max(10,+$id('cBank').value||50);
       savePrefs();
 
       // Saving preferences must preserve Bot operation state.
       // Only the explicit pause/activate controls may override it.
-      var targetPaused=(typeof extra.paused==='boolean')?extra.paused:isBotPaused(S.cfg);
+      var explicitOperationalChange=typeof extra.paused==='boolean'||typeof extra.enabled==='boolean'||typeof extra.botActive==='boolean';
+      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:isBotPaused(S.cfg)));
       var nextCfg=Object.assign({},S.cfg,{
         paused:targetPaused,
         enabled:!targetPaused,
@@ -1566,7 +1700,13 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       renderNode();
       renderEquity();
 
-      var write=await fbPatchChecked('telegram_cloud_config',nextCfg);
+      var writeCfg=Object.assign({},nextCfg);
+      if(!explicitOperationalChange){
+        delete writeCfg.paused;
+        delete writeCfg.enabled;
+        delete writeCfg.botActive;
+      }
+      var write=await fbPatchChecked('telegram_cloud_config',writeCfg);
       if(!write.ok){
         S.cfg=oldCfg;
         S.baseBank=oldBank;
@@ -1579,25 +1719,41 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       }
 
       var confirmed=await fbGet('telegram_cloud_config');
-      if(!confirmed||typeof confirmed.paused!=='boolean'){
-        $id('fbVerifyLine').textContent='Gravação aceita pelo Firebase, mas não foi possível confirmar o estado remoto. Verifique a conexão antes de continuar.';
+      if(!confirmed||typeof confirmed!=='object'){
+        S.botStateUnconfirmed=true;
+        renderBotTogglePill();
+        $id('fbVerifyLine').textContent='Preferências gravadas, mas a confirmação do estado operacional não pôde ser lida. Confira o Bot antes de alterá-lo.';
         $id('fbVerifyLine').style.color='#fbbf24';
-        showToast('CONFIRMAÇÃO INDISPONÍVEL','A gravação respondeu, mas o estado remoto não pôde ser lido.','REVISAR',false);
+        showToast('CONFIRMAÇÃO INDISPONÍVEL','Não foi possível validar o estado remoto do Bot.','REVISAR',false);
         return false;
       }
-      if(confirmed.paused!==targetPaused){
-        S.cfg=Object.assign({},S.cfg,confirmed);
+      var confirmedPaused=typeof confirmed.paused==='boolean'?confirmed.paused:(typeof confirmed.enabled==='boolean'?!confirmed.enabled:(typeof confirmed.botActive==='boolean'?!confirmed.botActive:null));
+      if(confirmedPaused===null){
+        S.botStateUnconfirmed=true;
+        renderBotTogglePill();
+        $id('fbVerifyLine').textContent='Preferências gravadas, mas o Firebase não retornou um estado operacional reconhecível do Bot.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        showToast('ESTADO DO BOT DESCONHECIDO','Não foi possível confirmar ativo ou pausado.','REVISAR',false);
+        return false;
+      }
+      S.cfg=Object.assign({},S.cfg,confirmed);
+      S.cfg.paused=confirmedPaused;
+      if(typeof confirmed.enabled!=='boolean')S.cfg.enabled=!confirmedPaused;
+      if(typeof confirmed.botActive!=='boolean')S.cfg.botActive=!confirmedPaused;
+      S.botStateUnconfirmed=false;
+      if(explicitOperationalChange&&confirmedPaused!==targetPaused){
         renderCfg();renderBotTogglePill();renderNode();renderEquity();
         $id('fbVerifyLine').textContent='O estado remoto difere do solicitado. O estado recebido do Firebase foi exibido.';
         $id('fbVerifyLine').style.color='#fbbf24';
         showToast('ESTADO REMOTO DIFERENTE','Confira o estado do Bot antes de continuar.','REVISAR',false);
         return false;
       }
-      $id('fbVerifyLine').textContent=targetPaused
-        ?'✅ Configurações salvas. Bot permanece pausado.'
-        :'✅ Configurações salvas. Estado ativo preservado.';
+      renderCfg();renderBotTogglePill();renderNode();renderEquity();
+      $id('fbVerifyLine').textContent=explicitOperationalChange
+        ?(confirmedPaused?'✅ Bot confirmado como pausado.':'✅ Bot confirmado como ativo.')
+        :(confirmedPaused?'✅ Preferências salvas. Estado remoto continua pausado.':'✅ Preferências salvas. Estado remoto ativo preservado.');
       $id('fbVerifyLine').style.color='#4ade80';
-      showToast('CONFIGURAÇÕES SALVAS','Estado operacional preservado.',targetPaused?'PAUSADO':'ATIVO',true);
+      showToast('CONFIGURAÇÕES SALVAS',explicitOperationalChange?'Estado do Bot confirmado no Firebase.':'Preferências salvas sem reenviar flags operacionais.',confirmedPaused?'PAUSADO':'ATIVO',true);
       return true;
     }catch(err){
       S.cfg=oldCfg;
@@ -1615,6 +1771,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   }
 
   async function sendCmd(act,sym){
+    if(S.demo){showToast('MODO DEMO','A simulação não envia comandos para a nuvem.','AÇÃO BLOQUEADA',false);return false;}
     if(S.commandPending)return false;
     S.commandPending=true;
     var closeAll=$id('btnCloseAll');
@@ -1623,7 +1780,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       var res=await fbPatchChecked('telegram_cloud_config',{
         manualCommand:{id:'cmd_'+Date.now(),action:act,symbol:sym||'',ts:Date.now()}
       });
-      showToast('COMANDO REMOTO',act+(sym?' · '+sym:''),res.ok?'ACEITO PELO FIREBASE':'ERRO '+res.status,res.ok);
+      showToast('COMANDO DE MONITORAMENTO',act+(sym?' · '+sym:''),res.ok?'RECEBIDO PELO FIREBASE':'ERRO '+res.status,res.ok);
       return res.ok;
     }catch(err){
       showToast('FALHA NO COMANDO','Não foi possível enviar o comando remoto.','ERRO',false);
@@ -1648,6 +1805,21 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     }
   }
 
+  function refreshFreshness(){
+    var now=Date.now(),market=$id('marketConn'),cloud=$id('cloudConn');
+    var marketTs=S.marketLastAt||S.marketOpenedAt;
+    if(market&&S.wsM&&S.wsM.readyState===1&&marketTs>0&&now-marketTs>30000){
+      if(!market.classList.contains('stale'))setMarketWsState('stale');
+    }else if(market&&market.classList.contains('stale')&&S.wsM&&S.wsM.readyState===1){
+      setMarketWsState('online');
+    }
+    if(cloud&&S.cloudLastSyncAt>0&&now-S.cloudLastSyncAt>45000){
+      if(!cloud.classList.contains('error')&&!cloud.classList.contains('connecting')&&!cloud.classList.contains('stale'))setCloudUiState('stale');
+    }
+    if(market&&marketTs>0)market.title='Último pacote de mercado: '+new Date(marketTs).toLocaleTimeString('pt-BR');
+    if(cloud&&S.cloudLastSyncAt>0)cloud.title='Última leitura completa confirmada: '+new Date(S.cloudLastSyncAt).toLocaleTimeString('pt-BR');
+  }
+
   async function syncCloud(firstBoot){
     if(S.syncing)return;
     S.syncing=true;
@@ -1656,10 +1828,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       var prevH=Array.isArray(S.botSt?.history)?S.botSt.history.length:0;
       var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest'].map(fbGetStatus));
       var okCount=pulls.filter(function(x){return x.ok;}).length;
+      if(okCount===4)S.cloudLastSyncAt=Date.now();
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
-      if(r[1]&&typeof r[1]==='object')S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
+      if(r[1]&&typeof r[1]==='object'){
+        S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
+        if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
+      }
       if(r[2]&&typeof r[2]==='object')S.botSt=r[2];
       if(r[3])S.std=unpackBatch(r[3]);
 
@@ -1695,10 +1871,54 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function setRadar(on,quiet){ S.autoRadar=Boolean(on); savePrefs(); $id('btnAutoRadar').textContent=S.autoRadar?'🔄 Giro Alts: ON':'⏸ Giro: Fixo'; $id('btnAutoRadar').className='chip '+(S.autoRadar?'grn':'amb'); if(!quiet)showToast('GIRO DE ALTCOINS NA RAIZ',S.autoRadar?'Navegando só nas melhores Alts na base (sem BTC/ETH)':'Altcoin fixada p/ sua análise manual',S.autoRadar?'AUTO':'FIXO',true); }
 
   /* ==================== EVENTOS ==================== */
-  $id('btnBotTgToggle').onclick=function(){
-    var nextPaused = !isBotPaused(S.cfg);
-    saveCfg({ paused:nextPaused, enabled:!nextPaused, botActive:!nextPaused });
-  };
+  function setCfgTab(key){
+    document.querySelectorAll('[data-cfg-tab]').forEach(function(tab){
+      var active=tab.getAttribute('data-cfg-tab')===key;
+      tab.classList.toggle('active',active);
+      tab.setAttribute('aria-selected',active?'true':'false');
+    });
+    document.querySelectorAll('[data-cfg-pane]').forEach(function(pane){
+      pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key);
+    });
+  }
+  document.querySelectorAll('[data-cfg-tab]').forEach(function(tab){
+    tab.onclick=function(){setCfgTab(tab.getAttribute('data-cfg-tab'));};
+  });
+
+  async function toggleBotFromRemoteState(){
+    if(S.demo){showToast('MODO DEMO','Volte para NUVEM para alterar o estado remoto do Bot.','AÇÃO BLOQUEADA',false);return false;}
+    if(S.botTogglePending||S.cfgSaving)return false;
+    S.botTogglePending=true;
+    var mainToggle=$id('btnBotTgToggle'),pauseBtn=$id('btnPauseBot');
+    [mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=true;});
+    try{
+      var remote=await fbGetStatus('telegram_cloud_config');
+      if(!remote.ok||!remote.data||typeof remote.data!=='object'){
+        S.botStateUnconfirmed=true;renderBotTogglePill();
+        showToast('ESTADO REMOTO INDISPONÍVEL','Não alterei o Bot porque não foi possível ler sua configuração atual.','SEM ALTERAÇÃO',false);
+        $id('fbVerifyLine').textContent='Não foi possível ler o estado atual do Bot. Nenhuma alteração operacional foi enviada.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        return false;
+      }
+      var currentPaused=typeof remote.data.paused==='boolean'?remote.data.paused:(typeof remote.data.enabled==='boolean'?!remote.data.enabled:(typeof remote.data.botActive==='boolean'?!remote.data.botActive:null));
+      if(currentPaused===null){
+        S.botStateUnconfirmed=true;renderBotTogglePill();
+        showToast('ESTADO DO BOT DESCONHECIDO','Não alterei o Bot porque o Firebase não informou ativo/pausado.','SEM ALTERAÇÃO',false);
+        return false;
+      }
+      var nextPaused=!currentPaused;
+      return await saveCfg({paused:nextPaused,enabled:!nextPaused,botActive:!nextPaused});
+    }catch(err){
+      S.botStateUnconfirmed=true;renderBotTogglePill();
+      showToast('FALHA AO ALTERNAR BOT','Não foi possível confirmar o estado remoto.','SEM ALTERAÇÃO',false);
+      return false;
+    }finally{
+      S.botTogglePending=false;
+      [mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=false;});
+    }
+  }
+
+  $id('btnBotTgToggle').onclick=function(){toggleBotFromRemoteState();};
   $id('btnAutoRadar').onclick=function(){setRadar(!S.autoRadar,false);};
   var jarvisOn = false;
   $id('btnJarvis').onclick = function() {
@@ -1723,20 +1943,20 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     renderTickers(); renderEquity();
     if(S.queue.length) openCoin(S.queue[0].symbol, S.tf, true, false);
   };
-  $id('btnModeSim').onclick=function(){S.demo=!S.demo;this.textContent=S.demo?'DEMO ON':'NUVEM';this.className='chip '+(S.demo?'amb':'');renderEquity();};
-  var openM=function(){renderCfg();$id('cfgBg').classList.add('open');};
+  $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
+  var openM=function(){renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
   $id('btnCfg').onclick=openM; $id('botAvatar').onclick=openM;
-  $id('btnCloseCfg').onclick=function(){$id('cfgBg').classList.remove('open');};
-  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg')e.currentTarget.classList.remove('open');};
+  $id('btnCloseCfg').onclick=function(){$id('cfgBg').classList.remove('open');$id('cFbSec').value='';};
+  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg'){e.currentTarget.classList.remove('open');$id('cFbSec').value='';}};
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
-  $id('btnPauseBot').onclick=function(){ var np=!isBotPaused(S.cfg); saveCfg({paused:np,enabled:!np,botActive:!np}); };
+  $id('btnPauseBot').onclick=function(){toggleBotFromRemoteState();};
   $id('btnSaveCfg').onclick=async function(){
     var ok=await saveCfg();
     if(ok)$id('cfgBg').classList.remove('open');
   };
   $id('btnCloseAll').onclick=function(){
     var openCount=Object.keys(S.botSt&&S.botSt.watching||{}).length;
-    var confirmation='Enviar comando remoto para fechar TODAS as posições? '+openCount+' posição(ões) monitorada(s).';
+    var confirmation='Remover TODAS as '+openCount+' posição(ões) do monitoramento virtual? Isto registra o resultado acompanhado e NÃO envia ordens de fechamento à corretora.';
     if(!window.confirm(confirmation))return;
     sendCmd('CLOSE_ALL');
   };
@@ -1750,6 +1970,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   setInterval(function(){
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
+    refreshFreshness();
     if(S.autoRadar&&S.queue.length){
       if(--S.rSec<=0){
         S.rSec=10; S.rIdx=(S.rIdx+1)%S.queue.length;
@@ -1765,7 +1986,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   setInterval(function(){if(!document.hidden)syncCloud(false);},14000);
 
   /* Boot: inicia direto em Altcoin (C3 ou SOLUSDT), NUNCA em BTC/ETH! */
-  loadPrefs(); applyMode(); startLiqWs(); renderNode();
+  loadPrefs(); applyMode(); renderRunMode(); renderBotTogglePill(); startLiqWs(); renderNode();
   var qp=new URLSearchParams(window.location.search);
   var c3Keys=Object.keys(getC3Map()).filter(function(k){return !NO_SURF[k];});
   var iSym=qp.get('symbol')||(c3Keys[0]||'SOLUSDT'), iTf=qp.get('tf')||'15m';

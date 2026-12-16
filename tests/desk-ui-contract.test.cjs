@@ -27,20 +27,25 @@ test('desk keeps unique DOM IDs and all literal $id references resolve', () => {
   assert.deepEqual(missing, [], 'JavaScript references missing HTML IDs');
 });
 
-test('saving settings preserves the existing Telegram bot state', () => {
+test('saving preferences does not overwrite operational bot flags', () => {
   const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
-  const saveHandler = getBetween(html, "$id('btnSaveCfg').onclick", "$id('symForm').onsubmit");
+  const saveHandler = getBetween(html, "$id('btnSaveCfg').onclick", "$id('btnCloseAll').onclick");
 
-  assert.match(saveFn, /typeof extra\.paused==='boolean'\)\?extra\.paused:isBotPaused\(S\.cfg\)/);
+  assert.match(saveFn, /explicitOperationalChange/);
+  assert.match(saveFn, /delete writeCfg\.paused/);
+  assert.match(saveFn, /delete writeCfg\.enabled/);
+  assert.match(saveFn, /delete writeCfg\.botActive/);
+  assert.match(saveFn, /fbPatchChecked\('telegram_cloud_config',writeCfg\)/);
   assert.match(saveHandler, /saveCfg\(\)/);
   assert.doesNotMatch(saveHandler, /paused\s*:\s*false/);
-  assert.match(html, /Salvar configurações \(sem alterar o estado do Bot\)/);
+  assert.match(html, /Salvar preferências não liga, pausa ou reativa o Bot/);
 });
 
-test('closing all positions requires an explicit confirmation first', () => {
+test('bulk monitoring removal is confirmed and not described as exchange execution', () => {
   const handler = getBetween(html, "$id('btnCloseAll').onclick", "$id('symForm').onsubmit");
   assert.match(handler, /window\.confirm\(/);
   assert.match(handler, /sendCmd\('CLOSE_ALL'\)/);
+  assert.match(handler, /NÃO envia ordens de fechamento à corretora/);
   assert.ok(handler.indexOf('window.confirm') < handler.indexOf("sendCmd('CLOSE_ALL')"));
 });
 
@@ -74,6 +79,49 @@ test('existing market, strategy and ML modules remain loaded', () => {
   for (const dependency of dependencies) {
     assert.ok(html.includes('src="' + dependency), 'Missing dependency: ' + dependency);
   }
+});
+
+test('configuration centre exposes all eight requested categories', () => {
+  const categories = ['geral', 'risco', 'estrategias', 'bots', 'posicoes', 'firebase', 'telegram', 'visual'];
+  for (const category of categories) {
+    assert.match(html, new RegExp('data-cfg-tab="' + category + '"'));
+    assert.match(html, new RegExp('data-cfg-pane="' + category + '"'));
+  }
+});
+
+test('modeled equity and virtual tracking are not presented as broker balance or execution', () => {
+  assert.match(html, /EQUITY MODELO/);
+  assert.match(html, /não é saldo da corretora/);
+  assert.match(html, /não envia ordens de fechamento à corretora/i);
+  assert.match(html, /Remove somente o acompanhamento virtual/);
+});
+
+test('DEMO mode blocks remote commands and labels synthetic output', () => {
+  const sendFn = getBetween(html, 'async function sendCmd(act,sym){', 'async function refreshBtcMasterFilter');
+  assert.match(sendFn, /if\(S\.demo\)/);
+  assert.match(sendFn, /A simulação não envia comandos para a nuvem/);
+  assert.match(html, /DEMO · SINTÉTICO/);
+});
+
+test('saved Firebase secret is not echoed into the password field', () => {
+  const renderFn = getBetween(html, 'function renderCfg(){', 'async function saveCfg(extra){');
+  assert.match(renderFn, /cFbSec'\)\.value=''/);
+  assert.match(html, /Deixe em branco para manter o valor atual/);
+});
+
+test('manual Bot toggles read the latest remote state before changing it', () => {
+  const toggleFn = getBetween(html, 'async function toggleBotFromRemoteState(){', "$id('btnBotTgToggle').onclick");
+  assert.match(toggleFn, /fbGetStatus\('telegram_cloud_config'\)/);
+  assert.match(toggleFn, /currentPaused/);
+  assert.match(toggleFn, /if\(S\.demo\)/);
+});
+
+test('market and cloud indicators mark stale data explicitly', () => {
+  assert.match(html, /MERCADO · DADOS ANTIGOS/);
+  assert.match(html, /CLOUD · DADOS ANTIGOS/);
+  assert.ok(html.includes('function refreshFreshness()'));
+  assert.ok(html.includes('now-marketTs>30000'));
+  assert.ok(html.includes('now-S.cloudLastSyncAt>45000'));
 });
 
 test('inline JavaScript parses without syntax errors', () => {
