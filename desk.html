@@ -962,6 +962,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   </div>
 </div>
 
+<script src="./js/ui/desk-config-controller.js?v=1.0.0"></script>
 <script>
 (function () {
   'use strict';
@@ -2521,6 +2522,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       }
       showToast('CONFIG ABERTA COM ALERTA','A janela abriu, mas alguns campos falharam ao carregar.','REVISAR',false);
     }
+  };
+  window.EncryptosDeskConfigApi={
+    open:openM,
+    close:closeCfg,
+    render:renderCfg,
+    setTab:setCfgTab,
+    save:saveCfg,
+    markDirty:function(){S.cfgDraftDirty=true;}
   };
   $id('btnCfg').onclick=openM; $id('botAvatar').onclick=openM;
   $id('btnCloseCfg').onclick=closeCfg;
