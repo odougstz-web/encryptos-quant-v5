@@ -313,6 +313,7 @@
             isLiq: true,
             isEstimated: ev.src === 'OI_FLUSH' || Boolean(ev.estimated),
             source: ev.src || 'CLOUD',
+            priceType: ev.priceType || (ev.src === 'OI_FLUSH' ? 'OBSERVATION_PRICE_ESTIMATE' : 'BANKRUPTCY_PRICE'),
             label: ev.src === 'OI_FLUSH'
               ? 'OI FLUSH ESTIMADO ' + fmtUsdShort(ev.usd)
               : (ev.side === 'SHORT_LIQ' ? 'LIQ SHORT ' : 'LIQ LONG ') + fmtUsdShort(ev.usd)
@@ -452,6 +453,7 @@
               isLiq: true,
               isEstimated: false,
               source: 'BINANCE_FORCE_ORDER',
+              priceType: 'AVERAGE_EXECUTION_PRICE',
               label: (shortLiq ? 'LIQ SHORT ' : 'LIQ LONG ') + fmtUsdShort(lUsd)
             });
             scheduleOverlayRender();
@@ -514,6 +516,7 @@
               isLiq: true,
               isEstimated: false,
               source: 'BYBIT_ALL_LIQ',
+              priceType: 'BANKRUPTCY_PRICE',
               label: (isShortLiq ? 'BYBIT LIQ SHORT ' : 'BYBIT LIQ LONG ') + fmtUsdShort(usd)
             });
           }
@@ -736,10 +739,10 @@
           ctx.fillStyle = '#ffffff';
           ctx.fillText(fmtUsdShort(bub.usd), x, yb + 3);
         }
-        if (bub.isLiq && bub.isEstimated) {
+        if (bub.isLiq && (bub.isEstimated || bub.priceType === 'BANKRUPTCY_PRICE')) {
           ctx.font = '700 7px "JetBrains Mono", monospace';
-          ctx.fillStyle = '#fb923c';
-          ctx.fillText('EST', x, yb - radius - 3);
+          ctx.fillStyle = bub.isEstimated ? '#fb923c' : '#c4b5fd';
+          ctx.fillText(bub.isEstimated ? 'EST' : 'BK', x, yb - radius - 3);
           ctx.font = '700 9px "JetBrains Mono", monospace';
         }
       }
