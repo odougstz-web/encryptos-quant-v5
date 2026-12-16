@@ -143,15 +143,6 @@
     return { ok: true, enabled: cfg.enabled, operationalConfirmed: cfg.operationalConfirmed, config: control };
   }
 
-  function setEnabled(enabled, source) {
-    cfg.enabled = Boolean(enabled);
-    cfg.operationalConfirmed = true;
-    cfg.operationalControlSource = String(source || 'api');
-    cfg.operationalControlUpdatedAt = Date.now();
-    saveAll();
-    return { ok: true, enabled: cfg.enabled };
-  }
-
   async function refreshOperationalConfig() {
     const api = root.EncryptosEngineControl;
     if (!api || typeof api.refreshRemote !== 'function') return { ok: false, reason: 'shared_config_unavailable' };
@@ -1007,15 +998,15 @@
 
         <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px;margin-bottom:10px">
           <div style="display:flex;justify-content:space-between;margin-bottom:8px">
-            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional &amp; Filtro OI_Trend</strong>
+            <strong style="font-size:12px;color:#fff">⚙️ 2. Preset Operacional (controlado pelo Desk)</strong>
             <label style="font-size:11px;color:#22c55e;font-weight:700;display:flex;align-items:center;gap:5px">
-              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} /> Bot Ativo
+              <input type="checkbox" id="eq-ptg-on" ${cfg.enabled ? 'checked' : ''} disabled /> Bot Ativo (Desk)
             </label>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
             <div>
               <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Modo de Risco</span>
-              <select id="eq-ptg-mode" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
+              <select id="eq-ptg-mode" disabled style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;font-weight:700">
                 <option value="PRESET_10X" ${cfg.mode === 'PRESET_10X' ? 'selected' : ''}>10x • Margem Fixa</option>
                 <option value="GUARDIAN_05" ${cfg.mode === 'GUARDIAN_05' ? 'selected' : ''}>Guardião 0,5%</option>
               </select>
@@ -1024,19 +1015,20 @@
               <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Margem $ / 0x0 ROE%</span>
               <div style="display:flex;gap:5px">
                 <input id="eq-ptg-mrg" type="number" value="${cfg.marginUsd}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px" />
-                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
+                <input id="eq-ptg-be" type="number" value="${cfg.beTriggerRoePct}" disabled style="width:50%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#00ff88;font-size:16px" />
               </div>
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
             <div>
               <span style="font-size:10px;color:#8a8a95;display:block;margin-bottom:3px">Piso OI_Trend (Loop)</span>
-              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
+              <input id="eq-ptg-oi" type="number" step="0.5" value="${cfg.minOiTrend}" disabled style="width:100%;padding:8px;border-radius:10px;background:#0c0c0e;border:1px solid #32323b;color:#fff;font-size:16px;box-sizing:border-box" />
             </div>
             <label style="font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;padding-top:14px">
-              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} /> Exigir ≥2t &amp; OOS+
+              <input type="checkbox" id="eq-ptg-oos" ${cfg.requireOosPositive ? 'checked' : ''} disabled /> Exigir Backtest/OOS+ (Desk)
             </label>
           </div>
+          <div style="font-size:10px;color:#8a8a95;margin-top:8px">Estado, alavancagem, BE, OI, OOS e timeframe são definidos no Desk. Este painel apenas espelha esses parâmetros; configure aqui somente as notificações Telegram e a margem visual local.</div>
         </div>
 
         <div style="background:#050506;border:1px solid #232329;border-radius:14px;padding:12px">
@@ -1074,12 +1066,8 @@
       cfg.tgEnabled = Boolean(document.getElementById('eq-ptg-tg-on')?.checked);
       cfg.botToken = String(document.getElementById('eq-ptg-token')?.value || '').trim();
       cfg.chatId = String(document.getElementById('eq-ptg-chatid')?.value || '').trim();
-      cfg.enabled = Boolean(document.getElementById('eq-ptg-on')?.checked);
-      cfg.mode = document.getElementById('eq-ptg-mode')?.value || 'PRESET_10X';
+      // Operational switch and strategy thresholds are owned by Desk; only local paper-account/notification fields are saved here.
       cfg.marginUsd = Math.max(5, Number(document.getElementById('eq-ptg-mrg')?.value) || 50);
-      cfg.beTriggerRoePct = Number(document.getElementById('eq-ptg-be')?.value ?? 5);
-      cfg.minOiTrend = Number(document.getElementById('eq-ptg-oi')?.value ?? 5.5);
-      cfg.requireOosPositive = Boolean(document.getElementById('eq-ptg-oos')?.checked);
       saveAll();
     };
 
@@ -1238,7 +1226,6 @@
     getConfig: () => Object.assign({}, cfg),
     applyOperationalConfig,
     refreshOperationalConfig,
-    setEnabled,
     openPositionDossier,
     getState: () => runtime,
     resetDailyCounters

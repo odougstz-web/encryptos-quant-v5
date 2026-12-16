@@ -311,3 +311,15 @@ test('Engine Control emits and persists the Desk operational state alongside sha
   listeners.storage({ key: api.OPERATIONAL_STORAGE_KEY, newValue: nextState });
   assert.equal(api.getOperationalState().enabled, true);
 });
+
+test('Paper Bot settings modal cannot override the Desk master switch or shared risk filters', () => {
+  const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
+  assert.match(source, /id="eq-ptg-on"[^>]*disabled/);
+  assert.match(source, /id="eq-ptg-mode" disabled/);
+  assert.match(source, /id="eq-ptg-be" type="number" value="[^"]+" disabled/);
+  assert.match(source, /id="eq-ptg-oi" type="number" step="0\.5" value="[^"]+" disabled/);
+  assert.match(source, /id="eq-ptg-oos"[^>]*disabled/);
+  assert.doesNotMatch(source, /cfg\.enabled = Boolean\(document\.getElementById\('eq-ptg-on'/);
+  assert.doesNotMatch(source, /cfg\.minOiTrend = Number\(document\.getElementById\('eq-ptg-oi'/);
+  assert.doesNotMatch(source, /function setEnabled\(/);
+});
