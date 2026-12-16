@@ -36,9 +36,9 @@ test('new Backtest runs clear stale KPI and result output before requesting new 
   const runner = read('js/strategy/backtest-runner.js');
   const kpis = read('js/ui/backtest-results-1.js');
   const resetAt = runner.indexOf('STATE.results = [];');
-  const kpiRefreshAt = runner.indexOf('renderBatchKpis();', resetAt);
-  const curveRefreshAt = runner.indexOf('renderEquityCurveCanvas();', kpiRefreshAt);
-  const resultsRefreshAt = runner.indexOf('renderResultsViews();', curveRefreshAt);
+  const kpiRefreshAt = runner.indexOf('__eqDeps.renderBatchKpis)();', resetAt);
+  const curveRefreshAt = runner.indexOf('__eqDeps.renderEquityCurveCanvas)();', kpiRefreshAt);
+  const resultsRefreshAt = runner.indexOf('__eqDeps.renderResultsViews)();', curveRefreshAt);
   assert.ok(resetAt >= 0 && kpiRefreshAt > resetAt && curveRefreshAt > kpiRefreshAt && resultsRefreshAt > curveRefreshAt,
     'the new run must clear the account KPIs, curve and results list after resetting the result state');
   assert.match(kpis, /if \(!list\.length\) \{[\s\S]{0,1400}kpi-net-sum/);
