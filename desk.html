@@ -913,7 +913,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       <div class="cfg-card">
         <span class="cfg-card-title">Limites de acompanhamento</span>
         <div class="c-grid">
-          <div><label class="c-lbl" for="cMaxO">Limite de posições do Paper Bot</label><input id="cMaxO" type="number" min="0" max="50" step="1" value="0" class="c-inp" title="Modo de teste ativo: limite não aplicado" disabled /><small id="cMaxOHelp" class="cfg-note" style="display:block;margin-top:5px;line-height:1.45;">Modo de teste ativo: o motor Paper Bot ignora o limite configurado e aceita posições sem teto.</small></div>
+          <div><label class="c-lbl" for="cMaxO">Limite de posições do Paper Bot</label><input id="cMaxO" type="number" min="0" max="50" step="1" value="6" class="c-inp" title="Limite total de posições novas compartilhado entre Paper Bot e Telegram Cloud" /><small id="cMaxOHelp" class="cfg-note" style="display:block;margin-top:5px;line-height:1.45;">Limite compartilhado entre Paper Bot e Telegram Cloud. Use 0 somente se quiser permitir posições ilimitadas.</small></div>
           <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada (min)</label><input id="cBeCd" type="number" value="15" class="c-inp" /></div>
         </div>
       </div>
@@ -1812,9 +1812,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function renderCfg(){
     // Firebase refreshes must never overwrite values currently being edited in the modal.
     if(S.cfgDraftDirty&&$id('cfgBg').classList.contains('open'))return;
-    var c=S.cfg; c.maxOpenPositions=0; renderBotTogglePill();
-    var maxPositionsInput=$id('cMaxO');
-    if(maxPositionsInput){maxPositionsInput.disabled=true;maxPositionsInput.title='Indisponível enquanto PAPER_TEST_UNLIMITED_ENTRIES estiver ativo no motor Paper Bot.';maxPositionsInput.setAttribute('aria-describedby','cMaxOHelp');}
+    var c=S.cfg; renderBotTogglePill();
     var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
@@ -1836,7 +1834,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       $id('cUseLearnedTf').checked=ec.mtf.useLearnedTimeframe!==false;
     }
     var maxPositionsHelp=$id('cMaxOHelp');
-    if(maxPositionsHelp)maxPositionsHelp.textContent='Modo de teste ativo: o motor Paper Bot ignora o limite configurado e aceita posições sem teto. O campo fica bloqueado para não sugerir um limite que não está sendo aplicado.';
+    if(maxPositionsHelp)maxPositionsHelp.textContent='Limite compartilhado entre Paper Bot e Telegram Cloud. Use 0 somente se quiser permitir posições ilimitadas.';
     $id('cBank').value=S.baseBank||50;
     $id('cOnlyAlts').checked=c.onlyAltsRoot!==false;
     $id('cReqLtb').checked=Boolean(c.requireLtbBreak);
