@@ -213,6 +213,7 @@
       abortFlag: false,
 
       results: [],
+      failedSymbols: [],
       featuresBySym: {},
       ctxBySym: {},
       activeAuditSym: null,
