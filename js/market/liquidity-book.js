@@ -172,10 +172,8 @@ function isDepthUpdateContinuous(lastUpdateId, firstEvent, data) {
 function applyDepthUpdates(data, sym, ws) {
       if (depthSocket !== ws || !depthBook || !depthBook.ready) return false;
       if (data.s && String(data.s).toUpperCase() !== sym) return false;
-      const firstId = Number(data.U);
       const finalId = Number(data.u);
-      const previousFinalId = Number(data.pu);
-      if (!Number.isFinite(firstId) || !Number.isFinite(finalId)) return false;
+      if (!Number.isFinite(finalId)) return false;
       if (finalId <= depthBook.lastUpdateId) return true;
 
       if (!isDepthUpdateContinuous(depthBook.lastUpdateId, depthBook.firstEvent, data)) {
