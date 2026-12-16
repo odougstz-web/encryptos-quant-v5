@@ -89,3 +89,14 @@ test('open P&L stays unavailable when any live position lacks a valid mark', () 
   assert.equal(s.winRate, null);
   assert.equal(s.profitFactor, null);
 });
+
+
+test('Paper Bot account events refresh the complete Radar/Paper widget, not only performance cards', () => {
+  const source = read('js/ui/backtest-telegram-paper.js');
+  assert.match(source, /accountViewRefreshTimer/);
+  assert.match(source, /refreshPerformanceDashboard\(\);\s*if \(accountViewRefreshTimer !== null\) return;/);
+  assert.match(source, /accountViewRefreshTimer = setTimeout\(function \(\) \{\s*accountViewRefreshTimer = null;[\s\S]{0,180}renderWidget\(\);/);
+  assert.match(source, /eq5:paperbot-account-updated/);
+  assert.match(source, /eq5:paperbot-opened/);
+  assert.match(source, /eq5:paperbot-closed/);
+});

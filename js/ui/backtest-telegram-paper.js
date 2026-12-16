@@ -2055,8 +2055,19 @@
           renderWidget();
         }
       });
+      var accountViewRefreshTimer = null;
       ['eq5:paperbot-account-updated', 'eq5:paperbot-opened', 'eq5:paperbot-closed'].forEach(function (eventName) {
-        root.addEventListener(eventName, refreshPerformanceDashboard);
+        root.addEventListener(eventName, function () {
+          // The compact performance cards can refresh immediately; the full widget
+          // (open/closed tabs, counters and local rows) is coalesced to avoid a DOM
+          // rebuild for every individual price tick from the Paper Bot stream.
+          refreshPerformanceDashboard();
+          if (accountViewRefreshTimer !== null) return;
+          accountViewRefreshTimer = setTimeout(function () {
+            accountViewRefreshTimer = null;
+            if (typeof document !== 'undefined' && !document.hidden) renderWidget();
+          }, 1000);
+        });
       });
     }
 

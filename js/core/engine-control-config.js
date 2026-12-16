@@ -235,9 +235,9 @@
         surfPrimaryTf: m.surfPrimaryTf, surfSecondaryTf: m.surfSecondaryTf, exitTf: m.exitTf
       };
     } else if (m.travelMode === 'FAST_HFT_SCALP') {
-      layers = { macroPrimaryTf: '1h', macroSecondaryTf: '4h', confirmationTf: '15m', entryTf: entry || '1m', surfPrimaryTf: '5m', surfSecondaryTf: '15m', exitTf: '1m' };
+      layers = { macroPrimaryTf: '1h', macroSecondaryTf: '4h', confirmationTf: '15m', entryTf: useLearned ? entry : '1m', surfPrimaryTf: '5m', surfSecondaryTf: '15m', exitTf: '1m' };
     } else if (m.travelMode === 'SWING_MEGA_RUNNER') {
-      layers = { macroPrimaryTf: '1d', macroSecondaryTf: '4h', confirmationTf: '1h', entryTf: entry || '15m', surfPrimaryTf: '1h', surfSecondaryTf: '4h', exitTf: '15m' };
+      layers = { macroPrimaryTf: '1d', macroSecondaryTf: '4h', confirmationTf: '1h', entryTf: useLearned ? entry : '15m', surfPrimaryTf: '1h', surfSecondaryTf: '4h', exitTf: '15m' };
     } else if (m.travelMode === 'CANONICAL_WYCKOFF') {
       layers = {
         macroPrimaryTf: '4h',

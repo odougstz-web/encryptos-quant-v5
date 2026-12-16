@@ -92,6 +92,8 @@
     if (Number.isFinite(Number(risk.partialTakePct))) cfg.partialTakePct = Number(risk.partialTakePct);
     if (Number.isFinite(Number(risk.partialTriggerRoePct))) cfg.partialTriggerRoePct = Number(risk.partialTriggerRoePct);
     if (Number.isFinite(Number(risk.maxOpenPositions))) cfg.maxOpenPositions = Number(risk.maxOpenPositions);
+    if (Number.isFinite(Number(risk.maxStopPct))) cfg.maxStopPct = Number(risk.maxStopPct);
+    if (Number.isFinite(Number(risk.minStopPct))) cfg.minStopPct = Number(risk.minStopPct);
     if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
     if (Number.isFinite(Number(risk.maxDailyDdPct))) cfg.maxDailyDdPct = Number(risk.maxDailyDdPct);
     cfg.engineControlUpdatedAt = Number(control.updatedAt || Date.now());
@@ -236,6 +238,11 @@
     if (!sym) return { ok: false, reason: 'Símbolo inválido' };
     if (runtime.openPositions.some((p) => p.symbol === sym)) return { ok: false, reason: `${sym} já aberta` };
 
+    const sharedAccount = getUnifiedAccountSnapshot();
+    const sharedOpenCount = Array.isArray(sharedAccount?.openPositions) ? sharedAccount.openPositions.length : runtime.openPositions.length;
+    const maxOpen = Math.max(1, Number(cfg.maxOpenPositions) || 3);
+    if (sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
+
     if (!isManual) {
       if (runtime.pauseUntilTs > Date.now()) {
         return { ok: false, reason: `Pausa disciplinar (${Math.ceil((runtime.pauseUntilTs - Date.now()) / 60000)}m)` };
@@ -279,18 +286,15 @@
       ? sharedEquity
       : (Number(runtime.equity) || Number(cfg.capital) || 1000));
     const unitRisk = Math.abs(entry - stop) + entry * COST_PCT;
-    if (cfg.mode === 'GUARDIAN_05') {
-      const riskUsd = eq * ((Number(cfg.riskPct) || 0.5) / 100);
-      const rawQty = unitRisk > 0 ? (riskUsd / unitRisk) : 0;
-      const maxQty = (eq * (Number(cfg.maxLevCap) || 3.0)) / entry;
-      const qty = Math.max(0, Math.min(rawQty, maxQty));
-      const lev = Math.max(1, Math.min(20, Number(customLev) || 3));
-      return { qty, notional: qty * entry, marginUsd: (qty * entry) / lev, leverage: lev };
-    }
-    const lev = Math.max(1, Math.min(50, Number(customLev) || Number(cfg.leverage) || 10));
-    const marginUsd = Math.min(eq * 0.5, Math.max(5, Number(cfg.marginUsd) || 50));
-    const notional = marginUsd * lev;
-    return { qty: notional / entry, notional, marginUsd, leverage: lev };
+    const riskPct = Math.max(0.05, Math.min(3, Number(cfg.riskPct) || 0.5));
+    const riskUsd = eq * (riskPct / 100);
+    const maxLev = Math.max(1, Math.min(50, Number(cfg.maxLevCap) || Number(cfg.leverage) || 3));
+    const lev = Math.max(1, Math.min(maxLev, Number(customLev) || Number(cfg.leverage) || maxLev));
+    const rawQty = unitRisk > 0 ? riskUsd / unitRisk : 0;
+    const maxQty = (eq * maxLev) / entry;
+    const qty = Math.max(0, Math.min(rawQty, maxQty));
+    const notional = qty * entry;
+    return { qty, notional, marginUsd: notional / lev, leverage: lev, riskUsd: qty * unitRisk };
   }
 
   function openPaperPosition(rawOrder, opts) {
@@ -330,11 +334,16 @@
       ? Number(cfg.stopFixedPct) || 3
       : (stopMode === 'ATR' && atrPct > 0 ? atrPct * (Number(cfg.stopAtrMult) || 1.5) : null);
     if (stopDistPct !== null) {
-      stopDistPct = Math.max(0.25, Math.min(Number(rawOrder?.maxStopPct || 15), stopDistPct));
+      const maxStopPct = Math.max(0.25, Number(cfg.maxStopPct) || Number(rawOrder?.maxStopPct) || 15);
+      const minStopPct = Math.max(0.1, Math.min(maxStopPct, Number(cfg.minStopPct) || 0.25));
+      stopDistPct = Math.max(minStopPct, Math.min(maxStopPct, stopDistPct));
       stop = side === 'LONG' ? entry * (1 - stopDistPct / 100) : entry * (1 + stopDistPct / 100);
     } else if (!Number.isFinite(stop) || stop <= 0 || (side === 'LONG' && stop >= entry) || (side === 'SHORT' && stop <= entry)) {
       stop = side === 'LONG' ? (entry - defDist) : (entry + defDist);
     }
+    const actualStopPct = (Math.abs(entry - stop) / entry) * 100;
+    const hardMaxStopPct = Math.max(0.25, Number(cfg.maxStopPct) || Number(rawOrder?.maxStopPct) || 15);
+    if (actualStopPct > hardMaxStopPct + 1e-9) return { ok: false, reason: 'Stop estrutural excede limite global (' + actualStopPct.toFixed(2) + '% > ' + hardMaxStopPct.toFixed(2) + '%)' };
     const stopModeApplied = stopMode === 'ATR' && !(atrPct > 0) ? 'STRUCTURAL_FALLBACK_NO_ATR' : stopMode;
 
     const rDist = Math.abs(entry - stop);
@@ -496,7 +505,8 @@
 
     if (!pos.hitLiq1 && ((pos.side === 'LONG' && price >= pos.liq1) || (pos.side === 'SHORT' && price <= pos.liq1))) {
       pos.hitLiq1 = true;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * 0.25);
+      const partialPct = Math.max(0.05, Math.min(0.75, Number(cfg.partialTakePct) || 25)) / 100;
+      const q = Math.min(pos.qtyOpen, pos.qtyInitial * partialPct);
       const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
       const net = leg.netUsd;
       pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
@@ -517,7 +527,8 @@
 
     if (!pos.hitLiq2 && pos.qtyOpen > 0 && ((pos.side === 'LONG' && price >= pos.liq2) || (pos.side === 'SHORT' && price <= pos.liq2))) {
       pos.hitLiq2 = true;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * 0.25);
+      const partialPct = Math.max(0.05, Math.min(0.75, Number(cfg.partialTakePct) || 25)) / 100;
+      const q = Math.min(pos.qtyOpen, pos.qtyInitial * partialPct);
       const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
       const net = leg.netUsd;
       pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
@@ -733,9 +744,27 @@
     if (!cfg.autoFromPending4d) return;
     const ord = safeRead(PENDING_ORDER_KEY, null);
     if (!ord?.symbol || !ord?.ts || Number(ord.ts) <= Number(runtime.lastPendingTs || 0)) return;
-    runtime.lastPendingTs = Number(ord.ts);
-    saveAll();
-    openPaperPosition(ord, { manual: true, source: 'Ordem 4D Gráfico/Lote' });
+    if (Number(runtime.lastPendingAttemptTs) === Number(ord.ts) && Date.now() - Number(runtime.lastPendingAttemptAt || 0) < 30000) return;
+    const ageMs = Date.now() - Number(ord.ts);
+    if (!Number.isFinite(ageMs) || ageMs < -30000 || ageMs > 120000) {
+      runtime.lastPendingTs = Number(ord.ts);
+      saveAll();
+      return;
+    }
+    runtime.lastPendingAttemptTs = Number(ord.ts);
+    runtime.lastPendingAttemptAt = Date.now();
+    const result = openPaperPosition(ord, { manual: false, source: 'Ponte Ativa Chart/Backtest' });
+    if (result && result.ok) {
+      runtime.lastPendingTs = Number(ord.ts);
+      saveAll();
+      const banner = document.getElementById('pendingOrderBanner');
+      if (banner) banner.classList.add('hidden');
+    } else {
+      if (String(result?.reason || '').includes('já aberta')) runtime.lastPendingTs = Number(ord.ts);
+      saveAll();
+      notifyToast('🛡️ Ponte Ativa não abriu ' + ord.symbol + ': ' + (result?.reason || 'abertura recusada'), 'warn');
+      root.dispatchEvent(new CustomEvent('eq5:paperbot-bridge-veto', { detail: { order: ord, reason: result?.reason || 'abertura_recusada' } }));
+    }
   }
 
   function exportJournalCsv() {
@@ -1088,9 +1117,8 @@
     });
     root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
 
-    const initOrd = safeRead(PENDING_ORDER_KEY, null);
-    if (initOrd?.ts && !runtime.lastPendingTs) { runtime.lastPendingTs = Number(initOrd.ts); saveAll(); }
-
+    // Processa ordem recente que já estava na Ponte quando a tela foi carregada.
+    // Ordens antigas são mantidas para revisão, mas nunca executadas automaticamente.
     setInterval(checkPendingOrderBridge, 1600);
     setInterval(pollRestFallback, 12000);
     ensureLiveStreams();
