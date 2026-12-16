@@ -317,7 +317,7 @@ test('Desk uses the same nested operational state contract as Paper Bot and Clou
   assert.match(readFn, /op\.enabled/);
   assert.match(readFn, /op\.botActive/);
   assert.match(applyFn, /c\.operational=op/);
-  assert.match(toggleFn, /readBotOperationalState\(remote\.data\)/);
+  assert.match(toggleFn, /readBotOperationalState\(remoteConfig\)/);
   assert.match(saveFn, /applyBotOperationalState\(nextCfg,targetPaused/);
   assert.match(saveFn, /readBotOperationalState\(confirmed\)/);
   assert.match(syncFn, /readBotOperationalState\(r\[1\]\)/);
