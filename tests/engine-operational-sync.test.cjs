@@ -47,6 +47,7 @@ function loadPaperBot() {
     window,
     document,
     navigator: window.navigator,
+    CustomEvent: window.CustomEvent,
     console,
     Date,
     Math,
@@ -170,7 +171,7 @@ test('Telegram worker consumes Desk risk, strategy and macro-to-entry timeframe 
 
   assert.equal(merged.paused, false);
   assert.equal(merged.leverage, 8);
-  assert.equal(merged.leverageMode, 'FIXED');
+  assert.equal(merged.adaptiveLeverageEnabled, false);
   assert.equal(merged.riskPerTradePct, 0.75);
   assert.equal(merged.stopMode, 'ATR');
   assert.equal(merged.stopAtrMult, 1.8);
