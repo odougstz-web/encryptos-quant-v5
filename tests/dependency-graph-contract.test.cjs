@@ -57,7 +57,8 @@ test('Backtest loads one complete modern module stack in dependency order', () =
     './js/ui/backtest-audit.js',
     './js/core/backtest-cloud.js',
     './js/ui/backtest-events.js',
-    './js/ui/backtest-app.js'
+    './js/ui/backtest-app.js',
+    './js/strategy/backtest-reality-validator.js'
   ];
   let previous = -1;
   for (const required of expected) {
@@ -130,4 +131,16 @@ test('all local stylesheet references resolve and are unique', () => {
   }
   assert.equal(fs.existsSync(path.join(root, 'css/backtest.css')), false);
   assert.equal(fs.existsSync(path.join(root, 'css/backtest-legacy.css')), false);
+});
+
+
+test('Backtest loads the institutional Quant reality validator after the complete engine and UI', () => {
+  const html = read('backtest.html');
+  const refs = scriptRefs(html);
+  const app = refs.indexOf('./js/ui/backtest-app.js');
+  const validator = refs.indexOf('./js/strategy/backtest-reality-validator.js');
+  assert.ok(validator > app, 'Quant reality validator must load after the Backtest app and engine stack');
+  assert.equal(refs.filter((src) => src === './js/strategy/backtest-reality-validator.js').length, 1);
+  assert.match(read('js/strategy/backtest-reality-validator.js'), /btn-quant-reality-check/);
+  assert.match(read('js/strategy/backtest-reality-validator.js'), /runFiveInstitutionalTests/);
 });
