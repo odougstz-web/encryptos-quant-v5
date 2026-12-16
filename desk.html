@@ -489,6 +489,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .eq-caption{margin-top:3px;max-width:190px;color:#8791a6;font-size:7px;line-height:1.35}
 @media(max-width:600px){.cfg-sh{max-height:93dvh}.cfg-tab{min-height:36px;padding:0 11px}.cfg-pane{padding-top:9px}.cfg-actions{padding-top:8px}.eq-caption{max-width:150px;font-size:6.5px}}
 @media(prefers-reduced-motion:reduce){.cfg-pane.active{animation:none}}
+.conn-pill.stale{border-color:rgba(245,158,11,.58)!important;background:rgba(245,158,11,.09)!important;color:#fcd34d!important}
 
 </style>
 </head>
@@ -814,7 +815,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
     queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
-    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, hudT:null, tstT:null
+    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, hudT:null, tstT:null
   };
 
   function $id(i){ return document.getElementById(i); }
@@ -872,7 +873,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   }
   function setCloudUiState(state){
     var el=$id('cloudConn');if(!el)return;
-    var labels={connecting:'CLOUD · CONECTANDO',online:'CLOUD · ONLINE',degraded:'CLOUD · PARCIAL',error:'CLOUD · ERRO'};
+    var labels={connecting:'CLOUD · CONECTANDO',online:'CLOUD · ONLINE',degraded:'CLOUD · PARCIAL',stale:'CLOUD · DADOS ANTIGOS',error:'CLOUD · ERRO'};
     el.className='conn-pill '+state;
     el.innerHTML='<i></i> '+(labels[state]||'CLOUD · INDEFINIDO');
   }
@@ -1522,7 +1523,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function setMarketWsState(state){
     var el=$id('marketConn');
     if(!el)return;
-    var labels={connecting:'MERCADO · CONECTANDO',online:'MERCADO · ONLINE',offline:'MERCADO · OFFLINE',error:'MERCADO · ERRO'};
+    var labels={connecting:'MERCADO · CONECTANDO',online:'MERCADO · ONLINE',stale:'MERCADO · DADOS ANTIGOS',offline:'MERCADO · OFFLINE',error:'MERCADO · ERRO'};
     el.className='conn-pill '+state;
     el.innerHTML='<i></i> '+(labels[state]||'MERCADO · INDEFINIDO');
   }
@@ -1534,7 +1535,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     try{
       var ws=new WebSocket('wss://fstream.binance.com/stream?streams='+sl+'@kline_'+tf+'/'+sl+'@depth10@500ms');
       S.wsM=ws;
-      ws.onopen=function(){if(S.wsM!==ws)return;S.wsRetryDelay=2500;setMarketWsState('online');};
+      ws.onopen=function(){if(S.wsM!==ws)return;S.wsRetryDelay=2500;S.marketOpenedAt=Date.now();S.marketLastAt=0;setMarketWsState('online');};
       ws.onerror=function(){if(S.wsM===ws)setMarketWsState('error');};
       ws.onclose=function(){
         if(S.wsM!==ws)return;
@@ -1546,6 +1547,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       ws.onmessage=function(ev){
         try{
           var d=JSON.parse(ev.data)?.data;if(!d)return;
+          S.marketLastAt=Date.now();
+          var marketPill=$id('marketConn');if(marketPill&&marketPill.classList.contains('stale'))setMarketWsState('online');
           if(d.e==='kline'&&d.k&&S.cSer&&nSym(d.s)===S.sym){
             var k=d.k,b={time:Math.floor(+k.t/1000),open:+k.o,high:+k.h,low:+k.l,close:+k.c};
             if(b.close>0&&S.candles.length){
@@ -1802,6 +1805,21 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     }
   }
 
+  function refreshFreshness(){
+    var now=Date.now(),market=$id('marketConn'),cloud=$id('cloudConn');
+    var marketTs=S.marketLastAt||S.marketOpenedAt;
+    if(market&&S.wsM&&S.wsM.readyState===1&&marketTs>0&&now-marketTs>30000){
+      if(!market.classList.contains('stale'))setMarketWsState('stale');
+    }else if(market&&market.classList.contains('stale')&&S.wsM&&S.wsM.readyState===1){
+      setMarketWsState('online');
+    }
+    if(cloud&&S.cloudLastSyncAt>0&&now-S.cloudLastSyncAt>45000){
+      if(!cloud.classList.contains('error')&&!cloud.classList.contains('connecting')&&!cloud.classList.contains('stale'))setCloudUiState('stale');
+    }
+    if(market&&marketTs>0)market.title='Último pacote de mercado: '+new Date(marketTs).toLocaleTimeString('pt-BR');
+    if(cloud&&S.cloudLastSyncAt>0)cloud.title='Última leitura completa confirmada: '+new Date(S.cloudLastSyncAt).toLocaleTimeString('pt-BR');
+  }
+
   async function syncCloud(firstBoot){
     if(S.syncing)return;
     S.syncing=true;
@@ -1810,6 +1828,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       var prevH=Array.isArray(S.botSt?.history)?S.botSt.history.length:0;
       var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest'].map(fbGetStatus));
       var okCount=pulls.filter(function(x){return x.ok;}).length;
+      if(okCount===4)S.cloudLastSyncAt=Date.now();
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
@@ -1927,8 +1946,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
   var openM=function(){renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
   $id('btnCfg').onclick=openM; $id('botAvatar').onclick=openM;
-  $id('btnCloseCfg').onclick=function(){$id('cfgBg').classList.remove('open');};
-  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg')e.currentTarget.classList.remove('open');};
+  $id('btnCloseCfg').onclick=function(){$id('cfgBg').classList.remove('open');$id('cFbSec').value='';};
+  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg'){e.currentTarget.classList.remove('open');$id('cFbSec').value='';}};
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
   $id('btnPauseBot').onclick=function(){toggleBotFromRemoteState();};
   $id('btnSaveCfg').onclick=async function(){
@@ -1951,6 +1970,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   setInterval(function(){
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
+    refreshFreshness();
     if(S.autoRadar&&S.queue.length){
       if(--S.rSec<=0){
         S.rSec=10; S.rIdx=(S.rIdx+1)%S.queue.length;
