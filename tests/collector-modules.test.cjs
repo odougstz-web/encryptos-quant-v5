@@ -2,6 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createAuthSession } = require('../cloud-worker/auth-session.js');
 const { createPanelExporter } = require('../cloud-worker/panel-exporter.js');
 const { createMlTracker } = require('../cloud-worker/ml-tracker.js');
@@ -54,7 +57,10 @@ test('exportador seleciona o escopo e retorna a captura do painel', async () => 
   assert.deepEqual(settings, [{ wantAll: true, targetLimit: 600, jsonFormat: 'compacted', candlesLimit: 1 }]);
 });
 
-test('rastreador publica matriz e sessões para mais de 500 moedas', async () => {
+test('rastreador publica matriz e sessões para mais de 500 moedas', async (t) => {
+  const snapshotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'encryptos-rtdb-ipc-'));
+  t.after(() => fs.rmSync(snapshotDir, { recursive: true, force: true }));
+  const snapshotPath = path.join(snapshotDir, 'standardized_latest.json');
   const writes = [];
   const fbRequest = async (path, method, body) => { writes.push({ path, method, body }); return { ok: true }; };
   const common = {
@@ -67,7 +73,7 @@ test('rastreador publica matriz e sessões para mais de 500 moedas', async () =>
     numScalar: (v, fallback = null) => Number.isFinite(parseFloat(v)) ? parseFloat(v) : fallback,
     clamp1: (v) => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0,
     SKIP_META_KEYS: new Set(['schema']), MATRIX_COLS: Array.from({ length: 42 }, (_, i) => `c${i}`),
-    LEGACY_COINS_CAP: 64, updateTop3TrackerAndMl: ml.updateTop3TrackerAndMl
+    LEGACY_COINS_CAP: 64, updateTop3TrackerAndMl: ml.updateTop3TrackerAndMl, snapshotPath
   });
   const raw = { BTCUSDT: { price: 100, 'exp:5m': 1 } };
   for (let i = 0; i < 510; i++) raw[`COIN${i}USDT`] = {
@@ -85,4 +91,9 @@ test('rastreador publica matriz e sessões para mais de 500 moedas', async () =>
   assert.equal(Object.keys(payload.matrix.rows).length, 511);
   assert.equal(Object.keys(payload.coins).length, 64);
   assert.equal(mlState.top3Now.length, 3);
+
+  assert.equal(fs.existsSync(snapshotPath), true, 'collector must publish a local snapshot for the notifier');
+  const localSnapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+  assert.equal(localSnapshot.ts, payload.ts);
+  assert.equal(Object.keys(localSnapshot.matrix.rows).length, 511);
 });
