@@ -982,7 +982,16 @@
     var entry = curPx;
     var structStopBase = Math.min(shelfLow6, ema21) - atr * 0.22;
     if (winner.key === 'E3_SWEEP_LTB') structStopBase = Math.min(closedBar.low, liveBar.low, shelfLow6) - atr * 0.20;
+    var riskCfg = sharedControl && sharedControl.risk || {};
+    var stopMode = String(riskCfg.stopMode || 'STRUCTURAL').toUpperCase();
     var stopDist = clamp(Math.abs(entry - structStopBase), entry * 0.008, entry * (candidate.isBinanceAlpha ? 0.035 : 0.032));
+    if (stopMode === 'FIXED_PCT' || stopMode === 'ATR') {
+      var configuredStopPct = stopMode === 'FIXED_PCT'
+        ? Number(riskCfg.fixedStopPct || riskCfg.maxStopPct || 3)
+        : atrPct * Number(riskCfg.atrStopMult || 1.5);
+      configuredStopPct = clamp(configuredStopPct, Number(riskCfg.minStopPct || 0.75), Number(riskCfg.maxStopPct || 3));
+      stopDist = entry * configuredStopPct / 100;
+    }
     var stop = Number((entry - stopDist).toPrecision(8));
     var beMoveFrac = Math.max(0.012 + ROUNDTRIP_COST, Math.min(0.024, (atrPct / 100) * 1.15 + ROUNDTRIP_COST));
     var bePx = Number((entry * (1 + beMoveFrac)).toPrecision(8));
@@ -990,14 +999,28 @@
     var target = Number((entry + stopDist * (candidate.isBinanceAlpha || candidate.accum.r1h >= 4 || candidate.accum.r4h >= 3 ? 5.6 : 4.6)).toPrecision(8));
 
     var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym], corridorRR = null;
-    var macro4h = summarizeMacroTrend(c4h, '4h'), macro1d = summarizeMacroTrend(c1d, '1d'), macro1h = summarizeMacroTrend(c1h, '1h');
+    var macroCache = { '1h': c1h, '4h': c4h, '1d': c1d };
+    var macroTfs = Array.from(new Set([layers && layers.macroPrimaryTf || '4h', layers && layers.macroSecondaryTf || '1d', layers && layers.confirmationTf || '1h']));
+    var macroMissing = macroTfs.filter(function (t) { return !macroCache[t] || macroCache[t].length < 25; });
+    if (macroMissing.length) {
+      var macroExtra = await Promise.all(macroMissing.map(function (t) { return fetchKlinesCached(sym, t, 120); }));
+      macroMissing.forEach(function (t, i) { macroCache[t] = macroExtra[i]; });
+    }
+    var macroPrimary = summarizeMacroTrend(macroCache[layers && layers.macroPrimaryTf || '4h'], layers && layers.macroPrimaryTf || '4h');
+    var macroSecondary = summarizeMacroTrend(macroCache[layers && layers.macroSecondaryTf || '1d'], layers && layers.macroSecondaryTf || '1d');
+    var macroConfirmation = summarizeMacroTrend(macroCache[layers && layers.confirmationTf || '1h'], layers && layers.confirmationTf || '1h');
     var macroMode = sharedControl && sharedControl.mtf ? sharedControl.mtf.macroFilterMode : 'BALANCED';
-    var macroBlock = macroMode === 'STRICT'
-      ? (macro4h.bias !== 'LONG' || macro1d.bias !== 'LONG' || macro1h.bias !== 'LONG')
-      : (macroMode !== 'OFF' && macro4h.bias === 'SHORT' && macro1d.bias === 'SHORT');
+    var macroEnabled = !(sharedControl && sharedControl.mtf && sharedControl.mtf.enabled === false);
+    var macroBiasOpposes = function (snapshot) { return snapshot && snapshot.bias !== 'UNAVAILABLE' && snapshot.bias !== 'NEUTRAL' && snapshot.bias !== 'LONG'; };
+    var macroBlock = macroEnabled && macroMode === 'STRICT'
+      ? [macroPrimary, macroSecondary, macroConfirmation].some(function (x) { return x.bias !== 'LONG'; })
+      : (macroEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroPrimary) && macroBiasOpposes(macroSecondary));
+    if (sharedControl && sharedControl.strategy && sharedControl.strategy.sideMode === 'SHORT_ONLY') {
+      candleShieldVeto = candleShieldVeto || 'Desk em SHORT_ONLY: Super Painel atual é um scanner LONG';
+    }
     if (macroBlock && !candleShieldVeto) candleShieldVeto = macroMode === 'STRICT'
-      ? 'Macro MTF rigoroso: 1D/4H/1H não estão alinhados para LONG'
-      : 'Macro MTF: 1D e 4H em tendência contrária';
+      ? 'Macro MTF rigoroso: ' + macroPrimary.timeframe + '/' + macroSecondary.timeframe + '/' + macroConfirmation.timeframe + ' não estão alinhados para LONG'
+      : 'Macro MTF: ' + macroPrimary.timeframe + ' e ' + macroSecondary.timeframe + ' em tendência contrária';
     if (liqSnap && liqSnap.ok && liqSnap.nearestAskWall && liqSnap.nearestAskWall.distPct > 0) {
       var netRoom = Math.max(0, liqSnap.nearestAskWall.distPct - 0.15), effRiskPct = (stopDist / entry) * 100 + 0.15;
       corridorRR = Number((netRoom / Math.max(0.25, effRiskPct)).toFixed(2));
@@ -1007,7 +1030,8 @@
     var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && !candleShieldVeto);
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
-    var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * 0.005) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
+    var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
+    var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * riskPerTradePct / 100) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
     var qtyFmt = entry >= 100 ? Number(rawQty.toFixed(3)) : (entry >= 1 ? Number(rawQty.toFixed(2)) : Math.round(rawQty));
 
     var ltbTag = ltb4h.brokenLtb ? 'LTB 4H' : (ltb1h.brokenLtb ? 'LTB 1H' : (ltbTf.brokenLtb ? ('LTB ' + tf) : 'LTB'));
@@ -1034,7 +1058,7 @@
       accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
       lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
       phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
-      macro: { mode: macroMode, primary: macro4h, secondary: macro1d, confirmation: macro1h, entryTf: tf, layers: layers },
+      macro: { enabled: macroEnabled, mode: macroMode, primary: macroPrimary, secondary: macroSecondary, confirmation: macroConfirmation, entryTf: tf, layers: layers, veto: Boolean(macroBlock) },
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
