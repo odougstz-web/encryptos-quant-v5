@@ -96,6 +96,15 @@
     if (Number.isFinite(Number(risk.minStopPct))) cfg.minStopPct = Number(risk.minStopPct);
     if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
     if (Number.isFinite(Number(risk.maxDailyDdPct))) cfg.maxDailyDdPct = Number(risk.maxDailyDdPct);
+    if (control.runtime && typeof control.runtime === 'object') {
+      cfg.paused = control.runtime.paused === true;
+      cfg.enabled = control.runtime.enabled !== false && !cfg.paused;
+      cfg.botActive = cfg.enabled;
+      cfg.controlCommandId = String(control.runtime.controlCommandId || '');
+    }
+    if (control.bots && typeof control.bots === 'object') {
+      cfg.enabledBots = Object.assign({}, cfg.enabledBots || {}, control.bots);
+    }
     cfg.engineControlUpdatedAt = Number(control.updatedAt || Date.now());
     saveAll();
     return { ok: true, config: control };
@@ -234,7 +243,11 @@
   /* 2. GUARDIÃO DETERMINÍSTICO & DIMENSIONAMENTO PÓS-CUSTOS (0.15%) */
   function checkGuardrails(sym, meta, isManual) {
     resetDayIfNeeded();
-    if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado' };
+    if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado pelo Desk; posições abertas continuam sendo monitoradas' };
+    const subBotId = String(meta?.subBotId || meta?.signalAudit?.subBotId || '').toUpperCase();
+    if (!isManual && subBotId && cfg.enabledBots && cfg.enabledBots[subBotId] === false) {
+      return { ok: false, reason: 'Sub-Bot ' + subBotId + ' desativado no Desk' };
+    }
     if (!sym) return { ok: false, reason: 'Símbolo inválido' };
     if (runtime.openPositions.some((p) => p.symbol === sym)) return { ok: false, reason: `${sym} já aberta` };
 
