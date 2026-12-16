@@ -94,8 +94,9 @@ function rebuildSortedWallsCache() {
 
 function aggregateDepthWalls(levels, side, refPrice) {
       if (!Array.isArray(levels) || !(refPrice > 0)) return [];
-      const step = refPrice * 0.002;
-      const bins = new Map();
+      // Keep the exchange's actual level prices instead of coarsely binning them by %.
+      // This preserves the exact price coordinate of each visible L2 wall.
+      const levelsByPrice = new Map();
       for (let i = 0; i < levels.length; i++) {
         const row = levels[i];
         const price = Number(Array.isArray(row) ? row[0] : row && row.p);
@@ -103,22 +104,18 @@ function aggregateDepthWalls(levels, side, refPrice) {
         if (!(price > 0) || !(qty > 0) || price < refPrice * 0.55 || price > refPrice * 1.45) continue;
         const usd = price * qty;
         if (usd < 1500) continue;
-        const key = Math.round(price / step);
-        const bin = bins.get(key) || { weightedPrice: 0, usd: 0 };
-        bin.weightedPrice += price * usd;
-        bin.usd += usd;
-        bins.set(key, bin);
+        const key = price.toPrecision(14);
+        const level = levelsByPrice.get(key) || { price, usd: 0 };
+        level.usd += usd;
+        levelsByPrice.set(key, level);
       }
-      return Array.from(bins.values()).map((bin) => {
-        const price = bin.weightedPrice / bin.usd;
-        return {
-          price,
-          usd: bin.usd,
-          side,
-          distPct: ((price - refPrice) / refPrice) * 100,
-          mkt: 'BINANCE_PERP_WS'
-        };
-      }).sort((a, b) => b.usd - a.usd).slice(0, 16);
+      return Array.from(levelsByPrice.values()).map((level) => ({
+        price: level.price,
+        usd: level.usd,
+        side,
+        distPct: ((level.price - refPrice) / refPrice) * 100,
+        mkt: 'BINANCE_PERP_WS'
+      })).sort((a, b) => b.usd - a.usd).slice(0, 16);
     }
 
 function scheduleLiveDepthRender() {
