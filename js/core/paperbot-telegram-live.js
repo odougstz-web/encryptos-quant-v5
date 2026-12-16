@@ -26,7 +26,7 @@
     minOiTrend: 2.0,
     mlMinProb: 46,
     requireOosPositive: true,
-    minBacktestTrades: 12,
+    minBacktestTrades: 20,
     maxDailyDdPct: 1.5,
     maxTradesShift: 3,
     cooldownMin: 45,
@@ -304,11 +304,14 @@
       if (sideMode === 'SHORT_ONLY' && String(meta.side || '').toUpperCase() === 'LONG') return { ok: false, reason: 'Desk permite somente SHORT' };
       const score = Number(meta.score);
       const minScore = String(meta.side || '').toUpperCase() === 'SHORT' ? Number(cfg.minScoreShort) : Number(cfg.minScoreLong);
-      if (Number.isFinite(score) && Number.isFinite(minScore) && score < minScore) return { ok: false, reason: `Score ${score.toFixed(1)} abaixo do mínimo Desk ${minScore}` };
+      if (!meta.isRootEntry && Number.isFinite(score) && Number.isFinite(minScore) && score < minScore) return { ok: false, reason: `Score ${score.toFixed(1)} abaixo do mínimo Desk ${minScore}` };
       const takerRatio = Number(meta.takerRatio);
       if (Number.isFinite(takerRatio) && Number.isFinite(Number(cfg.minTakerRatio)) && takerRatio < Number(cfg.minTakerRatio)) return { ok: false, reason: `Taker ${takerRatio.toFixed(2)} abaixo do mínimo Desk ${cfg.minTakerRatio}` };
       const distEma29Pct = Number(meta.distEma29Pct);
-      if (Number.isFinite(distEma29Pct) && Number.isFinite(Number(cfg.maxDistEma29Pct)) && Math.abs(distEma29Pct) > Number(cfg.maxDistEma29Pct)) return { ok: false, reason: `Distância EMA29 ${distEma29Pct.toFixed(2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%` };
+      const isStretched = String(meta.side || '').toUpperCase() === 'SHORT'
+        ? distEma29Pct < -Number(cfg.maxDistEma29Pct)
+        : distEma29Pct > Number(cfg.maxDistEma29Pct);
+      if (!meta.isRootEntry && Number.isFinite(distEma29Pct) && Number.isFinite(Number(cfg.maxDistEma29Pct)) && isStretched) return { ok: false, reason: `Distância EMA29 ${distEma29Pct.toFixed(2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%` };
       const phase = String(meta.phase || '').toUpperCase();
       const minPhase = String(cfg.minPhase || 'ANY').toUpperCase();
       if (/^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
@@ -334,15 +337,15 @@
       if (Number(cfg.minOiTrend) > 0 && Number.isFinite(oiVal) && oiVal < Number(cfg.minOiTrend)) {
         return { ok: false, reason: `OI_Trend ${oiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
       }
-      if (cfg.requireOosPositive) {
-        if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 12)) {
+      if (cfg.requireOosPositive && !meta.isRootEntry) {
+        if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 20)) {
           return { ok: false, reason: `Amostra de backtest insuficiente (${meta.trades}/${cfg.minBacktestTrades})` };
         }
         if (Number.isFinite(Number(meta?.oosPct)) && Number(meta.oosPct) <= 0) {
           return { ok: false, reason: 'Veto OOS não-positivo' };
         }
       }
-      if (Number.isFinite(Number(meta?.mlProb)) && Number(meta.mlProb) < (Number.isFinite(Number(cfg.mlMinProb)) ? Number(cfg.mlMinProb) : 46)) return { ok: false, reason: `Veto ML Trap (${Number(meta.mlProb).toFixed(1)}%<${cfg.mlMinProb}%)` };
+      if (!meta.isRootEntry && Number.isFinite(Number(meta?.mlProb)) && Number(meta.mlProb) < (Number.isFinite(Number(cfg.mlMinProb)) ? Number(cfg.mlMinProb) : 46)) return { ok: false, reason: `Veto ML Trap (${Number(meta.mlProb).toFixed(1)}%<${cfg.mlMinProb}%)` };
     }
     return { ok: true };
   }
@@ -387,7 +390,10 @@
       side,
       takerRatio: rawOrder?.takerRatio ?? rawOrder?.signalMetrics?.takerRatio ?? rawOrder?.signalAudit?.metrics?.takerRatio,
       distEma29Pct: rawOrder?.distEma29Pct ?? rawOrder?.signalMetrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distEma29Pct,
-      phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase
+      phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase,
+      strategyKey: rawOrder?.strategyKey ?? rawOrder?.strategy?.key,
+      strategyName: rawOrder?.strategyName ?? rawOrder?.strategy?.name,
+      isRootEntry: Boolean(rawOrder?.isRootEntry ?? rawOrder?.route?.isRootEntry ?? rawOrder?.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\\b)/i.test(String(rawOrder?.strategyKey || rawOrder?.strategyName || rawOrder?.strategy?.name || '')))
     }, Boolean(options.manual));
 
     if (!guard.ok) {
