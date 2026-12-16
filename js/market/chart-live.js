@@ -88,7 +88,6 @@ async function refreshLiveDerivatives(sym, tf, seq, includeLsr) {
 function startDerivativesRefresh(sym, tf, seq) {
       if (derivativesRefreshTimer) clearInterval(derivativesRefreshTimer);
       derivativesRefreshTimer = null;
-      lastLsrRefreshTs = Date.now();
       // Current OI snapshot is sampled every 15s. L/S ratio uses Binance's supported
       // period (5m minimum for 1m/3m charts), and refreshes on that same interval.
       const lsrRefreshMs = getDerivativesPeriodMs(tf);
@@ -315,9 +314,11 @@ async function loadAllData() {
           { time: Math.floor((Number(oiNowRaw.time) || Date.now()) / 1000), value: currentOiUnits * oiPriceRef }
         ], 500);
       }
-      __eqDeps.STATE.lsrPoints = Array.isArray(lsrRaw)
-        ? (0, __eqDeps.sanitizeSeriesData)(lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.value)))
+      const initialLsrPoints = Array.isArray(lsrRaw)
+        ? (0, __eqDeps.sanitizeSeriesData)(lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value)))
         : [];
+      __eqDeps.STATE.lsrPoints = initialLsrPoints;
+      lastLsrRefreshTs = initialLsrPoints.length ? Date.now() : Date.now() - getDerivativesPeriodMs(tf);
       __eqDeps.STATE.fundingRate = (fundObj && fundObj.lastFundingRate !== undefined) ? parseFloat(fundObj.lastFundingRate) : null;
       startDerivativesRefresh(sym, tf, seq);
 
