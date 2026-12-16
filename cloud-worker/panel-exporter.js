@@ -100,6 +100,7 @@ function attachPageDiagnostics(easPage, netStats) {
 }
 
 let asideLoggedOnce = false;
+let exporterConfigured = false;
 
 async function triggerPanelJsonModalAndCapture(easPage, netStats) {
   await easPage.evaluate(() => { window.__cloudCapturedJson = ''; window.__cloudCaptureVia = ''; });
@@ -121,7 +122,7 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
     const openAside = Array.from(document.querySelectorAll('aside, [role="dialog"], [data-slot*="sheet"], [data-slot*="drawer"]')).find((a) =>
       /copy to clipboard|export for ai/i.test(`${a.innerText || ''} ${a.innerHTML || ''}`)
     );
-    if (openAside && openAside.querySelector('button[title="Copy to clipboard"]')) return true;
+    if (openAside && openAside.querySelector('button[title="Copy to clipboard"]')) return 'already-open';
 
     const btns = Array.from(document.querySelectorAll('button[title="Export for AI"], button[data-slot="button"], button, [role="button"]'));
     const expBtn = document.querySelector('button[title="Export for AI"]') ||
@@ -129,12 +130,41 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
       btns.find((b) => /lucide-braces|lucide-file-json|lucide-code/i.test(b.innerHTML || ''));
     if (!expBtn) return false;
     fire(expBtn);
-    return true;
+    return 'opened';
   });
 
   if (opened) {
-    await sleep(650);
-    const info = await easPage.evaluate(async ({ wantAll, targetLimit, jsonFormat, candlesLimit }) => {
+    if (opened === 'opened') await sleep(650);
+
+    // Depois da primeira configuração, reaproveita o drawer e aciona somente a cópia.
+    if (opened === 'already-open' && exporterConfigured) {
+      const copiedFast = await easPage.evaluate(() => {
+        const fire = (el) => {
+          if (!el) return;
+          el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+          el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+          el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+          el.click();
+        };
+        const aside = Array.from(document.querySelectorAll('aside, [role="dialog"], [data-slot*="sheet"], [data-slot*="drawer"]')).find((a) =>
+          /copy to clipboard|export for ai|compacted|rows/i.test(`${a.innerText || ''} ${a.innerHTML || ''}`)
+        );
+        const copyBtn = aside?.querySelector('button[title="Copy to clipboard"]') ||
+          Array.from(aside?.querySelectorAll('button') || []).find((b) =>
+            /copy\s*to\s*clipboard/i.test(b.title || '') || /^copy(\s+json)?$/i.test((b.innerText || '').trim())
+          );
+        if (!copyBtn) return false;
+        fire(copyBtn);
+        return true;
+      });
+      if (copiedFast) await sleep(150);
+      else exporterConfigured = false;
+    }
+
+    let info = null;
+    if (!exporterConfigured || opened === 'opened') {
+      info = await easPage.evaluate(async ({ wantAll, targetLimit, jsonFormat, candlesLimit }) => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const fire = (el) => {
         if (!el) return;
@@ -252,7 +282,10 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
       candlesLimit: EASSETS_CANDLES_LIMIT
     });
 
-    if (!asideLoggedOnce) {
+      exporterConfigured = Boolean(info?.copied);
+    }
+
+    if (info && !asideLoggedOnce) {
       asideLoggedOnce = true;
       log('ASIDE-500', `Seleção de moedas executada (${info.limitVia})`);
     }
@@ -261,7 +294,7 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
   for (let i = 0; i < 6; i++) {
     const cap = await easPage.evaluate(() => ({ raw: window.__cloudCapturedJson || '', via: window.__cloudCaptureVia || '' }));
     if (cap.raw && cap.raw.length > 80) return cap;
-    await sleep(200);
+    await sleep(100);
   }
   const apiFb = await easPage.evaluate(() => window.__cloudLatestApiJson || '');
   if (apiFb && apiFb.length > 80) return { raw: apiFb, via: 'API_INTERCEPT' };
