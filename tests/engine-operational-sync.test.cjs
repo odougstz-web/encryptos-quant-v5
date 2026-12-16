@@ -238,7 +238,11 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   assert.equal(cfg.minScoreLong, 80);
   assert.equal(cfg.mtfConfig.entryTf, '5m');
 
-  const e3 = Object.assign({}, order, { strategyName: 'E3 · Nova Oportunidade' });
+  const e3 = Object.assign({}, order, {
+    score: 90,
+    strategyName: 'E3 · Nova Oportunidade',
+    signalMetrics: { takerRatio: 1.35, distEma29Pct: 1.0 }
+  });
   const e3Blocked = bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
   assert.equal(e3Blocked.ok, false);
   assert.match(e3Blocked.reason, /Amostra de backtest insuficiente/);
