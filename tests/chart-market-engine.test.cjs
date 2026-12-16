@@ -118,6 +118,10 @@ test('liquidation chart distinguishes confirmed exchange events from estimated O
   assert.match(bubbles, /isEstimated: ev\.src === 'OI_FLUSH'/);
   assert.match(bubbles, /source: 'BINANCE_FORCE_ORDER'/);
   assert.match(bubbles, /source: 'BYBIT_ALL_LIQ'/);
+  assert.match(bubbles, /parseFloat\(o\.z\) \|\| parseFloat\(o\.l\)/);
+  assert.match(bubbles, /executionStatus !== 'FILLED'/);
+  assert.match(bubbles, /AVERAGE_EXECUTION_PRICE/);
+  assert.match(bubbles, /BANKRUPTCY_PRICE/);
   assert.ok(bubbles.includes('wss://fstream.binance.com/market/stream?streams='));
   assert.match(bubbles, /eq:main-chart-range-changed/);
   assert.match(bubbles, /ctx\.setLineDash\(\[3, 2\]\)/);
@@ -166,7 +170,8 @@ test('chart market engine modules retain valid JavaScript syntax', () => {
     'js/market/liquidity-book.js',
     'js/ui/chart-liquidity-bubbles.js',
     'js/market/trendlines-ltb.js',
-    'js/ui/chart-app.js'
+    'js/ui/chart-app.js',
+    'cloud-worker/liquidity-24x7.js'
   ]) {
     assert.doesNotThrow(() => new Function(read(file)), file);
   }
