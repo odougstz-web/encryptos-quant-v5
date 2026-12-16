@@ -142,6 +142,11 @@ window.executePaperTrade = function () {
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
       (0, __eqDeps.connectLiveWebSocket)();
+      const openedPosition = __eqDeps.state.openPositions[0];
+      if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-opened', { detail: { source: 'PAPER_TERMINAL', position: openedPosition } }));
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', { detail: { source: 'PAPER_TERMINAL', symbol: sym, position: openedPosition } }));
+      }
       (0, __eqDeps.showToast)(`🚀 Paper Bot abriu ${side} em ${sym} (Q=${calc.qty})!`, 'success');
     };
     },
