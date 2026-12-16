@@ -1966,7 +1966,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   setInterval(function(){if(!document.hidden)syncCloud(false);},14000);
 
   /* Boot: inicia direto em Altcoin (C3 ou SOLUSDT), NUNCA em BTC/ETH! */
-  loadPrefs(); applyMode(); renderRunMode(); startLiqWs(); renderNode();
+  loadPrefs(); applyMode(); renderRunMode(); renderBotTogglePill(); startLiqWs(); renderNode();
   var qp=new URLSearchParams(window.location.search);
   var c3Keys=Object.keys(getC3Map()).filter(function(k){return !NO_SURF[k];});
   var iSym=qp.get('symbol')||(c3Keys[0]||'SOLUSDT'), iTf=qp.get('tf')||'15m';
