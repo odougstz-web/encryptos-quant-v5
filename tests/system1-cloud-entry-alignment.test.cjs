@@ -222,7 +222,11 @@ test('Cloud worker publishes per-engine receipts for the exact Desk config revis
     engineControl: { version: 1, updatedAt: 98600 }
   };
   const cloud = buildConfigSyncReceipt('telegramCloud', source, 99000, 'APPLIED', 12);
-  const system1 = buildConfigSyncReceipt('system1', source, 99000, 'APPLIED', 12);
+  const effectiveWorkerConfig = Object.assign({}, source, {
+    enabledBots: { G1: true, G2: false, G3: true },
+    onlyBinanceAlpha: true
+  });
+  const system1 = buildConfigSyncReceipt('system1', source, 99000, 'APPLIED', 12, effectiveWorkerConfig);
 
   assert.equal(cloud.engine, 'telegramCloud');
   assert.equal(cloud.sourceRevision, 'desk-98765');
@@ -235,6 +239,8 @@ test('Cloud worker publishes per-engine receipts for the exact Desk config revis
   assert.equal(cloud.configSnapshot.sideMode, 'BOTH');
   assert.equal(system1.engine, 'system1');
   assert.match(system1.consumer, /System1Reference\.evaluateSuperFunnel/);
+  assert.deepEqual(system1.configSnapshot.enabledBots, ['G1', 'G3']);
+  assert.equal(system1.configSnapshot.onlyBinanceAlpha, true);
   assert.equal(buildConfigSyncReceipt('collector', source, 99000, 'APPLIED', 12), null);
 
   const legacy = buildConfigSyncReceipt('system1', { updatedAt: 400 }, 500, 'APPLIED_LEGACY', 13);
