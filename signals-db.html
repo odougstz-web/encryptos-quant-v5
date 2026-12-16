@@ -856,10 +856,10 @@
           const cmp = item.comparison || {};
           const s1 = cmp.system1 || {};
           const cloud = cmp.cloud || {};
-          const s1Label = ({ TRIGGERED: 'GATILHO ACESO', ARMING: 'ARMando', NOT_IN_QUALIFIED_POOL: 'FORA DO POOL QUALIFICADO', UNAVAILABLE: 'INDISPONÍVEL' })[s1.status] || value(s1.status);
+          const s1Label = ({ TRIGGERED: 'GATILHO ACESO', ARMING: 'AGUARDANDO GATILHO', NOT_IN_QUALIFIED_POOL: 'FORA DO POOL QUALIFICADO', UNAVAILABLE: 'INDISPONÍVEL' })[s1.status] || value(s1.status);
           const cloudLabel = ({ VETOED: 'VETOU', QUALIFIED: 'QUALIFICOU', OPENED: 'ABRIU PAPER', SKIPPED: 'IGNOROU / BLOQUEIO OPERACIONAL' })[cloud.status] || value(cloud.status);
           const comparisonLine = cmp.system1
-            ? '<div class="rounded-lg bg-terminal-900 border border-terminal-800 p-2 mt-1"><div class="text-[#d4d4d8]"><strong>Sistema 1:</strong> ' + esc(s1Label) + ' · ' + esc(value(s1.strategyKey)) + ' · Score ' + esc(value(s1.score)) + (s1.top5 ? ' · Top 5' : '') + '</div><div class="text-[#d4d4d8] mt-0.5"><strong>Telegram Cloud:</strong> ' + esc(cloudLabel) + '</div><div class="text-[#a1a1aa] mt-0.5">Divergência: ' + esc(value(cmp.divergence)) + (cloud.reason ? ' · Motivo: ' + esc(value(cloud.reason)) : '') + '</div>' + (s1.note ? '<div class="text-[#8a8a95] mt-0.5">' + esc(value(s1.note)) + '</div>' : '') + '</div>'
+            ? '<div class="rounded-lg bg-terminal-900 border border-terminal-800 p-2 mt-1"><div class="text-[#d4d4d8]"><strong>Sistema 1:</strong> ' + esc(s1Label) + ' · ' + esc(value(s1.side)) + ' · ' + esc(value(s1.strategyKey)) + ' · Score ' + esc(value(s1.score)) + (s1.top5 ? ' · Top 5' : '') + '</div><div class="text-[#d4d4d8] mt-0.5"><strong>Telegram Cloud:</strong> ' + esc(cloudLabel) + ' · ' + esc(value(cloud.side)) + '</div><div class="text-[#a1a1aa] mt-0.5">Divergência: ' + esc(value(cmp.divergence)) + (cloud.reason ? ' · Motivo: ' + esc(value(cloud.reason)) : '') + '</div>' + (s1.note ? '<div class="text-[#8a8a95] mt-0.5">' + esc(value(s1.note)) + '</div>' : '') + '</div>'
             : '';
           return '<div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-1 border-b border-terminal-800/60 py-2 text-[10px]">' +
             '<div><strong class="text-white">' + esc(value(item.symbol)) + '</strong> <span class="text-[#8a8a95]">' + esc(value(item.strategyKey)) + ' · ' + esc(value(item.side)) + ' · ' + esc(value(item.tf)) + '</span>' +
