@@ -10,6 +10,7 @@
   'use strict';
 
   var STORAGE_KEY = 'eq5_engine_control_config_v1';
+  var OPERATIONAL_STORAGE_KEY = 'eq5_engine_operational_state_v1';
   var VERSION = 1;
   var TF = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
   var DEFAULT_CONFIG = {
@@ -53,6 +54,8 @@
       minScoreShort: 74,
       minOiTrend: 2.0,
       minTakerRatio: 1.15,
+      minBacktestTrades: 12,
+      mlMinProb: 46,
       requireOosPositive: true
     }
   };
@@ -134,6 +137,8 @@
     c.strategy.minScoreShort = numberIn(c.strategy.minScoreShort, 74, 0, 100);
     c.strategy.minOiTrend = numberIn(c.strategy.minOiTrend, 2, 0, 20);
     c.strategy.minTakerRatio = numberIn(c.strategy.minTakerRatio, 1.15, 0.5, 5);
+    c.strategy.minBacktestTrades = Math.round(numberIn(c.strategy.minBacktestTrades, 12, 1, 500));
+    c.strategy.mlMinProb = numberIn(c.strategy.mlMinProb, 46, 0, 100);
     c.strategy.requireOosPositive = c.strategy.requireOosPositive !== false;
     return c;
   }
@@ -178,6 +183,8 @@
       minScoreShort: source.minScoreShort,
       minOiTrend: source.minOiTrend,
       minTakerRatio: source.minTakerRatio,
+      minBacktestTrades: source.minBacktestTrades,
+      mlMinProb: source.mlMinProb,
       requireOosPositive: source.requireOosPositive
     });
     return normalize(patch);
@@ -217,6 +224,8 @@
       minScoreShort: c.strategy.minScoreShort,
       minOiTrend: c.strategy.minOiTrend,
       minTakerRatio: c.strategy.minTakerRatio,
+      minBacktestTrades: c.strategy.minBacktestTrades,
+      mlMinProb: c.strategy.mlMinProb,
       requireOosPositive: c.strategy.requireOosPositive
     };
   }
@@ -280,11 +289,47 @@
     } catch (_) {}
   }
 
+  function readOperationalLocal() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      var raw = localStorage.getItem(OPERATIONAL_STORAGE_KEY);
+      var value = raw ? JSON.parse(raw) : null;
+      return value && typeof value.enabled === 'boolean' ? copy(value) : null;
+    } catch (_) { return null; }
+  }
+
+  function resolveOperationalState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var source = raw.operational && typeof raw.operational === 'object' ? raw.operational : raw;
+    var enabled = null;
+    if (typeof source.paused === 'boolean') enabled = !source.paused;
+    else if (typeof source.enabled === 'boolean') enabled = source.enabled;
+    else if (typeof source.botActive === 'boolean') enabled = source.botActive;
+    if (enabled === null) return null;
+    return {
+      enabled: enabled,
+      paused: !enabled,
+      updatedAt: Number(source.updatedAt || raw.updatedAt || Date.now()),
+      source: 'firebase'
+    };
+  }
+
+  function writeOperationalLocal(value) {
+    try {
+      if (typeof localStorage !== 'undefined' && value) {
+        localStorage.setItem(OPERATIONAL_STORAGE_KEY, JSON.stringify(value));
+      }
+    } catch (_) {}
+  }
+
+  var operationalState = readOperationalLocal();
   var current = normalize(readLocal());
   function dispatchChanged(source) {
     try {
       if (typeof root !== 'undefined' && root && typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
-        root.dispatchEvent(new root.CustomEvent('eq5:engine-control-changed', { detail: { config: copy(current), source: source || 'local' } }));
+        root.dispatchEvent(new root.CustomEvent('eq5:engine-control-changed', {
+          detail: { config: copy(current), operational: copy(operationalState), source: source || 'local' }
+        }));
       }
       try {
         var fractal = root && root.EncryptosFractalEngine;
@@ -318,6 +363,11 @@
     if (!remote || typeof remote !== 'object') return getConfig();
     current = fromLegacy(remote);
     current.updatedAt = Number(remote.updatedAt || remote.engineControl?.updatedAt || Date.now());
+    var nextOperational = resolveOperationalState(remote);
+    if (nextOperational) {
+      operationalState = nextOperational;
+      writeOperationalLocal(operationalState);
+    }
     writeLocal(current);
     dispatchChanged('firebase');
     return getConfig();
@@ -343,12 +393,14 @@
   return {
     VERSION: VERSION,
     STORAGE_KEY: STORAGE_KEY,
+    OPERATIONAL_STORAGE_KEY: OPERATIONAL_STORAGE_KEY,
     DEFAULT_CONFIG: copy(DEFAULT_CONFIG),
     normalize: normalize,
     fromLegacy: fromLegacy,
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,
     getConfig: getConfig,
+    getOperationalState: function () { return operationalState ? copy(operationalState) : null; },
     setConfig: setConfig,
     applyRemote: applyRemote,
     refreshRemote: refreshRemote
