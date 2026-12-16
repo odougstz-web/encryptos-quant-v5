@@ -92,7 +92,7 @@ jobs:
           EASSETS_JSON_FORMAT: ${{ github.event.inputs.json_format || 'compacted' }}
           EASSETS_COIN_LIMIT: ${{ github.event.inputs.coin_limit || '35' }}
           EASSETS_CANDLES_LIMIT: '1'
-          PANEL_LOOP_SEC: '15'
+          PANEL_LOOP_SEC: '2'
           INITIAL_HYDRATION_SEC: '120'
           MAX_RUN_MINUTES: ${{ github.event.inputs.run_minutes || '236' }}
           CLEANUP_INTERVAL_MIN: '120'
