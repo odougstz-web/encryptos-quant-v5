@@ -152,6 +152,7 @@ test('mobile chart defaults to a clean canvas while advanced layers remain opt-i
   const neural = read('js/ml/neural-pattern-vault.js');
   const trendlines = read('js/market/trendlines-ltb.js');
   const unified = read('js/ui/unified-header.js');
+  const markers = read('js/ui/chart-markers.js');
 
   for (const key of ['showFlip1m', 'showLiquidity', 'showEma', 'showFlow', 'glueToCandles']) {
     assert.match(app, new RegExp("mobileVisualPref\\('" + key + "', false, true\\)"));
@@ -166,4 +167,5 @@ test('mobile chart defaults to a clean canvas while advanced layers remain opt-i
   assert.match(trendlines, /ui\.showAutoLines = false/);
   assert.match(unified, /#eq-ltb-top-toolbar/);
   assert.match(unified, /body\.eq-draw-tools-on #eq-ltb-top-toolbar/);
+  assert.match(markers, /\(!isCompactMobile \|\| __eqDeps\.STATE\.showWyckoff\)/);
 });
