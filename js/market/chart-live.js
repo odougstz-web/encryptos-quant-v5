@@ -28,17 +28,52 @@ function flushLiveKlineTick() {
       }
     }
 
+let klineFreshnessTimer = null;
+
+function setKlineConnectionStatus(state, label, detail) {
+      const pill = document.getElementById('chart-connection-status');
+      if (!pill) return;
+      pill.dataset.state = state;
+      const labelNode = pill.querySelector('[data-status-label]');
+      if (labelNode) labelNode.textContent = label;
+      const description = detail || label;
+      pill.title = description;
+      pill.setAttribute('aria-label', `WebSocket Binance: ${description}`);
+    }
+
+function markKlinePacketReceived(ws) {
+      if (__eqDeps.STATE.ws !== ws) return;
+      setKlineConnectionStatus('live', 'LIVE', 'WebSocket Binance conectado; último pacote recebido agora.');
+      if (klineFreshnessTimer) clearTimeout(klineFreshnessTimer);
+      klineFreshnessTimer = setTimeout(() => {
+        if (__eqDeps.STATE.ws === ws) {
+          setKlineConnectionStatus('stale', 'DADOS ANTIGOS', 'WebSocket aberto, mas sem novos pacotes há mais de 15 segundos.');
+        }
+      }, 15000);
+    }
+
 function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
-      if (__eqDeps.STATE.ws) { try { __eqDeps.STATE.ws.close(); } catch (_) {} __eqDeps.STATE.ws = null; }
+      if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
+      if (__eqDeps.STATE.ws) {
+        try { __eqDeps.STATE.ws.close(); } catch (_) {}
+        __eqDeps.STATE.ws = null;
+      }
       __eqDeps.STATE.wsIsSpot = isSpotOnly;
+      setKlineConnectionStatus('connecting', 'CONECTANDO', `Conectando ao WebSocket Binance para ${sym} ${tf.toUpperCase()}.`);
       const baseWs = isSpotOnly ? 'wss://stream.binance.com:9443/ws' : 'wss://fstream.binance.com/ws';
       try {
         const ws = new WebSocket(`${baseWs}/${sym.toLowerCase()}@kline_${tf}`);
         __eqDeps.STATE.ws = ws;
+        ws.onopen = () => {
+          if (__eqDeps.STATE.ws === ws) {
+            setKlineConnectionStatus('connected', 'CONECTADO', 'Conexão WebSocket Binance aberta; aguardando o primeiro pacote.');
+          }
+        };
         ws.onmessage = (ev) => {
           try {
             const k = JSON.parse(ev.data)?.k;
             if (!k) return;
+            markKlinePacketReceived(ws);
             __eqDeps.PERF.wsPendingBar = {
               time: Math.floor(Number(k.t) / 1000),
               open: parseFloat(k.o),
@@ -52,7 +87,18 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
             if (!__eqDeps.PERF.wsRaf) __eqDeps.PERF.wsRaf = requestAnimationFrame(__eqDeps.flushLiveKlineTick);
           } catch (_) {}
         };
-      } catch (_) {}
+        ws.onerror = () => {
+          if (__eqDeps.STATE.ws === ws) setKlineConnectionStatus('error', 'INSTÁVEL', 'Erro no WebSocket Binance.');
+        };
+        ws.onclose = () => {
+          if (__eqDeps.STATE.ws === ws) {
+            if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
+            setKlineConnectionStatus('offline', 'OFFLINE', 'WebSocket Binance desconectado.');
+          }
+        };
+      } catch (err) {
+        setKlineConnectionStatus('error', 'INDISPONÍVEL', `Não foi possível abrir o WebSocket Binance: ${err.message || err}`);
+      }
     }
 
 async function loadAllData() {
