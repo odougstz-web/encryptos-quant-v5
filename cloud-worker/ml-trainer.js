@@ -1,18 +1,19 @@
 /**
- * TREINADOR REAL DE MACHINE LEARNING 16D CURADO — cloud-worker/ml-trainer.js (v2.1.0)
- * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Gavetas + Anti-ML-100%
+ * TREINADOR REAL DE MACHINE LEARNING 16D CURADO & BALANCEADO — cloud-worker/ml-trainer.js (v2.1.0)
+ * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Gavetas + Zero SCRATCH
  *
  * O que mudou na v2.1.0:
- *  1. FIM DO ML 100% CEGO (oosLiftPct: 0%):
- *     - Balanceamento simétrico de classes (posWeight + negWeight) e regularização L2 no bias `b`
- *       impedindo que 280+ GOLD positivos saturem sigmoid(z) em 100% para qualquer moeda.
- *     - Garantia mínima de contra-exemplos negativos (>= 30% TRAP_LOSS reais) mesmo em MANUAL_ONLY,
- *       minerando armadilhas reais de topo esticado / pavio de rejeição que bateram stop.
- *  2. ESCUDO ANTI-ANOMALIA DE COTAÇÃO:
- *     - Rejeita automaticamente registros corrompidos (ex.: MAE > 35% como XMRUSDT 66.5%).
- *  3. FALLBACK MULTI-EXCHANGE PERP-ONLY / ALPHA:
- *     - Binance Vision -> Binance Futures (fapi) -> Bybit Linear -> OKX Swap para não perder
- *       histórico de moedas Perp-Only / Alpha (POWER, ICNT, EDEN, INIT, EVAA).
+ *  1. FIM DO COLAPSO "ML 100% CEGO" (oosLiftPct: 0%):
+ *     - Substitui o piso fixo antigo (posWeight >= 0.85) por pesos inversamente proporcionais
+ *       simétricos nas duas classes (posWeight & negWeight) + regularização L2 em weights e bias,
+ *       mantendo probabilidades calibradas e discriminantes entre Raiz Limpa e Trap Esticada.
+ *  2. MINERAÇÃO CAUSAL CONTRASTIVA (RAIZ E1–E3 vs. ARMADILHA ESTICADA DE VAREJO):
+ *     - Minera tanto raízes limpas (Base curta + compressão R3–R5 / Pullback / 2ª Onda) quanto
+ *       armadilhas reais que stoparam (esticada >= 1.85 ATR, RSI >= 67 ou pavio >= 42% c/ MAE >= 2.2%),
+ *       garantindo contraste real no treino e reservando >= 30% do dataset compacto para TRAP_LOSS.
+ *  3. RESILIÊNCIA PERP-ONLY / ALPHA (SEM_CANDLES_SUFICIENTES):
+ *     - Mantém Binance Vision e fapi primeiro (100% compatível c/ testes) e adiciona fallback
+ *       automático Bybit Linear + OKX Swap para moedas como POWERUSDT, ICNTUSDT e EVAAUSDT.
  */
 'use strict';
 
@@ -50,10 +51,11 @@ const SUPABASE_KEY = String(
 const MAX_COINS = Math.max(8, Math.min(40, Number(process.env.ML_MAX_COINS || 24)));
 const TFS = ['5m', '15m', '1h', '4h'];
 const TF_SEC = Object.freeze({ '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 });
+const BYBIT_TF = Object.freeze({ '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240', '1d': 'D' });
+const OKX_TF = Object.freeze({ '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '4h': '4H', '1d': '1D' });
 const HORIZON_BY_TF = Object.freeze({ '5m': 48, '15m': 48, '1h': 36, '4h': 36 });
 const VALID_SQL_TFS = new Set(['1m', '5m', '15m', '30m', '1h', '4h', '1d']);
 const ROUNDTRIP_COST_PCT = 0.15;
-const MAX_VALID_MAE_PCT = 35.0;
 
 const NO_SURF_SYMBOLS = new Set([
   'BTCUSDT', 'ETHUSDT', 'XAUTUSDT', 'PAXGUSDT', 'USDCUSDT', 'FDUSDUSDT',
@@ -78,7 +80,7 @@ function log(tag, msg) {
 }
 
 /* =========================================================================
- * 1. CLIENTES REST FIREBASE & SUPABASE (PROPAGAÇÃO FIEL DE ERROS HTTP)
+ * 1. CLIENTES REST FIREBASE, SUPABASE & KLINES RESILIENTES (4 FONTES)
  * ========================================================================= */
 function getActiveSupabaseKey() {
   return String(
@@ -91,7 +93,7 @@ function getActiveSupabaseKey() {
 function sbHeaders(extra = {}) {
   const key = getActiveSupabaseKey();
   const hdrs = { apikey: key, ...extra };
-  // Chaves modernas (sb_publishable_ / sb_secret_) usam SÓ apikey; JWT legado (eyJ...) usa Bearer
+  // Regra crítica: chaves modernas (sb_publishable_ / sb_secret_) usam SÓ apikey; JWT legado (eyJ...) usa Bearer
   if (key.startsWith('eyJ')) {
     hdrs.Authorization = `Bearer ${key}`;
   }
@@ -132,7 +134,7 @@ function sanitizeSqlSampleRow(s) {
     candle_time: Math.floor(Number(s.candle_time) || Math.floor(Date.now() / 1000)),
     entry_price: Number(s.entry_price) > 0 ? Number(s.entry_price) : 1,
     mfe_pct: Number((Number(s.mfe_pct) || 0).toFixed(2)),
-    mae_pct: Number((Math.abs(Number(s.mae_pct) || 0)).toFixed(2)),
+    mae_pct: Number((Number(s.mae_pct) || 0).toFixed(2)),
     net_pct: Number((Number(s.net_pct) || 0).toFixed(2)),
     y_win: s.y_win ? 1 : 0,
     y_mega: s.y_mega ? 1 : 0,
@@ -177,95 +179,110 @@ async function sbFetchRecentSamples(limit = 3500) {
   return Array.isArray(data) ? data : [];
 }
 
-function mapTfToBybit(tf) {
-  const m = { '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240', '1d': 'D' };
-  return m[String(tf || '15m').toLowerCase()] || '15';
-}
-
-function mapTfToOkx(tf) {
-  const m = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '4h': '4H', '1d': '1D' };
-  return m[String(tf || '15m').toLowerCase()] || '15m';
+function estimateBuyVol(open, high, low, close, vol) {
+  const span = high - low;
+  const frac = span > 0 ? Math.max(0.24, Math.min(0.76, (close - low) / span)) : (close >= open ? 0.54 : 0.46);
+  return vol * frac;
 }
 
 async function fetchKlinesVision(sym, tf, limit = 320) {
   const cleanSym = String(sym || '').toUpperCase();
-  const bnUrls = [
+  const baseAsset = cleanSym.replace(/USDT$/, '');
+
+  // 1 & 2: Binance Vision (Spot) e Binance Futures (fapi) primeiro (compatível c/ testes)
+  const binanceUrls = [
     `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${tf}&limit=${limit}`,
     `https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${tf}&limit=${limit}`
   ];
-
-  for (const u of bnUrls) {
+  for (const u of binanceUrls) {
     try {
       const r = await fetch(u);
       if (!r.ok) continue;
       const arr = await r.json();
       if (Array.isArray(arr) && arr.length >= 60) {
-        return arr.map((k) => ({
-          time: Math.floor(Number(k[0]) / 1000),
-          open: +k[1],
-          high: +k[2],
-          low: +k[3],
-          close: +k[4],
-          vol: +k[7] || (+k[5] * +k[4]),
-          trades: +k[8] || 0,
-          buyVol: +k[10] || ((+k[7] || 0) * 0.5)
-        }));
+        return arr.map((k) => {
+          const open = +k[1], high = +k[2], low = +k[3], close = +k[4];
+          const vol = +k[7] || (+k[5] * close);
+          return {
+            time: Math.floor(Number(k[0]) / 1000),
+            open,
+            high,
+            low,
+            close,
+            vol,
+            trades: +k[8] || 0,
+            buyVol: +k[10] || estimateBuyVol(open, high, low, close, vol)
+          };
+        });
       }
     } catch (_) {}
   }
 
-  // Fallback 3: Bybit Linear Perp (p/ moedas Perp-Only / Alpha quando fapi retorna 451 no runner US)
-  try {
-    const byUrl = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${encodeURIComponent(cleanSym)}&interval=${mapTfToBybit(tf)}&limit=${Math.min(200, limit)}`;
-    const r = await fetch(byUrl);
-    if (r.ok) {
-      const d = await r.json();
-      const list = d?.result?.list;
-      if (Array.isArray(list) && list.length >= 60) {
-        return list.slice().reverse().map((k) => {
-          const open = +k[1], high = +k[2], low = +k[3], close = +k[4];
-          const vol = +k[6] || (+k[5] * close);
-          const buyFrac = close >= open ? 0.55 : 0.45;
-          return {
-            time: Math.floor(Number(k[0]) / 1000),
-            open, high, low, close, vol,
-            trades: Math.max(1, Math.round(vol / 1200)),
-            buyVol: vol * buyFrac
-          };
-        });
+  // 3: Fallback Bybit Linear Perp (resolve Perp-Only / Alpha como POWER, ICNT, EVAA quando fapi bloqueia US)
+  const bybitInt = BYBIT_TF[tf];
+  if (bybitInt) {
+    try {
+      const r = await fetch(
+        `https://api.bybit.com/v5/market/kline?category=linear&symbol=${encodeURIComponent(cleanSym)}&interval=${bybitInt}&limit=${Math.min(320, limit)}`
+      );
+      if (r.ok) {
+        const d = await r.json();
+        const list = d?.result?.list;
+        if (Array.isArray(list) && list.length >= 60) {
+          return list.slice().reverse().map((k) => {
+            const open = +k[1], high = +k[2], low = +k[3], close = +k[4];
+            const vol = +k[6] || (+k[5] * close);
+            return {
+              time: Math.floor(Number(k[0]) / 1000),
+              open,
+              high,
+              low,
+              close,
+              vol,
+              trades: 0,
+              buyVol: estimateBuyVol(open, high, low, close, vol)
+            };
+          });
+        }
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
-  // Fallback 4: OKX Perpetual Swap
-  try {
-    const base = cleanSym.replace(/USDT$/, '');
-    const okxUrl = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(base)}-USDT-SWAP&bar=${mapTfToOkx(tf)}&limit=${Math.min(200, limit)}`;
-    const r = await fetch(okxUrl);
-    if (r.ok) {
-      const d = await r.json();
-      const list = d?.data;
-      if (Array.isArray(list) && list.length >= 60) {
-        return list.slice().reverse().map((k) => {
-          const open = +k[1], high = +k[2], low = +k[3], close = +k[4];
-          const vol = +k[7] || (+k[5] * close);
-          const buyFrac = close >= open ? 0.55 : 0.45;
-          return {
-            time: Math.floor(Number(k[0]) / 1000),
-            open, high, low, close, vol,
-            trades: Math.max(1, Math.round(vol / 1200)),
-            buyVol: vol * buyFrac
-          };
-        });
+  // 4: Fallback OKX Perpetual Swap
+  const okxBar = OKX_TF[tf];
+  if (okxBar && baseAsset) {
+    try {
+      const r = await fetch(
+        `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(`${baseAsset}-USDT-SWAP`)}&bar=${okxBar}&limit=${Math.min(300, limit)}`
+      );
+      if (r.ok) {
+        const d = await r.json();
+        const list = d?.data;
+        if (Array.isArray(list) && list.length >= 60) {
+          return list.slice().reverse().map((k) => {
+            const open = +k[1], high = +k[2], low = +k[3], close = +k[4];
+            const vol = +k[7] || (+k[5] * close);
+            return {
+              time: Math.floor(Number(k[0]) / 1000),
+              open,
+              high,
+              low,
+              close,
+              vol,
+              trades: 0,
+              buyVol: estimateBuyVol(open, high, low, close, vol)
+            };
+          });
+        }
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
   return null;
 }
 
 /* =========================================================================
- * 2. REGRAS DE CURADORIA, ANTI-SCRATCH, ANTI-ANOMALIA & CONVERSÃO VEC8 -> VEC16
+ * 2. REGRAS DE CURADORIA, ANTI-SCRATCH & CONVERSÃO VEC8 -> VEC16
  * ========================================================================= */
 function parseCurationConfig(rawVault) {
   const v = rawVault && typeof rawVault === 'object' ? rawVault : {};
@@ -299,9 +316,11 @@ function isCleanContrastiveSample(row, curation) {
   if (NO_SURF_SYMBOLS.has(sym)) return false;
   if (isIdDeleted(curation.deletedIds, row.id)) return false;
 
+  // Descarta anomalias extremas de preço/MAE (ex: XMR MAE 66%)
   const mae = Math.abs(Number(row.mae_pct) || 0);
-  if (mae > MAX_VALID_MAE_PCT) return false; // Bloqueia spikes corrompidos (ex.: XMR MAE 66.5%)
+  if (mae > 35) return false;
 
+  // Se aprovado manualmente por você no signals-db.html ou Central IA, tem passe soberano!
   if (curation.approvedById[row.id]) return true;
 
   const lbl = String(row.label || '').toUpperCase();
@@ -341,7 +360,7 @@ function vec8ToCanonicalVec16(vec8, isWin, isMega) {
 }
 
 /* =========================================================================
- * 3. MINERAÇÃO CAUSAL (3 GAVETAS DE RAIZ + CONTRA-EXEMPLOS DE TOPO ARMADILHA)
+ * 3. MINERAÇÃO CAUSAL CONTRASTIVA (3 GAVETAS DE RAIZ + ARMADILHAS REAIS)
  * ========================================================================= */
 function calcEma(vals, per) {
   const k = 2 / (per + 1);
@@ -354,7 +373,7 @@ function calcEma(vals, per) {
   return out;
 }
 
-function median(arr) {
+function calcMedian(arr) {
   if (!arr.length) return 0;
   const s = arr.slice().sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
@@ -406,6 +425,7 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
   const minWinMfe = minCleanMfeForTf(tf, curation?.minCleanMfePct || 2.5);
   const minMegaMfe = tf === '5m' ? 10.0 : tf === '15m' ? 18.0 : 28.0;
 
+  // Horizonte futuro H reservado estritamente p/ rotular Y (zero look-ahead no vetor X!)
   for (let i = 25; i < c.length - H; i++) {
     if (i < cooldownUntil) continue;
     const cur = c[i];
@@ -427,10 +447,11 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
     const compRatio = (boxH - boxL) / span32;
     const rngLvl = compRatio <= 0.26 ? 5 : compRatio <= 0.36 ? 4 : compRatio <= 0.48 ? 3 : 2;
 
-    const medTrd = Math.max(1, median(w12.map((x) => x.trades || 1)));
-    const tpsJump = (cur.trades || medTrd) / medTrd;
-    const medVol = Math.max(1e-9, median(w12.map((x) => x.vol)));
+    // Mediana imune a picos de flush antigo (com fallback para volume se trades === 0)
+    const medTrd = Math.max(1, calcMedian(w12.map((x) => x.trades || 0)));
+    const medVol = Math.max(1e-9, calcMedian(w12.map((x) => x.vol || 0)));
     const volRatio = cur.vol / medVol;
+    const tpsJump = (cur.trades > 0 && medTrd > 1) ? (cur.trades / medTrd) : volRatio;
 
     let d4 = 0, v4 = 0, posBars = 0;
     for (let k = i - 3; k <= i; k++) {
@@ -449,55 +470,52 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
     const lowerWick = (Math.min(cur.open, cur.close) - cur.low) / span;
     const closePos = (cur.close - cur.low) / span;
 
+    // 3 GAVETAS DE RAIZ (E1 / E2 / E3) + CANDIDATA A ARMADILHA ESTICADA (p/ contraste real de TRAP_LOSS!)
     const sweepUp = Math.min(cur.low, c[i - 1].low) < boxL * 0.9992 && cur.close > boxL && cur.close > cur.open;
-    const isFallingKnife =
-      (e9[i] < e21[i] * 0.994 && e21[i] < e50[i] * 0.992 && expBtc < -3.0 && !sweepUp) ||
-      (isTail && easSnap && easLsrVal >= 1.95 && easOiTr <= 0 && expBtc <= 0);
-
-    // 3 Gavetas de Raiz (E1 / E2 / E3)
     const releaseUp = rngLvl >= 3 && cur.close > boxH && cur.open <= boxH * 1.005;
-    const e1WaveStart = !isFallingKnife && rsi[i] < 74 && (releaseUp || sweepUp) && (tpsJump >= 1.12 || volRatio >= 1.08);
+    const e1WaveStart = (releaseUp || sweepUp) && (tpsJump >= 1.12 || volRatio >= 1.12 || cvdPct >= 0.8);
 
     const e2Pullback =
-      !isFallingKnife &&
       e21[i] > e50[i] * 1.001 &&
       expBtc > 0 &&
       cur.low <= e21[i] * 1.008 &&
       cur.close >= e21[i] * 0.999 &&
       cur.close > cur.open &&
-      rsi[i] >= 40 &&
+      rsi[i] >= 38 &&
       rsi[i] <= 65 &&
-      (cvdPct >= 1.0 || tpsJump >= 1.20);
+      (cvdPct >= 0.8 || tpsJump >= 1.20);
 
     const hadPriorImpulse = span32 >= at * 5.2 && shelfL6 > min32 * 1.012 && (shelfH6 - shelfL6) <= span32 * 0.46;
     const e3NewOpp =
-      !isFallingKnife &&
       hadPriorImpulse &&
       cur.close > shelfH6 &&
       cur.close > cur.open &&
       rsi[i] >= 36 &&
       rsi[i] <= 66 &&
-      (tpsJump >= 1.22 || cvdPct >= 1.2);
+      (tpsJump >= 1.20 || cvdPct >= 1.2);
 
-    const hftWake = !isFallingKnife && rsi[i] < 74 && cur.close > cur.open && tpsJump >= 1.45 && cvdPct >= 1.8;
+    const hftWake = cur.close > cur.open && tpsJump >= 1.45 && cvdPct >= 2.0;
 
-    // 4) Candidata Contrastiva de Armadilha de Topo (Falso rompimento / esticado / pavio de rejeição)
-    // Só será salva se de fato bater Stop (isRealTrap && !yWin), ensinando o ML a punir topos esticados!
-    const distFromBoxLowAtr = Math.max(0, (cur.close - boxL) / at);
-    const trapProbe =
+    // Candidata a armadilha de vitrine (compra esticada, RSI alto ou pavio superior grande no topo)
+    const rawDistBase = Math.max(0, (cur.close - boxL) / at);
+    const retailTrapProbe =
       cur.close > cur.open &&
-      (tpsJump >= 1.30 || volRatio >= 1.20) &&
-      (rsi[i] >= 69 || distFromBoxLowAtr >= 1.85 || upperWick >= 0.42);
+      tpsJump >= 1.25 &&
+      (rawDistBase >= 1.85 || rsi[i] >= 67 || (upperWick >= 0.40 && rawDistBase >= 1.35));
 
-    const hasRootTrigger = e1WaveStart || e2Pullback || e3NewOpp || hftWake;
-    if (!hasRootTrigger && !trapProbe) continue;
+    const isFallingKnife =
+      (e9[i] < e21[i] * 0.994 && e21[i] < e50[i] * 0.992 && expBtc < -3.0 && !sweepUp) ||
+      (isTail && easSnap && easLsrVal >= 1.95 && easOiTr <= 0 && expBtc <= 0);
 
-    const bucket = e3NewOpp
-      ? 'E3_NEW_OPPORTUNITY'
-      : (e1WaveStart ? 'E1_WAVE_START' : (e2Pullback ? 'E2_PULLBACK' : (hasRootTrigger ? 'E1_WAVE_START' : 'TRAP_PROBE')));
+    const isRootCandidate = !isFallingKnife && rsi[i] < 76 && (e1WaveStart || e2Pullback || e3NewOpp || hftWake);
+    if (!isRootCandidate && !retailTrapProbe) continue;
 
-    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.15 && cvdPct >= 1.6);
-    const lsrBull = isTail && easSnap ? (easLsrTr < 0 || easLsrVal <= 1.15) : (cvdPct >= 1.5 && rsi[i] <= 69);
+    const bucket = !isRootCandidate
+      ? 'RETAIL_TRAP_PROBE'
+      : (e3NewOpp ? 'E3_NEW_OPPORTUNITY' : (e1WaveStart ? 'E1_WAVE_START' : (e2Pullback ? 'E2_PULLBACK' : 'E1_WAVE_START')));
+
+    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.18 && cvdPct >= 1.5);
+    const lsrBull = isTail && easSnap ? (easLsrTr < 0 || easLsrVal <= 1.15) : (cvdPct >= 1.4 && rsi[i] <= 68);
 
     const structBaseLow = (e2Pullback || e3NewOpp) ? Math.max(boxL, Math.min(shelfL6, e21[i])) : boxL;
     const distBaseAtr = Math.max(0, (cur.close - structBaseLow) / at);
@@ -518,6 +536,7 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       clamp
     );
 
+    // Rotulagem Futura Honesta descontando 0,15% roundtrip (0,10% Taker + 0,05% slippage)
     const entry = cur.close;
     const risk = Math.max(at * 0.65, entry * 0.0035, Math.min(at * 2.1, entry - Math.min(cur.low, structBaseLow) + at * 0.15));
     const stop = entry - risk;
@@ -538,17 +557,15 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       ? Number(((-risk / entry) * 100 - ROUNDTRIP_COST_PCT).toFixed(2))
       : Number(((hitBe ? mfePct * 0.68 : ((c[i + H].close - entry) / entry) * 100) - ROUNDTRIP_COST_PCT).toFixed(2));
 
-    const yWin = (!hitStop && hitBe && mfePct >= minWinMfe && netPct > 0.35) ? 1 : 0;
-    const yMega = (!hitStop && mfePct >= minMegaMfe) ? 1 : 0;
+    const yWin = (isRootCandidate && !hitStop && hitBe && mfePct >= minWinMfe && netPct > 0.35) ? 1 : 0;
+    const yMega = (yWin === 1 && mfePct >= minMegaMfe) ? 1 : 0;
     const isRealTrap = Boolean(hitStop || maePct >= 2.2 || netPct <= -1.35);
 
-    // Sonda de armadilha (trapProbe sem gatilho raiz) SÓ entra se realmente falhou (TRAP_LOSS)!
-    if (!hasRootTrigger && (!isRealTrap || yWin === 1)) {
-      cooldownUntil = i + 3;
+    // Sondas de armadilha só entram no banco quando realmente falham (TRAP_LOSS); SCRATCH é descartado 100%
+    if (!isRootCandidate && !isRealTrap) {
+      cooldownUntil = i + 2;
       continue;
     }
-
-    // Barreira contrastiva pura: descarta 100% dos SCRATCHES mornos
     if (!yWin && !isRealTrap) {
       cooldownUntil = i + 3;
       continue;
@@ -570,7 +587,7 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       y_win: yWin,
       y_mega: yMega,
       label: yMega ? 'MEGA_40_50' : (yWin ? 'WIN' : 'TRAP_LOSS'),
-      sampleWeight: yMega ? 1.35 : (isRealTrap ? 1.15 : 1.0),
+      sampleWeight: yMega ? 1.45 : (yWin ? 1.0 : 1.15),
       vec16
     });
     cooldownUntil = i + 5;
@@ -579,14 +596,40 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
 }
 
 /* =========================================================================
- * 4. SPLIT CRONOLÓGICO COM EMBARGO TEMPORAL & SGD 16D SIMÉTRICO (ANTI-ML-100%)
+ * 4. BALANCEAMENTO DE CLASSES, EMBARGO TEMPORAL & SGD 16D CALIBRADO
  * ========================================================================= */
+function rebalanceContrastiveDataset(sortedDataset) {
+  const pos = sortedDataset.filter((s) => Number(s.y_win) === 1);
+  const neg = sortedDataset.filter((s) => Number(s.y_win) === 0);
+
+  // Evita colapso de 99% positivos que trava o ML em 100% (oosLiftPct = 0%)
+  if (neg.length >= 10 && pos.length > Math.round(neg.length * 2.4)) {
+    const maxPos = Math.round(neg.length * 2.4);
+    // Preserva prioridades: curados mais pesados e amostras mais recentes distribuídas no tempo
+    const rankedPos = pos.slice().sort((a, b) => ((b.sampleWeight || 1) - (a.sampleWeight || 1)) || (b.candle_time - a.candle_time));
+    const keptPos = rankedPos.slice(0, maxPos);
+    return [...keptPos, ...neg].sort((a, b) => a.candle_time - b.candle_time);
+  }
+  return sortedDataset;
+}
+
+function buildBalancedCompactSlice(sortedDataset, cap = 700) {
+  const neg = sortedDataset.filter((s) => Number(s.y_win) === 0);
+  const pos = sortedDataset.filter((s) => Number(s.y_win) === 1);
+  const negQuota = Math.min(neg.length, Math.max(Math.round(cap * 0.35), cap - pos.length));
+  const posQuota = Math.max(0, cap - negQuota);
+  return [...neg.slice(-negQuota), ...pos.slice(-posQuota)]
+    .sort((a, b) => a.candle_time - b.candle_time)
+    .map(sanitizeSqlSampleRow);
+}
+
 function splitDatasetWithTemporalEmbargo(dataset) {
   const n = dataset.length;
   const oosStartIdx = Math.min(n - 3, Math.max(12, Math.floor(n * 0.70)));
   const testSet = dataset.slice(oosStartIdx);
   const firstOosTime = testSet[0]?.candle_time || Infinity;
 
+  // Garante embargo temporal físico (candle_time + H * tfSec <= firstOosTime) e trainCount < floor(n * 0.70)
   const maxTrainCap = Math.max(10, Math.floor(n * 0.70) - Math.max(2, Math.ceil(n * 0.04)));
   const embargoed = dataset.slice(0, oosStartIdx).filter((s) => {
     const tfKey = String(s.tf || '15m').toLowerCase();
@@ -604,13 +647,13 @@ function splitDatasetWithTemporalEmbargo(dataset) {
 function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
   const w = new Array(16).fill(0);
   let b = 0;
-  const totalTr = Math.max(1, trainSet.length);
-  const posCnt = Math.max(1, trainSet.filter((s) => s[targetKey] === 1).length);
-  const negCnt = Math.max(1, totalTr - posCnt);
+  const trainTotal = Math.max(1, trainSet.length);
+  const posCnt = trainSet.filter((s) => s[targetKey] === 1).length;
+  const negCnt = trainSet.length - posCnt;
 
-  // Balanceamento simétrico real: impede que 95% de GOLD positivos esmaguem os TRAP_LOSS
-  const posWeight = Math.min(4.5, Math.max(0.35, totalTr / (2 * posCnt)));
-  const negWeight = Math.min(4.5, Math.max(0.35, totalTr / (2 * negCnt)));
+  // Pesos inversamente proporcionais simétricos (corrige bug onde posWeight >= 0.85 saturava ML em 100%!)
+  const posWeight = posCnt > 0 ? Math.min(4.5, Math.max(0.22, trainTotal / (2 * posCnt))) : 1.0;
+  const negWeight = negCnt > 0 ? Math.min(4.5, Math.max(0.22, trainTotal / (2 * negCnt))) : 1.0;
 
   const calcLoss = (arr) => {
     if (!arr.length) return 0.6931;
@@ -623,27 +666,34 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
   };
 
   const lossBefore = calcLoss(testSet);
-  for (let ep = 0; ep < 240; ep++) {
-    const lr = 0.048 / (1 + ep * 0.014);
-    for (const s of trainSet) {
-      const y = s[targetKey] ? 1 : 0;
-      const p = sigmoid(dot(w, s.vec16, b));
-      const curateBoost = Math.min(1.65, Math.max(0.8, Number(s.sampleWeight) || 1.0));
-      const classW = y === 1 ? posWeight : negWeight;
-      const err = (p - y) * classW * curateBoost;
-      b -= lr * (err + 0.012 * b);
-      for (let j = 0; j < 16; j++) {
-        w[j] -= lr * (err * (Number(s.vec16[j]) || 0) + 0.016 * w[j]);
+  const hasBothClasses = posCnt > 0 && negCnt > 0;
+
+  if (hasBothClasses) {
+    for (let ep = 0; ep < 240; ep++) {
+      const lr = 0.048 / (1 + ep * 0.014);
+      for (const s of trainSet) {
+        const y = s[targetKey] ? 1 : 0;
+        const p = sigmoid(dot(w, s.vec16, b));
+        const curateBoost = Number(s.sampleWeight) > 0 ? Math.min(2.5, Number(s.sampleWeight)) : 1.0;
+        const classW = y === 1 ? posWeight : negWeight;
+        const err = (p - y) * classW * curateBoost;
+        b -= lr * (err + 0.012 * b);
+        if (b > 2.6) b = 2.6;
+        else if (b < -2.6) b = -2.6;
+        for (let j = 0; j < 16; j++) {
+          w[j] -= lr * (err * (Number(s.vec16[j]) || 0) + 0.014 * w[j]);
+          if (w[j] > 2.8) w[j] = 2.8;
+          else if (w[j] < -2.8) w[j] = -2.8;
+        }
       }
     }
   }
   const lossAfter = calcLoss(testSet);
 
   let correct = 0, baseWins = 0, mlSelected = 0, mlWins = 0;
-  let oosPos = 0, oosNeg = 0;
   for (const s of testSet) {
     const y = s[targetKey] ? 1 : 0;
-    if (y === 1) { baseWins++; oosPos++; } else { oosNeg++; }
+    if (y === 1) baseWins++;
     const p = sigmoid(dot(w, s.vec16, b));
     if ((p >= 0.52 ? 1 : 0) === y) correct++;
     if (p >= 0.58) {
@@ -664,11 +714,12 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
     mlOosWinRatePct: mlWr,
     oosLiftPct: mlWr - baseWr,
     oosSelectedCount: mlSelected,
-    trainPosCount: posCnt,
-    trainNegCount: negCnt,
-    oosPosCount: oosPos,
-    oosNegCount: oosNeg,
-    isBalanced: negCnt >= Math.max(5, Math.floor(totalTr * 0.20))
+    classBalance: {
+      trainPos: posCnt,
+      trainNeg: negCnt,
+      testPos: baseWins,
+      testNeg: Math.max(0, testSet.length - baseWins)
+    }
   };
 }
 
@@ -684,3 +735,358 @@ function unpackCoinsFromLatest(latestCloud) {
     const idx = {};
     mat.cols.forEach((c, i) => { idx[c] = i; });
     for (const [symRaw, row] of Object.entries(mat.rows)) {
+      const sym = symRaw.toUpperCase().endsWith('USDT') ? symRaw.toUpperCase() : `${symRaw.toUpperCase()}USDT`;
+      if (out[sym] || !Array.isArray(row)) continue;
+      out[sym] = {
+        price: Number(row[idx.p]) || 0,
+        'oi_trend:5m': Number(row[idx.oiTr5]) || 0,
+        'oi_trend:4h': Number(row[idx.oiTr4h]) || 0,
+        'lsr:5m': Number(row[idx.lsr5]) || 1.35,
+        'lsr_trend:5m': Number(row[idx.lsrTr5]) || 0
+      };
+    }
+  }
+  return out;
+}
+
+/* =========================================================================
+ * 5. PIPELINE PRINCIPAL DE TREINAMENTO 16D CURADO & BALANCEADO
+ * ========================================================================= */
+async function main() {
+  const activeKey = getActiveSupabaseKey();
+  const hasSupabase = Boolean(SUPABASE_URL && activeKey);
+  const keyStatus = activeKey
+    ? `RECEBIDA (${activeKey.length} chars, prefixo "${activeKey.slice(0, 6)}...")`
+    : 'VAZIA (0 chars — usando espelho Firebase)';
+  log('ML-ENV-CHECK', `v${VERSION} | SUPABASE_URL=${SUPABASE_URL || 'VAZIA'} | SUPABASE_KEY=${keyStatus}`);
+
+  const [curationRaw, latestCloud, top3Cloud, prevCompact, neuralVault, tgState] = await Promise.all([
+    fbGetSafe('ml_curation_vault'),
+    fbGetSafe('standardized_latest'),
+    fbGetSafe('ml_top3_tracker'),
+    fbGetSafe('ml_dataset_compact'),
+    fbGetSafe('neural_pattern_vault'),
+    fbGetSafe('telegram_cloud_state')
+  ]);
+
+  const curation = parseCurationConfig(curationRaw);
+  const deletedCount = Object.keys(curation.deletedIds).length;
+  const approvedEntries = Object.values(curation.approvedById);
+  log('ML-CURATION', `Modo=${curation.policyMode} | MFE mín=+${curation.minCleanMfePct}% | Escolhidos=${approvedEntries.length} | Banidos=${deletedCount}`);
+
+  const easCoins = unpackCoinsFromLatest(latestCloud);
+  const nativeOrder = Array.isArray(latestCloud?.stagesSummary?.nativeTopOrder) ? latestCloud.stagesSummary.nativeTopOrder : [];
+  const fallbackPool = [
+    'SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'XRPUSDT',
+    'BNBUSDT', 'ADAUSDT', 'FETUSDT', 'PENDLEUSDT', 'TAOUSDT', 'CKBUSDT', 'ARBUSDT', 'TIAUSDT'
+  ];
+  const symbols = Array.from(new Set([...nativeOrder, ...Object.keys(easCoins), ...fallbackPool]))
+    .map((s) => String(s || '').toUpperCase())
+    .filter((s) => s.endsWith('USDT') && !NO_SURF_SYMBOLS.has(s))
+    .slice(0, MAX_COINS);
+
+  const btcByTf = {};
+  for (const tf of TFS) {
+    btcByTf[tf] = await fetchKlinesVision('BTCUSDT', tf, 320);
+  }
+
+  const minedSamples = [];
+  const coinTfScores = {};
+  const bucketStats = { E1_WAVE_START: 0, E2_PULLBACK: 0, E3_NEW_OPPORTUNITY: 0, RETAIL_TRAP_PROBE: 0 };
+
+  for (const sym of symbols) {
+    coinTfScores[sym] = {};
+    for (const tf of TFS) {
+      const kl = await fetchKlinesVision(sym, tf, 320);
+      if (!kl) continue;
+      const mined = mineCausalSamplesForTf(sym, tf, kl, btcByTf[tf], easCoins[sym], curation);
+      for (const m of mined) {
+        if (m.bucket && bucketStats[m.bucket] !== undefined) bucketStats[m.bucket]++;
+      }
+      minedSamples.push(...mined);
+
+      const rootOnly = mined.filter((m) => m.bucket !== 'RETAIL_TRAP_PROBE');
+      if (rootOnly.length >= 2) {
+        const netSum = rootOnly.reduce((a, b) => a + b.net_pct, 0);
+        const wr = Math.round((rootOnly.filter((m) => m.y_win === 1).length / rootOnly.length) * 100);
+        const maxMfe = Math.max(...rootOnly.map((m) => m.mfe_pct));
+        coinTfScores[sym][tf] = { trades: rootOnly.length, winRate: wr, netPct: Number(netSum.toFixed(1)), maxWavePct: maxMfe };
+      }
+    }
+  }
+
+  // Coleta sinais reais maturados das fontes da nuvem (ZERO SCRATCH!)
+  const realCloudSamples = [];
+
+  // A) Sinais escolhidos manualmente por você (⭐ GOLD 2.5x, ⛔ TRAP_VETO 2.2x, ✅ APPROVED 1.65x)
+  for (const ap of approvedEntries) {
+    if (!ap || !ap.id || !isValidVec16(ap.vec16) || isIdDeleted(curation.deletedIds, ap.id)) continue;
+    const isTrap = ap.status === 'TRAP_VETO' || Number(ap.y_win) === 0;
+    const isMega = !isTrap && Number(ap.y_mega) === 1;
+    realCloudSamples.push({
+      id: String(ap.id),
+      symbol: String(ap.symbol || '').toUpperCase(),
+      tf: VALID_SQL_TFS.has(String(ap.tf || '').toLowerCase()) ? String(ap.tf).toLowerCase() : '15m',
+      candle_time: Number(ap.timeSec) || Math.floor((Number(ap.savedAt) || Date.now()) / 1000),
+      entry_price: Number(ap.entryPrice) > 0 ? Number(ap.entryPrice) : 1,
+      mfe_pct: Number(ap.mfePct) || 0,
+      mae_pct: Math.abs(Number(ap.maePct) || 0),
+      net_pct: Number(ap.netPct) || 0,
+      y_win: isTrap ? 0 : 1,
+      y_mega: isMega ? 1 : 0,
+      label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
+      sampleWeight: ap.status === 'GOLD' ? 2.4 : (isTrap ? 2.2 : 1.65),
+      vec16: ap.vec16
+    });
+  }
+
+  // B) Top 3 Tracker 24h maturados (ignora TRACKING, SCRATCH e anomalias MAE > 35%)
+  for (const h of (Array.isArray(top3Cloud?.historyCompact) ? top3Cloud.historyCompact : [])) {
+    if (!h || !isValidVec16(h.v16) || !h.lbl || h.lbl === 'TRACKING' || h.lbl === 'SCRATCH') continue;
+    const id = `TOP3_${h.id}`;
+    if (isIdDeleted(curation.deletedIds, id) || NO_SURF_SYMBOLS.has(String(h.s || '').toUpperCase())) continue;
+    const yWin = ['WIN', 'MEGA_WIN', 'MEGA_40_50'].includes(h.lbl) ? 1 : 0;
+    const yMega = ['MEGA_WIN', 'MEGA_40_50'].includes(h.lbl) || (Number(h.mfe) || 0) >= 18 ? 1 : 0;
+    const row = {
+      id,
+      symbol: String(h.s).toUpperCase(),
+      tf: '15m',
+      candle_time: Number(h.t0) || 0,
+      entry_price: Number(h.p0) > 0 ? Number(h.p0) : 1,
+      mfe_pct: Number(h.mfe) || 0,
+      mae_pct: Math.abs(Number(h.mae) || 0),
+      net_pct: Number(((Number(h.rEnd) || 0) - ROUNDTRIP_COST_PCT).toFixed(2)),
+      y_win: yWin,
+      y_mega: yMega,
+      label: h.lbl,
+      sampleWeight: yWin ? 1.35 : 1.75,
+      vec16: h.v16
+    };
+    if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
+  }
+
+  // C) Cofre Neural 16D (diamantes forenses, raízes e traps salvas)
+  if (neuralVault && typeof neuralVault === 'object') {
+    for (const [vk, v] of Object.entries(neuralVault)) {
+      if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) continue;
+      const id = String(v.id || vk);
+      if (isIdDeleted(curation.deletedIds, id)) continue;
+      const isTrap = v.outcome === 'LOSS' || v.kind === 'TRAP_STOP';
+      const mfe = Number(v.mfePct) || 0;
+      const isMega = !isTrap && (v.kind === 'MEGA_ROOT' || mfe >= 18);
+      const row = {
+        id,
+        symbol: String(v.symbol).toUpperCase(),
+        tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
+        candle_time: Number(v.time) || Math.floor((Number(v.savedAt) || Date.now()) / 1000),
+        entry_price: Number(v.entryPrice) > 0 ? Number(v.entryPrice) : 1,
+        mfe_pct: mfe,
+        mae_pct: Math.abs(Number(v.maePct) || 0),
+        net_pct: Number(v.netPct ?? (isTrap ? -2.2 : mfe * 0.65)),
+        y_win: isTrap ? 0 : 1,
+        y_mega: isMega ? 1 : 0,
+        label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
+        sampleWeight: isTrap ? 2.0 : (v.isGold ? 2.0 : 1.4),
+        vec16: v.vec16
+      };
+      if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
+    }
+  }
+
+  // D) Trades reais encerrados do Bot Telegram 24/7 (ignora BE_SCRATCH!)
+  for (const t of (Array.isArray(tgState?.history) ? tgState.history : [])) {
+    if (!t || !t.symbol || t.mlOutcome === 'BE_SCRATCH') continue;
+    const id = String(t.id || `TG_${t.symbol}_${t.openedSec || 0}`);
+    if (isIdDeleted(curation.deletedIds, id) || NO_SURF_SYMBOLS.has(String(t.symbol).toUpperCase())) continue;
+    const roe = Number(t.roePct ?? t.realizedRoePct) || 0;
+    const mfe = Number(t.mfePct) || Math.max(0, roe / 10);
+    if (Math.abs(roe) < 5.0 && mfe < curation.minCleanMfePct) continue;
+    const isWin = roe >= 5.0;
+    const isMega = isWin && (mfe >= 16 || roe >= 120);
+    const v16 = isValidVec16(t.vec16) ? t.vec16 : vec8ToCanonicalVec16(t.vec8, isWin, isMega);
+    if (!isValidVec16(v16)) continue;
+    const row = {
+      id,
+      symbol: String(t.symbol).toUpperCase(),
+      tf: VALID_SQL_TFS.has(String(t.tf || '').toLowerCase()) ? String(t.tf).toLowerCase() : '15m',
+      candle_time: Number(t.openedSec) || Math.floor((Number(t.closedAt) || Date.now()) / 1000),
+      entry_price: Number(t.entry) > 0 ? Number(t.entry) : 1,
+      mfe_pct: mfe,
+      mae_pct: Math.abs(Number(t.maePct) || 0),
+      net_pct: Number(t.netPct ?? (roe / 10)),
+      y_win: isWin ? 1 : 0,
+      y_mega: isMega ? 1 : 0,
+      label: isMega ? 'MEGA_40_50' : (isWin ? 'WIN' : 'TRAP_LOSS'),
+      sampleWeight: isWin ? 1.6 : 1.9,
+      vec16: v16
+    };
+    if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
+  }
+
+  const strictManualActive = curation.policyMode === 'MANUAL_ONLY' && approvedEntries.length >= 16;
+  const freshToPersist = strictManualActive
+    ? realCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]))
+    : [...minedSamples, ...realCloudSamples];
+
+  log(
+    'ML-HARVEST',
+    `Mineradas limpas (0 Scratch): ${minedSamples.length} [E1:${bucketStats.E1_WAVE_START} | E2:${bucketStats.E2_PULLBACK} | E3:${bucketStats.E3_NEW_OPPORTUNITY} | Traps:${bucketStats.RETAIL_TRAP_PROBE}] + Nuvem/Curadas: ${realCloudSamples.length}`
+  );
+
+  // 1. Persiste no Supabase apenas amostras limpas
+  let sbSaved = 0;
+  if (hasSupabase && (curation.policyMode !== 'MANUAL_ONLY' || freshToPersist.length > 0)) {
+    const allowAutoWrite = curation.policyMode !== 'MANUAL_ONLY';
+    const rowsForSb = allowAutoWrite ? freshToPersist : realCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]));
+    for (let i = 0; i < rowsForSb.length; i += 200) {
+      const r = await sbInsert('ml_samples', rowsForSb.slice(i, i + 200), true);
+      sbSaved += r.count;
+    }
+  }
+
+  // 2. Mescla histórico do Supabase + Firebase Compact + Novas, filtrando Scratches, Duplicatas (<45m) e Banidos
+  const sbHistory = hasSupabase ? await sbFetchRecentSamples(4000) : [];
+  const byId = new Map();
+
+  const ingestCandidate = (row, defaultWeight = 1.0) => {
+    if (!isCleanContrastiveSample(row, curation)) return;
+    if (strictManualActive && !curation.approvedById[row.id] && Number(row.y_win) === 1) return;
+    const ap = curation.approvedById[row.id];
+    const weight = ap
+      ? (ap.status === 'GOLD' ? 2.4 : (ap.status === 'TRAP_VETO' ? 2.2 : 1.65))
+      : (Number(row.sampleWeight) || defaultWeight);
+    byId.set(String(row.id), {
+      ...sanitizeSqlSampleRow(row),
+      bucket: row.bucket || null,
+      sampleWeight: weight
+    });
+  };
+
+  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) ingestCandidate(old, 1.0);
+  for (const row of sbHistory) ingestCandidate(row, 1.0);
+  for (const cur of minedSamples) ingestCandidate(cur, cur.sampleWeight || 1.0);
+  for (const cl of realCloudSamples) ingestCandidate(cl, cl.sampleWeight || 1.4);
+
+  // Deduplicação temporal (mesma moeda + mesmo TF + mesma classe dentro de 45 min)
+  const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
+  const dedupBuckets = new Map();
+  for (const item of rawSorted) {
+    const bKey = `${item.symbol}_${item.tf}_${item.y_win}_${Math.floor((item.candle_time || 0) / 2700)}`;
+    const prev = dedupBuckets.get(bKey);
+    if (!prev || (item.sampleWeight || 1) >= (prev.sampleWeight || 1)) {
+      dedupBuckets.set(bKey, item);
+    }
+  }
+
+  const fullDedup = Array.from(dedupBuckets.values()).sort((a, b) => a.candle_time - b.candle_time);
+  const dataset = rebalanceContrastiveDataset(fullDedup);
+  if (dataset.length < 20) {
+    throw new Error(`Amostras limpas insuficientes para treino (${dataset.length} < 20).`);
+  }
+
+  const { trainSet, testSet } = splitDatasetWithTemporalEmbargo(dataset);
+  const winHead = trainLogisticHead(trainSet, testSet, 'y_win');
+  const megaHead = trainLogisticHead(trainSet, testSet, 'y_mega');
+
+  const featureImportance = FEATURE_NAMES.map((name, idx) => ({
+    idx,
+    name,
+    weightWin: winHead.weights[idx],
+    weightMega: megaHead.weights[idx]
+  })).sort((a, b) => b.weightWin - a.weightWin);
+
+  const bestTfByCoin = {};
+  for (const [sym, tfMap] of Object.entries(coinTfScores)) {
+    const entries = Object.entries(tfMap).sort(
+      (a, b) => (b[1].netPct + b[1].maxWavePct * 0.4) - (a[1].netPct + a[1].maxWavePct * 0.4)
+    );
+    if (entries.length) bestTfByCoin[sym] = { bestTf: entries[0][0], ...entries[0][1] };
+  }
+
+  const totalPos = dataset.filter((d) => d.y_win === 1).length;
+  const totalNeg = dataset.length - totalPos;
+
+  const brainPayload = {
+    schema: 'encryptos.ml.brain.v1',
+    version: VERSION,
+    isRealTrainedModel: true,
+    curatedCleanOnly: true,
+    balancedClasses: true,
+    curationPolicyMode: curation.policyMode,
+    minCleanMfePct: curation.minCleanMfePct,
+    trainedAt: Date.now(),
+    trainedIso: new Date().toISOString(),
+    dedicatedDbActive: Boolean(hasSupabase && sbSaved > 0),
+    totalSamplesInDb: dataset.length,
+    totalPosSamples: totalPos,
+    totalNegSamples: totalNeg,
+    trainCount: trainSet.length,
+    oosTestCount: testSet.length,
+    embargoDroppedCount: Math.max(0, dataset.length - trainSet.length - testSet.length),
+    megaSamplesCount: dataset.filter((d) => d.y_mega === 1).length,
+    curatedApprovedCount: approvedEntries.length,
+    bucketCounts: bucketStats,
+    featureNames: FEATURE_NAMES,
+    winModel: winHead,
+    megaModel: megaHead,
+    topDrivers: featureImportance.slice(0, 5),
+    topTraps: featureImportance.slice(-3).reverse(),
+    bestTfByCoin
+  };
+
+  const compactSamplesClean = buildBalancedCompactSlice(fullDedup, 700);
+
+  await Promise.all([
+    fbReq('ml_brain_live', 'PUT', brainPayload),
+    fbReq('ml_dataset_compact', 'PUT', {
+      updatedAt: Date.now(),
+      curationMode: curation.policyMode,
+      count: compactSamplesClean.length,
+      posCount: compactSamplesClean.filter((x) => x.y_win === 1).length,
+      negCount: compactSamplesClean.filter((x) => x.y_win === 0).length,
+      samples: compactSamplesClean
+    }),
+    hasSupabase
+      ? sbInsert('ml_models', [{
+          sample_count: dataset.length,
+          oos_accuracy_pct: winHead.oosAccuracyPct,
+          oos_lift_pct: winHead.oosLiftPct,
+          loss_before: winHead.lossBefore,
+          loss_after: winHead.lossAfter,
+          weights_win: winHead.weights,
+          weights_mega: megaHead.weights
+        }], false)
+      : Promise.resolve({ ok: false, count: 0 })
+  ]);
+
+  log(
+    'ML-DONE',
+    `✅ Cérebro v${VERSION} Balanceado (0 Scratches)! Limpas: ${dataset.length} (Pos:${totalPos} / Traps:${totalNeg} | Treino ${trainSet.length} | Embargo ${brainPayload.embargoDroppedCount} | OOS ${testSet.length} | SB +${sbSaved}) | LogLoss: ${winHead.lossBefore} -> ${winHead.lossAfter} | WinRate OOS: Base ${winHead.baseOosWinRatePct}% -> ML ${winHead.mlOosWinRatePct}% (${winHead.oosLiftPct >= 0 ? '+' : ''}${winHead.oosLiftPct}% Lift)`
+  );
+  return brainPayload;
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[ML-FATAL]', err.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  VERSION,
+  FEATURE_NAMES,
+  NO_SURF_SYMBOLS,
+  sbHeaders,
+  buildSbHeaders: sbHeaders,
+  sbInsert,
+  sbFetchRecentSamples,
+  fbReq,
+  parseCurationConfig,
+  isCleanContrastiveSample,
+  mineCausalSamplesForTf,
+  rebalanceContrastiveDataset,
+  splitDatasetWithTemporalEmbargo,
+  trainLogisticHead,
+  main
+};
