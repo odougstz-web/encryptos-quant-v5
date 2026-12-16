@@ -134,7 +134,10 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-terminal-800 font-mono text-[11px]">
+      <details class="eq-disclosure">
+        <summary>Política avançada · critérios de limpeza e proteção</summary>
+        <div class="eq-disclosure-content">
+
         <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
           <div><span class="text-[10px] text-[#8a8a95] block">Regra de Armazenamento</span><strong id="lbl-policy-desc" class="text-white text-[11px]">Auto Estrito (Zero Scratch)</strong></div>
           <select id="sel-storage-policy" class="rounded-lg bg-terminal-900 border border-terminal-700 px-2 py-1.5 text-[11px] text-white font-bold outline-none">
@@ -155,7 +158,8 @@
           <div><span class="text-[10px] text-[#8a8a95] block">Trava Anti-Ressurreição</span><strong class="text-white text-[11px]"><span id="lbl-tombstone-count">0</span> IDs banidos do Trainer</strong></div>
           <button id="btn-reset-tombstones" type="button" class="px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[10px] text-[#a1a1aa] hover:text-white font-bold">Zerar Lista</button>
         </div>
-      </div>
+        </div>
+      </details>
       <div id="clean-train-banner" class="hidden bg-terminal-950 border border-[#00ff88]/40 rounded-xl p-2.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"></div>
     </section>
 
@@ -177,7 +181,7 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 font-mono text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs">
         <input id="flt-search" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar moeda ou setup (ex: EDEN, E1)..." class="rounded-xl bg-terminal-950 border border-terminal-800 focus:border-terminal-700 px-3 py-2 text-white outline-none" />
         <select id="flt-curation" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Status: Todos os Sinais</option>
@@ -186,6 +190,10 @@
           <option value="PENDING">⏳ Pendentes de Escolha</option>
           <option value="NOISE_ONLY">⚠️ Só Ruídos / Scratches / Duplicados</option>
         </select>
+      </div>
+      <details class="eq-disclosure">
+        <summary>Filtros avançados · fonte, resultado e vetor ML</summary>
+        <div class="eq-disclosure-content grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-xs">
         <select id="flt-source" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Fonte: Todas (Nuvem + Local)</option>
           <option value="TG_BOT">🤖 Bot Telegram 24/7</option>
@@ -206,7 +214,8 @@
           <option value="HAS_VEC16">🧬 Com vec16 Canônico (Pronto p/ IA)</option>
           <option value="NO_VEC16">⚠️ Sem vec16 (Incompleto)</option>
         </select>
-      </div>
+        </div>
+      </details>
     </section>
 
     <!-- BARRA FLUTUANTE DE AÇÃO EM LOTE -->
