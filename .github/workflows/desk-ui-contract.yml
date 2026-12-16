@@ -19,8 +19,9 @@ on:
       - 'tests/engine-operational-sync.test.cjs'
       - 'tests/site-premium-contract.test.cjs'
       - 'tests/dependency-graph-contract.test.cjs'
-      - 'tests/lab-ia-contract.test.cjs'
+      - 'tests/lab-ia-contract.test.cjs tests/system1-cloud-entry-alignment.test.cjs'
       - 'tests/desk-config-draft-protection.test.cjs'
+      - 'tests/system1-cloud-entry-alignment.test.cjs'
       - '.github/workflows/desk-ui-contract.yml'
   push:
     branches:
