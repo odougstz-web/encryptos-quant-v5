@@ -152,7 +152,116 @@ body.mode-touch .fl-bot{flex:none;height:190px}
 	.jarvis-pulse { animation: jpulse 2s infinite; }
 	@keyframes jpulse { 0% { box-shadow: 0 0 0 0 rgba(56,189,248, 0.6); } 70% { box-shadow: 0 0 0 10px rgba(56,189,248, 0); } 100% { box-shadow: 0 0 0 0 rgba(56,189,248, 0); } }
 	.jarvis-banner { background: linear-gradient(90deg, rgba(8,15,43,0.95), rgba(15,23,42,0.95)); border-bottom: 1px solid rgba(56,189,248,.3); padding: 3px 10px; font-size: 8.5px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between; }
-	</style>
+	
+/* ===== VISUAL REFINEMENT • DESK UI ===== */
+:root{
+  --bg0:#070711;
+  --bg1:#0d0d1b;
+  --bg2:#151528;
+  --bd1:rgba(139,92,246,.28);
+  --bd2:rgba(255,255,255,.09);
+  --tx2:#a5aec2;
+  --purp:#a78bfa;
+}
+html{
+  background:
+    radial-gradient(ellipse at 12% 0%,rgba(124,58,237,.10),transparent 38%),
+    radial-gradient(ellipse at 92% 18%,rgba(14,165,233,.07),transparent 34%),
+    var(--bg0);
+}
+body{
+  background:
+    radial-gradient(ellipse at 12% 0%,rgba(124,58,237,.09),transparent 42%),
+    radial-gradient(ellipse at 92% 18%,rgba(14,165,233,.06),transparent 36%),
+    var(--bg0);
+  letter-spacing:.005em;
+}
+.panel,.top-header{
+  border-radius:13px;
+  border-color:var(--bd1);
+  box-shadow:0 8px 26px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.025);
+}
+.top-header{
+  padding:7px 11px;
+  background:linear-gradient(105deg,rgba(124,58,237,.15),rgba(13,13,27,.96) 52%,rgba(0,255,136,.055));
+}
+.avatar{
+  width:38px;height:38px;
+  box-shadow:0 0 18px rgba(168,85,247,.3),inset 0 0 12px rgba(168,85,247,.12);
+}
+.b-title{font-size:15px;letter-spacing:-.035em}
+.b-meta{font-size:9.5px;gap:7px}
+.chip{
+  height:24px;padding:0 8px;border-radius:7px;
+  font-size:9px;letter-spacing:.015em;
+  transition:background .18s ease,border-color .18s ease,transform .18s ease,box-shadow .18s ease;
+}
+.chip:hover,.gb-btn:hover,.tf-b:hover{
+  border-color:rgba(167,139,250,.7);
+  filter:brightness(1.13);
+}
+.chip:active,.gb-btn:active,.tf-b:active{transform:translateY(1px)}
+.eq-big{font-size:22px}
+.eq-sub{font-size:9.5px}
+.fl-chart,.fl-ag,.eq-p,.lg-p,.fl-mid,.fl-bot{border-radius:12px}
+.ch-hdr,.s-hdr{
+  padding:6px 10px;
+  font-size:9.5px;
+  background:rgba(12,11,23,.94);
+}
+.ch-stage{background:linear-gradient(180deg,#080812,#070711)}
+.tk-strip{gap:6px;padding:6px 8px}
+.tk-c{padding:5px 7px;border-radius:9px;transition:border-color .18s ease,background .18s ease}
+.tk-c:hover{border-color:rgba(167,139,250,.65)}
+.ag-n{padding:4px 7px;border-radius:9px;box-shadow:0 4px 14px rgba(0,0,0,.22)}
+.ag-t{font-size:8px}
+.ag-s{font-size:7.4px}
+.c-ring{width:62px;height:62px}
+.core{filter:drop-shadow(0 4px 12px rgba(0,0,0,.35))}
+.fl-mid,.fl-bot{gap:7px}
+.eq-p,.lg-p,.fl-bot>.panel,.fl-mid>.panel{border-radius:11px}
+.lg-list{padding:5px 8px;gap:4px;font-size:8.5px}
+.lg-r{padding:3px 5px;border-radius:6px}
+.m-body{padding:6px 8px;font-size:8px}
+.reas-bar{height:25px;border-radius:8px;font-size:8.8px}
+.cfg-sh{box-shadow:0 20px 70px rgba(0,0,0,.5)}
+.c-inp,.gb-btn{border-radius:8px}
+.c-inp:focus{border-color:var(--purp);box-shadow:0 0 0 3px rgba(167,139,250,.12)}
+button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
+  outline:2px solid #a78bfa;outline-offset:2px;
+}
+*{scrollbar-width:thin;scrollbar-color:rgba(148,163,184,.35) transparent}
+*::-webkit-scrollbar{width:7px;height:7px}
+*::-webkit-scrollbar-thumb{background:rgba(148,163,184,.28);border-radius:20px}
+*::-webkit-scrollbar-thumb:hover{background:rgba(167,139,250,.5)}
+@media(min-width:1100px){
+  body.mode-cockpit .desk-root{max-width:1440px;padding:10px 14px;gap:8px}
+  body.mode-cockpit .top-header{padding:9px 14px}
+  body.mode-cockpit .fl-chart{min-height:210px}
+  body.mode-cockpit .fl-ag{min-height:165px}
+  body.mode-cockpit .fl-mid{min-height:125px}
+  body.mode-cockpit .fl-bot{min-height:125px}
+  body.mode-touch .desk-root{max-width:1440px;padding-left:14px;padding-right:14px;gap:10px}
+  body.mode-touch .fl-chart{height:460px}
+  body.mode-touch .fl-ag{height:290px}
+  body.mode-touch .fl-mid{height:200px}
+  body.mode-touch .fl-bot{height:210px}
+}
+@media(max-width:600px){
+  .top-header{padding:6px 7px;gap:4px}
+  .avatar{width:32px;height:32px}
+  .b-title{font-size:12px}
+  .b-meta{font-size:8px;gap:4px}
+  .chip{height:22px;padding:0 6px;font-size:8px}
+  .eq-big{font-size:18px}
+  body.mode-touch .desk-root{padding-left:6px;padding-right:6px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+/* ===== END VISUAL REFINEMENT ===== */
+
+</style>
 </head>
 <body class="mode-cockpit">
 <div id="topToast" class="top-toast mono">
