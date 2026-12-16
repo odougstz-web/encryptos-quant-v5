@@ -333,6 +333,30 @@ function mergeRuntimeConfig(cloudCfg) {
   return m;
 }
 
+async function publishBotControlAck(cloudCfg, cfg, cycle) {
+  if (!cloudCfg || typeof cloudCfg !== 'object') return null;
+  const runtime = cfg.engineControl?.runtime || {};
+  const command = cloudCfg.controlCommand && typeof cloudCfg.controlCommand === 'object'
+    ? cloudCfg.controlCommand : {};
+  const controlCommandId = String(command.id || runtime.controlCommandId || cloudCfg.controlCommandId || '');
+  const paused = Boolean(cfg.paused);
+  const ack = {
+    controlCommandId,
+    action: command.action || (paused ? 'PAUSE' : 'START'),
+    desiredPaused: paused,
+    botActive: !paused,
+    status: paused ? 'PAUSED' : 'ACTIVE',
+    newEntriesEnabled: !paused,
+    openPositionsManaged: true,
+    workerOnline: true,
+    observedAt: Date.now(),
+    cycle: Number(cycle) || 0,
+    workerVersion: VERSION
+  };
+  await fbReq('telegram_bot_control_ack', 'PUT', ack);
+  return ack;
+}
+
 async function fbReq(pathName, method = 'GET', bodyObj = null) {
   if (!FIREBASE_DB_URL.startsWith('https://')) return null;
   const clean = String(pathName || '').replace(/^\/+/, '');
@@ -2638,7 +2662,17 @@ async function runCloudAlertCycle() {
     fbReq('learned_profiles', 'GET')
   ]);
 
-  const cfg = mergeRuntimeConfig(cloudCfg);
+  // Fail closed: without a readable shared config, no new Telegram entries are authorized.
+  const cloudConfigAvailable = Boolean(cloudCfg && typeof cloudCfg === 'object');
+  const cfg = mergeRuntimeConfig(cloudConfigAvailable ? cloudCfg : { paused: true, enabled: false, botActive: false });
+  let controlAck = null;
+  if (cloudConfigAvailable) {
+    try {
+      controlAck = await publishBotControlAck(cloudCfg, cfg, cycle);
+    } catch (error) {
+      log('CONTROL-ACK-WARN', error?.message || String(error));
+    }
+  }
   if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
     await ensureAlphaRegistryCached(false);
   }
@@ -2666,6 +2700,7 @@ async function runCloudAlertCycle() {
 
   let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
+  // Desk pause blocks new entries, never management of already-open positions.
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
 
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
@@ -2924,7 +2959,10 @@ async function runCloudAlertCycle() {
       minScoreShort: cfg.minScoreShort,
       minOiTrend: cfg.minOiTrend,
       leverageCap: cfg.leverage,
-      riskBudgetRoePct: cfg.riskBudgetRoePct
+      riskBudgetRoePct: cfg.riskBudgetRoePct,
+      controlCommandId: controlAck?.controlCommandId || '',
+      workerOnline: Boolean(controlAck),
+      controlObservedAt: controlAck?.observedAt || null
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,
@@ -2946,6 +2984,8 @@ async function runCloudAlertCycle() {
     await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
       botActive: cfg.botActive,
       paused: cfg.paused,
+      controlCommandId: controlAck?.controlCommandId || '',
+      controlObservedAt: controlAck?.observedAt || null,
       onlyBinanceAlpha: cfg.onlyBinanceAlpha,
       adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
       updatedAt: Date.now(),
@@ -2959,6 +2999,7 @@ async function runCloudAlertCycle() {
     cycle,
     botActive: cfg.botActive,
     paused: cfg.paused,
+    controlAck,
     candidatesCount: candidates.length,
     externalRootsCount: externalRoots.length,
     watchingCount: Object.keys(tgState.watching).length,
@@ -3008,5 +3049,6 @@ module.exports = {
   calcClosedBarAnalytics,
   auditCandidateFull,
   checkOpenVirtualSignals,
-  mergeRuntimeConfig
+  mergeRuntimeConfig,
+  publishBotControlAck
 };
