@@ -226,6 +226,7 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
 
 async function loadAllData() {
       const seq = ++__eqDeps.STATE.loadSeq;
+      (0, __eqDeps.disconnectLiveLiquidityDepth)();
       // Close the previous symbol/timeframe feed immediately: an old socket must never
       // write ticks into the new chart while its REST snapshot is still loading.
       if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
@@ -350,7 +351,8 @@ async function loadAllData() {
 
         const baseWalls = await (0, __eqDeps.fetchMultiExchangeLiquidity)(sym, lastBar.close, sig);
         if (seq !== __eqDeps.STATE.loadSeq) return;
-        (0, __eqDeps.connectLiveLiquidityDepth)(sym);
+        if (!isSpotOnly) (0, __eqDeps.connectLiveLiquidityDepth)(sym);
+        else __eqDeps.STATE.liquidityDepthStatus = 'spot-fallback';
         __eqDeps.STATE.walls = (0, __eqDeps.mergeCoinGlassWalls)(baseWalls, __eqDeps.STATE.cgPack);
         (0, __eqDeps.renderLiquidityOverlay)();
 
