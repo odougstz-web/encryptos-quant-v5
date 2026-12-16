@@ -350,6 +350,22 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
   if (!['telegramCloud', 'system1'].includes(name)) return null;
   const source = cloudCfg && typeof cloudCfg === 'object' ? cloudCfg : {};
   const revision = String(source.configRevision || '');
+  const control = EngineControlConfig.fromLegacy(source);
+  const risk = control.risk || {};
+  const strategy = control.strategy || {};
+  const mtf = control.mtf || {};
+  const configSnapshot = {
+    leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
+    maxLeverage: Number(risk.maxLeverage || risk.leverage || 0),
+    riskPerTradePct: Number(risk.riskPerTradePct || 0),
+    stopMode: String(risk.stopMode || 'STRUCTURAL'),
+    fixedStopPct: Number(risk.fixedStopPct || 0),
+    atrStopMult: Number(risk.atrStopMult || 0),
+    entryTf: String(mtf.entryTf || '5m'),
+    sideMode: String(strategy.sideMode || 'BOTH'),
+    minScoreLong: Number(strategy.minScoreLong || 0),
+    minScoreShort: Number(strategy.minScoreShort || 0)
+  };
   const now = Date.now();
   return {
     engine: name,
@@ -360,6 +376,7 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
     sourceUpdatedAt: Number(source.updatedAt || source.updatedFromDeskAt || 0),
     engineControlUpdatedAt: Number(source.engineControl && source.engineControl.updatedAt || 0),
     configVersion: Number(source.engineControl && source.engineControl.version || 0),
+    configSnapshot,
     status: String(status || (revision ? 'APPLIED' : (cloudCfg ? 'APPLIED_LEGACY' : 'DEFAULTS_NO_REMOTE_CONFIG'))),
     operationalStateKnown: Boolean(source.operational || typeof source.paused === 'boolean' || typeof source.enabled === 'boolean' || typeof source.botActive === 'boolean'),
     receivedAt: Number(receivedAt) || now,
