@@ -27,22 +27,26 @@ test('schema v2 keeps an explicitly selected unlimited position cap', () => {
   assert.equal(cfg.maxOpenPositions, 0);
 });
 
-test('Desk LTB requirement blocks a signal without a fresh directional break', () => {
+test('Desk LTB requirement blocks a signal when none of the Desk timeframes is broken', () => {
   const blocked = CloudWorker.evaluateDeskSignalFilters({
     requireLtbBreak: true,
-    freshLtbForSide: false,
+    ltbBreakAvailable: false,
+    ltbBreakTimeframes: [],
     requireMedian20: false,
     aboveMedian20: true
   });
   const passed = CloudWorker.evaluateDeskSignalFilters({
     requireLtbBreak: true,
-    freshLtbForSide: true,
+    ltbBreakAvailable: true,
+    ltbBreakTimeframes: ['1h'],
     requireMedian20: false,
     aboveMedian20: false
   });
 
   assert.equal(blocked.ok, false);
   assert.equal(blocked.veto, 'ltb_break_required_not_fresh');
+  assert.deepEqual(blocked.metrics.ltbBreakTimeframes, []);
+  assert.deepEqual(passed.metrics.ltbBreakTimeframes, ['1h']);
   assert.equal(passed.ok, true);
 });
 
@@ -107,6 +111,46 @@ test('Desk sends both hard filters through the shared Engine Control contract an
   assert.match(engine, /requireMedian20: c\.strategy\.requireMedian20/);
   assert.match(paper, /cfg\.requireLtbBreak = strategy\.requireLtbBreak === true/);
   assert.match(paper, /cfg\.requireMedian20 = strategy\.requireMedian20 !== false/);
+});
+
+test('Desk and Cloud load the same LTB/Median20 technical pack', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const desk = fs.readFileSync(path.join(__dirname, '..', 'desk.html'), 'utf8');
+  const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
+  assert.match(desk, /desk-technical-pack\\.js/);
+  assert.match(desk, /window\\.EncryptosDeskTechnicalPack\\.calcTechPack\\(candles,tf\\)/);
+  assert.match(worker, /require\\('..\\/js\\/market\\/desk-technical-pack\\.js'\\)/);
+  assert.match(worker, /DeskTechnicalPack\\.calcTechPack\\(item\\.rows, item\\.timeframe\\)/);
+  assert.match(worker, /ltbBreakTimeframes/);
+});
+
+test('shared Desk technical pack executes on candle data and returns all audit series', () => {
+  const technical = require('../js/market/desk-technical-pack.js');
+  const candles = [];
+  for (let i = 0; i < 220; i++) {
+    const base = 100 + Math.sin(i / 7) * 2 + Math.sin(i / 19) * 4 + i * 0.025;
+    const open = base - Math.sin(i / 3) * 0.25;
+    const close = base + Math.cos(i / 5) * 0.3;
+    candles.push({
+      time: 1700000000 + i * 300,
+      open,
+      high: Math.max(open, close) + 0.7 + (i % 4) * 0.03,
+      low: Math.min(open, close) - 0.7 - (i % 3) * 0.02,
+      close,
+      volume: 1000 + (i % 11) * 25,
+      takerBuyVol: 530 + (i % 7) * 12
+    });
+  }
+  const pack = technical.calcTechPack(candles, '5m');
+  assert.equal(pack.tf, '5m');
+  assert.equal(pack.ema29.length, candles.length);
+  assert.equal(pack.ema46.length, candles.length);
+  assert.equal(pack.med20.length, candles.length);
+  assert.equal(Number.isFinite(pack.median20?.[0]), false);
+  assert.equal(Number.isFinite(pack.takerRatio), true);
+  assert.ok(Object.prototype.hasOwnProperty.call(pack, 'ltb'));
+  assert.ok(Object.prototype.hasOwnProperty.call(pack, 'lta'));
 });
 
 test('Cloud audit runs the same F1-F6 5m metrics and records the two hard Desk filters', () => {
