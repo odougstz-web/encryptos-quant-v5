@@ -121,6 +121,30 @@ test('Telegram worker gives Desk paused flag precedence over conflicting legacy 
   assert.equal(active.operationalStateKnown, true);
 });
 
+test('Telegram worker prioritizes nested operational state over stale root compatibility flags', () => {
+  const nestedPaused = mergeRuntimeConfig({
+    paused: false,
+    enabled: true,
+    botActive: true,
+    operational: { paused: true, enabled: false, botActive: false, source: 'desk' }
+  });
+  assert.equal(nestedPaused.paused, true);
+  assert.equal(nestedPaused.enabled, false);
+  assert.equal(nestedPaused.botActive, false);
+  assert.equal(nestedPaused.operationalStateKnown, true);
+
+  const nestedActive = mergeRuntimeConfig({
+    paused: true,
+    enabled: false,
+    botActive: false,
+    operational: { paused: false, enabled: true, botActive: true, source: 'desk' }
+  });
+  assert.equal(nestedActive.paused, false);
+  assert.equal(nestedActive.enabled, true);
+  assert.equal(nestedActive.botActive, true);
+  assert.equal(nestedActive.operationalStateKnown, true);
+});
+
 test('Telegram worker consumes Desk risk, strategy and macro-to-entry timeframe settings', () => {
   const merged = mergeRuntimeConfig({
     paused: false,
@@ -224,12 +248,20 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
     }
   });
 
-  bot.applyOperationalConfig({ engineControl: control, operational: { paused: true, enabled: false, botActive: false } });
+  bot.applyOperationalConfig({
+    paused: false, enabled: true, botActive: true,
+    engineControl: control,
+    operational: { paused: true, enabled: false, botActive: false }
+  });
   const paused = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
   assert.equal(paused.ok, false);
   assert.match(paused.reason, /pausado pelo Desk/);
 
-  bot.applyOperationalConfig({ engineControl: control, operational: { paused: false, enabled: true, botActive: true } });
+  bot.applyOperationalConfig({
+    paused: true, enabled: false, botActive: false,
+    engineControl: control,
+    operational: { paused: false, enabled: true, botActive: true }
+  });
   const cfg = bot.getConfig();
   assert.equal(cfg.operationalConfirmed, true);
   assert.equal(cfg.enabled, true);
