@@ -41,7 +41,8 @@ function renderResultsViews() {
                 <button type="button" data-curve-sym="${r.symbol}" class="text-left">
                   <span class="text-[#71717a] mr-1">#${rankNum}</span>
                   <strong class="text-white hover:underline">${r.symbol}</strong>
-                  <div class="text-[10px] text-[#8a8a95]">$${(0, __eqDeps.fmtPrice)(r.lastPrice)}</div>
+                  <div class="text-[10px] text-[#8a8a95]">${(0, __eqDeps.fmtPrice)(r.lastPrice)}</div>
+                  <div class="text-[9px] text-[#71717a]">Fonte: ${r.marketDataSource || '—'}</div>
                 </button>
               </td>
               <td class="py-2.5 px-2.5">
@@ -91,7 +92,8 @@ function renderResultsViews() {
                 <button type="button" data-curve-sym="${r.symbol}" class="text-left">
                   <span class="text-xs text-[#71717a]">#${rankNum}</span>
                   <strong class="text-sm text-white ml-1">${r.symbol}</strong>
-                  <span class="text-xs text-[#8a8a95] ml-1">$${(0, __eqDeps.fmtPrice)(r.lastPrice)}</span>
+                  <span class="text-xs text-[#8a8a95] ml-1">${(0, __eqDeps.fmtPrice)(r.lastPrice)}</span>
+                  <span class="block text-[9px] text-[#71717a] mt-0.5">Fonte: ${r.marketDataSource || '—'}</span>
                 </button>
                 <div class="flex items-center gap-1">
                   ${(0, __eqDeps.formatRangeBadge)(Math.max(sc.maxRange || 0, dz?.maxRangeLvl || 0))}

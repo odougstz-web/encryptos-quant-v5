@@ -885,6 +885,8 @@
 
       var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
       var LS_ACTIVE_TAB_KEY = 'eq_mobile_master_tab_v3';
+      var LS_LAB_SUB_TAB_KEY = 'eq_mobile_lab_sub_tab_v1';
+      var VALID_LAB_SUB_TABS = ['lab_bt', 'lab_db'];
 
       /* Mapeamento das 4 Abas Mestras + Sub-Ambientes Keep-Alive */
       var MASTER_TABS = {
@@ -1091,10 +1093,12 @@
               } else if (/signals-db\.html/i.test(rawHref)) {
                 ev.preventDefault(); ev.stopPropagation();
                 state.labSubTab = 'lab_db';
+                lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
                 openMasterTab('lab', rawHref);
               } else if (/backtest\.html/i.test(rawHref)) {
                 ev.preventDefault(); ev.stopPropagation();
                 state.labSubTab = 'lab_bt';
+                lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
                 openMasterTab('lab', rawHref);
               } else if (/index\.html/i.test(rawHref)) {
                 ev.preventDefault(); ev.stopPropagation();
@@ -1145,6 +1149,7 @@
                 return;
               }
               state.labSubTab = subId;
+              lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
               renderContextualSubBar();
               activateFrame(subId, null);
             }
@@ -1225,6 +1230,9 @@
 
         state.activeTab = tabKey;
         lsSet(LS_ACTIVE_TAB_KEY, tabKey);
+        if (tabKey === 'lab' && VALID_LAB_SUB_TABS.indexOf(state.labSubTab) !== -1) {
+          lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
+        }
 
         document.getElementById('navTitle').textContent = cfg.title;
         document.querySelectorAll('.tab-btn').forEach(function (b) {
@@ -1542,7 +1550,15 @@
       var fromQuery = normalizeLegacyTabName(urlParams.get('tab'));
       var fromSaved = normalizeLegacyTabName(lsGet(LS_ACTIVE_TAB_KEY, 'radar'));
       var initChoice = fromQuery || fromSaved || { tab: 'radar', sub: null };
-      if (initChoice.sub) state.labSubTab = initChoice.sub;
+      var savedLabSubTab = lsGet(LS_LAB_SUB_TAB_KEY, 'lab_bt');
+      if (fromQuery && fromQuery.tab === 'lab' && fromQuery.sub) {
+        state.labSubTab = fromQuery.sub;
+      } else if (!fromQuery && initChoice.tab === 'lab' && VALID_LAB_SUB_TABS.indexOf(savedLabSubTab) !== -1) {
+        state.labSubTab = savedLabSubTab;
+      } else if (initChoice.sub) {
+        state.labSubTab = initChoice.sub;
+      }
+      if (VALID_LAB_SUB_TABS.indexOf(state.labSubTab) === -1) state.labSubTab = 'lab_bt';
 
       // Preserve direct chart deep links when Safari is routed through this native mobile shell.
       var initialFrameUrl = null;
