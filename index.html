@@ -218,16 +218,16 @@
       </div>
 
       <!-- Legenda Compacta da Escala Semântica (5 Níveis) -->
-      <div class="flex items-center justify-between gap-2 px-1 font-mono text-[9.5px] text-[#71717a] overflow-x-auto clean-scroll">
-        <span class="shrink-0 uppercase tracking-wider">Escala HUD:</span>
-        <div class="flex items-center gap-2.5 shrink-0">
-          <span class="sem-great font-bold">● Muito Bom</span>
-          <span class="sem-good font-semibold">● Bom</span>
-          <span class="sem-neutral">● Neutro</span>
-          <span class="sem-warn font-semibold">● Alerta</span>
-          <span class="sem-bad font-bold">● Crítico</span>
+      <details class="eq-disclosure eq-disclosure-quiet">
+        <summary>Legenda da escala HUD · 5 níveis</summary>
+        <div class="eq-disclosure-content flex items-center gap-2.5 overflow-x-auto clean-scroll font-mono text-[9.5px]">
+          <span class="sem-great font-bold shrink-0">● Muito Bom</span>
+          <span class="sem-good font-semibold shrink-0">● Bom</span>
+          <span class="sem-neutral shrink-0">● Neutro</span>
+          <span class="sem-warn font-semibold shrink-0">● Alerta</span>
+          <span class="sem-bad font-bold shrink-0">● Crítico</span>
         </div>
-      </div>
+      </details>
 
       <div class="hud-surface rounded-2xl p-3 sm:p-4">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -273,14 +273,17 @@
             </select>
           </div>
         </div>
-        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 clean-scroll font-mono">
+        <details class="eq-disclosure">
+          <summary>Filtros rápidos · Todos selecionado por padrão</summary>
+          <div class="eq-disclosure-content">
           <button data-filter="all" onclick="window.applyQuickFilter('all')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-white text-[#050506] border border-white">Todos</button>
           <button data-filter="ignition" onclick="window.applyQuickFilter('ignition')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">🚀 Ignição ≥ 68</button>
           <button data-filter="hf" onclick="window.applyQuickFilter('hf')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">⚡ Salto TPS</button>
           <button data-filter="oiLsr" onclick="window.applyQuickFilter('oiLsr')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">OI↑ + LSR↓</button>
           <button data-filter="decoupled" onclick="window.applyQuickFilter('decoupled')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">Forte vs BTC</button>
           <button data-filter="flush" onclick="window.applyQuickFilter('flush')" class="scanner-filter-pill shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-terminal-850 text-[#a1a1aa] border border-terminal-800">Long Flush</button>
-        </div>
+          </div>
+        </details>
       </div>
 
       <div id="scannerMobileCards" class="lg:hidden space-y-2"></div>
