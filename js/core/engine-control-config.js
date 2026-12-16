@@ -4,9 +4,9 @@
  * CommonJS + browser UMD; no build step or external dependencies.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.EncryptosEngineControl = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root);
+  else root.EncryptosEngineControl = factory(root);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
   var STORAGE_KEY = 'eq5_engine_control_config_v1';
