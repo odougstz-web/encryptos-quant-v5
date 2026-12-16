@@ -25,14 +25,51 @@ test('Cloud Telegram uses only fresh, approved per-coin timeframe profiles with 
   assert.match(source, /learned\?\.status === 'APPROVED'/);
   assert.match(source, /Number\(learnedStats\.totalExec \|\| 0\) >= 20/);
   assert.match(source, /Number\(learnedStats\.oosNetPct \|\| 0\) > 0/);
-  assert.match(source, /const tf = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence \? learnedTf : cfg\.engineTf/);
+  assert.match(source, /const tf = learnedTf === '5m' \? '5m' : \(learnedIsFresh && learnedIsReliable && learnedHasEvidence \? '15m'/);
   assert.match(source, /btcCandlesForTf/);
+  assert.match(source, /profileTimeframe/);
 });
 
-test('Cloud Telegram cannot bypass a failed OOS check with score, E1 or trap approval', () => {
+test('E1 root may bypass an OOS trend sample only when macro R3-R5 and all five microstructure pillars pass', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /const oosApproved = !cfg\.requireOosPositive \|\|\s*\(stats\.totalExec >= cfg\.minBacktestTrades && Number\(stats\.oosNetPct\) > 0\)/);
-  assert.doesNotMatch(source, /stats\.totalExec <= 1 && \(accum\.hasHtfAccum/);
-  assert.doesNotMatch(source, /effectiveTriggerApproved && finalScore >= 80 && stats\.oosNetPct >= -0\.5/);
+  assert.match(source, /const oosApproved = route\.isRootEntry \|\| !cfg\.requireOosPositive/);
+  assert.match(source, /route\.isRootEntry && route\.rootFivePillarsApproved/);
+  assert.match(source, /Number\(stats\.totalExec \|\| 0\) >= 20/);
+  assert.match(source, /f1CopyEligible = Number\(panelRank \|\| 99\) <= 35/);
+  assert.match(source, /Number\(oi5m\) >= 5\.5 && Number\(oiTr4h\) >= 25/);
+  assert.match(source, /macroRange >= 3 && macroRange <= 5/);
   assert.match(source, /minBacktestTrades: Math\.max\(12, Number\(process\.env\.TG_MIN_BT_TRADES \|\| 12\)\)/);
+});
+
+test('the five root pillars reject unavailable funding instead of treating null as zero', () => {
+  const source = read('cloud-worker/telegram-top3-notifier.js');
+  assert.match(source, /fundingRate !== null && fundingRate !== undefined && Number\.isFinite\(Number\(fundingRate\)\)/);
+  assert.match(source, /const fundingRaw = liqSnap\?\.fundingRate !== null && liqSnap\?\.fundingRate !== undefined/);
+});
+
+test('new Cloud Telegram positions start with the official 35/75/150 surf ladder', () => {
+  const source = read('cloud-worker/telegram-top3-notifier.js');
+  assert.match(source, /surfPresetVersion: Number\(sig\.surfPresetVersion\) \|\| 1/);
+  assert.match(source, /surfStage: 0/);
+  assert.match(source, /partialStage: 0/);
+  assert.match(source, /if \(Number\(w\.surfPresetVersion\) === 1\)/);
+  assert.match(source, /favRoe >= 35/);
+  assert.match(source, /favRoe >= 75/);
+  assert.match(source, /favRoe >= 150/);
+  assert.match(source, /exhaustionCount >= 2/);
+});
+
+
+test('fractal backtest simulates the same 35/75/150 ROE ladder and 2-of-4 killzone exit', () => {
+  const engine = read('js/strategy/backtest-engine.js');
+  const surf = read('js/strategy/surf-exit.js');
+  assert.match(engine, /surfBeTriggerRoePct: 35/);
+  assert.match(engine, /surfPartial1RoePct: 75/);
+  assert.match(engine, /surfPartial2RoePct: 150/);
+  assert.match(surf, /surfLadderEnabled = cfg\.surfLadderEnabled === true/);
+  assert.match(surf, /const lock25 = entry \* \(1 \+ dir \* \(\(25 \/ leverage/);
+  assert.match(surf, /const lock50 = entry \* \(1 \+ dir \* \(\(50 \/ leverage/);
+  assert.match(surf, /KILLZONE_SURF_2_DE_4/);
+  assert.match(surf, /exhaustionCount >= Number\(cfg\.surfKillzoneExhaustionCount \?\? 2\)/);
+  assert.match(surf, /if \(surfLadderMode \? hitBe : hitLiq1\)/);
 });
