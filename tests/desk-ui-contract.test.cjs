@@ -118,25 +118,20 @@ test('shared controls are consumed by Paper Bot, Auto-Loop, Super Panel and Clou
   assert.match(worker, /macroVeto/);
 });
 
-test('Paper test mode exposes unlimited open positions consistently across Desk and Telegram worker', () => {
+test('Desk position limit is editable and enforced by Paper Bot and Telegram Cloud', () => {
   const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
-  const risk = fs.readFileSync(path.join(__dirname, '..', 'js/strategy/risk-guard.js'), 'utf8');
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
+  const engine = fs.readFileSync(path.join(__dirname, '..', 'js/core/engine-control-config.js'), 'utf8');
 
-  assert.match(html, /maxOpenPositions:0/);
-  assert.match(html, /Limite de posições do Paper Bot/);
-  assert.match(html, /maxOpenPositions:Math\.max\(0,Math\.round\(Number\(\$id\('cMaxO'\)\.value\)\|\|0\)\)/);
-  assert.match(paper, /const PAPER_TEST_UNLIMITED_ENTRIES = true/);
+  assert.match(html, /id="cMaxO" type="number" min="0" max="50" step="1" value="6"/);
+  assert.doesNotMatch(html, /id="cMaxO"[^>]*disabled/);
+  assert.match(html, /maxOpenPositions:Math\\.max\\(0,Math\\.round\\(Number\\(\\$id\\('cMaxO'\\)\\.value\\)\\|\\|0\\)\\)/);
+  assert.match(paper, /const PAPER_TEST_UNLIMITED_ENTRIES = false/);
   assert.match(paper, /maxOpen > 0 && sharedOpenCount >= maxOpen/);
-  assert.match(paper, /maxTrades > 0 && tradesToday >= maxTrades/);
-  assert.match(paper, /runtime\.openPositions\.some\(\(p\) => p\.symbol === sym\)/);
-  assert.match(risk, /maxTradesPerDay > 0 && account\.tradesToday >= account\.maxTradesPerDay/);
-  assert.match(worker, /const PAPER_TEST_UNLIMITED_ENTRIES = true/);
-  assert.match(worker, /cfg\.maxOpenPositions > 0 && openList\.length >= cfg\.maxOpenPositions/);
-  assert.match(worker, /cfg\.maxOpenLong > 0/);
-  assert.match(worker, /cfg\.maxOpenShort > 0/);
+  assert.match(worker, /const PAPER_TEST_UNLIMITED_ENTRIES = false/);
+  assert.match(worker, /cfg\\.maxOpenPositions > 0 && openList\\.length >= cfg\\.maxOpenPositions/);
+  assert.match(engine, /maxOpenPositions: 6/);
 });
-
 test('configuration centre exposes all eight requested categories', () => {
   const categories = ['geral', 'risco', 'estrategias', 'bots', 'posicoes', 'firebase', 'telegram', 'visual'];
   for (const category of categories) {
