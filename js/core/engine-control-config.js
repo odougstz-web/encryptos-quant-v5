@@ -137,7 +137,7 @@
     c.strategy.minScoreShort = numberIn(c.strategy.minScoreShort, 74, 0, 100);
     c.strategy.minOiTrend = numberIn(c.strategy.minOiTrend, 2, 0, 20);
     c.strategy.minTakerRatio = numberIn(c.strategy.minTakerRatio, 1.15, 0.5, 5);
-    c.strategy.minBacktestTrades = Math.round(numberIn(c.strategy.minBacktestTrades, 12, 1, 500));
+    c.strategy.minBacktestTrades = Math.round(numberIn(c.strategy.minBacktestTrades, 20, 1, 500));
     c.strategy.mlMinProb = numberIn(c.strategy.mlMinProb, 46, 0, 100);
     c.strategy.requireOosPositive = c.strategy.requireOosPositive !== false;
     return c;
