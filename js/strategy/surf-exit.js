@@ -327,7 +327,7 @@
                 return dir === 1 ? fut.high >= price * 0.999 : fut.low <= price * 1.001;
               });
               const inKillzone = poolConsumed || fliVacuum || (favMoveR >= 2.6 && (isVacuum || isInstExh));
-              if (inKillzone && exhaustionCount >= Number(cfg.surfKillzoneExhaustionCount ?? 2)) {
+              if (enteredMegaSurf && inKillzone && exhaustionCount >= Number(cfg.surfKillzoneExhaustionCount ?? 2)) {
                 realizedPctWeighted += remainingWeight * pctMove(fut.close);
                 remainingWeight = 0;
                 exitIdx = k;
