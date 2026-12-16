@@ -67,8 +67,8 @@ test('Mobile Lab IA keeps the selected Backtest or Signal Database subtab across
   assert.match(mobile, /lsSet\\(LS_LAB_SUB_TAB_KEY, state\\.labSubTab\\)/);
   assert.match(mobile, /savedLabSubTab = lsGet\\(LS_LAB_SUB_TAB_KEY, 'lab_bt'\\)/);
   assert.match(mobile, /state\\.labSubTab = savedLabSubTab/);
-  assert.match(mobile, /id: 'lab_bt'[\\s\\S]{0,100}src: '\\.\\/backtest\\.html'/);
-  assert.match(mobile, /id: 'lab_db'[\\s\\S]{0,100}src: '\\.\\/signals-db\\.html'/);
+  assert.match(mobile, /lab_bt:\\s*\\{[\\s\\S]{0,200}src: '\\.\\/backtest\\.html'/);
+  assert.match(mobile, /lab_db:\\s*\\{[\\s\\S]{0,200}src: '\\.\\/signals-db\\.html'/);
 });
 
 test('Legacy mobile links continue mapping Backtest and Signals to their Lab destinations', () => {
