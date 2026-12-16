@@ -1,0 +1,38 @@
+name: Encryptos 24/7 Watchdog
+
+on:
+  schedule:
+    # Evita os minutos de pico da hora cheia; recupera turnos ausentes a cada 15 min.
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: encryptos-24x7-watchdog-singleton
+  cancel-in-progress: false
+
+jobs:
+  recover-workers:
+    name: Recover collector and ML workers when stale
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check active runs and dispatch missing workers
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node --check cloud-worker/actions-24x7-watchdog.js
+          node cloud-worker/actions-24x7-watchdog.js
