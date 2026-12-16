@@ -83,7 +83,12 @@
     const risk = control.risk || control;
     if (Number.isFinite(Number(risk.maxLeverage))) cfg.leverage = Number(risk.maxLeverage);
     else if (Number.isFinite(Number(risk.leverage))) cfg.leverage = Number(risk.leverage);
-    if (risk.leverageMode) cfg.leverageMode = String(risk.leverageMode).toUpperCase();
+    if (risk.leverageMode) {
+      cfg.leverageMode = String(risk.leverageMode).toUpperCase();
+      // The Desk is authoritative: adaptive sizing follows the shared risk budget;
+      // fixed mode retains the Paper Bot's fixed-margin sizing model.
+      cfg.mode = cfg.leverageMode === 'FIXED' ? 'PRESET_10X' : 'GUARDIAN_05';
+    }
     if (Number.isFinite(Number(risk.riskPerTradePct))) cfg.riskPct = Number(risk.riskPerTradePct);
     if (Number.isFinite(Number(risk.maxLeverage))) cfg.maxLevCap = Number(risk.maxLeverage);
     if (risk.stopMode) cfg.stopMode = String(risk.stopMode).toUpperCase();
@@ -339,9 +344,13 @@
     const stopModeApplied = stopMode === 'ATR' && !(atrPct > 0) ? 'STRUCTURAL_FALLBACK_NO_ATR' : stopMode;
 
     const rDist = Math.abs(entry - stop);
-    const liq1 = Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : (side === 'LONG' ? entry + rDist * 1.4 : entry - rDist * 1.4);
-    const liq2 = Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : (side === 'LONG' ? entry + rDist * 2.6 : entry - rDist * 2.6);
-    const target = Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : (side === 'LONG' ? entry + rDist * 4.5 : entry - rDist * 4.5);
+    const stopWasOverridden = stopDistPct !== null;
+    const planDir = side === 'LONG' ? 1 : -1;
+    // When Desk selects a non-structural stop, rebuild the risk ladder from that stop
+    // rather than pairing a new stop with stale targets from the old structural plan.
+    const liq1 = !stopWasOverridden && Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : entry + planDir * rDist * 1.4;
+    const liq2 = !stopWasOverridden && Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : entry + planDir * rDist * 2.6;
+    const target = !stopWasOverridden && Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : entry + planDir * rDist * 4.5;
 
     const sz = computeSizing(entry, stop, lev);
     if (sz.qty <= 0) return { ok: false, reason: 'Lote zero' };
