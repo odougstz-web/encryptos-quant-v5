@@ -35,6 +35,8 @@ test('Paper Bot config receipt writes the exact received Desk revision to Fireba
     assert.equal(receipt.configSnapshot.maxLeverage, 10);
     assert.equal(receipt.configSnapshot.entryTf, '5m');
     assert.equal(receipt.configSnapshot.sideMode, 'BOTH');
+    assert.equal(receipt.configSnapshot.requireLtbBreak, false);
+    assert.equal(receipt.configSnapshot.requireMedian20, true);
     assert.equal(receipt.updatedAt > 0, true);
     assert.equal(JSON.stringify(receipt).includes('botToken'), false);
   } finally {
@@ -74,6 +76,30 @@ test('Desk position cap is preserved by the shared engine contract', () => {
   assert.equal(deskCap.risk.maxOpenPositions, 6);
   assert.equal(remoteCap.risk.maxOpenPositions, 3);
   assert.equal(unlimited.risk.maxOpenPositions, 0);
+});
+
+test('legacy Desk cap 0 migrates to 6, while schema v2 preserves explicit unlimited', () => {
+  const legacy = EngineControl.fromLegacy({ maxOpenPositions: 0 });
+  const currentUnlimited = EngineControl.fromLegacy({ deskControlSchemaVersion: 2, maxOpenPositions: 0 });
+  const currentCap = EngineControl.fromLegacy({ deskControlSchemaVersion: 2, maxOpenPositions: 4 });
+
+  assert.equal(legacy.risk.maxOpenPositions, 6);
+  assert.equal(currentUnlimited.risk.maxOpenPositions, 0);
+  assert.equal(currentCap.risk.maxOpenPositions, 4);
+});
+
+test('LTB and Median20 Desk switches survive shared config normalization and legacy conversion', () => {
+  const cfg = EngineControl.fromLegacy({
+    deskControlSchemaVersion: 2,
+    requireLtbBreak: true,
+    requireMedian20: false
+  });
+  const legacy = EngineControl.toLegacy(cfg);
+
+  assert.equal(cfg.strategy.requireLtbBreak, true);
+  assert.equal(cfg.strategy.requireMedian20, false);
+  assert.equal(legacy.requireLtbBreak, true);
+  assert.equal(legacy.requireMedian20, false);
 });
 
 test('approved learned timeframe changes only the entry layer, not macro context', () => {
