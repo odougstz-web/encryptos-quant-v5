@@ -14,7 +14,7 @@ const COLLECTOR_WORKFLOW = 'cloud-collector.yml';
 const ML_WORKFLOW = 'ml-trainer.yml';
 const COLLECTOR_RECOVERY_GRACE_MS = 10 * 60 * 1000;
 const ML_TRAINER_STALE_MS = 3.5 * 60 * 60 * 1000;
-const ACTIVE_STATUSES = new Set(['queued', 'in_progress']);
+const ACTIVE_STATUSES = new Set(['queued', 'in_progress', 'waiting', 'requested', 'pending']);
 
 function hasActiveRun(runs) {
   return Array.isArray(runs) && runs.some((run) => ACTIVE_STATUSES.has(String(run?.status || '')));
