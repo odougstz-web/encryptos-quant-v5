@@ -35,7 +35,7 @@ test('root five-pillar availability is explicit and E1 may bypass trend OOS only
   assert.match(source, /oiAvailable,\s*lsr5,\s*lsrAvailable,\s*rsi5/);
   assert.match(source, /lsrOk = Boolean\(lsrAvailable\)/);
   assert.match(source, /fundingAvailable &&/);
-  assert.match(source, /const oosApproved = route\.isRootEntry \|\| !cfg\.requireOosPositive/);
+  assert.match(source, /const oosApproved = route\.isRootEntry \|\|\s*\(stats\.totalExec >= Math\.max\(20, cfg\.minBacktestTrades\) && Number\(stats\.oosNetPct\) > 0\)/);
   assert.match(source, /route\.isRootEntry && route\.rootFivePillarsApproved/);
   assert.match(source, /Number\(oi5m\) >= 5\.5 && Number\(oiTr4h\) >= 25/);
   assert.match(source, /macroRange >= 3 && macroRange <= 5/);
@@ -121,18 +121,24 @@ test('E1 cannot treat absent OI, LSR or funding data as neutral confirmation', (
 test('new Cloud Telegram positions run the 35/75/150 ladder and 72h fractal manager', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
   assert.match(source, /surfPresetVersion: Number\(sig\.surfPresetVersion\) \|\| 1/);
-  assert.match(source, /stopUpdatedAtSec: nowSec/);
+  assert.match(source, /w\.stopUpdatedAtSec = nowSec/);
   assert.match(source, /if \(Number\(w\.surfPresetVersion\) === 1\)/);
+  assert.equal((source.match(/async function manageFractalSurfPosition\(/g) || []).length, 1);
+  assert.equal((source.match(/async function runCloudAlertCycle\(/g) || []).length, 1);
+  assert.equal((source.match(/async function checkOpenVirtualSignals\(/g) || []).length, 1);
   assert.match(source, /favRoe >= 35/);
   assert.match(source, /favRoe >= 75/);
   assert.match(source, /favRoe >= 150/);
   assert.match(source, /exhaustionCount >= 2/);
-  assert.match(source, /maxHoldHours = Math\.max\(72,/);
+  assert.match(source, /TG_MAX_HOLD_HOURS \|\| 72/);
+  assert.match(source, /m\.maxHoldHours = clamp\(m\.maxHoldHours, 24, 168\)/);
   assert.match(source, /fetchKlinesResilient\(sym, '15m', 80\)/);
   assert.match(source, /fetchKlinesResilient\(sym, '1h', 80\)/);
   assert.match(source, /poolConsumed = Boolean\(dir === 1 \? liquidity\?\.vacuumAbove : liquidity\?\.vacuumBelow\)/);
-  assert.match(source, /Parcial 1: 25% em \+75% ROE/);
-  assert.match(source, /Parcial 2: 25% em \+150% ROE/);
+  assert.match(source, /Escada: 25% em \+75% ROE/);
+  assert.match(source, /25% em \+150% ROE/);
+  assert.match(source, /if \(killzone && exhaustionCount >= 2 && Number\(w\.remWeight \?\? 1\) > 0\)/);
+  assert.doesNotMatch(source, /Number\(w\.surfStage\) >= 4 && killzone/);
 });
 
 test('backtest follows the live 35/75/150 ladder, 72h horizon and 2-of-4 killzone without requiring +350%', () => {
