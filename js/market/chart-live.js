@@ -246,8 +246,7 @@ async function loadAllData() {
       } catch (_) {}
 
       (0, __eqDeps.setLoading)(true, `Carregando ${sym} (${tf.toUpperCase()})...`);
-      const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
-      const derivPeriod = periodMap[tf] || '15m';
+      const derivPeriod = normalizeDerivativesPeriod(tf);
 
       let [klRaw, btcRaw, oiRaw, lsrRaw, fundObj, oiNowRaw] = await Promise.all([
         (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${__eqDeps.STATE.candleLimit}`, sig),
