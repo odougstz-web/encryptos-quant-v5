@@ -157,6 +157,10 @@ test('comparison is stored on each Cloud candidate and displayed in Signals DB',
   assert.match(cloud, /system1Comparisons: comparisonRows\.slice\(0, 20\)/);
   assert.match(cloud, /SYSTEM1_TRIGGERED_CLOUD_VETO/);
   assert.match(cloud, /sample\.comparison = buildSystem1CloudComparison/);
+  assert.match(cloud, /updateCycleComparison\('SKIPPED', skippedReason\)/);
+  assert.match(cloud, /updateCycleComparison\('SKIPPED', capBlockReason\)/);
+  assert.match(cloud, /updateCycleComparison\('OPENED', null\)/);
+  assert.match(ui, /const recent = allRecent\.slice\(0, 20\)/);
   assert.match(ui, /Comparativo Sistema 1 × Telegram Cloud/);
   assert.match(ui, /S1 gatilho · Cloud vetou/);
   assert.match(ui, /Telegram Cloud:/);
