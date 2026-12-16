@@ -1009,20 +1009,27 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
 
   // Only the System 1 top seeds are added to the Cloud queue. Respect Cloud-only
   // side/Alpha filters for new imports, while still comparing overlapping symbols.
-  if (String(cfg.sideMode || 'BOTH').toUpperCase() !== 'SHORT_ONLY') {
-    for (const seed of top5Seeds) {
-      const sym = String(seed?.symbol || '').toUpperCase();
-      const ref = system1ReferenceBySym[sym];
-      if (!ref || !ref.top5 || cloudSet.has(sym)) continue;
-      const coin = stdCoins[sym] || {};
-      if (cfg.onlyBinanceAlpha) {
-        const alpha = classifyBinanceAlphaCoin(sym, numScalar(coin['oi:5m'], 0), coin);
-        if (!alpha.isAlpha) continue;
-      }
+  for (const seed of top5Seeds) {
+    const sym = String(seed?.symbol || '').toUpperCase();
+    const ref = system1ReferenceBySym[sym];
+    if (!ref || !ref.top5) continue;
+
+    // Shared symbols are always promoted to the front, but retain Cloud side/route.
+    if (cloudSet.has(sym)) {
       system1Order.push(sym);
-      preferredSideBySym[sym] = 'LONG';
-      forcedBucketBySym[sym] = ref.strategyKey;
+      continue;
     }
+
+    // New System 1 imports are LONG-only and obey the Cloud Alpha/side policy.
+    if (String(cfg.sideMode || 'BOTH').toUpperCase() === 'SHORT_ONLY') continue;
+    const coin = stdCoins[sym] || {};
+    if (cfg.onlyBinanceAlpha) {
+      const alpha = classifyBinanceAlphaCoin(sym, numScalar(coin['oi:5m'], 0), coin);
+      if (!alpha.isAlpha) continue;
+    }
+    system1Order.push(sym);
+    preferredSideBySym[sym] = 'LONG';
+    forcedBucketBySym[sym] = ref.strategyKey;
   }
 
   const maxCandidates = Math.max(
