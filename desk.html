@@ -498,6 +498,35 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .engine-status-card[data-tone="bad"] .engine-status-state{color:var(--red)}
 @media(max-width:600px){.engine-status-grid{grid-template-columns:repeat(5,minmax(116px,1fr));overflow-x:auto;padding-bottom:1px}.engine-status-heading small{font-size:6.5px}}
 @media(prefers-reduced-motion:reduce){.engine-status-card{transition:none}}
+
+/* Per-coin System 1 x Telegram Cloud comparison */
+.compare-panel{flex:0 0 auto;min-width:0;padding:6px;border:1px solid var(--bd1);border-radius:10px;background:linear-gradient(180deg,rgba(16,22,30,.96),rgba(7,11,16,.96));overflow:hidden}
+.compare-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 1px 6px}
+.compare-title{font-size:8.5px;font-weight:900;letter-spacing:.08em;color:#e7f2f5}
+.compare-meta{font-size:7px;color:var(--tx2)}
+.compare-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:6px}
+.compare-kpi{padding:4px 6px;min-width:0;border:1px solid var(--bd1);border-radius:7px;background:rgba(7,11,16,.8)}
+.compare-kpi span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2);font-size:6.8px;font-weight:700}
+.compare-kpi strong{display:block;margin-top:2px;color:#e9f2f5;font-size:12px;font-weight:900;font-family:'JetBrains Mono',monospace}
+.compare-scroll{width:100%;overflow-x:auto;overscroll-behavior-x:contain;border:1px solid var(--bd1);border-radius:7px}
+.compare-table{width:100%;min-width:760px;border-collapse:collapse;font-size:7.4px;text-align:left}
+.compare-table th{padding:6px 7px;background:rgba(15,23,32,.96);color:#9eafb9;font-size:6.8px;letter-spacing:.06em;font-weight:900;white-space:nowrap}
+.compare-table td{padding:6px 7px;border-top:1px solid rgba(149,174,191,.1);vertical-align:top;color:#cbd6dc}
+.compare-table tbody tr:hover{background:rgba(88,200,220,.045)}
+.compare-symbol{font-size:8px;color:#fff;font-weight:900;white-space:nowrap}
+.compare-sub{display:block;margin-top:2px;color:#80909c;font-size:6.8px;line-height:1.3;max-width:160px;white-space:normal;overflow-wrap:anywhere}
+.compare-side{display:inline-flex;padding:1px 4px;border-radius:4px;border:1px solid var(--bd2);font-size:6.8px;font-weight:900}
+.compare-side.long{color:var(--grn);border-color:rgba(85,214,165,.35)}
+.compare-side.short{color:var(--red);border-color:rgba(251,113,133,.35)}
+.compare-state{font-size:7px;font-weight:900;white-space:nowrap}
+.compare-state.good{color:var(--grn)}
+.compare-state.warn{color:var(--amb)}
+.compare-state.bad{color:var(--red)}
+.compare-reason{display:block;max-width:245px;white-space:normal;overflow-wrap:anywhere;color:#bdc8ce;font-size:7px;line-height:1.35}
+.compare-note{margin-top:5px;color:#82919c;font-size:6.8px;line-height:1.4}
+.compare-empty{padding:12px!important;text-align:center!important;color:#82919c!important;font-size:7.5px!important}
+@media(max-width:600px){.compare-summary{grid-template-columns:repeat(5,minmax(105px,1fr));overflow-x:auto}.compare-head{align-items:flex-start}.compare-table{min-width:760px}}
+
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
 </head>
@@ -579,6 +608,33 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         <small class="engine-status-detail" data-engine-detail>Telemetria local ainda não recebida</small>
       </article>
     </div>
+  </section>
+
+  <section id="systemComparisonPanel" class="compare-panel" aria-label="Comparativo por moeda entre Sistema 1 e Telegram Cloud">
+    <div class="compare-head">
+      <strong class="compare-title">COMPARATIVO · SISTEMA 1 × TELEGRAM CLOUD</strong>
+      <span id="systemComparisonFreshness" class="compare-meta">AGUARDANDO PRIMEIRO CICLO</span>
+    </div>
+    <div class="compare-summary" aria-label="Resumo das decisões comparadas">
+      <div class="compare-kpi"><span>MOEDAS AUDITADAS</span><strong id="cmpEvaluated">--</strong></div>
+      <div class="compare-kpi"><span>S1 COM GATILHO</span><strong id="cmpS1Triggered">--</strong></div>
+      <div class="compare-kpi"><span>S1 GATILHO · CLOUD VETOU</span><strong id="cmpCloudVeto">--</strong></div>
+      <div class="compare-kpi"><span>ALINHADAS</span><strong id="cmpAligned">--</strong></div>
+      <div class="compare-kpi"><span>SOMENTE CLOUD</span><strong id="cmpCloudOnly">--</strong></div>
+    </div>
+    <div class="compare-scroll">
+      <table class="compare-table">
+        <thead><tr>
+          <th>MOEDA</th>
+          <th>SISTEMA 1 · DECISÃO</th>
+          <th>TELEGRAM CLOUD · DECISÃO</th>
+          <th>DIVERGÊNCIA</th>
+          <th>MOTIVO / AUDITORIA</th>
+        </tr></thead>
+        <tbody id="systemComparisonRows"><tr><td class="compare-empty" colspan="5">Aguardando dados do Telegram Cloud...</td></tr></tbody>
+      </table>
+    </div>
+    <p class="compare-note">Amostra limitada às moedas que passaram pela auditoria profunda do Telegram Cloud (até 20 registros publicados por ciclo). “Fora do pool” significa apenas que a moeda não consta entre as qualificadas do Sistema 1; não é um veto explícito. O coletor continua independente deste comparativo.</p>
   </section>
 
   <!-- ANDAR 2: GRÁFICO ALTCOIN NA RAIZ + LENTES + LTA/LTB MULTI-TF + TOP 5 ALTS -->
@@ -2043,6 +2099,86 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     }
   }
 
+
+  function comparisonStatusLabel(status, engine){
+    var labels={
+      TRIGGERED:'GATILHO',ARMING:'ARMANDO',NOT_IN_QUALIFIED_POOL:'FORA DO POOL',UNAVAILABLE:'INDISPONÍVEL',
+      QUALIFIED:'QUALIFICADO',OPENED:'ABERTO',VETOED:'VETADO',SKIPPED:'IGNORADO',UNKNOWN:'SEM DECISÃO'
+    };
+    return labels[String(status||'UNKNOWN').toUpperCase()]||String(status||'INDEFINIDO').replace(/_/g,' ');
+  }
+  function comparisonDivergenceLabel(code){
+    var labels={
+      SYSTEM1_TRIGGERED_CLOUD_VETO:'S1 DISPAROU · CLOUD VETOU',
+      SYSTEM1_TRIGGERED_CLOUD_SKIPPED:'S1 DISPAROU · CLOUD IGNOROU',
+      SYSTEM1_CLOUD_SIDE_CONFLICT:'CONFLITO DE DIREÇÃO',
+      BOTH_SYSTEMS_ALIGNED:'DECISÕES ALINHADAS',
+      CLOUD_QUALIFIED_BEFORE_SYSTEM1_TRIGGER:'CLOUD QUALIFICOU PRIMEIRO',
+      BOTH_NOT_ENTRY_READY:'AMBOS SEM GATILHO',
+      CLOUD_ONLY_CANDIDATE:'SOMENTE CLOUD QUALIFICOU',
+      NO_DIRECT_COMPARISON:'SEM COMPARAÇÃO DIRETA'
+    };
+    return labels[String(code||'NO_DIRECT_COMPARISON')]||String(code||'SEM COMPARAÇÃO').replace(/_/g,' ');
+  }
+  function comparisonTone(status, divergence){
+    if(divergence==='SYSTEM1_TRIGGERED_CLOUD_VETO'||divergence==='SYSTEM1_CLOUD_SIDE_CONFLICT'||divergence==='SYSTEM1_TRIGGERED_CLOUD_SKIPPED')return 'bad';
+    if(divergence==='BOTH_SYSTEMS_ALIGNED'||status==='TRIGGERED'||status==='QUALIFIED'||status==='OPENED')return 'good';
+    if(status==='UNAVAILABLE'||status==='VETOED')return 'bad';
+    return 'warn';
+  }
+  function comparisonSide(side){
+    var value=String(side||'').toUpperCase();
+    if(value!=='LONG'&&value!=='SHORT')return '<span class="compare-side">--</span>';
+    return '<span class="compare-side '+(value==='LONG'?'long':'short')+'">'+value+'</span>';
+  }
+  function comparisonScore(value){
+    return value===null||value===undefined||value===''||!Number.isFinite(Number(value))?'--':Math.round(Number(value))+'/100';
+  }
+  function renderSystemComparison(){
+    var radar=S.radar||{},ts=Number(radar.ts)||0,age=ts?Math.max(0,Date.now()-ts):Infinity;
+    var fresh=ts>0&&age<=90000,rows=Array.isArray(radar.system1Comparisons)?radar.system1Comparisons:[];
+    var summary=radar.comparisonSummary&&typeof radar.comparisonSummary==='object'?radar.comparisonSummary:{};
+    var setCount=function(id,value){var el=$id(id);if(el)el.textContent=Number.isFinite(Number(value))?String(Number(value)):'0';};
+    setCount('cmpEvaluated',summary.evaluated);
+    setCount('cmpS1Triggered',summary.system1Triggered);
+    setCount('cmpCloudVeto',summary.system1TriggeredCloudVeto);
+    setCount('cmpAligned',summary.bothAligned);
+    setCount('cmpCloudOnly',summary.cloudOnly);
+    var stamp=$id('systemComparisonFreshness'),body=$id('systemComparisonRows');
+    if(stamp)stamp.textContent=!ts?'AGUARDANDO CICLO CLOUD':(fresh?'CICLO '+(Number(radar.cycle)||0)+' · '+engineStatusAge(ts):'DADOS ANTIGOS · '+engineStatusAge(ts));
+    if(!body)return;
+    if(!rows.length){
+      body.innerHTML='<tr><td class="compare-empty" colspan="5">'+(fresh?'Nenhuma moeda passou pela auditoria profunda neste ciclo.':'Aguardando dados recentes do Telegram Cloud para montar a comparação.')+'</td></tr>';
+      return;
+    }
+    body.innerHTML=rows.slice(0,20).map(function(row){
+      row=row&&typeof row==='object'?row:{};
+      var nested=row.comparison&&typeof row.comparison==='object'?row.comparison:{};
+      var s1=row.system1&&typeof row.system1==='object'?row.system1:(nested.system1||{});
+      var cloud=nested.cloud&&typeof nested.cloud==='object'?nested.cloud:{};
+      var s1Status=String(row.system1Status||s1.status||'UNAVAILABLE');
+      var cloudStatus=String(row.cloudStatus||cloud.status||'UNKNOWN');
+      var divergence=String(row.divergence||nested.divergence||'NO_DIRECT_COMPARISON');
+      var tone=comparisonTone(cloudStatus,divergence);
+      var s1Side=s1.side||null,cloudSide=row.cloudSide||cloud.side||null;
+      var s1Score=comparisonScore(s1.score);
+      var cloudScore=comparisonScore(row.cloudScore!==undefined?row.cloudScore:cloud.score);
+      var s1Strategy=s1.strategyKey||s1.bucket||'Estratégia não informada';
+      var cloudStrategy=row.cloudStrategyKey||'Estratégia não informada';
+      var tf=String(row.timeframe||'--');
+      var reason=String(row.reason||cloud.reason||s1.note||'Sem motivo de veto registrado.');
+      if(cloudStatus==='QUALIFIED'||cloudStatus==='OPENED')reason=String(row.reason||cloud.reason||'Cloud qualificou sem veto registrado.');
+      if(cloudStatus==='VETOED'||cloudStatus==='SKIPPED')reason=String(row.reason||cloud.reason||'Decisão sem motivo detalhado no registro.');
+      return '<tr>'+
+        '<td><strong class="compare-symbol">'+esc(row.symbol||'--')+'</strong><small class="compare-sub">TF '+esc(tf)+'</small></td>'+
+        '<td>'+comparisonSide(s1Side)+' <strong>'+esc(s1Score)+'</strong><small class="compare-sub">'+esc(comparisonStatusLabel(s1Status,'system1'))+' · '+esc(s1Strategy)+(s1.top5?' · TOP 5':'')+'</small></td>'+
+        '<td>'+comparisonSide(cloudSide)+' <strong>'+esc(cloudScore)+'</strong><small class="compare-sub">'+esc(comparisonStatusLabel(cloudStatus,'cloud'))+' · '+esc(cloudStrategy)+'</small></td>'+
+        '<td><span class="compare-state '+tone+'">'+esc(comparisonDivergenceLabel(divergence))+'</span></td>'+
+        '<td><span class="compare-reason" title="'+esc(reason)+'">'+esc(reason)+'</span></td>'+
+      '</tr>';
+    }).join('');
+  }
+
   async function syncCloud(firstBoot){
     if(S.syncing)return;
     S.syncing=true;
@@ -2076,7 +2212,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       if(firstBoot&&S.queue.length&&(NO_SURF[S.sym]||S.sym==='SOLUSDT')){
         openCoin(S.queue[0].symbol,S.cfg.engineTf||S.tf,true,false);
       }
-      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderCfg();updateReason();renderEngineStatus();
+      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderCfg();updateReason();renderEngineStatus();renderSystemComparison();
     }catch(e){
       setCloudUiState('error');
       showToast('FALHA NA SINCRONIZAÇÃO','Não foi possível atualizar os dados do terminal.','VERIFICAR',false);
@@ -2196,6 +2332,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   $id('coreHub').onclick=function(){window.location.href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);};
 
   setInterval(renderEngineStatus,5000);
+  setInterval(renderSystemComparison,5000);
   window.addEventListener('storage',function(ev){if(ev&&ev.key==='eq5_engine_runtime_status_v1')renderEngineStatus();});
   window.addEventListener('eq5:engine-runtime-status-changed',renderEngineStatus);
   renderEngineStatus();
