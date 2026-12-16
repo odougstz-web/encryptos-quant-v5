@@ -1189,6 +1189,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var lq1 = side==='LONG' ? ent*(1+l1M) : ent*(1-l1M);
     var trg = +rp?.target>0 ? +rp.target : (side==='LONG' ? ent + Math.abs(ent-stp)*4.5 : ent - Math.abs(ent-stp)*4.5);
 
+    var minBacktestTrades=Math.max(1,Math.round(+S.cfg.minBacktestTrades||20));
     var ag = [
       {id:'A1',name:'BTC REGIME '+subBot,vote:(botAllowed&&userBotOn)?'OK':'VETO',detail:(S.btcRegimeObj?.label||S.radar?.btcRegime?.label||'Normal')+' · '+subBot},
       {id:'A2',name:'ESCADA F1–F6',vote:(['F3','F4'].includes(hPhase)||(hPhase==='F5'&&!isStretched))?'OK':(hPhase==='F0'?'WAIT':'WAIT'),detail:hPhase+' · '+(phRes?.verdictLabel||'Acumulando')},
@@ -1201,7 +1202,6 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       {id:'A9',name:'LSR SQUEEZE',vote:(lsrTr5<=0||lsr5<1.35)?'OK':'WAIT',detail:'ΔLSR '+(lsrTr5>=0?'+':'')+lsrTr5.toFixed(2)+' ('+lsr5.toFixed(2)+')'},
       {id:'A10',name:'HFT + MED20',vote:(abvM&&(trdMedR>=1.1||volMedR>=1.2||tps1>=12))?'OK':(!abvM&&S.cfg.requireMedian20?'VETO':'WAIT'),detail:tps1.toFixed(0)+'/s · Vol '+volMedR.toFixed(1)+'x Med20'},
       {id:'A11',name:'TAKER ≥ 1.15',vote:Math.max(pk.takerRatio,tak5m)>=(+S.cfg.minTakerRatio||1.15)?'OK':'VETO',detail:'Buy/Sell '+Math.max(pk.takerRatio,tak5m).toFixed(2)},
-      var minBacktestTrades=Math.max(1,Math.round(+S.cfg.minBacktestTrades||20));
       {id:'A12',name:'ENGINE OOS',vote:(!S.cfg.requireOosPositive||(Boolean(opt)&&st.oosNetPct>0&&st.totalExec>=minBacktestTrades))?'OK':'VETO',detail:'OOS '+(st.oosNetPct>=0?'+':'')+(+st.oosNetPct||0).toFixed(1)+'% ('+(st.totalExec||0)+'/'+minBacktestTrades+'t)'}
     ];
 
@@ -1730,7 +1730,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         requireMedian20:$id('cReqMed').checked,
         requireOosPositive:$id('cReqOos').checked,
         mlMinProb:+$id('cMlMinProb').value||46,
-        minBacktestTrades:Math.round(+$id('cMinBtTrades').value||12),
+        minBacktestTrades:Math.round(+$id('cMinBtTrades').value||20),
         updatedFromDeskAt:Date.now()
       },extra);
       if(window.EncryptosEngineControl){
