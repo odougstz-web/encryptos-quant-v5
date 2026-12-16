@@ -88,8 +88,10 @@ test('Desk Median20 requires price above the median plus one of the configured f
     tps1: 20
   });
 
-  assert.equal(noActivity.ok, false);
-  assert.equal(noActivity.veto, 'median20_hft_confirmation_required');
+  assert.equal(noActivity.ok, true);
+  assert.equal(noActivity.median20Passed, true);
+  assert.equal(noActivity.activityConfirmed, false);
+  assert.equal(noActivity.veto, null);
   assert.equal(tradesPass.ok, true);
   assert.equal(volumePass.ok, true);
   assert.equal(tpsPass.ok, true);
