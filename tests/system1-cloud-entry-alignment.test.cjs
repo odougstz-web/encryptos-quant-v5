@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 
 const System1 = require('../js/ui/super-ensemble-panel.js');
 const {
-  mergeSystem1ReferenceCandidates
+  mergeSystem1ReferenceCandidates,
+  buildSystem1CloudComparison
 } = require('../cloud-worker/telegram-top3-notifier.js');
 
 test('Cloud can call the exact System 1 funnel on the collector standardized snapshot', () => {
@@ -82,6 +83,12 @@ test('System 1 seeds enter the Cloud audit queue first without overriding an exi
       { symbol: 'ROOTUSDT', bucket: 'E1_WAVE_START', bucketState: 'TRIGGERED', ensembleScore: 91, classic4P: 84, panelRank: 3, subBotId: 'G6' },
       { symbol: 'SHAREDUSDT', bucket: 'E2_PULLBACK', bucketState: 'TRIGGERED', ensembleScore: 88, classic4P: 80, panelRank: 5, subBotId: 'G4' },
       { symbol: 'RELOADUSDT', bucket: 'E2_PULLBACK', bucketState: 'ARMING', ensembleScore: 82, classic4P: 77, panelRank: 8, subBotId: 'G2' }
+    ],
+    allQualified: [
+      { symbol: 'ROOTUSDT', bucket: 'E1_WAVE_START', bucketState: 'TRIGGERED', ensembleScore: 91, classic4P: 84, panelRank: 3, subBotId: 'G6' },
+      { symbol: 'SHAREDUSDT', bucket: 'E2_PULLBACK', bucketState: 'TRIGGERED', ensembleScore: 88, classic4P: 80, panelRank: 5, subBotId: 'G4' },
+      { symbol: 'RELOADUSDT', bucket: 'E2_PULLBACK', bucketState: 'ARMING', ensembleScore: 82, classic4P: 77, panelRank: 8, subBotId: 'G2' },
+      { symbol: 'POOLONLYUSDT', bucket: 'E3_NEW_OPPORTUNITY', bucketState: 'TRIGGERED', ensembleScore: 79, classic4P: 74, panelRank: 12, subBotId: 'G8' }
     ]
   };
 
@@ -100,7 +107,36 @@ test('System 1 seeds enter the Cloud audit queue first without overriding an exi
   assert.equal(merged.forcedBucketBySym.SHAREDUSDT, 'E3');
   assert.equal(merged.system1ReferenceBySym.SHAREDUSDT.strategyKey, 'E2');
   assert.equal(merged.system1ReferenceBySym.SHAREDUSDT.bucketState, 'TRIGGERED');
+  assert.equal(merged.system1ReferenceBySym.POOLONLYUSDT.strategyKey, 'E3');
+  assert.equal(merged.system1ReferenceBySym.POOLONLYUSDT.top5, false);
   assert.equal(merged.system1SeedCount, 3);
+  assert.equal(merged.system1QualifiedCount, 4);
+});
+
+test('comparison labels System 1 trigger versus Cloud veto without treating absence as an explicit System 1 veto', () => {
+  const triggeredVetoed = buildSystem1CloudComparison({
+    strategyKey: 'E1', bucket: 'E1_WAVE_START', bucketState: 'TRIGGERED',
+    score: 91, subBotId: 'G6', panelRank: 3, top5: true
+  }, true, 'VETOED', 'veto_esticada_ema29(4.2%>3.5%)');
+  assert.equal(triggeredVetoed.system1.status, 'TRIGGERED');
+  assert.equal(triggeredVetoed.cloud.status, 'VETOED');
+  assert.equal(triggeredVetoed.divergence, 'SYSTEM1_TRIGGERED_CLOUD_VETO');
+  assert.match(triggeredVetoed.cloud.reason, /veto_esticada_ema29/);
+
+  const armingQualified = buildSystem1CloudComparison({
+    strategyKey: 'E2', bucket: 'E2_PULLBACK', bucketState: 'ARMING', score: 82
+  }, true, 'QUALIFIED', null);
+  assert.equal(armingQualified.divergence, 'CLOUD_QUALIFIED_BEFORE_SYSTEM1_TRIGGER');
+
+  const cloudOnly = buildSystem1CloudComparison(null, true, 'OPENED', null);
+  assert.equal(cloudOnly.system1.status, 'NOT_IN_QUALIFIED_POOL');
+  assert.equal(cloudOnly.system1.qualified, false);
+  assert.equal(cloudOnly.divergence, 'CLOUD_ONLY_CANDIDATE');
+  assert.match(cloudOnly.system1.note, /não significa veto explícito/);
+
+  const unavailable = buildSystem1CloudComparison(null, false, 'VETOED', 'sem_engine');
+  assert.equal(unavailable.system1.status, 'UNAVAILABLE');
+  assert.equal(unavailable.divergence, 'NO_DIRECT_COMPARISON');
 });
 
 test('Cloud keeps its own direction and Alpha restrictions when importing System 1 candidates', () => {
