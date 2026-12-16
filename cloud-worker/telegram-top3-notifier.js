@@ -2861,6 +2861,7 @@ async function runCloudAlertCycle() {
     });
 
     const system1Reference = shortlistPack.system1ReferenceBySym?.[sym] || null;
+    const candidate = res.radarEntry || {};
     const system1Comparison = buildSystem1CloudComparison(
       system1Reference,
       Boolean(system1Pack),
@@ -2870,7 +2871,6 @@ async function runCloudAlertCycle() {
     );
     if (res.radarEntry && system1Reference) res.radarEntry.system1Reference = system1Reference;
     if (res.radarEntry) res.radarEntry.system1Comparison = system1Comparison;
-    const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
     if (res.radarEntry) {
       res.radarEntry.signalId = signalId;
