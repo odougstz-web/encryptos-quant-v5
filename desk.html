@@ -814,7 +814,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
     queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
-    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, hudT:null, tstT:null
+    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:false, hudT:null, tstT:null
   };
 
   function $id(i){ return document.getElementById(i); }
@@ -1398,14 +1398,37 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
   function renderBotTogglePill(){
     var ps = isBotPaused(S.cfg);
-    $id('botAvatar').classList.toggle('paused', ps);
     var b = $id('btnBotTgToggle');
+    var cfgState=$id('cfgBotState');
+    $id('botAvatar').classList.toggle('paused', S.botStateUnconfirmed || ps);
+    if(S.botStateUnconfirmed){
+      b.textContent='⚠️ Bot TG: DESCONHECIDO';
+      b.className='chip amb';
+      $id('btnPauseBot').textContent='⚠️ Verificar estado remoto';
+      if(cfgState){cfgState.textContent='ESTADO DESCONHECIDO';cfgState.className='cfg-state paused';}
+      return;
+    }
     b.textContent = ps ? '🟠 Bot TG: PAUSED' : '🟢 Bot TG: TRUE';
     b.className = 'chip ' + (ps ? 'amb' : 'grn');
     $id('btnPauseBot').textContent = ps ? '▶️ Ligar Bot (TRUE)' : '⏸ Pausar Bot';
+    if(cfgState){cfgState.textContent=ps?'PAUSADO':'ATIVO';cfgState.className='cfg-state'+(ps?' paused':'');}
+  }
+
+  function renderRunMode(){
+    var b=$id('btnModeSim'),p=$id('runModePill');
+    if(b){
+      b.textContent=S.demo?'🧪 DEMO':'☁ NUVEM';
+      b.className='chip '+(S.demo?'amb':'');
+      b.title=S.demo?'Simulação sintética local; comandos remotos ficam bloqueados.':'Monitoramento da nuvem; não indica execução autenticada em corretora.';
+    }
+    if(p){
+      p.textContent=S.demo?'DEMO · SINTÉTICO':'NUVEM · MONITORAMENTO';
+      p.className='run-mode-pill'+(S.demo?' demo':'');
+    }
   }
 
   function renderEquity(){
+    renderRunMode();
     var bs=Math.max(10,+S.baseBank||50),eq=bs,w=0,l=0,st=0,cv=[bs];
     if(S.demo){eq=S.dEq;w=S.dW;l=S.dL;cv=S.dCurve.slice(-40);st=Math.max(2,w-l);}
     else{
@@ -1423,7 +1446,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     $id('eqWr').textContent=tot>0?(wr+'%'):'--%'; $id('eqTrd').textContent=S.queue.length+' alts';
     var statPnl=$id('statPnl'),statLabel=$id('statPnlLabel'),statWin=$id('statWin');
     if(statPnl){statPnl.textContent=(df>=0?'+':'')+fUsd(df);statPnl.className='stat-value '+(df>=0?'positive':'negative');}
-    if(statLabel)statLabel.textContent=S.demo?'RESULTADO · DEMO':'RESULTADO · ESTIMADO';
+    if(statLabel)statLabel.textContent=S.demo?'RESULTADO · DEMO SINTÉTICO':'RESULTADO · ESTIMADO';
     if(statWin)statWin.textContent=tot>0?(wr+'%'):'--';
     var watching=S.botSt&&S.botSt.watching&&typeof S.botSt.watching==='object'?Object.keys(S.botSt.watching).length:0;
     if($id('statOpen'))$id('statOpen').textContent=String(watching);
@@ -1593,15 +1616,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     $id('cReqLtb').checked=Boolean(c.requireLtbBreak);
     $id('cReqMed').checked=c.requireMedian20!==false;
     $id('cReqOos').checked=c.requireOosPositive!==false;
-    $id('cFbSec').value=String(getFbCfg().authSecret||'');
+    $id('cFbSec').value='';
 
     var en=c.enabledBots||{},bb=S.btcRegimeObj?.bots||S.radar?.btcRegime?.bots||[];
     $id('cBots').innerHTML=BOTS.map(function(b){var on=en[b.id]!==false,ok=!bb.length||(bb.find(function(x){return x.id===b.id;})?.allowed!==false);return '<button type="button" data-gb="'+b.id+'" class="gb-btn'+(on?' on':'')+(!ok?' lk':'')+'">'+(on?'● ':'○ ')+b.id+' '+esc(b.n)+(!ok?' 🔒':'')+'</button>';}).join('');
     Array.prototype.forEach.call($id('cBots').querySelectorAll('[data-gb]'),function(b){b.onclick=function(){var id=b.getAttribute('data-gb');S.cfg.enabledBots[id]=S.cfg.enabledBots[id]===false;renderCfg();renderNode();};});
 
     var wt=Object.values(S.botSt?.watching||{});
-    $id('cOpenList').innerHTML=wt.length?wt.map(function(w){var r=+w.lastRoePct||0;return '<div style="display:flex;justify-content:space-between;align-items:center;background:#07060d;border:1px solid #252038;padding:5px 8px;border-radius:7px;"><span><strong style="color:#fff;">'+esc(w.symbol)+'</strong> <span style="color:'+(w.side==='SHORT'?'#ff4769':'#00ff88')+';">'+esc(w.side)+' '+(w.leverage||10)+'x</span> · <strong style="color:'+(r>=0?'#00ff88':'#ff4769')+';">'+(r>=0?'+':'')+r.toFixed(1)+'% ROE</strong></span><button type="button" data-cl1="'+esc(w.symbol)+'" class="chip" style="border-color:#ff4769;color:#ff8fa3;">Fechar</button></div>';}).join(''):'<div style="color:var(--tx2);">Nenhuma posição aberta na nuvem agora.</div>';
-    Array.prototype.forEach.call($id('cOpenList').querySelectorAll('[data-cl1]'),function(b){b.onclick=function(){sendCmd('CLOSE_SYM',b.getAttribute('data-cl1'));};});
+    $id('cOpenList').innerHTML=wt.length?wt.map(function(w){var r=+w.lastRoePct||0;return '<div style="display:flex;justify-content:space-between;align-items:center;background:#07060d;border:1px solid #252038;padding:5px 8px;border-radius:7px;"><span><strong style="color:#fff;">'+esc(w.symbol)+'</strong> <span style="color:'+(w.side==='SHORT'?'#ff4769':'#00ff88')+';">'+esc(w.side)+' '+(w.leverage||10)+'x</span> · <strong style="color:'+(r>=0?'#00ff88':'#ff4769')+';">'+(r>=0?'+':'')+r.toFixed(1)+'% ROE</strong></span><button type="button" data-cl1="'+esc(w.symbol)+'" class="chip" title="Remove somente o acompanhamento virtual; não envia ordem à corretora." style="border-color:#ff4769;color:#ff8fa3;">Remover</button></div>';}).join(''):'<div style="color:var(--tx2);">Nenhuma posição aberta na nuvem agora.</div>';
+    Array.prototype.forEach.call($id('cOpenList').querySelectorAll('[data-cl1]'),function(b){b.onclick=function(){var sym=b.getAttribute('data-cl1');if(window.confirm('Remover '+sym+' do monitoramento virtual? Nenhuma ordem será enviada à corretora.'))sendCmd('CLOSE_SYM',sym);};});
   }
 
   async function saveCfg(extra){
@@ -1624,18 +1647,20 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var oldBank=S.baseBank;
     try{
       var secInp=$id('cFbSec').value.trim();
-      if(secInp!==String(getFbCfg().authSecret||'')){
+      if(secInp){
         var curFb=getFbCfg();
         curFb.authSecret=secInp;
-        curFb.enabled=true;
+        // Preserve the existing Firebase integration state; changing a secret must not enable services.
         lsS('eq_cloud_sync_cfg_v1',curFb);
+        $id('cFbSec').value='';
       }
       S.baseBank=Math.max(10,+$id('cBank').value||50);
       savePrefs();
 
       // Saving preferences must preserve Bot operation state.
       // Only the explicit pause/activate controls may override it.
-      var targetPaused=(typeof extra.paused==='boolean')?extra.paused:isBotPaused(S.cfg);
+      var explicitOperationalChange=typeof extra.paused==='boolean'||typeof extra.enabled==='boolean'||typeof extra.botActive==='boolean';
+      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:isBotPaused(S.cfg)));
       var nextCfg=Object.assign({},S.cfg,{
         paused:targetPaused,
         enabled:!targetPaused,
@@ -1672,7 +1697,13 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       renderNode();
       renderEquity();
 
-      var write=await fbPatchChecked('telegram_cloud_config',nextCfg);
+      var writeCfg=Object.assign({},nextCfg);
+      if(!explicitOperationalChange){
+        delete writeCfg.paused;
+        delete writeCfg.enabled;
+        delete writeCfg.botActive;
+      }
+      var write=await fbPatchChecked('telegram_cloud_config',writeCfg);
       if(!write.ok){
         S.cfg=oldCfg;
         S.baseBank=oldBank;
@@ -1685,25 +1716,41 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       }
 
       var confirmed=await fbGet('telegram_cloud_config');
-      if(!confirmed||typeof confirmed.paused!=='boolean'){
-        $id('fbVerifyLine').textContent='Gravação aceita pelo Firebase, mas não foi possível confirmar o estado remoto. Verifique a conexão antes de continuar.';
+      if(!confirmed||typeof confirmed!=='object'){
+        S.botStateUnconfirmed=true;
+        renderBotTogglePill();
+        $id('fbVerifyLine').textContent='Preferências gravadas, mas a confirmação do estado operacional não pôde ser lida. Confira o Bot antes de alterá-lo.';
         $id('fbVerifyLine').style.color='#fbbf24';
-        showToast('CONFIRMAÇÃO INDISPONÍVEL','A gravação respondeu, mas o estado remoto não pôde ser lido.','REVISAR',false);
+        showToast('CONFIRMAÇÃO INDISPONÍVEL','Não foi possível validar o estado remoto do Bot.','REVISAR',false);
         return false;
       }
-      if(confirmed.paused!==targetPaused){
-        S.cfg=Object.assign({},S.cfg,confirmed);
+      var confirmedPaused=typeof confirmed.paused==='boolean'?confirmed.paused:(typeof confirmed.enabled==='boolean'?!confirmed.enabled:(typeof confirmed.botActive==='boolean'?!confirmed.botActive:null));
+      if(confirmedPaused===null){
+        S.botStateUnconfirmed=true;
+        renderBotTogglePill();
+        $id('fbVerifyLine').textContent='Preferências gravadas, mas o Firebase não retornou um estado operacional reconhecível do Bot.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        showToast('ESTADO DO BOT DESCONHECIDO','Não foi possível confirmar ativo ou pausado.','REVISAR',false);
+        return false;
+      }
+      S.cfg=Object.assign({},S.cfg,confirmed);
+      S.cfg.paused=confirmedPaused;
+      if(typeof confirmed.enabled!=='boolean')S.cfg.enabled=!confirmedPaused;
+      if(typeof confirmed.botActive!=='boolean')S.cfg.botActive=!confirmedPaused;
+      S.botStateUnconfirmed=false;
+      if(explicitOperationalChange&&confirmedPaused!==targetPaused){
         renderCfg();renderBotTogglePill();renderNode();renderEquity();
         $id('fbVerifyLine').textContent='O estado remoto difere do solicitado. O estado recebido do Firebase foi exibido.';
         $id('fbVerifyLine').style.color='#fbbf24';
         showToast('ESTADO REMOTO DIFERENTE','Confira o estado do Bot antes de continuar.','REVISAR',false);
         return false;
       }
-      $id('fbVerifyLine').textContent=targetPaused
-        ?'✅ Configurações salvas. Bot permanece pausado.'
-        :'✅ Configurações salvas. Estado ativo preservado.';
+      renderCfg();renderBotTogglePill();renderNode();renderEquity();
+      $id('fbVerifyLine').textContent=explicitOperationalChange
+        ?(confirmedPaused?'✅ Bot confirmado como pausado.':'✅ Bot confirmado como ativo.')
+        :(confirmedPaused?'✅ Preferências salvas. Estado remoto continua pausado.':'✅ Preferências salvas. Estado remoto ativo preservado.');
       $id('fbVerifyLine').style.color='#4ade80';
-      showToast('CONFIGURAÇÕES SALVAS','Estado operacional preservado.',targetPaused?'PAUSADO':'ATIVO',true);
+      showToast('CONFIGURAÇÕES SALVAS',explicitOperationalChange?'Estado do Bot confirmado no Firebase.':'Preferências salvas sem reenviar flags operacionais.',confirmedPaused?'PAUSADO':'ATIVO',true);
       return true;
     }catch(err){
       S.cfg=oldCfg;
@@ -1721,6 +1768,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   }
 
   async function sendCmd(act,sym){
+    if(S.demo){showToast('MODO DEMO','A simulação não envia comandos para a nuvem.','AÇÃO BLOQUEADA',false);return false;}
     if(S.commandPending)return false;
     S.commandPending=true;
     var closeAll=$id('btnCloseAll');
@@ -1729,7 +1777,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       var res=await fbPatchChecked('telegram_cloud_config',{
         manualCommand:{id:'cmd_'+Date.now(),action:act,symbol:sym||'',ts:Date.now()}
       });
-      showToast('COMANDO REMOTO',act+(sym?' · '+sym:''),res.ok?'ACEITO PELO FIREBASE':'ERRO '+res.status,res.ok);
+      showToast('COMANDO DE MONITORAMENTO',act+(sym?' · '+sym:''),res.ok?'RECEBIDO PELO FIREBASE':'ERRO '+res.status,res.ok);
       return res.ok;
     }catch(err){
       showToast('FALHA NO COMANDO','Não foi possível enviar o comando remoto.','ERRO',false);
@@ -1765,7 +1813,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
-      if(r[1]&&typeof r[1]==='object')S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
+      if(r[1]&&typeof r[1]==='object'){S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});S.botStateUnconfirmed=false;}
       if(r[2]&&typeof r[2]==='object')S.botSt=r[2];
       if(r[3])S.std=unpackBatch(r[3]);
 
@@ -1801,10 +1849,54 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function setRadar(on,quiet){ S.autoRadar=Boolean(on); savePrefs(); $id('btnAutoRadar').textContent=S.autoRadar?'🔄 Giro Alts: ON':'⏸ Giro: Fixo'; $id('btnAutoRadar').className='chip '+(S.autoRadar?'grn':'amb'); if(!quiet)showToast('GIRO DE ALTCOINS NA RAIZ',S.autoRadar?'Navegando só nas melhores Alts na base (sem BTC/ETH)':'Altcoin fixada p/ sua análise manual',S.autoRadar?'AUTO':'FIXO',true); }
 
   /* ==================== EVENTOS ==================== */
-  $id('btnBotTgToggle').onclick=function(){
-    var nextPaused = !isBotPaused(S.cfg);
-    saveCfg({ paused:nextPaused, enabled:!nextPaused, botActive:!nextPaused });
-  };
+  function setCfgTab(key){
+    document.querySelectorAll('[data-cfg-tab]').forEach(function(tab){
+      var active=tab.getAttribute('data-cfg-tab')===key;
+      tab.classList.toggle('active',active);
+      tab.setAttribute('aria-selected',active?'true':'false');
+    });
+    document.querySelectorAll('[data-cfg-pane]').forEach(function(pane){
+      pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key);
+    });
+  }
+  document.querySelectorAll('[data-cfg-tab]').forEach(function(tab){
+    tab.onclick=function(){setCfgTab(tab.getAttribute('data-cfg-tab'));};
+  });
+
+  async function toggleBotFromRemoteState(){
+    if(S.demo){showToast('MODO DEMO','Volte para NUVEM para alterar o estado remoto do Bot.','AÇÃO BLOQUEADA',false);return false;}
+    if(S.botTogglePending||S.cfgSaving)return false;
+    S.botTogglePending=true;
+    var mainToggle=$id('btnBotTgToggle'),pauseBtn=$id('btnPauseBot');
+    [mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=true;});
+    try{
+      var remote=await fbGetStatus('telegram_cloud_config');
+      if(!remote.ok||!remote.data||typeof remote.data!=='object'){
+        S.botStateUnconfirmed=true;renderBotTogglePill();
+        showToast('ESTADO REMOTO INDISPONÍVEL','Não alterei o Bot porque não foi possível ler sua configuração atual.','SEM ALTERAÇÃO',false);
+        $id('fbVerifyLine').textContent='Não foi possível ler o estado atual do Bot. Nenhuma alteração operacional foi enviada.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        return false;
+      }
+      var currentPaused=typeof remote.data.paused==='boolean'?remote.data.paused:(typeof remote.data.enabled==='boolean'?!remote.data.enabled:(typeof remote.data.botActive==='boolean'?!remote.data.botActive:null));
+      if(currentPaused===null){
+        S.botStateUnconfirmed=true;renderBotTogglePill();
+        showToast('ESTADO DO BOT DESCONHECIDO','Não alterei o Bot porque o Firebase não informou ativo/pausado.','SEM ALTERAÇÃO',false);
+        return false;
+      }
+      var nextPaused=!currentPaused;
+      return await saveCfg({paused:nextPaused,enabled:!nextPaused,botActive:!nextPaused});
+    }catch(err){
+      S.botStateUnconfirmed=true;renderBotTogglePill();
+      showToast('FALHA AO ALTERNAR BOT','Não foi possível confirmar o estado remoto.','SEM ALTERAÇÃO',false);
+      return false;
+    }finally{
+      S.botTogglePending=false;
+      [mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=false;});
+    }
+  }
+
+  $id('btnBotTgToggle').onclick=function(){toggleBotFromRemoteState();};
   $id('btnAutoRadar').onclick=function(){setRadar(!S.autoRadar,false);};
   var jarvisOn = false;
   $id('btnJarvis').onclick = function() {
@@ -1829,20 +1921,20 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     renderTickers(); renderEquity();
     if(S.queue.length) openCoin(S.queue[0].symbol, S.tf, true, false);
   };
-  $id('btnModeSim').onclick=function(){S.demo=!S.demo;this.textContent=S.demo?'DEMO ON':'NUVEM';this.className='chip '+(S.demo?'amb':'');renderEquity();};
-  var openM=function(){renderCfg();$id('cfgBg').classList.add('open');};
+  $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
+  var openM=function(){renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
   $id('btnCfg').onclick=openM; $id('botAvatar').onclick=openM;
   $id('btnCloseCfg').onclick=function(){$id('cfgBg').classList.remove('open');};
   $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg')e.currentTarget.classList.remove('open');};
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
-  $id('btnPauseBot').onclick=function(){ var np=!isBotPaused(S.cfg); saveCfg({paused:np,enabled:!np,botActive:!np}); };
+  $id('btnPauseBot').onclick=function(){toggleBotFromRemoteState();};
   $id('btnSaveCfg').onclick=async function(){
     var ok=await saveCfg();
     if(ok)$id('cfgBg').classList.remove('open');
   };
   $id('btnCloseAll').onclick=function(){
     var openCount=Object.keys(S.botSt&&S.botSt.watching||{}).length;
-    var confirmation='Enviar comando remoto para fechar TODAS as posições? '+openCount+' posição(ões) monitorada(s).';
+    var confirmation='Remover TODAS as '+openCount+' posição(ões) do monitoramento virtual? Isto registra o resultado acompanhado e NÃO envia ordens de fechamento à corretora.';
     if(!window.confirm(confirmation))return;
     sendCmd('CLOSE_ALL');
   };
@@ -1871,7 +1963,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   setInterval(function(){if(!document.hidden)syncCloud(false);},14000);
 
   /* Boot: inicia direto em Altcoin (C3 ou SOLUSDT), NUNCA em BTC/ETH! */
-  loadPrefs(); applyMode(); startLiqWs(); renderNode();
+  loadPrefs(); applyMode(); renderRunMode(); startLiqWs(); renderNode();
   var qp=new URLSearchParams(window.location.search);
   var c3Keys=Object.keys(getC3Map()).filter(function(k){return !NO_SURF[k];});
   var iSym=qp.get('symbol')||(c3Keys[0]||'SOLUSDT'), iTf=qp.get('tf')||'15m';
