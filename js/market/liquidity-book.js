@@ -255,7 +255,7 @@ async function loadDepthSnapshot(sym, ws) {
           if (Number(event.u) <= depthBook.lastUpdateId) continue;
           if (!applyDepthUpdates(event, sym, ws)) return;
         }
-        if (depthSocket === ws && depthBook) publishDepthBook(sym, 'connected', Date.now());
+        if (depthSocket === ws && depthBook && depthBook.firstEvent) publishDepthBook(sym, 'connected', Date.now());
       } catch (_) {
         if (depthSocket === ws) restartDepthStream(sym, ws, true);
       } finally {
