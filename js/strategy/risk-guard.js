@@ -328,7 +328,7 @@
       const remQty = finitePaper([pos.remQty, pos.qtyOpen, pos.remainingQty], 0);
       const initialQty = finitePaper([pos.initialQty, pos.qtyInitial, pos.quantity, remQty]);
       const realizedUsd = finitePaper([pos.realizedUsd, pos.realizedPnlUsd], 0);
-      if (entry === null || entry <= 0 || !Number.isFinite(exit) || exit <= 0 ||
+      if (entry === null || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(exit) || exit <= 0 ||
           initialQty === null || initialQty <= 0 || remQty < 0 || initialQty < remQty) {
         (0, __eqDeps.showToast)('⚠️ Posição com preço/quantidade incompletos. Mantida aberta para evitar PnL falso.', 'warn');
         return;
