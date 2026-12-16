@@ -87,14 +87,14 @@ test('progressive disclosure preserves the original operational control IDs', ()
   };
   for (const [page, ids] of Object.entries(expected)) {
     const html = read(page);
-    for (const id of ids) assert.match(html, new RegExp('\\bid=["\\']' + id + '["\\']'), page + ' must preserve #' + id);
+    for (const id of ids) assert.match(html, new RegExp("\\bid=[\"']" + id + "[\"']"), page + ' must preserve #' + id);
   }
 });
 
 test('Chart sidebar keeps all six existing tabs and groups them by purpose', () => {
   const chart = read('chart.html');
   for (const tab of ['ai', 'chat', 'ml', 'walls', 'signals', 'watchlist']) {
-    assert.match(chart, new RegExp('data-side-tab=["\\']' + tab + '["\\']'));
+    assert.match(chart, new RegExp("data-side-tab=[\"']" + tab + "[\"']"));
   }
   assert.match(chart, /eq-sidebar-group-label">INTEL/);
   assert.match(chart, /eq-sidebar-group-label">MERCADO/);
