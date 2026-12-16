@@ -431,7 +431,9 @@
           const signalTs = Date.now();
           const signalId = `RADAR_LOOP_${sym}_${this.cycleCount}_${signalTs}`;
           const bestStats = opt?.best?.stats || {};
-          const oiCandidate = lastFeat?.oiTrend ?? lastFeat?.oiTrend5m ?? lastFeat?.oiChangePct ?? lastFeat?.oiTrendPct;
+          const rawEassets = bridge?.getRawAsset?.(sym) || {};
+          const oiCandidate = rawEassets['oi_trend:5m'] ?? rawEassets.oi_trend ?? rawEassets.oiTrend5m ??
+            lastFeat?.oiTrend ?? lastFeat?.oiTrend5m ?? lastFeat?.oiChangePct ?? lastFeat?.oiTrendPct;
           const oiTrend = oiCandidate === null || oiCandidate === undefined || oiCandidate === ''
             ? undefined
             : (Number.isFinite(Number(oiCandidate)) ? Number(oiCandidate) : undefined);
