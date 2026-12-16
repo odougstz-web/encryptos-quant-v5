@@ -581,6 +581,12 @@
     }
 
     var ctx = state.ctx;
+    var activePoolPack = state.prefs.showPools && state.cloudSnap && state.cloudSnap.leveragePools ? state.cloudSnap.leveragePools : state.localPools;
+    if (activePoolPack && Number(activePoolPack.maxContractLeverage) > 0) {
+      cv.title = 'Pools ESTIMADOS por MMR, OI, LSR e funding · teto de alavancagem do contrato: ' + Number(activePoolPack.maxContractLeverage) + 'x · MMR projetado';
+    } else {
+      cv.title = 'Pools de liquidação ESTIMADOS; não representam posições privadas reais.';
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
@@ -659,7 +665,8 @@
 
           if (ratio >= 0.42 && !usedYs.some(function (uy) { return Math.abs(uy - y) < 17; })) {
             usedYs.push(y);
-            var tagTxt = (pool.label || (isShortPool ? '🧲 25x SHORTS' : '🩸 25x LONGS')) + ' · EST. · ' + fmtUsdShort(pool.usd);
+            var maxContractTxt = Number(poolPack.maxContractLeverage) > 0 ? ' · MAX ' + Number(poolPack.maxContractLeverage) + 'x' : '';
+            var tagTxt = (pool.label || (isShortPool ? '🧲 25x SHORTS' : '🩸 25x LONGS')) + ' · EST.' + maxContractTxt + ' · ' + fmtUsdShort(pool.usd);
             var twTag = ctx.measureText(tagTxt).width + 10;
             var tx = Math.max(8, plotW - barW - twTag - 6);
 
