@@ -33,6 +33,12 @@ Configure em Settings → Secrets and variables → Actions:
 
 O workflow tem permissions: actions: write; isso permite que o token próprio do job despache workflow_dispatch. Não é necessário criar um PAT pessoal só para fazer o encadeamento.
 
+## Frequência de coleta do eAssets
+
+Após a hidratação inicial do painel, o coletor usa intervalo-alvo de 2 segundos. O agendador verifica o vencimento a cada 100 ms; a consulta da fila remota roda separadamente em background a cada 2 segundos para não acrescentar uma pausa fixa ao ciclo principal.
+
+O drawer de exportação é configurado na primeira coleta e reutilizado nos ciclos seguintes, acionando apenas a cópia do JSON enquanto permanecer aberto. Se o painel ou drawer for reaberto, a configuração é aplicada novamente. O ciclo não se sobrepõe: quando a extração, processamento ou publicação leva mais de 2 segundos, o próximo ciclo começa assim que o anterior termina. Portanto, 2 segundos é o alvo mínimo entre inícios de ciclo, não uma garantia de que todos os dados do provedor mudem nessa frequência.
+
 ## Limites e semântica
 
 GitHub-hosted runners têm tempo máximo por job e cron pode atrasar ou não iniciar em períodos de carga. O relé de 236 minutos mais o watchdog reduz interrupções e recupera falhas, mas não é uma garantia contratual de uptime 100%.
