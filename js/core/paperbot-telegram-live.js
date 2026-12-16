@@ -393,7 +393,7 @@
       phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase,
       strategyKey: rawOrder?.strategyKey ?? rawOrder?.strategy?.key,
       strategyName: rawOrder?.strategyName ?? rawOrder?.strategy?.name,
-      isRootEntry: Boolean(rawOrder?.isRootEntry ?? rawOrder?.route?.isRootEntry ?? rawOrder?.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\\b)/i.test(String(rawOrder?.strategyKey || rawOrder?.strategyName || rawOrder?.strategy?.name || '')))
+      isRootEntry: Boolean(rawOrder?.isRootEntry ?? rawOrder?.route?.isRootEntry ?? rawOrder?.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\b)/i.test(String(rawOrder?.strategyKey || rawOrder?.strategyName || rawOrder?.strategy?.name || '')))
     }, Boolean(options.manual));
 
     if (!guard.ok) {
@@ -1198,7 +1198,7 @@
         phase: sig.phase || sig.setupPhase || sig.signalAudit?.phase || sig.audit?.phase,
         strategyKey: sig.strategyKey || sig.strategy?.key,
         strategyName: sig.strategyName || sig.strategy?.name,
-        isRootEntry: Boolean(sig.isRootEntry ?? sig.route?.isRootEntry ?? sig.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\\b)/i.test(String(sig.strategyKey || sig.strategyName || sig.strategy?.name || ''))),
+        isRootEntry: Boolean(sig.isRootEntry ?? sig.route?.isRootEntry ?? sig.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\b)/i.test(String(sig.strategyKey || sig.strategyName || sig.strategy?.name || ''))),
         takerRatio: sig.takerRatio ?? sig.signalMetrics?.takerRatio,
         distEma29Pct: sig.distEma29Pct ?? sig.signalMetrics?.distEma29Pct,
         side: plan.side || sig.side || 'LONG',
