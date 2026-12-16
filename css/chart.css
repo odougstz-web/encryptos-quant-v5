@@ -227,7 +227,7 @@ body.eq-terminal-body {
 #eassets-subpanes-wrap { border-top-color:var(--eq-border-strong)!important; background:#090d13!important; }
 
 #flow-panel-wrap.eq-flow-panel {
-  height:clamp(82px,12vh,116px)!important; min-height:76px; padding:8px 10px!important; gap:6px!important;
+  height:clamp(82px,12vh,116px); min-height:76px; padding:8px 10px!important; gap:6px!important;
   background:linear-gradient(180deg,#0d131c,#090d13)!important; border-top-color:var(--eq-border-strong)!important;
 }
 #flow-panel-wrap #btn-collapse-flow { min-height:27px; padding:0 6px; border-radius:7px; }
@@ -307,7 +307,7 @@ input,textarea,select { accent-color:var(--eq-green); }
   #tv-ohlc-legend { top:7px!important; left:7px!important; max-width:calc(100% - 16px)!important; gap:5px!important; padding:5px 7px!important; font-size:9px!important; }
   #leg-ema { display:none!important; }
   #eassets-chart-hud { top:42px!important; left:7px!important; max-width:calc(100% - 14px); }
-  #flow-panel-wrap.eq-flow-panel { height:88px!important; min-height:78px; padding:6px 8px!important; }
+  #flow-panel-wrap.eq-flow-panel { height:88px; min-height:78px; padding:6px 8px!important; }
   #flow-diagnosis { font-size:9px; }
   #flow-panel-wrap > div:first-child > div:last-child { gap:8px!important; font-size:8px!important; }
   #mobile-bottom-dock.eq-mobile-dock { min-height:calc(58px + env(safe-area-inset-bottom)); }
@@ -323,7 +323,7 @@ input,textarea,select { accent-color:var(--eq-green); }
 }
 @media (min-width:640px) and (max-width:1023px) {
   #chart-stage { min-height:280px; }
-  #flow-panel-wrap.eq-flow-panel { height:98px!important; }
+  #flow-panel-wrap.eq-flow-panel { height:98px; }
   #right-sidebar.eq-intel-sidebar:not(.hidden) { max-height:88dvh; }
 }
 @media (prefers-reduced-motion:reduce) {
