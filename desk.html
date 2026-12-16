@@ -1428,7 +1428,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     if(S.botStateUnconfirmed){
       b.textContent='⚠️ Bot TG: DESCONHECIDO';
       b.className='chip amb';
-      $id('btnPauseBot').textContent='⚠️ Verificar estado remoto';
+      $id('btnPauseBot').textContent='▶️ Inicializar e ligar Bot';
       if(cfgState){cfgState.textContent='ESTADO DESCONHECIDO';cfgState.className='cfg-state paused';}
       return;
     }
@@ -1991,9 +1991,9 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       }
       var currentPaused=typeof remote.data.paused==='boolean'?remote.data.paused:(typeof remote.data.enabled==='boolean'?!remote.data.enabled:(typeof remote.data.botActive==='boolean'?!remote.data.botActive:null));
       if(currentPaused===null){
-        S.botStateUnconfirmed=true;renderBotTogglePill();
-        showToast('ESTADO DO BOT DESCONHECIDO','Não alterei o Bot porque o Firebase não informou ativo/pausado.','SEM ALTERAÇÃO',false);
-        return false;
+        // Existing Firebase configs may predate the shared switch. Treat unknown as safely paused;
+        // this explicit Desk click initializes the remote flags to an active state.
+        currentPaused=true;
       }
       var nextPaused=!currentPaused;
       return await saveCfg({paused:nextPaused,enabled:!nextPaused,botActive:!nextPaused});
