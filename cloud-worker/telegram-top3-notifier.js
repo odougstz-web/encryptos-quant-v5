@@ -88,7 +88,7 @@ const ENV_DEFAULTS = {
   engineMaxCandidates: Math.max(8, Math.min(20, Number(process.env.TG_ENGINE_CANDIDATES || 14))),
   mtfEnabled: String(process.env.TG_MTF_ENABLED || 'true').toLowerCase() !== 'false',
   requireOosPositive: String(process.env.TG_REQUIRE_OOS || 'true').toLowerCase() !== 'false',
-  minBacktestTrades: Math.max(1, Number(process.env.TG_MIN_BT_TRADES || 2)),
+  minBacktestTrades: Math.max(12, Number(process.env.TG_MIN_BT_TRADES || 12)),
   enableReversals: String(process.env.TG_ENABLE_REVERSALS || 'true').toLowerCase() !== 'false',
   minScoreLong: Number(process.env.TG_MIN_SCORE_LONG || process.env.TG_MIN_SCORE || 65),
   minScoreShort: Number(process.env.TG_MIN_SCORE_SHORT || 68),
@@ -1549,7 +1549,17 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     return { signal: null, veto: 'nao_e_binance_alpha', radarEntry: null };
   }
 
-  const tf = cfg.engineTf;
+  const learned = extras.learnedProfile;
+  const learnedStats = learned?.stats || {};
+  const learnedTf = ['5m', '15m', '1h'].includes(String(learned?.bestTf || '')) ? String(learned.bestTf) : '';
+  const learnedIsFresh = Number(learned?.expiresAt || 0) > Date.now() || (Number(learned?.learnedAt || 0) > 0 && Date.now() - Number(learned.learnedAt) < 18 * 60 * 60 * 1000);
+  const learnedIsReliable = learned?.status === 'APPROVED' || learned?.status === 'APPROVED_A_PLUS';
+  const learnedHasEvidence = Number(learnedStats.totalExec || 0) >= 20 &&
+    Number(learnedStats.oosNetPct || 0) > 0 &&
+    Number(learnedStats.profitFactor || 0) >= 1.30 &&
+    Number(learnedStats.expectancyPct || 0) >= 0.28;
+  const tf = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence ? learnedTf : cfg.engineTf;
+  const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
   const curPrice = candlesTf[candlesTf.length - 1]?.close || numScalar(coinObj?.price, 0);
   if (!candlesTf || candlesTf.length < 40 || curPrice <= 0) {
@@ -1576,7 +1586,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         tf,
         mode,
         candles: candlesTf,
-        btcCandles: btcCandlesTf,
+        btcCandles: btcCandlesForTf,
         eassetsSnapshot: coinObj,
         config: {
           leverage: cfg.adaptiveLeverageEnabled ? 6 : cfg.leverage,
@@ -1589,7 +1599,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       if (opt?.best && Array.isArray(opt.features) && opt.features.length >= 2 && typeof eng.evaluateLiveStatus === 'function') {
         const closedFeats = opt.features.slice(0, -1);
         closedLive = eng.evaluateLiveStatus(opt.best, closedFeats, {
-          symbol: sym, tf, mode, btcCandles: btcCandlesTf, eassetsSnapshot: coinObj,
+          symbol: sym, tf, mode, btcCandles: btcCandlesForTf, eassetsSnapshot: coinObj,
           config: { leverage: 6, stopMode: 'STRUCTURAL', beTriggerPct: prelimBeSpot }
         });
       }
@@ -1732,13 +1742,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     99
   );
 
+  // Não permitir que score, E1 ou trap contornem a validação OOS.
   const oosApproved = !cfg.requireOosPositive ||
-    (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0) ||
-    (stats.totalExec <= 1 && (accum.hasHtfAccum || route.strategyKey === 'E1' || isOppositeTrap)) ||
-    (effectiveTriggerApproved && finalScore >= 80 && stats.oosNetPct >= -0.5);
+    (stats.totalExec >= cfg.minBacktestTrades && Number(stats.oosNetPct) > 0);
 
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
-  const mlApproved = !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb || (effectiveTriggerApproved && finalScore >= 82);
+  const mlApproved = !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
 
   let veto = null;
   if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
@@ -2274,13 +2283,14 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
-    getC3SetCached()
+    getC3SetCached(),
+    fbReq('learned_profiles', 'GET')
   ]);
 
   const cfg = mergeRuntimeConfig(cloudCfg);
@@ -2326,7 +2336,8 @@ async function runCloudAlertCycle() {
       btcEas: stdCoins.BTCUSDT || {},
       preferredSide: shortlistPack.preferredSideBySym[sym],
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
-      lastTradeBySym: tgState.lastTradeBySym
+      lastTradeBySym: tgState.lastTradeBySym,
+      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
     });
 
     const candidate = res.radarEntry || {};
