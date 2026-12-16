@@ -4,7 +4,9 @@
 
 O projeto continua estático e não precisa de uma etapa de compilação.
 
-- `index.html`, `chart.html` e `backtest.html`: estrutura das telas e ordem de carregamento.
+- `index.html`, `mobile.html`, `chart.html`, `desk.html`, `backtest.html` e `signals-db.html`: entradas das telas e ordem de carregamento.
+- `css/site-premium.css`: tokens globais, superfícies, foco acessível e identidade visual compartilhada.
+- `css/theme-carbon.css` e `css/layout-mobile-pc.css`: primitives semânticas e helpers responsivos compartilhados.
 - `css/`: tema, layout e estilos específicos das telas.
 - `js/core/`: persistência, ingestão e sincronização com a nuvem.
 - `js/market/`: indicadores, liquidez e dados de mercado.
