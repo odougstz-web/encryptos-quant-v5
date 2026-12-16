@@ -145,7 +145,7 @@ function scheduleDepthReconnect(sym, closedSocket) {
       }, delay);
     }
 
-function restartDepthStream(sym, ws) {
+function restartDepthStream(sym, ws, useBackoff) {
       if (depthSocket !== ws) return;
       __eqDeps.STATE.liquidityDepthStatus = 'resync';
       depthBook = null;
@@ -153,10 +153,13 @@ function restartDepthStream(sym, ws) {
       depthSocket = null;
       try { ws.close(); } catch (_) {}
       if (depthReconnectTimer) clearTimeout(depthReconnectTimer);
+      const delay = useBackoff
+        ? Math.min(15000, 1000 * Math.pow(2, Math.min(4, depthReconnectAttempts++)))
+        : 500;
       depthReconnectTimer = setTimeout(() => {
         depthReconnectTimer = null;
         if (depthSymbol === sym) connectLiveLiquidityDepth(sym);
-      }, 500);
+      }, delay);
     }
 
 function isDepthUpdateContinuous(lastUpdateId, firstEvent, data) {
@@ -169,6 +172,24 @@ function isDepthUpdateContinuous(lastUpdateId, firstEvent, data) {
       return previousFinalId === currentId;
     }
 
+function publishDepthBook(sym, status, updatedAt) {
+      const candles = __eqDeps.STATE.candles || [];
+      const refPrice = Number(candles[candles.length - 1] && candles[candles.length - 1].close);
+      if (!depthBook || !(refPrice > 0)) return;
+      const topBids = Array.from(depthBook.bids.values())
+        .sort((a, b) => b.price - a.price).slice(0, 100);
+      const topAsks = Array.from(depthBook.asks.values())
+        .sort((a, b) => a.price - b.price).slice(0, 100);
+      const liveWalls = aggregateDepthWalls(topAsks.map((v) => [v.price, v.qty]), 'ASK', refPrice)
+        .concat(aggregateDepthWalls(topBids.map((v) => [v.price, v.qty]), 'BID', refPrice));
+      __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
+        wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
+      ).concat(liveWalls);
+      __eqDeps.STATE.liquidityDepthStatus = status;
+      __eqDeps.STATE.liquidityDepthUpdatedAt = Number(updatedAt) || Date.now();
+      scheduleLiveDepthRender();
+    }
+
 function applyDepthUpdates(data, sym, ws) {
       if (depthSocket !== ws || !depthBook || !depthBook.ready) return false;
       if (data.s && String(data.s).toUpperCase() !== sym) return false;
@@ -177,7 +198,7 @@ function applyDepthUpdates(data, sym, ws) {
       if (finalId <= depthBook.lastUpdateId) return true;
 
       if (!isDepthUpdateContinuous(depthBook.lastUpdateId, depthBook.firstEvent, data)) {
-        restartDepthStream(sym, ws);
+        restartDepthStream(sym, ws, false);
         return false;
       }
       if (depthBook.firstEvent) depthBook.firstEvent = false;
@@ -198,23 +219,8 @@ function applyDepthUpdates(data, sym, ws) {
       applySide(data.a, depthBook.asks);
       depthBook.lastUpdateId = finalId;
 
-      const candles = __eqDeps.STATE.candles || [];
-      const refPrice = Number(candles[candles.length - 1] && candles[candles.length - 1].close);
-      if (!(refPrice > 0)) return true;
-
-      const topBids = Array.from(depthBook.bids.values())
-        .sort((a, b) => b.price - a.price).slice(0, 100);
-      const topAsks = Array.from(depthBook.asks.values())
-        .sort((a, b) => a.price - b.price).slice(0, 100);
-      const liveWalls = aggregateDepthWalls(topAsks.map((v) => [v.price, v.qty]), 'ASK', refPrice)
-        .concat(aggregateDepthWalls(topBids.map((v) => [v.price, v.qty]), 'BID', refPrice));
-
-      __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
-        wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
-      ).concat(liveWalls);
-      __eqDeps.STATE.liquidityDepthStatus = 'live';
-      __eqDeps.STATE.liquidityDepthUpdatedAt = Number(data.E || data.T) || Date.now();
-      scheduleLiveDepthRender();
+      depthReconnectAttempts = 0;
+      publishDepthBook(sym, 'live', data.E || data.T);
       return true;
     }
 
@@ -249,9 +255,9 @@ async function loadDepthSnapshot(sym, ws) {
           if (Number(event.u) <= depthBook.lastUpdateId) continue;
           if (!applyDepthUpdates(event, sym, ws)) return;
         }
-        __eqDeps.STATE.liquidityDepthStatus = 'connected';
+        if (depthSocket === ws && depthBook) publishDepthBook(sym, 'connected', Date.now());
       } catch (_) {
-        if (depthSocket === ws) restartDepthStream(sym, ws);
+        if (depthSocket === ws) restartDepthStream(sym, ws, true);
       } finally {
         if (depthSnapshotBusyWs === ws) depthSnapshotBusyWs = null;
       }
@@ -286,8 +292,7 @@ function connectLiveLiquidityDepth(rawSym) {
         depthSocket = ws;
         ws.onopen = () => {
           if (depthSocket === ws) {
-            depthReconnectAttempts = 0;
-            __eqDeps.STATE.liquidityDepthStatus = 'connected';
+            __eqDeps.STATE.liquidityDepthStatus = 'connecting';
             loadDepthSnapshot(sym, ws);
           }
         };
