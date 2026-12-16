@@ -243,14 +243,7 @@
             </select>
           </div>
 
-          <div>
-            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velas</label>
-            <select id="sel-limit" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
-              <option value="300">300</option>
-              <option value="500" selected>500</option>
-              <option value="1000">1000</option>
-            </select>
-          </div>
+          
 
           <div>
             <label class="block text-[9.5px] text-[#8a8a95] mb-1">Direção</label>
@@ -280,18 +273,7 @@
             </select>
           </div>
 
-          <div>
-            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Surf / Saída</label>
-            <select id="sel-surf-lock" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#d4d4d8] font-bold outline-none">
-              <option value="AUTO" selected>🤖 Auto</option>
-              <option value="SURF_LIQ_WYCKOFF_STEP">🪜 Escada 50%</option>
-              <option value="SURF_MEGA_RUNNER">🏄 Runner Livre</option>
-              <option value="SURF_CHANDELIER_CLIMAX">💎 Chandelier</option>
-              <option value="SURF_HL_STRUCT">🌊 Pivôs HL</option>
-              <option value="SURF_EMA21_WAVE">🚀 EMA21</option>
-              <option value="LIQ_POOLS_SPLIT">🧲 Pools Liq</option>
-            </select>
-          </div>
+          
 
           <!-- ALAVANCAGEM -->
           <div>
@@ -342,18 +324,44 @@
               class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none tabular-nums" />
           </div>
 
-          <div>
+          
+
+          <div id="active-risk-summary" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[10px] text-[#a1a1aa] truncate">
+            10x · Stop 100% (-10% preço) · BE +5%
+          </div>
+        </div>
+        <details class="eq-disclosure">
+          <summary>Configuração avançada · histórico, saída e velocidade</summary>
+          <div class="eq-disclosure-content grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px]">
+<div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velas</label>
+            <select id="sel-limit" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
+              <option value="300">300</option>
+              <option value="500" selected>500</option>
+              <option value="1000">1000</option>
+            </select>
+          </div>
+<div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Surf / Saída</label>
+            <select id="sel-surf-lock" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#d4d4d8] font-bold outline-none">
+              <option value="AUTO" selected>🤖 Auto</option>
+              <option value="SURF_LIQ_WYCKOFF_STEP">🪜 Escada 50%</option>
+              <option value="SURF_MEGA_RUNNER">🏄 Runner Livre</option>
+              <option value="SURF_CHANDELIER_CLIMAX">💎 Chandelier</option>
+              <option value="SURF_HL_STRUCT">🌊 Pivôs HL</option>
+              <option value="SURF_EMA21_WAVE">🚀 EMA21</option>
+              <option value="LIQ_POOLS_SPLIT">🧲 Pools Liq</option>
+            </select>
+          </div>
+<div>
             <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velocidade</label>
             <select id="sel-concurrency" class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
               <option value="3" selected>3x Turbo ⚡</option>
               <option value="1">1x Sequencial</option>
             </select>
           </div>
-
-          <div id="active-risk-summary" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[10px] text-[#a1a1aa] truncate">
-            10x · Stop 100% (-10% preço) · BE +5%
           </div>
-        </div>
+        </details>
       </div>
 
       <!-- Barra Estratégia Mestre -->
