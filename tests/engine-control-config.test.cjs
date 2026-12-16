@@ -126,3 +126,12 @@ test('invalid and unsafe numeric values are clamped into the supported risk enve
   assert.equal(cfg.strategy.sideMode, 'BOTH');
   assert.equal(cfg.strategy.minScoreLong, 100);
 });
+
+
+test('HFT and Swing presets select their own entry timeframe unless an approved learned TF exists', () => {
+  const hft = EngineControl.normalize({ mtf: { travelMode: 'FAST_HFT_SCALP', entryTf: '5m', useLearnedTimeframe: false } });
+  const swing = EngineControl.normalize({ mtf: { travelMode: 'SWING_MEGA_RUNNER', entryTf: '5m', useLearnedTimeframe: false } });
+  assert.equal(EngineControl.resolveTimeframes('15m', null, hft).entryTf, '1m');
+  assert.equal(EngineControl.resolveTimeframes('15m', null, swing).entryTf, '15m');
+  assert.equal(EngineControl.resolveTimeframes('15m', '3m', hft).entryTf, '3m');
+});
