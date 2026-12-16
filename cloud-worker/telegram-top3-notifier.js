@@ -4596,7 +4596,7 @@ module.exports = {
     dir === 1 ? last1m.close < Math.min(...prev1m.map((b) => b.low)) : last1m.close > Math.max(...prev1m.map((b) => b.high))
   ));
   const exhaustionCount = [wickHftExhaustion, oiStopped, retailClimax, microLoss].filter(Boolean).length;
-  if (killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
+  if (Number(w.surfStage) >= 4 && killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
     const reason = '🌊 KILLZONE SURF (' + exhaustionCount + '/4 exaustões · FLI ' + (Number.isFinite(fli) ? fli.toFixed(2) : '—') + ')';
     const rec = recordClosedAndLearn(sym, w, px, reason, cfg, tgState);
     delete tgState.watching[sym];
