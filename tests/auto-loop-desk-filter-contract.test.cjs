@@ -48,6 +48,8 @@ test('AutoLoop consults current timeframe, cached 1H/4H and F1-F6 5m metrics bef
   assert.ok(source.includes('root.EncryptosPhasesF1F6.fetchCandlesSafe(sym, \'5m\', 64)'));
   assert.ok(source.includes('getCachedHtfCandles?.(sym, \'1h\')'));
   assert.ok(source.includes('getCachedHtfCandles?.(sym, \'4h\')'));
+  assert.ok(source.includes('prefetchHtfContext(sym, filterOnlyTimeframes)'));
+  assert.ok(source.includes('deskFilterEvidence'));
   assert.ok(source.includes('evaluateDeskAutoLoopFilters'));
   assert.ok(source.includes('if (!deskFilterResult.ok)'));
 });
