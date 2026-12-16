@@ -57,13 +57,15 @@ test('Cloud Telegram worker records bounded candidate diagnostics and outcome co
   ]) assert.ok(source.includes(token), 'missing Cloud Telegram diagnostics: ' + token);
 });
 
-test('E1/E2/E3 entry gates remain unchanged while the audit records their decisions', () => {
+test('E1 root, E2 reload and E3 continuation expose their phase-specific gates in the audit', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.ok(source.includes('const rsiOk = isLong ? (rsi5 >= 38 && rsi5 <= 68) : (rsi5 >= 32 && rsi5 <= 62);'));
-  assert.ok(source.includes('const flowOk = isLong ? (oiEff >= 0.20 || oiTr4h >= 10) : (oiEff <= -0.20 || oiTr4h <= -8);'));
-  assert.ok(source.includes('routeVeto = \'E3_aguardando_rompimento_nova_caixa\''));
-  assert.ok(source.includes('routeVeto = `E3_sem_oi_segunda_pernada('));
+  assert.ok(source.includes('const rootRsiOk = isLong ? (rsi5 >= 34 && rsi5 <= 58) : (rsi5 >= 42 && rsi5 <= 66);'));
+  assert.ok(source.includes('const oiContinuation = isLong'));
+  assert.ok(source.includes('Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15'));
+  assert.ok(source.includes('Number(oi5m) >= 5.5 && Number(oiTr4h) >= 25'));
+  assert.ok(source.includes('E3_aguardando_LTB_ou_rompimento_da_nova_caixa'));
   assert.ok(source.includes('trapPillars: pList.map'));
+  assert.ok(source.includes('rootPillars'));
 });
 
 test('unified Paper export contains the signal-to-Telegram correlation and honest legacy timestamp fallback', () => {
