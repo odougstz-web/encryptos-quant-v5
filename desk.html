@@ -22,8 +22,10 @@
 <script src="./js/strategy/surf-exit.js?v=5.0.1"></script>
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
+<script src="./js/core/engine-control-config.js?v=1.0.0"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
+<script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/phases-f1-f6.js?v=1.0.0"></script>
 <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
 <script src="./js/ui/forca-btc-lenses.js?v=1.0.0"></script>
@@ -680,15 +682,36 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <div><label class="c-lbl" for="cMaxDistEma">Dist. Máx da EMA 29 (%)</label><input id="cMaxDistEma" type="number" step="0.5" min="1.0" max="12.0" value="3.5" class="c-inp" title="Veta moedas que já arrancaram longe da EMA 29" /></div>
         </div>
       </div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">🧭 Hierarquia multi-timeframe por moeda</span>
+        <div class="cfg-note">O motor avalia contexto macro antes do gatilho menor. O timeframe aprendido por moeda só tem prioridade quando habilitado e aprovado; os candles macro continuam sendo consultados.</div>
+        <label style="display:flex;align-items:center;gap:7px;margin-bottom:9px;font-size:10px;color:#d4d4d8;"><input id="cMtfEnabled" type="checkbox" checked /> Exigir contexto macro multi-timeframe nos motores</label>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cTravelMode">Modo de análise</label><select id="cTravelMode" class="c-inp"><option value="AUTO_TRAVEL">AUTO · adapta a hierarquia</option><option value="CANONICAL_WYCKOFF">Wyckoff · 4H/1D → 5m</option><option value="FAST_HFT_SCALP">HFT · 1H/15m → 1m</option><option value="SWING_MEGA_RUNNER">Swing · 1D/4H → 15m</option><option value="CUSTOM_MATRIX">Matriz manual</option></select></div>
+          <div><label class="c-lbl" for="cMacroFilter">Filtro de conflito macro</label><select id="cMacroFilter" class="c-inp"><option value="BALANCED">Balanceado · bloqueia conflito forte</option><option value="STRICT">Rigoroso · exige alinhamento</option><option value="OFF">Somente registrar contexto</option></select></div>
+          <div><label class="c-lbl" for="cMacro1">Macro principal</label><select id="cMacro1" class="c-inp"><option>1h</option><option>4h</option><option>1d</option></select></div>
+          <div><label class="c-lbl" for="cMacro2">Macro secundário</label><select id="cMacro2" class="c-inp"><option>4h</option><option>1d</option><option>1h</option></select></div>
+          <div><label class="c-lbl" for="cConfirmTf">Confirmação intermediária</label><select id="cConfirmTf" class="c-inp"><option>15m</option><option>1h</option><option>4h</option></select></div>
+          <div><label class="c-lbl" for="cSurfTf">Manutenção / Surf</label><select id="cSurfTf" class="c-inp"><option>5m</option><option>15m</option><option>1h</option><option>4h</option></select></div>
+          <div><label class="c-lbl" for="cSurfTf2">Surf secundário</label><select id="cSurfTf2" class="c-inp"><option>15m</option><option>1h</option><option>4h</option><option>1d</option></select></div>
+          <div><label class="c-lbl" for="cExitTf">Timeframe de saída tática</label><select id="cExitTf" class="c-inp"><option>1m</option><option>5m</option><option>15m</option><option>1h</option></select></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:7px;margin-top:9px;font-size:10px;color:#d4d4d8;"><input id="cUseLearnedTf" type="checkbox" checked /> Priorizar timeframe campeão aprovado individualmente para cada moeda</label>
+      </div>
     </section>
 
     <section class="cfg-pane" data-cfg-pane="risco">
-      <div class="cfg-pane-intro">Limites e parâmetros de risco atualmente suportados pelo Desk. Alterar estes campos não modifica a lógica interna dos motores.</div>
+      <div class="cfg-pane-intro">Parâmetros operacionais compartilhados com Paper Bot, Super Painel, Auto-Loop e Cloud Worker. As alterações se aplicam a novas entradas após a confirmação no Firebase; posições abertas preservam seu plano original.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Banca de referência e exposição</span>
         <div class="c-grid">
-          <div><label class="c-lbl" for="cLev">Alavancagem (x)</label><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cLev">Teto de alavancagem (x)</label><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cLevMode">Alavancagem por entrada</label><select id="cLevMode" class="c-inp"><option value="ADAPTIVE">Adaptativa · stop/moeda</option><option value="FIXED">Fixa · usar teto</option></select></div>
           <div><label class="c-lbl" for="cBank">Banca de referência ($)</label><input id="cBank" type="number" min="10" value="50" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cStopMode">Tipo de stop</label><select id="cStopMode" class="c-inp"><option value="STRUCTURAL">Estrutural · pivô/liquidez</option><option value="ATR">ATR · volatilidade</option><option value="FIXED_PCT">Percentual fixo</option></select></div>
+          <div><label class="c-lbl" for="cStopFixed">Stop fixo (%)</label><input id="cStopFixed" type="number" min="0.25" max="15" step="0.05" value="3" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cStopAtr">Multiplicador ATR</label><input id="cStopAtr" type="number" min="0.5" max="5" step="0.1" value="1.5" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cRiskPct">Risco máximo por operação (%)</label><input id="cRiskPct" type="number" min="0.1" max="3" step="0.05" value="0.5" class="c-inp" /></div>
           
           
           
@@ -808,6 +831,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       sideMode:'BOTH', engineTf:'15m', minPhase:'F3', leverage:10, minScoreLong:70, minScoreShort:74,
       minOiTrend:2.0, minTakerRatio:1.15, maxStopPct:3.0, beTriggerRoePct:8, partialTakePct:25, partialTriggerRoePct:20,
       maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
+      engineControl:(window.EncryptosEngineControl&&window.EncryptosEngineControl.getConfig)?window.EncryptosEngineControl.getConfig():null,
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
     queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
@@ -1610,6 +1634,24 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var c=S.cfg; renderBotTogglePill();
     var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
+    var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
+    if(ec&&ec.risk&&ec.mtf){
+      $id('cMtfEnabled').checked=ec.mtf.enabled!==false;
+      $id('cRiskPct').value=ec.risk.riskPerTradePct;
+      $id('cLevMode').value=ec.risk.leverageMode;
+      $id('cStopMode').value=ec.risk.stopMode;
+      $id('cStopFixed').value=ec.risk.fixedStopPct;
+      $id('cStopAtr').value=ec.risk.atrStopMult;
+      $id('cTravelMode').value=ec.mtf.travelMode;
+      $id('cMacroFilter').value=ec.mtf.macroFilterMode;
+      $id('cMacro1').value=ec.mtf.macroPrimaryTf;
+      $id('cMacro2').value=ec.mtf.macroSecondaryTf;
+      $id('cConfirmTf').value=ec.mtf.confirmationTf;
+      $id('cSurfTf').value=ec.mtf.surfPrimaryTf;
+      $id('cSurfTf2').value=ec.mtf.surfSecondaryTf;
+      $id('cExitTf').value=ec.mtf.exitTf;
+      $id('cUseLearnedTf').checked=ec.mtf.useLearnedTimeframe!==false;
+    }
     $id('cBank').value=S.baseBank||50;
     $id('cOnlyAlts').checked=c.onlyAltsRoot!==false;
     $id('cReqLtb').checked=Boolean(c.requireLtbBreak);
@@ -1686,6 +1728,45 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         requireOosPositive:$id('cReqOos').checked,
         updatedFromDeskAt:Date.now()
       },extra);
+      if(window.EncryptosEngineControl){
+        var baseControl=window.EncryptosEngineControl.fromLegacy(S.cfg);
+        var rawControl=JSON.parse(JSON.stringify(baseControl));
+        rawControl.risk.leverageMode=$id('cLevMode').value;
+        rawControl.risk.riskPerTradePct=+$id('cRiskPct').value||0.5;
+        rawControl.risk.leverage=+$id('cLev').value||10;
+        rawControl.risk.maxLeverage=+$id('cLev').value||10;
+        rawControl.risk.stopMode=$id('cStopMode').value;
+        rawControl.risk.fixedStopPct=+$id('cStopFixed').value||3;
+        rawControl.risk.atrStopMult=+$id('cStopAtr').value||1.5;
+        rawControl.risk.maxStopPct=+$id('cStp').value||3;
+        rawControl.risk.beTriggerRoePct=+$id('cBe').value||8;
+        rawControl.risk.partialTakePct=+$id('cPrtP').value||25;
+        rawControl.risk.partialTriggerRoePct=+$id('cPrtR').value||20;
+        rawControl.risk.maxOpenPositions=+$id('cMaxO').value||6;
+        rawControl.risk.cooldownMin=+$id('cBeCd').value||15;
+        rawControl.mtf.enabled=$id('cMtfEnabled').checked;
+        rawControl.mtf.travelMode=$id('cTravelMode').value;
+        rawControl.mtf.macroFilterMode=$id('cMacroFilter').value;
+        rawControl.mtf.macroPrimaryTf=$id('cMacro1').value;
+        rawControl.mtf.macroSecondaryTf=$id('cMacro2').value;
+        rawControl.mtf.confirmationTf=$id('cConfirmTf').value;
+        rawControl.mtf.entryTf=$id('cTf').value;
+        rawControl.mtf.surfPrimaryTf=$id('cSurfTf').value;
+        rawControl.mtf.surfSecondaryTf=$id('cSurfTf2').value;
+        rawControl.mtf.exitTf=$id('cExitTf').value;
+        rawControl.mtf.useLearnedTimeframe=$id('cUseLearnedTf').checked;
+        rawControl.strategy.sideMode=$id('cSide').value;
+        rawControl.strategy.minPhase=$id('cPhase').value;
+        rawControl.strategy.maxDistEma29Pct=+$id('cMaxDistEma').value||3.5;
+        rawControl.strategy.minScoreLong=+$id('cScL').value||70;
+        rawControl.strategy.minScoreShort=+$id('cScS').value||74;
+        rawControl.strategy.minOiTrend=+$id('cOi').value||2;
+        rawControl.strategy.minTakerRatio=+$id('cTak').value||1.15;
+        rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
+        var unified=window.EncryptosEngineControl.normalize(rawControl);
+        nextCfg.engineControl=unified;
+        Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
+      }
       nextCfg.paused=targetPaused;
       nextCfg.enabled=!targetPaused;
       nextCfg.botActive=!targetPaused;
@@ -1733,6 +1814,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         return false;
       }
       S.cfg=Object.assign({},S.cfg,confirmed);
+      if(window.EncryptosEngineControl){
+        window.EncryptosEngineControl.applyRemote(confirmed);
+        S.cfg.engineControl=window.EncryptosEngineControl.getConfig();
+      }
       S.cfg.paused=confirmedPaused;
       if(typeof confirmed.enabled!=='boolean')S.cfg.enabled=!confirmedPaused;
       if(typeof confirmed.botActive!=='boolean')S.cfg.botActive=!confirmedPaused;
@@ -1830,6 +1915,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
       if(r[1]&&typeof r[1]==='object'){
         S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
+        if(window.EncryptosEngineControl){window.EncryptosEngineControl.applyRemote(r[1]);S.cfg.engineControl=window.EncryptosEngineControl.getConfig();}
         if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
       }
       if(r[2]&&typeof r[2]==='object')S.botSt=r[2];

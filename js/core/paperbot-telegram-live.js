@@ -73,6 +73,40 @@
     updateHeaderBadge();
   }
 
+  function applyOperationalConfig(raw) {
+    const api = root.EncryptosEngineControl;
+    const control = api ? api.normalize(raw && raw.risk ? raw : api.fromLegacy(raw || {})) : (raw || {});
+    const risk = control.risk || control;
+    if (Number.isFinite(Number(risk.maxLeverage))) cfg.leverage = Number(risk.maxLeverage);
+    else if (Number.isFinite(Number(risk.leverage))) cfg.leverage = Number(risk.leverage);
+    if (risk.leverageMode) {
+      cfg.leverageMode = String(risk.leverageMode).toUpperCase();
+      cfg.mode = cfg.leverageMode === 'FIXED' ? 'PRESET_10X' : 'GUARDIAN_05';
+    }
+    if (Number.isFinite(Number(risk.riskPerTradePct))) cfg.riskPct = Number(risk.riskPerTradePct);
+    if (Number.isFinite(Number(risk.maxLeverage))) cfg.maxLevCap = Number(risk.maxLeverage);
+    if (risk.stopMode) cfg.stopMode = String(risk.stopMode).toUpperCase();
+    if (Number.isFinite(Number(risk.fixedStopPct))) cfg.stopFixedPct = Number(risk.fixedStopPct);
+    if (Number.isFinite(Number(risk.atrStopMult))) cfg.stopAtrMult = Number(risk.atrStopMult);
+    if (Number.isFinite(Number(risk.beTriggerRoePct))) cfg.beTriggerRoePct = Number(risk.beTriggerRoePct);
+    if (Number.isFinite(Number(risk.partialTakePct))) cfg.partialTakePct = Number(risk.partialTakePct);
+    if (Number.isFinite(Number(risk.partialTriggerRoePct))) cfg.partialTriggerRoePct = Number(risk.partialTriggerRoePct);
+    if (Number.isFinite(Number(risk.maxOpenPositions))) cfg.maxOpenPositions = Number(risk.maxOpenPositions);
+    if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
+    if (Number.isFinite(Number(risk.maxDailyDdPct))) cfg.maxDailyDdPct = Number(risk.maxDailyDdPct);
+    cfg.engineControlUpdatedAt = Number(control.updatedAt || Date.now());
+    saveAll();
+    return { ok: true, config: control };
+  }
+
+  async function refreshOperationalConfig() {
+    const api = root.EncryptosEngineControl;
+    if (!api || typeof api.refreshRemote !== 'function') return { ok: false, reason: 'shared_config_unavailable' };
+    const result = await api.refreshRemote();
+    if (result && result.ok) applyOperationalConfig(result.config);
+    return result;
+  }
+
   function resetDayIfNeeded() {
     const today = new Date().toISOString().slice(0, 10);
     if (runtime.dayKey !== today) {
@@ -284,17 +318,31 @@
       return guard;
     }
 
-    const lev = Number(rawOrder?.leverage) || Number(cfg.leverage) || 10;
+    const requestedLev = Number(rawOrder?.leverage) || Number(cfg.leverage) || 10;
+    const lev = cfg.leverageMode === 'FIXED'
+      ? Math.max(1, Math.min(50, Number(cfg.leverage) || 10))
+      : Math.max(1, Math.min(Number(cfg.leverage) || 10, requestedLev));
     const defDist = cfg.mode === 'PRESET_10X' ? (entry * (0.985 / lev)) : (entry * 0.015);
     let stop = Number(rawOrder?.stop);
-    if (!Number.isFinite(stop) || stop <= 0 || (side === 'LONG' && stop >= entry) || (side === 'SHORT' && stop <= entry)) {
+    const stopMode = String(cfg.stopMode || rawOrder?.stopMode || 'STRUCTURAL').toUpperCase();
+    const atrPct = Number(rawOrder?.atrPct || rawOrder?.signalAudit?.metrics?.atrPct || rawOrder?.signalMetrics?.atrPct || 0);
+    let stopDistPct = stopMode === 'FIXED_PCT'
+      ? Number(cfg.stopFixedPct) || 3
+      : (stopMode === 'ATR' && atrPct > 0 ? atrPct * (Number(cfg.stopAtrMult) || 1.5) : null);
+    if (stopDistPct !== null) {
+      stopDistPct = Math.max(0.25, Math.min(Number(rawOrder?.maxStopPct || 15), stopDistPct));
+      stop = side === 'LONG' ? entry * (1 - stopDistPct / 100) : entry * (1 + stopDistPct / 100);
+    } else if (!Number.isFinite(stop) || stop <= 0 || (side === 'LONG' && stop >= entry) || (side === 'SHORT' && stop <= entry)) {
       stop = side === 'LONG' ? (entry - defDist) : (entry + defDist);
     }
+    const stopModeApplied = stopMode === 'ATR' && !(atrPct > 0) ? 'STRUCTURAL_FALLBACK_NO_ATR' : stopMode;
 
     const rDist = Math.abs(entry - stop);
-    const liq1 = Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : (side === 'LONG' ? entry + rDist * 1.4 : entry - rDist * 1.4);
-    const liq2 = Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : (side === 'LONG' ? entry + rDist * 2.6 : entry - rDist * 2.6);
-    const target = Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : (side === 'LONG' ? entry + rDist * 4.5 : entry - rDist * 4.5);
+    const planDir = side === 'LONG' ? 1 : -1;
+    const stopWasOverridden = stopDistPct !== null;
+    const liq1 = !stopWasOverridden && Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : entry + planDir * rDist * 1.4;
+    const liq2 = !stopWasOverridden && Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : entry + planDir * rDist * 2.6;
+    const target = !stopWasOverridden && Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : entry + planDir * rDist * 4.5;
 
     const sz = computeSizing(entry, stop, lev);
     if (sz.qty <= 0) return { ok: false, reason: 'Lote zero' };
@@ -318,7 +366,11 @@
       notionalInitial: sz.notional,
       marginUsd: sz.marginUsd,
       leverage: sz.leverage,
-      beTriggerRoePct: Number(rawOrder?.beTriggerPct ?? cfg.beTriggerRoePct ?? 5),
+      stopMode: stopModeApplied,
+      stopDistPct: Number(((Math.abs(entry - stop) / entry) * 100).toFixed(3)),
+      engineControlUpdatedAt: Number(cfg.engineControlUpdatedAt || 0),
+      engineControlSnapshot: root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null,
+      beTriggerRoePct: Number(cfg.beTriggerRoePct ?? rawOrder?.beTriggerPct ?? 5),
       beLocked: false,
       hitLiq1: false,
       hitLiq2: false,
@@ -2728,6 +2780,11 @@
 
   function boot() {
     mountHeaderButton();
+    root.addEventListener('eq5:engine-control-changed', (ev) => {
+      if (ev?.detail?.config) applyOperationalConfig(ev.detail.config);
+    });
+    refreshOperationalConfig();
+    setInterval(refreshOperationalConfig, 30000);
     root.addEventListener('eq94:eassets-data', (ev) => {
       const coins = ev?.detail?.coins || ev?.detail?.data || {};
       if (coins && typeof coins === 'object') {
@@ -2792,6 +2849,8 @@
     discoverTelegramChatId,
     exportJournalCsv,
     getConfig: () => Object.assign({}, cfg),
+    applyOperationalConfig,
+    refreshOperationalConfig,
     getState: () => runtime,
     resetDailyCounters
   };

@@ -24,8 +24,9 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const EngineControlConfig = require('../js/core/engine-control-config.js');
 
-const VERSION = '4.7.0';
+const VERSION = '4.8.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -293,6 +294,13 @@ function mergeRuntimeConfig(cloudCfg) {
     else if (typeof cloudCfg.enabled === 'boolean') m.paused = !cloudCfg.enabled;
   }
 
+  const sharedSource = cloudCfg && cloudCfg.engineControl
+    ? cloudCfg
+    : Object.assign({}, ENV_DEFAULTS, cloudCfg || {});
+  const sharedControl = EngineControlConfig.fromLegacy(sharedSource);
+  Object.assign(m, EngineControlConfig.toLegacy(sharedControl));
+  m.engineControl = sharedControl;
+
   m.paused = Boolean(m.paused);
   m.botActive = !m.paused;
   m.enabled = !m.paused;
@@ -305,21 +313,21 @@ function mergeRuntimeConfig(cloudCfg) {
 
   const sm = String(m.sideMode || 'BOTH').toUpperCase();
   m.sideMode = ['LONG_ONLY', 'SHORT_ONLY', 'BOTH'].includes(sm) ? sm : 'BOTH';
-  m.engineTf = ['5m', '15m', '1h'].includes(String(m.engineTf)) ? String(m.engineTf) : '15m';
+  m.engineTf = ['1m', '5m', '15m', '1h'].includes(String(m.engineTf)) ? String(m.engineTf) : '15m';
   m.engineCandlesLimit = clamp(Number(m.engineCandlesLimit) || 360, 120, 500);
   m.engineMaxCandidates = clamp(Number(m.engineMaxCandidates) || 14, 8, 20);
   m.minPhase = ['ANY', 'F2', 'F3', 'F4'].includes(String(m.minPhase).toUpperCase()) ? String(m.minPhase).toUpperCase() : 'F2';
   m.maxStopPct = clamp(m.maxStopPct, 1.0, 9.5);
   m.minStopPct = clamp(m.minStopPct, 0.45, m.maxStopPct);
   m.leverage = clamp(m.leverage, 1, 25);
-  m.partialTakePct = 25;
-  m.partialTriggerRoePct = Math.max(75, Number(m.partialTriggerRoePct) || 75);
-  m.beTriggerRoePct = Math.max(35, Number(m.beTriggerRoePct) || 35);
+  m.partialTakePct = clamp(Number(m.partialTakePct) || 25, 0, 100);
+  m.partialTriggerRoePct = clamp(Number(m.partialTriggerRoePct) || 20, 0, 1000);
+  m.beTriggerRoePct = clamp(Number(m.beTriggerRoePct) || 8, 0, 500);
   m.beAtrMult = clamp(Number(m.beAtrMult) || 0.95, 0.5, 2.0);
   m.maxHoldHours = clamp(m.maxHoldHours, 24, 168);
   m.minBacktestTrades = Math.max(12, Number(m.minBacktestTrades) || 12);
-  m.minTakerRatio = clamp(Math.min(Number(m.minTakerRatio) || 1.05, 1.10), 1.0, 1.35);
-  m.minOiTrend = clamp(Math.min(Number(m.minOiTrend) || 0.25, 1.50), 0.05, 5.0);
+  m.minTakerRatio = clamp(Number(m.minTakerRatio) || 1.05, 0.5, 5.0);
+  m.minOiTrend = clamp(Number(m.minOiTrend) || 0.25, 0, 20);
   m.cooldownSec = Math.max(600, Number(m.cooldownMin || 45) * 60);
   m.beReentrySec = Math.max(180, Number(m.beReentryCooldownMin || 5) * 60);
   return m;
@@ -1570,6 +1578,18 @@ async function resolveCoinLiquidityFast(sym, curPrice, lsr5, liq24x7Pack) {
 /* =========================================================================
  * 8. AUDITORIA PROFUNDA POR ESTRATÉGIA (E1 / E2 / E3 + 5 PILARES + ML)
  * ========================================================================= */
+function summarizeMacroTrend(candles, timeframe) {
+  const closed = Array.isArray(candles) && candles.length > 1 ? candles.slice(0, -1) : [];
+  if (closed.length < 25) return { timeframe, bias: 'UNAVAILABLE', bars: closed.length, closeVsEmaPct: null, emaSlopePct: null };
+  const closes = closed.map((c) => Number(c.close));
+  const ema = calcEmaSeries(closes, 21), last = closes.length - 1, prior = Math.max(0, last - 4);
+  const close = closes[last], emaNow = ema[last], emaPrior = ema[prior];
+  const distance = emaNow > 0 ? ((close - emaNow) / emaNow) * 100 : 0;
+  const slope = emaPrior > 0 ? ((emaNow - emaPrior) / emaPrior) * 100 : 0;
+  const bias = distance > 0.15 && slope > 0.02 ? 'LONG' : (distance < -0.15 && slope < -0.02 ? 'SHORT' : 'NEUTRAL');
+  return { timeframe, bias, bars: closed.length, closeVsEmaPct: Number(distance.toFixed(2)), emaSlopePct: Number(slope.toFixed(3)) };
+}
+
 async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel, cfg, extras = {}) {
   ensureStrategyModulesLoaded();
   if (cfg.onlyAltsRoot && NO_SURF_SYMBOLS.has(sym)) {
@@ -1584,7 +1604,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   const learned = extras.learnedProfile;
   const learnedStats = learned?.stats || {};
-  const learnedTf = ['5m', '15m', '1h'].includes(String(learned?.bestTf || '')) ? String(learned.bestTf) : '';
+  const learnedTf = ['1m', '5m', '15m', '1h'].includes(String(learned?.bestTf || '')) ? String(learned.bestTf) : '';
   const learnedIsFresh = Number(learned?.expiresAt || 0) > Date.now() || (Number(learned?.learnedAt || 0) > 0 && Date.now() - Number(learned.learnedAt) < 18 * 60 * 60 * 1000);
   const learnedIsReliable = learned?.status === 'APPROVED' || learned?.status === 'APPROVED_A_PLUS';
   const learnedHasEvidence = Number(learnedStats.totalExec || 0) >= 20 &&
@@ -1592,9 +1612,20 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     Number(learnedStats.profitFactor || 0) >= 1.30 &&
     Number(learnedStats.expectancyPct || 0) >= 0.28;
   const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence ? learnedTf : null;
-  const tf = profileTimeframe === '5m' ? '5m' : '15m';
+  const layers = EngineControlConfig.resolveTimeframes(cfg.engineControl?.mtf?.entryTf || cfg.engineTf, profileTimeframe, cfg.engineControl);
+  const tf = cfg.mtfEnabled ? layers.entryTf : (profileTimeframe || cfg.engineTf || '15m');
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
+  const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
+  const macroRows = await Promise.all(macroTfList.map((macroTf) => fetchKlinesResilient(sym, macroTf, Math.min(160, Math.max(60, cfg.engineCandlesLimit)))));
+  const macroByTf = Object.fromEntries(macroTfList.map((macroTf, index) => [macroTf, macroRows[index]]));
+  const macroContext = {
+    mode: cfg.engineControl?.mtf?.macroFilterMode || 'BALANCED',
+    primary: summarizeMacroTrend(macroByTf[layers.macroPrimaryTf], layers.macroPrimaryTf),
+    secondary: summarizeMacroTrend(macroByTf[layers.macroSecondaryTf], layers.macroSecondaryTf),
+    confirmation: summarizeMacroTrend(macroByTf[layers.confirmationTf], layers.confirmationTf),
+    entryTf: tf, layers
+  };
   const curPrice = candlesTf[candlesTf.length - 1]?.close || numScalar(coinObj?.price, 0);
   if (!candlesTf || candlesTf.length < 40 || curPrice <= 0) {
     return { signal: null, veto: 'sem_candles_suficientes', radarEntry: null };
@@ -1623,8 +1654,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         btcCandles: btcCandlesForTf,
         eassetsSnapshot: coinObj,
         config: {
-          leverage: cfg.adaptiveLeverageEnabled ? 6 : cfg.leverage,
-          stopMode: 'STRUCTURAL',
+          leverage: cfg.leverage,
+          stopMode: cfg.stopMode || 'STRUCTURAL',
+          stopFixedPct: cfg.stopFixedPct,
+          stopAtrMult: cfg.stopAtrMult,
           beTriggerPct: prelimBeSpot,
           totalCostPct: ROUNDTRIP_COST_PCT
         },
@@ -1634,7 +1667,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         const closedFeats = opt.features.slice(0, -1);
         closedLive = eng.evaluateLiveStatus(opt.best, closedFeats, {
           symbol: sym, tf, mode, btcCandles: btcCandlesForTf, eassetsSnapshot: coinObj,
-          config: { leverage: 6, stopMode: 'STRUCTURAL', beTriggerPct: prelimBeSpot }
+          config: { leverage: cfg.leverage, stopMode: cfg.stopMode || 'STRUCTURAL', stopFixedPct: cfg.stopFixedPct, stopAtrMult: cfg.stopAtrMult, beTriggerPct: prelimBeSpot }
         });
       }
     } catch (err) {
@@ -1756,6 +1789,30 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     });
   }
 
+  const requestedStopMode = String(cfg.stopMode || 'STRUCTURAL').toUpperCase();
+  if (riskPlan && riskPlan.feasible !== false && requestedStopMode !== 'STRUCTURAL') {
+    const rawStopPct = requestedStopMode === 'FIXED_PCT'
+      ? Number(cfg.stopFixedPct || cfg.maxStopPct)
+      : (barInfo.atrPct * Number(cfg.stopAtrMult || 1.5));
+    const appliedStopPct = clamp(rawStopPct, Number(cfg.minStopPct || 0.75), Number(cfg.maxStopPct || 3));
+    const oldRisk = Math.max(1e-9, Math.abs(curPrice - Number(riskPlan.stop || 0)));
+    const oldTargetDistance = Math.abs(Number(riskPlan.target || curPrice) - curPrice);
+    const rr = Number(riskPlan.netRR) > 0 ? Number(riskPlan.netRR) : (oldTargetDistance / oldRisk);
+    const newStop = side === 'SHORT' ? curPrice * (1 + appliedStopPct / 100) : curPrice * (1 - appliedStopPct / 100);
+    const newTarget = side === 'SHORT' ? curPrice - (curPrice * appliedStopPct / 100) * Math.max(1, rr) : curPrice + (curPrice * appliedStopPct / 100) * Math.max(1, rr);
+    riskPlan = Object.assign({}, riskPlan, {
+      stop: newStop, target: newTarget, stopDistPct: Number(appliedStopPct.toFixed(3)),
+      netRR: Number(Math.max(1, rr).toFixed(2)), stopMode: requestedStopMode
+    });
+  }
+
+  const macroBiasOpposes = (snapshot) => snapshot && snapshot.bias && snapshot.bias !== 'UNAVAILABLE' && snapshot.bias !== 'NEUTRAL' && snapshot.bias !== side;
+  const macroMode = macroContext.mode;
+  const macroUnavailable = [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias === 'UNAVAILABLE');
+  const macroVeto = cfg.mtfEnabled && macroMode === 'STRICT'
+    ? (macroUnavailable || [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias !== side))
+    : (cfg.mtfEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroContext.primary) && macroBiasOpposes(macroContext.secondary));
+
   const isDecoupledG5 = Boolean(riskPlan?.immuneToBtcReset);
   const subBotId = assignDynamicSubBotTag(side, route.strategyKey, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, accum);
 
@@ -1810,7 +1867,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
 
   let veto = null;
-  if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
+  if (macroVeto) veto = macroMode === 'STRICT'
+    ? 'macro_mtf_nao_alinhado_1d_4h_1h'
+    : 'macro_mtf_4h_1d_contra_operacao';
+  else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
   else if (isStretchedFromEma29 && !isOppositeTrap && !route.isRootEntry) veto = `veto_esticada_ema29(${fmtSigned(barInfo.distEma29Pct, 2)}%>${cfg.maxDistEma29Pct}%)`;
@@ -1929,9 +1989,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       scoreThreshold: side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong,
       isStretchedFromEma29: Boolean(isStretchedFromEma29),
       reentryAllowed: Boolean(reentryGate.allowed),
-      reentryReason: reentryGate.reason || null
+      reentryReason: reentryGate.reason || null,
+      macroContext,
+      macroVeto: Boolean(macroVeto)
     },
-    plan: { entry, stop, liq1, liq2, target, stopDistPct, approxLiqPrice: riskPlan?.approxLiqPrice || null },
+    plan: { entry, stop, liq1, liq2, target, stopDistPct, stopMode: requestedStopMode, approxLiqPrice: riskPlan?.approxLiqPrice || null },
+    macroContext,
     agents12,
     ts: Date.now()
   };
@@ -1953,6 +2016,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       tier: riskPlan?.tier || 'MIDCAP_MOMENTUM',
       tf,
       profileTimeframe,
+      macroContext,
+      layers,
+      stopMode: requestedStopMode,
       surfPresetVersion: 1,
       partial1Pct: 25,
       partial2Pct: 25,

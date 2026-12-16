@@ -195,6 +195,18 @@
     return out;
   }
 
+  function summarizeMacroTrend(candles, timeframe) {
+    var closed = Array.isArray(candles) && candles.length > 1 ? candles.slice(0, -1) : [];
+    if (closed.length < 25) return { timeframe: timeframe, bias: 'UNAVAILABLE', bars: closed.length, closeVsEmaPct: null, emaSlopePct: null };
+    var closes = closed.map(function (c) { return Number(c.close); });
+    var ema = calcEmaSeries(closes, 21), last = closes.length - 1, prior = Math.max(0, last - 4);
+    var close = closes[last], emaNow = ema[last], emaPrior = ema[prior];
+    var distance = emaNow > 0 ? ((close - emaNow) / emaNow) * 100 : 0;
+    var slope = emaPrior > 0 ? ((emaNow - emaPrior) / emaPrior) * 100 : 0;
+    var bias = distance > 0.15 && slope > 0.02 ? 'LONG' : (distance < -0.15 && slope < -0.02 ? 'SHORT' : 'NEUTRAL');
+    return { timeframe: timeframe, bias: bias, bars: closed.length, closeVsEmaPct: Number(distance.toFixed(2)), emaSlopePct: Number(slope.toFixed(3)) };
+  }
+
   function calcAtr14(candles, endIdx) {
     if (!Array.isArray(candles) || candles.length < 3) return 0;
     var last = Math.min(candles.length - 1, Math.max(1, endIdx === undefined ? candles.length - 1 : endIdx));
@@ -254,6 +266,7 @@
     try {
       var fbPair = await Promise.all([fbJson('binance_alpha_registry', 'GET'), fbJson('telegram_cloud_config', 'GET')]);
       var cloudReg = fbPair[0], cloudCfg = fbPair[1];
+      if (cloudCfg && root && root.EncryptosEngineControl) root.EncryptosEngineControl.applyRemote(cloudCfg);
       if (cloudCfg && typeof cloudCfg.onlyBinanceAlpha === 'boolean') { state.onlyBinanceAlpha = cloudCfg.onlyBinanceAlpha; savePrefs(); }
       if (cloudReg && hydrateAlphaRegistry(cloudReg, 'firebase-cloud') && !forceRefresh && (Date.now() - reg.updatedAt) < ALPHA_TTL_MS) return reg;
 
@@ -798,7 +811,12 @@
   }
 
   async function auditCoinAcross3Engines(candidate, tfOverride, btcCandlesShared) {
-    var sym = candidate.symbol, tf = tfOverride || state.tf || '15m', cacheKey = sym + ':' + tf + ':' + candidate.bucketState;
+    var sym = candidate.symbol;
+    var controlApi = root && root.EncryptosEngineControl;
+    var sharedControl = controlApi ? controlApi.getConfig() : null;
+    var layers = controlApi ? controlApi.resolveTimeframes(tfOverride || state.tf || '15m', null, sharedControl) : null;
+    var tf = layers ? layers.entryTf : (tfOverride || state.tf || '15m');
+    var cacheKey = sym + ':' + tf + ':' + candidate.bucketState;
     var cached = top5AuditCache.get(cacheKey);
     if (cached && (Date.now() - cached.ts) < 20000) {
       return Object.assign({}, cached.data, {
@@ -810,9 +828,10 @@
 
     var klinePack = await Promise.all([
       fetchKlinesCached(sym, tf, 240), fetchKlinesCached(sym, '1h', 96), fetchKlinesCached(sym, '4h', 72),
+      fetchKlinesCached(sym, '1d', 90),
       btcCandlesShared && btcCandlesShared.length ? Promise.resolve(btcCandlesShared) : fetchKlinesCached('BTCUSDT', tf, 240)
     ]);
-    var candlesTf = klinePack[0], c1h = klinePack[1], c4h = klinePack[2], btcTf = klinePack[3];
+    var candlesTf = klinePack[0], c1h = klinePack[1], c4h = klinePack[2], c1d = klinePack[3], btcTf = klinePack[4];
     if (!candlesTf || candlesTf.length < 45) {
       return {
         symbol: sym, shortSym: candidate.shortSym, tf: tf, price: candidate.price,
@@ -851,9 +870,10 @@
     var eng = root && root.EncryptosBacktestEngine, opt = null, feats = [], fLive = null, fClosed = null;
     if (eng && typeof eng.runFullOptimization === 'function') {
       try {
+        var riskCfg = sharedControl && sharedControl.risk || {};
         opt = eng.runFullOptimization({
           symbol: sym, tf: tf, mode: 'IGNITION_LONG', candles: candlesTf, btcCandles: btcTf, eassetsSnapshot: candidate.rawCoin,
-          config: { leverage: 10, stopMode: 'STRUCTURAL', beTriggerPct: 12, totalCostPct: ROUNDTRIP_COST }, autoRefinePerCoin: false
+          config: { leverage: Number(riskCfg.maxLeverage || 10), stopMode: riskCfg.stopMode || 'STRUCTURAL', stopFixedPct: Number(riskCfg.fixedStopPct || 3), beTriggerPct: Number(riskCfg.beTriggerRoePct || 8), totalCostPct: ROUNDTRIP_COST }, autoRefinePerCoin: false
         });
         feats = Array.isArray(opt && opt.features) ? opt.features : [];
         fLive = feats.length ? feats[feats.length - 1] : null;
@@ -962,7 +982,16 @@
     var entry = curPx;
     var structStopBase = Math.min(shelfLow6, ema21) - atr * 0.22;
     if (winner.key === 'E3_SWEEP_LTB') structStopBase = Math.min(closedBar.low, liveBar.low, shelfLow6) - atr * 0.20;
+    var riskCfg = sharedControl && sharedControl.risk || {};
+    var stopMode = String(riskCfg.stopMode || 'STRUCTURAL').toUpperCase();
     var stopDist = clamp(Math.abs(entry - structStopBase), entry * 0.008, entry * (candidate.isBinanceAlpha ? 0.035 : 0.032));
+    if (stopMode === 'FIXED_PCT' || stopMode === 'ATR') {
+      var configuredStopPct = stopMode === 'FIXED_PCT'
+        ? Number(riskCfg.fixedStopPct || riskCfg.maxStopPct || 3)
+        : atrPct * Number(riskCfg.atrStopMult || 1.5);
+      configuredStopPct = clamp(configuredStopPct, Number(riskCfg.minStopPct || 0.75), Number(riskCfg.maxStopPct || 3));
+      stopDist = entry * configuredStopPct / 100;
+    }
     var stop = Number((entry - stopDist).toPrecision(8));
     var beMoveFrac = Math.max(0.012 + ROUNDTRIP_COST, Math.min(0.024, (atrPct / 100) * 1.15 + ROUNDTRIP_COST));
     var bePx = Number((entry * (1 + beMoveFrac)).toPrecision(8));
@@ -970,6 +999,28 @@
     var target = Number((entry + stopDist * (candidate.isBinanceAlpha || candidate.accum.r1h >= 4 || candidate.accum.r4h >= 3 ? 5.6 : 4.6)).toPrecision(8));
 
     var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym], corridorRR = null;
+    var macroCache = { '1h': c1h, '4h': c4h, '1d': c1d };
+    var macroTfs = Array.from(new Set([layers && layers.macroPrimaryTf || '4h', layers && layers.macroSecondaryTf || '1d', layers && layers.confirmationTf || '1h']));
+    var macroMissing = macroTfs.filter(function (t) { return !macroCache[t] || macroCache[t].length < 25; });
+    if (macroMissing.length) {
+      var macroExtra = await Promise.all(macroMissing.map(function (t) { return fetchKlinesCached(sym, t, 120); }));
+      macroMissing.forEach(function (t, i) { macroCache[t] = macroExtra[i]; });
+    }
+    var macroPrimary = summarizeMacroTrend(macroCache[layers && layers.macroPrimaryTf || '4h'], layers && layers.macroPrimaryTf || '4h');
+    var macroSecondary = summarizeMacroTrend(macroCache[layers && layers.macroSecondaryTf || '1d'], layers && layers.macroSecondaryTf || '1d');
+    var macroConfirmation = summarizeMacroTrend(macroCache[layers && layers.confirmationTf || '1h'], layers && layers.confirmationTf || '1h');
+    var macroMode = sharedControl && sharedControl.mtf ? sharedControl.mtf.macroFilterMode : 'BALANCED';
+    var macroEnabled = !(sharedControl && sharedControl.mtf && sharedControl.mtf.enabled === false);
+    var macroBiasOpposes = function (snapshot) { return snapshot && snapshot.bias !== 'UNAVAILABLE' && snapshot.bias !== 'NEUTRAL' && snapshot.bias !== 'LONG'; };
+    var macroBlock = macroEnabled && macroMode === 'STRICT'
+      ? [macroPrimary, macroSecondary, macroConfirmation].some(function (x) { return x.bias !== 'LONG'; })
+      : (macroEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroPrimary) && macroBiasOpposes(macroSecondary));
+    if (sharedControl && sharedControl.strategy && sharedControl.strategy.sideMode === 'SHORT_ONLY') {
+      candleShieldVeto = candleShieldVeto || 'Desk em SHORT_ONLY: Super Painel atual é um scanner LONG';
+    }
+    if (macroBlock && !candleShieldVeto) candleShieldVeto = macroMode === 'STRICT'
+      ? 'Macro MTF rigoroso: ' + macroPrimary.timeframe + '/' + macroSecondary.timeframe + '/' + macroConfirmation.timeframe + ' não estão alinhados para LONG'
+      : 'Macro MTF: ' + macroPrimary.timeframe + ' e ' + macroSecondary.timeframe + ' em tendência contrária';
     if (liqSnap && liqSnap.ok && liqSnap.nearestAskWall && liqSnap.nearestAskWall.distPct > 0) {
       var netRoom = Math.max(0, liqSnap.nearestAskWall.distPct - 0.15), effRiskPct = (stopDist / entry) * 100 + 0.15;
       corridorRR = Number((netRoom / Math.max(0.25, effRiskPct)).toFixed(2));
@@ -979,7 +1030,8 @@
     var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && !candleShieldVeto);
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
-    var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * 0.005) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
+    var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
+    var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * riskPerTradePct / 100) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
     var qtyFmt = entry >= 100 ? Number(rawQty.toFixed(3)) : (entry >= 1 ? Number(rawQty.toFixed(2)) : Math.round(rawQty));
 
     var ltbTag = ltb4h.brokenLtb ? 'LTB 4H' : (ltb1h.brokenLtb ? 'LTB 1H' : (ltbTf.brokenLtb ? ('LTB ' + tf) : 'LTB'));
@@ -1005,7 +1057,8 @@
       isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
       accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
       lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
-      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr,
+      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
+      macro: { enabled: macroEnabled, mode: macroMode, primary: macroPrimary, secondary: macroSecondary, confirmation: macroConfirmation, entryTf: tf, layers: layers, veto: Boolean(macroBlock) },
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
@@ -1080,10 +1133,15 @@
   function dispatchToPaperBot(auditedItem, isManual) {
     if (!auditedItem || !auditedItem.plan) return;
     var p = auditedItem.plan, alphaTag = auditedItem.isBinanceAlpha ? ' · 🟡ALPHA' : '';
+    var control = root && root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null;
+    var risk = control && control.risk || {};
+    var selectedLev = Number(risk.maxLeverage || 10);
+    if (risk.leverageMode !== 'FIXED' && Number(p.leverage) > 0) selectedLev = Math.min(selectedLev, Number(p.leverage));
     var orderPayload = {
       symbol: auditedItem.symbol, tf: auditedItem.tf, side: 'LONG', entry: p.entry, stop: p.stop,
       liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target,
-      leverage: 10, stopMode: 'STRUCTURAL', beTriggerPct: 12, qty: p.qty, oiTrend: auditedItem.oiEff,
+      leverage: selectedLev, stopMode: risk.stopMode || 'STRUCTURAL', beTriggerPct: Number(risk.beTriggerRoePct ?? 8),
+      atrPct: Number(auditedItem.atrPct || 0), maxStopPct: Number(risk.maxStopPct || 3),
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),
       strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.accumLabel + alphaTag + ')',
       signalAudit: {
@@ -1099,7 +1157,7 @@
           oiTrend: auditedItem.oiEff ?? null, oi4h: auditedItem.oiTr4h ?? null,
           expBtc5m: auditedItem.eb5 ?? null, lsrTrend5m: auditedItem.lsrTr5 ?? null,
           tradesPerMinute: auditedItem.trMin1 ?? null, hftRatio: auditedItem.tpsRatio ?? null,
-          takerRatio: auditedItem.closedTaker ?? null, rsi5m: auditedItem.rsi5 ?? null,
+          atrPct: auditedItem.atrPct ?? null, takerRatio: auditedItem.closedTaker ?? null, rsi5m: auditedItem.rsi5 ?? null,
           rsi15m: auditedItem.rsi15 ?? null, distanceEma29Pct: auditedItem.distEma29Pct ?? null,
           distanceBaseAtr: auditedItem.effDistBaseAtr ?? null, ltbBroken: Boolean(auditedItem.ltbBroken)
         },

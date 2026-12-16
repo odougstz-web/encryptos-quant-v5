@@ -46,12 +46,15 @@
     return s || 'BTCUSDT';
   }
 
-  function calcIndicativeQty(plan, equity = 10000) {
+  function calcIndicativeQty(plan, equity = 10000, sharedControl) {
     if (!plan || !Number.isFinite(plan.entry) || !Number.isFinite(plan.stop) || plan.entry <= 0) return 0;
+    const risk = sharedControl?.risk || {};
     const unitRisk = Math.abs(plan.entry - plan.stop) + plan.entry * FEE_SLIP_FRAC;
     if (unitRisk <= 0) return 0;
-    const rawQty = (equity * RISK_PER_TRADE_FRAC) / unitRisk;
-    const maxQty = (equity * MAX_LEV_CAP) / plan.entry;
+    const riskFrac = (Number(risk.riskPerTradePct) || (RISK_PER_TRADE_FRAC * 100)) / 100;
+    const maxLeverage = Number(risk.maxLeverage || MAX_LEV_CAP);
+    const rawQty = (equity * riskFrac) / unitRisk;
+    const maxQty = (equity * maxLeverage) / plan.entry;
     const qty = Math.min(rawQty, maxQty);
     return plan.entry >= 100 ? Number(qty.toFixed(3)) : plan.entry >= 1 ? Number(qty.toFixed(2)) : Math.round(qty);
   }
@@ -311,7 +314,9 @@
       this._notifyUi();
 
       const foundSignals = [];
-      const fallbackTf = this.cfg.tf || '15m';
+      const sharedControl = root.EncryptosEngineControl?.getConfig?.() || null;
+      const sharedRisk = sharedControl?.risk || {};
+      const fallbackTf = sharedControl?.mtf?.entryTf || this.cfg.tf || '15m';
       const lim = Number(this.cfg.candleLimit) || 240;
       const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
 
@@ -335,11 +340,15 @@
 
           // Consulta o Timeframe Campeão e Estratégia aprendida especificamente para esta moeda!
           const learnedProf = useLearned ? learner.getApprovedProfile(sym) : null;
-          let coinTf = learnedProf?.bestTf || fallbackTf;
+          const timeframeLayers = root.EncryptosEngineControl
+            ? root.EncryptosEngineControl.resolveTimeframes(fallbackTf, learnedProf?.bestTf || null, sharedControl)
+            : null;
+          let coinTf = timeframeLayers?.entryTf || learnedProf?.bestTf || fallbackTf;
 
           // Proteção extra: nunca roda 1m às cegas em moeda não aprovada explicitamente para 1m!
-          if (coinTf === '1m' && (!learnedProf || learnedProf.bestTf !== '1m')) {
-            coinTf = '5m';
+          if (coinTf === '1m' && (!learnedProf || learnedProf.bestTf !== '1m')) coinTf = '5m';
+          if (sharedControl?.mtf?.enabled && root.EncryptosFractalEngine?.prefetchHtfContext) {
+            await root.EncryptosFractalEngine.prefetchHtfContext(sym);
           }
 
           const derivPeriod = periodMap[coinTf] || '15m';
@@ -383,6 +392,14 @@
               eassetsSnapshot: bridge?.getRawAsset?.(sym) || null,
               timelineRows: bridge?.getTimelineRows?.(sym) || null,
               savedDnaSpecs: coinDnaList,
+              config: {
+                leverage: Number(sharedRisk.maxLeverage || sharedRisk.leverage || 10),
+                stopMode: sharedRisk.stopMode || 'STRUCTURAL',
+                stopFixedPct: Number(sharedRisk.fixedStopPct || 3),
+                stopAtrMult: Number(sharedRisk.atrStopMult || 1.5),
+                beTriggerPct: Number(sharedRisk.beTriggerRoePct ?? 8),
+                totalCostPct: FEE_SLIP_FRAC
+              },
               forceStrategyId: (!panelMaster && learnedProf) ? (learnedProf.dnaSpec?.id || learnedProf.rawStrategyId) : undefined,
               usePanelMaster: Boolean(panelMaster)
             });
@@ -425,7 +442,7 @@
           }
 
           const equityRef = Number(bridge?.getEquity?.()) || 10000;
-          const indicativeQty = calcIndicativeQty(plan, equityRef);
+          const indicativeQty = calcIndicativeQty(plan, equityRef, { risk: Object.assign({}, sharedRisk, { riskPerTradePct: Number(sharedRisk.riskPerTradePct) || 0.5 }) });
 
           this.lastTriggeredMap.set(sym, Date.now());
           const signalTs = Date.now();
@@ -465,6 +482,9 @@
             signalTs,
             symbol: sym,
             tf: coinTf,
+            leverage: Number(sharedRisk.maxLeverage || sharedRisk.leverage || plan.leverage || 10),
+            stopMode: sharedRisk.stopMode || 'STRUCTURAL',
+            atrPct: Number(lastFeat?.atrPct) || (Number(lastFeat?.atr) > 0 && Number(lastFeat?.close || lastCandle.close) > 0 ? (Number(lastFeat.atr) / Number(lastFeat.close || lastCandle.close)) * 100 : undefined),
             learnedProfileUsed: Boolean(learnedProf),
             learnedConfidence: learnedProf?.confidence || null,
             signatureMatched: sigAlign.matched,

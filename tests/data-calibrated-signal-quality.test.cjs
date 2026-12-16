@@ -26,7 +26,10 @@ test('Cloud Telegram uses a fresh approved profile only to choose a 5m/15m trigg
   assert.match(source, /Number\(learnedStats\.totalExec \|\| 0\) >= 20/);
   assert.match(source, /Number\(learnedStats\.oosNetPct \|\| 0\) > 0/);
   assert.match(source, /const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence \? learnedTf : null/);
-  assert.match(source, /const tf = profileTimeframe === '5m' \? '5m' : '15m'/);
+  assert.match(source, /EngineControlConfig\.resolveTimeframes\(cfg\.engineControl\?\.mtf\?\.entryTf \|\| cfg\.engineTf, profileTimeframe, cfg\.engineControl\)/);
+  assert.match(source, /const tf = cfg\.mtfEnabled \? layers\.entryTf/);
+  assert.match(source, /macroTfList = \[\.\.\.new Set\(\[layers\.macroPrimaryTf, layers\.macroSecondaryTf, layers\.confirmationTf\]\)\]/);
+  assert.match(source, /macroVeto/);
   assert.match(source, /btcCandlesForTf/);
 });
 
