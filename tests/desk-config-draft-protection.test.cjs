@@ -12,9 +12,9 @@ test('Desk preserves unsaved configuration drafts during Firebase refresh', () =
   assert.match(html, /if\(ok\)closeCfg\(\)/);
 });
 
-test('Desk does not present the Paper Bot position cap as active in test mode', () => {
+test('Desk presents the shared Paper Bot position cap as an editable operational control', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'desk.html'), 'utf8');
-  assert.match(html, /id="cMaxO"[^>]*disabled/);
-  assert.match(html, /o motor Paper Bot ignora o limite configurado/);
-  assert.match(html, /PAPER_TEST_UNLIMITED_ENTRIES/);
+  assert.match(html, /id="cMaxO" type="number"/);
+  assert.doesNotMatch(html, /id="cMaxO"[^>]*disabled/);
+  assert.match(html, /Limite compartilhado entre Paper Bot e Telegram Cloud/);
 });
