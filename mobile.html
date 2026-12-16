@@ -1543,7 +1543,15 @@
       var initChoice = fromQuery || fromSaved || { tab: 'radar', sub: null };
       if (initChoice.sub) state.labSubTab = initChoice.sub;
 
-      openMasterTab(initChoice.tab, null);
+      // Preserve direct chart deep links when Safari is routed through this native mobile shell.
+      var initialFrameUrl = null;
+      if (initChoice.tab === 'chart' && (urlParams.has('symbol') || urlParams.has('tf'))) {
+        var chartParams = new URLSearchParams(urlParams);
+        chartParams.delete('tab');
+        chartParams.delete('_m');
+        initialFrameUrl = './chart.html?' + chartParams.toString();
+      }
+      openMasterTab(initChoice.tab, initialFrameUrl);
       startZeroMsBtcSocket();
       refreshCloudTelemetry();
       setInterval(refreshCloudTelemetry, 18000);
