@@ -195,12 +195,12 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
     entry: 100,
     stop: 98.5,
     leverage: 8,
-    score: 90,
+    score: 60,
     oiTrend: 4,
-    mlProb: 60,
+    mlProb: 20,
     phase: 'F3',
-    stats: { totalExec: 20, oosNetPct: 4 },
-    signalMetrics: { takerRatio: 1.35, distEma29Pct: 1.2 }
+    stats: { totalExec: 2, oosNetPct: -4 },
+    signalMetrics: { takerRatio: 1.35, distEma29Pct: 5.0 }
   };
 
   const unknown = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
@@ -238,8 +238,22 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   assert.equal(cfg.minScoreLong, 80);
   assert.equal(cfg.mtfConfig.entryTf, '5m');
 
-  const opened = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
-  assert.equal(opened.ok, true, opened.reason || 'Paper Bot should accept the order under the Desk-approved parameters.');
+  const e3 = Object.assign({}, order, { strategyName: 'E3 · Nova Oportunidade' });
+  const e3Blocked = bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
+  assert.equal(e3Blocked.ok, false);
+  assert.match(e3Blocked.reason, /Amostra de backtest insuficiente/);
+
+  const e1Root = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
+  const opened = bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
+  assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
+});
+
+test('Desk UI writes the same configurable backtest sample threshold consumed by Telegram and Paper Bot', () => {
+  const source = fs.readFileSync(path.join(root, 'desk.html'), 'utf8');
+  assert.match(source, /id="cMinBtTrades"/);
+  assert.match(source, /minBacktestTrades=Math\.max\(1,Math\.round\(\+S\.cfg\.minBacktestTrades\|\|20\)\)/);
+  assert.match(source, /rawControl\.strategy\.minBacktestTrades=/);
+  assert.doesNotMatch(source, /st\.totalExec>=2/);
 });
 
 test('Engine Control emits and persists the Desk operational state alongside shared strategy config', () => {
