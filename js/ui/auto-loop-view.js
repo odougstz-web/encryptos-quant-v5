@@ -3,9 +3,25 @@
   root.EncryptosParts = root.EncryptosParts || {};
   root.EncryptosParts.terminalLoop = function (__eqDeps) {
 
-function renderAutoLoopStatusUI(summary) {
+function publishAutoLoopRuntimeStatus(summary) {
+      const s = summary || __eqDeps.autoLoopCtrl?.getStateSummary?.();
+      const statusApi = window.EncryptosEngineRuntimeStatus;
+      if (!s || !statusApi || typeof statusApi.publish !== 'function') return;
+      statusApi.publish('autoLoop', {
+        enabled: s.enabled === true,
+        runningCycle: s.runningCycle === true,
+        cycleCount: Number(s.cycleCount) || 0,
+        lastRunTs: Number(s.lastRunTs) || 0,
+        lastEvaluatedCount: Number(s.lastEvaluatedCount) || 0,
+        intervalSec: Number(s.intervalSec) || 180,
+        tf: String(s.tf || '15m')
+      });
+    }
+
+    function renderAutoLoopStatusUI(summary) {
       const s = summary || __eqDeps.autoLoopCtrl?.getStateSummary?.();
       if (!s) return;
+      publishAutoLoopRuntimeStatus(s);
       const badge = document.getElementById('autoLoopStatusBadge');
       const btn = document.getElementById('btnToggleAutoLoop');
       const meta = document.getElementById('autoLoopMetaText');
@@ -97,6 +113,11 @@ function initAutoLoopBridge() {
       if (selInt) selInt.value = String(__eqDeps.autoLoopCtrl.cfg.intervalSec || 180);
       if (selTf) selTf.value = String(__eqDeps.autoLoopCtrl.cfg.tf || '5m');
       (0, __eqDeps.renderAutoLoopStatusUI)(__eqDeps.autoLoopCtrl.getStateSummary());
+      if (!__eqDeps.engineRuntimeStatusTimerId && window.EncryptosEngineRuntimeStatus?.publish) {
+        const publishHeartbeat = () => publishAutoLoopRuntimeStatus(__eqDeps.autoLoopCtrl?.getStateSummary?.());
+        publishHeartbeat();
+        __eqDeps.engineRuntimeStatusTimerId = window.setInterval(publishHeartbeat, 15000);
+      }
       if (__eqDeps.autoLoopCtrl.cfg.enabled) __eqDeps.autoLoopCtrl.startTimer();
     }
 
