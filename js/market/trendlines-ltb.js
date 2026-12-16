@@ -29,6 +29,8 @@
   var ROUNDTRIP_COST = 0.0015; // 0,10% Taker ida/volta + 0,05% slippage
   var STYLE_ID = 'eq-trendlines-ltb-style-v1';
   var LS_PREFS_KEY = 'eq5_ltb_prefs_v1';
+  var MOBILE_PRESET_KEY = 'eq5_ltb_mobile_clean_v1';
+  var IS_COMPACT_MOBILE = !!(root && typeof root.matchMedia === 'function' && root.matchMedia('(max-width: 767px)').matches);
   var LS_LINES_KEY = 'eq5_custom_trendlines_v1';
   var KLINE_TTL_MS = 30000;
 
@@ -729,8 +731,8 @@
   var ui = {
     mounted: false,
     tool: 'move', // 'move' | 'line' | 'ruler'
-    showEmas294699: true,
-    showAutoLines: true,
+    showEmas294699: !IS_COMPACT_MOBILE,
+    showAutoLines: !IS_COMPACT_MOBILE,
     showResSup24: false,
     showAll5MtfBars: false,
     expMode: 'BTC', // 'BTC' | 'USD'
@@ -776,6 +778,12 @@
       if (typeof p.showAutoLines === 'boolean') ui.showAutoLines = p.showAutoLines;
       if (typeof p.showResSup24 === 'boolean') ui.showResSup24 = p.showResSup24;
       if (typeof p.showAll5MtfBars === 'boolean') ui.showAll5MtfBars = p.showAll5MtfBars;
+    }
+    if (IS_COMPACT_MOBILE && safeLsGet(MOBILE_PRESET_KEY, false) !== true) {
+      ui.showEmas294699 = false;
+      ui.showAutoLines = false;
+      saveUiPrefs();
+      safeLsSet(MOBILE_PRESET_KEY, true);
     }
     var savedLines = safeLsGet(LS_LINES_KEY, null);
     if (savedLines && typeof savedLines === 'object') ui.customLines = savedLines;

@@ -143,3 +143,29 @@ test('WebSocket only reports LIVE after a real packet and marks stale data after
   assert.match(live, /'stale', 'DADOS ANTIGOS'/);
   assert.match(live, /'offline', 'OFFLINE'/);
 });
+
+
+test('mobile chart defaults to a clean canvas while advanced layers remain opt-in', () => {
+  const app = read('js/ui/chart-app.js');
+  const events = read('js/ui/chart-events-2.js');
+  const bubbles = read('js/ui/chart-liquidity-bubbles.js');
+  const neural = read('js/ml/neural-pattern-vault.js');
+  const trendlines = read('js/market/trendlines-ltb.js');
+  const unified = read('js/ui/unified-header.js');
+  const markers = read('js/ui/chart-markers.js');
+
+  for (const key of ['showFlip1m', 'showLiquidity', 'showEma', 'showFlow', 'glueToCandles']) {
+    assert.match(app, new RegExp("mobileVisualPref\\('" + key + "', false, true\\)"));
+  }
+  assert.match(events, /persistMobileChartPrefs/);
+  assert.match(app, /function syncChartLayerButtons\(\)/);
+  assert.match(events, /syncChartLayerButtons/);
+  assert.match(bubbles, /showBubbles: !IS_COMPACT_MOBILE, showPools: !IS_COMPACT_MOBILE/);
+  assert.match(bubbles, /MOBILE_PRESET_KEY/);
+  assert.match(neural, /mode: IS_COMPACT_MOBILE \? 'OFF' : 'SIGNALS'/);
+  assert.match(trendlines, /ui\.showEmas294699 = false/);
+  assert.match(trendlines, /ui\.showAutoLines = false/);
+  assert.match(unified, /#eq-ltb-top-toolbar/);
+  assert.match(unified, /body\.eq-draw-tools-on #eq-ltb-top-toolbar/);
+  assert.match(markers, /\(!isCompactMobile \|\| __eqDeps\.STATE\.showWyckoff\)/);
+});
