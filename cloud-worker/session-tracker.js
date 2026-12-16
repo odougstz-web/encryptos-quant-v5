@@ -15,6 +15,8 @@
  */
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { encodeSessionVec16 } = require('../js/ml/feature-vec16.js');
 
 function createSessionTracker({
@@ -27,8 +29,26 @@ function createSessionTracker({
   SKIP_META_KEYS,
   MATRIX_COLS,
   LEGACY_COINS_CAP,
-  updateTop3TrackerAndMl
+  updateTop3TrackerAndMl,
+  snapshotPath
 }) {
+  const localSnapshotPath = String(
+    snapshotPath || process.env.ENCRYPTOS_LOCAL_SNAPSHOT || '/tmp/eassets_standardized_latest.json'
+  ).trim();
+
+  function publishLocalSnapshot(payload) {
+    if (!localSnapshotPath) return;
+    const tempPath = `${localSnapshotPath}.${process.pid || 'collector'}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(localSnapshotPath), { recursive: true });
+      fs.writeFileSync(tempPath, JSON.stringify(payload), 'utf8');
+      fs.renameSync(tempPath, localSnapshotPath);
+    } catch (error) {
+      try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) {}
+      log('IPC-WARN', `Não foi possível atualizar snapshot local do notificador: ${error.message}`);
+    }
+  }
+
   async function loadInitialSessionsState() {
     const base = { startedAt: Date.now(), ticks: 0, lastSaveTs: 0, bySym: {} };
     const saved = await fbRequest('sessions_tracker', 'GET');
@@ -351,6 +371,10 @@ function createSessionTracker({
     await saveSessionsState(sessionsState, false);
 
     if (savedOk) {
+      // The Telegram worker shares this runner and already supports this local IPC
+      // fallback. Keep its snapshot atomic and fresh so it need not download the
+      // entire matrix from Firebase on every 20s strategy cycle.
+      publishLocalSnapshot(payload);
       const kb = (JSON.stringify(payload).length / 1024).toFixed(1);
       log(
         'PASS-THROUGH',
