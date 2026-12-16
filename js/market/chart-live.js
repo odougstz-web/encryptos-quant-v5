@@ -177,7 +177,7 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
       }
       __eqDeps.STATE.wsIsSpot = isSpotOnly;
       setKlineConnectionStatus('connecting', 'CONECTANDO', `Conectando ao WebSocket Binance para ${sym} ${tf.toUpperCase()}.`);
-      const baseWs = isSpotOnly ? 'wss://stream.binance.com:9443/ws' : 'wss://fstream.binance.com/ws';
+      const baseWs = isSpotOnly ? 'wss://stream.binance.com:9443/ws' : 'wss://fstream.binance.com/market/ws';
       try {
         const ws = new WebSocket(`${baseWs}/${sym.toLowerCase()}@kline_${tf}`);
         __eqDeps.STATE.ws = ws;
