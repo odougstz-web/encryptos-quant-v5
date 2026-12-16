@@ -2865,6 +2865,12 @@
     weightedCosineSimilarity: weightedCosineSimilarity,
     rankTop10ToTop3: rankTop10ToTop3,
     prefetchHtfContext: prefetchHtfContext,
+    getCachedHtfCandles: function (symbol, timeframe) {
+      var sym = normalizeSymbol(symbol);
+      var tf = String(timeframe || '').toLowerCase();
+      var cached = STATE.htfKlinesCache[sym] && STATE.htfKlinesCache[sym][tf];
+      return cached && Array.isArray(cached.candles) ? cached.candles.slice() : [];
+    },
     runTimeframeTravelComparison: runTimeframeTravelComparison,
     stageFractalOrderToPaperBot: stageFractalOrderToPaperBot,
     installEngineHooks: installEngineHooks,
