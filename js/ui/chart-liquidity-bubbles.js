@@ -423,9 +423,10 @@
             var usd = px * qty;
             if (!Number.isFinite(usd) || usd <= 0) return;
             var isBuy = !Boolean(d.m);
-            var bucketSlot = Math.floor(Date.now() / 250);
+            var tradeTs = Number(d.T || d.E) || Date.now();
+            var bucketSlot = Math.floor(tradeTs / 250);
             var bKey = (isBuy ? 'B_' : 'S_') + bucketSlot;
-            var cur = state.aggBuckets.get(bKey) || { startTs: Date.now(), weightedPx: 0, usd: 0, isBuy: isBuy };
+            var cur = state.aggBuckets.get(bKey) || { startTs: tradeTs, weightedPx: 0, usd: 0, isBuy: isBuy };
             cur.weightedPx += px * usd;
             cur.usd += usd;
             state.aggBuckets.set(bKey, cur);
