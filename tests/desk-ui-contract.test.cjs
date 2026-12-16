@@ -227,6 +227,23 @@ test('shared runtime status helper safely publishes and reads per-engine heartbe
   assert.equal(api.publish('invalid engine!', {}), false);
 });
 
+
+test('Desk displays the published per-coin System 1 × Telegram Cloud comparison', () => {
+  for (const id of ['systemComparisonPanel', 'systemComparisonFreshness', 'systemComparisonRows', 'cmpEvaluated', 'cmpS1Triggered', 'cmpCloudVeto', 'cmpAligned', 'cmpCloudOnly']) {
+    assert.match(html, new RegExp('id="' + id + '"'));
+  }
+  assert.match(html, /SISTEMA 1 · DECISÃO/);
+  assert.match(html, /TELEGRAM CLOUD · DECISÃO/);
+  assert.match(html, /MOTIVO \/ AUDITORIA/);
+  assert.match(html, /system1Comparisons/);
+  assert.match(html, /cloudScore/);
+  assert.match(html, /cloudSide/);
+  assert.match(html, /comparisonDivergenceLabel/);
+  assert.match(html, /esc\(reason\)/);
+  assert.match(html, /não é um veto explícito/);
+  assert.match(html, /renderSystemComparison\(\)/);
+});
+
 test('inline JavaScript parses without syntax errors', () => {
   let index = 0;
   let checked = 0;

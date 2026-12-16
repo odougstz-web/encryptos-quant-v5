@@ -2931,6 +2931,11 @@ async function runCloudAlertCycle() {
       divergence: system1Comparison.divergence,
       reason: system1Comparison.cloud.reason,
       system1: system1Comparison.system1,
+      cloudSide: system1Comparison.cloud.side,
+      cloudScore: candidate.score !== null && candidate.score !== undefined && Number.isFinite(Number(candidate.score)) ? Number(candidate.score) : null,
+      cloudMlProb: candidate.mlProb !== null && candidate.mlProb !== undefined && Number.isFinite(Number(candidate.mlProb)) ? Number(candidate.mlProb) : null,
+      cloudStrategyKey: candidate.strategyKey || candidate.strategyName || null,
+      timeframe: candidate.tf || cfg.engineTf,
       comparison: system1Comparison
     });
     const updateCycleComparison = (cloudStatus, cloudReason, telegramStatus = null) => {
@@ -2947,6 +2952,7 @@ async function runCloudAlertCycle() {
         cloudStatus: updatedComparison.cloud.status,
         divergence: updatedComparison.divergence,
         reason: updatedComparison.cloud.reason,
+        cloudSide: updatedComparison.cloud.side,
         comparison: updatedComparison
       });
       if (telegramStatus) latest.telegramStatus = telegramStatus;
