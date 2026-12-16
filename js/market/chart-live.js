@@ -226,6 +226,20 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
 
 async function loadAllData() {
       const seq = ++__eqDeps.STATE.loadSeq;
+      // Close the previous symbol/timeframe feed immediately: an old socket must never
+      // write ticks into the new chart while its REST snapshot is still loading.
+      if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
+      if (klineReconnectTimer) { clearTimeout(klineReconnectTimer); klineReconnectTimer = null; }
+      if (__eqDeps.STATE.ws) {
+        const previousWs = __eqDeps.STATE.ws;
+        __eqDeps.STATE.ws = null;
+        try { previousWs.close(); } catch (_) {}
+      }
+      if (__eqDeps.PERF.wsRaf) {
+        cancelAnimationFrame(__eqDeps.PERF.wsRaf);
+        __eqDeps.PERF.wsRaf = 0;
+      }
+      __eqDeps.PERF.wsPendingBar = null;
       if (derivativesRefreshTimer) { clearInterval(derivativesRefreshTimer); derivativesRefreshTimer = null; }
       derivativesBusy = false;
       if (__eqDeps.STATE.abortCtrl) { try { __eqDeps.STATE.abortCtrl.abort(); } catch (_) {} }
