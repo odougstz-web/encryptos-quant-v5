@@ -411,6 +411,52 @@
     } catch (error) { return { ok: false, reason: String(error && error.message || error) }; }
   }
 
+  async function publishSyncAck(engine, sourceConfig, details) {
+    var name = String(engine || '').trim();
+    if (name !== 'paperBot') return { ok: false, reason: 'engine_not_supported' };
+    if (typeof root === 'undefined' || typeof root.fetch !== 'function') return { ok: false, reason: 'fetch_indisponivel' };
+
+    var cloud = root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getConfig === 'function'
+      ? root.EncryptosCloudSync.getConfig() : {};
+    var url = String(cloud.dbUrl || cloud.url || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\\/+$/, '');
+    var secret = String(cloud.authSecret || cloud.secret || cloud.auth || '').trim();
+    if (!/^https:\\/\\/[a-z0-9.-]+(firebaseio\\.com|firebasedatabase\\.app)$/i.test(url)) {
+      return { ok: false, reason: 'firebase_url_invalida' };
+    }
+
+    var source = sourceConfig && typeof sourceConfig === 'object' ? sourceConfig : {};
+    var info = details && typeof details === 'object' ? details : {};
+    var now = Date.now();
+    var ack = {
+      engine: name,
+      consumer: String(info.consumer || 'js/core/paperbot-telegram-live.js'),
+      sourceNode: 'telegram_cloud_config',
+      sourceRevision: String(source.configRevision || ''),
+      sourceRevisionAt: Number(source.configRevisionAt || source.updatedFromDeskAt || source.updatedAt || 0),
+      sourceUpdatedAt: Number(source.updatedAt || source.updatedFromDeskAt || 0),
+      engineControlUpdatedAt: Number(source.engineControl && source.engineControl.updatedAt || current.updatedAt || 0),
+      status: String(info.status || (source.configRevision ? 'APPLIED' : 'APPLIED_LEGACY')),
+      operationalConfirmed: info.operationalConfirmed === true,
+      operationalEnabled: typeof info.operationalEnabled === 'boolean' ? info.operationalEnabled : null,
+      receivedAt: Number(info.receivedAt || now),
+      appliedAt: now,
+      updatedAt: now
+    };
+
+    var auth = secret ? '?auth=' + encodeURIComponent(secret) : '';
+    try {
+      var response = await root.fetch(url + '/encryptos_v5/engine_config_sync_status/' + name + '.json' + auth, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(ack)
+      });
+      if (!response.ok) return { ok: false, reason: 'http_' + response.status, status: response.status };
+      return { ok: true, ack: ack };
+    } catch (error) {
+      return { ok: false, reason: String(error && error.message || error) };
+    }
+  }
+
   return {
     VERSION: VERSION,
     STORAGE_KEY: STORAGE_KEY,
@@ -424,6 +470,7 @@
     getOperationalState: function () { return operationalState ? copy(operationalState) : null; },
     setConfig: setConfig,
     applyRemote: applyRemote,
-    refreshRemote: refreshRemote
+    refreshRemote: refreshRemote,
+    publishSyncAck: publishSyncAck
   };
 });
