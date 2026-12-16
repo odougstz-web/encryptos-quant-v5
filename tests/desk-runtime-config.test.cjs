@@ -92,6 +92,23 @@ test('Desk Median20 requires price above the median plus one of the configured f
   assert.equal(belowMedian.ok, false);
 });
 
+
+test('Desk sends both hard filters through the shared Engine Control contract and versions saved settings', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'desk.html'), 'utf8');
+  const engine = fs.readFileSync(path.join(__dirname, '..', 'js/core/engine-control-config.js'), 'utf8');
+  const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
+
+  assert.match(html, /deskControlSchemaVersion:2/);
+  assert.match(html, /rawControl\.strategy\.requireLtbBreak=\$id\('cReqLtb'\)\.checked/);
+  assert.match(html, /rawControl\.strategy\.requireMedian20=\$id\('cReqMed'\)\.checked/);
+  assert.match(engine, /requireLtbBreak: c\.strategy\.requireLtbBreak/);
+  assert.match(engine, /requireMedian20: c\.strategy\.requireMedian20/);
+  assert.match(paper, /cfg\.requireLtbBreak = strategy\.requireLtbBreak === true/);
+  assert.match(paper, /cfg\.requireMedian20 = strategy\.requireMedian20 !== false/);
+});
+
 test('Cloud audit runs the same F1-F6 5m metrics and records the two hard Desk filters', () => {
   const source = require('node:fs').readFileSync(
     require('node:path').join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'),
