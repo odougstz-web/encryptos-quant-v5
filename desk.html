@@ -989,7 +989,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
     queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
-    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, hudT:null, tstT:null
+    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, stdLastAttemptAt:0, hudT:null, tstT:null
   };
 
   function $id(i){ return document.getElementById(i); }
@@ -2406,13 +2406,21 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     setCloudUiState('connecting');
     try{
       var prevH=Array.isArray(S.botSt?.history)?S.botSt.history.length:0;
-      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest','collector_heartbeat','engine_config_sync_status'].map(fbGetStatus));
-      var okCount=pulls.slice(0,4).filter(function(x){return x.ok;}).length;
-      S.collectorHeartbeat=pulls[4]&&pulls[4].ok&&pulls[4].data&&typeof pulls[4].data==='object'?pulls[4].data:null;
-      S.configSyncAcks=pulls[5]&&pulls[5].ok&&pulls[5].data&&typeof pulls[5].data==='object'?pulls[5].data:null;
+      // O lote completo de moedas é grande; atualize-o no máximo uma vez por minuto.
+      // Os nós pequenos de controle/status continuam sincronizados em cada ciclo do Desk.
+      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','collector_heartbeat','engine_config_sync_status'].map(fbGetStatus));
+      var shouldPullStandardized=!S.stdLastAttemptAt||(Date.now()-S.stdLastAttemptAt>=60000);
+      var standardizedPull={ok:true,data:null,skipped:true};
+      if(shouldPullStandardized){
+        S.stdLastAttemptAt=Date.now();
+        standardizedPull=await fbGetStatus('standardized_latest');
+      }
+      var okCount=pulls.slice(0,3).filter(function(x){return x.ok;}).length+(standardizedPull.ok?1:0);
+      S.collectorHeartbeat=pulls[3]&&pulls[3].ok&&pulls[3].data&&typeof pulls[3].data==='object'?pulls[3].data:null;
+      S.configSyncAcks=pulls[4]&&pulls[4].ok&&pulls[4].data&&typeof pulls[4].data==='object'?pulls[4].data:null;
       if(okCount===4)S.cloudLastSyncAt=Date.now();
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
-      var r=pulls.map(function(x){return x.data;});
+      var r=[pulls[0],pulls[1],pulls[2],standardizedPull,pulls[3],pulls[4]].map(function(x){return x.data;});
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
       if(r[1]&&typeof r[1]==='object'){
         S.firebaseConfigReadAt=Date.now();
@@ -2625,7 +2633,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       addLog('COVER',S.sym,'10x · Parcial+Surf','+$'+g.toFixed(2),true); renderEquity();
     }
   },1000);
-  setInterval(function(){if(!document.hidden)syncCloud(false);},14000);
+  function isDeskFrameActive(){
+    if(document.hidden)return false;
+    try{
+      var frame=window.frameElement;
+      if(frame&&frame.classList&&frame.classList.contains('view-frame'))return frame.classList.contains('is-active');
+    }catch(e){}
+    return true;
+  }
+  setInterval(function(){if(isDeskFrameActive())syncCloud(false);},14000);
 
   /* Boot: inicia direto em Altcoin (C3 ou SOLUSDT), NUNCA em BTC/ETH! */
   loadPrefs(); applyMode(); renderRunMode(); renderBotTogglePill(); startLiqWs(); renderNode();
