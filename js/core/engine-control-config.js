@@ -426,6 +426,21 @@
 
     var source = sourceConfig && typeof sourceConfig === 'object' ? sourceConfig : {};
     var info = details && typeof details === 'object' ? details : {};
+    var risk = current.risk || {};
+    var strategy = current.strategy || {};
+    var mtf = current.mtf || {};
+    var configSnapshot = {
+      leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
+      maxLeverage: Number(risk.maxLeverage || risk.leverage || 0),
+      riskPerTradePct: Number(risk.riskPerTradePct || 0),
+      stopMode: String(risk.stopMode || 'STRUCTURAL'),
+      fixedStopPct: Number(risk.fixedStopPct || 0),
+      atrStopMult: Number(risk.atrStopMult || 0),
+      entryTf: String(mtf.entryTf || '5m'),
+      sideMode: String(strategy.sideMode || 'BOTH'),
+      minScoreLong: Number(strategy.minScoreLong || 0),
+      minScoreShort: Number(strategy.minScoreShort || 0)
+    };
     var now = Date.now();
     var ack = {
       engine: name,
@@ -436,6 +451,7 @@
       sourceUpdatedAt: Number(source.updatedAt || source.updatedFromDeskAt || 0),
       engineControlUpdatedAt: Number(source.engineControl && source.engineControl.updatedAt || current.updatedAt || 0),
       status: String(info.status || (source.configRevision ? 'APPLIED' : 'APPLIED_LEGACY')),
+      configSnapshot: configSnapshot,
       operationalConfirmed: info.operationalConfirmed === true,
       operationalEnabled: typeof info.operationalEnabled === 'boolean' ? info.operationalEnabled : null,
       receivedAt: Number(info.receivedAt || now),
