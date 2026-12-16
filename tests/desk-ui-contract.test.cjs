@@ -124,7 +124,7 @@ test('Paper test mode exposes unlimited open positions consistently across Desk 
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
 
   assert.match(html, /maxOpenPositions:0/);
-  assert.match(html, /Máximo de posições acompanhadas \(0 = ilimitado no teste\)/);
+  assert.match(html, /Limite de posições do Paper Bot/);
   assert.match(html, /maxOpenPositions:Math\.max\(0,Math\.round\(Number\(\$id\('cMaxO'\)\.value\)\|\|0\)\)/);
   assert.match(paper, /const PAPER_TEST_UNLIMITED_ENTRIES = true/);
   assert.match(paper, /maxOpen > 0 && sharedOpenCount >= maxOpen/);
