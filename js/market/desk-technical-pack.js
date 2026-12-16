@@ -83,7 +83,7 @@
       var poolMap = new Map();
       top.concat(pivots.slice(-16)).forEach(function (point) { poolMap.set(point.idx, point); });
       var pool = Array.from(poolMap.values()).sort(function (a, b) { return a.idx - b.idx; });
-      var bestActive = null, activeScoreBest = -1e9, bestBroken = null, brokenScore = -1e9;
+      var bestActive = null, activeScoreBest = -1e9, bestBroken = null, bestBrokenScore = -1e9;
 
       for (var a = 0; a < pool.length - 1; a++) {
         for (var b = a + 1; b < pool.length; b++) {
