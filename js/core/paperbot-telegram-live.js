@@ -97,15 +97,34 @@
     if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
     if (Number.isFinite(Number(risk.maxDailyDdPct))) cfg.maxDailyDdPct = Number(risk.maxDailyDdPct);
     cfg.engineControlUpdatedAt = Number(control.updatedAt || Date.now());
+    // Desk is the operational source of truth for the shared Paper Bot switch.
+    // Cloud config may wrap the normalized engine contract in engineControl.
+    const remoteEnabled = raw && typeof raw === 'object'
+      ? (typeof raw.paused === 'boolean' ? !raw.paused
+        : (typeof raw.enabled === 'boolean' ? raw.enabled
+          : (typeof raw.botActive === 'boolean' ? raw.botActive : null)))
+      : null;
+    if (remoteEnabled !== null) {
+      cfg.enabled = remoteEnabled;
+      cfg.deskOperationalSyncAt = Date.now();
+    }
     saveAll();
-    return { ok: true, config: control };
+    return { ok: true, enabled: cfg.enabled, config: control };
+  }
+
+  function setEnabled(enabled, source) {
+    cfg.enabled = Boolean(enabled);
+    cfg.operationalControlSource = String(source || 'api');
+    cfg.operationalControlUpdatedAt = Date.now();
+    saveAll();
+    return { ok: true, enabled: cfg.enabled };
   }
 
   async function refreshOperationalConfig() {
     const api = root.EncryptosEngineControl;
     if (!api || typeof api.refreshRemote !== 'function') return { ok: false, reason: 'shared_config_unavailable' };
     const result = await api.refreshRemote();
-    if (result && result.ok) applyOperationalConfig(result.config);
+    if (result && result.ok) applyOperationalConfig(result.remote || result.config);
     return result;
   }
 
@@ -1071,6 +1090,14 @@
     root.addEventListener('eq5:engine-control-changed', (ev) => {
       if (ev?.detail?.config) applyOperationalConfig(ev.detail.config);
     });
+    root.addEventListener('storage', (ev) => {
+      if (ev && ev.key === 'eq5_engine_control_config_v1' && ev.newValue) {
+        try {
+          const shared = JSON.parse(ev.newValue);
+          applyOperationalConfig({ engineControl: shared });
+        } catch (_) {}
+      }
+    });
     refreshOperationalConfig();
     setInterval(refreshOperationalConfig, 30000);
     root.addEventListener('eq94:eassets-data', (ev) => {
@@ -1139,6 +1166,7 @@
     getConfig: () => Object.assign({}, cfg),
     applyOperationalConfig,
     refreshOperationalConfig,
+    setEnabled,
     openPositionDossier,
     getState: () => runtime,
     resetDailyCounters
