@@ -989,7 +989,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
     queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
-    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, stdLastAttemptAt:0, hudT:null, tstT:null
+    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, stdLastAttemptAt:0, stdLastOk:false, hudT:null, tstT:null
   };
 
   function $id(i){ return document.getElementById(i); }
@@ -2414,8 +2414,9 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       if(shouldPullStandardized){
         S.stdLastAttemptAt=Date.now();
         standardizedPull=await fbGetStatus('standardized_latest');
+        S.stdLastOk=standardizedPull.ok===true;
       }
-      var okCount=pulls.slice(0,3).filter(function(x){return x.ok;}).length+(standardizedPull.ok?1:0);
+      var okCount=pulls.slice(0,3).filter(function(x){return x.ok;}).length+(S.stdLastOk?1:0);
       S.collectorHeartbeat=pulls[3]&&pulls[3].ok&&pulls[3].data&&typeof pulls[3].data==='object'?pulls[3].data:null;
       S.configSyncAcks=pulls[4]&&pulls[4].ok&&pulls[4].data&&typeof pulls[4].data==='object'?pulls[4].data:null;
       if(okCount===4)S.cloudLastSyncAt=Date.now();
