@@ -115,6 +115,28 @@
     return { ...state.cfg };
   }
 
+  // The Desk may update the shared credentials from a sibling same-origin iframe.
+  // Browser storage events reach this frame, but the in-memory config would otherwise
+  // remain stale and Paper Bot would keep authenticating with the previous secret.
+  if (root && typeof root.addEventListener === 'function') {
+    root.addEventListener('storage', function (event) {
+      if (!event || event.key !== CLOUD_CFG_KEY || !event.newValue) return;
+      try {
+        const incoming = JSON.parse(event.newValue);
+        if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return;
+        state.cfg = {
+          ...state.cfg,
+          ...incoming,
+          dbUrl: sanitizeDbUrl(incoming.dbUrl || state.cfg.dbUrl) || DEFAULT_DB_URL
+        };
+        root.dispatchEvent?.(new CustomEvent('eq:cloud-config-updated', {
+          detail: { ...state.cfg, source: 'storage' }
+        }));
+        updateBadge();
+      } catch (_) {}
+    });
+  }
+
   function isConfigured() {
     return Boolean(state.cfg.enabled && state.cfg.dbUrl && state.cfg.dbUrl.startsWith('https://'));
   }
