@@ -983,7 +983,6 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
     ? system1Pack.top5Seed
     : (Array.isArray(system1Pack?.top10) ? system1Pack.top10 : []);
   const system1Order = [];
-  const system1OnlySymbols = [];
 
   for (const seed of seeds) {
     const sym = String(seed?.symbol || '').toUpperCase();
@@ -1011,7 +1010,6 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
     system1Order.push(sym);
 
     if (!cloudSet.has(sym)) {
-      system1OnlySymbols.push(sym);
       preferredSideBySym[sym] = 'LONG';
       forcedBucketBySym[sym] = strategyKey;
     }
