@@ -442,7 +442,7 @@
           }
 
           const equityRef = Number(bridge?.getEquity?.()) || 10000;
-          const indicativeQty = calcIndicativeQty(plan, equityRef, sharedControl);
+          const indicativeQty = calcIndicativeQty(plan, equityRef, { risk: Object.assign({}, sharedRisk, { riskPerTradePct: Number(sharedRisk.riskPerTradePct) || 0.5 }) });
 
           this.lastTriggeredMap.set(sym, Date.now());
           const signalTs = Date.now();
