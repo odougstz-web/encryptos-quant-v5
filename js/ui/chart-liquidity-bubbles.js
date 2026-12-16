@@ -436,10 +436,13 @@
             flushAggregatedTradesToBubbles();
           } else if (d.e === 'forceOrder' && d.o) {
             var o = d.o;
+            var executionStatus = String(o.X || '').toUpperCase();
+            if (executionStatus && executionStatus !== 'FILLED') return;
             var lPx = parseFloat(o.ap) || parseFloat(o.p);
-            var lQty = parseFloat(o.l) || parseFloat(o.q);
+            // z is the accumulated filled quantity; l is only the last individual fill.
+            var lQty = parseFloat(o.z) || parseFloat(o.l) || parseFloat(o.q);
             var lUsd = lPx * lQty;
-            if (!Number.isFinite(lUsd) || lUsd < 500) return;
+            if (!Number.isFinite(lPx) || lPx <= 0 || !Number.isFinite(lUsd) || lUsd < 500) return;
             var shortLiq = String(o.S || '').toUpperCase() === 'BUY';
             var tfSec = getTfSeconds(getBridgeState().tf || state.tf);
             var tsMs = Number(o.T) || Date.now();
