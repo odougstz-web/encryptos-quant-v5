@@ -10,8 +10,13 @@ on:
       - 'backtest.html'
       - 'signals-db.html'
       - 'css/**'
+      - 'js/**'
+      - 'app.js'
+      - 'sync.js'
+      - 'ORGANIZACAO.md'
       - 'tests/desk-ui-contract.test.cjs'
       - 'tests/site-premium-contract.test.cjs'
+      - 'tests/dependency-graph-contract.test.cjs'
       - '.github/workflows/desk-ui-contract.yml'
   push:
     branches:
@@ -24,8 +29,13 @@ on:
       - 'backtest.html'
       - 'signals-db.html'
       - 'css/**'
+      - 'js/**'
+      - 'app.js'
+      - 'sync.js'
+      - 'ORGANIZACAO.md'
       - 'tests/desk-ui-contract.test.cjs'
       - 'tests/site-premium-contract.test.cjs'
+      - 'tests/dependency-graph-contract.test.cjs'
       - '.github/workflows/desk-ui-contract.yml'
   workflow_dispatch:
 
@@ -43,5 +53,5 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Run desk UI contract tests
-        run: node --test tests/desk-ui-contract.test.cjs tests/site-premium-contract.test.cjs
+      - name: Run UI and dependency graph contracts
+        run: node --test tests/desk-ui-contract.test.cjs tests/site-premium-contract.test.cjs tests/dependency-graph-contract.test.cjs
