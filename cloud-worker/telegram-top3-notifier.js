@@ -1869,7 +1869,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     99
   );
 
-  // Não permitir que score, E1 ou trap contornem a validação OOS.
+  // E1 só dispensa OOS quando o roteador confirma a entrada na raiz; E2/E3 usam a amostra configurada.
   const oosApproved = route.isRootEntry ||
     (stats.totalExec >= Math.max(1, cfg.minBacktestTrades) && Number(stats.oosNetPct) > 0);
 
