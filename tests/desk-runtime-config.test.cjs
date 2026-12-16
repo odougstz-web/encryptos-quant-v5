@@ -147,7 +147,7 @@ test('shared Desk technical pack executes on candle data and returns all audit s
   assert.equal(pack.ema29.length, candles.length);
   assert.equal(pack.ema46.length, candles.length);
   assert.equal(pack.med20.length, candles.length);
-  assert.equal(Number.isFinite(pack.median20?.[0]), false);
+  assert.equal(Number.isFinite(pack.med20[0]), true);
   assert.equal(Number.isFinite(pack.takerRatio), true);
   assert.ok(Object.prototype.hasOwnProperty.call(pack, 'ltb'));
   assert.ok(Object.prototype.hasOwnProperty.call(pack, 'lta'));
