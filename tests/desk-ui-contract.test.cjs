@@ -268,7 +268,7 @@ test('Desk tracks config revision delivery and each actual Firebase consumer sep
   const autoView = fs.readFileSync(path.join(__dirname, '..', 'js/ui/auto-loop-view.js'), 'utf8');
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
   assert.match(paper, /publishSyncAck\('paperBot'/);
-  assert.match(engine, /engine_config_sync_status\/\+name/);
+  assert.match(engine, /engine_config_sync_status\/\s*'\s*\+\s*name/);
   assert.match(auto, /configUpdatedAt = Date\.now\(\)/);
   assert.match(autoView, /configSource: 'localStorage'/);
   assert.match(worker, /publishConfigSyncReceipt\(\s*'telegramCloud'/);
