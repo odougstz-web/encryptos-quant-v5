@@ -911,7 +911,8 @@ async function fetchExecutedLiquidationsMultiEx(meta, refPrice, derivCtx = {}) {
             px: roundPx(refPrice),
             usd: Math.round(oiDropUsd),
             side: liqType,
-            src: 'OI_FLUSH'
+            src: 'OI_FLUSH',
+            priceType: 'OBSERVATION_PRICE_ESTIMATE'
           });
         }
       }
