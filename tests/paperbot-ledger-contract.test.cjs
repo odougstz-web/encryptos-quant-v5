@@ -82,8 +82,8 @@ test('Terminal PnL renderer refuses invalid quantity instead of displaying NaN',
   assert.ok(source.includes('initialQty <= 0'));
   assert.ok(source.includes('PnL indisponível'));
   assert.ok(source.includes('Number.isFinite(entry)'));
-  assert.ok(source.includes('const stop = p.activeStop ?? p.stop ?? p.stopPrice'));
-  assert.ok(source.includes('const surf = p.target2 ?? p.target ?? p.surfTarget ?? p.targetPrice'));
+  assert.ok(source.includes('stop: finitePaper([p.activeStop, p.stop, p.stopPrice])'));
+  assert.ok(source.includes('target: finitePaper([p.target2, p.target, p.surfTarget, p.targetPrice])'));
 });
 
 test('local ledger reader consumes openPositions and labels Terminal separately from PaperTelegram', () => {
