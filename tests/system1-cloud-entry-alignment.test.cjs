@@ -137,6 +137,30 @@ test('comparison labels System 1 trigger versus Cloud veto without treating abse
   const unavailable = buildSystem1CloudComparison(null, false, 'VETOED', 'sem_engine');
   assert.equal(unavailable.system1.status, 'UNAVAILABLE');
   assert.equal(unavailable.divergence, 'NO_DIRECT_COMPARISON');
+
+  const sideConflict = buildSystem1CloudComparison({
+    side: 'LONG', strategyKey: 'E1', bucket: 'E1_WAVE_START', bucketState: 'TRIGGERED', score: 90
+  }, true, 'QUALIFIED', null, 'SHORT');
+  assert.equal(sideConflict.system1.side, 'LONG');
+  assert.equal(sideConflict.cloud.side, 'SHORT');
+  assert.equal(sideConflict.divergence, 'SYSTEM1_CLOUD_SIDE_CONFLICT');
+});
+
+test('comparison is stored on each Cloud candidate and displayed in Signals DB', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.resolve(__dirname, '..');
+  const cloud = fs.readFileSync(path.join(root, 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
+  const ui = fs.readFileSync(path.join(root, 'signals-db.html'), 'utf8');
+
+  assert.match(cloud, /comparison: system1Comparison/);
+  assert.match(cloud, /system1Comparisons: comparisonRows\.slice\(0, 20\)/);
+  assert.match(cloud, /SYSTEM1_TRIGGERED_CLOUD_VETO/);
+  assert.match(cloud, /sample\.comparison = buildSystem1CloudComparison/);
+  assert.match(ui, /Comparativo Sistema 1 × Telegram Cloud/);
+  assert.match(ui, /S1 gatilho · Cloud vetou/);
+  assert.match(ui, /Telegram Cloud:/);
+  assert.match(ui, /Divergência:/);
 });
 
 test('Cloud keeps its own direction and Alpha restrictions when importing System 1 candidates', () => {
