@@ -2930,8 +2930,28 @@ async function runCloudAlertCycle() {
       cloudStatus: system1Comparison.cloud.status,
       divergence: system1Comparison.divergence,
       reason: system1Comparison.cloud.reason,
-      system1: system1Comparison.system1
+      system1: system1Comparison.system1,
+      comparison: system1Comparison
     });
+    const updateCycleComparison = (cloudStatus, cloudReason, telegramStatus = null) => {
+      const latest = comparisonRows[comparisonRows.length - 1];
+      const updatedComparison = buildSystem1CloudComparison(
+        system1Reference,
+        Boolean(system1Pack),
+        cloudStatus,
+        cloudReason,
+        res.signal?.side || candidate.side || shortlistPack.preferredSideBySym[sym] || null
+      );
+      Object.assign(latest, {
+        system1Status: updatedComparison.system1.status,
+        cloudStatus: updatedComparison.cloud.status,
+        divergence: updatedComparison.divergence,
+        reason: updatedComparison.cloud.reason,
+        comparison: updatedComparison
+      });
+      if (telegramStatus) latest.telegramStatus = telegramStatus;
+      if (res.radarEntry) res.radarEntry.system1Comparison = updatedComparison;
+    };
     stateDirty = true;
 
     if (!res.signal) {
@@ -2957,7 +2977,9 @@ async function runCloudAlertCycle() {
     }
 
     if (cfg.paused || tgState.watching[sym]) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
+      const skippedReason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: skippedReason });
+      updateCycleComparison('SKIPPED', skippedReason);
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
         stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
@@ -2974,6 +2996,7 @@ async function runCloudAlertCycle() {
 
     if (capBlockReason) {
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
+      updateCycleComparison('SKIPPED', capBlockReason);
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
         side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
@@ -3043,6 +3066,7 @@ async function runCloudAlertCycle() {
       telegramMessageId: null
     };
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
+    updateCycleComparison('OPENED', null);
 
     tgState.cooldownBySym[sym] = nowSec;
     if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
@@ -3096,6 +3120,7 @@ async function runCloudAlertCycle() {
         telegramMessageId: entryDelivery.messageId || null,
         telegramReason: entryDelivery.reason || null
       });
+      updateCycleComparison('OPENED', null, entryDelivery.ok ? 'sent' : 'failed');
       stateDirty = true;
     }
   }
