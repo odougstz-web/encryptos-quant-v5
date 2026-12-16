@@ -73,7 +73,8 @@ test('legacy mirrored PaperTelegram positions are normalized and deduplicated wh
   assert.equal(oldPaperTelegramShape.remQty, 4);
   assert.equal(oldPaperTelegramShape.activeStop, 48);
   assert.equal(oldPaperTelegramShape.target2, 62);
-  assert.deepEqual(state.journal.map((record) => record.id), ['TERM-CLOSED']);
+  assert.equal(state.journal.length, 1);
+  assert.equal(String(state.journal[0].id), 'TERM-CLOSED');
 });
 
 test('Terminal PnL renderer refuses invalid quantity instead of displaying NaN', () => {
