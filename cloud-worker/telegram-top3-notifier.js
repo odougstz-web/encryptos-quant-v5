@@ -104,7 +104,7 @@ const ENV_DEFAULTS = {
   leverage: Math.max(1, Math.min(25, Number(process.env.TG_PRESET_LEVERAGE || 12))),
   capitalUsd: Math.max(100, Number(process.env.TG_CAPITAL_USD || 1000)),
   riskPerTradePct: Math.max(0.2, Math.min(3.0, Number(process.env.TG_RISK_PCT || 0.5))),
-  partialTakePct: Math.max(10, Math.min(50, Number(process.env.TG_PARTIAL_PCT || 25))),
+  partialTakePct: 25,
   partialTriggerRoePct: Math.max(75, Number(process.env.TG_PARTIAL_ROE_PCT || 75)),
   beTriggerRoePct: Math.max(35, Number(process.env.TG_BE_ROE_PCT || 35)),
   beAtrMult: Math.max(0.6, Math.min(2.0, Number(process.env.TG_BE_ATR_MULT || 0.95))),
@@ -312,14 +312,11 @@ function mergeRuntimeConfig(cloudCfg) {
   m.maxStopPct = clamp(m.maxStopPct, 1.0, 9.5);
   m.minStopPct = clamp(m.minStopPct, 0.45, m.maxStopPct);
   m.leverage = clamp(m.leverage, 1, 25);
-  m.partialTakePct = clamp(m.partialTakePct, 10, 50);
-  m.partialTriggerRoePct = clamp(m.partialTriggerRoePct, 5, 150);
-  m.beTriggerRoePct = clamp(m.beTriggerRoePct, 4, 60);
-  m.beAtrMult = clamp(Number(m.beAtrMult) || 0.95, 0.5, 2.0);
-  m.beTriggerRoePct = Math.max(35, Number(m.beTriggerRoePct) || 35);
-  m.partialTriggerRoePct = Math.max(75, Number(m.partialTriggerRoePct) || 75);
   m.partialTakePct = 25;
-  m.maxHoldHours = Math.max(72, clamp(m.maxHoldHours, 24, 168));
+  m.partialTriggerRoePct = Math.max(75, Number(m.partialTriggerRoePct) || 75);
+  m.beTriggerRoePct = Math.max(35, Number(m.beTriggerRoePct) || 35);
+  m.beAtrMult = clamp(Number(m.beAtrMult) || 0.95, 0.5, 2.0);
+  m.maxHoldHours = clamp(m.maxHoldHours, 24, 168);
   m.minBacktestTrades = Math.max(12, Number(m.minBacktestTrades) || 12);
   m.minTakerRatio = clamp(Math.min(Number(m.minTakerRatio) || 1.05, 1.10), 1.0, 1.35);
   m.minOiTrend = clamp(Math.min(Number(m.minOiTrend) || 0.25, 1.50), 0.05, 5.0);
@@ -785,12 +782,12 @@ function extractMtfAccumulation(coinObj) {
   const maxRng = Math.max(triggerRange, macroRange);
   const hasHtfAccum = macroRange >= 3 && macroRange <= 5;
   const tags = [];
-  if (r1d >= 3) tags.push(`1D·R${r1d}`);
-  if (r4h >= 3) tags.push(`4H·R${r4h}`);
-  if (r1h >= 3) tags.push(`1H·R${r1h}`);
-  if (r15 >= 3) tags.push(`15M·R${r15}`);
-  if (!tags.length && r5 >= 3) tags.push(`5M·R${r5}`);
-  return { r5, r15, r1h, r4h, r1d, macroRange, triggerRange, maxRng, hasHtfAccum, label: tags.length ? tags.join('+') : `R${maxRng}` };
+  if (r1d >= 3) tags.push('1D·R' + r1d);
+  if (r4h >= 3) tags.push('4H·R' + r4h);
+  if (r1h >= 3) tags.push('1H·R' + r1h);
+  if (r15 >= 3) tags.push('15M·R' + r15);
+  if (!tags.length && r5 >= 3) tags.push('5M·R' + r5);
+  return { r5, r15, r1h, r4h, r1d, macroRange, triggerRange, maxRng, hasHtfAccum, label: tags.length ? tags.join('+') : 'R' + maxRng };
 }
 
 /* =========================================================================
@@ -1163,9 +1160,9 @@ function calcClosedBarAnalytics(candles) {
  * 6. ROTEADOR DAS 3 ESTRATÉGIAS (E1 / E2 / E3) + REGIME BTC + SUB-BOTS G1–G8
  * ========================================================================= */
 function classifyAndRouteStrategy({
-  side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable, lsr5, lsrAvailable, rsi5,
-  isFreshLtb, closedEngineConfirmed, trapAudit, forcedBucket, panelRank, hft,
-  expBtc, expBtc1h, fundingRate, macroPermission, liqSnap
+  side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable,
+  lsr5, lsrAvailable, rsi5, isFreshLtb, closedEngineConfirmed, trapAudit,
+  forcedBucket, panelRank, hft, expBtc, expBtc1h, fundingRate, macroPermission
 }) {
   const isLong = side === 'LONG';
   const effRange = Math.max(accum.maxRng || 0, barInfo.chartRangeLvl || 2);
@@ -1174,7 +1171,7 @@ function classifyAndRouteStrategy({
     ? Number(Math.max(0, isLong ? (curPrice - barInfo.boxLow12) / barInfo.atr14 : (barInfo.boxHigh12 - curPrice) / barInfo.atr14).toFixed(2))
     : 99;
   const boxWidth = Math.max(1e-9, barInfo.boxHigh12 - barInfo.boxLow12);
-  const boxPosFrac = Number(Math.max(0, Math.min(1, (curPrice - barInfo.boxLow12) / boxWidth)).toFixed(3));
+  const boxPosFrac = Number(((curPrice - barInfo.boxLow12) / boxWidth).toFixed(3));
   const span24Atr = barInfo.atr14 > 0 ? (barInfo.res24 - barInfo.sup24) / barInfo.atr14 : 0;
   const higherLowStruct = isLong
     ? (barInfo.shelfLow6 > barInfo.sup24 * 1.008 && span24Atr >= 4.5)
@@ -1191,11 +1188,9 @@ function classifyAndRouteStrategy({
   const boxBreakDetected = isLong
     ? (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close > barInfo.boxHigh12)
     : (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close < barInfo.boxLow12);
-  const candleDirOk = isLong
-    ? Boolean(barInfo.closedBarBull || barInfo.lowerWickPct >= 28 || barInfo.closedBarTakerLong >= 1.02)
-    : Boolean(barInfo.closedBarBear || barInfo.upperWickPct >= 28 || barInfo.closedBarTakerShort >= 1.02);
+
   const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 750;
-  const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 1.85);
+  const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 0.55);
   const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
   const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
   const oiOk = Boolean(oiAvailable) && (isLong
@@ -1208,6 +1203,7 @@ function classifyAndRouteStrategy({
     ? (sweepDetected || isFreshLtb || barInfo.lowerWickPct >= 42 || (barInfo.closedBarBull && barInfo.closedBarTakerLong >= 1.0))
     : (sweepDetected || isFreshLtb || barInfo.upperWickPct >= 42 || (barInfo.closedBarBear && barInfo.closedBarTakerShort >= 1.0));
   const macroOk = Boolean(macroPermission && macroRange >= 3 && macroRange <= 5);
+
   const rootPillars = [
     { id: 'OI', ok: oiOk, detail: 'OI 5m ' + Number(oiEff || 0).toFixed(2) + ' · 4h ' + Number(oiTr4h || 0).toFixed(1) },
     { id: 'LSR', ok: lsrOk, detail: 'LSR ' + Number(lsr5 || 0).toFixed(2) },
@@ -1215,7 +1211,8 @@ function classifyAndRouteStrategy({
     { id: 'EXP_BTC', ok: expBtcOk, detail: 'EXP BTC 5m ' + Number(expBtc || 0).toFixed(2) + ' · 1h ' + Number(expBtc1h || 0).toFixed(2) },
     { id: 'ABSORPTION', ok: absorptionOk, detail: 'Sweep/Wick ' + (isLong ? barInfo.lowerWickPct : barInfo.upperWickPct) + '% · Taker ' + (isLong ? barInfo.closedBarTakerLong : barInfo.closedBarTakerShort).toFixed(2) }
   ];
-  const rootFivePillarsApproved = rootPillars.every((p) => p.ok);
+  const rootFivePillarsApproved = rootPillars.every((pillar) => pillar.ok);
+
   let strategyKey = forcedBucket || 'E1';
   if (!forcedBucket) {
     if (f1CopyEligible && higherLowStruct && (boxBreakDetected || isFreshLtb)) strategyKey = 'E3';
@@ -1223,28 +1220,33 @@ function classifyAndRouteStrategy({
     else strategyKey = 'E1';
   }
 
-  let approved = false, routeVeto = null, triggerDetail = '';
+  let approved = false;
+  let routeVeto = null;
+  let triggerDetail = '';
   let isRootEntry = false;
+
   if (strategyKey === 'E1') {
     const nearBase = distBaseAtr <= 1.15 && (
       (isLong ? boxPosFrac <= 0.35 : boxPosFrac >= 0.65) ||
-      (boxBreakDetected && boxPosFrac >= 0 && boxPosFrac <= 1.20)
+      (boxBreakDetected && boxPosFrac <= 1.20 && boxPosFrac >= 0)
     ) && Math.abs(Number(barInfo.distEma29Pct) || 0) <= 3.3;
     const rootRsiOk = isLong ? (rsi5 >= 34 && rsi5 <= 58) : (rsi5 >= 42 && rsi5 <= 66);
     const rootCause = sweepDetected || isFreshLtb || boxBreakDetected;
     isRootEntry = Boolean(macroOk && nearBase && rootRsiOk && rootCause && rootFivePillarsApproved);
-    if (!macroOk) routeVeto = 'E1_sem_acumulacao_macro_R3_R5_1H_4H_1D';
+    if (!macroOk) routeVeto = 'E1_sem_permissao_macro_R3_R5_1H_4H_1D';
     else if (!nearBase) routeVeto = 'E1_nao_esta_na_raiz(' + distBaseAtr + 'ATR_box_' + boxPosFrac + ')';
     else if (!rootRsiOk) routeVeto = 'E1_RSI_fora_da_zona_de_descanso(' + rsi5 + ')';
     else if (!rootCause) routeVeto = 'E1_sem_Spring_Sweep_Reclaim_ou_LTBBreak';
-    else if (!rootFivePillarsApproved) routeVeto = 'E1_pilar_essencial_' + rootPillars.find((p) => !p.ok).id;
+    else if (!rootFivePillarsApproved) routeVeto = 'E1_pilar_essencial_' + rootPillars.find((pillar) => !pillar.ok).id;
     else {
       approved = true;
       triggerDetail = 'E1 RAIZ · Macro ' + accum.label + ' · Base ' + distBaseAtr + ' ATR · 5 pilares';
     }
   } else if (strategyKey === 'E2') {
     const rsiOk = isLong ? (rsi5 >= 42 && rsi5 <= 62) : (rsi5 >= 38 && rsi5 <= 58);
-    const oiContinuation = isLong ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15) : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -15);
+    const oiContinuation = isLong
+      ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15)
+      : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -15);
     const takerResumed = isLong ? barInfo.closedBarTakerLong >= 1.05 : barInfo.closedBarTakerShort >= 1.05;
     if (!f1CopyEligible) routeVeto = 'E2_fora_F1_Copy_top35_ou_750_trades_min';
     else if (!macroOk) routeVeto = 'E2_sem_permissao_macro_1H_4H_1D';
@@ -1259,7 +1261,9 @@ function classifyAndRouteStrategy({
   } else {
     const range15h = Math.max(Number(accum.r15 || 0), Number(accum.r1h || 0));
     const rsiOk = isLong ? (rsi5 >= 38 && rsi5 <= 62) : (rsi5 >= 38 && rsi5 <= 62);
-    const oiContinuation = isLong ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 25) : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -25);
+    const oiContinuation = isLong
+      ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 25)
+      : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -25);
     const freshBreak = boxBreakDetected || isFreshLtb;
     const hftConfirmed = Number(hft?.tpsRatio || 0) >= 1.20 || Number(hft?.trMin1 || 0) >= 750;
     if (!f1CopyEligible) routeVeto = 'E3_fora_F1_Copy_top35_ou_750_trades_min';
@@ -1292,7 +1296,6 @@ function classifyAndRouteStrategy({
     effRange
   };
 }
-
 async function evaluateBtcMacroRegime(stdCoins, prevRegime) {
   const [btc15, btc1h, btc4h] = await Promise.all([
     fetchKlinesResilient('BTCUSDT', '15m', 48),
@@ -1588,9 +1591,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     Number(learnedStats.oosNetPct || 0) > 0 &&
     Number(learnedStats.profitFactor || 0) >= 1.30 &&
     Number(learnedStats.expectancyPct || 0) >= 0.28;
-  // A estratégia usa 5m/15m apenas para o gatilho; 1h/4h/1D autorizam a onda e conduzem a posição.
   const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence ? learnedTf : null;
-  // O perfil macro escolhe o contexto preferido; a execução continua sempre no gatilho 5m/15m.
   const tf = profileTimeframe === '5m' ? '5m' : '15m';
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
@@ -1688,20 +1689,18 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const lsrVal = lsrAvailable ? lsrRaw : 1.25;
   const eb5 = numScalar(coinObj?.['exp_btc:5m'], 0) || 0;
   const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb5) || 0;
-  const expBtc1h = eb1h;
   const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
-  const fundingRaw = liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate))
+  const fundingRaw = (liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate)))
     ? Number(liqSnap.fundingRate)
     : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
   const fundingRate = fundingRaw === null ? null : Number(fundingRaw);
-  const isFreshLtbSide = side === 'LONG' ? freshLtb.freshBreakLong : freshLtb.freshBreakShort;
-  const closedEngineConfirmed = Boolean(closedLive?.directTrigger && closedLive?.livePlan?.side === side);
   const btcSupportsSide = side === 'LONG'
     ? (!btcRegime?.inAnyReset || eb5 > 0 || eb1h >= 1.5)
     : (!btcRegime?.inAnyReset || eb5 < 0 || eb1h <= -1.5);
-  const macroPermission = Boolean(btcSupportsSide);
+  const isFreshLtbSide = side === 'LONG' ? freshLtb.freshBreakLong : freshLtb.freshBreakShort;
+  const closedEngineConfirmed = Boolean(closedLive?.directTrigger && closedLive?.livePlan?.side === side);
 
-  // Roteador oficial: macro autoriza; 5m/15m apenas disparam a entrada.
+  // Roteador das 3 Estratégias (E1: Início da Arrancada | E2: Pullback | E3: 2ª Pernada)
   const route = classifyAndRouteStrategy({
     side,
     curPrice,
@@ -1721,10 +1720,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     panelRank: coinObj?.__panelRank,
     hft,
     expBtc: eb5,
-    expBtc1h,
+    expBtc1h: eb1h,
     fundingRate,
-    macroPermission,
-    liqSnap
+    macroPermission: btcSupportsSide
   });
 
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
@@ -1785,7 +1783,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const effectiveTriggerApproved = Boolean(route.approved && (
     (route.isRootEntry && route.rootFivePillarsApproved) ||
     (!route.isRootEntry && (trapPillarsApproved || closedEngineConfirmed ||
-      (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0)))
+      (stats.totalExec >= Math.max(20, cfg.minBacktestTrades) && stats.oosNetPct > 0)))
   ));
 
   const baseScore = Math.max(
@@ -1804,9 +1802,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     99
   );
 
-  // A raiz E1 não exige histórico de tendência OOS na própria moeda; a permissão vem da causa macro e dos cinco pilares.
-  const oosApproved = route.isRootEntry || !cfg.requireOosPositive ||
-    (stats.totalExec >= cfg.minBacktestTrades && Number(stats.oosNetPct) > 0);
+  // Não permitir que score, E1 ou trap contornem a validação OOS.
+  const oosApproved = route.isRootEntry ||
+    (stats.totalExec >= Math.max(20, cfg.minBacktestTrades) && Number(stats.oosNetPct) > 0);
 
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
   const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
@@ -1819,7 +1817,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
-  else if (!riskPlan || Number(riskPlan.netRR) < 1.25) veto = `corredor_livre_inferior_1_25R(${riskPlan?.netRR ?? 'indisponivel'})`;
+  else if (!riskPlan || Number(riskPlan.netRR) < cfg.minCorridorRR) veto = `corredor_livre_inferior_${cfg.minCorridorRR}R(${riskPlan?.netRR ?? 'indisponivel'})`;
   else if (!oosApproved) veto = `oos_negativo(${stats.oosNetPct.toFixed(1)}%/${stats.totalExec}t)`;
   else {
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
@@ -1834,18 +1832,14 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const stop = Number(riskPlan?.stop) || (side === 'LONG' ? entry * 0.982 : entry * 1.018);
   const stopDistPct = Number((((Math.abs(entry - stop) / entry) * 100)).toFixed(2));
 
-  // Escada Surf oficial: +35% ROE trava BE; +75% ROE realiza 25%; +150% ROE realiza mais 25%.
-  // Os 50% finais permanecem livres para a condução fractal 15m/1h.
   const beTriggerSpotPct = Number((cfg.beTriggerRoePct / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
   const beTriggerRoePct = Number(((beTriggerSpotPct - ROUNDTRIP_COST_PCT) * effLev).toFixed(1));
   const beTriggerPrice = side === 'LONG' ? entry * (1 + beTriggerSpotPct / 100) : entry * (1 - beTriggerSpotPct / 100);
   const beLockStopPrice = side === 'LONG' ? entry * (1 + BE_LOCK_OFFSET) : entry * (1 - BE_LOCK_OFFSET);
   const partial1SpotPct = Number((75 / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
   const partial2SpotPct = Number((150 / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
-  const partial1Price = side === 'LONG' ? entry * (1 + partial1SpotPct / 100) : entry * (1 - partial1SpotPct / 100);
-  const partial2Price = side === 'LONG' ? entry * (1 + partial2SpotPct / 100) : entry * (1 - partial2SpotPct / 100);
-  const liq1 = partial1Price;
-  const liq2 = partial2Price;
+  const liq1 = side === 'LONG' ? entry * (1 + partial1SpotPct / 100) : entry * (1 - partial1SpotPct / 100);
+  const liq2 = side === 'LONG' ? entry * (1 + partial2SpotPct / 100) : entry * (1 - partial2SpotPct / 100);
   const target = Number(riskPlan?.target) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 8.0 : entry - Math.abs(entry - stop) * 8.0);
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
@@ -1918,7 +1912,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       rootFivePillars: route.rootPillars || [],
       lsrAvailable,
       oiAvailable,
-      fundingAvailable,
+      fundingAvailable: fundingRate !== null && Number.isFinite(Number(fundingRate)),
       effectiveTriggerApproved,
       trapApproved: Boolean(trapAudit?.approved),
       trapVetoReason: trapAudit?.vetoReason || null,
@@ -2115,2422 +2109,17 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   return rec;
 }
 
-async function processManualCommandIfAny(cfg, stdCoins, tgState) {
-  const cmd = cfg.manualCommand;
-  if (!cmd || !cmd.id || cmd.id === tgState.lastCommandId) return false;
-  tgState.lastCommandId = cmd.id;
-  if (cmd.action === 'CLOSE_ALL' && tgState.watching) {
-    for (const [sym, w] of Object.entries(tgState.watching)) {
-      recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-      delete tgState.watching[sym];
-    }
-    return true;
-  }
-  if (cmd.action === 'CLOSE_SYM' && cmd.symbol && tgState.watching?.[cmd.symbol]) {
-    const sym = cmd.symbol;
-    const w = tgState.watching[sym];
-    recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-    delete tgState.watching[sym];
-    return true;
-  }
-  return false;
-}
-
-async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState) {
-  if (!cfg.notifyStatusChange) return false;
-  const curActive = Boolean(cfg.botActive);
-  if (tgState.lastKnownBotActive === curActive) return false;
-  const prevActive = tgState.lastKnownBotActive;
-  tgState.lastKnownBotActive = curActive;
-
-  if (curActive) {
-    await sendTelegramMessage([
-      `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
-      `🚀 <b>E1</b> Raiz (Top 35 + Scanner Futures) · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada`,
-      `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
-      `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Cérebros ML 16D Especialistas`,
-      `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
-      `🌱 Fila Inicial: <code>${esc((candidates || []).slice(0, 6).join(', ') || 'aguardando lote')}</code>`
-    ].join('\n'));
-  } else if (prevActive === true) {
-    await sendTelegramMessage(`🟠 <b>BOT PAUSADO PELA DESK</b>\n🛡️ Novas entradas suspensas; posições abertas seguem monitoradas em 1m.`);
-  }
-  return true;
-}
-
-/* =========================================================================
- * 10. CICLO PRINCIPAL 24/7 + PUBLICAÇÃO DA CAIXA-PRETA (/bot_decision_log)
- * ========================================================================= */
-let RUNTIME_TG_STATE = null;
-let RUNTIME_CYCLE_COUNT = 0;
-
-async function ensureRuntimeStateLoaded() {
-  if (RUNTIME_TG_STATE) return RUNTIME_TG_STATE;
-  const [s, prevLog] = await Promise.all([
-    fbReq('telegram_cloud_state', 'GET'),
-    fbReq('bot_decision_log', 'GET')
-  ]);
-  RUNTIME_TG_STATE = {
-    watching: (s?.watching && typeof s.watching === 'object') ? s.watching : {},
-    history: Array.isArray(s?.history) ? s.history : [],
-    cooldownBySym: (s?.cooldownBySym && typeof s.cooldownBySym === 'object') ? s.cooldownBySym : {},
-    secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
-    lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
-    decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
-    signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
-    mlModel: ensureMlModel(s?.mlModel),
-    lastCommandId: s?.lastCommandId || '',
-    btcRegime: s?.btcRegime || null,
-    lastKnownBotActive: typeof s?.lastKnownBotActive === 'boolean' ? s.lastKnownBotActive : null
-  };
-  return RUNTIME_TG_STATE;
-}
-
-async function getLiveBrain16dCached() {
-  if (Date.now() - CACHED_BRAIN_16D.ts < 180000) return CACHED_BRAIN_16D.payload;
-  const b = await fbReq('ml_brain_live', 'GET');
-  CACHED_BRAIN_16D = { ts: Date.now(), payload: b || null };
-  return CACHED_BRAIN_16D.payload;
-}
-
-async function getC3SetCached() {
-  if (Date.now() - CACHED_C3_CLOUD.ts < 180000) return CACHED_C3_CLOUD.set;
-  const node = await fbReq('curadoria_c3_cloud', 'GET');
-  const next = new Set(Array.isArray(node?.symbols) ? node.symbols.map((s) => String(s).toUpperCase()) : []);
-  CACHED_C3_CLOUD = { ts: Date.now(), set: next };
-  return next;
-}
-
-async function runCloudAlertCycle() {
-  const eng = loadRealEngineInVm();
-  if (!eng) return { ok: false, reason: 'engine-not-loaded' };
-
-  const cycle = ++RUNTIME_CYCLE_COUNT;
-  const tgState = await ensureRuntimeStateLoaded();
-  const localSnap = readLocalIpcSnapshotIfFresh();
-
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode] = await Promise.all([
-    fbReq('telegram_cloud_config', 'GET'),
-    localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
-    fbReq('ml_top3_tracker', 'GET'),
-    fbReq('liquidity_24x7', 'GET'),
-    getLiveBrain16dCached(),
-    getC3SetCached(),
-    fbReq('learned_profiles', 'GET')
-  ]);
-
-  const cfg = mergeRuntimeConfig(cloudCfg);
-  if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
-    await ensureAlphaRegistryCached(false);
-  }
-
-  const stdCoins = unpackStandardizedCoins(stdLatestRemote);
-  const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
-  if (!altSyms.length) {
-    log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
-    return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused };
-  }
-
-  const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
-  tgState.btcRegime = btcRegime;
-
-  const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
-  const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
-  );
-  const candidates = shortlistPack.symbols;
-
-  let logDirty = false;
-  for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
-    if (appendDecisionToBlackBox(tgState, sk)) logDirty = true;
-  }
-
-  let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
-  if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
-  if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
-
-  const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
-  const scannedQueue = [];
-  const nowSec = Math.floor(Date.now() / 1000);
-  let signalsSent = 0;
-
-  for (const sym of candidates) {
-    const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
-    const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
-      liq24x7,
-      brain16d,
-      btcEas: stdCoins.BTCUSDT || {},
-      preferredSide: shortlistPack.preferredSideBySym[sym],
-      forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
-      lastTradeBySym: tgState.lastTradeBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
-    });
-
-    const candidate = res.radarEntry || {};
-    const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
-    if (res.radarEntry) {
-      res.radarEntry.signalId = signalId;
-      res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
-      scannedQueue.push(res.radarEntry);
-    }
-    const decisionSample = recordSignalCandidate(tgState, {
-      signalId,
-      cycle,
-      symbol: sym,
-      tf: candidate.tf || cfg.engineTf,
-      strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
-      side: candidate.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-      score: candidate.score ?? null,
-      scoreThreshold: candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      mlProb: candidate.mlProb ?? null,
-      oosNetPct: candidate.stats?.oosNetPct ?? null,
-      backtestTrades: candidate.stats?.totalExec ?? null,
-      backtestWinRate: candidate.stats?.winRate ?? null,
-      oiEff: candidate.oiEff ?? null,
-      oiTr4h: candidate.audit?.oiTr4h ?? null,
-      rsi5: candidate.audit?.rsi5 ?? null,
-      lsr5: candidate.lsr5 ?? null,
-      tpsRatio: candidate.tpsRatio ?? null,
-      distBaseAtr: candidate.distBaseAtr ?? null,
-      distEma29Pct: candidate.distEma29Pct ?? null,
-      routeApproved: candidate.audit?.routeApproved ?? null,
-      routeVeto: candidate.audit?.routeVeto ?? null,
-      trapApproved: candidate.audit?.trapApproved ?? null,
-      trapType: candidate.trapType ?? null,
-      trapVetoReason: candidate.audit?.trapVetoReason ?? null,
-      trapPillars: candidate.audit?.trapPillars || [],
-      btcRegime: candidate.audit?.btcRegime ?? btcRegime?.code ?? null,
-      oosApproved: candidate.audit?.oosApproved ?? null,
-      mlApproved: candidate.audit?.mlApproved ?? null,
-      isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
-      entry: candidate.plan?.entry ?? null,
-      stop: candidate.plan?.stop ?? null,
-      verdict: res.signal ? 'QUALIFIED' : 'VETOED',
-      reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
-    });
-
-    if (!res.signal) {
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym,
-        tf: cfg.engineTf,
-        strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
-        subBotId: res.radarEntry?.subBotId || null,
-        stage: 'DEEP_AUDIT',
-        side: res.radarEntry?.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-        score: res.radarEntry?.score || 0,
-        mlProb: res.radarEntry?.mlProb || 0,
-        distEma29Pct: res.radarEntry?.distEma29Pct ?? null,
-        distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
-        oiEff: res.radarEntry?.oiEff ?? null,
-        tpsRatio: res.radarEntry?.tpsRatio ?? null,
-        verdict: 'VETOED',
-        reason: res.veto || 'vetado_auditoria'
-      })) logDirty = true;
-      continue;
-    }
-
-    if (cfg.paused || tgState.watching[sym]) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
-      if (cfg.paused && appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
-        stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
-      })) logDirty = true;
-      continue;
-    }
-
-    const sig = res.signal;
-    const openList = Object.values(tgState.watching);
-    let capBlockReason = null;
-    if (openList.length >= cfg.maxOpenPositions) capBlockReason = `limite_total_abertas(${openList.length}/${cfg.maxOpenPositions})`;
-    else if (sig.side === 'LONG' && openList.filter((x) => x.side === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_vagas_long(${cfg.maxOpenLong})`;
-    else if (sig.side === 'SHORT' && openList.filter((x) => x.side === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_vagas_short(${cfg.maxOpenShort})`;
-
-    if (capBlockReason) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
-        side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
-      })) logDirty = true;
-      continue;
-    }
-
-    sig.signalId = signalId;
-    tgState.watching[sym] = {
-      signalId,
-      sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
-      signalCycle: cycle,
-      signalScore: sig.score,
-      signalScoreThreshold: candidate.audit?.scoreThreshold ?? (sig.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      signalStats: sig.stats || null,
-      signalMetrics: {
-        oiEff: sig.oiEff, lsr5: sig.lsrVal, tpsRatio: sig.tpsRatio, atrPct: sig.atrPct,
-        distBaseAtr: candidate.distBaseAtr, distEma29Pct: candidate.distEma29Pct,
-        rsi5: candidate.audit?.rsi5 ?? null, oiTr4h: candidate.audit?.oiTr4h ?? null
-      },
-      signalAudit: candidate.audit || null,
-      symbol: sym,
-      side: sig.side,
-      strategyKey: sig.strategyKey,
-      strategyBucket: sig.strategyBucket,
-      subBotId: sig.subBotId,
-      immuneToBtcReset: Boolean(sig.immuneToBtcReset),
-      trapType: sig.trapType,
-      tier: sig.tier,
-      tf: sig.tf,
-      profileTimeframe: sig.profileTimeframe || null,
-      surfPresetVersion: Number(sig.surfPresetVersion) || 1,
-      surfStage: 0,
-      partialStage: 0,
-      partial1Pct: 25,
-      partial2Pct: 25,
-      targetTouched: false,
-      isBinanceAlpha: Boolean(sig.isBinanceAlpha),
-      setupTag: sig.strategyName,
-      leverage: sig.leverage,
-      entry: sig.entry,
-      stop: sig.stop,
-      stopUpdatedAtSec: nowSec,
-      beTriggerSpotPct: sig.beTriggerSpotPct,
-      beTriggerRoePct: sig.beTriggerRoePct,
-      beTriggerPrice: sig.beTriggerPrice,
-      beLockStopPrice: sig.beLockStopPrice,
-      liq1: sig.liq1,
-      liq2: sig.liq2,
-      target: sig.target,
-      approxLiqPrice: sig.approxLiqPrice,
-      atrPctAtEntry: sig.atrPct || 1.1,
-      lastPrice: sig.entry,
-      lastRoePct: 0,
-      mfePct: 0,
-      maePct: 0,
-      partialTaken: false,
-      realizedRoePct: 0,
-      remWeight: 1.0,
-      beLocked: false,
-      vacWarned: false,
-      mlProb: sig.mlProb,
-      vec8: sig.vec8,
-      vec16: sig.vec16,
-      openedSec: nowSec,
-      telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
-      telegramEntrySentAt: 0,
-      telegramMessageId: null
-    };
-    updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
-
-    tgState.cooldownBySym[sym] = nowSec;
-    if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
-    appendDecisionToBlackBox(tgState, {
-      symbol: sym,
-      tf: sig.tf,
-      strategyKey: sig.strategyKey,
-      subBotId: sig.subBotId,
-      stage: 'EXECUTION',
-      side: sig.side,
-      leverage: sig.leverage,
-      trapType: sig.trapType,
-      score: sig.score,
-      mlProb: sig.mlProb,
-      verdict: 'APPROVED_OPENED',
-      reason: `${sig.strategyName} (${sig.leverage}x · Stop -${sig.stopDistPct}% · 0x0 +${sig.beTriggerSpotPct}% Spot)`
-    });
-
-    stateDirty = true;
-    logDirty = true;
-    signalsSent++;
-
-    log('SIGNAL', `🚀 [${sig.strategyKey}] ${sig.side} ${sig.leverage}x ${sym} (${sig.strategyName} | ${sig.subBotId} | Stop -${sig.stopDistPct}% | 0x0 +${sig.beTriggerSpotPct}% | Sc ${sig.score})`);
-    if (cfg.notifyEntry) {
-      const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
-      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
-
-      const entryDelivery = await sendTelegramMessageDetailed([
-        `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
-        `🧾 Sinal ID: <code>${esc(signalId)}</code>`,
-        `🧬 ${esc(sig.strategyName)}${shieldBadge}`,
-        `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
-        `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
-        `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Escudo: +35% ROE · 0x0: <code>${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) · sem parcial`,
-        `💰 Escada: 25% em +75% ROE (<code>${fmtPrice(sig.liq1)}</code>) · 25% em +150% ROE (<code>${fmtPrice(sig.liq2)}</code>)`,
-        `🏄 50% Surf livre · Killzone: vácuo/piscina + 2/4 exaustões · alvo visual: <code>${fmtPrice(sig.target)}</code>`,
-        `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
-        `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
-      ].join('\n'));
-      const openedPosition = tgState.watching[sym];
-      if (openedPosition) {
-        openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed';
-        openedPosition.telegramEntrySentAt = entryDelivery.ok ? Date.now() : 0;
-        openedPosition.telegramMessageId = entryDelivery.messageId || null;
-      }
-      updateSignalCandidate(tgState, signalId, {
-        telegramStatus: entryDelivery.ok ? 'sent' : 'failed',
-        telegramMessageId: entryDelivery.messageId || null,
-        telegramReason: entryDelivery.reason || null
-      });
-      stateDirty = true;
-    }
-  }
-
-  await fbReq('desk_live_radar', 'PUT', {
-    version: VERSION,
-    cycle,
-    ts: Date.now(),
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-    adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-    enableExternalRootScanner: cfg.enableExternalRootScanner,
-    engineInfo: CACHED_ENGINE_INFO,
-    btcRegime: {
-      code: btcRegime.code,
-      label: btcRegime.label,
-      inAnyReset: btcRegime.inAnyReset,
-      blockedBotsCount: btcRegime.blockedBotsCount,
-      rsi15m: btcRegime.rsi15m,
-      rsi1h: btcRegime.rsi1h,
-      rsi4h: btcRegime.rsi4h,
-      bots: btcRegime.bots
-    },
-    activeConfig: {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      enableExternalRootScanner: cfg.enableExternalRootScanner,
-      sideMode: cfg.sideMode,
-      engineTf: cfg.engineTf,
-      minScoreLong: cfg.minScoreLong,
-      minScoreShort: cfg.minScoreShort,
-      minOiTrend: cfg.minOiTrend,
-      leverageCap: cfg.leverage,
-      riskBudgetRoePct: cfg.riskBudgetRoePct
-    },
-    watchingCount: Object.keys(tgState.watching).length,
-    scannedQueue,
-    recentDecisions: (tgState.decisionLog || []).slice(0, 25)
-  });
-
-  if (logDirty || cycle % 4 === 0) {
-    await fbReq('bot_decision_log', 'PUT', {
-      version: VERSION,
-      updatedAt: Date.now(),
-      count: (tgState.decisionLog || []).length,
-      items: tgState.decisionLog || []
-    });
-  }
-
-  if (stateDirty || cycle % 3 === 0) {
-    const stateToSave = Object.assign({}, tgState);
-    delete stateToSave.decisionLog;
-    await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      updatedAt: Date.now(),
-      version: VERSION
-    }));
-  }
-
-  return {
-    ok: true,
-    version: VERSION,
-    cycle,
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    candidatesCount: candidates.length,
-    externalRootsCount: externalRoots.length,
-    watchingCount: Object.keys(tgState.watching).length,
-    signalsSent
-  };
-}
-
-async function main() {
-  const onceMode = process.argv.includes('--once');
-  log('START', `Iniciando Roteador 3 Estratégias (E1/E2/E3) v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
-  const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-
-  while (Date.now() < deadline) {
-    try {
-      const res = await runCloudAlertCycle();
-      if (onceMode) {
-        log('ONCE-OK', JSON.stringify(res));
-        break;
-      }
-    } catch (err) {
-      log('CYCLE-ERR', err?.message || String(err));
-      if (onceMode) throw err;
-    }
-    await sleep(POLL_SEC * 1000);
-  }
-  log('END', `Turno v${VERSION} encerrado com segurança.`);
-}
-
-if (require.main === module) {
-  main().catch((err) => {
-    console.error('[TG-BOT-FATAL]', err?.stack || err?.message || err);
-    process.exit(1);
-  });
-}
-
-module.exports = {
-  VERSION,
-  loadRealEncryptosEngine,
-  loadRealEngineInVm,
-  runCloudAlertCycle,
-  selectAltRootShortlist,
-  selectBidirectionalShortlistWithDiagnostics,
-  classifyAndRouteStrategy,
-  fetchExternalFuturesRootCandidates,
-  getEffectiveOiTrend,
-  getEffectiveHftMetrics,
-  calcClosedBarAnalytics,
-  auditCandidateFull,
-  checkOpenVirtualSignals,
-  mergeRuntimeConfig
-};
- + fmtPrice(w.entry) + '</code> ➔ <code>
-  ensureStrategyModulesLoaded();
-  if (!tgState.watching || typeof tgState.watching !== 'object') return false;
-  let changed = false;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const maxHoldSec = cfg.maxHoldHours * 3600;
-
-  for (const [sym, w] of Object.entries(tgState.watching)) {
-    const c = stdCoins[sym] || {};
-    const ext1m = await fetchRecent1mExtremes(sym, w.openedSec);
-    const px = numScalar(c?.price, 0) || ext1m.livePrice;
-    if (!px || px <= 0) continue;
-
-    const bar1mHigh = Math.max(px, ext1m.highSinceEntry || px);
-    const bar1mLow = ext1m.lowSinceEntry > 0 ? Math.min(px, ext1m.lowSinceEntry) : px;
-    const lev = Math.max(1, Number(w.leverage || cfg.leverage));
-
-    const favPx = w.side === 'SHORT' ? bar1mLow : bar1mHigh;
-    const advPx = w.side === 'SHORT' ? bar1mHigh : bar1mLow;
-    const favPct = w.side === 'SHORT' ? ((w.entry - favPx) / w.entry) * 100 : ((favPx - w.entry) / w.entry) * 100;
-    const advPct = w.side === 'SHORT' ? ((advPx - w.entry) / w.entry) * 100 : ((w.entry - advPx) / w.entry) * 100;
-    const curRawPct = w.side === 'SHORT' ? ((w.entry - px) / w.entry) * 100 : ((px - w.entry) / w.entry) * 100;
-    const roeNow = (curRawPct - ROUNDTRIP_COST_PCT) * lev;
-
-    if (favPct > (w.mfePct || 0)) { w.mfePct = Number(favPct.toFixed(2)); changed = true; }
-    if (advPct > (w.maePct || 0)) { w.maePct = Number(advPct.toFixed(2)); changed = true; }
-    w.lastPrice = px;
-    w.lastRoePct = Number(roeNow.toFixed(1));
-
-    const intrabar = ADAPTIVE_RISK_MOD?.checkIntrabarBreakEvenAndStop
-      ? ADAPTIVE_RISK_MOD.checkIntrabarBreakEvenAndStop({
-          position: w, currentPrice: px, bar1mHigh, bar1mLow
-        })
-      : {
-          hitStop: w.side === 'LONG' ? bar1mLow <= w.stop : bar1mHigh >= w.stop,
-          lockBeNow: !w.beLocked && favPct >= (Number(w.beTriggerSpotPct) || 1.35),
-          newBeStopPrice: w.side === 'LONG' ? w.entry * (1 + BE_LOCK_OFFSET) : w.entry * (1 - BE_LOCK_OFFSET),
-          takePartial1Now: !w.partialTaken && (w.side === 'LONG' ? bar1mHigh >= w.liq1 : bar1mLow <= w.liq1)
-        };
-
-    const stopHitOnCurrentOrWick = (w.side === 'LONG' && bar1mLow <= w.stop) || (w.side === 'SHORT' && bar1mHigh >= w.stop);
-
-    if (!stopHitOnCurrentOrWick && intrabar.lockBeNow && !w.beLocked) {
-      const bePx = intrabar.newBeStopPrice;
-      if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
-        w.stop = Number(bePx.toPrecision(8));
-      }
-      w.beLocked = true;
-      changed = true;
-    }
-
-    if (!stopHitOnCurrentOrWick && intrabar.takePartial1Now && !w.partialTaken) {
-      const frac = cfg.partialTakePct / 100;
-      const liq1MovePct = Math.abs(((w.liq1 - w.entry) / w.entry) * 100);
-      const liq1Roe = (liq1MovePct - ROUNDTRIP_COST_PCT) * lev;
-      w.partialTaken = true;
-      w.realizedRoePct = Number((Math.max(roeNow, liq1Roe) * frac).toFixed(2));
-      w.remWeight = Number((1 - frac).toFixed(2));
-      const bePx = intrabar.newBeStopPrice;
-      if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
-        w.stop = Number(bePx.toPrecision(8));
-      }
-      w.beLocked = true;
-      changed = true;
-      if (cfg.notifyPartialBe) {
-        await sendTelegramMessage(
-          `🛡️ <b>PARCIAL ${cfg.partialTakePct}% + 0x0 TRAVADO (1m) — ${esc(sym)} (${w.side} ${lev}x)</b>\n` +
-          `📈 Pico 1m: <code>$${fmtPrice(favPx)}</code> (<b>+${favPct.toFixed(2)}% Spot</b>) | Stop 0x0: <code>$${fmtPrice(w.stop)}</code>`
-        );
-      }
-    }
-
-    if (btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
-      const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense
-        ? ADAPTIVE_RISK_MOD.evaluateBtcResetDefense({
-            position: w, currentPrice: px, btcRegime, coinEas: c, btcEas: stdCoins.BTCUSDT || {}
-          })
-        : { shouldTighten: false, promoteToG5: true, newStopPrice: w.stop };
-
-      if (def.promoteToG5 && w.subBotId !== 'G5') {
-        w.subBotId = 'G5';
-        w.immuneToBtcReset = true;
-        changed = true;
-        log('G5-SHIELD', `🛡️ ${sym} promovida dinamicamente a G5 durante BTC Reset (${def.reason}) — Stop original mantido!`);
-      } else if (def.shouldTighten && def.newStopPrice > w.stop) {
-        w.stop = def.newStopPrice;
-        w.resetTightened = true;
-        changed = true;
-      }
-    }
-
-    if ((w.side === 'LONG' && bar1mLow <= w.stop) || (w.side === 'SHORT' && bar1mHigh >= w.stop)) {
-      const exitPx = w.beLocked ? w.stop : px;
-      const reason = w.beLocked
-        ? '🛡️ STOP 0x0 / ESCADA'
-        : (w.resetTightened ? '⚠️ STOP DEFESA BTC RESET (CORRELACIONADA)' : '🛑 STOP LOSS');
-      const rec = recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        const scNote = (rec.mlOutcome === 'BE_SCRATCH' && rec.beLocked)
-          ? `\n🔄 <i>Vigília Second-Chance ativa (${cfg.beReentryCooldownMin}m)</i>`
-          : '\n🔒 <i>Quarentena estrutural ativa contra reentrada na mesma onda</i>';
-        await sendTelegramMessage(
-          `${rec.roePct >= 0 ? '✅' : '🔴'} <b>ENCERRADA — ${esc(sym)} (${w.side} ${lev}x · ${esc(rec.subBotId)})</b>\n` +
-          `🏁 ${esc(reason)} | <code>$${fmtPrice(w.entry)}</code> ➔ <code>$${fmtPrice(exitPx)}</code>\n` +
-          `💰 ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b> (Onda Máx: +${rec.mfePct}% Spot)${scNote}`
-        );
-      }
-      continue;
-    }
-
-    if ((w.side === 'LONG' && bar1mHigh >= w.target) || (w.side === 'SHORT' && bar1mLow <= w.target)) {
-      const rec = recordClosedAndLearn(sym, w, w.target, '🌊 ALVO SURF / PISCINA ATINGIDA', cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        await sendTelegramMessage(
-          `🏆 <b>ALVO SURF ATINGIDO — ${esc(sym)} (${w.side} ${lev}x · ${esc(rec.subBotId)})</b>\n` +
-          `🎯 <code>$${fmtPrice(w.entry)}</code> ➔ <code>$${fmtPrice(w.target)}</code> | ROE Total: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`
-        );
-      }
-      continue;
-    }
-
-    if (!w.vacWarned && favPct >= 2.6 && LIQ_MOD?.detectLiquidityVacuum) {
-      try {
-        const oiNow = getEffectiveOiTrend(c);
-        if ((w.side === 'LONG' && oiNow <= 0.15) || (w.side === 'SHORT' && oiNow >= -0.15)) {
-          const liqNow = await resolveCoinLiquidityFast(sym, px, numScalar(c?.['lsr_trend:5m'], 0) || 0, liq24x7);
-          const vac = LIQ_MOD.detectLiquidityVacuum(w.side, liqNow, c);
-          if (vac?.isVacuum) {
-            w.vacWarned = true;
-            if (cfg.autoTightenVacuum) {
-              const lockPx = w.side === 'LONG' ? w.entry + (px - w.entry) * 0.68 : w.entry - (w.entry - px) * 0.68;
-              if ((w.side === 'LONG' && lockPx > w.stop) || (w.side === 'SHORT' && lockPx < w.stop)) {
-                w.stop = Number(lockPx.toPrecision(8));
-                w.beLocked = true;
-              }
-            }
-            changed = true;
-            if (cfg.notifyVacuum) {
-              await sendTelegramMessage(`⚠️ <b>EXAUSTÃO / VÁCUO — ${esc(sym)} (${w.side})</b> | Lucro travado em <code>$${fmtPrice(w.stop)}</code>`);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (w.openedSec && (nowSec - w.openedSec) >= maxHoldSec) {
-      const rec = recordClosedAndLearn(sym, w, px, `⏱️ TIMEOUT ${cfg.maxHoldHours}H`, cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        await sendTelegramMessage(`⏱️ <b>ENCERRADA POR TEMPO — ${esc(sym)}</b> | ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`);
-      }
-    }
-  }
-  return changed;
-}
-
-async function processManualCommandIfAny(cfg, stdCoins, tgState) {
-  const cmd = cfg.manualCommand;
-  if (!cmd || !cmd.id || cmd.id === tgState.lastCommandId) return false;
-  tgState.lastCommandId = cmd.id;
-  if (cmd.action === 'CLOSE_ALL' && tgState.watching) {
-    for (const [sym, w] of Object.entries(tgState.watching)) {
-      recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-      delete tgState.watching[sym];
-    }
-    return true;
-  }
-  if (cmd.action === 'CLOSE_SYM' && cmd.symbol && tgState.watching?.[cmd.symbol]) {
-    const sym = cmd.symbol;
-    const w = tgState.watching[sym];
-    recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-    delete tgState.watching[sym];
-    return true;
-  }
-  return false;
-}
-
-async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState) {
-  if (!cfg.notifyStatusChange) return false;
-  const curActive = Boolean(cfg.botActive);
-  if (tgState.lastKnownBotActive === curActive) return false;
-  const prevActive = tgState.lastKnownBotActive;
-  tgState.lastKnownBotActive = curActive;
-
-  if (curActive) {
-    await sendTelegramMessage([
-      `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
-      `🚀 <b>E1</b> Raiz (Top 35 + Scanner Futures) · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada`,
-      `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
-      `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Cérebros ML 16D Especialistas`,
-      `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
-      `🌱 Fila Inicial: <code>${esc((candidates || []).slice(0, 6).join(', ') || 'aguardando lote')}</code>`
-    ].join('\n'));
-  } else if (prevActive === true) {
-    await sendTelegramMessage(`🟠 <b>BOT PAUSADO PELA DESK</b>\n🛡️ Novas entradas suspensas; posições abertas seguem monitoradas em 1m.`);
-  }
-  return true;
-}
-
-/* =========================================================================
- * 10. CICLO PRINCIPAL 24/7 + PUBLICAÇÃO DA CAIXA-PRETA (/bot_decision_log)
- * ========================================================================= */
-let RUNTIME_TG_STATE = null;
-let RUNTIME_CYCLE_COUNT = 0;
-
-async function ensureRuntimeStateLoaded() {
-  if (RUNTIME_TG_STATE) return RUNTIME_TG_STATE;
-  const [s, prevLog] = await Promise.all([
-    fbReq('telegram_cloud_state', 'GET'),
-    fbReq('bot_decision_log', 'GET')
-  ]);
-  RUNTIME_TG_STATE = {
-    watching: (s?.watching && typeof s.watching === 'object') ? s.watching : {},
-    history: Array.isArray(s?.history) ? s.history : [],
-    cooldownBySym: (s?.cooldownBySym && typeof s.cooldownBySym === 'object') ? s.cooldownBySym : {},
-    secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
-    lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
-    decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
-    signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
-    mlModel: ensureMlModel(s?.mlModel),
-    lastCommandId: s?.lastCommandId || '',
-    btcRegime: s?.btcRegime || null,
-    lastKnownBotActive: typeof s?.lastKnownBotActive === 'boolean' ? s.lastKnownBotActive : null
-  };
-  return RUNTIME_TG_STATE;
-}
-
-async function getLiveBrain16dCached() {
-  if (Date.now() - CACHED_BRAIN_16D.ts < 180000) return CACHED_BRAIN_16D.payload;
-  const b = await fbReq('ml_brain_live', 'GET');
-  CACHED_BRAIN_16D = { ts: Date.now(), payload: b || null };
-  return CACHED_BRAIN_16D.payload;
-}
-
-async function getC3SetCached() {
-  if (Date.now() - CACHED_C3_CLOUD.ts < 180000) return CACHED_C3_CLOUD.set;
-  const node = await fbReq('curadoria_c3_cloud', 'GET');
-  const next = new Set(Array.isArray(node?.symbols) ? node.symbols.map((s) => String(s).toUpperCase()) : []);
-  CACHED_C3_CLOUD = { ts: Date.now(), set: next };
-  return next;
-}
-
-async function runCloudAlertCycle() {
-  const eng = loadRealEngineInVm();
-  if (!eng) return { ok: false, reason: 'engine-not-loaded' };
-
-  const cycle = ++RUNTIME_CYCLE_COUNT;
-  const tgState = await ensureRuntimeStateLoaded();
-  const localSnap = readLocalIpcSnapshotIfFresh();
-
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode] = await Promise.all([
-    fbReq('telegram_cloud_config', 'GET'),
-    localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
-    fbReq('ml_top3_tracker', 'GET'),
-    fbReq('liquidity_24x7', 'GET'),
-    getLiveBrain16dCached(),
-    getC3SetCached(),
-    fbReq('learned_profiles', 'GET')
-  ]);
-
-  const cfg = mergeRuntimeConfig(cloudCfg);
-  if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
-    await ensureAlphaRegistryCached(false);
-  }
-
-  const stdCoins = unpackStandardizedCoins(stdLatestRemote);
-  const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
-  if (!altSyms.length) {
-    log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
-    return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused };
-  }
-
-  const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
-  tgState.btcRegime = btcRegime;
-
-  const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
-  const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
-  );
-  const candidates = shortlistPack.symbols;
-
-  let logDirty = false;
-  for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
-    if (appendDecisionToBlackBox(tgState, sk)) logDirty = true;
-  }
-
-  let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
-  if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
-  if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
-
-  const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
-  const scannedQueue = [];
-  const nowSec = Math.floor(Date.now() / 1000);
-  let signalsSent = 0;
-
-  for (const sym of candidates) {
-    const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
-    const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
-      liq24x7,
-      brain16d,
-      btcEas: stdCoins.BTCUSDT || {},
-      preferredSide: shortlistPack.preferredSideBySym[sym],
-      forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
-      lastTradeBySym: tgState.lastTradeBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
-    });
-
-    const candidate = res.radarEntry || {};
-    const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
-    if (res.radarEntry) {
-      res.radarEntry.signalId = signalId;
-      res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
-      scannedQueue.push(res.radarEntry);
-    }
-    const decisionSample = recordSignalCandidate(tgState, {
-      signalId,
-      cycle,
-      symbol: sym,
-      tf: candidate.tf || cfg.engineTf,
-      strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
-      side: candidate.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-      score: candidate.score ?? null,
-      scoreThreshold: candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      mlProb: candidate.mlProb ?? null,
-      oosNetPct: candidate.stats?.oosNetPct ?? null,
-      backtestTrades: candidate.stats?.totalExec ?? null,
-      backtestWinRate: candidate.stats?.winRate ?? null,
-      oiEff: candidate.oiEff ?? null,
-      oiTr4h: candidate.audit?.oiTr4h ?? null,
-      rsi5: candidate.audit?.rsi5 ?? null,
-      lsr5: candidate.lsr5 ?? null,
-      tpsRatio: candidate.tpsRatio ?? null,
-      distBaseAtr: candidate.distBaseAtr ?? null,
-      distEma29Pct: candidate.distEma29Pct ?? null,
-      routeApproved: candidate.audit?.routeApproved ?? null,
-      routeVeto: candidate.audit?.routeVeto ?? null,
-      trapApproved: candidate.audit?.trapApproved ?? null,
-      trapType: candidate.trapType ?? null,
-      trapVetoReason: candidate.audit?.trapVetoReason ?? null,
-      trapPillars: candidate.audit?.trapPillars || [],
-      btcRegime: candidate.audit?.btcRegime ?? btcRegime?.code ?? null,
-      oosApproved: candidate.audit?.oosApproved ?? null,
-      mlApproved: candidate.audit?.mlApproved ?? null,
-      isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
-      entry: candidate.plan?.entry ?? null,
-      stop: candidate.plan?.stop ?? null,
-      verdict: res.signal ? 'QUALIFIED' : 'VETOED',
-      reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
-    });
-
-    if (!res.signal) {
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym,
-        tf: cfg.engineTf,
-        strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
-        subBotId: res.radarEntry?.subBotId || null,
-        stage: 'DEEP_AUDIT',
-        side: res.radarEntry?.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-        score: res.radarEntry?.score || 0,
-        mlProb: res.radarEntry?.mlProb || 0,
-        distEma29Pct: res.radarEntry?.distEma29Pct ?? null,
-        distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
-        oiEff: res.radarEntry?.oiEff ?? null,
-        tpsRatio: res.radarEntry?.tpsRatio ?? null,
-        verdict: 'VETOED',
-        reason: res.veto || 'vetado_auditoria'
-      })) logDirty = true;
-      continue;
-    }
-
-    if (cfg.paused || tgState.watching[sym]) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
-      if (cfg.paused && appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
-        stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
-      })) logDirty = true;
-      continue;
-    }
-
-    const sig = res.signal;
-    const openList = Object.values(tgState.watching);
-    let capBlockReason = null;
-    if (openList.length >= cfg.maxOpenPositions) capBlockReason = `limite_total_abertas(${openList.length}/${cfg.maxOpenPositions})`;
-    else if (sig.side === 'LONG' && openList.filter((x) => x.side === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_vagas_long(${cfg.maxOpenLong})`;
-    else if (sig.side === 'SHORT' && openList.filter((x) => x.side === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_vagas_short(${cfg.maxOpenShort})`;
-
-    if (capBlockReason) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
-        side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
-      })) logDirty = true;
-      continue;
-    }
-
-    sig.signalId = signalId;
-    tgState.watching[sym] = {
-      signalId,
-      sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
-      signalCycle: cycle,
-      signalScore: sig.score,
-      signalScoreThreshold: candidate.audit?.scoreThreshold ?? (sig.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      signalStats: sig.stats || null,
-      signalMetrics: {
-        oiEff: sig.oiEff, lsr5: sig.lsrVal, tpsRatio: sig.tpsRatio, atrPct: sig.atrPct,
-        distBaseAtr: candidate.distBaseAtr, distEma29Pct: candidate.distEma29Pct,
-        rsi5: candidate.audit?.rsi5 ?? null, oiTr4h: candidate.audit?.oiTr4h ?? null
-      },
-      signalAudit: candidate.audit || null,
-      symbol: sym,
-      side: sig.side,
-      strategyKey: sig.strategyKey,
-      strategyBucket: sig.strategyBucket,
-      subBotId: sig.subBotId,
-      immuneToBtcReset: Boolean(sig.immuneToBtcReset),
-      trapType: sig.trapType,
-      tier: sig.tier,
-      tf: sig.tf,
-      isBinanceAlpha: Boolean(sig.isBinanceAlpha),
-      setupTag: sig.strategyName,
-      leverage: sig.leverage,
-      entry: sig.entry,
-      stop: sig.stop,
-      beTriggerSpotPct: sig.beTriggerSpotPct,
-      beTriggerRoePct: sig.beTriggerRoePct,
-      beTriggerPrice: sig.beTriggerPrice,
-      beLockStopPrice: sig.beLockStopPrice,
-      liq1: sig.liq1,
-      liq2: sig.liq2,
-      target: sig.target,
-      approxLiqPrice: sig.approxLiqPrice,
-      atrPctAtEntry: sig.atrPct || 1.1,
-      lastPrice: sig.entry,
-      lastRoePct: 0,
-      mfePct: 0,
-      maePct: 0,
-      partialTaken: false,
-      realizedRoePct: 0,
-      remWeight: 1.0,
-      beLocked: false,
-      vacWarned: false,
-      mlProb: sig.mlProb,
-      vec8: sig.vec8,
-      vec16: sig.vec16,
-      openedSec: nowSec,
-      telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
-      telegramEntrySentAt: 0,
-      telegramMessageId: null
-    };
-    updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
-
-    tgState.cooldownBySym[sym] = nowSec;
-    if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
-    appendDecisionToBlackBox(tgState, {
-      symbol: sym,
-      tf: sig.tf,
-      strategyKey: sig.strategyKey,
-      subBotId: sig.subBotId,
-      stage: 'EXECUTION',
-      side: sig.side,
-      leverage: sig.leverage,
-      trapType: sig.trapType,
-      score: sig.score,
-      mlProb: sig.mlProb,
-      verdict: 'APPROVED_OPENED',
-      reason: `${sig.strategyName} (${sig.leverage}x · Stop -${sig.stopDistPct}% · 0x0 +${sig.beTriggerSpotPct}% Spot)`
-    });
-
-    stateDirty = true;
-    logDirty = true;
-    signalsSent++;
-
-    log('SIGNAL', `🚀 [${sig.strategyKey}] ${sig.side} ${sig.leverage}x ${sym} (${sig.strategyName} | ${sig.subBotId} | Stop -${sig.stopDistPct}% | 0x0 +${sig.beTriggerSpotPct}% | Sc ${sig.score})`);
-    if (cfg.notifyEntry) {
-      const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
-      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
-
-      const entryDelivery = await sendTelegramMessageDetailed([
-        `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
-        `🧾 Sinal ID: <code>${esc(signalId)}</code>`,
-        `🧬 ${esc(sig.strategyName)}${shieldBadge}`,
-        `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
-        `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
-        `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Trava 0x0 (1m): <code>$${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) | 🛡️ Parcial ${cfg.partialTakePct}%: <code>$${fmtPrice(sig.liq1)}</code>`,
-        `🌊 Alvo Piscina / Surf: <code>$${fmtPrice(sig.target)}</code> | 📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
-        `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
-      ].join('\n'));
-      const openedPosition = tgState.watching[sym];
-      if (openedPosition) {
-        openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed';
-        openedPosition.telegramEntrySentAt = entryDelivery.ok ? Date.now() : 0;
-        openedPosition.telegramMessageId = entryDelivery.messageId || null;
-      }
-      updateSignalCandidate(tgState, signalId, {
-        telegramStatus: entryDelivery.ok ? 'sent' : 'failed',
-        telegramMessageId: entryDelivery.messageId || null,
-        telegramReason: entryDelivery.reason || null
-      });
-      stateDirty = true;
-    }
-  }
-
-  await fbReq('desk_live_radar', 'PUT', {
-    version: VERSION,
-    cycle,
-    ts: Date.now(),
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-    adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-    enableExternalRootScanner: cfg.enableExternalRootScanner,
-    engineInfo: CACHED_ENGINE_INFO,
-    btcRegime: {
-      code: btcRegime.code,
-      label: btcRegime.label,
-      inAnyReset: btcRegime.inAnyReset,
-      blockedBotsCount: btcRegime.blockedBotsCount,
-      rsi15m: btcRegime.rsi15m,
-      rsi1h: btcRegime.rsi1h,
-      rsi4h: btcRegime.rsi4h,
-      bots: btcRegime.bots
-    },
-    activeConfig: {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      enableExternalRootScanner: cfg.enableExternalRootScanner,
-      sideMode: cfg.sideMode,
-      engineTf: cfg.engineTf,
-      minScoreLong: cfg.minScoreLong,
-      minScoreShort: cfg.minScoreShort,
-      minOiTrend: cfg.minOiTrend,
-      leverageCap: cfg.leverage,
-      riskBudgetRoePct: cfg.riskBudgetRoePct
-    },
-    watchingCount: Object.keys(tgState.watching).length,
-    scannedQueue,
-    recentDecisions: (tgState.decisionLog || []).slice(0, 25)
-  });
-
-  if (logDirty || cycle % 4 === 0) {
-    await fbReq('bot_decision_log', 'PUT', {
-      version: VERSION,
-      updatedAt: Date.now(),
-      count: (tgState.decisionLog || []).length,
-      items: tgState.decisionLog || []
-    });
-  }
-
-  if (stateDirty || cycle % 3 === 0) {
-    const stateToSave = Object.assign({}, tgState);
-    delete stateToSave.decisionLog;
-    await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      updatedAt: Date.now(),
-      version: VERSION
-    }));
-  }
-
-  return {
-    ok: true,
-    version: VERSION,
-    cycle,
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    candidatesCount: candidates.length,
-    externalRootsCount: externalRoots.length,
-    watchingCount: Object.keys(tgState.watching).length,
-    signalsSent
-  };
-}
-
-async function main() {
-  const onceMode = process.argv.includes('--once');
-  log('START', `Iniciando Roteador 3 Estratégias (E1/E2/E3) v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
-  const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-
-  while (Date.now() < deadline) {
-    try {
-      const res = await runCloudAlertCycle();
-      if (onceMode) {
-        log('ONCE-OK', JSON.stringify(res));
-        break;
-      }
-    } catch (err) {
-      log('CYCLE-ERR', err?.message || String(err));
-      if (onceMode) throw err;
-    }
-    await sleep(POLL_SEC * 1000);
-  }
-  log('END', `Turno v${VERSION} encerrado com segurança.`);
-}
-
-if (require.main === module) {
-  main().catch((err) => {
-    console.error('[TG-BOT-FATAL]', err?.stack || err?.message || err);
-    process.exit(1);
-  });
-}
-
-module.exports = {
-  VERSION,
-  loadRealEncryptosEngine,
-  loadRealEngineInVm,
-  runCloudAlertCycle,
-  selectAltRootShortlist,
-  selectBidirectionalShortlistWithDiagnostics,
-  classifyAndRouteStrategy,
-  fetchExternalFuturesRootCandidates,
-  getEffectiveOiTrend,
-  getEffectiveHftMetrics,
-  calcClosedBarAnalytics,
-  auditCandidateFull,
-  checkOpenVirtualSignals,
-  mergeRuntimeConfig
-};
- + fmtPrice(exitPx) + '</code>\n' +
-      '💰 ROE líquido: <b>' + fmtSigned(rec.roePct, 1, '%') + '</b>'
-    );
-    return true;
-  }
-
-  const favRoe = (favPct - ROUNDTRIP_COST_PCT) * lev;
-  let changed = false;
-  const lockStopAtRoe = (roeTarget) => {
-    const candidate = w.entry * (1 + dir * ((roeTarget / lev + ROUNDTRIP_COST_PCT) / 100));
-    if (dir === 1 ? candidate > w.stop : candidate < w.stop) {
-      w.stop = Number(candidate.toPrecision(8));
-      w.beLocked = true;
-      changed = true;
-    }
-  };
-
-  if ((Number(w.surfStage) || 0) < 1 && favRoe >= 35) {
-    const beLock = w.entry * (1 + dir * BE_LOCK_OFFSET);
-    if (dir === 1 ? beLock > w.stop : beLock < w.stop) w.stop = Number(beLock.toPrecision(8));
-    w.surfStage = 1;
-    w.beLocked = true;
-    changed = true;
-    if (cfg.notifyPartialBe) await sendTelegramMessage(
-      '🔒 <b>ESCUDO 0x0 ATIVADO — ' + esc(sym) + '</b>\n' +
-      'Pico +' + favPct.toFixed(2) + '% Spot · +' + favRoe.toFixed(1) + '% ROE. Lote mantido em 100%; stop protegido: <code>
-  ensureStrategyModulesLoaded();
-  if (!tgState.watching || typeof tgState.watching !== 'object') return false;
-  let changed = false;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const maxHoldSec = cfg.maxHoldHours * 3600;
-
-  for (const [sym, w] of Object.entries(tgState.watching)) {
-    const c = stdCoins[sym] || {};
-    const ext1m = await fetchRecent1mExtremes(sym, w.openedSec);
-    const px = numScalar(c?.price, 0) || ext1m.livePrice;
-    if (!px || px <= 0) continue;
-
-    const bar1mHigh = Math.max(px, ext1m.highSinceEntry || px);
-    const bar1mLow = ext1m.lowSinceEntry > 0 ? Math.min(px, ext1m.lowSinceEntry) : px;
-    const lev = Math.max(1, Number(w.leverage || cfg.leverage));
-
-    const favPx = w.side === 'SHORT' ? bar1mLow : bar1mHigh;
-    const advPx = w.side === 'SHORT' ? bar1mHigh : bar1mLow;
-    const favPct = w.side === 'SHORT' ? ((w.entry - favPx) / w.entry) * 100 : ((favPx - w.entry) / w.entry) * 100;
-    const advPct = w.side === 'SHORT' ? ((advPx - w.entry) / w.entry) * 100 : ((w.entry - advPx) / w.entry) * 100;
-    const curRawPct = w.side === 'SHORT' ? ((w.entry - px) / w.entry) * 100 : ((px - w.entry) / w.entry) * 100;
-    const roeNow = (curRawPct - ROUNDTRIP_COST_PCT) * lev;
-
-    if (favPct > (w.mfePct || 0)) { w.mfePct = Number(favPct.toFixed(2)); changed = true; }
-    if (advPct > (w.maePct || 0)) { w.maePct = Number(advPct.toFixed(2)); changed = true; }
-    w.lastPrice = px;
-    w.lastRoePct = Number(roeNow.toFixed(1));
-
-    const intrabar = ADAPTIVE_RISK_MOD?.checkIntrabarBreakEvenAndStop
-      ? ADAPTIVE_RISK_MOD.checkIntrabarBreakEvenAndStop({
-          position: w, currentPrice: px, bar1mHigh, bar1mLow
-        })
-      : {
-          hitStop: w.side === 'LONG' ? bar1mLow <= w.stop : bar1mHigh >= w.stop,
-          lockBeNow: !w.beLocked && favPct >= (Number(w.beTriggerSpotPct) || 1.35),
-          newBeStopPrice: w.side === 'LONG' ? w.entry * (1 + BE_LOCK_OFFSET) : w.entry * (1 - BE_LOCK_OFFSET),
-          takePartial1Now: !w.partialTaken && (w.side === 'LONG' ? bar1mHigh >= w.liq1 : bar1mLow <= w.liq1)
-        };
-
-    const stopHitOnCurrentOrWick = (w.side === 'LONG' && bar1mLow <= w.stop) || (w.side === 'SHORT' && bar1mHigh >= w.stop);
-
-    if (!stopHitOnCurrentOrWick && intrabar.lockBeNow && !w.beLocked) {
-      const bePx = intrabar.newBeStopPrice;
-      if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
-        w.stop = Number(bePx.toPrecision(8));
-      }
-      w.beLocked = true;
-      changed = true;
-    }
-
-    if (!stopHitOnCurrentOrWick && intrabar.takePartial1Now && !w.partialTaken) {
-      const frac = cfg.partialTakePct / 100;
-      const liq1MovePct = Math.abs(((w.liq1 - w.entry) / w.entry) * 100);
-      const liq1Roe = (liq1MovePct - ROUNDTRIP_COST_PCT) * lev;
-      w.partialTaken = true;
-      w.realizedRoePct = Number((Math.max(roeNow, liq1Roe) * frac).toFixed(2));
-      w.remWeight = Number((1 - frac).toFixed(2));
-      const bePx = intrabar.newBeStopPrice;
-      if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
-        w.stop = Number(bePx.toPrecision(8));
-      }
-      w.beLocked = true;
-      changed = true;
-      if (cfg.notifyPartialBe) {
-        await sendTelegramMessage(
-          `🛡️ <b>PARCIAL ${cfg.partialTakePct}% + 0x0 TRAVADO (1m) — ${esc(sym)} (${w.side} ${lev}x)</b>\n` +
-          `📈 Pico 1m: <code>$${fmtPrice(favPx)}</code> (<b>+${favPct.toFixed(2)}% Spot</b>) | Stop 0x0: <code>$${fmtPrice(w.stop)}</code>`
-        );
-      }
-    }
-
-    if (btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
-      const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense
-        ? ADAPTIVE_RISK_MOD.evaluateBtcResetDefense({
-            position: w, currentPrice: px, btcRegime, coinEas: c, btcEas: stdCoins.BTCUSDT || {}
-          })
-        : { shouldTighten: false, promoteToG5: true, newStopPrice: w.stop };
-
-      if (def.promoteToG5 && w.subBotId !== 'G5') {
-        w.subBotId = 'G5';
-        w.immuneToBtcReset = true;
-        changed = true;
-        log('G5-SHIELD', `🛡️ ${sym} promovida dinamicamente a G5 durante BTC Reset (${def.reason}) — Stop original mantido!`);
-      } else if (def.shouldTighten && def.newStopPrice > w.stop) {
-        w.stop = def.newStopPrice;
-        w.resetTightened = true;
-        changed = true;
-      }
-    }
-
-    if ((w.side === 'LONG' && bar1mLow <= w.stop) || (w.side === 'SHORT' && bar1mHigh >= w.stop)) {
-      const exitPx = w.beLocked ? w.stop : px;
-      const reason = w.beLocked
-        ? '🛡️ STOP 0x0 / ESCADA'
-        : (w.resetTightened ? '⚠️ STOP DEFESA BTC RESET (CORRELACIONADA)' : '🛑 STOP LOSS');
-      const rec = recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        const scNote = (rec.mlOutcome === 'BE_SCRATCH' && rec.beLocked)
-          ? `\n🔄 <i>Vigília Second-Chance ativa (${cfg.beReentryCooldownMin}m)</i>`
-          : '\n🔒 <i>Quarentena estrutural ativa contra reentrada na mesma onda</i>';
-        await sendTelegramMessage(
-          `${rec.roePct >= 0 ? '✅' : '🔴'} <b>ENCERRADA — ${esc(sym)} (${w.side} ${lev}x · ${esc(rec.subBotId)})</b>\n` +
-          `🏁 ${esc(reason)} | <code>$${fmtPrice(w.entry)}</code> ➔ <code>$${fmtPrice(exitPx)}</code>\n` +
-          `💰 ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b> (Onda Máx: +${rec.mfePct}% Spot)${scNote}`
-        );
-      }
-      continue;
-    }
-
-    if ((w.side === 'LONG' && bar1mHigh >= w.target) || (w.side === 'SHORT' && bar1mLow <= w.target)) {
-      const rec = recordClosedAndLearn(sym, w, w.target, '🌊 ALVO SURF / PISCINA ATINGIDA', cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        await sendTelegramMessage(
-          `🏆 <b>ALVO SURF ATINGIDO — ${esc(sym)} (${w.side} ${lev}x · ${esc(rec.subBotId)})</b>\n` +
-          `🎯 <code>$${fmtPrice(w.entry)}</code> ➔ <code>$${fmtPrice(w.target)}</code> | ROE Total: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`
-        );
-      }
-      continue;
-    }
-
-    if (!w.vacWarned && favPct >= 2.6 && LIQ_MOD?.detectLiquidityVacuum) {
-      try {
-        const oiNow = getEffectiveOiTrend(c);
-        if ((w.side === 'LONG' && oiNow <= 0.15) || (w.side === 'SHORT' && oiNow >= -0.15)) {
-          const liqNow = await resolveCoinLiquidityFast(sym, px, numScalar(c?.['lsr_trend:5m'], 0) || 0, liq24x7);
-          const vac = LIQ_MOD.detectLiquidityVacuum(w.side, liqNow, c);
-          if (vac?.isVacuum) {
-            w.vacWarned = true;
-            if (cfg.autoTightenVacuum) {
-              const lockPx = w.side === 'LONG' ? w.entry + (px - w.entry) * 0.68 : w.entry - (w.entry - px) * 0.68;
-              if ((w.side === 'LONG' && lockPx > w.stop) || (w.side === 'SHORT' && lockPx < w.stop)) {
-                w.stop = Number(lockPx.toPrecision(8));
-                w.beLocked = true;
-              }
-            }
-            changed = true;
-            if (cfg.notifyVacuum) {
-              await sendTelegramMessage(`⚠️ <b>EXAUSTÃO / VÁCUO — ${esc(sym)} (${w.side})</b> | Lucro travado em <code>$${fmtPrice(w.stop)}</code>`);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (w.openedSec && (nowSec - w.openedSec) >= maxHoldSec) {
-      const rec = recordClosedAndLearn(sym, w, px, `⏱️ TIMEOUT ${cfg.maxHoldHours}H`, cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        await sendTelegramMessage(`⏱️ <b>ENCERRADA POR TEMPO — ${esc(sym)}</b> | ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`);
-      }
-    }
-  }
-  return changed;
-}
-
-async function processManualCommandIfAny(cfg, stdCoins, tgState) {
-  const cmd = cfg.manualCommand;
-  if (!cmd || !cmd.id || cmd.id === tgState.lastCommandId) return false;
-  tgState.lastCommandId = cmd.id;
-  if (cmd.action === 'CLOSE_ALL' && tgState.watching) {
-    for (const [sym, w] of Object.entries(tgState.watching)) {
-      recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-      delete tgState.watching[sym];
-    }
-    return true;
-  }
-  if (cmd.action === 'CLOSE_SYM' && cmd.symbol && tgState.watching?.[cmd.symbol]) {
-    const sym = cmd.symbol;
-    const w = tgState.watching[sym];
-    recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-    delete tgState.watching[sym];
-    return true;
-  }
-  return false;
-}
-
-async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState) {
-  if (!cfg.notifyStatusChange) return false;
-  const curActive = Boolean(cfg.botActive);
-  if (tgState.lastKnownBotActive === curActive) return false;
-  const prevActive = tgState.lastKnownBotActive;
-  tgState.lastKnownBotActive = curActive;
-
-  if (curActive) {
-    await sendTelegramMessage([
-      `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
-      `🚀 <b>E1</b> Raiz (Top 35 + Scanner Futures) · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada`,
-      `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
-      `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Cérebros ML 16D Especialistas`,
-      `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
-      `🌱 Fila Inicial: <code>${esc((candidates || []).slice(0, 6).join(', ') || 'aguardando lote')}</code>`
-    ].join('\n'));
-  } else if (prevActive === true) {
-    await sendTelegramMessage(`🟠 <b>BOT PAUSADO PELA DESK</b>\n🛡️ Novas entradas suspensas; posições abertas seguem monitoradas em 1m.`);
-  }
-  return true;
-}
-
-/* =========================================================================
- * 10. CICLO PRINCIPAL 24/7 + PUBLICAÇÃO DA CAIXA-PRETA (/bot_decision_log)
- * ========================================================================= */
-let RUNTIME_TG_STATE = null;
-let RUNTIME_CYCLE_COUNT = 0;
-
-async function ensureRuntimeStateLoaded() {
-  if (RUNTIME_TG_STATE) return RUNTIME_TG_STATE;
-  const [s, prevLog] = await Promise.all([
-    fbReq('telegram_cloud_state', 'GET'),
-    fbReq('bot_decision_log', 'GET')
-  ]);
-  RUNTIME_TG_STATE = {
-    watching: (s?.watching && typeof s.watching === 'object') ? s.watching : {},
-    history: Array.isArray(s?.history) ? s.history : [],
-    cooldownBySym: (s?.cooldownBySym && typeof s.cooldownBySym === 'object') ? s.cooldownBySym : {},
-    secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
-    lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
-    decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
-    signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
-    mlModel: ensureMlModel(s?.mlModel),
-    lastCommandId: s?.lastCommandId || '',
-    btcRegime: s?.btcRegime || null,
-    lastKnownBotActive: typeof s?.lastKnownBotActive === 'boolean' ? s.lastKnownBotActive : null
-  };
-  return RUNTIME_TG_STATE;
-}
-
-async function getLiveBrain16dCached() {
-  if (Date.now() - CACHED_BRAIN_16D.ts < 180000) return CACHED_BRAIN_16D.payload;
-  const b = await fbReq('ml_brain_live', 'GET');
-  CACHED_BRAIN_16D = { ts: Date.now(), payload: b || null };
-  return CACHED_BRAIN_16D.payload;
-}
-
-async function getC3SetCached() {
-  if (Date.now() - CACHED_C3_CLOUD.ts < 180000) return CACHED_C3_CLOUD.set;
-  const node = await fbReq('curadoria_c3_cloud', 'GET');
-  const next = new Set(Array.isArray(node?.symbols) ? node.symbols.map((s) => String(s).toUpperCase()) : []);
-  CACHED_C3_CLOUD = { ts: Date.now(), set: next };
-  return next;
-}
-
-async function runCloudAlertCycle() {
-  const eng = loadRealEngineInVm();
-  if (!eng) return { ok: false, reason: 'engine-not-loaded' };
-
-  const cycle = ++RUNTIME_CYCLE_COUNT;
-  const tgState = await ensureRuntimeStateLoaded();
-  const localSnap = readLocalIpcSnapshotIfFresh();
-
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode] = await Promise.all([
-    fbReq('telegram_cloud_config', 'GET'),
-    localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
-    fbReq('ml_top3_tracker', 'GET'),
-    fbReq('liquidity_24x7', 'GET'),
-    getLiveBrain16dCached(),
-    getC3SetCached(),
-    fbReq('learned_profiles', 'GET')
-  ]);
-
-  const cfg = mergeRuntimeConfig(cloudCfg);
-  if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
-    await ensureAlphaRegistryCached(false);
-  }
-
-  const stdCoins = unpackStandardizedCoins(stdLatestRemote);
-  const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
-  if (!altSyms.length) {
-    log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
-    return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused };
-  }
-
-  const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
-  tgState.btcRegime = btcRegime;
-
-  const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
-  const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
-  );
-  const candidates = shortlistPack.symbols;
-
-  let logDirty = false;
-  for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
-    if (appendDecisionToBlackBox(tgState, sk)) logDirty = true;
-  }
-
-  let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
-  if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
-  if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
-
-  const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
-  const scannedQueue = [];
-  const nowSec = Math.floor(Date.now() / 1000);
-  let signalsSent = 0;
-
-  for (const sym of candidates) {
-    const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
-    const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
-      liq24x7,
-      brain16d,
-      btcEas: stdCoins.BTCUSDT || {},
-      preferredSide: shortlistPack.preferredSideBySym[sym],
-      forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
-      lastTradeBySym: tgState.lastTradeBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
-    });
-
-    const candidate = res.radarEntry || {};
-    const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
-    if (res.radarEntry) {
-      res.radarEntry.signalId = signalId;
-      res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
-      scannedQueue.push(res.radarEntry);
-    }
-    const decisionSample = recordSignalCandidate(tgState, {
-      signalId,
-      cycle,
-      symbol: sym,
-      tf: candidate.tf || cfg.engineTf,
-      strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
-      side: candidate.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-      score: candidate.score ?? null,
-      scoreThreshold: candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      mlProb: candidate.mlProb ?? null,
-      oosNetPct: candidate.stats?.oosNetPct ?? null,
-      backtestTrades: candidate.stats?.totalExec ?? null,
-      backtestWinRate: candidate.stats?.winRate ?? null,
-      oiEff: candidate.oiEff ?? null,
-      oiTr4h: candidate.audit?.oiTr4h ?? null,
-      rsi5: candidate.audit?.rsi5 ?? null,
-      lsr5: candidate.lsr5 ?? null,
-      tpsRatio: candidate.tpsRatio ?? null,
-      distBaseAtr: candidate.distBaseAtr ?? null,
-      distEma29Pct: candidate.distEma29Pct ?? null,
-      routeApproved: candidate.audit?.routeApproved ?? null,
-      routeVeto: candidate.audit?.routeVeto ?? null,
-      trapApproved: candidate.audit?.trapApproved ?? null,
-      trapType: candidate.trapType ?? null,
-      trapVetoReason: candidate.audit?.trapVetoReason ?? null,
-      trapPillars: candidate.audit?.trapPillars || [],
-      btcRegime: candidate.audit?.btcRegime ?? btcRegime?.code ?? null,
-      oosApproved: candidate.audit?.oosApproved ?? null,
-      mlApproved: candidate.audit?.mlApproved ?? null,
-      isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
-      entry: candidate.plan?.entry ?? null,
-      stop: candidate.plan?.stop ?? null,
-      verdict: res.signal ? 'QUALIFIED' : 'VETOED',
-      reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
-    });
-
-    if (!res.signal) {
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym,
-        tf: cfg.engineTf,
-        strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
-        subBotId: res.radarEntry?.subBotId || null,
-        stage: 'DEEP_AUDIT',
-        side: res.radarEntry?.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-        score: res.radarEntry?.score || 0,
-        mlProb: res.radarEntry?.mlProb || 0,
-        distEma29Pct: res.radarEntry?.distEma29Pct ?? null,
-        distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
-        oiEff: res.radarEntry?.oiEff ?? null,
-        tpsRatio: res.radarEntry?.tpsRatio ?? null,
-        verdict: 'VETOED',
-        reason: res.veto || 'vetado_auditoria'
-      })) logDirty = true;
-      continue;
-    }
-
-    if (cfg.paused || tgState.watching[sym]) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
-      if (cfg.paused && appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
-        stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
-      })) logDirty = true;
-      continue;
-    }
-
-    const sig = res.signal;
-    const openList = Object.values(tgState.watching);
-    let capBlockReason = null;
-    if (openList.length >= cfg.maxOpenPositions) capBlockReason = `limite_total_abertas(${openList.length}/${cfg.maxOpenPositions})`;
-    else if (sig.side === 'LONG' && openList.filter((x) => x.side === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_vagas_long(${cfg.maxOpenLong})`;
-    else if (sig.side === 'SHORT' && openList.filter((x) => x.side === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_vagas_short(${cfg.maxOpenShort})`;
-
-    if (capBlockReason) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
-        side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
-      })) logDirty = true;
-      continue;
-    }
-
-    sig.signalId = signalId;
-    tgState.watching[sym] = {
-      signalId,
-      sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
-      signalCycle: cycle,
-      signalScore: sig.score,
-      signalScoreThreshold: candidate.audit?.scoreThreshold ?? (sig.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      signalStats: sig.stats || null,
-      signalMetrics: {
-        oiEff: sig.oiEff, lsr5: sig.lsrVal, tpsRatio: sig.tpsRatio, atrPct: sig.atrPct,
-        distBaseAtr: candidate.distBaseAtr, distEma29Pct: candidate.distEma29Pct,
-        rsi5: candidate.audit?.rsi5 ?? null, oiTr4h: candidate.audit?.oiTr4h ?? null
-      },
-      signalAudit: candidate.audit || null,
-      symbol: sym,
-      side: sig.side,
-      strategyKey: sig.strategyKey,
-      strategyBucket: sig.strategyBucket,
-      subBotId: sig.subBotId,
-      immuneToBtcReset: Boolean(sig.immuneToBtcReset),
-      trapType: sig.trapType,
-      tier: sig.tier,
-      tf: sig.tf,
-      isBinanceAlpha: Boolean(sig.isBinanceAlpha),
-      setupTag: sig.strategyName,
-      leverage: sig.leverage,
-      entry: sig.entry,
-      stop: sig.stop,
-      beTriggerSpotPct: sig.beTriggerSpotPct,
-      beTriggerRoePct: sig.beTriggerRoePct,
-      beTriggerPrice: sig.beTriggerPrice,
-      beLockStopPrice: sig.beLockStopPrice,
-      liq1: sig.liq1,
-      liq2: sig.liq2,
-      target: sig.target,
-      approxLiqPrice: sig.approxLiqPrice,
-      atrPctAtEntry: sig.atrPct || 1.1,
-      lastPrice: sig.entry,
-      lastRoePct: 0,
-      mfePct: 0,
-      maePct: 0,
-      partialTaken: false,
-      realizedRoePct: 0,
-      remWeight: 1.0,
-      beLocked: false,
-      vacWarned: false,
-      mlProb: sig.mlProb,
-      vec8: sig.vec8,
-      vec16: sig.vec16,
-      openedSec: nowSec,
-      telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
-      telegramEntrySentAt: 0,
-      telegramMessageId: null
-    };
-    updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
-
-    tgState.cooldownBySym[sym] = nowSec;
-    if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
-    appendDecisionToBlackBox(tgState, {
-      symbol: sym,
-      tf: sig.tf,
-      strategyKey: sig.strategyKey,
-      subBotId: sig.subBotId,
-      stage: 'EXECUTION',
-      side: sig.side,
-      leverage: sig.leverage,
-      trapType: sig.trapType,
-      score: sig.score,
-      mlProb: sig.mlProb,
-      verdict: 'APPROVED_OPENED',
-      reason: `${sig.strategyName} (${sig.leverage}x · Stop -${sig.stopDistPct}% · 0x0 +${sig.beTriggerSpotPct}% Spot)`
-    });
-
-    stateDirty = true;
-    logDirty = true;
-    signalsSent++;
-
-    log('SIGNAL', `🚀 [${sig.strategyKey}] ${sig.side} ${sig.leverage}x ${sym} (${sig.strategyName} | ${sig.subBotId} | Stop -${sig.stopDistPct}% | 0x0 +${sig.beTriggerSpotPct}% | Sc ${sig.score})`);
-    if (cfg.notifyEntry) {
-      const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
-      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
-
-      const entryDelivery = await sendTelegramMessageDetailed([
-        `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
-        `🧾 Sinal ID: <code>${esc(signalId)}</code>`,
-        `🧬 ${esc(sig.strategyName)}${shieldBadge}`,
-        `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
-        `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
-        `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Trava 0x0 (1m): <code>$${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) | 🛡️ Parcial ${cfg.partialTakePct}%: <code>$${fmtPrice(sig.liq1)}</code>`,
-        `🌊 Alvo Piscina / Surf: <code>$${fmtPrice(sig.target)}</code> | 📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
-        `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
-      ].join('\n'));
-      const openedPosition = tgState.watching[sym];
-      if (openedPosition) {
-        openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed';
-        openedPosition.telegramEntrySentAt = entryDelivery.ok ? Date.now() : 0;
-        openedPosition.telegramMessageId = entryDelivery.messageId || null;
-      }
-      updateSignalCandidate(tgState, signalId, {
-        telegramStatus: entryDelivery.ok ? 'sent' : 'failed',
-        telegramMessageId: entryDelivery.messageId || null,
-        telegramReason: entryDelivery.reason || null
-      });
-      stateDirty = true;
-    }
-  }
-
-  await fbReq('desk_live_radar', 'PUT', {
-    version: VERSION,
-    cycle,
-    ts: Date.now(),
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-    adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-    enableExternalRootScanner: cfg.enableExternalRootScanner,
-    engineInfo: CACHED_ENGINE_INFO,
-    btcRegime: {
-      code: btcRegime.code,
-      label: btcRegime.label,
-      inAnyReset: btcRegime.inAnyReset,
-      blockedBotsCount: btcRegime.blockedBotsCount,
-      rsi15m: btcRegime.rsi15m,
-      rsi1h: btcRegime.rsi1h,
-      rsi4h: btcRegime.rsi4h,
-      bots: btcRegime.bots
-    },
-    activeConfig: {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      enableExternalRootScanner: cfg.enableExternalRootScanner,
-      sideMode: cfg.sideMode,
-      engineTf: cfg.engineTf,
-      minScoreLong: cfg.minScoreLong,
-      minScoreShort: cfg.minScoreShort,
-      minOiTrend: cfg.minOiTrend,
-      leverageCap: cfg.leverage,
-      riskBudgetRoePct: cfg.riskBudgetRoePct
-    },
-    watchingCount: Object.keys(tgState.watching).length,
-    scannedQueue,
-    recentDecisions: (tgState.decisionLog || []).slice(0, 25)
-  });
-
-  if (logDirty || cycle % 4 === 0) {
-    await fbReq('bot_decision_log', 'PUT', {
-      version: VERSION,
-      updatedAt: Date.now(),
-      count: (tgState.decisionLog || []).length,
-      items: tgState.decisionLog || []
-    });
-  }
-
-  if (stateDirty || cycle % 3 === 0) {
-    const stateToSave = Object.assign({}, tgState);
-    delete stateToSave.decisionLog;
-    await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      updatedAt: Date.now(),
-      version: VERSION
-    }));
-  }
-
-  return {
-    ok: true,
-    version: VERSION,
-    cycle,
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    candidatesCount: candidates.length,
-    externalRootsCount: externalRoots.length,
-    watchingCount: Object.keys(tgState.watching).length,
-    signalsSent
-  };
-}
-
-async function main() {
-  const onceMode = process.argv.includes('--once');
-  log('START', `Iniciando Roteador 3 Estratégias (E1/E2/E3) v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
-  const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-
-  while (Date.now() < deadline) {
-    try {
-      const res = await runCloudAlertCycle();
-      if (onceMode) {
-        log('ONCE-OK', JSON.stringify(res));
-        break;
-      }
-    } catch (err) {
-      log('CYCLE-ERR', err?.message || String(err));
-      if (onceMode) throw err;
-    }
-    await sleep(POLL_SEC * 1000);
-  }
-  log('END', `Turno v${VERSION} encerrado com segurança.`);
-}
-
-if (require.main === module) {
-  main().catch((err) => {
-    console.error('[TG-BOT-FATAL]', err?.stack || err?.message || err);
-    process.exit(1);
-  });
-}
-
-module.exports = {
-  VERSION,
-  loadRealEncryptosEngine,
-  loadRealEngineInVm,
-  runCloudAlertCycle,
-  selectAltRootShortlist,
-  selectBidirectionalShortlistWithDiagnostics,
-  classifyAndRouteStrategy,
-  fetchExternalFuturesRootCandidates,
-  getEffectiveOiTrend,
-  getEffectiveHftMetrics,
-  calcClosedBarAnalytics,
-  auditCandidateFull,
-  checkOpenVirtualSignals,
-  mergeRuntimeConfig
-};
- + fmtPrice(w.stop) + '</code>.'
-    );
-  }
-
-  const takePartial = async (stage, targetRoe, targetPrice, lockRoe) => {
-    if ((Number(w.partialStage) || 0) >= stage) return;
-    const fraction = Math.min(0.25, Math.max(0, Number(w.remWeight ?? 1)));
-    if (fraction <= 0) return;
-    const targetSpot = Math.abs((targetPrice - w.entry) / w.entry) * 100;
-    const targetNetRoe = Math.max(0, (targetSpot - ROUNDTRIP_COST_PCT) * lev);
-    w.realizedRoePct = Number((Number(w.realizedRoePct || 0) + Math.max(targetRoe, targetNetRoe) * fraction).toFixed(2));
-    w.remWeight = Number(Math.max(0, Number(w.remWeight ?? 1) - fraction).toFixed(2));
-    w.partialStage = stage;
-    w.partialTaken = true;
-    w.surfStage = stage + 1;
-    lockStopAtRoe(lockRoe);
-    changed = true;
-    if (cfg.notifyPartialBe) await sendTelegramMessage(
-      '💰 <b>PARCIAL ' + stage + ' — ' + esc(sym) + '</b>\n' +
-      'Realizado: <b>25%</b> em +' + targetRoe + '% ROE · Stop do restante: +' + lockRoe + '% ROE (<code>
-  ensureStrategyModulesLoaded();
-  if (!tgState.watching || typeof tgState.watching !== 'object') return false;
-  let changed = false;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const maxHoldSec = cfg.maxHoldHours * 3600;
-
-  for (const [sym, w] of Object.entries(tgState.watching)) {
-    const c = stdCoins[sym] || {};
-    const ext1m = await fetchRecent1mExtremes(sym, w.openedSec);
-    const px = numScalar(c?.price, 0) || ext1m.livePrice;
-    if (!px || px <= 0) continue;
-
-    const bar1mHigh = Math.max(px, ext1m.highSinceEntry || px);
-    const bar1mLow = ext1m.lowSinceEntry > 0 ? Math.min(px, ext1m.lowSinceEntry) : px;
-    const lev = Math.max(1, Number(w.leverage || cfg.leverage));
-
-    const favPx = w.side === 'SHORT' ? bar1mLow : bar1mHigh;
-    const advPx = w.side === 'SHORT' ? bar1mHigh : bar1mLow;
-    const favPct = w.side === 'SHORT' ? ((w.entry - favPx) / w.entry) * 100 : ((favPx - w.entry) / w.entry) * 100;
-    const advPct = w.side === 'SHORT' ? ((advPx - w.entry) / w.entry) * 100 : ((w.entry - advPx) / w.entry) * 100;
-    const curRawPct = w.side === 'SHORT' ? ((w.entry - px) / w.entry) * 100 : ((px - w.entry) / w.entry) * 100;
-    const roeNow = (curRawPct - ROUNDTRIP_COST_PCT) * lev;
-
-    if (favPct > (w.mfePct || 0)) { w.mfePct = Number(favPct.toFixed(2)); changed = true; }
-    if (advPct > (w.maePct || 0)) { w.maePct = Number(advPct.toFixed(2)); changed = true; }
-    w.lastPrice = px;
-    w.lastRoePct = Number(roeNow.toFixed(1));
-
-    const intrabar = ADAPTIVE_RISK_MOD?.checkIntrabarBreakEvenAndStop
-      ? ADAPTIVE_RISK_MOD.checkIntrabarBreakEvenAndStop({
-          position: w, currentPrice: px, bar1mHigh, bar1mLow
-        })
-      : {
-          hitStop: w.side === 'LONG' ? bar1mLow <= w.stop : bar1mHigh >= w.stop,
-          lockBeNow: !w.beLocked && favPct >= (Number(w.beTriggerSpotPct) || 1.35),
-          newBeStopPrice: w.side === 'LONG' ? w.entry * (1 + BE_LOCK_OFFSET) : w.entry * (1 - BE_LOCK_OFFSET),
-          takePartial1Now: !w.partialTaken && (w.side === 'LONG' ? bar1mHigh >= w.liq1 : bar1mLow <= w.liq1)
-        };
-
-    const stopHitOnCurrentOrWick = (w.side === 'LONG' && bar1mLow <= w.stop) || (w.side === 'SHORT' && bar1mHigh >= w.stop);
-
-    if (!stopHitOnCurrentOrWick && intrabar.lockBeNow && !w.beLocked) {
-      const bePx = intrabar.newBeStopPrice;
-      if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
-        w.stop = Number(bePx.toPrecision(8));
-      }
-      w.beLocked = true;
-      changed = true;
-    }
-
-    if (!stopHitOnCurrentOrWick && intrabar.takePartial1Now && !w.partialTaken) {
-      const frac = cfg.partialTakePct / 100;
-      const liq1MovePct = Math.abs(((w.liq1 - w.entry) / w.entry) * 100);
-      const liq1Roe = (liq1MovePct - ROUNDTRIP_COST_PCT) * lev;
-      w.partialTaken = true;
-      w.realizedRoePct = Number((Math.max(roeNow, liq1Roe) * frac).toFixed(2));
-      w.remWeight = Number((1 - frac).toFixed(2));
-      const bePx = intrabar.newBeStopPrice;
-      if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
-        w.stop = Number(bePx.toPrecision(8));
-      }
-      w.beLocked = true;
-      changed = true;
-      if (cfg.notifyPartialBe) {
-        await sendTelegramMessage(
-          `🛡️ <b>PARCIAL ${cfg.partialTakePct}% + 0x0 TRAVADO (1m) — ${esc(sym)} (${w.side} ${lev}x)</b>\n` +
-          `📈 Pico 1m: <code>$${fmtPrice(favPx)}</code> (<b>+${favPct.toFixed(2)}% Spot</b>) | Stop 0x0: <code>$${fmtPrice(w.stop)}</code>`
-        );
-      }
-    }
-
-    if (btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
-      const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense
-        ? ADAPTIVE_RISK_MOD.evaluateBtcResetDefense({
-            position: w, currentPrice: px, btcRegime, coinEas: c, btcEas: stdCoins.BTCUSDT || {}
-          })
-        : { shouldTighten: false, promoteToG5: true, newStopPrice: w.stop };
-
-      if (def.promoteToG5 && w.subBotId !== 'G5') {
-        w.subBotId = 'G5';
-        w.immuneToBtcReset = true;
-        changed = true;
-        log('G5-SHIELD', `🛡️ ${sym} promovida dinamicamente a G5 durante BTC Reset (${def.reason}) — Stop original mantido!`);
-      } else if (def.shouldTighten && def.newStopPrice > w.stop) {
-        w.stop = def.newStopPrice;
-        w.resetTightened = true;
-        changed = true;
-      }
-    }
-
-    if ((w.side === 'LONG' && bar1mLow <= w.stop) || (w.side === 'SHORT' && bar1mHigh >= w.stop)) {
-      const exitPx = w.beLocked ? w.stop : px;
-      const reason = w.beLocked
-        ? '🛡️ STOP 0x0 / ESCADA'
-        : (w.resetTightened ? '⚠️ STOP DEFESA BTC RESET (CORRELACIONADA)' : '🛑 STOP LOSS');
-      const rec = recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        const scNote = (rec.mlOutcome === 'BE_SCRATCH' && rec.beLocked)
-          ? `\n🔄 <i>Vigília Second-Chance ativa (${cfg.beReentryCooldownMin}m)</i>`
-          : '\n🔒 <i>Quarentena estrutural ativa contra reentrada na mesma onda</i>';
-        await sendTelegramMessage(
-          `${rec.roePct >= 0 ? '✅' : '🔴'} <b>ENCERRADA — ${esc(sym)} (${w.side} ${lev}x · ${esc(rec.subBotId)})</b>\n` +
-          `🏁 ${esc(reason)} | <code>$${fmtPrice(w.entry)}</code> ➔ <code>$${fmtPrice(exitPx)}</code>\n` +
-          `💰 ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b> (Onda Máx: +${rec.mfePct}% Spot)${scNote}`
-        );
-      }
-      continue;
-    }
-
-    if ((w.side === 'LONG' && bar1mHigh >= w.target) || (w.side === 'SHORT' && bar1mLow <= w.target)) {
-      const rec = recordClosedAndLearn(sym, w, w.target, '🌊 ALVO SURF / PISCINA ATINGIDA', cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        await sendTelegramMessage(
-          `🏆 <b>ALVO SURF ATINGIDO — ${esc(sym)} (${w.side} ${lev}x · ${esc(rec.subBotId)})</b>\n` +
-          `🎯 <code>$${fmtPrice(w.entry)}</code> ➔ <code>$${fmtPrice(w.target)}</code> | ROE Total: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`
-        );
-      }
-      continue;
-    }
-
-    if (!w.vacWarned && favPct >= 2.6 && LIQ_MOD?.detectLiquidityVacuum) {
-      try {
-        const oiNow = getEffectiveOiTrend(c);
-        if ((w.side === 'LONG' && oiNow <= 0.15) || (w.side === 'SHORT' && oiNow >= -0.15)) {
-          const liqNow = await resolveCoinLiquidityFast(sym, px, numScalar(c?.['lsr_trend:5m'], 0) || 0, liq24x7);
-          const vac = LIQ_MOD.detectLiquidityVacuum(w.side, liqNow, c);
-          if (vac?.isVacuum) {
-            w.vacWarned = true;
-            if (cfg.autoTightenVacuum) {
-              const lockPx = w.side === 'LONG' ? w.entry + (px - w.entry) * 0.68 : w.entry - (w.entry - px) * 0.68;
-              if ((w.side === 'LONG' && lockPx > w.stop) || (w.side === 'SHORT' && lockPx < w.stop)) {
-                w.stop = Number(lockPx.toPrecision(8));
-                w.beLocked = true;
-              }
-            }
-            changed = true;
-            if (cfg.notifyVacuum) {
-              await sendTelegramMessage(`⚠️ <b>EXAUSTÃO / VÁCUO — ${esc(sym)} (${w.side})</b> | Lucro travado em <code>$${fmtPrice(w.stop)}</code>`);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (w.openedSec && (nowSec - w.openedSec) >= maxHoldSec) {
-      const rec = recordClosedAndLearn(sym, w, px, `⏱️ TIMEOUT ${cfg.maxHoldHours}H`, cfg, tgState);
-      delete tgState.watching[sym];
-      changed = true;
-      if (cfg.notifyClose) {
-        await sendTelegramMessage(`⏱️ <b>ENCERRADA POR TEMPO — ${esc(sym)}</b> | ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`);
-      }
-    }
-  }
-  return changed;
-}
-
-async function processManualCommandIfAny(cfg, stdCoins, tgState) {
-  const cmd = cfg.manualCommand;
-  if (!cmd || !cmd.id || cmd.id === tgState.lastCommandId) return false;
-  tgState.lastCommandId = cmd.id;
-  if (cmd.action === 'CLOSE_ALL' && tgState.watching) {
-    for (const [sym, w] of Object.entries(tgState.watching)) {
-      recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-      delete tgState.watching[sym];
-    }
-    return true;
-  }
-  if (cmd.action === 'CLOSE_SYM' && cmd.symbol && tgState.watching?.[cmd.symbol]) {
-    const sym = cmd.symbol;
-    const w = tgState.watching[sym];
-    recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-    delete tgState.watching[sym];
-    return true;
-  }
-  return false;
-}
-
-async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState) {
-  if (!cfg.notifyStatusChange) return false;
-  const curActive = Boolean(cfg.botActive);
-  if (tgState.lastKnownBotActive === curActive) return false;
-  const prevActive = tgState.lastKnownBotActive;
-  tgState.lastKnownBotActive = curActive;
-
-  if (curActive) {
-    await sendTelegramMessage([
-      `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
-      `🚀 <b>E1</b> Raiz (Top 35 + Scanner Futures) · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada`,
-      `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
-      `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Cérebros ML 16D Especialistas`,
-      `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
-      `🌱 Fila Inicial: <code>${esc((candidates || []).slice(0, 6).join(', ') || 'aguardando lote')}</code>`
-    ].join('\n'));
-  } else if (prevActive === true) {
-    await sendTelegramMessage(`🟠 <b>BOT PAUSADO PELA DESK</b>\n🛡️ Novas entradas suspensas; posições abertas seguem monitoradas em 1m.`);
-  }
-  return true;
-}
-
-/* =========================================================================
- * 10. CICLO PRINCIPAL 24/7 + PUBLICAÇÃO DA CAIXA-PRETA (/bot_decision_log)
- * ========================================================================= */
-let RUNTIME_TG_STATE = null;
-let RUNTIME_CYCLE_COUNT = 0;
-
-async function ensureRuntimeStateLoaded() {
-  if (RUNTIME_TG_STATE) return RUNTIME_TG_STATE;
-  const [s, prevLog] = await Promise.all([
-    fbReq('telegram_cloud_state', 'GET'),
-    fbReq('bot_decision_log', 'GET')
-  ]);
-  RUNTIME_TG_STATE = {
-    watching: (s?.watching && typeof s.watching === 'object') ? s.watching : {},
-    history: Array.isArray(s?.history) ? s.history : [],
-    cooldownBySym: (s?.cooldownBySym && typeof s.cooldownBySym === 'object') ? s.cooldownBySym : {},
-    secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
-    lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
-    decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
-    signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
-    mlModel: ensureMlModel(s?.mlModel),
-    lastCommandId: s?.lastCommandId || '',
-    btcRegime: s?.btcRegime || null,
-    lastKnownBotActive: typeof s?.lastKnownBotActive === 'boolean' ? s.lastKnownBotActive : null
-  };
-  return RUNTIME_TG_STATE;
-}
-
-async function getLiveBrain16dCached() {
-  if (Date.now() - CACHED_BRAIN_16D.ts < 180000) return CACHED_BRAIN_16D.payload;
-  const b = await fbReq('ml_brain_live', 'GET');
-  CACHED_BRAIN_16D = { ts: Date.now(), payload: b || null };
-  return CACHED_BRAIN_16D.payload;
-}
-
-async function getC3SetCached() {
-  if (Date.now() - CACHED_C3_CLOUD.ts < 180000) return CACHED_C3_CLOUD.set;
-  const node = await fbReq('curadoria_c3_cloud', 'GET');
-  const next = new Set(Array.isArray(node?.symbols) ? node.symbols.map((s) => String(s).toUpperCase()) : []);
-  CACHED_C3_CLOUD = { ts: Date.now(), set: next };
-  return next;
-}
-
-async function runCloudAlertCycle() {
-  const eng = loadRealEngineInVm();
-  if (!eng) return { ok: false, reason: 'engine-not-loaded' };
-
-  const cycle = ++RUNTIME_CYCLE_COUNT;
-  const tgState = await ensureRuntimeStateLoaded();
-  const localSnap = readLocalIpcSnapshotIfFresh();
-
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode] = await Promise.all([
-    fbReq('telegram_cloud_config', 'GET'),
-    localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
-    fbReq('ml_top3_tracker', 'GET'),
-    fbReq('liquidity_24x7', 'GET'),
-    getLiveBrain16dCached(),
-    getC3SetCached(),
-    fbReq('learned_profiles', 'GET')
-  ]);
-
-  const cfg = mergeRuntimeConfig(cloudCfg);
-  if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
-    await ensureAlphaRegistryCached(false);
-  }
-
-  const stdCoins = unpackStandardizedCoins(stdLatestRemote);
-  const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
-  if (!altSyms.length) {
-    log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
-    return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused };
-  }
-
-  const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
-  tgState.btcRegime = btcRegime;
-
-  const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
-  const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
-  );
-  const candidates = shortlistPack.symbols;
-
-  let logDirty = false;
-  for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
-    if (appendDecisionToBlackBox(tgState, sk)) logDirty = true;
-  }
-
-  let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
-  if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
-  if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
-
-  const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
-  const scannedQueue = [];
-  const nowSec = Math.floor(Date.now() / 1000);
-  let signalsSent = 0;
-
-  for (const sym of candidates) {
-    const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
-    const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
-      liq24x7,
-      brain16d,
-      btcEas: stdCoins.BTCUSDT || {},
-      preferredSide: shortlistPack.preferredSideBySym[sym],
-      forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
-      lastTradeBySym: tgState.lastTradeBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
-    });
-
-    const candidate = res.radarEntry || {};
-    const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
-    if (res.radarEntry) {
-      res.radarEntry.signalId = signalId;
-      res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
-      scannedQueue.push(res.radarEntry);
-    }
-    const decisionSample = recordSignalCandidate(tgState, {
-      signalId,
-      cycle,
-      symbol: sym,
-      tf: candidate.tf || cfg.engineTf,
-      strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
-      side: candidate.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-      score: candidate.score ?? null,
-      scoreThreshold: candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      mlProb: candidate.mlProb ?? null,
-      oosNetPct: candidate.stats?.oosNetPct ?? null,
-      backtestTrades: candidate.stats?.totalExec ?? null,
-      backtestWinRate: candidate.stats?.winRate ?? null,
-      oiEff: candidate.oiEff ?? null,
-      oiTr4h: candidate.audit?.oiTr4h ?? null,
-      rsi5: candidate.audit?.rsi5 ?? null,
-      lsr5: candidate.lsr5 ?? null,
-      tpsRatio: candidate.tpsRatio ?? null,
-      distBaseAtr: candidate.distBaseAtr ?? null,
-      distEma29Pct: candidate.distEma29Pct ?? null,
-      routeApproved: candidate.audit?.routeApproved ?? null,
-      routeVeto: candidate.audit?.routeVeto ?? null,
-      trapApproved: candidate.audit?.trapApproved ?? null,
-      trapType: candidate.trapType ?? null,
-      trapVetoReason: candidate.audit?.trapVetoReason ?? null,
-      trapPillars: candidate.audit?.trapPillars || [],
-      btcRegime: candidate.audit?.btcRegime ?? btcRegime?.code ?? null,
-      oosApproved: candidate.audit?.oosApproved ?? null,
-      mlApproved: candidate.audit?.mlApproved ?? null,
-      isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
-      entry: candidate.plan?.entry ?? null,
-      stop: candidate.plan?.stop ?? null,
-      verdict: res.signal ? 'QUALIFIED' : 'VETOED',
-      reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
-    });
-
-    if (!res.signal) {
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym,
-        tf: cfg.engineTf,
-        strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
-        subBotId: res.radarEntry?.subBotId || null,
-        stage: 'DEEP_AUDIT',
-        side: res.radarEntry?.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
-        score: res.radarEntry?.score || 0,
-        mlProb: res.radarEntry?.mlProb || 0,
-        distEma29Pct: res.radarEntry?.distEma29Pct ?? null,
-        distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
-        oiEff: res.radarEntry?.oiEff ?? null,
-        tpsRatio: res.radarEntry?.tpsRatio ?? null,
-        verdict: 'VETOED',
-        reason: res.veto || 'vetado_auditoria'
-      })) logDirty = true;
-      continue;
-    }
-
-    if (cfg.paused || tgState.watching[sym]) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
-      if (cfg.paused && appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
-        stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
-      })) logDirty = true;
-      continue;
-    }
-
-    const sig = res.signal;
-    const openList = Object.values(tgState.watching);
-    let capBlockReason = null;
-    if (openList.length >= cfg.maxOpenPositions) capBlockReason = `limite_total_abertas(${openList.length}/${cfg.maxOpenPositions})`;
-    else if (sig.side === 'LONG' && openList.filter((x) => x.side === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_vagas_long(${cfg.maxOpenLong})`;
-    else if (sig.side === 'SHORT' && openList.filter((x) => x.side === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_vagas_short(${cfg.maxOpenShort})`;
-
-    if (capBlockReason) {
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
-      if (appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
-        side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
-      })) logDirty = true;
-      continue;
-    }
-
-    sig.signalId = signalId;
-    tgState.watching[sym] = {
-      signalId,
-      sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
-      signalCycle: cycle,
-      signalScore: sig.score,
-      signalScoreThreshold: candidate.audit?.scoreThreshold ?? (sig.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
-      signalStats: sig.stats || null,
-      signalMetrics: {
-        oiEff: sig.oiEff, lsr5: sig.lsrVal, tpsRatio: sig.tpsRatio, atrPct: sig.atrPct,
-        distBaseAtr: candidate.distBaseAtr, distEma29Pct: candidate.distEma29Pct,
-        rsi5: candidate.audit?.rsi5 ?? null, oiTr4h: candidate.audit?.oiTr4h ?? null
-      },
-      signalAudit: candidate.audit || null,
-      symbol: sym,
-      side: sig.side,
-      strategyKey: sig.strategyKey,
-      strategyBucket: sig.strategyBucket,
-      subBotId: sig.subBotId,
-      immuneToBtcReset: Boolean(sig.immuneToBtcReset),
-      trapType: sig.trapType,
-      tier: sig.tier,
-      tf: sig.tf,
-      isBinanceAlpha: Boolean(sig.isBinanceAlpha),
-      setupTag: sig.strategyName,
-      leverage: sig.leverage,
-      entry: sig.entry,
-      stop: sig.stop,
-      beTriggerSpotPct: sig.beTriggerSpotPct,
-      beTriggerRoePct: sig.beTriggerRoePct,
-      beTriggerPrice: sig.beTriggerPrice,
-      beLockStopPrice: sig.beLockStopPrice,
-      liq1: sig.liq1,
-      liq2: sig.liq2,
-      target: sig.target,
-      approxLiqPrice: sig.approxLiqPrice,
-      atrPctAtEntry: sig.atrPct || 1.1,
-      lastPrice: sig.entry,
-      lastRoePct: 0,
-      mfePct: 0,
-      maePct: 0,
-      partialTaken: false,
-      realizedRoePct: 0,
-      remWeight: 1.0,
-      beLocked: false,
-      vacWarned: false,
-      mlProb: sig.mlProb,
-      vec8: sig.vec8,
-      vec16: sig.vec16,
-      openedSec: nowSec,
-      telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
-      telegramEntrySentAt: 0,
-      telegramMessageId: null
-    };
-    updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
-
-    tgState.cooldownBySym[sym] = nowSec;
-    if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
-    appendDecisionToBlackBox(tgState, {
-      symbol: sym,
-      tf: sig.tf,
-      strategyKey: sig.strategyKey,
-      subBotId: sig.subBotId,
-      stage: 'EXECUTION',
-      side: sig.side,
-      leverage: sig.leverage,
-      trapType: sig.trapType,
-      score: sig.score,
-      mlProb: sig.mlProb,
-      verdict: 'APPROVED_OPENED',
-      reason: `${sig.strategyName} (${sig.leverage}x · Stop -${sig.stopDistPct}% · 0x0 +${sig.beTriggerSpotPct}% Spot)`
-    });
-
-    stateDirty = true;
-    logDirty = true;
-    signalsSent++;
-
-    log('SIGNAL', `🚀 [${sig.strategyKey}] ${sig.side} ${sig.leverage}x ${sym} (${sig.strategyName} | ${sig.subBotId} | Stop -${sig.stopDistPct}% | 0x0 +${sig.beTriggerSpotPct}% | Sc ${sig.score})`);
-    if (cfg.notifyEntry) {
-      const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
-      const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
-      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
-
-      const entryDelivery = await sendTelegramMessageDetailed([
-        `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
-        `🧾 Sinal ID: <code>${esc(signalId)}</code>`,
-        `🧬 ${esc(sig.strategyName)}${shieldBadge}`,
-        `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
-        `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
-        `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Trava 0x0 (1m): <code>$${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) | 🛡️ Parcial ${cfg.partialTakePct}%: <code>$${fmtPrice(sig.liq1)}</code>`,
-        `🌊 Alvo Piscina / Surf: <code>$${fmtPrice(sig.target)}</code> | 📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
-        `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
-      ].join('\n'));
-      const openedPosition = tgState.watching[sym];
-      if (openedPosition) {
-        openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed';
-        openedPosition.telegramEntrySentAt = entryDelivery.ok ? Date.now() : 0;
-        openedPosition.telegramMessageId = entryDelivery.messageId || null;
-      }
-      updateSignalCandidate(tgState, signalId, {
-        telegramStatus: entryDelivery.ok ? 'sent' : 'failed',
-        telegramMessageId: entryDelivery.messageId || null,
-        telegramReason: entryDelivery.reason || null
-      });
-      stateDirty = true;
-    }
-  }
-
-  await fbReq('desk_live_radar', 'PUT', {
-    version: VERSION,
-    cycle,
-    ts: Date.now(),
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-    adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-    enableExternalRootScanner: cfg.enableExternalRootScanner,
-    engineInfo: CACHED_ENGINE_INFO,
-    btcRegime: {
-      code: btcRegime.code,
-      label: btcRegime.label,
-      inAnyReset: btcRegime.inAnyReset,
-      blockedBotsCount: btcRegime.blockedBotsCount,
-      rsi15m: btcRegime.rsi15m,
-      rsi1h: btcRegime.rsi1h,
-      rsi4h: btcRegime.rsi4h,
-      bots: btcRegime.bots
-    },
-    activeConfig: {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      enableExternalRootScanner: cfg.enableExternalRootScanner,
-      sideMode: cfg.sideMode,
-      engineTf: cfg.engineTf,
-      minScoreLong: cfg.minScoreLong,
-      minScoreShort: cfg.minScoreShort,
-      minOiTrend: cfg.minOiTrend,
-      leverageCap: cfg.leverage,
-      riskBudgetRoePct: cfg.riskBudgetRoePct
-    },
-    watchingCount: Object.keys(tgState.watching).length,
-    scannedQueue,
-    recentDecisions: (tgState.decisionLog || []).slice(0, 25)
-  });
-
-  if (logDirty || cycle % 4 === 0) {
-    await fbReq('bot_decision_log', 'PUT', {
-      version: VERSION,
-      updatedAt: Date.now(),
-      count: (tgState.decisionLog || []).length,
-      items: tgState.decisionLog || []
-    });
-  }
-
-  if (stateDirty || cycle % 3 === 0) {
-    const stateToSave = Object.assign({}, tgState);
-    delete stateToSave.decisionLog;
-    await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
-      botActive: cfg.botActive,
-      paused: cfg.paused,
-      onlyBinanceAlpha: cfg.onlyBinanceAlpha,
-      adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
-      updatedAt: Date.now(),
-      version: VERSION
-    }));
-  }
-
-  return {
-    ok: true,
-    version: VERSION,
-    cycle,
-    botActive: cfg.botActive,
-    paused: cfg.paused,
-    candidatesCount: candidates.length,
-    externalRootsCount: externalRoots.length,
-    watchingCount: Object.keys(tgState.watching).length,
-    signalsSent
-  };
-}
-
-async function main() {
-  const onceMode = process.argv.includes('--once');
-  log('START', `Iniciando Roteador 3 Estratégias (E1/E2/E3) v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
-  const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-
-  while (Date.now() < deadline) {
-    try {
-      const res = await runCloudAlertCycle();
-      if (onceMode) {
-        log('ONCE-OK', JSON.stringify(res));
-        break;
-      }
-    } catch (err) {
-      log('CYCLE-ERR', err?.message || String(err));
-      if (onceMode) throw err;
-    }
-    await sleep(POLL_SEC * 1000);
-  }
-  log('END', `Turno v${VERSION} encerrado com segurança.`);
-}
-
-if (require.main === module) {
-  main().catch((err) => {
-    console.error('[TG-BOT-FATAL]', err?.stack || err?.message || err);
-    process.exit(1);
-  });
-}
-
-module.exports = {
-  VERSION,
-  loadRealEncryptosEngine,
-  loadRealEngineInVm,
-  runCloudAlertCycle,
-  selectAltRootShortlist,
-  selectBidirectionalShortlistWithDiagnostics,
-  classifyAndRouteStrategy,
-  fetchExternalFuturesRootCandidates,
-  getEffectiveOiTrend,
-  getEffectiveHftMetrics,
-  calcClosedBarAnalytics,
-  auditCandidateFull,
-  checkOpenVirtualSignals,
-  mergeRuntimeConfig
-};
 function findRecentConfirmedPivot(candles, side) {
   if (!Array.isArray(candles) || candles.length < 8) return null;
   const closed = candles.slice(0, -1);
   for (let i = closed.length - 3; i >= Math.max(2, closed.length - 24); i--) {
-    let ok = true;
+    let confirmed = true;
     for (let n = 1; n <= 2; n++) {
       if (side === 'LONG') {
-        if (!(closed[i].low < closed[i - n].low && closed[i].low <= closed[i + n].low)) ok = false;
-      } else if (!(closed[i].high > closed[i - n].high && closed[i].high >= closed[i + n].high)) ok = false;
+        if (!(closed[i].low < closed[i - n].low && closed[i].low <= closed[i + n].low)) confirmed = false;
+      } else if (!(closed[i].high > closed[i - n].high && closed[i].high >= closed[i + n].high)) confirmed = false;
     }
-    if (ok) return Number(side === 'LONG' ? closed[i].low : closed[i].high);
+    if (confirmed) return Number(side === 'LONG' ? closed[i].low : closed[i].high);
   }
   return null;
 }
@@ -4545,15 +2134,14 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   const stopHit = dir === 1
     ? (px <= w.stop || postStopClosedBars.some((bar) => bar.low <= w.stop))
     : (px >= w.stop || postStopClosedBars.some((bar) => bar.high >= w.stop));
-
   if (stopHit) {
     const reason = Number(w.surfStage) >= 1 ? 'STOP ESTRUTURAL / LUCRO PROTEGIDO' : 'STOP ESTRUTURAL INICIAL';
     const rec = recordClosedAndLearn(sym, w, w.stop, reason, cfg, tgState);
     delete tgState.watching[sym];
-    if (cfg.notifyClose) {
-      await sendTelegramMessage('SURF ENCERRADO ' + sym + ' (' + w.side + ' ' + lev + 'x). ' +
-        reason + '. ROE liquido: ' + fmtSigned(rec.roePct, 1, '%'));
-    }
+    if (cfg.notifyClose) await sendTelegramMessage(
+      'SURF ENCERRADO ' + sym + ' (' + w.side + ' ' + lev + 'x). ' +
+      reason + '. ROE liquido: ' + fmtSigned(rec.roePct, 1, '%')
+    );
     return true;
   }
 
@@ -4578,10 +2166,10 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     w.surfStage = 1;
     w.beLocked = true;
     changed = true;
-    if (cfg.notifyPartialBe) {
-      await sendTelegramMessage('ESCUDO 0x0: +' + favRoe.toFixed(1) + '% ROE em ' + sym +
-        '. Sem parcial; 100% do lote permanece livre.');
-    }
+    if (cfg.notifyPartialBe) await sendTelegramMessage(
+      'ESCUDO 0x0: +' + favRoe.toFixed(1) + '% ROE em ' + sym +
+      '. Sem parcial; 100% do lote permanece livre.'
+    );
   }
 
   const partialAt = async (stage, thresholdRoe, price, lockRoe) => {
@@ -4597,13 +2185,11 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     w.surfStage = Math.max(Number(w.surfStage) || 0, stage + 1);
     lockAtRoe(lockRoe);
     changed = true;
-    if (cfg.notifyPartialBe) {
-      await sendTelegramMessage('PARCIAL ' + stage + ': 25% realizado em +' + thresholdRoe +
-        '% ROE para ' + sym + '. Stop restante +' + lockRoe + '% ROE. Livre: ' +
-        Math.round(Number(w.remWeight) * 100) + '%.');
-    }
+    if (cfg.notifyPartialBe) await sendTelegramMessage(
+      'PARCIAL ' + stage + ': 25% realizado em +' + thresholdRoe + '% ROE para ' + sym +
+      '. Stop restante +' + lockRoe + '% ROE. Livre: ' + Math.round(Number(w.remWeight) * 100) + '%.'
+    );
   };
-
   if (favRoe >= 75) await partialAt(1, 75, w.liq1, 25);
   if (favRoe >= 150) await partialAt(2, 150, w.liq2, 50);
   if (favRoe >= 350 && Number(w.surfStage) < 4) {
@@ -4611,7 +2197,7 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     changed = true;
   }
 
-  // A partir do escudo, a condução é por pivôs fechados 15m/1h. 1m não faz saída estrutural.
+  // Após o escudo, recuos são conduzidos por pivôs de 15m/1h; 1m não dispara saída estrutural.
   if ((Number(w.surfStage) || 0) >= 1) {
     const [candles15, candles1h] = await Promise.all([
       fetchKlinesResilient(sym, '15m', 80),
@@ -4619,18 +2205,18 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     ]);
     const pivot15 = findRecentConfirmedPivot(candles15, w.side);
     const pivot1h = findRecentConfirmedPivot(candles1h, w.side);
-    const pivots = [pivot15, pivot1h].filter((v) => Number.isFinite(v) && v > 0);
+    const pivots = [pivot15, pivot1h].filter((value) => Number.isFinite(value) && value > 0);
     if (pivots.length) {
       const atr15 = calcClosedBarAnalytics(candles15).atr14 || w.entry * 0.01;
       const atr1h = calcClosedBarAnalytics(candles1h).atr14 || atr15;
-      const stopCandidates = pivots.map((p, i) => p - dir * (i === 0 ? atr15 : atr1h) * 0.20);
-      const valid = stopCandidates.filter((v) => dir === 1 ? v < px * 0.998 : v > px * 1.002);
+      const stops = pivots.map((pivot, index) => pivot - dir * (index === 0 ? atr15 : atr1h) * 0.20);
+      const valid = stops.filter((value) => dir === 1 ? value < px * 0.998 : value > px * 1.002);
       if (valid.length) {
-        const structuralStop = dir === 1
+        const nextStop = dir === 1
           ? Math.max(Number(w.stop), ...valid)
           : Math.min(Number(w.stop), ...valid);
-        if (Number.isFinite(structuralStop) && (dir === 1 ? structuralStop > w.stop : structuralStop < w.stop)) {
-          w.stop = Number(structuralStop.toPrecision(8));
+        if (Number.isFinite(nextStop) && (dir === 1 ? nextStop > w.stop : nextStop < w.stop)) {
+          w.stop = Number(nextStop.toPrecision(8));
           w.stopUpdatedAtSec = nowSec;
           changed = true;
         }
@@ -4639,23 +2225,20 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   }
 
   const targetTouched = dir === 1 ? px >= w.target : px <= w.target;
-  if (targetTouched && !w.targetTouched) {
-    w.targetTouched = true;
-    changed = true;
-  }
+  if (targetTouched && !w.targetTouched) { w.targetTouched = true; changed = true; }
 
   if (btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
-    const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense
+    const defense = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense
       ? ADAPTIVE_RISK_MOD.evaluateBtcResetDefense({
           position: w, currentPrice: px, btcRegime, coinEas: coin, btcEas: stdCoins.BTCUSDT || {}
         })
       : { shouldTighten: false, promoteToG5: true, newStopPrice: w.stop };
-    if (def.promoteToG5 && w.subBotId !== 'G5') {
+    if (defense.promoteToG5 && w.subBotId !== 'G5') {
       w.subBotId = 'G5';
       w.immuneToBtcReset = true;
       changed = true;
-    } else if (def.shouldTighten && def.newStopPrice > w.stop) {
-      w.stop = def.newStopPrice;
+    } else if (defense.shouldTighten && defense.newStopPrice > w.stop) {
+      w.stop = defense.newStopPrice;
       w.stopUpdatedAtSec = nowSec;
       w.resetTightened = true;
       changed = true;
@@ -4675,7 +2258,7 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
 
   const closed1m = Array.isArray(minuteBars) ? minuteBars.slice(0, -1) : [];
   const last1m = closed1m[closed1m.length - 1];
-  const prev1m = closed1m.slice(-4, -1);
+  const previous1m = closed1m.slice(-4, -1);
   const hft = getEffectiveHftMetrics(coin);
   const wickPct = last1m
     ? (dir === 1
@@ -4690,21 +2273,20 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   const retailClimax = dir === 1
     ? (lsrTrend >= 0.45 && rsiNow >= 74)
     : (lsrTrend <= -0.45 && rsiNow <= 26);
-  const microLoss = Boolean(last1m && prev1m.length >= 3 && (
-    dir === 1 ? last1m.close < Math.min(...prev1m.map((bar) => bar.low))
-      : last1m.close > Math.max(...prev1m.map((bar) => bar.high))
+  const microLoss = Boolean(last1m && previous1m.length >= 3 && (
+    dir === 1
+      ? last1m.close < Math.min(...previous1m.map((bar) => bar.low))
+      : last1m.close > Math.max(...previous1m.map((bar) => bar.high))
   ));
   const exhaustionCount = [wickHft, oiStopped, retailClimax, microLoss].filter(Boolean).length;
-
-  if (killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
+  if (Number(w.surfStage) >= 4 && killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
     const reason = 'KILLZONE SURF (' + exhaustionCount + '/4 exaustoes; FLI ' +
       (Number.isFinite(fli) ? fli.toFixed(2) : 'indisponivel') + ')';
     const rec = recordClosedAndLearn(sym, w, px, reason, cfg, tgState);
     delete tgState.watching[sym];
     if (cfg.notifyClose) await sendTelegramMessage(
       'MEGA-SURF ENCERRADO ' + sym + ' (' + w.side + ' ' + lev + 'x). ' +
-      reason + '. ROE liquido total: ' + fmtSigned(rec.roePct, 1, '%') +
-      '. MFE: +' + rec.mfePct + '% Spot.'
+      reason + '. ROE líquido total: ' + fmtSigned(rec.roePct, 1, '%') + '. MFE: +' + rec.mfePct + '% Spot.'
     );
     return true;
   }
@@ -5160,7 +2742,6 @@ async function runCloudAlertCycle() {
       leverage: sig.leverage,
       entry: sig.entry,
       stop: sig.stop,
-      stopUpdatedAtSec: nowSec,
       beTriggerSpotPct: sig.beTriggerSpotPct,
       beTriggerRoePct: sig.beTriggerRoePct,
       beTriggerPrice: sig.beTriggerPrice,
@@ -5215,7 +2796,7 @@ async function runCloudAlertCycle() {
       const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
-      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
+      const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>$${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
 
       const entryDelivery = await sendTelegramMessageDetailed([
         `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
@@ -5224,9 +2805,9 @@ async function runCloudAlertCycle() {
         `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
         `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
         `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Escudo 0x0: +35% ROE · stop protegido em <code>$${fmtPrice(sig.beLockStopPrice)}</code> · 100% do lote mantido`,
-        `💰 Parcial 1: 25% em +75% ROE (<code>$${fmtPrice(sig.liq1)}</code>) · Parcial 2: 25% em +150% ROE (<code>$${fmtPrice(sig.liq2)}</code>)`,
-        `🏄 50% livre para surf · condução por pivôs 15m/1h · Killzone só com vácuo/piscina + 2/4 exaustões`,
+        `🔒 Escudo: +35% ROE · 0x0: <code>${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) · sem parcial`,
+        `💰 Escada: 25% em +75% ROE (<code>${fmtPrice(sig.liq1)}</code>) · 25% em +150% ROE (<code>${fmtPrice(sig.liq2)}</code>)`,
+        `🏄 50% Surf livre · Killzone: vácuo/piscina + 2/4 exaustões após +350% ROE · alvo visual: <code>${fmtPrice(sig.target)}</code>`,
         `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
