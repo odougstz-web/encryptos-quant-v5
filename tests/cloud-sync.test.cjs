@@ -13,6 +13,7 @@ function setup() {
   const events = [];
   const documentHandlers = {};
   const windowHandlers = {};
+  const rootHandlers = {};
   let fail = false;
   let hold;
   const ctx = {
@@ -27,6 +28,8 @@ function setup() {
       addEventListener: (name, fn) => { documentHandlers[name] = fn; },
       getElementById: () => null, querySelector: () => null
     },
+    addEventListener: (name, fn) => { rootHandlers[name] = fn; },
+    dispatchEvent: event => { events.push(event); rootHandlers[event.type]?.(event); return true; },
     setInterval: () => 1, clearInterval: () => {},
     setTimeout: fn => { queueMicrotask(fn); return 1; }, clearTimeout: () => {},
     fetch: async (url, opts = {}) => {
@@ -52,6 +55,11 @@ function setup() {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/core/cloud-sync.js'), 'utf8'), ctx);
   return {
     sync: ctx.module.exports, records, calls, events, storage,
+    dispatchStorage: (key, value) => {
+      const serialized = String(value);
+      storage.set(key, serialized);
+      rootHandlers.storage?.({ key, newValue: serialized });
+    },
     setFail: value => { fail = value; },
     setHold: promise => { hold = promise; }
   };
@@ -126,4 +134,21 @@ test('uma leitura antiga não substitui uma timeline mais nova', async () => {
   const timelineEvents = events.filter(e => e.type === 'eq94:timeline-data');
   assert.equal(timelineEvents.length, count + 1); // cache com timestamp igual
   assert.equal(timelineEvents.at(-1).detail.rows[0].price, 20);
+});
+
+
+test('sibling iframe Firebase credential changes refresh the CloudSync in-memory config', () => {
+  const { sync, dispatchStorage, events } = setup();
+  assert.equal(sync.getConfig().authSecret, '');
+
+  dispatchStorage('eq_cloud_sync_cfg_v1', JSON.stringify({
+    enabled: true,
+    dbUrl: 'https://new-project-default-rtdb.firebaseio.com',
+    authSecret: 'new-secret'
+  }));
+
+  assert.equal(sync.getConfig().dbUrl, 'https://new-project-default-rtdb.firebaseio.com');
+  assert.equal(sync.getConfig().authSecret, 'new-secret');
+  const changed = events.find(event => event.type === 'eq:cloud-config-updated' && event.detail.source === 'storage');
+  assert.ok(changed, 'CloudSync should notify consumers that sibling credentials changed');
 });
