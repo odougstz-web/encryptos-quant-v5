@@ -268,9 +268,12 @@
     if (!symbol || !Number.isFinite(entry) || entry <= 0) return { ok: false, reason: 'Entrada ausente' };
 
     const snap = latestCoins[symbol] || {};
-    const oiTrend = rawOrder?.oiTrend ?? rawOrder?.oi_trend ?? snap['oi_trend:5m'] ?? snap.oi_trend;
+    const rawOiTrend = rawOrder?.oiTrend ?? rawOrder?.oi_trend ?? snap['oi_trend:5m'] ?? snap.oi_trend;
+    const oiTrend = rawOiTrend === null || rawOiTrend === undefined || rawOiTrend === ''
+      ? undefined
+      : (Number.isFinite(Number(rawOiTrend)) ? Number(rawOiTrend) : undefined);
     const guard = checkGuardrails(symbol, {
-      oiTrend: Number.isFinite(Number(oiTrend)) ? Number(oiTrend) : undefined,
+      oiTrend: Number.isFinite(oiTrend) ? oiTrend : undefined,
       trades: rawOrder?.stats?.totalExec ?? rawOrder?.trades,
       oosPct: rawOrder?.stats?.oosNetPct ?? rawOrder?.oosPct,
       mlProb: rawOrder?.mlProb
@@ -328,7 +331,24 @@
       maxFavorablePct: 0,
       maxAdversePct: 0,
       strategyName: String(rawOrder?.strategyName || rawOrder?.strategy?.name || options.source || 'Sincronia 6 Pilares'),
-      oiTrend: Number.isFinite(Number(oiTrend)) ? Number(oiTrend) : null,
+      sourcePipeline: String(rawOrder?.sourcePipeline || (String(options.source || '').includes('Auto-Loop') ? 'RADAR_AUTO_LOOP' : 'LOCAL_PAPERBOT')),
+      signalId: String(rawOrder?.signalId || rawOrder?.id || ''),
+      signalCycle: Number.isFinite(Number(rawOrder?.cycleNumber)) ? Number(rawOrder.cycleNumber) : null,
+      signalTs: Number.isFinite(Number(rawOrder?.signalTs ?? rawOrder?.ts)) ? Number(rawOrder.signalTs ?? rawOrder.ts) : null,
+      signalScore: Number.isFinite(Number(rawOrder?.score)) ? Number(rawOrder.score) : null,
+      signalScoreRaw: Number.isFinite(Number(rawOrder?.scoreRaw)) ? Number(rawOrder.scoreRaw) : null,
+      signalScoreThreshold: Number.isFinite(Number(rawOrder?.scoreThreshold)) ? Number(rawOrder.scoreThreshold) : null,
+      signalMlProb: Number.isFinite(Number(rawOrder?.mlProb)) ? Number(rawOrder.mlProb) : null,
+      signalNeuralVerdict: String(rawOrder?.neuralVerdict || ''),
+      signalStats: rawOrder?.stats && typeof rawOrder.stats === 'object' ? {
+        totalExec: Number.isFinite(Number(rawOrder.stats.totalExec)) ? Number(rawOrder.stats.totalExec) : null,
+        winRate: Number.isFinite(Number(rawOrder.stats.winRate)) ? Number(rawOrder.stats.winRate) : null,
+        oosNetPct: Number.isFinite(Number(rawOrder.stats.oosNetPct)) ? Number(rawOrder.stats.oosNetPct) : null,
+        netReturnPct: Number.isFinite(Number(rawOrder.stats.netReturnPct)) ? Number(rawOrder.stats.netReturnPct) : null
+      } : null,
+      signalMetrics: rawOrder?.signalMetrics && typeof rawOrder.signalMetrics === 'object' ? Object.assign({}, rawOrder.signalMetrics) : null,
+      signalReasons: Array.isArray(rawOrder?.reasons) ? rawOrder.reasons.slice(0, 12).map((reason) => String(reason)) : [],
+      oiTrend: Number.isFinite(oiTrend) ? oiTrend : null,
       openedAt: Date.now(),
       telegramEntryStatus: cfg.notifyEntry
         ? ((cfg.tgEnabled && cfg.botToken && cfg.chatId) ? 'pending' : 'disabled')
@@ -354,7 +374,8 @@
         `🟢 <b>NOVA ENTRADA PAPER BOT (${pos.side} ${pos.leverage}x)</b>`,
         `🪙 Ativo: <b>${pos.symbol}</b> (${pos.tf.toUpperCase()})`,
         `📐 Molde: <i>${esc(pos.strategyName)}</i>`,
-        `🎯 Entrada: <code>$${fmtPrice(pos.entry)}</code> | 🛑 Stop: <code>$${fmtPrice(pos.stop)}</code>`,
+        pos.signalId ? `🧾 Sinal ID: <code>${esc(pos.signalId)}</code> · Score: <b>${pos.signalScore === null ? '--' : pos.signalScore}</b>` : '',
+        `🎯 Entrada: <code>${fmtPrice(pos.entry)}</code> | 🛑 Stop: <code>${fmtPrice(pos.stop)}</code>`,
         `🛡️ Liq 1 (0x0): <code>$${fmtPrice(pos.liq1)}</code> | 🧲 Liq 2: <code>$${fmtPrice(pos.liq2)}</code>`,
         `🌊 Surf Máx: <code>$${fmtPrice(pos.target)}</code>`,
         `💼 Margem: <b>$${pos.marginUsd.toFixed(2)}</b> (Nocional $${pos.notionalInitial.toFixed(2)})${oiTxt}`
@@ -526,6 +547,18 @@
     const rec = {
       id: pos.id,
       source: 'PAPER_RADAR',
+      sourcePipeline: pos.sourcePipeline || 'LOCAL_PAPERBOT',
+      signalId: pos.signalId || null,
+      signalCycle: pos.signalCycle ?? null,
+      signalTs: pos.signalTs ?? null,
+      signalScore: pos.signalScore ?? null,
+      signalScoreRaw: pos.signalScoreRaw ?? null,
+      signalScoreThreshold: pos.signalScoreThreshold ?? null,
+      signalMlProb: pos.signalMlProb ?? null,
+      signalNeuralVerdict: pos.signalNeuralVerdict || '',
+      signalStats: pos.signalStats || null,
+      signalMetrics: pos.signalMetrics || null,
+      signalReasons: Array.isArray(pos.signalReasons) ? pos.signalReasons.slice(0, 12) : [],
       symbol: pos.symbol,
       tf: pos.tf,
       side: pos.side,
@@ -912,6 +945,19 @@
       const sig = d.signal || d.hit || d;
       const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
       openPaperPosition({
+        id: sig.id || sig.signalId,
+        signalId: sig.signalId || sig.id,
+        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
+        cycleNumber: sig.cycleNumber,
+        signalTs: sig.signalTs || sig.ts,
+        score: sig.score,
+        scoreRaw: sig.scoreRaw,
+        scoreThreshold: sig.scoreThreshold,
+        neuralVerdict: sig.neuralVerdict,
+        mlProb: sig.mlProb,
+        stats: sig.stats,
+        signalMetrics: sig.signalMetrics,
+        reasons: sig.reasons,
         symbol: sig.symbol,
         tf: sig.tf || '15m',
         side: plan.side || sig.side || 'LONG',
@@ -920,12 +966,10 @@
         liq1: plan.liq1 || sig.liq1,
         liq2: plan.liq2 || sig.liq2,
         target: plan.target || sig.target,
-        leverage: cfg.leverage,
-        oiTrend: sig.oiTrend ?? sig.oi_trend,
-        stats: sig.stats,
-        trades: sig.trades,
-        oosPct: sig.oosPct,
-        mlProb: sig.mlProb,
+        leverage: sig.leverage || cfg.leverage,
+        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
+        trades: sig.stats?.totalExec ?? sig.trades,
+        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
         strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
       }, { manual: false, source: 'Radar Auto-Loop A+' });
     });
