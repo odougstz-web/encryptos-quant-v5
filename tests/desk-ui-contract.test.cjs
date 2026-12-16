@@ -125,11 +125,11 @@ test('Desk position limit is editable and enforced by Paper Bot and Telegram Clo
 
   assert.match(html, /id="cMaxO" type="number" min="0" max="50" step="1" value="6"/);
   assert.doesNotMatch(html, /id="cMaxO"[^>]*disabled/);
-  assert.match(html, /maxOpenPositions:Math\\.max\\(0,Math\\.round\\(Number\\(\\$id\\('cMaxO'\\)\\.value\\)\\|\\|0\\)\\)/);
+  assert.match(html, /maxOpenPositions:Math\.max\\(0,Math\.round\\(Number\\(\\$id\\('cMaxO'\\)\.value\\)\\|\\|0\\)\\)/);
   assert.match(paper, /const PAPER_TEST_UNLIMITED_ENTRIES = false/);
   assert.match(paper, /maxOpen > 0 && sharedOpenCount >= maxOpen/);
   assert.match(worker, /const PAPER_TEST_UNLIMITED_ENTRIES = false/);
-  assert.match(worker, /cfg\\.maxOpenPositions > 0 && openList\\.length >= cfg\\.maxOpenPositions/);
+  assert.match(worker, /cfg\.maxOpenPositions > 0 && openList\.length >= cfg\.maxOpenPositions/);
   assert.match(engine, /maxOpenPositions: 6/);
 });
 test('configuration centre exposes all eight requested categories', () => {
