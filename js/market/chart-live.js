@@ -59,13 +59,13 @@ async function refreshLiveDerivatives(sym, tf, seq, includeLsr) {
           ], 500);
         }
 
+        if (includeLsr) lastLsrRefreshTs = Date.now();
         if (includeLsr && Array.isArray(results[1])) {
           const lsrPoints = results[1].map((row) => ({
             time: Math.floor(Number(row.timestamp) / 1000),
             value: Number(row.longShortRatio)
           })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value));
           __eqDeps.STATE.lsrPoints = mergeTimedPoints(__eqDeps.STATE.lsrPoints, lsrPoints, 300);
-          lastLsrRefreshTs = Date.now();
         }
 
         (0, __eqDeps.scheduleFlowDraw)();
@@ -220,6 +220,7 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
         };
       } catch (err) {
         setKlineConnectionStatus('error', 'INDISPONÍVEL', `Não foi possível abrir o WebSocket Binance: ${err.message || err}`);
+        scheduleKlineReconnect(sym, tf, isSpotOnly, __eqDeps.STATE.ws);
       }
     }
 
