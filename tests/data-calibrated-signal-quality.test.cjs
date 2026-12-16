@@ -38,7 +38,8 @@ test('root five-pillar availability is explicit and E1 may bypass trend OOS only
   assert.match(source, /oiAvailable,\s*lsr5,\s*lsrAvailable,\s*rsi5/);
   assert.match(source, /lsrOk = Boolean\(lsrAvailable\) && \(isLong \? Number\(lsr5\) <= 2\.15 : Number\(lsr5\) >= 1\.85\)/);
   assert.match(source, /fundingAvailable &&/);
-  assert.match(source, /const oosApproved = route\.isRootEntry \|\|\s*\(stats\.totalExec >= Math\.max\(20, cfg\.minBacktestTrades\) && Number\(stats\.oosNetPct\) > 0\)/);
+  assert.match(source, /const oosApproved = route\.isRootEntry \|\|\s*\(stats\.totalExec >= Math\.max\(1, cfg\.minBacktestTrades\) && Number\(stats\.oosNetPct\) > 0\)/);
+  assert.match(source, /minBacktestTrades: Math\.max\(20, Number\(process\.env\.TG_MIN_BT_TRADES \|\| 20\)\)/);
   assert.match(source, /route\.isRootEntry && route\.rootFivePillarsApproved/);
   assert.match(source, /Number\(oi5m\) >= 5\.5 && Number\(oiTr4h\) >= 25/);
   assert.match(source, /macroRange >= 3 && macroRange <= 5/);
