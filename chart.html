@@ -7,7 +7,7 @@
   <meta name="eassets-terminal" content="active" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#050506" />
+  <meta name="theme-color" content="#070b10" />
   <title>ENCRYPTOS Chart Pro — Institutional Quant Terminal</title>
   <meta name="description" content="Terminal quantitativo ENCRYPTOS para análise de mercado, fluxo, liquidez, IA e dados em tempo real." />
   <meta name="color-scheme" content="dark" />
@@ -59,8 +59,9 @@
     };
   </script>
   <link rel="stylesheet" href="./css/chart.css" />
+<link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
 </head>
-<body class="eq-terminal-body font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-terminal-950 text-[#f4f4f5]">
+<body class="eq-terminal-body font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-terminal-950 text-[#f4f4f5] eq-premium">
 
   <!-- TOAST DE NOTIFICAÇÕES -->
   <div id="toast-wrap" class="fixed top-12 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs"></div>
@@ -328,13 +329,20 @@
       </div>
 
       <div class="flex items-center justify-between px-2.5 py-2 border-b border-terminal-800 bg-terminal-950/60">
-        <div class="flex items-center gap-1 font-mono text-[10.5px] font-semibold overflow-x-auto clean-scroll">
-          <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2.5 py-1 rounded-lg bg-terminal-850 text-white border border-terminal-700 font-bold">🚀 IA</button>
-          <button type="button" data-side-tab="chat" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">💬 Chat</button>
-          <button type="button" data-side-tab="ml" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">🧬 ML</button>
-          <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Book</button>
-          <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Sinais</button>
-          <button type="button" data-side-tab="watchlist" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Lista</button>
+        <div class="eq-sidebar-groups flex items-center gap-2 min-w-0 overflow-x-auto clean-scroll">
+          <div class="eq-sidebar-group flex items-center gap-1">
+            <span class="eq-sidebar-group-label">INTEL</span>
+            <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2.5 py-1 rounded-lg bg-terminal-850 text-white border border-terminal-700 font-bold">🚀 IA</button>
+            <button type="button" data-side-tab="chat" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">💬 Chat</button>
+            <button type="button" data-side-tab="ml" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">🧬 ML</button>
+          </div>
+          <span class="eq-sidebar-group-divider" aria-hidden="true"></span>
+          <div class="eq-sidebar-group flex items-center gap-1">
+            <span class="eq-sidebar-group-label">MERCADO</span>
+            <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Book</button>
+            <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Sinais</button>
+            <button type="button" data-side-tab="watchlist" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Lista</button>
+          </div>
         </div>
         <div class="flex items-center gap-1 shrink-0 ml-1">
           <button id="btn-expand-sidebar-mobile" type="button" title="Alternar altura 64% / 90% no celular" class="lg:hidden w-7 h-6 rounded-md bg-terminal-850 border border-terminal-700 text-white text-[11px] font-bold">⤢</button>

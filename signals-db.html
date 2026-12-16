@@ -2,11 +2,11 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <script src="./js/ui/mobile-shell-redirect.js?v=1.0.0"></script>
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#050506" />
+  <meta name="theme-color" content="#070b10" />
   <title>Encryptos Quant v5 — Banco de Sinais, Curadoria Anti-Ruído &amp; Treino 16D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -24,30 +24,15 @@
     };
   </script>
   <style>
-    :root {
-      --sem-great: #00ff88; --sem-good: #22c55e; --sem-neutral: #9ca3af; --sem-warn: #f97316; --sem-bad: #ff1e42;
-    }
-    html, body { background: #050506; color: #f4f4f5; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-    .tabular-nums { font-variant-numeric: tabular-nums; }
-    .sem-great { color: var(--sem-great); text-shadow: 0 0 10px rgba(0,255,136,.22); }
-    .sem-good { color: var(--sem-good); }
-    .sem-neutral { color: var(--sem-neutral); }
-    .sem-warn { color: var(--sem-warn); }
-    .sem-bad { color: var(--sem-bad); text-shadow: 0 0 10px rgba(255,30,66,.22); }
-    .badge-great { background: rgba(0,255,136,.13); color: #00ff88; border: 1px solid rgba(0,255,136,.44); }
-    .badge-good { background: rgba(34,197,94,.13); color: #22c55e; border: 1px solid rgba(34,197,94,.36); }
-    .badge-neutral { background: rgba(156,163,175,.10); color: #a1a1aa; border: 1px solid #2a2a32; }
-    .badge-warn { background: rgba(249,115,22,.14); color: #f97316; border: 1px solid rgba(249,115,22,.44); }
-    .badge-bad { background: rgba(255,30,66,.15); color: #ff1e42; border: 1px solid rgba(255,30,66,.45); }
-    .clean-scroll::-webkit-scrollbar { height: 5px; width: 5px; }
-    .clean-scroll::-webkit-scrollbar-track { background: transparent; }
-    .clean-scroll::-webkit-scrollbar-thumb { background: #2d2d35; border-radius: 99px; }
     .masked-secret { -webkit-text-security: disc; text-security: disc; }
-    input[type="checkbox"].curate-chk { accent-color: #00ff88; width: 17px; height: 17px; cursor: pointer; }
+    input[type="checkbox"].curate-chk { accent-color: var(--sem-great); width: 17px; height: 17px; cursor: pointer; }
     @media (max-width: 1023px) { input, select, textarea { font-size: 16px !important; } }
   </style>
+<link rel="stylesheet" href="./css/theme-carbon.css" />
+  <link rel="stylesheet" href="./css/layout-mobile-pc.css" />
+<link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
 </head>
-<body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10">
+<body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10 eq-premium">
 
   <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs sm:max-w-sm"></div>
 
@@ -149,7 +134,10 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-terminal-800 font-mono text-[11px]">
+      <details class="eq-disclosure">
+        <summary>Política avançada · critérios de limpeza e proteção</summary>
+        <div class="eq-disclosure-content">
+
         <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
           <div><span class="text-[10px] text-[#8a8a95] block">Regra de Armazenamento</span><strong id="lbl-policy-desc" class="text-white text-[11px]">Auto Estrito (Zero Scratch)</strong></div>
           <select id="sel-storage-policy" class="rounded-lg bg-terminal-900 border border-terminal-700 px-2 py-1.5 text-[11px] text-white font-bold outline-none">
@@ -170,7 +158,8 @@
           <div><span class="text-[10px] text-[#8a8a95] block">Trava Anti-Ressurreição</span><strong class="text-white text-[11px]"><span id="lbl-tombstone-count">0</span> IDs banidos do Trainer</strong></div>
           <button id="btn-reset-tombstones" type="button" class="px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[10px] text-[#a1a1aa] hover:text-white font-bold">Zerar Lista</button>
         </div>
-      </div>
+        </div>
+      </details>
       <div id="clean-train-banner" class="hidden bg-terminal-950 border border-[#00ff88]/40 rounded-xl p-2.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"></div>
     </section>
 
@@ -192,7 +181,7 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 font-mono text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs">
         <input id="flt-search" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar moeda ou setup (ex: EDEN, E1)..." class="rounded-xl bg-terminal-950 border border-terminal-800 focus:border-terminal-700 px-3 py-2 text-white outline-none" />
         <select id="flt-curation" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Status: Todos os Sinais</option>
@@ -201,6 +190,10 @@
           <option value="PENDING">⏳ Pendentes de Escolha</option>
           <option value="NOISE_ONLY">⚠️ Só Ruídos / Scratches / Duplicados</option>
         </select>
+      </div>
+      <details class="eq-disclosure">
+        <summary>Filtros avançados · fonte, resultado e vetor ML</summary>
+        <div class="eq-disclosure-content grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-xs">
         <select id="flt-source" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Fonte: Todas (Nuvem + Local)</option>
           <option value="TG_BOT">🤖 Bot Telegram 24/7</option>
@@ -221,7 +214,8 @@
           <option value="HAS_VEC16">🧬 Com vec16 Canônico (Pronto p/ IA)</option>
           <option value="NO_VEC16">⚠️ Sem vec16 (Incompleto)</option>
         </select>
-      </div>
+        </div>
+      </details>
     </section>
 
     <!-- BARRA FLUTUANTE DE AÇÃO EM LOTE -->

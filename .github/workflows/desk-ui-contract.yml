@@ -4,14 +4,28 @@ on:
   pull_request:
     paths:
       - 'desk.html'
+      - 'index.html'
+      - 'mobile.html'
+      - 'chart.html'
+      - 'backtest.html'
+      - 'signals-db.html'
+      - 'css/**'
       - 'tests/desk-ui-contract.test.cjs'
+      - 'tests/site-premium-contract.test.cjs'
       - '.github/workflows/desk-ui-contract.yml'
   push:
     branches:
       - main
     paths:
       - 'desk.html'
+      - 'index.html'
+      - 'mobile.html'
+      - 'chart.html'
+      - 'backtest.html'
+      - 'signals-db.html'
+      - 'css/**'
       - 'tests/desk-ui-contract.test.cjs'
+      - 'tests/site-premium-contract.test.cjs'
       - '.github/workflows/desk-ui-contract.yml'
   workflow_dispatch:
 
@@ -30,4 +44,4 @@ jobs:
         with:
           node-version: '20'
       - name: Run desk UI contract tests
-        run: node --test tests/desk-ui-contract.test.cjs
+        run: node --test tests/desk-ui-contract.test.cjs tests/site-premium-contract.test.cjs
