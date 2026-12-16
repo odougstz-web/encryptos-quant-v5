@@ -227,6 +227,9 @@ async function runBatchBacktest() {
       __eqDeps.STATE.ctxBySym = {};
       __eqDeps.STATE.selectedCurveSym = null;
       __eqDeps.STATE.page = 1;
+      (0, __eqDeps.renderBatchKpis)();
+      (0, __eqDeps.renderEquityCurveCanvas)();
+      (0, __eqDeps.renderResultsViews)();
 
       document.getElementById('btn-start-batch')?.classList.add('opacity-50', 'pointer-events-none');
       document.getElementById('btn-stop-batch')?.classList.remove('hidden');
