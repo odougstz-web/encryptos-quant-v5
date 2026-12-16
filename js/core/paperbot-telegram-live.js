@@ -21,11 +21,12 @@
     marginUsd: 50,
     leverage: 10,
     riskPct: 0.5,
-    maxLevCap: 3.0,
-    beTriggerRoePct: 5.0,
-    minOiTrend: 5.5,
+    maxLevCap: 10.0,
+    beTriggerRoePct: 8.0,
+    minOiTrend: 2.0,
+    mlMinProb: 46,
     requireOosPositive: true,
-    minBacktestTrades: 2,
+    minBacktestTrades: 20,
     maxDailyDdPct: 1.5,
     maxTradesShift: 3,
     cooldownMin: 45,
@@ -47,6 +48,10 @@
   }
 
   const cfg = Object.assign({}, DEFAULT_CFG, safeRead(CFG_KEY, {}) || {});
+  // The Desk is the master switch. Never allow automatic entries before a live state is confirmed.
+  cfg.enabled = false;
+  cfg.operationalConfirmed = false;
+  cfg.operationalControlSource = 'awaiting-desk-confirmation';
   const runtime = Object.assign({
     equity: Number(cfg.capital) || 1000,
     initialEquity: Number(cfg.capital) || 1000,
@@ -73,9 +78,29 @@
     updateHeaderBadge();
   }
 
+  function applyOperationalState(raw) {
+    const operational = raw && raw.operational && typeof raw.operational === 'object' ? raw.operational : raw;
+    const enabled = operational && typeof operational === 'object'
+      ? (typeof operational.paused === 'boolean' ? !operational.paused
+        : (typeof operational.enabled === 'boolean' ? operational.enabled
+          : (typeof operational.botActive === 'boolean' ? operational.botActive : null)))
+      : null;
+    if (enabled === null) return false;
+    cfg.enabled = enabled;
+    cfg.operationalConfirmed = true;
+    cfg.operationalControlSource = String(operational.source || 'desk-firebase');
+    cfg.operationalControlUpdatedAt = Number(operational.updatedAt || Date.now());
+    cfg.deskOperationalSyncAt = Date.now();
+    return true;
+  }
+
   function applyOperationalConfig(raw) {
     const api = root.EncryptosEngineControl;
-    const control = api ? api.normalize(raw && raw.risk ? raw : api.fromLegacy(raw || {})) : (raw || {});
+    const hasConfigPayload = raw && typeof raw === 'object' &&
+      (raw.risk || raw.engineControl || raw.strategy || raw.mtf || raw.leverage !== undefined);
+    const control = api
+      ? (hasConfigPayload ? api.normalize(raw.risk ? raw : api.fromLegacy(raw)) : api.getConfig())
+      : (raw || {});
     const risk = control.risk || control;
     if (Number.isFinite(Number(risk.maxLeverage))) cfg.leverage = Number(risk.maxLeverage);
     else if (Number.isFinite(Number(risk.leverage))) cfg.leverage = Number(risk.leverage);
@@ -96,24 +121,31 @@
     if (Number.isFinite(Number(risk.minStopPct))) cfg.minStopPct = Number(risk.minStopPct);
     if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
     if (Number.isFinite(Number(risk.maxDailyDdPct))) cfg.maxDailyDdPct = Number(risk.maxDailyDdPct);
+    const strategy = control.strategy || {};
+    const mtf = control.mtf || {};
+    if (Number.isFinite(Number(strategy.minOiTrend))) cfg.minOiTrend = Number(strategy.minOiTrend);
+    if (Number.isFinite(Number(strategy.mlMinProb))) cfg.mlMinProb = Number(strategy.mlMinProb);
+    if (Number.isFinite(Number(strategy.minBacktestTrades))) cfg.minBacktestTrades = Number(strategy.minBacktestTrades);
+    if (Number.isFinite(Number(strategy.minScoreLong))) cfg.minScoreLong = Number(strategy.minScoreLong);
+    if (Number.isFinite(Number(strategy.minScoreShort))) cfg.minScoreShort = Number(strategy.minScoreShort);
+    if (Number.isFinite(Number(strategy.minTakerRatio))) cfg.minTakerRatio = Number(strategy.minTakerRatio);
+    if (Number.isFinite(Number(strategy.maxDistEma29Pct))) cfg.maxDistEma29Pct = Number(strategy.maxDistEma29Pct);
+    if (strategy.minPhase) cfg.minPhase = String(strategy.minPhase).toUpperCase();
+    if (strategy.sideMode) cfg.sideMode = String(strategy.sideMode).toUpperCase();
+    cfg.requireOosPositive = strategy.requireOosPositive !== false;
+    cfg.mtfConfig = Object.assign({}, mtf);
+    cfg.engineControlSnapshot = control;
     cfg.engineControlUpdatedAt = Number(control.updatedAt || Date.now());
-    // Desk is the operational source of truth for the shared Paper Bot switch.
-    // Cloud config may wrap the normalized engine contract in engineControl.
-    const remoteEnabled = raw && typeof raw === 'object'
-      ? (typeof raw.paused === 'boolean' ? !raw.paused
-        : (typeof raw.enabled === 'boolean' ? raw.enabled
-          : (typeof raw.botActive === 'boolean' ? raw.botActive : null)))
-      : null;
-    if (remoteEnabled !== null) {
-      cfg.enabled = remoteEnabled;
-      cfg.deskOperationalSyncAt = Date.now();
-    }
+
+    // Accept status from either the raw Firebase contract or the normalized event emitted by Desk.
+    applyOperationalState(raw);
     saveAll();
-    return { ok: true, enabled: cfg.enabled, config: control };
+    return { ok: true, enabled: cfg.enabled, operationalConfirmed: cfg.operationalConfirmed, config: control };
   }
 
   function setEnabled(enabled, source) {
     cfg.enabled = Boolean(enabled);
+    cfg.operationalConfirmed = true;
     cfg.operationalControlSource = String(source || 'api');
     cfg.operationalControlUpdatedAt = Date.now();
     saveAll();
@@ -124,7 +156,10 @@
     const api = root.EncryptosEngineControl;
     if (!api || typeof api.refreshRemote !== 'function') return { ok: false, reason: 'shared_config_unavailable' };
     const result = await api.refreshRemote();
-    if (result && result.ok) applyOperationalConfig(result.remote || result.config);
+    if (result && result.ok) {
+      const applied = applyOperationalConfig(result.remote || result.config);
+      if (!applied.operationalConfirmed) return Object.assign({}, result, { ok: false, reason: 'operational_state_missing' });
+    }
     return result;
   }
 
@@ -253,7 +288,8 @@
   /* 2. GUARDIÃO DETERMINÍSTICO & DIMENSIONAMENTO PÓS-CUSTOS (0.15%) */
   function checkGuardrails(sym, meta, isManual) {
     resetDayIfNeeded();
-    if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado' };
+    if (!isManual && !cfg.operationalConfirmed) return { ok: false, reason: 'Estado operacional do Desk ainda não confirmado' };
+    if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado pelo Desk' };
     if (!sym) return { ok: false, reason: 'Símbolo inválido' };
     if (runtime.openPositions.some((p) => p.symbol === sym)) return { ok: false, reason: `${sym} já aberta` };
 
@@ -263,6 +299,22 @@
     if (sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
 
     if (!isManual) {
+      const sideMode = String(cfg.sideMode || 'BOTH').toUpperCase();
+      if (sideMode === 'LONG_ONLY' && String(meta.side || '').toUpperCase() === 'SHORT') return { ok: false, reason: 'Desk permite somente LONG' };
+      if (sideMode === 'SHORT_ONLY' && String(meta.side || '').toUpperCase() === 'LONG') return { ok: false, reason: 'Desk permite somente SHORT' };
+      const score = Number(meta.score);
+      const minScore = String(meta.side || '').toUpperCase() === 'SHORT' ? Number(cfg.minScoreShort) : Number(cfg.minScoreLong);
+      if (!meta.isRootEntry && Number.isFinite(score) && Number.isFinite(minScore) && score < minScore) return { ok: false, reason: `Score ${score.toFixed(1)} abaixo do mínimo Desk ${minScore}` };
+      const takerRatio = Number(meta.takerRatio);
+      if (Number.isFinite(takerRatio) && Number.isFinite(Number(cfg.minTakerRatio)) && takerRatio < Number(cfg.minTakerRatio)) return { ok: false, reason: `Taker ${takerRatio.toFixed(2)} abaixo do mínimo Desk ${cfg.minTakerRatio}` };
+      const distEma29Pct = Number(meta.distEma29Pct);
+      const isStretched = String(meta.side || '').toUpperCase() === 'SHORT'
+        ? distEma29Pct < -Number(cfg.maxDistEma29Pct)
+        : distEma29Pct > Number(cfg.maxDistEma29Pct);
+      if (!meta.isRootEntry && Number.isFinite(distEma29Pct) && Number.isFinite(Number(cfg.maxDistEma29Pct)) && isStretched) return { ok: false, reason: `Distância EMA29 ${distEma29Pct.toFixed(2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%` };
+      const phase = String(meta.phase || '').toUpperCase();
+      const minPhase = String(cfg.minPhase || 'ANY').toUpperCase();
+      if (/^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
       if (runtime.pauseUntilTs > Date.now()) {
         return { ok: false, reason: `Pausa disciplinar (${Math.ceil((runtime.pauseUntilTs - Date.now()) / 60000)}m)` };
       }
@@ -285,15 +337,15 @@
       if (Number(cfg.minOiTrend) > 0 && Number.isFinite(oiVal) && oiVal < Number(cfg.minOiTrend)) {
         return { ok: false, reason: `OI_Trend ${oiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
       }
-      if (cfg.requireOosPositive) {
-        if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 2)) {
-          return { ok: false, reason: 'Veto 1 trade isolado' };
+      if (cfg.requireOosPositive && !meta.isRootEntry) {
+        if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 20)) {
+          return { ok: false, reason: `Amostra de backtest insuficiente (${meta.trades}/${cfg.minBacktestTrades})` };
         }
         if (Number.isFinite(Number(meta?.oosPct)) && Number(meta.oosPct) <= 0) {
           return { ok: false, reason: 'Veto OOS não-positivo' };
         }
       }
-      if (Number.isFinite(Number(meta?.mlProb)) && Number(meta.mlProb) <= 42) return { ok: false, reason: 'Veto ML Trap' };
+      if (!meta.isRootEntry && Number.isFinite(Number(meta?.mlProb)) && Number(meta.mlProb) < (Number.isFinite(Number(cfg.mlMinProb)) ? Number(cfg.mlMinProb) : 46)) return { ok: false, reason: `Veto ML Trap (${Number(meta.mlProb).toFixed(1)}%<${cfg.mlMinProb}%)` };
     }
     return { ok: true };
   }
@@ -333,7 +385,15 @@
       oiTrend: Number.isFinite(oiTrend) ? oiTrend : undefined,
       trades: rawOrder?.stats?.totalExec ?? rawOrder?.trades,
       oosPct: rawOrder?.stats?.oosNetPct ?? rawOrder?.oosPct,
-      mlProb: rawOrder?.mlProb
+      mlProb: rawOrder?.mlProb,
+      score: rawOrder?.score ?? rawOrder?.scoreRaw,
+      side,
+      takerRatio: rawOrder?.takerRatio ?? rawOrder?.signalMetrics?.takerRatio ?? rawOrder?.signalAudit?.metrics?.takerRatio,
+      distEma29Pct: rawOrder?.distEma29Pct ?? rawOrder?.signalMetrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distEma29Pct,
+      phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase,
+      strategyKey: rawOrder?.strategyKey ?? rawOrder?.strategy?.key,
+      strategyName: rawOrder?.strategyName ?? rawOrder?.strategy?.name,
+      isRootEntry: Boolean(rawOrder?.isRootEntry ?? rawOrder?.route?.isRootEntry ?? rawOrder?.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\b)/i.test(String(rawOrder?.strategyKey || rawOrder?.strategyName || rawOrder?.strategy?.name || '')))
     }, Boolean(options.manual));
 
     if (!guard.ok) {
@@ -1088,13 +1148,19 @@
   function boot() {
     mountHeaderButton();
     root.addEventListener('eq5:engine-control-changed', (ev) => {
-      if (ev?.detail?.config) applyOperationalConfig(ev.detail.config);
+      const detail = ev?.detail || {};
+      if (detail.config) applyOperationalConfig({ engineControl: detail.config, operational: detail.operational || null });
     });
     root.addEventListener('storage', (ev) => {
       if (ev && ev.key === 'eq5_engine_control_config_v1' && ev.newValue) {
         try {
           const shared = JSON.parse(ev.newValue);
           applyOperationalConfig({ engineControl: shared });
+        } catch (_) {}
+      } else if (ev && ev.key === 'eq5_engine_operational_state_v1' && ev.newValue) {
+        try {
+          const operational = JSON.parse(ev.newValue);
+          if (applyOperationalState(operational)) saveAll();
         } catch (_) {}
       }
     });
@@ -1129,6 +1195,12 @@
         signalAudit: sig.signalAudit || sig.audit || null,
         symbol: sig.symbol,
         tf: sig.tf || '15m',
+        phase: sig.phase || sig.setupPhase || sig.signalAudit?.phase || sig.audit?.phase,
+        strategyKey: sig.strategyKey || sig.strategy?.key,
+        strategyName: sig.strategyName || sig.strategy?.name,
+        isRootEntry: Boolean(sig.isRootEntry ?? sig.route?.isRootEntry ?? sig.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\b)/i.test(String(sig.strategyKey || sig.strategyName || sig.strategy?.name || ''))),
+        takerRatio: sig.takerRatio ?? sig.signalMetrics?.takerRatio,
+        distEma29Pct: sig.distEma29Pct ?? sig.signalMetrics?.distEma29Pct,
         side: plan.side || sig.side || 'LONG',
         entry: plan.entry || sig.entry || sig.price,
         stop: plan.stop || sig.stop,

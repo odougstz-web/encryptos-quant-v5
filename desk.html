@@ -728,6 +728,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 <div><label class="c-lbl" for="cScS">Score mínimo SHORT</label><input id="cScS" type="number" value="74" class="c-inp" /></div>
 <div><label class="c-lbl" for="cOi">OI Trend mínimo</label><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /></div>
 <div><label class="c-lbl" for="cTak">Taker mínimo</label><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div>
+<div><label class="c-lbl" for="cMlMinProb">ML mínimo (%)</label><input id="cMlMinProb" type="number" min="0" max="100" step="1" value="46" class="c-inp" /></div>
+<div><label class="c-lbl" for="cMinBtTrades">Amostra mínima do backtest (trades)</label><input id="cMinBtTrades" type="number" min="1" max="500" step="1" value="20" class="c-inp" /></div>
           </div>
         </details>
         <div class="cfg-note">A equity exibida no cabeçalho é um modelo interno baseado na banca de referência e no histórico acompanhado; não é leitura autenticada do saldo da corretora.</div>
@@ -830,7 +832,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       paused:false, enabled:true, botActive:true, onlyAltsRoot:true, maxDistEma29Pct:3.5, preferredLens:'raiz_auto',
       sideMode:'BOTH', engineTf:'15m', minPhase:'F3', leverage:10, minScoreLong:70, minScoreShort:74,
       minOiTrend:2.0, minTakerRatio:1.15, maxStopPct:3.0, beTriggerRoePct:8, partialTakePct:25, partialTriggerRoePct:20,
-      maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
+      maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, minBacktestTrades:20, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
       engineControl:(window.EncryptosEngineControl&&window.EncryptosEngineControl.getConfig)?window.EncryptosEngineControl.getConfig():null,
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
@@ -1187,6 +1189,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var lq1 = side==='LONG' ? ent*(1+l1M) : ent*(1-l1M);
     var trg = +rp?.target>0 ? +rp.target : (side==='LONG' ? ent + Math.abs(ent-stp)*4.5 : ent - Math.abs(ent-stp)*4.5);
 
+    var minBacktestTrades=Math.max(1,Math.round(+S.cfg.minBacktestTrades||20));
     var ag = [
       {id:'A1',name:'BTC REGIME '+subBot,vote:(botAllowed&&userBotOn)?'OK':'VETO',detail:(S.btcRegimeObj?.label||S.radar?.btcRegime?.label||'Normal')+' · '+subBot},
       {id:'A2',name:'ESCADA F1–F6',vote:(['F3','F4'].includes(hPhase)||(hPhase==='F5'&&!isStretched))?'OK':(hPhase==='F0'?'WAIT':'WAIT'),detail:hPhase+' · '+(phRes?.verdictLabel||'Acumulando')},
@@ -1199,7 +1202,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       {id:'A9',name:'LSR SQUEEZE',vote:(lsrTr5<=0||lsr5<1.35)?'OK':'WAIT',detail:'ΔLSR '+(lsrTr5>=0?'+':'')+lsrTr5.toFixed(2)+' ('+lsr5.toFixed(2)+')'},
       {id:'A10',name:'HFT + MED20',vote:(abvM&&(trdMedR>=1.1||volMedR>=1.2||tps1>=12))?'OK':(!abvM&&S.cfg.requireMedian20?'VETO':'WAIT'),detail:tps1.toFixed(0)+'/s · Vol '+volMedR.toFixed(1)+'x Med20'},
       {id:'A11',name:'TAKER ≥ 1.15',vote:Math.max(pk.takerRatio,tak5m)>=(+S.cfg.minTakerRatio||1.15)?'OK':'VETO',detail:'Buy/Sell '+Math.max(pk.takerRatio,tak5m).toFixed(2)},
-      {id:'A12',name:'ENGINE OOS',vote:(!opt||!S.cfg.requireOosPositive||(st.oosNetPct>0&&st.totalExec>=2))?'OK':'VETO',detail:'OOS '+(st.oosNetPct>=0?'+':'')+(+st.oosNetPct||0).toFixed(1)+'% ('+(st.totalExec||0)+'t)'}
+      {id:'A12',name:'ENGINE OOS',vote:(!S.cfg.requireOosPositive||(Boolean(opt)&&st.oosNetPct>0&&st.totalExec>=minBacktestTrades))?'OK':'VETO',detail:'OOS '+(st.oosNetPct>=0?'+':'')+(+st.oosNetPct||0).toFixed(1)+'% ('+(st.totalExec||0)+'/'+minBacktestTrades+'t)'}
     ];
 
     var okC=ag.filter(function(x){return x.vote==='OK';}).length, vtC=ag.filter(function(x){return x.vote==='VETO';}).length;
@@ -1632,7 +1635,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   /* ==================== CONFIG MODAL + GRAVAÇÃO CONFIRMADA NO FIREBASE ==================== */
   function renderCfg(){
     var c=S.cfg; renderBotTogglePill();
-    var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
+    var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
     if(ec&&ec.risk&&ec.mtf){
@@ -1726,6 +1729,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         requireLtbBreak:$id('cReqLtb').checked,
         requireMedian20:$id('cReqMed').checked,
         requireOosPositive:$id('cReqOos').checked,
+        mlMinProb:+$id('cMlMinProb').value||46,
+        minBacktestTrades:Math.round(+$id('cMinBtTrades').value||20),
         updatedFromDeskAt:Date.now()
       },extra);
       if(window.EncryptosEngineControl){
@@ -1762,6 +1767,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.strategy.minScoreShort=+$id('cScS').value||74;
         rawControl.strategy.minOiTrend=+$id('cOi').value||2;
         rawControl.strategy.minTakerRatio=+$id('cTak').value||1.15;
+        rawControl.strategy.mlMinProb=+$id('cMlMinProb').value||46;
+        rawControl.strategy.minBacktestTrades=Math.round(+$id('cMinBtTrades').value||20);
         rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
         var unified=window.EncryptosEngineControl.normalize(rawControl);
         nextCfg.engineControl=unified;

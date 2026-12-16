@@ -1,0 +1,311 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '..');
+const EngineControl = require('../js/core/engine-control-config.js');
+const { mergeRuntimeConfig } = require('../cloud-worker/telegram-top3-notifier.js');
+
+function memoryStorage() {
+  const values = new Map();
+  return {
+    getItem(key) { return values.has(String(key)) ? values.get(String(key)) : null; },
+    setItem(key, value) { values.set(String(key), String(value)); },
+    removeItem(key) { values.delete(String(key)); },
+    clear() { values.clear(); }
+  };
+}
+
+function loadPaperBot() {
+  const localStorage = memoryStorage();
+  const listeners = {};
+  const document = {
+    readyState: 'loading',
+    addEventListener() {},
+    getElementById() { return null; },
+    createElement() { return { style: {}, appendChild() {}, addEventListener() {} }; },
+    body: { appendChild() {} }
+  };
+  const window = {
+    localStorage,
+    document,
+    navigator: {},
+    EncryptosEngineControl: EngineControl,
+    addEventListener(name, callback) { listeners[name] = callback; },
+    removeEventListener() {},
+    dispatchEvent() { return true; },
+    CustomEvent: function CustomEvent(type, init) { this.type = type; this.detail = init && init.detail; },
+    setInterval() { return 0; },
+    clearInterval() {},
+    showToast() {}
+  };
+  const sandbox = {
+    window,
+    document,
+    navigator: window.navigator,
+    CustomEvent: window.CustomEvent,
+    console,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    RegExp,
+    Map,
+    Set,
+    Error,
+    TypeError,
+    RangeError,
+    Promise,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout() { return 0; },
+    clearTimeout() {},
+    setInterval() { return 0; },
+    clearInterval() {},
+    fetch: async () => ({ ok: true, json: async () => ({ ok: true, result: {} }) })
+  };
+  const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
+  vm.runInNewContext(source, sandbox, { filename: 'js/core/paperbot-telegram-live.js', timeout: 5000 });
+  return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage };
+}
+
+test('Desk shared contract round-trips ML and backtest thresholds for every motor', () => {
+  const normalized = EngineControl.normalize({
+    strategy: {
+      minOiTrend: 3.25,
+      minTakerRatio: 1.22,
+      minBacktestTrades: 18,
+      mlMinProb: 53
+    }
+  });
+  const legacy = EngineControl.toLegacy(normalized);
+
+  assert.equal(normalized.strategy.minBacktestTrades, 18);
+  assert.equal(normalized.strategy.mlMinProb, 53);
+  assert.equal(legacy.minBacktestTrades, 18);
+  assert.equal(legacy.mlMinProb, 53);
+  assert.equal(legacy.minOiTrend, 3.25);
+});
+
+test('Telegram worker fails closed if Firebase config is absent or has no explicit Desk switch', () => {
+  for (const cfg of [null, undefined, {}, { engineControl: EngineControl.DEFAULT_CONFIG }]) {
+    const merged = mergeRuntimeConfig(cfg);
+    assert.equal(merged.paused, true);
+    assert.equal(merged.botActive, false);
+    assert.equal(merged.enabled, false);
+    assert.equal(merged.operationalStateKnown, false);
+  }
+});
+
+test('Telegram worker gives Desk paused flag precedence over conflicting legacy booleans', () => {
+  const paused = mergeRuntimeConfig({ paused: true, enabled: true, botActive: true });
+  assert.equal(paused.paused, true);
+  assert.equal(paused.botActive, false);
+  assert.equal(paused.operationalStateKnown, true);
+
+  const active = mergeRuntimeConfig({ paused: false, enabled: false, botActive: false });
+  assert.equal(active.paused, false);
+  assert.equal(active.botActive, true);
+  assert.equal(active.operationalStateKnown, true);
+});
+
+test('Telegram worker consumes Desk risk, strategy and macro-to-entry timeframe settings', () => {
+  const merged = mergeRuntimeConfig({
+    paused: false,
+    enabled: true,
+    botActive: true,
+    engineControl: {
+      risk: {
+        leverageMode: 'FIXED',
+        leverage: 8,
+        maxLeverage: 8,
+        riskPerTradePct: 0.75,
+        stopMode: 'ATR',
+        atrStopMult: 1.8,
+        fixedStopPct: 2.4,
+        minStopPct: 0.8,
+        maxStopPct: 3.2,
+        beTriggerRoePct: 12,
+        partialTriggerRoePct: 30,
+        maxOpenPositions: 4,
+        cooldownMin: 25,
+        maxDailyDdPct: 2
+      },
+      mtf: {
+        enabled: true,
+        travelMode: 'CUSTOM_MATRIX',
+        macroPrimaryTf: '1d',
+        macroSecondaryTf: '4h',
+        confirmationTf: '1h',
+        entryTf: '5m',
+        surfPrimaryTf: '15m',
+        surfSecondaryTf: '1h',
+        exitTf: '5m'
+      },
+      strategy: {
+        sideMode: 'LONG_ONLY',
+        minPhase: 'F3',
+        maxDistEma29Pct: 2.8,
+        minScoreLong: 82,
+        minScoreShort: 84,
+        minOiTrend: 3,
+        minTakerRatio: 1.2,
+        minBacktestTrades: 18,
+        mlMinProb: 53,
+        requireOosPositive: true
+      }
+    }
+  });
+
+  assert.equal(merged.paused, false);
+  assert.equal(merged.leverage, 8);
+  assert.equal(merged.adaptiveLeverageEnabled, false);
+  assert.equal(merged.riskPerTradePct, 0.75);
+  assert.equal(merged.stopMode, 'ATR');
+  assert.equal(merged.stopAtrMult, 1.8);
+  assert.equal(merged.sideMode, 'LONG_ONLY');
+  assert.equal(merged.engineTf, '5m');
+  assert.equal(merged.macroPrimaryTf, '1d');
+  assert.equal(merged.macroSecondaryTf, '4h');
+  assert.equal(merged.confirmationTf, '1h');
+  assert.equal(merged.minScoreLong, 82);
+  assert.equal(merged.minOiTrend, 3);
+  assert.equal(merged.minTakerRatio, 1.2);
+  assert.equal(merged.minBacktestTrades, 18);
+  assert.equal(merged.mlMinProb, 53);
+});
+
+test('Paper Bot blocks auto entries until Desk state is confirmed and honors pause/resume', () => {
+  const { bot } = loadPaperBot();
+  const order = {
+    symbol: 'TESTUSDT',
+    side: 'LONG',
+    tf: '5m',
+    entry: 100,
+    stop: 98.5,
+    leverage: 8,
+    score: 60,
+    oiTrend: 4,
+    mlProb: 20,
+    phase: 'F3',
+    stats: { totalExec: 2, oosNetPct: -4 },
+    signalMetrics: { takerRatio: 1.35, distEma29Pct: 5.0 }
+  };
+
+  const unknown = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.reason, /Desk ainda não confirmado/);
+
+  const control = EngineControl.normalize({
+    risk: { leverageMode: 'FIXED', leverage: 8, maxLeverage: 8, stopMode: 'STRUCTURAL', maxStopPct: 3 },
+    strategy: {
+      sideMode: 'BOTH',
+      minPhase: 'F3',
+      minScoreLong: 80,
+      minScoreShort: 84,
+      minOiTrend: 3,
+      minTakerRatio: 1.2,
+      maxDistEma29Pct: 2.5,
+      minBacktestTrades: 12,
+      mlMinProb: 50,
+      requireOosPositive: true
+    }
+  });
+
+  bot.applyOperationalConfig({ engineControl: control, operational: { paused: true, enabled: false, botActive: false } });
+  const paused = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
+  assert.equal(paused.ok, false);
+  assert.match(paused.reason, /pausado pelo Desk/);
+
+  bot.applyOperationalConfig({ engineControl: control, operational: { paused: false, enabled: true, botActive: true } });
+  const cfg = bot.getConfig();
+  assert.equal(cfg.operationalConfirmed, true);
+  assert.equal(cfg.enabled, true);
+  assert.equal(cfg.minOiTrend, 3);
+  assert.equal(cfg.mlMinProb, 50);
+  assert.equal(cfg.minBacktestTrades, 12);
+  assert.equal(cfg.minScoreLong, 80);
+  assert.equal(cfg.mtfConfig.entryTf, '5m');
+
+  const e3 = Object.assign({}, order, {
+    score: 90,
+    strategyName: 'E3 · Nova Oportunidade',
+    signalMetrics: { takerRatio: 1.35, distEma29Pct: 1.0 }
+  });
+  const e3Blocked = bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
+  assert.equal(e3Blocked.ok, false);
+  assert.match(e3Blocked.reason, /Amostra de backtest insuficiente/);
+
+  const e1Root = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
+  const opened = bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
+  assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
+});
+
+test('Desk UI writes the same configurable backtest sample threshold consumed by Telegram and Paper Bot', () => {
+  const source = fs.readFileSync(path.join(root, 'desk.html'), 'utf8');
+  assert.match(source, /id="cMinBtTrades"/);
+  assert.match(source, /minBacktestTrades=Math\.max\(1,Math\.round\(\+S\.cfg\.minBacktestTrades\|\|20\)\)/);
+  assert.match(source, /rawControl\.strategy\.minBacktestTrades=/);
+  assert.doesNotMatch(source, /st\.totalExec>=2/);
+});
+
+test('Engine Control emits and persists the Desk operational state alongside shared strategy config', () => {
+  const values = new Map();
+  const events = [];
+  const listeners = {};
+  const localStorage = {
+    getItem(key) { return values.has(String(key)) ? values.get(String(key)) : null; },
+    setItem(key, value) { values.set(String(key), String(value)); },
+    removeItem(key) { values.delete(String(key)); }
+  };
+  const sandbox = {
+    localStorage,
+    console,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    RegExp,
+    addEventListener(name, callback) { listeners[name] = callback; },
+    dispatchEvent(event) { events.push(event); return true; },
+    CustomEvent: function CustomEvent(type, init) { this.type = type; this.detail = init && init.detail; }
+  };
+  sandbox.globalThis = sandbox;
+  const source = fs.readFileSync(path.join(root, 'js/core/engine-control-config.js'), 'utf8');
+  vm.runInNewContext(source, sandbox, { filename: 'js/core/engine-control-config.js', timeout: 5000 });
+
+  const api = sandbox.EncryptosEngineControl;
+  api.applyRemote({
+    paused: true,
+    enabled: true,
+    botActive: true,
+    engineControl: EngineControl.DEFAULT_CONFIG
+  });
+
+  assert.equal(api.getOperationalState().enabled, false);
+  assert.equal(JSON.parse(values.get(api.OPERATIONAL_STORAGE_KEY)).enabled, false);
+  const event = events.filter((item) => item.type === 'eq5:engine-control-changed').at(-1);
+  assert.ok(event);
+  assert.equal(event.detail.operational.enabled, false);
+
+  const nextState = JSON.stringify({ enabled: true, paused: false, updatedAt: Date.now(), source: 'desk-storage-test' });
+  values.set(api.OPERATIONAL_STORAGE_KEY, nextState);
+  listeners.storage({ key: api.OPERATIONAL_STORAGE_KEY, newValue: nextState });
+  assert.equal(api.getOperationalState().enabled, true);
+});
