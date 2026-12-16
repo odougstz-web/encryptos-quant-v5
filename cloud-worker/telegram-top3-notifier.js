@@ -2113,21 +2113,6 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   return rec;
 }
 
-function findRecentConfirmedPivot(candles, side) {
-  if (!Array.isArray(candles) || candles.length < 8) return null;
-  const closed = candles.slice(0, -1);
-  for (let i = closed.length - 3; i >= Math.max(2, closed.length - 24); i--) {
-    let confirmed = true;
-    for (let n = 1; n <= 2; n++) {
-      if (side === 'LONG') {
-        if (!(closed[i].low < closed[i - n].low && closed[i].low <= closed[i + n].low)) confirmed = false;
-      } else if (!(closed[i].high > closed[i - n].high && closed[i].high >= closed[i + n].high)) confirmed = false;
-    }
-    if (confirmed) return Number(side === 'LONG' ? closed[i].low : closed[i].high);
-  }
-  return null;
-}
-
 async function processManualCommandIfAny(cfg, stdCoins, tgState) {
   const cmd = cfg.manualCommand;
   if (!cmd || !cmd.id || cmd.id === tgState.lastCommandId) return false;
@@ -4717,6 +4702,10 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
 
   if (favRoe >= 75) await partialAt(1, 75, w.liq1, 25);
   if (favRoe >= 150) await partialAt(2, 150, w.liq2, 50);
+  if (favRoe >= 350 && Number(w.surfStage) < 4) {
+    w.surfStage = 4;
+    changed = true;
+  }
 
   // A partir do escudo, a condução é por pivôs fechados 15m/1h. 1m não faz saída estrutural.
   if ((Number(w.surfStage) || 0) >= 1) {
@@ -4777,7 +4766,7 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   const fliVacuum = Number.isFinite(fli) &&
     (dir === 1 ? fli < 0.75 : (1 / Math.max(0.05, fli)) < 0.75) &&
     !airPocketAlive;
-  const poolConsumed = Boolean(w.targetTouched || (dir === 1 ? liquidity?.vacuumAbove : liquidity?.vacuumBelow));
+  const poolConsumed = Boolean(dir === 1 ? liquidity?.vacuumAbove : liquidity?.vacuumBelow);
   const killzone = poolConsumed || fliVacuum;
 
   const closed1m = Array.isArray(minuteBars) ? minuteBars.slice(0, -1) : [];
@@ -4855,14 +4844,6 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
     if (advPct > (w.maePct || 0)) { w.maePct = Number(advPct.toFixed(2)); changed = true; }
     w.lastPrice = px;
     w.lastRoePct = Number(roeNow.toFixed(1));
-
-    if (Number(w.surfPresetVersion) === 1) {
-      if (await manageFractalSurfPosition(
-        sym, w, c, px, bar1mHigh, bar1mLow, favPct, lev,
-        nowSec, maxHoldSec, btcRegime, stdCoins, liq24x7, cfg, tgState
-      )) changed = true;
-      continue;
-    }
 
     if (Number(w.surfPresetVersion) === 1) {
       if (await manageFractalSurfPosition(sym, w, c, px, favPct, lev, nowSec, maxHoldSec, btcRegime, stdCoins, liq24x7, cfg, tgState)) changed = true;
