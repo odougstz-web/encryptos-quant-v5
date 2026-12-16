@@ -1768,7 +1768,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.strategy.minOiTrend=+$id('cOi').value||2;
         rawControl.strategy.minTakerRatio=+$id('cTak').value||1.15;
         rawControl.strategy.mlMinProb=+$id('cMlMinProb').value||46;
-        rawControl.strategy.minBacktestTrades=Math.round(+$id('cMinBtTrades').value||12);
+        rawControl.strategy.minBacktestTrades=Math.round(+$id('cMinBtTrades').value||20);
         rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
         var unified=window.EncryptosEngineControl.normalize(rawControl);
         nextCfg.engineControl=unified;
