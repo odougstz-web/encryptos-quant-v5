@@ -1,0 +1,330 @@
+/**
+ * ENCRYPTOS QUANT v5 — Shared Engine Control Contract
+ * One operational configuration for Desk, browser engines, Paper Bot and Cloud Worker.
+ * CommonJS + browser UMD; no build step or external dependencies.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.EncryptosEngineControl = factory();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  var STORAGE_KEY = 'eq5_engine_control_config_v1';
+  var VERSION = 1;
+  var TF = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
+  var DEFAULT_CONFIG = {
+    version: VERSION,
+    updatedAt: 0,
+    risk: {
+      leverageMode: 'ADAPTIVE',
+      leverage: 10,
+      maxLeverage: 10,
+      riskPerTradePct: 0.5,
+      stopMode: 'STRUCTURAL',
+      fixedStopPct: 3.0,
+      atrStopMult: 1.5,
+      minStopPct: 0.75,
+      maxStopPct: 3.0,
+      beTriggerRoePct: 8,
+      partialTakePct: 25,
+      partialTriggerRoePct: 20,
+      maxOpenPositions: 6,
+      cooldownMin: 45,
+      maxDailyDdPct: 1.5
+    },
+    mtf: {
+      enabled: true,
+      travelMode: 'AUTO_TRAVEL',
+      useLearnedTimeframe: true,
+      macroFilterMode: 'BALANCED',
+      macroPrimaryTf: '4h',
+      macroSecondaryTf: '1d',
+      confirmationTf: '1h',
+      entryTf: '5m',
+      surfPrimaryTf: '15m',
+      surfSecondaryTf: '1h',
+      exitTf: '5m'
+    },
+    strategy: {
+      sideMode: 'BOTH',
+      minPhase: 'F3',
+      maxDistEma29Pct: 3.5,
+      minScoreLong: 70,
+      minScoreShort: 74,
+      minOiTrend: 2.0,
+      minTakerRatio: 1.15,
+      requireOosPositive: true
+    }
+  };
+
+  function copy(value) {
+    if (Array.isArray(value)) return value.map(copy);
+    if (value && typeof value === 'object') {
+      var out = {};
+      Object.keys(value).forEach(function (key) { out[key] = copy(value[key]); });
+      return out;
+    }
+    return value;
+  }
+
+  function merge(base, patch) {
+    var out = copy(base);
+    if (!patch || typeof patch !== 'object') return out;
+    Object.keys(patch).forEach(function (key) {
+      if (patch[key] && typeof patch[key] === 'object' && !Array.isArray(patch[key]) &&
+          out[key] && typeof out[key] === 'object' && !Array.isArray(out[key])) {
+        out[key] = merge(out[key], patch[key]);
+      } else if (patch[key] !== undefined) out[key] = copy(patch[key]);
+    });
+    return out;
+  }
+
+  function numberIn(value, fallback, min, max) {
+    var n = Number(value);
+    if (!Number.isFinite(n)) n = fallback;
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function validTf(value, fallback) {
+    var v = String(value || '').toLowerCase();
+    return TF.indexOf(v) >= 0 ? v : fallback;
+  }
+
+  function normalize(raw) {
+    var c = merge(DEFAULT_CONFIG, raw || {});
+    c.version = VERSION;
+    c.risk.leverageMode = String(c.risk.leverageMode || 'ADAPTIVE').toUpperCase() === 'FIXED' ? 'FIXED' : 'ADAPTIVE';
+    c.risk.leverage = numberIn(c.risk.leverage, 10, 1, 50);
+    c.risk.maxLeverage = numberIn(c.risk.maxLeverage, c.risk.leverage, 1, 50);
+    c.risk.leverage = Math.min(c.risk.leverage, c.risk.maxLeverage);
+    c.risk.riskPerTradePct = numberIn(c.risk.riskPerTradePct, 0.5, 0.1, 3);
+    c.risk.stopMode = ['STRUCTURAL', 'FIXED_PCT', 'ATR'].indexOf(String(c.risk.stopMode).toUpperCase()) >= 0
+      ? String(c.risk.stopMode).toUpperCase() : 'STRUCTURAL';
+    c.risk.fixedStopPct = numberIn(c.risk.fixedStopPct, 3, 0.25, 15);
+    c.risk.atrStopMult = numberIn(c.risk.atrStopMult, 1.5, 0.5, 5);
+    c.risk.minStopPct = numberIn(c.risk.minStopPct, 0.75, 0.25, 10);
+    c.risk.maxStopPct = numberIn(c.risk.maxStopPct, 3, c.risk.minStopPct, 15);
+    c.risk.beTriggerRoePct = numberIn(c.risk.beTriggerRoePct, 8, 0, 500);
+    c.risk.partialTakePct = numberIn(c.risk.partialTakePct, 25, 0, 100);
+    c.risk.partialTriggerRoePct = numberIn(c.risk.partialTriggerRoePct, 20, 0, 1000);
+    c.risk.maxOpenPositions = Math.round(numberIn(c.risk.maxOpenPositions, 6, 1, 50));
+    c.risk.cooldownMin = numberIn(c.risk.cooldownMin, 45, 0, 1440);
+    c.risk.maxDailyDdPct = numberIn(c.risk.maxDailyDdPct, 1.5, 0.25, 50);
+
+    c.mtf.enabled = c.mtf.enabled !== false;
+    c.mtf.travelMode = ['AUTO_TRAVEL', 'CANONICAL_WYCKOFF', 'FAST_HFT_SCALP', 'SWING_MEGA_RUNNER', 'CUSTOM_MATRIX']
+      .indexOf(String(c.mtf.travelMode).toUpperCase()) >= 0 ? String(c.mtf.travelMode).toUpperCase() : 'AUTO_TRAVEL';
+    c.mtf.useLearnedTimeframe = c.mtf.useLearnedTimeframe !== false;
+    c.mtf.macroFilterMode = ['OFF', 'BALANCED', 'STRICT'].indexOf(String(c.mtf.macroFilterMode).toUpperCase()) >= 0
+      ? String(c.mtf.macroFilterMode).toUpperCase() : 'BALANCED';
+    c.mtf.macroPrimaryTf = validTf(c.mtf.macroPrimaryTf, '4h');
+    c.mtf.macroSecondaryTf = validTf(c.mtf.macroSecondaryTf, '1d');
+    c.mtf.confirmationTf = validTf(c.mtf.confirmationTf, '1h');
+    c.mtf.entryTf = validTf(c.mtf.entryTf, '5m');
+    c.mtf.surfPrimaryTf = validTf(c.mtf.surfPrimaryTf, '15m');
+    c.mtf.surfSecondaryTf = validTf(c.mtf.surfSecondaryTf, '1h');
+    c.mtf.exitTf = validTf(c.mtf.exitTf, '5m');
+
+    c.strategy.sideMode = ['BOTH', 'LONG_ONLY', 'SHORT_ONLY'].indexOf(String(c.strategy.sideMode).toUpperCase()) >= 0
+      ? String(c.strategy.sideMode).toUpperCase() : 'BOTH';
+    c.strategy.minPhase = ['ANY', 'F2', 'F3', 'F4'].indexOf(String(c.strategy.minPhase).toUpperCase()) >= 0
+      ? String(c.strategy.minPhase).toUpperCase() : 'F3';
+    c.strategy.maxDistEma29Pct = numberIn(c.strategy.maxDistEma29Pct, 3.5, 1, 14);
+    c.strategy.minScoreLong = numberIn(c.strategy.minScoreLong, 70, 0, 100);
+    c.strategy.minScoreShort = numberIn(c.strategy.minScoreShort, 74, 0, 100);
+    c.strategy.minOiTrend = numberIn(c.strategy.minOiTrend, 2, 0, 20);
+    c.strategy.minTakerRatio = numberIn(c.strategy.minTakerRatio, 1.15, 0.5, 5);
+    c.strategy.requireOosPositive = c.strategy.requireOosPositive !== false;
+    return c;
+  }
+
+  function fromLegacy(raw) {
+    var source = raw || {};
+    var nested = source.engineControl || source;
+    var patch = copy(nested);
+    patch.risk = merge(patch.risk || {}, {
+      leverageMode: source.adaptiveLeverageEnabled === false ? 'FIXED' : (source.adaptiveLeverageEnabled === true ? 'ADAPTIVE' : undefined),
+      leverage: source.leverage,
+      maxLeverage: source.leverage,
+      riskPerTradePct: source.riskPerTradePct,
+      stopMode: source.stopMode,
+      fixedStopPct: source.stopFixedPct,
+      atrStopMult: source.stopAtrMult,
+      minStopPct: source.minStopPct,
+      maxStopPct: source.maxStopPct,
+      beTriggerRoePct: source.beTriggerRoePct,
+      partialTakePct: source.partialTakePct,
+      partialTriggerRoePct: source.partialTriggerRoePct,
+      maxOpenPositions: source.maxOpenPositions,
+      cooldownMin: source.cooldownMin,
+      maxDailyDdPct: source.maxDailyDdPct
+    });
+    patch.mtf = merge(patch.mtf || {}, {
+      enabled: source.mtfEnabled,
+      travelMode: source.travelMode,
+      entryTf: source.engineTf,
+      macroPrimaryTf: source.macroPrimaryTf,
+      macroSecondaryTf: source.macroSecondaryTf,
+      confirmationTf: source.confirmationTf,
+      surfPrimaryTf: source.surfPrimaryTf,
+      surfSecondaryTf: source.surfSecondaryTf,
+      exitTf: source.exitTf
+    });
+    patch.strategy = merge(patch.strategy || {}, {
+      sideMode: source.sideMode,
+      minPhase: source.minPhase,
+      maxDistEma29Pct: source.maxDistEma29Pct,
+      minScoreLong: source.minScoreLong,
+      minScoreShort: source.minScoreShort,
+      minOiTrend: source.minOiTrend,
+      minTakerRatio: source.minTakerRatio,
+      requireOosPositive: source.requireOosPositive
+    });
+    return normalize(patch);
+  }
+
+  function toLegacy(raw) {
+    var c = normalize(raw);
+    return {
+      engineControl: c,
+      leverage: c.risk.maxLeverage,
+      adaptiveLeverageEnabled: c.risk.leverageMode === 'ADAPTIVE',
+      riskPerTradePct: c.risk.riskPerTradePct,
+      stopMode: c.risk.stopMode,
+      stopFixedPct: c.risk.fixedStopPct,
+      stopAtrMult: c.risk.atrStopMult,
+      minStopPct: c.risk.minStopPct,
+      maxStopPct: c.risk.maxStopPct,
+      beTriggerRoePct: c.risk.beTriggerRoePct,
+      partialTakePct: c.risk.partialTakePct,
+      partialTriggerRoePct: c.risk.partialTriggerRoePct,
+      maxOpenPositions: c.risk.maxOpenPositions,
+      cooldownMin: c.risk.cooldownMin,
+      maxDailyDdPct: c.risk.maxDailyDdPct,
+      mtfEnabled: c.mtf.enabled,
+      travelMode: c.mtf.travelMode,
+      engineTf: c.mtf.entryTf,
+      macroPrimaryTf: c.mtf.macroPrimaryTf,
+      macroSecondaryTf: c.mtf.macroSecondaryTf,
+      confirmationTf: c.mtf.confirmationTf,
+      surfPrimaryTf: c.mtf.surfPrimaryTf,
+      surfSecondaryTf: c.mtf.surfSecondaryTf,
+      exitTf: c.mtf.exitTf,
+      sideMode: c.strategy.sideMode,
+      minPhase: c.strategy.minPhase,
+      maxDistEma29Pct: c.strategy.maxDistEma29Pct,
+      minScoreLong: c.strategy.minScoreLong,
+      minScoreShort: c.strategy.minScoreShort,
+      minOiTrend: c.strategy.minOiTrend,
+      minTakerRatio: c.strategy.minTakerRatio,
+      requireOosPositive: c.strategy.requireOosPositive
+    };
+  }
+
+  function resolveTimeframes(baseTf, learnedTf, rawConfig) {
+    var c = normalize(rawConfig || getConfig());
+    var m = c.mtf;
+    var base = validTf(baseTf, m.entryTf);
+    var useLearned = m.useLearnedTimeframe && learnedTf && TF.indexOf(String(learnedTf).toLowerCase()) >= 0;
+    var entry = useLearned ? String(learnedTf).toLowerCase() : m.entryTf;
+    var layers;
+    if (m.travelMode === 'CUSTOM_MATRIX') {
+      layers = {
+        macroPrimaryTf: m.macroPrimaryTf, macroSecondaryTf: m.macroSecondaryTf,
+        confirmationTf: m.confirmationTf, entryTf: entry,
+        surfPrimaryTf: m.surfPrimaryTf, surfSecondaryTf: m.surfSecondaryTf, exitTf: m.exitTf
+      };
+    } else if (m.travelMode === 'FAST_HFT_SCALP') {
+      layers = { macroPrimaryTf: '15m', macroSecondaryTf: '1h', confirmationTf: '5m', entryTf: entry || '1m', surfPrimaryTf: '5m', surfSecondaryTf: '15m', exitTf: '1m' };
+    } else if (m.travelMode === 'SWING_MEGA_RUNNER') {
+      layers = { macroPrimaryTf: '1d', macroSecondaryTf: '4h', confirmationTf: '1h', entryTf: entry || '15m', surfPrimaryTf: '1h', surfSecondaryTf: '4h', exitTf: '15m' };
+    } else {
+      var profile = m.travelMode === 'CANONICAL_WYCKOFF' || m.travelMode === 'AUTO_TRAVEL';
+      var entryFallback = base || m.entryTf;
+      layers = {
+        macroPrimaryTf: m.macroPrimaryTf || '4h',
+        macroSecondaryTf: m.macroSecondaryTf || '1d',
+        confirmationTf: m.confirmationTf || '1h',
+        entryTf: useLearned ? entry : (m.travelMode === 'CANONICAL_WYCKOFF' ? '5m' : entryFallback),
+        surfPrimaryTf: m.surfPrimaryTf || '15m',
+        surfSecondaryTf: m.surfSecondaryTf || '1h',
+        exitTf: m.exitTf || '5m'
+      };
+    }
+    layers.baseTf = base;
+    layers.learnedTimeframeUsed = Boolean(useLearned);
+    layers.mode = m.travelMode;
+    return layers;
+  }
+
+  function readLocal() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      var raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) { return null; }
+  }
+
+  function writeLocal(value) {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+    } catch (_) {}
+  }
+
+  var current = normalize(readLocal());
+  function dispatchChanged(source) {
+    try {
+      if (typeof root !== 'undefined' && root && typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+        root.dispatchEvent(new root.CustomEvent('eq5:engine-control-changed', { detail: { config: copy(current), source: source || 'local' } }));
+      }
+    } catch (_) {}
+  }
+
+  function getConfig() { return copy(current); }
+  function setConfig(patch) {
+    current = normalize(merge(current, patch || {}));
+    current.updatedAt = Date.now();
+    writeLocal(current);
+    dispatchChanged('local');
+    return getConfig();
+  }
+  function applyRemote(remote) {
+    if (!remote || typeof remote !== 'object') return getConfig();
+    current = fromLegacy(remote);
+    current.updatedAt = Number(remote.updatedAt || remote.engineControl?.updatedAt || Date.now());
+    writeLocal(current);
+    dispatchChanged('firebase');
+    return getConfig();
+  }
+  async function refreshRemote() {
+    try {
+      if (typeof root === 'undefined' || typeof root.fetch !== 'function') return { ok: false, reason: 'fetch_indisponivel' };
+      var cloud = root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getConfig === 'function'
+        ? root.EncryptosCloudSync.getConfig() : {};
+      var url = String(cloud.dbUrl || cloud.url || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim().replace(/\/+$/, '');
+      var secret = String(cloud.authSecret || cloud.secret || cloud.auth || '').trim();
+      if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)$/i.test(url)) return { ok: false, reason: 'firebase_url_invalida' };
+      var auth = secret ? '?auth=' + encodeURIComponent(secret) : '';
+      var response = await root.fetch(url + '/encryptos_v5/telegram_cloud_config.json' + auth, { cache: 'no-store' });
+      if (!response.ok) return { ok: false, reason: 'http_' + response.status };
+      var data = await response.json();
+      if (!data || typeof data !== 'object') return { ok: false, reason: 'config_ausente' };
+      applyRemote(data);
+      return { ok: true, config: getConfig() };
+    } catch (error) { return { ok: false, reason: String(error && error.message || error) }; }
+  }
+
+  return {
+    VERSION: VERSION,
+    STORAGE_KEY: STORAGE_KEY,
+    DEFAULT_CONFIG: copy(DEFAULT_CONFIG),
+    normalize: normalize,
+    fromLegacy: fromLegacy,
+    toLegacy: toLegacy,
+    resolveTimeframes: resolveTimeframes,
+    getConfig: getConfig,
+    setConfig: setConfig,
+    applyRemote: applyRemote,
+    refreshRemote: refreshRemote
+  };
+});
