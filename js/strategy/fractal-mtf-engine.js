@@ -2332,12 +2332,14 @@
     return tryIdx(0);
   }
 
-  function prefetchHtfContext(symbol) {
+  function prefetchHtfContext(symbol, requestedTimeframes) {
     var sym = normalizeSymbol(symbol);
     if (!sym) return Promise.resolve(false);
     var now = Date.now();
     if (!STATE.htfKlinesCache[sym]) STATE.htfKlinesCache[sym] = {};
-    var tfs = ['15m', '1h', '4h', '1d'];
+    var tfs = Array.isArray(requestedTimeframes) && requestedTimeframes.length
+      ? requestedTimeframes.map(function (tf) { return String(tf).toLowerCase(); }).filter(function (tf) { return ['5m', '15m', '1h', '4h', '1d'].includes(tf); })
+      : ['15m', '1h', '4h', '1d'];
     var jobs = [];
 
     for (var i = 0; i < tfs.length; i++) {
