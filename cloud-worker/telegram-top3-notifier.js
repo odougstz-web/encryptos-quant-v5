@@ -345,6 +345,37 @@ function mergeRuntimeConfig(cloudCfg) {
   return m;
 }
 
+function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
+  const name = String(engine || '').trim();
+  if (!['telegramCloud', 'system1'].includes(name)) return null;
+  const source = cloudCfg && typeof cloudCfg === 'object' ? cloudCfg : {};
+  const revision = String(source.configRevision || '');
+  const now = Date.now();
+  return {
+    engine: name,
+    consumer: name === 'system1' ? 'System1Reference.evaluateSuperFunnel' : 'cloud-worker/telegram-top3-notifier.js',
+    sourceNode: 'telegram_cloud_config',
+    sourceRevision: revision,
+    sourceRevisionAt: Number(source.configRevisionAt || source.updatedFromDeskAt || source.updatedAt || 0),
+    sourceUpdatedAt: Number(source.updatedAt || source.updatedFromDeskAt || 0),
+    engineControlUpdatedAt: Number(source.engineControl && source.engineControl.updatedAt || 0),
+    configVersion: Number(source.engineControl && source.engineControl.version || 0),
+    status: String(status || (revision ? 'APPLIED' : (cloudCfg ? 'APPLIED_LEGACY' : 'DEFAULTS_NO_REMOTE_CONFIG'))),
+    operationalStateKnown: Boolean(source.operational || typeof source.paused === 'boolean' || typeof source.enabled === 'boolean' || typeof source.botActive === 'boolean'),
+    receivedAt: Number(receivedAt) || now,
+    appliedAt: now,
+    cycle: Number(cycle) || 0,
+    updatedAt: now
+  };
+}
+
+async function publishConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
+  const receipt = buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle);
+  if (!receipt) return null;
+  const saved = await fbReq(`engine_config_sync_status/${engine}`, 'PATCH', receipt);
+  return saved ? receipt : null;
+}
+
 async function fbReq(pathName, method = 'GET', bodyObj = null) {
   if (!FIREBASE_DB_URL.startsWith('https://')) return null;
   const clean = String(pathName || '').replace(/^\/+/, '');
@@ -2796,6 +2827,14 @@ async function runCloudAlertCycle() {
   ]);
 
   const cfg = mergeRuntimeConfig(cloudCfg);
+  const configReceivedAt = Date.now();
+  await publishConfigSyncReceipt(
+    'telegramCloud',
+    cloudCfg,
+    configReceivedAt,
+    cloudCfg ? (cloudCfg.configRevision ? 'APPLIED' : 'APPLIED_LEGACY') : 'DEFAULTS_NO_REMOTE_CONFIG',
+    cycle
+  );
   if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
     await ensureAlphaRegistryCached(false);
   }
@@ -2803,6 +2842,7 @@ async function runCloudAlertCycle() {
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length) {
+    await publishConfigSyncReceipt('system1', cloudCfg, configReceivedAt, 'WAITING_FOR_MARKET_DATA', cycle);
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
@@ -2831,6 +2871,13 @@ async function runCloudAlertCycle() {
   } catch (err) {
     log('SYSTEM1-REF-WARN', `Ciclo #${cycle}: Super Painel de referência indisponível: ${err.message}`);
   }
+  await publishConfigSyncReceipt(
+    'system1',
+    cloudCfg,
+    configReceivedAt,
+    system1Pack ? (cloudCfg && cloudCfg.configRevision ? 'APPLIED' : 'APPLIED_LEGACY') : 'ENGINE_UNAVAILABLE',
+    cycle
+  );
 
   const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
   const cloudShortlistPack = selectBidirectionalShortlistWithDiagnostics(
@@ -3268,5 +3315,6 @@ module.exports = {
   checkOpenVirtualSignals,
   mergeSystem1ReferenceCandidates,
   buildSystem1CloudComparison,
-  mergeRuntimeConfig
+  mergeRuntimeConfig,
+  buildConfigSyncReceipt
 };
