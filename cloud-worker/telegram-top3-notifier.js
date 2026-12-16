@@ -319,7 +319,7 @@ function mergeRuntimeConfig(cloudCfg) {
   m.beTriggerRoePct = Math.max(35, Number(m.beTriggerRoePct) || 35);
   m.partialTriggerRoePct = Math.max(75, Number(m.partialTriggerRoePct) || 75);
   m.partialTakePct = 25;
-  m.maxHoldHours = clamp(m.maxHoldHours, 24, 168);
+  m.maxHoldHours = Math.max(72, clamp(m.maxHoldHours, 24, 168));
   m.minBacktestTrades = Math.max(12, Number(m.minBacktestTrades) || 12);
   m.minTakerRatio = clamp(Math.min(Number(m.minTakerRatio) || 1.05, 1.10), 1.0, 1.35);
   m.minOiTrend = clamp(Math.min(Number(m.minOiTrend) || 0.25, 1.50), 0.05, 5.0);
@@ -1163,7 +1163,7 @@ function calcClosedBarAnalytics(candles) {
  * 6. ROTEADOR DAS 3 ESTRATÉGIAS (E1 / E2 / E3) + REGIME BTC + SUB-BOTS G1–G8
  * ========================================================================= */
 function classifyAndRouteStrategy({
-  side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable, lsr5, rsi5,
+  side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable, lsr5, lsrAvailable, rsi5,
   isFreshLtb, closedEngineConfirmed, trapAudit, forcedBucket, panelRank, hft,
   expBtc, expBtc1h, fundingRate, macroPermission, liqSnap
 }) {
@@ -1589,8 +1589,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     Number(learnedStats.profitFactor || 0) >= 1.30 &&
     Number(learnedStats.expectancyPct || 0) >= 0.28;
   // A estratégia usa 5m/15m apenas para o gatilho; 1h/4h/1D autorizam a onda e conduzem a posição.
-  const profileTimeframe = learnedTf || null;
-  const tf = learnedTf === '5m' ? '5m' : (learnedIsFresh && learnedIsReliable && learnedHasEvidence ? '15m' : (cfg.engineTf === '5m' ? '5m' : '15m'));
+  const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence ? learnedTf : null;
+  // O perfil macro escolhe o contexto preferido; a execução continua sempre no gatilho 5m/15m.
+  const tf = profileTimeframe === '5m' ? '5m' : '15m';
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
   const curPrice = candlesTf[candlesTf.length - 1]?.close || numScalar(coinObj?.price, 0);
@@ -1711,6 +1712,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     oiTr4h,
     oiAvailable,
     lsr5: lsrVal,
+    lsrAvailable,
     rsi5: rsi5Val,
     isFreshLtb: isFreshLtbSide,
     closedEngineConfirmed,
@@ -5158,6 +5160,7 @@ async function runCloudAlertCycle() {
       leverage: sig.leverage,
       entry: sig.entry,
       stop: sig.stop,
+      stopUpdatedAtSec: nowSec,
       beTriggerSpotPct: sig.beTriggerSpotPct,
       beTriggerRoePct: sig.beTriggerRoePct,
       beTriggerPrice: sig.beTriggerPrice,
@@ -5221,8 +5224,10 @@ async function runCloudAlertCycle() {
         `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
         `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
         `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Trava 0x0 (1m): <code>$${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) | 🛡️ Parcial ${cfg.partialTakePct}%: <code>$${fmtPrice(sig.liq1)}</code>`,
-        `🌊 Alvo Piscina / Surf: <code>$${fmtPrice(sig.target)}</code> | 📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
+        `🔒 Escudo 0x0: +35% ROE · stop protegido em <code>$${fmtPrice(sig.beLockStopPrice)}</code> · 100% do lote mantido`,
+        `💰 Parcial 1: 25% em +75% ROE (<code>$${fmtPrice(sig.liq1)}</code>) · Parcial 2: 25% em +150% ROE (<code>$${fmtPrice(sig.liq2)}</code>)`,
+        `🏄 50% livre para surf · condução por pivôs 15m/1h · Killzone só com vácuo/piscina + 2/4 exaustões`,
+        `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
       const openedPosition = tgState.watching[sym];
