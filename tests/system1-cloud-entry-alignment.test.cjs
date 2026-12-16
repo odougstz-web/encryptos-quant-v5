@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
 const System1 = require('../js/ui/super-ensemble-panel.js');
 const {
   mergeSystem1ReferenceCandidates,
-  buildSystem1CloudComparison
+  buildSystem1CloudComparison,
+  buildConfigSyncReceipt
 } = require('../cloud-worker/telegram-top3-notifier.js');
 
 test('Cloud can call the exact System 1 funnel on the collector standardized snapshot', () => {
@@ -210,6 +211,32 @@ test('Desk comparison receives Cloud side, score, strategy and timeframe without
   assert.match(desk, /row\.cloudStrategyKey/);
   assert.match(desk, /row\.reason\|\|cloud\.reason\|\|s1\.note/);
   assert.match(desk, /Amostra limitada às moedas que passaram pela auditoria profunda do Telegram Cloud/);
+});
+
+
+test('Cloud worker publishes per-engine receipts for the exact Desk config revision', () => {
+  const source = {
+    configRevision: 'desk-98765',
+    configRevisionAt: 98765,
+    updatedAt: 98000,
+    engineControl: { version: 1, updatedAt: 98600 }
+  };
+  const cloud = buildConfigSyncReceipt('telegramCloud', source, 99000, 'APPLIED', 12);
+  const system1 = buildConfigSyncReceipt('system1', source, 99000, 'APPLIED', 12);
+
+  assert.equal(cloud.engine, 'telegramCloud');
+  assert.equal(cloud.sourceRevision, 'desk-98765');
+  assert.equal(cloud.sourceRevisionAt, 98765);
+  assert.equal(cloud.engineControlUpdatedAt, 98600);
+  assert.equal(cloud.cycle, 12);
+  assert.equal(cloud.status, 'APPLIED');
+  assert.equal(system1.engine, 'system1');
+  assert.match(system1.consumer, /System1Reference\.evaluateSuperFunnel/);
+  assert.equal(buildConfigSyncReceipt('collector', source, 99000, 'APPLIED', 12), null);
+
+  const legacy = buildConfigSyncReceipt('system1', { updatedAt: 400 }, 500, 'APPLIED_LEGACY', 13);
+  assert.equal(legacy.sourceRevision, '');
+  assert.equal(legacy.status, 'APPLIED_LEGACY');
 });
 
 test('System 1 candidate reference is additive and does not alter collector or session tracker code', () => {
