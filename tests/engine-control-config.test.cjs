@@ -32,6 +32,9 @@ test('Paper Bot config receipt writes the exact received Desk revision to Fireba
     assert.equal(receipt.operationalConfirmed, true);
     assert.equal(receipt.operationalEnabled, true);
     assert.equal(receipt.sourceNode, 'telegram_cloud_config');
+    assert.equal(receipt.configSnapshot.maxLeverage, 10);
+    assert.equal(receipt.configSnapshot.entryTf, '5m');
+    assert.equal(receipt.configSnapshot.sideMode, 'BOTH');
     assert.equal(receipt.updatedAt > 0, true);
     assert.equal(JSON.stringify(receipt).includes('botToken'), false);
   } finally {
