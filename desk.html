@@ -1813,7 +1813,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
-      if(r[1]&&typeof r[1]==='object'){S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});S.botStateUnconfirmed=false;}
+      if(r[1]&&typeof r[1]==='object'){
+        S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
+        if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
+      }
       if(r[2]&&typeof r[2]==='object')S.botSt=r[2];
       if(r[3])S.std=unpackBatch(r[3]);
 
