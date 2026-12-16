@@ -2038,6 +2038,7 @@
   return {
     VERSION: VERSION,
     ROUNDTRIP_COST: ROUNDTRIP_COST,
+    resolveLastClosedIndex: resolveLastClosedIndex,
     detectCausalPivots: detectCausalPivots,
     getTrendlineProfile: getTrendlineProfile,
     computeAutoTrendlines: computeAutoTrendlines,
