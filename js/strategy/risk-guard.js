@@ -27,11 +27,13 @@
     }
 
     function moneyPaper(value, digits) {
+      if (value === null || value === undefined || value === '') return '—';
       const n = Number(value);
       return Number.isFinite(n) ? '$' + n.toLocaleString('en-US', { minimumFractionDigits: digits === undefined ? 2 : digits, maximumFractionDigits: digits === undefined ? 2 : digits }) : '—';
     }
 
     function pctPaper(value) {
+      if (value === null || value === undefined || value === '') return '—';
       const n = Number(value);
       return Number.isFinite(n) ? (n > 0 ? '+' : '') + n.toFixed(2) + '%' : '—';
     }
@@ -113,7 +115,8 @@
       const telegramDayStart = finitePaper([ptgState && ptgState.dayStartEquity], telegramInitial);
       const telegramDailyPnl = telegramEquity - telegramDayStart;
       const dailyPnl = terminalDailyPnl + telegramDailyPnl;
-      const dailyPnlPct = (dailyPnl / Math.max(1, terminalStart)) * 100;
+      const dailyStartEquity = Math.max(1, terminalStart + (telegramDayStart - telegramInitial));
+      const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
       const tradesToday = finitePaper([risk.tradesToday], 0) + finitePaper([ptgState && ptgState.tradesToday], 0);
 
       const terminalPositions = Array.isArray(terminalState.openPositions) ? terminalState.openPositions : [];
@@ -178,7 +181,7 @@
           roePct: leg && finitePaper([p.marginUsd]) > 0 ? (totalPnl / Number(p.marginUsd)) * 100 : null,
           mfePct: finitePaper([p.maxFavorablePct, p.mfePct]),
           maePct: finitePaper([p.maxAdversePct, p.maePct]),
-          partialCount: Array.isArray(p.partials) ? p.partials.length : (p.hitLiq1 || p.partialTaken ? 1 : 0),
+          partialCount: Math.max(Array.isArray(p.partials) ? p.partials.length : 0, Number(Boolean(p.hitLiq1 || p.partialTaken))),
           beLocked: Boolean(p.beLocked || p.hitLiq1 || p.partialTaken),
           telegramEntryStatus: 'not_applicable',
           openedAt: p.openedAt || p.ts || null
@@ -229,7 +232,7 @@
           roePct: leg && finitePaper([p.marginUsd]) > 0 ? (positionPnl / Number(p.marginUsd)) * 100 : null,
           mfePct: finitePaper([p.maxFavorablePct, p.maxWavePct]),
           maePct: finitePaper([p.maxAdversePct]),
-          partialCount: Array.isArray(p.partials) ? p.partials.length : (p.hitLiq1 || p.hitLiq2 ? Number(Boolean(p.hitLiq1)) + Number(Boolean(p.hitLiq2)) : 0),
+          partialCount: Math.max(Array.isArray(p.partials) ? p.partials.length : 0, Number(Boolean(p.hitLiq1)) + Number(Boolean(p.hitLiq2))),
           beLocked: Boolean(p.beLocked),
           telegramEntryStatus: String(p.telegramEntryStatus || 'untracked'),
           openedAt: p.openedAt || null
@@ -272,7 +275,7 @@
         unrealizedPnl: unrealizedPnl,
         dailyPnl: dailyPnl,
         dailyPnlPct: dailyPnlPct,
-        dailyStartEquity: terminalStart,
+        dailyStartEquity: dailyStartEquity,
         tradesToday: tradesToday,
         maxTradesPerDay: finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3),
         consecutiveLosses: consecutiveLosses,
@@ -506,7 +509,7 @@
       const netLabel = account.netClosedUsd >= 0 ? '+' + moneyPaper(account.netClosedUsd) : '-' + moneyPaper(Math.abs(account.netClosedUsd));
       const summary = '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">' +
         '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Conta consolidada</div><strong class="text-sm text-white">' + moneyPaper(account.equity) + '</strong><div class="text-[9px] text-[#8a8a95]">Patrimônio + aberto: ' + moneyPaper(account.totalEquity) + '</div></div>' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Fechadas / abertas</div><strong class="text-sm text-white">' + account.closedCount + ' / ' + account.openPositions.length + '</strong><div class="text-[9px] text-[#8a8a95]">Flutuante: ' + (account.unrealizedPnl >= 0 ? '+' : '') + moneyPaper(Math.abs(account.unrealizedPnl)) + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Fechadas / abertas</div><strong class="text-sm text-white">' + account.closedCount + ' / ' + account.openPositions.length + '</strong><div class="text-[9px] text-[#8a8a95]">Flutuante: ' + (account.unrealizedPnl >= 0 ? '+' : '-') + moneyPaper(Math.abs(account.unrealizedPnl)) + '</div></div>' +
         '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Win rate</div><strong class="text-sm text-white">' + account.winRate.toFixed(1) + '%</strong><div class="text-[9px] text-[#8a8a95]">' + account.wins + ' ganhos · ' + account.losses + ' perdas</div></div>' +
         '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">PnL fechado</div><strong class="text-sm ' + (account.netClosedUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + netLabel + '</strong><div class="text-[9px] text-[#8a8a95]">Profit factor: ' + (Number.isFinite(account.profitFactor) ? account.profitFactor.toFixed(2) : '∞') + '</div></div>' +
       '</div>';
