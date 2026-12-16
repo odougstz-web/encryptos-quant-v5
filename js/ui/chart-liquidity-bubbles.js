@@ -262,6 +262,8 @@
       model: 'local_approximation',
       isEstimated: true,
       maxContractLeverage: maxLev,
+      contractLeverageSource: 'HEURISTIC_FALLBACK',
+      mmrSource: 'OHLCV_LEVERAGE_TIER_ESTIMATE',
       shortPoolsAbove: toList(sBins, 'SHORT_LIQ'),
       longPoolsBelow: toList(lBins, 'LONG_LIQ')
     };
@@ -583,7 +585,7 @@
     var ctx = state.ctx;
     var activePoolPack = state.prefs.showPools && state.cloudSnap && state.cloudSnap.leveragePools ? state.cloudSnap.leveragePools : state.localPools;
     if (activePoolPack && Number(activePoolPack.maxContractLeverage) > 0) {
-      cv.title = 'Pools ESTIMADOS por MMR, OI, LSR e funding · teto de alavancagem do contrato: ' + Number(activePoolPack.maxContractLeverage) + 'x · MMR projetado';
+      cv.title = 'Pools ESTIMADOS por OHLCV, OI, LSR e funding · alavancagem de referência: ' + Number(activePoolPack.maxContractLeverage) + 'x (' + String(activePoolPack.contractLeverageSource || 'HEURISTIC_FALLBACK') + ') · MMR estimado: ' + String(activePoolPack.mmrSource || 'ESTIMATED');
     } else {
       cv.title = 'Pools de liquidação ESTIMADOS; não representam posições privadas reais.';
     }
@@ -665,8 +667,12 @@
 
           if (ratio >= 0.42 && !usedYs.some(function (uy) { return Math.abs(uy - y) < 17; })) {
             usedYs.push(y);
-            var maxContractTxt = Number(poolPack.maxContractLeverage) > 0 ? ' · MAX ' + Number(poolPack.maxContractLeverage) + 'x' : '';
-            var tagTxt = (pool.label || (isShortPool ? '🧲 25x SHORTS' : '🩸 25x LONGS')) + ' · EST.' + maxContractTxt + ' · ' + fmtUsdShort(pool.usd);
+            var leverageSource = String(poolPack.contractLeverageSource || 'HEURISTIC_FALLBACK');
+            var leverageSourceTag = leverageSource.indexOf('BITGET') >= 0 ? 'BG' : (leverageSource.indexOf('HYPERLIQUID') >= 0 ? 'HL' : 'EST');
+            var maxContractTxt = Number(poolPack.maxContractLeverage) > 0
+              ? ' · REF ' + Number(poolPack.maxContractLeverage) + 'x/' + leverageSourceTag
+              : '';
+            var tagTxt = (pool.label || (isShortPool ? '🧲 25x SHORTS' : '🩸 25x LONGS')) + ' · EST. MMR' + maxContractTxt + ' · ' + fmtUsdShort(pool.usd);
             var twTag = ctx.measureText(tagTxt).width + 10;
             var tx = Math.max(8, plotW - barW - twTag - 6);
 
