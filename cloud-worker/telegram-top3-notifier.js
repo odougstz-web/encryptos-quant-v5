@@ -1582,7 +1582,8 @@ function evaluateDeskSignalFilters(input = {}) {
     (Number.isFinite(volumeMedianRatio) && volumeMedianRatio >= 1.2) ||
     (Number.isFinite(tps1) && tps1 >= 12);
   const ltbPassed = !requireLtbBreak || ltbBreakAvailable;
-  const median20Passed = !requireMedian20 || (aboveMedian20 && activityConfirmed);
+  // Desk A10 only hard-vetoes when price is below Med20; flow confirmation upgrades WAIT to OK.
+  const median20Passed = !requireMedian20 || aboveMedian20;
   return {
     ok: ltbPassed && median20Passed,
     ltbPassed,
@@ -2206,7 +2207,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     { id: 'A6', name: 'P5 CORREDOR BOOK', vote: pList[4]?.ok !== false ? 'OK' : 'VETO', detail: pList[4]?.detail || 'Book OK' },
     { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: isStretchedFromEma29 ? 'VETO' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
-    { id: 'A9', name: 'HFT + MED20', vote: deskFilters.median20Passed ? ((hft.tpsRatio >= 1.05 || hft.trMin1 >= 350 || hft.tps1 >= 12) ? 'OK' : 'WAIT') : 'VETO', detail: `Med20 ${barInfo.aboveMedian20 ? 'OK' : 'ABAIXO'} · trades ${phaseMetrics?.tradesMedianRatio ?? '--'}x · vol ${phaseMetrics?.volMedianRatio ?? '--'}x · ${hft.tps1}/s` },
+    { id: 'A9', name: 'HFT + MED20', vote: !deskFilters.median20Passed ? 'VETO' : (deskFilters.activityConfirmed ? 'OK' : 'WAIT'), detail: `Med20 ${barInfo.aboveMedian20 ? 'OK' : 'ABAIXO'} · trades ${phaseMetrics?.tradesMedianRatio ?? '--'}x · vol ${phaseMetrics?.volMedianRatio ?? '--'}x · ${numScalar(coinObj?.['trades_second:1m'], 0) || 0}/s` },
     { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryGate.allowed ? 'OK' : 'VETO', detail: reentryGate.mode },
     { id: 'A11', name: 'LTB MULTI-TF', vote: deskFilters.ltbPassed ? (ltbBreakAvailable ? 'OK' : 'WAIT') : 'VETO', detail: ltbBreakAvailable ? `Rompida · ${ltbBreakTimeframes.join(' / ')}` : (cfg.requireLtbBreak ? 'Obrigatória · atual / 1H / 4H' : 'Opcional · atual / 1H / 4H') },
     { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: (!veto || !veto.startsWith('ml_')) && oosApproved ? 'OK' : 'VETO', detail: `Sc ${finalScore} · ML-${route.strategyKey} ${mlProb}%` }
