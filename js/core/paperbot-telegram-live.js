@@ -73,11 +73,28 @@
   let wsKey = '';
   const livePrices = {};
   let latestCoins = {};
+  let runtimeStatusLastAt = 0;
+
+  function publishRuntimeStatus(force) {
+    const statusApi = root.EncryptosEngineRuntimeStatus;
+    const now = Date.now();
+    if (!statusApi || typeof statusApi.publish !== 'function' || (!force && now - runtimeStatusLastAt < 4000)) return;
+    runtimeStatusLastAt = now;
+    statusApi.publish('paperBot', {
+      enabled: cfg.operationalConfirmed === true && cfg.enabled === true,
+      configuredEnabled: cfg.enabled === true,
+      operationalConfirmed: cfg.operationalConfirmed === true,
+      openPositions: Array.isArray(runtime.openPositions) ? runtime.openPositions.length : 0,
+      controlSource: String(cfg.operationalControlSource || 'unknown'),
+      marketStreamConnected: Boolean(ws && ws.readyState === 1)
+    });
+  }
 
   function saveAll() {
     safeWrite(CFG_KEY, cfg);
     safeWrite(STATE_KEY, runtime);
     updateHeaderBadge();
+    publishRuntimeStatus(false);
   }
 
   function applyOperationalState(raw) {
@@ -1155,6 +1172,8 @@
         } catch (_) {}
       }
     });
+    publishRuntimeStatus(true);
+    setInterval(() => publishRuntimeStatus(true), 15000);
     refreshOperationalConfig();
     setInterval(refreshOperationalConfig, 30000);
     root.addEventListener('eq94:eassets-data', (ev) => {

@@ -180,6 +180,53 @@ test('market and cloud indicators mark stale data explicitly', () => {
   assert.ok(html.includes('now-S.cloudLastSyncAt>45000'));
 });
 
+
+test('Desk shows independent status for System 1, collector, Cloud, Paper Bot and Auto-Loop', () => {
+  for (const engine of ['system1', 'collector', 'telegramCloud', 'paperBot', 'autoLoop']) {
+    assert.match(html, new RegExp('data-engine-card="' + engine + '"'));
+  }
+  assert.match(html, /collector_heartbeat/);
+  assert.match(html, /EncryptosEngineRuntimeStatus\.read\(\)/);
+  assert.match(html, /Sem avaliação recente do Sistema 1 no radar Cloud/);
+
+  const index = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
+  const loop = fs.readFileSync(path.join(__dirname, '..', 'js/ui/auto-loop-view.js'), 'utf8');
+  assert.match(index, /engine-runtime-status\.js/);
+  assert.match(html, /engine-runtime-status\.js/);
+  assert.match(paper, /publish\('paperBot'/);
+  assert.match(loop, /publish\('autoLoop'/);
+  assert.match(loop, /getStateSummary/);
+});
+
+test('shared runtime status helper safely publishes and reads per-engine heartbeats', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'js/core/engine-runtime-status.js'), 'utf8');
+  const store = new Map();
+  const context = {
+    localStorage: {
+      getItem: (key) => store.has(key) ? store.get(key) : null,
+      setItem: (key, value) => store.set(key, String(value))
+    },
+    Date,
+    JSON,
+    Object,
+    String,
+    CustomEvent: function CustomEvent(type, init) { this.type = type; this.detail = init && init.detail; },
+    dispatchEvent: () => true
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context, { filename: 'engine-runtime-status.js' });
+  const api = context.EncryptosEngineRuntimeStatus;
+  assert.ok(api);
+  assert.equal(api.publish('paperBot', { enabled: true, openPositions: 2 }), true);
+  assert.equal(api.publish('autoLoop', { enabled: false, cycleCount: 4 }), true);
+  assert.equal(api.read('paperBot').enabled, true);
+  assert.equal(api.read('paperBot').openPositions, 2);
+  assert.equal(api.read('autoLoop').cycleCount, 4);
+  assert.ok(api.read('paperBot').updatedAt > 0);
+  assert.equal(api.publish('invalid engine!', {}), false);
+});
+
 test('inline JavaScript parses without syntax errors', () => {
   let index = 0;
   let checked = 0;

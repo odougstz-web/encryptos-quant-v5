@@ -23,6 +23,7 @@
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
 <script src="./js/core/engine-control-config.js?v=1.0.0"></script>
+<script src="./js/core/engine-runtime-status.js?v=1.0.0"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
@@ -479,6 +480,24 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 @media(prefers-reduced-motion:reduce){.cfg-pane.active{animation:none}}
 .conn-pill.stale{border-color:rgba(245,158,11,.58)!important;background:rgba(245,158,11,.09)!important;color:#fcd34d!important}
 
+
+.engine-status-panel{flex:0 0 auto;min-width:0;padding:5px 6px;border:1px solid var(--bd1);border-radius:10px;background:linear-gradient(90deg,rgba(88,200,220,.07),rgba(10,12,18,.92));overflow:hidden}
+.engine-status-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 1px 4px;font-size:8px;letter-spacing:.09em;color:var(--tx2);font-weight:900}
+.engine-status-heading small{font-size:7px;letter-spacing:0;font-weight:600;color:#7d8b98}
+.engine-status-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;min-width:0}
+.engine-status-card{min-width:0;padding:5px 7px;border:1px solid var(--bd1);border-radius:7px;background:rgba(7,11,16,.78)}
+.engine-status-top{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+.engine-status-name{font-size:7.6px;font-weight:900;letter-spacing:.035em;color:#dce7ec;white-space:nowrap}
+.engine-status-state{font-size:7px;font-weight:900;white-space:nowrap;color:var(--tx2)}
+.engine-status-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px;font-size:7px;color:#82919c}
+.engine-status-card[data-tone="good"]{border-color:rgba(85,214,165,.35)}
+.engine-status-card[data-tone="good"] .engine-status-state{color:var(--grn)}
+.engine-status-card[data-tone="warn"]{border-color:rgba(245,184,91,.4)}
+.engine-status-card[data-tone="warn"] .engine-status-state{color:var(--amb)}
+.engine-status-card[data-tone="bad"]{border-color:rgba(251,113,133,.4)}
+.engine-status-card[data-tone="bad"] .engine-status-state{color:var(--red)}
+@media(max-width:600px){.engine-status-grid{grid-template-columns:repeat(5,minmax(116px,1fr));overflow-x:auto;padding-bottom:1px}.engine-status-heading small{font-size:6.5px}}
+@media(prefers-reduced-motion:reduce){.engine-status-card{transition:none}}
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
 </head>
@@ -534,6 +553,32 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     <article class="stat-card"><span class="stat-label">ALAVANCAGEM CONFIGURADA</span><strong class="stat-value" id="statLev">--</strong><small>Parâmetro do Bot</small></article>
     <article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article>
     <article class="stat-card"><span class="stat-label">REGIME BTC</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article>
+  </section>
+
+  <section id="engineStatusPanel" class="engine-status-panel" aria-label="Estado individual dos motores">
+    <div class="engine-status-heading"><strong>ESTADO DOS MOTORES</strong><small>Comando, execução e último batimento são exibidos separadamente</small></div>
+    <div class="engine-status-grid">
+      <article class="engine-status-card" data-engine-card="system1" data-tone="neutral">
+        <div class="engine-status-top"><span class="engine-status-name">SISTEMA 1</span><strong class="engine-status-state" data-engine-state>AGUARDANDO</strong></div>
+        <small class="engine-status-detail" data-engine-detail>Referência do último ciclo Cloud</small>
+      </article>
+      <article class="engine-status-card" data-engine-card="collector" data-tone="neutral">
+        <div class="engine-status-top"><span class="engine-status-name">COLETOR · SISTEMA 2</span><strong class="engine-status-state" data-engine-state>AGUARDANDO</strong></div>
+        <small class="engine-status-detail" data-engine-detail>Aguardando heartbeat do coletor</small>
+      </article>
+      <article class="engine-status-card" data-engine-card="telegramCloud" data-tone="neutral">
+        <div class="engine-status-top"><span class="engine-status-name">TELEGRAM CLOUD</span><strong class="engine-status-state" data-engine-state>AGUARDANDO</strong></div>
+        <small class="engine-status-detail" data-engine-detail>Aguardando ciclo do worker</small>
+      </article>
+      <article class="engine-status-card" data-engine-card="paperBot" data-tone="neutral">
+        <div class="engine-status-top"><span class="engine-status-name">PAPER BOT</span><strong class="engine-status-state" data-engine-state>SEM PULSO</strong></div>
+        <small class="engine-status-detail" data-engine-detail>Telemetria local ainda não recebida</small>
+      </article>
+      <article class="engine-status-card" data-engine-card="autoLoop" data-tone="neutral">
+        <div class="engine-status-top"><span class="engine-status-name">AUTO-LOOP</span><strong class="engine-status-state" data-engine-state>SEM PULSO</strong></div>
+        <small class="engine-status-detail" data-engine-detail>Telemetria local ainda não recebida</small>
+      </article>
+    </div>
   </section>
 
   <!-- ANDAR 2: GRÁFICO ALTCOIN NA RAIZ + LENTES + LTA/LTB MULTI-TF + TOP 5 ALTS -->
@@ -828,7 +873,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     t0:Date.now(), rIdx:0, rSec:10, dEq:53.54, dCurve:[50,53.54], dW:12, dL:4,
     cfgDraftDirty:false,
     candles:[], c5m:[], c15m:[], c1h:[], c4h:[], btcCandles:[], pack:null, pack1h:null, pack4h:null, plan4h:null, phaseRes:null, locAudit:null,
-    std:{}, prevEb5:{}, flippedMap:{}, radar:null, botSt:null, btcRegimeObj:null,
+    std:{}, prevEb5:{}, flippedMap:{}, radar:null, botSt:null, collectorHeartbeat:null, btcRegimeObj:null,
     cfg:{
       paused:false, enabled:true, botActive:true, onlyAltsRoot:true, maxDistEma29Pct:3.5, preferredLens:'raiz_auto',
       sideMode:'BOTH', engineTf:'15m', minPhase:'F3', leverage:10, minScoreLong:70, minScoreShort:74,
@@ -1917,14 +1962,96 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     if(cloud&&S.cloudLastSyncAt>0)cloud.title='Última leitura completa confirmada: '+new Date(S.cloudLastSyncAt).toLocaleTimeString('pt-BR');
   }
 
+
+  function engineStatusAge(ts){
+    var n=Number(ts)||0;
+    if(!n)return 'sem horário';
+    var sec=Math.max(0,Math.floor((Date.now()-n)/1000));
+    return sec<60?'há '+sec+'s':'há '+Math.floor(sec/60)+'min';
+  }
+  function setEngineStatusCard(key,state,detail,tone){
+    var card=document.querySelector('[data-engine-card="'+key+'"]');
+    if(!card)return;
+    var stateEl=card.querySelector('[data-engine-state]'),detailEl=card.querySelector('[data-engine-detail]');
+    if(stateEl)stateEl.textContent=String(state||'INDEFINIDO');
+    if(detailEl)detailEl.textContent=String(detail||'Sem detalhe disponível');
+    card.setAttribute('data-tone',tone||'neutral');
+  }
+  function renderEngineStatus(){
+    var now=Date.now(),radar=S.radar||{},ref=radar.system1Reference||{},cmp=radar.comparisonSummary||{};
+    var radarTs=Number(radar.ts)||0,radarFresh=radarTs>0&&now-radarTs<=90000;
+    var local=window.EncryptosEngineRuntimeStatus&&typeof window.EncryptosEngineRuntimeStatus.read==='function'
+      ?window.EncryptosEngineRuntimeStatus.read():{};
+    local=local&&typeof local==='object'?local:{};
+
+    if(radarFresh&&ref.available===true){
+      setEngineStatusCard('system1','REFERÊNCIA OK',
+        'Qualificadas '+(Number(ref.qualifiedCount)||0)+' · avaliadas '+(Number(cmp.evaluated)||0)+' · '+engineStatusAge(radarTs),'good');
+    }else if(radarFresh){
+      setEngineStatusCard('system1','SEM REFERÊNCIA',
+        'Cloud ativo, mas Sistema 1 indisponível neste ciclo · '+engineStatusAge(radarTs),'warn');
+    }else{
+      setEngineStatusCard('system1','CICLO ANTIGO',
+        'Sem avaliação recente do Sistema 1 no radar Cloud','bad');
+    }
+
+    var collector=S.collectorHeartbeat||{},collectorTs=Number(collector.ts||collector.updatedAt||collector.updatedAtTs)||0;
+    var collectorFresh=collectorTs>0&&now-collectorTs<=60000;
+    if(collectorFresh&&collector.status==='ONLINE_PASSTHROUGH'){
+      setEngineStatusCard('collector','COLETANDO',
+        'Ciclo '+(Number(collector.cycle)||0)+' · '+(Number(collector.totalCoins)||0)+' moedas · '+engineStatusAge(collectorTs),'good');
+    }else if(collectorFresh){
+      var collectorLabel=collector.status==='HYDRATING_PANEL'?'HIDRATANDO':collector.status==='WAITING_DATA'?'AGUARDANDO DADOS':String(collector.status||'ATIVO');
+      setEngineStatusCard('collector',collectorLabel,
+        'Heartbeat recebido · ciclo '+(Number(collector.cycle)||0)+' · '+engineStatusAge(collectorTs),'warn');
+    }else{
+      setEngineStatusCard('collector',collectorTs?'SEM BATIMENTO':'SEM HEARTBEAT',
+        collectorTs?'Último sinal do coletor '+engineStatusAge(collectorTs):'Firebase ainda não retornou collector_heartbeat','bad');
+    }
+
+    var cloudTs=radarTs||Number(S.botSt&&S.botSt.updatedAt)||0,cloudFresh=cloudTs>0&&now-cloudTs<=90000;
+    if(cloudFresh){
+      var cloudPaused=radar.paused===true||radar.botActive===false;
+      setEngineStatusCard('telegramCloud',cloudPaused?'CICLO VIVO · PAUSADO':'CICLO ATIVO',
+        'Ciclo '+(Number(radar.cycle)||0)+' · '+(Number(radar.watchingCount)||0)+' em acompanhamento · '+engineStatusAge(cloudTs),cloudPaused?'warn':'good');
+    }else{
+      setEngineStatusCard('telegramCloud','SEM BATIMENTO',
+        cloudTs?'Último ciclo Cloud '+engineStatusAge(cloudTs):'Sem ciclo confirmado do worker Telegram Cloud','bad');
+    }
+
+    var paper=local.paperBot||{},paperTs=Number(paper.updatedAt)||0,paperFresh=paperTs>0&&now-paperTs<=45000;
+    if(paperFresh&&paper.operationalConfirmed===true){
+      setEngineStatusCard('paperBot',paper.enabled===true?'ATIVO':'PAUSADO',
+        (Number(paper.openPositions)||0)+' posições virtuais · pulso local '+engineStatusAge(paperTs),paper.enabled===true?'good':'warn');
+    }else if(paperFresh){
+      setEngineStatusCard('paperBot','COMANDO INCERTO',
+        'A página Paper Bot respondeu, mas o Firebase ainda não confirmou o estado operacional','warn');
+    }else{
+      setEngineStatusCard('paperBot',paperTs?'PULSO ANTIGO':'SEM PULSO LOCAL',
+        paperTs?'Último sinal Paper Bot '+engineStatusAge(paperTs):'Abra o terminal principal para publicar o estado local','bad');
+    }
+
+    var loop=local.autoLoop||{},loopTs=Number(loop.updatedAt)||0,loopFresh=loopTs>0&&now-loopTs<=45000;
+    if(loopFresh){
+      var loopState=loop.runningCycle===true?'VARRENDO':loop.enabled===true?'LIGADO':'PAUSADO';
+      var lastRun=Number(loop.lastRunTs)||0;
+      setEngineStatusCard('autoLoop',loopState,
+        'Ciclo '+(Number(loop.cycleCount)||0)+' · '+String(loop.tf||'15m').toUpperCase()+' · último '+(lastRun?engineStatusAge(lastRun):'aguardando'),loop.runningCycle===true||loop.enabled===true?'good':'warn');
+    }else{
+      setEngineStatusCard('autoLoop',loopTs?'PULSO ANTIGO':'SEM PULSO LOCAL',
+        loopTs?'Último sinal Auto-Loop '+engineStatusAge(loopTs):'Abra o terminal principal para publicar o estado local','bad');
+    }
+  }
+
   async function syncCloud(firstBoot){
     if(S.syncing)return;
     S.syncing=true;
     setCloudUiState('connecting');
     try{
       var prevH=Array.isArray(S.botSt?.history)?S.botSt.history.length:0;
-      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest'].map(fbGetStatus));
-      var okCount=pulls.filter(function(x){return x.ok;}).length;
+      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest','collector_heartbeat'].map(fbGetStatus));
+      var okCount=pulls.slice(0,4).filter(function(x){return x.ok;}).length;
+      S.collectorHeartbeat=pulls[4]&&pulls[4].ok&&pulls[4].data&&typeof pulls[4].data==='object'?pulls[4].data:null;
       if(okCount===4)S.cloudLastSyncAt=Date.now();
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
@@ -1949,7 +2076,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       if(firstBoot&&S.queue.length&&(NO_SURF[S.sym]||S.sym==='SOLUSDT')){
         openCoin(S.queue[0].symbol,S.cfg.engineTf||S.tf,true,false);
       }
-      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderCfg();updateReason();
+      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderCfg();updateReason();renderEngineStatus();
     }catch(e){
       setCloudUiState('error');
       showToast('FALHA NA SINCRONIZAÇÃO','Não foi possível atualizar os dados do terminal.','VERIFICAR',false);
@@ -2068,6 +2195,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   $id('cinHud').onclick=function(){this.classList.remove('show');};
   $id('coreHub').onclick=function(){window.location.href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);};
 
+  setInterval(renderEngineStatus,5000);
+  window.addEventListener('storage',function(ev){if(ev&&ev.key==='eq5_engine_runtime_status_v1')renderEngineStatus();});
+  window.addEventListener('eq5:engine-runtime-status-changed',renderEngineStatus);
+  renderEngineStatus();
   setInterval(function(){
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
