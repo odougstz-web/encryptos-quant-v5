@@ -984,7 +984,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       paused:false, enabled:true, botActive:true, onlyAltsRoot:true, maxDistEma29Pct:3.5, preferredLens:'raiz_auto',
       sideMode:'BOTH', engineTf:'15m', minPhase:'F3', leverage:10, minScoreLong:70, minScoreShort:74,
       minOiTrend:2.0, minTakerRatio:1.15, maxStopPct:3.0, beTriggerRoePct:8, partialTakePct:25, partialTriggerRoePct:20,
-      maxOpenPositions:0, beReentryCooldownMin:15, mlMinProb:46, minBacktestTrades:20, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
+      maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, minBacktestTrades:20, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
       engineControl:(window.EncryptosEngineControl&&window.EncryptosEngineControl.getConfig)?window.EncryptosEngineControl.getConfig():null,
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
@@ -1812,7 +1812,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function renderCfg(){
     // Firebase refreshes must never overwrite values currently being edited in the modal.
     if(S.cfgDraftDirty&&$id('cfgBg').classList.contains('open'))return;
-    var c=S.cfg; renderBotTogglePill();
+    var c=S.cfg;
+    // Old Desk builds forced this disabled field to 0; migrate that legacy test value to 6.
+    if(Number(c.deskControlSchemaVersion||0)<2&&Number(c.maxOpenPositions)===0)c.maxOpenPositions=6;
+    renderBotTogglePill();
     var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
@@ -1918,7 +1921,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         requireOosPositive:$id('cReqOos').checked,
         mlMinProb:+$id('cMlMinProb').value||46,
         minBacktestTrades:Math.round(+$id('cMinBtTrades').value||20),
-        updatedFromDeskAt:configRevisionAt
+        updatedFromDeskAt:configRevisionAt,
+        deskControlSchemaVersion:2
       },extra);
       nextCfg.configRevision=configRevision;
       nextCfg.configRevisionAt=configRevisionAt;
@@ -1960,6 +1964,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.strategy.mlMinProb=+$id('cMlMinProb').value||46;
         rawControl.strategy.minBacktestTrades=Math.round(+$id('cMinBtTrades').value||20);
         rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
+        rawControl.strategy.requireLtbBreak=$id('cReqLtb').checked;
+        rawControl.strategy.requireMedian20=$id('cReqMed').checked;
         var unified=window.EncryptosEngineControl.normalize(rawControl);
         nextCfg.engineControl=unified;
         Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
