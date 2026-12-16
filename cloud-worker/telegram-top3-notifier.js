@@ -979,39 +979,48 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
     E3_NEW_OPPORTUNITY: 'E3'
   };
   const cloudSet = new Set(symbolsFromCloud);
-  const seeds = Array.isArray(system1Pack?.top5Seed)
+  const top5Seeds = Array.isArray(system1Pack?.top5Seed)
     ? system1Pack.top5Seed
     : (Array.isArray(system1Pack?.top10) ? system1Pack.top10 : []);
+  const top5Set = new Set(top5Seeds.map((x) => String(x?.symbol || '').toUpperCase()));
+  const qualifiedRows = Array.isArray(system1Pack?.allQualified) ? system1Pack.allQualified : top5Seeds;
   const system1Order = [];
 
-  for (const seed of seeds) {
-    const sym = String(seed?.symbol || '').toUpperCase();
+  // Keep the full qualified pool for comparison, not just the five promoted seeds.
+  // An absent symbol is explicitly "not in qualified pool", never mislabeled as a veto.
+  for (const row of qualifiedRows) {
+    const sym = String(row?.symbol || '').toUpperCase();
     if (!sym.endsWith('USDT') || NO_SURF_SYMBOLS.has(sym) || system1ReferenceBySym[sym]) continue;
-    if (String(cfg.sideMode || 'BOTH').toUpperCase() === 'SHORT_ONLY') continue;
-
-    const coin = stdCoins[sym] || {};
-    if (cfg.onlyBinanceAlpha) {
-      const alpha = classifyBinanceAlphaCoin(sym, numScalar(coin['oi:5m'], 0), coin);
-      if (!alpha.isAlpha) continue;
-    }
-
-    const strategyKey = bucketToStrategy[seed.bucket] || null;
+    const strategyKey = bucketToStrategy[row.bucket] || null;
     if (!strategyKey) continue;
     system1ReferenceBySym[sym] = {
       source: 'SYSTEM1_SUPER_PANEL',
       strategyKey,
-      bucket: seed.bucket,
-      bucketState: seed.bucketState || 'UNKNOWN',
-      score: Number.isFinite(Number(seed.ensembleScore)) ? Number(seed.ensembleScore) : null,
-      classic4P: Number.isFinite(Number(seed.classic4P)) ? Number(seed.classic4P) : null,
-      subBotId: seed.subBotId || null,
-      panelRank: Number.isFinite(Number(seed.panelRank)) ? Number(seed.panelRank) : null
+      bucket: row.bucket,
+      bucketState: row.bucketState || 'UNKNOWN',
+      score: Number.isFinite(Number(row.ensembleScore)) ? Number(row.ensembleScore) : null,
+      classic4P: Number.isFinite(Number(row.classic4P)) ? Number(row.classic4P) : null,
+      subBotId: row.subBotId || null,
+      panelRank: Number.isFinite(Number(row.panelRank)) ? Number(row.panelRank) : null,
+      top5: top5Set.has(sym)
     };
-    system1Order.push(sym);
+  }
 
-    if (!cloudSet.has(sym)) {
+  // Only the System 1 top seeds are added to the Cloud queue. Respect Cloud-only
+  // side/Alpha filters for new imports, while still comparing overlapping symbols.
+  if (String(cfg.sideMode || 'BOTH').toUpperCase() !== 'SHORT_ONLY') {
+    for (const seed of top5Seeds) {
+      const sym = String(seed?.symbol || '').toUpperCase();
+      const ref = system1ReferenceBySym[sym];
+      if (!ref || !ref.top5 || cloudSet.has(sym)) continue;
+      const coin = stdCoins[sym] || {};
+      if (cfg.onlyBinanceAlpha) {
+        const alpha = classifyBinanceAlphaCoin(sym, numScalar(coin['oi:5m'], 0), coin);
+        if (!alpha.isAlpha) continue;
+      }
+      system1Order.push(sym);
       preferredSideBySym[sym] = 'LONG';
-      forcedBucketBySym[sym] = strategyKey;
+      forcedBucketBySym[sym] = ref.strategyKey;
     }
   }
 
@@ -1020,14 +1029,55 @@ function mergeSystem1ReferenceCandidates(cloudPack, system1Pack, cfg = {}, stdCo
     Math.min(20, Math.max(1, Number(cfg.engineMaxCandidates) || symbolsFromCloud.length || 14))
   );
   const symbols = Array.from(new Set([...system1Order, ...symbolsFromCloud])).slice(0, maxCandidates);
-  const system1SeedCount = Object.keys(system1ReferenceBySym).length;
+  const system1Top5Count = Object.keys(system1ReferenceBySym).filter((sym) => system1ReferenceBySym[sym].top5).length;
   return Object.assign({}, base, {
     symbols,
     preferredSideBySym,
     forcedBucketBySym,
     system1ReferenceBySym,
-    system1SeedCount
+    system1SeedCount: system1Top5Count,
+    system1QualifiedCount: Object.keys(system1ReferenceBySym).length,
+    system1Available: Boolean(system1Pack)
   });
+}
+
+function buildSystem1CloudComparison(system1Reference, system1Available, cloudStatus, cloudReason) {
+  const ref = system1Reference && typeof system1Reference === 'object' ? system1Reference : null;
+  const system1Status = !system1Available
+    ? 'UNAVAILABLE'
+    : !ref
+      ? 'NOT_IN_QUALIFIED_POOL'
+      : (ref.bucketState === 'TRIGGERED' ? 'TRIGGERED' : 'ARMING');
+  const cloud = {
+    status: String(cloudStatus || 'UNKNOWN'),
+    reason: cloudReason ? String(cloudReason).slice(0, 180) : null
+  };
+  let divergence = 'NO_DIRECT_COMPARISON';
+  if (system1Status === 'TRIGGERED' && cloud.status === 'VETOED') divergence = 'SYSTEM1_TRIGGERED_CLOUD_VETO';
+  else if (system1Status === 'TRIGGERED' && cloud.status === 'SKIPPED') divergence = 'SYSTEM1_TRIGGERED_CLOUD_SKIPPED';
+  else if (system1Status === 'TRIGGERED' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'BOTH_SYSTEMS_ALIGNED';
+  else if (system1Status === 'ARMING' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'CLOUD_QUALIFIED_BEFORE_SYSTEM1_TRIGGER';
+  else if (system1Status === 'ARMING' && cloud.status === 'VETOED') divergence = 'BOTH_NOT_ENTRY_READY';
+  else if (system1Status === 'NOT_IN_QUALIFIED_POOL' && ['QUALIFIED', 'OPENED'].includes(cloud.status)) divergence = 'CLOUD_ONLY_CANDIDATE';
+  return {
+    system1: {
+      status: system1Status,
+      qualified: Boolean(ref),
+      triggered: Boolean(ref && ref.bucketState === 'TRIGGERED'),
+      top5: Boolean(ref && ref.top5),
+      strategyKey: ref?.strategyKey || null,
+      bucket: ref?.bucket || null,
+      bucketState: ref?.bucketState || null,
+      score: Number.isFinite(Number(ref?.score)) ? Number(ref.score) : null,
+      subBotId: ref?.subBotId || null,
+      panelRank: Number.isFinite(Number(ref?.panelRank)) ? Number(ref.panelRank) : null,
+      note: system1Status === 'NOT_IN_QUALIFIED_POOL'
+        ? 'Não consta no pool qualificado do Sistema 1; isso não significa veto explícito.'
+        : null
+    },
+    cloud,
+    divergence
+  };
 }
 
 /* =========================================================================
