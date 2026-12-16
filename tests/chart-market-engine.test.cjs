@@ -143,7 +143,9 @@ test('live chart has incremental derivatives refresh, reconnect backoff and stre
   assert.match(live, /fapi\/v1\/openInterest\?symbol=/);
   assert.match(live, /futures\/data\/globalLongShortAccountRatio/);
   assert.match(live, /}, 15000\)/);
-  assert.match(live, /lastLsrRefreshTs >= 60000/);
+  assert.match(live, /getDerivativesPeriodMs\(tf\)/);
+  assert.match(live, /lastLsrRefreshTs >= lsrRefreshMs/);
+  assert.match(live, /derivativesBusySeqs\.has\(seq\)/);
   assert.match(live, /scheduleKlineReconnect/);
   assert.match(live, /requestAnimationFrame\(__eqDeps\.flushLiveKlineTick\)/);
   assert.match(live, /connectLiveLiquidityDepth/);
