@@ -558,3 +558,6 @@ jobs:
 
       - name: Validar rastreabilidade de sinais e mensagens Telegram
         run: node --test tests/telegram-signal-tracing-contract.test.cjs
+
+      - name: Validar calibração estatística do motor e timeframe por moeda
+        run: node --test tests/data-calibrated-signal-quality.test.cjs
