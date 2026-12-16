@@ -508,8 +508,11 @@
       ? calcLegBreakdown(pos.side, pos.entry, exitPx, pos.qtyOpen)
       : { grossUsd: 0, feesUsd: 0, netUsd: 0 };
     const totalNet = Number((pos.realizedUsd + remainingLeg.netUsd).toFixed(2));
-    const totalGross = Number(((Number(pos.realizedGrossUsd) || 0) + remainingLeg.grossUsd).toFixed(2));
-    const totalFees = Number(((Number(pos.feesUsd) || 0) + remainingLeg.feesUsd).toFixed(2));
+    const hasLegacyPartials = Array.isArray(pos.partials) && pos.partials.length > 0;
+    const priorGross = Number.isFinite(Number(pos.realizedGrossUsd)) ? Number(pos.realizedGrossUsd) : (hasLegacyPartials ? null : 0);
+    const priorFees = Number.isFinite(Number(pos.feesUsd)) ? Number(pos.feesUsd) : (hasLegacyPartials ? null : 0);
+    const totalGross = priorGross === null ? null : Number((priorGross + remainingLeg.grossUsd).toFixed(2));
+    const totalFees = priorFees === null ? null : Number((priorFees + remainingLeg.feesUsd).toFixed(2));
     runtime.equity += remainingLeg.netUsd;
 
     if (totalNet < -0.05) {
@@ -536,8 +539,8 @@
       liq2: pos.initialLiq2 || pos.liq2,
       target: pos.initialTarget || pos.target,
       qtyInitial: initialQty,
-      qtyClosed: Math.max(0, initialQty - (Number(pos.qtyOpen) || 0)),
-      qtyRemaining: Number(pos.qtyOpen) || 0,
+      qtyClosed: initialQty,
+      qtyRemaining: 0,
       notionalInitial: pos.notionalInitial,
       marginUsd: pos.marginUsd,
       grossUsd: totalGross,
@@ -550,7 +553,7 @@
       maxAdversePct: Number((pos.maxAdversePct || 0).toFixed(2)),
       oiTrend: pos.oiTrend,
       partials: Array.isArray(pos.partials) ? pos.partials.slice() : [],
-      partialCount: Array.isArray(pos.partials) ? pos.partials.length : 0,
+      partialCount: Math.max(Array.isArray(pos.partials) ? pos.partials.length : 0, Number(Boolean(pos.hitLiq1)) + Number(Boolean(pos.hitLiq2))),
       beLocked: Boolean(pos.beLocked),
       hitLiq1: Boolean(pos.hitLiq1),
       hitLiq2: Boolean(pos.hitLiq2),
