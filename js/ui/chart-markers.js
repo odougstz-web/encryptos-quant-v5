@@ -145,7 +145,8 @@ function applyChartMarkers() {
       if (!__eqDeps.STATE.candleSeries.__origSetMarkers && Array.isArray(window.__EQ_EXTRA_NEURAL_MARKERS__)) {
         combined.push(...window.__EQ_EXTRA_NEURAL_MARKERS__);
       }
-      if (Array.isArray(window.__EQ_WYCKOFF_LIQ_MARKERS__)) {
+      const isCompactMobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches;
+      if ((!isCompactMobile || __eqDeps.STATE.showWyckoff) && Array.isArray(window.__EQ_WYCKOFF_LIQ_MARKERS__)) {
         combined.push(...window.__EQ_WYCKOFF_LIQ_MARKERS__);
       }
 
