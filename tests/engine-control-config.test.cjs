@@ -17,6 +17,16 @@ test('default hierarchy checks 4H and 1D macro, 1H confirmation, then a smaller 
   assert.equal(layers.exitTf, '5m');
 });
 
+test('Paper test mode treats zero open-position cap as unlimited even when an older cap is supplied', () => {
+  const defaults = EngineControl.normalize({});
+  const legacyDeskCap = EngineControl.normalize({ risk: { maxOpenPositions: 6 } });
+  const remoteCap = EngineControl.normalize({ risk: { maxOpenPositions: 3 } });
+
+  assert.equal(defaults.risk.maxOpenPositions, 0);
+  assert.equal(legacyDeskCap.risk.maxOpenPositions, 0);
+  assert.equal(remoteCap.risk.maxOpenPositions, 0);
+});
+
 test('approved learned timeframe changes only the entry layer, not macro context', () => {
   const cfg = EngineControl.normalize({ mtf: { useLearnedTimeframe: true, entryTf: '15m' } });
   const layers = EngineControl.resolveTimeframes('15m', '5m', cfg);
