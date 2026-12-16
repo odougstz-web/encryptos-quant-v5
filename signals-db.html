@@ -323,6 +323,17 @@
       const fmtP = (p) => { const n = Number(p); if (!Number.isFinite(n) || n <= 0) return '--'; return n >= 1000 ? n.toFixed(2) : n >= 10 ? n.toFixed(3) : n >= 1 ? n.toFixed(4) : n >= 0.01 ? n.toFixed(5) : n.toFixed(6); };
       const fmtS = (n, d = 2, suf = '') => `${(Number(n) || 0) >= 0 ? '+' : ''}${(Number(n) || 0).toFixed(d)}${suf}`;
       const fmtDt = (ts) => (Number.isFinite(ts) && ts > 0) ? new Date(ts * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '--';
+      const toTimestampSec = (value) => {
+        if (value === null || value === undefined || value === '') return 0;
+        const n = Number(value);
+        if (Number.isFinite(n) && n > 0) return n > 100000000000 ? Math.floor(n / 1000) : Math.floor(n);
+        const parsed = Date.parse(String(value));
+        return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
+      };
+      const localPaperTradeId = (record, ledgerKey) => {
+        const stamp = toTimestampSec(record?.openedSec ?? record?.openedAt ?? record?.ts ?? record?.closedSec ?? record?.closedAt);
+        return String(record?.id || ('PB_' + ledgerKey + '_' + String(record?.symbol || 'UNKNOWN') + '_' + stamp));
+      };
       const isVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => Number.isFinite(Number(x)));
 
       // Trava por padrão o auto-envio cego de velas do gráfico p/ proteger o banco limpo
@@ -545,17 +556,35 @@
             hasNativeVec16: isVec16(s.vec16), vec16: isVec16(s.vec16) ? s.vec16 : null
           });
         }
-        const pb = lsGet(KEYS.PAPER_LIVE, null) || lsGet(KEYS.PAPER_LEG, null);
-        for (const j of (Array.isArray(pb?.journal) ? pb.journal : [])) {
-          if (!j?.symbol) continue;
-          const id = String(j.id || `PB_${j.symbol}_${j.closedAt || j.openedAt || 0}`), roe = Number(j.roePct ?? j.pnlPct) || 0, mfe = Number(j.maxFavorablePct ?? Math.max(0, roe / 10)) || 0;
+        const paperJournalById = new Map();
+        for (const ledgerKey of [KEYS.PAPER_LIVE, KEYS.PAPER_LEG]) {
+          const ledger = lsGet(ledgerKey, null);
+          for (const j of (Array.isArray(ledger?.journal) ? ledger.journal : [])) {
+            if (!j?.symbol) continue;
+            const id = localPaperTradeId(j, ledgerKey);
+            if (!paperJournalById.has(id)) paperJournalById.set(id, { record: j, ledgerKey: ledgerKey });
+          }
+        }
+        for (const entry of paperJournalById.values()) {
+          const j = entry.record, ledgerKey = entry.ledgerKey;
+          const id = localPaperTradeId(j, ledgerKey);
+          const leverage = Math.max(1, Number(j.leverage) || 10);
+          const roe = Number(j.roePct ?? j.pnlPct) || 0;
+          const mfe = Number(j.maxFavorablePct ?? j.mfePct ?? Math.max(0, roe / leverage)) || 0;
+          const mae = Number(j.maxAdversePct ?? j.maePct) || 0;
+          const netPct = Number.isFinite(Number(j.netPct)) ? Number(j.netPct) : (roe / leverage);
+          const isRadar = ledgerKey === KEYS.PAPER_LIVE;
           add({
-            id, rawRefId: j.id, originNode: 'PAPER_LOCAL', source: 'PAPER_LOCAL', sourceLabel: '💼 Paper Bot Local',
+            id, rawRefId: j.id, originNode: 'PAPER_LOCAL', source: 'PAPER_LOCAL',
+            sourceLabel: isRadar ? '🛡️ Paper Bot Radar' : '🧪 Paper Terminal',
             symbol: String(j.symbol).toUpperCase(), tf: String(j.tf || '15m'), side: String(j.side || 'LONG').toUpperCase(),
-            timeSec: Math.floor((Number(j.openedAt || j.closedAt) || Date.now()) / 1000), entryPrice: Number(j.entry) || 0,
-            setupTag: String(j.strategyName || 'Paper Trade'), mfePct: Number(mfe.toFixed(2)), maePct: 0, roePct: Number(roe.toFixed(1)),
-            netPct: Number((roe / 10).toFixed(2)), outcomeCat: mfe >= 15 ? 'MEGA' : (roe >= 4 ? 'WIN' : (roe <= -4 ? 'TRAP' : 'SCRATCH')),
-            hasNativeVec16: false, vec16: null
+            timeSec: toTimestampSec(j.openedSec ?? j.openedAt ?? j.ts ?? j.closedSec ?? j.closedAt) || Math.floor(Date.now() / 1000),
+            entryPrice: Number(j.entry ?? j.entryPrice) || 0,
+            setupTag: String(j.strategyName || j.viaLabel || 'Paper Trade'),
+            mfePct: Number(mfe.toFixed(2)), maePct: Number(mae.toFixed(2)), roePct: Number(roe.toFixed(1)),
+            netPct: Number(netPct.toFixed(2)),
+            outcomeCat: mfe >= 15 ? 'MEGA' : (roe >= 4 ? 'WIN' : (roe <= -4 ? 'TRAP' : 'SCRATCH')),
+            hasNativeVec16: isVec16(j.vec16), vec16: isVec16(j.vec16) ? j.vec16 : null
           });
         }
 
@@ -618,8 +647,13 @@
           if (Array.isArray(lf?.samples)) { lf.samples = lf.samples.filter((s) => !idSet.has(String(s?.id || `${s?.symbol}_${s?.tf || '15m'}_${s?.time}`))); lsSet(KEYS.FORENSIC, lf); }
           const cml = lsGet(KEYS.CHART_ML, null);
           if (Array.isArray(cml)) lsSet(KEYS.CHART_ML, cml.filter((s) => s && !idSet.has(String(s.id))));
-          const pb = lsGet(KEYS.PAPER_LIVE, null);
-          if (Array.isArray(pb?.journal)) { pb.journal = pb.journal.filter((j) => j && !idSet.has(String(j.id))); lsSet(KEYS.PAPER_LIVE, pb); }
+          for (const ledgerKey of [KEYS.PAPER_LIVE, KEYS.PAPER_LEG]) {
+            const paperLedger = lsGet(ledgerKey, null);
+            if (Array.isArray(paperLedger?.journal)) {
+              paperLedger.journal = paperLedger.journal.filter((j) => j && !idSet.has(localPaperTradeId(j, ledgerKey)));
+              lsSet(ledgerKey, paperLedger);
+            }
+          }
 
           await Promise.all(tasks);
           STATE.allSignals = STATE.allSignals.filter((s) => !idSet.has(s.id));
