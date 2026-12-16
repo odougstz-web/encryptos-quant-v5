@@ -336,7 +336,7 @@
       var data = await response.json();
       if (!data || typeof data !== 'object') return { ok: false, reason: 'config_ausente' };
       applyRemote(data);
-      return { ok: true, config: getConfig() };
+      return { ok: true, config: getConfig(), remote: data };
     } catch (error) { return { ok: false, reason: String(error && error.message || error) }; }
   }
 
