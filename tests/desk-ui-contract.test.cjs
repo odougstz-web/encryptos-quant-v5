@@ -151,13 +151,13 @@ test('Desk configuration dialog opens before rendering and tab navigation remain
   const tabFn = getBetween(html, 'function setCfgTab(key){', "document.querySelectorAll('[data-cfg-tab]').forEach");
 
   assert.ok(openFn.indexOf("bg.classList.add('open')") < openFn.indexOf('renderCfg()'));
-  assert.match(openFn, /bg.setAttribute('aria-hidden','false')/);
-  assert.match(openFn, /catch(err)/);
-  assert.match(openFn, /fbVerifyLine/);
-  assert.match(closeFn, /setAttribute('aria-hidden','true')/);
-  assert.match(closeFn, /classList.remove('open')/);
-  assert.match(tabFn, /tab.classList.toggle('active',active)/);
-  assert.match(tabFn, /pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key)/);
+  assert.ok(openFn.includes("bg.setAttribute('aria-hidden','false')"));
+  assert.ok(openFn.includes('catch(err)'));
+  assert.ok(openFn.includes("fbVerifyLine"));
+  assert.ok(closeFn.includes("setAttribute('aria-hidden','true')"));
+  assert.ok(closeFn.includes("classList.remove('open')"));
+  assert.ok(tabFn.includes("tab.classList.toggle('active',active)"));
+  assert.ok(tabFn.includes("pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key)"));
   assert.ok(html.includes("document.addEventListener('keydown'"));
 });
 
