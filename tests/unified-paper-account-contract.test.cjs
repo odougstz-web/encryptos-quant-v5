@@ -265,3 +265,29 @@ test('the shared account risk and sizing use the same equity and trade limits', 
   assert.ok(terminalSource.includes('account.tradesToday >= account.maxTradesPerDay'));
   assert.ok(tradeSource.includes('window.getUnifiedPaperAccountSnapshot()'));
 });
+
+
+test('unified account preserves unavailable measurements and rolls stale Radar counters forward', () => {
+  const source = read('js/strategy/risk-guard.js');
+  assert.ok(source.includes("if (value === null || value === undefined || value === '') return '—';"));
+  assert.ok(source.includes('const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;'));
+  assert.ok(source.includes('const dailyStartEquity = Math.max(1, terminalStart + (telegramDayStart - telegramInitial));'));
+  assert.ok(source.includes('account.pauseUntilTs > Date.now()'));
+  assert.ok(source.includes('data-paper-trade-id'));
+  assert.ok(source.includes('expandedTradeIds.has(row.getAttribute'));
+});
+
+test('Radar full closes record all initial quantity and never invent legacy gross or fees', () => {
+  const source = read('js/core/paperbot-telegram-live.js');
+  assert.ok(source.includes('qtyClosed: initialQty'));
+  assert.ok(source.includes('qtyRemaining: 0'));
+  assert.ok(source.includes('const priorGross = Number.isFinite(Number(pos.realizedGrossUsd))'));
+  assert.ok(source.includes('const priorFees = Number.isFinite(Number(pos.feesUsd))'));
+});
+
+test('Paper Terminal sizing returns finite effective leverage to its persisted position', () => {
+  const source = read('js/ui/trade-panel.js');
+  assert.ok(source.includes('rr1, rr2, effLev }'));
+  assert.ok(source.includes('leverage: calc.effLev'));
+  assert.ok(source.includes('marginUsd: calc.notional / Math.max(1, calc.effLev)'));
+});
