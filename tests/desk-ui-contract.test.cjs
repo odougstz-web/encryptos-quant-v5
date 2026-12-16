@@ -92,7 +92,7 @@ test('configuration centre exposes all eight requested categories', () => {
 test('modeled equity and virtual tracking are not presented as broker balance or execution', () => {
   assert.match(html, /EQUITY MODELO/);
   assert.match(html, /não é saldo da corretora/);
-  assert.match(html, /não envia ordens de fechamento à corretora/);
+  assert.match(html, /não envia ordens de fechamento à corretora/i);
   assert.match(html, /Remove somente o acompanhamento virtual/);
 });
 
