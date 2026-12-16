@@ -24,7 +24,11 @@
     const cfg = customCfg ? { ...DEFAULT_CONFIG, ...customCfg } : DEFAULT_CONFIG;
     const lev = Math.max(1, Number(cfg.leverage) || 1);
     const stopMode = String(cfg.stopMode || 'STRUCTURAL').toUpperCase();
-    const beTriggerPct = Number(cfg.beTriggerPct ?? 0);
+    const surfLadderEnabled = cfg.surfLadderEnabled === true;
+    const totalCostPct = Math.max(0, Number(cfg.totalCostPct ?? 0.15));
+    const beTriggerPct = surfLadderEnabled
+      ? (Number(cfg.surfBeTriggerRoePct ?? 35) / lev + totalCostPct)
+      : Number(cfg.beTriggerPct ?? 0);
 
     let risk = 0, stop = 0, stopTag = 'Estrutural';
     if (stopMode === 'MARGIN_100') {
@@ -79,21 +83,31 @@
     }
     candidates.sort((a, b) => (a.price - b.price) * dir);
 
-    let liq1 = 0, liq1Label = '';
-    if (beTriggerPct > 0) {
-      liq1 = entry * (1 + dir * (beTriggerPct / 100));
-      liq1Label = `+${beTriggerPct}% (Trava 0 a 0)`;
+    let liq1 = 0, liq1Label = '', liq2 = 0, liq2Label = '', beTriggerPrice = 0;
+    if (surfLadderEnabled) {
+      const beSpotPct = Number(cfg.surfBeTriggerRoePct ?? 35) / lev + totalCostPct;
+      const partial1SpotPct = Number(cfg.surfPartial1RoePct ?? 75) / lev + totalCostPct;
+      const partial2SpotPct = Number(cfg.surfPartial2RoePct ?? 150) / lev + totalCostPct;
+      beTriggerPrice = entry * (1 + dir * (beSpotPct / 100));
+      liq1 = entry * (1 + dir * (partial1SpotPct / 100));
+      liq2 = entry * (1 + dir * (partial2SpotPct / 100));
+      liq1Label = '+75% ROE (25% parcial)';
+      liq2Label = '+150% ROE (25% parcial)';
     } else {
-      const c1 = candidates.find((c) => Math.abs(c.price - entry) >= refStep * 1.30 && Math.abs(c.price - entry) <= refStep * 2.4);
-      liq1 = c1 ? c1.price : entry + dir * refStep * 1.55;
-      liq1Label = c1 ? (c1.usd ? `${c1.label} ${fmtUsd(c1.usd)}` : c1.label) : '1.55R (25% + BE)';
+      if (beTriggerPct > 0) {
+        liq1 = entry * (1 + dir * (beTriggerPct / 100));
+        liq1Label = `+${beTriggerPct}% (Trava 0 a 0)`;
+      } else {
+        const c1 = candidates.find((c) => Math.abs(c.price - entry) >= refStep * 1.30 && Math.abs(c.price - entry) <= refStep * 2.4);
+        liq1 = c1 ? c1.price : entry + dir * refStep * 1.55;
+        liq1Label = c1 ? (c1.usd ? `${c1.label} ${fmtUsd(c1.usd)}` : c1.label) : '1.55R (25% + BE)';
+      }
+      const minDist2 = Math.max(refStep * 2.5, Math.abs(liq1 - entry) * 1.65);
+      const c2 = candidates.find((c) => Math.abs(c.price - entry) >= minDist2 && Math.abs(c.price - entry) <= refStep * 5.8);
+      const fallbackLiq2 = dir === 1 ? Math.max(liq1 * 1.045, entry + refStep * 3.25) : Math.min(liq1 * 0.955, entry - refStep * 3.25);
+      liq2 = c2 ? c2.price : fallbackLiq2;
+      liq2Label = c2 ? (c2.usd ? `${c2.label} ${fmtUsd(c2.usd)}` : c2.label) : '3.25R (Parcial 2)';
     }
-
-    const minDist2 = Math.max(refStep * 2.5, Math.abs(liq1 - entry) * 1.65);
-    const c2 = candidates.find((c) => Math.abs(c.price - entry) >= minDist2 && Math.abs(c.price - entry) <= refStep * 5.8);
-    const fallbackLiq2 = dir === 1 ? Math.max(liq1 * 1.045, entry + refStep * 3.25) : Math.min(liq1 * 0.955, entry - refStep * 3.25);
-    const liq2 = c2 ? c2.price : fallbackLiq2;
-    const liq2Label = c2 ? (c2.usd ? `${c2.label} ${fmtUsd(c2.usd)}` : c2.label) : '3.25R (Parcial 2)';
 
     const minDist3 = Math.max(refStep * 5.3, Math.abs(liq2 - entry) * 1.45);
     const biggestWall = candidates
@@ -116,7 +130,9 @@
       leverage: lev,
       stopMode,
       stopTag,
-      beTriggerPct
+      beTriggerPct,
+      beTriggerPrice,
+      surfLadderEnabled
     };
   }
 
@@ -127,8 +143,9 @@
     const isLiqStep = surfMode === 'LIQ_WYCKOFF_STEP' || isFractalMtf;
     const isMegaRunner = surfMode === 'MEGA_WAVE_RUNNER' || isLiqStep;
     const leverage = Math.max(1, Number(cfg.leverage) || 1);
+    const surfLadderMode = Boolean(isFractalMtf && cfg.surfLadderEnabled !== false);
     const beTriggerPct = Number(cfg.beTriggerPct ?? 0);
-    const beEnabled = beTriggerPct >= 0;
+    const beEnabled = surfLadderMode || beTriggerPct >= 0;
     const oosSplitIdx = Math.floor(features.length * cfg.oosSplitRatio);
 
     const signals = [], equityCurvePts = [];
@@ -146,11 +163,15 @@
       const dir = side === 'LONG' ? 1 : -1;
       // Nas últimas velas da série, acopla também as paredes reais do book se presentes
       const useLiq = (liveLiq && i >= features.length - 40) ? liveLiq : null;
-      const { entry, stop, risk, liq1, liq2, target } = strategy.calcLevels(f, side, useLiq, cfg);
-      const beStopPrice = entry * (1 + dir * 0.0018); // +0,18% cobre os 0,15% de taxa + slippage com sobra
+      const levelsCfg = { ...cfg, surfLadderEnabled: surfLadderMode };
+      const { entry, stop, risk, liq1, liq2, target, beTriggerPrice } = strategy.calcLevels(f, side, useLiq, levelsCfg);
+      const beStopPrice = entry * (1 + dir * 0.0018); // +0,18% cobre os custos e o slippage da simulação
+      const ladderBePrice = Number(beTriggerPrice) > 0
+        ? beTriggerPrice
+        : entry * (1 + dir * ((Number(cfg.surfBeTriggerRoePct ?? 35) / leverage + Number(cfg.totalCostPct ?? 0.15)) / 100));
       const moveRef = Math.min(risk, Math.max(f.atr * 1.15, entry * 0.012) * 2.2);
 
-      let activeStop = stop, hitLiq1 = false, hitLiq2 = false, hitLiq3 = false, poolSwept = false;
+      let activeStop = stop, hitBe = false, hitLiq1 = false, hitLiq2 = false, hitLiq3 = false, poolSwept = false;
       let peakFavPrice = dir === 1 ? f.high : f.low;
       let realizedPctWeighted = 0, remainingWeight = 1.0, outcome = 'OPEN', exitIdx = features.length - 1;
       let exitReason = 'HORIZON';
@@ -182,8 +203,30 @@
           break;
         }
 
-        // 2. Defesa Inicial: Liq 1 / Gatilho de 0 a 0 pós-custos (0,15%)
-        if (beEnabled && !hitLiq1 && reached(favP, liq1)) {
+        // 2. Escudo 0x0 +35% ROE (sem parcial); depois parciais oficiais de 25% em +75% e +150%.
+        if (surfLadderMode) {
+          if (!hitBe && reached(favP, ladderBePrice)) {
+            hitBe = true;
+            if ((beStopPrice - activeStop) * dir > 0) improveStop(beStopPrice, fut.close);
+          }
+          if (!hitLiq1 && reached(favP, liq1)) {
+            hitLiq1 = true;
+            const partialPct = Math.min(0.25, Number(cfg.surfPartialPct ?? 25) / 100);
+            realizedPctWeighted += partialPct * pctMove(liq1);
+            remainingWeight = Math.max(0, remainingWeight - partialPct);
+            const lock25 = entry * (1 + dir * ((25 / leverage + Number(cfg.totalCostPct ?? 0.15)) / 100));
+            improveStop(lock25, fut.close);
+          }
+          if (!hitLiq2 && reached(favP, liq2)) {
+            hitLiq2 = true;
+            poolSwept = true;
+            const partialPct = Math.min(0.25, Number(cfg.surfPartialPct ?? 25) / 100);
+            realizedPctWeighted += partialPct * pctMove(liq2);
+            remainingWeight = Math.max(0, remainingWeight - partialPct);
+            const lock50 = entry * (1 + dir * ((50 / leverage + Number(cfg.totalCostPct ?? 0.15)) / 100));
+            improveStop(lock50, fut.close);
+          }
+        } else if (beEnabled && !hitLiq1 && reached(favP, liq1)) {
           hitLiq1 = true;
           const w1 = beTriggerPct > 0 ? 0.15 : (isLiqStep ? 0.15 : (isMegaRunner ? 0.20 : 0.25));
           realizedPctWeighted += w1 * pctMove(liq1);
@@ -209,11 +252,11 @@
         }
 
         // 3. Manutenção pelo Tempo Superior (15m/1h) + Saída Rápida Reativada na Killzone de Liquidez
-        if (hitLiq1) {
-          if (!hitLiq2 && reached(favP, liq2)) {
+        if (surfLadderMode ? hitBe : hitLiq1) {
+          if (!surfLadderMode && !hitLiq2 && reached(favP, liq2)) {
             hitLiq2 = true;
             poolSwept = true;
-            if (surfMode === 'CHANDELIER_CLIMAX' || isMegaRunner) {
+            if (!surfLadderMode && (surfMode === 'CHANDELIER_CLIMAX' || isMegaRunner)) {
               const w2 = isLiqStep ? 0.15 : (isMegaRunner ? 0.20 : 0.25);
               realizedPctWeighted += w2 * pctMove(liq2);
               remainingWeight -= w2;
@@ -246,22 +289,46 @@
               improveStop(htfPivot - dir * fut.atr * 0.25, fut.close);
             }
 
-            // Reativa Saída Rápida no gráfico curto SOMENTE após limpar liquidez (poolSwept) ou Vácuo + Exaustão!
-            const inKillzone = poolSwept || (favMoveR >= 2.6 && isVacuum);
-            const oiFading = dir === 1
-              ? !(fut.newMoneyOiBull ?? fut.oiGreenBull)
-              : !fut.oiGreenBear;
-            const fastExhaustion = dir === 1
-              ? ((isVacuum || isInstExh || isClimax) && (fut.close < fut.open || (fut.upperWickPct || 0) >= 0.40 || oiFading))
-              : ((isVacuum || isInstExh || isClimax) && (fut.close > fut.open || (fut.lowerWickPct || 0) >= 0.40 || oiFading));
-
-            if (inKillzone && fastExhaustion) {
-              realizedPctWeighted += remainingWeight * pctMove(fut.close);
-              remainingWeight = 0;
-              exitIdx = k;
-              outcome = 'WIN';
-              exitReason = 'KILLZONE_LIQUIDEZ';
-              break;
+            // Surf oficial: saída rápida somente na killzone e com pelo menos 2 dos 4 sinais.
+            if (surfLadderMode) {
+              const wick = dir === 1 ? Number(fut.upperWickPct || 0) : Number(fut.lowerWickPct || 0);
+              const tps = Number(fut.tpsJumpRatio || 1);
+              const wickHft = wick >= 0.42 && tps >= 1.6;
+              const oiStopped = dir === 1
+                ? !(fut.newMoneyOiBull ?? fut.oiGreenBull)
+                : !fut.oiGreenBear;
+              const lsrTrend = Number(fut.lsrTrend ?? fut.lsrTrend5m ?? 0);
+              const rsiHot = Number(fut.rsi || 50);
+              const retailClimax = dir === 1 ? (lsrTrend >= 0.45 && rsiHot >= 74) : (lsrTrend <= -0.45 && rsiHot <= 26);
+              const microLoss = Boolean(fut.microLoss1m || fut.microStructureLost1m);
+              const exhaustionCount = [wickHft, oiStopped, retailClimax, microLoss].filter(Boolean).length;
+              const fli = Number(fut.fliRatio);
+              const fliVacuum = Number.isFinite(fli) && (dir === 1 ? fli < 0.75 : (1 / Math.max(0.05, fli)) < 0.75);
+              const inKillzone = poolSwept || (favMoveR >= 2.6 && (isVacuum || fliVacuum));
+              if (inKillzone && exhaustionCount >= Number(cfg.surfKillzoneExhaustionCount ?? 2)) {
+                realizedPctWeighted += remainingWeight * pctMove(fut.close);
+                remainingWeight = 0;
+                exitIdx = k;
+                outcome = 'WIN';
+                exitReason = 'KILLZONE_SURF_2_DE_4';
+                break;
+              }
+            } else {
+              const inKillzone = poolSwept || (favMoveR >= 2.6 && isVacuum);
+              const oiFading = dir === 1
+                ? !(fut.newMoneyOiBull ?? fut.oiGreenBull)
+                : !fut.oiGreenBear;
+              const fastExhaustion = dir === 1
+                ? ((isVacuum || isInstExh || isClimax) && (fut.close < fut.open || (fut.upperWickPct || 0) >= 0.40 || oiFading))
+                : ((isVacuum || isInstExh || isClimax) && (fut.close > fut.open || (fut.lowerWickPct || 0) >= 0.40 || oiFading));
+              if (inKillzone && fastExhaustion) {
+                realizedPctWeighted += remainingWeight * pctMove(fut.close);
+                remainingWeight = 0;
+                exitIdx = k;
+                outcome = 'WIN';
+                exitReason = 'KILLZONE_LIQUIDEZ';
+                break;
+              }
             }
           } else if (isLiqStep) {
             const sweptDone = dir === 1 ? (fut.wyckoffReaccumSweepLps || fut.wyckoffSpringBull) : (fut.wyckoffRedistSweepLpsy || fut.wyckoffUtadBear);
@@ -284,7 +351,7 @@
               improveStop((dir === 1 ? fut.low : fut.high) - dir * fut.atr * 0.12, fut.close);
             }
           } else if (isMegaRunner) {
-            if (!hitLiq3 && reached(favP, target)) {
+            if (!surfLadderMode && !hitLiq3 && reached(favP, target)) {
               hitLiq3 = true;
               realizedPctWeighted += 0.20 * pctMove(target);
               remainingWeight -= 0.20;
@@ -302,7 +369,7 @@
               break;
             }
             if (hitLiq2) {
-              improveStop(peakFavPrice - dir * fut.atr * (hitLiq3 ? 2.65 : 3.05), fut.close);
+              if (!surfLadderMode) improveStop(peakFavPrice - dir * fut.atr * (hitLiq3 ? 2.65 : 3.05), fut.close);
               if (htfPivot && (htfPivot - liq1) * dir > 0) improveStop(htfPivot - dir * fut.atr * 0.30, fut.close);
             }
           } else if (surfMode === 'CHANDELIER_CLIMAX') {
