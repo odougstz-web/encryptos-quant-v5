@@ -1,0 +1,128 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const EngineControl = require('../js/core/engine-control-config.js');
+
+test('default hierarchy checks 4H and 1D macro, 1H confirmation, then a smaller entry TF', () => {
+  const cfg = EngineControl.normalize({});
+  const layers = EngineControl.resolveTimeframes('15m', null, cfg);
+
+  assert.equal(layers.macroPrimaryTf, '4h');
+  assert.equal(layers.macroSecondaryTf, '1d');
+  assert.equal(layers.confirmationTf, '1h');
+  assert.equal(layers.entryTf, '5m');
+  assert.equal(layers.surfPrimaryTf, '15m');
+  assert.equal(layers.surfSecondaryTf, '1h');
+  assert.equal(layers.exitTf, '5m');
+});
+
+test('approved learned timeframe changes only the entry layer, not macro context', () => {
+  const cfg = EngineControl.normalize({ mtf: { useLearnedTimeframe: true, entryTf: '15m' } });
+  const layers = EngineControl.resolveTimeframes('15m', '5m', cfg);
+
+  assert.equal(layers.entryTf, '5m');
+  assert.equal(layers.learnedTimeframeUsed, true);
+  assert.equal(layers.macroPrimaryTf, '4h');
+  assert.equal(layers.macroSecondaryTf, '1d');
+  assert.equal(layers.confirmationTf, '1h');
+});
+
+test('disabling learned timeframe keeps the operator-selected entry timeframe', () => {
+  const cfg = EngineControl.normalize({ mtf: { useLearnedTimeframe: false, entryTf: '15m' } });
+  const layers = EngineControl.resolveTimeframes('15m', '5m', cfg);
+
+  assert.equal(layers.entryTf, '15m');
+  assert.equal(layers.learnedTimeframeUsed, false);
+});
+
+test('canonical Wyckoff profile uses the intended 4H/1D/1H macro hierarchy', () => {
+  const cfg = EngineControl.normalize({ mtf: { travelMode: 'CANONICAL_WYCKOFF' } });
+  const layers = EngineControl.resolveTimeframes('15m', null, cfg);
+
+  assert.equal(layers.macroPrimaryTf, '4h');
+  assert.equal(layers.macroSecondaryTf, '1d');
+  assert.equal(layers.confirmationTf, '1h');
+  assert.equal(layers.entryTf, '5m');
+});
+
+test('custom matrix preserves operator-selected timeframes', () => {
+  const cfg = EngineControl.normalize({
+    mtf: {
+      travelMode: 'CUSTOM_MATRIX',
+      macroPrimaryTf: '1d',
+      macroSecondaryTf: '4h',
+      confirmationTf: '1h',
+      entryTf: '3m',
+      surfPrimaryTf: '15m',
+      surfSecondaryTf: '1h',
+      exitTf: '5m',
+      useLearnedTimeframe: false
+    }
+  });
+  const layers = EngineControl.resolveTimeframes('15m', '5m', cfg);
+
+  assert.equal(layers.macroPrimaryTf, '1d');
+  assert.equal(layers.macroSecondaryTf, '4h');
+  assert.equal(layers.confirmationTf, '1h');
+  assert.equal(layers.entryTf, '3m');
+  assert.equal(layers.surfPrimaryTf, '15m');
+  assert.equal(layers.exitTf, '5m');
+});
+
+test('legacy Desk fields and nested engineControl round-trip without losing risk or MTF settings', () => {
+  const raw = {
+    leverage: 12,
+    adaptiveLeverageEnabled: false,
+    riskPerTradePct: 0.75,
+    stopMode: 'ATR',
+    stopAtrMult: 1.8,
+    maxStopPct: 4,
+    engineTf: '5m',
+    travelMode: 'CUSTOM_MATRIX',
+    macroPrimaryTf: '1d',
+    macroSecondaryTf: '4h',
+    confirmationTf: '1h',
+    sideMode: 'BOTH',
+    engineControl: {
+      risk: { fixedStopPct: 2.2 },
+      mtf: { useLearnedTimeframe: false },
+      strategy: { minPhase: 'F4' }
+    }
+  };
+  const cfg = EngineControl.fromLegacy(raw);
+  const legacy = EngineControl.toLegacy(cfg);
+
+  assert.equal(cfg.risk.leverageMode, 'FIXED');
+  assert.equal(cfg.risk.maxLeverage, 12);
+  assert.equal(cfg.risk.riskPerTradePct, 0.75);
+  assert.equal(cfg.risk.stopMode, 'ATR');
+  assert.equal(cfg.risk.atrStopMult, 1.8);
+  assert.equal(cfg.risk.fixedStopPct, 2.2);
+  assert.equal(cfg.mtf.entryTf, '5m');
+  assert.equal(cfg.mtf.macroPrimaryTf, '1d');
+  assert.equal(cfg.mtf.macroSecondaryTf, '4h');
+  assert.equal(cfg.mtf.useLearnedTimeframe, false);
+  assert.equal(cfg.strategy.minPhase, 'F4');
+  assert.equal(legacy.leverage, 12);
+  assert.equal(legacy.engineTf, '5m');
+  assert.equal(legacy.stopMode, 'ATR');
+});
+
+test('invalid and unsafe numeric values are clamped into the supported risk envelope', () => {
+  const cfg = EngineControl.normalize({
+    risk: { leverage: 1000, maxLeverage: 1000, riskPerTradePct: 20, fixedStopPct: -3, maxStopPct: -4 },
+    mtf: { travelMode: 'UNKNOWN', entryTf: '2w', macroPrimaryTf: '2w' },
+    strategy: { sideMode: 'UPSIDE_DOWN', minScoreLong: 200 }
+  });
+
+  assert.equal(cfg.risk.maxLeverage, 50);
+  assert.equal(cfg.risk.riskPerTradePct, 3);
+  assert.equal(cfg.risk.fixedStopPct, 0.25);
+  assert.equal(cfg.risk.maxStopPct, cfg.risk.minStopPct);
+  assert.equal(cfg.mtf.travelMode, 'AUTO_TRAVEL');
+  assert.equal(cfg.mtf.entryTf, '5m');
+  assert.equal(cfg.mtf.macroPrimaryTf, '4h');
+  assert.equal(cfg.strategy.sideMode, 'BOTH');
+  assert.equal(cfg.strategy.minScoreLong, 100);
+});
