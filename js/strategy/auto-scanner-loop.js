@@ -1,5 +1,5 @@
 /**
- * ETAPA 2 — RADAR AUTOMÁTICO EM LOOP & AUTO-PAPERBOT v2.2 (js/strategy/auto-scanner-loop.js)
+ * ETAPA 2 — RADAR AUTOMÁTICO EM LOOP & AUTO-PAPERBOT v2.3 (js/strategy/auto-scanner-loop.js)
  * Zero dependências externas | Zero Build Step | Compatível com Safari iOS & GitHub Pages
  *
  * Novidades v2.2 (Integração com Cérebro Multi-Timeframe js/ml/adaptive-tf-learner.js):
@@ -672,7 +672,7 @@
   }
 
   return {
-    VERSION: '2.2.0-adaptive-tf',
+    VERSION: '2.3.0-adaptive-tf-desk-filters',
     DEFAULT_LOOP_CFG,
     DEFAULT_EXHAUSTION_WINDOW_BARS,
     AutoScannerLoopController,
