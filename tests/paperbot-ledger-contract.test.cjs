@@ -114,14 +114,18 @@ test('closed history is paginated and exposes origin and Telegram delivery statu
   assert.ok(source.includes('Paper Local · TG'));
 });
 
-test('cloud entry notification is confirmed by Telegram API and copied into its closed-history record', () => {
+test('cloud entry notification is confirmed by Telegram API and its message ID is copied into closed history', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  const sendStart = source.indexOf('async function sendTelegramMessage(htmlText)');
-  const sendEnd = source.indexOf('function ', sendStart + 10);
+  const sendStart = source.indexOf('async function sendTelegramMessageDetailed(htmlText)');
+  const sendEnd = source.indexOf('async function sendTelegramMessage(htmlText)', sendStart);
   const send = source.slice(sendStart, sendEnd);
-  assert.ok(send.includes('const body = await r.json()'));
-  assert.ok(send.includes('body.ok === true'));
-  assert.ok(source.includes('const entryDelivered = await sendTelegramMessage'));
-  assert.ok(source.includes("openedPosition.telegramEntryStatus = entryDelivered ? 'sent' : 'failed'"));
+  assert.ok(send.includes('const body = await r.json().catch(() => ({}))'));
+  assert.ok(send.includes('body && body.ok === true'));
+  assert.ok(send.includes('body.result?.message_id'));
+  assert.ok(source.includes('async function sendTelegramMessage(htmlText)'));
+  assert.ok(source.includes('const entryDelivery = await sendTelegramMessageDetailed'));
+  assert.ok(source.includes("openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed'"));
+  assert.ok(source.includes('openedPosition.telegramMessageId = entryDelivery.messageId || null'));
   assert.ok(source.includes("telegramEntryStatus: String(w.telegramEntryStatus || 'untracked')"));
+  assert.ok(source.includes('telegramMessageId: w.telegramMessageId || null'));
 });
