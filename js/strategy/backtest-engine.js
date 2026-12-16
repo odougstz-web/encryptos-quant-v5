@@ -64,6 +64,8 @@
     surfPartial2RoePct: 150,
     surfPartialPct: 25,
     surfKillzoneExhaustionCount: 2,
+    surfMaxHoldHours: 72,
+    surfMegaRoePct: 350,
     dnaStorageKey: 'eq_tv_saved_dna_v1',
     panelMasterKey: 'eq_active_panel_strategy_v1',
     pendingOrderKey: 'eq5_pending_4d_order'
