@@ -1813,6 +1813,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     distBaseAtr: route.distBaseAtr,
     distEma29Pct: barInfo.distEma29Pct,
     score: finalScore,
+    scoreThreshold: side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong,
     mlProb,
     oiEff,
     lsr5: lsrVal,
@@ -2367,7 +2368,6 @@ async function runCloudAlertCycle() {
       verdict: res.signal ? 'QUALIFIED' : 'VETOED',
       reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
     });
-    stateDirty = true;
 
     if (!res.signal) {
       if (appendDecisionToBlackBox(tgState, {
