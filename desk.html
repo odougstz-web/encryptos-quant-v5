@@ -457,7 +457,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
     <div style="margin-bottom:9px;"><span class="c-lbl">Sub-Bots Ativos (G1 ➔ G8)</span><div id="cBots" style="display:flex;flex-wrap:wrap;gap:4px;"></div></div>
 
     <button id="btnSaveCfg" type="button" style="width:100%;height:38px;border-radius:9px;border:0;background:#00ff88;color:#050506;font-weight:900;font-size:12px;cursor:pointer;margin-bottom:10px;">
-      💾 Salvar &amp; Deixar BOT TG = TRUE Agora
+      💾 Salvar configurações (sem alterar o estado do Bot)
     </button>
 
     <div style="border-top:1px solid #26213a;padding-top:8px;display:flex;flex-direction:column;gap:6px;">
@@ -1193,62 +1193,139 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
   }
 
   async function saveCfg(extra){
-    var secInp = $id('cFbSec').value.trim();
-    if(secInp !== String(getFbCfg().authSecret||'')){
-      var curFb = getFbCfg(); curFb.authSecret = secInp; curFb.enabled = true;
-      lsS('eq_cloud_sync_cfg_v1', curFb);
+    extra=extra||{};
+    if(S.cfgSaving)return false;
+    var numericFields=$id('cfgBg').querySelectorAll('input[type="number"]');
+    for(var ni=0;ni<numericFields.length;ni++){
+      if(!numericFields[ni].checkValidity()){
+        numericFields[ni].reportValidity();
+        numericFields[ni].focus();
+        return false;
+      }
     }
-    S.baseBank = Math.max(10, +$id('cBank').value||50); savePrefs();
+    S.cfgSaving=true;
+    var saveBtn=$id('btnSaveCfg');
+    var mainToggle=$id('btnBotTgToggle');
+    var pauseBtn=$id('btnPauseBot');
+    [saveBtn,mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=true;});
+    var oldCfg=JSON.parse(JSON.stringify(S.cfg||{}));
+    var oldBank=S.baseBank;
+    try{
+      var secInp=$id('cFbSec').value.trim();
+      if(secInp!==String(getFbCfg().authSecret||'')){
+        var curFb=getFbCfg();
+        curFb.authSecret=secInp;
+        curFb.enabled=true;
+        lsS('eq_cloud_sync_cfg_v1',curFb);
+      }
+      S.baseBank=Math.max(10,+$id('cBank').value||50);
+      savePrefs();
 
-    // Por padrão, clicar em Salvar FORÇA paused:false e enabled:true (a menos que extra.paused seja passado!)
-    var targetPaused = (extra && typeof extra.paused === 'boolean') ? extra.paused : false;
-    var nx = Object.assign({}, S.cfg, {
-      paused: targetPaused,
-      enabled: !targetPaused,
-      botActive: !targetPaused,
-      onlyAltsRoot: $id('cOnlyAlts').checked,
-      preferredLens: S.lens,
-      maxDistEma29Pct: +$id('cMaxDistEma').value || 3.5,
-      sideMode: $id('cSide').value,
-      engineTf: $id('cTf').value,
-      minPhase: $id('cPhase').value,
-      leverage: +$id('cLev').value || 10,
-      minScoreLong: +$id('cScL').value || 70,
-      minScoreShort: +$id('cScS').value || 74,
-      minOiTrend: +$id('cOi').value || 2.0,
-      minTakerRatio: +$id('cTak').value || 1.15,
-      maxStopPct: +$id('cStp').value || 3.0,
-      beTriggerRoePct: +$id('cBe').value || 8,
-      partialTakePct: +$id('cPrtP').value || 25,
-      partialTriggerRoePct: +$id('cPrtR').value || 20,
-      maxOpenPositions: +$id('cMaxO').value || 6,
-      beReentryCooldownMin: +$id('cBeCd').value || 15,
-      requireLtbBreak: $id('cReqLtb').checked,
-      requireMedian20: $id('cReqMed').checked,
-      requireOosPositive: $id('cReqOos').checked,
-      updatedFromDeskAt: Date.now()
-    }, extra||{});
+      // Saving preferences must preserve Bot operation state.
+      // Only the explicit pause/activate controls may override it.
+      var targetPaused=(typeof extra.paused==='boolean')?extra.paused:isBotPaused(S.cfg);
+      var nextCfg=Object.assign({},S.cfg,{
+        paused:targetPaused,
+        enabled:!targetPaused,
+        botActive:!targetPaused,
+        onlyAltsRoot:$id('cOnlyAlts').checked,
+        preferredLens:S.lens,
+        maxDistEma29Pct:+$id('cMaxDistEma').value||3.5,
+        sideMode:$id('cSide').value,
+        engineTf:$id('cTf').value,
+        minPhase:$id('cPhase').value,
+        leverage:+$id('cLev').value||10,
+        minScoreLong:+$id('cScL').value||70,
+        minScoreShort:+$id('cScS').value||74,
+        minOiTrend:+$id('cOi').value||2.0,
+        minTakerRatio:+$id('cTak').value||1.15,
+        maxStopPct:+$id('cStp').value||3.0,
+        beTriggerRoePct:+$id('cBe').value||8,
+        partialTakePct:+$id('cPrtP').value||25,
+        partialTriggerRoePct:+$id('cPrtR').value||20,
+        maxOpenPositions:+$id('cMaxO').value||6,
+        beReentryCooldownMin:+$id('cBeCd').value||15,
+        requireLtbBreak:$id('cReqLtb').checked,
+        requireMedian20:$id('cReqMed').checked,
+        requireOosPositive:$id('cReqOos').checked,
+        updatedFromDeskAt:Date.now()
+      },extra);
+      nextCfg.paused=targetPaused;
+      nextCfg.enabled=!targetPaused;
+      nextCfg.botActive=!targetPaused;
 
-    S.cfg = nx; renderCfg(); renderNode(); renderEquity();
-    var res = await fbPatchChecked('telegram_cloud_config', nx);
-    if(!res.ok){
-      $id('fbVerifyLine').textContent = '❌ Erro HTTP '+res.status+' ao gravar — confira o Firebase Auth Secret abaixo!';
-      $id('fbVerifyLine').style.color = '#ff4769';
-      $id('cfgBg').classList.add('open');
-      showToast('ERRO FIREBASE ('+res.status+')', 'Cole seu Firebase Secret em Config Bot p/ autorizar escrita!', 'BLOQUEADO', false);
+      S.cfg=nextCfg;
+      renderCfg();
+      renderBotTogglePill();
+      renderNode();
+      renderEquity();
+
+      var write=await fbPatchChecked('telegram_cloud_config',nextCfg);
+      if(!write.ok){
+        S.cfg=oldCfg;
+        S.baseBank=oldBank;
+        savePrefs();
+        renderCfg();renderBotTogglePill();renderNode();renderEquity();
+        $id('fbVerifyLine').textContent='Falha ao gravar (HTTP '+write.status+'). Estado local anterior restaurado.';
+        $id('fbVerifyLine').style.color='#ff4769';
+        showToast('ERRO FIREBASE','As configurações não foram confirmadas.','BLOQUEADO',false);
+        return false;
+      }
+
+      var confirmed=await fbGet('telegram_cloud_config');
+      if(!confirmed||typeof confirmed.paused!=='boolean'){
+        $id('fbVerifyLine').textContent='Gravação aceita pelo Firebase, mas não foi possível confirmar o estado remoto. Verifique a conexão antes de continuar.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        showToast('CONFIRMAÇÃO INDISPONÍVEL','A gravação respondeu, mas o estado remoto não pôde ser lido.','REVISAR',false);
+        return false;
+      }
+      if(confirmed.paused!==targetPaused){
+        S.cfg=Object.assign({},S.cfg,confirmed);
+        renderCfg();renderBotTogglePill();renderNode();renderEquity();
+        $id('fbVerifyLine').textContent='O estado remoto difere do solicitado. O estado recebido do Firebase foi exibido.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        showToast('ESTADO REMOTO DIFERENTE','Confira o estado do Bot antes de continuar.','REVISAR',false);
+        return false;
+      }
+      $id('fbVerifyLine').textContent=targetPaused
+        ?'✅ Configurações salvas. Bot permanece pausado.'
+        :'✅ Configurações salvas. Estado ativo preservado.';
+      $id('fbVerifyLine').style.color='#4ade80';
+      showToast('CONFIGURAÇÕES SALVAS','Estado operacional preservado.',targetPaused?'PAUSADO':'ATIVO',true);
+      return true;
+    }catch(err){
+      S.cfg=oldCfg;
+      S.baseBank=oldBank;
+      savePrefs();
+      renderCfg();renderBotTogglePill();renderNode();renderEquity();
+      $id('fbVerifyLine').textContent='Erro de comunicação ao salvar. Estado local anterior restaurado.';
+      $id('fbVerifyLine').style.color='#ff4769';
+      showToast('FALHA AO SALVAR','Não foi possível confirmar as configurações.','ERRO',false);
       return false;
+    }finally{
+      S.cfgSaving=false;
+      [saveBtn,mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=false;});
     }
-    var check = await fbGet('telegram_cloud_config');
-    var realOn = check && check.paused === false;
-    $id('fbVerifyLine').textContent = realOn ? '✅ Confirmado no Firebase: paused=false | enabled=true!' : '⚠️ Gravado: Bot Pausado (paused=true)';
-    $id('fbVerifyLine').style.color = realOn ? '#00ff88' : '#f59e0b';
-    showToast('BOT TELEGRAM SINCRONIZADO', realOn ? 'Confirmado no Firebase: Bot Ativo (Paused: false em até 20s)!' : 'Bot colocado em modo PAUSADO na nuvem.', realOn ? 'TRUE ✓' : 'PAUSED', realOn);
-    return true;
   }
 
   async function sendCmd(act,sym){
-    var r=await fbPatchChecked('telegram_cloud_config',{manualCommand:{id:'cmd_'+Date.now(),action:act,symbol:sym||'',ts:Date.now()}});
-    showToast('COMANDO REMOTO',act+(sym?' · '+sym:''),r.ok?'ENVIADO':'ERRO '+r.status,r.ok);
+    if(S.commandPending)return false;
+    S.commandPending=true;
+    var closeAll=$id('btnCloseAll');
+    if(closeAll)closeAll.disabled=true;
+    try{
+      var res=await fbPatchChecked('telegram_cloud_config',{
+        manualCommand:{id:'cmd_'+Date.now(),action:act,symbol:sym||'',ts:Date.now()}
+      });
+      showToast('COMANDO REMOTO',act+(sym?' · '+sym:''),res.ok?'ACEITO PELO FIREBASE':'ERRO '+res.status,res.ok);
+      return res.ok;
+    }catch(err){
+      showToast('FALHA NO COMANDO','Não foi possível enviar o comando remoto.','ERRO',false);
+      return false;
+    }finally{
+      S.commandPending=false;
+      if(closeAll)closeAll.disabled=false;
+    }
   }
 
   async function refreshBtcMasterFilter(){
@@ -1334,10 +1411,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
   $id('btnPauseBot').onclick=function(){ var np=!isBotPaused(S.cfg); saveCfg({paused:np,enabled:!np,botActive:!np}); };
   $id('btnSaveCfg').onclick=async function(){
-    var ok = await saveCfg({ paused:false, enabled:true, botActive:true });
-    if(ok) $id('cfgBg').classList.remove('open');
+    var ok=await saveCfg();
+    if(ok)$id('cfgBg').classList.remove('open');
   };
-  $id('btnCloseAll').onclick=function(){sendCmd('CLOSE_ALL');};
+  $id('btnCloseAll').onclick=function(){
+    var openCount=Object.keys(S.botSt&&S.botSt.watching||{}).length;
+    var confirmation='Enviar comando remoto para fechar TODAS as posições? '+openCount+' posição(ões) monitorada(s).';
+    if(!window.confirm(confirmation))return;
+    sendCmd('CLOSE_ALL');
+  };
   $id('symForm').onsubmit=function(e){e.preventDefault();var v=$id('symInp').value.trim();if(!v)return;setRadar(false,true);$id('cfgBg').classList.remove('open');openCoin(v,S.tf,true,false);};
   document.querySelectorAll('.tf-b').forEach(function(b){b.onclick=function(){setRadar(false,true);openCoin(S.sym,b.getAttribute('data-tf'),true,false);};});
   $id('btnTogLtb').onclick=function(){S.showLtb=!S.showLtb;savePrefs();this.classList.toggle('grn',S.showLtb);schedLtb();};
