@@ -148,6 +148,17 @@ function scheduleDepthReconnect(sym, closedSocket) {
 function connectLiveLiquidityDepth(rawSym) {
       const sym = String(rawSym || '').toUpperCase();
       if (!sym) return;
+      if (!depthVisibilityBound && typeof document !== 'undefined') {
+        depthVisibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && depthSymbol && (!depthSocket || depthSocket.readyState >= 2)) connectLiveLiquidityDepth(depthSymbol);
+        });
+        if (typeof window !== 'undefined') {
+          window.addEventListener('online', () => {
+            if (depthSymbol && (!depthSocket || depthSocket.readyState >= 2)) connectLiveLiquidityDepth(depthSymbol);
+          });
+        }
+      }
       if (depthSymbol === sym && depthSocket && depthSocket.readyState <= 1) return;
       if (depthReconnectTimer) { clearTimeout(depthReconnectTimer); depthReconnectTimer = null; }
       if (depthSocket) {
