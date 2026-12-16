@@ -1264,18 +1264,6 @@
       }
     }
 
-    function sendOrderToPaperBotBridge(sym) {
-      var item = (__eqDeps.STATE.results || []).find(function (r) { return r.symbol === sym; });
-      var plan = item && item.liveStatus && (item.liveStatus.livePlan || item.liveStatus.tacticalPlan);
-      if (!plan) { notify('Plano tático indisponível.', 'err'); return; }
-      var capEl = document.getElementById('inp-capital');
-      var cap = Math.max(50, Number((capEl && capEl.value) || __eqDeps.STATE.capitalUsd || 10000));
-      var ord = root.EncryptosBacktestEngine.calculateDeterministicOrder(plan, sym, item.tf, cap);
-      if (ord && ord.text) {
-        (0, __eqDeps.copyTextSafe)(ord.text, '🚀 Ordem ' + sym + ' (' + __eqDeps.STATE.leverage + 'x · Q=' + ord.qtyFmt + ') enviada ao Paper Bot!');
-      }
-    }
-
     function exportUnifiedRankingCsv() {
       if (!(__eqDeps.STATE.results && __eqDeps.STATE.results.length)) {
         notify('Rode um lote primeiro.', 'info');
@@ -1364,7 +1352,6 @@
       openTradeAuditModal: openTradeAuditModal,
       renderModalTradesList: renderModalTradesList,
       runDnaRefinementForActiveModalCoin: runDnaRefinementForActiveModalCoin,
-      sendOrderToPaperBotBridge: sendOrderToPaperBotBridge,
       exportUnifiedRankingCsv: exportUnifiedRankingCsv
     };
   };

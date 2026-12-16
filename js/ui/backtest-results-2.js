@@ -74,7 +74,6 @@ function renderResultsViews() {
                 <button type="button" data-dna-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold text-[10px]">🧬 DNA</button>
                 <button type="button" data-audit-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-[#d4d4d8] text-[10px]">🔍 ${st.totalExec}</button>
                 <button type="button" data-pin-sym="${r.symbol}" class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-[#d4d4d8] text-[10px]">🌐</button>
-                <button type="button" data-paper-sym="${r.symbol}" class="px-2 py-1 rounded-lg badge-good font-bold text-[10px]">🚀 Ord</button>
                 <a href="./chart.html?symbol=${r.symbol}" class="inline-block px-2 py-1 rounded-lg bg-white text-[#050506] font-extrabold text-[10px]">Chart</a>
               </td>
             </tr>
@@ -106,11 +105,10 @@ function renderResultsViews() {
                 <div><span class="text-[9px] text-[#8a8a95] block">Win</span><strong class="${(0, __eqDeps.winRateToneText)(st.winRate)}">${st.winRate}%</strong></div>
                 <div><span class="text-[9px] text-[#8a8a95] block">PF</span><strong class="text-white">${st.profitFactor}</strong></div>
               </div>
-              <div class="grid grid-cols-5 gap-1 pt-0.5 text-[10px]">
+              <div class="grid grid-cols-4 gap-1 pt-0.5 text-[10px]">
                 <button type="button" data-dna-sym="${r.symbol}" class="py-1.5 rounded-xl bg-terminal-850 border border-terminal-700 text-white font-bold">🧬</button>
                 <button type="button" data-audit-sym="${r.symbol}" class="py-1.5 rounded-xl bg-terminal-850 text-[#d4d4d8] font-semibold">🔍 ${st.totalExec}</button>
                 <button type="button" data-pin-sym="${r.symbol}" class="py-1.5 rounded-xl bg-terminal-850 text-[#d4d4d8] font-bold">🌐</button>
-                <button type="button" data-paper-sym="${r.symbol}" class="py-1.5 rounded-xl badge-good font-bold">🚀</button>
                 <a href="./chart.html?symbol=${r.symbol}" class="py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-center">Chart</a>
               </div>
             </div>

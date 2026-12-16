@@ -41,7 +41,6 @@
       get salvageBrokenJson() { return salvageBrokenJson; }, set salvageBrokenJson(value) { salvageBrokenJson = value; },
       get scoreScannerAsset() { return scoreScannerAsset; }, set scoreScannerAsset(value) { scoreScannerAsset = value; },
       get scoreToneBadge() { return scoreToneBadge; }, set scoreToneBadge(value) { scoreToneBadge = value; },
-      get sendOrderToPaperBotBridge() { return sendOrderToPaperBotBridge; }, set sendOrderToPaperBotBridge(value) { sendOrderToPaperBotBridge = value; },
       get showToast() { return showToast; }, set showToast(value) { showToast = value; },
       get signedToneText() { return signedToneText; }, set signedToneText(value) { signedToneText = value; },
       get syncCapitalFromPaperBot() { return syncCapitalFromPaperBot; }, set syncCapitalFromPaperBot(value) { syncCapitalFromPaperBot = value; },
@@ -57,7 +56,7 @@
     let { refreshVaultAndMasterUI, renderVaultModalList, pickBestMatchingStrategy, evaluateSingleSymbolInBatch, runBatchBacktest } = window.EncryptosParts.backtestRunner(__backtestDeps);
     let { renderBatchKpis, renderEquityCurveCanvas, getFilteredAndSortedResults, formatRangeBadge } = window.EncryptosParts.backtestResults1(__backtestDeps);
     let { renderResultsViews } = window.EncryptosParts.backtestResults2(__backtestDeps);
-    let { openTradeAuditModal, renderModalTradesList, runDnaRefinementForActiveModalCoin, sendOrderToPaperBotBridge, exportUnifiedRankingCsv } = window.EncryptosParts.backtestAudit(__backtestDeps);
+    let { openTradeAuditModal, renderModalTradesList, runDnaRefinementForActiveModalCoin, exportUnifiedRankingCsv } = window.EncryptosParts.backtestAudit(__backtestDeps);
     let { openFallbackCloudSyncModal, handleCloudButtonClick, hydrateFromCloud15sOrIndexedDb } = window.EncryptosParts.backtestCloud(__backtestDeps);
     let { bindEvents, boot } = window.EncryptosParts.backtestEvents(__backtestDeps);
 
@@ -171,14 +170,6 @@
               }
             };
           },
-          calculateDeterministicOrder(plan, symbol, tf, cap = 10000) {
-            const unitRisk = Math.abs(plan.entry - plan.stop) + plan.entry * 0.0015;
-            const rawQ = (cap * 0.005) / Math.max(1e-9, unitRisk);
-            const qty = plan.entry >= 100 ? Number(rawQ.toFixed(3)) : plan.entry >= 1 ? Number(rawQ.toFixed(2)) : Math.round(rawQ);
-            const payload = { symbol: normSym(symbol), tf, side: plan.side || 'LONG', entry: plan.entry, stop: plan.stop, liq1: plan.liq1, liq2: plan.liq2, target: plan.target, leverage: plan.leverage || 1, qty, ts: Date.now() };
-            try { localStorage.setItem('eq5_pending_4d_order', JSON.stringify(payload)); } catch (_) {}
-            return { payload, qtyFmt: String(qty), text: `🚀 ORDEM ${payload.symbol} (${payload.side} • ${payload.leverage}x) | Q: ${qty} | Ent: $${fmtPrice(plan.entry)} | Stop: $${fmtPrice(plan.stop)} | BE: $${fmtPrice(plan.liq1)} | Surf: $${fmtPrice(plan.target)}` };
-          }
         };
       })();
     }

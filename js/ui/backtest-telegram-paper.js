@@ -1,10 +1,10 @@
 /**
  * ENCRYPTOS QUANT v5 — PAPER BOT & BOT TELEGRAM 24/7 (ESCADA 0-4) + MODAL FORENSE DE ENTRADAS REAIS
  * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.4.0)
- * Carregado em:    backtest.html e index.html
+ * Carregado em:    index.html (#view-risk)
  * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
- * O que entrega na v2.4.0:
+ * O que entrega na v2.5.0:
  *  1. Painel unificado Escada 0–4 com as 3 abas (#eq-tgp-tab-cloud, #eq-tgp-tab-paper, #eq-tgp-tab-closed)
  *     sincronizando Nuvem 24/7 (Firebase telegram_cloud_state) + Simulador Local (Paper Bot) + Últimos Fechados.
  *  2. Ao tocar em QUALQUER moeda entrada (Nuvem 24/7, Simulador Local ou Últimos Fechados), abre a Tela Completa
@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.4.0') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.5.0') {
     return;
   }
 
-  var VERSION = '2.4.0';
+  var VERSION = '2.5.0';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
@@ -53,7 +53,7 @@
   var klineCache = new Map();
 
   var STATE = {
-    activeTab: 'closed', // 'cloud' | 'paper' | 'closed'
+    activeTab: 'paper', // 'cloud' | 'paper' | 'closed' — abre mostrando as posições locais do Radar/Terminal
     closedPage: 0,
     historyFilter: 'all',
     collapsed: false,
@@ -1671,6 +1671,151 @@
     '</div>';
   }
 
+
+  function finiteStat(value) {
+    if (value === null || value === undefined || value === '') return null;
+    var n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function getAccountPerformanceStats() {
+    var account = null;
+    try {
+      if (root && typeof root.getUnifiedPaperAccountSnapshot === 'function') {
+        account = root.getUnifiedPaperAccountSnapshot();
+      }
+    } catch (_) {}
+    account = account && typeof account === 'object' ? account : {};
+    var allClosed = Array.isArray(account.closedTrades) ? account.closedTrades : [];
+    var known = allClosed.filter(function (trade) {
+      return trade && finiteStat(trade.netUsd) !== null;
+    });
+    var wins = known.filter(function (trade) { return Number(trade.netUsd) > 0.005; });
+    var losses = known.filter(function (trade) { return Number(trade.netUsd) < -0.005; });
+    var breakeven = known.length - wins.length - losses.length;
+    var netClosed = known.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0);
+    var grossWins = wins.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0);
+    var grossLosses = Math.abs(losses.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0));
+    var profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? Infinity : null);
+    var avgWin = wins.length ? grossWins / wins.length : null;
+    var avgLoss = losses.length
+      ? losses.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0) / losses.length
+      : null;
+
+    // Rebuild peak-to-trough drawdown from closed trades with a known net P&L.
+    var ordered = known.slice().sort(function (a, b) {
+      return (Number(a.closedAtMs) || 0) - (Number(b.closedAtMs) || 0);
+    });
+    var realizedCurve = 0, realizedPeak = 0, maxDrawdown = 0;
+    ordered.forEach(function (trade) {
+      realizedCurve += Number(trade.netUsd);
+      realizedPeak = Math.max(realizedPeak, realizedCurve);
+      maxDrawdown = Math.max(maxDrawdown, realizedPeak - realizedCurve);
+    });
+
+    var openPositions = Array.isArray(account.openPositions) ? account.openPositions : [];
+    var allOpenPnlReady = !openPositions.length || openPositions.every(function (position) {
+      return position && position.pnlReady === true;
+    });
+    var radarTrades = known.filter(function (trade) { return trade.source === 'PAPER_RADAR'; });
+    var terminalTrades = known.filter(function (trade) { return trade.source === 'PAPER_TERMINAL'; });
+    var sumNet = function (trades) {
+      return trades.length ? trades.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0) : null;
+    };
+
+    return {
+      closedCount: known.length,
+      totalClosedCount: finiteStat(account.closedCount) === null ? allClosed.length : Number(account.closedCount),
+      unknownClosedCount: Math.max(0, allClosed.length - known.length),
+      wins: wins.length,
+      losses: losses.length,
+      breakeven: breakeven,
+      winRate: known.length ? (wins.length / known.length) * 100 : null,
+      netClosedUsd: known.length ? netClosed : null,
+      profitFactor: profitFactor,
+      avgWinUsd: avgWin,
+      avgLossUsd: avgLoss,
+      maxDrawdownUsd: known.length ? -maxDrawdown : null,
+      unrealizedPnlUsd: allOpenPnlReady ? finiteStat(account.unrealizedPnl) : null,
+      openCount: openPositions.length,
+      totalEquityUsd: finiteStat(account.totalEquity),
+      dailyPnlUsd: finiteStat(account.dailyPnl),
+      dailyPnlPct: finiteStat(account.dailyPnlPct),
+      radarNetClosedUsd: sumNet(radarTrades),
+      radarClosedCount: radarTrades.length,
+      terminalNetClosedUsd: sumNet(terminalTrades),
+      terminalClosedCount: terminalTrades.length
+    };
+  }
+
+  function formatPerformanceMoney(value, withSign) {
+    var number = finiteStat(value);
+    if (number === null) return '—';
+    var sign = withSign ? (number > 0 ? '+' : (number < 0 ? '−' : '')) : '';
+    return sign + '$' + Math.abs(number).toFixed(2);
+  }
+
+  function renderPerformanceDashboardHtml() {
+    var stats = getAccountPerformanceStats();
+    var tone = function (value) {
+      return value === null ? 'sem-neutral' : (value > 0.005 ? 'sem-great' : (value < -0.005 ? 'sem-bad' : 'sem-neutral'));
+    };
+    var profitFactor = stats.profitFactor === null
+      ? '—'
+      : (stats.profitFactor === Infinity ? '∞' : stats.profitFactor.toFixed(2) + 'x');
+    var winRate = stats.winRate === null ? '—' : stats.winRate.toFixed(1) + '%';
+    var dailyNote = stats.dailyPnlPct === null
+      ? 'Variação do dia indisponível'
+      : 'Variação do dia: ' + stats.dailyPnlPct.toFixed(2) + '%';
+    var openNote = stats.openCount + ' posição(ões) · P&L ' +
+      (stats.unrealizedPnlUsd === null ? 'incompleto' : 'marcado a mercado');
+    var closedNote = stats.closedCount + ' trade(s) com P&L líquido' +
+      (stats.unknownClosedCount ? ' · ' + stats.unknownClosedCount + ' sem P&L auditável' : '');
+    var cards = [
+      ['P&L líquido realizado', formatPerformanceMoney(stats.netClosedUsd, true), closedNote, tone(stats.netClosedUsd)],
+      ['P&L em aberto', formatPerformanceMoney(stats.unrealizedPnlUsd, true), openNote, tone(stats.unrealizedPnlUsd)],
+      ['Patrimônio total', formatPerformanceMoney(stats.totalEquityUsd, false), 'Radar + Paper Terminal · conta unificada', 'sem-neutral'],
+      ['P&L do dia', formatPerformanceMoney(stats.dailyPnlUsd, true), dailyNote, tone(stats.dailyPnlUsd)],
+      ['Posições abertas', String(stats.openCount), 'Radar + Terminal · posições ao vivo', 'sem-neutral'],
+      ['Taxa de acerto', winRate, stats.wins + ' gains · ' + stats.losses + ' perdas · ' + stats.breakeven + ' BE', 'sem-neutral'],
+      ['Profit Factor', profitFactor, 'Ganhos líquidos ÷ perdas líquidas', 'sem-neutral'],
+      ['Média por gain', formatPerformanceMoney(stats.avgWinUsd, false), stats.wins + ' trade(s) vencedores', 'sem-great'],
+      ['Média por loss', formatPerformanceMoney(stats.avgLossUsd, true), stats.losses + ' trade(s) perdedores', 'sem-bad'],
+      ['DD máx. realizado', formatPerformanceMoney(stats.maxDrawdownUsd, true), 'Pico a fundo · histórico com P&L conhecido', 'sem-bad']
+    ];
+    var cardsHtml = cards.map(function (card) {
+      return '<div class="rounded-xl bg-[#070709] border border-[#22222a] px-3 py-2.5 min-w-0">' +
+        '<div class="text-[9px] uppercase tracking-wide text-[#8a8a95] truncate">' + esc(card[0]) + '</div>' +
+        '<strong class="block mt-1 text-sm sm:text-base font-extrabold tabular-nums ' + card[3] + '">' + esc(card[1]) + '</strong>' +
+        '<div class="mt-1 text-[9px] text-[#71717a] leading-snug">' + esc(card[2]) + '</div>' +
+      '</div>';
+    }).join('');
+    var radar = stats.radarClosedCount
+      ? formatPerformanceMoney(stats.radarNetClosedUsd, true) + ' (' + stats.radarClosedCount + ')'
+      : '— (0)';
+    var terminal = stats.terminalClosedCount
+      ? formatPerformanceMoney(stats.terminalNetClosedUsd, true) + ' (' + stats.terminalClosedCount + ')'
+      : '— (0)';
+
+    return '<section class="rounded-2xl bg-[#0a0a0d] border border-[#282832] p-3 space-y-2.5">' +
+      '<div class="flex flex-wrap items-center justify-between gap-2">' +
+        '<div><strong class="text-[11px] sm:text-xs text-white">📊 Painel de Lucros &amp; Perdas</strong>' +
+        '<div class="text-[9.5px] text-[#8a8a95]">Conta unificada · números líquidos pós-custos · sem duplicar Radar/Terminal</div></div>' +
+        '<span class="text-[9px] text-[#71717a]">Atualização ao vivo</span>' +
+      '</div>' +
+      '<div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">' + cardsHtml + '</div>' +
+      '<div class="text-[9.5px] text-[#8a8a95] border-t border-[#22222a] pt-2">Por origem · <span class="text-[#d4d4d8]">Radar: ' + esc(radar) +
+        '</span> · <span class="text-[#d4d4d8]">Terminal: ' + esc(terminal) + '</span></div>' +
+    '</section>';
+  }
+
+  function refreshPerformanceDashboard() {
+    var container = typeof document !== 'undefined'
+      ? document.getElementById('eq-tgp-performance-dashboard')
+      : null;
+    if (container) container.innerHTML = renderPerformanceDashboardHtml();
+  }
+
   function renderWidget() {
     var host = document.getElementById(WIDGET_ID);
     if (!host) return;
@@ -1700,7 +1845,7 @@
       ? activeList.map(renderTradeRowHtml).join('')
       : '<div class="rounded-xl bg-[#070709] border border-[#22222a] p-4 text-center text-[11px] text-[#8a8a95]">' +
           (STATE.activeTab === 'cloud' ? 'Nenhuma posição aberta na Nuvem 24/7 neste instante.' :
-            (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta nos simuladores locais agora.' : 'Nenhum resultado para este filtro.')) +
+            (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta no Paper Bot Radar / Terminal agora.' : 'Nenhum resultado para este filtro.')) +
         '</div>';
     var historyControls = '';
     if (STATE.activeTab === 'closed') {
@@ -1735,7 +1880,7 @@
         '<div class="flex flex-wrap items-start justify-between gap-2">' +
           '<div class="space-y-1">' +
             '<div class="flex items-center gap-2 flex-wrap">' +
-              '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 Paper Bot &amp; Bot Telegram 24/7 (Escada 0-4)</strong>' +
+              '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 RADAR / PAPER BOT 24/7 — CONTA OPERACIONAL</strong>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (cloudEnabled ? 'badge-great' : 'badge-warn') + '">' +
                 (cloudEnabled ? '☁️ NUVEM: ATIVA' : (paused ? '☁️ NUVEM: PAUSADA' : '☁️ NUVEM: DESLIGADA')) +
               '</span>' +
@@ -1745,6 +1890,7 @@
             '</div>' +
           '</div>' +
         '</div>' +
+        '<div id="eq-tgp-performance-dashboard">' + renderPerformanceDashboardHtml() + '</div>' +
 
         '<div class="flex flex-wrap items-center gap-1.5 text-[11px]">' +
           '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (paused ? '▶️ Retomar Bot' : '⏸️ Pausar Bot') + '</button>' +
@@ -1760,7 +1906,7 @@
             '<div class="flex flex-wrap items-center justify-between gap-2">' +
               '<div class="flex flex-wrap items-center gap-1.5">' +
                 '<button type="button" id="eq-tgp-tab-cloud" class="' + tabCls('cloud') + '">☁️ Nuvem 24/7 (' + cloudOpen.length + ')</button>' +
-                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Simulador Local (' + localOpen.length + ')</button>' +
+                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Radar + Terminal (' + localOpen.length + ')</button>' +
                 '<button type="button" id="eq-tgp-tab-closed" class="' + tabCls('closed') + '">📊 Últimos Fechados (' + closedAll.length + ')</button>' +
               '</div>' +
               '<button type="button" id="eq-tgp-btn-zero" class="px-2.5 py-1 rounded-xl badge-bad text-[10.5px] font-extrabold">' +
@@ -1806,7 +1952,7 @@
   }
 
   /* =========================================================================
-   * 8. MONTAGEM NO DOM (BACKTEST.HTML + INDEX.HTML) & PONTE DE CLIQUE GLOBAL
+   * 8. MONTAGEM NO DOM (INDEX.HTML / VIEW-RISK) & PONTE DE CLIQUE GLOBAL
    * ========================================================================= */
   function injectStyles() {
     if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
@@ -1819,42 +1965,20 @@
 
   function findOrCreateHost() {
     if (typeof document === 'undefined' || !document.body) return null;
+    var viewRisk = document.getElementById('view-risk');
+    if (!viewRisk) return null;
     var existing = document.getElementById(WIDGET_ID) ||
       document.getElementById('eq-bt-tg-paper-host') ||
       document.getElementById('bt-telegram-paper-host');
     if (existing) {
       existing.id = WIDGET_ID;
+      if (existing.parentNode !== viewRisk) viewRisk.insertBefore(existing, viewRisk.firstChild);
       return existing;
     }
-
     var host = document.createElement('div');
     host.id = WIDGET_ID;
-
-    // Em backtest.html: posiciona logo acima de "1. Cesta do Scanner" (igual ao Print 2!)
-    var basketAnchor = document.getElementById('scanner-basket-section') ||
-      document.getElementById('scanner-basket-pills') ||
-      document.getElementById('basket-pills');
-    if (basketAnchor) {
-      var cardSec = basketAnchor.closest('section') || basketAnchor.parentElement;
-      if (cardSec && cardSec.parentElement) {
-        cardSec.parentElement.insertBefore(host, cardSec);
-        return host;
-      }
-    }
-
-    // Em index.html: posiciona no topo da aba Guardião & Paper Bot (#view-risk)
-    var viewRisk = document.getElementById('view-risk');
-    if (viewRisk) {
-      viewRisk.insertBefore(host, viewRisk.firstChild);
-      return host;
-    }
-
-    var mainEl = document.querySelector('main');
-    if (mainEl) {
-      mainEl.insertBefore(host, mainEl.firstChild);
-      return host;
-    }
-    return null;
+    viewRisk.insertBefore(host, viewRisk.firstChild);
+    return host;
   }
 
   function ensureDomMounted() {
@@ -1914,6 +2038,7 @@
   }
 
   function boot() {
+    if (typeof document === 'undefined' || !document.getElementById('view-risk')) return;
     ensureDomMounted();
     attachTerminalJournalDelegation();
     renderWidget();
@@ -1930,11 +2055,17 @@
           renderWidget();
         }
       });
+      ['eq5:paperbot-account-updated', 'eq5:paperbot-opened', 'eq5:paperbot-closed'].forEach(function (eventName) {
+        root.addEventListener(eventName, refreshPerformanceDashboard);
+      });
     }
 
     setInterval(function () {
       if (typeof document !== 'undefined' && !document.hidden) syncAllCloudAndLocal(false);
     }, 20000);
+    setInterval(function () {
+      if (typeof document !== 'undefined' && !document.hidden) refreshPerformanceDashboard();
+    }, 2500);
   }
 
   if (typeof document !== 'undefined') {
@@ -1950,7 +2081,8 @@
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
     getLocalOpenTrades: getLocalOpenTrades,
-    getClosedTradesUnified: getClosedTradesUnified
+    getClosedTradesUnified: getClosedTradesUnified,
+    getAccountPerformanceStats: getAccountPerformanceStats
   };
 
   root.EncryptosBacktestTelegramPaper = api;
