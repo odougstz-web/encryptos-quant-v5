@@ -884,7 +884,7 @@ async function fetchExecutedLiquidationsMultiEx(meta, refPrice, derivCtx = {}) {
     const k = `OKX_${ts}_${liqType}_${Math.round(bkPx * 1000)}`;
     if (!seenKeys.has(k)) {
       seenKeys.add(k);
-      events.push({ k, ts, px: roundPx(bkPx), usd: estUsd, side: liqType, src: 'OKX' });
+      events.push({ k, ts, px: roundPx(bkPx), usd: estUsd, side: liqType, src: 'OKX', priceType: 'BANKRUPTCY_PRICE' });
     }
   }
 
