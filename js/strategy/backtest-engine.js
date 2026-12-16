@@ -57,7 +57,13 @@
     leverage: 1,                // Alavancagem isolada simulada (1x a 20x)
     stopMode: 'STRUCTURAL',     // 'STRUCTURAL' | 'MARGIN_100' | 'FIXED_PCT'
     stopFixedPct: 5.0,          // % de stop fixo quando stopMode === 'FIXED_PCT'
-    beTriggerPct: 0,            // 0 = Auto Liq 1 | >0 = % p/ 0 a 0 (ex: 5) | -1 = Sem BE
+    beTriggerPct: 0,            // legado: o preset fractal usa a escada ROE abaixo
+    surfLadderEnabled: true,     // FRACTAL_MTF_LIQ: BE 35% ROE, parciais 25% em 75/150 e 50% surf
+    surfBeTriggerRoePct: 35,
+    surfPartial1RoePct: 75,
+    surfPartial2RoePct: 150,
+    surfPartialPct: 25,
+    surfKillzoneExhaustionCount: 2,
     dnaStorageKey: 'eq_tv_saved_dna_v1',
     panelMasterKey: 'eq_active_panel_strategy_v1',
     pendingOrderKey: 'eq5_pending_4d_order'
