@@ -2249,12 +2249,35 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var value=String(revision||'');
     return value?value.slice(-18):'sem revisão';
   }
+  function configSnapshotLabel(snapshot){
+    if(!snapshot||typeof snapshot!=='object')return 'parâmetros não informados';
+    var lev=Number(snapshot.maxLeverage)||0,risk=Number(snapshot.riskPerTradePct)||0;
+    var stop=String(snapshot.stopMode||'--'),tf=String(snapshot.entryTf||'--').toUpperCase(),side=String(snapshot.sideMode||'--');
+    return 'Lev '+lev+'x · risco '+risk+'% · stop '+stop+' · TF '+tf+' · '+side;
+  }
+  function currentDeskConfigSnapshot(){
+    var c=window.EncryptosEngineControl&&typeof window.EncryptosEngineControl.getConfig==='function'
+      ?window.EncryptosEngineControl.getConfig():(S.cfg&&S.cfg.engineControl)||{};
+    var r=c.risk||{},m=c.mtf||{},s=c.strategy||{};
+    return {
+      leverageMode:String(r.leverageMode||'ADAPTIVE'),
+      maxLeverage:Number(r.maxLeverage||r.leverage||0),
+      riskPerTradePct:Number(r.riskPerTradePct||0),
+      stopMode:String(r.stopMode||'STRUCTURAL'),
+      fixedStopPct:Number(r.fixedStopPct||0),
+      atrStopMult:Number(r.atrStopMult||0),
+      entryTf:String(m.entryTf||S.cfg.engineTf||'5m'),
+      sideMode:String(s.sideMode||S.cfg.sideMode||'BOTH'),
+      minScoreLong:Number(s.minScoreLong||S.cfg.minScoreLong||0),
+      minScoreShort:Number(s.minScoreShort||S.cfg.minScoreShort||0)
+    };
+  }
   function setConfigSyncCard(key,state,detail,tone){
     var card=document.querySelector('[data-config-sync="'+key+'"]');
     if(!card)return;
     var stateEl=card.querySelector('[data-config-state]'),detailEl=card.querySelector('[data-config-detail]');
     if(stateEl)stateEl.textContent=String(state||'INDEFINIDO');
-    if(detailEl)detailEl.textContent=String(detail||'Sem recibo disponível');
+    if(detailEl){detailEl.textContent=String(detail||'Sem recibo disponível');detailEl.title=String(detail||'Sem recibo disponível');}
     card.setAttribute('data-tone',tone||'neutral');
   }
   function renderConfigConsumerReceipt(key,ack,expectedRevision,freshnessMs){
@@ -2301,7 +2324,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       return;
     }
     setConfigSyncCard(key,'APLICADA',
-      'Revisão '+configRevisionLabel(received)+' · confirmada '+engineStatusAge(ack.updatedAt),
+      'Rev. '+configRevisionLabel(received)+' · '+configSnapshotLabel(ack.configSnapshot)+' · '+engineStatusAge(ack.updatedAt),
       'good');
   }
   function renderConfigSyncStatus(){
@@ -2309,8 +2332,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var write=S.configWriteReceipt;
     if(revision){
       var writeMatches=write&&write.confirmed===true&&String(write.revision||'')===revision;
-      var detail='Rev. '+configRevisionLabel(revision)+' · Firebase lido '+(S.firebaseConfigReadAt?engineStatusAge(S.firebaseConfigReadAt):'aguardando leitura');
-      if(writeMatches)detail='Rev. '+configRevisionLabel(revision)+' · readback de gravação '+engineStatusAge(write.confirmedAt);
+      var detail='Rev. '+configRevisionLabel(revision)+' · '+configSnapshotLabel(currentDeskConfigSnapshot())+' · Firebase lido '+(S.firebaseConfigReadAt?engineStatusAge(S.firebaseConfigReadAt):'aguardando leitura');
+      if(writeMatches)detail='Rev. '+configRevisionLabel(revision)+' · '+configSnapshotLabel(currentDeskConfigSnapshot())+' · readback '+engineStatusAge(write.confirmedAt);
       setConfigSyncCard('desk',writeMatches?'GRAVAÇÃO CONFIRMADA':'REVISÃO RECEBIDA',detail,'good');
     }else{
       setConfigSyncCard('desk','SEM REVISÃO','Configuração legada no Firebase. Salve no Desk para criar um marcador rastreável.','warn');
@@ -2325,7 +2348,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var localTs=Number(loop.configUpdatedAt)||0;
     if(localTs){
       setConfigSyncCard('autoLoop','CONFIG LOCAL',
-        'LocalStorage · revisão '+configRevisionLabel(loop.configRevision||('local-'+localTs))+' · '+engineStatusAge(localTs)+' · fora do Firebase',
+        'LocalStorage · TF '+String(loop.tf||'15m').toUpperCase()+' · '+(Number(loop.intervalSec)||180)+'s · score ≥ '+(Number(loop.minScoreAPlus)||74)+' · '+engineStatusAge(localTs)+' · fora do Firebase',
         'neutral');
     }else{
       setConfigSyncCard('autoLoop','CONFIG LOCAL',
@@ -2334,7 +2357,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     }
     var collector=S.collectorHeartbeat||{},collectorTs=Number(collector.ts||collector.updatedAt)||0;
     setConfigSyncCard('collector','CONFIG PRÓPRIA',
-      'Parâmetros do worker/ambiente; não lê telegram_cloud_config'+(collectorTs?' · heartbeat '+engineStatusAge(collectorTs):' · sem heartbeat recente'),
+      'ENV · '+String(collector.version||'Worker')+' · modo '+String(collector.coinLimitMode||'não informado')+' · não lê telegram_cloud_config'+(collectorTs?' · '+engineStatusAge(collectorTs):' · sem heartbeat recente'),
       collectorTs&&Date.now()-collectorTs<=60000?'neutral':'warn');
   }
 
