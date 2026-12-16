@@ -169,3 +169,41 @@ test('mobile chart defaults to a clean canvas while advanced layers remain opt-i
   assert.match(unified, /body\.eq-draw-tools-on #eq-ltb-top-toolbar/);
   assert.match(markers, /\(!isCompactMobile \|\| __eqDeps\.STATE\.showWyckoff\)/);
 });
+
+
+test('Safari mobile entry points share the native mobile shell without redirecting embedded app frames', () => {
+  const vm = require('node:vm');
+  const redirectSource = read('js/ui/mobile-shell-redirect.js');
+
+  function runRedirect(pathname, search, options = {}) {
+    const redirects = [];
+    const location = {
+      pathname,
+      search: search || '',
+      hash: options.hash || '',
+      href: 'https://quant.example' + pathname + (search || '') + (options.hash || ''),
+      replace: (url) => redirects.push(url)
+    };
+    const win = {
+      location,
+      matchMedia: () => ({ matches: options.mobile !== false })
+    };
+    win.self = win;
+    win.top = options.embedded ? {} : win;
+    vm.runInNewContext(redirectSource, { window: win, URL, URLSearchParams });
+    return redirects;
+  }
+
+  const radar = runRedirect('/index.html', '');
+  assert.equal(radar.length, 1);
+  assert.equal(new URL(radar[0]).pathname, '/mobile.html');
+  assert.equal(new URL(radar[0]).searchParams.get('tab'), 'radar');
+
+  const chart = runRedirect('/chart.html', '?symbol=BTCUSDT&tf=15m');
+  assert.equal(new URL(chart[0]).searchParams.get('tab'), 'chart');
+  assert.equal(new URL(chart[0]).searchParams.get('symbol'), 'BTCUSDT');
+  assert.equal(new URL(chart[0]).searchParams.get('tf'), '15m');
+
+  assert.equal(runRedirect('/index.html', '', { embedded: true }).length, 0);
+  assert.equal(runRedirect('/index.html', '', { mobile: false }).length, 0);
+});
