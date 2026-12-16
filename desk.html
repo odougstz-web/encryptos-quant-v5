@@ -1005,11 +1005,35 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   function lsS(k,v){ try{localStorage.setItem(k,JSON.stringify(v));}catch(_){} }
   function rRect(ctx,x,y,w,h,r){ var rd=Math.min(r||5,w/2,h/2); ctx.beginPath(); if(typeof ctx.roundRect==='function'){ctx.roundRect(x,y,w,h,rd);return;} ctx.moveTo(x+rd,y);ctx.arcTo(x+w,y,x+w,y+h,rd);ctx.arcTo(x+w,y+h,x,y+h,rd);ctx.arcTo(x,y+h,x,y,rd);ctx.arcTo(x,y,x+w,y,rd);ctx.closePath(); }
 
+  // The shared engines treat the nested operational envelope as authoritative.
+  // Read it before legacy root flags so Desk, Paper Bot and Cloud Worker cannot disagree.
+  function readBotOperationalState(c){
+    if(!c||typeof c!=='object')return {known:false,paused:null,source:null,updatedAt:0};
+    var op=c.operational&&typeof c.operational==='object'?c.operational:c;
+    if(typeof op.paused==='boolean')return {known:true,paused:op.paused,source:String(op.source||'firebase'),updatedAt:Number(op.updatedAt||c.updatedAt)||0};
+    if(typeof op.enabled==='boolean')return {known:true,paused:!op.enabled,source:String(op.source||'firebase'),updatedAt:Number(op.updatedAt||c.updatedAt)||0};
+    if(typeof op.botActive==='boolean')return {known:true,paused:!op.botActive,source:String(op.source||'firebase'),updatedAt:Number(op.updatedAt||c.updatedAt)||0};
+    return {known:false,paused:null,source:null,updatedAt:0};
+  }
+  function applyBotOperationalState(c,paused,metadata){
+    if(!c||typeof c!=='object')return c;
+    var existing=c.operational&&typeof c.operational==='object'?c.operational:{};
+    var meta=metadata&&typeof metadata==='object'?metadata:{};
+    var op=Object.assign({},existing,meta);
+    op.paused=Boolean(paused);
+    op.enabled=!Boolean(paused);
+    op.botActive=!Boolean(paused);
+    op.source=String(op.source||'desk');
+    op.updatedAt=Number(op.updatedAt)||Date.now();
+    c.operational=op;
+    c.paused=Boolean(paused);
+    c.enabled=!Boolean(paused);
+    c.botActive=!Boolean(paused);
+    return c;
+  }
   function isBotPaused(c){
-    if(!c) return false;
-    if(typeof c.paused === 'boolean') return c.paused;
-    if(typeof c.enabled === 'boolean') return !c.enabled;
-    return false;
+    var state=readBotOperationalState(c);
+    return state.known?state.paused:false;
   }
 
   function showToast(lbl,txt,val,pos){
@@ -1866,7 +1890,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       // Saving preferences must preserve Bot operation state.
       // Only the explicit pause/activate controls may override it.
       var explicitOperationalChange=typeof extra.paused==='boolean'||typeof extra.enabled==='boolean'||typeof extra.botActive==='boolean';
-      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:isBotPaused(S.cfg)));
+      var currentOperational=readBotOperationalState(S.cfg);
+      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:(currentOperational.known?currentOperational.paused:isBotPaused(S.cfg))));
       var nextCfg=Object.assign({},S.cfg,{
         paused:targetPaused,
         enabled:!targetPaused,
@@ -1942,6 +1967,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       nextCfg.paused=targetPaused;
       nextCfg.enabled=!targetPaused;
       nextCfg.botActive=!targetPaused;
+      // Keep the nested source used by the Cloud Worker and Paper Bot in sync.
+      // Normal preference saves preserve the confirmed state; only explicit toggles change it.
+      if(explicitOperationalChange||currentOperational.known){
+        applyBotOperationalState(nextCfg,targetPaused,{
+          source:explicitOperationalChange?'desk':(currentOperational.source||'desk'),
+          updatedAt:explicitOperationalChange?configRevisionAt:(currentOperational.updatedAt||configRevisionAt)
+        });
+      }
 
       S.cfg=nextCfg;
       renderCfg();
@@ -1986,7 +2019,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         showToast('REVISÃO NÃO CONFIRMADA','O Firebase não devolveu o marcador enviado pelo Desk.','REVISAR',false);
         return false;
       }
-      var confirmedPaused=typeof confirmed.paused==='boolean'?confirmed.paused:(typeof confirmed.enabled==='boolean'?!confirmed.enabled:(typeof confirmed.botActive==='boolean'?!confirmed.botActive:null));
+      var confirmedOperational=readBotOperationalState(confirmed);
+      var confirmedPaused=confirmedOperational.known?confirmedOperational.paused:null;
       if(confirmedPaused===null){
         S.botStateUnconfirmed=true;
         renderBotTogglePill();
@@ -1996,6 +2030,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         return false;
       }
       S.cfg=Object.assign({},S.cfg,confirmed);
+      applyBotOperationalState(S.cfg,confirmedPaused,confirmed.operational);
       if(window.EncryptosEngineControl){
         window.EncryptosEngineControl.applyRemote(confirmed);
         S.cfg.engineControl=window.EncryptosEngineControl.getConfig();
@@ -2383,7 +2418,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         S.firebaseConfigReadAt=Date.now();
         S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
         if(window.EncryptosEngineControl){window.EncryptosEngineControl.applyRemote(r[1]);S.cfg.engineControl=window.EncryptosEngineControl.getConfig();}
-        if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
+        var remoteOperational=readBotOperationalState(r[1]);
+        S.botStateUnconfirmed=!remoteOperational.known;
+        if(remoteOperational.known){
+          applyBotOperationalState(S.cfg,remoteOperational.paused,{
+            source:remoteOperational.source||'firebase',
+            updatedAt:remoteOperational.updatedAt||Date.now()
+          });
+        }
       }
       if(r[2]&&typeof r[2]==='object')S.botSt=r[2];
       if(r[3])S.std=unpackBatch(r[3]);
@@ -2449,7 +2491,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         $id('fbVerifyLine').style.color='#fbbf24';
         return false;
       }
-      var currentPaused=typeof remote.data.paused==='boolean'?remote.data.paused:(typeof remote.data.enabled==='boolean'?!remote.data.enabled:(typeof remote.data.botActive==='boolean'?!remote.data.botActive:null));
+      var remoteOperational=readBotOperationalState(remote.data);
+      var currentPaused=remoteOperational.known?remoteOperational.paused:null;
       if(currentPaused===null){
         // Existing Firebase configs may predate the shared switch. Treat unknown as safely paused;
         // this explicit Desk click initializes the remote flags to an active state.
