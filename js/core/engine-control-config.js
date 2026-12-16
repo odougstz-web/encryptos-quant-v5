@@ -249,7 +249,7 @@
         exitTf: '5m'
       };
     } else {
-      var entryFallback = base || m.entryTf;
+      var entryFallback = m.entryTf || base;
       layers = {
         macroPrimaryTf: m.macroPrimaryTf || '4h',
         macroSecondaryTf: m.macroSecondaryTf || '1d',
