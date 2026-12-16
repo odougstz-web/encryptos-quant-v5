@@ -2,6 +2,7 @@
   'use strict';
   root.EncryptosParts = root.EncryptosParts || {};
   root.EncryptosParts.terminalRisk = function (__eqDeps) {
+    const PAPER_TEST_UNLIMITED_ENTRIES = true; // Paper Terminal test mode: no daily entry-count cap.
 
     function finitePaper(values, fallback) {
       for (const value of values) {
@@ -322,7 +323,7 @@
         dailyPnlPct: dailyPnlPct,
         dailyStartEquity: dailyStartEquity,
         tradesToday: tradesToday,
-        maxTradesPerDay: finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3),
+        maxTradesPerDay: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3),
         consecutiveLosses: consecutiveLosses,
         pauseUntilTs: pauseUntilTs,
         maxConsecutiveLosses: finitePaper([risk.maxConsecutiveLosses], 2),
@@ -348,7 +349,7 @@
       if (ddPct <= -(__eqDeps.state.risk.maxDailyDrawdown * 100)) {
         return { ok: false, reason: 'DISJUNTOR DIÁRIO DA CONTA (-1,5%) ATIVADO!' };
       }
-      if (account.tradesToday >= account.maxTradesPerDay) {
+      if (account.maxTradesPerDay > 0 && account.tradesToday >= account.maxTradesPerDay) {
         return { ok: false, reason: 'LIMITE DE OPERAÇÕES DA CONTA ATINGIDO!' };
       }
       if (account.consecutiveLosses >= account.maxConsecutiveLosses && account.pauseUntilTs > Date.now()) {
@@ -515,7 +516,7 @@
       ddEl.textContent = guard.ok ? 'LIBERADO' : guard.reason;
       ddEl.className = 'text-xs sm:text-sm font-bold mt-1 ' + (guard.ok ? 'sem-good' : 'sem-bad');
       document.getElementById('riskTradesCountDisplay').textContent =
-        account.tradesToday + ' / ' + account.maxTradesPerDay;
+        account.tradesToday + ' / ' + (account.maxTradesPerDay > 0 ? account.maxTradesPerDay : 'Ilimitado');
       document.getElementById('riskConsecLossDisplay').textContent =
         'Stops seguidos: ' + account.consecutiveLosses + ' / ' + account.maxConsecutiveLosses;
 
