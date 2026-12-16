@@ -345,21 +345,22 @@ function mergeRuntimeConfig(cloudCfg) {
   return m;
 }
 
-function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
+function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, effectiveConfig) {
   const name = String(engine || '').trim();
   if (!['telegramCloud', 'system1'].includes(name)) return null;
   const source = cloudCfg && typeof cloudCfg === 'object' ? cloudCfg : {};
   const revision = String(source.configRevision || '');
-  const control = EngineControlConfig.fromLegacy(source);
+  const effective = effectiveConfig && typeof effectiveConfig === 'object' ? effectiveConfig : source;
+  const control = EngineControlConfig.fromLegacy(effective);
   const risk = control.risk || {};
   const strategy = control.strategy || {};
   const mtf = control.mtf || {};
   const configSnapshot = name === 'system1'
     ? {
         consumerSettings: 'System1Reference.evaluateSuperFunnel',
-        enabledBots: Object.keys(source.enabledBots && typeof source.enabledBots === 'object' ? source.enabledBots : {})
-          .filter((botId) => source.enabledBots[botId] === true).sort(),
-        onlyBinanceAlpha: source.onlyBinanceAlpha === true
+        enabledBots: Object.keys(effective.enabledBots && typeof effective.enabledBots === 'object' ? effective.enabledBots : {})
+          .filter((botId) => effective.enabledBots[botId] === true).sort(),
+        onlyBinanceAlpha: effective.onlyBinanceAlpha === true
       }
     : {
         leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
@@ -393,8 +394,8 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
   };
 }
 
-async function publishConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle) {
-  const receipt = buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle);
+async function publishConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, effectiveConfig) {
+  const receipt = buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, effectiveConfig);
   if (!receipt) return null;
   const saved = await fbReq(`engine_config_sync_status/${engine}`, 'PATCH', receipt);
   return saved ? receipt : null;
@@ -2857,7 +2858,8 @@ async function runCloudAlertCycle() {
     cloudCfg,
     configReceivedAt,
     cloudCfg ? (cloudCfg.configRevision ? 'APPLIED' : 'APPLIED_LEGACY') : 'DEFAULTS_NO_REMOTE_CONFIG',
-    cycle
+    cycle,
+    cfg
   );
   if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
     await ensureAlphaRegistryCached(false);
@@ -2866,7 +2868,7 @@ async function runCloudAlertCycle() {
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length) {
-    await publishConfigSyncReceipt('system1', cloudCfg, configReceivedAt, 'WAITING_FOR_MARKET_DATA', cycle);
+    await publishConfigSyncReceipt('system1', cloudCfg, configReceivedAt, 'WAITING_FOR_MARKET_DATA', cycle, cfg);
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
@@ -2900,7 +2902,8 @@ async function runCloudAlertCycle() {
     cloudCfg,
     configReceivedAt,
     system1Pack ? (cloudCfg && cloudCfg.configRevision ? 'APPLIED' : 'APPLIED_LEGACY') : 'ENGINE_UNAVAILABLE',
-    cycle
+    cycle,
+    cfg
   );
 
   const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
