@@ -813,7 +813,7 @@
         const count = (v) => Number.isFinite(Number(v)) ? String(Number(v)) : '0';
         const strategies = Object.entries(diag.byStrategy || {}).sort((a, b) => b[1].evaluated - a[1].evaluated);
         const allRecent = Array.isArray(diag.recent) ? diag.recent : [];
-        const recent = allRecent.slice(0, 8);
+        const recent = allRecent.slice(0, 20);
         const compared = allRecent.filter((item) => item && item.comparison && item.comparison.system1);
         const compareCounts = {
           triggeredCloudVeto: compared.filter((item) => item.comparison.divergence === 'SYSTEM1_TRIGGERED_CLOUD_VETO').length,
