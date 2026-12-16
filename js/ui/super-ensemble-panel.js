@@ -526,6 +526,7 @@
     var btcRegime = resolveActiveBtcRegime(coinsMap), btcObj = coinsMap.BTCUSDT || {};
 
     var c3Map = lsGet(LS_C3_KEY, {}) || {};
+    if (Array.isArray(opts.c3Symbols)) opts.c3Symbols.forEach(function (s) { var sym = normSym(s); if (sym) c3Map[sym] = c3Map[sym] || { addedAt: Date.now(), source: 'cloud-c3' }; });
     if (root && root.EncryptosCuradoriaC1C3 && typeof root.EncryptosCuradoriaC1C3.getC3Symbols === 'function') {
       try { root.EncryptosCuradoriaC1C3.getC3Symbols().forEach(function (s) { c3Map[s] = c3Map[s] || { addedAt: Date.now() }; }); } catch (_) {}
     }
