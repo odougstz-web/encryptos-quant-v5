@@ -54,7 +54,7 @@
       minScoreShort: 74,
       minOiTrend: 2.0,
       minTakerRatio: 1.15,
-      minBacktestTrades: 12,
+      minBacktestTrades: 20,
       mlMinProb: 46,
       requireOosPositive: true
     }
