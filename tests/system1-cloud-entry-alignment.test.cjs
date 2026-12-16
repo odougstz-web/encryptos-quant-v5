@@ -59,6 +59,15 @@ test('Cloud can call the exact System 1 funnel on the collector standardized sna
   const seed = result.top5Seed.find((x) => x.symbol === 'ALPHAZUSDT');
   assert.equal(seed.bucket, 'E1_WAVE_START');
   assert.equal(seed.bucketState, 'TRIGGERED');
+
+  const resetContext = System1.evaluateSuperFunnel(coins, {
+    enabledBots: { G1: true, G2: true, G3: true, G4: true, G5: true, G6: true, G7: true, G8: true },
+    onlyBinanceAlpha: false,
+    c3Symbols: ['ALPHAZUSDT'],
+    btcRegime: { code: 'RESET_ENTERING', label: 'BTC reset', inAnyReset: true, bots: [{ id: 'G5', allowed: true }] },
+    alphaRegistry: { loaded: true, perpOnlySyms: { ALPHAZUSDT: true }, alphaSubTypeSyms: {}, onboardMap: {}, officialBases: {} }
+  });
+  assert.equal(resetContext.top5Seed.find((x) => x.symbol === 'ALPHAZUSDT')?.subBotId, 'G5');
 });
 
 test('System 1 seeds enter the Cloud audit queue first without overriding an existing Cloud side', () => {
@@ -128,6 +137,9 @@ test('System 1 candidate reference is additive and does not alter collector or s
 
   assert.match(cloud, /require\('\.\.\/js\/ui\/super-ensemble-panel\.js'\)/);
   assert.match(cloud, /System1Reference\.evaluateSuperFunnel\(stdCoins/);
+  assert.match(cloud, /btcRegime,/);
+  assert.match(cloud, /alphaRegistry: \{/);
+  assert.match(cloud, /perpOnlySyms: setToFlags\(ALPHA_REGISTRY\.perpOnlySyms\)/);
   assert.match(cloud, /mergeSystem1ReferenceCandidates\(cloudShortlistPack, system1Pack, cfg, stdCoins\)/);
   assert.match(cloud, /system1ReferenceStatus/);
   assert.match(cloud, /system1ReferenceBySym/);
