@@ -546,3 +546,6 @@ jobs:
             process.exit(1);
           });
           EOF
+
+      - name: Testar regras de recuperação 24/7
+        run: node --test tests/cloud-24x7-watchdog.test.cjs
