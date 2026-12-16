@@ -48,7 +48,7 @@ const MAX_RUN_MINUTES = Math.max(5, Number(process.env.MAX_RUN_MINUTES || 236));
 const ROUNDTRIP_COST = 0.0015;      // 0,10% Taker ida/volta + 0,05% slippage
 const ROUNDTRIP_COST_PCT = 0.15;
 const BE_LOCK_OFFSET = 0.0018;      // +0,18% cobre os 0,15% de taxas + 0,03% líquido
-const PAPER_TEST_UNLIMITED_ENTRIES = true; // Paper/Telegram testing only; does not submit broker orders.
+const PAPER_TEST_UNLIMITED_ENTRIES = false;
 
 const NO_SURF_SYMBOLS = new Set([
   'BTCUSDT', 'ETHUSDT', 'XAUTUSDT', 'PAXGUSDT', 'USDCUSDT', 'FDUSDUSDT',
@@ -113,9 +113,9 @@ const ENV_DEFAULTS = {
   beAtrMult: Math.max(0.6, Math.min(2.0, Number(process.env.TG_BE_ATR_MULT || 0.95))),
   maxHoldHours: Math.max(24, Math.min(168, Number(process.env.TG_MAX_HOLD_HOURS || 72))),
   autoTightenVacuum: String(process.env.TG_AUTO_TIGHTEN_VACUUM || 'true').toLowerCase() !== 'false',
-  maxOpenPositions: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(1, Number(process.env.TG_MAX_OPEN || 6)),
-  maxOpenLong: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(1, Number(process.env.TG_MAX_OPEN_LONG || 4)),
-  maxOpenShort: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(0, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
+  maxOpenPositions: Math.max(0, Number(process.env.TG_MAX_OPEN || 6)),
+  maxOpenLong: Math.max(0, Number(process.env.TG_MAX_OPEN_LONG || 4)),
+  maxOpenShort: Math.max(0, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
   cooldownMin: Math.max(10, Number(process.env.TG_COOLDOWN_MIN || 45)),
   beReentryCooldownMin: Math.max(3, Number(process.env.TG_BE_REENTRY_MIN || 5)),
   mlEnabled: String(process.env.TG_ML_ENABLED || 'true').toLowerCase() !== 'false',
