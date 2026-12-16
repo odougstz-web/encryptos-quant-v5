@@ -35,7 +35,12 @@ test('Backtest reports failed symbols and preserves the reason instead of swallo
 test('new Backtest runs clear stale KPI and result output before requesting new history', () => {
   const runner = read('js/strategy/backtest-runner.js');
   const kpis = read('js/ui/backtest-results-1.js');
-  assert.match(runner, /STATE\.results = \[\];[\s\S]{0,300}renderBatchKpis\(\);[\s\S]{0,160}renderResultsViews\(\);/);
+  const resetAt = runner.indexOf('STATE.results = [];');
+  const kpiRefreshAt = runner.indexOf('renderBatchKpis();', resetAt);
+  const curveRefreshAt = runner.indexOf('renderEquityCurveCanvas();', kpiRefreshAt);
+  const resultsRefreshAt = runner.indexOf('renderResultsViews();', curveRefreshAt);
+  assert.ok(resetAt >= 0 && kpiRefreshAt > resetAt && curveRefreshAt > kpiRefreshAt && resultsRefreshAt > curveRefreshAt,
+    'the new run must clear the account KPIs, curve and results list after resetting the result state');
   assert.match(kpis, /if \(!list\.length\) \{[\s\S]{0,1400}kpi-net-sum/);
   assert.match(kpis, /0 moedas analisadas/);
 });
