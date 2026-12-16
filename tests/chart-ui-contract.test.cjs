@@ -1,0 +1,144 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const requiredIds = [
+  "toast-wrap",
+  "ml-workspace-modal",
+  "ml-ws-title",
+  "btn-ml-mine-chart",
+  "btn-ml-train-now",
+  "btn-ml-export-csv",
+  "btn-ml-export-json",
+  "btn-close-ml-ws",
+  "ml-ws-body",
+  "eassets-paste-modal",
+  "btn-close-eassets-modal",
+  "eassets-paste-input",
+  "btn-apply-eassets-json",
+  "sidebar-backdrop",
+  "app-header",
+  "sym-form",
+  "sym-input",
+  "hdr-price",
+  "hdr-chg",
+  "hdr-btc-badge",
+  "hdr-cg-badge",
+  "hdr-engine-badge",
+  "btn-run-ai",
+  "btn-open-ai-chat",
+  "btn-open-ml-tab",
+  "btn-cloud-sync",
+  "btn-auto-pull-tl",
+  "tl-count-badge",
+  "btn-open-eassets-paste",
+  "eassets-count-badge",
+  "btn-toggle-ind-drawer",
+  "btn-zen-mode",
+  "btn-refresh",
+  "btn-toggle-sidebar",
+  "toolbar-row",
+  "tf-bar",
+  "btn-ind-ai",
+  "btn-ind-flip",
+  "btn-ind-wyckoff",
+  "btn-ind-liq",
+  "btn-ind-ema",
+  "btn-ind-flow",
+  "btn-auto-snap",
+  "sel-min-wall",
+  "btn-zoom-in",
+  "btn-zoom-out",
+  "btn-zoom-reset",
+  "eassets-drawer",
+  "btn-toggle-subpanes",
+  "btn-toggle-glue",
+  "btn-toggle-hud",
+  "eassets-toggles-bar",
+  "chart-stage",
+  "tv-ohlc-legend",
+  "leg-sym",
+  "leg-ohlc",
+  "leg-o",
+  "leg-h",
+  "leg-l",
+  "leg-c",
+  "leg-ema",
+  "eassets-chart-hud",
+  "chart-loading-pill",
+  "ai-verdict-pill",
+  "tv-chart-mount",
+  "heatmap-overlay-canvas",
+  "eassets-subpanes-wrap",
+  "flow-panel-wrap",
+  "btn-collapse-flow",
+  "flow-collapse-icon",
+  "flow-diagnosis",
+  "flow-canvas-box",
+  "flow-canvas",
+  "right-sidebar",
+  "btn-expand-sidebar-mobile",
+  "btn-close-sidebar",
+  "side-panel-ai",
+  "side-panel-chat",
+  "side-panel-ml",
+  "side-panel-walls",
+  "side-panel-signals",
+  "side-panel-watchlist",
+  "mobile-bottom-dock"
+];
+
+test('chart page preserves existing DOM IDs and exposes a connection status', () => {
+  const html = read('chart.html');
+  const ids = new Set([...html.matchAll(/\\bid=["']([^"']+)["']/g)].map((match) => match[1]));
+  for (const id of requiredIds) assert.ok(ids.has(id), `Missing existing chart DOM id: ${id}`);
+  assert.ok(ids.has('chart-connection-status'));
+  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\\.0, viewport-fit=cover"/);
+  assert.match(html, /aria-label="Símbolo do ativo"/);
+});
+
+test('chart script stack keeps Lightweight Charts and core data modules in order', () => {
+  const html = read('chart.html');
+  const ordered = [
+    'lightweight-charts@4.2.0',
+    './js/core/cloud-sync.js',
+    './js/ui/chart-setup.js',
+    './js/market/chart-data.js',
+    './js/market/chart-live.js',
+    './js/ui/chart-events-1.js',
+    './js/ui/chart-events-2.js',
+    './js/ui/chart-app.js'
+  ];
+  let lastIndex = -1;
+  for (const token of ordered) {
+    const index = html.indexOf(token);
+    assert.ok(index > lastIndex, `Missing or reordered chart script: ${token}`);
+    lastIndex = index;
+  }
+});
+
+test('chart visual layer covers mobile, tablet, desktop and reduced motion', () => {
+  const css = read('css/chart.css');
+  assert.match(css, /@media \\(max-width:639px\\)/);
+  assert.match(css, /@media \\(max-width:380px\\)/);
+  assert.match(css, /@media \\(min-width:640px\\) and \\(max-width:1023px\\)/);
+  assert.match(css, /@media \\(min-width:1024px\\)/);
+  assert.match(css, /prefers-reduced-motion:reduce/);
+  assert.match(css, /#mobile-bottom-dock \\.mob-dock-btn/);
+  assert.match(css, /#chart-stage\\.eq-chart-stage/);
+});
+
+test('WebSocket only reports LIVE after a real packet and marks stale data after silence', () => {
+  const live = read('js/market/chart-live.js');
+  assert.match(live, /ws\\.onopen = \\(\\) =>/);
+  assert.match(live, /'connected', 'CONECTADO'/);
+  assert.match(live, /markKlinePacketReceived\\(ws\\)/);
+  assert.match(live, /'live', 'LIVE'/);
+  assert.match(live, /'stale', 'DADOS ANTIGOS'/);
+  assert.match(live, /'offline', 'OFFLINE'/);
+});
