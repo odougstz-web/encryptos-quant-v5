@@ -484,7 +484,7 @@
         entry,
         stop,
         surfPreset: surfLadderMode ? 'FRACTAL_MTF_ROOT_SURF' : surfMode,
-        surfStage: surfLadderMode ? (hitLiq3 ? 4 : (hitLiq2 ? 3 : (hitLiq1 ? 2 : (hitBe ? 1 : 0)))) : null,
+        surfStage: surfLadderMode ? (hitLiq2 ? 3 : (hitLiq1 ? 2 : (hitBe ? 1 : 0))) : null,
         partialStage: surfLadderMode ? (hitLiq2 ? 2 : (hitLiq1 ? 1 : 0)) : null,
         liq1,
         liq2,
