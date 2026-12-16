@@ -197,6 +197,7 @@ async function fetchExchangeMaxLeverageAndMmr(symbol, oiUsd = 0) {
     CONTRACT_SPECS_CACHE.maxLevBySym.get(`${meta.rawBase}USDT`) || 0;
 
   let maxLeverage = direct;
+  const contractLeverageSource = direct > 0 ? 'HYPERLIQUID_INSTRUMENT_METADATA' : 'HEURISTIC_FALLBACK';
   if (maxLeverage <= 0) {
     if (MAJOR_HIGH_LEV_BASES.has(meta.rawBase)) maxLeverage = 100;
     else if (MID_HIGH_LEV_BASES.has(meta.rawBase)) maxLeverage = 50;
@@ -207,7 +208,9 @@ async function fetchExchangeMaxLeverageAndMmr(symbol, oiUsd = 0) {
   const mmrFrac = maxLeverage >= 100 ? 0.004 : (maxLeverage >= 50 ? 0.0065 : (maxLeverage >= 25 ? 0.010 : 0.015));
   return {
     maxLeverage: clamp(Math.round(maxLeverage), 5, 125),
-    mmrFrac
+    mmrFrac,
+    contractLeverageSource,
+    mmrSource: 'LEVERAGE_TIER_ESTIMATE'
   };
 }
 
@@ -822,6 +825,11 @@ async function buildSyntheticLiquidationPools(symbol, refPrice, opts = {}) {
   };
 
   const result = {
+    model: 'OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1',
+    isEstimated: true,
+    mmrFrac: spec.mmrFrac,
+    contractLeverageSource: spec.contractLeverageSource || 'HEURISTIC_FALLBACK',
+    mmrSource: spec.mmrSource || 'LEVERAGE_TIER_ESTIMATE',
     maxContractLeverage: spec.maxLeverage,
     shortPoolsAbove: shortPoolsAbove.map(stripGravity),
     longPoolsBelow: longPoolsBelow.map(stripGravity),
