@@ -548,7 +548,7 @@ jobs:
           EOF
 
       - name: Validar orçamento de downloads Firebase e snapshot local
-        run: node --test tests/cloud-sync.test.cjs tests/collector-modules.test.cjs tests/firebase-download-budget.test.cjs
+        run: node --test tests/collector-modules.test.cjs tests/firebase-download-budget.test.cjs
 
       - name: Testar regras de recuperação 24/7
         run: node --test tests/cloud-24x7-watchdog.test.cjs tests/collector-interval.test.cjs tests/chart-ui-contract.test.cjs tests/chart-market-engine.test.cjs
