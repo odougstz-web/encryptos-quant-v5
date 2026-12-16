@@ -793,7 +793,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 </div>
 
 <!-- MODAL DE CONTROLE TOTAL DO BOT -->
-<div id="cfgBg" class="cfg-bg">
+<div id="cfgBg" class="cfg-bg" aria-hidden="true">
   <div class="cfg-sh mono" role="dialog" aria-modal="true" aria-labelledby="cfgTitle">
     <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #26213a;padding-bottom:9px;margin-bottom:7px;gap:10px;">
       <div>
@@ -2494,11 +2494,41 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
   // Track edits at the modal boundary so the 14-second cloud refresh cannot replace a draft.
   ['input','change'].forEach(function(eventName){$id('cfgBg').addEventListener(eventName,function(e){if(e.target&&e.target.matches('input,select,textarea'))S.cfgDraftDirty=true;});});
-  var closeCfg=function(){S.cfgDraftDirty=false;$id('cfgBg').classList.remove('open');$id('cFbSec').value='';};
-  var openM=function(){S.cfgDraftDirty=false;renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
+  var closeCfg=function(){
+    S.cfgDraftDirty=false;
+    $id('cfgBg').classList.remove('open');
+    $id('cfgBg').setAttribute('aria-hidden','true');
+    $id('cFbSec').value='';
+  };
+  var openM=function(){
+    var bg=$id('cfgBg');
+    if(!bg)return;
+    S.cfgDraftDirty=false;
+    // Reveal the dialog before rendering fields so a bad/missing config value
+    // cannot make the Config button appear completely unresponsive.
+    bg.classList.add('open');
+    bg.setAttribute('aria-hidden','false');
+    setCfgTab('geral');
+    try{
+      renderCfg();
+      var firstTab=bg.querySelector('[data-cfg-tab="geral"]');
+      if(firstTab)firstTab.focus();
+    }catch(err){
+      console.error('[Desk Config] Falha ao renderizar configurações:',err);
+      var status=$id('fbVerifyLine');
+      if(status){
+        status.textContent='A janela abriu, mas houve uma falha ao carregar alguns campos. Atualize a página e confira o console.';
+        status.style.color='#fbbf24';
+      }
+      showToast('CONFIG ABERTA COM ALERTA','A janela abriu, mas alguns campos falharam ao carregar.','REVISAR',false);
+    }
+  };
   $id('btnCfg').onclick=openM; $id('botAvatar').onclick=openM;
   $id('btnCloseCfg').onclick=closeCfg;
   $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg')closeCfg();};
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape'&&$id('cfgBg').classList.contains('open'))closeCfg();
+  });
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
   $id('btnPauseBot').onclick=function(){toggleBotFromRemoteState();};
   $id('btnSaveCfg').onclick=async function(){
