@@ -119,7 +119,8 @@ test('Desk and Cloud load the same LTB/Median20 technical pack', () => {
   const desk = fs.readFileSync(path.join(__dirname, '..', 'desk.html'), 'utf8');
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
   assert.ok(desk.includes('desk-technical-pack.js'));
-  assert.ok(desk.includes('window.EncryptosDeskTechnicalPack.calcTechPack(candles,tf)'));
+  assert.ok(desk.includes('var api=window.EncryptosDeskTechnicalPack;'));
+  assert.ok(desk.includes('api.calcTechPack(candles,tf)'));
   assert.ok(worker.includes("require('../js/market/desk-technical-pack.js')"));
   assert.ok(worker.includes('DeskTechnicalPack.calcTechPack(item.rows, item.timeframe)'));
   assert.ok(worker.includes('ltbBreakTimeframes'));
