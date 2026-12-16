@@ -521,7 +521,10 @@
   function evaluateSuperFunnel(explicitCoinsMap, customOpts) {
     var coinsMap = explicitCoinsMap || collectUnified500Map();
     var opts = customOpts || {};
-    var enabledBots = opts.enabledBots || state.enabledBots;
+    var sharedControl = root && root.EncryptosEngineControl && typeof root.EncryptosEngineControl.getConfig === 'function'
+      ? root.EncryptosEngineControl.getConfig() : null;
+    var enabledBots = sharedControl?.bots || opts.enabledBots || state.enabledBots;
+    state.enabledBots = Object.assign({}, state.enabledBots, enabledBots);
     var onlyAlpha = typeof opts.onlyBinanceAlpha === 'boolean' ? opts.onlyBinanceAlpha : state.onlyBinanceAlpha;
     var btcRegime = resolveActiveBtcRegime(coinsMap), btcObj = coinsMap.BTCUSDT || {};
 
@@ -1135,6 +1138,10 @@
     var p = auditedItem.plan, alphaTag = auditedItem.isBinanceAlpha ? ' · 🟡ALPHA' : '';
     var control = root && root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null;
     var risk = control && control.risk || {};
+    var runtime = control && control.runtime || {};
+    if (!isManual && (runtime.paused === true || runtime.enabled === false)) {
+      return { ok: false, reason: 'Bot pausado pelo Desk; nenhuma entrada automática foi enviada' };
+    }
     var selectedLev = Number(risk.maxLeverage || 10);
     if (risk.leverageMode !== 'FIXED' && Number(p.leverage) > 0) selectedLev = Math.min(selectedLev, Number(p.leverage));
     var orderPayload = {
@@ -1180,6 +1187,9 @@
 
   function maybeAutoExecutePaper(auditedItem) {
     if (!auditedItem.readyToEnter) return;
+    var sharedControl = root && root.EncryptosEngineControl && root.EncryptosEngineControl.getConfig
+      ? root.EncryptosEngineControl.getConfig() : null;
+    if (sharedControl?.runtime?.paused === true || sharedControl?.runtime?.enabled === false) return;
     if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
     var now = Date.now();
     var history = state.autoExecHistory[auditedItem.symbol] || {};
@@ -1279,7 +1289,9 @@
     }).join('');
 
     var gChipsHtml = SUBBOT_META.map(function (gm) {
-      var userOn = state.enabledBots[gm.id] !== false;
+      var sharedBots = root && root.EncryptosEngineControl && root.EncryptosEngineControl.getConfig
+        ? root.EncryptosEngineControl.getConfig().bots : null;
+      var userOn = (sharedBots || state.enabledBots)[gm.id] !== false;
       var regBot = (rg.bots || []).find(function (b) { return b.id === gm.id; });
       var regAllowed = !regBot || regBot.allowed !== false;
       var activeOk = userOn && regAllowed, dotCol = !userOn ? '#71717a' : (regAllowed ? '#00ff88' : '#ff1e42');
@@ -1442,7 +1454,18 @@
     var bAuto = document.getElementById('eq-se-btn-autoexec'); if (bAuto) bAuto.onclick = function () { state.autoPaperExec = !state.autoPaperExec; savePrefs(); renderSuperPanelDom(); toast(state.autoPaperExec ? '🤖 Auto-Paper LIGADO (só dispara em 🟢 GATILHO ACESO)!' : '🤖 Auto-Paper desligado.', 'ok'); };
     var bClean = document.getElementById('eq-se-btn-cleanmode'); if (bClean) bClean.onclick = function () { state.unifiedCleanMode = !state.unifiedCleanMode; savePrefs(); ['eq-m3-macro-bots-host', 'eq-m4-forca-btc-host', 'eq-m5-curadoria-host'].forEach(function (id) { var el = document.getElementById(id); if (el) el.removeAttribute('data-se-manual-peek'); }); renderSuperPanelDom(); };
     var bRef = document.getElementById('eq-se-btn-refresh'); if (bRef) bRef.onclick = function () { top5AuditCache.clear(); ensureBinanceAlphaRegistryLoaded(true).then(function () { refreshTop5DeepAudit(true); }); };
-    Array.prototype.forEach.call(host.querySelectorAll('[data-se-gbot]'), function (b) { b.onclick = function () { var gid = b.getAttribute('data-se-gbot'); state.enabledBots[gid] = state.enabledBots[gid] === false; savePrefs(); fbJson('telegram_cloud_config/enabledBots', 'PATCH', state.enabledBots); evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }; });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-se-gbot]'), function (b) { b.onclick = function () {
+      var gid = b.getAttribute('data-se-gbot');
+      var api = root && root.EncryptosEngineControl;
+      var currentBots = api && api.getConfig ? Object.assign({}, api.getConfig().bots) : Object.assign({}, state.enabledBots);
+      currentBots[gid] = currentBots[gid] === false;
+      state.enabledBots = currentBots;
+      if (api && api.setConfig) api.setConfig({ bots: currentBots });
+      savePrefs();
+      // PATCH somente dos campos de sub-bots: preserva o estado runtime e os demais parâmetros do Desk.
+      fbJson('telegram_cloud_config', 'PATCH', { enabledBots: currentBots, engineControl: { bots: currentBots }, updatedAt: Date.now() });
+      evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true);
+    }; });
     var pM3 = document.getElementById('eq-se-peek-m3'); if (pM3) pM3.onclick = function () { peekSubModuleHost('eq-m3-macro-bots-host', root.EncryptosBtcRegimeBots && root.EncryptosBtcRegimeBots.refresh); };
     var pM4 = document.getElementById('eq-se-peek-m4'); if (pM4) pM4.onclick = function () { peekSubModuleHost('eq-m4-forca-btc-host', function () { if (root.EncryptosForcaBtcLenses) root.EncryptosForcaBtcLenses.openLens(); }); };
     var pM5 = document.getElementById('eq-se-peek-m5'); if (pM5) pM5.onclick = function () { peekSubModuleHost('eq-m5-curadoria-host', function () { if (root.EncryptosCuradoriaC1C3) root.EncryptosCuradoriaC1C3.openTab(); }); };
@@ -1474,6 +1497,13 @@
     if (root && typeof root.addEventListener === 'function') {
       root.addEventListener('eq94:eassets-data', function () { mountDomHosts(); evaluateSuperFunnel(); refreshTop5DeepAudit(false); });
       root.addEventListener('eq:stages-updated', function () { evaluateSuperFunnel(); refreshTop5DeepAudit(false); });
+      root.addEventListener('eq5:engine-control-changed', function (ev) {
+        var cfg = ev?.detail?.config || (root.EncryptosEngineControl && root.EncryptosEngineControl.getConfig && root.EncryptosEngineControl.getConfig());
+        if (cfg?.bots) state.enabledBots = Object.assign({}, cfg.bots);
+        top5AuditCache.clear();
+        evaluateSuperFunnel();
+        refreshTop5DeepAudit(true);
+      });
     }
     setInterval(function () { if (typeof document !== 'undefined' && !document.hidden && document.getElementById('view-top10')) refreshTop5DeepAudit(false); }, 22000);
   }
