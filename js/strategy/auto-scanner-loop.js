@@ -428,24 +428,61 @@
           const indicativeQty = calcIndicativeQty(plan, equityRef);
 
           this.lastTriggeredMap.set(sym, Date.now());
+          const signalTs = Date.now();
+          const signalId = `RADAR_LOOP_${sym}_${this.cycleCount}_${signalTs}`;
+          const bestStats = opt?.best?.stats || {};
+          const oiCandidate = lastFeat?.oiTrend ?? lastFeat?.oiTrend5m ?? lastFeat?.oiChangePct ?? lastFeat?.oiTrendPct;
+          const oiTrend = oiCandidate === null || oiCandidate === undefined || oiCandidate === ''
+            ? undefined
+            : (Number.isFinite(Number(oiCandidate)) ? Number(oiCandidate) : undefined);
+          const mlCandidate = lv.neural16D?.probability ?? lv.neural16D?.prob ?? lv.neural16D?.winProbability ??
+            lv.realMl?.probability ?? lv.realMl?.prob;
+          const mlProb = mlCandidate === null || mlCandidate === undefined || mlCandidate === ''
+            ? undefined
+            : (Number.isFinite(Number(mlCandidate)) ? Number(mlCandidate) : undefined);
+          const signalMetrics = {
+            rsi: Number.isFinite(Number(lastFeat?.rsi)) ? Number(lastFeat.rsi) : undefined,
+            oiTrend,
+            exp: Number.isFinite(Number(lastFeat?.exp)) ? Number(lastFeat.exp) : undefined,
+            expBtc: Number.isFinite(Number(lastFeat?.expBtc)) ? Number(lastFeat.expBtc) : undefined,
+            tpsJumpRatio: Number.isFinite(Number(lastFeat?.tpsJumpRatio)) ? Number(lastFeat.tpsJumpRatio) : undefined,
+            distFromBaseAtr: Number.isFinite(Number(lastFeat?.distFromBaseAtr)) ? Number(lastFeat.distFromBaseAtr) : undefined,
+            rangeLvl: Number.isFinite(Number(lastFeat?.rangeLvl)) ? Number(lastFeat.rangeLvl) : undefined
+          };
+          const signalStats = {
+            totalExec: Number(bestStats.totalExec) || 0,
+            winRate: Number.isFinite(Number(bestStats.winRate)) ? Number(bestStats.winRate) : undefined,
+            oosNetPct: Number.isFinite(Number(bestStats.oosNetPct)) ? Number(bestStats.oosNetPct) : undefined,
+            netReturnPct: Number.isFinite(Number(bestStats.netReturnPct)) ? Number(bestStats.netReturnPct) : undefined
+          };
           const hit = {
-            id: `${sym}_${Date.now()}`,
+            id: signalId,
+            signalId,
+            sourcePipeline: 'RADAR_AUTO_LOOP',
             cycleNumber: this.cycleCount,
+            signalTs,
             symbol: sym,
             tf: coinTf,
             learnedProfileUsed: Boolean(learnedProf),
             learnedConfidence: learnedProf?.confidence || null,
             signatureMatched: sigAlign.matched,
             score: effectiveScore,
+            scoreRaw: Number(lv?.scoreLong) || 0,
+            scoreThreshold: Number(this.cfg.minScoreAPlus) || 74,
             isAPlus: Boolean(lv.isAPlus || sigAlign.matched),
             directTrigger: Boolean(lv.directTrigger),
+            neuralVerdict: lv.neural16D?.verdict || null,
+            mlProb,
+            oiTrend,
+            stats: signalStats,
+            signalMetrics,
             exhaustionWindowBars: this.exhaustionWindowBars,
             strategyName: lv.strategyName,
             reasons: [...(lv.reasons || []), ...(sigAlign.details || [])],
             plan,
             indicativeQty,
             formattedSummary: '',
-            ts: Date.now()
+            ts: signalTs
           };
           hit.formattedSummary = formatHitSummaryLine(hit);
 
