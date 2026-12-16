@@ -467,6 +467,29 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 }
 /* ===== END PREMIUM DESIGN SYSTEM ===== */
 
+
+/* ===== CONFIGURATION CENTER • DESK SAFETY ===== */
+.cfg-nav{position:sticky;top:-1px;z-index:5;display:flex;gap:5px;overflow-x:auto;padding:7px 0;background:#0d0b18;border-bottom:1px solid #26213a;scrollbar-width:thin}
+.cfg-tab{flex:0 0 auto;min-height:32px;padding:0 10px;border:1px solid #29243d;border-radius:8px;background:#100e1d;color:#a5aec2;font:800 9px 'JetBrains Mono',monospace;cursor:pointer;white-space:nowrap}
+.cfg-tab.active{background:rgba(168,139,250,.16);border-color:#a78bfa;color:#f3e8ff;box-shadow:inset 0 0 0 1px rgba(168,139,250,.12)}
+.cfg-pane{display:none;padding:11px 0 4px}
+.cfg-pane.active{display:block;animation:cfgPaneIn .16s ease-out}
+@keyframes cfgPaneIn{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+.cfg-pane-intro{margin:0 0 10px;padding:9px 10px;border:1px solid rgba(148,163,184,.15);border-radius:9px;background:rgba(255,255,255,.025);color:#a5aec2;font-size:9px;line-height:1.5}
+.cfg-card{margin:0 0 9px;padding:10px;border:1px solid rgba(148,163,184,.15);border-radius:10px;background:rgba(255,255,255,.025)}
+.cfg-card-title{display:block;margin:0 0 8px;color:#e9d5ff;font-size:9px;font-weight:900;letter-spacing:.07em;text-transform:uppercase}
+.cfg-note{margin-top:7px;color:#94a3b8;font-size:8.5px;line-height:1.5}
+.cfg-note.warning{color:#fbbf24}
+.cfg-actions{position:sticky;bottom:-1px;z-index:4;padding:9px 0 1px;background:linear-gradient(180deg,rgba(13,11,24,0),#0d0b18 24%)}
+.cfg-state{display:inline-flex;align-items:center;padding:3px 7px;border:1px solid rgba(0,255,136,.35);border-radius:99px;background:rgba(0,255,136,.09);color:#86efac;font-size:8px;font-weight:900}
+.cfg-state.paused{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.1);color:#fcd34d}
+.run-mode-pill{display:inline-flex;align-items:center;padding:1px 6px;border:1px solid rgba(56,189,248,.35);border-radius:99px;background:rgba(56,189,248,.09);color:#7dd3fc;font-size:8px;font-weight:900;white-space:nowrap}
+.run-mode-pill.demo{border-color:rgba(245,158,11,.5);background:rgba(245,158,11,.11);color:#fcd34d}
+.eq-label{margin-bottom:2px;color:var(--tx2);font-size:7.5px;font-weight:900;letter-spacing:.1em}
+.eq-caption{margin-top:3px;max-width:190px;color:#8791a6;font-size:7px;line-height:1.35}
+@media(max-width:600px){.cfg-sh{max-height:93dvh}.cfg-tab{min-height:36px;padding:0 11px}.cfg-pane{padding-top:9px}.cfg-actions{padding-top:8px}.eq-caption{max-width:150px;font-size:6.5px}}
+@media(prefers-reduced-motion:reduce){.cfg-pane.active{animation:none}}
+
 </style>
 </head>
 <body class="mode-cockpit">
@@ -492,6 +515,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <span class="live-b"><span class="live-d"></span><span id="liveClk">SESSÃO 00:00</span></span>
           <span id="marketConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> MERCADO · CONECTANDO</span>
           <span id="cloudConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> CLOUD · CONECTANDO</span>
+          <span id="runModePill" class="run-mode-pill" role="status" aria-live="polite">NUVEM · MONITORAMENTO</span>
           <span id="btcMacroPill" style="color:#38bdf8;font-weight:700;">BTC Mestre: sync...</span>
           <span>·</span><span id="wlHdrTxt">0W / 0L</span>
         </div>
@@ -506,8 +530,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       </div>
     </div>
     <div class="eq-r mono">
-      <div id="bigBal" class="eq-big">$50.00</div>
+      <div class="eq-label mono">EQUITY MODELO</div>
+      <div id="bigBal" class="eq-big" title="Estimativa baseada na banca de referência e no histórico virtual/monitorado; não representa saldo confirmado de corretora.">$50.00</div>
       <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">1.0x</span><span id="gainPill" class="gpill">+$0.00</span></div>
+      <div class="eq-caption mono">Banca ref. + ROE monitorado · não é saldo da corretora</div>
     </div>
   </header>
 
@@ -628,58 +654,138 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
 <!-- MODAL DE CONTROLE TOTAL DO BOT -->
 <div id="cfgBg" class="cfg-bg">
-  <div class="cfg-sh mono">
-    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #26213a;padding-bottom:8px;margin-bottom:9px;">
+  <div class="cfg-sh mono" role="dialog" aria-modal="true" aria-labelledby="cfgTitle">
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #26213a;padding-bottom:9px;margin-bottom:7px;gap:10px;">
       <div>
-        <strong style="font-size:13px;color:#fff;">🎛️ Controle Total do Bot Telegram &amp; Filtro Raiz</strong>
-        <div id="fbVerifyLine" style="font-size:9.5px;color:var(--grn);">Sincronizado com /encryptos_v5/telegram_cloud_config</div>
+        <strong id="cfgTitle" style="font-size:13px;color:#fff;">🎛️ Central de Controle ENCRYPTOS</strong>
+        <div id="fbVerifyLine" role="status" aria-live="polite" style="font-size:9.5px;color:var(--grn);margin-top:3px;">Sincronização Firebase · aguardando estado</div>
       </div>
-      <button id="btnCloseCfg" type="button" class="chip" style="height:26px;padding:0 9px;font-size:11px;">✕</button>
+      <button id="btnCloseCfg" type="button" class="chip" style="height:28px;padding:0 10px;font-size:11px;" aria-label="Fechar configurações">✕</button>
     </div>
 
-    <div style="display:flex;gap:5px;margin-bottom:9px;flex-wrap:wrap;">
-      <form id="symForm" style="display:flex;gap:5px;flex:1;min-width:170px;">
-        <input id="symInp" type="text" class="c-inp" placeholder="Analisar altcoin (ex: SUI, PEPE, INJ)..." style="text-transform:uppercase;" />
-        <button type="submit" class="chip grn" style="height:32px;padding:0 11px;font-size:10.5px;">Abrir</button>
-      </form>
-      <button id="btnPauseBot" type="button" class="chip amb" style="height:32px;padding:0 10px;font-size:10.5px;">⏸ Pausar Bot</button>
-      <button id="btnTheme" type="button" class="chip" style="height:32px;padding:0 9px;font-size:10.5px;">🎨 Tema</button>
-    </div>
+    <nav class="cfg-nav" aria-label="Categorias de configuração">
+      <button type="button" class="cfg-tab active" data-cfg-tab="geral" aria-selected="true">01 · GERAL</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="risco" aria-selected="false">02 · RISCO</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="estrategias" aria-selected="false">03 · ESTRATÉGIAS</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="bots" aria-selected="false">04 · BOTS</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="posicoes" aria-selected="false">05 · POSIÇÕES</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="firebase" aria-selected="false">06 · FIREBASE</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="telegram" aria-selected="false">07 · TELEGRAM</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="visual" aria-selected="false">08 · VISUAL</button>
+    </nav>
 
-    <div class="c-grid" style="margin-bottom:9px;">
-      <div><label class="c-lbl">Direção do Bot</label><select id="cSide" class="c-inp"><option value="BOTH">⚡ BOTH (Long+Short)</option><option value="LONG_ONLY">🚀 Só LONG (Surf Raiz)</option><option value="SHORT_ONLY">🔻 Só SHORT (Flush)</option></select></div>
-      <div><label class="c-lbl">Timeframe Gatilho</label><select id="cTf" class="c-inp"><option value="5m">5m (Ignição F3/F4)</option><option value="15m" selected>15m (Sniper Raiz)</option><option value="1h">1H (Swing EMA 46)</option></select></div>
-      <div><label class="c-lbl">Fase Mínima (Módulo 1)</label><select id="cPhase" class="c-inp"><option value="F2">≥ F2 (Acumulação 15m)</option><option value="F3" selected>≥ F3 (Ignição 5m / Raiz)</option><option value="F4">F4 (Rompimento 6v + Vol)</option><option value="ANY">Qualquer (Veta Esticada)</option></select></div>
-      <div><label class="c-lbl">Dist. Máx da EMA 29 (%)</label><input id="cMaxDistEma" type="number" step="0.5" min="1.0" max="12.0" value="3.5" class="c-inp" title="Veta moedas que já arrancaram longe da EMA 29" /></div>
-      <div><label class="c-lbl">Alavancagem (x) / Banca ($)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /><input id="cBank" type="number" min="10" value="50" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Score Mín (Long / Short)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cScL" type="number" value="70" class="c-inp" /><input id="cScS" type="number" value="74" class="c-inp" /></div></div>
-      <div><label class="c-lbl">OI Trend Mín / Taker Mín</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Stop Máx (%) / 0x0 (+ROE%)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cStp" type="number" step="0.2" value="3.0" class="c-inp" /><input id="cBe" type="number" value="8" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Parcial (% Lote / +ROE%)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cPrtP" type="number" value="25" class="c-inp" /><input id="cPrtR" type="number" value="20" class="c-inp" /></div></div>
-      <div><label class="c-lbl">Máx Abertas / Reentrada 0x0(m)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"><input id="cMaxO" type="number" value="6" class="c-inp" /><input id="cBeCd" type="number" value="15" class="c-inp" /></div></div>
-    </div>
+    <section class="cfg-pane active" data-cfg-pane="geral">
+      <div class="cfg-pane-intro">Parâmetros gerais do terminal e ativo em análise. Os campos mantêm os contratos existentes com o motor de estratégias.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Ativo em análise</span>
+        <form id="symForm" style="display:flex;gap:6px;align-items:center;">
+          <input id="symInp" type="text" class="c-inp" placeholder="Analisar altcoin (ex.: SUI, PEPE, INJ)..." style="text-transform:uppercase;min-width:0;" />
+          <button type="submit" class="chip grn" style="height:34px;padding:0 12px;font-size:10px;flex-shrink:0;">Abrir</button>
+        </form>
+      </div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Direção e contexto de operação</span>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cSide">Direção do Bot</label><select id="cSide" class="c-inp"><option value="BOTH">⚡ BOTH (Long+Short)</option><option value="LONG_ONLY">🚀 Só LONG (Surf Raiz)</option><option value="SHORT_ONLY">🔻 Só SHORT (Flush)</option></select></div>
+          <div><label class="c-lbl" for="cTf">Timeframe Gatilho</label><select id="cTf" class="c-inp"><option value="5m">5m (Ignição F3/F4)</option><option value="15m" selected>15m (Sniper Raiz)</option><option value="1h">1H (Swing EMA 46)</option></select></div>
+          <div><label class="c-lbl" for="cPhase">Fase Mínima (Módulo 1)</label><select id="cPhase" class="c-inp"><option value="F2">≥ F2 (Acumulação 15m)</option><option value="F3" selected>≥ F3 (Ignição 5m / Raiz)</option><option value="F4">F4 (Rompimento 6v + Vol)</option><option value="ANY">Qualquer (Veta Esticada)</option></select></div>
+          <div><label class="c-lbl" for="cMaxDistEma">Dist. Máx da EMA 29 (%)</label><input id="cMaxDistEma" type="number" step="0.5" min="1.0" max="12.0" value="3.5" class="c-inp" title="Veta moedas que já arrancaram longe da EMA 29" /></div>
+        </div>
+      </div>
+    </section>
 
-    <div class="c-grid" style="font-size:10px;margin-bottom:9px;">
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cOnlyAlts" type="checkbox" checked /><span>🚫 Vetar BTC/ETH/Esticadas</span></label>
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cReqLtb" type="checkbox" /><span>📐 Exigir LTB Rompida</span></label>
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cReqMed" type="checkbox" checked /><span>┄ Exigir Mediana 20</span></label>
-      <label style="display:flex;align-items:center;gap:5px;background:#07060d;padding:6px;border-radius:7px;border:1px solid #241f38;cursor:pointer;"><input id="cReqOos" type="checkbox" checked /><span>🧪 Walk-Forward OOS &gt; 0%</span></label>
-    </div>
+    <section class="cfg-pane" data-cfg-pane="risco">
+      <div class="cfg-pane-intro">Limites e parâmetros de risco atualmente suportados pelo Desk. Alterar estes campos não modifica a lógica interna dos motores.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Banca de referência e exposição</span>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cLev">Alavancagem (x)</label><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBank">Banca de referência ($)</label><input id="cBank" type="number" min="10" value="50" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cScL">Score mínimo LONG</label><input id="cScL" type="number" value="70" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cScS">Score mínimo SHORT</label><input id="cScS" type="number" value="74" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cOi">OI Trend mínimo</label><input id="cOi" type="number" step="0.5" value="2.0" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cTak">Taker mínimo</label><input id="cTak" type="number" step="0.05" value="1.15" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cStp">Stop máximo (%)</label><input id="cStp" type="number" step="0.2" value="3.0" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBe">Breakeven trigger (ROE%)</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cPrtP">Parcial (% do lote)</label><input id="cPrtP" type="number" value="25" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cPrtR">Gatilho parcial (ROE%)</label><input id="cPrtR" type="number" value="20" class="c-inp" /></div>
+        </div>
+        <div class="cfg-note">A equity exibida no cabeçalho é um modelo interno baseado na banca de referência e no histórico acompanhado; não é leitura autenticada do saldo da corretora.</div>
+      </div>
+    </section>
 
-    <div style="margin-bottom:9px;">
-      <label class="c-lbl">Firebase Auth Secret (opcional — só preencha se der erro 401 ao salvar)</label>
-      <input id="cFbSec" type="password" class="c-inp" placeholder="Deixe vazio se o Firebase já aceitar escrita..." />
-    </div>
+    <section class="cfg-pane" data-cfg-pane="estrategias">
+      <div class="cfg-pane-intro">Filtros já existentes no Desk. Nenhum critério novo de entrada, saída ou pontuação é criado por esta interface.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Filtros de estratégia</span>
+        <div class="c-grid" style="font-size:10px;">
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cOnlyAlts" type="checkbox" checked /><span>🚫 Vetar BTC/ETH/Esticadas</span></label>
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqLtb" type="checkbox" /><span>📐 Exigir LTB Rompida</span></label>
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqMed" type="checkbox" checked /><span>┄ Exigir Mediana 20</span></label>
+          <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqOos" type="checkbox" checked /><span>🧪 Walk-Forward OOS &gt; 0%</span></label>
+        </div>
+      </div>
+    </section>
 
-    <div style="margin-bottom:9px;"><span class="c-lbl">Sub-Bots Ativos (G1 ➔ G8)</span><div id="cBots" style="display:flex;flex-wrap:wrap;gap:4px;"></div></div>
+    <section class="cfg-pane" data-cfg-pane="bots">
+      <div class="cfg-pane-intro">Ative ou desative os sub-bots G1 a G8. Um bloqueio do regime BTC continua soberano sobre a preferência local.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Sub-Bots G1 → G8</span>
+        <div id="cBots" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        <div class="cfg-note">Os estados representam habilitação/configuração. Não significam que todos os agentes estejam aprovados para operar neste instante.</div>
+      </div>
+    </section>
 
-    <button id="btnSaveCfg" type="button" style="width:100%;height:38px;border-radius:9px;border:0;background:#00ff88;color:#050506;font-weight:900;font-size:12px;cursor:pointer;margin-bottom:10px;">
-      💾 Salvar configurações (sem alterar o estado do Bot)
-    </button>
+    <section class="cfg-pane" data-cfg-pane="posicoes">
+      <div class="cfg-pane-intro">A área abaixo lista posições virtuais acompanhadas pelo worker na nuvem. As ações removem esse acompanhamento e registram o resultado virtual; não enviam ordens de fechamento à corretora.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Limites de acompanhamento</span>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cMaxO">Máximo de posições acompanhadas</label><input id="cMaxO" type="number" value="6" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada (min)</label><input id="cBeCd" type="number" value="15" class="c-inp" /></div>
+        </div>
+      </div>
+      <div class="cfg-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><strong class="cfg-card-title" style="margin:0;">🌊 Acompanhamentos abertos na nuvem</strong><button id="btnCloseAll" type="button" class="chip" title="Remove todos os acompanhamentos virtuais; não fecha posições na corretora." style="border-color:var(--red);color:#ff8fa3;">Limpar monitoramento</button></div>
+        <div class="cfg-note">Confirme antes de limpar. A ação afeta somente o livro virtual watching usado pelo worker de alertas e aprendizado.</div>
+        <div id="cOpenList" style="display:flex;flex-direction:column;gap:5px;font-size:10px;margin-top:8px;"></div>
+      </div>
+    </section>
 
-    <div style="border-top:1px solid #26213a;padding-top:8px;display:flex;flex-direction:column;gap:6px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;"><strong style="font-size:10.5px;color:#fff;">🌊 Posições Abertas na Nuvem</strong><button id="btnCloseAll" type="button" class="chip" style="border-color:var(--red);color:#ff8fa3;">✕ Fechar Todas</button></div>
-      <div id="cOpenList" style="display:flex;flex-direction:column;gap:4px;font-size:10px;"></div>
+    <section class="cfg-pane" data-cfg-pane="firebase">
+      <div class="cfg-pane-intro">Conectividade e credenciais do Firebase. O estado de conexão exibido no cabeçalho vem das respostas reais de leitura do terminal.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Autenticação opcional</span>
+        <label class="c-lbl" for="cFbSec">Firebase Auth Secret</label>
+        <input id="cFbSec" type="password" autocomplete="new-password" class="c-inp" placeholder="Deixe em branco para manter o valor atual" />
+        <div class="cfg-note warning">Por segurança, o segredo salvo não é preenchido nem exibido aqui. Este campo mantém compatibilidade com o armazenamento local legado do navegador; para produção, prefira mover a autenticação para um serviço no servidor.</div>
+      </div>
+    </section>
+
+    <section class="cfg-pane" data-cfg-pane="telegram">
+      <div class="cfg-pane-intro">Este controle altera o estado operacional do roteador de alertas no Firebase. Não equivale a execução autenticada de ordens em uma corretora.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Estado do Bot Telegram</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span id="cfgBotState" class="cfg-state">AGUARDANDO ESTADO REMOTO</span>
+          <button id="btnPauseBot" type="button" class="chip amb" style="height:34px;padding:0 12px;font-size:10px;">⏸ Pausar Bot</button>
+        </div>
+        <div class="cfg-note">O botão no cabeçalho e este controle usam a confirmação de estado remoto antes de alternar entre ativo e pausado. Salvar preferências não altera esse estado.</div>
+      </div>
+    </section>
+
+    <section class="cfg-pane" data-cfg-pane="visual">
+      <div class="cfg-pane-intro">Preferências de apresentação não alteram sinais, filtros, risco ou configurações operacionais.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Aparência</span>
+        <button id="btnTheme" type="button" class="chip" style="height:34px;padding:0 12px;font-size:10px;">🎨 Alternar tema Carbon</button>
+        <div class="cfg-note">Os atalhos JARVIS, 1-Tela/Scroll e Nuvem/DEMO continuam disponíveis no cabeçalho do Desk.</div>
+      </div>
+    </section>
+
+    <div class="cfg-actions">
+      <button id="btnSaveCfg" type="button" style="width:100%;height:40px;border-radius:9px;border:0;background:#00ff88;color:#050506;font-weight:900;font-size:12px;cursor:pointer;">💾 Salvar preferências</button>
+      <div class="cfg-note" style="text-align:center;">Salvar preferências não liga, pausa ou reativa o Bot.</div>
     </div>
   </div>
 </div>
