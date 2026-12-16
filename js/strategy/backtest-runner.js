@@ -76,15 +76,61 @@ function pickBestMatchingStrategy(optRes, features, ctx) {
       return { ...optRes, best: chosen, liveStatus };
     }
 
-async function evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod, savedDna) {
-      const engine = window.EncryptosBacktestEngine;
-      let klRaw = sym === 'BTCUSDT' && btcRaw
-        ? btcRaw
-        : await (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${__eqDeps.STATE.tf}&limit=${__eqDeps.STATE.limit}`);
-      if (!Array.isArray(klRaw) || klRaw.length < 35) {
-        klRaw = await (0, __eqDeps.fetchJson)(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${__eqDeps.STATE.tf}&limit=${__eqDeps.STATE.limit}`);
+async function fetchKlinesWithFallback(sym, tf, limit) {
+      const clean = (0, __eqDeps.normSym)(sym);
+      const multMatch = clean.match(/^(1000000|1000)([A-Z0-9]+)(USDT|USDC)$/);
+      const spotSymbol = multMatch ? (multMatch[2] + multMatch[3]) : clean;
+      const scale = multMatch ? Number(multMatch[1]) : 1;
+      const endpoints = [
+        {
+          url: `https://fapi.binance.com/fapi/v1/klines?symbol=${clean}&interval=${tf}&limit=${limit}`,
+          source: 'Binance USD-M Futures',
+          scale: 1
+        },
+        {
+          url: `https://api.binance.com/api/v3/klines?symbol=${spotSymbol}&interval=${tf}&limit=${limit}`,
+          source: 'Binance Spot (fallback)',
+          scale: scale
+        },
+        {
+          url: `https://data-api.binance.vision/api/v3/klines?symbol=${spotSymbol}&interval=${tf}&limit=${limit}`,
+          source: 'Binance Vision (fallback)',
+          scale: scale
+        }
+      ];
+      const failures = [];
+      for (const endpoint of endpoints) {
+        const raw = await (0, __eqDeps.fetchJson)(endpoint.url);
+        if (!Array.isArray(raw) || raw.length < 35) {
+          failures.push(endpoint.source + ': sem histórico suficiente');
+          continue;
+        }
+        let rows = raw;
+        if (endpoint.scale !== 1) {
+          rows = raw.map((row) => {
+            if (!Array.isArray(row)) return row;
+            const scaled = row.slice();
+            for (let i = 1; i <= 4; i++) {
+              const value = Number(scaled[i]);
+              if (Number.isFinite(value)) scaled[i] = String(value * endpoint.scale);
+            }
+            return scaled;
+          });
+        }
+        return { raw: rows, source: endpoint.source, reason: '' };
       }
-      if (!Array.isArray(klRaw) || klRaw.length < 35) return null;
+      return { raw: null, source: '', reason: failures.join(' · ') || 'Nenhuma fonte respondeu.' };
+    }
+
+    async function evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod, savedDna, btcDataSource) {
+      const engine = window.EncryptosBacktestEngine;
+      const marketData = sym === 'BTCUSDT' && Array.isArray(btcRaw) && btcRaw.length >= 35
+        ? { raw: btcRaw, source: btcDataSource || 'BTC referência' }
+        : await fetchKlinesWithFallback(sym, __eqDeps.STATE.tf, __eqDeps.STATE.limit);
+      const klRaw = marketData.raw;
+      if (!Array.isArray(klRaw) || klRaw.length < 35) {
+        throw new Error('Candles indisponíveis (' + (marketData.reason || 'menos de 35 velas') + ')');
+      }
 
       const [oiRaw, lsrRaw] = await Promise.all([
         (0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=250`),
@@ -110,6 +156,7 @@ async function evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod,
         eassetsSnapshot: __eqDeps.STATE.eassetsRawMap[sym] || liveCloudSnap || null,
         timelineRows: __eqDeps.STATE.timelineMap[sym] || (Array.isArray(liveCloudTl) && liveCloudTl.length ? liveCloudTl : null),
         savedDnaSpecs: savedDna,
+        marketDataSource: marketData.source,
         config: {
           leverage: __eqDeps.STATE.leverage,
           stopMode: __eqDeps.STATE.stopMode,
@@ -149,6 +196,7 @@ async function evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod,
         heldHigherLowVsBtc: Boolean(lastFeat?.heldHigherLowVsBtc),
         boxSweepReclaimUp: Boolean(lastFeat?.boxSweepReclaimUp),
         fromCloudFeed: Boolean(opt.features?.dataFeedMeta?.mtf?.fromCloud || liveCloudSnap),
+        marketDataSource: marketData.source,
         best: opt.best, liveStatus: opt.liveStatus, scanner: scanSnap
       };
     }
