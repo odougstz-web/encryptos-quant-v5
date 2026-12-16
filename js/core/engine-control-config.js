@@ -15,6 +15,14 @@
   var DEFAULT_CONFIG = {
     version: VERSION,
     updatedAt: 0,
+    runtime: {
+      paused: false,
+      enabled: true,
+      botActive: true,
+      controlCommandId: '',
+      controlUpdatedAt: 0
+    },
+    bots: { G1: true, G2: true, G3: true, G4: true, G5: true, G6: true, G7: true, G8: true },
     risk: {
       leverageMode: 'ADAPTIVE',
       leverage: 10,
@@ -93,6 +101,22 @@
   function normalize(raw) {
     var c = merge(DEFAULT_CONFIG, raw || {});
     c.version = VERSION;
+    var runtime = c.runtime || {};
+    var paused = typeof runtime.paused === 'boolean'
+      ? runtime.paused
+      : (typeof runtime.botActive === 'boolean'
+        ? !runtime.botActive
+        : (typeof runtime.enabled === 'boolean' ? !runtime.enabled : false));
+    c.runtime = {
+      paused: paused,
+      enabled: !paused,
+      botActive: !paused,
+      controlCommandId: String(runtime.controlCommandId || '').slice(0, 120),
+      controlUpdatedAt: numberIn(runtime.controlUpdatedAt, 0, 0, Number.MAX_SAFE_INTEGER)
+    };
+    var botIds = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'];
+    c.bots = c.bots && typeof c.bots === 'object' ? c.bots : {};
+    botIds.forEach(function (id) { c.bots[id] = c.bots[id] !== false; });
     c.risk.leverageMode = String(c.risk.leverageMode || 'ADAPTIVE').toUpperCase() === 'FIXED' ? 'FIXED' : 'ADAPTIVE';
     c.risk.leverage = numberIn(c.risk.leverage, 10, 1, 50);
     c.risk.maxLeverage = numberIn(c.risk.maxLeverage, c.risk.leverage, 1, 50);
@@ -180,6 +204,17 @@
       minTakerRatio: source.minTakerRatio,
       requireOosPositive: source.requireOosPositive
     });
+    patch.runtime = merge(patch.runtime || {}, {
+      paused: source.paused,
+      enabled: source.enabled,
+      botActive: source.botActive,
+      controlCommandId: source.controlCommand && source.controlCommand.id
+        ? source.controlCommand.id : source.controlCommandId,
+      controlUpdatedAt: source.updatedFromDeskAt || source.updatedAt
+    });
+    if (source.enabledBots && typeof source.enabledBots === 'object') {
+      patch.bots = merge(patch.bots || {}, source.enabledBots);
+    }
     return normalize(patch);
   }
 
@@ -187,6 +222,11 @@
     var c = normalize(raw);
     return {
       engineControl: c,
+      paused: c.runtime.paused,
+      enabled: c.runtime.enabled,
+      botActive: c.runtime.botActive,
+      controlCommandId: c.runtime.controlCommandId,
+      enabledBots: copy(c.bots),
       leverage: c.risk.maxLeverage,
       adaptiveLeverageEnabled: c.risk.leverageMode === 'ADAPTIVE',
       riskPerTradePct: c.risk.riskPerTradePct,
@@ -336,7 +376,7 @@
       var data = await response.json();
       if (!data || typeof data !== 'object') return { ok: false, reason: 'config_ausente' };
       applyRemote(data);
-      return { ok: true, config: getConfig() };
+      return { ok: true, config: getConfig(), remote: copy(data) };
     } catch (error) { return { ok: false, reason: String(error && error.message || error) }; }
   }
 
