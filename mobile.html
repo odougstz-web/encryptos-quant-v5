@@ -948,6 +948,8 @@
         playbooks: [],
         intelMode: 'blackbox',
         intelFilter: 'ALL',
+        decisionsLoadedAt: 0,
+        playbooksLoadedAt: 0,
         wsBtc: null
       };
 
@@ -1293,26 +1295,35 @@
         } catch (_) {}
       }
 
-      async function refreshCloudTelemetry() {
+      async function refreshCloudTelemetry(includeIntel) {
         var cred = getFirebaseCredentials();
+        var loadBlackbox = includeIntel === true && state.intelMode === 'blackbox' &&
+          (!state.decisionsLoadedAt || Date.now() - state.decisionsLoadedAt >= 60000);
+        var loadPlaybooks = includeIntel === true && state.intelMode === 'playbooks' &&
+          (!state.playbooksLoadedAt || Date.now() - state.playbooksLoadedAt >= 60000);
+        var requests = [
+          fetch(cred.url + '/encryptos_v5/telegram_cloud_state/watching.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; })
+        ];
+        // Large history nodes are fetched only when the matching drawer is opened,
+        // and at most once per minute. The 18s heartbeat keeps only the small count.
+        if (loadBlackbox) requests.push(fetch(cred.url + '/encryptos_v5/bot_decision_log.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }));
+        if (loadPlaybooks) requests.push(fetch(cred.url + '/encryptos_v5/champion_playbooks.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }));
         try {
-          var results = await Promise.all([
-            fetch(cred.url + '/encryptos_v5/telegram_cloud_state/watching.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
-            fetch(cred.url + '/encryptos_v5/bot_decision_log.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
-            fetch(cred.url + '/encryptos_v5/champion_playbooks.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; })
-          ]);
+          var results = await Promise.all(requests);
 
           if (results[0] && results[0].ok) {
             var w = await results[0].json();
             state.openBotCount = (w && typeof w === 'object') ? Object.keys(w).length : 0;
           }
-          if (results[1] && results[1].ok) {
+          if (loadBlackbox && results[1] && results[1].ok) {
             var lg = await results[1].json();
             if (lg && Array.isArray(lg.items)) state.decisions = lg.items;
+            state.decisionsLoadedAt = Date.now();
           }
-          if (results[2] && results[2].ok) {
-            var pb = await results[2].json();
+          if (loadPlaybooks && results[1] && results[1].ok) {
+            var pb = await results[1].json();
             if (pb && Array.isArray(pb.items)) state.playbooks = pb.items;
+            state.playbooksLoadedAt = Date.now();
           }
         } catch (_) {}
 
@@ -1410,7 +1421,7 @@
           : 'Caixa-Preta do Bot (24h)';
         document.getElementById('intelBackdrop').classList.add('is-open');
         renderIntelDrawerContent();
-        await refreshCloudTelemetry();
+        await refreshCloudTelemetry(true);
         renderIntelDrawerContent();
       }
 

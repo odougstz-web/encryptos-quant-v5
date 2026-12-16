@@ -141,6 +141,19 @@
     return Boolean(state.cfg.enabled && state.cfg.dbUrl && state.cfg.dbUrl.startsWith('https://'));
   }
 
+  // Same-origin mobile shell keeps hidden iframes alive. Do not let inactive
+  // screens keep downloading the full standardized_latest matrix.
+  function isCloudSyncPageActive() {
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    try {
+      const frame = root.frameElement;
+      if (frame && frame.classList && frame.classList.contains('view-frame')) {
+        return frame.classList.contains('is-active');
+      }
+    } catch (_) {}
+    return true;
+  }
+
   /* =========================================================================
    * 2. CLIENTE REST FIREBASE RTDB & TOAST STEALTH CARBONO
    * ========================================================================= */
@@ -844,9 +857,9 @@
 
   function startAutoPolling() {
     if (state.timer) clearInterval(state.timer);
-    if (isConfigured()) pullStandardizedBatchFromCloud(true);
+    if (isCloudSyncPageActive() && isConfigured()) pullStandardizedBatchFromCloud(true);
     state.timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!isCloudSyncPageActive()) return;
       if (isConfigured()) pullStandardizedBatchFromCloud(false);
     }, 15000);
   }
