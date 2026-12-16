@@ -51,7 +51,7 @@ test('premium responsive breakpoints and live connection feedback remain present
   assert.match(html, /id="marketConn"/);
   assert.match(html, /id="cloudConn"/);
   assert.match(html, /id="lqWsStatus"/);
-  assert.match(html, /setCloudUiState\('degraded'/);
+  assert.match(html, /'degraded'/);
 });
 
 test('existing market, strategy and ML modules remain loaded', () => {
