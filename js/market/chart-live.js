@@ -7,9 +7,10 @@ let klineFreshnessTimer = null;
 let klineReconnectTimer = null;
 let klineReconnectAttempts = 0;
 let derivativesRefreshTimer = null;
-let derivativesBusy = false;
+const derivativesBusySeqs = new Set();
 let lastLsrRefreshTs = 0;
 let onlineReconnectBound = false;
+let depthContextSymbol = '';
 
 function mergeTimedPoints(existing, incoming, maxPoints) {
       const merged = new Map();
@@ -31,16 +32,21 @@ function normalizeDerivativesPeriod(tf) {
       return periods[String(tf || '15m').toLowerCase()] || '5m';
     }
 
+function getDerivativesPeriodMs(tf) {
+      const seconds = { '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
+      return (seconds[normalizeDerivativesPeriod(tf)] || 300) * 1000;
+    }
+
 async function refreshLiveDerivatives(sym, tf, seq, includeLsr) {
-      if (derivativesBusy || seq !== __eqDeps.STATE.loadSeq || sym !== __eqDeps.STATE.symbol || tf !== __eqDeps.STATE.tf) return;
-      derivativesBusy = true;
+      if (derivativesBusySeqs.has(seq) || seq !== __eqDeps.STATE.loadSeq || sym !== __eqDeps.STATE.symbol || tf !== __eqDeps.STATE.tf) return;
+      derivativesBusySeqs.add(seq);
       try {
         const period = normalizeDerivativesPeriod(tf);
         const requests = [
-          (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${encodeURIComponent(sym)}`)
+          (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${encodeURIComponent(sym)}`).catch(() => null)
         ];
         if (includeLsr) {
-          requests.push((0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${encodeURIComponent(sym)}&period=${period}&limit=8`));
+          requests.push((0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${encodeURIComponent(sym)}&period=${period}&limit=8`).catch(() => null));
         }
         const results = await Promise.all(requests);
         if (seq !== __eqDeps.STATE.loadSeq || sym !== __eqDeps.STATE.symbol || tf !== __eqDeps.STATE.tf) return;
@@ -59,8 +65,8 @@ async function refreshLiveDerivatives(sym, tf, seq, includeLsr) {
           ], 500);
         }
 
-        if (includeLsr) lastLsrRefreshTs = Date.now();
         if (includeLsr && Array.isArray(results[1])) {
+          lastLsrRefreshTs = Date.now();
           const lsrPoints = results[1].map((row) => ({
             time: Math.floor(Number(row.timestamp) / 1000),
             value: Number(row.longShortRatio)
@@ -75,19 +81,19 @@ async function refreshLiveDerivatives(sym, tf, seq, includeLsr) {
       } catch (_) {
         // A transient REST failure must not erase the last valid derivative samples.
       } finally {
-        derivativesBusy = false;
+        derivativesBusySeqs.delete(seq);
       }
     }
 
 function startDerivativesRefresh(sym, tf, seq) {
       if (derivativesRefreshTimer) clearInterval(derivativesRefreshTimer);
       derivativesRefreshTimer = null;
-      lastLsrRefreshTs = Date.now();
-      // Current OI is sampled every 15s; Binance's account-ratio history is refreshed
-      // every 60s and has a 5m minimum interval for 1m/3m chart views.
+      // Current OI snapshot is sampled every 15s. L/S ratio uses Binance's supported
+      // period (5m minimum for 1m/3m charts), and refreshes on that same interval.
+      const lsrRefreshMs = getDerivativesPeriodMs(tf);
       derivativesRefreshTimer = setInterval(() => {
         if (document.hidden) return;
-        const refreshLsr = Date.now() - lastLsrRefreshTs >= 60000;
+        const refreshLsr = Date.now() - lastLsrRefreshTs >= lsrRefreshMs;
         refreshLiveDerivatives(sym, tf, seq, refreshLsr);
       }, 15000);
     }
@@ -226,6 +232,10 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
 
 async function loadAllData() {
       const seq = ++__eqDeps.STATE.loadSeq;
+      if (depthContextSymbol && depthContextSymbol !== __eqDeps.STATE.symbol) {
+        (0, __eqDeps.disconnectLiveLiquidityDepth)();
+        depthContextSymbol = '';
+      }
       // Close the previous symbol/timeframe feed immediately: an old socket must never
       // write ticks into the new chart while its REST snapshot is still loading.
       if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
@@ -241,7 +251,6 @@ async function loadAllData() {
       }
       __eqDeps.PERF.wsPendingBar = null;
       if (derivativesRefreshTimer) { clearInterval(derivativesRefreshTimer); derivativesRefreshTimer = null; }
-      derivativesBusy = false;
       if (__eqDeps.STATE.abortCtrl) { try { __eqDeps.STATE.abortCtrl.abort(); } catch (_) {} }
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       __eqDeps.STATE.abortCtrl = ctrl;
@@ -305,9 +314,11 @@ async function loadAllData() {
           { time: Math.floor((Number(oiNowRaw.time) || Date.now()) / 1000), value: currentOiUnits * oiPriceRef }
         ], 500);
       }
-      __eqDeps.STATE.lsrPoints = Array.isArray(lsrRaw)
-        ? (0, __eqDeps.sanitizeSeriesData)(lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.value)))
+      const initialLsrPoints = Array.isArray(lsrRaw)
+        ? (0, __eqDeps.sanitizeSeriesData)(lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value)))
         : [];
+      __eqDeps.STATE.lsrPoints = initialLsrPoints;
+      lastLsrRefreshTs = initialLsrPoints.length ? Date.now() : Date.now() - getDerivativesPeriodMs(tf);
       __eqDeps.STATE.fundingRate = (fundObj && fundObj.lastFundingRate !== undefined) ? parseFloat(fundObj.lastFundingRate) : null;
       startDerivativesRefresh(sym, tf, seq);
 
@@ -350,7 +361,14 @@ async function loadAllData() {
 
         const baseWalls = await (0, __eqDeps.fetchMultiExchangeLiquidity)(sym, lastBar.close, sig);
         if (seq !== __eqDeps.STATE.loadSeq) return;
-        (0, __eqDeps.connectLiveLiquidityDepth)(sym);
+        if (!isSpotOnly) {
+          depthContextSymbol = sym;
+          (0, __eqDeps.connectLiveLiquidityDepth)(sym);
+        } else {
+          depthContextSymbol = '';
+          (0, __eqDeps.disconnectLiveLiquidityDepth)();
+          __eqDeps.STATE.liquidityDepthStatus = 'spot-fallback';
+        }
         __eqDeps.STATE.walls = (0, __eqDeps.mergeCoinGlassWalls)(baseWalls, __eqDeps.STATE.cgPack);
         (0, __eqDeps.renderLiquidityOverlay)();
 

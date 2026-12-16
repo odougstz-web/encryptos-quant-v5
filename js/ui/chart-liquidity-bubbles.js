@@ -436,10 +436,13 @@
             flushAggregatedTradesToBubbles();
           } else if (d.e === 'forceOrder' && d.o) {
             var o = d.o;
+            var executionStatus = String(o.X || '').toUpperCase();
+            if (executionStatus && executionStatus !== 'FILLED') return;
             var lPx = parseFloat(o.ap) || parseFloat(o.p);
-            var lQty = parseFloat(o.l) || parseFloat(o.q);
+            // z is the accumulated filled quantity; l is only the last individual fill.
+            var lQty = parseFloat(o.z) || parseFloat(o.l) || parseFloat(o.q);
             var lUsd = lPx * lQty;
-            if (!Number.isFinite(lUsd) || lUsd < 500) return;
+            if (!Number.isFinite(lPx) || lPx <= 0 || !Number.isFinite(lUsd) || lUsd < 500) return;
             var shortLiq = String(o.S || '').toUpperCase() === 'BUY';
             var tfSec = getTfSeconds(getBridgeState().tf || state.tf);
             var tsMs = Number(o.T) || Date.now();
@@ -588,7 +591,7 @@
     var ctx = state.ctx;
     var activePoolPack = state.prefs.showPools && state.cloudSnap && state.cloudSnap.leveragePools ? state.cloudSnap.leveragePools : state.localPools;
     if (activePoolPack && Number(activePoolPack.maxContractLeverage) > 0) {
-      cv.title = 'Pools ESTIMADOS por OHLCV, OI, LSR e funding · alavancagem de referência: ' + Number(activePoolPack.maxContractLeverage) + 'x (' + String(activePoolPack.contractLeverageSource || 'HEURISTIC_FALLBACK') + ') · MMR estimado: ' + String(activePoolPack.mmrSource || 'ESTIMATED');
+      cv.title = 'Pools ESTIMADOS por OHLCV, OI, LSR e funding · alavancagem de referência (' + String(activePoolPack.contractLeverageScope || 'CROSS_EXCHANGE_REFERENCE') + '): ' + Number(activePoolPack.maxContractLeverage) + 'x (' + String(activePoolPack.contractLeverageSource || 'HEURISTIC_FALLBACK') + ') · MMR estimado: ' + String(activePoolPack.mmrSource || 'ESTIMATED') + ' · Livro Binance: top 100 níveis, diff sequence 100ms; RPI não visível.';
     } else {
       cv.title = 'Pools de liquidação ESTIMADOS; não representam posições privadas reais.';
     }

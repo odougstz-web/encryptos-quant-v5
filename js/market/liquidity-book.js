@@ -9,6 +9,9 @@ let depthReconnectTimer = null;
 let depthReconnectAttempts = 0;
 let depthRenderRaf = 0;
 let lastDepthSidebarRenderTs = 0;
+let depthBook = null;
+let depthBuffer = [];
+let depthSnapshotBusyWs = null;
 let depthVisibilityBound = false;
 
 async function fetchMultiExchangeLiquidity(sym, refPrice, signal) {
@@ -142,6 +145,151 @@ function scheduleDepthReconnect(sym, closedSocket) {
       }, delay);
     }
 
+function restartDepthStream(sym, ws, useBackoff) {
+      if (depthSocket !== ws) return;
+      __eqDeps.STATE.liquidityDepthStatus = 'resync';
+      depthBook = null;
+      depthBuffer = [];
+      depthSocket = null;
+      try { ws.close(); } catch (_) {}
+      if (depthReconnectTimer) clearTimeout(depthReconnectTimer);
+      const delay = useBackoff
+        ? Math.min(15000, 1000 * Math.pow(2, Math.min(4, depthReconnectAttempts++)))
+        : 500;
+      depthReconnectTimer = setTimeout(() => {
+        depthReconnectTimer = null;
+        if (depthSymbol === sym) connectLiveLiquidityDepth(sym);
+      }, delay);
+    }
+
+function isDepthUpdateContinuous(lastUpdateId, firstEvent, data) {
+      const currentId = Number(lastUpdateId);
+      const firstId = Number(data && data.U);
+      const finalId = Number(data && data.u);
+      const previousFinalId = Number(data && data.pu);
+      if (!Number.isFinite(currentId) || !Number.isFinite(firstId) || !Number.isFinite(finalId)) return false;
+      if (firstEvent) return firstId <= currentId + 1 && finalId >= currentId + 1;
+      return previousFinalId === currentId;
+    }
+
+function publishDepthBook(sym, status, updatedAt) {
+      const candles = __eqDeps.STATE.candles || [];
+      const refPrice = Number(candles[candles.length - 1] && candles[candles.length - 1].close);
+      if (!depthBook || !(refPrice > 0)) return;
+      const topBids = Array.from(depthBook.bids.values())
+        .sort((a, b) => b.price - a.price).slice(0, 100);
+      const topAsks = Array.from(depthBook.asks.values())
+        .sort((a, b) => a.price - b.price).slice(0, 100);
+      const liveWalls = aggregateDepthWalls(topAsks.map((v) => [v.price, v.qty]), 'ASK', refPrice)
+        .concat(aggregateDepthWalls(topBids.map((v) => [v.price, v.qty]), 'BID', refPrice));
+      __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
+        wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
+      ).concat(liveWalls);
+      __eqDeps.STATE.liquidityDepthStatus = status;
+      __eqDeps.STATE.liquidityDepthUpdatedAt = Number(updatedAt) || Date.now();
+      scheduleLiveDepthRender();
+    }
+
+function applyDepthUpdates(data, sym, ws) {
+      if (depthSocket !== ws || !depthBook || !depthBook.ready) return false;
+      if (data.s && String(data.s).toUpperCase() !== sym) return false;
+      const finalId = Number(data.u);
+      if (!Number.isFinite(finalId)) return false;
+      if (finalId <= depthBook.lastUpdateId) return true;
+
+      if (!isDepthUpdateContinuous(depthBook.lastUpdateId, depthBook.firstEvent, data)) {
+        restartDepthStream(sym, ws, false);
+        return false;
+      }
+      if (depthBook.firstEvent) depthBook.firstEvent = false;
+
+      const applySide = (rows, sideMap) => {
+        if (!Array.isArray(rows)) return;
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const price = Number(Array.isArray(row) ? row[0] : row && row.p);
+          const qty = Number(Array.isArray(row) ? row[1] : row && row.q);
+          if (!(price > 0) || !Number.isFinite(qty) || qty < 0) continue;
+          const key = price.toPrecision(14);
+          if (qty === 0) sideMap.delete(key);
+          else sideMap.set(key, { price, qty });
+        }
+      };
+      applySide(data.b, depthBook.bids);
+      applySide(data.a, depthBook.asks);
+      const trimSide = (sideMap, isBid) => {
+        if (sideMap.size <= 1200) return;
+        const keep = Array.from(sideMap.values())
+          .sort((a, b) => isBid ? b.price - a.price : a.price - b.price)
+          .slice(0, 1200);
+        sideMap.clear();
+        keep.forEach((level) => sideMap.set(level.price.toPrecision(14), level));
+      };
+      trimSide(depthBook.bids, true);
+      trimSide(depthBook.asks, false);
+      depthBook.lastUpdateId = finalId;
+
+      depthReconnectAttempts = 0;
+      publishDepthBook(sym, 'live', data.E || data.T);
+      return true;
+    }
+
+async function loadDepthSnapshot(sym, ws) {
+      if (depthSnapshotBusyWs === ws || depthSocket !== ws) return;
+      depthSnapshotBusyWs = ws;
+      try {
+        const snapshot = await (0, __eqDeps.fetchJson)(
+          'https://fapi.binance.com/fapi/v1/depth?symbol=' + encodeURIComponent(sym) + '&limit=1000'
+        );
+        if (depthSocket !== ws) return;
+        const lastUpdateId = Number(snapshot && snapshot.lastUpdateId);
+        if (!Number.isFinite(lastUpdateId) || !Array.isArray(snapshot.bids) || !Array.isArray(snapshot.asks)) {
+          throw new Error('Snapshot de profundidade inválido');
+        }
+        const bids = new Map();
+        const asks = new Map();
+        const seedSide = (rows, target) => {
+          rows.forEach((row) => {
+            const price = Number(row && row[0]), qty = Number(row && row[1]);
+            if (price > 0 && qty > 0) target.set(price.toPrecision(14), { price, qty });
+          });
+        };
+        seedSide(snapshot.bids, bids);
+        seedSide(snapshot.asks, asks);
+        depthBook = { bids, asks, lastUpdateId, firstEvent: true, ready: true };
+
+        const buffered = depthBuffer.slice().sort((a, b) => Number(a.u) - Number(b.u));
+        depthBuffer = [];
+        for (const event of buffered) {
+          if (depthSocket !== ws || !depthBook) return;
+          if (Number(event.u) <= depthBook.lastUpdateId) continue;
+          if (!applyDepthUpdates(event, sym, ws)) return;
+        }
+        if (depthSocket === ws && depthBook && depthBook.firstEvent) publishDepthBook(sym, 'connected', Date.now());
+      } catch (_) {
+        if (depthSocket === ws) restartDepthStream(sym, ws, true);
+      } finally {
+        if (depthSnapshotBusyWs === ws) depthSnapshotBusyWs = null;
+      }
+    }
+
+function disconnectLiveLiquidityDepth() {
+      if (depthReconnectTimer) { clearTimeout(depthReconnectTimer); depthReconnectTimer = null; }
+      if (depthRenderRaf) { cancelAnimationFrame(depthRenderRaf); depthRenderRaf = 0; }
+      const old = depthSocket;
+      depthSocket = null;
+      depthBook = null;
+      depthBuffer = [];
+      depthSymbol = '';
+      depthSnapshotBusyWs = null;
+      if (old) { try { old.close(); } catch (_) {} }
+      __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
+        wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
+      );
+      __eqDeps.STATE.liquidityDepthStatus = 'offline';
+      __eqDeps.STATE.liquidityDepthUpdatedAt = null;
+    }
+
 function connectLiveLiquidityDepth(rawSym) {
       const sym = String(rawSym || '').toUpperCase();
       if (!sym) return;
@@ -164,13 +312,15 @@ function connectLiveLiquidityDepth(rawSym) {
         try { old.close(); } catch (_) {}
       }
       depthSymbol = sym;
+      depthBook = null;
+      depthBuffer = [];
       try {
-        const ws = new WebSocket('wss://fstream.binance.com/public/ws/' + sym.toLowerCase() + '@depth20@100ms');
+        const ws = new WebSocket('wss://fstream.binance.com/public/ws/' + sym.toLowerCase() + '@depth@100ms');
         depthSocket = ws;
         ws.onopen = () => {
           if (depthSocket === ws) {
-            depthReconnectAttempts = 0;
-            __eqDeps.STATE.liquidityDepthStatus = 'connected';
+            __eqDeps.STATE.liquidityDepthStatus = 'connecting';
+            loadDepthSnapshot(sym, ws);
           }
         };
         ws.onmessage = (ev) => {
@@ -179,23 +329,17 @@ function connectLiveLiquidityDepth(rawSym) {
             const message = JSON.parse(ev.data);
             const data = message && (message.data || message);
             if (!data || !Array.isArray(data.b) || !Array.isArray(data.a)) return;
-            if (data.s && String(data.s).toUpperCase() !== sym) return;
-            const candles = __eqDeps.STATE.candles || [];
-            const refPrice = Number(candles[candles.length - 1] && candles[candles.length - 1].close);
-            if (!(refPrice > 0)) return;
-            const liveWalls = aggregateDepthWalls(data.a, 'ASK', refPrice)
-              .concat(aggregateDepthWalls(data.b, 'BID', refPrice));
-            // Keep spot, other exchanges and cloud walls. Replace only the Binance perp snapshot.
-            __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).filter((wall) =>
-              wall.mkt !== 'BINANCE_PERP' && wall.mkt !== 'BINANCE_PERP_WS' && wall.mkt !== 'BINANCE_PERP_STALE'
-            ).concat(liveWalls);
-            __eqDeps.STATE.liquidityDepthStatus = 'live';
-            __eqDeps.STATE.liquidityDepthUpdatedAt = Number(data.E || data.T) || Date.now();
-            scheduleLiveDepthRender();
+            if (!depthBook || !depthBook.ready) {
+              depthBuffer.push(data);
+              if (depthBuffer.length > 1500) depthBuffer.shift();
+              return;
+            }
+            applyDepthUpdates(data, sym, ws);
           } catch (_) {}
         };
         ws.onerror = () => {
           if (depthSocket === ws) {
+            __eqDeps.STATE.liquidityDepthStatus = 'error';
             try { ws.close(); } catch (_) {}
           }
         };
@@ -205,6 +349,8 @@ function connectLiveLiquidityDepth(rawSym) {
           __eqDeps.STATE.walls = (__eqDeps.STATE.walls || []).map((wall) =>
             wall.mkt === 'BINANCE_PERP_WS' ? Object.assign({}, wall, { mkt: 'BINANCE_PERP_STALE' }) : wall
           );
+          depthBook = null;
+          depthBuffer = [];
           scheduleLiveDepthRender();
           scheduleDepthReconnect(sym, ws);
         };
@@ -222,6 +368,6 @@ function scheduleHeatmapDraw() {
       });
     }
 
-    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, aggregateDepthWalls };
+    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, disconnectLiveLiquidityDepth, aggregateDepthWalls, isDepthUpdateContinuous };
   };
 })(window);

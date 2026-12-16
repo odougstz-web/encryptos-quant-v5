@@ -106,6 +106,11 @@ test('live order-book depth aggregates executable levels into price-anchored USD
   assert.ok(asks.length >= 1);
   assert.ok(asks.every((wall) => wall.side === 'ASK' && wall.mkt === 'BINANCE_PERP_WS'));
   assert.ok(asks.every((wall) => wall.price > 100 && wall.usd > 1500));
+  assert.notEqual(asks[0].price, asks[1].price, 'distinct exchange levels retain distinct prices');
+
+  assert.equal(book.isDepthUpdateContinuous(100, true, { U: 99, u: 102, pu: 98 }), true);
+  assert.equal(book.isDepthUpdateContinuous(102, false, { U: 103, u: 104, pu: 102 }), true);
+  assert.equal(book.isDepthUpdateContinuous(102, false, { U: 104, u: 105, pu: 103 }), false);
 });
 
 test('liquidation chart distinguishes confirmed exchange events from estimated OI flushes', () => {
@@ -113,10 +118,20 @@ test('liquidation chart distinguishes confirmed exchange events from estimated O
   assert.match(bubbles, /isEstimated: ev\.src === 'OI_FLUSH'/);
   assert.match(bubbles, /source: 'BINANCE_FORCE_ORDER'/);
   assert.match(bubbles, /source: 'BYBIT_ALL_LIQ'/);
+  assert.match(bubbles, /parseFloat\(o\.z\) \|\| parseFloat\(o\.l\)/);
+  assert.match(bubbles, /executionStatus !== 'FILLED'/);
+  assert.match(bubbles, /AVERAGE_EXECUTION_PRICE/);
+  assert.match(bubbles, /BANKRUPTCY_PRICE/);
   assert.ok(bubbles.includes('wss://fstream.binance.com/market/stream?streams='));
   assert.match(bubbles, /eq:main-chart-range-changed/);
   assert.match(bubbles, /ctx\.setLineDash\(\[3, 2\]\)/);
   assert.match(bubbles, /Pools ESTIMADOS/);
+  assert.match(bubbles, /contractLeverageScope/);
+  assert.match(bubbles, /HEURISTIC_FALLBACK/);
+  const worker = read('cloud-worker/liquidity-24x7.js');
+  assert.match(worker, /maxLevSourceBySym/);
+  assert.match(worker, /CROSS_EXCHANGE_REFERENCE/);
+  assert.match(worker, /LEVERAGE_TIER_ESTIMATE/);
 });
 
 test('live chart has incremental derivatives refresh, reconnect backoff and streamed depth hooks', () => {
@@ -128,14 +143,22 @@ test('live chart has incremental derivatives refresh, reconnect backoff and stre
   assert.match(live, /fapi\/v1\/openInterest\?symbol=/);
   assert.match(live, /futures\/data\/globalLongShortAccountRatio/);
   assert.match(live, /}, 15000\)/);
-  assert.match(live, /lastLsrRefreshTs >= 60000/);
+  assert.match(live, /getDerivativesPeriodMs\(tf\)/);
+  assert.match(live, /lastLsrRefreshTs >= lsrRefreshMs/);
+  assert.match(live, /derivativesBusySeqs\.has\(seq\)/);
   assert.match(live, /scheduleKlineReconnect/);
   assert.match(live, /requestAnimationFrame\(__eqDeps\.flushLiveKlineTick\)/);
   assert.match(live, /connectLiveLiquidityDepth/);
   assert.ok(live.includes('wss://fstream.binance.com/market/ws'));
   assert.match(setup, /eq:main-chart-range-changed/);
   assert.match(setup, /scheduleFlowDraw/);
-  assert.match(liquidity, /depth20@100ms/);
+  assert.ok(liquidity.includes('@depth@100ms'));
+  assert.ok(liquidity.includes('/fapi/v1/depth?symbol='));
+  assert.ok(liquidity.includes('U') && liquidity.includes('pu'));
+  assert.ok(liquidity.includes('restartDepthStream'));
+  assert.ok(liquidity.includes('/fapi/v1/depth'));
+  assert.ok(liquidity.includes('lastUpdateId'));
+  assert.ok(liquidity.includes('isDepthUpdateContinuous'));
   assert.ok(liquidity.includes('wss://fstream.binance.com/public/ws/'));
   assert.match(liquidity, /BINANCE_PERP_WS/);
   assert.match(flow, /timeScale\.timeToCoordinate/);
@@ -149,7 +172,8 @@ test('chart market engine modules retain valid JavaScript syntax', () => {
     'js/market/liquidity-book.js',
     'js/ui/chart-liquidity-bubbles.js',
     'js/market/trendlines-ltb.js',
-    'js/ui/chart-app.js'
+    'js/ui/chart-app.js',
+    'cloud-worker/liquidity-24x7.js'
   ]) {
     assert.doesNotThrow(() => new Function(read(file)), file);
   }
