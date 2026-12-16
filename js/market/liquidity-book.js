@@ -205,6 +205,6 @@ function scheduleHeatmapDraw() {
       });
     }
 
-    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth };
+    return { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, aggregateDepthWalls };
   };
 })(window);
