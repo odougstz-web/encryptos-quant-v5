@@ -296,7 +296,8 @@ test('manual Bot toggles read the latest remote state and bootstrap a missing RT
 
 test('saving preferences initializes legacy operational state as paused without auto-starting the Bot', () => {
   const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
-  assert.match(saveFn, /currentOperational\.known\?currentOperational\.paused:true/);
+  assert.match(saveFn, /currentOperationalKnown=currentOperational\.known&&!S\.botStateUnconfirmed/);
+  assert.match(saveFn, /currentOperationalKnown\?currentOperational\.paused:true/);
   assert.match(saveFn, /Always maintain the shared operational envelope/);
   assert.match(saveFn, /applyBotOperationalState\(nextCfg,targetPaused/);
   assert.match(saveFn, /delete writeCfg\.paused/);
