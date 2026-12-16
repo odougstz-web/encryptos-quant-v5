@@ -3,6 +3,95 @@
   root.EncryptosParts = root.EncryptosParts || {};
   root.EncryptosParts.chartLive = function (__eqDeps) {
 
+let klineFreshnessTimer = null;
+let klineReconnectTimer = null;
+let klineReconnectAttempts = 0;
+let derivativesRefreshTimer = null;
+let derivativesBusy = false;
+let lastLsrRefreshTs = 0;
+let onlineReconnectBound = false;
+
+function mergeTimedPoints(existing, incoming, maxPoints) {
+      const merged = new Map();
+      (Array.isArray(existing) ? existing : []).forEach((p) => {
+        if (p && Number.isFinite(Number(p.time)) && Number.isFinite(Number(p.value))) {
+          merged.set(Number(p.time), { time: Number(p.time), value: Number(p.value) });
+        }
+      });
+      (Array.isArray(incoming) ? incoming : []).forEach((p) => {
+        if (p && Number.isFinite(Number(p.time)) && Number.isFinite(Number(p.value))) {
+          merged.set(Number(p.time), { time: Number(p.time), value: Number(p.value) });
+        }
+      });
+      return Array.from(merged.values()).sort((a, b) => a.time - b.time).slice(-Math.max(20, maxPoints || 400));
+    }
+
+function normalizeDerivativesPeriod(tf) {
+      const periods = { '1m': '5m', '3m': '5m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h', '1d': '1d' };
+      return periods[String(tf || '15m').toLowerCase()] || '5m';
+    }
+
+async function refreshLiveDerivatives(sym, tf, seq, includeLsr) {
+      if (derivativesBusy || seq !== __eqDeps.STATE.loadSeq || sym !== __eqDeps.STATE.symbol || tf !== __eqDeps.STATE.tf) return;
+      derivativesBusy = true;
+      try {
+        const period = normalizeDerivativesPeriod(tf);
+        const requests = [
+          (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${encodeURIComponent(sym)}`)
+        ];
+        if (includeLsr) {
+          requests.push((0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${encodeURIComponent(sym)}&period=${period}&limit=8`));
+        }
+        const results = await Promise.all(requests);
+        if (seq !== __eqDeps.STATE.loadSeq || sym !== __eqDeps.STATE.symbol || tf !== __eqDeps.STATE.tf) return;
+
+        const oi = results[0];
+        const lastBar = __eqDeps.STATE.candles[__eqDeps.STATE.candles.length - 1];
+        const px = Number(oi && oi.markPrice) || Number(lastBar && lastBar.close) || 0;
+        const oiUnits = Number(oi && oi.openInterest);
+        if (Number.isFinite(oiUnits) && oiUnits > 0 && px > 0) {
+          const timeMs = Number(oi.time);
+          const pointTime = Number.isFinite(timeMs) && timeMs > 0
+            ? Math.floor(timeMs / 1000)
+            : Math.floor(Date.now() / 1000);
+          __eqDeps.STATE.oiPoints = mergeTimedPoints(__eqDeps.STATE.oiPoints, [
+            { time: pointTime, value: oiUnits * px }
+          ], 500);
+        }
+
+        if (includeLsr && Array.isArray(results[1])) {
+          const lsrPoints = results[1].map((row) => ({
+            time: Math.floor(Number(row.timestamp) / 1000),
+            value: Number(row.longShortRatio)
+          })).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value));
+          __eqDeps.STATE.lsrPoints = mergeTimedPoints(__eqDeps.STATE.lsrPoints, lsrPoints, 300);
+          lastLsrRefreshTs = Date.now();
+        }
+
+        (0, __eqDeps.scheduleFlowDraw)();
+        window.dispatchEvent(new CustomEvent('eq:derivatives-snapshot-updated', {
+          detail: { symbol: sym, timeframe: tf, lsrPeriod: period, updatedAt: Date.now() }
+        }));
+      } catch (_) {
+        // A transient REST failure must not erase the last valid derivative samples.
+      } finally {
+        derivativesBusy = false;
+      }
+    }
+
+function startDerivativesRefresh(sym, tf, seq) {
+      if (derivativesRefreshTimer) clearInterval(derivativesRefreshTimer);
+      derivativesRefreshTimer = null;
+      lastLsrRefreshTs = Date.now();
+      // Current OI is sampled every 15s; Binance's account-ratio history is refreshed
+      // every 60s and has a 5m minimum interval for 1m/3m chart views.
+      derivativesRefreshTimer = setInterval(() => {
+        if (document.hidden) return;
+        const refreshLsr = Date.now() - lastLsrRefreshTs >= 60000;
+        refreshLiveDerivatives(sym, tf, seq, refreshLsr);
+      }, 15000);
+    }
+
 function flushLiveKlineTick() {
       __eqDeps.PERF.wsRaf = 0;
       const bar = __eqDeps.PERF.wsPendingBar;
@@ -20,6 +109,9 @@ function flushLiveKlineTick() {
       if (last && last.time === bar.time) __eqDeps.STATE.candles[__eqDeps.STATE.candles.length - 1] = bar;
       else if (!last || bar.time > last.time) __eqDeps.STATE.candles.push(bar);
 
+      (0, __eqDeps.scheduleFlowDraw)();
+      window.dispatchEvent(new CustomEvent('eq:main-kline-updated', { detail: { time: bar.time, symbol: __eqDeps.STATE.symbol, timeframe: __eqDeps.STATE.tf } }));
+
       const now = performance.now();
       if (now - __eqDeps.PERF.lastDomTickTs >= 140) {
         __eqDeps.PERF.lastDomTickTs = now;
@@ -27,8 +119,6 @@ function flushLiveKlineTick() {
         if (__eqDeps.PERF.lastHoverTime === null) (0, __eqDeps.updateOhlcLegend)(bar);
       }
     }
-
-let klineFreshnessTimer = null;
 
 function setKlineConnectionStatus(state, label, detail) {
       const pill = document.getElementById('chart-connection-status');
@@ -52,8 +142,35 @@ function markKlinePacketReceived(ws) {
       }, 15000);
     }
 
+function scheduleKlineReconnect(sym, tf, isSpotOnly, closedWs) {
+      if (__eqDeps.STATE.ws !== closedWs || document.hidden) return;
+      if (klineReconnectTimer) clearTimeout(klineReconnectTimer);
+      const delay = Math.min(15000, 1000 * Math.pow(2, Math.min(4, klineReconnectAttempts++)));
+      setKlineConnectionStatus('offline', 'RECONEXÃO', `Feed interrompido; nova tentativa em ${Math.ceil(delay / 1000)}s.`);
+      klineReconnectTimer = setTimeout(() => {
+        klineReconnectTimer = null;
+        if (__eqDeps.STATE.ws === closedWs && __eqDeps.STATE.symbol === sym && __eqDeps.STATE.tf === tf) {
+          connectLiveKlineWs(sym, tf, isSpotOnly);
+        }
+      }, delay);
+    }
+
 function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
       if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
+      if (klineReconnectTimer) { clearTimeout(klineReconnectTimer); klineReconnectTimer = null; }
+      if (!onlineReconnectBound && typeof window !== 'undefined') {
+        onlineReconnectBound = true;
+        window.addEventListener('online', () => {
+          const current = __eqDeps.STATE.ws;
+          if (current && current.readyState === WebSocket.OPEN) return;
+          if (__eqDeps.STATE.symbol && __eqDeps.STATE.tf) connectLiveKlineWs(__eqDeps.STATE.symbol, __eqDeps.STATE.tf, __eqDeps.STATE.wsIsSpot);
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && __eqDeps.STATE.ws && __eqDeps.STATE.ws.readyState >= WebSocket.CLOSING) {
+            connectLiveKlineWs(__eqDeps.STATE.symbol, __eqDeps.STATE.tf, __eqDeps.STATE.wsIsSpot);
+          }
+        });
+      }
       if (__eqDeps.STATE.ws) {
         try { __eqDeps.STATE.ws.close(); } catch (_) {}
         __eqDeps.STATE.ws = null;
@@ -66,20 +183,24 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
         __eqDeps.STATE.ws = ws;
         ws.onopen = () => {
           if (__eqDeps.STATE.ws === ws) {
-            setKlineConnectionStatus('connected', 'CONECTADO', 'Conexão WebSocket Binance aberta; aguardando o primeiro pacote.');
+            klineReconnectAttempts = 0;
+            setKlineConnectionStatus('connected', 'CONECTADO', 'WebSocket Binance aberto; atualizações de candle via stream.');
           }
         };
         ws.onmessage = (ev) => {
           try {
             const k = JSON.parse(ev.data)?.k;
             if (!k) return;
+            const barTime = Math.floor(Number(k.t) / 1000);
+            const open = Number(k.o), high = Number(k.h), low = Number(k.l), close = Number(k.c);
+            if (!Number.isFinite(barTime) || ![open, high, low, close].every(Number.isFinite) || !close) return;
             markKlinePacketReceived(ws);
             __eqDeps.PERF.wsPendingBar = {
-              time: Math.floor(Number(k.t) / 1000),
-              open: parseFloat(k.o),
-              high: parseFloat(k.h),
-              low: parseFloat(k.l),
-              close: parseFloat(k.c),
+              time: barTime,
+              open,
+              high,
+              low,
+              close,
               volume: parseFloat(k.q) || parseFloat(k.v) * parseFloat(k.c),
               trades: Number(k.n) || 0,
               takerBuyVol: parseFloat(k.Q) || (parseFloat(k.q) || 0) * 0.5
@@ -88,12 +209,13 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
           } catch (_) {}
         };
         ws.onerror = () => {
-          if (__eqDeps.STATE.ws === ws) setKlineConnectionStatus('error', 'INSTÁVEL', 'Erro no WebSocket Binance.');
+          if (__eqDeps.STATE.ws === ws) setKlineConnectionStatus('error', 'INSTÁVEL', 'Erro no WebSocket Binance; aguardando fechamento para reconectar.');
         };
         ws.onclose = () => {
           if (__eqDeps.STATE.ws === ws) {
             if (klineFreshnessTimer) { clearTimeout(klineFreshnessTimer); klineFreshnessTimer = null; }
             setKlineConnectionStatus('offline', 'OFFLINE', 'WebSocket Binance desconectado.');
+            scheduleKlineReconnect(sym, tf, isSpotOnly, ws);
           }
         };
       } catch (err) {
@@ -103,6 +225,8 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
 
 async function loadAllData() {
       const seq = ++__eqDeps.STATE.loadSeq;
+      if (derivativesRefreshTimer) { clearInterval(derivativesRefreshTimer); derivativesRefreshTimer = null; }
+      derivativesBusy = false;
       if (__eqDeps.STATE.abortCtrl) { try { __eqDeps.STATE.abortCtrl.abort(); } catch (_) {} }
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       __eqDeps.STATE.abortCtrl = ctrl;
@@ -125,12 +249,13 @@ async function loadAllData() {
       const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
       const derivPeriod = periodMap[tf] || '15m';
 
-      let [klRaw, btcRaw, oiRaw, lsrRaw, fundObj] = await Promise.all([
+      let [klRaw, btcRaw, oiRaw, lsrRaw, fundObj, oiNowRaw] = await Promise.all([
         (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${__eqDeps.STATE.candleLimit}`, sig),
         sym === 'BTCUSDT' ? Promise.resolve(null) : (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=${__eqDeps.STATE.candleLimit}`, sig),
         (0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=200`, sig),
         (0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=${derivPeriod}&limit=200`, sig),
-        (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`, sig)
+        (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`, sig),
+        (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${sym}`, sig)
       ]);
       if (seq !== __eqDeps.STATE.loadSeq) return;
 
@@ -153,13 +278,24 @@ async function loadAllData() {
         ? __eqDeps.STATE.candles
         : (Array.isArray(btcRaw) ? (0, __eqDeps.sanitizeSeriesData)(btcRaw.map(__eqDeps.mapKline)) : []);
 
+      const oiPriceRef = Number(fundObj && fundObj.markPrice) || Number(__eqDeps.STATE.candles[__eqDeps.STATE.candles.length - 1]?.close) || 0;
       __eqDeps.STATE.oiPoints = Array.isArray(oiRaw)
-        ? (0, __eqDeps.sanitizeSeriesData)(oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((p) => Number.isFinite(p.value)))
+        ? (0, __eqDeps.sanitizeSeriesData)(oiRaw.map((x) => {
+            const valueUsd = Number(x.sumOpenInterestValue) || (Number(x.sumOpenInterest) * oiPriceRef);
+            return { time: Math.floor(Number(x.timestamp) / 1000), value: valueUsd };
+          }).filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value) && p.value > 0))
         : [];
+      const currentOiUnits = Number(oiNowRaw && oiNowRaw.openInterest);
+      if (Number.isFinite(currentOiUnits) && currentOiUnits > 0 && oiPriceRef > 0) {
+        __eqDeps.STATE.oiPoints = mergeTimedPoints(__eqDeps.STATE.oiPoints, [
+          { time: Math.floor((Number(oiNowRaw.time) || Date.now()) / 1000), value: currentOiUnits * oiPriceRef }
+        ], 500);
+      }
       __eqDeps.STATE.lsrPoints = Array.isArray(lsrRaw)
         ? (0, __eqDeps.sanitizeSeriesData)(lsrRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.longShortRatio) })).filter((p) => Number.isFinite(p.value)))
         : [];
       __eqDeps.STATE.fundingRate = (fundObj && fundObj.lastFundingRate !== undefined) ? parseFloat(fundObj.lastFundingRate) : null;
+      startDerivativesRefresh(sym, tf, seq);
 
       if (__eqDeps.STATE.candleSeries) {
         __eqDeps.STATE.candleSeries.setData(__eqDeps.STATE.candles);
@@ -200,6 +336,7 @@ async function loadAllData() {
 
         const baseWalls = await (0, __eqDeps.fetchMultiExchangeLiquidity)(sym, lastBar.close, sig);
         if (seq !== __eqDeps.STATE.loadSeq) return;
+        (0, __eqDeps.connectLiveLiquidityDepth)(sym);
         __eqDeps.STATE.walls = (0, __eqDeps.mergeCoinGlassWalls)(baseWalls, __eqDeps.STATE.cgPack);
         (0, __eqDeps.renderLiquidityOverlay)();
 
