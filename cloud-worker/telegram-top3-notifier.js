@@ -1,28 +1,21 @@
 /**
- * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — CAÇADOR BIDIRECIONAL DE TRAPS & ALAVANCAGEM PERSONALIZADA v4.5.0
- * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.5.0)
- * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • Sincronizado c/ Perp Desk, Forense & ML 16D Curado
+ * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — CAÇADOR BIDIRECIONAL DE TRAPS & RAIZ LIMPA v4.6.0
+ * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.6.0)
+ * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • Sincronizado c/ Perp Desk, Forense & ML 16D v2.1.1
  *
- * O que mudou na v4.5.0 (Auditoria Completa do Repositório):
- *  1. CAÇADOR BIDIRECIONAL ANTI-MANADA (5 PILARES REAIS — SHORT TRAP ➔ LONG & LONG TRAP ➔ SHORT):
- *     - Libera a porta de triagem para capturar tanto Short Traps (Spring / Squeeze -> LONG) quanto
- *       Long Traps (UTAD / Falso Rompimento c/ LSR alto e OI caindo -> SHORT, ex: EVAAUSDT);
- *     - Gatilho estrito na última vela FECHADA confirmada (length - 2) em contrato 1:1 com a Forense,
- *       eliminando entradas no ar por phase === 'F4' ou LTB velha (fim do bug 100% G8).
- *  2. ALAVANCAGEM PERSONALIZADA POR MOEDA, STOP E SITUAÇÃO (2x a 12x via adaptive-leverage-risk.js):
- *     - O tamanho do Stop Estrutural Anti-Violino + tier do ativo (Alpha Volátil vs MidCap vs Mola R4/R5)
- *       definem a alavancagem exata para limitar o risco na margem (~9% a 12% ROE por stop);
- *     - Corrige o bug Spot % vs ROE % passando surfExitConfig.beTriggerPct sempre em % Spot para a Engine.
- *  3. IMUNIDADE DINÂMICA G5 AO VIVO CONTRA BTC RESET (CURA DO CASO EDENUSDT):
- *     - Avalia desacoplamento real a cada ciclo; moedas fortes (EXP_BTC MTF / Squeeze / HL vs BTC) são
- *       promovidas automaticamente a G5 em tempo real e NUNCA sofrem corte de -1,5% no BTC Reset.
- *  4. TRAVA 0x0 E PARCIAL PELO HIGH / LOW REAL DE 1M + QUARENTENA ANTI-METRALHADORA:
- *     - Lê as máximas/mínimas reais de 1m após a entrada para cravar o 0x0 (+0,18% pós-custos) sem deixar
- *       ondas de +2,6% a +3,6% Spot (GMT, XPL, BTW) voltarem para virar Stop Loss;
- *     - Quarentena estrutural após 1 Stop Loss real na mesma direção (exige nova caixa R3–R5 fresca).
- *  5. CAIXA-PRETA 24H DE DECISÕES (/encryptos_v5/bot_decision_log) + IPC LOCAL 0ms:
- *     - Registra por 24h todas as moedas aprovadas, vetadas na auditoria ou cortadas fora do Top 12 com o
- *       motivo exato, consultável direto pelo site/iPhone sem precisar abrir logs do GitHub Actions.
+ * O que mudou na v4.6.0 (Correções Cirúrgicas da Auditoria Caixa-Preta):
+ *  1. FIM DO CONFLITO LTB FRESCA vs. RAIZ MOLA/SQUEEZE (Fix A11 + FARTCOIN/BASED/LSK):
+ *     - Rompimento de LTB (<= 2v) atua como gatilho alternativo/bônus e NÃO veta mais moedas que já
+ *       confirmaram base comprimida R3–R5 / Short Trap / Long Trap coladas na base (<= 1.35 ATR,
+ *       |EMA29| <= 3.2%, OI real e OOS positivo — molde OUSDT / INITUSDT).
+ *  2. TRAVA EXPLÍCITA ANTI-ESTICADA (veto_esticada_ema29):
+ *     - Bloqueia entradas esticadas longe da EMA29 (ex: FRAXUSDT +6.7%) quando não há reversão de Trap.
+ *  3. PRÉ-TRIAGEM DE RAIZ SILENCIOSA (Fix 104 vetos fria_sem_hft em CFG/BANK/BR):
+ *     - Mantém bloqueio de moedas zumbis sem liquidez, mas libera caixas R3–R5 com OI real entrando
+ *       a partir de 200 trades/min ou 0.92x (antes da manada explodir o TPS).
+ *  4. KLINES RESILIENTES 5 FONTES (Binance Perp -> Vision -> Bybit Linear -> OKX Swap -> Gate Futures):
+ *     - Elimina `sem_candles_suficientes` em pares Perp-Only/Alpha (POWER, ICNT, EVAA) no GitHub Actions.
+ *  5. CAIXA-PRETA 24H ENRIQUECIDA + COMPATIBILIDADE TOTAL COM ML 16D BALANCEADO (v2.1.1) E G1–G8.
  */
 'use strict';
 
@@ -30,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const VERSION = '4.5.0';
+const VERSION = '4.6.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -66,6 +59,10 @@ const LEGACY_MAJOR_BASES = new Set([
   'ENA', 'JUP', 'PYTH', 'JTO', 'STRK', 'TON'
 ]);
 
+const BYBIT_INTERVAL_MAP = Object.freeze({ '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240' });
+const OKX_INTERVAL_MAP = Object.freeze({ '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '4h': '4H' });
+const GATE_INTERVAL_MAP = Object.freeze({ '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h' });
+
 const ENV_DEFAULTS = {
   paused: false,
   enabled: true,
@@ -75,7 +72,7 @@ const ENV_DEFAULTS = {
   adaptiveLeverageEnabled: String(process.env.TG_ADAPTIVE_LEV || 'true').toLowerCase() !== 'false',
   riskBudgetRoePct: Number(process.env.TG_RISK_BUDGET_ROE_PCT || 11.0),
   preferredLens: 'anti_trap_auto',
-  maxDistEma29Pct: Number(process.env.TG_MAX_DIST_EMA29_PCT || 4.2),
+  maxDistEma29Pct: Number(process.env.TG_MAX_DIST_EMA29_PCT || 4.0),
   sideMode: String(process.env.TG_SIDE_MODE || 'BOTH').toUpperCase(),
   engineTf: String(process.env.TG_ENGINE_TF || '15m'),
   engineCandlesLimit: Math.max(120, Math.min(500, Number(process.env.TG_ENGINE_CANDLES || 360))),
@@ -84,18 +81,18 @@ const ENV_DEFAULTS = {
   requireOosPositive: String(process.env.TG_REQUIRE_OOS || 'true').toLowerCase() !== 'false',
   minBacktestTrades: Math.max(1, Number(process.env.TG_MIN_BT_TRADES || 2)),
   enableReversals: String(process.env.TG_ENABLE_REVERSALS || 'true').toLowerCase() !== 'false',
-  minScoreLong: Number(process.env.TG_MIN_SCORE_LONG || process.env.TG_MIN_SCORE || 68),
-  minScoreShort: Number(process.env.TG_MIN_SCORE_SHORT || 70),
-  minOiTrend: Number(process.env.TG_MIN_OI_TREND || 0.30),
+  minScoreLong: Number(process.env.TG_MIN_SCORE_LONG || process.env.TG_MIN_SCORE || 65),
+  minScoreShort: Number(process.env.TG_MIN_SCORE_SHORT || 68),
+  minOiTrend: Number(process.env.TG_MIN_OI_TREND || 0.25),
   minPhase: String(process.env.TG_MIN_PHASE || 'F2').toUpperCase(),
   requireLtbBreak: String(process.env.TG_REQUIRE_LTB || 'false').toLowerCase() === 'true',
-  requireMedian20: false, // Desligado por padrão na v4.5: não atrasa fundo de Spring / topo de UTAD!
+  requireMedian20: false,
   minTakerRatio: Number(process.env.TG_MIN_TAKER_RATIO || 1.04),
   useLiquidityFilter: String(process.env.TG_USE_LIQUIDITY || 'true').toLowerCase() !== 'false',
   minCorridorRR: Number(process.env.TG_MIN_CORRIDOR_RR || 1.25),
   maxStopPct: Math.max(1.0, Math.min(9.5, Number(process.env.TG_MAX_STOP_PCT || 4.5))),
   minStopPct: Math.max(0.5, Math.min(3.0, Number(process.env.TG_MIN_STOP_PCT || 0.75))),
-  leverage: Math.max(1, Math.min(25, Number(process.env.TG_PRESET_LEVERAGE || 12))), // Teto máx p/ Alavancagem Personalizada
+  leverage: Math.max(1, Math.min(25, Number(process.env.TG_PRESET_LEVERAGE || 12))),
   capitalUsd: Math.max(100, Number(process.env.TG_CAPITAL_USD || 1000)),
   riskPerTradePct: Math.max(0.2, Math.min(3.0, Number(process.env.TG_RISK_PCT || 0.5))),
   partialTakePct: Math.max(10, Math.min(50, Number(process.env.TG_PARTIAL_PCT || 25))),
@@ -106,7 +103,7 @@ const ENV_DEFAULTS = {
   autoTightenVacuum: String(process.env.TG_AUTO_TIGHTEN_VACUUM || 'true').toLowerCase() !== 'false',
   maxOpenPositions: Math.max(1, Number(process.env.TG_MAX_OPEN || 6)),
   maxOpenLong: Math.max(1, Number(process.env.TG_MAX_OPEN_LONG || 4)),
-  maxOpenShort: Math.max(1, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
+  maxOpenShort: Math.max(0, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
   cooldownMin: Math.max(10, Number(process.env.TG_COOLDOWN_MIN || 45)),
   beReentryCooldownMin: Math.max(3, Number(process.env.TG_BE_REENTRY_MIN || 5)),
   mlEnabled: String(process.env.TG_ML_ENABLED || 'true').toLowerCase() !== 'false',
@@ -127,6 +124,7 @@ const FEATURE_NAMES = [
 const ENGINE_LOAD_ORDER = [
   'js/ml/feature-vec16.js',
   'js/ml/pattern-scorer.js',
+  'js/ml/champion-playbook-engine.js',
   'js/market/indicators.js',
   'js/market/market-feeds.js',
   'js/market/feature-matrix.js',
@@ -149,7 +147,6 @@ const FIVE_NEW_MODULES_ORDER = [
 let LIQ_MOD = null;
 try { LIQ_MOD = require('./liquidity-24x7.js'); } catch (_) { LIQ_MOD = null; }
 
-// Carrega Passo 1 (Adaptive Risk) e Passo 2 (Trap Engine) de forma resiliente sem quebrar smoke-check
 let ADAPTIVE_RISK_MOD = null;
 let TRAP_ENGINE_MOD = null;
 function ensureStrategyModulesLoaded() {
@@ -296,7 +293,6 @@ function mergeRuntimeConfig(cloudCfg) {
 
   const sm = String(m.sideMode || 'BOTH').toUpperCase();
   m.sideMode = ['LONG_ONLY', 'SHORT_ONLY', 'BOTH'].includes(sm) ? sm : 'BOTH';
-  // Se o config legado da Desk vier com 5m antigo, honra, mas o padrão novo é 15m
   m.engineTf = ['5m', '15m', '1h'].includes(String(m.engineTf)) ? String(m.engineTf) : '15m';
   m.engineCandlesLimit = clamp(Number(m.engineCandlesLimit) || 360, 120, 500);
   m.engineMaxCandidates = clamp(Number(m.engineMaxCandidates) || 12, 6, 18);
@@ -309,10 +305,8 @@ function mergeRuntimeConfig(cloudCfg) {
   m.beTriggerRoePct = clamp(m.beTriggerRoePct, 4, 60);
   m.beAtrMult = clamp(Number(m.beAtrMult) || 0.95, 0.5, 2.0);
   m.maxHoldHours = clamp(m.maxHoldHours, 4, 72);
-  // Evita que o piso antigo 1.15 salvo na Desk trave entradas de absorção Spring/UTAD!
   m.minTakerRatio = clamp(Math.min(Number(m.minTakerRatio) || 1.06, 1.10), 1.0, 1.35);
-  // Evita que o piso antigo 5.5 salvo na Desk bloqueie entradas de raiz!
-  m.minOiTrend = clamp(Math.min(Number(m.minOiTrend) || 0.30, 1.50), 0.05, 5.0);
+  m.minOiTrend = clamp(Math.min(Number(m.minOiTrend) || 0.25, 1.50), 0.05, 5.0);
   m.cooldownSec = Math.max(600, Number(m.cooldownMin || 45) * 60);
   m.beReentrySec = Math.max(180, Number(m.beReentryCooldownMin || 5) * 60);
   return m;
@@ -700,8 +694,7 @@ function extractMtfAccumulation(coinObj) {
 }
 
 /* =========================================================================
- * 4. TRIAGEM BIDIRECIONAL ANTI-TRAP (CAPTURA SHORT TRAPS E LONG TRAPS!)
- *    Retorna candidatos + lista de diagnósticos p/ a Caixa-Preta 24h
+ * 4. TRIAGEM BIDIRECIONAL ANTI-TRAP & RAIZ SILENCIOSA (RESGATA CAIXAS R3–R5!)
  * ========================================================================= */
 function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   const top3Set = new Set(
@@ -742,7 +735,17 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     const scRec = secondChanceMap?.[sym];
     const hasSecondChance = Boolean(scRec && (nowSec - Number(scRec.exitedAtSec || 0)) <= 5400);
 
-    const hftAlive = hft.maxTl >= 1 || hft.tpsRatio >= 1.18 || hft.trMin1 >= 650;
+    // Fix v4.6.0: Raízes comprimidas em R3–R5 (ex: CFG, BANK, BR, OUSDT) saem silenciosas antes do pico de TPS!
+    const quietRootCoil = accum.maxRng >= 3 && (
+      (cfg.sideMode !== 'SHORT_ONLY' && (oiEff >= 0.15 || oiTr4h >= 8.0) && lsr5 <= 1.50 && rsi5 <= 68) ||
+      (cfg.sideMode !== 'LONG_ONLY' && (oiEff <= -0.15 || oiTr4h <= -6.0) && lsr5 >= 1.65 && rsi5 >= 32)
+    );
+    const hftAlive =
+      hft.maxTl >= 1 ||
+      hft.tpsRatio >= 1.15 ||
+      hft.trMin1 >= 550 ||
+      (quietRootCoil && (hft.trMin1 >= 200 || hft.tpsRatio >= 0.92));
+
     if (!hasSecondChance && !hftAlive) {
       if ((c.__panelRank || 99) <= 12) {
         skippedDiagnostics.push({
@@ -758,18 +761,19 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
 
     // ROTA A — LONG (Short Trap / Squeeze / Saída Mola R3–R5 / Reload Desacoplado)
     if (cfg.sideMode !== 'SHORT_ONLY') {
-      const shortTrapFuel = lsr5 <= 1.15 || lsrTr5 <= -0.25 || accum.maxRng >= 3;
-      const longFlowAlive = (oiEff >= 0.15 || oiTr4h >= 8.0) && (eb5 > 0 || eb1h >= 1.0 || accum.hasHtfAccum);
-      const notClimaxLong = rsi5 <= 75;
+      const shortTrapFuel = lsr5 <= 1.18 || lsrTr5 <= -0.20 || accum.maxRng >= 3;
+      const longFlowAlive = (oiEff >= 0.15 || oiTr4h >= 8.0) && (eb5 > 0 || eb1h >= 0.8 || accum.hasHtfAccum);
+      const notClimaxLong = rsi5 <= 74;
 
       if (hasSecondChance || (shortTrapFuel && longFlowAlive && notClimaxLong)) {
         bestSide = 'LONG';
         rank = 50 +
           (lsr5 <= 0.95 ? 16 : (lsrTr5 < -0.3 ? 12 : 6)) +
           Math.min(18, Math.max(0, oiEff * 1.4)) +
-          (accum.hasHtfAccum ? 14 : (accum.r5 >= 4 ? 7 : 0)) +
-          Math.min(14, hft.tpsRatio * 3.2) +
-          (eb5 >= 3 ? 10 : (eb5 > 0 ? 6 : 2));
+          (accum.hasHtfAccum ? 15 : (accum.r5 >= 3 ? 9 : 0)) +
+          Math.min(14, hft.tpsRatio * 3.0) +
+          (eb5 >= 3 ? 10 : (eb5 > 0 ? 6 : 2)) +
+          (rsi5 >= 40 && rsi5 <= 60 ? 6 : 0);
       }
     }
 
@@ -784,7 +788,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
           (lsr5 >= 2.15 ? 18 : 11) +
           Math.min(18, Math.abs(Math.min(0, oiEff)) * 1.5) +
           (eb5 <= -2.0 ? 12 : (eb5 < 0 ? 7 : 0)) +
-          Math.min(14, hft.tpsRatio * 3.2);
+          Math.min(14, hft.tpsRatio * 3.0);
         if (!bestSide || shortRank > rank) {
           bestSide = 'SHORT';
           rank = shortRank;
@@ -794,7 +798,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
 
     if (!bestSide) {
       if ((c.__panelRank || 99) <= 14) {
-        const why = rsi5 > 75
+        const why = rsi5 > 74
           ? `climax_esticada(RSI5m_${rsi5.toFixed(0)})`
           : `sem_armadilha_clara(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5.toFixed(1)})`;
         skippedDiagnostics.push({ symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: why });
@@ -829,13 +833,12 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
   };
 }
 
-// Mantém assinatura retrocompatível exportada para testes existentes
 function selectAltRootShortlist(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   return selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set).symbols;
 }
 
 /* =========================================================================
- * 5. KLINES MULTI-TF + LEITURA DE EXTREMOS INTRABAR DE 1M (PARA 0x0 REAL!)
+ * 5. KLINES MULTI-TF RESILIENTES (5 FONTES: FAPI + VISION + BYBIT + OKX + GATE)
  * ========================================================================= */
 function dedupeCandlesAsc(list) {
   const map = new Map();
@@ -846,6 +849,12 @@ function dedupeCandlesAsc(list) {
     }
   }
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
+}
+
+function estimateBarBuyVol(o, h, l, c, v) {
+  const span = h - l;
+  const frac = span > 0 ? Math.max(0.24, Math.min(0.76, (c - l) / span)) : (c >= o ? 0.55 : 0.45);
+  return v * frac;
 }
 
 async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
@@ -863,7 +872,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
-      takerBuyVol: qv > 0 ? (tbQuote > 0 ? tbQuote : qv * (c >= o ? 0.55 : 0.45)) : (tbCoin > 0 ? tbCoin * c : vCoin * c * 0.5)
+      takerBuyVol: qv > 0 ? (tbQuote > 0 ? tbQuote : estimateBarBuyVol(o, h, l, c, qv)) : (tbCoin > 0 ? tbCoin * c : estimateBarBuyVol(o, h, l, c, vCoin * c))
     };
   }));
 
@@ -883,25 +892,79 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
   const fapiUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=${cleanSym}&interval=${tf}&limit=${limit}`;
   const spotUrl = `https://data-api.binance.vision/api/v3/klines?symbol=${cleanSym}&interval=${tf}&limit=${limit}`;
 
+  // 1 & 2: Binance Perp / Binance Vision Spot
   let rows = await tryUrl(isPerpFirst ? fapiUrl : spotUrl, 1, minNeed);
   if (rows.length < minNeed) rows = await tryUrl(isPerpFirst ? spotUrl : fapiUrl, 1, minNeed);
 
+  // 3: Fallback Bybit Linear Perpetual (resolve Perp-Only/Alpha: POWER, ICNT, EVAA)
+  if (rows.length < minNeed && BYBIT_INTERVAL_MAP[tf]) {
+    try {
+      const r = await fetch(
+        `https://api.bybit.com/v5/market/kline?category=linear&symbol=${encodeURIComponent(cleanSym)}&interval=${BYBIT_INTERVAL_MAP[tf]}&limit=${Math.min(limit, 360)}`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      if (r.ok) {
+        const d = await r.json();
+        const list = d?.result?.list;
+        if (Array.isArray(list) && list.length >= minNeed) {
+          rows = dedupeCandlesAsc(list.map((k) => {
+            const o = parseFloat(k[1]), h = parseFloat(k[2]), l = parseFloat(k[3]), c = parseFloat(k[4]);
+            const vCoin = parseFloat(k[5]) || 0;
+            const qv = parseFloat(k[6]) || (vCoin * c) || 1;
+            return {
+              time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
+              volume: qv, rawVolCoin: vCoin, quoteVolume: qv, trades: 120,
+              takerBuyVol: estimateBarBuyVol(o, h, l, c, qv)
+            };
+          }));
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 4: Fallback OKX Perpetual Swap
   if (rows.length < minNeed) {
     try {
       const base = cleanSym.replace(/^1000+/, '').replace(/USDT$/, '');
-      const barMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H' };
       const r = await fetch(
-        `https://www.okx.com/api/v5/market/candles?instId=${base}-USDT-SWAP&bar=${barMap[tf] || '15m'}&limit=${Math.min(limit, 240)}`,
+        `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(base)}-USDT-SWAP&bar=${OKX_INTERVAL_MAP[tf] || '15m'}&limit=${Math.min(limit, 240)}`,
         { signal: AbortSignal.timeout(6000) }
       );
       if (r.ok) {
         const d = await r.json();
         if (Array.isArray(d?.data) && d.data.length >= minNeed) {
           rows = dedupeCandlesAsc(d.data.map((k) => {
-            const o = parseFloat(k[1]), h = parseFloat(k[2]), l = parseFloat(k[3]), c = parseFloat(k[4]), v = (parseFloat(k[5]) || 1) * c;
+            const o = parseFloat(k[1]), h = parseFloat(k[2]), l = parseFloat(k[3]), c = parseFloat(k[4]);
+            const v = parseFloat(k[7]) || ((parseFloat(k[5]) || 1) * c);
             return {
               time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
-              volume: v, quoteVolume: v, trades: 100, takerBuyVol: v * (c >= o ? 0.55 : 0.45)
+              volume: v, quoteVolume: v, trades: 100,
+              takerBuyVol: estimateBarBuyVol(o, h, l, c, v)
+            };
+          }));
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 5: Fallback Gate.io USDT Perpetual Futures (excelente cobertura de Binance Alpha recém-listadas)
+  if (rows.length < minNeed && GATE_INTERVAL_MAP[tf]) {
+    try {
+      const base = cleanSym.replace(/USDT$/, '');
+      const r = await fetch(
+        `https://api.gateio.ws/api/v4/futures/usdt/candlesticks?contract=${encodeURIComponent(base)}_USDT&interval=${GATE_INTERVAL_MAP[tf]}&limit=${Math.min(limit, 240)}`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      if (r.ok) {
+        const list = await r.json();
+        if (Array.isArray(list) && list.length >= minNeed) {
+          rows = dedupeCandlesAsc(list.map((k) => {
+            const o = parseFloat(k.o), h = parseFloat(k.h), l = parseFloat(k.l), c = parseFloat(k.c);
+            const qv = parseFloat(k.sum) || ((parseFloat(k.v) || 1) * c);
+            return {
+              time: Math.floor(Number(k.t)), open: o, high: h, low: l, close: c,
+              volume: qv, quoteVolume: qv, trades: 100,
+              takerBuyVol: estimateBarBuyVol(o, h, l, c, qv)
             };
           }));
         }
@@ -1023,9 +1086,6 @@ async function evaluateBtcMacroRegime(stdCoins, prevRegime) {
   };
 }
 
-/**
- * Corrige o bug 100% G8: exige que o rompimento da LTB seja FRESCO (ocorreu nas últimas 2 velas fechadas!)
- */
 function evaluateFreshLtbBreak(candles, tf) {
   const mod = CACHED_SANDBOX?.EncryptosTrendlinesLtb;
   if (!mod?.computeAutoTrendlines || !Array.isArray(candles) || candles.length < 24) {
@@ -1052,17 +1112,17 @@ function evaluateFreshLtbBreak(candles, tf) {
 }
 
 function assignDynamicSubBotTag(side, trapType, isDecoupledG5, freshLtb, distEma29Pct, accum) {
-  if (side === 'LONG' && isDecoupledG5) return 'G5'; // Imunidade G5 desde a largada para moedas desacopladas (ex: EDEN)!
+  if (side === 'LONG' && isDecoupledG5) return 'G5';
   if (side === 'SHORT') return trapType === 'LONG_TRAP' ? 'G8' : 'G4';
   if (trapType === 'SHORT_TRAP') return accum.maxRng >= 4 ? 'G6' : 'G1';
-  if (freshLtb) return 'G8'; // G8 SOMENTE em rompimento fresco de LTB (<= 2 velas)!
+  if (freshLtb) return 'G8';
   if (accum.hasHtfAccum) return 'G7';
   if (Math.abs(distEma29Pct) <= 2.2) return 'G2';
   return 'G1';
 }
 
 /* =========================================================================
- * 7. PREVISÃO ML 16D CURADO + CAIXA-PRETA 24H (/encryptos_v5/bot_decision_log)
+ * 7. PREVISÃO ML 16D BALANCEADO + CAIXA-PRETA 24H (/bot_decision_log)
  * ========================================================================= */
 function createDefaultSideModel() {
   return {
@@ -1110,7 +1170,6 @@ function buildFeatureVec8FromEngine(side, coinObj, stats) {
 }
 
 function predictCuratedMlProb(mlModel, side, vec8, symbol, vec16, brain16d) {
-  // Prioriza 100% o Cérebro 16D Curado (0 Scratches) quando disponível para evitar veto falso de vec8!
   if (side === 'LONG' && brain16d?.isRealTrainedModel && Array.isArray(brain16d?.winModel?.weights) &&
       brain16d.winModel.weights.length === 16 && Array.isArray(vec16) && vec16.length === 16) {
     let z16 = Number(brain16d.winModel.bias) || 0;
@@ -1129,7 +1188,6 @@ function appendDecisionToBlackBox(tgState, entry) {
   const dedupeKey = `${entry.symbol}:${entry.stage}:${entry.verdict}:${entry.reason || ''}`;
   const prevTs = DECISION_DEDUPE_MAP.get(dedupeKey) || 0;
   const now = Date.now();
-  // Evita duplicar exatamente o mesmo motivo da mesma moeda a cada 20s (renova a cada 12 min ou se mudar motivo)
   if (entry.verdict !== 'APPROVED_OPENED' && (now - prevTs) < 720000) return false;
   DECISION_DEDUPE_MAP.set(dedupeKey, now);
   if (DECISION_DEDUPE_MAP.size > 400) DECISION_DEDUPE_MAP.delete(DECISION_DEDUPE_MAP.keys().next().value);
@@ -1150,7 +1208,7 @@ async function resolveCoinLiquidityFast(sym, curPrice, lsr5, liq24x7Pack) {
 }
 
 /* =========================================================================
- * 8. AUDITORIA PROFUNDA BIDIRECIONAL: 5 PILARES ANTI-TRAP + ALAVANCAGEM PERSONALIZADA
+ * 8. AUDITORIA PROFUNDA BIDIRECIONAL: 5 PILARES + RAIZ MOLA + ANTI-ESTICADA
  * ========================================================================= */
 async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel, cfg, extras = {}) {
   ensureStrategyModulesLoaded();
@@ -1176,7 +1234,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const lsr5 = numScalar(coinObj?.['lsr_trend:5m'], 0) || 0;
   const liqSnap = cfg.useLiquidityFilter ? await resolveCoinLiquidityFast(sym, curPrice, lsr5, extras.liq24x7) : null;
 
-  // Passo 1: Plano preliminar para passar beTriggerPct em % SPOT exato para a Engine de Backtest!
   const prelimSide = extras.preferredSide || 'LONG';
   const prelimBeSpot = ADAPTIVE_RISK_MOD?.normalizeBeInputToSpotPct
     ? ADAPTIVE_RISK_MOD.normalizeBeInputToSpotPct(cfg.beTriggerRoePct, 6, barInfo.atrPct, 1.8)
@@ -1197,7 +1254,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         config: {
           leverage: cfg.adaptiveLeverageEnabled ? 6 : cfg.leverage,
           stopMode: 'STRUCTURAL',
-          beTriggerPct: prelimBeSpot, // SEMPRE EM % SPOT (Fim da Inconsistência #1!)
+          beTriggerPct: prelimBeSpot,
           totalCostPct: ROUNDTRIP_COST_PCT
         },
         autoRefinePerCoin: false
@@ -1222,7 +1279,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const prelimVec8 = buildFeatureVec8FromEngine(prelimSide, coinObj, stats);
   const prelimMlProb = predictCuratedMlProb(mlModel, prelimSide, prelimVec8, sym, fClosed?.vec16, extras.brain16d);
 
-  // Passo 2: Avaliador Bidirecional dos 5 Pilares Anti-Manada (Short Trap -> LONG & Long Trap -> SHORT)
   let trapAudit = null;
   if (TRAP_ENGINE_MOD?.evaluateBidirectionalTrapOpportunity) {
     trapAudit = TRAP_ENGINE_MOD.evaluateBidirectionalTrapOpportunity({
@@ -1253,7 +1309,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
   const mlProb = predictCuratedMlProb(mlModel, side, vec8, sym, fClosed?.vec16, extras.brain16d);
 
-  // Alavancagem Personalizada (ou teto fixo se o usuário desligar adaptiveLeverageEnabled na Desk)
   let riskPlan = trapAudit?.plan || null;
   if (!riskPlan && ADAPTIVE_RISK_MOD?.computePersonalizedTradePlan) {
     riskPlan = ADAPTIVE_RISK_MOD.computePersonalizedTradePlan({
@@ -1285,7 +1340,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const accum = extractMtfAccumulation(coinObj);
   const hft = getEffectiveHftMetrics(coinObj);
   const oiEff = getEffectiveOiTrend(coinObj);
+  const oiTr4h = numScalar(coinObj?.['oi_trend:4h'], 0) || 0;
   const eb5 = numScalar(coinObj?.['exp_btc:5m'], 0) || 0;
+  const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
   const isDecoupledG5 = Boolean(riskPlan?.immuneToBtcReset);
   const isFreshLtbSide = side === 'LONG' ? freshLtb.freshBreakLong : freshLtb.freshBreakShort;
   const subBotId = assignDynamicSubBotTag(side, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, barInfo.distEma29Pct, accum);
@@ -1294,7 +1351,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const botAllowedByRegime = side === 'SHORT' || isDecoupledG5 || !btcRegime?.bots ||
     (btcRegime.bots.find((b) => b.id === subBotId)?.allowed !== false);
 
-  // Quarentena Estrutural Anti-Metralhadora (Máx 1 Stop por Estrutura; libera Second-Chance pós-0x0 e Flip de Trap!)
   const isOppositeTrap = Boolean(trapAudit?.approved && trapAudit?.trapType && trapAudit.trapType !== 'NONE');
   const reentryGate = ADAPTIVE_RISK_MOD?.evaluateStructuralReentryGate
     ? ADAPTIVE_RISK_MOD.evaluateStructuralReentryGate({
@@ -1307,27 +1363,71 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       })
     : { allowed: true, mode: 'OK', reason: 'ok' };
 
+  // Fix v4.6.0: Trava explícita anti-esticada + Confirmação limpa de Raiz (molde OUSDT / INITUSDT / FARTCOIN / BASED / LSK)
+  const isStretchedFromEma29 = side === 'LONG'
+    ? barInfo.distEma29Pct > cfg.maxDistEma29Pct
+    : barInfo.distEma29Pct < -cfg.maxDistEma29Pct;
+
+  const distBaseAtrApprox = barInfo.atr14 > 0
+    ? Number(Math.max(0, side === 'LONG' ? (curPrice - barInfo.shelfLow6) / barInfo.atr14 : (barInfo.shelfHigh6 - curPrice) / barInfo.atr14).toFixed(2))
+    : 1.0;
+
   const closedEngineConfirmed = Boolean(closedLive?.directTrigger && closedLive?.livePlan?.side === side);
   const trapPillarsApproved = Boolean(trapAudit ? trapAudit.approved : closedEngineConfirmed);
-  const baseScore = Number(trapAudit?.score || closedLive?.scoreLong || 68);
-  const finalScore = clamp(Math.round(baseScore + (closedEngineConfirmed ? 5 : 0) + (isFreshLtbSide ? 4 : 0)), 15, 99);
 
-  // OOS Flexível p/ Raiz de Compressão & Reversões de Trap (não veta moeda saindo do silêncio!)
+  const nearRootBase = !isStretchedFromEma29 && distBaseAtrApprox <= 1.35 && Math.abs(barInfo.distEma29Pct) <= Math.min(cfg.maxDistEma29Pct, 3.2);
+  const hasRootStructure = Boolean(accum.maxRng >= 3 || isFreshLtbSide || closedEngineConfirmed || isOppositeTrap);
+  const rootCandleOk = side === 'LONG'
+    ? Boolean(barInfo.closedBarBull || barInfo.lowerWickPct >= 28 || barInfo.closedBarTakerLong >= 1.02)
+    : Boolean(barInfo.closedBarBear || barInfo.upperWickPct >= 28 || barInfo.closedBarTakerShort >= 1.02);
+  const rootFlowOk = side === 'LONG'
+    ? Boolean((oiEff >= 0.25 || oiTr4h >= 10) && rsi5Val >= 36 && rsi5Val <= 66)
+    : Boolean((oiEff <= -0.25 || oiTr4h <= -8) && rsi5Val >= 34 && rsi5Val <= 68);
+
+  const rootReleaseConfirmed = Boolean(
+    nearRootBase &&
+    hasRootStructure &&
+    rootCandleOk &&
+    rootFlowOk &&
+    (closedEngineConfirmed || (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0))
+  );
+
+  const effectiveTriggerApproved = Boolean(trapPillarsApproved || rootReleaseConfirmed);
+
+  // LTB fresca só é obrigatória se configurada E a moeda NÃO possuir base/trap confirmada (cura o veto 100% da fila!)
+  const ltbRequiredNow = Boolean(cfg.requireLtbBreak && !hasRootStructure && !trapPillarsApproved);
+
+  const baseScore = Math.max(
+    Number(trapAudit?.score || 0),
+    Number(closedLive?.scoreLong || 0),
+    rootReleaseConfirmed ? 69 : 0
+  ) || 64;
+  const finalScore = clamp(
+    Math.round(
+      baseScore +
+      (closedEngineConfirmed ? 5 : 0) +
+      (isFreshLtbSide ? 4 : 0) +
+      (rootReleaseConfirmed && stats.oosNetPct >= 10 ? 5 : 0)
+    ),
+    15,
+    99
+  );
+
   const oosApproved = !cfg.requireOosPositive ||
     (stats.totalExec >= cfg.minBacktestTrades && stats.oosNetPct > 0) ||
     (stats.totalExec <= 1 && (accum.hasHtfAccum || isOppositeTrap)) ||
-    (trapPillarsApproved && finalScore >= 80 && stats.oosNetPct >= -0.5);
+    (effectiveTriggerApproved && finalScore >= 80 && stats.oosNetPct >= -0.5);
 
-  // ML Curado sem inflação punitiva de lossStreak: se 5/5 Pilares Anti-Trap >= 82 pts, ML modula alavancagem sem travar raiz!
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
-  const mlApproved = !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb || (trapPillarsApproved && finalScore >= 82);
+  const mlApproved = !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb || (effectiveTriggerApproved && finalScore >= 82);
 
   let veto = null;
   if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
-  else if (cfg.requireLtbBreak && !isFreshLtbSide) veto = 'sem_rompimento_LTB_fresco_2v';
-  else if (!trapPillarsApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_gatilho_vela_fechada'})`;
+  else if (isStretchedFromEma29 && !isOppositeTrap) veto = `veto_esticada_ema29(${fmtSigned(barInfo.distEma29Pct, 2)}%>${cfg.maxDistEma29Pct}%)`;
+  else if (ltbRequiredNow && !isFreshLtbSide) veto = 'sem_rompimento_LTB_fresco_2v';
+  else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_gatilho_vela_fechada'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
   else if (!oosApproved) veto = `oos_negativo(${stats.oosNetPct.toFixed(1)}%/${stats.totalExec}t)`;
   else {
@@ -1352,22 +1452,33 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   const trapLabel = side === 'SHORT'
     ? (trapAudit?.trapType === 'LONG_TRAP' ? '🩸 Long Trap UTAD ➔ SHORT' : '🩸 Flush Distribuição ➔ SHORT')
-    : (trapAudit?.trapType === 'SHORT_TRAP' ? '🧲 Short Trap Spring ➔ LONG' : '🚀 Squeeze / Mola ➔ LONG');
+    : (trapAudit?.trapType === 'SHORT_TRAP' ? '🧲 Short Trap Spring ➔ LONG' : (rootReleaseConfirmed ? '🌱 Raiz Mola / Saída Base ➔ LONG' : '🚀 Squeeze / Mola ➔ LONG'));
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
-  // Mapeia os 5 Pilares + Alavancagem Personalizada + Escudo G5 nos 12 nós radiais da Perp Desk (100% compatível c/ desk.html)
   const agents12 = [
     { id: 'A1', name: `REGIME ${subBotId}`, vote: (botAllowedByRegime && botEnabledByUser) ? 'OK' : 'VETO', detail: `${btcRegime.label} (${subBotId}${isDecoupledG5 ? '·Imune' : ''})` },
     { id: 'A2', name: 'P1 MAIORIA PRESA', vote: pList[0]?.ok !== false ? 'OK' : 'VETO', detail: pList[0]?.detail || `LSR ${(numScalar(coinObj?.['lsr:5m'], 1.2) || 1.2).toFixed(2)}` },
     { id: 'A3', name: 'P2 FLUXO OI REAL', vote: pList[1]?.ok !== false ? 'OK' : 'VETO', detail: pList[1]?.detail || `OI ${fmtSigned(oiEff, 2)}` },
-    { id: 'A4', name: 'P3 VELA ANTI-TRAP', vote: pList[2]?.ok ? 'OK' : 'VETO', detail: pList[2]?.detail || trapLabel },
+    {
+      id: 'A4',
+      name: 'P3 VELA ANTI-TRAP',
+      vote: (pList[2]?.ok || rootReleaseConfirmed) ? 'OK' : 'VETO',
+      detail: pList[2]?.ok
+        ? pList[2].detail
+        : (rootReleaseConfirmed ? `Raiz Limpa (Base ${distBaseAtrApprox} ATR · OOS ${fmtSigned(stats.oosNetPct, 1, '%')})` : (pList[2]?.detail || trapLabel))
+    },
     { id: 'A5', name: 'P4 FORÇA VS BTC', vote: pList[3]?.ok !== false ? 'OK' : 'VETO', detail: pList[3]?.detail || `5m ${fmtSigned(eb5, 1)}` },
     { id: 'A6', name: 'P5 CORREDOR BOOK', vote: pList[4]?.ok !== false ? 'OK' : 'VETO', detail: pList[4]?.detail || 'Book OK' },
-    { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: 'OK', detail: `${effLev}x (${riskPlan?.tier || 'ADAPT'} · Stop -${stopDistPct}%)` },
+    { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: isStretchedFromEma29 ? 'VETO' : 'OK', detail: `${effLev}x (Base ${distBaseAtrApprox} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
-    { id: 'A9', name: 'VELOCIDADE HFT', vote: hft.tpsRatio >= 1.15 || hft.trMin1 >= 650 ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
+    { id: 'A9', name: 'VELOCIDADE HFT', vote: hft.tpsRatio >= 1.05 || hft.trMin1 >= 350 ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
     { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryGate.allowed ? 'OK' : 'VETO', detail: reentryGate.mode },
-    { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: (!cfg.requireLtbBreak || isFreshLtbSide) ? 'OK' : 'VETO', detail: isFreshLtbSide ? '↑ Rompeu Agora' : 'Sem Exigir EMA/LTB' },
+    {
+      id: 'A11',
+      name: 'LTB FRESCA (≤2V)',
+      vote: (!ltbRequiredNow || isFreshLtbSide) ? 'OK' : 'VETO',
+      detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : (ltbRequiredNow ? 'Exige Rompimento LTB' : 'Opcional (Base/Trap Ativa)')
+    },
     { id: 'A12', name: 'SCORE + ML 16D', vote: (!veto || !veto.startsWith('ml_')) && oosApproved ? 'OK' : 'VETO', detail: `Sc ${finalScore} · ML ${mlProb}%` }
   ];
 
@@ -1379,7 +1490,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     side,
     subBotId,
     immuneToBtcReset: isDecoupledG5,
-    trapType: trapAudit?.trapType || 'NONE',
+    trapType: trapAudit?.trapType || (rootReleaseConfirmed ? 'ROOT_RELEASE' : 'NONE'),
     tier: riskPlan?.tier || 'MIDCAP_MOMENTUM',
     leverage: effLev,
     expectedStopRoePct: Number((-(stopDistPct + ROUNDTRIP_COST_PCT) * effLev).toFixed(1)),
@@ -1389,6 +1500,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     alphaBadge: alphaInfo.badge,
     accumLabel: accum.label,
     ltbBroken: isFreshLtbSide,
+    distBaseAtr: distBaseAtrApprox,
     distEma29Pct: barInfo.distEma29Pct,
     score: finalScore,
     mlProb,
@@ -1399,7 +1511,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     tpsRatio: hft.tpsRatio,
     atrPct: barInfo.atrPct,
     verdict: veto ? 'VETOED' : 'APPROVED',
-    vetoReason: veto || `APROVADA 5/5 PILARES (${effLev}x)`,
+    vetoReason: veto || `APROVADA (${effLev}x · Base ${distBaseAtrApprox} ATR)`,
     strategyName: stratDisplay,
     stats: {
       totalExec: Number(stats.totalExec || 0),
@@ -1422,7 +1534,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       subBotId,
       immuneToBtcReset: isDecoupledG5,
       decouplingReason: riskPlan?.decouplingReason || '',
-      trapType: trapAudit?.trapType || 'NONE',
+      trapType: radarEntry.trapType,
       tier: riskPlan?.tier || 'MIDCAP_MOMENTUM',
       tf,
       leverage: effLev,
@@ -1587,7 +1699,6 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
     w.lastPrice = px;
     w.lastRoePct = Number(roeNow.toFixed(1));
 
-    // 1. CHECAGEM PRIORITÁRIA DE 0x0 E PARCIAL PELO HIGH/LOW REAL DE 1M (ANTES DE QUALQUER STOP TARDIO!)
     const intrabar = ADAPTIVE_RISK_MOD?.checkIntrabarBreakEvenAndStop
       ? ADAPTIVE_RISK_MOD.checkIntrabarBreakEvenAndStop({
           position: w, currentPrice: px, bar1mHigh, bar1mLow
@@ -1631,7 +1742,6 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       }
     }
 
-    // 2. IMUNIDADE DINÂMICA G5 AO VIVO CONTRA BTC RESET (Cura do caso EDENUSDT!)
     if (btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
       const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense
         ? ADAPTIVE_RISK_MOD.evaluateBtcResetDefense({
@@ -1651,7 +1761,6 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       }
     }
 
-    // 3. ENCERRAMENTO POR STOP / 0x0 / ALVO SURF MÁXIMO
     if ((w.side === 'LONG' && bar1mLow <= w.stop) || (w.side === 'SHORT' && bar1mHigh >= w.stop)) {
       const exitPx = w.beLocked ? w.stop : px;
       const reason = w.beLocked
@@ -1686,7 +1795,6 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       continue;
     }
 
-    // 4. PROTEÇÃO DE VÁCUO DE EXAUSTÃO PÓS-LIMPEZA DE LIQUIDEZ
     if (!w.vacWarned && favPct >= 2.6 && LIQ_MOD?.detectLiquidityVacuum) {
       try {
         const oiNow = getEffectiveOiTrend(c);
@@ -1753,10 +1861,10 @@ async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tg
 
   if (curActive) {
     await sendTelegramMessage([
-      `🟢 <b>BOT ANTI-TRAP & ALAVANCAGEM PERSONALIZADA ATIVO (v${VERSION})</b>`,
+      `🟢 <b>BOT ANTI-TRAP &amp; RAIZ LIMPA ATIVO (v${VERSION})</b>`,
       `🧲 Modos: <b>Short Trap ➔ LONG</b> &amp; <b>Long Trap ➔ SHORT</b> (${esc(cfg.sideMode)})`,
       `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b>`,
-      `🛡️ Escudo G5 Dinâmico + Trava 0x0 pelo High/Low de 1m + Caixa-Preta 24h`,
+      `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Fallback Bybit/OKX/Gate + ML 16D Balanceado`,
       `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
       `🌱 Fila Inicial: <code>${esc((candidates || []).slice(0, 6).join(', ') || 'aguardando lote')}</code>`
     ].join('\n'));
@@ -1873,10 +1981,16 @@ async function runCloudAlertCycle() {
     if (!res.signal) {
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym,
+        tf: cfg.engineTf,
+        subBotId: res.radarEntry?.subBotId || null,
         stage: 'DEEP_AUDIT',
         side: res.radarEntry?.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
         score: res.radarEntry?.score || 0,
         mlProb: res.radarEntry?.mlProb || 0,
+        distEma29Pct: res.radarEntry?.distEma29Pct ?? null,
+        distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
+        oiEff: res.radarEntry?.oiEff ?? null,
+        tpsRatio: res.radarEntry?.tpsRatio ?? null,
         verdict: 'VETOED',
         reason: res.veto || 'vetado_auditoria'
       })) logDirty = true;
@@ -1885,8 +1999,8 @@ async function runCloudAlertCycle() {
 
     if (cfg.paused || tgState.watching[sym]) {
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
-        symbol: sym, stage: 'EXECUTION', side: res.signal.side, score: res.signal.score,
-        verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
+        symbol: sym, tf: cfg.engineTf, subBotId: res.signal.subBotId, stage: 'EXECUTION',
+        side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
       })) logDirty = true;
       continue;
     }
@@ -1900,8 +2014,8 @@ async function runCloudAlertCycle() {
 
     if (capBlockReason) {
       if (appendDecisionToBlackBox(tgState, {
-        symbol: sym, stage: 'EXECUTION', side: sig.side, score: sig.score, mlProb: sig.mlProb,
-        verdict: 'SKIPPED', reason: capBlockReason
+        symbol: sym, tf: sig.tf, subBotId: sig.subBotId, stage: 'EXECUTION', side: sig.side,
+        score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
       })) logDirty = true;
       continue;
     }
@@ -1947,6 +2061,8 @@ async function runCloudAlertCycle() {
     if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
     appendDecisionToBlackBox(tgState, {
       symbol: sym,
+      tf: sig.tf,
+      subBotId: sig.subBotId,
       stage: 'EXECUTION',
       side: sig.side,
       leverage: sig.leverage,
@@ -2029,7 +2145,7 @@ async function runCloudAlertCycle() {
 
   if (stateDirty || cycle % 3 === 0) {
     const stateToSave = Object.assign({}, tgState);
-    delete stateToSave.decisionLog; // Mantém telegram_cloud_state enxuto; log completo fica em bot_decision_log
+    delete stateToSave.decisionLog;
     await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
       botActive: cfg.botActive,
       paused: cfg.paused,
@@ -2054,7 +2170,7 @@ async function runCloudAlertCycle() {
 
 async function main() {
   const onceMode = process.argv.includes('--once');
-  log('START', `Iniciando Notificador Anti-Trap & Alavancagem Personalizada v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
+  log('START', `Iniciando Notificador Anti-Trap & Raiz Limpa v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
   const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
 
   while (Date.now() < deadline) {
