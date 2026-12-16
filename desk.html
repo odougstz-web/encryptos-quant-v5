@@ -510,7 +510,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <span>·</span><span id="wlHdrTxt">0W / 0L</span>
         </div>
         <div class="ctrl-r mono">
-          <button id="btnBotTgToggle" type="button" class="chip grn" title="Alterna o estado do roteador de alertas do Telegram via Firebase">🟢 Bot TG: TRUE</button>
+          <button id="btnBotTgToggle" type="button" class="chip grn" title="Controla as novas entradas do Paper Bot e do Telegram. Posições abertas continuam sendo monitoradas.">🟢 Bot TG: TRUE</button>
           <button id="btnAutoRadar" type="button" class="chip grn">🔄 Giro Alts: ON</button>
           <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
           <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
@@ -835,7 +835,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
     queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
-    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, hudT:null, tstT:null
+    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, botTogglePending:false, botStateUnconfirmed:true, botControlAck:null, botControlPending:false, marketOpenedAt:0, marketLastAt:0, cloudLastSyncAt:0, hudT:null, tstT:null
   };
 
   function $id(i){ return document.getElementById(i); }
@@ -1421,18 +1421,38 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     var ps = isBotPaused(S.cfg);
     var b = $id('btnBotTgToggle');
     var cfgState=$id('cfgBotState');
-    $id('botAvatar').classList.toggle('paused', S.botStateUnconfirmed || ps);
+    var ack=S.botControlAck||{};
+    var command=S.cfg.controlCommand||{};
+    var commandId=String(command.id||S.cfg.controlCommandId||S.cfg.engineControl?.runtime?.controlCommandId||'');
+    var observedAt=Number(ack.observedAt||0);
+    var workerOnline=Boolean(ack.workerOnline&&observedAt>0&&Date.now()-observedAt<=90000);
+    var ackMatches=Boolean(commandId&&ack.controlCommandId===commandId&&ack.desiredPaused===ps);
+    $id('botAvatar').classList.toggle('paused', S.botStateUnconfirmed || ps || !workerOnline);
     if(S.botStateUnconfirmed){
-      b.textContent='⚠️ Bot TG: DESCONHECIDO';
+      b.textContent='⚠️ Bot TG: ESTADO DESCONHECIDO';
       b.className='chip amb';
       $id('btnPauseBot').textContent='⚠️ Verificar estado remoto';
-      if(cfgState){cfgState.textContent='ESTADO DESCONHECIDO';cfgState.className='cfg-state paused';}
+      if(cfgState){cfgState.textContent='FIREBASE NÃO CONFIRMADO';cfgState.className='cfg-state paused';}
       return;
     }
-    b.textContent = ps ? '🟠 Bot TG: PAUSED' : '🟢 Bot TG: TRUE';
+    if(S.botControlPending || (commandId&&!ackMatches)){
+      b.textContent='⏳ Bot TG: AGUARDANDO WORKER';
+      b.className='chip amb';
+      $id('btnPauseBot').textContent='⏳ Aguardando confirmação';
+      if(cfgState){cfgState.textContent='COMANDO GRAVADO · WORKER PENDENTE';cfgState.className='cfg-state paused';}
+      return;
+    }
+    if(!workerOnline){
+      b.textContent='⚠️ Bot TG: SEM HEARTBEAT';
+      b.className='chip amb';
+      $id('btnPauseBot').textContent='↻ Reenviar estado ao Bot';
+      if(cfgState){cfgState.textContent='WORKER OFFLINE · ESTADO NÃO APLICADO';cfgState.className='cfg-state paused';}
+      return;
+    }
+    b.textContent = ps ? '🟠 Bot TG: PAUSADO · MONITORANDO' : '🟢 Bot TG: ATIVO';
     b.className = 'chip ' + (ps ? 'amb' : 'grn');
-    $id('btnPauseBot').textContent = ps ? '▶️ Ligar Bot (TRUE)' : '⏸ Pausar Bot';
-    if(cfgState){cfgState.textContent=ps?'PAUSADO':'ATIVO';cfgState.className='cfg-state'+(ps?' paused':'');}
+    $id('btnPauseBot').textContent = ps ? '▶️ Ligar novas entradas' : '⏸ Pausar novas entradas';
+    if(cfgState){cfgState.textContent=ps?'PAUSADO · POSIÇÕES ABERTAS MONITORADAS':'ATIVO · WORKER CONFIRMOU';cfgState.className='cfg-state'+(ps?' paused':'');}
   }
 
   function renderRunMode(){
@@ -1763,6 +1783,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.strategy.minOiTrend=+$id('cOi').value||2;
         rawControl.strategy.minTakerRatio=+$id('cTak').value||1.15;
         rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
+        rawControl.runtime=Object.assign({},rawControl.runtime||{},{
+          paused:targetPaused,
+          enabled:!targetPaused,
+          botActive:!targetPaused,
+          controlCommandId:extra.controlCommand?.id||rawControl.runtime?.controlCommandId||'',
+          controlUpdatedAt:Number(nextCfg.updatedFromDeskAt)||Date.now()
+        });
+        rawControl.bots=Object.assign({},rawControl.bots||{},nextCfg.enabledBots||{});
         var unified=window.EncryptosEngineControl.normalize(rawControl);
         nextCfg.engineControl=unified;
         Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
@@ -1830,11 +1858,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         return false;
       }
       renderCfg();renderBotTogglePill();renderNode();renderEquity();
-      $id('fbVerifyLine').textContent=explicitOperationalChange
-        ?(confirmedPaused?'✅ Bot confirmado como pausado.':'✅ Bot confirmado como ativo.')
-        :(confirmedPaused?'✅ Preferências salvas. Estado remoto continua pausado.':'✅ Preferências salvas. Estado remoto ativo preservado.');
+      var commandQueued=Boolean(writeCfg.controlCommand&&writeCfg.controlCommand.id);
+      $id('fbVerifyLine').textContent=commandQueued
+        ?'✅ Comando gravado no Firebase. A confirmação real depende do Telegram Worker.'
+        :(explicitOperationalChange
+          ?(confirmedPaused?'✅ Pedido de pausa gravado. Aguardando confirmação do Worker.':'✅ Pedido para ligar gravado. Aguardando confirmação do Worker.')
+          :(confirmedPaused?'✅ Preferências salvas. Novas entradas continuam pausadas.':'✅ Preferências salvas. Estado operacional preservado.'));
       $id('fbVerifyLine').style.color='#4ade80';
-      showToast('CONFIGURAÇÕES SALVAS',explicitOperationalChange?'Estado do Bot confirmado no Firebase.':'Preferências salvas sem reenviar flags operacionais.',confirmedPaused?'PAUSADO':'ATIVO',true);
+      showToast('CONFIGURAÇÕES SALVAS',commandQueued?'Comando enviado; aguardando confirmação do Worker.':'Preferências gravadas no Firebase.',commandQueued?'PENDENTE':(confirmedPaused?'PAUSADO':'ATIVO'),true);
       return true;
     }catch(err){
       S.cfg=oldCfg;
@@ -1907,10 +1938,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     setCloudUiState('connecting');
     try{
       var prevH=Array.isArray(S.botSt?.history)?S.botSt.history.length:0;
-      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest'].map(fbGetStatus));
+      var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','telegram_bot_control_ack','standardized_latest'].map(fbGetStatus));
       var okCount=pulls.filter(function(x){return x.ok;}).length;
-      if(okCount===4)S.cloudLastSyncAt=Date.now();
-      setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
+      if(okCount===5)S.cloudLastSyncAt=Date.now();
+      setCloudUiState(okCount===5?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
       if(r[0]&&typeof r[0]==='object')S.radar=r[0];
       if(r[1]&&typeof r[1]==='object'){
@@ -1919,7 +1950,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
       }
       if(r[2]&&typeof r[2]==='object')S.botSt=r[2];
-      if(r[3])S.std=unpackBatch(r[3]);
+      S.botControlAck=(r[3]&&typeof r[3]==='object')?r[3]:null;
+      var desiredCommandId=String(S.cfg.controlCommand?.id||S.cfg.controlCommandId||'');
+      if(desiredCommandId&&S.botControlAck?.controlCommandId===desiredCommandId&&S.botControlAck?.desiredPaused===isBotPaused(S.cfg))S.botControlPending=false;
+      if(r[4])S.std=unpackBatch(r[4]);
 
       await refreshBtcMasterFilter();
 
@@ -1967,6 +2001,21 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     tab.onclick=function(){setCfgTab(tab.getAttribute('data-cfg-tab'));};
   });
 
+  async function waitForBotControlAck(commandId,desiredPaused,timeoutMs){
+    var deadline=Date.now()+(Number(timeoutMs)||35000);
+    while(Date.now()<deadline){
+      var response=await fbGetStatus('telegram_bot_control_ack');
+      var ack=response&&response.ok?response.data:null;
+      if(ack&&ack.controlCommandId===commandId&&ack.desiredPaused===desiredPaused&&ack.workerOnline===true){
+        S.botControlAck=ack;
+        S.botControlPending=false;
+        return ack;
+      }
+      await new Promise(function(resolve){setTimeout(resolve,1500);});
+    }
+    return null;
+  }
+
   async function toggleBotFromRemoteState(){
     if(S.demo){showToast('MODO DEMO','Volte para NUVEM para alterar o estado remoto do Bot.','AÇÃO BLOQUEADA',false);return false;}
     if(S.botTogglePending||S.cfgSaving)return false;
@@ -1989,7 +2038,35 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         return false;
       }
       var nextPaused=!currentPaused;
-      return await saveCfg({paused:nextPaused,enabled:!nextPaused,botActive:!nextPaused});
+      var commandId='deskbot_'+Date.now();
+      S.botControlPending=true;
+      var saved=await saveCfg({
+        paused:nextPaused,enabled:!nextPaused,botActive:!nextPaused,
+        controlCommand:{id:commandId,action:nextPaused?'PAUSE':'START',desiredPaused:nextPaused,source:'DESK',ts:Date.now()}
+      });
+      if(!saved)return false;
+      S.botControlPending=true;
+      renderBotTogglePill();
+      [mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=true;});
+      var ack=await waitForBotControlAck(commandId,nextPaused,35000);
+      if(ack){
+        S.botStateUnconfirmed=false;
+        S.botControlPending=false;
+        renderBotTogglePill();
+        var message=nextPaused
+          ?'Novas entradas pausadas. Posições abertas continuam monitoradas.'
+          :'Telegram Worker confirmou o bot ativo. Novas entradas liberadas.';
+        $id('fbVerifyLine').textContent='✅ '+message;
+        $id('fbVerifyLine').style.color='#4ade80';
+        showToast('BOT CONFIRMADO',message,nextPaused?'PAUSADO':'ATIVO',true);
+        return true;
+      }
+      S.botControlPending=true;
+      renderBotTogglePill();
+      $id('fbVerifyLine').textContent='Comando salvo, mas o Telegram Worker ainda não confirmou. Não considere o Bot ligado/desligado até o heartbeat chegar.';
+      $id('fbVerifyLine').style.color='#fbbf24';
+      showToast('WORKER NÃO CONFIRMOU','Comando ficou salvo; aguardando o ciclo do Worker.','PENDENTE',false);
+      return false;
     }catch(err){
       S.botStateUnconfirmed=true;renderBotTogglePill();
       showToast('FALHA AO ALTERNAR BOT','Não foi possível confirmar o estado remoto.','SEM ALTERAÇÃO',false);
