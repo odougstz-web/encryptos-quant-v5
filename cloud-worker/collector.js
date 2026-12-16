@@ -30,7 +30,9 @@ const EASSETS_PASSWORD = String(process.env.EASSETS_PASSWORD || '').trim();
 const EASSETS_COOKIES_JSON = String(process.env.EASSETS_COOKIES_JSON || '').trim();
 
 const INITIAL_HYDRATION_SEC = Math.max(40, Number(process.env.INITIAL_HYDRATION_SEC || 120));
-const PANEL_LOOP_MS = Math.max(15000, Number(process.env.PANEL_LOOP_SEC || 15) * 1000);
+const PANEL_LOOP_MS = Math.max(2000, Number(process.env.PANEL_LOOP_SEC || 2) * 1000);
+const REMOTE_QUEUE_POLL_MS = 2000;
+const LOOP_SCHEDULER_TICK_MS = 100;
 const EASSETS_JSON_FORMAT = String(process.env.EASSETS_JSON_FORMAT || 'compacted').trim().toLowerCase();
 const EASSETS_CANDLES_LIMIT = Math.max(1, Number(process.env.EASSETS_CANDLES_LIMIT || 1));
 
@@ -254,7 +256,7 @@ async function main() {
     });
     await loginAndHydratePanelOnce(context, easPage, netStats);
 
-    let lastTick = 0, lastCleanup = Date.now(), lastEvalPack = null, emptyStreak = 0, cycle = 0, lastQueueId = '', tlBusy = false;
+    let lastTick = 0, lastQueuePoll = 0, queuePollBusy = false, lastCleanup = Date.now(), lastEvalPack = null, emptyStreak = 0, cycle = 0, lastQueueId = '', tlBusy = false;
 
     while (Date.now() < deadlineMs) {
       const now = Date.now();
@@ -300,19 +302,32 @@ async function main() {
         }
       }
 
-      if (!tlBusy) {
-        const q = await fbRequest('remote_queue', 'GET');
-        if (q?.symbol && q.status === 'PENDING' && q.id !== lastQueueId && Date.now() - Number(q.ts || 0) < 120000) {
-          lastQueueId = q.id;
-          tlBusy = true;
-          fbRequest('remote_queue', 'PATCH', { status: 'PROCESSING', startedAt: Date.now() })
-            .then(() => harvestCoinTimelineInDedicatedTab(context, tlPageRef, q.symbol))
-            .then(() => fbRequest('remote_queue', 'PATCH', { status: 'DONE', completedAt: Date.now() }))
-            .catch(() => {})
-            .finally(() => { tlBusy = false; });
-        }
+      // Poll da fila em background para não atrasar o ciclo de coleta do painel.
+      if (!tlBusy && !queuePollBusy && now - lastQueuePoll >= REMOTE_QUEUE_POLL_MS) {
+        lastQueuePoll = now;
+        queuePollBusy = true;
+        fbRequest('remote_queue', 'GET')
+          .then((q) => {
+            if (!q?.symbol || q.status !== 'PENDING' || q.id === lastQueueId || Date.now() - Number(q.ts || 0) >= 120000) {
+              return null;
+            }
+            lastQueueId = q.id;
+            tlBusy = true;
+            return fbRequest('remote_queue', 'PATCH', { status: 'PROCESSING', startedAt: Date.now() })
+              .then(() => harvestCoinTimelineInDedicatedTab(context, tlPageRef, q.symbol))
+              .then(() => fbRequest('remote_queue', 'PATCH', { status: 'DONE', completedAt: Date.now() }))
+              .catch(() => {})
+              .finally(() => { tlBusy = false; });
+          })
+          .catch(() => {})
+          .finally(() => { queuePollBusy = false; });
       }
-      await sleep(2000);
+
+      // Checa o agendamento frequentemente, mas espera somente o restante do intervalo-alvo.
+      // Se uma extração levar mais de 2s, o próximo ciclo começa assim que o atual terminar.
+      const elapsedSinceTick = Date.now() - lastTick;
+      const untilNextPanelCycle = Math.max(25, PANEL_LOOP_MS - elapsedSinceTick);
+      await sleep(Math.min(LOOP_SCHEDULER_TICK_MS, untilNextPanelCycle));
     }
 
     await saveSessionsState(sessionsState, true);
