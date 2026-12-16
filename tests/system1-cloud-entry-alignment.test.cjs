@@ -230,6 +230,9 @@ test('Cloud worker publishes per-engine receipts for the exact Desk config revis
   assert.equal(cloud.engineControlUpdatedAt, 98600);
   assert.equal(cloud.cycle, 12);
   assert.equal(cloud.status, 'APPLIED');
+  assert.equal(cloud.configSnapshot.maxLeverage, 10);
+  assert.equal(cloud.configSnapshot.entryTf, '5m');
+  assert.equal(cloud.configSnapshot.sideMode, 'BOTH');
   assert.equal(system1.engine, 'system1');
   assert.match(system1.consumer, /System1Reference\.evaluateSuperFunnel/);
   assert.equal(buildConfigSyncReceipt('collector', source, 99000, 'APPLIED', 12), null);
