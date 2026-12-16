@@ -28,6 +28,7 @@ test('Telegram notification delivery is recorded only after Bot API confirms suc
   assert.ok(send.includes('d1.ok === true'));
   assert.ok(send.includes('d2.ok === true'));
   assert.ok(send.includes('const markDelivered'));
+  assert.ok(source.includes("].join('\\n');"), 'Telegram entry text must use real newlines');
   assert.ok(send.includes('runtime.sentAlerts[dedupeKey] = Date.now()'));
   assert.ok(source.includes('telegramEntryStatus: cfg.notifyEntry'));
   assert.ok(source.includes("telegramEntryStatus: pos.telegramEntryStatus || 'untracked'"));
@@ -47,7 +48,10 @@ test('legacy mirrored PaperTelegram positions are normalized and deduplicated wh
             { id: 'PTG-OLD', symbol: 'ETHUSDT', entry: 50, qtyInitial: 5, qtyOpen: 4, stop: 48, target: 62, side: 'LONG' },
             { id: 'TERM-1', symbol: 'SOLUSDT', entry: 20, initialQty: 3, remQty: 2, activeStop: 19, target2: 23, side: 'LONG' }
           ],
-          journal: []
+          journal: [
+            { id: 'PTG-CLOSED', symbol: 'XRPUSDT' },
+            { id: 'TERM-CLOSED', symbol: 'SOLUSDT' }
+          ]
         });
         if (key === 'eq5_paperbot_live_positions_v1') return JSON.stringify({
           openPositions: [{ id: 'PTG-DUP', symbol: 'BTCUSDT' }],
@@ -69,6 +73,7 @@ test('legacy mirrored PaperTelegram positions are normalized and deduplicated wh
   assert.equal(oldPaperTelegramShape.remQty, 4);
   assert.equal(oldPaperTelegramShape.activeStop, 48);
   assert.equal(oldPaperTelegramShape.target2, 62);
+  assert.deepEqual(state.journal.map((record) => record.id), ['TERM-CLOSED']);
 });
 
 test('Terminal PnL renderer refuses invalid quantity instead of displaying NaN', () => {
@@ -91,6 +96,7 @@ test('local ledger reader consumes openPositions and labels Terminal separately 
   assert.ok(localReader.includes('pLeg.openPositions'));
   assert.ok(localReader.includes('paper-telegram'));
   assert.ok(localReader.includes('terminal-paper'));
+  assert.ok(localReader.includes('telegramKnownIds'));
   assert.ok(localReader.includes('not_applicable'));
 });
 

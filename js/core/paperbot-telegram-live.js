@@ -315,7 +315,7 @@
         `🛡️ Liq 1 (0x0): <code>$${fmtPrice(pos.liq1)}</code> | 🧲 Liq 2: <code>$${fmtPrice(pos.liq2)}</code>`,
         `🌊 Surf Máx: <code>$${fmtPrice(pos.target)}</code>`,
         `💼 Margem: <b>$${pos.marginUsd.toFixed(2)}</b> (Nocional $${pos.notionalInitial.toFixed(2)})${oiTxt}`
-      ].join('\\n');
+      ].join('\n');
       sendTelegram(message, `OPEN_${pos.symbol}_${pos.side}`).then((result) => {
         const status = result.ok ? 'sent' : (result.reason === 'disabled' ? 'disabled' : (result.reason === 'deduped' ? 'deduped' : 'failed'));
         const livePos = runtime.openPositions.find((p) => p.id === pos.id);

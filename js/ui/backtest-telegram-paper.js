@@ -373,7 +373,16 @@
       } catch (_) {}
     }
     if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
-    if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
+    var telegramKnownIds = {};
+    if (pLive) {
+      (Array.isArray(pLive.openPositions) ? pLive.openPositions : []).concat(Array.isArray(pLive.journal) ? pLive.journal : []).forEach(function (p) {
+        if (p && p.id) telegramKnownIds[String(p.id)] = true;
+      });
+    }
+    if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) {
+      if (p && p.id && telegramKnownIds[String(p.id)]) return;
+      sources.push({ record: p, ledger: 'terminal-paper' });
+    });
 
     sources.forEach(function (source) {
       var p = source.record;

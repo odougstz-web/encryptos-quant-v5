@@ -62,7 +62,18 @@ function firstFiniteTerminal(values) {
               .map(normalizeTerminalPosition)
               .filter(Boolean);
           }
-          if (Array.isArray(saved.journal)) __eqDeps.state.journal = saved.journal;
+          if (Array.isArray(saved.journal)) {
+            let telegramJournalIds = new Set();
+            try {
+              const liveBot = JSON.parse(localStorage.getItem('eq5_paperbot_live_positions_v1') || 'null');
+              const livePositions = Array.isArray(liveBot?.openPositions) ? liveBot.openPositions : [];
+              const liveJournal = Array.isArray(liveBot?.journal) ? liveBot.journal : [];
+              telegramJournalIds = new Set(
+                livePositions.concat(liveJournal).map((p) => String(p && p.id || '')).filter(Boolean)
+              );
+            } catch (_) {}
+            __eqDeps.state.journal = saved.journal.filter((j) => !j || !j.id || !telegramJournalIds.has(String(j.id)));
+          }
         }
       } catch (_) {}
     }
