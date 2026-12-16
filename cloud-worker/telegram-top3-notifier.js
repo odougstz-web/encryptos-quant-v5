@@ -89,7 +89,7 @@ const ENV_DEFAULTS = {
   engineMaxCandidates: Math.max(8, Math.min(20, Number(process.env.TG_ENGINE_CANDIDATES || 14))),
   mtfEnabled: String(process.env.TG_MTF_ENABLED || 'true').toLowerCase() !== 'false',
   requireOosPositive: String(process.env.TG_REQUIRE_OOS || 'true').toLowerCase() !== 'false',
-  minBacktestTrades: Math.max(12, Number(process.env.TG_MIN_BT_TRADES || 12)),
+  minBacktestTrades: Math.max(20, Number(process.env.TG_MIN_BT_TRADES || 20)),
   enableReversals: String(process.env.TG_ENABLE_REVERSALS || 'true').toLowerCase() !== 'false',
   minScoreLong: Number(process.env.TG_MIN_SCORE_LONG || process.env.TG_MIN_SCORE || 65),
   minScoreShort: Number(process.env.TG_MIN_SCORE_SHORT || 68),
@@ -1850,7 +1850,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const effectiveTriggerApproved = Boolean(route.approved && (
     (route.isRootEntry && route.rootFivePillarsApproved) ||
     (!route.isRootEntry && (trapPillarsApproved || closedEngineConfirmed ||
-      (stats.totalExec >= Math.max(20, cfg.minBacktestTrades) && stats.oosNetPct > 0)))
+      (stats.totalExec >= Math.max(1, cfg.minBacktestTrades) && stats.oosNetPct > 0)))
   ));
 
   const baseScore = Math.max(
@@ -1871,7 +1871,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   // Não permitir que score, E1 ou trap contornem a validação OOS.
   const oosApproved = route.isRootEntry ||
-    (stats.totalExec >= Math.max(20, cfg.minBacktestTrades) && Number(stats.oosNetPct) > 0);
+    (stats.totalExec >= Math.max(1, cfg.minBacktestTrades) && Number(stats.oosNetPct) > 0);
 
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
   const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
