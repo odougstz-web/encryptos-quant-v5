@@ -48,13 +48,37 @@
     function normalizeClosedTrade(record, source) {
       if (!record || !record.symbol) return null;
       const net = finitePaper([record.netUsd, record.pnlUsd]);
+      const id = String(record.id || '');
       const closedAtMs = timestampPaper(record.closedAt || record.closedSec || record.ts);
-      const openedAtMs = timestampPaper(record.openedAt || record.openedSec);
+      const openedAtStoredMs = timestampPaper(record.openedAt || record.openedSec);
+      const idTimestamp = id.match(/^(?:PB|PTG|TG)_[A-Z0-9]+_(\d{10,13})$/);
+      const openedAtFromId = idTimestamp
+        ? (idTimestamp[1].length >= 13 ? Number(idTimestamp[1]) : Number(idTimestamp[1]) * 1000)
+        : 0;
+      const openedAtMs = openedAtStoredMs || (Number.isFinite(openedAtFromId) ? openedAtFromId : 0);
       const partials = Array.isArray(record.partials) ? record.partials : [];
       return {
-        id: String(record.id || (source + '_' + record.symbol + '_' + closedAtMs)),
+        id: id || (source + '_' + record.symbol + '_' + closedAtMs),
         source: source,
         sourceLabel: source === 'PAPER_RADAR' ? 'Paper Bot Radar' : 'Paper Terminal',
+        sourcePipeline: String(record.sourcePipeline || (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
+        signalId: record.signalId ? String(record.signalId) : null,
+        signalCycle: finitePaper([record.signalCycle]),
+        signalScore: finitePaper([record.signalScore]),
+        signalScoreRaw: finitePaper([record.signalScoreRaw]),
+        signalScoreThreshold: finitePaper([record.signalScoreThreshold]),
+        signalMlProb: finitePaper([record.signalMlProb]),
+        signalNeuralVerdict: String(record.signalNeuralVerdict || ''),
+        signalStats: record.signalStats && typeof record.signalStats === 'object' ? {
+          totalExec: finitePaper([record.signalStats.totalExec]),
+          winRate: finitePaper([record.signalStats.winRate]),
+          oosNetPct: finitePaper([record.signalStats.oosNetPct]),
+          netReturnPct: finitePaper([record.signalStats.netReturnPct])
+        } : null,
+        signalMetrics: record.signalMetrics && typeof record.signalMetrics === 'object' ? record.signalMetrics : null,
+        signalAudit: record.signalAudit && typeof record.signalAudit === 'object' ? record.signalAudit : null,
+        signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : [],
+        telegramMessageId: record.telegramEntryMessageId || record.telegramMessageId || null,
         symbol: String(record.symbol).toUpperCase(),
         side: String(record.side || 'LONG').toUpperCase(),
         tf: String(record.tf || '—'),
@@ -89,7 +113,7 @@
         reason: String(record.reason || record.exitReason || 'Fechamento sem motivo registrado'),
         openedAtMs: openedAtMs,
         closedAtMs: closedAtMs,
-        openedAt: record.openedAt || record.openedSec || null,
+        openedAt: record.openedAt || record.openedSec || (openedAtMs || null),
         closedAt: record.closedAt || record.closedSec || null
       };
     }
@@ -439,8 +463,13 @@
 
     function renderTradeDetails(t) {
       const fields = [
-        ['Origem', t.sourceLabel],
+        ['Origem / pipeline', t.sourceLabel + ' / ' + t.sourcePipeline],
         ['Estratégia', t.strategy],
+        ['Signal ID', t.signalId || '—'],
+        ['Ciclo / Score', (t.signalCycle === null ? '—' : t.signalCycle) + ' / ' + (t.signalScore === null ? '—' : t.signalScore) + (t.signalScoreThreshold === null ? '' : ' (mín. ' + t.signalScoreThreshold + ')')],
+        ['OOS / trades / win rate backtest', t.signalStats ? (t.signalStats.oosNetPct === null ? '—' : pctPaper(t.signalStats.oosNetPct)) + ' / ' + (t.signalStats.totalExec === null ? '—' : t.signalStats.totalExec) + ' / ' + (t.signalStats.winRate === null ? '—' : pctPaper(t.signalStats.winRate)) : '—'],
+        ['ML / veredito neural', (t.signalMlProb === null ? '—' : pctPaper(t.signalMlProb)) + ' / ' + (t.signalNeuralVerdict || '—')],
+        ['OI / RSI / TPS', t.signalMetrics ? [t.signalMetrics.oiTrend, t.signalMetrics.rsi, t.signalMetrics.tpsJumpRatio].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
         ['Timeframe / Alavancagem', t.tf + ' / ' + (t.leverage === null ? '—' : t.leverage + 'x')],
         ['Stop inicial / final', moneyPaper(t.initialStop) + ' / ' + moneyPaper(t.finalStop)],
         ['Liq 1 / Liq 2', moneyPaper(t.liq1) + ' / ' + moneyPaper(t.liq2)],
@@ -450,8 +479,9 @@
         ['Gross / taxas', moneyPaper(t.grossUsd) + ' / ' + moneyPaper(t.feesUsd)],
         ['MFE / MAE', pctPaper(t.mfePct) + ' / ' + pctPaper(t.maePct)],
         ['Parciais / break-even', String(t.partialCount) + ' / ' + (t.beLocked ? 'Sim' : 'Não')],
-        ['Telegram', t.telegramEntryStatus],
+        ['Telegram', t.telegramEntryStatus + (t.telegramMessageId ? ' · msg ' + t.telegramMessageId : '')],
         ['Motivo', t.reason],
+        ['Razões do sinal', t.signalReasons.length ? t.signalReasons.join(' · ') : '—'],
         ['Aberta em', t.openedAt ? new Date(t.openedAtMs).toLocaleString() : '—'],
         ['Fechada em', t.closedAtMs ? new Date(t.closedAtMs).toLocaleString() : '—']
       ];
@@ -627,14 +657,17 @@
 
     root.exportUnifiedPaperAccountCsv = function () {
       const account = getUnifiedPaperAccountSnapshot();
-      const headers = ['ID', 'Origem', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram'];
+      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio'];
       const csv = function (v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; };
       const lines = account.closedTrades.map(function (t) {
         return [
-          t.id, t.sourceLabel, t.openedAt, t.closedAt, t.symbol, t.tf, t.side, t.leverage, t.strategy,
+          t.id, t.sourceLabel, t.sourcePipeline, t.signalId, t.signalCycle, t.signalScore, t.signalScoreThreshold,
+          t.signalMlProb, t.signalStats?.oosNetPct, t.signalStats?.totalExec, t.signalStats?.winRate,
+          t.signalNeuralVerdict, t.openedAt, t.closedAt, t.symbol, t.tf, t.side, t.leverage, t.strategy,
           t.entry, t.exit, t.initialStop, t.finalStop, t.liq1, t.liq2, t.target, t.qtyInitial,
           t.notional, t.margin, t.grossUsd, t.feesUsd, t.netUsd, t.roePct, t.mfePct, t.maePct,
-          t.partialCount, t.reason, t.telegramEntryStatus
+          t.partialCount, t.reason, t.telegramEntryStatus, t.telegramMessageId,
+          t.signalMetrics?.oiTrend, t.signalMetrics?.rsi, t.signalMetrics?.tpsJumpRatio
         ].map(csv).join(',');
       });
       const blob = new Blob(['\uFEFF' + [headers.map(csv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });

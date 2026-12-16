@@ -118,6 +118,18 @@
   </header>
 
   <main class="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+    <section id="telegram-signal-diagnostics" class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <strong class="text-xs sm:text-sm text-white">🧭 Auditoria de Decisões do Telegram</strong>
+          <p class="text-[10px] text-[#8a8a95] mt-0.5">Mede o worker Cloud Telegram: candidatos, vetos, entradas, envio confirmado e resultados E1/E2/E3. É separado do Radar Auto-Loop local.</p>
+        </div>
+        <span id="telegram-diagnostics-updated" class="text-[10px] text-[#8a8a95]">Aguardando dados</span>
+      </div>
+      <div id="telegram-diagnostics-content" class="space-y-3">
+        <div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3 text-[11px] text-[#a1a1aa]">A auditoria começa a acumular a partir da versão instrumentada do worker. Os registros antigos não são reconstruídos nem tratados como mensagens Telegram confirmadas.</div>
+      </div>
+    </section>
     <!-- 1. CENTRAL DE POLÍTICA DE ARMAZENAMENTO, FAXINA 1-CLIQUE & RETREINO 16D -->
     <section class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
@@ -752,7 +764,69 @@
         : s.outcomeCat === 'TRAP' ? `<span class="px-2 py-0.5 rounded-md badge-bad text-[10px] font-bold">🔴 STOP ${fmtS(s.roePct, 0, '%')}</span>`
         : '<span class="px-2 py-0.5 rounded-md badge-neutral text-[10px] font-semibold">⚪ SCRATCH</span>';
 
+      function renderTelegramSignalDiagnostics() {
+        const host = document.getElementById('telegram-diagnostics-content');
+        const updated = document.getElementById('telegram-diagnostics-updated');
+        if (!host) return;
+        const diag = STATE.rawNodes?.tgState?.signalDiagnostics;
+        if (!diag || typeof diag !== 'object' || !diag.totals) {
+          host.innerHTML = '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3 text-[11px] text-[#a1a1aa]">Sem trilha de auditoria anterior. Os próximos ciclos do worker passam a registrar candidatos, E1/E2/E3, vetos, OOS, ML, fluxo, mensagem Telegram e desfecho. Nada é contado retroativamente.</div>';
+          if (updated) updated.textContent = 'Sem dados históricos instrumentados';
+          return;
+        }
+        const totals = diag.totals || {};
+        const pct = (v) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : Number(v).toFixed(1) + '%';
+        const count = (v) => Number.isFinite(Number(v)) ? String(Number(v)) : '0';
+        const strategies = Object.entries(diag.byStrategy || {}).sort((a, b) => b[1].evaluated - a[1].evaluated);
+        const recent = Array.isArray(diag.recent) ? diag.recent.slice(0, 8) : [];
+        const kpis = [
+          ['Avaliados', count(totals.evaluated)],
+          ['Vetados', count(totals.vetoed)],
+          ['Qualificados / abertos', count(totals.qualified) + ' / ' + count(totals.opened)],
+          ['Telegram enviado / falhou', count(totals.telegramSent) + ' / ' + count(totals.telegramFailed)],
+          ['Encerrados', count(totals.closed)],
+          ['Vitórias / perdas', count(totals.wins) + ' / ' + count(totals.losses)]
+        ];
+        const strategyRows = strategies.length ? strategies.map(([key, row]) =>
+          '<tr class="border-b border-terminal-800/70">' +
+          '<td class="py-1.5 pr-3 font-bold text-white">' + esc(key) + '</td>' +
+          '<td class="py-1.5 px-2">' + count(row.evaluated) + '</td>' +
+          '<td class="py-1.5 px-2">' + count(row.vetoed) + '</td>' +
+          '<td class="py-1.5 px-2">' + count(row.opened) + '</td>' +
+          '<td class="py-1.5 px-2">' + count(row.telegramSent) + ' / ' + count(row.telegramFailed) + '</td>' +
+          '<td class="py-1.5 px-2">' + count(row.wins) + ' / ' + count(row.losses) + '</td>' +
+          '<td class="py-1.5 px-2 text-right">' + (Number(row.netRoePct) >= 0 ? '+' : '') + pct(row.netRoePct) + '</td></tr>'
+        ).join('') : '<tr><td colspan="7" class="py-3 text-[#8a8a95]">Nenhuma estratégia registrada ainda.</td></tr>';
+        const vetoRows = Object.entries(diag.byVeto || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+        const vetoHtml = vetoRows.length ? vetoRows.map(([reason, n]) =>
+          '<div class="flex items-center justify-between gap-3 border-b border-terminal-800/60 py-1.5"><span class="truncate text-[#c4c4cc]">' + esc(reason) + '</span><strong class="text-white">' + count(n) + '</strong></div>'
+        ).join('') : '<div class="text-[10px] text-[#8a8a95]">Sem vetos registrados.</div>';
+        const recentHtml = recent.length ? recent.map((item) => {
+          const status = String(item.verdict || '—');
+          const statusClass = status === 'CLOSED' ? 'sem-good' : (status === 'VETOED' ? 'sem-warn' : (status === 'OPENED' ? 'sem-good' : 'text-[#a1a1aa]'));
+          const stamp = Number(item.ts) > 0 ? new Date(Number(item.ts)).toLocaleString() : '—';
+          const value = (v) => v === null || v === undefined || v === '' ? '—' : String(v);
+          return '<div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-1 border-b border-terminal-800/60 py-2 text-[10px]">' +
+            '<div><strong class="text-white">' + esc(value(item.symbol)) + '</strong> <span class="text-[#8a8a95]">' + esc(value(item.strategyKey)) + ' · ' + esc(value(item.side)) + ' · ' + esc(value(item.tf)) + '</span>' +
+            '<div class="text-[#a1a1aa] mt-0.5">Score ' + esc(value(item.score)) + '/' + esc(value(item.scoreThreshold)) + ' · OOS ' + esc(pct(item.oosNetPct)) + ' · ML ' + esc(pct(item.mlProb)) + ' · OI ' + esc(value(item.oiEff)) + ' · RSI ' + esc(value(item.rsi5)) + '</div>' +
+            '<div class="text-[#8a8a95] mt-0.5">' + esc(value(item.reason)) + '</div>' +
+            (item.telegramMessageId ? '<div class="text-[#8a8a95]">Telegram message ID: ' + esc(value(item.telegramMessageId)) + '</div>' : '') +
+            '</div><div class="text-right"><strong class="' + statusClass + '">' + esc(status) + '</strong><div class="text-[#8a8a95] mt-0.5">' + esc(stamp) + '</div><div class="text-[#8a8a95]">' + esc(value(item.telegramStatus || 'TG não registrado')) + '</div></div></div>';
+        }).join('') : '<div class="text-[10px] text-[#8a8a95]">Ainda sem amostras recentes.</div>';
+        host.innerHTML =
+          '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + kpis.map(([label, value]) =>
+            '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">' + esc(label) + '</div><strong class="text-sm text-white">' + esc(value) + '</strong></div>'
+          ).join('') + '</div>' +
+          '<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">' +
+          '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><strong class="text-[10px] text-white">Resultado por estratégia · ROE agregado</strong><div class="overflow-x-auto mt-2"><table class="w-full text-left text-[10px]"><thead class="text-[#8a8a95]"><tr><th class="pr-3">Setup</th><th class="px-2">Aval.</th><th class="px-2">Veto</th><th class="px-2">Abertas</th><th class="px-2">TG S/F</th><th class="px-2">W/L</th><th class="px-2 text-right">ROE</th></tr></thead><tbody>' + strategyRows + '</tbody></table></div></div>' +
+          '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><strong class="text-[10px] text-white">Principais motivos de veto</strong><div class="mt-2">' + vetoHtml + '</div></div></div>' +
+          '<details class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><summary class="cursor-pointer text-[10px] font-bold text-[#d4d4d8]">Últimas decisões · score, OOS, ML, fluxo e envio</summary><div class="mt-2">' + recentHtml + '</div></details>' +
+          '<p class="text-[9px] text-[#8a8a95]">Resumo UTC: ' + esc(String(diag.dayKey || '—')) + ' · Atualizado: ' + esc(new Date(Number(diag.updatedAt || 0)).toLocaleString()) + '. A amostra histórica anterior à instrumentação não é retroativamente estimada.</p>';
+        if (updated) updated.textContent = 'Última atualização: ' + (Number(diag.updatedAt) > 0 ? new Date(Number(diag.updatedAt)).toLocaleTimeString() : '—');
+      }
+
       function renderAll() {
+        renderTelegramSignalDiagnostics();
         const q = String(document.getElementById('flt-search')?.value || '').trim().toUpperCase();
         const fc = document.getElementById('flt-curation')?.value || 'ALL';
         const fs = document.getElementById('flt-source')?.value || 'ALL';

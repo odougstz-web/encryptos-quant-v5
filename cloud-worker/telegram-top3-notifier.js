@@ -376,10 +376,10 @@ async function ensureTelegramChatId() {
   return '';
 }
 
-async function sendTelegramMessage(htmlText) {
-  if (!TELEGRAM_BOT_TOKEN) return false;
+async function sendTelegramMessageDetailed(htmlText) {
+  if (!TELEGRAM_BOT_TOKEN) return { ok: false, messageId: null, reason: 'missing_token' };
   const chatId = await ensureTelegramChatId();
-  if (!chatId) return false;
+  if (!chatId) return { ok: false, messageId: null, reason: 'missing_chat' };
   try {
     const r = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
@@ -393,10 +393,16 @@ async function sendTelegramMessage(htmlText) {
       signal: AbortSignal.timeout(9000)
     });
     const body = await r.json().catch(() => ({}));
-    return Boolean(r.ok && body && body.ok === true);
-  } catch (_) {
-    return false;
+    const ok = Boolean(r.ok && body && body.ok === true);
+    return { ok, messageId: ok ? (body.result?.message_id ?? null) : null, reason: ok ? null : (body.description || 'telegram_rejected') };
+  } catch (err) {
+    return { ok: false, messageId: null, reason: err?.message || 'network' };
   }
+}
+
+async function sendTelegramMessage(htmlText) {
+  const result = await sendTelegramMessageDetailed(htmlText);
+  return Boolean(result.ok);
 }
 
 /* =========================================================================
@@ -1410,6 +1416,115 @@ function appendDecisionToBlackBox(tgState, entry) {
   return true;
 }
 
+function ensureSignalDiagnostics(tgState) {
+  const today = new Date().toISOString().slice(0, 10);
+  const current = tgState.signalDiagnostics && typeof tgState.signalDiagnostics === 'object'
+    ? tgState.signalDiagnostics : {};
+  const recent = Array.isArray(current.recent) ? current.recent.filter((x) => x && Number(x.ts) > Date.now() - 7 * 86400000).slice(0, 300) : [];
+  if (current.dayKey !== today) {
+    tgState.signalDiagnostics = {
+      schema: 'encryptos.signal-diagnostics.v1',
+      dayKey: today,
+      updatedAt: Date.now(),
+      totals: { evaluated: 0, vetoed: 0, qualified: 0, skipped: 0, opened: 0, telegramSent: 0, telegramFailed: 0, closed: 0, wins: 0, losses: 0, netRoePct: 0 },
+      byStrategy: {},
+      byVeto: {},
+      recent
+    };
+  } else {
+    current.schema = 'encryptos.signal-diagnostics.v1';
+    current.totals = Object.assign({ evaluated: 0, vetoed: 0, qualified: 0, skipped: 0, opened: 0, telegramSent: 0, telegramFailed: 0, closed: 0, wins: 0, losses: 0, netRoePct: 0 }, current.totals || {});
+    current.byStrategy = current.byStrategy && typeof current.byStrategy === 'object' ? current.byStrategy : {};
+    current.byVeto = current.byVeto && typeof current.byVeto === 'object' ? current.byVeto : {};
+    current.recent = recent;
+    tgState.signalDiagnostics = current;
+  }
+  return tgState.signalDiagnostics;
+}
+
+function signalDiagnosticsStrategyRow(diag, strategyKey) {
+  const key = String(strategyKey || 'UNKNOWN');
+  if (!diag.byStrategy[key]) {
+    diag.byStrategy[key] = { evaluated: 0, vetoed: 0, qualified: 0, skipped: 0, opened: 0, telegramSent: 0, telegramFailed: 0, closed: 0, wins: 0, losses: 0, netRoePct: 0 };
+  }
+  return diag.byStrategy[key];
+}
+
+function recordSignalCandidate(tgState, event) {
+  const diag = ensureSignalDiagnostics(tgState);
+  const strategyKey = String(event.strategyKey || 'UNKNOWN');
+  const row = signalDiagnosticsStrategyRow(diag, strategyKey);
+  const sample = Object.assign({
+    ts: Date.now(),
+    dayKey: diag.dayKey,
+    sourcePipeline: 'CLOUD_TELEGRAM_WORKER'
+  }, event, { strategyKey });
+  diag.recent.unshift(sample);
+  if (diag.recent.length > 300) diag.recent.length = 300;
+  diag.totals.evaluated += 1;
+  row.evaluated += 1;
+  if (sample.verdict === 'VETOED') {
+    diag.totals.vetoed += 1;
+    row.vetoed += 1;
+    const reason = String(sample.reason || 'veto_sem_motivo').slice(0, 100);
+    diag.byVeto[reason] = (Number(diag.byVeto[reason]) || 0) + 1;
+    const reasons = Object.entries(diag.byVeto).sort((a, b) => b[1] - a[1]).slice(0, 20);
+    diag.byVeto = Object.fromEntries(reasons);
+  } else if (sample.verdict === 'QUALIFIED') {
+    diag.totals.qualified += 1;
+    row.qualified += 1;
+  } else if (sample.verdict === 'SKIPPED') {
+    diag.totals.skipped += 1;
+    row.skipped += 1;
+  } else if (sample.verdict === 'OPENED') {
+    diag.totals.qualified += 1;
+    diag.totals.opened += 1;
+    row.qualified += 1;
+    row.opened += 1;
+  }
+  diag.updatedAt = Date.now();
+  return sample;
+}
+
+function updateSignalCandidate(tgState, signalId, patch) {
+  const diag = ensureSignalDiagnostics(tgState);
+  const sample = diag.recent.find((x) => String(x.signalId || '') === String(signalId || ''));
+  if (!sample) return false;
+  const row = signalDiagnosticsStrategyRow(diag, sample.strategyKey);
+  if (patch.verdict === 'SKIPPED' && sample.verdict !== 'SKIPPED') {
+    diag.totals.skipped += 1; row.skipped += 1;
+  }
+  if (patch.verdict === 'OPENED' && sample.verdict !== 'OPENED') {
+    diag.totals.opened += 1; row.opened += 1;
+  }
+  if (patch.telegramStatus === 'sent' && sample.telegramStatus !== 'sent') {
+    diag.totals.telegramSent += 1; row.telegramSent += 1;
+  } else if (patch.telegramStatus === 'failed' && sample.telegramStatus !== 'failed') {
+    diag.totals.telegramFailed += 1; row.telegramFailed += 1;
+  }
+  Object.assign(sample, patch, { updatedAt: Date.now() });
+  diag.updatedAt = Date.now();
+  return true;
+}
+
+function recordSignalOutcome(tgState, rec) {
+  if (!rec || !rec.signalId) return;
+  const diag = ensureSignalDiagnostics(tgState);
+  const sample = diag.recent.find((x) => String(x.signalId || '') === String(rec.signalId));
+  const row = signalDiagnosticsStrategyRow(diag, rec.strategyKey);
+  if (sample && !sample.outcomeRecorded) {
+    diag.totals.closed += 1; row.closed += 1;
+    const roe = Number(rec.roePct) || 0;
+    if (roe > 0.05) { diag.totals.wins += 1; row.wins += 1; }
+    else if (roe < -0.05) { diag.totals.losses += 1; row.losses += 1; }
+    diag.totals.netRoePct = Number((diag.totals.netRoePct + roe).toFixed(2));
+    row.netRoePct = Number((row.netRoePct + roe).toFixed(2));
+    sample.outcomeRecorded = true;
+  }
+  if (sample) Object.assign(sample, { verdict: 'CLOSED', closeReason: rec.reason, roePct: rec.roePct, netPct: rec.netPct, mfePct: rec.mfePct, maePct: rec.maePct, closedAt: rec.closedAt });
+  diag.updatedAt = Date.now();
+}
+
 async function resolveCoinLiquidityFast(sym, curPrice, lsr5, liq24x7Pack) {
   const fromCloud = liq24x7Pack?.coins?.[sym];
   if (fromCloud && fromCloud.ok && (Date.now() - Number(fromCloud.ts || 0)) < 75000) return fromCloud;
@@ -1698,6 +1813,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     distBaseAtr: route.distBaseAtr,
     distEma29Pct: barInfo.distEma29Pct,
     score: finalScore,
+    scoreThreshold: side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong,
     mlProb,
     oiEff,
     lsr5: lsrVal,
@@ -1712,6 +1828,27 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       totalExec: Number(stats.totalExec || 0),
       winRate: Number(stats.winRate || 0),
       oosNetPct: Number((stats.oosNetPct || 0).toFixed(1))
+    },
+    audit: {
+      routeApproved: Boolean(route.approved),
+      routeVeto: route.routeVeto || null,
+      effectiveTriggerApproved,
+      trapApproved: Boolean(trapAudit?.approved),
+      trapVetoReason: trapAudit?.vetoReason || null,
+      trapPillars: pList.map((pillar) => ({
+        id: pillar.id, name: pillar.name, ok: Boolean(pillar.ok),
+        pts: Number(pillar.pts) || 0, detail: String(pillar.detail || '').slice(0, 180)
+      })),
+      rsi5: Number.isFinite(rsi5Val) ? rsi5Val : null,
+      oiTr4h: Number.isFinite(oiTr4h) ? oiTr4h : null,
+      btcRegime: btcRegime?.code || btcRegime?.label || null,
+      oosApproved: Boolean(oosApproved),
+      mlApproved: Boolean(mlApproved),
+      mlSamplesReady,
+      scoreThreshold: side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong,
+      isStretchedFromEma29: Boolean(isStretchedFromEma29),
+      reentryAllowed: Boolean(reentryGate.allowed),
+      reentryReason: reentryGate.reason || null
     },
     plan: { entry, stop, liq1, liq2, target, stopDistPct, approxLiqPrice: riskPlan?.approxLiqPrice || null },
     agents12,
@@ -1823,6 +1960,16 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     trapType: w.trapType || 'NONE',
     isBinanceAlpha: Boolean(w.isBinanceAlpha),
     setupTag: w.setupTag || `Multi-Strategy v${VERSION}`,
+    sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
+    signalId: w.signalId || null,
+    telegramMessageId: w.telegramMessageId || null,
+    signalCycle: w.signalCycle ?? null,
+    signalScore: w.signalScore ?? null,
+    signalScoreThreshold: w.signalScoreThreshold ?? null,
+    signalMlProb: w.mlProb ?? null,
+    signalStats: w.signalStats || null,
+    signalMetrics: w.signalMetrics || null,
+    signalAudit: w.signalAudit || null,
     leverage: Number(w.leverage || cfg.leverage),
     entry: w.entry,
     exit: exitPx,
@@ -1868,6 +2015,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   tgState.history = Array.isArray(tgState.history) ? tgState.history : [];
   tgState.history.unshift(rec);
   if (tgState.history.length > 200) tgState.history.length = 200;
+  recordSignalOutcome(tgState, rec);
   return rec;
 }
 
@@ -2094,6 +2242,7 @@ async function ensureRuntimeStateLoaded() {
     secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
     lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
     decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
+    signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
     mlModel: ensureMlModel(s?.mlModel),
     lastCommandId: s?.lastCommandId || '',
     btcRegime: s?.btcRegime || null,
@@ -2180,7 +2329,48 @@ async function runCloudAlertCycle() {
       lastTradeBySym: tgState.lastTradeBySym
     });
 
-    if (res.radarEntry) scannedQueue.push(res.radarEntry);
+    const candidate = res.radarEntry || {};
+    const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
+    if (res.radarEntry) {
+      res.radarEntry.signalId = signalId;
+      res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
+      scannedQueue.push(res.radarEntry);
+    }
+    const decisionSample = recordSignalCandidate(tgState, {
+      signalId,
+      cycle,
+      symbol: sym,
+      tf: candidate.tf || cfg.engineTf,
+      strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
+      side: candidate.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
+      score: candidate.score ?? null,
+      scoreThreshold: candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
+      mlProb: candidate.mlProb ?? null,
+      oosNetPct: candidate.stats?.oosNetPct ?? null,
+      backtestTrades: candidate.stats?.totalExec ?? null,
+      backtestWinRate: candidate.stats?.winRate ?? null,
+      oiEff: candidate.oiEff ?? null,
+      oiTr4h: candidate.audit?.oiTr4h ?? null,
+      rsi5: candidate.audit?.rsi5 ?? null,
+      lsr5: candidate.lsr5 ?? null,
+      tpsRatio: candidate.tpsRatio ?? null,
+      distBaseAtr: candidate.distBaseAtr ?? null,
+      distEma29Pct: candidate.distEma29Pct ?? null,
+      routeApproved: candidate.audit?.routeApproved ?? null,
+      routeVeto: candidate.audit?.routeVeto ?? null,
+      trapApproved: candidate.audit?.trapApproved ?? null,
+      trapType: candidate.trapType ?? null,
+      trapVetoReason: candidate.audit?.trapVetoReason ?? null,
+      trapPillars: candidate.audit?.trapPillars || [],
+      btcRegime: candidate.audit?.btcRegime ?? btcRegime?.code ?? null,
+      oosApproved: candidate.audit?.oosApproved ?? null,
+      mlApproved: candidate.audit?.mlApproved ?? null,
+      isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
+      entry: candidate.plan?.entry ?? null,
+      stop: candidate.plan?.stop ?? null,
+      verdict: res.signal ? 'QUALIFIED' : 'VETOED',
+      reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
+    });
 
     if (!res.signal) {
       if (appendDecisionToBlackBox(tgState, {
@@ -2203,6 +2393,7 @@ async function runCloudAlertCycle() {
     }
 
     if (cfg.paused || tgState.watching[sym]) {
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
         stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
@@ -2218,6 +2409,7 @@ async function runCloudAlertCycle() {
     else if (sig.side === 'SHORT' && openList.filter((x) => x.side === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_vagas_short(${cfg.maxOpenShort})`;
 
     if (capBlockReason) {
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
         side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
@@ -2225,7 +2417,20 @@ async function runCloudAlertCycle() {
       continue;
     }
 
+    sig.signalId = signalId;
     tgState.watching[sym] = {
+      signalId,
+      sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
+      signalCycle: cycle,
+      signalScore: sig.score,
+      signalScoreThreshold: candidate.audit?.scoreThreshold ?? (sig.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
+      signalStats: sig.stats || null,
+      signalMetrics: {
+        oiEff: sig.oiEff, lsr5: sig.lsrVal, tpsRatio: sig.tpsRatio, atrPct: sig.atrPct,
+        distBaseAtr: candidate.distBaseAtr, distEma29Pct: candidate.distEma29Pct,
+        rsi5: candidate.audit?.rsi5 ?? null, oiTr4h: candidate.audit?.oiTr4h ?? null
+      },
+      signalAudit: candidate.audit || null,
       symbol: sym,
       side: sig.side,
       strategyKey: sig.strategyKey,
@@ -2263,8 +2468,10 @@ async function runCloudAlertCycle() {
       vec16: sig.vec16,
       openedSec: nowSec,
       telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
-      telegramEntrySentAt: 0
+      telegramEntrySentAt: 0,
+      telegramMessageId: null
     };
+    updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
 
     tgState.cooldownBySym[sym] = nowSec;
     if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
@@ -2294,8 +2501,9 @@ async function runCloudAlertCycle() {
       const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
       const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>$${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
 
-      const entryDelivered = await sendTelegramMessage([
+      const entryDelivery = await sendTelegramMessageDetailed([
         `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
+        `🧾 Sinal ID: <code>${esc(signalId)}</code>`,
         `🧬 ${esc(sig.strategyName)}${shieldBadge}`,
         `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
         `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
@@ -2306,9 +2514,15 @@ async function runCloudAlertCycle() {
       ].join('\n'));
       const openedPosition = tgState.watching[sym];
       if (openedPosition) {
-        openedPosition.telegramEntryStatus = entryDelivered ? 'sent' : 'failed';
-        openedPosition.telegramEntrySentAt = entryDelivered ? Date.now() : 0;
+        openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed';
+        openedPosition.telegramEntrySentAt = entryDelivery.ok ? Date.now() : 0;
+        openedPosition.telegramMessageId = entryDelivery.messageId || null;
       }
+      updateSignalCandidate(tgState, signalId, {
+        telegramStatus: entryDelivery.ok ? 'sent' : 'failed',
+        telegramMessageId: entryDelivery.messageId || null,
+        telegramReason: entryDelivery.reason || null
+      });
       stateDirty = true;
     }
   }
