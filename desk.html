@@ -2495,8 +2495,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   // Track edits at the modal boundary so the 14-second cloud refresh cannot replace a draft.
   ['input','change'].forEach(function(eventName){$id('cfgBg').addEventListener(eventName,function(e){if(e.target&&e.target.matches('input,select,textarea'))S.cfgDraftDirty=true;});});
   var closeCfg=function(){
-    S.cfgDraftDirty=false;
-    $id('cfgBg').classList.remove('open');
+    S.cfgDraftDirty=false;$id('cfgBg').classList.remove('open');
     $id('cfgBg').setAttribute('aria-hidden','true');
     $id('cFbSec').value='';
   };
