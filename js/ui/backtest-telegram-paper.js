@@ -4,7 +4,7 @@
  * Carregado em:    index.html (#view-risk)
  * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
- * O que entrega na v2.4.0:
+ * O que entrega na v2.5.0:
  *  1. Painel unificado Escada 0–4 com as 3 abas (#eq-tgp-tab-cloud, #eq-tgp-tab-paper, #eq-tgp-tab-closed)
  *     sincronizando Nuvem 24/7 (Firebase telegram_cloud_state) + Simulador Local (Paper Bot) + Últimos Fechados.
  *  2. Ao tocar em QUALQUER moeda entrada (Nuvem 24/7, Simulador Local ou Últimos Fechados), abre a Tela Completa
@@ -1681,362 +1681,139 @@
   function getAccountPerformanceStats() {
     var account = null;
     try {
-      if (root && typeof root.getUnifiedPaperAccountSnapshot === 'function') account = root.getUnifiedPaperAccountSnapshot();
+      if (root && typeof root.getUnifiedPaperAccountSnapshot === 'function') {
+        account = root.getUnifiedPaperAccountSnapshot();
+      }
     } catch (_) {}
     account = account && typeof account === 'object' ? account : {};
     var allClosed = Array.isArray(account.closedTrades) ? account.closedTrades : [];
-    var known = allClosed.filter(function (t) { return t && finiteStat(t.netUsd) !== null; });
-    var wins = known.filter(function (t) { return Number(t.netUsd) > 0.005; });
-    var losses = known.filter(function (t) { return Number(t.netUsd) < -0.005; });
+    var known = allClosed.filter(function (trade) {
+      return trade && finiteStat(trade.netUsd) !== null;
+    });
+    var wins = known.filter(function (trade) { return Number(trade.netUsd) > 0.005; });
+    var losses = known.filter(function (trade) { return Number(trade.netUsd) < -0.005; });
     var breakeven = known.length - wins.length - losses.length;
-    var netClosed = known.reduce(function (sum, t) { return sum + Number(t.netUsd); }, 0);
-    var grossWins = wins.reduce(function (sum, t) { return sum + Number(t.netUsd); }, 0);
-    var grossLosses = Math.abs(losses.reduce(function (sum, t) { return sum + Number(t.netUsd); }, 0));
+    var netClosed = known.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0);
+    var grossWins = wins.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0);
+    var grossLosses = Math.abs(losses.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0));
     var profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? Infinity : null);
     var avgWin = wins.length ? grossWins / wins.length : null;
-    var avgLoss = losses.length ? losses.reduce(function (sum, t) { return sum + Number(t.netUsd); }, 0) / losses.length : null;
-    var ordered = known.slice().sort(function (a, b) { return (Number(a.closedAtMs) || 0) - (Number(b.closedAtMs) || 0); });
-    var curve = 0, peak = 0, maxDd = 0;
-    ordered.forEach(function (t) { curve += Number(t.netUsd); peak = Math.max(peak, curve); maxDd = Math.max(maxDd, peak - curve); });
-    var open = Array.isArray(account.openPositions) ? account.openPositions : [];
-    var openReady = !open.length || open.every(function (p) { return p && p.pnlReady === true; });
-    var radar = known.filter(function (t) { return t.source === 'PAPER_RADAR'; });
-    var terminal = known.filter(function (t) { return t.source === 'PAPER_TERMINAL'; });
-    var sumNet = function (arr) { return arr.length ? arr.reduce(function (sum, t) { return sum + Number(t.netUsd); }, 0) : null; };
+    var avgLoss = losses.length
+      ? losses.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0) / losses.length
+      : null;
+
+    // Rebuild peak-to-trough drawdown from closed trades with a known net P&L.
+    var ordered = known.slice().sort(function (a, b) {
+      return (Number(a.closedAtMs) || 0) - (Number(b.closedAtMs) || 0);
+    });
+    var realizedCurve = 0, realizedPeak = 0, maxDrawdown = 0;
+    ordered.forEach(function (trade) {
+      realizedCurve += Number(trade.netUsd);
+      realizedPeak = Math.max(realizedPeak, realizedCurve);
+      maxDrawdown = Math.max(maxDrawdown, realizedPeak - realizedCurve);
+    });
+
+    var openPositions = Array.isArray(account.openPositions) ? account.openPositions : [];
+    var allOpenPnlReady = !openPositions.length || openPositions.every(function (position) {
+      return position && position.pnlReady === true;
+    });
+    var radarTrades = known.filter(function (trade) { return trade.source === 'PAPER_RADAR'; });
+    var terminalTrades = known.filter(function (trade) { return trade.source === 'PAPER_TERMINAL'; });
+    var sumNet = function (trades) {
+      return trades.length ? trades.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0) : null;
+    };
+
     return {
       closedCount: known.length,
       totalClosedCount: finiteStat(account.closedCount) === null ? allClosed.length : Number(account.closedCount),
       unknownClosedCount: Math.max(0, allClosed.length - known.length),
-      wins: wins.length, losses: losses.length, breakeven: breakeven,
-      winRate: known.length ? wins.length / known.length * 100 : null,
+      wins: wins.length,
+      losses: losses.length,
+      breakeven: breakeven,
+      winRate: known.length ? (wins.length / known.length) * 100 : null,
       netClosedUsd: known.length ? netClosed : null,
-      profitFactor: profitFactor, avgWinUsd: avgWin, avgLossUsd: avgLoss,
-      maxDrawdownUsd: known.length ? -maxDd : null,
-      unrealizedPnlUsd: openReady ? finiteStat(account.unrealizedPnl) : null,
-      openCount: open.length,
+      profitFactor: profitFactor,
+      avgWinUsd: avgWin,
+      avgLossUsd: avgLoss,
+      maxDrawdownUsd: known.length ? -maxDrawdown : null,
+      unrealizedPnlUsd: allOpenPnlReady ? finiteStat(account.unrealizedPnl) : null,
+      openCount: openPositions.length,
       totalEquityUsd: finiteStat(account.totalEquity),
-      dailyPnlUsd: finiteStat(account.dailyPnl), dailyPnlPct: finiteStat(account.dailyPnlPct),
-      radarNetClosedUsd: sumNet(radar), radarClosedCount: radar.length,
-      terminalNetClosedUsd: sumNet(terminal), terminalClosedCount: terminal.length
+      dailyPnlUsd: finiteStat(account.dailyPnl),
+      dailyPnlPct: finiteStat(account.dailyPnlPct),
+      radarNetClosedUsd: sumNet(radarTrades),
+      radarClosedCount: radarTrades.length,
+      terminalNetClosedUsd: sumNet(terminalTrades),
+      terminalClosedCount: terminalTrades.length
     };
   }
 
-  function formatPerformanceMoney(value, sign) {
-    var n = finiteStat(value);
-    if (n === null) return '—';
-    return (sign ? (n > 0 ? '+' : (n < 0 ? '−' : '')) : '') + '    var host = document.getElementById(WIDGET_ID);
-    if (!host) return;
-
-    var cloudOpen = getCloudOpenTrades();
-    var localOpen = getLocalOpenTrades();
-    var closedAll = getClosedTradesUnified();
-    var paused = Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
-    var cloudEnabled = STATE.cloudConfig.enabled !== false && STATE.cloudConfig.botActive !== false && !paused;
-    var entryTf = String((STATE.cloudConfig && STATE.cloudConfig.entryTf) || '5m');
-    var minPhase = String((STATE.cloudConfig && STATE.cloudConfig.minPhase) || 'F3');
-    var btcPill = (typeof document !== 'undefined' && document.getElementById('btc-regime-pill') && document.getElementById('btc-regime-pill').textContent) || 'Mercado lateral';
-
-    var historyFiltered = closedAll.filter(function (t) {
-      if (STATE.historyFilter === 'telegram') return t.telegramEntryStatus === 'sent';
-      if (STATE.historyFilter === 'cloud') return t.origin === 'CLOUD_CLOSED';
-      if (STATE.historyFilter === 'local') return t.origin === 'LOCAL_CLOSED';
-      return true;
-    });
-    var pageSize = 8;
-    var totalPages = Math.max(1, Math.ceil(historyFiltered.length / pageSize));
-    STATE.closedPage = Math.max(0, Math.min(Number(STATE.closedPage) || 0, totalPages - 1));
-    var activeList = STATE.activeTab === 'cloud'
-      ? cloudOpen
-      : (STATE.activeTab === 'paper' ? localOpen : historyFiltered.slice(STATE.closedPage * pageSize, (STATE.closedPage + 1) * pageSize));
-    var rowsHtml = activeList.length
-      ? activeList.map(renderTradeRowHtml).join('')
-      : '<div class="rounded-xl bg-[#070709] border border-[#22222a] p-4 text-center text-[11px] text-[#8a8a95]">' +
-          (STATE.activeTab === 'cloud' ? 'Nenhuma posição aberta na Nuvem 24/7 neste instante.' :
-            (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta no Paper Bot Radar / Terminal agora.' : 'Nenhum resultado para este filtro.')) +
-        '</div>';
-    var historyControls = '';
-    if (STATE.activeTab === 'closed') {
-      var cloudCount = closedAll.filter(function (t) { return t.origin === 'CLOUD_CLOSED'; }).length;
-      var localCount = closedAll.filter(function (t) { return t.origin === 'LOCAL_CLOSED'; }).length;
-      var telegramCount = closedAll.filter(function (t) { return t.telegramEntryStatus === 'sent'; }).length;
-      var from = historyFiltered.length ? STATE.closedPage * pageSize + 1 : 0;
-      var to = Math.min(historyFiltered.length, (STATE.closedPage + 1) * pageSize);
-      historyControls =
-        '<div class="flex flex-wrap items-center justify-between gap-2 text-[10px]">' +
-          '<select id="eq-tgp-history-filter" class="px-2 py-1.5 rounded-lg bg-[#141418] border border-[#32323b] text-[#e4e4e7]">' +
-            '<option value="all" ' + (STATE.historyFilter === 'all' ? 'selected' : '') + '>Todos (' + closedAll.length + ')</option>' +
-            '<option value="telegram" ' + (STATE.historyFilter === 'telegram' ? 'selected' : '') + '>TG enviado (' + telegramCount + ')</option>' +
-            '<option value="cloud" ' + (STATE.historyFilter === 'cloud' ? 'selected' : '') + '>Nuvem (' + cloudCount + ')</option>' +
-            '<option value="local" ' + (STATE.historyFilter === 'local' ? 'selected' : '') + '>Locais (' + localCount + ')</option>' +
-          '</select>' +
-          '<div class="flex items-center gap-2">' +
-            '<span class="text-[#8a8a95]">Página ' + (STATE.closedPage + 1) + '/' + totalPages + ' · ' + from + '–' + to + ' de ' + historyFiltered.length + '</span>' +
-            '<button id="eq-tgp-history-prev" type="button" ' + (STATE.closedPage <= 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-[#32323b] bg-[#141418] text-[#e4e4e7] disabled:opacity-30">‹</button>' +
-            '<button id="eq-tgp-history-next" type="button" ' + (STATE.closedPage >= totalPages - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-[#32323b] bg-[#141418] text-[#e4e4e7] disabled:opacity-30">›</button>' +
-          '</div>' +
-        '</div>';
-    }
-    var tabCls = function (tKey) {
-      return STATE.activeTab === tKey
-        ? 'px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-[11px]'
-        : 'px-3 py-1.5 rounded-xl bg-[#141418] text-[#d4d4d8] border border-[#2a2a33] font-bold text-[11px] hover:border-[#3e3e4a]';
-    };
-
-    host.innerHTML =
-      '<section class="bg-[#0c0c0e] border border-[#25252e] rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono my-3">' +
-        '<div class="flex flex-wrap items-start justify-between gap-2">' +
-          '<div class="space-y-1">' +
-            '<div class="flex items-center gap-2 flex-wrap">' +
-              '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 RADAR / PAPER BOT 24/7 — CONTA OPERACIONAL</strong>' +
-              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (cloudEnabled ? 'badge-great' : 'badge-warn') + '">' +
-                (cloudEnabled ? '☁️ NUVEM: ATIVA' : (paused ? '☁️ NUVEM: PAUSADA' : '☁️ NUVEM: DESLIGADA')) +
-              '</span>' +
-            '</div>' +
-            '<div class="text-[10.5px] text-[#8a8a95]">' +
-              'BTC Mestre: <span class="text-[#d4d4d8]">' + esc(btcPill) + '</span> • Filtro Raiz: <strong class="text-white">TF ' + esc(entryTf) + ' / ≥ ' + esc(minPhase) + '</strong> • Custos 0,15% incluídos • <span class="text-[#00ff88]">Toque na moeda p/ Análise Forense</span>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-
-        '<div class="flex flex-wrap items-center gap-1.5 text-[11px]">' +
-          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (paused ? '▶️ Retomar Bot' : '⏸️ Pausar Bot') + '</button>' +
-          '<button type="button" id="eq-tgp-btn-ping" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">📡 Ping TG</button>' +
-          '<button type="button" id="eq-tgp-btn-sync" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (STATE.syncing ? '⏳ Sync...' : '↻ Sync') + '</button>' +
-          '<a href="./desk.html" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">🎛️ Desk</a>' +
-          '<a href="./signals-db.html" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">🗄️ Sinais DB</a>' +
-          '<button type="button" id="eq-tgp-btn-collapse" class="px-2.5 py-1.5 rounded-xl bg-[#141418] border border-[#2a2a33] text-[#8a8a95] hover:text-white font-bold">' + (STATE.collapsed ? '▾' : '✕') + '</button>' +
-        '</div>' +
-
-        (STATE.collapsed ? '' : (
-          '<div class="space-y-2.5 pt-1 border-t border-[#1e1e26]">' +
-            '<div class="flex flex-wrap items-center justify-between gap-2">' +
-              '<div class="flex flex-wrap items-center gap-1.5">' +
-                '<button type="button" id="eq-tgp-tab-cloud" class="' + tabCls('cloud') + '">☁️ Nuvem 24/7 (' + cloudOpen.length + ')</button>' +
-                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Radar + Terminal (' + localOpen.length + ')</button>' +
-                '<button type="button" id="eq-tgp-tab-closed" class="' + tabCls('closed') + '">📊 Últimos Fechados (' + closedAll.length + ')</button>' +
-              '</div>' +
-              '<button type="button" id="eq-tgp-btn-zero" class="px-2.5 py-1 rounded-xl badge-bad text-[10.5px] font-extrabold">' +
-                (STATE.activeTab === 'paper' ? '✕ Zerar Local' : '✕ Zerar Nuvem') +
-              '</button>' +
-            '</div>' +
-            historyControls +
-            '<div class="space-y-1.5 max-h-[480px] overflow-y-auto clean-scroll pr-0.5">' + rowsHtml + '</div>' +
-          '</div>'
-        )) +
-      '</section>';
-
-    var bPause = document.getElementById('eq-tgp-btn-pause'); if (bPause) bPause.onclick = togglePauseCloudBot;
-    var bPing = document.getElementById('eq-tgp-btn-ping'); if (bPing) bPing.onclick = pingCloudBot;
-    var bSync = document.getElementById('eq-tgp-btn-sync'); if (bSync) bSync.onclick = function () { syncAllCloudAndLocal(true); };
-    var bCol = document.getElementById('eq-tgp-btn-collapse'); if (bCol) bCol.onclick = function () { STATE.collapsed = !STATE.collapsed; renderWidget(); };
-
-    var tCloud = document.getElementById('eq-tgp-tab-cloud'); if (tCloud) tCloud.onclick = function () { STATE.activeTab = 'cloud'; renderWidget(); };
-    var tPaper = document.getElementById('eq-tgp-tab-paper'); if (tPaper) tPaper.onclick = function () { STATE.activeTab = 'paper'; renderWidget(); };
-    var tClosed = document.getElementById('eq-tgp-tab-closed'); if (tClosed) tClosed.onclick = function () { STATE.activeTab = 'closed'; STATE.closedPage = 0; renderWidget(); };
-    var historyFilter = document.getElementById('eq-tgp-history-filter'); if (historyFilter) historyFilter.onchange = function () { STATE.historyFilter = historyFilter.value || 'all'; STATE.closedPage = 0; renderWidget(); };
-    var historyPrev = document.getElementById('eq-tgp-history-prev'); if (historyPrev) historyPrev.onclick = function () { STATE.closedPage = Math.max(0, STATE.closedPage - 1); renderWidget(); };
-    var historyNext = document.getElementById('eq-tgp-history-next'); if (historyNext) historyNext.onclick = function () { STATE.closedPage += 1; renderWidget(); };
-    var bZero = document.getElementById('eq-tgp-btn-zero'); if (bZero) bZero.onclick = askZeroAction;
-
-    var allMap = {};
-    cloudOpen.concat(localOpen).concat(closedAll).forEach(function (t) { allMap[t.uid] = t; });
-
-    Array.prototype.forEach.call(host.querySelectorAll('[data-tgp-close-pos]'), function (btn) {
-      btn.onclick = function (ev) {
-        ev.stopPropagation();
-        var rec = allMap[btn.getAttribute('data-tgp-close-pos')];
-        if (rec) closeSinglePosition(rec);
-      };
-    });
-
-    Array.prototype.forEach.call(host.querySelectorAll('[data-tgp-open-forensic]'), function (row) {
-      row.onclick = function () {
-        var rec = allMap[row.getAttribute('data-tgp-open-forensic')];
-        if (rec) openTradeAnalysis(rec);
-      };
-    });
-  }
-
-  /* =========================================================================
-   * 8. MONTAGEM NO DOM (INDEX.HTML / VIEW-RISK) & PONTE DE CLIQUE GLOBAL
-   * ========================================================================= */
-  function injectStyles() {
-    if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
-    var st = document.createElement('style');
-    st.id = STYLE_ID;
-    st.textContent =
-      '@media (max-width:1023px){#' + MODAL_ID + ' select,#' + MODAL_ID + ' input{font-size:16px !important;}}';
-    document.head.appendChild(st);
-  }
-
-  function findOrCreateHost() {
-    if (typeof document === 'undefined' || !document.body) return null;
-    var viewRisk = document.getElementById('view-risk');
-    if (!viewRisk) return null;
-    var existing = document.getElementById(WIDGET_ID) ||
-      document.getElementById('eq-bt-tg-paper-host') ||
-      document.getElementById('bt-telegram-paper-host');
-    if (existing) {
-      existing.id = WIDGET_ID;
-      if (existing.parentNode !== viewRisk) viewRisk.insertBefore(existing, viewRisk.firstChild);
-      return existing;
-    }
-    var host = document.createElement('div');
-    host.id = WIDGET_ID;
-    viewRisk.insertBefore(host, viewRisk.firstChild);
-    return host;
-  }
-
-  function ensureDomMounted() {
-    if (typeof document === 'undefined' || !document.body) return;
-    injectStyles();
-    findOrCreateHost();
-
-    if (!document.getElementById(MODAL_ID)) {
-      var m = document.createElement('div');
-      m.id = MODAL_ID;
-      m.className = 'hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-1.5 sm:p-4 font-mono';
-      m.innerHTML =
-        '<div id="eq-tgp-modal-inner" class="w-full max-w-3xl max-h-[92dvh] bg-[#0c0c0e] border border-[#32323b] rounded-2xl flex flex-col overflow-hidden shadow-2xl"></div>';
-      m.addEventListener('click', function (ev) {
-        if (ev.target === m) { STATE.modal.open = false; renderForensicModal(); }
-      });
-      document.body.appendChild(m);
-    }
-
-    if (!document.getElementById(CONFIRM_ID)) {
-      var c = document.createElement('div');
-      c.id = CONFIRM_ID;
-      c.className = 'hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 font-mono';
-      c.innerHTML =
-        '<div class="w-full max-w-md bg-[#0c0c0e] border border-[#32323b] rounded-2xl p-4 space-y-3 shadow-2xl text-xs">' +
-          '<div class="flex items-center justify-between border-b border-[#232329] pb-2">' +
-            '<strong id="eq-tgp-cfm-title" class="text-white text-sm">Confirmar</strong>' +
-            '<button type="button" id="eq-tgp-cfm-x" class="w-7 h-7 rounded-lg bg-[#141418] text-[#8a8a95] hover:text-white">✕</button>' +
-          '</div>' +
-          '<div id="eq-tgp-cfm-body" class="text-[#d4d4d8] leading-relaxed"></div>' +
-          '<div class="flex justify-end gap-2 pt-1">' +
-            '<button type="button" id="eq-tgp-cfm-cancel" class="px-3.5 py-2 rounded-xl bg-[#141418] border border-[#32323b] text-[#d4d4d8] font-bold">Cancelar</button>' +
-            '<button type="button" id="eq-tgp-cfm-ok" class="px-4 py-2 rounded-xl bg-[#ff1e42] text-white font-extrabold">Confirmar</button>' +
-          '</div>' +
-        '</div>';
-      document.body.appendChild(c);
-      var closeC = function () { STATE.confirmFn = null; c.classList.add('hidden'); };
-      document.getElementById('eq-tgp-cfm-x').onclick = closeC;
-      document.getElementById('eq-tgp-cfm-cancel').onclick = closeC;
-      document.getElementById('eq-tgp-cfm-ok').onclick = function () {
-        var fn = STATE.confirmFn;
-        closeC();
-        if (typeof fn === 'function') fn();
-      };
-    }
-  }
-
-  function attachTerminalJournalDelegation() {
-    if (typeof document === 'undefined' || document.__eqTgpDelegated) return;
-    document.__eqTgpDelegated = true;
-    document.addEventListener('click', function (ev) {
-      var trg = ev.target && ev.target.closest ? ev.target.closest('[data-open-trade-forensics]') : null;
-      if (!trg) return;
-      var sym = trg.getAttribute('data-open-trade-forensics');
-      if (sym) openTradeAnalysis(sym);
-    });
-  }
-
-  function boot() {
-    if (typeof document === 'undefined' || !document.getElementById('view-risk')) return;
-    ensureDomMounted();
-    attachTerminalJournalDelegation();
-    renderWidget();
-    syncAllCloudAndLocal(false);
-
-    if (root && typeof root.addEventListener === 'function') {
-      root.addEventListener('eq94:eassets-data', function (ev) {
-        if (ev && ev.detail) STATE.latestBatch = ev.detail;
-        renderWidget();
-      });
-      root.addEventListener('storage', function (ev) {
-        if (!ev || !ev.key || ev.key === KEYS.PAPER_LIVE || ev.key === KEYS.PAPER_LEG || ev.key === KEYS.CURATION) {
-          STATE.curation = lsGet(KEYS.CURATION, STATE.curation);
-          renderWidget();
-        }
-      });
-      ['eq5:paperbot-account-updated', 'eq5:paperbot-opened', 'eq5:paperbot-closed'].forEach(function (eventName) {
-        root.addEventListener(eventName, refreshPerformanceDashboard);
-      });
-    }
-
-    setInterval(function () {
-      if (typeof document !== 'undefined' && !document.hidden) syncAllCloudAndLocal(false);
-    }, 20000);
-    setInterval(function () {
-      if (typeof document !== 'undefined' && !document.hidden) refreshPerformanceDashboard();
-    }, 2500);
-  }
-
-  if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-    else boot();
-  }
-
-  var api = {
-    VERSION: VERSION,
-    openTradeAnalysis: openTradeAnalysis,
-    syncAllCloudAndLocal: syncAllCloudAndLocal,
-    curateForensicSample: curateForensicSample,
-    retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
-    getCloudOpenTrades: getCloudOpenTrades,
-    getLocalOpenTrades: getLocalOpenTrades,
-    getClosedTradesUnified: getClosedTradesUnified,
-    getAccountPerformanceStats: getAccountPerformanceStats
-  };
-
-  root.EncryptosBacktestTelegramPaper = api;
-  root.openEnteredTradeForensics = openTradeAnalysis;
-})(typeof globalThis !== 'undefined' ? globalThis : window); + Math.abs(n).toFixed(2);
+  function formatPerformanceMoney(value, withSign) {
+    var number = finiteStat(value);
+    if (number === null) return '—';
+    var sign = withSign ? (number > 0 ? '+' : (number < 0 ? '−' : '')) : '';
+    return sign + '$' + Math.abs(number).toFixed(2);
   }
 
   function renderPerformanceDashboardHtml() {
-    var s = getAccountPerformanceStats();
-    var tone = function (v) { return v === null ? 'sem-neutral' : (v > 0.005 ? 'sem-great' : (v < -0.005 ? 'sem-bad' : 'sem-neutral')); };
-    var pf = s.profitFactor === null ? '—' : (s.profitFactor === Infinity ? '∞' : s.profitFactor.toFixed(2) + 'x');
-    var winRate = s.winRate === null ? '—' : s.winRate.toFixed(1) + '%';
-    var dailyNote = s.dailyPnlPct === null ? 'Variação do dia indisponível' : 'Variação do dia: ' + s.dailyPnlPct.toFixed(2) + '%';
-    var openNote = s.openCount + ' posição(ões) · P&L ' + (s.unrealizedPnlUsd === null ? 'incompleto' : 'marcado a mercado');
-    var closedNote = s.closedCount + ' trade(s) com P&L líquido' + (s.unknownClosedCount ? ' · ' + s.unknownClosedCount + ' sem P&L auditável' : '');
+    var stats = getAccountPerformanceStats();
+    var tone = function (value) {
+      return value === null ? 'sem-neutral' : (value > 0.005 ? 'sem-great' : (value < -0.005 ? 'sem-bad' : 'sem-neutral'));
+    };
+    var profitFactor = stats.profitFactor === null
+      ? '—'
+      : (stats.profitFactor === Infinity ? '∞' : stats.profitFactor.toFixed(2) + 'x');
+    var winRate = stats.winRate === null ? '—' : stats.winRate.toFixed(1) + '%';
+    var dailyNote = stats.dailyPnlPct === null
+      ? 'Variação do dia indisponível'
+      : 'Variação do dia: ' + stats.dailyPnlPct.toFixed(2) + '%';
+    var openNote = stats.openCount + ' posição(ões) · P&L ' +
+      (stats.unrealizedPnlUsd === null ? 'incompleto' : 'marcado a mercado');
+    var closedNote = stats.closedCount + ' trade(s) com P&L líquido' +
+      (stats.unknownClosedCount ? ' · ' + stats.unknownClosedCount + ' sem P&L auditável' : '');
     var cards = [
-      ['P&L líquido realizado', formatPerformanceMoney(s.netClosedUsd, true), closedNote, tone(s.netClosedUsd)],
-      ['P&L em aberto', formatPerformanceMoney(s.unrealizedPnlUsd, true), openNote, tone(s.unrealizedPnlUsd)],
-      ['Patrimônio total', formatPerformanceMoney(s.totalEquityUsd, false), 'Radar + Paper Terminal · conta unificada', 'sem-neutral'],
-      ['P&L do dia', formatPerformanceMoney(s.dailyPnlUsd, true), dailyNote, tone(s.dailyPnlUsd)],
-      ['Posições abertas', String(s.openCount), 'Radar + Terminal · posições ao vivo', 'sem-neutral'],
-      ['Taxa de acerto', winRate, s.wins + ' gains · ' + s.losses + ' perdas · ' + s.breakeven + ' BE', 'sem-neutral'],
-      ['Profit Factor', pf, 'Ganhos líquidos ÷ perdas líquidas', 'sem-neutral'],
-      ['Média por gain', formatPerformanceMoney(s.avgWinUsd, false), s.wins + ' trade(s) vencedores', 'sem-great'],
-      ['Média por loss', formatPerformanceMoney(s.avgLossUsd, true), s.losses + ' trade(s) perdedores', 'sem-bad'],
-      ['DD máx. realizado', formatPerformanceMoney(s.maxDrawdownUsd, true), 'Pico a fundo · histórico com P&L conhecido', 'sem-bad']
+      ['P&L líquido realizado', formatPerformanceMoney(stats.netClosedUsd, true), closedNote, tone(stats.netClosedUsd)],
+      ['P&L em aberto', formatPerformanceMoney(stats.unrealizedPnlUsd, true), openNote, tone(stats.unrealizedPnlUsd)],
+      ['Patrimônio total', formatPerformanceMoney(stats.totalEquityUsd, false), 'Radar + Paper Terminal · conta unificada', 'sem-neutral'],
+      ['P&L do dia', formatPerformanceMoney(stats.dailyPnlUsd, true), dailyNote, tone(stats.dailyPnlUsd)],
+      ['Posições abertas', String(stats.openCount), 'Radar + Terminal · posições ao vivo', 'sem-neutral'],
+      ['Taxa de acerto', winRate, stats.wins + ' gains · ' + stats.losses + ' perdas · ' + stats.breakeven + ' BE', 'sem-neutral'],
+      ['Profit Factor', profitFactor, 'Ganhos líquidos ÷ perdas líquidas', 'sem-neutral'],
+      ['Média por gain', formatPerformanceMoney(stats.avgWinUsd, false), stats.wins + ' trade(s) vencedores', 'sem-great'],
+      ['Média por loss', formatPerformanceMoney(stats.avgLossUsd, true), stats.losses + ' trade(s) perdedores', 'sem-bad'],
+      ['DD máx. realizado', formatPerformanceMoney(stats.maxDrawdownUsd, true), 'Pico a fundo · histórico com P&L conhecido', 'sem-bad']
     ];
-    var html = cards.map(function (c) {
+    var cardsHtml = cards.map(function (card) {
       return '<div class="rounded-xl bg-[#070709] border border-[#22222a] px-3 py-2.5 min-w-0">' +
-        '<div class="text-[9px] uppercase tracking-wide text-[#8a8a95] truncate">' + esc(c[0]) + '</div>' +
-        '<strong class="block mt-1 text-sm sm:text-base font-extrabold tabular-nums ' + c[3] + '">' + esc(c[1]) + '</strong>' +
-        '<div class="mt-1 text-[9px] text-[#71717a] leading-snug">' + esc(c[2]) + '</div></div>';
+        '<div class="text-[9px] uppercase tracking-wide text-[#8a8a95] truncate">' + esc(card[0]) + '</div>' +
+        '<strong class="block mt-1 text-sm sm:text-base font-extrabold tabular-nums ' + card[3] + '">' + esc(card[1]) + '</strong>' +
+        '<div class="mt-1 text-[9px] text-[#71717a] leading-snug">' + esc(card[2]) + '</div>' +
+      '</div>';
     }).join('');
-    var radar = s.radarClosedCount ? formatPerformanceMoney(s.radarNetClosedUsd, true) + ' (' + s.radarClosedCount + ')' : '— (0)';
-    var terminal = s.terminalClosedCount ? formatPerformanceMoney(s.terminalNetClosedUsd, true) + ' (' + s.terminalClosedCount + ')' : '— (0)';
+    var radar = stats.radarClosedCount
+      ? formatPerformanceMoney(stats.radarNetClosedUsd, true) + ' (' + stats.radarClosedCount + ')'
+      : '— (0)';
+    var terminal = stats.terminalClosedCount
+      ? formatPerformanceMoney(stats.terminalNetClosedUsd, true) + ' (' + stats.terminalClosedCount + ')'
+      : '— (0)';
+
     return '<section class="rounded-2xl bg-[#0a0a0d] border border-[#282832] p-3 space-y-2.5">' +
-      '<div class="flex flex-wrap items-center justify-between gap-2"><div>' +
-      '<strong class="text-[11px] sm:text-xs text-white">📊 Painel de Lucros &amp; Perdas</strong>' +
-      '<div class="text-[9.5px] text-[#8a8a95]">Conta unificada · números líquidos pós-custos · sem duplicar Radar/Terminal</div></div>' +
-      '<span class="text-[9px] text-[#71717a]">Atualização ao vivo</span></div>' +
-      '<div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">' + html + '</div>' +
+      '<div class="flex flex-wrap items-center justify-between gap-2">' +
+        '<div><strong class="text-[11px] sm:text-xs text-white">📊 Painel de Lucros &amp; Perdas</strong>' +
+        '<div class="text-[9.5px] text-[#8a8a95]">Conta unificada · números líquidos pós-custos · sem duplicar Radar/Terminal</div></div>' +
+        '<span class="text-[9px] text-[#71717a]">Atualização ao vivo</span>' +
+      '</div>' +
+      '<div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">' + cardsHtml + '</div>' +
       '<div class="text-[9.5px] text-[#8a8a95] border-t border-[#22222a] pt-2">Por origem · <span class="text-[#d4d4d8]">Radar: ' + esc(radar) +
-      '</span> · <span class="text-[#d4d4d8]">Terminal: ' + esc(terminal) + '</span></div></section>';
+        '</span> · <span class="text-[#d4d4d8]">Terminal: ' + esc(terminal) + '</span></div>' +
+    '</section>';
   }
 
   function refreshPerformanceDashboard() {
-    var el = typeof document !== 'undefined' ? document.getElementById('eq-tgp-performance-dashboard') : null;
-    if (el) el.innerHTML = renderPerformanceDashboardHtml();
+    var container = typeof document !== 'undefined'
+      ? document.getElementById('eq-tgp-performance-dashboard')
+      : null;
+    if (container) container.innerHTML = renderPerformanceDashboardHtml();
   }
 
   function renderWidget() {
@@ -2278,11 +2055,17 @@
           renderWidget();
         }
       });
+      ['eq5:paperbot-account-updated', 'eq5:paperbot-opened', 'eq5:paperbot-closed'].forEach(function (eventName) {
+        root.addEventListener(eventName, refreshPerformanceDashboard);
+      });
     }
 
     setInterval(function () {
       if (typeof document !== 'undefined' && !document.hidden) syncAllCloudAndLocal(false);
     }, 20000);
+    setInterval(function () {
+      if (typeof document !== 'undefined' && !document.hidden) refreshPerformanceDashboard();
+    }, 2500);
   }
 
   if (typeof document !== 'undefined') {
@@ -2298,7 +2081,8 @@
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
     getLocalOpenTrades: getLocalOpenTrades,
-    getClosedTradesUnified: getClosedTradesUnified
+    getClosedTradesUnified: getClosedTradesUnified,
+    getAccountPerformanceStats: getAccountPerformanceStats
   };
 
   root.EncryptosBacktestTelegramPaper = api;
