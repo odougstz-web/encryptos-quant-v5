@@ -1,0 +1,42 @@
+# ENCRYPTOS — Operação 24/7
+
+## Como a continuidade funciona no GitHub Actions
+
+O Cloud Collector roda em turnos limitados de 236 minutos. Cada turno mantém os processos de coleta e os sidecars de liquidez e Telegram pelo mesmo período; ao terminar, o workflow tenta enfileirar o próximo turno usando um token limitado ao repositório (GITHUB_TOKEN, com actions: write). O segredo legado GH_PAT pode continuar configurado, mas não é mais obrigatório.
+
+O workflow .github/workflows/cloud-24x7-watchdog.yml é a camada de recuperação. Ele verifica execuções a cada 15 minutos, em minutos fora da virada da hora:
+- Se não encontrar Collector em fila/em execução e o último turno tiver mais de 10 minutos, despacha outro turno.
+- Se não encontrar ML Trainer em fila/em execução e a última execução tiver mais de 3h30, recupera o treinamento.
+- Nunca dispara outro processo quando já existe execução correspondente em fila ou em andamento.
+
+O ML Trainer continua com sua agenda normal de duas em duas horas. O watchdog só é uma proteção contra execuções perdidas/atrasadas.
+
+## Workflows por função
+
+| Processo | Como se mantém ativo |
+| --- | --- |
+| Coleta e hidratação eAssets | Turnos encadeados do cloud-collector.yml + watchdog |
+| Liquidez multi-exchange | Sidecar do Collector, com supervisor de reinício |
+| Radar e alertas Telegram | Sidecar do Collector, com supervisor de reinício |
+| ML 16D | Cron de 2h + watchdog de recuperação |
+| Testes e smoke checks | Sob push/PR ou acionamento manual; não são daemons |
+| Desk no navegador | Atualiza Firebase enquanto a página está aberta; não precisa ficar aberta para o backend coletar |
+
+## Segredos e variáveis necessários
+
+Configure em Settings → Secrets and variables → Actions:
+
+- EASSETS_EMAIL e EASSETS_PASSWORD, ou EASSETS_COOKIES_JSON, para autenticar o coletor.
+- FIREBASE_DB_URL se usar uma URL diferente da padrão e FIREBASE_SECRET se o banco exigir autenticação.
+- TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID para habilitar notificações.
+- SUPABASE_URL e SUPABASE_KEY para persistência/treinamento ML.
+
+O workflow tem permissions: actions: write; isso permite que o token próprio do job despache workflow_dispatch. Não é necessário criar um PAT pessoal só para fazer o encadeamento.
+
+## Limites e semântica
+
+GitHub-hosted runners têm tempo máximo por job e cron pode atrasar ou não iniciar em períodos de carga. O relé de 236 minutos mais o watchdog reduz interrupções e recupera falhas, mas não é uma garantia contratual de uptime 100%.
+
+Para disponibilidade rigorosa, hospede os daemons em VPS/serviço sempre ativo com supervisor (por exemplo, systemd ou Docker restart policy), health checks, alertas e armazenamento persistente. Esta configuração GitHub é uma camada de continuidade best-effort e não substitui uma infraestrutura de produção sempre ligada.
+
+O Desk/worker atual faz coleta, análise, acompanhamento virtual e alertas. Este ajuste de disponibilidade não cria execução autenticada de ordens na corretora. Não interprete posições virtuais acompanhadas pelo worker como posições abertas/fechadas em uma exchange.
