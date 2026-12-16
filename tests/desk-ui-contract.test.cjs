@@ -271,7 +271,7 @@ test('Desk tracks config revision delivery and each actual Firebase consumer sep
   assert.match(engine, /engine_config_sync_status\/\+name/);
   assert.match(auto, /configUpdatedAt = Date\.now\(\)/);
   assert.match(autoView, /configSource: 'localStorage'/);
-  assert.match(worker, /publishConfigSyncReceipt\('telegramCloud'/);
+  assert.match(worker, /publishConfigSyncReceipt\(\s*'telegramCloud'/);
   assert.match(worker, /publishConfigSyncReceipt\(\s*'system1'/);
 });
 
