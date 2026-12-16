@@ -148,7 +148,7 @@ test('configuration centre exposes all eight requested categories', () => {
 test('Desk configuration dialog opens before rendering and tab navigation remains wired', () => {
   const openFn = getBetween(html, 'var openM=function(){', "$id('btnCfg').onclick=openM");
   const closeFn = getBetween(html, 'var closeCfg=function(){', 'var openM=function(){');
-  const tabFn = getBetween(html, 'function setCfgTab(key){', "document.querySelectorAll('[data-cfg-tab]').forEach");
+  const tabFn = getBetween(html, 'function setCfgTab(key){', 'async function toggleBotFromRemoteState');
 
   assert.ok(openFn.indexOf("bg.classList.add('open')") < openFn.indexOf('renderCfg()'));
   assert.ok(openFn.includes("bg.setAttribute('aria-hidden','false')"));
