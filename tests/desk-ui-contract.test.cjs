@@ -71,6 +71,8 @@ test('existing market, strategy and ML modules remain loaded', () => {
     './js/strategy/adaptive-leverage-risk.js',
     './js/strategy/institutional-trap-engine.js',
     './js/strategy/backtest-engine.js',
+    './js/strategy/fractal-mtf-engine.js',
+    './js/core/engine-control-config.js',
     './js/strategy/phases-f1-f6.js',
     './js/strategy/btc-regime-bots.js',
     './js/ui/forca-btc-lenses.js',
@@ -79,6 +81,41 @@ test('existing market, strategy and ML modules remain loaded', () => {
   for (const dependency of dependencies) {
     assert.ok(html.includes('src="' + dependency), 'Missing dependency: ' + dependency);
   }
+});
+
+test('Desk exposes shared MTF layers and operational risk controls', () => {
+  const ids = ['cMtfEnabled', 'cTravelMode', 'cMacroFilter', 'cMacro1', 'cMacro2', 'cConfirmTf', 'cTf', 'cSurfTf', 'cSurfTf2', 'cExitTf', 'cUseLearnedTf', 'cLevMode', 'cStopMode', 'cStopFixed', 'cStopAtr', 'cRiskPct'];
+  for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing shared control: ' + id);
+
+  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  assert.match(saveFn, /rawControl\.risk\.leverageMode/);
+  assert.match(saveFn, /rawControl\.risk\.stopMode/);
+  assert.match(saveFn, /rawControl\.risk\.riskPerTradePct/);
+  assert.match(saveFn, /rawControl\.mtf\.macroPrimaryTf/);
+  assert.match(saveFn, /rawControl\.mtf\.macroSecondaryTf/);
+  assert.match(saveFn, /rawControl\.mtf\.confirmationTf/);
+  assert.match(saveFn, /rawControl\.mtf\.useLearnedTimeframe/);
+  assert.match(saveFn, /nextCfg\.engineControl=unified/);
+  assert.match(html, /EncryptosEngineControl\.applyRemote\(confirmed\)/);
+});
+
+test('shared controls are consumed by Paper Bot, Auto-Loop, Super Panel and Cloud Worker', () => {
+  const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
+  const loop = fs.readFileSync(path.join(__dirname, '..', 'js/strategy/auto-scanner-loop.js'), 'utf8');
+  const panel = fs.readFileSync(path.join(__dirname, '..', 'js/ui/super-ensemble-panel.js'), 'utf8');
+  const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
+
+  assert.match(paper, /refreshOperationalConfig/);
+  assert.match(paper, /engineControlSnapshot/);
+  assert.match(paper, /stopModeApplied/);
+  assert.match(loop, /EncryptosEngineControl\.resolveTimeframes/);
+  assert.match(loop, /sharedRisk\.riskPerTradePct/);
+  assert.match(panel, /EncryptosEngineControl\.resolveTimeframes/);
+  assert.match(panel, /macroPrimary/);
+  assert.match(panel, /riskCfg\.riskPerTradePct/);
+  assert.match(worker, /EngineControlConfig\.resolveTimeframes/);
+  assert.match(worker, /summarizeMacroTrend/);
+  assert.match(worker, /macroVeto/);
 });
 
 test('configuration centre exposes all eight requested categories', () => {
