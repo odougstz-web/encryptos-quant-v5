@@ -95,10 +95,10 @@ const requiredIds = [
 
 test('chart page preserves existing DOM IDs and exposes a connection status', () => {
   const html = read('chart.html');
-  const ids = new Set([...html.matchAll(/\\bid=["']([^"']+)["']/g)].map((match) => match[1]));
-  for (const id of requiredIds) assert.ok(ids.has(id), `Missing existing chart DOM id: ${id}`);
+  const ids = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map((match) => match[1]));
+  for (const id of requiredIds) assert.ok(ids.has(id), 'Missing existing chart DOM id: ' + id);
   assert.ok(ids.has('chart-connection-status'));
-  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\\.0, viewport-fit=cover"/);
+  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\.0, viewport-fit=cover"/);
   assert.match(html, /aria-label="Símbolo do ativo"/);
 });
 
@@ -117,27 +117,28 @@ test('chart script stack keeps Lightweight Charts and core data modules in order
   let lastIndex = -1;
   for (const token of ordered) {
     const index = html.indexOf(token);
-    assert.ok(index > lastIndex, `Missing or reordered chart script: ${token}`);
+    assert.ok(index > lastIndex, 'Missing or reordered chart script: ' + token);
     lastIndex = index;
   }
 });
 
 test('chart visual layer covers mobile, tablet, desktop and reduced motion', () => {
   const css = read('css/chart.css');
-  assert.match(css, /@media \\(max-width:639px\\)/);
-  assert.match(css, /@media \\(max-width:380px\\)/);
-  assert.match(css, /@media \\(min-width:640px\\) and \\(max-width:1023px\\)/);
-  assert.match(css, /@media \\(min-width:1024px\\)/);
+  assert.match(css, /@media \(max-width:639px\)/);
+  assert.match(css, /@media \(max-width:380px\)/);
+  assert.match(css, /@media \(min-width:640px\) and \(max-width:1023px\)/);
+  assert.match(css, /@media \(min-width:1024px\)/);
   assert.match(css, /prefers-reduced-motion:reduce/);
-  assert.match(css, /#mobile-bottom-dock \\.mob-dock-btn/);
-  assert.match(css, /#chart-stage\\.eq-chart-stage/);
+  assert.match(css, /#mobile-bottom-dock \.mob-dock-btn/);
+  assert.match(css, /#chart-stage\.eq-chart-stage/);
+  assert.doesNotMatch(css, /height:clamp\(82px,12vh,116px\)!important/);
 });
 
 test('WebSocket only reports LIVE after a real packet and marks stale data after silence', () => {
   const live = read('js/market/chart-live.js');
-  assert.match(live, /ws\\.onopen = \\(\\) =>/);
+  assert.match(live, /ws\.onopen = \(\) =>/);
   assert.match(live, /'connected', 'CONECTADO'/);
-  assert.match(live, /markKlinePacketReceived\\(ws\\)/);
+  assert.match(live, /markKlinePacketReceived\(ws\)/);
   assert.match(live, /'live', 'LIVE'/);
   assert.match(live, /'stale', 'DADOS ANTIGOS'/);
   assert.match(live, /'offline', 'OFFLINE'/);
