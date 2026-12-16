@@ -2329,10 +2329,13 @@ async function runCloudAlertCycle() {
       lastTradeBySym: tgState.lastTradeBySym
     });
 
-    if (res.radarEntry) scannedQueue.push(res.radarEntry);
-
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
+    if (res.radarEntry) {
+      res.radarEntry.signalId = signalId;
+      res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
+      scannedQueue.push(res.radarEntry);
+    }
     const decisionSample = recordSignalCandidate(tgState, {
       signalId,
       cycle,
