@@ -871,7 +871,7 @@
           };
           loadOnce('EncryptosCloudSync', './js/core/cloud-sync.js?v=2.9.1');
           loadOnce('EncryptosRealML', './js/ml/ml-brain-bridge.js?v=2.1.1');
-          loadOnce('EncryptosSupabaseTrainer', './.github/js/supabase-wyckoff-trainer.js?v=1.0.1');
+          loadOnce('EncryptosSupabaseTrainer', './js/ml/supabase-wyckoff-trainer.js?v=5.0.1');
         }, 260);
       } catch (_) {}
     };

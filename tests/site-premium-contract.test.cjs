@@ -33,8 +33,10 @@ test('Backtest and Signals reuse the canonical semantic theme', () => {
     assert.match(html, /css\/theme-carbon\.css/i, page + ' must use shared semantic styles');
     assert.match(html, /css\/layout-mobile-pc\.css/i, page + ' must use shared responsive helpers');
   }
-  const backtestCss = read('css/backtest.css');
-  assert.doesNotMatch(backtestCss, /\.badge-great|\.sem-great|--sem-great|\.hud-surface/i);
+  const backtest = read('backtest.html');
+  assert.doesNotMatch(backtest, /css\/backtest(?:-legacy)?\.css/i);
+  assert.equal(fs.existsSync(path.join(root, 'css/backtest.css')), false);
+  assert.equal(fs.existsSync(path.join(root, 'css/backtest-legacy.css')), false);
   const signals = read('signals-db.html');
   assert.doesNotMatch(signals, /\.badge-great\s*\{|\.sem-great\s*\{|--sem-great\s*:/i);
 });
