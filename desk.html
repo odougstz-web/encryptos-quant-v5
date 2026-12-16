@@ -283,7 +283,9 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
       <div style="min-width:0;">
         <div class="b-title">ENCRYPTOS <span>ALT SURF DESK</span></div>
         <div class="b-meta mono">
-          <span class="live-b"><span class="live-d"></span><span id="liveClk">LIVE 00:00</span></span>
+          <span class="live-b"><span class="live-d"></span><span id="liveClk">SESSÃO 00:00</span></span>
+          <span id="marketConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> MERCADO · CONECTANDO</span>
+          <span id="cloudConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> CLOUD · CONECTANDO</span>
           <span id="btcMacroPill" style="color:#38bdf8;font-weight:700;">BTC Mestre: sync...</span>
           <span>·</span><span id="wlHdrTxt">0W / 0L</span>
         </div>
@@ -302,6 +304,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
       <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">1.0x</span><span id="gainPill" class="gpill">+$0.00</span></div>
     </div>
   </header>
+
+  <section class="stat-strip" aria-label="Resumo operacional do terminal">
+    <article class="stat-card"><span class="stat-label" id="statPnlLabel">RESULTADO · ESTIMADO</span><strong class="stat-value" id="statPnl">--</strong><small>Modelo derivado do histórico</small></article>
+    <article class="stat-card"><span class="stat-label">WIN RATE · HISTÓRICO</span><strong class="stat-value" id="statWin">--</strong><small>Trades encerrados carregados</small></article>
+    <article class="stat-card"><span class="stat-label">POSIÇÕES MONITORADAS</span><strong class="stat-value" id="statOpen">--</strong><small>Estado recebido da nuvem</small></article>
+    <article class="stat-card"><span class="stat-label">ALAVANCAGEM CONFIGURADA</span><strong class="stat-value" id="statLev">--</strong><small>Parâmetro do Bot</small></article>
+    <article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article>
+    <article class="stat-card"><span class="stat-label">REGIME BTC</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article>
+  </section>
 
   <!-- ANDAR 2: GRÁFICO ALTCOIN NA RAIZ + LENTES + LTA/LTB MULTI-TF + TOP 5 ALTS -->
   <section class="panel fl-chart">
@@ -394,7 +405,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
       <div id="obBody" class="m-body mono"></div>
     </div>
     <div class="panel" style="display:flex;flex-direction:column;">
-      <div class="s-hdr mono"><span>LIQUIDATIONS • LIVE</span><span id="lqSum" style="color:#fff;">$14.2M</span></div>
+      <div class="s-hdr mono"><span>LIQUIDATIONS</span><span class="liq-head-right"><span id="lqWsStatus" class="mini-status connecting"><i></i> WS</span><span id="lqSum" style="color:#fff;">--</span></span></div>
       <div id="lqBody" class="m-body mono" style="justify-content:flex-start;gap:2px;"></div>
     </div>
     <div class="panel" style="display:flex;flex-direction:column;">
@@ -490,8 +501,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
       maxOpenPositions:6, beReentryCooldownMin:15, mlMinProb:46, requireLtbBreak:false, requireMedian20:true, requireOosPositive:true, useLiquidityFilter:true,
       enabledBots:{G1:true,G2:true,G3:true,G4:true,G5:true,G6:true,G7:true,G8:true}
     },
-    queue:[], logs:[], liqs:[], liqSum:14220000, ob:{bids:[],asks:[],sp:0.01},
-    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, hudT:null, tstT:null
+    queue:[], logs:[], liqs:[], liqSum:0, ob:{bids:[],asks:[],sp:0.01},
+    chart:null, cSer:null, e29:null, e46:null, e99:null, m20:null, pLines:[], raf:false, kCache:new Map(), wsM:null, liqWs:null, wsRetryT:null, liqRetryT:null, wsRetryDelay:2500, syncing:false, hudT:null, tstT:null
   };
 
   function $id(i){ return document.getElementById(i); }
@@ -1086,6 +1097,16 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
     var gp=$id('gainPill'); gp.textContent=(df>=0?'+':'')+fUsd(df)+' ('+(pc>=0?'+':'')+pc.toFixed(0)+'%)'; gp.className='gpill'+(df<0?' neg':'');
     $id('eqMult').textContent=mu.toFixed(1)+'x'; $id('eqDiff').textContent=(df>=0?'+':'')+fUsd(df); $id('eqDiff').style.color=df>=0?'#00ff88':'#ff4769';
     $id('eqWr').textContent=tot>0?(wr+'%'):'--%'; $id('eqTrd').textContent=S.queue.length+' alts';
+    var statPnl=$id('statPnl'),statLabel=$id('statPnlLabel'),statWin=$id('statWin');
+    if(statPnl){statPnl.textContent=(df>=0?'+':'')+fUsd(df);statPnl.className='stat-value '+(df>=0?'positive':'negative');}
+    if(statLabel)statLabel.textContent=S.demo?'RESULTADO · DEMO':'RESULTADO · ESTIMADO';
+    if(statWin)statWin.textContent=tot>0?(wr+'%'):'--';
+    var watching=S.botSt&&S.botSt.watching&&typeof S.botSt.watching==='object'?Object.keys(S.botSt.watching).length:0;
+    if($id('statOpen'))$id('statOpen').textContent=String(watching);
+    if($id('statLev'))$id('statLev').textContent=(+S.cfg.leverage||0)+'x';
+    if($id('statRadar'))$id('statRadar').textContent=String(S.queue.length);
+    var regime=S.btcRegimeObj||S.radar&&S.radar.btcRegime||null;
+    if($id('statRegime'))$id('statRegime').textContent=regime&&regime.label?String(regime.label).toUpperCase():'AGUARDANDO';
     $id('strkPill').textContent=isBotPaused(S.cfg)?'BOT PAUSED':'BOT TRUE 24/7';
 
     var c=$id('eqCanvas'); if(!c||!c.parentElement)return;
@@ -1122,7 +1143,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
 
   function renderLiqs(){
     $id('lqSum').textContent=fUsd(S.liqSum);
-    $id('lqBody').innerHTML=S.liqs.slice(0,8).map(function(l){var sr=l.s==='BUY',c=sr?'#00ff88':'#ff4769';return '<div style="display:flex;justify-content:space-between;white-space:nowrap;"><span style="color:'+c+';font-weight:800;">● '+(sr?'SHORT REKT':'LONG REKT')+' <strong style="color:#fff;">'+esc(l.sym)+'</strong></span><span style="color:#cbd5e1;">$'+(l.u>=1e6?(l.u/1e6).toFixed(2)+'M':Math.round(l.u/1e3)+'K')+'</span></div>';}).join('');
+    var rows=S.liqs.slice(0,8).map(function(l){
+      var sr=l.s==='BUY',c=sr?'#4ade80':'#fb7185';
+      return '<div style="display:flex;justify-content:space-between;white-space:nowrap;"><span style="color:'+c+';font-weight:800;">● '+(sr?'SHORT REKT':'LONG REKT')+' <strong style="color:#fff;">'+esc(l.sym)+'</strong></span><span style="color:#cbd5e1;">$'+(l.u>=1e6?(l.u/1e6).toFixed(2)+'M':Math.round(l.u/1e3)+'K')+'</span></div>';
+    }).join('');
+    $id('lqBody').innerHTML=rows||'<div style="color:var(--tx2);">Aguardando eventos reais do stream de liquidações...</div>';
   }
 
   function renderNode(){
@@ -1147,28 +1172,91 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
       if(d.bids?.length&&d.asks?.length){S.ob.bids=d.bids.slice(0,5).map(function(b){var p=+b[0]*mu;return{p:p,u:p*(+b[1]/mu)};});S.ob.asks=d.asks.slice(0,5).map(function(a){var p=+a[0]*mu;return{p:p,u:p*(+a[1]/mu)};});S.ob.sp=S.ob.bids[0].p>0?(((S.ob.asks[0].p-S.ob.bids[0].p)/S.ob.bids[0].p)*100):0.01;renderBook();}
     }catch(_){}
   }
+  function setMarketWsState(state){
+    var el=$id('marketConn');
+    if(!el)return;
+    var labels={connecting:'MERCADO · CONECTANDO',online:'MERCADO · ONLINE',offline:'MERCADO · OFFLINE',error:'MERCADO · ERRO'};
+    el.className='conn-pill '+state;
+    el.innerHTML='<i></i> '+(labels[state]||'MERCADO · INDEFINIDO');
+  }
   function startWs(sym,tf){
-    if(S.wsM){try{S.wsM.close();}catch(_){}S.wsM=null;}
+    if(S.wsRetryT){clearTimeout(S.wsRetryT);S.wsRetryT=null;}
+    if(S.wsM){var old=S.wsM;S.wsM=null;try{old.close();}catch(_){}}
+    setMarketWsState('connecting');
     var sl=nSym(sym).toLowerCase();
     try{
-      var ws=new WebSocket('wss://fstream.binance.com/stream?streams='+sl+'@kline_'+tf+'/'+sl+'@depth10@500ms'); S.wsM=ws;
+      var ws=new WebSocket('wss://fstream.binance.com/stream?streams='+sl+'@kline_'+tf+'/'+sl+'@depth10@500ms');
+      S.wsM=ws;
+      ws.onopen=function(){if(S.wsM!==ws)return;S.wsRetryDelay=2500;setMarketWsState('online');};
+      ws.onerror=function(){if(S.wsM===ws)setMarketWsState('error');};
+      ws.onclose=function(){
+        if(S.wsM!==ws)return;
+        S.wsM=null;setMarketWsState('offline');
+        var delay=Math.min(30000,Math.max(2500,S.wsRetryDelay||2500));
+        S.wsRetryDelay=Math.min(delay*1.6,30000);
+        S.wsRetryT=setTimeout(function(){startWs(sym,tf);},delay);
+      };
       ws.onmessage=function(ev){
         try{
-          var d=JSON.parse(ev.data)?.data; if(!d)return;
+          var d=JSON.parse(ev.data)?.data;if(!d)return;
           if(d.e==='kline'&&d.k&&S.cSer&&nSym(d.s)===S.sym){
             var k=d.k,b={time:Math.floor(+k.t/1000),open:+k.o,high:+k.h,low:+k.l,close:+k.c};
-            if(b.close>0&&S.candles.length){var li=S.candles.length-1;if(b.time>=S.candles[li].time){if(b.time===S.candles[li].time)S.candles[li]=Object.assign({},S.candles[li],b);else S.candles.push(b);S.cSer.update(b);schedLtb();}}
+            if(b.close>0&&S.candles.length){
+              var li=S.candles.length-1;
+              if(b.time>=S.candles[li].time){
+                if(b.time===S.candles[li].time)S.candles[li]=Object.assign({},S.candles[li],b);
+                else S.candles.push(b);
+                S.cSer.update(b);schedLtb();
+              }
+            }
           }else if(d.b?.length&&d.a?.length){
-            S.ob.bids=d.b.slice(0,5).map(function(b){var p=+b[0];return{p:p,u:p*+b[1]};}); S.ob.asks=d.a.slice(0,5).map(function(a){var p=+a[0];return{p:p,u:p*+a[1]};});
-            S.ob.sp=S.ob.bids[0].p>0?(((S.ob.asks[0].p-S.ob.bids[0].p)/S.ob.bids[0].p)*100):0.01; renderBook();
+            S.ob.bids=d.b.slice(0,5).map(function(b){var p=+b[0];return{p:p,u:p*+b[1]};});
+            S.ob.asks=d.a.slice(0,5).map(function(a){var p=+a[0];return{p:p,u:p*+a[1]};});
+            S.ob.sp=S.ob.bids[0].p>0?(((S.ob.asks[0].p-S.ob.bids[0].p)/S.ob.bids[0].p)*100):0.01;
+            renderBook();
           }
         }catch(_){}
       };
-    }catch(_){}
+    }catch(err){
+      setMarketWsState('error');
+      S.wsRetryT=setTimeout(function(){startWs(sym,tf);},5000);
+    }
+  }
+  function setLiquidationWsState(state){
+    var el=$id('lqWsStatus');if(!el)return;
+    el.className='mini-status '+state;
+    el.innerHTML='<i></i> '+(state==='online'?'LIVE':state==='connecting'?'WS…':state==='error'?'ERRO':'OFF');
   }
   function startLiqWs(){
-    S.liqs=[{sym:'SOL',s:'BUY',u:198000},{sym:'SUI',s:'BUY',u:142000},{sym:'INJ',s:'SELL',u:94000},{sym:'XRP',s:'BUY',u:89000},{sym:'NEAR',s:'BUY',u:74000},{sym:'DOGE',s:'BUY',u:63000}]; renderLiqs();
-    try{var ws=new WebSocket('wss://fstream.binance.com/ws/!forceOrder@arr');ws.onmessage=function(ev){try{var o=JSON.parse(ev.data)?.o;if(!o?.s)return;var u=(+(o.ap||o.p||0))*(+(o.q||0));if(!Number.isFinite(u)||u<2500)return;S.liqSum+=u;S.liqs.unshift({sym:sSym(o.s),s:o.S,u:u});if(S.liqs.length>20)S.liqs.length=20;renderLiqs();}catch(_){}};}catch(_){}
+    if(S.liqRetryT){clearTimeout(S.liqRetryT);S.liqRetryT=null;}
+    if(S.liqWs){var old=S.liqWs;S.liqWs=null;try{old.close();}catch(_){}}
+    setLiquidationWsState('connecting');
+    renderLiqs();
+    try{
+      var ws=new WebSocket('wss://fstream.binance.com/ws/!forceOrder@arr');
+      S.liqWs=ws;
+      ws.onopen=function(){if(S.liqWs===ws)setLiquidationWsState('online');};
+      ws.onerror=function(){if(S.liqWs===ws)setLiquidationWsState('error');};
+      ws.onclose=function(){
+        if(S.liqWs!==ws)return;
+        S.liqWs=null;setLiquidationWsState('offline');
+        S.liqRetryT=setTimeout(startLiqWs,5000);
+      };
+      ws.onmessage=function(ev){
+        try{
+          var o=JSON.parse(ev.data)?.o;if(!o?.s)return;
+          var amount=(+(o.ap||o.p||0))*(+(o.q||0));
+          if(!Number.isFinite(amount)||amount<2500)return;
+          S.liqSum+=amount;
+          S.liqs.unshift({sym:sSym(o.s),s:o.S,u:amount});
+          if(S.liqs.length>20)S.liqs.length=20;
+          renderLiqs();
+        }catch(_){}
+      };
+    }catch(err){
+      setLiquidationWsState('error');
+      S.liqRetryT=setTimeout(startLiqWs,5000);
+    }
   }
 
   /* ==================== CONFIG MODAL + GRAVAÇÃO CONFIRMADA NO FIREBASE ==================== */
