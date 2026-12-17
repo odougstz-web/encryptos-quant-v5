@@ -17,6 +17,64 @@
     return Number.isFinite(parsed) ? parsed : fallback;
   }
 
+  function extractHftMetrics(coin = {}) {
+    const trMin1 = n(coin['trades_minute:1m']);
+    const trMin5 = n(coin['trades_minute:5m']);
+    const trMin30 = n(coin['trades_minute:30m']);
+    const trades1D = n(coin['trades:1D']);
+    const tps1Raw = n(coin['trades_second:1m'] != null ? coin['trades_second:1m'] : coin.trades_second);
+    const tps5Raw = n(coin['trades_second:5m']);
+    const tps30Raw = n(coin['trades_second:30m']);
+    const tps1 = tps1Raw > 0 ? tps1Raw : (trMin1 > 0 ? trMin1 / 60 : 0);
+    const tps5 = tps5Raw > 0 ? tps5Raw : (trMin5 > 0 ? trMin5 / 60 : tps1);
+    const tps30 = tps30Raw > 0 ? tps30Raw : (trMin30 > 0 ? trMin30 / 60 : 0);
+    const tps1dAvg = trades1D > 0 ? trades1D / 86400 : 0;
+    const activeBurst = Math.max(tps1, tps5 * 0.92);
+    const refs = [tps30, tps1dAvg, tps5].filter((value) => Number.isFinite(value) && value > 0);
+    const calmBase = Math.max(0.30, refs.length ? Math.min(...refs) : (tps1 || 1));
+    const preRatio = n(coin.__tpsRatio);
+    const tpsRatio = Number(Math.max(preRatio, activeBurst / calmBase).toFixed(2));
+    const maxTl = Math.max(
+      n(coin['trades_level:1m']),
+      n(coin['trades_level:5m']),
+      n(coin['trades_level:15m']),
+      n(coin['trades_level:1h'])
+    );
+    const effectiveTrMin1 = Math.round(trMin1 > 0 ? trMin1 : tps1 * 60);
+    return {
+      tps1: Number(tps1.toFixed(1)),
+      trMin1: effectiveTrMin1,
+      trades1D,
+      tpsRatio,
+      maxTl
+    };
+  }
+
+  function extractMtfAccumulation(coin = {}) {
+    const r5 = Math.round(Math.max(n(coin['range_level:5m']), n(coin['range_level:1m'])));
+    const r15 = Math.round(Math.max(n(coin['range_level:15m']), n(coin['range_level:30m'])));
+    const r1h = Math.round(n(coin['range_level:1h']));
+    const rawR4h = Math.round(n(coin['range_level:4h']));
+    const r1d = Math.round(n(coin['range_level:1D'] ?? coin['range_level:1d']));
+    const r4h = Math.max(rawR4h, r1d);
+    const maxRng = Math.max(r5, r15, r1h, r4h);
+    const macroRange = Math.max(r1h, r4h);
+    const triggerRange = Math.max(r5, r15);
+    const hasHtfAccum = Boolean(r15 >= 3 || r1h >= 3 || r4h >= 3);
+    const badges = [];
+    if (r4h >= 3) badges.push('4H·R' + r4h);
+    if (r1h >= 3) badges.push('1H·R' + r1h);
+    if (r15 >= 3) badges.push('15M·R' + r15);
+    if (!badges.length && r5 >= 3) badges.push('5M·R' + r5);
+    const dominantTf = r4h >= 3 ? '4h' : (r1h >= 3 ? '1h' : (r15 >= 3 ? '15m' : (r5 >= 3 ? '5m' : 'none')));
+    const dominantLvl = r4h >= 3 ? r4h : (r1h >= 3 ? r1h : (r15 >= 3 ? r15 : r5));
+    return {
+      r5, r15, r1h, r4h, r1d, rawR4h, maxRng, macroRange, triggerRange,
+      hasHtfAccum, label: badges.length ? badges.join('+') : (maxRng ? 'R' + maxRng : 'Expansão Direta'),
+      dominantTf, dominantLvl
+    };
+  }
+
   function classifyBucket(input = {}) {
     const side = String(input.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
     const sign = side === 'SHORT' ? -1 : 1;
@@ -171,5 +229,5 @@
     };
   }
 
-  return { STRATEGY_KEYS, classifyBucket, evaluateEngines };
+  return { STRATEGY_KEYS, extractHftMetrics, extractMtfAccumulation, classifyBucket, evaluateEngines };
 });
