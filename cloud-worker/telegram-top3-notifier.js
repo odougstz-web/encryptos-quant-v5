@@ -1271,7 +1271,7 @@ function classifyAndRouteStrategy({
       ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15)
       : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -15);
     const takerResumed = isLong ? barInfo.closedBarTakerLong >= 1.05 : barInfo.closedBarTakerShort >= 1.05;
-    if (!f1CopyEligible) routeVeto = 'E2_fora_F1_Copy_top35_ou_750_trades_min';
+    if (!f1CopyEligible) routeVeto = 'E2_fora_F1_Copy_top35_ou_753_trades_min';
     else if (!macroOk) routeVeto = 'E2_sem_permissao_macro_1H_4H_1D';
     else if (!trendAligned || !touchingEma21Pullback) routeVeto = 'E2_sem_pullback_limpo_EMA21';
     else if (!rsiOk) routeVeto = 'E2_RSI_fora_42_62';
@@ -1289,7 +1289,7 @@ function classifyAndRouteStrategy({
       : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -25);
     const freshBreak = boxBreakDetected || isFreshLtb;
     const hftConfirmed = Number(hft?.tpsRatio || 0) >= 1.20 || Number(hft?.trMin1 || 0) >= 753;
-    if (!f1CopyEligible) routeVeto = 'E3_fora_F1_Copy_top35_ou_750_trades_min';
+    if (!f1CopyEligible) routeVeto = 'E3_fora_F1_Copy_top35_ou_753_trades_min';
     else if (!macroOk || range15h < 3 || range15h > 5) routeVeto = 'E3_sem_nova_caixa_R3_R5_15m_1h';
     else if (!higherLowStruct) routeVeto = 'E3_sem_fundo_mais_alto_confirmado';
     else if (!freshBreak) routeVeto = 'E3_aguardando_LTB_ou_rompimento_da_nova_caixa';
