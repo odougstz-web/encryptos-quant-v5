@@ -648,25 +648,6 @@
       if (hasSolidCause) mtfCauseCnt++;
 
       if (!bucket) {
-        if (tridentTriggered && !accum.hasHtfAccum && accum.r5 < 3) {
-          bucket = 'E2_PULLBACK'; bucketState = 'TRIGGERED';
-        } else if (!tridentTriggered && hftAlive && (eb15 >= 3.0 || eb5Val >= 2.5) && eb1h > 0 && oiTr4h >= 15 && rsi5 >= 38 && rsi5 <= 62) {
-          bucket = 'E2_PULLBACK'; bucketState = 'ARMING';
-          armingHint = 'Respiro na Média (RSI ' + rsi5 + ') · Aguardar OI 5m voltar > 0';
-        }
-      }
-
-      // GAVETA 1 — 🚀 COMEÇO DA ONDA (Raiz / 1º Tiro saindo de Caixa MTF R3-R5)
-      if (!bucket) {
-        if ((accum.maxRng >= 3 || hasNullExp) && tridentTriggered) {
-          bucket = 'E1_WAVE_START'; bucketState = 'TRIGGERED';
-        } else if (accum.maxRng >= 3 && oiEff >= 0.35 && (eb15 > 0 || eb1h > 0 || lsr5 <= 1.25) && rsi5 <= 62) {
-          bucket = 'E1_WAVE_START'; bucketState = 'ARMING';
-          armingHint = 'Absorvendo em ' + accum.label + ' c/ OI↑ · Aguardar EXP_BTC 5m > 0';
-        }
-      }
-
-      if (!bucket) {
         falseMoveVetos++;
         return;
       }
