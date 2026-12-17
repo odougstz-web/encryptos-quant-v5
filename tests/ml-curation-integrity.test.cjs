@@ -54,6 +54,7 @@ test('ML trainer accepts only complete, real-price manual curation records', () 
     { entryPrice: NaN },
     { timeSec: 0 },
     { timeSec: undefined, savedAt: undefined },
+    { timeSec: undefined, savedAt: Date.now() },
     { mfePct: undefined },
     { maePct: -0.1 },
     { netPct: undefined },
@@ -193,7 +194,7 @@ test('ML never derives pre-entry features from post-entry outcomes for legacy Cl
   );
 });
 
-test('legacy neural vault rows without measured net or entry metadata are rejected', () => {
+test('Neural Vault training requires independently traceable realized ledger outcomes', () => {
   const base = {
     id: 'INITUSDT_15m_1000',
     symbol: 'INITUSDT',
@@ -202,7 +203,11 @@ test('legacy neural vault rows without measured net or entry metadata are reject
     entryPrice: 0.15,
     mfePct: 12.5,
     maePct: 0.8,
-    netPct: 8.2,
+    // netPct is the legacy forensic estimate and must never be treated as realized net.
+    netPct: 9.0,
+    realizedNetPct: 8.2,
+    resultProvenance: 'REALIZED_TRADE_LEDGER',
+    realizedTradeId: 'PAPER-TRADE-42',
     outcome: 'WIN',
     kind: 'STRATEGY_TRADE',
     vec16: Array(16).fill(0.25)
@@ -213,11 +218,48 @@ test('legacy neural vault rows without measured net or entry metadata are reject
   assert.equal(row.net_pct, 8.2);
   assert.equal(row.candle_time, 1000);
   assert.equal(row.tf, '15m');
+  assert.equal(row.y_win, 1);
+
+  const losingRow = trainer.buildNeuralVaultTrainingRow({
+    ...base,
+    realizedNetPct: -2.1,
+    mfePct: 22,
+    type: 'LOSS',
+    label: 'TRAP_LOSS'
+  }, 'vault-loss', {});
+  assert.ok(losingRow);
+  assert.equal(losingRow.net_pct, -2.1);
+  assert.equal(losingRow.y_win, 0);
+  assert.equal(losingRow.y_mega, 0);
+  assert.equal(losingRow.label, 'TRAP_LOSS');
+
+  // Shape currently emitted by neural-pattern-vault.js: type/label plus an MFE-derived netPct.
+  const legacyForensicPattern = {
+    id: 'BARDUSDT_15m_1000',
+    symbol: 'BARDUSDT',
+    tf: '15m',
+    time: 1000,
+    entry: 0.15,
+    mfePct: 22,
+    maePct: 2.1,
+    netPct: 15.84,
+    type: 'LOSS',
+    label: 'TRAP_LOSS',
+    vec16: Array(16).fill(0.25)
+  };
+  assert.equal(
+    trainer.buildNeuralVaultTrainingRow(legacyForensicPattern, 'legacy-vault', {}),
+    null,
+    'forensic netPct derived from MFE and lacking ledger provenance must be quarantined'
+  );
 
   for (const patch of [
-    { netPct: undefined },
-    { netPct: null },
-    { netPct: 'not-measured' },
+    { realizedNetPct: undefined },
+    { realizedNetPct: null },
+    { realizedNetPct: 'not-measured' },
+    { resultProvenance: undefined },
+    { resultProvenance: 'FORENSIC_MFE_ESTIMATE' },
+    { realizedTradeId: undefined },
     { time: undefined, savedAt: Date.now() },
     { tf: undefined },
     { tf: '2m' },
@@ -228,7 +270,7 @@ test('legacy neural vault rows without measured net or entry metadata are reject
     assert.equal(
       trainer.buildNeuralVaultTrainingRow({ ...base, ...patch }, 'vault-key', {}),
       null,
-      'vault row with synthetic/missing field must be rejected: ' + Object.keys(patch).join(',')
+      'vault row with synthetic/missing provenance or metadata must be rejected: ' + Object.keys(patch).join(',')
     );
   }
 });
