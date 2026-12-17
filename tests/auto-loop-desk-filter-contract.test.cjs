@@ -83,7 +83,7 @@ test('Super Panel uses the shared technical pack for multi-timeframe LTB and Med
 
 test('main terminal cache-busts the updated Super Panel module', () => {
   const source = read('js/ui/index-bootstrap.js');
-  assert.ok(source.includes('./js/ui/super-ensemble-panel.js?v=1.0.1'));
+  assert.ok(source.includes('./js/ui/super-ensemble-panel.js?v=1.0.2'));
 });
 
 test('main terminal loads the shared technical pack before the AutoLoop controller', () => {

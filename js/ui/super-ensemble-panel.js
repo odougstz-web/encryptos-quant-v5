@@ -27,7 +27,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
   'use strict';
 
-  var VERSION = '1.4.0';
+  var VERSION = '1.4.1';
   var ROUNDTRIP_COST = 0.0015;
   var STYLE_ID = 'eq-super-ensemble-style-v14';
   var HOST_ID = 'eq-super-ensemble-host';
@@ -817,6 +817,134 @@
     return [];
   }
 
+
+  // Gate compartilhado de liquidez: executado pela mesma auditoria no navegador e no Cloud.
+  // Dados ausentes/desatualizados ficam em observação; somente evidência fresca e multi-fonte pode vetar.
+  function evaluateLiquidityEntryGate(side, entryPrice, stopPrice, snapshot, nowOverride) {
+    var direction = String(side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+    var now = Number(nowOverride) > 0 ? Number(nowOverride) : Date.now();
+    var entry = Number(entryPrice), stop = Number(stopPrice);
+    var snap = snapshot && typeof snapshot === 'object' ? snapshot : null;
+    var snapTs = Number(snap && snap.ts);
+    var ageMs = Number.isFinite(snapTs) && snapTs > 0 ? now - snapTs : null;
+    var sourceCount = Number(snap && snap.sourceCount);
+    if (!Number.isFinite(sourceCount) && snap && Array.isArray(snap.sources)) sourceCount = snap.sources.length;
+    var depthObj = snap && snap.executableDepth && typeof snap.executableDepth === 'object' ? snap.executableDepth : null;
+    var depth2 = depthObj ? Number(depthObj.total2PctUsd) : NaN;
+    var base = {
+      version: 1, mode: 'CONFIRMED_EVIDENCE_ONLY', side: direction,
+      snapshotAt: Number.isFinite(snapTs) ? snapTs : null,
+      ageMs: Number.isFinite(ageMs) ? Math.max(0, ageMs) : null,
+      sourceCount: Number.isFinite(sourceCount) ? sourceCount : null,
+      depth2PctUsd: Number.isFinite(depth2) ? depth2 : null,
+      slippageRiskTag: depthObj && depthObj.slippageRiskTag ? String(depthObj.slippageRiskTag) : null,
+      fundingRate: snap && Number.isFinite(Number(snap.fundingRate)) ? Number(snap.fundingRate) : null,
+      allowed: true, status: 'UNAVAILABLE', reasonCode: 'snapshot_unavailable',
+      reason: 'Snapshot de liquidez indisponível; entrada mantida em observação.',
+      corridorRR: null, nearestFirmWall: null, skippedSpoofWalls: 0,
+      airPocket: false, exhaustionVacuum: false
+    };
+    function finish(status, allowed, reasonCode, reason, extra) {
+      return Object.assign({}, base, extra || {}, {
+        status: status, allowed: allowed, reasonCode: reasonCode, reason: reason
+      });
+    }
+
+    if (!snap || snap.ok !== true) {
+      return finish('UNAVAILABLE', true, 'snapshot_unavailable',
+        snap && snap.reason ? 'Snapshot indisponível: ' + String(snap.reason) : base.reason);
+    }
+    if (!Number.isFinite(snapTs) || snapTs <= 0) {
+      return finish('TIMESTAMP_MISSING', true, 'snapshot_timestamp_missing',
+        'Snapshot sem horário verificável; entrada mantida em observação.');
+    }
+    if (ageMs < -5000) {
+      return finish('INVALID_TIMESTAMP', true, 'snapshot_timestamp_future',
+        'Horário do snapshot inválido; entrada mantida em observação.');
+    }
+    if (ageMs > 75000) {
+      return finish('STALE', true, 'snapshot_stale',
+        'Snapshot de liquidez com mais de 75 segundos; entrada mantida em observação.');
+    }
+    if (!Number.isFinite(sourceCount) || sourceCount < 2) {
+      return finish('LOW_SOURCE_COVERAGE', true, 'insufficient_orderbook_sources',
+        'Menos de duas fontes de livro válidas; sem veto automático nesta rodada.');
+    }
+    if (!Number.isFinite(depth2)) {
+      return finish('DEPTH_UNAVAILABLE', true, 'executable_depth_missing',
+        'Profundidade executável não informada; entrada mantida em observação.');
+    }
+    if (depth2 < 9000) {
+      return finish('BLOCKED', false, 'executable_depth_below_9k',
+        'Profundidade combinada até 2% abaixo de US$ 9 mil.', {
+          corridorRR: 0
+        });
+    }
+
+    var fundingRate = Number(snap.fundingRate);
+    if (Number.isFinite(fundingRate) &&
+        ((direction === 'LONG' && fundingRate >= 0.00045) ||
+         (direction === 'SHORT' && fundingRate <= -0.00045))) {
+      return finish('BLOCKED', false, 'funding_extreme_against_entry',
+        'Funding extremo contra a direção da entrada.', {
+          fundingRate: fundingRate, corridorRR: 0
+        });
+    }
+
+    var wallList = direction === 'LONG' ? snap.topAskWalls : snap.topBidWalls;
+    wallList = Array.isArray(wallList) ? wallList : [];
+    var skippedSpoofWalls = wallList.filter(function (wall) { return wall && wall.isSpoofSuspect === true; }).length;
+    var firmWalls = wallList.filter(function (wall) {
+      return wall && wall.isFirm === true && wall.isSpoofSuspect !== true &&
+        Number.isFinite(Number(wall.distPct)) && Number(wall.distPct) > 0 &&
+        Number.isFinite(Number(wall.usd));
+    }).sort(function (a, b) { return Number(a.distPct) - Number(b.distPct); });
+    var blockingWall = firmWalls.length ? firmWalls[0] : null;
+    var wallEvidence = blockingWall ? {
+      price: Number(blockingWall.price), distPct: Number(blockingWall.distPct),
+      usd: Number(blockingWall.usd), isFirm: true,
+      exchanges: Array.isArray(blockingWall.exchanges) ? blockingWall.exchanges.slice(0, 6) : []
+    } : null;
+    var corridorRR = null;
+
+    if (blockingWall && Number.isFinite(entry) && entry > 0 &&
+        Number.isFinite(stop) && stop > 0) {
+      var netRoomPct = Math.max(0, Number(blockingWall.distPct) - 0.15);
+      var riskPct = (Math.abs(entry - stop) / entry) * 100;
+      var effectiveRiskPct = Math.max(0.25, riskPct + 0.15);
+      corridorRR = Number((netRoomPct / effectiveRiskPct).toFixed(2));
+      var supportUsd = Number(direction === 'LONG' ? snap.bidNearUsd : snap.askNearUsd) || 0;
+      var magPool = direction === 'LONG' ? snap.shortLiqPoolAbove : snap.longLiqPoolBelow;
+      var cascadeBoost = magPool && Number(magPool.usd) > Number(blockingWall.usd) * 1.4 ? 1.35 : 1;
+      var dominantBarrier = Number(blockingWall.usd) > Math.max(45000, supportUsd * 0.58 * cascadeBoost);
+      if (corridorRR < 1.25 && dominantBarrier) {
+        return finish('BLOCKED', false, 'firm_opposing_wall_blocks_corridor',
+          'Parede firme contra a entrada deixa corredor abaixo de 1,25R.', {
+            corridorRR: corridorRR, nearestFirmWall: wallEvidence,
+            skippedSpoofWalls: skippedSpoofWalls
+          });
+      }
+    }
+
+    var pocketState = snap.pocketState || {};
+    var airPocket = direction === 'LONG'
+      ? Boolean(pocketState.airPocketAbove)
+      : Boolean(pocketState.airPocketBelow);
+    var exhaustionVacuum = direction === 'LONG'
+      ? Boolean(pocketState.exhaustionVacuumAbove || snap.vacuumAbove)
+      : Boolean(pocketState.exhaustionVacuumBelow || snap.vacuumBelow);
+    return finish(airPocket ? 'AIR_POCKET_FAVORABLE' : 'PASS', true,
+      airPocket ? 'favorable_air_pocket' : (blockingWall ? 'corridor_clear' : 'no_firm_opposing_wall'),
+      airPocket
+        ? 'Bolsão de expansão favorável identificado; não tratar livro fino como veto.'
+        : (blockingWall ? 'Profundidade e corredor aprovados; parede firme não bloqueia.' : 'Profundidade aprovada; nenhuma parede firme oposta identificada.'),
+      {
+        corridorRR: corridorRR, nearestFirmWall: wallEvidence,
+        skippedSpoofWalls: skippedSpoofWalls,
+        airPocket: airPocket, exhaustionVacuum: exhaustionVacuum
+      });
+  }
+
   async function auditCoinAcross3Engines(candidate, tfOverride, btcCandlesShared) {
     var sym = candidate.symbol;
     var controlApi = root && root.EncryptosEngineControl;
@@ -1040,10 +1168,12 @@
     if (macroBlock && !candleShieldVeto) candleShieldVeto = macroMode === 'STRICT'
       ? 'Macro MTF rigoroso: ' + macroPrimary.timeframe + '/' + macroSecondary.timeframe + '/' + macroConfirmation.timeframe + ' não estão alinhados para LONG'
       : 'Macro MTF: ' + macroPrimary.timeframe + ' e ' + macroSecondary.timeframe + ' em tendência contrária';
-    if (liqSnap && liqSnap.ok && liqSnap.nearestAskWall && liqSnap.nearestAskWall.distPct > 0) {
-      var netRoom = Math.max(0, liqSnap.nearestAskWall.distPct - 0.15), effRiskPct = (stopDist / entry) * 100 + 0.15;
-      corridorRR = Number((netRoom / Math.max(0.25, effRiskPct)).toFixed(2));
-      if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
+    var liquidityDecision = evaluateLiquidityEntryGate('LONG', entry, stop, liqSnap, Date.now());
+    liquidityDecision.strategy = winner.key;
+    liquidityDecision.bucket = candidate.bucket;
+    corridorRR = liquidityDecision.corridorRR;
+    if (!liquidityDecision.allowed && !candleShieldVeto) {
+      candleShieldVeto = 'Liquidez: ' + liquidityDecision.reason;
     }
 
     var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && !candleShieldVeto);
@@ -1076,12 +1206,13 @@
       isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
       accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
       lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
-      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, ltbBreakTimeframes: ltbBreakTimeframes.slice(), aboveMedian20: aboveMedian20, deskFilterEvidence: { ltbBroken: anyLtbBroken, ltbBreakTimeframes: ltbBreakTimeframes.slice(), aboveMedian20: aboveMedian20 }, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
+      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, ltbBreakTimeframes: ltbBreakTimeframes.slice(), aboveMedian20: aboveMedian20, deskFilterEvidence: { ltbBroken: anyLtbBroken, ltbBreakTimeframes: ltbBreakTimeframes.slice(), aboveMedian20: aboveMedian20, liquidityDecision: liquidityDecision }, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
       macro: { enabled: macroEnabled, mode: macroMode, primary: macroPrimary, secondary: macroSecondary, confirmation: macroConfirmation, entryTf: tf, layers: layers, veto: Boolean(macroBlock) },
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason,
+      liquidityDecision: liquidityDecision, corridorRR: corridorRR,
       plan: {
         side: 'LONG', entry: entry, stop: stop, stopPct: Number(((stopDist / entry) * 100).toFixed(2)),
         bePx: bePx, liq1: liq1, target: target, netRR: netRR, qty: qtyFmt,
@@ -1208,7 +1339,7 @@
       oiTrend: auditedItem.oiEff ?? null,
       phase: auditedItem.phase || null,
       isRootEntry: String(auditedItem.chosenEngine?.shortName || '').toUpperCase() === 'E1',
-      deskFilterEvidence: auditedItem.deskFilterEvidence || { ltbBroken: auditedItem.ltbBroken === true, ltbBreakTimeframes: auditedItem.ltbBreakTimeframes || [], aboveMedian20: auditedItem.aboveMedian20 === true },
+      deskFilterEvidence: auditedItem.deskFilterEvidence || { ltbBroken: auditedItem.ltbBroken === true, ltbBreakTimeframes: auditedItem.ltbBreakTimeframes || [], aboveMedian20: auditedItem.aboveMedian20 === true, liquidityDecision: auditedItem.liquidityDecision || null },
       ltbBroken: auditedItem.ltbBroken === true,
       ltbBreakTimeframes: Array.isArray(auditedItem.ltbBreakTimeframes) ? auditedItem.ltbBreakTimeframes.slice(0, 3) : [],
       aboveMedian20: auditedItem.aboveMedian20 === true,
@@ -1239,7 +1370,8 @@
           distanceBaseAtr: auditedItem.effDistBaseAtr ?? null, ltbBroken: Boolean(auditedItem.ltbBroken)
         },
         plan: { entry: p.entry, stop: p.stop, stopPct: p.stopPct ?? null, breakEven: p.bePx ?? null, liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target, netRR: p.netRR ?? null },
-        macro: auditedItem.macro || null
+        macro: auditedItem.macro || null,
+        liquidity: auditedItem.liquidityDecision || null
       },
       ts: Date.now()
     };

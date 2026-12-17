@@ -3005,7 +3005,8 @@ function buildPaperTradeOrderPayloadFromAudit(audited, cfg) {
         breakEven: plan.bePx ?? null, liq1: plan.liq1, liq2,
         target: plan.target, netRR: plan.netRR ?? null
       },
-      macro: audited.macro || null
+      macro: audited.macro || null,
+      liquidity: audited.liquidityDecision || null
     },
     ts: Date.now()
   };
