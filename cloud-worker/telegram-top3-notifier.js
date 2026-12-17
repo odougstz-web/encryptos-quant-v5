@@ -306,8 +306,8 @@ function mergeRuntimeConfig(cloudCfg) {
     m.maxOpenShort = 0;
   } else {
     m.maxOpenPositions = clamp(Math.round(Number(sharedControl.risk?.maxOpenPositions) || 6), 1, 50);
-    m.maxOpenLong = clamp(Math.round(Number(m.maxOpenLong) || 4), 1, 50);
-    m.maxOpenShort = clamp(Math.round(Number(m.maxOpenShort) || 3), 1, 50);
+    m.maxOpenLong = clamp(Math.round(Number(sharedControl.risk?.maxOpenLong) || 4), 1, 50);
+    m.maxOpenShort = clamp(Math.round(Number(sharedControl.risk?.maxOpenShort) || 3), 1, 50);
   }
 
   m.paused = Boolean(m.paused);
@@ -424,6 +424,8 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
         minScoreLong: Number(strategy.minScoreLong || 0),
         minScoreShort: Number(strategy.minScoreShort || 0),
         maxOpenPositions: Number(risk.maxOpenPositions),
+        maxOpenLong: Number(risk.maxOpenLong),
+        maxOpenShort: Number(risk.maxOpenShort),
         allowUnlimitedPaperEntries: risk.allowUnlimitedPaperEntries === true,
         maxOpenLong: Number(effective.maxOpenLong || 4),
         maxOpenShort: Number(effective.maxOpenShort || 3)
