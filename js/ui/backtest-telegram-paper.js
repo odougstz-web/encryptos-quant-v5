@@ -221,7 +221,7 @@
         opts.body = JSON.stringify(bodyObj);
       }
       var request = (async function () {
-        var r = await fetch(c.fbUrl + '/encryptos_v5/' + String(pathName || '').replace(/^\\/+/, '') + '.json' + authQ, opts);
+        var r = await fetch(c.fbUrl + '/encryptos_v5/' + String(pathName || '').replace(/^\/+/, '') + '.json' + authQ, opts);
         return r.ok ? await r.json() : null;
       })();
       var timeout = new Promise(function (_, reject) {
