@@ -79,6 +79,12 @@
     const ts = Date.now();
     const strategyLabel = String(order.strategyName || order.strategy?.name || '');
     const strategyMatch = strategyLabel.match(/\b(E[1-3])\b/i);
+    const decisionContract = order.decisionContract || order.signalAudit || order.audit || null;
+    const contractAudit = decisionContract?.audit || {};
+    const contractPlan = order.plan || decisionContract?.plan || {};
+    const agents12 = Array.isArray(order.agents12) ? order.agents12 : (Array.isArray(decisionContract?.agents12) ? decisionContract.agents12 : []);
+    const rootPillars = Array.isArray(order.rootPillars) ? order.rootPillars : (contractAudit.rootFivePillars || []);
+    const trapPillars = Array.isArray(order.trapPillars) ? order.trapPillars : (contractAudit.trapPillars || []);
     const payload = {
       decisionId: 'PB_DEC_' + ts + '_' + runtime.decisionLog.length,
       signalId: String(order.signalId || order.id || '') || null,
@@ -89,6 +95,20 @@
       tf: String(order.tf || '15m'),
       strategyKey: String(order.strategyKey || order.strategy?.key || (strategyMatch ? strategyMatch[1].toUpperCase() : 'UNKNOWN')),
       strategyName: strategyLabel || null,
+      strategyBucket: String(order.strategyBucket || decisionContract?.strategyBucket || ''),
+      phase: String(order.phase || decisionContract?.phase || ''),
+      score: Number.isFinite(Number(order.score)) ? Number(order.score) : (Number.isFinite(Number(decisionContract?.score)) ? Number(decisionContract.score) : null),
+      scoreThreshold: Number.isFinite(Number(order.scoreThreshold)) ? Number(order.scoreThreshold) : (Number.isFinite(Number(decisionContract?.scoreThreshold)) ? Number(decisionContract.scoreThreshold) : null),
+      mlProb: Number.isFinite(Number(order.mlProb)) ? Number(order.mlProb) : (Number.isFinite(Number(decisionContract?.mlProb)) ? Number(decisionContract.mlProb) : null),
+      agents12: agents12.slice(0, 12),
+      rootPillars: rootPillars.slice(0, 5),
+      trapPillars: trapPillars.slice(0, 5),
+      decisionContract,
+      plan: Object.keys(contractPlan).length ? contractPlan : {
+        entry: order.entry ?? null, stop: order.stop ?? null,
+        liq1: order.liq1 ?? null, liq2: order.liq2 ?? null, target: order.target ?? null
+      },
+      reasons: Array.isArray(order.reasons) ? order.reasons.slice(0, 12) : [],
       sourcePipeline: String(order.sourcePipeline || (String(opts.source || '').includes('Auto-Loop') ? 'RADAR_AUTO_LOOP' : 'LOCAL_PAPERBOT')),
       stage: 'EXECUTION',
       verdict: String(verdict || 'SKIPPED'),
@@ -507,6 +527,11 @@
       engineControlUpdatedAt: Number(cfg.engineControlUpdatedAt || 0),
       engineControlSnapshot: root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null,
       signalAudit: rawOrder?.signalAudit && typeof rawOrder.signalAudit === 'object' ? JSON.parse(JSON.stringify(rawOrder.signalAudit)) : null,
+      decisionContract: (rawOrder?.decisionContract || rawOrder?.signalAudit || rawOrder?.audit) ? JSON.parse(JSON.stringify(rawOrder.decisionContract || rawOrder.signalAudit || rawOrder.audit)) : null,
+      agents12: Array.isArray(rawOrder?.agents12) ? rawOrder.agents12.slice(0, 12) : (Array.isArray(rawOrder?.signalAudit?.agents12) ? rawOrder.signalAudit.agents12.slice(0, 12) : []),
+      rootPillars: Array.isArray(rawOrder?.rootPillars) ? rawOrder.rootPillars.slice(0, 5) : (rawOrder?.signalAudit?.audit?.rootFivePillars || []),
+      trapPillars: Array.isArray(rawOrder?.trapPillars) ? rawOrder.trapPillars.slice(0, 5) : (rawOrder?.signalAudit?.audit?.trapPillars || []),
+      signalPlan: rawOrder?.plan || rawOrder?.signalAudit?.plan || null,
       signalReasons: Array.isArray(rawOrder?.reasons) ? rawOrder.reasons.slice(0, 12).map(String) : [],
       beTriggerRoePct: Number(cfg.beTriggerRoePct ?? rawOrder?.beTriggerPct ?? 5),
       beLocked: false,
@@ -1238,6 +1263,11 @@
         signalMetrics: sig.signalMetrics,
         reasons: sig.reasons,
         signalAudit: sig.signalAudit || sig.audit || null,
+        decisionContract: sig.decisionContract || sig.signalAudit || sig.audit || null,
+        agents12: Array.isArray(sig.agents12) ? sig.agents12.slice(0, 12) : (sig.signalAudit?.agents12 || sig.audit?.agents12 || []),
+        rootPillars: sig.rootPillars || sig.signalAudit?.audit?.rootFivePillars || sig.audit?.rootFivePillars || [],
+        trapPillars: sig.trapPillars || sig.signalAudit?.audit?.trapPillars || sig.audit?.trapPillars || [],
+        plan: sig.plan || sig.signalAudit?.plan || sig.audit?.plan || null,
         symbol: sig.symbol,
         tf: sig.tf || '15m',
         phase: sig.phase || sig.setupPhase || sig.signalAudit?.phase || sig.audit?.phase,
