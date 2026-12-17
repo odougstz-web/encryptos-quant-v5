@@ -1106,6 +1106,26 @@ function calcClosedBarAnalytics(candles) {
 /* =========================================================================
  * 6. ROTEADOR DAS 3 ESTRATÉGIAS (E1 / E2 / E3) + REGIME BTC + SUB-BOTS G1–G8
  * ========================================================================= */
+function resolvePhaseGate({ highestPhase, minPhase }) {
+  const phaseNumber = Number(highestPhase);
+  const actual = Number.isFinite(phaseNumber) && phaseNumber >= 1 && phaseNumber <= 6 ? Math.floor(phaseNumber) : 0;
+  const requested = String(minPhase || 'F2').toUpperCase();
+  const required = requested === 'ANY' ? 0 : (Number((requested.match(/^F([1-6])$/) || [])[1]) || 2);
+  return {
+    approved: required === 0 || actual >= required,
+    actual: actual ? 'F' + actual : 'F0',
+    required: required ? 'F' + required : 'ANY',
+    actualRank: actual,
+    requiredRank: required
+  };
+}
+
+function resolveMedian20Gate({ requireMedian20, tradesMedianRatio }) {
+  if (requireMedian20 !== true) return { approved: true, ratio: Number.isFinite(Number(tradesMedianRatio)) ? Number(tradesMedianRatio) : null };
+  const ratio = Number(tradesMedianRatio);
+  return { approved: Number.isFinite(ratio) && ratio > 1, ratio: Number.isFinite(ratio) ? ratio : null };
+}
+
 function resolveOosApproval({ isRootEntry, totalExec, minBacktestTrades, oosNetPct, requireOosPositive }) {
   if (isRootEntry) return true;
   const sampleReady = Number(totalExec) >= Math.max(1, Number(minBacktestTrades) || 20);
@@ -1633,6 +1653,28 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     : 1.35;
 
   const eng = loadRealEngineInVm();
+  const phaseModule = CACHED_SANDBOX?.EncryptosPhasesF1F6;
+  let phaseInfo = { highestPhase: 0, score: 0, metrics: {} };
+  try {
+    if (phaseModule && typeof phaseModule.evaluateCoinPhases === 'function') {
+      phaseInfo = phaseModule.evaluateCoinPhases({
+        symbol: sym,
+        coinEas: coinObj,
+        candles5m: tf === '5m' ? candlesTf : null,
+        candles15m: tf === '15m' ? candlesTf : null,
+        candles1h: macroByTf['1h'] || null,
+        candles4h: macroByTf['4h'] || null
+      }) || phaseInfo;
+    }
+  } catch (err) {
+    log('PHASE-WARN', `${sym}: ${err.message}`);
+  }
+  const phaseLabel = Number(phaseInfo.highestPhase) > 0 ? 'F' + Number(phaseInfo.highestPhase) : 'F0';
+  const phaseGate = resolvePhaseGate({ highestPhase: phaseInfo.highestPhase, minPhase: cfg.minPhase });
+  const median20Gate = resolveMedian20Gate({
+    requireMedian20: cfg.requireMedian20,
+    tradesMedianRatio: phaseInfo.metrics?.tradesMedianRatio
+  });
   const mode = cfg.sideMode === 'LONG_ONLY' ? 'IGNITION_LONG' : 'IGNITION_BOTH';
   let opt = null, closedLive = null;
   if (eng) {
@@ -1868,6 +1910,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   if (macroVeto) veto = macroMode === 'STRICT'
     ? 'macro_mtf_nao_alinhado_1d_4h_1h'
     : 'macro_mtf_4h_1d_contra_operacao';
+  else if (!phaseGate.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
+  else if (!median20Gate.approved) veto = `trades_abaixo_mediana20(${median20Gate.ratio === null ? 'indisponivel' : median20Gate.ratio.toFixed(2) + 'x'})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
@@ -1942,6 +1986,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     partial1Pct: 25,
     partial2Pct: 25,
     side,
+    phase: phaseLabel,
+    phaseScore: Number(phaseInfo.score) || 0,
     strategyKey: route.strategyKey,
     strategyBucket: route.strategyBucketId,
     subBotId,
@@ -2001,6 +2047,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       mlApproved: Boolean(mlApproved),
       mlSamplesReady,
       scoreThreshold: side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong,
+      phase: phaseLabel,
+      phaseScore: Number(phaseInfo.score) || 0,
+      phaseGateApproved: phaseGate.approved,
+      phaseMinRequired: phaseGate.required,
+      median20Approved: median20Gate.approved,
+      tradesMedian20Ratio: median20Gate.ratio,
       isStretchedFromEma29: Boolean(isStretchedFromEma29),
       reentryAllowed: Boolean(reentryGate.allowed),
       reentryReason: reentryGate.reason || null,
@@ -2023,6 +2075,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       side,
       strategyKey: route.strategyKey,
       strategyBucket: route.strategyBucketId,
+      phase: phaseLabel,
+      phaseScore: Number(phaseInfo.score) || 0,
       subBotId,
       immuneToBtcReset: isDecoupledG5,
       decouplingReason: riskPlan?.decouplingReason || '',
@@ -3027,6 +3081,8 @@ module.exports = {
   classifyAndRouteStrategy,
   resolvePillarAgentVote,
   resolveOosApproval,
+  resolvePhaseGate,
+  resolveMedian20Gate,
   resolveA12AgentState,
   getEffectiveOiTrend,
   getEffectiveHftMetrics,
