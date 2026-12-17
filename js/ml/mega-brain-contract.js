@@ -22,7 +22,7 @@
       value = value.strategyKey || value.strategyBucket || value.bucket || value.key || null;
     }
     const s = String(value || '').trim().toUpperCase();
-    const match = s.match(/^(E[123])(?:$|[_\\-\\s])/);
+    const match = s.match(/^(E[123])(?:$|[_\\s-])/);
     return match && STRATEGIES.includes(match[1]) ? match[1] : null;
   }
 
