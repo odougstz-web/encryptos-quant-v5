@@ -110,7 +110,9 @@ test('Cloud persists the adaptive structural sizing as an estimate without inven
   }
   assert.match(source, /sizingStatus: w\.sizingSnapshot\?\.sizingStatus \|\| 'UNAVAILABLE'/);
   assert.ok(source.includes("sizingStatus: 'SIMULATED_PLAN_ONLY'"));
-  assert.ok(source.includes('netUsd'), 'existing accounting boundaries remain explicit and unchanged');
+  assert.ok(source.includes('netPct: Number(res.totalNetPct.toFixed(2))'), 'Cloud continues to persist percentage return');
+  assert.ok(source.includes('roePct: Number(res.totalRoePct.toFixed(2))'), 'Cloud continues to persist ROE');
+  assert.equal(source.includes('netUsd:'), false, 'planned sizing must not create a realized USD PnL field');
 });
 
 test('Cloud symbol cooldown blocks repeat entries for the configured 45 minutes', () => {
