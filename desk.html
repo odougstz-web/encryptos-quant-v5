@@ -833,6 +833,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <div><label class="c-lbl" for="cMaxO">Máximo de posições acompanhadas</label><input id="cMaxO" type="number" min="1" max="50" step="1" value="6" class="c-inp" /></div>
           <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada / BE (min)</label><input id="cBeCd" type="number" min="3" max="240" step="1" value="15" class="c-inp" /></div>
         </div>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cMaxLong">Máximo de posições LONG</label><input id="cMaxLong" type="number" min="1" max="50" step="1" value="4" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cMaxShort">Máximo de posições SHORT</label><input id="cMaxShort" type="number" min="1" max="50" step="1" value="3" class="c-inp" /></div>
+        </div>
         <label class="c-lbl" for="cUnlimitedPaperEntries" style="display:flex;align-items:center;gap:8px;margin-top:10px;"><input id="cUnlimitedPaperEntries" type="checkbox" /> Permitir entradas ilimitadas somente no teste Paper</label>
         <div class="cfg-note warning">Desativado por padrão. Ao ativar, o limite total e os limites direcionais são removidos apenas do acompanhamento virtual; nunca libera ordens em corretora.</div>
       </div>
@@ -1704,14 +1708,16 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   /* ==================== CONFIG MODAL + GRAVAÇÃO CONFIRMADA NO FIREBASE ==================== */
   function renderCfg(){
     var c=S.cfg; renderBotTogglePill();
-    var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cBeCd:'beReentryCooldownMin'};
+    var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cMaxLong:'maxOpenLong',cMaxShort:'maxOpenShort',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
     if(ec&&ec.risk&&ec.mtf){
       $id('cMaxO').value=ec.risk.maxOpenPositions;
+      $id('cMaxLong').value=ec.risk.maxOpenLong;
+      $id('cMaxShort').value=ec.risk.maxOpenShort;
       $id('cUnlimitedPaperEntries').checked=ec.risk.allowUnlimitedPaperEntries===true;
-      $id('cMaxO').disabled=$id('cUnlimitedPaperEntries').checked;
-      $id('cUnlimitedPaperEntries').onchange=function(){ $id('cMaxO').disabled=this.checked; };
+      ['cMaxO','cMaxLong','cMaxShort'].forEach(function(id){$id(id).disabled=$id('cUnlimitedPaperEntries').checked;});
+      $id('cUnlimitedPaperEntries').onchange=function(){var enabled=this.checked;['cMaxO','cMaxLong','cMaxShort'].forEach(function(id){$id(id).disabled=enabled;});};
       $id('cMtfEnabled').checked=ec.mtf.enabled!==false;
       $id('cRiskPct').value=ec.risk.riskPerTradePct;
       $id('cLevMode').value=ec.risk.leverageMode;
@@ -1814,6 +1820,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         partialTriggerRoePct:+$id('cPrtR').value||20,
         allowUnlimitedPaperEntries:$id('cUnlimitedPaperEntries').checked,
         maxOpenPositions:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value)||6))),
+        maxOpenLong:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value)||4))),
+        maxOpenShort:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value)||3))),
         beReentryCooldownMin:+$id('cBeCd').value||15,
         requireLtbBreak:$id('cReqLtb').checked,
         requireMedian20:$id('cReqMed').checked,
@@ -1854,6 +1862,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.risk.partialTriggerRoePct=+$id('cPrtR').value||20;
         rawControl.risk.allowUnlimitedPaperEntries=$id('cUnlimitedPaperEntries').checked;
         rawControl.risk.maxOpenPositions=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value)||6)));
+        rawControl.risk.maxOpenLong=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value)||4)));
+        rawControl.risk.maxOpenShort=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value)||3)));
         rawControl.risk.cooldownMin=+$id('cBeCd').value||15;
         rawControl.mtf.enabled=$id('cMtfEnabled').checked;
         rawControl.mtf.travelMode=$id('cTravelMode').value;
