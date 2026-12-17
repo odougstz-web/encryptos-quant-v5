@@ -3035,7 +3035,7 @@ function readAuthorizedPaperTradeDecisions(node, cfg) {
       fbReq(`papertrade_decisions/pending/${key}`, 'DELETE', null).catch(() => {});
       continue;
     }
-    approved.push({ key, row, decision, payload, symbol });
+    approved.push({ key, row, decision, payload, symbol, fromQueue: true });
   }
   return approved;
 }
@@ -3219,7 +3219,7 @@ async function runCloudAlertCycle() {
     if (!cloudDecision) continue;
     const sigFromPaperTrade = buildPaperTradeCloudSignal(cloudDecision, cfg);
     if (!sigFromPaperTrade) {
-      await fbReq(`telegram_cloud_config/paperTradeDecisions/${cloudDecision.key}`, 'DELETE', null);
+      if (cloudDecision.fromQueue) await fbReq(`telegram_cloud_config/paperTradeDecisions/${cloudDecision.key}`, 'DELETE', null);
       continue;
     }
     const coinPayload = stdCoins[sym] || {};
@@ -3360,6 +3360,15 @@ async function runCloudAlertCycle() {
     }
 
     const sig = res.signal;
+    const lastEntryAt = Number(tgState.cooldownBySym?.[sym] || 0);
+    const cooldownMs = Math.max(0, Number(cfg.cooldownMin || 45)) * 60000;
+    if (lastEntryAt > 0 && Date.now() - lastEntryAt < cooldownMs) {
+      const cooldownReason = 'cooldown_super_panel_' + Math.ceil((cooldownMs - (Date.now() - lastEntryAt)) / 60000) + 'm';
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cooldownReason });
+      updateCycleComparison('SKIPPED', cooldownReason);
+      if (cloudDecision.fromQueue) await fbReq(`telegram_cloud_config/paperTradeDecisions/${cloudDecision.key}`, 'DELETE', null);
+      continue;
+    }
     const openList = Object.values(tgState.watching);
     let capBlockReason = null;
     if (cfg.maxOpenPositions > 0 && openList.length >= cfg.maxOpenPositions) capBlockReason = `limite_total_abertas(${openList.length}/${cfg.maxOpenPositions})`;
@@ -3445,7 +3454,7 @@ async function runCloudAlertCycle() {
       telegramMessageId: null
     };
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
-    consumedPaperDecisionKeys.push({ key: cloudDecision.key, signalId });
+    if (cloudDecision.fromQueue) consumedPaperDecisionKeys.push({ key: cloudDecision.key, signalId });
     updateCycleComparison('OPENED', null);
 
     tgState.cooldownBySym[sym] = nowSec;
