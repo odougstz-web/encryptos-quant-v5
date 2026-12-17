@@ -91,3 +91,22 @@ test('Signals DB exposes the Telegram decision funnel and explicitly labels diag
   assert.ok(source.includes('Últimas decisões · score, OOS, ML, fluxo e envio'));
   assert.ok(source.includes('Nada é contado retroativamente') || source.includes('não é retroativamente estimada'));
 });
+
+test('Cloud signal exports the complete decision and Paper Bot preserves it through execution', () => {
+  const cloud = read('cloud-worker/telegram-top3-notifier.js');
+  const paper = read('js/core/paperbot-telegram-live.js');
+  for (const token of [
+    'decisionContract: radarEntry',
+    'agents12: Array.isArray(radarEntry.agents12)',
+    'rootPillars: radarEntry.audit?.rootFivePillars',
+    'plan: radarEntry.plan',
+    'decisionContract: sig.decisionContract || sig.signalAudit || candidate || null'
+  ]) assert.ok(cloud.includes(token), 'Cloud signal is missing contract field: ' + token);
+  for (const token of [
+    'decisionContract: sig.decisionContract || sig.signalAudit || sig.audit || null',
+    'const decisionContract = order.decisionContract || order.signalAudit || order.audit || null;',
+    'agents12: agents12.slice(0, 12)',
+    'decisionContract,',
+    'signalPlan: rawOrder?.plan || rawOrder?.signalAudit?.plan || null'
+  ]) assert.ok(paper.includes(token), 'Paper execution dropped contract field: ' + token);
+});
