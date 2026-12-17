@@ -59,7 +59,7 @@ test('Paper Bot applies Desk partial trigger, persists full entry lineage, range
   assert.match(source, /pollRangeExtrema/);
   assert.match(source, /stopObservedPrice/);
   assert.match(source, /Partials_JSON/);
-  assert.match(source, /closeIfFullyReduced\\(pos, price\\)/);
+  assert.ok(source.includes('closeIfFullyReduced(pos, price)'));
 });
 
 test('Paper Bot loads audit helpers before the live manager without changing strategy or Collector scripts', () => {
