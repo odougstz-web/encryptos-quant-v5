@@ -1,0 +1,150 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const trainer = require('../cloud-worker/ml-trainer.js');
+const uiSource = fs.readFileSync(
+  path.join(__dirname, '../js/ui/backtest-telegram-paper.js'),
+  'utf8'
+);
+
+const validApproval = () => ({
+  id: 'INITUSDT_15m_1000',
+  symbol: 'INITUSDT',
+  tf: '15m',
+  timeSec: 1000,
+  entryPrice: 0.15,
+  mfePct: 12.5,
+  maePct: 0.8,
+  netPct: 8.2,
+  status: 'GOLD',
+  vec16: Array(16).fill(0.25)
+});
+
+function buildUiHarness() {
+  const values = new Map();
+  const toasts = [];
+  const context = {
+    localStorage: {
+      getItem(key) { return values.get(String(key)) ?? null; },
+      setItem(key, value) { values.set(String(key), String(value)); },
+      removeItem(key) { values.delete(String(key)); }
+    },
+    showToast(message, tone) { toasts.push({ message, tone }); },
+    setInterval() { return 1; },
+    clearInterval() {},
+    setTimeout,
+    clearTimeout,
+    console
+  };
+  vm.runInNewContext(uiSource, context, { filename: 'js/ui/backtest-telegram-paper.js', timeout: 5000 });
+  return { api: context.EncryptosBacktestTelegramPaper, values, toasts };
+}
+
+test('ML trainer accepts only complete, real-price manual curation records', () => {
+  assert.equal(trainer.isValidCuratedApproval(validApproval()), true);
+
+  const invalid = [
+    { entryPrice: 0 },
+    { entryPrice: -1 },
+    { entryPrice: NaN },
+    { timeSec: 0 },
+    { timeSec: undefined, savedAt: undefined },
+    { mfePct: undefined },
+    { maePct: -0.1 },
+    { netPct: undefined },
+    { tf: '2m' },
+    { status: 'PENDING' },
+    { vec16: Array(15).fill(0) },
+    { vec16: Array(16).fill('not-a-number') }
+  ];
+
+  for (const patch of invalid) {
+    assert.equal(
+      trainer.isValidCuratedApproval(Object.assign(validApproval(), patch)),
+      false,
+      'invalid curation patch should be rejected: ' + Object.keys(patch).join(',')
+    );
+  }
+});
+
+test('legacy invalid manual approval cannot bypass the clean-sample gates', () => {
+  const legacy = validApproval();
+  legacy.entryPrice = 0;
+  const curation = trainer.parseCurationConfig({
+    approvedById: { [legacy.id]: legacy },
+    deletedIds: {}
+  });
+  const compactRow = {
+    id: legacy.id,
+    symbol: legacy.symbol,
+    tf: legacy.tf,
+    candle_time: legacy.timeSec,
+    entry_price: 0.15,
+    mfe_pct: 0.2,
+    mae_pct: 0.1,
+    net_pct: -0.2,
+    y_win: 0,
+    label: 'UNCLASSIFIED',
+    vec16: legacy.vec16
+  };
+
+  assert.equal(trainer.isCleanContrastiveSample(compactRow, curation), false);
+});
+
+test('sample rows with zero/missing price or timestamp never enter contrastive training', () => {
+  const curation = trainer.parseCurationConfig({});
+  const base = {
+    id: 'XRPUSDT_15m_1000',
+    symbol: 'XRPUSDT',
+    tf: '15m',
+    candle_time: 1000,
+    entry_price: 0.52,
+    mfe_pct: 3,
+    mae_pct: 0.5,
+    net_pct: 1.2,
+    y_win: 1,
+    label: 'WIN',
+    vec16: Array(16).fill(0.1)
+  };
+
+  assert.equal(trainer.isCleanContrastiveSample(base, curation), true);
+  assert.equal(trainer.isCleanContrastiveSample({ ...base, entry_price: 0 }, curation), false);
+  assert.equal(trainer.isCleanContrastiveSample({ ...base, entry_price: null }, curation), false);
+  assert.equal(trainer.isCleanContrastiveSample({ ...base, candle_time: 0 }, curation), false);
+});
+
+test('Paper UI refuses to curate a zero-price forensic observation as GOLD', async () => {
+  const { api, values, toasts } = buildUiHarness();
+  assert.ok(api, 'Paper forensics API should boot without a DOM');
+  assert.equal(api.isValidCuratedSamplePayload({
+    id: 'INITUSDT_15m_1000',
+    symbol: 'INITUSDT',
+    tf: '15m',
+    timeSec: 1000,
+    price: 0.15,
+    mfePct: 12.5,
+    maePct: 0.8,
+    netPct: 8.2,
+    vec16: Array(16).fill(0.25)
+  }), true);
+
+  await api.curateForensicSample({
+    id: 'LOCAL_FORENSIC_INITUSDT_1000',
+    symbol: 'INITUSDT',
+    tf: '15m',
+    timeSec: 1000,
+    price: 0,
+    mfePct: 20,
+    maePct: 0.5,
+    netPct: 14,
+    vec16: Array(16).fill(0.25)
+  }, 'GOLD');
+
+  assert.equal(values.has('eq5_ml_curation_vault_v2'), false);
+  assert.ok(toasts.some((item) => /preço real de entrada/i.test(item.message)));
+});
