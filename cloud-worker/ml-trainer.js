@@ -486,6 +486,21 @@ function isRejectedPersistedNeuralVaultCopy(row, rejectedIds) {
   return Boolean(row && rejectedIds instanceof Set && rejectedIds.has(String(row.id || '').trim()));
 }
 
+function collectRejectedCuratedApprovalIds(approvedById) {
+  const rejectedIds = new Set();
+  if (!approvedById || typeof approvedById !== 'object') return rejectedIds;
+  for (const [approvalKey, approval] of Object.entries(approvedById)) {
+    const id = String(approval?.id || approvalKey || '').trim();
+    if (!id) continue;
+    if (!isValidCuratedApproval(approval)) rejectedIds.add(id);
+  }
+  return rejectedIds;
+}
+
+function isRejectedPersistedCuratedCopy(row, rejectedIds) {
+  return Boolean(row && rejectedIds instanceof Set && rejectedIds.has(String(row.id || '').trim()));
+}
+
 function minCleanMfeForTf(tf, base15mMfe = 2.5) {
   if (tf === '5m') return Math.max(1.8, Number((base15mMfe * 0.72).toFixed(2)));
   if (tf === '15m') return Math.max(1.8, base15mMfe);
@@ -1072,6 +1087,7 @@ async function main() {
   // Quarantine persisted copies of any raw Neural Vault row rejected by provenance gates.
   // Otherwise an old synthetic ml_samples/compact copy could survive the raw-row rejection.
   const rejectedNeuralVaultIds = collectRejectedNeuralVaultIds(neuralVault, curation.deletedIds);
+  const rejectedCuratedApprovalIds = collectRejectedCuratedApprovalIds(curation.approvedById);
 
   for (const ap of validApprovedEntries) {
     if (!isValidCuratedApproval(ap) || isIdDeleted(curation.deletedIds, ap.id)) continue;
@@ -1186,10 +1202,15 @@ async function main() {
   let purgedFalseTraps = 0;
   let purgedUnverifiedCloudRows = 0;
   let purgedUnverifiedNeuralVaultRows = 0;
+  let purgedUnverifiedCuratedRows = 0;
 
   const ingestCandidate = (row, defaultWeight = 1.0, source = 'persisted') => {
     if (source === 'persisted' && isRejectedPersistedNeuralVaultCopy(row, rejectedNeuralVaultIds)) {
       purgedUnverifiedNeuralVaultRows++;
+      return;
+    }
+    if (source === 'persisted' && isRejectedPersistedCuratedCopy(row, rejectedCuratedApprovalIds)) {
+      purgedUnverifiedCuratedRows++;
       return;
     }
     // Old TG_* rows may contain Vec16 values synthesized from their final outcome.
@@ -1230,6 +1251,9 @@ async function main() {
   }
   if (purgedUnverifiedNeuralVaultRows > 0) {
     log('ML-PURGE', `🧹 ${purgedUnverifiedNeuralVaultRows} cópia(s) persistida(s) de Neural Vault sem proveniência de ledger ignorada(s); histórico preservado.`);
+  }
+  if (purgedUnverifiedCuratedRows > 0) {
+    log('ML-PURGE', `🧹 ${purgedUnverifiedCuratedRows} cópia(s) persistida(s) de curadoria manual inválida ignorada(s); histórico preservado.`);
   }
 
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
@@ -1367,6 +1391,8 @@ module.exports = {
   buildNeuralVaultTrainingRow,
   collectRejectedNeuralVaultIds,
   isRejectedPersistedNeuralVaultCopy,
+  collectRejectedCuratedApprovalIds,
+  isRejectedPersistedCuratedCopy,
   resolveEntryVec16,
   resolveCloudHistoryTrainingInputs,
   mineCausalSamplesForTf,
