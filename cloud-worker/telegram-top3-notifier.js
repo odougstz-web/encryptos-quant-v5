@@ -1106,6 +1106,36 @@ function calcClosedBarAnalytics(candles) {
 /* =========================================================================
  * 6. ROTEADOR DAS 3 ESTRATÉGIAS (E1 / E2 / E3) + REGIME BTC + SUB-BOTS G1–G8
  * ========================================================================= */
+function resolvePillarAgentVote(pillar) {
+  if (!pillar || typeof pillar.ok !== 'boolean') return 'WAIT';
+  return pillar.ok ? 'OK' : 'VETO';
+}
+
+function resolveA12AgentState({
+  score, scoreThreshold, oosApproved, oosNetPct, backtestTrades,
+  mlProb, mlMinProb, mlApproved, isRootEntry
+}) {
+  const scoreValue = Number(score);
+  const scoreFloor = Number(scoreThreshold);
+  const scorePass = Boolean(isRootEntry) ||
+    (Number.isFinite(scoreValue) && Number.isFinite(scoreFloor) && scoreValue >= scoreFloor);
+  const oosPass = Boolean(oosApproved);
+  const mlPass = Boolean(mlApproved);
+  const vote = scorePass && oosPass && mlPass ? 'OK' : 'VETO';
+  const scoreLabel = Boolean(isRootEntry)
+    ? 'Score ' + (Number.isFinite(scoreValue) ? scoreValue : '—') + ' (raiz)'
+    : 'Score ' + (Number.isFinite(scoreValue) ? scoreValue : '—') + '/' + (Number.isFinite(scoreFloor) ? scoreFloor : '—');
+  const oosValue = Number(oosNetPct);
+  const tradesValue = Number(backtestTrades);
+  const mlValue = Number(mlProb);
+  const mlFloor = Number(mlMinProb);
+  const oosLabel = 'OOS ' + (Number.isFinite(oosValue) ? (oosValue > 0 ? '+' : '') + oosValue.toFixed(1) + '%' : '—') +
+    ' (' + (Number.isFinite(tradesValue) ? tradesValue : '—') + 't)';
+  const mlLabel = 'ML ' + (Number.isFinite(mlValue) ? mlValue.toFixed(0) : '—') + '%/' +
+    (Number.isFinite(mlFloor) ? mlFloor.toFixed(0) : '—') + '%';
+  return { vote, scorePass, oosPass, mlPass, detail: scoreLabel + ' · ' + oosLabel + ' · ' + mlLabel };
+}
+
 function classifyAndRouteStrategy({
   side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable,
   lsr5, lsrAvailable, rsi5, isFreshLtb, closedEngineConfirmed, trapAudit,
@@ -1848,19 +1878,35 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const target = Number(riskPlan?.target) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 8.0 : entry - Math.abs(entry - stop) * 8.0);
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
+  const p1Vote = resolvePillarAgentVote(pList[0]);
+  const p2Vote = resolvePillarAgentVote(pList[1]);
+  const p4Vote = resolvePillarAgentVote(pList[3]);
+  const p5Vote = resolvePillarAgentVote(pList[4]);
+  const reqScore = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
+  const a12 = resolveA12AgentState({
+    score: finalScore,
+    scoreThreshold: reqScore,
+    oosApproved,
+    oosNetPct: stats.oosNetPct,
+    backtestTrades: stats.totalExec,
+    mlProb,
+    mlMinProb: cfg.mlMinProb,
+    mlApproved,
+    isRootEntry: route.isRootEntry
+  });
   const agents12 = [
     { id: 'A1', name: `REGIME ${subBotId}`, vote: (botAllowedByRegime && botEnabledByUser) ? 'OK' : 'VETO', detail: `${btcRegime.label} (${subBotId}${isDecoupledG5 ? '·Imune' : ''})` },
-    { id: 'A2', name: 'P1 MAIORIA PRESA', vote: pList[0]?.ok !== false ? 'OK' : 'VETO', detail: pList[0]?.detail || `LSR ${lsrVal.toFixed(2)}` },
-    { id: 'A3', name: 'P2 FLUXO OI REAL', vote: pList[1]?.ok !== false ? 'OK' : 'VETO', detail: pList[1]?.detail || `OI ${fmtSigned(oiEff, 2)}` },
+    { id: 'A2', name: 'P1 MAIORIA PRESA', vote: p1Vote, detail: pList[0]?.detail || (p1Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `LSR ${lsrVal.toFixed(2)}`) },
+    { id: 'A3', name: 'P2 FLUXO OI REAL', vote: p2Vote, detail: pList[1]?.detail || (p2Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `OI ${fmtSigned(oiEff, 2)}`) },
     { id: 'A4', name: `ROTA ${route.strategyKey}`, vote: route.approved ? 'OK' : 'VETO', detail: route.approved ? route.triggerDetail : (route.routeVeto || route.strategyTitle) },
-    { id: 'A5', name: 'P4 FORÇA VS BTC', vote: pList[3]?.ok !== false ? 'OK' : 'VETO', detail: pList[3]?.detail || `5m ${fmtSigned(eb5, 1)}` },
-    { id: 'A6', name: 'P5 CORREDOR BOOK', vote: pList[4]?.ok !== false ? 'OK' : 'VETO', detail: pList[4]?.detail || 'Book OK' },
+    { id: 'A5', name: 'P4 FORÇA VS BTC', vote: p4Vote, detail: pList[3]?.detail || (p4Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `5m ${fmtSigned(eb5, 1)}`) },
+    { id: 'A6', name: 'P5 CORREDOR BOOK', vote: p5Vote, detail: pList[4]?.detail || (p5Vote === 'WAIT' ? 'Pilar não retornou confirmação' : 'Book OK') },
     { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: isStretchedFromEma29 ? 'VETO' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
     { id: 'A9', name: 'VELOCIDADE HFT', vote: (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
     { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryGate.allowed ? 'OK' : 'VETO', detail: reentryGate.mode },
     { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: 'OK', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
-    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: (!veto || !veto.startsWith('ml_')) && oosApproved ? 'OK' : 'VETO', detail: `Sc ${finalScore} · ML-${route.strategyKey} ${mlProb}%` }
+    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
   ];
 
   const stratDisplay = `${route.strategyTitle}${alphaInfo.isAlpha ? ` · ${alphaInfo.badge}` : ''} (R${route.effRange})`;
@@ -2956,6 +3002,8 @@ module.exports = {
   selectAltRootShortlist,
   selectBidirectionalShortlistWithDiagnostics,
   classifyAndRouteStrategy,
+  resolvePillarAgentVote,
+  resolveA12AgentState,
   getEffectiveOiTrend,
   getEffectiveHftMetrics,
   calcClosedBarAnalytics,
