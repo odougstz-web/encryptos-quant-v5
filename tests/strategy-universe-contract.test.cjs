@@ -31,3 +31,10 @@ test('Cloud workflow keeps the Top 35 fixed and no longer exposes strategy param
   assert.doesNotMatch(workflow, /coin_limit:/);
   assert.doesNotMatch(workflow, /tg_(side_mode|max_stop_pct|partial_pct|partial_roe_pct|min_oi|min_score|ml_min_prob):/);
 });
+
+
+test('Super Panel applies the same universe gate before evaluating any strategy', () => {
+  const panel = fs.readFileSync(path.join(root, 'js/ui/super-ensemble-panel.js'), 'utf8');
+  assert.match(panel, /var panelRank = num\(c\.__panelRank, 99\)/);
+  assert.match(panel, /if \(panelRank > 35 \|\| hft\.trMin1 < 753\)/);
+});
