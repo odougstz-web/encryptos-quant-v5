@@ -569,3 +569,21 @@ test('Terminal unlimited Paper mode removes direction caps only with explicit De
   assert.equal(account.allowUnlimitedPaperEntries, true);
   assert.equal(api.checkRiskGuards('LONG').ok, true);
 });
+
+test('Cloud and local Paper enforce the shared cross-engine position snapshot contract', () => {
+  const worker = read('cloud-worker/telegram-top3-notifier.js');
+  const paper = read('js/core/paperbot-telegram-live.js');
+  const account = read('js/strategy/risk-guard.js');
+  const panel = read('js/ui/backtest-telegram-paper.js');
+
+  assert.ok(panel.includes("fbReq('paperbot_local_open_state', 'PUT'"), 'browser publishes local open positions');
+  assert.ok(panel.includes("fbReq('telegram_cloud_state', 'GET')"), 'browser refreshes the Cloud position book');
+  assert.ok(panel.includes('cloudSourceUpdatedAt'), 'Paper uses source freshness, not merely a successful HTTP read');
+  assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"), 'Cloud reads the local Paper book');
+  assert.ok(worker.includes('estado_paper_local_nao_sincronizado'), 'Cloud does not assume an unknown local book is empty');
+  assert.ok(worker.includes('limite_global_abertas'), 'Cloud enforces the combined global exposure cap');
+  assert.ok(worker.includes('simbolo_ja_aberto_no_paper_local'), 'Cloud blocks a symbol already open locally');
+  assert.ok(account.includes("source: 'PAPER_CLOUD'"), 'shared account exposes Cloud open positions to local risk');
+  assert.ok(paper.includes('getCloudSyncStatus'), 'local Paper requires a current Cloud state snapshot');
+  assert.ok(paper.includes('já aberta no Telegram Cloud'), 'local Paper blocks a duplicate Cloud symbol');
+});
