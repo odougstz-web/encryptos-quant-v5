@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mergeRuntimeConfig, buildConfigSyncReceipt } = require('../cloud-worker/telegram-top3-notifier.js');
+const { mergeRuntimeConfig, buildConfigSyncReceipt, evaluateSymbolCooldownGate } = require('../cloud-worker/telegram-top3-notifier.js');
 
 test('Cloud fails closed when Desk operational authorization is absent', () => {
   const cfg = mergeRuntimeConfig({
@@ -74,4 +74,90 @@ test('Cloud receipt records the exact source revision and only a safe effective-
   assert.equal(receipt.cycle, 12);
   assert.equal(JSON.stringify(receipt).includes('must-not-be-copied'), false);
   assert.equal(buildConfigSyncReceipt('unknown-consumer', source, 70000, 'APPLIED', 12, effective), null);
+});
+
+test('Cloud symbol cooldown blocks repeat entries for the configured 45 minutes', () => {
+  const blocked = evaluateSymbolCooldownGate({
+    side: 'LONG',
+    cooldownAtSec: 100000,
+    nowSec: 100001,
+    cooldownSec: 2700,
+    beReentrySec: 300
+  });
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.mode, 'SYMBOL_COOLDOWN');
+  assert.equal(blocked.remainingSec, 2699);
+
+  const expired = evaluateSymbolCooldownGate({
+    side: 'LONG',
+    cooldownAtSec: 100000,
+    nowSec: 102700,
+    cooldownSec: 2700,
+    beReentrySec: 300
+  });
+  assert.equal(expired.allowed, true);
+  assert.equal(expired.mode, 'COOLDOWN_CLEARED');
+});
+
+test('Cloud symbol cooldown preserves the intended five-minute BE second chance', () => {
+  const lastTrade = {
+    side: 'LONG',
+    roePct: 0.4,
+    beLocked: true,
+    closedSec: 100000
+  };
+  const immediate = evaluateSymbolCooldownGate({
+    side: 'LONG',
+    lastTrade,
+    nowSec: 100000,
+    cooldownSec: 2700,
+    beReentrySec: 300
+  });
+  assert.equal(immediate.allowed, false);
+  assert.equal(immediate.remainingSec, 300);
+
+  const afterFiveMinutes = evaluateSymbolCooldownGate({
+    side: 'LONG',
+    lastTrade,
+    nowSec: 100300,
+    cooldownSec: 2700,
+    beReentrySec: 300
+  });
+  assert.equal(afterFiveMinutes.allowed, true);
+  assert.equal(afterFiveMinutes.mode, 'COOLDOWN_CLEARED');
+});
+
+test('Cloud symbol cooldown permits only a confirmed opposite-trap reversal during quarantine', () => {
+  const lastTrade = { side: 'LONG', roePct: -34.2, beLocked: false, closedSec: 100000 };
+  const sameSide = evaluateSymbolCooldownGate({
+    side: 'LONG', cooldownAtSec: 100000, lastTrade,
+    nowSec: 100001, cooldownSec: 2700, beReentrySec: 300
+  });
+  assert.equal(sameSide.allowed, false);
+
+  const unconfirmedFlip = evaluateSymbolCooldownGate({
+    side: 'SHORT', cooldownAtSec: 100000, lastTrade,
+    nowSec: 100001, cooldownSec: 2700, beReentrySec: 300,
+    isConfirmedOppositeTrap: false
+  });
+  assert.equal(unconfirmedFlip.allowed, false);
+
+  const confirmedFlip = evaluateSymbolCooldownGate({
+    side: 'SHORT', cooldownAtSec: 100000, lastTrade,
+    nowSec: 100001, cooldownSec: 2700, beReentrySec: 300,
+    isConfirmedOppositeTrap: true
+  });
+  assert.equal(confirmedFlip.allowed, true);
+  assert.equal(confirmedFlip.mode, 'TRAP_FLIP_REVERSAL');
+});
+
+test('Cloud audit consumes the persisted cooldown map before authorizing an E1/E2/E3 signal', () => {
+  const source = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '../cloud-worker/telegram-top3-notifier.js'),
+    'utf8'
+  );
+  assert.match(source, /cooldownBySym: tgState\.cooldownBySym/);
+  assert.match(source, /cooldownAtSec: extras\.cooldownBySym\?\.\[sym\]/);
+  assert.match(source, /else if \(!reentryAllowed\) veto = reentryReason/);
+  assert.match(source, /symbolCooldownRemainingSec/);
 });

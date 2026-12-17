@@ -344,6 +344,57 @@ function mergeRuntimeConfig(cloudCfg) {
   return m;
 }
 
+function evaluateSymbolCooldownGate(options = {}) {
+  const side = String(options.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+  const nowRaw = Number(options.nowSec);
+  const nowSec = Number.isFinite(nowRaw) && nowRaw > 0 ? nowRaw : Math.floor(Date.now() / 1000);
+  const cooldownRaw = Number(options.cooldownSec);
+  const cooldownSec = Number.isFinite(cooldownRaw) ? Math.max(0, cooldownRaw) : 0;
+  const beRaw = Number(options.beReentrySec);
+  const beReentrySec = Number.isFinite(beRaw) ? Math.max(0, beRaw) : 0;
+  const lastTrade = options.lastTrade && typeof options.lastTrade === 'object' ? options.lastTrade : null;
+  const lastSide = String(lastTrade?.side || '').toUpperCase();
+  const isConfirmedOppositeTrap = options.isConfirmedOppositeTrap === true;
+
+  if (isConfirmedOppositeTrap && lastSide && lastSide !== side) {
+    return { allowed: true, mode: 'TRAP_FLIP_REVERSAL', reason: 'reversao_confirmada_de_trap', remainingSec: 0 };
+  }
+
+  const normalizeTimestamp = (value) => {
+    let stamp = Number(value);
+    if (!Number.isFinite(stamp) || stamp <= 0) return 0;
+    if (stamp > 100000000000) stamp = Math.floor(stamp / 1000);
+    return Math.floor(stamp);
+  };
+
+  let anchorSec = normalizeTimestamp(options.cooldownAtSec);
+  if (!anchorSec && lastTrade) {
+    anchorSec = normalizeTimestamp(lastTrade.closedSec || lastTrade.exitedAtSec);
+    const wasBeScratch = Boolean(lastTrade.beLocked) && Math.abs(Number(lastTrade.roePct) || 0) < 3.5;
+    if (anchorSec && wasBeScratch) {
+      anchorSec -= Math.max(0, cooldownSec - beReentrySec);
+    }
+  }
+
+  if (!anchorSec || cooldownSec <= 0) {
+    return { allowed: true, mode: 'FRESH_OR_EXPIRED', reason: 'ok', remainingSec: 0 };
+  }
+
+  const elapsedSec = Math.max(0, nowSec - anchorSec);
+  const remainingSec = Math.max(0, cooldownSec - elapsedSec);
+  if (remainingSec <= 0) {
+    return { allowed: true, mode: 'COOLDOWN_CLEARED', reason: 'ok', remainingSec: 0 };
+  }
+
+  const remainingMin = Math.ceil(remainingSec / 60);
+  return {
+    allowed: false,
+    mode: 'SYMBOL_COOLDOWN',
+    reason: `quarentena_de_ativo(${remainingMin}m_restantes)`,
+    remainingSec
+  };
+}
+
 function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, effectiveConfig) {
   const name = String(engine || '').trim();
   if (!['telegramCloud', 'system1'].includes(name)) return null;
@@ -1988,6 +2039,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     (btcRegime.bots.find((b) => b.id === subBotId)?.allowed !== false);
 
   const isOppositeTrap = Boolean(trapAudit?.approved && trapAudit?.trapType && trapAudit.trapType !== 'NONE');
+  const lastTrade = extras.lastTradeBySym?.[sym] || null;
   const reentryGate = ADAPTIVE_RISK_MOD?.evaluateStructuralReentryGate
     ? ADAPTIVE_RISK_MOD.evaluateStructuralReentryGate({
         symbol: sym,
@@ -1998,6 +2050,18 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         isConfirmedOppositeTrap: isOppositeTrap
       })
     : { allowed: true, mode: 'OK', reason: 'ok' };
+  const symbolCooldownGate = evaluateSymbolCooldownGate({
+    side,
+    nowSec: Math.floor(Date.now() / 1000),
+    cooldownAtSec: extras.cooldownBySym?.[sym],
+    lastTrade,
+    cooldownSec: cfg.cooldownSec,
+    beReentrySec: cfg.beReentrySec,
+    isConfirmedOppositeTrap: isOppositeTrap
+  });
+  const reentryAllowed = Boolean(reentryGate.allowed && symbolCooldownGate.allowed);
+  const reentryMode = !reentryGate.allowed ? reentryGate.mode : symbolCooldownGate.mode;
+  const reentryReason = !reentryGate.allowed ? reentryGate.reason : symbolCooldownGate.reason;
 
   const isStretchedFromEma29 = side === 'LONG'
     ? barInfo.distEma29Pct > cfg.maxDistEma29Pct
@@ -2048,7 +2112,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!deskTakerGate.approved) veto = `taker(${Number(deskTakerGate.observed).toFixed(2)}<${deskTakerGate.minimum})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
-  else if (!reentryGate.allowed) veto = reentryGate.reason;
+  else if (!reentryAllowed) veto = reentryReason;
   else if (isStretchedFromEma29 && !route.isRootEntry) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
@@ -2105,7 +2169,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: isStretchedFromEma29 ? 'VETO' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
     { id: 'A9', name: 'VELOCIDADE HFT', vote: (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
-    { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryGate.allowed ? 'OK' : 'VETO', detail: reentryGate.mode },
+    { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryAllowed ? 'OK' : 'VETO', detail: reentryMode },
     { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: 'OK', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
     { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
   ];
@@ -2192,8 +2256,11 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       directionalOiTrend,
       directionalTakerRatio,
       isStretchedFromEma29: Boolean(isStretchedFromEma29),
-      reentryAllowed: Boolean(reentryGate.allowed),
-      reentryReason: reentryGate.reason || null,
+      reentryAllowed,
+      reentryReason: reentryReason || null,
+      symbolCooldownAllowed: Boolean(symbolCooldownGate.allowed),
+      symbolCooldownMode: symbolCooldownGate.mode,
+      symbolCooldownRemainingSec: Number(symbolCooldownGate.remainingSec) || 0,
       macroContext,
       macroVeto: Boolean(macroVeto)
     },
@@ -2265,7 +2332,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       score: finalScore,
       mlProb,
       ltbBroken: isFreshLtbSide,
-      reentryMode: reentryGate.mode,
+      reentryMode,
       strategyName: stratDisplay,
       stats: radarEntry.stats,
       signalAudit: radarEntry,
@@ -2920,6 +2987,7 @@ async function runCloudAlertCycle() {
       inC3: c3Set.has(sym),
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
+      cooldownBySym: tgState.cooldownBySym,
       learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
     });
 
@@ -3272,5 +3340,6 @@ module.exports = {
   auditCandidateFull,
   checkOpenVirtualSignals,
   mergeRuntimeConfig,
-  buildConfigSyncReceipt
+  buildConfigSyncReceipt,
+  evaluateSymbolCooldownGate
 };
