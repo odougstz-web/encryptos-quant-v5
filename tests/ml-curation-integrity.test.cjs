@@ -190,6 +190,82 @@ test('Cloud history training requires real entry metadata and complete measured 
   }
 });
 
+test('historical ML mining is independent of the present-day Firebase snapshot', () => {
+  const candles = Array.from({ length: 300 }, (_, index) => {
+    let open;
+    let close;
+    let high;
+    let low;
+    if (index < 238) {
+      open = index % 2 ? 100.01 : 99.99;
+      close = index % 2 ? 99.99 : 100.01;
+      high = 101;
+      low = 99;
+    } else if (index < 250) {
+      open = 100;
+      close = index % 2 ? 100.01 : 99.99;
+      high = 100.1;
+      low = 99.9;
+    } else if (index === 250) {
+      open = 100;
+      close = 100.2;
+      high = 100.5;
+      low = 99.95;
+    } else {
+      open = 100.2 + ((index - 251) / 48) * 3.8;
+      close = 100.2 + ((index - 250) / 48) * 3.8;
+      high = close * 1.002;
+      low = open * 0.998;
+    }
+    const breakout = index === 250;
+    return {
+      time: index * 300000,
+      open,
+      high,
+      low,
+      close,
+      vol: breakout ? 400 : 100,
+      trades: breakout ? 50 : 10,
+      buyVol: breakout ? 360 : 50
+    };
+  });
+  const btcCandles = candles.map((bar) => ({
+    time: bar.time,
+    open: 60000,
+    high: 60100,
+    low: 59900,
+    close: 60000,
+    vol: 1000,
+    trades: 100,
+    buyVol: 500
+  }));
+  const curation = { minCleanMfePct: 2.5, deletedIds: {} };
+  const currentBullishSnapshot = {
+    'oi_trend:5m': 2.4,
+    'lsr_trend:5m': -0.8,
+    'lsr:5m': 1.05
+  };
+  const currentBearishSnapshot = {
+    'oi_trend:5m': -2.4,
+    'lsr_trend:5m': 0.9,
+    'lsr:5m': 2.25
+  };
+
+  const fromBullishSnapshot = trainer.mineCausalSamplesForTf(
+    'TESTUSDT', '5m', candles, btcCandles, currentBullishSnapshot, curation
+  );
+  const fromBearishSnapshot = trainer.mineCausalSamplesForTf(
+    'TESTUSDT', '5m', candles, btcCandles, currentBearishSnapshot, curation
+  );
+
+  assert.ok(fromBullishSnapshot.length > 0, 'fixture must produce at least one labeled training sample');
+  assert.deepEqual(
+    fromBearishSnapshot,
+    fromBullishSnapshot,
+    'the current Firebase snapshot must not alter features or labels for historical candles'
+  );
+});
+
 test('Cloud closed history persists the actual entry timeframe for ML provenance', () => {
   const source = fs.readFileSync(
     path.join(__dirname, '../cloud-worker/telegram-top3-notifier.js'),
