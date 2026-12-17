@@ -778,7 +778,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       const fallingKnife = !macroAlive && directionalOi4h <= -5 &&
         directionalOi <= 0 && directionalEb5 <= 0;
       const climaxTrap = (directionalRsi >= 78 && directionalRsi15 >= 76) ||
-        (decision.side === 'LONG' ? funding >= 0.00045 : funding <= -0.00045);
+        (directionalOi > 0 && (decision.side === 'LONG' ? funding >= 0.00045 : funding <= -0.00045));
       if (distributionTrap || fallingKnife || climaxTrap) {
         if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
           symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
@@ -1242,14 +1242,16 @@ function classifyAndRouteStrategy(input) {
       : (barInfo.closedBar.close < barInfo.closedBar.open && curPrice <= barInfo.ema21 * 1.003)))
   );
   const springOr2ndWave = Boolean(
-    isFreshLtb || sweepDetected || boxBreakDetected ||
+    isFreshLtb ||
     (fClosed && (fClosed.wyckoffSpringBull || fClosed.wyckoffSpringBear || fClosed.boxSweepReclaimUp || fClosed.boxSweepReclaimDown)) ||
     (fLive && (fLive.wyckoffSpringBull || fLive.wyckoffSpringBear || fLive.boxSweepReclaimUp || fLive.boxSweepReclaimDown)) ||
-    (bucket === 'E3_NEW_OPPORTUNITY' && releaseNow)
+    (bucket === 'E3_NEW_OPPORTUNITY' && releaseNow &&
+      (isLong ? Number(barInfo.lowerWickPct) >= 24 && barInfo.closedBar.close > barInfo.closedBar.open
+        : Number(barInfo.upperWickPct) >= 24 && barInfo.closedBar.close < barInfo.closedBar.open))
   );
   const lsrSqueezeActive = isLong
-    ? (Number(lsrTr5) < -0.20 || Number(lsr5) <= 1.05 || Number(lsrTr4h) <= -25)
-    : (Number(lsrTr5) > 0.20 || Number(lsr5) >= 1.95 || Number(lsrTr4h) >= 25);
+    ? (Number(lsrTr5) < -0.5 || Number(lsr5) <= 1.15)
+    : (Number(lsrTr5) > 0.5 || Number(lsr5) >= 1.85);
   const directionalEmaDistPct = Number(barInfo.distEma29Pct) * sign;
   const maxAllowedEmaDist = (accum.hasHtfAccum ? 6.2 : 4.4) + (isBinanceAlpha ? 0.8 : 0);
   const rejectionWickPct = isLong ? Number(barInfo.upperWickPct) : Number(barInfo.lowerWickPct);
