@@ -514,9 +514,9 @@
     const candidateAdaptivePlan = rawOrder?.adaptiveRiskPlan && typeof rawOrder.adaptiveRiskPlan === 'object'
       ? rawOrder.adaptiveRiskPlan
       : null;
-    const adaptivePlanApplicable = Boolean(candidateAdaptivePlan && cfg.leverageMode !== 'FIXED' && stopMode === 'STRUCTURAL');
+    const adaptivePlanRequired = Boolean(candidateAdaptivePlan && cfg.leverageMode !== 'FIXED');
     let adaptivePlanValid = false;
-    if (adaptivePlanApplicable) {
+    if (adaptivePlanRequired) {
       const planEntry = Number(candidateAdaptivePlan.entry);
       const planStop = Number(candidateAdaptivePlan.stop);
       const planLev = Number(candidateAdaptivePlan.leverage);
@@ -542,6 +542,7 @@
         return result;
       }
     }
+    const adaptivePlanAppliedToStructure = Boolean(adaptivePlanValid && stopMode === 'STRUCTURAL');
     const requestedLev = adaptivePlanValid
       ? Number(candidateAdaptivePlan.leverage)
       : (Number(rawOrder?.leverage) || Number(cfg.leverage) || 10);
@@ -549,7 +550,7 @@
       ? Math.max(1, Math.min(50, Number(cfg.leverage) || 10))
       : Math.max(1, Math.min(Number(cfg.leverage) || 10, requestedLev));
     const defDist = cfg.mode === 'PRESET_10X' ? (entry * (0.985 / lev)) : (entry * 0.015);
-    let stop = adaptivePlanValid ? Number(candidateAdaptivePlan.stop) : Number(rawOrder?.stop);
+    let stop = adaptivePlanAppliedToStructure ? Number(candidateAdaptivePlan.stop) : Number(rawOrder?.stop);
     const atrPct = Number(rawOrder?.atrPct || rawOrder?.signalAudit?.metrics?.atrPct || rawOrder?.signalMetrics?.atrPct || 0);
     let stopDistPct = stopMode === 'FIXED_PCT'
       ? Number(cfg.stopFixedPct) || 3
@@ -563,7 +564,7 @@
       stop = side === 'LONG' ? (entry - defDist) : (entry + defDist);
     }
     const actualStopPct = (Math.abs(entry - stop) / entry) * 100;
-    const hardMaxStopPct = adaptivePlanValid
+    const hardMaxStopPct = adaptivePlanAppliedToStructure
       ? Math.max(actualStopPct, Number(candidateAdaptivePlan.stopDistPct) || actualStopPct)
       : Math.max(0.25, Number(cfg.maxStopPct) || Number(rawOrder?.maxStopPct) || 15);
     if (actualStopPct > hardMaxStopPct + 1e-9) {
@@ -576,13 +577,13 @@
     const rDist = Math.abs(entry - stop);
     const planDir = side === 'LONG' ? 1 : -1;
     const stopWasOverridden = stopDistPct !== null;
-    const liq1 = adaptivePlanValid
+    const liq1 = adaptivePlanAppliedToStructure
       ? Number(candidateAdaptivePlan.liq1)
       : (!stopWasOverridden && Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : entry + planDir * rDist * 1.4);
-    const liq2 = adaptivePlanValid
+    const liq2 = adaptivePlanAppliedToStructure
       ? (Number(candidateAdaptivePlan.liq2) > 0 ? Number(candidateAdaptivePlan.liq2) : entry + planDir * rDist * 2.6)
       : (!stopWasOverridden && Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : entry + planDir * rDist * 2.6);
-    const target = adaptivePlanValid
+    const target = adaptivePlanAppliedToStructure
       ? Number(candidateAdaptivePlan.target)
       : (!stopWasOverridden && Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : entry + planDir * rDist * 4.5);
 
@@ -625,6 +626,7 @@
       signalPlan: rawOrder?.plan || rawOrder?.signalAudit?.plan || null,
       adaptiveRiskPlan: adaptivePlanValid ? JSON.parse(JSON.stringify(candidateAdaptivePlan)) : null,
       adaptiveRiskPlanSource: adaptivePlanValid ? 'SHARED_ADAPTIVE_RISK' : null,
+      adaptiveRiskPlanAppliedToStructure: adaptivePlanAppliedToStructure,
       adaptiveRiskTier: adaptivePlanValid ? String(candidateAdaptivePlan.tier || '') : '',
       adaptiveExpectedStopRoePct: adaptivePlanValid ? Number(candidateAdaptivePlan.expectedStopRoePct) : null,
       adaptiveApproxLiqPrice: adaptivePlanValid ? Number(candidateAdaptivePlan.approxLiqPrice) : null,
