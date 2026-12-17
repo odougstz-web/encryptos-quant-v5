@@ -78,6 +78,14 @@ test('ML trainer accepts only complete, real-price manual curation records', () 
   }
 });
 
+test('persisted legacy Cloud trade IDs are not trusted without raw entry-time provenance', () => {
+  assert.equal(trainer.isCloudWorkerHistoryId('TG_SOLUSDT_1797525585'), true);
+  assert.equal(trainer.isCloudWorkerHistoryId('tg_BTCUSDT_1797525585'), true);
+  assert.equal(trainer.isCloudWorkerHistoryId('TOP3_SOLUSDT_1797525585'), false);
+  assert.equal(trainer.isCloudWorkerHistoryId('SOLUSDT_15m_1797525585'), false);
+  assert.equal(trainer.isCloudWorkerHistoryId(''), false);
+});
+
 test('legacy invalid manual approval cannot bypass the clean-sample gates', () => {
   const legacy = validApproval();
   legacy.entryPrice = 0;
