@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyAndRouteStrategy } = require('../cloud-worker/telegram-top3-notifier.js');
+const { classifyAndRouteStrategy, resolvePillarAgentVote, resolveA12AgentState } = require('../cloud-worker/telegram-top3-notifier.js');
 
 function baseInput(overrides = {}) {
   return {
@@ -94,4 +94,58 @@ test('Cloud router vetoes all strategies outside Top 35 or below 753 trades/min'
 test('Cloud forcedBucket overrides automatic strategy classification', () => {
   const route = classifyAndRouteStrategy(baseInput({ forcedBucket: 'E2' }));
   assert.equal(route.strategyKey, 'E2');
+});
+
+test('missing Cloud five-pillar evidence is WAIT, never a false green OK', () => {
+  assert.equal(resolvePillarAgentVote(undefined), 'WAIT');
+  assert.equal(resolvePillarAgentVote({}), 'WAIT');
+  assert.equal(resolvePillarAgentVote({ ok: null }), 'WAIT');
+  assert.equal(resolvePillarAgentVote({ ok: true }), 'OK');
+  assert.equal(resolvePillarAgentVote({ ok: false }), 'VETO');
+});
+
+test('A12 vetoes the observed 67/70 score and 43/46 ML case even with positive OOS', () => {
+  const state = resolveA12AgentState({
+    score: 67,
+    scoreThreshold: 70,
+    oosApproved: true,
+    oosNetPct: 389.4,
+    backtestTrades: 5,
+    mlProb: 43,
+    mlMinProb: 46,
+    mlApproved: false,
+    isRootEntry: false
+  });
+
+  assert.equal(state.vote, 'VETO');
+  assert.equal(state.scorePass, false);
+  assert.equal(state.oosPass, true);
+  assert.equal(state.mlPass, false);
+  assert.match(state.detail, /Score 67\/70/);
+  assert.match(state.detail, /OOS \+389\.4% \(5t\)/);
+  assert.match(state.detail, /ML 43%\/46%/);
+});
+
+test('A12 passes only when score, OOS and ML gates pass (or root-entry exception applies)', () => {
+  const approved = resolveA12AgentState({
+    score: 78,
+    scoreThreshold: 70,
+    oosApproved: true,
+    oosNetPct: 12.4,
+    backtestTrades: 25,
+    mlProb: 52,
+    mlMinProb: 46,
+    mlApproved: true,
+    isRootEntry: false
+  });
+  assert.equal(approved.vote, 'OK');
+
+  const root = resolveA12AgentState({
+    score: 61,
+    scoreThreshold: 70,
+    oosApproved: true,
+    mlApproved: true,
+    isRootEntry: true
+  });
+  assert.equal(root.vote, 'OK');
 });
