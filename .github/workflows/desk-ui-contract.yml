@@ -19,6 +19,8 @@ on:
       - 'tests/engine-operational-sync.test.cjs'
       - 'tests/engine-control-contract.test.js'
       - 'tests/cloud-strategy-router.test.cjs'
+      - 'tests/shared-e123-decision.test.cjs'
+      - 'js/strategy/shared-e123-decision.js'
       - 'tests/cloud-operational-config.test.cjs'
       - 'cloud-worker/telegram-top3-notifier.js'
       - 'tests/site-premium-contract.test.cjs'
@@ -62,4 +64,4 @@ jobs:
         with:
           node-version: '20'
       - name: Run UI and dependency graph contracts
-        run: node --test tests/desk-ui-contract.test.cjs tests/engine-control-config.test.cjs tests/engine-control-contract.test.js tests/cloud-strategy-router.test.cjs tests/cloud-operational-config.test.cjs tests/engine-operational-sync.test.cjs tests/site-premium-contract.test.cjs tests/dependency-graph-contract.test.cjs tests/lab-ia-contract.test.cjs
+        run: node --test tests/desk-ui-contract.test.cjs tests/engine-control-config.test.cjs tests/engine-control-contract.test.js tests/cloud-strategy-router.test.cjs tests/shared-e123-decision.test.cjs tests/cloud-operational-config.test.cjs tests/engine-operational-sync.test.cjs tests/site-premium-contract.test.cjs tests/dependency-graph-contract.test.cjs tests/lab-ia-contract.test.cjs
