@@ -18,21 +18,18 @@ test('adaptive timeframe learner requires meaningful IS/OOS samples', () => {
   assert.match(source, /st\.totalExec >= 40/);
 });
 
-test('Cloud Telegram uses a fresh approved profile only to choose a 5m/15m trigger', () => {
+test('Telegram Cloud consumes the Super Panel timeframe and approved Paper Trade plan without re-auditing profiles', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /fbReq\('learned_profiles', 'GET'\)/);
-  assert.match(source, /learnedProfile: learnedProfilesNode\?\.\[sym\]/);
-  assert.match(source, /learned\?\.status === 'APPROVED'/);
-  assert.match(source, /Number\(learnedStats\.totalExec \|\| 0\) >= 20/);
-  assert.match(source, /Number\(learnedStats\.oosNetPct \|\| 0\) > 0/);
+  assert.match(source, /fbReq\('papertrade_decisions\/pending', 'GET'\)/);
+  assert.match(source, /PaperTradeDecisionContract\.validateApproval/);
+  assert.match(source, /tf: String\(p\.tf \|\| audit\.timeframe \|\| cfg\.engineTf\)/);
   assert.match(source, /const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence \? learnedTf : null/);
   assert.match(source, /EngineControlConfig\.resolveTimeframes\(cfg\.engineControl\?\.mtf\?\.entryTf \|\| cfg\.engineTf, profileTimeframe, cfg\.engineControl\)/);
   assert.match(source, /const tf = cfg\.mtfEnabled \? layers\.entryTf/);
   assert.match(source, /macroTfList = \[\.\.\.new Set\(\[layers\.macroPrimaryTf, layers\.macroSecondaryTf, layers\.confirmationTf\]\)\]/);
-  assert.match(source, /macroVeto/);
-  assert.match(source, /btcCandlesForTf/);
+  assert.doesNotMatch(source.slice(source.indexOf('async function runCloudAlertCycle'), source.indexOf('async function main')), /learnedProfile: learnedProfilesNode/);
+  assert.doesNotMatch(source.slice(source.indexOf('async function runCloudAlertCycle'), source.indexOf('async function main')), /const res = await auditCandidateFull\(/);
 });
-
 test('root five-pillar availability is explicit and E1 may bypass trend OOS only as a valid root', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
   assert.match(source, /oiAvailable,\s*lsr5,\s*lsrAvailable,\s*rsi5/);
