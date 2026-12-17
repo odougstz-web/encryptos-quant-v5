@@ -284,6 +284,9 @@
         if (!id || seenOpen.has(id)) return;
         const p = record.payload;
         const source = record.source === 'PAPER_RADAR' ? 'PAPER_RADAR' : 'PAPER_TERMINAL';
+        const isOtherDevice = Boolean(record.ownerDeviceId && cloudDeviceId && record.ownerDeviceId !== cloudDeviceId);
+        const openedDay = record.openedAt ? new Date(Number(record.openedAt) || timestampPaper(record.openedAt)).toISOString().slice(0, 10) : '';
+        if (isOtherDevice && openedDay === todayKey) cloudTradesToday += 1;
         const entry = finitePaper([p.entry, p.entryPrice]);
         const mark = finitePaper([p.lastPrice, p.currentPrice, entry]);
         const qtyInitial = finitePaper([p.qtyInitial, p.initialQty, p.quantity, p.qty, p.qtyOpen, p.remQty]);
