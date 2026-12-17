@@ -146,3 +146,55 @@ test('HFT and Swing presets select their own entry timeframe unless an approved 
   const learnedHft = EngineControl.normalize({ mtf: { travelMode: 'FAST_HFT_SCALP', entryTf: '5m', useLearnedTimeframe: true } });
   assert.equal(EngineControl.resolveTimeframes('15m', '3m', learnedHft).entryTf, '3m');
 });
+
+
+test('Desk-owned Cloud Worker settings round-trip through the shared contract', () => {
+  const cfg = EngineControl.fromLegacy({
+    engineControl: {
+      worker: {
+        engineCandlesLimit: 420,
+        engineMaxCandidates: 9,
+        enableReversals: false,
+        useLiquidityFilter: false,
+        minCorridorRR: 1.8,
+        beAtrMult: 1.2,
+        maxHoldHours: 36,
+        beReentryCooldownMin: 12,
+        riskBudgetRoePct: 9,
+        capitalUsd: 2500,
+        enableMl: false,
+        onlyBinanceAlpha: true,
+        autoTightenVacuum: false
+      }
+    }
+  });
+  const legacy = EngineControl.toLegacy(cfg);
+  assert.equal(legacy.engineCandlesLimit, 420);
+  assert.equal(legacy.engineMaxCandidates, 9);
+  assert.equal(legacy.enableReversals, false);
+  assert.equal(legacy.useLiquidityFilter, false);
+  assert.equal(legacy.minCorridorRR, 1.8);
+  assert.equal(legacy.beAtrMult, 1.2);
+  assert.equal(legacy.maxHoldHours, 36);
+  assert.equal(legacy.beReentryCooldownMin, 12);
+  assert.equal(legacy.riskBudgetRoePct, 9);
+  assert.equal(legacy.capitalUsd, 2500);
+  assert.equal(legacy.mlEnabled, false);
+  assert.equal(legacy.onlyBinanceAlpha, true);
+  assert.equal(legacy.autoTightenVacuum, false);
+});
+
+test('Cloud Worker controls are normalized into safe ranges', () => {
+  const cfg = EngineControl.normalize({ worker: {
+    engineCandlesLimit: 9999,
+    engineMaxCandidates: 99,
+    minCorridorRR: -5,
+    beAtrMult: 9,
+    maxHoldHours: 999
+  }});
+  assert.equal(cfg.worker.engineCandlesLimit, 500);
+  assert.equal(cfg.worker.engineMaxCandidates, 20);
+  assert.equal(cfg.worker.minCorridorRR, 0.5);
+  assert.equal(cfg.worker.beAtrMult, 2);
+  assert.equal(cfg.worker.maxHoldHours, 168);
+});
