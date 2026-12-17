@@ -87,9 +87,13 @@ test('indica ausência de modelo e descarta respostas da configuração anterior
   assert.equal(s.calls.length, 2);
 });
 
-test('as três páginas carregam a ponte imediatamente após o motor', () => {
+test('as três páginas carregam o contrato Mega Brain antes do motor e da ponte', () => {
   for (const page of ['index.html', 'backtest.html', 'chart.html']) {
     const html = fs.readFileSync(path.join(__dirname, '..', page), 'utf8');
-    assert.match(html, /<script src="\.\/js\/backtest-engine\.js\?v=3\.9"><\/script>\s*<script src="\.\/js\/ml-brain-bridge\.js\?v=2\.1"><\/script>/);
+    const contractAt = html.indexOf('mega-brain-contract.js?v=1.0.0');
+    const engineAt = html.indexOf('backtest-engine.js?v=5.0.1');
+    const bridgeAt = html.indexOf('ml-brain-bridge.js?v=5.0.2');
+    assert.ok(contractAt >= 0 && engineAt >= 0 && bridgeAt >= 0, page + ' missing ML assets');
+    assert.ok(contractAt < engineAt && engineAt < bridgeAt, page + ' has invalid script order');
   }
 });
