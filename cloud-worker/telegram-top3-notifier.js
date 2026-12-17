@@ -3451,10 +3451,11 @@ async function runCloudAlertCycle() {
     });
   }
 
+  let cloudStatePersisted = false;
   if (stateDirty || cycle % 3 === 0) {
     const stateToSave = Object.assign({}, tgState);
     delete stateToSave.decisionLog;
-    await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
+    const savedState = await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
       botActive: cfg.botActive,
       paused: cfg.paused,
       onlyBinanceAlpha: cfg.onlyBinanceAlpha,
@@ -3462,9 +3463,10 @@ async function runCloudAlertCycle() {
       updatedAt: Date.now(),
       version: VERSION
     }));
+    cloudStatePersisted = savedState !== null;
   }
-  // Acknowledge only after the Cloud position ledger has been persisted.
-  for (const item of consumedPaperDecisionKeys) {
+  // Acknowledge only after Firebase confirms the Cloud position ledger write.
+  if (cloudStatePersisted) for (const item of consumedPaperDecisionKeys) {
     await fbReq(`telegram_cloud_config/paperTradeDecisions/${item.key}`, 'DELETE', null);
   }
 
