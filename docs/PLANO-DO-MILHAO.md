@@ -67,7 +67,7 @@ A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é 
 
 **Verificação após integração:** Smoke Check #505 e Pages #439 passaram na revisão `d9a114e7`. Isso é evidência de CI/build, não de comportamento de runtime em Firebase/Telegram.
 
-****PR #94 — exclusão de resultados financeiros sintéticos do ML (17/12/2026)**
+**PR #94 — exclusão de resultados financeiros sintéticos do ML (17/12/2026)**
 - O Neural Pattern Vault gera registros forenses de oportunidades; parte do `netPct` legado é estimado a partir de MFE/MAE e não representa operação executada. O treinador deixa de aceitar esse campo como Net financeiro.
 - Uma amostra do Vault só entra no alvo financeiro se apresentar `realizedNetPct`, `resultProvenance = REALIZED_TRADE_LEDGER` e `realizedTradeId`, além de timestamp, preço, timeframe, MFE/MAE e Vec16 válidos.
 - `y_win` é calculado pelo Net realizado validado. MFE alto com Net realizado negativo não é classificado como vitória financeira.
