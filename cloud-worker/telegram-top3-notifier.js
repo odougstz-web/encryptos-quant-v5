@@ -2427,6 +2427,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     surfStage: Number(w.surfStage) || 0,
     surfPresetVersion: Number(w.surfPresetVersion) || 0,
     profileTimeframe: w.profileTimeframe || null,
+    tf: w.tf || w.profileTimeframe || null,
     targetTouched: Boolean(w.targetTouched),
     realizedRoePct: Number((w.realizedRoePct || 0).toFixed(2)),
     beLocked: Boolean(w.beLocked),
