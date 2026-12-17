@@ -34,11 +34,13 @@
     if (favorablePct > (Number(position.maxFavorablePct) || 0)) {
       position.maxFavorablePct = Number(favorablePct.toFixed(4));
       position.maxFavorableAt = candleAt;
+      position.maxFavorableSource = String(source || 'RANGE');
       changed = true;
     }
     if (adversePct > (Number(position.maxAdversePct) || 0)) {
       position.maxAdversePct = Number(adversePct.toFixed(4));
       position.maxAdverseAt = candleAt;
+      position.maxAdverseSource = String(source || 'RANGE');
       changed = true;
     }
     if (candleAt > (Number(position.lastRangeCandleAt) || 0)) {
@@ -70,7 +72,9 @@
     var gross = Number(trade.grossUsd);
     var fees = Number(trade.feesUsd);
     var tolerance = Number.isFinite(Number(toleranceUsd)) ? Math.max(0, Number(toleranceUsd)) : 0.03;
-    var complete = Number.isFinite(net) && Number.isFinite(gross) && Number.isFinite(fees);
+    var hasValue = function (value) { return value !== null && value !== undefined && value !== ''; };
+    var complete = hasValue(trade.netUsd) && hasValue(trade.grossUsd) && hasValue(trade.feesUsd) &&
+      Number.isFinite(net) && Number.isFinite(gross) && Number.isFinite(fees);
     if (!complete) {
       return {
         status: 'INCOMPLETE',
