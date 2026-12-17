@@ -836,6 +836,7 @@
       snapshotAt: Number.isFinite(snapTs) ? snapTs : null,
       ageMs: Number.isFinite(ageMs) ? Math.max(0, ageMs) : null,
       sourceCount: Number.isFinite(sourceCount) ? sourceCount : null,
+      sources: snap && Array.isArray(snap.sources) ? snap.sources.slice(0, 6) : [],
       depth2PctUsd: Number.isFinite(depth2) ? depth2 : null,
       slippageRiskTag: depthObj && depthObj.slippageRiskTag ? String(depthObj.slippageRiskTag) : null,
       fundingRate: snap && Number.isFinite(Number(snap.fundingRate)) ? Number(snap.fundingRate) : null,

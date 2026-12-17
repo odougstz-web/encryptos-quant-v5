@@ -92,9 +92,15 @@ test('Paper Trade audit evidence carries liquidity diagnostics through local and
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const panel = read('js/ui/super-ensemble-panel.js');
   const cloud = read('cloud-worker/telegram-top3-notifier.js');
+  const paperbot = read('js/core/paperbot-telegram-live.js');
+  const index = read('index.html');
 
   assert.ok(panel.includes('evaluateLiquidityEntryGate(\'LONG\', entry, stop, liqSnap, Date.now())'));
   assert.ok(panel.includes('liquidityDecision: liquidityDecision'));
   assert.ok(panel.includes('liquidity: auditedItem.liquidityDecision || null'));
   assert.ok(cloud.includes('liquidity: audited.liquidityDecision || null'));
+  assert.ok(paperbot.includes('audit.liquidity && typeof audit.liquidity === \'object\''));
+  assert.ok(paperbot.includes('Liquidez na entrada'));
+  assert.ok(paperbot.includes('liquidity.reason || \'Liquidez não capturada nesta operação.\''));
+  assert.ok(index.includes('paperbot-telegram-live.js?v=1.0.2'));
 });
