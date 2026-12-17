@@ -67,7 +67,6 @@
       enableReversals: true,
       useLiquidityFilter: true,
       minCorridorRR: 1.25,
-      minStopPct: 0.75,
       beAtrMult: 0.95,
       maxHoldHours: 72,
       beReentryCooldownMin: 5,
@@ -166,7 +165,6 @@
     c.worker.enableReversals = c.worker.enableReversals !== false;
     c.worker.useLiquidityFilter = c.worker.useLiquidityFilter !== false;
     c.worker.minCorridorRR = numberIn(c.worker.minCorridorRR, 1.25, 0.5, 10);
-    c.worker.minStopPct = numberIn(c.worker.minStopPct, 0.75, 0.25, 3);
     c.worker.beAtrMult = numberIn(c.worker.beAtrMult, 0.95, 0.5, 2);
     c.worker.maxHoldHours = numberIn(c.worker.maxHoldHours, 72, 1, 168);
     c.worker.beReentryCooldownMin = numberIn(c.worker.beReentryCooldownMin, 5, 1, 240);
@@ -230,7 +228,6 @@
       enableReversals: source.enableReversals,
       useLiquidityFilter: source.useLiquidityFilter,
       minCorridorRR: source.minCorridorRR,
-      minStopPct: source.minStopPct,
       beAtrMult: source.beAtrMult,
       maxHoldHours: source.maxHoldHours,
       beReentryCooldownMin: source.beReentryCooldownMin,
@@ -287,7 +284,6 @@
       enableReversals: c.worker.enableReversals,
       useLiquidityFilter: c.worker.useLiquidityFilter,
       minCorridorRR: c.worker.minCorridorRR,
-      minStopPct: c.worker.minStopPct,
       beAtrMult: c.worker.beAtrMult,
       maxHoldHours: c.worker.maxHoldHours,
       beReentryCooldownMin: c.worker.beReentryCooldownMin,
