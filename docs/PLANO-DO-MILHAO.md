@@ -243,7 +243,7 @@ Enquanto algum critério estiver pendente, a decisão padrão é continuar em Pa
 4. Coletar histórico fechado Paper/Cloud limpo suficiente para a Fase C; a planilha de sinais antiga não substitui esse ledger. Separar os resultados posteriores ao cooldown `154349d6` e comparar a taxa de reentrada pós-stop/Killzone com o baseline anterior.
 5. Auditar separadamente o rótulo do ML online `MEGA_WIN`: hoje o caminho de treinamento aceita `MFE >= 5%` mesmo quando o ROE final é negativo e incrementa `wins/megaWins`. Pode representar alvo de oportunidade/captura, não vitória realizada; definir e documentar explicitamente os dois objetivos antes de alterar a lógica ou usar esses contadores como win rate financeiro.
 6. Produzir o primeiro relatório walk-forward E1/E2/E3, LONG/SHORT, com custos e intervalos de confiança.
-6. Só então preencher o modelo patrimonial com os dados financeiros definidos pelo titular.
+7. Só então preencher o modelo patrimonial com os dados financeiros definidos pelo titular.
 
 ---
 **Regra final:** o objetivo de um milhão é uma meta patrimonial; o robô é uma ferramenta sob validação. Proteger o capital e preservar dados verdadeiros são pré-requisitos, não obstáculos ao plano.
