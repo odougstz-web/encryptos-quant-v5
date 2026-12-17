@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyAndRouteStrategy, resolvePillarAgentVote, resolveA12AgentState, resolveOosApproval } = require('../cloud-worker/telegram-top3-notifier.js');
+const { classifyAndRouteStrategy, resolvePillarAgentVote, resolveA12AgentState, resolveOosApproval, resolvePhaseGate, resolveMedian20Gate } = require('../cloud-worker/telegram-top3-notifier.js');
 
 function baseInput(overrides = {}) {
   return {
@@ -197,4 +197,19 @@ test('Cloud OOS gate honors Desk requireOosPositive while retaining minimum samp
     requireOosPositive: false,
     isRootEntry: false
   }), false);
+});
+
+test('Cloud applies Desk minimum phase using the shared F1-F6 phase engine result', () => {
+  assert.equal(resolvePhaseGate({ highestPhase: 2, minPhase: 'F3' }).approved, false);
+  assert.equal(resolvePhaseGate({ highestPhase: 3, minPhase: 'F3' }).approved, true);
+  assert.equal(resolvePhaseGate({ highestPhase: 5, minPhase: 'F4' }).approved, true);
+  assert.equal(resolvePhaseGate({ highestPhase: 0, minPhase: 'ANY' }).approved, true);
+  assert.equal(resolvePhaseGate({ highestPhase: 0, minPhase: 'F3' }).approved, false);
+});
+
+test('Cloud applies optional Trades Median20 confirmation only when enabled by Desk', () => {
+  assert.equal(resolveMedian20Gate({ requireMedian20: false, tradesMedianRatio: null }).approved, true);
+  assert.equal(resolveMedian20Gate({ requireMedian20: true, tradesMedianRatio: 1.12 }).approved, true);
+  assert.equal(resolveMedian20Gate({ requireMedian20: true, tradesMedianRatio: 0.94 }).approved, false);
+  assert.equal(resolveMedian20Gate({ requireMedian20: true, tradesMedianRatio: null }).approved, false);
 });
