@@ -604,6 +604,13 @@ function unpackStandardizedCoins(stdLatest) {
       const n = Number(arr[p]);
       return Number.isFinite(n) ? n : fb;
     };
+    const gv = (arr, matrixKey, directCoin, directKey, fb = 0) => {
+      if (idx[matrixKey] !== undefined) return g(arr, matrixKey, fb);
+      const raw = directCoin && directCoin[directKey];
+      if (raw === null || raw === undefined || raw === '') return fb;
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : fb;
+    };
     let rank = 0;
     for (const [rawSym, arr] of Object.entries(mat.rows)) {
       if (!Array.isArray(arr) || !arr.length) continue;
@@ -612,42 +619,46 @@ function unpackStandardizedCoins(stdLatest) {
       if (p <= 0) continue;
       rank++;
       const directCoin = direct[sym] && typeof direct[sym] === 'object' ? direct[sym] : {};
-      const directHasNullExp = Object.keys(directCoin).length > 5 &&
-        directCoin['exp:5m'] == null && directCoin['exp:1m'] == null;
+      const directHasNullExp =
+        Object.prototype.hasOwnProperty.call(directCoin, 'exp:5m') && directCoin['exp:5m'] == null &&
+        Object.prototype.hasOwnProperty.call(directCoin, 'exp:1m') && directCoin['exp:1m'] == null;
       const matrixHasSpotExp = idx.e5 !== undefined || idx.e1 !== undefined;
       out[sym] = Object.assign({}, directCoin, {
         __hasNullExp: Boolean(directHasNullExp || !matrixHasSpotExp),
         price: p,
         'price:1m': p,
-        'price_change:1D': g(arr, 'c1d', 0),
-        'oi:5m': g(arr, 'oi5', 0),
-        'oi_trend:5m': g(arr, 'oiTr5', 0),
-        'oi_trend:4h': g(arr, 'oiTr4h', 0),
-        'lsr:5m': g(arr, 'lsr5', 1.40),
-        'lsr_trend:5m': g(arr, 'lsrTr5', 0),
-        'lsr_trend:4h': g(arr, 'lsrTr4h', 0),
-        'trades_second:1m': g(arr, 'tps1', 0),
-        'trades_second:5m': g(arr, 'tps5', 0),
-        'trades_second:30m': g(arr, 'tps30', 0),
-        'trades_level:1m': g(arr, 'tl1', 0),
-        'trades_level:5m': g(arr, 'tl5', 0),
-        'exp:1m': g(arr, 'e1', 0),
-        'exp:5m': g(arr, 'e5', 0),
-        'exp:15m': g(arr, 'e15', 0),
-        'exp:1h': g(arr, 'e1h', 0),
-        'exp:4h': g(arr, 'e4h', 0),
-        'exp_btc:1m': g(arr, 'eb1', 0),
-        'exp_btc:5m': g(arr, 'eb5', 0),
-        'exp_btc:15m': g(arr, 'eb15', 0),
-        'exp_btc:1h': g(arr, 'eb1h', 0),
-        'exp_btc:4h': g(arr, 'eb4h', 0),
-        'rsi:1m': g(arr, 'rsi1', 50),
-        'rsi:5m': g(arr, 'rsi5', 50),
-        'rsi:15m': g(arr, 'rsi15', 50),
-        'range_level:5m': g(arr, 'rng5', 0),
-        'range_level:15m': g(arr, 'rng15', 0),
-        'range_level:1h': g(arr, 'rng1h', 0),
-        'range_level:4h': g(arr, 'rng4h', 0),
+        'price_change:1D': gv(arr, 'c1d', directCoin, 'price_change:1D', 0),
+        'oi:5m': gv(arr, 'oi5', directCoin, 'oi:5m', 0),
+        'oi_trend:5m': gv(arr, 'oiTr5', directCoin, 'oi_trend:5m', 0),
+        'oi_trend:4h': gv(arr, 'oiTr4h', directCoin, 'oi_trend:4h', 0),
+        'lsr:5m': gv(arr, 'lsr5', directCoin, 'lsr:5m', 1.40),
+        'lsr_trend:5m': gv(arr, 'lsrTr5', directCoin, 'lsr_trend:5m', 0),
+        'lsr_trend:4h': gv(arr, 'lsrTr4h', directCoin, 'lsr_trend:4h', 0),
+        'trades_second:1m': gv(arr, 'tps1', directCoin, 'trades_second:1m', 0),
+        'trades_second:5m': gv(arr, 'tps5', directCoin, 'trades_second:5m', 0),
+        'trades_second:30m': gv(arr, 'tps30', directCoin, 'trades_second:30m', 0),
+        'trades_level:1m': gv(arr, 'tl1', directCoin, 'trades_level:1m', 0),
+        'trades_level:5m': gv(arr, 'tl5', directCoin, 'trades_level:5m', 0),
+        'exp:1m': gv(arr, 'e1', directCoin, 'exp:1m', 0),
+        'exp:5m': gv(arr, 'e5', directCoin, 'exp:5m', 0),
+        'exp:15m': gv(arr, 'e15', directCoin, 'exp:15m', 0),
+        'exp:1h': gv(arr, 'e1h', directCoin, 'exp:1h', 0),
+        'exp:4h': gv(arr, 'e4h', directCoin, 'exp:4h', 0),
+        'exp_btc:1m': gv(arr, 'eb1', directCoin, 'exp_btc:1m', 0),
+        'exp_btc:5m': gv(arr, 'eb5', directCoin, 'exp_btc:5m', 0),
+        'exp_btc:15m': gv(arr, 'eb15', directCoin, 'exp_btc:15m', 0),
+        'exp_btc:1h': gv(arr, 'eb1h', directCoin, 'exp_btc:1h', 0),
+        'exp_btc:4h': gv(arr, 'eb4h', directCoin, 'exp_btc:4h', 0),
+        'rsi:1m': gv(arr, 'rsi1', directCoin, 'rsi:1m', 50),
+        'rsi:5m': gv(arr, 'rsi5', directCoin, 'rsi:5m', 50),
+        'rsi:15m': gv(arr, 'rsi15', directCoin, 'rsi:15m', 50),
+        'range_level:1m': gv(arr, 'rng1', directCoin, 'range_level:1m', 0),
+        'range_level:5m': gv(arr, 'rng5', directCoin, 'range_level:5m', 0),
+        'range_level:15m': gv(arr, 'rng15', directCoin, 'range_level:15m', 0),
+        'range_level:30m': gv(arr, 'rng30', directCoin, 'range_level:30m', 0),
+        'range_level:1h': gv(arr, 'rng1h', directCoin, 'range_level:1h', 0),
+        'range_level:4h': gv(arr, 'rng4h', directCoin, 'range_level:4h', 0),
+        'range_level:1D': gv(arr, 'rng1d', directCoin, 'range_level:1D', 0),
         __panelRank: rank,
         __tpsRatio: g(arr, 'tpsR', 1),
         __stage: g(arr, 'stg', 0),
