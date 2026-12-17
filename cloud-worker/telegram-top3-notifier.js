@@ -686,61 +686,11 @@ function getEffectiveOiTrend(coinObj) {
 }
 
 function getEffectiveHftMetrics(coinObj) {
-  const trMin1Raw = numScalar(coinObj?.['trades_minute:1m'], null);
-  const trMin5Raw = numScalar(coinObj?.['trades_minute:5m'], null);
-  const trMin30Raw = numScalar(coinObj?.['trades_minute:30m'], null);
-  const trades1D = numScalar(coinObj?.['trades:1D'], null);
-
-  const tps1Raw = numScalar(coinObj?.['trades_second:1m'] ?? coinObj?.trades_second, null);
-  const tps5Raw = numScalar(coinObj?.['trades_second:5m'], null);
-  const tps30Raw = numScalar(coinObj?.['trades_second:30m'], null);
-
-  const tps1 = tps1Raw !== null && tps1Raw > 0 ? tps1Raw : (trMin1Raw !== null ? trMin1Raw / 60 : 0);
-  const tps5 = tps5Raw !== null && tps5Raw > 0 ? tps5Raw : (trMin5Raw !== null ? trMin5Raw / 60 : tps1);
-  const tps30 = tps30Raw !== null && tps30Raw > 0 ? tps30Raw : (trMin30Raw !== null ? trMin30Raw / 60 : 0);
-  const tps1d = trades1D !== null && trades1D > 0 ? trades1D / 86400 : 0;
-
-  const refs = [tps30, tps1d, tps5].filter((x) => Number.isFinite(x) && x > 0);
-  const calmBase = Math.max(0.25, refs.length ? Math.min(...refs) : (tps1 || 1));
-  const preRatio = Number(coinObj?.__tpsRatio) || 0;
-  const tpsRatio = Number(Math.max(preRatio, Math.max(tps1, tps5 * 0.92) / calmBase).toFixed(2));
-  const maxTl = Math.max(
-    numScalar(coinObj?.['trades_level:1m'], 0) || 0,
-    numScalar(coinObj?.['trades_level:5m'], 0) || 0,
-    numScalar(coinObj?.['trades_level:15m'], 0) || 0,
-    numScalar(coinObj?.['trades_level:1h'], 0) || 0
-  );
-
-  return {
-    tps1: Number(tps1.toFixed(1)),
-    trMin1: Math.round(trMin1Raw !== null && trMin1Raw > 0 ? trMin1Raw : tps1 * 60),
-    tpsRatio,
-    maxTl
-  };
+  return SharedE123Decision.extractHftMetrics(coinObj || {});
 }
-
 function extractMtfAccumulation(coinObj) {
-  const r5 = numScalar(coinObj?.['range_level:5m'], 0) || 0;
-  const r15 = numScalar(coinObj?.['range_level:15m'], 0) || 0;
-  const r1h = numScalar(coinObj?.['range_level:1h'], 0) || 0;
-  const r4h = numScalar(coinObj?.['range_level:4h'], 0) || 0;
-  const r1d = numScalar(coinObj?.['range_level:1D'] ?? coinObj?.['range_level:1d'], 0) || 0;
-  const macroRange = Math.max(r1h, r4h, r1d);
-  const triggerRange = Math.max(r5, r15);
-  const maxRng = Math.max(triggerRange, macroRange);
-  const hasHtfAccum = macroRange >= 3 && macroRange <= 5;
-  const tags = [];
-  if (r1d >= 3) tags.push('1D·R' + r1d);
-  if (r4h >= 3) tags.push('4H·R' + r4h);
-  if (r1h >= 3) tags.push('1H·R' + r1h);
-  if (r15 >= 3) tags.push('15M·R' + r15);
-  if (!tags.length && r5 >= 3) tags.push('5M·R' + r5);
-  return { r5, r15, r1h, r4h, r1d, macroRange, triggerRange, maxRng, hasHtfAccum, label: tags.length ? tags.join('+') : 'R' + maxRng };
+  return SharedE123Decision.extractMtfAccumulation(coinObj || {});
 }
-
-/* =========================================================================
- * 4. FUNIL COMPARTILHADO PAPER/SUPER PAINEL + RADAR RAIZ BINANCE FUTURES
- * ========================================================================= */
 function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   const top3Set = new Set(
     (Array.isArray(top3Now) ? top3Now : [])
