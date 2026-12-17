@@ -14,6 +14,8 @@ function buildUnifiedAccount(options = {}) {
     capital: 1000,
     maxTradesShift: 3,
     maxOpenPositions: 6,
+    maxOpenLong: 4,
+    maxOpenShort: 3,
     allowUnlimitedPaperEntries: false
   }, options.paperConfig || {});
   const closedByRadar = [];
@@ -444,4 +446,33 @@ test('server-side strategy loop remains independent of the browser and chained b
   assert.ok(workflow.includes('/actions/workflows/cloud-collector.yml/dispatches'));
   assert.ok(watchdog.includes("cron: '7,22,37,52 * * * *'"));
   assert.ok(watchdog.includes('cloud-worker/actions-24x7-watchdog.js'));
+});
+
+\ntest('Terminal enforces shared LONG and SHORT caps over the combined Radar + Terminal book', () => {
+  const { api } = buildUnifiedAccount({
+    paperConfig: { maxOpenPositions: 6, maxOpenLong: 2, maxOpenShort: 1, maxTradesShift: 10 },
+    maxTradesPerDay: 10
+  });
+  const account = api.getUnifiedPaperAccountSnapshot();
+  assert.equal(account.maxOpenLong, 2);
+  assert.equal(account.maxOpenShort, 1);
+  const longGuard = api.checkRiskGuards('LONG');
+  assert.equal(longGuard.ok, false);
+  assert.equal(longGuard.reason, 'LIMITE DE POSIÇÕES LONG DA CONTA ATINGIDO!');
+  assert.equal(api.checkRiskGuards('SHORT').ok, true);
+});
+
+test('Terminal unlimited Paper mode removes direction caps only with explicit Desk opt-in', () => {
+  const { api } = buildUnifiedAccount({
+    paperConfig: {
+      maxOpenPositions: 0, maxOpenLong: 0, maxOpenShort: 0,
+      maxTradesShift: 0, allowUnlimitedPaperEntries: true
+    },
+    maxTradesPerDay: 10
+  });
+  const account = api.getUnifiedPaperAccountSnapshot();
+  assert.equal(account.maxOpenLong, 0);
+  assert.equal(account.maxOpenShort, 0);
+  assert.equal(account.allowUnlimitedPaperEntries, true);
+  assert.equal(api.checkRiskGuards('LONG').ok, true);
 });
