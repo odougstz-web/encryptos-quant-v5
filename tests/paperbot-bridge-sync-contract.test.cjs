@@ -82,3 +82,17 @@ test('Fixed leverage and non-structural Desk stop modes retain explicit Desk ove
   assert.match(panel, /stopMode === 'STRUCTURAL'/);
   assert.match(panel, /leverageMode \|\| 'ADAPTIVE'/);
 });
+
+
+test('Adaptive leverage plan is used with Paper structural, ATR and fixed-percent stop modes', () => {
+  const panel = read('js/ui/super-ensemble-panel.js');
+  const paper = read('js/core/paperbot-telegram-live.js');
+  assert.match(panel, /adaptivePlanRequired = String\(riskCfg\.leverageMode \|\| 'ADAPTIVE'\)\.toUpperCase\(\) !== 'FIXED'/);
+  assert.match(panel, /if \(stopMode === 'STRUCTURAL'\)/);
+  assert.match(panel, /keep explicit ATR\/FIXED_PCT stops, but share adaptive leverage/);
+  assert.match(paper, /adaptivePlanRequired = Boolean\(candidateAdaptivePlan && cfg\.leverageMode !== 'FIXED'\)/);
+  assert.match(paper, /const adaptivePlanAppliedToStructure = Boolean\(adaptivePlanValid && stopMode === 'STRUCTURAL'\)/);
+  assert.match(paper, /const requestedLev = adaptivePlanValid/);
+  assert.match(paper, /let stop = adaptivePlanAppliedToStructure/);
+  assert.match(paper, /adaptiveRiskPlanAppliedToStructure: adaptivePlanAppliedToStructure/);
+});
