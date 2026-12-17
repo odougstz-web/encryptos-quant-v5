@@ -2247,10 +2247,10 @@
           // The compact performance cards can refresh immediately; the full widget
           // (open/closed tabs, counters and local rows) is coalesced to avoid a DOM
           // rebuild for every individual price tick from the Paper Bot stream.
-          refreshPerformanceDashboard();
           if (eventName === 'eq5:paperbot-opened' || eventName === 'eq5:paperbot-closed') {
             publishLocalOpenStateToCloud();
           }
+          refreshPerformanceDashboard();
           if (accountViewRefreshTimer !== null) return;
           accountViewRefreshTimer = setTimeout(function () {
             accountViewRefreshTimer = null;
