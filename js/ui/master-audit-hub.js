@@ -579,11 +579,13 @@
       },
       {
         id: 'A7', name: 'OI Fluxo',
+        available: easOiTr !== null,
         vote: easOiTr === null ? 'WARN' : ((easOiTr * dirSign) >= 0.2 ? 'OK' : ((easOiTr * dirSign) <= -1.2 ? 'VETO' : 'WARN')),
         detail: easOiTr === null ? 'Sem OI histórico (proxy vol/cvd)' : `OI Trend ${fmtSigned(easOiTr, 2)}`
       },
       {
         id: 'A8', name: 'LSR / Squeeze',
+        available: easLsrVal !== null,
         vote: easLsrVal === null ? 'WARN' : ((!isShort ? easLsrVal < 1.92 : easLsrVal > 1.25) ? 'OK' : 'VETO'),
         detail: easLsrVal === null ? 'Sem LSR histórico' : `LSR ${easLsrVal.toFixed(2)} (${fmtSigned(easLsrTr ?? 0, 1)})`
       },
@@ -774,6 +776,47 @@
     return [];
   }
 
+  async function persistAgentObservations(cfg, items) {
+    const contract = root.EncryptosMegaBrainContract;
+    if (!contract || typeof contract.createObservation !== 'function') {
+      return { saved: 0, skipped: Array.isArray(items) ? items.length : 0, reason: 'Contrato Mega Brain indisponível' };
+    }
+    const patch = {};
+    let skipped = 0;
+    for (const item of (Array.isArray(items) ? items : [])) {
+      // Não misturar posições abertas nem contrafactuais (missed rallies) com trades executados.
+      if (!item || item.source === 'Bot TG (Aberta)' || !item.audit12?.agents || !['WIN', 'LOSS'].includes(String(item.outcome || '').toUpperCase())) {
+        skipped++;
+        continue;
+      }
+      const observation = contract.createObservation({
+        id: item.id,
+        symbol: item.symbol,
+        tf: item.tf,
+        side: item.side,
+        timeSec: item.timeSec,
+        entryPrice: item.entryPrice,
+        outcome: item.outcome,
+        mfePct: item.mfePct,
+        maePct: item.maePct,
+        netPct: item.netPct,
+        strategyKey: item.strategyKey || item.strategyBucket || null,
+        source: item.source,
+        sourcePipeline: item.sourcePipeline,
+        signalId: item.signalId,
+        vec16: item.vec16,
+        agents: item.audit12.agents
+      });
+      if (!observation) { skipped++; continue; }
+      const safeKey = observation.id.replace(/[.#$/\\[\\]]/g, '_');
+      patch[safeKey] = observation;
+    }
+    const keys = Object.keys(patch);
+    if (!keys.length) return { saved: 0, skipped, reason: 'Nenhuma operação fechada com contexto completo dos 12 agentes' };
+    await fbRequest(cfg, 'ml_agent_observations', 'PATCH', patch, 9000);
+    return { saved: keys.length, skipped, reason: 'Firebase upsert idempotente por ID do trade' };
+  }
+
   function bucketVetoLabel(raw) {
     const low = String(raw || '').toLowerCase();
     if (!low) return 'sem_motivo';
@@ -888,6 +931,10 @@
           netPct: Number(h.netPct ?? (roe / 10)) || 0,
           setupTag: h.setupTag || h.closeReason || 'Bot TG 24/7',
           vec16: isValidVec16(h.vec16) ? h.vec16 : null,
+          strategyKey: h.strategyKey || h.strategyBucket || h.bucket || null,
+          strategyBucket: h.strategyBucket || h.bucket || null,
+          sourcePipeline: h.sourcePipeline || null,
+          signalId: h.signalId || null,
           outcome: roe >= 8 ? 'WIN' : 'LOSS'
         });
       }
@@ -912,6 +959,10 @@
           netPct: Number(t3.netPct ?? t3.rEnd) || 0,
           setupTag: `Top #${t3.rk || 1} (${t3.lbl})`,
           vec16: isValidVec16(t3.v16) ? t3.v16 : null,
+          strategyKey: t3.strategyKey || t3.bkt || null,
+          strategyBucket: t3.bkt || null,
+          sourcePipeline: 'TOP3_CLOUD',
+          signalId: t3.signalId || t3.id || null,
           outcome: isWin ? 'WIN' : 'LOSS'
         });
       }
@@ -1143,7 +1194,9 @@
         missedRallies
       };
 
-      setProgress(100, `Concluído: ${wins.length} Acertos · ${losses.length} Erros · ${vetoedSync.length} Sync · ${missedRallies.length} Altas Perdidas.`);
+      const agentCollection = await persistAgentObservations(cfg, [...wins, ...losses]);
+      STATE.auditData.agentCollection = agentCollection;
+      setProgress(100, `Concluído: ${wins.length} Acertos · ${losses.length} Erros · ${agentCollection.saved} observações A1–A12 salvas · ${vetoedSync.length} Sync · ${missedRallies.length} Altas Perdidas.`);
     } catch (err) {
       setProgress(100, `Erro na auditoria: ${err?.message || 'falha de rede'}`);
       showToast(`❌ Erro na auditoria: ${err?.message || 'falha'}`, 'err');
