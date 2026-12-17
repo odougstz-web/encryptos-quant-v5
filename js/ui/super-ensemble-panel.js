@@ -1226,7 +1226,8 @@
         : ((playbook && playbook.reason)
           ? ('⏳ ' + playbook.reason)
           : (candidate.armingHint
-            ? ('⏳ ' + candidate.armingHint + (anyLtbBroken ? ' · ↑LTB já rompeu' : ' · Teto 
+            ? ('⏳ ' + candidate.armingHint + (anyLtbBroken ? ' · ↑LTB já rompeu' : ' · Teto $' + fmtPx(boxHigh)))
+            : ('Tridente ativo (' + candidate.accum.label + ') · Aguardando rompimento de $' + fmtPx(boxHigh))));
     } else if (winner.key === 'E1_BOX_IGNITION') {
       reason = '🚀 Começo da Onda: ' + candidate.accum.label + ' ➔ HFT ' + candidate.trMin1 + '/m (' + hftJump.toFixed(1) + 'x) + OI ' + fmtSigned(candidate.oiEff, 1);
     } else if (winner.key === 'E2_RELOAD_INCUBATOR') {
