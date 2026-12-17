@@ -688,6 +688,13 @@
     return leg;
   }
 
+  function closeIfFullyReduced(pos, price) {
+    const remaining = Number(pos && pos.qtyOpen);
+    if (!Number.isFinite(remaining) || remaining > 1e-12) return false;
+    closePaperPosition(pos.id, price, '🪜 ESCADA 100% REALIZADA');
+    return true;
+  }
+
   function evaluatePositionTick(pos, price) {
     if (!Number.isFinite(price) || price <= 0) return;
     pos.lastPrice = price;
@@ -738,6 +745,7 @@
       pos.hitPartialTrigger = true;
       const partial = realizePartial(pos, 'ROE_PARTIAL', price, roePct);
       const bePx = lockBreakEven(pos);
+      if (closeIfFullyReduced(pos, price)) return;
       saveAll();
       if (partial && cfg.notifyBe) {
         sendTelegram(
@@ -751,6 +759,7 @@
       pos.hitLiq1 = true;
       const partial = realizePartial(pos, 'LIQ1', price, roePct);
       lockBreakEven(pos);
+      if (closeIfFullyReduced(pos, price)) return;
       saveAll();
       if (cfg.notifyBe) {
         sendTelegram(`🧲 <b>PARCIAL LIQ 1 — ${pos.symbol}</b>\\n💵 Realizado: <b>${fmtSigned(partial ? partial.netUsd : 0, 2, ' USD')}</b> | Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L1_${pos.id}`);
@@ -761,6 +770,7 @@
       pos.hitLiq2 = true;
       const partial = realizePartial(pos, 'LIQ2', price, roePct);
       if ((pos.side === 'LONG' && pos.liq1 > pos.stop) || (pos.side === 'SHORT' && pos.liq1 < pos.stop)) pos.stop = pos.liq1;
+      if (closeIfFullyReduced(pos, price)) return;
       saveAll();
       if (cfg.notifyBe) {
         sendTelegram(`🪜 <b>PARCIAL LIQ 2 + STOP ESCADA — ${pos.symbol}</b>\\n💵 Parcial líquido: <b>${fmtSigned(partial ? partial.netUsd : 0, 2, ' USD')}</b> | Novo Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L2_${pos.id}`);
@@ -816,10 +826,12 @@
     const remainingLeg = pos.qtyOpen > 0
       ? calcLegBreakdown(pos.side, pos.entry, exitPx, pos.qtyOpen)
       : { grossUsd: 0, feesUsd: 0, netUsd: 0 };
-    const totalNet = Number((pos.realizedUsd + remainingLeg.netUsd).toFixed(2));
+    const totalNet = Number(((Number(pos.realizedUsd) || 0) + remainingLeg.netUsd).toFixed(2));
     const hasLegacyPartials = Array.isArray(pos.partials) && pos.partials.length > 0;
-    const priorGross = Number.isFinite(Number(pos.realizedGrossUsd)) ? Number(pos.realizedGrossUsd) : (hasLegacyPartials ? null : 0);
-    const priorFees = Number.isFinite(Number(pos.feesUsd)) ? Number(pos.feesUsd) : (hasLegacyPartials ? null : 0);
+    const hasPriorGross = pos.realizedGrossUsd !== null && pos.realizedGrossUsd !== undefined && pos.realizedGrossUsd !== '' && Number.isFinite(Number(pos.realizedGrossUsd));
+    const hasPriorFees = pos.feesUsd !== null && pos.feesUsd !== undefined && pos.feesUsd !== '' && Number.isFinite(Number(pos.feesUsd));
+    const priorGross = hasPriorGross ? Number(pos.realizedGrossUsd) : (hasLegacyPartials ? null : 0);
+    const priorFees = hasPriorFees ? Number(pos.feesUsd) : (hasLegacyPartials ? null : 0);
     const totalGross = priorGross === null ? null : Number((priorGross + remainingLeg.grossUsd).toFixed(2));
     const totalFees = priorFees === null ? null : Number((priorFees + remainingLeg.feesUsd).toFixed(2));
     runtime.equity += remainingLeg.netUsd;
