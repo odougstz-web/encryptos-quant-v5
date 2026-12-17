@@ -19,6 +19,9 @@
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const ADAPTIVE_TF_KEY = 'eq_adaptive_coin_profiles_v1';
   const DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
+  const MEGA_BRAIN = typeof module === 'object' && module.exports
+    ? require('./mega-brain-contract.js')
+    : root.EncryptosMegaBrainContract;
 
   const THRESHOLDS = Object.freeze({
     vetoProbPct: 42,
@@ -50,36 +53,113 @@
 
   const encodeEngineFeature16 = (typeof module === 'object' && module.exports ? require('./feature-vec16.js') : root.EncryptosFeature16).createBrainEncoder({ clamp });
 
-  function predictWithTrainedBrain(f) {
+  function modelProbability(vector, model, expectedLength) {
+    if (!Array.isArray(vector) || vector.length !== expectedLength ||
+        !Array.isArray(model?.weights) || model.weights.length !== expectedLength) return null;
+    let z = Number(model.bias) || 0;
+    for (let i = 0; i < expectedLength; i++) z += (Number(vector[i]) || 0) * (Number(model.weights[i]) || 0);
+    return Math.round(sigmoid(z) * 100);
+  }
+
+  function resolveStrategyKey(feature, context) {
+    if (!MEGA_BRAIN?.normalizeStrategyKey) return null;
+    return MEGA_BRAIN.normalizeStrategyKey(
+      context?.strategyKey || context?.strategyBucket ||
+      feature?.strategyKey || feature?.strategyBucket ||
+      feature?.strategy?.key
+    );
+  }
+
+  function resolveAgentVotes(feature, context) {
+    return context?.agentVotes || context?.agents ||
+      feature?.agentVotes || feature?.agents ||
+      feature?.audit12?.agents || feature?.signalAudit?.agents || null;
+  }
+
+  function predictWithTrainedBrain(f, context = {}) {
     const b = state.brain;
     if (!b || !Array.isArray(b.winModel?.weights) || !f) return null;
     const x = encodeEngineFeature16(f);
-    const wWin = b.winModel.weights;
-    const bWin = Number(b.winModel.bias) || 0;
-    const zWin = x.reduce((s, v, i) => s + v * (Number(wWin[i]) || 0), bWin);
-    const winProbPct = Math.round(sigmoid(zWin) * 100);
+    const globalWinProbPct = modelProbability(x, b.winModel, 16);
+    if (globalWinProbPct === null) return null;
+
+    const strategyKey = resolveStrategyKey(f, context);
+    const specialist = strategyKey ? b.modelsByStrategy?.[strategyKey] : null;
+    const specialistModel = specialist?.isDedicated && Array.isArray(specialist?.winModel?.weights)
+      ? specialist.winModel : null;
+    const specialistWinProbPct = specialistModel ? modelProbability(x, specialistModel, 16) : null;
+    const specialistSampleCount = Number(specialist?.totalSamples || specialist?.sampleCount ||
+      ((Number(specialist?.posSamples) || 0) + (Number(specialist?.negSamples) || 0))) || 0;
+    const specialistWeight = specialistModel
+      ? Math.min(0.65, specialistSampleCount / (specialistSampleCount + 80))
+      : 0;
+    let winProbPct = specialistWinProbPct === null
+      ? globalWinProbPct
+      : Math.round(globalWinProbPct * (1 - specialistWeight) + specialistWinProbPct * specialistWeight);
+
+    let agentProbWinPct = null;
+    let agentModelSource = null;
+    let agentVotesUsed = false;
+    const votes = resolveAgentVotes(f, context);
+    const agentVector = MEGA_BRAIN?.encodeAgentVotes?.(votes);
+    if (agentVector && Array.isArray(b.agentModel?.weights)) {
+      const globalAgentProb = modelProbability(agentVector, b.agentModel, 24);
+      if (globalAgentProb !== null) {
+        agentProbWinPct = globalAgentProb;
+        agentModelSource = 'GLOBAL';
+        const dedicatedAgent = strategyKey ? b.agentModelsByStrategy?.[strategyKey] : null;
+        if (dedicatedAgent?.isDedicated && Array.isArray(dedicatedAgent?.winModel?.weights)) {
+          const strategyProb = modelProbability(agentVector, dedicatedAgent.winModel, 24);
+          const count = Number(dedicatedAgent.sampleCount || 0);
+          if (strategyProb !== null) {
+            const weight = Math.min(0.65, count / (count + 80));
+            agentProbWinPct = Math.round(globalAgentProb * (1 - weight) + strategyProb * weight);
+            agentModelSource = strategyKey;
+          }
+        }
+        const agentCount = Number(b.agentModel.sampleCount || b.agentLearning?.sampleCount || 0);
+        const agentWeight = b.agentModel.isActive === true
+          ? Math.min(0.20, agentCount / (agentCount + 180) * 0.20)
+          : 0;
+        if (agentWeight > 0) {
+          winProbPct = Math.round(winProbPct * (1 - agentWeight) + agentProbWinPct * agentWeight);
+          agentVotesUsed = true;
+        }
+      }
+    }
 
     let megaProbPct = 0;
     if (Array.isArray(b.megaModel?.weights)) {
-      const wMega = b.megaModel.weights;
-      const bMega = Number(b.megaModel.bias) || 0;
-      const zMega = x.reduce((s, v, i) => s + v * (Number(wMega[i]) || 0), bMega);
-      megaProbPct = Math.round(sigmoid(zMega) * 100);
+      megaProbPct = modelProbability(x, b.megaModel, 16) || 0;
     }
 
     const action = winProbPct <= THRESHOLDS.vetoProbPct
       ? 'VETO_TRAP'
       : (winProbPct >= THRESHOLDS.boostProbPct || megaProbPct >= THRESHOLDS.megaBoostProbPct ? 'BOOST_A_PLUS' : 'NEUTRAL');
 
-    return { winProbPct, megaProbPct, action, sampleCount: b.totalSamplesInDb || 0 };
+    return {
+      winProbPct,
+      globalWinProbPct,
+      specialistWinProbPct,
+      specialistSampleCount,
+      strategyKey,
+      strategySpecialistUsed: Boolean(specialistModel),
+      agentProbWinPct,
+      agentModelSource,
+      agentVotesUsed,
+      megaProbPct,
+      action,
+      sampleCount: b.totalSamplesInDb || 0
+    };
   }
 
-  function applyMlDecisionToLiveStatus(liveStatus, lastFeature) {
+  function applyMlDecisionToLiveStatus(liveStatus, lastFeature, context = {}) {
     if (!liveStatus || !lastFeature) return liveStatus;
-    const pred = predictWithTrainedBrain(lastFeature);
+    const pred = predictWithTrainedBrain(lastFeature, context);
     if (!pred) return liveStatus;
 
     liveStatus.realMl = pred;
+    if (pred.strategyKey) liveStatus.mlStrategyKey = pred.strategyKey;
     const reasons = Array.isArray(liveStatus.reasons) ? liveStatus.reasons : [];
 
     if (pred.action === 'VETO_TRAP') {
@@ -113,7 +193,10 @@
       eng.runFullOptimization = function (ctx = {}) {
         const res = origRun(ctx);
         if (res && res.ok && res.liveStatus && Array.isArray(res.features) && res.features.length) {
-          applyMlDecisionToLiveStatus(res.liveStatus, res.features[res.features.length - 1]);
+          applyMlDecisionToLiveStatus(res.liveStatus, res.features[res.features.length - 1], {
+            strategyKey: ctx.strategyKey || ctx.strategyBucket || res.liveStatus.strategyKey || res.best?.strategy?.key || res.best?.strategy?.id,
+            agentVotes: ctx.agentVotes || ctx.agents || res.liveStatus.agentVotes || res.liveStatus.audit12?.agents
+          });
         }
         return res;
       };
@@ -124,7 +207,10 @@
       eng.evaluateLiveStatus = function (stratResult, features, ctx = {}) {
         const lv = origEval(stratResult, features, ctx);
         if (lv && Array.isArray(features) && features.length) {
-          applyMlDecisionToLiveStatus(lv, features[features.length - 1]);
+          applyMlDecisionToLiveStatus(lv, features[features.length - 1], {
+            strategyKey: ctx.strategyKey || ctx.strategyBucket || stratResult?.strategyKey || stratResult?.strategy?.key || stratResult?.key,
+            agentVotes: ctx.agentVotes || ctx.agents || stratResult?.agentVotes || stratResult?.audit12?.agents
+          });
         }
         return lv;
       };
@@ -251,7 +337,7 @@
   }
 
   return {
-    VERSION: '2.1.1',
+    VERSION: '2.2.0',
     THRESHOLDS,
     hookEngine,
     setLiveBrain,
