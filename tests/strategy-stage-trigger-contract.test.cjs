@@ -33,5 +33,5 @@ test('cada gatilho é exclusivo da estratégia classificada e ranking não autor
   assert.match(source, /candidate\.bucket === 'E1_WAVE_START'[\s\S]{0,100}e1AtOrigin/);
   assert.match(source, /candidate\.bucket === 'E2_PULLBACK'[\s\S]{0,100}reloadSignal/);
   assert.match(source, /candidate\.bucket === 'E3_NEW_OPPORTUNITY'[\s\S]{0,100}springOr2ndWave/);
-  assert.match(source, /candidate\.bucketState === 'TRIGGERED' && winner\.triggered && !candleShieldVeto/);
+  assert.match(source, /candidate\.bucketState === 'TRIGGERED' && winner\.triggered && playbookReady && !candleShieldVeto/);
 });
