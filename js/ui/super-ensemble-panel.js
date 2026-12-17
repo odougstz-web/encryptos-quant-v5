@@ -986,7 +986,9 @@
     var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym];
     var adaptiveRiskPlan = null;
     var adaptivePlanValid = false;
-    var adaptivePlanRequired = String(riskCfg.leverageMode || 'ADAPTIVE').toUpperCase() !== 'FIXED' && stopMode === 'STRUCTURAL';
+    // Cloud's adaptive planner determines leverage in every adaptive stop mode.
+    // Only STRUCTURAL consumes its structural stop/ladder; FIXED_PCT and ATR remain Desk overrides.
+    var adaptivePlanRequired = String(riskCfg.leverageMode || 'ADAPTIVE').toUpperCase() !== 'FIXED';
     var adaptivePlanVeto = '';
     var adaptiveLiq2 = 0;
     if (adaptivePlanRequired) {
@@ -1039,10 +1041,15 @@
             if (!Number.isFinite(adaptiveLiq2) || adaptiveLiq2 <= entry) {
               adaptiveLiq2 = entry + (adaptiveTarget - entry) * 0.62;
             }
-            stop = adaptiveStop;
-            stopDist = Math.abs(entry - stop);
-            liq1 = adaptiveLiq1;
-            target = adaptiveTarget;
+            if (stopMode === 'STRUCTURAL') {
+              stop = adaptiveStop;
+              stopDist = Math.abs(entry - stop);
+              liq1 = adaptiveLiq1;
+              target = adaptiveTarget;
+            } else {
+              // Match the Cloud adapter: keep explicit ATR/FIXED_PCT stops, but share adaptive leverage.
+              adaptiveLiq2 = entry + (target - entry) * 0.62;
+            }
           } else {
             adaptivePlanVeto = String(adaptiveRiskPlan && adaptiveRiskPlan.vetoReason || 'Plano adaptativo inválido/inviável');
           }
