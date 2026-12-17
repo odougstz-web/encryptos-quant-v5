@@ -38,7 +38,7 @@ function setup() {
       const parsed = new URL(url);
       const key = parsed.pathname
         .replace('/encryptos_v5/', '')
-        .replace(/\\.json$/, '');
+        .replace(/\.json$/, '');
       calls.push({ key, url: String(url), method: options.method || 'GET' });
 
       if (fail) {
