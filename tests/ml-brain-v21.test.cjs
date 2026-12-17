@@ -45,3 +45,38 @@ test('troca os pesos no motor ativo sem recarregar nem reinstalar o hook', () =>
     delete global.EncryptosBacktestEngine;
   }
 });
+
+
+test('seleciona especialistas E1/E2/E3 apenas quando há gatilho inequívoco e mantém fallback global', () => {
+  const zeros = new Array(16).fill(0);
+  assert.equal(bridge.resolveStrategyKey({ rangeReleaseUp: true }), 'E1');
+  assert.equal(bridge.resolveStrategyKey({ wyckoffReaccumSweepLps: true }), 'E2');
+  assert.equal(bridge.resolveStrategyKey({ boxSweepReclaimUp: true }), 'E3');
+  assert.equal(bridge.resolveStrategyKey({ unrelatedFeature: true }), null);
+
+  bridge.setLiveBrain({
+    isRealTrainedModel: true,
+    totalSamplesInDb: 200,
+    winModel: { weights: zeros, bias: -3 },
+    megaModel: { weights: zeros, bias: -3 },
+    modelsByStrategy: {
+      E2: { isDedicated: true, totalSamples: 50, winModel: { weights: zeros, bias: 3 } },
+      E1: { isDedicated: false, winModel: { weights: zeros, bias: 8 } }
+    }
+  });
+
+  const pullback = { wyckoffReaccumSweepLps: true };
+  const specialist = bridge.predictWithTrainedBrain(pullback, { side: 'LONG' });
+  const shortFallback = bridge.predictWithTrainedBrain(pullback, { side: 'SHORT' });
+  const globalFallback = bridge.predictWithTrainedBrain({ rangeReleaseUp: true }, { side: 'LONG' });
+
+  assert.equal(specialist.strategyKey, 'E2');
+  assert.equal(specialist.specialistUsed, true);
+  assert.equal(specialist.sampleCount, 50);
+  assert.equal(specialist.winProbPct, 95);
+  assert.equal(shortFallback.specialistUsed, false);
+  assert.equal(shortFallback.winProbPct, 5);
+  assert.equal(globalFallback.strategyKey, 'E1');
+  assert.equal(globalFallback.specialistUsed, false);
+  assert.equal(globalFallback.winProbPct, 5);
+});
