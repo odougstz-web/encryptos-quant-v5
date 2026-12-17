@@ -1106,6 +1106,13 @@ function calcClosedBarAnalytics(candles) {
 /* =========================================================================
  * 6. ROTEADOR DAS 3 ESTRATÉGIAS (E1 / E2 / E3) + REGIME BTC + SUB-BOTS G1–G8
  * ========================================================================= */
+function resolveOosApproval({ isRootEntry, totalExec, minBacktestTrades, oosNetPct, requireOosPositive }) {
+  if (isRootEntry) return true;
+  const sampleReady = Number(totalExec) >= Math.max(1, Number(minBacktestTrades) || 20);
+  if (!sampleReady) return false;
+  return requireOosPositive === false || Number(oosNetPct) > 0;
+}
+
 function resolvePillarAgentVote(pillar) {
   if (!pillar || typeof pillar.ok !== 'boolean') return 'WAIT';
   return pillar.ok ? 'OK' : 'VETO';
@@ -1846,10 +1853,13 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   );
 
   // E1 só dispensa OOS quando o roteador confirma a entrada na raiz; E2/E3 usam a amostra configurada.
-  const minBacktestSampleReady = Number(stats.totalExec) >= Math.max(1, Number(cfg.minBacktestTrades) || 20);
-  const oosPositiveRequired = cfg.requireOosPositive !== false;
-  const oosApproved = route.isRootEntry ||
-    (minBacktestSampleReady && (!oosPositiveRequired || Number(stats.oosNetPct) > 0));
+  const oosApproved = resolveOosApproval({
+    isRootEntry: route.isRootEntry,
+    totalExec: stats.totalExec,
+    minBacktestTrades: cfg.minBacktestTrades,
+    oosNetPct: stats.oosNetPct,
+    requireOosPositive: cfg.requireOosPositive
+  });
 
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
   const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
@@ -3016,6 +3026,7 @@ module.exports = {
   selectBidirectionalShortlistWithDiagnostics,
   classifyAndRouteStrategy,
   resolvePillarAgentVote,
+  resolveOosApproval,
   resolveA12AgentState,
   getEffectiveOiTrend,
   getEffectiveHftMetrics,
