@@ -156,6 +156,10 @@
         : Math.max(1, Math.min(50, Math.round(
           finitePaper([sharedRiskConfig.maxOpenPositions, ptgConfig.maxOpenPositions, risk.maxOpenPositions], 6) || 6
         )));
+      const maxOpenLong = allowUnlimitedPaperEntries ? 0
+        : Math.max(1, Math.min(50, Math.round(finitePaper([sharedRiskConfig.maxOpenLong, ptgConfig.maxOpenLong], 4) || 4)));
+      const maxOpenShort = allowUnlimitedPaperEntries ? 0
+        : Math.max(1, Math.min(50, Math.round(finitePaper([sharedRiskConfig.maxOpenShort, ptgConfig.maxOpenShort], 3) || 3)));
       const configuredDailyTrades = finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3);
       const maxTradesPerDay = allowUnlimitedPaperEntries ? 0
         : Math.max(1, Math.min(100, Math.round(configuredDailyTrades || 3)));
@@ -377,6 +381,8 @@
         dailyStartEquity: dailyStartEquity,
         tradesToday: tradesToday,
         maxOpenPositions: maxOpenPositions,
+        maxOpenLong: maxOpenLong,
+        maxOpenShort: maxOpenShort,
         allowUnlimitedPaperEntries: allowUnlimitedPaperEntries,
         maxTradesPerDay: maxTradesPerDay,
         consecutiveLosses: consecutiveLosses,
@@ -402,7 +408,7 @@
 
     root.getUnifiedPaperAccountSnapshot = getUnifiedPaperAccountSnapshot;
 
-    function checkRiskGuards() {
+    function checkRiskGuards(side) {
       const account = getUnifiedPaperAccountSnapshot();
       const ddPct = Number(account.dailyPnlPct) || 0;
       if (ddPct <= -(__eqDeps.state.risk.maxDailyDrawdown * 100)) {
@@ -410,6 +416,17 @@
       }
       if (account.maxOpenPositions > 0 && account.openPositions.length >= account.maxOpenPositions) {
         return { ok: false, reason: 'LIMITE DE POSIÇÕES DA CONTA ATINGIDO!' };
+      }
+      const requestedSide = String(side || '').toUpperCase();
+      if (requestedSide === 'LONG' || requestedSide === 'SHORT') {
+        const sideLimit = requestedSide === 'LONG' ? account.maxOpenLong : account.maxOpenShort;
+        const sideCount = account.openPositions.filter((position) => {
+          const currentSide = String(position.side || 'LONG').toUpperCase();
+          return (currentSide === 'SHORT' || currentSide === 'SELL' ? 'SHORT' : 'LONG') === requestedSide;
+        }).length;
+        if (sideLimit > 0 && sideCount >= sideLimit) {
+          return { ok: false, reason: 'LIMITE DE POSIÇÕES ' + requestedSide + ' DA CONTA ATINGIDO!' };
+        }
       }
       if (account.maxTradesPerDay > 0 && account.tradesToday >= account.maxTradesPerDay) {
         return { ok: false, reason: 'LIMITE DE OPERAÇÕES DA CONTA ATINGIDO!' };
