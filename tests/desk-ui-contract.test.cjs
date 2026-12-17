@@ -198,3 +198,21 @@ test('inline JavaScript parses without syntax errors', () => {
   }
   assert.ok(checked > 0, 'No inline JavaScript was syntax-checked');
 });
+
+
+test('Desk exposes and saves Cloud Worker settings through the shared Firebase contract', () => {
+  const ids = ['cEngineCandles','cEngineCandidates','cMinStop','cMinCorridor','cBeAtr','cMaxHold','cBeReentry','cRiskBudget','cCapitalUsd','cEnableReversals','cUseLiquidity','cEnableMl','cOnlyAlpha','cAutoTighten'];
+  for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing Cloud Worker control: ' + id);
+  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  assert.match(saveFn, /rawControl\.worker\.engineCandlesLimit/);
+  assert.match(saveFn, /rawControl\.worker\.engineMaxCandidates/);
+  assert.match(saveFn, /rawControl\.worker\.enableReversals/);
+  assert.match(saveFn, /rawControl\.worker\.useLiquidityFilter/);
+  assert.match(saveFn, /rawControl\.worker\.onlyBinanceAlpha/);
+  assert.match(saveFn, /fbPatchChecked\('telegram_cloud_config',writeCfg\)/);
+});
+
+test('the main terminal no longer loads the independent Auto Scanner Loop', () => {
+  assert.doesNotMatch(html, /auto-scanner-loop\.js/);
+  assert.doesNotMatch(html, /RADAR AUTOMÁTICO EM LOOP/);
+});
