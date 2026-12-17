@@ -19,81 +19,98 @@ function baseInput(overrides = {}) {
       ema21: 100,
       ema50: 99,
       distEma29Pct: 0.5,
-      closedBar: { low: 99, high: 101, close: 100.5, close: 100.5, open: 100, closedBarBull: true, closedBarBear: false, closedBarTakerLong: 1.2, closedBarTakerShort: 0.8 },
-      lowerWickPct: 45,
+      closedBar: { low: 99, high: 101, close: 100.5, open: 100 },
+      lowerWickPct: 10,
       upperWickPct: 10,
       closedBarBull: true,
       closedBarBear: false,
       closedBarTakerLong: 1.2,
-      closedBarTakerShort: 0.8
+      closedBarTakerShort: 1.2
     },
-    accum: { maxRng: 4, macroRange: 4, r15: 4, r1h: 4, r1d: 4, r4h: 4, label: 'fixture' },
-    oiEff: 1,
+    accum: { maxRng: 3, macroRange: 2, r5: 4, r15: 2, r1h: 2, r4h: 2, r1d: 1, hasHtfAccum: false, label: 'fixture' },
+    oiEff: 6,
     oi5m: 6,
     oiTr4h: 30,
     oiAvailable: true,
-    lsr5: 1.2,
+    lsr5: 1.05,
+    lsrTr5: -0.6,
+    lsrTr4h: -30,
     lsrAvailable: true,
     rsi5: 50,
-    isFreshLtb: true,
-    closedEngineConfirmed: true,
-    trapAudit: { pillars: [] },
+    isFreshLtb: false,
+    closedEngineConfirmed: false,
+    trapAudit: null,
     forcedBucket: null,
-    panelRank: 10,
-    hft: { trMin1: 800, tpsRatio: 1.3 },
-    expBtc: 1,
-    expBtc1h: 1,
+    panelRank: 80,
+    hft: { trMin1: 900, tpsRatio: 1.5, maxTl: 1, trades1D: 100000 },
+    expBtc: 4,
+    expBtc15: 3,
+    expBtc1h: 2,
+    expBtc4h: 4,
+    expBtc1d: 1,
+    exp5: 3,
+    exp1: 1,
+    chg1d: 1,
+    trades1D: 100000,
+    hasNullExp: false,
+    fClosed: { rangeReleaseUp: true },
+    fLive: null,
+    liveContinuation: true,
     fundingRate: 0,
     macroPermission: true,
+    minOiTrend: 2,
+    minTakerRatio: 1.15,
     ...overrides
   };
 }
 
-test('Cloud router falls back to E2 when the E3 trigger is absent but EMA21 pullback conditions remain active', () => {
-  const input = baseInput({
-    isFreshLtb: false,
-    barInfo: {
-      ...baseInput().barInfo,
-      shelfLow6: 89,
-      closedBar: { ...baseInput().barInfo.closedBar, low: 97, close: 100.5 }
-    }
-  });
-  const route = classifyAndRouteStrategy(input);
-  assert.equal(route.strategyKey, 'E2');
-});
-
-test('Cloud router selects E2 for an aligned EMA21 pullback when E3 structure is absent', () => {
-  const input = baseInput({
-    isFreshLtb: false,
-    barInfo: {
-      ...baseInput().barInfo,
-      shelfLow6: 89,
-      closedBar: { ...baseInput().barInfo.closedBar, low: 100.5, close: 100.2 }
-    }
-  });
-  const route = classifyAndRouteStrategy(input);
-  assert.equal(route.strategyKey, 'E2');
-});
-
-test('Cloud router gives E3 priority when higher-low structure and fresh breakout coexist', () => {
-  const route = classifyAndRouteStrategy(baseInput());
-  assert.equal(route.strategyKey, 'E3');
+test('Cloud E1 selection is delegated to the shared Paper strategy engine, independent of Top35/753 legacy cutoff', () => {
+  const route = classifyAndRouteStrategy(baseInput({ panelRank: 80, hft: { trMin1: 600, tpsRatio: 1.3, maxTl: 1 } }));
+  assert.equal(route.strategyKey, 'E1');
+  assert.equal(route.approved, true);
   assert.equal(route.f1CopyEligible, true);
 });
 
-test('Cloud router vetoes all strategies outside Top 35 or below 753 trades/min', () => {
+test('Cloud uses the shared E2 reload signature', () => {
   const route = classifyAndRouteStrategy(baseInput({
-    panelRank: 36,
-    hft: { trMin1: 752, tpsRatio: 1.3 }
+    accum: { maxRng: 2, macroRange: 2, r5: 2, r15: 2, r1h: 2, r4h: 2, r1d: 1, hasHtfAccum: false, label: 'fixture' },
+    barInfo: {
+      ...baseInput().barInfo,
+      ema21: 100, ema50: 99,
+      closedBar: { open: 99.8, high: 101, low: 99.7, close: 100.5 },
+      closedBarTakerLong: 1.2
+    },
+    curPrice: 100.5,
+    chg1d: 1,
+    expBtc4h: 4,
+    expBtc1d: 1
   }));
-  assert.equal(route.strategyKey, 'E1');
-  assert.equal(route.f1CopyEligible, false);
-  assert.match(route.routeVeto, /fora_F1_Copy/);
+  assert.equal(route.strategyKey, 'E2');
+  assert.equal(route.approved, true);
 });
 
-test('Cloud forcedBucket overrides automatic strategy classification', () => {
+test('Cloud uses the shared E3 second-wave signature', () => {
+  const route = classifyAndRouteStrategy(baseInput({
+    accum: { maxRng: 4, macroRange: 4, r5: 2, r15: 3, r1h: 4, r4h: 4, r1d: 2, hasHtfAccum: true, label: 'fixture' },
+    chg1d: 14,
+    expBtc4h: 30,
+    expBtc1d: 80,
+    isFreshLtb: true,
+    curPrice: 103,
+    barInfo: {
+      ...baseInput().barInfo,
+      closedBar: { open: 102, high: 104, low: 101, close: 103 },
+      closedBarTakerLong: 1.2
+    }
+  }));
+  assert.equal(route.strategyKey, 'E3');
+  assert.equal(route.approved, true);
+});
+
+test('forcedBucket remains a test/diagnostic override without reinstating a separate Cloud rule tree', () => {
   const route = classifyAndRouteStrategy(baseInput({ forcedBucket: 'E2' }));
   assert.equal(route.strategyKey, 'E2');
+  assert.equal(route.approved, true);
 });
 
 test('missing Cloud five-pillar evidence is WAIT, never a false green OK', () => {
@@ -160,17 +177,24 @@ test('Cloud strategy router applies the shared Desk minimum OI threshold to the 
   }));
 
   assert.equal(route.rootPillars[0].ok, false);
-  assert.match(route.rootPillars[0].detail, /OI 5m/);
+  assert.match(route.rootPillars[0].detail, /OI direcional/);
 });
 
 test('Cloud E2 uses the shared Desk minimum taker ratio instead of a hardcoded threshold', () => {
   const route = classifyAndRouteStrategy(baseInput({
     forcedBucket: 'E2',
-    minTakerRatio: 1.25
+    minTakerRatio: 1.25,
+    isFreshLtb: false,
+    barInfo: {
+      ...baseInput().barInfo,
+      lowerWickPct: 5,
+      closedBar: { open: 100, high: 101, low: 99, close: 100.5 },
+      closedBarTakerLong: 1.2
+    }
   }));
 
   assert.equal(route.strategyKey, 'E2');
-  assert.match(route.routeVeto, /taker|fluxo/i);
+  assert.equal(route.rootPillars[4].ok, false);
 });
 
 test('Cloud OOS gate honors Desk requireOosPositive while retaining minimum sample size', () => {
