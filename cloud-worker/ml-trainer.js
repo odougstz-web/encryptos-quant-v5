@@ -78,7 +78,11 @@ const FEATURE_NAMES = [
 const clamp = (v, lo = -1, hi = 1) => (!Number.isFinite(v) ? 0 : v < lo ? lo : v > hi ? hi : Number(v.toFixed(4)));
 const sigmoid = (z) => 1 / (1 + Math.exp(-Math.max(-14, Math.min(14, z))));
 const dot = (w, x, b = 0) => x.reduce((s, v, i) => s + (Number(v) || 0) * (w[i] || 0), b);
-const isValidVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => Number.isFinite(Number(x)));
+const isNumericValue = (value) => (
+  (typeof value === 'number' && Number.isFinite(value)) ||
+  (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))
+);
+const isValidVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every(isNumericValue);
 
 // Training features must be captured before entry; never synthesize them from a closed-trade label.
 function resolveEntryVec16(sample) {
@@ -100,13 +104,13 @@ function resolveCloudHistoryTrainingInputs(sample) {
   if (
     !String(sample.id || '').trim() ||
     !String(sample.symbol || '').trim() ||
-    !Number.isFinite(entryPrice) || entryPrice <= 0 ||
-    !Number.isFinite(openedSec) || openedSec <= 0 ||
+    !isNumericValue(sample.entry) || !Number.isFinite(entryPrice) || entryPrice <= 0 ||
+    !isNumericValue(sample.openedSec) || !Number.isFinite(openedSec) || openedSec <= 0 ||
     !VALID_SQL_TFS.has(timeframe) ||
-    !Number.isFinite(roePct) ||
-    !Number.isFinite(mfePct) || mfePct < 0 ||
-    !Number.isFinite(maeRaw) ||
-    !Number.isFinite(netPct) ||
+    !isNumericValue(sample.roePct) || !Number.isFinite(roePct) ||
+    !isNumericValue(sample.mfePct) || !Number.isFinite(mfePct) || mfePct < 0 ||
+    !isNumericValue(sample.maePct) || !Number.isFinite(maeRaw) ||
+    !isNumericValue(sample.netPct) || !Number.isFinite(netPct) ||
     !vec16
   ) return null;
   return {
@@ -388,9 +392,10 @@ function parseCurationConfig(rawVault) {
 function isValidCuratedApproval(sample) {
   if (!sample || typeof sample !== 'object') return false;
   const status = String(sample.status || '').toUpperCase();
-  const tf = String(sample.tf || '15m').toLowerCase();
+  const tf = String(sample.tf || '').toLowerCase();
   const entryPrice = Number(sample.entryPrice);
-  const timeSec = Number(sample.timeSec || sample.savedAt);
+  const timeRaw = isNumericValue(sample.timeSec) ? sample.timeSec : sample.savedAt;
+  const timeSec = Number(timeRaw);
   const mfe = Number(sample.mfePct);
   const mae = Number(sample.maePct);
   const net = Number(sample.netPct);
@@ -399,11 +404,11 @@ function isValidCuratedApproval(sample) {
     String(sample.symbol || '').trim() &&
     (status === 'GOLD' || status === 'TRAP_VETO') &&
     VALID_SQL_TFS.has(tf) &&
-    Number.isFinite(entryPrice) && entryPrice > 0 &&
-    Number.isFinite(timeSec) && timeSec > 0 &&
-    Number.isFinite(mfe) && mfe >= 0 &&
-    Number.isFinite(mae) && mae >= 0 &&
-    Number.isFinite(net) &&
+    isNumericValue(sample.entryPrice) && entryPrice > 0 &&
+    isNumericValue(timeRaw) && Number.isFinite(timeSec) && timeSec > 0 &&
+    isNumericValue(sample.mfePct) && mfe >= 0 &&
+    isNumericValue(sample.maePct) && mae >= 0 &&
+    isNumericValue(sample.netPct) && Number.isFinite(net) &&
     isValidVec16(sample.vec16)
   );
 }
@@ -434,6 +439,13 @@ function isFalsePositiveTrapRow(row) {
 
 function isCleanContrastiveSample(row, curation) {
   if (!row || !row.id || !row.symbol || !isValidVec16(row.vec16)) return false;
+  if (
+    !isNumericValue(row.entry_price) || Number(row.entry_price) <= 0 ||
+    !isNumericValue(row.candle_time) || Number(row.candle_time) <= 0 ||
+    !isNumericValue(row.mfe_pct) || Number(row.mfe_pct) < 0 ||
+    !isNumericValue(row.mae_pct) || Number(row.mae_pct) < 0 ||
+    !isNumericValue(row.net_pct)
+  ) return false;
   const sym = String(row.symbol).toUpperCase();
   if (NO_SURF_SYMBOLS.has(sym)) return false;
   if (isIdDeleted(curation.deletedIds, row.id)) return false;
