@@ -184,3 +184,29 @@ test('shared MTF normalization matches Paper ranges, HTF accumulation and domina
   assert.equal(accum.dominantTf, '4h');
   assert.equal(accum.label, '4H·R5+1H·R3+15M·R4');
 });
+
+test('shared OI trend normalization follows Paper 5m-first and 4h fallback semantics', () => {
+  assert.equal(Decision.getEffectiveOiTrend({
+    'oi_trend:5m': 3.2,
+    'oi_trend:15m': 9.5,
+    'oi_trend:4h': 40
+  }), 3.2);
+  assert.equal(Decision.getEffectiveOiTrend({
+    'oi_trend:5m': 0,
+    'oi_trend:15m': 9.5,
+    'oi_trend:4h': 40
+  }), 8.8);
+});
+
+test('shared G1-G8 assignment matches Paper priority order', () => {
+  const base = { side: 'LONG', bucket: 'E1_WAVE_START', eb5: 0, eb1h: 0, maxRng: 2, rsi5: 55 };
+  assert.equal(Decision.assignSubBot({ ...base, btcReset: true, eb5: 2, eb1h: 0 }), 'G5');
+  assert.equal(Decision.assignSubBot({ ...base, bucket: 'E3_NEW_OPPORTUNITY' }), 'G8');
+  assert.equal(Decision.assignSubBot({ ...base, hasHtfAccum: true, eb5: 2, eb1h: 1.3 }), 'G7');
+  assert.equal(Decision.assignSubBot({ ...base, maxRng: 4 }), 'G6');
+  assert.equal(Decision.assignSubBot({ ...base, bucket: 'E2_PULLBACK', inC2OrC3: true }), 'G4');
+  assert.equal(Decision.assignSubBot({ ...base, bucket: 'E2_PULLBACK', inC2OrC3: false }), 'G2');
+  assert.equal(Decision.assignSubBot(base), 'G1');
+  assert.equal(Decision.assignSubBot({ ...base, side: 'SHORT', trapType: 'LONG_TRAP' }), 'G8');
+  assert.equal(Decision.assignSubBot({ ...base, side: 'SHORT', trapType: 'SHORT_TRAP' }), 'G4');
+});
