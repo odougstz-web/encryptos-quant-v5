@@ -37,7 +37,6 @@
   <script src="./js/ml/supabase-wyckoff-trainer.js?v=5.0.1"></script>
   <script src="./js/core/cloud-sync.js?v=2.9.1"></script>
   <script src="./js/core/paperbot-telegram-live.js?v=1.0.0"></script>
-  <script src="./js/strategy/auto-scanner-loop.js?v=2.2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -381,36 +380,6 @@
         <div class="hud-surface rounded-2xl p-3">
           <div class="text-[10px] uppercase text-[#8a8a95]">Ponte Chart / Backtest</div>
           <button type="button" onclick="window.checkPendingExternalOrder(true)" class="mt-1 px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 text-white border border-terminal-700 text-[11px] font-bold">🔄 Puxar Ordem 4D</button>
-        </div>
-      </div>
-
-      <!-- RADAR AUTOMÁTICO EM LOOP -->
-      <div class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div class="flex items-center gap-2">
-              <h3 class="text-xs sm:text-sm font-extrabold text-white">🤖 Radar Automático em Loop (A+ → Paper Bot)</h3>
-              <span id="autoLoopStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold badge-neutral">PAUSADO</span>
-            </div>
-            <p id="autoLoopMetaText" class="text-[10px] text-[#8a8a95] mt-0.5">Varre automaticamente as melhores moedas no motor e abre no Paper Bot respeitando os disjuntores.</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5 text-xs">
-            <select id="autoLoopIntervalSel" onchange="window.handleAutoLoopIntervalChange(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-white font-bold outline-none">
-              <option value="60">Ciclo: 1m</option>
-              <option value="180" selected>Ciclo: 3m</option>
-              <option value="300">Ciclo: 5m</option>
-            </select>
-            <select id="autoLoopTfSel" onchange="window.handleAutoLoopTfChange(this.value)" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[#d4d4d8] font-bold outline-none">
-              <option value="1m">TF: 1m</option>
-              <option value="5m" selected>TF: 5m</option>
-              <option value="15m">TF: 15m</option>
-            </select>
-            <button id="btnToggleAutoLoop" type="button" onclick="window.toggleAutoScannerLoop()" class="px-3 py-1.5 rounded-xl badge-good font-extrabold transition">▶️ Ligar Loop</button>
-            <button id="btnRunLoopNow" type="button" onclick="window.runAutoScannerLoopNow()" class="px-3 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 text-white border border-terminal-700 font-bold transition">⚡ Rodar Agora</button>
-          </div>
-        </div>
-        <div id="autoLoopHitsLog" class="text-[11px] text-[#8a8a95] bg-terminal-950 border border-terminal-800 rounded-xl px-3 py-2">
-          Nenhum sinal A+ disparado pelo loop neste turno ainda.
         </div>
       </div>
 
