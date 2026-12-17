@@ -73,6 +73,7 @@
         strategyKey: strategyKey,
         strategyBucket: String(record.strategyBucket || ''),
         subBotId: String(record.subBotId || record.botId || ''),
+        phase: String(record.phase || record.signalAudit && (record.signalAudit.phase || record.signalAudit.highestPhase) || ''),
         trapType: String(record.trapType || ''),
         mlOutcome: String(record.mlOutcome || ''),
         vec8: Array.isArray(record.vec8) ? record.vec8.slice(0, 16) : null,
@@ -517,7 +518,17 @@
         ['Ciclo / Score', (t.signalCycle === null ? '—' : t.signalCycle) + ' / ' + (t.signalScore === null ? '—' : t.signalScore) + (t.signalScoreThreshold === null ? '' : ' (mín. ' + t.signalScoreThreshold + ')')],
         ['OOS / trades / win rate backtest', t.signalStats ? (t.signalStats.oosNetPct === null ? '—' : pctPaper(t.signalStats.oosNetPct)) + ' / ' + (t.signalStats.totalExec === null ? '—' : t.signalStats.totalExec) + ' / ' + (t.signalStats.winRate === null ? '—' : pctPaper(t.signalStats.winRate)) : '—'],
         ['ML / veredito neural', (t.signalMlProb === null ? '—' : pctPaper(t.signalMlProb)) + ' / ' + (t.signalNeuralVerdict || '—')],
-        ['OI / RSI / TPS', t.signalMetrics ? [t.signalMetrics.oiTrend, t.signalMetrics.rsi, t.signalMetrics.tpsJumpRatio].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
+        ['Fase / estratégia', (t.phase || '—') + ' / ' + t.strategyKey],
+        ['OI / RSI / TPS', t.signalMetrics ? [
+          t.signalMetrics.oiTrend ?? t.signalMetrics.oiEff,
+          t.signalMetrics.rsi ?? t.signalMetrics.rsi5,
+          t.signalMetrics.tpsJumpRatio ?? t.signalMetrics.tpsRatio
+        ].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
+        ['LSR / ATR / Distância base', t.signalMetrics ? [
+          t.signalMetrics.lsr5,
+          t.signalMetrics.atrPct,
+          t.signalMetrics.distBaseAtr
+        ].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
         ['Timeframe / Alavancagem', t.tf + ' / ' + (t.leverage === null ? '—' : t.leverage + 'x')],
         ['Stop inicial / final', moneyPaper(t.initialStop) + ' / ' + moneyPaper(t.finalStop)],
         ['Liq 1 / Liq 2', moneyPaper(t.liq1) + ' / ' + moneyPaper(t.liq2)],
@@ -791,7 +802,7 @@
           t.entry, t.exit, t.initialStop, t.finalStop, t.liq1, t.liq2, t.target, t.qtyInitial,
           t.notional, t.margin, t.grossUsd, t.feesUsd, t.netUsd, t.roePct, t.mfePct, t.maePct,
           t.partialCount, t.reason, t.telegramEntryStatus, t.telegramMessageId,
-          t.signalMetrics?.oiTrend, t.signalMetrics?.rsi, t.signalMetrics?.tpsJumpRatio,
+          t.signalMetrics?.oiTrend ?? t.signalMetrics?.oiEff, t.signalMetrics?.rsi ?? t.signalMetrics?.rsi5, t.signalMetrics?.tpsJumpRatio ?? t.signalMetrics?.tpsRatio,
           t.signalMetrics ? JSON.stringify(t.signalMetrics) : '', t.signalAudit ? JSON.stringify(t.signalAudit) : '',
           t.vec8 ? JSON.stringify(t.vec8) : '', t.vec16 ? JSON.stringify(t.vec16) : ''
         ].map(csv).join(',');
