@@ -99,6 +99,68 @@ test('Desk shared contract round-trips ML and backtest thresholds for every moto
   assert.equal(legacy.minOiTrend, 3.25);
 });
 
+test('shared risk contract defaults to a finite cap and allows unlimited Paper only by explicit opt-in', () => {
+  const defaults = EngineControl.normalize({});
+  assert.equal(defaults.risk.maxOpenPositions, 6);
+  assert.equal(defaults.risk.allowUnlimitedPaperEntries, false);
+
+  const bounded = EngineControl.normalize({ risk: { maxOpenPositions: 4, allowUnlimitedPaperEntries: false } });
+  assert.equal(bounded.risk.maxOpenPositions, 4);
+  assert.equal(bounded.risk.allowUnlimitedPaperEntries, false);
+
+  const unlimited = EngineControl.normalize({ risk: { maxOpenPositions: 0, allowUnlimitedPaperEntries: true } });
+  assert.equal(unlimited.risk.maxOpenPositions, 0);
+  assert.equal(unlimited.risk.allowUnlimitedPaperEntries, true);
+  assert.equal(EngineControl.toLegacy(unlimited).allowUnlimitedPaperEntries, true);
+});
+
+test('Telegram worker obeys Desk total and directional caps; unlimited requires explicit opt-in', () => {
+  const defaults = mergeRuntimeConfig({ paused: false, enabled: true, botActive: true });
+  assert.equal(defaults.maxOpenPositions, 6);
+  assert.equal(defaults.maxOpenLong, 4);
+  assert.equal(defaults.maxOpenShort, 3);
+  assert.equal(defaults.allowUnlimitedPaperEntries, false);
+
+  const boundedControl = EngineControl.normalize({ risk: { maxOpenPositions: 2, allowUnlimitedPaperEntries: false } });
+  const bounded = mergeRuntimeConfig({ paused: false, enabled: true, botActive: true, engineControl: boundedControl });
+  assert.equal(bounded.maxOpenPositions, 2);
+  assert.equal(bounded.maxOpenLong, 4);
+  assert.equal(bounded.maxOpenShort, 3);
+  assert.equal(bounded.allowUnlimitedPaperEntries, false);
+
+  const unlimitedControl = EngineControl.normalize({ risk: { maxOpenPositions: 0, allowUnlimitedPaperEntries: true } });
+  const unlimited = mergeRuntimeConfig({ paused: false, enabled: true, botActive: true, engineControl: unlimitedControl });
+  assert.equal(unlimited.maxOpenPositions, 0);
+  assert.equal(unlimited.maxOpenLong, 0);
+  assert.equal(unlimited.maxOpenShort, 0);
+  assert.equal(unlimited.allowUnlimitedPaperEntries, true);
+});
+
+test('Paper Bot applies the Desk finite cap and only accepts explicit unlimited Paper mode', () => {
+  const { bot } = loadPaperBot();
+  const bounded = EngineControl.normalize({ risk: { maxOpenPositions: 3, allowUnlimitedPaperEntries: false } });
+  bot.applyOperationalConfig({ engineControl: bounded, operational: { paused: false, enabled: true, botActive: true } });
+  assert.equal(bot.getConfig().maxOpenPositions, 3);
+  assert.equal(bot.getConfig().allowUnlimitedPaperEntries, false);
+
+  const unlimited = EngineControl.normalize({ risk: { maxOpenPositions: 0, allowUnlimitedPaperEntries: true } });
+  bot.applyOperationalConfig({ engineControl: unlimited, operational: { paused: false, enabled: true, botActive: true } });
+  assert.equal(bot.getConfig().maxOpenPositions, 0);
+  assert.equal(bot.getConfig().allowUnlimitedPaperEntries, true);
+
+  const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
+  assert.doesNotMatch(source, /PAPER_TEST_UNLIMITED_ENTRIES/);
+  assert.match(source, /cfg\.allowUnlimitedPaperEntries === true \? 0/);
+});
+
+test('Desk exposes an explicit unlimited-test toggle and preserves finite position limits', () => {
+  const source = fs.readFileSync(path.join(root, 'desk.html'), 'utf8');
+  assert.match(source, /id="cUnlimitedPaperEntries"/);
+  assert.match(source, /allowUnlimitedPaperEntries:\$id\('cUnlimitedPaperEntries'\)\.checked/);
+  assert.match(source, /maxOpenPositions:\$id\('cUnlimitedPaperEntries'\)\.checked\?0:Math\.max\(1/);
+  assert.doesNotMatch(source, /var c=S\.cfg; c\.maxOpenPositions=0/);
+});
+
 test('Telegram worker fails closed if Firebase config is absent or has no explicit Desk switch', () => {
   for (const cfg of [null, undefined, {}, { engineControl: EngineControl.DEFAULT_CONFIG }]) {
     const merged = mergeRuntimeConfig(cfg);
