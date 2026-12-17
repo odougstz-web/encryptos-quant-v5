@@ -2965,15 +2965,27 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode, localPaperState] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
     getC3SetCached(),
-    fbReq('learned_profiles', 'GET')
+    fbReq('learned_profiles', 'GET'),
+    fbReq('paperbot_local_open_state', 'GET')
   ]);
+  // The browser Paper engine may be offline while the Cloud Worker keeps running.
+  // Keep the last published local book until the browser publishes a newer snapshot;
+  // an absent/invalid initial snapshot is still fail-closed.
+  const localPaperStateReady = Boolean(
+    localPaperState && Number(localPaperState.schemaVersion) === 1 &&
+    Array.isArray(localPaperState.openPositions) &&
+    Number(localPaperState.updatedAt) > 0
+  );
+  const localPaperOpenPositions = localPaperStateReady
+    ? localPaperState.openPositions.filter((p) => p && /^[A-Z0-9]+USDT$/.test(String(p.symbol || '').toUpperCase()))
+    : [];
 
   const cfg = mergeRuntimeConfig(cloudCfg);
   const configReceivedAt = Date.now();
@@ -3105,10 +3117,16 @@ async function runCloudAlertCycle() {
 
     const sig = res.signal;
     const openList = Object.values(tgState.watching);
+    const globalOpenList = openList.concat(localPaperOpenPositions);
+    const localSymbolAlreadyOpen = localPaperOpenPositions.some((p) =>
+      String(p.symbol || '').toUpperCase() === sym
+    );
     let capBlockReason = null;
-    if (cfg.maxOpenPositions > 0 && openList.length >= cfg.maxOpenPositions) capBlockReason = `limite_total_abertas(${openList.length}/${cfg.maxOpenPositions})`;
-    else if (cfg.maxOpenLong > 0 && sig.side === 'LONG' && openList.filter((x) => x.side === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_vagas_long(${cfg.maxOpenLong})`;
-    else if (cfg.maxOpenShort > 0 && sig.side === 'SHORT' && openList.filter((x) => x.side === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_vagas_short(${cfg.maxOpenShort})`;
+    if (!localPaperStateReady) capBlockReason = 'estado_paper_local_nao_sincronizado';
+    else if (localSymbolAlreadyOpen) capBlockReason = 'simbolo_ja_aberto_no_paper_local';
+    else if (cfg.maxOpenPositions > 0 && globalOpenList.length >= cfg.maxOpenPositions) capBlockReason = `limite_global_abertas(${globalOpenList.length}/${cfg.maxOpenPositions})`;
+    else if (cfg.maxOpenLong > 0 && sig.side === 'LONG' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_global_vagas_long(${cfg.maxOpenLong})`;
+    else if (cfg.maxOpenShort > 0 && sig.side === 'SHORT' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_global_vagas_short(${cfg.maxOpenShort})`;
 
     if (capBlockReason) {
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });

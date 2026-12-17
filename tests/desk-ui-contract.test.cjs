@@ -131,7 +131,10 @@ test('Paper unlimited mode is explicit and finite Desk / Paper / Cloud caps rema
   assert.match(paper, /runtime\.openPositions\.some\(\(p\) => p\.symbol === sym\)/);
   assert.match(risk, /maxTradesPerDay > 0 && account\.tradesToday >= account\.maxTradesPerDay/);
   assert.match(worker, /allowUnlimitedPaperEntries/);
-  assert.match(worker, /cfg\.maxOpenPositions > 0 && openList\.length >= cfg\.maxOpenPositions/);
+  assert.match(worker, /cfg\.maxOpenPositions > 0 && globalOpenList\.length >= cfg\.maxOpenPositions/);
+  assert.match(worker, /globalOpenList\.filter\(\(x\) => String\(x\.side \|\| ''\)\.toUpperCase\(\) === 'LONG'\)/);
+  assert.match(worker, /globalOpenList\.filter\(\(x\) => String\(x\.side \|\| ''\)\.toUpperCase\(\) === 'SHORT'\)/);
+  assert.match(worker, /estado_paper_local_nao_sincronizado/);
   assert.match(worker, /cfg\.maxOpenLong > 0/);
   assert.match(worker, /cfg\.maxOpenShort > 0/);
   assert.doesNotMatch(paper, /PAPER_TEST_UNLIMITED_ENTRIES/);

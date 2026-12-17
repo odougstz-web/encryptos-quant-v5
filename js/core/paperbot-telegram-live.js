@@ -369,6 +369,15 @@
     if (!isManual && !cfg.operationalConfirmed) return { ok: false, reason: 'Estado operacional do Desk ainda não confirmado' };
     if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado pelo Desk' };
     if (!sym) return { ok: false, reason: 'Símbolo inválido' };
+
+    const cloudAccountApi = root.EncryptosBacktestTelegramPaper;
+    if (cloudAccountApi && typeof cloudAccountApi.getCloudSyncStatus === 'function') {
+      const cloudSync = cloudAccountApi.getCloudSyncStatus() || {};
+      const syncAgeMs = Date.now() - Number(cloudSync.syncedAt || 0);
+      if (!cloudSync.available || !Number.isFinite(syncAgeMs) || syncAgeMs < 0 || syncAgeMs > 90000) {
+        return { ok: false, reason: 'Estado do Telegram Cloud indisponível/desatualizado; entrada bloqueada para evitar divergência entre os livros.' };
+      }
+    }
     if (runtime.openPositions.some((p) => p.symbol === sym)) return { ok: false, reason: `${sym} já aberta` };
 
     const sharedAccount = getUnifiedAccountSnapshot();
@@ -377,6 +386,10 @@
       : Math.max(1, Math.min(50, Math.round(Number(cfg.maxOpenPositions) || 6)));
     if (maxOpen > 0 && sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
     const sharedPositions = Array.isArray(sharedAccount?.openPositions) ? sharedAccount.openPositions : runtime.openPositions;
+    const cloudDuplicate = sharedPositions.find((position) =>
+      position?.source === 'PAPER_CLOUD' && String(position.symbol || '').toUpperCase() === sym
+    );
+    if (cloudDuplicate) return { ok: false, reason: `${sym} já aberta no Telegram Cloud` };
     const requestedSide = String(meta.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
     const maxOpenSide = cfg.allowUnlimitedPaperEntries === true ? 0
       : Math.max(1, Math.min(50, Math.round(Number(requestedSide === 'SHORT' ? cfg.maxOpenShort : cfg.maxOpenLong) || (requestedSide === 'SHORT' ? 3 : 4))));

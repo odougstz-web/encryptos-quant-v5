@@ -20,6 +20,7 @@ function buildUnifiedAccount(options = {}) {
   }, options.paperConfig || {});
   const closedByRadar = [];
   const cloudClosedTrades = [];
+  const cloudOpenTrades = [];
   const eventHandlers = {};
   const paperRadar = {
     initialEquity: 1000,
@@ -101,7 +102,11 @@ function buildUnifiedAccount(options = {}) {
   const sandbox = {
     EncryptosParts: {},
     EncryptosPaperTelegram: paperRadarApi,
-    EncryptosBacktestTelegramPaper: { getCloudClosedTrades: () => cloudClosedTrades.slice() },
+    EncryptosBacktestTelegramPaper: {
+      getCloudClosedTrades: () => cloudClosedTrades.slice(),
+      getCloudOpenTrades: () => cloudOpenTrades.slice(),
+      getCloudSyncStatus: () => ({ available: true, syncedAt: Date.now() })
+    },
     addEventListener(name, callback) { eventHandlers[name] = callback; },
     document: { getElementById() { return null; }, querySelectorAll() { return []; } },
     console
@@ -176,7 +181,7 @@ function buildUnifiedAccount(options = {}) {
     checkRiskGuards: () => ({ ok: true, reason: 'LIBERADO' })
   };
   const api = sandbox.EncryptosParts.terminalRisk(deps);
-  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, closedByRadar, eventHandlers };
+  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, cloudOpenTrades, closedByRadar, eventHandlers };
 }
 
 test('Radar Paper Bot and Terminal share one account snapshot without copying positions across ledgers', () => {
@@ -312,6 +317,51 @@ test('the shared account risk and sizing use the same equity and trade limits', 
   assert.ok(tradeSource.includes('window.getUnifiedPaperAccountSnapshot()'));
 });
 
+
+test('Cloud open positions count toward the shared cap without fabricating USD PnL', () => {
+  const { api, cloudOpenTrades } = buildUnifiedAccount();
+  cloudOpenTrades.push({
+    uid: 'TG_OPEN_SUIUSDT_1800000000',
+    symbol: 'SUIUSDT',
+    side: 'SHORT',
+    tf: '5m',
+    setupTag: 'E2 Pullback · Cloud',
+    leverage: 10,
+    entry: 2.1,
+    exit: 2.08,
+    stop: 2.14,
+    liq1: 2.06,
+    target: 1.95,
+    roePct: 8.4,
+    mfePct: 1.1,
+    maePct: 0.2,
+    openedSec: 1800000000,
+    isOpen: true
+  });
+
+  const account = api.getUnifiedPaperAccountSnapshot();
+  const cloud = account.openPositions.find((position) => position.source === 'PAPER_CLOUD');
+
+  assert.equal(account.openPositions.length, 3, 'Cloud, Radar and Terminal positions share the same exposure count');
+  assert.ok(cloud, 'Cloud open position must appear in the shared account snapshot');
+  assert.equal(cloud.symbol, 'SUIUSDT');
+  assert.equal(cloud.side, 'SHORT');
+  assert.equal(cloud.pnlReady, false, 'ROE-only Cloud state is not a USD PnL ledger');
+  assert.equal(cloud.pnlUsd, null);
+  assert.equal(account.hasUnpricedCloudOpenPositions, true);
+  assert.equal(account.cloudOpenPositionsCount, 1);
+  assert.equal(account.unrealizedPnl, null, 'partial USD PnL must not be represented as complete account PnL');
+  assert.equal(account.totalEquity, null, 'total equity is unknown while Cloud open exposure has no verifiable USD size');
+  assert.equal(account.equity, 10008, 'Cloud percentage-only state does not alter realized USD equity');
+});
+
+test('Cloud sync age is exposed to the local execution guard', () => {
+  const { sandbox, cloudOpenTrades } = buildUnifiedAccount();
+  const status = sandbox.EncryptosBacktestTelegramPaper.getCloudSyncStatus();
+  assert.equal(status.available, true);
+  assert.ok(Number.isFinite(status.syncedAt));
+  assert.deepEqual(cloudOpenTrades, []);
+});
 
 test('unified account preserves unavailable measurements and rolls stale Radar counters forward', () => {
   const source = read('js/strategy/risk-guard.js');
@@ -518,4 +568,31 @@ test('Terminal unlimited Paper mode removes direction caps only with explicit De
   assert.equal(account.maxOpenShort, 0);
   assert.equal(account.allowUnlimitedPaperEntries, true);
   assert.equal(api.checkRiskGuards('LONG').ok, true);
+});
+
+test('Cloud and local Paper enforce the shared cross-engine position snapshot contract', () => {
+  const worker = read('cloud-worker/telegram-top3-notifier.js');
+  const paper = read('js/core/paperbot-telegram-live.js');
+  const account = read('js/strategy/risk-guard.js');
+  const panel = read('js/ui/backtest-telegram-paper.js');
+
+  assert.ok(panel.includes("fbReq('paperbot_local_open_state', 'PUT'"), 'browser publishes local open positions');
+  assert.ok(panel.includes("fbReq('telegram_cloud_state', 'GET')"), 'browser refreshes the Cloud position book');
+  assert.ok(panel.includes('cloudSourceUpdatedAt'), 'Paper uses source freshness, not merely a successful HTTP read');
+  assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"), 'Cloud reads the local Paper book');
+  assert.ok(worker.includes('estado_paper_local_nao_sincronizado'), 'Cloud does not assume an unknown local book is empty');
+  assert.ok(worker.includes('limite_global_abertas'), 'Cloud enforces the combined global exposure cap');
+  assert.ok(worker.includes('simbolo_ja_aberto_no_paper_local'), 'Cloud blocks a symbol already open locally');
+  assert.ok(account.includes("source: 'PAPER_CLOUD'"), 'shared account exposes Cloud open positions to local risk');
+  assert.ok(paper.includes('getCloudSyncStatus'), 'local Paper requires a current Cloud state snapshot');
+  assert.ok(paper.includes('já aberta no Telegram Cloud'), 'local Paper blocks a duplicate Cloud symbol');
+});
+
+test('Cloud keeps the last known local Paper book when the browser is offline', () => {
+  const worker = read('cloud-worker/telegram-top3-notifier.js');
+  assert.ok(worker.includes('Number(localPaperState.updatedAt) > 0'));
+  assert.ok(worker.includes('Keep the last published local book'));
+  assert.ok(worker.includes('estado_paper_local_nao_sincronizado'));
+  assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"));
+  assert.ok(!worker.includes('localPaperStateAgeMs'), 'Cloud must not require the browser tab to heartbeat every 90 seconds');
 });
