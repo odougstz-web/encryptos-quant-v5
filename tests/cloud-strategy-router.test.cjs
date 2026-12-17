@@ -68,7 +68,7 @@ test('Cloud E1 selection is delegated to the shared Paper strategy engine, indep
   const route = classifyAndRouteStrategy(baseInput({ panelRank: 80, hft: { trMin1: 600, tpsRatio: 1.3, maxTl: 1 } }));
   assert.equal(route.strategyKey, 'E1');
   assert.equal(route.approved, true);
-  assert.equal(route.f1CopyEligible, true);
+  assert.equal(route.sharedPaperDecision, true);
 });
 
 test('Cloud uses the shared E2 reload signature', () => {
