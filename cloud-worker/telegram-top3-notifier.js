@@ -678,11 +678,7 @@ function unpackStandardizedCoins(stdLatest) {
 }
 
 function getEffectiveOiTrend(coinObj) {
-  const oi5 = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, null);
-  const oi15 = numScalar(coinObj?.['oi_trend:15m'], null);
-  if (oi5 !== null && oi5 !== 0) return oi5;
-  if (oi15 !== null && oi15 !== 0) return oi15;
-  return Number(((numScalar(coinObj?.['oi_trend:4h'], 0) || 0) * 0.22).toFixed(2));
+  return SharedE123Decision.getEffectiveOiTrend(coinObj || {});
 }
 
 function getEffectiveHftMetrics(coinObj) {
