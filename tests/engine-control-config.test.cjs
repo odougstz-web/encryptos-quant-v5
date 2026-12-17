@@ -242,3 +242,20 @@ test('Paper Bot sync receipt confirms the exact Desk revision and exposes no Fir
     else global.EncryptosCloudSync = previousCloudSync;
   }
 });
+
+\ntest('shared Desk contract exposes finite LONG and SHORT caps and unlimited only by explicit opt-in', () => {
+  const defaults = EngineControl.normalize({});
+  assert.equal(defaults.risk.maxOpenPositions, 6);
+  assert.equal(defaults.risk.maxOpenLong, 4);
+  assert.equal(defaults.risk.maxOpenShort, 3);
+  assert.equal(defaults.risk.allowUnlimitedPaperEntries, false);
+  const bounded = EngineControl.normalize({ risk: { maxOpenPositions: 5, maxOpenLong: 2, maxOpenShort: 1 } });
+  const legacy = EngineControl.toLegacy(bounded);
+  assert.equal(legacy.maxOpenPositions, 5);
+  assert.equal(legacy.maxOpenLong, 2);
+  assert.equal(legacy.maxOpenShort, 1);
+  const unlimited = EngineControl.normalize({ risk: { maxOpenPositions: 0, maxOpenLong: 0, maxOpenShort: 0, allowUnlimitedPaperEntries: true } });
+  assert.equal(unlimited.risk.maxOpenPositions, 0);
+  assert.equal(unlimited.risk.maxOpenLong, 0);
+  assert.equal(unlimited.risk.maxOpenShort, 0);
+});
