@@ -13,7 +13,6 @@
   var OPERATIONAL_STORAGE_KEY = 'eq5_engine_operational_state_v1';
   var VERSION = 1;
   var TF = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
-  var PAPER_TEST_UNLIMITED_ENTRIES = true; // Temporary test mode: zero means no Paper-position cap.
   var DEFAULT_CONFIG = {
     version: VERSION,
     updatedAt: 0,
@@ -30,7 +29,8 @@
       beTriggerRoePct: 8,
       partialTakePct: 25,
       partialTriggerRoePct: 20,
-      maxOpenPositions: 0,
+      allowUnlimitedPaperEntries: false,
+      maxOpenPositions: 6,
       cooldownMin: 45,
       maxDailyDdPct: 1.5
     },
@@ -128,7 +128,10 @@
     c.risk.beTriggerRoePct = numberIn(c.risk.beTriggerRoePct, 8, 0, 500);
     c.risk.partialTakePct = numberIn(c.risk.partialTakePct, 25, 0, 100);
     c.risk.partialTriggerRoePct = numberIn(c.risk.partialTriggerRoePct, 20, 0, 1000);
-    c.risk.maxOpenPositions = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.round(numberIn(c.risk.maxOpenPositions, 6, 1, 50));
+    c.risk.allowUnlimitedPaperEntries = c.risk.allowUnlimitedPaperEntries === true;
+    var requestedMaxOpen = Number(c.risk.maxOpenPositions);
+    c.risk.maxOpenPositions = c.risk.allowUnlimitedPaperEntries ? 0
+      : Math.round(numberIn(Number.isFinite(requestedMaxOpen) && requestedMaxOpen > 0 ? requestedMaxOpen : 6, 6, 1, 50));
     c.risk.cooldownMin = numberIn(c.risk.cooldownMin, 45, 0, 1440);
     c.risk.maxDailyDdPct = numberIn(c.risk.maxDailyDdPct, 1.5, 0.25, 50);
 
@@ -194,6 +197,7 @@
       partialTakePct: source.partialTakePct,
       partialTriggerRoePct: source.partialTriggerRoePct,
       maxOpenPositions: source.maxOpenPositions,
+      allowUnlimitedPaperEntries: source.allowUnlimitedPaperEntries,
       cooldownMin: source.cooldownMin,
       maxDailyDdPct: source.maxDailyDdPct
     });
@@ -282,6 +286,7 @@
       partialTakePct: c.risk.partialTakePct,
       partialTriggerRoePct: c.risk.partialTriggerRoePct,
       maxOpenPositions: c.risk.maxOpenPositions,
+      allowUnlimitedPaperEntries: c.risk.allowUnlimitedPaperEntries,
       cooldownMin: c.risk.cooldownMin,
       maxDailyDdPct: c.risk.maxDailyDdPct,
       mtfEnabled: c.mtf.enabled,
