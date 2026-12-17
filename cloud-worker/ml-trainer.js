@@ -484,7 +484,7 @@ function calcMedian(arr) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
+function mineCausalSamplesForTf(sym, tf, c, btcC, _easSnap, curation) {
   if (!Array.isArray(c) || c.length < 90 || NO_SURF_SYMBOLS.has(sym)) return [];
 
   const closes = c.map((x) => x.close);
@@ -518,10 +518,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
     al = i <= 14 ? (al * (i - 1) + l) / i : (al * 13 + l) / 14;
     rsi[i] = 100 - 100 / (1 + (al === 0 ? 100 : ag / al));
   }
-
-  const easOiTr = Number(easSnap?.['oi_trend:5m'] ?? easSnap?.['oi_trend:4h'] ?? 0);
-  const easLsrTr = Number(easSnap?.['lsr_trend:5m'] ?? easSnap?.['lsr_trend:4h'] ?? 0);
-  const easLsrVal = Number(easSnap?.['lsr:5m'] ?? 1.35);
 
   const samples = [];
   let cooldownUntil = 24;
@@ -566,7 +562,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
 
     const expUsd = ((e9[i] - e21[i]) / Math.max(1e-9, e21[i])) * 1000;
     const expBtc = sym === 'BTCUSDT' ? expUsd : ((rf[i] - rs[i]) / Math.max(1e-9, rs[i])) * 1000;
-    const isTail = i >= c.length - H - 12;
 
     const upperWick = (cur.high - Math.max(cur.open, cur.close)) / span;
     const lowerWick = (Math.min(cur.open, cur.close) - cur.low) / span;
@@ -609,9 +604,10 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       tpsJump >= 1.20 &&
       (rawDistBase >= 1.85 || rsi[i] >= 67 || (upperWick >= 0.40 && rawDistBase >= 1.35));
 
+    // Historical samples may use only candle-aligned features. The current Firebase
+    // snapshot is not timestamp-aligned with old candles and must not leak into training.
     const isFallingKnife =
-      (e9[i] < e21[i] * 0.994 && e21[i] < e50[i] * 0.992 && expBtc < -3.0 && !sweepUp) ||
-      (isTail && easSnap && easLsrVal >= 1.95 && easOiTr <= 0 && expBtc <= 0);
+      e9[i] < e21[i] * 0.994 && e21[i] < e50[i] * 0.992 && expBtc < -3.0 && !sweepUp;
 
     const isRootCandidate = !isFallingKnife && rsi[i] < 76 && (e1WaveStart || e2Pullback || e3NewOpp || hftWake);
     if (!isRootCandidate && !retailTrapProbe) continue;
@@ -620,8 +616,8 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       ? 'RETAIL_TRAP_PROBE'
       : (e3NewOpp ? 'E3_NEW_OPPORTUNITY' : (e2Pullback ? 'E2_PULLBACK' : 'E1_WAVE_START'));
 
-    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.15 && cvdPct >= 1.2);
-    const lsrBull = isTail && easSnap ? (easLsrTr < 0 || easLsrVal <= 1.15) : (cvdPct >= 1.2 && rsi[i] <= 68);
+    const oiBull = volRatio >= 1.15 && cvdPct >= 1.2;
+    const lsrBull = cvdPct >= 1.2 && rsi[i] <= 68;
 
     const structBaseLow = (e2Pullback || e3NewOpp) ? Math.max(boxL, Math.min(shelfL6, e21[i])) : boxL;
     const distBaseAtr = Math.max(0, (cur.close - structBaseLow) / at);
