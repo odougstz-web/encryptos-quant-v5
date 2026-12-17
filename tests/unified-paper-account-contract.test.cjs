@@ -445,3 +445,45 @@ test('server-side strategy loop remains independent of the browser and chained b
   assert.ok(watchdog.includes("cron: '7,22,37,52 * * * *'"));
   assert.ok(watchdog.includes('cloud-worker/actions-24x7-watchdog.js'));
 });
+
+
+test('normalized journal derives spot net return for Terminal USD trades and ROE-only Cloud trades', () => {
+  const { api, state, cloudClosedTrades } = buildUnifiedAccount();
+  state.journal.push({
+    id: 'TERMINAL-NET-PCT-1',
+    source: 'PAPER_TERMINAL',
+    symbol: 'ADAUSDT',
+    side: 'LONG',
+    entry: 1,
+    exitPrice: 1.01,
+    qty: 200,
+    notionalInitial: 200,
+    leverage: 10,
+    grossUsd: 2.5,
+    feesUsd: 0.5,
+    netUsd: 2,
+    roePct: 40,
+    reason: 'TAKE PROFIT',
+    openedAt: Date.now() - 3600000,
+    closedAt: new Date().toISOString()
+  });
+  cloudClosedTrades.push({
+    id: 'CLOUD-ROE-ONLY-NET-PCT-1',
+    symbol: 'LINKUSDT',
+    side: 'SHORT',
+    leverage: 10,
+    roePct: 30,
+    netUsd: null,
+    netPct: null,
+    mfePct: 4,
+    closedAt: Date.now()
+  });
+
+  const rows = api.getUnifiedPaperAccountSnapshot().closedTrades;
+  const terminal = rows.find((trade) => trade.id === 'TERMINAL-NET-PCT-1');
+  const cloud = rows.find((trade) => trade.id === 'CLOUD-ROE-ONLY-NET-PCT-1');
+
+  assert.equal(terminal.netPct, 1, 'recorded USD net / initial notional takes precedence over inconsistent ROE');
+  assert.equal(cloud.netUsd, null, 'ROE-only Cloud history must remain USD-unknown');
+  assert.equal(cloud.netPct, 3, 'ROE-only Cloud history may be normalized to spot return using leverage');
+});

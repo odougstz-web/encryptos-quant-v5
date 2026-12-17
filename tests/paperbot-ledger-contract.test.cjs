@@ -145,3 +145,39 @@ test('Paper CSV exports retain realized partial detail and expose reconciliation
   assert.match(unified, /raw\.some\(function \(value\) \{ return value === null \|\| value === undefined \|\| value === ''; \}\)/);
   assert.match(unified, /values\[2\] - \(values\[0\] - values\[1\]\)/);
 });
+
+
+test('exit capture compares net spot return with MFE across Cloud and local ledgers without USD mixing', () => {
+  const source = read('js/ui/backtest-telegram-paper.js');
+  const sandbox = {
+    localStorage: { getItem() { return null; }, setItem() {} },
+    getUnifiedPaperAccountSnapshot() {
+      return {
+        closedTrades: [
+          { source: 'PAPER_RADAR', strategyKey: 'E1', netUsd: 5, netPct: 2, mfePct: 4 },
+          { source: 'PAPER_CLOUD', strategyKey: 'E2', netUsd: null, netPct: 1.5, mfePct: 3 },
+          { source: 'PAPER_TERMINAL', strategyKey: 'E3', netUsd: -2, netPct: -1, mfePct: 2 },
+          { source: 'PAPER_CLOUD', strategyKey: 'E1', netUsd: null, netPct: 1, mfePct: 0 },
+          { source: 'PAPER_CLOUD', strategyKey: 'E1', netUsd: null, netPct: null, mfePct: 2 }
+        ],
+        openPositions: [],
+        closedCount: 5,
+        totalEquity: 10000,
+        dailyPnl: 0,
+        dailyPnlPct: 0,
+        unrealizedPnl: 0
+      };
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox, { filename: 'js/ui/backtest-telegram-paper.js', timeout: 5000 });
+
+  const stats = sandbox.EncryptosBacktestTelegramPaper.getAccountPerformanceStats();
+  assert.equal(stats.exitCaptureCount, 3);
+  assert.ok(Math.abs(stats.averageMfeCapturePct - (50 / 3)) < 0.000001);
+  assert.ok(Math.abs(stats.averageMfeGivebackPct - (6.5 / 3)) < 0.000001);
+  assert.equal(stats.exitCaptureByStrategy.E1.count, 1);
+  assert.equal(stats.exitCaptureByStrategy.E2.count, 1);
+  assert.equal(stats.exitCaptureByStrategy.E3.count, 1);
+  assert.ok(Math.abs(stats.exitCaptureByStrategy.E3.averageCapturePct - (-50)) < 0.000001);
+});
