@@ -55,8 +55,8 @@ test('Super Panel stamps the decision contract and Paper Bot validates it before
 test('Telegram Cloud consumes only fresh Super Panel Paper Trade decisions for new entries', () => {
   const cloud = read('cloud-worker/telegram-top3-notifier.js');
   assert.match(cloud, /PaperTradeDecisionContract\.validateApproval/);
-  assert.match(cloud, /fbReq\('papertrade_decisions', 'GET'\)/);
-  assert.match(cloud, /status: 'CONSUMED'/);
+  assert.match(cloud, /fbReq\('papertrade_decisions\/pending', 'GET'\)/);
+  assert.match(cloud, /papertrade_decisions\/pending\/\$\{item\.key\}.*DELETE/s);
   assert.match(cloud, /sourcePipeline: 'SUPER_PANEL_PAPER_TRADE'/);
   assert.doesNotMatch(cloud, /const res = await auditCandidateFull\(/);
   assert.match(cloud, /processedPaperDecisionIds/);
