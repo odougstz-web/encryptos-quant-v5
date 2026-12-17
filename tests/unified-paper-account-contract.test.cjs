@@ -257,7 +257,7 @@ test('the detailed Radar account ledger retains risk, target, quantity, PnL, exc
   assert.ok(journalSource.includes('resetDailyCounters'));
   assert.ok(streamSource.includes('pos.maxFavorablePct'));
   assert.ok(streamSource.includes('pos.maxAdversePct'));
-  assert.ok(streamSource.includes("step: 'LIQ1'"));
+  assert.ok(streamSource.includes("realizePartial(pos, 'LIQ1'"));
 });
 
 test('the shared account risk and sizing use the same equity and trade limits', () => {
