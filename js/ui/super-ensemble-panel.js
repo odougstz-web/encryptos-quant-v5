@@ -1088,44 +1088,78 @@
       36 + (candidate.bucket === 'E1_WAVE_START' ? 16 : 0) + (candidate.accum.maxRng >= 3 ? 16 : 0) +
       (releaseNow ? 15 : 0) + (triadPowerConfirmed ? 12 : 0) + (candidate.lsrSqueezeActive ? 6 : 2)
     ), 15, 99);
-    var triggerE1 = Boolean(!candleShieldVeto && triadPowerConfirmed && (candidate.bucket === 'E1_WAVE_START' || candidate.hasSolidCause) && releaseNow && (closedTaker >= 1.04 || liveBar.close > closedBar.close));
+    // E1: primeira ignição na origem da caixa, sem perseguir a perna já estendida.
+    var e1AtOrigin = Boolean(candidate.bucket === 'E1_WAVE_START' && candidate.accum.maxRng >= 3 && distEma29Pct <= 3.6 && effDistBaseAtr <= 2.45);
+    var triggerE1 = Boolean(!candleShieldVeto && candidate.bucket === 'E1_WAVE_START' && e1AtOrigin && triadPowerConfirmed && releaseNow && (closedTaker >= 1.04 || liveBar.close > closedBar.close));
 
-    var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
-    var reloadSignal = Boolean(
-      (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
-      (nearDynamicEmas && (closedBar.close > closedBar.open || liveBar.close > liveBar.open) && curPx >= ema21 * 0.997)
-    );
+    // E2: toque real na zona dinâmica, estrutura preservada e retomada.
+    var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 1.8;
+    var pullbackTouchedZone = Boolean(closedBar.low <= ema29 * 1.012 || closedBar.low <= ema21 * 1.012 || (fClosed && fClosed.wyckoffReaccumSweepLps));
+    var pullbackHeldStructure = Boolean(closedBar.close >= ema21 * 0.997 && (closedBar.low >= ema29 * 0.975 || closedBar.close >= ema21));
+    var reloadSignal = Boolean(pullbackTouchedZone && pullbackHeldStructure && (closedBar.close > closedBar.open || (fClosed && fClosed.wyckoffReaccumSweepLps)) && curPx >= ema21 * 0.997 && effDistBaseAtr <= 2.0);
     var scoreE2 = clamp(Math.round(
       36 + (candidate.bucket === 'E2_PULLBACK' ? 18 : 0) + (nearDynamicEmas ? 15 : 0) +
       (reloadSignal ? 14 : 0) + (triadPowerConfirmed ? 12 : 0) + (plan4h && plan4h.hasHigherLow ? 6 : 0)
     ), 15, 99);
-    var triggerE2 = Boolean(!candleShieldVeto && triadPowerConfirmed && reloadSignal);
+    var triggerE2 = Boolean(!candleShieldVeto && candidate.bucket === 'E2_PULLBACK' && triadPowerConfirmed && reloadSignal);
 
-    var springOr2ndWave = Boolean(
-      anyLtbBroken ||
-      (fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) ||
-      (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) ||
-      (candidate.bucket === 'E3_NEW_OPPORTUNITY' && (releaseNow || lowerWickPct >= 24) && closedBar.close > closedBar.open)
+    // E3: primeira perna concluída, reacumulação HTF, nova caixa e rompimento próprio.
+    var secondLegBaseReady = Boolean(candidate.bucket === 'E3_NEW_OPPORTUNITY' && candidate.hadFirstShot && candidate.accum.hasHtfAccum && candidate.accum.maxRng >= 3 && effDistBaseAtr <= 2.45);
+    var secondLegBreakout = Boolean(
+      (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp || fClosed.boxSweepReclaimUp)) ||
+      (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp || fLive.boxSweepReclaimUp)) ||
+      (anyLtbBroken && releaseNow)
     );
+    var springOr2ndWave = Boolean(secondLegBaseReady && secondLegBreakout);
     var scoreE3 = clamp(Math.round(
       36 + (candidate.bucket === 'E3_NEW_OPPORTUNITY' ? 18 : 0) + (anyLtbBroken ? 22 : 0) +
       (springOr2ndWave ? 14 : 0) + (triadPowerConfirmed ? 12 : 0)
     ), 15, 99);
-    var triggerE3 = Boolean(!candleShieldVeto && triadPowerConfirmed && springOr2ndWave);
+    var triggerE3 = Boolean(!candleShieldVeto && candidate.bucket === 'E3_NEW_OPPORTUNITY' && triadPowerConfirmed && springOr2ndWave);
 
+    var playbookApi = root && root.EncryptosStrategyPlaybook;
+    var playbook = playbookApi && typeof playbookApi.evaluate === 'function'
+      ? playbookApi.evaluate({
+          bucket: candidate.bucket,
+          initialBaseFormed: candidate.accum.maxRng >= 3,
+          nearOrigin: e1AtOrigin,
+          firstImpulseBreakout: releaseNow,
+          firstImpulseDone: candidate.hadFirstShot || candidate.bucket === 'E2_PULLBACK',
+          pullbackTouchedZone: pullbackTouchedZone,
+          pullbackHeldStructure: pullbackHeldStructure,
+          pullbackReclaimed: reloadSignal,
+          secondBaseFormed: candidate.accum.hasHtfAccum,
+          secondBoxFormed: candidate.accum.maxRng >= 3,
+          secondLegBreakout: secondLegBreakout,
+          flowConfirmed: Boolean(candidate.oiEff >= 0.35 && (hftJump >= 1.22 || candidate.maxTl >= 1 || candidate.trMin1 >= 750)),
+          trendConfirmed: Boolean(derivedEb > 0),
+          exhaustionDetected: Boolean(upperWickPct > 44 && liveBar.close < closedBar.close),
+          shieldVeto: Boolean(candleShieldVeto),
+          shieldReason: candleShieldVeto,
+          extended: Boolean(distEma29Pct > 3.6 || effDistBaseAtr > 2.45)
+        })
+      : null;
+    var selectedEngineKey = playbook && playbook.selectedEngine ? playbook.selectedEngine : ((BUCKET_META[candidate.bucket] && BUCKET_META[candidate.bucket].engineKey) || candidate.preEngine);
     var candidatesE = [
       { key: 'E1_BOX_IGNITION', score: scoreE1, triggered: triggerE1 },
       { key: 'E2_RELOAD_INCUBATOR', score: scoreE2, triggered: triggerE2 },
       { key: 'E3_SWEEP_LTB', score: scoreE3, triggered: triggerE3 }
     ];
-    var prefEngineKey = (BUCKET_META[candidate.bucket] && BUCKET_META[candidate.bucket].engineKey) || candidate.preEngine;
-    candidatesE.sort(function (a, b) {
-      if (a.triggered !== b.triggered) return a.triggered ? -1 : 1;
-      if (a.key === prefEngineKey && b.score - a.score <= 6) return -1;
-      if (b.key === prefEngineKey && a.score - b.score <= 6) return 1;
-      return b.score - a.score;
-    });
-    var winner = candidatesE[0], chosenMeta = ENGINE_CATALOG[winner.key];
+    // A classificação da gaveta define o motor; outro motor não pode emprestar gatilho.
+    var winner = candidatesE.find(function (x) { return x.key === selectedEngineKey; }) || candidatesE[0];
+    var playbookReady = playbook ? playbook.ready === true : Boolean(winner.triggered);
+    winner.triggered = playbookReady && winner.triggered;
+    var chosenMeta = ENGINE_CATALOG[winner.key];
+
+    var agentAudit = null;
+    var agentApi = root && root.EncryptosAgentConsensus;
+    if (agentApi && typeof agentApi.evaluateCandle12Agents === 'function') {
+      try {
+        agentAudit = agentApi.evaluateCandle12Agents(candlesTf, closedIdx, btcTf, {
+          isNearLive: true, easSnap: candidate.rawCoin, botCfg: deskStrategyCfg, mlBrain: state.brain16d
+        });
+      } catch (_) { agentAudit = null; }
+    }
 
     var entry = curPx;
     var structStopBase = Math.min(shelfLow6, ema21) - atr * 0.22;
@@ -1177,7 +1211,7 @@
       candleShieldVeto = 'Liquidez: ' + liquidityDecision.reason;
     }
 
-    var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && !candleShieldVeto);
+    var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && playbookReady && !candleShieldVeto);
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
@@ -1189,9 +1223,11 @@
     if (!readyToEnter) {
       reason = candleShieldVeto
         ? ('🛡️ Escudo: ' + candleShieldVeto)
-        : (candidate.armingHint
-          ? ('⏳ ' + candidate.armingHint + (anyLtbBroken ? ' · ↑LTB já rompeu' : ' · Teto $' + fmtPx(boxHigh)))
-          : ('Tridente ativo (' + candidate.accum.label + ') · Aguardando rompimento de $' + fmtPx(boxHigh)));
+        : ((playbook && playbook.reason)
+          ? ('⏳ ' + playbook.reason)
+          : (candidate.armingHint
+            ? ('⏳ ' + candidate.armingHint)
+            : ('Tridente ativo (' + candidate.accum.label + ') · Aguardando rompimento de $' + fmtPx(boxHigh))));
     } else if (winner.key === 'E1_BOX_IGNITION') {
       reason = '🚀 Começo da Onda: ' + candidate.accum.label + ' ➔ HFT ' + candidate.trMin1 + '/m (' + hftJump.toFixed(1) + 'x) + OI ' + fmtSigned(candidate.oiEff, 1);
     } else if (winner.key === 'E2_RELOAD_INCUBATOR') {
@@ -1212,6 +1248,7 @@
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
+      playbook: playbook, agentAudit: agentAudit,
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason,
       liquidityDecision: liquidityDecision, corridorRR: corridorRR,
       plan: {
@@ -1362,6 +1399,7 @@
         readyToEnter: Boolean(auditedItem.readyToEnter), reason: auditedItem.reason || null,
         veto: auditedItem.shieldVeto || null, lenses: Array.isArray(auditedItem.lenses) ? auditedItem.lenses.slice(0, 8) : [],
         scores: auditedItem.scores || null, ensembleScore: auditedItem.ensembleScore ?? null,
+        playbook: auditedItem.playbook || null, agentAudit: auditedItem.agentAudit || null,
         metrics: {
           oiTrend: auditedItem.oiEff ?? null, oi4h: auditedItem.oiTr4h ?? null,
           expBtc5m: auditedItem.eb5 ?? null, lsrTrend5m: auditedItem.lsrTr5 ?? null,
@@ -1466,7 +1504,30 @@
       '.eq-se-top10-pill{min-width:198px;background:#070709;border:1px solid #232329;border-radius:12px;padding:8px 10px;cursor:pointer}' +
       '.eq-se-card5{background:#060608;border:1px solid #26262e;border-radius:15px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;gap:9px}' +
       '.eq-se-card5.is-ready{border-color:rgba(0,255,136,.6);box-shadow:0 0 22px rgba(0,255,136,.09)}' +
-      '.eq-se-ebar{height:5px;border-radius:99px;background:#18181e;overflow:hidden}';
+      '.eq-se-ebar{height:5px;border-radius:99px;background:#18181e;overflow:hidden}' +
+      '.eq-se-stageflow{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}' +
+      '.eq-se-stage{font-size:9px;padding:3px 6px;border-radius:6px;border:1px solid #303742;color:#98a5b2;background:#0b1118}' +
+      '.eq-se-stage.is-done{border-color:rgba(85,214,165,.35);color:#8ce0bf;background:rgba(85,214,165,.08)}' +
+      '.eq-se-evidence{margin-top:7px;border:1px solid #26313b;border-radius:9px;background:#0a1016;overflow:hidden}' +
+      '.eq-se-evidence>summary{padding:7px 9px;font-size:9.5px;color:#aebdca;font-weight:800;cursor:pointer;list-style:none}' +
+      '.eq-se-evidence>summary::-webkit-details-marker{display:none}' +
+      '.eq-se-agentlist{padding:0 9px 8px;display:grid;gap:4px}' +
+      '.eq-se-agentrow{display:grid;grid-template-columns:88px 44px 1fr;gap:6px;align-items:center;font-size:9px;color:#8795a3;padding:4px 0;border-top:1px solid #1d2832}' +
+      '.eq-se-agentrow strong{color:#dce6ee}' +
+      '.eq-se-vote{font-size:8px;font-weight:900;text-align:center;border-radius:5px;padding:2px 3px}' +
+      '.eq-se-vote.is-ok{color:#8ce0bf;background:rgba(85,214,165,.12)}' +
+      '.eq-se-vote.is-warn{color:#f3c77c;background:rgba(243,199,124,.12)}' +
+      '.eq-se-vote.is-veto{color:#ff9aa5;background:rgba(255,100,120,.12)}' +
+      '.eq-se-flowgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}' +
+      '.eq-se-flowcard{border:1px solid #27333e;border-radius:12px;background:#0a1118;padding:10px;min-width:0}' +
+      '.eq-se-flowcard strong{display:block;color:#e5edf4;font-size:11px}' +
+      '.eq-se-flowcard p{font-size:9px;line-height:1.4;color:#81909e;margin-top:4px}' +
+      '.eq-se-flowcard .eq-se-flowcount{font-size:18px;font-weight:900;color:#dce8f0;margin-top:6px}' +
+      '.eq-se-advanced{border:1px solid #26313b;border-radius:11px;background:#0a1016;overflow:hidden}' +
+      '.eq-se-advanced>summary{padding:10px 12px;color:#9aa9b7;font-size:10px;font-weight:800;cursor:pointer;list-style:none}' +
+      '.eq-se-advanced>summary::-webkit-details-marker{display:none}' +
+      '.eq-se-advanced-content{padding:0 10px 10px;display:grid;gap:9px}' +
+      '@media(max-width:640px){.eq-se-flowgrid{grid-template-columns:1fr}.eq-se-agentrow{grid-template-columns:62px 42px 1fr}}';
     document.head.appendChild(st);
   }
 
@@ -1556,6 +1617,24 @@
                       : '<span style="padding:1px 5px;border-radius:5px;background:#141418;border:1px solid #2a2a33;font-size:9px;color:#d4d4d8;">' + esc(l) + '</span>';
                   }).join('')
                 : '';
+              var strategyKey = it.playbook && it.playbook.selectedKey;
+              var strategyState = strategyKey && it.playbook.byStrategy ? it.playbook.byStrategy[strategyKey] : null;
+              var stageProgressHtml = strategyState
+                ? Object.keys(strategyState).filter(function (k) { return k !== 'ready'; }).map(function (k) {
+                    var done = strategyState[k] === true;
+                    return '<span class="eq-se-stage' + (done ? ' is-done' : '') + '">' + (done ? '✓ ' : '○ ') + esc(k) + '</span>';
+                  }).join('')
+                : '';
+              var agentRowsHtml = it.agentAudit && Array.isArray(it.agentAudit.agents)
+                ? it.agentAudit.agents.map(function (a) {
+                    var vote = String(a.vote || 'WARN').toUpperCase();
+                    var cls = vote === 'OK' ? 'is-ok' : (vote === 'VETO' ? 'is-veto' : 'is-warn');
+                    return '<div class="eq-se-agentrow"><strong>' + esc(a.id) + ' · ' + esc(a.name) + '</strong><span class="eq-se-vote ' + cls + '">' + esc(vote) + '</span><span>' + esc(a.detail || '') + '</span></div>';
+                  }).join('')
+                : '<div class="eq-se-agentrow">Evidência A1–A12 indisponível neste candle.</div>';
+              var agentSummary = it.agentAudit
+                ? (it.agentAudit.okCount || 0) + ' OK · ' + (it.agentAudit.warnCount || 0) + ' atenção · ' + (it.agentAudit.vetoCount || 0) + ' veto'
+                : 'Sem auditoria';
 
               return '<div class="eq-se-card5' + (it.readyToEnter ? ' is-ready' : '') + '">' +
                 '<div>' +
@@ -1583,6 +1662,8 @@
                     '</div>' +
                   '</div>' +
                   '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">' + lensTags + '</div>' +
+                  (stageProgressHtml ? '<div class="eq-se-stageflow">' + stageProgressHtml + '</div>' : '') +
+                  '<details class="eq-se-evidence"><summary>🧬 12 agentes · ' + esc(agentSummary) + '</summary><div class="eq-se-agentlist">' + agentRowsHtml + '</div></details>' +
                   '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;margin-top:7px;padding:7px 9px;border-radius:10px;background:#0a0a0d;border:1px solid #1f1f26;font-size:10px;color:#a1a1aa;">' +
                     '<div>Ent: <strong style="color:#fff;">$' + fmtPx(p.entry) + '</strong></div>' +
                     '<div>Stop: <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong> <span style="font-size:9px;">(-' + (p.stopPct || '--') + '%)</span></div>' +
@@ -1606,12 +1687,23 @@
                 '</div></div>';
             }).join('') + '</div>');
 
+    var strategyFlowHtml = [
+      { key: 'E1_WAVE_START', icon: '🚀', name: 'E1 · Ignição', detail: 'Caixa inicial + rompimento na origem.' },
+      { key: 'E2_PULLBACK', icon: '🔄', name: 'E2 · Reload', detail: 'Impulso + recuo + retomada da estrutura.' },
+      { key: 'E3_NEW_OPPORTUNITY', icon: '🎯', name: 'E3 · Segunda perna', detail: 'Primeiro impulso + nova caixa + rompimento.' }
+    ].map(function (s) {
+      var poolCount = (bc[s.key] || 0);
+      var ready = state.top5Audited.filter(function (x) { return x.bucket === s.key && x.readyToEnter; }).length;
+      var waiting = state.top5Audited.filter(function (x) { return x.bucket === s.key && !x.readyToEnter; }).length;
+      return '<div class="eq-se-flowcard"><strong>' + s.icon + ' ' + s.name + '</strong><p>' + s.detail + '</p><div class="eq-se-flowcount">' + poolCount + '</div><p>' + ready + ' confirmadas · ' + waiting + ' aguardando</p></div>';
+    }).join('');
+
     host.innerHTML =
       '<div class="eq-se-shell space-y-3 mb-3.5" style="' + (state.onlyBinanceAlpha ? 'border-color:rgba(249,115,22,.45);' : '') + '">' +
         '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid #232329;">' +
           '<div>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-              '<strong style="font-size:13.5px;color:#fff;">⚡ SUPER PAINEL v1.4 — 3 GAVETAS (COMEÇO DA ONDA · PULLBACK · NOVA OPORTUNIDADE)</strong>' +
+              '<strong style="font-size:13.5px;color:#fff;">⚡ CENTRAL DE ESTRATÉGIAS · E1 / E2 / E3</strong>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (rg.inAnyReset ? 'badge-bad' : 'badge-great') + '">' + esc(rg.label) + '</span>' +
             '</div>' +
             '<div style="font-size:10.5px;color:#8a8a95;margin-top:2px;">' +
@@ -1635,6 +1727,7 @@
         '<div style="display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px;" class="clean-scroll">' +
           bucketTabsHtml +
         '</div>' +
+        '<section aria-label="Fluxo das estratégias"><div class="eq-se-flowgrid">' + strategyFlowHtml + '</div></section>' +
 
         '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">' +
           '<div style="display:flex;align-items:center;gap:5px;overflow-x:auto;padding-bottom:2px;" class="clean-scroll">' +
@@ -1646,7 +1739,7 @@
             '<button type="button" id="eq-se-peek-m5" class="eq-se-btn" style="height:25px;font-size:9.8px;">🗂️ Curadoria C1–C3</button>' +
           '</div>' +
         '</div>' +
-        '<div>' +
+        '<details class="eq-se-advanced"><summary>Ver radar completo · Top 10 e moedas em preparação</summary><div class="eq-se-advanced-content">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:10.5px;">' +
             '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ GATILHO ACESO + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
             '<span style="color:#71717a;font-size:9.5px;">Pass-Through F1 Copy + HFT 1D</span>' +

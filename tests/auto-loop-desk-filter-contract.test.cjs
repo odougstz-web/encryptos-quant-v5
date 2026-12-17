@@ -81,9 +81,11 @@ test('Super Panel uses the shared technical pack for multi-timeframe LTB and Med
   assert.ok(source.includes('aboveMedian20: auditedItem.aboveMedian20 === true'));
 });
 
-test('main terminal cache-busts the updated Super Panel module', () => {
+test('main terminal loads the canonical strategy playbook before the updated Super Panel', () => {
   const source = read('js/ui/index-bootstrap.js');
-  assert.ok(source.includes('./js/ui/super-ensemble-panel.js?v=1.0.2'));
+  assert.ok(source.includes('./js/strategy/strategy-playbook.js?v=1.0.0'));
+  assert.ok(source.includes('./js/ui/super-ensemble-panel.js?v=1.5.0'));
+  assert.ok(source.includes('playbookScript.onload = loadPanel'));
 });
 
 test('main terminal loads the shared technical pack before the AutoLoop controller', () => {
