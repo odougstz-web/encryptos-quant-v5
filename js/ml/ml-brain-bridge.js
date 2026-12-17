@@ -1,5 +1,5 @@
 /**
- * PONTE REAL DO CÉREBRO ML 16D — js/ml/ml-brain-bridge.js (v2.1.1)
+ * PONTE REAL DO CÉREBRO ML 16D — js/ml/ml-brain-bridge.js (v2.2.0)
  * Zero Build Step | 100% Completo e Sem Cortes | Aplica Pesos SGD 16D (Supabase/Firebase) no Motor
  */
 (function (root, factory) {
@@ -209,6 +209,42 @@
     }
   }
 
+  function renderMegaBrainDetails(brain) {
+    const strategies = ['E1', 'E2', 'E3'];
+    const oos = brain?.agentConfluence?.oos?.strategies || {};
+    const cards = strategies.map((key) => {
+      const model = brain?.modelsByStrategy?.[key] || {};
+      const evidence = oos[key] || {};
+      const agents = Object.entries(evidence.agents || {}).sort((a, b) => {
+        const count = (x) => Object.values(x.byVote || {}).reduce((n, v) => n + (Number(v.count) || 0), 0);
+        return count(b[1]) - count(a[1]);
+      });
+      const agentRows = agents.map(([id, item]) => {
+        const cells = ['OK', 'WARN', 'VETO'].map((vote) => {
+          const s = item.byVote?.[vote] || {};
+          return `${vote} ${s.count || 0}/${s.winRatePct === null || s.winRatePct === undefined ? '--' : `${s.winRatePct}%`}`;
+        }).join(' · ');
+        return `<div style="font-size:9px;color:#a1a1aa;padding:3px 0;border-top:1px solid #22252d;"><strong style="color:#e4e4e7;">${id}</strong> ${cells} · indisponível ${item.unavailable || 0}</div>`;
+      }).join('');
+      const head = model.winModel || {};
+      return `
+        <div style="background:#090c10;border:1px solid #27303b;border-radius:10px;padding:8px;margin-top:7px;">
+          <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+            <strong style="color:#e9d5ff;">${key}</strong>
+            <strong style="color:${model.isDedicated ? '#00d992' : '#f5b700'};">${model.isDedicated ? 'ESPECIALISTA' : 'FALLBACK GLOBAL'}</strong>
+          </div>
+          <div style="color:#a1a1aa;font-size:9.5px;margin-top:3px;">Pos ${model.posSamples ?? 0} · Neg ${model.negSamples ?? 0} · OOS ${head.mlOosWinRatePct ?? '--'}% · ${evidence.sampleCount || 0} amostras de auditoria OOS</div>
+          ${agentRows || '<div style="font-size:9px;color:#71717a;margin-top:5px;">Sem evidência A1–A12 suficiente neste OOS.</div>'}
+        </div>`;
+    }).join('');
+    return `
+      <div style="margin-top:10px;">
+        <strong style="color:#e9d5ff;">🧠 Mega Brain · especialistas e confluências OOS</strong>
+        <div style="font-size:9.5px;color:#a1a1aa;margin-top:3px;">Os votos A1–A12 são métricas de auditoria; ainda não são um novo veto/boost operacional.</div>
+        ${cards}
+      </div>`;
+  }
+
   function openAuditModal() {
     if (typeof document === 'undefined') return;
     let m = document.getElementById('eq-real-ml-modal');
@@ -221,7 +257,7 @@
     }
     const b = state.brain;
     m.innerHTML = `
-      <div style="width:100%;max-width:460px;background:#11161d;border:1px solid #c084fc;border-radius:16px;padding:15px;color:#edf2f7;font-size:11.5px;">
+      <div style="width:100%;max-width:520px;max-height:86vh;overflow:auto;background:#11161d;border:1px solid #c084fc;border-radius:16px;padding:15px;color:#edf2f7;font-size:11.5px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
           <strong style="color:#e9d5ff;">🧠 Auditoria do Cérebro ML Real 16D</strong>
           <button id="eq-rml-close" type="button" style="background:#171e28;color:#fff;border:0;border-radius:8px;padding:4px 9px;">✕</button>
@@ -234,6 +270,7 @@
             <div>⚙️ Motor Acoplado: <strong style="color:#00d992;">${state.hooked ? 'SIM (Veto ≤42% / Boost ≥65%)' : 'Aguardando Engine'}</strong></div>
             <div style="margin-top:6px;color:#f5b700;">🏆 Top Pesos Aprendidos: ${(b.topDrivers || []).slice(0, 3).map((d) => `${d.name} (${d.weightWin > 0 ? '+' : ''}${d.weightWin})`).join(' · ')}</div>
           </div>
+          ${renderMegaBrainDetails(b)}
         ` : `
           <div style="background:#090c10;border:1px solid #202938;border-radius:12px;padding:12px;color:#7c8b9e;">
             Nenhum modelo treinado recebido ainda. Conecte o botão <strong>🗄️ Supabase</strong> ao lado e toque em <strong>🧠 Treinar IA Supabase</strong>!
