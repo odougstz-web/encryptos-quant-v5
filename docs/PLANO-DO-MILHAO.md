@@ -1,7 +1,7 @@
 # Plano do Milhão — roteiro técnico e de validação
 
-**Versão:** 1.0  
-**Data de referência:** 17/12/2026 (atualizado após o ciclo #104/#105)  
+**Versão:** 1.1  
+**Data de referência:** 17/12/2026 (atualizado após os PRs #88–#90)  
 **Escopo:** Encryptos Quant V5, Paper Bot, Telegram Cloud, Super Painel/Desk, E1/E2/E3, ledger e ML 16D.
 
 > Este documento é um plano de engenharia, validação e gestão de risco. Não é promessa de retorno, projeção de lucro ou autorização para operar capital real. O objetivo patrimonial de 1.000.000 ainda precisa ter moeda, capital inicial, aportes, horizonte e limite de perda definidos. Nenhum retorno mensal é presumido.
@@ -22,7 +22,7 @@ Não misturar as camadas. O Cloud pode apresentar ROE sem um PnL em USD verific�
 
 ## 2. Estado técnico confirmado em 17/12/2026
 
-A revisão atual da `main` é `019c7d2e868f4d4ed97259920ac231cfb61ec2c6`.
+A revisão atual da `main` é `d9a114e760f42f058dd8f70c74e5c2376e49d8b4` (17/12/2026 às 22:13 UTC).
 
 | Entrega | Estado confirmado |
 |---|---|
@@ -30,13 +30,38 @@ A revisão atual da `main` é `019c7d2e868f4d4ed97259920ac231cfb61ec2c6`.
 | Timeout de 12 s nas chamadas Firebase do painel e recuperação do lock de sincronização (PR #82) | Integrada |
 | Teste de requisição Firebase pendurada incluído no Smoke Check (PR #83) | Integrada |
 | Curadoria ML exige preço real, timestamp, métricas e vetor 16D válidos; aprovações legadas inválidas são ignoradas (PR #84) | Integrada |
-| Smoke Check, Desk UI Contract e Pages da revisão atual | Aprovados na última consulta |
+| Smoke Check #505 e Pages #439 na `main` `d9a114e7` | Aprovados após o merge do PR #90 |
+| Proteção ML contra Vec16 derivado de WIN/MEGA, metadados Cloud sintéticos e snapshot atual em candles históricos (PR #88) | Integrada; CI aprovada |
+| Quarentena de amostras Cloud `TG_*` persistidas sem proveniência de vetor na entrada e bypass de aprovação antiga (PR #89) | Integrada; CI aprovada; dados brutos não apagados |
+| Snapshot de quantidade/notional/margem/perda planejados no histórico Cloud, marcado `SIMULATED_PLAN_ONLY` (PR #90) | Integrado; CI aprovada; não representa fill nem PnL realizado em USD |
 | Cloud Collector run #104 | Concluiu com sucesso em 17/12/2026 às 21:30 UTC; SHA do turno `7d576062...` |
-| Cloud Collector run #105 | Iniciado automaticamente às 21:29:58 UTC; estava `in_progress` no SHA `019c7d2e...` (última revisão de código; o commit posterior `34dcb196` só acrescentou documentação) |
-| Persistência Firebase do fechamento específico INITUSDT do print | Ainda não verificada diretamente |
+| Cloud Collector run #105 | Run `50162171040`, iniciado às 21:29:58 UTC; permanece `in_progress` na consulta de 22:14 UTC, no job original único; o workflow prevê turno de 236 minutos e auto-chain ao final |
+| Persistência Firebase do fechamento específico INITUSDT do print | Ainda não verificada diretamente; não há conector de leitura do Firebase disponível nesta auditoria |
 | Validação estatística fora da amostra do conjunto completo E1/E2/E3 e SHORT | Pendente |
 
 **Importante:** CI verde prova que os contratos de software passaram; não prova que Firebase, Telegram, eAssets e a conta Paper estejam sincronizando corretamente em produção.
+
+### 2.1 Correções de integridade posteriores (PRs #88–#90)
+
+**PR #88 — integridade temporal e proveniência do ML**
+- O treinador não reconstrói Vec16 a partir de rótulos/resultado de trade fechado (por exemplo, `WIN` ou `MEGA`).
+- O histórico Cloud bruto só alimenta treinamento quando tem vetor 16D existente e metadados reais: ID, ativo, entrada positiva, timestamp de entrada, timeframe aceito, ROE/MFE/MAE/Net numéricos.
+- Removidos placeholders de preço `1`, horário atual, timeframe genérico e estimativas de MFE/Net derivadas de ROE.
+- A mineração de candles históricos não usa mais o snapshot atual do Firebase para classificar candles passados; os recursos do candle são alinhados ao próprio histórico.
+- O fechamento Cloud preserva o timeframe usado na entrada.
+
+**PR #89 — isolamento de amostras persistidas antigas**
+- Registros Cloud antigos com ID `TG_<ATIVO>_<TIMESTAMP>` já armazenados em datasets compactados/Supabase são excluídos do treinamento quando não há prova da origem do Vec16 na entrada.
+- Curadorias manuais antigas desses IDs não podem contornar os gates de qualidade.
+- Os registros não são apagados do banco; são ignorados no caminho de treino até que exista reconstrução verificável a partir do histórico bruto.
+
+**PR #90 — dimensão planejada do Cloud**
+- O histórico Cloud passa a preservar quantidade, notional, margem, perda máxima planejada no stop, preço de referência da entrada/stop e alavancagem do plano adaptativo, quando o plano usa stop estrutural e os valores são válidos.
+- O status é `SIMULATED_PLAN_ONLY`. São dados de dimensionamento do plano, não fills, não execução de exchange e não lucro líquido realizado.
+- Não foi criado `netUsd`; Cloud continua percentual/ROE-only até existir quantidade efetivamente executada e contabilidade de custos verificável.
+- Modos de stop diferentes do estrutural não recebem um snapshot de sizing potencialmente incompatível.
+
+**Verificação após integração:** Smoke Check #505 e Pages #439 passaram na revisão `d9a114e7`. Isso é evidência de CI/build, não de comportamento de runtime em Firebase/Telegram.
 
 ## 3. Integridade dos dados — primeiro bloqueio de qualidade
 
@@ -65,7 +90,7 @@ A auditoria consolidada do ledger de testes encontrou 141 eventos E3 Cloud; 80 e
 
 **Contexto temporal:** essa amostra reflete o comportamento anterior ao commit `154349d6` (17/12/2026, 20:58 UTC). Esse commit adicionou o mapa persistido de cooldown por símbolo como segunda trava de reentrada na auditoria Cloud, alimentou o voto A10 com o resultado combinado e manteve a exceção de 5 minutos para BE second-chance e reversão de trap oposta confirmada. A quarentena padrão configurada é de 45 minutos; o valor efetivo pode ser ajustado pela Desk.
 
-O Smoke Check mais recente (`50162524773`, SHA `c2ca83dc`) executou a etapa **Validar quarentena de reentrada por ativo no Cloud** com sucesso. Portanto, os 70/90 e 13/21 são baseline pré-correção, não evidência de que o código atual continua reentrando dessa forma. **A correção está no código e na CI; a eficácia em runtime ainda depende de uma nova amostra pós-correção.**
+O Smoke Check #505 (`50170346603`, SHA `d9a114e7`) executou com sucesso as etapas de quarentena de reentrada e integridade da curadoria ML 16D. O resultado confirma os contratos testados no código, mas não comprova a taxa real de reentrada após a correção; isso exige amostra pós-patch em runtime. Portanto, os 70/90 e 13/21 são baseline pré-correção, não evidência de que o código atual continua reentrando dessa forma. **A correção está no código e na CI; a eficácia em runtime ainda depende de uma nova amostra pós-correção.**
 
 ## 4. Fases e critérios de saída
 
@@ -212,12 +237,13 @@ Enquanto algum critério estiver pendente, a decisão padrão é continuar em Pa
 
 ## 8. Pendências de execução para a próxima auditoria
 
-1. Confirmar a conclusão do Collector #105 e verificar o próximo auto-chain; a conclusão de #104 e o início automático de #105 já foram observados.
+1. Acompanhar a conclusão do Collector #105 (run `50162171040`) e o auto-chain seguinte. Na consulta de 17/12/2026 às 22:14 UTC, o job original ainda estava `in_progress`; não cancelar nem disparar um segundo Collector.
 2. Consultar os registros Firebase de `telegram_cloud_state` e reconciliar INITUSDT (fechamento Mega-Surf) entre `watching` e `history`.
 3. Reconciliar a saída AEROUSDT do Paper Radar com o ledger local e confirmar Gross/Fees/Net.
 4. Coletar histórico fechado Paper/Cloud limpo suficiente para a Fase C; a planilha de sinais antiga não substitui esse ledger. Separar os resultados posteriores ao cooldown `154349d6` e comparar a taxa de reentrada pós-stop/Killzone com o baseline anterior.
-5. Produzir o primeiro relatório walk-forward E1/E2/E3, LONG/SHORT, com custos e intervalos de confiança.
-6. Só então preencher o modelo patrimonial com os dados financeiros definidos pelo titular.
+5. Auditar separadamente o rótulo do ML online `MEGA_WIN`: hoje o caminho de treinamento aceita `MFE >= 5%` mesmo quando o ROE final é negativo e incrementa `wins/megaWins`. Pode representar alvo de oportunidade/captura, não vitória realizada; definir e documentar explicitamente os dois objetivos antes de alterar a lógica ou usar esses contadores como win rate financeiro.
+6. Produzir o primeiro relatório walk-forward E1/E2/E3, LONG/SHORT, com custos e intervalos de confiança.
+7. Só então preencher o modelo patrimonial com os dados financeiros definidos pelo titular.
 
 ---
 **Regra final:** o objetivo de um milhão é uma meta patrimonial; o robô é uma ferramenta sob validação. Proteger o capital e preservar dados verdadeiros são pré-requisitos, não obstáculos ao plano.
