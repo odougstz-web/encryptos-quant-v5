@@ -59,6 +59,14 @@ Consequências:
 
 A PR #84 implementa a proteção no fluxo de curadoria e treino; ela não corrige retrospectivamente campos ausentes nos arquivos originais nem transforma os 103 registros forenses em operações executáveis.
 
+### Evidência de reentrada rápida — baseline anterior à correção
+
+A auditoria consolidada do ledger de testes encontrou 141 eventos E3 Cloud; 80 eram tentativas em BARDUSDT e as 80 terminaram em STOP ESTRUTURAL INICIAL. Também identificou 70 novas entradas em até 3 segundos após 90 stops estruturais e 13 em até 3 segundos após 21 encerramentos Killzone. A duração mediana das operações E3 Cloud nessa amostra era 24,84 segundos, com MFE mediano de 0,34% Spot e MAE mediano de 2,74% Spot.
+
+**Contexto temporal:** essa amostra reflete o comportamento anterior ao commit `154349d6` (17/12/2026, 20:58 UTC). Esse commit adicionou o mapa persistido de cooldown por símbolo como segunda trava de reentrada na auditoria Cloud, alimentou o voto A10 com o resultado combinado e manteve a exceção de 5 minutos para BE second-chance e reversão de trap oposta confirmada. A quarentena padrão configurada é de 45 minutos; o valor efetivo pode ser ajustado pela Desk.
+
+O Smoke Check mais recente (`50162524773`, SHA `c2ca83dc`) executou a etapa **Validar quarentena de reentrada por ativo no Cloud** com sucesso. Portanto, os 70/90 e 13/21 são baseline pré-correção, não evidência de que o código atual continua reentrando dessa forma. **A correção está no código e na CI; a eficácia em runtime ainda depende de uma nova amostra pós-correção.**
+
 ## 4. Fases e critérios de saída
 
 ### Fase A — estabilidade operacional 24/7
@@ -73,6 +81,7 @@ Critérios:
 - Falhas Telegram/Firebase não geram confirmação fictícia de gravação.
 - Uma operação encerrada sai de `watching`, entra uma única vez em `history` e aparece em Últimos Fechados.
 - Fechamento duplicado, retry de worker ou timeout não duplica PnL nem histórico.
+- A quarentena Cloud por ativo é aplicada antes de autorizar uma nova entrada E1/E2/E3; a nova amostra pós-`154349d6` deve ser auditada para confirmar redução de reentradas quase imediatas sem bloquear reversões opostas realmente confirmadas.
 
 **Teste de reconciliação obrigatório:** para cada trade Cloud, comparar `id`, símbolo, lado, entrada, saída, motivo e timestamps entre evento/Telegram, `telegram_cloud_state.watching` e `telegram_cloud_state.history`. Fazer o mesmo para os ledgers locais, sem misturar origens. O encerramento INITUSDT mostrado em 17/12 precisa ser um caso dessa reconciliação.
 
@@ -206,7 +215,7 @@ Enquanto algum critério estiver pendente, a decisão padrão é continuar em Pa
 1. Confirmar a conclusão do Collector #105 e verificar o próximo auto-chain; a conclusão de #104 e o início automático de #105 já foram observados.
 2. Consultar os registros Firebase de `telegram_cloud_state` e reconciliar INITUSDT (fechamento Mega-Surf) entre `watching` e `history`.
 3. Reconciliar a saída AEROUSDT do Paper Radar com o ledger local e confirmar Gross/Fees/Net.
-4. Coletar histórico fechado Paper/Cloud limpo suficiente para a Fase C; a planilha de sinais antiga não substitui esse ledger.
+4. Coletar histórico fechado Paper/Cloud limpo suficiente para a Fase C; a planilha de sinais antiga não substitui esse ledger. Separar os resultados posteriores ao cooldown `154349d6` e comparar a taxa de reentrada pós-stop/Killzone com o baseline anterior.
 5. Produzir o primeiro relatório walk-forward E1/E2/E3, LONG/SHORT, com custos e intervalos de confiança.
 6. Só então preencher o modelo patrimonial com os dados financeiros definidos pelo titular.
 
