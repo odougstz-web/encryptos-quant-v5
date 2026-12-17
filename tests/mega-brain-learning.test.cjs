@@ -84,3 +84,75 @@ test('páginas carregam o mesmo consenso antes do Master Audit', () => {
     assert.match(html, /ml-brain-bridge\.js\?v=5\.0\.2/);
   }
 });
+
+test('especialistas nunca inferem E1 a partir do vetor 16D sem proveniência', () => {
+  const vectorOnly = { vec16: new Array(16).fill(0.8) };
+  assert.equal(trainer.classifyStrategyBucketFromSample(vectorOnly), null);
+  assert.equal(trainer.classifyStrategyBucketFromSample({
+    vec16: new Array(16).fill(0.8),
+    bucket: 'E2_PULLBACK'
+  }), 'E2');
+  assert.equal(trainer.classifyStrategyBucketFromSample({
+    vec16: new Array(16).fill(0.8),
+    agentAudit: { triggerType: 'E3_SWEEP_RECLAIM' }
+  }), 'E3');
+});
+
+test('especialista E1 não toma perdas de E2/E3 nem de estratégia desconhecida', () => {
+  const rows = [];
+  for (let i = 0; i < 16; i++) {
+    rows.push({
+      id: 'E1_WIN_' + i,
+      strategyKey: 'E1',
+      y_win: 1,
+      y_mega: 0,
+      candle_time: 1700000000 + i * 3600,
+      vec16: new Array(16).fill(0.5),
+      sampleWeight: 1
+    });
+  }
+  for (let i = 0; i < 40; i++) {
+    rows.push({
+      id: 'E2_LOSS_' + i,
+      strategyKey: 'E2',
+      y_win: 0,
+      y_mega: 0,
+      candle_time: 1800000000 + i * 3600,
+      vec16: new Array(16).fill(-0.5),
+      sampleWeight: 1
+    });
+    rows.push({
+      id: 'UNKNOWN_LOSS_' + i,
+      strategyKey: null,
+      y_win: 0,
+      y_mega: 0,
+      candle_time: 1900000000 + i * 3600,
+      vec16: new Array(16).fill(-0.5),
+      sampleWeight: 1
+    });
+  }
+  const fallback = { weights: new Array(16).fill(0), bias: 0, source: 'GLOBAL' };
+  const specialists = trainer.trainStrategySpecialists(rows, fallback);
+
+  assert.equal(specialists.E1.isDedicated, false);
+  assert.equal(specialists.E1.posSamples, 16);
+  assert.equal(specialists.E1.negSamples, 0);
+  assert.equal(specialists.E1.totalSamples, 16);
+  assert.equal(specialists.E1.winModel, fallback);
+});
+
+test('especialista só é aprovado com OOS suficiente, acurácia mínima e loss sem regressão', () => {
+  assert.equal(trainer.isOosHeadUsable({
+    oosAccuracyPct: 60, lossBefore: 0.69, lossAfter: 0.62
+  }, 8), true);
+  assert.equal(trainer.isOosHeadUsable({
+    oosAccuracyPct: 60, lossBefore: 0.62, lossAfter: 0.70
+  }, 8), false);
+  assert.equal(trainer.isOosHeadUsable({
+    oosAccuracyPct: 48, lossBefore: 0.69, lossAfter: 0.60
+  }, 8), false);
+  assert.equal(trainer.isOosHeadUsable({
+    oosAccuracyPct: 65, lossBefore: 0.69, lossAfter: 0.60
+  }, 4), false);
+});
+
