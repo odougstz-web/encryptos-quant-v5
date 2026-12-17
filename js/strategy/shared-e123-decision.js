@@ -129,7 +129,7 @@
     const reloadSignal = Boolean(input.reloadSignal);
     const springOr2ndWave = Boolean(input.springOr2ndWave);
     const shielded = Boolean(input.candleShieldVeto);
-    const closedTaker = n(input.closedTaker) * (side === 'SHORT' ? -1 : 1);
+    const closedTaker = n(input.closedTaker);
     const liveContinuation = Boolean(input.liveContinuation);
     const anyLtbBroken = Boolean(input.anyLtbBroken);
     const hasSolidCause = Boolean(input.hasSolidCause);
