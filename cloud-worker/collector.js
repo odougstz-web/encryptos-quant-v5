@@ -36,7 +36,7 @@ const LOOP_SCHEDULER_TICK_MS = 100;
 const EASSETS_JSON_FORMAT = String(process.env.EASSETS_JSON_FORMAT || 'compacted').trim().toLowerCase();
 const EASSETS_CANDLES_LIMIT = Math.max(1, Number(process.env.EASSETS_CANDLES_LIMIT || 1));
 
-// Padrão v5.2.0: Top 35 moedas mais negociadas do F1 ENCRYPTOS Copy bn2 (aceita 10..499 ou 'ALL' p/ 500+)
+// Política fixa: somente Top 35 moedas mais negociadas do F1 ENCRYPTOS Copy bn2.
 const RAW_COIN_LIMIT = '35'; // Operator policy: the only universe is eAssets F1 Copy Top 35.
 const PARSED_COIN_LIMIT = Number(RAW_COIN_LIMIT);
 const WANT_ALL_COINS = RAW_COIN_LIMIT === 'ALL' || (Number.isFinite(PARSED_COIN_LIMIT) && PARSED_COIN_LIMIT >= 500);
