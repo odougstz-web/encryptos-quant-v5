@@ -168,6 +168,29 @@
     return Array.isArray(v) && v.length === 16 && v.every(function (x) { return Number.isFinite(Number(x)); });
   }
 
+  // Manual ML curation is only valid when the sample is a reconstructable trade.
+  // Forensic observations with no real entry price must not be coerced to $1.
+  function isValidCuratedSamplePayload(sample) {
+    if (!sample || typeof sample !== 'object') return false;
+    var price = Number(sample.price);
+    var timeSec = Number(sample.timeSec);
+    var mfe = Number(sample.mfePct);
+    var mae = Number(sample.maePct);
+    var net = Number(sample.netPct);
+    var tf = String(sample.tf || '15m').toLowerCase();
+    return Boolean(
+      String(sample.id || '').trim() &&
+      String(sample.symbol || '').trim() &&
+      ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].indexOf(tf) !== -1 &&
+      Number.isFinite(price) && price > 0 &&
+      Number.isFinite(timeSec) && timeSec > 0 &&
+      Number.isFinite(mfe) && mfe >= 0 &&
+      Number.isFinite(mae) && mae >= 0 &&
+      Number.isFinite(net) &&
+      isVec16(sample.vec16)
+    );
+  }
+
   function toast(msg, tone) {
     if (root && typeof root.showToast === 'function') {
       try {
@@ -945,20 +968,27 @@
       return;
     }
 
+    if (!isValidCuratedSamplePayload(sampleObj)) {
+      toast('⚠️ Amostra não curada: exige preço real de entrada, horário, métricas completas e vetor 16D válido. Registros forenses sem preço não entram no treino.', 'warn');
+      return;
+    }
+
+    var samplePrice = Number(sampleObj.price);
+    var sampleTime = Number(sampleObj.timeSec);
     var isTrap = modeTag === 'TRAP_VETO';
-    var mfe = num(sampleObj.mfePct, isTrap ? 0.4 : 8.0);
-    var mae = num(sampleObj.maePct, isTrap ? 3.2 : 0.6);
-    var net = num(sampleObj.netPct, isTrap ? -2.6 : Math.max(1.5, mfe * 0.68));
+    var mfe = Number(sampleObj.mfePct);
+    var mae = Number(sampleObj.maePct);
+    var net = Number(sampleObj.netPct);
     var isMega = !isTrap && mfe >= 15;
-    var v16 = isVec16(sampleObj.vec16) ? sampleObj.vec16 : null;
+    var v16 = sampleObj.vec16;
 
     delete STATE.curation.deletedIds[id];
     STATE.curation.approvedById[id] = {
       id: id,
       symbol: sampleObj.symbol,
       tf: sampleObj.tf || '15m',
-      timeSec: sampleObj.timeSec || Math.floor(Date.now() / 1000),
-      entryPrice: num(sampleObj.price, 1),
+      timeSec: sampleTime,
+      entryPrice: samplePrice,
       mfePct: mfe,
       maePct: mae,
       netPct: net,
@@ -981,8 +1011,8 @@
         id: id,
         symbol: sampleObj.symbol,
         tf: sampleObj.tf || '15m',
-        time: sampleObj.timeSec || Math.floor(Date.now() / 1000),
-        price: num(sampleObj.price, 1),
+        time: sampleTime,
+        price: samplePrice,
         mfePct: mfe,
         maePct: mae,
         netPct: net,
@@ -995,19 +1025,19 @@
     }
 
     var cloudTasks = [fbReq('ml_curation_vault', 'PUT', STATE.curation)];
-    if (v16 && num(sampleObj.price, 0) > 0) {
+    if (v16 && samplePrice > 0) {
       var safeKey = id.replace(/[.#$/\[\]]/g, '_');
       var patchObj = {};
       patchObj[safeKey] = {
         id: id,
         symbol: sampleObj.symbol,
         tf: sampleObj.tf || '15m',
-        time: sampleObj.timeSec || Math.floor(Date.now() / 1000),
+        time: sampleTime,
         side: 'LONG',
         kind: isTrap ? 'TRAP_STOP' : (isMega ? 'MEGA_ROOT' : 'STRATEGY_TRADE'),
         outcome: isTrap ? 'LOSS' : 'WIN',
         isGold: !isTrap,
-        entryPrice: num(sampleObj.price, 1),
+        entryPrice: samplePrice,
         mfePct: mfe,
         maePct: mae,
         netPct: net,
@@ -1020,8 +1050,8 @@
         id: id,
         symbol: sampleObj.symbol,
         tf: ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].indexOf(sampleObj.tf) !== -1 ? sampleObj.tf : '15m',
-        candle_time: Math.floor(sampleObj.timeSec || (Date.now() / 1000)),
-        entry_price: num(sampleObj.price, 1),
+        candle_time: Math.floor(sampleTime),
+        entry_price: samplePrice,
         mfe_pct: Number(mfe.toFixed(2)),
         mae_pct: Number(mae.toFixed(2)),
         net_pct: Number(net.toFixed(2)),
@@ -2220,6 +2250,7 @@
     openTradeAnalysis: openTradeAnalysis,
     syncAllCloudAndLocal: syncAllCloudAndLocal,
     curateForensicSample: curateForensicSample,
+    isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
     getLocalOpenTrades: getLocalOpenTrades,

@@ -342,6 +342,31 @@ function parseCurationConfig(rawVault) {
   };
 }
 
+// A manual approval must represent a reconstructable, real-price sample.
+// Legacy forensic rows with entryPrice=0 are observations, not executable trades.
+function isValidCuratedApproval(sample) {
+  if (!sample || typeof sample !== 'object') return false;
+  const status = String(sample.status || '').toUpperCase();
+  const tf = String(sample.tf || '15m').toLowerCase();
+  const entryPrice = Number(sample.entryPrice);
+  const timeSec = Number(sample.timeSec || sample.savedAt);
+  const mfe = Number(sample.mfePct);
+  const mae = Number(sample.maePct);
+  const net = Number(sample.netPct);
+  return Boolean(
+    String(sample.id || '').trim() &&
+    String(sample.symbol || '').trim() &&
+    (status === 'GOLD' || status === 'TRAP_VETO') &&
+    VALID_SQL_TFS.has(tf) &&
+    Number.isFinite(entryPrice) && entryPrice > 0 &&
+    Number.isFinite(timeSec) && timeSec > 0 &&
+    Number.isFinite(mfe) && mfe >= 0 &&
+    Number.isFinite(mae) && mae >= 0 &&
+    Number.isFinite(net) &&
+    isValidVec16(sample.vec16)
+  );
+}
+
 function isIdDeleted(deletedMap, rawId) {
   if (!deletedMap || !rawId) return false;
   const s = String(rawId);
@@ -372,10 +397,15 @@ function isCleanContrastiveSample(row, curation) {
   if (NO_SURF_SYMBOLS.has(sym)) return false;
   if (isIdDeleted(curation.deletedIds, row.id)) return false;
 
+  // Do not train on synthetic placeholder prices/timestamps from incomplete forensics.
+  const entryPrice = Number(row.entry_price);
+  const candleTime = Number(row.candle_time);
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(candleTime) || candleTime <= 0) return false;
+
   const mae = Math.abs(Number(row.mae_pct) || 0);
   if (mae > 35) return false;
 
-  if (curation.approvedById[row.id]) return true;
+  if (curation.approvedById[row.id]) return isValidCuratedApproval(curation.approvedById[row.id]);
 
   const lbl = String(row.label || '').toUpperCase();
   if (lbl === 'SCRATCH' || lbl === 'BE_SCRATCH' || lbl === 'TRACKING') return false;
@@ -900,7 +930,9 @@ async function main() {
   const curation = parseCurationConfig(curationRaw);
   const deletedCount = Object.keys(curation.deletedIds).length;
   const approvedEntries = Object.values(curation.approvedById);
-  log('ML-CURATION', `Modo=${curation.policyMode} | MFE mín=+${curation.minCleanMfePct}% | Escolhidos=${approvedEntries.length} | Banidos=${deletedCount}`);
+  const validApprovedEntries = approvedEntries.filter(isValidCuratedApproval);
+  const invalidApprovedCount = approvedEntries.length - validApprovedEntries.length;
+  log('ML-CURATION', `Modo=${curation.policyMode} | MFE mín=+${curation.minCleanMfePct}% | Escolhidos válidos=${validApprovedEntries.length} | Inválidos ignorados=${invalidApprovedCount} | Banidos=${deletedCount}`);
 
   const easCoins = unpackCoinsFromLatest(latestCloud);
   const nativeOrder = Array.isArray(latestCloud?.stagesSummary?.nativeTopOrder) ? latestCloud.stagesSummary.nativeTopOrder : [];
@@ -945,8 +977,8 @@ async function main() {
 
   const realCloudSamples = [];
 
-  for (const ap of approvedEntries) {
-    if (!ap || !ap.id || !isValidVec16(ap.vec16) || isIdDeleted(curation.deletedIds, ap.id)) continue;
+  for (const ap of validApprovedEntries) {
+    if (!isValidCuratedApproval(ap) || isIdDeleted(curation.deletedIds, ap.id)) continue;
     const isTrap = ap.status === 'TRAP_VETO' || Number(ap.y_win) === 0;
     const isMega = !isTrap && Number(ap.y_mega) === 1;
     realCloudSamples.push({
@@ -979,7 +1011,7 @@ async function main() {
       tf: '15m',
       bucket: h.bkt || null,
       candle_time: Number(h.t0) || 0,
-      entry_price: Number(h.p0) > 0 ? Number(h.p0) : 1,
+      entry_price: Number(h.p0),
       mfe_pct: Number(h.mfe) || 0,
       mae_pct: Math.abs(Number(h.mae) || 0),
       net_pct: Number(((Number(h.rEnd) || 0) - ROUNDTRIP_COST_PCT).toFixed(2)),
@@ -1005,8 +1037,8 @@ async function main() {
         symbol: String(v.symbol).toUpperCase(),
         tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
         bucket: v.bucket || null,
-        candle_time: Number(v.time) || Math.floor((Number(v.savedAt) || Date.now()) / 1000),
-        entry_price: Number(v.entryPrice) > 0 ? Number(v.entryPrice) : 1,
+        candle_time: Number(v.time) || Math.floor(Number(v.savedAt) / 1000) || 0,
+        entry_price: Number(v.entryPrice),
         mfe_pct: mfe,
         mae_pct: Math.abs(Number(v.maePct) || 0),
         net_pct: Number(v.netPct ?? (isTrap ? -2.2 : mfe * 0.65)),
@@ -1051,7 +1083,7 @@ async function main() {
   }
 
   const dedupedCloudSamples = dedupeRowsById(realCloudSamples);
-  const strictManualActive = curation.policyMode === 'MANUAL_ONLY' && approvedEntries.length >= 16;
+  const strictManualActive = curation.policyMode === 'MANUAL_ONLY' && validApprovedEntries.length >= 16;
   const freshToPersist = dedupeRowsById(
     strictManualActive
       ? dedupedCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]))
@@ -1166,7 +1198,8 @@ async function main() {
     oosTestCount: testSet.length,
     embargoDroppedCount: Math.max(0, dataset.length - trainSet.length - testSet.length),
     megaSamplesCount: dataset.filter((d) => d.y_mega === 1).length,
-    curatedApprovedCount: approvedEntries.length,
+    curatedApprovedCount: validApprovedEntries.length,
+    invalidCuratedApprovalCount: invalidApprovedCount,
     bucketCounts: bucketStats,
     featureNames: FEATURE_NAMES,
     winModel: winHead,
@@ -1236,6 +1269,7 @@ module.exports = {
   sbFetchRecentSamples,
   fbReq,
   parseCurationConfig,
+  isValidCuratedApproval,
   isCleanContrastiveSample,
   mineCausalSamplesForTf,
   rebalanceContrastiveDataset,
