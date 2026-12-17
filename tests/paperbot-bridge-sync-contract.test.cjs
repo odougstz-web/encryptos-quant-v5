@@ -47,3 +47,58 @@ test('Fractal Surf tracks the third target separately from the BE / LIQ1 / LIQ2 
   assert.match(source, /partialStage: surfLadderMode \? \(hitLiq2 \? 2 : \(hitLiq1 \? 1 : 0\)\)/);
   assert.doesNotMatch(source, /enteredMegaSurf/);
 });
+
+
+test('Super Panel uses the shared Cloud adaptive risk planner without replacing its E1/E2/E3 entry decision', () => {
+  const panel = read('js/ui/super-ensemble-panel.js');
+  assert.match(panel, /root\.EncryptosAdaptiveRisk/);
+  assert.match(panel, /computePersonalizedTradePlan\(/);
+  assert.match(panel, /adaptivePlanRequired/);
+  assert.match(panel, /adaptivePlanValid/);
+  assert.match(panel, /adaptiveRiskPlan: auditedItem\.adaptiveRiskPlan/);
+  assert.match(panel, /setupBucket: candidate\.bucket/);
+  assert.match(panel, /btcRegime: state\.btcRegime/);
+  assert.match(panel, /btcEas: candidate\.btcEas/);
+  assert.match(panel, /readyToEnter = engineDecision\.readyToEnter && \(!adaptivePlanRequired \|\| adaptivePlanValid\)/);
+});
+
+test('Paper applies validated Cloud stop/leverage but sizes and exits with the local Paper account', () => {
+  const paper = read('js/core/paperbot-telegram-live.js');
+  assert.match(paper, /adaptivePlanRequired = Boolean\(candidateAdaptivePlan && cfg\.leverageMode !== 'FIXED'\)/);
+  assert.match(paper, /candidateAdaptivePlan\.feasible === true/);
+  assert.match(paper, /candidateAdaptivePlan\.leverage/);
+  assert.match(paper, /adaptivePlanAppliedToStructure = Boolean\(adaptivePlanValid && stopMode === 'STRUCTURAL'\)/);
+  assert.match(paper, /let stop = adaptivePlanAppliedToStructure \? Number\(candidateAdaptivePlan\.stop\)/);
+  assert.match(paper, /adaptiveRiskPlan: adaptivePlanValid \? JSON\.parse\(JSON\.stringify\(candidateAdaptivePlan\)\) : null/);
+  assert.match(paper, /const sz = computeSizing\(entry, stop, lev\)/);
+  assert.match(paper, /Paper keeps its existing exit ladder/);
+  assert.doesNotMatch(paper, /candidateAdaptivePlan\.sizing\.qty/);
+});
+
+test('Fixed leverage remains an override while ATR/FIXED_PCT preserve Desk stop settings', () => {
+  const paper = read('js/core/paperbot-telegram-live.js');
+  const panel = read('js/ui/super-ensemble-panel.js');
+  assert.match(paper, /cfg\.leverageMode === 'FIXED'/);
+  assert.match(paper, /stopMode === 'FIXED_PCT'/);
+  assert.match(paper, /stopMode === 'ATR'/);
+  assert.match(panel, /stopMode === 'STRUCTURAL'/);
+  assert.match(panel, /leverageMode \|\| 'ADAPTIVE'/);
+});
+
+
+test('Adaptive leverage plan is used with Paper structural, ATR and fixed-percent stop modes', () => {
+  const panel = read('js/ui/super-ensemble-panel.js');
+  const paper = read('js/core/paperbot-telegram-live.js');
+  assert.match(panel, /adaptivePlanRequired = String\(riskCfg\.leverageMode \|\| 'ADAPTIVE'\)\.toUpperCase\(\) !== 'FIXED'/);
+  assert.match(panel, /if \(stopMode === 'STRUCTURAL'\)/);
+  assert.match(panel, /keep explicit ATR\/FIXED_PCT stops, but share adaptive leverage/);
+  assert.match(paper, /adaptivePlanRequired = Boolean\(candidateAdaptivePlan && cfg\.leverageMode !== 'FIXED'\)/);
+  assert.match(paper, /const adaptivePlanAppliedToStructure = Boolean\(adaptivePlanValid && stopMode === 'STRUCTURAL'\)/);
+  assert.match(paper, /const requestedLev = adaptivePlanValid/);
+  assert.match(paper, /let stop = adaptivePlanAppliedToStructure/);
+  assert.match(paper, /adaptiveRiskPlanAppliedToStructure: adaptivePlanAppliedToStructure/);
+  assert.match(paper, /Paper keeps its existing exit ladder/);
+  assert.match(paper, /const liq1 = !stopWasOverridden && Number\(rawOrder\?\.liq1\) > 0/);
+  assert.match(paper, /const liq2 = !stopWasOverridden && Number\(rawOrder\?\.liq2\) > 0/);
+  assert.match(paper, /const sz = computeSizing\(entry, stop, lev\)/);
+});

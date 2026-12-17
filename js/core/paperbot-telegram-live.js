@@ -510,13 +510,47 @@
       return guard;
     }
 
-    const requestedLev = Number(rawOrder?.leverage) || Number(cfg.leverage) || 10;
+    const stopMode = String(cfg.stopMode || rawOrder?.stopMode || 'STRUCTURAL').toUpperCase();
+    const candidateAdaptivePlan = rawOrder?.adaptiveRiskPlan && typeof rawOrder.adaptiveRiskPlan === 'object'
+      ? rawOrder.adaptiveRiskPlan
+      : null;
+    const adaptivePlanRequired = Boolean(candidateAdaptivePlan && cfg.leverageMode !== 'FIXED');
+    let adaptivePlanValid = false;
+    if (adaptivePlanRequired) {
+      const planEntry = Number(candidateAdaptivePlan.entry);
+      const planStop = Number(candidateAdaptivePlan.stop);
+      const planLev = Number(candidateAdaptivePlan.leverage);
+      const planLiq1 = Number(candidateAdaptivePlan.liq1);
+      const planLiq2 = Number(candidateAdaptivePlan.liq2);
+      const planTarget = Number(candidateAdaptivePlan.target);
+      adaptivePlanValid = Boolean(
+        candidateAdaptivePlan.feasible === true &&
+        String(candidateAdaptivePlan.symbol || '').toUpperCase() === symbol &&
+        String(candidateAdaptivePlan.side || '').toUpperCase() === side &&
+        Number.isFinite(planEntry) && Math.abs(planEntry - entry) <= Math.max(entry * 0.001, 1e-8) &&
+        Number.isFinite(planStop) && planStop > 0 &&
+        (side === 'LONG' ? planStop < entry : planStop > entry) &&
+        Number.isFinite(planLev) && planLev >= 1 && planLev <= 50 &&
+        Number.isFinite(planLiq1) && (side === 'LONG' ? planLiq1 > entry : planLiq1 < entry) &&
+        Number.isFinite(planTarget) && (side === 'LONG' ? planTarget > entry : planTarget < entry) &&
+        (!Number.isFinite(planLiq2) || (side === 'LONG' ? planLiq2 > entry : planLiq2 < entry))
+      );
+      if (!adaptivePlanValid) {
+        const result = { ok: false, reason: 'Plano adaptativo de risco inválido/inviável; entrada bloqueada para não executar com alavancagem ou stop divergentes.' };
+        recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+        if (options.manual) notifyToast(`🛑 ${result.reason}`, 'warn');
+        return result;
+      }
+    }
+    const adaptivePlanAppliedToStructure = Boolean(adaptivePlanValid && stopMode === 'STRUCTURAL');
+    const requestedLev = adaptivePlanValid
+      ? Number(candidateAdaptivePlan.leverage)
+      : (Number(rawOrder?.leverage) || Number(cfg.leverage) || 10);
     const lev = cfg.leverageMode === 'FIXED'
       ? Math.max(1, Math.min(50, Number(cfg.leverage) || 10))
       : Math.max(1, Math.min(Number(cfg.leverage) || 10, requestedLev));
     const defDist = cfg.mode === 'PRESET_10X' ? (entry * (0.985 / lev)) : (entry * 0.015);
-    let stop = Number(rawOrder?.stop);
-    const stopMode = String(cfg.stopMode || rawOrder?.stopMode || 'STRUCTURAL').toUpperCase();
+    let stop = adaptivePlanAppliedToStructure ? Number(candidateAdaptivePlan.stop) : Number(rawOrder?.stop);
     const atrPct = Number(rawOrder?.atrPct || rawOrder?.signalAudit?.metrics?.atrPct || rawOrder?.signalMetrics?.atrPct || 0);
     let stopDistPct = stopMode === 'FIXED_PCT'
       ? Number(cfg.stopFixedPct) || 3
@@ -530,7 +564,9 @@
       stop = side === 'LONG' ? (entry - defDist) : (entry + defDist);
     }
     const actualStopPct = (Math.abs(entry - stop) / entry) * 100;
-    const hardMaxStopPct = Math.max(0.25, Number(cfg.maxStopPct) || Number(rawOrder?.maxStopPct) || 15);
+    const hardMaxStopPct = adaptivePlanAppliedToStructure
+      ? Math.max(actualStopPct, Number(candidateAdaptivePlan.stopDistPct) || actualStopPct)
+      : Math.max(0.25, Number(cfg.maxStopPct) || Number(rawOrder?.maxStopPct) || 15);
     if (actualStopPct > hardMaxStopPct + 1e-9) {
       const result = { ok: false, reason: 'Stop estrutural excede limite global (' + actualStopPct.toFixed(2) + '% > ' + hardMaxStopPct.toFixed(2) + '%)' };
       recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
@@ -541,9 +577,17 @@
     const rDist = Math.abs(entry - stop);
     const planDir = side === 'LONG' ? 1 : -1;
     const stopWasOverridden = stopDistPct !== null;
-    const liq1 = !stopWasOverridden && Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : entry + planDir * rDist * 1.4;
-    const liq2 = !stopWasOverridden && Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : entry + planDir * rDist * 2.6;
-    const target = !stopWasOverridden && Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : entry + planDir * rDist * 4.5;
+    // The shared Cloud plan owns stop + leverage. Paper keeps its existing exit ladder
+    // from the same signal payload, including its own BE/partial sizing and Surf manager.
+    const liq1 = !stopWasOverridden && Number(rawOrder?.liq1) > 0
+      ? Number(rawOrder.liq1)
+      : entry + planDir * rDist * 1.4;
+    const liq2 = !stopWasOverridden && Number(rawOrder?.liq2) > 0
+      ? Number(rawOrder.liq2)
+      : entry + planDir * rDist * 2.6;
+    const target = !stopWasOverridden && Number(rawOrder?.target) > 0
+      ? Number(rawOrder.target)
+      : entry + planDir * rDist * 4.5;
 
     const sz = computeSizing(entry, stop, lev);
     if (sz.qty <= 0) {
@@ -582,6 +626,12 @@
       rootPillars: Array.isArray(rawOrder?.rootPillars) ? rawOrder.rootPillars.slice(0, 5) : (rawOrder?.signalAudit?.audit?.rootFivePillars || []),
       trapPillars: Array.isArray(rawOrder?.trapPillars) ? rawOrder.trapPillars.slice(0, 5) : (rawOrder?.signalAudit?.audit?.trapPillars || []),
       signalPlan: rawOrder?.plan || rawOrder?.signalAudit?.plan || null,
+      adaptiveRiskPlan: adaptivePlanValid ? JSON.parse(JSON.stringify(candidateAdaptivePlan)) : null,
+      adaptiveRiskPlanSource: adaptivePlanValid ? 'SHARED_ADAPTIVE_RISK' : null,
+      adaptiveRiskPlanAppliedToStructure: adaptivePlanAppliedToStructure,
+      adaptiveRiskTier: adaptivePlanValid ? String(candidateAdaptivePlan.tier || '') : '',
+      adaptiveExpectedStopRoePct: adaptivePlanValid ? Number(candidateAdaptivePlan.expectedStopRoePct) : null,
+      adaptiveApproxLiqPrice: adaptivePlanValid ? Number(candidateAdaptivePlan.approxLiqPrice) : null,
       signalReasons: Array.isArray(rawOrder?.reasons) ? rawOrder.reasons.slice(0, 12).map(String) : [],
       beTriggerRoePct: Number(cfg.beTriggerRoePct ?? rawOrder?.beTriggerPct ?? 5),
       beLocked: false,
