@@ -490,7 +490,8 @@ test('normalized journal derives spot net return for Terminal USD trades and ROE
   assert.equal(cloud.netPct, 3, 'ROE-only Cloud history may be normalized to spot return using leverage');
 });
 
-\ntest('Terminal enforces shared LONG and SHORT caps over the combined Radar + Terminal book', () => {
+
+test('Terminal enforces shared LONG and SHORT caps over the combined Radar + Terminal book', () => {
   const { api } = buildUnifiedAccount({
     paperConfig: { maxOpenPositions: 6, maxOpenLong: 2, maxOpenShort: 1, maxTradesShift: 10 },
     maxTradesPerDay: 10
