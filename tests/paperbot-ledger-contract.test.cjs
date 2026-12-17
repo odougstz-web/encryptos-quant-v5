@@ -129,3 +129,18 @@ test('cloud entry notification is confirmed by Telegram API and its message ID i
   assert.ok(source.includes("telegramEntryStatus: String(w.telegramEntryStatus || 'untracked')"));
   assert.ok(source.includes('telegramMessageId: w.telegramMessageId || null'));
 });
+
+\ntest('Paper CSV exports retain realized partial detail and expose reconciliation only when all legs are known', () => {
+  const radar = read('js/core/paperbot-telegram-live.js');
+  const unified = read('js/strategy/risk-guard.js');
+
+  assert.match(radar, /'Realized_USD', 'Partials_JSON', 'Net_Reconciliation_Delta_USD'/);
+  assert.match(radar, /j\.realizedUsd, Array\.isArray\(j\.partials\) \? JSON\.stringify\(j\.partials\) : ''/);
+  assert.match(radar, /raw\.some\(\(value\) => value === null \|\| value === undefined \|\| value === ''\)/);
+  assert.match(radar, /values\[2\] - \(values\[0\] - values\[1\]\)/);
+
+  assert.match(unified, /'Realized USD', 'Parciais JSON', 'Conciliação Net-\(Gross-Taxas\) USD'/);
+  assert.match(unified, /t\.realizedUsd, Array\.isArray\(t\.partials\) \? JSON\.stringify\(t\.partials\) : ''/);
+  assert.match(unified, /raw\.some\(function \(value\) \{ return value === null \|\| value === undefined \|\| value === ''; \}\)/);
+  assert.match(unified, /values\[2\] - \(values\[0\] - values\[1\]\)/);
+});
