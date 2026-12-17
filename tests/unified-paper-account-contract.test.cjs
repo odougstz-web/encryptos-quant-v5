@@ -376,9 +376,11 @@ test('journal UI offers source, E1/E2/E3, side, result and quantity filters', ()
   for (const value of ['PAPER_CLOUD', 'strategyKey', 'PAPER_RADAR', 'PAPER_TERMINAL']) {
     assert.ok(source.includes(value), 'Missing journal source/strategy support ' + value);
   }
-  assert.ok(source.includes('Todas (') || source.includes('Todas as origens'));
-  assert.ok(source.includes('Todas as origens'));
-  assert.ok(source.includes('Todas'));
+  assert.ok(source.includes('Todas ('));
+  assert.ok(source.includes('E1 · Começo da onda'));
+  assert.ok(source.includes('E2 · Pullback'));
+  assert.ok(source.includes('E3 · Segunda onda'));
+  assert.ok(source.includes('Todas ('));
 });
 
 test('Cloud history sync wakes the account diary and exposes remote Worker health', () => {
