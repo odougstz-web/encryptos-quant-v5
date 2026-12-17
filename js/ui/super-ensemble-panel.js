@@ -1190,7 +1190,7 @@
       scoreRaw: Number.isFinite(Number(auditedItem.ensembleScore)) ? Number(auditedItem.ensembleScore) : null,
       scoreThreshold: Number(risk.minScoreLong ?? control?.strategy?.minScoreLong ?? 70),
       signalScoreThreshold: Number(risk.minScoreLong ?? control?.strategy?.minScoreLong ?? 70),
-      mlProb: Number.isFinite(Number(auditedItem.mlProb)) ? Number(auditedItem.mlProb) : null,
+      mlProb: auditedItem.mlProb !== null && auditedItem.mlProb !== undefined && Number.isFinite(Number(auditedItem.mlProb)) ? Number(auditedItem.mlProb) : undefined,
       neuralVerdict: String(auditedItem.neuralVerdict || ''),
       stats: auditedItem.stats && typeof auditedItem.stats === 'object' ? auditedItem.stats : null,
       signalMetrics: {
@@ -1207,7 +1207,7 @@
       },
       oiTrend: auditedItem.oiEff ?? null,
       phase: auditedItem.phase || null,
-      isRootEntry: /^E1(?:_|\\b)/i.test(String(auditedItem.chosenEngine?.shortName || '')),
+      isRootEntry: String(auditedItem.chosenEngine?.shortName || '').toUpperCase() === 'E1',
       deskFilterEvidence: auditedItem.deskFilterEvidence || { ltbBroken: auditedItem.ltbBroken === true, ltbBreakTimeframes: auditedItem.ltbBreakTimeframes || [], aboveMedian20: auditedItem.aboveMedian20 === true },
       ltbBroken: auditedItem.ltbBroken === true,
       ltbBreakTimeframes: Array.isArray(auditedItem.ltbBreakTimeframes) ? auditedItem.ltbBreakTimeframes.slice(0, 3) : [],
