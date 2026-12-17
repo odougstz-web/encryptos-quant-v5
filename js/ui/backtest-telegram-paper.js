@@ -1198,6 +1198,12 @@
     toast(msg, 'ok');
   }
 
+  function requestCloudCloseById(tradeId) {
+    var trade = getCloudOpenTrades().find(function (item) { return String(item.uid) === String(tradeId); });
+    if (!trade) return { ok: false, reason: 'posição Telegram Cloud não encontrada' };
+    return closeSinglePosition(trade);
+  }
+
   async function closeSinglePosition(trade) {
     if (!trade) return;
     if (trade.origin === 'CLOUD_OPEN') {
@@ -2170,6 +2176,7 @@
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
     getCloudClosedTrades: function () { return getClosedTradesUnified().filter(function (trade) { return trade.origin === 'CLOUD_CLOSED'; }); },
+    requestCloudCloseById: requestCloudCloseById,
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
     getAccountPerformanceStats: getAccountPerformanceStats
