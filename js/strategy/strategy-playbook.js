@@ -44,21 +44,24 @@
       origin: !shared.extended && bool(x.nearOrigin),
       breakout: bool(x.firstImpulseBreakout)
     };
-    e1.ready = e1.base && e1.origin && e1.breakout && shared.flow && shared.trend && !shared.exhausted && !shared.shielded;
+    e1.criteriaMet = e1.base && e1.origin && e1.breakout && shared.flow && shared.trend && !shared.exhausted && !shared.shielded;
+    e1.ready = selectedKey === 'E1' && e1.criteriaMet;
     var e2 = {
       impulse: bool(x.firstImpulseDone),
       touch: bool(x.pullbackTouchedZone),
       structure: bool(x.pullbackHeldStructure),
       reclaim: bool(x.pullbackReclaimed)
     };
-    e2.ready = e2.impulse && e2.touch && e2.structure && e2.reclaim && shared.flow && shared.trend && !shared.exhausted && !shared.shielded;
+    e2.criteriaMet = e2.impulse && e2.touch && e2.structure && e2.reclaim && shared.flow && shared.trend && !shared.exhausted && !shared.shielded;
+    e2.ready = selectedKey === 'E2' && e2.criteriaMet;
     var e3 = {
       impulse: bool(x.firstImpulseDone),
       base: bool(x.secondBaseFormed),
       box: bool(x.secondBoxFormed),
       breakout: bool(x.secondLegBreakout)
     };
-    e3.ready = e3.impulse && e3.base && e3.box && e3.breakout && shared.flow && shared.trend && !shared.exhausted && !shared.shielded;
+    e3.criteriaMet = e3.impulse && e3.base && e3.box && e3.breakout && shared.flow && shared.trend && !shared.exhausted && !shared.shielded;
+    e3.ready = selectedKey === 'E3' && e3.criteriaMet;
 
     var byStrategy = { E1: e1, E2: e2, E3: e3 };
     var selected = selectedKey ? byStrategy[selectedKey] : null;
