@@ -145,3 +145,42 @@ test('shared classifier mirrors directional momentum inputs for SHORT setups', (
   assert.equal(result.bucket, 'E3_NEW_OPPORTUNITY');
   assert.equal(result.bucketState, 'TRIGGERED');
 });
+
+test('shared HFT normalization uses the same trade-rate fallback and 0.30 TPS floor as Paper', () => {
+  const hft = Decision.extractHftMetrics({
+    'trades_minute:1m': 600,
+    'trades_minute:5m': 700,
+    'trades_minute:30m': 400,
+    'trades:1D': 100000,
+    'trades_second:1m': 10,
+    'trades_second:5m': 11,
+    'trades_second:30m': 6,
+    '__tpsRatio': 1.3,
+    'trades_level:1m': 1,
+    'trades_level:5m': 2
+  });
+  assert.equal(hft.trMin1, 600);
+  assert.equal(hft.tps1, 10);
+  assert.equal(hft.maxTl, 2);
+  assert.ok(hft.tpsRatio > 8.7 && hft.tpsRatio < 8.8);
+});
+
+test('shared MTF normalization matches Paper ranges, HTF accumulation and dominant label', () => {
+  const accum = Decision.extractMtfAccumulation({
+    'range_level:5m': 2,
+    'range_level:1m': 3,
+    'range_level:15m': 2,
+    'range_level:30m': 4,
+    'range_level:1h': 3,
+    'range_level:4h': 2,
+    'range_level:1D': 5
+  });
+  assert.equal(accum.r5, 3);
+  assert.equal(accum.r15, 4);
+  assert.equal(accum.r1h, 3);
+  assert.equal(accum.r4h, 5);
+  assert.equal(accum.maxRng, 5);
+  assert.equal(accum.hasHtfAccum, true);
+  assert.equal(accum.dominantTf, '4h');
+  assert.equal(accum.label, '4H·R5+1H·R3+15M·R4');
+});
