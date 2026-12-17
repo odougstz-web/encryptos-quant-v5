@@ -378,3 +378,22 @@ test('Paper Terminal sizing returns finite effective leverage to its persisted p
   assert.ok(source.includes('leverage: calc.effLev'));
   assert.ok(source.includes('marginUsd: calc.notional / Math.max(1, calc.effLev)'));
 });
+
+
+test('Telegram Cloud watcher/history joins the operational account and preserves entry/exit evidence', () => {
+  const riskSource = read('js/strategy/risk-guard.js');
+  const paperUiSource = read('js/ui/backtest-telegram-paper.js');
+
+  assert.ok(riskSource.includes('root.EncryptosBacktestTelegramPaper'));
+  assert.ok(riskSource.includes('getCloudOpenTrades'));
+  assert.ok(riskSource.includes('getCloudClosedTrades'));
+  assert.ok(riskSource.includes("source: 'PAPER_TELEGRAM_CLOUD'"));
+  assert.ok(riskSource.includes("normalizeClosedTrade({"));
+  assert.ok(paperUiSource.includes('unrealizedPnlUsd'));
+  assert.ok(paperUiSource.includes('triggerEvidence'));
+  assert.ok(paperUiSource.includes('agentAudit'));
+  assert.ok(paperUiSource.includes('accountingAudit'));
+  assert.ok(paperUiSource.includes('📥 Evidência completa da entrada'));
+  assert.ok(paperUiSource.includes('🧠 Votos dos 12 agentes A1–A12'));
+  assert.ok(paperUiSource.includes('📤 Evidência completa da saída'));
+});
