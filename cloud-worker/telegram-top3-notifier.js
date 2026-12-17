@@ -1220,8 +1220,8 @@ function classifyAndRouteStrategy(input) {
     lsr5, lsrAvailable, lsrTr5, lsrTr4h, rsi5, isFreshLtb,
     forcedBucket, hft, expBtc, expBtc1h, expBtc15, expBtc4h, expBtc1d,
     exp5, exp1, chg1d, trades1D, hasNullExp, fundingRate, macroPermission,
-    minOiTrend, minTakerRatio, fClosed, fLive, liveContinuation,
-    preferredEngineKey
+    minOiTrend, minTakerRatio, fClosed, fLive, liveContinuation, liveRejected,
+    isBinanceAlpha, preferredEngineKey
   } = input;
   const isLong = String(side || 'LONG').toUpperCase() !== 'SHORT';
   const normalizedSide = isLong ? 'LONG' : 'SHORT';
@@ -1295,6 +1295,15 @@ function classifyAndRouteStrategy(input) {
   const lsrSqueezeActive = isLong
     ? (Number(lsrTr5) < -0.20 || Number(lsr5) <= 1.05 || Number(lsrTr4h) <= -25)
     : (Number(lsrTr5) > 0.20 || Number(lsr5) >= 1.95 || Number(lsrTr4h) >= 25);
+  const directionalEmaDistPct = Number(barInfo.distEma29Pct) * sign;
+  const maxAllowedEmaDist = (accum.hasHtfAccum ? 6.2 : 4.4) + (isBinanceAlpha ? 0.8 : 0);
+  const rejectionWickPct = isLong ? Number(barInfo.upperWickPct) : Number(barInfo.lowerWickPct);
+  let candleShieldVeto = null;
+  if (directionalEmaDistPct > maxAllowedEmaDist && distBaseAtr > 3.1) {
+    candleShieldVeto = 'Esticada s/ reteste (' + directionalEmaDistPct.toFixed(2) + '% da EMA29)';
+  } else if (rejectionWickPct > 44 && liveRejected) {
+    candleShieldVeto = 'Pavio de Rejeição (' + rejectionWickPct.toFixed(1) + '% > 44%)';
+  }
   const higherLow4h = isLong
     ? barInfo.shelfLow6 > barInfo.sup24 * 1.008
     : barInfo.shelfHigh6 < barInfo.res24 * 0.992;
@@ -1307,7 +1316,7 @@ function classifyAndRouteStrategy(input) {
     maxTl: hft.maxTl, trMin1: hft.trMin1, hasSolidCause: bucketDecision.hasSolidCause,
     releaseNow, closedTaker: directionalTaker,
     liveContinuation: Boolean(liveContinuation), reloadSignal, springOr2ndWave,
-    candleShieldVeto: !macroPermission, accum, lsrSqueezeActive, nearDynamicEmas,
+    candleShieldVeto: Boolean(candleShieldVeto) || !macroPermission, accum, lsrSqueezeActive, nearDynamicEmas,
     hasHigherLow4h: higherLow4h, anyLtbBroken: Boolean(isFreshLtb), preferredEngineKey: preferred
   });
   const strategyKey = engineDecision.winner.bucket;
@@ -1319,6 +1328,7 @@ function classifyAndRouteStrategy(input) {
   else if (bucketState !== 'TRIGGERED') routeVeto = 'gaveta_' + bucket + '_ARMING';
   else if (!engineDecision.winner.triggered) routeVeto = 'gatilho_compartilhado_' + strategyKey + '_aguardando';
   else if (!macroPermission) routeVeto = 'macro_BTC_contra_operacao';
+  else if (candleShieldVeto) routeVeto = candleShieldVeto;
   const triggerDetail = approved
     ? strategyKey + ' · ' + bucket + ' · score ' + engineDecision.winner.score
     : '';
@@ -1327,6 +1337,8 @@ function classifyAndRouteStrategy(input) {
     distBaseAtr, boxPosFrac, macroRange, macroOk: Boolean(macroPermission),
     isRootEntry: Boolean(approved && bucket === 'E1_WAVE_START'),
     rootFivePillarsApproved, rootPillars,
+    candleShieldVeto,
+    isStretchedFromEma29: Boolean(candleShieldVeto && candleShieldVeto.startsWith('Esticada')),
     sharedPaperDecision: true,
     effRange
   };
@@ -1835,6 +1847,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     liveContinuation: side === 'SHORT'
       ? candlesTf[candlesTf.length - 1].close < barInfo.closedBar.close
       : candlesTf[candlesTf.length - 1].close > barInfo.closedBar.close,
+    liveRejected: side === 'SHORT'
+      ? candlesTf[candlesTf.length - 1].close > barInfo.closedBar.close
+      : candlesTf[candlesTf.length - 1].close < barInfo.closedBar.close,
+    isBinanceAlpha: alphaInfo.isAlpha,
     fundingRate,
     macroPermission: btcSupportsSide,
     minOiTrend: cfg.minOiTrend,
@@ -1924,9 +1940,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       })
     : { allowed: true, mode: 'OK', reason: 'ok' };
 
-  const isStretchedFromEma29 = side === 'LONG'
-    ? barInfo.distEma29Pct > cfg.maxDistEma29Pct
-    : barInfo.distEma29Pct < -cfg.maxDistEma29Pct;
+  const isStretchedFromEma29 = Boolean(route.isStretchedFromEma29);
 
   const trapPillarsApproved = Boolean(trapAudit ? trapAudit.approved : closedEngineConfirmed);
   const effectiveTriggerApproved = Boolean(route.approved && (
@@ -1974,7 +1988,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
-  else if (isStretchedFromEma29 && !isOppositeTrap && !route.isRootEntry) veto = `veto_esticada_ema29(${fmtSigned(barInfo.distEma29Pct, 2)}%>${cfg.maxDistEma29Pct}%)`;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
