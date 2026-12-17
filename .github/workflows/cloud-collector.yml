@@ -16,15 +16,6 @@ on:
         required: true
         default: '236'
         type: string
-      tg_side_mode:
-        description: 'Direcao base do Bot Telegram (sobreposta pela Perp Desk)'
-        required: true
-        default: 'BOTH'
-        type: choice
-        options:
-          - BOTH
-          - LONG_ONLY
-          - SHORT_ONLY
 
 permissions:
   contents: read
@@ -157,13 +148,6 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
           IN_FMT: ${{ github.event.inputs.json_format || 'compacted' }}
           IN_MIN: ${{ github.event.inputs.run_minutes || '236' }}
-          IN_SIDE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
-          IN_STOP: ${{ github.event.inputs.tg_max_stop_pct || '3.2' }}
-          IN_PPCT: ${{ github.event.inputs.tg_partial_pct || '25' }}
-          IN_PROE: ${{ github.event.inputs.tg_partial_roe_pct || '20' }}
-          IN_OI: ${{ github.event.inputs.tg_min_oi || '0.35' }}
-          IN_SC: ${{ github.event.inputs.tg_min_score || '66' }}
-          IN_ML: ${{ github.event.inputs.tg_ml_min_prob || '45' }}
         run: |
           set -euo pipefail
           if [ -z "${ACTIONS_TOKEN:-}" ]; then
@@ -174,14 +158,7 @@ jobs:
             ref: "main",
             inputs: {
               json_format: process.env.IN_FMT || "compacted",
-              run_minutes: process.env.IN_MIN || "236",
-              tg_side_mode: process.env.IN_SIDE || "BOTH",
-              tg_max_stop_pct: process.env.IN_STOP || "3.2",
-              tg_partial_pct: process.env.IN_PPCT || "25",
-              tg_partial_roe_pct: process.env.IN_PROE || "20",
-              tg_min_oi: process.env.IN_OI || "0.35",
-              tg_min_score: process.env.IN_SC || "66",
-              tg_ml_min_prob: process.env.IN_ML || "45"
+              run_minutes: process.env.IN_MIN || "236"
             }
           }))')
           HTTP_CODE=$(curl -sS -o /tmp/encryptos-dispatch-response.json -w '%{http_code}' \
