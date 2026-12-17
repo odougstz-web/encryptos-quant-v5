@@ -11,7 +11,6 @@
   const STATE_KEY = 'eq5_paperbot_live_positions_v1';
   const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
   const COST_PCT = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
-  const PAPER_TEST_UNLIMITED_ENTRIES = true; // Testing only: disable count caps, keep risk and signal guardrails.
 
   const DEFAULT_CFG = {
     enabled: true,
@@ -29,7 +28,9 @@
     requireOosPositive: true,
     minBacktestTrades: 20,
     maxDailyDdPct: 1.5,
-    maxTradesShift: 0, // 0 = ilimitado no modo de teste Paper.
+    maxOpenPositions: 6,
+    allowUnlimitedPaperEntries: false,
+    maxTradesShift: 3, // Default Paper guardrail; unlimited only via explicit Desk test mode.
     cooldownMin: 45,
     autoTightenVacuum: true,
     tgEnabled: false,
@@ -49,7 +50,9 @@
   }
 
   const cfg = Object.assign({}, DEFAULT_CFG, safeRead(CFG_KEY, {}) || {});
-  if (PAPER_TEST_UNLIMITED_ENTRIES) { cfg.maxOpenPositions = 0; cfg.maxTradesShift = 0; }
+  cfg.allowUnlimitedPaperEntries = cfg.allowUnlimitedPaperEntries === true;
+  cfg.maxOpenPositions = cfg.allowUnlimitedPaperEntries ? 0 : Math.max(1, Math.min(50, Math.round(Number(cfg.maxOpenPositions) || 6)));
+  cfg.maxTradesShift = cfg.allowUnlimitedPaperEntries ? 0 : Math.max(1, Math.min(100, Math.round(Number(cfg.maxTradesShift) || 3)));
   // The Desk is the master switch. Never allow automatic entries before a live state is confirmed.
   cfg.enabled = false;
   cfg.operationalConfirmed = false;
@@ -177,8 +180,9 @@
     if (Number.isFinite(Number(risk.beTriggerRoePct))) cfg.beTriggerRoePct = Number(risk.beTriggerRoePct);
     if (Number.isFinite(Number(risk.partialTakePct))) cfg.partialTakePct = Number(risk.partialTakePct);
     if (Number.isFinite(Number(risk.partialTriggerRoePct))) cfg.partialTriggerRoePct = Number(risk.partialTriggerRoePct);
-    if (PAPER_TEST_UNLIMITED_ENTRIES) cfg.maxOpenPositions = 0;
-    else if (Number.isFinite(Number(risk.maxOpenPositions))) cfg.maxOpenPositions = Number(risk.maxOpenPositions);
+    cfg.allowUnlimitedPaperEntries = risk.allowUnlimitedPaperEntries === true;
+    cfg.maxOpenPositions = cfg.allowUnlimitedPaperEntries ? 0
+      : Math.max(1, Math.min(50, Math.round(Number(risk.maxOpenPositions) > 0 ? Number(risk.maxOpenPositions) : 6)));
     if (Number.isFinite(Number(risk.maxStopPct))) cfg.maxStopPct = Number(risk.maxStopPct);
     if (Number.isFinite(Number(risk.minStopPct))) cfg.minStopPct = Number(risk.minStopPct);
     if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
@@ -363,7 +367,8 @@
 
     const sharedAccount = getUnifiedAccountSnapshot();
     const sharedOpenCount = Array.isArray(sharedAccount?.openPositions) ? sharedAccount.openPositions.length : runtime.openPositions.length;
-    const maxOpen = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(0, Number(cfg.maxOpenPositions) || 0);
+    const maxOpen = cfg.allowUnlimitedPaperEntries === true ? 0
+      : Math.max(1, Math.min(50, Math.round(Number(cfg.maxOpenPositions) || 6)));
     if (maxOpen > 0 && sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
 
     if (!isManual) {
@@ -393,9 +398,9 @@
       const tradesToday = shared && Number.isFinite(Number(shared.tradesToday))
         ? Number(shared.tradesToday)
         : runtime.tradesToday;
-      const maxTrades = PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.min(
-        Number(cfg.maxTradesShift) || 3,
-        Number(shared && shared.maxTradesPerDay) || Number(cfg.maxTradesShift) || 3
+      const maxTrades = cfg.allowUnlimitedPaperEntries === true ? 0 : Math.min(
+        Math.max(1, Number(cfg.maxTradesShift) || 3),
+        Math.max(1, Number(shared && shared.maxTradesPerDay) || Number(cfg.maxTradesShift) || 3)
       );
       if (ddPct <= -Math.abs(Number(cfg.maxDailyDdPct) || 1.5)) return { ok: false, reason: `Disjuntor diário da conta (${ddPct.toFixed(2)}%)` };
       if (maxTrades > 0 && tradesToday >= maxTrades) return { ok: false, reason: `Limite de trades da conta (${tradesToday}/${maxTrades})` };
