@@ -387,6 +387,8 @@
         const pnlReady = cloudUnrealized !== null;
         if (pnlReady) unrealizedPnl += cloudUnrealized;
         const openedAt = p.openedSec || null;
+        const openedAtMs = timestampPaper(openedAt);
+        if (openedAtMs && new Date(openedAtMs).toISOString().slice(0, 10) === todayKey) cloudTradesToday += 1;
         positions.push({
           id: id, source: 'PAPER_TELEGRAM_CLOUD', sourceLabel: 'Telegram Cloud 24/7',
           symbol: String(p.symbol).toUpperCase(), side: String(p.side || 'LONG').toUpperCase(),
@@ -506,7 +508,8 @@
 
       return {
         equity: equity,
-        totalEquity: equity + unrealizedPnl,
+        totalEquity: positions.every(function (position) { return position.pnlReady === true; })
+          ? equity + unrealizedPnl : null,
         unrealizedPnl: unrealizedPnl,
         dailyPnl: dailyPnl,
         dailyPnlPct: dailyPnlPct,
