@@ -86,6 +86,35 @@ test('persisted legacy Cloud trade IDs are not trusted without raw entry-time pr
   assert.equal(trainer.isCloudWorkerHistoryId(''), false);
 });
 
+test('legacy Cloud manual approval cannot bypass current raw-sample quality gates', () => {
+  const id = 'TG_SOLUSDT_1000';
+  const approval = { ...validApproval(), id, symbol: 'SOLUSDT' };
+  const curation = trainer.parseCurationConfig({
+    approvedById: { [id]: approval },
+    deletedIds: {}
+  });
+  const weakRawCloudRow = {
+    id,
+    symbol: 'SOLUSDT',
+    tf: '15m',
+    candle_time: 1000,
+    entry_price: 10,
+    mfe_pct: 0.8,
+    mae_pct: 0.1,
+    net_pct: 0.1,
+    y_win: 1,
+    label: 'WIN',
+    vec16: Array(16).fill(0.25)
+  };
+
+  assert.equal(trainer.isValidCuratedApproval(approval), true);
+  assert.equal(
+    trainer.isCleanContrastiveSample(weakRawCloudRow, curation),
+    false,
+    'an old TG_* approval must not override the clean MFE/net thresholds of a rebuilt raw Cloud row'
+  );
+});
+
 test('legacy invalid manual approval cannot bypass the clean-sample gates', () => {
   const legacy = validApproval();
   legacy.entryPrice = 0;
