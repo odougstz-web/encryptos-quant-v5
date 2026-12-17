@@ -362,6 +362,7 @@
         notionalInitial: num(w.notionalInitial || w.notional, null),
         marginUsd: num(w.marginUsd || w.margin, null),
         pnlUsd: num(w.pnlUsd || w.unrealizedPnlUsd || w.lastPnlUsd, null),
+        unrealizedPnlUsd: num(w.unrealizedPnlUsd || w.lastUnrealizedPnlUsd, null),
         realizedUsd: num(w.realizedUsd, null),
         grossUsd: num(w.grossUsd, null),
         feesUsd: num(w.feesUsd, null),
@@ -443,7 +444,14 @@
         partialTaken: Boolean(p.partialTaken || p.liq1Hit || p.hitLiq1),
         openedSec: openedSec, closedSec: 0,
         reason: p.vacuumWarned || p.vacWarned ? '⚠️ VÁCUO / STOP APERTADO' : (p.beLocked || p.beMoved || p.hitLiq1 ? '🛡️ TRAVADO NO 0x0' : '🌊 POSIÇÃO LOCAL ATIVA'),
-        vec16: isVec16(p.vec16) ? p.vec16 : null, vec8: Array.isArray(p.vec8) ? p.vec8 : null, isOpen: true
+        vec16: isVec16(p.vec16) ? p.vec16 : null, vec8: Array.isArray(p.vec8) ? p.vec8 : null,
+        qtyInitial: num(p.qtyInitial || p.initialQty || p.qty, null), qtyRemaining: num(p.qtyOpen || p.remQty || p.remainingQty, null),
+        notionalInitial: num(p.notionalInitial || p.notional, null), marginUsd: num(p.marginUsd || p.margin, null),
+        signalId: p.signalId || null, sourcePipeline: p.sourcePipeline || 'LOCAL_PAPERBOT',
+        signalAudit: p.signalAudit || null, entryAudit: p.entryAudit || null,
+        agentAudit: p.agentAudit || p.signalAudit?.agentAudit || null, triggerEvidence: p.triggerEvidence || null,
+        signalMetrics: p.signalMetrics || null, partials: Array.isArray(p.partials) ? p.partials : [],
+        accountingAudit: p.accountingAudit || null, isOpen: true
       });
     });
     return out.sort(function (a, b) { return b.openedSec - a.openedSec; });
@@ -539,7 +547,19 @@
         partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1), openedSec: openedSec,
         closedSec: timestampSec(j.closedSec || j.closedAt, 0),
         reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF LOCAL' : 'STOP LOSS LOCAL')),
-        vec16: isVec16(j.vec16) ? j.vec16 : null, vec8: Array.isArray(j.vec8) ? j.vec8 : null, isOpen: false
+        vec16: isVec16(j.vec16) ? j.vec16 : null, vec8: Array.isArray(j.vec8) ? j.vec8 : null,
+        grossUsd: num(j.grossUsd, null), feesUsd: num(j.feesUsd, null), netUsd: num(j.netUsd || j.pnlUsd, null),
+        qtyInitial: num(j.qtyInitial || j.initialQty || j.qty, null), qtyClosed: num(j.qtyClosed, null),
+        qtyRemaining: num(j.qtyRemaining, 0), notionalInitial: num(j.notionalInitial || j.notional, null),
+        marginUsd: num(j.marginUsd || j.margin, null), partials: Array.isArray(j.partials) ? j.partials : [],
+        partialCount: num(j.partialCount, Array.isArray(j.partials) ? j.partials.length : 0),
+        sourcePipeline: String(j.sourcePipeline || j.pipeline || (isTg ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
+        signalId: j.signalId || null, signalAudit: j.signalAudit || null,
+        entryAudit: j.entryAudit || j.triggerEvidence || null, exitAudit: j.exitAudit || null,
+        agentAudit: j.agentAudit || j.signalAudit?.agentAudit || null,
+        triggerEvidence: j.triggerEvidence || null, signalMetrics: j.signalMetrics || null,
+        accountingAudit: j.accountingAudit || null, stopTriggerPrice: num(j.stopTriggerPrice, null),
+        stopObservedPrice: num(j.stopObservedPrice, null), stopGapPct: num(j.stopGapPct, null), isOpen: false
       });
     });
     return out.sort(function (a, b) { return (b.closedSec || b.openedSec) - (a.closedSec || a.openedSec); });
