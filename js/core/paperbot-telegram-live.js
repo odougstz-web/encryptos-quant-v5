@@ -940,6 +940,11 @@
     const metrics = audit.metrics || pos.signalMetrics || {};
     const plan = audit.plan || {};
     const macro = audit.macroContext || audit.macro || {};
+    const liquidity = audit.liquidity && typeof audit.liquidity === 'object'
+      ? audit.liquidity
+      : (pos.deskFilterEvidence?.liquidityDecision || {});
+    const liquidityAgeSec = liquidity.ageMs !== null && liquidity.ageMs !== undefined && Number.isFinite(Number(liquidity.ageMs)) ? Number((Number(liquidity.ageMs) / 1000).toFixed(1)) : null;
+    const liquiditySources = Array.isArray(liquidity.sources) && liquidity.sources.length ? liquidity.sources.join(', ') : liquidity.sourceCount;
     const layers = macro.layers || pos.engineControlSnapshot?.mtf || {};
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:100020;background:rgba(0,0,0,.88);display:flex;align-items:flex-end;justify-content:center;padding:8px';
@@ -955,7 +960,13 @@
       cell('TF macro primário',macro.primary?.timeframe || layers.macroPrimaryTf) + cell('Viés macro primário',macro.primary?.bias) +
       cell('TF macro secundário',macro.secondary?.timeframe || layers.macroSecondaryTf) + cell('Viés macro secundário',macro.secondary?.bias) +
       cell('Confirmação',macro.confirmation?.timeframe || layers.confirmationTf) + cell('Entrada TF',pos.tf || layers.entryTf) +
-      cell('Stop plano',plan.stop) + cell('Alvo plano',plan.target) + '</div>' +
+      cell('Stop plano',plan.stop) + cell('Alvo plano',plan.target) +
+      cell('Liquidez na entrada',liquidity.status) + cell('Fontes L2',liquiditySources) +
+      cell('Profundidade ±2% USD',liquidity.depth2PctUsd) + cell('Idade snapshot (s)',liquidityAgeSec) +
+      cell('Corredor até parede (R)',liquidity.corridorRR) + cell('Parede firme USD',liquidity.nearestFirmWall?.usd) +
+      cell('Air pocket',liquidity.airPocket ? 'FAVORÁVEL' : 'Não detectado') +
+      cell('Vácuo de exaustão',liquidity.exhaustionVacuum ? 'DETECTADO' : 'Não detectado') + '</div>' +
+      '<div style="margin-top:10px;padding:10px;background:#111116;border:1px solid #292932;border-radius:9px"><strong style="font-size:11px">Liquidez · diagnóstico</strong><div style="font-size:10px;color:#c5c5ce;margin-top:6px;line-height:1.5">' + esc(liquidity.reason || 'Liquidez não capturada nesta operação.') + '</div></div>' +
       '<div style="margin-top:10px;padding:10px;background:#111116;border:1px solid #292932;border-radius:9px"><strong style="font-size:11px">Motivos / auditoria</strong><div style="font-size:10px;color:#c5c5ce;margin-top:6px;line-height:1.5">' +
       (reasons.length ? reasons.map(x => esc(x)).join('<br>') : 'Não capturado') + '</div></div>' +
       '<div style="font-size:9px;color:#777;margin-top:8px">Configuração aplicada: ' + esc(pos.engineControlUpdatedAt ? new Date(pos.engineControlUpdatedAt).toLocaleString() : 'Não capturado') + '</div></section>';
