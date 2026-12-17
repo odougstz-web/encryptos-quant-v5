@@ -25,8 +25,8 @@
       const favPct = Math.max(0, ((side === 'LONG' ? favorable - entry : entry - favorable) / entry) * 100);
       const advPct = Math.max(0, ((side === 'LONG' ? entry - adverse : adverse - entry) / entry) * 100);
       let changed = false;
-      if (favPct > (Number(position.maxFavorablePct) || 0)) { position.maxFavorablePct = Number(favPct.toFixed(4)); position.maxFavorableAt = at; changed = true; }
-      if (advPct > (Number(position.maxAdversePct) || 0)) { position.maxAdversePct = Number(advPct.toFixed(4)); position.maxAdverseAt = at; changed = true; }
+      if (favPct > (Number(position.maxFavorablePct) || 0)) { position.maxFavorablePct = Number(favPct.toFixed(4)); position.maxFavorableAt = at; position.maxFavorableSource = source || 'RANGE'; changed = true; }
+      if (advPct > (Number(position.maxAdversePct) || 0)) { position.maxAdversePct = Number(advPct.toFixed(4)); position.maxAdverseAt = at; position.maxAdverseSource = source || 'RANGE'; changed = true; }
       if (Number(at) > (Number(position.lastRangeCandleAt) || 0)) { position.lastRangeCandleAt = at; changed = true; }
       position.extremaSource = source || 'RANGE';
       return changed;
@@ -38,7 +38,10 @@
     },
     auditClosedTrade(record) {
       const net = Number(record.netUsd), gross = Number(record.grossUsd), fees = Number(record.feesUsd);
-      if (![net, gross, fees].every(Number.isFinite)) return { status: 'INCOMPLETE', differenceUsd: null, formula: 'grossUsd - feesUsd = netUsd' };
+      const hasValue = (value) => value !== null && value !== undefined && value !== '';
+      if (!hasValue(record.netUsd) || !hasValue(record.grossUsd) || !hasValue(record.feesUsd) || ![net, gross, fees].every(Number.isFinite)) {
+        return { status: 'INCOMPLETE', differenceUsd: null, formula: 'grossUsd - feesUsd = netUsd' };
+      }
       const diff = Number((net - (gross - fees)).toFixed(4));
       return { status: Math.abs(diff) <= 0.03 ? 'OK' : 'REVIEW', differenceUsd: diff, formula: 'grossUsd - feesUsd = netUsd' };
     }
@@ -547,6 +550,8 @@
       hitPartialTrigger: false,
       maxFavorableAt: 0,
       maxAdverseAt: 0,
+      maxFavorableSource: null,
+      maxAdverseSource: null,
       extremaSource: 'BINANCE_MINITICKER',
       lastRangeCandleAt: 0,
       stopTriggerPrice: null,
@@ -675,7 +680,7 @@
     pos.partials.push({
       step: String(step), price: price, qty: qty, grossUsd: leg.grossUsd,
       feesUsd: leg.feesUsd, netUsd: leg.netUsd,
-      triggerRoePct: Number.isFinite(Number(pos.partialTriggerRoePct)) ? Number(pos.partialTriggerRoePct) : null,
+      triggerRoePct: String(step) === 'ROE_PARTIAL' && Number.isFinite(Number(pos.partialTriggerRoePct)) ? Number(pos.partialTriggerRoePct) : null,
       observedRoePct: Number.isFinite(Number(observedRoePct)) ? Number(observedRoePct) : null,
       at: Date.now()
     });
@@ -693,11 +698,13 @@
     if (rawMovePct > (Number(pos.maxFavorablePct) || 0)) {
       pos.maxFavorablePct = Number(rawMovePct.toFixed(4));
       pos.maxFavorableAt = now;
+      pos.maxFavorableSource = 'BINANCE_MINITICKER';
       pos.extremaSource = 'BINANCE_MINITICKER';
     }
     if (rawMovePct < 0 && Math.abs(rawMovePct) > (Number(pos.maxAdversePct) || 0)) {
       pos.maxAdversePct = Number(Math.abs(rawMovePct).toFixed(4));
       pos.maxAdverseAt = now;
+      pos.maxAdverseSource = 'BINANCE_MINITICKER';
       pos.extremaSource = 'BINANCE_MINITICKER';
     }
 
@@ -872,6 +879,8 @@
       maxFavorableAt: Number(pos.maxFavorableAt) || null,
       maxAdverseAt: Number(pos.maxAdverseAt) || null,
       extremaSource: pos.extremaSource || 'TICK_ONLY',
+      maxFavorableSource: pos.maxFavorableSource || null,
+      maxAdverseSource: pos.maxAdverseSource || null,
       lastRangeCandleAt: Number(pos.lastRangeCandleAt) || null,
       partialTakePct: Number.isFinite(Number(pos.partialTakePct)) ? Number(pos.partialTakePct) : null,
       partialTriggerRoePct: Number.isFinite(Number(pos.partialTriggerRoePct)) ? Number(pos.partialTriggerRoePct) : null,
@@ -880,7 +889,7 @@
       partialNetUsd: Number((Array.isArray(pos.partials) ? pos.partials.reduce((sum, part) => sum + (Number(part.netUsd) || 0), 0) : 0).toFixed(4)),
       stopTriggerPrice: Number(pos.stopTriggerPrice) || null,
       stopObservedPrice: Number(pos.stopObservedPrice) || null,
-      stopGapPct: Number.isFinite(Number(pos.stopGapPct)) ? Number(pos.stopGapPct) : null,
+      stopGapPct: pos.stopGapPct !== null && pos.stopGapPct !== undefined && Number.isFinite(Number(pos.stopGapPct)) ? Number(pos.stopGapPct) : null,
       stopTriggeredAt: Number(pos.stopTriggeredAt) || null,
       stopFillModel: pos.stopFillModel || null,
       oiTrend: pos.oiTrend,
@@ -1036,7 +1045,7 @@
       'Qtd_Inicial', 'Qtd_Fecha', 'Notional', 'Margem', 'Gross_USD', 'Fees_USD', 'Net_USD',
       'Retorno_Pct', 'ROE_Pct', 'MFE_Pct', 'MAE_Pct', 'Parciais', 'Motivo', 'Telegram',
       'Source_Pipeline', 'Signal_ID', 'Signal_Cycle', 'Signal_TS', 'Signal_Score', 'Signal_Score_Raw',
-      'Signal_Score_Minimo', 'ML_Prob', 'Stop_Mode', 'MFE_Source', 'MFE_At', 'MAE_At',
+      'Signal_Score_Minimo', 'ML_Prob', 'Stop_Mode', 'MFE_Source', 'MFE_At', 'MAE_Source', 'MAE_At',
       'Partial_Take_Pct', 'Partial_Trigger_ROE_Pct', 'Partial_Qty_Closed', 'Partial_Net_USD',
       'Partials_JSON', 'Accounting_Audit', 'Stop_Trigger_Price', 'Stop_Observed_Price',
       'Stop_Gap_Pct', 'Stop_Fill_Model', 'Liquidity_Evidence_JSON', 'Signal_Reasons_JSON'
@@ -1048,8 +1057,8 @@
       j.qtyInitial, j.qtyClosed, j.notionalInitial, j.marginUsd, j.grossUsd, j.feesUsd, j.netUsd,
       j.netPct, j.roePct, j.maxWavePct, j.maxAdversePct, j.partialCount, j.reason, j.telegramEntryStatus,
       j.sourcePipeline, j.signalId, j.signalCycle, j.signalTs, j.signalScore, j.signalScoreRaw,
-      j.signalScoreThreshold, j.signalMlProb, j.stopModeApplied, j.extremaSource, j.maxFavorableAt,
-      j.maxAdverseAt, j.partialTakePct, j.partialTriggerRoePct, j.qtyPartialClosed, j.partialNetUsd,
+      j.signalScoreThreshold, j.signalMlProb, j.stopModeApplied, j.maxFavorableSource || j.extremaSource, j.maxFavorableAt,
+      j.maxAdverseSource || j.extremaSource, j.maxAdverseAt, j.partialTakePct, j.partialTriggerRoePct, j.qtyPartialClosed, j.partialNetUsd,
       JSON.stringify(j.partials || []), JSON.stringify(j.accountingAudit || {}),
       j.stopTriggerPrice, j.stopObservedPrice, j.stopGapPct, j.stopFillModel,
       JSON.stringify(j.deskFilterEvidence || {}), JSON.stringify(j.signalReasons || [])
@@ -1093,7 +1102,8 @@
       '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px">' +
       cell('Entrada',pos.entry) + cell('Saída / preço atual',pos.exit ?? pos.lastPrice) + cell('Stop aplicado',pos.finalStop ?? pos.stop) + cell('Tipo de stop',pos.stopModeApplied || pos.stopMode) +
       cell('Alavancagem',pos.leverage) + cell('Score',pos.signalScore) + cell('ML',pos.signalMlProb) + cell('ATR %',metrics.atrPct) +
-      cell('MFE %',pos.maxWavePct ?? pos.maxFavorablePct) + cell('MAE %',pos.maxAdversePct) + cell('Fonte MFE/MAE',pos.extremaSource) +
+      cell('MFE %',pos.maxWavePct ?? pos.maxFavorablePct) + cell('MAE %',pos.maxAdversePct) +
+      cell('Fonte MFE',pos.maxFavorableSource || pos.extremaSource) + cell('Fonte MAE',pos.maxAdverseSource || pos.extremaSource) +
       cell('Auditoria P&L',pos.accountingAudit?.status) + cell('Diferença contábil USD',pos.accountingAudit?.differenceUsd) +
       cell('Stop gatilho',pos.stopTriggerPrice) + cell('Preço observado',pos.stopObservedPrice) + cell('Gap stop %',pos.stopGapPct) +
       cell('EMA29 distância %',metrics.distEma29Pct) + cell('Risco %',pos.engineControlSnapshot?.risk?.riskPerTradePct) +
