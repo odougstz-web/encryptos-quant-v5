@@ -162,7 +162,8 @@ test('Cloud audit consumes the persisted cooldown map before authorizing an E1/E
   assert.match(source, /symbolCooldownRemainingSec/);
 });
 
-\ntest('Cloud directional position caps are sourced from shared Desk config', () => {
+
+test('Cloud directional position caps are sourced from shared Desk config', () => {
   const bounded = mergeRuntimeConfig({
     paused: false, enabled: true, botActive: true,
     engineControl: { risk: { maxOpenPositions: 5, maxOpenLong: 2, maxOpenShort: 1 } }
