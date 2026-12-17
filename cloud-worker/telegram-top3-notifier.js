@@ -639,6 +639,12 @@ function unpackStandardizedCoins(stdLatest) {
         'trades_second:30m': gv(arr, 'tps30', directCoin, 'trades_second:30m', 0),
         'trades_level:1m': gv(arr, 'tl1', directCoin, 'trades_level:1m', 0),
         'trades_level:5m': gv(arr, 'tl5', directCoin, 'trades_level:5m', 0),
+        'trades_level:15m': gv(arr, 'tl15', directCoin, 'trades_level:15m', 0),
+        'trades_level:1h': gv(arr, 'tl1h', directCoin, 'trades_level:1h', 0),
+        'trades_minute:1m': gv(arr, 'trm1', directCoin, 'trades_minute:1m', 0),
+        'trades_minute:5m': gv(arr, 'trm5', directCoin, 'trades_minute:5m', 0),
+        'trades_minute:30m': gv(arr, 'trm30', directCoin, 'trades_minute:30m', 0),
+        'trades:1D': gv(arr, 'trd1d', directCoin, 'trades:1D', 0),
         'exp:1m': gv(arr, 'e1', directCoin, 'exp:1m', 0),
         'exp:5m': gv(arr, 'e5', directCoin, 'exp:5m', 0),
         'exp:15m': gv(arr, 'e15', directCoin, 'exp:15m', 0),
@@ -660,7 +666,7 @@ function unpackStandardizedCoins(stdLatest) {
         'range_level:4h': gv(arr, 'rng4h', directCoin, 'range_level:4h', 0),
         'range_level:1D': gv(arr, 'rng1d', directCoin, 'range_level:1D', 0),
         __panelRank: rank,
-        __tpsRatio: g(arr, 'tpsR', 1),
+        __tpsRatio: gv(arr, 'tpsR', directCoin, '__tpsRatio', 1),
         __stage: g(arr, 'stg', 0),
         __stageScore: g(arr, 'stgSc', 0)
       });
