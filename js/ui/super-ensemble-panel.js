@@ -612,32 +612,41 @@
       }
 
       // 3) IDENTIFICAÇÃO EXATA DAS 3 GAVETAS OPERACIONAIS (TRIGGERED vs. ARMING)
-      var hftAlive = Boolean(hft.trMin1 >= 550 || hft.tpsRatio >= 1.25 || (hft.maxTl >= 1 && hft.trMin1 >= 300));
-      var btcAndTrendTriggerOk = hasNullExp
-        ? Boolean(oiEff >= 5.0 && (lsr5 <= 1.15 || lsrTr5 < -0.5))
-        : Boolean(eb5Val > 0 && (exp5 > 0 || exp1 > 0.25));
-      var tridentTriggered = Boolean(hftAlive && oiEff >= 0.35 && btcAndTrendTriggerOk && rsi5 <= 75);
-
-      var hadFirstShot = Boolean(
-        chg1d >= 12.0 || eb4h >= 25.0 || eb1d >= 80.0 || hft.trades1D >= 2200000 ||
-        num(sess.hEb, 0) >= 3 || num(sess.pkEb, 0) >= 4.0
-      );
-      var hasSolidCause = Boolean(accum.hasHtfAccum || (accum.r5 >= 4 && hadFirstShot) || num(sess.hRng, 0) >= 4 || (hasNullExp && oiTr4h >= 40));
+      var sharedE123 = root && root.EncryptosE123Decision;
+      if (!sharedE123 || typeof sharedE123.classifyBucket !== 'function') {
+        falseMoveVetos++;
+        return;
+      }
+      var bucketDecision = sharedE123.classifyBucket({
+        side: 'LONG',
+        hasNullExp: hasNullExp,
+        oiEff: oiEff,
+        oiTr4h: oiTr4h,
+        lsr5: lsr5,
+        lsrTr5: lsrTr5,
+        eb5: eb5Val,
+        eb15: eb15,
+        eb1h: eb1h,
+        eb4h: eb4h,
+        eb1d: eb1d,
+        exp5: exp5,
+        exp1: exp1,
+        rsi5: rsi5,
+        chg1d: chg1d,
+        session: sess,
+        accum: accum,
+        hft: hft
+      });
+      var hftAlive = bucketDecision.hftAlive;
+      var btcAndTrendTriggerOk = bucketDecision.btcAndTrendTriggerOk;
+      var tridentTriggered = bucketDecision.tridentTriggered;
+      var hadFirstShot = bucketDecision.hadFirstShot;
+      var hasSolidCause = bucketDecision.hasSolidCause;
+      var bucket = bucketDecision.bucket;
+      var bucketState = bucketDecision.bucketState;
+      var armingHint = bucketDecision.armingHint;
       if (hasSolidCause) mtfCauseCnt++;
 
-      var bucket = null, bucketState = null, armingHint = '';
-
-      // GAVETA 3 — 🎯 NOVA OPORTUNIDADE (2ª Onda / Reacumulação Pós-1º Tiro em Caixa 15m/1h R3-R5)
-      if ((accum.hasHtfAccum || (hasNullExp && oiTr4h >= 40)) && hadFirstShot) {
-        if (tridentTriggered) {
-          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'TRIGGERED';
-        } else if (macroAlive && rsi5 >= 30 && rsi5 <= 60) {
-          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'ARMING';
-          armingHint = '2º Andar (' + accum.label + ') · Aguardar romper LTB + OI 5m > 0';
-        }
-      }
-
-      // GAVETA 2 — 🔄 EM PULLBACK (Tendência Ativa descansando na EMA 21/29 sem caixa longa)
       if (!bucket) {
         if (tridentTriggered && !accum.hasHtfAccum && accum.r5 < 3) {
           bucket = 'E2_PULLBACK'; bucketState = 'TRIGGERED';
@@ -926,61 +935,57 @@
     }
 
     var hftJump = Math.max(candidate.tpsRatio, Number((fClosed && fClosed.tpsJumpRatio) || 1), Number((fLive && fLive.tpsJumpRatio) || 1));
-    var triadPowerConfirmed = Boolean(
-      candidate.bucketState === 'TRIGGERED' &&
-      candidate.oiEff >= 0.35 &&
-      derivedEb > 0 &&
-      (hftJump >= 1.22 || candidate.maxTl >= 1 || candidate.trMin1 >= 750)
-    );
-
-    // Pontuação e Gatilhos das 3 Engines alinhados às 3 Gavetas
     var releaseNow = Boolean(
       (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp)) ||
       (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp)) ||
       (candidate.hasSolidCause && (curPx >= boxHigh * 0.999 || closedBar.close > closedBar.open) && effDistBaseAtr <= 2.45)
     );
-    var scoreE1 = clamp(Math.round(
-      36 + (candidate.bucket === 'E1_WAVE_START' ? 16 : 0) + (candidate.accum.maxRng >= 3 ? 16 : 0) +
-      (releaseNow ? 15 : 0) + (triadPowerConfirmed ? 12 : 0) + (candidate.lsrSqueezeActive ? 6 : 2)
-    ), 15, 99);
-    var triggerE1 = Boolean(!candleShieldVeto && triadPowerConfirmed && (candidate.bucket === 'E1_WAVE_START' || candidate.hasSolidCause) && releaseNow && (closedTaker >= 1.04 || liveBar.close > closedBar.close));
-
     var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
     var reloadSignal = Boolean(
       (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
       (nearDynamicEmas && (closedBar.close > closedBar.open || liveBar.close > liveBar.open) && curPx >= ema21 * 0.997)
     );
-    var scoreE2 = clamp(Math.round(
-      36 + (candidate.bucket === 'E2_PULLBACK' ? 18 : 0) + (nearDynamicEmas ? 15 : 0) +
-      (reloadSignal ? 14 : 0) + (triadPowerConfirmed ? 12 : 0) + (plan4h && plan4h.hasHigherLow ? 6 : 0)
-    ), 15, 99);
-    var triggerE2 = Boolean(!candleShieldVeto && triadPowerConfirmed && reloadSignal);
-
     var springOr2ndWave = Boolean(
       anyLtbBroken ||
       (fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) ||
       (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) ||
       (candidate.bucket === 'E3_NEW_OPPORTUNITY' && (releaseNow || lowerWickPct >= 24) && closedBar.close > closedBar.open)
     );
-    var scoreE3 = clamp(Math.round(
-      36 + (candidate.bucket === 'E3_NEW_OPPORTUNITY' ? 18 : 0) + (anyLtbBroken ? 22 : 0) +
-      (springOr2ndWave ? 14 : 0) + (triadPowerConfirmed ? 12 : 0)
-    ), 15, 99);
-    var triggerE3 = Boolean(!candleShieldVeto && triadPowerConfirmed && springOr2ndWave);
-
-    var candidatesE = [
-      { key: 'E1_BOX_IGNITION', score: scoreE1, triggered: triggerE1 },
-      { key: 'E2_RELOAD_INCUBATOR', score: scoreE2, triggered: triggerE2 },
-      { key: 'E3_SWEEP_LTB', score: scoreE3, triggered: triggerE3 }
-    ];
     var prefEngineKey = (BUCKET_META[candidate.bucket] && BUCKET_META[candidate.bucket].engineKey) || candidate.preEngine;
-    candidatesE.sort(function (a, b) {
-      if (a.triggered !== b.triggered) return a.triggered ? -1 : 1;
-      if (a.key === prefEngineKey && b.score - a.score <= 6) return -1;
-      if (b.key === prefEngineKey && a.score - b.score <= 6) return 1;
-      return b.score - a.score;
+    var sharedEngineDecision = root && root.EncryptosE123Decision;
+    if (!sharedEngineDecision || typeof sharedEngineDecision.evaluateEngines !== 'function') {
+      throw new Error('Motor compartilhado E1/E2/E3 indisponível');
+    }
+    var engineDecision = sharedEngineDecision.evaluateEngines({
+      side: 'LONG',
+      bucket: candidate.bucket,
+      bucketState: candidate.bucketState,
+      oiEff: candidate.oiEff,
+      derivedEb: derivedEb,
+      hftJump: hftJump,
+      maxTl: candidate.maxTl,
+      trMin1: candidate.trMin1,
+      hasSolidCause: candidate.hasSolidCause,
+      releaseNow: releaseNow,
+      closedTaker: closedTaker,
+      liveContinuation: liveBar.close > closedBar.close,
+      reloadSignal: reloadSignal,
+      springOr2ndWave: springOr2ndWave,
+      candleShieldVeto: candleShieldVeto,
+      accum: candidate.accum,
+      lsrSqueezeActive: candidate.lsrSqueezeActive,
+      nearDynamicEmas: nearDynamicEmas,
+      hasHigherLow4h: Boolean(plan4h && plan4h.hasHigherLow),
+      anyLtbBroken: anyLtbBroken,
+      preferredEngineKey: prefEngineKey
     });
-    var winner = candidatesE[0], chosenMeta = ENGINE_CATALOG[winner.key];
+    var triadPowerConfirmed = engineDecision.triadPowerConfirmed;
+    var scoreE1 = engineDecision.scores.E1;
+    var scoreE2 = engineDecision.scores.E2;
+    var scoreE3 = engineDecision.scores.E3;
+    var candidatesE = engineDecision.candidates;
+    var winner = engineDecision.winner;
+    var chosenMeta = ENGINE_CATALOG[winner.key];
 
     var entry = curPx;
     var structStopBase = Math.min(shelfLow6, ema21) - atr * 0.22;
@@ -1030,7 +1035,7 @@
       if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
     }
 
-    var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && !candleShieldVeto);
+    var readyToEnter = engineDecision.readyToEnter;
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
