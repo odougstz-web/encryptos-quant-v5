@@ -178,8 +178,8 @@
     const hftAlive = n(hft.trMin1) >= 550 || n(hft.tpsRatio) >= 1.25 ||
       (n(hft.maxTl) >= 1 && n(hft.trMin1) >= 300);
     const lsrSqueeze = side === 'SHORT'
-      ? (lsr >= 1.85 || lsrTr5 > 0.5 || lsrTr4h >= 25)
-      : (lsr <= 1.15 || lsrTr5 < -0.5 || lsrTr4h <= -25);
+      ? (lsr >= 1.85 || lsrTr5 > 0.5)
+      : (lsr <= 1.15 || lsrTr5 < -0.5);
     const btcAndTrendTriggerOk = hasNullExp
       ? (oi >= 5.0 && lsrSqueeze)
       : (eb5 > 0 && (exp5 > 0 || exp1 > 0.25));
