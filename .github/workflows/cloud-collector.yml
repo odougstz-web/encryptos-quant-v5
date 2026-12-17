@@ -11,11 +11,6 @@ on:
         options:
           - compacted
           - raw
-      coin_limit:
-        description: 'Top N moedas do F1 Copy por Trades/m 1m (ex: 35, 30 ou ALL)'
-        required: true
-        default: '35'
-        type: string
       run_minutes:
         description: 'Duracao do turno em minutos (max 345)'
         required: true
@@ -30,36 +25,6 @@ on:
           - BOTH
           - LONG_ONLY
           - SHORT_ONLY
-      tg_max_stop_pct:
-        description: 'Teto maximo de Stop Loss estrutural em % (ex: 3.2)'
-        required: true
-        default: '3.2'
-        type: string
-      tg_partial_pct:
-        description: 'Parcial unica realizada em Liq 1 em % (ex: 25)'
-        required: true
-        default: '25'
-        type: string
-      tg_partial_roe_pct:
-        description: 'Gatilho em ROE% (10x) p/ parcial unica + lote livre (ex: 20)'
-        required: true
-        default: '20'
-        type: string
-      tg_min_oi:
-        description: 'Piso base de OI_Trend no Tridente MTF (ex: 0.35)'
-        required: true
-        default: '0.35'
-        type: string
-      tg_min_score:
-        description: 'Score minimo base LONG no Tridente MTF (0-99, ex: 66)'
-        required: true
-        default: '66'
-        type: string
-      tg_ml_min_prob:
-        description: 'Probabilidade minima do ML 16D em % (ex: 45)'
-        required: true
-        default: '45'
-        type: string
 
 permissions:
   contents: read
@@ -82,7 +47,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run Cloud Collector Top-35 F1 Copy + Liquidity 6-Ex + Telegram Tridente v4.3
+      - name: Run eAssets F1 Copy Top-35 Collector + Desk-Controlled Telegram Router
         env:
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
           FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
@@ -90,7 +55,7 @@ jobs:
           EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
           EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
           EASSETS_JSON_FORMAT: ${{ github.event.inputs.json_format || 'compacted' }}
-          EASSETS_COIN_LIMIT: ${{ github.event.inputs.coin_limit || '35' }}
+          EASSETS_COIN_LIMIT: '35'
           EASSETS_CANDLES_LIMIT: '1'
           PANEL_LOOP_SEC: '2'
           INITIAL_HYDRATION_SEC: '120'
@@ -102,31 +67,6 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ENCRYPTOS_SITE_URL: 'https://odougstz-web.github.io/encryptos-quant-v5'
           TG_POLL_SEC: '20'
-          TG_ENGINE_TF: '15m'
-          TG_ENGINE_CANDLES: '360'
-          TG_ENGINE_CANDIDATES: '10'
-          TG_SIDE_MODE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
-          TG_ENABLE_REVERSALS: 'true'
-          TG_MAX_STOP_PCT: ${{ github.event.inputs.tg_max_stop_pct || '3.2' }}
-          TG_MIN_STOP_PCT: '0.8'
-          TG_PARTIAL_PCT: ${{ github.event.inputs.tg_partial_pct || '25' }}
-          TG_PARTIAL_ROE_PCT: ${{ github.event.inputs.tg_partial_roe_pct || '20' }}
-          TG_BE_ROE_PCT: '12'
-          TG_BE_REENTRY_MIN: '5'
-          TG_MAX_HOLD_HOURS: '24'
-          TG_AUTO_TIGHTEN_VACUUM: 'true'
-          TG_PRESET_LEVERAGE: '10'
-          TG_MIN_OI_TREND: ${{ github.event.inputs.tg_min_oi || '0.35' }}
-          TG_MIN_TAKER_RATIO: '1.06'
-          TG_MIN_SCORE_LONG: ${{ github.event.inputs.tg_min_score || '66' }}
-          TG_MIN_SCORE_SHORT: '72'
-          TG_COOLDOWN_MIN: '45'
-          TG_MAX_OPEN: '6'
-          TG_MAX_OPEN_LONG: '4'
-          TG_MAX_OPEN_SHORT: '2'
-          TG_ML_ENABLED: 'true'
-          TG_ML_MIN_PROB: ${{ github.event.inputs.tg_ml_min_prob || '45' }}
-          TG_ML_AUTO_TIGHTEN: 'true'
         run: |
           set -euo pipefail
           ROOT_DIR="$(pwd)"
@@ -216,7 +156,6 @@ jobs:
           ACTIONS_TOKEN: ${{ github.token }}
           GITHUB_REPO: ${{ github.repository }}
           IN_FMT: ${{ github.event.inputs.json_format || 'compacted' }}
-          IN_LIMIT: ${{ github.event.inputs.coin_limit || '35' }}
           IN_MIN: ${{ github.event.inputs.run_minutes || '236' }}
           IN_SIDE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
           IN_STOP: ${{ github.event.inputs.tg_max_stop_pct || '3.2' }}
@@ -235,7 +174,6 @@ jobs:
             ref: "main",
             inputs: {
               json_format: process.env.IN_FMT || "compacted",
-              coin_limit: process.env.IN_LIMIT || "35",
               run_minutes: process.env.IN_MIN || "236",
               tg_side_mode: process.env.IN_SIDE || "BOTH",
               tg_max_stop_pct: process.env.IN_STOP || "3.2",
