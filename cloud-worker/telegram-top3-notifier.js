@@ -2141,6 +2141,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const liq1 = side === 'LONG' ? entry * (1 + partial1SpotPct / 100) : entry * (1 - partial1SpotPct / 100);
   const liq2 = side === 'LONG' ? entry * (1 + partial2SpotPct / 100) : entry * (1 - partial2SpotPct / 100);
   const target = Number(riskPlan?.target) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 8.0 : entry - Math.abs(entry - stop) * 8.0);
+  const cloudSizingSnapshot = resolveCloudSizingSnapshot(riskPlan, requestedStopMode);
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
   const p1Vote = resolvePillarAgentVote(pList[0]);
@@ -2264,7 +2265,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       macroContext,
       macroVeto: Boolean(macroVeto)
     },
-    plan: { entry, stop, liq1, liq2, target, stopDistPct, stopMode: requestedStopMode, approxLiqPrice: riskPlan?.approxLiqPrice || null },
+    plan: { entry, stop, liq1, liq2, target, stopDistPct, stopMode: requestedStopMode, approxLiqPrice: riskPlan?.approxLiqPrice || null, sizingSnapshot: cloudSizingSnapshot },
     macroContext,
     agents12,
     ts: Date.now()
@@ -2351,6 +2352,31 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 /* =========================================================================
  * 9. GESTÃO DE POSIÇÕES ABERTAS: ESCUDO DINÂMICO G5 + 0x0 PELO HIGH/LOW 1M
  * ========================================================================= */
+function resolveCloudSizingSnapshot(riskPlan, stopMode = 'STRUCTURAL') {
+  if (String(stopMode || 'STRUCTURAL').toUpperCase() !== 'STRUCTURAL') return null;
+  if (!riskPlan || riskPlan.feasible === false || !riskPlan.sizing) return null;
+
+  const sizing = riskPlan.sizing;
+  const plannedQty = Number(sizing.qty);
+  const plannedNotionalUsd = Number(sizing.notionalUsd);
+  const plannedMarginUsd = Number(sizing.marginUsd);
+  const plannedMaxLossUsd = Number(sizing.maxLossUsd);
+  const sizingStopPrice = Number(riskPlan.stop);
+  const values = [plannedQty, plannedNotionalUsd, plannedMarginUsd, plannedMaxLossUsd, sizingStopPrice];
+  if (!values.every((value) => Number.isFinite(value) && value > 0)) return null;
+
+  return {
+    plannedQty,
+    plannedNotionalUsd,
+    plannedMarginUsd,
+    plannedMaxLossUsd,
+    sizingStopPrice,
+    sizingSource: 'ADAPTIVE_RISK_PLAN',
+    sizingBasis: 'STRUCTURAL_STOP',
+    sizingStatus: 'SIMULATED_PLAN_ONLY'
+  };
+}
+
 function calcCombinedRoe(w, exitPx, cfg) {
   const lev = Math.max(1, Number(w.leverage || cfg.leverage));
   const rawRemPct = w.side === 'SHORT'
@@ -2413,6 +2439,14 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     signalMetrics: w.signalMetrics || null,
     signalAudit: w.signalAudit || null,
     leverage: Number(w.leverage || cfg.leverage),
+    plannedQty: Number(w.sizingSnapshot?.plannedQty) || null,
+    plannedNotionalUsd: Number(w.sizingSnapshot?.plannedNotionalUsd) || null,
+    plannedMarginUsd: Number(w.sizingSnapshot?.plannedMarginUsd) || null,
+    plannedMaxLossUsd: Number(w.sizingSnapshot?.plannedMaxLossUsd) || null,
+    sizingStopPrice: Number(w.sizingSnapshot?.sizingStopPrice) || null,
+    sizingSource: w.sizingSnapshot?.sizingSource || null,
+    sizingBasis: w.sizingSnapshot?.sizingBasis || null,
+    sizingStatus: w.sizingSnapshot?.sizingStatus || 'UNAVAILABLE',
     entry: w.entry,
     exit: exitPx,
     stop: w.stop,
@@ -3105,6 +3139,7 @@ async function runCloudAlertCycle() {
       rootPillars: sig.rootPillars || candidate.audit?.rootFivePillars || [],
       trapPillars: sig.trapPillars || candidate.audit?.trapPillars || [],
       plan: sig.plan || candidate.plan || null,
+      sizingSnapshot: sig.plan?.sizingSnapshot || null,
       symbol: sym,
       side: sig.side,
       strategyKey: sig.strategyKey,
@@ -3342,5 +3377,6 @@ module.exports = {
   checkOpenVirtualSignals,
   mergeRuntimeConfig,
   buildConfigSyncReceipt,
-  evaluateSymbolCooldownGate
+  evaluateSymbolCooldownGate,
+  resolveCloudSizingSnapshot
 };
