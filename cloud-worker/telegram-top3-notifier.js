@@ -1696,6 +1696,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const best = opt?.best || null;
   const feats = Array.isArray(opt?.features) ? opt.features : [];
   const fClosed = feats.length >= 2 ? feats[feats.length - 2] : (feats[0] || null);
+  const fLive = feats.length ? feats[feats.length - 1] : null;
   const stats = best?.stats || { totalExec: 0, winRate: 50, netReturnPct: 0, oosNetPct: 0 };
 
   const prelimVec8 = buildFeatureVec8FromEngine(prelimSide, coinObj, stats);
@@ -1739,9 +1740,20 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const lsrRaw = numScalar(coinObj?.['lsr:5m'] ?? coinObj?.lsr, null);
   const lsrAvailable = lsrRaw !== null && Number.isFinite(lsrRaw) && lsrRaw > 0;
   const lsrVal = lsrAvailable ? lsrRaw : 1.25;
+  const lsrTr5 = numScalar(coinObj?.['lsr_trend:5m'], 0) || 0;
+  const lsrTr4h = numScalar(coinObj?.['lsr_trend:4h'], 0) || 0;
   const eb5 = numScalar(coinObj?.['exp_btc:5m'], 0) || 0;
-  const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb5) || 0;
+  const eb15 = numScalar(coinObj?.['exp_btc:15m'], eb5) || 0;
+  const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb15) || 0;
+  const eb4h = numScalar(coinObj?.['exp_btc:4h'], eb1h) || 0;
+  const eb1d = numScalar(coinObj?.['exp_btc:1D'] ?? coinObj?.['exp_btc:1d'], eb4h) || 0;
+  const exp1 = numScalar(coinObj?.['exp:1m'], 0) || 0;
+  const exp5 = numScalar(coinObj?.['exp:5m'] ?? coinObj?.exp, exp1) || 0;
   const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
+  const chg1d = numScalar(coinObj?.['price_change:1D'] ?? coinObj?.['chg1d'], 0) || 0;
+  const trades1D = numScalar(coinObj?.['trades:1D'], 0) || 0;
+  const hasNullExp = (coinObj?.['exp:5m'] === null || coinObj?.['exp:5m'] === undefined) &&
+    (coinObj?.['exp:1m'] === null || coinObj?.['exp:1m'] === undefined);
   const fundingRaw = (liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate)))
     ? Number(liqSnap.fundingRate)
     : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
@@ -1772,7 +1784,22 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     panelRank: coinObj?.__panelRank,
     hft,
     expBtc: eb5,
+    expBtc15: eb15,
     expBtc1h: eb1h,
+    expBtc4h: eb4h,
+    expBtc1d: eb1d,
+    exp5,
+    exp1,
+    chg1d,
+    trades1D,
+    hasNullExp,
+    lsrTr5,
+    lsrTr4h,
+    fClosed,
+    fLive,
+    liveContinuation: side === 'SHORT'
+      ? candlesTf[candlesTf.length - 1].close < barInfo.closedBar.close
+      : candlesTf[candlesTf.length - 1].close > barInfo.closedBar.close,
     fundingRate,
     macroPermission: btcSupportsSide,
     minOiTrend: cfg.minOiTrend,
