@@ -813,8 +813,12 @@
     }
     const keys = Object.keys(patch);
     if (!keys.length) return { saved: 0, skipped, reason: 'Nenhuma operação fechada com contexto completo dos 12 agentes' };
-    await fbRequest(cfg, 'ml_agent_observations', 'PATCH', patch, 9000);
-    return { saved: keys.length, skipped, reason: 'Firebase upsert idempotente por ID do trade' };
+    try {
+      await fbRequest(cfg, 'ml_agent_observations', 'PATCH', patch, 9000);
+      return { saved: keys.length, skipped, reason: 'Firebase upsert idempotente por ID do trade' };
+    } catch (err) {
+      return { saved: 0, skipped: skipped + keys.length, reason: `Falha ao persistir observações: ${String(err?.message || err).slice(0, 140)}` };
+    }
   }
 
   function bucketVetoLabel(raw) {
@@ -1250,6 +1254,9 @@
           mfePct: Number(it.mfePct) || 0,
           maePct: Number(it.maePct) || 0,
           netPct: Number(it.netPct) || 0,
+          strategyKey: it.strategyKey || it.strategyBucket || null,
+          bucket: it.strategyKey || it.strategyBucket || null,
+          agents: Array.isArray(it.audit12?.agents) ? it.audit12.agents.map((agent) => ({ ...agent })) : null,
           y_win: isTrap ? 0 : 1,
           y_mega: isMega ? 1 : 0,
           status: isTrap ? 'TRAP_VETO' : 'GOLD',
@@ -1271,6 +1278,9 @@
           mfePct: Number(it.mfePct) || 0,
           maePct: Number(it.maePct) || 0,
           netPct: Number(it.netPct) || 0,
+          strategyKey: it.strategyKey || it.strategyBucket || null,
+          bucket: it.strategyKey || it.strategyBucket || null,
+          agents: Array.isArray(it.audit12?.agents) ? it.audit12.agents.map((agent) => ({ ...agent })) : null,
           setupTag: it.group === 'MISSED'
             ? `⭐ Raiz Perdida (+${it.mfePct}% / -${it.maePct}%)`
             : `${isTrap ? '⛔ Trap Auditada' : '⭐ Acerto Auditado'} · ${it.setupTag || ''}`,
