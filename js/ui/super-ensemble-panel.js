@@ -1159,12 +1159,12 @@
     var decisionApi = root && root.EncryptosPaperTradeDecision;
     var configRevision = String(control && control.updatedAt || '');
     var paperDecision = decisionApi && decisionApi.createApproval ? decisionApi.createApproval({
-      symbol: auditedItem.symbol, side: 'LONG', approved: auditedItem.readyToEnter === true,
+      symbol: auditedItem.symbol, side: 'LONG', approved: Boolean(isManual || auditedItem.readyToEnter === true),
       reason: auditedItem.reason || auditedItem.shieldVeto || '',
       configRevision: configRevision, configUpdatedAt: Number(control && control.updatedAt || 0),
       evidence: auditedItem.deskFilterEvidence || {}, ts: Date.now()
     }) : null;
-    if (!paperDecision || !paperDecision.approved) {
+    if (!paperDecision || (!paperDecision.approved && !isManual)) {
       return { ok: false, reason: 'Contrato de decisão Paper Trade indisponível ou sem aprovação' };
     }
     var orderPayload = {
