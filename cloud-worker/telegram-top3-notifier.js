@@ -790,20 +790,8 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       continue;
     }
 
-    const macroAliveLong = oiTr4h >= 15 && (eb1h > 0 || eb4h >= 8 || hasNullExp);
-    const isDistTrap = (lsr5 >= 2.15 && oiEff <= 0 && eb5 <= 0) ||
-      (!macroAliveLong && lsr5 >= 1.85 && oiEff <= 0);
-    const isMacroFallingKnife = !macroAliveLong && oiTr4h <= -5 && oiEff <= 0 && eb5 <= 0;
     const funding = numScalar(c.funding_rate ?? c.fundingRate, 0);
-    const isClimaxTrap = (rsi5 >= 78 && numScalar(c['rsi:15m'], rsi5) >= 76) || funding >= 0.00045;
-    if (isDistTrap || isMacroFallingKnife || isClimaxTrap) {
-      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
-        symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
-        reason: isDistTrap ? 'armadilha_distribuicao' : isMacroFallingKnife ? 'macro_falling_knife' : 'climax_rsi_funding'
-      });
-      continue;
-    }
-
+    const rsi15 = numScalar(c['rsi:15m'], rsi5);
     const common = {
       hasNullExp, oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h,
       eb5, eb15, eb1h, eb4h, eb1d, exp5, exp1,
@@ -813,9 +801,39 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       ? SharedE123Decision.classifyBucket({ ...common, side: 'LONG' }) : null;
     const shortDecision = cfg.sideMode !== 'LONG_ONLY'
       ? SharedE123Decision.classifyBucket({ ...common, side: 'SHORT' }) : null;
-    const options = [longDecision && Object.assign({ side: 'LONG' }, longDecision),
+    const rawOptions = [longDecision && Object.assign({ side: 'LONG' }, longDecision),
       shortDecision && Object.assign({ side: 'SHORT' }, shortDecision)]
       .filter((x) => x && x.bucket);
+    const options = rawOptions.filter((decision) => {
+      const sign = decision.side === 'SHORT' ? -1 : 1;
+      const directionalOi = oiEff * sign;
+      const directionalOi4h = oiTr4h * sign;
+      const directionalEb5 = eb5 * sign;
+      const directionalEb1h = eb1h * sign;
+      const directionalEb4h = eb4h * sign;
+      const directionalRsi = decision.side === 'SHORT' ? 100 - rsi5 : rsi5;
+      const directionalRsi15 = decision.side === 'SHORT' ? 100 - rsi15 : rsi15;
+      const macroAlive = directionalOi4h >= 15 &&
+        (directionalEb1h > 0 || directionalEb4h >= 8 || hasNullExp);
+      const distributionTrap = (decision.side === 'LONG')
+        ? ((lsr5 >= 2.15 && directionalOi <= 0 && directionalEb5 <= 0) ||
+          (!macroAlive && lsr5 >= 1.85 && directionalOi <= 0))
+        : ((lsr5 <= 0.75 && directionalOi <= 0 && directionalEb5 <= 0) ||
+          (!macroAlive && lsr5 <= 1.05 && directionalOi <= 0));
+      const fallingKnife = !macroAlive && directionalOi4h <= -5 &&
+        directionalOi <= 0 && directionalEb5 <= 0;
+      const climaxTrap = (directionalRsi >= 78 && directionalRsi15 >= 76) ||
+        (decision.side === 'LONG' ? funding >= 0.00045 : funding <= -0.00045);
+      if (distributionTrap || fallingKnife || climaxTrap) {
+        if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+          symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
+          reason: distributionTrap ? 'armadilha_distribuicao_' + decision.side :
+            fallingKnife ? 'macro_falling_knife_' + decision.side : 'climax_rsi_funding_' + decision.side
+        });
+        return false;
+      }
+      return true;
+    });
     options.sort((a, b) => {
       if ((a.bucketState === 'TRIGGERED') !== (b.bucketState === 'TRIGGERED')) return a.bucketState === 'TRIGGERED' ? -1 : 1;
       const aRank = (a.bucket === 'E3_NEW_OPPORTUNITY' ? 3 : a.bucket === 'E2_PULLBACK' ? 2 : 1) +
@@ -832,7 +850,9 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       });
       continue;
     }
-    if (!chosen.hasSolidCause && chosen.bucket === 'E1_WAVE_START' && (rsi5 > 71 || chg1d >= 28)) {
+    const chosenRsi = chosen.side === 'SHORT' ? 100 - rsi5 : rsi5;
+    const chosenChange = chosen.side === 'SHORT' ? -chg1d : chg1d;
+    if (!chosen.hasSolidCause && chosen.bucket === 'E1_WAVE_START' && (chosenRsi > 71 || chosenChange >= 28)) {
       if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
         symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED', reason: 'E1_sem_causa_solida_com_exaustao'
       });
