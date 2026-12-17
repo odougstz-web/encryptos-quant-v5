@@ -367,8 +367,9 @@
       if (Date.now() - (runtime.cooldownMap[sym] || 0) < (Number(cfg.cooldownMin) || 45) * 60000) return { ok: false, reason: 'Cooldown ativo' };
 
       const oiVal = Number(meta?.oiTrend);
-      if (Number(cfg.minOiTrend) > 0 && Number.isFinite(oiVal) && oiVal < Number(cfg.minOiTrend)) {
-        return { ok: false, reason: `OI_Trend ${oiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
+      const directionalOiVal = String(meta.side || '').toUpperCase() === 'SHORT' ? -oiVal : oiVal;
+      if (Number(cfg.minOiTrend) > 0 && Number.isFinite(directionalOiVal) && directionalOiVal < Number(cfg.minOiTrend)) {
+        return { ok: false, reason: `OI_Trend direcional ${directionalOiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
       }
       if (cfg.requireOosPositive && !meta.isRootEntry) {
         if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 20)) {
