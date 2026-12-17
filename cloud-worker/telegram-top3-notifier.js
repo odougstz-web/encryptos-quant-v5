@@ -3004,14 +3004,13 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode, paperDecisionNode] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, paperDecisionNode] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
     getC3SetCached(),
-    fbReq('learned_profiles', 'GET'),
     fbReq('papertrade_decisions/pending', 'GET')
   ]);
 
