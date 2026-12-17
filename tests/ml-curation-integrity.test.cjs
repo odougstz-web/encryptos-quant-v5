@@ -331,7 +331,7 @@ test('persisted Neural Vault copies are quarantined when their raw record fails 
     'utf8'
   );
   assert.ok(
-    source.includes('rejectedNeuralVaultIds.has(String(row?.id || \'\'))'),
+    source.includes('isRejectedPersistedNeuralVaultCopy(row, rejectedNeuralVaultIds)'),
     'persisted compact/Supabase rows matching rejected raw vault IDs must be skipped'
   );
 });
