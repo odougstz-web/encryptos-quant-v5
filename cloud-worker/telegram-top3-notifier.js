@@ -744,7 +744,6 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       .map((x) => String(x?.s || '').toUpperCase())
       .filter((s) => s && !NO_SURF_SYMBOLS.has(s))
   );
-
   const pool = [];
   const skippedDiagnostics = [];
   const nowSec = Math.floor(Date.now() / 1000);
@@ -754,132 +753,151 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     const px = numScalar(c?.price, 0) || 0;
     if (px <= 0) continue;
 
-    const oiUsd = numScalar(c['oi:5m'], 0) || 0;
+    const oiUsd = numScalar(c?.['oi:5m'], 0) || 0;
     const alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, c);
     if (cfg.onlyBinanceAlpha && !alphaInfo.isAlpha) {
-      if ((c.__panelRank || 99) <= 12) {
-        skippedDiagnostics.push({ symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: 'nao_e_binance_alpha' });
-      }
+      if ((c.__panelRank || 99) <= 12) skippedDiagnostics.push({
+        symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: 'nao_e_binance_alpha'
+      });
       continue;
     }
 
     const hft = getEffectiveHftMetrics(c);
-    const panelRank = Number(c.__panelRank || 99);
-    if (panelRank > 35 || hft.trMin1 < 753) {
-      skippedDiagnostics.push({ symbol: sym, stage: 'UNIVERSE_GATE', verdict: 'SKIPPED', reason: `fora_F1_Copy_Top35_ou_753_trades_min(rank_${panelRank},${hft.trMin1}/m)` });
-      continue;
-    }
     const oiEff = getEffectiveOiTrend(c);
     const oiTr4h = numScalar(c['oi_trend:4h'], 0) || 0;
     const lsr5 = numScalar(c['lsr:5m'], 1.35) || 1.35;
     const lsrTr5 = numScalar(c['lsr_trend:5m'], 0) || 0;
+    const lsrTr4h = numScalar(c['lsr_trend:4h'], 0) || 0;
     const eb5 = numScalar(c['exp_btc:5m'], 0) || 0;
-    const eb1h = numScalar(c['exp_btc:1h'], eb5) || 0;
-    const e5 = numScalar(c['exp:5m'] ?? c['exp:1m'], 0) || 0;
+    const eb15 = numScalar(c['exp_btc:15m'], eb5) || 0;
+    const eb1h = numScalar(c['exp_btc:1h'], eb15) || 0;
+    const eb4h = numScalar(c['exp_btc:4h'], eb1h) || 0;
+    const eb1d = numScalar(c['exp_btc:1D'] ?? c['exp_btc:1d'], eb4h) || 0;
+    const exp1 = numScalar(c['exp:1m'], 0) || 0;
+    const exp5 = numScalar(c['exp:5m'] ?? c.exp, exp1) || 0;
+    const exp15 = numScalar(c['exp:15m'], exp5) || 0;
     const rsi5 = numScalar(c['rsi:5m'] ?? c.rsi, 50) || 50;
+    const chg1d = numScalar(c['price_change:1D'] ?? c.chg1d, 0) || 0;
+    const trades1D = numScalar(c['trades:1D'], 0) || 0;
+    const hasNullExp = (c['exp:5m'] === null || c['exp:5m'] === undefined) &&
+      (c['exp:1m'] === null || c['exp:1m'] === undefined);
     const accum = extractMtfAccumulation(c);
 
     const scRec = secondChanceMap?.[sym];
     const hasSecondChance = Boolean(scRec && (nowSec - Number(scRec.exitedAtSec || 0)) <= 5400);
 
-    // Raízes comprimidas em R3–R5 saem silenciosas antes do pico de TPS
-    const quietRootCoil = accum.maxRng >= 3 && (
-      (cfg.sideMode !== 'SHORT_ONLY' && (oiEff >= 0.15 || oiTr4h >= 8.0) && lsr5 <= 1.50 && rsi5 <= 68) ||
-      (cfg.sideMode !== 'LONG_ONLY' && (oiEff <= -0.15 || oiTr4h <= -6.0) && lsr5 >= 1.65 && rsi5 >= 32)
-    );
-    const hftAlive =
-      hft.maxTl >= 1 ||
-      hft.tpsRatio >= 1.15 ||
-      hft.trMin1 >= 550 ||
-      (quietRootCoil && (hft.trMin1 >= 200 || hft.tpsRatio >= 0.92));
-
-    if (!hasSecondChance && !hftAlive) {
-      if ((c.__panelRank || 99) <= 12) {
-        skippedDiagnostics.push({
-          symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED',
-          reason: `fria_sem_hft(${hft.trMin1}/m_${hft.tpsRatio}x)`
-        });
-      }
+    // Preserve the Paper/Super Panel's dead-book, distribution and climax exclusions.
+    if ((hft.trMin1 > 0 && hft.trMin1 < 180) ||
+      (hft.trMin1 < 450 && (hft.tpsRatio < 1.35 || oiTr4h < -2.0))) {
+      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
+        reason: `livro_frio(${hft.trMin1}/m · ${hft.tpsRatio}x · OI4h ${oiTr4h})`
+      });
       continue;
     }
 
-    let bestSide = null;
-    let rank = 0;
-
-    // ROTA A — LONG (E1 Raiz / E2 Pullback / E3 2ª Pernada)
-    if (cfg.sideMode !== 'SHORT_ONLY') {
-      const shortTrapFuel = lsr5 <= 1.18 || lsrTr5 <= -0.20 || accum.maxRng >= 3;
-      const longFlowAlive = (oiEff >= 0.15 || oiTr4h >= 8.0) && (eb5 > 0 || eb1h >= 0.8 || accum.hasHtfAccum);
-      const notClimaxLong = rsi5 <= 74;
-
-      if (hasSecondChance || (shortTrapFuel && longFlowAlive && notClimaxLong)) {
-        bestSide = 'LONG';
-        rank = 50 +
-          (lsr5 <= 0.95 ? 16 : (lsrTr5 < -0.3 ? 12 : 6)) +
-          Math.min(18, Math.max(0, oiEff * 1.4)) +
-          (accum.hasHtfAccum ? 15 : (accum.r5 >= 3 ? 9 : 0)) +
-          Math.min(14, hft.tpsRatio * 3.0) +
-          (eb5 >= 3 ? 10 : (eb5 > 0 ? 6 : 2)) +
-          (rsi5 >= 40 && rsi5 <= 60 ? 6 : 0);
-      }
-    }
-
-    // ROTA B — SHORT (Long Trap / UTAD Topo / Pump & Dump devolvendo)
-    if (cfg.sideMode !== 'LONG_ONLY') {
-      const longTrapFuel = lsr5 >= 1.75 || (lsr5 >= 1.50 && lsrTr5 >= 0.35) || rsi5 >= 73;
-      const shortFlowAlive = (oiEff <= -0.20 || oiTr4h <= -6.0 || (eb5 < 0 && e5 < 0));
-      const notOversoldShort = rsi5 >= 25;
-
-      if (longTrapFuel && shortFlowAlive && notOversoldShort) {
-        const shortRank = 52 +
-          (lsr5 >= 2.15 ? 18 : 11) +
-          Math.min(18, Math.abs(Math.min(0, oiEff)) * 1.5) +
-          (eb5 <= -2.0 ? 12 : (eb5 < 0 ? 7 : 0)) +
-          Math.min(14, hft.tpsRatio * 3.0);
-        if (!bestSide || shortRank > rank) {
-          bestSide = 'SHORT';
-          rank = shortRank;
-        }
-      }
-    }
-
-    if (!bestSide) {
-      if ((c.__panelRank || 99) <= 14) {
-        const why = rsi5 > 74
-          ? `climax_esticada(RSI5m_${rsi5.toFixed(0)})`
-          : `sem_armadilha_clara(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5.toFixed(1)})`;
-        skippedDiagnostics.push({ symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: why });
-      }
+    const macroAliveLong = oiTr4h >= 15 && (eb1h > 0 || eb4h >= 8 || hasNullExp);
+    const isDistTrap = (lsr5 >= 2.15 && oiEff <= 0 && eb5 <= 0) ||
+      (!macroAliveLong && lsr5 >= 1.85 && oiEff <= 0);
+    const isMacroFallingKnife = !macroAliveLong && oiTr4h <= -5 && oiEff <= 0 && eb5 <= 0;
+    const funding = numScalar(c.funding_rate ?? c.fundingRate, 0);
+    const isClimaxTrap = (rsi5 >= 78 && numScalar(c['rsi:15m'], rsi5) >= 76) || funding >= 0.00045;
+    if (isDistTrap || isMacroFallingKnife || isClimaxTrap) {
+      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
+        reason: isDistTrap ? 'armadilha_distribuicao' : isMacroFallingKnife ? 'macro_falling_knife' : 'climax_rsi_funding'
+      });
       continue;
     }
 
-    const nativeBonus = panelRank <= 15 ? Math.max(2, 16 - panelRank) : 0;
+    const common = {
+      hasNullExp, oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h,
+      eb5, eb15, eb1h, eb4h, eb1d, exp5, exp1,
+      chg1d, trades1D, rsi5, accum, hft, session: {}
+    };
+    const longDecision = cfg.sideMode !== 'SHORT_ONLY'
+      ? SharedE123Decision.classifyBucket({ ...common, side: 'LONG' }) : null;
+    const shortDecision = cfg.sideMode !== 'LONG_ONLY'
+      ? SharedE123Decision.classifyBucket({ ...common, side: 'SHORT' }) : null;
+    const options = [longDecision && Object.assign({ side: 'LONG' }, longDecision),
+      shortDecision && Object.assign({ side: 'SHORT' }, shortDecision)]
+      .filter((x) => x && x.bucket);
+    options.sort((a, b) => {
+      if ((a.bucketState === 'TRIGGERED') !== (b.bucketState === 'TRIGGERED')) return a.bucketState === 'TRIGGERED' ? -1 : 1;
+      const aRank = (a.bucket === 'E3_NEW_OPPORTUNITY' ? 3 : a.bucket === 'E2_PULLBACK' ? 2 : 1) +
+        Math.min(20, Math.abs(oiEff) * 1.2) + Math.min(14, hft.tpsRatio * 3);
+      const bRank = (b.bucket === 'E3_NEW_OPPORTUNITY' ? 3 : b.bucket === 'E2_PULLBACK' ? 2 : 1) +
+        Math.min(20, Math.abs(oiEff) * 1.2) + Math.min(14, hft.tpsRatio * 3);
+      return bRank - aRank;
+    });
+    const chosen = options[0];
+    if (!chosen) {
+      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED',
+        reason: `sem_gaveta_E1_E2_E3(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5.toFixed(1)})`
+      });
+      continue;
+    }
+    if (!chosen.hasSolidCause && chosen.bucket === 'E1_WAVE_START' && (rsi5 > 71 || chg1d >= 28)) {
+      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED', reason: 'E1_sem_causa_solida_com_exaustao'
+      });
+      continue;
+    }
+
+    const nativeBonus = Number(c.__panelRank || 99) <= 15 ? Math.max(2, 16 - Number(c.__panelRank || 99)) : 0;
     const inC3 = Boolean(c3Set && c3Set.has(sym));
-    rank += nativeBonus + (alphaInfo.isAlpha ? 9 : 0) + (inC3 ? 8 : 0) + (top3Set.has(sym) ? 8 : 0) + (hasSecondChance ? 20 : 0);
-
-    pool.push({ sym, preferredSide: bestSide, forcedBucket: null, rank: Math.round(rank) });
+    const hftScore = Math.min(28,
+      (hft.tpsRatio >= 3.0 ? 18 : hft.tpsRatio >= 2.0 ? 15 : hft.tpsRatio >= 1.4 ? 12 : 8) +
+      (hft.maxTl >= 2 ? 9 : hft.maxTl === 1 ? 6 : (hft.trMin1 >= 1200 ? 8 : (hft.trMin1 >= 700 ? 5 : 2)))
+    );
+    const oiDirectional = chosen.side === 'SHORT' ? -oiEff : oiEff;
+    const oi4Directional = chosen.side === 'SHORT' ? -oiTr4h : oiTr4h;
+    const ebDirectional = chosen.side === 'SHORT' ? -eb5 : eb5;
+    const scOi = chosen.bucketState === 'TRIGGERED'
+      ? Math.min(28, (oiDirectional >= 5 ? 20 : oiDirectional >= 2 ? 17 : 13) + (oi4Directional >= 15 ? 8 : (oi4Directional >= 3 ? 5 : 0)))
+      : Math.min(24, (oiDirectional > 0 ? 14 : 6) + (oi4Directional >= 50 ? 10 : (oi4Directional >= 15 ? 7 : 3)));
+    const scBtc = chosen.bucketState === 'TRIGGERED'
+      ? Math.min(24, (ebDirectional >= 8 || hasNullExp ? 14 : ebDirectional >= 2 ? 11 : 8) + (oi4Directional >= 30 ? 6 : 0) + (Math.abs(eb4h) > 0 ? 4 : 0))
+      : Math.min(22, (Math.abs(eb15) > 0 ? 8 : 3) + (Math.abs(eb1h) >= 3 ? 7 : 5) + (Math.abs(eb4h) >= 20 ? 7 : 3));
+    const mtfCauseBonus = Math.min(18,
+      (accum.r4h >= 3 ? 12 : 0) + (accum.r1h >= 3 ? 10 : 0) + (accum.r15 >= 3 ? 9 : 0) +
+      (!accum.hasHtfAccum && accum.r5 >= 4 ? 6 : 0) + (chosen.hadFirstShot && accum.hasHtfAccum ? 4 : 0)
+    );
+    const lsrSqueezeActive = chosen.lsrSqueeze;
+    const triadScore = hftScore + scOi + scBtc;
+    const classic4P = Math.round(
+      Math.min(25, (oiDirectional > 0.3 ? 16 : oiDirectional > 0 ? 10 : 3) + (oiDirectional > 2 ? 6 : 0) + (oi4Directional > 2 ? 3 : 0)) +
+      Math.min(25, (lsrSqueezeActive ? 16 : 3) + (Math.abs(lsrTr5) > 2.5 ? 6 : 0) + (Math.abs(lsr5 - 1.0) < 0.35 ? 3 : 0)) +
+      Math.min(25, (hft.maxTl >= 2 ? 12 : (hft.maxTl >= 1 ? 7 : (hft.trMin1 >= 1000 ? 8 : 0))) + (hft.tpsRatio >= 1.8 ? 10 : (hft.tpsRatio >= 1.3 ? 6 : 2)) + (accum.maxRng >= 4 ? 3 : 0)) +
+      Math.min(25, (Math.abs(exp5) > 0 ? 10 : 0) + (Math.abs(eb5) > 0 ? 10 : 0) + (Math.abs(eb1h) > 0 || oi4Directional >= 30 ? 5 : 0))
+    );
+    const stateBonus = chosen.bucketState === 'TRIGGERED' ? 8 : 0;
+    const extraAlphaC3 = (alphaInfo.isAlpha ? (alphaInfo.isPerpOnly ? 5 : 3) : 0) + (inC3 ? 5 : 2);
+    const ensembleScore = Math.round(Math.max(
+      triadScore + mtfCauseBonus * 0.72 + (lsrSqueezeActive ? 6 : 2),
+      classic4P * 0.90 + mtfCauseBonus * 0.55
+    ) + stateBonus + extraAlphaC3);
+    const sideOffset = chosen.side === 'SHORT' ? 1 : 0;
+    const rank = ensembleScore + (chosen.bucketState === 'TRIGGERED' ? 18 : 0) +
+      (accum.hasHtfAccum ? 8 : 0) + (alphaInfo.isAlpha ? 9 : 0) + (inC3 ? 6 : 0) +
+      (nativeBonus * 0.25) + (top3Set.has(sym) ? 8 : 0) + (hasSecondChance ? 20 : 0) - sideOffset;
+    pool.push({ sym, preferredSide: chosen.side, forcedBucket: null, rank: Math.round(rank) });
   }
 
   pool.sort((a, b) => b.rank - a.rank);
-
-  // Only candidates from the eAssets Top 35 may enter the strategy router.
-  const eassetsCap = Math.max(4, cfg.engineMaxCandidates);
-  const chosenEassets = pool.slice(0, eassetsCap);
-  const cutByCap = pool.slice(eassetsCap, eassetsCap + 8);
-  for (const cut of cutByCap) {
+  const candidateCap = Math.max(4, Number(cfg.engineMaxCandidates) || 14);
+  const chosenCandidates = pool.slice(0, candidateCap);
+  for (const cut of pool.slice(candidateCap, candidateCap + 8)) {
     skippedDiagnostics.push({
-      symbol: cut.sym,
-      stage: 'SHORTLIST_CAP',
-      verdict: 'SKIPPED',
-      reason: `fora_do_top_${eassetsCap}_prioridade(rank_${cut.rank})`
+      symbol: cut.sym, stage: 'SHORTLIST_CAP', verdict: 'SKIPPED',
+      reason: `fora_da_fila_de_processamento_${candidateCap}(rank_${cut.rank})`
     });
   }
-
-  const combined = chosenEassets;
   return {
-    symbols: combined.map((x) => x.sym),
-    preferredSideBySym: Object.fromEntries(combined.map((x) => [x.sym, x.preferredSide])),
-    forcedBucketBySym: Object.fromEntries(combined.filter((x) => x.forcedBucket).map((x) => [x.sym, x.forcedBucket])),
+    symbols: chosenCandidates.map((x) => x.sym),
+    preferredSideBySym: Object.fromEntries(chosenCandidates.map((x) => [x.sym, x.preferredSide])),
+    forcedBucketBySym: {},
     syntheticCoinsBySym: {},
     skippedDiagnostics
   };
