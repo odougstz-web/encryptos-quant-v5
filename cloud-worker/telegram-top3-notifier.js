@@ -1,6 +1,6 @@
 /**
- * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — ROTEADOR DE 3 ESTRATÉGIAS (E1/E2/E3) & RADAR RAIZ v4.7.0
- * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.7.0)
+ * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — ROTEADOR E1/E2/E3 · F1 COPY TOP 35 v4.8.0
+ * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.8.0)
  * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • Sincronizado c/ ML 16D Multi-Estratégia v2.2.0
  *
  * O que mudou na v4.7.0:
@@ -11,9 +11,7 @@
  *       (bloqueia pump & dump onde OI desaba no recuo);
  *     - E3 (2ª Pernada / Nova Caixa): caça líderes do dia pós-1º tiro que esfriaram RSI e montam
  *       nova caixa R3–R5 rompendo teto (molde INITUSDT).
- *  2. RADAR DIRETO BINANCE FUTURES FORA DO TOP 35 (Cura da cegueira de raiz):
- *     - Consulta fapi/v1/ticker/24hr a cada 90s buscando alts líquidas (>= $8M) ainda na base (-6% a +14% 24h)
- *       que não entraram no Top 35 de trades/min do eAssets, injetando até 6 raízes E1 por ciclo.
+ *  2. UNIVERSO ÚNICO F1 COPY: somente o Top 35 nativo do eAssets, com >=753 trades/min em E1, E2 e E3.
  *  3. CÉREBRO ML ESPECIALISTA POR ESTRATÉGIA (modelsByStrategy[E1 | E2 | E3]):
  *     - Usa os pesos próprios de E1, E2 ou E3 do ml-trainer.js v2.2.0 para não punir Springs de fundo.
  *  4. PRESERVA 100% DA v4.6.0: Sub-bots G1–G8, Escudo G5 contra BTC Reset, Trava 0x0 1m, Alavancagem
