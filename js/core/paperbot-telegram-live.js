@@ -542,11 +542,11 @@
     };
 
     runtime.openPositions.unshift(pos);
-    recordExecutionDecision(rawOrder, 'OPENED', 'posicao_aberta', options, pos.id);
     runtime.tradesToday += 1;
     runtime.cooldownMap[symbol] = Date.now();
     livePrices[symbol] = entry;
     saveAll();
+    recordExecutionDecision(rawOrder, 'OPENED', 'posicao_aberta', options, pos.id);
     ensureLiveStreams();
     renderModalBodyIfOpen();
 
