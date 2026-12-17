@@ -811,8 +811,15 @@
 
     root.exportUnifiedPaperAccountCsv = function () {
       const account = getUnifiedPaperAccountSnapshot();
-      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Strategy Key', 'Strategy Bucket', 'Subbot', 'Trap', 'ML Outcome', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio', 'Signal Metrics JSON', 'Signal Audit JSON', 'Vec8 JSON', 'Vec16 JSON'];
+      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Strategy Key', 'Strategy Bucket', 'Subbot', 'Trap', 'ML Outcome', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio', 'Signal Metrics JSON', 'Signal Audit JSON', 'Vec8 JSON', 'Vec16 JSON', 'Realized USD', 'Parciais JSON', 'Conciliação Net-(Gross-Taxas) USD'];
       const csv = function (v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; };
+      const reconciliationDelta = function (trade) {
+        const raw = [trade.grossUsd, trade.feesUsd, trade.netUsd];
+        if (raw.some(function (value) { return value === null || value === undefined || value === ''; })) return '';
+        const values = raw.map(Number);
+        if (!values.every(Number.isFinite)) return '';
+        return Number((values[2] - (values[0] - values[1])).toFixed(6));
+      };
       const lines = account.closedTrades.map(function (t) {
         return [
           t.id, t.sourceLabel, t.sourcePipeline, t.signalId, t.signalCycle, t.signalScore, t.signalScoreThreshold,
@@ -824,7 +831,8 @@
           t.partialCount, t.reason, t.telegramEntryStatus, t.telegramMessageId,
           t.signalMetrics?.oiTrend ?? t.signalMetrics?.oiEff, t.signalMetrics?.rsi ?? t.signalMetrics?.rsi5, t.signalMetrics?.tpsJumpRatio ?? t.signalMetrics?.tpsRatio,
           t.signalMetrics ? JSON.stringify(t.signalMetrics) : '', t.signalAudit ? JSON.stringify(t.signalAudit) : '',
-          t.vec8 ? JSON.stringify(t.vec8) : '', t.vec16 ? JSON.stringify(t.vec16) : ''
+          t.vec8 ? JSON.stringify(t.vec8) : '', t.vec16 ? JSON.stringify(t.vec16) : '',
+          t.realizedUsd, Array.isArray(t.partials) ? JSON.stringify(t.partials) : '', reconciliationDelta(t)
         ].map(csv).join(',');
       });
       const blob = new Blob(['\uFEFF' + [headers.map(csv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
