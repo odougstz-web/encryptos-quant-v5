@@ -1326,9 +1326,9 @@ function classifyAndRouteStrategy(input) {
   let routeVeto = null;
   if (!bucket) routeVeto = 'sem_gaveta_operacional_paper';
   else if (bucketState !== 'TRIGGERED') routeVeto = 'gaveta_' + bucket + '_ARMING';
-  else if (!engineDecision.winner.triggered) routeVeto = 'gatilho_compartilhado_' + strategyKey + '_aguardando';
   else if (!macroPermission) routeVeto = 'macro_BTC_contra_operacao';
   else if (candleShieldVeto) routeVeto = candleShieldVeto;
+  else if (!engineDecision.winner.triggered) routeVeto = 'gatilho_compartilhado_' + strategyKey + '_aguardando';
   const triggerDetail = approved
     ? strategyKey + ' · ' + bucket + ' · score ' + engineDecision.winner.score
     : '';
