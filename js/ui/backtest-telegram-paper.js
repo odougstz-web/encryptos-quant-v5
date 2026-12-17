@@ -60,6 +60,7 @@
     syncing: false,
     cloudConfig: { paused: false, entryTf: '15m', minPhase: 'F3', leverage: 10 },
     cloudState: { watching: {}, history: [] },
+    cloudRadar: null,
     heartbeat: null,
     latestBatch: null,
     curation: lsGet(KEYS.CURATION, {
@@ -1104,7 +1105,8 @@
         fbReq('telegram_cloud_config', 'GET'),
         fbReq('collector_heartbeat', 'GET'),
         fbReq('ml_curation_vault', 'GET'),
-        !STATE.latestBatch ? fbReq('standardized_latest', 'GET') : Promise.resolve(STATE.latestBatch)
+        !STATE.latestBatch ? fbReq('standardized_latest', 'GET') : Promise.resolve(STATE.latestBatch),
+        fbReq('desk_live_radar', 'GET')
       ]);
       if (res[0] && typeof res[0] === 'object') {
         STATE.cloudState = {
@@ -1122,10 +1124,19 @@
         lsSet(KEYS.CURATION, STATE.curation);
       }
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
-      if (showFeedback) toast('☁️ Bot Nuvem 24/7 & Simulador Local sincronizados!', 'ok');
+      if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
+      if (showFeedback) toast('☁️ Cloud Worker & Paper Terminal sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
       renderWidget();
+      if (root && typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+        root.dispatchEvent(new root.CustomEvent('eq5:cloud-paper-history-updated', {
+          detail: {
+            count: Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history.length : 0,
+            syncedAt: Date.now()
+          }
+        }));
+      }
     }
   }
 
@@ -1141,10 +1152,14 @@
     await syncAllCloudAndLocal(false);
     var hb = STATE.heartbeat;
     var ageSec = hb && hb.ts ? Math.max(0, Math.round((Date.now() - Number(hb.ts)) / 1000)) : null;
+    var cloudRadarTs = Number(STATE.cloudRadar && STATE.cloudRadar.ts) || 0;
+    var workerAgeSec = cloudRadarTs > 0 ? Math.max(0, Math.round((Date.now() - cloudRadarTs) / 1000)) : null;
+    var workerLabel = workerAgeSec === null ? 'Worker sem heartbeat' : (workerAgeSec <= 120 ? 'Worker ONLINE ' + workerAgeSec + 's' : 'Worker desatualizado ' + workerAgeSec + 's');
+    var workerCycle = STATE.cloudRadar && STATE.cloudRadar.cycle ? ' · ciclo #' + STATE.cloudRadar.cycle : '';
     var openCnt = getCloudOpenTrades().length;
     var msg = ageSec !== null
-      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's atrás) · Bot TG ' + (STATE.cloudConfig.paused ? 'PAUSADO' : 'ATIVO') + ' · ' + openCnt + ' aberta(s)')
-      : ('📡 Firebase OK · Bot TG ' + (STATE.cloudConfig.paused ? 'PAUSADO' : 'ATIVO') + ' · ' + openCnt + ' aberta(s)');
+      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's) · ' + workerLabel + workerCycle + ' · Nuvem ' + (STATE.cloudConfig.paused ? 'PAUSADA' : 'ATIVA') + ' · ' + openCnt + ' aberta(s)')
+      : ('📡 Firebase OK · ' + workerLabel + workerCycle + ' · Nuvem ' + (STATE.cloudConfig.paused ? 'PAUSADA' : 'ATIVA') + ' · ' + openCnt + ' aberta(s)');
     toast(msg, 'ok');
   }
 
@@ -1838,6 +1853,10 @@
     var closedAll = getClosedTradesUnified();
     var paused = Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
     var cloudEnabled = STATE.cloudConfig.enabled !== false && STATE.cloudConfig.botActive !== false && !paused;
+    var workerTs = num(STATE.cloudRadar && STATE.cloudRadar.ts, 0);
+    var workerAgeSec = workerTs > 0 ? Math.max(0, Math.round((Date.now() - workerTs) / 1000)) : null;
+    var workerOnline = workerAgeSec !== null && workerAgeSec <= 120;
+    var workerStatusLabel = workerAgeSec === null ? 'WORKER SEM HEARTBEAT' : (workerOnline ? 'WORKER ONLINE · ' + workerAgeSec + 's' : 'WORKER SEM ATUALIZAÇÃO · ' + workerAgeSec + 's');
     var entryTf = String((STATE.cloudConfig && STATE.cloudConfig.entryTf) || '5m');
     var minPhase = String((STATE.cloudConfig && STATE.cloudConfig.minPhase) || 'F3');
     var btcPill = (typeof document !== 'undefined' && document.getElementById('btc-regime-pill') && document.getElementById('btc-regime-pill').textContent) || 'Mercado lateral';
@@ -1897,10 +1916,12 @@
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (cloudEnabled ? 'badge-great' : 'badge-warn') + '">' +
                 (cloudEnabled ? '☁️ NUVEM: ATIVA' : (paused ? '☁️ NUVEM: PAUSADA' : '☁️ NUVEM: DESLIGADA')) +
               '</span>' +
+              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (workerOnline ? 'badge-great' : 'badge-warn') + '">' + esc(workerStatusLabel) + '</span>' +
             '</div>' +
             '<div class="text-[10.5px] text-[#8a8a95]">' +
-              'BTC Mestre: <span class="text-[#d4d4d8]">' + esc(btcPill) + '</span> • Filtro Raiz: <strong class="text-white">TF ' + esc(entryTf) + ' / ≥ ' + esc(minPhase) + '</strong> • Custos 0,15% incluídos • <span class="text-[#00ff88]">Toque na moeda p/ Análise Forense</span>' +
+              'BTC Mestre: <span class="text-[#d4d4d8]">' + esc(btcPill) + '</span> • Filtro Raiz: <strong class="text-white">TF ' + esc(entryTf) + ' / ≥ ' + esc(minPhase) + '</strong> • Custos 0,15% incluídos' +
             '</div>' +
+            '<div class="text-[9.5px] text-[#71717a]">Nuvem 24/7 = worker externo com análise e posições em Firebase. Radar + Terminal local = simulador desta sessão do navegador.</div>' +
           '</div>' +
         '</div>' +
         '<div id="eq-tgp-performance-dashboard">' + renderPerformanceDashboardHtml() + '</div>' +
@@ -1919,7 +1940,7 @@
             '<div class="flex flex-wrap items-center justify-between gap-2">' +
               '<div class="flex flex-wrap items-center gap-1.5">' +
                 '<button type="button" id="eq-tgp-tab-cloud" class="' + tabCls('cloud') + '">☁️ Nuvem 24/7 (' + cloudOpen.length + ')</button>' +
-                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Radar + Terminal (' + localOpen.length + ')</button>' +
+                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Radar + Terminal local (' + localOpen.length + ')</button>' +
                 '<button type="button" id="eq-tgp-tab-closed" class="' + tabCls('closed') + '">📊 Últimos Fechados (' + closedAll.length + ')</button>' +
               '</div>' +
               '<button type="button" id="eq-tgp-btn-zero" class="px-2.5 py-1 rounded-xl badge-bad text-[10.5px] font-extrabold">' +
@@ -2106,6 +2127,11 @@
     getCloudOpenTrades: getCloudOpenTrades,
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
+    getCloudClosedTrades: function () {
+      return Array.isArray(STATE.cloudState && STATE.cloudState.history)
+        ? STATE.cloudState.history.slice()
+        : [];
+    },
     getAccountPerformanceStats: getAccountPerformanceStats
   };
 

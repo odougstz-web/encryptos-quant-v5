@@ -58,17 +58,32 @@
         : 0;
       const openedAtMs = openedAtStoredMs || (Number.isFinite(openedAtFromId) ? openedAtFromId : 0);
       const partials = Array.isArray(record.partials) ? record.partials : [];
+      const strategyText = [
+        record.strategyKey, record.strategyBucket, record.strategyName,
+        record.viaLabel, record.setupTag, record.strategy
+      ].filter(Boolean).join(' ').toUpperCase();
+      const strategyMatch = strategyText.match(/\b(E1|E2|E3)(?:[_\s.-]|$)/);
+      const strategyKey = strategyMatch ? strategyMatch[1] : (['E1', 'E2', 'E3'].includes(String(record.strategyKey || '').toUpperCase()) ? String(record.strategyKey).toUpperCase() : 'OTHER');
+      const isCloud = source === 'PAPER_CLOUD';
       return {
         id: id || (source + '_' + record.symbol + '_' + closedAtMs),
         source: source,
-        sourceLabel: source === 'PAPER_RADAR' ? 'Paper Bot Radar' : 'Paper Terminal',
-        sourcePipeline: String(record.sourcePipeline || (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
+        sourceLabel: isCloud ? 'Nuvem 24/7 · Cloud Worker' : (source === 'PAPER_RADAR' ? 'Paper Bot Radar' : 'Paper Terminal'),
+        sourcePipeline: String(record.sourcePipeline || (isCloud ? 'CLOUD_TELEGRAM_WORKER' : (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL'))),
+        strategyKey: strategyKey,
+        strategyBucket: String(record.strategyBucket || ''),
+        subBotId: String(record.subBotId || record.botId || ''),
+        phase: String(record.phase || (record.signalAudit && (record.signalAudit.phase || record.signalAudit.highestPhase)) || ''),
+        trapType: String(record.trapType || ''),
+        mlOutcome: String(record.mlOutcome || ''),
+        vec8: Array.isArray(record.vec8) ? record.vec8.slice(0, 8) : null,
+        vec16: Array.isArray(record.vec16) ? record.vec16.slice(0, 16) : null,
         signalId: record.signalId ? String(record.signalId) : null,
         signalCycle: finitePaper([record.signalCycle]),
         signalScore: finitePaper([record.signalScore]),
         signalScoreRaw: finitePaper([record.signalScoreRaw]),
         signalScoreThreshold: finitePaper([record.signalScoreThreshold]),
-        signalMlProb: finitePaper([record.signalMlProb]),
+        signalMlProb: finitePaper([record.signalMlProb, record.mlProbAtEntry, record.mlProb]),
         signalNeuralVerdict: String(record.signalNeuralVerdict || ''),
         signalStats: record.signalStats && typeof record.signalStats === 'object' ? {
           totalExec: finitePaper([record.signalStats.totalExec]),
@@ -78,16 +93,16 @@
         } : null,
         signalMetrics: record.signalMetrics && typeof record.signalMetrics === 'object' ? record.signalMetrics : null,
         signalAudit: record.signalAudit && typeof record.signalAudit === 'object' ? record.signalAudit : null,
-        signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : [],
+        signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : (Array.isArray(record.signalAudit && record.signalAudit.reasons) ? record.signalAudit.reasons.slice(0, 12) : []),
         telegramMessageId: record.telegramEntryMessageId || record.telegramMessageId || null,
         symbol: String(record.symbol).toUpperCase(),
         side: String(record.side || 'LONG').toUpperCase(),
         tf: String(record.tf || '—'),
-        strategy: String(record.strategyName || record.viaLabel || record.setupTag || 'Estratégia não registrada'),
+        strategy: String(record.strategyName || record.viaLabel || record.setupTag || record.strategyKey || 'Estratégia não registrada'),
         leverage: finitePaper([record.leverage]),
         entry: finitePaper([record.entry, record.entryPrice]),
         exit: finitePaper([record.exit, record.exitPrice]),
-        initialStop: finitePaper([record.initialStop, record.stop, record.stopPrice]),
+        initialStop: finitePaper([record.initialStop, record.stopAtEntry, record.stop, record.stopPrice]),
         finalStop: finitePaper([record.finalStop, record.activeStop, record.stop, record.stopPrice]),
         liq1: finitePaper([record.liq1, record.target1]),
         liq2: finitePaper([record.liq2]),
@@ -110,7 +125,7 @@
         beLocked: Boolean(record.beLocked || record.hitLiq1 || record.partialTaken),
         hitLiq1: Boolean(record.hitLiq1 || record.partialTaken),
         hitLiq2: Boolean(record.hitLiq2),
-        telegramEntryStatus: String(record.telegramEntryStatus || (source === 'PAPER_RADAR' ? 'untracked' : 'not_applicable')),
+        telegramEntryStatus: String(record.telegramEntryStatus || (source === 'PAPER_RADAR' || isCloud ? 'untracked' : 'not_applicable')),
         reason: String(record.reason || record.exitReason || 'Fechamento sem motivo registrado'),
         openedAtMs: openedAtMs,
         closedAtMs: closedAtMs,
@@ -278,6 +293,22 @@
         seenClosed.add(normalized.id);
         closedTrades.push(normalized);
       });
+      // The Cloud Worker owns its persistent ledger in Firebase; include it without
+      // synthesizing USD PnL or merging its risk counters into the local guard.
+      const cloudPaperApi = root.EncryptosBacktestTelegramPaper;
+      let cloudHistory = [];
+      try {
+        if (cloudPaperApi && typeof cloudPaperApi.getCloudClosedTrades === 'function') {
+          const rows = cloudPaperApi.getCloudClosedTrades();
+          if (Array.isArray(rows)) cloudHistory = rows;
+        }
+      } catch (_) {}
+      cloudHistory.forEach(function (j) {
+        const normalized = normalizeClosedTrade(j, 'PAPER_CLOUD');
+        if (!normalized || seenClosed.has(normalized.id)) return;
+        seenClosed.add(normalized.id);
+        closedTrades.push(normalized);
+      });
       terminalJournal.forEach(function (j) {
         const normalized = normalizeClosedTrade(j, 'PAPER_TERMINAL');
         if (!normalized || seenClosed.has(normalized.id)) return;
@@ -287,15 +318,22 @@
       closedTrades.sort(function (a, b) { return b.closedAtMs - a.closedAtMs; });
 
       const known = closedTrades.filter(function (t) { return t.netUsd !== null; });
-      const wins = known.filter(function (t) { return t.netUsd > 0.005; });
-      const losses = known.filter(function (t) { return t.netUsd < -0.005; });
+      const knownWins = known.filter(function (t) { return t.netUsd > 0.005; });
+      const knownLosses = known.filter(function (t) { return t.netUsd < -0.005; });
+      const classified = closedTrades.filter(function (t) { return t.netUsd !== null || t.roePct !== null; });
+      const outcomeValue = function (t) { return t.netUsd !== null ? t.netUsd : t.roePct; };
+      const wins = classified.filter(function (t) { return outcomeValue(t) > (t.netUsd !== null ? 0.005 : 0.05); });
+      const losses = classified.filter(function (t) { return outcomeValue(t) < (t.netUsd !== null ? -0.005 : -0.05); });
+      const breakevens = classified.length - wins.length - losses.length;
       const netClosed = known.reduce(function (sum, t) { return sum + t.netUsd; }, 0);
-      const grossWins = wins.reduce(function (sum, t) { return sum + t.netUsd; }, 0);
-      const grossLosses = Math.abs(losses.reduce(function (sum, t) { return sum + t.netUsd; }, 0));
+      const grossWins = knownWins.reduce(function (sum, t) { return sum + t.netUsd; }, 0);
+      const grossLosses = Math.abs(knownLosses.reduce(function (sum, t) { return sum + t.netUsd; }, 0));
       const profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? Infinity : 0);
       let consecutiveLosses = 0;
       let lastLossAt = 0;
-      for (const trade of closedTrades) {
+      // Only local ledgers drive the local Paper Terminal disjuntor; Cloud has its own guardrails.
+      const localRiskTrades = closedTrades.filter(function (trade) { return trade.source !== 'PAPER_CLOUD'; });
+      for (const trade of localRiskTrades) {
         if (trade.netUsd === null || Math.abs(trade.netUsd) <= 0.005) continue;
         if (trade.netUsd < 0) {
           consecutiveLosses += 1;
@@ -304,7 +342,7 @@
           break;
         }
       }
-      if (!closedTrades.length) {
+      if (!localRiskTrades.length) {
         consecutiveLosses = Math.max(
           finitePaper([risk.consecutiveLosses], 0),
           radarDayIsCurrent ? finitePaper([ptgState && ptgState.consecutiveLosses], 0) : 0
@@ -332,7 +370,11 @@
         closedCount: closedTrades.length,
         wins: wins.length,
         losses: losses.length,
-        winRate: known.length ? (wins.length / known.length) * 100 : 0,
+        breakevens: breakevens,
+        classifiedCount: classified.length,
+        knownUsdCount: known.length,
+        unknownUsdCount: closedTrades.length - known.length,
+        winRate: classified.length ? (wins.length / classified.length) * 100 : 0,
         netClosedUsd: netClosed,
         profitFactor: profitFactor,
         telegramRealizedDelta: telegramRealizedDelta,
@@ -469,12 +511,24 @@
     function renderTradeDetails(t) {
       const fields = [
         ['Origem / pipeline', t.sourceLabel + ' / ' + t.sourcePipeline],
-        ['Estratégia', t.strategy],
+        ['Estratégia / bucket / subbot', t.strategyKey + ' / ' + (t.strategyBucket || '—') + ' / ' + (t.subBotId || '—')],
+        ['Setup', t.strategy],
+        ['Trap / resultado ML', (t.trapType || '—') + ' / ' + (t.mlOutcome || '—')],
         ['Signal ID', t.signalId || '—'],
         ['Ciclo / Score', (t.signalCycle === null ? '—' : t.signalCycle) + ' / ' + (t.signalScore === null ? '—' : t.signalScore) + (t.signalScoreThreshold === null ? '' : ' (mín. ' + t.signalScoreThreshold + ')')],
         ['OOS / trades / win rate backtest', t.signalStats ? (t.signalStats.oosNetPct === null ? '—' : pctPaper(t.signalStats.oosNetPct)) + ' / ' + (t.signalStats.totalExec === null ? '—' : t.signalStats.totalExec) + ' / ' + (t.signalStats.winRate === null ? '—' : pctPaper(t.signalStats.winRate)) : '—'],
         ['ML / veredito neural', (t.signalMlProb === null ? '—' : pctPaper(t.signalMlProb)) + ' / ' + (t.signalNeuralVerdict || '—')],
-        ['OI / RSI / TPS', t.signalMetrics ? [t.signalMetrics.oiTrend, t.signalMetrics.rsi, t.signalMetrics.tpsJumpRatio].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
+        ['Fase / estratégia', (t.phase || '—') + ' / ' + t.strategyKey],
+        ['OI / RSI / TPS', t.signalMetrics ? [
+          t.signalMetrics.oiTrend ?? t.signalMetrics.oiEff,
+          t.signalMetrics.rsi ?? t.signalMetrics.rsi5,
+          t.signalMetrics.tpsJumpRatio ?? t.signalMetrics.tpsRatio
+        ].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
+        ['LSR / ATR / Distância base', t.signalMetrics ? [
+          t.signalMetrics.lsr5,
+          t.signalMetrics.atrPct,
+          t.signalMetrics.distBaseAtr
+        ].map(function (v) { return v === null || v === undefined ? '—' : String(v); }).join(' / ') : '—'],
         ['Timeframe / Alavancagem', t.tf + ' / ' + (t.leverage === null ? '—' : t.leverage + 'x')],
         ['Stop inicial / final', moneyPaper(t.initialStop) + ' / ' + moneyPaper(t.finalStop)],
         ['Liq 1 / Liq 2', moneyPaper(t.liq1) + ' / ' + moneyPaper(t.liq2)],
@@ -487,6 +541,8 @@
         ['Telegram', t.telegramEntryStatus + (t.telegramMessageId ? ' · msg ' + t.telegramMessageId : '')],
         ['Motivo', t.reason],
         ['Razões do sinal', t.signalReasons.length ? t.signalReasons.join(' · ') : '—'],
+        ['Auditoria / métricas do sinal', t.signalAudit ? JSON.stringify(t.signalAudit).slice(0, 900) : '—'],
+        ['Vetores 8D / 16D', (t.vec8 ? JSON.stringify(t.vec8) : '—') + ' / ' + (t.vec16 ? JSON.stringify(t.vec16) : '—')],
         ['Aberta em', t.openedAt ? new Date(t.openedAtMs).toLocaleString() : '—'],
         ['Fechada em', t.closedAtMs ? new Date(t.closedAtMs).toLocaleString() : '—']
       ];
@@ -552,35 +608,93 @@
 
       const closed = account.closedTrades;
       const filter = __eqDeps.state.paperJournalFilter || 'all';
+      const strategyFilter = __eqDeps.state.paperJournalStrategy || 'all';
+      const sideFilter = __eqDeps.state.paperJournalSide || 'all';
+      const outcomeFilter = __eqDeps.state.paperJournalOutcome || 'all';
+      const allowedPageSizes = [8, 25, 50, 100, 200, 0];
+      let pageSizeSelection = Number(__eqDeps.state.paperJournalPageSize);
+      if (!allowedPageSizes.includes(pageSizeSelection)) pageSizeSelection = 25;
+      const outcomeOf = function (t) {
+        const value = t.netUsd !== null ? Number(t.netUsd) : (t.roePct !== null ? Number(t.roePct) : null);
+        if (value === null || !Number.isFinite(value)) return 'unknown';
+        const threshold = t.netUsd !== null ? 0.005 : 0.05;
+        return value > threshold ? 'win' : (value < -threshold ? 'loss' : 'be');
+      };
       const filtered = closed.filter(function (t) {
-        return filter === 'all' || (filter === 'radar' && t.source === 'PAPER_RADAR') ||
+        const sourceOk = filter === 'all' ||
+          (filter === 'cloud' && t.source === 'PAPER_CLOUD') ||
+          (filter === 'radar' && t.source === 'PAPER_RADAR') ||
           (filter === 'terminal' && t.source === 'PAPER_TERMINAL');
+        const strategyOk = strategyFilter === 'all' ||
+          (strategyFilter === 'other' && !['E1', 'E2', 'E3'].includes(t.strategyKey)) ||
+          t.strategyKey === strategyFilter;
+        const sideOk = sideFilter === 'all' || t.side === sideFilter;
+        const outcomeOk = outcomeFilter === 'all' || outcomeOf(t) === outcomeFilter;
+        return sourceOk && strategyOk && sideOk && outcomeOk;
       });
-      const pageSize = 8;
-      const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+      const pageSize = pageSizeSelection === 0 ? Math.max(1, filtered.length) : pageSizeSelection;
+      const totalPages = pageSizeSelection === 0 ? 1 : Math.max(1, Math.ceil(filtered.length / pageSize));
       __eqDeps.state.paperJournalPage = Math.max(0, Math.min(Number(__eqDeps.state.paperJournalPage) || 0, totalPages - 1));
       const pageStart = __eqDeps.state.paperJournalPage * pageSize;
       const pageTrades = filtered.slice(pageStart, pageStart + pageSize);
       const pageFrom = filtered.length ? pageStart + 1 : 0;
       const pageTo = Math.min(filtered.length, pageStart + pageSize);
+      const cloudCount = closed.filter(function (t) { return t.source === 'PAPER_CLOUD'; }).length;
+      const radarCount = closed.filter(function (t) { return t.source === 'PAPER_RADAR'; }).length;
+      const terminalCount = closed.filter(function (t) { return t.source === 'PAPER_TERMINAL'; }).length;
       const netLabel = account.netClosedUsd >= 0 ? '+' + moneyPaper(account.netClosedUsd) : '-' + moneyPaper(Math.abs(account.netClosedUsd));
       const summary = '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Conta consolidada</div><strong class="text-sm text-white">' + moneyPaper(account.equity) + '</strong><div class="text-[9px] text-[#8a8a95]">Patrimônio + aberto: ' + moneyPaper(account.totalEquity) + '</div></div>' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Fechadas / abertas</div><strong class="text-sm text-white">' + account.closedCount + ' / ' + account.openPositions.length + '</strong><div class="text-[9px] text-[#8a8a95]">Flutuante: ' + (account.unrealizedPnl >= 0 ? '+' : '-') + moneyPaper(Math.abs(account.unrealizedPnl)) + '</div></div>' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Win rate</div><strong class="text-sm text-white">' + account.winRate.toFixed(1) + '%</strong><div class="text-[9px] text-[#8a8a95]">' + account.wins + ' ganhos · ' + account.losses + ' perdas</div></div>' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">PnL fechado</div><strong class="text-sm ' + (account.netClosedUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + netLabel + '</strong><div class="text-[9px] text-[#8a8a95]">Profit factor: ' + (Number.isFinite(account.profitFactor) ? account.profitFactor.toFixed(2) : '∞') + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Conta consolidada</div><strong class="text-sm text-white">' + moneyPaper(account.equity) + '</strong><div class="text-[9px] text-[#8a8a95]">Patrimônio + local aberto: ' + moneyPaper(account.totalEquity) + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Fechadas / abertas locais</div><strong class="text-sm text-white">' + account.closedCount + ' / ' + account.openPositions.length + '</strong><div class="text-[9px] text-[#8a8a95]">Cloud: ' + cloudCount + ' · Radar: ' + radarCount + ' · Terminal: ' + terminalCount + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Win rate por ROE/PnL</div><strong class="text-sm text-white">' + account.winRate.toFixed(1) + '%</strong><div class="text-[9px] text-[#8a8a95]">' + account.wins + ' ganhos · ' + account.losses + ' perdas · ' + account.breakevens + ' BE</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">PnL fechado em USD</div><strong class="text-sm ' + (account.netClosedUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + netLabel + '</strong><div class="text-[9px] text-[#8a8a95]">Profit factor USD: ' + (Number.isFinite(account.profitFactor) ? account.profitFactor.toFixed(2) : '∞') + ' · ' + account.knownUsdCount + ' auditáveis</div></div>' +
       '</div>';
 
-      const controls = '<div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-[10px]">' +
-        '<select id="eq-paper-journal-filter" class="px-2 py-1.5 rounded-lg bg-terminal-950 border border-terminal-700 text-[#e4e4e7]">' +
-          '<option value="all" ' + (filter === 'all' ? 'selected' : '') + '>Todas as origens (' + closed.length + ')</option>' +
-          '<option value="radar" ' + (filter === 'radar' ? 'selected' : '') + '>Paper Bot Radar (' + closed.filter(function (t) { return t.source === 'PAPER_RADAR'; }).length + ')</option>' +
-          '<option value="terminal" ' + (filter === 'terminal' ? 'selected' : '') + '>Paper Terminal (' + closed.filter(function (t) { return t.source === 'PAPER_TERMINAL'; }).length + ')</option>' +
-        '</select>' +
-        '<div class="flex items-center gap-2"><span class="text-[#8a8a95]">Página ' + ( __eqDeps.state.paperJournalPage + 1) + '/' + totalPages + ' · ' + pageFrom + '–' + pageTo + ' de ' + filtered.length + '</span>' +
-          '<button id="eq-paper-journal-prev" type="button" ' + (__eqDeps.state.paperJournalPage <= 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">‹</button>' +
-          '<button id="eq-paper-journal-next" type="button" ' + (__eqDeps.state.paperJournalPage >= totalPages - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">›</button></div>' +
-      '</div>';
+      const selectClass = 'w-full px-2 py-1.5 rounded-lg bg-terminal-950 border border-terminal-700 text-[#e4e4e7]';
+      const controls = '<div class="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-2 text-[10px]">' +
+        '<label class="block text-[#8a8a95]">Origem<select id="eq-paper-journal-filter" aria-label="Filtrar origem" class="' + selectClass + '">' +
+          '<option value="all" ' + (filter === 'all' ? 'selected' : '') + '>Todas (' + closed.length + ')</option>' +
+          '<option value="cloud" ' + (filter === 'cloud' ? 'selected' : '') + '>Nuvem 24/7 (' + cloudCount + ')</option>' +
+          '<option value="radar" ' + (filter === 'radar' ? 'selected' : '') + '>Paper Bot Radar (' + radarCount + ')</option>' +
+          '<option value="terminal" ' + (filter === 'terminal' ? 'selected' : '') + '>Paper Terminal (' + terminalCount + ')</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Estratégia<select id="eq-paper-journal-strategy" aria-label="Filtrar estratégia" class="' + selectClass + '">' +
+          '<option value="all" ' + (strategyFilter === 'all' ? 'selected' : '') + '>E1 + E2 + E3</option>' +
+          '<option value="E1" ' + (strategyFilter === 'E1' ? 'selected' : '') + '>E1 · Começo da onda</option>' +
+          '<option value="E2" ' + (strategyFilter === 'E2' ? 'selected' : '') + '>E2 · Pullback</option>' +
+          '<option value="E3" ' + (strategyFilter === 'E3' ? 'selected' : '') + '>E3 · Segunda onda</option>' +
+          '<option value="other" ' + (strategyFilter === 'other' ? 'selected' : '') + '>Outros / sem chave</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Lado<select id="eq-paper-journal-side" aria-label="Filtrar lado" class="' + selectClass + '">' +
+          '<option value="all" ' + (sideFilter === 'all' ? 'selected' : '') + '>LONG + SHORT</option>' +
+          '<option value="LONG" ' + (sideFilter === 'LONG' ? 'selected' : '') + '>LONG</option>' +
+          '<option value="SHORT" ' + (sideFilter === 'SHORT' ? 'selected' : '') + '>SHORT</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Resultado<select id="eq-paper-journal-outcome" aria-label="Filtrar resultado" class="' + selectClass + '">' +
+          '<option value="all" ' + (outcomeFilter === 'all' ? 'selected' : '') + '>Todos</option>' +
+          '<option value="win" ' + (outcomeFilter === 'win' ? 'selected' : '') + '>Gains</option>' +
+          '<option value="loss" ' + (outcomeFilter === 'loss' ? 'selected' : '') + '>Losses</option>' +
+          '<option value="be" ' + (outcomeFilter === 'be' ? 'selected' : '') + '>Breakeven</option>' +
+          '<option value="unknown" ' + (outcomeFilter === 'unknown' ? 'selected' : '') + '>Sem resultado</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Mostrar por página<select id="eq-paper-journal-size" aria-label="Quantidade de operações" class="' + selectClass + '">' +
+          '<option value="8" ' + (pageSizeSelection === 8 ? 'selected' : '') + '>8</option>' +
+          '<option value="25" ' + (pageSizeSelection === 25 ? 'selected' : '') + '>25</option>' +
+          '<option value="50" ' + (pageSizeSelection === 50 ? 'selected' : '') + '>50</option>' +
+          '<option value="100" ' + (pageSizeSelection === 100 ? 'selected' : '') + '>100</option>' +
+          '<option value="200" ' + (pageSizeSelection === 200 ? 'selected' : '') + '>200</option>' +
+          '<option value="0" ' + (pageSizeSelection === 0 ? 'selected' : '') + '>Todas (' + filtered.length + ')</option>' +
+        '</select></label>' +
+      '</div>' +
+      '<div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-[10px]">' +
+        '<span class="text-[#8a8a95]">' + (filtered.length ? ('Página ' + ( __eqDeps.state.paperJournalPage + 1) + '/' + totalPages + ' · ' + pageFrom + '–' + pageTo + ' de ' + filtered.length) : '0 operações para os filtros selecionados') + '</span>' +
+        '<div class="flex items-center gap-2">' +
+          '<button id="eq-paper-journal-export" type="button" class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950">Exportar CSV completo</button>' +
+          '<button id="eq-paper-journal-prev" type="button" ' + (__eqDeps.state.paperJournalPage <= 0 || pageSizeSelection === 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">‹</button>' +
+          '<button id="eq-paper-journal-next" type="button" ' + (__eqDeps.state.paperJournalPage >= totalPages - 1 || pageSizeSelection === 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">›</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="text-[9px] text-[#8a8a95] mb-2">Cloud Worker: ROE, MFE/MAE e auditoria do sinal são preservados. PnL em USD aparece apenas quando o ledger original registra valores suficientes; não estimamos dólares ausentes.</div>';
 
       const rows = pageTrades.map(function (t) {
         const pnl = t.netUsd === null ? '—' : ((t.netUsd >= 0 ? '+' : '-') + moneyPaper(Math.abs(t.netUsd)));
@@ -593,7 +707,7 @@
           '<td class="py-2 px-2 whitespace-nowrap text-[#a1a1aa]">' + escapePaperHtml(when) + '</td>' +
           '<td class="py-2 px-2"><strong class="text-white">' + escapePaperHtml(t.symbol) + '</strong><div class="text-[9px] text-[#8a8a95]">' + t.sourceLabel + '</div></td>' +
           '<td class="py-2 px-2 whitespace-nowrap">$' + (t.entry === null ? '—' : (0, __eqDeps.fmtPrice)(t.entry)) + ' → $' + (t.exit === null ? '—' : (0, __eqDeps.fmtPrice)(t.exit)) + '</td>' +
-          '<td class="py-2 px-2 min-w-[150px]"><span class="' + (t.side === 'LONG' ? 'sem-good' : 'sem-bad') + '">' + t.side + '</span><div class="text-[9px] text-[#a1a1aa]">' + escapePaperHtml(t.strategy) + ' · ' + escapePaperHtml(t.tf) + '</div><div class="text-[9px] text-[#8a8a95]">' + escapePaperHtml(t.reason) + '</div></td>' +
+          '<td class="py-2 px-2 min-w-[150px]"><span class="' + (t.side === 'LONG' ? 'sem-good' : 'sem-bad') + '">' + t.side + '</span><div class="text-[9px] text-[#a1a1aa]">' + escapePaperHtml(t.strategyKey) + ' · ' + escapePaperHtml(t.subBotId || '—') + ' · ' + escapePaperHtml(t.tf) + '</div><div class="text-[9px] text-[#d4d4d8]">' + escapePaperHtml(t.strategy) + '</div><div class="text-[9px] text-[#8a8a95]">' + escapePaperHtml(t.reason) + '</div></td>' +
           '<td class="py-2 px-2 whitespace-nowrap"><div>MFE ' + mfe + '</div><div class="text-[9px] text-[#8a8a95]">MAE ' + mae + '</div></td>' +
           '<td class="py-2 px-2 whitespace-nowrap">' + roe + '</td>' +
           '<td class="py-2 px-2 text-right whitespace-nowrap font-bold ' + (t.netUsd !== null && t.netUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + pnl + '</td>' +
@@ -614,12 +728,27 @@
           if (details) details.open = true;
         });
       }
-      const filterEl = document.getElementById('eq-paper-journal-filter');
-      if (filterEl) filterEl.onchange = function () { __eqDeps.state.paperJournalFilter = filterEl.value || 'all'; __eqDeps.state.paperJournalPage = 0; renderRiskAndPaperBot(); };
+      const bindJournalSelect = function (id, key, fallback) {
+        const el = document.getElementById(id);
+        if (el) el.onchange = function () {
+          __eqDeps.state[key] = el.value || fallback;
+          __eqDeps.state.paperJournalPage = 0;
+          renderRiskAndPaperBot();
+        };
+      };
+      bindJournalSelect('eq-paper-journal-filter', 'paperJournalFilter', 'all');
+      bindJournalSelect('eq-paper-journal-strategy', 'paperJournalStrategy', 'all');
+      bindJournalSelect('eq-paper-journal-side', 'paperJournalSide', 'all');
+      bindJournalSelect('eq-paper-journal-outcome', 'paperJournalOutcome', 'all');
+      bindJournalSelect('eq-paper-journal-size', 'paperJournalPageSize', '25');
       const prev = document.getElementById('eq-paper-journal-prev');
       if (prev) prev.onclick = function () { __eqDeps.state.paperJournalPage = Math.max(0, __eqDeps.state.paperJournalPage - 1); renderRiskAndPaperBot(); };
       const next = document.getElementById('eq-paper-journal-next');
       if (next) next.onclick = function () { __eqDeps.state.paperJournalPage += 1; renderRiskAndPaperBot(); };
+      const exportBtn = document.getElementById('eq-paper-journal-export');
+      if (exportBtn) exportBtn.onclick = function () {
+        if (typeof root.exportUnifiedPaperAccountCsv === 'function') root.exportUnifiedPaperAccountCsv();
+      };
 
       document.querySelectorAll('[data-paper-account-close]').forEach(function (button) {
         button.onclick = function () {
@@ -662,17 +791,20 @@
 
     root.exportUnifiedPaperAccountCsv = function () {
       const account = getUnifiedPaperAccountSnapshot();
-      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio'];
+      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Strategy Key', 'Strategy Bucket', 'Subbot', 'Trap', 'ML Outcome', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio', 'Signal Metrics JSON', 'Signal Audit JSON', 'Vec8 JSON', 'Vec16 JSON'];
       const csv = function (v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; };
       const lines = account.closedTrades.map(function (t) {
         return [
           t.id, t.sourceLabel, t.sourcePipeline, t.signalId, t.signalCycle, t.signalScore, t.signalScoreThreshold,
           t.signalMlProb, t.signalStats?.oosNetPct, t.signalStats?.totalExec, t.signalStats?.winRate,
           t.signalNeuralVerdict, t.openedAt, t.closedAt, t.symbol, t.tf, t.side, t.leverage, t.strategy,
+          t.strategyKey, t.strategyBucket, t.subBotId, t.trapType, t.mlOutcome,
           t.entry, t.exit, t.initialStop, t.finalStop, t.liq1, t.liq2, t.target, t.qtyInitial,
           t.notional, t.margin, t.grossUsd, t.feesUsd, t.netUsd, t.roePct, t.mfePct, t.maePct,
           t.partialCount, t.reason, t.telegramEntryStatus, t.telegramMessageId,
-          t.signalMetrics?.oiTrend, t.signalMetrics?.rsi, t.signalMetrics?.tpsJumpRatio
+          t.signalMetrics?.oiTrend ?? t.signalMetrics?.oiEff, t.signalMetrics?.rsi ?? t.signalMetrics?.rsi5, t.signalMetrics?.tpsJumpRatio ?? t.signalMetrics?.tpsRatio,
+          t.signalMetrics ? JSON.stringify(t.signalMetrics) : '', t.signalAudit ? JSON.stringify(t.signalAudit) : '',
+          t.vec8 ? JSON.stringify(t.vec8) : '', t.vec16 ? JSON.stringify(t.vec16) : ''
         ].map(csv).join(',');
       });
       const blob = new Blob(['\uFEFF' + [headers.map(csv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -699,7 +831,7 @@
     };
 
     if (typeof root.addEventListener === 'function') {
-      ['eq5:paperbot-opened', 'eq5:paperbot-closed', 'eq5:paperbot-account-updated'].forEach(function (eventName) {
+      ['eq5:paperbot-opened', 'eq5:paperbot-closed', 'eq5:paperbot-account-updated', 'eq5:cloud-paper-history-updated'].forEach(function (eventName) {
         root.addEventListener(eventName, function () {
           if (__eqDeps.state.activeTab === 'risk') renderRiskAndPaperBot();
         });
