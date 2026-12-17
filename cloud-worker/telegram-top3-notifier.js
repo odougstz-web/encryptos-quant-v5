@@ -2936,15 +2936,11 @@ function readAuthorizedPaperTradeDecisions(node, cfg) {
         })
       : { ok: false, reason: 'configuração autoritativa do Super Painel ainda não sincronizada' };
     if (!check.ok || !payload || !payload.entry || !payload.stop || !payload.target) {
-      fbReq(`papertrade_decisions/pending/${key}`, 'DELETE', null);
-        status: Number(row.expiresAt || decision?.expiresAt || 0) <= now ? 'EXPIRED' : 'REJECTED',
-        rejectionReason: check.reason || 'plano de entrada incompleto',
-        processedAt: now
-      }).catch(() => {});
+      fbReq(`papertrade_decisions/pending/${key}`, 'DELETE', null).catch(() => {});
       continue;
     }
     if (Number(row.expiresAt || decision.expiresAt || 0) <= now) {
-      fbReq(`papertrade_decisions/${key}`, 'PATCH', { status: 'EXPIRED', processedAt: now }).catch(() => {});
+      fbReq(`papertrade_decisions/pending/${key}`, 'DELETE', null).catch(() => {});
       continue;
     }
     approved.push({ key, row, decision, payload, symbol });
@@ -3106,8 +3102,6 @@ async function runCloudAlertCycle() {
     const sigFromPaperTrade = buildPaperTradeCloudSignal(cloudDecision, cfg);
     if (!sigFromPaperTrade) {
       await fbReq(`papertrade_decisions/pending/${cloudDecision.key}`, 'DELETE', null);
-        status: 'REJECTED', rejectionReason: 'plano Paper Trade inválido', processedAt: Date.now()
-      });
       continue;
     }
     const coinPayload = stdCoins[sym] || {};
@@ -3237,7 +3231,7 @@ async function runCloudAlertCycle() {
 
     if (cfg.paused || tgState.watching[sym]) {
       const skippedReason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
-      await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', { status: cfg.paused ? 'SKIPPED_PAUSED' : 'SKIPPED_ALREADY_OPEN', processedAt: Date.now(), rejectionReason: skippedReason });
+      await fbReq(`papertrade_decisions/pending/${cloudDecision.key}`, 'DELETE', null);
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: skippedReason });
       updateCycleComparison('SKIPPED', skippedReason);
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
@@ -3265,7 +3259,7 @@ async function runCloudAlertCycle() {
     }
 
     if (tgState.processedPaperDecisionIds && tgState.processedPaperDecisionIds[signalId]) {
-      await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', { status: 'DUPLICATE', processedAt: Date.now() });
+      await fbReq(`papertrade_decisions/pending/${cloudDecision.key}`, 'DELETE', null);
       continue;
     }
     sig.signalId = signalId;
@@ -3474,8 +3468,6 @@ async function runCloudAlertCycle() {
   // Acknowledge only after the Cloud position ledger has been persisted.
   for (const item of consumedPaperDecisionKeys) {
     await fbReq(`papertrade_decisions/pending/${item.key}`, 'DELETE', null);
-      status: 'CONSUMED', consumedBy: 'telegramCloud', consumedAt: Date.now(), signalId: item.signalId
-    });
   }
 
   return {
