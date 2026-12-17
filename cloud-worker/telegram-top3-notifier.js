@@ -816,7 +816,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     if (!chosen) {
       if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
         symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED',
-        reason: `sem_gaveta_E1_E2_E3(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5.toFixed(1)})`
+        reason: `sem_gaveta_E1_E2_E3(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5Val.toFixed(1)})`
       });
       continue;
     }
@@ -837,7 +837,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     );
     const oiDirectional = chosen.side === 'SHORT' ? -oiEff : oiEff;
     const oi4Directional = chosen.side === 'SHORT' ? -oiTr4h : oiTr4h;
-    const ebDirectional = chosen.side === 'SHORT' ? -eb5 : eb5;
+    const ebDirectional = chosen.side === 'SHORT' ? -eb5Val : eb5Val;
     const scOi = chosen.bucketState === 'TRIGGERED'
       ? Math.min(28, (oiDirectional >= 5 ? 20 : oiDirectional >= 2 ? 17 : 13) + (oi4Directional >= 15 ? 8 : (oi4Directional >= 3 ? 5 : 0)))
       : Math.min(24, (oiDirectional > 0 ? 14 : 6) + (oi4Directional >= 50 ? 10 : (oi4Directional >= 15 ? 7 : 3)));
@@ -854,7 +854,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       Math.min(25, (oiDirectional > 0.3 ? 16 : oiDirectional > 0 ? 10 : 3) + (oiDirectional > 2 ? 6 : 0) + (oi4Directional > 2 ? 3 : 0)) +
       Math.min(25, (lsrSqueezeActive ? 16 : 3) + (Math.abs(lsrTr5) > 2.5 ? 6 : 0) + (Math.abs(lsr5 - 1.0) < 0.35 ? 3 : 0)) +
       Math.min(25, (hft.maxTl >= 2 ? 12 : (hft.maxTl >= 1 ? 7 : (hft.trMin1 >= 1000 ? 8 : 0))) + (hft.tpsRatio >= 1.8 ? 10 : (hft.tpsRatio >= 1.3 ? 6 : 2)) + (accum.maxRng >= 4 ? 3 : 0)) +
-      Math.min(25, (Math.abs(exp5) > 0 ? 10 : 0) + (Math.abs(eb5) > 0 ? 10 : 0) + (Math.abs(eb1h) > 0 || oi4Directional >= 30 ? 5 : 0))
+      Math.min(25, (Math.abs(exp5) > 0 ? 10 : 0) + (Math.abs(eb5Val) > 0 ? 10 : 0) + (Math.abs(eb1h) > 0 || oi4Directional >= 30 ? 5 : 0))
     );
     const stateBonus = chosen.bucketState === 'TRIGGERED' ? 8 : 0;
     const extraAlphaC3 = (alphaInfo.isAlpha ? (alphaInfo.isPerpOnly ? 5 : 3) : 0) + (inC3 ? 5 : 2);
