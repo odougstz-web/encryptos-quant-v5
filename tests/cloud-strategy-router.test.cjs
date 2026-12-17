@@ -270,7 +270,8 @@ test('Cloud applies Desk minimum phase using the shared F1-F6 phase engine resul
   assert.equal(resolvePhaseGate({ highestPhase: 3, minPhase: 'F3' }).approved, true);
   assert.equal(resolvePhaseGate({ highestPhase: 5, minPhase: 'F4' }).approved, true);
   assert.equal(resolvePhaseGate({ highestPhase: 0, minPhase: 'ANY' }).approved, true);
-  assert.equal(resolvePhaseGate({ highestPhase: 0, minPhase: 'F3' }).approved, false);
+  assert.equal(resolvePhaseGate({ highestPhase: 0, minPhase: 'F3' }).approved, true);
+  assert.equal(resolvePhaseGate({ highestPhase: 0, minPhase: 'F3' }).checked, false);
 });
 
 test('Cloud applies optional Trades Median20 confirmation only when enabled by Desk', () => {
