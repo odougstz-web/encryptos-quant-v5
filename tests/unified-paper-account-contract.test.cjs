@@ -257,7 +257,8 @@ test('the detailed Radar account ledger retains risk, target, quantity, PnL, exc
   assert.ok(journalSource.includes('resetDailyCounters'));
   assert.ok(streamSource.includes('pos.maxFavorablePct'));
   assert.ok(streamSource.includes('pos.maxAdversePct'));
-  assert.ok(streamSource.includes("realizePartial(pos, 'LIQ1'"));
+  assert.ok(streamSource.includes("step: 'LIQ1'"));
+  assert.ok(paperSource.includes("realizePartial(pos, 'LIQ1'"));
 });
 
 test('the shared account risk and sizing use the same equity and trade limits', () => {
@@ -366,7 +367,8 @@ test('Radar full closes record all initial quantity and never invent legacy gros
   const source = read('js/core/paperbot-telegram-live.js');
   assert.ok(source.includes('qtyClosed: initialQty'));
   assert.ok(source.includes('qtyRemaining: 0'));
-  assert.ok(source.includes('const priorGross = Number.isFinite(Number(pos.realizedGrossUsd))'));
+  assert.ok(source.includes('const hasPriorGross ='));
+  assert.ok(source.includes('const hasPriorFees ='));
   assert.ok(source.includes('const priorFees = Number.isFinite(Number(pos.feesUsd))'));
 });
 
