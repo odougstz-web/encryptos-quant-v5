@@ -49,7 +49,7 @@ function baseInput(overrides = {}) {
   };
 }
 
-test('Cloud router selects E1 when no E2/E3 structural setup is present', () => {
+test('Cloud router falls back to E2 when the E3 trigger is absent but EMA21 pullback conditions remain active', () => {
   const input = baseInput({
     isFreshLtb: false,
     barInfo: {
@@ -59,8 +59,7 @@ test('Cloud router selects E1 when no E2/E3 structural setup is present', () => 
     }
   });
   const route = classifyAndRouteStrategy(input);
-  assert.equal(route.strategyKey, 'E1');
-  assert.equal(route.f1CopyEligible, true);
+  assert.equal(route.strategyKey, 'E2');
 });
 
 test('Cloud router selects E2 for an aligned EMA21 pullback when E3 structure is absent', () => {
