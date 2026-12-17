@@ -808,7 +808,7 @@
         agents: item.audit12.agents
       });
       if (!observation) { skipped++; continue; }
-      const safeKey = observation.id.replace(/[.#$/\\[\\]]/g, '_');
+      const safeKey = observation.id.split('').map((ch) => '.#$/[]'.includes(ch) ? '_' : ch).join('');
       patch[safeKey] = observation;
     }
     const keys = Object.keys(patch);
