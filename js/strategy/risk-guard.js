@@ -62,7 +62,7 @@
         record.strategyKey, record.strategyBucket, record.strategyName,
         record.viaLabel, record.setupTag, record.strategy
       ].filter(Boolean).join(' ').toUpperCase();
-      const strategyMatch = strategyText.match(/\\b(E1|E2|E3)(?:[_\\s.-]|$)/);
+      const strategyMatch = strategyText.match(/\b(E1|E2|E3)(?:[_\s.-]|$)/);
       const strategyKey = strategyMatch ? strategyMatch[1] : (['E1', 'E2', 'E3'].includes(String(record.strategyKey || '').toUpperCase()) ? String(record.strategyKey).toUpperCase() : 'OTHER');
       const isCloud = source === 'PAPER_CLOUD';
       return {
