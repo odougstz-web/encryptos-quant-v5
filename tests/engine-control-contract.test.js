@@ -84,3 +84,43 @@ test('maps legacy Cloud fields into the shared contract', () => {
   assert.equal(config.worker.engineMaxCandidates, 18);
   assert.equal(config.strategy.requireOosPositive, true);
 });
+
+test('creates a canonical decision event envelope shared by Paper and Cloud', () => {
+  const event = EngineControl.createDecisionEvent({
+    ts: 1734451200000,
+    signalId: 'SIG-123',
+    signalCycle: 9,
+    symbol: 'akeusdt',
+    side: 'sell',
+    tf: '5m',
+    strategyKey: 'E2',
+    sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
+    stage: 'execution',
+    verdict: 'skipped',
+    reason: 'limite_operacional',
+    positionId: null,
+    score: 88
+  });
+
+  assert.equal(event.schema, 'encryptos.decision-event.v1');
+  assert.equal(event.ts, 1734451200000);
+  assert.equal(event.iso, new Date(1734451200000).toISOString());
+  assert.equal(event.signalId, 'SIG-123');
+  assert.equal(event.cycle, 9);
+  assert.equal(event.symbol, 'AKEUSDT');
+  assert.equal(event.side, 'SHORT');
+  assert.equal(event.strategyKey, 'E2');
+  assert.equal(event.sourcePipeline, 'CLOUD_TELEGRAM_WORKER');
+  assert.equal(event.stage, 'EXECUTION');
+  assert.equal(event.verdict, 'SKIPPED');
+  assert.equal(event.reason, 'limite_operacional');
+  assert.equal(event.score, 88);
+});
+
+test('canonical decision events keep absent cycle IDs null instead of converting them to zero', () => {
+  const event = EngineControl.createDecisionEvent({ symbol: 'BTCUSDT' });
+  assert.equal(event.cycle, null);
+  assert.equal(event.signalId, null);
+  assert.equal(event.strategyKey, 'UNKNOWN');
+  assert.equal(event.verdict, 'SKIPPED');
+});
