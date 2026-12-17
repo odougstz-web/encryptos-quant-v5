@@ -424,6 +424,48 @@ function isIdDeleted(deletedMap, rawId) {
   return Boolean(deletedMap[s] || deletedMap[stripped] || deletedMap[`TOP3_${stripped}`]);
 }
 
+function buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
+  if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) return null;
+  const id = String(v.id || vaultKey || '');
+  const tf = String(v.tf || '').toLowerCase();
+  const candleTime = Number(v.time);
+  const entryPrice = Number(v.entryPrice);
+  const mfe = Number(v.mfePct);
+  const mae = Number(v.maePct);
+  const net = Number(v.netPct);
+
+  // Vault rows must carry measured entry-time metadata and a measured final net result.
+  // savedAt is persistence time, not entry time; MFE is not a substitute for realized net.
+  if (
+    !id || isIdDeleted(deletedIds, id) ||
+    !VALID_SQL_TFS.has(tf) ||
+    !Number.isFinite(candleTime) || candleTime <= 0 ||
+    !Number.isFinite(entryPrice) || entryPrice <= 0 ||
+    !isNumericValue(v.mfePct) || !Number.isFinite(mfe) || mfe < 0 ||
+    !isNumericValue(v.maePct) || !Number.isFinite(mae) || mae < 0 ||
+    !isNumericValue(v.netPct) || !Number.isFinite(net)
+  ) return null;
+
+  const isTrap = v.outcome === 'LOSS' || v.kind === 'TRAP_STOP';
+  const isMega = !isTrap && (v.kind === 'MEGA_ROOT' || mfe >= 18);
+  return {
+    id,
+    symbol: String(v.symbol).toUpperCase(),
+    tf,
+    bucket: v.bucket || null,
+    candle_time: candleTime,
+    entry_price: entryPrice,
+    mfe_pct: mfe,
+    mae_pct: Math.abs(mae),
+    net_pct: net,
+    y_win: isTrap ? 0 : 1,
+    y_mega: isMega ? 1 : 0,
+    label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
+    sampleWeight: isTrap ? 2.0 : (v.isGold ? 2.0 : 1.4),
+    vec16: v.vec16
+  };
+}
+
 function minCleanMfeForTf(tf, base15mMfe = 2.5) {
   if (tf === '5m') return Math.max(1.8, Number((base15mMfe * 0.72).toFixed(2)));
   if (tf === '15m') return Math.max(1.8, base15mMfe);
@@ -1057,29 +1099,8 @@ async function main() {
 
   if (neuralVault && typeof neuralVault === 'object') {
     for (const [vk, v] of Object.entries(neuralVault)) {
-      if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) continue;
-      const id = String(v.id || vk);
-      if (isIdDeleted(curation.deletedIds, id)) continue;
-      const isTrap = v.outcome === 'LOSS' || v.kind === 'TRAP_STOP';
-      const mfe = Number(v.mfePct) || 0;
-      const isMega = !isTrap && (v.kind === 'MEGA_ROOT' || mfe >= 18);
-      const row = {
-        id,
-        symbol: String(v.symbol).toUpperCase(),
-        tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
-        bucket: v.bucket || null,
-        candle_time: Number(v.time) || Math.floor(Number(v.savedAt) / 1000) || 0,
-        entry_price: Number(v.entryPrice),
-        mfe_pct: mfe,
-        mae_pct: Math.abs(Number(v.maePct) || 0),
-        net_pct: Number(v.netPct ?? (isTrap ? -2.2 : mfe * 0.65)),
-        y_win: isTrap ? 0 : 1,
-        y_mega: isMega ? 1 : 0,
-        label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
-        sampleWeight: isTrap ? 2.0 : (v.isGold ? 2.0 : 1.4),
-        vec16: v.vec16
-      };
-      if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
+      const row = buildNeuralVaultTrainingRow(v, vk, curation.deletedIds);
+      if (row && isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
     }
   }
 
@@ -1312,6 +1333,7 @@ module.exports = {
   parseCurationConfig,
   isValidCuratedApproval,
   isCleanContrastiveSample,
+  buildNeuralVaultTrainingRow,
   resolveEntryVec16,
   resolveCloudHistoryTrainingInputs,
   mineCausalSamplesForTf,
