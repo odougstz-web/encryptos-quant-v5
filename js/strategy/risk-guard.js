@@ -61,7 +61,7 @@
       return {
         id: id || (source + '_' + record.symbol + '_' + closedAtMs),
         source: source,
-        sourceLabel: source === 'PAPER_RADAR' ? 'Paper Bot Radar' : (source === 'PAPER_CLOUD' ? 'Telegram Cloud 24/7' : 'Paper Terminal'),
+        sourceLabel: source === 'PAPER_RADAR' ? 'Paper Bot Radar' : ((source === 'PAPER_CLOUD' || source === 'PAPER_TELEGRAM_CLOUD') ? 'Telegram Cloud 24/7' : 'Paper Terminal'),
         sourcePipeline: String(record.sourcePipeline || (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
         signalId: record.signalId ? String(record.signalId) : null,
         signalCycle: finitePaper([record.signalCycle]),
@@ -760,7 +760,7 @@
       const filter = __eqDeps.state.paperJournalFilter || 'all';
       const filtered = closed.filter(function (t) {
         return filter === 'all' || (filter === 'radar' && t.source === 'PAPER_RADAR') ||
-          (filter === 'terminal' && t.source === 'PAPER_TERMINAL');
+          (filter === 'terminal' && t.source === 'PAPER_TERMINAL') || (filter === 'cloud' && t.source === 'PAPER_CLOUD');
       });
       const pageSize = 8;
       const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -782,6 +782,7 @@
           '<option value="all" ' + (filter === 'all' ? 'selected' : '') + '>Todas as origens (' + closed.length + ')</option>' +
           '<option value="radar" ' + (filter === 'radar' ? 'selected' : '') + '>Paper Bot Radar (' + closed.filter(function (t) { return t.source === 'PAPER_RADAR'; }).length + ')</option>' +
           '<option value="terminal" ' + (filter === 'terminal' ? 'selected' : '') + '>Paper Terminal (' + closed.filter(function (t) { return t.source === 'PAPER_TERMINAL'; }).length + ')</option>' +
+          '<option value="cloud" ' + (filter === 'cloud' ? 'selected' : '') + '>Telegram Cloud (' + closed.filter(function (t) { return t.source === 'PAPER_CLOUD'; }).length + ')</option>' +
         '</select>' +
         '<div class="flex items-center gap-2"><span class="text-[#8a8a95]">Página ' + ( __eqDeps.state.paperJournalPage + 1) + '/' + totalPages + ' · ' + pageFrom + '–' + pageTo + ' de ' + filtered.length + '</span>' +
           '<button id="eq-paper-journal-prev" type="button" ' + (__eqDeps.state.paperJournalPage <= 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">‹</button>' +
@@ -844,6 +845,13 @@
                 (0, __eqDeps.showToast)('Não foi possível solicitar o fechamento: ' + (result && result.reason || 'erro desconhecido'), 'warn');
               }
             });
+            return;
+          }
+          if (source === 'PAPER_TELEGRAM_CLOUD') {
+            const cloudApi = root.EncryptosBacktestTelegramPaper;
+            const result = cloudApi && typeof cloudApi.requestCloudCloseById === 'function'
+              ? cloudApi.requestCloudCloseById(id) : { ok: false, reason: 'Controle Telegram Cloud indisponível' };
+            if (result && result.ok === false) (0, __eqDeps.showToast)('Não foi possível solicitar fechamento Cloud: ' + result.reason, 'warn');
             return;
           }
           if (source === 'PAPER_RADAR') {
