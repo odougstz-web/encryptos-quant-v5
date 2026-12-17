@@ -611,7 +611,12 @@ function unpackStandardizedCoins(stdLatest) {
       const p = g(arr, 'p', 0);
       if (p <= 0) continue;
       rank++;
-      out[sym] = Object.assign({}, (direct[sym] && typeof direct[sym] === 'object') ? direct[sym] : {}, {
+      const directCoin = direct[sym] && typeof direct[sym] === 'object' ? direct[sym] : {};
+      const directHasNullExp = Object.keys(directCoin).length > 5 &&
+        directCoin['exp:5m'] == null && directCoin['exp:1m'] == null;
+      const matrixHasSpotExp = idx.e5 !== undefined || idx.e1 !== undefined;
+      out[sym] = Object.assign({}, directCoin, {
+        __hasNullExp: Boolean(directHasNullExp || !matrixHasSpotExp),
         price: p,
         'price:1m': p,
         'price_change:1D': g(arr, 'c1d', 0),
@@ -659,7 +664,11 @@ function unpackStandardizedCoins(stdLatest) {
     const p = numScalar(v['price:1m'] ?? v.price ?? v['price:5m'], 0);
     if (p <= 0) continue;
     fbRank++;
-    out[sym] = Object.assign({ price: p, __panelRank: fbRank }, v);
+    out[sym] = Object.assign({
+      price: p,
+      __panelRank: fbRank,
+      __hasNullExp: Object.keys(v).length > 5 && v['exp:5m'] == null && v['exp:1m'] == null
+    }, v);
   }
 
   if (CACHED_SANDBOX) {
@@ -782,8 +791,9 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     const rsi5 = numScalar(c['rsi:5m'] ?? c.rsi, 50) || 50;
     const chg1d = numScalar(c['price_change:1D'] ?? c.chg1d, 0) || 0;
     const trades1D = numScalar(c['trades:1D'], 0) || 0;
-    const hasNullExp = (c['exp:5m'] === null || c['exp:5m'] === undefined) &&
-      (c['exp:1m'] === null || c['exp:1m'] === undefined);
+    const hasNullExp = Boolean(c.__hasNullExp) ||
+      ((c['exp:5m'] === null || c['exp:5m'] === undefined) &&
+        (c['exp:1m'] === null || c['exp:1m'] === undefined));
     const accum = extractMtfAccumulation(c);
 
     const scRec = secondChanceMap?.[sym];
@@ -1808,8 +1818,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
   const chg1d = numScalar(coinObj?.['price_change:1D'] ?? coinObj?.['chg1d'], 0) || 0;
   const trades1D = numScalar(coinObj?.['trades:1D'], 0) || 0;
-  const hasNullExp = (coinObj?.['exp:5m'] === null || coinObj?.['exp:5m'] === undefined) &&
-    (coinObj?.['exp:1m'] === null || coinObj?.['exp:1m'] === undefined);
+  const hasNullExp = Boolean(coinObj?.__hasNullExp) ||
+    ((coinObj?.['exp:5m'] === null || coinObj?.['exp:5m'] === undefined) &&
+      (coinObj?.['exp:1m'] === null || coinObj?.['exp:1m'] === undefined));
   const fundingRaw = (liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate)))
     ? Number(liqSnap.fundingRate)
     : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
