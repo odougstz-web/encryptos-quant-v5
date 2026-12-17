@@ -1121,7 +1121,7 @@
 
       state.top5Audited = audited; state.lastAuditKey = keyNow; state.lastAuditTs = Date.now();
       // Segurança total: Auto-Paper SÓ executa quando readyToEnter === true (Gatilho Aceso!), nunca em ARMING!
-      if (state.autoPaperExec) audited.forEach(function (it) { if (it.readyToEnter) maybeAutoExecutePaper(it); });
+      if (state.autoPaperExec) await Promise.all(audited.filter(function (it) { return it.readyToEnter; }).map(maybeAutoExecutePaper));
       return audited;
     } finally { state.auditingTop5 = false; renderSuperPanelDom(); }
   }
@@ -1149,7 +1149,7 @@
     toast(map[clean] ? ('🟡 ' + clean + ' marcada como Binance Alpha!') : ('Tag Alpha removida de ' + clean), 'warn');
   }
 
-  function dispatchToPaperBot(auditedItem, isManual) {
+  async function dispatchToPaperBot(auditedItem, isManual) {
     if (!auditedItem || !auditedItem.plan) return;
     var p = auditedItem.plan, alphaTag = auditedItem.isBinanceAlpha ? ' · 🟡ALPHA' : '';
     var control = root && root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null;
@@ -1204,6 +1204,19 @@
       },
       ts: Date.now()
     };
+    // Publish the exact same audited order to the Cloud queue. Local execution is
+    // preserved even if Firebase is temporarily unavailable; Cloud fails closed.
+    var cloudReceipt = await fbJson('papertrade_decisions/' + paperDecision.decisionId, 'PUT', {
+      schemaVersion: 1,
+      status: 'PENDING',
+      source: 'SUPER_PANEL_PAPER_TRADE',
+      publishedAt: Date.now(),
+      expiresAt: paperDecision.expiresAt,
+      manual: Boolean(isManual),
+      decision: paperDecision,
+      orderPayload: orderPayload
+    });
+    orderPayload.cloudPublished = cloudReceipt !== null;
     var result = null;
     if (root && root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
       result = root.EncryptosPaperTelegram.openPaperPosition(orderPayload, { manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName });
@@ -1216,14 +1229,14 @@
     return result || { ok: false, reason: 'Paper Bot indisponível' };
   }
 
-  function maybeAutoExecutePaper(auditedItem) {
+  async function maybeAutoExecutePaper(auditedItem) {
     if (!auditedItem.readyToEnter) return;
     if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
     var now = Date.now();
     var history = state.autoExecHistory[auditedItem.symbol] || {};
     if (history.openedAt && now - history.openedAt < 45 * 60 * 1000) return;
     if (history.retryAfter && now < history.retryAfter) return;
-    var result = dispatchToPaperBot(auditedItem, false);
+    var result = await dispatchToPaperBot(auditedItem, false);
     if (result && result.ok) {
       state.autoExecHistory[auditedItem.symbol] = { openedAt: now, retryAfter: 0, positionId: result.position?.id || null };
       toast('🤖 Auto-Paper abriu ' + auditedItem.symbol + ' · ' + auditedItem.tf, 'ok');
@@ -1488,7 +1501,7 @@
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-12pts]'), function (el) { el.onclick = function () { if (root && typeof root.appSelectSymbol === 'function') root.appSelectSymbol(el.getAttribute('data-se-12pts'), true); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-alphatag]'), function (el) { el.onclick = function () { toggleManualAlphaTag(el.getAttribute('data-se-alphatag')); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-c3]'), function (el) { el.onclick = function () { toggleCoinInC3(el.getAttribute('data-se-c3')); }; });
-    Array.prototype.forEach.call(host.querySelectorAll('[data-se-exec]'), function (el) { el.onclick = function () { var item = state.top5Audited.find(function (x) { return x.symbol === el.getAttribute('data-se-exec'); }); if (item) dispatchToPaperBot(item, true); }; });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-se-exec]'), function (el) { el.onclick = function () { var item = state.top5Audited.find(function (x) { return x.symbol === el.getAttribute('data-se-exec'); }); if (item) dispatchToPaperBot(item, true).catch(function (err) { toast('Cloud/Paper Trade: ' + (err && err.message || 'falha ao publicar decisão'), 'warn'); }); }; });
   }
 
   function mountDomHosts() {
