@@ -1126,6 +1126,21 @@ function resolveMedian20Gate({ requireMedian20, tradesMedianRatio }) {
   return { approved: Number.isFinite(ratio) && ratio > 1, ratio: Number.isFinite(ratio) ? ratio : null };
 }
 
+function resolveDirectionalOiTrend(side, oiTrend) {
+  const value = Number(oiTrend);
+  if (!Number.isFinite(value)) return null;
+  return String(side || 'LONG').toUpperCase() === 'SHORT' ? -value : value;
+}
+
+function resolveDeskMetricGate(value, minimum) {
+  const observed = Number(value);
+  const floor = Number(minimum);
+  if (!Number.isFinite(observed) || !Number.isFinite(floor) || floor <= 0) {
+    return { approved: true, observed: Number.isFinite(observed) ? observed : null, minimum: Number.isFinite(floor) ? floor : null, checked: false };
+  }
+  return { approved: observed >= floor, observed, minimum: floor, checked: true };
+}
+
 function resolveOosApproval({ isRootEntry, totalExec, minBacktestTrades, oosNetPct, requireOosPositive }) {
   if (isRootEntry) return true;
   const sampleReady = Number(totalExec) >= Math.max(1, Number(minBacktestTrades) || 20);
@@ -1199,10 +1214,10 @@ function classifyAndRouteStrategy({
   const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
   const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
   const configuredOiFloor = Number(minOiTrend);
-  const configuredOiOk = !Number.isFinite(configuredOiFloor) || configuredOiFloor <= 0 ||
-    (isLong
-      ? (Number(oi5m) >= configuredOiFloor || Number(oiTr4h) >= configuredOiFloor)
-      : (Number(oi5m) <= -configuredOiFloor || Number(oiTr4h) <= -configuredOiFloor));
+  const directionalOiTrend = resolveDirectionalOiTrend(side, oiEff);
+  const configuredOiOk = !Boolean(oiAvailable) ||
+    !Number.isFinite(configuredOiFloor) || configuredOiFloor <= 0 ||
+    (directionalOiTrend !== null && directionalOiTrend >= configuredOiFloor);
   const oiOk = Boolean(oiAvailable) && configuredOiOk && (isLong
     ? (Number(oiEff) >= 0.15 || Number(oiTr4h) >= 8)
     : (Number(oiEff) <= -0.15 || Number(oiTr4h) <= -6));
@@ -1793,6 +1808,15 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     minTakerRatio: cfg.minTakerRatio
   });
 
+  const directionalTakerRatio = side === 'SHORT'
+    ? Number(barInfo.closedBarTakerShort)
+    : Number(barInfo.closedBarTakerLong);
+  const deskOiGate = resolveDeskMetricGate(
+    oiAvailable ? directionalOiTrend : null,
+    cfg.minOiTrend
+  );
+  const deskTakerGate = resolveDeskMetricGate(directionalTakerRatio, cfg.minTakerRatio);
+
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
   const mlProb = predictStrategySpecialistMlProb(mlModel, side, vec8, fClosed?.vec16, extras.brain16d, route.strategyKey);
 
@@ -1912,6 +1936,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     : 'macro_mtf_4h_1d_contra_operacao';
   else if (!phaseGate.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
   else if (!median20Gate.approved) veto = `trades_abaixo_mediana20(${median20Gate.ratio === null ? 'indisponivel' : median20Gate.ratio.toFixed(2) + 'x'})`;
+  else if (!deskOiGate.approved) veto = `oi_trend_direcional(${Number(deskOiGate.observed).toFixed(2)}<${deskOiGate.minimum})`;
+  else if (!deskTakerGate.approved) veto = `taker(${Number(deskTakerGate.observed).toFixed(2)}<${deskTakerGate.minimum})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
@@ -2053,6 +2079,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       phaseMinRequired: phaseGate.required,
       median20Approved: median20Gate.approved,
       tradesMedian20Ratio: median20Gate.ratio,
+      deskOiGate,
+      deskTakerGate,
+      directionalOiTrend,
+      directionalTakerRatio,
       isStretchedFromEma29: Boolean(isStretchedFromEma29),
       reentryAllowed: Boolean(reentryGate.allowed),
       reentryReason: reentryGate.reason || null,
@@ -2079,6 +2109,17 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       phaseScore: Number(phaseInfo.score) || 0,
       subBotId,
       immuneToBtcReset: isDecoupledG5,
+      isRootEntry: Boolean(route.isRootEntry),
+      oiTrend: oiAvailable ? oiEff : undefined,
+      oiAvailable: Boolean(oiAvailable),
+      takerRatio: Number.isFinite(directionalTakerRatio) ? directionalTakerRatio : undefined,
+      distEma29Pct: Number(barInfo.distEma29Pct),
+      signalMetrics: {
+        oiTrend: oiAvailable ? oiEff : undefined,
+        takerRatio: Number.isFinite(directionalTakerRatio) ? directionalTakerRatio : undefined,
+        distEma29Pct: Number(barInfo.distEma29Pct),
+        phase: phaseLabel
+      },
       decouplingReason: riskPlan?.decouplingReason || '',
       trapType: radarEntry.trapType,
       tier: riskPlan?.tier || 'MIDCAP_MOMENTUM',
@@ -3082,6 +3123,8 @@ module.exports = {
   resolvePillarAgentVote,
   resolveOosApproval,
   resolvePhaseGate,
+  resolveDirectionalOiTrend,
+  resolveDeskMetricGate,
   resolveMedian20Gate,
   resolveA12AgentState,
   getEffectiveOiTrend,
