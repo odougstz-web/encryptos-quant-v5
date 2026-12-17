@@ -174,6 +174,18 @@
     };
   }
 
+  function assignSubBot(input = {}) {
+    const side = String(input.side || 'LONG').toUpperCase();
+    if (side === 'SHORT') return input.trapType === 'LONG_TRAP' ? 'G8' : 'G4';
+    if (input.forceG5 || (input.btcReset && n(input.eb5) > 1.5 && n(input.eb1h) >= 0)) return 'G5';
+    if (input.bucket === 'E3_NEW_OPPORTUNITY' || input.flipped) return 'G8';
+    if (input.hasHtfAccum && n(input.eb1h) > 1.2 && n(input.eb5) > 1.5) return 'G7';
+    if (n(input.maxRng) >= 4 && n(input.rsi5, 50) <= 60) return 'G6';
+    if (input.bucket === 'E2_PULLBACK' && input.inC2OrC3) return 'G4';
+    if (input.bucket === 'E2_PULLBACK') return 'G2';
+    return 'G1';
+  }
+
   function evaluateEngines(input = {}) {
     const side = String(input.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
     const sign = side === 'SHORT' ? -1 : 1;
@@ -237,5 +249,5 @@
     };
   }
 
-  return { STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, classifyBucket, evaluateEngines };
+  return { STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, classifyBucket, evaluateEngines, assignSubBot };
 });
