@@ -40,7 +40,6 @@ A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é 
 | Smoke Check pós-merge #94 (run `50174097187`, SHA `acb13a2a`) | Aprovado em todas as etapas em 17/12/2026 às 22:34 UTC |
 | Pages pós-merge #94 (run `50174094974`) | Deploy concluído com sucesso em 17/12/2026 às 22:34:48 UTC |
 | Semântica ML online (issue #93) | Aberta: separar métrica de oportunidade MFE de resultado financeiro final; nenhuma regra de entrada/saída foi alterada |
-
 | Persistência Firebase do fechamento específico INITUSDT do print | Ainda não verificada diretamente; não há conector de leitura do Firebase disponível nesta auditoria |
 | Validação estatística fora da amostra do conjunto completo E1/E2/E3 e SHORT | Pendente |
 
@@ -68,13 +67,13 @@ A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é 
 
 **Verificação após integração:** Smoke Check #505 e Pages #439 passaram na revisão `d9a114e7`. Isso é evidência de CI/build, não de comportamento de runtime em Firebase/Telegram.
 
-**PR #94 — exclusão de resultados financeiros sintéticos do ML (17/12/2026)**
+****PR #94 — exclusão de resultados financeiros sintéticos do ML (17/12/2026)**
 - O Neural Pattern Vault gera registros forenses de oportunidades; parte do `netPct` legado é estimado a partir de MFE/MAE e não representa operação executada. O treinador deixa de aceitar esse campo como Net financeiro.
 - Uma amostra do Vault só entra no alvo financeiro se apresentar `realizedNetPct`, `resultProvenance = REALIZED_TRADE_LEDGER` e `realizedTradeId`, além de timestamp, preço, timeframe, MFE/MAE e Vec16 válidos.
 - `y_win` é calculado pelo Net realizado validado. MFE alto com Net realizado negativo não é classificado como vitória financeira.
 - Cópias antigas de registros rejeitados, já persistidas no Supabase (`ml_samples`) ou no dataset compacto, são ignoradas pelo mesmo ID. O histórico é preservado; não é apagado.
 - Curadoria manual exige `timeSec` original; `savedAt` não substitui timestamp de entrada. Cópias persistidas de aprovações manuais inválidas também são isoladas do treino.
-- PR #94 foi integrado pelo commit `acb13a2ba2103244a9d386b14305fac3a9e76065`. Smoke Check pós-merge (`50174097187`) passou em todas as etapas. Pages `50174094974` estava em processamento na última consulta.
+- PR #94 foi integrado pelo commit `acb13a2ba2103244a9d386b14305fac3a9e76065`. Smoke Check pós-merge (`50174097187`) passou em todas as etapas. Pages `50174094974` concluiu com sucesso em 17/12/2026 às 22:34:48 UTC.
 - Esta correção não modifica E1/E2/E3, execução Cloud, stops, alavancagem, cooldown ou o classificador ML online.
 
 **Importante:** o PR #94 protege o alvo financeiro do treinador de amostras forenses sintéticas; não converte o Neural Pattern Vault em ledger de trades e não valida desempenho financeiro do bot.
