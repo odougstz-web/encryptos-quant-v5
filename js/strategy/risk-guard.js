@@ -61,7 +61,7 @@
       return {
         id: id || (source + '_' + record.symbol + '_' + closedAtMs),
         source: source,
-        sourceLabel: source === 'PAPER_RADAR' ? 'Paper Bot Radar' : 'Paper Terminal',
+        sourceLabel: source === 'PAPER_RADAR' ? 'Paper Bot Radar' : (source === 'PAPER_CLOUD' ? 'Telegram Cloud 24/7' : 'Paper Terminal'),
         sourcePipeline: String(record.sourcePipeline || (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
         signalId: record.signalId ? String(record.signalId) : null,
         signalCycle: finitePaper([record.signalCycle]),
@@ -80,6 +80,14 @@
           ? record.signalMetrics
           : (record.signalAudit && record.signalAudit.metrics && typeof record.signalAudit.metrics === 'object' ? record.signalAudit.metrics : null),
         signalAudit: record.signalAudit && typeof record.signalAudit === 'object' ? record.signalAudit : null,
+        entryAudit: record.entryAudit || record.triggerEvidence || null,
+        exitAudit: record.exitAudit || null,
+        agentAudit: record.agentAudit || (record.signalAudit && record.signalAudit.agentAudit) || null,
+        triggerEvidence: record.triggerEvidence || record.entryTrigger || null,
+        accountingAudit: record.accountingAudit || null,
+        stopTriggerPrice: finitePaper([record.stopTriggerPrice]),
+        stopObservedPrice: finitePaper([record.stopObservedPrice]),
+        stopGapPct: finitePaper([record.stopGapPct]),
         signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : [],
         telegramMessageId: record.telegramEntryMessageId || record.telegramMessageId || null,
         symbol: String(record.symbol).toUpperCase(),
@@ -359,6 +367,45 @@
         });
       });
 
+      // Native Telegram Cloud positions are a separate source from the local Firebase mirror.
+      // Read the already-normalized Cloud records from the Radar UI bridge and dedupe by trade ID.
+      const cloudOpsApi = root.EncryptosBacktestTelegramPaper;
+      const cloudWorkerOpen = cloudOpsApi && typeof cloudOpsApi.getCloudOpenTrades === 'function'
+        ? cloudOpsApi.getCloudOpenTrades() : [];
+      const cloudWorkerClosed = cloudOpsApi && typeof cloudOpsApi.getCloudClosedTrades === 'function'
+        ? cloudOpsApi.getCloudClosedTrades() : [];
+
+      (Array.isArray(cloudWorkerOpen) ? cloudWorkerOpen : []).forEach(function (p) {
+        if (!p || !p.symbol) return;
+        const id = String(p.uid || p.id || '');
+        if (!id || seenOpen.has(id)) return;
+        seenOpen.add(id);
+        const margin = finitePaper([p.marginUsd, p.margin]);
+        const cloudUnrealized = finitePaper([p.unrealizedPnlUsd, p.lastUnrealizedPnlUsd]);
+        const entry = finitePaper([p.entry]);
+        const mark = finitePaper([p.exit, p.lastPrice, entry]);
+        const pnlReady = cloudUnrealized !== null;
+        if (pnlReady) unrealizedPnl += cloudUnrealized;
+        const openedAt = p.openedSec || null;
+        positions.push({
+          id: id, source: 'PAPER_TELEGRAM_CLOUD', sourceLabel: 'Telegram Cloud 24/7',
+          symbol: String(p.symbol).toUpperCase(), side: String(p.side || 'LONG').toUpperCase(),
+          tf: String(p.tf || '—'), strategy: String(p.setupTag || 'Telegram Cloud'),
+          entry: entry, mark: mark, initialStop: finitePaper([p.stop]), stop: finitePaper([p.stop]),
+          liq1: finitePaper([p.liq1]), liq2: null, target: finitePaper([p.target]),
+          qtyInitial: finitePaper([p.qtyInitial]), qtyRemaining: finitePaper([p.qtyRemaining]),
+          leverage: finitePaper([p.leverage]), notional: finitePaper([p.notionalInitial]),
+          margin: margin, realizedUsd: finitePaper([p.realizedUsd]), feesUsd: finitePaper([p.feesUsd]),
+          pnlUsd: cloudUnrealized, grossUsd: finitePaper([p.grossUsd]), pnlReady: pnlReady,
+          roePct: finitePaper([p.roePct]), mfePct: finitePaper([p.mfePct]), maePct: finitePaper([p.maePct]),
+          partialCount: Array.isArray(p.partials) ? p.partials.length : 0,
+          beLocked: Boolean(p.beLocked), telegramEntryStatus: String(p.telegramEntryStatus || 'untracked'),
+          openedAt: openedAt, sourcePipeline: p.sourcePipeline || 'TELEGRAM_CLOUD',
+          signalId: p.signalId || null, signalAudit: p.signalAudit || null,
+          entryAudit: p.entryAudit || p.triggerEvidence || null, agentAudit: p.agentAudit || null
+        });
+      });
+
       const ptgJournal = Array.isArray(ptgState && ptgState.journal) ? ptgState.journal : [];
       const terminalJournal = Array.isArray(terminalState.journal) ? terminalState.journal : [];
       const seenClosed = new Set();
@@ -391,6 +438,37 @@
           if (openedDay === todayKey) cloudTradesToday += 1;
         }
       });
+      (Array.isArray(cloudWorkerClosed) ? cloudWorkerClosed : []).forEach(function (trade) {
+        if (!trade || !trade.symbol) return;
+        const id = String(trade.uid || trade.id || '');
+        if (!id || seenClosed.has(id)) return;
+        const normalized = normalizeClosedTrade({
+          id: id, symbol: trade.symbol, side: trade.side, tf: trade.tf, leverage: trade.leverage,
+          strategyName: trade.setupTag, entry: trade.entry, exit: trade.exit, stop: trade.stop,
+          liq1: trade.liq1, target: trade.target, qtyInitial: trade.qtyInitial, qtyClosed: trade.qtyClosed,
+          qtyRemaining: trade.qtyRemaining, notionalInitial: trade.notionalInitial, marginUsd: trade.marginUsd,
+          grossUsd: trade.grossUsd, feesUsd: trade.feesUsd, netUsd: trade.netUsd,
+          netPct: trade.netPct, roePct: trade.roePct, maxWavePct: trade.mfePct, maxAdversePct: trade.maePct,
+          partials: trade.partials, partialCount: trade.partialCount, reason: trade.reason,
+          openedAt: trade.openedSec, closedAt: trade.closedSec, sourcePipeline: trade.sourcePipeline,
+          signalId: trade.signalId, signalAudit: trade.signalAudit, entryAudit: trade.entryAudit,
+          exitAudit: trade.exitAudit, agentAudit: trade.agentAudit, triggerEvidence: trade.triggerEvidence,
+          signalMetrics: trade.signalMetrics, accountingAudit: trade.accountingAudit,
+          stopTriggerPrice: trade.stopTriggerPrice, stopObservedPrice: trade.stopObservedPrice,
+          stopGapPct: trade.stopGapPct, telegramEntryStatus: trade.telegramEntryStatus
+        }, 'PAPER_CLOUD');
+        if (!normalized) return;
+        seenClosed.add(normalized.id);
+        closedTrades.push(normalized);
+        if (normalized.netUsd !== null) {
+          cloudRealizedDelta += normalized.netUsd;
+          const closedDay = normalized.closedAtMs ? new Date(normalized.closedAtMs).toISOString().slice(0, 10) : '';
+          const openedDay = normalized.openedAtMs ? new Date(normalized.openedAtMs).toISOString().slice(0, 10) : '';
+          if (closedDay === todayKey) cloudDailyPnl += normalized.netUsd;
+          if (openedDay === todayKey) cloudTradesToday += 1;
+        }
+      });
+
       equity += cloudRealizedDelta;
       dailyPnl += cloudDailyPnl;
       tradesToday += cloudTradesToday;
