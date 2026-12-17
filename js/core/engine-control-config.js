@@ -161,14 +161,14 @@
     c.strategy.requireLtbBreak = c.strategy.requireLtbBreak === true;
     c.strategy.requireMedian20 = c.strategy.requireMedian20 === true;
     c.worker.engineCandlesLimit = Math.round(numberIn(c.worker.engineCandlesLimit, 360, 120, 500));
-    c.worker.engineMaxCandidates = Math.round(numberIn(c.worker.engineMaxCandidates, 14, 1, 20));
+    c.worker.engineMaxCandidates = Math.round(numberIn(c.worker.engineMaxCandidates, 14, 8, 20));
     c.worker.enableReversals = c.worker.enableReversals !== false;
     c.worker.useLiquidityFilter = c.worker.useLiquidityFilter !== false;
     c.worker.minCorridorRR = numberIn(c.worker.minCorridorRR, 1.25, 0.5, 10);
     c.worker.beAtrMult = numberIn(c.worker.beAtrMult, 0.95, 0.5, 2);
-    c.worker.maxHoldHours = numberIn(c.worker.maxHoldHours, 72, 1, 168);
-    c.worker.beReentryCooldownMin = numberIn(c.worker.beReentryCooldownMin, 5, 1, 240);
-    c.worker.riskBudgetRoePct = numberIn(c.worker.riskBudgetRoePct, 11, 1, 50);
+    c.worker.maxHoldHours = numberIn(c.worker.maxHoldHours, 72, 24, 168);
+    c.worker.beReentryCooldownMin = numberIn(c.worker.beReentryCooldownMin, 5, 3, 240);
+    c.worker.riskBudgetRoePct = numberIn(c.worker.riskBudgetRoePct, 11, 6.5, 16);
     c.worker.capitalUsd = numberIn(c.worker.capitalUsd, 1000, 10, 10000000);
     c.worker.enableMl = c.worker.enableMl !== false;
     c.worker.onlyBinanceAlpha = c.worker.onlyBinanceAlpha === true;
