@@ -275,6 +275,44 @@ test('Neural Vault training requires independently traceable realized ledger out
   }
 });
 
+test('persisted Neural Vault copies are quarantined when their raw record fails provenance gates', () => {
+  const id = 'BARDUSDT_15m_1000';
+  const rejectedLegacyRecord = {
+    id,
+    symbol: 'BARDUSDT',
+    tf: '15m',
+    time: 1000,
+    entry: 0.15,
+    mfePct: 22,
+    maePct: 2.1,
+    netPct: 15.84,
+    type: 'LOSS',
+    label: 'TRAP_LOSS',
+    vec16: Array(16).fill(0.25)
+  };
+  const rejected = trainer.collectRejectedNeuralVaultIds({ [id]: rejectedLegacyRecord }, {});
+  assert.equal(rejected.has(id), true);
+
+  const validatedLedgerRecord = {
+    ...rejectedLegacyRecord,
+    entryPrice: 0.15,
+    realizedNetPct: -2.1,
+    resultProvenance: 'REALIZED_TRADE_LEDGER',
+    realizedTradeId: 'PAPER-TRADE-43'
+  };
+  const accepted = trainer.collectRejectedNeuralVaultIds({ [id]: validatedLedgerRecord }, {});
+  assert.equal(accepted.has(id), false);
+
+  const source = fs.readFileSync(
+    path.join(__dirname, '../cloud-worker/ml-trainer.js'),
+    'utf8'
+  );
+  assert.ok(
+    source.includes('rejectedNeuralVaultIds.has(String(row?.id || \'\'))'),
+    'persisted compact/Supabase rows matching rejected raw vault IDs must be skipped'
+  );
+});
+
 test('Cloud history training requires real entry metadata and complete measured outcomes', () => {
   const base = {
     id: 'TG-SUIUSDT-1000',
