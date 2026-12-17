@@ -6,8 +6,8 @@
  * Mudanças v4.9.0:
  *  1. Cloud e Super Painel usam o mesmo módulo puro js/strategy/shared-e123-decision.js para classificar
  *     as gavetas E1/E2/E3 e pontuar/disparar seus gatilhos.
- *  2. A pré-triagem do Cloud usa as mesmas condições de fluxo, OI, EXP/BTC, MTF e HFT do Paper/Super Painel;
- *     removido o corte independente Top 35 + 753 trades/min que descartava candidatos antes da análise.
+ *  2. A pré-triagem do Cloud reproduz o funil do Paper/Super Painel, incluindo Top 35 + 753 trades/min,
+ *     condições de fluxo, OI, EXP/BTC, MTF, HFT e estados TRIGGERED/ARMING.
  *  3. Mantidos Cloud 24/7, coleta multi-fonte, Telegram, 12 agentes, ML especialista, gestão de posição
  *     e proteções de risco/execução.
  */
@@ -757,6 +757,15 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     }
 
     const hft = getEffectiveHftMetrics(c);
+    const panelRank = Number(c.__panelRank || 99);
+    // Same Paper/Super Panel universe gate: native eAssets Top 35 and at least 753 trades/minute.
+    if (panelRank > 35 || hft.trMin1 < 753) {
+      skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_UNIVERSE_GATE', verdict: 'SKIPPED',
+        reason: `fora_Paper_Top35_ou_753_trades_min(rank_${panelRank},${hft.trMin1}/m)`
+      });
+      continue;
+    }
     const oiEff = getEffectiveOiTrend(c);
     const oiTr4h = numScalar(c['oi_trend:4h'], 0) || 0;
     const lsr5 = numScalar(c['lsr:5m'], 1.35) || 1.35;
@@ -2729,7 +2738,7 @@ async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tg
   if (curActive) {
     await sendTelegramMessage([
       `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
-      `🚀 <b>E1</b> Raiz · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada (motor compartilhado Paper/Super Painel)`,
+      `🚀 <b>E1</b> Raiz · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada (Paper Top 35 + 753 trades/min · motor compartilhado)`,
       `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
       `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Cérebros ML 16D Especialistas`,
       `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
