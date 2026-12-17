@@ -207,6 +207,9 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   const unknown = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
   assert.equal(unknown.ok, false);
   assert.match(unknown.reason, /Desk ainda não confirmado/);
+  assert.equal(bot.getState().decisionLog[0].stage, 'EXECUTION');
+  assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
+  assert.match(bot.getState().decisionLog[0].reason, /Desk ainda não confirmado/);
 
   const control = EngineControl.normalize({
     risk: { leverageMode: 'FIXED', leverage: 8, maxLeverage: 8, stopMode: 'STRUCTURAL', maxStopPct: 3 },
@@ -228,6 +231,8 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   const paused = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
   assert.equal(paused.ok, false);
   assert.match(paused.reason, /pausado pelo Desk/);
+  assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
+  assert.match(bot.getState().decisionLog[0].reason, /pausado pelo Desk/);
 
   bot.applyOperationalConfig({ engineControl: control, operational: { paused: false, enabled: true, botActive: true } });
   const cfg = bot.getConfig();
@@ -247,10 +252,18 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   const e3Blocked = bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
   assert.equal(e3Blocked.ok, false);
   assert.match(e3Blocked.reason, /Amostra de backtest insuficiente/);
+  assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
+  assert.equal(bot.getState().decisionLog[0].strategyKey, 'E3');
 
   const e1Root = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
   const opened = bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
   assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
+  assert.equal(bot.getState().decisionLog[0].verdict, 'OPENED');
+  assert.equal(bot.getState().decisionLog[0].positionId, opened.position.id);
+  assert.equal(bot.getState().decisionLog[0].strategyKey, 'E1');
+  assert.equal(bot.getState().decisionLog[0].schema, 'encryptos.decision-event.v1');
+  assert.equal(bot.getState().decisionLog[0].sourcePipeline, 'LOCAL_PAPERBOT');
+  assert.ok(bot.getState().decisionLog.length >= 4);
 });
 
 test('Desk UI writes the same configurable backtest sample threshold consumed by Telegram and Paper Bot', () => {

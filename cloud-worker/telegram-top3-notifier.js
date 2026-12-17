@@ -1,21 +1,15 @@
 /**
- * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — ROTEADOR E1/E2/E3 · F1 COPY TOP 35 v4.8.0
- * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.8.0)
- * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • Sincronizado c/ ML 16D Multi-Estratégia v2.2.0
+ * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — DECISÃO E1/E2/E3 COMPARTILHADA COM PAPER/SUPER PAINEL v4.9.0
+ * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.9.0)
+ * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • ML especialista por estratégia
  *
- * O que mudou na v4.7.0:
- *  1. ROTEADOR DE 3 ESTRATÉGIAS INDEPENDENTES (E1 · E2 · E3 — Sem uma vetar a outra):
- *     - E1 (Início da Arrancada / Raiz): caça bases silenciosas e Springs colados na base (<= 1.30 ATR,
- *       RSI 32–62), aceitando TPS calmo e EMAs virando (molde OUSDT, VTHO, DODOX);
- *     - E2 (Pullback / Reload LPS): caça moedas já em destaque recuando limpo na EMA21 c/ OI vivo
- *       (bloqueia pump & dump onde OI desaba no recuo);
- *     - E3 (2ª Pernada / Nova Caixa): caça líderes do dia pós-1º tiro que esfriaram RSI e montam
- *       nova caixa R3–R5 rompendo teto (molde INITUSDT).
- *  2. UNIVERSO ÚNICO F1 COPY: somente o Top 35 nativo do eAssets, com >=753 trades/min em E1, E2 e E3.
- *  3. CÉREBRO ML ESPECIALISTA POR ESTRATÉGIA (modelsByStrategy[E1 | E2 | E3]):
- *     - Usa os pesos próprios de E1, E2 ou E3 do ml-trainer.js v2.2.0 para não punir Springs de fundo.
- *  4. PRESERVA 100% DA v4.6.0: Sub-bots G1–G8, Escudo G5 contra BTC Reset, Trava 0x0 1m, Alavancagem
- *     Personalizada, 5 fontes de Klines (Binance/Bybit/OKX/Gate) e Caixa-Preta 24h.
+ * Mudanças v4.9.0:
+ *  1. Cloud e Super Painel usam o mesmo módulo puro js/strategy/shared-e123-decision.js para classificar
+ *     as gavetas E1/E2/E3 e pontuar/disparar seus gatilhos.
+ *  2. A pré-triagem do Cloud reproduz o funil do Paper/Super Painel, incluindo Top 35 + 753 trades/min,
+ *     condições de fluxo, OI, EXP/BTC, MTF, HFT e estados TRIGGERED/ARMING.
+ *  3. Mantidos Cloud 24/7, coleta multi-fonte, Telegram, 12 agentes, ML especialista, gestão de posição
+ *     e proteções de risco/execução.
  */
 'use strict';
 
@@ -23,8 +17,9 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
+const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 
-const VERSION = '4.8.0';
+const VERSION = '4.9.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -421,7 +416,7 @@ async function sendTelegramMessage(htmlText) {
 }
 
 /* =========================================================================
- * 2. REGISTRO BINANCE ALPHA / SCANNER DE RAIZ E1 FORA DO TOP 35 & SANDBOX
+ * 2. REGISTRO BINANCE ALPHA / SCANNER DE RAIZ E1 & SANDBOX
  * ========================================================================= */
 async function ensureAlphaRegistryCached(force = false) {
   const now = Date.now();
@@ -485,7 +480,7 @@ function classifyBinanceAlphaCoin(sym, oiUsd = 0, coinObj = null) {
 
 /**
  * Scanner direto na Binance Futures para enxergar raízes E1 (molde VTHO, DODOX, LUMIA)
- * antes de terem giro suficiente para entrar no Top 35 de Trades/m do eAssets.
+ * antes da expansão de volume; candidatos seguem a mesma validação compartilhada E1/E2/E3.
  */
 function createInlineFallbackEngine() {
   return {
@@ -609,6 +604,13 @@ function unpackStandardizedCoins(stdLatest) {
       const n = Number(arr[p]);
       return Number.isFinite(n) ? n : fb;
     };
+    const gv = (arr, matrixKey, directCoin, directKey, fb = 0) => {
+      if (idx[matrixKey] !== undefined) return g(arr, matrixKey, fb);
+      const raw = directCoin && directCoin[directKey];
+      if (raw === null || raw === undefined || raw === '') return fb;
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : fb;
+    };
     let rank = 0;
     for (const [rawSym, arr] of Object.entries(mat.rows)) {
       if (!Array.isArray(arr) || !arr.length) continue;
@@ -616,40 +618,55 @@ function unpackStandardizedCoins(stdLatest) {
       const p = g(arr, 'p', 0);
       if (p <= 0) continue;
       rank++;
-      out[sym] = Object.assign({}, (direct[sym] && typeof direct[sym] === 'object') ? direct[sym] : {}, {
+      const directCoin = direct[sym] && typeof direct[sym] === 'object' ? direct[sym] : {};
+      const directHasNullExp =
+        Object.prototype.hasOwnProperty.call(directCoin, 'exp:5m') && directCoin['exp:5m'] == null &&
+        Object.prototype.hasOwnProperty.call(directCoin, 'exp:1m') && directCoin['exp:1m'] == null;
+      const matrixHasSpotExp = idx.e5 !== undefined || idx.e1 !== undefined;
+      out[sym] = Object.assign({}, directCoin, {
+        __hasNullExp: Boolean(directHasNullExp || !matrixHasSpotExp),
         price: p,
         'price:1m': p,
-        'price_change:1D': g(arr, 'c1d', 0),
-        'oi:5m': g(arr, 'oi5', 0),
-        'oi_trend:5m': g(arr, 'oiTr5', 0),
-        'oi_trend:4h': g(arr, 'oiTr4h', 0),
-        'lsr:5m': g(arr, 'lsr5', 1.40),
-        'lsr_trend:5m': g(arr, 'lsrTr5', 0),
-        'lsr_trend:4h': g(arr, 'lsrTr4h', 0),
-        'trades_second:1m': g(arr, 'tps1', 0),
-        'trades_second:5m': g(arr, 'tps5', 0),
-        'trades_second:30m': g(arr, 'tps30', 0),
-        'trades_level:1m': g(arr, 'tl1', 0),
-        'trades_level:5m': g(arr, 'tl5', 0),
-        'exp:1m': g(arr, 'e1', 0),
-        'exp:5m': g(arr, 'e5', 0),
-        'exp:15m': g(arr, 'e15', 0),
-        'exp:1h': g(arr, 'e1h', 0),
-        'exp:4h': g(arr, 'e4h', 0),
-        'exp_btc:1m': g(arr, 'eb1', 0),
-        'exp_btc:5m': g(arr, 'eb5', 0),
-        'exp_btc:15m': g(arr, 'eb15', 0),
-        'exp_btc:1h': g(arr, 'eb1h', 0),
-        'exp_btc:4h': g(arr, 'eb4h', 0),
-        'rsi:1m': g(arr, 'rsi1', 50),
-        'rsi:5m': g(arr, 'rsi5', 50),
-        'rsi:15m': g(arr, 'rsi15', 50),
-        'range_level:5m': g(arr, 'rng5', 0),
-        'range_level:15m': g(arr, 'rng15', 0),
-        'range_level:1h': g(arr, 'rng1h', 0),
-        'range_level:4h': g(arr, 'rng4h', 0),
+        'price_change:1D': gv(arr, 'c1d', directCoin, 'price_change:1D', 0),
+        'oi:5m': gv(arr, 'oi5', directCoin, 'oi:5m', 0),
+        'oi_trend:5m': gv(arr, 'oiTr5', directCoin, 'oi_trend:5m', 0),
+        'oi_trend:4h': gv(arr, 'oiTr4h', directCoin, 'oi_trend:4h', 0),
+        'lsr:5m': gv(arr, 'lsr5', directCoin, 'lsr:5m', 1.40),
+        'lsr_trend:5m': gv(arr, 'lsrTr5', directCoin, 'lsr_trend:5m', 0),
+        'lsr_trend:4h': gv(arr, 'lsrTr4h', directCoin, 'lsr_trend:4h', 0),
+        'trades_second:1m': gv(arr, 'tps1', directCoin, 'trades_second:1m', 0),
+        'trades_second:5m': gv(arr, 'tps5', directCoin, 'trades_second:5m', 0),
+        'trades_second:30m': gv(arr, 'tps30', directCoin, 'trades_second:30m', 0),
+        'trades_level:1m': gv(arr, 'tl1', directCoin, 'trades_level:1m', 0),
+        'trades_level:5m': gv(arr, 'tl5', directCoin, 'trades_level:5m', 0),
+        'trades_level:15m': gv(arr, 'tl15', directCoin, 'trades_level:15m', 0),
+        'trades_level:1h': gv(arr, 'tl1h', directCoin, 'trades_level:1h', 0),
+        'trades_minute:1m': gv(arr, 'trm1', directCoin, 'trades_minute:1m', 0),
+        'trades_minute:5m': gv(arr, 'trm5', directCoin, 'trades_minute:5m', 0),
+        'trades_minute:30m': gv(arr, 'trm30', directCoin, 'trades_minute:30m', 0),
+        'trades:1D': gv(arr, 'trd1d', directCoin, 'trades:1D', 0),
+        'exp:1m': gv(arr, 'e1', directCoin, 'exp:1m', 0),
+        'exp:5m': gv(arr, 'e5', directCoin, 'exp:5m', 0),
+        'exp:15m': gv(arr, 'e15', directCoin, 'exp:15m', 0),
+        'exp:1h': gv(arr, 'e1h', directCoin, 'exp:1h', 0),
+        'exp:4h': gv(arr, 'e4h', directCoin, 'exp:4h', 0),
+        'exp_btc:1m': gv(arr, 'eb1', directCoin, 'exp_btc:1m', 0),
+        'exp_btc:5m': gv(arr, 'eb5', directCoin, 'exp_btc:5m', 0),
+        'exp_btc:15m': gv(arr, 'eb15', directCoin, 'exp_btc:15m', 0),
+        'exp_btc:1h': gv(arr, 'eb1h', directCoin, 'exp_btc:1h', 0),
+        'exp_btc:4h': gv(arr, 'eb4h', directCoin, 'exp_btc:4h', 0),
+        'rsi:1m': gv(arr, 'rsi1', directCoin, 'rsi:1m', 50),
+        'rsi:5m': gv(arr, 'rsi5', directCoin, 'rsi:5m', 50),
+        'rsi:15m': gv(arr, 'rsi15', directCoin, 'rsi:15m', 50),
+        'range_level:1m': gv(arr, 'rng1', directCoin, 'range_level:1m', 0),
+        'range_level:5m': gv(arr, 'rng5', directCoin, 'range_level:5m', 0),
+        'range_level:15m': gv(arr, 'rng15', directCoin, 'range_level:15m', 0),
+        'range_level:30m': gv(arr, 'rng30', directCoin, 'range_level:30m', 0),
+        'range_level:1h': gv(arr, 'rng1h', directCoin, 'range_level:1h', 0),
+        'range_level:4h': gv(arr, 'rng4h', directCoin, 'range_level:4h', 0),
+        'range_level:1D': gv(arr, 'rng1d', directCoin, 'range_level:1D', 0),
         __panelRank: rank,
-        __tpsRatio: g(arr, 'tpsR', 1),
+        __tpsRatio: gv(arr, 'tpsR', directCoin, '__tpsRatio', 1),
         __stage: g(arr, 'stg', 0),
         __stageScore: g(arr, 'stgSc', 0)
       });
@@ -664,7 +681,11 @@ function unpackStandardizedCoins(stdLatest) {
     const p = numScalar(v['price:1m'] ?? v.price ?? v['price:5m'], 0);
     if (p <= 0) continue;
     fbRank++;
-    out[sym] = Object.assign({ price: p, __panelRank: fbRank }, v);
+    out[sym] = Object.assign({
+      price: p,
+      __panelRank: fbRank,
+      __hasNullExp: Object.keys(v).length > 5 && v['exp:5m'] == null && v['exp:1m'] == null
+    }, v);
   }
 
   if (CACHED_SANDBOX) {
@@ -674,76 +695,21 @@ function unpackStandardizedCoins(stdLatest) {
 }
 
 function getEffectiveOiTrend(coinObj) {
-  const oi5 = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, null);
-  const oi15 = numScalar(coinObj?.['oi_trend:15m'], null);
-  if (oi5 !== null && oi5 !== 0) return oi5;
-  if (oi15 !== null && oi15 !== 0) return oi15;
-  return Number(((numScalar(coinObj?.['oi_trend:4h'], 0) || 0) * 0.22).toFixed(2));
+  return SharedE123Decision.getEffectiveOiTrend(coinObj || {});
 }
 
 function getEffectiveHftMetrics(coinObj) {
-  const trMin1Raw = numScalar(coinObj?.['trades_minute:1m'], null);
-  const trMin5Raw = numScalar(coinObj?.['trades_minute:5m'], null);
-  const trMin30Raw = numScalar(coinObj?.['trades_minute:30m'], null);
-  const trades1D = numScalar(coinObj?.['trades:1D'], null);
-
-  const tps1Raw = numScalar(coinObj?.['trades_second:1m'] ?? coinObj?.trades_second, null);
-  const tps5Raw = numScalar(coinObj?.['trades_second:5m'], null);
-  const tps30Raw = numScalar(coinObj?.['trades_second:30m'], null);
-
-  const tps1 = tps1Raw !== null && tps1Raw > 0 ? tps1Raw : (trMin1Raw !== null ? trMin1Raw / 60 : 0);
-  const tps5 = tps5Raw !== null && tps5Raw > 0 ? tps5Raw : (trMin5Raw !== null ? trMin5Raw / 60 : tps1);
-  const tps30 = tps30Raw !== null && tps30Raw > 0 ? tps30Raw : (trMin30Raw !== null ? trMin30Raw / 60 : 0);
-  const tps1d = trades1D !== null && trades1D > 0 ? trades1D / 86400 : 0;
-
-  const refs = [tps30, tps1d, tps5].filter((x) => Number.isFinite(x) && x > 0);
-  const calmBase = Math.max(0.25, refs.length ? Math.min(...refs) : (tps1 || 1));
-  const preRatio = Number(coinObj?.__tpsRatio) || 0;
-  const tpsRatio = Number(Math.max(preRatio, Math.max(tps1, tps5 * 0.92) / calmBase).toFixed(2));
-  const maxTl = Math.max(
-    numScalar(coinObj?.['trades_level:1m'], 0) || 0,
-    numScalar(coinObj?.['trades_level:5m'], 0) || 0,
-    numScalar(coinObj?.['trades_level:15m'], 0) || 0,
-    numScalar(coinObj?.['trades_level:1h'], 0) || 0
-  );
-
-  return {
-    tps1: Number(tps1.toFixed(1)),
-    trMin1: Math.round(trMin1Raw !== null && trMin1Raw > 0 ? trMin1Raw : tps1 * 60),
-    tpsRatio,
-    maxTl
-  };
+  return SharedE123Decision.extractHftMetrics(coinObj || {});
 }
-
 function extractMtfAccumulation(coinObj) {
-  const r5 = numScalar(coinObj?.['range_level:5m'], 0) || 0;
-  const r15 = numScalar(coinObj?.['range_level:15m'], 0) || 0;
-  const r1h = numScalar(coinObj?.['range_level:1h'], 0) || 0;
-  const r4h = numScalar(coinObj?.['range_level:4h'], 0) || 0;
-  const r1d = numScalar(coinObj?.['range_level:1D'] ?? coinObj?.['range_level:1d'], 0) || 0;
-  const macroRange = Math.max(r1h, r4h, r1d);
-  const triggerRange = Math.max(r5, r15);
-  const maxRng = Math.max(triggerRange, macroRange);
-  const hasHtfAccum = macroRange >= 3 && macroRange <= 5;
-  const tags = [];
-  if (r1d >= 3) tags.push('1D·R' + r1d);
-  if (r4h >= 3) tags.push('4H·R' + r4h);
-  if (r1h >= 3) tags.push('1H·R' + r1h);
-  if (r15 >= 3) tags.push('15M·R' + r15);
-  if (!tags.length && r5 >= 3) tags.push('5M·R' + r5);
-  return { r5, r15, r1h, r4h, r1d, macroRange, triggerRange, maxRng, hasHtfAccum, label: tags.length ? tags.join('+') : 'R' + maxRng };
+  return SharedE123Decision.extractMtfAccumulation(coinObj || {});
 }
-
-/* =========================================================================
- * 4. TRIAGEM & ROTEADOR INICIAL (TOP 35 eASSETS + RADAR RAIZ BINANCE FUTURES)
- * ========================================================================= */
 function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   const top3Set = new Set(
     (Array.isArray(top3Now) ? top3Now : [])
       .map((x) => String(x?.s || '').toUpperCase())
       .filter((s) => s && !NO_SURF_SYMBOLS.has(s))
   );
-
   const pool = [];
   const skippedDiagnostics = [];
   const nowSec = Math.floor(Date.now() / 1000);
@@ -753,132 +719,160 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     const px = numScalar(c?.price, 0) || 0;
     if (px <= 0) continue;
 
-    const oiUsd = numScalar(c['oi:5m'], 0) || 0;
-    const alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, c);
+    const oiUsd = numScalar(c?.['oi:5m'] ?? c?.oi, 0) || 0;
+    const sharedContext = SharedE123Decision.normalizeCoinContext(c, stdCoins.BTCUSDT || {});
+    const hasNullExp = sharedContext.hasNullExp;
+    const alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, c, hasNullExp);
     if (cfg.onlyBinanceAlpha && !alphaInfo.isAlpha) {
-      if ((c.__panelRank || 99) <= 12) {
-        skippedDiagnostics.push({ symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: 'nao_e_binance_alpha' });
-      }
+      if ((c.__panelRank || 99) <= 12) skippedDiagnostics.push({
+        symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: 'nao_e_binance_alpha'
+      });
       continue;
     }
 
-    const hft = getEffectiveHftMetrics(c);
+    const hft = sharedContext.hft;
     const panelRank = Number(c.__panelRank || 99);
+    // Same Paper/Super Panel universe gate: native eAssets Top 35 and at least 753 trades/minute.
     if (panelRank > 35 || hft.trMin1 < 753) {
-      skippedDiagnostics.push({ symbol: sym, stage: 'UNIVERSE_GATE', verdict: 'SKIPPED', reason: `fora_F1_Copy_Top35_ou_753_trades_min(rank_${panelRank},${hft.trMin1}/m)` });
+      skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_UNIVERSE_GATE', verdict: 'SKIPPED',
+        reason: `fora_Paper_Top35_ou_753_trades_min(rank_${panelRank},${hft.trMin1}/m)`
+      });
       continue;
     }
-    const oiEff = getEffectiveOiTrend(c);
-    const oiTr4h = numScalar(c['oi_trend:4h'], 0) || 0;
-    const lsr5 = numScalar(c['lsr:5m'], 1.35) || 1.35;
-    const lsrTr5 = numScalar(c['lsr_trend:5m'], 0) || 0;
-    const eb5 = numScalar(c['exp_btc:5m'], 0) || 0;
-    const eb1h = numScalar(c['exp_btc:1h'], eb5) || 0;
-    const e5 = numScalar(c['exp:5m'] ?? c['exp:1m'], 0) || 0;
-    const rsi5 = numScalar(c['rsi:5m'] ?? c.rsi, 50) || 50;
-    const accum = extractMtfAccumulation(c);
+    const { oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h, eb5, eb15, eb1h, eb4h, eb1d,
+      exp1, exp5, chg1d, trades1D, rsi5, rsi15, accum } = sharedContext;
 
     const scRec = secondChanceMap?.[sym];
     const hasSecondChance = Boolean(scRec && (nowSec - Number(scRec.exitedAtSec || 0)) <= 5400);
 
-    // Raízes comprimidas em R3–R5 saem silenciosas antes do pico de TPS
-    const quietRootCoil = accum.maxRng >= 3 && (
-      (cfg.sideMode !== 'SHORT_ONLY' && (oiEff >= 0.15 || oiTr4h >= 8.0) && lsr5 <= 1.50 && rsi5 <= 68) ||
-      (cfg.sideMode !== 'LONG_ONLY' && (oiEff <= -0.15 || oiTr4h <= -6.0) && lsr5 >= 1.65 && rsi5 >= 32)
-    );
-    const hftAlive =
-      hft.maxTl >= 1 ||
-      hft.tpsRatio >= 1.15 ||
-      hft.trMin1 >= 550 ||
-      (quietRootCoil && (hft.trMin1 >= 200 || hft.tpsRatio >= 0.92));
+    // Preserve the Paper/Super Panel's dead-book, distribution and climax exclusions.
+    if ((hft.trMin1 > 0 && hft.trMin1 < 180) ||
+      (hft.trMin1 < 450 && (hft.tpsRatio < 1.35 || oiTr4h < -2.0))) {
+      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
+        reason: `livro_frio(${hft.trMin1}/m · ${hft.tpsRatio}x · OI4h ${oiTr4h})`
+      });
+      continue;
+    }
 
-    if (!hasSecondChance && !hftAlive) {
-      if ((c.__panelRank || 99) <= 12) {
-        skippedDiagnostics.push({
-          symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED',
-          reason: `fria_sem_hft(${hft.trMin1}/m_${hft.tpsRatio}x)`
+    const funding = sharedContext.fundingRate === null ? 0 : sharedContext.fundingRate;
+    const common = sharedContext;
+    const longDecision = cfg.sideMode !== 'SHORT_ONLY'
+      ? SharedE123Decision.classifyBucket({ ...common, side: 'LONG' }) : null;
+    const shortDecision = cfg.sideMode !== 'LONG_ONLY'
+      ? SharedE123Decision.classifyBucket({ ...common, side: 'SHORT' }) : null;
+    const rawOptions = [longDecision && Object.assign({ side: 'LONG' }, longDecision),
+      shortDecision && Object.assign({ side: 'SHORT' }, shortDecision)]
+      .filter((x) => x && x.bucket);
+    const options = rawOptions.filter((decision) => {
+      const sign = decision.side === 'SHORT' ? -1 : 1;
+      const directionalOi = oiEff * sign;
+      const directionalOi4h = oiTr4h * sign;
+      const directionalEb5 = eb5 * sign;
+      const directionalEb1h = eb1h * sign;
+      const directionalEb4h = eb4h * sign;
+      const directionalRsi = decision.side === 'SHORT' ? 100 - rsi5 : rsi5;
+      const directionalRsi15 = decision.side === 'SHORT' ? 100 - rsi15 : rsi15;
+      const macroAlive = directionalOi4h >= 15 &&
+        (directionalEb1h > 0 || directionalEb4h >= 8 || hasNullExp);
+      const distributionTrap = (decision.side === 'LONG')
+        ? ((lsr5 >= 2.15 && directionalOi <= 0 && directionalEb5 <= 0) ||
+          (!macroAlive && lsr5 >= 1.85 && directionalOi <= 0))
+        : ((lsr5 <= 0.75 && directionalOi <= 0 && directionalEb5 <= 0) ||
+          (!macroAlive && lsr5 <= 1.05 && directionalOi <= 0));
+      const fallingKnife = !macroAlive && directionalOi4h <= -5 &&
+        directionalOi <= 0 && directionalEb5 <= 0;
+      const climaxTrap = (directionalRsi >= 78 && directionalRsi15 >= 76) ||
+        (directionalOi > 0 && (decision.side === 'LONG' ? funding >= 0.00045 : funding <= -0.00045));
+      if (distributionTrap || fallingKnife || climaxTrap) {
+        if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+          symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
+          reason: distributionTrap ? 'armadilha_distribuicao_' + decision.side :
+            fallingKnife ? 'macro_falling_knife_' + decision.side : 'climax_rsi_funding_' + decision.side
         });
+        return false;
       }
+      return true;
+    });
+    options.sort((a, b) => {
+      if ((a.bucketState === 'TRIGGERED') !== (b.bucketState === 'TRIGGERED')) return a.bucketState === 'TRIGGERED' ? -1 : 1;
+      const aRank = (a.bucket === 'E3_NEW_OPPORTUNITY' ? 3 : a.bucket === 'E2_PULLBACK' ? 2 : 1) +
+        Math.min(20, Math.abs(oiEff) * 1.2) + Math.min(14, hft.tpsRatio * 3);
+      const bRank = (b.bucket === 'E3_NEW_OPPORTUNITY' ? 3 : b.bucket === 'E2_PULLBACK' ? 2 : 1) +
+        Math.min(20, Math.abs(oiEff) * 1.2) + Math.min(14, hft.tpsRatio * 3);
+      return bRank - aRank;
+    });
+    const chosen = options[0];
+    if (!chosen) {
+      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED',
+        reason: `sem_gaveta_E1_E2_E3(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5.toFixed(1)})`
+      });
+      continue;
+    }
+    const chosenRsi = chosen.side === 'SHORT' ? 100 - rsi5 : rsi5;
+    const chosenChange = chosen.side === 'SHORT' ? -chg1d : chg1d;
+    if (!chosen.hasSolidCause && chosen.bucket === 'E1_WAVE_START' && (chosenRsi > 71 || chosenChange >= 28)) {
+      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+        symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED', reason: 'E1_sem_causa_solida_com_exaustao'
+      });
       continue;
     }
 
-    let bestSide = null;
-    let rank = 0;
-
-    // ROTA A — LONG (E1 Raiz / E2 Pullback / E3 2ª Pernada)
-    if (cfg.sideMode !== 'SHORT_ONLY') {
-      const shortTrapFuel = lsr5 <= 1.18 || lsrTr5 <= -0.20 || accum.maxRng >= 3;
-      const longFlowAlive = (oiEff >= 0.15 || oiTr4h >= 8.0) && (eb5 > 0 || eb1h >= 0.8 || accum.hasHtfAccum);
-      const notClimaxLong = rsi5 <= 74;
-
-      if (hasSecondChance || (shortTrapFuel && longFlowAlive && notClimaxLong)) {
-        bestSide = 'LONG';
-        rank = 50 +
-          (lsr5 <= 0.95 ? 16 : (lsrTr5 < -0.3 ? 12 : 6)) +
-          Math.min(18, Math.max(0, oiEff * 1.4)) +
-          (accum.hasHtfAccum ? 15 : (accum.r5 >= 3 ? 9 : 0)) +
-          Math.min(14, hft.tpsRatio * 3.0) +
-          (eb5 >= 3 ? 10 : (eb5 > 0 ? 6 : 2)) +
-          (rsi5 >= 40 && rsi5 <= 60 ? 6 : 0);
-      }
-    }
-
-    // ROTA B — SHORT (Long Trap / UTAD Topo / Pump & Dump devolvendo)
-    if (cfg.sideMode !== 'LONG_ONLY') {
-      const longTrapFuel = lsr5 >= 1.75 || (lsr5 >= 1.50 && lsrTr5 >= 0.35) || rsi5 >= 73;
-      const shortFlowAlive = (oiEff <= -0.20 || oiTr4h <= -6.0 || (eb5 < 0 && e5 < 0));
-      const notOversoldShort = rsi5 >= 25;
-
-      if (longTrapFuel && shortFlowAlive && notOversoldShort) {
-        const shortRank = 52 +
-          (lsr5 >= 2.15 ? 18 : 11) +
-          Math.min(18, Math.abs(Math.min(0, oiEff)) * 1.5) +
-          (eb5 <= -2.0 ? 12 : (eb5 < 0 ? 7 : 0)) +
-          Math.min(14, hft.tpsRatio * 3.0);
-        if (!bestSide || shortRank > rank) {
-          bestSide = 'SHORT';
-          rank = shortRank;
-        }
-      }
-    }
-
-    if (!bestSide) {
-      if ((c.__panelRank || 99) <= 14) {
-        const why = rsi5 > 74
-          ? `climax_esticada(RSI5m_${rsi5.toFixed(0)})`
-          : `sem_armadilha_clara(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5.toFixed(1)})`;
-        skippedDiagnostics.push({ symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: why });
-      }
-      continue;
-    }
-
-    const nativeBonus = panelRank <= 15 ? Math.max(2, 16 - panelRank) : 0;
+    const nativeBonus = Number(c.__panelRank || 99) <= 15 ? Math.max(2, 16 - Number(c.__panelRank || 99)) : 0;
     const inC3 = Boolean(c3Set && c3Set.has(sym));
-    rank += nativeBonus + (alphaInfo.isAlpha ? 9 : 0) + (inC3 ? 8 : 0) + (top3Set.has(sym) ? 8 : 0) + (hasSecondChance ? 20 : 0);
-
-    pool.push({ sym, preferredSide: bestSide, forcedBucket: null, rank: Math.round(rank) });
+    const hftScore = Math.min(28,
+      (hft.tpsRatio >= 3.0 ? 18 : hft.tpsRatio >= 2.0 ? 15 : hft.tpsRatio >= 1.4 ? 12 : 8) +
+      (hft.maxTl >= 2 ? 9 : hft.maxTl === 1 ? 6 : (hft.trMin1 >= 1200 ? 8 : (hft.trMin1 >= 700 ? 5 : 2)))
+    );
+    const oiDirectional = chosen.side === 'SHORT' ? -oiEff : oiEff;
+    const oi4Directional = chosen.side === 'SHORT' ? -oiTr4h : oiTr4h;
+    const ebDirectional = chosen.side === 'SHORT' ? -eb5 : eb5;
+    const scOi = chosen.bucketState === 'TRIGGERED'
+      ? Math.min(28, (oiDirectional >= 5 ? 20 : oiDirectional >= 2 ? 17 : 13) + (oi4Directional >= 15 ? 8 : (oi4Directional >= 3 ? 5 : 0)))
+      : Math.min(24, (oiDirectional > 0 ? 14 : 6) + (oi4Directional >= 50 ? 10 : (oi4Directional >= 15 ? 7 : 3)));
+    const scBtc = chosen.bucketState === 'TRIGGERED'
+      ? Math.min(24, (ebDirectional >= 8 || hasNullExp ? 14 : ebDirectional >= 2 ? 11 : 8) + (oi4Directional >= 30 ? 6 : 0) + (Math.abs(eb4h) > 0 ? 4 : 0))
+      : Math.min(22, (Math.abs(eb15) > 0 ? 8 : 3) + (Math.abs(eb1h) >= 3 ? 7 : 5) + (Math.abs(eb4h) >= 20 ? 7 : 3));
+    const mtfCauseBonus = Math.min(18,
+      (accum.r4h >= 3 ? 12 : 0) + (accum.r1h >= 3 ? 10 : 0) + (accum.r15 >= 3 ? 9 : 0) +
+      (!accum.hasHtfAccum && accum.r5 >= 4 ? 6 : 0) + (chosen.hadFirstShot && accum.hasHtfAccum ? 4 : 0)
+    );
+    const lsrSqueezeActive = chosen.lsrSqueeze;
+    const triadScore = hftScore + scOi + scBtc;
+    const classic4P = Math.round(
+      Math.min(25, (oiDirectional > 0.3 ? 16 : oiDirectional > 0 ? 10 : 3) + (oiDirectional > 2 ? 6 : 0) + (oi4Directional > 2 ? 3 : 0)) +
+      Math.min(25, (lsrSqueezeActive ? 16 : 3) + (Math.abs(lsrTr5) > 2.5 ? 6 : 0) + (Math.abs(lsr5 - 1.0) < 0.35 ? 3 : 0)) +
+      Math.min(25, (hft.maxTl >= 2 ? 12 : (hft.maxTl >= 1 ? 7 : (hft.trMin1 >= 1000 ? 8 : 0))) + (hft.tpsRatio >= 1.8 ? 10 : (hft.tpsRatio >= 1.3 ? 6 : 2)) + (accum.maxRng >= 4 ? 3 : 0)) +
+      Math.min(25, (Math.abs(exp5) > 0 ? 10 : 0) + (Math.abs(eb5) > 0 ? 10 : 0) + (Math.abs(eb1h) > 0 || oi4Directional >= 30 ? 5 : 0))
+    );
+    const stateBonus = chosen.bucketState === 'TRIGGERED' ? 8 : 0;
+    const extraAlphaC3 = (alphaInfo.isAlpha ? (alphaInfo.isPerpOnly ? 5 : 3) : 0) + (inC3 ? 5 : 2);
+    const ensembleScore = Math.round(Math.max(
+      triadScore + mtfCauseBonus * 0.72 + (lsrSqueezeActive ? 6 : 2),
+      classic4P * 0.90 + mtfCauseBonus * 0.55
+    ) + stateBonus + extraAlphaC3);
+    const sideOffset = chosen.side === 'SHORT' ? 1 : 0;
+    const rank = ensembleScore + (chosen.bucketState === 'TRIGGERED' ? 18 : 0) +
+      (accum.hasHtfAccum ? 8 : 0) + (alphaInfo.isAlpha ? 9 : 0) + (inC3 ? 6 : 0) +
+      (nativeBonus * 0.25) + (top3Set.has(sym) ? 8 : 0) + (hasSecondChance ? 20 : 0) - sideOffset;
+    pool.push({ sym, preferredSide: chosen.side, forcedBucket: null, rank: Math.round(rank) });
   }
 
   pool.sort((a, b) => b.rank - a.rank);
-
-  // Only candidates from the eAssets Top 35 may enter the strategy router.
-  const eassetsCap = Math.max(4, cfg.engineMaxCandidates);
-  const chosenEassets = pool.slice(0, eassetsCap);
-  const cutByCap = pool.slice(eassetsCap, eassetsCap + 8);
-  for (const cut of cutByCap) {
+  const candidateCap = Math.max(4, Number(cfg.engineMaxCandidates) || 14);
+  const chosenCandidates = pool.slice(0, candidateCap);
+  for (const cut of pool.slice(candidateCap, candidateCap + 8)) {
     skippedDiagnostics.push({
-      symbol: cut.sym,
-      stage: 'SHORTLIST_CAP',
-      verdict: 'SKIPPED',
-      reason: `fora_do_top_${eassetsCap}_prioridade(rank_${cut.rank})`
+      symbol: cut.sym, stage: 'SHORTLIST_CAP', verdict: 'SKIPPED',
+      reason: `fora_da_fila_de_processamento_${candidateCap}(rank_${cut.rank})`
     });
   }
-
-  const combined = chosenEassets;
   return {
-    symbols: combined.map((x) => x.sym),
-    preferredSideBySym: Object.fromEntries(combined.map((x) => [x.sym, x.preferredSide])),
-    forcedBucketBySym: Object.fromEntries(combined.filter((x) => x.forcedBucket).map((x) => [x.sym, x.forcedBucket])),
+    symbols: chosenCandidates.map((x) => x.sym),
+    preferredSideBySym: Object.fromEntries(chosenCandidates.map((x) => [x.sym, x.preferredSide])),
+    forcedBucketBySym: {},
     syntheticCoinsBySym: {},
     skippedDiagnostics
   };
@@ -1106,12 +1100,93 @@ function calcClosedBarAnalytics(candles) {
 /* =========================================================================
  * 6. ROTEADOR DAS 3 ESTRATÉGIAS (E1 / E2 / E3) + REGIME BTC + SUB-BOTS G1–G8
  * ========================================================================= */
-function classifyAndRouteStrategy({
-  side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable,
-  lsr5, lsrAvailable, rsi5, isFreshLtb, closedEngineConfirmed, trapAudit,
-  forcedBucket, panelRank, hft, expBtc, expBtc1h, fundingRate, macroPermission
+function resolvePhaseGate({ highestPhase, minPhase }) {
+  const phaseNumber = Number(highestPhase);
+  const actual = Number.isFinite(phaseNumber) && phaseNumber >= 1 && phaseNumber <= 6 ? Math.floor(phaseNumber) : 0;
+  const requested = String(minPhase || 'F2').toUpperCase();
+  const required = requested === 'ANY' ? 0 : (Number((requested.match(/^F([1-6])$/) || [])[1]) || 2);
+  const phaseAvailable = actual > 0;
+  return {
+    // Match Paper Bot guardrails: unavailable phase is not treated as a failing phase.
+    approved: !phaseAvailable || required === 0 || actual >= required,
+    checked: phaseAvailable && required > 0,
+    actual: actual ? 'F' + actual : 'F0',
+    required: required ? 'F' + required : 'ANY',
+    actualRank: actual,
+    requiredRank: required
+  };
+}
+
+function resolveMedian20Gate({ requireMedian20, tradesMedianRatio }) {
+  if (requireMedian20 !== true) return { approved: true, ratio: Number.isFinite(Number(tradesMedianRatio)) ? Number(tradesMedianRatio) : null };
+  const ratio = Number(tradesMedianRatio);
+  return { approved: Number.isFinite(ratio) && ratio > 1, ratio: Number.isFinite(ratio) ? ratio : null };
+}
+
+function resolveDirectionalOiTrend(side, oiTrend) {
+  const value = Number(oiTrend);
+  if (!Number.isFinite(value)) return null;
+  return String(side || 'LONG').toUpperCase() === 'SHORT' ? -value : value;
+}
+
+function resolveDeskMetricGate(value, minimum) {
+  const observed = Number(value);
+  const floor = Number(minimum);
+  if (!Number.isFinite(observed) || !Number.isFinite(floor) || floor <= 0) {
+    return { approved: true, observed: Number.isFinite(observed) ? observed : null, minimum: Number.isFinite(floor) ? floor : null, checked: false };
+  }
+  return { approved: observed >= floor, observed, minimum: floor, checked: true };
+}
+
+function resolveOosApproval({ isRootEntry, totalExec, minBacktestTrades, oosNetPct, requireOosPositive }) {
+  if (isRootEntry) return true;
+  const sampleReady = Number(totalExec) >= Math.max(1, Number(minBacktestTrades) || 20);
+  if (!sampleReady) return false;
+  return requireOosPositive === false || Number(oosNetPct) > 0;
+}
+
+function resolvePillarAgentVote(pillar) {
+  if (!pillar || typeof pillar.ok !== 'boolean') return 'WAIT';
+  return pillar.ok ? 'OK' : 'VETO';
+}
+
+function resolveA12AgentState({
+  score, scoreThreshold, oosApproved, oosNetPct, backtestTrades,
+  mlProb, mlMinProb, mlApproved, isRootEntry
 }) {
-  const isLong = side === 'LONG';
+  const scoreValue = Number(score);
+  const scoreFloor = Number(scoreThreshold);
+  const scorePass = Boolean(isRootEntry) ||
+    (Number.isFinite(scoreValue) && Number.isFinite(scoreFloor) && scoreValue >= scoreFloor);
+  const oosPass = Boolean(oosApproved);
+  const mlPass = Boolean(mlApproved);
+  const vote = scorePass && oosPass && mlPass ? 'OK' : 'VETO';
+  const scoreLabel = Boolean(isRootEntry)
+    ? 'Score ' + (Number.isFinite(scoreValue) ? scoreValue : '—') + ' (raiz)'
+    : 'Score ' + (Number.isFinite(scoreValue) ? scoreValue : '—') + '/' + (Number.isFinite(scoreFloor) ? scoreFloor : '—');
+  const oosValue = Number(oosNetPct);
+  const tradesValue = Number(backtestTrades);
+  const mlValue = Number(mlProb);
+  const mlFloor = Number(mlMinProb);
+  const oosLabel = 'OOS ' + (Number.isFinite(oosValue) ? (oosValue > 0 ? '+' : '') + oosValue.toFixed(1) + '%' : '—') +
+    ' (' + (Number.isFinite(tradesValue) ? tradesValue : '—') + 't)';
+  const mlLabel = 'ML ' + (Number.isFinite(mlValue) ? mlValue.toFixed(0) : '—') + '%/' +
+    (Number.isFinite(mlFloor) ? mlFloor.toFixed(0) : '—') + '%';
+  return { vote, scorePass, oosPass, mlPass, detail: scoreLabel + ' · ' + oosLabel + ' · ' + mlLabel };
+}
+
+function classifyAndRouteStrategy(input) {
+  const {
+    side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable,
+    lsr5, lsrAvailable, lsrTr5, lsrTr4h, rsi5, isFreshLtb,
+    forcedBucket, hft, expBtc, expBtc1h, expBtc15, expBtc4h, expBtc1d,
+    exp5, exp1, chg1d, trades1D, hasNullExp, fundingRate, macroPermission,
+    minOiTrend, minTakerRatio, fClosed, fLive, liveContinuation, liveRejected,
+    isBinanceAlpha, preferredEngineKey, session
+  } = input;
+  const isLong = String(side || 'LONG').toUpperCase() !== 'SHORT';
+  const normalizedSide = isLong ? 'LONG' : 'SHORT';
+  const sign = isLong ? 1 : -1;
   const effRange = Math.max(accum.maxRng || 0, barInfo.chartRangeLvl || 2);
   const macroRange = Number(accum.macroRange || Math.max(accum.r1h || 0, accum.r4h || 0, accum.r1d || 0));
   const distBaseAtr = barInfo.atr14 > 0
@@ -1119,133 +1194,119 @@ function classifyAndRouteStrategy({
     : 99;
   const boxWidth = Math.max(1e-9, barInfo.boxHigh12 - barInfo.boxLow12);
   const boxPosFrac = Number(((curPrice - barInfo.boxLow12) / boxWidth).toFixed(3));
-  const span24Atr = barInfo.atr14 > 0 ? (barInfo.res24 - barInfo.sup24) / barInfo.atr14 : 0;
-  const higherLowStruct = isLong
-    ? (barInfo.shelfLow6 > barInfo.sup24 * 1.008 && span24Atr >= 4.5)
-    : (barInfo.shelfHigh6 < barInfo.res24 * 0.992 && span24Atr >= 4.5);
-  const trendAligned = isLong
-    ? (barInfo.ema21 > barInfo.ema50 * 1.0005 && curPrice >= barInfo.ema21 * 0.996)
-    : (barInfo.ema21 < barInfo.ema50 * 0.9995 && curPrice <= barInfo.ema21 * 1.004);
-  const touchingEma21Pullback = isLong
-    ? (barInfo.closedBar.low <= barInfo.ema21 * 1.011 && barInfo.closedBar.close >= barInfo.ema21 * 0.997)
-    : (barInfo.closedBar.high >= barInfo.ema21 * 0.989 && barInfo.closedBar.close <= barInfo.ema21 * 1.003);
+  const directionalOi = resolveDirectionalOiTrend(normalizedSide, oiEff);
+  const directionalTaker = Number(isLong ? barInfo.closedBarTakerLong : barInfo.closedBarTakerShort);
   const sweepDetected = isLong
     ? (barInfo.closedBar.low < barInfo.boxLow12 * 0.9995 && barInfo.closedBar.close > barInfo.boxLow12)
     : (barInfo.closedBar.high > barInfo.boxHigh12 * 1.0005 && barInfo.closedBar.close < barInfo.boxHigh12);
   const boxBreakDetected = isLong
     ? (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close > barInfo.boxHigh12)
     : (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close < barInfo.boxLow12);
-
-  const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 753;
-  const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 1.85);
-  const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
-  const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
-  const oiOk = Boolean(oiAvailable) && (isLong
-    ? (Number(oiEff) >= 0.15 || Number(oiTr4h) >= 8)
-    : (Number(oiEff) <= -0.15 || Number(oiTr4h) <= -6));
-  const expBtcOk = isLong
-    ? (Number(expBtc) > 0 || Number(expBtc1h) > 0)
-    : (Number(expBtc) < 0 || Number(expBtc1h) < 0);
-  const absorptionOk = isLong
-    ? (sweepDetected || isFreshLtb || barInfo.lowerWickPct >= 42 || (barInfo.closedBarBull && barInfo.closedBarTakerLong >= 1.0))
-    : (sweepDetected || isFreshLtb || barInfo.upperWickPct >= 42 || (barInfo.closedBarBear && barInfo.closedBarTakerShort >= 1.0));
-  const macroOk = Boolean(macroPermission && macroRange >= 3 && macroRange <= 5);
-
   const rootPillars = [
-    { id: 'OI', ok: oiOk, detail: 'OI 5m ' + Number(oiEff || 0).toFixed(2) + ' · 4h ' + Number(oiTr4h || 0).toFixed(1) },
-    { id: 'LSR', ok: lsrOk, detail: 'LSR ' + Number(lsr5 || 0).toFixed(2) },
-    { id: 'LIQ_FUNDING', ok: fundingOk, detail: 'Funding ' + (fundingAvailable ? (Number(fundingRate) * 100).toFixed(3) + '%' : 'indisponível') },
-    { id: 'EXP_BTC', ok: expBtcOk, detail: 'EXP BTC 5m ' + Number(expBtc || 0).toFixed(2) + ' · 1h ' + Number(expBtc1h || 0).toFixed(2) },
-    { id: 'ABSORPTION', ok: absorptionOk, detail: 'Sweep/Wick ' + (isLong ? barInfo.lowerWickPct : barInfo.upperWickPct) + '% · Taker ' + (isLong ? barInfo.closedBarTakerLong : barInfo.closedBarTakerShort).toFixed(2) }
+    { id: 'OI', ok: Boolean(oiAvailable) && Number.isFinite(directionalOi) && directionalOi >= Math.max(0.35, Number(minOiTrend) || 0.35), detail: 'OI direcional ' + (Number.isFinite(directionalOi) ? directionalOi.toFixed(2) : 'indisponível') },
+    { id: 'LSR', ok: Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 1.15 || Number(lsrTr5) < -0.5 : Number(lsr5) >= 1.85 || Number(lsrTr5) > 0.5), detail: 'LSR ' + Number(lsr5 || 0).toFixed(2) },
+    { id: 'LIQ_FUNDING', ok: fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate)) && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045), detail: 'Funding ' + (fundingRate == null ? 'indisponível' : (Number(fundingRate) * 100).toFixed(3) + '%') },
+    { id: 'EXP_BTC', ok: (isLong ? Number(expBtc) > 0 || Number(expBtc1h) > 0 : Number(expBtc) < 0 || Number(expBtc1h) < 0), detail: 'EXP BTC 5m ' + Number(expBtc || 0).toFixed(2) + ' · 1h ' + Number(expBtc1h || 0).toFixed(2) },
+    { id: 'ABSORPTION', ok: sweepDetected || Boolean(isFreshLtb) || (isLong ? Number(barInfo.lowerWickPct) >= 42 || (barInfo.closedBarBull && directionalTaker >= Number(minTakerRatio || 1.05)) : Number(barInfo.upperWickPct) >= 42 || (barInfo.closedBarBear && directionalTaker >= Number(minTakerRatio || 1.05))), detail: 'Sweep/Wick · Taker ' + (Number.isFinite(directionalTaker) ? directionalTaker.toFixed(2) : '—') }
   ];
   const rootFivePillarsApproved = rootPillars.every((pillar) => pillar.ok);
-
-  let strategyKey = forcedBucket || 'E1';
-  if (!forcedBucket) {
-    if (f1CopyEligible && higherLowStruct && (boxBreakDetected || isFreshLtb)) strategyKey = 'E3';
-    else if (f1CopyEligible && trendAligned && touchingEma21Pullback) strategyKey = 'E2';
-    else strategyKey = 'E1';
+  const bucketDecision = SharedE123Decision.classifyBucket({
+    side: normalizedSide,
+    hasNullExp: Boolean(hasNullExp),
+    oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h,
+    eb5: expBtc, eb15: expBtc15, eb1h: expBtc1h, eb4h: expBtc4h, eb1d: expBtc1d,
+    exp5, exp1, rsi5, chg1d, trades1D,
+    accum, hft,
+    session: session || {}
+  });
+  let bucket = bucketDecision.bucket;
+  let bucketState = bucketDecision.bucketState;
+  if (forcedBucket) {
+    const forced = String(forcedBucket).toUpperCase();
+    const forcedMap = { E1: 'E1_WAVE_START', E2: 'E2_PULLBACK', E3: 'E3_NEW_OPPORTUNITY' };
+    if (forcedMap[forced]) {
+      bucket = forcedMap[forced];
+      bucketState = bucketState || 'TRIGGERED';
+    }
   }
 
-  let approved = false;
+  const nearDynamicEmas = isLong
+    ? Number(barInfo.distEma29Pct) >= -2.0 && Number(barInfo.distEma29Pct) <= 3.6
+    : Number(barInfo.distEma29Pct) <= 2.0 && Number(barInfo.distEma29Pct) >= -3.6;
+  const releaseNow = Boolean(
+    (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp || fClosed.rangeReleaseDown || fClosed.boxBreakoutDown)) ||
+    (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp || fLive.rangeReleaseDown || fLive.boxBreakoutDown)) ||
+    (bucketDecision.hasSolidCause && (isLong
+      ? (curPrice >= barInfo.boxHigh12 * 0.999 || barInfo.closedBar.close > barInfo.closedBar.open)
+      : (curPrice <= barInfo.boxLow12 * 1.001 || barInfo.closedBar.close < barInfo.closedBar.open)) && distBaseAtr <= 2.45)
+  );
+  const reloadSignal = Boolean(
+    (fClosed && (fClosed.wyckoffReaccumSweepLps || fClosed.wyckoffRedistributionLps)) ||
+    (fLive && (fLive.wyckoffReaccumSweepLps || fLive.wyckoffRedistributionLps)) ||
+    (nearDynamicEmas && (isLong
+      ? (barInfo.closedBar.close > barInfo.closedBar.open && curPrice >= barInfo.ema21 * 0.997)
+      : (barInfo.closedBar.close < barInfo.closedBar.open && curPrice <= barInfo.ema21 * 1.003)))
+  );
+  const springOr2ndWave = Boolean(
+    isFreshLtb ||
+    (fClosed && (fClosed.wyckoffSpringBull || fClosed.wyckoffSpringBear || fClosed.boxSweepReclaimUp || fClosed.boxSweepReclaimDown)) ||
+    (fLive && (fLive.wyckoffSpringBull || fLive.wyckoffSpringBear || fLive.boxSweepReclaimUp || fLive.boxSweepReclaimDown)) ||
+    (bucket === 'E3_NEW_OPPORTUNITY' && releaseNow &&
+      (isLong ? Number(barInfo.lowerWickPct) >= 24 && barInfo.closedBar.close > barInfo.closedBar.open
+        : Number(barInfo.upperWickPct) >= 24 && barInfo.closedBar.close < barInfo.closedBar.open))
+  );
+  const lsrSqueezeActive = isLong
+    ? (Number(lsrTr5) < -0.5 || Number(lsr5) <= 1.15)
+    : (Number(lsrTr5) > 0.5 || Number(lsr5) >= 1.85);
+  const directionalEmaDistPct = Number(barInfo.distEma29Pct) * sign;
+  const maxAllowedEmaDist = (accum.hasHtfAccum ? 6.2 : 4.4) + (isBinanceAlpha ? 0.8 : 0);
+  const rejectionWickPct = isLong ? Number(barInfo.upperWickPct) : Number(barInfo.lowerWickPct);
+  let candleShieldVeto = null;
+  if (directionalEmaDistPct > maxAllowedEmaDist && distBaseAtr > 3.1) {
+    candleShieldVeto = 'Esticada s/ reteste (' + directionalEmaDistPct.toFixed(2) + '% da EMA29)';
+  } else if (rejectionWickPct > 44 && liveRejected) {
+    candleShieldVeto = 'Pavio de Rejeição (' + rejectionWickPct.toFixed(1) + '% > 44%)';
+  }
+  const higherLow4h = isLong
+    ? barInfo.shelfLow6 > barInfo.sup24 * 1.008
+    : barInfo.shelfHigh6 < barInfo.res24 * 0.992;
+  const hftJump = Math.max(Number(hft.tpsRatio) || 1, Number(fClosed?.tpsJumpRatio) || 1, Number(fLive?.tpsJumpRatio) || 1);
+  const preferred = preferredEngineKey || (bucket === 'E3_NEW_OPPORTUNITY'
+    ? SharedE123Decision.STRATEGY_KEYS.E3
+    : bucket === 'E2_PULLBACK' ? SharedE123Decision.STRATEGY_KEYS.E2 : SharedE123Decision.STRATEGY_KEYS.E1);
+  const engineDecision = SharedE123Decision.evaluateEngines({
+    side: normalizedSide, bucket, bucketState, oiEff, derivedEb: expBtc, hftJump,
+    maxTl: hft.maxTl, trMin1: hft.trMin1, hasSolidCause: bucketDecision.hasSolidCause,
+    releaseNow, closedTaker: directionalTaker,
+    liveContinuation: Boolean(liveContinuation), reloadSignal, springOr2ndWave,
+    candleShieldVeto: Boolean(candleShieldVeto) || !macroPermission, accum, lsrSqueezeActive, nearDynamicEmas,
+    hasHigherLow4h: higherLow4h, anyLtbBroken: Boolean(isFreshLtb), preferredEngineKey: preferred
+  });
+  const strategyKey = engineDecision.winner.bucket;
+  const strategyBucketId = bucket;
+  const strategyTitle = STRATEGY_LABELS[strategyKey] || STRATEGY_LABELS.E1;
+  const approved = Boolean(engineDecision.readyToEnter && macroPermission);
   let routeVeto = null;
-  let triggerDetail = '';
-  let isRootEntry = false;
-
-  if (strategyKey === 'E1') {
-    if (!f1CopyEligible) routeVeto = 'E1_fora_F1_Copy_top35_ou_753_trades_min';
-    else {
-    const nearBase = distBaseAtr <= 1.15 && (
-      (isLong ? boxPosFrac <= 0.35 : boxPosFrac >= 0.65) ||
-      (boxBreakDetected && boxPosFrac <= 1.20 && boxPosFrac >= 0)
-    ) && Math.abs(Number(barInfo.distEma29Pct) || 0) <= 3.3;
-    const rootRsiOk = isLong ? (rsi5 >= 34 && rsi5 <= 58) : (rsi5 >= 42 && rsi5 <= 66);
-    const rootCause = sweepDetected || isFreshLtb || boxBreakDetected;
-    isRootEntry = Boolean(macroOk && nearBase && rootRsiOk && rootCause && rootFivePillarsApproved);
-    if (!macroOk) routeVeto = 'E1_sem_permissao_macro_R3_R5_1H_4H_1D';
-    else if (!nearBase) routeVeto = 'E1_nao_esta_na_raiz(' + distBaseAtr + 'ATR_box_' + boxPosFrac + ')';
-    else if (!rootRsiOk) routeVeto = 'E1_RSI_fora_da_zona_de_descanso(' + rsi5 + ')';
-    else if (!rootCause) routeVeto = 'E1_sem_Spring_Sweep_Reclaim_ou_LTBBreak';
-    else if (!rootFivePillarsApproved) routeVeto = 'E1_pilar_essencial_' + rootPillars.find((pillar) => !pillar.ok).id;
-    else {
-      approved = true;
-      triggerDetail = 'E1 RAIZ · Macro ' + accum.label + ' · Base ' + distBaseAtr + ' ATR · 5 pilares';
-    }
-    }
-  } else if (strategyKey === 'E2') {
-    const rsiOk = isLong ? (rsi5 >= 42 && rsi5 <= 62) : (rsi5 >= 38 && rsi5 <= 58);
-    const oiContinuation = isLong
-      ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15)
-      : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -15);
-    const takerResumed = isLong ? barInfo.closedBarTakerLong >= 1.05 : barInfo.closedBarTakerShort >= 1.05;
-    if (!f1CopyEligible) routeVeto = 'E2_fora_F1_Copy_top35_ou_753_trades_min';
-    else if (!macroOk) routeVeto = 'E2_sem_permissao_macro_1H_4H_1D';
-    else if (!trendAligned || !touchingEma21Pullback) routeVeto = 'E2_sem_pullback_limpo_EMA21';
-    else if (!rsiOk) routeVeto = 'E2_RSI_fora_42_62';
-    else if (!oiContinuation) routeVeto = 'E2_OI_5m_ou_4h_sem_confirmacao';
-    else if (!takerResumed || !expBtcOk || !lsrOk || !fundingOk) routeVeto = 'E2_fluxo_taker_EXP_BTC_LSR_ou_funding_fraco';
-    else {
-      approved = true;
-      triggerDetail = 'E2 RELOAD EMA21 · OI5m ' + Number(oi5m).toFixed(1) + ' · OI4h ' + Number(oiTr4h).toFixed(1);
-    }
-  } else {
-    const range15h = Math.max(Number(accum.r15 || 0), Number(accum.r1h || 0));
-    const rsiOk = isLong ? (rsi5 >= 38 && rsi5 <= 62) : (rsi5 >= 38 && rsi5 <= 62);
-    const oiContinuation = isLong
-      ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 25)
-      : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -25);
-    const freshBreak = boxBreakDetected || isFreshLtb;
-    const hftConfirmed = Number(hft?.tpsRatio || 0) >= 1.20 || Number(hft?.trMin1 || 0) >= 753;
-    if (!f1CopyEligible) routeVeto = 'E3_fora_F1_Copy_top35_ou_753_trades_min';
-    else if (!macroOk || range15h < 3 || range15h > 5) routeVeto = 'E3_sem_nova_caixa_R3_R5_15m_1h';
-    else if (!higherLowStruct) routeVeto = 'E3_sem_fundo_mais_alto_confirmado';
-    else if (!freshBreak) routeVeto = 'E3_aguardando_LTB_ou_rompimento_da_nova_caixa';
-    else if (!oiContinuation) routeVeto = 'E3_OI_5m_ou_4h_sem_confirmacao';
-    else if (!hftConfirmed || !expBtcOk || !lsrOk || !fundingOk || !rsiOk) routeVeto = 'E3_HFT_EXP_BTC_LSR_funding_ou_RSI_sem_confirmacao';
-    else {
-      approved = true;
-      triggerDetail = 'E3 SEGUNDA PERNADA · Nova caixa R' + range15h + ' · OI4h ' + Number(oiTr4h).toFixed(1) + ' · LTB/HFT';
-    }
-  }
-
+  if (!bucket) routeVeto = 'sem_gaveta_operacional_paper';
+  else if (bucketState !== 'TRIGGERED') routeVeto = 'gaveta_' + bucket + '_ARMING';
+  else if (!macroPermission) routeVeto = 'macro_BTC_contra_operacao';
+  else if (candleShieldVeto) routeVeto = candleShieldVeto;
+  else if (!engineDecision.winner.triggered) routeVeto = 'gatilho_compartilhado_' + strategyKey + '_aguardando';
+  const triggerDetail = approved
+    ? strategyKey + ' · ' + bucket + ' · score ' + engineDecision.winner.score
+    : '';
   return {
-    strategyKey,
-    strategyBucketId: strategyKey === 'E1' ? 'E1_WAVE_START' : (strategyKey === 'E2' ? 'E2_PULLBACK' : 'E3_NEW_OPPORTUNITY'),
-    strategyTitle: STRATEGY_LABELS[strategyKey],
-    approved,
-    routeVeto,
-    triggerDetail,
-    distBaseAtr,
-    boxPosFrac,
-    macroRange,
-    macroOk,
-    isRootEntry,
-    rootFivePillarsApproved,
-    rootPillars,
-    f1CopyEligible,
+    strategyKey, strategyBucketId, strategyTitle, approved, routeVeto, triggerDetail,
+    distBaseAtr, boxPosFrac, macroRange, macroOk: Boolean(macroPermission),
+    isRootEntry: Boolean(approved && bucket === 'E1_WAVE_START'),
+    rootFivePillarsApproved, rootPillars,
+    candleShieldVeto,
+    isStretchedFromEma29: Boolean(candleShieldVeto && candleShieldVeto.startsWith('Esticada')),
+    sharedPaperDecision: true,
     effRange
   };
 }
+
 async function evaluateBtcMacroRegime(stdCoins, prevRegime) {
   const [btc15, btc1h, btc4h] = await Promise.all([
     fetchKlinesResilient('BTCUSDT', '15m', 48),
@@ -1308,13 +1369,23 @@ function evaluateFreshLtbBreak(candles, tf) {
   }
 }
 
-function assignDynamicSubBotTag(side, strategyKey, trapType, isDecoupledG5, freshLtb, accum) {
-  if (side === 'LONG' && isDecoupledG5) return 'G5';
-  if (side === 'SHORT') return trapType === 'LONG_TRAP' ? 'G8' : 'G4';
-  if (strategyKey === 'E2') return 'G2';
-  if (strategyKey === 'E3') return freshLtb ? 'G8' : 'G7';
-  if (trapType === 'SHORT_TRAP' || accum.maxRng >= 4) return 'G6';
-  return 'G1';
+function assignDynamicSubBotTag(side, strategyKey, trapType, isDecoupledG5, freshLtb, accum, context = {}) {
+  const bucket = strategyKey === 'E1' ? 'E1_WAVE_START'
+    : (strategyKey === 'E2' ? 'E2_PULLBACK' : 'E3_NEW_OPPORTUNITY');
+  return SharedE123Decision.assignSubBot({
+    side,
+    bucket,
+    trapType,
+    forceG5: Boolean(isDecoupledG5),
+    btcReset: Boolean(context.btcReset),
+    eb5: context.eb5,
+    eb1h: context.eb1h,
+    flipped: Boolean(context.flipped),
+    hasHtfAccum: Boolean(accum?.hasHtfAccum),
+    maxRng: Number(accum?.maxRng) || 0,
+    rsi5: context.rsi5,
+    inC2OrC3: Boolean(context.inC2OrC3)
+  });
 }
 
 /* =========================================================================
@@ -1386,19 +1457,22 @@ function predictStrategySpecialistMlProb(mlModel, side, vec8, vec16, brain16d, s
 function appendDecisionToBlackBox(tgState, entry) {
   if (!tgState || !entry || !entry.symbol) return false;
   tgState.decisionLog = Array.isArray(tgState.decisionLog) ? tgState.decisionLog : [];
-  const dedupeKey = `${entry.symbol}:${entry.stage}:${entry.verdict}:${entry.reason || ''}`;
-  const prevTs = DECISION_DEDUPE_MAP.get(dedupeKey) || 0;
   const now = Date.now();
-  if (entry.verdict !== 'APPROVED_OPENED' && (now - prevTs) < 720000) return false;
+  const eventInput = Object.assign({ ts: now, sourcePipeline: 'CLOUD_TELEGRAM_WORKER' }, entry);
+  const event = typeof EngineControlConfig.createDecisionEvent === 'function'
+    ? EngineControlConfig.createDecisionEvent(eventInput)
+    : Object.assign({ iso: new Date(now).toISOString() }, eventInput);
+  const dedupeKey = String(event.symbol) + ':' + String(event.stage) + ':' + String(event.verdict) + ':' + String(event.reason || '');
+  const prevTs = DECISION_DEDUPE_MAP.get(dedupeKey) || 0;
+  if (event.verdict !== 'APPROVED_OPENED' && (now - prevTs) < 720000) return false;
   DECISION_DEDUPE_MAP.set(dedupeKey, now);
   if (DECISION_DEDUPE_MAP.size > 400) DECISION_DEDUPE_MAP.delete(DECISION_DEDUPE_MAP.keys().next().value);
 
-  tgState.decisionLog.unshift(Object.assign({ ts: now, iso: new Date(now).toISOString() }, entry));
+  tgState.decisionLog.unshift(event);
   const cutoff24h = now - 86400000;
   tgState.decisionLog = tgState.decisionLog.filter((x, idx) => idx < 140 && (x.ts || now) >= cutoff24h);
   return true;
 }
-
 function ensureSignalDiagnostics(tgState) {
   const today = new Date().toISOString().slice(0, 10);
   const current = tgState.signalDiagnostics && typeof tgState.signalDiagnostics === 'object'
@@ -1584,6 +1658,28 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     : 1.35;
 
   const eng = loadRealEngineInVm();
+  const phaseModule = CACHED_SANDBOX?.EncryptosPhasesF1F6;
+  let phaseInfo = { highestPhase: 0, score: 0, metrics: {} };
+  try {
+    if (phaseModule && typeof phaseModule.evaluateCoinPhases === 'function') {
+      phaseInfo = phaseModule.evaluateCoinPhases({
+        symbol: sym,
+        coinEas: coinObj,
+        candles5m: tf === '5m' ? candlesTf : null,
+        candles15m: tf === '15m' ? candlesTf : null,
+        candles1h: macroByTf['1h'] || null,
+        candles4h: macroByTf['4h'] || null
+      }) || phaseInfo;
+    }
+  } catch (err) {
+    log('PHASE-WARN', `${sym}: ${err.message}`);
+  }
+  const phaseLabel = Number(phaseInfo.highestPhase) > 0 ? 'F' + Number(phaseInfo.highestPhase) : 'F0';
+  const phaseGate = resolvePhaseGate({ highestPhase: phaseInfo.highestPhase, minPhase: cfg.minPhase });
+  const median20Gate = resolveMedian20Gate({
+    requireMedian20: cfg.requireMedian20,
+    tradesMedianRatio: phaseInfo.metrics?.tradesMedianRatio
+  });
   const mode = cfg.sideMode === 'LONG_ONLY' ? 'IGNITION_LONG' : 'IGNITION_BOTH';
   let opt = null, closedLive = null;
   if (eng) {
@@ -1620,6 +1716,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const best = opt?.best || null;
   const feats = Array.isArray(opt?.features) ? opt.features : [];
   const fClosed = feats.length >= 2 ? feats[feats.length - 2] : (feats[0] || null);
+  const fLive = feats.length ? feats[feats.length - 1] : null;
   const stats = best?.stats || { totalExec: 0, winRate: 50, netReturnPct: 0, oosNetPct: 0 };
 
   const prelimVec8 = buildFeatureVec8FromEngine(prelimSide, coinObj, stats);
@@ -1652,22 +1749,38 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   }
 
   const side = trapAudit?.side || (closedLive?.livePlan?.side === 'SHORT' ? 'SHORT' : prelimSide);
-  const accum = extractMtfAccumulation(coinObj);
-  const hft = getEffectiveHftMetrics(coinObj);
-  const oiEff = getEffectiveOiTrend(coinObj);
-  const oi5Raw = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, null);
-  const oi4hRaw = numScalar(coinObj?.['oi_trend:4h'], null);
-  const oiTr4h = oi4hRaw === null ? 0 : oi4hRaw;
+  const sharedMarketContext = SharedE123Decision.normalizeCoinContext(
+    coinObj,
+    extras.btcEas || CACHED_SANDBOX?.__ENCRYPTOS_CLOUD_LATEST__?.coins?.BTCUSDT || {}
+  );
+  const accum = sharedMarketContext.accum;
+  const hft = sharedMarketContext.hft;
+  const oiEff = sharedMarketContext.oiEff;
+  const oi5Raw = sharedMarketContext.oi5Raw;
+  const oi4hRaw = sharedMarketContext.oi4hRaw;
+  const oiTr4h = sharedMarketContext.oiTr4h;
   const oiAvailable = oi5Raw !== null || oi4hRaw !== null;
-  const lsrRaw = numScalar(coinObj?.['lsr:5m'] ?? coinObj?.lsr, null);
+  const directionalOiTrend = oiAvailable ? resolveDirectionalOiTrend(side, oiEff) : null;
+  const lsrRaw = sharedMarketContext.lsrRaw;
   const lsrAvailable = lsrRaw !== null && Number.isFinite(lsrRaw) && lsrRaw > 0;
   const lsrVal = lsrAvailable ? lsrRaw : 1.25;
-  const eb5 = numScalar(coinObj?.['exp_btc:5m'], 0) || 0;
-  const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb5) || 0;
-  const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
+  const lsrTr5 = sharedMarketContext.lsrTr5;
+  const lsrTr4h = sharedMarketContext.lsrTr4h;
+  const eb5 = sharedMarketContext.eb5;
+  const eb5Val = eb5;
+  const eb15 = sharedMarketContext.eb15;
+  const eb1h = sharedMarketContext.eb1h;
+  const eb4h = sharedMarketContext.eb4h;
+  const eb1d = sharedMarketContext.eb1d;
+  const exp1 = sharedMarketContext.exp1;
+  const exp5 = sharedMarketContext.exp5;
+  const rsi5Val = sharedMarketContext.rsi5;
+  const chg1d = sharedMarketContext.chg1d;
+  const trades1D = sharedMarketContext.trades1D;
+  const hasNullExp = sharedMarketContext.hasNullExp;
   const fundingRaw = (liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate)))
     ? Number(liqSnap.fundingRate)
-    : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
+    : sharedMarketContext.fundingRate;
   const fundingRate = fundingRaw === null ? null : Number(fundingRaw);
   const btcSupportsSide = side === 'LONG'
     ? (!btcRegime?.inAnyReset || eb5 > 0 || eb1h >= 1.5)
@@ -1685,7 +1798,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     oi5m: oi5Raw,
     oiTr4h,
     oiAvailable,
-    lsr5: lsrVal,
+    lsr5: sharedMarketContext ? sharedMarketContext.lsr5 : lsrVal,
     lsrAvailable,
     rsi5: rsi5Val,
     isFreshLtb: isFreshLtbSide,
@@ -1694,11 +1807,42 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     forcedBucket: extras.forcedBucket || null,
     panelRank: coinObj?.__panelRank,
     hft,
-    expBtc: eb5,
+    expBtc: eb5Val,
+    expBtc15: eb15,
     expBtc1h: eb1h,
+    expBtc4h: eb4h,
+    expBtc1d: eb1d,
+    exp5,
+    exp1,
+    chg1d,
+    trades1D,
+    hasNullExp,
+    lsrTr5,
+    lsrTr4h,
+    session: coinObj?.__session || {},
+    fClosed,
+    fLive,
+    liveContinuation: side === 'SHORT'
+      ? candlesTf[candlesTf.length - 1].close < barInfo.closedBar.close
+      : candlesTf[candlesTf.length - 1].close > barInfo.closedBar.close,
+    liveRejected: side === 'SHORT'
+      ? candlesTf[candlesTf.length - 1].close > barInfo.closedBar.close
+      : candlesTf[candlesTf.length - 1].close < barInfo.closedBar.close,
+    isBinanceAlpha: alphaInfo.isAlpha,
     fundingRate,
-    macroPermission: btcSupportsSide
+    macroPermission: btcSupportsSide,
+    minOiTrend: cfg.minOiTrend,
+    minTakerRatio: cfg.minTakerRatio
   });
+
+  const directionalTakerRatio = side === 'SHORT'
+    ? Number(barInfo.closedBarTakerShort)
+    : Number(barInfo.closedBarTakerLong);
+  const deskOiGate = resolveDeskMetricGate(
+    oiAvailable ? directionalOiTrend : null,
+    cfg.minOiTrend
+  );
+  const deskTakerGate = resolveDeskMetricGate(directionalTakerRatio, cfg.minTakerRatio);
 
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
   const mlProb = predictStrategySpecialistMlProb(mlModel, side, vec8, fClosed?.vec16, extras.brain16d, route.strategyKey);
@@ -1755,8 +1899,19 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? (macroUnavailable || [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias !== side))
     : (cfg.mtfEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroContext.primary) && macroBiasOpposes(macroContext.secondary));
 
-  const isDecoupledG5 = Boolean(riskPlan?.immuneToBtcReset);
-  const subBotId = assignDynamicSubBotTag(side, route.strategyKey, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, accum);
+  const isDecoupledG5 = Boolean(riskPlan?.immuneToBtcReset ||
+    (side === 'LONG' && btcRegime?.inAnyReset && eb5Val > 1.5 && eb1h >= 0));
+  const inC2OrC3 = Boolean(alphaInfo.isAlpha || extras.inC3 ||
+    (oiUsd >= 1500000 && oiUsd <= 42000000) ||
+    (oiUsd === 0 && oiTr4h >= 3.5));
+  const subBotId = assignDynamicSubBotTag(side, route.strategyKey, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, accum, {
+    btcReset: btcRegime?.inAnyReset,
+    eb5: eb5Val,
+    eb1h,
+    flipped: extras.flipped,
+    rsi5: rsi5Val,
+    inC2OrC3
+  });
 
   const botEnabledByUser = cfg.enabledBots?.[subBotId] !== false;
   const botAllowedByRegime = side === 'SHORT' || isDecoupledG5 || !btcRegime?.bots ||
@@ -1802,8 +1957,13 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   );
 
   // E1 só dispensa OOS quando o roteador confirma a entrada na raiz; E2/E3 usam a amostra configurada.
-  const oosApproved = route.isRootEntry ||
-    (stats.totalExec >= Math.max(1, cfg.minBacktestTrades) && Number(stats.oosNetPct) > 0);
+  const oosApproved = resolveOosApproval({
+    isRootEntry: route.isRootEntry,
+    totalExec: stats.totalExec,
+    minBacktestTrades: cfg.minBacktestTrades,
+    oosNetPct: stats.oosNetPct,
+    requireOosPositive: cfg.requireOosPositive
+  });
 
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
   const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
@@ -1812,10 +1972,14 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   if (macroVeto) veto = macroMode === 'STRICT'
     ? 'macro_mtf_nao_alinhado_1d_4h_1h'
     : 'macro_mtf_4h_1d_contra_operacao';
+  else if (!phaseGate.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
+  else if (!median20Gate.approved) veto = `trades_abaixo_mediana20(${median20Gate.ratio === null ? 'indisponivel' : median20Gate.ratio.toFixed(2) + 'x'})`;
+  else if (!deskOiGate.approved) veto = `oi_trend_direcional(${Number(deskOiGate.observed).toFixed(2)}<${deskOiGate.minimum})`;
+  else if (!deskTakerGate.approved) veto = `taker(${Number(deskTakerGate.observed).toFixed(2)}<${deskTakerGate.minimum})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
-  else if (isStretchedFromEma29 && !isOppositeTrap && !route.isRootEntry) veto = `veto_esticada_ema29(${fmtSigned(barInfo.distEma29Pct, 2)}%>${cfg.maxDistEma29Pct}%)`;
+  else if (isStretchedFromEma29 && !route.isRootEntry) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
@@ -1845,19 +2009,35 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const target = Number(riskPlan?.target) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 8.0 : entry - Math.abs(entry - stop) * 8.0);
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
+  const p1Vote = resolvePillarAgentVote(pList[0]);
+  const p2Vote = resolvePillarAgentVote(pList[1]);
+  const p4Vote = resolvePillarAgentVote(pList[3]);
+  const p5Vote = resolvePillarAgentVote(pList[4]);
+  const reqScore = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
+  const a12 = resolveA12AgentState({
+    score: finalScore,
+    scoreThreshold: reqScore,
+    oosApproved,
+    oosNetPct: stats.oosNetPct,
+    backtestTrades: stats.totalExec,
+    mlProb,
+    mlMinProb: cfg.mlMinProb,
+    mlApproved,
+    isRootEntry: route.isRootEntry
+  });
   const agents12 = [
     { id: 'A1', name: `REGIME ${subBotId}`, vote: (botAllowedByRegime && botEnabledByUser) ? 'OK' : 'VETO', detail: `${btcRegime.label} (${subBotId}${isDecoupledG5 ? '·Imune' : ''})` },
-    { id: 'A2', name: 'P1 MAIORIA PRESA', vote: pList[0]?.ok !== false ? 'OK' : 'VETO', detail: pList[0]?.detail || `LSR ${lsrVal.toFixed(2)}` },
-    { id: 'A3', name: 'P2 FLUXO OI REAL', vote: pList[1]?.ok !== false ? 'OK' : 'VETO', detail: pList[1]?.detail || `OI ${fmtSigned(oiEff, 2)}` },
+    { id: 'A2', name: 'P1 MAIORIA PRESA', vote: p1Vote, detail: pList[0]?.detail || (p1Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `LSR ${lsrVal.toFixed(2)}`) },
+    { id: 'A3', name: 'P2 FLUXO OI REAL', vote: p2Vote, detail: pList[1]?.detail || (p2Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `OI ${fmtSigned(oiEff, 2)}`) },
     { id: 'A4', name: `ROTA ${route.strategyKey}`, vote: route.approved ? 'OK' : 'VETO', detail: route.approved ? route.triggerDetail : (route.routeVeto || route.strategyTitle) },
-    { id: 'A5', name: 'P4 FORÇA VS BTC', vote: pList[3]?.ok !== false ? 'OK' : 'VETO', detail: pList[3]?.detail || `5m ${fmtSigned(eb5, 1)}` },
-    { id: 'A6', name: 'P5 CORREDOR BOOK', vote: pList[4]?.ok !== false ? 'OK' : 'VETO', detail: pList[4]?.detail || 'Book OK' },
+    { id: 'A5', name: 'P4 FORÇA VS BTC', vote: p4Vote, detail: pList[3]?.detail || (p4Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `5m ${fmtSigned(eb5, 1)}`) },
+    { id: 'A6', name: 'P5 CORREDOR BOOK', vote: p5Vote, detail: pList[4]?.detail || (p5Vote === 'WAIT' ? 'Pilar não retornou confirmação' : 'Book OK') },
     { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: isStretchedFromEma29 ? 'VETO' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
     { id: 'A9', name: 'VELOCIDADE HFT', vote: (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
     { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryGate.allowed ? 'OK' : 'VETO', detail: reentryGate.mode },
     { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: 'OK', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
-    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: (!veto || !veto.startsWith('ml_')) && oosApproved ? 'OK' : 'VETO', detail: `Sc ${finalScore} · ML-${route.strategyKey} ${mlProb}%` }
+    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
   ];
 
   const stratDisplay = `${route.strategyTitle}${alphaInfo.isAlpha ? ` · ${alphaInfo.badge}` : ''} (R${route.effRange})`;
@@ -1870,6 +2050,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     partial1Pct: 25,
     partial2Pct: 25,
     side,
+    phase: phaseLabel,
+    phaseScore: Number(phaseInfo.score) || 0,
     strategyKey: route.strategyKey,
     strategyBucket: route.strategyBucketId,
     subBotId,
@@ -1910,7 +2092,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       macroRange: route.macroRange,
       macroOk: Boolean(route.macroOk),
       boxPosFrac: route.boxPosFrac,
-      f1CopyEligible: Boolean(route.f1CopyEligible),
+      sharedPaperDecision: Boolean(route.sharedPaperDecision),
       rootFivePillars: route.rootPillars || [],
       lsrAvailable,
       oiAvailable,
@@ -1929,6 +2111,16 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       mlApproved: Boolean(mlApproved),
       mlSamplesReady,
       scoreThreshold: side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong,
+      phase: phaseLabel,
+      phaseScore: Number(phaseInfo.score) || 0,
+      phaseGateApproved: phaseGate.approved,
+      phaseMinRequired: phaseGate.required,
+      median20Approved: median20Gate.approved,
+      tradesMedian20Ratio: median20Gate.ratio,
+      deskOiGate,
+      deskTakerGate,
+      directionalOiTrend,
+      directionalTakerRatio,
       isStretchedFromEma29: Boolean(isStretchedFromEma29),
       reentryAllowed: Boolean(reentryGate.allowed),
       reentryReason: reentryGate.reason || null,
@@ -1951,8 +2143,21 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       side,
       strategyKey: route.strategyKey,
       strategyBucket: route.strategyBucketId,
+      phase: phaseLabel,
+      phaseScore: Number(phaseInfo.score) || 0,
       subBotId,
       immuneToBtcReset: isDecoupledG5,
+      isRootEntry: Boolean(route.isRootEntry),
+      oiTrend: oiAvailable ? oiEff : undefined,
+      oiAvailable: Boolean(oiAvailable),
+      takerRatio: Number.isFinite(directionalTakerRatio) ? directionalTakerRatio : undefined,
+      distEma29Pct: Number(barInfo.distEma29Pct),
+      signalMetrics: {
+        oiTrend: oiAvailable ? oiEff : undefined,
+        takerRatio: Number.isFinite(directionalTakerRatio) ? directionalTakerRatio : undefined,
+        distEma29Pct: Number(barInfo.distEma29Pct),
+        phase: phaseLabel
+      },
       decouplingReason: riskPlan?.decouplingReason || '',
       trapType: radarEntry.trapType,
       tier: riskPlan?.tier || 'MIDCAP_MOMENTUM',
@@ -2513,7 +2718,7 @@ async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tg
   if (curActive) {
     await sendTelegramMessage([
       `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
-      `🚀 <b>E1</b> Raiz (Top 35 + Scanner Futures) · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada`,
+      `🚀 <b>E1</b> Raiz · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada (Paper Top 35 + 753 trades/min · motor compartilhado)`,
       `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
       `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Cérebros ML 16D Especialistas`,
       `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
@@ -2628,6 +2833,7 @@ async function runCloudAlertCycle() {
       brain16d,
       btcEas: stdCoins.BTCUSDT || {},
       preferredSide: shortlistPack.preferredSideBySym[sym],
+      inC3: c3Set.has(sym),
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
       learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
@@ -2953,6 +3159,13 @@ module.exports = {
   selectAltRootShortlist,
   selectBidirectionalShortlistWithDiagnostics,
   classifyAndRouteStrategy,
+  resolvePillarAgentVote,
+  resolveOosApproval,
+  resolvePhaseGate,
+  resolveDirectionalOiTrend,
+  resolveDeskMetricGate,
+  resolveMedian20Gate,
+  resolveA12AgentState,
   getEffectiveOiTrend,
   getEffectiveHftMetrics,
   calcClosedBarAnalytics,

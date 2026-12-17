@@ -69,6 +69,45 @@
     journal: []
   }, safeRead(STATE_KEY, {}) || {});
 
+  runtime.decisionLog = Array.isArray(runtime.decisionLog) ? runtime.decisionLog : [];
+
+  // Persist the final local execution outcome so an approved analysis cannot disappear silently.
+  // This is observational only: it does not relax or bypass any guardrail.
+  function recordExecutionDecision(rawOrder, verdict, reason, options, positionId) {
+    const order = rawOrder && typeof rawOrder === 'object' ? rawOrder : {};
+    const opts = options || {};
+    const ts = Date.now();
+    const strategyLabel = String(order.strategyName || order.strategy?.name || '');
+    const strategyMatch = strategyLabel.match(/\b(E[1-3])\b/i);
+    const payload = {
+      decisionId: 'PB_DEC_' + ts + '_' + runtime.decisionLog.length,
+      signalId: String(order.signalId || order.id || '') || null,
+      cycle: Number.isFinite(Number(order.cycleNumber)) ? Number(order.cycleNumber) : null,
+      ts,
+      symbol: String(order.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+      side: order.side,
+      tf: String(order.tf || '15m'),
+      strategyKey: String(order.strategyKey || order.strategy?.key || (strategyMatch ? strategyMatch[1].toUpperCase() : 'UNKNOWN')),
+      strategyName: strategyLabel || null,
+      sourcePipeline: String(order.sourcePipeline || (String(opts.source || '').includes('Auto-Loop') ? 'RADAR_AUTO_LOOP' : 'LOCAL_PAPERBOT')),
+      stage: 'EXECUTION',
+      verdict: String(verdict || 'SKIPPED'),
+      reason: String(reason || 'motivo_nao_informado'),
+      manual: Boolean(opts.manual),
+      positionId: positionId || null
+    };
+    const api = root.EncryptosEngineControl;
+    const item = api && typeof api.createDecisionEvent === 'function'
+      ? api.createDecisionEvent(payload) : payload;
+    runtime.decisionLog.unshift(item);
+    if (runtime.decisionLog.length > 500) runtime.decisionLog.length = 500;
+    saveAll();
+    if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+      root.dispatchEvent(new root.CustomEvent('eq5:paperbot-decision', { detail: item }));
+    }
+    return item;
+  }
+
   let ws = null;
   let wsKey = '';
   const livePrices = {};
@@ -328,8 +367,9 @@
       if (Date.now() - (runtime.cooldownMap[sym] || 0) < (Number(cfg.cooldownMin) || 45) * 60000) return { ok: false, reason: 'Cooldown ativo' };
 
       const oiVal = Number(meta?.oiTrend);
-      if (Number(cfg.minOiTrend) > 0 && Number.isFinite(oiVal) && oiVal < Number(cfg.minOiTrend)) {
-        return { ok: false, reason: `OI_Trend ${oiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
+      const directionalOiVal = String(meta.side || '').toUpperCase() === 'SHORT' ? -oiVal : oiVal;
+      if (Number(cfg.minOiTrend) > 0 && Number.isFinite(directionalOiVal) && directionalOiVal < Number(cfg.minOiTrend)) {
+        return { ok: false, reason: `OI_Trend direcional ${directionalOiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
       }
       if (cfg.requireOosPositive && !meta.isRootEntry) {
         if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 20)) {
@@ -368,7 +408,11 @@
     const sideRaw = String(rawOrder?.side || 'LONG').toUpperCase();
     const side = (sideRaw === 'SHORT' || sideRaw === 'SELL') ? 'SHORT' : 'LONG';
     const entry = Number(rawOrder?.entry || rawOrder?.price || livePrices[symbol]);
-    if (!symbol || !Number.isFinite(entry) || entry <= 0) return { ok: false, reason: 'Entrada ausente' };
+    if (!symbol || !Number.isFinite(entry) || entry <= 0) {
+      const result = { ok: false, reason: 'Entrada ausente' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
 
     const snap = latestCoins[symbol] || {};
     const rawOiTrend = rawOrder?.oiTrend ?? rawOrder?.oi_trend ?? snap['oi_trend:5m'] ?? snap.oi_trend;
@@ -391,6 +435,7 @@
     }, Boolean(options.manual));
 
     if (!guard.ok) {
+      recordExecutionDecision(rawOrder, 'SKIPPED', guard.reason, options);
       if (options.manual) notifyToast(`🛑 ${guard.reason}`, 'warn');
       return guard;
     }
@@ -416,7 +461,11 @@
     }
     const actualStopPct = (Math.abs(entry - stop) / entry) * 100;
     const hardMaxStopPct = Math.max(0.25, Number(cfg.maxStopPct) || Number(rawOrder?.maxStopPct) || 15);
-    if (actualStopPct > hardMaxStopPct + 1e-9) return { ok: false, reason: 'Stop estrutural excede limite global (' + actualStopPct.toFixed(2) + '% > ' + hardMaxStopPct.toFixed(2) + '%)' };
+    if (actualStopPct > hardMaxStopPct + 1e-9) {
+      const result = { ok: false, reason: 'Stop estrutural excede limite global (' + actualStopPct.toFixed(2) + '% > ' + hardMaxStopPct.toFixed(2) + '%)' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
     const stopModeApplied = stopMode === 'ATR' && !(atrPct > 0) ? 'STRUCTURAL_FALLBACK_NO_ATR' : stopMode;
 
     const rDist = Math.abs(entry - stop);
@@ -427,7 +476,11 @@
     const target = !stopWasOverridden && Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : entry + planDir * rDist * 4.5;
 
     const sz = computeSizing(entry, stop, lev);
-    if (sz.qty <= 0) return { ok: false, reason: 'Lote zero' };
+    if (sz.qty <= 0) {
+      const result = { ok: false, reason: 'Lote zero' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
 
     const pos = {
       id: `PB_${symbol}_${Date.now()}`,
@@ -498,6 +551,7 @@
     runtime.cooldownMap[symbol] = Date.now();
     livePrices[symbol] = entry;
     saveAll();
+    recordExecutionDecision(rawOrder, 'OPENED', 'posicao_aberta', options, pos.id);
     ensureLiveStreams();
     renderModalBodyIfOpen();
 

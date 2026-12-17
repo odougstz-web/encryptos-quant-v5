@@ -240,6 +240,32 @@
     return normalize(patch);
   }
 
+  function createDecisionEvent(raw) {
+    var source = raw && typeof raw === 'object' ? copy(raw) : {};
+    var ts = Number(source.ts || source.timestamp || Date.now());
+    if (!Number.isFinite(ts) || ts <= 0) ts = Date.now();
+    var side = String(source.side || 'LONG').toUpperCase();
+    var verdict = String(source.verdict || 'SKIPPED').toUpperCase();
+    return Object.assign({}, source, {
+      schema: 'encryptos.decision-event.v1',
+      ts: Math.floor(ts),
+      iso: String(source.iso || new Date(ts).toISOString()),
+      signalId: String(source.signalId || source.id || '').trim() || null,
+      cycle: source.cycle !== null && source.cycle !== undefined && source.cycle !== '' && Number.isFinite(Number(source.cycle))
+        ? Number(source.cycle)
+        : (source.signalCycle !== null && source.signalCycle !== undefined && source.signalCycle !== '' && Number.isFinite(Number(source.signalCycle))
+          ? Number(source.signalCycle) : null),
+      symbol: String(source.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || null,
+      side: side === 'SHORT' || side === 'SELL' ? 'SHORT' : 'LONG',
+      tf: String(source.tf || '—'),
+      strategyKey: String(source.strategyKey || 'UNKNOWN'),
+      sourcePipeline: String(source.sourcePipeline || 'UNKNOWN'),
+      stage: String(source.stage || 'EXECUTION').toUpperCase(),
+      verdict: verdict,
+      reason: String(source.reason || 'motivo_nao_informado')
+    });
+  }
+
   function toLegacy(raw) {
     var c = normalize(raw);
     return {
@@ -484,6 +510,7 @@
     fromLegacy: fromLegacy,
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,
+    createDecisionEvent: createDecisionEvent,
     getConfig: getConfig,
     getOperationalState: function () { return operationalState ? copy(operationalState) : null; },
     setConfig: setConfig,

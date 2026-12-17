@@ -435,6 +435,20 @@
   }
 
   function assignNaturalSubBot(m, btcRegime) {
+    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.assignSubBot === 'function') {
+      return root.EncryptosE123Decision.assignSubBot({
+        side: 'LONG',
+        bucket: m.bucket,
+        btcReset: Boolean(btcRegime && btcRegime.inAnyReset),
+        eb5: m.eb5,
+        eb1h: m.eb1h,
+        flipped: m.flipped,
+        hasHtfAccum: m.hasHtfAccum,
+        maxRng: m.maxRng,
+        rsi5: m.rsi5,
+        inC2OrC3: m.inC2OrC3
+      });
+    }
     if (btcRegime && btcRegime.inAnyReset && m.eb5 > 1.5 && m.eb1h >= 0) return 'G5';
     if (m.bucket === 'E3_NEW_OPPORTUNITY' || m.flipped) return 'G8';
     if (m.hasHtfAccum && m.eb1h > 1.2 && m.eb5 > 1.5) return 'G7';
@@ -458,6 +472,7 @@
    * 3. CLASSIFICADOR DAS 3 GAVETAS OPERACIONAIS + HFT SEM 30M + VETO FACA CAINDO
    * ========================================================================= */
   function extractEassetsMtfAccumulation(c) {
+    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractMtfAccumulation === 'function') return root.EncryptosE123Decision.extractMtfAccumulation(c || {});
     var r5 = Math.round(Math.max(num(c['range_level:5m'], 0), num(c['range_level:1m'], 0)));
     var r15 = Math.round(Math.max(num(c['range_level:15m'], 0), num(c['range_level:30m'], 0)));
     var r1h = Math.round(num(c['range_level:1h'], 0));
@@ -482,6 +497,7 @@
   }
 
   function extractHftMetricsF1Copy(c) {
+    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractHftMetrics === 'function') return root.EncryptosE123Decision.extractHftMetrics(c || {});
     var trMin1 = num(c['trades_minute:1m'], 0);
     var trMin5 = num(c['trades_minute:5m'], 0);
     var trMin30 = num(c['trades_minute:30m'], 0);
@@ -543,47 +559,46 @@
       if (price <= 0) return;
       totalAlts++;
 
-      var hasNullExp = (c['exp:5m'] === null || c['exp:5m'] === undefined) && (c['exp:1m'] === null || c['exp:1m'] === undefined);
+      var sharedDecisionEngine = root && root.EncryptosE123Decision;
+      if (!sharedDecisionEngine || typeof sharedDecisionEngine.normalizeCoinContext !== 'function') {
+        falseMoveVetos++;
+        return;
+      }
+      var sharedContext = sharedDecisionEngine.normalizeCoinContext(c, btcObj);
+      var hasNullExp = sharedContext.hasNullExp;
       var oiUsd = num(c['oi:5m'] != null ? c['oi:5m'] : c.oi, 0);
       var alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, onboardMap, hasNullExp);
       if (alphaInfo.isAlpha) alphaInUniverse++;
       if (onlyAlpha && !alphaInfo.isAlpha) { nonAlphaSkipped++; return; }
 
-      var hft = extractHftMetricsF1Copy(c);
-      var accum = extractEassetsMtfAccumulation(c);
+      var hft = sharedContext.hft;
+      var accum = sharedContext.accum;
       var panelRank = num(c.__panelRank, 99);
-      // Keep the same F1 Copy universe contract as Cloud: native Top 35 and >=753 trades/min.
+      // Same native eAssets Top 35 + >=753 trades/min universe gate as Cloud.
       if (panelRank > 35 || hft.trMin1 < 753) { falseMoveVetos++; return; }
 
-      var chg1d = num(c['price_change:1D'] != null ? c['price_change:1D'] : c.price_change_24h, 0);
-      var oiTr5Raw = (c['oi_trend:5m'] !== null && c['oi_trend:5m'] !== undefined) ? num(c['oi_trend:5m'], null) : num(c.oi_trend, null);
-      var oiTr4h = num(c['oi_trend:4h'], 0);
-      var oiEff = (oiTr5Raw !== null && oiTr5Raw !== 0) ? oiTr5Raw : Number((oiTr4h * 0.22).toFixed(2));
-
-      var lsr5 = num(c['lsr:5m'] != null ? c['lsr:5m'] : c.lsr, 1.35);
-      var lsrTr5 = num(c['lsr_trend:5m'] != null ? c['lsr_trend:5m'] : c.lsr_trend, 0);
-      var lsrTr4h = num(c['lsr_trend:4h'], 0);
-
-      var exp1 = num(c['exp:1m'], 0);
-      var exp5 = num(c['exp:5m'] != null ? c['exp:5m'] : c.exp, exp1);
-      var exp15 = num(c['exp:15m'], exp5), exp1h = num(c['exp:1h'], exp15);
-
-      var eb1 = num(c['exp_btc:1m'], 0);
-      var eb5 = (c['exp_btc:5m'] !== null && c['exp_btc:5m'] !== undefined) ? num(c['exp_btc:5m'], 0) : null;
-      if (!hasNullExp && (eb5 === null || eb5 === 0)) {
-        var btcE5 = num(btcObj['exp:5m'], 0);
-        eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
-      }
-      var eb5Val = eb5 !== null ? eb5 : 0;
-      var eb15 = num(c['exp_btc:15m'], eb5Val), eb1h = num(c['exp_btc:1h'], eb15), eb4h = num(c['exp_btc:4h'], eb1h), eb1d = num(c['exp_btc:1D'], 0);
-
-      var rsi1 = Math.round(num(c['rsi:1m'], 50));
-      var rsi5 = (c['rsi:5m'] !== null && c['rsi:5m'] !== undefined)
-        ? Math.round(num(c['rsi:5m'], 50))
-        : (hasNullExp ? Math.round(rsi1 * 0.88) : rsi1);
-      var rsi15 = Math.round(num(c['rsi:15m'], rsi5));
-
-      var sess = (c.__session && typeof c.__session === 'object') ? c.__session : {};
+      var chg1d = sharedContext.chg1d;
+      var oiTr5Raw = sharedContext.oi5Raw;
+      var oiTr4h = sharedContext.oiTr4h;
+      var oiEff = sharedContext.oiEff;
+      var lsr5 = sharedContext.lsr5;
+      var lsrTr5 = sharedContext.lsrTr5;
+      var lsrTr4h = sharedContext.lsrTr4h;
+      var exp1 = sharedContext.exp1;
+      var exp5 = sharedContext.exp5;
+      var exp15 = sharedContext.exp15;
+      var exp1h = sharedContext.exp1h;
+      var eb1 = sharedContext.eb1;
+      var eb5 = sharedContext.eb5;
+      var eb5Val = sharedContext.eb5;
+      var eb15 = sharedContext.eb15;
+      var eb1h = sharedContext.eb1h;
+      var eb4h = sharedContext.eb4h;
+      var eb1d = sharedContext.eb1d;
+      var rsi1 = sharedContext.rsi1;
+      var rsi5 = sharedContext.rsi5;
+      var rsi15 = sharedContext.rsi15;
+      var sess = sharedContext.session;
       var stg = num(c.__stage, 0);
 
       var prevEb = state.prevEb5Map[sym]; nextPrevEb[sym] = eb5Val;
@@ -612,50 +627,21 @@
       }
 
       // 3) IDENTIFICAÇÃO EXATA DAS 3 GAVETAS OPERACIONAIS (TRIGGERED vs. ARMING)
-      var hftAlive = Boolean(hft.trMin1 >= 550 || hft.tpsRatio >= 1.25 || (hft.maxTl >= 1 && hft.trMin1 >= 300));
-      var btcAndTrendTriggerOk = hasNullExp
-        ? Boolean(oiEff >= 5.0 && (lsr5 <= 1.15 || lsrTr5 < -0.5))
-        : Boolean(eb5Val > 0 && (exp5 > 0 || exp1 > 0.25));
-      var tridentTriggered = Boolean(hftAlive && oiEff >= 0.35 && btcAndTrendTriggerOk && rsi5 <= 75);
-
-      var hadFirstShot = Boolean(
-        chg1d >= 12.0 || eb4h >= 25.0 || eb1d >= 80.0 || hft.trades1D >= 2200000 ||
-        num(sess.hEb, 0) >= 3 || num(sess.pkEb, 0) >= 4.0
-      );
-      var hasSolidCause = Boolean(accum.hasHtfAccum || (accum.r5 >= 4 && hadFirstShot) || num(sess.hRng, 0) >= 4 || (hasNullExp && oiTr4h >= 40));
+      var sharedE123 = root && root.EncryptosE123Decision;
+      if (!sharedE123 || typeof sharedE123.classifyBucket !== 'function') {
+        falseMoveVetos++;
+        return;
+      }
+      var bucketDecision = sharedE123.classifyBucket(Object.assign({ side: 'LONG' }, sharedContext));;
+      var hftAlive = bucketDecision.hftAlive;
+      var btcAndTrendTriggerOk = bucketDecision.btcAndTrendTriggerOk;
+      var tridentTriggered = bucketDecision.tridentTriggered;
+      var hadFirstShot = bucketDecision.hadFirstShot;
+      var hasSolidCause = bucketDecision.hasSolidCause;
+      var bucket = bucketDecision.bucket;
+      var bucketState = bucketDecision.bucketState;
+      var armingHint = bucketDecision.armingHint;
       if (hasSolidCause) mtfCauseCnt++;
-
-      var bucket = null, bucketState = null, armingHint = '';
-
-      // GAVETA 3 — 🎯 NOVA OPORTUNIDADE (2ª Onda / Reacumulação Pós-1º Tiro em Caixa 15m/1h R3-R5)
-      if ((accum.hasHtfAccum || (hasNullExp && oiTr4h >= 40)) && hadFirstShot) {
-        if (tridentTriggered) {
-          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'TRIGGERED';
-        } else if (macroAlive && rsi5 >= 30 && rsi5 <= 60) {
-          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'ARMING';
-          armingHint = '2º Andar (' + accum.label + ') · Aguardar romper LTB + OI 5m > 0';
-        }
-      }
-
-      // GAVETA 2 — 🔄 EM PULLBACK (Tendência Ativa descansando na EMA 21/29 sem caixa longa)
-      if (!bucket) {
-        if (tridentTriggered && !accum.hasHtfAccum && accum.r5 < 3) {
-          bucket = 'E2_PULLBACK'; bucketState = 'TRIGGERED';
-        } else if (!tridentTriggered && hftAlive && (eb15 >= 3.0 || eb5Val >= 2.5) && eb1h > 0 && oiTr4h >= 15 && rsi5 >= 38 && rsi5 <= 62) {
-          bucket = 'E2_PULLBACK'; bucketState = 'ARMING';
-          armingHint = 'Respiro na Média (RSI ' + rsi5 + ') · Aguardar OI 5m voltar > 0';
-        }
-      }
-
-      // GAVETA 1 — 🚀 COMEÇO DA ONDA (Raiz / 1º Tiro saindo de Caixa MTF R3-R5)
-      if (!bucket) {
-        if ((accum.maxRng >= 3 || hasNullExp) && tridentTriggered) {
-          bucket = 'E1_WAVE_START'; bucketState = 'TRIGGERED';
-        } else if (accum.maxRng >= 3 && oiEff >= 0.35 && (eb15 > 0 || eb1h > 0 || lsr5 <= 1.25) && rsi5 <= 62) {
-          bucket = 'E1_WAVE_START'; bucketState = 'ARMING';
-          armingHint = 'Absorvendo em ' + accum.label + ' c/ OI↑ · Aguardar EXP_BTC 5m > 0';
-        }
-      }
 
       if (!bucket) {
         falseMoveVetos++;
@@ -926,61 +912,57 @@
     }
 
     var hftJump = Math.max(candidate.tpsRatio, Number((fClosed && fClosed.tpsJumpRatio) || 1), Number((fLive && fLive.tpsJumpRatio) || 1));
-    var triadPowerConfirmed = Boolean(
-      candidate.bucketState === 'TRIGGERED' &&
-      candidate.oiEff >= 0.35 &&
-      derivedEb > 0 &&
-      (hftJump >= 1.22 || candidate.maxTl >= 1 || candidate.trMin1 >= 750)
-    );
-
-    // Pontuação e Gatilhos das 3 Engines alinhados às 3 Gavetas
     var releaseNow = Boolean(
       (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp)) ||
       (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp)) ||
       (candidate.hasSolidCause && (curPx >= boxHigh * 0.999 || closedBar.close > closedBar.open) && effDistBaseAtr <= 2.45)
     );
-    var scoreE1 = clamp(Math.round(
-      36 + (candidate.bucket === 'E1_WAVE_START' ? 16 : 0) + (candidate.accum.maxRng >= 3 ? 16 : 0) +
-      (releaseNow ? 15 : 0) + (triadPowerConfirmed ? 12 : 0) + (candidate.lsrSqueezeActive ? 6 : 2)
-    ), 15, 99);
-    var triggerE1 = Boolean(!candleShieldVeto && triadPowerConfirmed && (candidate.bucket === 'E1_WAVE_START' || candidate.hasSolidCause) && releaseNow && (closedTaker >= 1.04 || liveBar.close > closedBar.close));
-
     var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
     var reloadSignal = Boolean(
       (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
       (nearDynamicEmas && (closedBar.close > closedBar.open || liveBar.close > liveBar.open) && curPx >= ema21 * 0.997)
     );
-    var scoreE2 = clamp(Math.round(
-      36 + (candidate.bucket === 'E2_PULLBACK' ? 18 : 0) + (nearDynamicEmas ? 15 : 0) +
-      (reloadSignal ? 14 : 0) + (triadPowerConfirmed ? 12 : 0) + (plan4h && plan4h.hasHigherLow ? 6 : 0)
-    ), 15, 99);
-    var triggerE2 = Boolean(!candleShieldVeto && triadPowerConfirmed && reloadSignal);
-
     var springOr2ndWave = Boolean(
       anyLtbBroken ||
       (fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) ||
       (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) ||
       (candidate.bucket === 'E3_NEW_OPPORTUNITY' && (releaseNow || lowerWickPct >= 24) && closedBar.close > closedBar.open)
     );
-    var scoreE3 = clamp(Math.round(
-      36 + (candidate.bucket === 'E3_NEW_OPPORTUNITY' ? 18 : 0) + (anyLtbBroken ? 22 : 0) +
-      (springOr2ndWave ? 14 : 0) + (triadPowerConfirmed ? 12 : 0)
-    ), 15, 99);
-    var triggerE3 = Boolean(!candleShieldVeto && triadPowerConfirmed && springOr2ndWave);
-
-    var candidatesE = [
-      { key: 'E1_BOX_IGNITION', score: scoreE1, triggered: triggerE1 },
-      { key: 'E2_RELOAD_INCUBATOR', score: scoreE2, triggered: triggerE2 },
-      { key: 'E3_SWEEP_LTB', score: scoreE3, triggered: triggerE3 }
-    ];
     var prefEngineKey = (BUCKET_META[candidate.bucket] && BUCKET_META[candidate.bucket].engineKey) || candidate.preEngine;
-    candidatesE.sort(function (a, b) {
-      if (a.triggered !== b.triggered) return a.triggered ? -1 : 1;
-      if (a.key === prefEngineKey && b.score - a.score <= 6) return -1;
-      if (b.key === prefEngineKey && a.score - b.score <= 6) return 1;
-      return b.score - a.score;
+    var sharedEngineDecision = root && root.EncryptosE123Decision;
+    if (!sharedEngineDecision || typeof sharedEngineDecision.evaluateEngines !== 'function') {
+      throw new Error('Motor compartilhado E1/E2/E3 indisponível');
+    }
+    var engineDecision = sharedEngineDecision.evaluateEngines({
+      side: 'LONG',
+      bucket: candidate.bucket,
+      bucketState: candidate.bucketState,
+      oiEff: candidate.oiEff,
+      derivedEb: derivedEb,
+      hftJump: hftJump,
+      maxTl: candidate.maxTl,
+      trMin1: candidate.trMin1,
+      hasSolidCause: candidate.hasSolidCause,
+      releaseNow: releaseNow,
+      closedTaker: closedTaker,
+      liveContinuation: liveBar.close > closedBar.close,
+      reloadSignal: reloadSignal,
+      springOr2ndWave: springOr2ndWave,
+      candleShieldVeto: candleShieldVeto,
+      accum: candidate.accum,
+      lsrSqueezeActive: candidate.lsrSqueezeActive,
+      nearDynamicEmas: nearDynamicEmas,
+      hasHigherLow4h: Boolean(plan4h && plan4h.hasHigherLow),
+      anyLtbBroken: anyLtbBroken,
+      preferredEngineKey: prefEngineKey
     });
-    var winner = candidatesE[0], chosenMeta = ENGINE_CATALOG[winner.key];
+    var triadPowerConfirmed = engineDecision.triadPowerConfirmed;
+    var scoreE1 = engineDecision.scores.E1;
+    var scoreE2 = engineDecision.scores.E2;
+    var scoreE3 = engineDecision.scores.E3;
+    var candidatesE = engineDecision.candidates;
+    var winner = engineDecision.winner;
+    var chosenMeta = ENGINE_CATALOG[winner.key];
 
     var entry = curPx;
     var structStopBase = Math.min(shelfLow6, ema21) - atr * 0.22;
@@ -1030,7 +1012,7 @@
       if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
     }
 
-    var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && !candleShieldVeto);
+    var readyToEnter = engineDecision.readyToEnter;
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
