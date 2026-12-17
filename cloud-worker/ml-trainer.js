@@ -308,30 +308,16 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
  * 2. CLASSIFICAÇÃO POR ESTRATÉGIA (E1 / E2 / E3), CURADORIA & EXPURGO
  * ========================================================================= */
 function classifyStrategyBucketFromSample(row) {
-  const b = String(row?.bucket || '').toUpperCase();
-  if (b === 'E1' || b === 'E1_WAVE_START') return 'E1';
-  if (b === 'E2' || b === 'E2_PULLBACK') return 'E2';
-  if (b === 'E3' || b === 'E3_NEW_OPPORTUNITY') return 'E3';
+  const explicit = String(row?.strategyKey || row?.bucket || '').trim().toUpperCase();
+  if (explicit === 'E1' || explicit === 'E1_WAVE_START') return 'E1';
+  if (explicit === 'E2' || explicit === 'E2_PULLBACK') return 'E2';
+  if (explicit === 'E3' || explicit === 'E3_NEW_OPPORTUNITY') return 'E3';
 
-  const v = Array.isArray(row?.vec16) ? row.vec16 : null;
-  if (!v || v.length !== 16) return 'E1';
-
-  const comp = Number(v[2]) || 0;      // Compressao_R3_R5
-  const sweep = Number(v[6]) || 0;     // Sweep_Reload_LPS
-  const release = Number(v[7]) || 0;   // Saida_Caixa_SOS
-  const expUsd = Number(v[10]) || 0;   // Aceleracao_EXP_USD
-  const ema = Number(v[15]) || 0;      // Alinhamento_EMAs
-
-  // E3 (2ª Pernada / Nova Caixa): moeda já em tendência/destaque (EMAs alinhadas + caixa R3–R5 ou saída acelerada)
-  if (comp >= 0.30 && ema >= 0.33 && (expUsd >= 0.30 || release >= 0.35)) {
-    return 'E3';
-  }
-  // E2 (Pullback / Reload): tendência já ativa (EMAs >= 0.33) sem caixa longa ou com toque de reload
-  if (ema >= 0.33 && (comp < 0.30 || sweep >= 0.45)) {
-    return 'E2';
-  }
-  // E1 (Início da Arrancada / Raiz): EMAs virando da base, Spring de fundo ou caixa primária silenciosa
-  return 'E1';
+  // Se a origem não trouxe bucket, aceita apenas o gatilho explícito do mesmo consenso A1–A12.
+  // O vetor 16D descreve contexto, mas sozinho não comprova qual estratégia gerou a entrada.
+  return strategyBucketFromAudit(row?.agentAudit || row?.audit12)
+    ? strategyBucketFromAudit(row?.agentAudit || row?.audit12).slice(0, 2)
+    : null;
 }
 
 function parseCurationConfig(rawVault) {
@@ -813,8 +799,14 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
   };
 }
 
+function isOosHeadUsable(head, testCount, minimumTest = 6) {
+  return Boolean(head) &&
+    Number(testCount) >= minimumTest &&
+    Number(head.oosAccuracyPct) >= 52 &&
+    Number(head.lossAfter) <= Number(head.lossBefore) + 0.025;
+}
+
 function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
-  const allNegs = fullDedup.filter((s) => Number(s.y_win) === 0);
   const out = {};
 
   for (const stratKey of ['E1', 'E2', 'E3']) {
@@ -822,16 +814,9 @@ function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
     const ownPos = fullDedup.filter((s) => Number(s.y_win) === 1 && s.strategyKey === stratKey);
     const ownNeg = fullDedup.filter((s) => Number(s.y_win) === 0 && s.strategyKey === stratKey);
 
-    let negPool = ownNeg.slice();
-    if (negPool.length < Math.max(12, ownPos.length)) {
-      const ownIds = new Set(negPool.map((x) => x.id));
-      const extras = allNegs
-        .filter((x) => !ownIds.has(x.id))
-        .slice(-Math.max(16, Math.round(ownPos.length * 1.5)));
-      negPool = [...negPool, ...extras];
-    }
-
-    const rawSlice = [...ownPos, ...negPool].sort((a, b) => a.candle_time - b.candle_time);
+    // Não empresta perdas de outra estratégia nem de origem desconhecida.
+    // O especialista só aprende com exemplos cuja estratégia está comprovada.
+    const rawSlice = [...ownPos, ...ownNeg].sort((a, b) => a.candle_time - b.candle_time);
     const balanced = rebalanceContrastiveDataset(rawSlice, 2.0);
     const posFinal = balanced.filter((x) => x.y_win === 1).length;
     const negFinal = balanced.length - posFinal;
@@ -853,6 +838,24 @@ function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
 
     const { trainSet, testSet } = splitDatasetWithTemporalEmbargo(balanced);
     const head = trainLogisticHead(trainSet, testSet, 'y_win');
+    if (!isOosHeadUsable(head, testSet.length)) {
+      out[stratKey] = {
+        id: meta.id,
+        label: meta.label,
+        isDedicated: false,
+        totalSamples: balanced.length,
+        posSamples: posFinal,
+        negSamples: negFinal,
+        trainCount: trainSet.length,
+        oosTestCount: testSet.length,
+        oosRejected: true,
+        winModel: fallbackGlobalHead,
+        topDrivers: [],
+        topTraps: []
+      };
+      continue;
+    }
+
     const ranked = FEATURE_NAMES
       .map((name, idx) => ({ idx, name, weightWin: head.weights[idx] }))
       .sort((a, b) => b.weightWin - a.weightWin);
@@ -1172,8 +1175,13 @@ async function main() {
     const cleanRow = sanitizeSqlSampleRow(row);
     byId.set(String(row.id), {
       ...cleanRow,
-      bucket: row.bucket || null,
-      strategyKey: classifyStrategyBucketFromSample({ ...cleanRow, bucket: row.bucket || null }),
+      bucket: row.bucket || row.strategyKey || strategyBucketFromAudit(row.agentAudit) || null,
+      strategyKey: classifyStrategyBucketFromSample({
+        ...cleanRow,
+        strategyKey: row.strategyKey || null,
+        bucket: row.bucket || null,
+        agentAudit: row.agentAudit || null
+      }),
       origin: String(row.origin || 'LEGACY_SOURCE'),
       agentAudit: compactAgentEvidence(row.agentAudit),
       sampleWeight: weight
@@ -1331,5 +1339,7 @@ module.exports = {
   trainLogisticHead,
   trainStrategySpecialists,
   summarizeAgentConfluence,
+  classifyStrategyBucketFromSample,
+  isOosHeadUsable,
   main
 };
