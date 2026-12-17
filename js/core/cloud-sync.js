@@ -737,7 +737,11 @@
   async function requestRemoteTimelineHarvest(rawSym, silent = true) {
     if (!isConfigured()) { if (!silent) openCloudModal(); return false; }
     const sym = normSym(rawSym), ts = Date.now();
-    await cloudReq('remote_queue', 'PUT', { id: `${sym}_${ts}`, symbol: sym, ts, status: 'PENDING' });
+    const queued = await cloudReq('remote_queue', 'PUT', { id: `${sym}_${ts}`, symbol: sym, ts, status: 'PENDING' });
+    if (!queued.ok) {
+      if (!silent) toast(`❌ Falha ao solicitar Timeline 1m (${sym}): ${queued.err || queued.status}`, true);
+      return false;
+    }
     if (!silent) toast(`☁️ Pedido Timeline 1m enviado (${sym})!`);
     return true;
   }
