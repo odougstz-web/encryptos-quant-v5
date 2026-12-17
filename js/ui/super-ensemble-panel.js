@@ -435,6 +435,20 @@
   }
 
   function assignNaturalSubBot(m, btcRegime) {
+    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.assignSubBot === 'function') {
+      return root.EncryptosE123Decision.assignSubBot({
+        side: 'LONG',
+        bucket: m.bucket,
+        btcReset: Boolean(btcRegime && btcRegime.inAnyReset),
+        eb5: m.eb5,
+        eb1h: m.eb1h,
+        flipped: m.flipped,
+        hasHtfAccum: m.hasHtfAccum,
+        maxRng: m.maxRng,
+        rsi5: m.rsi5,
+        inC2OrC3: m.inC2OrC3
+      });
+    }
     if (btcRegime && btcRegime.inAnyReset && m.eb5 > 1.5 && m.eb1h >= 0) return 'G5';
     if (m.bucket === 'E3_NEW_OPPORTUNITY' || m.flipped) return 'G8';
     if (m.hasHtfAccum && m.eb1h > 1.2 && m.eb5 > 1.5) return 'G7';
