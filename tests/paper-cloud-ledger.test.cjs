@@ -53,7 +53,25 @@ function buildHarness(options = {}) {
       if (options.body) parsedBody = JSON.parse(options.body);
       let result = null;
       if (method === 'GET') {
-        result = records.has(key) ? records.get(key) : null;
+        if (records.has(key)) {
+          result = records.get(key);
+        } else {
+          const prefix = key ? key + '/' : '';
+          const node = {};
+          let found = false;
+          for (const [storedPath, storedValue] of records.entries()) {
+            if (!storedPath.startsWith(prefix)) continue;
+            const parts = storedPath.slice(prefix.length).split('/');
+            let cursor = node;
+            for (let index = 0; index < parts.length - 1; index++) {
+              cursor[parts[index]] = cursor[parts[index]] || {};
+              cursor = cursor[parts[index]];
+            }
+            cursor[parts[parts.length - 1]] = storedValue;
+            found = true;
+          }
+          result = found ? node : null;
+        }
       } else if (method === 'PUT') {
         records.set(key, parsedBody);
         result = parsedBody;
