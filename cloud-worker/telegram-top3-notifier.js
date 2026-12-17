@@ -2897,7 +2897,8 @@ async function ensureRuntimeStateLoaded() {
     mlModel: ensureMlModel(s?.mlModel),
     lastCommandId: s?.lastCommandId || '',
     btcRegime: s?.btcRegime || null,
-    lastKnownBotActive: typeof s?.lastKnownBotActive === 'boolean' ? s.lastKnownBotActive : null
+    lastKnownBotActive: typeof s?.lastKnownBotActive === 'boolean' ? s.lastKnownBotActive : null,
+    processedPaperDecisionIds: (s?.processedPaperDecisionIds && typeof s.processedPaperDecisionIds === 'object') ? s.processedPaperDecisionIds : {}
   };
   return RUNTIME_TG_STATE;
 }
@@ -3094,6 +3095,7 @@ async function runCloudAlertCycle() {
   const comparisonRows = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
+  const consumedPaperDecisionKeys = [];
 
   for (const sym of candidates) {
     const cloudDecision = decisionBySymbol.get(sym);
@@ -3232,6 +3234,7 @@ async function runCloudAlertCycle() {
 
     if (cfg.paused || tgState.watching[sym]) {
       const skippedReason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
+      await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', { status: cfg.paused ? 'SKIPPED_PAUSED' : 'SKIPPED_ALREADY_OPEN', processedAt: Date.now(), rejectionReason: skippedReason });
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: skippedReason });
       updateCycleComparison('SKIPPED', skippedReason);
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
@@ -3327,7 +3330,7 @@ async function runCloudAlertCycle() {
       telegramMessageId: null
     };
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
-    await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', { status: 'CONSUMED', consumedBy: 'telegramCloud', consumedAt: Date.now(), signalId });
+    consumedPaperDecisionKeys.push({ key: cloudDecision.key, signalId });
     updateCycleComparison('OPENED', null);
 
     tgState.cooldownBySym[sym] = nowSec;
@@ -3464,6 +3467,12 @@ async function runCloudAlertCycle() {
       updatedAt: Date.now(),
       version: VERSION
     }));
+  }
+  // Acknowledge only after the Cloud position ledger has been persisted.
+  for (const item of consumedPaperDecisionKeys) {
+    await fbReq(`papertrade_decisions/${item.key}`, 'PATCH', {
+      status: 'CONSUMED', consumedBy: 'telegramCloud', consumedAt: Date.now(), signalId: item.signalId
+    });
   }
 
   return {
