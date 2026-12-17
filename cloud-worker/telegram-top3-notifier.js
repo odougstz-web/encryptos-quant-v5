@@ -1139,7 +1139,8 @@ function resolveA12AgentState({
 function classifyAndRouteStrategy({
   side, curPrice, barInfo, accum, oiEff, oi5m, oiTr4h, oiAvailable,
   lsr5, lsrAvailable, rsi5, isFreshLtb, closedEngineConfirmed, trapAudit,
-  forcedBucket, panelRank, hft, expBtc, expBtc1h, fundingRate, macroPermission
+  forcedBucket, panelRank, hft, expBtc, expBtc1h, fundingRate, macroPermission,
+  minOiTrend, minTakerRatio
 }) {
   const isLong = side === 'LONG';
   const effRange = Math.max(accum.maxRng || 0, barInfo.chartRangeLvl || 2);
@@ -1170,15 +1171,23 @@ function classifyAndRouteStrategy({
   const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 1.85);
   const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
   const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
-  const oiOk = Boolean(oiAvailable) && (isLong
+  const configuredOiFloor = Number(minOiTrend);
+  const configuredOiOk = !Number.isFinite(configuredOiFloor) || configuredOiFloor <= 0 ||
+    (isLong
+      ? (Number(oi5m) >= configuredOiFloor || Number(oiTr4h) >= configuredOiFloor)
+      : (Number(oi5m) <= -configuredOiFloor || Number(oiTr4h) <= -configuredOiFloor));
+  const oiOk = Boolean(oiAvailable) && configuredOiOk && (isLong
     ? (Number(oiEff) >= 0.15 || Number(oiTr4h) >= 8)
     : (Number(oiEff) <= -0.15 || Number(oiTr4h) <= -6));
+  const configuredTakerFloor = Number.isFinite(Number(minTakerRatio)) && Number(minTakerRatio) > 0
+    ? Number(minTakerRatio) : 1.05;
   const expBtcOk = isLong
     ? (Number(expBtc) > 0 || Number(expBtc1h) > 0)
     : (Number(expBtc) < 0 || Number(expBtc1h) < 0);
+  const absorptionTakerFloor = Math.max(1.0, configuredTakerFloor);
   const absorptionOk = isLong
-    ? (sweepDetected || isFreshLtb || barInfo.lowerWickPct >= 42 || (barInfo.closedBarBull && barInfo.closedBarTakerLong >= 1.0))
-    : (sweepDetected || isFreshLtb || barInfo.upperWickPct >= 42 || (barInfo.closedBarBear && barInfo.closedBarTakerShort >= 1.0));
+    ? (sweepDetected || isFreshLtb || barInfo.lowerWickPct >= 42 || (barInfo.closedBarBull && barInfo.closedBarTakerLong >= absorptionTakerFloor))
+    : (sweepDetected || isFreshLtb || barInfo.upperWickPct >= 42 || (barInfo.closedBarBear && barInfo.closedBarTakerShort >= absorptionTakerFloor));
   const macroOk = Boolean(macroPermission && macroRange >= 3 && macroRange <= 5);
 
   const rootPillars = [
@@ -1227,7 +1236,7 @@ function classifyAndRouteStrategy({
     const oiContinuation = isLong
       ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15)
       : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -15);
-    const takerResumed = isLong ? barInfo.closedBarTakerLong >= 1.05 : barInfo.closedBarTakerShort >= 1.05;
+    const takerResumed = isLong ? barInfo.closedBarTakerLong >= configuredTakerFloor : barInfo.closedBarTakerShort >= configuredTakerFloor;
     if (!f1CopyEligible) routeVeto = 'E2_fora_F1_Copy_top35_ou_753_trades_min';
     else if (!macroOk) routeVeto = 'E2_sem_permissao_macro_1H_4H_1D';
     else if (!trendAligned || !touchingEma21Pullback) routeVeto = 'E2_sem_pullback_limpo_EMA21';
@@ -1730,7 +1739,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     expBtc: eb5,
     expBtc1h: eb1h,
     fundingRate,
-    macroPermission: btcSupportsSide
+    macroPermission: btcSupportsSide,
+    minOiTrend: cfg.minOiTrend,
+    minTakerRatio: cfg.minTakerRatio
   });
 
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
@@ -1835,8 +1846,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   );
 
   // E1 só dispensa OOS quando o roteador confirma a entrada na raiz; E2/E3 usam a amostra configurada.
+  const minBacktestSampleReady = Number(stats.totalExec) >= Math.max(1, Number(cfg.minBacktestTrades) || 20);
+  const oosPositiveRequired = cfg.requireOosPositive !== false;
   const oosApproved = route.isRootEntry ||
-    (stats.totalExec >= Math.max(1, cfg.minBacktestTrades) && Number(stats.oosNetPct) > 0);
+    (minBacktestSampleReady && (!oosPositiveRequired || Number(stats.oosNetPct) > 0));
 
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
   const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
