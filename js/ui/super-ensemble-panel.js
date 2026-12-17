@@ -1088,30 +1088,63 @@
       36 + (candidate.bucket === 'E1_WAVE_START' ? 16 : 0) + (candidate.accum.maxRng >= 3 ? 16 : 0) +
       (releaseNow ? 15 : 0) + (triadPowerConfirmed ? 12 : 0) + (candidate.lsrSqueezeActive ? 6 : 2)
     ), 15, 99);
-    var triggerE1 = Boolean(!candleShieldVeto && triadPowerConfirmed && (candidate.bucket === 'E1_WAVE_START' || candidate.hasSolidCause) && releaseNow && (closedTaker >= 1.04 || liveBar.close > closedBar.close));
+    // E1: a primeira ignição precisa nascer da caixa, sem perseguir uma perna já estendida.
+    var e1AtOrigin = Boolean(
+      candidate.bucket === 'E1_WAVE_START' &&
+      candidate.accum.maxRng >= 3 &&
+      distEma29Pct <= 3.6 &&
+      effDistBaseAtr <= 2.45
+    );
+    var triggerE1 = Boolean(
+      !candleShieldVeto && candidate.bucket === 'E1_WAVE_START' &&
+      e1AtOrigin && triadPowerConfirmed && releaseNow &&
+      (closedTaker >= 1.04 || liveBar.close > closedBar.close)
+    );
 
-    var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
+    // E2: precisa haver um recuo observável até a zona dinâmica e retomada acima da EMA21.
+    var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 1.8;
+    var pullbackTouchedZone = Boolean(
+      closedBar.low <= ema29 * 1.012 ||
+      closedBar.low <= ema21 * 1.012 ||
+      (fClosed && fClosed.wyckoffReaccumSweepLps)
+    );
+    var pullbackHeldStructure = Boolean(
+      closedBar.close >= ema21 * 0.997 &&
+      (closedBar.low >= ema29 * 0.975 || closedBar.close >= ema21)
+    );
     var reloadSignal = Boolean(
-      (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
-      (nearDynamicEmas && (closedBar.close > closedBar.open || liveBar.close > liveBar.open) && curPx >= ema21 * 0.997)
+      pullbackTouchedZone && pullbackHeldStructure &&
+      (closedBar.close > closedBar.open || (fClosed && fClosed.wyckoffReaccumSweepLps)) &&
+      curPx >= ema21 * 0.997 && effDistBaseAtr <= 2.0
     );
     var scoreE2 = clamp(Math.round(
       36 + (candidate.bucket === 'E2_PULLBACK' ? 18 : 0) + (nearDynamicEmas ? 15 : 0) +
       (reloadSignal ? 14 : 0) + (triadPowerConfirmed ? 12 : 0) + (plan4h && plan4h.hasHigherLow ? 6 : 0)
     ), 15, 99);
-    var triggerE2 = Boolean(!candleShieldVeto && triadPowerConfirmed && reloadSignal);
-
-    var springOr2ndWave = Boolean(
-      anyLtbBroken ||
-      (fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) ||
-      (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) ||
-      (candidate.bucket === 'E3_NEW_OPPORTUNITY' && (releaseNow || lowerWickPct >= 24) && closedBar.close > closedBar.open)
+    var triggerE2 = Boolean(
+      !candleShieldVeto && candidate.bucket === 'E2_PULLBACK' &&
+      triadPowerConfirmed && reloadSignal
     );
+
+    // E3: o primeiro impulso já ocorreu; exige uma nova caixa/reacumulação e seu rompimento.
+    var secondLegBaseReady = Boolean(
+      candidate.bucket === 'E3_NEW_OPPORTUNITY' &&
+      candidate.hadFirstShot &&
+      candidate.accum.hasHtfAccum &&
+      candidate.accum.maxRng >= 3 &&
+      effDistBaseAtr <= 2.45
+    );
+    var secondLegBreakout = Boolean(
+      (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp || fClosed.boxSweepReclaimUp)) ||
+      (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp || fLive.boxSweepReclaimUp)) ||
+      (anyLtbBroken && releaseNow)
+    );
+    var springOr2ndWave = Boolean(secondLegBaseReady && secondLegBreakout);
     var scoreE3 = clamp(Math.round(
       36 + (candidate.bucket === 'E3_NEW_OPPORTUNITY' ? 18 : 0) + (anyLtbBroken ? 22 : 0) +
       (springOr2ndWave ? 14 : 0) + (triadPowerConfirmed ? 12 : 0)
     ), 15, 99);
-    var triggerE3 = Boolean(!candleShieldVeto && triadPowerConfirmed && springOr2ndWave);
+    var triggerE3 = Boolean(!candleShieldVeto && candidate.bucket === 'E3_NEW_OPPORTUNITY' && triadPowerConfirmed && springOr2ndWave);
 
     var candidatesE = [
       { key: 'E1_BOX_IGNITION', score: scoreE1, triggered: triggerE1 },
