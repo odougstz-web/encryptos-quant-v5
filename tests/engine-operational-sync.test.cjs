@@ -253,14 +253,16 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   assert.equal(e3Blocked.ok, false);
   assert.match(e3Blocked.reason, /Amostra de backtest insuficiente/);
   assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
-  assert.equal(bot.getState().decisionLog[0].strategyKey, 'E3 · Nova Oportunidade');
+  assert.equal(bot.getState().decisionLog[0].strategyKey, 'E3');
 
   const e1Root = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
   const opened = bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
   assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
   assert.equal(bot.getState().decisionLog[0].verdict, 'OPENED');
   assert.equal(bot.getState().decisionLog[0].positionId, opened.position.id);
-  assert.equal(bot.getState().decisionLog[0].strategyKey, 'E1 · Começo da Onda');
+  assert.equal(bot.getState().decisionLog[0].strategyKey, 'E1');
+  assert.equal(bot.getState().decisionLog[0].schema, 'encryptos.decision-event.v1');
+  assert.equal(bot.getState().decisionLog[0].sourcePipeline, 'LOCAL_PAPERBOT');
   assert.ok(bot.getState().decisionLog.length >= 4);
 });
 
