@@ -17,6 +17,14 @@
     return Number.isFinite(parsed) ? parsed : fallback;
   }
 
+  function getEffectiveOiTrend(coin = {}) {
+    const raw5 = coin['oi_trend:5m'] != null ? coin['oi_trend:5m'] : coin.oi_trend;
+    const oi5 = raw5 == null || raw5 === '' ? null : Number(raw5);
+    if (Number.isFinite(oi5) && oi5 !== 0) return oi5;
+    const oi4h = n(coin['oi_trend:4h']);
+    return Number((oi4h * 0.22).toFixed(2));
+  }
+
   function extractHftMetrics(coin = {}) {
     const trMin1 = n(coin['trades_minute:1m']);
     const trMin5 = n(coin['trades_minute:5m']);
@@ -229,5 +237,5 @@
     };
   }
 
-  return { STRATEGY_KEYS, extractHftMetrics, extractMtfAccumulation, classifyBucket, evaluateEngines };
+  return { STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, classifyBucket, evaluateEngines };
 });
