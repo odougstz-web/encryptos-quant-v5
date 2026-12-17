@@ -191,7 +191,7 @@ test('Mega Brain: contrato carrega antes dos motores e mantém bridge cache-bust
     const html = fs.readFileSync(path.join(__dirname, '..', page), 'utf8');
     const contractAt = html.indexOf('mega-brain-contract.js?v=1.0.0');
     const engineAt = html.indexOf('backtest-engine.js?v=5.0.1');
-    const bridgeAt = html.indexOf('ml-brain-bridge.js?v=5.0.2');
+    const bridgeAt = html.indexOf('ml-brain-bridge.js?v=5.0.3');
     assert.ok(contractAt >= 0 && engineAt >= 0 && bridgeAt >= 0, page + ' missing Mega Brain assets');
     assert.ok(contractAt < engineAt && engineAt < bridgeAt, page + ' script dependency order is invalid');
   }
