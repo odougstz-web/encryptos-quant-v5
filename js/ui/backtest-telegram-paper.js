@@ -60,6 +60,7 @@
     syncing: false,
     cloudConfig: { paused: false, entryTf: '15m', minPhase: 'F3', leverage: 10 },
     cloudState: { watching: {}, history: [] },
+    cloudStateSync: { available: false, syncedAt: 0 },
     cloudRadar: null,
     heartbeat: null,
     latestBatch: null,
@@ -1144,6 +1145,24 @@
   /* =========================================================================
    * 5. SINCRONIA & COMANDOS DO PAINEL ESCADA 0-4 (PAUSAR, PING, FECHAR, ZERAR)
    * ========================================================================= */
+  async function publishLocalOpenStateToCloud() {
+    var openPositions = getLocalOpenTrades().map(function (p) {
+      return {
+        id: String(p.uid || ''),
+        symbol: normSym(p.symbol),
+        side: String(p.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG',
+        openedSec: timestampSec(p.openedSec, 0),
+        source: p.ledger === 'terminal-paper' ? 'PAPER_TERMINAL' : 'PAPER_RADAR'
+      };
+    }).filter(function (p) { return p.id && p.symbol; });
+    return fbReq('paperbot_local_open_state', 'PUT', {
+      schemaVersion: 1,
+      source: 'BROWSER_PAPER',
+      updatedAt: Date.now(),
+      openPositions: openPositions
+    });
+  }
+
   async function syncAllCloudAndLocal(showFeedback) {
     if (STATE.syncing) return;
     STATE.syncing = true;
@@ -1163,6 +1182,7 @@
           history: Array.isArray(res[0].history) ? res[0].history : [],
           mlModel: res[0].mlModel || null
         };
+        STATE.cloudStateSync = { available: true, syncedAt: Date.now() };
       }
       if (res[1] && typeof res[1] === 'object') {
         STATE.cloudConfig = Object.assign({}, STATE.cloudConfig, res[1]);
@@ -1174,6 +1194,7 @@
       }
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
       if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
+      await publishLocalOpenStateToCloud();
       if (showFeedback) toast('☁️ Cloud Worker & Paper Terminal sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
@@ -2223,6 +2244,9 @@
           // (open/closed tabs, counters and local rows) is coalesced to avoid a DOM
           // rebuild for every individual price tick from the Paper Bot stream.
           refreshPerformanceDashboard();
+          if (eventName === 'eq5:paperbot-opened' || eventName === 'eq5:paperbot-closed') {
+            publishLocalOpenStateToCloud();
+          }
           if (accountViewRefreshTimer !== null) return;
           accountViewRefreshTimer = setTimeout(function () {
             accountViewRefreshTimer = null;
@@ -2253,6 +2277,15 @@
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
+    getCloudSyncStatus: function () {
+      return {
+        available: Boolean(STATE.cloudStateSync && STATE.cloudStateSync.available),
+        syncedAt: Number(STATE.cloudStateSync && STATE.cloudStateSync.syncedAt) || 0,
+        ageMs: STATE.cloudStateSync && STATE.cloudStateSync.syncedAt
+          ? Math.max(0, Date.now() - Number(STATE.cloudStateSync.syncedAt))
+          : null
+      };
+    },
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
     getCloudClosedTrades: function () {
