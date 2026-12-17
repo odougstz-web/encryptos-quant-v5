@@ -57,15 +57,18 @@ test('Cloud Telegram worker records bounded candidate diagnostics and outcome co
   ]) assert.ok(source.includes(token), 'missing Cloud Telegram diagnostics: ' + token);
 });
 
-test('E1 root, E2 reload and E3 continuation expose their phase-specific gates in the audit', () => {
+test('E1 root, E2 reload and E3 continuation use the shared Paper decision engine while retaining Cloud confirmations', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.ok(source.includes('const rootRsiOk = isLong ? (rsi5 >= 34 && rsi5 <= 58) : (rsi5 >= 42 && rsi5 <= 66);'));
-  assert.ok(source.includes('const oiContinuation = isLong'));
-  assert.ok(source.includes('Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15'));
-  assert.ok(source.includes('Number(oi5m) >= 5.5 && Number(oiTr4h) >= 25'));
-  assert.ok(source.includes('E3_aguardando_LTB_ou_rompimento_da_nova_caixa'));
+  const shared = read('js/strategy/shared-e123-decision.js');
+  assert.ok(source.includes('SharedE123Decision.classifyBucket'));
+  assert.ok(source.includes('SharedE123Decision.evaluateEngines'));
+  assert.ok(shared.includes("E1: 'E1_BOX_IGNITION'"));
+  assert.ok(shared.includes("E2: 'E2_RELOAD_INCUBATOR'"));
+  assert.ok(shared.includes("E3: 'E3_SWEEP_LTB'"));
   assert.ok(source.includes('trapPillars: pList.map'));
   assert.ok(source.includes('rootPillars'));
+  assert.ok(!source.includes('const rootRsiOk = isLong ?'));
+  assert.ok(!source.includes('E3_aguardando_LTB_ou_rompimento_da_nova_caixa'));
 });
 
 test('unified Paper export contains the signal-to-Telegram correlation and honest legacy timestamp fallback', () => {
