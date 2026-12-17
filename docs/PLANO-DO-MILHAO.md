@@ -1,7 +1,7 @@
 # Plano do Milhão — roteiro técnico e de validação
 
 **Versão:** 1.0  
-**Data de referência:** 17/12/2026  
+**Data de referência:** 17/12/2026 (atualizado após o ciclo #104/#105)  
 **Escopo:** Encryptos Quant V5, Paper Bot, Telegram Cloud, Super Painel/Desk, E1/E2/E3, ledger e ML 16D.
 
 > Este documento é um plano de engenharia, validação e gestão de risco. Não é promessa de retorno, projeção de lucro ou autorização para operar capital real. O objetivo patrimonial de 1.000.000 ainda precisa ter moeda, capital inicial, aportes, horizonte e limite de perda definidos. Nenhum retorno mensal é presumido.
@@ -31,7 +31,8 @@ A revisão atual da `main` é `019c7d2e868f4d4ed97259920ac231cfb61ec2c6`.
 | Teste de requisição Firebase pendurada incluído no Smoke Check (PR #83) | Integrada |
 | Curadoria ML exige preço real, timestamp, métricas e vetor 16D válidos; aprovações legadas inválidas são ignoradas (PR #84) | Integrada |
 | Smoke Check, Desk UI Contract e Pages da revisão atual | Aprovados na última consulta |
-| Cloud Collector run #104 | Ainda aparecia `in_progress` em SHA antigo `7d576062...`; não foi cancelado |
+| Cloud Collector run #104 | Concluiu com sucesso em 17/12/2026 às 21:30 UTC; SHA do turno `7d576062...` |
+| Cloud Collector run #105 | Iniciado automaticamente às 21:29:58 UTC; estava `in_progress` no SHA `019c7d2e...` (última revisão de código; o commit posterior `34dcb196` só acrescentou documentação) |
 | Persistência Firebase do fechamento específico INITUSDT do print | Ainda não verificada diretamente |
 | Validação estatística fora da amostra do conjunto completo E1/E2/E3 e SHORT | Pendente |
 
@@ -202,7 +203,7 @@ Enquanto algum critério estiver pendente, a decisão padrão é continuar em Pa
 
 ## 8. Pendências de execução para a próxima auditoria
 
-1. Confirmar a conclusão do Collector #104 e verificar que o auto-chain posterior usa a `main` atual.
+1. Confirmar a conclusão do Collector #105 e verificar o próximo auto-chain; a conclusão de #104 e o início automático de #105 já foram observados.
 2. Consultar os registros Firebase de `telegram_cloud_state` e reconciliar INITUSDT (fechamento Mega-Surf) entre `watching` e `history`.
 3. Reconciliar a saída AEROUSDT do Paper Radar com o ledger local e confirmar Gross/Fees/Net.
 4. Coletar histórico fechado Paper/Cloud limpo suficiente para a Fase C; a planilha de sinais antiga não substitui esse ledger.
