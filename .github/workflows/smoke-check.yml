@@ -566,7 +566,7 @@ jobs:
         run: node --test tests/shared-e123-decision.test.cjs tests/cloud-strategy-router.test.cjs tests/strategy-universe-contract.test.cjs tests/paperbot-bridge-sync-contract.test.cjs tests/radar-backtest-separation-contract.test.cjs
 
       - name: Validar autoridade da Desk e sincronização de configuração
-        run: node --test tests/engine-control-config.test.cjs tests/engine-control-contract.test.js tests/cloud-operational-config.test.cjs tests/cloud-sync.test.cjs
+        run: node --test tests/engine-control-config.test.cjs tests/engine-control-contract.test.js tests/cloud-operational-config.test.cjs tests/cloud-sync.test.cjs tests/cloud-paper-ui-sync-timeout.test.cjs
 
       - name: Validar módulos do Collector
         run: node --test tests/collector-modules.test.cjs
