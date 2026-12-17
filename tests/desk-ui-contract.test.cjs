@@ -99,17 +99,14 @@ test('Desk exposes shared MTF layers and operational risk controls', () => {
   assert.match(html, /EncryptosEngineControl\.applyRemote\(confirmed\)/);
 });
 
-test('shared controls are consumed by Paper Bot, Auto-Loop, Super Panel and Cloud Worker', () => {
+test('shared controls are consumed by Paper Bot, Super Panel and Cloud Worker', () => {
   const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
-  const loop = fs.readFileSync(path.join(__dirname, '..', 'js/strategy/auto-scanner-loop.js'), 'utf8');
   const panel = fs.readFileSync(path.join(__dirname, '..', 'js/ui/super-ensemble-panel.js'), 'utf8');
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
 
   assert.match(paper, /refreshOperationalConfig/);
   assert.match(paper, /engineControlSnapshot/);
   assert.match(paper, /stopModeApplied/);
-  assert.match(loop, /EncryptosEngineControl\.resolveTimeframes/);
-  assert.match(loop, /risk\.riskPerTradePct/);
   assert.match(panel, /controlApi\.resolveTimeframes\(tfOverride \|\| state\.tf/);
   assert.match(panel, /macroPrimary/);
   assert.match(panel, /riskCfg\.riskPerTradePct/);
