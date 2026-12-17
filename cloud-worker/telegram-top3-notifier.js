@@ -40,7 +40,6 @@ const MAX_RUN_MINUTES = Math.max(5, Number(process.env.MAX_RUN_MINUTES || 236));
 const ROUNDTRIP_COST = 0.0015;      // 0,10% Taker ida/volta + 0,05% slippage
 const ROUNDTRIP_COST_PCT = 0.15;
 const BE_LOCK_OFFSET = 0.0018;      // +0,18% cobre os 0,15% de taxas + 0,03% líquido
-const PAPER_TEST_UNLIMITED_ENTRIES = true; // Paper/Telegram testing only; does not submit broker orders.
 
 const NO_SURF_SYMBOLS = new Set([
   'BTCUSDT', 'ETHUSDT', 'XAUTUSDT', 'PAXGUSDT', 'USDCUSDT', 'FDUSDUSDT',
@@ -104,9 +103,10 @@ const ENV_DEFAULTS = {
   beAtrMult: Math.max(0.6, Math.min(2.0, Number(process.env.TG_BE_ATR_MULT || 0.95))),
   maxHoldHours: Math.max(24, Math.min(168, Number(process.env.TG_MAX_HOLD_HOURS || 72))),
   autoTightenVacuum: String(process.env.TG_AUTO_TIGHTEN_VACUUM || 'true').toLowerCase() !== 'false',
-  maxOpenPositions: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(1, Number(process.env.TG_MAX_OPEN || 6)),
-  maxOpenLong: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(1, Number(process.env.TG_MAX_OPEN_LONG || 4)),
-  maxOpenShort: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : Math.max(0, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
+  maxOpenPositions: Math.max(1, Number(process.env.TG_MAX_OPEN || 6)),
+  maxOpenLong: Math.max(1, Number(process.env.TG_MAX_OPEN_LONG || 4)),
+  maxOpenShort: Math.max(1, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
+  allowUnlimitedPaperEntries: false,
   cooldownMin: Math.max(10, Number(process.env.TG_COOLDOWN_MIN || 45)),
   beReentryCooldownMin: Math.max(3, Number(process.env.TG_BE_REENTRY_MIN || 5)),
   mlEnabled: String(process.env.TG_ML_ENABLED || 'true').toLowerCase() !== 'false',
@@ -299,6 +299,16 @@ function mergeRuntimeConfig(cloudCfg) {
   const sharedControl = EngineControlConfig.fromLegacy(sharedSource);
   Object.assign(m, EngineControlConfig.toLegacy(sharedControl));
   m.engineControl = sharedControl;
+  m.allowUnlimitedPaperEntries = sharedControl.risk?.allowUnlimitedPaperEntries === true;
+  if (m.allowUnlimitedPaperEntries) {
+    m.maxOpenPositions = 0;
+    m.maxOpenLong = 0;
+    m.maxOpenShort = 0;
+  } else {
+    m.maxOpenPositions = clamp(Math.round(Number(sharedControl.risk?.maxOpenPositions) || 6), 1, 50);
+    m.maxOpenLong = clamp(Math.round(Number(m.maxOpenLong) || 4), 1, 50);
+    m.maxOpenShort = clamp(Math.round(Number(m.maxOpenShort) || 3), 1, 50);
+  }
 
   m.paused = Boolean(m.paused);
   m.botActive = !m.paused;
@@ -361,7 +371,11 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
         entryTf: String(mtf.entryTf || '5m'),
         sideMode: String(strategy.sideMode || 'BOTH'),
         minScoreLong: Number(strategy.minScoreLong || 0),
-        minScoreShort: Number(strategy.minScoreShort || 0)
+        minScoreShort: Number(strategy.minScoreShort || 0),
+        maxOpenPositions: Number(risk.maxOpenPositions),
+        allowUnlimitedPaperEntries: risk.allowUnlimitedPaperEntries === true,
+        maxOpenLong: Number(effective.maxOpenLong || 4),
+        maxOpenShort: Number(effective.maxOpenShort || 3)
       };
   const now = Date.now();
   return {
