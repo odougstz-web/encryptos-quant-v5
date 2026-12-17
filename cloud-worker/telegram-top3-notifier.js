@@ -1327,7 +1327,7 @@ function classifyAndRouteStrategy(input) {
     distBaseAtr, boxPosFrac, macroRange, macroOk: Boolean(macroPermission),
     isRootEntry: Boolean(approved && bucket === 'E1_WAVE_START'),
     rootFivePillarsApproved, rootPillars,
-    f1CopyEligible: true,
+    sharedPaperDecision: true,
     effRange
   };
 }
