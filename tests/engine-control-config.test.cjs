@@ -17,14 +17,20 @@ test('default hierarchy checks 4H and 1D macro, 1H confirmation, then a smaller 
   assert.equal(layers.exitTf, '5m');
 });
 
-test('Paper test mode treats zero open-position cap as unlimited even when an older cap is supplied', () => {
+test('Paper unlimited mode requires an explicit flag; finite Desk caps are preserved', () => {
   const defaults = EngineControl.normalize({});
   const legacyDeskCap = EngineControl.normalize({ risk: { maxOpenPositions: 6 } });
   const remoteCap = EngineControl.normalize({ risk: { maxOpenPositions: 3 } });
+  const explicitUnlimited = EngineControl.normalize({
+    risk: { maxOpenPositions: 0, allowUnlimitedPaperEntries: true }
+  });
 
-  assert.equal(defaults.risk.maxOpenPositions, 0);
-  assert.equal(legacyDeskCap.risk.maxOpenPositions, 0);
-  assert.equal(remoteCap.risk.maxOpenPositions, 0);
+  assert.equal(defaults.risk.maxOpenPositions, 6);
+  assert.equal(defaults.risk.allowUnlimitedPaperEntries, false);
+  assert.equal(legacyDeskCap.risk.maxOpenPositions, 6);
+  assert.equal(remoteCap.risk.maxOpenPositions, 3);
+  assert.equal(explicitUnlimited.risk.maxOpenPositions, 0);
+  assert.equal(explicitUnlimited.risk.allowUnlimitedPaperEntries, true);
 });
 
 test('approved learned timeframe changes only the entry layer, not macro context', () => {
