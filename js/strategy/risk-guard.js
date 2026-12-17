@@ -313,6 +313,60 @@
         });
       });
 
+      // Cloud open positions are part of the shared Paper risk view, but the Worker
+      // does not publish verifiable quantity/USD fills. Count them for exposure limits
+      // while keeping their USD PnL explicitly unavailable.
+      const cloudPaperApi = root.EncryptosBacktestTelegramPaper;
+      let cloudOpenRows = [];
+      try {
+        if (cloudPaperApi && typeof cloudPaperApi.getCloudOpenTrades === 'function') {
+          const rows = cloudPaperApi.getCloudOpenTrades();
+          if (Array.isArray(rows)) cloudOpenRows = rows;
+        }
+      } catch (_) {}
+      const cloudOpenPositions = [];
+      cloudOpenRows.forEach(function (p) {
+        if (!p || !p.symbol) return;
+        const symbol = String(p.symbol).toUpperCase();
+        const id = String(p.uid || p.id || ('CLOUD_OPEN_' + symbol + '_' + (p.openedSec || 0)));
+        if (seenOpen.has(id)) return;
+        seenOpen.add(id);
+        cloudOpenPositions.push(p);
+        positions.push({
+          id: id,
+          source: 'PAPER_CLOUD',
+          sourceLabel: 'Nuvem 24/7 · Cloud Worker',
+          sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
+          symbol: symbol,
+          side: String(p.side || 'LONG').toUpperCase(),
+          tf: String(p.tf || '—'),
+          strategy: String(p.setupTag || p.strategyName || p.strategyKey || 'Telegram Cloud'),
+          entry: finitePaper([p.entry]),
+          mark: finitePaper([p.exit, p.mark, p.currentPrice, p.entry]),
+          initialStop: finitePaper([p.initialStop, p.stop]),
+          stop: finitePaper([p.stop]),
+          liq1: finitePaper([p.liq1]),
+          liq2: finitePaper([p.liq2]),
+          target: finitePaper([p.target]),
+          qtyInitial: null,
+          qtyRemaining: null,
+          leverage: finitePaper([p.leverage]),
+          notional: null,
+          margin: null,
+          realizedUsd: null,
+          feesUsd: null,
+          pnlUsd: null,
+          pnlReady: false,
+          roePct: finitePaper([p.roePct]),
+          mfePct: finitePaper([p.mfePct]),
+          maePct: finitePaper([p.maePct]),
+          partialCount: finitePaper([p.partialCount], 0),
+          beLocked: Boolean(p.beLocked),
+          telegramEntryStatus: String(p.telegramEntryStatus || 'untracked'),
+          openedAt: finitePaper([p.openedSec])
+        });
+      });
+
       const ptgJournal = Array.isArray(ptgState && ptgState.journal) ? ptgState.journal : [];
       const terminalJournal = Array.isArray(terminalState.journal) ? terminalState.journal : [];
       const seenClosed = new Set();
@@ -325,7 +379,6 @@
       });
       // The Cloud Worker owns its persistent ledger in Firebase; include it without
       // synthesizing USD PnL or merging its risk counters into the local guard.
-      const cloudPaperApi = root.EncryptosBacktestTelegramPaper;
       let cloudHistory = [];
       try {
         if (cloudPaperApi && typeof cloudPaperApi.getCloudClosedTrades === 'function') {
@@ -385,8 +438,13 @@
 
       return {
         equity: equity,
-        totalEquity: equity + unrealizedPnl,
-        unrealizedPnl: unrealizedPnl,
+        // Never present a complete USD equity/PnL while a Cloud position has no
+        // verified quantity/fill ledger. Local components remain available separately.
+        totalEquity: cloudOpenPositions.length ? null : equity + unrealizedPnl,
+        unrealizedPnl: cloudOpenPositions.length ? null : unrealizedPnl,
+        localUnrealizedPnlUsd: unrealizedPnl,
+        hasUnpricedCloudOpenPositions: cloudOpenPositions.length > 0,
+        cloudOpenPositionsCount: cloudOpenPositions.length,
         dailyPnl: dailyPnl,
         dailyPnlPct: dailyPnlPct,
         dailyStartEquity: dailyStartEquity,
