@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.5.0') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.0') {
     return;
   }
 
-  var VERSION = '2.5.0';
+  var VERSION = '2.6.0';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
