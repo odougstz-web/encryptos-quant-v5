@@ -344,10 +344,10 @@
       if (/^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
       // Last-mile guard for automated AutoLoop signals: require the same Desk filter evidence
       // that was checked before the signal was emitted. Manual orders remain an explicit override.
-      if (meta.sourcePipeline === 'RADAR_AUTO_LOOP' && cfg.requireLtbBreak === true && meta.ltbBroken !== true) {
+      if (['RADAR_AUTO_LOOP', 'SUPER_PANEL_RADAR'].includes(meta.sourcePipeline) && cfg.requireLtbBreak === true && meta.ltbBroken !== true) {
         return { ok: false, reason: 'LTB obrigatória não confirmada pelo Desk (TF atual/1H/4H)' };
       }
-      if (meta.sourcePipeline === 'RADAR_AUTO_LOOP' && cfg.requireMedian20 !== false && meta.aboveMedian20 !== true) {
+      if (['RADAR_AUTO_LOOP', 'SUPER_PANEL_RADAR'].includes(meta.sourcePipeline) && cfg.requireMedian20 !== false && meta.aboveMedian20 !== true) {
         return { ok: false, reason: 'Mediana 20 obrigatória: candle fechado abaixo da mediana' };
       }
       if (runtime.pauseUntilTs > Date.now()) {
