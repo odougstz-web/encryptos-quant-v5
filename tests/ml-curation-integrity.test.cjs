@@ -118,6 +118,34 @@ test('sample rows with zero/missing price or timestamp never enter contrastive t
   assert.equal(trainer.isCleanContrastiveSample({ ...base, candle_time: 0 }, curation), false);
 });
 
+test('ML never derives pre-entry features from post-entry outcomes for legacy Cloud history', () => {
+  const legacyClosedTrade = {
+    vec8: [0.8, -0.2, 0.4, 0.7, 0.1, 0.5],
+    roePct: 42,
+    mfePct: 18,
+    mlOutcome: 'MEGA_WIN',
+    label: 'MEGA_40_50'
+  };
+
+  assert.equal(
+    trainer.resolveEntryVec16(legacyClosedTrade),
+    null,
+    'missing entry-time Vec16 must be excluded, not rebuilt from its future outcome'
+  );
+
+  const capturedAtEntry = Array.from({ length: 16 }, (_, index) => (index - 8) / 8);
+  assert.deepEqual(
+    trainer.resolveEntryVec16({ ...legacyClosedTrade, vec16: capturedAtEntry }),
+    capturedAtEntry,
+    'a valid Vec16 captured before entry remains eligible'
+  );
+  assert.equal(
+    trainer.resolveEntryVec16({ ...legacyClosedTrade, vec16: Array(15).fill(0.1) }),
+    null,
+    'invalid Vec16 must not fall back to outcome-derived synthetic features'
+  );
+});
+
 test('Paper UI refuses to curate a zero-price forensic observation as GOLD', async () => {
   const { api, values, toasts } = buildUiHarness();
   assert.ok(api, 'Paper forensics API should boot without a DOM');
