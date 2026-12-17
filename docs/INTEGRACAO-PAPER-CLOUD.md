@@ -9,7 +9,6 @@ Esta etapa cria visibilidade bidirecional das posições abertas para os limites
 - O painel do navegador publica um snapshot compacto das posições abertas do Paper Radar e Paper Terminal em `paperbot_local_open_state`.
 - O worker Telegram lê esse snapshot e considera as posições locais ao verificar símbolo duplicado, limite total e limites LONG/SHORT.
 - O worker exige um snapshot local inicial válido, mas conserva o último livro local publicado quando o navegador fica offline; posições que estavam abertas continuam consumindo exposição até uma nova publicação atualizar o estado.
-- O worker exige um snapshot local inicial válido, mas conserva o último livro local publicado quando o navegador fica offline; posições que estavam abertas continuam consumindo exposição até uma nova publicação atualizar o estado.
 - O painel publica o instante da última leitura bem-sucedida de `telegram_cloud_state`.
 - O Paper local inclui posições abertas do Cloud no snapshot consolidado e as considera nos limites de posições e lado.
 - Se o snapshot do Cloud estiver indisponível ou tiver mais de 90 segundos, o Paper local bloqueia novas entradas para não decidir com estado desconhecido.
