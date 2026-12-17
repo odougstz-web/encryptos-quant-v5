@@ -292,6 +292,24 @@ test('persisted Neural Vault copies are quarantined when their raw record fails 
   };
   const rejected = trainer.collectRejectedNeuralVaultIds({ [id]: rejectedLegacyRecord }, {});
   assert.equal(rejected.has(id), true);
+  const persistedSyntheticCopy = {
+    id,
+    symbol: 'BARDUSDT',
+    tf: '15m',
+    candle_time: 1000,
+    entry_price: 0.15,
+    mfe_pct: 22,
+    mae_pct: 2.1,
+    net_pct: 15.84,
+    y_win: 1,
+    label: 'MEGA_40_50',
+    vec16: Array(16).fill(0.25)
+  };
+  assert.equal(
+    trainer.isRejectedPersistedNeuralVaultCopy(persistedSyntheticCopy, rejected),
+    true,
+    'a compact/Supabase copy of a rejected raw vault ID must be skipped'
+  );
 
   const validatedLedgerRecord = {
     ...rejectedLegacyRecord,
@@ -302,6 +320,11 @@ test('persisted Neural Vault copies are quarantined when their raw record fails 
   };
   const accepted = trainer.collectRejectedNeuralVaultIds({ [id]: validatedLedgerRecord }, {});
   assert.equal(accepted.has(id), false);
+  assert.equal(
+    trainer.isRejectedPersistedNeuralVaultCopy(persistedSyntheticCopy, accepted),
+    false,
+    'the quarantine predicate must not skip a matching row when raw provenance validates'
+  );
 
   const source = fs.readFileSync(
     path.join(__dirname, '../cloud-worker/ml-trainer.js'),
