@@ -472,6 +472,17 @@ old ? 2.0 : 1.4),
   };
 }
 
+function collectRejectedNeuralVaultIds(neuralVault, deletedIds = {}) {
+  const rejectedIds = new Set();
+  if (!neuralVault || typeof neuralVault !== 'object') return rejectedIds;
+  for (const [vaultKey, record] of Object.entries(neuralVault)) {
+    const id = String(record?.id || vaultKey || '').trim();
+    if (!id) continue;
+    if (!buildNeuralVaultTrainingRow(record, vaultKey, deletedIds)) rejectedIds.add(id);
+  }
+  return rejectedIds;
+}
+
 function minCleanMfeForTf(tf, base15mMfe = 2.5) {
   if (tf === '5m') return Math.max(1.8, Number((base15mMfe * 0.72).toFixed(2)));
   if (tf === '15m') return Math.max(1.8, base15mMfe);
@@ -1055,6 +1066,9 @@ async function main() {
   }
 
   const realCloudSamples = [];
+  // Quarantine persisted copies of any raw Neural Vault row rejected by provenance gates.
+  // Otherwise an old synthetic ml_samples/compact copy could survive the raw-row rejection.
+  const rejectedNeuralVaultIds = collectRejectedNeuralVaultIds(neuralVault, curation.deletedIds);
 
   for (const ap of validApprovedEntries) {
     if (!isValidCuratedApproval(ap) || isIdDeleted(curation.deletedIds, ap.id)) continue;
@@ -1168,8 +1182,13 @@ async function main() {
   const byId = new Map();
   let purgedFalseTraps = 0;
   let purgedUnverifiedCloudRows = 0;
+  let purgedUnverifiedNeuralVaultRows = 0;
 
   const ingestCandidate = (row, defaultWeight = 1.0, source = 'persisted') => {
+    if (source === 'persisted' && rejectedNeuralVaultIds.has(String(row?.id || ''))) {
+      purgedUnverifiedNeuralVaultRows++;
+      return;
+    }
     // Old TG_* rows may contain Vec16 values synthesized from their final outcome.
     // Rebuild them only from raw Cloud history after entry-time provenance checks.
     if (source === 'persisted' && isCloudWorkerHistoryId(row?.id)) {
@@ -1205,6 +1224,9 @@ async function main() {
   }
   if (purgedUnverifiedCloudRows > 0) {
     log('ML-PURGE', `🧹 ${purgedUnverifiedCloudRows} amostra(s) Cloud persistidas sem proveniência de Vec16 de entrada ignorada(s) e aguardando reconstrução do histórico bruto!`);
+  }
+  if (purgedUnverifiedNeuralVaultRows > 0) {
+    log('ML-PURGE', `🧹 ${purgedUnverifiedNeuralVaultRows} cópia(s) persistida(s) de Neural Vault sem proveniência de ledger ignorada(s); histórico preservado.`);
   }
 
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
@@ -1340,6 +1362,7 @@ module.exports = {
   isValidCuratedApproval,
   isCleanContrastiveSample,
   buildNeuralVaultTrainingRow,
+  collectRejectedNeuralVaultIds,
   resolveEntryVec16,
   resolveCloudHistoryTrainingInputs,
   mineCausalSamplesForTf,
