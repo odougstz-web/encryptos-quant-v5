@@ -38,7 +38,7 @@ A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é 
 | Cloud Collector run #105 | Run `50162171040`, iniciado às 21:29:58 UTC; permaneceu `in_progress` nas consultas subsequentes até 22:34 UTC, sem conclusão observável nesta auditoria; manter somente a execução original e validar o auto-chain após o término |
 | Proteção ML contra Net sintético no Neural Pattern Vault e cópias persistidas inválidas (PR #94) | Integrada; exige `realizedNetPct`, proveniência `REALIZED_TRADE_LEDGER`, ID de trade, timestamp real e quarentena de cópias antigas do Vault/curadoria |
 | Smoke Check pós-merge #94 (run `50174097187`, SHA `acb13a2a`) | Aprovado em todas as etapas em 17/12/2026 às 22:34 UTC |
-| Pages pós-merge #94 (run `50174094974`) | Deploy iniciado após o merge; estado ainda em processamento na última consulta de 22:34 UTC |
+| Pages pós-merge #94 (run `50174094974`) | Deploy concluído com sucesso em 17/12/2026 às 22:34:48 UTC |
 | Semântica ML online (issue #93) | Aberta: separar métrica de oportunidade MFE de resultado financeiro final; nenhuma regra de entrada/saída foi alterada |
 
 | Persistência Firebase do fechamento específico INITUSDT do print | Ainda não verificada diretamente; não há conector de leitura do Firebase disponível nesta auditoria |
@@ -74,7 +74,7 @@ A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é 
 - `y_win` é calculado pelo Net realizado validado. MFE alto com Net realizado negativo não é classificado como vitória financeira.
 - Cópias antigas de registros rejeitados, já persistidas no Supabase (`ml_samples`) ou no dataset compacto, são ignoradas pelo mesmo ID. O histórico é preservado; não é apagado.
 - Curadoria manual exige `timeSec` original; `savedAt` não substitui timestamp de entrada. Cópias persistidas de aprovações manuais inválidas também são isoladas do treino.
-- PR #94 foi integrado pelo commit `acb13a2ba2103244a9d386b14305fac3a9e76065`. Smoke Check pós-merge #510? Não: o run correto é `50174097187`, que passou todas as etapas. Pages `50174094974` estava em processamento na última consulta.
+- PR #94 foi integrado pelo commit `acb13a2ba2103244a9d386b14305fac3a9e76065`. Smoke Check pós-merge (`50174097187`) passou em todas as etapas. Pages `50174094974` estava em processamento na última consulta.
 - Esta correção não modifica E1/E2/E3, execução Cloud, stops, alavancagem, cooldown ou o classificador ML online.
 
 **Importante:** o PR #94 protege o alvo financeiro do treinador de amostras forenses sintéticas; não converte o Neural Pattern Vault em ledger de trades e não valida desempenho financeiro do bot.
