@@ -6,8 +6,6 @@ const { mergeRuntimeConfig } = require('../cloud-worker/telegram-top3-notifier.j
 
 test('Cloud fails closed when Desk operational authorization is absent', () => {
   const cfg = mergeRuntimeConfig({
-    enabled: true,
-    botActive: true,
     engineControl: { risk: { maxLeverage: 8 } }
   });
 
