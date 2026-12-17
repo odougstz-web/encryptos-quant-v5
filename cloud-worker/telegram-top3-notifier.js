@@ -27,6 +27,7 @@ const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
 const DeskTechnicalPack = require('../js/market/desk-technical-pack.js');
 const System1Reference = require('../js/ui/super-ensemble-panel.js');
+const PaperTradeDecisionContract = require('../js/core/papertrade-decision-contract.js');
 
 const VERSION = '4.8.0';
 
@@ -2916,6 +2917,85 @@ async function getC3SetCached() {
   return next;
 }
 
+function readAuthorizedPaperTradeDecisions(node, cfg) {
+  const rows = node && typeof node === 'object' ? Object.entries(node) : [];
+  const now = Date.now();
+  const configRevision = String(cfg?.engineControl?.updatedAt || '');
+  const configUpdatedAt = Number(cfg?.engineControl?.updatedAt || 0);
+  const approved = [];
+  for (const [key, row] of rows) {
+    if (!row || row.status !== 'PENDING') continue;
+    const decision = row.decision;
+    const payload = row.orderPayload;
+    const symbol = String(payload?.symbol || decision?.symbol || '').toUpperCase();
+    const check = configRevision && configUpdatedAt
+      ? PaperTradeDecisionContract.validateApproval(decision, {
+          symbol, configRevision, configUpdatedAt, now
+        })
+      : { ok: false, reason: 'configuração autoritativa do Super Painel ainda não sincronizada' };
+    if (!check.ok || !payload || !payload.entry || !payload.stop || !payload.target) {
+      fbReq(`papertrade_decisions/${key}`, 'PATCH', {
+        status: Number(row.expiresAt || decision?.expiresAt || 0) <= now ? 'EXPIRED' : 'REJECTED',
+        rejectionReason: check.reason || 'plano de entrada incompleto',
+        processedAt: now
+      }).catch(() => {});
+      continue;
+    }
+    if (Number(row.expiresAt || decision.expiresAt || 0) <= now) {
+      fbReq(`papertrade_decisions/${key}`, 'PATCH', { status: 'EXPIRED', processedAt: now }).catch(() => {});
+      continue;
+    }
+    approved.push({ key, row, decision, payload, symbol });
+  }
+  return approved;
+}
+
+function buildPaperTradeCloudSignal(record, cfg) {
+  const p = record.payload || {};
+  const audit = p.signalAudit && typeof p.signalAudit === 'object' ? p.signalAudit : {};
+  const metrics = audit.metrics && typeof audit.metrics === 'object' ? audit.metrics : {};
+  const plan = audit.plan && typeof audit.plan === 'object' ? audit.plan : {};
+  const side = String(record.decision.side || p.side || 'LONG').toUpperCase();
+  const entry = Number(p.entry || plan.entry);
+  const stop = Number(p.stop || plan.stop);
+  const target = Number(p.target || plan.target);
+  const leverage = Math.max(1, Number(p.leverage || cfg.leverage || 1));
+  if (![entry, stop, target].every((v) => Number.isFinite(v) && v > 0) || entry === stop) return null;
+  const stopDistPct = Math.abs(entry - stop) / entry * 100;
+  const beRoe = Math.max(0, Number(p.beTriggerPct || cfg.beTriggerRoePct || 0));
+  const beSpot = beRoe / leverage;
+  const beDirection = side === 'SHORT' ? -1 : 1;
+  const engineId = String(audit.engineId || audit.engine || 'SUPER_PANEL').toUpperCase();
+  const scoreValues = audit.scores && typeof audit.scores === 'object' ? Object.values(audit.scores).map(Number).filter(Number.isFinite) : [];
+  const score = Number(audit.ensembleScore ?? (scoreValues.length ? Math.max(...scoreValues) : 0));
+  const mlProb = Number(metrics.mlProb ?? audit.mlProb ?? 0);
+  const liq1 = Number(p.liq1 || plan.liq1 || target);
+  const liq2 = Number(p.liq2 || plan.liq2 || target);
+  return {
+    signalId: String(record.decision.decisionId),
+    paperTradeDecisionId: String(record.decision.decisionId),
+    sourcePipeline: 'SUPER_PANEL_PAPER_TRADE',
+    side, symbol: record.symbol, strategyKey: engineId, strategyBucket: String(audit.bucket || 'SUPER_PANEL'),
+    subBotId: engineId, strategyName: String(p.strategyName || 'Super Panel Paper Trade'),
+    tier: 'SUPER_PANEL', tf: String(p.tf || audit.timeframe || cfg.engineTf),
+    profileTimeframe: String(p.tf || audit.timeframe || cfg.engineTf), surfPresetVersion: 1,
+    immuneToBtcReset: false, trapType: null, isBinanceAlpha: Boolean(p.isBinanceAlpha),
+    leverage, entry, stop, target, liq1, liq2,
+    beTriggerRoePct: beRoe, beTriggerSpotPct: beSpot,
+    beTriggerPrice: Number(p.beTriggerPrice || (entry * (1 + beDirection * beSpot / 100))),
+    beLockStopPrice: Number(p.beLockStopPrice || (entry * (1 + beDirection * 0.18 / 100))),
+    approxLiqPrice: null, stopDistPct, expectedStopRoePct: stopDistPct * leverage,
+    atrPct: Number(metrics.atrPct || 0), mlProb: Number.isFinite(mlProb) ? mlProb : 0,
+    score: Number.isFinite(score) ? score : 0,
+    oiEff: Number(metrics.oiTrend ?? metrics.oiEff ?? 0),
+    lsrVal: Number(metrics.lsrTrend5m ?? metrics.lsr5m ?? 0),
+    tpsRatio: Number(metrics.hftRatio || 0), trMin1: Number(metrics.tradesPerMinute || 0),
+    eb5: Number(metrics.expBtc5m || 0), stats: null, vec8: null, vec16: null,
+    audit: Object.assign({}, audit, { source: 'SUPER_PANEL_PAPER_TRADE', decisionId: record.decision.decisionId }),
+    signalAudit: audit, immuneToBtcReset: false
+  };
+}
+
 async function runCloudAlertCycle() {
   const eng = loadRealEngineInVm();
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
@@ -2924,14 +3004,15 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode, paperDecisionNode] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
     getC3SetCached(),
-    fbReq('learned_profiles', 'GET')
+    fbReq('learned_profiles', 'GET'),
+    fbReq('papertrade_decisions', 'GET')
   ]);
 
   const cfg = mergeRuntimeConfig(cloudCfg);
@@ -2994,7 +3075,10 @@ async function runCloudAlertCycle() {
     stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
   );
   const shortlistPack = mergeSystem1ReferenceCandidates(cloudShortlistPack, system1Pack, cfg, stdCoins);
-  const candidates = shortlistPack.symbols;
+  const referenceCandidates = shortlistPack.symbols;
+  const authorizedPaperDecisions = readAuthorizedPaperTradeDecisions(paperDecisionNode, cfg);
+  const decisionBySymbol = new Map(authorizedPaperDecisions.map((item) => [item.symbol, item]));
+  const candidates = Array.from(decisionBySymbol.keys());
 
   let logDirty = false;
   for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
@@ -3002,7 +3086,7 @@ async function runCloudAlertCycle() {
   }
 
   let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
-  if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
+  if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, referenceCandidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
 
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
@@ -3012,20 +3096,27 @@ async function runCloudAlertCycle() {
   let signalsSent = 0;
 
   for (const sym of candidates) {
-    const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
-    const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
-      liq24x7,
-      brain16d,
-      btcEas: stdCoins.BTCUSDT || {},
-      preferredSide: shortlistPack.preferredSideBySym[sym],
-      forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
-      lastTradeBySym: tgState.lastTradeBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null,
-      system1Reference: shortlistPack.system1ReferenceBySym?.[sym] || null
-    });
-
+    const cloudDecision = decisionBySymbol.get(sym);
+    if (!cloudDecision) continue;
+    const sigFromPaperTrade = buildPaperTradeCloudSignal(cloudDecision, cfg);
+    if (!sigFromPaperTrade) {
+      await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', {
+        status: 'REJECTED', rejectionReason: 'plano Paper Trade inválido', processedAt: Date.now()
+      });
+      continue;
+    }
+    const coinPayload = stdCoins[sym] || {};
+    const candidate = {
+      symbol: sym, side: sigFromPaperTrade.side, tf: sigFromPaperTrade.tf,
+      strategyKey: sigFromPaperTrade.strategyKey, score: sigFromPaperTrade.score,
+      mlProb: sigFromPaperTrade.mlProb, plan: {
+        entry: sigFromPaperTrade.entry, stop: sigFromPaperTrade.stop,
+        liq1: sigFromPaperTrade.liq1, liq2: sigFromPaperTrade.liq2, target: sigFromPaperTrade.target
+      },
+      audit: sigFromPaperTrade.audit, distBaseAtr: null, distEma29Pct: null
+    };
+    const res = { signal: sigFromPaperTrade, radarEntry: candidate, veto: null };
     const system1Reference = shortlistPack.system1ReferenceBySym?.[sym] || null;
-    const candidate = res.radarEntry || {};
     const system1Comparison = buildSystem1CloudComparison(
       system1Reference,
       Boolean(system1Pack),
@@ -3035,10 +3126,10 @@ async function runCloudAlertCycle() {
     );
     if (res.radarEntry && system1Reference) res.radarEntry.system1Reference = system1Reference;
     if (res.radarEntry) res.radarEntry.system1Comparison = system1Comparison;
-    const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
+    const signalId = String(cloudDecision.decision.decisionId || `PTD_${cycle}_${sym}_${nowSec}`);
     if (res.radarEntry) {
       res.radarEntry.signalId = signalId;
-      res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
+      res.radarEntry.sourcePipeline = 'SUPER_PANEL_PAPER_TRADE';
       scannedQueue.push(res.radarEntry);
     }
     const decisionSample = recordSignalCandidate(tgState, {
@@ -3167,10 +3258,17 @@ async function runCloudAlertCycle() {
       continue;
     }
 
+    if (tgState.processedPaperDecisionIds && tgState.processedPaperDecisionIds[signalId]) {
+      await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', { status: 'DUPLICATE', processedAt: Date.now() });
+      continue;
+    }
     sig.signalId = signalId;
+    tgState.processedPaperDecisionIds = tgState.processedPaperDecisionIds || {};
+    tgState.processedPaperDecisionIds[signalId] = Date.now();
     tgState.watching[sym] = {
       signalId,
-      sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
+      paperTradeDecisionId: signalId,
+      sourcePipeline: 'SUPER_PANEL_PAPER_TRADE',
       signalCycle: cycle,
       signalScore: sig.score,
       signalScoreThreshold: candidate.audit?.scoreThreshold ?? (sig.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
@@ -3229,6 +3327,7 @@ async function runCloudAlertCycle() {
       telegramMessageId: null
     };
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
+    await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', { status: 'CONSUMED', consumedBy: 'telegramCloud', consumedAt: Date.now(), signalId });
     updateCycleComparison('OPENED', null);
 
     tgState.cooldownBySym[sym] = nowSec;
