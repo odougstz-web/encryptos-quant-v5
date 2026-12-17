@@ -33,19 +33,23 @@ test('Cloud Telegram uses a fresh approved profile only to choose a 5m/15m trigg
   assert.match(source, /btcCandlesForTf/);
 });
 
-test('root five-pillar availability is explicit and E1 may bypass trend OOS only as a valid root', () => {
+test('Cloud confirmation remains downstream of the shared Paper strategy engine', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /oiAvailable,\s*lsr5,\s*lsrAvailable,\s*rsi5/);
-  assert.match(source, /lsrOk = Boolean\(lsrAvailable\) && \(isLong \? Number\(lsr5\) <= 2\.15 : Number\(lsr5\) >= 1\.85\)/);
-  assert.match(source, /fundingAvailable &&/);
-  assert.match(source, /const oosApproved = resolveOosApproval\(\{\s*isRootEntry: route\.isRootEntry,\s*totalExec: stats\.totalExec,\s*minBacktestTrades: cfg\.minBacktestTrades,\s*oosNetPct: stats\.oosNetPct,\s*requireOosPositive: cfg\.requireOosPositive\s*\}\)/);
-  assert.match(source, /minBacktestTrades: Math\.max\(20, Number\(process\.env\.TG_MIN_BT_TRADES \|\| 20\)\)/);
+  assert.match(source, /SharedE123Decision\.classifyBucket/);
+  assert.match(source, /SharedE123Decision\.evaluateEngines/);
+  assert.match(source, /oiAvailable/);
+  assert.match(source, /id: 'LSR'/);
+  assert.match(source, /fundingRate !== null/);
+  assert.match(source, /const oosApproved = resolveOosApproval\(/);
   assert.match(source, /route\.isRootEntry && route\.rootFivePillarsApproved/);
-  assert.match(source, /Number\(oi5m\) >= 5\.5 && Number\(oiTr4h\) >= 25/);
-  assert.match(source, /macroRange >= 3 && macroRange <= 5/);
+  assert.match(source, /macroVeto/);
+  const shared = read('js/strategy/shared-e123-decision.js');
+  assert.match(shared, /oi >= 0\.35/);
+  assert.match(shared, /hftAlive/);
+  assert.match(shared, /E3_NEW_OPPORTUNITY/);
 });
 
-test('E1 root, E2 reload and E3 second wave are routed by their distinct signatures', () => {
+test('Cloud E1/E2/E3 router delegates strategy selection to the Paper shared engine', () => {
   const { classifyAndRouteStrategy } = require('../cloud-worker/telegram-top3-notifier.js');
   const makeBar = (overrides = {}) => ({
     atr14: 1, boxLow12: 100, boxHigh12: 110, sup24: 100, res24: 120,
@@ -54,18 +58,23 @@ test('E1 root, E2 reload and E3 second wave are routed by their distinct signatu
     closedBar: { open: 100, high: 101, low: 99.9, close: 100.8 },
     lowerWickPct: 45, upperWickPct: 12,
     closedBarBull: true, closedBarBear: false,
-    closedBarTakerLong: 1.1, closedBarTakerShort: 1.0,
+    closedBarTakerLong: 1.15, closedBarTakerShort: 1.0,
     ...overrides
   });
   const makeBase = (overrides = {}) => ({
     side: 'LONG', curPrice: 100.8, barInfo: makeBar(),
-    accum: { maxRng: 4, macroRange: 4, r1h: 4, r4h: 4, r1d: 4, r15: 4, r5: 3, label: '1H·R4' },
-    oiEff: 0.25, oi5m: 6, oiTr4h: 16, oiAvailable: true,
-    lsr5: 1.2, lsrAvailable: true, rsi5: 50,
+    accum: { maxRng: 3, macroRange: 2, r1h: 2, r4h: 2, r1d: 1, r15: 2, r5: 4, hasHtfAccum: false, label: '15m·R3' },
+    oiEff: 6, oi5m: 6, oiTr4h: 30, oiAvailable: true,
+    lsr5: 1.05, lsrAvailable: true, lsrTr5: -0.6, lsrTr4h: -30, rsi5: 50,
     isFreshLtb: false, closedEngineConfirmed: false, trapAudit: null,
-    forcedBucket: 'E1', panelRank: 20, hft: { trMin1: 800, tpsRatio: 1.1 },
-    expBtc: 0.8, expBtc1h: 0.8, fundingRate: 0.0001,
-    macroPermission: true, ...overrides
+    forcedBucket: null, panelRank: 80,
+    hft: { trMin1: 900, tpsRatio: 1.5, maxTl: 1, trades1D: 2300000 },
+    expBtc: 4, expBtc15: 3, expBtc1h: 2, expBtc4h: 30, expBtc1d: 80,
+    exp5: 3, exp1: 1, chg1d: 14, trades1D: 2300000, hasNullExp: false,
+    fClosed: { rangeReleaseUp: true }, fLive: null, liveContinuation: true,
+    fundingRate: 0.0001, macroPermission: true,
+    minOiTrend: 2, minTakerRatio: 1.15,
+    ...overrides
   });
 
   const root = classifyAndRouteStrategy(makeBase());
@@ -73,34 +82,42 @@ test('E1 root, E2 reload and E3 second wave are routed by their distinct signatu
   assert.equal(root.isRootEntry, true);
   assert.equal(root.approved, true);
   assert.equal(root.rootFivePillarsApproved, true);
+  assert.equal(root.f1CopyEligible, true);
 
   const reload = classifyAndRouteStrategy(makeBase({
-    forcedBucket: 'E2', curPrice: 105,
+    accum: { maxRng: 2, macroRange: 2, r1h: 2, r4h: 2, r1d: 1, r15: 2, r5: 2, hasHtfAccum: false, label: '15m·R2' },
+    curPrice: 105,
     barInfo: makeBar({
-      ema21: 104.5, ema50: 103,
+      boxLow12: 100, boxHigh12: 110, ema21: 104.5, ema50: 103, distEma29Pct: 0.5,
       closedBar: { open: 104.8, high: 105.3, low: 104.5, close: 105 },
-      lowerWickPct: 10, closedBarTakerLong: 1.12
+      lowerWickPct: 10, closedBarTakerLong: 1.2
     }),
-    panelRank: 20, hft: { trMin1: 820, tpsRatio: 1.3 },
-    oi5m: 6.2, oiTr4h: 18
+    chg1d: 1,
+    expBtc4h: 4,
+    expBtc1d: 1,
+    expBtc15: 3,
+    isFreshLtb: false,
+    liveContinuation: true
   }));
   assert.equal(reload.strategyKey, 'E2');
   assert.equal(reload.approved, true);
 
   const secondWave = classifyAndRouteStrategy(makeBase({
-    forcedBucket: 'E3', curPrice: 111,
+    accum: { maxRng: 4, macroRange: 4, r1h: 4, r4h: 4, r1d: 2, r15: 3, r5: 2, hasHtfAccum: true, label: '1h·R4' },
+    forcedBucket: null,
+    curPrice: 111,
     barInfo: makeBar({
+      boxLow12: 100, boxHigh12: 110,
       closedBar: { open: 110.2, high: 111.5, low: 109.8, close: 111 },
-      lowerWickPct: 8, closedBarTakerLong: 1.14
+      lowerWickPct: 8, closedBarTakerLong: 1.2
     }),
-    panelRank: 16, hft: { trMin1: 900, tpsRatio: 1.7 },
-    oi5m: 6.4, oiTr4h: 28, isFreshLtb: true
+    chg1d: 14, expBtc4h: 30, expBtc1d: 80, isFreshLtb: true
   }));
   assert.equal(secondWave.strategyKey, 'E3');
   assert.equal(secondWave.approved, true);
 });
 
-test('E1 cannot treat absent OI, LSR or funding data as neutral confirmation', () => {
+test('shared Cloud strategy does not treat absent OI/LSR/funding as confirmation', () => {
   const { classifyAndRouteStrategy } = require('../cloud-worker/telegram-top3-notifier.js');
   const input = {
     side: 'LONG', curPrice: 100.8,
@@ -110,16 +127,21 @@ test('E1 cannot treat absent OI, LSR or funding data as neutral confirmation', (
       closedBar: { open: 100, high: 101, low: 99.8, close: 100.8 },
       lowerWickPct: 46, upperWickPct: 10, closedBarBull: true, closedBarTakerLong: 1.1
     },
-    accum: { maxRng: 4, macroRange: 4, r1h: 4, r4h: 4, r1d: 4, r15: 4 },
+    accum: { maxRng: 4, macroRange: 4, r1h: 4, r4h: 4, r1d: 4, r15: 4, r5: 4, hasHtfAccum: false },
     oiEff: 0, oi5m: null, oiTr4h: 0, oiAvailable: false,
-    lsr5: 1.2, lsrAvailable: false, rsi5: 50,
+    lsr5: 1.2, lsrAvailable: false, lsrTr5: 0, lsrTr4h: 0, rsi5: 50,
     isFreshLtb: false, closedEngineConfirmed: false, trapAudit: null,
-    forcedBucket: 'E1', panelRank: 20, hft: { trMin1: 800, tpsRatio: 1.1 },
-    expBtc: 0.8, expBtc1h: 0.8, fundingRate: null, macroPermission: true
+    forcedBucket: 'E1', hft: { trMin1: 800, tpsRatio: 1.1, maxTl: 1 },
+    expBtc: 0.8, expBtc15: 0.8, expBtc1h: 0.8, expBtc4h: 0.8,
+    exp5: 1, exp1: 0.5, chg1d: 1, hasNullExp: false,
+    fundingRate: null, macroPermission: true, minOiTrend: 2, minTakerRatio: 1.15
   };
   const result = classifyAndRouteStrategy(input);
   assert.equal(result.approved, false);
-  assert.match(result.routeVeto, /pilar_essencial/);
+  assert.equal(result.rootFivePillarsApproved, false);
+  assert.equal(result.rootPillars.find((p) => p.id === 'OI').ok, false);
+  assert.equal(result.rootPillars.find((p) => p.id === 'LSR').ok, false);
+  assert.equal(result.rootPillars.find((p) => p.id === 'LIQ_FUNDING').ok, false);
 });
 
 test('new Cloud Telegram positions run the 35/75/150 ladder and 72h fractal manager', () => {
