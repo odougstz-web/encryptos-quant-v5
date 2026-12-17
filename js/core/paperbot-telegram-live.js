@@ -944,14 +944,23 @@
       'ID', 'Origem', 'Data_Abertura', 'Data_Fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem',
       'Estrategia', 'Entrada', 'Stop_Inicial', 'Stop_Final', 'Liq1', 'Liq2', 'Surf',
       'Qtd_Inicial', 'Qtd_Fecha', 'Notional', 'Margem', 'Gross_USD', 'Fees_USD', 'Net_USD',
-      'Retorno_Pct', 'ROE_Pct', 'MFE_Pct', 'MAE_Pct', 'Parciais', 'Motivo', 'Telegram'
+      'Retorno_Pct', 'ROE_Pct', 'MFE_Pct', 'MAE_Pct', 'Parciais', 'Motivo', 'Telegram',
+      'Realized_USD', 'Partials_JSON', 'Net_Reconciliation_Delta_USD'
     ];
     const escCsv = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const reconciliationDelta = (trade) => {
+      const raw = [trade.grossUsd, trade.feesUsd, trade.netUsd];
+      if (raw.some((value) => value === null || value === undefined || value === '')) return '';
+      const values = raw.map(Number);
+      if (!values.every(Number.isFinite)) return '';
+      return Number((values[2] - (values[0] - values[1])).toFixed(6));
+    };
     const lines = runtime.journal.map((j) => [
       j.id, 'Paper Bot Radar', j.openedAt, j.closedAt, j.symbol, j.tf, j.side, j.leverage,
       j.strategyName, j.entry, j.initialStop, j.finalStop, j.liq1, j.liq2, j.target,
       j.qtyInitial, j.qtyClosed, j.notionalInitial, j.marginUsd, j.grossUsd, j.feesUsd, j.netUsd,
-      j.netPct, j.roePct, j.maxWavePct, j.maxAdversePct, j.partialCount, j.reason, j.telegramEntryStatus
+      j.netPct, j.roePct, j.maxWavePct, j.maxAdversePct, j.partialCount, j.reason, j.telegramEntryStatus,
+      j.realizedUsd, Array.isArray(j.partials) ? JSON.stringify(j.partials) : '', reconciliationDelta(j)
     ].map(escCsv).join(','));
     const blob = new Blob(['\uFEFF' + [hdr.map(escCsv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
