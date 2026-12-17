@@ -2198,6 +2198,13 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       reentryMode: reentryGate.mode,
       strategyName: stratDisplay,
       stats: radarEntry.stats,
+      signalAudit: radarEntry,
+      decisionContract: radarEntry,
+      agents12: Array.isArray(radarEntry.agents12) ? radarEntry.agents12.slice(0, 12) : [],
+      rootPillars: radarEntry.audit?.rootFivePillars || [],
+      trapPillars: radarEntry.audit?.trapPillars || [],
+      plan: radarEntry.plan,
+      reasons: [radarEntry.vetoReason, radarEntry.audit?.routeVeto, radarEntry.audit?.trapVetoReason].filter(Boolean),
       vec8,
       vec16: Array.isArray(fClosed?.vec16) ? fClosed.vec16 : null
     }
@@ -2922,7 +2929,13 @@ async function runCloudAlertCycle() {
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
-        side: sig.side, score: sig.score, mlProb: sig.mlProb, verdict: 'SKIPPED', reason: capBlockReason
+        side: sig.side, score: sig.score, mlProb: sig.mlProb,
+        decisionContract: sig.decisionContract || res.radarEntry || null,
+        agents12: sig.agents12 || res.radarEntry?.agents12 || [],
+        rootPillars: sig.rootPillars || res.radarEntry?.audit?.rootFivePillars || [],
+        trapPillars: sig.trapPillars || res.radarEntry?.audit?.trapPillars || [],
+        plan: sig.plan || res.radarEntry?.plan || null,
+        verdict: 'SKIPPED', reason: capBlockReason
       })) logDirty = true;
       continue;
     }
@@ -2941,6 +2954,11 @@ async function runCloudAlertCycle() {
         rsi5: candidate.audit?.rsi5 ?? null, oiTr4h: candidate.audit?.oiTr4h ?? null
       },
       signalAudit: candidate.audit || null,
+      decisionContract: sig.decisionContract || sig.signalAudit || candidate || null,
+      agents12: Array.isArray(sig.agents12) ? sig.agents12.slice(0, 12) : (candidate.agents12 || []),
+      rootPillars: sig.rootPillars || candidate.audit?.rootFivePillars || [],
+      trapPillars: sig.trapPillars || candidate.audit?.trapPillars || [],
+      plan: sig.plan || candidate.plan || null,
       symbol: sym,
       side: sig.side,
       strategyKey: sig.strategyKey,
@@ -3006,6 +3024,11 @@ async function runCloudAlertCycle() {
       trapType: sig.trapType,
       score: sig.score,
       mlProb: sig.mlProb,
+      decisionContract: sig.decisionContract || res.radarEntry || null,
+      agents12: sig.agents12 || res.radarEntry?.agents12 || [],
+      rootPillars: sig.rootPillars || res.radarEntry?.audit?.rootFivePillars || [],
+      trapPillars: sig.trapPillars || res.radarEntry?.audit?.trapPillars || [],
+      plan: sig.plan || res.radarEntry?.plan || null,
       verdict: 'APPROVED_OPENED',
       reason: `${sig.strategyName} (${sig.leverage}x · Stop -${sig.stopDistPct}% · 0x0 +${sig.beTriggerSpotPct}% Spot)`
     });
