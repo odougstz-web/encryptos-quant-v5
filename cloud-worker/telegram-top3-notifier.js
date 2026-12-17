@@ -765,6 +765,11 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     }
 
     const hft = getEffectiveHftMetrics(c);
+    const panelRank = Number(c.__panelRank || 99);
+    if (panelRank > 35 || hft.trMin1 < 753) {
+      skippedDiagnostics.push({ symbol: sym, stage: 'UNIVERSE_GATE', verdict: 'SKIPPED', reason: `fora_F1_Copy_Top35_ou_753_trades_min(rank_${panelRank},${hft.trMin1}/m)` });
+      continue;
+    }
     const oiEff = getEffectiveOiTrend(c);
     const oiTr4h = numScalar(c['oi_trend:4h'], 0) || 0;
     const lsr5 = numScalar(c['lsr:5m'], 1.35) || 1.35;
@@ -849,7 +854,6 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       continue;
     }
 
-    const panelRank = Number(c.__panelRank || 50);
     const nativeBonus = panelRank <= 15 ? Math.max(2, 16 - panelRank) : 0;
     const inC3 = Boolean(c3Set && c3Set.has(sym));
     rank += nativeBonus + (alphaInfo.isAlpha ? 9 : 0) + (inC3 ? 8 : 0) + (top3Set.has(sym) ? 8 : 0) + (hasSecondChance ? 20 : 0);
@@ -883,7 +887,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
 }
 
 function selectAltRootShortlist(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
-  return selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set, []).symbols;
+  return selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set).symbols;
 }
 
 /* =========================================================================
