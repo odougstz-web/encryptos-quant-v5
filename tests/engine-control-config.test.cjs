@@ -243,7 +243,8 @@ test('Paper Bot sync receipt confirms the exact Desk revision and exposes no Fir
   }
 });
 
-\ntest('shared Desk contract exposes finite LONG and SHORT caps and unlimited only by explicit opt-in', () => {
+
+test('shared Desk contract exposes finite LONG and SHORT caps and unlimited only by explicit opt-in', () => {
   const defaults = EngineControl.normalize({});
   assert.equal(defaults.risk.maxOpenPositions, 6);
   assert.equal(defaults.risk.maxOpenLong, 4);
