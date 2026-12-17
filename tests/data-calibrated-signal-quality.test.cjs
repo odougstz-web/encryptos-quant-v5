@@ -63,7 +63,7 @@ test('E1 root, E2 reload and E3 second wave are routed by their distinct signatu
     oiEff: 0.25, oi5m: 6, oiTr4h: 16, oiAvailable: true,
     lsr5: 1.2, lsrAvailable: true, rsi5: 50,
     isFreshLtb: false, closedEngineConfirmed: false, trapAudit: null,
-    forcedBucket: 'E1', panelRank: 55, hft: { trMin1: 500, tpsRatio: 1.1 },
+    forcedBucket: 'E1', panelRank: 20, hft: { trMin1: 800, tpsRatio: 1.1 },
     expBtc: 0.8, expBtc1h: 0.8, fundingRate: 0.0001,
     macroPermission: true, ...overrides
   });
@@ -114,7 +114,7 @@ test('E1 cannot treat absent OI, LSR or funding data as neutral confirmation', (
     oiEff: 0, oi5m: null, oiTr4h: 0, oiAvailable: false,
     lsr5: 1.2, lsrAvailable: false, rsi5: 50,
     isFreshLtb: false, closedEngineConfirmed: false, trapAudit: null,
-    forcedBucket: 'E1', panelRank: 60, hft: { trMin1: 500, tpsRatio: 1.1 },
+    forcedBucket: 'E1', panelRank: 20, hft: { trMin1: 800, tpsRatio: 1.1 },
     expBtc: 0.8, expBtc1h: 0.8, fundingRate: null, macroPermission: true
   };
   const result = classifyAndRouteStrategy(input);
