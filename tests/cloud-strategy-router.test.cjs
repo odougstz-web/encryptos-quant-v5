@@ -1,0 +1,98 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { classifyAndRouteStrategy } = require('../cloud-worker/telegram-top3-notifier.js');
+
+function baseInput(overrides = {}) {
+  return {
+    side: 'LONG',
+    curPrice: 100,
+    barInfo: {
+      atr14: 2,
+      boxLow12: 98,
+      boxHigh12: 102,
+      res24: 110,
+      sup24: 90,
+      shelfLow6: 92,
+      shelfHigh6: 108,
+      ema21: 100,
+      ema50: 99,
+      distEma29Pct: 0.5,
+      closedBar: { low: 99, high: 101, close: 100.5, close: 100.5, open: 100, closedBarBull: true, closedBarBear: false, closedBarTakerLong: 1.2, closedBarTakerShort: 0.8 },
+      lowerWickPct: 45,
+      upperWickPct: 10,
+      closedBarBull: true,
+      closedBarBear: false,
+      closedBarTakerLong: 1.2,
+      closedBarTakerShort: 0.8
+    },
+    accum: { maxRng: 4, macroRange: 4, r15: 4, r1h: 4, r1d: 4, r4h: 4, label: 'fixture' },
+    oiEff: 1,
+    oi5m: 6,
+    oiTr4h: 30,
+    oiAvailable: true,
+    lsr5: 1.2,
+    lsrAvailable: true,
+    rsi5: 50,
+    isFreshLtb: true,
+    closedEngineConfirmed: true,
+    trapAudit: { pillars: [] },
+    forcedBucket: null,
+    panelRank: 10,
+    hft: { trMin1: 800, tpsRatio: 1.3 },
+    expBtc: 1,
+    expBtc1h: 1,
+    fundingRate: 0,
+    macroPermission: true,
+    ...overrides
+  };
+}
+
+test('Cloud router selects E1 when no E2/E3 structural setup is present', () => {
+  const input = baseInput({
+    isFreshLtb: false,
+    barInfo: {
+      ...baseInput().barInfo,
+      shelfLow6: 89,
+      closedBar: { ...baseInput().barInfo.closedBar, low: 97, close: 100.5 }
+    }
+  });
+  const route = classifyAndRouteStrategy(input);
+  assert.equal(route.strategyKey, 'E1');
+  assert.equal(route.f1CopyEligible, true);
+});
+
+test('Cloud router selects E2 for an aligned EMA21 pullback when E3 structure is absent', () => {
+  const input = baseInput({
+    isFreshLtb: false,
+    barInfo: {
+      ...baseInput().barInfo,
+      shelfLow6: 89,
+      closedBar: { ...baseInput().barInfo.closedBar, low: 100.5, close: 100.2 }
+    }
+  });
+  const route = classifyAndRouteStrategy(input);
+  assert.equal(route.strategyKey, 'E2');
+});
+
+test('Cloud router gives E3 priority when higher-low structure and fresh breakout coexist', () => {
+  const route = classifyAndRouteStrategy(baseInput());
+  assert.equal(route.strategyKey, 'E3');
+  assert.equal(route.f1CopyEligible, true);
+});
+
+test('Cloud router vetoes all strategies outside Top 35 or below 753 trades/min', () => {
+  const route = classifyAndRouteStrategy(baseInput({
+    panelRank: 36,
+    hft: { trMin1: 752, tpsRatio: 1.3 }
+  }));
+  assert.equal(route.strategyKey, 'E1');
+  assert.equal(route.f1CopyEligible, false);
+  assert.match(route.routeVeto, /fora_F1_Copy/);
+});
+
+test('Cloud forcedBucket overrides automatic strategy classification', () => {
+  const route = classifyAndRouteStrategy(baseInput({ forcedBucket: 'E2' }));
+  assert.equal(route.strategyKey, 'E2');
+});
