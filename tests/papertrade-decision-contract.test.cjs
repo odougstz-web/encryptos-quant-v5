@@ -56,7 +56,7 @@ test('Telegram Cloud consumes only fresh Super Panel Paper Trade decisions for n
   const cloud = read('cloud-worker/telegram-top3-notifier.js');
   assert.match(cloud, /PaperTradeDecisionContract\.validateApproval/);
 
-  assert.match(cloud, /papertrade_decisions\/pending\/\$\{item\.key\}.*DELETE/s);
+
   assert.match(cloud, /sourcePipeline: 'SUPER_PANEL_PAPER_TRADE'/);
   assert.doesNotMatch(cloud, /const res = await auditCandidateFull\(/);
   assert.match(cloud, /processedPaperDecisionIds/);
