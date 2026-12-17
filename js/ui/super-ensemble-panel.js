@@ -1537,7 +1537,29 @@
       '.eq-se-top10-pill{min-width:198px;background:#070709;border:1px solid #232329;border-radius:12px;padding:8px 10px;cursor:pointer}' +
       '.eq-se-card5{background:#060608;border:1px solid #26262e;border-radius:15px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;gap:9px}' +
       '.eq-se-card5.is-ready{border-color:rgba(0,255,136,.6);box-shadow:0 0 22px rgba(0,255,136,.09)}' +
-      '.eq-se-ebar{height:5px;border-radius:99px;background:#18181e;overflow:hidden}';
+      '.eq-se-ebar{height:5px;border-radius:99px;background:#18181e;overflow:hidden}' +
+      '.eq-se-stageflow{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}' +
+      '.eq-se-stage{font-size:9px;padding:3px 6px;border-radius:6px;border:1px solid #303742;color:#98a5b2;background:#0b1118}' +
+      '.eq-se-stage.is-done{border-color:rgba(85,214,165,.35);color:#8ce0bf;background:rgba(85,214,165,.08)}' +
+      '.eq-se-evidence{margin-top:7px;border:1px solid #26313b;border-radius:9px;background:#0a1016;overflow:hidden}' +
+      '.eq-se-evidence>summary{padding:7px 9px;font-size:9.5px;color:#aebdca;font-weight:800;cursor:pointer;list-style:none}' +
+      '.eq-se-evidence>summary::-webkit-details-marker{display:none}' +
+      '.eq-se-agentlist{padding:0 9px 8px;display:grid;gap:4px}' +
+      '.eq-se-agentrow{display:grid;grid-template-columns:88px 44px 1fr;gap:6px;align-items:center;font-size:9px;color:#8795a3;padding:4px 0;border-top:1px solid #1d2832}' +
+      '.eq-se-agentrow strong{color:#dce6ee}' +
+      '.eq-se-vote{font-size:8px;font-weight:900;text-align:center;border-radius:5px;padding:2px 3px}' +
+      '.eq-se-vote.is-ok{color:#8ce0bf;background:rgba(85,214,165,.12)}' +
+      '.eq-se-vote.is-warn{color:#f3c77c;background:rgba(243,199,124,.12)}' +
+      '.eq-se-vote.is-veto{color:#ff9aa5;background:rgba(255,100,120,.12)}' +
+      '.eq-se-flowgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}' +
+      '.eq-se-flowcard{border:1px solid #27333e;border-radius:12px;background:#0a1118;padding:10px;min-width:0}' +
+      '.eq-se-flowcard strong{display:block;color:#e5edf4;font-size:11px}' +
+      '.eq-se-flowcard p{font-size:9px;line-height:1.4;color:#81909e;margin-top:4px}' +
+      '.eq-se-flowcard .eq-se-flowcount{font-size:18px;font-weight:900;color:#dce8f0;margin-top:6px}' +
+      '.eq-se-advanced{border:1px solid #26313b;border-radius:11px;background:#0a1016;overflow:hidden}' +
+      '.eq-se-advanced>summary{padding:10px 12px;color:#9aa9b7;font-size:10px;font-weight:800;cursor:pointer;list-style:none}' +
+      '.eq-se-advanced>summary::-webkit-details-marker{display:none}' +
+      '.eq-se-advanced-content{padding:0 10px 10px;display:grid;gap:9px}';
     document.head.appendChild(st);
   }
 
@@ -1627,6 +1649,24 @@
                       : '<span style="padding:1px 5px;border-radius:5px;background:#141418;border:1px solid #2a2a33;font-size:9px;color:#d4d4d8;">' + esc(l) + '</span>';
                   }).join('')
                 : '';
+              var strategyKey = it.playbook && it.playbook.selectedKey;
+              var strategyState = strategyKey && it.playbook.byStrategy ? it.playbook.byStrategy[strategyKey] : null;
+              var stageProgressHtml = strategyState
+                ? Object.keys(strategyState).filter(function (k) { return k !== 'ready'; }).map(function (k) {
+                    var done = strategyState[k] === true;
+                    return '<span class="eq-se-stage' + (done ? ' is-done' : '') + '">' + (done ? '✓ ' : '○ ') + esc(k) + '</span>';
+                  }).join('')
+                : '';
+              var agentRowsHtml = it.agentAudit && Array.isArray(it.agentAudit.agents)
+                ? it.agentAudit.agents.map(function (a) {
+                    var vote = String(a.vote || 'WARN').toUpperCase();
+                    var cls = vote === 'OK' ? 'is-ok' : (vote === 'VETO' ? 'is-veto' : 'is-warn');
+                    return '<div class="eq-se-agentrow"><strong>' + esc(a.id) + ' · ' + esc(a.name) + '</strong><span class="eq-se-vote ' + cls + '">' + esc(vote) + '</span><span>' + esc(a.detail || '') + '</span></div>';
+                  }).join('')
+                : '<div class="eq-se-agentrow">Evidência A1–A12 indisponível neste candle.</div>';
+              var agentSummary = it.agentAudit
+                ? (it.agentAudit.okCount || 0) + ' OK · ' + (it.agentAudit.warnCount || 0) + ' atenção · ' + (it.agentAudit.vetoCount || 0) + ' veto'
+                : 'Sem auditoria';
 
               return '<div class="eq-se-card5' + (it.readyToEnter ? ' is-ready' : '') + '">' +
                 '<div>' +
@@ -1654,6 +1694,8 @@
                     '</div>' +
                   '</div>' +
                   '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">' + lensTags + '</div>' +
+                  (stageProgressHtml ? '<div class="eq-se-stageflow">' + stageProgressHtml + '</div>' : '') +
+                  '<details class="eq-se-evidence"><summary>🧬 12 agentes · ' + esc(agentSummary) + '</summary><div class="eq-se-agentlist">' + agentRowsHtml + '</div></details>' +
                   '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;margin-top:7px;padding:7px 9px;border-radius:10px;background:#0a0a0d;border:1px solid #1f1f26;font-size:10px;color:#a1a1aa;">' +
                     '<div>Ent: <strong style="color:#fff;">$' + fmtPx(p.entry) + '</strong></div>' +
                     '<div>Stop: <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong> <span style="font-size:9px;">(-' + (p.stopPct || '--') + '%)</span></div>' +
