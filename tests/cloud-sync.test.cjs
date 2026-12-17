@@ -51,7 +51,7 @@ function setup() {
   ctx.module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/core/cloud-sync.js'), 'utf8'), ctx);
   return {
-    sync: ctx.module.exports, records, calls, events, storage,
+    sync: ctx.EncryptosCloudSync, records, calls, events, storage,
     setFail: value => { fail = value; },
     setHold: promise => { hold = promise; }
   };
