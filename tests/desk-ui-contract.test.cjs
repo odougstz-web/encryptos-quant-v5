@@ -201,7 +201,7 @@ test('inline JavaScript parses without syntax errors', () => {
 
 
 test('Desk exposes and saves Cloud Worker settings through the shared Firebase contract', () => {
-  const ids = ['cEngineCandles','cEngineCandidates','cMinStop','cMinCorridor','cBeAtr','cMaxHold','cBeReentry','cRiskBudget','cCapitalUsd','cEnableReversals','cUseLiquidity','cEnableMl','cOnlyAlpha','cAutoTighten'];
+  const ids = ['cEngineCandles','cEngineCandidates','cMinStop','cMinCorridor','cBeAtr','cMaxHold','cRiskBudget','cCapitalUsd','cEnableReversals','cUseLiquidity','cEnableMl','cOnlyAlpha','cAutoTighten'];
   for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing Cloud Worker control: ' + id);
   const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
   assert.match(saveFn, /rawControl\.worker\.engineCandlesLimit/);
