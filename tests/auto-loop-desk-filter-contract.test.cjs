@@ -85,7 +85,7 @@ test('main terminal loads the canonical strategy playbook before the updated Sup
   const source = read('js/ui/index-bootstrap.js');
   assert.ok(source.includes('./js/strategy/strategy-playbook.js?v=1.0.0'));
   assert.ok(source.includes('./js/ui/super-ensemble-panel.js?v=1.5.0'));
-  assert.ok(source.indexOf('strategy-playbook.js') < source.indexOf('super-ensemble-panel.js'));
+  assert.ok(source.includes('playbookScript.onload = loadPanel'));
 });
 
 test('main terminal loads the shared technical pack before the AutoLoop controller', () => {
