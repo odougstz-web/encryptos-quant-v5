@@ -862,7 +862,7 @@ function trainAgentVoteModels(agentRows) {
   ]));
 
   let global = null;
-  if (balanced.length >= 20 && positive >= 8 && negative >= 8) {
+  if (balanced.length >= 40 && positive >= 12 && negative >= 12) {
     const split = splitDatasetWithTemporalEmbargo(balanced);
     global = {
       ...trainLogisticHead(split.trainSet, split.testSet, 'y_win', 'agentVector', 24),
@@ -877,7 +877,7 @@ function trainAgentVoteModels(agentRows) {
     const ownRows = balanceAgentRows(rows.filter((s) => s.strategyKey === strategyKey), 2.2);
     const ownPos = ownRows.filter((s) => s.y_win === 1).length;
     const ownNeg = ownRows.length - ownPos;
-    const dedicated = ownRows.length >= 20 && ownPos >= 8 && ownNeg >= 8;
+    const dedicated = ownRows.length >= 40 && ownPos >= 12 && ownNeg >= 12;
     let winModel = global;
     let trainCount = 0, oosTestCount = 0;
     if (dedicated) {
@@ -908,7 +908,7 @@ function trainAgentVoteModels(agentRows) {
     sampleCount: rows.length,
     balancedSampleCount: balanced.length,
     strategyCounts,
-    minSamples: 20
+    minSamples: 40
   };
 }
 
