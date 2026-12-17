@@ -58,17 +58,31 @@
         : 0;
       const openedAtMs = openedAtStoredMs || (Number.isFinite(openedAtFromId) ? openedAtFromId : 0);
       const partials = Array.isArray(record.partials) ? record.partials : [];
+      const strategyText = [
+        record.strategyKey, record.strategyBucket, record.strategyName,
+        record.viaLabel, record.setupTag, record.strategy
+      ].filter(Boolean).join(' ').toUpperCase();
+      const strategyMatch = strategyText.match(/\\b(E1|E2|E3)(?:[_\\s.-]|$)/);
+      const strategyKey = String(record.strategyKey || (strategyMatch ? strategyMatch[1] : 'OTHER')).toUpperCase();
+      const isCloud = source === 'PAPER_CLOUD';
       return {
         id: id || (source + '_' + record.symbol + '_' + closedAtMs),
         source: source,
-        sourceLabel: source === 'PAPER_RADAR' ? 'Paper Bot Radar' : 'Paper Terminal',
-        sourcePipeline: String(record.sourcePipeline || (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
+        sourceLabel: isCloud ? 'Nuvem 24/7 · Cloud Worker' : (source === 'PAPER_RADAR' ? 'Paper Bot Radar' : 'Paper Terminal'),
+        sourcePipeline: String(record.sourcePipeline || (isCloud ? 'CLOUD_TELEGRAM_WORKER' : (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL'))),
+        strategyKey: strategyKey,
+        strategyBucket: String(record.strategyBucket || ''),
+        subBotId: String(record.subBotId || record.botId || ''),
+        trapType: String(record.trapType || ''),
+        mlOutcome: String(record.mlOutcome || ''),
+        vec8: Array.isArray(record.vec8) ? record.vec8.slice(0, 16) : null,
+        vec16: Array.isArray(record.vec16) ? record.vec16.slice(0, 16) : null,
         signalId: record.signalId ? String(record.signalId) : null,
         signalCycle: finitePaper([record.signalCycle]),
         signalScore: finitePaper([record.signalScore]),
         signalScoreRaw: finitePaper([record.signalScoreRaw]),
         signalScoreThreshold: finitePaper([record.signalScoreThreshold]),
-        signalMlProb: finitePaper([record.signalMlProb]),
+        signalMlProb: finitePaper([record.signalMlProb, record.mlProbAtEntry, record.mlProb]),
         signalNeuralVerdict: String(record.signalNeuralVerdict || ''),
         signalStats: record.signalStats && typeof record.signalStats === 'object' ? {
           totalExec: finitePaper([record.signalStats.totalExec]),
@@ -83,11 +97,11 @@
         symbol: String(record.symbol).toUpperCase(),
         side: String(record.side || 'LONG').toUpperCase(),
         tf: String(record.tf || '—'),
-        strategy: String(record.strategyName || record.viaLabel || record.setupTag || 'Estratégia não registrada'),
+        strategy: String(record.strategyName || record.viaLabel || record.setupTag || record.strategyKey || 'Estratégia não registrada'),
         leverage: finitePaper([record.leverage]),
         entry: finitePaper([record.entry, record.entryPrice]),
         exit: finitePaper([record.exit, record.exitPrice]),
-        initialStop: finitePaper([record.initialStop, record.stop, record.stopPrice]),
+        initialStop: finitePaper([record.initialStop, record.stopAtEntry, record.stop, record.stopPrice]),
         finalStop: finitePaper([record.finalStop, record.activeStop, record.stop, record.stopPrice]),
         liq1: finitePaper([record.liq1, record.target1]),
         liq2: finitePaper([record.liq2]),
@@ -110,7 +124,7 @@
         beLocked: Boolean(record.beLocked || record.hitLiq1 || record.partialTaken),
         hitLiq1: Boolean(record.hitLiq1 || record.partialTaken),
         hitLiq2: Boolean(record.hitLiq2),
-        telegramEntryStatus: String(record.telegramEntryStatus || (source === 'PAPER_RADAR' ? 'untracked' : 'not_applicable')),
+        telegramEntryStatus: String(record.telegramEntryStatus || (source === 'PAPER_RADAR' || isCloud ? 'untracked' : 'not_applicable')),
         reason: String(record.reason || record.exitReason || 'Fechamento sem motivo registrado'),
         openedAtMs: openedAtMs,
         closedAtMs: closedAtMs,
@@ -278,6 +292,22 @@
         seenClosed.add(normalized.id);
         closedTrades.push(normalized);
       });
+      // The Cloud Worker owns its persistent ledger in Firebase; include it without
+      // synthesizing USD PnL or merging its risk counters into the local guard.
+      const cloudPaperApi = root.EncryptosBacktestTelegramPaper;
+      let cloudHistory = [];
+      try {
+        if (cloudPaperApi && typeof cloudPaperApi.getCloudClosedTrades === 'function') {
+          const rows = cloudPaperApi.getCloudClosedTrades();
+          if (Array.isArray(rows)) cloudHistory = rows;
+        }
+      } catch (_) {}
+      cloudHistory.forEach(function (j) {
+        const normalized = normalizeClosedTrade(j, 'PAPER_CLOUD');
+        if (!normalized || seenClosed.has(normalized.id)) return;
+        seenClosed.add(normalized.id);
+        closedTrades.push(normalized);
+      });
       terminalJournal.forEach(function (j) {
         const normalized = normalizeClosedTrade(j, 'PAPER_TERMINAL');
         if (!normalized || seenClosed.has(normalized.id)) return;
@@ -287,15 +317,22 @@
       closedTrades.sort(function (a, b) { return b.closedAtMs - a.closedAtMs; });
 
       const known = closedTrades.filter(function (t) { return t.netUsd !== null; });
-      const wins = known.filter(function (t) { return t.netUsd > 0.005; });
-      const losses = known.filter(function (t) { return t.netUsd < -0.005; });
+      const knownWins = known.filter(function (t) { return t.netUsd > 0.005; });
+      const knownLosses = known.filter(function (t) { return t.netUsd < -0.005; });
+      const classified = closedTrades.filter(function (t) { return t.netUsd !== null || t.roePct !== null; });
+      const outcomeValue = function (t) { return t.netUsd !== null ? t.netUsd : t.roePct; };
+      const wins = classified.filter(function (t) { return outcomeValue(t) > (t.netUsd !== null ? 0.005 : 0.05); });
+      const losses = classified.filter(function (t) { return outcomeValue(t) < (t.netUsd !== null ? -0.005 : -0.05); });
+      const breakevens = classified.length - wins.length - losses.length;
       const netClosed = known.reduce(function (sum, t) { return sum + t.netUsd; }, 0);
-      const grossWins = wins.reduce(function (sum, t) { return sum + t.netUsd; }, 0);
-      const grossLosses = Math.abs(losses.reduce(function (sum, t) { return sum + t.netUsd; }, 0));
+      const grossWins = knownWins.reduce(function (sum, t) { return sum + t.netUsd; }, 0);
+      const grossLosses = Math.abs(knownLosses.reduce(function (sum, t) { return sum + t.netUsd; }, 0));
       const profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? Infinity : 0);
       let consecutiveLosses = 0;
       let lastLossAt = 0;
-      for (const trade of closedTrades) {
+      // Only local ledgers drive the local Paper Terminal disjuntor; Cloud has its own guardrails.
+      const localRiskTrades = closedTrades.filter(function (trade) { return trade.source !== 'PAPER_CLOUD'; });
+      for (const trade of localRiskTrades) {
         if (trade.netUsd === null || Math.abs(trade.netUsd) <= 0.005) continue;
         if (trade.netUsd < 0) {
           consecutiveLosses += 1;
@@ -332,7 +369,11 @@
         closedCount: closedTrades.length,
         wins: wins.length,
         losses: losses.length,
-        winRate: known.length ? (wins.length / known.length) * 100 : 0,
+        breakevens: breakevens,
+        classifiedCount: classified.length,
+        knownUsdCount: known.length,
+        unknownUsdCount: closedTrades.length - known.length,
+        winRate: classified.length ? (wins.length / classified.length) * 100 : 0,
         netClosedUsd: netClosed,
         profitFactor: profitFactor,
         telegramRealizedDelta: telegramRealizedDelta,
