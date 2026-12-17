@@ -577,15 +577,17 @@
     const rDist = Math.abs(entry - stop);
     const planDir = side === 'LONG' ? 1 : -1;
     const stopWasOverridden = stopDistPct !== null;
-    const liq1 = adaptivePlanAppliedToStructure
-      ? Number(candidateAdaptivePlan.liq1)
-      : (!stopWasOverridden && Number(rawOrder?.liq1) > 0 ? Number(rawOrder.liq1) : entry + planDir * rDist * 1.4);
-    const liq2 = adaptivePlanAppliedToStructure
-      ? (Number(candidateAdaptivePlan.liq2) > 0 ? Number(candidateAdaptivePlan.liq2) : entry + planDir * rDist * 2.6)
-      : (!stopWasOverridden && Number(rawOrder?.liq2) > 0 ? Number(rawOrder.liq2) : entry + planDir * rDist * 2.6);
-    const target = adaptivePlanAppliedToStructure
-      ? Number(candidateAdaptivePlan.target)
-      : (!stopWasOverridden && Number(rawOrder?.target) > 0 ? Number(rawOrder.target) : entry + planDir * rDist * 4.5);
+    // The shared Cloud plan owns stop + leverage. Paper keeps its existing exit ladder
+    // from the same signal payload, including its own BE/partial sizing and Surf manager.
+    const liq1 = !stopWasOverridden && Number(rawOrder?.liq1) > 0
+      ? Number(rawOrder.liq1)
+      : entry + planDir * rDist * 1.4;
+    const liq2 = !stopWasOverridden && Number(rawOrder?.liq2) > 0
+      ? Number(rawOrder.liq2)
+      : entry + planDir * rDist * 2.6;
+    const target = !stopWasOverridden && Number(rawOrder?.target) > 0
+      ? Number(rawOrder.target)
+      : entry + planDir * rDist * 4.5;
 
     const sz = computeSizing(entry, stop, lev);
     if (sz.qty <= 0) {
