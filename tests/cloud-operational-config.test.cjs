@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mergeRuntimeConfig, buildConfigSyncReceipt } = require('../cloud-worker/telegram-top3-notifier.js');
+const { mergeRuntimeConfig, buildConfigSyncReceipt, evaluateSymbolCooldownGate } = require('../cloud-worker/telegram-top3-notifier.js');
 
 test('Cloud fails closed when Desk operational authorization is absent', () => {
   const cfg = mergeRuntimeConfig({
