@@ -25,9 +25,10 @@ test('range extrema use candle high/low with the correct LONG and SHORT directio
 
 test('range extrema are monotonic and reject invalid or pre-entry data', () => {
   const position = { entry: 100, side: 'LONG', openedAt: 1700000000000, maxFavorablePct: 5, maxAdversePct: 2 };
-  assert.equal(audit.updateExtrema(position, 103, 99, 1700000060000, 'BINANCE_1M_KLINE'), false);
+  assert.equal(audit.updateExtrema(position, 103, 99, 1700000060000, 'BINANCE_1M_KLINE'), true);
   assert.equal(position.maxFavorablePct, 5);
   assert.equal(position.maxAdversePct, 2);
+  assert.equal(audit.updateExtrema(position, 103, 99, 1700000060000, 'BINANCE_1M_KLINE'), false);
   assert.equal(audit.updateExtrema(position, 0, 99, 1700000120000), false);
   assert.equal(audit.updateExtrema(position, 105, 95, 1699999940000), false);
 });
@@ -66,5 +67,7 @@ test('Paper Bot loads audit helpers before the live manager without changing str
   assert.match(html, /paperbot-telegram-live\.js\?v=1\.0\.3/);
   const source = read('js/core/paperbot-telegram-live.js');
   assert.match(source, /BINANCE_1M_KLINE/);
+  assert.match(source, /maxFavorableSource/);
+  assert.match(source, /maxAdverseSource/);
   assert.match(source, /Observed extrema do not trigger stops/);
 });
