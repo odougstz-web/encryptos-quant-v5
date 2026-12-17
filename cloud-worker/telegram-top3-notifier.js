@@ -80,7 +80,6 @@ const ENV_DEFAULTS = {
   onlyAltsRoot: true,
   onlyBinanceAlpha: String(process.env.TG_ONLY_ALPHA || 'false').toLowerCase() === 'true',
   adaptiveLeverageEnabled: String(process.env.TG_ADAPTIVE_LEV || 'true').toLowerCase() !== 'false',
-  enableExternalRootScanner: false, // Universe is exclusively the Desk/eAssets Top 35.
   riskBudgetRoePct: Number(process.env.TG_RISK_BUDGET_ROE_PCT || 11.0),
   preferredLens: 'multi_strategy_e123',
   maxDistEma29Pct: Number(process.env.TG_MAX_DIST_EMA29_PCT || 4.2),
@@ -181,7 +180,6 @@ let CACHED_ENGINE = null;
 let CACHED_ENGINE_INFO = { loaded: false, version: 'N/A', files: [], modules: [] };
 let CACHED_BRAIN_16D = { ts: 0, payload: null };
 let CACHED_C3_CLOUD = { ts: 0, set: new Set() };
-let CACHED_FUTURES_TICKERS = { ts: 0, rows: [] };
 
 const ALPHA_REGISTRY = {
   loaded: false, loading: false, ts: 0, source: 'init',
@@ -289,8 +287,6 @@ function mergeRuntimeConfig(cloudCfg) {
     if (cloudCfg.manualCommand && typeof cloudCfg.manualCommand === 'object') m.manualCommand = cloudCfg.manualCommand;
     if (typeof cloudCfg.onlyBinanceAlpha === 'boolean') m.onlyBinanceAlpha = cloudCfg.onlyBinanceAlpha;
     if (typeof cloudCfg.adaptiveLeverageEnabled === 'boolean') m.adaptiveLeverageEnabled = cloudCfg.adaptiveLeverageEnabled;
-    // External Binance root scanner is intentionally disabled; eAssets Top 35 is the only universe.
-    m.enableExternalRootScanner = false;
   }
 
   // Fail closed: without an explicit Desk operational flag, the worker must not open new entries.
@@ -493,76 +489,6 @@ function classifyBinanceAlphaCoin(sym, oiUsd = 0, coinObj = null) {
  * Scanner direto na Binance Futures para enxergar raízes E1 (molde VTHO, DODOX, LUMIA)
  * antes de terem giro suficiente para entrar no Top 35 de Trades/m do eAssets.
  */
-async function fetchExternalFuturesRootCandidates(existingSymsSet, watchingMap, cfg) {
-  if (!cfg.enableExternalRootScanner || typeof fetch !== 'function') return [];
-  const now = Date.now();
-  if (now - CACHED_FUTURES_TICKERS.ts >= 90000 || !CACHED_FUTURES_TICKERS.rows.length) {
-    try {
-      const r = await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr', { signal: AbortSignal.timeout(5500) });
-      if (r.ok) {
-        const arr = await r.json();
-        if (Array.isArray(arr) && arr.length) {
-          CACHED_FUTURES_TICKERS = { ts: now, rows: arr };
-        }
-      }
-    } catch (_) {}
-  }
-
-  const rows = CACHED_FUTURES_TICKERS.rows || [];
-  if (!rows.length) return [];
-
-  const picked = [];
-  for (const t of rows) {
-    const sym = String(t?.symbol || '').toUpperCase();
-    if (!sym.endsWith('USDT') || NO_SURF_SYMBOLS.has(sym) || existingSymsSet.has(sym) || watchingMap?.[sym]) continue;
-    const base = cleanBaseToken(sym);
-    if (LEGACY_MAJOR_BASES.has(base)) continue;
-
-    const px = Number(t.lastPrice) || 0;
-    const qVol = Number(t.quoteVolume) || 0;
-    const chg24h = Number(t.priceChangePercent) || 0;
-    const high24 = Number(t.highPrice) || px;
-    const low24 = Number(t.lowPrice) || px;
-    if (px <= 0 || qVol < 8e6 || qVol > 450e6) continue;
-
-    // Queremos moedas AINDA NA BASE (-6% a +14% 24h) com espaço livre para o topo de 24h!
-    if (chg24h < -6.0 || chg24h > 14.0) continue;
-    const roomToHighPct = px > 0 ? ((high24 - px) / px) * 100 : 0;
-    const distFromLowPct = low24 > 0 ? ((px - low24) / low24) * 100 : 0;
-    if (roomToHighPct < 3.5 || distFromLowPct > 11.0) continue;
-
-    const alphaInfo = classifyBinanceAlphaCoin(sym, 0, null);
-    if (cfg.onlyBinanceAlpha && !alphaInfo.isAlpha) continue;
-
-    // Prioriza ativos comprimidos perto do fundo de 24h ou virando positivo (+1% a +9% 24h)
-    const rootRadarScore = Math.round(
-      54 +
-      (chg24h >= 0.5 && chg24h <= 9.5 ? 14 : 6) +
-      Math.min(12, roomToHighPct * 0.8) +
-      (alphaInfo.isAlpha ? 8 : 0) +
-      Math.min(8, qVol / 15e6)
-    );
-
-    picked.push({
-      sym,
-      preferredSide: 'LONG',
-      forcedBucket: 'E1',
-      rank: rootRadarScore,
-      syntheticCoin: {
-        price: px,
-        'price:1m': px,
-        'price_change:1D': chg24h,
-        'trades_minute:1m': Math.round((Number(t.count) || 0) / 1440),
-        __externalRootScanner: true,
-        __panelRank: 55
-      }
-    });
-  }
-
-  picked.sort((a, b) => b.rank - a.rank);
-  return picked.slice(0, 6);
-}
-
 function createInlineFallbackEngine() {
   return {
     VERSION: '5.0.0-cloud-resilient',
@@ -813,7 +739,7 @@ function extractMtfAccumulation(coinObj) {
 /* =========================================================================
  * 4. TRIAGEM & ROTEADOR INICIAL (TOP 35 eASSETS + RADAR RAIZ BINANCE FUTURES)
  * ========================================================================= */
-function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null, externalRoots = []) {
+function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   const top3Set = new Set(
     (Array.isArray(top3Now) ? top3Now : [])
       .map((x) => String(x?.s || '').toUpperCase())
@@ -933,9 +859,8 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
 
   pool.sort((a, b) => b.rank - a.rank);
 
-  // Reserva até 4 vagas dedicadas para raízes E1 vindas do Scanner Binance Futures (fora do Top 35)
-  const extPool = Array.isArray(externalRoots) && cfg.sideMode !== 'SHORT_ONLY' ? externalRoots.slice(0, 4) : [];
-  const eassetsCap = Math.max(4, cfg.engineMaxCandidates - extPool.length);
+  // Only candidates from the eAssets Top 35 may enter the strategy router.
+  const eassetsCap = Math.max(4, cfg.engineMaxCandidates);
   const chosenEassets = pool.slice(0, eassetsCap);
   const cutByCap = pool.slice(eassetsCap, eassetsCap + 8);
   for (const cut of cutByCap) {
@@ -947,12 +872,12 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     });
   }
 
-  const combined = [...chosenEassets, ...extPool];
+  const combined = chosenEassets;
   return {
     symbols: combined.map((x) => x.sym),
     preferredSideBySym: Object.fromEntries(combined.map((x) => [x.sym, x.preferredSide])),
     forcedBucketBySym: Object.fromEntries(combined.filter((x) => x.forcedBucket).map((x) => [x.sym, x.forcedBucket])),
-    syntheticCoinsBySym: Object.fromEntries(extPool.map((x) => [x.sym, x.syntheticCoin])),
+    syntheticCoinsBySym: {},
     skippedDiagnostics
   };
 }
@@ -2668,10 +2593,9 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
   tgState.btcRegime = btcRegime;
 
-  // Strict universe: only the eAssets standardized Top 35. No Binance side-scanner.
-  const externalRoots = [];
+  // Strict universe: only the eAssets standardized Top 35.
   const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, []
+    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set
   );
   const candidates = shortlistPack.symbols;
 
@@ -2977,7 +2901,6 @@ async function runCloudAlertCycle() {
     paused: cfg.paused,
     operationalStateKnown: cfg.operationalStateKnown,
     candidatesCount: candidates.length,
-    externalRootsCount: externalRoots.length,
     watchingCount: Object.keys(tgState.watching).length,
     signalsSent
   };
@@ -3019,7 +2942,6 @@ module.exports = {
   selectAltRootShortlist,
   selectBidirectionalShortlistWithDiagnostics,
   classifyAndRouteStrategy,
-  fetchExternalFuturesRootCandidates,
   getEffectiveOiTrend,
   getEffectiveHftMetrics,
   calcClosedBarAnalytics,
