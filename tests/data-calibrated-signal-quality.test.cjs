@@ -21,7 +21,7 @@ test('adaptive timeframe learner requires meaningful IS/OOS samples', () => {
 test('Telegram Cloud consumes the Super Panel timeframe and approved Paper Trade plan without re-auditing profiles', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
 
-  assert.match(source, /PaperTradeDecisionContract\.validateApproval/);
+  assert.match(source, /readAuthorizedPaperTradeDecisions\(cloudCfg\?\.paperTradeDecisions, cfg\)/);
   assert.match(source, /tf: String\(p\.tf \|\| audit\.timeframe \|\| cfg\.engineTf\)/);
   assert.match(source, /const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence \? learnedTf : null/);
   assert.match(source, /EngineControlConfig\.resolveTimeframes\(cfg\.engineControl\?\.mtf\?\.entryTf \|\| cfg\.engineTf, profileTimeframe, cfg\.engineControl\)/);
