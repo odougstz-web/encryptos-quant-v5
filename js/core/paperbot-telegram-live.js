@@ -342,6 +342,14 @@
       const phase = String(meta.phase || '').toUpperCase();
       const minPhase = String(cfg.minPhase || 'ANY').toUpperCase();
       if (/^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
+      // Last-mile guard for automated AutoLoop signals: require the same Desk filter evidence
+      // that was checked before the signal was emitted. Manual orders remain an explicit override.
+      if (['RADAR_AUTO_LOOP', 'SUPER_PANEL_RADAR'].includes(meta.sourcePipeline) && cfg.requireLtbBreak === true && meta.ltbBroken !== true) {
+        return { ok: false, reason: 'LTB obrigatória não confirmada pelo Desk (TF atual/1H/4H)' };
+      }
+      if (['RADAR_AUTO_LOOP', 'SUPER_PANEL_RADAR'].includes(meta.sourcePipeline) && cfg.requireMedian20 !== false && meta.aboveMedian20 !== true) {
+        return { ok: false, reason: 'Mediana 20 obrigatória: candle fechado abaixo da mediana' };
+      }
       if (runtime.pauseUntilTs > Date.now()) {
         return { ok: false, reason: `Pausa disciplinar (${Math.ceil((runtime.pauseUntilTs - Date.now()) / 60000)}m)` };
       }
@@ -418,6 +426,9 @@
       takerRatio: rawOrder?.takerRatio ?? rawOrder?.signalMetrics?.takerRatio ?? rawOrder?.signalAudit?.metrics?.takerRatio,
       distEma29Pct: rawOrder?.distEma29Pct ?? rawOrder?.signalMetrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distEma29Pct,
       phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase,
+      sourcePipeline: String(rawOrder?.sourcePipeline || options.sourcePipeline || ''),
+      ltbBroken: rawOrder?.ltbBroken === true || rawOrder?.deskFilterEvidence?.ltbBroken === true,
+      aboveMedian20: rawOrder?.aboveMedian20 === true || rawOrder?.deskFilterEvidence?.aboveMedian20 === true,
       strategyKey: rawOrder?.strategyKey ?? rawOrder?.strategy?.key,
       strategyName: rawOrder?.strategyName ?? rawOrder?.strategy?.name,
       isRootEntry: Boolean(rawOrder?.isRootEntry ?? rawOrder?.route?.isRootEntry ?? rawOrder?.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\b)/i.test(String(rawOrder?.strategyKey || rawOrder?.strategyName || rawOrder?.strategy?.name || '')))
@@ -487,6 +498,9 @@
       engineControlUpdatedAt: Number(cfg.engineControlUpdatedAt || 0),
       engineControlSnapshot: root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null,
       signalAudit: rawOrder?.signalAudit && typeof rawOrder.signalAudit === 'object' ? JSON.parse(JSON.stringify(rawOrder.signalAudit)) : null,
+      deskFilterEvidence: rawOrder?.deskFilterEvidence && typeof rawOrder.deskFilterEvidence === 'object'
+        ? JSON.parse(JSON.stringify(rawOrder.deskFilterEvidence))
+        : { ltbBroken: rawOrder?.ltbBroken === true, ltbBreakTimeframes: Array.isArray(rawOrder?.ltbBreakTimeframes) ? rawOrder.ltbBreakTimeframes.slice(0, 3) : [], aboveMedian20: rawOrder?.aboveMedian20 === true },
       signalReasons: Array.isArray(rawOrder?.reasons) ? rawOrder.reasons.slice(0, 12).map(String) : [],
       beTriggerRoePct: Number(cfg.beTriggerRoePct ?? rawOrder?.beTriggerPct ?? 5),
       beLocked: false,
@@ -1219,6 +1233,13 @@
         signalMetrics: sig.signalMetrics,
         reasons: sig.reasons,
         signalAudit: sig.signalAudit || sig.audit || null,
+        deskFilterEvidence: sig.deskFilterEvidence || null,
+        ltbBroken: sig.ltbBroken === true,
+        ltbBreakTimeframes: Array.isArray(sig.ltbBreakTimeframes) ? sig.ltbBreakTimeframes.slice(0, 3) : [],
+        aboveMedian20: sig.aboveMedian20 === true,
+        tradesMedianRatio: sig.tradesMedianRatio,
+        volumeMedianRatio: sig.volumeMedianRatio,
+        tps1: sig.tps1,
         symbol: sig.symbol,
         tf: sig.tf || '15m',
         phase: sig.phase || sig.setupPhase || sig.signalAudit?.phase || sig.audit?.phase,

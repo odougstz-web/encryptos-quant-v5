@@ -1,5 +1,5 @@
 /**
- * ETAPA 2 — RADAR AUTOMÁTICO EM LOOP & AUTO-PAPERBOT v2.2 (js/strategy/auto-scanner-loop.js)
+ * ETAPA 2 — RADAR AUTOMÁTICO EM LOOP & AUTO-PAPERBOT v2.3 (js/strategy/auto-scanner-loop.js)
  * Zero dependências externas | Zero Build Step | Compatível com Safari iOS & GitHub Pages
  *
  * Novidades v2.2 (Integração com Cérebro Multi-Timeframe js/ml/adaptive-tf-learner.js):
@@ -57,6 +57,22 @@
     const maxQty = (equity * maxLeverage) / plan.entry;
     const qty = Math.min(rawQty, maxQty);
     return plan.entry >= 100 ? Number(qty.toFixed(3)) : plan.entry >= 1 ? Number(qty.toFixed(2)) : Math.round(qty);
+  }
+
+  function evaluateDeskAutoLoopFilters(input = {}) {
+    const requireLtbBreak = input.requireLtbBreak === true;
+    const requireMedian20 = input.requireMedian20 !== false;
+    const ltbBreakAvailable = input.ltbBreakAvailable === true;
+    const aboveMedian20 = input.aboveMedian20 === true;
+    const ltbPassed = !requireLtbBreak || ltbBreakAvailable;
+    const median20Passed = !requireMedian20 || aboveMedian20;
+    return {
+      ok: ltbPassed && median20Passed,
+      ltbPassed,
+      median20Passed,
+      veto: !ltbPassed ? 'ltb_break_required_missing_multi_tf' :
+        (!median20Passed ? 'median20_below_required' : null)
+    };
   }
 
   function isExhaustionContext(sample, exhaustionWindowBars = DEFAULT_EXHAUSTION_WINDOW_BARS) {
@@ -317,6 +333,7 @@
       const foundSignals = [];
       const sharedControl = root.EncryptosEngineControl?.getConfig?.() || null;
       const sharedRisk = sharedControl?.risk || {};
+      const sharedStrategy = sharedControl?.strategy || {};
       const fallbackTf = sharedControl?.mtf?.entryTf || this.cfg.tf || '15m';
       const lim = Number(this.cfg.candleLimit) || 240;
       const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
@@ -348,8 +365,9 @@
 
           // Proteção extra: nunca roda 1m às cegas em moeda não aprovada explicitamente para 1m!
           if (coinTf === '1m' && (!learnedProf || learnedProf.bestTf !== '1m')) coinTf = '5m';
-          if (sharedControl?.mtf?.enabled && root.EncryptosFractalEngine?.prefetchHtfContext) {
-            await root.EncryptosFractalEngine.prefetchHtfContext(sym);
+          if ((sharedControl?.mtf?.enabled || sharedStrategy.requireLtbBreak === true) && root.EncryptosFractalEngine?.prefetchHtfContext) {
+            const filterOnlyTimeframes = sharedControl?.mtf?.enabled ? undefined : ['1h', '4h'];
+            await root.EncryptosFractalEngine.prefetchHtfContext(sym, filterOnlyTimeframes);
           }
 
           const derivPeriod = periodMap[coinTf] || '15m';
@@ -366,6 +384,72 @@
 
           const candles = klRaw.map(mapKline);
           const lastCandle = candles[candles.length - 1];
+
+          // Desk hard gates are applied before the signal can enter the Paper Bot bridge.
+          const rawEassets = bridge?.getRawAsset?.(sym) || {};
+          const technicalApi = root.EncryptosDeskTechnicalPack;
+          const technicalPack = technicalApi?.calcTechPack ? technicalApi.calcTechPack(candles, coinTf) : null;
+          const closedIndex = Math.max(0, candles.length - 2);
+          const aboveMedian20 = Boolean(
+            technicalPack && Number.isFinite(Number(technicalPack.med20?.[closedIndex])) &&
+            Number(candles[closedIndex]?.close) >= Number(technicalPack.med20[closedIndex])
+          );
+          let phaseMetrics = null;
+          if (sharedStrategy.requireMedian20 !== false && root.EncryptosPhasesF1F6?.evaluateCoinPhases) {
+            try {
+              const fiveMinuteCandles = coinTf === '5m'
+                ? candles
+                : await root.EncryptosPhasesF1F6.fetchCandlesSafe(sym, '5m', 64);
+              const phaseResult = root.EncryptosPhasesF1F6.evaluateCoinPhases({
+                symbol: sym,
+                coinEas: rawEassets,
+                candles5m: fiveMinuteCandles
+              });
+              phaseMetrics = phaseResult?.metrics || null;
+            } catch (error) {
+              this._pushAudit(`Não foi possível calcular as métricas Mediana 20 de ${sym}: ${error?.message || 'sem dados'}`, 'warn');
+            }
+          }
+          const tradesMedianRatio = Number(phaseMetrics?.tradesMedianRatio) || 1.1;
+          const volumeMedianRatio = Number(phaseMetrics?.volMedianRatio) || 1.1;
+          const tps1 = Number(rawEassets['trades_second:1m'] ?? rawEassets.tradesPerSecond ?? 0) || 0;
+          const activityConfirmed = tradesMedianRatio >= 1.1 || volumeMedianRatio >= 1.2 || tps1 >= 12;
+
+          let ltbBreakTimeframes = [];
+          if (sharedStrategy.requireLtbBreak === true) {
+            const frameRows = [
+              { timeframe: coinTf, candles: candles },
+              { timeframe: '1h', candles: root.EncryptosFractalEngine?.getCachedHtfCandles?.(sym, '1h') || [] },
+              { timeframe: '4h', candles: root.EncryptosFractalEngine?.getCachedHtfCandles?.(sym, '4h') || [] }
+            ];
+            ltbBreakTimeframes = frameRows.filter((frame) => Array.isArray(frame.candles) && frame.candles.length >= 20)
+              .filter((frame) => technicalApi?.calcTechPack?.(frame.candles, frame.timeframe)?.ltb?.broken === true)
+              .map((frame) => frame.timeframe);
+          }
+          const deskFilterResult = evaluateDeskAutoLoopFilters({
+            requireLtbBreak: sharedStrategy.requireLtbBreak,
+            ltbBreakAvailable: ltbBreakTimeframes.length > 0,
+            requireMedian20: sharedStrategy.requireMedian20,
+            aboveMedian20
+          });
+          const deskFilterEvidence = {
+            ok: deskFilterResult.ok,
+            ltbBroken: ltbBreakTimeframes.length > 0,
+            ltbBreakTimeframes,
+            aboveMedian20,
+            tradesMedianRatio,
+            volumeMedianRatio,
+            tps1,
+            activityConfirmed
+          };
+          if (!deskFilterResult.ok) {
+            this.lastSkippedGuard += 1;
+            const reason = deskFilterResult.veto === 'ltb_break_required_missing_multi_tf'
+              ? 'LTB obrigatória: nenhum rompimento confirmado em TF atual/1H/4H'
+              : 'Mediana 20 obrigatória: candle fechado abaixo da mediana';
+            this._pushAudit(`🛡️ Desk vetou ${sym}: ${reason}`, 'warn');
+            continue;
+          }
           const oiPoints = Array.isArray(oiRaw)
             ? oiRaw.map((x) => ({ time: Math.floor(Number(x.timestamp) / 1000), value: parseFloat(x.sumOpenInterestValue || x.sumOpenInterest) })).filter((p) => Number.isFinite(p.value))
             : [];
@@ -449,7 +533,6 @@
           const signalTs = Date.now();
           const signalId = `RADAR_LOOP_${sym}_${this.cycleCount}_${signalTs}`;
           const bestStats = opt?.best?.stats || {};
-          const rawEassets = bridge?.getRawAsset?.(sym) || {};
           const oiCandidate = rawEassets['oi_trend:5m'] ?? rawEassets.oi_trend ?? rawEassets.oiTrend5m ??
             lastFeat?.oiTrend ?? lastFeat?.oiTrend5m ?? lastFeat?.oiChangePct ?? lastFeat?.oiTrendPct;
           const oiTrend = oiCandidate === null || oiCandidate === undefined || oiCandidate === ''
@@ -467,7 +550,13 @@
             expBtc: Number.isFinite(Number(lastFeat?.expBtc)) ? Number(lastFeat.expBtc) : undefined,
             tpsJumpRatio: Number.isFinite(Number(lastFeat?.tpsJumpRatio)) ? Number(lastFeat.tpsJumpRatio) : undefined,
             distFromBaseAtr: Number.isFinite(Number(lastFeat?.distFromBaseAtr)) ? Number(lastFeat.distFromBaseAtr) : undefined,
-            rangeLvl: Number.isFinite(Number(lastFeat?.rangeLvl)) ? Number(lastFeat.rangeLvl) : undefined
+            rangeLvl: Number.isFinite(Number(lastFeat?.rangeLvl)) ? Number(lastFeat.rangeLvl) : undefined,
+            aboveMedian20,
+            tradesMedianRatio,
+            volumeMedianRatio,
+            tps1,
+            ltbBroken: deskFilterEvidence.ltbBroken,
+            ltbBreakTimeframes
           };
           const signalStats = {
             totalExec: Number(bestStats.totalExec) || 0,
@@ -499,6 +588,14 @@
             oiTrend,
             stats: signalStats,
             signalMetrics,
+            ltbBroken: deskFilterEvidence.ltbBroken,
+            ltbBreakTimeframes: ltbBreakTimeframes.slice(),
+            aboveMedian20,
+            tradesMedianRatio,
+            volumeMedianRatio,
+            tps1,
+            activityConfirmed,
+            deskFilterEvidence,
             exhaustionWindowBars: this.exhaustionWindowBars,
             strategyName: lv.strategyName,
             reasons: [...(lv.reasons || []), ...(sigAlign.details || [])],
@@ -575,11 +672,12 @@
   }
 
   return {
-    VERSION: '2.2.0-adaptive-tf',
+    VERSION: '2.3.0-adaptive-tf-desk-filters',
     DEFAULT_LOOP_CFG,
     DEFAULT_EXHAUSTION_WINDOW_BARS,
     AutoScannerLoopController,
     isExhaustionContext,
+    evaluateDeskAutoLoopFilters,
     calcIndicativeQty,
     formatHitSummaryLine
   };
