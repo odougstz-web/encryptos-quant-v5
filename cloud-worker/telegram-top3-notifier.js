@@ -426,9 +426,7 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
         maxOpenPositions: Number(risk.maxOpenPositions),
         maxOpenLong: Number(risk.maxOpenLong),
         maxOpenShort: Number(risk.maxOpenShort),
-        allowUnlimitedPaperEntries: risk.allowUnlimitedPaperEntries === true,
-        maxOpenLong: Number(effective.maxOpenLong || 4),
-        maxOpenShort: Number(effective.maxOpenShort || 3)
+        allowUnlimitedPaperEntries: risk.allowUnlimitedPaperEntries === true
       };
   const now = Date.now();
   return {
