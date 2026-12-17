@@ -588,9 +588,11 @@ test('Cloud and local Paper enforce the shared cross-engine position snapshot co
   assert.ok(paper.includes('já aberta no Telegram Cloud'), 'local Paper blocks a duplicate Cloud symbol');
 });
 
-test('Cloud requires a fresh local Paper snapshot before treating its open book as authoritative', () => {
+test('Cloud keeps the last known local Paper book when the browser is offline', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
-  assert.ok(worker.includes('localPaperStateAgeMs >= 0 && localPaperStateAgeMs <= 90000'));
+  assert.ok(worker.includes('Number(localPaperState.updatedAt) > 0'));
+  assert.ok(worker.includes('Keep the last published local book'));
   assert.ok(worker.includes('estado_paper_local_nao_sincronizado'));
   assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"));
+  assert.ok(!worker.includes('localPaperStateAgeMs'), 'Cloud must not require the browser tab to heartbeat every 90 seconds');
 });
