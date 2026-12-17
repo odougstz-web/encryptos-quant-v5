@@ -1765,6 +1765,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const oi4hRaw = numScalar(coinObj?.['oi_trend:4h'], null);
   const oiTr4h = oi4hRaw === null ? 0 : oi4hRaw;
   const oiAvailable = oi5Raw !== null || oi4hRaw !== null;
+  const directionalOiTrend = oiAvailable ? resolveDirectionalOiTrend(side, oiEff) : null;
   const lsrRaw = numScalar(coinObj?.['lsr:5m'] ?? coinObj?.lsr, null);
   const lsrAvailable = lsrRaw !== null && Number.isFinite(lsrRaw) && lsrRaw > 0;
   const lsrVal = lsrAvailable ? lsrRaw : 1.25;
