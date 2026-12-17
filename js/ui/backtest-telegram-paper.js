@@ -1,6 +1,6 @@
 /**
  * ENCRYPTOS QUANT v5 — PAPER BOT & BOT TELEGRAM 24/7 (ESCADA 0-4) + MODAL FORENSE DE ENTRADAS REAIS
- * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.4.0)
+ * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.0)
  * Carregado em:    index.html (#view-risk)
  * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.5.0') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.0') {
     return;
   }
 
-  var VERSION = '2.5.0';
+  var VERSION = '2.6.0';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
@@ -1706,6 +1706,61 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  function getExitCaptureStats(trades) {
+    var totals = { count: 0, captureTotal: 0, givebackTotal: 0 };
+    var byStrategy = {
+      E1: { count: 0, captureTotal: 0, givebackTotal: 0 },
+      E2: { count: 0, captureTotal: 0, givebackTotal: 0 },
+      E3: { count: 0, captureTotal: 0, givebackTotal: 0 }
+    };
+
+    (Array.isArray(trades) ? trades : []).forEach(function (trade) {
+      if (!trade || trade.isOpen) return;
+      var mfe = finiteStat(trade.mfePct);
+      var netSpotPct = finiteStat(trade.netPct);
+      if (netSpotPct === null) {
+        var netUsd = finiteStat(trade.netUsd);
+        var notional = finiteStat(trade.notional);
+        var roePct = finiteStat(trade.roePct);
+        var leverage = finiteStat(trade.leverage);
+        if (netUsd !== null && notional !== null && notional > 0) {
+          netSpotPct = (netUsd / notional) * 100;
+        } else if (roePct !== null && leverage !== null && leverage > 0) {
+          netSpotPct = roePct / leverage;
+        }
+      }
+      if (mfe === null || mfe <= 0 || netSpotPct === null) return;
+
+      var capturePct = (netSpotPct / mfe) * 100;
+      var givebackPct = mfe - netSpotPct;
+      totals.count += 1;
+      totals.captureTotal += capturePct;
+      totals.givebackTotal += givebackPct;
+
+      var key = String(trade.strategyKey || '').toUpperCase();
+      if (byStrategy[key]) {
+        byStrategy[key].count += 1;
+        byStrategy[key].captureTotal += capturePct;
+        byStrategy[key].givebackTotal += givebackPct;
+      }
+    });
+
+    Object.keys(byStrategy).forEach(function (key) {
+      var row = byStrategy[key];
+      row.averageCapturePct = row.count ? row.captureTotal / row.count : null;
+      row.averageGivebackPct = row.count ? row.givebackTotal / row.count : null;
+      delete row.captureTotal;
+      delete row.givebackTotal;
+    });
+
+    return {
+      count: totals.count,
+      averageCapturePct: totals.count ? totals.captureTotal / totals.count : null,
+      averageGivebackPct: totals.count ? totals.givebackTotal / totals.count : null,
+      byStrategy: byStrategy
+    };
+  }
+
   function getAccountPerformanceStats() {
     var account = null;
     try {
@@ -1715,6 +1770,7 @@
     } catch (_) {}
     account = account && typeof account === 'object' ? account : {};
     var allClosed = Array.isArray(account.closedTrades) ? account.closedTrades : [];
+    var exitCapture = getExitCaptureStats(allClosed);
     var known = allClosed.filter(function (trade) {
       return trade && finiteStat(trade.netUsd) !== null;
     });
@@ -1772,7 +1828,11 @@
       radarNetClosedUsd: sumNet(radarTrades),
       radarClosedCount: radarTrades.length,
       terminalNetClosedUsd: sumNet(terminalTrades),
-      terminalClosedCount: terminalTrades.length
+      terminalClosedCount: terminalTrades.length,
+      exitCaptureCount: exitCapture.count,
+      averageMfeCapturePct: exitCapture.averageCapturePct,
+      averageMfeGivebackPct: exitCapture.averageGivebackPct,
+      exitCaptureByStrategy: exitCapture.byStrategy
     };
   }
 
@@ -1781,6 +1841,13 @@
     if (number === null) return '—';
     var sign = withSign ? (number > 0 ? '+' : (number < 0 ? '−' : '')) : '';
     return sign + '$' + Math.abs(number).toFixed(2);
+  }
+
+  function formatPerformancePct(value, withSign) {
+    var number = finiteStat(value);
+    if (number === null) return '—';
+    var sign = withSign ? (number > 0 ? '+' : (number < 0 ? '−' : '')) : '';
+    return sign + Math.abs(number).toFixed(1) + '%';
   }
 
   function renderPerformanceDashboardHtml() {
@@ -1809,7 +1876,9 @@
       ['Profit Factor', profitFactor, 'Ganhos líquidos ÷ perdas líquidas', 'sem-neutral'],
       ['Média por gain', formatPerformanceMoney(stats.avgWinUsd, false), stats.wins + ' trade(s) vencedores', 'sem-great'],
       ['Média por loss', formatPerformanceMoney(stats.avgLossUsd, true), stats.losses + ' trade(s) perdedores', 'sem-bad'],
-      ['DD máx. realizado', formatPerformanceMoney(stats.maxDrawdownUsd, true), 'Pico a fundo · histórico com P&L conhecido', 'sem-bad']
+      ['DD máx. realizado', formatPerformanceMoney(stats.maxDrawdownUsd, true), 'Pico a fundo · histórico com P&L conhecido', 'sem-bad'],
+      ['Captura média do MFE', formatPerformancePct(stats.averageMfeCapturePct, true), stats.exitCaptureCount + ' trade(s) · retorno spot líquido ÷ MFE', 'sem-neutral'],
+      ['Devolução média do pico', formatPerformancePct(stats.averageMfeGivebackPct, true), 'MFE − retorno spot líquido · pontos percentuais', 'sem-neutral']
     ];
     var cardsHtml = cards.map(function (card) {
       return '<div class="rounded-xl bg-[#070709] border border-[#22222a] px-3 py-2.5 min-w-0">' +
@@ -1824,6 +1893,12 @@
     var terminal = stats.terminalClosedCount
       ? formatPerformanceMoney(stats.terminalNetClosedUsd, true) + ' (' + stats.terminalClosedCount + ')'
       : '— (0)';
+    var captureByStrategy = ['E1', 'E2', 'E3'].map(function (key) {
+      var row = stats.exitCaptureByStrategy[key];
+      return key + ': ' + (row.count
+        ? formatPerformancePct(row.averageCapturePct, true) + ' (n=' + row.count + ')'
+        : '— (n=0)');
+    }).join(' · ');
 
     return '<section class="rounded-2xl bg-[#0a0a0d] border border-[#282832] p-3 space-y-2.5">' +
       '<div class="flex flex-wrap items-center justify-between gap-2">' +
@@ -1834,6 +1909,9 @@
       '<div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">' + cardsHtml + '</div>' +
       '<div class="text-[9.5px] text-[#8a8a95] border-t border-[#22222a] pt-2">Por origem · <span class="text-[#d4d4d8]">Radar: ' + esc(radar) +
         '</span> · <span class="text-[#d4d4d8]">Terminal: ' + esc(terminal) + '</span></div>' +
+      '<div class="text-[9.5px] text-[#8a8a95]">Captura do MFE por estratégia · <span class="text-[#d4d4d8]">' + esc(captureByStrategy) +
+        '</span></div>' +
+      '<div class="text-[9px] text-[#71717a]">Métrica em retorno spot líquido: Cloud ROE ÷ alavancagem quando necessário; nenhum ROE é convertido em USD.</div>' +
     '</section>';
   }
 
@@ -2132,7 +2210,8 @@
         ? STATE.cloudState.history.slice()
         : [];
     },
-    getAccountPerformanceStats: getAccountPerformanceStats
+    getAccountPerformanceStats: getAccountPerformanceStats,
+    getExitCaptureStats: getExitCaptureStats
   };
 
   root.EncryptosBacktestTelegramPaper = api;
