@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyAndRouteStrategy, resolvePillarAgentVote, resolveA12AgentState } = require('../cloud-worker/telegram-top3-notifier.js');
+const { classifyAndRouteStrategy, resolvePillarAgentVote, resolveA12AgentState, resolveOosApproval } = require('../cloud-worker/telegram-top3-notifier.js');
 
 function baseInput(overrides = {}) {
   return {
@@ -148,4 +148,53 @@ test('A12 passes only when score, OOS and ML gates pass (or root-entry exception
     isRootEntry: true
   });
   assert.equal(root.vote, 'OK');
+});
+
+test('Cloud strategy router applies the shared Desk minimum OI threshold to the root pillar', () => {
+  const route = classifyAndRouteStrategy(baseInput({
+    forcedBucket: 'E1',
+    minOiTrend: 2,
+    oiEff: 1,
+    oi5m: 1,
+    oiTr4h: 1
+  }));
+
+  assert.equal(route.rootPillars[0].ok, false);
+  assert.match(route.rootPillars[0].detail, /OI 5m/);
+});
+
+test('Cloud E2 uses the shared Desk minimum taker ratio instead of a hardcoded threshold', () => {
+  const route = classifyAndRouteStrategy(baseInput({
+    forcedBucket: 'E2',
+    minTakerRatio: 1.25
+  }));
+
+  assert.equal(route.strategyKey, 'E2');
+  assert.match(route.routeVeto, /taker|fluxo/i);
+});
+
+test('Cloud OOS gate honors Desk requireOosPositive while retaining minimum sample size', () => {
+  assert.equal(resolveOosApproval({
+    totalExec: 25,
+    minBacktestTrades: 20,
+    oosNetPct: -2,
+    requireOosPositive: true,
+    isRootEntry: false
+  }), false);
+
+  assert.equal(resolveOosApproval({
+    totalExec: 25,
+    minBacktestTrades: 20,
+    oosNetPct: -2,
+    requireOosPositive: false,
+    isRootEntry: false
+  }), true);
+
+  assert.equal(resolveOosApproval({
+    totalExec: 5,
+    minBacktestTrades: 20,
+    oosNetPct: 10,
+    requireOosPositive: false,
+    isRootEntry: false
+  }), false);
 });
