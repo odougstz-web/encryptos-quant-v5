@@ -1126,6 +1126,14 @@
     } finally {
       STATE.syncing = false;
       renderWidget();
+      if (root && typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+        root.dispatchEvent(new root.CustomEvent('eq5:cloud-paper-history-updated', {
+          detail: {
+            count: Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history.length : 0,
+            syncedAt: Date.now()
+          }
+        }));
+      }
     }
   }
 
@@ -2106,6 +2114,11 @@
     getCloudOpenTrades: getCloudOpenTrades,
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
+    getCloudClosedTrades: function () {
+      return Array.isArray(STATE.cloudState && STATE.cloudState.history)
+        ? STATE.cloudState.history.slice()
+        : [];
+    },
     getAccountPerformanceStats: getAccountPerformanceStats
   };
 
