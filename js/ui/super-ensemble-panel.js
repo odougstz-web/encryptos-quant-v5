@@ -729,7 +729,7 @@
         isBinanceAlpha: alphaInfo.isAlpha, isPerpOnly: Boolean(alphaInfo.isPerpOnly), alphaBadge: alphaInfo.badge,
         lenses: lenses, flipped: flipped,
         subBotId: subBotId, preEngine: bMeta.engineKey, funding: funding,
-        ensembleScore: ensembleScore, asymmetryPotential: asymmetryPotential, rawCoin: c
+        ensembleScore: ensembleScore, asymmetryPotential: asymmetryPotential, rawCoin: c, btcEas: btcObj
       });
     });
 
@@ -983,7 +983,76 @@
     var liq1 = Number((entry + stopDist * 1.70 + entry * ROUNDTRIP_COST).toPrecision(8));
     var target = Number((entry + stopDist * (candidate.isBinanceAlpha || candidate.accum.r1h >= 4 || candidate.accum.r4h >= 3 ? 5.6 : 4.6)).toPrecision(8));
 
-    var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym], corridorRR = null;
+    var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym];
+    var adaptiveRiskPlan = null;
+    var adaptivePlanValid = false;
+    var adaptivePlanRequired = String(riskCfg.leverageMode || 'ADAPTIVE').toUpperCase() !== 'FIXED' && stopMode === 'STRUCTURAL';
+    var adaptivePlanVeto = '';
+    var adaptiveLiq2 = 0;
+    if (adaptivePlanRequired) {
+      var adaptiveRiskApi = root && root.EncryptosAdaptiveRisk;
+      if (!adaptiveRiskApi || typeof adaptiveRiskApi.computePersonalizedTradePlan !== 'function') {
+        adaptivePlanVeto = 'Planejador adaptativo compartilhado indisponível';
+      } else {
+        try {
+          adaptiveRiskPlan = adaptiveRiskApi.computePersonalizedTradePlan({
+            symbol: sym,
+            side: 'LONG',
+            tf: tf,
+            entryPrice: entry,
+            rawStopPrice: structStopBase,
+            atr: atr,
+            candles: candlesTf,
+            feature: fClosed,
+            coinEas: candidate.rawCoin || {},
+            btcEas: candidate.btcEas || {},
+            btcRegime: state.btcRegime,
+            liqSnap: liqSnap,
+            isBinanceAlpha: Boolean(candidate.isBinanceAlpha),
+            isPerpOnly: Boolean(candidate.isPerpOnly),
+            setupBucket: candidate.bucket,
+            subBotId: candidate.subBotId,
+            score: Number(candidate.ensembleScore) || 0,
+            capitalUsd: Number(sharedControl && sharedControl.worker && sharedControl.worker.capitalUsd) || 1000,
+            riskPerTradePct: Number(riskCfg.riskPerTradePct) || 0.5,
+            userMaxLev: Number(riskCfg.maxLeverage || riskCfg.leverage) || 10,
+            beTriggerInput: Number(riskCfg.beTriggerRoePct ?? 8),
+            partialTriggerRoePct: Number(riskCfg.partialTriggerRoePct ?? 20)
+          });
+          var adaptiveEntry = Number(adaptiveRiskPlan && adaptiveRiskPlan.entry);
+          var adaptiveStop = Number(adaptiveRiskPlan && adaptiveRiskPlan.stop);
+          var adaptiveLev = Number(adaptiveRiskPlan && adaptiveRiskPlan.leverage);
+          var adaptiveLiq1 = Number(adaptiveRiskPlan && adaptiveRiskPlan.liq1);
+          var adaptiveTarget = Number(adaptiveRiskPlan && adaptiveRiskPlan.target);
+          adaptiveLiq2 = Number(adaptiveRiskPlan && adaptiveRiskPlan.liq2);
+          adaptivePlanValid = Boolean(
+            adaptiveRiskPlan && adaptiveRiskPlan.feasible === true &&
+            String(adaptiveRiskPlan.symbol || '').toUpperCase() === sym &&
+            String(adaptiveRiskPlan.side || '').toUpperCase() === 'LONG' &&
+            Number.isFinite(adaptiveEntry) && Math.abs(adaptiveEntry - entry) <= Math.max(entry * 0.001, 1e-8) &&
+            Number.isFinite(adaptiveStop) && adaptiveStop > 0 && adaptiveStop < entry &&
+            Number.isFinite(adaptiveLev) && adaptiveLev >= 1 && adaptiveLev <= 50 &&
+            Number.isFinite(adaptiveLiq1) && adaptiveLiq1 > entry &&
+            Number.isFinite(adaptiveTarget) && adaptiveTarget > entry
+          );
+          if (adaptivePlanValid) {
+            if (!Number.isFinite(adaptiveLiq2) || adaptiveLiq2 <= entry) {
+              adaptiveLiq2 = entry + (adaptiveTarget - entry) * 0.62;
+            }
+            stop = adaptiveStop;
+            stopDist = Math.abs(entry - stop);
+            liq1 = adaptiveLiq1;
+            target = adaptiveTarget;
+          } else {
+            adaptivePlanVeto = String(adaptiveRiskPlan && adaptiveRiskPlan.vetoReason || 'Plano adaptativo inválido/inviável');
+          }
+        } catch (adaptiveErr) {
+          adaptivePlanVeto = 'Falha no planejador adaptativo: ' + String(adaptiveErr && adaptiveErr.message || adaptiveErr);
+        }
+      }
+      if (adaptivePlanVeto) candleShieldVeto = candleShieldVeto || adaptivePlanVeto;
+    }
+    var corridorRR = null;
     var macroCache = { '1h': c1h, '4h': c4h, '1d': c1d };
     var macroTfs = Array.from(new Set([layers && layers.macroPrimaryTf || '4h', layers && layers.macroSecondaryTf || '1d', layers && layers.confirmationTf || '1h']));
     var macroMissing = macroTfs.filter(function (t) { return !macroCache[t] || macroCache[t].length < 25; });
@@ -1012,7 +1081,7 @@
       if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
     }
 
-    var readyToEnter = engineDecision.readyToEnter;
+    var readyToEnter = engineDecision.readyToEnter && (!adaptivePlanRequired || adaptivePlanValid);
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
@@ -1048,9 +1117,17 @@
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason,
+      adaptiveRiskPlan: adaptivePlanValid ? adaptiveRiskPlan : null,
+      adaptiveRiskPlanStatus: !adaptivePlanRequired ? 'DESK_OVERRIDE_OR_FIXED' : (adaptivePlanValid ? 'APPLIED' : 'VETO'),
       plan: {
         side: 'LONG', entry: entry, stop: stop, stopPct: Number(((stopDist / entry) * 100).toFixed(2)),
-        bePx: bePx, liq1: liq1, target: target, netRR: netRR, qty: qtyFmt,
+        bePx: bePx, liq1: liq1, liq2: adaptivePlanValid ? adaptiveLiq2 : Number((entry + (target - entry) * 0.62).toPrecision(8)),
+        target: target, netRR: netRR, qty: qtyFmt,
+        leverage: adaptivePlanValid ? adaptiveRiskPlan.leverage : null,
+        leverageReason: adaptivePlanValid ? adaptiveRiskPlan.leverageReason : null,
+        riskTier: adaptivePlanValid ? adaptiveRiskPlan.tier : null,
+        expectedStopRoePct: adaptivePlanValid ? adaptiveRiskPlan.expectedStopRoePct : null,
+        approxLiqPrice: adaptivePlanValid ? adaptiveRiskPlan.approxLiqPrice : null,
         ema46_4h: plan4h ? plan4h.ema46 : null, hasHigherLow4h: Boolean(plan4h && plan4h.hasHigherLow)
       }
     };
@@ -1124,8 +1201,11 @@
     if (risk.leverageMode !== 'FIXED' && Number(p.leverage) > 0) selectedLev = Math.min(selectedLev, Number(p.leverage));
     var orderPayload = {
       symbol: auditedItem.symbol, tf: auditedItem.tf, side: 'LONG', entry: p.entry, stop: p.stop,
-      liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target,
+      liq1: p.liq1, liq2: Number(p.liq2 || (p.entry + (p.target - p.entry) * 0.62)), target: p.target,
       leverage: selectedLev, stopMode: risk.stopMode || 'STRUCTURAL', beTriggerPct: Number(risk.beTriggerRoePct ?? 8),
+      plan: p,
+      adaptiveRiskPlan: auditedItem.adaptiveRiskPlan || null,
+      score: Number(auditedItem.ensembleScore) || 0,
       atrPct: Number(auditedItem.atrPct || 0), maxStopPct: Number(risk.maxStopPct || 3),
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),
       strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.accumLabel + alphaTag + ')',
@@ -1146,7 +1226,7 @@
           rsi15m: auditedItem.rsi15 ?? null, distanceEma29Pct: auditedItem.distEma29Pct ?? null,
           distanceBaseAtr: auditedItem.effDistBaseAtr ?? null, ltbBroken: Boolean(auditedItem.ltbBroken)
         },
-        plan: { entry: p.entry, stop: p.stop, stopPct: p.stopPct ?? null, breakEven: p.bePx ?? null, liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target, netRR: p.netRR ?? null },
+        plan: { entry: p.entry, stop: p.stop, stopPct: p.stopPct ?? null, breakEven: p.bePx ?? null, liq1: p.liq1, liq2: Number(p.liq2 || (p.entry + (p.target - p.entry) * 0.62)), target: p.target, leverage: p.leverage ?? null, leverageReason: p.leverageReason ?? null, riskTier: p.riskTier ?? null, netRR: p.netRR ?? null },
         macro: auditedItem.macro || null
       },
       ts: Date.now()
