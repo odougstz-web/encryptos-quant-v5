@@ -64,7 +64,7 @@ function baseInput(overrides = {}) {
   };
 }
 
-test('Cloud E1 selection is delegated to the shared Paper strategy engine, independent of Top35/753 legacy cutoff', () => {
+test('Cloud E1 strategy selection is delegated to the shared Paper engine after the Paper universe gate', () => {
   const route = classifyAndRouteStrategy(baseInput({ panelRank: 80, hft: { trMin1: 600, tpsRatio: 1.3, maxTl: 1 } }));
   assert.equal(route.strategyKey, 'E1');
   assert.equal(route.approved, true);
@@ -113,46 +113,46 @@ test('forcedBucket remains a test/diagnostic override without reinstating a sepa
   assert.equal(route.approved, true);
 });
 
-test('Cloud shortlist no longer discards Paper-qualified setups solely for rank >35 or trades/min <753', () => {
+test('Cloud shortlist applies the same Top35 and 753 trades/minute gate as Paper/Super Panel', () => {
+  const base = {
+    price: 1,
+    __tpsRatio: 1.3,
+    'oi:5m': 2500000,
+    'oi_trend:5m': 5,
+    'oi_trend:4h': 30,
+    'lsr:5m': 1.05,
+    'lsr_trend:5m': -0.6,
+    'lsr_trend:4h': -30,
+    'exp_btc:5m': 4,
+    'exp_btc:15m': 3,
+    'exp_btc:1h': 2,
+    'exp_btc:4h': 30,
+    'exp_btc:1D': 80,
+    'exp:1m': 1,
+    'exp:5m': 3,
+    'rsi:5m': 50,
+    'price_change:1D': 1,
+    'range_level:5m': 4,
+    'range_level:15m': 2,
+    'range_level:1h': 2,
+    'range_level:4h': 2,
+    'range_level:1D': 1,
+    'trades_second:1m': 10,
+    'trades_second:5m': 5,
+    'trades_second:30m': 2,
+    'trades:1D': 100000,
+    'trades_level:1m': 1
+  };
   const coins = {
-    TESTUSDT: {
-      price: 1,
-      __panelRank: 90,
-      __tpsRatio: 1.3,
-      'oi:5m': 2500000,
-      'oi_trend:5m': 5,
-      'oi_trend:4h': 30,
-      'lsr:5m': 1.05,
-      'lsr_trend:5m': -0.6,
-      'lsr_trend:4h': -30,
-      'exp_btc:5m': 4,
-      'exp_btc:15m': 3,
-      'exp_btc:1h': 2,
-      'exp_btc:4h': 30,
-      'exp_btc:1D': 80,
-      'exp:1m': 1,
-      'exp:5m': 3,
-      'rsi:5m': 50,
-      'price_change:1D': 1,
-      'range_level:5m': 4,
-      'range_level:15m': 2,
-      'range_level:1h': 2,
-      'range_level:4h': 2,
-      'range_level:1D': 1,
-      'trades_minute:1m': 600,
-      'trades_second:1m': 10,
-      'trades_second:5m': 5,
-      'trades_second:30m': 2,
-      'trades:1D': 100000,
-      'trades_level:1m': 1
-    }
+    TESTUSDT: { ...base, __panelRank: 90, 'trades_minute:1m': 600 },
+    GOODUSDT: { ...base, __panelRank: 20, 'trades_minute:1m': 800 }
   };
   const selected = selectBidirectionalShortlistWithDiagnostics(
     coins, [], {}, { onlyBinanceAlpha: false, sideMode: 'LONG_ONLY', engineMaxCandidates: 8 }, {}, new Set()
   );
-  assert.deepEqual(selected.symbols, ['TESTUSDT']);
-  assert.equal(selected.preferredSideBySym.TESTUSDT, 'LONG');
-  assert.equal(selected.skippedDiagnostics.some((x) => x.symbol === 'TESTUSDT' && /Top35|753/.test(x.reason)), false);
+  assert.deepEqual(selected.symbols, ['GOODUSDT']);
+  assert.equal(selected.preferredSideBySym.GOODUSDT, 'LONG');
+  assert.equal(selected.skippedDiagnostics.some((x) => x.symbol === 'TESTUSDT' && /Paper_Top35_ou_753/.test(x.reason)), true);
 });
 
 test('missing Cloud five-pillar evidence is WAIT, never a false green OK', () => {
