@@ -77,17 +77,18 @@
     const order = rawOrder && typeof rawOrder === 'object' ? rawOrder : {};
     const opts = options || {};
     const ts = Date.now();
-    const symbol = String(order.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const sideRaw = String(order.side || 'LONG').toUpperCase();
-    const item = {
+    const strategyLabel = String(order.strategyName || order.strategy?.name || '');
+    const strategyMatch = strategyLabel.match(/\\b(E[1-3])\\b/i);
+    const payload = {
       decisionId: 'PB_DEC_' + ts + '_' + runtime.decisionLog.length,
       signalId: String(order.signalId || order.id || '') || null,
       cycle: Number.isFinite(Number(order.cycleNumber)) ? Number(order.cycleNumber) : null,
       ts,
-      symbol: symbol || null,
-      side: sideRaw === 'SHORT' || sideRaw === 'SELL' ? 'SHORT' : 'LONG',
+      symbol: String(order.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+      side: order.side,
       tf: String(order.tf || '15m'),
-      strategyKey: String(order.strategyKey || order.strategy?.key || order.strategyName || order.strategy?.name || 'UNKNOWN'),
+      strategyKey: String(order.strategyKey || order.strategy?.key || (strategyMatch ? strategyMatch[1].toUpperCase() : 'UNKNOWN')),
+      strategyName: strategyLabel || null,
       sourcePipeline: String(order.sourcePipeline || (String(opts.source || '').includes('Auto-Loop') ? 'RADAR_AUTO_LOOP' : 'LOCAL_PAPERBOT')),
       stage: 'EXECUTION',
       verdict: String(verdict || 'SKIPPED'),
@@ -95,6 +96,9 @@
       manual: Boolean(opts.manual),
       positionId: positionId || null
     };
+    const api = root.EncryptosEngineControl;
+    const item = api && typeof api.createDecisionEvent === 'function'
+      ? api.createDecisionEvent(payload) : payload;
     runtime.decisionLog.unshift(item);
     if (runtime.decisionLog.length > 500) runtime.decisionLog.length = 500;
     saveAll();
