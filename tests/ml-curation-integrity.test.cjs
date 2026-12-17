@@ -60,7 +60,13 @@ test('ML trainer accepts only complete, real-price manual curation records', () 
     { tf: '2m' },
     { status: 'PENDING' },
     { vec16: Array(15).fill(0) },
-    { vec16: Array(16).fill('not-a-number') }
+    { vec16: Array(16).fill('not-a-number') },
+    { vec16: [null, ...Array(15).fill(0.1)] },
+    { vec16: ['', ...Array(15).fill(0.1)] },
+    { tf: undefined },
+    { mfePct: null },
+    { maePct: null },
+    { netPct: null }
   ];
 
   for (const patch of invalid) {
@@ -116,6 +122,10 @@ test('sample rows with zero/missing price or timestamp never enter contrastive t
   assert.equal(trainer.isCleanContrastiveSample({ ...base, entry_price: 0 }, curation), false);
   assert.equal(trainer.isCleanContrastiveSample({ ...base, entry_price: null }, curation), false);
   assert.equal(trainer.isCleanContrastiveSample({ ...base, candle_time: 0 }, curation), false);
+  assert.equal(trainer.isCleanContrastiveSample({ ...base, mfe_pct: null }, curation), false);
+  assert.equal(trainer.isCleanContrastiveSample({ ...base, mae_pct: null }, curation), false);
+  assert.equal(trainer.isCleanContrastiveSample({ ...base, net_pct: null }, curation), false);
+  assert.equal(trainer.isCleanContrastiveSample({ ...base, vec16: [null, ...Array(15).fill(0.1)] }, curation), false);
 });
 
 test('ML never derives pre-entry features from post-entry outcomes for legacy Cloud history', () => {
@@ -179,6 +189,9 @@ test('Cloud history training requires real entry metadata and complete measured 
     { mfePct: undefined },
     { maePct: undefined },
     { netPct: undefined },
+    { netPct: null },
+    { mfePct: null },
+    { maePct: null },
     { roePct: undefined },
     { vec16: undefined }
   ]) {
