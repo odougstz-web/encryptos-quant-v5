@@ -95,4 +95,8 @@ test('Adaptive leverage plan is used with Paper structural, ATR and fixed-percen
   assert.match(paper, /const requestedLev = adaptivePlanValid/);
   assert.match(paper, /let stop = adaptivePlanAppliedToStructure/);
   assert.match(paper, /adaptiveRiskPlanAppliedToStructure: adaptivePlanAppliedToStructure/);
+  assert.match(paper, /Paper keeps its existing exit ladder/);
+  assert.match(paper, /const liq1 = !stopWasOverridden && Number\(rawOrder\?\.liq1\) > 0/);
+  assert.match(paper, /const liq2 = !stopWasOverridden && Number\(rawOrder\?\.liq2\) > 0/);
+  assert.match(paper, /const sz = computeSizing\(entry, stop, lev\)/);
 });
