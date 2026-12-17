@@ -94,7 +94,7 @@
         bucket = 'E1_WAVE_START';
         bucketState = 'TRIGGERED';
       } else if (maxRng >= 3 && oi >= 0.35 &&
-        (eb15 > 0 || eb1h > 0 || lsrSqueeze) && directionalRsi <= 62) {
+        (eb15 > 0 || eb1h > 0 || (side === 'LONG' ? lsr <= 1.25 : lsr >= 1.75)) && directionalRsi <= 62) {
         bucket = 'E1_WAVE_START';
         bucketState = 'ARMING';
         armingHint = 'Absorvendo em ' + String(accum.label || 'MTF') + ' · Aguardar confirmação de fluxo';
