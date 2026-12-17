@@ -65,6 +65,6 @@ test('Telegram Cloud consumes only fresh Super Panel Paper Trade decisions for n
 test('Super Panel publishes the exact audited order and revision to the Cloud queue', () => {
   const panel = read('js/ui/super-ensemble-panel.js');
 
-  assert.match(panel, /orderPayload: orderPayload/);
+  assert.match(panel, /fbJson\('telegram_cloud_config\/paperTradeDecisions\/' \+ paperDecision\.decisionId, 'PUT'/);
   assert.match(panel, /status: 'PENDING'/);
 });
