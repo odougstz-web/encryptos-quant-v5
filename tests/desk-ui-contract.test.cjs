@@ -213,3 +213,18 @@ test('the main terminal no longer loads the independent Auto Scanner Loop', () =
   assert.doesNotMatch(html, /auto-scanner-loop\.js/);
   assert.doesNotMatch(html, /RADAR AUTOMÁTICO EM LOOP/);
 });
+
+
+test('Desk publishes a revision marker and displays per-consumer receipts without changing strategy gates', () => {
+  assert.match(html, /id="configSyncPanel"/);
+  for (const consumer of ['desk','telegramCloud','paperBot','autoLoop','collector']) {
+    assert.match(html, new RegExp('data-config-sync="' + consumer + '"'));
+  }
+  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  assert.match(saveFn, /configRevisionAt/);
+  assert.match(saveFn, /configRevisionSource='desk'/);
+  assert.match(saveFn, /confirmed\.configRevision/);
+  assert.match(html, /engine_config_sync_status/);
+  assert.match(html, /function renderConfigSyncStatus\(\)/);
+  assert.match(html, /não consome telegram_cloud_config/);
+});

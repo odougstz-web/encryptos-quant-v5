@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mergeRuntimeConfig } = require('../cloud-worker/telegram-top3-notifier.js');
+const { mergeRuntimeConfig, buildConfigSyncReceipt } = require('../cloud-worker/telegram-top3-notifier.js');
 
 test('Cloud fails closed when Desk operational authorization is absent', () => {
   const cfg = mergeRuntimeConfig({
@@ -53,4 +53,25 @@ test('Cloud uses the shared Super Panel engine-control snapshot', () => {
   assert.equal(cfg.engineControl.strategy.mlMinProb, 49);
   assert.equal(cfg.engineControl.mtf.entryTf, '5m');
   assert.equal(cfg.engineControl.mtf.macroPrimaryTf, '4h');
+});
+
+
+test('Cloud receipt records the exact source revision and only a safe effective-config summary', () => {
+  const source = {
+    configRevision: 'desk-67890',
+    configRevisionAt: 67890,
+    updatedAt: 67891,
+    paused: false,
+    telegramToken: 'must-not-be-copied',
+    authSecret: 'must-not-be-copied'
+  };
+  const effective = mergeRuntimeConfig(source);
+  const receipt = buildConfigSyncReceipt('telegramCloud', source, 70000, 'APPLIED', 12, effective);
+  assert.equal(receipt.engine, 'telegramCloud');
+  assert.equal(receipt.sourceRevision, 'desk-67890');
+  assert.equal(receipt.status, 'APPLIED');
+  assert.equal(receipt.operationalStateKnown, true);
+  assert.equal(receipt.cycle, 12);
+  assert.equal(JSON.stringify(receipt).includes('must-not-be-copied'), false);
+  assert.equal(buildConfigSyncReceipt('unknown-consumer', source, 70000, 'APPLIED', 12, effective), null);
 });

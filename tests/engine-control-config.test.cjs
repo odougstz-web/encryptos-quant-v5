@@ -198,3 +198,41 @@ test('Cloud Worker controls are normalized into safe ranges', () => {
   assert.equal(cfg.worker.beAtrMult, 2);
   assert.equal(cfg.worker.maxHoldHours, 168);
 });
+
+
+test('Paper Bot sync receipt confirms the exact Desk revision and exposes no Firebase secret', async () => {
+  const previousFetch = global.fetch;
+  const previousCloudSync = global.EncryptosCloudSync;
+  const requests = [];
+  global.EncryptosCloudSync = { getConfig: () => ({
+    dbUrl: 'https://encryptos-cloud-default-rtdb.firebaseio.com',
+    authSecret: 'test-secret-must-not-enter-receipt'
+  }) };
+  global.fetch = async (url, options) => {
+    requests.push({ url, options, body: JSON.parse(options.body) });
+    return { ok: true, status: 200 };
+  };
+  try {
+    const result = await EngineControl.publishSyncAck('paperBot', {
+      configRevision: 'desk-12345',
+      configRevisionAt: 12345,
+      updatedAt: 12345,
+      engineControl: { version: 1, updatedAt: 12345 }
+    }, {
+      consumer: 'test-paper-consumer',
+      operationalConfirmed: true,
+      operationalEnabled: true
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.ack.sourceRevision, 'desk-12345');
+    assert.equal(result.ack.status, 'APPLIED');
+    assert.equal(result.ack.operationalConfirmed, true);
+    assert.equal(requests.length, 1);
+    assert.match(requests[0].url, /engine_config_sync_status\/paperBot\.json/);
+    assert.equal(JSON.stringify(requests[0].body).includes('test-secret-must-not-enter-receipt'), false);
+  } finally {
+    global.fetch = previousFetch;
+    if (previousCloudSync === undefined) delete global.EncryptosCloudSync;
+    else global.EncryptosCloudSync = previousCloudSync;
+  }
+});
