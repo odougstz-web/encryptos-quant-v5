@@ -161,3 +161,19 @@ test('Cloud audit consumes the persisted cooldown map before authorizing an E1/E
   assert.match(source, /else if \(!reentryAllowed\) veto = reentryReason/);
   assert.match(source, /symbolCooldownRemainingSec/);
 });
+
+\ntest('Cloud directional position caps are sourced from shared Desk config', () => {
+  const bounded = mergeRuntimeConfig({
+    paused: false, enabled: true, botActive: true,
+    engineControl: { risk: { maxOpenPositions: 5, maxOpenLong: 2, maxOpenShort: 1 } }
+  });
+  assert.equal(bounded.maxOpenPositions, 5);
+  assert.equal(bounded.maxOpenLong, 2);
+  assert.equal(bounded.maxOpenShort, 1);
+  const unlimited = mergeRuntimeConfig({
+    paused: false, enabled: true, botActive: true,
+    engineControl: { risk: { maxOpenPositions: 0, maxOpenLong: 0, maxOpenShort: 0, allowUnlimitedPaperEntries: true } }
+  });
+  assert.equal(unlimited.maxOpenLong, 0);
+  assert.equal(unlimited.maxOpenShort, 0);
+});
