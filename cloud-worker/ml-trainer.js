@@ -397,6 +397,11 @@ function isCleanContrastiveSample(row, curation) {
   if (NO_SURF_SYMBOLS.has(sym)) return false;
   if (isIdDeleted(curation.deletedIds, row.id)) return false;
 
+  // Do not train on synthetic placeholder prices/timestamps from incomplete forensics.
+  const entryPrice = Number(row.entry_price);
+  const candleTime = Number(row.candle_time);
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(candleTime) || candleTime <= 0) return false;
+
   const mae = Math.abs(Number(row.mae_pct) || 0);
   if (mae > 35) return false;
 
@@ -1006,7 +1011,7 @@ async function main() {
       tf: '15m',
       bucket: h.bkt || null,
       candle_time: Number(h.t0) || 0,
-      entry_price: Number(h.p0) > 0 ? Number(h.p0) : 1,
+      entry_price: Number(h.p0),
       mfe_pct: Number(h.mfe) || 0,
       mae_pct: Math.abs(Number(h.mae) || 0),
       net_pct: Number(((Number(h.rEnd) || 0) - ROUNDTRIP_COST_PCT).toFixed(2)),
@@ -1032,8 +1037,8 @@ async function main() {
         symbol: String(v.symbol).toUpperCase(),
         tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
         bucket: v.bucket || null,
-        candle_time: Number(v.time) || Math.floor((Number(v.savedAt) || Date.now()) / 1000),
-        entry_price: Number(v.entryPrice) > 0 ? Number(v.entryPrice) : 1,
+        candle_time: Number(v.time) || Math.floor(Number(v.savedAt) / 1000) || 0,
+        entry_price: Number(v.entryPrice),
         mfe_pct: mfe,
         mae_pct: Math.abs(Number(v.maePct) || 0),
         net_pct: Number(v.netPct ?? (isTrap ? -2.2 : mfe * 0.65)),
