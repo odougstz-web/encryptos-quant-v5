@@ -80,7 +80,7 @@ const ENV_DEFAULTS = {
   onlyAltsRoot: true,
   onlyBinanceAlpha: String(process.env.TG_ONLY_ALPHA || 'false').toLowerCase() === 'true',
   adaptiveLeverageEnabled: String(process.env.TG_ADAPTIVE_LEV || 'true').toLowerCase() !== 'false',
-  enableExternalRootScanner: String(process.env.TG_EXT_ROOT_SCAN || 'true').toLowerCase() !== 'false',
+  enableExternalRootScanner: false, // Universe is exclusively the Desk/eAssets Top 35.
   riskBudgetRoePct: Number(process.env.TG_RISK_BUDGET_ROE_PCT || 11.0),
   preferredLens: 'multi_strategy_e123',
   maxDistEma29Pct: Number(process.env.TG_MAX_DIST_EMA29_PCT || 4.2),
@@ -289,7 +289,8 @@ function mergeRuntimeConfig(cloudCfg) {
     if (cloudCfg.manualCommand && typeof cloudCfg.manualCommand === 'object') m.manualCommand = cloudCfg.manualCommand;
     if (typeof cloudCfg.onlyBinanceAlpha === 'boolean') m.onlyBinanceAlpha = cloudCfg.onlyBinanceAlpha;
     if (typeof cloudCfg.adaptiveLeverageEnabled === 'boolean') m.adaptiveLeverageEnabled = cloudCfg.adaptiveLeverageEnabled;
-    if (typeof cloudCfg.enableExternalRootScanner === 'boolean') m.enableExternalRootScanner = cloudCfg.enableExternalRootScanner;
+    // External Binance root scanner is intentionally disabled; eAssets Top 35 is the only universe.
+    m.enableExternalRootScanner = false;
   }
 
   // Fail closed: without an explicit Desk operational flag, the worker must not open new entries.
@@ -317,7 +318,7 @@ function mergeRuntimeConfig(cloudCfg) {
   m.onlyAltsRoot = m.onlyAltsRoot !== false;
   m.onlyBinanceAlpha = Boolean(m.onlyBinanceAlpha);
   m.adaptiveLeverageEnabled = m.adaptiveLeverageEnabled !== false;
-  m.enableExternalRootScanner = m.enableExternalRootScanner !== false;
+  m.enableExternalRootScanner = false;
   m.riskBudgetRoePct = clamp(Number(m.riskBudgetRoePct) || 11.0, 6.5, 16.0);
   m.maxDistEma29Pct = clamp(m.maxDistEma29Pct, 1.2, 14.0);
 
@@ -1208,7 +1209,7 @@ function classifyAndRouteStrategy({
     ? (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close > barInfo.boxHigh12)
     : (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close < barInfo.boxLow12);
 
-  const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 750;
+  const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 753;
   const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 1.85);
   const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
   const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
@@ -1245,6 +1246,8 @@ function classifyAndRouteStrategy({
   let isRootEntry = false;
 
   if (strategyKey === 'E1') {
+    if (!f1CopyEligible) routeVeto = 'E1_fora_F1_Copy_top35_ou_753_trades_min';
+    else {
     const nearBase = distBaseAtr <= 1.15 && (
       (isLong ? boxPosFrac <= 0.35 : boxPosFrac >= 0.65) ||
       (boxBreakDetected && boxPosFrac <= 1.20 && boxPosFrac >= 0)
@@ -1260,6 +1263,7 @@ function classifyAndRouteStrategy({
     else {
       approved = true;
       triggerDetail = 'E1 RAIZ · Macro ' + accum.label + ' · Base ' + distBaseAtr + ' ATR · 5 pilares';
+    }
     }
   } else if (strategyKey === 'E2') {
     const rsiOk = isLong ? (rsi5 >= 42 && rsi5 <= 62) : (rsi5 >= 38 && rsi5 <= 58);
@@ -1284,7 +1288,7 @@ function classifyAndRouteStrategy({
       ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 25)
       : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -25);
     const freshBreak = boxBreakDetected || isFreshLtb;
-    const hftConfirmed = Number(hft?.tpsRatio || 0) >= 1.20 || Number(hft?.trMin1 || 0) >= 750;
+    const hftConfirmed = Number(hft?.tpsRatio || 0) >= 1.20 || Number(hft?.trMin1 || 0) >= 753;
     if (!f1CopyEligible) routeVeto = 'E3_fora_F1_Copy_top35_ou_750_trades_min';
     else if (!macroOk || range15h < 3 || range15h > 5) routeVeto = 'E3_sem_nova_caixa_R3_R5_15m_1h';
     else if (!higherLowStruct) routeVeto = 'E3_sem_fundo_mais_alto_confirmado';
@@ -2664,9 +2668,10 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
   tgState.btcRegime = btcRegime;
 
-  const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
+  // Strict universe: only the eAssets standardized Top 35. No Binance side-scanner.
+  const externalRoots = [];
   const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
+    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, []
   );
   const candidates = shortlistPack.symbols;
 
