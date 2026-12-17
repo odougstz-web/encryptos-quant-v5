@@ -702,7 +702,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     const px = numScalar(c?.price, 0) || 0;
     if (px <= 0) continue;
 
-    const oiUsd = numScalar(c?.['oi:5m'], 0) || 0;
+    const oiUsd = numScalar(c?.['oi:5m'] ?? c?.oi, 0) || 0;
     const alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, c);
     if (cfg.onlyBinanceAlpha && !alphaInfo.isAlpha) {
       if ((c.__panelRank || 99) <= 12) skippedDiagnostics.push({
@@ -723,24 +723,29 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     }
     const oiEff = getEffectiveOiTrend(c);
     const oiTr4h = numScalar(c['oi_trend:4h'], 0) || 0;
-    const lsr5 = numScalar(c['lsr:5m'], 1.35) || 1.35;
-    const lsrTr5 = numScalar(c['lsr_trend:5m'], 0) || 0;
+    const lsr5 = numScalar(c['lsr:5m'] != null ? c['lsr:5m'] : c.lsr, 1.35);
+    const lsrTr5 = numScalar(c['lsr_trend:5m'] != null ? c['lsr_trend:5m'] : c.lsr_trend, 0) || 0;
     const lsrTr4h = numScalar(c['lsr_trend:4h'], 0) || 0;
-    const eb5 = numScalar(c['exp_btc:5m'], 0) || 0;
-    const eb15 = numScalar(c['exp_btc:15m'], eb5) || 0;
-    const eb1h = numScalar(c['exp_btc:1h'], eb15) || 0;
-    const eb4h = numScalar(c['exp_btc:4h'], eb1h) || 0;
-    const eb1d = numScalar(c['exp_btc:1D'] ?? c['exp_btc:1d'], eb4h) || 0;
     const exp1 = numScalar(c['exp:1m'], 0) || 0;
-    const exp5 = numScalar(c['exp:5m'] ?? c.exp, exp1) || 0;
-    const exp15 = numScalar(c['exp:15m'], exp5) || 0;
-    const rsi5 = numScalar(c['rsi:5m'] ?? c.rsi, 50) || 50;
-    const chg1d = numScalar(c['price_change:1D'] ?? c.chg1d, 0) || 0;
-    const trades1D = numScalar(c['trades:1D'], 0) || 0;
+    const exp5 = numScalar(c['exp:5m'] != null ? c['exp:5m'] : c.exp, exp1);
     const hasNullExp = Boolean(c.__hasNullExp) ||
       ((c['exp:5m'] === null || c['exp:5m'] === undefined) &&
         (c['exp:1m'] === null || c['exp:1m'] === undefined));
+    let eb5 = numScalar(c['exp_btc:5m'], null);
+    if (!hasNullExp && (eb5 === null || eb5 === 0)) {
+      const btcE5 = numScalar(stdCoins.BTCUSDT?.['exp:5m'], 0) || 0;
+      eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
+    }
+    const eb5Val = eb5 === null ? 0 : eb5;
+    const eb15 = numScalar(c['exp_btc:15m'], eb5Val) || 0;
+    const eb1h = numScalar(c['exp_btc:1h'], eb15) || 0;
+    const eb4h = numScalar(c['exp_btc:4h'], eb1h) || 0;
+    const eb1d = numScalar(c['exp_btc:1D'] ?? c['exp_btc:1d'], 0) || 0;
+    const rsi5 = numScalar(c['rsi:5m'] != null ? c['rsi:5m'] : c.rsi, 50);
+    const chg1d = numScalar(c['price_change:1D'] != null ? c['price_change:1D'] : c.price_change_24h, 0);
+    const trades1D = numScalar(c['trades:1D'], 0) || 0;
     const accum = extractMtfAccumulation(c);
+
 
     const scRec = secondChanceMap?.[sym];
     const hasSecondChance = Boolean(scRec && (nowSec - Number(scRec.exitedAtSec || 0)) <= 5400);
@@ -759,8 +764,8 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     const rsi15 = numScalar(c['rsi:15m'], rsi5);
     const common = {
       hasNullExp, oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h,
-      eb5, eb15, eb1h, eb4h, eb1d, exp5, exp1,
-      chg1d, trades1D, rsi5, accum, hft, session: {}
+      eb5: eb5Val, eb15, eb1h, eb4h, eb1d, exp5, exp1,
+      chg1d, trades1D, rsi5, accum, hft, session: c.__session || {}
     };
     const longDecision = cfg.sideMode !== 'SHORT_ONLY'
       ? SharedE123Decision.classifyBucket({ ...common, side: 'LONG' }) : null;
@@ -773,7 +778,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       const sign = decision.side === 'SHORT' ? -1 : 1;
       const directionalOi = oiEff * sign;
       const directionalOi4h = oiTr4h * sign;
-      const directionalEb5 = eb5 * sign;
+      const directionalEb5 = eb5Val * sign;
       const directionalEb1h = eb1h * sign;
       const directionalEb4h = eb4h * sign;
       const directionalRsi = decision.side === 'SHORT' ? 100 - rsi5 : rsi5;
