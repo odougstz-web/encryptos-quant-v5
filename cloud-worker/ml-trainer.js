@@ -781,6 +781,13 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win', vectorKey = '
   };
 }
 
+function isOosHeadUsable(head, testCount, minimumTest = 6) {
+  return Boolean(head) &&
+    Number(testCount) >= minimumTest &&
+    Number(head.oosAccuracyPct) >= 52 &&
+    Number(head.lossAfter) <= Number(head.lossBefore) + 0.025;
+}
+
 function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
   const out = {};
 
@@ -813,6 +820,23 @@ function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
 
     const { trainSet, testSet } = splitDatasetWithTemporalEmbargo(balanced);
     const head = trainLogisticHead(trainSet, testSet, 'y_win');
+    if (!isOosHeadUsable(head, testSet.length)) {
+      out[stratKey] = {
+        id: meta.id,
+        label: meta.label,
+        isDedicated: false,
+        totalSamples: balanced.length,
+        posSamples: posFinal,
+        negSamples: negFinal,
+        trainCount: trainSet.length,
+        oosTestCount: testSet.length,
+        oosRejected: true,
+        winModel: fallbackGlobalHead,
+        topDrivers: [],
+        topTraps: []
+      };
+      continue;
+    }
     const ranked = FEATURE_NAMES
       .map((name, idx) => ({ idx, name, weightWin: head.weights[idx] }))
       .sort((a, b) => b.weightWin - a.weightWin);
@@ -860,10 +884,11 @@ function trainAgentVoteModels(agentRows) {
   let global = null;
   if (balanced.length >= 40 && positive >= 12 && negative >= 12) {
     const split = splitDatasetWithTemporalEmbargo(balanced);
+    const head = trainLogisticHead(split.trainSet, split.testSet, 'y_win', 'agentVector', 24);
     global = {
-      ...trainLogisticHead(split.trainSet, split.testSet, 'y_win', 'agentVector', 24),
+      ...head,
       sampleCount: balanced.length,
-      isActive: true,
+      isActive: isOosHeadUsable(head, split.testSet.length, 8),
       source: 'CLOSED_TRADE_A12_AUDIT'
     };
   }
@@ -873,22 +898,29 @@ function trainAgentVoteModels(agentRows) {
     const ownRows = balanceAgentRows(rows.filter((s) => s.strategyKey === strategyKey), 2.2);
     const ownPos = ownRows.filter((s) => s.y_win === 1).length;
     const ownNeg = ownRows.length - ownPos;
-    const dedicated = ownRows.length >= 40 && ownPos >= 12 && ownNeg >= 12;
+    const sampleQualified = ownRows.length >= 40 && ownPos >= 12 && ownNeg >= 12;
+    let isDedicated = false;
     let winModel = global;
     let trainCount = 0, oosTestCount = 0;
-    if (dedicated) {
+
+    if (sampleQualified) {
       const split = splitDatasetWithTemporalEmbargo(ownRows);
-      winModel = {
-        ...trainLogisticHead(split.trainSet, split.testSet, 'y_win', 'agentVector', 24),
-        sampleCount: ownRows.length,
-        isActive: true,
-        source: 'STRATEGY_A12_AUDIT'
-      };
+      const head = trainLogisticHead(split.trainSet, split.testSet, 'y_win', 'agentVector', 24);
       trainCount = split.trainSet.length;
       oosTestCount = split.testSet.length;
+      if (isOosHeadUsable(head, split.testSet.length, 8)) {
+        isDedicated = true;
+        winModel = {
+          ...head,
+          sampleCount: ownRows.length,
+          isActive: true,
+          source: 'STRATEGY_A12_AUDIT'
+        };
+      }
     }
+
     byStrategy[strategyKey] = {
-      isDedicated: dedicated,
+      isDedicated,
       sampleCount: ownRows.length,
       posSamples: ownPos,
       negSamples: ownNeg,
@@ -904,7 +936,8 @@ function trainAgentVoteModels(agentRows) {
     sampleCount: rows.length,
     balancedSampleCount: balanced.length,
     strategyCounts,
-    minSamples: 40
+    minSamples: 40,
+    minOosTestSamples: 8
   };
 }
 
@@ -1294,7 +1327,7 @@ async function main() {
       sampleCount: agentModels.sampleCount,
       balancedSampleCount: agentModels.balancedSampleCount,
       minSamples: agentModels.minSamples,
-      active: Boolean(agentModels.global),
+      active: Boolean(agentModels.global?.isActive || Object.values(agentModels.byStrategy).some((m) => m.isDedicated)),
       strategyCounts: agentModels.strategyCounts
     },
     topDrivers: featureImportance.slice(0, 5),
@@ -1368,6 +1401,6 @@ module.exports = {
   trainLogisticHead,
   trainStrategySpecialists,
   trainAgentVoteModels,
-  trainLogisticHead,
+  isOosHeadUsable,
   main
 };
