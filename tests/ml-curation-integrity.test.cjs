@@ -193,6 +193,46 @@ test('ML never derives pre-entry features from post-entry outcomes for legacy Cl
   );
 });
 
+test('legacy neural vault rows without measured net or entry metadata are rejected', () => {
+  const base = {
+    id: 'INITUSDT_15m_1000',
+    symbol: 'INITUSDT',
+    tf: '15m',
+    time: 1000,
+    entryPrice: 0.15,
+    mfePct: 12.5,
+    maePct: 0.8,
+    netPct: 8.2,
+    outcome: 'WIN',
+    kind: 'STRATEGY_TRADE',
+    vec16: Array(16).fill(0.25)
+  };
+
+  const row = trainer.buildNeuralVaultTrainingRow(base, 'vault-key', {});
+  assert.ok(row);
+  assert.equal(row.net_pct, 8.2);
+  assert.equal(row.candle_time, 1000);
+  assert.equal(row.tf, '15m');
+
+  for (const patch of [
+    { netPct: undefined },
+    { netPct: null },
+    { netPct: 'not-measured' },
+    { time: undefined, savedAt: Date.now() },
+    { tf: undefined },
+    { tf: '2m' },
+    { entryPrice: 0 },
+    { mfePct: undefined },
+    { maePct: undefined }
+  ]) {
+    assert.equal(
+      trainer.buildNeuralVaultTrainingRow({ ...base, ...patch }, 'vault-key', {}),
+      null,
+      'vault row with synthetic/missing field must be rejected: ' + Object.keys(patch).join(',')
+    );
+  }
+});
+
 test('Cloud history training requires real entry metadata and complete measured outcomes', () => {
   const base = {
     id: 'TG-SUIUSDT-1000',
