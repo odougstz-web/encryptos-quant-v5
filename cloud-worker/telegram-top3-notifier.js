@@ -2936,7 +2936,7 @@ function readAuthorizedPaperTradeDecisions(node, cfg) {
         })
       : { ok: false, reason: 'configuração autoritativa do Super Painel ainda não sincronizada' };
     if (!check.ok || !payload || !payload.entry || !payload.stop || !payload.target) {
-      fbReq(`papertrade_decisions/${key}`, 'PATCH', {
+      fbReq(`papertrade_decisions/pending/${key}`, 'DELETE', null);
         status: Number(row.expiresAt || decision?.expiresAt || 0) <= now ? 'EXPIRED' : 'REJECTED',
         rejectionReason: check.reason || 'plano de entrada incompleto',
         processedAt: now
@@ -3016,7 +3016,7 @@ async function runCloudAlertCycle() {
     getLiveBrain16dCached(),
     getC3SetCached(),
     fbReq('learned_profiles', 'GET'),
-    fbReq('papertrade_decisions', 'GET')
+    fbReq('papertrade_decisions/pending', 'GET')
   ]);
 
   const cfg = mergeRuntimeConfig(cloudCfg);
@@ -3105,7 +3105,7 @@ async function runCloudAlertCycle() {
     if (!cloudDecision) continue;
     const sigFromPaperTrade = buildPaperTradeCloudSignal(cloudDecision, cfg);
     if (!sigFromPaperTrade) {
-      await fbReq(`papertrade_decisions/${cloudDecision.key}`, 'PATCH', {
+      await fbReq(`papertrade_decisions/pending/${cloudDecision.key}`, 'DELETE', null);
         status: 'REJECTED', rejectionReason: 'plano Paper Trade inválido', processedAt: Date.now()
       });
       continue;
@@ -3473,7 +3473,7 @@ async function runCloudAlertCycle() {
   }
   // Acknowledge only after the Cloud position ledger has been persisted.
   for (const item of consumedPaperDecisionKeys) {
-    await fbReq(`papertrade_decisions/${item.key}`, 'PATCH', {
+    await fbReq(`papertrade_decisions/pending/${item.key}`, 'DELETE', null);
       status: 'CONSUMED', consumedBy: 'telegramCloud', consumedAt: Date.now(), signalId: item.signalId
     });
   }
