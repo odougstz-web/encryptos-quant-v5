@@ -202,24 +202,43 @@
     return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
   }
 
+  // Every dashboard read/write is bounded so one stalled Firebase request cannot freeze
+  // the entire Cloud + Paper panel or leave STATE.syncing locked forever.
+  var CLOUD_SYNC_REQUEST_TIMEOUT_MS = 12000;
+
   async function fbReq(pathName, method, bodyObj) {
     if (typeof fetch !== 'function') return null;
     var c = getConn();
     var authQ = c.fbSec ? ('?auth=' + encodeURIComponent(c.fbSec)) : '';
     var m = method || 'GET';
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timeoutId = null;
     try {
       var opts = { method: m, cache: 'no-store', headers: { Accept: 'application/json' } };
+      if (controller) opts.signal = controller.signal;
       if (bodyObj !== undefined && m !== 'GET') {
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(bodyObj);
       }
-      var r = await fetch(c.fbUrl + '/encryptos_v5/' + String(pathName || '').replace(/^\/+/, '') + '.json' + authQ, opts);
-      return r.ok ? await r.json() : null;
+      var request = (async function () {
+        var r = await fetch(c.fbUrl + '/encryptos_v5/' + String(pathName || '').replace(/^\\/+/, '') + '.json' + authQ, opts);
+        return r.ok ? await r.json() : null;
+      })();
+      var timeout = new Promise(function (_, reject) {
+        timeoutId = setTimeout(function () {
+          if (controller) {
+            try { controller.abort(); } catch (_) {}
+          }
+          reject(new Error('Firebase request timeout after ' + CLOUD_SYNC_REQUEST_TIMEOUT_MS + 'ms'));
+        }, CLOUD_SYNC_REQUEST_TIMEOUT_MS);
+      });
+      return await Promise.race([request, timeout]);
     } catch (_) {
       return null;
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
     }
   }
-
   function sbHeaders(key, extra) {
     var h = Object.assign({ apikey: key }, extra || {});
     if (key && key.indexOf('eyJ') === 0) h.Authorization = 'Bearer ' + key;
