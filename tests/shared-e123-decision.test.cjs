@@ -210,3 +210,40 @@ test('shared G1-G8 assignment matches Paper priority order', () => {
   assert.equal(Decision.assignSubBot({ ...base, side: 'SHORT', trapType: 'LONG_TRAP' }), 'G8');
   assert.equal(Decision.assignSubBot({ ...base, side: 'SHORT', trapType: 'SHORT_TRAP' }), 'G4');
 });
+  
+test('shared normalizer aligns MTF, OI, HFT, EXP fallback and session context', () => {
+  const context = Decision.normalizeCoinContext({
+    __hasNullExp: false,
+    'oi_trend:5m': 0, 'oi_trend:4h': 20, 'lsr:5m': 1.2,
+    'exp:1m': 1, 'exp:5m': 3, 'exp_btc:5m': 0,
+    'range_level:1m': 4, 'range_level:5m': 2,
+    'range_level:30m': 3, 'range_level:15m': 1,
+    'range_level:1h': 2, 'range_level:4h': 1, 'range_level:1D': 4,
+    'trades_minute:1m': 300, 'trades_minute:5m': 240, 'trades_minute:30m': 120,
+    'trades:1D': 2500000, 'trades_second:1m': 5, 'trades_second:5m': 4,
+    'trades_second:30m': 2, '__tpsRatio': 1.1, 'trades_level:1h': 1,
+    'rsi:1m': 50, 'price_change:1D': 2, '__session': { hEb: 3, pkEb: 4 }
+  }, { 'exp:5m': 1 });
+  assert.equal(context.oiEff, 4.4);
+  assert.equal(context.accum.r5, 4);
+  assert.equal(context.accum.r15, 3);
+  assert.equal(context.accum.r4h, 4);
+  assert.equal(context.accum.hasHtfAccum, true);
+  assert.equal(context.hft.trades1D, 2500000);
+  assert.equal(context.session.hEb, 3);
+  assert.equal(context.eb5, 2);
+  assert.equal(context.rsi5, 50);
+});
+
+test('shared E1 absorption-arm classification uses the normalized Paper context', () => {
+  const context = Decision.normalizeCoinContext({
+    'oi_trend:5m': 0.5, 'lsr:5m': 1.2,
+    'exp:1m': 0, 'exp:5m': 0, 'exp_btc:5m': 0,
+    'range_level:5m': 4, 'trades_minute:1m': 900,
+    'trades_second:1m': 15, 'trades_second:5m': 15, 'trades_second:30m': 10,
+    'rsi:1m': 50
+  });
+  const result = Decision.classifyBucket({ ...context, side: 'LONG' });
+  assert.equal(result.bucket, 'E1_WAVE_START');
+  assert.equal(result.bucketState, 'ARMING');
+});
