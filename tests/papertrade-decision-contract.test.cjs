@@ -52,8 +52,19 @@ test('Super Panel stamps the decision contract and Paper Bot validates it before
   assert.ok(html.indexOf('papertrade-decision-contract.js') < html.indexOf('paperbot-telegram-live.js'));
 });
 
-test('Paper Trade decision contract is explicit and does not alter Cloud worker audit behavior in phase one', () => {
+test('Telegram Cloud consumes only fresh Super Panel Paper Trade decisions for new entries', () => {
   const cloud = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(cloud, /async function auditCandidateFull\(/);
-  assert.match(cloud, /const res = await auditCandidateFull\(/);
+  assert.match(cloud, /PaperTradeDecisionContract\.validateApproval/);
+  assert.match(cloud, /fbReq\('papertrade_decisions', 'GET'\)/);
+  assert.match(cloud, /status: 'CONSUMED'/);
+  assert.match(cloud, /sourcePipeline: 'SUPER_PANEL_PAPER_TRADE'/);
+  assert.doesNotMatch(cloud, /const res = await auditCandidateFull\(/);
+  assert.match(cloud, /processedPaperDecisionIds/);
+});
+
+test('Super Panel publishes the exact audited order and revision to the Cloud queue', () => {
+  const panel = read('js/ui/super-ensemble-panel.js');
+  assert.match(panel, /fbJson\('papertrade_decisions\/' \+ paperDecision\.decisionId, 'PUT'/);
+  assert.match(panel, /orderPayload: orderPayload/);
+  assert.match(panel, /status: 'PENDING'/);
 });
