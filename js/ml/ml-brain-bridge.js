@@ -324,6 +324,10 @@
     btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.mlOosWinRatePct ?? b.winModel?.oosAccuracyPct ?? '--'}%` : '🧠 ML Off';
   }
 
+  if (typeof root.addEventListener === 'function') {
+    root.addEventListener('eq:cloud-config-updated', () => { pullBrainFromCloud(); });
+  }
+
   function boot() {
     hookEngine();
     updateHeaderBadge();
