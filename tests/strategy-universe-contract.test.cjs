@@ -12,9 +12,9 @@ const workflow = fs.readFileSync(path.join(root, '.github/workflows/cloud-collec
 
 test('Cloud strategy universe is only the eAssets Top 35; external Binance root scan is not invoked', () => {
   assert.match(collector, /const RAW_COIN_LIMIT = '35'/);
-  assert.match(worker, /m\.enableExternalRootScanner = false/);
-  assert.match(worker, /const externalRoots = \[\]/);
-  assert.doesNotMatch(worker, /await fetchExternalFuturesRootCandidates\(/);
+  assert.doesNotMatch(worker, /fetchExternalFuturesRootCandidates/);
+  assert.doesNotMatch(worker, /enableExternalRootScanner/);
+  assert.doesNotMatch(worker, /externalRoots/);
 });
 
 test('E1, E2 and E3 share the exact Top 35 plus 753 trades/min eligibility gate', () => {
