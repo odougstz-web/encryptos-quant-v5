@@ -80,6 +80,11 @@ const sigmoid = (z) => 1 / (1 + Math.exp(-Math.max(-14, Math.min(14, z))));
 const dot = (w, x, b = 0) => x.reduce((s, v, i) => s + (Number(v) || 0) * (w[i] || 0), b);
 const isValidVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => Number.isFinite(Number(x)));
 
+// Training features must be captured before entry; never synthesize them from a closed-trade label.
+function resolveEntryVec16(sample) {
+  return isValidVec16(sample?.vec16) ? sample.vec16.map((value) => Number(value)) : null;
+}
+
 function log(tag, msg) {
   console.log(`[${new Date().toISOString().slice(11, 19)}] [${tag}] ${msg}`);
 }
@@ -420,30 +425,6 @@ function isCleanContrastiveSample(row, curation) {
     !isFalsePositiveTrapRow(row) &&
     (lbl === 'TRAP_LOSS' || lbl === 'LOSS_TRAP' || mae >= 2.0 || net <= -1.25);
   return isCleanWin || isCleanTrap;
-}
-
-function vec8ToCanonicalVec16(vec8, isWin, isMega) {
-  if (!Array.isArray(vec8) || vec8.length < 6) return null;
-  const [fOi, fLsr, fRng, fTps, fBtc, fRsi] = vec8.map((x) => clamp(Number(x), -1, 1));
-  const dirBias = isMega ? 0.45 : (isWin ? 0.25 : -0.30);
-  return [
-    fOi,
-    fLsr,
-    fRng,
-    fTps,
-    clamp(fOi * 0.7 + dirBias * 0.3),
-    fBtc,
-    clamp(fRng * 0.6 + dirBias * 0.4),
-    clamp(fRng * 0.5 + fTps * 0.4),
-    clamp(dirBias + 0.25),
-    clamp(fRsi * 0.8),
-    clamp(fBtc * 0.85),
-    fRsi,
-    0.65,
-    clamp(dirBias + 0.3),
-    clamp(fTps * 0.85),
-    clamp(fBtc * 0.6)
-  ];
 }
 
 /* =========================================================================
@@ -1061,8 +1042,8 @@ async function main() {
     if (Math.abs(roe) < 5.0 && mfe < curation.minCleanMfePct) continue;
     const isWin = roe >= 5.0;
     const isMega = isWin && (mfe >= 16 || roe >= 120);
-    const v16 = isValidVec16(t.vec16) ? t.vec16 : vec8ToCanonicalVec16(t.vec8, isWin, isMega);
-    if (!isValidVec16(v16)) continue;
+    const v16 = resolveEntryVec16(t);
+    if (!v16) continue;
     const row = {
       id,
       symbol: String(t.symbol).toUpperCase(),
@@ -1271,6 +1252,7 @@ module.exports = {
   parseCurationConfig,
   isValidCuratedApproval,
   isCleanContrastiveSample,
+  resolveEntryVec16,
   mineCausalSamplesForTf,
   rebalanceContrastiveDataset,
   splitDatasetWithTemporalEmbargo,
