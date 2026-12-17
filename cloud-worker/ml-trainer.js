@@ -394,7 +394,8 @@ function isValidCuratedApproval(sample) {
   const status = String(sample.status || '').toUpperCase();
   const tf = String(sample.tf || '').toLowerCase();
   const entryPrice = Number(sample.entryPrice);
-  const timeRaw = isNumericValue(sample.timeSec) ? sample.timeSec : sample.savedAt;
+  // Only the original entry timestamp is valid; savedAt is a curation/persistence timestamp.
+  const timeRaw = sample.timeSec;
   const timeSec = Number(timeRaw);
   const mfe = Number(sample.mfePct);
   const mae = Number(sample.maePct);
@@ -422,6 +423,82 @@ function isIdDeleted(deletedMap, rawId) {
   const s = String(rawId);
   const stripped = s.replace(/^TOP3_/, '');
   return Boolean(deletedMap[s] || deletedMap[stripped] || deletedMap[`TOP3_${stripped}`]);
+}
+
+function buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
+  if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) return null;
+  const id = String(v.id || vaultKey || '');
+  const tf = String(v.tf || '').toLowerCase();
+  const candleTime = Number(v.time);
+  const entryPrice = Number(v.entryPrice);
+  const mfe = Number(v.mfePct);
+  const mae = Number(v.maePct);
+  const realizedNet = Number(v.realizedNetPct);
+  const realizedTradeId = String(v.realizedTradeId || '').trim();
+  const resultProvenance = String(v.resultProvenance || '').toUpperCase();
+
+  // Forensic Pattern Vault rows are not executed trades: their netPct may be
+  // derived from MFE/MAE. Admit only an independently traceable realized ledger result.
+  if (
+    !id || isIdDeleted(deletedIds, id) ||
+    resultProvenance !== 'REALIZED_TRADE_LEDGER' || !realizedTradeId ||
+    !VALID_SQL_TFS.has(tf) ||
+    !Number.isFinite(candleTime) || candleTime <= 0 ||
+    !Number.isFinite(entryPrice) || entryPrice <= 0 ||
+    !isNumericValue(v.mfePct) || !Number.isFinite(mfe) || mfe < 0 ||
+    !isNumericValue(v.maePct) || !Number.isFinite(mae) || mae < 0 ||
+    !isNumericValue(v.realizedNetPct) || !Number.isFinite(realizedNet)
+  ) return null;
+
+  // Financial win/loss is determined by realized net, not a forensic label/type.
+  const isTrap = realizedNet <= 0;
+  const isMega = !isTrap && (v.kind === 'MEGA_ROOT' || mfe >= 18);
+  return {
+    id,
+    symbol: String(v.symbol).toUpperCase(),
+    tf,
+    bucket: v.bucket || null,
+    candle_time: candleTime,
+    entry_price: entryPrice,
+    mfe_pct: mfe,
+    mae_pct: Math.abs(mae),
+    net_pct: realizedNet,
+    y_win: isTrap ? 0 : 1,
+    y_mega: isMega ? 1 : 0,
+    label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
+    sampleWeight: isTrap ? 2.0 : (v.isGold ? 2.0 : 1.4),
+    vec16: v.vec16
+  };
+}
+
+function collectRejectedNeuralVaultIds(neuralVault, deletedIds = {}) {
+  const rejectedIds = new Set();
+  if (!neuralVault || typeof neuralVault !== 'object') return rejectedIds;
+  for (const [vaultKey, record] of Object.entries(neuralVault)) {
+    const id = String(record?.id || vaultKey || '').trim();
+    if (!id) continue;
+    if (!buildNeuralVaultTrainingRow(record, vaultKey, deletedIds)) rejectedIds.add(id);
+  }
+  return rejectedIds;
+}
+
+function isRejectedPersistedNeuralVaultCopy(row, rejectedIds) {
+  return Boolean(row && rejectedIds instanceof Set && rejectedIds.has(String(row.id || '').trim()));
+}
+
+function collectRejectedCuratedApprovalIds(approvedById) {
+  const rejectedIds = new Set();
+  if (!approvedById || typeof approvedById !== 'object') return rejectedIds;
+  for (const [approvalKey, approval] of Object.entries(approvedById)) {
+    const id = String(approval?.id || approvalKey || '').trim();
+    if (!id) continue;
+    if (!isValidCuratedApproval(approval)) rejectedIds.add(id);
+  }
+  return rejectedIds;
+}
+
+function isRejectedPersistedCuratedCopy(row, rejectedIds) {
+  return Boolean(row && rejectedIds instanceof Set && rejectedIds.has(String(row.id || '').trim()));
 }
 
 function minCleanMfeForTf(tf, base15mMfe = 2.5) {
@@ -1007,6 +1084,10 @@ async function main() {
   }
 
   const realCloudSamples = [];
+  // Quarantine persisted copies of any raw Neural Vault row rejected by provenance gates.
+  // Otherwise an old synthetic ml_samples/compact copy could survive the raw-row rejection.
+  const rejectedNeuralVaultIds = collectRejectedNeuralVaultIds(neuralVault, curation.deletedIds);
+  const rejectedCuratedApprovalIds = collectRejectedCuratedApprovalIds(curation.approvedById);
 
   for (const ap of validApprovedEntries) {
     if (!isValidCuratedApproval(ap) || isIdDeleted(curation.deletedIds, ap.id)) continue;
@@ -1015,13 +1096,13 @@ async function main() {
     realCloudSamples.push({
       id: String(ap.id),
       symbol: String(ap.symbol || '').toUpperCase(),
-      tf: VALID_SQL_TFS.has(String(ap.tf || '').toLowerCase()) ? String(ap.tf).toLowerCase() : '15m',
+      tf: String(ap.tf).toLowerCase(),
       bucket: ap.bucket || null,
-      candle_time: Number(ap.timeSec) || Math.floor((Number(ap.savedAt) || Date.now()) / 1000),
-      entry_price: Number(ap.entryPrice) > 0 ? Number(ap.entryPrice) : 1,
-      mfe_pct: Number(ap.mfePct) || 0,
-      mae_pct: Math.abs(Number(ap.maePct) || 0),
-      net_pct: Number(ap.netPct) || 0,
+      candle_time: Number(ap.timeSec),
+      entry_price: Number(ap.entryPrice),
+      mfe_pct: Number(ap.mfePct),
+      mae_pct: Math.abs(Number(ap.maePct)),
+      net_pct: Number(ap.netPct),
       y_win: isTrap ? 0 : 1,
       y_mega: isMega ? 1 : 0,
       label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
@@ -1057,29 +1138,8 @@ async function main() {
 
   if (neuralVault && typeof neuralVault === 'object') {
     for (const [vk, v] of Object.entries(neuralVault)) {
-      if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) continue;
-      const id = String(v.id || vk);
-      if (isIdDeleted(curation.deletedIds, id)) continue;
-      const isTrap = v.outcome === 'LOSS' || v.kind === 'TRAP_STOP';
-      const mfe = Number(v.mfePct) || 0;
-      const isMega = !isTrap && (v.kind === 'MEGA_ROOT' || mfe >= 18);
-      const row = {
-        id,
-        symbol: String(v.symbol).toUpperCase(),
-        tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
-        bucket: v.bucket || null,
-        candle_time: Number(v.time) || Math.floor(Number(v.savedAt) / 1000) || 0,
-        entry_price: Number(v.entryPrice),
-        mfe_pct: mfe,
-        mae_pct: Math.abs(Number(v.maePct) || 0),
-        net_pct: Number(v.netPct ?? (isTrap ? -2.2 : mfe * 0.65)),
-        y_win: isTrap ? 0 : 1,
-        y_mega: isMega ? 1 : 0,
-        label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
-        sampleWeight: isTrap ? 2.0 : (v.isGold ? 2.0 : 1.4),
-        vec16: v.vec16
-      };
-      if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
+      const row = buildNeuralVaultTrainingRow(v, vk, curation.deletedIds);
+      if (row && isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
     }
   }
 
@@ -1141,8 +1201,18 @@ async function main() {
   const byId = new Map();
   let purgedFalseTraps = 0;
   let purgedUnverifiedCloudRows = 0;
+  let purgedUnverifiedNeuralVaultRows = 0;
+  let purgedUnverifiedCuratedRows = 0;
 
   const ingestCandidate = (row, defaultWeight = 1.0, source = 'persisted') => {
+    if (source === 'persisted' && isRejectedPersistedNeuralVaultCopy(row, rejectedNeuralVaultIds)) {
+      purgedUnverifiedNeuralVaultRows++;
+      return;
+    }
+    if (source === 'persisted' && isRejectedPersistedCuratedCopy(row, rejectedCuratedApprovalIds)) {
+      purgedUnverifiedCuratedRows++;
+      return;
+    }
     // Old TG_* rows may contain Vec16 values synthesized from their final outcome.
     // Rebuild them only from raw Cloud history after entry-time provenance checks.
     if (source === 'persisted' && isCloudWorkerHistoryId(row?.id)) {
@@ -1178,6 +1248,12 @@ async function main() {
   }
   if (purgedUnverifiedCloudRows > 0) {
     log('ML-PURGE', `🧹 ${purgedUnverifiedCloudRows} amostra(s) Cloud persistidas sem proveniência de Vec16 de entrada ignorada(s) e aguardando reconstrução do histórico bruto!`);
+  }
+  if (purgedUnverifiedNeuralVaultRows > 0) {
+    log('ML-PURGE', `🧹 ${purgedUnverifiedNeuralVaultRows} cópia(s) persistida(s) de Neural Vault sem proveniência de ledger ignorada(s); histórico preservado.`);
+  }
+  if (purgedUnverifiedCuratedRows > 0) {
+    log('ML-PURGE', `🧹 ${purgedUnverifiedCuratedRows} cópia(s) persistida(s) de curadoria manual inválida ignorada(s); histórico preservado.`);
   }
 
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
@@ -1312,6 +1388,11 @@ module.exports = {
   parseCurationConfig,
   isValidCuratedApproval,
   isCleanContrastiveSample,
+  buildNeuralVaultTrainingRow,
+  collectRejectedNeuralVaultIds,
+  isRejectedPersistedNeuralVaultCopy,
+  collectRejectedCuratedApprovalIds,
+  isRejectedPersistedCuratedCopy,
   resolveEntryVec16,
   resolveCloudHistoryTrainingInputs,
   mineCausalSamplesForTf,

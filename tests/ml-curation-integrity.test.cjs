@@ -54,6 +54,7 @@ test('ML trainer accepts only complete, real-price manual curation records', () 
     { entryPrice: NaN },
     { timeSec: 0 },
     { timeSec: undefined, savedAt: undefined },
+    { timeSec: undefined, savedAt: Date.now() },
     { mfePct: undefined },
     { maePct: -0.1 },
     { netPct: undefined },
@@ -191,6 +192,198 @@ test('ML never derives pre-entry features from post-entry outcomes for legacy Cl
     null,
     'invalid Vec16 must not fall back to outcome-derived synthetic features'
   );
+});
+
+test('Neural Vault training requires independently traceable realized ledger outcomes', () => {
+  const base = {
+    id: 'INITUSDT_15m_1000',
+    symbol: 'INITUSDT',
+    tf: '15m',
+    time: 1000,
+    entryPrice: 0.15,
+    mfePct: 12.5,
+    maePct: 0.8,
+    // netPct is the legacy forensic estimate and must never be treated as realized net.
+    netPct: 9.0,
+    realizedNetPct: 8.2,
+    resultProvenance: 'REALIZED_TRADE_LEDGER',
+    realizedTradeId: 'PAPER-TRADE-42',
+    outcome: 'WIN',
+    kind: 'STRATEGY_TRADE',
+    vec16: Array(16).fill(0.25)
+  };
+
+  const row = trainer.buildNeuralVaultTrainingRow(base, 'vault-key', {});
+  assert.ok(row);
+  assert.equal(row.net_pct, 8.2);
+  assert.equal(row.candle_time, 1000);
+  assert.equal(row.tf, '15m');
+  assert.equal(row.y_win, 1);
+
+  const losingRow = trainer.buildNeuralVaultTrainingRow({
+    ...base,
+    realizedNetPct: -2.1,
+    mfePct: 22,
+    type: 'LOSS',
+    label: 'TRAP_LOSS'
+  }, 'vault-loss', {});
+  assert.ok(losingRow);
+  assert.equal(losingRow.net_pct, -2.1);
+  assert.equal(losingRow.y_win, 0);
+  assert.equal(losingRow.y_mega, 0);
+  assert.equal(losingRow.label, 'TRAP_LOSS');
+
+  // Shape currently emitted by neural-pattern-vault.js: type/label plus an MFE-derived netPct.
+  const legacyForensicPattern = {
+    id: 'BARDUSDT_15m_1000',
+    symbol: 'BARDUSDT',
+    tf: '15m',
+    time: 1000,
+    entry: 0.15,
+    mfePct: 22,
+    maePct: 2.1,
+    netPct: 15.84,
+    type: 'LOSS',
+    label: 'TRAP_LOSS',
+    vec16: Array(16).fill(0.25)
+  };
+  assert.equal(
+    trainer.buildNeuralVaultTrainingRow(legacyForensicPattern, 'legacy-vault', {}),
+    null,
+    'forensic netPct derived from MFE and lacking ledger provenance must be quarantined'
+  );
+
+  for (const patch of [
+    { realizedNetPct: undefined },
+    { realizedNetPct: null },
+    { realizedNetPct: 'not-measured' },
+    { resultProvenance: undefined },
+    { resultProvenance: 'FORENSIC_MFE_ESTIMATE' },
+    { realizedTradeId: undefined },
+    { time: undefined, savedAt: Date.now() },
+    { tf: undefined },
+    { tf: '2m' },
+    { entryPrice: 0 },
+    { mfePct: undefined },
+    { maePct: undefined }
+  ]) {
+    assert.equal(
+      trainer.buildNeuralVaultTrainingRow({ ...base, ...patch }, 'vault-key', {}),
+      null,
+      'vault row with synthetic/missing provenance or metadata must be rejected: ' + Object.keys(patch).join(',')
+    );
+  }
+});
+
+test('persisted Neural Vault copies are quarantined when their raw record fails provenance gates', () => {
+  const id = 'BARDUSDT_15m_1000';
+  const rejectedLegacyRecord = {
+    id,
+    symbol: 'BARDUSDT',
+    tf: '15m',
+    time: 1000,
+    entry: 0.15,
+    mfePct: 22,
+    maePct: 2.1,
+    netPct: 15.84,
+    type: 'LOSS',
+    label: 'TRAP_LOSS',
+    vec16: Array(16).fill(0.25)
+  };
+  const rejected = trainer.collectRejectedNeuralVaultIds({ [id]: rejectedLegacyRecord }, {});
+  assert.equal(rejected.has(id), true);
+  const persistedSyntheticCopy = {
+    id,
+    symbol: 'BARDUSDT',
+    tf: '15m',
+    candle_time: 1000,
+    entry_price: 0.15,
+    mfe_pct: 22,
+    mae_pct: 2.1,
+    net_pct: 15.84,
+    y_win: 1,
+    label: 'MEGA_40_50',
+    vec16: Array(16).fill(0.25)
+  };
+  assert.equal(
+    trainer.isRejectedPersistedNeuralVaultCopy(persistedSyntheticCopy, rejected),
+    true,
+    'a compact/Supabase copy of a rejected raw vault ID must be skipped'
+  );
+
+  const validatedLedgerRecord = {
+    ...rejectedLegacyRecord,
+    entryPrice: 0.15,
+    realizedNetPct: -2.1,
+    resultProvenance: 'REALIZED_TRADE_LEDGER',
+    realizedTradeId: 'PAPER-TRADE-43'
+  };
+  const accepted = trainer.collectRejectedNeuralVaultIds({ [id]: validatedLedgerRecord }, {});
+  assert.equal(accepted.has(id), false);
+  assert.equal(
+    trainer.isRejectedPersistedNeuralVaultCopy(persistedSyntheticCopy, accepted),
+    false,
+    'the quarantine predicate must not skip a matching row when raw provenance validates'
+  );
+
+  const source = fs.readFileSync(
+    path.join(__dirname, '../cloud-worker/ml-trainer.js'),
+    'utf8'
+  );
+  assert.ok(
+    source.includes('isRejectedPersistedNeuralVaultCopy(row, rejectedNeuralVaultIds)'),
+    'persisted compact/Supabase rows matching rejected raw vault IDs must be skipped'
+  );
+});
+
+test('persisted copies of invalid manual approvals are quarantined after entry-time validation tightens', () => {
+  const id = 'LEGACY_LOCAL_FORENSIC_INITUSDT_1000';
+  const invalidSavedAtOnlyApproval = {
+    id,
+    symbol: 'INITUSDT',
+    tf: '15m',
+    timeSec: undefined,
+    savedAt: Date.now(),
+    entryPrice: 0.15,
+    mfePct: 12.5,
+    maePct: 0.8,
+    netPct: 8.2,
+    status: 'GOLD',
+    vec16: Array(16).fill(0.25)
+  };
+  const rejected = trainer.collectRejectedCuratedApprovalIds({ [id]: invalidSavedAtOnlyApproval });
+  assert.equal(rejected.has(id), true);
+
+  const persistedCopy = {
+    id,
+    symbol: 'INITUSDT',
+    tf: '15m',
+    candle_time: Math.floor(invalidSavedAtOnlyApproval.savedAt / 1000),
+    entry_price: 0.15,
+    mfe_pct: 12.5,
+    mae_pct: 0.8,
+    net_pct: 8.2,
+    y_win: 1,
+    label: 'WIN',
+    vec16: Array(16).fill(0.25)
+  };
+  assert.equal(
+    trainer.isRejectedPersistedCuratedCopy(persistedCopy, rejected),
+    true,
+    'old compact/Supabase copy must not survive rejection of its source approval'
+  );
+
+  assert.equal(
+    trainer.collectRejectedCuratedApprovalIds({ [id]: validApproval() }).has(id),
+    false,
+    'fully validated approval remains eligible'
+  );
+
+  const source = fs.readFileSync(
+    path.join(__dirname, '../cloud-worker/ml-trainer.js'),
+    'utf8'
+  );
+  assert.ok(source.includes('isRejectedPersistedCuratedCopy(row, rejectedCuratedApprovalIds)'));
 });
 
 test('Cloud history training requires real entry metadata and complete measured outcomes', () => {
