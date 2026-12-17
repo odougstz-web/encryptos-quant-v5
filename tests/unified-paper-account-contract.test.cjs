@@ -388,6 +388,8 @@ test('Telegram Cloud watcher/history joins the operational account and preserves
   assert.ok(riskSource.includes('getCloudOpenTrades'));
   assert.ok(riskSource.includes('getCloudClosedTrades'));
   assert.ok(riskSource.includes("source: 'PAPER_TELEGRAM_CLOUD'"));
+  assert.ok(riskSource.includes('requestCloudCloseById(id)'));
+  assert.ok(riskSource.includes("filter === 'cloud'"));
   assert.ok(riskSource.includes("normalizeClosedTrade({"));
   assert.ok(paperUiSource.includes('unrealizedPnlUsd'));
   assert.ok(paperUiSource.includes('triggerEvidence'));
