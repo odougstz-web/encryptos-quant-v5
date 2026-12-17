@@ -55,7 +55,7 @@ test('Paper Bot applies Desk partial trigger, persists full entry lineage, range
   assert.match(source, /realizePartial\(pos, 'ROE_PARTIAL'/);
   assert.match(source, /sourcePipeline: pos\.sourcePipeline/);
   assert.match(source, /deskFilterEvidence: pos\.deskFilterEvidence/);
-  assert.match(source, /accountingAudit: TRADE_AUDIT\.auditClosedTrade\(rec\)/);
+  assert.match(source, /rec\.accountingAudit = TRADE_AUDIT\.auditClosedTrade\(rec\)/);
   assert.match(source, /pollRangeExtrema/);
   assert.match(source, /stopObservedPrice/);
   assert.match(source, /Partials_JSON/);
