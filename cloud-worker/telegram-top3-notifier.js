@@ -1124,8 +1124,11 @@ function resolvePhaseGate({ highestPhase, minPhase }) {
   const actual = Number.isFinite(phaseNumber) && phaseNumber >= 1 && phaseNumber <= 6 ? Math.floor(phaseNumber) : 0;
   const requested = String(minPhase || 'F2').toUpperCase();
   const required = requested === 'ANY' ? 0 : (Number((requested.match(/^F([1-6])$/) || [])[1]) || 2);
+  const phaseAvailable = actual > 0;
   return {
-    approved: required === 0 || actual >= required,
+    // Match Paper Bot guardrails: unavailable phase is not treated as a failing phase.
+    approved: !phaseAvailable || required === 0 || actual >= required,
+    checked: phaseAvailable && required > 0,
     actual: actual ? 'F' + actual : 'F0',
     required: required ? 'F' + required : 'ANY',
     actualRank: actual,
