@@ -1,6 +1,6 @@
 /**
- * ENCRYPTOS QUANT v5 — SUPER PAINEL UNIFICADO v1.4.0 (3 GAVETAS OPERACIONAIS + RESGATE ANTI-NULL + VETO FACA CAINDO)
- * Arquivo Oficial: js/ui/super-ensemble-panel.js (v1.4.0)
+ * ENCRYPTOS QUANT v5 — SUPER PAINEL UNIFICADO v1.4.1 (3 GAVETAS OPERACIONAIS + RESGATE ANTI-NULL + VETO FACA CAINDO)
+ * Arquivo Oficial: js/ui/super-ensemble-panel.js (v1.4.1)
  * Global / Node:   window.EncryptosSuperEnsemble
  * Padrão UMD / IIFE Zero-Build • 100% Safari iOS Safe • Stealth Carbono + Escala Semântica 5 Níveis
  *
@@ -1720,6 +1720,7 @@
     resolveActiveBtcRegime: resolveActiveBtcRegime,
     evaluateSuperFunnel: evaluateSuperFunnel,
     auditCoinAcross3Engines: auditCoinAcross3Engines,
+    evaluateLiquidityEntryGate: evaluateLiquidityEntryGate,
     configureCloudAuditContext: configureCloudAuditContext,
     refreshTop5DeepAudit: refreshTop5DeepAudit,
     toggleCoinInC3: toggleCoinInC3,
