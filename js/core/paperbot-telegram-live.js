@@ -78,7 +78,7 @@
     const opts = options || {};
     const ts = Date.now();
     const strategyLabel = String(order.strategyName || order.strategy?.name || '');
-    const strategyMatch = strategyLabel.match(/\\b(E[1-3])\\b/i);
+    const strategyMatch = strategyLabel.match(/\b(E[1-3])\b/i);
     const payload = {
       decisionId: 'PB_DEC_' + ts + '_' + runtime.decisionLog.length,
       signalId: String(order.signalId || order.id || '') || null,
