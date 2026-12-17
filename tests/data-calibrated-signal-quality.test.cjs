@@ -82,7 +82,7 @@ test('Cloud E1/E2/E3 router delegates strategy selection to the Paper shared eng
   assert.equal(root.isRootEntry, true);
   assert.equal(root.approved, true);
   assert.equal(root.rootFivePillarsApproved, true);
-  assert.equal(root.f1CopyEligible, true);
+  assert.equal(root.sharedPaperDecision, true);
 
   const reload = classifyAndRouteStrategy(makeBase({
     accum: { maxRng: 2, macroRange: 2, r1h: 2, r4h: 2, r1d: 1, r15: 2, r5: 2, hasHtfAccum: false, label: '15m·R2' },
