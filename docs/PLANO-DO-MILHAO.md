@@ -22,7 +22,7 @@ Não misturar as camadas. O Cloud pode apresentar ROE sem um PnL em USD verific�
 
 ## 2. Estado técnico confirmado em 17/12/2026
 
-A revisão atual da `main` é `d9a114e760f42f058dd8f70c74e5c2376e49d8b4` (17/12/2026 às 22:13 UTC).
+A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é `d9a114e760f42f058dd8f70c74e5c2376e49d8b4` (17/12/2026 às 22:13 UTC). A atualização documental desta versão 1.1 foi integrada pelo PR #91, commit `5376443149c27ff19ce0067c09853810b75dee47`.
 
 | Entrega | Estado confirmado |
 |---|---|
