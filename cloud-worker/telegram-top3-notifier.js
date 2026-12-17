@@ -2936,7 +2936,7 @@ function readAuthorizedPaperTradeDecisions(node, cfg) {
         })
       : { ok: false, reason: 'configuração autoritativa do Super Painel ainda não sincronizada' };
     if (!check.ok || !payload || !payload.entry || !payload.stop || !payload.target) {
-      fbReq(`papertrade_decisions/pending/${key}`, 'DELETE', null).catch(() => {});
+      fbReq(`telegram_cloud_config/paperTradeDecisions/${key}`, 'DELETE', null).catch(() => {});
       continue;
     }
     if (Number(row.expiresAt || decision.expiresAt || 0) <= now) {
@@ -3004,14 +3004,13 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, paperDecisionNode] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
-    getC3SetCached(),
-    fbReq('papertrade_decisions/pending', 'GET')
+    getC3SetCached()
   ]);
 
   const cfg = mergeRuntimeConfig(cloudCfg);
@@ -3075,7 +3074,7 @@ async function runCloudAlertCycle() {
   );
   const shortlistPack = mergeSystem1ReferenceCandidates(cloudShortlistPack, system1Pack, cfg, stdCoins);
   const referenceCandidates = shortlistPack.symbols;
-  const authorizedPaperDecisions = readAuthorizedPaperTradeDecisions(paperDecisionNode, cfg);
+  const authorizedPaperDecisions = readAuthorizedPaperTradeDecisions(cloudCfg?.paperTradeDecisions, cfg);
   const decisionBySymbol = new Map(authorizedPaperDecisions.map((item) => [item.symbol, item]));
   const candidates = Array.from(decisionBySymbol.keys());
 
@@ -3100,7 +3099,7 @@ async function runCloudAlertCycle() {
     if (!cloudDecision) continue;
     const sigFromPaperTrade = buildPaperTradeCloudSignal(cloudDecision, cfg);
     if (!sigFromPaperTrade) {
-      await fbReq(`papertrade_decisions/pending/${cloudDecision.key}`, 'DELETE', null);
+      await fbReq(`telegram_cloud_config/paperTradeDecisions/${cloudDecision.key}`, 'DELETE', null);
       continue;
     }
     const coinPayload = stdCoins[sym] || {};
@@ -3466,7 +3465,7 @@ async function runCloudAlertCycle() {
   }
   // Acknowledge only after the Cloud position ledger has been persisted.
   for (const item of consumedPaperDecisionKeys) {
-    await fbReq(`papertrade_decisions/pending/${item.key}`, 'DELETE', null);
+    await fbReq(`telegram_cloud_config/paperTradeDecisions/${item.key}`, 'DELETE', null);
   }
 
   return {
