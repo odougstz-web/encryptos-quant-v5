@@ -567,3 +567,6 @@ jobs:
 
       - name: Validar alinhamento da shortlist Cloud com o funil real do Sistema 1
         run: node --test tests/system1-cloud-entry-alignment.test.cjs
+
+      - name: Validar Mega Brain, consenso A1-A12 e especialistas E1/E2/E3
+        run: node --test tests/mega-brain-learning.test.cjs tests/ml-brain-v21.test.cjs tests/trainer-integration.test.cjs
