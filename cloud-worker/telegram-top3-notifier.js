@@ -3130,8 +3130,9 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
   tgState.btcRegime = btcRegime;
 
-  // Reuse the real System 1 funnel on the exact standardized collector snapshot.
-  // This is additive: System 1 remains untouched and Cloud retains its own bidirectional audit.
+  // The Cloud runs the exact Super Panel audit module with the same Desk configuration.
+  // Telegram no longer runs auditCandidateFull as an independent entry authority.
+  configureSuperPanelCloudRuntime(cfg, liq24x7, brain16d);
   let system1Pack = null;
   try {
     const setToFlags = (set) => Object.fromEntries(Array.from(set || []).map((sym) => [String(sym).toUpperCase(), true]));
@@ -3168,7 +3169,7 @@ async function runCloudAlertCycle() {
   const referenceCandidates = shortlistPack.symbols;
   const authorizedPaperDecisions = readAuthorizedPaperTradeDecisions(cloudCfg?.paperTradeDecisions, cfg);
   const decisionBySymbol = new Map(authorizedPaperDecisions.map((item) => [item.symbol, item]));
-  const candidates = Array.from(decisionBySymbol.keys());
+  let candidates = Array.from(decisionBySymbol.keys());
 
   let logDirty = false;
   for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
@@ -3180,6 +3181,33 @@ async function runCloudAlertCycle() {
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
 
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
+  const panelTf = cfg.engineControl?.mtf?.entryTf || cfg.engineTf || '15m';
+  const panelBtcCandles = panelTf === cfg.engineTf
+    ? btcCandlesTf
+    : await fetchKlinesResilient('BTCUSDT', panelTf, cfg.engineCandlesLimit);
+  const panelSeeds = Array.isArray(system1Pack?.top5Seed) ? system1Pack.top5Seed : [];
+  let panelAudits = [];
+  if (panelSeeds.length && typeof System1Reference.auditCoinAcross3Engines === 'function') {
+    panelAudits = await Promise.all(panelSeeds.map(async (seed) => {
+      try { return await System1Reference.auditCoinAcross3Engines(seed, panelTf, panelBtcCandles); }
+      catch (err) { log('PAPER-TRADE-AUDIT-WARN', `${seed.symbol}: ${err.message}`); return null; }
+    }));
+  }
+  for (const audited of panelAudits) {
+    const orderPayload = buildPaperTradeOrderPayloadFromAudit(audited, cfg);
+    if (!orderPayload) continue;
+    const symbol = String(orderPayload.symbol || '').toUpperCase();
+    if (!symbol || decisionBySymbol.has(symbol)) continue;
+    decisionBySymbol.set(symbol, {
+      key: orderPayload.decisionId,
+      row: { status: 'GENERATED_BY_SUPER_PANEL', expiresAt: orderPayload.decision.expiresAt },
+      decision: orderPayload.decision,
+      payload: orderPayload,
+      symbol,
+      fromQueue: false
+    });
+  }
+  candidates = Array.from(decisionBySymbol.keys());
   const scannedQueue = [];
   const comparisonRows = [];
   const nowSec = Math.floor(Date.now() / 1000);
