@@ -63,6 +63,17 @@
       const strategyMatch = strategyText.match(/\b(E1|E2|E3)(?:[_\s.-]|$)/);
       const strategyKey = strategyMatch ? strategyMatch[1] : (['E1', 'E2', 'E3'].includes(String(record.strategyKey || '').toUpperCase()) ? String(record.strategyKey).toUpperCase() : 'OTHER');
       const isCloud = source === 'PAPER_CLOUD';
+      const notional = finitePaper([record.notionalInitial, record.notional]);
+      const leverage = finitePaper([record.leverage]);
+      const roePct = finitePaper([record.roePct, record.roe]);
+      const storedNetPct = finitePaper([record.netPct]);
+      const netPct = storedNetPct !== null
+        ? storedNetPct
+        : (net !== null && notional !== null && notional > 0
+          ? Number(((net / notional) * 100).toFixed(4))
+          : (roePct !== null && leverage !== null && leverage > 0
+            ? Number((roePct / leverage).toFixed(4))
+            : null));
       return {
         id: id || (source + '_' + record.symbol + '_' + closedAtMs),
         source: source,
@@ -97,7 +108,7 @@
         side: String(record.side || 'LONG').toUpperCase(),
         tf: String(record.tf || '—'),
         strategy: String(record.strategyName || record.viaLabel || record.setupTag || record.strategyKey || 'Estratégia não registrada'),
-        leverage: finitePaper([record.leverage]),
+        leverage: leverage,
         entry: finitePaper([record.entry, record.entryPrice]),
         exit: finitePaper([record.exit, record.exitPrice]),
         initialStop: finitePaper([record.initialStop, record.stopAtEntry, record.stop, record.stopPrice]),
@@ -108,13 +119,13 @@
         qtyInitial: finitePaper([record.qtyInitial, record.initialQty, record.qty, record.quantity]),
         qtyClosed: finitePaper([record.qtyClosed, record.qty]),
         qtyRemaining: finitePaper([record.qtyRemaining], 0),
-        notional: finitePaper([record.notionalInitial, record.notional]),
+        notional: notional,
         margin: finitePaper([record.marginUsd, record.margin]),
         grossUsd: finitePaper([record.grossUsd]),
         feesUsd: finitePaper([record.feesUsd]),
         netUsd: net,
-        netPct: finitePaper([record.netPct]),
-        roePct: finitePaper([record.roePct, record.roe]),
+        netPct: netPct,
+        roePct: roePct,
         mfePct: finitePaper([record.maxWavePct, record.maxFavorablePct, record.mfePct]),
         maePct: finitePaper([record.maxAdversePct, record.maePct]),
         oiTrend: finitePaper([record.oiTrend]),
