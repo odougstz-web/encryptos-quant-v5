@@ -1209,7 +1209,7 @@
     };
     // Publish the exact same audited order to the Cloud queue. Local execution is
     // preserved even if Firebase is temporarily unavailable; Cloud fails closed.
-    var cloudReceipt = await fbJson('papertrade_decisions/pending/' + paperDecision.decisionId, 'PUT', {
+    var cloudReceipt = await fbJson('telegram_cloud_config/paperTradeDecisions/' + paperDecision.decisionId, 'PUT', {
       schemaVersion: 1,
       status: 'PENDING',
       source: 'SUPER_PANEL_PAPER_TRADE',
