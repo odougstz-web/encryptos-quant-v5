@@ -769,7 +769,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       const sign = decision.side === 'SHORT' ? -1 : 1;
       const directionalOi = oiEff * sign;
       const directionalOi4h = oiTr4h * sign;
-      const directionalEb5 = eb5Val * sign;
+      const directionalEb5 = eb5 * sign;
       const directionalEb1h = eb1h * sign;
       const directionalEb4h = eb4h * sign;
       const directionalRsi = decision.side === 'SHORT' ? 100 - rsi5 : rsi5;
