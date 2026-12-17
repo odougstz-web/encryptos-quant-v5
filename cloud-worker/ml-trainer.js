@@ -1,5 +1,5 @@
 /**
- * TREINADOR REAL DE MACHINE LEARNING 16D MULTI-ESTRATÉGIA (E1 / E2 / E3) — cloud-worker/ml-trainer.js (v2.2.1)
+ * TREINADOR REAL DE MACHINE LEARNING 16D MULTI-ESTRATÉGIA (E1 / E2 / E3) — cloud-worker/ml-trainer.js (v2.3.0)
  * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Cérebros + Zero Falsos Traps
  *
  * O que mudou na v2.2.1:
@@ -10,7 +10,9 @@
  *     - `isCleanContrastiveSample` filtra na leitura do Supabase/Firebase qualquer `TRAP_LOSS` antigo
  *       com `net_pct > -0.5` ou `mfe_pct >= 6.0` (e anomalias `mae_pct > 35%`), limpando `ml_dataset_compact`
  *       e os pesos de `E1`, `E2` e `E3` automaticamente.
- *  3. PRESERVA 100% DA v2.2.0:
+ *  3. MEGA BRAIN v2.3.0: Avaliação compartilhada dos 12 agentes, evidência compacta por amostra,
+ *     confluência OOS por agente/estratégia, proveniência e especialistas E1/E2/E3 no consumo em tempo real.
+ *  4. PRESERVA 100% DA v2.2.0:
  *     - 3 cérebros independentes (`modelsByStrategy: { E1, E2, E3 }`), balanceamento simétrico 2,2x,
  *       embargo temporal no OOS, dedupe anti-Postgres 21000, custos 0,15% e fallback Binance/Bybit/OKX.
  */
@@ -19,7 +21,7 @@
 const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
 const { evaluateCandle12Agents, compactAgentEvidence, strategyBucketFromAudit } = require('../js/ml/agent-consensus.js');
 
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1329,6 +1331,5 @@ module.exports = {
   trainLogisticHead,
   trainStrategySpecialists,
   summarizeAgentConfluence,
-  mineCausalSamplesForTf,
   main
 };
