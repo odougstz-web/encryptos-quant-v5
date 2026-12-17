@@ -115,23 +115,27 @@ test('shared controls are consumed by Paper Bot, Super Panel and Cloud Worker', 
   assert.match(worker, /macroVeto/);
 });
 
-test('Paper test mode exposes unlimited open positions consistently across Desk and Telegram worker', () => {
+test('Paper unlimited mode is explicit and finite Desk / Paper / Cloud caps remain active by default', () => {
   const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
   const risk = fs.readFileSync(path.join(__dirname, '..', 'js/strategy/risk-guard.js'), 'utf8');
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
 
-  assert.match(html, /maxOpenPositions:0/);
-  assert.match(html, /Máximo de posições acompanhadas \(0 = ilimitado no teste\)/);
-  assert.match(html, /maxOpenPositions:Math\.max\(0,Math\.round\(Number\(\$id\('cMaxO'\)\.value\)\|\|0\)\)/);
-  assert.match(paper, /const PAPER_TEST_UNLIMITED_ENTRIES = true/);
+  assert.match(html, /maxOpenPositions:6/);
+  assert.match(html, /id="cUnlimitedPaperEntries"/);
+  assert.match(html, /allowUnlimitedPaperEntries:\$id\('cUnlimitedPaperEntries'\)\.checked/);
+  assert.match(html, /maxOpenPositions:\$id\('cUnlimitedPaperEntries'\)\.checked\?0:Math\.max\(1/);
+  assert.doesNotMatch(html, /var c=S\.cfg; c\.maxOpenPositions=0/);
+  assert.match(paper, /cfg\.allowUnlimitedPaperEntries === true \? 0/);
   assert.match(paper, /maxOpen > 0 && sharedOpenCount >= maxOpen/);
   assert.match(paper, /maxTrades > 0 && tradesToday >= maxTrades/);
   assert.match(paper, /runtime\.openPositions\.some\(\(p\) => p\.symbol === sym\)/);
   assert.match(risk, /maxTradesPerDay > 0 && account\.tradesToday >= account\.maxTradesPerDay/);
-  assert.match(worker, /const PAPER_TEST_UNLIMITED_ENTRIES = true/);
+  assert.match(worker, /allowUnlimitedPaperEntries/);
   assert.match(worker, /cfg\.maxOpenPositions > 0 && openList\.length >= cfg\.maxOpenPositions/);
   assert.match(worker, /cfg\.maxOpenLong > 0/);
   assert.match(worker, /cfg\.maxOpenShort > 0/);
+  assert.doesNotMatch(paper, /PAPER_TEST_UNLIMITED_ENTRIES/);
+  assert.doesNotMatch(worker, /PAPER_TEST_UNLIMITED_ENTRIES/);
 });
 
 test('configuration centre exposes all eight requested categories', () => {
