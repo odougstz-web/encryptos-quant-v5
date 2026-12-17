@@ -63,7 +63,7 @@
         record.viaLabel, record.setupTag, record.strategy
       ].filter(Boolean).join(' ').toUpperCase();
       const strategyMatch = strategyText.match(/\\b(E1|E2|E3)(?:[_\\s.-]|$)/);
-      const strategyKey = String(record.strategyKey || (strategyMatch ? strategyMatch[1] : 'OTHER')).toUpperCase();
+      const strategyKey = strategyMatch ? strategyMatch[1] : (['E1', 'E2', 'E3'].includes(String(record.strategyKey || '').toUpperCase()) ? String(record.strategyKey).toUpperCase() : 'OTHER');
       const isCloud = source === 'PAPER_CLOUD';
       return {
         id: id || (source + '_' + record.symbol + '_' + closedAtMs),
@@ -92,7 +92,7 @@
         } : null,
         signalMetrics: record.signalMetrics && typeof record.signalMetrics === 'object' ? record.signalMetrics : null,
         signalAudit: record.signalAudit && typeof record.signalAudit === 'object' ? record.signalAudit : null,
-        signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : [],
+        signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : (Array.isArray(record.signalAudit && record.signalAudit.reasons) ? record.signalAudit.reasons.slice(0, 12) : []),
         telegramMessageId: record.telegramEntryMessageId || record.telegramMessageId || null,
         symbol: String(record.symbol).toUpperCase(),
         side: String(record.side || 'LONG').toUpperCase(),
@@ -341,7 +341,7 @@
           break;
         }
       }
-      if (!closedTrades.length) {
+      if (!localRiskTrades.length) {
         consecutiveLosses = Math.max(
           finitePaper([risk.consecutiveLosses], 0),
           radarDayIsCurrent ? finitePaper([ptgState && ptgState.consecutiveLosses], 0) : 0
@@ -510,7 +510,9 @@
     function renderTradeDetails(t) {
       const fields = [
         ['Origem / pipeline', t.sourceLabel + ' / ' + t.sourcePipeline],
-        ['Estratégia', t.strategy],
+        ['Estratégia / bucket / subbot', t.strategyKey + ' / ' + (t.strategyBucket || '—') + ' / ' + (t.subBotId || '—')],
+        ['Setup', t.strategy],
+        ['Trap / resultado ML', (t.trapType || '—') + ' / ' + (t.mlOutcome || '—')],
         ['Signal ID', t.signalId || '—'],
         ['Ciclo / Score', (t.signalCycle === null ? '—' : t.signalCycle) + ' / ' + (t.signalScore === null ? '—' : t.signalScore) + (t.signalScoreThreshold === null ? '' : ' (mín. ' + t.signalScoreThreshold + ')')],
         ['OOS / trades / win rate backtest', t.signalStats ? (t.signalStats.oosNetPct === null ? '—' : pctPaper(t.signalStats.oosNetPct)) + ' / ' + (t.signalStats.totalExec === null ? '—' : t.signalStats.totalExec) + ' / ' + (t.signalStats.winRate === null ? '—' : pctPaper(t.signalStats.winRate)) : '—'],
@@ -528,6 +530,8 @@
         ['Telegram', t.telegramEntryStatus + (t.telegramMessageId ? ' · msg ' + t.telegramMessageId : '')],
         ['Motivo', t.reason],
         ['Razões do sinal', t.signalReasons.length ? t.signalReasons.join(' · ') : '—'],
+        ['Auditoria / métricas do sinal', t.signalAudit ? JSON.stringify(t.signalAudit).slice(0, 900) : '—'],
+        ['Vetores 8D / 16D', (t.vec8 ? JSON.stringify(t.vec8) : '—') + ' / ' + (t.vec16 ? JSON.stringify(t.vec16) : '—')],
         ['Aberta em', t.openedAt ? new Date(t.openedAtMs).toLocaleString() : '—'],
         ['Fechada em', t.closedAtMs ? new Date(t.closedAtMs).toLocaleString() : '—']
       ];
@@ -692,7 +696,7 @@
           '<td class="py-2 px-2 whitespace-nowrap text-[#a1a1aa]">' + escapePaperHtml(when) + '</td>' +
           '<td class="py-2 px-2"><strong class="text-white">' + escapePaperHtml(t.symbol) + '</strong><div class="text-[9px] text-[#8a8a95]">' + t.sourceLabel + '</div></td>' +
           '<td class="py-2 px-2 whitespace-nowrap">$' + (t.entry === null ? '—' : (0, __eqDeps.fmtPrice)(t.entry)) + ' → $' + (t.exit === null ? '—' : (0, __eqDeps.fmtPrice)(t.exit)) + '</td>' +
-          '<td class="py-2 px-2 min-w-[150px]"><span class="' + (t.side === 'LONG' ? 'sem-good' : 'sem-bad') + '">' + t.side + '</span><div class="text-[9px] text-[#a1a1aa]">' + escapePaperHtml(t.strategy) + ' · ' + escapePaperHtml(t.tf) + '</div><div class="text-[9px] text-[#8a8a95]">' + escapePaperHtml(t.reason) + '</div></td>' +
+          '<td class="py-2 px-2 min-w-[150px]"><span class="' + (t.side === 'LONG' ? 'sem-good' : 'sem-bad') + '">' + t.side + '</span><div class="text-[9px] text-[#a1a1aa]">' + escapePaperHtml(t.strategyKey) + ' · ' + escapePaperHtml(t.subBotId || '—') + ' · ' + escapePaperHtml(t.tf) + '</div><div class="text-[9px] text-[#d4d4d8]">' + escapePaperHtml(t.strategy) + '</div><div class="text-[9px] text-[#8a8a95]">' + escapePaperHtml(t.reason) + '</div></td>' +
           '<td class="py-2 px-2 whitespace-nowrap"><div>MFE ' + mfe + '</div><div class="text-[9px] text-[#8a8a95]">MAE ' + mae + '</div></td>' +
           '<td class="py-2 px-2 whitespace-nowrap">' + roe + '</td>' +
           '<td class="py-2 px-2 text-right whitespace-nowrap font-bold ' + (t.netUsd !== null && t.netUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + pnl + '</td>' +
@@ -776,17 +780,20 @@
 
     root.exportUnifiedPaperAccountCsv = function () {
       const account = getUnifiedPaperAccountSnapshot();
-      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio'];
+      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Strategy Key', 'Strategy Bucket', 'Subbot', 'Trap', 'ML Outcome', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio', 'Signal Metrics JSON', 'Signal Audit JSON', 'Vec8 JSON', 'Vec16 JSON'];
       const csv = function (v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; };
       const lines = account.closedTrades.map(function (t) {
         return [
           t.id, t.sourceLabel, t.sourcePipeline, t.signalId, t.signalCycle, t.signalScore, t.signalScoreThreshold,
           t.signalMlProb, t.signalStats?.oosNetPct, t.signalStats?.totalExec, t.signalStats?.winRate,
           t.signalNeuralVerdict, t.openedAt, t.closedAt, t.symbol, t.tf, t.side, t.leverage, t.strategy,
+          t.strategyKey, t.strategyBucket, t.subBotId, t.trapType, t.mlOutcome,
           t.entry, t.exit, t.initialStop, t.finalStop, t.liq1, t.liq2, t.target, t.qtyInitial,
           t.notional, t.margin, t.grossUsd, t.feesUsd, t.netUsd, t.roePct, t.mfePct, t.maePct,
           t.partialCount, t.reason, t.telegramEntryStatus, t.telegramMessageId,
-          t.signalMetrics?.oiTrend, t.signalMetrics?.rsi, t.signalMetrics?.tpsJumpRatio
+          t.signalMetrics?.oiTrend, t.signalMetrics?.rsi, t.signalMetrics?.tpsJumpRatio,
+          t.signalMetrics ? JSON.stringify(t.signalMetrics) : '', t.signalAudit ? JSON.stringify(t.signalAudit) : '',
+          t.vec8 ? JSON.stringify(t.vec8) : '', t.vec16 ? JSON.stringify(t.vec16) : ''
         ].map(csv).join(',');
       });
       const blob = new Blob(['\uFEFF' + [headers.map(csv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
