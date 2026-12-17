@@ -483,6 +483,10 @@ function collectRejectedNeuralVaultIds(neuralVault, deletedIds = {}) {
   return rejectedIds;
 }
 
+function isRejectedPersistedNeuralVaultCopy(row, rejectedIds) {
+  return Boolean(row && rejectedIds instanceof Set && rejectedIds.has(String(row.id || '').trim()));
+}
+
 function minCleanMfeForTf(tf, base15mMfe = 2.5) {
   if (tf === '5m') return Math.max(1.8, Number((base15mMfe * 0.72).toFixed(2)));
   if (tf === '15m') return Math.max(1.8, base15mMfe);
@@ -1185,7 +1189,7 @@ async function main() {
   let purgedUnverifiedNeuralVaultRows = 0;
 
   const ingestCandidate = (row, defaultWeight = 1.0, source = 'persisted') => {
-    if (source === 'persisted' && rejectedNeuralVaultIds.has(String(row?.id || ''))) {
+    if (source === 'persisted' && isRejectedPersistedNeuralVaultCopy(row, rejectedNeuralVaultIds)) {
       purgedUnverifiedNeuralVaultRows++;
       return;
     }
@@ -1363,6 +1367,7 @@ module.exports = {
   isCleanContrastiveSample,
   buildNeuralVaultTrainingRow,
   collectRejectedNeuralVaultIds,
+  isRejectedPersistedNeuralVaultCopy,
   resolveEntryVec16,
   resolveCloudHistoryTrainingInputs,
   mineCausalSamplesForTf,
