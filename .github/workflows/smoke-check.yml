@@ -570,3 +570,6 @@ jobs:
 
       - name: Validar módulos do Collector
         run: node --test tests/collector-modules.test.cjs
+
+      - name: Validar quarentena de reentrada por ativo no Cloud
+        run: node --test tests/cloud-operational-config.test.cjs
