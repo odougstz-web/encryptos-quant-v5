@@ -1719,12 +1719,23 @@
                 '</div></div>';
             }).join('') + '</div>');
 
+    var strategyFlowHtml = [
+      { key: 'E1_WAVE_START', icon: '🚀', name: 'E1 · Ignição', detail: 'Caixa inicial + rompimento na origem.' },
+      { key: 'E2_PULLBACK', icon: '🔄', name: 'E2 · Reload', detail: 'Impulso + recuo + retomada da estrutura.' },
+      { key: 'E3_NEW_OPPORTUNITY', icon: '🎯', name: 'E3 · Segunda perna', detail: 'Primeiro impulso + nova caixa + rompimento.' }
+    ].map(function (s) {
+      var poolCount = (bc[s.key] || 0);
+      var ready = state.top5Audited.filter(function (x) { return x.bucket === s.key && x.readyToEnter; }).length;
+      var waiting = state.top5Audited.filter(function (x) { return x.bucket === s.key && !x.readyToEnter; }).length;
+      return '<div class="eq-se-flowcard"><strong>' + s.icon + ' ' + s.name + '</strong><p>' + s.detail + '</p><div class="eq-se-flowcount">' + poolCount + '</div><p>' + ready + ' gatilho confirmado · ' + waiting + ' aguardando auditoria</p></div>';
+    }).join('');
+
     host.innerHTML =
       '<div class="eq-se-shell space-y-3 mb-3.5" style="' + (state.onlyBinanceAlpha ? 'border-color:rgba(249,115,22,.45);' : '') + '">' +
         '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid #232329;">' +
           '<div>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-              '<strong style="font-size:13.5px;color:#fff;">⚡ SUPER PAINEL v1.4 — 3 GAVETAS (COMEÇO DA ONDA · PULLBACK · NOVA OPORTUNIDADE)</strong>' +
+              '<strong style="font-size:13.5px;color:#fff;">⚡ CENTRAL DE ESTRATÉGIAS · E1 / E2 / E3</strong>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (rg.inAnyReset ? 'badge-bad' : 'badge-great') + '">' + esc(rg.label) + '</span>' +
             '</div>' +
             '<div style="font-size:10.5px;color:#8a8a95;margin-top:2px;">' +
@@ -1748,6 +1759,7 @@
         '<div style="display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px;" class="clean-scroll">' +
           bucketTabsHtml +
         '</div>' +
+        '<section aria-label="Fluxo das estratégias"><div class="eq-se-flowgrid">' + strategyFlowHtml + '</div></section>' +
 
         '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">' +
           '<div style="display:flex;align-items:center;gap:5px;overflow-x:auto;padding-bottom:2px;" class="clean-scroll">' +
@@ -1759,7 +1771,8 @@
             '<button type="button" id="eq-se-peek-m5" class="eq-se-btn" style="height:25px;font-size:9.8px;">🗂️ Curadoria C1–C3</button>' +
           '</div>' +
         '</div>' +
-        '<div>' +
+        '<details class="eq-se-advanced"><summary>Ver radar completo · Top 10 e moedas em preparação</summary><div class="eq-se-advanced-content">' +
+
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:10.5px;">' +
             '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ GATILHO ACESO + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
             '<span style="color:#71717a;font-size:9.5px;">Pass-Through F1 Copy + HFT 1D</span>' +
