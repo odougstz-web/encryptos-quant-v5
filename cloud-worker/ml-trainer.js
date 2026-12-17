@@ -1154,8 +1154,8 @@ async function main() {
       return;
     }
     if (!isCleanContrastiveSample(row, curation)) return;
-    if (strictManualActive && !curation.approvedById[row.id] && Number(row.y_win) === 1) return;
     const ap = isCloudWorkerHistoryId(row.id) ? null : curation.approvedById[row.id];
+    if (strictManualActive && !ap && Number(row.y_win) === 1) return;
     const weight = ap
       ? (ap.status === 'GOLD' ? 2.4 : (ap.status === 'TRAP_VETO' ? 2.2 : 1.65))
       : (Number(row.sampleWeight) || defaultWeight);
