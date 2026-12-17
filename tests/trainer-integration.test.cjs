@@ -62,5 +62,9 @@ test('treina, grava nas tabelas e publica no Firebase com dados sintéticos', as
     assert.equal(brain.winModel.weights.length, 16);
     assert(brain.trainCount >= 10 && brain.oosTestCount >= 3);
     assert(brain.trainCount < Math.floor(brain.totalSamplesInDb * 0.7), 'OOS needs a temporal embargo');
+    assert.equal(brain.megaBrainVersion, '1.0.0');
+    assert(brain.agentAuditSamplesCount > 0, 'historical samples must carry the shared 12-agent audit');
+    assert.equal(brain.agentConfluence.train.sampleCount + brain.agentConfluence.oos.sampleCount, brain.agentAuditSamplesCount);
+    assert.deepEqual(Object.keys(brain.modelsByStrategy).sort(), ['E1', 'E2', 'E3']);
   } finally { global.fetch = original; }
 });
