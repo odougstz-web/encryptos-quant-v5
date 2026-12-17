@@ -12,6 +12,40 @@
   const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
   const COST_PCT = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
   const PAPER_TEST_UNLIMITED_ENTRIES = false;
+  const TRADE_AUDIT = root.EncryptosPaperBotAudit || {
+    updateExtrema(position, high, low, at, source) {
+      const entry = Number(position && position.entry);
+      if (!Number.isFinite(entry) || entry <= 0) return false;
+      const side = String(position.side || 'LONG').toUpperCase();
+      const favorable = side === 'LONG' ? Number(high) : Number(low);
+      const adverse = side === 'LONG' ? Number(low) : Number(high);
+      if (![favorable, adverse].every((n) => Number.isFinite(n) && n > 0)) return false;
+      const openedAt = Number(position.openedAt) || 0;
+      if (openedAt > 0 && Number(at) < openedAt) return false;
+      const favPct = Math.max(0, ((side === 'LONG' ? favorable - entry : entry - favorable) / entry) * 100);
+      const advPct = Math.max(0, ((side === 'LONG' ? entry - adverse : adverse - entry) / entry) * 100);
+      let changed = false;
+      if (favPct > (Number(position.maxFavorablePct) || 0)) { position.maxFavorablePct = Number(favPct.toFixed(4)); position.maxFavorableAt = at; position.maxFavorableSource = source || 'RANGE'; changed = true; }
+      if (advPct > (Number(position.maxAdversePct) || 0)) { position.maxAdversePct = Number(advPct.toFixed(4)); position.maxAdverseAt = at; position.maxAdverseSource = source || 'RANGE'; changed = true; }
+      if (Number(at) > (Number(position.lastRangeCandleAt) || 0)) { position.lastRangeCandleAt = at; changed = true; }
+      position.extremaSource = source || 'RANGE';
+      return changed;
+    },
+    calculatePartialQuantity(initialQty, openQty, pct) {
+      const initial = Number(initialQty), open = Number(openQty), percent = Number(pct);
+      if (![initial, open, percent].every(Number.isFinite) || initial <= 0 || open <= 0 || percent <= 0) return 0;
+      return Math.min(open, initial * Math.min(75, percent) / 100);
+    },
+    auditClosedTrade(record) {
+      const net = Number(record.netUsd), gross = Number(record.grossUsd), fees = Number(record.feesUsd);
+      const hasValue = (value) => value !== null && value !== undefined && value !== '';
+      if (!hasValue(record.netUsd) || !hasValue(record.grossUsd) || !hasValue(record.feesUsd) || ![net, gross, fees].every(Number.isFinite)) {
+        return { status: 'INCOMPLETE', differenceUsd: null, formula: 'grossUsd - feesUsd = netUsd' };
+      }
+      const diff = Number((net - (gross - fees)).toFixed(4));
+      return { status: Math.abs(diff) <= 0.03 ? 'OK' : 'REVIEW', differenceUsd: diff, formula: 'grossUsd - feesUsd = netUsd' };
+    }
+  };
 
   const DEFAULT_CFG = {
     maxOpenPositions: 6,
@@ -511,6 +545,20 @@
       stopMode: stopModeApplied,
       stopModeApplied,
       stopDistPct: Number(((Math.abs(entry - stop) / entry) * 100).toFixed(3)),
+      partialTakePct: Number.isFinite(Number(cfg.partialTakePct)) ? Number(cfg.partialTakePct) : 25,
+      partialTriggerRoePct: Number.isFinite(Number(cfg.partialTriggerRoePct)) ? Number(cfg.partialTriggerRoePct) : 0,
+      hitPartialTrigger: false,
+      maxFavorableAt: 0,
+      maxAdverseAt: 0,
+      maxFavorableSource: null,
+      maxAdverseSource: null,
+      extremaSource: 'BINANCE_MINITICKER',
+      lastRangeCandleAt: 0,
+      stopTriggerPrice: null,
+      stopObservedPrice: null,
+      stopGapPct: null,
+      stopTriggeredAt: 0,
+      stopFillModel: null,
       engineControlUpdatedAt: Number(cfg.engineControlUpdatedAt || 0),
       engineControlSnapshot: root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null,
       signalAudit: rawOrder?.signalAudit && typeof rawOrder.signalAudit === 'object' ? JSON.parse(JSON.stringify(rawOrder.signalAudit)) : null,
@@ -612,72 +660,120 @@
     return calcLegBreakdown(side, entry, exitPx, qty).netUsd;
   }
 
+  function lockBreakEven(pos) {
+    const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
+    if ((pos.side === 'LONG' && bePx > pos.stop) || (pos.side === 'SHORT' && bePx < pos.stop)) pos.stop = bePx;
+    pos.beLocked = true;
+    return bePx;
+  }
+
+  function realizePartial(pos, step, price, observedRoePct) {
+    const pct = Number.isFinite(Number(pos.partialTakePct)) ? Number(pos.partialTakePct) : 25;
+    const qty = TRADE_AUDIT.calculatePartialQuantity(pos.qtyInitial, pos.qtyOpen, pct);
+    if (!Number.isFinite(qty) || qty <= 0) return null;
+    const leg = calcLegBreakdown(pos.side, pos.entry, price, qty);
+    pos.qtyOpen = Math.max(0, pos.qtyOpen - qty);
+    pos.realizedUsd = (Number(pos.realizedUsd) || 0) + leg.netUsd;
+    pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
+    pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
+    pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
+    pos.partials.push({
+      step: String(step), price: price, qty: qty, grossUsd: leg.grossUsd,
+      feesUsd: leg.feesUsd, netUsd: leg.netUsd,
+      triggerRoePct: String(step) === 'ROE_PARTIAL' && Number.isFinite(Number(pos.partialTriggerRoePct)) ? Number(pos.partialTriggerRoePct) : null,
+      observedRoePct: Number.isFinite(Number(observedRoePct)) ? Number(observedRoePct) : null,
+      at: Date.now()
+    });
+    runtime.equity += leg.netUsd;
+    return leg;
+  }
+
+  function closeIfFullyReduced(pos, price) {
+    const remaining = Number(pos && pos.qtyOpen);
+    if (!Number.isFinite(remaining) || remaining > 1e-12) return false;
+    closePaperPosition(pos.id, price, '🪜 ESCADA 100% REALIZADA');
+    return true;
+  }
+
   function evaluatePositionTick(pos, price) {
     if (!Number.isFinite(price) || price <= 0) return;
     pos.lastPrice = price;
     const rawMovePct = pos.side === 'LONG' ? ((price - pos.entry) / pos.entry) * 100 : ((pos.entry - price) / pos.entry) * 100;
     const roePct = rawMovePct * pos.leverage;
-    if (rawMovePct > pos.maxFavorablePct) pos.maxFavorablePct = rawMovePct;
-    if (rawMovePct < 0) pos.maxAdversePct = Math.max(Number(pos.maxAdversePct) || 0, Math.abs(rawMovePct));
+    // Tick extrema remain useful between REST candle-range refreshes.
+    const now = Date.now();
+    if (rawMovePct > (Number(pos.maxFavorablePct) || 0)) {
+      pos.maxFavorablePct = Number(rawMovePct.toFixed(4));
+      pos.maxFavorableAt = now;
+      pos.maxFavorableSource = 'BINANCE_MINITICKER';
+      pos.extremaSource = 'BINANCE_MINITICKER';
+    }
+    if (rawMovePct < 0 && Math.abs(rawMovePct) > (Number(pos.maxAdversePct) || 0)) {
+      pos.maxAdversePct = Number(Math.abs(rawMovePct).toFixed(4));
+      pos.maxAdverseAt = now;
+      pos.maxAdverseSource = 'BINANCE_MINITICKER';
+      pos.extremaSource = 'BINANCE_MINITICKER';
+    }
 
     if ((pos.side === 'LONG' && price <= pos.stop) || (pos.side === 'SHORT' && price >= pos.stop)) {
+      pos.stopTriggerPrice = Number(pos.stop);
+      pos.stopObservedPrice = Number(price);
+      pos.stopGapPct = Number((pos.side === 'LONG'
+        ? Math.max(0, ((pos.stop - price) / pos.stop) * 100)
+        : Math.max(0, ((price - pos.stop) / pos.stop) * 100)).toFixed(4));
+      pos.stopTriggeredAt = now;
+      pos.stopFillModel = 'OBSERVED_MARKET_PRICE';
       closePaperPosition(pos.id, price, pos.beLocked ? '🛡️ STOP 0x0 / ESCADA' : '🛑 STOP LOSS');
       return;
     }
 
     if (!pos.beLocked && pos.beTriggerRoePct > 0 && roePct >= pos.beTriggerRoePct) {
-      pos.beLocked = true;
-      const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
-      if ((pos.side === 'LONG' && bePx > pos.stop) || (pos.side === 'SHORT' && bePx < pos.stop)) pos.stop = bePx;
+      const bePx = lockBreakEven(pos);
       saveAll();
       if (cfg.notifyBe) {
         sendTelegram([
           `🛡️ <b>0x0 TRAVADO PÓS-CUSTOS — ${pos.symbol}</b>`,
           `📈 ROE bateu <b>${fmtSigned(roePct, 1, '%')}</b> @ <code>$${fmtPrice(price)}</code>`,
-          `🔒 Stop protegido em <code>$${fmtPrice(pos.stop)}</code> (0,15% coberto)`
-        ].join('\n'), `BE_${pos.id}`);
+          `🔒 Stop protegido em <code>$${fmtPrice(bePx)}</code> (0,15% coberto)`
+        ].join('\\n'), `BE_${pos.id}`);
+      }
+    }
+
+    // Desk partialTriggerRoePct was loaded from Super Panel but previously never executed.
+    // This realizes only the configured fraction and leaves the rest available for the surf runner.
+    if (!pos.hitPartialTrigger && pos.partialTriggerRoePct > 0 && roePct >= pos.partialTriggerRoePct) {
+      pos.hitPartialTrigger = true;
+      const partial = realizePartial(pos, 'ROE_PARTIAL', price, roePct);
+      const bePx = lockBreakEven(pos);
+      if (closeIfFullyReduced(pos, price)) return;
+      saveAll();
+      if (partial && cfg.notifyBe) {
+        sendTelegram(
+          `💰 <b>PARCIAL POR ROE — ${pos.symbol}</b>\\nROE observado: <b>${fmtSigned(roePct, 1, '%')}</b>\\nParcial líquido: <b>${fmtSigned(partial.netUsd, 2, ' USD')}</b>\\nStop protegido em <code>$${fmtPrice(bePx)}</code>`,
+          `ROE_PARTIAL_${pos.id}`
+        );
       }
     }
 
     if (!pos.hitLiq1 && ((pos.side === 'LONG' && price >= pos.liq1) || (pos.side === 'SHORT' && price <= pos.liq1))) {
       pos.hitLiq1 = true;
-      const partialPct = Math.max(0.05, Math.min(0.75, Number(cfg.partialTakePct) || 25)) / 100;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * partialPct);
-      const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
-      const net = leg.netUsd;
-      pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
-      pos.realizedUsd += net;
-      pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
-      pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
-      pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
-      pos.partials.push({ step: 'LIQ1', price: price, qty: q, grossUsd: leg.grossUsd, feesUsd: leg.feesUsd, netUsd: net, at: Date.now() });
-      runtime.equity += net;
-      pos.beLocked = true;
-      const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
-      if ((pos.side === 'LONG' && bePx > pos.stop) || (pos.side === 'SHORT' && bePx < pos.stop)) pos.stop = bePx;
+      const partial = realizePartial(pos, 'LIQ1', price, roePct);
+      lockBreakEven(pos);
+      if (closeIfFullyReduced(pos, price)) return;
       saveAll();
       if (cfg.notifyBe) {
-        sendTelegram(`🧲 <b>PARCIAL LIQ 1 (25%) + 0x0 — ${pos.symbol}</b>\n💵 Realizado: <b>${fmtSigned(net, 2, ' USD')}</b> | Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L1_${pos.id}`);
+        sendTelegram(`🧲 <b>PARCIAL LIQ 1 — ${pos.symbol}</b>\\n💵 Realizado: <b>${fmtSigned(partial ? partial.netUsd : 0, 2, ' USD')}</b> | Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L1_${pos.id}`);
       }
     }
 
     if (!pos.hitLiq2 && pos.qtyOpen > 0 && ((pos.side === 'LONG' && price >= pos.liq2) || (pos.side === 'SHORT' && price <= pos.liq2))) {
       pos.hitLiq2 = true;
-      const partialPct = Math.max(0.05, Math.min(0.75, Number(cfg.partialTakePct) || 25)) / 100;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * partialPct);
-      const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
-      const net = leg.netUsd;
-      pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
-      pos.realizedUsd += net;
-      pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
-      pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
-      pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
-      pos.partials.push({ step: 'LIQ2', price: price, qty: q, grossUsd: leg.grossUsd, feesUsd: leg.feesUsd, netUsd: net, at: Date.now() });
-      runtime.equity += net;
+      const partial = realizePartial(pos, 'LIQ2', price, roePct);
       if ((pos.side === 'LONG' && pos.liq1 > pos.stop) || (pos.side === 'SHORT' && pos.liq1 < pos.stop)) pos.stop = pos.liq1;
+      if (closeIfFullyReduced(pos, price)) return;
       saveAll();
       if (cfg.notifyBe) {
-        sendTelegram(`🪜 <b>PARCIAL LIQ 2 (25%) + STOP ESCADA — ${pos.symbol}</b>\n💵 Acumulado: <b>${fmtSigned(pos.realizedUsd, 2, ' USD')}</b> | Novo Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L2_${pos.id}`);
+        sendTelegram(`🪜 <b>PARCIAL LIQ 2 + STOP ESCADA — ${pos.symbol}</b>\\n💵 Parcial líquido: <b>${fmtSigned(partial ? partial.netUsd : 0, 2, ' USD')}</b> | Novo Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L2_${pos.id}`);
       }
     }
 
@@ -730,10 +826,12 @@
     const remainingLeg = pos.qtyOpen > 0
       ? calcLegBreakdown(pos.side, pos.entry, exitPx, pos.qtyOpen)
       : { grossUsd: 0, feesUsd: 0, netUsd: 0 };
-    const totalNet = Number((pos.realizedUsd + remainingLeg.netUsd).toFixed(2));
+    const totalNet = Number(((Number(pos.realizedUsd) || 0) + remainingLeg.netUsd).toFixed(2));
     const hasLegacyPartials = Array.isArray(pos.partials) && pos.partials.length > 0;
-    const priorGross = Number.isFinite(Number(pos.realizedGrossUsd)) ? Number(pos.realizedGrossUsd) : (hasLegacyPartials ? null : 0);
-    const priorFees = Number.isFinite(Number(pos.feesUsd)) ? Number(pos.feesUsd) : (hasLegacyPartials ? null : 0);
+    const hasPriorGross = pos.realizedGrossUsd !== null && pos.realizedGrossUsd !== undefined && pos.realizedGrossUsd !== '' && Number.isFinite(Number(pos.realizedGrossUsd));
+    const hasPriorFees = pos.feesUsd !== null && pos.feesUsd !== undefined && pos.feesUsd !== '' && Number.isFinite(Number(pos.feesUsd));
+    const priorGross = hasPriorGross ? Number(pos.realizedGrossUsd) : (hasLegacyPartials ? null : 0);
+    const priorFees = hasPriorFees ? Number(pos.feesUsd) : (hasLegacyPartials ? null : 0);
     const totalGross = priorGross === null ? null : Number((priorGross + remainingLeg.grossUsd).toFixed(2));
     const totalFees = priorFees === null ? null : Number((priorFees + remainingLeg.feesUsd).toFixed(2));
     runtime.equity += remainingLeg.netUsd;
@@ -761,6 +859,7 @@
       signalStats: pos.signalStats || null,
       signalMetrics: pos.signalMetrics || null,
       signalAudit: pos.signalAudit || null,
+      deskFilterEvidence: pos.deskFilterEvidence || null,
       engineControlSnapshot: pos.engineControlSnapshot || null,
       stopModeApplied: pos.stopModeApplied || pos.stopMode || 'Não capturado',
       signalReasons: Array.isArray(pos.signalReasons) ? pos.signalReasons.slice(0, 12) : [],
@@ -787,8 +886,24 @@
       netUsd: totalNet,
       netPct: Number(((totalNet / Math.max(1, pos.notionalInitial)) * 100).toFixed(2)),
       roePct: Number(((totalNet / Math.max(1, pos.marginUsd)) * 100).toFixed(2)),
-      maxWavePct: Number((pos.maxFavorablePct || 0).toFixed(2)),
-      maxAdversePct: Number((pos.maxAdversePct || 0).toFixed(2)),
+      maxWavePct: Number((pos.maxFavorablePct || 0).toFixed(4)),
+      maxAdversePct: Number((pos.maxAdversePct || 0).toFixed(4)),
+      maxFavorableAt: Number(pos.maxFavorableAt) || null,
+      maxAdverseAt: Number(pos.maxAdverseAt) || null,
+      extremaSource: pos.extremaSource || 'TICK_ONLY',
+      maxFavorableSource: pos.maxFavorableSource || null,
+      maxAdverseSource: pos.maxAdverseSource || null,
+      lastRangeCandleAt: Number(pos.lastRangeCandleAt) || null,
+      partialTakePct: Number.isFinite(Number(pos.partialTakePct)) ? Number(pos.partialTakePct) : null,
+      partialTriggerRoePct: Number.isFinite(Number(pos.partialTriggerRoePct)) ? Number(pos.partialTriggerRoePct) : null,
+      hitPartialTrigger: Boolean(pos.hitPartialTrigger),
+      qtyPartialClosed: Number((initialQty - (Number(pos.qtyOpen) || 0)).toFixed(8)),
+      partialNetUsd: Number((Array.isArray(pos.partials) ? pos.partials.reduce((sum, part) => sum + (Number(part.netUsd) || 0), 0) : 0).toFixed(4)),
+      stopTriggerPrice: Number(pos.stopTriggerPrice) || null,
+      stopObservedPrice: Number(pos.stopObservedPrice) || null,
+      stopGapPct: pos.stopGapPct !== null && pos.stopGapPct !== undefined && Number.isFinite(Number(pos.stopGapPct)) ? Number(pos.stopGapPct) : null,
+      stopTriggeredAt: Number(pos.stopTriggeredAt) || null,
+      stopFillModel: pos.stopFillModel || null,
       oiTrend: pos.oiTrend,
       partials: Array.isArray(pos.partials) ? pos.partials.slice() : [],
       partialCount: Math.max(Array.isArray(pos.partials) ? pos.partials.length : 0, Number(Boolean(pos.hitLiq1)) + Number(Boolean(pos.hitLiq2))),
@@ -804,6 +919,7 @@
       reason: reason || 'MANUAL',
       closedAt: Date.now()
     };
+    rec.accountingAudit = TRADE_AUDIT.auditClosedTrade(rec);
 
     runtime.openPositions.splice(idx, 1);
     runtime.journal.unshift(rec);
@@ -876,6 +992,37 @@
     updateLiveRowsDom();
   }
 
+  // Observed extrema do not trigger stops: this candle feed only improves MFE/MAE evidence.
+  async function pollRangeExtrema() {
+    const positions = Array.isArray(runtime.openPositions) ? runtime.openPositions.slice() : [];
+    const symbols = Array.from(new Set(positions.map((p) => p.symbol).filter(Boolean)));
+    if (!symbols.length || typeof fetch !== 'function') return;
+    let changed = false;
+    for (const sym of symbols) {
+      try {
+        const response = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=1m&limit=3`);
+        if (!response || !response.ok) continue;
+        const rows = await response.json();
+        if (!Array.isArray(rows)) continue;
+        const matching = runtime.openPositions.filter((p) => p.symbol === sym);
+        for (const pos of matching) {
+          for (const row of rows) {
+            if (!Array.isArray(row) || row.length < 5) continue;
+            const candleAt = Number(row[0]);
+            if (!Number.isFinite(candleAt) || candleAt <= 0) continue;
+            if (TRADE_AUDIT.updateExtrema(pos, Number(row[2]), Number(row[3]), candleAt, 'BINANCE_1M_KLINE')) changed = true;
+          }
+        }
+      } catch (_) {
+        // Missing range data degrades excursion coverage only; it never alters position management.
+      }
+    }
+    if (changed) {
+      saveAll();
+      root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: { rangeExtremaUpdated: true } }));
+    }
+  }
+
   function checkPendingOrderBridge() {
     if (!cfg.autoFromPending4d) return;
     const ord = safeRead(PENDING_ORDER_KEY, null);
@@ -908,14 +1055,25 @@
       'ID', 'Origem', 'Data_Abertura', 'Data_Fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem',
       'Estrategia', 'Entrada', 'Stop_Inicial', 'Stop_Final', 'Liq1', 'Liq2', 'Surf',
       'Qtd_Inicial', 'Qtd_Fecha', 'Notional', 'Margem', 'Gross_USD', 'Fees_USD', 'Net_USD',
-      'Retorno_Pct', 'ROE_Pct', 'MFE_Pct', 'MAE_Pct', 'Parciais', 'Motivo', 'Telegram'
+      'Retorno_Pct', 'ROE_Pct', 'MFE_Pct', 'MAE_Pct', 'Parciais', 'Motivo', 'Telegram',
+      'Source_Pipeline', 'Signal_ID', 'Signal_Cycle', 'Signal_TS', 'Signal_Score', 'Signal_Score_Raw',
+      'Signal_Score_Minimo', 'ML_Prob', 'Stop_Mode', 'MFE_Source', 'MFE_At', 'MAE_Source', 'MAE_At',
+      'Partial_Take_Pct', 'Partial_Trigger_ROE_Pct', 'Partial_Qty_Closed', 'Partial_Net_USD',
+      'Partials_JSON', 'Accounting_Audit', 'Stop_Trigger_Price', 'Stop_Observed_Price',
+      'Stop_Gap_Pct', 'Stop_Fill_Model', 'Liquidity_Evidence_JSON', 'Signal_Reasons_JSON'
     ];
     const escCsv = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const lines = runtime.journal.map((j) => [
       j.id, 'Paper Bot Radar', j.openedAt, j.closedAt, j.symbol, j.tf, j.side, j.leverage,
       j.strategyName, j.entry, j.initialStop, j.finalStop, j.liq1, j.liq2, j.target,
       j.qtyInitial, j.qtyClosed, j.notionalInitial, j.marginUsd, j.grossUsd, j.feesUsd, j.netUsd,
-      j.netPct, j.roePct, j.maxWavePct, j.maxAdversePct, j.partialCount, j.reason, j.telegramEntryStatus
+      j.netPct, j.roePct, j.maxWavePct, j.maxAdversePct, j.partialCount, j.reason, j.telegramEntryStatus,
+      j.sourcePipeline, j.signalId, j.signalCycle, j.signalTs, j.signalScore, j.signalScoreRaw,
+      j.signalScoreThreshold, j.signalMlProb, j.stopModeApplied, j.maxFavorableSource || j.extremaSource, j.maxFavorableAt,
+      j.maxAdverseSource || j.extremaSource, j.maxAdverseAt, j.partialTakePct, j.partialTriggerRoePct, j.qtyPartialClosed, j.partialNetUsd,
+      JSON.stringify(j.partials || []), JSON.stringify(j.accountingAudit || {}),
+      j.stopTriggerPrice, j.stopObservedPrice, j.stopGapPct, j.stopFillModel,
+      JSON.stringify(j.deskFilterEvidence || {}), JSON.stringify(j.signalReasons || [])
     ].map(escCsv).join(','));
     const blob = new Blob(['\uFEFF' + [hdr.map(escCsv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -956,6 +1114,10 @@
       '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px">' +
       cell('Entrada',pos.entry) + cell('Saída / preço atual',pos.exit ?? pos.lastPrice) + cell('Stop aplicado',pos.finalStop ?? pos.stop) + cell('Tipo de stop',pos.stopModeApplied || pos.stopMode) +
       cell('Alavancagem',pos.leverage) + cell('Score',pos.signalScore) + cell('ML',pos.signalMlProb) + cell('ATR %',metrics.atrPct) +
+      cell('MFE %',pos.maxWavePct ?? pos.maxFavorablePct) + cell('MAE %',pos.maxAdversePct) +
+      cell('Fonte MFE',pos.maxFavorableSource || pos.extremaSource) + cell('Fonte MAE',pos.maxAdverseSource || pos.extremaSource) +
+      cell('Auditoria P&L',pos.accountingAudit?.status) + cell('Diferença contábil USD',pos.accountingAudit?.differenceUsd) +
+      cell('Stop gatilho',pos.stopTriggerPrice) + cell('Preço observado',pos.stopObservedPrice) + cell('Gap stop %',pos.stopGapPct) +
       cell('EMA29 distância %',metrics.distEma29Pct) + cell('Risco %',pos.engineControlSnapshot?.risk?.riskPerTradePct) +
       cell('TF macro primário',macro.primary?.timeframe || layers.macroPrimaryTf) + cell('Viés macro primário',macro.primary?.bias) +
       cell('TF macro secundário',macro.secondary?.timeframe || layers.macroSecondaryTf) + cell('Viés macro secundário',macro.secondary?.bias) +
@@ -1294,8 +1456,12 @@
     // Ordens antigas são mantidas para revisão, mas nunca executadas automaticamente.
     setInterval(checkPendingOrderBridge, 1600);
     setInterval(pollRestFallback, 12000);
+    setInterval(pollRangeExtrema, 30000);
     ensureLiveStreams();
-    if (runtime.openPositions.length) pollRestFallback();
+    if (runtime.openPositions.length) {
+      pollRestFallback();
+      pollRangeExtrema();
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

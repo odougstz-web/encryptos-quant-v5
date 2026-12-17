@@ -14,7 +14,8 @@ test('Paper Bot enforces shared position and stop-risk limits', () => {
   assert.match(source, /Stop estrutural excede limite global/);
   assert.match(source, /riskPct = Math\.max\(0\.05, Math\.min\(3,/);
   assert.match(source, /rawQty = unitRisk > 0 \? riskUsd \/ unitRisk/);
-  assert.match(source, /partialPct = Math\.max\(0\.05, Math\.min\(0\.75,/);
+  assert.match(source, /calculatePartialQuantity/);
+  assert.match(source, /partialTakePct: Number\.isFinite\(Number\(cfg\.partialTakePct\)\)/);
 });
 
 test('recent Chart bridge orders are checked at startup, risk-vetoed and retried at bounded cadence', () => {
