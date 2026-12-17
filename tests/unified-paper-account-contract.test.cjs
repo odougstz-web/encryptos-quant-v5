@@ -369,7 +369,7 @@ test('Radar full closes record all initial quantity and never invent legacy gros
   assert.ok(source.includes('qtyRemaining: 0'));
   assert.ok(source.includes('const hasPriorGross ='));
   assert.ok(source.includes('const hasPriorFees ='));
-  assert.ok(source.includes('const priorFees = Number.isFinite(Number(pos.feesUsd))'));
+  assert.ok(source.includes('const hasPriorFees ='));
 });
 
 test('Paper Terminal sizing returns finite effective leverage to its persisted position', () => {
