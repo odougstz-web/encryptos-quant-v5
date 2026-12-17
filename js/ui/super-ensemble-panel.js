@@ -1042,10 +1042,13 @@
               adaptiveLiq2 = entry + (adaptiveTarget - entry) * 0.62;
             }
             if (stopMode === 'STRUCTURAL') {
+              // Use the Cloud's asset-specific anti-violin stop and its matched leverage.
+              // Keep the Paper Bot's own partial/Surf ladder geometry, recalculated from that stop.
               stop = adaptiveStop;
               stopDist = Math.abs(entry - stop);
-              liq1 = adaptiveLiq1;
-              target = adaptiveTarget;
+              liq1 = Number((entry + stopDist * 1.70 + entry * ROUNDTRIP_COST).toPrecision(8));
+              target = Number((entry + stopDist * (candidate.isBinanceAlpha || candidate.accum.r1h >= 4 || candidate.accum.r4h >= 3 ? 5.6 : 4.6)).toPrecision(8));
+              adaptiveLiq2 = Number((entry + (target - entry) * 0.62).toPrecision(8));
             } else {
               // Match the Cloud adapter: keep explicit ATR/FIXED_PCT stops, but share adaptive leverage.
               adaptiveLiq2 = entry + (target - entry) * 0.62;
