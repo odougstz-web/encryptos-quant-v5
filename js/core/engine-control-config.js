@@ -31,6 +31,8 @@
       partialTriggerRoePct: 20,
       allowUnlimitedPaperEntries: false,
       maxOpenPositions: 6,
+      maxOpenLong: 4,
+      maxOpenShort: 3,
       cooldownMin: 45,
       maxDailyDdPct: 1.5
     },
@@ -132,6 +134,12 @@
     var requestedMaxOpen = Number(c.risk.maxOpenPositions);
     c.risk.maxOpenPositions = c.risk.allowUnlimitedPaperEntries ? 0
       : Math.round(numberIn(Number.isFinite(requestedMaxOpen) && requestedMaxOpen > 0 ? requestedMaxOpen : 6, 6, 1, 50));
+    var requestedMaxLong = Number(c.risk.maxOpenLong);
+    var requestedMaxShort = Number(c.risk.maxOpenShort);
+    c.risk.maxOpenLong = c.risk.allowUnlimitedPaperEntries ? 0
+      : Math.round(numberIn(Number.isFinite(requestedMaxLong) && requestedMaxLong > 0 ? requestedMaxLong : 4, 4, 1, 50));
+    c.risk.maxOpenShort = c.risk.allowUnlimitedPaperEntries ? 0
+      : Math.round(numberIn(Number.isFinite(requestedMaxShort) && requestedMaxShort > 0 ? requestedMaxShort : 3, 3, 1, 50));
     c.risk.cooldownMin = numberIn(c.risk.cooldownMin, 45, 0, 1440);
     c.risk.maxDailyDdPct = numberIn(c.risk.maxDailyDdPct, 1.5, 0.25, 50);
 
@@ -197,6 +205,8 @@
       partialTakePct: source.partialTakePct,
       partialTriggerRoePct: source.partialTriggerRoePct,
       maxOpenPositions: source.maxOpenPositions,
+      maxOpenLong: source.maxOpenLong,
+      maxOpenShort: source.maxOpenShort,
       allowUnlimitedPaperEntries: source.allowUnlimitedPaperEntries,
       cooldownMin: source.cooldownMin,
       maxDailyDdPct: source.maxDailyDdPct
@@ -286,6 +296,8 @@
       partialTakePct: c.risk.partialTakePct,
       partialTriggerRoePct: c.risk.partialTriggerRoePct,
       maxOpenPositions: c.risk.maxOpenPositions,
+      maxOpenLong: c.risk.maxOpenLong,
+      maxOpenShort: c.risk.maxOpenShort,
       allowUnlimitedPaperEntries: c.risk.allowUnlimitedPaperEntries,
       cooldownMin: c.risk.cooldownMin,
       maxDailyDdPct: c.risk.maxDailyDdPct,
