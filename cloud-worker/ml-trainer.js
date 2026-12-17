@@ -315,9 +315,11 @@ function classifyStrategyBucketFromSample(row) {
 
   // Se a origem não trouxe bucket, aceita apenas o gatilho explícito do mesmo consenso A1–A12.
   // O vetor 16D descreve contexto, mas sozinho não comprova qual estratégia gerou a entrada.
-  return strategyBucketFromAudit(row?.agentAudit || row?.audit12)
-    ? strategyBucketFromAudit(row?.agentAudit || row?.audit12).slice(0, 2)
-    : null;
+  const auditedBucket = strategyBucketFromAudit(row?.agentAudit || row?.audit12);
+  if (auditedBucket === 'E1_WAVE_START') return 'E1';
+  if (auditedBucket === 'E2_PULLBACK') return 'E2';
+  if (auditedBucket === 'E3_NEW_OPPORTUNITY') return 'E3';
+  return null;
 }
 
 function parseCurationConfig(rawVault) {
@@ -1200,7 +1202,7 @@ async function main() {
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
   const dedupBuckets = new Map();
   for (const item of rawSorted) {
-    const bKey = `${item.symbol}_${item.tf}_${item.y_win}_${Math.floor((item.candle_time || 0) / 2700)}`;
+    const bKey = `${item.symbol}_${item.tf}_${item.y_win}_${item.strategyKey || 'UNKNOWN'}_${Math.floor((item.candle_time || 0) / 2700)}`;
     const prev = dedupBuckets.get(bKey);
     if (!prev || (item.sampleWeight || 1) >= (prev.sampleWeight || 1)) {
       dedupBuckets.set(bKey, item);
