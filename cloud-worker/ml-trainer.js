@@ -778,7 +778,6 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win', vectorKey = '
 }
 
 function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
-  const allNegs = fullDedup.filter((s) => Number(s.y_win) === 0);
   const out = {};
 
   for (const stratKey of ['E1', 'E2', 'E3']) {
@@ -786,16 +785,9 @@ function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
     const ownPos = fullDedup.filter((s) => Number(s.y_win) === 1 && s.strategyKey === stratKey);
     const ownNeg = fullDedup.filter((s) => Number(s.y_win) === 0 && s.strategyKey === stratKey);
 
-    let negPool = ownNeg.slice();
-    if (negPool.length < Math.max(12, ownPos.length)) {
-      const ownIds = new Set(negPool.map((x) => x.id));
-      const extras = allNegs
-        .filter((x) => !ownIds.has(x.id))
-        .slice(-Math.max(16, Math.round(ownPos.length * 1.5)));
-      negPool = [...negPool, ...extras];
-    }
-
-    const rawSlice = [...ownPos, ...negPool].sort((a, b) => a.candle_time - b.candle_time);
+    // Nunca emprestar perdas de outra estratégia ou de estratégia desconhecida.
+    // Sem amostra própria balanceada, o especialista permanece em fallback global.
+    const rawSlice = [...ownPos, ...ownNeg].sort((a, b) => a.candle_time - b.candle_time);
     const balanced = rebalanceContrastiveDataset(rawSlice, 2.0);
     const posFinal = balanced.filter((x) => x.y_win === 1).length;
     const negFinal = balanced.length - posFinal;
