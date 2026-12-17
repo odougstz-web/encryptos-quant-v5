@@ -62,6 +62,36 @@ test('Telegram Cloud consumes only fresh Super Panel Paper Trade decisions for n
   assert.match(cloud, /processedPaperDecisionIds/);
 });
 
+test('Cloud creates its 24x7 approvals from the same Super Panel audit and Desk risk configuration', () => {
+  const cloud = require('../cloud-worker/telegram-top3-notifier.js');
+  const now = Date.now();
+  const audited = {
+    symbol: 'SOLUSDT', tf: '5m', readyToEnter: true, reason: 'tridente confirmado',
+    deskFilterEvidence: { ltbBroken: true, aboveMedian20: true },
+    ltbBroken: true, ltbBreakTimeframes: ['5m', '1h'], aboveMedian20: true,
+    chosenEngine: { id: 'E2_RELOAD_INCUBATOR', shortName: 'E2 Reload' },
+    accumLabel: '1H R4', bucket: 'E2_PULLBACK', bucketState: 'TRIGGERED',
+    isBinanceAlpha: false, phase: 'F3', scores: { E1: 70, E2: 84, E3: 66 },
+    ensembleScore: 84, lenses: [], oiEff: 0.8, oiTr4h: 12, eb5: 0.6,
+    lsrTr5: 1.2, trMin1: 800, tpsRatio: 1.4, atrPct: 2.1, closedTaker: 1.2,
+    distEma29Pct: 1.1, effDistBaseAtr: 1.2, macro: {},
+    plan: { entry: 150, stop: 146, liq1: 157, target: 172, bePx: 151, stopPct: 2.67, netRR: 4.8 }
+  };
+  const payload = cloud.buildPaperTradeOrderPayloadFromAudit(audited, {
+    engineControl: { updatedAt: now, risk: { maxLeverage: 12, beTriggerRoePct: 8, partialTakePct: 25, partialTriggerRoePct: 75, riskPerTradePct: 0.5 } },
+    leverage: 12
+  });
+  assert.equal(payload.symbol, 'SOLUSDT');
+  assert.equal(payload.decision.approved, true);
+  assert.equal(payload.decision.configRevision, String(now));
+  assert.equal(payload.signalAudit.engineId, 'E2_RELOAD_INCUBATOR');
+  assert.equal(payload.entry, 150);
+  assert.equal(payload.stop, 146);
+  assert.equal(payload.partialTakePct, 25);
+  assert.equal(payload.sourcePipeline, 'SUPER_PANEL_RADAR');
+  assert.equal(cloud.configureSuperPanelCloudRuntime instanceof Function, true);
+});
+
 test('Telegram Cloud maps a fresh Paper Trade decision into its existing position manager shape', () => {
   const cloud = require('../cloud-worker/telegram-top3-notifier.js');
   const now = Date.now();
