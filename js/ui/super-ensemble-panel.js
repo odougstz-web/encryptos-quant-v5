@@ -1128,7 +1128,9 @@
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason,
       adaptiveRiskPlan: adaptivePlanValid ? adaptiveRiskPlan : null,
-      adaptiveRiskPlanStatus: !adaptivePlanRequired ? 'DESK_OVERRIDE_OR_FIXED' : (adaptivePlanValid ? 'APPLIED' : 'VETO'),
+      adaptiveRiskPlanStatus: !adaptivePlanRequired
+        ? 'FIXED_OVERRIDE'
+        : (!adaptivePlanValid ? 'VETO' : (stopMode === 'STRUCTURAL' ? 'STRUCTURAL_AND_LEVERAGE' : 'LEVERAGE_ONLY')),
       plan: {
         side: 'LONG', entry: entry, stop: stop, stopPct: Number(((stopDist / entry) * 100).toFixed(2)),
         bePx: bePx, liq1: liq1, liq2: adaptivePlanValid ? adaptiveLiq2 : Number((entry + (target - entry) * 0.62).toPrecision(8)),
