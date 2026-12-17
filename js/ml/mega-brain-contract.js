@@ -70,7 +70,8 @@
     const outcome = String(data.outcome || '').trim().toUpperCase();
     const agents = normalizeAgentVotes(data.agents || data.agentVotes);
     const vec16 = isValidVec16(data.vec16) ? data.vec16.map((v) => Math.max(-1, Math.min(1, Number(v)))) : null;
-    if (!id || !/^[A-Z0-9]{2,30}USDT$/.test(symbol) || !['WIN', 'LOSS'].includes(outcome) || !agents || !vec16) return null;
+    const side = String(data.side || 'LONG').toUpperCase();
+    if (!id || !/^[A-Z0-9]{2,30}USDT$/.test(symbol) || !['LONG', 'SHORT'].includes(side) || !['WIN', 'LOSS'].includes(outcome) || !agents || !vec16) return null;
 
     const timeSec = Number(data.timeSec ?? data.candle_time);
     const entryPrice = Number(data.entryPrice ?? data.entry_price);
@@ -87,12 +88,12 @@
       id,
       symbol,
       tf: String(data.tf || '15m').toLowerCase(),
-      side: String(data.side || 'LONG').toUpperCase(),
+      side,
       timeSec: Math.floor(timeSec),
       entryPrice,
       outcome,
       y_win: outcome === 'WIN' ? 1 : 0,
-      y_mega: Boolean(data.y_mega) || (outcome === 'WIN' && mfePct >= 16) ? 1 : 0,
+      y_mega: (Number(data.y_mega) === 1 || (outcome === 'WIN' && mfePct >= 16)) ? 1 : 0,
       mfePct,
       maePct: Math.abs(maePct),
       netPct,
