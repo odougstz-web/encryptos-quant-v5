@@ -2357,12 +2357,14 @@ function resolveCloudSizingSnapshot(riskPlan, stopMode = 'STRUCTURAL') {
   if (!riskPlan || riskPlan.feasible === false || !riskPlan.sizing) return null;
 
   const sizing = riskPlan.sizing;
-  const plannedQty = Number(sizing.qty);
   const plannedNotionalUsd = Number(sizing.notionalUsd);
+  const sizingEntryPrice = Number(riskPlan.entry);
+  const plannedQty = plannedNotionalUsd / sizingEntryPrice;
   const plannedMarginUsd = Number(sizing.marginUsd);
   const plannedMaxLossUsd = Number(sizing.maxLossUsd);
   const sizingStopPrice = Number(riskPlan.stop);
-  const values = [plannedQty, plannedNotionalUsd, plannedMarginUsd, plannedMaxLossUsd, sizingStopPrice];
+  const sizingLeverage = Number(riskPlan.leverage);
+  const values = [plannedQty, plannedNotionalUsd, plannedMarginUsd, plannedMaxLossUsd, sizingEntryPrice, sizingStopPrice, sizingLeverage];
   if (!values.every((value) => Number.isFinite(value) && value > 0)) return null;
 
   return {
@@ -2370,7 +2372,9 @@ function resolveCloudSizingSnapshot(riskPlan, stopMode = 'STRUCTURAL') {
     plannedNotionalUsd,
     plannedMarginUsd,
     plannedMaxLossUsd,
+    sizingEntryPrice,
     sizingStopPrice,
+    sizingLeverage,
     sizingSource: 'ADAPTIVE_RISK_PLAN',
     sizingBasis: 'STRUCTURAL_STOP',
     sizingStatus: 'SIMULATED_PLAN_ONLY'
