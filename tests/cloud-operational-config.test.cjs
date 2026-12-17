@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mergeRuntimeConfig, buildConfigSyncReceipt, evaluateSymbolCooldownGate } = require('../cloud-worker/telegram-top3-notifier.js');
+const { mergeRuntimeConfig, buildConfigSyncReceipt, evaluateSymbolCooldownGate, resolveCloudSizingSnapshot } = require('../cloud-worker/telegram-top3-notifier.js');
 
 test('Cloud fails closed when Desk operational authorization is absent', () => {
   const cfg = mergeRuntimeConfig({
@@ -74,6 +74,45 @@ test('Cloud receipt records the exact source revision and only a safe effective-
   assert.equal(receipt.cycle, 12);
   assert.equal(JSON.stringify(receipt).includes('must-not-be-copied'), false);
   assert.equal(buildConfigSyncReceipt('unknown-consumer', source, 70000, 'APPLIED', 12, effective), null);
+});
+
+test('Cloud persists the adaptive structural sizing as an estimate without inventing realized USD PnL', () => {
+  const riskPlan = {
+    feasible: true,
+    entry: 2,
+    stop: 0.95,
+    leverage: 5,
+    sizing: { qty: 62.75, notionalUsd: 125.5, marginUsd: 25.1, maxLossUsd: 6.8 }
+  };
+  assert.deepEqual(resolveCloudSizingSnapshot(riskPlan, 'STRUCTURAL'), {
+    plannedQty: 62.75,
+    plannedNotionalUsd: 125.5,
+    plannedMarginUsd: 25.1,
+    plannedMaxLossUsd: 6.8,
+    sizingEntryPrice: 2,
+    sizingStopPrice: 0.95,
+    sizingLeverage: 5,
+    sizingSource: 'ADAPTIVE_RISK_PLAN',
+    sizingBasis: 'STRUCTURAL_STOP',
+    sizingStatus: 'SIMULATED_PLAN_ONLY'
+  });
+  assert.equal(resolveCloudSizingSnapshot(riskPlan, 'ATR'), null,
+    'custom stop modes must not reuse sizing computed for the structural stop');
+  assert.equal(resolveCloudSizingSnapshot({ ...riskPlan, sizing: { ...riskPlan.sizing, qty: 0 } }), null);
+  assert.equal(resolveCloudSizingSnapshot({ ...riskPlan, sizing: { ...riskPlan.sizing, marginUsd: null } }), null);
+
+  const source = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '../cloud-worker/telegram-top3-notifier.js'),
+    'utf8'
+  );
+  for (const field of ['plannedQty', 'plannedNotionalUsd', 'plannedMarginUsd', 'plannedMaxLossUsd', 'sizingStatus']) {
+    assert.ok(source.includes(field), 'Cloud close history should preserve ' + field);
+  }
+  assert.match(source, /sizingStatus: w\.sizingSnapshot\?\.sizingStatus \|\| 'UNAVAILABLE'/);
+  assert.ok(source.includes("sizingStatus: 'SIMULATED_PLAN_ONLY'"));
+  assert.ok(source.includes('netPct: Number(res.totalNetPct.toFixed(2))'), 'Cloud continues to persist percentage return');
+  assert.ok(source.includes('roePct: Number(res.totalRoePct.toFixed(2))'), 'Cloud continues to persist ROE');
+  assert.equal(source.includes('netUsd:'), false, 'planned sizing must not create a realized USD PnL field');
 });
 
 test('Cloud symbol cooldown blocks repeat entries for the configured 45 minutes', () => {
