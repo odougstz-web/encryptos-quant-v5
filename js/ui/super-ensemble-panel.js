@@ -458,6 +458,7 @@
    * 3. CLASSIFICADOR DAS 3 GAVETAS OPERACIONAIS + HFT SEM 30M + VETO FACA CAINDO
    * ========================================================================= */
   function extractEassetsMtfAccumulation(c) {
+    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractMtfAccumulation === 'function') return root.EncryptosE123Decision.extractMtfAccumulation(c || {});
     var r5 = Math.round(Math.max(num(c['range_level:5m'], 0), num(c['range_level:1m'], 0)));
     var r15 = Math.round(Math.max(num(c['range_level:15m'], 0), num(c['range_level:30m'], 0)));
     var r1h = Math.round(num(c['range_level:1h'], 0));
@@ -482,6 +483,7 @@
   }
 
   function extractHftMetricsF1Copy(c) {
+    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractHftMetrics === 'function') return root.EncryptosE123Decision.extractHftMetrics(c || {});
     var trMin1 = num(c['trades_minute:1m'], 0);
     var trMin5 = num(c['trades_minute:5m'], 0);
     var trMin30 = num(c['trades_minute:30m'], 0);
