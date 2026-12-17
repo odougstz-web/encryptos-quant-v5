@@ -1,21 +1,15 @@
 /**
- * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — ROTEADOR E1/E2/E3 · F1 COPY TOP 35 v4.8.0
- * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.8.0)
- * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • Sincronizado c/ ML 16D Multi-Estratégia v2.2.0
+ * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — DECISÃO E1/E2/E3 COMPARTILHADA COM PAPER/SUPER PAINEL v4.9.0
+ * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.9.0)
+ * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • ML especialista por estratégia
  *
- * O que mudou na v4.7.0:
- *  1. ROTEADOR DE 3 ESTRATÉGIAS INDEPENDENTES (E1 · E2 · E3 — Sem uma vetar a outra):
- *     - E1 (Início da Arrancada / Raiz): caça bases silenciosas e Springs colados na base (<= 1.30 ATR,
- *       RSI 32–62), aceitando TPS calmo e EMAs virando (molde OUSDT, VTHO, DODOX);
- *     - E2 (Pullback / Reload LPS): caça moedas já em destaque recuando limpo na EMA21 c/ OI vivo
- *       (bloqueia pump & dump onde OI desaba no recuo);
- *     - E3 (2ª Pernada / Nova Caixa): caça líderes do dia pós-1º tiro que esfriaram RSI e montam
- *       nova caixa R3–R5 rompendo teto (molde INITUSDT).
- *  2. UNIVERSO ÚNICO F1 COPY: somente o Top 35 nativo do eAssets, com >=753 trades/min em E1, E2 e E3.
- *  3. CÉREBRO ML ESPECIALISTA POR ESTRATÉGIA (modelsByStrategy[E1 | E2 | E3]):
- *     - Usa os pesos próprios de E1, E2 ou E3 do ml-trainer.js v2.2.0 para não punir Springs de fundo.
- *  4. PRESERVA 100% DA v4.6.0: Sub-bots G1–G8, Escudo G5 contra BTC Reset, Trava 0x0 1m, Alavancagem
- *     Personalizada, 5 fontes de Klines (Binance/Bybit/OKX/Gate) e Caixa-Preta 24h.
+ * Mudanças v4.9.0:
+ *  1. Cloud e Super Painel usam o mesmo módulo puro js/strategy/shared-e123-decision.js para classificar
+ *     as gavetas E1/E2/E3 e pontuar/disparar seus gatilhos.
+ *  2. A pré-triagem do Cloud usa as mesmas condições de fluxo, OI, EXP/BTC, MTF e HFT do Paper/Super Painel;
+ *     removido o corte independente Top 35 + 753 trades/min que descartava candidatos antes da análise.
+ *  3. Mantidos Cloud 24/7, coleta multi-fonte, Telegram, 12 agentes, ML especialista, gestão de posição
+ *     e proteções de risco/execução.
  */
 'use strict';
 
@@ -25,7 +19,7 @@ const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 
-const VERSION = '4.8.0';
+const VERSION = '4.9.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -422,7 +416,7 @@ async function sendTelegramMessage(htmlText) {
 }
 
 /* =========================================================================
- * 2. REGISTRO BINANCE ALPHA / SCANNER DE RAIZ E1 FORA DO TOP 35 & SANDBOX
+ * 2. REGISTRO BINANCE ALPHA / SCANNER DE RAIZ E1 & SANDBOX
  * ========================================================================= */
 async function ensureAlphaRegistryCached(force = false) {
   const now = Date.now();
@@ -486,7 +480,7 @@ function classifyBinanceAlphaCoin(sym, oiUsd = 0, coinObj = null) {
 
 /**
  * Scanner direto na Binance Futures para enxergar raízes E1 (molde VTHO, DODOX, LUMIA)
- * antes de terem giro suficiente para entrar no Top 35 de Trades/m do eAssets.
+ * antes da expansão de volume; candidatos seguem a mesma validação compartilhada E1/E2/E3.
  */
 function createInlineFallbackEngine() {
   return {
@@ -736,7 +730,7 @@ function extractMtfAccumulation(coinObj) {
 }
 
 /* =========================================================================
- * 4. TRIAGEM & ROTEADOR INICIAL (TOP 35 eASSETS + RADAR RAIZ BINANCE FUTURES)
+ * 4. FUNIL COMPARTILHADO PAPER/SUPER PAINEL + RADAR RAIZ BINANCE FUTURES
  * ========================================================================= */
 function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   const top3Set = new Set(
@@ -2070,7 +2064,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       macroRange: route.macroRange,
       macroOk: Boolean(route.macroOk),
       boxPosFrac: route.boxPosFrac,
-      f1CopyEligible: Boolean(route.f1CopyEligible),
+      sharedPaperDecision: Boolean(route.sharedPaperDecision),
       rootFivePillars: route.rootPillars || [],
       lsrAvailable,
       oiAvailable,
@@ -2696,7 +2690,7 @@ async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tg
   if (curActive) {
     await sendTelegramMessage([
       `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
-      `🚀 <b>E1</b> Raiz (Top 35 + Scanner Futures) · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada`,
+      `🚀 <b>E1</b> Raiz · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada (motor compartilhado Paper/Super Painel)`,
       `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
       `🛡️ Escudo G5 Dinâmico + Trava 0x0 1m + Cérebros ML 16D Especialistas`,
       `🧭 BTC Mestre: <b>${esc(btcRegime?.label || 'Normal')}</b> | TF: <b>${esc(cfg.engineTf)}</b>`,
