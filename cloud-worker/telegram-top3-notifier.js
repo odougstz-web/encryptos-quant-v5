@@ -2975,13 +2975,13 @@ async function runCloudAlertCycle() {
     fbReq('learned_profiles', 'GET'),
     fbReq('paperbot_local_open_state', 'GET')
   ]);
-  const localPaperStateAgeMs = Number.isFinite(Number(localPaperState?.updatedAt))
-    ? Date.now() - Number(localPaperState.updatedAt)
-    : Infinity;
+  // The browser Paper engine may be offline while the Cloud Worker keeps running.
+  // Keep the last published local book until the browser publishes a newer snapshot;
+  // an absent/invalid initial snapshot is still fail-closed.
   const localPaperStateReady = Boolean(
     localPaperState && Number(localPaperState.schemaVersion) === 1 &&
     Array.isArray(localPaperState.openPositions) &&
-    localPaperStateAgeMs >= 0 && localPaperStateAgeMs <= 90000
+    Number(localPaperState.updatedAt) > 0
   );
   const localPaperOpenPositions = localPaperStateReady
     ? localPaperState.openPositions.filter((p) => p && /^[A-Z0-9]+USDT$/.test(String(p.symbol || '').toUpperCase()))
