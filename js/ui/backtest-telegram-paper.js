@@ -1,6 +1,6 @@
 /**
  * ENCRYPTOS QUANT v5 — PAPER BOT & BOT TELEGRAM 24/7 (ESCADA 0-4) + MODAL FORENSE DE ENTRADAS REAIS
- * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.0)
+ * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.1)
  * Carregado em:    index.html (#view-risk)
  * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.0') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.1') {
     return;
   }
 
-  var VERSION = '2.6.0';
+  var VERSION = '2.6.1';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
@@ -1182,7 +1182,11 @@
           history: Array.isArray(res[0].history) ? res[0].history : [],
           mlModel: res[0].mlModel || null
         };
-        STATE.cloudStateSync = { available: true, syncedAt: Date.now() };
+        const cloudSourceUpdatedAt = Number(res[0].updatedAt) || 0;
+        STATE.cloudStateSync = {
+          available: cloudSourceUpdatedAt > 0,
+          syncedAt: cloudSourceUpdatedAt
+        };
       }
       if (res[1] && typeof res[1] === 'object') {
         STATE.cloudConfig = Object.assign({}, STATE.cloudConfig, res[1]);
