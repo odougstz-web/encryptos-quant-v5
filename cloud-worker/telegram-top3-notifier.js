@@ -3530,5 +3530,7 @@ module.exports = {
   mergeSystem1ReferenceCandidates,
   buildSystem1CloudComparison,
   mergeRuntimeConfig,
-  buildConfigSyncReceipt
+  buildConfigSyncReceipt,
+  readAuthorizedPaperTradeDecisions,
+  buildPaperTradeCloudSignal
 };
