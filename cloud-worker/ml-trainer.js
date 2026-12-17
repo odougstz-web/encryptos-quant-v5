@@ -422,7 +422,10 @@ function isIdDeleted(deletedMap, rawId) {
   if (!deletedMap || !rawId) return false;
   const s = String(rawId);
   const stripped = s.replace(/^TOP3_/, '');
-  return Boolean(deletedMap[s] || deletedMap[stripfunction buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
+  return Boolean(deletedMap[s] || deletedMap[stripped] || deletedMap[`TOP3_${stripped}`]);
+}
+
+function buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
   if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) return null;
   const id = String(v.id || vaultKey || '');
   const tf = String(v.tf || '').toLowerCase();
@@ -464,10 +467,6 @@ function isIdDeleted(deletedMap, rawId) {
     y_mega: isMega ? 1 : 0,
     label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
     sampleWeight: isTrap ? 2.0 : (v.isGold ? 2.0 : 1.4),
-    vec16: v.vec16
-  };
-}
-old ? 2.0 : 1.4),
     vec16: v.vec16
   };
 }
