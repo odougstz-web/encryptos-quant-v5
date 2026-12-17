@@ -78,7 +78,52 @@ const FEATURE_NAMES = [
 const clamp = (v, lo = -1, hi = 1) => (!Number.isFinite(v) ? 0 : v < lo ? lo : v > hi ? hi : Number(v.toFixed(4)));
 const sigmoid = (z) => 1 / (1 + Math.exp(-Math.max(-14, Math.min(14, z))));
 const dot = (w, x, b = 0) => x.reduce((s, v, i) => s + (Number(v) || 0) * (w[i] || 0), b);
-const isValidVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => Number.isFinite(Number(x)));
+const isNumericValue = (value) => (
+  (typeof value === 'number' && Number.isFinite(value)) ||
+  (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))
+);
+const isValidVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every(isNumericValue);
+
+// Training features must be captured before entry; never synthesize them from a closed-trade label.
+function resolveEntryVec16(sample) {
+  return isValidVec16(sample?.vec16) ? sample.vec16.map((value) => Number(value)) : null;
+}
+
+// Cloud history is eligible only when every required field was actually recorded.
+// Never replace missing execution metadata or excursions with guessed defaults.
+function resolveCloudHistoryTrainingInputs(sample) {
+  if (!sample || typeof sample !== 'object') return null;
+  const entryPrice = Number(sample.entry);
+  const openedSec = Number(sample.openedSec);
+  const timeframe = String(sample.tf || sample.profileTimeframe || '').toLowerCase();
+  const roePct = Number(sample.roePct);
+  const mfePct = Number(sample.mfePct);
+  const maeRaw = Number(sample.maePct);
+  const netPct = Number(sample.netPct);
+  const vec16 = resolveEntryVec16(sample);
+  if (
+    !String(sample.id || '').trim() ||
+    !String(sample.symbol || '').trim() ||
+    !isNumericValue(sample.entry) || !Number.isFinite(entryPrice) || entryPrice <= 0 ||
+    !isNumericValue(sample.openedSec) || !Number.isFinite(openedSec) || openedSec <= 0 ||
+    !VALID_SQL_TFS.has(timeframe) ||
+    !isNumericValue(sample.roePct) || !Number.isFinite(roePct) ||
+    !isNumericValue(sample.mfePct) || !Number.isFinite(mfePct) || mfePct < 0 ||
+    !isNumericValue(sample.maePct) || !Number.isFinite(maeRaw) ||
+    !isNumericValue(sample.netPct) || !Number.isFinite(netPct) ||
+    !vec16
+  ) return null;
+  return {
+    entryPrice,
+    openedSec,
+    timeframe,
+    roePct,
+    mfePct,
+    maePct: Math.abs(maeRaw),
+    netPct,
+    vec16
+  };
+}
 
 function log(tag, msg) {
   console.log(`[${new Date().toISOString().slice(11, 19)}] [${tag}] ${msg}`);
@@ -347,9 +392,10 @@ function parseCurationConfig(rawVault) {
 function isValidCuratedApproval(sample) {
   if (!sample || typeof sample !== 'object') return false;
   const status = String(sample.status || '').toUpperCase();
-  const tf = String(sample.tf || '15m').toLowerCase();
+  const tf = String(sample.tf || '').toLowerCase();
   const entryPrice = Number(sample.entryPrice);
-  const timeSec = Number(sample.timeSec || sample.savedAt);
+  const timeRaw = isNumericValue(sample.timeSec) ? sample.timeSec : sample.savedAt;
+  const timeSec = Number(timeRaw);
   const mfe = Number(sample.mfePct);
   const mae = Number(sample.maePct);
   const net = Number(sample.netPct);
@@ -358,11 +404,11 @@ function isValidCuratedApproval(sample) {
     String(sample.symbol || '').trim() &&
     (status === 'GOLD' || status === 'TRAP_VETO') &&
     VALID_SQL_TFS.has(tf) &&
-    Number.isFinite(entryPrice) && entryPrice > 0 &&
-    Number.isFinite(timeSec) && timeSec > 0 &&
-    Number.isFinite(mfe) && mfe >= 0 &&
-    Number.isFinite(mae) && mae >= 0 &&
-    Number.isFinite(net) &&
+    isNumericValue(sample.entryPrice) && entryPrice > 0 &&
+    isNumericValue(timeRaw) && Number.isFinite(timeSec) && timeSec > 0 &&
+    isNumericValue(sample.mfePct) && mfe >= 0 &&
+    isNumericValue(sample.maePct) && mae >= 0 &&
+    isNumericValue(sample.netPct) && Number.isFinite(net) &&
     isValidVec16(sample.vec16)
   );
 }
@@ -393,6 +439,13 @@ function isFalsePositiveTrapRow(row) {
 
 function isCleanContrastiveSample(row, curation) {
   if (!row || !row.id || !row.symbol || !isValidVec16(row.vec16)) return false;
+  if (
+    !isNumericValue(row.entry_price) || Number(row.entry_price) <= 0 ||
+    !isNumericValue(row.candle_time) || Number(row.candle_time) <= 0 ||
+    !isNumericValue(row.mfe_pct) || Number(row.mfe_pct) < 0 ||
+    !isNumericValue(row.mae_pct) || Number(row.mae_pct) < 0 ||
+    !isNumericValue(row.net_pct)
+  ) return false;
   const sym = String(row.symbol).toUpperCase();
   if (NO_SURF_SYMBOLS.has(sym)) return false;
   if (isIdDeleted(curation.deletedIds, row.id)) return false;
@@ -422,30 +475,6 @@ function isCleanContrastiveSample(row, curation) {
   return isCleanWin || isCleanTrap;
 }
 
-function vec8ToCanonicalVec16(vec8, isWin, isMega) {
-  if (!Array.isArray(vec8) || vec8.length < 6) return null;
-  const [fOi, fLsr, fRng, fTps, fBtc, fRsi] = vec8.map((x) => clamp(Number(x), -1, 1));
-  const dirBias = isMega ? 0.45 : (isWin ? 0.25 : -0.30);
-  return [
-    fOi,
-    fLsr,
-    fRng,
-    fTps,
-    clamp(fOi * 0.7 + dirBias * 0.3),
-    fBtc,
-    clamp(fRng * 0.6 + dirBias * 0.4),
-    clamp(fRng * 0.5 + fTps * 0.4),
-    clamp(dirBias + 0.25),
-    clamp(fRsi * 0.8),
-    clamp(fBtc * 0.85),
-    fRsi,
-    0.65,
-    clamp(dirBias + 0.3),
-    clamp(fTps * 0.85),
-    clamp(fBtc * 0.6)
-  ];
-}
-
 /* =========================================================================
  * 3. MINERAÇÃO CAUSAL CONTRASTIVA NAS 3 ESTRATÉGIAS (E1 / E2 / E3 + TRAPS)
  * ========================================================================= */
@@ -467,7 +496,7 @@ function calcMedian(arr) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
+function mineCausalSamplesForTf(sym, tf, c, btcC, _easSnap, curation) {
   if (!Array.isArray(c) || c.length < 90 || NO_SURF_SYMBOLS.has(sym)) return [];
 
   const closes = c.map((x) => x.close);
@@ -501,10 +530,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
     al = i <= 14 ? (al * (i - 1) + l) / i : (al * 13 + l) / 14;
     rsi[i] = 100 - 100 / (1 + (al === 0 ? 100 : ag / al));
   }
-
-  const easOiTr = Number(easSnap?.['oi_trend:5m'] ?? easSnap?.['oi_trend:4h'] ?? 0);
-  const easLsrTr = Number(easSnap?.['lsr_trend:5m'] ?? easSnap?.['lsr_trend:4h'] ?? 0);
-  const easLsrVal = Number(easSnap?.['lsr:5m'] ?? 1.35);
 
   const samples = [];
   let cooldownUntil = 24;
@@ -549,7 +574,6 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
 
     const expUsd = ((e9[i] - e21[i]) / Math.max(1e-9, e21[i])) * 1000;
     const expBtc = sym === 'BTCUSDT' ? expUsd : ((rf[i] - rs[i]) / Math.max(1e-9, rs[i])) * 1000;
-    const isTail = i >= c.length - H - 12;
 
     const upperWick = (cur.high - Math.max(cur.open, cur.close)) / span;
     const lowerWick = (Math.min(cur.open, cur.close) - cur.low) / span;
@@ -592,9 +616,10 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       tpsJump >= 1.20 &&
       (rawDistBase >= 1.85 || rsi[i] >= 67 || (upperWick >= 0.40 && rawDistBase >= 1.35));
 
+    // Historical samples may use only candle-aligned features. The current Firebase
+    // snapshot is not timestamp-aligned with old candles and must not leak into training.
     const isFallingKnife =
-      (e9[i] < e21[i] * 0.994 && e21[i] < e50[i] * 0.992 && expBtc < -3.0 && !sweepUp) ||
-      (isTail && easSnap && easLsrVal >= 1.95 && easOiTr <= 0 && expBtc <= 0);
+      e9[i] < e21[i] * 0.994 && e21[i] < e50[i] * 0.992 && expBtc < -3.0 && !sweepUp;
 
     const isRootCandidate = !isFallingKnife && rsi[i] < 76 && (e1WaveStart || e2Pullback || e3NewOpp || hftWake);
     if (!isRootCandidate && !retailTrapProbe) continue;
@@ -603,8 +628,8 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       ? 'RETAIL_TRAP_PROBE'
       : (e3NewOpp ? 'E3_NEW_OPPORTUNITY' : (e2Pullback ? 'E2_PULLBACK' : 'E1_WAVE_START'));
 
-    const oiBull = isTail && easSnap ? easOiTr > 0 : (volRatio >= 1.15 && cvdPct >= 1.2);
-    const lsrBull = isTail && easSnap ? (easLsrTr < 0 || easLsrVal <= 1.15) : (cvdPct >= 1.2 && rsi[i] <= 68);
+    const oiBull = volRatio >= 1.15 && cvdPct >= 1.2;
+    const lsrBull = cvdPct >= 1.2 && rsi[i] <= 68;
 
     const structBaseLow = (e2Pullback || e3NewOpp) ? Math.max(boxL, Math.min(shelfL6, e21[i])) : boxL;
     const distBaseAtr = Math.max(0, (cur.close - structBaseLow) / at);
@@ -1054,30 +1079,29 @@ async function main() {
 
   for (const t of (Array.isArray(tgState?.history) ? tgState.history : [])) {
     if (!t || !t.symbol || t.mlOutcome === 'BE_SCRATCH') continue;
-    const id = String(t.id || `TG_${t.symbol}_${t.openedSec || 0}`);
+    const inputs = resolveCloudHistoryTrainingInputs(t);
+    if (!inputs) continue;
+    const id = String(t.id);
     if (isIdDeleted(curation.deletedIds, id) || NO_SURF_SYMBOLS.has(String(t.symbol).toUpperCase())) continue;
-    const roe = Number(t.roePct ?? t.realizedRoePct) || 0;
-    const mfe = Number(t.mfePct) || Math.max(0, roe / 10);
+    const { entryPrice, openedSec, timeframe, roePct: roe, mfePct: mfe, maePct, netPct, vec16 } = inputs;
     if (Math.abs(roe) < 5.0 && mfe < curation.minCleanMfePct) continue;
     const isWin = roe >= 5.0;
     const isMega = isWin && (mfe >= 16 || roe >= 120);
-    const v16 = isValidVec16(t.vec16) ? t.vec16 : vec8ToCanonicalVec16(t.vec8, isWin, isMega);
-    if (!isValidVec16(v16)) continue;
     const row = {
       id,
       symbol: String(t.symbol).toUpperCase(),
-      tf: VALID_SQL_TFS.has(String(t.tf || '').toLowerCase()) ? String(t.tf).toLowerCase() : '15m',
+      tf: timeframe,
       bucket: t.strategyBucket || null,
-      candle_time: Number(t.openedSec) || Math.floor((Number(t.closedAt) || Date.now()) / 1000),
-      entry_price: Number(t.entry) > 0 ? Number(t.entry) : 1,
+      candle_time: openedSec,
+      entry_price: entryPrice,
       mfe_pct: mfe,
-      mae_pct: Math.abs(Number(t.maePct) || 0),
-      net_pct: Number(t.netPct ?? (roe / 10)),
+      mae_pct: maePct,
+      net_pct: netPct,
       y_win: isWin ? 1 : 0,
       y_mega: isMega ? 1 : 0,
       label: isMega ? 'MEGA_40_50' : (isWin ? 'WIN' : 'TRAP_LOSS'),
       sampleWeight: isWin ? 1.6 : 1.9,
-      vec16: v16
+      vec16
     };
     if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
   }
@@ -1271,6 +1295,8 @@ module.exports = {
   parseCurationConfig,
   isValidCuratedApproval,
   isCleanContrastiveSample,
+  resolveEntryVec16,
+  resolveCloudHistoryTrainingInputs,
   mineCausalSamplesForTf,
   rebalanceContrastiveDataset,
   splitDatasetWithTemporalEmbargo,
