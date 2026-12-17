@@ -79,15 +79,19 @@ test('Cloud receipt records the exact source revision and only a safe effective-
 test('Cloud persists the adaptive structural sizing as an estimate without inventing realized USD PnL', () => {
   const riskPlan = {
     feasible: true,
+    entry: 2,
     stop: 0.95,
-    sizing: { qty: 125.5, notionalUsd: 125.5, marginUsd: 25.1, maxLossUsd: 6.8 }
+    leverage: 5,
+    sizing: { qty: 62.75, notionalUsd: 125.5, marginUsd: 25.1, maxLossUsd: 6.8 }
   };
   assert.deepEqual(resolveCloudSizingSnapshot(riskPlan, 'STRUCTURAL'), {
-    plannedQty: 125.5,
+    plannedQty: 62.75,
     plannedNotionalUsd: 125.5,
     plannedMarginUsd: 25.1,
     plannedMaxLossUsd: 6.8,
+    sizingEntryPrice: 2,
     sizingStopPrice: 0.95,
+    sizingLeverage: 5,
     sizingSource: 'ADAPTIVE_RISK_PLAN',
     sizingBasis: 'STRUCTURAL_STOP',
     sizingStatus: 'SIMULATED_PLAN_ONLY'
