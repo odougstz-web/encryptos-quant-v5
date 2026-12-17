@@ -1373,7 +1373,7 @@
   }
 
   function boot() {
-    mountHeaderButton();
+    // Paper Bot account UI is centralized in Guardião & Paper Bot; keep the engine API available.
     root.addEventListener('eq5:engine-control-changed', (ev) => {
       const detail = ev?.detail || {};
       if (detail.config) applyOperationalConfig({ engineControl: detail.config, operational: detail.operational || null });

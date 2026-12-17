@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.5.0') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.0') {
     return;
   }
 
-  var VERSION = '2.5.0';
+  var VERSION = '2.6.0';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
@@ -357,6 +357,25 @@
         reason: w.vacWarned ? '🕳️ VÁCUO TOPO (STOP APERTADO)' : (w.partialTaken ? '🟢 PARCIAL FEITA · SURF LIVRE' : (w.beLocked ? '🛡️ TRAVADO NO 0x0' : '🌊 MONITORANDO ESCADA')),
         vec16: isVec16(w.vec16) ? w.vec16 : null,
         vec8: Array.isArray(w.vec8) ? w.vec8 : null,
+        qtyInitial: num(w.qtyInitial || w.initialQty || w.qty, null),
+        qtyRemaining: num(w.qtyOpen || w.remainingQty || w.qty, null),
+        notionalInitial: num(w.notionalInitial || w.notional, null),
+        marginUsd: num(w.marginUsd || w.margin, null),
+        pnlUsd: num(w.pnlUsd || w.unrealizedPnlUsd || w.lastPnlUsd, null),
+        unrealizedPnlUsd: num(w.unrealizedPnlUsd || w.lastUnrealizedPnlUsd, null),
+        realizedUsd: num(w.realizedUsd, null),
+        grossUsd: num(w.grossUsd, null),
+        feesUsd: num(w.feesUsd, null),
+        sourcePipeline: String(w.sourcePipeline || w.pipeline || 'TELEGRAM_CLOUD'),
+        signalId: w.signalId || w.decisionId || null,
+        signalAudit: w.signalAudit || w.entryAudit || w.audit || null,
+        entryAudit: w.entryAudit || null,
+        exitAudit: w.exitAudit || null,
+        agentAudit: w.agentAudit || w.signalAudit?.agentAudit || null,
+        triggerEvidence: w.triggerEvidence || w.entryTrigger || null,
+        signalMetrics: w.signalMetrics || w.metrics || null,
+        partials: Array.isArray(w.partials) ? w.partials : [],
+        accountingAudit: w.accountingAudit || null,
         isOpen: true
       });
     });
@@ -425,7 +444,14 @@
         partialTaken: Boolean(p.partialTaken || p.liq1Hit || p.hitLiq1),
         openedSec: openedSec, closedSec: 0,
         reason: p.vacuumWarned || p.vacWarned ? '⚠️ VÁCUO / STOP APERTADO' : (p.beLocked || p.beMoved || p.hitLiq1 ? '🛡️ TRAVADO NO 0x0' : '🌊 POSIÇÃO LOCAL ATIVA'),
-        vec16: isVec16(p.vec16) ? p.vec16 : null, vec8: Array.isArray(p.vec8) ? p.vec8 : null, isOpen: true
+        vec16: isVec16(p.vec16) ? p.vec16 : null, vec8: Array.isArray(p.vec8) ? p.vec8 : null,
+        qtyInitial: num(p.qtyInitial || p.initialQty || p.qty, null), qtyRemaining: num(p.qtyOpen || p.remQty || p.remainingQty, null),
+        notionalInitial: num(p.notionalInitial || p.notional, null), marginUsd: num(p.marginUsd || p.margin, null),
+        signalId: p.signalId || null, sourcePipeline: p.sourcePipeline || 'LOCAL_PAPERBOT',
+        signalAudit: p.signalAudit || null, entryAudit: p.entryAudit || null,
+        agentAudit: p.agentAudit || p.signalAudit?.agentAudit || null, triggerEvidence: p.triggerEvidence || null,
+        signalMetrics: p.signalMetrics || null, partials: Array.isArray(p.partials) ? p.partials : [],
+        accountingAudit: p.accountingAudit || null, isOpen: true
       });
     });
     return out.sort(function (a, b) { return b.openedSec - a.openedSec; });
@@ -467,7 +493,19 @@
         ladderStep: computeLadderStep(h), beLocked: Boolean(h.beLocked), partialTaken: Boolean(h.partialTaken),
         openedSec: openedSec, closedSec: timestampSec(h.closedSec || h.closedAt, 0),
         reason: String(h.reason || (roe >= 0 ? 'TAKE PROFIT / SURF' : 'STOP LOSS')),
-        vec16: isVec16(h.vec16) ? h.vec16 : null, vec8: Array.isArray(h.vec8) ? h.vec8 : null, isOpen: false
+        vec16: isVec16(h.vec16) ? h.vec16 : null, vec8: Array.isArray(h.vec8) ? h.vec8 : null,
+        grossUsd: num(h.grossUsd, null), feesUsd: num(h.feesUsd, null), netUsd: num(h.netUsd || h.pnlUsd, null),
+        qtyInitial: num(h.qtyInitial || h.initialQty || h.qty, null), qtyClosed: num(h.qtyClosed, null),
+        qtyRemaining: num(h.qtyRemaining, 0), notionalInitial: num(h.notionalInitial || h.notional, null),
+        marginUsd: num(h.marginUsd || h.margin, null), partials: Array.isArray(h.partials) ? h.partials : [],
+        partialCount: num(h.partialCount, Array.isArray(h.partials) ? h.partials.length : 0),
+        sourcePipeline: String(h.sourcePipeline || h.pipeline || 'TELEGRAM_CLOUD'),
+        signalId: h.signalId || h.decisionId || null, signalAudit: h.signalAudit || h.entryAudit || h.audit || null,
+        entryAudit: h.entryAudit || null, exitAudit: h.exitAudit || null,
+        agentAudit: h.agentAudit || h.signalAudit?.agentAudit || null,
+        triggerEvidence: h.triggerEvidence || h.entryTrigger || null, signalMetrics: h.signalMetrics || h.metrics || null,
+        accountingAudit: h.accountingAudit || null, stopTriggerPrice: num(h.stopTriggerPrice, null),
+        stopObservedPrice: num(h.stopObservedPrice, null), stopGapPct: num(h.stopGapPct, null), isOpen: false
       });
     });
 
@@ -509,7 +547,19 @@
         partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1), openedSec: openedSec,
         closedSec: timestampSec(j.closedSec || j.closedAt, 0),
         reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF LOCAL' : 'STOP LOSS LOCAL')),
-        vec16: isVec16(j.vec16) ? j.vec16 : null, vec8: Array.isArray(j.vec8) ? j.vec8 : null, isOpen: false
+        vec16: isVec16(j.vec16) ? j.vec16 : null, vec8: Array.isArray(j.vec8) ? j.vec8 : null,
+        grossUsd: num(j.grossUsd, null), feesUsd: num(j.feesUsd, null), netUsd: num(j.netUsd || j.pnlUsd, null),
+        qtyInitial: num(j.qtyInitial || j.initialQty || j.qty, null), qtyClosed: num(j.qtyClosed, null),
+        qtyRemaining: num(j.qtyRemaining, 0), notionalInitial: num(j.notionalInitial || j.notional, null),
+        marginUsd: num(j.marginUsd || j.margin, null), partials: Array.isArray(j.partials) ? j.partials : [],
+        partialCount: num(j.partialCount, Array.isArray(j.partials) ? j.partials.length : 0),
+        sourcePipeline: String(j.sourcePipeline || j.pipeline || (isTg ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
+        signalId: j.signalId || null, signalAudit: j.signalAudit || null,
+        entryAudit: j.entryAudit || j.triggerEvidence || null, exitAudit: j.exitAudit || null,
+        agentAudit: j.agentAudit || j.signalAudit?.agentAudit || null,
+        triggerEvidence: j.triggerEvidence || null, signalMetrics: j.signalMetrics || null,
+        accountingAudit: j.accountingAudit || null, stopTriggerPrice: num(j.stopTriggerPrice, null),
+        stopObservedPrice: num(j.stopObservedPrice, null), stopGapPct: num(j.stopGapPct, null), isOpen: false
       });
     });
     return out.sort(function (a, b) { return (b.closedSec || b.openedSec) - (a.closedSec || a.openedSec); });
@@ -1148,6 +1198,12 @@
     toast(msg, 'ok');
   }
 
+  function requestCloudCloseById(tradeId) {
+    var trade = getCloudOpenTrades().find(function (item) { return String(item.uid) === String(tradeId); });
+    if (!trade) return { ok: false, reason: 'posição Telegram Cloud não encontrada' };
+    return closeSinglePosition(trade);
+  }
+
   async function closeSinglePosition(trade) {
     if (!trade) return;
     if (trade.origin === 'CLOUD_OPEN') {
@@ -1318,6 +1374,20 @@
         ? '<span class="px-2 py-0.5 rounded-md badge-great text-[10px] font-extrabold">Curado: ' + esc(curStatus.status) + '</span>'
         : '<span class="px-2 py-0.5 rounded-md badge-neutral text-[10px] font-bold">' + esc(tr.originBadge) + '</span>';
 
+      var entryEvidence = tr.signalAudit || tr.entryAudit || tr.triggerEvidence || null;
+      var exitEvidence = tr.exitAudit || tr.accountingAudit || null;
+      var agentEvidence = tr.agentAudit || (entryEvidence && entryEvidence.agentAudit) || null;
+      var evidenceJson = function (value) {
+        if (value === null || value === undefined) return 'Não capturado na origem deste registro.';
+        try { return JSON.stringify(value, null, 2); } catch (_) { return String(value); }
+      };
+      var forensicDetailsHtml =
+        '<div class="space-y-2">' +
+          '<details class="rounded-xl bg-[#070709] border border-[#23232b] p-3"><summary class="cursor-pointer text-white text-[11px] font-bold">📥 Evidência completa da entrada · gatilho e métricas</summary><pre class="mt-2 whitespace-pre-wrap break-words text-[10px] text-[#c4c4cc] max-h-64 overflow-auto">' + esc(evidenceJson({ signalId: tr.signalId, sourcePipeline: tr.sourcePipeline, triggerEvidence: tr.triggerEvidence, signalMetrics: tr.signalMetrics, signalAudit: entryEvidence })) + '</pre></details>' +
+          '<details class="rounded-xl bg-[#070709] border border-[#23232b] p-3"><summary class="cursor-pointer text-white text-[11px] font-bold">🧠 Votos dos 12 agentes A1–A12</summary><pre class="mt-2 whitespace-pre-wrap break-words text-[10px] text-[#c4c4cc] max-h-64 overflow-auto">' + esc(evidenceJson(agentEvidence)) + '</pre></details>' +
+          '<details class="rounded-xl bg-[#070709] border border-[#23232b] p-3"><summary class="cursor-pointer text-white text-[11px] font-bold">📤 Evidência completa da saída · parciais, stop e contabilidade</summary><pre class="mt-2 whitespace-pre-wrap break-words text-[10px] text-[#c4c4cc] max-h-64 overflow-auto">' + esc(evidenceJson({ exitAudit: exitEvidence, partials: tr.partials, grossUsd: tr.grossUsd, feesUsd: tr.feesUsd, netUsd: tr.netUsd, accountingAudit: tr.accountingAudit, stopTriggerPrice: tr.stopTriggerPrice, stopObservedPrice: tr.stopObservedPrice, stopGapPct: tr.stopGapPct, mfePct: tr.mfePct, maePct: tr.maePct })) + '</pre></details>' +
+        '</div>';
+
       var warnListHtml = ea.warnings.map(function (w) {
         return '<li class="text-[#f97316] leading-relaxed">• ' + esc(w) + '</li>';
       }).join('');
@@ -1343,6 +1413,7 @@
               '<ul class="space-y-1 text-[11px]">' + warnListHtml + '</ul>' +
               '<div class="text-[10.5px] text-[#00ff88] pt-1 border-t border-[#1e1e26]">Confluências na vela da entrada: ' + esc(ea.ready.join(' • ') || 'Fluxo em formação') + ' · RSI ' + ea.rsiVal + ' · Base ' + ea.distAtr + ' ATR · Corredor ' + ea.corridorR + 'R</div>' +
             '</div>' +
+            forensicDetailsHtml +
             '<div class="flex flex-wrap items-center gap-2 pt-1">' +
               '<button type="button" data-curate-entry="GOLD" class="px-3 py-2 rounded-xl badge-great font-extrabold text-[11px]">🚀 Entrada Ouro (Treinar A+)</button>' +
               '<button type="button" data-curate-entry="TRAP_VETO" class="px-3 py-2 rounded-xl badge-bad font-extrabold text-[11px]">🪤 Foi Trap / Stop Ruim (Treinar Veto IA)</button>' +
@@ -2104,6 +2175,8 @@
     curateForensicSample: curateForensicSample,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
+    getCloudClosedTrades: function () { return getClosedTradesUnified().filter(function (trade) { return trade.origin === 'CLOUD_CLOSED'; }); },
+    requestCloudCloseById: requestCloudCloseById,
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
     getAccountPerformanceStats: getAccountPerformanceStats

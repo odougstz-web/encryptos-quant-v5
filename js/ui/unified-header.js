@@ -362,7 +362,6 @@
       ['btn-supabase-trainer', 'Supabase ML'],
       ['btn-context-ml-router', 'Atlas Estratégias'],
       ['btn-quant-reality-check', 'Prova Real Quant'],
-      ['eq-ptg-header-btn', 'Paper Bot Live']
     ];
     for (var i = 0; i < asyncStudioIds.length; i++) {
       var item = asyncStudioIds[i];
