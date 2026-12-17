@@ -593,35 +593,93 @@
 
       const closed = account.closedTrades;
       const filter = __eqDeps.state.paperJournalFilter || 'all';
+      const strategyFilter = __eqDeps.state.paperJournalStrategy || 'all';
+      const sideFilter = __eqDeps.state.paperJournalSide || 'all';
+      const outcomeFilter = __eqDeps.state.paperJournalOutcome || 'all';
+      const allowedPageSizes = [8, 25, 50, 100, 200, 0];
+      let pageSizeSelection = Number(__eqDeps.state.paperJournalPageSize);
+      if (!allowedPageSizes.includes(pageSizeSelection)) pageSizeSelection = 25;
+      const outcomeOf = function (t) {
+        const value = t.netUsd !== null ? Number(t.netUsd) : (t.roePct !== null ? Number(t.roePct) : null);
+        if (value === null || !Number.isFinite(value)) return 'unknown';
+        const threshold = t.netUsd !== null ? 0.005 : 0.05;
+        return value > threshold ? 'win' : (value < -threshold ? 'loss' : 'be');
+      };
       const filtered = closed.filter(function (t) {
-        return filter === 'all' || (filter === 'radar' && t.source === 'PAPER_RADAR') ||
+        const sourceOk = filter === 'all' ||
+          (filter === 'cloud' && t.source === 'PAPER_CLOUD') ||
+          (filter === 'radar' && t.source === 'PAPER_RADAR') ||
           (filter === 'terminal' && t.source === 'PAPER_TERMINAL');
+        const strategyOk = strategyFilter === 'all' ||
+          (strategyFilter === 'other' && !['E1', 'E2', 'E3'].includes(t.strategyKey)) ||
+          t.strategyKey === strategyFilter;
+        const sideOk = sideFilter === 'all' || t.side === sideFilter;
+        const outcomeOk = outcomeFilter === 'all' || outcomeOf(t) === outcomeFilter;
+        return sourceOk && strategyOk && sideOk && outcomeOk;
       });
-      const pageSize = 8;
-      const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+      const pageSize = pageSizeSelection === 0 ? Math.max(1, filtered.length) : pageSizeSelection;
+      const totalPages = pageSizeSelection === 0 ? 1 : Math.max(1, Math.ceil(filtered.length / pageSize));
       __eqDeps.state.paperJournalPage = Math.max(0, Math.min(Number(__eqDeps.state.paperJournalPage) || 0, totalPages - 1));
       const pageStart = __eqDeps.state.paperJournalPage * pageSize;
       const pageTrades = filtered.slice(pageStart, pageStart + pageSize);
       const pageFrom = filtered.length ? pageStart + 1 : 0;
       const pageTo = Math.min(filtered.length, pageStart + pageSize);
+      const cloudCount = closed.filter(function (t) { return t.source === 'PAPER_CLOUD'; }).length;
+      const radarCount = closed.filter(function (t) { return t.source === 'PAPER_RADAR'; }).length;
+      const terminalCount = closed.filter(function (t) { return t.source === 'PAPER_TERMINAL'; }).length;
       const netLabel = account.netClosedUsd >= 0 ? '+' + moneyPaper(account.netClosedUsd) : '-' + moneyPaper(Math.abs(account.netClosedUsd));
       const summary = '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Conta consolidada</div><strong class="text-sm text-white">' + moneyPaper(account.equity) + '</strong><div class="text-[9px] text-[#8a8a95]">Patrimônio + aberto: ' + moneyPaper(account.totalEquity) + '</div></div>' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Fechadas / abertas</div><strong class="text-sm text-white">' + account.closedCount + ' / ' + account.openPositions.length + '</strong><div class="text-[9px] text-[#8a8a95]">Flutuante: ' + (account.unrealizedPnl >= 0 ? '+' : '-') + moneyPaper(Math.abs(account.unrealizedPnl)) + '</div></div>' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Win rate</div><strong class="text-sm text-white">' + account.winRate.toFixed(1) + '%</strong><div class="text-[9px] text-[#8a8a95]">' + account.wins + ' ganhos · ' + account.losses + ' perdas</div></div>' +
-        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">PnL fechado</div><strong class="text-sm ' + (account.netClosedUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + netLabel + '</strong><div class="text-[9px] text-[#8a8a95]">Profit factor: ' + (Number.isFinite(account.profitFactor) ? account.profitFactor.toFixed(2) : '∞') + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Conta consolidada</div><strong class="text-sm text-white">' + moneyPaper(account.equity) + '</strong><div class="text-[9px] text-[#8a8a95]">Patrimônio + local aberto: ' + moneyPaper(account.totalEquity) + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Fechadas / abertas locais</div><strong class="text-sm text-white">' + account.closedCount + ' / ' + account.openPositions.length + '</strong><div class="text-[9px] text-[#8a8a95]">Cloud: ' + cloudCount + ' · Radar: ' + radarCount + ' · Terminal: ' + terminalCount + '</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">Win rate por ROE/PnL</div><strong class="text-sm text-white">' + account.winRate.toFixed(1) + '%</strong><div class="text-[9px] text-[#8a8a95]">' + account.wins + ' ganhos · ' + account.losses + ' perdas · ' + account.breakevens + ' BE</div></div>' +
+        '<div class="bg-terminal-950 rounded-lg border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">PnL fechado em USD</div><strong class="text-sm ' + (account.netClosedUsd >= 0 ? 'sem-good' : 'sem-bad') + '">' + netLabel + '</strong><div class="text-[9px] text-[#8a8a95]">Profit factor USD: ' + (Number.isFinite(account.profitFactor) ? account.profitFactor.toFixed(2) : '∞') + ' · ' + account.knownUsdCount + ' auditáveis</div></div>' +
       '</div>';
 
-      const controls = '<div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-[10px]">' +
-        '<select id="eq-paper-journal-filter" class="px-2 py-1.5 rounded-lg bg-terminal-950 border border-terminal-700 text-[#e4e4e7]">' +
-          '<option value="all" ' + (filter === 'all' ? 'selected' : '') + '>Todas as origens (' + closed.length + ')</option>' +
-          '<option value="radar" ' + (filter === 'radar' ? 'selected' : '') + '>Paper Bot Radar (' + closed.filter(function (t) { return t.source === 'PAPER_RADAR'; }).length + ')</option>' +
-          '<option value="terminal" ' + (filter === 'terminal' ? 'selected' : '') + '>Paper Terminal (' + closed.filter(function (t) { return t.source === 'PAPER_TERMINAL'; }).length + ')</option>' +
-        '</select>' +
-        '<div class="flex items-center gap-2"><span class="text-[#8a8a95]">Página ' + ( __eqDeps.state.paperJournalPage + 1) + '/' + totalPages + ' · ' + pageFrom + '–' + pageTo + ' de ' + filtered.length + '</span>' +
-          '<button id="eq-paper-journal-prev" type="button" ' + (__eqDeps.state.paperJournalPage <= 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">‹</button>' +
-          '<button id="eq-paper-journal-next" type="button" ' + (__eqDeps.state.paperJournalPage >= totalPages - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">›</button></div>' +
-      '</div>';
+      const selectClass = 'w-full px-2 py-1.5 rounded-lg bg-terminal-950 border border-terminal-700 text-[#e4e4e7]';
+      const controls = '<div class="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-2 text-[10px]">' +
+        '<label class="block text-[#8a8a95]">Origem<select id="eq-paper-journal-filter" aria-label="Filtrar origem" class="' + selectClass + '">' +
+          '<option value="all" ' + (filter === 'all' ? 'selected' : '') + '>Todas (' + closed.length + ')</option>' +
+          '<option value="cloud" ' + (filter === 'cloud' ? 'selected' : '') + '>Nuvem 24/7 (' + cloudCount + ')</option>' +
+          '<option value="radar" ' + (filter === 'radar' ? 'selected' : '') + '>Paper Bot Radar (' + radarCount + ')</option>' +
+          '<option value="terminal" ' + (filter === 'terminal' ? 'selected' : '') + '>Paper Terminal (' + terminalCount + ')</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Estratégia<select id="eq-paper-journal-strategy" aria-label="Filtrar estratégia" class="' + selectClass + '">' +
+          '<option value="all" ' + (strategyFilter === 'all' ? 'selected' : '') + '>E1 + E2 + E3</option>' +
+          '<option value="E1" ' + (strategyFilter === 'E1' ? 'selected' : '') + '>E1 · Começo da onda</option>' +
+          '<option value="E2" ' + (strategyFilter === 'E2' ? 'selected' : '') + '>E2 · Pullback</option>' +
+          '<option value="E3" ' + (strategyFilter === 'E3' ? 'selected' : '') + '>E3 · Segunda onda</option>' +
+          '<option value="other" ' + (strategyFilter === 'other' ? 'selected' : '') + '>Outros / sem chave</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Lado<select id="eq-paper-journal-side" aria-label="Filtrar lado" class="' + selectClass + '">' +
+          '<option value="all" ' + (sideFilter === 'all' ? 'selected' : '') + '>LONG + SHORT</option>' +
+          '<option value="LONG" ' + (sideFilter === 'LONG' ? 'selected' : '') + '>LONG</option>' +
+          '<option value="SHORT" ' + (sideFilter === 'SHORT' ? 'selected' : '') + '>SHORT</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Resultado<select id="eq-paper-journal-outcome" aria-label="Filtrar resultado" class="' + selectClass + '">' +
+          '<option value="all" ' + (outcomeFilter === 'all' ? 'selected' : '') + '>Todos</option>' +
+          '<option value="win" ' + (outcomeFilter === 'win' ? 'selected' : '') + '>Gains</option>' +
+          '<option value="loss" ' + (outcomeFilter === 'loss' ? 'selected' : '') + '>Losses</option>' +
+          '<option value="be" ' + (outcomeFilter === 'be' ? 'selected' : '') + '>Breakeven</option>' +
+          '<option value="unknown" ' + (outcomeFilter === 'unknown' ? 'selected' : '') + '>Sem resultado</option>' +
+        '</select></label>' +
+        '<label class="block text-[#8a8a95]">Mostrar por página<select id="eq-paper-journal-size" aria-label="Quantidade de operações" class="' + selectClass + '">' +
+          '<option value="8" ' + (pageSizeSelection === 8 ? 'selected' : '') + '>8</option>' +
+          '<option value="25" ' + (pageSizeSelection === 25 ? 'selected' : '') + '>25</option>' +
+          '<option value="50" ' + (pageSizeSelection === 50 ? 'selected' : '') + '>50</option>' +
+          '<option value="100" ' + (pageSizeSelection === 100 ? 'selected' : '') + '>100</option>' +
+          '<option value="200" ' + (pageSizeSelection === 200 ? 'selected' : '') + '>200</option>' +
+          '<option value="0" ' + (pageSizeSelection === 0 ? 'selected' : '') + '>Todas (' + filtered.length + ')</option>' +
+        '</select></label>' +
+      '</div>' +
+      '<div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-[10px]">' +
+        '<span class="text-[#8a8a95]">' + (filtered.length ? ('Página ' + ( __eqDeps.state.paperJournalPage + 1) + '/' + totalPages + ' · ' + pageFrom + '–' + pageTo + ' de ' + filtered.length) : '0 operações para os filtros selecionados') + '</span>' +
+        '<div class="flex items-center gap-2">' +
+          '<button id="eq-paper-journal-export" type="button" class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950">Exportar CSV completo</button>' +
+          '<button id="eq-paper-journal-prev" type="button" ' + (__eqDeps.state.paperJournalPage <= 0 || pageSizeSelection === 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">‹</button>' +
+          '<button id="eq-paper-journal-next" type="button" ' + (__eqDeps.state.paperJournalPage >= totalPages - 1 || pageSizeSelection === 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-terminal-700 bg-terminal-950 disabled:opacity-30">›</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="text-[9px] text-[#8a8a95] mb-2">Cloud Worker: ROE, MFE/MAE e auditoria do sinal são preservados. PnL em USD aparece apenas quando o ledger original registra valores suficientes; não estimamos dólares ausentes.</div>';
 
       const rows = pageTrades.map(function (t) {
         const pnl = t.netUsd === null ? '—' : ((t.netUsd >= 0 ? '+' : '-') + moneyPaper(Math.abs(t.netUsd)));
@@ -655,12 +713,27 @@
           if (details) details.open = true;
         });
       }
-      const filterEl = document.getElementById('eq-paper-journal-filter');
-      if (filterEl) filterEl.onchange = function () { __eqDeps.state.paperJournalFilter = filterEl.value || 'all'; __eqDeps.state.paperJournalPage = 0; renderRiskAndPaperBot(); };
+      const bindJournalSelect = function (id, key, fallback) {
+        const el = document.getElementById(id);
+        if (el) el.onchange = function () {
+          __eqDeps.state[key] = el.value || fallback;
+          __eqDeps.state.paperJournalPage = 0;
+          renderRiskAndPaperBot();
+        };
+      };
+      bindJournalSelect('eq-paper-journal-filter', 'paperJournalFilter', 'all');
+      bindJournalSelect('eq-paper-journal-strategy', 'paperJournalStrategy', 'all');
+      bindJournalSelect('eq-paper-journal-side', 'paperJournalSide', 'all');
+      bindJournalSelect('eq-paper-journal-outcome', 'paperJournalOutcome', 'all');
+      bindJournalSelect('eq-paper-journal-size', 'paperJournalPageSize', '25');
       const prev = document.getElementById('eq-paper-journal-prev');
       if (prev) prev.onclick = function () { __eqDeps.state.paperJournalPage = Math.max(0, __eqDeps.state.paperJournalPage - 1); renderRiskAndPaperBot(); };
       const next = document.getElementById('eq-paper-journal-next');
       if (next) next.onclick = function () { __eqDeps.state.paperJournalPage += 1; renderRiskAndPaperBot(); };
+      const exportBtn = document.getElementById('eq-paper-journal-export');
+      if (exportBtn) exportBtn.onclick = function () {
+        if (typeof root.exportUnifiedPaperAccountCsv === 'function') root.exportUnifiedPaperAccountCsv();
+      };
 
       document.querySelectorAll('[data-paper-account-close]').forEach(function (button) {
         button.onclick = function () {
@@ -740,7 +813,7 @@
     };
 
     if (typeof root.addEventListener === 'function') {
-      ['eq5:paperbot-opened', 'eq5:paperbot-closed', 'eq5:paperbot-account-updated'].forEach(function (eventName) {
+      ['eq5:paperbot-opened', 'eq5:paperbot-closed', 'eq5:paperbot-account-updated', 'eq5:cloud-paper-history-updated'].forEach(function (eventName) {
         root.addEventListener(eventName, function () {
           if (__eqDeps.state.activeTab === 'risk') renderRiskAndPaperBot();
         });
