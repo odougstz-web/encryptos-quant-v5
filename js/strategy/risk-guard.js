@@ -851,7 +851,11 @@
             const cloudApi = root.EncryptosBacktestTelegramPaper;
             const result = cloudApi && typeof cloudApi.requestCloudCloseById === 'function'
               ? cloudApi.requestCloudCloseById(id) : { ok: false, reason: 'Controle Telegram Cloud indisponível' };
-            if (result && result.ok === false) (0, __eqDeps.showToast)('Não foi possível solicitar fechamento Cloud: ' + result.reason, 'warn');
+            Promise.resolve(result).then(function (response) {
+              if (response && response.ok === false) (0, __eqDeps.showToast)('Não foi possível solicitar fechamento Cloud: ' + response.reason, 'warn');
+            }).catch(function (error) {
+              (0, __eqDeps.showToast)('Falha ao solicitar fechamento Cloud: ' + String(error && error.message || error), 'warn');
+            });
             return;
           }
           if (source === 'PAPER_RADAR') {
