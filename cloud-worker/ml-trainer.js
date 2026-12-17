@@ -413,6 +413,10 @@ function isValidCuratedApproval(sample) {
   );
 }
 
+function isCloudWorkerHistoryId(rawId) {
+  return /^TG_[A-Z0-9]+_\d+$/i.test(String(rawId || '').trim());
+}
+
 function isIdDeleted(deletedMap, rawId) {
   if (!deletedMap || !rawId) return false;
   const s = String(rawId);
@@ -458,7 +462,7 @@ function isCleanContrastiveSample(row, curation) {
   const mae = Math.abs(Number(row.mae_pct) || 0);
   if (mae > 35) return false;
 
-  if (curation.approvedById[row.id]) return isValidCuratedApproval(curation.approvedById[row.id]);
+  if (curation.approvedById[row.id] && !isCloudWorkerHistoryId(row.id)) return isValidCuratedApproval(curation.approvedById[row.id]);
 
   const lbl = String(row.label || '').toUpperCase();
   if (lbl === 'SCRATCH' || lbl === 'BE_SCRATCH' || lbl === 'TRACKING') return false;
@@ -955,9 +959,11 @@ async function main() {
   const curation = parseCurationConfig(curationRaw);
   const deletedCount = Object.keys(curation.deletedIds).length;
   const approvedEntries = Object.values(curation.approvedById);
-  const validApprovedEntries = approvedEntries.filter(isValidCuratedApproval);
-  const invalidApprovedCount = approvedEntries.length - validApprovedEntries.length;
-  log('ML-CURATION', `Modo=${curation.policyMode} | MFE mín=+${curation.minCleanMfePct}% | Escolhidos válidos=${validApprovedEntries.length} | Inválidos ignorados=${invalidApprovedCount} | Banidos=${deletedCount}`);
+  const validCuratedEntries = approvedEntries.filter(isValidCuratedApproval);
+  const unverifiedCloudApprovalCount = validCuratedEntries.filter((entry) => isCloudWorkerHistoryId(entry.id)).length;
+  const validApprovedEntries = validCuratedEntries.filter((entry) => !isCloudWorkerHistoryId(entry.id));
+  const invalidApprovedCount = approvedEntries.length - validCuratedEntries.length;
+  log('ML-CURATION', `Modo=${curation.policyMode} | MFE mín=+${curation.minCleanMfePct}% | Escolhidos válidos=${validApprovedEntries.length} | Inválidos ignorados=${invalidApprovedCount} | Curadorias Cloud antigas sem proveniência ignoradas=${unverifiedCloudApprovalCount} | Banidos=${deletedCount}`);
 
   const easCoins = unpackCoinsFromLatest(latestCloud);
   const nativeOrder = Array.isArray(latestCloud?.stagesSummary?.nativeTopOrder) ? latestCloud.stagesSummary.nativeTopOrder : [];
@@ -1134,15 +1140,22 @@ async function main() {
   const sbHistory = hasSupabase ? await sbFetchRecentSamples(4000) : [];
   const byId = new Map();
   let purgedFalseTraps = 0;
+  let purgedUnverifiedCloudRows = 0;
 
-  const ingestCandidate = (row, defaultWeight = 1.0) => {
+  const ingestCandidate = (row, defaultWeight = 1.0, source = 'persisted') => {
+    // Old TG_* rows may contain Vec16 values synthesized from their final outcome.
+    // Rebuild them only from raw Cloud history after entry-time provenance checks.
+    if (source === 'persisted' && isCloudWorkerHistoryId(row?.id)) {
+      purgedUnverifiedCloudRows++;
+      return;
+    }
     if (row && !curation.approvedById[row.id] && isFalsePositiveTrapRow(row)) {
       purgedFalseTraps++;
       return;
     }
     if (!isCleanContrastiveSample(row, curation)) return;
-    if (strictManualActive && !curation.approvedById[row.id] && Number(row.y_win) === 1) return;
-    const ap = curation.approvedById[row.id];
+    const ap = isCloudWorkerHistoryId(row.id) ? null : curation.approvedById[row.id];
+    if (strictManualActive && !ap && Number(row.y_win) === 1) return;
     const weight = ap
       ? (ap.status === 'GOLD' ? 2.4 : (ap.status === 'TRAP_VETO' ? 2.2 : 1.65))
       : (Number(row.sampleWeight) || defaultWeight);
@@ -1155,13 +1168,16 @@ async function main() {
     });
   };
 
-  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) ingestCandidate(old, 1.0);
-  for (const row of sbHistory) ingestCandidate(row, 1.0);
-  for (const cur of minedSamples) ingestCandidate(cur, cur.sampleWeight || 1.0);
-  for (const cl of dedupedCloudSamples) ingestCandidate(cl, cl.sampleWeight || 1.4);
+  for (const old of (Array.isArray(prevCompact?.samples) ? prevCompact.samples : [])) ingestCandidate(old, 1.0, 'persisted');
+  for (const row of sbHistory) ingestCandidate(row, 1.0, 'persisted');
+  for (const cur of minedSamples) ingestCandidate(cur, cur.sampleWeight || 1.0, 'fresh-mined');
+  for (const cl of dedupedCloudSamples) ingestCandidate(cl, cl.sampleWeight || 1.4, 'validated-cloud-history');
 
   if (purgedFalseTraps > 0) {
     log('ML-PURGE', `🧹 ${purgedFalseTraps} falso(s) TRAP_LOSS com lucro/MFE>=6% expurgado(s) do treino!`);
+  }
+  if (purgedUnverifiedCloudRows > 0) {
+    log('ML-PURGE', `🧹 ${purgedUnverifiedCloudRows} amostra(s) Cloud persistidas sem proveniência de Vec16 de entrada ignorada(s) e aguardando reconstrução do histórico bruto!`);
   }
 
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
@@ -1289,6 +1305,7 @@ module.exports = {
   dedupeRowsById,
   classifyStrategyBucketFromSample,
   isFalsePositiveTrapRow,
+  isCloudWorkerHistoryId,
   sbInsert,
   sbFetchRecentSamples,
   fbReq,
