@@ -336,6 +336,56 @@ test('persisted Neural Vault copies are quarantined when their raw record fails 
   );
 });
 
+test('persisted copies of invalid manual approvals are quarantined after entry-time validation tightens', () => {
+  const id = 'LEGACY_LOCAL_FORENSIC_INITUSDT_1000';
+  const invalidSavedAtOnlyApproval = {
+    id,
+    symbol: 'INITUSDT',
+    tf: '15m',
+    timeSec: undefined,
+    savedAt: Date.now(),
+    entryPrice: 0.15,
+    mfePct: 12.5,
+    maePct: 0.8,
+    netPct: 8.2,
+    status: 'GOLD',
+    vec16: Array(16).fill(0.25)
+  };
+  const rejected = trainer.collectRejectedCuratedApprovalIds({ [id]: invalidSavedAtOnlyApproval });
+  assert.equal(rejected.has(id), true);
+
+  const persistedCopy = {
+    id,
+    symbol: 'INITUSDT',
+    tf: '15m',
+    candle_time: Math.floor(invalidSavedAtOnlyApproval.savedAt / 1000),
+    entry_price: 0.15,
+    mfe_pct: 12.5,
+    mae_pct: 0.8,
+    net_pct: 8.2,
+    y_win: 1,
+    label: 'WIN',
+    vec16: Array(16).fill(0.25)
+  };
+  assert.equal(
+    trainer.isRejectedPersistedCuratedCopy(persistedCopy, rejected),
+    true,
+    'old compact/Supabase copy must not survive rejection of its source approval'
+  );
+
+  assert.equal(
+    trainer.collectRejectedCuratedApprovalIds({ [id]: validApproval() }).has(id),
+    false,
+    'fully validated approval remains eligible'
+  );
+
+  const source = fs.readFileSync(
+    path.join(__dirname, '../cloud-worker/ml-trainer.js'),
+    'utf8'
+  );
+  assert.ok(source.includes('isRejectedPersistedCuratedCopy(row, rejectedCuratedApprovalIds)'));
+});
+
 test('Cloud history training requires real entry metadata and complete measured outcomes', () => {
   const base = {
     id: 'TG-SUIUSDT-1000',
