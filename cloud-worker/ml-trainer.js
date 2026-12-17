@@ -85,6 +85,42 @@ function resolveEntryVec16(sample) {
   return isValidVec16(sample?.vec16) ? sample.vec16.map((value) => Number(value)) : null;
 }
 
+// Cloud history is eligible only when every required field was actually recorded.
+// Never replace missing execution metadata or excursions with guessed defaults.
+function resolveCloudHistoryTrainingInputs(sample) {
+  if (!sample || typeof sample !== 'object') return null;
+  const entryPrice = Number(sample.entry);
+  const openedSec = Number(sample.openedSec);
+  const timeframe = String(sample.tf || sample.profileTimeframe || '').toLowerCase();
+  const roePct = Number(sample.roePct);
+  const mfePct = Number(sample.mfePct);
+  const maeRaw = Number(sample.maePct);
+  const netPct = Number(sample.netPct);
+  const vec16 = resolveEntryVec16(sample);
+  if (
+    !String(sample.id || '').trim() ||
+    !String(sample.symbol || '').trim() ||
+    !Number.isFinite(entryPrice) || entryPrice <= 0 ||
+    !Number.isFinite(openedSec) || openedSec <= 0 ||
+    !VALID_SQL_TFS.has(timeframe) ||
+    !Number.isFinite(roePct) ||
+    !Number.isFinite(mfePct) || mfePct < 0 ||
+    !Number.isFinite(maeRaw) ||
+    !Number.isFinite(netPct) ||
+    !vec16
+  ) return null;
+  return {
+    entryPrice,
+    openedSec,
+    timeframe,
+    roePct,
+    mfePct,
+    maePct: Math.abs(maeRaw),
+    netPct,
+    vec16
+  };
+}
+
 function log(tag, msg) {
   console.log(`[${new Date().toISOString().slice(11, 19)}] [${tag}] ${msg}`);
 }
@@ -1035,30 +1071,29 @@ async function main() {
 
   for (const t of (Array.isArray(tgState?.history) ? tgState.history : [])) {
     if (!t || !t.symbol || t.mlOutcome === 'BE_SCRATCH') continue;
-    const id = String(t.id || `TG_${t.symbol}_${t.openedSec || 0}`);
+    const inputs = resolveCloudHistoryTrainingInputs(t);
+    if (!inputs) continue;
+    const id = String(t.id);
     if (isIdDeleted(curation.deletedIds, id) || NO_SURF_SYMBOLS.has(String(t.symbol).toUpperCase())) continue;
-    const roe = Number(t.roePct ?? t.realizedRoePct) || 0;
-    const mfe = Number(t.mfePct) || Math.max(0, roe / 10);
+    const { entryPrice, openedSec, timeframe, roePct: roe, mfePct: mfe, maePct, netPct, vec16 } = inputs;
     if (Math.abs(roe) < 5.0 && mfe < curation.minCleanMfePct) continue;
     const isWin = roe >= 5.0;
     const isMega = isWin && (mfe >= 16 || roe >= 120);
-    const v16 = resolveEntryVec16(t);
-    if (!v16) continue;
     const row = {
       id,
       symbol: String(t.symbol).toUpperCase(),
-      tf: VALID_SQL_TFS.has(String(t.tf || '').toLowerCase()) ? String(t.tf).toLowerCase() : '15m',
+      tf: timeframe,
       bucket: t.strategyBucket || null,
-      candle_time: Number(t.openedSec) || Math.floor((Number(t.closedAt) || Date.now()) / 1000),
-      entry_price: Number(t.entry) > 0 ? Number(t.entry) : 1,
+      candle_time: openedSec,
+      entry_price: entryPrice,
       mfe_pct: mfe,
-      mae_pct: Math.abs(Number(t.maePct) || 0),
-      net_pct: Number(t.netPct ?? (roe / 10)),
+      mae_pct: maePct,
+      net_pct: netPct,
       y_win: isWin ? 1 : 0,
       y_mega: isMega ? 1 : 0,
       label: isMega ? 'MEGA_40_50' : (isWin ? 'WIN' : 'TRAP_LOSS'),
       sampleWeight: isWin ? 1.6 : 1.9,
-      vec16: v16
+      vec16
     };
     if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
   }
@@ -1253,6 +1288,7 @@ module.exports = {
   isValidCuratedApproval,
   isCleanContrastiveSample,
   resolveEntryVec16,
+  resolveCloudHistoryTrainingInputs,
   mineCausalSamplesForTf,
   rebalanceContrastiveDataset,
   splitDatasetWithTemporalEmbargo,
