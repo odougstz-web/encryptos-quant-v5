@@ -1754,24 +1754,29 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const oiTr4h = oi4hRaw === null ? 0 : oi4hRaw;
   const oiAvailable = oi5Raw !== null || oi4hRaw !== null;
   const directionalOiTrend = oiAvailable ? resolveDirectionalOiTrend(side, oiEff) : null;
-  const lsrRaw = numScalar(coinObj?.['lsr:5m'] ?? coinObj?.lsr, null);
+  const lsrRaw = numScalar(coinObj?.['lsr:5m'] != null ? coinObj?.['lsr:5m'] : coinObj?.lsr, null);
   const lsrAvailable = lsrRaw !== null && Number.isFinite(lsrRaw) && lsrRaw > 0;
   const lsrVal = lsrAvailable ? lsrRaw : 1.25;
-  const lsrTr5 = numScalar(coinObj?.['lsr_trend:5m'], 0) || 0;
+  const lsrTr5 = numScalar(coinObj?.['lsr_trend:5m'] != null ? coinObj?.['lsr_trend:5m'] : coinObj?.lsr_trend, 0) || 0;
   const lsrTr4h = numScalar(coinObj?.['lsr_trend:4h'], 0) || 0;
-  const eb5 = numScalar(coinObj?.['exp_btc:5m'], 0) || 0;
-  const eb15 = numScalar(coinObj?.['exp_btc:15m'], eb5) || 0;
-  const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb15) || 0;
-  const eb4h = numScalar(coinObj?.['exp_btc:4h'], eb1h) || 0;
-  const eb1d = numScalar(coinObj?.['exp_btc:1D'] ?? coinObj?.['exp_btc:1d'], eb4h) || 0;
   const exp1 = numScalar(coinObj?.['exp:1m'], 0) || 0;
-  const exp5 = numScalar(coinObj?.['exp:5m'] ?? coinObj?.exp, exp1) || 0;
-  const rsi5Val = numScalar(coinObj?.['rsi:5m'] ?? coinObj?.rsi, 50) || 50;
-  const chg1d = numScalar(coinObj?.['price_change:1D'] ?? coinObj?.['chg1d'], 0) || 0;
-  const trades1D = numScalar(coinObj?.['trades:1D'], 0) || 0;
+  const exp5 = numScalar(coinObj?.['exp:5m'] != null ? coinObj?.['exp:5m'] : coinObj?.exp, exp1);
   const hasNullExp = Boolean(coinObj?.__hasNullExp) ||
     ((coinObj?.['exp:5m'] === null || coinObj?.['exp:5m'] === undefined) &&
       (coinObj?.['exp:1m'] === null || coinObj?.['exp:1m'] === undefined));
+  let eb5 = numScalar(coinObj?.['exp_btc:5m'], null);
+  if (!hasNullExp && (eb5 === null || eb5 === 0)) {
+    const btcE5 = numScalar(extras.btcEas?.['exp:5m'], 0) || 0;
+    eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
+  }
+  const eb5Val = eb5 === null ? 0 : eb5;
+  const eb15 = numScalar(coinObj?.['exp_btc:15m'], eb5Val) || 0;
+  const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb15) || 0;
+  const eb4h = numScalar(coinObj?.['exp_btc:4h'], eb1h) || 0;
+  const eb1d = numScalar(coinObj?.['exp_btc:1D'] ?? coinObj?.['exp_btc:1d'], 0) || 0;
+  const rsi5Val = numScalar(coinObj?.['rsi:5m'] != null ? coinObj?.['rsi:5m'] : coinObj?.rsi, 50);
+  const chg1d = numScalar(coinObj?.['price_change:1D'] != null ? coinObj?.['price_change:1D'] : coinObj?.price_change_24h, 0);
+  const trades1D = numScalar(coinObj?.['trades:1D'], 0) || 0;
   const fundingRaw = (liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate)))
     ? Number(liqSnap.fundingRate)
     : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
@@ -1801,7 +1806,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     forcedBucket: extras.forcedBucket || null,
     panelRank: coinObj?.__panelRank,
     hft,
-    expBtc: eb5,
+    expBtc: eb5Val,
     expBtc15: eb15,
     expBtc1h: eb1h,
     expBtc4h: eb4h,
@@ -1813,6 +1818,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     hasNullExp,
     lsrTr5,
     lsrTr4h,
+    session: coinObj?.__session || {},
     fClosed,
     fLive,
     liveContinuation: side === 'SHORT'
