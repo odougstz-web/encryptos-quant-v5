@@ -17,8 +17,9 @@
 'use strict';
 
 const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
+const MEGA_BRAIN = require('../js/ml/mega-brain-contract.js');
 
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -305,30 +306,11 @@ async function fetchKlinesVision(sym, tf, limit = 320) {
  * 2. CLASSIFICAÇÃO POR ESTRATÉGIA (E1 / E2 / E3), CURADORIA & EXPURGO
  * ========================================================================= */
 function classifyStrategyBucketFromSample(row) {
-  const b = String(row?.bucket || '').toUpperCase();
-  if (b === 'E1' || b === 'E1_WAVE_START') return 'E1';
-  if (b === 'E2' || b === 'E2_PULLBACK') return 'E2';
-  if (b === 'E3' || b === 'E3_NEW_OPPORTUNITY') return 'E3';
-
-  const v = Array.isArray(row?.vec16) ? row.vec16 : null;
-  if (!v || v.length !== 16) return 'E1';
-
-  const comp = Number(v[2]) || 0;      // Compressao_R3_R5
-  const sweep = Number(v[6]) || 0;     // Sweep_Reload_LPS
-  const release = Number(v[7]) || 0;   // Saida_Caixa_SOS
-  const expUsd = Number(v[10]) || 0;   // Aceleracao_EXP_USD
-  const ema = Number(v[15]) || 0;      // Alinhamento_EMAs
-
-  // E3 (2ª Pernada / Nova Caixa): moeda já em tendência/destaque (EMAs alinhadas + caixa R3–R5 ou saída acelerada)
-  if (comp >= 0.30 && ema >= 0.33 && (expUsd >= 0.30 || release >= 0.35)) {
-    return 'E3';
-  }
-  // E2 (Pullback / Reload): tendência já ativa (EMAs >= 0.33) sem caixa longa ou com toque de reload
-  if (ema >= 0.33 && (comp < 0.30 || sweep >= 0.45)) {
-    return 'E2';
-  }
-  // E1 (Início da Arrancada / Raiz): EMAs virando da base, Spring de fundo ou caixa primária silenciosa
-  return 'E1';
+  // A estratégia só é especialista quando veio explicitamente do sinal/registro.
+  // Vec16 não é suficiente para inferir E1/E2/E3 sem risco de contaminar os modelos.
+  return MEGA_BRAIN.normalizeStrategyKey(
+    row?.strategyKey || row?.strategyBucket || row?.bucket || null
+  );
 }
 
 function parseCurationConfig(rawVault) {
@@ -711,8 +693,12 @@ function splitDatasetWithTemporalEmbargo(dataset) {
   return { trainSet, testSet };
 }
 
-function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
-  const w = new Array(16).fill(0);
+function trainLogisticHead(trainSet, testSet, targetKey = 'y_win', vectorKey = 'vec16', vectorLength = 16) {
+  const dimensions = Math.max(1, Number(vectorLength) || Number(trainSet[0]?.[vectorKey]?.length) || 16);
+  const vectorOf = (sample) => Array.isArray(sample?.[vectorKey]) && sample[vectorKey].length === dimensions
+    ? sample[vectorKey]
+    : new Array(dimensions).fill(0);
+  const w = new Array(dimensions).fill(0);
   let b = 0;
   const trainTotal = Math.max(1, trainSet.length);
   const posCnt = trainSet.filter((s) => s[targetKey] === 1).length;
@@ -725,7 +711,7 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
     if (!arr.length) return 0.6931;
     let sum = 0;
     for (const s of arr) {
-      const p = Math.min(0.999, Math.max(0.001, sigmoid(dot(w, s.vec16, b))));
+      const p = Math.min(0.999, Math.max(0.001, sigmoid(dot(w, vectorOf(s), b))));
       sum += -(s[targetKey] ? Math.log(p) : Math.log(1 - p));
     }
     return Number((sum / arr.length).toFixed(4));
@@ -739,15 +725,16 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
       const lr = 0.048 / (1 + ep * 0.014);
       for (const s of trainSet) {
         const y = s[targetKey] ? 1 : 0;
-        const p = sigmoid(dot(w, s.vec16, b));
+        const x = vectorOf(s);
+        const p = sigmoid(dot(w, x, b));
         const curateBoost = Number(s.sampleWeight) > 0 ? Math.min(2.5, Number(s.sampleWeight)) : 1.0;
         const classW = y === 1 ? posWeight : negWeight;
         const err = (p - y) * classW * curateBoost;
         b -= lr * (err + 0.012 * b);
         if (b > 2.6) b = 2.6;
         else if (b < -2.6) b = -2.6;
-        for (let j = 0; j < 16; j++) {
-          w[j] -= lr * (err * (Number(s.vec16[j]) || 0) + 0.014 * w[j]);
+        for (let j = 0; j < dimensions; j++) {
+          w[j] -= lr * (err * (Number(x[j]) || 0) + 0.014 * w[j]);
           if (w[j] > 2.8) w[j] = 2.8;
           else if (w[j] < -2.8) w[j] = -2.8;
         }
@@ -760,7 +747,7 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
   for (const s of testSet) {
     const y = s[targetKey] ? 1 : 0;
     if (y === 1) baseWins++;
-    const p = sigmoid(dot(w, s.vec16, b));
+    const p = sigmoid(dot(w, vectorOf(s), b));
     if ((p >= 0.52 ? 1 : 0) === y) correct++;
     if (p >= 0.58) {
       mlSelected++;
@@ -773,6 +760,7 @@ function trainLogisticHead(trainSet, testSet, targetKey = 'y_win') {
   return {
     weights: w.map((n) => Number(n.toFixed(4))),
     bias: Number(b.toFixed(4)),
+    featureCount: dimensions,
     lossBefore,
     lossAfter,
     oosAccuracyPct: testSet.length ? Math.round((correct / testSet.length) * 100) : 0,
@@ -851,6 +839,79 @@ function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
   return out;
 }
 
+
+function balanceAgentRows(rows, maxNegPerPos = 2.2) {
+  const sorted = (Array.isArray(rows) ? rows : []).slice().sort((a, b) => a.candle_time - b.candle_time);
+  const positives = sorted.filter((s) => Number(s.y_win) === 1);
+  const negatives = sorted.filter((s) => Number(s.y_win) === 0);
+  if (!positives.length || !negatives.length) return [];
+  const maxNeg = Math.max(positives.length, Math.floor(positives.length * maxNegPerPos));
+  return [...positives, ...negatives.slice(-maxNeg)].sort((a, b) => a.candle_time - b.candle_time);
+}
+
+function trainAgentVoteModels(agentRows) {
+  const rows = Array.isArray(agentRows) ? agentRows.filter((s) =>
+    MEGA_BRAIN.isValidAgentVector(s.agentVector) &&
+    (Number(s.y_win) === 0 || Number(s.y_win) === 1)
+  ) : [];
+  const balanced = balanceAgentRows(rows, 2.2);
+  const positive = balanced.filter((s) => s.y_win === 1).length;
+  const negative = balanced.length - positive;
+  const strategyCounts = Object.fromEntries(['E1', 'E2', 'E3'].map((key) => [
+    key, rows.filter((s) => s.strategyKey === key).length
+  ]));
+
+  let global = null;
+  if (balanced.length >= 20 && positive >= 8 && negative >= 8) {
+    const split = splitDatasetWithTemporalEmbargo(balanced);
+    global = {
+      ...trainLogisticHead(split.trainSet, split.testSet, 'y_win', 'agentVector', 24),
+      sampleCount: balanced.length,
+      isActive: true,
+      source: 'CLOSED_TRADE_A12_AUDIT'
+    };
+  }
+
+  const byStrategy = {};
+  for (const strategyKey of ['E1', 'E2', 'E3']) {
+    const ownRows = balanceAgentRows(rows.filter((s) => s.strategyKey === strategyKey), 2.2);
+    const ownPos = ownRows.filter((s) => s.y_win === 1).length;
+    const ownNeg = ownRows.length - ownPos;
+    const dedicated = ownRows.length >= 20 && ownPos >= 8 && ownNeg >= 8;
+    let winModel = global;
+    let trainCount = 0, oosTestCount = 0;
+    if (dedicated) {
+      const split = splitDatasetWithTemporalEmbargo(ownRows);
+      winModel = {
+        ...trainLogisticHead(split.trainSet, split.testSet, 'y_win', 'agentVector', 24),
+        sampleCount: ownRows.length,
+        isActive: true,
+        source: 'STRATEGY_A12_AUDIT'
+      };
+      trainCount = split.trainSet.length;
+      oosTestCount = split.testSet.length;
+    }
+    byStrategy[strategyKey] = {
+      isDedicated: dedicated,
+      sampleCount: ownRows.length,
+      posSamples: ownPos,
+      negSamples: ownNeg,
+      trainCount,
+      oosTestCount,
+      winModel
+    };
+  }
+
+  return {
+    global,
+    byStrategy,
+    sampleCount: rows.length,
+    balancedSampleCount: balanced.length,
+    strategyCounts,
+    minSamples: 20
+  };
+}
+
 function unpackCoinsFromLatest(latestCloud) {
   const out = {};
   if (!latestCloud || typeof latestCloud !== 'object') return out;
@@ -888,18 +949,20 @@ async function main() {
     : 'VAZIA (0 chars — usando espelho Firebase)';
   log('ML-ENV-CHECK', `v${VERSION} | SUPABASE_URL=${SUPABASE_URL || 'VAZIA'} | SUPABASE_KEY=${keyStatus}`);
 
-  const [curationRaw, latestCloud, top3Cloud, prevCompact, neuralVault, tgState] = await Promise.all([
+  const [curationRaw, latestCloud, top3Cloud, prevCompact, neuralVault, tgState, agentObservationsRaw] = await Promise.all([
     fbGetSafe('ml_curation_vault'),
     fbGetSafe('standardized_latest'),
     fbGetSafe('ml_top3_tracker'),
     fbGetSafe('ml_dataset_compact'),
     fbGetSafe('neural_pattern_vault'),
-    fbGetSafe('telegram_cloud_state')
+    fbGetSafe('telegram_cloud_state'),
+    fbGetSafe('ml_agent_observations')
   ]);
 
   const curation = parseCurationConfig(curationRaw);
   const deletedCount = Object.keys(curation.deletedIds).length;
   const approvedEntries = Object.values(curation.approvedById);
+  const strictManualActive = curation.policyMode === 'MANUAL_ONLY' && approvedEntries.length >= 16;
   log('ML-CURATION', `Modo=${curation.policyMode} | MFE mín=+${curation.minCleanMfePct}% | Escolhidos=${approvedEntries.length} | Banidos=${deletedCount}`);
 
   const easCoins = unpackCoinsFromLatest(latestCloud);
@@ -953,7 +1016,8 @@ async function main() {
       id: String(ap.id),
       symbol: String(ap.symbol || '').toUpperCase(),
       tf: VALID_SQL_TFS.has(String(ap.tf || '').toLowerCase()) ? String(ap.tf).toLowerCase() : '15m',
-      bucket: ap.bucket || null,
+      bucket: ap.bucket || ap.strategyKey || ap.strategyBucket || null,
+      strategyKey: MEGA_BRAIN.normalizeStrategyKey(ap.strategyKey || ap.strategyBucket || ap.bucket),
       candle_time: Number(ap.timeSec) || Math.floor((Number(ap.savedAt) || Date.now()) / 1000),
       entry_price: Number(ap.entryPrice) > 0 ? Number(ap.entryPrice) : 1,
       mfe_pct: Number(ap.mfePct) || 0,
@@ -977,7 +1041,8 @@ async function main() {
       id,
       symbol: String(h.s).toUpperCase(),
       tf: '15m',
-      bucket: h.bkt || null,
+      bucket: h.bkt || h.strategyKey || null,
+      strategyKey: MEGA_BRAIN.normalizeStrategyKey(h.strategyKey || h.bkt),
       candle_time: Number(h.t0) || 0,
       entry_price: Number(h.p0) > 0 ? Number(h.p0) : 1,
       mfe_pct: Number(h.mfe) || 0,
@@ -1004,7 +1069,8 @@ async function main() {
         id,
         symbol: String(v.symbol).toUpperCase(),
         tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
-        bucket: v.bucket || null,
+        bucket: v.bucket || v.strategyKey || null,
+        strategyKey: MEGA_BRAIN.normalizeStrategyKey(v.strategyKey || v.bucket),
         candle_time: Number(v.time) || Math.floor((Number(v.savedAt) || Date.now()) / 1000),
         entry_price: Number(v.entryPrice) > 0 ? Number(v.entryPrice) : 1,
         mfe_pct: mfe,
@@ -1035,7 +1101,8 @@ async function main() {
       id,
       symbol: String(t.symbol).toUpperCase(),
       tf: VALID_SQL_TFS.has(String(t.tf || '').toLowerCase()) ? String(t.tf).toLowerCase() : '15m',
-      bucket: t.strategyBucket || null,
+      bucket: t.strategyBucket || t.strategyKey || null,
+      strategyKey: MEGA_BRAIN.normalizeStrategyKey(t.strategyKey || t.strategyBucket),
       candle_time: Number(t.openedSec) || Math.floor((Number(t.closedAt) || Date.now()) / 1000),
       entry_price: Number(t.entry) > 0 ? Number(t.entry) : 1,
       mfe_pct: mfe,
@@ -1050,8 +1117,59 @@ async function main() {
     if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
   }
 
+  const agentTrainingById = new Map();
+  const rawAgentObservations = Array.isArray(agentObservationsRaw)
+    ? agentObservationsRaw
+    : (agentObservationsRaw && typeof agentObservationsRaw === 'object' ? Object.values(agentObservationsRaw) : []);
+  const agentCandidates = [
+    ...rawAgentObservations,
+    ...(Array.isArray(tgState?.history) ? tgState.history.filter((h) => h && (h.agents || h.agentVotes)) : [])
+  ];
+
+  for (const raw of agentCandidates) {
+    if (!raw || !raw.id) continue;
+    const outcome = String(raw.outcome || raw.lbl || (Number(raw.y_win) === 1 ? 'WIN' : (Number(raw.y_win) === 0 ? 'LOSS' : ''))).toUpperCase();
+    const observation = MEGA_BRAIN.createObservation({
+      ...raw,
+      outcome,
+      strategyKey: raw.strategyKey || raw.strategyBucket || raw.bucket || raw.bkt,
+      timeSec: raw.timeSec ?? raw.candle_time ?? raw.openedSec ?? raw.time,
+      entryPrice: raw.entryPrice ?? raw.entry_price ?? raw.entry ?? raw.p0,
+      mfePct: raw.mfePct ?? raw.mfe_pct ?? raw.mfe,
+      maePct: raw.maePct ?? raw.mae_pct ?? raw.mae,
+      netPct: raw.netPct ?? raw.net_pct ?? raw.net,
+      agents: raw.agents || raw.agentVotes,
+      vec16: raw.vec16 || raw.v16
+    }, Number(raw.capturedAt) || Date.now());
+    if (!observation || isIdDeleted(curation.deletedIds, observation.id)) continue;
+    if (strictManualActive && !curation.approvedById[observation.id] && observation.y_win === 1) continue;
+
+    const row = {
+      id: observation.id,
+      symbol: observation.symbol,
+      tf: VALID_SQL_TFS.has(observation.tf) ? observation.tf : '15m',
+      bucket: observation.strategyKey,
+      strategyKey: observation.strategyKey,
+      candle_time: observation.timeSec,
+      entry_price: observation.entryPrice,
+      mfe_pct: Number(observation.mfePct.toFixed(2)),
+      mae_pct: Number(observation.maePct.toFixed(2)),
+      net_pct: Number(observation.netPct.toFixed(2)),
+      y_win: observation.y_win,
+      y_mega: observation.y_mega,
+      label: observation.y_win ? (observation.y_mega ? 'MEGA_40_50' : 'WIN') : 'TRAP_LOSS',
+      sampleWeight: 1.8,
+      vec16: observation.vec16
+    };
+    if (!isCleanContrastiveSample(row, curation)) continue;
+
+    const agentRow = { ...row, agentVector: observation.agentVector };
+    agentTrainingById.set(observation.id, agentRow);
+    realCloudSamples.push(row);
+  }
+  const agentTrainingRows = Array.from(agentTrainingById.values());
+
   const dedupedCloudSamples = dedupeRowsById(realCloudSamples);
-  const strictManualActive = curation.policyMode === 'MANUAL_ONLY' && approvedEntries.length >= 16;
   const freshToPersist = dedupeRowsById(
     strictManualActive
       ? dedupedCloudSamples.filter((r) => Boolean(curation.approvedById[r.id]))
@@ -1093,8 +1211,8 @@ async function main() {
     const cleanRow = sanitizeSqlSampleRow(row);
     byId.set(String(row.id), {
       ...cleanRow,
-      bucket: row.bucket || null,
-      strategyKey: classifyStrategyBucketFromSample({ ...cleanRow, bucket: row.bucket || null }),
+      bucket: row.bucket || row.strategyKey || null,
+      strategyKey: classifyStrategyBucketFromSample({ ...cleanRow, strategyKey: row.strategyKey, bucket: row.bucket || null }),
       sampleWeight: weight
     });
   };
@@ -1111,7 +1229,7 @@ async function main() {
   const rawSorted = Array.from(byId.values()).sort((a, b) => a.candle_time - b.candle_time);
   const dedupBuckets = new Map();
   for (const item of rawSorted) {
-    const bKey = `${item.symbol}_${item.tf}_${item.y_win}_${Math.floor((item.candle_time || 0) / 2700)}`;
+    const bKey = `${item.symbol}_${item.tf}_${item.y_win}_${item.strategyKey || 'UNKNOWN'}_${Math.floor((item.candle_time || 0) / 2700)}`;
     const prev = dedupBuckets.get(bKey);
     if (!prev || (item.sampleWeight || 1) >= (prev.sampleWeight || 1)) {
       dedupBuckets.set(bKey, item);
@@ -1128,6 +1246,7 @@ async function main() {
   const winHead = trainLogisticHead(trainSet, testSet, 'y_win');
   const megaHead = trainLogisticHead(trainSet, testSet, 'y_mega');
   const modelsByStrategy = trainStrategySpecialists(fullDedup, winHead);
+  const agentModels = trainAgentVoteModels(agentTrainingRows);
 
   const featureImportance = FEATURE_NAMES.map((name, idx) => ({
     idx,
@@ -1172,6 +1291,15 @@ async function main() {
     winModel: winHead,
     megaModel: megaHead,
     modelsByStrategy,
+    agentModel: agentModels.global,
+    agentModelsByStrategy: agentModels.byStrategy,
+    agentLearning: {
+      sampleCount: agentModels.sampleCount,
+      balancedSampleCount: agentModels.balancedSampleCount,
+      minSamples: agentModels.minSamples,
+      active: Boolean(agentModels.global),
+      strategyCounts: agentModels.strategyCounts
+    },
     topDrivers: featureImportance.slice(0, 5),
     topTraps: featureImportance.slice(-3).reverse(),
     bestTfByCoin
@@ -1242,5 +1370,7 @@ module.exports = {
   splitDatasetWithTemporalEmbargo,
   trainLogisticHead,
   trainStrategySpecialists,
+  trainAgentVoteModels,
+  trainLogisticHead,
   main
 };
