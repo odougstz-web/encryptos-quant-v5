@@ -318,6 +318,20 @@
     if (!isManual && !cfg.operationalConfirmed) return { ok: false, reason: 'Estado operacional do Desk ainda não confirmado' };
     if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado pelo Desk' };
     if (!sym) return { ok: false, reason: 'Símbolo inválido' };
+    if (!isManual && String(meta.sourcePipeline || '') === 'SUPER_PANEL_RADAR') {
+      const decisionApi = root.EncryptosPaperTradeDecision;
+      const control = root.EncryptosEngineControl && root.EncryptosEngineControl.getConfig
+        ? root.EncryptosEngineControl.getConfig() : null;
+      if (!decisionApi || typeof decisionApi.validateApproval !== 'function') {
+        return { ok: false, reason: 'Contrato de decisão Paper Trade não carregado' };
+      }
+      const approval = decisionApi.validateApproval(meta.decision, {
+        symbol: sym,
+        configRevision: String(meta.configRevision || ''),
+        configUpdatedAt: Number(control && control.updatedAt || 0)
+      });
+      if (!approval.ok) return approval;
+    }
     if (runtime.openPositions.some((p) => p.symbol === sym)) return { ok: false, reason: `${sym} já aberta` };
 
     const sharedAccount = getUnifiedAccountSnapshot();
@@ -427,6 +441,8 @@
       distEma29Pct: rawOrder?.distEma29Pct ?? rawOrder?.signalMetrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distEma29Pct,
       phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase,
       sourcePipeline: String(rawOrder?.sourcePipeline || options.sourcePipeline || ''),
+      decision: rawOrder?.decision || null,
+      configRevision: String(rawOrder?.configRevision || ''),
       ltbBroken: rawOrder?.ltbBroken === true || rawOrder?.deskFilterEvidence?.ltbBroken === true,
       aboveMedian20: rawOrder?.aboveMedian20 === true || rawOrder?.deskFilterEvidence?.aboveMedian20 === true,
       strategyKey: rawOrder?.strategyKey ?? rawOrder?.strategy?.key,

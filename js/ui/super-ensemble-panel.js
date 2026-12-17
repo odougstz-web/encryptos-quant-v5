@@ -1121,9 +1121,21 @@
 
       state.top5Audited = audited; state.lastAuditKey = keyNow; state.lastAuditTs = Date.now();
       // Segurança total: Auto-Paper SÓ executa quando readyToEnter === true (Gatilho Aceso!), nunca em ARMING!
-      if (state.autoPaperExec) audited.forEach(function (it) { if (it.readyToEnter) maybeAutoExecutePaper(it); });
+      if (state.autoPaperExec) await Promise.all(audited.filter(function (it) { return it.readyToEnter; }).map(maybeAutoExecutePaper));
       return audited;
     } finally { state.auditingTop5 = false; renderSuperPanelDom(); }
+  }
+
+  function configureCloudAuditContext(options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    if (opts.tf) state.tf = String(opts.tf);
+    if (opts.liq24x7 && typeof opts.liq24x7 === 'object') state.liq24x7 = opts.liq24x7;
+    if (opts.brain16d && typeof opts.brain16d === 'object') state.brain16d = opts.brain16d;
+    if (typeof opts.onlyBinanceAlpha === 'boolean') state.onlyBinanceAlpha = opts.onlyBinanceAlpha;
+    if (opts.enabledBots && typeof opts.enabledBots === 'object') state.enabledBots = Object.assign({}, state.enabledBots, opts.enabledBots);
+    if (opts.alphaRegistry && typeof opts.alphaRegistry === 'object') state.alphaRegistry = opts.alphaRegistry;
+    top5AuditCache.clear();
+    return { ok: true, tf: state.tf, onlyBinanceAlpha: state.onlyBinanceAlpha };
   }
 
   function setBucketFilter(bucketId) {
@@ -1149,14 +1161,28 @@
     toast(map[clean] ? ('🟡 ' + clean + ' marcada como Binance Alpha!') : ('Tag Alpha removida de ' + clean), 'warn');
   }
 
-  function dispatchToPaperBot(auditedItem, isManual) {
+  async function dispatchToPaperBot(auditedItem, isManual) {
     if (!auditedItem || !auditedItem.plan) return;
     var p = auditedItem.plan, alphaTag = auditedItem.isBinanceAlpha ? ' · 🟡ALPHA' : '';
     var control = root && root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null;
     var risk = control && control.risk || {};
     var selectedLev = Number(risk.maxLeverage || 10);
     if (risk.leverageMode !== 'FIXED' && Number(p.leverage) > 0) selectedLev = Math.min(selectedLev, Number(p.leverage));
+    var decisionApi = root && root.EncryptosPaperTradeDecision;
+    var configRevision = String(control && control.updatedAt || '');
+    var paperDecision = decisionApi && decisionApi.createApproval ? decisionApi.createApproval({
+      symbol: auditedItem.symbol, side: 'LONG', approved: Boolean(isManual || auditedItem.readyToEnter === true),
+      reason: auditedItem.reason || auditedItem.shieldVeto || '',
+      configRevision: configRevision, configUpdatedAt: Number(control && control.updatedAt || 0),
+      evidence: auditedItem.deskFilterEvidence || {}, ts: Date.now()
+    }) : null;
+    if (!paperDecision || (!paperDecision.approved && !isManual)) {
+      return { ok: false, reason: 'Contrato de decisão Paper Trade indisponível ou sem aprovação' };
+    }
     var orderPayload = {
+      decision: paperDecision,
+      decisionId: paperDecision.decisionId,
+      configRevision: configRevision,
       sourcePipeline: 'SUPER_PANEL_RADAR',
       deskFilterEvidence: auditedItem.deskFilterEvidence || { ltbBroken: auditedItem.ltbBroken === true, ltbBreakTimeframes: auditedItem.ltbBreakTimeframes || [], aboveMedian20: auditedItem.aboveMedian20 === true },
       ltbBroken: auditedItem.ltbBroken === true,
@@ -1165,6 +1191,9 @@
       symbol: auditedItem.symbol, tf: auditedItem.tf, side: 'LONG', entry: p.entry, stop: p.stop,
       liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target,
       leverage: selectedLev, stopMode: risk.stopMode || 'STRUCTURAL', beTriggerPct: Number(risk.beTriggerRoePct ?? 8),
+      partialTakePct: Number(risk.partialTakePct ?? 25), partialTriggerRoePct: Number(risk.partialTriggerRoePct ?? 20),
+      riskPerTradePct: Number(risk.riskPerTradePct ?? 0.5), maxOpenPositions: Number(risk.maxOpenPositions ?? 6),
+      cooldownMin: Number(risk.cooldownMin ?? 45), maxDailyDdPct: Number(risk.maxDailyDdPct ?? 1.5),
       atrPct: Number(auditedItem.atrPct || 0), maxStopPct: Number(risk.maxStopPct || 3),
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),
       strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.accumLabel + alphaTag + ')',
@@ -1190,6 +1219,19 @@
       },
       ts: Date.now()
     };
+    // Publish the exact same audited order to the Cloud queue. Local execution is
+    // preserved even if Firebase is temporarily unavailable; Cloud fails closed.
+    var cloudReceipt = await fbJson('telegram_cloud_config/paperTradeDecisions/' + paperDecision.decisionId, 'PUT', {
+      schemaVersion: 1,
+      status: 'PENDING',
+      source: 'SUPER_PANEL_PAPER_TRADE',
+      publishedAt: Date.now(),
+      expiresAt: paperDecision.expiresAt,
+      manual: Boolean(isManual),
+      decision: paperDecision,
+      orderPayload: orderPayload
+    });
+    orderPayload.cloudPublished = cloudReceipt !== null;
     var result = null;
     if (root && root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
       result = root.EncryptosPaperTelegram.openPaperPosition(orderPayload, { manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName });
@@ -1202,14 +1244,14 @@
     return result || { ok: false, reason: 'Paper Bot indisponível' };
   }
 
-  function maybeAutoExecutePaper(auditedItem) {
+  async function maybeAutoExecutePaper(auditedItem) {
     if (!auditedItem.readyToEnter) return;
     if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
     var now = Date.now();
     var history = state.autoExecHistory[auditedItem.symbol] || {};
     if (history.openedAt && now - history.openedAt < 45 * 60 * 1000) return;
     if (history.retryAfter && now < history.retryAfter) return;
-    var result = dispatchToPaperBot(auditedItem, false);
+    var result = await dispatchToPaperBot(auditedItem, false);
     if (result && result.ok) {
       state.autoExecHistory[auditedItem.symbol] = { openedAt: now, retryAfter: 0, positionId: result.position?.id || null };
       toast('🤖 Auto-Paper abriu ' + auditedItem.symbol + ' · ' + auditedItem.tf, 'ok');
@@ -1474,7 +1516,7 @@
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-12pts]'), function (el) { el.onclick = function () { if (root && typeof root.appSelectSymbol === 'function') root.appSelectSymbol(el.getAttribute('data-se-12pts'), true); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-alphatag]'), function (el) { el.onclick = function () { toggleManualAlphaTag(el.getAttribute('data-se-alphatag')); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-c3]'), function (el) { el.onclick = function () { toggleCoinInC3(el.getAttribute('data-se-c3')); }; });
-    Array.prototype.forEach.call(host.querySelectorAll('[data-se-exec]'), function (el) { el.onclick = function () { var item = state.top5Audited.find(function (x) { return x.symbol === el.getAttribute('data-se-exec'); }); if (item) dispatchToPaperBot(item, true); }; });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-se-exec]'), function (el) { el.onclick = function () { var item = state.top5Audited.find(function (x) { return x.symbol === el.getAttribute('data-se-exec'); }); if (item) dispatchToPaperBot(item, true).catch(function (err) { toast('Cloud/Paper Trade: ' + (err && err.message || 'falha ao publicar decisão'), 'warn'); }); }; });
   }
 
   function mountDomHosts() {
@@ -1522,6 +1564,7 @@
     resolveActiveBtcRegime: resolveActiveBtcRegime,
     evaluateSuperFunnel: evaluateSuperFunnel,
     auditCoinAcross3Engines: auditCoinAcross3Engines,
+    configureCloudAuditContext: configureCloudAuditContext,
     refreshTop5DeepAudit: refreshTop5DeepAudit,
     toggleCoinInC3: toggleCoinInC3,
     getState: function () { return state; }
