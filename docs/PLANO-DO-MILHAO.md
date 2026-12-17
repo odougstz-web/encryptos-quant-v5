@@ -1,7 +1,7 @@
 # Plano do Milhão — roteiro técnico e de validação
 
-**Versão:** 1.1  
-**Data de referência:** 17/12/2026 (atualizado após os PRs #88–#90)  
+**Versão:** 1.2  
+**Data de referência:** 17/12/2026 (atualizado após PR #94)  
 **Escopo:** Encryptos Quant V5, Paper Bot, Telegram Cloud, Super Painel/Desk, E1/E2/E3, ledger e ML 16D.
 
 > Este documento é um plano de engenharia, validação e gestão de risco. Não é promessa de retorno, projeção de lucro ou autorização para operar capital real. O objetivo patrimonial de 1.000.000 ainda precisa ter moeda, capital inicial, aportes, horizonte e limite de perda definidos. Nenhum retorno mensal é presumido.
@@ -35,7 +35,12 @@ A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é 
 | Quarentena de amostras Cloud `TG_*` persistidas sem proveniência de vetor na entrada e bypass de aprovação antiga (PR #89) | Integrada; CI aprovada; dados brutos não apagados |
 | Snapshot de quantidade/notional/margem/perda planejados no histórico Cloud, marcado `SIMULATED_PLAN_ONLY` (PR #90) | Integrado; CI aprovada; não representa fill nem PnL realizado em USD |
 | Cloud Collector run #104 | Concluiu com sucesso em 17/12/2026 às 21:30 UTC; SHA do turno `7d576062...` |
-| Cloud Collector run #105 | Run `50162171040`, iniciado às 21:29:58 UTC; permanece `in_progress` na consulta de 22:14 UTC, no job original único; o workflow prevê turno de 236 minutos e auto-chain ao final |
+| Cloud Collector run #105 | Run `50162171040`, iniciado às 21:29:58 UTC; permaneceu `in_progress` nas consultas subsequentes até 22:34 UTC, sem conclusão observável nesta auditoria; manter somente a execução original e validar o auto-chain após o término |
+| Proteção ML contra Net sintético no Neural Pattern Vault e cópias persistidas inválidas (PR #94) | Integrada; exige `realizedNetPct`, proveniência `REALIZED_TRADE_LEDGER`, ID de trade, timestamp real e quarentena de cópias antigas do Vault/curadoria |
+| Smoke Check pós-merge #94 (run `50174097187`, SHA `acb13a2a`) | Aprovado em todas as etapas em 17/12/2026 às 22:34 UTC |
+| Pages pós-merge #94 (run `50174094974`) | Deploy iniciado após o merge; estado ainda em processamento na última consulta de 22:34 UTC |
+| Semântica ML online (issue #93) | Aberta: separar métrica de oportunidade MFE de resultado financeiro final; nenhuma regra de entrada/saída foi alterada |
+
 | Persistência Firebase do fechamento específico INITUSDT do print | Ainda não verificada diretamente; não há conector de leitura do Firebase disponível nesta auditoria |
 | Validação estatística fora da amostra do conjunto completo E1/E2/E3 e SHORT | Pendente |
 
@@ -62,6 +67,17 @@ A revisão funcional auditada (PRs #88–#90, Smoke Check #505 e Pages #439) é 
 - Modos de stop diferentes do estrutural não recebem um snapshot de sizing potencialmente incompatível.
 
 **Verificação após integração:** Smoke Check #505 e Pages #439 passaram na revisão `d9a114e7`. Isso é evidência de CI/build, não de comportamento de runtime em Firebase/Telegram.
+
+**PR #94 — exclusão de resultados financeiros sintéticos do ML (17/12/2026)**
+- O Neural Pattern Vault gera registros forenses de oportunidades; parte do `netPct` legado é estimado a partir de MFE/MAE e não representa operação executada. O treinador deixa de aceitar esse campo como Net financeiro.
+- Uma amostra do Vault só entra no alvo financeiro se apresentar `realizedNetPct`, `resultProvenance = REALIZED_TRADE_LEDGER` e `realizedTradeId`, além de timestamp, preço, timeframe, MFE/MAE e Vec16 válidos.
+- `y_win` é calculado pelo Net realizado validado. MFE alto com Net realizado negativo não é classificado como vitória financeira.
+- Cópias antigas de registros rejeitados, já persistidas no Supabase (`ml_samples`) ou no dataset compacto, são ignoradas pelo mesmo ID. O histórico é preservado; não é apagado.
+- Curadoria manual exige `timeSec` original; `savedAt` não substitui timestamp de entrada. Cópias persistidas de aprovações manuais inválidas também são isoladas do treino.
+- PR #94 foi integrado pelo commit `acb13a2ba2103244a9d386b14305fac3a9e76065`. Smoke Check pós-merge #510? Não: o run correto é `50174097187`, que passou todas as etapas. Pages `50174094974` estava em processamento na última consulta.
+- Esta correção não modifica E1/E2/E3, execução Cloud, stops, alavancagem, cooldown ou o classificador ML online.
+
+**Importante:** o PR #94 protege o alvo financeiro do treinador de amostras forenses sintéticas; não converte o Neural Pattern Vault em ledger de trades e não valida desempenho financeiro do bot.
 
 ## 3. Integridade dos dados — primeiro bloqueio de qualidade
 
@@ -237,11 +253,11 @@ Enquanto algum critério estiver pendente, a decisão padrão é continuar em Pa
 
 ## 8. Pendências de execução para a próxima auditoria
 
-1. Acompanhar a conclusão do Collector #105 (run `50162171040`) e o auto-chain seguinte. Na consulta de 17/12/2026 às 22:14 UTC, o job original ainda estava `in_progress`; não cancelar nem disparar um segundo Collector.
+1. Acompanhar a conclusão do Collector #105 (run `50162171040`) e o auto-chain seguinte. A execução original permaneceu `in_progress` nas últimas consultas até 22:34 UTC; não cancelar nem disparar um segundo Collector.
 2. Consultar os registros Firebase de `telegram_cloud_state` e reconciliar INITUSDT (fechamento Mega-Surf) entre `watching` e `history`.
 3. Reconciliar a saída AEROUSDT do Paper Radar com o ledger local e confirmar Gross/Fees/Net.
 4. Coletar histórico fechado Paper/Cloud limpo suficiente para a Fase C; a planilha de sinais antiga não substitui esse ledger. Separar os resultados posteriores ao cooldown `154349d6` e comparar a taxa de reentrada pós-stop/Killzone com o baseline anterior.
-5. Auditar separadamente o rótulo do ML online `MEGA_WIN`: hoje o caminho de treinamento aceita `MFE >= 5%` mesmo quando o ROE final é negativo e incrementa `wins/megaWins`. Pode representar alvo de oportunidade/captura, não vitória realizada; definir e documentar explicitamente os dois objetivos antes de alterar a lógica ou usar esses contadores como win rate financeiro.
+5. Resolver a issue #93 sobre o rótulo do ML online `MEGA_WIN`: hoje o caminho de treinamento aceita `MFE >= 5%` mesmo quando o ROE final é negativo e incrementa `wins/megaWins`. Tratar como alvo de oportunidade/captura, não vitória realizada; definir métricas separadas antes de alterar o classificador ou usar esses contadores como win rate financeiro.
 6. Produzir o primeiro relatório walk-forward E1/E2/E3, LONG/SHORT, com custos e intervalos de confiança.
 7. Só então preencher o modelo patrimonial com os dados financeiros definidos pelo titular.
 
