@@ -65,18 +65,20 @@
         sourcePipeline: String(record.sourcePipeline || (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
         signalId: record.signalId ? String(record.signalId) : null,
         signalCycle: finitePaper([record.signalCycle]),
-        signalScore: finitePaper([record.signalScore]),
-        signalScoreRaw: finitePaper([record.signalScoreRaw]),
-        signalScoreThreshold: finitePaper([record.signalScoreThreshold]),
-        signalMlProb: finitePaper([record.signalMlProb]),
-        signalNeuralVerdict: String(record.signalNeuralVerdict || ''),
-        signalStats: record.signalStats && typeof record.signalStats === 'object' ? {
-          totalExec: finitePaper([record.signalStats.totalExec]),
-          winRate: finitePaper([record.signalStats.winRate]),
-          oosNetPct: finitePaper([record.signalStats.oosNetPct]),
-          netReturnPct: finitePaper([record.signalStats.netReturnPct])
+        signalScore: finitePaper([record.signalScore, record.score, record.signalAudit && record.signalAudit.ensembleScore]),
+        signalScoreRaw: finitePaper([record.signalScoreRaw, record.scoreRaw, record.signalAudit && record.signalAudit.ensembleScore]),
+        signalScoreThreshold: finitePaper([record.signalScoreThreshold, record.scoreThreshold]),
+        signalMlProb: finitePaper([record.signalMlProb, record.mlProb]),
+        signalNeuralVerdict: String(record.signalNeuralVerdict || record.neuralVerdict || ''),
+        signalStats: (record.signalStats || record.stats) && typeof (record.signalStats || record.stats) === 'object' ? {
+          totalExec: finitePaper([(record.signalStats || record.stats).totalExec]),
+          winRate: finitePaper([(record.signalStats || record.stats).winRate]),
+          oosNetPct: finitePaper([(record.signalStats || record.stats).oosNetPct]),
+          netReturnPct: finitePaper([(record.signalStats || record.stats).netReturnPct])
         } : null,
-        signalMetrics: record.signalMetrics && typeof record.signalMetrics === 'object' ? record.signalMetrics : null,
+        signalMetrics: record.signalMetrics && typeof record.signalMetrics === 'object'
+          ? record.signalMetrics
+          : (record.signalAudit && record.signalAudit.metrics && typeof record.signalAudit.metrics === 'object' ? record.signalAudit.metrics : null),
         signalAudit: record.signalAudit && typeof record.signalAudit === 'object' ? record.signalAudit : null,
         signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : [],
         telegramMessageId: record.telegramEntryMessageId || record.telegramMessageId || null,
@@ -824,6 +826,10 @@
 
     root.getUnifiedPaperAccountSnapshot = getUnifiedPaperAccountSnapshot;
     root.closeUnifiedPaperPosition = function (id, source) {
+      if (source === 'PAPER_CLOUD') {
+        const ledger = root.EncryptosPaperCloudLedger;
+        return ledger && typeof ledger.requestClose === 'function' ? ledger.requestClose(id) : null;
+      }
       if (source === 'PAPER_RADAR') {
         const api = root.EncryptosPaperTelegram;
         const runtime = api && typeof api.getState === 'function' ? api.getState() : null;
