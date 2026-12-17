@@ -20,6 +20,7 @@ function buildUnifiedAccount(options = {}) {
   }, options.paperConfig || {});
   const closedByRadar = [];
   const cloudClosedTrades = [];
+  const cloudOpenTrades = [];
   const eventHandlers = {};
   const paperRadar = {
     initialEquity: 1000,
@@ -101,7 +102,11 @@ function buildUnifiedAccount(options = {}) {
   const sandbox = {
     EncryptosParts: {},
     EncryptosPaperTelegram: paperRadarApi,
-    EncryptosBacktestTelegramPaper: { getCloudClosedTrades: () => cloudClosedTrades.slice() },
+    EncryptosBacktestTelegramPaper: {
+      getCloudClosedTrades: () => cloudClosedTrades.slice(),
+      getCloudOpenTrades: () => cloudOpenTrades.slice(),
+      getCloudSyncStatus: () => ({ available: true, syncedAt: Date.now() })
+    },
     addEventListener(name, callback) { eventHandlers[name] = callback; },
     document: { getElementById() { return null; }, querySelectorAll() { return []; } },
     console
@@ -176,7 +181,7 @@ function buildUnifiedAccount(options = {}) {
     checkRiskGuards: () => ({ ok: true, reason: 'LIBERADO' })
   };
   const api = sandbox.EncryptosParts.terminalRisk(deps);
-  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, closedByRadar, eventHandlers };
+  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, cloudOpenTrades, closedByRadar, eventHandlers };
 }
 
 test('Radar Paper Bot and Terminal share one account snapshot without copying positions across ledgers', () => {
@@ -312,6 +317,51 @@ test('the shared account risk and sizing use the same equity and trade limits', 
   assert.ok(tradeSource.includes('window.getUnifiedPaperAccountSnapshot()'));
 });
 
+
+test('Cloud open positions count toward the shared cap without fabricating USD PnL', () => {
+  const { api, cloudOpenTrades } = buildUnifiedAccount();
+  cloudOpenTrades.push({
+    uid: 'TG_OPEN_SUIUSDT_1800000000',
+    symbol: 'SUIUSDT',
+    side: 'SHORT',
+    tf: '5m',
+    setupTag: 'E2 Pullback · Cloud',
+    leverage: 10,
+    entry: 2.1,
+    exit: 2.08,
+    stop: 2.14,
+    liq1: 2.06,
+    target: 1.95,
+    roePct: 8.4,
+    mfePct: 1.1,
+    maePct: 0.2,
+    openedSec: 1800000000,
+    isOpen: true
+  });
+
+  const account = api.getUnifiedPaperAccountSnapshot();
+  const cloud = account.openPositions.find((position) => position.source === 'PAPER_CLOUD');
+
+  assert.equal(account.openPositions.length, 3, 'Cloud, Radar and Terminal positions share the same exposure count');
+  assert.ok(cloud, 'Cloud open position must appear in the shared account snapshot');
+  assert.equal(cloud.symbol, 'SUIUSDT');
+  assert.equal(cloud.side, 'SHORT');
+  assert.equal(cloud.pnlReady, false, 'ROE-only Cloud state is not a USD PnL ledger');
+  assert.equal(cloud.pnlUsd, null);
+  assert.equal(account.hasUnpricedCloudOpenPositions, true);
+  assert.equal(account.cloudOpenPositionsCount, 1);
+  assert.equal(account.unrealizedPnl, null, 'partial USD PnL must not be represented as complete account PnL');
+  assert.equal(account.totalEquity, null, 'total equity is unknown while Cloud open exposure has no verifiable USD size');
+  assert.equal(account.equity, 10008, 'Cloud percentage-only state does not alter realized USD equity');
+});
+
+test('Cloud sync age is exposed to the local execution guard', () => {
+  const { sandbox, cloudOpenTrades } = buildUnifiedAccount();
+  const status = sandbox.EncryptosBacktestTelegramPaper.getCloudSyncStatus();
+  assert.equal(status.available, true);
+  assert.ok(Number.isFinite(status.syncedAt));
+  assert.deepEqual(cloudOpenTrades, []);
+});
 
 test('unified account preserves unavailable measurements and rolls stale Radar counters forward', () => {
   const source = read('js/strategy/risk-guard.js');
