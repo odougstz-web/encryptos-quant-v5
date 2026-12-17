@@ -9,7 +9,13 @@ const vm = require('node:vm');
 const rootDir = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(rootDir, file), 'utf8');
 
-function buildUnifiedAccount() {
+function buildUnifiedAccount(options = {}) {
+  const paperConfig = Object.assign({
+    capital: 1000,
+    maxTradesShift: 3,
+    maxOpenPositions: 6,
+    allowUnlimitedPaperEntries: false
+  }, options.paperConfig || {});
   const closedByRadar = [];
   const cloudClosedTrades = [];
   const eventHandlers = {};
@@ -86,7 +92,7 @@ function buildUnifiedAccount() {
   };
   const paperRadarApi = {
     getState: () => paperRadar,
-    getConfig: () => ({ capital: 1000, maxTradesShift: 3 }),
+    getConfig: () => paperConfig,
     closePaperPosition(id, price, reason) { closedByRadar.push({ id, price, reason }); return { id }; },
     resetDailyCounters() {}
   };
@@ -109,7 +115,7 @@ function buildUnifiedAccount() {
       tradesToday: 1,
       consecutiveLosses: 1,
       maxDailyDrawdown: 0.015,
-      maxTradesPerDay: 3,
+      maxTradesPerDay: options.maxTradesPerDay ?? 3,
       maxConsecutiveLosses: 2
     },
     livePrices: { ETHUSDT: 104 },
@@ -168,7 +174,7 @@ function buildUnifiedAccount() {
     checkRiskGuards: () => ({ ok: true, reason: 'LIBERADO' })
   };
   const api = sandbox.EncryptosParts.terminalRisk(deps);
-  return { sandbox, api, deps, state, paperRadar, cloudClosedTrades, closedByRadar, eventHandlers };
+  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, closedByRadar, eventHandlers };
 }
 
 test('Radar Paper Bot and Terminal share one account snapshot without copying positions across ledgers', () => {
@@ -177,7 +183,9 @@ test('Radar Paper Bot and Terminal share one account snapshot without copying po
 
   assert.equal(account.equity, 10008, 'the Radar ledger contributes only its realized delta to the main account');
   assert.equal(account.tradesToday, 3, 'daily trade count is shared');
-  assert.equal(account.maxTradesPerDay, 0, 'Paper testing has no daily trade-count cap');
+  assert.equal(account.maxOpenPositions, 6, 'the shared Desk position cap applies to Terminal and Radar');
+  assert.equal(account.allowUnlimitedPaperEntries, false);
+  assert.equal(account.maxTradesPerDay, 3, 'the daily trade-count cap is finite by default');
   assert.equal(account.openPositions.length, 2, 'both engines appear in the same open-position view');
   assert.equal(account.openPositions[0].source, 'PAPER_TERMINAL');
   assert.equal(account.openPositions[1].source, 'PAPER_RADAR');
@@ -185,6 +193,38 @@ test('Radar Paper Bot and Terminal share one account snapshot without copying po
   assert.equal(paperRadar.openPositions.length, 1, 'Radar keeps its own open ledger');
   assert.ok(account.openPositions.every((position) => position.pnlReady), 'complete positions must have a valid live PnL');
   assert.ok(account.totalEquity > account.equity, 'open PnL is included in total account equity');
+});
+
+test('Terminal blocks entries when the shared Desk position cap is reached', () => {
+  const { api } = buildUnifiedAccount({
+    paperConfig: { maxOpenPositions: 2, maxTradesShift: 10 },
+    maxTradesPerDay: 10
+  });
+  const account = api.getUnifiedPaperAccountSnapshot();
+  const guard = api.checkRiskGuards();
+
+  assert.equal(account.openPositions.length, 2);
+  assert.equal(account.maxOpenPositions, 2);
+  assert.equal(guard.ok, false);
+  assert.equal(guard.reason, 'LIMITE DE POSIÇÕES DA CONTA ATINGIDO!');
+});
+
+test('unlimited Paper mode requires the explicit Desk flag and is shared by Terminal and Radar', () => {
+  const { api } = buildUnifiedAccount({
+    paperConfig: {
+      maxOpenPositions: 0,
+      maxTradesShift: 0,
+      allowUnlimitedPaperEntries: true
+    },
+    maxTradesPerDay: 3
+  });
+  const account = api.getUnifiedPaperAccountSnapshot();
+  const guard = api.checkRiskGuards();
+
+  assert.equal(account.allowUnlimitedPaperEntries, true);
+  assert.equal(account.maxOpenPositions, 0);
+  assert.equal(account.maxTradesPerDay, 0);
+  assert.equal(guard.ok, true);
 });
 
 test('partial profit already credited to Radar equity is not double-counted as unrealized PnL', () => {

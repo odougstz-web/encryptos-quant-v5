@@ -2,8 +2,6 @@
   'use strict';
   root.EncryptosParts = root.EncryptosParts || {};
   root.EncryptosParts.terminalRisk = function (__eqDeps) {
-    const PAPER_TEST_UNLIMITED_ENTRIES = true; // Paper Terminal test mode: no daily entry-count cap.
-
     function finitePaper(values, fallback) {
       for (const value of values) {
         if (value === null || value === undefined || value === '') continue;
@@ -140,10 +138,27 @@
       const ptgApi = root.EncryptosPaperTelegram;
       let ptgState = null;
       let ptgConfig = {};
+      let sharedRiskConfig = {};
       try {
         if (ptgApi && typeof ptgApi.getState === 'function') ptgState = ptgApi.getState() || null;
         if (ptgApi && typeof ptgApi.getConfig === 'function') ptgConfig = ptgApi.getConfig() || {};
       } catch (_) {}
+      try {
+        const engineControl = root.EncryptosEngineControl;
+        if (engineControl && typeof engineControl.getConfig === 'function') {
+          sharedRiskConfig = engineControl.getConfig()?.risk || {};
+        }
+      } catch (_) {}
+      const allowUnlimitedPaperEntries = typeof sharedRiskConfig.allowUnlimitedPaperEntries === 'boolean'
+        ? sharedRiskConfig.allowUnlimitedPaperEntries
+        : ptgConfig.allowUnlimitedPaperEntries === true;
+      const maxOpenPositions = allowUnlimitedPaperEntries ? 0
+        : Math.max(1, Math.min(50, Math.round(
+          finitePaper([sharedRiskConfig.maxOpenPositions, ptgConfig.maxOpenPositions, risk.maxOpenPositions], 6) || 6
+        )));
+      const configuredDailyTrades = finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3);
+      const maxTradesPerDay = allowUnlimitedPaperEntries ? 0
+        : Math.max(1, Math.min(100, Math.round(configuredDailyTrades || 3)));
 
       const terminalEquity = finitePaper([risk.currentEquity], finitePaper([risk.startingEquity], 10000));
       const terminalStart = finitePaper([risk.startingEquity], terminalEquity);
@@ -361,7 +376,9 @@
         dailyPnlPct: dailyPnlPct,
         dailyStartEquity: dailyStartEquity,
         tradesToday: tradesToday,
-        maxTradesPerDay: PAPER_TEST_UNLIMITED_ENTRIES ? 0 : finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3),
+        maxOpenPositions: maxOpenPositions,
+        allowUnlimitedPaperEntries: allowUnlimitedPaperEntries,
+        maxTradesPerDay: maxTradesPerDay,
         consecutiveLosses: consecutiveLosses,
         pauseUntilTs: pauseUntilTs,
         maxConsecutiveLosses: finitePaper([risk.maxConsecutiveLosses], 2),
@@ -390,6 +407,9 @@
       const ddPct = Number(account.dailyPnlPct) || 0;
       if (ddPct <= -(__eqDeps.state.risk.maxDailyDrawdown * 100)) {
         return { ok: false, reason: 'DISJUNTOR DIÁRIO DA CONTA (-1,5%) ATIVADO!' };
+      }
+      if (account.maxOpenPositions > 0 && account.openPositions.length >= account.maxOpenPositions) {
+        return { ok: false, reason: 'LIMITE DE POSIÇÕES DA CONTA ATINGIDO!' };
       }
       if (account.maxTradesPerDay > 0 && account.tradesToday >= account.maxTradesPerDay) {
         return { ok: false, reason: 'LIMITE DE OPERAÇÕES DA CONTA ATINGIDO!' };
