@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const rootDir = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(rootDir, file), 'utf8');
 
-function buildUnifiedAccount() {
+function buildUnifiedAccount(cloudRecords = []) {
   const closedByRadar = [];
   const eventHandlers = {};
   const paperRadar = {
@@ -92,6 +92,11 @@ function buildUnifiedAccount() {
   const sandbox = {
     EncryptosParts: {},
     EncryptosPaperTelegram: paperRadarApi,
+    EncryptosPaperCloudLedger: {
+      getRecords: () => cloudRecords,
+      getStatus: () => ({ enabled: true, connected: true, recordCount: cloudRecords.length }),
+      deviceId: () => 'local-device'
+    },
     addEventListener(name, callback) { eventHandlers[name] = callback; },
     document: { getElementById() { return null; }, querySelectorAll() { return []; } },
     console
@@ -268,6 +273,84 @@ test('the shared account risk and sizing use the same equity and trade limits', 
   assert.ok(tradeSource.includes('window.getUnifiedPaperAccountSnapshot()'));
 });
 
+
+test('cloud Paper ledger adds remote open/closed trades while deduplicating local mirrors', () => {
+  const today = new Date().toISOString();
+  const remoteRecords = [
+    {
+      schemaVersion: 1,
+      id: 'REMOTE-OPEN-1',
+      status: 'OPEN',
+      source: 'PAPER_RADAR',
+      ownerDeviceId: 'phone-device',
+      payload: {
+        id: 'REMOTE-OPEN-1',
+        symbol: 'XRPUSDT',
+        side: 'LONG',
+        tf: '5m',
+        entry: 0.5,
+        lastPrice: 0.51,
+        qtyInitial: 100,
+        qtyOpen: 100,
+        notionalInitial: 50,
+        marginUsd: 5,
+        leverage: 10,
+        openedAt: Date.now()
+      }
+    },
+    {
+      schemaVersion: 1,
+      id: 'REMOTE-CLOSED-1',
+      status: 'CLOSED',
+      source: 'PAPER_TERMINAL',
+      ownerDeviceId: 'phone-device',
+      payload: {
+        id: 'REMOTE-CLOSED-1',
+        symbol: 'ADAUSDT',
+        side: 'LONG',
+        entry: 0.4,
+        exitPrice: 0.42,
+        qty: 100,
+        netUsd: 7,
+        grossUsd: 7.2,
+        feesUsd: 0.2,
+        marginUsd: 4,
+        leverage: 10,
+        openedAt: today,
+        closedAt: today,
+        reason: 'Manual'
+      }
+    },
+    {
+      schemaVersion: 1,
+      id: 'RADAR-CLOSED-1',
+      status: 'CLOSED',
+      source: 'PAPER_RADAR',
+      ownerDeviceId: 'local-device',
+      payload: {
+        id: 'RADAR-CLOSED-1',
+        symbol: 'FRAXUSDT',
+        side: 'LONG',
+        entry: 0.22,
+        exit: 0.25,
+        netUsd: 29.43,
+        closedAt: Date.now()
+      }
+    }
+  ];
+  const { api } = buildUnifiedAccount(remoteRecords);
+  const account = api.getUnifiedPaperAccountSnapshot();
+
+  assert.equal(account.openPositions.length, 3);
+  assert.equal(account.openPositions.filter(position => position.id === 'REMOTE-OPEN-1').length, 1);
+  assert.equal(account.openPositions.find(position => position.id === 'REMOTE-OPEN-1').source, 'PAPER_CLOUD');
+  assert.equal(account.closedTrades.filter(trade => trade.id === 'REMOTE-CLOSED-1').length, 1);
+  assert.equal(account.closedTrades.filter(trade => trade.id === 'RADAR-CLOSED-1').length, 1);
+  assert.equal(account.cloudRealizedDelta, 7);
+  assert.equal(account.equity, 10015);
+  assert.ok(account.totalEquity > account.equity);
+  assert.equal(account.closedCount, 3);
+});
 
 test('unified account preserves unavailable measurements and rolls stale Radar counters forward', () => {
   const source = read('js/strategy/risk-guard.js');

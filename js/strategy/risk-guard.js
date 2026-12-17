@@ -65,18 +65,20 @@
         sourcePipeline: String(record.sourcePipeline || (source === 'PAPER_RADAR' ? 'LOCAL_PAPERBOT' : 'PAPER_TERMINAL')),
         signalId: record.signalId ? String(record.signalId) : null,
         signalCycle: finitePaper([record.signalCycle]),
-        signalScore: finitePaper([record.signalScore]),
-        signalScoreRaw: finitePaper([record.signalScoreRaw]),
-        signalScoreThreshold: finitePaper([record.signalScoreThreshold]),
-        signalMlProb: finitePaper([record.signalMlProb]),
-        signalNeuralVerdict: String(record.signalNeuralVerdict || ''),
-        signalStats: record.signalStats && typeof record.signalStats === 'object' ? {
-          totalExec: finitePaper([record.signalStats.totalExec]),
-          winRate: finitePaper([record.signalStats.winRate]),
-          oosNetPct: finitePaper([record.signalStats.oosNetPct]),
-          netReturnPct: finitePaper([record.signalStats.netReturnPct])
+        signalScore: finitePaper([record.signalScore, record.score, record.signalAudit && record.signalAudit.ensembleScore]),
+        signalScoreRaw: finitePaper([record.signalScoreRaw, record.scoreRaw, record.signalAudit && record.signalAudit.ensembleScore]),
+        signalScoreThreshold: finitePaper([record.signalScoreThreshold, record.scoreThreshold]),
+        signalMlProb: finitePaper([record.signalMlProb, record.mlProb]),
+        signalNeuralVerdict: String(record.signalNeuralVerdict || record.neuralVerdict || ''),
+        signalStats: (record.signalStats || record.stats) && typeof (record.signalStats || record.stats) === 'object' ? {
+          totalExec: finitePaper([(record.signalStats || record.stats).totalExec]),
+          winRate: finitePaper([(record.signalStats || record.stats).winRate]),
+          oosNetPct: finitePaper([(record.signalStats || record.stats).oosNetPct]),
+          netReturnPct: finitePaper([(record.signalStats || record.stats).netReturnPct])
         } : null,
-        signalMetrics: record.signalMetrics && typeof record.signalMetrics === 'object' ? record.signalMetrics : null,
+        signalMetrics: record.signalMetrics && typeof record.signalMetrics === 'object'
+          ? record.signalMetrics
+          : (record.signalAudit && record.signalAudit.metrics && typeof record.signalAudit.metrics === 'object' ? record.signalAudit.metrics : null),
         signalAudit: record.signalAudit && typeof record.signalAudit === 'object' ? record.signalAudit : null,
         signalReasons: Array.isArray(record.signalReasons) ? record.signalReasons.slice(0, 12) : [],
         telegramMessageId: record.telegramEntryMessageId || record.telegramMessageId || null,
@@ -123,6 +125,11 @@
       const terminalState = __eqDeps.state || {};
       const risk = terminalState.risk || {};
       const ptgApi = root.EncryptosPaperTelegram;
+      const cloudLedgerApi = root.EncryptosPaperCloudLedger;
+      const cloudLedgerRecords = cloudLedgerApi && typeof cloudLedgerApi.getRecords === 'function'
+        ? cloudLedgerApi.getRecords() : [];
+      const cloudDeviceId = cloudLedgerApi && typeof cloudLedgerApi.deviceId === 'function'
+        ? cloudLedgerApi.deviceId() : '';
       let ptgState = null;
       let ptgConfig = {};
       try {
@@ -135,7 +142,7 @@
       const telegramInitial = finitePaper([ptgState && ptgState.initialEquity, ptgConfig.capital], 1000);
       const telegramEquity = finitePaper([ptgState && ptgState.equity], telegramInitial);
       const telegramRealizedDelta = telegramEquity - telegramInitial;
-      const equity = terminalEquity + telegramRealizedDelta;
+      let equity = terminalEquity + telegramRealizedDelta;
       const terminalDailyPnl = terminalEquity - terminalStart;
       const todayKey = new Date().toISOString().slice(0, 10);
       const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;
@@ -143,10 +150,13 @@
         ? finitePaper([ptgState && ptgState.dayStartEquity], telegramInitial)
         : telegramEquity;
       const telegramDailyPnl = radarDayIsCurrent ? telegramEquity - telegramDayStart : 0;
-      const dailyPnl = terminalDailyPnl + telegramDailyPnl;
+      let dailyPnl = terminalDailyPnl + telegramDailyPnl;
       const dailyStartEquity = Math.max(1, terminalStart + (telegramDayStart - telegramInitial));
-      const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
-      const tradesToday = finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
+      let dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
+      let tradesToday = finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
+      let cloudRealizedDelta = 0;
+      let cloudDailyPnl = 0;
+      let cloudTradesToday = 0;
 
       const terminalPositions = Array.isArray(terminalState.openPositions) ? terminalState.openPositions : [];
       const telegramPositions = Array.isArray(ptgState && ptgState.openPositions) ? ptgState.openPositions : [];
@@ -268,6 +278,87 @@
         });
       });
 
+      cloudLedgerRecords.forEach(function (record) {
+        if (!record || record.status !== 'OPEN' || !record.payload || !record.payload.symbol) return;
+        const id = String(record.id || record.payload.id || '');
+        if (!id || seenOpen.has(id)) return;
+        const p = record.payload;
+        const source = record.source === 'PAPER_RADAR' ? 'PAPER_RADAR' : 'PAPER_TERMINAL';
+        const isOtherDevice = Boolean(record.ownerDeviceId && cloudDeviceId && record.ownerDeviceId !== cloudDeviceId);
+        const openedDay = record.openedAt ? new Date(Number(record.openedAt) || timestampPaper(record.openedAt)).toISOString().slice(0, 10) : '';
+        if (isOtherDevice && openedDay === todayKey) cloudTradesToday += 1;
+        const entry = finitePaper([p.entry, p.entryPrice]);
+        const mark = finitePaper([p.lastPrice, p.currentPrice, entry]);
+        const qtyInitial = finitePaper([p.qtyInitial, p.initialQty, p.quantity, p.qty, p.qtyOpen, p.remQty]);
+        const qtyRemaining = finitePaper([p.qtyOpen, p.remQty, p.remainingQty, qtyInitial]);
+        const realizedUsd = finitePaper([p.realizedUsd, p.realizedPnlUsd], 0);
+        const feeFrac = finitePaper([p.feeFrac, p.costFrac], 0.0015);
+        const pnlReady = entry !== null && entry > 0 && mark !== null && mark > 0 &&
+          qtyInitial !== null && qtyInitial > 0 && qtyRemaining !== null && qtyRemaining >= 0;
+        const leg = pnlReady ? netPaperLeg(p.side, entry, mark, qtyRemaining, feeFrac) : null;
+        let totalFees = leg ? leg.fees : null;
+        let totalPnl = null;
+        let grossUsd = null;
+        if (leg && source === 'PAPER_RADAR') {
+          totalFees = finitePaper([p.feesUsd], 0) + leg.fees;
+          totalPnl = realizedUsd + leg.net;
+          grossUsd = realizedUsd + leg.gross;
+        } else if (leg) {
+          const partials = Array.isArray(p.partials) ? p.partials : [];
+          const partialQty = partials.reduce((sum, part) => sum + (Number(part.qty) || 0), 0);
+          const partialFees = partials.reduce((sum, part) => sum + (Number(part.feesUsd) || 0), 0);
+          const closedQty = Math.max(0, qtyInitial - qtyRemaining);
+          const missingPartialQty = Math.max(0, closedQty - partialQty);
+          const partialReferencePrice = finitePaper([p.target1, p.originalTarget1, p.liq1], mark);
+          const estimatedPartialFees = missingPartialQty > 0
+            ? (entry + partialReferencePrice) * missingPartialQty * (feeFrac / 2) : 0;
+          totalFees = partialFees + estimatedPartialFees + leg.fees;
+          grossUsd = realizedUsd + leg.gross;
+          totalPnl = grossUsd - totalFees;
+        }
+        seenOpen.add(id);
+        if (totalPnl !== null) unrealizedPnl += totalPnl;
+        const originLabel = source === 'PAPER_RADAR' ? 'Paper Bot Radar' : 'Paper Terminal';
+        positions.push({
+          id: id,
+          source: 'PAPER_CLOUD',
+          ledgerSource: source,
+          sourceLabel: originLabel + ' · Nuvem',
+          sourceOwnerDeviceId: String(record.ownerDeviceId || ''),
+          symbol: String(p.symbol).toUpperCase(),
+          side: String(p.side || 'LONG').toUpperCase(),
+          tf: String(p.tf || '—'),
+          strategy: String(p.strategyName || p.viaLabel || originLabel),
+          entry: entry,
+          mark: mark,
+          initialStop: finitePaper([p.initialStop, p.stopAtEntry, p.stop, p.activeStop]),
+          stop: finitePaper([p.stop, p.activeStop, p.stopPrice]),
+          liq1: finitePaper([p.initialLiq1, p.liq1, p.target1]),
+          liq2: finitePaper([p.initialLiq2, p.liq2, p.target2]),
+          target: finitePaper([p.initialTarget, p.target, p.target2, p.surfTarget]),
+          qtyInitial: qtyInitial,
+          qtyRemaining: qtyRemaining,
+          leverage: finitePaper([p.leverage]),
+          notional: finitePaper([p.notionalInitial, p.notional]),
+          margin: finitePaper([p.marginUsd, p.margin]),
+          realizedUsd: realizedUsd,
+          feesUsd: totalFees,
+          pnlUsd: totalPnl,
+          grossUsd: grossUsd,
+          pnlReady: Boolean(leg),
+          roePct: leg && finitePaper([p.marginUsd, p.margin]) > 0
+            ? (totalPnl / Number(p.marginUsd || p.margin)) * 100 : null,
+          mfePct: finitePaper([p.maxFavorablePct, p.maxWavePct]),
+          maePct: finitePaper([p.maxAdversePct]),
+          partialCount: Math.max(Array.isArray(p.partials) ? p.partials.length : 0,
+            Number(Boolean(p.hitLiq1 || p.partialTaken)) + Number(Boolean(p.hitLiq2))),
+          beLocked: Boolean(p.beLocked || p.hitLiq1 || p.partialTaken),
+          telegramEntryStatus: source === 'PAPER_RADAR'
+            ? String(p.telegramEntryStatus || 'untracked') : 'not_applicable',
+          openedAt: p.openedAt || p.openedSec || record.openedAt || null
+        });
+      });
+
       const ptgJournal = Array.isArray(ptgState && ptgState.journal) ? ptgState.journal : [];
       const terminalJournal = Array.isArray(terminalState.journal) ? terminalState.journal : [];
       const seenClosed = new Set();
@@ -284,6 +375,26 @@
         seenClosed.add(normalized.id);
         closedTrades.push(normalized);
       });
+      cloudLedgerRecords.forEach(function (record) {
+        if (!record || record.status !== 'CLOSED' || !record.payload || !record.payload.symbol) return;
+        const source = record.source === 'PAPER_RADAR' ? 'PAPER_RADAR' : 'PAPER_TERMINAL';
+        const normalized = normalizeClosedTrade(record.payload, source);
+        if (!normalized || seenClosed.has(normalized.id)) return;
+        seenClosed.add(normalized.id);
+        closedTrades.push(normalized);
+        const isOtherDevice = Boolean(record.ownerDeviceId && cloudDeviceId && record.ownerDeviceId !== cloudDeviceId);
+        if (isOtherDevice && normalized.netUsd !== null) {
+          cloudRealizedDelta += normalized.netUsd;
+          const closedDay = normalized.closedAtMs ? new Date(normalized.closedAtMs).toISOString().slice(0, 10) : '';
+          const openedDay = normalized.openedAtMs ? new Date(normalized.openedAtMs).toISOString().slice(0, 10) : '';
+          if (closedDay === todayKey) cloudDailyPnl += normalized.netUsd;
+          if (openedDay === todayKey) cloudTradesToday += 1;
+        }
+      });
+      equity += cloudRealizedDelta;
+      dailyPnl += cloudDailyPnl;
+      tradesToday += cloudTradesToday;
+      dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
       closedTrades.sort(function (a, b) { return b.closedAtMs - a.closedAtMs; });
 
       const known = closedTrades.filter(function (t) { return t.netUsd !== null; });
@@ -337,7 +448,10 @@
         profitFactor: profitFactor,
         telegramRealizedDelta: telegramRealizedDelta,
         terminalEquity: terminalEquity,
-        telegramEquity: telegramEquity
+        telegramEquity: telegramEquity,
+        cloudRealizedDelta: cloudRealizedDelta,
+        cloudLedgerStatus: cloudLedgerApi && typeof cloudLedgerApi.getStatus === 'function'
+          ? cloudLedgerApi.getStatus() : null
       };
     }
 
@@ -522,11 +636,25 @@
 
       const posBox = document.getElementById('openPositionsContainer');
       if (posBox) {
-        posBox.innerHTML = account.openPositions.length ? account.openPositions.map(function (p) {
+        const cloudStatus = account.cloudLedgerStatus || null;
+        const cloudStateLabel = !cloudStatus ? 'CLOUD LEDGER indisponível' :
+          (!cloudStatus.enabled ? 'CLOUD LEDGER desativado' :
+            (cloudStatus.connected ? 'CLOUD LEDGER conectado' :
+              (cloudStatus.syncing ? 'CLOUD LEDGER sincronizando' : 'CLOUD LEDGER aguardando conexão')));
+        const cloudTone = cloudStatus && cloudStatus.connected ? 'text-[#00ff88]' :
+          (cloudStatus && cloudStatus.error ? 'text-[#f97316]' : 'text-[#a1a1aa]');
+        const cloudBanner = '<div class="mb-2 rounded-xl border border-terminal-800 bg-terminal-950 px-3 py-2 text-[10px] flex flex-wrap items-center justify-between gap-2">' +
+          '<strong class="' + cloudTone + '">☁️ ' + cloudStateLabel + '</strong>' +
+          '<span class="text-[#8a8a95]">' + (cloudStatus ? cloudStatus.recordCount + ' trades · ' +
+            (cloudStatus.lastSyncAt ? new Date(cloudStatus.lastSyncAt).toLocaleTimeString('pt-BR') : 'sem sincronização') : 'configure o Firebase no Desk') +
+            (cloudStatus && cloudStatus.error ? ' · ' + escapePaperHtml(cloudStatus.error) : '') + '</span></div>';
+        posBox.innerHTML = cloudBanner + (account.openPositions.length ? account.openPositions.map(function (p) {
           const pnl = p.pnlReady ? ((p.pnlUsd >= 0 ? '+' : '-') + moneyPaper(Math.abs(p.pnlUsd))) : 'PnL indisponível';
           const roe = p.pnlReady && p.margin > 0 ? pctPaper((p.pnlUsd / p.margin) * 100) : '—';
           const closeButton = '<button type="button" data-paper-account-close="' + escapePaperHtml(p.id) +
-            '" data-paper-account-source="' + p.source + '" class="px-2.5 py-1 rounded-lg badge-bad text-[10px] font-bold">Fechar</button>';
+            '" data-paper-account-source="' + p.source + '" data-paper-account-ledger-source="' +
+            escapePaperHtml(p.ledgerSource || '') + '" class="px-2.5 py-1 rounded-lg badge-bad text-[10px] font-bold">' +
+            (p.source === 'PAPER_CLOUD' ? 'Solicitar fechamento' : 'Fechar') + '</button>';
           return '<div class="bg-terminal-950 border ' + (p.beLocked ? 'border-[#22c55e]/50' : 'border-terminal-800') +
             ' rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">' +
             '<div class="min-w-0"><div class="flex items-center gap-2 flex-wrap">' +
@@ -547,7 +675,7 @@
             '<div class="flex items-center gap-2 tabular-nums"><div class="text-right"><strong class="' +
               (p.pnlReady ? (0, __eqDeps.signedToneText)(p.pnlUsd, 80, 1, -1, -40) : 'text-[#8a8a95]') + '">' + pnl +
               '</strong><div class="text-[9px] text-[#8a8a95]">ROE ' + roe + '</div></div>' + closeButton + '</div></div>';
-        }).join('') : '<div class="text-xs text-[#8a8a95] bg-terminal-950 rounded-xl p-3 border border-terminal-800">Nenhuma posição aberta nos ledgers da conta.</div>';
+        }).join('') : '<div class="text-xs text-[#8a8a95] bg-terminal-950 rounded-xl p-3 border border-terminal-800">Nenhuma posição aberta nos ledgers da conta.</div>');
       }
 
       const closed = account.closedTrades;
@@ -625,6 +753,21 @@
         button.onclick = function () {
           const id = button.getAttribute('data-paper-account-close');
           const source = button.getAttribute('data-paper-account-source');
+          if (source === 'PAPER_CLOUD') {
+            const ledger = root.EncryptosPaperCloudLedger;
+            if (!ledger || typeof ledger.requestClose !== 'function') {
+              (0, __eqDeps.showToast)('Sincronização em nuvem indisponível neste dispositivo.', 'warn');
+              return;
+            }
+            ledger.requestClose(id).then(function (result) {
+              if (result && result.ok) {
+                (0, __eqDeps.showToast)('Pedido de fechamento enviado ao dispositivo que abriu a posição. Aguardando confirmação.', 'info');
+              } else {
+                (0, __eqDeps.showToast)('Não foi possível solicitar o fechamento: ' + (result && result.reason || 'erro desconhecido'), 'warn');
+              }
+            });
+            return;
+          }
           if (source === 'PAPER_RADAR') {
             const api = root.EncryptosPaperTelegram;
             const runtime = api && typeof api.getState === 'function' ? api.getState() : null;
@@ -686,6 +829,10 @@
 
     root.getUnifiedPaperAccountSnapshot = getUnifiedPaperAccountSnapshot;
     root.closeUnifiedPaperPosition = function (id, source) {
+      if (source === 'PAPER_CLOUD') {
+        const ledger = root.EncryptosPaperCloudLedger;
+        return ledger && typeof ledger.requestClose === 'function' ? ledger.requestClose(id) : null;
+      }
       if (source === 'PAPER_RADAR') {
         const api = root.EncryptosPaperTelegram;
         const runtime = api && typeof api.getState === 'function' ? api.getState() : null;
@@ -699,7 +846,7 @@
     };
 
     if (typeof root.addEventListener === 'function') {
-      ['eq5:paperbot-opened', 'eq5:paperbot-closed', 'eq5:paperbot-account-updated'].forEach(function (eventName) {
+      ['eq5:paperbot-opened', 'eq5:paperbot-closed', 'eq5:paperbot-account-updated', 'eq5:paper-cloud-updated'].forEach(function (eventName) {
         root.addEventListener(eventName, function () {
           if (__eqDeps.state.activeTab === 'risk') renderRiskAndPaperBot();
         });

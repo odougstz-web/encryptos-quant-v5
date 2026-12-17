@@ -107,7 +107,7 @@ window.executePaperTrade = function () {
       const via = document.getElementById('calcViaLabel').value || 'Ignição Pura';
 
       __eqDeps.state.openPositions.unshift({
-        id: 'PB-' + Date.now().toString().slice(-6),
+        id: 'PB_' + sym + '_' + Date.now(),
         source: 'PAPER_TERMINAL',
         symbol: sym,
         tf: String((__eqDeps.state.assetMap[sym] && __eqDeps.state.assetMap[sym].tf) || '—'),

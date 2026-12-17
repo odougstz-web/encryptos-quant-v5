@@ -39,6 +39,26 @@ test('local Paper Radar persists signal provenance and carries it into the close
   assert.ok(source.includes('Sinal ID:'), 'local Telegram notification should show its signal correlation ID');
 });
 
+test('Super Panel Paper orders preserve their signal identity, ensemble score and audit metrics at the root', () => {
+  const source = read('js/ui/super-ensemble-panel.js');
+  for (const token of [
+    "sourcePipeline: 'SUPER_PANEL_RADAR'",
+    "signalId: 'SP_' + auditedItem.symbol",
+    'signalScore:',
+    'signalScoreThreshold:',
+    'scoreRaw:',
+    'signalMetrics:',
+    "isRootEntry: String(auditedItem.chosenEngine?.shortName || '').toUpperCase() === 'E1'"
+  ]) assert.ok(source.includes(token), 'missing root Paper signal field: ' + token);
+});
+
+test('closed Paper export can recover ensemble score and metrics from the nested audit', () => {
+  const source = read('js/strategy/risk-guard.js');
+  assert.ok(source.includes('record.signalAudit && record.signalAudit.ensembleScore'));
+  assert.ok(source.includes('record.signalAudit.metrics'));
+  assert.ok(source.includes('record.signalStats || record.stats'));
+});
+
 test('Cloud Telegram worker records bounded candidate diagnostics and outcome correlations', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
   for (const token of [
