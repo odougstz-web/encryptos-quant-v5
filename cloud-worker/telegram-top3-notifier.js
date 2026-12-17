@@ -1940,7 +1940,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       })
     : { allowed: true, mode: 'OK', reason: 'ok' };
 
-  const isStretchedFromEma29 = Boolean(route.isStretchedFromEma29);
+  const isStretchedFromEma29 = side === 'LONG'
+    ? barInfo.distEma29Pct > cfg.maxDistEma29Pct
+    : barInfo.distEma29Pct < -cfg.maxDistEma29Pct;
 
   const trapPillarsApproved = Boolean(trapAudit ? trapAudit.approved : closedEngineConfirmed);
   const effectiveTriggerApproved = Boolean(route.approved && (
@@ -1988,6 +1990,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryGate.allowed) veto = reentryGate.reason;
+  else if (isStretchedFromEma29 && !route.isRootEntry) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
