@@ -741,7 +741,6 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
             <div><label class="c-lbl" for="cMinCorridor">R/R mínimo do corredor</label><input id="cMinCorridor" type="number" min="0.5" max="10" step="0.05" value="1.25" class="c-inp" /></div>
             <div><label class="c-lbl" for="cBeAtr">Multiplicador ATR do BE</label><input id="cBeAtr" type="number" min="0.5" max="2" step="0.05" value="0.95" class="c-inp" /></div>
             <div><label class="c-lbl" for="cMaxHold">Tempo máximo de posição (h)</label><input id="cMaxHold" type="number" min="24" max="168" step="1" value="72" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cBeReentry">Cooldown BE (min)</label><input id="cBeReentry" type="number" min="3" max="240" step="1" value="5" class="c-inp" /></div>
             <div><label class="c-lbl" for="cRiskBudget">Orçamento de risco (ROE%)</label><input id="cRiskBudget" type="number" min="6.5" max="16" step="0.5" value="11" class="c-inp" /></div>
             <div><label class="c-lbl" for="cCapitalUsd">Capital base Cloud (US$)</label><input id="cCapitalUsd" type="number" min="10" step="10" value="1000" class="c-inp" /></div>
             <label style="display:flex;align-items:center;gap:7px;"><input id="cEnableReversals" type="checkbox" checked /> Permitir reversões</label>
@@ -784,7 +783,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         <span class="cfg-card-title">Limites de acompanhamento</span>
         <div class="c-grid">
           <div><label class="c-lbl" for="cMaxO">Máximo de posições acompanhadas (0 = ilimitado no teste)</label><input id="cMaxO" type="number" min="0" max="50" step="1" value="0" class="c-inp" title="Modo de teste: 0 = ilimitado" /></div>
-          <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada (min)</label><input id="cBeCd" type="number" value="15" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada / BE (min)</label><input id="cBeCd" type="number" min="3" max="240" step="1" value="15" class="c-inp" /></div>
         </div>
       </div>
       <div class="cfg-card">
@@ -1686,7 +1685,6 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     $id('cMinCorridor').value=c.minCorridorRR||1.25;
     $id('cBeAtr').value=c.beAtrMult||0.95;
     $id('cMaxHold').value=c.maxHoldHours||72;
-    $id('cBeReentry').value=c.beReentryCooldownMin||5;
     $id('cRiskBudget').value=c.riskBudgetRoePct||11;
     $id('cCapitalUsd').value=c.capitalUsd||1000;
     $id('cEnableReversals').checked=c.enableReversals!==false;
@@ -1771,7 +1769,6 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         minCorridorRR:+$id('cMinCorridor').value||1.25,
         beAtrMult:+$id('cBeAtr').value||0.95,
         maxHoldHours:+$id('cMaxHold').value||72,
-        beReentryCooldownMin:+$id('cBeReentry').value||5,
         riskBudgetRoePct:+$id('cRiskBudget').value||11,
         capitalUsd:+$id('cCapitalUsd').value||1000,
         enableReversals:$id('cEnableReversals').checked,
@@ -1826,7 +1823,6 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.worker.minCorridorRR=+$id('cMinCorridor').value||1.25;
         rawControl.worker.beAtrMult=+$id('cBeAtr').value||0.95;
         rawControl.worker.maxHoldHours=+$id('cMaxHold').value||72;
-        rawControl.worker.beReentryCooldownMin=+$id('cBeReentry').value||5;
         rawControl.worker.riskBudgetRoePct=+$id('cRiskBudget').value||11;
         rawControl.worker.capitalUsd=+$id('cCapitalUsd').value||1000;
         rawControl.worker.enableReversals=$id('cEnableReversals').checked;
