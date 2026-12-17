@@ -551,6 +551,9 @@
 
       var hft = extractHftMetricsF1Copy(c);
       var accum = extractEassetsMtfAccumulation(c);
+      var panelRank = num(c.__panelRank, 99);
+      // Keep the same F1 Copy universe contract as Cloud: native Top 35 and >=753 trades/min.
+      if (panelRank > 35 || hft.trMin1 < 753) { falseMoveVetos++; return; }
 
       var chg1d = num(c['price_change:1D'] != null ? c['price_change:1D'] : c.price_change_24h, 0);
       var oiTr5Raw = (c['oi_trend:5m'] !== null && c['oi_trend:5m'] !== undefined) ? num(c['oi_trend:5m'], null) : num(c.oi_trend, null);
