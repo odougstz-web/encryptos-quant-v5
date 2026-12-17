@@ -146,6 +146,58 @@ test('ML never derives pre-entry features from post-entry outcomes for legacy Cl
   );
 });
 
+test('Cloud history training requires real entry metadata and complete measured outcomes', () => {
+  const base = {
+    id: 'TG-SUIUSDT-1000',
+    symbol: 'SUIUSDT',
+    entry: 2.1,
+    openedSec: 1000,
+    tf: '5m',
+    roePct: 42,
+    mfePct: 5.8,
+    maePct: 0.7,
+    netPct: 4.2,
+    vec16: Array.from({ length: 16 }, (_, index) => index / 16)
+  };
+
+  const resolved = trainer.resolveCloudHistoryTrainingInputs(base);
+  assert.ok(resolved);
+  assert.equal(resolved.entryPrice, 2.1);
+  assert.equal(resolved.openedSec, 1000);
+  assert.equal(resolved.timeframe, '5m');
+  assert.equal(resolved.mfePct, 5.8);
+  assert.equal(resolved.maePct, 0.7);
+  assert.equal(resolved.netPct, 4.2);
+
+  for (const patch of [
+    { entry: 0 },
+    { entry: undefined },
+    { openedSec: 0 },
+    { openedSec: undefined },
+    { tf: undefined, profileTimeframe: undefined },
+    { tf: '2m' },
+    { mfePct: undefined },
+    { maePct: undefined },
+    { netPct: undefined },
+    { roePct: undefined },
+    { vec16: undefined }
+  ]) {
+    assert.equal(
+      trainer.resolveCloudHistoryTrainingInputs({ ...base, ...patch }),
+      null,
+      'incomplete Cloud history must be rejected: ' + Object.keys(patch).join(',')
+    );
+  }
+});
+
+test('Cloud closed history persists the actual entry timeframe for ML provenance', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '../cloud-worker/telegram-top3-notifier.js'),
+    'utf8'
+  );
+  assert.ok(source.includes('tf: w.tf || w.profileTimeframe || null'));
+});
+
 test('Paper UI refuses to curate a zero-price forensic observation as GOLD', async () => {
   const { api, values, toasts } = buildUiHarness();
   assert.ok(api, 'Paper forensics API should boot without a DOM');
