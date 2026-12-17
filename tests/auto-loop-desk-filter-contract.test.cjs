@@ -77,7 +77,7 @@ test('Super Panel uses the shared technical pack for multi-timeframe LTB and Med
   assert.ok(source.includes('calcTechPack(c4h, \'4h\')'));
   assert.ok(source.includes('deskStrategyCfg.requireLtbBreak'));
   assert.ok(source.includes('deskStrategyCfg.requireMedian20'));
-  assert.ok(source.includes(\"sourcePipeline: 'SUPER_PANEL_RADAR'"));
+  assert.ok(source.includes("sourcePipeline: 'SUPER_PANEL_RADAR'"));
   assert.ok(source.includes('aboveMedian20: auditedItem.aboveMedian20 === true'));
 });
 
