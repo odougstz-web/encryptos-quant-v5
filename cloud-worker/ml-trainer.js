@@ -394,7 +394,8 @@ function isValidCuratedApproval(sample) {
   const status = String(sample.status || '').toUpperCase();
   const tf = String(sample.tf || '').toLowerCase();
   const entryPrice = Number(sample.entryPrice);
-  const timeRaw = isNumericValue(sample.timeSec) ? sample.timeSec : sample.savedAt;
+  // Only the original entry timestamp is valid; savedAt is a curation/persistence timestamp.
+  const timeRaw = sample.timeSec;
   const timeSec = Number(timeRaw);
   const mfe = Number(sample.mfePct);
   const mae = Number(sample.maePct);
@@ -421,10 +422,7 @@ function isIdDeleted(deletedMap, rawId) {
   if (!deletedMap || !rawId) return false;
   const s = String(rawId);
   const stripped = s.replace(/^TOP3_/, '');
-  return Boolean(deletedMap[s] || deletedMap[stripped] || deletedMap[`TOP3_${stripped}`]);
-}
-
-function buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
+  return Boolean(deletedMap[s] || deletedMap[stripfunction buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
   if (!v || typeof v !== 'object' || !v.symbol || !isValidVec16(v.vec16)) return null;
   const id = String(v.id || vaultKey || '');
   const tf = String(v.tf || '').toLowerCase();
@@ -432,21 +430,25 @@ function buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
   const entryPrice = Number(v.entryPrice);
   const mfe = Number(v.mfePct);
   const mae = Number(v.maePct);
-  const net = Number(v.netPct);
+  const realizedNet = Number(v.realizedNetPct);
+  const realizedTradeId = String(v.realizedTradeId || '').trim();
+  const resultProvenance = String(v.resultProvenance || '').toUpperCase();
 
-  // Vault rows must carry measured entry-time metadata and a measured final net result.
-  // savedAt is persistence time, not entry time; MFE is not a substitute for realized net.
+  // Forensic Pattern Vault rows are not executed trades: their netPct may be
+  // derived from MFE/MAE. Admit only an independently traceable realized ledger result.
   if (
     !id || isIdDeleted(deletedIds, id) ||
+    resultProvenance !== 'REALIZED_TRADE_LEDGER' || !realizedTradeId ||
     !VALID_SQL_TFS.has(tf) ||
     !Number.isFinite(candleTime) || candleTime <= 0 ||
     !Number.isFinite(entryPrice) || entryPrice <= 0 ||
     !isNumericValue(v.mfePct) || !Number.isFinite(mfe) || mfe < 0 ||
     !isNumericValue(v.maePct) || !Number.isFinite(mae) || mae < 0 ||
-    !isNumericValue(v.netPct) || !Number.isFinite(net)
+    !isNumericValue(v.realizedNetPct) || !Number.isFinite(realizedNet)
   ) return null;
 
-  const isTrap = v.outcome === 'LOSS' || v.kind === 'TRAP_STOP';
+  // Financial win/loss is determined by realized net, not a forensic label/type.
+  const isTrap = realizedNet <= 0;
   const isMega = !isTrap && (v.kind === 'MEGA_ROOT' || mfe >= 18);
   return {
     id,
@@ -457,11 +459,15 @@ function buildNeuralVaultTrainingRow(v, vaultKey, deletedIds = {}) {
     entry_price: entryPrice,
     mfe_pct: mfe,
     mae_pct: Math.abs(mae),
-    net_pct: net,
+    net_pct: realizedNet,
     y_win: isTrap ? 0 : 1,
     y_mega: isMega ? 1 : 0,
     label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
     sampleWeight: isTrap ? 2.0 : (v.isGold ? 2.0 : 1.4),
+    vec16: v.vec16
+  };
+}
+old ? 2.0 : 1.4),
     vec16: v.vec16
   };
 }
@@ -1057,13 +1063,13 @@ async function main() {
     realCloudSamples.push({
       id: String(ap.id),
       symbol: String(ap.symbol || '').toUpperCase(),
-      tf: VALID_SQL_TFS.has(String(ap.tf || '').toLowerCase()) ? String(ap.tf).toLowerCase() : '15m',
+      tf: String(ap.tf).toLowerCase(),
       bucket: ap.bucket || null,
-      candle_time: Number(ap.timeSec) || Math.floor((Number(ap.savedAt) || Date.now()) / 1000),
-      entry_price: Number(ap.entryPrice) > 0 ? Number(ap.entryPrice) : 1,
-      mfe_pct: Number(ap.mfePct) || 0,
-      mae_pct: Math.abs(Number(ap.maePct) || 0),
-      net_pct: Number(ap.netPct) || 0,
+      candle_time: Number(ap.timeSec),
+      entry_price: Number(ap.entryPrice),
+      mfe_pct: Number(ap.mfePct),
+      mae_pct: Math.abs(Number(ap.maePct)),
+      net_pct: Number(ap.netPct),
       y_win: isTrap ? 0 : 1,
       y_mega: isMega ? 1 : 0,
       label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'),
