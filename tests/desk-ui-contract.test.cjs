@@ -232,3 +232,12 @@ test('Desk publishes a revision marker and displays per-consumer receipts withou
   assert.match(html, /function renderConfigSyncStatus\(\)/);
   assert.match(html, /não consome telegram_cloud_config/);
 });
+
+\ntest('Desk exposes and persists shared directional caps', () => {
+  assert.match(html, /id="cMaxLong"/);
+  assert.match(html, /id="cMaxShort"/);
+  assert.match(html, /maxOpenLong:\$id\('cUnlimitedPaperEntries'\)\.checked\?0:Math\.max/);
+  assert.match(html, /maxOpenShort:\$id\('cUnlimitedPaperEntries'\)\.checked\?0:Math\.max/);
+  assert.match(html, /rawControl\.risk\.maxOpenLong=/);
+  assert.match(html, /rawControl\.risk\.maxOpenShort=/);
+});
