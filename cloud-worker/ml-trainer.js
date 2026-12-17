@@ -670,7 +670,11 @@ function buildBalancedCompactSlice(sortedDataset, cap = 700) {
   const targetPos = Math.min(pos.length, Math.max(0, cap - targetNeg));
   return [...neg.slice(-targetNeg), ...pos.slice(-targetPos)]
     .sort((a, b) => a.candle_time - b.candle_time)
-    .map(sanitizeSqlSampleRow);
+    .map((s) => ({
+      ...sanitizeSqlSampleRow(s),
+      bucket: s.strategyKey || s.bucket || null,
+      strategyKey: MEGA_BRAIN.normalizeStrategyKey(s.strategyKey || s.bucket)
+    }));
 }
 
 function splitDatasetWithTemporalEmbargo(dataset) {
@@ -1115,6 +1119,7 @@ async function main() {
     : (agentObservationsRaw && typeof agentObservationsRaw === 'object' ? Object.values(agentObservationsRaw) : []);
   const agentCandidates = [
     ...rawAgentObservations,
+    ...approvedEntries.filter((ap) => ap && (ap.agents || ap.agentVotes)),
     ...(Array.isArray(tgState?.history) ? tgState.history.filter((h) => h && (h.agents || h.agentVotes)) : [])
   ];
 
