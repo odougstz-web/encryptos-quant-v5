@@ -11,6 +11,7 @@ const read = (file) => fs.readFileSync(path.join(rootDir, file), 'utf8');
 
 function buildUnifiedAccount() {
   const closedByRadar = [];
+  const cloudClosedTrades = [];
   const eventHandlers = {};
   const paperRadar = {
     initialEquity: 1000,
@@ -92,6 +93,7 @@ function buildUnifiedAccount() {
   const sandbox = {
     EncryptosParts: {},
     EncryptosPaperTelegram: paperRadarApi,
+    EncryptosBacktestTelegramPaper: { getCloudClosedTrades: () => cloudClosedTrades.slice() },
     addEventListener(name, callback) { eventHandlers[name] = callback; },
     document: { getElementById() { return null; }, querySelectorAll() { return []; } },
     console
@@ -166,7 +168,7 @@ function buildUnifiedAccount() {
     checkRiskGuards: () => ({ ok: true, reason: 'LIBERADO' })
   };
   const api = sandbox.EncryptosParts.terminalRisk(deps);
-  return { sandbox, api, deps, state, paperRadar, closedByRadar, eventHandlers };
+  return { sandbox, api, deps, state, paperRadar, cloudClosedTrades, closedByRadar, eventHandlers };
 }
 
 test('Radar Paper Bot and Terminal share one account snapshot without copying positions across ledgers', () => {
@@ -292,4 +294,112 @@ test('Paper Terminal sizing returns finite effective leverage to its persisted p
   assert.ok(source.includes('rr1, rr2, effLev }'));
   assert.ok(source.includes('leverage: calc.effLev'));
   assert.ok(source.includes('marginUsd: calc.notional / Math.max(1, calc.effLev)'));
+});
+
+
+test('Cloud Worker history joins the consolidated journal with strategy and forensic fields without inventing USD PnL', () => {
+  const { api, cloudClosedTrades } = buildUnifiedAccount();
+  cloudClosedTrades.push({
+    id: 'TG-SUIUSDT-1799999000',
+    symbol: 'SUIUSDT',
+    side: 'LONG',
+    tf: '5m',
+    strategyKey: 'E2_RELOAD',
+    strategyBucket: 'E2_PULLBACK',
+    subBotId: 'G4',
+    trapType: 'NONE',
+    sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
+    signalId: 'TG_SIG_42_SUIUSDT',
+    signalCycle: 42,
+    signalScore: 91,
+    signalScoreThreshold: 70,
+    signalMlProb: 78,
+    signalStats: { totalExec: 35, winRate: 64, oosNetPct: 3.2 },
+    signalMetrics: { oiEff: 6.4, lsr5: 1.08, tpsRatio: 2.1, atrPct: 1.4, rsi5: 54 },
+    signalAudit: { phase: 'F4', reason: 'Pullback confirmado' },
+    entry: 2.1,
+    exit: 2.2,
+    initialStop: 2.04,
+    finalStop: 2.12,
+    liq1: 2.16,
+    liq2: 2.24,
+    target: 2.3,
+    leverage: 10,
+    roePct: 42,
+    netPct: 4.2,
+    mfePct: 5.8,
+    maePct: 0.7,
+    mlOutcome: 'WIN',
+    reason: 'STOP ESTRUTURAL / LUCRO PROTEGIDO',
+    openedSec: 1799998000,
+    closedSec: 1799999000,
+    closedAt: 1799999000000,
+    vec8: [1, 2, 3, 4, 5, 6, 7, 8],
+    vec16: Array.from({ length: 16 }, (_, i) => i / 16)
+  });
+
+  const account = api.getUnifiedPaperAccountSnapshot();
+  const cloud = account.closedTrades.find((trade) => trade.id === 'TG-SUIUSDT-1799999000');
+
+  assert.equal(account.closedCount, 3);
+  assert.ok(cloud, 'Cloud Worker close must appear in the unified account');
+  assert.equal(cloud.source, 'PAPER_CLOUD');
+  assert.equal(cloud.sourceLabel, 'Nuvem 24/7 · Cloud Worker');
+  assert.equal(cloud.sourcePipeline, 'CLOUD_TELEGRAM_WORKER');
+  assert.equal(cloud.strategyKey, 'E2');
+  assert.equal(cloud.strategyBucket, 'E2_PULLBACK');
+  assert.equal(cloud.subBotId, 'G4');
+  assert.equal(cloud.signalId, 'TG_SIG_42_SUIUSDT');
+  assert.equal(cloud.signalScore, 91);
+  assert.equal(cloud.signalMlProb, 78);
+  assert.equal(cloud.initialStop, 2.04);
+  assert.equal(cloud.finalStop, 2.12);
+  assert.equal(cloud.mfePct, 5.8);
+  assert.equal(cloud.maePct, 0.7);
+  assert.equal(cloud.netUsd, null, 'Cloud ROE must not be converted into invented USD PnL');
+  assert.equal(cloud.vec8.length, 8);
+  assert.equal(cloud.vec16.length, 16);
+  assert.ok(Math.abs(account.winRate - (2 / 3) * 100) < 0.001, 'win rate includes Cloud ROE-only outcomes');
+  assert.ok(Math.abs(account.netClosedUsd - 24.43) < 0.000001, 'USD PnL remains limited to ledgers with recorded USD values');
+  assert.ok(Math.abs(account.profitFactor - (29.43 / 5)) < 0.000001, 'USD profit factor is not mixed with ROE-only Cloud records');
+});
+
+test('journal UI offers source, E1/E2/E3, side, result and quantity filters', () => {
+  const source = read('js/strategy/risk-guard.js');
+  for (const id of [
+    'eq-paper-journal-filter',
+    'eq-paper-journal-strategy',
+    'eq-paper-journal-side',
+    'eq-paper-journal-outcome',
+    'eq-paper-journal-size'
+  ]) assert.ok(source.includes(id), 'Missing journal control ' + id);
+  for (const value of ['PAPER_CLOUD', 'strategyKey', 'PAPER_RADAR', 'PAPER_TERMINAL']) {
+    assert.ok(source.includes(value), 'Missing journal source/strategy support ' + value);
+  }
+  assert.ok(source.includes('Todas (') || source.includes('Todas as origens'));
+  assert.ok(source.includes('Todas as origens'));
+  assert.ok(source.includes('Todas'));
+});
+
+test('Cloud history sync wakes the account diary and exposes remote Worker health', () => {
+  const source = read('js/ui/backtest-telegram-paper.js');
+  assert.ok(source.includes('getCloudClosedTrades: function'));
+  assert.ok(source.includes("fbReq('desk_live_radar', 'GET')"));
+  assert.ok(source.includes('STATE.cloudRadar = res[5]'));
+  assert.ok(source.includes('eq5:cloud-paper-history-updated'));
+  assert.ok(source.includes('WORKER ONLINE'));
+  assert.ok(source.includes('simulador desta sessão do navegador'));
+});
+
+test('server-side strategy loop remains independent of the browser and chained by Actions', () => {
+  const worker = read('cloud-worker/telegram-top3-notifier.js');
+  const workflow = read('.github/workflows/cloud-collector.yml');
+  const watchdog = read('.github/workflows/cloud-24x7-watchdog.yml');
+  assert.ok(worker.includes('async function main()'));
+  assert.ok(worker.includes('while (Date.now() < deadline)'));
+  assert.ok(worker.includes('await runCloudAlertCycle()'));
+  assert.ok(workflow.includes('Auto-chain next collector turn with repository token'));
+  assert.ok(workflow.includes('/actions/workflows/cloud-collector.yml/dispatches'));
+  assert.ok(watchdog.includes("cron: '7,22,37,52 * * * *'"));
+  assert.ok(watchdog.includes('cloud-worker/actions-24x7-watchdog.js'));
 });
