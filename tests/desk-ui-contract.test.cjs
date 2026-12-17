@@ -99,17 +99,14 @@ test('Desk exposes shared MTF layers and operational risk controls', () => {
   assert.match(html, /EncryptosEngineControl\.applyRemote\(confirmed\)/);
 });
 
-test('shared controls are consumed by Paper Bot, Auto-Loop, Super Panel and Cloud Worker', () => {
+test('shared controls are consumed by Paper Bot, Super Panel and Cloud Worker', () => {
   const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
-  const loop = fs.readFileSync(path.join(__dirname, '..', 'js/strategy/auto-scanner-loop.js'), 'utf8');
   const panel = fs.readFileSync(path.join(__dirname, '..', 'js/ui/super-ensemble-panel.js'), 'utf8');
   const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
 
   assert.match(paper, /refreshOperationalConfig/);
   assert.match(paper, /engineControlSnapshot/);
   assert.match(paper, /stopModeApplied/);
-  assert.match(loop, /EncryptosEngineControl\.resolveTimeframes/);
-  assert.match(loop, /risk\.riskPerTradePct/);
   assert.match(panel, /controlApi\.resolveTimeframes\(tfOverride \|\| state\.tf/);
   assert.match(panel, /macroPrimary/);
   assert.match(panel, /riskCfg\.riskPerTradePct/);
@@ -197,4 +194,22 @@ test('inline JavaScript parses without syntax errors', () => {
     index = closing + '</script>'.length;
   }
   assert.ok(checked > 0, 'No inline JavaScript was syntax-checked');
+});
+
+
+test('Desk exposes and saves Cloud Worker settings through the shared Firebase contract', () => {
+  const ids = ['cEngineCandles','cEngineCandidates','cMinStop','cMinCorridor','cBeAtr','cMaxHold','cRiskBudget','cCapitalUsd','cEnableReversals','cUseLiquidity','cEnableMl','cOnlyAlpha','cAutoTighten'];
+  for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing Cloud Worker control: ' + id);
+  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  assert.match(saveFn, /rawControl\.worker\.engineCandlesLimit/);
+  assert.match(saveFn, /rawControl\.worker\.engineMaxCandidates/);
+  assert.match(saveFn, /rawControl\.worker\.enableReversals/);
+  assert.match(saveFn, /rawControl\.worker\.useLiquidityFilter/);
+  assert.match(saveFn, /rawControl\.worker\.onlyBinanceAlpha/);
+  assert.match(saveFn, /fbPatchChecked\('telegram_cloud_config',writeCfg\)/);
+});
+
+test('the main terminal no longer loads the independent Auto Scanner Loop', () => {
+  assert.doesNotMatch(html, /auto-scanner-loop\.js/);
+  assert.doesNotMatch(html, /RADAR AUTOMÁTICO EM LOOP/);
 });

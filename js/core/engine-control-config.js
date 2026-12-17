@@ -57,7 +57,24 @@
       minTakerRatio: 1.15,
       minBacktestTrades: 20,
       mlMinProb: 46,
-      requireOosPositive: true
+      requireOosPositive: true,
+      requireLtbBreak: false,
+      requireMedian20: false
+    },
+    worker: {
+      engineCandlesLimit: 360,
+      engineMaxCandidates: 14,
+      enableReversals: true,
+      useLiquidityFilter: true,
+      minCorridorRR: 1.25,
+      beAtrMult: 0.95,
+      maxHoldHours: 72,
+      beReentryCooldownMin: 5,
+      riskBudgetRoePct: 11,
+      capitalUsd: 1000,
+      enableMl: true,
+      onlyBinanceAlpha: false,
+      autoTightenVacuum: true
     }
   };
 
@@ -141,6 +158,21 @@
     c.strategy.minBacktestTrades = Math.round(numberIn(c.strategy.minBacktestTrades, 20, 1, 500));
     c.strategy.mlMinProb = numberIn(c.strategy.mlMinProb, 46, 0, 100);
     c.strategy.requireOosPositive = c.strategy.requireOosPositive !== false;
+    c.strategy.requireLtbBreak = c.strategy.requireLtbBreak === true;
+    c.strategy.requireMedian20 = c.strategy.requireMedian20 === true;
+    c.worker.engineCandlesLimit = Math.round(numberIn(c.worker.engineCandlesLimit, 360, 120, 500));
+    c.worker.engineMaxCandidates = Math.round(numberIn(c.worker.engineMaxCandidates, 14, 8, 20));
+    c.worker.enableReversals = c.worker.enableReversals !== false;
+    c.worker.useLiquidityFilter = c.worker.useLiquidityFilter !== false;
+    c.worker.minCorridorRR = numberIn(c.worker.minCorridorRR, 1.25, 0.5, 10);
+    c.worker.beAtrMult = numberIn(c.worker.beAtrMult, 0.95, 0.5, 2);
+    c.worker.maxHoldHours = numberIn(c.worker.maxHoldHours, 72, 24, 168);
+    c.worker.beReentryCooldownMin = numberIn(c.worker.beReentryCooldownMin, 5, 3, 240);
+    c.worker.riskBudgetRoePct = numberIn(c.worker.riskBudgetRoePct, 11, 6.5, 16);
+    c.worker.capitalUsd = numberIn(c.worker.capitalUsd, 1000, 10, 10000000);
+    c.worker.enableMl = c.worker.enableMl !== false;
+    c.worker.onlyBinanceAlpha = c.worker.onlyBinanceAlpha === true;
+    c.worker.autoTightenVacuum = c.worker.autoTightenVacuum !== false;
     return c;
   }
 
@@ -186,7 +218,24 @@
       minTakerRatio: source.minTakerRatio,
       minBacktestTrades: source.minBacktestTrades,
       mlMinProb: source.mlMinProb,
-      requireOosPositive: source.requireOosPositive
+      requireOosPositive: source.requireOosPositive,
+      requireLtbBreak: source.requireLtbBreak,
+      requireMedian20: source.requireMedian20
+    });
+    patch.worker = merge(patch.worker || {}, {
+      engineCandlesLimit: source.engineCandlesLimit,
+      engineMaxCandidates: source.engineMaxCandidates,
+      enableReversals: source.enableReversals,
+      useLiquidityFilter: source.useLiquidityFilter,
+      minCorridorRR: source.minCorridorRR,
+      beAtrMult: source.beAtrMult,
+      maxHoldHours: source.maxHoldHours,
+      beReentryCooldownMin: source.beReentryCooldownMin,
+      riskBudgetRoePct: source.riskBudgetRoePct,
+      capitalUsd: source.capitalUsd,
+      enableMl: source.mlEnabled,
+      onlyBinanceAlpha: source.onlyBinanceAlpha,
+      autoTightenVacuum: source.autoTightenVacuum
     });
     return normalize(patch);
   }
@@ -227,7 +276,22 @@
       minTakerRatio: c.strategy.minTakerRatio,
       minBacktestTrades: c.strategy.minBacktestTrades,
       mlMinProb: c.strategy.mlMinProb,
-      requireOosPositive: c.strategy.requireOosPositive
+      requireOosPositive: c.strategy.requireOosPositive,
+      requireLtbBreak: c.strategy.requireLtbBreak,
+      requireMedian20: c.strategy.requireMedian20,
+      engineCandlesLimit: c.worker.engineCandlesLimit,
+      engineMaxCandidates: c.worker.engineMaxCandidates,
+      enableReversals: c.worker.enableReversals,
+      useLiquidityFilter: c.worker.useLiquidityFilter,
+      minCorridorRR: c.worker.minCorridorRR,
+      beAtrMult: c.worker.beAtrMult,
+      maxHoldHours: c.worker.maxHoldHours,
+      beReentryCooldownMin: c.worker.beReentryCooldownMin,
+      riskBudgetRoePct: c.worker.riskBudgetRoePct,
+      capitalUsd: c.worker.capitalUsd,
+      mlEnabled: c.worker.enableMl,
+      onlyBinanceAlpha: c.worker.onlyBinanceAlpha,
+      autoTightenVacuum: c.worker.autoTightenVacuum
     };
   }
 

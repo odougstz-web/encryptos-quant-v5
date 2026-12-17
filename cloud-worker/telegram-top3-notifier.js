@@ -1,6 +1,6 @@
 /**
- * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — ROTEADOR DE 3 ESTRATÉGIAS (E1/E2/E3) & RADAR RAIZ v4.7.0
- * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.7.0)
+ * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — ROTEADOR E1/E2/E3 · F1 COPY TOP 35 v4.8.0
+ * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.8.0)
  * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • Sincronizado c/ ML 16D Multi-Estratégia v2.2.0
  *
  * O que mudou na v4.7.0:
@@ -11,9 +11,7 @@
  *       (bloqueia pump & dump onde OI desaba no recuo);
  *     - E3 (2ª Pernada / Nova Caixa): caça líderes do dia pós-1º tiro que esfriaram RSI e montam
  *       nova caixa R3–R5 rompendo teto (molde INITUSDT).
- *  2. RADAR DIRETO BINANCE FUTURES FORA DO TOP 35 (Cura da cegueira de raiz):
- *     - Consulta fapi/v1/ticker/24hr a cada 90s buscando alts líquidas (>= $8M) ainda na base (-6% a +14% 24h)
- *       que não entraram no Top 35 de trades/min do eAssets, injetando até 6 raízes E1 por ciclo.
+ *  2. UNIVERSO ÚNICO F1 COPY: somente o Top 35 nativo do eAssets, com >=753 trades/min em E1, E2 e E3.
  *  3. CÉREBRO ML ESPECIALISTA POR ESTRATÉGIA (modelsByStrategy[E1 | E2 | E3]):
  *     - Usa os pesos próprios de E1, E2 ou E3 do ml-trainer.js v2.2.0 para não punir Springs de fundo.
  *  4. PRESERVA 100% DA v4.6.0: Sub-bots G1–G8, Escudo G5 contra BTC Reset, Trava 0x0 1m, Alavancagem
@@ -80,7 +78,6 @@ const ENV_DEFAULTS = {
   onlyAltsRoot: true,
   onlyBinanceAlpha: String(process.env.TG_ONLY_ALPHA || 'false').toLowerCase() === 'true',
   adaptiveLeverageEnabled: String(process.env.TG_ADAPTIVE_LEV || 'true').toLowerCase() !== 'false',
-  enableExternalRootScanner: String(process.env.TG_EXT_ROOT_SCAN || 'true').toLowerCase() !== 'false',
   riskBudgetRoePct: Number(process.env.TG_RISK_BUDGET_ROE_PCT || 11.0),
   preferredLens: 'multi_strategy_e123',
   maxDistEma29Pct: Number(process.env.TG_MAX_DIST_EMA29_PCT || 4.2),
@@ -181,7 +178,6 @@ let CACHED_ENGINE = null;
 let CACHED_ENGINE_INFO = { loaded: false, version: 'N/A', files: [], modules: [] };
 let CACHED_BRAIN_16D = { ts: 0, payload: null };
 let CACHED_C3_CLOUD = { ts: 0, set: new Set() };
-let CACHED_FUTURES_TICKERS = { ts: 0, rows: [] };
 
 const ALPHA_REGISTRY = {
   loaded: false, loading: false, ts: 0, source: 'init',
@@ -289,7 +285,6 @@ function mergeRuntimeConfig(cloudCfg) {
     if (cloudCfg.manualCommand && typeof cloudCfg.manualCommand === 'object') m.manualCommand = cloudCfg.manualCommand;
     if (typeof cloudCfg.onlyBinanceAlpha === 'boolean') m.onlyBinanceAlpha = cloudCfg.onlyBinanceAlpha;
     if (typeof cloudCfg.adaptiveLeverageEnabled === 'boolean') m.adaptiveLeverageEnabled = cloudCfg.adaptiveLeverageEnabled;
-    if (typeof cloudCfg.enableExternalRootScanner === 'boolean') m.enableExternalRootScanner = cloudCfg.enableExternalRootScanner;
   }
 
   // Fail closed: without an explicit Desk operational flag, the worker must not open new entries.
@@ -317,7 +312,7 @@ function mergeRuntimeConfig(cloudCfg) {
   m.onlyAltsRoot = m.onlyAltsRoot !== false;
   m.onlyBinanceAlpha = Boolean(m.onlyBinanceAlpha);
   m.adaptiveLeverageEnabled = m.adaptiveLeverageEnabled !== false;
-  m.enableExternalRootScanner = m.enableExternalRootScanner !== false;
+  m.enableExternalRootScanner = false;
   m.riskBudgetRoePct = clamp(Number(m.riskBudgetRoePct) || 11.0, 6.5, 16.0);
   m.maxDistEma29Pct = clamp(m.maxDistEma29Pct, 1.2, 14.0);
 
@@ -492,76 +487,6 @@ function classifyBinanceAlphaCoin(sym, oiUsd = 0, coinObj = null) {
  * Scanner direto na Binance Futures para enxergar raízes E1 (molde VTHO, DODOX, LUMIA)
  * antes de terem giro suficiente para entrar no Top 35 de Trades/m do eAssets.
  */
-async function fetchExternalFuturesRootCandidates(existingSymsSet, watchingMap, cfg) {
-  if (!cfg.enableExternalRootScanner || typeof fetch !== 'function') return [];
-  const now = Date.now();
-  if (now - CACHED_FUTURES_TICKERS.ts >= 90000 || !CACHED_FUTURES_TICKERS.rows.length) {
-    try {
-      const r = await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr', { signal: AbortSignal.timeout(5500) });
-      if (r.ok) {
-        const arr = await r.json();
-        if (Array.isArray(arr) && arr.length) {
-          CACHED_FUTURES_TICKERS = { ts: now, rows: arr };
-        }
-      }
-    } catch (_) {}
-  }
-
-  const rows = CACHED_FUTURES_TICKERS.rows || [];
-  if (!rows.length) return [];
-
-  const picked = [];
-  for (const t of rows) {
-    const sym = String(t?.symbol || '').toUpperCase();
-    if (!sym.endsWith('USDT') || NO_SURF_SYMBOLS.has(sym) || existingSymsSet.has(sym) || watchingMap?.[sym]) continue;
-    const base = cleanBaseToken(sym);
-    if (LEGACY_MAJOR_BASES.has(base)) continue;
-
-    const px = Number(t.lastPrice) || 0;
-    const qVol = Number(t.quoteVolume) || 0;
-    const chg24h = Number(t.priceChangePercent) || 0;
-    const high24 = Number(t.highPrice) || px;
-    const low24 = Number(t.lowPrice) || px;
-    if (px <= 0 || qVol < 8e6 || qVol > 450e6) continue;
-
-    // Queremos moedas AINDA NA BASE (-6% a +14% 24h) com espaço livre para o topo de 24h!
-    if (chg24h < -6.0 || chg24h > 14.0) continue;
-    const roomToHighPct = px > 0 ? ((high24 - px) / px) * 100 : 0;
-    const distFromLowPct = low24 > 0 ? ((px - low24) / low24) * 100 : 0;
-    if (roomToHighPct < 3.5 || distFromLowPct > 11.0) continue;
-
-    const alphaInfo = classifyBinanceAlphaCoin(sym, 0, null);
-    if (cfg.onlyBinanceAlpha && !alphaInfo.isAlpha) continue;
-
-    // Prioriza ativos comprimidos perto do fundo de 24h ou virando positivo (+1% a +9% 24h)
-    const rootRadarScore = Math.round(
-      54 +
-      (chg24h >= 0.5 && chg24h <= 9.5 ? 14 : 6) +
-      Math.min(12, roomToHighPct * 0.8) +
-      (alphaInfo.isAlpha ? 8 : 0) +
-      Math.min(8, qVol / 15e6)
-    );
-
-    picked.push({
-      sym,
-      preferredSide: 'LONG',
-      forcedBucket: 'E1',
-      rank: rootRadarScore,
-      syntheticCoin: {
-        price: px,
-        'price:1m': px,
-        'price_change:1D': chg24h,
-        'trades_minute:1m': Math.round((Number(t.count) || 0) / 1440),
-        __externalRootScanner: true,
-        __panelRank: 55
-      }
-    });
-  }
-
-  picked.sort((a, b) => b.rank - a.rank);
-  return picked.slice(0, 6);
-}
-
 function createInlineFallbackEngine() {
   return {
     VERSION: '5.0.0-cloud-resilient',
@@ -812,7 +737,7 @@ function extractMtfAccumulation(coinObj) {
 /* =========================================================================
  * 4. TRIAGEM & ROTEADOR INICIAL (TOP 35 eASSETS + RADAR RAIZ BINANCE FUTURES)
  * ========================================================================= */
-function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null, externalRoots = []) {
+function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
   const top3Set = new Set(
     (Array.isArray(top3Now) ? top3Now : [])
       .map((x) => String(x?.s || '').toUpperCase())
@@ -838,6 +763,11 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     }
 
     const hft = getEffectiveHftMetrics(c);
+    const panelRank = Number(c.__panelRank || 99);
+    if (panelRank > 35 || hft.trMin1 < 753) {
+      skippedDiagnostics.push({ symbol: sym, stage: 'UNIVERSE_GATE', verdict: 'SKIPPED', reason: `fora_F1_Copy_Top35_ou_753_trades_min(rank_${panelRank},${hft.trMin1}/m)` });
+      continue;
+    }
     const oiEff = getEffectiveOiTrend(c);
     const oiTr4h = numScalar(c['oi_trend:4h'], 0) || 0;
     const lsr5 = numScalar(c['lsr:5m'], 1.35) || 1.35;
@@ -922,7 +852,6 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       continue;
     }
 
-    const panelRank = Number(c.__panelRank || 50);
     const nativeBonus = panelRank <= 15 ? Math.max(2, 16 - panelRank) : 0;
     const inC3 = Boolean(c3Set && c3Set.has(sym));
     rank += nativeBonus + (alphaInfo.isAlpha ? 9 : 0) + (inC3 ? 8 : 0) + (top3Set.has(sym) ? 8 : 0) + (hasSecondChance ? 20 : 0);
@@ -932,9 +861,8 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
 
   pool.sort((a, b) => b.rank - a.rank);
 
-  // Reserva até 4 vagas dedicadas para raízes E1 vindas do Scanner Binance Futures (fora do Top 35)
-  const extPool = Array.isArray(externalRoots) && cfg.sideMode !== 'SHORT_ONLY' ? externalRoots.slice(0, 4) : [];
-  const eassetsCap = Math.max(4, cfg.engineMaxCandidates - extPool.length);
+  // Only candidates from the eAssets Top 35 may enter the strategy router.
+  const eassetsCap = Math.max(4, cfg.engineMaxCandidates);
   const chosenEassets = pool.slice(0, eassetsCap);
   const cutByCap = pool.slice(eassetsCap, eassetsCap + 8);
   for (const cut of cutByCap) {
@@ -946,18 +874,18 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     });
   }
 
-  const combined = [...chosenEassets, ...extPool];
+  const combined = chosenEassets;
   return {
     symbols: combined.map((x) => x.sym),
     preferredSideBySym: Object.fromEntries(combined.map((x) => [x.sym, x.preferredSide])),
     forcedBucketBySym: Object.fromEntries(combined.filter((x) => x.forcedBucket).map((x) => [x.sym, x.forcedBucket])),
-    syntheticCoinsBySym: Object.fromEntries(extPool.map((x) => [x.sym, x.syntheticCoin])),
+    syntheticCoinsBySym: {},
     skippedDiagnostics
   };
 }
 
 function selectAltRootShortlist(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set = null) {
-  return selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set, []).symbols;
+  return selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watchingMap, cfg, secondChanceMap, c3Set).symbols;
 }
 
 /* =========================================================================
@@ -1208,7 +1136,7 @@ function classifyAndRouteStrategy({
     ? (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close > barInfo.boxHigh12)
     : (Math.max(accum.r15 || 0, accum.r1h || 0) >= 3 && barInfo.closedBar.close < barInfo.boxLow12);
 
-  const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 750;
+  const f1CopyEligible = Number(panelRank || 99) <= 35 && Number(hft?.trMin1 || 0) >= 753;
   const lsrOk = Boolean(lsrAvailable) && (isLong ? Number(lsr5) <= 2.15 : Number(lsr5) >= 1.85);
   const fundingAvailable = fundingRate !== null && fundingRate !== undefined && Number.isFinite(Number(fundingRate));
   const fundingOk = fundingAvailable && (isLong ? Number(fundingRate) < 0.00045 : Number(fundingRate) > -0.00045);
@@ -1245,6 +1173,8 @@ function classifyAndRouteStrategy({
   let isRootEntry = false;
 
   if (strategyKey === 'E1') {
+    if (!f1CopyEligible) routeVeto = 'E1_fora_F1_Copy_top35_ou_753_trades_min';
+    else {
     const nearBase = distBaseAtr <= 1.15 && (
       (isLong ? boxPosFrac <= 0.35 : boxPosFrac >= 0.65) ||
       (boxBreakDetected && boxPosFrac <= 1.20 && boxPosFrac >= 0)
@@ -1261,13 +1191,14 @@ function classifyAndRouteStrategy({
       approved = true;
       triggerDetail = 'E1 RAIZ · Macro ' + accum.label + ' · Base ' + distBaseAtr + ' ATR · 5 pilares';
     }
+    }
   } else if (strategyKey === 'E2') {
     const rsiOk = isLong ? (rsi5 >= 42 && rsi5 <= 62) : (rsi5 >= 38 && rsi5 <= 58);
     const oiContinuation = isLong
       ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 15)
       : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -15);
     const takerResumed = isLong ? barInfo.closedBarTakerLong >= 1.05 : barInfo.closedBarTakerShort >= 1.05;
-    if (!f1CopyEligible) routeVeto = 'E2_fora_F1_Copy_top35_ou_750_trades_min';
+    if (!f1CopyEligible) routeVeto = 'E2_fora_F1_Copy_top35_ou_753_trades_min';
     else if (!macroOk) routeVeto = 'E2_sem_permissao_macro_1H_4H_1D';
     else if (!trendAligned || !touchingEma21Pullback) routeVeto = 'E2_sem_pullback_limpo_EMA21';
     else if (!rsiOk) routeVeto = 'E2_RSI_fora_42_62';
@@ -1284,8 +1215,8 @@ function classifyAndRouteStrategy({
       ? (Number(oi5m) >= 5.5 && Number(oiTr4h) >= 25)
       : (Number(oi5m) <= -5.5 && Number(oiTr4h) <= -25);
     const freshBreak = boxBreakDetected || isFreshLtb;
-    const hftConfirmed = Number(hft?.tpsRatio || 0) >= 1.20 || Number(hft?.trMin1 || 0) >= 750;
-    if (!f1CopyEligible) routeVeto = 'E3_fora_F1_Copy_top35_ou_750_trades_min';
+    const hftConfirmed = Number(hft?.tpsRatio || 0) >= 1.20 || Number(hft?.trMin1 || 0) >= 753;
+    if (!f1CopyEligible) routeVeto = 'E3_fora_F1_Copy_top35_ou_753_trades_min';
     else if (!macroOk || range15h < 3 || range15h > 5) routeVeto = 'E3_sem_nova_caixa_R3_R5_15m_1h';
     else if (!higherLowStruct) routeVeto = 'E3_sem_fundo_mais_alto_confirmado';
     else if (!freshBreak) routeVeto = 'E3_aguardando_LTB_ou_rompimento_da_nova_caixa';
@@ -2664,9 +2595,9 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
   tgState.btcRegime = btcRegime;
 
-  const externalRoots = await fetchExternalFuturesRootCandidates(new Set(Object.keys(stdCoins)), tgState.watching, cfg);
+  // Strict universe: only the eAssets standardized Top 35.
   const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set, externalRoots
+    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set
   );
   const candidates = shortlistPack.symbols;
 
@@ -2972,7 +2903,6 @@ async function runCloudAlertCycle() {
     paused: cfg.paused,
     operationalStateKnown: cfg.operationalStateKnown,
     candidatesCount: candidates.length,
-    externalRootsCount: externalRoots.length,
     watchingCount: Object.keys(tgState.watching).length,
     signalsSent
   };
@@ -3014,7 +2944,6 @@ module.exports = {
   selectAltRootShortlist,
   selectBidirectionalShortlistWithDiagnostics,
   classifyAndRouteStrategy,
-  fetchExternalFuturesRootCandidates,
   getEffectiveOiTrend,
   getEffectiveHftMetrics,
   calcClosedBarAnalytics,

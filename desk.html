@@ -701,7 +701,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     </section>
 
     <section class="cfg-pane" data-cfg-pane="risco">
-      <div class="cfg-pane-intro">Parâmetros operacionais compartilhados com Paper Bot, Super Painel, Auto-Loop e Cloud Worker. As alterações se aplicam a novas entradas após a confirmação no Firebase; posições abertas preservam seu plano original.</div>
+      <div class="cfg-pane-intro">Parâmetros operacionais do Paper Bot, Super Painel e Cloud Worker, centralizados no Desk e sincronizados pelo Firebase. As alterações se aplicam a novas entradas após a confirmação no Firebase; posições abertas preservam seu plano original.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Banca de referência e exposição</span>
         <div class="c-grid">
@@ -731,6 +731,25 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 <div><label class="c-lbl" for="cMlMinProb">ML mínimo (%)</label><input id="cMlMinProb" type="number" min="0" max="100" step="1" value="46" class="c-inp" /></div>
 <div><label class="c-lbl" for="cMinBtTrades">Amostra mínima do backtest (trades)</label><input id="cMinBtTrades" type="number" min="1" max="500" step="1" value="20" class="c-inp" /></div>
           </div>
+        </details>
+        <details class="eq-disclosure">
+          <summary>Cloud Worker · parâmetros operacionais editáveis pelo Desk</summary>
+          <div class="eq-disclosure-content c-grid">
+            <div><label class="c-lbl" for="cEngineCandles">Candles por análise</label><input id="cEngineCandles" type="number" min="120" max="500" step="1" value="360" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cEngineCandidates">Candidatas por ciclo</label><input id="cEngineCandidates" type="number" min="8" max="20" step="1" value="14" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cMinStop">Stop mínimo (%)</label><input id="cMinStop" type="number" min="0.5" max="3" step="0.05" value="0.75" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cMinCorridor">R/R mínimo do corredor</label><input id="cMinCorridor" type="number" min="0.5" max="10" step="0.05" value="1.25" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cBeAtr">Multiplicador ATR do BE</label><input id="cBeAtr" type="number" min="0.5" max="2" step="0.05" value="0.95" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cMaxHold">Tempo máximo de posição (h)</label><input id="cMaxHold" type="number" min="24" max="168" step="1" value="72" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cRiskBudget">Orçamento de risco (ROE%)</label><input id="cRiskBudget" type="number" min="6.5" max="16" step="0.5" value="11" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cCapitalUsd">Capital base Cloud (US$)</label><input id="cCapitalUsd" type="number" min="10" step="10" value="1000" class="c-inp" /></div>
+            <label style="display:flex;align-items:center;gap:7px;"><input id="cEnableReversals" type="checkbox" checked /> Permitir reversões</label>
+            <label style="display:flex;align-items:center;gap:7px;"><input id="cUseLiquidity" type="checkbox" checked /> Exigir filtro de liquidez</label>
+            <label style="display:flex;align-items:center;gap:7px;"><input id="cEnableMl" type="checkbox" checked /> Ativar ML no Cloud</label>
+            <label style="display:flex;align-items:center;gap:7px;"><input id="cOnlyAlpha" type="checkbox" /> Somente Binance Alpha</label>
+            <label style="display:flex;align-items:center;gap:7px;"><input id="cAutoTighten" type="checkbox" checked /> Apertar stop em vácuo</label>
+          </div>
+          <div class="cfg-note">O Cloud Worker usa estes valores enviados pelo Desk no Firebase. Os valores do workflow ficam somente como fallback quando ainda não existe configuração salva.</div>
         </details>
         <div class="cfg-note">A equity exibida no cabeçalho é um modelo interno baseado na banca de referência e no histórico acompanhado; não é leitura autenticada do saldo da corretora.</div>
       </div>
@@ -764,7 +783,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         <span class="cfg-card-title">Limites de acompanhamento</span>
         <div class="c-grid">
           <div><label class="c-lbl" for="cMaxO">Máximo de posições acompanhadas (0 = ilimitado no teste)</label><input id="cMaxO" type="number" min="0" max="50" step="1" value="0" class="c-inp" title="Modo de teste: 0 = ilimitado" /></div>
-          <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada (min)</label><input id="cBeCd" type="number" value="15" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada / BE (min)</label><input id="cBeCd" type="number" min="3" max="240" step="1" value="15" class="c-inp" /></div>
         </div>
       </div>
       <div class="cfg-card">
@@ -1660,6 +1679,19 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     $id('cReqLtb').checked=Boolean(c.requireLtbBreak);
     $id('cReqMed').checked=c.requireMedian20!==false;
     $id('cReqOos').checked=c.requireOosPositive!==false;
+    $id('cEngineCandles').value=c.engineCandlesLimit||360;
+    $id('cEngineCandidates').value=c.engineMaxCandidates||14;
+    $id('cMinStop').value=c.minStopPct||0.75;
+    $id('cMinCorridor').value=c.minCorridorRR||1.25;
+    $id('cBeAtr').value=c.beAtrMult||0.95;
+    $id('cMaxHold').value=c.maxHoldHours||72;
+    $id('cRiskBudget').value=c.riskBudgetRoePct||11;
+    $id('cCapitalUsd').value=c.capitalUsd||1000;
+    $id('cEnableReversals').checked=c.enableReversals!==false;
+    $id('cUseLiquidity').checked=c.useLiquidityFilter!==false;
+    $id('cEnableMl').checked=c.mlEnabled!==false;
+    $id('cOnlyAlpha').checked=c.onlyBinanceAlpha===true;
+    $id('cAutoTighten').checked=c.autoTightenVacuum!==false;
     $id('cFbSec').value='';
 
     var en=c.enabledBots||{},bb=S.btcRegimeObj?.bots||S.radar?.btcRegime?.bots||[];
@@ -1731,6 +1763,19 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         requireOosPositive:$id('cReqOos').checked,
         mlMinProb:+$id('cMlMinProb').value||46,
         minBacktestTrades:Math.round(+$id('cMinBtTrades').value||20),
+        engineCandlesLimit:Math.round(+$id('cEngineCandles').value||360),
+        engineMaxCandidates:Math.round(+$id('cEngineCandidates').value||14),
+        minStopPct:+$id('cMinStop').value||0.75,
+        minCorridorRR:+$id('cMinCorridor').value||1.25,
+        beAtrMult:+$id('cBeAtr').value||0.95,
+        maxHoldHours:+$id('cMaxHold').value||72,
+        riskBudgetRoePct:+$id('cRiskBudget').value||11,
+        capitalUsd:+$id('cCapitalUsd').value||1000,
+        enableReversals:$id('cEnableReversals').checked,
+        useLiquidityFilter:$id('cUseLiquidity').checked,
+        mlEnabled:$id('cEnableMl').checked,
+        onlyBinanceAlpha:$id('cOnlyAlpha').checked,
+        autoTightenVacuum:$id('cAutoTighten').checked,
         updatedFromDeskAt:Date.now()
       },extra);
       if(window.EncryptosEngineControl){
@@ -1770,6 +1815,22 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         rawControl.strategy.mlMinProb=+$id('cMlMinProb').value||46;
         rawControl.strategy.minBacktestTrades=Math.round(+$id('cMinBtTrades').value||20);
         rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
+        rawControl.strategy.requireLtbBreak=$id('cReqLtb').checked;
+        rawControl.strategy.requireMedian20=$id('cReqMed').checked;
+        rawControl.worker.engineCandlesLimit=+$id('cEngineCandles').value||360;
+        rawControl.worker.engineMaxCandidates=+$id('cEngineCandidates').value||14;
+        rawControl.risk.minStopPct=+$id('cMinStop').value||0.75;
+        rawControl.worker.minCorridorRR=+$id('cMinCorridor').value||1.25;
+        rawControl.worker.beAtrMult=+$id('cBeAtr').value||0.95;
+        rawControl.worker.maxHoldHours=+$id('cMaxHold').value||72;
+        rawControl.worker.beReentryCooldownMin=+$id('cBeCd').value||15;
+        rawControl.worker.riskBudgetRoePct=+$id('cRiskBudget').value||11;
+        rawControl.worker.capitalUsd=+$id('cCapitalUsd').value||1000;
+        rawControl.worker.enableReversals=$id('cEnableReversals').checked;
+        rawControl.worker.useLiquidityFilter=$id('cUseLiquidity').checked;
+        rawControl.worker.enableMl=$id('cEnableMl').checked;
+        rawControl.worker.onlyBinanceAlpha=$id('cOnlyAlpha').checked;
+        rawControl.worker.autoTightenVacuum=$id('cAutoTighten').checked;
         var unified=window.EncryptosEngineControl.normalize(rawControl);
         nextCfg.engineControl=unified;
         Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
