@@ -17,7 +17,8 @@ window.recalcPosition = function () {
       const t2 = parseFloat(document.getElementById('calcTarget2')?.value) || 0;
 
       const warnEl = document.getElementById('calcGuardWarning');
-      const guard = (0, __eqDeps.checkRiskGuards)();
+      const side = String(document.getElementById('calcSide')?.value || 'LONG').toUpperCase();
+      const guard = (0, __eqDeps.checkRiskGuards)(side);
 
       if (entry <= 0 || stop <= 0 || entry === stop) {
         document.getElementById('resQty').textContent = '--';
@@ -97,13 +98,13 @@ window.copyCalculatedOrder = function () {
 
     executePaperTrade(__eqDeps) {
 window.executePaperTrade = function () {
-      const guard = (0, __eqDeps.checkRiskGuards)();
+      const side = String(document.getElementById('calcSide')?.value || 'LONG').toUpperCase();
+      const guard = (0, __eqDeps.checkRiskGuards)(side);
       if (!guard.ok) { (0, __eqDeps.showToast)(`⛔ Veto: ${guard.reason}`, 'error'); return; }
       const calc = window.recalcPosition();
       if (!calc || calc.qty <= 0) { (0, __eqDeps.showToast)('Valores de Entrada/Stop inválidos.', 'error'); return; }
 
       const sym = (0, __eqDeps.normSym)(document.getElementById('calcSymbol').value);
-      const side = document.getElementById('calcSide').value;
       const via = document.getElementById('calcViaLabel').value || 'Ignição Pura';
 
       __eqDeps.state.openPositions.unshift({
