@@ -294,7 +294,7 @@
     m.innerHTML = `
       <div style="width:100%;max-width:460px;background:#11161d;border:1px solid #c084fc;border-radius:16px;padding:15px;color:#edf2f7;font-size:11.5px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <strong style="color:#e9d5ff;">🧠 Auditoria do Cérebro ML Real 16D</strong>
+          <strong style="color:#e9d5ff;">🧠 Auditoria do Mega Brain</strong>
           <button id="eq-rml-close" type="button" style="background:#171e28;color:#fff;border:0;border-radius:8px;padding:4px 9px;">✕</button>
         </div>
         ${b ? `
@@ -303,7 +303,10 @@
             <div>🧪 Teste Cego OOS 30%: Base <strong>${b.winModel?.baseOosWinRatePct ?? '--'}%</strong> ➔ ML <strong style="color:#38bdf8;">${b.winModel?.mlOosWinRatePct ?? '--'}%</strong></div>
             <div>📉 Queda Log-Loss: <strong>${b.winModel?.lossBefore ?? '--'}</strong> ➔ <strong style="color:#00d992;">${b.winModel?.lossAfter ?? '--'}</strong></div>
             <div>⚙️ Motor Acoplado: <strong style="color:#00d992;">${state.hooked ? 'SIM (Veto ≤42% / Boost ≥65%)' : 'Aguardando Engine'}</strong></div>
-            <div style="margin-top:6px;color:#f5b700;">🏆 Top Pesos Aprendidos: ${(b.topDrivers || []).slice(0, 3).map((d) => `${d.name} (${d.weightWin > 0 ? '+' : ''}${d.weightWin})`).join(' · ')}</div>
+            <div>🤖 Treino A1–A12: <strong>${b.agentLearning?.sampleCount ?? 0}</strong> operações · ${b.agentLearning?.active ? '<strong style="color:#00d992;">OOS APROVADO</strong>' : '<strong style="color:#f5b700;">em observação</strong>'}</div>
+            <div>🎯 Especialistas 16D: E1 ${b.modelsByStrategy?.E1?.isDedicated ? 'DEDICADO' : 'GLOBAL'} · E2 ${b.modelsByStrategy?.E2?.isDedicated ? 'DEDICADO' : 'GLOBAL'} · E3 ${b.modelsByStrategy?.E3?.isDedicated ? 'DEDICADO' : 'GLOBAL'}</div>
+            <div>🧬 Especialistas A1–A12: E1 ${b.agentModelsByStrategy?.E1?.isDedicated ? 'DEDICADO' : 'GLOBAL'} · E2 ${b.agentModelsByStrategy?.E2?.isDedicated ? 'DEDICADO' : 'GLOBAL'} · E3 ${b.agentModelsByStrategy?.E3?.isDedicated ? 'DEDICADO' : 'GLOBAL'}</div>
+            <div style="margin-top:6px;color:#f5b700;">🏆 Top Pesos 16D: ${(b.topDrivers || []).slice(0, 3).map((d) => `${d.name} (${d.weightWin > 0 ? '+' : ''}${d.weightWin})`).join(' · ')}</div>
           </div>
         ` : `
           <div style="background:#090c10;border:1px solid #202938;border-radius:12px;padding:12px;color:#7c8b9e;">
@@ -330,6 +333,9 @@
     const b = state.brain;
     btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#c084fc]/15 hover:bg-[#c084fc]/25 border border-[#c084fc]/50 font-mono text-[11px] font-extrabold text-[#e9d5ff] transition shrink-0';
     btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.mlOosWinRatePct ?? b.winModel?.oosAccuracyPct ?? '--'}%` : '🧠 ML Off';
+    btn.title = b
+      ? `Mega Brain v${b.version || '?'} · A1–A12: ${b.agentLearning?.sampleCount ?? 0} amostras · E1:${b.modelsByStrategy?.E1?.isDedicated ? 'dedicado' : 'global'} / E2:${b.modelsByStrategy?.E2?.isDedicated ? 'dedicado' : 'global'} / E3:${b.modelsByStrategy?.E3?.isDedicated ? 'dedicado' : 'global'}`
+      : 'Mega Brain aguardando modelo treinado';
   }
 
   if (typeof root.addEventListener === 'function') {
