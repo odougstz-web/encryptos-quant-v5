@@ -34,14 +34,28 @@
         if (typeof document === 'undefined' || document.getElementById('eq-super-ensemble-loader')) {
           return;
         }
-        var sc = document.createElement('script');
-        sc.id = 'eq-super-ensemble-loader';
-        sc.src = './js/ui/super-ensemble-panel.js?v=1.0.2';
-        sc.async = true;
-        sc.onload = function () {
-          syncSuperEnsembleNow();
+        var loadPanel = function () {
+          if (root.EncryptosSuperEnsemble || document.getElementById('eq-super-ensemble-loader')) {
+            syncSuperEnsembleNow();
+            return;
+          }
+          var sc = document.createElement('script');
+          sc.id = 'eq-super-ensemble-loader';
+          sc.src = './js/ui/super-ensemble-panel.js?v=1.5.0';
+          sc.async = true;
+          sc.onload = syncSuperEnsembleNow;
+          (document.head || document.documentElement).appendChild(sc);
         };
-        (document.head || document.documentElement).appendChild(sc);
+        if (root.EncryptosStrategyPlaybook) {
+          loadPanel();
+        } else if (!document.getElementById('eq-strategy-playbook-loader')) {
+          var playbookScript = document.createElement('script');
+          playbookScript.id = 'eq-strategy-playbook-loader';
+          playbookScript.src = './js/strategy/strategy-playbook.js?v=1.0.0';
+          playbookScript.async = true;
+          playbookScript.onload = loadPanel;
+          (document.head || document.documentElement).appendChild(playbookScript);
+        }
       } catch (_) {}
     }
 
