@@ -2919,6 +2919,98 @@ async function getC3SetCached() {
   return next;
 }
 
+function configureSuperPanelCloudRuntime(cfg, liq24x7, brain16d) {
+  const engine = loadRealEngineInVm();
+  const sandbox = CACHED_SANDBOX || {};
+  globalThis.EncryptosBacktestEngine = engine;
+  globalThis.EncryptosEngineControl = {
+    getConfig: () => cfg.engineControl,
+    resolveTimeframes: EngineControlConfig.resolveTimeframes
+  };
+  globalThis.EncryptosDeskTechnicalPack = DeskTechnicalPack;
+  if (sandbox.EncryptosPhasesF1F6) globalThis.EncryptosPhasesF1F6 = sandbox.EncryptosPhasesF1F6;
+  if (sandbox.EncryptosCuradoriaC1C3) globalThis.EncryptosCuradoriaC1C3 = sandbox.EncryptosCuradoriaC1C3;
+  if (typeof System1Reference.configureCloudAuditContext === 'function') {
+    System1Reference.configureCloudAuditContext({
+      tf: cfg.engineControl?.mtf?.entryTf || cfg.engineTf,
+      liq24x7,
+      brain16d,
+      onlyBinanceAlpha: Boolean(cfg.onlyBinanceAlpha),
+      enabledBots: cfg.enabledBots
+    });
+  }
+  return { engineLoaded: Boolean(CACHED_ENGINE_INFO.loaded), engineVersion: CACHED_ENGINE_INFO.version };
+}
+
+function buildPaperTradeOrderPayloadFromAudit(audited, cfg) {
+  if (!audited || audited.readyToEnter !== true || !audited.plan) return null;
+  const control = cfg.engineControl || {};
+  const risk = control.risk || {};
+  const plan = audited.plan;
+  const symbol = String(audited.symbol || '').toUpperCase();
+  const configUpdatedAt = Number(control.updatedAt || 0);
+  const configRevision = String(configUpdatedAt || '');
+  const leverage = Math.max(1, Number(risk.maxLeverage || risk.leverage || cfg.leverage || 10));
+  const liq2 = Number((Number(plan.entry) + (Number(plan.target) - Number(plan.entry)) * 0.62).toPrecision(8));
+  const decision = PaperTradeDecisionContract.createApproval({
+    symbol, side: 'LONG', approved: true, reason: audited.reason || '',
+    configRevision, configUpdatedAt, evidence: audited.deskFilterEvidence || {},
+    ts: Date.now(), ttlMs: 120000
+  });
+  if (!decision || !configRevision || !PaperTradeDecisionContract.validateApproval(decision, {
+    symbol, configRevision, configUpdatedAt
+  }).ok) return null;
+  const alphaTag = audited.isBinanceAlpha ? ' · 🟡ALPHA' : '';
+  const metrics = {
+    oiTrend: audited.oiEff ?? null, oi4h: audited.oiTr4h ?? null,
+    expBtc5m: audited.eb5 ?? null, lsrTrend5m: audited.lsrTr5 ?? null,
+    tradesPerMinute: audited.trMin1 ?? null, hftRatio: audited.tpsRatio ?? null,
+    atrPct: audited.atrPct ?? null, takerRatio: audited.closedTaker ?? null,
+    distanceEma29Pct: audited.distEma29Pct ?? null, distanceBaseAtr: audited.effDistBaseAtr ?? null
+  };
+  return {
+    decision, decisionId: decision.decisionId, configRevision,
+    sourcePipeline: 'SUPER_PANEL_RADAR',
+    deskFilterEvidence: audited.deskFilterEvidence || {},
+    ltbBroken: audited.ltbBroken === true,
+    ltbBreakTimeframes: Array.isArray(audited.ltbBreakTimeframes) ? audited.ltbBreakTimeframes.slice(0, 3) : [],
+    aboveMedian20: audited.aboveMedian20 === true,
+    symbol, tf: audited.tf, side: 'LONG', entry: plan.entry, stop: plan.stop,
+    liq1: plan.liq1, liq2, target: plan.target, leverage,
+    stopMode: risk.stopMode || 'STRUCTURAL',
+    beTriggerPct: Number(risk.beTriggerRoePct ?? 8),
+    partialTakePct: Number(risk.partialTakePct ?? 25),
+    partialTriggerRoePct: Number(risk.partialTriggerRoePct ?? 75),
+    riskPerTradePct: Number(risk.riskPerTradePct ?? 0.5),
+    maxOpenPositions: Number(risk.maxOpenPositions ?? 6),
+    cooldownMin: Number(risk.cooldownMin ?? 45),
+    maxDailyDdPct: Number(risk.maxDailyDdPct ?? 1.5),
+    atrPct: Number(audited.atrPct || 0),
+    maxStopPct: Number(risk.maxStopPct || 3),
+    isBinanceAlpha: Boolean(audited.isBinanceAlpha),
+    strategyName: String(audited.chosenEngine?.shortName || 'SUPER PANEL') + ' (' + String(audited.accumLabel || '') + alphaTag + ')',
+    signalAudit: {
+      version: 1, capturedAt: Date.now(), source: 'SUPER_PANEL_RADAR',
+      symbol, timeframe: audited.tf, phase: audited.phase || null,
+      engine: audited.chosenEngine?.shortName || 'SUPER PANEL',
+      engineId: audited.chosenEngine?.id || 'SUPER_PANEL',
+      bucket: audited.bucket, bucketState: audited.bucketState,
+      accumulation: audited.accumLabel, alpha: Boolean(audited.isBinanceAlpha),
+      readyToEnter: true, reason: audited.reason || null, veto: audited.shieldVeto || null,
+      lenses: Array.isArray(audited.lenses) ? audited.lenses.slice(0, 8) : [],
+      scores: audited.scores || null, ensembleScore: audited.ensembleScore ?? null,
+      metrics,
+      plan: {
+        entry: plan.entry, stop: plan.stop, stopPct: plan.stopPct ?? null,
+        breakEven: plan.bePx ?? null, liq1: plan.liq1, liq2,
+        target: plan.target, netRR: plan.netRR ?? null
+      },
+      macro: audited.macro || null
+    },
+    ts: Date.now()
+  };
+}
+
 function readAuthorizedPaperTradeDecisions(node, cfg) {
   const rows = node && typeof node === 'object' ? Object.entries(node) : [];
   const now = Date.now();
