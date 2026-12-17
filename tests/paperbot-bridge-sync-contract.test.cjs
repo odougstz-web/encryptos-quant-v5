@@ -11,6 +11,9 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 test('Paper Bot enforces shared position and stop-risk limits', () => {
   const source = read('js/core/paperbot-telegram-live.js');
   assert.match(source, /sharedOpenCount >= maxOpen/);
+  assert.match(source, /sharedSideCount >= maxOpenSide/);
+  assert.match(source, /cfg\.maxOpenLong/);
+  assert.match(source, /cfg\.maxOpenShort/);
   assert.match(source, /Stop estrutural excede limite global/);
   assert.match(source, /riskPct = Math\.max\(0\.05, Math\.min\(3,/);
   assert.match(source, /rawQty = unitRisk > 0 \? riskUsd \/ unitRisk/);

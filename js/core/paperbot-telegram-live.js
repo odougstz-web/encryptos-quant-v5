@@ -29,6 +29,8 @@
     minBacktestTrades: 20,
     maxDailyDdPct: 1.5,
     maxOpenPositions: 6,
+    maxOpenLong: 4,
+    maxOpenShort: 3,
     allowUnlimitedPaperEntries: false,
     maxTradesShift: 3, // Default Paper guardrail; unlimited only via explicit Desk test mode.
     cooldownMin: 45,
@@ -183,6 +185,10 @@
     cfg.allowUnlimitedPaperEntries = risk.allowUnlimitedPaperEntries === true;
     cfg.maxOpenPositions = cfg.allowUnlimitedPaperEntries ? 0
       : Math.max(1, Math.min(50, Math.round(Number(risk.maxOpenPositions) > 0 ? Number(risk.maxOpenPositions) : 6)));
+    cfg.maxOpenLong = cfg.allowUnlimitedPaperEntries ? 0
+      : Math.max(1, Math.min(50, Math.round(Number(risk.maxOpenLong) > 0 ? Number(risk.maxOpenLong) : 4)));
+    cfg.maxOpenShort = cfg.allowUnlimitedPaperEntries ? 0
+      : Math.max(1, Math.min(50, Math.round(Number(risk.maxOpenShort) > 0 ? Number(risk.maxOpenShort) : 3)));
     if (Number.isFinite(Number(risk.maxStopPct))) cfg.maxStopPct = Number(risk.maxStopPct);
     if (Number.isFinite(Number(risk.minStopPct))) cfg.minStopPct = Number(risk.minStopPct);
     if (Number.isFinite(Number(risk.cooldownMin))) cfg.cooldownMin = Number(risk.cooldownMin);
@@ -370,6 +376,17 @@
     const maxOpen = cfg.allowUnlimitedPaperEntries === true ? 0
       : Math.max(1, Math.min(50, Math.round(Number(cfg.maxOpenPositions) || 6)));
     if (maxOpen > 0 && sharedOpenCount >= maxOpen) return { ok: false, reason: 'Limite de posições abertas (' + sharedOpenCount + '/' + maxOpen + ')'};
+    const sharedPositions = Array.isArray(sharedAccount?.openPositions) ? sharedAccount.openPositions : runtime.openPositions;
+    const requestedSide = String(meta.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+    const maxOpenSide = cfg.allowUnlimitedPaperEntries === true ? 0
+      : Math.max(1, Math.min(50, Math.round(Number(requestedSide === 'SHORT' ? cfg.maxOpenShort : cfg.maxOpenLong) || (requestedSide === 'SHORT' ? 3 : 4))));
+    const sharedSideCount = sharedPositions.filter((position) => {
+      const positionSide = String(position?.side || 'LONG').toUpperCase();
+      return (positionSide === 'SHORT' || positionSide === 'SELL' ? 'SHORT' : 'LONG') === requestedSide;
+    }).length;
+    if (maxOpenSide > 0 && sharedSideCount >= maxOpenSide) {
+      return { ok: false, reason: 'Limite de posições ' + requestedSide + ' (' + sharedSideCount + '/' + maxOpenSide + ')'};
+    }
 
     if (!isManual) {
       const sideMode = String(cfg.sideMode || 'BOTH').toUpperCase();
