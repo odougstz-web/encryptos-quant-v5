@@ -83,6 +83,74 @@
     };
   }
 
+
+  function firstDefinedE123(obj, keys) {
+    for (const key of keys) {
+      const value = obj && obj[key];
+      if (value !== null && value !== undefined && value !== '') return value;
+    }
+    return null;
+  }
+
+  // Canonical market snapshot shared by browser Super Panel and autonomous Cloud.
+  function normalizeCoinContext(coin = {}, btcCoin = {}) {
+    const hasNullExp = Boolean(coin.__hasNullExp) ||
+      ((coin['exp:5m'] === null || coin['exp:5m'] === undefined) &&
+       (coin['exp:1m'] === null || coin['exp:1m'] === undefined));
+    const oi5Value = firstDefinedE123(coin, ['oi_trend:5m', 'oi_trend']);
+    const oi5Raw = oi5Value === null ? null : n(oi5Value, null);
+    const oi4hValue = firstDefinedE123(coin, ['oi_trend:4h']);
+    const oi4hRaw = oi4hValue === null ? null : n(oi4hValue, null);
+    const oiTr4h = oi4hRaw === null ? 0 : oi4hRaw;
+    const oiEff = getEffectiveOiTrend(coin);
+
+    const lsrValue = firstDefinedE123(coin, ['lsr:5m', 'lsr']);
+    const lsrRaw = lsrValue === null ? null : n(lsrValue, null);
+    const lsr5 = lsrRaw === null ? 1.35 : lsrRaw;
+    const lsrTr5 = n(firstDefinedE123(coin, ['lsr_trend:5m', 'lsr_trend']), 0);
+    const lsrTr4h = n(firstDefinedE123(coin, ['lsr_trend:4h']), 0);
+
+    const exp1 = n(firstDefinedE123(coin, ['exp:1m']), 0);
+    const exp5 = n(firstDefinedE123(coin, ['exp:5m', 'exp']), exp1);
+    const exp15 = n(firstDefinedE123(coin, ['exp:15m']), exp5);
+    const exp1h = n(firstDefinedE123(coin, ['exp:1h']), exp15);
+    const eb1 = n(firstDefinedE123(coin, ['exp_btc:1m']), 0);
+    const eb5Value = firstDefinedE123(coin, ['exp_btc:5m']);
+    let eb5 = eb5Value === null ? null : n(eb5Value, 0);
+    if (!hasNullExp && (eb5 === null || eb5 === 0)) {
+      const btcE5 = n(firstDefinedE123(btcCoin, ['exp:5m']), 0);
+      eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
+    }
+    eb5 = eb5 === null ? 0 : eb5;
+    const eb15 = n(firstDefinedE123(coin, ['exp_btc:15m']), eb5);
+    const eb1h = n(firstDefinedE123(coin, ['exp_btc:1h']), eb15);
+    const eb4h = n(firstDefinedE123(coin, ['exp_btc:4h']), eb1h);
+    const eb1d = n(firstDefinedE123(coin, ['exp_btc:1D', 'exp_btc:1d']), 0);
+
+    const rsi1 = Math.round(n(firstDefinedE123(coin, ['rsi:1m']), 50));
+    const rsi5Value = firstDefinedE123(coin, ['rsi:5m']);
+    const rsi5 = rsi5Value !== null
+      ? Math.round(n(rsi5Value, 50))
+      : (hasNullExp ? Math.round(rsi1 * 0.88) : rsi1);
+    const rsi15 = Math.round(n(firstDefinedE123(coin, ['rsi:15m']), rsi5));
+    const chg1d = n(firstDefinedE123(coin, ['price_change:1D', 'price_change_24h']), 0);
+    const trades1D = n(firstDefinedE123(coin, ['trades:1D']), 0);
+    const fundingValue = firstDefinedE123(coin, ['funding_rate', 'fundingRate']);
+    const fundingRate = fundingValue === null ? null : n(fundingValue, null);
+    const session = coin.__session && typeof coin.__session === 'object' ? coin.__session : {};
+
+    return {
+      hasNullExp, oi5Raw, oi4hRaw, oiEff, oiTr4h,
+      lsrRaw, lsr5, lsrTr5, lsrTr4h,
+      eb1, eb5, eb15, eb1h, eb4h, eb1d,
+      exp1, exp5, exp15, exp1h,
+      rsi1, rsi5, rsi15, chg1d, trades1D, fundingRate,
+      accum: extractMtfAccumulation(coin),
+      hft: extractHftMetrics(coin),
+      session
+    };
+  }
+
   function classifyBucket(input = {}) {
     const side = String(input.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
     const sign = side === 'SHORT' ? -1 : 1;
@@ -249,5 +317,5 @@
     };
   }
 
-  return { STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, classifyBucket, evaluateEngines, assignSubBot };
+  return { STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });
