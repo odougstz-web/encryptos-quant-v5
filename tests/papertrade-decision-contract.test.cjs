@@ -62,6 +62,42 @@ test('Telegram Cloud consumes only fresh Super Panel Paper Trade decisions for n
   assert.match(cloud, /processedPaperDecisionIds/);
 });
 
+test('Telegram Cloud maps a fresh Paper Trade decision into its existing position manager shape', () => {
+  const cloud = require('../cloud-worker/telegram-top3-notifier.js');
+  const now = Date.now();
+  const decision = Contract.createApproval({
+    symbol: 'BTCUSDT', side: 'LONG', approved: true, ts: now,
+    configRevision: '123', configUpdatedAt: 123
+  });
+  const record = {
+    decision,
+    symbol: 'BTCUSDT',
+    payload: {
+      symbol: 'BTCUSDT', side: 'LONG', tf: '5m', entry: 100, stop: 97, liq1: 104,
+      liq2: 106, target: 110, leverage: 10, beTriggerPct: 35,
+      partialTakePct: 25, partialTriggerRoePct: 75,
+      signalAudit: {
+        engineId: 'E2', bucket: 'E2_PULLBACK', timeframe: '5m',
+        ensembleScore: 82,
+        metrics: { oiTrend: 0.8, lsrTrend5m: 1.2, hftRatio: 1.4, tradesPerMinute: 700, expBtc5m: 0.5, atrPct: 2 }
+      }
+    }
+  };
+  const queue = cloud.readAuthorizedPaperTradeDecisions({
+    [decision.decisionId]: { status: 'PENDING', expiresAt: decision.expiresAt, decision, orderPayload: record.payload }
+  }, { engineControl: { updatedAt: 123 } });
+  assert.equal(queue.length, 1);
+  const signal = cloud.buildPaperTradeCloudSignal(queue[0], { leverage: 10, beTriggerRoePct: 35, partialTriggerRoePct: 75, engineTf: '15m' });
+  assert.equal(signal.symbol, 'BTCUSDT');
+  assert.equal(signal.strategyKey, 'E2');
+  assert.equal(signal.entry, 100);
+  assert.equal(signal.stop, 97);
+  assert.equal(signal.target, 110);
+  assert.equal(signal.partialTakePct, 25);
+  assert.equal(signal.partialTriggerRoePct, 75);
+  assert.equal(signal.sourcePipeline, 'SUPER_PANEL_PAPER_TRADE');
+});
+
 test('Super Panel publishes the exact audited order and revision to the Cloud queue', () => {
   const panel = read('js/ui/super-ensemble-panel.js');
 
