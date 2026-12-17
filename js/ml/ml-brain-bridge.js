@@ -105,21 +105,29 @@
     if (agentVector && Array.isArray(b.agentModel?.weights)) {
       const globalAgentProb = modelProbability(agentVector, b.agentModel, 24);
       if (globalAgentProb !== null) {
+        const globalAgentActive = b.agentModel.isActive === true;
         agentProbWinPct = globalAgentProb;
         agentModelSource = 'GLOBAL';
         const dedicatedAgent = strategyKey ? b.agentModelsByStrategy?.[strategyKey] : null;
+        let dedicatedAgentActive = false;
         if (dedicatedAgent?.isDedicated && Array.isArray(dedicatedAgent?.winModel?.weights)) {
           const strategyProb = modelProbability(agentVector, dedicatedAgent.winModel, 24);
           const count = Number(dedicatedAgent.sampleCount || 0);
           if (strategyProb !== null) {
-            const weight = Math.min(0.65, count / (count + 80));
-            agentProbWinPct = Math.round(globalAgentProb * (1 - weight) + strategyProb * weight);
+            dedicatedAgentActive = true;
+            if (globalAgentActive) {
+              const weight = Math.min(0.65, count / (count + 80));
+              agentProbWinPct = Math.round(globalAgentProb * (1 - weight) + strategyProb * weight);
+            } else {
+              agentProbWinPct = strategyProb;
+            }
             agentModelSource = strategyKey;
           }
         }
         const agentCount = Number(b.agentModel.sampleCount || b.agentLearning?.sampleCount || 0);
-        const agentWeight = b.agentModel.isActive === true
-          ? Math.min(0.20, agentCount / (agentCount + 180) * 0.20)
+        const effectiveCount = dedicatedAgentActive ? Number(dedicatedAgent?.sampleCount || agentCount) : agentCount;
+        const agentWeight = globalAgentActive || dedicatedAgentActive
+          ? Math.min(0.20, effectiveCount / (effectiveCount + 180) * 0.20)
           : 0;
         if (agentWeight > 0) {
           winProbPct = Math.round(winProbPct * (1 - agentWeight) + agentProbWinPct * agentWeight);
