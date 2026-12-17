@@ -50,12 +50,30 @@
 
   const encodeEngineFeature16 = (typeof module === 'object' && module.exports ? require('./feature-vec16.js') : root.EncryptosFeature16).createBrainEncoder({ clamp });
 
-  function predictWithTrainedBrain(f) {
+  function resolveStrategyKey(f) {
+    if (!f || typeof f !== 'object') return null;
+    const explicit = String(f.strategyKey || f.strategyBucket || f.bucket || f.triggerType || '').toUpperCase();
+    if (/\bE1(?:_WAVE_START)?\b/.test(explicit) || explicit.includes('E1_SAIDA_BASE')) return 'E1';
+    if (/\bE2(?:_PULLBACK)?\b/.test(explicit) || explicit.includes('E2_PULLBACK_RELOAD')) return 'E2';
+    if (/\bE3(?:_NEW_OPPORTUNITY)?\b/.test(explicit) || explicit.includes('E3_SWEEP_RECLAIM') || explicit.includes('E3_ROMPIMENTO_LTB')) return 'E3';
+    // Mapeia somente confluências explícitas do vetor vivo; sem gatilho inequívoco, usa o cérebro global.
+    if (f.boxSweepReclaimUp || f.wyckoffSpringBull) return 'E3';
+    if (f.boxBreakoutUp || f.rangeReleaseUp) return 'E1';
+    if (f.wyckoffReaccumSweepLps) return 'E2';
+    return null;
+  }
+
+  function predictWithTrainedBrain(f, context = {}) {
     const b = state.brain;
     if (!b || !Array.isArray(b.winModel?.weights) || !f) return null;
+    const side = String(context.side || f.side || 'LONG').toUpperCase();
+    const strategyKey = side === 'LONG' ? resolveStrategyKey(f) : null;
+    const specialist = strategyKey ? b.modelsByStrategy?.[strategyKey] : null;
+    const useSpecialist = Boolean(specialist?.isDedicated && Array.isArray(specialist.winModel?.weights) && specialist.winModel.weights.length === 16);
+    const winHead = useSpecialist ? specialist.winModel : b.winModel;
     const x = encodeEngineFeature16(f);
-    const wWin = b.winModel.weights;
-    const bWin = Number(b.winModel.bias) || 0;
+    const wWin = winHead.weights;
+    const bWin = Number(winHead.bias) || 0;
     const zWin = x.reduce((s, v, i) => s + v * (Number(wWin[i]) || 0), bWin);
     const winProbPct = Math.round(sigmoid(zWin) * 100);
 
@@ -71,12 +89,17 @@
       ? 'VETO_TRAP'
       : (winProbPct >= THRESHOLDS.boostProbPct || megaProbPct >= THRESHOLDS.megaBoostProbPct ? 'BOOST_A_PLUS' : 'NEUTRAL');
 
-    return { winProbPct, megaProbPct, action, sampleCount: b.totalSamplesInDb || 0 };
+    return {
+      winProbPct, megaProbPct, action,
+      strategyKey,
+      specialistUsed: useSpecialist,
+      sampleCount: useSpecialist ? (specialist.totalSamples || b.totalSamplesInDb || 0) : (b.totalSamplesInDb || 0)
+    };
   }
 
   function applyMlDecisionToLiveStatus(liveStatus, lastFeature) {
     if (!liveStatus || !lastFeature) return liveStatus;
-    const pred = predictWithTrainedBrain(lastFeature);
+    const pred = predictWithTrainedBrain(lastFeature, { side: liveStatus.side });
     if (!pred) return liveStatus;
 
     liveStatus.realMl = pred;
@@ -95,9 +118,9 @@
       const delta = Math.min(12, Math.round((pred.winProbPct - 55) * 0.4));
       liveStatus.scoreLong = Math.min(100, (liveStatus.scoreLong || 0) + Math.max(4, delta));
       if (liveStatus.directTrigger && liveStatus.scoreLong >= 74) liveStatus.isAPlus = true;
-      reasons.unshift(`🧠 ML REAL A+: Gain ${pred.winProbPct}% · Mega-Onda ${pred.megaProbPct}% (${pred.sampleCount} casos)`);
+      reasons.unshift(`🧠 ML REAL A+: Gain ${pred.winProbPct}% · Mega-Onda ${pred.megaProbPct}% (${pred.sampleCount} casos)${pred.specialistUsed ? ` · Especialista ${pred.strategyKey}` : ''}`);
     } else {
-      reasons.unshift(`🧬 ML Real: Gain ${pred.winProbPct}% · Mega ${pred.megaProbPct}%`);
+      reasons.unshift(`🧬 ML Real: Gain ${pred.winProbPct}% · Mega ${pred.megaProbPct}%${pred.specialistUsed ? ` · Especialista ${pred.strategyKey}` : ''}`);
     }
     liveStatus.reasons = reasons;
     return liveStatus;
@@ -251,12 +274,13 @@
   }
 
   return {
-    VERSION: '2.1.1',
+    VERSION: '2.2.0',
     THRESHOLDS,
     hookEngine,
     setLiveBrain,
     encodeEngineFeature16,
     predictWithTrainedBrain,
+    resolveStrategyKey,
     applyMlDecisionToLiveStatus,
     pullBrainFromCloud,
     openAuditModal
