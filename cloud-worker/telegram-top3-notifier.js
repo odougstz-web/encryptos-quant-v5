@@ -742,6 +742,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     }
     const { oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h, eb5, eb15, eb1h, eb4h, eb1d,
       exp1, exp5, chg1d, trades1D, rsi5, rsi15, accum } = sharedContext;
+    const eb5Val = eb5;
 
     const scRec = secondChanceMap?.[sym];
     const hasSecondChance = Boolean(scRec && (nowSec - Number(scRec.exitedAtSec || 0)) <= 5400);
