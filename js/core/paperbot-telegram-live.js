@@ -943,8 +943,8 @@
     const liquidity = audit.liquidity && typeof audit.liquidity === 'object'
       ? audit.liquidity
       : (pos.deskFilterEvidence?.liquidityDecision || {});
-    const liquidityAgeSec = Number.isFinite(Number(liquidity.ageMs)) ? Number((Number(liquidity.ageMs) / 1000).toFixed(1)) : null;
-    const liquiditySources = Array.isArray(liquidity.sources) ? liquidity.sources.join(', ') : liquidity.sourceCount;
+    const liquidityAgeSec = liquidity.ageMs !== null && liquidity.ageMs !== undefined && Number.isFinite(Number(liquidity.ageMs)) ? Number((Number(liquidity.ageMs) / 1000).toFixed(1)) : null;
+    const liquiditySources = Array.isArray(liquidity.sources) && liquidity.sources.length ? liquidity.sources.join(', ') : liquidity.sourceCount;
     const layers = macro.layers || pos.engineControlSnapshot?.mtf || {};
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:100020;background:rgba(0,0,0,.88);display:flex;align-items:flex-end;justify-content:center;padding:8px';

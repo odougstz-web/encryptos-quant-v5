@@ -101,6 +101,7 @@ test('Paper Trade audit evidence carries liquidity diagnostics through local and
   assert.ok(cloud.includes('liquidity: audited.liquidityDecision || null'));
   assert.ok(paperbot.includes('audit.liquidity && typeof audit.liquidity === \'object\''));
   assert.ok(paperbot.includes('Liquidez na entrada'));
+  assert.ok(paperbot.includes('liquidity.ageMs !== null && liquidity.ageMs !== undefined'));
   assert.ok(paperbot.includes('liquidity.reason || \'Liquidez não capturada nesta operação.\''));
   assert.ok(index.includes('paperbot-telegram-live.js?v=1.0.2'));
 });
