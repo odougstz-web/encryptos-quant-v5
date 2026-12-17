@@ -62,23 +62,25 @@ test('Super Panel uses the shared Cloud adaptive risk planner without replacing 
   assert.match(panel, /readyToEnter = engineDecision\.readyToEnter && \(!adaptivePlanRequired \|\| adaptivePlanValid\)/);
 });
 
-test('Paper applies a validated shared adaptive stop/leverage plan but sizes quantity from the local Paper account', () => {
+test('Paper applies validated Cloud stop/leverage but sizes and exits with the local Paper account', () => {
   const paper = read('js/core/paperbot-telegram-live.js');
-  assert.match(paper, /adaptivePlanApplicable/);
+  assert.match(paper, /adaptivePlanRequired = Boolean\(candidateAdaptivePlan && cfg\.leverageMode !== 'FIXED'\)/);
   assert.match(paper, /candidateAdaptivePlan\.feasible === true/);
   assert.match(paper, /candidateAdaptivePlan\.leverage/);
-  assert.match(paper, /adaptivePlanValid \? Number\(candidateAdaptivePlan\.stop\)/);
-  assert.match(paper, /adaptivePlanValid \? Number\(candidateAdaptivePlan\.liq1\)/);
+  assert.match(paper, /adaptivePlanAppliedToStructure = Boolean\(adaptivePlanValid && stopMode === 'STRUCTURAL'\)/);
+  assert.match(paper, /let stop = adaptivePlanAppliedToStructure \? Number\(candidateAdaptivePlan\.stop\)/);
   assert.match(paper, /adaptiveRiskPlan: adaptivePlanValid \? JSON\.parse\(JSON\.stringify\(candidateAdaptivePlan\)\) : null/);
   assert.match(paper, /const sz = computeSizing\(entry, stop, lev\)/);
+  assert.match(paper, /Paper keeps its existing exit ladder/);
   assert.doesNotMatch(paper, /candidateAdaptivePlan\.sizing\.qty/);
 });
 
-test('Fixed leverage and non-structural Desk stop modes retain explicit Desk override behavior', () => {
+test('Fixed leverage remains an override while ATR/FIXED_PCT preserve Desk stop settings', () => {
   const paper = read('js/core/paperbot-telegram-live.js');
   const panel = read('js/ui/super-ensemble-panel.js');
-  assert.match(paper, /cfg\.leverageMode !== 'FIXED' && stopMode === 'STRUCTURAL'/);
   assert.match(paper, /cfg\.leverageMode === 'FIXED'/);
+  assert.match(paper, /stopMode === 'FIXED_PCT'/);
+  assert.match(paper, /stopMode === 'ATR'/);
   assert.match(panel, /stopMode === 'STRUCTURAL'/);
   assert.match(panel, /leverageMode \|\| 'ADAPTIVE'/);
 });
