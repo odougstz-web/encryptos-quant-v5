@@ -920,6 +920,8 @@
       const sbRows = [];
 
       for (const it of items) {
+        const agentAudit = root.EncryptosAgentConsensus?.compactAgentEvidence(it.audit12) || null;
+        const bucket = root.EncryptosAgentConsensus?.strategyBucketFromAudit(it.audit12) || null;
         const isTrap = it.suggestedStatus === 'TRAP_VETO' || it.group === 'LOSS';
         const isMega = !isTrap && (Number(it.mfePct) >= 16);
         const safeKey = String(it.id).replace(/[.#$/\[\]]/g, '_');
@@ -929,6 +931,9 @@
           symbol: it.symbol,
           tf: it.tf || STATE.tf,
           side: it.side || 'LONG',
+          bucket,
+          origin: it.group === 'MISSED' ? 'MASTER_AUDIT_MISSED_ROOT' : `MASTER_AUDIT_${it.group}`,
+          agentAudit,
           timeSec: Number(it.timeSec) || Math.floor(now / 1000),
           entryPrice: Number(it.entryPrice) > 0 ? Number(it.entryPrice) : 1,
           mfePct: Number(it.mfePct) || 0,
@@ -948,6 +953,9 @@
           tf: it.tf || STATE.tf,
           time: Number(it.timeSec) || Math.floor(now / 1000),
           side: it.side || 'LONG',
+          bucket,
+          origin: it.group === 'MISSED' ? 'MASTER_AUDIT_MISSED_ROOT' : `MASTER_AUDIT_${it.group}`,
+          agentAudit,
           kind: isTrap ? 'TRAP_STOP' : (isMega ? 'MEGA_ROOT' : 'STRATEGY_TRADE'),
           outcome: isTrap ? 'LOSS' : 'WIN',
           isGold: !isTrap,
