@@ -20,7 +20,7 @@ test('shared classifier reproduces Paper/Super Panel E1 root bucket', () => {
     exp1: 1,
     rsi5: 54,
     chg1d: 0,
-    accum: { r5: 2, maxRng: 3, hasHtfAccum: false, label: '15m·R3' },
+    accum: { r5: 4, r15: 2, r1h: 2, r4h: 2, r1d: 1, macroRange: 2, maxRng: 4, hasHtfAccum: false, label: '5m·R4' },
     hft: { trMin1: 900, tpsRatio: 1.5, maxTl: 1, trades1D: 100000 }
   });
   assert.equal(result.tridentTriggered, true);
