@@ -19,7 +19,12 @@ test('headers Supabase: chave moderna só em apikey e falhas REST são propagada
   const original = global.fetch;
   try {
     global.fetch = async () => ({ ok: false, status: 403, text: async () => 'denied' });
-    await assert.rejects(trainer.sbInsert('ml_samples', [{ id: 'x' }], true), /403/);
+    const validSample = {
+      id: 'x', symbol: 'BTCUSDT', tf: '15m', candle_time: 1700000000,
+      entry_price: 1, mfe_pct: 0, mae_pct: 0, net_pct: 0,
+      y_win: 1, y_mega: 0, label: 'WIN', vec16: new Array(16).fill(0)
+    };
+    await assert.rejects(trainer.sbInsert('ml_samples', [validSample], true), /403/);
     await assert.rejects(trainer.sbFetchRecentSamples(), /403/);
     await assert.rejects(trainer.fbReq('ml_brain_live', 'PUT', {}), /403/);
   } finally { global.fetch = original; }
@@ -62,5 +67,9 @@ test('treina, grava nas tabelas e publica no Firebase com dados sintéticos', as
     assert.equal(brain.winModel.weights.length, 16);
     assert(brain.trainCount >= 10 && brain.oosTestCount >= 3);
     assert(brain.trainCount < Math.floor(brain.totalSamplesInDb * 0.7), 'OOS needs a temporal embargo');
+    assert.equal(brain.megaBrainVersion, '1.0.0');
+    assert(brain.agentAuditSamplesCount > 0, 'historical samples must carry the shared 12-agent audit');
+    assert.equal(brain.agentConfluence.train.sampleCount + brain.agentConfluence.oos.sampleCount, brain.agentAuditSamplesCount);
+    assert.deepEqual(Object.keys(brain.modelsByStrategy).sort(), ['E1', 'E2', 'E3']);
   } finally { global.fetch = original; }
 });

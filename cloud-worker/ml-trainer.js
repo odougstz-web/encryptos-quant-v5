@@ -1,5 +1,5 @@
 /**
- * TREINADOR REAL DE MACHINE LEARNING 16D MULTI-ESTRATÉGIA (E1 / E2 / E3) — cloud-worker/ml-trainer.js (v2.2.1)
+ * TREINADOR REAL DE MACHINE LEARNING 16D MULTI-ESTRATÉGIA (E1 / E2 / E3) — cloud-worker/ml-trainer.js (v2.3.0)
  * Node.js 20 Puro (Zero npm install!) | Sincronizado c/ ml_curation_vault + 3 Cérebros + Zero Falsos Traps
  *
  * O que mudou na v2.2.1:
@@ -10,15 +10,18 @@
  *     - `isCleanContrastiveSample` filtra na leitura do Supabase/Firebase qualquer `TRAP_LOSS` antigo
  *       com `net_pct > -0.5` ou `mfe_pct >= 6.0` (e anomalias `mae_pct > 35%`), limpando `ml_dataset_compact`
  *       e os pesos de `E1`, `E2` e `E3` automaticamente.
- *  3. PRESERVA 100% DA v2.2.0:
+ *  3. MEGA BRAIN v2.3.0: Avaliação compartilhada dos 12 agentes, evidência compacta por amostra,
+ *     confluência OOS por agente/estratégia, proveniência e especialistas E1/E2/E3 no consumo em tempo real.
+ *  4. PRESERVA 100% DA v2.2.0:
  *     - 3 cérebros independentes (`modelsByStrategy: { E1, E2, E3 }`), balanceamento simétrico 2,2x,
  *       embargo temporal no OOS, dedupe anti-Postgres 21000, custos 0,15% e fallback Binance/Bybit/OKX.
  */
 'use strict';
 
 const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
+const { evaluateCandle12Agents, compactAgentEvidence, strategyBucketFromAudit } = require('../js/ml/agent-consensus.js');
 
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -475,6 +478,17 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
   const easOiTr = Number(easSnap?.['oi_trend:5m'] ?? easSnap?.['oi_trend:4h'] ?? 0);
   const easLsrTr = Number(easSnap?.['lsr_trend:5m'] ?? easSnap?.['lsr_trend:4h'] ?? 0);
   const easLsrVal = Number(easSnap?.['lsr:5m'] ?? 1.35);
+  // Adapta o mesmo contrato OHLCV usado pelo Master Audit; OI/LSR ausentes continuam indisponíveis.
+  const agentCandles = c.map((bar) => ({
+    ...bar,
+    volume: Number(bar.volume ?? bar.vol) || 0,
+    takerBuyVol: Number(bar.takerBuyVol ?? bar.buyVol) || 0
+  }));
+  const agentBtcCandles = Array.isArray(btcC) ? btcC.map((bar) => ({
+    ...bar,
+    volume: Number(bar.volume ?? bar.vol) || 0,
+    takerBuyVol: Number(bar.takerBuyVol ?? bar.buyVol) || 0
+  })) : null;
 
   const samples = [];
   let cooldownUntil = 24;
@@ -636,6 +650,8 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
 
     const sampleId = `${sym}_${tf}_${cur.time}`;
     if (isIdDeleted(curation?.deletedIds, sampleId)) continue;
+    const rawAgentAudit = evaluateCandle12Agents(agentCandles, i, agentBtcCandles, { side: 'LONG' });
+    const agentAudit = compactAgentEvidence(rawAgentAudit);
 
     samples.push({
       id: sampleId,
@@ -651,6 +667,8 @@ function mineCausalSamplesForTf(sym, tf, c, btcC, easSnap, curation) {
       y_mega: yMega,
       label: yMega ? 'MEGA_40_50' : (yWin ? 'WIN' : 'TRAP_LOSS'),
       sampleWeight: yMega ? 1.45 : (yWin ? 1.0 : 1.15),
+      origin: 'HISTORICAL_MINER',
+      agentAudit,
       vec16
     });
     cooldownUntil = i + 5;
@@ -688,7 +706,13 @@ function buildBalancedCompactSlice(sortedDataset, cap = 700) {
   const targetPos = Math.min(pos.length, Math.max(0, cap - targetNeg));
   return [...neg.slice(-targetNeg), ...pos.slice(-targetPos)]
     .sort((a, b) => a.candle_time - b.candle_time)
-    .map(sanitizeSqlSampleRow);
+    .map((s) => ({
+      ...sanitizeSqlSampleRow(s),
+      bucket: s.bucket || null,
+      strategyKey: s.strategyKey || classifyStrategyBucketFromSample(s),
+      origin: String(s.origin || 'LEGACY_SOURCE'),
+      agentAudit: compactAgentEvidence(s.agentAudit)
+    }));
 }
 
 function splitDatasetWithTemporalEmbargo(dataset) {
@@ -851,6 +875,53 @@ function trainStrategySpecialists(fullDedup, fallbackGlobalHead) {
   return out;
 }
 
+
+function summarizeAgentConfluence(rows) {
+  const strategies = {};
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    const strategyKey = ['E1', 'E2', 'E3'].includes(row?.strategyKey) ? row.strategyKey : null;
+    const evidence = compactAgentEvidence(row?.agentAudit);
+    if (!strategyKey || !evidence?.votes?.length) continue;
+    const strat = strategies[strategyKey] || (strategies[strategyKey] = { sampleCount: 0, agents: {} });
+    strat.sampleCount++;
+    for (const vote of evidence.votes) {
+      const agent = strat.agents[vote.id] || (strat.agents[vote.id] = {
+        observed: 0, unavailable: 0,
+        byVote: {
+          OK: { count: 0, wins: 0, netPctSum: 0, mfePctSum: 0, maePctSum: 0 },
+          WARN: { count: 0, wins: 0, netPctSum: 0, mfePctSum: 0, maePctSum: 0 },
+          VETO: { count: 0, wins: 0, netPctSum: 0, mfePctSum: 0, maePctSum: 0 }
+        }
+      });
+      if (vote.available === false) {
+        agent.unavailable++;
+        continue;
+      }
+      const bucket = agent.byVote[vote.vote] || agent.byVote.WARN;
+      agent.observed++;
+      bucket.count++;
+      bucket.wins += Number(row.y_win) === 1 ? 1 : 0;
+      bucket.netPctSum += Number(row.net_pct) || 0;
+      bucket.mfePctSum += Number(row.mfe_pct) || 0;
+      bucket.maePctSum += Math.abs(Number(row.mae_pct) || 0);
+    }
+  }
+  for (const strat of Object.values(strategies)) {
+    for (const agent of Object.values(strat.agents)) {
+      for (const bucket of Object.values(agent.byVote)) {
+        bucket.winRatePct = bucket.count ? Number((bucket.wins / bucket.count * 100).toFixed(1)) : null;
+        bucket.avgNetPct = bucket.count ? Number((bucket.netPctSum / bucket.count).toFixed(2)) : null;
+        bucket.avgMfePct = bucket.count ? Number((bucket.mfePctSum / bucket.count).toFixed(2)) : null;
+        bucket.avgMaePct = bucket.count ? Number((bucket.maePctSum / bucket.count).toFixed(2)) : null;
+        delete bucket.netPctSum;
+        delete bucket.mfePctSum;
+        delete bucket.maePctSum;
+      }
+    }
+  }
+  return { sampleCount: Object.values(strategies).reduce((sum, s) => sum + s.sampleCount, 0), strategies };
+}
+
 function unpackCoinsFromLatest(latestCloud) {
   const out = {};
   if (!latestCloud || typeof latestCloud !== 'object') return out;
@@ -953,7 +1024,9 @@ async function main() {
       id: String(ap.id),
       symbol: String(ap.symbol || '').toUpperCase(),
       tf: VALID_SQL_TFS.has(String(ap.tf || '').toLowerCase()) ? String(ap.tf).toLowerCase() : '15m',
-      bucket: ap.bucket || null,
+      bucket: ap.bucket || strategyBucketFromAudit(ap.agentAudit),
+      origin: ap.origin || 'MASTER_AUDIT_CURATED',
+      agentAudit: compactAgentEvidence(ap.agentAudit),
       candle_time: Number(ap.timeSec) || Math.floor((Number(ap.savedAt) || Date.now()) / 1000),
       entry_price: Number(ap.entryPrice) > 0 ? Number(ap.entryPrice) : 1,
       mfe_pct: Number(ap.mfePct) || 0,
@@ -977,7 +1050,9 @@ async function main() {
       id,
       symbol: String(h.s).toUpperCase(),
       tf: '15m',
-      bucket: h.bkt || null,
+      bucket: h.bkt || strategyBucketFromAudit(h.agentAudit) || null,
+      origin: 'TOP3_TRACKER',
+      agentAudit: compactAgentEvidence(h.agentAudit),
       candle_time: Number(h.t0) || 0,
       entry_price: Number(h.p0) > 0 ? Number(h.p0) : 1,
       mfe_pct: Number(h.mfe) || 0,
@@ -1004,7 +1079,9 @@ async function main() {
         id,
         symbol: String(v.symbol).toUpperCase(),
         tf: VALID_SQL_TFS.has(String(v.tf || '').toLowerCase()) ? String(v.tf).toLowerCase() : '15m',
-        bucket: v.bucket || null,
+        bucket: v.bucket || strategyBucketFromAudit(v.agentAudit) || null,
+        origin: v.origin || 'NEURAL_VAULT',
+        agentAudit: compactAgentEvidence(v.agentAudit),
         candle_time: Number(v.time) || Math.floor((Number(v.savedAt) || Date.now()) / 1000),
         entry_price: Number(v.entryPrice) > 0 ? Number(v.entryPrice) : 1,
         mfe_pct: mfe,
@@ -1035,7 +1112,9 @@ async function main() {
       id,
       symbol: String(t.symbol).toUpperCase(),
       tf: VALID_SQL_TFS.has(String(t.tf || '').toLowerCase()) ? String(t.tf).toLowerCase() : '15m',
-      bucket: t.strategyBucket || null,
+      bucket: t.strategyBucket || strategyBucketFromAudit(t.agentAudit) || null,
+      origin: 'TELEGRAM_HISTORY',
+      agentAudit: compactAgentEvidence(t.agentAudit),
       candle_time: Number(t.openedSec) || Math.floor((Number(t.closedAt) || Date.now()) / 1000),
       entry_price: Number(t.entry) > 0 ? Number(t.entry) : 1,
       mfe_pct: mfe,
@@ -1095,6 +1174,8 @@ async function main() {
       ...cleanRow,
       bucket: row.bucket || null,
       strategyKey: classifyStrategyBucketFromSample({ ...cleanRow, bucket: row.bucket || null }),
+      origin: String(row.origin || 'LEGACY_SOURCE'),
+      agentAudit: compactAgentEvidence(row.agentAudit),
       sampleWeight: weight
     });
   };
@@ -1128,6 +1209,10 @@ async function main() {
   const winHead = trainLogisticHead(trainSet, testSet, 'y_win');
   const megaHead = trainLogisticHead(trainSet, testSet, 'y_mega');
   const modelsByStrategy = trainStrategySpecialists(fullDedup, winHead);
+  const agentConfluence = {
+    train: summarizeAgentConfluence(trainSet),
+    oos: summarizeAgentConfluence(testSet)
+  };
 
   const featureImportance = FEATURE_NAMES.map((name, idx) => ({
     idx,
@@ -1168,6 +1253,9 @@ async function main() {
     megaSamplesCount: dataset.filter((d) => d.y_mega === 1).length,
     curatedApprovedCount: approvedEntries.length,
     bucketCounts: bucketStats,
+    megaBrainVersion: '1.0.0',
+    agentAuditSamplesCount: agentConfluence.train.sampleCount + agentConfluence.oos.sampleCount,
+    agentConfluence,
     featureNames: FEATURE_NAMES,
     winModel: winHead,
     megaModel: megaHead,
@@ -1242,5 +1330,6 @@ module.exports = {
   splitDatasetWithTemporalEmbargo,
   trainLogisticHead,
   trainStrategySpecialists,
+  summarizeAgentConfluence,
   main
 };

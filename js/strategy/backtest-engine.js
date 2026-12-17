@@ -615,6 +615,7 @@
     const lvResult = {
       isRefined: Boolean(stratResult.strategy.isRefined),
       strategyName: stratResult.strategy.name,
+      side: preferredSide,
       scoreLong,
       sixPillarsCount,
       btcMasterRegime: btcMaster,
@@ -878,7 +879,7 @@
             (document.head || document.documentElement).appendChild(sc);
           };
           loadOnce('EncryptosCloudSync', './js/core/cloud-sync.js?v=2.9.1');
-          loadOnce('EncryptosRealML', './js/ml/ml-brain-bridge.js?v=2.1.1');
+          loadOnce('EncryptosRealML', './js/ml/ml-brain-bridge.js?v=2.2.0');
           loadOnce('EncryptosSupabaseTrainer', './js/ml/supabase-wyckoff-trainer.js?v=5.0.1');
         }, 260);
       } catch (_) {}

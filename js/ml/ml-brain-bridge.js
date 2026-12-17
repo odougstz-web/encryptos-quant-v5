@@ -1,5 +1,5 @@
 /**
- * PONTE REAL DO CÉREBRO ML 16D — js/ml/ml-brain-bridge.js (v2.1.1)
+ * PONTE REAL DO CÉREBRO ML 16D — js/ml/ml-brain-bridge.js (v2.2.0)
  * Zero Build Step | 100% Completo e Sem Cortes | Aplica Pesos SGD 16D (Supabase/Firebase) no Motor
  */
 (function (root, factory) {
@@ -50,12 +50,30 @@
 
   const encodeEngineFeature16 = (typeof module === 'object' && module.exports ? require('./feature-vec16.js') : root.EncryptosFeature16).createBrainEncoder({ clamp });
 
-  function predictWithTrainedBrain(f) {
+  function resolveStrategyKey(f) {
+    if (!f || typeof f !== 'object') return null;
+    const explicit = String(f.strategyKey || f.strategyBucket || f.bucket || f.triggerType || '').toUpperCase();
+    if (/\bE1(?:_WAVE_START)?\b/.test(explicit) || explicit.includes('E1_SAIDA_BASE')) return 'E1';
+    if (/\bE2(?:_PULLBACK)?\b/.test(explicit) || explicit.includes('E2_PULLBACK_RELOAD')) return 'E2';
+    if (/\bE3(?:_NEW_OPPORTUNITY)?\b/.test(explicit) || explicit.includes('E3_SWEEP_RECLAIM') || explicit.includes('E3_ROMPIMENTO_LTB')) return 'E3';
+    // Mapeia somente confluências explícitas do vetor vivo; sem gatilho inequívoco, usa o cérebro global.
+    if (f.boxSweepReclaimUp || f.wyckoffSpringBull) return 'E3';
+    if (f.boxBreakoutUp || f.rangeReleaseUp) return 'E1';
+    if (f.wyckoffReaccumSweepLps) return 'E2';
+    return null;
+  }
+
+  function predictWithTrainedBrain(f, context = {}) {
     const b = state.brain;
     if (!b || !Array.isArray(b.winModel?.weights) || !f) return null;
+    const side = String(context.side || f.side || 'LONG').toUpperCase();
+    const strategyKey = side === 'LONG' ? resolveStrategyKey(f) : null;
+    const specialist = strategyKey ? b.modelsByStrategy?.[strategyKey] : null;
+    const useSpecialist = Boolean(specialist?.isDedicated && Array.isArray(specialist.winModel?.weights) && specialist.winModel.weights.length === 16);
+    const winHead = useSpecialist ? specialist.winModel : b.winModel;
     const x = encodeEngineFeature16(f);
-    const wWin = b.winModel.weights;
-    const bWin = Number(b.winModel.bias) || 0;
+    const wWin = winHead.weights;
+    const bWin = Number(winHead.bias) || 0;
     const zWin = x.reduce((s, v, i) => s + v * (Number(wWin[i]) || 0), bWin);
     const winProbPct = Math.round(sigmoid(zWin) * 100);
 
@@ -71,12 +89,17 @@
       ? 'VETO_TRAP'
       : (winProbPct >= THRESHOLDS.boostProbPct || megaProbPct >= THRESHOLDS.megaBoostProbPct ? 'BOOST_A_PLUS' : 'NEUTRAL');
 
-    return { winProbPct, megaProbPct, action, sampleCount: b.totalSamplesInDb || 0 };
+    return {
+      winProbPct, megaProbPct, action,
+      strategyKey,
+      specialistUsed: useSpecialist,
+      sampleCount: useSpecialist ? (specialist.totalSamples || b.totalSamplesInDb || 0) : (b.totalSamplesInDb || 0)
+    };
   }
 
   function applyMlDecisionToLiveStatus(liveStatus, lastFeature) {
     if (!liveStatus || !lastFeature) return liveStatus;
-    const pred = predictWithTrainedBrain(lastFeature);
+    const pred = predictWithTrainedBrain(lastFeature, { side: liveStatus.side });
     if (!pred) return liveStatus;
 
     liveStatus.realMl = pred;
@@ -95,9 +118,9 @@
       const delta = Math.min(12, Math.round((pred.winProbPct - 55) * 0.4));
       liveStatus.scoreLong = Math.min(100, (liveStatus.scoreLong || 0) + Math.max(4, delta));
       if (liveStatus.directTrigger && liveStatus.scoreLong >= 74) liveStatus.isAPlus = true;
-      reasons.unshift(`🧠 ML REAL A+: Gain ${pred.winProbPct}% · Mega-Onda ${pred.megaProbPct}% (${pred.sampleCount} casos)`);
+      reasons.unshift(`🧠 ML REAL A+: Gain ${pred.winProbPct}% · Mega-Onda ${pred.megaProbPct}% (${pred.sampleCount} casos)${pred.specialistUsed ? ` · Especialista ${pred.strategyKey}` : ''}`);
     } else {
-      reasons.unshift(`🧬 ML Real: Gain ${pred.winProbPct}% · Mega ${pred.megaProbPct}%`);
+      reasons.unshift(`🧬 ML Real: Gain ${pred.winProbPct}% · Mega ${pred.megaProbPct}%${pred.specialistUsed ? ` · Especialista ${pred.strategyKey}` : ''}`);
     }
     liveStatus.reasons = reasons;
     return liveStatus;
@@ -186,6 +209,42 @@
     }
   }
 
+  function renderMegaBrainDetails(brain) {
+    const strategies = ['E1', 'E2', 'E3'];
+    const oos = brain?.agentConfluence?.oos?.strategies || {};
+    const cards = strategies.map((key) => {
+      const model = brain?.modelsByStrategy?.[key] || {};
+      const evidence = oos[key] || {};
+      const agents = Object.entries(evidence.agents || {}).sort((a, b) => {
+        const count = (x) => Object.values(x.byVote || {}).reduce((n, v) => n + (Number(v.count) || 0), 0);
+        return count(b[1]) - count(a[1]);
+      });
+      const agentRows = agents.map(([id, item]) => {
+        const cells = ['OK', 'WARN', 'VETO'].map((vote) => {
+          const s = item.byVote?.[vote] || {};
+          return `${vote} ${s.count || 0}/${s.winRatePct === null || s.winRatePct === undefined ? '--' : `${s.winRatePct}%`}`;
+        }).join(' · ');
+        return `<div style="font-size:9px;color:#a1a1aa;padding:3px 0;border-top:1px solid #22252d;"><strong style="color:#e4e4e7;">${id}</strong> ${cells} · indisponível ${item.unavailable || 0}</div>`;
+      }).join('');
+      const head = model.winModel || {};
+      return `
+        <div style="background:#090c10;border:1px solid #27303b;border-radius:10px;padding:8px;margin-top:7px;">
+          <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+            <strong style="color:#e9d5ff;">${key}</strong>
+            <strong style="color:${model.isDedicated ? '#00d992' : '#f5b700'};">${model.isDedicated ? 'ESPECIALISTA' : 'FALLBACK GLOBAL'}</strong>
+          </div>
+          <div style="color:#a1a1aa;font-size:9.5px;margin-top:3px;">Pos ${model.posSamples ?? 0} · Neg ${model.negSamples ?? 0} · OOS ${head.mlOosWinRatePct ?? '--'}% · ${evidence.sampleCount || 0} amostras de auditoria OOS</div>
+          ${agentRows || '<div style="font-size:9px;color:#71717a;margin-top:5px;">Sem evidência A1–A12 suficiente neste OOS.</div>'}
+        </div>`;
+    }).join('');
+    return `
+      <div style="margin-top:10px;">
+        <strong style="color:#e9d5ff;">🧠 Mega Brain · especialistas e confluências OOS</strong>
+        <div style="font-size:9.5px;color:#a1a1aa;margin-top:3px;">Os votos A1–A12 são métricas de auditoria; ainda não são um novo veto/boost operacional.</div>
+        ${cards}
+      </div>`;
+  }
+
   function openAuditModal() {
     if (typeof document === 'undefined') return;
     let m = document.getElementById('eq-real-ml-modal');
@@ -198,7 +257,7 @@
     }
     const b = state.brain;
     m.innerHTML = `
-      <div style="width:100%;max-width:460px;background:#11161d;border:1px solid #c084fc;border-radius:16px;padding:15px;color:#edf2f7;font-size:11.5px;">
+      <div style="width:100%;max-width:520px;max-height:86vh;overflow:auto;background:#11161d;border:1px solid #c084fc;border-radius:16px;padding:15px;color:#edf2f7;font-size:11.5px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
           <strong style="color:#e9d5ff;">🧠 Auditoria do Cérebro ML Real 16D</strong>
           <button id="eq-rml-close" type="button" style="background:#171e28;color:#fff;border:0;border-radius:8px;padding:4px 9px;">✕</button>
@@ -211,6 +270,7 @@
             <div>⚙️ Motor Acoplado: <strong style="color:#00d992;">${state.hooked ? 'SIM (Veto ≤42% / Boost ≥65%)' : 'Aguardando Engine'}</strong></div>
             <div style="margin-top:6px;color:#f5b700;">🏆 Top Pesos Aprendidos: ${(b.topDrivers || []).slice(0, 3).map((d) => `${d.name} (${d.weightWin > 0 ? '+' : ''}${d.weightWin})`).join(' · ')}</div>
           </div>
+          ${renderMegaBrainDetails(b)}
         ` : `
           <div style="background:#090c10;border:1px solid #202938;border-radius:12px;padding:12px;color:#7c8b9e;">
             Nenhum modelo treinado recebido ainda. Conecte o botão <strong>🗄️ Supabase</strong> ao lado e toque em <strong>🧠 Treinar IA Supabase</strong>!
@@ -251,12 +311,13 @@
   }
 
   return {
-    VERSION: '2.1.1',
+    VERSION: '2.2.0',
     THRESHOLDS,
     hookEngine,
     setLiveBrain,
     encodeEngineFeature16,
     predictWithTrainedBrain,
+    resolveStrategyKey,
     applyMlDecisionToLiveStatus,
     pullBrainFromCloud,
     openAuditModal
