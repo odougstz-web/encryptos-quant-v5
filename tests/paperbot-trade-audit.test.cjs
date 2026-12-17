@@ -65,7 +65,7 @@ test('Paper Bot applies Desk partial trigger, persists full entry lineage, range
 test('Paper Bot loads audit helpers before the live manager without changing strategy or Collector scripts', () => {
   const html = read('index.html');
   assert.match(html, /paperbot-trade-audit\.js[^\n]*\n\s*<script src="\.\/js\/core\/paperbot-telegram-live\.js/);
-  assert.match(html, /paperbot-telegram-live\.js\?v=1\.0\.3/);
+  assert.match(html, /paperbot-telegram-live\.js\?v=1\.0\.4/);
   const source = read('js/core/paperbot-telegram-live.js');
   assert.match(source, /BINANCE_1M_KLINE/);
   assert.match(source, /maxFavorableSource/);
