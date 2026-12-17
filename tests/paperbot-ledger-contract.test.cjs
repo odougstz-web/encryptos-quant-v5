@@ -130,7 +130,8 @@ test('cloud entry notification is confirmed by Telegram API and its message ID i
   assert.ok(source.includes('telegramMessageId: w.telegramMessageId || null'));
 });
 
-\ntest('Paper CSV exports retain realized partial detail and expose reconciliation only when all legs are known', () => {
+
+test('Paper CSV exports retain realized partial detail and expose reconciliation only when all legs are known', () => {
   const radar = read('js/core/paperbot-telegram-live.js');
   const unified = read('js/strategy/risk-guard.js');
 
