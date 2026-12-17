@@ -3661,5 +3661,7 @@ module.exports = {
   mergeRuntimeConfig,
   buildConfigSyncReceipt,
   readAuthorizedPaperTradeDecisions,
-  buildPaperTradeCloudSignal
+  buildPaperTradeCloudSignal,
+  buildPaperTradeOrderPayloadFromAudit,
+  configureSuperPanelCloudRuntime
 };
