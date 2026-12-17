@@ -1386,19 +1386,22 @@ function predictStrategySpecialistMlProb(mlModel, side, vec8, vec16, brain16d, s
 function appendDecisionToBlackBox(tgState, entry) {
   if (!tgState || !entry || !entry.symbol) return false;
   tgState.decisionLog = Array.isArray(tgState.decisionLog) ? tgState.decisionLog : [];
-  const dedupeKey = `${entry.symbol}:${entry.stage}:${entry.verdict}:${entry.reason || ''}`;
-  const prevTs = DECISION_DEDUPE_MAP.get(dedupeKey) || 0;
   const now = Date.now();
-  if (entry.verdict !== 'APPROVED_OPENED' && (now - prevTs) < 720000) return false;
+  const eventInput = Object.assign({ ts: now, sourcePipeline: 'CLOUD_TELEGRAM_WORKER' }, entry);
+  const event = typeof EngineControlConfig.createDecisionEvent === 'function'
+    ? EngineControlConfig.createDecisionEvent(eventInput)
+    : Object.assign({ iso: new Date(now).toISOString() }, eventInput);
+  const dedupeKey = String(event.symbol) + ':' + String(event.stage) + ':' + String(event.verdict) + ':' + String(event.reason || '');
+  const prevTs = DECISION_DEDUPE_MAP.get(dedupeKey) || 0;
+  if (event.verdict !== 'APPROVED_OPENED' && (now - prevTs) < 720000) return false;
   DECISION_DEDUPE_MAP.set(dedupeKey, now);
   if (DECISION_DEDUPE_MAP.size > 400) DECISION_DEDUPE_MAP.delete(DECISION_DEDUPE_MAP.keys().next().value);
 
-  tgState.decisionLog.unshift(Object.assign({ ts: now, iso: new Date(now).toISOString() }, entry));
+  tgState.decisionLog.unshift(event);
   const cutoff24h = now - 86400000;
   tgState.decisionLog = tgState.decisionLog.filter((x, idx) => idx < 140 && (x.ts || now) >= cutoff24h);
   return true;
 }
-
 function ensureSignalDiagnostics(tgState) {
   const today = new Date().toISOString().slice(0, 10);
   const current = tgState.signalDiagnostics && typeof tgState.signalDiagnostics === 'object'
