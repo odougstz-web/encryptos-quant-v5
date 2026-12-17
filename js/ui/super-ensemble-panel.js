@@ -1156,7 +1156,21 @@
     var risk = control && control.risk || {};
     var selectedLev = Number(risk.maxLeverage || 10);
     if (risk.leverageMode !== 'FIXED' && Number(p.leverage) > 0) selectedLev = Math.min(selectedLev, Number(p.leverage));
+    var decisionApi = root && root.EncryptosPaperTradeDecision;
+    var configRevision = String(control && control.updatedAt || '');
+    var paperDecision = decisionApi && decisionApi.createApproval ? decisionApi.createApproval({
+      symbol: auditedItem.symbol, side: 'LONG', approved: auditedItem.readyToEnter === true,
+      reason: auditedItem.reason || auditedItem.shieldVeto || '',
+      configRevision: configRevision, configUpdatedAt: Number(control && control.updatedAt || 0),
+      evidence: auditedItem.deskFilterEvidence || {}, ts: Date.now()
+    }) : null;
+    if (!paperDecision || !paperDecision.approved) {
+      return { ok: false, reason: 'Contrato de decisão Paper Trade indisponível ou sem aprovação' };
+    }
     var orderPayload = {
+      decision: paperDecision,
+      decisionId: paperDecision.decisionId,
+      configRevision: configRevision,
       sourcePipeline: 'SUPER_PANEL_RADAR',
       deskFilterEvidence: auditedItem.deskFilterEvidence || { ltbBroken: auditedItem.ltbBroken === true, ltbBreakTimeframes: auditedItem.ltbBreakTimeframes || [], aboveMedian20: auditedItem.aboveMedian20 === true },
       ltbBroken: auditedItem.ltbBroken === true,
