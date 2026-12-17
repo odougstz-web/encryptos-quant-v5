@@ -48,7 +48,7 @@ test('Super Panel stamps the decision contract and Paper Bot validates it before
   assert.match(panel, /decision: paperDecision/);
   assert.match(panel, /configRevision: configRevision/);
   assert.match(paper, /validateApproval\(meta\.decision/);
-  assert.match(paper, /meta\.sourcePipeline \/\|\| ''\) === 'SUPER_PANEL_RADAR'/);
+  assert.match(paper, /String\(meta\.sourcePipeline \|\| ''\) === 'SUPER_PANEL_RADAR'/);
   assert.ok(html.indexOf('papertrade-decision-contract.js') < html.indexOf('paperbot-telegram-live.js'));
 });
 
