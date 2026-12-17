@@ -34,9 +34,13 @@ test('Super Panel does not lock a failed Paper Bot open for 45 minutes or duplic
   assert.match(source, /else \{\s*lsSet\(PENDING_ORDER_KEY, orderPayload\)/);
 });
 
-test('Fractal surf stage references the declared third liquidity flag', () => {
+test('Fractal Surf tracks the third target separately from the BE / LIQ1 / LIQ2 ladder stages', () => {
   const source = read('js/strategy/surf-exit.js');
   assert.match(source, /hitLiq3 = false/);
-  assert.match(source, /surfStage: surfLadderMode \? \(hitLiq3 \? 4/);
+  assert.match(source, /if \(!surfLadderMode && !hitLiq3 && reached\(favP, target\)\)/);
+  assert.match(source, /hitLiq3 = true/);
+  assert.match(source, /hitLiq3 \? 2\.65 : 3\.05/);
+  assert.match(source, /surfStage: surfLadderMode \? \(hitLiq2 \? 3 : \(hitLiq1 \? 2 : \(hitBe \? 1 : 0\)\)\)/);
+  assert.match(source, /partialStage: surfLadderMode \? \(hitLiq2 \? 2 : \(hitLiq1 \? 1 : 0\)\)/);
   assert.doesNotMatch(source, /enteredMegaSurf/);
 });
