@@ -714,7 +714,9 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     if (px <= 0) continue;
 
     const oiUsd = numScalar(c?.['oi:5m'] ?? c?.oi, 0) || 0;
-    const alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, c);
+    const sharedContext = SharedE123Decision.normalizeCoinContext(c, stdCoins.BTCUSDT || {});
+    const hasNullExp = sharedContext.hasNullExp;
+    const alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, c, hasNullExp);
     if (cfg.onlyBinanceAlpha && !alphaInfo.isAlpha) {
       if ((c.__panelRank || 99) <= 12) skippedDiagnostics.push({
         symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: 'nao_e_binance_alpha'
@@ -722,7 +724,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       continue;
     }
 
-    const hft = getEffectiveHftMetrics(c);
+    const hft = sharedContext.hft;
     const panelRank = Number(c.__panelRank || 99);
     // Same Paper/Super Panel universe gate: native eAssets Top 35 and at least 753 trades/minute.
     if (panelRank > 35 || hft.trMin1 < 753) {
@@ -732,31 +734,8 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       });
       continue;
     }
-    const oiEff = getEffectiveOiTrend(c);
-    const oiTr4h = numScalar(c['oi_trend:4h'], 0) || 0;
-    const lsr5 = numScalar(c['lsr:5m'] != null ? c['lsr:5m'] : c.lsr, 1.35);
-    const lsrTr5 = numScalar(c['lsr_trend:5m'] != null ? c['lsr_trend:5m'] : c.lsr_trend, 0) || 0;
-    const lsrTr4h = numScalar(c['lsr_trend:4h'], 0) || 0;
-    const exp1 = numScalar(c['exp:1m'], 0) || 0;
-    const exp5 = numScalar(c['exp:5m'] != null ? c['exp:5m'] : c.exp, exp1);
-    const hasNullExp = Boolean(c.__hasNullExp) ||
-      ((c['exp:5m'] === null || c['exp:5m'] === undefined) &&
-        (c['exp:1m'] === null || c['exp:1m'] === undefined));
-    let eb5 = numScalar(c['exp_btc:5m'], null);
-    if (!hasNullExp && (eb5 === null || eb5 === 0)) {
-      const btcE5 = numScalar(stdCoins.BTCUSDT?.['exp:5m'], 0) || 0;
-      eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
-    }
-    const eb5Val = eb5 === null ? 0 : eb5;
-    const eb15 = numScalar(c['exp_btc:15m'], eb5Val) || 0;
-    const eb1h = numScalar(c['exp_btc:1h'], eb15) || 0;
-    const eb4h = numScalar(c['exp_btc:4h'], eb1h) || 0;
-    const eb1d = numScalar(c['exp_btc:1D'] ?? c['exp_btc:1d'], 0) || 0;
-    const rsi5 = numScalar(c['rsi:5m'] != null ? c['rsi:5m'] : c.rsi, 50);
-    const chg1d = numScalar(c['price_change:1D'] != null ? c['price_change:1D'] : c.price_change_24h, 0);
-    const trades1D = numScalar(c['trades:1D'], 0) || 0;
-    const accum = extractMtfAccumulation(c);
-
+    const { oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h, eb5, eb15, eb1h, eb4h, eb1d,
+      exp1, exp5, chg1d, trades1D, rsi5, rsi15, accum } = sharedContext;
 
     const scRec = secondChanceMap?.[sym];
     const hasSecondChance = Boolean(scRec && (nowSec - Number(scRec.exitedAtSec || 0)) <= 5400);
@@ -771,13 +750,8 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       continue;
     }
 
-    const funding = numScalar(c.funding_rate ?? c.fundingRate, 0);
-    const rsi15 = numScalar(c['rsi:15m'], rsi5);
-    const common = {
-      hasNullExp, oiEff, oiTr4h, lsr5, lsrTr5, lsrTr4h,
-      eb5: eb5Val, eb15, eb1h, eb4h, eb1d, exp5, exp1,
-      chg1d, trades1D, rsi5, accum, hft, session: c.__session || {}
-    };
+    const funding = sharedContext.fundingRate === null ? 0 : sharedContext.fundingRate;
+    const common = sharedContext;
     const longDecision = cfg.sideMode !== 'SHORT_ONLY'
       ? SharedE123Decision.classifyBucket({ ...common, side: 'LONG' }) : null;
     const shortDecision = cfg.sideMode !== 'LONG_ONLY'
@@ -1202,7 +1176,7 @@ function classifyAndRouteStrategy(input) {
     forcedBucket, hft, expBtc, expBtc1h, expBtc15, expBtc4h, expBtc1d,
     exp5, exp1, chg1d, trades1D, hasNullExp, fundingRate, macroPermission,
     minOiTrend, minTakerRatio, fClosed, fLive, liveContinuation, liveRejected,
-    isBinanceAlpha, preferredEngineKey
+    isBinanceAlpha, preferredEngineKey, session
   } = input;
   const isLong = String(side || 'LONG').toUpperCase() !== 'SHORT';
   const normalizedSide = isLong ? 'LONG' : 'SHORT';
@@ -1237,7 +1211,7 @@ function classifyAndRouteStrategy(input) {
     eb5: expBtc, eb15: expBtc15, eb1h: expBtc1h, eb4h: expBtc4h, eb1d: expBtc1d,
     exp5, exp1, rsi5, chg1d, trades1D,
     accum, hft,
-    session: {}
+    session: session || {}
   });
   let bucket = bucketDecision.bucket;
   let bucketState = bucketDecision.bucketState;
@@ -1767,40 +1741,38 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   }
 
   const side = trapAudit?.side || (closedLive?.livePlan?.side === 'SHORT' ? 'SHORT' : prelimSide);
-  const accum = extractMtfAccumulation(coinObj);
-  const hft = getEffectiveHftMetrics(coinObj);
-  const oiEff = getEffectiveOiTrend(coinObj);
-  const oi5Raw = numScalar(coinObj?.['oi_trend:5m'] ?? coinObj?.oi_trend, null);
-  const oi4hRaw = numScalar(coinObj?.['oi_trend:4h'], null);
-  const oiTr4h = oi4hRaw === null ? 0 : oi4hRaw;
+  const sharedMarketContext = SharedE123Decision.normalizeCoinContext(
+    coinObj,
+    extras.btcEas || CACHED_SANDBOX?.__ENCRYPTOS_CLOUD_LATEST__?.coins?.BTCUSDT || {}
+  );
+  const accum = sharedMarketContext.accum;
+  const hft = sharedMarketContext.hft;
+  const oiEff = sharedMarketContext.oiEff;
+  const oi5Raw = sharedMarketContext.oi5Raw;
+  const oi4hRaw = sharedMarketContext.oi4hRaw;
+  const oiTr4h = sharedMarketContext.oiTr4h;
   const oiAvailable = oi5Raw !== null || oi4hRaw !== null;
   const directionalOiTrend = oiAvailable ? resolveDirectionalOiTrend(side, oiEff) : null;
-  const lsrRaw = numScalar(coinObj?.['lsr:5m'] != null ? coinObj?.['lsr:5m'] : coinObj?.lsr, null);
+  const lsrRaw = sharedMarketContext.lsrRaw;
   const lsrAvailable = lsrRaw !== null && Number.isFinite(lsrRaw) && lsrRaw > 0;
   const lsrVal = lsrAvailable ? lsrRaw : 1.25;
-  const lsrTr5 = numScalar(coinObj?.['lsr_trend:5m'] != null ? coinObj?.['lsr_trend:5m'] : coinObj?.lsr_trend, 0) || 0;
-  const lsrTr4h = numScalar(coinObj?.['lsr_trend:4h'], 0) || 0;
-  const exp1 = numScalar(coinObj?.['exp:1m'], 0) || 0;
-  const exp5 = numScalar(coinObj?.['exp:5m'] != null ? coinObj?.['exp:5m'] : coinObj?.exp, exp1);
-  const hasNullExp = Boolean(coinObj?.__hasNullExp) ||
-    ((coinObj?.['exp:5m'] === null || coinObj?.['exp:5m'] === undefined) &&
-      (coinObj?.['exp:1m'] === null || coinObj?.['exp:1m'] === undefined));
-  let eb5 = numScalar(coinObj?.['exp_btc:5m'], null);
-  if (!hasNullExp && (eb5 === null || eb5 === 0)) {
-    const btcE5 = numScalar(extras.btcEas?.['exp:5m'], 0) || 0;
-    eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
-  }
-  const eb5Val = eb5 === null ? 0 : eb5;
-  const eb15 = numScalar(coinObj?.['exp_btc:15m'], eb5Val) || 0;
-  const eb1h = numScalar(coinObj?.['exp_btc:1h'], eb15) || 0;
-  const eb4h = numScalar(coinObj?.['exp_btc:4h'], eb1h) || 0;
-  const eb1d = numScalar(coinObj?.['exp_btc:1D'] ?? coinObj?.['exp_btc:1d'], 0) || 0;
-  const rsi5Val = numScalar(coinObj?.['rsi:5m'] != null ? coinObj?.['rsi:5m'] : coinObj?.rsi, 50);
-  const chg1d = numScalar(coinObj?.['price_change:1D'] != null ? coinObj?.['price_change:1D'] : coinObj?.price_change_24h, 0);
-  const trades1D = numScalar(coinObj?.['trades:1D'], 0) || 0;
+  const lsrTr5 = sharedMarketContext.lsrTr5;
+  const lsrTr4h = sharedMarketContext.lsrTr4h;
+  const eb5 = sharedMarketContext.eb5;
+  const eb5Val = eb5;
+  const eb15 = sharedMarketContext.eb15;
+  const eb1h = sharedMarketContext.eb1h;
+  const eb4h = sharedMarketContext.eb4h;
+  const eb1d = sharedMarketContext.eb1d;
+  const exp1 = sharedMarketContext.exp1;
+  const exp5 = sharedMarketContext.exp5;
+  const rsi5Val = sharedMarketContext.rsi5;
+  const chg1d = sharedMarketContext.chg1d;
+  const trades1D = sharedMarketContext.trades1D;
+  const hasNullExp = sharedMarketContext.hasNullExp;
   const fundingRaw = (liqSnap?.fundingRate !== null && liqSnap?.fundingRate !== undefined && Number.isFinite(Number(liqSnap.fundingRate)))
     ? Number(liqSnap.fundingRate)
-    : numScalar(coinObj?.funding_rate ?? coinObj?.fundingRate, null);
+    : sharedMarketContext.fundingRate;
   const fundingRate = fundingRaw === null ? null : Number(fundingRaw);
   const btcSupportsSide = side === 'LONG'
     ? (!btcRegime?.inAnyReset || eb5 > 0 || eb1h >= 1.5)
@@ -1818,7 +1790,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     oi5m: oi5Raw,
     oiTr4h,
     oiAvailable,
-    lsr5: lsrVal,
+    lsr5: sharedMarketContext ? sharedMarketContext.lsr5 : lsrVal,
     lsrAvailable,
     rsi5: rsi5Val,
     isFreshLtb: isFreshLtbSide,
