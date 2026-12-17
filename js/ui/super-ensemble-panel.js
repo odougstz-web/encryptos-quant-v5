@@ -1126,6 +1126,18 @@
     } finally { state.auditingTop5 = false; renderSuperPanelDom(); }
   }
 
+  function configureCloudAuditContext(options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    if (opts.tf) state.tf = String(opts.tf);
+    if (opts.liq24x7 && typeof opts.liq24x7 === 'object') state.liq24x7 = opts.liq24x7;
+    if (opts.brain16d && typeof opts.brain16d === 'object') state.brain16d = opts.brain16d;
+    if (typeof opts.onlyBinanceAlpha === 'boolean') state.onlyBinanceAlpha = opts.onlyBinanceAlpha;
+    if (opts.enabledBots && typeof opts.enabledBots === 'object') state.enabledBots = Object.assign({}, state.enabledBots, opts.enabledBots);
+    if (opts.alphaRegistry && typeof opts.alphaRegistry === 'object') state.alphaRegistry = opts.alphaRegistry;
+    top5AuditCache.clear();
+    return { ok: true, tf: state.tf, onlyBinanceAlpha: state.onlyBinanceAlpha };
+  }
+
   function setBucketFilter(bucketId) {
     if (!BUCKET_META[bucketId]) return;
     state.activeBucketFilter = bucketId;
@@ -1552,6 +1564,7 @@
     resolveActiveBtcRegime: resolveActiveBtcRegime,
     evaluateSuperFunnel: evaluateSuperFunnel,
     auditCoinAcross3Engines: auditCoinAcross3Engines,
+    configureCloudAuditContext: configureCloudAuditContext,
     refreshTop5DeepAudit: refreshTop5DeepAudit,
     toggleCoinInC3: toggleCoinInC3,
     getState: function () { return state; }
