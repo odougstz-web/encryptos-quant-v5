@@ -1387,13 +1387,23 @@ function evaluateFreshLtbBreak(candles, tf) {
   }
 }
 
-function assignDynamicSubBotTag(side, strategyKey, trapType, isDecoupledG5, freshLtb, accum) {
-  if (side === 'LONG' && isDecoupledG5) return 'G5';
-  if (side === 'SHORT') return trapType === 'LONG_TRAP' ? 'G8' : 'G4';
-  if (strategyKey === 'E2') return 'G2';
-  if (strategyKey === 'E3') return freshLtb ? 'G8' : 'G7';
-  if (trapType === 'SHORT_TRAP' || accum.maxRng >= 4) return 'G6';
-  return 'G1';
+function assignDynamicSubBotTag(side, strategyKey, trapType, isDecoupledG5, freshLtb, accum, context = {}) {
+  const bucket = strategyKey === 'E1' ? 'E1_WAVE_START'
+    : (strategyKey === 'E2' ? 'E2_PULLBACK' : 'E3_NEW_OPPORTUNITY');
+  return SharedE123Decision.assignSubBot({
+    side,
+    bucket,
+    trapType,
+    forceG5: Boolean(isDecoupledG5),
+    btcReset: Boolean(context.btcReset),
+    eb5: context.eb5,
+    eb1h: context.eb1h,
+    flipped: Boolean(context.flipped),
+    hasHtfAccum: Boolean(accum?.hasHtfAccum),
+    maxRng: Number(accum?.maxRng) || 0,
+    rsi5: context.rsi5,
+    inC2OrC3: Boolean(context.inC2OrC3)
+  });
 }
 
 /* =========================================================================
@@ -1909,8 +1919,19 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? (macroUnavailable || [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias !== side))
     : (cfg.mtfEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroContext.primary) && macroBiasOpposes(macroContext.secondary));
 
-  const isDecoupledG5 = Boolean(riskPlan?.immuneToBtcReset);
-  const subBotId = assignDynamicSubBotTag(side, route.strategyKey, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, accum);
+  const isDecoupledG5 = Boolean(riskPlan?.immuneToBtcReset ||
+    (side === 'LONG' && btcRegime?.inAnyReset && eb5Val > 1.5 && eb1h >= 0));
+  const inC2OrC3 = Boolean(alphaInfo.isAlpha || extras.inC3 ||
+    (oiUsd >= 1500000 && oiUsd <= 42000000) ||
+    (oiUsd === 0 && oiTr4h >= 3.5));
+  const subBotId = assignDynamicSubBotTag(side, route.strategyKey, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, accum, {
+    btcReset: btcRegime?.inAnyReset,
+    eb5: eb5Val,
+    eb1h,
+    flipped: extras.flipped,
+    rsi5: rsi5Val,
+    inC2OrC3
+  });
 
   const botEnabledByUser = cfg.enabledBots?.[subBotId] !== false;
   const botAllowedByRegime = side === 'SHORT' || isDecoupledG5 || !btcRegime?.bots ||
@@ -2832,6 +2853,7 @@ async function runCloudAlertCycle() {
       brain16d,
       btcEas: stdCoins.BTCUSDT || {},
       preferredSide: shortlistPack.preferredSideBySym[sym],
+      inC3: c3Set.has(sym),
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
       learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
