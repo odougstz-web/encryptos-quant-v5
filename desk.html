@@ -736,13 +736,13 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <summary>Cloud Worker · parâmetros operacionais editáveis pelo Desk</summary>
           <div class="eq-disclosure-content c-grid">
             <div><label class="c-lbl" for="cEngineCandles">Candles por análise</label><input id="cEngineCandles" type="number" min="120" max="500" step="1" value="360" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cEngineCandidates">Candidatas por ciclo</label><input id="cEngineCandidates" type="number" min="1" max="20" step="1" value="14" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cMinStop">Stop mínimo (%)</label><input id="cMinStop" type="number" min="0.25" max="3" step="0.05" value="0.75" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cEngineCandidates">Candidatas por ciclo</label><input id="cEngineCandidates" type="number" min="8" max="20" step="1" value="14" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cMinStop">Stop mínimo (%)</label><input id="cMinStop" type="number" min="0.5" max="3" step="0.05" value="0.75" class="c-inp" /></div>
             <div><label class="c-lbl" for="cMinCorridor">R/R mínimo do corredor</label><input id="cMinCorridor" type="number" min="0.5" max="10" step="0.05" value="1.25" class="c-inp" /></div>
             <div><label class="c-lbl" for="cBeAtr">Multiplicador ATR do BE</label><input id="cBeAtr" type="number" min="0.5" max="2" step="0.05" value="0.95" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cMaxHold">Tempo máximo de posição (h)</label><input id="cMaxHold" type="number" min="1" max="168" step="1" value="72" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cBeReentry">Cooldown BE (min)</label><input id="cBeReentry" type="number" min="1" max="240" step="1" value="5" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cRiskBudget">Orçamento de risco (ROE%)</label><input id="cRiskBudget" type="number" min="1" max="50" step="0.5" value="11" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cMaxHold">Tempo máximo de posição (h)</label><input id="cMaxHold" type="number" min="24" max="168" step="1" value="72" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cBeReentry">Cooldown BE (min)</label><input id="cBeReentry" type="number" min="3" max="240" step="1" value="5" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cRiskBudget">Orçamento de risco (ROE%)</label><input id="cRiskBudget" type="number" min="6.5" max="16" step="0.5" value="11" class="c-inp" /></div>
             <div><label class="c-lbl" for="cCapitalUsd">Capital base Cloud (US$)</label><input id="cCapitalUsd" type="number" min="10" step="10" value="1000" class="c-inp" /></div>
             <label style="display:flex;align-items:center;gap:7px;"><input id="cEnableReversals" type="checkbox" checked /> Permitir reversões</label>
             <label style="display:flex;align-items:center;gap:7px;"><input id="cUseLiquidity" type="checkbox" checked /> Exigir filtro de liquidez</label>
