@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyAndRouteStrategy, resolvePillarAgentVote, resolveA12AgentState, resolveOosApproval, resolvePhaseGate, resolveMedian20Gate } = require('../cloud-worker/telegram-top3-notifier.js');
+const { classifyAndRouteStrategy, selectBidirectionalShortlistWithDiagnostics, resolvePillarAgentVote, resolveA12AgentState, resolveOosApproval, resolvePhaseGate, resolveMedian20Gate } = require('../cloud-worker/telegram-top3-notifier.js');
 
 function baseInput(overrides = {}) {
   return {
@@ -111,6 +111,48 @@ test('forcedBucket remains a test/diagnostic override without reinstating a sepa
   const route = classifyAndRouteStrategy(baseInput({ forcedBucket: 'E2' }));
   assert.equal(route.strategyKey, 'E2');
   assert.equal(route.approved, true);
+});
+
+test('Cloud shortlist no longer discards Paper-qualified setups solely for rank >35 or trades/min <753', () => {
+  const coins = {
+    TESTUSDT: {
+      price: 1,
+      __panelRank: 90,
+      __tpsRatio: 1.3,
+      'oi:5m': 2500000,
+      'oi_trend:5m': 5,
+      'oi_trend:4h': 30,
+      'lsr:5m': 1.05,
+      'lsr_trend:5m': -0.6,
+      'lsr_trend:4h': -30,
+      'exp_btc:5m': 4,
+      'exp_btc:15m': 3,
+      'exp_btc:1h': 2,
+      'exp_btc:4h': 30,
+      'exp_btc:1D': 80,
+      'exp:1m': 1,
+      'exp:5m': 3,
+      'rsi:5m': 50,
+      'price_change:1D': 1,
+      'range_level:5m': 4,
+      'range_level:15m': 2,
+      'range_level:1h': 2,
+      'range_level:4h': 2,
+      'range_level:1D': 1,
+      'trades_minute:1m': 600,
+      'trades_second:1m': 10,
+      'trades_second:5m': 5,
+      'trades_second:30m': 2,
+      'trades:1D': 100000,
+      'trades_level:1m': 1
+    }
+  };
+  const selected = selectBidirectionalShortlistWithDiagnostics(
+    coins, [], {}, { onlyBinanceAlpha: false, sideMode: 'LONG_ONLY', engineMaxCandidates: 8 }, {}, new Set()
+  );
+  assert.deepEqual(selected.symbols, ['TESTUSDT']);
+  assert.equal(selected.preferredSideBySym.TESTUSDT, 'LONG');
+  assert.equal(selected.skippedDiagnostics.some((x) => x.symbol === 'TESTUSDT' && /Top35|753/.test(x.reason)), false);
 });
 
 test('missing Cloud five-pillar evidence is WAIT, never a false green OK', () => {
