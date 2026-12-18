@@ -50,14 +50,14 @@ body.eq-premium .cfg-sh .c-inp{min-height:42px;font-size:14px;padding:10px}
 .cfg-sh .c-grid{gap:14px}
 .cfg-sh .cfg-actions{background:var(--surface)}
 @media(min-width:1100px){
- body.eq-premium .desk-root{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(310px,1fr);grid-template-rows:auto auto auto minmax(390px,1fr) 225px 218px auto;min-height:100dvh}
+ body.eq-premium .desk-root{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(310px,1fr);grid-template-rows:auto auto auto auto minmax(390px,1fr) 225px 218px auto;min-height:100dvh}
  body.eq-premium .desk-root>*{grid-column:1/-1;min-width:0}
- body.eq-premium .desk-root .fl-chart{grid-area:4/1/5/2;height:auto}
- body.eq-premium .desk-root .fl-mid{grid-area:4/2/5/3;grid-template-columns:1fr;grid-template-rows:42% minmax(0,1fr);height:auto}
- body.eq-premium .desk-root .fl-ag{grid-row:5;height:auto}
- body.eq-premium .desk-root .fl-bot{grid-row:6;height:auto}
- body.eq-premium.mode-touch .desk-root{grid-template-rows:auto auto auto 60vh 300px 260px auto}
- body.eq-premium.mode-cockpit .desk-root{padding:10px 14px;gap:8px;grid-template-rows:auto auto auto minmax(334px,1fr) 176px 165px auto}
+ body.eq-premium .desk-root .fl-chart{grid-area:5/1/6/2;height:auto}
+ body.eq-premium .desk-root .fl-mid{grid-area:5/2/6/3;grid-template-columns:1fr;grid-template-rows:42% minmax(0,1fr);height:auto}
+ body.eq-premium .desk-root .fl-ag{grid-row:6;height:auto}
+ body.eq-premium .desk-root .fl-bot{grid-row:7;height:auto}
+ body.eq-premium.mode-touch .desk-root{grid-template-rows:auto auto auto auto 60vh 300px 260px auto}
+ body.eq-premium.mode-cockpit .desk-root{padding:10px 14px;gap:8px;grid-template-rows:auto auto auto auto minmax(334px,1fr) 176px 165px auto}
  .mode-cockpit .desk-root .top-header{padding:8px 14px}
  .mode-cockpit .desk-root .stat-card{padding:8px 10px}
  .mode-cockpit .desk-root .m-body{font-size:10px;line-height:1.32}
@@ -109,3 +109,39 @@ body.eq-premium.theme-carbon{--surface:var(--eq-surface);--edge:var(--eq-border)
 #ledgerRows{max-height:100%;overflow:auto;line-height:1.6;padding:8px;color:var(--eq-muted);font-size:12px;overflow-wrap:anywhere}
 #ledgerRows div{border-top:1px solid var(--edge);padding:6px 0;color:var(--eq-text)}
 @media(max-width:680px){body.eq-premium :is(.chip,.cfg-tab,.tf-b){min-height:40px}}
+
+body.eq-premium:is(.mode-touch,.mode-cockpit){
+  --surface:var(--eq-surface);--edge:var(--eq-border);--accent:var(--eq-mint);
+  --muted:var(--eq-muted);--bg0:var(--eq-bg);--bg1:var(--eq-surface);--bg2:var(--eq-raised);
+  background:var(--eq-bg);color:var(--eq-text);font-family:Inter,system-ui,sans-serif
+}
+.desk-root .rank-panel{padding:12px;overflow:visible;flex:none}
+.rank-head,#deskLenses{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.rank-head{justify-content:space-between;margin-bottom:10px;font-size:13px}
+#deskLenses button,#tkStrip button,#rankText,.desk-root .lens-sel{
+  border:1px solid var(--edge);border-radius:9px;background:var(--eq-raised);
+  color:var(--eq-text);font-size:12px;padding:8px;cursor:pointer
+}
+#deskLenses button[aria-pressed=true],#tkStrip button.on{
+  color:var(--eq-mint);background:rgba(0,255,136,.08);border-color:var(--eq-mint)
+}
+#tkStrip{grid-template-columns:repeat(3,minmax(0,1fr));padding:10px 0 0;margin-top:10px;overflow:visible}
+#tkStrip button{display:grid;gap:5px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#tkStrip button span{color:var(--muted);font-size:11px!important}
+#tkStrip button .sem-warn{color:var(--eq-amber)}
+#tkStrip button .sem-great,#fullChart{color:var(--eq-mint)}
+#rankReason{font:12px/1.5 system-ui;color:var(--muted);overflow-wrap:anywhere;margin-top:8px}
+#rankText{width:100%;min-height:120px}
+#fullChart{display:inline-flex;align-items:center;text-decoration:none}
+body.eq-premium .desk-root .ch-stage{background:var(--eq-bg)}
+@media(max-width:680px){
+  #deskLenses{gap:5px}
+  #deskLenses button{font-size:11px;min-height:36px;padding:6px}
+  #tkStrip button{padding:6px;font-size:11px}
+  .desk-root .rank-panel{padding:9px}
+}
+@media(max-width:1099px){
+  body.eq-premium .desk-root>.top-header{order:-2}
+  body.eq-premium .desk-root>.rank-panel{order:-1}
+}
+#fullChart[hidden]{display:none}

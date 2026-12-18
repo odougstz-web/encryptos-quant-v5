@@ -39,3 +39,10 @@ Node 24, node --test tests/*.test.* com 300/300. Contratos textuais atualizados 
 Próximos testes em ambiente separado com dados autorizados. Verificar primeira migração, reinício, veto por símbolo, reconciliação de taxas e parciais, diário canônico, duplicidade de scanners e paridade MTF. Revisar permissões e isolar demonstrações automáticas. A reengenharia não está concluída.
 
 Rollback antes da implantação consiste em fechar o rascunho. Se integrado, reverter o merge em PR própria e restaurar frontend e worker compatíveis juntos. Não apagar o Ledger nem reiniciar migrações.
+
+## Desk · rankings e auditoria sobre 63a6968
+
+- desk.html, desk-ranking.js e forca-btc-lenses.js reutilizam as 16 lentes e ordenação persistida do Radar. Cada botão mostra até três resultados. Analisadas ordena o ciclo por score e Paper mostra até três posições na ordem do livro. O contador financeiro inclui todas. Sem substituições quando faltam candidatos. Preferências, cache de LTB, viradas e lotes podem diferir entre abas.
+- O ranking é uma visualização. Não altera seleção, vetos ou risco do worker. O relatório copia os candidatos visíveis, pareceres e eventos recentes dos mesmos símbolos. Conferir timestamp, lado e signalId antes de associar decisões. Um veto após gatilho requer revisão e pode ser legítimo.
+- Gráfico completo recebe símbolo e período do Desk. O gráfico compacto continua local. A navegação mobile lê o resumo do Ledger, com validade de 120 s e publishedAt produzido pelo worker desta revisão. O badge do Radar usa o último livro carregado. Sem comprovação da disponibilidade em produção.
+- 304 testes Node. Chromium isolado com respostas de teste em 390 e 1440 px, sem overflow horizontal. Verificados 18 botões, listas de 0, 1 e 3 moedas, link de 5m e texto copiado. Safari, execução contínua, mercado e sincronização reais ainda não validados. Rollback por reversão da PR sem modificar registros.

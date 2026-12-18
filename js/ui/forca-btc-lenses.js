@@ -183,6 +183,7 @@
     if (p && typeof p === 'object') {
       if (typeof p.open === 'boolean') state.open = p.open;
       if (p.lens) state.lens = String(p.lens);
+      if (typeof p.sortDesc === 'boolean') state.sortDesc = p.sortDesc;
       if (p.sortBy) state.sortBy = String(p.sortBy);
     }
     var wl = safeLsGet(LS_WATCHLIST_KEY, null);
@@ -192,7 +193,7 @@
   }
 
   function savePrefs() {
-    safeLsSet(LS_PREFS_KEY, { open: state.open, lens: state.lens, sortBy: state.sortBy });
+    safeLsSet(LS_PREFS_KEY, { open: state.open, lens: state.lens, sortBy: state.sortBy, sortDesc: state.sortDesc });
   }
 
   function saveWatchlist() {
@@ -818,6 +819,7 @@
   function boot() {
     if (typeof document === 'undefined') return;
     loadPrefs();
+    if (document.getElementById('deskLenses')) return;
     mountDomIntegration();
 
     if (root && typeof root.addEventListener === 'function') {
@@ -838,6 +840,7 @@
   return {
     VERSION: VERSION,
     LENS_DEFS: LENS_DEFS,
+    rankLens: function(items,id){ return sortItems(filterByLens(items,id),state.sortBy,state.sortDesc); },
     extractUniverseItems: extractUniverseItems,
     filterByLens: filterByLens,
     sortItems: sortItems,

@@ -1295,16 +1295,20 @@
 
       async function refreshCloudTelemetry() {
         var cred = getFirebaseCredentials();
+        state.openBotCount=null;
         try {
           var results = await Promise.all([
-            fetch(cred.url + '/encryptos_v5/telegram_cloud_state/watching.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
+            fetch(cred.url + '/encryptos_v5/desk_live_radar/paperLedger.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
             fetch(cred.url + '/encryptos_v5/bot_decision_log.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
             fetch(cred.url + '/encryptos_v5/champion_playbooks.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; })
           ]);
 
           if (results[0] && results[0].ok) {
             var w = await results[0].json();
-            state.openBotCount = (w && typeof w === 'object') ? Object.keys(w).length : 0;
+            const age=Date.now()-Number(w?.publishedAt);
+            if(w?.ready && w.migrationsReady && age>=0 && age<=120000 && Number.isInteger(w.summary?.openCount)){
+              state.openBotCount=w.summary.openCount;
+            }
           }
           if (results[1] && results[1].ok) {
             var lg = await results[1].json();
@@ -1318,13 +1322,13 @@
 
         var navSub = document.getElementById('navSub');
         if (navSub) {
-          navSub.textContent = state.openBotCount > 0 ? (state.openBotCount + ' ativa(s)') : 'Live 0ms';
+          navSub.textContent = state.openBotCount > 0 ? (state.openBotCount + ' ativa(s)') : state.openBotCount===0?'0 abertas':'Paper · —';
           navSub.className = 'nav-sub num' + (state.openBotCount > 0 ? ' sem-great' : '');
         }
 
         var bDesk = document.getElementById('badgeDesk');
         if (bDesk) {
-          bDesk.textContent = String(state.openBotCount);
+          bDesk.textContent = String(state.openBotCount??'—');
           bDesk.classList.toggle('is-shown', state.openBotCount > 0);
         }
 
@@ -1332,7 +1336,7 @@
         if (sheetSt) {
           sheetSt.textContent = state.openBotCount > 0
             ? (state.openBotCount + ' posição(ões) aberta(s)')
-            : 'Bot 24/7 em vigília';
+            : state.openBotCount===0?'Sem posições abertas':'Ledger sem confirmação';
         }
 
         var bbCnt = document.getElementById('subBlackBoxCnt');
