@@ -924,7 +924,7 @@
     const totalGross = priorGross === null ? null : Number((priorGross + remainingLeg.grossUsd).toFixed(2));
     const totalFees = priorFees === null ? null : Number((priorFees + remainingLeg.feesUsd).toFixed(2));
     const initialQty = Number(pos.qtyInitial) || Number(pos.qtyOpen) || 0;
-    const rec = {
+    let rec = {
       id: pos.id,
       source: 'PAPER_RADAR',
       sourcePipeline: pos.sourcePipeline || 'LOCAL_PAPERBOT',
@@ -990,9 +990,10 @@
       notifyToast('⚠️ Fechamento aguardando conexão com o ledger Paper.', 'warn');
       return { ok: false, reason: 'ledger_paper_indisponivel' };
     }
+    let canonicalClose;
     try {
       await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_RADAR' })], 'PAPER_RADAR_PRECLOSE');
-      const canonicalClose = await ledger.closePosition(pos.id, rec);
+      canonicalClose = await ledger.closePosition(pos.id, rec);
       if (!canonicalClose.ok) {
         pos.closeInProgress = false;
         pos.closeSyncPending = true;
@@ -1007,24 +1008,38 @@
       return { ok: false, reason: ledgerError?.message || 'ledger_close_error' };
     }
 
-    runtime.equity += remainingLeg.netUsd;
-    if (totalNet < -0.05) {
-      runtime.consecutiveLosses += 1;
-      if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
-    } else if (totalNet > 0.05) {
-      runtime.consecutiveLosses = 0;
-    }
     const currentIdx = runtime.openPositions.findIndex((position) => position.id === posId);
-    if (currentIdx < 0) return { ok: true, idempotent: true, record: rec };
+    if (currentIdx < 0) return { ok: true, idempotent: true, record: canonicalClose.position?.closeRecord || rec };
+
+    const alreadyJournaled = runtime.journal.some((row) => String(row.id) === String(posId));
+    const storedCloseRecord = canonicalClose.idempotent === true
+      ? canonicalClose.position?.closeRecord
+      : null;
+    if (canonicalClose.idempotent === true && storedCloseRecord) rec = storedCloseRecord;
+    const netToApply = Number(rec.netUsd);
+    if (!alreadyJournaled) {
+      if (!Number.isFinite(netToApply)) {
+        pos.closeInProgress = false;
+        pos.closeSyncPending = true;
+        return { ok: false, reason: 'closeRecord sem netUsd confiável; fechamento aguardando reconciliação.' };
+      }
+      runtime.equity += netToApply;
+      if (netToApply < -0.05) {
+        runtime.consecutiveLosses += 1;
+        if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
+      } else if (netToApply > 0.05) {
+        runtime.consecutiveLosses = 0;
+      }
+      runtime.journal.unshift(rec);
+      if (runtime.journal.length > 400) runtime.journal.length = 400;
+    }
+
     runtime.openPositions.splice(currentIdx, 1);
-    runtime.journal.unshift(rec);
-    if (runtime.journal.length > 400) runtime.journal.length = 400;
     saveAll();
     ensureLiveStreams();
     renderModalBodyIfOpen();
     root.dispatchEvent(new CustomEvent('eq5:paperbot-closed', { detail: rec }));
     root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: rec }));
-    return { ok: true, record: rec };
 
     const ic = rec.netUsd >= 0 ? '✅' : '🔴';
     notifyToast(`${ic} ${rec.symbol}: ${fmtSigned(rec.netUsd, 2, ' USD')} (${fmtSigned(rec.roePct, 1, '% ROE')})`, rec.netUsd >= 0 ? 'ok' : 'bad');
@@ -1038,7 +1053,7 @@
         `🏦 Banca Paper: <b>$${runtime.equity.toFixed(2)}</b>`
       ].join('\n'), `CL_${rec.id}`);
     }
-    return rec;
+    return { ok: true, idempotent: Boolean(canonicalClose.idempotent || alreadyJournaled), record: rec };
   }
 
   /* 4. WEBSOCKET BINANCE USD-M + FALLBACK REST 12s + LISTENERS */
