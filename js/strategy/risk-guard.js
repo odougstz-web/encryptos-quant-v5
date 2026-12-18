@@ -724,21 +724,22 @@
         }
       }
 
-      __eqDeps.state.openPositions.splice(currentIdx, 1);
-      const finalNetUsd = Number(closeRecord.netUsd);
+      const finalNetValue = Number(closeRecord.netUsd);
       if (!alreadyJournaled) {
-        if (!Number.isFinite(finalNetUsd)) {
+        if (!Number.isFinite(finalNetValue)) {
           pos.closeInProgress = false;
           pos.closeSyncPending = true;
           (0, __eqDeps.saveRiskState)();
           return null;
         }
-        __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + finalNetUsd).toFixed(2));
-        if (finalNetUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
+        __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + finalNetValue).toFixed(2));
+        if (finalNetValue < 0) __eqDeps.state.risk.consecutiveLosses += 1;
         else __eqDeps.state.risk.consecutiveLosses = 0;
         __eqDeps.state.journal.unshift(closeRecord);
       }
 
+      const finalNetUsd = Number.isFinite(finalNetValue) ? finalNetValue : 0;
+      __eqDeps.state.openPositions.splice(currentIdx, 1);
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
       if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
