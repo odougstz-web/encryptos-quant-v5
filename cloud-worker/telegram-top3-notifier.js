@@ -3311,8 +3311,7 @@ function pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, lastTriggered =
     const profile = useLearned ? getAdaptiveProfile(adaptiveProfiles, symbol, cfg) : null;
     if (skipQuarantine && profile?.status === 'QUARANTINE') continue;
     const scored = FourPillarRadar.scoreAssetFourPillars(symbol, coin, lastSummaryBySym[symbol] || null, {
-      livePrice: numScalar(coin?.price, 0) || 0,
-      fundingRate: coin?.funding_rate ?? coin?.fundingRate ?? null
+      livePrice: numScalar(coin?.price, 0) || 0
     });
     if (!scored) continue;
     lastSummaryBySym[symbol] = {
