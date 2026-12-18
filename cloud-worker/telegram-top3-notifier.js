@@ -20,6 +20,7 @@ const EngineControlConfig = require('../js/core/engine-control-config.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 
 const PaperExecution = require('../js/strategy/paper-execution.js');
+const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
 const VERSION = '5.1.0';
 
@@ -27,6 +28,24 @@ const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
 ).trim().replace(/\/+$/, '');
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
+let PAPER_LEDGER = null;
+
+function getPaperLedger() {
+  if (!PAPER_LEDGER) {
+    PAPER_LEDGER = PaperAccountLedger.createFirebaseLedger({
+      dbUrl: FIREBASE_DB_URL,
+      authSecret: FIREBASE_SECRET,
+      fetchImpl: globalThis.fetch,
+      reservationTtlMs: 90000,
+      maxAttempts: 10
+    });
+  }
+  return PAPER_LEDGER;
+}
+
+function cloudPaperPositionId(symbol, position) {
+  return String(position?.id || ('TG_' + symbol + '_' + (Number(position?.openedSec) || 0)));
+}
 const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 let TELEGRAM_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
 const SITE_BASE_URL = String(
@@ -2422,7 +2441,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   const res = calcCombinedRoe(w, exitPx, cfg);
   const nowSec = Math.floor(Date.now() / 1000);
   const rec = {
-    id: `TG_${sym}_${w.openedSec || nowSec}`,
+    id: String(w.id || `TG_${sym}_${w.openedSec || nowSec}`),
     symbol: sym,
     side: w.side,
     strategyKey: w.strategyKey || 'E1',
@@ -2769,6 +2788,25 @@ async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgSt
   w.lastRoePct = calcCombinedRoe(w, price, cfg).totalRoePct;
   if (next.close) {
     w.targetTouched = next.close === 'ALVO SURF MÁXIMO';
+    const positionId = cloudPaperPositionId(sym, w);
+    try {
+      const closeResult = await getPaperLedger().closePosition(positionId, {
+        exit: price,
+        reason: next.close,
+        roePct: calcCombinedRoe(w, price, cfg).totalRoePct,
+        source: 'PAPER_CLOUD'
+      });
+      if (!closeResult.ok) {
+        w.closeSyncPending = true;
+        log('LEDGER-CLOSE-WARN', `${sym}: ${closeResult.reason || 'fechamento canônico pendente'}`);
+        return false;
+      }
+      w.closeSyncPending = false;
+    } catch (err) {
+      w.closeSyncPending = true;
+      log('LEDGER-CLOSE-WARN', `${sym}: ${err.message || err}`);
+      return false;
+    }
     recordClosedAndLearn(sym, w, price, next.close, cfg, tgState);
     delete tgState.watching[sym];
   }
