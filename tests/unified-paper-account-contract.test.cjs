@@ -631,3 +631,63 @@ test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before ope
   assert.match(cloud, /async function closeCanonicalCloudPosition\([\s\S]*?await ledger\.closePosition\(/);
   assert.match(cloud, /mode: 'SHADOW_ONLY'/);
 });
+
+
+test('Terminal positions recover from the canonical ledger after restart and closed PnL is applied once', () => {
+  const { sandbox, state } = buildUnifiedAccount();
+  state.openPositions = [];
+  const snapshot = {
+    id: 'TERMINAL-RECOVER-1',
+    source: 'PAPER_TERMINAL',
+    symbol: 'ADAUSDT',
+    side: 'SHORT',
+    entry: 1,
+    activeStop: 1.05,
+    initialQty: 100,
+    remQty: 100,
+    marginUsd: 100,
+    notional: 100,
+    leverage: 1,
+    openedAt: new Date(Date.now() - 60000).toISOString()
+  };
+  const openRow = {
+    id: snapshot.id,
+    symbol: snapshot.symbol,
+    side: snapshot.side,
+    source: 'PAPER_TERMINAL',
+    status: 'OPEN',
+    reservationId: 'TERM-RES-1',
+    snapshot
+  };
+
+  const restored = sandbox.restoreTerminalPaperPositionsFromLedger([openRow]);
+  assert.equal(restored.restored, 1);
+  assert.equal(state.openPositions.length, 1);
+  assert.equal(state.openPositions[0].id, snapshot.id);
+
+  const closeRecord = {
+    id: snapshot.id,
+    source: 'PAPER_TERMINAL',
+    symbol: snapshot.symbol,
+    side: snapshot.side,
+    entry: 1,
+    exitPrice: 0.97,
+    qtyInitial: 100,
+    grossUsd: 3,
+    feesUsd: 0.2,
+    netUsd: 2.8,
+    reason: 'RECOVERED CLOSE'
+  };
+  const closedRow = Object.assign({}, openRow, { status: 'CLOSED', closeRecord });
+  const equityBefore = state.risk.currentEquity;
+  const recoveredClose = sandbox.restoreTerminalPaperPositionsFromLedger([closedRow]);
+  assert.equal(recoveredClose.closedRecovered, 1);
+  assert.equal(state.openPositions.length, 0);
+  assert.equal(state.risk.currentEquity, Number((equityBefore + 2.8).toFixed(2)));
+  assert.equal(state.journal.filter(row => row.id === snapshot.id).length, 1);
+
+  sandbox.restoreTerminalPaperPositionsFromLedger([closedRow]);
+  assert.equal(state.risk.currentEquity, Number((equityBefore + 2.8).toFixed(2)),
+    'replaying recovery must not realize the close twice');
+  assert.equal(state.journal.filter(row => row.id === snapshot.id).length, 1);
+});
