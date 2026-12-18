@@ -134,6 +134,9 @@
         updated.realizedUsd = Number((updated.realizedUsd + leg.netUsd).toFixed(8));
         updated.realizedGrossUsd = Number((updated.realizedGrossUsd + leg.grossUsd).toFixed(8));
         updated.feesUsd = Number((updated.feesUsd + leg.feesUsd).toFixed(8));
+        // Preserve each executed leg in the position snapshot so close history,
+        // recovery after restart and account reconciliation retain exact quantities.
+        updated.partials.push(enriched);
         realizedDeltaUsd += leg.netUsd;
         if (updated.marginUsd > 0) {
           updated.realizedRoePct = Number((updated.realizedRoePct + (leg.netUsd / updated.marginUsd * 100)).toFixed(8));
