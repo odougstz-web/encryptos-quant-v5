@@ -2524,7 +2524,11 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     trapType: w.trapType || 'NONE',
     isBinanceAlpha: Boolean(w.isBinanceAlpha),
     setupTag: w.setupTag || `Multi-Strategy v${VERSION}`,
-    sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
+    source: String(w.source || 'PAPER_CLOUD').toUpperCase(),
+    sourcePipeline: String(w.sourcePipeline || (
+      String(w.source || 'PAPER_CLOUD').toUpperCase() === 'PAPER_RADAR' ? 'RADAR_AUTO_LOOP' :
+      (String(w.source || 'PAPER_CLOUD').toUpperCase() === 'PAPER_TERMINAL' ? 'PAPER_TERMINAL' : 'CLOUD_TELEGRAM_WORKER')
+    )),
     signalId: w.signalId || null,
     discoverySources: w.discoverySources || [],
     telegramMessageId: w.telegramMessageId || null,
@@ -2586,8 +2590,12 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     rec.grossUsd = legs.reduce((sum, leg) => sum + leg.grossUsd, tail.grossUsd);
     rec.feesUsd = legs.reduce((sum, leg) => sum + leg.feesUsd, tail.feesUsd);
     rec.netUsd = rec.grossUsd - rec.feesUsd;
-    tgState.realizedPaperUsd = (tgState.realizedPaperUsd || 0) + rec.netUsd;
-    paperDay(tgState).closedPnlUsd += rec.netUsd;
+    // The canonical ledger already owns global equity/daily PnL. Keep legacy
+    // Cloud-only aggregates scoped to Cloud positions during migration.
+    if (String(w.source || 'PAPER_CLOUD').toUpperCase() === 'PAPER_CLOUD') {
+      tgState.realizedPaperUsd = (tgState.realizedPaperUsd || 0) + rec.netUsd;
+      paperDay(tgState).closedPnlUsd += rec.netUsd;
+    }
     rec.notionalInitial = rec.plannedNotionalUsd;
     rec.marginUsd = rec.plannedMarginUsd;
   }
@@ -2638,10 +2646,11 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState)
     const ledger = getPaperLedger();
     if (!ledger) throw new Error('ledger_paper_indisponivel');
     const roe = calcCombinedRoe(w, exitPx, cfg);
+    const positionSource = String(w.source || 'PAPER_CLOUD').toUpperCase();
     const finalSnapshot = Object.assign({}, w, {
       id: positionId,
       symbol: sym,
-      source: 'PAPER_CLOUD',
+      source: positionSource,
       lastPrice: exitPx
     });
     const result = await ledger.closePosition(positionId, {
@@ -2650,7 +2659,7 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState)
       roePct: roe.totalRoePct,
       netPct: roe.totalNetPct,
       netUsd: Number(((roe.totalRoePct / 100) * Number(w.sizingSnapshot?.plannedMarginUsd || w.marginUsd || 0)).toFixed(2)),
-      source: 'PAPER_CLOUD',
+      source: positionSource,
       signalId: w.signalId || null,
       snapshot: finalSnapshot
     });
@@ -3565,7 +3574,7 @@ async function runCloudAlertCycle() {
   // Rebuild the history/ML side effects only when that position is absent from the
   // persisted history. The final snapshot was committed together with the close.
   for (const canonical of Object.values(canonicalPaperState?.positions || {})) {
-    if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+    if (!['PAPER_CLOUD', 'PAPER_RADAR', 'PAPER_TERMINAL'].includes(String(canonical.source || '').toUpperCase()) ||
         String(canonical.status || '').toUpperCase() !== 'CLOSED') continue;
     const positionId = String(canonical.id || '');
     const closedSymbol = String(canonical.symbol || canonical.snapshot?.symbol || '').toUpperCase();
@@ -3588,9 +3597,10 @@ async function runCloudAlertCycle() {
       log('PAPER-LEDGER-CLOSE-ORPHAN', `${positionId}: snapshot de fechamento incompleto; sem reconstrução automática.`);
       continue;
     }
+    const recoveredSource = String(canonical.source || recoveredSnapshot.source || 'PAPER_CLOUD').toUpperCase();
     const recoveredRecord = recordClosedAndLearn(
       symbol,
-      Object.assign({}, recoveredSnapshot, { id: positionId, symbol, source: 'PAPER_CLOUD' }),
+      Object.assign({}, recoveredSnapshot, { id: positionId, symbol, source: recoveredSource }),
       exit,
       String(closeRecord.reason || 'FECHAMENTO RECUPERADO DO LEDGER'),
       cfg,
