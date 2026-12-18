@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.2';
+const VERSION = '5.4.3';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -218,6 +218,9 @@ const ALPHA_REGISTRY = {
 
 const KLINE_CACHE = new Map();
 const KLINE_1M_CACHE = new Map();
+const PERP_FLOW_REPAIR_CACHE = new Map();
+const PERP_FLOW_REPAIR_PER_CYCLE = 4;
+let perpFlowBackoffUntilMs = 0;
 const DECISION_DEDUPE_MAP = new Map();
 
 /* =========================================================================
@@ -1092,13 +1095,13 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
   const hit = cacheMap.get(cacheKey);
   if (hit && (Date.now() - hit.ts) < ttlMs) return hit.rows;
 
-  const parseBin = (arr, mult, perp) => dedupeCandlesAsc(arr.map((k) => {
+  const parseBin = (arr, mult, perp, receivedAt) => dedupeCandlesAsc(arr.map((k) => {
     const o = parseFloat(k[1]) * mult, h = parseFloat(k[2]) * mult, l = parseFloat(k[3]) * mult, c = parseFloat(k[4]) * mult;
     const vCoin = (parseFloat(k[5]) || 0) / mult, qv = parseFloat(k[7]) || (vCoin * c), trades = Number(k[8]) || 0;
     const tbCoin = (parseFloat(k[9]) || 0) / mult, tbQuote = parseFloat(k[10]) || (tbCoin * c);
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
-      observedBuyQuote: LiquidityWatch.observedBuy(k, perp),
+      observedBuyQuote: perp ? LiquidityWatch.observedPerpBar(k, receivedAt)?.observedBuyQuote ?? null : null,
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
       takerBuyVol: qv > 0 ? (tbQuote > 0 ? tbQuote : estimateBarBuyVol(o, h, l, c, qv)) : (tbCoin > 0 ? tbCoin * c : estimateBarBuyVol(o, h, l, c, vCoin * c))
     };
@@ -1109,7 +1112,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
       const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
       if (!r.ok) return [];
       const arr = await r.json();
-      return (Array.isArray(arr) && arr.length >= minRows) ? parseBin(arr, mult, url === fapiUrl) : [];
+      return (Array.isArray(arr) && arr.length >= minRows) ? parseBin(arr, mult, url === fapiUrl, Date.now()) : [];
     } catch (_) {
       return [];
     }
@@ -1778,6 +1781,58 @@ function summarizeMacroTrend(candles, timeframe) {
   return { timeframe, bias, bars: closed.length, closeVsEmaPct: Number(distance.toFixed(2)), emaSlopePct: Number(slope.toFixed(3)) };
 }
 
+// Dedicated 15m quote-volume fallback for the observer only. Never blocks
+// the candidate, mutates its candles, retries every scan, or uses spot volume.
+function requestPerpFlowRepair(symbol, asOfSec, budget) {
+  if (!/^[A-Z0-9]+USDT$/.test(symbol)) return null;
+  const end = Math.floor(asOfSec / 900) * 900;
+  const cached = PERP_FLOW_REPAIR_CACHE.get(symbol);
+  if (cached?.end === end && (cached.pending || cached.bars?.length || Date.now() < cached.retryAfter)) return cached;
+  if (!budget || budget.remaining <= 0 || Date.now() < perpFlowBackoffUntilMs) return null;
+  budget.remaining--;
+  const entry = { end, pending: true, bars: [], retryAfter: 0, failure: null };
+  PERP_FLOW_REPAIR_CACHE.delete(symbol);
+  PERP_FLOW_REPAIR_CACHE.set(symbol, entry);
+  if (PERP_FLOW_REPAIR_CACHE.size > 80) PERP_FLOW_REPAIR_CACHE.delete(PERP_FLOW_REPAIR_CACHE.keys().next().value);
+  const url = `https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=19&endTime=${end * 1000 - 1}`;
+  entry.done = (async () => {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+      if (!response.ok) {
+        if ([418, 429, 451].includes(response.status)) perpFlowBackoffUntilMs = Date.now() + 180000;
+        entry.failure = 'UPSTREAM_HTTP';
+        return;
+      }
+      const data = await response.json();
+      if (!Array.isArray(data)) {
+        entry.failure = 'UPSTREAM_INVALID';
+        return;
+      }
+      const source = data.map(k => LiquidityWatch.observedPerpBar(k, end * 1000)).filter(Boolean);
+      entry.bars = LiquidityWatch.closedQuarters(source, '15m', end);
+      if (!entry.bars.length) entry.failure = 'UPSTREAM_INCOMPLETE';
+    } catch (_) {
+      entry.failure = 'UPSTREAM_UNAVAILABLE';
+    } finally {
+      entry.pending = false;
+      entry.retryAfter = Date.now() + 90000;
+    }
+  })();
+  return entry;
+}
+
+function observePerpFlow(symbol, series, asOfSec, minTakerRatio, budget) {
+  const context = LiquidityWatch.selectFlowContext(series, asOfSec);
+  const repair = context.bars.length ? null : requestPerpFlowRepair(symbol, asOfSec, budget);
+  const bars = context.bars.length ? context.bars : (repair?.bars || []);
+  const watch = LiquidityWatch.inspect(bars, { tf: '15m', side: 'LONG', asOfSec, minTakerRatio });
+  const source = context.bars.length ? 'REUSED_USD_M' : bars.length ? 'DIRECT_USD_M_15M' : null;
+  return {
+    ...watch, tf: '15m', contextTf: source === 'DIRECT_USD_M_15M' ? '15m' : context.tf,
+    source, minTakerRatio, dataReason: source ? null : repair?.pending ? 'FETCHING_USD_M' : repair?.failure || context.reason
+  };
+}
+
 async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel, cfg, extras = {}) {
   ensureStrategyModulesLoaded();
   if (cfg.onlyAltsRoot && NO_SURF_SYMBOLS.has(sym)) {
@@ -2285,15 +2340,18 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const stratDisplay = `${route.strategyTitle}${alphaInfo.isAlpha ? ` · ${alphaInfo.badge}` : ''} (R${route.effRange})`;
   // Observe only after the decision. Never change veto, signal, score or position size.
   const asOfSec = Math.floor(Date.now()/1000);
-  const contextTf = tf === '15m' || !macroByTf['15m']?.length ? tf : '15m';
-  const contextBars = contextTf === tf ? candlesTf : macroByTf['15m'];
-  const watch = side === 'LONG' ? LiquidityWatch.inspect(
-    LiquidityWatch.closedQuarters(contextBars,contextTf,asOfSec),
-    {tf:'15m', side, asOfSec, minTakerRatio:cfg.minTakerRatio}
-  ) : null;
+  const availableFlowSeries = [
+    ...(tf === '15m' ? [] : [{ tf: '15m', bars: macroByTf['15m'] }]),
+    { tf, bars: candlesTf },
+    ...Object.entries(macroByTf).filter(([period]) => period !== tf && period !== '15m')
+      .map(([period,bars]) => ({ tf:period, bars }))
+  ];
+  const watch = side === 'LONG'
+    ? observePerpFlow(sym, availableFlowSeries, asOfSec, cfg.minTakerRatio, extras.perpFlowBudget)
+    : null;
   const radarEntry = {
     liquidityWatch: watch && {
-      ...watch, tf:'15m', contextTf, minTakerRatio:cfg.minTakerRatio,
+      ...watch,
       oiTrend5m:oi5Raw, lsr5m:lsrAvailable ? lsrRaw : null,
       entryConfluence: LiquidityWatch.confluence(watch, {
         verdict:veto ? 'VETOED' : 'APPROVED', trigger:effectiveTriggerApproved, agents:agents12,
@@ -3747,6 +3805,7 @@ async function runCloudAlertCycle() {
   const shadowComparisons = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
+  const perpFlowBudget = { remaining: PERP_FLOW_REPAIR_PER_CYCLE };
 
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
     const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
@@ -3777,6 +3836,7 @@ async function runCloudAlertCycle() {
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
       cooldownBySym: tgState.cooldownBySym,
+      perpFlowBudget,
       sources
     });
 
@@ -4287,5 +4347,5 @@ module.exports = {
   evaluateSymbolCooldownGate,
   resolveCloudSizingSnapshot,
   mergeOpportunities, ensureMlModel, trainMlFromClosedTrade, paperLimit,
-  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates
+  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates, observePerpFlow, requestPerpFlowRepair
 };
