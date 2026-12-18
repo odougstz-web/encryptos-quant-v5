@@ -71,6 +71,7 @@ O resultado é `SHADOW_ONLY`. Ele não abre, fecha, altera sizing ou muda o venc
 - `paperbot_local_open_state` e `telegram_cloud_state` continuam como espelhos/telemetria; o ledger é a referência para identidade e status, não para reescrever automaticamente estratégias ou saldos legados.
 - Um snapshot sem quantidade/PnL confiável não gera PnL USD. Dados históricos incompletos permanecem identificados como incompletos.
 - A disponibilidade efetiva depende das regras RTDB, CORS/ETag no cliente browser e credenciais configuradas. Testes mockados não substituem um ensaio operacional isolado.
+- Contagem diária de operações, drawdown diário e pausas por sequência de perdas ainda são avaliados por cada executor; não são reservados atomicamente no ledger nesta etapa. Os guardrails locais continuam ativos, mas a unificação atômica dessas cotas é trabalho posterior.
 - Não desativar os caminhos de gestão existentes até concluir shadow testing e reconciliação em conta demo.
 
 ## Rollback
