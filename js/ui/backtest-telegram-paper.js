@@ -2503,7 +2503,8 @@
     getPaperDay: function () {
       const ledger = getPaperLedger();
       const canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
-      if (canonical && canonical.daily) return {
+      if (canonical && Number(canonical.account?.equityUsd) > 0 &&
+          canonical.migrations?.browser_v1 && canonical.migrations?.cloud_v1 && canonical.daily) return {
         date: canonical.daily.date,
         count: Number(canonical.daily.tradesOpened) || 0,
         closedPnlUsd: Number(canonical.daily.netUsd) || 0
