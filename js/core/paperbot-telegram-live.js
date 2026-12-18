@@ -644,8 +644,10 @@
     let canonicalBeforeReserve;
     try {
       canonicalBeforeReserve = await ledger.read();
-      if (!canonicalBeforeReserve.migrations?.browser_v1 || !canonicalBeforeReserve.migrations?.cloud_v1) {
-        throw new Error('Migração inicial dos livros Paper ainda não foi concluída pelo painel.');
+      if (!(Number(canonicalBeforeReserve.account?.equityUsd) > 0) ||
+          !canonicalBeforeReserve.migrations?.browser_v1 ||
+          !canonicalBeforeReserve.migrations?.cloud_v1) {
+        throw new Error('Conta Paper canônica ainda não foi inicializada ou migrada pelo painel.');
       }
     } catch (ledgerError) {
       const result = { ok: false, reason: 'Ledger Paper ainda não está pronto: ' + (ledgerError?.message || ledgerError) };
