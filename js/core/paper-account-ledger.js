@@ -51,6 +51,18 @@
     return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
   }
 
+  function snapshotFingerprint(snapshot) {
+    const value = snapshot && typeof snapshot === 'object' ? Object.assign({}, snapshot) : {};
+    // Market marks and wall-clock stamps can change every poll; they are not
+    // management-state changes and must not force a full RTDB ledger rewrite.
+    for (const key of [
+      'lastPrice', 'markPrice', 'currentPrice', 'price', 'updatedAt', 'updatedAtMs',
+      'lastUpdatedAt', 'lastUpdatedAtMs', 'ts', 'timestamp', 'lastSeenAt',
+      'ledgerSyncPending', 'closeInProgress'
+    ]) delete value[key];
+    return JSON.stringify(value);
+  }
+
   function normalizeState(raw) {
     const source = raw && typeof raw === 'object' ? raw : {};
     return {
@@ -306,7 +318,7 @@
           if (existing && String(existing.status).toUpperCase() === 'CLOSED') continue;
           if (existing && isOpenPosition(existing)) {
             if (String(existing.source) === String(p.source)) {
-              const snapshotChanged = JSON.stringify(existing.snapshot || null) !== JSON.stringify(p.snapshot || null);
+              const snapshotChanged = snapshotFingerprint(existing.snapshot) !== snapshotFingerprint(p.snapshot);
               const heartbeatDue = timestamp - finite(existing.lastSeenAt, 0) >= 60000;
               if (snapshotChanged || heartbeatDue) {
                 existing.snapshot = p.snapshot;
