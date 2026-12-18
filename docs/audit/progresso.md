@@ -54,3 +54,16 @@ Em 18/12/2026 às 16h10 UTC, o run 50303206558 estava em execução no commit 68
 - Worker 5.4.0 codifica caracteres proibidos nas chaves de diagnóstico. Valores originais ficam em recent. Teste cobre decimais no Taker. Erros obrigatórios incluem status HTTP sem URL ou payload. Impedida reexecução de fechamentos já registrados fora da janela de 200. Verificar PUT em novo turno antes de considerar o incidente resolvido. Não reprocessar ML automaticamente.
 - Desk diferencia Firebase, heartbeat, revisão, saldo e estado Telegram. Compatibilidade de leitura com 5.1.0 limitada ao saldo e realizado, após validar identidade e migrações. Sem inferir posições. Reconexão após suspensão e limites de espera de candles e conexão. Controles secundários agrupados. Força BTC recolhida na inicialização e na navegação.
 - Evidências locais: 305 testes Node. Chromium 390 e 1440 px com fixtures, rankings e cópia. Leitura isolada do Desk com Firebase real confirmou saldo direto sem escrever. Radar abriu e fechou nas quatro abas. Não validada entrega Telegram, Binance no iPhone nem persistência pós-implantação. Sem reinício do Actions. Rollback por reversão da PR sem alterações nos registros.
+
+## Radar e Desk após a PR 110
+
+O turno 50303206558 de 18/12 começou às 13h16 UTC com 6816190. O merge b378501 ocorreu às 16h39 UTC. Às 16h44 UTC, o turno antigo ainda publicava 5.1.0. Dados recentes do Radar não comprovam a persistência do nó Telegram.
+
+- Estado do worker compartilhado no Radar e Desk. Sem confirmação em worker antigo, revisão pendente, pausa divergente ou ciclo vencido.
+- Os pré-sinais locais ficam separados do parecer do último lote Cloud por símbolo, com período e lado. Recusa de reserva exige correlação por signalId no mesmo lote. O relatório não deduz uma abertura a partir do score.
+- Removidos o valor substituto de preço 1 e a gravação paralela de ordem pendente na simulação manual do modal. Aguardar o executor e apresentar o motivo retornado. Eixo do gráfico do Desk usa a precisão do formatador.
+- 309 testes Node, Chromium isolado com fixtures de 390 e 1440 px e consulta somente leitura do saldo na versão 5.1.0. Sem mudança de estratégia. Para rollback reverter a PR do frontend.
+
+### Verificação de produção em 18/12/2026
+
+O turno 50346971583 iniciou às 17h14 UTC em b378501. Worker 5.4.0 com revisão correspondente, paused=false, migrações prontas e resumo do Ledger. O updatedAt de telegram_cloud_state avançou repetidamente (17h15m18s, 17h15m48s e 17h17m28s UTC). O coletor passou de HYDRATING_PANEL para ONLINE_PASSTHROUGH no Top 35 às 17h17 UTC. Chromium em 390 px, somente leitura do Desk publicado, registrou Paper ativo, ciclo 6, resumo do Ledger 1788 e os cinco indicadores financeiros preenchidos. Isso valida a versão publicada da PR 110 durante a observação. A PR de interface adiciona o rótulo de inicialização enquanto o coletor prepara o painel. Não foram disparadas ordens nem testado envio ao Telegram.

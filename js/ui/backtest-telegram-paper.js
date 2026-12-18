@@ -35,7 +35,6 @@
     BRAIN_LIVE: 'eq_real_ml_brain_live_v1',
     PAPER_LIVE: 'eq5_paperbot_live_positions_v1',
     PAPER_LEG: 'eq5_risk_paperbot_state_v1',
-    PENDING_4D: 'eq5_pending_4d_order'
   };
 
   var FEATURE_NAMES_16 = [
@@ -2023,10 +2022,11 @@
 
     var btnOrder = box.querySelector('#eq-tgp-btn-order');
     if (btnOrder) {
-      btnOrder.onclick = function () {
+      btnOrder.onclick = async function () {
         var a = STATE.modal.analysis;
-        if (!a) return;
-        var px = a.telemetry.livePrice || 1;
+        if (!a || btnOrder.disabled) return;
+        var px = Number(a.telemetry?.livePrice);
+        if (!Number.isFinite(px) || px <= 0) return toast('Sem preço confirmado para a simulação.', 'warn');
         var payload = {
           symbol: a.symbol,
           tf: a.tf,
@@ -2042,11 +2042,19 @@
           strategyName: a.strategyName,
           ts: Date.now()
         };
-        lsSet(KEYS.PENDING_4D, payload);
-        if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
-          root.EncryptosPaperTelegram.openPaperPosition(payload, { manual: true, source: 'ForensicModal' });
+        if (typeof root.EncryptosPaperTelegram?.openPaperPosition !== 'function') {
+          return toast('Executor Paper indisponível. Nenhuma ordem enviada.', 'warn');
         }
-        toast('🚀 Ordem de ' + a.symbol + ' enviada ao Simulador Paper Bot!', 'ok');
+        btnOrder.disabled = true;
+        try {
+          const result = await root.EncryptosPaperTelegram.openPaperPosition(payload, { manual: true, source: 'ForensicModal' });
+          if (result?.ok === true) toast(a.symbol + ' · abertura Paper confirmada.', 'ok');
+          else toast(a.symbol + ' · ' + (result?.reason || 'Abertura sem confirmação do executor.'), 'warn');
+        } catch (_) {
+          toast('Sem confirmação de abertura. Confira o Ledger antes de repetir.', 'warn');
+        } finally {
+          btnOrder.disabled = false;
+        }
         renderWidget();
       };
     }
@@ -2602,6 +2610,7 @@
     openTradeAnalysis: openTradeAnalysis,
     syncAllCloudAndLocal: syncAllCloudAndLocal,
     paperStatus, togglePauseCloudBot,
+    workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
     curateForensicSample: curateForensicSample,
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
