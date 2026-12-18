@@ -19,7 +19,9 @@ const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 
-const VERSION = '4.9.0';
+const PaperExecution = require('../js/strategy/paper-execution.js');
+const SuperPanel = require('../js/ui/super-ensemble-panel.js');
+const VERSION = '5.1.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -330,9 +332,9 @@ function mergeRuntimeConfig(cloudCfg) {
   m.maxStopPct = clamp(m.maxStopPct, 1.0, 9.5);
   m.minStopPct = clamp(m.minStopPct, 0.45, m.maxStopPct);
   m.leverage = clamp(m.leverage, 1, 25);
-  m.partialTakePct = clamp(Number(m.partialTakePct) || 25, 0, 100);
-  m.partialTriggerRoePct = clamp(Number(m.partialTriggerRoePct) || 20, 0, 1000);
-  m.beTriggerRoePct = clamp(Number(m.beTriggerRoePct) || 8, 0, 500);
+  m.partialTakePct = PaperExecution.partialPercent(m.partialTakePct);
+  m.partialTriggerRoePct = clamp(Number(m.partialTriggerRoePct ?? 20), 0, 1000);
+  m.beTriggerRoePct = clamp(Number(m.beTriggerRoePct ?? 8), 0, 500);
   m.beAtrMult = clamp(Number(m.beAtrMult) || 0.95, 0.5, 2.0);
   m.maxHoldHours = clamp(m.maxHoldHours, 24, 168);
   m.minBacktestTrades = clamp(Number.isFinite(Number(m.minBacktestTrades)) ? Number(m.minBacktestTrades) : 12, 1, 500);
@@ -455,7 +457,7 @@ async function publishConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cy
   return saved ? receipt : null;
 }
 
-async function fbReq(pathName, method = 'GET', bodyObj = null) {
+async function fbReq(pathName, method = 'GET', bodyObj = null, required = false) {
   if (!FIREBASE_DB_URL.startsWith('https://')) return null;
   const clean = String(pathName || '').replace(/^\/+/, '');
   const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
@@ -467,8 +469,10 @@ async function fbReq(pathName, method = 'GET', bodyObj = null) {
     };
     if (bodyObj !== null && method !== 'GET') opts.body = JSON.stringify(bodyObj);
     const res = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${clean}.json${authQ}`, opts);
+    if (!res.ok && required) throw new Error('Firebase ' + res.status);
     return res.ok ? await res.json() : null;
   } catch (_) {
+    if (required) throw new Error('Firebase indisponível para ' + method + ' ' + clean);
     return null;
   }
 }
@@ -1523,13 +1527,16 @@ function ensureMlModel(raw) {
   const m = (raw && typeof raw === 'object') ? raw : {};
   const norm = (s) => {
     const b = createDefaultSideModel();
-    const o = Object.assign(b, (s && typeof s === 'object') ? s : {});
+    const o = Object.assign({}, b, (s && typeof s === 'object') ? s : {});
     if (!Array.isArray(o.weights) || o.weights.length !== FEATURE_NAMES.length) o.weights = b.weights.slice();
     return o;
   };
   return {
     version: VERSION,
     featureNames: FEATURE_NAMES,
+    byStrategy: Object.fromEntries(['E1', 'E2', 'E3'].map(key => [key, {
+      long: norm(m.byStrategy?.[key]?.long), short: norm(m.byStrategy?.[key]?.short)
+    }])),
     long: norm(m.long),
     short: norm(m.short),
     symbolMemory: (m.symbolMemory && typeof m.symbolMemory === 'object') ? m.symbolMemory : {}
@@ -1558,6 +1565,15 @@ function buildFeatureVec8FromEngine(side, coinObj, stats) {
 }
 
 function predictStrategySpecialistMlProb(mlModel, side, vec8, vec16, brain16d, strategyKey = 'E1') {
+  const direction = side === 'SHORT' ? 'short' : 'long';
+  const online = mlModel.byStrategy?.[strategyKey]?.[direction];
+  // Keep the existing 16D prior until this strategy has labelled outcomes.
+  const onlineWeight = Math.min(1, (online?.samples || 0) / 50);
+  const score8 = model => {
+    const z = model.weights.reduce((sum, weight, i) => sum + (Number(vec8[i]) || 0) * weight, Number(model.bias) || 0);
+    return 100 / (1 + Math.exp(-clamp(z, -6, 6)));
+  };
+  const blend = prior => Math.round(onlineWeight ? prior * (1 - onlineWeight) + score8(online) * onlineWeight : prior);
   if (side === 'LONG' && brain16d?.isRealTrainedModel && Array.isArray(vec16) && vec16.length === 16) {
     const spec = brain16d?.modelsByStrategy?.[strategyKey];
     const head = (spec?.isDedicated && Array.isArray(spec?.winModel?.weights) && spec.winModel.weights.length === 16)
@@ -1566,13 +1582,10 @@ function predictStrategySpecialistMlProb(mlModel, side, vec8, vec16, brain16d, s
     if (head && Array.isArray(head.weights) && head.weights.length === 16) {
       let z16 = Number(head.bias) || 0;
       for (let j = 0; j < 16; j++) z16 += (Number(vec16[j]) || 0) * (Number(head.weights[j]) || 0);
-      return Math.round((1 / (1 + Math.exp(-clamp(z16, -8, 8)))) * 100);
+      return blend(100 / (1 + Math.exp(-clamp(z16, -8, 8))));
     }
   }
-  const b = side === 'SHORT' ? mlModel.short : mlModel.long;
-  let z = Number(b.bias) || 0;
-  for (let i = 0; i < FEATURE_NAMES.length; i++) z += (Number(vec8[i]) || 0) * (Number(b.weights[i]) || 0);
-  return Math.round((1 / (1 + Math.exp(-clamp(z, -6, 6)))) * 100);
+  return blend(score8(mlModel[direction]));
 }
 
 function appendDecisionToBlackBox(tgState, entry) {
@@ -1583,7 +1596,7 @@ function appendDecisionToBlackBox(tgState, entry) {
   const event = typeof EngineControlConfig.createDecisionEvent === 'function'
     ? EngineControlConfig.createDecisionEvent(eventInput)
     : Object.assign({ iso: new Date(now).toISOString() }, eventInput);
-  const dedupeKey = String(event.symbol) + ':' + String(event.stage) + ':' + String(event.verdict) + ':' + String(event.reason || '');
+  const dedupeKey = String(event.symbol) + ':' + event.side + ':' + String(event.stage) + ':' + String(event.verdict) + ':' + String(event.reason || '');
   const prevTs = DECISION_DEDUPE_MAP.get(dedupeKey) || 0;
   if (event.verdict !== 'APPROVED_OPENED' && (now - prevTs) < 720000) return false;
   DECISION_DEDUPE_MAP.set(dedupeKey, now);
@@ -1739,16 +1752,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     return { signal: null, veto: 'nao_e_binance_alpha', radarEntry: null };
   }
 
-  const learned = extras.learnedProfile;
-  const learnedStats = learned?.stats || {};
-  const learnedTf = ['1m', '5m', '15m', '1h'].includes(String(learned?.bestTf || '')) ? String(learned.bestTf) : '';
-  const learnedIsFresh = Number(learned?.expiresAt || 0) > Date.now() || (Number(learned?.learnedAt || 0) > 0 && Date.now() - Number(learned.learnedAt) < 18 * 60 * 60 * 1000);
-  const learnedIsReliable = learned?.status === 'APPROVED' || learned?.status === 'APPROVED_A_PLUS';
-  const learnedHasEvidence = Number(learnedStats.totalExec || 0) >= 20 &&
-    Number(learnedStats.oosNetPct || 0) > 0 &&
-    Number(learnedStats.profitFactor || 0) >= 1.30 &&
-    Number(learnedStats.expectancyPct || 0) >= 0.28;
-  const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence ? learnedTf : null;
+  // C10: respect the selected Desk timeframe, including for profiled symbols.
+  const profileTimeframe = null;
   const layers = EngineControlConfig.resolveTimeframes(cfg.engineControl?.mtf?.entryTf || cfg.engineTf, profileTimeframe, cfg.engineControl);
   const tf = cfg.mtfEnabled ? layers.entryTf : (profileTimeframe || cfg.engineTf || '15m');
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
@@ -1848,7 +1853,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     trapAudit = TRAP_ENGINE_MOD.evaluateBidirectionalTrapOpportunity({
       symbol: sym,
       tf,
-      sideMode: cfg.sideMode,
+      sideMode: prelimSide === 'SHORT' ? 'SHORT_ONLY' : 'LONG_ONLY',
       candles: candlesTf,
       entryPrice: curPrice,
       atr: barInfo.atr14,
@@ -1869,7 +1874,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     });
   }
 
-  const side = trapAudit?.side || (closedLive?.livePlan?.side === 'SHORT' ? 'SHORT' : prelimSide);
+  const side = prelimSide;
+  if (trapAudit?.side && trapAudit.side !== side) trapAudit = null;
   const sharedMarketContext = SharedE123Decision.normalizeCoinContext(
     coinObj,
     extras.btcEas || CACHED_SANDBOX?.__ENCRYPTOS_CLOUD_LATEST__?.coins?.BTCUSDT || {}
@@ -1968,14 +1974,14 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
   const mlProb = predictStrategySpecialistMlProb(mlModel, side, vec8, fClosed?.vec16, extras.brain16d, route.strategyKey);
 
-  let riskPlan = trapAudit?.plan || null;
+  let riskPlan = null;
   if (!riskPlan && ADAPTIVE_RISK_MOD?.computePersonalizedTradePlan) {
     riskPlan = ADAPTIVE_RISK_MOD.computePersonalizedTradePlan({
       symbol: sym,
       side,
       tf,
       entryPrice: curPrice,
-      rawStopPrice: closedLive?.livePlan?.stop,
+      rawStopPrice: trapAudit?.plan?.stop || closedLive?.livePlan?.stop,
       atr: barInfo.atr14,
       candles: candlesTf,
       feature: fClosed,
@@ -1986,7 +1992,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       isBinanceAlpha: alphaInfo.isAlpha,
       isPerpOnly: alphaInfo.isPerpOnly,
       exchangeMaxLev: alphaInfo.exchangeMaxLev,
-      score: trapAudit?.score || 72,
+      score: route.approved ? 72 : 0,
       mlProb,
       capitalUsd: cfg.capitalUsd,
       riskPerTradePct: cfg.riskPerTradePct,
@@ -2067,15 +2073,15 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? barInfo.distEma29Pct > cfg.maxDistEma29Pct
     : barInfo.distEma29Pct < -cfg.maxDistEma29Pct;
 
-  const trapPillarsApproved = Boolean(trapAudit ? trapAudit.approved : closedEngineConfirmed);
+  // C05 uses the five pieces of evidence. C07 cannot pick a side or supply a separate entry.
+  const trapPillarsApproved = trapAudit?.pillars?.length === 5 && trapAudit.pillars.every(p => p.ok);
   const effectiveTriggerApproved = Boolean(route.approved && (
     (route.isRootEntry && route.rootFivePillarsApproved) ||
-    (!route.isRootEntry && (trapPillarsApproved || closedEngineConfirmed ||
-      (stats.totalExec >= Math.max(1, cfg.minBacktestTrades) && stats.oosNetPct > 0)))
+    (!route.isRootEntry && (trapPillarsApproved || closedEngineConfirmed || route.rootFivePillarsApproved))
   ));
 
   const baseScore = Math.max(
-    Number(trapAudit?.score || 0),
+    trapPillarsApproved ? Number(trapAudit.score || 0) : 0,
     Number(closedLive?.scoreLong || 0),
     route.approved ? 68 : 0
   ) || 62;
@@ -2083,14 +2089,13 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     Math.round(
       baseScore +
       (closedEngineConfirmed ? 5 : 0) +
-      (isFreshLtbSide ? 4 : 0) +
-      (route.approved && stats.oosNetPct >= 10 ? 5 : 0)
+      (isFreshLtbSide ? 4 : 0)
     ),
     15,
     99
   );
 
-  // E1 só dispensa OOS quando o roteador confirma a entrada na raiz; E2/E3 usam a amostra configurada.
+  // OOS is retained for diagnostics only.
   const oosApproved = resolveOosApproval({
     isRootEntry: route.isRootEntry,
     totalExec: stats.totalExec,
@@ -2118,7 +2123,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
   else if (!riskPlan || Number(riskPlan.netRR) < cfg.minCorridorRR) veto = `corredor_livre_inferior_${cfg.minCorridorRR}R(${riskPlan?.netRR ?? 'indisponivel'})`;
-  else if (!oosApproved) veto = `oos_negativo(${stats.oosNetPct.toFixed(1)}%/${stats.totalExec}t)`;
   else {
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
     if (!route.isRootEntry && finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
@@ -2126,64 +2130,46 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   }
 
   const effLev = cfg.adaptiveLeverageEnabled
-    ? clamp(Number(riskPlan?.leverage) || 5, 2, cfg.leverage)
+    ? clamp(Number(riskPlan?.leverage) || 1, 1, cfg.leverage)
     : cfg.leverage;
   const entry = curPrice;
   const stop = Number(riskPlan?.stop) || (side === 'LONG' ? entry * 0.982 : entry * 1.018);
   const stopDistPct = Number((((Math.abs(entry - stop) / entry) * 100)).toFixed(2));
 
-  const beTriggerSpotPct = Number((cfg.beTriggerRoePct / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
-  const beTriggerRoePct = Number(((beTriggerSpotPct - ROUNDTRIP_COST_PCT) * effLev).toFixed(1));
-  const beTriggerPrice = side === 'LONG' ? entry * (1 + beTriggerSpotPct / 100) : entry * (1 - beTriggerSpotPct / 100);
-  const beLockStopPrice = side === 'LONG' ? entry * (1 + BE_LOCK_OFFSET) : entry * (1 - BE_LOCK_OFFSET);
-  const partial1SpotPct = Number((75 / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
-  const partial2SpotPct = Number((150 / effLev + ROUNDTRIP_COST_PCT).toFixed(3));
-  const liq1 = side === 'LONG' ? entry * (1 + partial1SpotPct / 100) : entry * (1 - partial1SpotPct / 100);
-  const liq2 = side === 'LONG' ? entry * (1 + partial2SpotPct / 100) : entry * (1 - partial2SpotPct / 100);
-  const target = Number(riskPlan?.target) || (side === 'LONG' ? entry + Math.abs(entry - stop) * 8.0 : entry - Math.abs(entry - stop) * 8.0);
-  const cloudSizingSnapshot = resolveCloudSizingSnapshot(riskPlan, requestedStopMode);
+  const dir = side === 'SHORT' ? -1 : 1;
+  const beTriggerRoePct = cfg.beTriggerRoePct;
+  const beLockStopPrice = entry * (1 + dir * ROUNDTRIP_COST / 2) / (1 - dir * ROUNDTRIP_COST / 2);
+  const beTriggerSpotPct = Math.max(beTriggerRoePct / effLev, Math.abs(beLockStopPrice - entry) / entry * 100);
+  const beTriggerPrice = entry * (1 + dir * beTriggerSpotPct / 100);
+  const distance = Math.abs(entry - stop);
+  const level = (key, multiple) => requestedStopMode === 'STRUCTURAL' && Number(riskPlan?.[key]) > 0
+    ? Number(riskPlan[key]) : entry + dir * distance * multiple;
+  const liq1 = level('liq1', 1.4);
+  const liq2 = level('liq2', 2.6);
+  const target = level('target', 4.5);
+  const size = PaperExecution.size(entry, stop, cfg.capitalUsd, cfg.riskPerTradePct, effLev);
+  const cloudSizingSnapshot = size && {
+    plannedQty: size.qty, plannedNotionalUsd: size.notional, plannedMarginUsd: size.marginUsd,
+    plannedMaxLossUsd: size.riskUsd, sizingEntryPrice: entry, sizingStopPrice: stop, sizingLeverage: effLev,
+    sizingSource: 'PAPER_EXECUTION', sizingBasis: requestedStopMode, sizingStatus: 'SIMULATED'
+  };
+  if (!veto && (!size || !(riskPlan?.stop > 0) || dir * (entry - stop) <= 0 ||
+      distance / entry * 100 > cfg.maxStopPct + 1e-9 || !(target > 0) ||
+      dir * (liq1 - entry) <= 0 || dir * (liq2 - liq1) <= 0 || dir * (target - liq2) < 0)) {
+    veto = 'plano_paper_invalido_ou_fora_do_limite';
+  }
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
-  const p1Vote = resolvePillarAgentVote(pList[0]);
-  const p2Vote = resolvePillarAgentVote(pList[1]);
-  const p4Vote = resolvePillarAgentVote(pList[3]);
-  const p5Vote = resolvePillarAgentVote(pList[4]);
-  const reqScore = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
-  const a12 = resolveA12AgentState({
-    score: finalScore,
-    scoreThreshold: reqScore,
-    oosApproved,
-    oosNetPct: stats.oosNetPct,
-    backtestTrades: stats.totalExec,
-    mlProb,
-    mlMinProb: cfg.mlMinProb,
-    mlApproved,
-    isRootEntry: route.isRootEntry
-  });
-  const agents12 = [
-    { id: 'A1', name: `REGIME ${subBotId}`, vote: (botAllowedByRegime && botEnabledByUser) ? 'OK' : 'VETO', detail: `${btcRegime.label} (${subBotId}${isDecoupledG5 ? '·Imune' : ''})` },
-    { id: 'A2', name: 'P1 MAIORIA PRESA', vote: p1Vote, detail: pList[0]?.detail || (p1Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `LSR ${lsrVal.toFixed(2)}`) },
-    { id: 'A3', name: 'P2 FLUXO OI REAL', vote: p2Vote, detail: pList[1]?.detail || (p2Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `OI ${fmtSigned(oiEff, 2)}`) },
-    { id: 'A4', name: `ROTA ${route.strategyKey}`, vote: route.approved ? 'OK' : 'VETO', detail: route.approved ? route.triggerDetail : (route.routeVeto || route.strategyTitle) },
-    { id: 'A5', name: 'P4 FORÇA VS BTC', vote: p4Vote, detail: pList[3]?.detail || (p4Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `5m ${fmtSigned(eb5, 1)}`) },
-    { id: 'A6', name: 'P5 CORREDOR BOOK', vote: p5Vote, detail: pList[4]?.detail || (p5Vote === 'WAIT' ? 'Pilar não retornou confirmação' : 'Book OK') },
-    { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: isStretchedFromEma29 ? 'VETO' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
-    { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
-    { id: 'A9', name: 'VELOCIDADE HFT', vote: (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
-    { id: 'A10', name: 'QUARENTENA ONDA', vote: reentryAllowed ? 'OK' : 'VETO', detail: reentryMode },
-    { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: 'OK', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
-    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
-  ];
-
+  const agents12 = []; // Compatibilidade com históricos antigos.
   const stratDisplay = `${route.strategyTitle}${alphaInfo.isAlpha ? ` · ${alphaInfo.badge}` : ''} (R${route.effRange})`;
   const radarEntry = {
     symbol: sym,
     price: curPrice,
     tf,
     profileTimeframe,
-    surfPresetVersion: 1,
-    partial1Pct: 25,
-    partial2Pct: 25,
+    surfPresetVersion: 2,
+    partial1Pct: cfg.partialTakePct,
+    partial2Pct: Math.min(cfg.partialTakePct, 100 - cfg.partialTakePct),
     side,
     phase: phaseLabel,
     phaseScore: Number(phaseInfo.score) || 0,
@@ -2304,9 +2290,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       macroContext,
       layers,
       stopMode: requestedStopMode,
-      surfPresetVersion: 1,
-      partial1Pct: 25,
-      partial2Pct: 25,
+      surfPresetVersion: 2,
+      partial1Pct: cfg.partialTakePct,
+      partial2Pct: Math.min(cfg.partialTakePct, 100 - cfg.partialTakePct),
       leverage: effLev,
       expectedStopRoePct: radarEntry.expectedStopRoePct,
       approxLiqPrice: riskPlan?.approxLiqPrice || null,
@@ -2387,22 +2373,34 @@ function calcCombinedRoe(w, exitPx, cfg) {
   const rawRemPct = w.side === 'SHORT'
     ? ((w.entry - exitPx) / w.entry) * 100
     : ((exitPx - w.entry) / w.entry) * 100;
-  const remRoePct = (rawRemPct - ROUNDTRIP_COST_PCT) * lev;
+  const remRoePct = Number(w.surfPresetVersion) === 2
+    ? PaperExecution.leg(w.side, w.entry, exitPx, 1).netUsd / w.entry * 100 * lev
+    : (rawRemPct - ROUNDTRIP_COST_PCT) * lev;
   const remWeight = Number.isFinite(Number(w.remWeight)) ? Number(w.remWeight) : 1.0;
   const totalRoePct = Number(w.realizedRoePct || 0) + (remWeight * remRoePct);
   return { totalRoePct, totalNetPct: totalRoePct / lev };
 }
 
 function trainMlFromClosedTrade(mlModel, tradeRec) {
-  if (!mlModel || !tradeRec || !Array.isArray(tradeRec.vec8) || tradeRec.vec8.length !== FEATURE_NAMES.length) return null;
-  const b = mlModel[tradeRec.side === 'SHORT' ? 'short' : 'long'];
-  const roe = Number(tradeRec.roePct) || 0;
-  const mfe = Number(tradeRec.mfePct) || 0;
+  if (!mlModel || !tradeRec || !Number.isFinite(tradeRec.roePct) ||
+      !Number.isFinite(tradeRec.netPct) || !['LONG', 'SHORT'].includes(tradeRec.side) ||
+      !Array.isArray(tradeRec.vec8) || tradeRec.vec8.length !== FEATURE_NAMES.length ||
+      !tradeRec.vec8.every(Number.isFinite)) return null;
+  const direction = tradeRec.side.toLowerCase();
+  const strategy = mlModel.byStrategy?.[tradeRec.strategyKey]?.[direction];
+  const roe = tradeRec.roePct;
+  const net = tradeRec.netPct;
+  if (roe * net < 0) return null;
+  if (strategy) updateModel(strategy, tradeRec, roe, net);
+  return updateModel(mlModel[direction], tradeRec, roe, net);
+}
+
+function updateModel(b, tradeRec, roe, net) {
   let outcome = 'BE_SCRATCH', y = null, lr = 0.08;
 
-  if (roe >= 22 || mfe >= 5.0) { outcome = 'MEGA_WIN'; y = 1.0; lr = 0.13; b.wins++; b.megaWins++; b.lossStreak = 0; }
-  else if (roe >= 3.0) { outcome = 'WIN'; y = 1.0; lr = 0.09; b.wins++; b.lossStreak = 0; }
-  else if (roe <= -3.5) { outcome = 'LOSS_TRAP'; y = 0.0; lr = 0.11; b.losses++; b.lossStreak = (b.lossStreak || 0) + 1; }
+  if (roe >= 22 && net > 0) { outcome = 'MEGA_WIN'; y = 1.0; lr = 0.13; b.wins++; b.megaWins++; b.lossStreak = 0; }
+  else if (roe >= 3.0 && net > 0) { outcome = 'WIN'; y = 1.0; lr = 0.09; b.wins++; b.lossStreak = 0; }
+  else if (roe <= -3.5 && net < 0) { outcome = 'LOSS_TRAP'; y = 0.0; lr = 0.11; b.losses++; b.lossStreak = (b.lossStreak || 0) + 1; }
   else b.breakevens++;
 
   b.totalRoePct = Number(((b.totalRoePct || 0) + roe).toFixed(2));
@@ -2435,6 +2433,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     setupTag: w.setupTag || `Multi-Strategy v${VERSION}`,
     sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
     signalId: w.signalId || null,
+    discoverySources: w.discoverySources || [],
     telegramMessageId: w.telegramMessageId || null,
     signalCycle: w.signalCycle ?? null,
     signalScore: w.signalScore ?? null,
@@ -2485,7 +2484,32 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     closedAt: Date.now(),
     reason
   };
-  rec.mlOutcome = trainMlFromClosedTrade(tgState.mlModel, rec) || 'N/A';
+  if (Number(w.surfPresetVersion) === 2 && rec.plannedQty > 0) {
+    const legs = w.partials || [];
+    const tail = PaperExecution.leg(w.side, w.entry, exitPx, rec.plannedQty * w.remWeight);
+    rec.partials = legs;
+    rec.qtyInitial = rec.qtyClosed = rec.plannedQty;
+    rec.realizedUsd = legs.reduce((sum, leg) => sum + leg.netUsd, 0);
+    rec.grossUsd = legs.reduce((sum, leg) => sum + leg.grossUsd, tail.grossUsd);
+    rec.feesUsd = legs.reduce((sum, leg) => sum + leg.feesUsd, tail.feesUsd);
+    rec.netUsd = rec.grossUsd - rec.feesUsd;
+    tgState.realizedPaperUsd = (tgState.realizedPaperUsd || 0) + rec.netUsd;
+    paperDay(tgState).closedPnlUsd += rec.netUsd;
+    rec.notionalInitial = rec.plannedNotionalUsd;
+    rec.marginUsd = rec.plannedMarginUsd;
+  }
+  rec.mlOutcome = trainMlFromClosedTrade(tgState.mlModel, {
+    ...rec, roePct: res.totalRoePct, netPct: res.totalNetPct
+  }) || 'N/A';
+  if (tgState.mlModel?.symbolMemory) {
+    const memory = tgState.mlModel.symbolMemory;
+    const prior = memory[sym] || {};
+    memory[sym] = {
+      ...prior, closed: (prior.closed || 0) + 1, netSumPct: (prior.netSumPct || 0) + res.totalNetPct,
+      lastStrategy: rec.strategyKey, lastMfePct: rec.mfePct, lastMaePct: rec.maePct,
+      lastOutcome: rec.mlOutcome, updatedAt: rec.closedAt
+    };
+  }
 
   tgState.lastTradeBySym = (tgState.lastTradeBySym && typeof tgState.lastTradeBySym === 'object') ? tgState.lastTradeBySym : {};
   tgState.lastTradeBySym[sym] = {
@@ -2497,7 +2521,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   };
 
   tgState.secondChanceBySym = (tgState.secondChanceBySym && typeof tgState.secondChanceBySym === 'object') ? tgState.secondChanceBySym : {};
-  if (rec.mlOutcome === 'BE_SCRATCH' && rec.beLocked) {
+  if (Math.abs(rec.roePct) < 0.05 && rec.beLocked) {
     tgState.cooldownBySym[sym] = nowSec - Math.max(0, cfg.cooldownSec - cfg.beReentrySec);
     tgState.secondChanceBySym[sym] = { exitedAtSec: nowSec, prevEntry: w.entry, side: w.side };
   } else {
@@ -2705,6 +2729,93 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   return changed;
 }
 
+// Version 2 uses the same Paper transitions, costs and quantities in both runtimes.
+// Keep the original rules for positions already in Firebase at migration time.
+async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgState) {
+  const next = PaperExecution.step({
+    ...w, stage: w.partialStage, remaining: w.remWeight, vacuumWarned: w.vacWarned
+  }, price, coin, cfg);
+  w.lastPrice = price;
+  w.mfePct = Math.max(w.mfePct || 0, next.move);
+  w.maePct = Math.max(w.maePct || 0, -next.move);
+  w.stop = next.stop;
+  w.beLocked = next.beLocked;
+  w.vacWarned = next.vacuumWarned;
+  w.partialStage = next.stage;
+  w.surfStage = next.stage ? next.stage + 1 : Number(next.beLocked);
+  w.remWeight = next.remaining;
+  for (const event of next.events) {
+    if (event.fraction) {
+      const qty = w.sizingSnapshot.plannedQty * event.fraction;
+      const leg = PaperExecution.leg(w.side, w.entry, price, qty);
+      w.realizedRoePct += leg.netUsd / w.sizingSnapshot.plannedMarginUsd * 100;
+      w.partialTaken = true;
+      (w.partials ||= []).push({ step: event.type, price, qty, ...leg, at: Date.now() });
+    }
+  }
+  if (!next.close && btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
+    const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense?.({
+      position: w, currentPrice: price, btcRegime, coinEas: coin, btcEas
+    });
+    if (def?.promoteToG5) {
+      w.subBotId = 'G5';
+      w.immuneToBtcReset = true;
+    } else if (def?.shouldTighten && def.newStopPrice > w.stop && def.newStopPrice < price) {
+      w.stop = def.newStopPrice;
+      w.resetTightened = true;
+      next.events.push({ type: 'BTC RESET' });
+    }
+  }
+  w.lastRoePct = calcCombinedRoe(w, price, cfg).totalRoePct;
+  if (next.close) {
+    w.targetTouched = next.close === 'ALVO SURF MÁXIMO';
+    recordClosedAndLearn(sym, w, price, next.close, cfg, tgState);
+    delete tgState.watching[sym];
+  }
+  for (const event of next.events) {
+    if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyPartialBe) {
+      const label = event.fraction ? 'PARCIAL ' + event.type + ' ' + (100 * event.fraction).toFixed(2) + '%' : event.type;
+      await sendTelegramMessage(label + ' ' + sym + ' · Stop ' + fmtPrice(w.stop));
+    }
+  }
+  if (next.close && cfg.notifyClose) await sendTelegramMessage(
+    sym + ' · ' + next.close + ' · ROE líquido ' + fmtSigned(w.lastRoePct, 2, '%')
+  );
+  return Boolean(next.close);
+}
+
+async function checkPaperPosition(sym, w, coin, btcRegime, btcEas, cfg, tgState, bars, nowSec) {
+  const tick = price => managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgState);
+  // Recover complete missed minutes only. Never apply a pre-entry wick to a new stop.
+  for (const bar of bars.slice(0, -1)) {
+    if (bar.time <= (w.lastTickSec || w.openedSec) || !(bar.low > 0 && bar.high >= bar.low && bar.close > 0)) continue;
+    const adverse = w.side === 'SHORT' ? bar.high : bar.low;
+    const favorable = w.side === 'SHORT' ? bar.low : bar.high;
+    const stopped = w.side === 'SHORT' ? adverse >= w.stop : adverse <= w.stop;
+    if (stopped) return tick(w.stop);
+    w.maePct = Math.max(w.maePct || 0, (w.side === 'SHORT' ? 1 : -1) * (adverse - w.entry) / w.entry * 100);
+    const levels = [w.beTriggerPrice, w.liq1, w.liq2, w.target]
+      .filter(x => x > 0 && (w.side === 'SHORT' ? x >= favorable && x <= bar.high : x <= favorable && x >= bar.low))
+      .sort((a, b) => w.side === 'SHORT' ? b - a : a - b);
+    for (const level of levels) {
+      if (w.side === 'SHORT' ? level >= w.stop : level <= w.stop) continue;
+      if (await managePaperTick(sym, w, level, null, null, null, cfg, tgState)) return true;
+    }
+    w.mfePct = Math.max(w.mfePct || 0, (w.side === 'SHORT' ? -1 : 1) * (favorable - w.entry) / w.entry * 100);
+    if (await managePaperTick(sym, w, bar.close, null, null, null, cfg, tgState)) return true;
+    w.lastTickSec = bar.time + 59;
+  }
+  const live = bars.at(-1);
+  const recent = live?.time >= nowSec - 90 && live.time <= nowSec;
+  const price = (recent && Number(live.close)) || numScalar(coin.price, 0);
+  if (price > 0) {
+    await tick(price);
+    w.lastTickSec = nowSec;
+    return true;
+  }
+  return false;
+}
+
 async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7) {
   ensureStrategyModulesLoaded();
   if (!tgState.watching || typeof tgState.watching !== 'object') return false;
@@ -2714,6 +2825,11 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
 
   for (const [sym, w] of Object.entries(tgState.watching)) {
     const c = stdCoins[sym] || {};
+    if (Number(w.surfPresetVersion) === 2) {
+      const bars = await fetchKlinesResilient(sym, '1m', 30);
+      if (await checkPaperPosition(sym, w, c, btcRegime, stdCoins.BTCUSDT || {}, cfg, tgState, bars || [], nowSec)) changed = true;
+      continue;
+    }
     const ext1m = await fetchRecent1mExtremes(sym, w.openedSec);
     const px = numScalar(c?.price, 0) || ext1m.livePrice;
     if (!px || px <= 0) continue;
@@ -2923,7 +3039,7 @@ let RUNTIME_CYCLE_COUNT = 0;
 async function ensureRuntimeStateLoaded() {
   if (RUNTIME_TG_STATE) return RUNTIME_TG_STATE;
   const [s, prevLog] = await Promise.all([
-    fbReq('telegram_cloud_state', 'GET'),
+    fbReq('telegram_cloud_state', 'GET', null, true),
     fbReq('bot_decision_log', 'GET')
   ]);
   RUNTIME_TG_STATE = {
@@ -2934,6 +3050,8 @@ async function ensureRuntimeStateLoaded() {
     lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
     decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
     signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
+    realizedPaperUsd: Number(s?.realizedPaperUsd) || 0,
+    paperDay: s?.paperDay || null,
     mlModel: ensureMlModel(s?.mlModel),
     lastCommandId: s?.lastCommandId || '',
     btcRegime: s?.btcRegime || null,
@@ -2957,6 +3075,41 @@ async function getC3SetCached() {
   return next;
 }
 
+function paperDay(state) {
+  const date = new Date().toISOString().slice(0, 10);
+  if (state.paperDay?.date !== date) state.paperDay = { date, count: 0, closedPnlUsd: 0 };
+  return state.paperDay;
+}
+
+function paperLimit(state, local, cfg) {
+  const day = paperDay(state);
+  const sameDay = day.date === local.date;
+  const count = day.count + (sameDay ? Number(local.count) || 0 : 0);
+  const maxTrades = cfg.allowUnlimitedPaperEntries ? 0 : Number(local.maxTrades) || 3;
+  if (maxTrades > 0 && count >= maxTrades) return 'limite_diario_paper';
+  const net = day.closedPnlUsd + (sameDay ? Number(local.netUsd) || 0 : 0);
+  const start = cfg.capitalUsd - net;
+  if (!(start > 0) || net <= -start * (Number(local.maxDailyDdPct) || 1.5) / 100) return 'disjuntor_diario_paper';
+  if (Number(local.pauseUntilTs) > Date.now()) return 'pausa_disciplinar_paper';
+  return null;
+}
+
+function mergeOpportunities(cloud, paper, cfg, watching) {
+  const rows = new Map();
+  function add(symbol, side, source) {
+    if (!/^[A-Z0-9]+USDT$/.test(symbol) || watching?.[symbol] || NO_SURF_SYMBOLS.has(symbol)) return;
+    if (cfg.sideMode === 'SHORT_ONLY' && side !== 'SHORT') return;
+    if (cfg.sideMode === 'LONG_ONLY' && side !== 'LONG') return;
+    const key = symbol + ':' + side;
+    if (!rows.has(key)) rows.set(key, { symbol, side, sources: [] });
+    const { sources } = rows.get(key);
+    if (!sources.includes(source)) sources.push(source);
+  }
+  for (const sym of cloud.symbols) add(sym, cloud.preferredSideBySym[sym], 'CLOUD');
+  for (const row of paper) add(row.symbol, 'LONG', 'SUPER_PANEL');
+  return [...rows.values()];
+}
+
 async function runCloudAlertCycle() {
   const eng = loadRealEngineInVm();
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
@@ -2965,14 +3118,13 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, learnedProfilesNode, localPaperState] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, localPaperState] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
     getC3SetCached(),
-    fbReq('learned_profiles', 'GET'),
     fbReq('paperbot_local_open_state', 'GET')
   ]);
   // The browser Paper engine may be offline while the Cloud Worker keeps running.
@@ -2980,11 +3132,13 @@ async function runCloudAlertCycle() {
   // an absent/invalid initial snapshot is still fail-closed.
   const localPaperStateReady = Boolean(
     localPaperState && Number(localPaperState.schemaVersion) === 1 &&
-    Array.isArray(localPaperState.openPositions) &&
+    // RTDB removes empty arrays. Require an explicit count for an empty book.
+    (Array.isArray(localPaperState.openPositions) ||
+      (localPaperState.openCount === 0 && localPaperState.openPositions == null)) &&
     Number(localPaperState.updatedAt) > 0
   );
   const localPaperOpenPositions = localPaperStateReady
-    ? localPaperState.openPositions.filter((p) => p && /^[A-Z0-9]+USDT$/.test(String(p.symbol || '').toUpperCase()))
+    ? (localPaperState.openPositions || []).filter((p) => p && /^[A-Z0-9]+USDT$/.test(String(p.symbol || '').toUpperCase()))
     : [];
 
   const cfg = mergeRuntimeConfig(cloudCfg);
@@ -3001,7 +3155,7 @@ async function runCloudAlertCycle() {
 
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
-  if (!altSyms.length) {
+  if (!altSyms.length && !Object.keys(tgState.watching).length) {
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
@@ -3013,7 +3167,16 @@ async function runCloudAlertCycle() {
   const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
     stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set
   );
-  const candidates = shortlistPack.symbols;
+  let paperRows = [];
+  try {
+    paperRows = SuperPanel.evaluateSuperFunnel(stdCoins, {
+      enabledBots: cfg.enabledBots, onlyBinanceAlpha: cfg.onlyBinanceAlpha
+    }).allQualified;
+  } catch (err) {
+    log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
+  }
+  const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching);
+  const candidates = opportunities.map(row => row.symbol);
 
   let logDirty = false;
   for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
@@ -3024,27 +3187,30 @@ async function runCloudAlertCycle() {
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
 
+  const baseEquity = Number(localPaperState?.localEquityUsd) > 0 ? Number(localPaperState.localEquityUsd) : Number(cfg.capitalUsd);
+  cfg.capitalUsd = baseEquity + tgState.realizedPaperUsd;
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
 
-  for (const sym of candidates) {
+  for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
     const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
     const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
       liq24x7,
       brain16d,
       btcEas: stdCoins.BTCUSDT || {},
-      preferredSide: shortlistPack.preferredSideBySym[sym],
+      preferredSide: discoverySide,
       inC3: c3Set.has(sym),
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
       cooldownBySym: tgState.cooldownBySym,
-      learnedProfile: learnedProfilesNode?.[sym] || learnedProfilesNode?.[String(sym).toUpperCase()] || null
+      sources
     });
 
     const candidate = res.radarEntry || {};
-    const signalId = `TG_SIG_${cycle}_${sym}_${nowSec}`;
+    const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
+    candidate.discoverySources = sources;
     if (res.radarEntry) {
       res.radarEntry.signalId = signalId;
       res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
@@ -3056,7 +3222,7 @@ async function runCloudAlertCycle() {
       symbol: sym,
       tf: candidate.tf || cfg.engineTf,
       strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
-      side: candidate.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
+      side: candidate.side || discoverySide,
       score: candidate.score ?? null,
       scoreThreshold: candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
       mlProb: candidate.mlProb ?? null,
@@ -3088,12 +3254,12 @@ async function runCloudAlertCycle() {
 
     if (!res.signal) {
       if (appendDecisionToBlackBox(tgState, {
-        symbol: sym,
+        symbol: sym, discoverySources: sources,
         tf: cfg.engineTf,
         strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
         subBotId: res.radarEntry?.subBotId || null,
         stage: 'DEEP_AUDIT',
-        side: res.radarEntry?.side || shortlistPack.preferredSideBySym[sym] || 'LONG',
+        side: res.radarEntry?.side || discoverySide,
         score: res.radarEntry?.score || 0,
         mlProb: res.radarEntry?.mlProb || 0,
         distEma29Pct: res.radarEntry?.distEma29Pct ?? null,
@@ -3118,20 +3284,24 @@ async function runCloudAlertCycle() {
     const sig = res.signal;
     const openList = Object.values(tgState.watching);
     const globalOpenList = openList.concat(localPaperOpenPositions);
+    const usedMargin = globalOpenList.reduce((sum, p) =>
+      sum + (Number(p.sizingSnapshot?.plannedMarginUsd ?? p.marginUsd) || 0) * (p.remWeight ?? 1), 0);
     const localSymbolAlreadyOpen = localPaperOpenPositions.some((p) =>
       String(p.symbol || '').toUpperCase() === sym
     );
     let capBlockReason = null;
     if (!localPaperStateReady) capBlockReason = 'estado_paper_local_nao_sincronizado';
+    else if (usedMargin + sig.plan.sizingSnapshot.plannedMarginUsd > cfg.capitalUsd) capBlockReason = 'margem_paper_insuficiente';
     else if (localSymbolAlreadyOpen) capBlockReason = 'simbolo_ja_aberto_no_paper_local';
     else if (cfg.maxOpenPositions > 0 && globalOpenList.length >= cfg.maxOpenPositions) capBlockReason = `limite_global_abertas(${globalOpenList.length}/${cfg.maxOpenPositions})`;
     else if (cfg.maxOpenLong > 0 && sig.side === 'LONG' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_global_vagas_long(${cfg.maxOpenLong})`;
     else if (cfg.maxOpenShort > 0 && sig.side === 'SHORT' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_global_vagas_short(${cfg.maxOpenShort})`;
 
+    if (!capBlockReason) capBlockReason = paperLimit(tgState, localPaperState.daily || {}, cfg);
     if (capBlockReason) {
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
       if (appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
+        symbol: sym, discoverySources: sources, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
         side: sig.side, score: sig.score, mlProb: sig.mlProb,
         decisionContract: sig.decisionContract || res.radarEntry || null,
         agents12: sig.agents12 || res.radarEntry?.agents12 || [],
@@ -3144,8 +3314,9 @@ async function runCloudAlertCycle() {
     }
 
     sig.signalId = signalId;
+    paperDay(tgState).count++;
     tgState.watching[sym] = {
-      signalId,
+      signalId, discoverySources: sources,
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
       signalScore: sig.score,
@@ -3173,11 +3344,13 @@ async function runCloudAlertCycle() {
       tier: sig.tier,
       tf: sig.tf,
       profileTimeframe: sig.profileTimeframe || null,
-      surfPresetVersion: Number(sig.surfPresetVersion) || 1,
+      surfPresetVersion: 2,
+      partialTakePct: cfg.partialTakePct,
+      partials: [],
       surfStage: 0,
       partialStage: 0,
-      partial1Pct: 25,
-      partial2Pct: 25,
+      partial1Pct: cfg.partialTakePct,
+      partial2Pct: Math.min(cfg.partialTakePct, 100 - cfg.partialTakePct),
       targetTouched: false,
       isBinanceAlpha: Boolean(sig.isBinanceAlpha),
       setupTag: sig.strategyName,
@@ -3208,7 +3381,7 @@ async function runCloudAlertCycle() {
       mlProb: sig.mlProb,
       vec8: sig.vec8,
       vec16: sig.vec16,
-      openedSec: nowSec,
+      openedSec: Math.floor(Date.now() / 1000),
       telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
       telegramEntrySentAt: 0,
       telegramMessageId: null
@@ -3218,7 +3391,7 @@ async function runCloudAlertCycle() {
     tgState.cooldownBySym[sym] = nowSec;
     if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
     appendDecisionToBlackBox(tgState, {
-      symbol: sym,
+      symbol: sym, discoverySources: sources,
       tf: sig.tf,
       strategyKey: sig.strategyKey,
       subBotId: sig.subBotId,
@@ -3255,9 +3428,9 @@ async function runCloudAlertCycle() {
         `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
         `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
         `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
-        `🔒 Escudo: +35% ROE · 0x0: <code>${fmtPrice(sig.beTriggerPrice)}</code> (+${sig.beTriggerSpotPct}% Spot) · sem parcial`,
-        `💰 Escada: 25% em +75% ROE (<code>${fmtPrice(sig.liq1)}</code>) · 25% em +150% ROE (<code>${fmtPrice(sig.liq2)}</code>)`,
-        `🏄 50% Surf livre · Killzone: vácuo/piscina + 2/4 exaustões após +350% ROE · alvo visual: <code>${fmtPrice(sig.target)}</code>`,
+        sig.beTriggerRoePct > 0 ? `🔒 0x0 em <code>${fmtPrice(sig.beTriggerPrice)}</code>` : '🔒 Proteção na primeira parcial',
+        `💰 Parciais: ${sig.partial1Pct}% em <code>${fmtPrice(sig.liq1)}</code> · ${sig.partial2Pct}% em <code>${fmtPrice(sig.liq2)}</code>`,
+        `🏄 Surf: ${100 - sig.partial1Pct - sig.partial2Pct}% até <code>${fmtPrice(sig.target)}</code>`,
         `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
@@ -3297,6 +3470,7 @@ async function runCloudAlertCycle() {
       bots: btcRegime.bots
     },
     activeConfig: {
+      unifiedPaper: true,
       botActive: cfg.botActive,
       paused: cfg.paused,
       onlyBinanceAlpha: cfg.onlyBinanceAlpha,
@@ -3324,17 +3498,21 @@ async function runCloudAlertCycle() {
     });
   }
 
-  if (stateDirty || cycle % 3 === 0) {
+  if (stateDirty || cycle % 3 === 0 || cycle === 1 || tgState.pendingSave) {
     const stateToSave = Object.assign({}, tgState);
     delete stateToSave.decisionLog;
+    delete stateToSave.pendingSave;
+    tgState.pendingSave = true;
     await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
+      unifiedPaper: true,
       botActive: cfg.botActive,
       paused: cfg.paused,
       onlyBinanceAlpha: cfg.onlyBinanceAlpha,
       adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
       updatedAt: Date.now(),
       version: VERSION
-    }));
+    }), true);
+    delete tgState.pendingSave;
   }
 
   return {
@@ -3401,5 +3579,7 @@ module.exports = {
   mergeRuntimeConfig,
   buildConfigSyncReceipt,
   evaluateSymbolCooldownGate,
-  resolveCloudSizingSnapshot
+  resolveCloudSizingSnapshot,
+  mergeOpportunities, ensureMlModel, trainMlFromClosedTrade, paperLimit,
+  predictStrategySpecialistMlProb, checkPaperPosition
 };

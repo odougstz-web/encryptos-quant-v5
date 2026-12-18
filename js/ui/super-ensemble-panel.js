@@ -1256,6 +1256,8 @@
   }
 
   function maybeAutoExecutePaper(auditedItem) {
+    // Worker already evaluates the whole Paper funnel. Keep local manual orders available.
+    if (root.EncryptosBacktestTelegramPaper?.getCloudSyncStatus?.()?.unifiedPaper) return;
     if (!auditedItem.readyToEnter) return;
     if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
     var now = Date.now();

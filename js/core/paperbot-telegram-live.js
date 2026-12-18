@@ -10,7 +10,6 @@
   const CFG_KEY = 'eq5_telegram_paperbot_cfg_v1';
   const STATE_KEY = 'eq5_paperbot_live_positions_v1';
   const PENDING_ORDER_KEY = 'eq5_pending_4d_order';
-  const COST_PCT = 0.0015; // 0.10% Taker ida/volta + 0.05% slippage
 
   const DEFAULT_CFG = {
     enabled: true,
@@ -457,19 +456,12 @@
   function computeSizing(entry, stop, customLev) {
     const shared = getUnifiedAccountSnapshot();
     const sharedEquity = Number(shared && shared.equity);
-    const eq = Math.max(10, Number.isFinite(sharedEquity) && sharedEquity > 0
-      ? sharedEquity
-      : (Number(runtime.equity) || Number(cfg.capital) || 1000));
-    const unitRisk = Math.abs(entry - stop) + entry * COST_PCT;
+    const eq = shared && Number.isFinite(sharedEquity)
+      ? sharedEquity : Number(runtime.equity ?? cfg.capital ?? 1000);
     const riskPct = Math.max(0.05, Math.min(3, Number(cfg.riskPct) || 0.5));
-    const riskUsd = eq * (riskPct / 100);
     const maxLev = Math.max(1, Math.min(50, Number(cfg.maxLevCap) || Number(cfg.leverage) || 3));
     const lev = Math.max(1, Math.min(maxLev, Number(customLev) || Number(cfg.leverage) || maxLev));
-    const rawQty = unitRisk > 0 ? riskUsd / unitRisk : 0;
-    const maxQty = (eq * maxLev) / entry;
-    const qty = Math.max(0, Math.min(rawQty, maxQty));
-    const notional = qty * entry;
-    return { qty, notional, marginUsd: notional / lev, leverage: lev, riskUsd: qty * unitRisk };
+    return root.EncryptosPaperExecution.size(entry, stop, eq, riskPct, lev) || { qty: 0 };
   }
 
   function openPaperPosition(rawOrder, opts) {
@@ -590,6 +582,13 @@
       : entry + planDir * rDist * 4.5;
 
     const sz = computeSizing(entry, stop, lev);
+    const active = getUnifiedAccountSnapshot()?.openPositions || runtime.openPositions;
+    const marginUsed = active.reduce((sum, row) => sum + (Number(row.margin ?? row.marginUsd) || 0), 0);
+    if (sz.marginUsd + marginUsed > Number(getUnifiedAccountSnapshot()?.equity ?? runtime.equity)) {
+      const result = { ok: false, reason: 'Margem simulada insuficiente' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
     if (sz.qty <= 0) {
       const result = { ok: false, reason: 'Lote zero' };
       recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
@@ -610,6 +609,7 @@
       initialLiq1: liq1,
       initialLiq2: liq2,
       initialTarget: target,
+      partialTakePct: root.EncryptosPaperExecution.partialPercent(cfg.partialTakePct),
       qtyInitial: sz.qty,
       qtyOpen: sz.qty,
       notionalInitial: sz.notional,
@@ -719,9 +719,7 @@
 
   /* 3. GESTÃO TICK A TICK + VÁCUO DE LIQUIDEZ (15s eAssets) */
   function calcLegBreakdown(side, entry, exitPx, qty) {
-    const grossUsd = side === 'LONG' ? (exitPx - entry) * qty : (entry - exitPx) * qty;
-    const feesUsd = (((entry + exitPx) * 0.5) * qty * COST_PCT);
-    return { grossUsd, feesUsd, netUsd: grossUsd - feesUsd };
+    return root.EncryptosPaperExecution.leg(side, entry, exitPx, qty);
   }
 
   function calcLegNetUsd(side, entry, exitPx, qty) {
@@ -731,111 +729,41 @@
   function evaluatePositionTick(pos, price) {
     if (!Number.isFinite(price) || price <= 0) return;
     pos.lastPrice = price;
-    const rawMovePct = pos.side === 'LONG' ? ((price - pos.entry) / pos.entry) * 100 : ((pos.entry - price) / pos.entry) * 100;
-    const roePct = rawMovePct * pos.leverage;
-    if (rawMovePct > pos.maxFavorablePct) pos.maxFavorablePct = rawMovePct;
-    if (rawMovePct < 0) pos.maxAdversePct = Math.max(Number(pos.maxAdversePct) || 0, Math.abs(rawMovePct));
-
-    if ((pos.side === 'LONG' && price <= pos.stop) || (pos.side === 'SHORT' && price >= pos.stop)) {
-      closePaperPosition(pos.id, price, pos.beLocked ? '🛡️ STOP 0x0 / ESCADA' : '🛑 STOP LOSS');
-      return;
-    }
-
-    if (!pos.beLocked && pos.beTriggerRoePct > 0 && roePct >= pos.beTriggerRoePct) {
-      pos.beLocked = true;
-      const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
-      if ((pos.side === 'LONG' && bePx > pos.stop) || (pos.side === 'SHORT' && bePx < pos.stop)) pos.stop = bePx;
-      saveAll();
-      if (cfg.notifyBe) {
-        sendTelegram([
-          `🛡️ <b>0x0 TRAVADO PÓS-CUSTOS — ${pos.symbol}</b>`,
-          `📈 ROE bateu <b>${fmtSigned(roePct, 1, '%')}</b> @ <code>$${fmtPrice(price)}</code>`,
-          `🔒 Stop protegido em <code>$${fmtPrice(pos.stop)}</code> (0,15% coberto)`
-        ].join('\n'), `BE_${pos.id}`);
+    const next = root.EncryptosPaperExecution.step({
+      ...pos, stage: pos.hitLiq2 ? 2 : pos.hitLiq1 ? 1 : 0, remaining: pos.qtyOpen / pos.qtyInitial
+    }, price, latestCoins[pos.symbol], cfg);
+    pos.maxFavorablePct = Math.max(pos.maxFavorablePct || 0, next.move);
+    pos.maxAdversePct = Math.max(pos.maxAdversePct || 0, -next.move);
+    pos.stop = next.stop;
+    pos.beLocked = next.beLocked;
+    pos.vacuumWarned = next.vacuumWarned;
+    pos.hitLiq1 = next.stage >= 1;
+    pos.hitLiq2 = next.stage >= 2;
+    for (const event of next.events) {
+      if (event.fraction) {
+        const qty = Math.min(pos.qtyOpen, pos.qtyInitial * event.fraction);
+        const leg = calcLegBreakdown(pos.side, pos.entry, price, qty);
+        pos.qtyOpen = Math.max(0, pos.qtyOpen - qty);
+        pos.realizedUsd += leg.netUsd;
+        pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
+        pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
+        (pos.partials ||= []).push({ step: event.type, price, qty, ...leg, at: Date.now() });
+        runtime.equity += leg.netUsd;
+      }
+      if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyBe) {
+        const label = event.fraction ? 'PARCIAL ' + event.type + ' (' + (event.fraction * 100).toFixed(2) + '%)' : event.type;
+        sendTelegram(label + ' ' + pos.symbol + ' · Stop $' + fmtPrice(pos.stop), event.type + '_' + pos.id);
       }
     }
-
-    if (!pos.hitLiq1 && ((pos.side === 'LONG' && price >= pos.liq1) || (pos.side === 'SHORT' && price <= pos.liq1))) {
-      pos.hitLiq1 = true;
-      const partialPct = Math.max(0.05, Math.min(0.75, Number(cfg.partialTakePct) || 25)) / 100;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * partialPct);
-      const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
-      const net = leg.netUsd;
-      pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
-      pos.realizedUsd += net;
-      pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
-      pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
-      pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
-      pos.partials.push({ step: 'LIQ1', price: price, qty: q, grossUsd: leg.grossUsd, feesUsd: leg.feesUsd, netUsd: net, at: Date.now() });
-      runtime.equity += net;
-      pos.beLocked = true;
-      const bePx = pos.side === 'LONG' ? pos.entry * (1 + COST_PCT) : pos.entry * (1 - COST_PCT);
-      if ((pos.side === 'LONG' && bePx > pos.stop) || (pos.side === 'SHORT' && bePx < pos.stop)) pos.stop = bePx;
-      saveAll();
-      if (cfg.notifyBe) {
-        sendTelegram(`🧲 <b>PARCIAL LIQ 1 (25%) + 0x0 — ${pos.symbol}</b>\n💵 Realizado: <b>${fmtSigned(net, 2, ' USD')}</b> | Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L1_${pos.id}`);
-      }
-    }
-
-    if (!pos.hitLiq2 && pos.qtyOpen > 0 && ((pos.side === 'LONG' && price >= pos.liq2) || (pos.side === 'SHORT' && price <= pos.liq2))) {
-      pos.hitLiq2 = true;
-      const partialPct = Math.max(0.05, Math.min(0.75, Number(cfg.partialTakePct) || 25)) / 100;
-      const q = Math.min(pos.qtyOpen, pos.qtyInitial * partialPct);
-      const leg = calcLegBreakdown(pos.side, pos.entry, price, q);
-      const net = leg.netUsd;
-      pos.qtyOpen = Math.max(0, pos.qtyOpen - q);
-      pos.realizedUsd += net;
-      pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
-      pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
-      pos.partials = Array.isArray(pos.partials) ? pos.partials : [];
-      pos.partials.push({ step: 'LIQ2', price: price, qty: q, grossUsd: leg.grossUsd, feesUsd: leg.feesUsd, netUsd: net, at: Date.now() });
-      runtime.equity += net;
-      if ((pos.side === 'LONG' && pos.liq1 > pos.stop) || (pos.side === 'SHORT' && pos.liq1 < pos.stop)) pos.stop = pos.liq1;
-      saveAll();
-      if (cfg.notifyBe) {
-        sendTelegram(`🪜 <b>PARCIAL LIQ 2 (25%) + STOP ESCADA — ${pos.symbol}</b>\n💵 Acumulado: <b>${fmtSigned(pos.realizedUsd, 2, ' USD')}</b> | Novo Stop: <code>$${fmtPrice(pos.stop)}</code>`, `L2_${pos.id}`);
-      }
-    }
-
-    if (pos.qtyOpen > 0 && ((pos.side === 'LONG' && price >= pos.target) || (pos.side === 'SHORT' && price <= pos.target))) {
-      closePaperPosition(pos.id, price, '🌊 ALVO SURF MÁXIMO');
-    }
+    if (next.close) closePaperPosition(pos.id, price, next.close);
+    else if (next.events.length) saveAll();
   }
 
   function auditLiveVacuumFromEassets() {
-    runtime.openPositions.forEach((pos) => {
-      if (pos.vacuumWarned) return;
-      const c = latestCoins[pos.symbol];
-      const px = livePrices[pos.symbol] || pos.lastPrice;
-      if (!c || !px) return;
-      const movePct = pos.side === 'LONG' ? ((px - pos.entry) / pos.entry) * 100 : ((pos.entry - px) / pos.entry) * 100;
-      if (movePct < 1.2) return;
-
-      const rsi5 = Number(c['rsi:5m'] ?? c.rsi);
-      const oi5 = Number(c['oi_trend:5m'] ?? c.oi_trend);
-      const lsr5 = Number(c['lsr_trend:5m'] ?? c.lsr_trend);
-      const isLongVac = pos.side === 'LONG' && rsi5 >= 74 && oi5 <= 0 && lsr5 > 0;
-      const isShortVac = pos.side === 'SHORT' && rsi5 <= 26 && oi5 <= 0 && lsr5 < 0;
-
-      if (isLongVac || isShortVac) {
-        pos.vacuumWarned = true;
-        if (cfg.autoTightenVacuum) {
-          const lockPx = pos.side === 'LONG' ? pos.entry + (px - pos.entry) * 0.68 : pos.entry - (pos.entry - px) * 0.68;
-          if ((pos.side === 'LONG' && lockPx > pos.stop) || (pos.side === 'SHORT' && lockPx < pos.stop)) {
-            pos.stop = lockPx;
-            pos.beLocked = true;
-          }
-        }
-        saveAll();
-        if (cfg.notifyVacuum) {
-          sendTelegram([
-            `⚠️ <b>VÁCUO DE LIQUIDEZ / EXAUSTÃO — ${pos.symbol}</b>`,
-            `📊 RSI 5m: <b>${rsi5.toFixed(1)}</b> • OI_Trend parou (<b>${oi5.toFixed(2)}</b>) • Varejo entrando contra`,
-            `🔒 Stop apertado em escada para <code>$${fmtPrice(pos.stop)}</code>`
-          ].join('\n'), `VAC_${pos.id}`);
-        }
-      }
-    });
+    for (const pos of runtime.openPositions.slice()) {
+      const price = Number(latestCoins[pos.symbol]?.price || livePrices[pos.symbol]);
+      if (price > 0) evaluatePositionTick(pos, price);
+    }
   }
 
   function closePaperPosition(posId, exitPxRaw, reason) {
@@ -1353,7 +1281,7 @@
       }
     });
     root.addEventListener('eq2:auto-signal', (ev) => {
-      if (!cfg.autoFromLoop) return;
+      if (!cfg.autoFromLoop || root.EncryptosBacktestTelegramPaper?.getCloudSyncStatus?.()?.unifiedPaper) return;
       const d = ev?.detail || {};
       const sig = d.signal || d.hit || d;
       const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;

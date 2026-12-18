@@ -77,6 +77,7 @@ function loadPaperBot() {
     fetch: async () => ({ ok: true, json: async () => ({ ok: true, result: {} }) })
   };
   const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
+  sandbox.window.EncryptosPaperExecution = require('../js/strategy/paper-execution.js');
   vm.runInNewContext(source, sandbox, { filename: 'js/core/paperbot-telegram-live.js', timeout: 5000 });
   return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage };
 }

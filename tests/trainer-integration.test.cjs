@@ -19,7 +19,7 @@ test('headers Supabase: chave moderna só em apikey e falhas REST são propagada
   const original = global.fetch;
   try {
     global.fetch = async () => ({ ok: false, status: 403, text: async () => 'denied' });
-    await assert.rejects(trainer.sbInsert('ml_samples', [{ id: 'x' }], true), /403/);
+    await assert.rejects(trainer.sbInsert('ml_samples', [{ id: 'x', vec16: Array(16).fill(0) }], true), /403/);
     await assert.rejects(trainer.sbFetchRecentSamples(), /403/);
     await assert.rejects(trainer.fbReq('ml_brain_live', 'PUT', {}), /403/);
   } finally { global.fetch = original; }

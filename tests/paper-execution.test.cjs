@@ -1,0 +1,167 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const paper = require('../js/strategy/paper-execution.js');
+const worker = require('../cloud-worker/telegram-top3-notifier.js');
+const sym = 'ALTUSDT';
+const cfg = { notifyVacuum: false, notifyPartialBe: false, notifyClose: false, cooldownSec: 600, beReentrySec: 300 };
+function setup(side = 'LONG') {
+  const dir = side === 'LONG' ? 1 : -1;
+  const w = {
+    symbol: sym, side, entry: 100, stop: 100 - dir * 3, leverage: 10,
+    liq1: 100 + dir * 3, liq2: 100 + dir * 5, target: 100 + dir * 10,
+    openedSec: 1, remWeight: 1, realizedRoePct: 0, partialStage: 0, partialTakePct: 25,
+    beTriggerRoePct: 10, beTriggerPrice: 100 + dir, strategyKey: 'E2',
+    surfPresetVersion: 2, vec8: Array(8).fill(0.5),
+    sizingSnapshot: { plannedQty: 4, plannedMarginUsd: 40, plannedNotionalUsd: 400 }
+  };
+  return { watching: { [sym]: w }, cooldownBySym: {}, mlModel: worker.ensureMlModel() };
+}
+const tick = (state, price, bars = [], now = 500000) =>
+  worker.checkPaperPosition(sym, state.watching[sym], { price }, {}, {}, cfg, state, bars, now);
+const near = (a,b) => assert.ok(Math.abs(a - b) < 1e-8, a + ' vs ' + b);
+
+test('both scanners share a decision per symbol and direction without losing a SHORT', () => {
+  const shortlist = { symbols: ['ALTUSDT','BUSDT'], preferredSideBySym: { ALTUSDT: 'LONG', BUSDT: 'SHORT' } };
+  const rows = ['ALTUSDT','BUSDT','CUSDT','DUSDT'].map(symbol => ({ symbol }));
+  const merged = worker.mergeOpportunities(shortlist, rows, {}, { DUSDT: {} });
+  assert.deepEqual(merged[0].sources, ['CLOUD','SUPER_PANEL']);
+  assert.deepEqual(merged.map(x => x.symbol + x.side), ['ALTUSDTLONG','BUSDTSHORT','BUSDTLONG','CUSDTLONG']);
+  assert.equal(worker.mergeOpportunities(shortlist, rows, { sideMode: 'SHORT_ONLY' }, {}).length, 1);
+});
+
+for (const side of ['LONG','SHORT']) {
+  const dir = side === 'LONG' ? 1 : -1;
+  test(side + ' partials survive restart, lock profit and reconcile every leg', async () => {
+    let state = setup(side);
+    await tick(state, 100);
+    await tick(state, 100 + dir * 3);
+    assert.equal(state.watching[sym].remWeight, 0.75);
+    state = JSON.parse(JSON.stringify(state));
+    await tick(state, 100 + dir * 3);
+    await tick(state, 100 + dir * 5);
+    assert.equal(state.watching[sym].remWeight, 0.5);
+    assert.equal(state.watching[sym].stop, 100 + dir * 3);
+    await tick(state, 100 + dir * 10);
+    assert.equal(state.watching[sym], undefined);
+    const rec = state.history[0];
+    assert.deepEqual(rec.partials.map(x => x.qty), [1,1]);
+    near(rec.grossUsd, 28);
+    near(rec.netUsd, rec.grossUsd - rec.feesUsd);
+    near(rec.netUsd, state.realizedPaperUsd);
+    near(rec.roePct, Math.round(rec.netUsd / 40 * 10000) / 100);
+    assert.equal(rec.reason, 'ALVO SURF MÁXIMO');
+    assert.equal(state.mlModel.byStrategy.E2[side.toLowerCase()].samples, 1);
+  });
+  test(side + ' break-even pays both fees, including after restart', async () => {
+    const state = setup(side);
+    await tick(state, 100 + 2 * dir);
+    await tick(state, state.watching[sym].stop);
+    near(state.history[0].netUsd, 0);
+    assert.equal(state.history[0].mlOutcome, 'BE_SCRATCH');
+    assert.ok(state.secondChanceBySym[sym]);
+  });
+}
+test('a large MFE followed by a loss trains only the loss side of the correct strategy', () => {
+  const model = worker.ensureMlModel();
+  const rec = { side: 'LONG', strategyKey: 'E3', netPct: -1, roePct: -10, mfePct: 25, vec8: Array(8).fill(0.3) };
+  assert.equal(worker.trainMlFromClosedTrade(model, rec), 'LOSS_TRAP');
+  const restored = worker.ensureMlModel(JSON.parse(JSON.stringify(model)));
+  assert.equal(restored.byStrategy.E3.long.losses, 1);
+  assert.equal(restored.byStrategy.E1.long.samples, 0);
+  assert.equal(restored.long.megaWins, 0);
+  assert.equal(worker.trainMlFromClosedTrade(restored, { ...rec, netPct: NaN }), null);
+});
+test('a missed bar crossing both boundaries executes the previous stop first', async () => {
+  const state = setup();
+  await tick(state, 110, [{time:60,high:112,low:96,close:111},{time:120,close:110}],130);
+  assert.equal(state.history[0].exit, 97);
+  assert.equal(state.history[0].partials.length, 0);
+});
+test('zero partials keep all quantity, 100 percent closes without another leg', async () => {
+  for (const pct of [0,100]) {
+    const state = setup();
+    state.watching[sym].partialTakePct = pct;
+    await tick(state, 105);
+    if (pct === 0) assert.equal(state.watching[sym].remWeight, 1);
+    else assert.equal(state.history[0].partials[0].qty, 4);
+  }
+});
+test('sizing respects both available margin and loss including execution costs', () => {
+  const size = paper.size(100,103,1000,0.5,2);
+  near(-paper.leg('SHORT',100,103,size.qty).netUsd,5);
+  assert.ok(paper.size(100,100.001,1000,3,1).marginUsd <= 1000);
+  assert.equal(paper.size(100,100,1000,3,1),null);
+});
+
+test('dry run evaluates both scanners against the same feed with Firebase and Telegram mocked', async t => {
+  const base = {
+    price: 1,
+    __tpsRatio: 1.3,
+    'oi:5m': 2500000,
+    'oi_trend:5m': 5,
+    'oi_trend:4h': 30,
+    'lsr:5m': 1.05,
+    'lsr_trend:5m': -0.6,
+    'lsr_trend:4h': -30,
+    'exp_btc:5m': 4,
+    'exp_btc:15m': 3,
+    'exp_btc:1h': 2,
+    'exp_btc:4h': 30,
+    'exp_btc:1D': 80,
+    'exp:1m': 1,
+    'exp:5m': 3,
+    'rsi:5m': 50,
+    'price_change:1D': 1,
+    'range_level:5m': 4,
+    'range_level:15m': 2,
+    'range_level:1h': 2,
+    'range_level:4h': 2,
+    'range_level:1D': 1,
+    'trades_second:1m': 10,
+    'trades_second:5m': 5,
+    'trades_second:30m': 2,
+    'trades:1D': 100000,
+    'trades_level:1m': 1
+  };
+  const coins = {
+    TESTUSDT: { ...base, __panelRank: 90, 'trades_minute:1m': 600 },
+    GOODUSDT: { ...base, __panelRank: 20, 'trades_minute:1m': 800 }
+  };
+
+  const writes = {};
+  const snapshot = { schemaVersion: 1, openCount: 0, updatedAt: Date.now(), localEquityUsd: 1000 };
+  const mock = {
+    standardized_latest: { coins }, paperbot_local_open_state: snapshot,
+    telegram_cloud_config: { paused: true, onlyBinanceAlpha: false, notifyStatusChange: false },
+    telegram_cloud_state: { ...setup(), watching: {} }
+  };
+  const candles = Array.from({length:360}, (_, i) => [
+    Date.now() - (360-i)*60000, 1, 1.02, 0.99, 1.01, 5000, 0, 5050, 800, 3000, 3030
+  ]);
+  t.mock.method(global, 'fetch', async (url, options = {}) => {
+    const key = new URL(url).pathname.split('/').pop().replace('.json', '');
+    if (options.body) writes[key] = JSON.parse(options.body);
+    return Response.json(key === 'klines' ? candles : mock[key] || writes[key] || null);
+  });
+  const result = await worker.runCloudAlertCycle();
+  assert.equal(result.paused, true);
+  assert.ok(result.candidatesCount > 0);
+  assert.equal(result.signalsSent, 0);
+  assert.ok(writes.desk_live_radar.scannedQueue.length > 0);
+  const row = writes.desk_live_radar.scannedQueue[0];
+  assert.ok(row.discoverySources.includes('SUPER_PANEL'));
+  assert.ok(row.discoverySources.includes('CLOUD'));
+  assert.ok(row.plan.sizingSnapshot.plannedQty > 0);
+});
+
+test('daily limits combine local and server activity once and reset on UTC rollover', () => {
+  const date = new Date().toISOString().slice(0,10);
+  const state = { paperDay: {date, count: 2, closedPnlUsd: -8} };
+  const local = {date, count: 1, maxTrades: 3, netUsd: -8};
+  const cfg = {capitalUsd:984};
+  assert.equal(worker.paperLimit(state,local,cfg), 'limite_diario_paper');
+  assert.equal(worker.paperLimit(state,local,{...cfg,allowUnlimitedPaperEntries:true}), 'disjuntor_diario_paper');
+  local.date = state.paperDay.date = '2001-01-01';
+  assert.equal(worker.paperLimit(state,local,cfg), null);
+});
