@@ -1475,13 +1475,15 @@
           runtime.openPositions.splice(localIdx, 1);
           const closedRecord = canonical.closeRecord;
           if (closedRecord && !runtime.journal.some((row) => String(row.id) === id)) {
-            const netUsd = Number(closedRecord.netUsd);
-            if (Number.isFinite(netUsd)) {
-              runtime.equity += netUsd;
-              if (netUsd < -0.05) {
+            const totalNetUsd = Number(closedRecord.netUsd);
+            const alreadyRealizedLocally = Number(runtime.openPositions[localIdx]?.realizedUsd) || 0;
+            const remainingNetUsd = totalNetUsd - alreadyRealizedLocally;
+            if (Number.isFinite(remainingNetUsd) && Number.isFinite(totalNetUsd)) {
+              runtime.equity += remainingNetUsd;
+              if (totalNetUsd < -0.05) {
                 runtime.consecutiveLosses += 1;
                 if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
-              } else if (netUsd > 0.05) {
+              } else if (totalNetUsd > 0.05) {
                 runtime.consecutiveLosses = 0;
               }
             }
