@@ -346,12 +346,21 @@
     }
 
     async function requestSnapshot() {
-      const response = await fetchImpl(makeUrl(), {
+      const readSnapshot = () => fetchImpl(makeUrl(), {
         method: 'GET',
         cache: 'no-store',
         headers: { Accept: 'application/json', 'X-Firebase-ETag': 'true' },
         signal: requestSignal()
       });
+      let response;
+      try {
+        response = await readSnapshot().catch(() => readSnapshot());
+      } catch (error) {
+        const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+        throw new Error(timedOut
+          ? 'Tempo limite ao ler o Ledger Paper no Firebase.'
+          : 'Falha de conexão ao ler o Ledger Paper no Firebase.');
+      }
       if (!response.ok) throw new Error('Firebase ledger GET HTTP ' + response.status);
       const etag = response.headers && (response.headers.get('ETag') || response.headers.get('etag'));
       if (!etag) throw new Error('Firebase não retornou ETag; reserva atômica indisponível.');
@@ -380,6 +389,8 @@
             'If-Match': snapshot.etag
           },
           body: JSON.stringify(state)
+        }).catch(() => {
+          throw new Error('Firebase não confirmou a gravação do Ledger Paper. O estado precisa ser consultado antes de repetir.');
         });
         if (response.status === 412) {
           lastConflict = new Error('Firebase ledger ETag conflict');

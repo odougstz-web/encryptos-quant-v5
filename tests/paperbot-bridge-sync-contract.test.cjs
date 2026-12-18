@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -29,12 +30,40 @@ test('recent Chart bridge orders are checked at startup, risk-vetoed and retried
   assert.doesNotMatch(source, /const initOrd = safeRead\(PENDING_ORDER_KEY/);
 });
 
-test('Super Panel does not lock a failed Paper Bot open for 45 minutes or duplicate the bridge write', () => {
+test('Super Panel awaits the Paper Bot, avoids duplicate attempts and reports the ledger veto', async () => {
   const source = read('js/ui/super-ensemble-panel.js');
-  assert.match(source, /if \(result && result\.ok\) \{\s*state\.autoExecHistory/);
-  assert.match(source, /retryAfter: now \+ 60000/);
-  assert.match(source, /Paper Bot indisponível/);
-  assert.match(source, /else \{\s*lsSet\(PENDING_ORDER_KEY, orderPayload\)/);
+  const payloads = [];
+  const messages = [];
+  let settleOpen;
+  const context = {
+    root: { EncryptosPaperTelegram: {
+      openPaperPosition: payload => {
+        payloads.push(payload);
+        return new Promise(resolve => { settleOpen = resolve; });
+      }
+    } },
+    state: { autoExecHistory: {} },
+    toast: message => messages.push(message),
+    lsSet: () => assert.fail('A recusa do Paper Bot não deve enfileirar outra ordem')
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(
+    source.indexOf('  async function dispatchToPaperBot('),
+    source.indexOf('  function toggleCoinInC3(')
+  ), context);
+  const signal = { symbol: 'POWERUSDT', tf: '5m', readyToEnter: true, plan: {},
+    chosenEngine: { id: 'E3', shortName: 'E3' } };
+  const pending = context.maybeAutoExecutePaper(signal);
+  await context.maybeAutoExecutePaper(signal);
+  assert.equal(payloads.length, 1);
+  assert.deepEqual(messages, []);
+
+  settleOpen({ ok: false, reason: 'Ledger Paper não confirmou a reserva.' });
+  await pending;
+  assert.match(messages[0], /POWERUSDT.*Ledger Paper não confirmou a reserva/);
+  assert.equal(context.state.autoExecHistory.POWERUSDT.openedAt, 0);
+  await context.maybeAutoExecutePaper(signal);
+  assert.equal(payloads.length, 1);
 });
 
 test('Fractal Surf tracks the third target separately from the BE / LIQ1 / LIQ2 ladder stages', () => {

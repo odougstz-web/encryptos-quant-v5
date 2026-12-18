@@ -169,7 +169,7 @@ test('the canonical Paper ledger loads before browser Paper executors', () => {
     'index app must expose the live Terminal state before the Paper panel migrates it');
 
   const chartHtml = read('chart.html');
-  assert.match(chartHtml, /paper-account-ledger\.js\?v=1\.0\.2/,
+  assert.match(chartHtml, /paper-account-ledger\.js\?v=1\.0\.3/,
     'Chart page must not keep an older cached Paper ledger implementation');
   const chartRefs = scriptRefs(chartHtml);
   const chartExecution = chartRefs.indexOf('./js/strategy/paper-execution.js');

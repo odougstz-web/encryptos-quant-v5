@@ -1204,8 +1204,12 @@
     toast(map[clean] ? ('🟡 ' + clean + ' marcada como Binance Alpha!') : ('Tag Alpha removida de ' + clean), 'warn');
   }
 
-  function dispatchToPaperBot(auditedItem, isManual) {
-    if (!auditedItem || !auditedItem.plan) return;
+  async function dispatchToPaperBot(auditedItem, isManual) {
+    if (!auditedItem?.plan) {
+      var reason = 'Sinal sem plano de execução.';
+      if (isManual) toast(reason, 'warn');
+      return { ok: false, reason: reason };
+    }
     var p = auditedItem.plan, alphaTag = auditedItem.isBinanceAlpha ? ' · 🟡ALPHA' : '';
     var control = root && root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null;
     var risk = control && control.risk || {};
@@ -1243,34 +1247,52 @@
       },
       ts: Date.now()
     };
-    var result = null;
-    if (root && root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
-      result = root.EncryptosPaperTelegram.openPaperPosition(orderPayload, { manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName });
-    } else if (isManual && root && typeof root.checkPendingExternalOrder === 'function') {
-      result = root.checkPendingExternalOrder(true);
-    } else {
-      lsSet(PENDING_ORDER_KEY, orderPayload);
+    var result;
+    try {
+      if (typeof root.EncryptosPaperTelegram?.openPaperPosition !== 'function') {
+        if (isManual && typeof root.checkPendingExternalOrder === 'function') {
+          root.checkPendingExternalOrder(true);
+          return { ok: false, reason: 'Verifique as ordens pendentes do Chart/Backtest.' };
+        }
+        lsSet(PENDING_ORDER_KEY, orderPayload);
+        result = { ok: false, reason: 'Paper Bot indisponível. Ordem encaminhada para a fila pendente.' };
+      } else {
+        result = await root.EncryptosPaperTelegram.openPaperPosition(orderPayload, {
+          manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName
+        });
+      }
+    } catch (error) {
+      result = { ok: false, reason: error?.message || 'Falha ao executar a ordem no Paper Bot.' };
     }
-    if (isManual) toast(result && result.ok === false ? ('🛑 ' + (result.reason || 'Ordem recusada')) : ('🚀 ' + auditedItem.symbol + ' (' + auditedItem.chosenEngine.shortName + alphaTag + ') enviada ao Paper Bot!'), result && result.ok === false ? 'warn' : 'ok');
-    return result || { ok: false, reason: 'Paper Bot indisponível' };
+    if (result?.ok !== true) {
+      result = { ok: false, reason: result?.reason || 'O Paper Bot não confirmou a abertura.' };
+    }
+    if (isManual) {
+      toast(result.ok ? ('🚀 ' + auditedItem.symbol + ' (' + auditedItem.chosenEngine.shortName + alphaTag + ') aberta no Paper Bot!') : ('🛑 ' + result.reason), result.ok ? 'ok' : 'warn');
+    }
+    return result;
   }
 
-  function maybeAutoExecutePaper(auditedItem) {
+  async function maybeAutoExecutePaper(auditedItem) {
     // Worker already evaluates the whole Paper funnel. Keep local manual orders available.
     if (root.EncryptosBacktestTelegramPaper?.getCloudSyncStatus?.()?.unifiedPaper) return;
     if (!auditedItem.readyToEnter) return;
     if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
+    var symbol = auditedItem.symbol;
     var now = Date.now();
-    var history = state.autoExecHistory[auditedItem.symbol] || {};
+    var history = state.autoExecHistory[symbol] || {};
+    if (history.inFlight) return;
     if (history.openedAt && now - history.openedAt < 45 * 60 * 1000) return;
     if (history.retryAfter && now < history.retryAfter) return;
-    var result = dispatchToPaperBot(auditedItem, false);
-    if (result && result.ok) {
-      state.autoExecHistory[auditedItem.symbol] = { openedAt: now, retryAfter: 0, positionId: result.position?.id || null };
-      toast('🤖 Auto-Paper abriu ' + auditedItem.symbol + ' · ' + auditedItem.tf, 'ok');
+
+    state.autoExecHistory[symbol] = { inFlight: true };
+    var result = await dispatchToPaperBot(auditedItem, false);
+    if (result.ok) {
+      state.autoExecHistory[symbol] = { openedAt: Date.now(), retryAfter: 0, positionId: result.position?.id || null };
+      toast('🤖 Auto-Paper abriu ' + symbol + ' · ' + auditedItem.tf, 'ok');
     } else {
-      state.autoExecHistory[auditedItem.symbol] = { openedAt: 0, retryAfter: now + 60000, reason: result?.reason || 'abertura_recusada' };
-      toast('🛡️ Auto-Paper não abriu ' + auditedItem.symbol + ': ' + (result?.reason || 'motivo não informado'), 'warn');
+      state.autoExecHistory[symbol] = { openedAt: 0, retryAfter: Date.now() + 60000, reason: result.reason };
+      toast('🛡️ Auto-Paper não abriu ' + symbol + ': ' + result.reason, 'warn');
     }
   }
 
