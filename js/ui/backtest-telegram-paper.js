@@ -269,14 +269,34 @@
     const ledger = getPaperLedger();
     if (!ledger) throw new Error('Ledger Paper indisponível no navegador.');
     if (!force && Date.now() - paperLedgerLastReconcileAt < 30000) return null;
-    const account = typeof root.getUnifiedPaperAccountSnapshot === 'function'
-      ? (root.getUnifiedPaperAccountSnapshot() || {}) : {};
-    const allPositions = Array.isArray(account.openPositions) ? account.openPositions : [];
-    const browserRows = allPositions.filter(function (position) {
-      return String(position.source || '').toUpperCase() !== 'PAPER_CLOUD';
-    });
-    const cloudRows = getCloudLedgerRows();
+    function getBrowserRows() {
+      const account = typeof root.getUnifiedPaperAccountSnapshot === 'function'
+        ? (root.getUnifiedPaperAccountSnapshot() || {}) : {};
+      const rows = Array.isArray(account.openPositions) ? account.openPositions : [];
+      return rows.filter(function (position) {
+        return String(position.source || '').toUpperCase() !== 'PAPER_CLOUD';
+      });
+    }
+
+    let browserRows = getBrowserRows();
+    let cloudRows = getCloudLedgerRows();
     await ledger.importLegacyOpenPositions(browserRows.concat(cloudRows), 'BROWSER_SYNC');
+
+    // Recover both browser executors from the canonical book before comparing snapshots.
+    const radar = root.EncryptosPaperTelegram;
+    if (radar && typeof radar.restoreCanonicalPositions === 'function') {
+      await radar.restoreCanonicalPositions();
+    }
+    const canonicalState = await ledger.read();
+    const terminalRows = Object.values(canonicalState.positions || {}).filter(function (position) {
+      return String(position && position.source || '').toUpperCase() === 'PAPER_TERMINAL';
+    });
+    if (typeof root.restoreTerminalPaperPositionsFromLedger === 'function') {
+      root.restoreTerminalPaperPositionsFromLedger(terminalRows);
+    }
+
+    browserRows = getBrowserRows();
+    cloudRows = getCloudLedgerRows();
     const report = await ledger.reconcile({ browser: browserRows, cloud: cloudRows });
     await ledger.saveReconciliation(report);
     paperLedgerLastReconcileAt = Date.now();
