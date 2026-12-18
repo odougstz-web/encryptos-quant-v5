@@ -3256,6 +3256,10 @@ async function runCloudAlertCycle() {
       'CLOUD_FIRST_BOOT');
 
     canonicalPaperState = await ledger.read();
+    if (typeof ledger.getDatabaseKey === 'function') {
+      // Safe identity only: hashes database URL + ledger path, never auth credentials.
+      tgState.paperLedgerDatabaseKey = ledger.getDatabaseKey();
+    }
     tgState.history = Object.values(canonicalPaperState.positions || {}).filter((position) =>
       String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
       String(position.status || '').toUpperCase() === 'CLOSED' &&
@@ -3297,15 +3301,16 @@ async function runCloudAlertCycle() {
       id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD'
     }));
 
-    const canonicalBrowserRows = Object.values(canonicalPaperState.positions || {}).filter((position) =>
-      ['PAPER_RADAR', 'PAPER_TERMINAL'].includes(String(position.source || '').toUpperCase()) &&
-      ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()) &&
-      position.snapshot && typeof position.snapshot === 'object'
-    ).map((position) => Object.assign({}, position.snapshot, {
-      id: position.id, symbol: position.symbol, source: position.source
-    }));
-    paperLedgerReport = await ledger.reconcile({ cloud: cloudBookRows, browser: canonicalBrowserRows });
-    await ledger.saveReconciliation(paperLedgerReport);
+    // The Worker has just rebuilt its transient tick cache from these same
+    // canonical rows. Do not write this self-comparison into state.reconciliation:
+    // the browser owns the only real observation of its Radar/Terminal caches.
+    paperLedgerReport = {
+      mode: 'CANONICAL_CACHE_REBUILT',
+      checkedAt: Date.now(),
+      cloudOpenCount: Object.keys(nextWatching).length,
+      databaseKey: tgState.paperLedgerDatabaseKey || null,
+      persisted: false
+    };
   } catch (ledgerError) {
     log('PAPER-LEDGER', 'Ledger indisponível; novas entradas ficam bloqueadas: ' + (ledgerError?.message || ledgerError));
   }
