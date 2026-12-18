@@ -19,7 +19,7 @@ test('Cloud Worker consumes the same persisted adaptive profiles used by the bro
   assert.match(worker, /savedDnaSpecs: adaptiveDnaSpecs/);
   assert.match(worker, /usePanelMaster: Boolean\(panelMaster\)/);
   assert.match(worker, /FourPillarRadar\.scoreAssetFourPillars/);
-  assert.match(worker, /pickAutoLoopCandidates\(stdCoins, adaptiveProfiles, cfg, tgState\.radarAutoLoopLastTriggered\)/);
+  assert.match(worker, /pickAutoLoopCandidates\(stdCoins, adaptiveProfiles, cfg, tgState\.radarAutoLoopLastTriggered, tgState\.fourPillarPrevSummary\)/);
   assert.match(worker, /oiPoints: adaptiveDerivatives\.oiPoints/);
   assert.match(worker, /lsrPoints: adaptiveDerivatives\.lsrPoints/);
 });
