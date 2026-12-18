@@ -628,6 +628,6 @@ test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before ope
   assert.match(risk, /await ledger\.closePosition\(pos\.id, closeRecord\)/);
   assert.match(cloud, /await getPaperLedger\(\)\.reserveOpen\(/);
   assert.match(cloud, /await getPaperLedger\(\)\.commitOpen\(/);
-  assert.match(cloud, /await getPaperLedger\(\)\.closePosition\(/);
+  assert.match(cloud, /async function closeCanonicalCloudPosition\([\s\S]*?await ledger\.closePosition\(/);
   assert.match(cloud, /mode: 'SHADOW_ONLY'/);
 });
