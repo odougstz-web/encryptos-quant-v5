@@ -838,7 +838,7 @@ export function connectActiveSymbolWebSocket(symbol) {
   emitIngest('ws', INGEST_STATE.wsStats);
 
   try {
-    const ws = new WebSocket(`wss://fstream.binance.com/ws/${sym.toLowerCase()}@aggTrade`);
+    const ws = new WebSocket(`wss://fstream.binance.com/market/ws/${sym.toLowerCase()}@aggTrade`);
     INGEST_STATE.ws = ws;
     ws.onmessage = (ev) => {
       if (INGEST_STATE.wsStats.symbol !== sym) return;

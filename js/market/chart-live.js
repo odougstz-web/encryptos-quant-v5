@@ -11,6 +11,8 @@ const derivativesBusySeqs = new Set();
 let lastLsrRefreshTs = 0;
 let onlineReconnectBound = false;
 let depthContextSymbol = '';
+let pendingKlineContext = null;
+const isCurrentKline = (ws, symbol, tf) => __eqDeps.STATE.ws === ws && __eqDeps.STATE.symbol === symbol && __eqDeps.STATE.tf === tf;
 
 function mergeTimedPoints(existing, incoming, maxPoints) {
       const merged = new Map();
@@ -101,8 +103,10 @@ function startDerivativesRefresh(sym, tf, seq) {
 function flushLiveKlineTick() {
       __eqDeps.PERF.wsRaf = 0;
       const bar = __eqDeps.PERF.wsPendingBar;
-      if (!bar || !__eqDeps.STATE.candleSeries) return;
+      const pending = pendingKlineContext;
       __eqDeps.PERF.wsPendingBar = null;
+      pendingKlineContext = null;
+      if (!bar || !pending || !isCurrentKline(pending.ws, pending.sym, pending.tf) || !__eqDeps.STATE.candleSeries) return;
 
       __eqDeps.STATE.candleSeries.update(bar);
       __eqDeps.STATE.volumeSeries?.update({
@@ -195,12 +199,15 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
         };
         ws.onmessage = (ev) => {
           try {
+            if (!isCurrentKline(ws, sym, tf)) return;
             const k = JSON.parse(ev.data)?.k;
-            if (!k) return;
+            if (!k || (k.s && k.s !== sym) || (k.i && k.i !== tf)) return;
             const barTime = Math.floor(Number(k.t) / 1000);
             const open = Number(k.o), high = Number(k.h), low = Number(k.l), close = Number(k.c);
             if (!Number.isFinite(barTime) || ![open, high, low, close].every(Number.isFinite) || !close) return;
             markKlinePacketReceived(ws);
+            const observedTaker = k.Q == null || String(k.Q).trim() === '' ? NaN : Number(k.Q);
+            pendingKlineContext = { ws, sym, tf };
             __eqDeps.PERF.wsPendingBar = {
               time: barTime,
               open,
@@ -209,7 +216,7 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
               close,
               volume: parseFloat(k.q) || parseFloat(k.v) * parseFloat(k.c),
               trades: Number(k.n) || 0,
-              takerBuyVol: parseFloat(k.Q) || (parseFloat(k.q) || 0) * 0.5
+              takerBuyVol: Number.isFinite(observedTaker) && observedTaker >= 0 ? observedTaker : (parseFloat(k.q) || 0) * 0.5
             };
             if (!__eqDeps.PERF.wsRaf) __eqDeps.PERF.wsRaf = requestAnimationFrame(__eqDeps.flushLiveKlineTick);
           } catch (_) {}
@@ -250,6 +257,7 @@ async function loadAllData() {
         __eqDeps.PERF.wsRaf = 0;
       }
       __eqDeps.PERF.wsPendingBar = null;
+      pendingKlineContext = null;
       if (derivativesRefreshTimer) { clearInterval(derivativesRefreshTimer); derivativesRefreshTimer = null; }
       if (__eqDeps.STATE.abortCtrl) { try { __eqDeps.STATE.abortCtrl.abort(); } catch (_) {} }
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
