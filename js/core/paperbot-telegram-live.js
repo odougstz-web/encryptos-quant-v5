@@ -1586,52 +1586,9 @@
         auditLiveVacuumFromEassets().catch((err) => console.warn('[PAPER-EASSETS-TICK]', err));
       }
     });
-    root.addEventListener('eq2:auto-signal', async (ev) => {
-      if (!cfg.autoFromLoop) return;
-      const d = ev?.detail || {};
-      const sig = d.signal || d.hit || d;
-      const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
-      await openPaperPosition({
-        id: sig.id || sig.signalId,
-        signalId: sig.signalId || sig.id,
-        sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
-        cycleNumber: sig.cycleNumber,
-        signalTs: sig.signalTs || sig.ts,
-        score: sig.score,
-        scoreRaw: sig.scoreRaw,
-        scoreThreshold: sig.scoreThreshold,
-        neuralVerdict: sig.neuralVerdict,
-        mlProb: sig.mlProb,
-        stats: sig.stats,
-        signalMetrics: sig.signalMetrics,
-        reasons: sig.reasons,
-        signalAudit: sig.signalAudit || sig.audit || null,
-        decisionContract: sig.decisionContract || sig.signalAudit || sig.audit || null,
-        agents12: Array.isArray(sig.agents12) ? sig.agents12.slice(0, 12) : (sig.signalAudit?.agents12 || sig.audit?.agents12 || []),
-        rootPillars: sig.rootPillars || sig.signalAudit?.audit?.rootFivePillars || sig.audit?.rootFivePillars || [],
-        trapPillars: sig.trapPillars || sig.signalAudit?.audit?.trapPillars || sig.audit?.trapPillars || [],
-        plan: sig.plan || sig.signalAudit?.plan || sig.audit?.plan || null,
-        symbol: sig.symbol,
-        tf: sig.tf || '15m',
-        phase: sig.phase || sig.setupPhase || sig.signalAudit?.phase || sig.audit?.phase,
-        strategyKey: sig.strategyKey || sig.strategy?.key,
-        strategyName: sig.strategyName || sig.strategy?.name,
-        isRootEntry: Boolean(sig.isRootEntry ?? sig.route?.isRootEntry ?? sig.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\b)/i.test(String(sig.strategyKey || sig.strategyName || sig.strategy?.name || ''))),
-        takerRatio: sig.takerRatio ?? sig.signalMetrics?.takerRatio,
-        distEma29Pct: sig.distEma29Pct ?? sig.signalMetrics?.distEma29Pct,
-        side: plan.side || sig.side || 'LONG',
-        entry: plan.entry || sig.entry || sig.price,
-        stop: plan.stop || sig.stop,
-        liq1: plan.liq1 || sig.liq1,
-        liq2: plan.liq2 || sig.liq2,
-        target: plan.target || sig.target,
-        leverage: sig.leverage || cfg.leverage,
-        oiTrend: sig.oiTrend ?? sig.oi_trend ?? sig.signalMetrics?.oiTrend,
-        trades: sig.stats?.totalExec ?? sig.trades,
-        oosPct: sig.stats?.oosNetPct ?? sig.oosPct,
-        strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
-      }, { manual: false, source: 'Radar Auto-Loop A+' });
-    });
+    // Automatic Auto-Loop orders are executed only by the Cloud Worker.
+    // Keep manual Paper Bot actions below this listener independent.
+
     root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge().catch((err) => console.warn('[PAPER-BRIDGE]', err)); });
 
     // Processa ordem recente que já estava na Ponte quando a tela foi carregada.
