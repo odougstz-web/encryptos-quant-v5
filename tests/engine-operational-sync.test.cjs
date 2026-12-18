@@ -156,7 +156,7 @@ test('Telegram worker obeys Desk total and directional caps; unlimited requires 
 });
 
 test('Paper Bot applies the Desk finite cap and only accepts explicit unlimited Paper mode', () => {
-  const { bot, ledger, reservations } = loadPaperBot();
+  const { bot } = loadPaperBot();
   const bounded = EngineControl.normalize({ risk: { maxOpenPositions: 3, allowUnlimitedPaperEntries: false } });
   bot.applyOperationalConfig({ engineControl: bounded, operational: { paused: false, enabled: true, botActive: true } });
   assert.equal(bot.getConfig().maxOpenPositions, 3);
@@ -269,7 +269,7 @@ test('Telegram worker consumes Desk risk, strategy and macro-to-entry timeframe 
 });
 
 test('Paper Bot blocks auto entries until Desk state is confirmed and honors pause/resume', async () => {
-  const { bot } = loadPaperBot();
+  const { bot, reservations } = loadPaperBot();
   const order = {
     symbol: 'TESTUSDT',
     side: 'LONG',
