@@ -18,3 +18,41 @@ e o mesmo teto de pavio de 30% usado na exceção contextual existente.
 Com Desk em 1,15, 1,03 só confirma quando os demais vetores convergem.
 Isso é hipótese de simulação, não calibração histórica.
 Nenhuma regra de capital, saídas, cooldown, stop, ledger ou corretora muda.
+
+## Validação paralela de fase fechada
+
+O Radar, a Auditoria do gráfico e o observador Cloud usam o mesmo contrato de
+evidência: lado explícito, último fechamento na janela do TF e dados faltantes
+marcados. Apenas contagem de negócios observada entra na mediana da ignição,
+e só valor comprador observado do perpétuo USD-M entra no Taker de rompimento;
+candle spot, estimativa pela cor e candle ainda aberto não confirmam F4.
+Séries menores podem ser agregadas se cada candle filho estiver presente.
+O Chart não passa a sua série atual como se fosse dos quatro períodos.
+O F6 mostra avanço de preço. O Desk só mostra o stop Paper 0x0 registrado
+se o Ledger fresco tiver a posição do mesmo lado, stop válido que cubra
+os custos simulados e marca de proteção no snapshot da posição.
+
+No Cloud, `phase` e `phaseGate` continuam indicando a regra anterior realmente
+aplicada à operação. `phaseEvidence` é a medição nova; `phaseShadow` registra
+se a regra experimental por setup passaria, mas **não** muda score, veto,
+ordem, limite ou reserva. O histórico de sinais também recebe fase observada,
+horário de fechamento 5m e o parecer paralelo.
+
+- E1: exige ignição ou rompimento confirmado em fechamento e gatilho/fluxo.
+- E2: não exige F3 se houver F2, reteste recuperado em candle fechado e
+  confirmação dos gates técnicos existentes.
+- E3: exige uma perna direcional anterior no 15m, formação de base e
+  retomada confirmada; volume diário isolado não comprova a primeira perna
+  nesta análise paralela.
+- Ausência de leitura, de gatilho ou de fluxo retorna espera no teste.
+  Não muda a política vigente para F0. Isso precisa de validação própria.
+
+### Replay de evidência, 18/12/2026 (Brasília)
+
+19h46:17 VIRTUALUSDT: LONG F2; 17h59 (aprox.) RIVERUSDT: LONG F2;
+19h15 BTWUSDT: LONG F3. SHORT F0 nos três recortes. Foram usadas velas
+USD-M públicas fechadas de 5m/15m/1h/4h. Isso valida a reconstrução de fase,
+não simula a ordem toda: não havia o snapshot eAssets/Ledger/configuração
+point-in-time de cada entrada. Para decidir se troca a regra operacional,
+comparar resultados líquidos, drawdown e custo de oportunidade em amostra
+representativa congelada, por setup e lado. Não usar só os três prints.

@@ -151,6 +151,19 @@
     };
   }
 
+  function breakEvenProtected(position) {
+    const entry = nullableFinite(position?.entry);
+    const stop = nullableFinite(position?.stop);
+    const side = position?.side;
+    if (!(entry > 0 && stop > 0) || (side !== 'LONG' && side !== 'SHORT') ||
+        position?.snapshot?.beLocked !== true) return false;
+    // Same 0.15% round-trip fee model as PaperExecution. A flag alone proves nothing.
+    const dir = side === 'SHORT' ? -1 : 1;
+    const feeHalf = 0.0015 / 2;
+    const breakEven = entry * (1 + dir * feeHalf) / (1 - dir * feeHalf);
+    return dir*(stop-breakEven) >= 0;
+  }
+
   // Read-only projection from the committed ledger. No price or leverage defaults.
   function accountSummary(state) {
     const account = state?.account;
@@ -159,6 +172,7 @@
       symbol: cleanSymbol(p.symbol), side: p.side, source: p.source, status: p.status,
       entry: nullableFinite(p.entry), stop: nullableFinite(p.stop), leverage: nullableFinite(p.leverage),
       remainingFraction: nullableFinite(p.remainingFraction),
+      breakEvenProtected: breakEvenProtected(p),
       marginUsd: nullableFinite(p.marginUsd), notionalUsd: nullableFinite(p.notionalUsd)
     }));
     function remaining(field) {

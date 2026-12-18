@@ -769,10 +769,10 @@
     if (typeof fetch !== 'function') return [];
     var clean = normSym(sym), key = clean + ':' + tf + ':' + limit, hit = klineCache.get(key);
     if (hit && (Date.now() - hit.ts) < 35000) return hit.rows;
-    var parseK = function (arr, mult) {
+    var parseK = function (arr, mult, perp, observedAt) {
       return arr.map(function (k) {
         var o = +k[1] * mult, h = +k[2] * mult, l = +k[3] * mult, c = +k[4] * mult, v = (+k[5] || 0) / mult, qv = +k[7] || (v * c);
-        return { time: Math.floor(+k[0] / 1000), open: o, high: h, low: l, close: c, volume: qv > 0 ? qv : v * c, trades: +k[8] || 0, takerBuyVol: +k[10] || (qv * (c >= o ? 0.55 : 0.45)) };
+        return { time: Math.floor(+k[0] / 1000), open: o, high: h, low: l, close: c, volume: qv > 0 ? qv : v * c, trades: +k[8] || 0, takerBuyVol: +k[10] || (qv * (c >= o ? 0.55 : 0.45)), observedBuyQuote: perp ? root?.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k, observedAt) ?? null : null, observedTrades: perp ? root?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, observedAt) ?? null : null };
       });
     };
     var isPerpFirst = Boolean(state.alphaRegistry.perpOnlySyms[clean] || clean !== 'BTCUSDT');
@@ -787,7 +787,7 @@
         var res = await fetch(urls[i].u); if (!res.ok) continue;
         var arr = await res.json();
         if (Array.isArray(arr) && arr.length >= 35) {
-          var rows = parseK(arr, urls[i].m); klineCache.set(key, { ts: Date.now(), rows: rows });
+          var rows = parseK(arr, urls[i].m, urls[i] === fapiEntry, Date.now()); klineCache.set(key, { ts: Date.now(), rows: rows });
           if (klineCache.size > 90) klineCache.delete(klineCache.keys().next().value);
           return rows;
         }
@@ -868,6 +868,9 @@
     }
 
     var phaseInfo = { highestPhase: derivedEb > 0 && candidate.eb1h >= 0 ? 'F3' : 'F2' };
+    var phaseEvidence = root?.EncryptosPhasesF1F6?.evaluateClosedPhaseEvidence?.({
+      side:'LONG', series:{'1h':c1h,'4h':c4h,[tf]:candlesTf}
+    });
     if (root && root.EncryptosPhasesF1F6 && typeof root.EncryptosPhasesF1F6.evaluateCoinPhases === 'function') {
       try { var phRes = root.EncryptosPhasesF1F6.evaluateCoinPhases({ symbol: sym, coinEas: candidate.rawCoin, candles5m: tf === '5m' ? candlesTf : null, candles15m: tf === '15m' ? candlesTf : null, candles1h: c1h, candles4h: c4h }); if (phRes && phRes.highestPhase) phaseInfo = phRes; } catch (_) {}
     }
@@ -1130,7 +1133,7 @@
       isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
       accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
       lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
-      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
+      phaseEvidence: phaseEvidence || null, phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
       macro: { enabled: macroEnabled, mode: macroMode, primary: macroPrimary, secondary: macroSecondary, confirmation: macroConfirmation, entryTf: tf, layers: layers, veto: Boolean(macroBlock) },
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
@@ -1467,6 +1470,9 @@
                       '<span style="font-size:9.5px;color:#8a8a95;">Base ' + (it.effDistBaseAtr != null ? it.effDistBaseAtr : '--') + ' ATR' + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
                     '</div>' +
                     '<div style="font-size:11px;color:#d4d4d8;margin-top:4px;line-height:1.4;">Radar · ' + esc(it.tf) + ' · ' + esc(it.reason || '') + '</div>' +
+                    (it.phaseEvidence ? '<div style="font-size:11px;margin-top:4px;color:#8a8a95;">Fase local fechada · ' +
+                      esc(it.phaseEvidence.status === 'UNAVAILABLE' ? 'sem janela confiável' : it.phaseEvidence.phase +
+                      (it.phaseEvidence.status === 'PARTIAL' ? ' · dados parciais' : '')) + '</div>' : '') +
                     '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);margin-top:5px;overflow-wrap:anywhere;"></div>' +
                     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +
                       '<div><div style="display:flex;justify-content:space-between;"><span>🚀 E1</span><strong style="color:#fff;">' + (it.scores ? it.scores.E1 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E1 : 0) + '%;background:' + (engM.id === 'E1_BOX_IGNITION' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
