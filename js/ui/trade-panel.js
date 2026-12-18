@@ -108,6 +108,12 @@ window.executePaperTrade = async function () {
       const via = document.getElementById('calcViaLabel').value || 'Ignição Pura';
       const ledgerApi = root.EncryptosBacktestTelegramPaper;
       const ledger = ledgerApi && typeof ledgerApi.getPaperLedger === 'function' ? ledgerApi.getPaperLedger() : null;
+      const configStatus = ledgerApi && typeof ledgerApi.getPaperLedgerConfigStatus === 'function'
+        ? ledgerApi.getPaperLedgerConfigStatus() : null;
+      if (configStatus?.mismatch) {
+        (0, __eqDeps.showToast)('🛑 DIVERGÊNCIA REAL: Terminal e Cloud Worker usam Firebase/path diferentes. Entrada bloqueada.', 'error');
+        return null;
+      }
       if (!ledger) {
         (0, __eqDeps.showToast)('🛑 Ledger Paper indisponível; abertura bloqueada.', 'error');
         return;
