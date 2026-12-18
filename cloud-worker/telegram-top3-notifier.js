@@ -20,6 +20,7 @@ const EngineControlConfig = require('../js/core/engine-control-config.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 
 const PaperExecution = require('../js/strategy/paper-execution.js');
+const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
 const VERSION = '5.1.0';
@@ -2813,53 +2814,47 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
 // Version 2 uses the same Paper transitions, costs and quantities in both runtimes.
 // Keep the original rules for positions already in Firebase at migration time.
 async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgState) {
-  const next = PaperExecution.step({
-    ...w, stage: w.partialStage, remaining: w.remWeight, vacuumWarned: w.vacWarned
-  }, price, coin, cfg);
-  w.lastPrice = price;
-  w.mfePct = Math.max(w.mfePct || 0, next.move);
-  w.maePct = Math.max(w.maePct || 0, -next.move);
-  w.stop = next.stop;
-  w.beLocked = next.beLocked;
-  w.vacWarned = next.vacuumWarned;
-  w.partialStage = next.stage;
-  w.surfStage = next.stage ? next.stage + 1 : Number(next.beLocked);
-  w.remWeight = next.remaining;
-  for (const event of next.events) {
-    if (event.fraction) {
-      const qty = w.sizingSnapshot.plannedQty * event.fraction;
-      const leg = PaperExecution.leg(w.side, w.entry, price, qty);
-      w.realizedRoePct += leg.netUsd / w.sizingSnapshot.plannedMarginUsd * 100;
-      w.partialTaken = true;
-      (w.partials ||= []).push({ step: event.type, price, qty, ...leg, at: Date.now() });
-    }
+  const transition = UnifiedPaperEngine.transition(w, price, coin, cfg);
+  if (!transition.ok) {
+    log('PAPER-ENGINE-TICK-WARN', sym + ': ' + transition.reason);
+    return false;
   }
+  Object.assign(w, transition.position);
+  const next = {
+    events: transition.events,
+    close: transition.close,
+    move: transition.move
+  };
+  let managementChanged = transition.changed;
+
   if (!next.close && btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
     const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense?.({
       position: w, currentPrice: price, btcRegime, coinEas: coin, btcEas
     });
-    if (def?.promoteToG5) {
+    if (def?.promoteToG5 && w.subBotId !== 'G5') {
       w.subBotId = 'G5';
       w.immuneToBtcReset = true;
+      managementChanged = true;
     } else if (def?.shouldTighten && def.newStopPrice > w.stop && def.newStopPrice < price) {
       w.stop = def.newStopPrice;
       w.resetTightened = true;
       next.events.push({ type: 'BTC RESET' });
+      managementChanged = true;
     }
   }
+
   w.lastRoePct = calcCombinedRoe(w, price, cfg).totalRoePct;
   if (next.close) {
-    w.targetTouched = next.close === 'ALVO SURF MÁXIMO';
     const closed = await closeCanonicalCloudPosition(sym, w, price, next.close, cfg, tgState);
     if (!closed.ok) return false;
-  } else if (next.events.length || w.ledgerSyncPending) {
+  } else if (managementChanged || w.ledgerSyncPending) {
     try {
       const syncResult = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, w), w);
       w.ledgerSyncPending = !syncResult.ok;
-      if (!syncResult.ok) log('LEDGER-SYNC-WARN', `${sym}: ${syncResult.reason || 'snapshot pendente'}`);
+      if (!syncResult.ok) log('LEDGER-SYNC-WARN', sym + ': ' + (syncResult.reason || 'snapshot pendente'));
     } catch (syncError) {
       w.ledgerSyncPending = true;
-      log('LEDGER-SYNC-WARN', `${sym}: ${syncError.message || syncError}`);
+      log('LEDGER-SYNC-WARN', sym + ': ' + (syncError.message || syncError));
     }
   }
   for (const event of next.events) {
@@ -3639,6 +3634,7 @@ async function runCloudAlertCycle() {
       tf: sig.tf,
       profileTimeframe: sig.profileTimeframe || null,
       surfPresetVersion: 2,
+      beTriggerRoePct: Number(sig.beTriggerRoePct) || Number(cfg.beTriggerRoePct) || 8,
       partialTakePct: cfg.partialTakePct,
       partials: [],
       surfStage: 0,
