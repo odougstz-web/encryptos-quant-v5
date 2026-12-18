@@ -848,7 +848,26 @@
       });
     }
 
-    async function updatePosition(positionId, position) {
+    function snapshotRevisionOf(position) {
+      const revision = Number(position?.snapshotRevision ?? 0);
+      return Number.isSafeInteger(revision) && revision >= 0 ? revision : 0;
+    }
+
+    // A retry after an ETag mismatch must never make an older replay frame authoritative.
+    function checkPaperExitFrame(existing, next, options) {
+      if (!options?.paperExit) return null;
+      if (options.paperExit.expectedSnapshotRevision !== snapshotRevisionOf(existing)) {
+        return { ok: false, code: 'PAPER_EXIT_STALE_SNAPSHOT', reason: 'Snapshot Paper mudou; recarregue antes de repetir.' };
+      }
+      const previousCursor = Number(existing.snapshot?.lastTickSec || existing.snapshot?.openedSec || 0);
+      const cursor = Number(next?.lastTickSec);
+      if (!Number.isSafeInteger(cursor) || !Number.isFinite(previousCursor) || cursor <= previousCursor) {
+        return { ok: false, code: 'PAPER_EXIT_CURSOR_REGRESSION', reason: 'Cursor do Paper não avançou.' };
+      }
+      return null;
+    }
+
+    async function updatePosition(positionId, position, options) {
       const id = String(positionId || '').trim();
       const incoming = position && typeof position === 'object' ? summarizePosition(position) : null;
       if (!id || !incoming) return { ok: false, reason: 'ID/posição inválidos.' };
@@ -860,6 +879,8 @@
         }
         const timestamp = now();
         const incomingSnapshot = incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : {};
+        const frameRefused = checkPaperExitFrame(existing, incomingSnapshot, options);
+        if (frameRefused) return { write: false, value: frameRefused };
       const partialValues = Array.isArray(incomingSnapshot.partials)
         ? incomingSnapshot.partials.map((part) => nullableFinite(part && (part.netUsd ?? part.realizedUsd))).filter((value) => value !== null)
         : [];
@@ -894,6 +915,7 @@
           remainingFraction: incoming.remainingFraction,
           leverage: incoming.leverage ?? existing.leverage,
           snapshot: incoming.snapshot,
+          snapshotRevision: snapshotRevisionOf(existing) + 1,
           lastSeenAt: timestamp,
           updatedAt: timestamp
         });
@@ -901,7 +923,7 @@
       });
     }
 
-    async function closePosition(positionId, closeRecord = {}) {
+    async function closePosition(positionId, closeRecord = {}, options) {
       const id = String(positionId || '').trim();
       if (!id) return { ok: false, reason: 'ID da posição ausente.' };
       return transact((state) => {
@@ -911,7 +933,10 @@
           return { write: false, value: { ok: true, idempotent: true, position: clone(existing) } };
         }
         if (!isOpenPosition(existing)) return { write: false, value: { ok: false, reason: 'Posição não pode ser encerrada no estado ' + existing.status } };
+        const frameRefused = checkPaperExitFrame(existing, closeRecord.snapshot, options);
+        if (frameRefused) return { write: false, value: frameRefused };
         const timestamp = now();
+        existing.snapshotRevision = snapshotRevisionOf(existing) + 1;
         existing.status = 'CLOSED';
         existing.closedAt = timestamp;
         existing.updatedAt = timestamp;
@@ -986,6 +1011,7 @@
         if (existing.status !== 'OPEN') return { write: false, value: { ok: false, reason: 'Posição não está OPEN.' } };
         existing.status = 'CLOSING';
         existing.closeAttemptId = String(attemptId || ('close_' + now()));
+        existing.snapshotRevision = snapshotRevisionOf(existing) + 1;
         existing.updatedAt = now();
         pushEvent(state, 'CLOSING', { positionId: id, attemptId: existing.closeAttemptId }, existing.updatedAt);
         return { value: { ok: true, status: 'CLOSING' } };

@@ -92,8 +92,11 @@ function setup(side = 'LONG') {
   });
   return { watching: { [sym]: w }, cooldownBySym: {}, mlModel: worker.ensureMlModel() };
 }
-const tick = (state, price, bars = [], now = 500000) =>
-  worker.checkPaperPosition(sym, state.watching[sym], { price }, {}, {}, cfg, state, bars, now);
+const tick = (state, price, bars = [], now) => {
+  const position=state.watching[sym];
+  const frameTime = now ?? Math.max(500000, (Number(position?.lastTickSec) || 0) + 1);
+  return worker.checkPaperPosition(sym, position, { price }, {}, {}, cfg, state, bars, frameTime);
+};
 const near = (a,b) => assert.ok(Math.abs(a - b) < 1e-8, a + ' vs ' + b);
 
 test('both scanners share a decision per symbol and direction without losing a SHORT', () => {
