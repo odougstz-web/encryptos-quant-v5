@@ -1467,6 +1467,7 @@
     const ledgerState = await ledger.read();
     const positions = ledgerState && ledgerState.positions && typeof ledgerState.positions === 'object'
       ? ledgerState.positions : {};
+    if (!Array.isArray(runtime.journal)) runtime.journal = [];
     let restored = 0;
     let closedRecovered = 0;
 
@@ -1477,6 +1478,10 @@
       const status = String(canonical.status || '').toUpperCase();
       const localIdx = runtime.openPositions.findIndex((position) => String(position.id) === id);
       if (status === 'CLOSED') {
+        if (localIdx < 0 && canonical.closeRecord && !runtime.journal.some((row) => String(row.id) === id)) {
+          runtime.journal.unshift(canonical.closeRecord);
+          closedRecovered++;
+        }
         if (localIdx >= 0) {
           const localPosition = runtime.openPositions[localIdx];
           runtime.openPositions.splice(localIdx, 1);
@@ -1485,7 +1490,8 @@
             const totalNetUsd = Number(closedRecord.netUsd);
             const alreadyRealizedLocally = Number(localPosition?.realizedUsd) || 0;
             const remainingNetUsd = totalNetUsd - alreadyRealizedLocally;
-            if (Number.isFinite(remainingNetUsd) && Number.isFinite(totalNetUsd)) {
+            if (Number.isFinite(remainingNetUsd) && Number.isFinite(totalNetUsd) &&
+                !(Number(ledgerState.account?.equityUsd) > 0)) {
               runtime.equity += remainingNetUsd;
               if (totalNetUsd < -0.05) {
                 runtime.consecutiveLosses += 1;
@@ -1515,6 +1521,9 @@
       restored++;
     }
 
+    if (Number(ledgerState.account?.equityUsd) > 0) {
+      runtime.equity = Number(ledgerState.account.equityUsd);
+    }
     if (ledgerState.migrations?.browser_v1) {
       const canonicalActiveIds = new Set(Object.values(positions).filter(function (position) {
         return String(position?.source || '').toUpperCase() === 'PAPER_RADAR' &&
