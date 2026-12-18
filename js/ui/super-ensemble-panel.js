@@ -1162,7 +1162,7 @@
   async function refreshTop5DeepAudit(force) {
     if (state.auditingTop5) return state.top5Audited;
     var funnel = evaluateSuperFunnel(), top5Seed = funnel.top5Seed;
-    if (!top5Seed.length) { state.top5Audited = []; renderSuperPanelDom(); return []; }
+    if (!top5Seed.length) { root.SuperSnapshot?.publish([]); state.top5Audited = []; renderSuperPanelDom(); return []; }
 
     var keyNow = state.tf + '|' + state.activeBucketFilter + '|' + (state.onlyBinanceAlpha ? 'ALPHA' : 'ALL') + '|' + top5Seed.map(function (x) { return x.symbol + ':' + x.bucketState; }).join(',');
     if (!force && keyNow === state.lastAuditKey && (Date.now() - state.lastAuditTs) < 18000 && state.top5Audited.length) {
@@ -1186,6 +1186,7 @@
         return (b.ensembleScore - a.ensembleScore);
       });
 
+      root.SuperSnapshot?.publish(audited);
       state.top5Audited = audited; state.lastAuditKey = keyNow; state.lastAuditTs = Date.now();
       return audited;
     } finally { state.auditingTop5 = false; renderSuperPanelDom(); }

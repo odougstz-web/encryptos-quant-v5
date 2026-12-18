@@ -1,0 +1,88 @@
+(function (root) {
+  'use strict';
+  function mount(host, context, select) {
+    host.innerHTML = `
+      <header><b>SUPER PAINEL</b><a href="./index.html">Radar ↗</a></header>
+      <div class="jh-main">
+        <div class="jh-dial">
+          <svg viewBox="-80 -80 160 160" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle r="74" stroke-opacity=".38" stroke-dasharray="24 3 3 3 3 3"/>
+            <circle r="68" stroke-width="6" pathLength="120" stroke-dasharray=".28 .72" opacity=".64"/>
+            <circle r="64" stroke-width="9" pathLength="12" stroke-dasharray=".04 .96"/>
+            <path d="M-80 0h16M64 0h16M0-80v16M0 64v16" stroke-width="2"/>
+            <g transform="rotate(130)">
+              <circle r="55" pathLength="360" stroke="#163749" stroke-width="5" stroke-dasharray="280 80"/>
+              <circle class="jh-arc" r="55" pathLength="360" stroke-width="5"/>
+            </g>
+            <circle r="47" stroke-dasharray="52 8 4 10" opacity=".5"/>
+            <path d="M-26 59h52m-20-3 4 6 4-6" stroke-opacity=".75"/>
+          </svg>
+          <strong></strong><small></small>
+        </div>
+        <div class="jh-info">
+          <h2></h2><div class="jh-engine"></div>
+          <div class="jh-bars"></div><div class="jh-local"></div>
+          <div class="jh-cloud"></div>
+        </div>
+      </div>
+      <div class="jh-picks" aria-label="Top 5 do Super Painel"></div>`;
+    const find = selector => host.querySelector(selector);
+    const picks = find('.jh-picks');
+    const bars = ['E1','E2','E3'].map(name => {
+      const bar = document.createElement('span');
+      find('.jh-bars').append(bar);
+      return {bar,name};
+    });
+    let previous;
+    function update() {
+      const {symbol,tf,demo,radar} = context();
+      const rows = demo ? [] : root.SuperSnapshot.read();
+      const match = r => r?.symbol === symbol && r.tf === tf;
+      const local = rows.find(match);
+      const age = Date.now() - radar?.ts;
+      const fresh = !demo && age >= 0 && age <= 120000 && Array.isArray(radar.scannedQueue);
+      const remote = fresh && radar.scannedQueue.find(match);
+      const value = local?.score ?? remote?.score;
+      const score = Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+      const verdict = demo ? 'Simulação' : !symbol ? 'Selecione uma moeda no ranking' :
+        fresh && !remote ? 'Cloud · sem análise neste período' :
+        root.EncryptosEngineControl.workerVerdict(remote ? {...radar, scannedQueue:[remote]} : null, symbol);
+      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase]);
+      if (previous === signature) return;
+      previous = signature;
+      find('h2').textContent = symbol ? symbol.replace(/USDT$/, '') + ' / ' + tf : 'Radar';
+      find('strong').textContent = score == null ? '—' : Math.round(score);
+      find('small').textContent = score == null ? 'SCORE' : local?.score != null ? 'LOCAL' : 'CLOUD';
+      find('.jh-arc').setAttribute('stroke-dasharray', (score ?? 0)*2.8 + ' 360');
+      find('.jh-engine').textContent = local?.engine || [remote?.strategyKey,remote?.phase].filter(Boolean).join(' · ');
+      find('.jh-bars').hidden = !local;
+      bars.forEach(({bar,name},i) => {
+        const n = local?.scores[i];
+        bar.textContent = name + ' ' + (n ?? '—');
+        bar.style.setProperty('--level',(n ?? 0)+'%');
+      });
+      find('.jh-local').textContent = local ? [local.status,local.reason].filter(Boolean).join(' · ') : '';
+      find('.jh-cloud').textContent = verdict;
+      find('.jh-cloud').classList.toggle('veto',remote?.verdict === 'VETOED');
+      picks.replaceChildren();
+      if (rows.length) {
+        const stamp = document.createElement('span');
+        stamp.textContent = 'Top 5 local · ' + new Date(rows[0].ts).toLocaleTimeString('pt-BR');
+        picks.append(stamp);
+      }
+      if (!rows.length && !demo) picks.textContent = 'Abra o Radar para atualizar o Top 5 local.';
+      for (const row of rows) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = row.symbol.replace(/USDT$/, '') + ' ' + row.tf;
+        btn.setAttribute('aria-pressed', String(match(row)));
+        btn.onclick = () => select(row);
+        picks.append(btn);
+      }
+    }
+    root.addEventListener('storage', e => { if (!e.key || e.key === root.SuperSnapshot.key) update(); });
+    root.addEventListener('pageshow', update);
+    return update;
+  }
+  root.DeskHud = {mount};
+})(window);

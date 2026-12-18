@@ -67,3 +67,9 @@ O turno 50303206558 de 18/12 começou às 13h16 UTC com 6816190. O merge b378501
 ### Verificação de produção em 18/12/2026
 
 O turno 50346971583 iniciou às 17h14 UTC em b378501. Worker 5.4.0 com revisão correspondente, paused=false, migrações prontas e resumo do Ledger. O updatedAt de telegram_cloud_state avançou repetidamente (17h15m18s, 17h15m48s e 17h17m28s UTC). O coletor passou de HYDRATING_PANEL para ONLINE_PASSTHROUGH no Top 35 às 17h17 UTC. Chromium em 390 px, somente leitura do Desk publicado, registrou Paper ativo, ciclo 6, resumo do Ledger 1788 e os cinco indicadores financeiros preenchidos. Isso valida a versão publicada da PR 110 durante a observação. A PR de interface adiciona o rótulo de inicialização enquanto o coletor prepara o painel. Não foram disparadas ordens nem testado envio ao Telegram.
+
+## Desk JARVIS · base 3f24a52
+
+O Desk recebe até cinco análises do Super Painel do index via SuperSnapshot no mesmo navegador e origem. A lista expira em 120 s, é limpa quando o lote fica vazio e não alimenta decisões. O mostrador usa o score local ou, na ausência dele, o score Cloud da mesma moeda e período. O parecer vem de workerVerdict, preservando a distinção entre sinal, recusa e reserva. O relatório copiado separa o lote local do Top 3. A abertura direta no mobile preserva símbolo e período.
+
+Mantidos os rankings, a conta Paper e as regras quantitativas. Nenhum scanner, timer ou acesso remoto adicional. Validação local com 311 testes Node aprovados e Chromium em 390 e 1440 px com dados de teste e rede externa bloqueada. Verificados link direto, seleção, gatilho local com veto remoto, rankings, gráfico vinculado e cópia. Pendentes Safari físico e implantação. Para reverter, reverta o commit da interface e seus testes. Nenhuma migração de banco.

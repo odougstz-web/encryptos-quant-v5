@@ -31,10 +31,11 @@
     }));
     return result;
   }
-  function report(group,radar){
+  function report(group,radar,local=[]){
     const symbols=new Set(group.rows.map(x=>x.symbol));
     return JSON.stringify({grupo:group.label,geradoEm:new Date().toISOString(),
       worker:radar?.version,ciclo:radar?.cycle,ts:radar?.ts,
+      superPainelLocal:local.length ? local : undefined,
       ranking:group.rows.map(({symbol,expBtc5,inPaper,decision:d})=>({
         symbol,expBtc5,inPaper,tf:d?.tf,side:d?.side,score:d?.score,phase:d?.phase,
         strategy:d?.strategyKey,verdict:d?.verdict||'SEM_ANALISE_ATUAL',reason:d?.vetoReason,

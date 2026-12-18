@@ -31,7 +31,7 @@
 <script src="./js/strategy/phases-f1-f6.js?v=1.0.0"></script>
 <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
 <script src="./js/ui/forca-btc-lenses.js?v=5.4"></script>
-<script src="./js/ui/desk-ranking.js?v=5.3"></script>
+<script src="./js/ui/desk-ranking.js?v=5.6"></script>
 <script src="./js/ui/curadoria-c1c3.js?v=1.0.0"></script>
 <style>
 :root{--bg0:#070b10;--bg1:#0d131a;--bg2:#121b24;--bd1:rgba(149,174,191,.14);--bd2:rgba(149,174,191,.24);--tx1:#edf4f7;--tx2:#91a1ad;--purp:#58c8dc;--grn:#55d6a5;--red:#fb7185;--amb:#f5b85b;--cyn:#58c8dc;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
@@ -508,6 +508,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
 <link rel="stylesheet" href="./css/desk-layout.css?v=4">
+<link rel="stylesheet" href="./css/desk-hud.css?v=1">
+<script src="./js/ui/super-snapshot.js?v=1"></script>
+<script src="./js/ui/desk-hud.js?v=1"></script>
 </head>
 <body class="mode-cockpit eq-premium">
 <div id="topToast" class="top-toast mono">
@@ -527,7 +530,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#58c8dc" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke="#00ff88" stroke-width="3"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke="#00ff88" stroke-width="3"/></svg>
       </div>
       <div style="min-width:0;">
-        <div class="b-title">ENCRYPTOS <span>QUANT / DESK</span></div>
+        <div class="b-title">JARVIS <span>ENCRYPTOS / DESK</span></div>
         <div class="b-meta mono">
           <span class="live-b"><span class="live-d"></span><span id="liveClk">SESSÃO 00:00</span></span>
           <span id="marketConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> MERCADO · CONECTANDO</span>
@@ -605,11 +608,14 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   </section>
 
   <section class="panel rank-panel" aria-label="Rankings do Radar">
+    <div id="signalHud" aria-label="Super Painel"></div>
+    <div class="jh-rank">
     <div class="rank-head"><button type="button" id="rankToggle" aria-controls="deskLenses" aria-expanded="false">Top 3 · Radar</button><button class="chip" id="copyRanking">Copiar análise e vetos</button></div>
     <div id="deskLenses" hidden></div>
     <div id="tkStrip" class="tk-strip mono"></div>
     <div id="rankReason" aria-live="polite"></div>
     <textarea id="rankText" readonly hidden aria-label="Copiar relatório manualmente"></textarea>
+    </div>
   </section>
 
   <section class="panel fl-chart">
@@ -1504,7 +1510,15 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     $id('cCap').textContent=sSym(S.sym)+' · '+e.subBotId+' · '+e.phase+(e.ltbBroken?' · ↑LTB':'');
   }
 
+  const updateHud = DeskHud.mount($id('signalHud'), () => ({
+    symbol: loadId ? S.sym : '', tf: S.tf, demo: S.demo,
+    radar: S.radar
+  }), row => {
+    setRadar(false,true);
+    openCoin(row.symbol,row.tf,true,false);
+  });
   function renderTickers(){
+    updateHud();
     const group=activeGroup();
     $id('rankToggle').textContent='Top 3 · '+(S.lens==='rank'?group?.label||'Radar':'Filtro local');
     const strip=$id('tkStrip');
@@ -1527,12 +1541,12 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     });
     const selected=S.queue.find(q=>q.symbol===S.sym);
     $id('rankReason').textContent=S.lens==='rank'&&group?.id==='paper'&&!confirmedBook()?'Resumo de posições indisponível nesta atualização.':!S.queue.length?'Sem candidatas neste grupo ou dados indisponíveis.':
-      selected?selected.symbol+' · '+window.EncryptosEngineControl.workerVerdict(S.radar,selected.symbol):'Escolha uma moeda para ver o parecer.';
+      selected?'':'Escolha uma moeda do Top 3 para ver o parecer.';
   }
 
   $id('copyRanking').onclick=async function(){
     const group=S.lens==='rank'?activeGroup():{label:S.lens,rows:S.queue};
-    const report=DeskRanking.report(group,S.radar),field=$id('rankText');
+    const report=DeskRanking.report(group,S.radar,S.demo ? [] : SuperSnapshot.read()),field=$id('rankText');
     try{await navigator.clipboard.writeText(report);field.hidden=true;showToast('ANÁLISE COPIADA',group.label,'TOP 3',true);}
     catch(_){field.hidden=false;field.value=report;field.focus();field.select();}
   };
@@ -2440,7 +2454,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
     refreshFreshness();
-    if(sc%5===0)renderHealth();
+    if(sc%5===0){renderHealth();updateHud();}
     if(!S.demo && S.radar && Date.now()-S.radar.ts>120000 && !S.expired){S.expired=true;renderBotTogglePill();renderEquity();renderOpenPositions();refreshRank(S.lastRankBatch);S.queue=buildAltSurfQueue();renderTickers();}
     if(!document.hidden&&S.autoRadar&&S.queue.length>1){
       if(--S.rSec<=0){
@@ -2469,6 +2483,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   if(qp.get('symbol'))setRadar(false,true);
   $id('chSym').textContent='Selecione uma moeda';
   if(qp.get('symbol'))openCoin(iSym,iTf,true,false);
+  updateHud();
   syncCloud(!qp.get('symbol'));
 })();
 </script>
