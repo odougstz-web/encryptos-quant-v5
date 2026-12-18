@@ -489,6 +489,70 @@
       };
     }
 
+    root.restoreTerminalPaperPositionsFromLedger = function (canonicalRows) {
+      const rows = Array.isArray(canonicalRows) ? canonicalRows : [];
+      const byId = new Map(rows.map(function (row) { return [String(row.id || ''), row]; }).filter(function (pair) { return pair[0]; }));
+      let restored = 0;
+      let closedRecovered = 0;
+      let updated = 0;
+
+      for (let i = __eqDeps.state.openPositions.length - 1; i >= 0; i--) {
+        const local = __eqDeps.state.openPositions[i];
+        if (String(local.source || '').toUpperCase() !== 'PAPER_TERMINAL') continue;
+        const canonical = byId.get(String(local.id));
+        if (!canonical) continue;
+        const status = String(canonical.status || '').toUpperCase();
+        if (status === 'CLOSED') {
+          __eqDeps.state.openPositions.splice(i, 1);
+          const closeRecord = canonical.closeRecord;
+          if (closeRecord && !__eqDeps.state.journal.some(function (record) { return String(record.id) === String(local.id); })) {
+            const netUsd = Number(closeRecord.netUsd);
+            if (Number.isFinite(netUsd)) {
+              __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + netUsd).toFixed(2));
+              if (netUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
+              else __eqDeps.state.risk.consecutiveLosses = 0;
+            }
+            __eqDeps.state.journal.unshift(closeRecord);
+          }
+          closedRecovered++;
+        } else if (['OPEN', 'CLOSING'].includes(status) && canonical.snapshot && typeof canonical.snapshot === 'object') {
+          Object.assign(local, canonical.snapshot, {
+            id: canonical.id,
+            source: 'PAPER_TERMINAL',
+            paperReservationId: canonical.reservationId || local.paperReservationId || null
+          });
+          updated++;
+        }
+      }
+
+      for (const canonical of rows) {
+        if (!['OPEN', 'CLOSING'].includes(String(canonical.status || '').toUpperCase())) continue;
+        if (__eqDeps.state.openPositions.some(function (position) { return String(position.id) === String(canonical.id); })) continue;
+        if (!canonical.snapshot || typeof canonical.snapshot !== 'object') continue;
+        __eqDeps.state.openPositions.push(Object.assign({}, canonical.snapshot, {
+          id: canonical.id,
+          source: 'PAPER_TERMINAL',
+          paperReservationId: canonical.reservationId || canonical.snapshot.paperReservationId || null,
+          ledgerRecoveredAt: Date.now()
+        }));
+        restored++;
+      }
+
+      if (restored || closedRecovered || updated) {
+        (0, __eqDeps.saveRiskState)();
+        (0, __eqDeps.renderRiskAndPaperBot)();
+        if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+          root.dispatchEvent(new root.CustomEvent('eq5:paperbot-reconciled', {
+            detail: { source: 'PAPER_TERMINAL', restored, closedRecovered, updated, at: Date.now() }
+          }));
+          root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', {
+            detail: { source: 'PAPER_TERMINAL', restored, closedRecovered, updated }
+          }));
+        }
+      }
+      return { ok: true, restored, closedRecovered, updated };
+    };
+
     root.getUnifiedPaperAccountSnapshot = getUnifiedPaperAccountSnapshot;
 
     function checkRiskGuards(side) {
