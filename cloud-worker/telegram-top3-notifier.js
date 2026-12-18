@@ -3219,6 +3219,7 @@ async function ensureRuntimeStateLoaded() {
     secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
     lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
     radarAutoLoopLastTriggered: (s?.radarAutoLoopLastTriggered && typeof s.radarAutoLoopLastTriggered === 'object') ? s.radarAutoLoopLastTriggered : {},
+    fourPillarPrevSummary: (s?.fourPillarPrevSummary && typeof s.fourPillarPrevSummary === 'object') ? s.fourPillarPrevSummary : {},
     decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
     signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
     realizedPaperUsd: Number(s?.realizedPaperUsd) || 0,
@@ -3295,7 +3296,7 @@ async function getAdaptiveProfilesCached(force = false) {
   return profiles;
 }
 
-function pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, lastTriggered = {}) {
+function pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, lastTriggered = {}, lastSummaryBySym = {}) {
   const maxCoins = Math.max(1, Math.min(40, Math.floor(Number(cfg.radarAutoLoopMaxCoinsPerCycle) || 18)));
   const now = Date.now();
   const dedupeMs = Math.max(60000, Number(cfg.radarAutoLoopDedupeWindowMs) || 45 * 60 * 1000);
@@ -3309,11 +3310,17 @@ function pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, lastTriggered =
     if (Number(lastTriggered[symbol] || 0) > 0 && now - Number(lastTriggered[symbol]) < dedupeMs) continue;
     const profile = useLearned ? getAdaptiveProfile(adaptiveProfiles, symbol, cfg) : null;
     if (skipQuarantine && profile?.status === 'QUARANTINE') continue;
-    const scored = FourPillarRadar.scoreAssetFourPillars(symbol, coin, null, {
+    const scored = FourPillarRadar.scoreAssetFourPillars(symbol, coin, lastSummaryBySym[symbol] || null, {
       livePrice: numScalar(coin?.price, 0) || 0,
       fundingRate: coin?.funding_rate ?? coin?.fundingRate ?? null
     });
-    if (!scored || scored.isExhausted) continue;
+    if (!scored) continue;
+    lastSummaryBySym[symbol] = {
+      oiCurr: scored.oiCurr,
+      lsrCurr: scored.lsrCurr,
+      updatedAt: now
+    };
+    if (scored.isExhausted) continue;
     const confidenceBonus = profile ? (Number(profile.confidence) || 60) * 0.22 : 0;
     scoredRows.push({
       symbol,
@@ -3348,6 +3355,13 @@ function pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, lastTriggered =
       if (out.length >= maxCoins) break;
       add(symbol);
     }
+  }
+
+  // Bound the compact previous-cycle map so long-lived workers do not grow it forever.
+  const summaryKeys = Object.keys(lastSummaryBySym || {});
+  if (summaryKeys.length > 600) {
+    summaryKeys.sort((a, b) => Number(lastSummaryBySym[a]?.updatedAt || 0) - Number(lastSummaryBySym[b]?.updatedAt || 0));
+    for (const stale of summaryKeys.slice(0, summaryKeys.length - 600)) delete lastSummaryBySym[stale];
   }
 
   const fallbackPool = ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'BNBUSDT'];
@@ -3625,7 +3639,7 @@ async function runCloudAlertCycle() {
   } catch (err) {
     log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
   }
-  const radarAutoLoopCandidates = pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, tgState.radarAutoLoopLastTriggered);
+  const radarAutoLoopCandidates = pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, tgState.radarAutoLoopLastTriggered, tgState.fourPillarPrevSummary);
   const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching, radarAutoLoopCandidates);
   const candidates = opportunities.map(row => row.symbol);
 
