@@ -99,12 +99,14 @@ test('reservation is committed once and close is idempotent across restarts', as
   assert.equal(opened.ok, true);
   assert.equal(replayOpen.ok, true);
   assert.equal(replayOpen.idempotent, true);
-  const closed = await ledger.closePosition(reserved.reservation.positionId, { exit: 95, netUsd: 8.5 });
-  const replayClose = await ledger.closePosition(reserved.reservation.positionId, { exit: 95, netUsd: 8.5 });
+  const finalSnapshot = Object.assign(position(reserved.reservation, 'PAPER_TERMINAL'), { symbol: 'ETHUSDT', side: 'SHORT', remWeight: 0.5 });
+  const closed = await ledger.closePosition(reserved.reservation.positionId, { exit: 95, netUsd: 8.5, snapshot: finalSnapshot });
+  const replayClose = await ledger.closePosition(reserved.reservation.positionId, { exit: 95, netUsd: 8.5, snapshot: finalSnapshot });
   assert.equal(closed.ok, true);
   assert.equal(replayClose.idempotent, true);
   const state = await ledger.read();
   assert.equal(state.positions[reserved.reservation.positionId].status, 'CLOSED');
+  assert.equal(state.positions[reserved.reservation.positionId].closeRecord.snapshot.remWeight, 0.5);
   assert.equal(state.reservations[reserved.reservation.reservationId].status, 'CLOSED');
 });
 
@@ -172,6 +174,24 @@ test('Firebase ledger fails closed when conditional transaction metadata is abse
   );
 });
 
+
+
+test('reconciliation telemetry avoids a write when only the check timestamp changes', async () => {
+  const mock = firebaseMock();
+  let now = 1000000;
+  const ledger = create(mock, () => now);
+  const first = {
+    mode: 'OBSERVE_ONLY', checkedAt: now, canonicalOpenCount: 1,
+    observedOpenCount: 1, consistentCount: 1, discrepancyCount: 0, discrepancies: []
+  };
+  const saved = await ledger.saveReconciliation(first);
+  const writesAfterFirst = mock.calls.put;
+  now += 30000;
+  const repeated = await ledger.saveReconciliation(Object.assign({}, first, { checkedAt: now }));
+  assert.equal(saved.unchanged, false);
+  assert.equal(repeated.unchanged, true);
+  assert.equal(mock.calls.put, writesAfterFirst);
+});
 
 test('legacy Terminal quantity fields derive remaining exposure without remWeight', () => {
   const summary = ledgerApi.summarizePosition({
