@@ -516,12 +516,9 @@
             'ok'
           );
 
-          // Single execution path: the Paper Bot listener is the only component allowed
-          // to reserve/commit this signal in the canonical ledger. Never create a parallel
-          // UI-only position through bridge.dispatchToPaperBot().
-          if (this.cfg.autoOpenPaperBot && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('eq2:auto-signal', { detail: hit }));
-          }
+          // Browser Auto-Loop is analysis/visualization only.
+          // Cloud Worker independently evaluates the same persisted Radar profile and is
+          // the sole automatic executor, so this page must never emit an order event.
         }
 
         this.lastCycleDurationMs = Date.now() - startedAt;
