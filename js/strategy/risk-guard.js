@@ -251,7 +251,9 @@
         const estimatedPartialFees = missingPartialQty > 0 ? (entry + partialReferencePrice) * missingPartialQty * (feeFrac / 2) : 0;
         const totalFees = leg ? partialFees + estimatedPartialFees + leg.fees : null;
         const totalPnl = leg ? realizedUsd + leg.gross - totalFees : null;
-        const accountUnrealized = leg ? totalPnl : null;
+        // Realized partials already changed canonical equity; only the remaining
+        // mark-to-market leg belongs in unrealized account equity.
+        const accountUnrealized = leg ? leg.net : null;
         if (accountUnrealized !== null) unrealizedPnl += accountUnrealized;
         positions.push({
           id: id,
@@ -368,7 +370,7 @@
         const leg = priced ? netPaperLeg(p.side, cloudEntry, cloudMark, sim.qty * sim.remaining, 0.0015) : null;
         const pnl = leg ? realized + leg.gross - leg.fees : null;
         if (pnl === null) unpricedCloud = true;
-        else cloudPnl += pnl;
+        else cloudPnl += leg.net;
         positions.push({
           id: id,
           source: 'PAPER_CLOUD',
