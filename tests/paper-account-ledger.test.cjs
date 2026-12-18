@@ -333,20 +333,21 @@ test('reconciliation reports browser-only and cloud-only positions without fabri
 });
 
 
-test('shadow comparison records three engines as observe-only and highlights divergence', () => {
+test('shadow comparison records three decision paths as observe-only and highlights divergence', () => {
   const report = ledgerApi.buildShadowComparison({
     comparisonId: 'SHADOW-1',
     symbol: 'BTCUSDT',
     side: 'LONG',
     timestamp: 1234,
-    paperLegacy: { verdict: 'APPROVED', strategyKey: 'E1', side: 'LONG', score: 82 },
-    currentEngine: { verdict: 'VETOED', strategyKey: 'E2', side: 'LONG', reason: 'macro veto' },
-    canonicalPaper: { verdict: 'APPROVED', strategyKey: 'E1', side: 'LONG', score: 80 }
+    superPanelReference: { verdict: 'APPROVED', strategyKey: 'E1', side: 'LONG', score: 82 },
+    currentCloudAudit: { verdict: 'VETOED', strategyKey: 'E2', side: 'LONG', reason: 'macro veto' },
+    canonicalExecutionGate: { verdict: 'APPROVED', strategyKey: 'E1', side: 'LONG', score: 80 }
   });
   assert.equal(report.mode, 'SHADOW_ONLY');
   assert.equal(report.agreed, false);
   assert.deepEqual(report.divergences, ['verdict', 'strategyKey']);
   assert.equal(report.decisions.length, 3);
+  assert.deepEqual(report.decisions.map(row => row.engine), ['SUPER_PANEL_REFERENCE', 'CURRENT_CLOUD_AUDIT', 'CANONICAL_EXECUTION_GATE']);
 });
 
 test('all Cloud automatic and Desk exits use the canonical close helper', () => {
