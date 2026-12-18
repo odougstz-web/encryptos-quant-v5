@@ -193,6 +193,65 @@ test('reconciliation telemetry avoids a write when only the check timestamp chan
   assert.equal(mock.calls.put, writesAfterFirst);
 });
 
+test('Cloud sizingSnapshot consumes canonical margin and cannot exceed its reservation', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  const reserved = await ledger.reserveOpen({
+    idempotencyKey: 'cloud-size-guard',
+    symbol: 'BTCUSDT',
+    side: 'LONG',
+    source: 'PAPER_CLOUD',
+    marginUsd: 40,
+    notionalUsd: 400,
+    policy: { maxOpenPositions: 0, equityUsd: 100 }
+  });
+  const oversized = await ledger.commitOpen(reserved.reservation.reservationId, {
+    id: reserved.reservation.positionId,
+    symbol: 'BTCUSDT',
+    side: 'LONG',
+    source: 'PAPER_CLOUD',
+    entry: 100,
+    stop: 98,
+    leverage: 10,
+    remWeight: 0.5,
+    sizingSnapshot: { plannedQty: 6, plannedMarginUsd: 60, plannedNotionalUsd: 600 }
+  });
+  assert.equal(oversized.ok, false);
+  assert.match(oversized.reason, /excede/);
+
+  const committed = await ledger.commitOpen(reserved.reservation.reservationId, {
+    id: reserved.reservation.positionId,
+    symbol: 'BTCUSDT',
+    side: 'LONG',
+    source: 'PAPER_CLOUD',
+    entry: 100,
+    stop: 98,
+    leverage: 10,
+    remWeight: 0.5,
+    sizingSnapshot: { plannedQty: 4, plannedMarginUsd: 40, plannedNotionalUsd: 400 }
+  });
+  assert.equal(committed.ok, true);
+  const state = await ledger.read();
+  const position = state.positions[reserved.reservation.positionId];
+  assert.equal(position.marginUsd, 40);
+  assert.equal(position.notionalUsd, 400);
+  assert.equal(position.qty, 4);
+  assert.equal(position.remainingQty, 2);
+  assert.equal(position.remainingFraction, 0.5);
+
+  const blocked = await ledger.reserveOpen({
+    idempotencyKey: 'cloud-margin-after-commit',
+    symbol: 'ETHUSDT',
+    side: 'SHORT',
+    source: 'PAPER_CLOUD',
+    marginUsd: 90,
+    notionalUsd: 900,
+    policy: { maxOpenPositions: 0, equityUsd: 100 }
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /Margem Paper/);
+});
+
 test('legacy Terminal quantity fields derive remaining exposure without remWeight', () => {
   const summary = ledgerApi.summarizePosition({
     id: 'TERM-LEGACY-FRACTION',
