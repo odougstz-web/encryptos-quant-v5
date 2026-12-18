@@ -3229,6 +3229,9 @@ async function runCloudAlertCycle() {
   // Missing snapshots never auto-close canonical positions: reconciliation is observe-only.
   let paperLedgerReady = false;
   let paperLedgerReport = null;
+  let canonicalPaperState = null;
+  let recoveryStateDirty = false;
+  let recoveryLogDirty = false;
   let cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
     id: cloudPaperPositionId(symbol, position),
     symbol,
@@ -3242,8 +3245,8 @@ async function runCloudAlertCycle() {
     // Recover Cloud positions committed before a worker restart but not yet mirrored
     // into telegram_cloud_state. The ledger snapshot remains authoritative; no
     // missing or incomplete snapshot is ever converted into an invented closure.
-    const canonicalState = await ledger.read();
-    for (const canonical of Object.values(canonicalState.positions || {})) {
+    canonicalPaperState = await ledger.read();
+    for (const canonical of Object.values(canonicalPaperState.positions || {})) {
       if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
           !['OPEN', 'CLOSING'].includes(String(canonical.status || '').toUpperCase())) continue;
       const symbol = String(canonical.symbol || '').toUpperCase();
@@ -3277,6 +3280,41 @@ async function runCloudAlertCycle() {
   }
 
   const cfg = mergeRuntimeConfig(cloudCfg);
+
+  // A close may have reached the canonical ledger immediately before a worker crash.
+  // Rebuild the history/ML side effects only when that position is absent from the
+  // persisted history. The final snapshot was committed together with the close.
+  for (const canonical of Object.values(canonicalPaperState?.positions || {})) {
+    if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+        String(canonical.status || '').toUpperCase() !== 'CLOSED') continue;
+    const positionId = String(canonical.id || '');
+    if (!positionId || (tgState.history || []).some((record) => String(record.id) === positionId)) continue;
+    const closeRecord = canonical.closeRecord && typeof canonical.closeRecord === 'object'
+      ? canonical.closeRecord : {};
+    const recoveredSnapshot = closeRecord.snapshot || canonical.snapshot;
+    if (!recoveredSnapshot || typeof recoveredSnapshot !== 'object') {
+      log('PAPER-LEDGER-CLOSE-ORPHAN', `${canonical.symbol || positionId}: fechamento canônico sem snapshot; histórico mantido sem PnL/ML fabricado.`);
+      continue;
+    }
+    const symbol = String(canonical.symbol || recoveredSnapshot.symbol || '').toUpperCase();
+    const exit = numScalar(closeRecord.exit, recoveredSnapshot.lastPrice || recoveredSnapshot.entry);
+    if (!symbol || !(exit > 0)) {
+      log('PAPER-LEDGER-CLOSE-ORPHAN', `${positionId}: snapshot de fechamento incompleto; sem reconstrução automática.`);
+      continue;
+    }
+    recordClosedAndLearn(
+      symbol,
+      Object.assign({}, recoveredSnapshot, { id: positionId, symbol, source: 'PAPER_CLOUD' }),
+      exit,
+      String(closeRecord.reason || 'FECHAMENTO RECUPERADO DO LEDGER'),
+      cfg,
+      tgState
+    );
+    recoveryStateDirty = true;
+    recoveryLogDirty = true;
+    log('PAPER-LEDGER-CLOSE-RECOVERY', `${symbol}: histórico/ML recuperados para ${positionId} após reinício.`);
+  }
+
   const configReceivedAt = Date.now();
   const configReceiptStatus = !cloudCfg
     ? 'DEFAULTS_NO_REMOTE_CONFIG'
@@ -3313,12 +3351,13 @@ async function runCloudAlertCycle() {
   const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching);
   const candidates = opportunities.map(row => row.symbol);
 
-  let logDirty = false;
+  let logDirty = recoveryLogDirty;
   for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
     if (appendDecisionToBlackBox(tgState, sk)) logDirty = true;
   }
 
-  let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
+  let stateDirty = recoveryStateDirty;
+  stateDirty = (await processManualCommandIfAny(cfg, stdCoins, tgState)) || stateDirty;
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
 
