@@ -117,7 +117,7 @@ function buildUnifiedAccount(options = {}) {
     for (const [id, record] of closedLedger.entries()) {
       if (positions[id]) { positions[id].status = 'CLOSED'; positions[id].closeRecord = record; }
     }
-    return { revision: 1, migrations: { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } }, positions, daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 3, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 } };
+    return { revision: 1, migrations: { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } }, account: { initialEquityUsd: 10008, equityUsd: 10008, realizedNetUsd: 0 }, positions, daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 3, netUsd: 0, startingEquityUsd: 10008, consecutiveLosses: 0, pauseUntilTs: 0 } };
   }
   const paperLedger = {
     getCachedState: () => buildCanonicalState(),
