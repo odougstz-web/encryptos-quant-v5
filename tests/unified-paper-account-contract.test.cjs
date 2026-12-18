@@ -604,3 +604,30 @@ test('Cloud keeps the last known local Paper book when the browser is offline', 
   assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"));
   assert.ok(!worker.includes('localPaperStateAgeMs'), 'Cloud must not require the browser tab to heartbeat every 90 seconds');
 });
+
+
+test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before opening and closing', () => {
+  const paper = read('js/core/paperbot-telegram-live.js');
+  const terminal = read('js/ui/trade-panel.js');
+  const risk = read('js/strategy/risk-guard.js');
+  const panel = read('js/ui/backtest-telegram-paper.js');
+  const index = read('index.html');
+  const cloud = read('cloud-worker/telegram-top3-notifier.js');
+
+  assert.match(index, /paper-account-ledger\.js[\s\S]*paperbot-telegram-live\.js/,
+    'browser must load the shared ledger before Paper Radar');
+  assert.match(panel, /function getPaperLedger\(\)/);
+  assert.match(panel, /async function reconcilePaperLedger\(force\)/);
+  assert.match(terminal, /await ledger\.reserveOpen\(/);
+  assert.match(terminal, /await ledger\.commitOpen\(/);
+  assert.match(terminal, /source: 'PAPER_TERMINAL'/);
+  assert.match(paper, /await ledger\.reserveOpen\(/);
+  assert.match(paper, /await ledger\.commitOpen\(/);
+  assert.match(paper, /await ledger\.closePosition\(/);
+  assert.match(risk, /async function closePaperPosition\(/);
+  assert.match(risk, /await ledger\.closePosition\(pos\.id, closeRecord\)/);
+  assert.match(cloud, /await getPaperLedger\(\)\.reserveOpen\(/);
+  assert.match(cloud, /await getPaperLedger\(\)\.commitOpen\(/);
+  assert.match(cloud, /await getPaperLedger\(\)\.closePosition\(/);
+  assert.match(cloud, /mode: 'SHADOW_ONLY'/);
+});
