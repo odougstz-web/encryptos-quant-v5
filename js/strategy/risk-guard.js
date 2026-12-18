@@ -534,7 +534,8 @@
 
     async function closePaperPosition(pos, exitPrice, reason) {
       const idx = __eqDeps.state.openPositions.findIndex((p) => p.id === pos.id);
-      if (idx === -1) return null;
+      if (idx === -1 || pos.closeInProgress) return null;
+      pos.closeInProgress = true;
       const entry = finitePaper([pos.entry, pos.entryPrice]);
       const exit = Number(exitPrice);
       const remQty = finitePaper([pos.remQty, pos.qtyOpen, pos.remainingQty], 0);
@@ -542,6 +543,7 @@
       const realizedUsd = finitePaper([pos.realizedUsd, pos.realizedPnlUsd], 0);
       if (entry === null || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(exit) || exit <= 0 ||
           initialQty === null || initialQty <= 0 || remQty < 0 || initialQty < remQty) {
+        pos.closeInProgress = false;
         (0, __eqDeps.showToast)('⚠️ Posição com preço/quantidade incompletos. Mantida aberta para evitar PnL falso.', 'warn');
         return null;
       }
@@ -611,6 +613,7 @@
       const ledgerApi = root.EncryptosBacktestTelegramPaper;
       const ledger = ledgerApi && typeof ledgerApi.getPaperLedger === 'function' ? ledgerApi.getPaperLedger() : null;
       if (!ledger) {
+        pos.closeInProgress = false;
         pos.closeSyncPending = true;
         (0, __eqDeps.showToast)('⚠️ Ledger Paper indisponível. Posição permanece aberta até confirmar fechamento.', 'warn');
         return null;
@@ -619,12 +622,14 @@
         await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_TERMINAL' })], 'PAPER_TERMINAL_PRECLOSE');
         const canonicalClose = await ledger.closePosition(pos.id, closeRecord);
         if (!canonicalClose.ok) {
+          pos.closeInProgress = false;
           pos.closeSyncPending = true;
           (0, __eqDeps.showToast)('⚠️ Fechamento canônico pendente: ' + (canonicalClose.reason || 'ledger'), 'warn');
           return null;
         }
         pos.closeSyncPending = false;
       } catch (ledgerError) {
+        pos.closeInProgress = false;
         pos.closeSyncPending = true;
         (0, __eqDeps.showToast)('⚠️ Fechamento não confirmado no ledger: ' + (ledgerError?.message || ledgerError), 'warn');
         return null;
