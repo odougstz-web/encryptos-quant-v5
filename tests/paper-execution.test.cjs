@@ -201,7 +201,8 @@ test('dry run evaluates both scanners against the same feed with Firebase and Te
   };
   const coins = {
     TESTUSDT: { ...base, __panelRank: 90, 'trades_minute:1m': 600 },
-    GOODUSDT: { ...base, __panelRank: 20, 'trades_minute:1m': 800 }
+    GOODUSDT: { ...base, __panelRank: 20, 'trades_minute:1m': 800 },
+    VVVUSDT: { ...base, __panelRank: 21, 'trades_minute:1m': 800 }
   };
 
   const writes = {};
@@ -215,7 +216,9 @@ test('dry run evaluates both scanners against the same feed with Firebase and Te
     Date.now() - (360-i)*60000, 1, 1.02, 0.99, 1.01, 5000, 0, 5050, 800, 3000, 3030
   ]);
   t.mock.method(global, 'fetch', async (url, options = {}) => {
-    const key = new URL(url).pathname.split('/').pop().replace('.json', '');
+    const requestUrl = new URL(url);
+    const key = requestUrl.pathname.split('/').pop().replace('.json', '');
+    if (key === 'klines' && requestUrl.searchParams.get('symbol') === 'VVVUSDT') return Response.json([]);
     if (options.body) writes[key] = JSON.parse(options.body);
     return Response.json(key === 'klines' ? candles : mock[key] || writes[key] || null);
   });
@@ -224,7 +227,11 @@ test('dry run evaluates both scanners against the same feed with Firebase and Te
   assert.ok(result.candidatesCount > 0);
   assert.equal(result.signalsSent, 0);
   assert.ok(writes.desk_live_radar.scannedQueue.length > 0);
-  const row = writes.desk_live_radar.scannedQueue[0];
+  const radar = writes.desk_live_radar;
+  assert.equal(radar.scanCoverage.bySymbol.VVVUSDT?.status, 'SKIPPED');
+  assert.equal(radar.scanCoverage.bySymbol.VVVUSDT?.reason, 'sem_candles_suficientes');
+  assert.match(require('../js/core/engine-control-config').workerVerdict(radar, 'VVVUSDT', radar.ts), /Pulada · Candles insuficientes/);
+  const row = radar.scannedQueue.find(candidate => candidate.symbol === 'GOODUSDT');
   assert.ok(row.discoverySources.includes('SUPER_PANEL'));
   assert.ok(row.discoverySources.includes('CLOUD'));
   assert.ok(row.plan.sizingSnapshot.plannedQty > 0);

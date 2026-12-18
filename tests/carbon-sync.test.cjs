@@ -137,3 +137,16 @@ test('manual audit rejects missing prices and awaits exactly one Paper decision'
   assert.equal(notices[1][1],'warn');
   assert.equal(btn.disabled,false);
 });
+
+test('Cloud card distinguishes missing snapshot, not queued, skipped, and audited with sparse Firebase arrays', () => {
+  const radar = { ts: 100, scanCoverage: { schemaVersion: 1, snapshotCount: 3, bySymbol: {
+    VVVUSDT: { status: 'NOT_QUEUED', reason: 'fora_da_fila_de_processamento_14(rank_88)' },
+    RIVERUSDT: { status: 'SKIPPED', tf: '5m', side: 'LONG', reason: 'sem_candles_suficientes' }
+  } } };
+  assert.match(control.workerVerdict(radar, 'VVVUSDT', 110), /Não entrou na fila.*14 vagas/);
+  assert.match(control.workerVerdict(radar, 'RIVERUSDT', 110), /5m.*Pulada.*Candles insuficientes/);
+  assert.match(control.workerVerdict(radar, 'EDENUSDT', 110), /fora do snapshot/);
+  radar.scannedQueue = [{ symbol: 'VVVUSDT', tf: '1m', side: 'LONG', verdict: 'VETOED', vetoReason: 'fase_F2_abaixo_minimo_F3' }];
+  assert.match(control.workerVerdict(radar, 'VVVUSDT', 110), /1m.*Vetada.*fase_F2/);
+  assert.match(control.workerVerdict(radar, 'VVVUSDT', 130000), /sem análise recente/);
+});
