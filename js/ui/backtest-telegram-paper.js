@@ -253,8 +253,14 @@
     return Object.entries(watching).map(function (pair) {
       const symbol = String(pair[0] || '').toUpperCase();
       const position = pair[1] || {};
-      const openedSec = Number(position.openedSec) || 0;
-      const id = String(position.id || ('TG_' + symbol + '_' + openedSec));
+      const openedAt = Number(position.openedAt);
+      const openedSec = Number(position.openedSec) || (Number.isFinite(openedAt) && openedAt > 0 ? Math.floor(openedAt / 1000) : 0);
+      const api = root.EncryptosPaperAccountLedger;
+      const legacyKey = String(position.signalId || [symbol, position.side, position.entry, position.stop].join(':'));
+      const fallbackId = openedSec > 0
+        ? ('TG_' + symbol + '_' + openedSec)
+        : ('TG_LEGACY_' + (api && api.stableHash ? api.stableHash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48)));
+      const id = String(position.id || fallbackId);
       return Object.assign({}, position, { id: id, symbol: symbol, source: 'PAPER_CLOUD' });
     });
   }
