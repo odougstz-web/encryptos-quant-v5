@@ -112,6 +112,51 @@
     };
   }
 
+  function buildShadowComparison(input = {}) {
+    const normalizeDecision = (engine, raw) => {
+      const row = raw && typeof raw === 'object' ? raw : {};
+      let verdict = String(row.verdict || '').toUpperCase();
+      if (!verdict) {
+        if (row.approved === true || row.qualified === true || row.readyToEnter === true) verdict = 'APPROVED';
+        else if (row.approved === false || row.qualified === false || row.readyToEnter === false) verdict = 'VETOED';
+        else verdict = 'NOT_EVALUATED';
+      }
+      return {
+        engine,
+        verdict,
+        strategyKey: String(row.strategyKey || row.strategy || ''),
+        side: row.side ? cleanSide(row.side) : null,
+        score: nullableFinite(row.score),
+        reason: String(row.reason || row.veto || '').slice(0, 240)
+      };
+    };
+    const decisions = [
+      normalizeDecision('PAPER_LEGACY', input.paperLegacy),
+      normalizeDecision('CURRENT_ENGINE', input.currentEngine),
+      normalizeDecision('CANONICAL_PAPER', input.canonicalPaper)
+    ];
+    const evaluated = decisions.filter((item) => item.verdict !== 'NOT_EVALUATED');
+    const dimensions = ['verdict', 'strategyKey', 'side'];
+    const divergences = [];
+    for (const dimension of dimensions) {
+      const values = new Set(evaluated.map((item) => item[dimension]).filter((value) => value !== null && value !== ''));
+      if (values.size > 1) divergences.push(dimension);
+    }
+    return {
+      comparisonId: String(input.comparisonId || ('SHADOW_' + stableHash([
+        input.symbol, input.side, input.timestamp || Date.now()
+      ].join(':')))),
+      mode: 'SHADOW_ONLY',
+      timestamp: finite(input.timestamp, Date.now()),
+      symbol: cleanSymbol(input.symbol),
+      side: cleanSide(input.side),
+      decisions,
+      evaluatedEngines: evaluated.length,
+      agreed: evaluated.length >= 2 && divergences.length === 0,
+      divergences
+    };
+  }
+
   function reconcileBooks(state, books, now = Date.now()) {
     const canonical = Object.values(state.positions).filter(isOpenPosition);
     const observed = [];
@@ -550,6 +595,7 @@
     isOpenPosition,
     summarizePosition,
     reconcileBooks,
+    buildShadowComparison,
     createFirebaseLedger
   };
 });
