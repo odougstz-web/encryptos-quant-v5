@@ -477,12 +477,31 @@
     return text || 'Motivo não publicado';
   }
 
+  function isWorkerScanFresh(radar, now) {
+    const ts = Number(radar?.ts);
+    const age = now - ts;
+    return ts > 0 && age >= 0 && age <= 120000 &&
+      (Array.isArray(radar?.scannedQueue) || radar?.scanCoverage?.schemaVersion === 1);
+  }
+
+  function currentWorkerRows(radar, now = Date.now()) {
+    return isWorkerScanFresh(radar, now) && Array.isArray(radar.scannedQueue) ? radar.scannedQueue : [];
+  }
+
+  function executionGateForWorkerRow(radar, row) {
+    const comparisons = radar?.paperShadow?.rows;
+    const match = row?.signalId && Array.isArray(comparisons) &&
+      comparisons.find(item => item?.comparisonId === row.signalId && item.symbol === row.symbol &&
+        (!item.side || item.side === row.side));
+    return Array.isArray(match?.decisions)
+      ? match.decisions.find(d => d?.engine === 'CANONICAL_EXECUTION_GATE') : null;
+  }
+
   // Only show the worker's current scan. A qualified signal is not a filled position.
   function workerVerdict(radar, symbol, now = Date.now()) {
-    const age = now - Number(radar?.ts);
     const hasCoverage = radar?.scanCoverage?.schemaVersion === 1;
-    if (!(age >= 0 && age <= 120000) || (!Array.isArray(radar?.scannedQueue) && !hasCoverage)) return 'Cloud · sem análise recente';
-    const row = (Array.isArray(radar.scannedQueue) ? radar.scannedQueue : []).find(item => item?.symbol === symbol);
+    if (!isWorkerScanFresh(radar, now)) return 'Cloud · sem análise recente';
+    const row = currentWorkerRows(radar, now).find(item => item?.symbol === symbol);
     if (!row) {
       if (!hasCoverage) return 'Cloud · fora do último lote analisado';
       const trace = radar.scanCoverage.bySymbol?.[symbol];
@@ -501,11 +520,7 @@
       return prefix + ' · Vetada · ' + detail;
     }
     if (row.verdict === 'APPROVED') {
-      const comparisons = radar.paperShadow?.rows;
-      const match = row.signalId && Array.isArray(comparisons) &&
-        comparisons.find(item => item?.comparisonId === row.signalId && item.symbol === symbol);
-      const gate = Array.isArray(match?.decisions) &&
-        match.decisions.find(d => d?.engine === 'CANONICAL_EXECUTION_GATE');
+      const gate = executionGateForWorkerRow(radar, row);
       if (gate?.verdict === 'SKIPPED') {
         return prefix + ' · Execução recusada · ' + (gate.reason || 'Sem detalhe para ' + row.signalId);
       }
@@ -515,6 +530,50 @@
       return prefix + ' · Sinal aprovado · confira a execução no Ledger';
     }
     return prefix + ' · ' + (reason || 'Sem decisão');
+  }
+
+  // Chart audit must not attribute a different side, timeframe or prior signal
+  // to the selected candle. The feed describes a cycle, not a candle ID.
+  function workerChartAudit(radar, { symbol, tf, side } = {}, now = Date.now()) {
+    const noExecution = { execution: null };
+    if (!isWorkerScanFresh(radar, now)) return { analysis: 'Cloud · sem parecer recente', ...noExecution };
+    const wantedTf = String(tf || '').toLowerCase();
+    const wantedSide = String(side || '').toUpperCase();
+    const symbolRows = currentWorkerRows(radar, now).filter(item => item?.symbol === symbol);
+    const matchesContext = item => String(item?.tf || '').toLowerCase() === wantedTf &&
+      String(item?.side || '').toUpperCase() === wantedSide;
+    const row = wantedTf && wantedSide ? symbolRows.find(matchesContext) : null;
+    if (!row) {
+      const trace = radar.scanCoverage?.schemaVersion === 1 ? radar.scanCoverage.bySymbol?.[symbol] : null;
+      const traceMatches = trace && (!trace.tf || String(trace.tf).toLowerCase() === wantedTf) &&
+        (!trace.side || String(trace.side).toUpperCase() === wantedSide);
+      const label = [wantedTf, wantedSide].filter(Boolean).join(' · ');
+      if (traceMatches) {
+        return { analysis: workerVerdict({ ...radar, scannedQueue: [] }, symbol, now), ...noExecution };
+      }
+      if (symbolRows.length || trace) {
+        return { analysis: 'Cloud · sem parecer para ' + label + ' neste ciclo', ...noExecution };
+      }
+      return { analysis: radar.scanCoverage?.schemaVersion === 1
+        ? workerVerdict(radar, symbol, now)
+        : 'Cloud · sem parecer para ' + label + ' no último ciclo; motivo não publicado', ...noExecution };
+    }
+
+    if (row.verdict !== 'APPROVED') {
+      return { analysis: workerVerdict({ ...radar, scannedQueue: [row] }, symbol, now), ...noExecution };
+    }
+    const gate = executionGateForWorkerRow(radar, row);
+    const analysis = ['Cloud', row.tf, row.side, 'Análise aprovada no ciclo'].join(' · ');
+    if (gate?.verdict === 'SKIPPED' || gate?.verdict === 'VETOED') {
+      return { analysis, execution: 'Ledger · Execução recusada · ' + (gate.reason || 'Motivo não publicado') };
+    }
+    if (gate?.verdict === 'APPROVED' && gate.reason === 'reserva_atomica_confirmada') {
+      return { analysis, execution: 'Ledger · Abertura confirmada neste ciclo' };
+    }
+    if (gate?.verdict === 'OPENED' && gate.reason === 'posição_canonica_existente') {
+      return { analysis, execution: 'Ledger · Posição existente recuperada; não foi nova abertura' };
+    }
+    return { analysis, execution: 'Ledger · Sem confirmação de abertura para este sinal' };
   }
 
   function writeOperationalLocal(value) {
@@ -690,7 +749,7 @@
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,
     createDecisionEvent: createDecisionEvent,
-    paperStatus, workerVerdict, resolveOperationalState,
+    paperStatus, workerVerdict, workerChartAudit, currentWorkerRows, resolveOperationalState,
     getConfig: getConfig,
     getOperationalState: function () { return operationalState ? copy(operationalState) : null; },
     setConfig: setConfig,
