@@ -617,7 +617,11 @@ test('Cloud, Radar and Terminal share one canonical position book without a brow
   const account = read('js/strategy/risk-guard.js');
   const panel = read('js/ui/backtest-telegram-paper.js');
   const ledger = read('js/core/paper-account-ledger.js');
+  const indexApp = read('js/ui/index-app.js');
 
+  assert.ok(indexApp.includes('window.__EQ_TERMINAL_STATE__ = state'), 'Terminal exposes its existing state for the one-time browser migration');
+  assert.ok(panel.includes('root.__EQ_TERMINAL_STATE__'), 'the one-time browser migration reads the actual Terminal state');
+  assert.ok(account.includes('if (canonicalLedgerReady) {'), 'migrated closed history is sourced only from canonical CLOSED positions');
   assert.ok(panel.includes("bootstrapLegacyBook('browser_v1'"), 'browser legacy records are migrated once');
   assert.ok(panel.includes("bootstrapLegacyBook('cloud_v1'"), 'Cloud legacy records are migrated once');
   assert.ok(panel.includes('ledger.getCachedState'), 'Cloud UI reads canonical cached positions');
