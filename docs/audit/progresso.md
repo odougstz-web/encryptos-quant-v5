@@ -63,3 +63,7 @@ O turno 50303206558 de 18/12 começou às 13h16 UTC com 6816190. O merge b378501
 - Os pré-sinais locais ficam separados do parecer do último lote Cloud por símbolo, com período e lado. Recusa de reserva exige correlação por signalId no mesmo lote. O relatório não deduz uma abertura a partir do score.
 - Removidos o valor substituto de preço 1 e a gravação paralela de ordem pendente na simulação manual do modal. Aguardar o executor e apresentar o motivo retornado. Eixo do gráfico do Desk usa a precisão do formatador.
 - 309 testes Node, Chromium isolado com fixtures de 390 e 1440 px e consulta somente leitura do saldo na versão 5.1.0. Sem mudança de estratégia. Para rollback reverter a PR do frontend.
+
+### Verificação de produção em 18/12/2026
+
+O turno 50346971583 iniciou às 17h14 UTC em b378501. Worker 5.4.0 com revisão correspondente, paused=false, migrações prontas e resumo do Ledger. O updatedAt de telegram_cloud_state avançou repetidamente (17h15m18s, 17h15m48s e 17h17m28s UTC). O coletor passou de HYDRATING_PANEL para ONLINE_PASSTHROUGH no Top 35 às 17h17 UTC. Chromium em 390 px, somente leitura do Desk publicado, registrou Paper ativo, ciclo 6, resumo do Ledger 1788 e os cinco indicadores financeiros preenchidos. Isso valida a versão publicada da PR 110 durante a observação. A PR de interface adiciona o rótulo de inicialização enquanto o coletor prepara o painel. Não foram disparadas ordens nem testado envio ao Telegram.

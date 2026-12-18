@@ -1601,8 +1601,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     const stateFresh=fresh(S.botSt?.updatedAt);
     line.textContent=!live?'Worker sem atualização':('Worker '+(radar.version||'sem versão')+' · '+age(radar.ts)+(old?' · versão anterior':'')+(stateFresh?'':' · gravação atrasada'));
     line.dataset.warn=String(!live||old||!stateFresh);
+    const collector=S.collectorHeartbeat;
+    const starting=collector?.status==='HYDRATING_PANEL';
+    const collecting=collector?.status==='ONLINE_PASSTHROUGH' && fresh(collector.ts);
+    const collectorLabel=starting?'Inicializando · '+age(collector.startedAt):
+      collector?.status==='WAITING_DATA'?'Aguardando dados':age(collector?.ts);
     const checks=[
-      ['Coletor',age(S.collectorHeartbeat?.ts),fresh(S.collectorHeartbeat?.ts)],
+      ['Coletor',collectorLabel,collecting],
       ['Worker',live?'Ciclo '+(radar.cycle??'—'):'Sem sinal recente',live],
       ['Estado Telegram',age(S.botSt?.updatedAt),stateFresh],
       ['Ledger',confirmedBook()?'Resumo recebido':S.legacyAccount&&old?'Saldo direto':old?'Sem resumo nesta versão':'Indisponível',!!confirmedBook()]
@@ -2259,7 +2264,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     renderConfigConsumerReceipt('telegramCloud',acks.telegramCloud,revision,120000);
     renderConfigConsumerReceipt('paperBot',acks.paperBot,revision,90000);
     setConfigSyncCard('autoLoop','INDEPENDENTE','Mantém configuração local própria; não consome telegram_cloud_config.','neutral');
-    var collector=S.collectorHeartbeat||{},collectorTs=Number(collector.ts||collector.updatedAt)||0;
+    var collector=S.collectorHeartbeat||{},collectorTs=Number(collector.ts||collector.updatedAt||collector.startedAt)||0;
     setConfigSyncCard('collector','CONFIG PRÓPRIA',
       'Parâmetros de worker/ambiente · heartbeat '+(collectorTs?configSyncAge(collectorTs):'indisponível')+' · fora de telegram_cloud_config',
       collectorTs&&Date.now()-collectorTs<=120000?'neutral':'warn');
