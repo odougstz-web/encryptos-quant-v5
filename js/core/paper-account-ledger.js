@@ -291,8 +291,12 @@
                 existing.lastSeenAt = timestamp;
                 existing.entry = p.entry ?? existing.entry;
                 existing.stop = p.stop ?? existing.stop;
+                existing.qty = p.qty ?? existing.qty;
                 existing.remainingQty = p.remainingQty ?? existing.remainingQty;
+                existing.remainingFraction = p.remainingFraction;
                 existing.marginUsd = p.marginUsd ?? existing.marginUsd;
+                existing.notionalUsd = p.notionalUsd ?? existing.notionalUsd;
+                existing.leverage = p.leverage ?? existing.leverage;
                 updated++;
               }
             }
@@ -482,6 +486,7 @@
         Object.assign(existing, {
           entry: incoming.entry ?? existing.entry,
           stop: incoming.stop ?? existing.stop,
+          qty: incoming.qty ?? existing.qty,
           qty: incoming.qty ?? existing.qty,
           remainingQty: incoming.remainingQty ?? existing.remainingQty,
           marginUsd: incoming.marginUsd ?? existing.marginUsd,
