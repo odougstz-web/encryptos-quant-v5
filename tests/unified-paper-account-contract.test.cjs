@@ -625,6 +625,8 @@ test('Cloud, Radar and Terminal share one canonical position book without a brow
   assert.ok(panel.includes("bootstrapLegacyBook('browser_v1'"), 'browser legacy records are migrated once');
   assert.ok(panel.includes("bootstrapLegacyBook('cloud_v1'"), 'Cloud legacy records are migrated once');
   assert.ok(panel.includes('ledger.getCachedState'), 'Cloud UI reads canonical cached positions');
+  assert.ok(panel.includes('radar.getState()'), 'reconciliation compares the actual Radar execution cache');
+  assert.ok(panel.includes('root.__EQ_TERMINAL_STATE__'), 'reconciliation compares the actual Terminal execution cache');
   assert.ok(!panel.includes("fbReq('paperbot_local_open_state', 'PUT'"), 'browser no longer publishes a second open-position book');
   assert.ok(!worker.includes("fbReq('paperbot_local_open_state', 'GET')"), 'Cloud no longer depends on a browser-maintained book');
   assert.ok(worker.includes('paperMigrationsReady'), 'Cloud blocks new entries until one-time browser migration is complete');
