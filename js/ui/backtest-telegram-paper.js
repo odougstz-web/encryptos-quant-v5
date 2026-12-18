@@ -1,6 +1,6 @@
 /**
  * ENCRYPTOS QUANT v5 — PAPER BOT & BOT TELEGRAM 24/7 (ESCADA 0-4) + MODAL FORENSE DE ENTRADAS REAIS
- * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.1)
+ * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.2)
  * Carregado em:    index.html (#view-risk)
  * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.1') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.2') {
     return;
   }
 
-  var VERSION = '2.6.1';
+  var VERSION = '2.6.2';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
@@ -224,6 +224,28 @@
     var sbUrl = String(sb.url || DEFAULT_SB_URL).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/i, '') || DEFAULT_SB_URL;
     var sbKey = String(sb.key || '').trim().replace(/^["']+|["']+$/g, '');
     return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
+  }
+
+  // Read-only ledger client factory. No Firebase write occurs until a mutating API is called.
+  var paperLedgerClient = null;
+  var paperLedgerClientKey = '';
+
+  function getPaperLedger() {
+    var api = root.EncryptosPaperAccountLedger;
+    if (!api || typeof api.createFirebaseLedger !== 'function') return null;
+    var conn = getConn();
+    var key = conn.fbUrl + '|' + conn.fbSec;
+    if (!paperLedgerClient || paperLedgerClientKey !== key) {
+      paperLedgerClient = api.createFirebaseLedger({
+        dbUrl: conn.fbUrl,
+        authSecret: conn.fbSec,
+        fetchImpl: root.fetch ? root.fetch.bind(root) : fetch.bind(globalThis),
+        reservationTtlMs: 90000,
+        maxAttempts: 10
+      });
+      paperLedgerClientKey = key;
+    }
+    return paperLedgerClient;
   }
 
   // Every dashboard read/write is bounded so one stalled Firebase request cannot freeze
@@ -2294,6 +2316,7 @@
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
+    getPaperLedger: getPaperLedger,
     getPaperDay: function () { return STATE.cloudState.paperDay; },
     getRealizedPaperUsd: function () { return STATE.cloudState.realizedPaperUsd || 0; },
     getCloudSyncStatus: function () {

@@ -1,0 +1,660 @@
+(function (root, factory) {
+  'use strict';
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.EncryptosPaperAccountLedger = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const SCHEMA_VERSION = 1;
+  const DEFAULT_PATH = 'encryptos_v5/paper_execution_ledger';
+  const ACTIVE_POSITION_STATES = new Set(['OPEN', 'CLOSING']);
+  const ACTIVE_RESERVATION_STATES = new Set(['RESERVED']);
+  const MAX_EVENTS = 500;
+  const MAX_SHADOW_ROWS = 500;
+
+  function cleanSymbol(value) {
+    const symbol = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return /^[A-Z0-9]{4,22}$/.test(symbol) ? symbol : '';
+  }
+
+  function cleanSide(value) {
+    const side = String(value || 'LONG').toUpperCase();
+    return side === 'SHORT' || side === 'SELL' ? 'SHORT' : 'LONG';
+  }
+
+  function finite(value, fallback = 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+
+  function nullableFinite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function clone(value) {
+    if (value === undefined) return null;
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function stableHash(value) {
+    const input = String(value);
+    let a = 0x811c9dc5;
+    let b = 0x9e3779b9;
+    for (let i = 0; i < input.length; i++) {
+      const code = input.charCodeAt(i);
+      a = Math.imul(a ^ code, 0x01000193) >>> 0;
+      b = Math.imul(b ^ (code + i), 0x85ebca6b) >>> 0;
+    }
+    return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+  }
+
+  function snapshotFingerprint(snapshot) {
+    const value = snapshot && typeof snapshot === 'object' ? Object.assign({}, snapshot) : {};
+    // Market marks and wall-clock stamps can change every poll; they are not
+    // management-state changes and must not force a full RTDB ledger rewrite.
+    for (const key of [
+      'lastPrice', 'markPrice', 'currentPrice', 'price', 'updatedAt', 'updatedAtMs',
+      'lastUpdatedAt', 'lastUpdatedAtMs', 'ts', 'timestamp', 'lastSeenAt',
+      'ledgerSyncPending', 'closeInProgress'
+    ]) delete value[key];
+    return JSON.stringify(value);
+  }
+
+  function normalizeState(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      revision: Math.max(0, Math.floor(finite(source.revision, 0))),
+      updatedAt: Math.max(0, finite(source.updatedAt, 0)),
+      reservations: source.reservations && typeof source.reservations === 'object' ? source.reservations : {},
+      positions: source.positions && typeof source.positions === 'object' ? source.positions : {},
+      events: Array.isArray(source.events) ? source.events.slice(-MAX_EVENTS) : [],
+      shadowComparisons: Array.isArray(source.shadowComparisons) ? source.shadowComparisons.slice(-MAX_SHADOW_ROWS) : [],
+      reconciliation: source.reconciliation && typeof source.reconciliation === 'object' ? source.reconciliation : null
+    };
+  }
+
+  function isOpenPosition(position) {
+    return Boolean(position && ACTIVE_POSITION_STATES.has(String(position.status || '').toUpperCase()));
+  }
+
+  function isActiveReservation(reservation, now) {
+    return Boolean(reservation &&
+      ACTIVE_RESERVATION_STATES.has(String(reservation.status || '').toUpperCase()) &&
+      finite(reservation.expiresAt, 0) > now);
+  }
+
+  function pushEvent(state, type, payload, now) {
+    state.events.push(Object.assign({
+      eventId: 'PLE_' + now + '_' + state.events.length,
+      type,
+      at: now
+    }, payload || {}));
+    if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS);
+  }
+
+  function activeExposure(state, now) {
+    const positions = Object.values(state.positions).filter(isOpenPosition);
+    const reservations = Object.values(state.reservations).filter((item) => isActiveReservation(item, now));
+    return { positions, reservations, total: positions.length + reservations.length };
+  }
+
+  function summarizePosition(position) {
+    const p = position && typeof position === 'object' ? position : {};
+    const sizing = p.sizingSnapshot && typeof p.sizingSnapshot === 'object' ? p.sizingSnapshot : {};
+    const qty = nullableFinite(p.qtyInitial ?? p.initialQty ?? p.quantity ?? sizing.plannedQty);
+    const explicitFraction = nullableFinite(p.remWeight ?? p.remainingFraction);
+    const rawRemainingQty = nullableFinite(p.qtyOpen ?? p.remQty ?? p.remainingQty);
+    const remainingQty = rawRemainingQty !== null
+      ? rawRemainingQty
+      : (qty !== null ? qty * (explicitFraction === null ? 1 : Math.max(0, Math.min(1, explicitFraction))) : null);
+    const derivedFraction = qty > 0 && remainingQty !== null
+      ? Math.max(0, Math.min(1, remainingQty / qty))
+      : 1;
+    return {
+      id: String(p.id || p.uid || ''),
+      symbol: cleanSymbol(p.symbol),
+      side: cleanSide(p.side),
+      source: String(p.source || p.ledger || p.owner || 'UNKNOWN'),
+      status: String(p.status || 'OPEN').toUpperCase(),
+      entry: nullableFinite(p.entry ?? p.entryPrice),
+      stop: nullableFinite(p.stop ?? p.activeStop),
+      qty,
+      remainingQty,
+      marginUsd: nullableFinite(p.marginUsd ?? p.margin ?? sizing.plannedMarginUsd),
+      notionalUsd: nullableFinite(p.notionalInitial ?? p.notional ?? sizing.plannedNotionalUsd),
+      leverage: nullableFinite(p.leverage ?? sizing.sizingLeverage ?? sizing.leverage),
+      remainingFraction: explicitFraction === null ? derivedFraction : Math.max(0, Math.min(1, explicitFraction)),
+      openedAt: finite(p.openedAt ?? p.openedSec, null),
+      signalId: p.signalId ? String(p.signalId) : null,
+      snapshot: clone(p)
+    };
+  }
+
+  function buildShadowComparison(input = {}) {
+    const normalizeDecision = (engine, raw) => {
+      const row = raw && typeof raw === 'object' ? raw : {};
+      let verdict = String(row.verdict || '').toUpperCase();
+      if (!verdict) {
+        if (row.approved === true || row.qualified === true || row.readyToEnter === true) verdict = 'APPROVED';
+        else if (row.approved === false || row.qualified === false || row.readyToEnter === false) verdict = 'VETOED';
+        else verdict = 'NOT_EVALUATED';
+      }
+      return {
+        engine,
+        verdict,
+        strategyKey: String(row.strategyKey || row.strategy || ''),
+        side: row.side ? cleanSide(row.side) : null,
+        score: nullableFinite(row.score),
+        reason: String(row.reason || row.veto || '').slice(0, 240)
+      };
+    };
+    const decisions = [
+      normalizeDecision('SUPER_PANEL_REFERENCE', input.superPanelReference),
+      normalizeDecision('CURRENT_CLOUD_AUDIT', input.currentCloudAudit),
+      normalizeDecision('CANONICAL_EXECUTION_GATE', input.canonicalExecutionGate)
+    ];
+    const evaluated = decisions.filter((item) => item.verdict !== 'NOT_EVALUATED');
+    const dimensions = ['verdict', 'strategyKey', 'side'];
+    const divergences = [];
+    for (const dimension of dimensions) {
+      const values = new Set(evaluated.map((item) => item[dimension]).filter((value) => value !== null && value !== ''));
+      if (values.size > 1) divergences.push(dimension);
+    }
+    return {
+      comparisonId: String(input.comparisonId || ('SHADOW_' + stableHash([
+        input.symbol, input.side, input.timestamp || Date.now()
+      ].join(':')))),
+      mode: 'SHADOW_ONLY',
+      timestamp: finite(input.timestamp, Date.now()),
+      symbol: cleanSymbol(input.symbol),
+      side: cleanSide(input.side),
+      decisions,
+      evaluatedEngines: evaluated.length,
+      agreed: evaluated.length >= 2 && divergences.length === 0,
+      divergences
+    };
+  }
+
+  function reconcileBooks(state, books, now = Date.now()) {
+    const canonical = Object.values(state.positions).filter(isOpenPosition);
+    const observed = [];
+    for (const [bookName, rows] of Object.entries(books || {})) {
+      for (const item of Array.isArray(rows) ? rows : []) {
+        const normalized = summarizePosition(item);
+        if (normalized.id && normalized.symbol) observed.push(Object.assign({ book: bookName }, normalized));
+      }
+    }
+    const canonicalById = new Map(canonical.map((item) => [String(item.id), item]));
+    const observedById = new Map(observed.map((item) => [String(item.id), item]));
+    const discrepancies = [];
+    let consistent = 0;
+    for (const item of canonical) {
+      const local = observedById.get(String(item.id));
+      if (!local) {
+        discrepancies.push({ type: 'CANONICAL_ONLY', id: item.id, symbol: item.symbol, source: item.source });
+      } else {
+        const canonicalSide = cleanSide(item.side);
+        if (cleanSymbol(item.symbol) !== cleanSymbol(local.symbol) || canonicalSide !== cleanSide(local.side)) {
+          discrepancies.push({ type: 'FIELD_MISMATCH', id: item.id, symbol: item.symbol, observedSymbol: local.symbol });
+        } else consistent++;
+      }
+    }
+    for (const item of observed) {
+      if (!canonicalById.has(String(item.id))) {
+        discrepancies.push({ type: 'BOOK_ONLY', id: item.id, symbol: item.symbol, source: item.source, book: item.book });
+      }
+    }
+    const staleReservations = Object.values(state.reservations)
+      .filter((item) => ACTIVE_RESERVATION_STATES.has(String(item.status || '').toUpperCase()) && finite(item.expiresAt, 0) <= now)
+      .map((item) => ({ reservationId: item.reservationId, symbol: item.symbol, type: 'EXPIRED_RESERVATION' }));
+    discrepancies.push(...staleReservations);
+    return {
+      mode: 'OBSERVE_ONLY',
+      checkedAt: now,
+      canonicalOpenCount: canonical.length,
+      observedOpenCount: observed.length,
+      consistentCount: consistent,
+      discrepancyCount: discrepancies.length,
+      discrepancies: discrepancies.slice(0, 200)
+    };
+  }
+
+  function createFirebaseLedger(options = {}) {
+    const dbUrl = String(options.dbUrl || '').trim().replace(/\/+$/, '');
+    const path = String(options.path || DEFAULT_PATH).replace(/^\/+|\/+$/g, '');
+    const authSecret = String(options.authSecret || '').trim();
+    const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+    const now = typeof options.now === 'function' ? options.now : Date.now;
+    const maxAttempts = Math.max(1, Math.min(20, Math.floor(finite(options.maxAttempts, 8))));
+    const reservationTtlMs = Math.max(10000, Math.min(10 * 60 * 1000, finite(options.reservationTtlMs, 90000)));
+    const requestTimeoutMs = Math.max(1000, Math.min(60000, finite(options.requestTimeoutMs, 12000)));
+
+    function requestSignal() {
+      try {
+        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+          return AbortSignal.timeout(requestTimeoutMs);
+        }
+      } catch (_) {}
+      return undefined;
+    }
+
+    function assertReady() {
+      if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(dbUrl)) {
+        throw new Error('Firebase URL ausente ou inválida; reserva Paper bloqueada.');
+      }
+      if (typeof fetchImpl !== 'function') throw new Error('Fetch indisponível; reserva Paper bloqueada.');
+      if (!path || path.includes('..')) throw new Error('Caminho do ledger inválido.');
+    }
+
+    function makeUrl() {
+      const auth = authSecret ? '?auth=' + encodeURIComponent(authSecret) : '';
+      return dbUrl + '/' + path + '.json' + auth;
+    }
+
+    async function requestSnapshot() {
+      const response = await fetchImpl(makeUrl(), {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json', 'X-Firebase-ETag': 'true' },
+        signal: requestSignal()
+      });
+      if (!response.ok) throw new Error('Firebase ledger GET HTTP ' + response.status);
+      const etag = response.headers && (response.headers.get('ETag') || response.headers.get('etag'));
+      if (!etag) throw new Error('Firebase não retornou ETag; reserva atômica indisponível.');
+      return { state: normalizeState(await response.json()), etag };
+    }
+
+    async function transact(mutator) {
+      assertReady();
+      let lastConflict = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const snapshot = await requestSnapshot();
+        const state = snapshot.state;
+        const result = mutator(state);
+        if (result && result.write === false) return result.value;
+        state.revision += 1;
+        state.updatedAt = now();
+        const response = await fetchImpl(makeUrl(), {
+          method: 'PUT',
+          cache: 'no-store',
+          signal: requestSignal(),
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'If-Match': snapshot.etag
+          },
+          body: JSON.stringify(state)
+        });
+        if (response.status === 412) {
+          lastConflict = new Error('Firebase ledger ETag conflict');
+          continue;
+        }
+        if (!response.ok) throw new Error('Firebase ledger PUT HTTP ' + response.status);
+        return result ? result.value : { ok: true, revision: state.revision };
+      }
+      throw new Error('Conflito concorrente no ledger Paper após ' + maxAttempts + ' tentativas: ' + (lastConflict?.message || 'ETag'));
+    }
+
+    async function read() {
+      assertReady();
+      return (await requestSnapshot()).state;
+    }
+
+    async function importLegacyOpenPositions(rows, sourceLabel = 'LEGACY_IMPORT') {
+      const incoming = (Array.isArray(rows) ? rows : []).map(summarizePosition).filter((p) => p.id && p.symbol);
+      if (!incoming.length) return { ok: true, imported: 0, updated: 0 };
+      return transact((state) => {
+        let imported = 0;
+        let updated = 0;
+        const timestamp = now();
+        for (const p of incoming) {
+          const existing = state.positions[p.id];
+          const reservationKey = 'legacy_' + stableHash(p.source + ':' + p.id);
+          const reservation = state.reservations[reservationKey];
+          if (existing && String(existing.status).toUpperCase() === 'CLOSED') continue;
+          if (existing && isOpenPosition(existing)) {
+            if (String(existing.source) === String(p.source)) {
+              const snapshotChanged = snapshotFingerprint(existing.snapshot) !== snapshotFingerprint(p.snapshot);
+              const heartbeatDue = timestamp - finite(existing.lastSeenAt, 0) >= 60000;
+              if (snapshotChanged || heartbeatDue) {
+                existing.snapshot = p.snapshot;
+                existing.lastSeenAt = timestamp;
+                existing.entry = p.entry ?? existing.entry;
+                existing.stop = p.stop ?? existing.stop;
+                existing.qty = p.qty ?? existing.qty;
+                existing.remainingQty = p.remainingQty ?? existing.remainingQty;
+                existing.remainingFraction = p.remainingFraction;
+                existing.marginUsd = p.marginUsd ?? existing.marginUsd;
+                existing.notionalUsd = p.notionalUsd ?? existing.notionalUsd;
+                existing.leverage = p.leverage ?? existing.leverage;
+                updated++;
+              }
+            }
+            continue;
+          }
+          state.reservations[reservationKey] = reservation || {
+            reservationId: reservationKey,
+            idempotencyKey: 'LEGACY:' + p.source + ':' + p.id,
+            positionId: p.id,
+            symbol: p.symbol,
+            side: p.side,
+            source: p.source,
+            status: 'OPEN',
+            legacy: true,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            expiresAt: 0,
+            marginUsd: p.marginUsd
+          };
+          state.positions[p.id] = Object.assign({}, p, {
+            id: p.id,
+            status: 'OPEN',
+            reservationId: reservationKey,
+            source: p.source,
+            openedAt: p.openedAt || timestamp,
+            updatedAt: timestamp,
+            lastSeenAt: timestamp,
+            legacy: true
+          });
+          imported++;
+        }
+        if (imported || updated) pushEvent(state, 'LEGACY_IMPORT', { source: sourceLabel, imported, updated }, timestamp);
+        return { write: imported + updated > 0, value: { ok: true, imported, updated } };
+      });
+    }
+
+    async function reserveOpen(input = {}) {
+      const symbol = cleanSymbol(input.symbol);
+      const side = cleanSide(input.side);
+      const source = String(input.source || 'UNKNOWN').slice(0, 80);
+      const owner = String(input.owner || source).slice(0, 120);
+      const idempotencyKey = String(input.idempotencyKey || '').trim().slice(0, 240);
+      const marginUsd = finite(input.marginUsd, 0);
+      const notionalUsd = finite(input.notionalUsd, 0);
+      const policy = input.policy || {};
+      if (!symbol) return { ok: false, reason: 'Símbolo inválido para reserva Paper.' };
+      if (!idempotencyKey) return { ok: false, reason: 'Chave de idempotência ausente; abertura Paper bloqueada.' };
+      if (marginUsd < 0 || notionalUsd < 0) return { ok: false, reason: 'Margem/notional inválidos.' };
+      const reservationKey = 'r_' + stableHash(idempotencyKey);
+      const timestamp = now();
+      return transact((state) => {
+        for (const reservation of Object.values(state.reservations)) {
+          if (reservation.status === 'RESERVED' && finite(reservation.expiresAt, 0) <= timestamp) {
+            reservation.status = 'EXPIRED';
+            reservation.updatedAt = timestamp;
+          }
+        }
+        const existing = state.reservations[reservationKey];
+        if (existing) {
+          if (existing.idempotencyKey !== idempotencyKey) {
+            return { write: false, value: { ok: false, reason: 'Colisão de chave de idempotência; reserva recusada.' } };
+          }
+          if (['RESERVED', 'OPEN', 'CLOSING', 'CLOSED'].includes(String(existing.status).toUpperCase())) {
+            return { write: false, value: { ok: true, idempotent: true, status: existing.status, reservation: clone(existing), position: clone(state.positions[existing.positionId] || null) } };
+          }
+          return { write: false, value: { ok: false, reason: 'Esta ordem já foi liberada/expirada; use um novo sinal.' } };
+        }
+        const exposure = activeExposure(state, timestamp);
+        const duplicate = exposure.positions.concat(exposure.reservations).find((item) => cleanSymbol(item.symbol) === symbol);
+        if (duplicate) {
+          return { write: false, value: { ok: false, reason: symbol + ' já possui posição ou reserva ativa (' + (duplicate.source || 'Paper') + ').' } };
+        }
+        const maxTotal = Math.max(0, Math.floor(finite(policy.maxOpenPositions, 0)));
+        const maxLong = Math.max(0, Math.floor(finite(policy.maxOpenLong, 0)));
+        const maxShort = Math.max(0, Math.floor(finite(policy.maxOpenShort, 0)));
+        const activeSideCount = exposure.positions.concat(exposure.reservations)
+          .filter((item) => cleanSide(item.side) === side).length;
+        if (maxTotal > 0 && exposure.total >= maxTotal) {
+          return { write: false, value: { ok: false, reason: 'Limite global de posições (' + exposure.total + '/' + maxTotal + ').' } };
+        }
+        if (side === 'LONG' && maxLong > 0 && activeSideCount >= maxLong) {
+          return { write: false, value: { ok: false, reason: 'Limite global LONG (' + activeSideCount + '/' + maxLong + ').' } };
+        }
+        if (side === 'SHORT' && maxShort > 0 && activeSideCount >= maxShort) {
+          return { write: false, value: { ok: false, reason: 'Limite global SHORT (' + activeSideCount + '/' + maxShort + ').' } };
+        }
+        const usedMargin = exposure.positions.reduce((sum, p) =>
+          sum + Math.max(0, finite(p.marginUsd, 0)) * Math.max(0, Math.min(1, finite(p.remainingFraction, 1))), 0) +
+          exposure.reservations.reduce((sum, p) => sum + Math.max(0, finite(p.marginUsd, 0)), 0);
+        const equityUsd = finite(policy.equityUsd, 0);
+        if (equityUsd > 0 && usedMargin + marginUsd > equityUsd + 1e-8) {
+          return { write: false, value: { ok: false, reason: 'Margem Paper disponível insuficiente no ledger compartilhado.' } };
+        }
+        const reservation = {
+          reservationId: reservationKey,
+          idempotencyKey,
+          positionId: 'PAPER_' + stableHash(idempotencyKey),
+          symbol,
+          side,
+          source,
+          owner,
+          status: 'RESERVED',
+          marginUsd,
+          notionalUsd,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          expiresAt: timestamp + reservationTtlMs
+        };
+        state.reservations[reservationKey] = reservation;
+        pushEvent(state, 'RESERVED', { reservationId: reservationKey, positionId: reservation.positionId, symbol, side, source }, timestamp);
+        return { value: { ok: true, idempotent: false, reservation: clone(reservation), position: null } };
+      });
+    }
+
+    async function commitOpen(reservationId, position) {
+      const key = String(reservationId || '').trim();
+      const incoming = position && typeof position === 'object' ? clone(position) : null;
+      if (!key || !incoming) return { ok: false, reason: 'Reserva/posição ausente.' };
+      return transact((state) => {
+        const reservation = state.reservations[key];
+        if (!reservation) return { write: false, value: { ok: false, reason: 'Reserva Paper não encontrada.' } };
+        if (reservation.status === 'OPEN') return { write: false, value: { ok: true, idempotent: true, position: clone(state.positions[reservation.positionId]) } };
+        if (reservation.status !== 'RESERVED') return { write: false, value: { ok: false, reason: 'Reserva não está ativa (' + reservation.status + ').' } };
+        const timestamp = now();
+        if (finite(reservation.expiresAt, 0) <= timestamp) {
+          reservation.status = 'EXPIRED';
+          reservation.updatedAt = timestamp;
+          return { value: { ok: false, reason: 'Reserva Paper expirou antes da confirmação.' } };
+        }
+        const id = String(incoming.id || incoming.uid || '');
+        if (id !== reservation.positionId) return { write: false, value: { ok: false, reason: 'ID de posição não corresponde à reserva.' } };
+        const symbol = cleanSymbol(incoming.symbol);
+        const side = cleanSide(incoming.side);
+        if (symbol !== reservation.symbol || side !== reservation.side) {
+          return { write: false, value: { ok: false, reason: 'Posição não corresponde ao símbolo/direção reservados.' } };
+        }
+        const p = summarizePosition(Object.assign({}, incoming, { source: incoming.source || reservation.source }));
+        const committedMargin = p.marginUsd === null ? 0 : p.marginUsd;
+        const committedNotional = p.notionalUsd === null ? 0 : p.notionalUsd;
+        if ((reservation.marginUsd > 0 && committedMargin > reservation.marginUsd + 1e-8) ||
+            (reservation.notionalUsd > 0 && committedNotional > reservation.notionalUsd + 1e-8)) {
+          return { write: false, value: { ok: false, reason: 'Tamanho final da posição excede a margem/notional reservados.' } };
+        }
+        if ((reservation.marginUsd > 0 && committedMargin <= 0) ||
+            (reservation.notionalUsd > 0 && committedNotional <= 0)) {
+          return { write: false, value: { ok: false, reason: 'Posição não informa margem/notional suficientes para validar a reserva.' } };
+        }
+        const record = Object.assign({}, p, {
+          id,
+          status: 'OPEN',
+          reservationId: key,
+          source: String(incoming.source || reservation.source),
+          openedAt: p.openedAt || timestamp,
+          updatedAt: timestamp,
+          lastSeenAt: timestamp,
+          legacy: false
+        });
+        state.positions[id] = record;
+        reservation.status = 'OPEN';
+        reservation.updatedAt = timestamp;
+        reservation.openedAt = timestamp;
+        pushEvent(state, 'OPENED', { reservationId: key, positionId: id, symbol, side, source: record.source }, timestamp);
+        return { value: { ok: true, idempotent: false, position: clone(record) } };
+      });
+    }
+
+    async function releaseReservation(reservationId, reason = 'RELEASED') {
+      const key = String(reservationId || '').trim();
+      return transact((state) => {
+        const reservation = state.reservations[key];
+        if (!reservation) return { write: false, value: { ok: true, missing: true } };
+        if (reservation.status === 'RELEASED' || reservation.status === 'EXPIRED') {
+          return { write: false, value: { ok: true, idempotent: true, status: reservation.status } };
+        }
+        if (reservation.status !== 'RESERVED') {
+          return { write: false, value: { ok: false, reason: 'A reserva já foi confirmada; não pode ser liberada.' } };
+        }
+        reservation.status = 'RELEASED';
+        reservation.reason = String(reason || 'RELEASED').slice(0, 180);
+        reservation.updatedAt = now();
+        pushEvent(state, 'RESERVATION_RELEASED', { reservationId: key, reason: reservation.reason }, reservation.updatedAt);
+        return { value: { ok: true } };
+      });
+    }
+
+    async function updatePosition(positionId, position) {
+      const id = String(positionId || '').trim();
+      const incoming = position && typeof position === 'object' ? summarizePosition(position) : null;
+      if (!id || !incoming) return { ok: false, reason: 'ID/posição inválidos.' };
+      return transact((state) => {
+        const existing = state.positions[id];
+        if (!existing || !isOpenPosition(existing)) return { write: false, value: { ok: false, reason: 'Posição canônica não está aberta.' } };
+        if (incoming.id !== id || incoming.symbol !== existing.symbol || incoming.side !== existing.side) {
+          return { write: false, value: { ok: false, reason: 'Snapshot diverge da identidade canônica.' } };
+        }
+        const timestamp = now();
+        Object.assign(existing, {
+          entry: incoming.entry ?? existing.entry,
+          stop: incoming.stop ?? existing.stop,
+          qty: incoming.qty ?? existing.qty,
+          qty: incoming.qty ?? existing.qty,
+          remainingQty: incoming.remainingQty ?? existing.remainingQty,
+          marginUsd: incoming.marginUsd ?? existing.marginUsd,
+          notionalUsd: incoming.notionalUsd ?? existing.notionalUsd,
+          remainingFraction: incoming.remainingFraction,
+          leverage: incoming.leverage ?? existing.leverage,
+          snapshot: incoming.snapshot,
+          lastSeenAt: timestamp,
+          updatedAt: timestamp
+        });
+        return { value: { ok: true, position: clone(existing) } };
+      });
+    }
+
+    async function closePosition(positionId, closeRecord = {}) {
+      const id = String(positionId || '').trim();
+      if (!id) return { ok: false, reason: 'ID da posição ausente.' };
+      return transact((state) => {
+        const existing = state.positions[id];
+        if (!existing) return { write: false, value: { ok: false, reason: 'Posição não encontrada no ledger.' } };
+        if (String(existing.status).toUpperCase() === 'CLOSED') {
+          return { write: false, value: { ok: true, idempotent: true, position: clone(existing) } };
+        }
+        if (!isOpenPosition(existing)) return { write: false, value: { ok: false, reason: 'Posição não pode ser encerrada no estado ' + existing.status } };
+        const timestamp = now();
+        existing.status = 'CLOSED';
+        existing.closedAt = timestamp;
+        existing.updatedAt = timestamp;
+        existing.closeRecord = clone(closeRecord);
+        const reservation = existing.reservationId && state.reservations[existing.reservationId];
+        if (reservation) {
+          reservation.status = 'CLOSED';
+          reservation.closedAt = timestamp;
+          reservation.updatedAt = timestamp;
+        }
+        pushEvent(state, 'CLOSED', { positionId: id, symbol: existing.symbol, source: existing.source, closeRecord: clone(closeRecord) }, timestamp);
+        return { value: { ok: true, idempotent: false, position: clone(existing) } };
+      });
+    }
+
+    async function setClosing(positionId, attemptId) {
+      const id = String(positionId || '').trim();
+      return transact((state) => {
+        const existing = state.positions[id];
+        if (!existing) return { write: false, value: { ok: false, reason: 'Posição não encontrada.' } };
+        if (existing.status === 'CLOSED') return { write: false, value: { ok: true, idempotent: true, status: 'CLOSED' } };
+        if (existing.status === 'CLOSING' && existing.closeAttemptId === attemptId) {
+          return { write: false, value: { ok: true, idempotent: true, status: 'CLOSING' } };
+        }
+        if (existing.status !== 'OPEN') return { write: false, value: { ok: false, reason: 'Posição não está OPEN.' } };
+        existing.status = 'CLOSING';
+        existing.closeAttemptId = String(attemptId || ('close_' + now()));
+        existing.updatedAt = now();
+        pushEvent(state, 'CLOSING', { positionId: id, attemptId: existing.closeAttemptId }, existing.updatedAt);
+        return { value: { ok: true, status: 'CLOSING' } };
+      });
+    }
+
+    async function saveReconciliation(report) {
+      const value = clone(report || {});
+      const comparable = (raw) => {
+        const item = raw && typeof raw === 'object' ? Object.assign({}, raw) : {};
+        delete item.checkedAt;
+        delete item.updatedAt;
+        return item;
+      };
+      return transact((state) => {
+        if (state.reconciliation &&
+            JSON.stringify(comparable(state.reconciliation)) === JSON.stringify(comparable(value))) {
+          return { write: false, value: { ok: true, unchanged: true, reconciliation: clone(state.reconciliation) } };
+        }
+        state.reconciliation = value;
+        state.reconciliation.updatedAt = now();
+        return { value: { ok: true, unchanged: false, reconciliation: clone(state.reconciliation) } };
+      });
+    }
+
+    async function saveShadowComparisons(rows) {
+      const incoming = (Array.isArray(rows) ? rows : []).filter((row) => row && row.comparisonId);
+      if (!incoming.length) return { ok: true, saved: 0 };
+      return transact((state) => {
+        const existing = new Set(state.shadowComparisons.map((row) => String(row.comparisonId)));
+        let saved = 0;
+        for (const row of incoming) {
+          const key = String(row.comparisonId);
+          if (existing.has(key)) continue;
+          state.shadowComparisons.push(clone(row));
+          existing.add(key);
+          saved++;
+        }
+        if (state.shadowComparisons.length > MAX_SHADOW_ROWS) {
+          state.shadowComparisons.splice(0, state.shadowComparisons.length - MAX_SHADOW_ROWS);
+        }
+        return { value: { ok: true, saved } };
+      });
+    }
+
+    return {
+      read,
+      importLegacyOpenPositions,
+      reserveOpen,
+      commitOpen,
+      releaseReservation,
+      updatePosition,
+      closePosition,
+      setClosing,
+      reconcile: async (books) => reconcileBooks(await read(), books, now()),
+      saveReconciliation,
+      saveShadowComparisons,
+      normalizeState
+    };
+  }
+
+  return {
+    SCHEMA_VERSION,
+    DEFAULT_PATH,
+    cleanSymbol,
+    cleanSide,
+    stableHash,
+    normalizeState,
+    isOpenPosition,
+    summarizePosition,
+    reconcileBooks,
+    buildShadowComparison,
+    createFirebaseLedger
+  };
+});
