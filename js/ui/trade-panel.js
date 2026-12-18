@@ -119,7 +119,10 @@ window.executePaperTrade = async function () {
         : (__eqDeps.state.openPositions || []).map((position) => Object.assign({ source: 'PAPER_TERMINAL' }, position));
       let reservation;
       try {
-        await ledger.importLegacyOpenPositions(legacyPositions, 'PAPER_TERMINAL_PREOPEN');
+        const canonicalState = await ledger.read();
+        if (!canonicalState.migrations?.browser_v1 || !canonicalState.migrations?.cloud_v1) {
+          throw new Error('Migração inicial dos livros Paper ainda não foi concluída pelo painel.');
+        }
         const config = root.EncryptosEngineControl && typeof root.EncryptosEngineControl.getConfig === 'function'
           ? root.EncryptosEngineControl.getConfig() : {};
         const risk = config.risk || {};
@@ -138,6 +141,10 @@ window.executePaperTrade = async function () {
             maxOpenPositions: risk.allowUnlimitedPaperEntries ? 0 : (account.maxOpenPositions ?? risk.maxOpenPositions ?? 6),
             maxOpenLong: risk.allowUnlimitedPaperEntries ? 0 : (risk.maxOpenLong ?? 4),
             maxOpenShort: risk.allowUnlimitedPaperEntries ? 0 : (risk.maxOpenShort ?? 3),
+            maxTradesPerDay: risk.allowUnlimitedPaperEntries ? 0 : Number(account.maxTradesPerDay ?? risk.maxTradesPerDay) || 3,
+            maxDailyDdPct: Number(risk.maxDailyDrawdown) > 0 ? Number(risk.maxDailyDrawdown) * 100 : 1.5,
+            maxConsecutiveLosses: Number(risk.maxConsecutiveLosses) || 2,
+            pauseMinutes: 60,
             equityUsd: Number(account.equity) || Number(account.localEquityUsd) || Number(__eqDeps.state.risk.currentEquity) || 0
           }
         });
