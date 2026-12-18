@@ -74,7 +74,8 @@
       events: Array.isArray(source.events) ? source.events.slice(-MAX_EVENTS) : [],
       shadowComparisons: Array.isArray(source.shadowComparisons) ? source.shadowComparisons.slice(-MAX_SHADOW_ROWS) : [],
       reconciliation: source.reconciliation && typeof source.reconciliation === 'object' ? source.reconciliation : null,
-      migrations: source.migrations && typeof source.migrations === 'object' ? source.migrations : {}
+      migrations: source.migrations && typeof source.migrations === 'object' ? source.migrations : {},
+      daily: source.daily && typeof source.daily === 'object' ? source.daily : null
     };
   }
 
@@ -496,6 +497,29 @@
           }
           return { write: false, value: { ok: false, reason: 'Esta ordem já foi liberada/expirada; use um novo sinal.' } };
         }
+        const todayKey = new Date(timestamp).toISOString().slice(0, 10);
+        if (!state.daily || state.daily.date !== todayKey) {
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+        }
+        const daily = state.daily;
+        const maxTradesPerDay = Math.max(0, Math.floor(finite(policy.maxTradesPerDay, 0)));
+        const maxDailyDdPct = Math.max(0, finite(policy.maxDailyDdPct, 0));
+        const maxConsecutiveLosses = Math.max(0, Math.floor(finite(policy.maxConsecutiveLosses, 0)));
+        const pauseMinutes = Math.max(0, finite(policy.pauseMinutes, 60));
+        if (maxTradesPerDay > 0 && finite(daily.tradesOpened, 0) >= maxTradesPerDay) {
+          return { write: false, value: { ok: false, reason: 'Limite diário global de operações (' + daily.tradesOpened + '/' + maxTradesPerDay + ').' } };
+        }
+        if (finite(daily.pauseUntilTs, 0) > timestamp) {
+          return { write: false, value: { ok: false, reason: 'Pausa disciplinar global ativa até ' + new Date(daily.pauseUntilTs).toISOString() + '.' } };
+        }
+        const equityForDailyGuard = finite(policy.equityUsd, 0);
+        if (maxDailyDdPct > 0 && equityForDailyGuard > 0 &&
+            finite(daily.netUsd, 0) <= -(equityForDailyGuard * maxDailyDdPct / 100)) {
+          return { write: false, value: { ok: false, reason: 'Disjuntor diário global atingido (' + maxDailyDdPct + '%).' } };
+        }
+        if (maxConsecutiveLosses > 0 && finite(daily.consecutiveLosses, 0) >= maxConsecutiveLosses) {
+          return { write: false, value: { ok: false, reason: 'Limite global de perdas consecutivas atingido.' } };
+        }
         const exposure = activeExposure(state, timestamp);
         const duplicate = exposure.positions.concat(exposure.reservations).find((item) => cleanSymbol(item.symbol) === symbol);
         if (duplicate) {
@@ -535,7 +559,8 @@
           notionalUsd,
           createdAt: timestamp,
           updatedAt: timestamp,
-          expiresAt: timestamp + reservationTtlMs
+          expiresAt: timestamp + reservationTtlMs,
+          dailyPolicy: { maxConsecutiveLosses, pauseMinutes }
         };
         state.reservations[reservationKey] = reservation;
         pushEvent(state, 'RESERVED', { reservationId: reservationKey, positionId: reservation.positionId, symbol, side, source }, timestamp);
@@ -587,6 +612,11 @@
           legacy: false
         });
         state.positions[id] = record;
+        const todayKey = new Date(timestamp).toISOString().slice(0, 10);
+        if (!state.daily || state.daily.date !== todayKey) {
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+        }
+        state.daily.tradesOpened = Math.max(0, Math.floor(finite(state.daily.tradesOpened, 0))) + 1;
         reservation.status = 'OPEN';
         reservation.updatedAt = timestamp;
         reservation.openedAt = timestamp;
@@ -658,6 +688,25 @@
         existing.closedAt = timestamp;
         existing.updatedAt = timestamp;
         existing.closeRecord = clone(closeRecord);
+        const todayKey = new Date(timestamp).toISOString().slice(0, 10);
+        if (!state.daily || state.daily.date !== todayKey) {
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+        }
+        const netUsd = nullableFinite(closeRecord.netUsd ?? closeRecord.realizedNetUsd ?? closeRecord.pnlUsd);
+        if (netUsd !== null) {
+          state.daily.netUsd = finite(state.daily.netUsd, 0) + netUsd;
+          if (netUsd < -0.005) {
+            state.daily.consecutiveLosses = Math.max(0, Math.floor(finite(state.daily.consecutiveLosses, 0))) + 1;
+            const dailyPolicy = state.reservations[existing.reservationId]?.dailyPolicy || {};
+            const maxLosses = Math.max(0, Math.floor(finite(dailyPolicy.maxConsecutiveLosses, 0)));
+            const pauseMinutes = Math.max(0, finite(dailyPolicy.pauseMinutes, 60));
+            if (maxLosses > 0 && state.daily.consecutiveLosses >= maxLosses && pauseMinutes > 0) {
+              state.daily.pauseUntilTs = timestamp + pauseMinutes * 60000;
+            }
+          } else if (netUsd > 0.005) {
+            state.daily.consecutiveLosses = 0;
+          }
+        }
         const reservation = existing.reservationId && state.reservations[existing.reservationId];
         if (reservation) {
           reservation.status = 'CLOSED';
