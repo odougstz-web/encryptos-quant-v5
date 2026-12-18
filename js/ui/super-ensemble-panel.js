@@ -1287,6 +1287,10 @@
   }
 
   function renderPaperSwitch() {
+    document.querySelectorAll('[data-worker-symbol]').forEach(function (line) {
+      const api = root.EncryptosBacktestTelegramPaper;
+      line.textContent = api?.workerVerdict?.(line.dataset.workerSymbol) || 'Cloud · consultando';
+    });
     const button = document.getElementById('eq-se-btn-autoexec');
     if (!button) return;
     const api = root.EncryptosBacktestTelegramPaper;
@@ -1415,7 +1419,7 @@
               '</div>' +
               '<div style="display:flex;justify-content:space-between;font-size:9.5px;color:#e4e4e7;margin-top:4px;">' +
                 '<span>' + esc(c.bucketShortTag) + '</span>' +
-                '<span class="' + (isTrig ? 'sem-great' : 'sem-warn') + '">' + (isTrig ? 'GATILHO' : 'ARMANDO') + '</span>' +
+                '<span class="' + (isTrig ? 'sem-great' : 'sem-warn') + '">' + (isTrig ? 'PRÉ-SINAL' : 'ARMANDO') + '</span>' +
               '</div>' +
               '<div style="display:flex;justify-content:space-between;font-size:9px;color:#8a8a95;margin-top:3px;">' +
                 '<span>' + c.trMin1 + '/m (' + c.tpsRatio + 'x)</span>' +
@@ -1433,7 +1437,7 @@
             state.top5Audited.map(function (it, idx) {
               var p = it.plan || {}, engM = it.chosenEngine || ENGINE_CATALOG.E1_BOX_IGNITION;
               var stBadge = it.readyToEnter
-                ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO ACESO</span>'
+                ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO LOCAL</span>'
                 : (it.shieldVeto
                   ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
                   : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMANDO BASE</span>');
@@ -1463,7 +1467,8 @@
                       '<strong style="color:' + (it.readyToEnter ? '#00ff88' : '#f97316') + ';">' + engM.icon + ' ' + esc(engM.shortName) + '</strong>' +
                       '<span style="font-size:9.5px;color:#8a8a95;">Base ' + (it.effDistBaseAtr != null ? it.effDistBaseAtr : '--') + ' ATR' + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
                     '</div>' +
-                    '<div style="font-size:9.8px;color:#d4d4d8;margin-top:3px;line-height:1.35;">' + esc(it.reason || '') + '</div>' +
+                    '<div style="font-size:11px;color:#d4d4d8;margin-top:4px;line-height:1.4;">Radar · ' + esc(it.tf) + ' · ' + esc(it.reason || '') + '</div>' +
+                    '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);margin-top:5px;overflow-wrap:anywhere;"></div>' +
                     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +
                       '<div><div style="display:flex;justify-content:space-between;"><span>🚀 E1</span><strong style="color:#fff;">' + (it.scores ? it.scores.E1 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E1 : 0) + '%;background:' + (engM.id === 'E1_BOX_IGNITION' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
                       '<div><div style="display:flex;justify-content:space-between;"><span>🔄 E2</span><strong style="color:#fff;">' + (it.scores ? it.scores.E2 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E2 : 0) + '%;background:' + (engM.id === 'E2_RELOAD_INCUBATOR' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
@@ -1503,7 +1508,7 @@
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (rg.inAnyReset ? 'badge-bad' : 'badge-great') + '">' + esc(rg.label) + '</span>' +
             '</div>' +
             '<div style="font-size:10.5px;color:#8a8a95;margin-top:2px;">' +
-              'Lote: <strong style="color:#fff;">' + state.universeCount + '</strong> · Gatilho Aceso: <strong class="sem-great">' + state.triadAliveCount + '</strong> · Armando na Base: <strong class="sem-warn">' + state.armingCount + '</strong> · Vetadas (Faca/Zumbi): <strong class="sem-bad">' + state.falseMoveVetoCount + '</strong>' +
+              'Lote: <strong style="color:#fff;">' + state.universeCount + '</strong> · Pré-sinais: <strong class="sem-great">' + state.triadAliveCount + '</strong> · Armando na Base: <strong class="sem-warn">' + state.armingCount + '</strong> · Vetadas (Faca/Zumbi): <strong class="sem-bad">' + state.falseMoveVetoCount + '</strong>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;">' +
@@ -1536,7 +1541,7 @@
         '</div>' +
         '<div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:10.5px;">' +
-            '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ GATILHO ACESO + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
+            '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ PRÉ-SINAL + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
             '<span style="color:#71717a;font-size:9.5px;">Pass-Through F1 Copy + HFT 1D</span>' +
           '</div>' + top10Html +
         '</div>' +

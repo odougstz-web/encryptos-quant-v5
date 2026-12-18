@@ -432,15 +432,51 @@
     const actual = radar?.activeConfig;
     const age = now - Number(radar?.ts);
     const result = { label: 'Sem confirmação', confirmed: false, active: false, paused: null };
-    if (!desired || !actual?.unifiedPaper || !(age >= 0 && age <= 120000)) return result;
-    if (actual.operationalStateKnown !== true || actual.paused !== desired.paused ||
-        String(actual.configRevision || '') !== String(config.configRevision || '')) {
-      return { ...result, label: 'Aguardando worker' };
+    if (!radar?.ts) return { ...result, label: 'Sem sinal do worker' };
+    if (!(age >= 0 && age <= 120000)) return { ...result, label: 'Worker desatualizado' };
+    if (radar.version === '5.1.0' && !radar.paperLedger?.summary) {
+      return { ...result, label: 'Worker 5.1.0 · versão anterior' };
+    }
+    if (!desired) return { ...result, label: 'Configuração indisponível' };
+    if (!actual?.unifiedPaper || actual.operationalStateKnown !== true) return result;
+    if (actual.paused !== desired.paused) return { ...result, label: 'Comando ainda não aplicado' };
+    if (String(actual.configRevision || '') !== String(config.configRevision || '')) {
+      return { ...result, label: 'Revisão pendente' };
     }
     const ready = radar.paperLedger?.ready === true && radar.paperLedger?.migrationsReady === true;
     return { confirmed: true, paused: desired.paused, active: !desired.paused && ready,
       label: desired.paused ? 'Pausado' : !radar.paperLedger?.ready ? 'Ledger indisponível' :
         !ready ? 'Migração pendente' : 'Ativo' };
+  }
+
+  // Only show the worker's current scan. A qualified signal is not a filled position.
+  function workerVerdict(radar, symbol, now = Date.now()) {
+    const age = now - Number(radar?.ts);
+    if (!(age >= 0 && age <= 120000) || !Array.isArray(radar?.scannedQueue)) return 'Cloud · sem análise recente';
+    const row = radar.scannedQueue.find(item => item?.symbol === symbol);
+    if (!row) return 'Cloud · fora do último lote analisado';
+    const prefix = ['Cloud', row.tf, row.side].filter(Boolean).join(' · ');
+    const reason = String(row.vetoReason || '').trim();
+    const median = /^trades_abaixo_mediana20\(([0-9.]+)x\)/.exec(reason);
+    if (row.verdict === 'VETOED') {
+      const detail = median ? 'Negócios em ' + median[1] + '× a mediana de 20 períodos' : reason || 'Detalhe ausente no ciclo ' + radar.cycle;
+      return prefix + ' · Vetada · ' + detail;
+    }
+    if (row.verdict === 'APPROVED') {
+      const comparisons = radar.paperShadow?.rows;
+      const match = row.signalId && Array.isArray(comparisons) &&
+        comparisons.find(item => item?.comparisonId === row.signalId && item.symbol === symbol);
+      const gate = Array.isArray(match?.decisions) &&
+        match.decisions.find(d => d?.engine === 'CANONICAL_EXECUTION_GATE');
+      if (gate?.verdict === 'SKIPPED') {
+        return prefix + ' · Execução recusada · ' + (gate.reason || 'Sem detalhe para ' + row.signalId);
+      }
+      if (gate?.verdict === 'APPROVED' && gate.reason === 'reserva_atomica_confirmada') {
+        return prefix + ' · Abertura confirmada neste ciclo';
+      }
+      return prefix + ' · Sinal aprovado · confira a execução no Ledger';
+    }
+    return prefix + ' · ' + (reason || 'Sem decisão');
   }
 
   function writeOperationalLocal(value) {
@@ -611,7 +647,7 @@
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,
     createDecisionEvent: createDecisionEvent,
-    paperStatus, resolveOperationalState,
+    paperStatus, workerVerdict, resolveOperationalState,
     getConfig: getConfig,
     getOperationalState: function () { return operationalState ? copy(operationalState) : null; },
     setConfig: setConfig,

@@ -81,3 +81,59 @@ test('chart separates adjacent micro prices and never formats missing prices as 
   assert.equal(fmtPrice(null),'--');
   assert.equal(fmtPrice(110000),'110000.0');
 });
+
+test('legacy worker, stale cycle, revision mismatch and paused command are distinct',()=>{
+  const radar={ts:100,version:'5.1.0',activeConfig:{unifiedPaper:true,paused:false}};
+  const cfg={paused:false,configRevision:'r2'};
+  const status=()=>control.paperStatus(cfg,radar,110);
+  assert.match(status().label,/5.1.0/);
+  assert.equal(status().confirmed,false);
+  assert.match(control.paperStatus(cfg,radar,130000).label,/desatualizado/);
+  radar.version='5.4.0';
+  radar.activeConfig.operationalStateKnown=true;
+  assert.equal(status().label,'Revisão pendente');
+  radar.activeConfig.paused=true;
+  assert.equal(status().label,'Comando ainda não aplicado');
+});
+
+test('EDEN shows only the current Cloud timeframe and veto even with a different Radar signal',()=>{
+  const radar={ts:100,scannedQueue:[{symbol:'EDENUSDT',tf:'1h',side:'LONG',verdict:'VETOED',vetoReason:'trades_abaixo_mediana20(0.93x)'}]};
+  assert.match(control.workerVerdict(radar,'EDENUSDT',110),/1h.*Vetada.*0.93×.*mediana/);
+  assert.match(control.workerVerdict(radar,'EDENUSDT',130000),/sem análise recente/);
+  assert.match(control.workerVerdict(radar,'FRAXUSDT',110),/fora do último lote/);
+});
+
+test('an approved scan reports a refused reservation only on an exact signal match',()=>{
+  const radar={ts:100,scannedQueue:[{symbol:'EDENUSDT',signalId:'new',verdict:'APPROVED'}],
+    paperShadow:{rows:[{symbol:'EDENUSDT',comparisonId:'old',decisions:[
+      {engine:'CANONICAL_EXECUTION_GATE',verdict:'SKIPPED',reason:'limite de margem'}]}]}};
+  assert.doesNotMatch(control.workerVerdict(radar,'EDENUSDT',110),/margem/);
+  radar.paperShadow.rows[0].comparisonId='new';
+  assert.match(control.workerVerdict(radar,'EDENUSDT',110),/recusada.*margem/);
+});
+
+test('manual audit rejects missing prices and awaits exactly one Paper decision',async()=>{
+  const btn={},notices=[];
+  let finish,calls=0;
+  const modal={analysis:{symbol:'EDENUSDT',telemetry:{}}};
+  const sandbox={box:{querySelector:()=>btn},STATE:{modal},toast:(text,type)=>notices.push([text,type]),
+    renderWidget(){},root:{EncryptosPaperTelegram:{openPaperPosition(){
+      calls++;
+      return new Promise(resolve=>{finish=resolve;});
+    }}}};
+  const start=panel.indexOf("    var btnOrder = box.querySelector('#eq-tgp-btn-order');");
+  assert.ok(start>=0);
+  vm.runInNewContext(panel.slice(start,panel.indexOf('\n  }',start)),sandbox);
+  await btn.onclick();
+  assert.equal(calls,0);
+  modal.analysis.telemetry.livePrice=0.09;
+  const pending=btn.onclick();
+  await btn.onclick();
+  assert.equal(calls,1);
+  assert.equal(notices.length,1);
+  finish({ok:false,reason:'Margem insuficiente'});
+  await pending;
+  assert.match(notices[1][0],/Margem insuficiente/);
+  assert.equal(notices[1][1],'warn');
+  assert.equal(btn.disabled,false);
+});

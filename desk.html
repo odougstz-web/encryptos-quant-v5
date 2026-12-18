@@ -24,7 +24,7 @@
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
 <script src="./js/core/paper-account-ledger.js?v=5.4"></script>
 <script src="./js/core/desk-cloud-client.js?v=5.2.0"></script>
-<script src="./js/core/engine-control-config.js?v=5.2.0"></script>
+<script src="./js/core/engine-control-config.js?v=5.5"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
@@ -937,7 +937,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function clp(v,a,b){ var n=Number(v); return !Number.isFinite(n)?a:(n<a?a:(n>b?b:n)); }
   function nSym(r){ var s=String(r||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,''); return !s?'SOLUSDT':(s.endsWith('USDT')?s:s+'USDT'); }
   function sSym(s){ return nSym(s).replace(/USDT$/,''); }
-  function fPx(p){ var n=Number(p); if(!Number.isFinite(n)||n<=0)return '--'; return n>=10000?n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1}):(n>=100?n.toFixed(2):(n>=1?n.toFixed(4):(n>=0.01?n.toFixed(5):n.toFixed(6)))); }
+  function fPx(p){ var n=Number(p); if(!Number.isFinite(n)||n<=0)return '--'; return n>=10000?n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1}):(n>=100?n.toFixed(2):(n>=1?n.toFixed(4):(n>=0.01?n.toFixed(5):n.toFixed(Math.min(16,6-Math.floor(Math.log10(n))))))); }
   function fUsd(v){ var n=Number(v)||0,sg=n<0?'-':'',a=Math.abs(n); return a>=1e6?sg+'$'+(a/1e6).toFixed(2)+'M':(a>=1e3?sg+'$'+a.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):sg+'$'+a.toFixed(2)); }
   function hm(){ var d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
   function lsG(k,f){ try{var r=localStorage.getItem(k);return r?JSON.parse(r):f;}catch(_){return f;} }
@@ -1319,7 +1319,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var m=$id('tvMount'); if(!m||!window.LightweightCharts||S.chart)return Boolean(S.chart);
     var r=m.getBoundingClientRect();
     S.chart=window.LightweightCharts.createChart(m,{width:Math.max(260,Math.floor(r.width||360)),height:Math.max(110,Math.floor(r.height||195)),layout:{background:{color:'#07060d'},textColor:'#7c859e',fontFamily:'JetBrains Mono, monospace',fontSize:9.5},grid:{vertLines:{color:'rgba(88,200,220,.07)'},horzLines:{color:'rgba(88,200,220,.07)'}},crosshair:{mode:window.LightweightCharts.CrosshairMode.Normal},rightPriceScale:{borderColor:'rgba(255,255,255,.07)',scaleMargins:{top:0.12,bottom:0.14}},timeScale:{borderColor:'rgba(255,255,255,.07)',timeVisible:true,secondsVisible:false,rightOffset:6}});
-    S.cSer=S.chart.addCandlestickSeries({upColor:'#f8fafc',downColor:'#ff4769',wickUpColor:'#e2e8f0',wickDownColor:'#ff4769',borderVisible:false});
+    S.cSer=S.chart.addCandlestickSeries({priceFormat:{type:'custom',minMove:1e-12,formatter:fPx},upColor:'#f8fafc',downColor:'#ff4769',wickUpColor:'#e2e8f0',wickDownColor:'#ff4769',borderVisible:false});
     S.e29=S.chart.addLineSeries({color:'#eab308',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.e46=S.chart.addLineSeries({color:'#22d3ee',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.e99=S.chart.addLineSeries({color:'#58c8dc',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
@@ -1527,7 +1527,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     });
     const selected=S.queue.find(q=>q.symbol===S.sym);
     $id('rankReason').textContent=S.lens==='rank'&&group?.id==='paper'&&!confirmedBook()?'Resumo de posições indisponível nesta atualização.':!S.queue.length?'Sem candidatas neste grupo ou dados indisponíveis.':
-      selected?selected.symbol+' · '+(selected.decision?.vetoReason||'Sem parecer do worker neste ciclo'):'Escolha uma moeda para ver o parecer.';
+      selected?selected.symbol+' · '+window.EncryptosEngineControl.workerVerdict(S.radar,selected.symbol):'Escolha uma moeda para ver o parecer.';
   }
 
   $id('copyRanking').onclick=async function(){
@@ -1539,7 +1539,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   function workerStatus(){
     const status=window.EncryptosEngineControl.paperStatus(S.botStateUnconfirmed ? null : S.cfg,S.radar);
-    if(isLegacyWorker())return {...status,confirmed:false,active:false,label:'Worker anterior'};
+
     return status;
   }
 
