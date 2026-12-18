@@ -40,7 +40,6 @@
   var LS_PREV_EB5_KEY = 'eq5_super_prev_eb5_v1';
   var LS_CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   var LS_CLOUD_LATEST_KEY = 'eq_cloud_standardized_latest_v1';
-  var PENDING_ORDER_KEY = 'eq5_pending_4d_order';
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var ALPHA_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -94,7 +93,6 @@
     onlyBinanceAlpha: false,
     activeBucketFilter: 'ALL', // 'ALL' | 'E1_WAVE_START' | 'E2_PULLBACK' | 'E3_NEW_OPPORTUNITY'
     tf: '15m',
-    autoPaperExec: false,
     enabledBots: { G1: true, G2: true, G3: true, G4: true, G5: true, G6: true, G7: true, G8: true },
     alphaRegistry: {
       loaded: false, loading: false, updatedAt: 0, source: 'init',
@@ -119,7 +117,7 @@
     auditingTop5: false,
     lastAuditKey: '',
     lastAuditTs: 0,
-    autoExecHistory: {}
+    pendingManual: new Set()
   };
 
   function lsGet(k, fb) { try { return (typeof localStorage !== 'undefined' && localStorage.getItem(k)) ? JSON.parse(localStorage.getItem(k)) : fb; } catch (_) { return fb; } }
@@ -155,7 +153,6 @@
       if (typeof p.onlyBinanceAlpha === 'boolean') state.onlyBinanceAlpha = p.onlyBinanceAlpha;
       if (p.activeBucketFilter && BUCKET_META[p.activeBucketFilter]) state.activeBucketFilter = p.activeBucketFilter;
       if (p.tf && ['5m', '15m', '1h'].indexOf(p.tf) !== -1) state.tf = p.tf;
-      if (typeof p.autoPaperExec === 'boolean') state.autoPaperExec = p.autoPaperExec;
       if (p.enabledBots && typeof p.enabledBots === 'object') state.enabledBots = Object.assign({}, state.enabledBots, p.enabledBots);
     }
     var prevEb = lsGet(LS_PREV_EB5_KEY, null); if (prevEb && typeof prevEb === 'object') state.prevEb5Map = prevEb;
@@ -167,7 +164,7 @@
     lsSet(LS_PREFS_KEY, {
       open: state.open, unifiedCleanMode: state.unifiedCleanMode,
       onlyBinanceAlpha: state.onlyBinanceAlpha, activeBucketFilter: state.activeBucketFilter,
-      tf: state.tf, autoPaperExec: state.autoPaperExec, enabledBots: state.enabledBots
+      tf: state.tf, enabledBots: state.enabledBots
     });
   }
 
@@ -1190,8 +1187,6 @@
       });
 
       state.top5Audited = audited; state.lastAuditKey = keyNow; state.lastAuditTs = Date.now();
-      // Segurança total: Auto-Paper SÓ executa quando readyToEnter === true (Gatilho Aceso!), nunca em ARMING!
-      if (state.autoPaperExec) audited.forEach(function (it) { if (it.readyToEnter) maybeAutoExecutePaper(it); });
       return audited;
     } finally { state.auditingTop5 = false; renderSuperPanelDom(); }
   }
@@ -1267,15 +1262,12 @@
       },
       ts: Date.now()
     };
+    if (state.pendingManual.has(auditedItem.symbol)) return {ok:false, reason:'Abertura pendente'};
+    state.pendingManual.add(auditedItem.symbol);
     var result;
     try {
       if (typeof root.EncryptosPaperTelegram?.openPaperPosition !== 'function') {
-        if (isManual && typeof root.checkPendingExternalOrder === 'function') {
-          root.checkPendingExternalOrder(true);
-          return { ok: false, reason: 'Verifique as ordens pendentes do Chart/Backtest.' };
-        }
-        lsSet(PENDING_ORDER_KEY, orderPayload);
-        result = { ok: false, reason: 'Paper Bot indisponível. Ordem encaminhada para a fila pendente.' };
+        result = { ok: false, reason: 'Executor Paper indisponível. Nenhuma ordem enviada.' };
       } else {
         result = await root.EncryptosPaperTelegram.openPaperPosition(orderPayload, {
           manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName
@@ -1284,6 +1276,7 @@
     } catch (error) {
       result = { ok: false, reason: error?.message || 'Falha ao executar a ordem no Paper Bot.' };
     }
+    state.pendingManual.delete(auditedItem.symbol);
     if (result?.ok !== true) {
       result = { ok: false, reason: result?.reason || 'O Paper Bot não confirmou a abertura.' };
     }
@@ -1293,27 +1286,19 @@
     return result;
   }
 
-  async function maybeAutoExecutePaper(auditedItem) {
-    // Worker already evaluates the whole Paper funnel. Keep local manual orders available.
-    if (root.EncryptosBacktestTelegramPaper?.getCloudSyncStatus?.()?.unifiedPaper) return;
-    if (!auditedItem.readyToEnter) return;
-    if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
-    var symbol = auditedItem.symbol;
-    var now = Date.now();
-    var history = state.autoExecHistory[symbol] || {};
-    if (history.inFlight) return;
-    if (history.openedAt && now - history.openedAt < 45 * 60 * 1000) return;
-    if (history.retryAfter && now < history.retryAfter) return;
-
-    state.autoExecHistory[symbol] = { inFlight: true };
-    var result = await dispatchToPaperBot(auditedItem, false);
-    if (result.ok) {
-      state.autoExecHistory[symbol] = { openedAt: Date.now(), retryAfter: 0, positionId: result.position?.id || null };
-      toast('🤖 Auto-Paper abriu ' + symbol + ' · ' + auditedItem.tf, 'ok');
-    } else {
-      state.autoExecHistory[symbol] = { openedAt: 0, retryAfter: Date.now() + 60000, reason: result.reason };
-      toast('🛡️ Auto-Paper não abriu ' + symbol + ': ' + result.reason, 'warn');
-    }
+  function renderPaperSwitch() {
+    const button = document.getElementById('eq-se-btn-autoexec');
+    if (!button) return;
+    const api = root.EncryptosBacktestTelegramPaper;
+    const status = api?.paperStatus?.();
+    button.textContent = 'Auto Paper · ' + (status?.label || 'Sem confirmação');
+    button.classList.toggle('is-green', Boolean(status?.active));
+    button.title = !status?.confirmed ? 'Consultar worker' : status.paused ? 'Retomar Paper na nuvem' : 'Pausar Paper na nuvem';
+    button.disabled = !api?.togglePauseCloudBot;
+    button.onclick = async function () {
+      button.disabled = true;
+      try { await api.togglePauseCloudBot(); } finally { renderPaperSwitch(); }
+    };
   }
 
   function toggleCoinInC3(sym) {
@@ -1523,7 +1508,7 @@
             '<div style="display:inline-flex;background:#08080a;border:1px solid #232329;border-radius:9px;padding:2px;">' +
               ['5m', '15m', '1h'].map(function (t) { return '<button type="button" data-se-tf="' + t + '" style="padding:3px 8px;border-radius:7px;font-size:10px;font-weight:800;cursor:pointer;border:0;background:' + (state.tf === t ? '#fff' : 'transparent') + ';color:' + (state.tf === t ? '#050506' : '#8a8a95') + ';">' + t.toUpperCase() + '</button>'; }).join('') +
             '</div>' +
-            '<button type="button" id="eq-se-btn-autoexec" class="eq-se-btn ' + (state.autoPaperExec ? 'is-green' : '') + '">' + (state.autoPaperExec ? '🤖 Auto-Paper: ON' : '🤖 Auto-Paper: OFF') + '</button>' +
+            '<button type="button" id="eq-se-btn-autoexec" class="eq-se-btn" disabled>Auto Paper · Consultando</button>' +
             '<button type="button" id="eq-se-btn-cleanmode" class="eq-se-btn ' + (state.unifiedCleanMode ? 'is-on' : '') + '">' + (state.unifiedCleanMode ? '🎛️ Unificado' : '📑 Tudo Aberto') + '</button>' +
             '<button type="button" id="eq-se-btn-refresh" class="eq-se-btn">' + (state.auditingTop5 ? '⏳...' : '↻ Auditar') + '</button>' +
           '</div>' +
@@ -1560,7 +1545,7 @@
     var bAlpha = document.getElementById('eq-se-btn-onlyalpha'); if (bAlpha) bAlpha.onclick = toggleOnlyBinanceAlphaMode;
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-bkt]'), function (b) { b.onclick = function () { setBucketFilter(b.getAttribute('data-se-bkt')); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-tf]'), function (b) { b.onclick = function () { state.tf = b.getAttribute('data-se-tf'); savePrefs(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }; });
-    var bAuto = document.getElementById('eq-se-btn-autoexec'); if (bAuto) bAuto.onclick = function () { state.autoPaperExec = !state.autoPaperExec; savePrefs(); renderSuperPanelDom(); toast(state.autoPaperExec ? '🤖 Auto-Paper LIGADO (só dispara em 🟢 GATILHO ACESO)!' : '🤖 Auto-Paper desligado.', 'ok'); };
+    renderPaperSwitch();
     var bClean = document.getElementById('eq-se-btn-cleanmode'); if (bClean) bClean.onclick = function () { state.unifiedCleanMode = !state.unifiedCleanMode; savePrefs(); ['eq-m3-macro-bots-host', 'eq-m4-forca-btc-host', 'eq-m5-curadoria-host'].forEach(function (id) { var el = document.getElementById(id); if (el) el.removeAttribute('data-se-manual-peek'); }); renderSuperPanelDom(); };
     var bRef = document.getElementById('eq-se-btn-refresh'); if (bRef) bRef.onclick = function () { top5AuditCache.clear(); ensureBinanceAlphaRegistryLoaded(true).then(function () { refreshTop5DeepAudit(true); }); };
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-gbot]'), function (b) { b.onclick = function () { var gid = b.getAttribute('data-se-gbot'); state.enabledBots[gid] = state.enabledBots[gid] === false; savePrefs(); fbJson('telegram_cloud_config/enabledBots', 'PATCH', state.enabledBots); evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }; });
@@ -1593,6 +1578,7 @@
     ensureBinanceAlphaRegistryLoaded(false).then(function () { evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }).catch(function () {});
     setTimeout(function () { mountDomHosts(); applyUnifiedCleanModeToSubHosts(); refreshTop5DeepAudit(false); }, 900);
     if (root && typeof root.addEventListener === 'function') {
+      root.addEventListener('eq5:cloud-paper-history-updated', renderPaperSwitch);
       root.addEventListener('eq94:eassets-data', function () { mountDomHosts(); evaluateSuperFunnel(); refreshTop5DeepAudit(false); });
       root.addEventListener('eq:stages-updated', function () { evaluateSuperFunnel(); refreshTop5DeepAudit(false); });
     }

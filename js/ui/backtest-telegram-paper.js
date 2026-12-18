@@ -1479,7 +1479,8 @@
         lsSet(KEYS.CURATION, STATE.curation);
       }
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
-      if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
+      STATE.remoteConfig = res[1] || null;
+      STATE.cloudRadar = res[5] || null;
       // The canonical ledger replaces the old browser-to-Cloud open-position mirror.
       if (!STATE.cloudStateSync?.available) {
         if (showFeedback) toast('Estado Cloud indisponível. Sincronização incompleta.', 'warn');
@@ -1513,12 +1514,36 @@
     }
   }
 
+  function paperStatus() {
+    return root.EncryptosEngineControl?.paperStatus?.(STATE.remoteConfig, STATE.cloudRadar) ||
+      { label: 'Sem confirmação', confirmed: false, active: false, paused: null };
+  }
+
   async function togglePauseCloudBot() {
-    var nextPaused = !Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
-    STATE.cloudConfig.paused = nextPaused;
-    renderWidget();
-    await fbReq('telegram_cloud_config', 'PATCH', { paused: nextPaused, updatedAt: Date.now() });
-    toast(nextPaused ? '⏸️ Bot Telegram Nuvem PAUSADO!' : '▶️ Bot Telegram Nuvem RETOMADO (24/7)!', nextPaused ? 'warn' : 'ok');
+    if (STATE.switchPending) return;
+    const current = paperStatus();
+    if (!current.confirmed) {
+      await syncAllCloudAndLocal(true);
+      return;
+    }
+    STATE.switchPending = true;
+    try {
+      const conn = getConn();
+      const client = root.createDeskCloudClient(() => ({dbUrl:conn.fbUrl, authSecret:conn.fbSec}), DEFAULT_FB_URL);
+      const remote = await client.read('telegram_cloud_config');
+      const fresh = root.EncryptosEngineControl.paperStatus(remote.data, STATE.cloudRadar);
+      if (!fresh.confirmed || fresh.paused !== current.paused) {
+        toast('Estado mudou ou expirou. Atualize antes de enviar o comando.', 'warn');
+        return;
+      }
+      const saved = await client.setPaused(!current.paused);
+      STATE.remoteConfig = saved;
+      toast(saved ? 'Comando salvo. Aguardando confirmação do worker.' : 'Comando sem confirmação do Firebase.', saved ? 'ok' : 'warn');
+    } finally {
+      STATE.switchPending = false;
+      renderWidget();
+      setTimeout(() => syncAllCloudAndLocal(false), 3500);
+    }
   }
 
   async function pingCloudBot() {
@@ -1531,8 +1556,8 @@
     var workerCycle = STATE.cloudRadar && STATE.cloudRadar.cycle ? ' · ciclo #' + STATE.cloudRadar.cycle : '';
     var openCnt = getCloudOpenTrades().length;
     var msg = ageSec !== null
-      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's) · ' + workerLabel + workerCycle + ' · Nuvem ' + (STATE.cloudConfig.paused ? 'PAUSADA' : 'ATIVA') + ' · ' + openCnt + ' aberta(s)')
-      : ('📡 Firebase OK · ' + workerLabel + workerCycle + ' · Nuvem ' + (STATE.cloudConfig.paused ? 'PAUSADA' : 'ATIVA') + ' · ' + openCnt + ' aberta(s)');
+      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's) · ' + workerLabel + workerCycle + ' · Nuvem ' + paperStatus().label + ' · ' + openCnt + ' aberta(s)')
+      : ('📡 Firebase OK · ' + workerLabel + workerCycle + ' · Nuvem ' + paperStatus().label + ' · ' + openCnt + ' aberta(s)');
     toast(msg, 'ok');
   }
 
@@ -2302,8 +2327,9 @@
     var cloudOpen = getCloudOpenTrades();
     var localOpen = getLocalOpenTrades();
     var closedAll = getClosedTradesUnified();
-    var paused = Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
-    var cloudEnabled = STATE.cloudConfig.enabled !== false && STATE.cloudConfig.botActive !== false && !paused;
+    var status = paperStatus();
+    var paused = status.paused;
+    var cloudEnabled = status.active;
     var workerTs = num(STATE.cloudRadar && STATE.cloudRadar.ts, 0);
     var workerAgeSec = workerTs > 0 ? Math.max(0, Math.round((Date.now() - workerTs) / 1000)) : null;
     var workerOnline = workerAgeSec !== null && workerAgeSec <= 120;
@@ -2365,7 +2391,7 @@
             '<div class="flex items-center gap-2 flex-wrap">' +
               '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 RADAR / PAPER BOT 24/7 — CONTA OPERACIONAL</strong>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (cloudEnabled ? 'badge-great' : 'badge-warn') + '">' +
-                (cloudEnabled ? '☁️ NUVEM: ATIVA' : (paused ? '☁️ NUVEM: PAUSADA' : '☁️ NUVEM: DESLIGADA')) +
+                ('Paper · ' + status.label) +
               '</span>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (workerOnline ? 'badge-great' : 'badge-warn') + '">' + esc(workerStatusLabel) + '</span>' +
             '</div>' +
@@ -2378,7 +2404,7 @@
         '<div id="eq-tgp-performance-dashboard">' + renderPerformanceDashboardHtml() + '</div>' +
 
         '<div class="flex flex-wrap items-center gap-1.5 text-[11px]">' +
-          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (paused ? '▶️ Retomar Bot' : '⏸️ Pausar Bot') + '</button>' +
+          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (!status.confirmed ? 'Atualizar estado' : paused ? 'Retomar Paper' : 'Pausar Paper') + '</button>' +
           '<button type="button" id="eq-tgp-btn-ping" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">📡 Ping TG</button>' +
           '<button type="button" id="eq-tgp-btn-sync" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (STATE.syncing ? '⏳ Sync...' : '↻ Sync') + '</button>' +
           '<a href="./desk.html" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">🎛️ Desk</a>' +
@@ -2575,6 +2601,7 @@
     VERSION: VERSION,
     openTradeAnalysis: openTradeAnalysis,
     syncAllCloudAndLocal: syncAllCloudAndLocal,
+    paperStatus, togglePauseCloudBot,
     curateForensicSample: curateForensicSample,
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,

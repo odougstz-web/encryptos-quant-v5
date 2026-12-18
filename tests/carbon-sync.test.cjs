@@ -47,3 +47,28 @@ test('Radar checks worker identity, avoids repeated migration and never confirms
   assert.deepEqual(messages,['ok','warn','warn']);
   assert.equal(env.STATE.lastLedgerError.code,'LEDGER_SYNC_FAILED');
 });
+
+test('requested switch is not a heartbeat or proof of readiness', () => {
+  const cfg={paused:true,operational:{paused:false},configRevision:'r1'};
+  const radar={ts:500,activeConfig:{unifiedPaper:true,operationalStateKnown:true,paused:false,configRevision:'r1'},paperLedger:{ready:true,migrationsReady:true}};
+  assert.equal(control.paperStatus(cfg,radar,501).active,true);
+  assert.equal(control.paperStatus(cfg,radar,499).confirmed,false);
+  assert.equal(control.paperStatus(cfg,radar,120501).confirmed,false);
+  assert.equal(control.paperStatus({...cfg,configRevision:'r2'},radar,501).confirmed,false);
+  radar.paperLedger.migrationsReady=false;
+  assert.equal(control.paperStatus(cfg,radar,501).label,'Migração pendente');
+});
+
+test('worker projects committed P&L and remaining exposure only once after partials', () => {
+  const state={account:{initialEquityUsd:100,equityUsd:102,realizedNetUsd:2},positions:{
+    a:{status:'OPEN',marginUsd:10,notionalUsd:100,remainingFraction:.6},
+    b:{status:'CLOSED',marginUsd:40,notionalUsd:400,remainingFraction:1}}};
+  const summary=ledgerApi.accountSummary(state);
+  assert.equal(summary.marginUsd,6);
+  assert.equal(summary.notionalUsd,60);
+  assert.equal(summary.openCount,1);
+  assert.equal(summary.equityUsd,102);
+  delete state.positions.a.marginUsd;
+  assert.equal(ledgerApi.accountSummary(state).marginUsd,null);
+  assert.equal(ledgerApi.accountSummary(null),null);
+});

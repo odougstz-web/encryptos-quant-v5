@@ -426,6 +426,23 @@
     };
   }
 
+  // A saved switch is only an intent. The worker echoes the consumed revision each cycle.
+  function paperStatus(config, radar, now = Date.now()) {
+    const desired = resolveOperationalState(config);
+    const actual = radar?.activeConfig;
+    const age = now - Number(radar?.ts);
+    const result = { label: 'Sem confirmação', confirmed: false, active: false, paused: null };
+    if (!desired || !actual?.unifiedPaper || !(age >= 0 && age <= 120000)) return result;
+    if (actual.operationalStateKnown !== true || actual.paused !== desired.paused ||
+        String(actual.configRevision || '') !== String(config.configRevision || '')) {
+      return { ...result, label: 'Aguardando worker' };
+    }
+    const ready = radar.paperLedger?.ready === true && radar.paperLedger?.migrationsReady === true;
+    return { confirmed: true, paused: desired.paused, active: !desired.paused && ready,
+      label: desired.paused ? 'Pausado' : !radar.paperLedger?.ready ? 'Ledger indisponível' :
+        !ready ? 'Migração pendente' : 'Ativo' };
+  }
+
   function writeOperationalLocal(value) {
     try {
       if (typeof localStorage !== 'undefined' && value) {
@@ -594,6 +611,7 @@
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,
     createDecisionEvent: createDecisionEvent,
+    paperStatus, resolveOperationalState,
     getConfig: getConfig,
     getOperationalState: function () { return operationalState ? copy(operationalState) : null; },
     setConfig: setConfig,

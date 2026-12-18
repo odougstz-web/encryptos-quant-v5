@@ -24,7 +24,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.1.0';
+const VERSION = '5.2.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -2250,7 +2250,37 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   }
 
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
-  const agents12 = []; // Compatibilidade com históricos antigos.
+  // Historical audit votes describe evidence only. The gates above own the verdict.
+  const p1Vote = !lsrAvailable ? 'WAIT' : resolvePillarAgentVote(pList[0]);
+  const p2Vote = !oiAvailable ? 'WAIT' : resolvePillarAgentVote(pList[1]);
+  const p4Vote = resolvePillarAgentVote(pList[3]);
+  const p5Vote = resolvePillarAgentVote(pList[4]);
+  const reqScore = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
+  const a12 = resolveA12AgentState({
+    score: finalScore,
+    scoreThreshold: reqScore,
+    oosApproved,
+    oosNetPct: stats.oosNetPct,
+    backtestTrades: stats.totalExec,
+    mlProb,
+    mlMinProb: cfg.mlMinProb,
+    mlApproved,
+    isRootEntry: route.isRootEntry
+  });
+  const agents12 = [
+    { id: 'A1', name: `REGIME ${subBotId}`, vote: (botAllowedByRegime && botEnabledByUser) ? 'OK' : 'VETO', detail: `${btcRegime.label} (${subBotId}${isDecoupledG5 ? '·Imune' : ''})` },
+    { id: 'A2', name: 'P1 MAIORIA PRESA', vote: p1Vote, detail: pList[0]?.detail || (p1Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `LSR ${lsrVal.toFixed(2)}`) },
+    { id: 'A3', name: 'P2 FLUXO OI REAL', vote: p2Vote, detail: pList[1]?.detail || (p2Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `OI ${fmtSigned(oiEff, 2)}`) },
+    { id: 'A4', name: `ROTA ${route.strategyKey}`, vote: route.approved ? 'OK' : 'VETO', detail: route.approved ? route.triggerDetail : (route.routeVeto || route.strategyTitle) },
+    { id: 'A5', name: 'P4 FORÇA VS BTC', vote: p4Vote, detail: pList[3]?.detail || (p4Vote === 'WAIT' ? 'Pilar não retornou confirmação' : `5m ${fmtSigned(eb5, 1)}`) },
+    { id: 'A6', name: 'P5 CORREDOR BOOK', vote: p5Vote, detail: pList[4]?.detail || (p5Vote === 'WAIT' ? 'Pilar não retornou confirmação' : 'Book OK') },
+    { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: !riskPlan?.feasible ? 'VETO' : isStretchedFromEma29 ? 'WAIT' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
+    { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
+    { id: 'A9', name: 'VELOCIDADE HFT', vote: !median20Gate.approved ? 'VETO' : !(hft.trMin1 > 0) ? 'WAIT' : (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
+    { id: 'A10', name: 'REENTRADA / TAKER', vote: !reentryAllowed ? 'VETO' : deskTakerGate.approved ? 'OK' : deskTakerGate.mode === 'WAIT_FLOW' ? 'WAIT' : 'VETO', detail: reentryMode + ' · Taker ' + deskTakerGate.mode },
+    { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: isFreshLtbSide ? 'OK' : 'WAIT', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
+    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
+  ];
   const stratDisplay = `${route.strategyTitle}${alphaInfo.isAlpha ? ` · ${alphaInfo.badge}` : ''} (R${route.effRange})`;
   const radarEntry = {
     symbol: sym,
@@ -3824,7 +3854,6 @@ async function runCloudAlertCycle() {
     else if (tgState.watching[sym]) capBlockReason = 'ativo_ja_em_monitoramento';
 
     let ledgerReservation = null;
-    if (!capBlockReason && !paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
     if (!capBlockReason) {
       try {
         const reserveResult = await UnifiedPaperEngine.reserveOpen(getPaperLedger(), {
@@ -4062,6 +4091,8 @@ async function runCloudAlertCycle() {
     },
     activeConfig: {
       unifiedPaper: true,
+      configRevision: String(cloudCfg?.configRevision || ''),
+      operationalStateKnown: cfg.operationalStateKnown,
       botActive: cfg.botActive,
       paused: cfg.paused,
       onlyBinanceAlpha: cfg.onlyBinanceAlpha,
@@ -4082,6 +4113,9 @@ async function runCloudAlertCycle() {
       schemaVersion: PaperAccountLedger.SCHEMA_VERSION,
       mode: 'ATOMIC_RESERVATIONS_SHADOW_RECONCILIATION',
       ready: paperLedgerReady,
+      migrationsReady: paperMigrationsReady,
+      summary: paperLedgerReady && paperMigrationsReady
+        ? PaperAccountLedger.accountSummary(getPaperLedger().getCachedState()) : null,
       reconciliation: paperLedgerReport
     },
     paperShadow: {

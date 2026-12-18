@@ -43,7 +43,7 @@ test('Super Panel awaits the Paper Bot, avoids duplicate attempts and reports th
         return new Promise(resolve => { settleOpen = resolve; });
       }
     } },
-    state: { autoExecHistory: {} },
+    state: { pendingManual: new Set() },
     toast: message => messages.push(message),
     lsSet: () => assert.fail('A recusa do Paper Bot não deve enfileirar outra ordem')
   };
@@ -54,16 +54,16 @@ test('Super Panel awaits the Paper Bot, avoids duplicate attempts and reports th
   ), context);
   const signal = { symbol: 'POWERUSDT', tf: '5m', readyToEnter: true, plan: {},
     chosenEngine: { id: 'E3', shortName: 'E3' } };
-  const pending = context.maybeAutoExecutePaper(signal);
-  await context.maybeAutoExecutePaper(signal);
+  const pending = context.dispatchToPaperBot(signal, true);
+  await context.dispatchToPaperBot(signal, true);
   assert.equal(payloads.length, 1);
   assert.deepEqual(messages, []);
 
   settleOpen({ ok: false, reason: 'Ledger Paper não confirmou a reserva.' });
   await pending;
-  assert.match(messages[0], /POWERUSDT.*Ledger Paper não confirmou a reserva/);
-  assert.equal(context.state.autoExecHistory.POWERUSDT.openedAt, 0);
-  await context.maybeAutoExecutePaper(signal);
+  assert.match(messages[0], /Ledger Paper não confirmou a reserva/);
+  assert.equal(context.state.pendingManual.size, 0);
+  assert.doesNotMatch(source, /maybeAutoExecutePaper|autoPaperExec/);
   assert.equal(payloads.length, 1);
 });
 
