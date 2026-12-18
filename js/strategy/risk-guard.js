@@ -408,37 +408,58 @@
       const terminalJournal = Array.isArray(terminalState.journal) ? terminalState.journal : [];
       const seenClosed = new Set();
       const closedTrades = [];
-      ptgJournal.forEach(function (j) {
-        const normalized = normalizeClosedTrade(j, 'PAPER_RADAR');
-        if (!normalized || seenClosed.has(normalized.id)) return;
-        seenClosed.add(normalized.id);
-        closedTrades.push(normalized);
-      });
-      // The Cloud Worker owns its persistent ledger in Firebase; include it without
-      // synthesizing USD PnL or merging its risk counters into the local guard.
-      const canonicalClosedRows = Object.values(canonicalState && canonicalState.positions || {}).filter(function (position) {
-        return String(position && position.status || '').toUpperCase() === 'CLOSED';
-      }).map(function (position) {
-        return Object.assign({}, position.snapshot || {}, position.closeRecord || {}, {
-          id: position.id,
-          source: position.source,
-          closedAt: position.closedAt || position.closeRecord?.closedAt,
-          snapshot: position.snapshot || null
+      const canonicalLedgerReady = Boolean(
+        canonicalState &&
+        Number(canonicalState.account?.equityUsd) > 0 &&
+        canonicalState.migrations?.browser_v1 &&
+        canonicalState.migrations?.cloud_v1
+      );
+      if (canonicalLedgerReady) {
+        // Once both one-time migrations are committed, the ledger is the only
+        // historical authority for all three executors. Local journals are caches.
+        const canonicalClosedRows = Object.values(canonicalState.positions || {}).filter(function (position) {
+          return String(position && position.status || '').toUpperCase() === 'CLOSED';
+        }).map(function (position) {
+          const closeRecord = position.closeRecord && typeof position.closeRecord === 'object'
+            ? position.closeRecord : {};
+          const canonicalHistory = closeRecord.history && typeof closeRecord.history === 'object'
+            ? closeRecord.history : closeRecord;
+          return Object.assign({}, position.snapshot || {}, canonicalHistory, {
+            id: position.id,
+            source: position.source,
+            closedAt: position.closedAt || canonicalHistory.closedAt || canonicalHistory.closedSec
+          });
         });
-      });
-      canonicalClosedRows.forEach(function (record) {
-        const source = String(record.source || '').toUpperCase();
-        const normalized = normalizeClosedTrade(record, source);
-        if (!normalized || seenClosed.has(normalized.id)) return;
-        seenClosed.add(normalized.id);
-        closedTrades.push(normalized);
-      });
-      terminalJournal.forEach(function (j) {
-        const normalized = normalizeClosedTrade(j, 'PAPER_TERMINAL');
-        if (!normalized || seenClosed.has(normalized.id)) return;
-        seenClosed.add(normalized.id);
-        closedTrades.push(normalized);
-      });
+        canonicalClosedRows.forEach(function (record) {
+          const source = String(record.source || '').toUpperCase();
+          const normalized = normalizeClosedTrade(record, source);
+          if (!normalized || seenClosed.has(normalized.id)) return;
+          seenClosed.add(normalized.id);
+          closedTrades.push(normalized);
+        });
+      } else {
+        // Pre-migration compatibility only. Once the markers exist these local
+        // journals are never merged into the account a second time.
+        ptgJournal.forEach(function (record) {
+          const normalized = normalizeClosedTrade(record, 'PAPER_RADAR');
+          if (!normalized || seenClosed.has(normalized.id)) return;
+          seenClosed.add(normalized.id);
+          closedTrades.push(normalized);
+        });
+        terminalJournal.forEach(function (record) {
+          const normalized = normalizeClosedTrade(record, 'PAPER_TERMINAL');
+          if (!normalized || seenClosed.has(normalized.id)) return;
+          seenClosed.add(normalized.id);
+          closedTrades.push(normalized);
+        });
+        const legacyCloudHistory = root.EncryptosBacktestTelegramPaper?.getCloudClosedTrades?.() || [];
+        legacyCloudHistory.forEach(function (record) {
+          const normalized = normalizeClosedTrade(record, 'PAPER_CLOUD');
+          if (!normalized || seenClosed.has(normalized.id)) return;
+          seenClosed.add(normalized.id);
+          closedTrades.push(normalized);
+        });
+      }
       closedTrades.sort(function (a, b) { return b.closedAtMs - a.closedAtMs; });
 
       const known = closedTrades.filter(function (t) { return t.netUsd !== null; });
@@ -494,7 +515,7 @@
         dailyStartEquity: dailyStartEquity,
         localDay: { date: todayKey, netUsd: dailyPnl, count: tradesToday, maxTrades: maxTradesPerDay,
           maxDailyDdPct: Number(ptgConfig.maxDailyDdPct) || 1.5, pauseUntilTs },
-        tradesToday: tradesToday + (currentCloudDay?.count || 0),
+        tradesToday: tradesToday,
         maxOpenPositions: maxOpenPositions,
         maxOpenLong: maxOpenLong,
         maxOpenShort: maxOpenShort,
@@ -505,7 +526,7 @@
         maxConsecutiveLosses: finitePaper([risk.maxConsecutiveLosses], 2),
         openPositions: positions,
         closedTrades: closedTrades,
-        canonicalLedgerReady: Boolean(canonicalState && canonicalState.account?.equityUsd > 0 && canonicalState.migrations?.browser_v1 && canonicalState.migrations?.cloud_v1),
+        canonicalLedgerReady: canonicalLedgerReady,
         canonicalLedgerRevision: canonicalState ? Number(canonicalState.revision) || 0 : null,
         canonicalDaily: canonicalState && canonicalState.daily ? Object.assign({}, canonicalState.daily) : null,
         closedCount: closedTrades.length,
