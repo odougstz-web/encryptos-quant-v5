@@ -3222,19 +3222,48 @@ async function runCloudAlertCycle() {
   // Missing snapshots never auto-close canonical positions: reconciliation is observe-only.
   let paperLedgerReady = false;
   let paperLedgerReport = null;
-  const cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
+  let cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
     id: cloudPaperPositionId(symbol, position),
     symbol,
     source: 'PAPER_CLOUD'
   }));
   try {
+    const ledger = getPaperLedger();
     const legacyRows = cloudBookRows.concat(localPaperStateReady ? localPaperOpenPositions : []);
-    await getPaperLedger().importLegacyOpenPositions(legacyRows, 'CLOUD_CYCLE_BOOTSTRAP');
-    paperLedgerReport = await getPaperLedger().reconcile({
+    await ledger.importLegacyOpenPositions(legacyRows, 'CLOUD_CYCLE_BOOTSTRAP');
+
+    // Recover Cloud positions committed before a worker restart but not yet mirrored
+    // into telegram_cloud_state. The ledger snapshot remains authoritative; no
+    // missing or incomplete snapshot is ever converted into an invented closure.
+    const canonicalState = await ledger.read();
+    for (const canonical of Object.values(canonicalState.positions || {})) {
+      if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+          !['OPEN', 'CLOSING'].includes(String(canonical.status || '').toUpperCase())) continue;
+      const symbol = String(canonical.symbol || '').toUpperCase();
+      if (!symbol || tgState.watching[symbol]) continue;
+      if (!canonical.snapshot || typeof canonical.snapshot !== 'object') {
+        log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica sem snapshot; mantendo reserva e bloqueando duplicata.`);
+        continue;
+      }
+      tgState.watching[symbol] = Object.assign({}, canonical.snapshot, {
+        id: canonical.id,
+        symbol,
+        source: 'PAPER_CLOUD',
+        ledgerRecoveredAt: Date.now()
+      });
+      log('PAPER-LEDGER-RECOVERY', `${symbol}: posição ${canonical.id} recuperada após reinício do worker.`);
+    }
+
+    cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
+      id: cloudPaperPositionId(symbol, position),
+      symbol,
+      source: 'PAPER_CLOUD'
+    }));
+    paperLedgerReport = await ledger.reconcile({
       cloud: cloudBookRows,
       browser: localPaperStateReady ? localPaperOpenPositions : []
     });
-    await getPaperLedger().saveReconciliation(paperLedgerReport);
+    await ledger.saveReconciliation(paperLedgerReport);
     paperLedgerReady = true;
   } catch (ledgerError) {
     log('PAPER-LEDGER', 'Ledger indisponível; novas entradas ficam bloqueadas: ' + (ledgerError?.message || ledgerError));
