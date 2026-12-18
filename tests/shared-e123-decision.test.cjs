@@ -265,3 +265,67 @@ test('stretch is a monitoring state, not automatic E2 entry', () => {
   assert.equal(Decision.monitoringState('stop_estrutural_esticado(8.08%>5.5%)', true), 'PULLBACK_FORMING');
   assert.equal(Decision.monitoringState('taker_contexto(0.84)'), 'WAIT_FLOW');
 });
+
+test('E2 receives balanced-flow confirmation only after a valid closed retest', () => {
+  const setup = { side: 'LONG', ema21: 100, price: 101, nearDynamicEmas: true,
+    bar: { open: 99.5, low: 98, close: 101 } };
+  const flow = { strategy: 'E2', ratio: 1.03, minimum: 1.15, wick: 16, realTaker: true,
+    direction: 'LONG', directionalClose: true, macroCause: true, flowConfirmed: true,
+    nearBase: true, freshBreak: false, rejected: false,
+    reloadConfirmed: Decision.confirmedReload(setup) };
+  assert.equal(flow.reloadConfirmed, true);
+  assert.equal(Decision.evaluateTakerContext(flow).mode, 'RELOAD_CONTEXT');
+  assert.equal(Decision.evaluateTakerContext({ ...flow, strategy: 'E1' }).approved, false);
+  assert.equal(Decision.evaluateTakerContext({ ...flow, strategy: 'E3' }).approved, false);
+  for (const key of ['realTaker', 'directionalClose', 'macroCause', 'flowConfirmed', 'nearBase', 'reloadConfirmed']) {
+    assert.equal(Decision.evaluateTakerContext({ ...flow, [key]: false }).approved, false, key);
+  }
+  for (const contrary of [{ ratio: 0.99 }, { wick: 31 }, { rejected: true }, { ratio: null }]) {
+    assert.equal(Decision.evaluateTakerContext({ ...flow, ...contrary }).approved, false);
+  }
+  assert.equal(Decision.evaluateTakerContext({ ...flow, ratio: 1.30, reloadConfirmed: false }).mode, 'WAIT_RELOAD');
+  assert.equal(Decision.confirmedReload({ ...setup, price: 99.9 }), false);
+  assert.equal(Decision.confirmedReload({ ...setup, bar: { open: 100.2, low: 100.1, close: 101 } }), false);
+  assert.equal(Decision.confirmedReload({ ...setup, bar: { open: 102, low: 99, close: 100.5 } }), false);
+  assert.equal(Decision.confirmedReload({ ...setup, side: 'SHORT', price: 99,
+    bar: { open: 100.5, high: 102, close: 99 } }), true);
+});
+
+test('E3 requires first impulse, accumulated context and directional reclaim', () => {
+  const e3 = { side: 'LONG', bucket: 'E3_NEW_OPPORTUNITY', bucketState: 'TRIGGERED',
+    oiEff: 2, derivedEb: 4, hftJump: 1.5, accum: { hasHtfAccum: true },
+    hadFirstShot: true, springOr2ndWave: true };
+  assert.equal(Decision.evaluateEngines(e3).winner.bucket, 'E3');
+  assert.equal(Decision.evaluateEngines(e3).readyToEnter, true);
+  assert.equal(Decision.evaluateEngines({ ...e3, hadFirstShot: false }).readyToEnter, false);
+  assert.equal(Decision.evaluateEngines({ ...e3, accum: {} }).readyToEnter, false);
+  assert.equal(Decision.evaluateEngines({ ...e3, springOr2ndWave: false }).readyToEnter, false);
+  const up = { boxBreakoutUp: true, wyckoffReaccumSweepLps: true, boxSweepReclaimUp: true };
+  const down = { boxBreakoutDown: true, wyckoffRedistributionLps: true, boxSweepReclaimDown: true };
+  for (const [features, side] of [[up, 'SHORT'], [down, 'LONG']]) {
+    assert.deepEqual(Decision.directionalChartSignals(features, side),
+      { release: false, reload: false, reclaim: false });
+  }
+});
+
+test('armed E1 is watch-only, and confirmed E2 is not relabelled as E1', () => {
+  const signals = { side: 'LONG', oiEff: 3, derivedEb: 4, trMin1: 850,
+    hasSolidCause: true, releaseNow: true, closedTaker: 1.2, accum: { maxRng: 4 } };
+  assert.equal(Decision.evaluateEngines({ ...signals, bucket: 'E1_WAVE_START', bucketState: 'ARMING' }).readyToEnter, false);
+  const reload = Decision.evaluateEngines({ ...signals, bucket: 'E2_PULLBACK',
+    bucketState: 'TRIGGERED', reloadSignal: true, preferredEngineKey: 'E1_BOX_IGNITION' });
+  assert.ok(reload.candidates.filter(candidate => candidate.triggered).length > 1);
+  assert.equal(reload.winner.bucket, 'E2');
+});
+
+test('the Cloud, Radar and Paper executor all keep the E2 flow context', () => {
+  const source = name => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', name), 'utf8');
+  const worker = source('cloud-worker/telegram-top3-notifier.js');
+  const panel = source('js/ui/super-ensemble-panel.js');
+  const paper = source('js/core/paperbot-telegram-live.js');
+  assert.match(worker, /strategy: route\.strategyKey, reloadConfirmed: route\.reloadConfirmed/);
+  assert.match(panel, /strategy: winner\.bucket, reloadConfirmed: reloadSignal/);
+  assert.match(panel, /takerContext: auditedItem\.flowEvidence/);
+  assert.match(paper, /evaluateTakerContext\?\.\(\{ \.\.\.meta\.takerContext, ratio: takerRatio, minimum: cfg\.minTakerRatio/);
+  assert.ok(worker.indexOf('const macroVeto =') < worker.indexOf('const flowEvidence ='));
+});
