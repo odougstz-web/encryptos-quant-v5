@@ -28,10 +28,10 @@ test('desk keeps unique DOM IDs and all literal $id references resolve', () => {
 });
 
 test('saving preferences does not overwrite operational bot flags', () => {
-  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
   const saveHandler = getBetween(html, "$id('btnSaveCfg').onclick", "$id('btnCloseAll').onclick");
 
-  assert.match(saveFn, /explicitOperationalChange/);
+  assert.match(saveFn, /delete writeCfg\.operational/);
   assert.match(saveFn, /delete writeCfg\.paused/);
   assert.match(saveFn, /delete writeCfg\.enabled/);
   assert.match(saveFn, /delete writeCfg\.botActive/);
@@ -87,7 +87,7 @@ test('Desk exposes shared MTF layers and operational risk controls', () => {
   const ids = ['cMtfEnabled', 'cTravelMode', 'cMacroFilter', 'cMacro1', 'cMacro2', 'cConfirmTf', 'cTf', 'cSurfTf', 'cSurfTf2', 'cExitTf', 'cUseLearnedTf', 'cLevMode', 'cStopMode', 'cStopFixed', 'cStopAtr', 'cRiskPct'];
   for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing shared control: ' + id);
 
-  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
   assert.match(saveFn, /rawControl\.risk\.leverageMode/);
   assert.match(saveFn, /rawControl\.risk\.stopMode/);
   assert.match(saveFn, /rawControl\.risk\.riskPerTradePct/);
@@ -166,7 +166,7 @@ test('DEMO mode blocks remote commands and labels synthetic output', () => {
 });
 
 test('saved Firebase secret is not echoed into the password field', () => {
-  const renderFn = getBetween(html, 'function renderCfg(){', 'async function saveCfg(extra){');
+  const renderFn = getBetween(html, 'function renderCfg(){', 'async function saveCfg(){');
   assert.match(renderFn, /cFbSec'\)\.value=''/);
   assert.match(html, /Deixe em branco para manter o valor atual/);
 });
@@ -174,7 +174,8 @@ test('saved Firebase secret is not echoed into the password field', () => {
 test('manual Bot toggles read the latest remote state before changing it', () => {
   const toggleFn = getBetween(html, 'async function toggleBotFromRemoteState(){', "$id('btnBotTgToggle').onclick");
   assert.match(toggleFn, /fbGetStatus\('telegram_cloud_config'\)/);
-  assert.match(toggleFn, /currentPaused/);
+  assert.match(toggleFn, /cloudClient\.setPaused\(nextPaused\)/);
+  assert.doesNotMatch(toggleFn, /saveCfg\(/);
   assert.match(toggleFn, /if\(S\.demo\)/);
 });
 
@@ -209,7 +210,7 @@ test('inline JavaScript parses without syntax errors', () => {
 test('Desk exposes and saves Cloud Worker settings through the shared Firebase contract', () => {
   const ids = ['cEngineCandles','cEngineCandidates','cMinStop','cMinCorridor','cBeAtr','cMaxHold','cRiskBudget','cCapitalUsd','cEnableReversals','cUseLiquidity','cEnableMl','cOnlyAlpha','cAutoTighten'];
   for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing Cloud Worker control: ' + id);
-  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
   assert.match(saveFn, /rawControl\.worker\.engineCandlesLimit/);
   assert.match(saveFn, /rawControl\.worker\.engineMaxCandidates/);
   assert.match(saveFn, /rawControl\.worker\.enableReversals/);
@@ -229,7 +230,7 @@ test('Desk publishes a revision marker and displays per-consumer receipts withou
   for (const consumer of ['desk','telegramCloud','paperBot','autoLoop','collector']) {
     assert.match(html, new RegExp('data-config-sync="' + consumer + '"'));
   }
-  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
+  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
   assert.match(saveFn, /configRevisionAt/);
   assert.match(saveFn, /configRevisionSource='desk'/);
   assert.match(saveFn, /confirmed\.configRevision/);

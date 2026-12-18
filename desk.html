@@ -22,6 +22,7 @@
 <script src="./js/strategy/surf-exit.js?v=5.0.1"></script>
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
+<script src="./js/core/desk-cloud-client.js"></script>
 <script src="./js/core/engine-control-config.js?v=1.0.0"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
@@ -498,6 +499,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .config-sync-card[data-tone="bad"] .config-sync-state{color:#fb7185}
 @media(max-width:700px){.config-sync-grid{grid-template-columns:repeat(5,minmax(125px,1fr));overflow-x:auto;padding-bottom:2px}.config-sync-heading small{font-size:6px}}
 
+body.theme-carbon .cfg-nav{background:var(--bg1);border-color:var(--bd2)}
+body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:#dcffed}
+.cfg-tab:focus-visible{outline:2px solid #00ff88;outline-offset:-2px}
+@media(max-width:650px){.cfg-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.cfg-nav .cfg-tab{min-width:0;padding:6px 2px;min-height:38px}}
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
 <link rel="stylesheet" href="./css/desk-layout.css?v=1">
@@ -535,7 +540,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
           <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
           <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
           <button id="btnModeSim" type="button" class="chip">NUVEM</button>
-          <button id="btnCfg" type="button" class="chip on">🎛️ Config</button>
+          <button id="btnCfg" type="button" class="chip on">Configurar Desk</button>
         </div>
       </div>
     </div>
@@ -703,14 +708,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     </div>
 
     <nav class="cfg-nav" aria-label="Categorias de configuração">
-      <button type="button" class="cfg-tab active" data-cfg-tab="geral" aria-selected="true">01 · GERAL</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="risco" aria-selected="false">02 · RISCO</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="estrategias" aria-selected="false">03 · ESTRATÉGIAS</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="bots" aria-selected="false">04 · BOTS</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="posicoes" aria-selected="false">05 · POSIÇÕES</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="firebase" aria-selected="false">06 · FIREBASE</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="telegram" aria-selected="false">07 · TELEGRAM</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="visual" aria-selected="false">08 · VISUAL</button>
+      <button type="button" class="cfg-tab active" data-cfg-tab="geral" aria-selected="true">Operação</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="risco" aria-selected="false">Risco</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="estrategias" aria-selected="false">Estratégias</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="bots" aria-selected="false">Perfis BTC</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="posicoes" aria-selected="false">Posições</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="firebase" aria-selected="false">Firebase</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="telegram" aria-selected="false">Telegram</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="visual" aria-selected="false">Aparência</button>
     </nav>
 
     <section class="cfg-pane active" data-cfg-pane="geral">
@@ -898,7 +903,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   var COORDS = [{x:16,y:14},{x:50,y:11},{x:84,y:14},{x:14,y:34},{x:86,y:34},{x:14,y:56},{x:86,y:56},{x:16,y:76},{x:84,y:76},{x:18,y:91},{x:50,y:92},{x:82,y:91}];
 
   var S = {
-    sym:'SOLUSDT', tf:'15m', lens:'raiz_auto', oneScreen:true, carbon:false, autoRadar:true, demo:false, showLtb:true, showEma:true, baseBank:50,
+    sym:'SOLUSDT', tf:'15m', lens:'raiz_auto', oneScreen:true, carbon:true, autoRadar:true, demo:false, showLtb:true, showEma:true, baseBank:50,
     t0:Date.now(), rIdx:0, rSec:10, dEq:53.54, dCurve:[50,53.54], dW:12, dL:4,
     candles:[], c5m:[], c15m:[], c1h:[], c4h:[], btcCandles:[], pack:null, pack1h:null, pack4h:null, plan4h:null, phaseRes:null, locAudit:null,
     std:{}, prevEb5:{}, flippedMap:{}, radar:null, botSt:null, btcRegimeObj:null, collectorHeartbeat:null, configSyncAcks:null, firebaseConfigReadAt:0, configWriteReceipt:null,
@@ -954,32 +959,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
   /* ==================== FIREBASE COM VERIFICAÇÃO REAL DE ESCRITA ==================== */
   function getFbCfg(){ return lsG('eq_cloud_sync_cfg_v1',{})||{}; }
-  function fbUrl(node){
-    var c=getFbCfg(), u=String(c.dbUrl||c.url||FB_DEF).trim().replace(/\/+$/,'');
-    if(!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(u))u=FB_DEF;
-    var s=String(c.authSecret||c.secret||'').trim();
-    return u+'/encryptos_v5/'+String(node).replace(/^\/+/,'')+'.json'+(s?'?auth='+encodeURIComponent(s):'');
-  }
-  async function fbGet(n){ try{var r=await fetch(fbUrl(n),{cache:'no-store'});return r.ok?await r.json():null;}catch(_){return null;} }
-  async function fbGetStatus(n){
-    try{
-      var r=await fetch(fbUrl(n),{cache:'no-store'});
-      return {ok:r.ok,status:r.status,data:r.ok?await r.json():null};
-    }catch(e){return {ok:false,status:0,data:null,error:e&&e.message?e.message:'network error'};}
-  }
+  var cloudClient=window.createDeskCloudClient(getFbCfg, FB_DEF);
+  var fbGetStatus=cloudClient.read, fbPatchChecked=cloudClient.patch;
+  async function fbGet(node){return (await cloudClient.read(node)).data;}
   function setCloudUiState(state){
     var el=$id('cloudConn');if(!el)return;
     var labels={connecting:'CLOUD · CONECTANDO',online:'CLOUD · ONLINE',degraded:'CLOUD · PARCIAL',stale:'CLOUD · DADOS ANTIGOS',error:'CLOUD · ERRO'};
     el.className='conn-pill '+state;
     el.innerHTML='<i></i> '+(labels[state]||'CLOUD · INDEFINIDO');
   }
-  async function fbPatchChecked(n,b){
-    try{
-      var r=await fetch(fbUrl(n),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-      return { ok:r.ok, status:r.status };
-    }catch(e){ return { ok:false, status:0, err:e.message }; }
-  }
-
   /* ==================== DESCOMPACTADOR MATRIX500 + DETECTOR "VIRARAM EXP_BTC" ==================== */
   function unpackBatch(b){
     if(!b||typeof b!=='object')return {};
@@ -1508,7 +1496,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
     }
     b.textContent = ps ? '🟠 Bot TG: PAUSED' : '🟢 Bot TG: TRUE';
     b.className = 'chip ' + (ps ? 'amb' : 'grn');
-    $id('btnPauseBot').textContent = ps ? '▶️ Ligar Bot (TRUE)' : '⏸ Pausar Bot';
+    $id('btnPauseBot').textContent = ps ? '▶ Ligar bot na nuvem' : '⏸ Pausar Bot';
     if(cfgState){cfgState.textContent=ps?'PAUSADO':'ATIVO';cfgState.className='cfg-state'+(ps?' paused':'');}
   }
 
@@ -1757,18 +1745,21 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
     var en=c.enabledBots||{},bb=S.btcRegimeObj?.bots||S.radar?.btcRegime?.bots||[];
     $id('cBots').innerHTML=BOTS.map(function(b){var on=en[b.id]!==false,ok=!bb.length||(bb.find(function(x){return x.id===b.id;})?.allowed!==false);return '<button type="button" data-gb="'+b.id+'" class="gb-btn'+(on?' on':'')+(!ok?' lk':'')+'">'+(on?'● ':'○ ')+b.id+' '+esc(b.n)+(!ok?' 🔒':'')+'</button>';}).join('');
-    Array.prototype.forEach.call($id('cBots').querySelectorAll('[data-gb]'),function(b){b.onclick=function(){var id=b.getAttribute('data-gb');S.cfg.enabledBots[id]=S.cfg.enabledBots[id]===false;renderCfg();renderNode();};});
+    Array.prototype.forEach.call($id('cBots').querySelectorAll('[data-gb]'),function(b){b.onclick=function(){var id=b.getAttribute('data-gb');var on=b.classList.toggle('on');b.firstChild.nodeValue=(on?'● ':'○ ')+b.textContent.slice(2);};});
 
+    renderOpenPositions();
+  }
+
+  function renderOpenPositions(){
     var wt=Object.values(S.botSt?.watching||{});
     $id('cOpenList').innerHTML=wt.length?wt.map(function(w){var r=+w.lastRoePct||0;return '<div style="display:flex;justify-content:space-between;align-items:center;background:#07060d;border:1px solid #252038;padding:5px 8px;border-radius:7px;"><span><strong style="color:#fff;">'+esc(w.symbol)+'</strong> <span style="color:'+(w.side==='SHORT'?'#ff4769':'#00ff88')+';">'+esc(w.side)+' '+(w.leverage||10)+'x</span> · <strong style="color:'+(r>=0?'#00ff88':'#ff4769')+';">'+(r>=0?'+':'')+r.toFixed(1)+'% ROE</strong></span><button type="button" data-cl1="'+esc(w.symbol)+'" class="chip" title="Remove somente o acompanhamento virtual; não envia ordem à corretora." style="border-color:#ff4769;color:#ff8fa3;">Remover</button></div>';}).join(''):'<div style="color:var(--tx2);">Nenhuma posição aberta na nuvem agora.</div>';
     Array.prototype.forEach.call($id('cOpenList').querySelectorAll('[data-cl1]'),function(b){b.onclick=function(){var sym=b.getAttribute('data-cl1');if(window.confirm('Remover '+sym+' do monitoramento virtual? Nenhuma ordem será enviada à corretora.'))sendCmd('CLOSE_SYM',sym);};});
   }
 
-  async function saveCfg(extra){
-    extra=extra||{};
+  async function saveCfg(){
     var configRevisionAt=Date.now();
     var configRevision='desk-'+configRevisionAt;
-    if(S.cfgSaving)return false;
+    if(S.cfgSaving||S.botTogglePending)return false;
     var numericFields=$id('cfgBg').querySelectorAll('input[type="number"]');
     for(var ni=0;ni<numericFields.length;ni++){
       if(!numericFields[ni].checkValidity()){
@@ -1796,14 +1787,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       S.baseBank=Math.max(10,+$id('cBank').value||50);
       savePrefs();
 
-      // Saving preferences must preserve Bot operation state.
-      // Only the explicit pause/activate controls may override it.
-      var explicitOperationalChange=typeof extra.paused==='boolean'||typeof extra.enabled==='boolean'||typeof extra.botActive==='boolean';
-      var targetPaused=typeof extra.paused==='boolean'?extra.paused:(typeof extra.enabled==='boolean'?!extra.enabled:(typeof extra.botActive==='boolean'?!extra.botActive:isBotPaused(S.cfg)));
       var nextCfg=Object.assign({},S.cfg,{
-        paused:targetPaused,
-        enabled:!targetPaused,
-        botActive:!targetPaused,
         onlyAltsRoot:$id('cOnlyAlts').checked,
         preferredLens:S.lens,
         maxDistEma29Pct:+$id('cMaxDistEma').value||3.5,
@@ -1843,7 +1827,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         onlyBinanceAlpha:$id('cOnlyAlpha').checked,
         autoTightenVacuum:$id('cAutoTighten').checked,
         updatedFromDeskAt:configRevisionAt
-      },extra);
+      });
+      nextCfg.enabledBots=Object.assign({},S.cfg.enabledBots);
+      $id('cBots').querySelectorAll('[data-gb]').forEach(function(button){
+        nextCfg.enabledBots[button.dataset.gb]=button.classList.contains('on');
+      });
       nextCfg.configRevision=configRevision;
       nextCfg.configRevisionAt=configRevisionAt;
       nextCfg.configRevisionSource='desk';
@@ -1907,9 +1895,6 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         nextCfg.engineControl=unified;
         Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
       }
-      nextCfg.paused=targetPaused;
-      nextCfg.enabled=!targetPaused;
-      nextCfg.botActive=!targetPaused;
 
       S.cfg=nextCfg;
       renderCfg();
@@ -1918,11 +1903,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       renderEquity();
 
       var writeCfg=Object.assign({},nextCfg);
-      if(!explicitOperationalChange){
-        delete writeCfg.paused;
-        delete writeCfg.enabled;
-        delete writeCfg.botActive;
-      }
+      delete writeCfg.paused;
+      delete writeCfg.enabled;
+      delete writeCfg.botActive;
+      delete writeCfg.operational;
+      delete writeCfg.manualCommand;
       var write=await fbPatchChecked('telegram_cloud_config',writeCfg);
       if(!write.ok){
         S.cfg=oldCfg;
@@ -1972,20 +1957,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       if(typeof confirmed.enabled!=='boolean')S.cfg.enabled=!confirmedPaused;
       if(typeof confirmed.botActive!=='boolean')S.cfg.botActive=!confirmedPaused;
       S.botStateUnconfirmed=false;
-      if(explicitOperationalChange&&confirmedPaused!==targetPaused){
-        renderCfg();renderBotTogglePill();renderNode();renderEquity();
-        $id('fbVerifyLine').textContent='O estado remoto difere do solicitado. O estado recebido do Firebase foi exibido.';
-        $id('fbVerifyLine').style.color='#fbbf24';
-        showToast('ESTADO REMOTO DIFERENTE','Confira o estado do Bot antes de continuar.','REVISAR',false);
-        return false;
-      }
       renderCfg();renderBotTogglePill();renderNode();renderEquity();
-      $id('fbVerifyLine').textContent=explicitOperationalChange
-        ?(confirmedPaused?'✅ Bot confirmado como pausado.':'✅ Bot confirmado como ativo.')
-        :(confirmedPaused?'✅ Preferências salvas. Estado remoto continua pausado.':'✅ Preferências salvas. Estado remoto ativo preservado.');
+      $id('fbVerifyLine').textContent=(confirmedPaused?'✅ Preferências salvas. Estado remoto continua pausado.':'✅ Preferências salvas. Estado remoto ativo preservado.');
       $id('fbVerifyLine').style.color='#4ade80';
       renderConfigSyncStatus();
-      showToast('CONFIGURAÇÕES SALVAS',explicitOperationalChange?'Estado do Bot confirmado no Firebase.':'Preferências salvas sem reenviar flags operacionais.',confirmedPaused?'PAUSADO':'ATIVO',true);
+      showToast('CONFIGURAÇÕES SALVAS','Preferências confirmadas no Firebase.',confirmedPaused?'PAUSADO':'ATIVO',true);
       return true;
     }catch(err){
       S.cfg=oldCfg;
@@ -2111,7 +2087,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       setConfigSyncCard(key,'RECIBO ANTIGO','Revisão correta; última confirmação '+configSyncAge(ack.updatedAt),'warn');
       return;
     }
-    if(ack.status==='CONFIG_RECEIVED_OPERATIONAL_UNKNOWN' ||
+    if(ack.operationalStateKnown===false || ack.status==='CONFIG_RECEIVED_OPERATIONAL_UNKNOWN' ||
        ack.status==='CONFIG_APPLIED_OPERATIONAL_UNCONFIRMED' ||
        ack.operationalConfirmed===false && key==='paperBot'){
       setConfigSyncCard(key,'ESTADO OPERACIONAL INCERTO',
@@ -2175,7 +2151,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       if(firstBoot&&S.queue.length&&(NO_SURF[S.sym]||S.sym==='SOLUSDT')){
         openCoin(S.queue[0].symbol,S.cfg.engineTf||S.tf,true,false);
       }
-      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderCfg();updateReason();renderConfigSyncStatus();
+      renderBotTogglePill();renderEquity();renderTickers();renderNode();renderOpenPositions();updateReason();renderConfigSyncStatus();
     }catch(e){
       setCloudUiState('error');
       showToast('FALHA NA SINCRONIZAÇÃO','Não foi possível atualizar os dados do terminal.','VERIFICAR',false);
@@ -2224,14 +2200,23 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         $id('fbVerifyLine').style.color='#fbbf24';
         return false;
       }
-      var currentPaused=typeof remote.data.paused==='boolean'?remote.data.paused:(typeof remote.data.enabled==='boolean'?!remote.data.enabled:(typeof remote.data.botActive==='boolean'?!remote.data.botActive:null));
+      var state=remote.data.operational && typeof remote.data.operational==='object' ? remote.data.operational : remote.data;
+      var currentPaused=typeof state.paused==='boolean'?state.paused:(typeof state.enabled==='boolean'?!state.enabled:(typeof state.botActive==='boolean'?!state.botActive:null));
       if(currentPaused===null){
         // Existing Firebase configs may predate the shared switch. Treat unknown as safely paused;
         // this explicit Desk click initializes the remote flags to an active state.
         currentPaused=true;
       }
       var nextPaused=!currentPaused;
-      return await saveCfg({paused:nextPaused,enabled:!nextPaused,botActive:!nextPaused});
+      var confirmed=await cloudClient.setPaused(nextPaused);
+      if(!confirmed)throw new Error('Estado remoto não confirmado');
+      S.cfg=Object.assign({},S.cfg,confirmed);
+      S.botStateUnconfirmed=false;
+      S.firebaseConfigReadAt=Date.now();
+      S.configWriteReceipt={revision:confirmed.configRevision,sentAt:confirmed.configRevisionAt,confirmedAt:Date.now(),confirmed:true};
+      renderBotTogglePill();renderConfigSyncStatus();
+      showToast('COMANDO CONFIRMADO NO FIREBASE',nextPaused?'Pausa solicitada.':'Ativação solicitada.','PAPER',true);
+      return true;
     }catch(err){
       S.botStateUnconfirmed=true;renderBotTogglePill();
       showToast('FALHA AO ALTERNAR BOT','Não foi possível confirmar o estado remoto.','SEM ALTERAÇÃO',false);
