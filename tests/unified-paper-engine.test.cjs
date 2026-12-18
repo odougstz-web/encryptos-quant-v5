@@ -101,7 +101,7 @@ test('a Cloud snapshot with legacy partials resumes without losing or re-crediti
   position.partialStage = 1;
   position.remWeight = 0.75;
   position.beLocked = true;
-  position.realizedRoePct = 3.125;
+  position.realizedRoePct = 7.11375;
   position.partials = [{
     step: 'LIQ1',
     price: 103,
