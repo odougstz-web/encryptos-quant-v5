@@ -287,7 +287,9 @@ test('partial profit already credited to Radar equity is not double-counted as u
   assert.ok(Math.abs(radarPosition.pnlUsd - (2 + expectedRemainingPnl)) < 0.000001,
     'the trade card includes realized partial plus remaining position');
   const terminalPosition = account.openPositions.find((p) => p.source === 'PAPER_TERMINAL');
-  const terminalRemainingPnl = terminalPosition.pnlUsd - terminalPosition.realizedUsd;
+  const terminalRemainingGross = (terminalPosition.mark - terminalPosition.entry) * terminalPosition.qtyRemaining;
+  const terminalRemainingFees = ((terminalPosition.entry + terminalPosition.mark) * terminalPosition.qtyRemaining * 0.0015) / 2;
+  const terminalRemainingPnl = terminalRemainingGross - terminalRemainingFees;
   assert.ok(Math.abs(account.unrealizedPnl - (expectedRemainingPnl + terminalRemainingPnl)) < 0.000001,
     'the account adds only remaining Radar and Terminal PnL because realized partials are already in canonical equity');
 });
