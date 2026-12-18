@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const ledgerApi = require('../js/core/paper-account-ledger.js');
 
 function firebaseMock(initial = null) {
@@ -224,4 +226,17 @@ test('shadow comparison records three engines as observe-only and highlights div
   assert.equal(report.agreed, false);
   assert.deepEqual(report.divergences, ['verdict', 'strategyKey']);
   assert.equal(report.decisions.length, 3);
+});
+
+test('all Cloud automatic and Desk exits use the canonical close helper', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
+  const closeHelper = source.match(/async function closeCanonicalCloudPosition\([\s\S]*?\n\}/);
+  assert.ok(closeHelper, 'canonical Cloud close helper must exist');
+  assert.match(closeHelper[0], /await ledger\.closePosition\(/);
+  assert.match(closeHelper[0], /recordClosedAndLearn\(/);
+  assert.match(source, /async function processManualCommandIfAny[\s\S]*closeCanonicalCloudPosition\(/);
+  assert.equal([...source.matchAll(/recordClosedAndLearn\(/g)].length, 2,
+    'Cloud trade history and ML training must only be invoked inside the canonical close helper');
+  assert.equal([...source.matchAll(/delete tgState\.watching\[/g)].length, 1,
+    'Cloud watcher removal must only occur after canonical close confirmation');
 });
