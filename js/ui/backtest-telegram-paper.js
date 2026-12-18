@@ -481,6 +481,19 @@
 
   function getCloudOpenTrades() {
     var wMap = (STATE.cloudState && STATE.cloudState.watching) || {};
+    var ledger = getPaperLedger();
+    var canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+    if (canonical && canonical.migrations?.cloud_v1) {
+      wMap = {};
+      Object.values(canonical.positions || {}).forEach(function (position) {
+        if (String(position.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+            !['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase())) return;
+        if (!position.snapshot || typeof position.snapshot !== 'object') return;
+        wMap[position.symbol] = Object.assign({}, position.snapshot, {
+          id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD'
+        });
+      });
+    }
     var out = [];
     Object.keys(wMap).forEach(function (k) {
       var w = wMap[k];
@@ -1276,28 +1289,6 @@
   /* =========================================================================
    * 5. SINCRONIA & COMANDOS DO PAINEL ESCADA 0-4 (PAUSAR, PING, FECHAR, ZERAR)
    * ========================================================================= */
-  async function publishLocalOpenStateToCloud() {
-    const account = root.getUnifiedPaperAccountSnapshot?.();
-    var openPositions = getLocalOpenTrades().map(function (p) {
-      return {
-        marginUsd: account?.openPositions?.find(row => row.id === p.uid)?.margin || null,
-        id: String(p.uid || ''),
-        symbol: normSym(p.symbol),
-        side: String(p.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG',
-        openedSec: timestampSec(p.openedSec, 0),
-        source: p.ledger === 'terminal-paper' ? 'PAPER_TERMINAL' : 'PAPER_RADAR'
-      };
-    }).filter(function (p) { return p.id && p.symbol; });
-    return fbReq('paperbot_local_open_state', 'PUT', {
-      schemaVersion: 1,
-      source: 'BROWSER_PAPER',
-      updatedAt: Date.now(),
-      localEquityUsd: account?.localEquityUsd ?? null,
-      daily: account?.localDay || null,
-      openCount: openPositions.length,
-      openPositions: openPositions
-    });
-  }
 
   async function syncAllCloudAndLocal(showFeedback) {
     if (STATE.syncing) return;
@@ -2388,7 +2379,6 @@
           // (open/closed tabs, counters and local rows) is coalesced to avoid a DOM
           // rebuild for every individual price tick from the Paper Bot stream.
           if (eventName === 'eq5:paperbot-opened' || eventName === 'eq5:paperbot-closed') {
-            publishLocalOpenStateToCloud();
           }
           refreshPerformanceDashboard();
           if (accountViewRefreshTimer !== null) return;
