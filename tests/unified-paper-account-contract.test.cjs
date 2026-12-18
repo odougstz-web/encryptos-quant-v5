@@ -632,13 +632,13 @@ test('Cloud, Radar and Terminal share one canonical position book without a brow
   assert.ok(ledger.includes('async function bootstrapLegacyBook'), 'legacy sources are imported through idempotent one-time migrations');
 });
 
-test('Cloud keeps the last known local Paper book when the browser is offline', () => {
+test('Cloud no longer requires a browser-maintained Paper book while the browser is offline', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
-  assert.ok(worker.includes('Number(localPaperState.updatedAt) > 0'));
-  assert.ok(worker.includes('Keep the last published local book'));
-  assert.ok(worker.includes('estado_paper_local_nao_sincronizado'));
-  assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"));
-  assert.ok(!worker.includes('localPaperStateAgeMs'), 'Cloud must not require the browser tab to heartbeat every 90 seconds');
+  assert.ok(!worker.includes("fbReq('paperbot_local_open_state', 'GET')"));
+  assert.ok(worker.includes('paperMigrationsReady'), 'Cloud waits for the one-time canonical browser migration before new entries');
+  assert.ok(worker.includes('Cloud tick manager from canonical OPEN/CLOSING rows'));
+  assert.ok(worker.includes('tgState.watching = nextWatching'), 'Cloud rebuilds its in-memory manager from the ledger on each cycle');
+  assert.ok(!worker.includes('localPaperStateAgeMs'));
 });
 
 
