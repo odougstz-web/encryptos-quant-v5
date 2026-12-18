@@ -87,3 +87,9 @@ Em Configurar Desk → Posições, o limite diário de entradas (1–100, dia UT
 Corrigido o uso do campo de 0x0 para salvar o cooldown geral. A espera geral passa a aceitar 0–1440 minutos, inclusive valores antes ignorados pelo piso de 10 minutos no worker. Se uma configuração antiga já contém 0 ou menos de 10 minutos, revisar antes de implantar. O 0x0 mantém 3–240 minutos e a quarentena após stop permanece independente. Recibos antigos sem valores de limite não confirmam aplicação.
 
 316 testes Node passaram. Chromium a 390 e 1280 px com Firebase simulado validou edição, rejeição de 101, persistência na reabertura e recibos completos/incompletos. Sem escrita de configuração remota ou deploy. Para reverter, restaurar valores anteriores no Desk e reverter o commit em conjunto no site e no worker.
+
+## Retomada de liquidez LONG · base bd1b722
+
+Estudo isolado em js/strategy/liquidity-watch.js, ligado ao Radar Cloud, Desk, cópia e dossiê. Sem novos pedidos de mercado no ciclo do bot. O dossiê distingue primeiro gatilho e primeira aprovação e mostra a falta de confirmações mesmo com zero vetos. Metodologia e replay em [liquidez-2026-12-18.md](liquidez-2026-12-18.md).
+
+322 testes Node passaram. O replay real conferiu os 22 fechamentos em 5m e 15m e a classificação das velas agregadas. Chromium com rede simulada em 390 e 1440 px validou o aviso, o veto e a cópia. Sem ativação de estratégia, implantação ou validação no Safari físico. Reverter o commit remove o estudo sem migração.

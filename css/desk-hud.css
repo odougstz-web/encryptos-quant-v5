@@ -60,3 +60,4 @@ body.eq-premium .desk-root .top-header {
   .jh-info h2 {font-size:18px}
   .jh-dial {flex-basis:30%}
 }
+.jh-watch:not(:empty) {margin-top:6px;padding-left:8px;border-left:2px solid var(--ion);color:#a9dcf0;font-size:11px}

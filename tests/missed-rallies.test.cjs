@@ -41,3 +41,13 @@ test('exportação distingue ausência de comparação, Top 35 atual e decisão 
   assert.equal(d.missedRalliesOfDay[0].top35,null);
   assert.equal(d.missedRalliesOfDay[0].top35AtAudit,true);
 });
+
+test('um veto inicial não encerra a busca por E2 e faltas de confirmação são explícitas',()=>{
+  const audit = {triggerType:'E3_SWEEP_RECLAIM',okCount:5,verdict:'VETADO',hardVetos:[],metrics:{timeSec:100}};
+  const hit = {idx:24,fut:{barsToPeak:3},audit};
+  const evaluate = i=>i===25 ? {...audit,triggerType:'SEM_GATILHO'} :
+    {...audit,triggerType:'E2_PULLBACK_RELOAD',okCount:8,verdict:'ENTRARIA'};
+  assert.equal(firstTriggerBeforePeak(hit,evaluate).missingConfirmations,2);
+  assert.equal(firstTriggerBeforePeak(hit,evaluate,true).barsAfterRoot,2);
+  assert.equal(firstTriggerBeforePeak(hit,evaluate,true).trigger,'E2_PULLBACK_RELOAD');
+});

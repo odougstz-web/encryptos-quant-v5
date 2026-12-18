@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
+const LiquidityWatch = require('../js/strategy/liquidity-watch.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 const FourPillarRadar = require('../js/strategy/four-pillar-radar.js');
 
@@ -1078,12 +1079,13 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
   const hit = cacheMap.get(cacheKey);
   if (hit && (Date.now() - hit.ts) < ttlMs) return hit.rows;
 
-  const parseBin = (arr, mult = 1) => dedupeCandlesAsc(arr.map((k) => {
+  const parseBin = (arr, mult, perp) => dedupeCandlesAsc(arr.map((k) => {
     const o = parseFloat(k[1]) * mult, h = parseFloat(k[2]) * mult, l = parseFloat(k[3]) * mult, c = parseFloat(k[4]) * mult;
     const vCoin = (parseFloat(k[5]) || 0) / mult, qv = parseFloat(k[7]) || (vCoin * c), trades = Number(k[8]) || 0;
     const tbCoin = (parseFloat(k[9]) || 0) / mult, tbQuote = parseFloat(k[10]) || (tbCoin * c);
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
+      observedBuyQuote: LiquidityWatch.observedBuy(k, perp),
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
       takerBuyVol: qv > 0 ? (tbQuote > 0 ? tbQuote : estimateBarBuyVol(o, h, l, c, qv)) : (tbCoin > 0 ? tbCoin * c : estimateBarBuyVol(o, h, l, c, vCoin * c))
     };
@@ -1094,7 +1096,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
       const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
       if (!r.ok) return [];
       const arr = await r.json();
-      return (Array.isArray(arr) && arr.length >= minRows) ? parseBin(arr, mult) : [];
+      return (Array.isArray(arr) && arr.length >= minRows) ? parseBin(arr, mult, url === fapiUrl) : [];
     } catch (_) {
       return [];
     }
@@ -2293,7 +2295,23 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
   ];
   const stratDisplay = `${route.strategyTitle}${alphaInfo.isAlpha ? ` · ${alphaInfo.badge}` : ''} (R${route.effRange})`;
+  // Observe only after the decision. Never change veto, signal, score or position size.
+  const asOfSec = Math.floor(Date.now()/1000);
+  const contextTf = tf === '15m' || !macroByTf['15m']?.length ? tf : '15m';
+  const contextBars = contextTf === tf ? candlesTf : macroByTf['15m'];
+  const watch = side === 'LONG' ? LiquidityWatch.inspect(
+    LiquidityWatch.closedQuarters(contextBars,contextTf,asOfSec),
+    {tf:'15m', side, asOfSec, minTakerRatio:cfg.minTakerRatio}
+  ) : null;
   const radarEntry = {
+    liquidityWatch: watch && {
+      ...watch, tf:'15m', contextTf, minTakerRatio:cfg.minTakerRatio,
+      oiTrend5m:oi5Raw, lsr5m:lsrAvailable ? lsrRaw : null,
+      entryConfluence: LiquidityWatch.confluence(watch, {
+        verdict:veto ? 'VETOED' : 'APPROVED', trigger:effectiveTriggerApproved, agents:agents12,
+        oiTrend5m:oi5Raw, lsr5m:lsrRaw, tradesRatio:median20Gate.ratio
+      })
+    },
     symbol: sym,
     price: curPrice,
     tf,

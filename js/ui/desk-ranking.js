@@ -39,7 +39,7 @@
       ranking:group.rows.map(({symbol,expBtc5,inPaper,decision:d})=>({
         symbol,expBtc5,inPaper,tf:d?.tf,side:d?.side,score:d?.score,phase:d?.phase,
         strategy:d?.strategyKey,verdict:d?.verdict||'SEM_ANALISE_ATUAL',reason:d?.vetoReason,
-        monitoringState:d?.monitoringState,
+        monitoringState:d?.monitoringState, liquidityWatch:d?.liquidityWatch,
         revisar:d?.verdict==='VETOED' && !d.vetoReason ? 'VETO_SEM_DETALHE' :
           d?.verdict==='VETOED' && d?.audit?.effectiveTriggerApproved ? 'GATILHO_COM_VETO_REVISAR_OUTROS_FILTROS' : undefined,
         agents:d?.agents12?.map(({id,name,vote,detail})=>({id,name,vote,detail})),
