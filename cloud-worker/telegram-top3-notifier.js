@@ -3249,6 +3249,7 @@ async function runCloudAlertCycle() {
     }).filter(Boolean).sort((a, b) => Number(b.closedAt || b.closedSec || 0) - Number(a.closedAt || a.closedSec || 0)).slice(0, 200);
     paperLedgerReady = true;
     paperMigrationsReady = Boolean(
+      Number(canonicalPaperState.account?.equityUsd) > 0 &&
       canonicalPaperState.migrations?.browser_v1 &&
       canonicalPaperState.migrations?.cloud_v1
     );
