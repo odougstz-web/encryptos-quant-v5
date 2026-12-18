@@ -889,7 +889,7 @@
       };
 
       document.querySelectorAll('[data-paper-account-close]').forEach(function (button) {
-        button.onclick = function () {
+        button.onclick = async function () {
           const id = button.getAttribute('data-paper-account-close');
           const source = button.getAttribute('data-paper-account-source');
           if (source === 'PAPER_RADAR') {
@@ -900,9 +900,9 @@
               (0, __eqDeps.showToast)('Posição do Paper Bot Radar não encontrada; nenhuma alteração foi feita.', 'warn');
               return;
             }
-            api.closePaperPosition(id, pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
+            await api.closePaperPosition(id, pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
           } else {
-            if (typeof window.closePaperPositionManual === 'function') window.closePaperPositionManual(id);
+            if (typeof window.closePaperPositionManual === 'function') await window.closePaperPositionManual(id);
           }
         };
       });
@@ -963,16 +963,16 @@
     };
 
     root.getUnifiedPaperAccountSnapshot = getUnifiedPaperAccountSnapshot;
-    root.closeUnifiedPaperPosition = function (id, source) {
+    root.closeUnifiedPaperPosition = async function (id, source) {
       if (source === 'PAPER_RADAR') {
         const api = root.EncryptosPaperTelegram;
         const runtime = api && typeof api.getState === 'function' ? api.getState() : null;
         const pos = runtime && Array.isArray(runtime.openPositions) ? runtime.openPositions.find(function (p) { return String(p.id) === String(id); }) : null;
-        if (pos && api && typeof api.closePaperPosition === 'function') return api.closePaperPosition(id, pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
+        if (pos && api && typeof api.closePaperPosition === 'function') return await api.closePaperPosition(id, pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
         return null;
       }
       const pos = __eqDeps.state.openPositions.find(function (p) { return String(p.id) === String(id); });
-      if (pos) return closePaperPosition(pos, __eqDeps.state.livePrices[pos.symbol] || pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
+      if (pos) return await closePaperPosition(pos, __eqDeps.state.livePrices[pos.symbol] || pos.lastPrice || pos.entry, 'FECHAMENTO MANUAL PELO PAINEL');
       return null;
     };
 
