@@ -571,11 +571,18 @@
     return 0;
   }
 
+  function getCanonicalPaperState() {
+    const ledger = getPaperLedger();
+    const state = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+    if (!state || !(Number(state.account?.equityUsd) > 0) ||
+        !state.migrations?.browser_v1 || !state.migrations?.cloud_v1) return null;
+    return state;
+  }
+
   function getCloudOpenTrades() {
     var wMap = (STATE.cloudState && STATE.cloudState.watching) || {};
-    var ledger = getPaperLedger();
-    var canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
-    if (canonical && canonical.migrations?.cloud_v1) {
+    var canonical = getCanonicalPaperState();
+    if (canonical) {
       wMap = {};
       Object.values(canonical.positions || {}).forEach(function (position) {
         if (String(position.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
@@ -645,29 +652,45 @@
 
   function getLocalOpenTrades() {
     var out = [], seen = {};
-    var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), sources = [];
-    var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
-    if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
-      try {
-        var runtime = root.EncryptosPaperTelegram.getState();
-        if (runtime && Array.isArray(runtime.openPositions)) runtime.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
-      } catch (_) {}
-    }
-    if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
-    // Use the live terminal state first; localStorage is only the persistence fallback.
-    if (terminalState && Array.isArray(terminalState.openPositions)) {
-      terminalState.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
-    }
-    var telegramKnownIds = {};
-    if (pLive) {
-      (Array.isArray(pLive.openPositions) ? pLive.openPositions : []).concat(Array.isArray(pLive.journal) ? pLive.journal : []).forEach(function (p) {
-        if (p && p.id) telegramKnownIds[String(p.id)] = true;
+    var sources = [];
+    var canonical = getCanonicalPaperState();
+    if (canonical) {
+      Object.values(canonical.positions || {}).forEach(function (position) {
+        var source = String(position.source || '').toUpperCase();
+        if (!['PAPER_RADAR', 'PAPER_TERMINAL'].includes(source) ||
+            !['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()) ||
+            !position.snapshot || typeof position.snapshot !== 'object') return;
+        sources.push({
+          record: Object.assign({}, position.snapshot, {
+            id: position.id, symbol: position.symbol, side: position.side, source: position.source
+          }),
+          ledger: source === 'PAPER_RADAR' ? 'paper-telegram' : 'terminal-paper'
+        });
+      });
+    } else {
+      var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null);
+      var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
+      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
+        try {
+          var runtime = root.EncryptosPaperTelegram.getState();
+          if (runtime && Array.isArray(runtime.openPositions)) runtime.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
+        } catch (_) {}
+      }
+      if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
+      if (terminalState && Array.isArray(terminalState.openPositions)) {
+        terminalState.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
+      }
+      var telegramKnownIds = {};
+      if (pLive) {
+        (Array.isArray(pLive.openPositions) ? pLive.openPositions : []).concat(Array.isArray(pLive.journal) ? pLive.journal : []).forEach(function (p) {
+          if (p && p.id) telegramKnownIds[String(p.id)] = true;
+        });
+      }
+      if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) {
+        if (p && p.id && telegramKnownIds[String(p.id)]) return;
+        sources.push({ record: p, ledger: 'terminal-paper' });
       });
     }
-    if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) {
-      if (p && p.id && telegramKnownIds[String(p.id)]) return;
-      sources.push({ record: p, ledger: 'terminal-paper' });
-    });
 
     sources.forEach(function (source) {
       var p = source.record;
@@ -722,74 +745,90 @@
   function getClosedTradesUnified() {
     var out = [], seen = {};
     var delMap = (STATE.curation && STATE.curation.deletedIds) || {};
-    var tgHist = Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [];
+    var localSources = [];
+    var canonical = getCanonicalPaperState();
 
-    tgHist.forEach(function (h) {
-      if (!h || !h.symbol) return;
-      var sym = normSym(h.symbol);
-      var openedSec = timestampSec(h.openedSec || h.openedAt, timestampSec(h.closedAt, Math.floor(Date.now() / 1000)) - 900);
-      var uid = String(h.id || ('TG_' + sym + '_' + openedSec));
-      if (seen[uid] || delMap[uid]) return;
-      seen[uid] = 1;
-      var lev = Math.max(1, num(h.leverage, 10)), roe = num(h.roePct, 0);
-      out.push({
-        uid: uid, origin: 'CLOUD_CLOSED', originBadge: '☁️ Nuvem 24/7 · Telegram',
-        telegramEntryStatus: String(h.telegramEntryStatus || 'untracked'),
-        symbol: sym, side: String(h.side || 'LONG').toUpperCase(),
-        tf: String(h.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
-        subBotId: String(h.subBotId || extractSubBotTag(h.setupTag) || 'G8'),
-        setupTag: String(h.setupTag || 'Engine MTF Nuvem'), leverage: lev,
-        entry: num(h.entry, 0), exit: num(h.exit, 0), stop: num(h.stop, 0),
-        liq1: num(h.liq1, 0), target: num(h.target, 0),
-        mfePct: Number(num(h.mfePct, Math.max(0, roe / lev)).toFixed(2)),
-        maePct: Number(num(h.maePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)), netPct: Number(num(h.netPct, roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(h), beLocked: Boolean(h.beLocked), partialTaken: Boolean(h.partialTaken),
-        openedSec: openedSec, closedSec: timestampSec(h.closedSec || h.closedAt, 0),
-        reason: String(h.reason || (roe >= 0 ? 'TAKE PROFIT / SURF' : 'STOP LOSS')),
-        vec16: isVec16(h.vec16) ? h.vec16 : null, vec8: Array.isArray(h.vec8) ? h.vec8 : null, isOpen: false
+    if (canonical) {
+      Object.values(canonical.positions || {}).forEach(function (position) {
+        if (String(position.status || '').toUpperCase() !== 'CLOSED') return;
+        var closeRecord = position.closeRecord && typeof position.closeRecord === 'object'
+          ? position.closeRecord : {};
+        var record = closeRecord.history && typeof closeRecord.history === 'object'
+          ? closeRecord.history : closeRecord;
+        var source = String(position.source || '').toUpperCase();
+        var ledger = source === 'PAPER_CLOUD' ? 'paper-cloud'
+          : (source === 'PAPER_RADAR' ? 'paper-telegram' : 'terminal-paper');
+        localSources.push({
+          ledger: ledger,
+          record: Object.assign({}, position.snapshot || {}, record, {
+            id: position.id,
+            symbol: position.symbol,
+            source: position.source,
+            closedAt: position.closedAt || record.closedAt || record.closedSec
+          })
+        });
       });
-    });
+    } else {
+      var tgHist = Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [];
+      tgHist.forEach(function (h) {
+        if (h && typeof h === 'object') localSources.push({ record: h, ledger: 'paper-cloud' });
+      });
 
-    var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), localSources = [];
-    var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
-    var radarRuntime = null;
-    if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
-      try { radarRuntime = root.EncryptosPaperTelegram.getState() || null; } catch (_) {}
+      var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null);
+      var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
+      var radarRuntime = null;
+      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
+        try { radarRuntime = root.EncryptosPaperTelegram.getState() || null; } catch (_) {}
+      }
+      if (Array.isArray(radarRuntime && radarRuntime.journal)) radarRuntime.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
+      if (Array.isArray(pLive && pLive.journal)) pLive.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
+      if (Array.isArray(terminalState && terminalState.journal)) terminalState.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
+      if (Array.isArray(pLeg && pLeg.journal)) pLeg.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
     }
-    // Live in-memory ledgers take precedence; persistent copies are retained as fallback and deduped by trade ID.
-    if (Array.isArray(radarRuntime && radarRuntime.journal)) radarRuntime.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
-    if (Array.isArray(pLive && pLive.journal)) pLive.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
-    if (Array.isArray(terminalState && terminalState.journal)) terminalState.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
-    if (Array.isArray(pLeg && pLeg.journal)) pLeg.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
 
     localSources.forEach(function (source) {
       var j = source.record;
       if (!j || !j.symbol) return;
-      var sym = normSym(j.symbol), openedSec = timestampSec(j.openedSec || j.openedAt, timestampSec(j.closedAt, Math.floor(Date.now() / 1000)));
-      var uid = String(j.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : 'TERM_') + sym + '_' + openedSec));
+      var sym = normSym(j.symbol);
+      var openedSec = timestampSec(j.openedSec || j.openedAt,
+        timestampSec(j.closedAt || j.closedSec, Math.floor(Date.now() / 1000)) - 900);
+      var uid = String(j.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : (source.ledger === 'paper-cloud' ? 'TG_' : 'TERM_')) + sym + '_' + openedSec));
       if (seen[uid] || delMap[uid]) return;
       seen[uid] = 1;
-      var lev = Math.max(1, num(j.leverage, 10)), roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
+      var lev = Math.max(1, num(j.leverage, 10));
+      var roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
+      var isCloud = source.ledger === 'paper-cloud';
       var isTg = source.ledger === 'paper-telegram';
       out.push({
-        uid: uid, ledger: source.ledger, origin: 'LOCAL_CLOSED',
-        originBadge: isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local',
-        telegramEntryStatus: isTg ? String(j.telegramEntryStatus || 'untracked') : 'not_applicable',
-        symbol: sym, side: String(j.side || 'LONG').toUpperCase(), tf: String(j.tf || '15m').toLowerCase(),
-        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName || j.viaLabel) || (isTg ? 'PTG' : 'LOC')),
-        setupTag: String(j.strategyName || j.viaLabel || j.setupTag || 'Paper Trade Local'), leverage: lev,
-        entry: num(j.entry || j.entryPrice, 0), exit: num(j.exit || j.exitPrice, 0),
-        stop: num(j.stop || j.stopPrice || j.activeStop, 0), liq1: num(j.liq1 || j.target1, 0),
-        target: num(j.target || j.target2 || j.surfTarget, 0),
+        uid: uid,
+        ledger: source.ledger,
+        origin: isCloud ? 'CLOUD_CLOSED' : 'LOCAL_CLOSED',
+        originBadge: isCloud ? '☁️ Nuvem 24/7 · Telegram' : (isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local'),
+        telegramEntryStatus: (isCloud || isTg) ? String(j.telegramEntryStatus || 'untracked') : 'not_applicable',
+        symbol: sym,
+        side: String(j.side || 'LONG').toUpperCase(),
+        tf: String(j.tf || (STATE.cloudConfig && STATE.cloudConfig.entryTf) || '15m').toLowerCase(),
+        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName || j.setupTag || j.viaLabel) || (isCloud ? 'G8' : (isTg ? 'PTG' : 'LOC'))),
+        setupTag: String(j.setupTag || j.strategyName || j.viaLabel || (isCloud ? 'Engine MTF Nuvem' : 'Paper Trade Local')),
+        leverage: lev,
+        entry: num(j.entry || j.entryPrice, 0),
+        exit: num(j.exit || j.exitPrice, 0),
+        stop: num(j.stop || j.stopPrice || j.activeStop || j.finalStop, 0),
+        liq1: num(j.liq1 || j.target1, 0),
+        target: num(j.target || j.target2 || j.surfTarget || j.targetPrice, 0),
         mfePct: Number(num(j.mfePct != null ? j.mfePct : (j.maxFavorablePct != null ? j.maxFavorablePct : j.maxWavePct), Math.max(0, roe / lev)).toFixed(2)),
         maePct: Number(num(j.maePct != null ? j.maePct : j.maxAdversePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)), netPct: Number(num(j.netPct, roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(j), beLocked: Boolean(j.beLocked || j.beMoved || j.hitLiq1),
-        partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1), openedSec: openedSec,
+        roePct: Number(roe.toFixed(1)),
+        netPct: Number(num(j.netPct, roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(j),
+        beLocked: Boolean(j.beLocked || j.beMoved || j.hitLiq1),
+        partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1),
+        openedSec: openedSec,
         closedSec: timestampSec(j.closedSec || j.closedAt, 0),
-        reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF LOCAL' : 'STOP LOSS LOCAL')),
-        vec16: isVec16(j.vec16) ? j.vec16 : null, vec8: Array.isArray(j.vec8) ? j.vec8 : null, isOpen: false
+        reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF' : 'STOP LOSS')),
+        vec16: isVec16(j.vec16) ? j.vec16 : null,
+        vec8: Array.isArray(j.vec8) ? j.vec8 : null,
+        isOpen: false
       });
     });
     return out.sort(function (a, b) { return (b.closedSec || b.openedSec) - (a.closedSec || a.openedSec); });
