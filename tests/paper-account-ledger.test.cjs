@@ -1,0 +1,186 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const ledgerApi = require('../js/core/paper-account-ledger.js');
+
+function firebaseMock(initial = null) {
+  let state = initial;
+  let revision = 0;
+  let missingEtag = false;
+  const calls = { get: 0, put: 0, conflicts: 0 };
+  const fetchImpl = async (_url, options = {}) => {
+    if (options.method === 'GET') {
+      calls.get++;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: name => name.toLowerCase() === 'etag' && !missingEtag ? '"v' + revision + '"' : null },
+        json: async () => state == null ? null : JSON.parse(JSON.stringify(state))
+      };
+    }
+    assert.equal(options.method, 'PUT');
+    calls.put++;
+    const expected = options.headers && options.headers['If-Match'];
+    if (expected !== '"v' + revision + '"') {
+      calls.conflicts++;
+      return { ok: false, status: 412, headers: { get: () => null }, json: async () => null };
+    }
+    state = JSON.parse(options.body);
+    revision++;
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => state };
+  };
+  return {
+    fetchImpl, calls,
+    get state() { return state; },
+    setMissingEtag(value) { missingEtag = value; }
+  };
+}
+
+function create(mock, clock) {
+  return ledgerApi.createFirebaseLedger({
+    dbUrl: 'https://example-default-rtdb.firebaseio.com',
+    fetchImpl: mock.fetchImpl,
+    now: clock || (() => 1000000),
+    reservationTtlMs: 30000,
+    maxAttempts: 12
+  });
+}
+
+const position = (reservation, source = 'PAPER_RADAR') => ({
+  id: reservation.positionId, symbol: 'BTCUSDT', side: 'LONG',
+  source, entry: 100, stop: 98, qtyInitial: 2, qtyOpen: 2,
+  marginUsd: 50, notionalInitial: 200, leverage: 4, remWeight: 1
+});
+
+test('Firebase ledger reserves the same symbol atomically under concurrent writers', async () => {
+  const mock = firebaseMock();
+  const a = create(mock);
+  const b = create(mock);
+  const results = await Promise.all([
+    a.reserveOpen({ idempotencyKey: 'radar:sig-1', symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_RADAR', marginUsd: 50, policy: { maxOpenPositions: 6, equityUsd: 1000 } }),
+    b.reserveOpen({ idempotencyKey: 'cloud:sig-2', symbol: 'BTCUSDT', side: 'SHORT', source: 'PAPER_CLOUD', marginUsd: 50, policy: { maxOpenPositions: 6, equityUsd: 1000 } })
+  ]);
+  assert.equal(results.filter(result => result.ok).length, 1);
+  assert.equal(results.filter(result => !result.ok).length, 1);
+  assert.ok(mock.calls.conflicts >= 1, 'a writer must retry after the stale ETag');
+  const state = await a.read();
+  assert.equal(Object.values(state.reservations).filter(row => row.status === 'RESERVED').length, 1);
+});
+
+test('idempotency returns the same reservation and position identity after retries', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  const request = { idempotencyKey: 'CLOUD:TG_SIG_10_BTCUSDT_LONG', symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_CLOUD', marginUsd: 30 };
+  const first = await ledger.reserveOpen(request);
+  const replay = await ledger.reserveOpen(request);
+  assert.equal(first.ok, true);
+  assert.equal(replay.ok, true);
+  assert.equal(replay.idempotent, true);
+  assert.equal(replay.reservation.reservationId, first.reservation.reservationId);
+  assert.equal(mock.calls.put, 1);
+});
+
+test('reservation is committed once and close is idempotent across restarts', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  const reserved = await ledger.reserveOpen({
+    idempotencyKey: 'terminal:order-1', symbol: 'ETHUSDT', side: 'SHORT',
+    source: 'PAPER_TERMINAL', marginUsd: 45, policy: { maxOpenShort: 2, equityUsd: 1000 }
+  });
+  const opened = await ledger.commitOpen(reserved.reservation.reservationId, Object.assign(position(reserved.reservation, 'PAPER_TERMINAL'), {
+    symbol: 'ETHUSDT', side: 'SHORT'
+  }));
+  const replayOpen = await ledger.commitOpen(reserved.reservation.reservationId, Object.assign(position(reserved.reservation, 'PAPER_TERMINAL'), {
+    symbol: 'ETHUSDT', side: 'SHORT'
+  }));
+  assert.equal(opened.ok, true);
+  assert.equal(replayOpen.ok, true);
+  assert.equal(replayOpen.idempotent, true);
+  const closed = await ledger.closePosition(reserved.reservation.positionId, { exit: 95, netUsd: 8.5 });
+  const replayClose = await ledger.closePosition(reserved.reservation.positionId, { exit: 95, netUsd: 8.5 });
+  assert.equal(closed.ok, true);
+  assert.equal(replayClose.idempotent, true);
+  const state = await ledger.read();
+  assert.equal(state.positions[reserved.reservation.positionId].status, 'CLOSED');
+  assert.equal(state.reservations[reserved.reservation.reservationId].status, 'CLOSED');
+});
+
+test('limits include active reservations, directional capacity and available margin', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  const first = await ledger.reserveOpen({
+    idempotencyKey: 'one', symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_RADAR',
+    marginUsd: 70, policy: { maxOpenPositions: 1, equityUsd: 100 }
+  });
+  assert.equal(first.ok, true);
+  const totalBlocked = await ledger.reserveOpen({
+    idempotencyKey: 'two', symbol: 'ETHUSDT', side: 'LONG', source: 'PAPER_CLOUD',
+    marginUsd: 10, policy: { maxOpenPositions: 1, equityUsd: 100 }
+  });
+  assert.equal(totalBlocked.ok, false);
+  assert.match(totalBlocked.reason, /Limite global/);
+  const marginBlocked = await ledger.reserveOpen({
+    idempotencyKey: 'three', symbol: 'SOLUSDT', side: 'SHORT', source: 'PAPER_CLOUD',
+    marginUsd: 40, policy: { maxOpenPositions: 0, equityUsd: 100 }
+  });
+  assert.equal(marginBlocked.ok, false);
+  assert.match(marginBlocked.reason, /Margem Paper/);
+});
+
+test('expired reservation cannot be committed and a new signal can reserve the symbol', async () => {
+  const mock = firebaseMock();
+  let now = 1000000;
+  const ledger = create(mock, () => now);
+  const first = await ledger.reserveOpen({ idempotencyKey: 'expired-order', symbol: 'ADAUSDT', side: 'LONG', source: 'PAPER_RADAR' });
+  now += 31000;
+  const lateCommit = await ledger.commitOpen(first.reservation.reservationId, Object.assign(position(first.reservation), { symbol: 'ADAUSDT' }));
+  assert.equal(lateCommit.ok, false);
+  assert.match(lateCommit.reason, /expirou/);
+  const next = await ledger.reserveOpen({ idempotencyKey: 'fresh-order', symbol: 'ADAUSDT', side: 'SHORT', source: 'PAPER_CLOUD' });
+  assert.equal(next.ok, true);
+});
+
+test('legacy migration never resurrects a closed position and reconcile reports without closing anything', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  const legacy = { id: 'PB-OLD-1', symbol: 'XRPUSDT', side: 'LONG', source: 'PAPER_TERMINAL', entry: 1, marginUsd: 20 };
+  const imported = await ledger.importLegacyOpenPositions([legacy], 'TEST_MIGRATION');
+  assert.equal(imported.imported, 1);
+  await ledger.closePosition('PB-OLD-1', { exit: 1.1, netUsd: 1 });
+  const again = await ledger.importLegacyOpenPositions([legacy], 'TEST_REPLAY');
+  assert.equal(again.imported, 0);
+  const report = await ledger.reconcile({
+    terminal: [legacy],
+    cloud: []
+  });
+  assert.equal(report.mode, 'OBSERVE_ONLY');
+  assert.equal(report.discrepancies.some(row => row.type === 'CANONICAL_ONLY'), false);
+  const state = await ledger.read();
+  assert.equal(state.positions['PB-OLD-1'].status, 'CLOSED');
+});
+
+test('Firebase ledger fails closed when conditional transaction metadata is absent', async () => {
+  const mock = firebaseMock();
+  mock.setMissingEtag(true);
+  const ledger = create(mock);
+  await assert.rejects(
+    ledger.reserveOpen({ idempotencyKey: 'missing-etag', symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_RADAR' }),
+    /ETag/
+  );
+});
+
+test('reconciliation reports browser-only and cloud-only positions without fabricating closures', () => {
+  const state = ledgerApi.normalizeState({
+    positions: {
+      CANON: { id: 'CANON', symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_CLOUD', status: 'OPEN' }
+    }
+  });
+  const report = ledgerApi.reconcileBooks(state, {
+    browser: [{ id: 'LOCAL', symbol: 'ETHUSDT', side: 'SHORT', source: 'PAPER_TERMINAL' }]
+  }, 2000);
+  assert.equal(report.mode, 'OBSERVE_ONLY');
+  assert.deepEqual(report.discrepancies.map(row => row.type).sort(), ['BOOK_ONLY', 'CANONICAL_ONLY']);
+  assert.equal(state.positions.CANON.status, 'OPEN');
+});
+
