@@ -636,8 +636,12 @@
             closedRecovered++;
           }
         }
+        // This array belongs to Paper Terminal. Legacy rows often have no source
+        // or ID, so filtering only explicit PAPER_TERMINAL labels leaves stale
+        // duplicates behind after stable IDs are assigned during migration.
         __eqDeps.state.openPositions = __eqDeps.state.openPositions.filter(function (position) {
-          return String(position.source || '').toUpperCase() !== 'PAPER_TERMINAL';
+          const source = String(position.source || '').toUpperCase();
+          return Boolean(source) && source !== 'PAPER_TERMINAL';
         }).concat(activeRows.map(function (row) {
           return Object.assign({}, row.snapshot, { id: row.id, source: 'PAPER_TERMINAL',
             paperReservationId: row.reservationId || row.snapshot.paperReservationId || null });
