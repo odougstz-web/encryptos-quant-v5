@@ -27,7 +27,7 @@
     candleLimit: 240,
     useLearnedProfiles: true,  // Usa o Melhor Timeframe + Estratégia aprendidos p/ cada moeda!
     skipQuarantinedCoins: true,// Ignora moedas reprovadas em todos os TFs no Teste Cego OOS
-    autoOpenPaperBot: true,    // Abre no Paper Bot respeitando o Guardião de Risco
+    autoOpenPaperBot: false,   // Descontinuado: execução automática exclusiva do Cloud Worker
     minScoreAPlus: 74,         // Score mínimo de Ignição Pura A+
     maxCoinsPerCycle: 18,      // Limite por ciclo p/ não sobrecarregar o celular
     dedupeWindowMs: 45 * 60 * 1000 // Evita reabrir a mesma moeda em 45 min
@@ -516,17 +516,9 @@
             'ok'
           );
 
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('eq2:auto-signal', { detail: hit }));
-          }
-
-          if (this.cfg.autoOpenPaperBot && typeof bridge?.dispatchToPaperBot === 'function') {
-            const dispatched = bridge.dispatchToPaperBot(hit);
-            if (dispatched === false) {
-              this.lastSkippedGuard += 1;
-              this._pushAudit(`🛡️ Guardião vetou abertura automática de ${sym}`, 'warn');
-            }
-          }
+          // Browser Auto-Loop is analysis/visualization only.
+          // Cloud Worker independently evaluates the same persisted Radar profile and is
+          // the sole automatic executor, so this page must never emit an order event.
         }
 
         this.lastCycleDurationMs = Date.now() - startedAt;
