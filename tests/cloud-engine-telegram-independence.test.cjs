@@ -34,10 +34,14 @@ test('Cloud decisions and Paper position creation precede best-effort Telegram d
   assert.ok(cycleStart >= 0 && mainStart > cycleStart, 'Cloud strategy cycle must exist');
   const cycle = worker.slice(cycleStart, mainStart);
 
-  const positionCreate = cycle.indexOf('tgState.watching[sym] = {');
-  const telegramSend = cycle.indexOf('sendTelegramMessageDetailed([', positionCreate);
-  assert.ok(positionCreate >= 0, 'Paper position must be created by the Cloud engine');
-  assert.ok(telegramSend > positionCreate, 'Telegram delivery must happen after the Paper position is created');
+  const positionCreate = cycle.indexOf('const cloudPosition = {');
+  const canonicalCommit = cycle.indexOf('await getPaperLedger().commitOpen(', positionCreate);
+  const watcherPublish = cycle.indexOf('tgState.watching[sym] = cloudPosition', canonicalCommit);
+  const telegramSend = cycle.indexOf('sendTelegramMessageDetailed([', watcherPublish);
+  assert.ok(positionCreate >= 0, 'Cloud position must be prepared by the Paper engine');
+  assert.ok(canonicalCommit > positionCreate, 'Cloud position must be committed to the canonical ledger');
+  assert.ok(watcherPublish > canonicalCommit, 'Cloud position must enter the watcher only after canonical commit');
+  assert.ok(telegramSend > watcherPublish, 'Telegram delivery must happen after canonical Paper position creation');
   assert.doesNotMatch(cycle, /TELEGRAM_BOT_TOKEN/,
     'Cloud strategy evaluation must not depend on Telegram credentials');
 });
