@@ -3401,17 +3401,17 @@ async function runCloudAlertCycle() {
       symbol: sym,
       side: discoverySide,
       timestamp: Date.now(),
-      paperLegacy: legacyPanelRow
+      superPanelReference: legacyPanelRow
         ? { verdict: 'APPROVED', strategyKey: legacyPanelRow.strategyKey || legacyPanelRow.strategy?.key, side: legacyPanelRow.side || discoverySide, score: legacyPanelRow.score }
         : { verdict: 'VETOED', reason: 'não_qualificado_no_super_panel' },
-      currentEngine: {
+      currentCloudAudit: {
         verdict: res.signal ? 'APPROVED' : 'VETOED',
         strategyKey: candidate.strategyKey,
         side: candidate.side || discoverySide,
         score: candidate.score,
         reason: res.veto || candidate.vetoReason
       },
-      canonicalPaper: {
+      canonicalExecutionGate: {
         verdict: res.signal ? 'PENDING_RESERVATION' : 'VETOED',
         strategyKey: candidate.strategyKey,
         side: candidate.side || discoverySide,
@@ -3482,8 +3482,8 @@ async function runCloudAlertCycle() {
     }
 
     if (cfg.paused || tgState.watching[sym]) {
-      shadowInput.canonicalPaper.verdict = 'SKIPPED';
-      shadowInput.canonicalPaper.reason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
+      shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
+      shadowInput.canonicalExecutionGate.reason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
@@ -3538,8 +3538,8 @@ async function runCloudAlertCycle() {
           const recovered = reserveResult.position?.snapshot;
           if (recovered && !tgState.watching[sym]) tgState.watching[sym] = recovered;
           updateSignalCandidate(tgState, signalId, { verdict: 'RECOVERED', reason: 'posição_recuperada_do_ledger' });
-          shadowInput.canonicalPaper.verdict = 'OPENED';
-          shadowInput.canonicalPaper.reason = 'posição_canonica_existente';
+          shadowInput.canonicalExecutionGate.verdict = 'OPENED';
+          shadowInput.canonicalExecutionGate.reason = 'posição_canonica_existente';
           shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
           stateDirty = true;
           continue;
@@ -3552,8 +3552,8 @@ async function runCloudAlertCycle() {
     }
 
     if (capBlockReason) {
-      shadowInput.canonicalPaper.verdict = 'SKIPPED';
-      shadowInput.canonicalPaper.reason = capBlockReason;
+      shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
+      shadowInput.canonicalExecutionGate.reason = capBlockReason;
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
       if (appendDecisionToBlackBox(tgState, {
@@ -3646,16 +3646,16 @@ async function runCloudAlertCycle() {
     const ledgerCommit = await getPaperLedger().commitOpen(ledgerReservation.reservationId, cloudPosition);
     if (!ledgerCommit.ok) {
       await getPaperLedger().releaseReservation(ledgerReservation.reservationId, ledgerCommit.reason || 'commit_open_falhou').catch(() => {});
-      shadowInput.canonicalPaper.verdict = 'SKIPPED';
-      shadowInput.canonicalPaper.reason = ledgerCommit.reason || 'commit_open_falhou';
+      shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
+      shadowInput.canonicalExecutionGate.reason = ledgerCommit.reason || 'commit_open_falhou';
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
-      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: shadowInput.canonicalPaper.reason });
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: shadowInput.canonicalExecutionGate.reason });
       continue;
     }
     tgState.watching[sym] = cloudPosition;
     paperDay(tgState).count++;
-    shadowInput.canonicalPaper.verdict = 'APPROVED';
-    shadowInput.canonicalPaper.reason = 'reserva_atomica_confirmada';
+    shadowInput.canonicalExecutionGate.verdict = 'APPROVED';
+    shadowInput.canonicalExecutionGate.reason = 'reserva_atomica_confirmada';
     shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
 
