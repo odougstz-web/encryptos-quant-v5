@@ -3469,6 +3469,98 @@ async function getAdaptiveRadarDerivatives(symbol, tf) {
   return value;
 }
 
+function buildCanonicalManagedPosition(canonical) {
+  const row = canonical && typeof canonical === 'object' ? canonical : {};
+  const snapshot = row.snapshot && typeof row.snapshot === 'object' ? row.snapshot : {};
+  const source = String(row.source || snapshot.source || 'PAPER_CLOUD').toUpperCase();
+  const entry = Number(snapshot.entry ?? snapshot.entryPrice ?? row.entry);
+  const leverage = Math.max(1, Number(snapshot.leverage ?? row.leverage) || 1);
+  const notionalUsd = Math.max(0, Number(
+    snapshot.notionalInitial ?? snapshot.notional ?? snapshot.sizingSnapshot?.plannedNotionalUsd ??
+    row.notionalUsd ?? (entry > 0 ? (Number(snapshot.qtyInitial ?? snapshot.initialQty ?? row.qty) || 0) * entry : 0)
+  ) || 0);
+  const marginUsd = Math.max(0, Number(
+    snapshot.marginUsd ?? snapshot.margin ?? snapshot.sizingSnapshot?.plannedMarginUsd ??
+    row.marginUsd ?? (notionalUsd / leverage)
+  ) || 0);
+  const qtyInitial = Math.max(0, Number(
+    snapshot.qtyInitial ?? snapshot.initialQty ?? snapshot.quantity ?? snapshot.qty ??
+    snapshot.sizingSnapshot?.plannedQty ?? row.qty ?? (entry > 0 ? notionalUsd / entry : 0)
+  ) || 0);
+  const qtyOpenRaw = snapshot.qtyOpen ?? snapshot.remQty ?? snapshot.remainingQty ??
+    row.remainingQty ?? (qtyInitial * Math.max(0, Math.min(1, Number(row.remainingFraction ?? 1))));
+  const qtyOpen = Math.max(0, Math.min(qtyInitial || Number.MAX_SAFE_INTEGER, Number(qtyOpenRaw) || 0));
+  const remWeight = qtyInitial > 0 ? Math.max(0, Math.min(1, qtyOpen / qtyInitial))
+    : Math.max(0, Math.min(1, Number(row.remainingFraction ?? 1)));
+  const partials = Array.isArray(snapshot.partials) ? snapshot.partials.slice() : [];
+  const partialNetUsd = partials.reduce((sum, part) => sum + (Number(part?.netUsd ?? part?.realizedUsd) || 0), 0);
+  const realizedUsd = Number.isFinite(Number(snapshot.realizedUsd ?? snapshot.realizedPnlUsd))
+    ? Number(snapshot.realizedUsd ?? snapshot.realizedPnlUsd)
+    : partialNetUsd;
+  const partialStage = Math.max(
+    Number(snapshot.partialStage) || 0,
+    Number(snapshot.stage) || 0,
+    snapshot.hitLiq2 ? 2 : 0,
+    snapshot.hitLiq1 ? 1 : 0,
+    partials.some((part) => String(part.step || '').toUpperCase().includes('2')) ? 2 : 0,
+    partials.length > 0 ? 1 : 0
+  );
+  const liq1 = Number(snapshot.liq1 ?? snapshot.initialLiq1 ?? snapshot.target1 ?? snapshot.originalTarget1 ?? 0) || 0;
+  const liq2 = Number(snapshot.liq2 ?? snapshot.initialLiq2 ?? snapshot.target2 ?? snapshot.initialTarget2 ?? 0) || 0;
+  const target = Number(snapshot.target ?? snapshot.initialTarget ?? snapshot.surfTarget ?? snapshot.target2 ?? snapshot.initialTarget2 ?? 0) || 0;
+  const stop = Number(snapshot.stop ?? snapshot.activeStop ?? snapshot.finalStop ?? row.stop ?? 0) || 0;
+  const sizingSnapshot = Object.assign({}, snapshot.sizingSnapshot || {}, {
+    plannedQty: Number(snapshot.sizingSnapshot?.plannedQty) > 0 ? Number(snapshot.sizingSnapshot.plannedQty) : qtyInitial,
+    plannedMarginUsd: Number(snapshot.sizingSnapshot?.plannedMarginUsd) > 0 ? Number(snapshot.sizingSnapshot.plannedMarginUsd) : marginUsd,
+    plannedNotionalUsd: Number(snapshot.sizingSnapshot?.plannedNotionalUsd) > 0 ? Number(snapshot.sizingSnapshot.plannedNotionalUsd) : notionalUsd
+  });
+  const isCloudLegacyV1 = source === 'PAPER_CLOUD' && Number(snapshot.surfPresetVersion) === 1;
+
+  return Object.assign({}, snapshot, {
+    id: String(row.id || snapshot.id || ''),
+    source,
+    sourcePipeline: String(snapshot.sourcePipeline || (
+      source === 'PAPER_RADAR' ? 'RADAR_AUTO_LOOP' :
+      (source === 'PAPER_TERMINAL' ? 'PAPER_TERMINAL' : 'CLOUD_TELEGRAM_WORKER')
+    )),
+    symbol: String(row.symbol || snapshot.symbol || '').toUpperCase(),
+    side: String(row.side || snapshot.side || 'LONG').toUpperCase(),
+    entry,
+    stop,
+    initialStop: Number(snapshot.initialStop ?? snapshot.stopAtEntry ?? snapshot.activeStop ?? stop) || stop,
+    liq1,
+    liq2,
+    target,
+    leverage,
+    qtyInitial,
+    qtyOpen,
+    remainingQty: qtyOpen,
+    remWeight,
+    remainingFraction: remWeight,
+    marginUsd,
+    notionalInitial: notionalUsd,
+    sizingSnapshot,
+    partials,
+    realizedUsd,
+    realizedRoePct: Number.isFinite(Number(snapshot.realizedRoePct))
+      ? Number(snapshot.realizedRoePct)
+      : (marginUsd > 0 ? realizedUsd / marginUsd * 100 : 0),
+    partialStage,
+    partialTakePct: Number(snapshot.partialTakePct ?? snapshot.partialPercent) ||
+      (partials.length && qtyInitial > 0 ? (Number(partials[0]?.qty) / qtyInitial * 100) : 25),
+    surfPresetVersion: isCloudLegacyV1 ? 1 : 2,
+    beTriggerRoePct: Number(snapshot.beTriggerRoePct) || 8,
+    beLocked: Boolean(snapshot.beLocked || snapshot.hitLiq1),
+    vacuumWarned: Boolean(snapshot.vacuumWarned || snapshot.vacWarned),
+    openedSec: Number(snapshot.openedSec) || Math.floor((Number(row.openedAt || snapshot.openedAt) || Date.now()) / 1000),
+    lastPrice: Number(snapshot.lastPrice || snapshot.currentPrice || entry) || entry,
+    lastTickSec: Number(snapshot.lastTickSec || snapshot.openedSec) || 0,
+    maxFavorablePct: Number(snapshot.maxFavorablePct ?? snapshot.mfePct) || 0,
+    maxAdversePct: Number(snapshot.maxAdversePct ?? snapshot.maePct) || 0
+  });
+}
+
+
 async function runCloudAlertCycle() {
   const eng = loadRealEngineInVm();
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
@@ -3529,21 +3621,29 @@ async function runCloudAlertCycle() {
       canonicalPaperState.migrations?.cloud_v1
     );
 
-    // Rebuild the Cloud tick manager from canonical OPEN/CLOSING rows on every cycle.
-    // A deleted/stale row in telegram_cloud_state can never resurrect a closed trade.
+    // One Cloud manager owns every canonical Paper position, regardless of its
+    // original entry adapter. The ledger remains the authority; this map is only
+    // a rebuildable tick cache and is recreated after every Worker cycle/restart.
     const nextWatching = {};
+    const managedSources = new Set(['PAPER_CLOUD', 'PAPER_RADAR', 'PAPER_TERMINAL']);
     for (const canonical of Object.values(canonicalPaperState.positions || {})) {
-      if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+      const source = String(canonical.source || '').toUpperCase();
+      if (!managedSources.has(source) ||
           !['OPEN', 'CLOSING'].includes(String(canonical.status || '').toUpperCase())) continue;
       const symbol = String(canonical.symbol || '').toUpperCase();
       if (!symbol) continue;
       if (!canonical.snapshot || typeof canonical.snapshot !== 'object') {
-        log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica sem snapshot; reserva mantida e novas entradas neste símbolo bloqueadas.`);
+        log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica ${source} sem snapshot; reserva mantida e novas entradas neste símbolo bloqueadas.`);
         continue;
       }
-      nextWatching[symbol] = Object.assign({}, canonical.snapshot, {
-        id: canonical.id, symbol, source: 'PAPER_CLOUD', ledgerRecoveredAt: Date.now()
-      });
+      const managed = buildCanonicalManagedPosition(canonical);
+      if (!(managed.entry > 0) || !(managed.stop > 0) || !(managed.qtyInitial > 0) ||
+          !(managed.marginUsd > 0) || !(managed.notionalInitial > 0)) {
+        log('PAPER-LEDGER-ORPHAN', `${symbol}: snapshot ${source} sem preço/quantidade/margem confiáveis; não será gerido com valores inventados.`);
+        continue;
+      }
+      managed.ledgerRecoveredAt = Date.now();
+      nextWatching[symbol] = managed;
     }
     tgState.watching = nextWatching;
     cloudBookRows = Object.values(canonicalPaperState.positions || {}).filter((position) =>
@@ -3560,7 +3660,9 @@ async function runCloudAlertCycle() {
     paperLedgerReport = {
       mode: 'CANONICAL_CACHE_REBUILT',
       checkedAt: Date.now(),
-      cloudOpenCount: Object.keys(nextWatching).length,
+      cloudOpenCount: Object.values(nextWatching).filter((position) => position.source === 'PAPER_CLOUD').length,
+      managedPaperCount: Object.keys(nextWatching).length,
+      managedSources: ['PAPER_CLOUD', 'PAPER_RADAR', 'PAPER_TERMINAL'],
       databaseKey: tgState.paperLedgerDatabaseKey || null,
       persisted: false
     };
