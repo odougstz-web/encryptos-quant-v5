@@ -215,6 +215,16 @@
     const now = typeof options.now === 'function' ? options.now : Date.now;
     const maxAttempts = Math.max(1, Math.min(20, Math.floor(finite(options.maxAttempts, 8))));
     const reservationTtlMs = Math.max(10000, Math.min(10 * 60 * 1000, finite(options.reservationTtlMs, 90000)));
+    const requestTimeoutMs = Math.max(1000, Math.min(60000, finite(options.requestTimeoutMs, 12000)));
+
+    function requestSignal() {
+      try {
+        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+          return AbortSignal.timeout(requestTimeoutMs);
+        }
+      } catch (_) {}
+      return undefined;
+    }
 
     function assertReady() {
       if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(dbUrl)) {
@@ -233,7 +243,8 @@
       const response = await fetchImpl(makeUrl(), {
         method: 'GET',
         cache: 'no-store',
-        headers: { Accept: 'application/json', 'X-Firebase-ETag': 'true' }
+        headers: { Accept: 'application/json', 'X-Firebase-ETag': 'true' },
+        signal: requestSignal()
       });
       if (!response.ok) throw new Error('Firebase ledger GET HTTP ' + response.status);
       const etag = response.headers && (response.headers.get('ETag') || response.headers.get('etag'));
@@ -254,6 +265,7 @@
         const response = await fetchImpl(makeUrl(), {
           method: 'PUT',
           cache: 'no-store',
+          signal: requestSignal(),
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
