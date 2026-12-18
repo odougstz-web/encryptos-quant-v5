@@ -120,7 +120,7 @@ function buildUnifiedAccount(options = {}) {
     for (const [id, record] of closedLedger.entries()) {
       if (positions[id]) { positions[id].status = 'CLOSED'; positions[id].closeRecord = record; }
     }
-    return { revision: 1, migrations: { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } }, account: { initialEquityUsd: 10008, equityUsd: canonicalEquity, realizedNetUsd: canonicalRealizedNetUsd }, positions, daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 3, netUsd: canonicalRealizedNetUsd, startingEquityUsd: 10008, consecutiveLosses: 0, pauseUntilTs: 0 } };
+    return { revision: 1, migrations: options.canonicalMigrationsReady === false ? {} : { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } }, account: { initialEquityUsd: 10008, equityUsd: canonicalEquity, realizedNetUsd: canonicalRealizedNetUsd }, positions, daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 3, netUsd: canonicalRealizedNetUsd, startingEquityUsd: 10008, consecutiveLosses: 0, pauseUntilTs: 0 } };
   }
   const paperLedger = {
     getCachedState: () => buildCanonicalState(),
@@ -232,6 +232,27 @@ function buildUnifiedAccount(options = {}) {
     }
   };
 }
+
+test('legacy Paper positions remain visible until both canonical migrations are committed', () => {
+  const { api, cloudOpenTrades } = buildUnifiedAccount({ canonicalMigrationsReady: false });
+  cloudOpenTrades.push({
+    uid: 'TG_LEGACY_PREBOOT_SUI',
+    symbol: 'SUIUSDT',
+    side: 'SHORT',
+    entry: 2.1,
+    exit: 2.08,
+    roePct: 8.4,
+    isOpen: true
+  });
+
+  const account = api.getUnifiedPaperAccountSnapshot();
+  assert.equal(account.canonicalLedgerReady, false);
+  assert.equal(account.openPositions.length, 3);
+  assert.ok(account.openPositions.some((row) => row.source === 'PAPER_TERMINAL'));
+  assert.ok(account.openPositions.some((row) => row.source === 'PAPER_RADAR'));
+  assert.ok(account.openPositions.some((row) => row.source === 'PAPER_CLOUD'));
+  assert.ok(account.closedTrades.some((row) => row.id === 'RADAR-CLOSED-1'));
+});
 
 test('Radar and Terminal execution caches project one canonical Paper account', () => {
   const { api, state, paperRadar } = buildUnifiedAccount();
