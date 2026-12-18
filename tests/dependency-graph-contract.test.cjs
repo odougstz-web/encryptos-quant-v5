@@ -162,7 +162,10 @@ test('the canonical Paper ledger loads before browser Paper executors', () => {
   assert.ok(indexApp.includes('window.__EQ_TERMINAL_STATE__ = state'),
     'index app must expose the live Terminal state before the Paper panel migrates it');
 
-  const chartRefs = scriptRefs(read('chart.html'));
+  const chartHtml = read('chart.html');
+  assert.match(chartHtml, /paper-account-ledger\.js\?v=1\.0\.2/,
+    'Chart page must not keep an older cached Paper ledger implementation');
+  const chartRefs = scriptRefs(chartHtml);
   const chartLedger = chartRefs.indexOf('./js/core/paper-account-ledger.js');
   const chartRadar = chartRefs.indexOf('./js/core/paperbot-telegram-live.js');
   assert.ok(chartLedger >= 0 && chartRadar > chartLedger,
