@@ -2560,6 +2560,39 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   return rec;
 }
 
+
+async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState) {
+  if (!w || w.closeInProgress) return { ok: false, reason: 'fechamento_cloud_em_andamento' };
+  w.closeInProgress = true;
+  const positionId = cloudPaperPositionId(sym, w);
+  try {
+    const ledger = getPaperLedger();
+    if (!ledger) throw new Error('ledger_paper_indisponivel');
+    const roe = calcCombinedRoe(w, exitPx, cfg);
+    const result = await ledger.closePosition(positionId, {
+      exit: exitPx,
+      reason,
+      roePct: roe.totalRoePct,
+      netPct: roe.totalNetPct,
+      source: 'PAPER_CLOUD',
+      signalId: w.signalId || null
+    });
+    if (!result.ok) throw new Error(result.reason || 'fechamento_canonico_recusado');
+
+    const history = Array.isArray(tgState.history) ? tgState.history : [];
+    const alreadyRecorded = history.find((record) => String(record.id) === String(positionId));
+    const record = alreadyRecorded || recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
+    w.closeSyncPending = false;
+    if (tgState.watching?.[sym] === w) delete tgState.watching[sym];
+    return { ok: true, idempotent: Boolean(alreadyRecorded || result.idempotent), record };
+  } catch (error) {
+    w.closeInProgress = false;
+    w.closeSyncPending = true;
+    log('LEDGER-CLOSE-WARN', `${sym}: ${error?.message || error}`);
+    return { ok: false, reason: error?.message || String(error) };
+  }
+}
+
 function findRecentConfirmedPivot(candles, side) {
   if (!Array.isArray(candles) || candles.length < 8) return null;
   const closed = candles.slice(0, -1);
@@ -2587,8 +2620,9 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     : (px >= w.stop || postStopClosedBars.some((bar) => bar.high >= w.stop));
   if (stopHit) {
     const reason = Number(w.surfStage) >= 1 ? 'STOP ESTRUTURAL / LUCRO PROTEGIDO' : 'STOP ESTRUTURAL INICIAL';
-    const rec = recordClosedAndLearn(sym, w, w.stop, reason, cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, w.stop, reason, cfg, tgState);
+    if (!closed.ok) return false;
+    const rec = closed.record;
     if (cfg.notifyClose) await sendTelegramMessage(
       'SURF ENCERRADO ' + sym + ' (' + w.side + ' ' + lev + 'x). ' +
       reason + '. ROE liquido: ' + fmtSigned(rec.roePct, 1, '%')
@@ -2733,8 +2767,9 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   if (killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
     const reason = 'KILLZONE SURF (' + exhaustionCount + '/4 exaustoes; FLI ' +
       (Number.isFinite(fli) ? fli.toFixed(2) : 'indisponivel') + ')';
-    const rec = recordClosedAndLearn(sym, w, px, reason, cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, px, reason, cfg, tgState);
+    if (!closed.ok) return false;
+    const rec = closed.record;
     if (cfg.notifyClose) await sendTelegramMessage(
       'MEGA-SURF ENCERRADO ' + sym + ' (' + w.side + ' ' + lev + 'x). ' +
       reason + '. ROE líquido total: ' + fmtSigned(rec.roePct, 1, '%') + '. MFE: +' + rec.mfePct + '% Spot.'
@@ -2743,8 +2778,9 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   }
 
   if (w.openedSec && nowSec - w.openedSec >= maxHoldSec) {
-    const rec = recordClosedAndLearn(sym, w, px, 'TIMEOUT SURF', cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, px, 'TIMEOUT SURF', cfg, tgState);
+    if (!closed.ok) return false;
+    const rec = closed.record;
     if (cfg.notifyClose) await sendTelegramMessage(
       'SURF ENCERRADO POR HORIZONTE ' + sym + '. ROE: ' + fmtSigned(rec.roePct, 1, '%')
     );
@@ -2793,27 +2829,8 @@ async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgSt
   w.lastRoePct = calcCombinedRoe(w, price, cfg).totalRoePct;
   if (next.close) {
     w.targetTouched = next.close === 'ALVO SURF MÁXIMO';
-    const positionId = cloudPaperPositionId(sym, w);
-    try {
-      const closeResult = await getPaperLedger().closePosition(positionId, {
-        exit: price,
-        reason: next.close,
-        roePct: calcCombinedRoe(w, price, cfg).totalRoePct,
-        source: 'PAPER_CLOUD'
-      });
-      if (!closeResult.ok) {
-        w.closeSyncPending = true;
-        log('LEDGER-CLOSE-WARN', `${sym}: ${closeResult.reason || 'fechamento canônico pendente'}`);
-        return false;
-      }
-      w.closeSyncPending = false;
-    } catch (err) {
-      w.closeSyncPending = true;
-      log('LEDGER-CLOSE-WARN', `${sym}: ${err.message || err}`);
-      return false;
-    }
-    recordClosedAndLearn(sym, w, price, next.close, cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, price, next.close, cfg, tgState);
+    if (!closed.ok) return false;
   } else if (next.events.length || w.ledgerSyncPending) {
     try {
       const syncResult = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, w), w);
@@ -2974,8 +2991,9 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       const reason = w.beLocked
         ? '🛡️ STOP 0x0 / ESCADA'
         : (w.resetTightened ? '⚠️ STOP DEFESA BTC RESET (CORRELACIONADA)' : '🛑 STOP LOSS');
-      const rec = recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
-      delete tgState.watching[sym];
+      const closed = await closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState);
+      if (!closed.ok) continue;
+      const rec = closed.record;
       changed = true;
       if (cfg.notifyClose) {
         const scNote = (rec.mlOutcome === 'BE_SCRATCH' && rec.beLocked)
@@ -2991,8 +3009,9 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
     }
 
     if ((w.side === 'LONG' && bar1mHigh >= w.target) || (w.side === 'SHORT' && bar1mLow <= w.target)) {
-      const rec = recordClosedAndLearn(sym, w, w.target, '🌊 ALVO SURF / PISCINA ATINGIDA', cfg, tgState);
-      delete tgState.watching[sym];
+      const closed = await closeCanonicalCloudPosition(sym, w, w.target, '🌊 ALVO SURF / PISCINA ATINGIDA', cfg, tgState);
+      if (!closed.ok) continue;
+      const rec = closed.record;
       changed = true;
       if (cfg.notifyClose) {
         await sendTelegramMessage(
@@ -3028,8 +3047,9 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
     }
 
     if (w.openedSec && (nowSec - w.openedSec) >= maxHoldSec) {
-      const rec = recordClosedAndLearn(sym, w, px, `⏱️ TIMEOUT ${cfg.maxHoldHours}H`, cfg, tgState);
-      delete tgState.watching[sym];
+      const closed = await closeCanonicalCloudPosition(sym, w, px, `⏱️ TIMEOUT ${cfg.maxHoldHours}H`, cfg, tgState);
+      if (!closed.ok) continue;
+      const rec = closed.record;
       changed = true;
       if (cfg.notifyClose) {
         await sendTelegramMessage(`⏱️ <b>ENCERRADA POR TEMPO — ${esc(sym)}</b> | ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`);
