@@ -362,3 +362,43 @@ test('all Cloud automatic and Desk exits use the canonical close helper', () => 
   assert.equal([...source.matchAll(/delete tgState\.watching\[/g)].length, 2,
     'Cloud watcher removal is allowed only after canonical close or when the ledger already says CLOSED');
 });
+
+
+test('canonical ledger caches the last successful ETag snapshot for synchronous account projections', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  assert.equal(ledger.getCachedState(), null);
+  const first = await ledger.read();
+  assert.equal(ledger.getCachedState().revision, first.revision);
+  const reserved = await ledger.reserveOpen({
+    idempotencyKey: 'cache-check', symbol: 'BTCUSDT', side: 'LONG',
+    source: 'PAPER_RADAR', marginUsd: 10
+  });
+  assert.equal(reserved.ok, true);
+  assert.equal(ledger.getCachedState().revision, mock.calls.put);
+  assert.ok(ledger.getCachedState().reservations[reserved.reservation.reservationId]);
+});
+
+test('legacy book bootstrap runs once, imports open and closed rows, and never resurrects a closed trade', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  const open = {
+    id: 'LEGACY-OPEN-1', symbol: 'ETHUSDT', side: 'SHORT',
+    source: 'PAPER_TERMINAL', entry: 2000, marginUsd: 40, notionalInitial: 200, leverage: 5
+  };
+  const closed = {
+    id: 'LEGACY-CLOSED-1', symbol: 'BTCUSDT', side: 'LONG',
+    source: 'PAPER_RADAR', entry: 100, exit: 105, netUsd: 4.5, closedAt: 900000
+  };
+  const first = await ledger.bootstrapLegacyBook('browser_v1', [open], [closed], 'BROWSER_BOOTSTRAP');
+  assert.equal(first.skipped, false);
+  assert.equal(first.importedOpen, 1);
+  assert.equal(first.importedClosed, 1);
+  const second = await ledger.bootstrapLegacyBook('browser_v1', [], [], 'REPLAY');
+  assert.equal(second.skipped, true);
+  const state = await ledger.read();
+  assert.equal(state.positions['LEGACY-OPEN-1'].status, 'OPEN');
+  assert.equal(state.positions['LEGACY-CLOSED-1'].status, 'CLOSED');
+  assert.equal(state.positions['LEGACY-CLOSED-1'].closeRecord.netUsd, 4.5);
+  assert.equal(state.migrations.browser_v1.completedAt > 0, true);
+});
