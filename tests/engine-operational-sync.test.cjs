@@ -129,6 +129,8 @@ function loadPaperBot() {
   };
   const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
   sandbox.window.EncryptosPaperExecution = require('../js/strategy/paper-execution.js');
+  sandbox.EncryptosUnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
+  sandbox.window.EncryptosUnifiedPaperEngine = sandbox.EncryptosUnifiedPaperEngine;
   vm.runInNewContext(source, sandbox, { filename: 'js/core/paperbot-telegram-live.js', timeout: 5000 });
   return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage, ledger, reservations, ledgerState };
 }
