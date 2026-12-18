@@ -547,6 +547,9 @@ jobs:
           });
           EOF
 
+      - name: Validar motor Paper unificado Cloud/Radar
+        run: node --test tests/unified-paper-engine.test.cjs tests/paper-execution.test.cjs tests/paperbot-ledger-contract.test.cjs
+
       - name: Testar regras de recuperação 24/7
         run: node --test tests/cloud-24x7-watchdog.test.cjs tests/collector-interval.test.cjs tests/chart-ui-contract.test.cjs tests/chart-market-engine.test.cjs
 
