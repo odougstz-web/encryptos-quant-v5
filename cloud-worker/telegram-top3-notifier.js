@@ -2814,6 +2814,15 @@ async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgSt
     }
     recordClosedAndLearn(sym, w, price, next.close, cfg, tgState);
     delete tgState.watching[sym];
+  } else if (next.events.length || w.ledgerSyncPending) {
+    try {
+      const syncResult = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, w), w);
+      w.ledgerSyncPending = !syncResult.ok;
+      if (!syncResult.ok) log('LEDGER-SYNC-WARN', `${sym}: ${syncResult.reason || 'snapshot pendente'}`);
+    } catch (syncError) {
+      w.ledgerSyncPending = true;
+      log('LEDGER-SYNC-WARN', `${sym}: ${syncError.message || syncError}`);
+    }
   }
   for (const event of next.events) {
     if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyPartialBe) {
