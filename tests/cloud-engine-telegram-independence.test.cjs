@@ -44,4 +44,7 @@ test('Cloud decisions and Paper position creation precede best-effort Telegram d
   assert.ok(telegramSend > watcherPublish, 'Telegram delivery must happen after canonical Paper position creation');
   assert.doesNotMatch(cycle, /TELEGRAM_BOT_TOKEN/,
     'Cloud strategy evaluation must not depend on Telegram credentials');
+  assert.ok(worker.includes('paperLedgerDatabaseKey'), 'Worker reports a safe database/path identity for cross-runtime checks');
+  assert.doesNotMatch(worker, /ledger\.saveReconciliation\(paperLedgerReport\)/,
+    'Worker cannot overwrite the browser reconciliation with a comparison against its own canonical rows');
 });
