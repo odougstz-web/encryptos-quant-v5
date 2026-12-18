@@ -161,7 +161,7 @@ test('the canonical Paper ledger loads before browser Paper executors', () => {
 
   const chartRefs = scriptRefs(read('chart.html'));
   const chartLedger = chartRefs.indexOf('./js/core/paper-account-ledger.js');
-  const chartRadar = chartRefs.indexOf('./js/core/paperbot-telegram-live.js?v=2.0.0');
+  const chartRadar = chartRefs.indexOf('./js/core/paperbot-telegram-live.js');
   assert.ok(chartLedger >= 0 && chartRadar > chartLedger,
     'standalone Chart must load the Paper ledger before its Radar bot');
 });
