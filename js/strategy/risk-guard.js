@@ -146,6 +146,9 @@
     function getUnifiedPaperAccountSnapshot() {
       const terminalState = __eqDeps.state || {};
       const risk = terminalState.risk || {};
+      const canonicalLedger = root.EncryptosBacktestTelegramPaper?.getPaperLedger?.();
+      const canonicalState = canonicalLedger && typeof canonicalLedger.getCachedState === 'function'
+        ? canonicalLedger.getCachedState() : null;
       const ptgApi = root.EncryptosPaperTelegram;
       let ptgState = null;
       let ptgConfig = {};
@@ -180,9 +183,8 @@
       const telegramInitial = finitePaper([ptgState && ptgState.initialEquity, ptgConfig.capital], 1000);
       const telegramEquity = finitePaper([ptgState && ptgState.equity], telegramInitial);
       const telegramRealizedDelta = telegramEquity - telegramInitial;
-      const localEquityUsd = terminalEquity + telegramRealizedDelta;
-      const equity = localEquityUsd + (Number(root.EncryptosBacktestTelegramPaper?.getRealizedPaperUsd?.()) || 0);
-      const terminalDailyPnl = terminalEquity - terminalStart;
+      const legacyLocalEquityUsd = terminalEquity + telegramRealizedDelta;
+      const legacyEquity = legacyLocalEquityUsd + (Number(root.EncryptosBacktestTelegramPaper?.getRealizedPaperUsd?.()) || 0);
       const todayKey = new Date().toISOString().slice(0, 10);
       const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;
       const telegramDayStart = radarDayIsCurrent
@@ -191,15 +193,18 @@
       const telegramDailyPnl = radarDayIsCurrent ? telegramEquity - telegramDayStart : 0;
       const cloudDay = root.EncryptosBacktestTelegramPaper?.getPaperDay?.();
       const currentCloudDay = cloudDay?.date === todayKey ? cloudDay : null;
-      const localDailyPnl = terminalDailyPnl + telegramDailyPnl;
-      const dailyPnl = localDailyPnl + (currentCloudDay?.closedPnlUsd || 0);
+      const legacyDailyPnl = (terminalEquity - terminalStart) + telegramDailyPnl + (currentCloudDay?.closedPnlUsd || 0);
+      const canonicalDaily = canonicalState && canonicalState.daily && canonicalState.daily.date === todayKey
+        ? canonicalState.daily : null;
+      const canonicalEquity = Number(canonicalState && canonicalState.account && canonicalState.account.equityUsd);
+      const equity = Number.isFinite(canonicalEquity) && canonicalEquity > 0 ? canonicalEquity : legacyEquity;
+      const localEquityUsd = equity;
+      const dailyPnl = canonicalDaily ? finitePaper([canonicalDaily.netUsd], 0) : legacyDailyPnl;
       const dailyStartEquity = Math.max(1, equity - dailyPnl);
       const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
-      const tradesToday = finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
-
-      const canonicalLedger = root.EncryptosBacktestTelegramPaper?.getPaperLedger?.();
-      const canonicalState = canonicalLedger && typeof canonicalLedger.getCachedState === 'function'
-        ? canonicalLedger.getCachedState() : null;
+      const tradesToday = canonicalDaily
+        ? Math.max(0, Math.floor(finitePaper([canonicalDaily.tradesOpened], 0)))
+        : finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
       const canonicalOpenRows = Object.values(canonicalState && canonicalState.positions || {}).filter(function (position) {
         return ['OPEN', 'CLOSING'].includes(String(position && position.status || '').toUpperCase());
       });
@@ -449,8 +454,7 @@
       const profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? Infinity : 0);
       let consecutiveLosses = 0;
       let lastLossAt = 0;
-      // Only local ledgers drive the local Paper Terminal disjuntor; Cloud has its own guardrails.
-      const localRiskTrades = closedTrades.filter(function (trade) { return trade.source !== 'PAPER_CLOUD'; });
+      const localRiskTrades = closedTrades.slice();
       for (const trade of localRiskTrades) {
         if (trade.netUsd === null || Math.abs(trade.netUsd) <= 0.005) continue;
         if (trade.netUsd < 0) {
@@ -460,16 +464,20 @@
           break;
         }
       }
-      if (!localRiskTrades.length) {
+      if (canonicalDaily) {
+        consecutiveLosses = Math.max(0, Math.floor(finitePaper([canonicalDaily.consecutiveLosses], 0)));
+      } else if (!localRiskTrades.length) {
         consecutiveLosses = Math.max(
           finitePaper([risk.consecutiveLosses], 0),
           radarDayIsCurrent ? finitePaper([ptgState && ptgState.consecutiveLosses], 0) : 0
         );
       }
       const fallbackPauseUntil = finitePaper([ptgState && ptgState.pauseUntilTs], 0);
-      const pauseUntilTs = consecutiveLosses >= 2 && lastLossAt
-        ? lastLossAt + 60 * 60000
-        : fallbackPauseUntil;
+      const pauseUntilTs = canonicalDaily
+        ? finitePaper([canonicalDaily.pauseUntilTs], 0)
+        : (consecutiveLosses >= 2 && lastLossAt
+          ? lastLossAt + 60 * 60000
+          : fallbackPauseUntil);
 
       return {
         localEquityUsd, equity: equity,
@@ -496,7 +504,7 @@
         maxConsecutiveLosses: finitePaper([risk.maxConsecutiveLosses], 2),
         openPositions: positions,
         closedTrades: closedTrades,
-        canonicalLedgerReady: Boolean(canonicalState && canonicalState.migrations?.browser_v1 && canonicalState.migrations?.cloud_v1),
+        canonicalLedgerReady: Boolean(canonicalState && canonicalState.account?.equityUsd > 0 && canonicalState.migrations?.browser_v1 && canonicalState.migrations?.cloud_v1),
         canonicalLedgerRevision: canonicalState ? Number(canonicalState.revision) || 0 : null,
         canonicalDaily: canonicalState && canonicalState.daily ? Object.assign({}, canonicalState.daily) : null,
         closedCount: closedTrades.length,
