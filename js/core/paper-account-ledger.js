@@ -92,6 +92,12 @@
 
   function summarizePosition(position) {
     const p = position && typeof position === 'object' ? position : {};
+    const qty = nullableFinite(p.qtyInitial ?? p.initialQty ?? p.quantity);
+    const remainingQty = nullableFinite(p.qtyOpen ?? p.remQty ?? p.remainingQty);
+    const explicitFraction = nullableFinite(p.remWeight ?? p.remainingFraction);
+    const derivedFraction = qty > 0 && remainingQty !== null
+      ? Math.max(0, Math.min(1, remainingQty / qty))
+      : 1;
     return {
       id: String(p.id || p.uid || ''),
       symbol: cleanSymbol(p.symbol),
@@ -100,12 +106,12 @@
       status: String(p.status || 'OPEN').toUpperCase(),
       entry: nullableFinite(p.entry ?? p.entryPrice),
       stop: nullableFinite(p.stop ?? p.activeStop),
-      qty: nullableFinite(p.qtyInitial ?? p.initialQty ?? p.quantity),
-      remainingQty: nullableFinite(p.qtyOpen ?? p.remQty ?? p.remainingQty),
+      qty,
+      remainingQty,
       marginUsd: nullableFinite(p.marginUsd ?? p.margin),
       notionalUsd: nullableFinite(p.notionalInitial ?? p.notional),
       leverage: nullableFinite(p.leverage),
-      remainingFraction: finite(p.remWeight, 1),
+      remainingFraction: explicitFraction === null ? derivedFraction : Math.max(0, Math.min(1, explicitFraction)),
       openedAt: finite(p.openedAt ?? p.openedSec, null),
       signalId: p.signalId ? String(p.signalId) : null,
       snapshot: clone(p)
