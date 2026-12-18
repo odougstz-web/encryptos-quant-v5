@@ -374,9 +374,21 @@
       root.restoreTerminalPaperPositionsFromLedger(terminalRows);
     }
 
-    const browserRows = radarRows.concat(terminalRows)
-      .filter(function (position) { return ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()); })
-      .map(function (position) { return Object.assign({}, position.snapshot || {}, { id: position.id, symbol: position.symbol, side: position.side, source: position.source }); });
+    function readExecutorCache(raw, source) {
+      const rows = raw && Array.isArray(raw.openPositions) ? raw.openPositions : [];
+      return rows.filter(function (position) {
+        return position && typeof position === 'object' &&
+          !['CLOSED', 'CLOSING_PENDING'].includes(String(position.status || '').toUpperCase());
+      }).map(function (position) {
+        return Object.assign({}, position, { source: source });
+      });
+    }
+    const radarCache = radar && typeof radar.getState === 'function' ? radar.getState() : null;
+    const terminalCache = root.__EQ_TERMINAL_STATE__ || null;
+    const browserRows = readExecutorCache(radarCache, 'PAPER_RADAR')
+      .concat(readExecutorCache(terminalCache, 'PAPER_TERMINAL'));
+    // Cloud's tick manager is server-side, so it has no browser cache to compare.
+    // Its rows are taken from the canonical book after the Worker rebuilds them.
     const report = await ledger.reconcile({ browser: browserRows, cloud: cloudRows });
     await ledger.saveReconciliation(report);
     paperLedgerLastReconcileAt = Date.now();
