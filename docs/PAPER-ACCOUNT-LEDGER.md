@@ -49,12 +49,12 @@ O Cloud persiste o snapshot final dentro do closeRecord para recuperar efeitos d
 
 ## Shadow comparison
 
-O relatório `paperShadow` compara três decisões:
-- `PAPER_LEGACY`: qualificação observada do Super Panel;
-- `CURRENT_ENGINE`: resultado da auditoria do Cloud atual;
-- `CANONICAL_PAPER`: veredito final do mesmo ciclo, incluindo veto de risco/reserva.
+O relatório `paperShadow` compara três etapas de decisão do mesmo ciclo:
+- `SUPER_PANEL_REFERENCE`: qualificação do caminho de descoberta já usado pelo Super Panel. Isso é uma referência operacional atual, não uma cópia executável do motor histórico antigo;
+- `CURRENT_CLOUD_AUDIT`: resultado da auditoria E1/E2/E3 atualmente executada pelo Cloud;
+- `CANONICAL_EXECUTION_GATE`: decisão final após pausa, exposição, margem, reserva atômica e confirmação de abertura.
 
-O resultado é `SHADOW_ONLY`. Ele não abre, fecha, altera sizing ou muda o vencedor de estratégia. Os últimos resultados são limitados para manter o documento leve.
+O resultado é `SHADOW_ONLY`. Ele mede divergência de pipeline, não é ainda um benchmark estatístico entre três motores independentes ou entre a implementação histórica e uma nova implementação de ticks/saídas. Não abre, fecha, altera sizing ou muda o vencedor de estratégia. Os últimos resultados são limitados para manter o documento leve.
 
 ## Critérios de implantação
 
