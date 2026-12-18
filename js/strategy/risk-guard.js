@@ -736,7 +736,10 @@
       }
       let canonicalClose;
       try {
-        await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_TERMINAL' })], 'PAPER_TERMINAL_PRECLOSE');
+        const canonicalState = await ledger.read();
+        if (!canonicalState.migrations?.browser_v1 || !canonicalState.migrations?.cloud_v1) {
+          throw new Error('Migração inicial dos livros Paper ainda não foi concluída.');
+        }
         canonicalClose = await ledger.closePosition(pos.id, closeRecord);
         if (!canonicalClose.ok) {
           pos.closeInProgress = false;
