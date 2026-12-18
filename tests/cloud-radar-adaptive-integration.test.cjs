@@ -37,14 +37,14 @@ test('Cloud Worker preserves the Radar quarantine, winning-signature, exhaustion
   assert.match(worker, /adaptiveRadar: \{/);
 });
 
-test('AutoLoop browser execution and Cloud Worker both remain explicitly visible during the migration phase', () => {
+test('Cloud Worker is the only automatic executor while manual browser Paper actions remain available', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
   const radar = read('js/core/paperbot-telegram-live.js');
+  const scanner = read('js/strategy/auto-scanner-loop.js');
   assert.match(worker, /async function runCloudAlertCycle/);
   assert.match(worker, /UnifiedPaperEngine\.reserveOpen\(getPaperLedger\(\),/);
-  assert.match(radar, /root\.EncryptosUnifiedPaperEngine\.reserveOpen\(ledger,/);
-  assert.match(radar, /eq2:auto-signal/);
-  // The migration must not silently disable the browser executor before the
-  // Worker has assumed the full scanner and the operations have been reconciled.
-  assert.match(radar, /openPaperPosition/);
+  assert.match(worker, /pickAutoLoopCandidates\(stdCoins, adaptiveProfiles, cfg, tgState\.radarAutoLoopLastTriggered, tgState\.fourPillarPrevSummary\)/);
+  assert.match(radar, /async function openPaperPosition/);
+  assert.doesNotMatch(radar, /addEventListener\('eq2:auto-signal'/);
+  assert.doesNotMatch(scanner, /dispatchEvent\(new CustomEvent\('eq2:auto-signal'/);
 });
