@@ -570,7 +570,7 @@
         if (finite(daily.pauseUntilTs, 0) > timestamp) {
           return { write: false, value: { ok: false, reason: 'Pausa disciplinar global ativa até ' + new Date(daily.pauseUntilTs).toISOString() + '.' } };
         }
-        const equityForDailyGuard = finite(policy.equityUsd, 0);
+        const equityForDailyGuard = finite(state.account?.equityUsd, finite(policy.equityUsd, 0));
         if (maxDailyDdPct > 0 && equityForDailyGuard > 0 &&
             finite(daily.netUsd, 0) <= -(Math.max(1, finite(daily.startingEquityUsd, equityForDailyGuard)) * maxDailyDdPct / 100)) {
           return { write: false, value: { ok: false, reason: 'Disjuntor diário global atingido (' + maxDailyDdPct + '%).' } };
@@ -600,7 +600,7 @@
         const usedMargin = exposure.positions.reduce((sum, p) =>
           sum + Math.max(0, finite(p.marginUsd, 0)) * Math.max(0, Math.min(1, finite(p.remainingFraction, 1))), 0) +
           exposure.reservations.reduce((sum, p) => sum + Math.max(0, finite(p.marginUsd, 0)), 0);
-        const equityUsd = finite(policy.equityUsd, 0);
+        const equityUsd = finite(state.account?.equityUsd, finite(policy.equityUsd, 0));
         if (equityUsd > 0 && usedMargin + marginUsd > equityUsd + 1e-8) {
           return { write: false, value: { ok: false, reason: 'Margem Paper disponível insuficiente no ledger compartilhado.' } };
         }
@@ -662,7 +662,7 @@
         ).length;
         const dailyTotal = Math.max(0, Math.floor(finite(daily.tradesOpened, 0))) + activeDailyReservations;
         const maxDailyDdPct = Math.max(0, finite(reservationPolicy.maxDailyDdPct, 0));
-        const equityForDailyGuard = Math.max(0, finite(reservationPolicy.equityUsd, finite(state.account?.equityUsd, 0)));
+        const equityForDailyGuard = Math.max(0, finite(state.account?.equityUsd, finite(reservationPolicy.equityUsd, 0)));
         const maxConsecutiveLosses = Math.max(0, Math.floor(finite(reservationPolicy.maxConsecutiveLosses, 0)));
         if (maxTradesPerDay > 0 && dailyTotal >= maxTradesPerDay) {
           return { write: false, value: { ok: false, reason: 'Limite diário atingido antes do commit; reserva bloqueada.' } };
