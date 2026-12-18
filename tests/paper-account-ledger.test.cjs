@@ -270,8 +270,8 @@ test('all Cloud automatic and Desk exits use the canonical close helper', () => 
   assert.match(closeHelper[0], /await ledger\.closePosition\(/);
   assert.match(closeHelper[0], /recordClosedAndLearn\(/);
   assert.match(source, /async function processManualCommandIfAny[\s\S]*closeCanonicalCloudPosition\(/);
-  assert.equal([...source.matchAll(/recordClosedAndLearn\(/g)].length, 2,
-    'Cloud trade history and ML training must only be invoked inside the canonical close helper');
-  assert.equal([...source.matchAll(/delete tgState\.watching\[/g)].length, 1,
-    'Cloud watcher removal must only occur after canonical close confirmation');
+  assert.equal([...source.matchAll(/recordClosedAndLearn\(/g)].length, 3,
+    'Cloud trade history/ML may be recorded only by the canonical close helper or its guarded restart recovery');
+  assert.equal([...source.matchAll(/delete tgState\.watching\[/g)].length, 2,
+    'Cloud watcher removal is allowed only after canonical close or when the ledger already says CLOSED');
 });
