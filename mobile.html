@@ -1273,7 +1273,7 @@
         if (typeof WebSocket !== 'function') return;
         if (state.wsBtc && state.wsBtc.readyState <= 1) return;
         try {
-          var ws = new WebSocket('wss://fstream.binance.com/ws/btcusdt@miniTicker');
+          var ws = new WebSocket('wss://fstream.binance.com/market/ws/btcusdt@miniTicker');
           state.wsBtc = ws;
           ws.onmessage = function (ev) {
             try {

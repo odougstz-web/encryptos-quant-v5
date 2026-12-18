@@ -1003,7 +1003,7 @@ export const WyckoffTradingViewChart = (() => {
       state.ws = null;
     }
     try {
-      const ws = new WebSocket(`wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}`);
+      const ws = new WebSocket(`wss://fstream.binance.com/market/ws/${sym.toLowerCase()}@kline_${tf}`);
       state.ws = ws;
       ws.onmessage = (ev) => {
         try {

@@ -102,7 +102,7 @@ function connectLiveWebSocket() {
 
       if (__eqDeps.state.ws) { try { __eqDeps.state.ws.close(); } catch (_) {} }
       try {
-        const ws = new WebSocket(`wss://fstream.binance.com/stream?streams=${streams.join('/')}`);
+        const ws = new WebSocket(`wss://fstream.binance.com/market/stream?streams=${streams.join('/')}`);
         __eqDeps.state.ws = ws;
         ws.onopen = () => {
           __eqDeps.state.wsStats.connected = true;

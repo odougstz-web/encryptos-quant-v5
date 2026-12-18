@@ -178,3 +178,49 @@ test('chart market engine modules retain valid JavaScript syntax', () => {
     assert.doesNotThrow(() => new Function(read(file)), file);
   }
 });
+
+test('kline callback and queued paint cannot overwrite a new symbol/timeframe; observed zero is not missing', () => {
+  const vm = require('node:vm');
+  const win = {addEventListener(){}, dispatchEvent(){}};
+  const frames = [], sockets = [], rendered = [];
+  class FakeSocket {
+    constructor(url) { this.url = url; sockets.push(this); }
+    close() {}
+  }
+  vm.runInNewContext(read('js/market/chart-live.js'), {
+    window:win, document:{getElementById:()=>null,addEventListener(){}}, WebSocket:FakeSocket,
+    performance:{now:()=>0}, CustomEvent:class {},
+    setTimeout:()=>1, clearTimeout(){},
+    requestAnimationFrame: fn => frames.push(fn)
+  });
+  const deps = {STATE:{symbol:'VVVUSDT',tf:'5m',candles:[],candleSeries:{update:b=>rendered.push(b)}},
+    PERF:{lastDomTickTs:0},scheduleFlowDraw(){}};
+  const api = win.EncryptosParts.chartLive(deps);
+  deps.flushLiveKlineTick=api.flushLiveKlineTick;
+  const onBar=(socket, s, i, Q) => socket.onmessage({data:JSON.stringify({k:{s,i,Q,t:180000,o:'10',h:'11',l:'9',c:'10',q:'100',n:10}})});
+  api.connectLiveKlineWs('VVVUSDT','5m');
+  onBar(sockets[0],'VVVUSDT','5m','61');
+  assert.equal(frames.length,1);
+  Object.assign(deps.STATE,{symbol:'RIVERUSDT',tf:'15m'});
+  api.connectLiveKlineWs('RIVERUSDT','15m');
+  frames.shift()();
+  onBar(sockets[0],'VVVUSDT','5m','61');
+  onBar(sockets[1],'RIVERUSDT','5m','61');
+  assert.equal(rendered.length,0);
+  assert.equal(frames.length,0);
+  onBar(sockets[1],'RIVERUSDT','15m','0');
+  frames.shift()();
+  assert.equal(rendered[0].takerBuyVol,0);
+  onBar(sockets[1],'RIVERUSDT','15m',undefined);
+  frames.shift()();
+  assert.equal(rendered[1].takerBuyVol,50);
+});
+
+test('regular Binance Futures feeds use market and depth uses public across Desk, mobile and Radar', () => {
+  const files=['chart.html','desk.html','mobile.html','js/core/ingest-bridge.js','js/core/paperbot-telegram-live.js','js/market/chart-live.js','js/market/liquidity-book.js','js/market/live-stream.js','js/strategy/wyckoff-scanner.js','js/ui/chart-liquidity-bubbles.js','js/ui/wyckoff-chart.js'];
+  for(const f of files) assert.doesNotMatch(read(f),/wss:\/\/fstream\.binance\.com\/(?:ws\/|stream\?)/,f);
+  const desk=read('desk.html');
+  assert.ok(desk.includes("wss://fstream.binance.com/market/ws/'+sl+'@kline_"));
+  assert.ok(desk.includes("wss://fstream.binance.com/public/ws/'+sl+'@depth10@500ms"));
+  assert.ok(desk.includes('wss://fstream.binance.com/market/ws/!forceOrder@arr'));
+});

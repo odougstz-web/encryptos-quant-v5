@@ -1089,7 +1089,7 @@
     wsKey = nextKey;
 
     try {
-      const sock = new WebSocket(`wss://fstream.binance.com/stream?streams=${syms.map((s) => `${s.toLowerCase()}@miniTicker`).join('/')}`);
+      const sock = new WebSocket(`wss://fstream.binance.com/market/stream?streams=${syms.map((s) => `${s.toLowerCase()}@miniTicker`).join('/')}`);
       ws = sock;
       sock.onmessage = (ev) => {
         try {
