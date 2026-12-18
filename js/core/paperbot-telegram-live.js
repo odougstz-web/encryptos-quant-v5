@@ -1424,6 +1424,73 @@
     });
   }
 
+  async function restoreCanonicalPositions() {
+    const ledger = getPaperLedger();
+    if (!ledger || typeof ledger.read !== 'function') return { ok: false, reason: 'ledger_indisponivel', restored: 0, closedRecovered: 0 };
+    const ledgerState = await ledger.read();
+    const positions = ledgerState && ledgerState.positions && typeof ledgerState.positions === 'object'
+      ? ledgerState.positions : {};
+    let restored = 0;
+    let closedRecovered = 0;
+
+    for (const canonical of Object.values(positions)) {
+      if (String(canonical?.source || '').toUpperCase() !== 'PAPER_RADAR') continue;
+      const id = String(canonical.id || '');
+      if (!id) continue;
+      const status = String(canonical.status || '').toUpperCase();
+      const localIdx = runtime.openPositions.findIndex((position) => String(position.id) === id);
+      if (status === 'CLOSED') {
+        if (localIdx >= 0) {
+          runtime.openPositions.splice(localIdx, 1);
+          const closedRecord = canonical.closeRecord;
+          if (closedRecord && !runtime.journal.some((row) => String(row.id) === id)) {
+            const netUsd = Number(closedRecord.netUsd);
+            if (Number.isFinite(netUsd)) {
+              runtime.equity += netUsd;
+              if (netUsd < -0.05) {
+                runtime.consecutiveLosses += 1;
+                if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
+              } else if (netUsd > 0.05) {
+                runtime.consecutiveLosses = 0;
+              }
+            }
+            runtime.journal.unshift(closedRecord);
+          }
+          closedRecovered++;
+        }
+        continue;
+      }
+      if (!['OPEN', 'CLOSING'].includes(status) || localIdx >= 0) continue;
+      if (!canonical.snapshot || typeof canonical.snapshot !== 'object') {
+        console.warn('[PAPER-LEDGER-ORPHAN]', id, 'sem snapshot; posição mantida no ledger e não será duplicada.');
+        continue;
+      }
+      const recovered = Object.assign({}, canonical.snapshot, {
+        id,
+        source: 'PAPER_RADAR',
+        paperReservationId: canonical.reservationId || canonical.snapshot.paperReservationId || null,
+        ledgerRecoveredAt: Date.now()
+      });
+      runtime.openPositions.unshift(recovered);
+      restored++;
+    }
+
+    if (restored || closedRecovered) {
+      saveAll();
+      ensureLiveStreams();
+      renderModalBodyIfOpen();
+      if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-reconciled', {
+          detail: { restored, closedRecovered, at: Date.now() }
+        }));
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', {
+          detail: { restored, closedRecovered }
+        }));
+      }
+    }
+    return { ok: true, restored, closedRecovered, revision: ledgerState.revision || 0 };
+  }
+
   function boot() {
     mountHeaderButton();
     root.addEventListener('eq5:engine-control-changed', (ev) => {
@@ -1444,6 +1511,7 @@
       }
     });
     refreshOperationalConfig();
+    restoreCanonicalPositions().catch((err) => console.warn('[PAPER-LEDGER-RESTORE]', err));
     setInterval(refreshOperationalConfig, 30000);
     root.addEventListener('eq94:eassets-data', (ev) => {
       const coins = ev?.detail?.coins || ev?.detail?.data || {};
@@ -1524,6 +1592,7 @@
     refreshOperationalConfig,
     openPositionDossier,
     getState: () => runtime,
-    resetDailyCounters
+    resetDailyCounters,
+    restoreCanonicalPositions
   };
 })(window);
