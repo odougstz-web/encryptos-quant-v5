@@ -855,8 +855,22 @@
         sendTelegram(label + ' ' + pos.symbol + ' · Stop $' + fmtPrice(pos.stop), event.type + '_' + pos.id);
       }
     }
-    if (next.close) await closePaperPosition(pos.id, price, next.close);
-    else if (next.events.length) saveAll();
+    if (next.close) {
+      await closePaperPosition(pos.id, price, next.close);
+    } else if (next.events.length) {
+      const ledger = getPaperLedger();
+      if (ledger) {
+        try {
+          const sync = await ledger.updatePosition(pos.id, pos);
+          if (!sync.ok) pos.ledgerSyncPending = true;
+          else pos.ledgerSyncPending = false;
+        } catch (ledgerError) {
+          pos.ledgerSyncPending = true;
+          console.warn('[PAPER-LEDGER-SYNC]', ledgerError);
+        }
+      }
+      saveAll();
+    }
   }
 
   async function auditLiveVacuumFromEassets() {
@@ -968,7 +982,9 @@
     } else if (totalNet > 0.05) {
       runtime.consecutiveLosses = 0;
     }
-    runtime.openPositions.splice(idx, 1);
+    const currentIdx = runtime.openPositions.findIndex((position) => position.id === posId);
+    if (currentIdx < 0) return { ok: true, idempotent: true, record: rec };
+    runtime.openPositions.splice(currentIdx, 1);
     runtime.journal.unshift(rec);
     if (runtime.journal.length > 400) runtime.journal.length = 400;
     saveAll();
@@ -976,6 +992,7 @@
     renderModalBodyIfOpen();
     root.dispatchEvent(new CustomEvent('eq5:paperbot-closed', { detail: rec }));
     root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: rec }));
+    return { ok: true, record: rec };
 
     const ic = rec.netUsd >= 0 ? '✅' : '🔴';
     notifyToast(`${ic} ${rec.symbol}: ${fmtSigned(rec.netUsd, 2, ' USD')} (${fmtSigned(rec.roePct, 1, '% ROE')})`, rec.netUsd >= 0 ? 'ok' : 'bad');
