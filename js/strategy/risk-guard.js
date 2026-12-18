@@ -532,9 +532,9 @@
       window.recalcPosition();
     }
 
-    function closePaperPosition(pos, exitPrice, reason) {
+    async function closePaperPosition(pos, exitPrice, reason) {
       const idx = __eqDeps.state.openPositions.findIndex((p) => p.id === pos.id);
-      if (idx === -1) return;
+      if (idx === -1) return null;
       const entry = finitePaper([pos.entry, pos.entryPrice]);
       const exit = Number(exitPrice);
       const remQty = finitePaper([pos.remQty, pos.qtyOpen, pos.remainingQty], 0);
@@ -543,10 +543,9 @@
       if (entry === null || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(exit) || exit <= 0 ||
           initialQty === null || initialQty <= 0 || remQty < 0 || initialQty < remQty) {
         (0, __eqDeps.showToast)('⚠️ Posição com preço/quantidade incompletos. Mantida aberta para evitar PnL falso.', 'warn');
-        return;
+        return null;
       }
 
-      const dir = String(pos.side || 'LONG').toUpperCase() === 'SHORT' ? -1 : 1;
       const feeFrac = finitePaper([pos.feeFrac, pos.costFrac], 0.0015);
       const partials = Array.isArray(pos.partials) ? pos.partials : [];
       const closedQty = Math.max(0, initialQty - remQty);
@@ -564,25 +563,19 @@
       const openedAt = pos.openedAt || pos.ts || null;
       const openedAtMs = timestampPaper(openedAt);
       const closedAt = new Date().toISOString();
-
-      __eqDeps.state.openPositions.splice(idx, 1);
-      __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + netUsd).toFixed(2));
-      if (netUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
-      else __eqDeps.state.risk.consecutiveLosses = 0;
-
-      __eqDeps.state.journal.unshift({
+      const closeRecord = {
         id: pos.id,
         source: 'PAPER_TERMINAL',
-        openedAt: openedAt,
+        openedAt,
         openedSec: openedAtMs ? Math.floor(openedAtMs / 1000) : null,
-        closedAt: closedAt,
+        closedAt,
         symbol: pos.symbol,
         side: pos.side,
         tf: pos.tf || '—',
         leverage: pos.leverage || null,
         viaLabel: pos.viaLabel || pos.strategyName || 'Paper Terminal',
         strategyName: pos.strategyName || pos.viaLabel || 'Paper Terminal',
-        entry: entry,
+        entry,
         exitPrice: exit,
         initialStop: pos.initialStop || pos.stopAtEntry || pos.activeStop || pos.stop || null,
         finalStop: pos.activeStop || pos.stop || null,
@@ -595,37 +588,62 @@
         qtyInitial: initialQty,
         qtyClosed: initialQty,
         qtyRemaining: 0,
+        initialQty,
         partials: partials.slice(),
         partialCount: partials.length || (pos.hitLiq1 ? 1 : 0),
-        initialQty: initialQty,
         maxFavorablePct: finitePaper([pos.maxFavorablePct, pos.mfePct]),
         maxAdversePct: finitePaper([pos.maxAdversePct, pos.maePct]),
         notionalInitial: pos.notional || pos.notionalInitial || (entry * initialQty),
         marginUsd: pos.marginUsd || pos.margin || null,
-        grossUsd: Number(grossUsd.toFixed(2)),
-        feesUsd: Number(feesUsd.toFixed(2)),
+        grossUsd,
+        feesUsd,
         hitLiq1: Boolean(pos.hitLiq1 || pos.partialTaken),
         hitLiq2: Boolean(pos.hitLiq2),
-        partials: Array.isArray(pos.partials) ? pos.partials.slice() : [],
-        partialCount: Array.isArray(pos.partials) ? pos.partials.length : (pos.hitLiq1 ? 1 : 0),
         beLocked: Boolean(pos.beLocked || pos.hitLiq1),
-        maxFavorablePct: finitePaper([pos.maxFavorablePct, pos.mfePct]),
-        maxAdversePct: finitePaper([pos.maxAdversePct, pos.maePct]),
-        reason: reason,
-        netUsd: netUsd,
+        reason,
+        netUsd,
         roePct: Number.isFinite(Number(pos.marginUsd || pos.margin)) && Number(pos.marginUsd || pos.margin) > 0
           ? Number((netUsd / Number(pos.marginUsd || pos.margin) * 100).toFixed(2))
           : null,
         telegramEntryStatus: 'not_applicable'
-      });
+      };
+
+      const ledgerApi = root.EncryptosBacktestTelegramPaper;
+      const ledger = ledgerApi && typeof ledgerApi.getPaperLedger === 'function' ? ledgerApi.getPaperLedger() : null;
+      if (!ledger) {
+        pos.closeSyncPending = true;
+        (0, __eqDeps.showToast)('⚠️ Ledger Paper indisponível. Posição permanece aberta até confirmar fechamento.', 'warn');
+        return null;
+      }
+      try {
+        await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_TERMINAL' })], 'PAPER_TERMINAL_PRECLOSE');
+        const canonicalClose = await ledger.closePosition(pos.id, closeRecord);
+        if (!canonicalClose.ok) {
+          pos.closeSyncPending = true;
+          (0, __eqDeps.showToast)('⚠️ Fechamento canônico pendente: ' + (canonicalClose.reason || 'ledger'), 'warn');
+          return null;
+        }
+        pos.closeSyncPending = false;
+      } catch (ledgerError) {
+        pos.closeSyncPending = true;
+        (0, __eqDeps.showToast)('⚠️ Fechamento não confirmado no ledger: ' + (ledgerError?.message || ledgerError), 'warn');
+        return null;
+      }
+
+      __eqDeps.state.openPositions.splice(idx, 1);
+      __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + netUsd).toFixed(2));
+      if (netUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
+      else __eqDeps.state.risk.consecutiveLosses = 0;
+      __eqDeps.state.journal.unshift(closeRecord);
 
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
       if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
-        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-closed', { detail: { source: 'PAPER_TERMINAL', trade: __eqDeps.state.journal[0] } }));
+        root.dispatchEvent(new root.CustomEvent('eq5:paperbot-closed', { detail: { source: 'PAPER_TERMINAL', trade: closeRecord } }));
         root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', { detail: { source: 'PAPER_TERMINAL', symbol: pos.symbol } }));
       }
       (0, __eqDeps.showToast)('🏁 ' + pos.symbol + ' encerrado (' + reason + '): ' + (netUsd >= 0 ? '+' : '') + String.fromCharCode(36) + netUsd.toFixed(2), netUsd >= 0 ? 'success' : 'warn');
+      return closeRecord;
     }
 
     function renderTradeDetails(t) {
