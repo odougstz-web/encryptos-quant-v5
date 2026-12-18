@@ -64,32 +64,7 @@ function initAutoLoopBridge() {
         getFundingRate: (sym) => __eqDeps.state.liveFundingMap[(0, __eqDeps.normSym)(sym)]?.rate ?? null,
         getEquity: () => __eqDeps.state.risk.currentEquity,
         toast: __eqDeps.showToast,
-        dispatchToPaperBot: (hit) => {
-          if (!hit?.plan || __eqDeps.state.openPositions.some((p) => p.symbol === hit.symbol)) return false;
-          if (!(0, __eqDeps.checkRiskGuards)().ok) return false;
-          __eqDeps.state.openPositions.unshift({
-            id: 'PB-' + Date.now().toString().slice(-6),
-            symbol: hit.symbol,
-            side: hit.plan.side || 'LONG',
-            viaLabel: `Auto-Loop ${String(hit.tf || '5m').toUpperCase()} (${hit.score}pts)`,
-            initialQty: hit.indicativeQty || 1,
-            remQty: hit.indicativeQty || 1,
-            entry: hit.plan.entry,
-            activeStop: hit.plan.stop,
-            target1: hit.plan.liq1,
-            target2: hit.plan.target,
-            hitLiq1: false,
-            realizedUsd: 0,
-            feeFrac: 0.0015,
-            openedAt: new Date().toISOString(),
-            lastPrice: hit.plan.entry
-          });
-          __eqDeps.state.risk.tradesToday += 1;
-          (0, __eqDeps.saveRiskState)();
-          (0, __eqDeps.renderRiskAndPaperBot)();
-          (0, __eqDeps.connectLiveWebSocket)();
-          return true;
-        }
+
       }));
       window.addEventListener('eq2:loop-state', (ev) => (0, __eqDeps.renderAutoLoopStatusUI)(ev?.detail));
       const selInt = document.getElementById('autoLoopIntervalSel');
