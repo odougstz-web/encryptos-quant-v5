@@ -197,41 +197,113 @@
   }
 
   function reconcileBooks(state, books, now = Date.now()) {
-    const canonical = Object.values(state.positions).filter(isOpenPosition);
+    const bookNames = Object.keys(books || {});
+    const expectedSources = new Set();
+    if (bookNames.includes('cloud')) expectedSources.add('PAPER_CLOUD');
+    if (bookNames.includes('browser')) {
+      expectedSources.add('PAPER_RADAR');
+      expectedSources.add('PAPER_TERMINAL');
+    }
+    const sourceScoped = expectedSources.size > 0;
+    const canonical = Object.values(state.positions || {}).filter((position) =>
+      isOpenPosition(position) &&
+      (!sourceScoped || expectedSources.has(String(position.source || '').toUpperCase()))
+    );
     const observed = [];
+    const discrepancies = [];
+    let consistent = 0;
+
     for (const [bookName, rows] of Object.entries(books || {})) {
       for (const item of Array.isArray(rows) ? rows : []) {
         const normalized = summarizePosition(item);
-        if (normalized.id && normalized.symbol) observed.push(Object.assign({ book: bookName }, normalized));
+        if (!normalized.symbol) continue;
+        const row = Object.assign({ book: bookName }, normalized);
+        observed.push(row);
+        if (!normalized.id) {
+          discrepancies.push({
+            type: 'MISSING_ID',
+            symbol: normalized.symbol,
+            source: normalized.source,
+            book: bookName
+          });
+        }
       }
     }
+
     const canonicalById = new Map(canonical.map((item) => [String(item.id), item]));
-    const observedById = new Map(observed.map((item) => [String(item.id), item]));
-    const discrepancies = [];
-    let consistent = 0;
+    const observedById = new Map();
+    for (const item of observed) {
+      if (!item.id) continue;
+      const key = String(item.id);
+      if (observedById.has(key)) {
+        discrepancies.push({
+          type: 'DUPLICATE_ID',
+          id: key,
+          symbol: item.symbol,
+          source: item.source,
+          book: item.book
+        });
+        continue;
+      }
+      observedById.set(key, item);
+    }
+
+    const numericFields = ['entry', 'stop', 'qty', 'remainingQty', 'remainingFraction', 'marginUsd', 'notionalUsd'];
+    const differs = (a, b) => {
+      if (a === null || a === undefined || b === null || b === undefined) return false;
+      const left = Number(a);
+      const right = Number(b);
+      if (!Number.isFinite(left) || !Number.isFinite(right)) return false;
+      return Math.abs(left - right) > Math.max(1e-8, Math.max(Math.abs(left), Math.abs(right)) * 1e-6);
+    };
+
     for (const item of canonical) {
       const local = observedById.get(String(item.id));
       if (!local) {
         discrepancies.push({ type: 'CANONICAL_ONLY', id: item.id, symbol: item.symbol, source: item.source });
+        continue;
+      }
+      const fields = [];
+      if (cleanSymbol(item.symbol) !== cleanSymbol(local.symbol)) fields.push('symbol');
+      if (cleanSide(item.side) !== cleanSide(local.side)) fields.push('side');
+      if (String(item.source || '').toUpperCase() !== String(local.source || '').toUpperCase()) fields.push('source');
+      for (const field of numericFields) {
+        if (differs(item[field], local[field])) fields.push(field);
+      }
+      if (fields.length) {
+        discrepancies.push({
+          type: 'FIELD_MISMATCH',
+          id: item.id,
+          symbol: item.symbol,
+          observedSymbol: local.symbol,
+          fields
+        });
       } else {
-        const canonicalSide = cleanSide(item.side);
-        if (cleanSymbol(item.symbol) !== cleanSymbol(local.symbol) || canonicalSide !== cleanSide(local.side)) {
-          discrepancies.push({ type: 'FIELD_MISMATCH', id: item.id, symbol: item.symbol, observedSymbol: local.symbol });
-        } else consistent++;
+        consistent++;
       }
     }
+
     for (const item of observed) {
-      if (!canonicalById.has(String(item.id))) {
-        discrepancies.push({ type: 'BOOK_ONLY', id: item.id, symbol: item.symbol, source: item.source, book: item.book });
-      }
+      if (!item.id || canonicalById.has(String(item.id))) continue;
+      discrepancies.push({
+        type: 'BOOK_ONLY',
+        id: item.id,
+        symbol: item.symbol,
+        source: item.source,
+        book: item.book
+      });
     }
-    const staleReservations = Object.values(state.reservations)
-      .filter((item) => ACTIVE_RESERVATION_STATES.has(String(item.status || '').toUpperCase()) && finite(item.expiresAt, 0) <= now)
+
+    const staleReservations = Object.values(state.reservations || {})
+      .filter((item) => ACTIVE_RESERVATION_STATES.has(String(item.status || '').toUpperCase()) &&
+        finite(item.expiresAt, 0) <= now)
       .map((item) => ({ reservationId: item.reservationId, symbol: item.symbol, type: 'EXPIRED_RESERVATION' }));
     discrepancies.push(...staleReservations);
+
     return {
       mode: 'OBSERVE_ONLY',
       checkedAt: now,
+      sourceScope: sourceScoped ? Array.from(expectedSources) : ['ALL'],
       canonicalOpenCount: canonical.length,
       observedOpenCount: observed.length,
       consistentCount: consistent,
@@ -930,6 +1002,7 @@
     return {
       read,
       getCachedState: () => cachedState ? clone(cachedState) : null,
+      getDatabaseKey: () => 'PLE_DB_' + stableHash(dbUrl.toLowerCase() + '|' + path),
       initializeAccount,
       resetDailyCounters,
       bootstrapLegacyBook,
