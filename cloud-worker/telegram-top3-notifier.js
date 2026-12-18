@@ -467,7 +467,8 @@ function buildPeriodicMarketBrief(input = {}) {
   const candidateLines = radarCandidates.slice(0, 5).map((row) => {
     const symbol = String(row?.symbol || '').toUpperCase();
     const price = numScalar(coins[symbol]?.price, 0);
-    const score = Number(row?.radarScore);
+    const rawScore = row?.radarScore;
+    const score = rawScore === null || rawScore === undefined ? NaN : Number(rawScore);
     const confidence = Number(row?.learnedProfile?.confidence);
     const details = [];
     if (price > 0) details.push('$' + fmtPrice(price));
