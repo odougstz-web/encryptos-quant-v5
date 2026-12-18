@@ -325,7 +325,8 @@ test('reconciliation reports browser-only and cloud-only positions without fabri
     }
   });
   const report = ledgerApi.reconcileBooks(state, {
-    browser: [{ id: 'LOCAL', symbol: 'ETHUSDT', side: 'SHORT', source: 'PAPER_TERMINAL' }]
+    browser: [{ id: 'LOCAL', symbol: 'ETHUSDT', side: 'SHORT', source: 'PAPER_TERMINAL' }],
+    cloud: []
   }, 2000);
   assert.equal(report.mode, 'OBSERVE_ONLY');
   assert.deepEqual(report.discrepancies.map(row => row.type).sort(), ['BOOK_ONLY', 'CANONICAL_ONLY']);
@@ -552,4 +553,54 @@ test('daily reset is committed to the canonical book without changing account eq
   assert.equal(state.daily.consecutiveLosses, 0);
   assert.equal(state.daily.pauseUntilTs, 0);
   assert.equal(state.daily.startingEquityUsd, 987.65);
+});
+
+
+test('reconciliation reports missing IDs duplicate IDs and management-state drift', () => {
+  const state = ledgerApi.normalizeState({
+    positions: {
+      TERM1: {
+        id: 'TERM1', symbol: 'ADAUSDT', side: 'LONG', source: 'PAPER_TERMINAL',
+        status: 'OPEN', entry: 1, stop: 0.95, qty: 100, remainingQty: 50,
+        marginUsd: 20, notionalUsd: 100, remainingFraction: 0.5
+      },
+      CLOUD1: {
+        id: 'CLOUD1', symbol: 'BTCUSDT', side: 'SHORT', source: 'PAPER_CLOUD',
+        status: 'OPEN', entry: 50000, stop: 51000, qty: 0.01, remainingQty: 0.01
+      }
+    }
+  });
+  const report = ledgerApi.reconcileBooks(state, {
+    browser: [
+      { id: 'TERM1', symbol: 'ADAUSDT', side: 'LONG', source: 'PAPER_TERMINAL', entry: 1, stop: 0.97, initialQty: 100, remQty: 60, marginUsd: 20, notional: 100 },
+      { id: 'TERM1', symbol: 'ADAUSDT', side: 'LONG', source: 'PAPER_TERMINAL', entry: 1, stop: 0.97, initialQty: 100, remQty: 60, marginUsd: 20, notional: 100 },
+      { symbol: 'ADAUSDT', side: 'LONG', source: 'PAPER_TERMINAL', entry: 1 }
+    ]
+  }, 3000);
+  assert.equal(report.canonicalOpenCount, 1, 'browser reconciliation scopes only to Radar/Terminal');
+  assert.ok(report.discrepancies.some(row => row.type === 'FIELD_MISMATCH' && row.id === 'TERM1' && row.fields.includes('stop')));
+  assert.ok(report.discrepancies.some(row => row.type === 'FIELD_MISMATCH' && row.id === 'TERM1' && row.fields.includes('remainingQty')));
+  assert.ok(report.discrepancies.some(row => row.type === 'DUPLICATE_ID' && row.id === 'TERM1'));
+  assert.ok(report.discrepancies.some(row => row.type === 'MISSING_ID' && row.symbol === 'ADAUSDT'));
+});
+
+test('ledger database identity is stable per Firebase URL and path without exposing auth secrets', () => {
+  const a = ledgerApi.createFirebaseLedger({
+    dbUrl: 'https://one-default-rtdb.firebaseio.com',
+    authSecret: 'secret-A',
+    fetchImpl: async () => { throw new Error('not called'); }
+  });
+  const sameDatabase = ledgerApi.createFirebaseLedger({
+    dbUrl: 'https://one-default-rtdb.firebaseio.com/',
+    authSecret: 'secret-B',
+    fetchImpl: async () => { throw new Error('not called'); }
+  });
+  const otherDatabase = ledgerApi.createFirebaseLedger({
+    dbUrl: 'https://two-default-rtdb.firebaseio.com',
+    authSecret: 'secret-A',
+    fetchImpl: async () => { throw new Error('not called'); }
+  });
+  assert.equal(a.getDatabaseKey(), sameDatabase.getDatabaseKey());
+  assert.notEqual(a.getDatabaseKey(), otherDatabase.getDatabaseKey());
+  assert.equal(a.getDatabaseKey().includes('secret-A'), false);
 });
