@@ -3179,6 +3179,28 @@ async function runCloudAlertCycle() {
     ? (localPaperState.openPositions || []).filter((p) => p && /^[A-Z0-9]+USDT$/.test(String(p.symbol || '').toUpperCase()))
     : [];
 
+  // Import existing browser/Cloud books before applying any new reservation.
+  // Missing snapshots never auto-close canonical positions: reconciliation is observe-only.
+  let paperLedgerReady = false;
+  let paperLedgerReport = null;
+  const cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
+    id: cloudPaperPositionId(symbol, position),
+    symbol,
+    source: 'PAPER_CLOUD'
+  }));
+  try {
+    const legacyRows = cloudBookRows.concat(localPaperStateReady ? localPaperOpenPositions : []);
+    await getPaperLedger().importLegacyOpenPositions(legacyRows, 'CLOUD_CYCLE_BOOTSTRAP');
+    paperLedgerReport = await getPaperLedger().reconcile({
+      cloud: cloudBookRows,
+      browser: localPaperStateReady ? localPaperOpenPositions : []
+    });
+    await getPaperLedger().saveReconciliation(paperLedgerReport);
+    paperLedgerReady = true;
+  } catch (ledgerError) {
+    log('PAPER-LEDGER', 'Ledger indisponível; novas entradas ficam bloqueadas: ' + (ledgerError?.message || ledgerError));
+  }
+
   const cfg = mergeRuntimeConfig(cloudCfg);
   const configReceivedAt = Date.now();
   const configReceiptStatus = !cloudCfg
@@ -3229,6 +3251,7 @@ async function runCloudAlertCycle() {
   cfg.capitalUsd = baseEquity + tgState.realizedPaperUsd;
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
+  const shadowComparisons = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
 
@@ -3249,6 +3272,36 @@ async function runCloudAlertCycle() {
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
+    const legacyPanelRow = paperRows.find((row) =>
+      String(row.symbol || '').toUpperCase() === sym &&
+      (!row.side || String(row.side).toUpperCase() === String(discoverySide).toUpperCase())
+    ) || null;
+    const sharedRouteApproved = typeof candidate.audit?.routeApproved === 'boolean'
+      ? candidate.audit.routeApproved
+      : (typeof candidate.audit?.approved === 'boolean' ? candidate.audit.approved : Boolean(res.signal));
+    const shadowInput = {
+      comparisonId: signalId,
+      symbol: sym,
+      side: discoverySide,
+      timestamp: Date.now(),
+      paperLegacy: legacyPanelRow
+        ? { verdict: 'APPROVED', strategyKey: legacyPanelRow.strategyKey || legacyPanelRow.strategy?.key, side: legacyPanelRow.side || discoverySide, score: legacyPanelRow.score }
+        : { verdict: 'VETOED', reason: 'não_qualificado_no_super_panel' },
+      currentEngine: {
+        verdict: res.signal ? 'APPROVED' : 'VETOED',
+        strategyKey: candidate.strategyKey,
+        side: candidate.side || discoverySide,
+        score: candidate.score,
+        reason: res.veto || candidate.vetoReason
+      },
+      canonicalPaper: {
+        verdict: sharedRouteApproved ? 'PENDING_RESERVATION' : 'VETOED',
+        strategyKey: candidate.strategyKey,
+        side: candidate.side || discoverySide,
+        score: candidate.score,
+        reason: candidate.audit?.routeVeto || res.veto || ''
+      }
+    };
     if (res.radarEntry) {
       res.radarEntry.signalId = signalId;
       res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
@@ -3291,6 +3344,7 @@ async function runCloudAlertCycle() {
     });
 
     if (!res.signal) {
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, discoverySources: sources,
         tf: cfg.engineTf,
@@ -3311,6 +3365,9 @@ async function runCloudAlertCycle() {
     }
 
     if (cfg.paused || tgState.watching[sym]) {
+      shadowInput.canonicalPaper.verdict = 'SKIPPED';
+      shadowInput.canonicalPaper.reason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
@@ -3336,7 +3393,51 @@ async function runCloudAlertCycle() {
     else if (cfg.maxOpenShort > 0 && sig.side === 'SHORT' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_global_vagas_short(${cfg.maxOpenShort})`;
 
     if (!capBlockReason) capBlockReason = paperLimit(tgState, localPaperState.daily || {}, cfg);
+
+    let ledgerReservation = null;
+    if (!capBlockReason && !paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
+    if (!capBlockReason) {
+      try {
+        const reserveResult = await getPaperLedger().reserveOpen({
+          idempotencyKey: 'CLOUD:' + signalId,
+          symbol: sym,
+          side: sig.side,
+          source: 'PAPER_CLOUD',
+          owner: 'cloud-worker/telegram-top3-notifier.js',
+          marginUsd: Number(sig.plan?.sizingSnapshot?.plannedMarginUsd) || 0,
+          notionalUsd: Number(sig.plan?.sizingSnapshot?.plannedNotionalUsd) || 0,
+          policy: {
+            maxOpenPositions: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenPositions,
+            maxOpenLong: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenLong,
+            maxOpenShort: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenShort,
+            equityUsd: cfg.capitalUsd
+          }
+        });
+        if (!reserveResult.ok) {
+          capBlockReason = reserveResult.reason || 'reserva_paper_recusada';
+        } else if (reserveResult.status === 'CLOSED') {
+          capBlockReason = 'sinal_idempotente_ja_encerrado';
+        } else if (reserveResult.status === 'OPEN') {
+          const recovered = reserveResult.position?.snapshot;
+          if (recovered && !tgState.watching[sym]) tgState.watching[sym] = recovered;
+          updateSignalCandidate(tgState, signalId, { verdict: 'RECOVERED', reason: 'posição_recuperada_do_ledger' });
+          shadowInput.canonicalPaper.verdict = 'OPENED';
+          shadowInput.canonicalPaper.reason = 'posição_canonica_existente';
+          shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
+          stateDirty = true;
+          continue;
+        } else {
+          ledgerReservation = reserveResult.reservation;
+        }
+      } catch (ledgerError) {
+        capBlockReason = 'ledger_paper_erro: ' + String(ledgerError?.message || ledgerError).slice(0, 160);
+      }
+    }
+
     if (capBlockReason) {
+      shadowInput.canonicalPaper.verdict = 'SKIPPED';
+      shadowInput.canonicalPaper.reason = capBlockReason;
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, discoverySources: sources, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
@@ -3352,9 +3453,10 @@ async function runCloudAlertCycle() {
     }
 
     sig.signalId = signalId;
-    paperDay(tgState).count++;
-    tgState.watching[sym] = {
+    const cloudPosition = {
+      id: ledgerReservation.positionId,
       signalId, discoverySources: sources,
+      source: 'PAPER_CLOUD',
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
       signalScore: sig.score,
@@ -3424,6 +3526,20 @@ async function runCloudAlertCycle() {
       telegramEntrySentAt: 0,
       telegramMessageId: null
     };
+    const ledgerCommit = await getPaperLedger().commitOpen(ledgerReservation.reservationId, cloudPosition);
+    if (!ledgerCommit.ok) {
+      await getPaperLedger().releaseReservation(ledgerReservation.reservationId, ledgerCommit.reason || 'commit_open_falhou').catch(() => {});
+      shadowInput.canonicalPaper.verdict = 'SKIPPED';
+      shadowInput.canonicalPaper.reason = ledgerCommit.reason || 'commit_open_falhou';
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: shadowInput.canonicalPaper.reason });
+      continue;
+    }
+    tgState.watching[sym] = cloudPosition;
+    paperDay(tgState).count++;
+    shadowInput.canonicalPaper.verdict = 'APPROVED';
+    shadowInput.canonicalPaper.reason = 'reserva_atomica_confirmada';
+    shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
 
     tgState.cooldownBySym[sym] = nowSec;
@@ -3524,8 +3640,27 @@ async function runCloudAlertCycle() {
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,
-    recentDecisions: (tgState.decisionLog || []).slice(0, 25)
+    recentDecisions: (tgState.decisionLog || []).slice(0, 25),
+    paperLedger: {
+      schemaVersion: PaperAccountLedger.SCHEMA_VERSION,
+      mode: 'ATOMIC_RESERVATIONS_SHADOW_RECONCILIATION',
+      ready: paperLedgerReady,
+      reconciliation: paperLedgerReport
+    },
+    paperShadow: {
+      mode: 'SHADOW_ONLY',
+      count: shadowComparisons.length,
+      rows: shadowComparisons.slice(-100)
+    }
   });
+
+  if (shadowComparisons.length) {
+    try {
+      await getPaperLedger().saveShadowComparisons(shadowComparisons);
+    } catch (shadowError) {
+      log('PAPER-SHADOW', 'Falha ao persistir comparação shadow: ' + (shadowError?.message || shadowError));
+    }
+  }
 
   if (logDirty || cycle % 4 === 0) {
     await fbReq('bot_decision_log', 'PUT', {
