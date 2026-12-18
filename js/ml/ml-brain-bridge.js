@@ -165,25 +165,58 @@
     return true;
   }
 
+  let requestId = 0;
   async function pullBrainFromCloud() {
-    let dbUrl = DEFAULT_FB_URL, secret = '';
+    const id = ++requestId;
+    let cfg;
     try {
-      const cfg = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
-      if (cfg?.enabled === false) return null;
-      if (cfg?.dbUrl?.startsWith('https://')) dbUrl = cfg.dbUrl.trim().replace(/\/+$/, '');
-      if (cfg?.authSecret) secret = cfg.authSecret.trim();
+      cfg = root.EncryptosCloudSync?.getConfig?.() || JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
     } catch (_) {}
-
-    try {
-      const auth = secret ? `?auth=${encodeURIComponent(secret)}` : '';
-      const r = await fetch(`${dbUrl}/encryptos_v5/ml_brain_live.json${auth}`, { cache: 'no-store' });
-      if (!r.ok) return null;
-      const data = await r.json();
-      if (data && data.isRealTrainedModel) setLiveBrain(data);
-      return data;
-    } catch (_) {
+    if (cfg?.enabled === false) {
+      state.brain = null;
+      updateHeaderBadge('Sincronização desativada');
       return null;
     }
+    const dbUrl = cfg?.dbUrl?.startsWith('https://') ? cfg.dbUrl.trim().replace(/\/+$/, '') : DEFAULT_FB_URL;
+    const auth = cfg?.authSecret ? '?auth=' + encodeURIComponent(cfg.authSecret.trim()) : '';
+    try {
+      const r = await fetch(dbUrl + '/encryptos_v5/ml_brain_live.json' + auth, { cache: 'no-store' });
+      if (!r.ok) throw new Error('ML indisponível');
+      const data = await r.json();
+      if (id !== requestId) return null;
+      if (data?.isRealTrainedModel && Array.isArray(data.winModel?.weights)) setLiveBrain(data);
+      else {
+        state.brain = null;
+        updateHeaderBadge('Aguardando publicação do modelo');
+      }
+      return data;
+    } catch (_) {
+      if (id === requestId) updateHeaderBadge('Falha na atualização. Exibindo a última leitura disponível.');
+      return null;
+    }
+  }
+
+  function renderWeights(host, brain) {
+    if (!host) return;
+    host.replaceChildren();
+    if (!brain) return;
+    const table = document.createElement('table');
+    function row(values) {
+      const tr = document.createElement('tr');
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = String(value);
+        cell.style.padding = '3px 8px';
+        tr.appendChild(cell);
+      }
+      table.appendChild(tr);
+    }
+    row(['Indicador', 'Win', 'Mega']);
+    brain.winModel.weights.forEach((weight, i) => row([
+      brain.featureNames?.[i] || 'F' + (i + 1), Number(weight).toFixed(4),
+      Number(brain.megaModel?.weights?.[i] ?? 0).toFixed(4)
+    ]));
+    host.appendChild(table);
   }
 
   function openAuditModal() {
@@ -217,11 +250,16 @@
           </div>
         `}
       </div>`;
+    const weights = document.createElement('div');
+    weights.id = 'eq-ml-weights';
+    weights.style.cssText = 'max-height:35vh;overflow:auto';
+    m.firstElementChild.appendChild(weights);
+    renderWeights(weights, b);
     m.style.display = 'flex';
     document.getElementById('eq-rml-close').onclick = () => { m.style.display = 'none'; };
   }
 
-  function updateHeaderBadge() {
+  function updateHeaderBadge(message) {
     if (typeof document === 'undefined') return;
     let btn = document.getElementById('btn-real-ml-audit');
     if (!btn) {
@@ -235,7 +273,9 @@
     }
     const b = state.brain;
     btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#c084fc]/15 hover:bg-[#c084fc]/25 border border-[#c084fc]/50 font-mono text-[11px] font-extrabold text-[#e9d5ff] transition shrink-0';
-    btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.mlOosWinRatePct ?? b.winModel?.oosAccuracyPct ?? '--'}%` : '🧠 ML Off';
+    btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.oosAccuracyPct ?? b.winModel?.mlOosWinRatePct ?? '--'}%` : '🧠 ML — • OOS —%';
+    btn.title = message || 'Auditoria do modelo 16D';
+    renderWeights(document.getElementById('eq-ml-weights'), b);
   }
 
   function boot() {
@@ -243,6 +283,12 @@
     updateHeaderBadge();
     pullBrainFromCloud();
     setInterval(() => { if (!state.hooked) hookEngine(); }, 1500);
+    setInterval(() => { if (!document.hidden) pullBrainFromCloud(); }, 180000);
+    root.addEventListener?.('eq:cloud-config-updated', () => {
+      state.brain = null;
+      try { localStorage.removeItem(BRAIN_CACHE_KEY); } catch (_) {}
+      pullBrainFromCloud();
+    });
   }
 
   if (typeof document !== 'undefined') {

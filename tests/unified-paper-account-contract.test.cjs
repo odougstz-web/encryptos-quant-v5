@@ -367,7 +367,7 @@ test('unified account preserves unavailable measurements and rolls stale Radar c
   const source = read('js/strategy/risk-guard.js');
   assert.ok(source.includes("if (value === null || value === undefined || value === '') return '—';"));
   assert.ok(source.includes('const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;'));
-  assert.ok(source.includes('const dailyStartEquity = Math.max(1, terminalStart + (telegramDayStart - telegramInitial));'));
+  assert.ok(source.includes('const dailyStartEquity = Math.max(1, equity - dailyPnl);'));
   assert.ok(source.includes('account.pauseUntilTs > Date.now()'));
   assert.ok(source.includes('data-paper-trade-id'));
   assert.ok(source.includes('expandedTradeIds.has(row.getAttribute'));

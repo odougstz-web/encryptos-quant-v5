@@ -180,7 +180,8 @@
       const telegramInitial = finitePaper([ptgState && ptgState.initialEquity, ptgConfig.capital], 1000);
       const telegramEquity = finitePaper([ptgState && ptgState.equity], telegramInitial);
       const telegramRealizedDelta = telegramEquity - telegramInitial;
-      const equity = terminalEquity + telegramRealizedDelta;
+      const localEquityUsd = terminalEquity + telegramRealizedDelta;
+      const equity = localEquityUsd + (Number(root.EncryptosBacktestTelegramPaper?.getRealizedPaperUsd?.()) || 0);
       const terminalDailyPnl = terminalEquity - terminalStart;
       const todayKey = new Date().toISOString().slice(0, 10);
       const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;
@@ -188,8 +189,11 @@
         ? finitePaper([ptgState && ptgState.dayStartEquity], telegramInitial)
         : telegramEquity;
       const telegramDailyPnl = radarDayIsCurrent ? telegramEquity - telegramDayStart : 0;
-      const dailyPnl = terminalDailyPnl + telegramDailyPnl;
-      const dailyStartEquity = Math.max(1, terminalStart + (telegramDayStart - telegramInitial));
+      const cloudDay = root.EncryptosBacktestTelegramPaper?.getPaperDay?.();
+      const currentCloudDay = cloudDay?.date === todayKey ? cloudDay : null;
+      const localDailyPnl = terminalDailyPnl + telegramDailyPnl;
+      const dailyPnl = localDailyPnl + (currentCloudDay?.closedPnlUsd || 0);
+      const dailyStartEquity = Math.max(1, equity - dailyPnl);
       const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
       const tradesToday = finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
 
@@ -313,9 +317,9 @@
         });
       });
 
-      // Cloud open positions are part of the shared Paper risk view, but the Worker
-      // does not publish verifiable quantity/USD fills. Count them for exposure limits
-      // while keeping their USD PnL explicitly unavailable.
+      // Only v2 publishes simulated fills. Legacy positions contribute exposure only.
+      let unpricedCloud = false;
+      let cloudPnl = 0;
       const cloudPaperApi = root.EncryptosBacktestTelegramPaper;
       let cloudOpenRows = [];
       try {
@@ -332,6 +336,14 @@
         if (seenOpen.has(id)) return;
         seenOpen.add(id);
         cloudOpenPositions.push(p);
+        const sim = p.simulation;
+        const priced = sim?.qty > 0 && sim.margin > 0 && sim.remaining >= 0 && sim.remaining <= 1 &&
+          p.entry > 0 && p.exit > 0 && Array.isArray(sim.partials);
+        const realized = priced ? sim.partials.reduce((sum, x) => sum + x.netUsd, 0) : null;
+        const leg = priced ? netPaperLeg(p.side, p.entry, p.exit, sim.qty * sim.remaining, 0.0015) : null;
+        const pnl = leg ? realized + leg.gross - leg.fees : null;
+        if (pnl === null) unpricedCloud = true;
+        else cloudPnl += pnl;
         positions.push({
           id: id,
           source: 'PAPER_CLOUD',
@@ -348,15 +360,15 @@
           liq1: finitePaper([p.liq1]),
           liq2: finitePaper([p.liq2]),
           target: finitePaper([p.target]),
-          qtyInitial: null,
-          qtyRemaining: null,
+          qtyInitial: priced ? sim.qty : null,
+          qtyRemaining: priced ? sim.qty * sim.remaining : null,
           leverage: finitePaper([p.leverage]),
-          notional: null,
-          margin: null,
-          realizedUsd: null,
-          feesUsd: null,
-          pnlUsd: null,
-          pnlReady: false,
+          notional: priced ? sim.qty * p.entry : null,
+          margin: priced ? sim.margin : null,
+          realizedUsd: realized,
+          feesUsd: leg ? sim.partials.reduce((sum, x) => sum + x.feesUsd, leg.fees) : null,
+          pnlUsd: pnl,
+          pnlReady: priced,
           roePct: finitePaper([p.roePct]),
           mfePct: finitePaper([p.mfePct]),
           maePct: finitePaper([p.maePct]),
@@ -437,18 +449,20 @@
         : fallbackPauseUntil;
 
       return {
-        equity: equity,
+        localEquityUsd, equity: equity,
         // Never present a complete USD equity/PnL while a Cloud position has no
         // verified quantity/fill ledger. Local components remain available separately.
-        totalEquity: cloudOpenPositions.length ? null : equity + unrealizedPnl,
-        unrealizedPnl: cloudOpenPositions.length ? null : unrealizedPnl,
+        totalEquity: unpricedCloud ? null : equity + unrealizedPnl + cloudPnl,
+        unrealizedPnl: unpricedCloud ? null : unrealizedPnl + cloudPnl,
         localUnrealizedPnlUsd: unrealizedPnl,
-        hasUnpricedCloudOpenPositions: cloudOpenPositions.length > 0,
+        hasUnpricedCloudOpenPositions: unpricedCloud,
         cloudOpenPositionsCount: cloudOpenPositions.length,
         dailyPnl: dailyPnl,
         dailyPnlPct: dailyPnlPct,
         dailyStartEquity: dailyStartEquity,
-        tradesToday: tradesToday,
+        localDay: { date: todayKey, netUsd: localDailyPnl, count: tradesToday, maxTrades: maxTradesPerDay,
+          maxDailyDdPct: Number(ptgConfig.maxDailyDdPct) || 1.5, pauseUntilTs },
+        tradesToday: tradesToday + (currentCloudDay?.count || 0),
         maxOpenPositions: maxOpenPositions,
         maxOpenLong: maxOpenLong,
         maxOpenShort: maxOpenShort,

@@ -18,14 +18,10 @@ test('adaptive timeframe learner requires meaningful IS/OOS samples', () => {
   assert.match(source, /st\.totalExec >= 40/);
 });
 
-test('Cloud Telegram uses a fresh approved profile only to choose a 5m/15m trigger', () => {
+test('Cloud respects the Desk timeframe and never takes an OOS veto from a learned profile', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /fbReq\('learned_profiles', 'GET'\)/);
-  assert.match(source, /learnedProfile: learnedProfilesNode\?\.\[sym\]/);
-  assert.match(source, /learned\?\.status === 'APPROVED'/);
-  assert.match(source, /Number\(learnedStats\.totalExec \|\| 0\) >= 20/);
-  assert.match(source, /Number\(learnedStats\.oosNetPct \|\| 0\) > 0/);
-  assert.match(source, /const profileTimeframe = learnedTf && learnedIsFresh && learnedIsReliable && learnedHasEvidence \? learnedTf : null/);
+  assert.match(source, /const profileTimeframe = null/);
+  assert.doesNotMatch(source, /if \(!oosApproved\) veto/);
   assert.match(source, /EngineControlConfig\.resolveTimeframes\(cfg\.engineControl\?\.mtf\?\.entryTf \|\| cfg\.engineTf, profileTimeframe, cfg\.engineControl\)/);
   assert.match(source, /const tf = cfg\.mtfEnabled \? layers\.entryTf/);
   assert.match(source, /macroTfList = \[\.\.\.new Set\(\[layers\.macroPrimaryTf, layers\.macroSecondaryTf, layers\.confirmationTf\]\)\]/);
@@ -144,27 +140,13 @@ test('shared Cloud strategy does not treat absent OI/LSR/funding as confirmation
   assert.equal(result.rootPillars.find((p) => p.id === 'LIQ_FUNDING').ok, false);
 });
 
-test('new Cloud Telegram positions run the 35/75/150 ladder and 72h fractal manager', () => {
+test('new Cloud positions use the Paper manager and legacy trades retain the original exit rules', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /surfPresetVersion: Number\(sig\.surfPresetVersion\) \|\| 1/);
-  assert.match(source, /w\.stopUpdatedAtSec = nowSec/);
+  assert.match(source, /surfPresetVersion: 2/);
+  assert.match(source, /await checkPaperPosition/);
+  assert.match(source, /PaperExecution\.step/);
   assert.match(source, /if \(Number\(w\.surfPresetVersion\) === 1\)/);
-  assert.equal((source.match(/async function manageFractalSurfPosition\(/g) || []).length, 1);
-  assert.equal((source.match(/async function runCloudAlertCycle\(/g) || []).length, 1);
-  assert.equal((source.match(/async function checkOpenVirtualSignals\(/g) || []).length, 1);
-  assert.match(source, /favRoe >= 35/);
-  assert.match(source, /favRoe >= 75/);
-  assert.match(source, /favRoe >= 150/);
-  assert.match(source, /exhaustionCount >= 2/);
-  assert.match(source, /TG_MAX_HOLD_HOURS \|\| 72/);
-  assert.match(source, /m\.maxHoldHours = clamp\(m\.maxHoldHours, 24, 168\)/);
-  assert.match(source, /fetchKlinesResilient\(sym, '15m', 80\)/);
-  assert.match(source, /fetchKlinesResilient\(sym, '1h', 80\)/);
-  assert.match(source, /poolConsumed = Boolean\(dir === 1 \? liquidity\?\.vacuumAbove : liquidity\?\.vacuumBelow\)/);
-  assert.match(source, /Escada: 25% em \+75% ROE/);
-  assert.match(source, /25% em \+150% ROE/);
-  assert.match(source, /if \(killzone && exhaustionCount >= 2 && Number\(w\.remWeight \?\? 1\) > 0\)/);
-  assert.doesNotMatch(source, /Number\(w\.surfStage\) >= 4 && killzone/);
+  assert.match(source, /await manageFractalSurfPosition/);
 });
 
 test('backtest follows the live 35/75/150 ladder, 72h horizon and 2-of-4 killzone without requiring +350%', () => {

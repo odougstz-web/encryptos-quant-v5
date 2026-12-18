@@ -376,6 +376,11 @@
       out.push({
         uid: String(w.id || ('TG_OPEN_' + sym + '_' + openedSec)),
         origin: 'CLOUD_OPEN',
+        simulation: w.surfPresetVersion === 2 ? {
+          qty: w.sizingSnapshot?.plannedQty, remaining: w.remWeight,
+          margin: w.sizingSnapshot?.plannedMarginUsd, partials: w.partials || []
+        } : null,
+        liq2: num(w.liq2, 0), initialStop: num(w.initialStop, 0),
         originBadge: '☁️ Nuvem 24/7 (Aberta)',
         telegramEntryStatus: String(w.telegramEntryStatus || 'untracked'),
         symbol: sym,
@@ -1146,8 +1151,10 @@
    * 5. SINCRONIA & COMANDOS DO PAINEL ESCADA 0-4 (PAUSAR, PING, FECHAR, ZERAR)
    * ========================================================================= */
   async function publishLocalOpenStateToCloud() {
+    const account = root.getUnifiedPaperAccountSnapshot?.();
     var openPositions = getLocalOpenTrades().map(function (p) {
       return {
+        marginUsd: account?.openPositions?.find(row => row.id === p.uid)?.margin || null,
         id: String(p.uid || ''),
         symbol: normSym(p.symbol),
         side: String(p.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG',
@@ -1159,6 +1166,9 @@
       schemaVersion: 1,
       source: 'BROWSER_PAPER',
       updatedAt: Date.now(),
+      localEquityUsd: account?.localEquityUsd ?? null,
+      daily: account?.localDay || null,
+      openCount: openPositions.length,
       openPositions: openPositions
     });
   }
@@ -1180,10 +1190,13 @@
         STATE.cloudState = {
           watching: res[0].watching && typeof res[0].watching === 'object' ? res[0].watching : {},
           history: Array.isArray(res[0].history) ? res[0].history : [],
+          paperDay: res[0].paperDay || null,
+          realizedPaperUsd: Number(res[0].realizedPaperUsd) || 0,
           mlModel: res[0].mlModel || null
         };
         const cloudSourceUpdatedAt = Number(res[0].updatedAt) || 0;
         STATE.cloudStateSync = {
+          unifiedPaper: res[0].unifiedPaper === true,
           available: cloudSourceUpdatedAt > 0,
           syncedAt: cloudSourceUpdatedAt
         };
@@ -2281,8 +2294,11 @@
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
+    getPaperDay: function () { return STATE.cloudState.paperDay; },
+    getRealizedPaperUsd: function () { return STATE.cloudState.realizedPaperUsd || 0; },
     getCloudSyncStatus: function () {
       return {
+        unifiedPaper: STATE.cloudStateSync?.unifiedPaper === true,
         available: Boolean(STATE.cloudStateSync && STATE.cloudStateSync.available),
         syncedAt: Number(STATE.cloudStateSync && STATE.cloudStateSync.syncedAt) || 0,
         ageMs: STATE.cloudStateSync && STATE.cloudStateSync.syncedAt
