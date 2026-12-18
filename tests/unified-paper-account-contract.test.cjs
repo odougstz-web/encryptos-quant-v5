@@ -742,7 +742,6 @@ test('Terminal close retry reuses the canonical closeRecord without crediting Pn
 
 test('Terminal positions recover from the canonical ledger after restart and closed PnL is applied once', () => {
   const { sandbox, state, setCanonicalAccount } = buildUnifiedAccount();
-  state.openPositions = [];
   const snapshot = {
     id: 'TERMINAL-RECOVER-1',
     source: 'PAPER_TERMINAL',
@@ -766,6 +765,8 @@ test('Terminal positions recover from the canonical ledger after restart and clo
     reservationId: 'TERM-RES-1',
     snapshot
   };
+  // A pre-migration Terminal cache can contain a source-less row without an ID.
+  state.openPositions = [Object.assign({}, snapshot, { id: undefined, source: undefined })];
 
   const restored = sandbox.restoreTerminalPaperPositionsFromLedger([openRow]);
   assert.equal(restored.restored, 1);
