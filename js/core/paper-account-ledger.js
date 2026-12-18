@@ -63,6 +63,20 @@
     return JSON.stringify(value);
   }
 
+  function realizedNetFromSnapshot(snapshot) {
+    const p = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const explicit = nullableFinite(p.realizedUsd ?? p.realizedPnlUsd);
+    if (explicit !== null) return explicit;
+    if (Array.isArray(p.partials)) {
+      const values = p.partials.map((part) => nullableFinite(part && (part.netUsd ?? part.realizedUsd))).filter((value) => value !== null);
+      if (values.length) return values.reduce((sum, value) => sum + value, 0);
+    }
+    const roe = nullableFinite(p.realizedRoePct);
+    const margin = nullableFinite(p.sizingSnapshot?.plannedMarginUsd ?? p.marginUsd);
+    if (roe !== null && margin !== null) return roe * margin / 100;
+    return 0;
+  }
+
   function normalizeState(raw) {
     const source = raw && typeof raw === 'object' ? raw : {};
     return {
@@ -362,6 +376,7 @@
             status: 'OPEN',
             reservationId: reservationKey,
             source: p.source,
+            realizedNetUsd: realizedNetFromSnapshot(p.snapshot),
             openedAt: p.openedAt || timestamp,
             updatedAt: timestamp,
             lastSeenAt: timestamp,
@@ -429,6 +444,7 @@
           };
           state.positions[p.id] = Object.assign({}, p, {
             id: p.id, status: 'OPEN', reservationId: reservationKey, source: p.source,
+            realizedNetUsd: realizedNetFromSnapshot(p.snapshot),
             openedAt: p.openedAt || timestamp, updatedAt: timestamp, lastSeenAt: timestamp, legacy: true
           });
           importedOpen++;
@@ -642,6 +658,7 @@
           reservationId: key,
           source: String(incoming.source || reservation.source),
           openedAt: p.openedAt || timestamp,
+          realizedNetUsd: 0,
           updatedAt: timestamp,
           lastSeenAt: timestamp,
           legacy: false
