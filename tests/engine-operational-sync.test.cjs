@@ -477,6 +477,10 @@ test('Paper Radar restores canonical positions and reconciles a close after a br
   const closeRecord = { id: snapshot.id, source: 'PAPER_RADAR', netUsd: 12.5, reason: 'STOP / TARGET RECOVERY' };
   ledgerState.positions[snapshot.id].status = 'CLOSED';
   ledgerState.positions[snapshot.id].closeRecord = closeRecord;
+  // Simulate the canonical RTDB transaction: close PnL is already credited
+  // before the browser performs restart recovery.
+  ledgerState.account.equityUsd = 1012.5;
+  ledgerState.account.realizedNetUsd = 12.5;
   const reconciled = await bot.restoreCanonicalPositions();
   assert.equal(reconciled.closedRecovered, 1);
   assert.equal(bot.getState().openPositions.length, 0);
