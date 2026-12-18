@@ -2580,6 +2580,7 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState)
       reason,
       roePct: roe.totalRoePct,
       netPct: roe.totalNetPct,
+      netUsd: Number(((roe.totalRoePct / 100) * Number(w.sizingSnapshot?.plannedMarginUsd || w.marginUsd || 0)).toFixed(2)),
       source: 'PAPER_CLOUD',
       signalId: w.signalId || null,
       snapshot: finalSnapshot
@@ -3202,79 +3203,78 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, localPaperState] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
-    getC3SetCached(),
-    fbReq('paperbot_local_open_state', 'GET')
+    getC3SetCached()
   ]);
-  // The browser Paper engine may be offline while the Cloud Worker keeps running.
-  // Keep the last published local book until the browser publishes a newer snapshot;
-  // an absent/invalid initial snapshot is still fail-closed.
-  const localPaperStateReady = Boolean(
-    localPaperState && Number(localPaperState.schemaVersion) === 1 &&
-    // RTDB removes empty arrays. Require an explicit count for an empty book.
-    (Array.isArray(localPaperState.openPositions) ||
-      (localPaperState.openCount === 0 && localPaperState.openPositions == null)) &&
-    Number(localPaperState.updatedAt) > 0
-  );
-  const localPaperOpenPositions = localPaperStateReady
-    ? (localPaperState.openPositions || []).filter((p) => p && /^[A-Z0-9]+USDT$/.test(String(p.symbol || '').toUpperCase()))
-    : [];
-
-  // Import existing browser/Cloud books before applying any new reservation.
-  // Missing snapshots never auto-close canonical positions: reconciliation is observe-only.
+  // The ledger is the only account book. telegram_cloud_state.watching is retained
+  // only as a migration source and a derived in-memory tick cache.
   let paperLedgerReady = false;
+  let paperMigrationsReady = false;
   let paperLedgerReport = null;
   let canonicalPaperState = null;
   let recoveryStateDirty = false;
   let recoveryLogDirty = false;
   let cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
-    id: cloudPaperPositionId(symbol, position),
-    symbol,
-    source: 'PAPER_CLOUD'
+    id: cloudPaperPositionId(symbol, position), symbol, source: 'PAPER_CLOUD'
   }));
   try {
     const ledger = getPaperLedger();
-    const legacyRows = cloudBookRows.concat(localPaperStateReady ? localPaperOpenPositions : []);
-    await ledger.importLegacyOpenPositions(legacyRows, 'CLOUD_CYCLE_BOOTSTRAP');
+    if (!ledger) throw new Error('ledger_paper_indisponivel');
 
-    // Recover Cloud positions committed before a worker restart but not yet mirrored
-    // into telegram_cloud_state. The ledger snapshot remains authoritative; no
-    // missing or incomplete snapshot is ever converted into an invented closure.
+    // Import Cloud's full historical snapshots once. Browser/Radar/Terminal legacy
+    // records are imported by the browser bootstrap from their original local stores;
+    // the old paperbot_local_open_state mirror is intentionally no longer trusted.
+    await ledger.bootstrapLegacyBook('cloud_v1', cloudBookRows,
+      (Array.isArray(tgState.history) ? tgState.history : []).map((row) => Object.assign({}, row, { source: 'PAPER_CLOUD' })),
+      'CLOUD_FIRST_BOOT');
+
     canonicalPaperState = await ledger.read();
+    paperLedgerReady = true;
+    paperMigrationsReady = Boolean(
+      canonicalPaperState.migrations?.browser_v1 &&
+      canonicalPaperState.migrations?.cloud_v1
+    );
+
+    // Rebuild the Cloud tick manager from canonical OPEN/CLOSING rows on every cycle.
+    // A deleted/stale row in telegram_cloud_state can never resurrect a closed trade.
+    const nextWatching = {};
     for (const canonical of Object.values(canonicalPaperState.positions || {})) {
       if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
           !['OPEN', 'CLOSING'].includes(String(canonical.status || '').toUpperCase())) continue;
       const symbol = String(canonical.symbol || '').toUpperCase();
-      if (!symbol || tgState.watching[symbol]) continue;
+      if (!symbol) continue;
       if (!canonical.snapshot || typeof canonical.snapshot !== 'object') {
-        log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica sem snapshot; mantendo reserva e bloqueando duplicata.`);
+        log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica sem snapshot; reserva mantida e novas entradas neste símbolo bloqueadas.`);
+        nextWatching[symbol] = { id: canonical.id, symbol, source: 'PAPER_CLOUD', status: canonical.status, ledgerOrphan: true };
         continue;
       }
-      tgState.watching[symbol] = Object.assign({}, canonical.snapshot, {
-        id: canonical.id,
-        symbol,
-        source: 'PAPER_CLOUD',
-        ledgerRecoveredAt: Date.now()
+      nextWatching[symbol] = Object.assign({}, canonical.snapshot, {
+        id: canonical.id, symbol, source: 'PAPER_CLOUD', ledgerRecoveredAt: Date.now()
       });
-      log('PAPER-LEDGER-RECOVERY', `${symbol}: posição ${canonical.id} recuperada após reinício do worker.`);
     }
-
-    cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
-      id: cloudPaperPositionId(symbol, position),
-      symbol,
-      source: 'PAPER_CLOUD'
+    tgState.watching = nextWatching;
+    cloudBookRows = Object.values(canonicalPaperState.positions || {}).filter((position) =>
+      String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
+      ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()) &&
+      position.snapshot && typeof position.snapshot === 'object'
+    ).map((position) => Object.assign({}, position.snapshot, {
+      id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD'
     }));
-    paperLedgerReport = await ledger.reconcile({
-      cloud: cloudBookRows,
-      browser: localPaperStateReady ? localPaperOpenPositions : []
-    });
+
+    const canonicalBrowserRows = Object.values(canonicalPaperState.positions || {}).filter((position) =>
+      ['PAPER_RADAR', 'PAPER_TERMINAL'].includes(String(position.source || '').toUpperCase()) &&
+      ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()) &&
+      position.snapshot && typeof position.snapshot === 'object'
+    ).map((position) => Object.assign({}, position.snapshot, {
+      id: position.id, symbol: position.symbol, source: position.source
+    }));
+    paperLedgerReport = await ledger.reconcile({ cloud: cloudBookRows, browser: canonicalBrowserRows });
     await ledger.saveReconciliation(paperLedgerReport);
-    paperLedgerReady = true;
   } catch (ledgerError) {
     log('PAPER-LEDGER', 'Ledger indisponível; novas entradas ficam bloqueadas: ' + (ledgerError?.message || ledgerError));
   }
@@ -3494,22 +3494,11 @@ async function runCloudAlertCycle() {
     }
 
     const sig = res.signal;
-    const openList = Object.values(tgState.watching);
-    const globalOpenList = openList.concat(localPaperOpenPositions);
-    const usedMargin = globalOpenList.reduce((sum, p) =>
-      sum + (Number(p.sizingSnapshot?.plannedMarginUsd ?? p.marginUsd) || 0) * (p.remWeight ?? 1), 0);
-    const localSymbolAlreadyOpen = localPaperOpenPositions.some((p) =>
-      String(p.symbol || '').toUpperCase() === sym
-    );
     let capBlockReason = null;
-    if (!localPaperStateReady) capBlockReason = 'estado_paper_local_nao_sincronizado';
-    else if (usedMargin + sig.plan.sizingSnapshot.plannedMarginUsd > cfg.capitalUsd) capBlockReason = 'margem_paper_insuficiente';
-    else if (localSymbolAlreadyOpen) capBlockReason = 'simbolo_ja_aberto_no_paper_local';
-    else if (cfg.maxOpenPositions > 0 && globalOpenList.length >= cfg.maxOpenPositions) capBlockReason = `limite_global_abertas(${globalOpenList.length}/${cfg.maxOpenPositions})`;
-    else if (cfg.maxOpenLong > 0 && sig.side === 'LONG' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_global_vagas_long(${cfg.maxOpenLong})`;
-    else if (cfg.maxOpenShort > 0 && sig.side === 'SHORT' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_global_vagas_short(${cfg.maxOpenShort})`;
-
-    if (!capBlockReason) capBlockReason = paperLimit(tgState, localPaperState.daily || {}, cfg);
+    if (!paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
+    else if (!paperMigrationsReady) capBlockReason = 'migração_inicial_dos_livros_paper_pendente';
+    else if (cfg.paused) capBlockReason = 'bot_pausado_na_desk';
+    else if (tgState.watching[sym]) capBlockReason = 'ativo_ja_em_monitoramento';
 
     let ledgerReservation = null;
     if (!capBlockReason && !paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
@@ -3527,6 +3516,10 @@ async function runCloudAlertCycle() {
             maxOpenPositions: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenPositions,
             maxOpenLong: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenLong,
             maxOpenShort: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenShort,
+            maxTradesPerDay: cfg.allowUnlimitedPaperEntries ? 0 : Number(cfg.maxTradesPerDay || cfg.maxTradesShift || 3),
+            maxDailyDdPct: Number(cfg.maxDailyDdPct) || 1.5,
+            maxConsecutiveLosses: 2,
+            pauseMinutes: 60,
             equityUsd: cfg.capitalUsd
           }
         });
@@ -3792,6 +3785,7 @@ async function runCloudAlertCycle() {
     const stateToSave = Object.assign({}, tgState);
     delete stateToSave.decisionLog;
     delete stateToSave.pendingSave;
+    delete stateToSave.watching;
     tgState.pendingSave = true;
     await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
       unifiedPaper: true,
