@@ -408,14 +408,8 @@
     if (!cfg.enabled && !isManual) return { ok: false, reason: 'Paper Bot pausado pelo Desk' };
     if (!sym) return { ok: false, reason: 'Símbolo inválido' };
 
-    const cloudAccountApi = root.EncryptosBacktestTelegramPaper;
-    if (cloudAccountApi && typeof cloudAccountApi.getCloudSyncStatus === 'function') {
-      const cloudSync = cloudAccountApi.getCloudSyncStatus() || {};
-      const syncAgeMs = Date.now() - Number(cloudSync.syncedAt || 0);
-      if (!cloudSync.available || !Number.isFinite(syncAgeMs) || syncAgeMs < 0 || syncAgeMs > 90000) {
-        return { ok: false, reason: 'Estado do Telegram Cloud indisponível/desatualizado; entrada bloqueada para evitar divergência entre os livros.' };
-      }
-    }
+    // Cloud freshness is not a separate book dependency. The atomic canonical
+    // Firebase ledger is the sole cross-executor admission gate below.
     if (runtime.openPositions.some((p) => p.symbol === sym)) return { ok: false, reason: `${sym} já aberta` };
 
     const sharedAccount = getUnifiedAccountSnapshot();
@@ -644,10 +638,14 @@
     const legacyPositions = Array.isArray(accountBeforeReserve.openPositions)
       ? accountBeforeReserve.openPositions
       : runtime.openPositions.map((position) => Object.assign({ source: 'PAPER_RADAR' }, position));
+    let canonicalBeforeReserve;
     try {
-      await ledger.importLegacyOpenPositions(legacyPositions, 'PAPER_RADAR_PREOPEN');
+      canonicalBeforeReserve = await ledger.read();
+      if (!canonicalBeforeReserve.migrations?.browser_v1 || !canonicalBeforeReserve.migrations?.cloud_v1) {
+        throw new Error('Migração inicial dos livros Paper ainda não foi concluída pelo painel.');
+      }
     } catch (ledgerError) {
-      const result = { ok: false, reason: 'Falha na sincronização do ledger Paper: ' + (ledgerError?.message || ledgerError) };
+      const result = { ok: false, reason: 'Ledger Paper ainda não está pronto: ' + (ledgerError?.message || ledgerError) };
       recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
       return result;
     }
@@ -669,6 +667,10 @@
           maxOpenPositions: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenPositions,
           maxOpenLong: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenLong,
           maxOpenShort: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenShort,
+          maxTradesPerDay: cfg.allowUnlimitedPaperEntries ? 0 : Number(cfg.maxTradesShift) || 3,
+          maxDailyDdPct: Number(cfg.maxDailyDdPct) || 1.5,
+          maxConsecutiveLosses: 2,
+          pauseMinutes: 60,
           equityUsd: Number(accountBeforeReserve.equity) || Number(runtime.equity) || Number(cfg.capital)
         }
       });
@@ -993,7 +995,6 @@
     }
     let canonicalClose;
     try {
-      await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_RADAR' })], 'PAPER_RADAR_PRECLOSE');
       canonicalClose = await ledger.closePosition(pos.id, rec);
       if (!canonicalClose.ok) {
         pos.closeInProgress = false;
@@ -1512,6 +1513,31 @@
       });
       runtime.openPositions.unshift(recovered);
       restored++;
+    }
+
+    if (ledgerState.migrations?.browser_v1) {
+      const canonicalActiveIds = new Set(Object.values(positions).filter(function (position) {
+        return String(position?.source || '').toUpperCase() === 'PAPER_RADAR' &&
+          ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase());
+      }).map(function (position) { return String(position.id || ''); }));
+      for (let i = runtime.openPositions.length - 1; i >= 0; i--) {
+        const local = runtime.openPositions[i];
+        if (String(local.source || 'PAPER_RADAR').toUpperCase() !== 'PAPER_RADAR') continue;
+        if (!canonicalActiveIds.has(String(local.id || ''))) {
+          runtime.openPositions.splice(i, 1);
+          closedRecovered++;
+        }
+      }
+      for (const canonical of Object.values(positions)) {
+        if (String(canonical?.source || '').toUpperCase() !== 'PAPER_RADAR' ||
+            !['OPEN', 'CLOSING'].includes(String(canonical.status || '').toUpperCase()) ||
+            !canonical.snapshot) continue;
+        const local = runtime.openPositions.find(function (position) { return String(position.id) === String(canonical.id); });
+        if (local) Object.assign(local, canonical.snapshot, {
+          id: canonical.id, source: 'PAPER_RADAR',
+          lastPrice: local.lastPrice || canonical.snapshot.lastPrice
+        });
+      }
     }
 
     if (restored || closedRecovered) {
