@@ -23,3 +23,19 @@ Riscos prioritários encontrados no código
 - Preferência local Auto Paper diverge do worker. PATCH legado só na raiz ignora precedência de operational.
 - Desk estima saldo com 25% da banca por ROE mesmo após remoção de watching/history pelo worker.
 - Autenticação Firebase via URL, HTML dinâmico, listeners e timers precisam revisão. Não há regras RTDB versionadas que comprovem permissões de produção.
+
+## Checkpoint de integração · fases 1–6 parciais
+
+- 049aaf9 – js/core/paper-account-ledger, engine-control-config e js/ui/backtest-telegram-paper. Com migrações e saldo confirmados, o orquestrador passa de quatro leituras diretas para duas e evita duas chamadas de bootstrap. As leituras internas de restauração, reconciliação e transação continuam. Identidade, falha de rede e mensagem de veto têm testes. O motivo da falha de rede específica do iPhone continua indeterminado.
+- c66a238 – Super Painel, bootstrap, desk-cloud-client e notifier. Retirados disparo automático local do painel e PATCH legado. Abertura manual permanece. Auto Paper controla a configuração do worker inteiro e não os filtros visuais locais. Heartbeat até 120 s, estado operacional conhecido, revisão e prontidão do livro condicionam a indicação de ativo. O worker 5.2 precisa chegar junto com o frontend. Com versão anterior, o botão só consulta. O comando usa PATCH e leitura de retorno, sem exclusão distribuída entre dois operadores.
+- Os 12 pareceres voltam como auditoria baseada na versão anterior à PR 98. A10 registra reentrada e Taker contextual. Os pareceres não somam pontos nem criam veto novo. O Desk distingue análise local de parecer do worker por símbolo e período. Falta validar paridade por replay. O worker continua exigindo a primeira migração browser_v1.
+- 72031b2 – páginas HTML e CSS compartilhado. Saldo realizado, margem e exposição proporcional ao nocional de entrada, sem marcar a mercado. O resumo usa cache do último estado confirmado no ciclo. A série sintética de ROE saiu do modo nuvem. Diário com o mesmo limite na tabela, cartões e seleção, padrão 190, opção Todos. Exportação limpa ainda usa todos os sinais filtrados elegíveis. Não recupera registros ausentes no Firebase.
+- Gráfico mantém Lightweight Charts e atualizações incrementais. Formatação compartilhada abaixo de 0,01, limitada a 16 casas. Não há evidência que justifique trocar Canvas por WebGL ou licença Advanced Charts. Falta validar tickSize por ativo.
+
+### Evidências e limitações
+
+Node 24, node --test tests/*.test.* com 300/300. Contratos textuais atualizados para a arquitetura atual, remoção de ativação sem estado conhecido e novos tokens. Não executado envio externo. Chromium em 1440×900, 390×844 e 844×390 com HTTP local, CDN e serviços externos bloqueados, sockets interceptados. Cinco rotas sem exceções observadas após ajustes de interface, antes do último ajuste de precisão. Desk 1440, 55 tentativas antes e depois, heap 2,3 MB em ambos, DOMContentLoaded 364 → 495 ms, TaskDuration 359 → 495 ms em amostras únicas. Investigar em execuções repetidas. Sem conclusão de ganho global. Sem validação Safari, WebKit, disponibilidade 24/7, replay, latência Binance ou economia real de Firebase.
+
+Próximos testes em ambiente separado com dados autorizados. Verificar primeira migração, reinício, veto por símbolo, reconciliação de taxas e parciais, diário canônico, duplicidade de scanners e paridade MTF. Revisar permissões e isolar demonstrações automáticas. A reengenharia não está concluída.
+
+Rollback antes da implantação consiste em fechar o rascunho. Se integrado, reverter o merge em PR própria e restaurar frontend e worker compatíveis juntos. Não apagar o Ledger nem reiniciar migrações.
