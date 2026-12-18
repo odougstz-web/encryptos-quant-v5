@@ -583,5 +583,8 @@ jobs:
       - name: Validar quarentena de reentrada por ativo no Cloud
         run: node --test tests/cloud-operational-config.test.cjs
 
+      - name: Validar modo PAPER de teste e análises periódicas do Telegram
+        run: node --test tests/paper-test-mode-telegram-brief.test.cjs
+
       - name: Validar integridade da curadoria ML 16D
         run: node --test tests/ml-curation-integrity.test.cjs
