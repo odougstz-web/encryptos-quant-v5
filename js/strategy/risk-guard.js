@@ -149,6 +149,12 @@
       const canonicalLedger = root.EncryptosBacktestTelegramPaper?.getPaperLedger?.();
       const canonicalState = canonicalLedger && typeof canonicalLedger.getCachedState === 'function'
         ? canonicalLedger.getCachedState() : null;
+      const canonicalLedgerReady = Boolean(
+        canonicalState &&
+        Number(canonicalState.account?.equityUsd) > 0 &&
+        canonicalState.migrations?.browser_v1 &&
+        canonicalState.migrations?.cloud_v1
+      );
       const ptgApi = root.EncryptosPaperTelegram;
       let ptgState = null;
       let ptgConfig = {};
@@ -194,7 +200,7 @@
       const cloudDay = root.EncryptosBacktestTelegramPaper?.getPaperDay?.();
       const currentCloudDay = cloudDay?.date === todayKey ? cloudDay : null;
       const legacyDailyPnl = (terminalEquity - terminalStart) + telegramDailyPnl + (currentCloudDay?.closedPnlUsd || 0);
-      const canonicalDaily = canonicalState && canonicalState.daily && canonicalState.daily.date === todayKey
+      const canonicalDaily = canonicalLedgerReady && canonicalState.daily && canonicalState.daily.date === todayKey
         ? canonicalState.daily : null;
       const canonicalEquity = Number(canonicalState && canonicalState.account && canonicalState.account.equityUsd);
       const equity = Number.isFinite(canonicalEquity) && canonicalEquity > 0 ? canonicalEquity : legacyEquity;
@@ -205,7 +211,7 @@
       const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
       const tradesToday = canonicalDaily
         ? Math.max(0, Math.floor(finitePaper([canonicalDaily.tradesOpened], 0)))
-        : finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
+        : finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0) + finitePaper([currentCloudDay && currentCloudDay.count], 0);
       const canonicalOpenRows = Object.values(canonicalState && canonicalState.positions || {}).filter(function (position) {
         return ['OPEN', 'CLOSING'].includes(String(position && position.status || '').toUpperCase());
       });
@@ -410,12 +416,6 @@
       const terminalJournal = Array.isArray(terminalState.journal) ? terminalState.journal : [];
       const seenClosed = new Set();
       const closedTrades = [];
-      const canonicalLedgerReady = Boolean(
-        canonicalState &&
-        Number(canonicalState.account?.equityUsd) > 0 &&
-        canonicalState.migrations?.browser_v1 &&
-        canonicalState.migrations?.cloud_v1
-      );
       if (canonicalLedgerReady) {
         // Once both one-time migrations are committed, the ledger is the only
         // historical authority for all three executors. Local journals are caches.
