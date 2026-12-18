@@ -265,42 +265,90 @@
     });
   }
 
+  function getRawLegacyBrowserBooks() {
+    var openRows = [];
+    var closedRows = [];
+    var seenOpen = new Set();
+    var seenClosed = new Set();
+    function addBook(raw, source) {
+      if (!raw || typeof raw !== 'object') return;
+      (Array.isArray(raw.openPositions) ? raw.openPositions : []).forEach(function (position) {
+        if (!position || typeof position !== 'object') return;
+        var row = Object.assign({}, position, { source: source });
+        var id = String(row.id || row.uid || '');
+        if (!id || seenOpen.has(id)) return;
+        seenOpen.add(id);
+        openRows.push(row);
+      });
+      (Array.isArray(raw.journal) ? raw.journal : []).forEach(function (record) {
+        if (!record || typeof record !== 'object') return;
+        var row = Object.assign({}, record, { source: source });
+        var id = String(row.id || row.uid || '');
+        if (!id || seenClosed.has(id)) return;
+        seenClosed.add(id);
+        closedRows.push(row);
+      });
+    }
+    try {
+      var radar = root.EncryptosPaperTelegram && root.EncryptosPaperTelegram.getState
+        ? root.EncryptosPaperTelegram.getState() : null;
+      addBook(radar, 'PAPER_RADAR');
+    } catch (_) {}
+    try {
+      addBook(root.__EQ_TERMINAL_STATE__ || root.state || null, 'PAPER_TERMINAL');
+    } catch (_) {}
+    addBook(lsGet(KEYS.PAPER_LIVE, null), 'PAPER_RADAR');
+    addBook(lsGet(KEYS.PAPER_LEG, null), 'PAPER_TERMINAL');
+    return { openRows: openRows, closedRows: closedRows };
+  }
+
   async function reconcilePaperLedger(force) {
     const ledger = getPaperLedger();
     if (!ledger) throw new Error('Ledger Paper indisponível no navegador.');
     if (!force && Date.now() - paperLedgerLastReconcileAt < 30000) return null;
-    function getBrowserRows() {
-      const account = typeof root.getUnifiedPaperAccountSnapshot === 'function'
-        ? (root.getUnifiedPaperAccountSnapshot() || {}) : {};
-      const rows = Array.isArray(account.openPositions) ? account.openPositions : [];
-      return rows.filter(function (position) {
-        return String(position.source || '').toUpperCase() !== 'PAPER_CLOUD';
-      });
-    }
 
-    let browserRows = getBrowserRows();
-    let cloudRows = getCloudLedgerRows();
-    await ledger.importLegacyOpenPositions(browserRows.concat(cloudRows), 'BROWSER_SYNC');
+    // Each legacy executor is imported exactly once. From this point onward its local
+    // state is a rebuildable execution cache, never a second account book.
+    const browserLegacy = getRawLegacyBrowserBooks();
+    const cloudLegacyRows = getCloudLedgerRows();
+    await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
+    await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
+      (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
+        .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
+      'CLOUD_FIRST_BOOT');
 
-    // Recover both browser executors from the canonical book before comparing snapshots.
+    const canonicalState = await ledger.read();
+    STATE.canonicalPaperState = canonicalState;
+    const canonicalRows = Object.values(canonicalState.positions || {});
+    const radarRows = canonicalRows.filter(function (position) {
+      return String(position && position.source || '').toUpperCase() === 'PAPER_RADAR';
+    });
+    const terminalRows = canonicalRows.filter(function (position) {
+      return String(position && position.source || '').toUpperCase() === 'PAPER_TERMINAL';
+    });
+    const cloudRows = canonicalRows.filter(function (position) {
+      return String(position && position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
+        ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase());
+    }).map(function (position) {
+      return Object.assign({}, position.snapshot || {}, { id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD' });
+    });
+
     const radar = root.EncryptosPaperTelegram;
     if (radar && typeof radar.restoreCanonicalPositions === 'function') {
       await radar.restoreCanonicalPositions();
     }
-    const canonicalState = await ledger.read();
-    const terminalRows = Object.values(canonicalState.positions || {}).filter(function (position) {
-      return String(position && position.source || '').toUpperCase() === 'PAPER_TERMINAL';
-    });
     if (typeof root.restoreTerminalPaperPositionsFromLedger === 'function') {
       root.restoreTerminalPaperPositionsFromLedger(terminalRows);
     }
 
-    browserRows = getBrowserRows();
-    cloudRows = getCloudLedgerRows();
+    const browserRows = radarRows.concat(terminalRows)
+      .filter(function (position) { return ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()); })
+      .map(function (position) { return Object.assign({}, position.snapshot || {}, { id: position.id, symbol: position.symbol, side: position.side, source: position.source }); });
     const report = await ledger.reconcile({ browser: browserRows, cloud: cloudRows });
     await ledger.saveReconciliation(report);
     paperLedgerLastReconcileAt = Date.now();
     STATE.paperLedgerHealth = report;
+    STATE.canonicalPaperState = await ledger.read();
     return report;
   }
 
@@ -1289,7 +1337,7 @@
       }
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
       if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
-      await publishLocalOpenStateToCloud();
+      // The canonical ledger replaces the old browser-to-Cloud open-position mirror.
       try { await reconcilePaperLedger(true); } catch (ledgerError) { toast('⚠️ Ledger Paper: ' + (ledgerError.message || ledgerError), 'warn'); }
       if (showFeedback) toast('☁️ Cloud Worker, Ledger e Paper Terminal sincronizados!', 'ok');
     } finally {
