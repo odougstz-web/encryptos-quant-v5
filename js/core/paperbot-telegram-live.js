@@ -500,7 +500,21 @@
     return root.EncryptosPaperExecution.size(entry, stop, eq, riskPct, lev) || { qty: 0 };
   }
 
+  function cloudWorkerOwnsPaperExecution() {
+    const panel = root.EncryptosBacktestTelegramPaper;
+    const sync = panel && typeof panel.getCloudSyncStatus === 'function'
+      ? panel.getCloudSyncStatus() : null;
+    const config = panel && typeof panel.getPaperLedgerConfigStatus === 'function'
+      ? panel.getPaperLedgerConfigStatus() : null;
+    return Boolean(sync?.unifiedPaper === true && config?.verified === true && !config?.mismatch);
+  }
+
   async function openPaperPosition(rawOrder, opts) {
+    if (cloudWorkerOwnsPaperExecution()) {
+      const result = { ok: false, reason: 'Cloud Worker é o executor único 24/7 desta conta; Radar local permanece somente como monitor.' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, opts || {});
+      return result;
+    }
     const options = opts || {};
     const symbol = String(rawOrder?.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const sideRaw = String(rawOrder?.side || 'LONG').toUpperCase();
@@ -858,6 +872,7 @@
   }
 
   async function evaluatePositionTick(pos, price) {
+    if (cloudWorkerOwnsPaperExecution()) return;
     if (!Number.isFinite(price) || price <= 0) return;
     const transition = root.EncryptosUnifiedPaperEngine?.transition
       ? root.EncryptosUnifiedPaperEngine.transition(pos, price, latestCoins[pos.symbol], cfg)
@@ -895,6 +910,7 @@
   }
 
   async function auditLiveVacuumFromEassets() {
+    if (cloudWorkerOwnsPaperExecution()) return;
     for (const pos of runtime.openPositions.slice()) {
       const price = Number(latestCoins[pos.symbol]?.price || livePrices[pos.symbol]);
       if (price > 0) await evaluatePositionTick(pos, price);
@@ -1072,6 +1088,11 @@
 
   /* 4. WEBSOCKET BINANCE USD-M + FALLBACK REST 12s + LISTENERS */
   function ensureLiveStreams() {
+    if (cloudWorkerOwnsPaperExecution()) {
+      if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+      wsKey = '';
+      return;
+    }
     const syms = Array.from(new Set(runtime.openPositions.map((p) => p.symbol)));
     const nextKey = syms.slice().sort().join(',');
     if (!syms.length) {
@@ -1103,7 +1124,7 @@
   }
 
   async function pollRestFallback() {
-    if (!runtime.openPositions.length) return;
+    if (cloudWorkerOwnsPaperExecution() || !runtime.openPositions.length) return;
     for (const sym of Array.from(new Set(runtime.openPositions.map((p) => p.symbol)))) {
       try {
         const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${sym}`);
@@ -1122,7 +1143,7 @@
   }
 
   async function checkPendingOrderBridge() {
-    if (!cfg.autoFromPending4d) return;
+    if (cloudWorkerOwnsPaperExecution() || !cfg.autoFromPending4d) return;
     const ord = safeRead(PENDING_ORDER_KEY, null);
     if (!ord?.symbol || !ord?.ts || Number(ord.ts) <= Number(runtime.lastPendingTs || 0)) return;
     if (Number(runtime.lastPendingAttemptTs) === Number(ord.ts) && Date.now() - Number(runtime.lastPendingAttemptAt || 0) < 30000) return;
