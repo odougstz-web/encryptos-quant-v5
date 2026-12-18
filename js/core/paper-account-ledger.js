@@ -73,7 +73,8 @@
       positions: source.positions && typeof source.positions === 'object' ? source.positions : {},
       events: Array.isArray(source.events) ? source.events.slice(-MAX_EVENTS) : [],
       shadowComparisons: Array.isArray(source.shadowComparisons) ? source.shadowComparisons.slice(-MAX_SHADOW_ROWS) : [],
-      reconciliation: source.reconciliation && typeof source.reconciliation === 'object' ? source.reconciliation : null
+      reconciliation: source.reconciliation && typeof source.reconciliation === 'object' ? source.reconciliation : null,
+      migrations: source.migrations && typeof source.migrations === 'object' ? source.migrations : {}
     };
   }
 
@@ -232,6 +233,7 @@
     const maxAttempts = Math.max(1, Math.min(20, Math.floor(finite(options.maxAttempts, 8))));
     const reservationTtlMs = Math.max(10000, Math.min(10 * 60 * 1000, finite(options.reservationTtlMs, 90000)));
     const requestTimeoutMs = Math.max(1000, Math.min(60000, finite(options.requestTimeoutMs, 12000)));
+    let cachedState = null;
 
     function requestSignal() {
       try {
@@ -265,7 +267,9 @@
       if (!response.ok) throw new Error('Firebase ledger GET HTTP ' + response.status);
       const etag = response.headers && (response.headers.get('ETag') || response.headers.get('etag'));
       if (!etag) throw new Error('Firebase não retornou ETag; reserva atômica indisponível.');
-      return { state: normalizeState(await response.json()), etag };
+      const state = normalizeState(await response.json());
+      cachedState = clone(state);
+      return { state, etag };
     }
 
     async function transact(mutator) {
@@ -294,6 +298,7 @@
           continue;
         }
         if (!response.ok) throw new Error('Firebase ledger PUT HTTP ' + response.status);
+        cachedState = clone(state);
         return result ? result.value : { ok: true, revision: state.revision };
       }
       throw new Error('Conflito concorrente no ledger Paper após ' + maxAttempts + ' tentativas: ' + (lastConflict?.message || 'ETag'));
@@ -364,6 +369,99 @@
         }
         if (imported || updated) pushEvent(state, 'LEGACY_IMPORT', { source: sourceLabel, imported, updated }, timestamp);
         return { write: imported + updated > 0, value: { ok: true, imported, updated } };
+      });
+    }
+
+    async function bootstrapLegacyBook(bookKey, openRows, closedRows, sourceLabel = 'LEGACY_BOOTSTRAP') {
+      const key = String(bookKey || '').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+      if (!key) throw new Error('Identificador de migração legado ausente.');
+      const incomingOpen = (Array.isArray(openRows) ? openRows : [])
+        .map(summarizePosition).filter((p) => p.id && p.symbol);
+      const incomingClosed = (Array.isArray(closedRows) ? closedRows : [])
+        .filter((row) => row && typeof row === 'object' && String(row.id || row.uid || '').trim());
+      return transact((state) => {
+        state.migrations = state.migrations && typeof state.migrations === 'object' ? state.migrations : {};
+        if (state.migrations[key] && state.migrations[key].completedAt) {
+          return { write: false, value: { ok: true, skipped: true, bookKey: key, importedOpen: 0, importedClosed: 0 } };
+        }
+        const timestamp = now();
+        let importedOpen = 0;
+        let updatedOpen = 0;
+        let importedClosed = 0;
+        for (const p of incomingOpen) {
+          const existing = state.positions[p.id];
+          if (existing && String(existing.status).toUpperCase() === 'CLOSED') continue;
+          if (existing && isOpenPosition(existing)) {
+            if (String(existing.source) === String(p.source)) {
+              const changed = snapshotFingerprint(existing.snapshot) !== snapshotFingerprint(p.snapshot);
+              if (changed) {
+                existing.snapshot = p.snapshot;
+                existing.lastSeenAt = timestamp;
+                existing.entry = p.entry ?? existing.entry;
+                existing.stop = p.stop ?? existing.stop;
+                existing.qty = p.qty ?? existing.qty;
+                existing.remainingQty = p.remainingQty ?? existing.remainingQty;
+                existing.remainingFraction = p.remainingFraction;
+                existing.marginUsd = p.marginUsd ?? existing.marginUsd;
+                existing.notionalUsd = p.notionalUsd ?? existing.notionalUsd;
+                existing.leverage = p.leverage ?? existing.leverage;
+                updatedOpen++;
+              }
+            }
+            continue;
+          }
+          const reservationKey = 'legacy_' + stableHash(p.source + ':' + p.id);
+          state.reservations[reservationKey] = {
+            reservationId: reservationKey,
+            idempotencyKey: 'LEGACY:' + p.source + ':' + p.id,
+            positionId: p.id,
+            symbol: p.symbol,
+            side: p.side,
+            source: p.source,
+            status: 'OPEN',
+            legacy: true,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            expiresAt: 0,
+            marginUsd: p.marginUsd
+          };
+          state.positions[p.id] = Object.assign({}, p, {
+            id: p.id, status: 'OPEN', reservationId: reservationKey, source: p.source,
+            openedAt: p.openedAt || timestamp, updatedAt: timestamp, lastSeenAt: timestamp, legacy: true
+          });
+          importedOpen++;
+        }
+        for (const row of incomingClosed) {
+          const id = String(row.id || row.uid).trim();
+          const symbol = cleanSymbol(row.symbol);
+          if (!symbol || state.positions[id]) continue;
+          const source = String(row.source || row.ledger || sourceLabel || 'LEGACY').toUpperCase();
+          const closedAt = finite(row.closedAt || row.closedAtMs || row.closedSec, timestamp);
+          state.positions[id] = {
+            id, symbol, side: cleanSide(row.side), source, status: 'CLOSED',
+            entry: nullableFinite(row.entry), stop: nullableFinite(row.stop || row.finalStop),
+            qty: nullableFinite(row.qtyInitial || row.initialQty || row.quantity),
+            remainingQty: 0, remainingFraction: 0,
+            marginUsd: nullableFinite(row.marginUsd || row.margin),
+            notionalUsd: nullableFinite(row.notionalInitial || row.notional),
+            leverage: nullableFinite(row.leverage),
+            openedAt: finite(row.openedAt || row.openedSec, timestamp),
+            closedAt, updatedAt: timestamp, lastSeenAt: timestamp,
+            snapshot: clone(row), closeRecord: clone(row), legacy: true
+          };
+          importedClosed++;
+        }
+        state.migrations[key] = {
+          completedAt: timestamp,
+          source: String(sourceLabel || 'LEGACY_BOOTSTRAP').slice(0, 100),
+          importedOpen, updatedOpen, importedClosed,
+          observedOpen: incomingOpen.length, observedClosed: incomingClosed.length
+        };
+        pushEvent(state, 'LEGACY_BOOK_BOOTSTRAP', {
+          bookKey: key, source: state.migrations[key].source,
+          importedOpen, updatedOpen, importedClosed
+        }, timestamp);
+        return { value: { ok: true, skipped: false, bookKey: key, importedOpen, updatedOpen, importedClosed } };
       });
     }
 
@@ -630,6 +728,8 @@
 
     return {
       read,
+      getCachedState: () => cachedState ? clone(cachedState) : null,
+      bootstrapLegacyBook,
       importLegacyOpenPositions,
       reserveOpen,
       commitOpen,
