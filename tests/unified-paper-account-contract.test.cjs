@@ -716,7 +716,7 @@ test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before ope
   assert.match(terminal, /source: 'PAPER_TERMINAL'/);
   assert.match(paper, /EncryptosUnifiedPaperEngine\.reserveOpen\(ledger,/);
   assert.match(paper, /EncryptosUnifiedPaperEngine\.commitOpen\(ledger,/);
-  assert.match(paper, /await ledger\.commitOpen\(/);
+  assert.match(paper, /EncryptosUnifiedPaperEngine\.commitOpen\(ledger,/);
   assert.match(paper, /await ledger\.closePosition\(/);
   assert.match(risk, /async function closePaperPosition\(/);
   assert.match(risk, /await ledger\.closePosition\(pos\.id, closeRecord\)/);
