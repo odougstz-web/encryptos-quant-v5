@@ -93,6 +93,11 @@ function buildUnifiedAccount(options = {}) {
       closedAt: Date.now() - 1200000
     }]
   };
+  const ledgerClosures = [];
+  const paperLedger = {
+    async importLegacyOpenPositions() { return { ok: true, imported: 0, updated: 0 }; },
+    async closePosition(id, record) { ledgerClosures.push({ id, record }); return { ok: true }; }
+  };
   const paperRadarApi = {
     getState: () => paperRadar,
     getConfig: () => paperConfig,
@@ -103,6 +108,7 @@ function buildUnifiedAccount(options = {}) {
     EncryptosParts: {},
     EncryptosPaperTelegram: paperRadarApi,
     EncryptosBacktestTelegramPaper: {
+      getPaperLedger: () => paperLedger,
       getCloudClosedTrades: () => cloudClosedTrades.slice(),
       getCloudOpenTrades: () => cloudOpenTrades.slice(),
       getCloudSyncStatus: () => ({ available: true, syncedAt: Date.now() })
@@ -266,16 +272,18 @@ test('the consolidated journal includes Radar winners, Terminal trades, and dedu
   assert.equal(radarClosed[0].partialCount, 1);
 });
 
-test('a unified close dispatches Radar positions to Radar and Terminal positions to Terminal', () => {
-  const { sandbox, api, state, closedByRadar } = buildUnifiedAccount();
-  sandbox.closeUnifiedPaperPosition('RADAR-OPEN-1', 'PAPER_RADAR');
+test('a unified close dispatches Radar positions to Radar and Terminal positions to Terminal', async () => {
+  const { sandbox, api, state, closedByRadar, ledgerClosures } = buildUnifiedAccount();
+  await sandbox.closeUnifiedPaperPosition('RADAR-OPEN-1', 'PAPER_RADAR');
   assert.equal(closedByRadar.length, 1);
   assert.equal(closedByRadar[0].id, 'RADAR-OPEN-1');
   assert.equal(state.openPositions.length, 1, 'closing Radar must not modify Terminal positions');
 
-  sandbox.closeUnifiedPaperPosition('TERMINAL-OPEN-1', 'PAPER_TERMINAL');
+  await sandbox.closeUnifiedPaperPosition('TERMINAL-OPEN-1', 'PAPER_TERMINAL');
   assert.equal(state.openPositions.length, 0, 'Terminal close is routed to its own state and ledger');
   assert.equal(state.journal.length, 3);
+  assert.equal(ledgerClosures.length, 1, 'Terminal close is confirmed in the canonical Paper ledger first');
+  assert.equal(ledgerClosures[0].id, 'TERMINAL-OPEN-1');
   assert.equal(typeof sandbox.getUnifiedPaperAccountSnapshot, 'function');
 });
 
