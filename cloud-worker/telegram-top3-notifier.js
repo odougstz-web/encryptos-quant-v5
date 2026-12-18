@@ -319,12 +319,7 @@ function mergeRuntimeConfig(cloudCfg) {
 
   // Fail closed: without an explicit Desk operational flag, the worker must not open new entries.
   // The precedence is identical to the browser Paper Bot: paused > enabled > botActive.
-  const operational = cloudCfg && cloudCfg.operational && typeof cloudCfg.operational === 'object'
-    ? cloudCfg.operational : cloudCfg;
-  let operationalEnabled = null;
-  if (operational && typeof operational.paused === 'boolean') operationalEnabled = !operational.paused;
-  else if (operational && typeof operational.enabled === 'boolean') operationalEnabled = operational.enabled;
-  else if (operational && typeof operational.botActive === 'boolean') operationalEnabled = operational.botActive;
+  const operationalEnabled = readOperationalEnabled(cloudCfg);
   const operationalStateKnown = operationalEnabled !== null;
   m.paused = operationalStateKnown ? !operationalEnabled : true;
 
@@ -430,6 +425,16 @@ function evaluateSymbolCooldownGate(options = {}) {
   };
 }
 
+function readOperationalEnabled(cloudCfg) {
+  const operational = cloudCfg && cloudCfg.operational && typeof cloudCfg.operational === 'object'
+    ? cloudCfg.operational : cloudCfg;
+  let operationalEnabled = null;
+  if (operational && typeof operational.paused === 'boolean') operationalEnabled = !operational.paused;
+  else if (operational && typeof operational.enabled === 'boolean') operationalEnabled = operational.enabled;
+  else if (operational && typeof operational.botActive === 'boolean') operationalEnabled = operational.botActive;
+  return operationalEnabled;
+}
+
 function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, effectiveConfig) {
   const name = String(engine || '').trim();
   if (!['telegramCloud', 'system1'].includes(name)) return null;
@@ -475,7 +480,7 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
     configVersion: Number(source.engineControl && source.engineControl.version || 0),
     configSnapshot,
     status: String(status || (revision ? 'APPLIED' : (cloudCfg ? 'APPLIED_LEGACY' : 'DEFAULTS_NO_REMOTE_CONFIG'))),
-    operationalStateKnown: Boolean(source.operational || typeof source.paused === 'boolean' || typeof source.enabled === 'boolean' || typeof source.botActive === 'boolean'),
+    operationalStateKnown: readOperationalEnabled(source) !== null,
     receivedAt: Number(receivedAt) || now,
     appliedAt: now,
     cycle: Number(cycle) || 0,
