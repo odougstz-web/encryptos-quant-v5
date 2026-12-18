@@ -526,6 +526,11 @@
     root.restoreTerminalPaperPositionsFromLedger = function (canonicalRows) {
       const rows = Array.isArray(canonicalRows) ? canonicalRows : [];
       const byId = new Map(rows.map(function (row) { return [String(row.id || ''), row]; }).filter(function (pair) { return pair[0]; }));
+      const ledgerApi = root.EncryptosBacktestTelegramPaper;
+      const ledger = ledgerApi && typeof ledgerApi.getPaperLedger === 'function' ? ledgerApi.getPaperLedger() : null;
+      const canonicalState = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+      const canonicalEquity = Number(canonicalState && canonicalState.account && canonicalState.account.equityUsd);
+      if (!Array.isArray(__eqDeps.state.journal)) __eqDeps.state.journal = [];
       let restored = 0;
       let closedRecovered = 0;
       let updated = 0;
@@ -541,7 +546,7 @@
           const closeRecord = canonical.closeRecord;
           if (closeRecord && !__eqDeps.state.journal.some(function (record) { return String(record.id) === String(local.id); })) {
             const netUsd = Number(closeRecord.netUsd);
-            if (Number.isFinite(netUsd)) {
+            if (Number.isFinite(netUsd) && !(Number.isFinite(canonicalEquity) && canonicalEquity > 0)) {
               __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + netUsd).toFixed(2));
               if (netUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
               else __eqDeps.state.risk.consecutiveLosses = 0;
@@ -572,9 +577,16 @@
         restored++;
       }
 
-      const ledgerApi = root.EncryptosBacktestTelegramPaper;
-      const ledger = ledgerApi && typeof ledgerApi.getPaperLedger === 'function' ? ledgerApi.getPaperLedger() : null;
-      const canonicalState = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+      for (const canonical of rows) {
+        if (String(canonical.status || '').toUpperCase() !== 'CLOSED' || !canonical.closeRecord) continue;
+        const id = String(canonical.id || '');
+        if (!id || __eqDeps.state.journal.some(function (record) { return String(record.id) === id; })) continue;
+        __eqDeps.state.journal.unshift(canonical.closeRecord);
+        closedRecovered++;
+      }
+      if (Number.isFinite(canonicalEquity) && canonicalEquity > 0) {
+        __eqDeps.state.risk.currentEquity = Number(canonicalEquity.toFixed(2));
+      }
       if (canonicalState && canonicalState.migrations?.browser_v1) {
         const activeRows = rows.filter(function (row) {
           return String(row.source || '').toUpperCase() === 'PAPER_TERMINAL' &&
@@ -597,7 +609,7 @@
         }));
         restored = activeRows.length;
       }
-      if (restored || closedRecovered || updated) {
+      if (restored || closedRecovered || updated || (Number.isFinite(canonicalEquity) && canonicalEquity > 0)) {
         (0, __eqDeps.saveRiskState)();
         (0, __eqDeps.renderRiskAndPaperBot)();
         if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
