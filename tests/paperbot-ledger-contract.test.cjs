@@ -18,7 +18,8 @@ test('Radar and Terminal keep separate execution caches but share the canonical 
   assert.ok(save.includes('safeWrite(STATE_KEY, runtime)'));
   assert.ok(!save.includes('openPositions ='));
   assert.ok(source.includes('getPaperLedger()'));
-  assert.ok(source.includes('await ledger.reserveOpen('));
+  assert.ok(source.includes('await root.EncryptosUnifiedPaperEngine.reserveOpen(ledger,'));
+  assert.ok(source.includes('await root.EncryptosUnifiedPaperEngine.commitOpen(ledger,'));
   assert.ok(source.includes('await ledger.closePosition('));
 });
 
