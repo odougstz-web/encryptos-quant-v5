@@ -740,7 +740,7 @@
         root.dispatchEvent(new root.CustomEvent('eq5:paperbot-closed', { detail: { source: 'PAPER_TERMINAL', trade: closeRecord } }));
         root.dispatchEvent(new root.CustomEvent('eq5:paperbot-account-updated', { detail: { source: 'PAPER_TERMINAL', symbol: pos.symbol } }));
       }
-      (0, __eqDeps.showToast)('🏁 ' + pos.symbol + ' encerrado (' + reason + '): ' + (netUsd >= 0 ? '+' : '') + String.fromCharCode(36) + netUsd.toFixed(2), netUsd >= 0 ? 'success' : 'warn');
+      (0, __eqDeps.showToast)('🏁 ' + pos.symbol + ' encerrado (' + (closeRecord.reason || reason) + '): ' + (finalNetUsd >= 0 ? '+' : '') + String.fromCharCode(36) + finalNetUsd.toFixed(2), finalNetUsd >= 0 ? 'success' : 'warn');
       return closeRecord;
     }
 
