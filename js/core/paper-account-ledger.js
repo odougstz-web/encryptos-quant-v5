@@ -75,7 +75,8 @@
       shadowComparisons: Array.isArray(source.shadowComparisons) ? source.shadowComparisons.slice(-MAX_SHADOW_ROWS) : [],
       reconciliation: source.reconciliation && typeof source.reconciliation === 'object' ? source.reconciliation : null,
       migrations: source.migrations && typeof source.migrations === 'object' ? source.migrations : {},
-      daily: source.daily && typeof source.daily === 'object' ? source.daily : null
+      daily: source.daily && typeof source.daily === 'object' ? source.daily : null,
+      account: source.account && typeof source.account === 'object' ? source.account : null
     };
   }
 
@@ -466,6 +467,40 @@
       });
     }
 
+    async function initializeAccount(input = {}) {
+      const equityUsd = finite(input.equityUsd, 0);
+      if (!(equityUsd > 0)) return { ok: false, reason: 'Saldo inicial Paper inválido; conta canônica não inicializada.' };
+      return transact((state) => {
+        if (state.account && finite(state.account.equityUsd, 0) > 0) {
+          return { write: false, value: { ok: true, initialized: false, account: clone(state.account) } };
+        }
+        const timestamp = now();
+        const date = new Date(timestamp).toISOString().slice(0, 10);
+        const dailyInput = input.daily && typeof input.daily === 'object' ? input.daily : {};
+        state.account = {
+          initialEquityUsd: equityUsd,
+          equityUsd,
+          realizedNetUsd: 0,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          source: String(input.source || 'LEGACY_ACCOUNT_MIGRATION').slice(0, 100)
+        };
+        state.daily = {
+          date,
+          tradesOpened: Math.max(0, Math.floor(finite(dailyInput.tradesOpened, 0))),
+          netUsd: finite(dailyInput.netUsd, 0),
+          consecutiveLosses: Math.max(0, Math.floor(finite(dailyInput.consecutiveLosses, 0))),
+          pauseUntilTs: Math.max(0, finite(dailyInput.pauseUntilTs, 0))
+        };
+        pushEvent(state, 'ACCOUNT_INITIALIZED', {
+          equityUsd,
+          source: state.account.source,
+          importedDailyCount: state.daily.tradesOpened
+        }, timestamp);
+        return { value: { ok: true, initialized: true, account: clone(state.account), daily: clone(state.daily) } };
+      });
+    }
+
     async function reserveOpen(input = {}) {
       const symbol = cleanSymbol(input.symbol);
       const side = cleanSide(input.side);
@@ -688,6 +723,12 @@
         existing.closedAt = timestamp;
         existing.updatedAt = timestamp;
         existing.closeRecord = clone(closeRecord);
+        const realizedNetUsd = nullableFinite(closeRecord.netUsd ?? closeRecord.realizedNetUsd ?? closeRecord.pnlUsd);
+        if (realizedNetUsd !== null && state.account && finite(state.account.equityUsd, 0) > 0) {
+          state.account.equityUsd = Number((finite(state.account.equityUsd, 0) + realizedNetUsd).toFixed(8));
+          state.account.realizedNetUsd = Number((finite(state.account.realizedNetUsd, 0) + realizedNetUsd).toFixed(8));
+          state.account.updatedAt = timestamp;
+        }
         const todayKey = new Date(timestamp).toISOString().slice(0, 10);
         if (!state.daily || state.daily.date !== todayKey) {
           state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
@@ -778,6 +819,7 @@
     return {
       read,
       getCachedState: () => cachedState ? clone(cachedState) : null,
+      initializeAccount,
       bootstrapLegacyBook,
       importLegacyOpenPositions,
       reserveOpen,
