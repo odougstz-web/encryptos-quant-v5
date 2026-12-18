@@ -500,6 +500,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
+<link rel="stylesheet" href="./css/desk-layout.css?v=1">
 </head>
 <body class="mode-cockpit eq-premium">
 <div id="topToast" class="top-toast mono">
@@ -514,7 +515,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   <!-- ANDAR 1: HEADER + CHAVE DIRETA BOT TG TRUE/PAUSED + FILTRO MESTRE BTC -->
   <header class="top-header">
     <div class="brand-l">
-      <a href="./index.html" class="chip mono">←</a>
+      <a href="./index.html" class="chip mono" aria-label="Voltar ao terminal">←</a>
       <div id="botAvatar" class="avatar" title="Abrir Controle Total do Bot">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#58c8dc" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke="#00ff88" stroke-width="3"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke="#00ff88" stroke-width="3"/></svg>
       </div>
@@ -547,11 +548,11 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   </header>
 
 
-  <section id="configSyncPanel" class="config-sync-panel" aria-label="Revisão e confirmação da configuração por motor">
-    <div class="config-sync-heading">
+  <details id="configSyncPanel" class="config-sync-panel" aria-label="Revisão e confirmação da configuração por motor">
+    <summary class="config-sync-heading">
       <strong>CONFIGURAÇÃO · REVISÃO E RECIBOS</strong>
       <small>Confirmação de leitura e aplicação; não altera critérios de entrada</small>
-    </div>
+    </summary>
     <div class="config-sync-grid">
       <article class="config-sync-card" data-config-sync="desk" data-tone="neutral">
         <div class="config-sync-top"><span class="config-sync-name">DESK → FIREBASE</span><strong class="config-sync-state" data-config-state>AGUARDANDO</strong></div>
@@ -574,7 +575,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
         <small class="config-sync-detail" data-config-detail>Parâmetros próprios do worker/ambiente</small>
       </article>
     </div>
-  </section>
+  </details>
   <section class="stat-strip" aria-label="Resumo operacional do terminal">
     <article class="stat-card"><span class="stat-label" id="statPnlLabel">RESULTADO · ESTIMADO</span><strong class="stat-value" id="statPnl">--</strong><small>Modelo derivado do histórico</small></article>
     <article class="stat-card"><span class="stat-label">WIN RATE · HISTÓRICO</span><strong class="stat-value" id="statWin">--</strong><small>Trades encerrados carregados</small></article>
@@ -663,7 +664,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       <div class="eq-cvw"><canvas id="eqCanvas"></canvas></div>
     </div>
     <div class="panel lg-p">
-      <div class="s-hdr mono"><span>$ tail -f alt-root-hunter.log</span><span id="lgCnt">0 lines</span></div>
+      <div class="s-hdr mono"><span>REGISTRO DE EVENTOS</span><span id="lgCnt">0 eventos</span></div>
       <div id="lgList" class="lg-list mono"></div>
     </div>
   </section>
@@ -675,7 +676,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
       <div id="obBody" class="m-body mono"></div>
     </div>
     <div class="panel" style="display:flex;flex-direction:column;">
-      <div class="s-hdr mono"><span>LIQUIDATIONS</span><span class="liq-head-right"><span id="lqWsStatus" class="mini-status connecting"><i></i> WS</span><span id="lqSum" style="color:#fff;">--</span></span></div>
+      <div class="s-hdr mono"><span>LIQUIDAÇÕES</span><span class="liq-head-right"><span id="lqWsStatus" class="mini-status connecting"><i></i> WS</span><span id="lqSum" style="color:#fff;">--</span></span></div>
       <div id="lqBody" class="m-body mono" style="justify-content:flex-start;gap:2px;"></div>
     </div>
     <div class="panel" style="display:flex;flex-direction:column;">
@@ -1569,7 +1570,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   }
 
   function renderLogs(){
-    $id('lgCnt').textContent=S.logs.length+' lines';
+    $id('lgCnt').textContent=S.logs.length+(S.logs.length===1?' evento':' eventos');
     $id('lgList').innerHTML=S.logs.slice(0,26).map(function(l){
       var c=l.tag==='LONG'?'long':(l.tag==='SHORT'?'short':(l.tag==='SKIP'?'skip':'close'));
       return '<div class="lg-r" data-lsym="'+esc(l.raw)+'"><div style="min-width:0;overflow:hidden;text-overflow:ellipsis;"><span style="color:#64748b;">'+esc(l.hm)+'</span> <span class="ltg '+c+'">'+esc(l.tag)+'</span> <strong style="color:#fff;">'+esc(l.sym)+'</strong> <span style="color:#94a3b8;">'+esc(l.det)+'</span></div><strong style="color:'+(l.pos?'#00ff88':'#58c8dc')+';">'+esc(l.pnl)+'</strong></div>';
@@ -2317,6 +2318,20 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
   addLog('LONG',iSym,'boot · Caçador de Altcoins na Raiz (5 Módulos + Engine v5)','READY',true);
   openCoin(iSym,iTf,true,false);
   syncCloud(!qp.get('symbol'));
+})();
+</script>
+<script>
+(function () {
+  const controls = document.querySelector('.ctrl-r');
+  const observer = new MutationObserver(dockLauncher);
+  function dockLauncher() {
+    const button = document.getElementById('eq5FractalLauncher');
+    if (!button || !controls) return;
+    observer.disconnect();
+    controls.appendChild(button);
+  }
+  observer.observe(document.body, { childList: true });
+  dockLauncher();
 })();
 </script>
 </body>
