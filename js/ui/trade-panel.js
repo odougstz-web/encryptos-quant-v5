@@ -228,20 +228,35 @@ window.closePaperPositionManual = async function (id) {
     },
 
     resetDailyRiskCounters(__eqDeps) {
-window.resetDailyRiskCounters = function () {
-      const account = typeof window.getUnifiedPaperAccountSnapshot === 'function' ? window.getUnifiedPaperAccountSnapshot() : null;
-      // Keep the Terminal ledger base separate; the Radar realized delta is already added by the account projection.
-      __eqDeps.state.risk.startingEquity = account && Number(account.terminalEquity) > 0
-        ? Number(account.terminalEquity)
-        : __eqDeps.state.risk.currentEquity;
-      __eqDeps.state.risk.tradesToday = 0;
-      __eqDeps.state.risk.consecutiveLosses = 0;
-      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.resetDailyCounters === 'function') {
-        root.EncryptosPaperTelegram.resetDailyCounters();
+window.resetDailyRiskCounters = async function () {
+      const panelApi = root.EncryptosBacktestTelegramPaper;
+      const ledger = panelApi && typeof panelApi.getPaperLedger === 'function' ? panelApi.getPaperLedger() : null;
+      if (!ledger || typeof ledger.read !== 'function' || typeof ledger.resetDailyCounters !== 'function') {
+        (0, __eqDeps.showToast)('🛑 Ledger canônico indisponível; turno não foi resetado.', 'error');
+        return;
       }
-      (0, __eqDeps.saveRiskState)();
-      (0, __eqDeps.renderRiskAndPaperBot)();
-      (0, __eqDeps.showToast)('🔄 Turno e disjuntores resetados.', 'info');
+      try {
+        const before = await ledger.read();
+        if (!(Number(before.account?.equityUsd) > 0) ||
+            !before.migrations?.browser_v1 || !before.migrations?.cloud_v1) {
+          throw new Error('Conta Paper ainda não foi migrada para o livro canônico.');
+        }
+        await ledger.resetDailyCounters();
+        const after = await ledger.read();
+        const canonicalEquity = Number(after.account?.equityUsd);
+        if (!(canonicalEquity > 0)) throw new Error('Saldo canônico inválido após reset.');
+        __eqDeps.state.risk.currentEquity = Number(canonicalEquity.toFixed(2));
+        __eqDeps.state.risk.startingEquity = Number(canonicalEquity.toFixed(2));
+        __eqDeps.state.risk.tradesToday = 0;
+        __eqDeps.state.risk.consecutiveLosses = 0;
+        const radar = root.EncryptosPaperTelegram;
+        if (radar && typeof radar.resetDailyCounters === 'function') radar.resetDailyCounters();
+        (0, __eqDeps.saveRiskState)();
+        (0, __eqDeps.renderRiskAndPaperBot)();
+        (0, __eqDeps.showToast)('🔄 Turno e limites diários resetados no livro Paper único.', 'info');
+      } catch (error) {
+        (0, __eqDeps.showToast)('🛑 Reset canônico não confirmado: ' + (error?.message || error), 'error');
+      }
     };
     },
 
