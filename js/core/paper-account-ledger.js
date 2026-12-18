@@ -840,6 +840,25 @@
       });
     }
 
+    async function attachCloseHistory(positionId, historyRecord) {
+      const id = String(positionId || '').trim();
+      const history = historyRecord && typeof historyRecord === 'object' ? clone(historyRecord) : null;
+      if (!id || !history) return { ok: false, reason: 'ID/histórico de fechamento inválido.' };
+      return transact((state) => {
+        const position = state.positions[id];
+        if (!position || String(position.status || '').toUpperCase() !== 'CLOSED') {
+          return { write: false, value: { ok: false, reason: 'Histórico só pode ser anexado a uma posição CLOSED.' } };
+        }
+        const current = position.closeRecord && typeof position.closeRecord === 'object' ? position.closeRecord : {};
+        if (current.history && String(current.history.id) === String(history.id)) {
+          return { write: false, value: { ok: true, idempotent: true } };
+        }
+        position.closeRecord = Object.assign({}, current, { history });
+        position.updatedAt = now();
+        return { value: { ok: true, idempotent: false } };
+      });
+    }
+
     async function setClosing(positionId, attemptId) {
       const id = String(positionId || '').trim();
       return transact((state) => {
@@ -925,6 +944,7 @@
       releaseReservation,
       updatePosition,
       closePosition,
+      attachCloseHistory,
       setClosing,
       reconcile: async (books) => reconcileBooks(await read(), books, now()),
       saveReconciliation,
