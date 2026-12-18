@@ -267,6 +267,33 @@ test('legacy Terminal quantity fields derive remaining exposure without remWeigh
   assert.equal(summary.remainingFraction, 0.375);
 });
 
+test('volatile market price changes do not rewrite the canonical ledger every poll', async () => {
+  const mock = firebaseMock();
+  let now = 1000000;
+  const ledger = create(mock, () => now);
+  const base = {
+    id: 'RADAR-MARK-1', symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_RADAR',
+    entry: 100, stop: 98, qtyInitial: 2, qtyOpen: 2,
+    marginUsd: 50, notionalInitial: 200, leverage: 4,
+    lastPrice: 100, updatedAt: now
+  };
+  await ledger.importLegacyOpenPositions([base], 'MARK_INITIAL');
+  const initialWrites = mock.calls.put;
+
+  now += 1000;
+  const markOnly = Object.assign({}, base, { lastPrice: 101, updatedAt: now });
+  const unchanged = await ledger.importLegacyOpenPositions([markOnly], 'MARK_ONLY');
+  assert.equal(unchanged.updated, 0);
+  assert.equal(mock.calls.put, initialWrites);
+
+  now += 60000;
+  const heartbeat = await ledger.importLegacyOpenPositions([markOnly], 'HEARTBEAT');
+  assert.equal(heartbeat.updated, 1);
+  assert.equal(mock.calls.put, initialWrites + 1);
+  const state = await ledger.read();
+  assert.equal(state.positions['RADAR-MARK-1'].snapshot.lastPrice, 101);
+});
+
 test('legacy reconciliation updates remaining quantity, fraction and margin after partials', async () => {
   const mock = firebaseMock();
   const ledger = create(mock);
