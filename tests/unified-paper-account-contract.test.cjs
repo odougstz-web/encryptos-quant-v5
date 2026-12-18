@@ -96,11 +96,14 @@ function buildUnifiedAccount(options = {}) {
   const ledgerClosures = [];
   const closedLedger = new Map();
   let state = null;
+  let canonicalEquity = 10008;
+  let canonicalRealizedNetUsd = 0;
   function buildCanonicalState() {
     const positions = {};
     const addOpen = (row, source) => {
       if (!row || !row.id || !row.symbol) return;
-      const id = String(row.id);
+      const id = String(row.id || row.uid || '');
+      if (!id) return;
       const closeRecord = closedLedger.get(id);
       positions[id] = { id, symbol: row.symbol, side: row.side || 'LONG', source, status: closeRecord ? 'CLOSED' : 'OPEN', snapshot: row, closeRecord: closeRecord || null, reservationId: row.paperReservationId || null };
     };
@@ -117,7 +120,7 @@ function buildUnifiedAccount(options = {}) {
     for (const [id, record] of closedLedger.entries()) {
       if (positions[id]) { positions[id].status = 'CLOSED'; positions[id].closeRecord = record; }
     }
-    return { revision: 1, migrations: { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } }, account: { initialEquityUsd: 10008, equityUsd: 10008, realizedNetUsd: 0 }, positions, daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 3, netUsd: 0, startingEquityUsd: 10008, consecutiveLosses: 0, pauseUntilTs: 0 } };
+    return { revision: 1, migrations: { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } }, account: { initialEquityUsd: 10008, equityUsd: canonicalEquity, realizedNetUsd: canonicalRealizedNetUsd }, positions, daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 3, netUsd: canonicalRealizedNetUsd, startingEquityUsd: 10008, consecutiveLosses: 0, pauseUntilTs: 0 } };
   }
   const paperLedger = {
     getCachedState: () => buildCanonicalState(),
@@ -283,8 +286,10 @@ test('partial profit already credited to Radar equity is not double-counted as u
 
   assert.ok(Math.abs(radarPosition.pnlUsd - (2 + expectedRemainingPnl)) < 0.000001,
     'the trade card includes realized partial plus remaining position');
-  assert.ok(Math.abs(account.unrealizedPnl - (expectedRemainingPnl + account.openPositions.find((p) => p.source === 'PAPER_TERMINAL').pnlUsd)) < 0.000001,
-    'the account adds only remaining Radar PnL because partial PnL is already in Radar equity');
+  const terminalPosition = account.openPositions.find((p) => p.source === 'PAPER_TERMINAL');
+  const terminalRemainingPnl = terminalPosition.pnlUsd - terminalPosition.realizedUsd;
+  assert.ok(Math.abs(account.unrealizedPnl - (expectedRemainingPnl + terminalRemainingPnl)) < 0.000001,
+    'the account adds only remaining Radar and Terminal PnL because realized partials are already in canonical equity');
 });
 
 test('the consolidated journal includes Radar winners, Terminal trades, and deduplicates legacy mirrored IDs', () => {
@@ -408,7 +413,8 @@ test('unified account preserves unavailable measurements and rolls stale Radar c
   const source = read('js/strategy/risk-guard.js');
   assert.ok(source.includes("if (value === null || value === undefined || value === '') return '—';"));
   assert.ok(source.includes('const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;'));
-  assert.ok(source.includes('const dailyStartEquity = Math.max(1, equity - dailyPnl);'));
+  assert.ok(source.includes('const dailyStartEquity = Math.max(1, canonicalDaily && Number(canonicalDaily.startingEquityUsd) > 0'));
+  assert.ok(source.includes('Number(canonicalDaily.startingEquityUsd) : equity - dailyPnl'));
   assert.ok(source.includes('account.pauseUntilTs > Date.now()'));
   assert.ok(source.includes('data-paper-trade-id'));
   assert.ok(source.includes('expandedTradeIds.has(row.getAttribute'));
@@ -744,6 +750,10 @@ test('Terminal positions recover from the canonical ledger after restart and clo
   };
   const closedRow = Object.assign({}, openRow, { status: 'CLOSED', closeRecord });
   const equityBefore = state.risk.currentEquity;
+  // The RTDB close transaction has already credited this PnL before
+  // the Terminal reloads its cache.
+  canonicalEquity = Number((canonicalEquity + 2.8).toFixed(2));
+  canonicalRealizedNetUsd = Number((canonicalRealizedNetUsd + 2.8).toFixed(2));
   const recoveredClose = sandbox.restoreTerminalPaperPositionsFromLedger([closedRow]);
   assert.equal(recoveredClose.closedRecovered, 1);
   assert.equal(state.openPositions.length, 0);
