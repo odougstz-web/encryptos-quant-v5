@@ -158,4 +158,10 @@ test('the canonical Paper ledger loads before browser Paper executors', () => {
   assert.equal(refs.filter((src) => src === './js/core/paper-account-ledger.js').length, 1,
     'Canonical ledger must not be loaded twice');
   assert.ok(fs.existsSync(path.join(root, 'js/core/paper-account-ledger.js')));
+
+  const chartRefs = scriptRefs(read('chart.html'));
+  const chartLedger = chartRefs.indexOf('./js/core/paper-account-ledger.js');
+  const chartRadar = chartRefs.indexOf('./js/core/paperbot-telegram-live.js?v=2.0.0');
+  assert.ok(chartLedger >= 0 && chartRadar > chartLedger,
+    'standalone Chart must load the Paper ledger before its Radar bot');
 });
