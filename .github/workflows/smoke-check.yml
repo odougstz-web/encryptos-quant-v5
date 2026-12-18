@@ -553,6 +553,9 @@ jobs:
       - name: Garantir que Telegram ausente não interrompa o motor Paper Cloud
         run: node --test tests/cloud-engine-telegram-independence.test.cjs
 
+      - name: Validar ledger Paper atômico, idempotência e reconciliação shadow
+        run: node --test tests/paper-account-ledger.test.cjs
+
       - name: Validar ledgers Paper Bot e entrega Telegram
         run: node --test tests/paperbot-ledger-contract.test.cjs tests/engine-operational-sync.test.cjs
 
