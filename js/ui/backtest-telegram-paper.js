@@ -2432,7 +2432,16 @@
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
-    getPaperDay: function () { return STATE.cloudState.paperDay; },
+    getPaperDay: function () {
+      const ledger = getPaperLedger();
+      const canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+      if (canonical && canonical.daily) return {
+        date: canonical.daily.date,
+        count: Number(canonical.daily.tradesOpened) || 0,
+        closedPnlUsd: Number(canonical.daily.netUsd) || 0
+      };
+      return STATE.cloudState.paperDay;
+    },
     getRealizedPaperUsd: function () { return STATE.cloudState.realizedPaperUsd || 0; },
     getCloudSyncStatus: function () {
       return {
@@ -2449,6 +2458,20 @@
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
     getCloudClosedTrades: function () {
+      const ledger = getPaperLedger();
+      const canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+      if (canonical && canonical.migrations?.cloud_v1) {
+        return Object.values(canonical.positions || {}).filter(function (position) {
+          return String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
+            String(position.status || '').toUpperCase() === 'CLOSED' && position.closeRecord;
+        }).map(function (position) {
+          const record = position.closeRecord.history ||
+            (position.closeRecord.id ? position.closeRecord : position.closeRecord);
+          return Object.assign({}, record, { id: position.id, source: 'PAPER_CLOUD' });
+        }).sort(function (a, b) {
+          return Number(b.closedAt || b.closedSec || 0) - Number(a.closedAt || a.closedSec || 0);
+        });
+      }
       return Array.isArray(STATE.cloudState && STATE.cloudState.history)
         ? STATE.cloudState.history.slice()
         : [];
