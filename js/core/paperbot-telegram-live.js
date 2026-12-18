@@ -1011,23 +1011,39 @@
     const currentIdx = runtime.openPositions.findIndex((position) => position.id === posId);
     if (currentIdx < 0) return { ok: true, idempotent: true, record: canonicalClose.position?.closeRecord || rec };
 
-    const alreadyJournaled = runtime.journal.some((row) => String(row.id) === String(posId));
+    const journaledRecord = (Array.isArray(runtime.journal) ? runtime.journal : [])
+      .find((row) => String(row.id) === String(posId));
+    const alreadyJournaled = Boolean(journaledRecord);
     const storedCloseRecord = canonicalClose.idempotent === true
       ? canonicalClose.position?.closeRecord
       : null;
-    if (canonicalClose.idempotent === true && storedCloseRecord) rec = storedCloseRecord;
-    const netToApply = Number(rec.netUsd);
+    if (canonicalClose.idempotent === true) {
+      if (storedCloseRecord) rec = storedCloseRecord;
+      else if (journaledRecord) rec = journaledRecord;
+      else {
+        pos.closeInProgress = false;
+        pos.closeSyncPending = true;
+        return { ok: false, reason: 'Posição já CLOSED no ledger sem closeRecord recuperável.' };
+      }
+    }
+    const totalRecordedNet = Number(rec.netUsd);
+    // Partial legs have already been credited to local equity while the position
+    // remained open. On a normal close add only the remaining leg; on an
+    // idempotent recovery subtract the locally realized partials from total PnL.
+    const netToApply = canonicalClose.idempotent === true
+      ? totalRecordedNet - (Number(pos.realizedUsd) || 0)
+      : remainingLeg.netUsd;
     if (!alreadyJournaled) {
-      if (!Number.isFinite(netToApply)) {
+      if (!Number.isFinite(netToApply) || !Number.isFinite(totalRecordedNet)) {
         pos.closeInProgress = false;
         pos.closeSyncPending = true;
         return { ok: false, reason: 'closeRecord sem netUsd confiável; fechamento aguardando reconciliação.' };
       }
       runtime.equity += netToApply;
-      if (netToApply < -0.05) {
+      if (totalRecordedNet < -0.05) {
         runtime.consecutiveLosses += 1;
         if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
-      } else if (netToApply > 0.05) {
+      } else if (totalRecordedNet > 0.05) {
         runtime.consecutiveLosses = 0;
       }
       runtime.journal.unshift(rec);
