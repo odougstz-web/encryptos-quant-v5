@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.4';
+const VERSION = '5.4.5';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1101,6 +1101,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
     const tbCoin = (parseFloat(k[9]) || 0) / mult, tbQuote = parseFloat(k[10]) || (tbCoin * c);
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
+      marketSource: perp ? 'BINANCE_USDM' : 'BINANCE_SPOT',
       observedBuyQuote: perp ? LiquidityWatch.observedPerpBar(k, receivedAt)?.observedBuyQuote ?? null : null,
       observedTrades: perp ? CACHED_SANDBOX?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, receivedAt) ?? null : null,
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
@@ -2766,7 +2767,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
 }
 
 
-async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState) {
+async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState, options) {
   if (!w || w.closeInProgress) return { ok: false, reason: 'fechamento_cloud_em_andamento' };
   w.closeInProgress = true;
   const positionId = cloudPaperPositionId(sym, w);
@@ -2789,9 +2790,14 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState)
       source: 'PAPER_CLOUD',
       signalId: w.signalId || null,
       snapshot: finalSnapshot
-    });
+    }, options);
     if (!result.ok) throw new Error(result.reason || 'fechamento_canonico_recusado');
 
+    const watcher = tgState.watching?.[sym];
+    if (watcher && cloudPaperPositionId(sym, watcher) === positionId) delete tgState.watching[sym];
+    if (options?.paperExit && result.idempotent) {
+      return { ok: true, idempotent: true, record: result.position?.closeRecord?.history || null };
+    }
     const history = Array.isArray(tgState.history) ? tgState.history : [];
     const alreadyRecorded = history.find((record) => String(record.id) === String(positionId));
     const record = alreadyRecorded || recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
@@ -2800,7 +2806,6 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState)
       catch (historyError) { log('PAPER-LEDGER-HISTORY-WARN', `${sym}: ${historyError?.message || historyError}`); }
     }
     w.closeSyncPending = false;
-    if (tgState.watching?.[sym] === w) delete tgState.watching[sym];
     return { ok: true, idempotent: Boolean(alreadyRecorded || result.idempotent), record };
   } catch (error) {
     w.closeInProgress = false;
@@ -3017,92 +3022,126 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
 
 // Version 2 uses the same Paper transitions, costs and quantities in both runtimes.
 // Keep the original rules for positions already in Firebase at migration time.
-async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgState) {
+function projectPaperTick(w, price, coin, btcRegime, btcEas, cfg) {
   const transition = UnifiedPaperEngine.transition(w, price, coin, cfg);
-  if (!transition.ok) {
-    log('PAPER-ENGINE-TICK-WARN', sym + ': ' + transition.reason);
-    return false;
-  }
+  if (!transition.ok) return transition;
   Object.assign(w, transition.position);
-  const next = {
-    events: transition.events,
-    close: transition.close,
-    move: transition.move
-  };
-  let managementChanged = transition.changed;
-
-  if (!next.close && btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
+  let changed = transition.changed;
+  if (!transition.close && btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
     const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense?.({
       position: w, currentPrice: price, btcRegime, coinEas: coin, btcEas
     });
     if (def?.promoteToG5 && w.subBotId !== 'G5') {
       w.subBotId = 'G5';
       w.immuneToBtcReset = true;
-      managementChanged = true;
+      changed = true;
     } else if (def?.shouldTighten && def.newStopPrice > w.stop && def.newStopPrice < price) {
       w.stop = def.newStopPrice;
       w.resetTightened = true;
-      next.events.push({ type: 'BTC RESET' });
-      managementChanged = true;
+      transition.events.push({ type: 'BTC RESET' });
+      changed = true;
     }
   }
-
   w.lastRoePct = calcCombinedRoe(w, price, cfg).totalRoePct;
-  if (next.close) {
-    const closed = await closeCanonicalCloudPosition(sym, w, price, next.close, cfg, tgState);
-    if (!closed.ok) return false;
-  } else if (managementChanged || w.ledgerSyncPending) {
+  return { ...transition, price, changed };
+}
+
+async function persistPaperStep(sym, current, next, steps, cfg, tgState, cursorSec) {
+  const invalid = steps.find(step => !step.ok);
+  if (invalid) {
+    log('PAPER-ENGINE-TICK-WARN', sym + ': ' + invalid.reason);
+    return { ok: false };
+  }
+  next.lastTickSec = cursorSec;
+  const opts = { paperExit: { expectedSnapshotRevision: current.__paperExitSnapshotRevision ?? 0 } };
+  const last = steps.at(-1);
+  let closed = null;
+  if (last.close) {
+    closed = await closeCanonicalCloudPosition(sym, next, last.price, last.close, cfg, tgState, opts);
+    if (!closed.ok) return { ok: false };
+  } else if (steps.some(step => step.changed) || next.ledgerSyncPending) {
     try {
-      const syncResult = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, w), w);
-      w.ledgerSyncPending = !syncResult.ok;
-      if (!syncResult.ok) log('LEDGER-SYNC-WARN', sym + ': ' + (syncResult.reason || 'snapshot pendente'));
-    } catch (syncError) {
-      w.ledgerSyncPending = true;
-      log('LEDGER-SYNC-WARN', sym + ': ' + (syncError.message || syncError));
+      next.ledgerSyncPending = false;
+      const sync = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, next), next, opts);
+      if (!sync?.ok) throw new Error(sync?.reason || 'snapshot pendente');
+      if (!Number.isSafeInteger(sync.position?.snapshotRevision)) throw new Error('Ledger não confirmou a revisão do frame Paper.');
+      next.__paperExitSnapshotRevision = sync.position.snapshotRevision;
+    } catch (error) {
+      log('LEDGER-SYNC-WARN', sym + ': ' + (error?.message || String(error)));
+      return { ok: false };
     }
   }
-  for (const event of next.events) {
-    if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyPartialBe) {
-      const label = event.fraction ? 'PARCIAL ' + event.type + ' ' + (100 * event.fraction).toFixed(2) + '%' : event.type;
-      await sendTelegramMessage(label + ' ' + sym + ' · Stop ' + fmtPrice(w.stop));
+  Object.assign(current, next);
+  if (!closed?.idempotent) {
+    for (const { events } of steps) {
+      for (const event of events) {
+        if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyPartialBe) {
+          const label = event.fraction ? 'PARCIAL ' + event.type + ' ' + (100 * event.fraction).toFixed(2) + '%' : event.type;
+          await sendTelegramMessage(label + ' ' + sym + ' · Stop ' + fmtPrice(current.stop));
+        }
+      }
     }
+    if (last.close && cfg.notifyClose) await sendTelegramMessage(
+      sym + ' · ' + last.close + ' · ROE líquido ' + fmtSigned(current.lastRoePct, 2, '%')
+    );
   }
-  if (next.close && cfg.notifyClose) await sendTelegramMessage(
-    sym + ' · ' + next.close + ' · ROE líquido ' + fmtSigned(w.lastRoePct, 2, '%')
-  );
-  return Boolean(next.close);
+  return { ok: true, closed: Boolean(last.close) };
+}
+
+function enforcePaperMaxHold(tick, w, cfg, nowSec, marketSource) {
+  const limitSec = Number(cfg.maxHoldHours) * 3600;
+  const openedSec = Number(w.openedSec);
+  if (w.paperExitMaxHoldEligible === true && marketSource === 'BINANCE_USDM' && tick?.ok && !tick.close && Number.isFinite(limitSec) && limitSec > 0 &&
+      Number.isFinite(openedSec) && openedSec > 0 && nowSec - openedSec >= limitSec) {
+    tick.close = 'TIMEOUT PAPER (' + Number(cfg.maxHoldHours) + 'H)';
+  }
+  return tick;
 }
 
 async function checkPaperPosition(sym, w, coin, btcRegime, btcEas, cfg, tgState, bars, nowSec) {
-  const tick = price => managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgState);
-  // Recover complete missed minutes only. Never apply a pre-entry wick to a new stop.
+  let processed = false;
+  // Close one historical frame before persisting its events, stop and time watermark.
   for (const bar of bars.slice(0, -1)) {
     if (bar.time <= (w.lastTickSec || w.openedSec) || !(bar.low > 0 && bar.high >= bar.low && bar.close > 0)) continue;
+    const next = { ...w };
     const adverse = w.side === 'SHORT' ? bar.high : bar.low;
     const favorable = w.side === 'SHORT' ? bar.low : bar.high;
     const stopped = w.side === 'SHORT' ? adverse >= w.stop : adverse <= w.stop;
-    if (stopped) return tick(w.stop);
-    w.maePct = Math.max(w.maePct || 0, (w.side === 'SHORT' ? 1 : -1) * (adverse - w.entry) / w.entry * 100);
-    const levels = [w.beTriggerPrice, w.liq1, w.liq2, w.target]
-      .filter(x => x > 0 && (w.side === 'SHORT' ? x >= favorable && x <= bar.high : x <= favorable && x >= bar.low))
-      .sort((a, b) => w.side === 'SHORT' ? b - a : a - b);
-    for (const level of levels) {
-      if (w.side === 'SHORT' ? level >= w.stop : level <= w.stop) continue;
-      if (await managePaperTick(sym, w, level, null, null, null, cfg, tgState)) return true;
+    const steps = [];
+    if (stopped) {
+      steps.push(projectPaperTick(next, w.stop, coin, btcRegime, btcEas, cfg));
+    } else {
+      next.maePct = Math.max(w.maePct || 0, (w.side === 'SHORT' ? 1 : -1) * (adverse - w.entry) / w.entry * 100);
+      const levels = [w.beTriggerPrice, w.liq1, w.liq2, w.target]
+        .filter(x => x > 0 && (w.side === 'SHORT' ? x >= favorable && x <= bar.high : x <= favorable && x >= bar.low))
+        .sort((a, b) => w.side === 'SHORT' ? b - a : a - b);
+      for (const level of levels) {
+        if (w.side === 'SHORT' ? level >= next.stop : level <= next.stop) continue;
+        const tick = projectPaperTick(next, level, null, null, null, cfg);
+        steps.push(tick);
+        if (!tick.ok || tick.close) break;
+      }
+      const last = steps.at(-1);
+      if (!last || (last.ok && !last.close)) {
+        next.mfePct = Math.max(next.mfePct || 0, (w.side === 'SHORT' ? -1 : 1) * (favorable - w.entry) / w.entry * 100);
+        steps.push(enforcePaperMaxHold(projectPaperTick(next, bar.close, null, null, null, cfg), next, cfg, bar.time + 59, bar.marketSource));
+      }
     }
-    w.mfePct = Math.max(w.mfePct || 0, (w.side === 'SHORT' ? -1 : 1) * (favorable - w.entry) / w.entry * 100);
-    if (await managePaperTick(sym, w, bar.close, null, null, null, cfg, tgState)) return true;
-    w.lastTickSec = bar.time + 59;
+    const result = await persistPaperStep(sym, w, next, steps, cfg, tgState, bar.time + 59);
+    if (!result.ok) return processed;
+    if (result.closed) return true;
+    processed = true;
   }
   const live = bars.at(-1);
   const recent = live?.time >= nowSec - 90 && live.time <= nowSec;
-  const price = (recent && Number(live.close)) || numScalar(coin.price, 0);
-  if (price > 0) {
-    await tick(price);
-    w.lastTickSec = nowSec;
-    return true;
-  }
-  return false;
+  const livePrice = recent ? Number(live.close) : 0;
+  const price = livePrice > 0 ? livePrice : numScalar(coin.price, 0);
+  if (!(price > 0) || nowSec <= Number(w.lastTickSec || w.openedSec || 0)) return processed;
+  const next = { ...w };
+  const tick = projectPaperTick(next, price, coin, btcRegime, btcEas, cfg);
+  if (livePrice > 0) enforcePaperMaxHold(tick, next, cfg, nowSec, live.marketSource);
+  const result = await persistPaperStep(sym, w, next, [tick], cfg, tgState, nowSec);
+  return result.ok || processed;
 }
 
 async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7) {
@@ -3669,7 +3708,8 @@ async function runCloudAlertCycle() {
         continue;
       }
       nextWatching[symbol] = Object.assign({}, canonical.snapshot, {
-        id: canonical.id, symbol, source: 'PAPER_CLOUD', ledgerRecoveredAt: Date.now()
+        id: canonical.id, symbol, source: 'PAPER_CLOUD', ledgerRecoveredAt: Date.now(),
+        __paperExitSnapshotRevision: canonical.snapshotRevision ?? 0
       });
     }
     tgState.watching = nextWatching;
@@ -4064,6 +4104,8 @@ async function runCloudAlertCycle() {
       tf: sig.tf,
       profileTimeframe: sig.profileTimeframe || null,
       surfPresetVersion: 2,
+      // Apply the previously skipped timeout only to new Paper positions.
+      paperExitMaxHoldEligible: true,
       beTriggerRoePct: Number(sig.beTriggerRoePct) || Number(cfg.beTriggerRoePct) || 8,
       partialTakePct: cfg.partialTakePct,
       partials: [],
