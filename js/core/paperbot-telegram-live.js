@@ -632,6 +632,12 @@
     }
 
     const ledger = getPaperLedger();
+    const configStatus = root.EncryptosBacktestTelegramPaper?.getPaperLedgerConfigStatus?.();
+    if (configStatus?.mismatch) {
+      const result = { ok: false, reason: 'DIVERGÊNCIA REAL: Radar e Cloud Worker usam Firebase/path diferentes. Entrada bloqueada.' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
     if (!ledger) {
       const result = { ok: false, reason: 'Ledger Paper atômico indisponível; abertura bloqueada.' };
       recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
