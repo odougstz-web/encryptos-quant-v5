@@ -1,19 +1,29 @@
-# Ledger Paper canônico e migração de executores
+# Conta Paper única e ledger canônico
 
-## Objetivo
+## Objetivo e regra de autoridade
 
-O `paper_execution_ledger` é o livro canônico de identidade, reserva e estado de posições Paper. Cloud, Paper Radar e Paper Terminal continuam com gestores locais de preço/saída nesta etapa, mas nenhuma nova posição deve ser considerada aberta antes de uma reserva e um commit confirmados no ledger.
+O caminho encryptos_v5/paper_execution_ledger é o único livro financeiro Paper. Ele é a fonte oficial de:
+- identidade e status de posições abertas, em fechamento e fechadas;
+- reservas e idempotência de entradas;
+- equity realizada da conta e PnL realizado;
+- contagem diária de entradas, drawdown realizado, sequência de perdas e pausa disciplinar;
+- histórico canônico de fechamentos.
 
-A implementação é uma camada de coordenação e migração. Não ativa execução em corretora, não envia ordens reais e não altera filtros de descoberta, classificação E1/E2/E3, sizing, stops ou regras de saída.
+Cloud Worker, Paper Radar e Paper Terminal continuam mantendo estruturas locais necessárias aos seus gestores de ticks, WebSocket e saídas. Essas estruturas são caches de execução, reconstruíveis a partir do ledger; não são livros independentes e não definem saldo, exposição global, duplicidade ou histórico oficial.
 
-## Armazenamento e concorrência
+O Telegram é apenas um canal de notificação. A disponibilidade do Telegram ou a idade de telegram_cloud_state não é pré-requisito para reservar uma entrada Paper.
 
-- Caminho RTDB: `encryptos_v5/paper_execution_ledger`.
-- Cada operação lê o documento com `X-Firebase-ETag: true` e escreve com `If-Match`.
-- HTTP 412 força uma nova leitura e repetição limitada. Falta de ETag, timeout, indisponibilidade ou conflito persistente bloqueia novas entradas.
-- `reserveOpen` verifica chave de idempotência, símbolo duplicado, reservas ativas, exposição total/direcional e margem disponível dentro da mesma transação condicional.
-- `commitOpen` transforma a reserva em posição canônica somente quando ID, símbolo e direção correspondem.
-- `closePosition` é idempotente e registra o closeRecord junto do estado CLOSED.
+A implementação não envia ordens a corretoras, não ativa execução financeira real e não altera os filtros de descoberta, classificação E1/E2/E3 ou regras de estratégia.
+
+## Armazenamento e transações
+
+- RTDB: encryptos_v5/paper_execution_ledger.
+- Cada mutação lê com X-Firebase-ETag: true e grava com If-Match.
+- HTTP 412 força nova leitura e repetição limitada. Falta de ETag, timeout, indisponibilidade ou conflito persistente bloqueia mutações que abrem ou alteram posições.
+- reserveOpen verifica, na mesma transação condicional, chave idempotente, símbolo duplicado, reservas ativas, exposição global/direcional, margem, limite diário, drawdown, sequência de perdas e pausa.
+- Reservas ainda ativas contam contra o limite diário. commitOpen repete as verificações diárias antes de confirmar, evitando ultrapassar limites quando várias instâncias reservam simultaneamente.
+- commitOpen confirma a identidade e o tamanho da posição. updatePosition registra alterações relevantes e PnL de parciais sem creditar duas vezes o mesmo valor.
+- closePosition muda a posição para CLOSED e lança somente o PnL ainda não realizado. É idempotente. attachCloseHistory anexa o registro completo do negócio ao mesmo registro canônico.
 
 ## Estados
 
@@ -23,57 +33,56 @@ RESERVED --commitOpen--> OPEN --closePosition--> CLOSED
     +--release/expiry       +--setClosing--> CLOSING --closePosition--> CLOSED
 ```
 
-Uma reserva expirada não pode ser confirmada. Uma posição OPEN/CLOSING continua consumindo exposição. Uma chave de idempotência já encerrada não permite abrir a mesma ordem novamente.
+Uma reserva expirada não pode ser confirmada. Posições OPEN/CLOSING e reservas RESERVED consomem exposição. Uma chave idempotente já encerrada não permite ressuscitar ou repetir a mesma ordem.
 
-## Migração dos livros existentes
+## Migração inicial — uma vez por livro legado
 
-O primeiro ciclo importa snapshots existentes de Radar, Terminal e Cloud como posições legadas. IDs de posições Cloud antigas são normalizados de forma estável a partir do ID original ou da identidade histórica do sinal.
+A migração é idempotente e marcada dentro do próprio ledger:
+- browser_v1: posições e diários legados de Radar e Terminal;
+- cloud_v1: posições e histórico legado do Cloud Worker.
 
-A reconciliação compara o ledger com os livros observados e registra divergências:
-- canonical-only: posição está no ledger, mas não no snapshot do executor;
-- book-only: posição está em um snapshot, mas ainda não no ledger;
-- field mismatch: identidade, símbolo ou direção divergente;
-- expired reservation: reserva não confirmada dentro do TTL.
+O primeiro bootstrap da conta também inicializa account.equityUsd a partir do saldo Paper agregado que já existia. Não inventa um saldo padrão. Se o saldo legado não puder ser confirmado, a inicialização falha fechada e novas entradas ficam bloqueadas.
 
-A reconciliação é somente observacional. Snapshot ausente, página offline ou divergência não fecham posições nem inventam PnL. Uma posição canônica sem snapshot permanece reservada e bloqueia duplicatas até investigação/reparação explícita.
+Cada marcador é gravado na mesma transação dos registros importados. Após a migração, os executores não reimportam os livros locais em cada ciclo. Estados locais passam a ser reconciliados e reconstruídos do ledger.
 
-## Recuperação após reinício
+As antigas chaves paperbot_local_open_state e telegram_cloud_state.watching/history deixam de ser espelhos ativos. O Cloud não publica mais sua lista de posições nem seu histórico/saldo diário nessas chaves; o navegador não publica mais paperbot_local_open_state. Dados antigos do RTDB não são apagados automaticamente.
 
-No boot, Cloud, Radar e Terminal consultam o ledger:
-- OPEN/CLOSING com snapshot é restaurada no gestor correspondente;
-- CLOSED ainda presente no livro local é removida e o closeRecord é recuperado no diário;
-- a recuperação é idempotente: a mesma posição não duplica diário, equity nem treinamento;
-- posições sem snapshot são reportadas como órfãs, sem reconstrução especulativa.
+## PnL, saldo e limites diários
 
-O Cloud persiste o snapshot final dentro do closeRecord para recuperar efeitos de histórico/ML se o processo cair depois do commit canônico e antes de persistir `telegram_cloud_state`.
+- account.equityUsd é a equity realizada compartilhada por Cloud, Radar e Terminal.
+- PnL realizado em parciais é aplicado por diferença idempotente; o fechamento aplica apenas o restante.
+- daily.startingEquityUsd, daily.netUsd e daily.tradesOpened alimentam drawdown e limite diário comuns.
+- A sequência de perdas e pauseUntilTs também são mantidas no ledger.
+- O comando de reset diário do Desk grava no ledger antes de limpar os caches locais.
 
-## Shadow comparison
+PnL não realizado continua sendo calculado pelos gestores/feeds de preços e exibido como projeção; não altera a equity realizada canônica até que uma parcial ou fechamento seja confirmado.
 
-O relatório `paperShadow` compara três etapas de decisão do mesmo ciclo:
-- `SUPER_PANEL_REFERENCE`: qualificação do caminho de descoberta já usado pelo Super Panel. Isso é uma referência operacional atual, não uma cópia executável do motor histórico antigo;
-- `CURRENT_CLOUD_AUDIT`: resultado da auditoria E1/E2/E3 atualmente executada pelo Cloud;
-- `CANONICAL_EXECUTION_GATE`: decisão final após pausa, exposição, margem, reserva atômica e confirmação de abertura.
+## Reconciliação e recuperação
 
-O resultado é `SHADOW_ONLY`. Ele mede divergência de pipeline, não é ainda um benchmark estatístico entre três motores independentes ou entre a implementação histórica e uma nova implementação de ticks/saídas. Não abre, fecha, altera sizing ou muda o vencedor de estratégia. Os últimos resultados são limitados para manter o documento leve.
+No boot ou sincronização:
+- Cloud, Radar e Terminal leem posições OPEN/CLOSING e reconstroem seus caches de gestão;
+- posições CLOSED removem cópias locais e recuperam o histórico sem creditar equity novamente;
+- snapshots ausentes ou incompletos geram posição órfã/alerta, não fechamento inventado;
+- IDs canônicos evitam duplicação entre executores e entre reinícios.
 
-## Critérios de implantação
+A reconciliação registra divergências sem fechar posições. Uma posição canônica sem snapshot não pode ser gerida com segurança; continua no ledger, consome exposição e requer reparo explícito.
 
-1. Fazer deploy em ambiente de demonstração com Firebase RTDB, ETag e regras de acesso validadas.
-2. Confirmar que Paper Radar, Terminal e Cloud usam o mesmo `paper_execution_ledger` URL/credencial.
-3. Verificar duas instâncias concorrentes reservando o mesmo símbolo: apenas uma deve confirmar.
-4. Reiniciar navegador e worker com posições abertas e comparar quantidade, stop, parciais e IDs.
-5. Forçar falha de rede durante reserva/fechamento; nenhuma posição deve desaparecer do ledger.
-6. Comparar shadow logs por amostra suficiente antes de desativar qualquer gestor legado.
+## O que ainda não foi unificado
 
-## Limitações conhecidas desta etapa
+Há um único livro financeiro e uma única equity realizada, mas os gestores de ticks/saídas ainda são implementações distintas no Cloud, Radar e Terminal. Esta etapa não cria um único algoritmo de gestão de stop, parcial, alvo e timeout.
 
-- Os três gestores locais ainda contêm suas próprias regras de tick/saída. O ledger unifica reserva, identidade, estado e reconciliação, mas ainda não é um único position manager.
-- `paperbot_local_open_state` e `telegram_cloud_state` continuam como espelhos/telemetria; o ledger é a referência para identidade e status, não para reescrever automaticamente estratégias ou saldos legados.
-- Um snapshot sem quantidade/PnL confiável não gera PnL USD. Dados históricos incompletos permanecem identificados como incompletos.
-- A disponibilidade efetiva depende das regras RTDB, CORS/ETag no cliente browser e credenciais configuradas. Testes mockados não substituem um ensaio operacional isolado.
-- Contagem diária de operações, drawdown diário e pausas por sequência de perdas ainda são avaliados por cada executor; não são reservados atomicamente no ledger nesta etapa. Os guardrails locais continuam ativos, mas a unificação atômica dessas cotas é trabalho posterior.
-- Não desativar os caminhos de gestão existentes até concluir shadow testing e reconciliação em conta demo.
+## Validação necessária antes de produção
+
+1. Usar ambiente Firebase de demonstração, com regras, autenticação, CORS e ETag confirmados.
+2. Confirmar que Cloud, Radar e Terminal apontam para o mesmo RTDB/path.
+3. Testar reservas concorrentes de duas instâncias, inclusive símbolos diferentes com limite diário de uma entrada.
+4. Testar parcial, stop, alvo, fechamento e PnL em cada executor, verificando que equity é creditada exatamente uma vez.
+5. Reiniciar navegador e Worker com posições abertas/fechadas; comparar IDs, quantidade restante, stop, histórico e equity.
+6. Simular falhas de rede entre reserva, commit, atualização parcial, fechamento e anexação do histórico.
+7. Comparar reconciliação/shadow em amostra representativa antes de remover qualquer gestor local.
+
+Testes com Firebase mock não substituem a validação real de ETag, CORS, regras e concorrência no RTDB. Não promover a PR nem ativar o rollout de produção enquanto essas verificações não forem concluídas.
 
 ## Rollback
 
-Pausar novas entradas antes de reverter. Preservar `paper_execution_ledger` e os snapshots históricos. Não remover posições canônicas nem converter reservas abertas em fechadas como parte do rollback. Retornar ao executor anterior só após reconciliar manualmente todas as posições OPEN/CLOSING.
+Pausar novas entradas antes de reverter. Preservar o ledger; não apagar posições, eventos ou reservas. Reconciliar todas as posições OPEN/CLOSING antes de voltar a qualquer executor anterior. Nunca converter reservas ou posições abertas em CLOSED como parte do rollback.
