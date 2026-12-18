@@ -1787,7 +1787,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? extras.learnedProfile : null;
   const profileTimeframe = cfg.useLearnedProfiles !== false ? (learnedProfile?.bestTf || null) : null;
   const layers = EngineControlConfig.resolveTimeframes(cfg.engineControl?.mtf?.entryTf || cfg.engineTf, profileTimeframe, cfg.engineControl);
-  const tf = cfg.mtfEnabled ? layers.entryTf : (profileTimeframe || cfg.engineTf || '15m');
+  const tf = cfg.mtfEnabled ? layers.entryTf : (cfg.engineTf || '15m');
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
   const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
@@ -1865,7 +1865,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
           beTriggerPct: prelimBeSpot,
           totalCostPct: ROUNDTRIP_COST_PCT
         },
-        autoRefinePerCoin: Boolean(learnedProfile?.dnaSpec) ? false : true
+        autoRefinePerCoin: false
       });
       if (opt?.best && Array.isArray(opt.features) && opt.features.length >= 2 && typeof eng.evaluateLiveStatus === 'function') {
         const closedFeats = opt.features.slice(0, -1);
