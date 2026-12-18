@@ -1788,9 +1788,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   // C10: respect the Desk timeframe and the learned champion timeframe for each coin.
   const learnedProfile = extras.learnedProfile && extras.learnedProfile.status !== 'QUARANTINE'
     ? extras.learnedProfile : null;
+  const eng = loadRealEngineInVm();
   const profileTimeframe = cfg.useLearnedProfiles !== false ? (learnedProfile?.bestTf || null) : null;
   const layers = EngineControlConfig.resolveTimeframes(cfg.engineControl?.mtf?.entryTf || cfg.engineTf, profileTimeframe, cfg.engineControl);
-  const tf = cfg.mtfEnabled ? layers.entryTf : (cfg.engineTf || '15m');
+  let tf = cfg.mtfEnabled ? layers.entryTf : (cfg.engineTf || '15m');
+  // Match AutoLoop: 1m is used only when the learned profile explicitly approves 1m.
+  if (tf === '1m' && (!learnedProfile || learnedProfile.bestTf !== '1m')) tf = '5m';
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
   const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
@@ -1818,7 +1821,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? ADAPTIVE_RISK_MOD.normalizeBeInputToSpotPct(cfg.beTriggerRoePct, 6, barInfo.atrPct, 1.8)
     : 1.35;
 
-  const eng = loadRealEngineInVm();
   const phaseModule = CACHED_SANDBOX?.EncryptosPhasesF1F6;
   let phaseInfo = { highestPhase: 0, score: 0, metrics: {} };
   try {
@@ -1841,10 +1843,18 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     requireMedian20: cfg.requireMedian20,
     tradesMedianRatio: phaseInfo.metrics?.tradesMedianRatio
   });
-  const mode = prelimSide === 'LONG' ? 'IGNITION_LONG' : 'IGNITION_BOTH';
-  const adaptiveDnaSpecs = learnedProfile?.dnaSpec && typeof learnedProfile.dnaSpec === 'object'
-    ? [learnedProfile.dnaSpec] : [];
-  const adaptiveDerivatives = prelimSide === 'LONG' && cfg.useLearnedProfiles !== false
+  const mode = extras.radarAutoLoopOnly
+    ? 'IGNITION_LONG'
+    : (prelimSide === 'LONG' ? 'IGNITION_LONG' : 'IGNITION_BOTH');
+  const baseSavedDna = typeof eng?.loadSavedDnaSpecs === 'function' ? eng.loadSavedDnaSpecs() : [];
+  const adaptiveDnaSpecs = Array.isArray(baseSavedDna) ? baseSavedDna.slice() : [];
+  if (learnedProfile?.dnaSpec && typeof learnedProfile.dnaSpec === 'object' &&
+      !adaptiveDnaSpecs.some((spec) => spec && spec.id === learnedProfile.dnaSpec.id)) {
+    adaptiveDnaSpecs.unshift(learnedProfile.dnaSpec);
+  }
+  const panelMaster = typeof eng?.getGlobalPanelStrategy === 'function' ? eng.getGlobalPanelStrategy() : null;
+  const needsRadarDerivatives = Boolean(extras.radarAutoLoopOnly || (learnedProfile && prelimSide === 'LONG'));
+  const adaptiveDerivatives = needsRadarDerivatives
     ? await getAdaptiveRadarDerivatives(sym, tf) : { oiPoints: [], lsrPoints: [], unavailable: true };
   let opt = null, closedLive = null;
   if (eng) {
@@ -1858,7 +1868,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         oiPoints: adaptiveDerivatives.oiPoints,
         lsrPoints: adaptiveDerivatives.lsrPoints,
         savedDnaSpecs: adaptiveDnaSpecs,
-        forceStrategyId: learnedProfile ? (learnedProfile.dnaSpec?.id || learnedProfile.rawStrategyId) : undefined,
+        forceStrategyId: (!panelMaster && learnedProfile) ? (learnedProfile.dnaSpec?.id || learnedProfile.rawStrategyId) : undefined,
+        usePanelMaster: Boolean(panelMaster),
         eassetsSnapshot: coinObj,
         config: {
           leverage: cfg.leverage,
@@ -2187,7 +2198,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
     if (!route.isRootEntry && finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
     else if (!mlApproved) veto = `ml_${route.strategyKey}_veto(${mlProb}%<${cfg.mlMinProb}%)`;
-    else if (learnedProfile && prelimSide === 'LONG' && !adaptiveRadarQualified) {
+    else if (extras.radarAutoLoopOnly && prelimSide === 'LONG' && !adaptiveRadarQualified) {
       veto = 'radar_adaptive_a_plus_veto(' + adaptiveEffectiveScore + '<' + Number(cfg.radarAdaptiveMinScoreAPlus || 74) + ')';
     }
   }
