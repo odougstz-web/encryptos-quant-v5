@@ -667,7 +667,7 @@
         state.positions[id] = record;
         const todayKey = new Date(timestamp).toISOString().slice(0, 10);
         if (!state.daily || state.daily.date !== todayKey) {
-          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0) - realizedDelta), consecutiveLosses: 0, pauseUntilTs: 0 };
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0)), consecutiveLosses: 0, pauseUntilTs: 0 };
         }
         state.daily.tradesOpened = Math.max(0, Math.floor(finite(state.daily.tradesOpened, 0))) + 1;
         reservation.status = 'OPEN';
@@ -709,9 +709,10 @@
         }
         const timestamp = now();
         const incomingSnapshot = incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : {};
-      const partialNet = Array.isArray(incomingSnapshot.partials)
-        ? incomingSnapshot.partials.reduce((sum, part) => sum + (nullableFinite(part && (part.netUsd ?? part.realizedUsd)) || 0), 0)
-        : null;
+      const partialValues = Array.isArray(incomingSnapshot.partials)
+        ? incomingSnapshot.partials.map((part) => nullableFinite(part && (part.netUsd ?? part.realizedUsd))).filter((value) => value !== null)
+        : [];
+      const partialNet = partialValues.length ? partialValues.reduce((sum, value) => sum + value, 0) : null;
       const snapshotRealized = nullableFinite(incomingSnapshot.realizedUsd ?? incomingSnapshot.realizedPnlUsd);
       const roeRealizedUsd = nullableFinite(incomingSnapshot.realizedRoePct) !== null
         ? (Number(incomingSnapshot.realizedRoePct) / 100) * finite(incomingSnapshot.sizingSnapshot?.plannedMarginUsd ?? incomingSnapshot.marginUsd, 0)
@@ -727,7 +728,7 @@
         }
         const todayKey = new Date(timestamp).toISOString().slice(0, 10);
         if (!state.daily || state.daily.date !== todayKey) {
-          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0) - finite(realizedNetUsd, 0)), consecutiveLosses: 0, pauseUntilTs: 0 };
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0) - realizedDelta), consecutiveLosses: 0, pauseUntilTs: 0 };
         }
         state.daily.netUsd = Number((finite(state.daily.netUsd, 0) + realizedDelta).toFixed(8));
         if (nextRealizedNet !== null) existing.realizedNetUsd = nextRealizedNet;
@@ -775,7 +776,7 @@
         }
         const todayKey = new Date(timestamp).toISOString().slice(0, 10);
         if (!state.daily || state.daily.date !== todayKey) {
-          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0) - finite(realizedNetUsd, 0)), consecutiveLosses: 0, pauseUntilTs: 0 };
         }
         const netUsd = realizedNetUsd;
         if (netUsd !== null) {
