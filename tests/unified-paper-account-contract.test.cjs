@@ -668,6 +668,13 @@ test('Cloud, Radar and Terminal share one canonical position book without a brow
     'Terminal blocks entries until the one canonical equity exists');
   assert.ok(panel.includes("bootstrapLegacyBook('cloud_v1'"), 'Cloud legacy records are migrated once');
   assert.ok(panel.includes('ledger.getCachedState'), 'Cloud UI reads canonical cached positions');
+  assert.ok(panel.includes('function getCanonicalPaperState()'), 'the Paper UI has one canonical readiness gate');
+  assert.ok(panel.includes('var canonical = getCanonicalPaperState();'), 'open and closed Paper views prefer canonical rows');
+  assert.ok(panel.includes("ledger.reconcile({ browser: browserRows })"), 'browser reconciliation observes only real browser executor caches');
+  assert.ok(panel.includes('getPaperLedgerConfigStatus'), 'the UI exposes a safe Cloud/browser database identity comparison');
+  assert.ok(worker.includes('paperLedgerDatabaseKey'), 'Cloud publishes a non-secret Firebase/path identity');
+  assert.ok(!worker.includes('ledger.saveReconciliation(paperLedgerReport)'), 'Cloud must not overwrite the browser cache reconciliation with a self-comparison');
+  assert.ok(worker.includes('CANONICAL_CACHE_REBUILT'), 'Cloud reports cache rebuild status separately from browser reconciliation');
   assert.ok(panel.includes('radar.getState()'), 'reconciliation compares the actual Radar execution cache');
   assert.ok(panel.includes('root.__EQ_TERMINAL_STATE__'), 'reconciliation compares the actual Terminal execution cache');
   assert.ok(!panel.includes("fbReq('paperbot_local_open_state', 'PUT'"), 'browser no longer publishes a second open-position book');
