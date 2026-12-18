@@ -3806,10 +3806,17 @@ async function runCloudAlertCycle() {
     const stateToSave = Object.assign({}, tgState);
     delete stateToSave.decisionLog;
     delete stateToSave.pendingSave;
-    delete stateToSave.watching;
-    delete stateToSave.history;
-    delete stateToSave.realizedPaperUsd;
-    delete stateToSave.paperDay;
+    // Remove the Cloud watcher cache only after its one-time migration is committed.
+    if (paperLedgerReady && canonicalPaperState?.migrations?.cloud_v1) {
+      delete stateToSave.watching;
+    }
+    // Keep legacy Cloud realized-balance/day/history fields until the browser has
+    // imported the combined Radar + Terminal + Cloud account and seeded equity once.
+    if (paperMigrationsReady) {
+      delete stateToSave.history;
+      delete stateToSave.realizedPaperUsd;
+      delete stateToSave.paperDay;
+    }
     tgState.pendingSave = true;
     await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
       unifiedPaper: true,
