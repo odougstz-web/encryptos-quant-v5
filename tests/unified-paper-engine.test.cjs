@@ -93,6 +93,10 @@ test('Cloud and Radar produce identical partials, stops, remaining size and clos
   assert.equal(radar.partialStage, 2);
   assert.equal(radar.remWeight, 0.5);
   assert.equal(radar.qtyOpen, 2);
+  assert.equal(radar.partials.length, 2);
+  assert.equal(cloud.partials.length, 2);
+  assert.deepEqual(radar.partials.map((partial) => partial.qty), [1, 1]);
+  assert.deepEqual(cloud.partials.map((partial) => partial.qty), [1, 1]);
   assert.equal(radar.realizedUsd, cloud.realizedUsd);
 });
 
