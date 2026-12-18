@@ -187,7 +187,7 @@ function buildUnifiedAccount(options = {}) {
     checkRiskGuards: () => ({ ok: true, reason: 'LIBERADO' })
   };
   const api = sandbox.EncryptosParts.terminalRisk(deps);
-  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, cloudOpenTrades, closedByRadar, eventHandlers };
+  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, cloudOpenTrades, closedByRadar, ledgerClosures, eventHandlers };
 }
 
 test('Radar Paper Bot and Terminal share one account snapshot without copying positions across ledgers', () => {
