@@ -133,6 +133,9 @@ const ENV_DEFAULTS = {
   maxOpenPositions: Math.max(1, Number(process.env.TG_MAX_OPEN || 6)),
   maxOpenLong: Math.max(1, Number(process.env.TG_MAX_OPEN_LONG || 4)),
   maxOpenShort: Math.max(1, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
+  useLearnedProfiles: String(process.env.TG_USE_LEARNED_PROFILES || 'true').toLowerCase() !== 'false',
+  skipQuarantinedCoins: String(process.env.TG_SKIP_QUARANTINED || 'true').toLowerCase() !== 'false',
+  radarAdaptiveMinScoreAPlus: Math.max(50, Math.min(99, Number(process.env.TG_RADAR_MIN_SCORE_APLUS || 74))),
   allowUnlimitedPaperEntries: false,
   cooldownMin: Math.max(10, Number(process.env.TG_COOLDOWN_MIN || 45)),
   beReentryCooldownMin: Math.max(3, Number(process.env.TG_BE_REENTRY_MIN || 5)),
@@ -200,6 +203,8 @@ let CACHED_ENGINE = null;
 let CACHED_ENGINE_INFO = { loaded: false, version: 'N/A', files: [], modules: [] };
 let CACHED_BRAIN_16D = { ts: 0, payload: null };
 let CACHED_C3_CLOUD = { ts: 0, set: new Set() };
+let CACHED_ADAPTIVE_PROFILES = { ts: 0, profiles: {} };
+const ADAPTIVE_DERIVATIVE_CACHE = new Map();
 
 const ALPHA_REGISTRY = {
   loaded: false, loading: false, ts: 0, source: 'init',
@@ -1777,8 +1782,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     return { signal: null, veto: 'nao_e_binance_alpha', radarEntry: null };
   }
 
-  // C10: respect the selected Desk timeframe, including for profiled symbols.
-  const profileTimeframe = null;
+  // C10: respect the Desk timeframe and the learned champion timeframe for each coin.
+  const learnedProfile = extras.learnedProfile && extras.learnedProfile.status !== 'QUARANTINE'
+    ? extras.learnedProfile : null;
+  const profileTimeframe = cfg.useLearnedProfiles !== false ? (learnedProfile?.bestTf || null) : null;
   const layers = EngineControlConfig.resolveTimeframes(cfg.engineControl?.mtf?.entryTf || cfg.engineTf, profileTimeframe, cfg.engineControl);
   const tf = cfg.mtfEnabled ? layers.entryTf : (profileTimeframe || cfg.engineTf || '15m');
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
@@ -1831,7 +1838,11 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     requireMedian20: cfg.requireMedian20,
     tradesMedianRatio: phaseInfo.metrics?.tradesMedianRatio
   });
-  const mode = cfg.sideMode === 'LONG_ONLY' ? 'IGNITION_LONG' : 'IGNITION_BOTH';
+  const mode = prelimSide === 'LONG' ? 'IGNITION_LONG' : 'IGNITION_BOTH';
+  const adaptiveDnaSpecs = learnedProfile?.dnaSpec && typeof learnedProfile.dnaSpec === 'object'
+    ? [learnedProfile.dnaSpec] : [];
+  const adaptiveDerivatives = prelimSide === 'LONG' && cfg.useLearnedProfiles !== false
+    ? await getAdaptiveRadarDerivatives(sym, tf) : { oiPoints: [], lsrPoints: [], unavailable: true };
   let opt = null, closedLive = null;
   if (eng) {
     try {
@@ -1841,6 +1852,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         mode,
         candles: candlesTf,
         btcCandles: btcCandlesForTf,
+        oiPoints: adaptiveDerivatives.oiPoints,
+        lsrPoints: adaptiveDerivatives.lsrPoints,
+        savedDnaSpecs: adaptiveDnaSpecs,
+        forceStrategyId: learnedProfile ? (learnedProfile.dnaSpec?.id || learnedProfile.rawStrategyId) : undefined,
         eassetsSnapshot: coinObj,
         config: {
           leverage: cfg.leverage,
@@ -1850,7 +1865,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
           beTriggerPct: prelimBeSpot,
           totalCostPct: ROUNDTRIP_COST_PCT
         },
-        autoRefinePerCoin: false
+        autoRefinePerCoin: Boolean(learnedProfile?.dnaSpec) ? false : true
       });
       if (opt?.best && Array.isArray(opt.features) && opt.features.length >= 2 && typeof eng.evaluateLiveStatus === 'function') {
         const closedFeats = opt.features.slice(0, -1);
@@ -1869,6 +1884,22 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const fClosed = feats.length >= 2 ? feats[feats.length - 2] : (feats[0] || null);
   const fLive = feats.length ? feats[feats.length - 1] : null;
   const stats = best?.stats || { totalExec: 0, winRate: 50, netReturnPct: 0, oosNetPct: 0 };
+  const adaptiveLiveStatus = opt?.liveStatus || null;
+  const adaptiveLivePlan = adaptiveLiveStatus?.livePlan || adaptiveLiveStatus?.tacticalPlan || null;
+  const adaptiveLiveFeature = feats.length ? feats[feats.length - 1] : null;
+  const adaptiveSignature = prelimSide === 'LONG'
+    ? evaluateAdaptiveWinningSignature(learnedProfile, adaptiveLiveFeature)
+    : { matched: false, score: 50, details: [] };
+  const adaptiveEffectiveScore = Math.min(100, Math.round(
+    Number(adaptiveLiveStatus?.scoreLong || 0) + (adaptiveSignature.matched ? 4 : 0)
+  ));
+  const adaptiveRadarQualified = Boolean(
+    prelimSide === 'LONG' && opt?.ok && adaptiveLiveStatus &&
+    adaptiveLiveStatus.neural16D?.verdict !== 'TRAP_VETO' && adaptiveLivePlan &&
+    !isAdaptiveRadarExhaustion(adaptiveLiveFeature, 8) &&
+    adaptiveEffectiveScore >= Number(cfg.radarAdaptiveMinScoreAPlus || 74) &&
+    (adaptiveLiveStatus.directTrigger || (adaptiveEffectiveScore >= 80 && adaptiveSignature.matched))
+  );
 
   const prelimVec8 = buildFeatureVec8FromEngine(prelimSide, coinObj, stats);
   const prelimMlProb = predictStrategySpecialistMlProb(mlModel, prelimSide, prelimVec8, fClosed?.vec16, extras.brain16d, extras.forcedBucket || 'E1');
@@ -2114,7 +2145,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     Math.round(
       baseScore +
       (closedEngineConfirmed ? 5 : 0) +
-      (isFreshLtbSide ? 4 : 0)
+      (isFreshLtbSide ? 4 : 0) +
+      (adaptiveSignature.matched ? 4 : 0)
     ),
     15,
     99
@@ -2152,6 +2184,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
     if (!route.isRootEntry && finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
     else if (!mlApproved) veto = `ml_${route.strategyKey}_veto(${mlProb}%<${cfg.mlMinProb}%)`;
+    else if (learnedProfile && prelimSide === 'LONG' && !adaptiveRadarQualified) {
+      veto = 'radar_adaptive_a_plus_veto(' + adaptiveEffectiveScore + '<' + Number(cfg.radarAdaptiveMinScoreAPlus || 74) + ')';
+    }
   }
 
   const effLev = cfg.adaptiveLeverageEnabled
@@ -2274,7 +2309,26 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       symbolCooldownMode: symbolCooldownGate.mode,
       symbolCooldownRemainingSec: Number(symbolCooldownGate.remainingSec) || 0,
       macroContext,
-      macroVeto: Boolean(macroVeto)
+      macroVeto: Boolean(macroVeto),
+      adaptiveRadar: {
+        profileUsed: Boolean(learnedProfile),
+        profileStatus: learnedProfile?.status || null,
+        bestTf: learnedProfile?.bestTf || null,
+        confidence: Number(learnedProfile?.confidence) || null,
+        strategyId: learnedProfile?.dnaSpec?.id || learnedProfile?.rawStrategyId || null,
+        signatureMatched: Boolean(adaptiveSignature.matched),
+        signatureScore: Number(adaptiveSignature.score) || 0,
+        signatureDetails: adaptiveSignature.details || [],
+        effectiveScore: adaptiveEffectiveScore,
+        minimumScore: Number(cfg.radarAdaptiveMinScoreAPlus || 74),
+        directTrigger: Boolean(adaptiveLiveStatus?.directTrigger),
+        neuralVerdict: adaptiveLiveStatus?.neural16D?.verdict || null,
+        exhausted: isAdaptiveRadarExhaustion(adaptiveLiveFeature, 8),
+        qualified: adaptiveRadarQualified,
+        oiPoints: adaptiveDerivatives.oiPoints.length,
+        lsrPoints: adaptiveDerivatives.lsrPoints.length,
+        derivativePeriod: adaptiveDerivatives.period || null
+      }
     },
     plan: { entry, stop, liq1, liq2, target, stopDistPct, stopMode: requestedStopMode, approxLiqPrice: riskPlan?.approxLiqPrice || null, sizingSnapshot: cloudSizingSnapshot },
     macroContext,
@@ -2353,7 +2407,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       rootPillars: radarEntry.audit?.rootFivePillars || [],
       trapPillars: radarEntry.audit?.trapPillars || [],
       plan: radarEntry.plan,
-      reasons: [radarEntry.vetoReason, radarEntry.audit?.routeVeto, radarEntry.audit?.trapVetoReason].filter(Boolean),
+      reasons: [radarEntry.vetoReason, radarEntry.audit?.routeVeto, radarEntry.audit?.trapVetoReason, ...(radarEntry.audit?.adaptiveRadar?.signatureDetails || [])].filter(Boolean),
       vec8,
       vec16: Array.isArray(fClosed?.vec16) ? fClosed.vec16 : null
     }
@@ -3212,6 +3266,102 @@ function mergeOpportunities(cloud, paper, cfg, watching) {
   return [...rows.values()];
 }
 
+
+async function getAdaptiveProfilesCached(force = false) {
+  if (!force && Date.now() - CACHED_ADAPTIVE_PROFILES.ts < 180000) {
+    return CACHED_ADAPTIVE_PROFILES.profiles;
+  }
+  const remote = await fbReq('learned_profiles', 'GET');
+  const profiles = remote && typeof remote === 'object' && !Array.isArray(remote) ? remote : {};
+  CACHED_ADAPTIVE_PROFILES.ts = Date.now();
+  CACHED_ADAPTIVE_PROFILES.profiles = profiles;
+  return profiles;
+}
+
+function getAdaptiveProfile(profileMap, symbol, cfg) {
+  if (cfg?.useLearnedProfiles === false) return null;
+  const sym = String(symbol || '').toUpperCase();
+  const profile = profileMap && profileMap[sym];
+  return profile && typeof profile === 'object' ? profile : null;
+}
+
+function evaluateAdaptiveWinningSignature(profile, liveFeature) {
+  if (!profile || profile.status === 'QUARANTINE' || !profile.winningSignature || !liveFeature) {
+    return { matched: false, score: 50, details: [] };
+  }
+  const sig = profile.winningSignature;
+  let pts = 0;
+  const details = [];
+  const tpsNowJump = Number(liveFeature.tpsJumpRatio || 1);
+  if (Number.isFinite(Number(sig.minTpsJump)) && tpsNowJump >= Number(sig.minTpsJump) * 0.92) {
+    pts += 35;
+    details.push('TPS ' + tpsNowJump.toFixed(1) + 'x >= padrão ' + sig.minTpsJump + 'x');
+  }
+  const rsi = Number(liveFeature.rsi || 50);
+  const rsiBand = Array.isArray(sig.rsiBand) && sig.rsiBand.length >= 2 ? sig.rsiBand : [48, 72];
+  const rMin = Number(rsiBand[0]), rMax = Number(rsiBand[1]);
+  if (Number.isFinite(rsi) && rsi >= rMin - 3 && rsi <= rMax + 2) {
+    pts += 35;
+    details.push('RSI ' + rsi.toFixed(0) + ' na zona campeã [' + rMin + '-' + rMax + ']');
+  }
+  const cvd = Number(liveFeature.cvdImb4Pct || 0);
+  const medianCvd = Number(sig.medianCvdPct);
+  if (Number.isFinite(medianCvd) && cvd >= Math.min(1.8, medianCvd * 0.6)) {
+    pts += 30;
+    details.push('CVD +' + cvd.toFixed(1) + '% alinhado');
+  }
+  return { matched: pts >= 65, score: pts, details };
+}
+
+function isAdaptiveRadarExhaustion(sample, windowBars = 8) {
+  if (!sample || typeof sample !== 'object') return false;
+  const win = Math.max(2, Number(windowBars) || 8);
+  if (Boolean(sample.isExhausted)) return true;
+  const rsi = Number(sample.rsi);
+  const distBase = Number(sample.distFromBaseAtr);
+  const runBars = Number(sample.streakBars ?? sample.barsInMove ?? 0);
+  return (Number.isFinite(rsi) && rsi >= 76) ||
+    (Number.isFinite(distBase) && distBase > 3.2) ||
+    (Number.isFinite(runBars) && runBars >= win);
+}
+
+async function getAdaptiveRadarDerivatives(symbol, tf) {
+  const period = tf === '1m' || tf === '5m' ? '5m' : (tf === '15m' ? '15m' : '1h');
+  const key = String(symbol || '').toUpperCase() + ':' + period;
+  const cached = ADAPTIVE_DERIVATIVE_CACHE.get(key);
+  if (cached && Date.now() - cached.ts < 90000) return cached.value;
+
+  const base = 'https://fapi.binance.com/futures/data/';
+  const urls = [
+    base + 'openInterestHist?symbol=' + encodeURIComponent(symbol) + '&period=' + period + '&limit=120',
+    base + 'globalLongShortAccountRatio?symbol=' + encodeURIComponent(symbol) + '&period=' + period + '&limit=120'
+  ];
+  const rows = await Promise.all(urls.map(async (url) => {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(9000) });
+      return response.ok ? await response.json() : null;
+    } catch (_) { return null; }
+  }));
+  const parsePoints = (arr, selector) => Array.isArray(arr)
+    ? arr.map((item) => ({
+        time: Math.floor(Number(item.timestamp) / 1000),
+        value: Number(selector(item))
+      })).filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
+    : [];
+  const value = {
+    oiPoints: parsePoints(rows[0], (item) => item.sumOpenInterestValue || item.sumOpenInterest),
+    lsrPoints: parsePoints(rows[1], (item) => item.longShortRatio),
+    period,
+    unavailable: !Array.isArray(rows[0]) || !Array.isArray(rows[1])
+  };
+  ADAPTIVE_DERIVATIVE_CACHE.set(key, { ts: Date.now(), value });
+  if (ADAPTIVE_DERIVATIVE_CACHE.size > 240) {
+    const oldest = [...ADAPTIVE_DERIVATIVE_CACHE.entries()].sort((a, b) => a[1].ts - b[1].ts).slice(0, 80);
+    for (const [oldKey] of oldest) ADAPTIVE_DERIVATIVE_CACHE.delete(oldKey);
+  }
+  return value;
+}
+
 async function runCloudAlertCycle() {
   const eng = loadRealEngineInVm();
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
@@ -3220,13 +3370,14 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, adaptiveProfiles] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
-    getC3SetCached()
+    getC3SetCached(),
+    getAdaptiveProfilesCached()
   ]);
   // The ledger is the only account book. telegram_cloud_state.watching is retained
   // only as a migration source and a derived in-memory tick cache.
@@ -3416,7 +3567,23 @@ async function runCloudAlertCycle() {
 
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
     const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
+    const rawAdaptiveProfile = getAdaptiveProfile(adaptiveProfiles, sym, cfg);
+    if (rawAdaptiveProfile?.status === 'QUARANTINE' && cfg.skipQuarantinedCoins !== false) {
+      const quarantineId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
+      const reason = 'RADAR_QUARANTINE: ' + String(rawAdaptiveProfile.quarantineReason || 'moeda reprovada no teste cego OOS');
+      recordSignalCandidate(tgState, {
+        signalId: quarantineId, cycle, symbol: sym, tf: cfg.engineTf,
+        strategyKey: rawAdaptiveProfile.strategyId || 'RADAR_QUARANTINE',
+        side: discoverySide, verdict: 'SKIPPED', reason
+      });
+      appendDecisionToBlackBox(tgState, { symbol: sym, discoverySources: sources, tf: cfg.engineTf, side: discoverySide, stage: 'ADAPTIVE_RADAR', verdict: 'SKIPPED', reason });
+      stateDirty = true;
+      log('RADAR-QUARANTINE', `${sym}: ${reason}`);
+      continue;
+    }
+    const learnedProfile = rawAdaptiveProfile && rawAdaptiveProfile.status !== 'QUARANTINE' ? rawAdaptiveProfile : null;
     const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
+      learnedProfile,
       liq24x7,
       brain16d,
       btcEas: stdCoins.BTCUSDT || {},
