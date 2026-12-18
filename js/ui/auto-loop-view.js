@@ -32,7 +32,7 @@ function renderAutoLoopStatusUI(summary) {
       }
       if (meta) {
         const lastTxt = s.lastRunTs ? `Último ciclo: ${new Date(s.lastRunTs).toLocaleTimeString('pt-BR')} (${s.lastEvaluatedCount || 0} pares)` : 'Aguardando 1º ciclo';
-        meta.textContent = `TF ${String(s.tf || '5m').toUpperCase()} • Score ≥ ${s.minScoreAPlus || 74} • ${lastTxt}`;
+        meta.textContent = `Análise local • Execução Paper 24/7 no Cloud Worker • TF ${String(s.tf || '5m').toUpperCase()} • Score ≥ ${s.minScoreAPlus || 74} • ${lastTxt}`;
       }
       if (logEl) {
         if (Array.isArray(s.recentHits) && s.recentHits.length) {
