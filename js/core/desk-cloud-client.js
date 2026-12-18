@@ -37,11 +37,12 @@ window.createDeskCloudClient = function (getConfig, defaultUrl) {
     const configRevisionAt = Date.now();
     const configRevision = 'desk-switch-' + configRevisionAt;
     const fields = {paused, enabled:!paused, botActive:!paused, configRevision, configRevisionAt, configRevisionSource:'desk', updatedFromDeskAt:configRevisionAt};
+    for (const key of ['paused', 'enabled', 'botActive']) fields['operational/' + key] = fields[key];
     const write = await patch('telegram_cloud_config', fields);
     if (!write.ok) return null;
     const {data} = await read('telegram_cloud_config');
     return data && data.configRevision === configRevision && data.paused === paused &&
-      data.enabled === !paused && data.botActive === !paused ? data : null;
+      data.enabled === !paused && data.botActive === !paused && data.operational?.paused === paused ? data : null;
   }
 
   return {read, patch, setPaused};
