@@ -666,7 +666,7 @@
         : createManualIdempotencyKey()));
     let reserveResult;
     try {
-      reserveResult = await ledger.reserveOpen({
+      reserveResult = await root.EncryptosUnifiedPaperEngine.reserveOpen(ledger, {
         idempotencyKey,
         symbol,
         side,
@@ -696,13 +696,9 @@
       if (options.manual) notifyToast('🛑 ' + result.reason, 'warn');
       return result;
     }
-    if (reserveResult.status === 'CLOSED') {
-      const result = { ok: false, reason: 'Este sinal já foi encerrado no ledger; duplicata bloqueada.' };
-      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
-      return result;
-    }
-    if (reserveResult.status === 'OPEN' || reserveResult.status === 'CLOSING') {
-      const recovered = reserveResult.position?.snapshot;
+    if (reserveResult.recovered) {
+      const recoveredRecord = reserveResult.position || null;
+      const recovered = recoveredRecord?.snapshot || recoveredRecord;
       if (recovered && !runtime.openPositions.some((position) => position.id === recovered.id)) {
         runtime.openPositions.unshift(recovered);
         saveAll();
@@ -798,31 +794,26 @@
       telegramEntrySentAt: 0
     };
 
-    let ledgerCommit;
-    try {
-      ledgerCommit = await ledger.commitOpen(reservation.reservationId, pos);
-    } catch (ledgerError) {
-      ledgerCommit = { ok: false, reason: ledgerError?.message || String(ledgerError) };
-    }
-    if (!ledgerCommit?.ok) {
-      await ledger.releaseReservation(reservation.reservationId, ledgerCommit?.reason || 'commit_open_falhou').catch(() => {});
-      const result = { ok: false, reason: 'Confirmação canônica da posição falhou: ' + (ledgerCommit?.reason || 'erro desconhecido') };
+    const ledgerCommit = await root.EncryptosUnifiedPaperEngine.commitOpen(ledger, reservation, pos);
+    if (!ledgerCommit.ok) {
+      const result = { ok: false, reason: 'Confirmação canônica da posição falhou: ' + (ledgerCommit.reason || 'erro desconhecido') };
       recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
       if (options.manual) notifyToast('🛑 ' + result.reason, 'warn');
       return result;
     }
-    runtime.openPositions.unshift(pos);
+    const committedSnapshot = ledgerCommit.position?.snapshot || pos;
+    runtime.openPositions.unshift(committedSnapshot);
     runtime.tradesToday += 1;
     runtime.cooldownMap[symbol] = Date.now();
     livePrices[symbol] = entry;
     saveAll();
-    recordExecutionDecision(rawOrder, 'OPENED', 'posicao_aberta', options, pos.id);
+    recordExecutionDecision(rawOrder, 'OPENED', 'posicao_aberta', options, committedSnapshot.id);
     ensureLiveStreams();
     renderModalBodyIfOpen();
 
-    notifyToast(`🚀 Paper Bot: ${side} ${symbol} (${pos.leverage}x)`, 'ok');
-    root.dispatchEvent(new CustomEvent('eq5:paperbot-opened', { detail: pos }));
-    root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: pos }));
+    notifyToast(`🚀 Paper Bot: ${side} ${symbol} (${committedSnapshot.leverage}x)`, 'ok');
+    root.dispatchEvent(new CustomEvent('eq5:paperbot-opened', { detail: committedSnapshot }));
+    root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: committedSnapshot }));
 
     if (cfg.notifyEntry) {
       const oiTxt = pos.oiTrend !== null ? ` • OI_Trend: <b>${fmtSigned(pos.oiTrend, 2, '')}</b>` : '';
