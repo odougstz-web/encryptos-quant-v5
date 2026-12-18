@@ -1316,6 +1316,7 @@
     if (typeof document === 'undefined') return;
     ['eq-m3-macro-bots-host', 'eq-m4-forca-btc-host', 'eq-m5-curadoria-host'].forEach(function (id) {
       var el = document.getElementById(id);
+      if (id==='eq-m4-forca-btc-host') return;
       if (el) el.style.display = (state.unifiedCleanMode && !el.getAttribute('data-se-manual-peek')) ? 'none' : '';
     });
   }
@@ -1323,6 +1324,10 @@
   function peekSubModuleHost(hostId, openFn) {
     if (typeof document === 'undefined') return;
     var el = document.getElementById(hostId); if (!el) return;
+    if (hostId==='eq-m4-forca-btc-host' && !el.hidden && el.style.display!=='none') {
+      root.EncryptosForcaBtcLenses?.collapse?.();
+      return;
+    }
     if (el.style.display !== 'none' && el.getAttribute('data-se-manual-peek') === '1') {
       el.removeAttribute('data-se-manual-peek');
       if (state.unifiedCleanMode) el.style.display = 'none';

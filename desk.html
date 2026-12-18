@@ -22,6 +22,7 @@
 <script src="./js/strategy/surf-exit.js?v=5.0.1"></script>
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
+<script src="./js/core/paper-account-ledger.js?v=5.4"></script>
 <script src="./js/core/desk-cloud-client.js?v=5.2.0"></script>
 <script src="./js/core/engine-control-config.js?v=5.2.0"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
@@ -29,7 +30,7 @@
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/phases-f1-f6.js?v=1.0.0"></script>
 <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
-<script src="./js/ui/forca-btc-lenses.js?v=5.3"></script>
+<script src="./js/ui/forca-btc-lenses.js?v=5.4"></script>
 <script src="./js/ui/desk-ranking.js?v=5.3"></script>
 <script src="./js/ui/curadoria-c1c3.js?v=1.0.0"></script>
 <style>
@@ -506,7 +507,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 @media(max-width:650px){.cfg-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.cfg-nav .cfg-tab{min-width:0;padding:6px 2px;min-height:38px}}
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
-<link rel="stylesheet" href="./css/desk-layout.css?v=3">
+<link rel="stylesheet" href="./css/desk-layout.css?v=4">
 </head>
 <body class="mode-cockpit eq-premium">
 <div id="topToast" class="top-toast mono">
@@ -538,9 +539,6 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         <div class="ctrl-r mono">
           <button id="btnBotTgToggle" type="button" class="chip grn" title="Alterna o estado do roteador de alertas do Telegram via Firebase">Paper · Consultando</button>
           <button id="btnAutoRadar" type="button" class="chip grn">🔄 Giro Alts: ON</button>
-          <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
-          <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
-          <button id="btnModeSim" type="button" class="chip">NUVEM</button>
           <button id="btnCfg" type="button" class="chip on">Configurar Desk</button>
         </div>
       </div>
@@ -556,9 +554,24 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   <details id="configSyncPanel" class="config-sync-panel" aria-label="Revisão e confirmação da configuração por motor">
     <summary class="config-sync-heading">
-      <strong>CONFIGURAÇÃO · REVISÃO E RECIBOS</strong>
-      <small>Confirmação de leitura e aplicação; não altera critérios de entrada</small>
+      <strong>Conexões e configurações</strong>
+      <small id="workerLine">Consultando worker…</small>
     </summary>
+    <div id="serviceHealth" class="health-grid"></div>
+    <div class="desk-options">
+        <select id="lensSel" class="lens-sel mono" title="Lente de Caça de Altcoins na Raiz (Sem BTC/ETH e Sem Esticadas)">
+          <option value="rank">Top 3 · Radar</option>
+          <option value="raiz_auto">🎯 Lente: Raiz &amp; Mola</option>
+          <option value="ltbs">📐 Lente: Virada LTB</option>
+          <option value="incubadora">🧪 Lente: Incubadora (Sessions)</option>
+          <option value="reload_ema">〰 Lente: Reload EMA 29/46</option>
+          <option value="acordando">⏰ Lente: Acordando (Viraram)</option>
+          <option value="c2_c3">🗂️ Lente: Curadoria C2/C3</option>
+        </select>
+          <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
+          <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
+          <button id="btnModeSim" type="button" class="chip">NUVEM</button>
+    </div>
     <div class="config-sync-grid">
       <article class="config-sync-card" data-config-sync="desk" data-tone="neutral">
         <div class="config-sync-top"><span class="config-sync-name">DESK → FIREBASE</span><strong class="config-sync-state" data-config-state>AGUARDANDO</strong></div>
@@ -592,8 +605,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   </section>
 
   <section class="panel rank-panel" aria-label="Rankings do Radar">
-    <div class="rank-head"><strong>Top 3 · Radar</strong><button class="chip" id="copyRanking">Copiar análise e vetos</button></div>
-    <div id="deskLenses"></div>
+    <div class="rank-head"><button type="button" id="rankToggle" aria-controls="deskLenses" aria-expanded="false">Top 3 · Radar</button><button class="chip" id="copyRanking">Copiar análise e vetos</button></div>
+    <div id="deskLenses" hidden></div>
     <div id="tkStrip" class="tk-strip mono"></div>
     <div id="rankReason" aria-live="polite"></div>
     <textarea id="rankText" readonly hidden aria-label="Copiar relatório manualmente"></textarea>
@@ -605,15 +618,6 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         <span style="color:var(--grn);">●</span>
         <strong id="chSym" style="font-size:11.5px;font-weight:900;color:#fff;">SOL-PERP</strong>
         <a hidden id="fullChart" class="chip" href="./chart.html">Abrir gráfico ↗</a>
-        <select id="lensSel" class="lens-sel mono" title="Lente de Caça de Altcoins na Raiz (Sem BTC/ETH e Sem Esticadas)">
-          <option value="rank">Top 3 · Radar</option>
-          <option value="raiz_auto">🎯 Lente: Raiz &amp; Mola</option>
-          <option value="ltbs">📐 Lente: Virada LTB</option>
-          <option value="incubadora">🧪 Lente: Incubadora (Sessions)</option>
-          <option value="reload_ema">〰 Lente: Reload EMA 29/46</option>
-          <option value="acordando">⏰ Lente: Acordando (Viraram)</option>
-          <option value="c2_c3">🗂️ Lente: Curadoria C2/C3</option>
-        </select>
         <span id="chOhlc" style="color:var(--tx2);font-size:8px;">C --</span>
       </div>
       <div style="display:flex;align-items:center;gap:3.5px;">
@@ -972,7 +976,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   async function fbGet(node){return (await cloudClient.read(node)).data;}
   function setCloudUiState(state){
     var el=$id('cloudConn');if(!el)return;
-    var labels={connecting:'CLOUD · CONECTANDO',online:'CLOUD · ONLINE',degraded:'CLOUD · PARCIAL',stale:'CLOUD · DADOS ANTIGOS',error:'CLOUD · ERRO'};
+    var labels={connecting:'CLOUD · CONECTANDO',online:'FIREBASE · ONLINE',degraded:'CLOUD · PARCIAL',stale:'CLOUD · DADOS ANTIGOS',error:'CLOUD · ERRO'};
     el.className='conn-pill '+state;
     el.innerHTML='<i></i> '+(labels[state]||'CLOUD · INDEFINIDO');
   }
@@ -1010,6 +1014,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   let groups=[],selectedGroup=lsG('deskRank','forca_btc'),loadId=0;
   function activeGroup(){return groups.find(g=>g.id===selectedGroup)||groups[0];}
+  function toggleRanks(open){
+    $id('deskLenses').hidden=!open;
+    $id('rankToggle').setAttribute('aria-expanded',String(open));
+  }
+  $id('rankToggle').onclick=()=>toggleRanks($id('deskLenses').hidden);
   function refreshRank(batch){
     groups=DeskRanking.groups(batch,S.radar);
     const host=$id('deskLenses');
@@ -1019,12 +1028,12 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         btn=document.createElement('button');
         btn.type='button';btn.dataset.rank=g.id;
         btn.onclick=function(){
-          selectedGroup=g.id;lsS('deskRank',selectedGroup);
+          toggleRanks(false);selectedGroup=g.id;lsS('deskRank',selectedGroup);
           $id('lensSel').value='rank';$id('lensSel').onchange();
         };
         host.appendChild(btn);
       }
-      btn.textContent=g.icon+' '+g.label+' '+g.rows.length;
+      btn.textContent=g.icon+' '+g.label+' '+(g.id==='paper'&&!confirmedBook()?'—':g.rows.length);
     }
   }
 
@@ -1108,7 +1117,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     else if(/^1000[A-Z0-9]+USDT$/.test(cl))urls.push({u:'https://data-api.binance.vision/api/v3/klines?symbol='+cl.slice(4)+'&interval='+tf+'&limit='+l,m:1000});
     for(var i=0;i<urls.length;i++){
       try{
-        var r=await fetch(urls[i].u); if(!r.ok)continue;
+        var r=await fetch(urls[i].u,{signal:AbortSignal.timeout(6000)}); if(!r.ok)continue;
         var a=await r.json();
         if(Array.isArray(a)&&a.length>=24){
           var mu=urls[i].m, rows=sortAsc(a.map(function(k){
@@ -1410,6 +1419,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   async function openCoin(sym,tf,fit,fromAuto){
     const current=++loadId;
+    setMarketWsState('connecting');
     if(S.sym!==nSym(sym)) $id('agNodes').replaceChildren();
     S.sym=nSym(sym); S.tf=tf||S.tf; S.locAudit=null; S.candles=[];
     $id('fullChart').hidden=false;
@@ -1435,7 +1445,12 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       getKlines('BTCUSDT',S.tf,160)
     ]);
     if(current!==loadId)return;
-    if(!res[0]?.length){setMarketWsState('error');$id('chOhlc').textContent='Sem candles';return;}
+    if(!res[0]?.length){
+      setMarketWsState('error');
+      $id('chOhlc').textContent='Sem candles · nova tentativa em 30 s';
+      setTimeout(()=>{if(current===loadId&&!document.hidden)openCoin(S.sym,S.tf,false,false);},30000);
+      return;
+    }
     $id('tvMount').style.visibility='';
     $id('ltbCanvas').style.visibility='';
     S.candles=res[0];
@@ -1491,6 +1506,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   function renderTickers(){
     const group=activeGroup();
+    $id('rankToggle').textContent='Top 3 · '+(S.lens==='rank'?group?.label||'Radar':'Filtro local');
     const strip=$id('tkStrip');
     strip.replaceChildren();
     $id('deskLenses').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(S.lens==='rank'&&b.dataset.rank===group?.id)));
@@ -1510,7 +1526,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       strip.appendChild(b);
     });
     const selected=S.queue.find(q=>q.symbol===S.sym);
-    $id('rankReason').textContent=!S.queue.length?'Sem candidatas neste grupo ou dados indisponíveis.':
+    $id('rankReason').textContent=S.lens==='rank'&&group?.id==='paper'&&!confirmedBook()?'Resumo de posições indisponível nesta atualização.':!S.queue.length?'Sem candidatas neste grupo ou dados indisponíveis.':
       selected?selected.symbol+' · '+(selected.decision?.vetoReason||'Sem parecer do worker neste ciclo'):'Escolha uma moeda para ver o parecer.';
   }
 
@@ -1522,7 +1538,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   };
 
   function workerStatus(){
-    return window.EncryptosEngineControl.paperStatus(S.botStateUnconfirmed ? null : S.cfg,S.radar);
+    const status=window.EncryptosEngineControl.paperStatus(S.botStateUnconfirmed ? null : S.cfg,S.radar);
+    if(isLegacyWorker())return {...status,confirmed:false,active:false,label:'Worker anterior'};
+    return status;
   }
 
   function renderBotTogglePill(){
@@ -1550,6 +1568,51 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     }
   }
 
+  function fresh(ts){
+    const age=Date.now()-Number(ts);
+    return age>=0 && age<=120000;
+  }
+  function isLegacyWorker(){
+    return fresh(S.radar?.ts) && S.radar?.version==='5.1.0' && !S.radar?.paperLedger?.summary;
+  }
+
+  // A pre-5.2 worker has no summary. Read only the small account and migration nodes.
+  async function legacyAccount(){
+    const ledger=S.radar?.paperLedger;
+    if(!isLegacyWorker()||!ledger?.ready)return null;
+    const cfg=getFbCfg(),dbUrl=cfg.dbUrl||cfg.url||FB_DEF;
+    const client=window.EncryptosPaperAccountLedger.createFirebaseLedger({dbUrl});
+    if(client.getDatabaseKey()!==ledger.reconciliation?.databaseKey)return null;
+    const [account,migrations]=await Promise.all(['account','migrations'].map(k=>fbGetStatus('paper_execution_ledger/'+k)));
+    if(!migrations.data?.browser_v1?.completedAt||!migrations.data?.cloud_v1?.completedAt||
+       !Number.isFinite(account.data?.equityUsd))return null;
+    return account.data;
+  }
+
+  function renderHealth(){
+    const radar=S.radar,old=isLegacyWorker(),live=fresh(radar?.ts);
+    const age=ts=>{
+      if(!Number(ts))return 'sem dados';
+      const seconds=Math.round((Date.now()-ts)/1000);
+      if(seconds<0)return 'conferir relógio';
+      return seconds>=3600?Math.floor(seconds/3600)+' h '+Math.floor(seconds%3600/60)+' min':seconds>=60?Math.floor(seconds/60)+' min':seconds+' s';
+    };
+    const line=$id('workerLine');
+    const stateFresh=fresh(S.botSt?.updatedAt);
+    line.textContent=!live?'Worker sem atualização':('Worker '+(radar.version||'sem versão')+' · '+age(radar.ts)+(old?' · versão anterior':'')+(stateFresh?'':' · gravação atrasada'));
+    line.dataset.warn=String(!live||old||!stateFresh);
+    const checks=[
+      ['Coletor',age(S.collectorHeartbeat?.ts),fresh(S.collectorHeartbeat?.ts)],
+      ['Worker',live?'Ciclo '+(radar.cycle??'—'):'Sem sinal recente',live],
+      ['Estado Telegram',age(S.botSt?.updatedAt),stateFresh],
+      ['Ledger',confirmedBook()?'Resumo recebido':S.legacyAccount&&old?'Saldo direto':old?'Sem resumo nesta versão':'Indisponível',!!confirmedBook()]
+    ];
+    $id('serviceHealth').replaceChildren(...checks.map(([name,value,ok])=>{
+      const item=document.createElement('div'),detail=document.createElement('strong');
+      item.textContent=name;detail.textContent=value;detail.dataset.warn=String(!ok);item.appendChild(detail);return item;
+    }));
+  }
+
   function confirmedBook(){
     const age=Date.now()-Number(S.radar?.ts);
     const ledger=S.radar?.paperLedger;
@@ -1565,9 +1628,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     else{
       const book=confirmedBook();
       const usd=value=>Number.isFinite(value)?fUsd(value):'—';
-      const net=book?.realizedNetUsd;
-      $id('bigBal').textContent=usd(book?.equityUsd);
-      $id('wlHdrTxt').textContent=book?'Ledger #'+book.revision:'Ledger sem confirmação';
+      const direct=isLegacyWorker()?S.legacyAccount:null;
+      const net=book?.realizedNetUsd??direct?.realizedNetUsd;
+      $id('bigBal').textContent=usd(book?.equityUsd??direct?.equityUsd);
+      $id('wlHdrTxt').textContent=book?'Ledger #'+book.revision:direct?'Ledger · leitura direta':'Ledger sem confirmação';
       $id('multTxt').textContent='Margem '+usd(book?.marginUsd);
       $id('gainPill').textContent='Exposição '+usd(book?.notionalUsd);
       $id('gainPill').className='gpill';
@@ -1576,11 +1640,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       $id('statPnl').className='stat-value '+(net<0?'negative':net>0?'positive':'');
       $id('statWin').textContent=usd(book?.marginUsd);
       $id('statOpen').textContent=book?.openCount??'—';
-      $id('statLev').textContent=book && S.radar.activeConfig?.leverageCap?S.radar.activeConfig.leverageCap+'x':'—';
+      $id('statLev').textContent=fresh(S.radar?.ts) && S.radar.activeConfig?.leverageCap?S.radar.activeConfig.leverageCap+'x':'—';
       $id('statRadar').textContent=S.radar?.scannedQueue?.length??'—';
       $id('statRegime').textContent=S.radar?.btcRegime?.label||'—';
       $id('strkPill').textContent=workerStatus().label;
-      $id('eqMult').textContent=usd(book?.equityUsd);
+      $id('eqMult').textContent=usd(book?.equityUsd??direct?.equityUsd);
       $id('eqDiff').textContent=usd(net);
       $id('eqWr').textContent=usd(book?.notionalUsd);
       $id('eqTrd').textContent=S.radar?.version?'Worker '+S.radar.version:'—';
@@ -1593,7 +1657,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         line.textContent=[row.symbol,row.side,row.source,'Entrada '+(row.entry??'—'),'Stop '+(row.stop??'—')].join(' · ');
         list.appendChild(line);
       }
-      if(!list.childElementCount) list.textContent=book?'Sem posições abertas':'Aguardando o Ledger do worker';
+      if(!list.childElementCount) list.textContent=book?'Sem posições abertas':isLegacyWorker()?'A versão anterior não publica as posições.':'Aguardando o Ledger do worker';
       return;
     }
     $id('eqCanvas').hidden=false;
@@ -1668,7 +1732,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function updateReason(){
     var a=S.locAudit, rg=S.btcRegimeObj?.label||S.radar?.btcRegime?.label||'Normal';
     var e46Txt=S.plan4h?('EMA46 4H $'+fPx(S.plan4h.ema46)+(S.plan4h.hasHigherLow?' (HL✓)':'')):'';
-    var m=hm()+' · BOT TG: '+(isBotPaused(S.cfg)?'PAUSED':'TRUE')+' · BTC MESTRE: '+rg+'   •   ALT: '+S.sym+' ('+S.tf.toUpperCase()+') · '+
+    var m=hm()+' · Paper · '+workerStatus().label+' · BTC MESTRE: '+rg+'   •   ALT: '+S.sym+' ('+S.tf.toUpperCase()+') · '+
       (a?.phase||'F2')+' · ΔEMA29 '+(a?.distEma29||0)+'% · '+e46Txt+'   •   VEREDITO: '+(a?.vetoReason||'--')+'   •   ';
     $id('reasTrk').textContent=m+m;
   }
@@ -1695,6 +1759,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     try{
       var ws=new WebSocket('wss://fstream.binance.com/stream?streams='+sl+'@kline_'+tf+'/'+sl+'@depth10@500ms');
       S.wsM=ws;
+      const handshake=setTimeout(()=>{if(S.wsM===ws && ws.readyState===0)ws.close();},9000);
+      ws.addEventListener('open',()=>clearTimeout(handshake),{once:true});
+      ws.addEventListener('close',()=>clearTimeout(handshake),{once:true});
       ws.onopen=function(){if(S.wsM!==ws)return;S.wsRetryDelay=2500;S.marketOpenedAt=Date.now();S.marketLastAt=0;setMarketWsState('online');};
       ws.onerror=function(){if(S.wsM===ws)setMarketWsState('error');};
       ws.onclose=function(){
@@ -1706,6 +1773,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       };
       ws.onmessage=function(ev){
         try{
+          if(S.wsM!==ws)return;
           var d=JSON.parse(ev.data)?.data;if(!d)return;
           S.marketLastAt=Date.now();
           var marketPill=$id('marketConn');if(marketPill&&marketPill.classList.contains('stale'))setMarketWsState('online');
@@ -2098,6 +2166,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var marketTs=S.marketLastAt||S.marketOpenedAt;
     if(market&&S.wsM&&S.wsM.readyState===1&&marketTs>0&&now-marketTs>30000){
       if(!market.classList.contains('stale'))setMarketWsState('stale');
+      if(!document.hidden)S.wsM.close();
     }else if(market&&market.classList.contains('stale')&&S.wsM&&S.wsM.readyState===1){
       setMarketWsState('online');
     }
@@ -2199,11 +2268,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   async function syncCloud(firstBoot){
     if(S.syncing)return;
     S.syncing=true;
-    setCloudUiState('connecting');
+    if(!S.cloudLastSyncAt)setCloudUiState('connecting');
     try{
       var prevH=Array.isArray(S.botSt?.history)?S.botSt.history.length:0;
       var pulls=await Promise.all(['desk_live_radar','telegram_cloud_config','telegram_cloud_state','standardized_latest','collector_heartbeat','engine_config_sync_status'].map(fbGetStatus));
-      var okCount=pulls.slice(0,4).filter(function(x){return x.ok;}).length;
+      var okCount=pulls.slice(0,4).filter(function(x){return x.ok&&x.data;}).length;
       if(okCount===4)S.cloudLastSyncAt=Date.now();
       setCloudUiState(okCount===4?'online':(okCount===0?'error':'degraded'));
       var r=pulls.map(function(x){return x.data;});
@@ -2217,7 +2286,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         if(window.EncryptosEngineControl){window.EncryptosEngineControl.applyRemote(r[1]);S.cfg.engineControl=window.EncryptosEngineControl.getConfig();}
         if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
       }
-      if(r[2]&&typeof r[2]==='object')S.botSt=r[2];
+      S.botSt=r[2]||null;
+      S.legacyAccount=await legacyAccount().catch(()=>null);
+      renderHealth();
       if(r[3])S.std=unpackBatch(r[3]);
 
       await refreshBtcMasterFilter();
@@ -2230,7 +2301,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
       S.lastRankBatch=r[3]; refreshRank(r[3]);
       S.queue=buildAltSurfQueue();
-      if(S.queue.length&&(firstBoot||S.autoRadar&&!S.queue.some(x=>x.symbol===S.sym))){
+      if(S.queue.length&&(!loadId||firstBoot||S.autoRadar&&!S.queue.some(x=>x.symbol===S.sym))){
         openCoin(S.queue[0].symbol,S.queue[0].decision?.tf||S.cfg.engineTf||S.tf,true,false);
       }
       renderBotTogglePill();renderEquity();renderTickers();renderNode();renderOpenPositions();updateReason();renderConfigSyncStatus();
@@ -2364,6 +2435,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
     refreshFreshness();
+    if(sc%5===0)renderHealth();
     if(!S.demo && S.radar && Date.now()-S.radar.ts>120000 && !S.expired){S.expired=true;renderBotTogglePill();renderEquity();renderOpenPositions();refreshRank(S.lastRankBatch);S.queue=buildAltSurfQueue();renderTickers();}
     if(!document.hidden&&S.autoRadar&&S.queue.length>1){
       if(--S.rSec<=0){
@@ -2378,6 +2450,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     }
   },1000);
   setInterval(function(){if(!document.hidden)syncCloud(false);},14000);
+  document.addEventListener('visibilitychange',function(){
+    if(document.hidden)return;
+    syncCloud(false);
+    if(loadId && (!S.wsM || S.wsM.readyState>=2))openCoin(S.sym,S.tf,false,false);
+  });
 
   /* Boot: inicia direto em Altcoin (C3 ou SOLUSDT), NUNCA em BTC/ETH! */
   loadPrefs(); S.lens='rank';refreshRank(null); applyMode(); renderRunMode(); renderBotTogglePill(); startLiqWs(); renderNode();

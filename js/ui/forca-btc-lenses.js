@@ -163,7 +163,7 @@
    * 3. EXTRAÇÃO UNIFICADA (50 DETALHADAS + MATRIX500) & DETECTOR "VIRARAM"
    * ========================================================================= */
   var state = {
-    open: true,
+    open: false,
     lens: 'forca_btc',
     scope: 'all', // 'all' | 'universe' | 'flipped'
     sortBy: 'expBtc5',
@@ -181,7 +181,7 @@
   function loadPrefs() {
     var p = safeLsGet(LS_PREFS_KEY, null);
     if (p && typeof p === 'object') {
-      if (typeof p.open === 'boolean') state.open = p.open;
+
       if (p.lens) state.lens = String(p.lens);
       if (typeof p.sortDesc === 'boolean') state.sortDesc = p.sortDesc;
       if (p.sortBy) state.sortBy = String(p.sortBy);
@@ -193,7 +193,7 @@
   }
 
   function savePrefs() {
-    safeLsSet(LS_PREFS_KEY, { open: state.open, lens: state.lens, sortBy: state.sortBy, sortDesc: state.sortDesc });
+    safeLsSet(LS_PREFS_KEY, { lens: state.lens, sortBy: state.sortBy, sortDesc: state.sortDesc });
   }
 
   function saveWatchlist() {
@@ -631,7 +631,13 @@
     if (!host) return;
 
     var tBtn = document.getElementById('eq-btn-toggle-m4-lenses');
-    if (tBtn) tBtn.classList.toggle('is-on', state.open);
+    host.hidden = !state.open;
+    if (tBtn) {
+      tBtn.classList.toggle('is-on', state.open);
+      tBtn.setAttribute('aria-expanded', String(state.open));
+      tBtn.setAttribute('aria-controls',host.id);
+    }
+    if (!state.open) host.removeAttribute('data-se-manual-peek');
 
     if (!state.open) {
       host.style.display = 'none';
@@ -845,6 +851,10 @@
     filterByLens: filterByLens,
     sortItems: sortItems,
     scanTopLtbsIfAvailable: scanTopLtbsIfAvailable,
+    collapse: function () {
+      state.open = false;
+      renderHostDom();
+    },
     openLens: function (lensId) {
       state.open = true;
       if (lensId) state.lens = lensId;
