@@ -1586,7 +1586,7 @@
       }
     });
     root.addEventListener('eq2:auto-signal', async (ev) => {
-      if (!cfg.autoFromLoop || root.EncryptosBacktestTelegramPaper?.getCloudSyncStatus?.()?.unifiedPaper) return;
+      if (!cfg.autoFromLoop) return;
       const d = ev?.detail || {};
       const sig = d.signal || d.hit || d;
       const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
