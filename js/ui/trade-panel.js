@@ -120,8 +120,10 @@ window.executePaperTrade = async function () {
       let reservation;
       try {
         const canonicalState = await ledger.read();
-        if (!canonicalState.migrations?.browser_v1 || !canonicalState.migrations?.cloud_v1) {
-          throw new Error('Migração inicial dos livros Paper ainda não foi concluída pelo painel.');
+        if (!(Number(canonicalState.account?.equityUsd) > 0) ||
+            !canonicalState.migrations?.browser_v1 ||
+            !canonicalState.migrations?.cloud_v1) {
+          throw new Error('Conta Paper canônica ainda não foi inicializada ou migrada pelo painel.');
         }
         const config = root.EncryptosEngineControl && typeof root.EncryptosEngineControl.getConfig === 'function'
           ? root.EncryptosEngineControl.getConfig() : {};
