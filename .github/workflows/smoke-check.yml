@@ -550,6 +550,9 @@ jobs:
       - name: Testar regras de recuperação 24/7
         run: node --test tests/cloud-24x7-watchdog.test.cjs tests/collector-interval.test.cjs tests/chart-ui-contract.test.cjs tests/chart-market-engine.test.cjs
 
+      - name: Garantir que Telegram ausente não interrompa o motor Paper Cloud
+        run: node --test tests/cloud-engine-telegram-independence.test.cjs
+
       - name: Validar ledgers Paper Bot e entrega Telegram
         run: node --test tests/paperbot-ledger-contract.test.cjs tests/engine-operational-sync.test.cjs
 
