@@ -3543,7 +3543,7 @@ async function runCloudAlertCycle() {
     if (!capBlockReason && !paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
     if (!capBlockReason) {
       try {
-        const reserveResult = await getPaperLedger().reserveOpen({
+        const reserveResult = await UnifiedPaperEngine.reserveOpen(getPaperLedger(), {
           idempotencyKey: 'CLOUD:' + signalId,
           symbol: sym,
           side: sig.side,
@@ -3564,10 +3564,9 @@ async function runCloudAlertCycle() {
         });
         if (!reserveResult.ok) {
           capBlockReason = reserveResult.reason || 'reserva_paper_recusada';
-        } else if (reserveResult.status === 'CLOSED') {
-          capBlockReason = 'sinal_idempotente_ja_encerrado';
-        } else if (reserveResult.status === 'OPEN' || reserveResult.status === 'CLOSING') {
-          const recovered = reserveResult.position?.snapshot;
+        } else if (reserveResult.recovered) {
+          const recoveredRecord = reserveResult.position || null;
+          const recovered = recoveredRecord?.snapshot || recoveredRecord;
           if (recovered && !tgState.watching[sym]) tgState.watching[sym] = recovered;
           updateSignalCandidate(tgState, signalId, { verdict: 'RECOVERED', reason: 'posição_recuperada_do_ledger' });
           shadowInput.canonicalExecutionGate.verdict = 'OPENED';
@@ -3676,16 +3675,15 @@ async function runCloudAlertCycle() {
       telegramEntrySentAt: 0,
       telegramMessageId: null
     };
-    const ledgerCommit = await getPaperLedger().commitOpen(ledgerReservation.reservationId, cloudPosition);
+    const ledgerCommit = await UnifiedPaperEngine.commitOpen(getPaperLedger(), ledgerReservation, cloudPosition);
     if (!ledgerCommit.ok) {
-      await getPaperLedger().releaseReservation(ledgerReservation.reservationId, ledgerCommit.reason || 'commit_open_falhou').catch(() => {});
       shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
       shadowInput.canonicalExecutionGate.reason = ledgerCommit.reason || 'commit_open_falhou';
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: shadowInput.canonicalExecutionGate.reason });
       continue;
     }
-    tgState.watching[sym] = cloudPosition;
+    tgState.watching[sym] = ledgerCommit.position?.snapshot || cloudPosition;
     paperDay(tgState).count++;
     shadowInput.canonicalExecutionGate.verdict = 'APPROVED';
     shadowInput.canonicalExecutionGate.reason = 'reserva_atomica_confirmada';
