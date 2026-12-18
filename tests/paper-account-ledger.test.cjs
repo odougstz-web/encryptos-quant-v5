@@ -170,6 +170,31 @@ test('Firebase ledger fails closed when conditional transaction metadata is abse
   );
 });
 
+
+test('legacy reconciliation updates remaining quantity, fraction and margin after partials', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  const initial = {
+    id: 'TERM-PARTIAL-1', symbol: 'SOLUSDT', side: 'LONG', source: 'PAPER_TERMINAL',
+    entry: 100, stop: 95, initialQty: 4, remQty: 4, marginUsd: 100, notionalInitial: 400,
+    leverage: 4, remWeight: 1, partials: []
+  };
+  await ledger.importLegacyOpenPositions([initial], 'PARTIAL_BEFORE');
+  const afterPartial = Object.assign({}, initial, {
+    remQty: 2, marginUsd: 50, remWeight: 0.5,
+    partials: [{ step: 'LIQ1', qty: 2, price: 105 }]
+  });
+  const updated = await ledger.importLegacyOpenPositions([afterPartial], 'PARTIAL_AFTER');
+  assert.equal(updated.updated, 1);
+  const state = await ledger.read();
+  const row = state.positions['TERM-PARTIAL-1'];
+  assert.equal(row.qty, 4);
+  assert.equal(row.remainingQty, 2);
+  assert.equal(row.remainingFraction, 0.5);
+  assert.equal(row.marginUsd, 50);
+  assert.equal(row.snapshot.partials.length, 1);
+});
+
 test('reconciliation reports browser-only and cloud-only positions without fabricating closures', () => {
   const state = ledgerApi.normalizeState({
     positions: {
