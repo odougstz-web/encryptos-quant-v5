@@ -200,7 +200,8 @@
       const equity = Number.isFinite(canonicalEquity) && canonicalEquity > 0 ? canonicalEquity : legacyEquity;
       const localEquityUsd = equity;
       const dailyPnl = canonicalDaily ? finitePaper([canonicalDaily.netUsd], 0) : legacyDailyPnl;
-      const dailyStartEquity = Math.max(1, equity - dailyPnl);
+      const dailyStartEquity = Math.max(1, canonicalDaily && Number(canonicalDaily.startingEquityUsd) > 0
+        ? Number(canonicalDaily.startingEquityUsd) : equity - dailyPnl);
       const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
       const tradesToday = canonicalDaily
         ? Math.max(0, Math.floor(finitePaper([canonicalDaily.tradesOpened], 0)))
@@ -491,7 +492,7 @@
         dailyPnl: dailyPnl,
         dailyPnlPct: dailyPnlPct,
         dailyStartEquity: dailyStartEquity,
-        localDay: { date: todayKey, netUsd: localDailyPnl, count: tradesToday, maxTrades: maxTradesPerDay,
+        localDay: { date: todayKey, netUsd: dailyPnl, count: tradesToday, maxTrades: maxTradesPerDay,
           maxDailyDdPct: Number(ptgConfig.maxDailyDdPct) || 1.5, pauseUntilTs },
         tradesToday: tradesToday + (currentCloudDay?.count || 0),
         maxOpenPositions: maxOpenPositions,
