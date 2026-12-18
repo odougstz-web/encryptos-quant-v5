@@ -402,3 +402,65 @@ test('legacy book bootstrap runs once, imports open and closed rows, and never r
   assert.equal(state.positions['LEGACY-CLOSED-1'].closeRecord.netUsd, 4.5);
   assert.equal(state.migrations.browser_v1.completedAt > 0, true);
 });
+
+
+test('daily trade caps and drawdown breaker are shared and atomic across executors', async () => {
+  const mock = firebaseMock();
+  let now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const ledger = create(mock, () => now);
+  const policy = {
+    maxOpenPositions: 0, maxOpenLong: 0, maxOpenShort: 0,
+    maxTradesPerDay: 0, maxDailyDdPct: 1.5, maxConsecutiveLosses: 2,
+    pauseMinutes: 60, equityUsd: 1000
+  };
+  const first = await ledger.reserveOpen({
+    idempotencyKey: 'daily-radar-1', symbol: 'BTCUSDT', side: 'LONG',
+    source: 'PAPER_RADAR', marginUsd: 50, notionalUsd: 200, policy
+  });
+  assert.equal(first.ok, true);
+  await ledger.commitOpen(first.reservation.reservationId, Object.assign(position(first.reservation), {
+    marginUsd: 50, notionalInitial: 200
+  }));
+  await ledger.closePosition(first.reservation.positionId, { netUsd: -15, reason: 'STOP' });
+
+  const second = await ledger.reserveOpen({
+    idempotencyKey: 'daily-cloud-2', symbol: 'ETHUSDT', side: 'SHORT',
+    source: 'PAPER_CLOUD', marginUsd: 50, notionalUsd: 200, policy
+  });
+  assert.equal(second.ok, false);
+  assert.match(second.reason, /Disjuntor diário global/);
+  const state = await ledger.read();
+  assert.equal(state.daily.date, '2026-12-17');
+  assert.equal(state.daily.tradesOpened, 1);
+  assert.equal(state.daily.netUsd, -15);
+});
+
+test('consecutive-loss pause is shared after canonical closes', async () => {
+  const mock = firebaseMock();
+  let now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const ledger = create(mock, () => now);
+  const policy = {
+    maxOpenPositions: 0, maxOpenLong: 0, maxOpenShort: 0,
+    maxTradesPerDay: 0, maxDailyDdPct: 0, maxConsecutiveLosses: 2,
+    pauseMinutes: 60, equityUsd: 1000
+  };
+  for (const [symbol, key] of [['BTCUSDT', 'loss-1'], ['ETHUSDT', 'loss-2']]) {
+    const reservation = await ledger.reserveOpen({
+      idempotencyKey: key, symbol, side: 'LONG', source: 'PAPER_RADAR',
+      marginUsd: 50, notionalUsd: 200, policy
+    });
+    assert.equal(reservation.ok, true);
+    await ledger.commitOpen(reservation.reservation.reservationId, Object.assign(position(reservation.reservation), {
+      symbol, marginUsd: 50, notionalInitial: 200
+    }));
+    await ledger.closePosition(reservation.reservation.positionId, { netUsd: -2, reason: 'LOSS' });
+    now += 1000;
+  }
+  const blocked = await ledger.reserveOpen({
+    idempotencyKey: 'after-loss-streak', symbol: 'SOLUSDT', side: 'LONG',
+    source: 'PAPER_TERMINAL', marginUsd: 20, policy
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /Pausa disciplinar global/);
+  assert.ok((await ledger.read()).daily.pauseUntilTs > now);
+});
