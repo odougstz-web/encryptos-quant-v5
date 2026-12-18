@@ -457,12 +457,42 @@
         !ready ? 'Migração pendente' : 'Ativo' };
   }
 
+  function coverageReason(reason) {
+    const text = String(reason || '');
+    const known = {
+      ja_em_gestao_paper: 'Já em gestão Paper; sem nova entrada',
+      preco_indisponivel: 'Preço indisponível',
+      nao_e_binance_alpha: 'Fora do filtro Binance Alpha',
+      sem_candles_suficientes: 'Candles insuficientes',
+      nenhuma_origem_enfileirou: 'Nenhuma origem incluiu a moeda neste ciclo',
+      sem_parecer_no_ciclo: 'Sem parecer publicado neste ciclo'
+    };
+    if (Object.prototype.hasOwnProperty.call(known, text)) return known[text];
+    const cap = /^fora_da_fila_de_processamento_(\d+)\(/.exec(text);
+    if (cap) return 'Fora das ' + cap[1] + ' vagas da fila';
+    const universe = /^fora_Paper_Top35_ou_753_trades_min\(rank_(\d+),(\d+)\/m\)$/.exec(text);
+    if (universe) return 'Filtro Top 35 / 753 negócios por minuto (rank ' + universe[1] + ', ' + universe[2] + '/min)';
+    if (text.startsWith('sem_gaveta_E1_E2_E3')) return 'Sem setup E1/E2/E3 na triagem';
+    if (text.startsWith('RADAR_QUARANTINE:')) return text.replace('RADAR_QUARANTINE:', 'Quarentena:');
+    return text || 'Motivo não publicado';
+  }
+
   // Only show the worker's current scan. A qualified signal is not a filled position.
   function workerVerdict(radar, symbol, now = Date.now()) {
     const age = now - Number(radar?.ts);
-    if (!(age >= 0 && age <= 120000) || !Array.isArray(radar?.scannedQueue)) return 'Cloud · sem análise recente';
-    const row = radar.scannedQueue.find(item => item?.symbol === symbol);
-    if (!row) return 'Cloud · fora do último lote analisado';
+    const hasCoverage = radar?.scanCoverage?.schemaVersion === 1;
+    if (!(age >= 0 && age <= 120000) || (!Array.isArray(radar?.scannedQueue) && !hasCoverage)) return 'Cloud · sem análise recente';
+    const row = (Array.isArray(radar.scannedQueue) ? radar.scannedQueue : []).find(item => item?.symbol === symbol);
+    if (!row) {
+      if (!hasCoverage) return 'Cloud · fora do último lote analisado';
+      const trace = radar.scanCoverage.bySymbol?.[symbol];
+      if (!trace) return 'Cloud · fora do snapshot deste ciclo';
+      const prefix = ['Cloud', trace.tf, trace.side].filter(Boolean).join(' · ');
+      const detail = coverageReason(trace.reason);
+      if (trace.status === 'NOT_QUEUED') return prefix + ' · Não entrou na fila · ' + detail;
+      if (trace.status === 'SKIPPED') return prefix + ' · Pulada · ' + detail;
+      return prefix + ' · Enfileirada · ' + detail;
+    }
     const prefix = ['Cloud', row.tf, row.side].filter(Boolean).join(' · ');
     const reason = String(row.vetoReason || '').trim();
     const median = /^trades_abaixo_mediana20\(([0-9.]+)x\)/.exec(reason);

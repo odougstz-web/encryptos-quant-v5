@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.1';
+const VERSION = '5.4.2';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -881,21 +881,33 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
   );
   const pool = [];
   const skippedDiagnostics = [];
+  const coverageDiagnostics = [];
+  function noteSkip(row, includeInLog = true) {
+    coverageDiagnostics.push(row);
+    if (includeInLog) skippedDiagnostics.push(row);
+  }
   const nowSec = Math.floor(Date.now() / 1000);
 
   for (const [sym, c] of Object.entries(stdCoins)) {
-    if (!sym.endsWith('USDT') || NO_SURF_SYMBOLS.has(sym) || watchingMap?.[sym]) continue;
+    if (!sym.endsWith('USDT') || NO_SURF_SYMBOLS.has(sym)) continue;
+    if (watchingMap?.[sym]) {
+      noteSkip({ symbol: sym, stage: 'SHORTLIST', reason: 'ja_em_gestao_paper' }, false);
+      continue;
+    }
     const px = numScalar(c?.price, 0) || 0;
-    if (px <= 0) continue;
+    if (px <= 0) {
+      noteSkip({ symbol: sym, stage: 'SHORTLIST', reason: 'preco_indisponivel' }, false);
+      continue;
+    }
 
     const oiUsd = numScalar(c?.['oi:5m'] ?? c?.oi, 0) || 0;
     const sharedContext = SharedE123Decision.normalizeCoinContext(c, stdCoins.BTCUSDT || {});
     const hasNullExp = sharedContext.hasNullExp;
     const alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, c, hasNullExp);
     if (cfg.onlyBinanceAlpha && !alphaInfo.isAlpha) {
-      if ((c.__panelRank || 99) <= 12) skippedDiagnostics.push({
+      noteSkip({
         symbol: sym, stage: 'SHORTLIST', verdict: 'SKIPPED', reason: 'nao_e_binance_alpha'
-      });
+      }, (c.__panelRank || 99) <= 12);
       continue;
     }
 
@@ -903,7 +915,7 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     const panelRank = Number(c.__panelRank || 99);
     // Same Paper/Super Panel universe gate: native eAssets Top 35 and at least 753 trades/minute.
     if (panelRank > 35 || hft.trMin1 < 753) {
-      skippedDiagnostics.push({
+      noteSkip({
         symbol: sym, stage: 'PAPER_UNIVERSE_GATE', verdict: 'SKIPPED',
         reason: `fora_Paper_Top35_ou_753_trades_min(rank_${panelRank},${hft.trMin1}/m)`
       });
@@ -918,10 +930,10 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     // Preserve the Paper/Super Panel's dead-book, distribution and climax exclusions.
     if ((hft.trMin1 > 0 && hft.trMin1 < 180) ||
       (hft.trMin1 < 450 && (hft.tpsRatio < 1.35 || oiTr4h < -2.0))) {
-      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+      noteSkip({
         symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
         reason: `livro_frio(${hft.trMin1}/m · ${hft.tpsRatio}x · OI4h ${oiTr4h})`
-      });
+      }, (c.__panelRank || 99) <= 15);
       continue;
     }
 
@@ -955,11 +967,11 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
       const climaxTrap = (directionalRsi >= 78 && directionalRsi15 >= 76) ||
         (directionalOi > 0 && (decision.side === 'LONG' ? funding >= 0.00045 : funding <= -0.00045));
       if (distributionTrap || fallingKnife || climaxTrap) {
-        if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
-          symbol: sym, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
+        noteSkip({
+          symbol: sym, side: decision.side, stage: 'PAPER_FUNNEL', verdict: 'SKIPPED',
           reason: distributionTrap ? 'armadilha_distribuicao_' + decision.side :
             fallingKnife ? 'macro_falling_knife_' + decision.side : 'climax_rsi_funding_' + decision.side
-        });
+        }, (c.__panelRank || 99) <= 15);
         return false;
       }
       return true;
@@ -974,18 +986,18 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
     });
     const chosen = options[0];
     if (!chosen) {
-      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+      noteSkip({
         symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED',
         reason: `sem_gaveta_E1_E2_E3(LSR_${lsr5.toFixed(2)}_OI_${oiEff.toFixed(2)}_EB_${eb5.toFixed(1)})`
-      });
+      }, (c.__panelRank || 99) <= 15);
       continue;
     }
     const chosenRsi = chosen.side === 'SHORT' ? 100 - rsi5 : rsi5;
     const chosenChange = chosen.side === 'SHORT' ? -chg1d : chg1d;
     if (!chosen.hasSolidCause && chosen.bucket === 'E1_WAVE_START' && (chosenRsi > 71 || chosenChange >= 28)) {
-      if ((c.__panelRank || 99) <= 15) skippedDiagnostics.push({
+      noteSkip({
         symbol: sym, stage: 'PAPER_GAVETAS', verdict: 'SKIPPED', reason: 'E1_sem_causa_solida_com_exaustao'
-      });
+      }, (c.__panelRank || 99) <= 15);
       continue;
     }
 
@@ -1032,18 +1044,19 @@ function selectBidirectionalShortlistWithDiagnostics(stdCoins, top3Now, watching
   pool.sort((a, b) => b.rank - a.rank);
   const candidateCap = Math.max(4, Number(cfg.engineMaxCandidates) || 14);
   const chosenCandidates = pool.slice(0, candidateCap);
-  for (const cut of pool.slice(candidateCap, candidateCap + 8)) {
-    skippedDiagnostics.push({
-      symbol: cut.sym, stage: 'SHORTLIST_CAP', verdict: 'SKIPPED',
+  for (const [offset, cut] of pool.slice(candidateCap).entries()) {
+    noteSkip({
+      symbol: cut.sym, side: cut.preferredSide, stage: 'SHORTLIST_CAP', verdict: 'SKIPPED',
       reason: `fora_da_fila_de_processamento_${candidateCap}(rank_${cut.rank})`
-    });
+    }, offset < 8);
   }
   return {
     symbols: chosenCandidates.map((x) => x.sym),
     preferredSideBySym: Object.fromEntries(chosenCandidates.map((x) => [x.sym, x.preferredSide])),
     forcedBucketBySym: {},
     syntheticCoinsBySym: {},
-    skippedDiagnostics
+    skippedDiagnostics,
+    coverageDiagnostics
   };
 }
 
@@ -1798,9 +1811,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     confirmation: summarizeMacroTrend(macroByTf[layers.confirmationTf], layers.confirmationTf),
     entryTf: tf, layers
   };
-  const curPrice = candlesTf[candlesTf.length - 1]?.close || numScalar(coinObj?.price, 0);
+  const curPrice = candlesTf?.at(-1)?.close || numScalar(coinObj?.price, 0);
   if (!candlesTf || candlesTf.length < 40 || curPrice <= 0) {
-    return { signal: null, veto: 'sem_candles_suficientes', radarEntry: null };
+    return { signal: null, veto: 'sem_candles_suficientes', radarEntry: null, auditTf: tf };
   }
 
   const barInfo = calcClosedBarAnalytics(candlesTf);
@@ -3713,6 +3726,24 @@ async function runCloudAlertCycle() {
     : Number(cfg.capitalUsd);
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
+  // Bounded diagnostics in the same published cycle; no extra scans or write.
+  const scanCoverage = { schemaVersion: 1, snapshotCount: altSyms.length, bySymbol: {} };
+  const inSnapshot = new Set(altSyms);
+  function noteCoverage(symbol, status, reason, side, tf) {
+    if (!inSnapshot.has(symbol)) return;
+    scanCoverage.bySymbol[symbol] = { status, reason, ...(side ? { side } : {}), ...(tf ? { tf } : {}) };
+  }
+  for (const row of shortlistPack.coverageDiagnostics) {
+    // A side-specific prefilter is more useful than a generic "no route" summary.
+    if (row.stage === 'PAPER_GAVETAS' && scanCoverage.bySymbol[row.symbol]?.side) continue;
+    noteCoverage(row.symbol, 'NOT_QUEUED', row.reason, row.side);
+  }
+  for (const symbol of altSyms) {
+    if (!scanCoverage.bySymbol[symbol]) noteCoverage(symbol, 'NOT_QUEUED', 'nenhuma_origem_enfileirou');
+  }
+  for (const row of opportunities) {
+    noteCoverage(row.symbol, 'QUEUED_NO_REPORT', 'sem_parecer_no_ciclo', row.side, cfg.engineTf);
+  }
   const shadowComparisons = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
@@ -3730,6 +3761,7 @@ async function runCloudAlertCycle() {
       });
       appendDecisionToBlackBox(tgState, { symbol: sym, discoverySources: sources, tf: cfg.engineTf, side: discoverySide, stage: 'ADAPTIVE_RADAR', verdict: 'SKIPPED', reason });
       stateDirty = true;
+      noteCoverage(sym, 'SKIPPED', reason, discoverySide, cfg.engineTf);
       log('RADAR-QUARANTINE', `${sym}: ${reason}`);
       continue;
     }
@@ -3782,6 +3814,9 @@ async function runCloudAlertCycle() {
       res.radarEntry.signalId = signalId;
       res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
       scannedQueue.push(res.radarEntry);
+      delete scanCoverage.bySymbol[sym];
+    } else if (!scannedQueue.some(row => row.symbol === sym)) {
+      noteCoverage(sym, 'SKIPPED', res.veto || 'sem_parecer_no_ciclo', discoverySide, res.auditTf);
     }
     const decisionSample = recordSignalCandidate(tgState, {
       signalId,
@@ -4117,6 +4152,7 @@ async function runCloudAlertCycle() {
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,
+    scanCoverage,
     recentDecisions: (tgState.decisionLog || []).slice(0, 25),
     paperLedger: {
       schemaVersion: PaperAccountLedger.SCHEMA_VERSION,

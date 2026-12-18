@@ -40,13 +40,15 @@
       const match = r => r?.symbol === symbol && r.tf === tf;
       const local = rows.find(match);
       const age = Date.now() - radar?.ts;
-      const fresh = !demo && age >= 0 && age <= 120000 && Array.isArray(radar.scannedQueue);
-      const remote = fresh && radar.scannedQueue.find(match);
+      const scanned = Array.isArray(radar?.scannedQueue) ? radar.scannedQueue : [];
+      const fresh = !demo && age >= 0 && age <= 120000 &&
+        (Array.isArray(radar?.scannedQueue) || radar?.scanCoverage?.schemaVersion === 1);
+      const remote = fresh && scanned.find(match);
       const value = local?.score ?? remote?.score;
       const score = Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
       const verdict = demo ? 'Simulação' : !symbol ? 'Selecione uma moeda no ranking' :
-        fresh && !remote ? 'Cloud · sem análise neste período' :
-        root.EncryptosEngineControl.workerVerdict(remote ? {...radar, scannedQueue:[remote]} : null, symbol);
+        fresh && !remote && scanned.some(row => row.symbol === symbol) ? 'Cloud · sem análise neste período' :
+        root.EncryptosEngineControl.workerVerdict(remote ? {...radar, scannedQueue:[remote]} : fresh ? radar : null, symbol);
       const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch]);
       if (previous === signature) return;
       previous = signature;
