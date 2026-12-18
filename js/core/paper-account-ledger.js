@@ -92,9 +92,13 @@
 
   function summarizePosition(position) {
     const p = position && typeof position === 'object' ? position : {};
-    const qty = nullableFinite(p.qtyInitial ?? p.initialQty ?? p.quantity);
-    const remainingQty = nullableFinite(p.qtyOpen ?? p.remQty ?? p.remainingQty);
+    const sizing = p.sizingSnapshot && typeof p.sizingSnapshot === 'object' ? p.sizingSnapshot : {};
+    const qty = nullableFinite(p.qtyInitial ?? p.initialQty ?? p.quantity ?? sizing.plannedQty);
     const explicitFraction = nullableFinite(p.remWeight ?? p.remainingFraction);
+    const rawRemainingQty = nullableFinite(p.qtyOpen ?? p.remQty ?? p.remainingQty);
+    const remainingQty = rawRemainingQty !== null
+      ? rawRemainingQty
+      : (qty !== null ? qty * (explicitFraction === null ? 1 : Math.max(0, Math.min(1, explicitFraction))) : null);
     const derivedFraction = qty > 0 && remainingQty !== null
       ? Math.max(0, Math.min(1, remainingQty / qty))
       : 1;
@@ -108,9 +112,9 @@
       stop: nullableFinite(p.stop ?? p.activeStop),
       qty,
       remainingQty,
-      marginUsd: nullableFinite(p.marginUsd ?? p.margin),
-      notionalUsd: nullableFinite(p.notionalInitial ?? p.notional),
-      leverage: nullableFinite(p.leverage),
+      marginUsd: nullableFinite(p.marginUsd ?? p.margin ?? sizing.plannedMarginUsd),
+      notionalUsd: nullableFinite(p.notionalInitial ?? p.notional ?? sizing.plannedNotionalUsd),
+      leverage: nullableFinite(p.leverage ?? sizing.sizingLeverage ?? sizing.leverage),
       remainingFraction: explicitFraction === null ? derivedFraction : Math.max(0, Math.min(1, explicitFraction)),
       openedAt: finite(p.openedAt ?? p.openedSec, null),
       signalId: p.signalId ? String(p.signalId) : null,
@@ -452,6 +456,16 @@
           return { write: false, value: { ok: false, reason: 'Posição não corresponde ao símbolo/direção reservados.' } };
         }
         const p = summarizePosition(Object.assign({}, incoming, { source: incoming.source || reservation.source }));
+        const committedMargin = p.marginUsd === null ? 0 : p.marginUsd;
+        const committedNotional = p.notionalUsd === null ? 0 : p.notionalUsd;
+        if ((reservation.marginUsd > 0 && committedMargin > reservation.marginUsd + 1e-8) ||
+            (reservation.notionalUsd > 0 && committedNotional > reservation.notionalUsd + 1e-8)) {
+          return { write: false, value: { ok: false, reason: 'Tamanho final da posição excede a margem/notional reservados.' } };
+        }
+        if ((reservation.marginUsd > 0 && committedMargin <= 0) ||
+            (reservation.notionalUsd > 0 && committedNotional <= 0)) {
+          return { write: false, value: { ok: false, reason: 'Posição não informa margem/notional suficientes para validar a reserva.' } };
+        }
         const record = Object.assign({}, p, {
           id,
           status: 'OPEN',
