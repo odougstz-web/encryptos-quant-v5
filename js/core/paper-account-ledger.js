@@ -565,10 +565,20 @@
 
     async function saveReconciliation(report) {
       const value = clone(report || {});
+      const comparable = (raw) => {
+        const item = raw && typeof raw === 'object' ? Object.assign({}, raw) : {};
+        delete item.checkedAt;
+        delete item.updatedAt;
+        return item;
+      };
       return transact((state) => {
+        if (state.reconciliation &&
+            JSON.stringify(comparable(state.reconciliation)) === JSON.stringify(comparable(value))) {
+          return { write: false, value: { ok: true, unchanged: true, reconciliation: clone(state.reconciliation) } };
+        }
         state.reconciliation = value;
         state.reconciliation.updatedAt = now();
-        return { value: { ok: true, reconciliation: clone(state.reconciliation) } };
+        return { value: { ok: true, unchanged: false, reconciliation: clone(state.reconciliation) } };
       });
     }
 
