@@ -272,19 +272,31 @@
     var seenClosed = new Set();
     function addBook(raw, source) {
       if (!raw || typeof raw !== 'object') return;
+      const hash = root.EncryptosPaperAccountLedger && root.EncryptosPaperAccountLedger.stableHash;
       (Array.isArray(raw.openPositions) ? raw.openPositions : []).forEach(function (position) {
         if (!position || typeof position !== 'object') return;
         var row = Object.assign({}, position, { source: source });
-        var id = String(row.id || row.uid || '');
-        if (!id || seenOpen.has(id)) return;
+        var symbol = String(row.symbol || row.asset || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!symbol) return;
+        var openedAt = Number(row.openedAt || row.openedSec || row.ts || 0);
+        var openedSec = openedAt > 1000000000000 ? Math.floor(openedAt / 1000) : Math.floor(openedAt);
+        var legacyKey = [source, symbol, row.side || 'LONG', row.entry || row.entryPrice || '', row.stop || row.activeStop || '', openedSec].join(':');
+        var id = String(row.id || row.uid || (source + '_LEGACY_' + (hash ? hash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48))));
+        if (seenOpen.has(id)) return;
+        row.id = id;
         seenOpen.add(id);
         openRows.push(row);
       });
       (Array.isArray(raw.journal) ? raw.journal : []).forEach(function (record) {
         if (!record || typeof record !== 'object') return;
         var row = Object.assign({}, record, { source: source });
-        var id = String(row.id || row.uid || '');
-        if (!id || seenClosed.has(id)) return;
+        var symbol = String(row.symbol || row.asset || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!symbol) return;
+        var closedAt = Number(row.closedAt || row.closedAtMs || row.closedSec || 0);
+        var legacyKey = [source, symbol, row.side || 'LONG', row.entry || '', row.exit || row.exitPrice || '', closedAt, row.reason || ''].join(':');
+        var id = String(row.id || row.uid || (source + '_LEGACY_CLOSED_' + (hash ? hash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48))));
+        if (seenClosed.has(id)) return;
+        row.id = id;
         seenClosed.add(id);
         closedRows.push(row);
       });
