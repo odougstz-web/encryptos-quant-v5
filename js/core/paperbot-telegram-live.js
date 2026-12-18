@@ -260,6 +260,18 @@
     }
   }
 
+  function getPaperLedger() {
+    const api = root.EncryptosBacktestTelegramPaper;
+    return api && typeof api.getPaperLedger === 'function' ? api.getPaperLedger() : null;
+  }
+
+  function createManualIdempotencyKey() {
+    const random = root.crypto && typeof root.crypto.randomUUID === 'function'
+      ? root.crypto.randomUUID()
+      : (Date.now() + '_' + Math.random().toString(36).slice(2));
+    return 'PAPER_RADAR:MANUAL:' + random;
+  }
+
   function resetDailyCounters() {
     runtime.dayKey = new Date().toISOString().slice(0, 10);
     runtime.dayStartEquity = runtime.equity;
@@ -464,7 +476,7 @@
     return root.EncryptosPaperExecution.size(entry, stop, eq, riskPct, lev) || { qty: 0 };
   }
 
-  function openPaperPosition(rawOrder, opts) {
+  async function openPaperPosition(rawOrder, opts) {
     const options = opts || {};
     const symbol = String(rawOrder?.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const sideRaw = String(rawOrder?.side || 'LONG').toUpperCase();
@@ -595,8 +607,83 @@
       return result;
     }
 
+    const ledger = getPaperLedger();
+    if (!ledger) {
+      const result = { ok: false, reason: 'Ledger Paper atômico indisponível; abertura bloqueada.' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
+    const accountBeforeReserve = getUnifiedAccountSnapshot() || {};
+    const legacyPositions = Array.isArray(accountBeforeReserve.openPositions)
+      ? accountBeforeReserve.openPositions
+      : runtime.openPositions.map((position) => Object.assign({ source: 'PAPER_RADAR' }, position));
+    try {
+      await ledger.importLegacyOpenPositions(legacyPositions, 'PAPER_RADAR_PREOPEN');
+    } catch (ledgerError) {
+      const result = { ok: false, reason: 'Falha na sincronização do ledger Paper: ' + (ledgerError?.message || ledgerError) };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
+    const idempotencyKey = String(options.idempotencyKey || rawOrder?.paperIdempotencyKey ||
+      ((rawOrder?.signalId || rawOrder?.id)
+        ? 'PAPER_RADAR:' + String(rawOrder.signalId || rawOrder.id)
+        : createManualIdempotencyKey()));
+    let reserveResult;
+    try {
+      reserveResult = await ledger.reserveOpen({
+        idempotencyKey,
+        symbol,
+        side,
+        source: 'PAPER_RADAR',
+        owner: 'browser/paperbot-telegram-live.js',
+        marginUsd: sz.marginUsd,
+        notionalUsd: sz.notional,
+        policy: {
+          maxOpenPositions: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenPositions,
+          maxOpenLong: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenLong,
+          maxOpenShort: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenShort,
+          equityUsd: Number(accountBeforeReserve.equity) || Number(runtime.equity) || Number(cfg.capital)
+        }
+      });
+    } catch (ledgerError) {
+      const result = { ok: false, reason: 'Reserva Paper falhou: ' + (ledgerError?.message || ledgerError) };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
+    if (!reserveResult?.ok) {
+      const result = { ok: false, reason: reserveResult?.reason || 'Reserva Paper recusada.' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      if (options.manual) notifyToast('🛑 ' + result.reason, 'warn');
+      return result;
+    }
+    if (reserveResult.status === 'CLOSED') {
+      const result = { ok: false, reason: 'Este sinal já foi encerrado no ledger; duplicata bloqueada.' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
+    if (reserveResult.status === 'OPEN' || reserveResult.status === 'CLOSING') {
+      const recovered = reserveResult.position?.snapshot;
+      if (recovered && !runtime.openPositions.some((position) => position.id === recovered.id)) {
+        runtime.openPositions.unshift(recovered);
+        saveAll();
+        ensureLiveStreams();
+        renderModalBodyIfOpen();
+        root.dispatchEvent(new CustomEvent('eq5:paperbot-opened', { detail: recovered }));
+        root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: recovered }));
+      }
+      return { ok: true, idempotent: true, position: recovered || null };
+    }
+    const reservation = reserveResult.reservation;
+    if (!reservation?.reservationId || !reservation?.positionId) {
+      const result = { ok: false, reason: 'Resposta de reserva Paper incompleta.' };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      return result;
+    }
+
     const pos = {
-      id: `PB_${symbol}_${Date.now()}`,
+      id: reservation.positionId,
+      source: 'PAPER_RADAR',
+      paperReservationId: reservation.reservationId,
       symbol,
       tf: String(rawOrder?.tf || '15m'),
       side,
@@ -671,6 +758,19 @@
       telegramEntrySentAt: 0
     };
 
+    let ledgerCommit;
+    try {
+      ledgerCommit = await ledger.commitOpen(reservation.reservationId, pos);
+    } catch (ledgerError) {
+      ledgerCommit = { ok: false, reason: ledgerError?.message || String(ledgerError) };
+    }
+    if (!ledgerCommit?.ok) {
+      await ledger.releaseReservation(reservation.reservationId, ledgerCommit?.reason || 'commit_open_falhou').catch(() => {});
+      const result = { ok: false, reason: 'Confirmação canônica da posição falhou: ' + (ledgerCommit?.reason || 'erro desconhecido') };
+      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
+      if (options.manual) notifyToast('🛑 ' + result.reason, 'warn');
+      return result;
+    }
     runtime.openPositions.unshift(pos);
     runtime.tradesToday += 1;
     runtime.cooldownMap[symbol] = Date.now();
@@ -726,7 +826,7 @@
     return calcLegBreakdown(side, entry, exitPx, qty).netUsd;
   }
 
-  function evaluatePositionTick(pos, price) {
+  async function evaluatePositionTick(pos, price) {
     if (!Number.isFinite(price) || price <= 0) return;
     pos.lastPrice = price;
     const next = root.EncryptosPaperExecution.step({
@@ -755,18 +855,18 @@
         sendTelegram(label + ' ' + pos.symbol + ' · Stop $' + fmtPrice(pos.stop), event.type + '_' + pos.id);
       }
     }
-    if (next.close) closePaperPosition(pos.id, price, next.close);
+    if (next.close) await closePaperPosition(pos.id, price, next.close);
     else if (next.events.length) saveAll();
   }
 
-  function auditLiveVacuumFromEassets() {
+  async function auditLiveVacuumFromEassets() {
     for (const pos of runtime.openPositions.slice()) {
       const price = Number(latestCoins[pos.symbol]?.price || livePrices[pos.symbol]);
-      if (price > 0) evaluatePositionTick(pos, price);
+      if (price > 0) await evaluatePositionTick(pos, price);
     }
   }
 
-  function closePaperPosition(posId, exitPxRaw, reason) {
+  async function closePaperPosition(posId, exitPxRaw, reason) {
     const idx = runtime.openPositions.findIndex((p) => p.id === posId);
     if (idx === -1) return null;
     const pos = runtime.openPositions[idx];
@@ -780,15 +880,6 @@
     const priorFees = Number.isFinite(Number(pos.feesUsd)) ? Number(pos.feesUsd) : (hasLegacyPartials ? null : 0);
     const totalGross = priorGross === null ? null : Number((priorGross + remainingLeg.grossUsd).toFixed(2));
     const totalFees = priorFees === null ? null : Number((priorFees + remainingLeg.feesUsd).toFixed(2));
-    runtime.equity += remainingLeg.netUsd;
-
-    if (totalNet < -0.05) {
-      runtime.consecutiveLosses += 1;
-      if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
-    } else if (totalNet > 0.05) {
-      runtime.consecutiveLosses = 0;
-    }
-
     const initialQty = Number(pos.qtyInitial) || Number(pos.qtyOpen) || 0;
     const rec = {
       id: pos.id,
@@ -849,6 +940,34 @@
       closedAt: Date.now()
     };
 
+    const ledger = getPaperLedger();
+    if (!ledger) {
+      pos.closeSyncPending = true;
+      notifyToast('⚠️ Fechamento aguardando conexão com o ledger Paper.', 'warn');
+      return { ok: false, reason: 'ledger_paper_indisponivel' };
+    }
+    try {
+      await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_RADAR' })], 'PAPER_RADAR_PRECLOSE');
+      const canonicalClose = await ledger.closePosition(pos.id, rec);
+      if (!canonicalClose.ok) {
+        pos.closeSyncPending = true;
+        notifyToast('⚠️ Fechamento Paper pendente de reconciliação: ' + (canonicalClose.reason || 'ledger'), 'warn');
+        return { ok: false, reason: canonicalClose.reason || 'ledger_close_pending' };
+      }
+      pos.closeSyncPending = false;
+    } catch (ledgerError) {
+      pos.closeSyncPending = true;
+      notifyToast('⚠️ Fechamento Paper não confirmado: ' + (ledgerError?.message || ledgerError), 'warn');
+      return { ok: false, reason: ledgerError?.message || 'ledger_close_error' };
+    }
+
+    runtime.equity += remainingLeg.netUsd;
+    if (totalNet < -0.05) {
+      runtime.consecutiveLosses += 1;
+      if (runtime.consecutiveLosses >= 2) runtime.pauseUntilTs = Date.now() + 60 * 60000;
+    } else if (totalNet > 0.05) {
+      runtime.consecutiveLosses = 0;
+    }
     runtime.openPositions.splice(idx, 1);
     runtime.journal.unshift(rec);
     if (runtime.journal.length > 400) runtime.journal.length = 400;
@@ -894,7 +1013,9 @@
           const px = parseFloat(d?.c);
           if (!d?.s || !Number.isFinite(px) || px <= 0) return;
           livePrices[d.s] = px;
-          runtime.openPositions.filter((p) => p.symbol === d.s).forEach((p) => evaluatePositionTick(p, px));
+          runtime.openPositions.filter((p) => p.symbol === d.s).forEach((p) => {
+            evaluatePositionTick(p, px).catch((err) => console.warn('[PAPER-TICK]', err));
+          });
           root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: { symbol: d.s } }));
           updateLiveRowsDom();
         } catch (_) {}
@@ -912,7 +1033,9 @@
         const px = parseFloat(d?.price);
         if (Number.isFinite(px) && px > 0) {
           livePrices[sym] = px;
-          runtime.openPositions.filter((p) => p.symbol === sym).forEach((p) => evaluatePositionTick(p, px));
+          for (const position of runtime.openPositions.filter((p) => p.symbol === sym)) {
+            await evaluatePositionTick(position, px);
+          }
           root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: { symbol: sym } }));
         }
       } catch (_) {}
@@ -920,7 +1043,7 @@
     updateLiveRowsDom();
   }
 
-  function checkPendingOrderBridge() {
+  async function checkPendingOrderBridge() {
     if (!cfg.autoFromPending4d) return;
     const ord = safeRead(PENDING_ORDER_KEY, null);
     if (!ord?.symbol || !ord?.ts || Number(ord.ts) <= Number(runtime.lastPendingTs || 0)) return;
@@ -933,7 +1056,7 @@
     }
     runtime.lastPendingAttemptTs = Number(ord.ts);
     runtime.lastPendingAttemptAt = Date.now();
-    const result = openPaperPosition(ord, { manual: false, source: 'Ponte Ativa Chart/Backtest' });
+    const result = await openPaperPosition(ord, { manual: false, source: 'Ponte Ativa Chart/Backtest' });
     if (result && result.ok) {
       runtime.lastPendingTs = Number(ord.ts);
       saveAll();
@@ -1224,7 +1347,7 @@
       if (!px) {
         try { const d = await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT')).json(); px = parseFloat(d.price) || 95000; } catch (_) { px = 95000; }
       }
-      openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
+      await openPaperPosition({ symbol: 'BTCUSDT', tf: '15m', side: 'LONG', entry: px, leverage: cfg.leverage, strategyName: 'Simulação Ao Vivo WS' }, { manual: true });
     });
 
     document.getElementById('eq-ptg-csv')?.addEventListener('click', exportJournalCsv);
@@ -1244,10 +1367,10 @@
     });
 
     m.querySelectorAll('[data-ptg-cl]').forEach((b) => {
-      b.addEventListener('click', () => {
+      b.addEventListener('click', async () => {
         const id = b.getAttribute('data-ptg-cl');
         const pos = runtime.openPositions.find((x) => x.id === id);
-        closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
+        await closePaperPosition(id, pos ? (livePrices[pos.symbol] || pos.lastPrice || pos.entry) : 0, '🖐️ FECHAMENTO MANUAL');
       });
     });
   }
@@ -1277,15 +1400,15 @@
       const coins = ev?.detail?.coins || ev?.detail?.data || {};
       if (coins && typeof coins === 'object') {
         latestCoins = coins;
-        auditLiveVacuumFromEassets();
+        auditLiveVacuumFromEassets().catch((err) => console.warn('[PAPER-EASSETS-TICK]', err));
       }
     });
-    root.addEventListener('eq2:auto-signal', (ev) => {
+    root.addEventListener('eq2:auto-signal', async (ev) => {
       if (!cfg.autoFromLoop || root.EncryptosBacktestTelegramPaper?.getCloudSyncStatus?.()?.unifiedPaper) return;
       const d = ev?.detail || {};
       const sig = d.signal || d.hit || d;
       const plan = sig.livePlan || sig.tacticalPlan || sig.plan || sig;
-      openPaperPosition({
+      await openPaperPosition({
         id: sig.id || sig.signalId,
         signalId: sig.signalId || sig.id,
         sourcePipeline: sig.sourcePipeline || 'RADAR_AUTO_LOOP',
@@ -1326,11 +1449,11 @@
         strategyName: sig.strategyName || sig.strategy?.name || 'Radar Auto-Loop A+'
       }, { manual: false, source: 'Radar Auto-Loop A+' });
     });
-    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge(); });
+    root.addEventListener('storage', (ev) => { if (ev.key === PENDING_ORDER_KEY) checkPendingOrderBridge().catch((err) => console.warn('[PAPER-BRIDGE]', err)); });
 
     // Processa ordem recente que já estava na Ponte quando a tela foi carregada.
     // Ordens antigas são mantidas para revisão, mas nunca executadas automaticamente.
-    setInterval(checkPendingOrderBridge, 1600);
+    setInterval(() => checkPendingOrderBridge().catch((err) => console.warn('[PAPER-BRIDGE]', err)), 1600);
     setInterval(pollRestFallback, 12000);
     ensureLiveStreams();
     if (runtime.openPositions.length) pollRestFallback();
