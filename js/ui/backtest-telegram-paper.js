@@ -226,6 +226,58 @@
     return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
   }
 
+  var paperLedgerClient = null;
+  var paperLedgerClientKey = '';
+  var paperLedgerLastReconcileAt = 0;
+
+  function getPaperLedger() {
+    const api = root.EncryptosPaperAccountLedger;
+    if (!api || typeof api.createFirebaseLedger !== 'function') return null;
+    const conn = getConn();
+    const key = conn.fbUrl + '|' + conn.fbSec;
+    if (!paperLedgerClient || paperLedgerClientKey !== key) {
+      paperLedgerClient = api.createFirebaseLedger({
+        dbUrl: conn.fbUrl,
+        authSecret: conn.fbSec,
+        fetchImpl: root.fetch ? root.fetch.bind(root) : fetch.bind(globalThis),
+        reservationTtlMs: 90000,
+        maxAttempts: 10
+      });
+      paperLedgerClientKey = key;
+    }
+    return paperLedgerClient;
+  }
+
+  function getCloudLedgerRows() {
+    const watching = STATE.cloudState && STATE.cloudState.watching || {};
+    return Object.entries(watching).map(function (pair) {
+      const symbol = String(pair[0] || '').toUpperCase();
+      const position = pair[1] || {};
+      const openedSec = Number(position.openedSec) || 0;
+      const id = String(position.id || ('TG_' + symbol + '_' + openedSec));
+      return Object.assign({}, position, { id: id, symbol: symbol, source: 'PAPER_CLOUD' });
+    });
+  }
+
+  async function reconcilePaperLedger(force) {
+    const ledger = getPaperLedger();
+    if (!ledger) throw new Error('Ledger Paper indisponível no navegador.');
+    if (!force && Date.now() - paperLedgerLastReconcileAt < 30000) return null;
+    const account = typeof root.getUnifiedPaperAccountSnapshot === 'function'
+      ? (root.getUnifiedPaperAccountSnapshot() || {}) : {};
+    const allPositions = Array.isArray(account.openPositions) ? account.openPositions : [];
+    const browserRows = allPositions.filter(function (position) {
+      return String(position.source || '').toUpperCase() !== 'PAPER_CLOUD';
+    });
+    const cloudRows = getCloudLedgerRows();
+    await ledger.importLegacyOpenPositions(browserRows.concat(cloudRows), 'BROWSER_SYNC');
+    const report = await ledger.reconcile({ browser: browserRows, cloud: cloudRows });
+    await ledger.saveReconciliation(report);
+    paperLedgerLastReconcileAt = Date.now();
+    STATE.paperLedgerHealth = report;
+    return report;
+  }
+
   // Every dashboard read/write is bounded so one stalled Firebase request cannot freeze
   // the entire Cloud + Paper panel or leave STATE.syncing locked forever.
   var CLOUD_SYNC_REQUEST_TIMEOUT_MS = 12000;
@@ -1212,7 +1264,8 @@
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
       if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
       await publishLocalOpenStateToCloud();
-      if (showFeedback) toast('☁️ Cloud Worker & Paper Terminal sincronizados!', 'ok');
+      try { await reconcilePaperLedger(true); } catch (ledgerError) { toast('⚠️ Ledger Paper: ' + (ledgerError.message || ledgerError), 'warn'); }
+      if (showFeedback) toast('☁️ Cloud Worker, Ledger e Paper Terminal sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
       renderWidget();
@@ -2306,6 +2359,8 @@
           : null
       };
     },
+    getPaperLedger: getPaperLedger,
+    reconcilePaperLedger: reconcilePaperLedger,
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
     getCloudClosedTrades: function () {
