@@ -149,12 +149,18 @@ test('Backtest loads the institutional Quant reality validator after the complet
 test('the canonical Paper ledger loads before browser Paper executors', () => {
   const html = read('index.html');
   const refs = scriptRefs(html);
+  const execution = refs.indexOf('./js/strategy/paper-execution.js');
+  const unified = refs.indexOf('./js/strategy/unified-paper-engine.js');
   const ledger = refs.indexOf('./js/core/paper-account-ledger.js');
   const radar = refs.indexOf('./js/core/paperbot-telegram-live.js');
   const panel = refs.indexOf('./js/ui/backtest-telegram-paper.js');
-  assert.ok(ledger >= 0, 'Index must load the canonical Paper ledger');
+  assert.ok(execution >= 0, 'Index must load the base Paper execution transitions');
+  assert.ok(unified > execution, 'Unified Paper engine must load after the base execution transitions');
+  assert.ok(ledger > unified, 'Canonical ledger must load after the shared engine core');
   assert.ok(radar > ledger, 'Paper Radar must load after the canonical ledger');
   assert.ok(panel > ledger, 'Paper account panel must load after the canonical ledger');
+  assert.equal(refs.filter((src) => src === './js/strategy/unified-paper-engine.js').length, 1,
+    'Unified Paper engine must not be loaded twice');
   assert.equal(refs.filter((src) => src === './js/core/paper-account-ledger.js').length, 1,
     'Canonical ledger must not be loaded twice');
   assert.ok(fs.existsSync(path.join(root, 'js/core/paper-account-ledger.js')));
@@ -166,8 +172,10 @@ test('the canonical Paper ledger loads before browser Paper executors', () => {
   assert.match(chartHtml, /paper-account-ledger\.js\?v=1\.0\.2/,
     'Chart page must not keep an older cached Paper ledger implementation');
   const chartRefs = scriptRefs(chartHtml);
+  const chartExecution = chartRefs.indexOf('./js/strategy/paper-execution.js');
+  const chartUnified = chartRefs.indexOf('./js/strategy/unified-paper-engine.js');
   const chartLedger = chartRefs.indexOf('./js/core/paper-account-ledger.js');
   const chartRadar = chartRefs.indexOf('./js/core/paperbot-telegram-live.js');
-  assert.ok(chartLedger >= 0 && chartRadar > chartLedger,
+  assert.ok(chartExecution >= 0 && chartUnified > chartExecution && chartLedger > chartUnified && chartRadar > chartLedger,
     'standalone Chart must load the Paper ledger before its Radar bot');
 });
