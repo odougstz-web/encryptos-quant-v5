@@ -3250,7 +3250,6 @@ async function runCloudAlertCycle() {
       if (!symbol) continue;
       if (!canonical.snapshot || typeof canonical.snapshot !== 'object') {
         log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica sem snapshot; reserva mantida e novas entradas neste símbolo bloqueadas.`);
-        nextWatching[symbol] = { id: canonical.id, symbol, source: 'PAPER_CLOUD', status: canonical.status, ledgerOrphan: true };
         continue;
       }
       nextWatching[symbol] = Object.assign({}, canonical.snapshot, {
@@ -3367,8 +3366,12 @@ async function runCloudAlertCycle() {
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
 
-  const baseEquity = Number(localPaperState?.localEquityUsd) > 0 ? Number(localPaperState.localEquityUsd) : Number(cfg.capitalUsd);
-  cfg.capitalUsd = baseEquity + tgState.realizedPaperUsd;
+  const canonicalEquity = Number(canonicalPaperState?.account?.equityUsd);
+  // The legacy local-state mirror was removed. Sizing now uses only canonical
+  // account equity; no executor-specific realized delta is added a second time.
+  cfg.capitalUsd = Number.isFinite(canonicalEquity) && canonicalEquity > 0
+    ? canonicalEquity
+    : Number(cfg.capitalUsd);
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
   const shadowComparisons = [];
@@ -3520,7 +3523,7 @@ async function runCloudAlertCycle() {
             maxDailyDdPct: Number(cfg.maxDailyDdPct) || 1.5,
             maxConsecutiveLosses: 2,
             pauseMinutes: 60,
-            equityUsd: cfg.capitalUsd
+            equityUsd: Number(canonicalPaperState?.account?.equityUsd) || cfg.capitalUsd
           }
         });
         if (!reserveResult.ok) {
