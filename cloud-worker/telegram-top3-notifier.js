@@ -4112,6 +4112,7 @@ async function runCloudAlertCycle() {
     paperLedger: {
       schemaVersion: PaperAccountLedger.SCHEMA_VERSION,
       mode: 'ATOMIC_RESERVATIONS_SHADOW_RECONCILIATION',
+      publishedAt: Date.now(),
       ready: paperLedgerReady,
       migrationsReady: paperMigrationsReady,
       summary: paperLedgerReady && paperMigrationsReady

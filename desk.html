@@ -29,7 +29,8 @@
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/phases-f1-f6.js?v=1.0.0"></script>
 <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
-<script src="./js/ui/forca-btc-lenses.js?v=1.0.0"></script>
+<script src="./js/ui/forca-btc-lenses.js?v=5.3"></script>
+<script src="./js/ui/desk-ranking.js?v=5.3"></script>
 <script src="./js/ui/curadoria-c1c3.js?v=1.0.0"></script>
 <style>
 :root{--bg0:#070b10;--bg1:#0d131a;--bg2:#121b24;--bd1:rgba(149,174,191,.14);--bd2:rgba(149,174,191,.24);--tx1:#edf4f7;--tx2:#91a1ad;--purp:#58c8dc;--grn:#55d6a5;--red:#fb7185;--amb:#f5b85b;--cyn:#58c8dc;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
@@ -505,7 +506,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 @media(max-width:650px){.cfg-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.cfg-nav .cfg-tab{min-width:0;padding:6px 2px;min-height:38px}}
 </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
-<link rel="stylesheet" href="./css/desk-layout.css?v=2">
+<link rel="stylesheet" href="./css/desk-layout.css?v=3">
 </head>
 <body class="mode-cockpit eq-premium">
 <div id="topToast" class="top-toast mono">
@@ -590,13 +591,22 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     <article class="stat-card"><span class="stat-label">REGIME BTC</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article>
   </section>
 
-  <!-- ANDAR 2: GRÁFICO ALTCOIN NA RAIZ + LENTES + LTA/LTB MULTI-TF + TOP 5 ALTS -->
+  <section class="panel rank-panel" aria-label="Rankings do Radar">
+    <div class="rank-head"><strong>Top 3 · Radar</strong><button class="chip" id="copyRanking">Copiar análise e vetos</button></div>
+    <div id="deskLenses"></div>
+    <div id="tkStrip" class="tk-strip mono"></div>
+    <div id="rankReason" aria-live="polite"></div>
+    <textarea id="rankText" readonly hidden aria-label="Copiar relatório manualmente"></textarea>
+  </section>
+
   <section class="panel fl-chart">
     <div class="ch-hdr mono">
       <div style="display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;">
         <span style="color:var(--grn);">●</span>
         <strong id="chSym" style="font-size:11.5px;font-weight:900;color:#fff;">SOL-PERP</strong>
+        <a hidden id="fullChart" class="chip" href="./chart.html">Abrir gráfico ↗</a>
         <select id="lensSel" class="lens-sel mono" title="Lente de Caça de Altcoins na Raiz (Sem BTC/ETH e Sem Esticadas)">
+          <option value="rank">Top 3 · Radar</option>
           <option value="raiz_auto">🎯 Lente: Raiz &amp; Mola</option>
           <option value="ltbs">📐 Lente: Virada LTB</option>
           <option value="incubadora">🧪 Lente: Incubadora (Sessions)</option>
@@ -633,8 +643,6 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         <div id="cinSub" style="font-size:9.8px;color:#e2e8f0;font-weight:700;">LTB rompida perto da base com OI e Taker ativos</div>
       </div>
     </div>
-    <!-- 5 MELHORES ALTCOINS NA RAIZ (ZERO BTC/ETH/ESTICADAS) -->
-    <div id="tkStrip" class="tk-strip mono"></div>
   </section>
 
   <!-- ANDAR 3: 12 AGENTES REAIS DA SUA ESTRATÉGIA (F1-F6 + LTB + EMA46 4H + ANTI-ESTICADA + 6 PILARES) -->
@@ -1000,7 +1008,28 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   /* ==================== SELETOR DE ALTCOINS NA RAIZ (ZERO BTC/ETH E ZERO ESTICADAS!) ==================== */
   function getC3Map(){ return lsG('eq5_curadoria_c3_list_v1',{})||{}; }
 
+  let groups=[],selectedGroup=lsG('deskRank','forca_btc'),loadId=0;
+  function activeGroup(){return groups.find(g=>g.id===selectedGroup)||groups[0];}
+  function refreshRank(batch){
+    groups=DeskRanking.groups(batch,S.radar);
+    const host=$id('deskLenses');
+    for(const g of groups){
+      let btn=host.querySelector('[data-rank="'+g.id+'"]');
+      if(!btn){
+        btn=document.createElement('button');
+        btn.type='button';btn.dataset.rank=g.id;
+        btn.onclick=function(){
+          selectedGroup=g.id;lsS('deskRank',selectedGroup);
+          $id('lensSel').value='rank';$id('lensSel').onchange();
+        };
+        host.appendChild(btn);
+      }
+      btn.textContent=g.icon+' '+g.label+' '+g.rows.length;
+    }
+  }
+
   function buildAltSurfQueue(){
+    if(S.lens==='rank')return activeGroup()?.rows||[];
     var c3Map = getC3Map();
     var syms = Object.keys(S.std).filter(function(s){
       if(NO_SURF[s] || !s.endsWith('USDT')) return false;
@@ -1066,14 +1095,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     });
 
     var filtered = scored.filter(function(x){ return x.passLens; });
-    var pool = filtered.length >= 3 ? filtered : scored;
-    pool.sort(function(a,b){ return b.score - a.score; });
-
-    if(!pool.length){
-      var fbAlts = ['SOLUSDT','SUIUSDT','INJUSDT','NEARUSDT','AVAXUSDT','LINKUSDT','PENDLEUSDT','FETUSDT'];
-      return fbAlts.map(function(s){ return { symbol:s, price:0, tf:S.tf, subBotId:'G1', phase:'F2', score:68, rootTag:'🌱Base', vetoReason:'Buscando klines...' }; });
-    }
-    return pool.slice(0, 14);
+    return filtered.sort((a,b)=>b.score-a.score).slice(0,3);
   }
 
   /* ==================== KLINES + PIVÔS CAUSAIS LTA/LTB MULTI-TF ==================== */
@@ -1353,9 +1375,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     }else{S.e29.setData([]);S.e46.setData([]);S.e99.setData([]);S.m20.setData([]);}
 
     S.pLines.forEach(function(pl){try{S.cSer.removePriceLine(pl);}catch(_){}}); S.pLines=[];
-    var act=S.locAudit, ow=S.botSt?.watching?.[S.sym], pl=ow?{entry:ow.entry,stop:ow.stop,liq1:ow.liq1,f4Break:act?.plan?.f4Break}:act?.plan;
+    var act=S.locAudit, ow=confirmedBook()?.open?.find(row=>row.symbol===S.sym), pl=ow?{entry:ow.entry,stop:ow.stop,liq1:ow.liq1,f4Break:act?.plan?.f4Break}:act?.plan;
     if(pl && S.showEma){
       var lines=[{p:pl.stop,t:'STOP BASE',c:'#ff4769',s:2},{p:pl.liq1,t:'0x0+25%',c:'#00ff88',s:2}];
+      if(ow && ow.entry>0) lines.push({p:ow.entry,t:'ENTRADA PAPER',c:'#38bdf8',s:2});
       if(pl.f4Break>0) lines.push({p:pl.f4Break,t:'GATILHO F4',c:'#38bdf8',s:1});
       if(S.plan4h?.ema46>0) lines.push({p:S.plan4h.ema46,t:'EMA46 4H',c:'#58c8dc',s:2});
       lines.forEach(function(x){if(+x.p>0)try{S.pLines.push(S.cSer.createPriceLine({price:+x.p,color:x.c,lineWidth:1,lineStyle:x.s,axisLabelVisible:true,title:x.t}));}catch(_){}});
@@ -1371,7 +1394,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     else{lst.textContent=S.tf.toUpperCase()+' · Taker '+p.takerRatio.toFixed(2);lst.style.color='#94a3b8';}
 
     var pb=$id('posBadge');
-    if(ow){pb.textContent=ow.side+' '+(ow.leverage||10)+'x · '+(ow.lastRoePct>=0?'+':'')+(+ow.lastRoePct||0).toFixed(1)+'%';pb.className='pos-b '+(ow.side==='SHORT'?'short':'long');}
+    if(ow){pb.textContent='Paper · '+ow.side+(ow.leverage>0?' '+ow.leverage+'x':'');pb.className='pos-b '+(ow.side==='SHORT'?'short':'long');}
     else if(act){pb.textContent=(act.isStretched?'ESTICADA':(act.verdict==='APPROVED'?'RAIZ OK':'MOLA'))+' · '+act.subBotId+' · '+act.phase;pb.className='pos-b '+(act.isStretched?'short':(act.verdict==='APPROVED'?'long':''));}
 
     if(S.plan4h){
@@ -1386,10 +1409,22 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   }
 
   async function openCoin(sym,tf,fit,fromAuto){
-    S.sym=nSym(sym); S.tf=tf||S.tf;
+    const current=++loadId;
+    if(S.sym!==nSym(sym)) $id('agNodes').replaceChildren();
+    S.sym=nSym(sym); S.tf=tf||S.tf; S.locAudit=null; S.candles=[];
+    $id('fullChart').hidden=false;
+    $id('fullChart').href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);
+    $id('chSym').textContent=sSym(S.sym)+'-PERP';
+    $id('tvMount').style.visibility='hidden';
+    $id('ltbCanvas').style.visibility='hidden';
+    $id('chOhlc').textContent='Carregando…';
+    if(S.wsM){const ws=S.wsM;S.wsM=null;ws.close();}
+    clearTimeout(S.wsRetryT);
+    renderTickers();
     document.querySelectorAll('.tf-b').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-tf')===S.tf);});
     for(var w=0;w<12&&!window.LightweightCharts;w++)await new Promise(function(r){setTimeout(r,140);});
 
+    if(current!==loadId)return;
     // Busca Multi-TF completa p/ alimentar F1-F6 (5m/15m/1h/4h), LTB Multi-TF e EMA 46 do 4h!
     var res=await Promise.all([
       getKlines(S.sym,S.tf,160),
@@ -1399,7 +1434,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       S.tf==='4h'?Promise.resolve(null):getKlines(S.sym,'4h',100),
       getKlines('BTCUSDT',S.tf,160)
     ]);
-    if(!res[0].length)return;
+    if(current!==loadId)return;
+    if(!res[0]?.length){setMarketWsState('error');$id('chOhlc').textContent='Sem candles';return;}
+    $id('tvMount').style.visibility='';
+    $id('ltbCanvas').style.visibility='';
     S.candles=res[0];
     S.c5m=S.tf==='5m'?res[0]:(res[1]||[]);
     S.c15m=S.tf==='15m'?res[0]:(res[2]||[]);
@@ -1411,15 +1449,6 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     S.pack1h=S.c1h.length>=24?calcTechPack(S.c1h,'1h'):null;
     S.pack4h=S.c4h.length>=24?calcTechPack(S.c4h,'4h'):null;
     S.locAudit=runFull5ModuleAudit(S.sym);
-
-    // Se veio do giro automático e a moeda esticou no candle real, pula na hora p/ não mostrar topo!
-    if(fromAuto && S.locAudit.isStretched && S.queue.length > 1){
-      S.queue = S.queue.filter(function(q){ return q.symbol !== S.sym; });
-      if(S.queue.length){
-        S.rIdx = S.rIdx % S.queue.length;
-        return openCoin(S.queue[S.rIdx].symbol, S.tf, true, false);
-      }
-    }
 
     paintAll(fit!==false); startWs(S.sym,S.tf); fetchBookRest(S.sym);
     var act=S.locAudit;
@@ -1460,30 +1489,37 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     $id('cCap').textContent=sSym(S.sym)+' · '+e.subBotId+' · '+e.phase+(e.ltbBroken?' · ↑LTB':'');
   }
 
-  function spark(vals,up){
-    if(vals.length<2)return '';
-    var a=vals,mn=Math.min.apply(null,a),mx=Math.max.apply(null,a),sp=Math.max(1e-9,mx-mn);
-    var pts=a.map(function(v,i){return((i/(a.length-1))*44).toFixed(1)+','+(12-((v-mn)/sp)*10).toFixed(1);}).join(' ');
-    return '<svg width="44" height="13" viewBox="0 0 44 13" fill="none"><polyline points="'+pts+'" stroke="'+(up?'#00ff88':'#ff4769')+'" stroke-width="1.3"/></svg>';
+  function renderTickers(){
+    const group=activeGroup();
+    const strip=$id('tkStrip');
+    strip.replaceChildren();
+    $id('deskLenses').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(S.lens==='rank'&&b.dataset.rank===group?.id)));
+    $id('copyRanking').disabled=!S.queue.length;
+    S.queue.forEach((q,i)=>{
+      const b=document.createElement('button'),d=q.decision;
+      b.className='tk-c'+(q.symbol===S.sym?' on':'');
+      const name=document.createElement('strong');
+      name.textContent=(i+1)+' · '+sSym(q.symbol);
+      const metric=document.createElement('span');
+      metric.textContent=Number.isFinite(q.expBtc5)?'BTC 5m '+q.expBtc5:(d?.score!=null?'Score '+d.score:q.rootTag||q.side||'—');
+      const tag=document.createElement('span');
+      tag.textContent=q.inPaper?'Paper aberta':d?.verdict==='APPROVED'?'Sinal aprovado':d?.verdict==='VETOED'?'Vetada':d?.verdict||'Sem análise';
+      tag.className=q.inPaper?'sem-great':d?.verdict==='VETOED'?'sem-warn':'';
+      b.append(name,metric,tag);
+      b.onclick=()=>{setRadar(false,false);openCoin(q.symbol,d?.tf||S.tf,true,false);};
+      strip.appendChild(b);
+    });
+    const selected=S.queue.find(q=>q.symbol===S.sym);
+    $id('rankReason').textContent=!S.queue.length?'Sem candidatas neste grupo ou dados indisponíveis.':
+      selected?selected.symbol+' · '+(selected.decision?.vetoReason||'Sem parecer do worker neste ciclo'):'Escolha uma moeda para ver o parecer.';
   }
 
-  /* 5 CARTÕES INFERIORES: SOMENTE TOP 5 ALTCOINS NA RAIZ (NUNCA BTC/ETH!) */
-  function renderTickers(){
-    var top5 = S.queue.slice(0, 5);
-    if(top5.length && !top5.some(function(x){return x.symbol===S.sym;}) && !NO_SURF[S.sym]){
-      top5[4] = { symbol:S.sym, price:S.candles.length?S.candles[S.candles.length-1].close:0, rootTag:S.locAudit?.phase||'F2', eb5:nv(S.std[S.sym]?.['exp_btc:5m'],0) };
-    }
-    $id('tkStrip').innerHTML=top5.map(function(q){
-      var sy=q.symbol, c=S.std[sy]||{}, px=(sy===S.sym&&S.candles.length)?S.candles[S.candles.length-1].close:(q.price||nv(c.price,0));
-      var eb5=nv(c['exp_btc:5m'],q.eb5||0), up=eb5>=0;
-      var sv=(sy===S.sym&&S.candles.length>=10)?S.candles.slice(-12).map(function(k){return k.close;}):[100,100+eb5*0.2,100+eb5*0.5,100+eb5];
-      return '<div class="tk-c'+(sy===S.sym?' on':'')+'" data-tk="'+esc(sy)+'">' +
-        '<div style="display:flex;justify-content:space-between;font-size:8.2px;"><strong style="color:#fff;">'+esc(sSym(sy))+'</strong><span style="color:#00ff88;font-size:7px;font-weight:800;">'+esc(q.rootTag||q.phase||'RAIZ')+'</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;"><span style="font-size:7.6px;color:#cbd5e1;">'+(px>0?fPx(px):'--')+'</span>'+spark(sv,up)+'</div>' +
-        '<div style="font-size:7.1px;font-weight:700;color:'+(up?'#00ff88':'#f59e0b')+';">expBTC '+(eb5>=0?'+':'')+eb5.toFixed(1)+'</div></div>';
-    }).join('');
-    Array.prototype.forEach.call($id('tkStrip').querySelectorAll('[data-tk]'),function(el){el.onclick=function(){setRadar(false,false);openCoin(el.getAttribute('data-tk'),S.tf,true,false);};});
-  }
+  $id('copyRanking').onclick=async function(){
+    const group=S.lens==='rank'?activeGroup():{label:S.lens,rows:S.queue};
+    const report=DeskRanking.report(group,S.radar),field=$id('rankText');
+    try{await navigator.clipboard.writeText(report);field.hidden=true;showToast('ANÁLISE COPIADA',group.label,'TOP 3',true);}
+    catch(_){field.hidden=false;field.value=report;field.focus();field.select();}
+  };
 
   function workerStatus(){
     return window.EncryptosEngineControl.paperStatus(S.botStateUnconfirmed ? null : S.cfg,S.radar);
@@ -1514,14 +1550,20 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     }
   }
 
+  function confirmedBook(){
+    const age=Date.now()-Number(S.radar?.ts);
+    const ledger=S.radar?.paperLedger;
+    return age>=0 && age<=120000 && ledger?.ready && ledger.migrationsReady ? ledger.summary : null;
+  }
+  function cloudPositions(){
+    return (confirmedBook()?.open||[]).filter(row=>row.source==='PAPER_CLOUD');
+  }
   function renderEquity(){
     renderRunMode();
     var bs=Math.max(10,+S.baseBank||50),eq=bs,w=0,l=0,st=0,cv=[bs];
     if(S.demo){eq=S.dEq;w=S.dW;l=S.dL;cv=S.dCurve.slice(-40);st=Math.max(2,w-l);}
     else{
-      const age=Date.now()-Number(S.radar?.ts);
-      const ledger=S.radar?.paperLedger;
-      const book=age>=0 && age<=120000 && ledger?.ready && ledger.migrationsReady ? ledger.summary : null;
+      const book=confirmedBook();
       const usd=value=>Number.isFinite(value)?fUsd(value):'—';
       const net=book?.realizedNetUsd;
       $id('bigBal').textContent=usd(book?.equityUsd);
@@ -1784,8 +1826,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   }
 
   function renderOpenPositions(){
-    var wt=Object.values(S.botSt?.watching||{});
-    $id('cOpenList').innerHTML=wt.length?wt.map(function(w){var r=+w.lastRoePct||0;return '<div style="display:flex;justify-content:space-between;align-items:center;background:#07060d;border:1px solid #252038;padding:5px 8px;border-radius:7px;"><span><strong style="color:#fff;">'+esc(w.symbol)+'</strong> <span style="color:'+(w.side==='SHORT'?'#ff4769':'#00ff88')+';">'+esc(w.side)+' '+(w.leverage||10)+'x</span> · <strong style="color:'+(r>=0?'#00ff88':'#ff4769')+';">'+(r>=0?'+':'')+r.toFixed(1)+'% ROE</strong></span><button type="button" data-cl1="'+esc(w.symbol)+'" class="chip" title="Remove somente o acompanhamento virtual; não envia ordem à corretora." style="border-color:#ff4769;color:#ff8fa3;">Remover</button></div>';}).join(''):'<div style="color:var(--tx2);">Nenhuma posição aberta na nuvem agora.</div>';
+    const wt=cloudPositions();
+    $id('btnCloseAll').disabled=!wt.length;
+    if(!wt.length){
+      $id('cOpenList').textContent=confirmedBook()?'Nenhuma posição gerida pelo worker.':'Ledger sem confirmação.';
+      return;
+    }
+    $id('cOpenList').innerHTML=wt.length?wt.map(function(w){var r=w.lastRoePct;return '<div style="display:flex;justify-content:space-between;align-items:center;background:#07060d;border:1px solid #252038;padding:5px 8px;border-radius:7px;"><span><strong style="color:#fff;">'+esc(w.symbol)+'</strong> <span style="color:'+(w.side==='SHORT'?'#ff4769':'#00ff88')+';">'+esc(w.side)+' '+esc(w.leverage??'—')+'x</span> · <strong style="color:'+(r>=0?'#00ff88':'#ff4769')+';">'+(Number.isFinite(r)?(r>=0?'+':'')+r.toFixed(1)+'%':'—')+' ROE</strong></span><button type="button" data-cl1="'+esc(w.symbol)+'" class="chip" title="Remove somente o acompanhamento virtual; não envia ordem à corretora." style="border-color:#ff4769;color:#ff8fa3;">Remover</button></div>';}).join(''):'<div style="color:var(--tx2);">Nenhuma posição aberta na nuvem agora.</div>';
     Array.prototype.forEach.call($id('cOpenList').querySelectorAll('[data-cl1]'),function(b){b.onclick=function(){var sym=b.getAttribute('data-cl1');if(window.confirm('Remover '+sym+' do monitoramento virtual? Nenhuma ordem será enviada à corretora.'))sendCmd('CLOSE_SYM',sym);};});
   }
 
@@ -1822,7 +1869,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
       var nextCfg=Object.assign({},S.cfg,{
         onlyAltsRoot:$id('cOnlyAlts').checked,
-        preferredLens:S.lens,
+        preferredLens:S.lens==='rank'?S.cfg.preferredLens:S.lens,
         maxDistEma29Pct:+$id('cMaxDistEma').value||3.5,
         sideMode:$id('cSide').value,
         engineTf:$id('cTf').value,
@@ -2181,9 +2228,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         showToast('BOT TELEGRAM • TRADE',h0.symbol+' '+h0.side+' · '+(h0.reason||''),(rv>=0?'+':'')+rv.toFixed(1)+'% ROE',rv>=0);
       }
 
+      S.lastRankBatch=r[3]; refreshRank(r[3]);
       S.queue=buildAltSurfQueue();
-      if(firstBoot&&S.queue.length&&(NO_SURF[S.sym]||S.sym==='SOLUSDT')){
-        openCoin(S.queue[0].symbol,S.cfg.engineTf||S.tf,true,false);
+      if(S.queue.length&&(firstBoot||S.autoRadar&&!S.queue.some(x=>x.symbol===S.sym))){
+        openCoin(S.queue[0].symbol,S.queue[0].decision?.tf||S.cfg.engineTf||S.tf,true,false);
       }
       renderBotTogglePill();renderEquity();renderTickers();renderNode();renderOpenPositions();updateReason();renderConfigSyncStatus();
     }catch(e){
@@ -2199,7 +2247,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var p=lsG(LS_KEY,null); if(!p)return;
     ['oneScreen','carbon','autoRadar','showLtb','showEma'].forEach(function(k){if(typeof p[k]==='boolean')S[k]=p[k];});
     if(+p.baseBank>=10)S.baseBank=+p.baseBank;
-    if(p.lens){ S.lens=p.lens; $id('lensSel').value=p.lens; }
+    S.lens='rank'; $id('lensSel').value='rank';
   }
   function applyMode(){ document.body.classList.toggle('mode-cockpit',S.oneScreen); document.body.classList.toggle('mode-touch',!S.oneScreen); document.body.classList.toggle('theme-carbon',S.carbon); $id('btnScale').textContent=S.oneScreen?'⤢ 1-Tela':'↕ Scroll'; $id('btnScale').classList.toggle('on',S.oneScreen); setTimeout(resizeCh,60); }
   function setRadar(on,quiet){ S.autoRadar=Boolean(on); savePrefs(); $id('btnAutoRadar').textContent=S.autoRadar?'🔄 Giro Alts: ON':'⏸ Giro: Fixo'; $id('btnAutoRadar').className='chip '+(S.autoRadar?'grn':'amb'); if(!quiet)showToast('GIRO DE ALTCOINS NA RAIZ',S.autoRadar?'Navegando só nas melhores Alts na base (sem BTC/ETH)':'Altcoin fixada p/ sua análise manual',S.autoRadar?'AUTO':'FIXO',true); }
@@ -2282,10 +2330,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   };
   $id('btnScale').onclick=function(){S.oneScreen=!S.oneScreen;savePrefs();applyMode();};
   $id('lensSel').onchange=function(){
-    S.lens=this.value; savePrefs();
-    S.queue=buildAltSurfQueue(); S.rIdx=0;
+    S.lens=this.value; S.rSec=10; savePrefs();
+    S.queue=buildAltSurfQueue(); S.rIdx=0; $id('rankText').hidden=true;
     renderTickers(); renderEquity();
-    if(S.queue.length) openCoin(S.queue[0].symbol, S.tf, true, false);
+    if(S.queue.length) openCoin(S.queue[0].symbol, S.queue[0].decision?.tf||S.tf, true, false);
   };
   $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
   var openM=function(){renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
@@ -2299,7 +2347,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(ok)$id('cfgBg').classList.remove('open');
   };
   $id('btnCloseAll').onclick=function(){
-    var openCount=Object.keys(S.botSt&&S.botSt.watching||{}).length;
+    var openCount=cloudPositions().length;
+    if(!openCount)return;
     var confirmation='Remover TODAS as '+openCount+' posição(ões) do monitoramento virtual? Isto registra o resultado acompanhado e NÃO envia ordens de fechamento à corretora.';
     if(!window.confirm(confirmation))return;
     sendCmd('CLOSE_ALL');
@@ -2315,12 +2364,12 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
     refreshFreshness();
-    if(!S.demo && S.radar && Date.now()-S.radar.ts>120000 && !S.expired){S.expired=true;renderBotTogglePill();renderEquity();}
-    if(S.autoRadar&&S.queue.length){
+    if(!S.demo && S.radar && Date.now()-S.radar.ts>120000 && !S.expired){S.expired=true;renderBotTogglePill();renderEquity();renderOpenPositions();refreshRank(S.lastRankBatch);S.queue=buildAltSurfQueue();renderTickers();}
+    if(!document.hidden&&S.autoRadar&&S.queue.length>1){
       if(--S.rSec<=0){
         S.rSec=10; S.rIdx=(S.rIdx+1)%S.queue.length;
-        var nx=S.queue[S.rIdx], tfs=['15m','5m','1h'];
-        if(nx) openCoin(nx.symbol, tfs[S.rIdx%3], true, true);
+        var nx=S.queue[S.rIdx];
+        if(nx) openCoin(nx.symbol, nx.decision?.tf||S.tf, true, true);
       }
     }
     if(S.demo&&sc%3===0){
@@ -2331,13 +2380,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   setInterval(function(){if(!document.hidden)syncCloud(false);},14000);
 
   /* Boot: inicia direto em Altcoin (C3 ou SOLUSDT), NUNCA em BTC/ETH! */
-  loadPrefs(); applyMode(); renderRunMode(); renderBotTogglePill(); startLiqWs(); renderNode();
+  loadPrefs(); S.lens='rank';refreshRank(null); applyMode(); renderRunMode(); renderBotTogglePill(); startLiqWs(); renderNode();
   var qp=new URLSearchParams(window.location.search);
   var c3Keys=Object.keys(getC3Map()).filter(function(k){return !NO_SURF[k];});
   var iSym=qp.get('symbol')||(c3Keys[0]||'SOLUSDT'), iTf=qp.get('tf')||'15m';
   if(qp.get('symbol'))setRadar(false,true);
-  addLog('LONG',iSym,'boot · Caçador de Altcoins na Raiz (5 Módulos + Engine v5)','READY',true);
-  openCoin(iSym,iTf,true,false);
+  $id('chSym').textContent='Selecione uma moeda';
+  if(qp.get('symbol'))openCoin(iSym,iTf,true,false);
   syncCloud(!qp.get('symbol'));
 })();
 </script>

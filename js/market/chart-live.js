@@ -402,7 +402,7 @@ function changeTimeframe(newTf) {
           ? 'px-2 rounded font-extrabold bg-white text-[#050506] shadow-sm transition'
           : 'px-2 rounded font-medium text-[#8a8a95] hover:text-white transition';
       });
-      (0, __eqDeps.loadAllData)();
+      return (0, __eqDeps.loadAllData)();
     }
 
     return { flushLiveKlineTick, connectLiveKlineWs, loadAllData, changeSymbol, changeTimeframe };

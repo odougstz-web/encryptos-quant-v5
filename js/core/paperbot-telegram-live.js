@@ -1184,10 +1184,14 @@
   }
 
   /* 5. HUD STEALTH CARBONO (BOTÃO NO TOPO + BOTTOM-SHEET MOBILE iOS) */
+  root.addEventListener?.('eq5:cloud-paper-history-updated', updateHeaderBadge);
   function updateHeaderBadge() {
     const btn = document.getElementById('eq-ptg-header-btn');
     if (!btn) return;
-    const n = runtime.openPositions.length;
+    const ledger = getPaperLedger()?.getCachedState?.();
+    const summary = ledger?.migrations?.browser_v1 && ledger?.migrations?.cloud_v1
+      ? root.EncryptosPaperAccountLedger?.accountSummary?.(ledger) : null;
+    const n = summary?.openCount ?? '—';
     const dot = cfg.enabled ? ((cfg.tgEnabled && cfg.botToken && cfg.chatId) ? '#00ff88' : '#22c55e') : '#9ca3af';
     btn.innerHTML = `<span style="width:7px;height:7px;border-radius:99px;background:${dot};display:inline-block"></span><span>🤖📲 Paper+TG</span><strong style="color:${n > 0 ? '#00ff88' : '#d4d4d8'}">${n}</strong>`;
   }
@@ -1581,7 +1585,7 @@
       }
     });
     refreshOperationalConfig();
-    restoreCanonicalPositions().catch((err) => console.warn('[PAPER-LEDGER-RESTORE]', err));
+    restoreCanonicalPositions().then(updateHeaderBadge).catch((err) => console.warn('[PAPER-LEDGER-RESTORE]', err));
     setInterval(refreshOperationalConfig, 30000);
     root.addEventListener('eq94:eassets-data', (ev) => {
       const coins = ev?.detail?.coins || ev?.detail?.data || {};

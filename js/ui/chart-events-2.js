@@ -264,7 +264,9 @@ async function boot() {
         return;
       }
       (0, __eqDeps.initChart)();
-      await (0, __eqDeps.loadAllData)();
+      const tf = new URLSearchParams(window.location.search).get('tf');
+      if (['1m','5m','15m','1h','4h','1d'].includes(tf)) await __eqDeps.changeTimeframe(tf);
+      else await (0, __eqDeps.loadAllData)();
       window.dispatchEvent(new CustomEvent('eq94:request-data'));
       window.dispatchEvent(new CustomEvent('eq93:request-liquidity'));
     }
