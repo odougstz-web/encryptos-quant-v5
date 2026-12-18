@@ -55,6 +55,38 @@ const position = (reservation, source = 'PAPER_RADAR') => ({
   marginUsd: 50, notionalInitial: 200, leverage: 4, remWeight: 1
 });
 
+test('ledger retries a failed read once and keeps the ETag requirement', async () => {
+  const mock = firebaseMock();
+  let attempts = 0;
+  const ledger = create({
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.equal(options.headers['X-Firebase-ETag'], 'true');
+      if (++attempts === 1) throw new TypeError('Load failed');
+      return mock.fetchImpl(url, options);
+    }
+  });
+  await ledger.read();
+  assert.equal(attempts, 2);
+  assert.equal(mock.calls.put, 0);
+
+  mock.setMissingEtag(true);
+  await assert.rejects(ledger.read(), /não retornou ETag/);
+  assert.equal(attempts, 3);
+});
+
+test('ledger reports persistent network failure without exposing the request URL', async () => {
+  let attempts = 0;
+  const ledger = create({
+    fetchImpl: async () => {
+      attempts++;
+      throw new TypeError('Load failed');
+    }
+  });
+  await assert.rejects(ledger.read(), /Falha de conexão ao ler o Ledger Paper no Firebase/);
+  assert.equal(attempts, 2);
+});
+
 test('Firebase ledger reserves the same symbol atomically under concurrent writers', async () => {
   const mock = firebaseMock();
   const a = create(mock);
