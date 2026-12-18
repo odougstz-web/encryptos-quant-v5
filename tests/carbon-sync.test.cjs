@@ -72,3 +72,12 @@ test('worker projects committed P&L and remaining exposure only once after parti
   assert.equal(ledgerApi.accountSummary(state).marginUsd,null);
   assert.equal(ledgerApi.accountSummary(null),null);
 });
+
+test('chart separates adjacent micro prices and never formats missing prices as zero', () => {
+  const window={};
+  vm.runInNewContext(fs.readFileSync('js/ui/chart-format.js','utf8'),{window});
+  const {fmtPrice}=window.EncryptosParts.chartFormat({});
+  assert.notEqual(fmtPrice(0.00000021),fmtPrice(0.00000022));
+  assert.equal(fmtPrice(null),'--');
+  assert.equal(fmtPrice(110000),'110000.0');
+});
