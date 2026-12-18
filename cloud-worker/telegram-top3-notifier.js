@@ -1238,10 +1238,10 @@ function calcClosedBarAnalytics(candles) {
   const compRatio = (boxHigh12 - boxLow12) / Math.max(1e-9, res24 - sup24);
   const chartRangeLvl = compRatio <= 0.28 ? 5 : compRatio <= 0.38 ? 4 : compRatio <= 0.50 ? 3 : 2;
 
-  const cbBuy = Math.max(0, Math.min(bar.volume, bar.takerBuyVol || (bar.volume * 0.5)));
+  const cbBuy = Math.max(0, Math.min(bar.volume, (Number.isFinite(bar.takerBuyVol) ? bar.takerBuyVol : bar.volume * 0.5)));
   const cbSell = Math.max(1e-9, bar.volume - cbBuy);
   const closedBarTakerLong = Number((cbBuy / cbSell).toFixed(2));
-  const closedBarTakerShort = cbBuy > 0 ? Number((cbSell / cbBuy).toFixed(2)) : 1.4;
+  const closedBarTakerShort = Number((cbSell / Math.max(1e-9, cbBuy)).toFixed(2));
   const span = Math.max(1e-12, bar.high - bar.low);
 
   return {
@@ -1407,8 +1407,8 @@ function classifyAndRouteStrategy(input) {
     (fClosed && (fClosed.wyckoffReaccumSweepLps || fClosed.wyckoffRedistributionLps)) ||
     (fLive && (fLive.wyckoffReaccumSweepLps || fLive.wyckoffRedistributionLps)) ||
     (nearDynamicEmas && (isLong
-      ? (barInfo.closedBar.close > barInfo.closedBar.open && curPrice >= barInfo.ema21 * 0.997)
-      : (barInfo.closedBar.close < barInfo.closedBar.open && curPrice <= barInfo.ema21 * 1.003)))
+      ? (barInfo.closedBar.low <= barInfo.ema21 * 1.008 && barInfo.closedBar.close > barInfo.closedBar.open && curPrice >= barInfo.ema21 * 0.997)
+      : (barInfo.closedBar.high >= barInfo.ema21 * 0.992 && barInfo.closedBar.close < barInfo.closedBar.open && curPrice <= barInfo.ema21 * 1.003)))
   );
   const springOr2ndWave = Boolean(
     isFreshLtb ||
@@ -2044,7 +2044,18 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     oiAvailable ? directionalOiTrend : null,
     cfg.minOiTrend
   );
-  const deskTakerGate = resolveDeskMetricGate(directionalTakerRatio, cfg.minTakerRatio);
+  const flowEvidence = {
+    ratio: directionalTakerRatio, minimum: cfg.minTakerRatio,
+    wick: side === 'LONG' ? barInfo.upperWickPct : barInfo.lowerWickPct,
+    realTaker: Number.isFinite(barInfo.closedBar.takerBuyVol) && barInfo.closedBar.takerBuyVol >= 0 && barInfo.closedBar.volume > 0,
+    freshBreak: side === 'LONG' ? SharedE123Decision.freshClosedBreak(candlesTf.slice(0, -1), tf, CACHED_SANDBOX?.EncryptosTrendlinesLtb?.computeAutoTrendlines).long : SharedE123Decision.freshClosedBreak(candlesTf.slice(0, -1), tf, CACHED_SANDBOX?.EncryptosTrendlinesLtb?.computeAutoTrendlines).short,
+    directionalClose: side === 'LONG' ? barInfo.closedBarBull : barInfo.closedBarBear,
+    macroCause: Boolean(accum.hasHtfAccum && btcSupportsSide),
+    flowConfirmed: Boolean(oiAvailable && deskOiGate.approved && Number(hft.tpsRatio) >= 1.25),
+    nearBase: route.distBaseAtr <= 3.1 && Math.abs(barInfo.distEma29Pct) <= cfg.maxDistEma29Pct,
+    rejected: side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close
+  };
+  const deskTakerGate = SharedE123Decision.evaluateTakerContext(flowEvidence);
 
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
   const mlProb = predictStrategySpecialistMlProb(mlModel, side, vec8, fClosed?.vec16, extras.brain16d, route.strategyKey);
@@ -2190,7 +2201,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!phaseGate.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
   else if (!median20Gate.approved) veto = `trades_abaixo_mediana20(${median20Gate.ratio === null ? 'indisponivel' : median20Gate.ratio.toFixed(2) + 'x'})`;
   else if (!deskOiGate.approved) veto = `oi_trend_direcional(${Number(deskOiGate.observed).toFixed(2)}<${deskOiGate.minimum})`;
-  else if (!deskTakerGate.approved) veto = `taker(${Number(deskTakerGate.observed).toFixed(2)}<${deskTakerGate.minimum})`;
+  else if (!deskTakerGate.approved) veto = `taker_contexto(${deskTakerGate.observed ?? 'indisponivel'}; minimo=${deskTakerGate.minimum}; ${deskTakerGate.mode})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryAllowed) veto = reentryReason;
@@ -2278,6 +2289,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     tpsRatio: hft.tpsRatio,
     atrPct: barInfo.atrPct,
     verdict: veto ? 'VETOED' : 'APPROVED',
+    monitoringState: SharedE123Decision.monitoringState(riskPlan?.vetoReason || veto, side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close),
     vetoReason: veto || `APROVADA ${route.strategyKey} (${effLev}x · Base ${route.distBaseAtr} ATR)`,
     strategyName: stratDisplay,
     stats: {
@@ -2318,7 +2330,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       median20Approved: median20Gate.approved,
       tradesMedian20Ratio: median20Gate.ratio,
       deskOiGate,
-      deskTakerGate,
+      deskTakerGate, flowEvidence,
       directionalOiTrend,
       directionalTakerRatio,
       isStretchedFromEma29: Boolean(isStretchedFromEma29),

@@ -317,5 +317,45 @@
     };
   }
 
-  return { STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
+  // Paper-only context: a fresh closed trendline break can corroborate near-balanced
+  // taker flow. Never use an open candle, an old break, or an invented volume ratio.
+  function freshClosedBreak(candles, tf, compute) {
+    if (!Array.isArray(candles) || candles.length < 24 || typeof compute !== 'function') return { long: false, short: false };
+    try {
+      const now = compute(candles, tf, { strictBacktest: true });
+      const old = compute(candles.slice(0, -2), tf, { strictBacktest: true });
+      if (!now || !old) return { long: false, short: false };
+      return {
+        long: Boolean((now.brokenLtb || now.ltb?.broken) && !(old.brokenLtb || old.ltb?.broken) && old.ltb),
+        short: Boolean((now.brokenLta || now.lta?.broken) && !(old.brokenLta || old.lta?.broken) && old.lta)
+      };
+    } catch (_) { return { long: false, short: false }; }
+  }
+
+  function evaluateTakerContext(input = {}) {
+    const ratio = input.ratio == null ? NaN : Number(input.ratio);
+    const minimum = Number(input.minimum);
+    const wick = input.wick == null ? NaN : Number(input.wick);
+    const valid = Number.isFinite(ratio) && ratio >= 0 && Number.isFinite(minimum) && minimum > 0;
+    const wickOk = Number.isFinite(wick) && wick >= 0 && wick <= 44;
+    if (!valid || !wickOk) return { approved: false, mode: 'VETO', observed: valid ? ratio : null, minimum };
+    if (ratio >= minimum) return { approved: true, mode: 'STANDARD', observed: ratio, minimum };
+    const floor = Math.max(0.90, minimum * 0.80);
+    const contextual = input.realTaker === true && input.freshBreak === true &&
+      input.directionalClose === true && input.macroCause === true &&
+      input.flowConfirmed === true && input.nearBase === true &&
+      input.rejected !== true && wick <= 30 && ratio + 1e-9 >= floor;
+    return { approved: contextual, mode: contextual ? 'BREAKOUT_CONTEXT' : 'WAIT_FLOW', observed: ratio, minimum, floor };
+  }
+
+  function monitoringState(reason, pullingBack = false) {
+    const text = String(reason || '').toLowerCase();
+    if (/stop_estrutural_esticado|esticada|distância ema29/.test(text)) {
+      return pullingBack ? 'PULLBACK_FORMING' : 'WAIT_PULLBACK';
+    }
+    if (/taker|fluxo/.test(text)) return 'WAIT_FLOW';
+    return null;
+  }
+
+  return { freshClosedBreak, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });
