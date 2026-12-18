@@ -118,7 +118,7 @@ test('Cloud persists the adaptive structural sizing as an estimate without inven
   const sizingImplementation = source.slice(sizingStart, sizingEnd);
   assert.doesNotMatch(
     sizingImplementation,
-    /(?:realizedUsd|realizedNetUsd|netUsd)\\s*:/,
+    /(?:realizedUsd|realizedNetUsd|netUsd)\s*:/,
     'planned sizing must not create a realized USD PnL field'
   );
 });
