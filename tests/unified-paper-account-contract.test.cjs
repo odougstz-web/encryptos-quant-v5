@@ -93,6 +93,47 @@ function buildUnifiedAccount(options = {}) {
       closedAt: Date.now() - 1200000
     }]
   };
+  const ledgerClosures = [];
+  const closedLedger = new Map();
+  let state = null;
+  let canonicalEquity = 10008;
+  let canonicalRealizedNetUsd = 0;
+  function buildCanonicalState() {
+    const positions = {};
+    const addOpen = (row, source) => {
+      if (!row || !(row.id || row.uid) || !row.symbol) return;
+      const id = String(row.id || row.uid || '');
+      if (!id) return;
+      const closeRecord = closedLedger.get(id);
+      positions[id] = { id, symbol: row.symbol, side: row.side || 'LONG', source, status: closeRecord ? 'CLOSED' : 'OPEN', snapshot: row, closeRecord: closeRecord || null, reservationId: row.paperReservationId || null };
+    };
+    (state?.openPositions || []).forEach(row => addOpen(row, 'PAPER_TERMINAL'));
+    (paperRadar.openPositions || []).forEach(row => addOpen(row, 'PAPER_RADAR'));
+    (cloudOpenTrades || []).forEach(row => addOpen(row, 'PAPER_CLOUD'));
+    const addClosed = (rows, source) => (rows || []).forEach(row => {
+      if (!row || !row.id || !row.symbol || positions[String(row.id)]) return;
+      positions[String(row.id)] = { id: String(row.id), symbol: row.symbol, side: row.side || 'LONG', source, status: 'CLOSED', snapshot: row, closeRecord: row, closedAt: row.closedAt || Date.now() };
+    });
+    addClosed(paperRadar.journal, 'PAPER_RADAR');
+    addClosed(state?.journal, 'PAPER_TERMINAL');
+    addClosed(cloudClosedTrades, 'PAPER_CLOUD');
+    for (const [id, record] of closedLedger.entries()) {
+      if (positions[id]) { positions[id].status = 'CLOSED'; positions[id].closeRecord = record; }
+    }
+    return { revision: 1, migrations: options.canonicalMigrationsReady === false ? {} : { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } }, account: { initialEquityUsd: 10008, equityUsd: canonicalEquity, realizedNetUsd: canonicalRealizedNetUsd }, positions, daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 3, netUsd: canonicalRealizedNetUsd, startingEquityUsd: 10008, consecutiveLosses: 0, pauseUntilTs: 0 } };
+  }
+  const paperLedger = {
+    getCachedState: () => buildCanonicalState(),
+    async read() { return buildCanonicalState(); },
+    async closePosition(id, record) {
+      if (closedLedger.has(String(id))) {
+        return { ok: true, idempotent: true, position: { id, status: 'CLOSED', closeRecord: closedLedger.get(String(id)) } };
+      }
+      ledgerClosures.push({ id, record });
+      closedLedger.set(String(id), record);
+      return { ok: true, idempotent: false, position: { id, status: 'CLOSED', closeRecord: record } };
+    }
+  };
   const paperRadarApi = {
     getState: () => paperRadar,
     getConfig: () => paperConfig,
@@ -103,6 +144,7 @@ function buildUnifiedAccount(options = {}) {
     EncryptosParts: {},
     EncryptosPaperTelegram: paperRadarApi,
     EncryptosBacktestTelegramPaper: {
+      getPaperLedger: () => paperLedger,
       getCloudClosedTrades: () => cloudClosedTrades.slice(),
       getCloudOpenTrades: () => cloudOpenTrades.slice(),
       getCloudSyncStatus: () => ({ available: true, syncedAt: Date.now() })
@@ -114,7 +156,7 @@ function buildUnifiedAccount(options = {}) {
   sandbox.window = sandbox;
   vm.runInNewContext(read('js/strategy/risk-guard.js'), sandbox, { filename: 'js/strategy/risk-guard.js' });
 
-  const state = {
+  state = {
     activeTab: 'risk',
     risk: {
       startingEquity: 10000,
@@ -181,10 +223,38 @@ function buildUnifiedAccount(options = {}) {
     checkRiskGuards: () => ({ ok: true, reason: 'LIBERADO' })
   };
   const api = sandbox.EncryptosParts.terminalRisk(deps);
-  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, cloudOpenTrades, closedByRadar, eventHandlers };
+  return {
+    sandbox, api, deps, state, paperRadar, paperConfig,
+    cloudClosedTrades, cloudOpenTrades, closedByRadar, ledgerClosures, eventHandlers,
+    setCanonicalAccount(equityUsd, realizedNetUsd) {
+      canonicalEquity = Number(equityUsd);
+      canonicalRealizedNetUsd = Number(realizedNetUsd);
+    }
+  };
 }
 
-test('Radar Paper Bot and Terminal share one account snapshot without copying positions across ledgers', () => {
+test('legacy Paper positions remain visible until both canonical migrations are committed', () => {
+  const { api, cloudOpenTrades } = buildUnifiedAccount({ canonicalMigrationsReady: false });
+  cloudOpenTrades.push({
+    uid: 'TG_LEGACY_PREBOOT_SUI',
+    symbol: 'SUIUSDT',
+    side: 'SHORT',
+    entry: 2.1,
+    exit: 2.08,
+    roePct: 8.4,
+    isOpen: true
+  });
+
+  const account = api.getUnifiedPaperAccountSnapshot();
+  assert.equal(account.canonicalLedgerReady, false);
+  assert.equal(account.openPositions.length, 3);
+  assert.ok(account.openPositions.some((row) => row.source === 'PAPER_TERMINAL'));
+  assert.ok(account.openPositions.some((row) => row.source === 'PAPER_RADAR'));
+  assert.ok(account.openPositions.some((row) => row.source === 'PAPER_CLOUD'));
+  assert.ok(account.closedTrades.some((row) => row.id === 'RADAR-CLOSED-1'));
+});
+
+test('Radar and Terminal execution caches project one canonical Paper account', () => {
   const { api, state, paperRadar } = buildUnifiedAccount();
   const account = api.getUnifiedPaperAccountSnapshot();
 
@@ -196,8 +266,8 @@ test('Radar Paper Bot and Terminal share one account snapshot without copying po
   assert.equal(account.openPositions.length, 2, 'both engines appear in the same open-position view');
   assert.equal(account.openPositions[0].source, 'PAPER_TERMINAL');
   assert.equal(account.openPositions[1].source, 'PAPER_RADAR');
-  assert.equal(state.openPositions.length, 1, 'Terminal keeps its own open ledger');
-  assert.equal(paperRadar.openPositions.length, 1, 'Radar keeps its own open ledger');
+  assert.equal(state.openPositions.length, 1, 'Terminal retains only its executor cache');
+  assert.equal(paperRadar.openPositions.length, 1, 'Radar retains only its executor cache');
   assert.ok(account.openPositions.every((position) => position.pnlReady), 'complete positions must have a valid live PnL');
   assert.ok(account.totalEquity > account.equity, 'open PnL is included in total account equity');
 });
@@ -244,8 +314,12 @@ test('partial profit already credited to Radar equity is not double-counted as u
 
   assert.ok(Math.abs(radarPosition.pnlUsd - (2 + expectedRemainingPnl)) < 0.000001,
     'the trade card includes realized partial plus remaining position');
-  assert.ok(Math.abs(account.unrealizedPnl - (expectedRemainingPnl + account.openPositions.find((p) => p.source === 'PAPER_TERMINAL').pnlUsd)) < 0.000001,
-    'the account adds only remaining Radar PnL because partial PnL is already in Radar equity');
+  const terminalPosition = account.openPositions.find((p) => p.source === 'PAPER_TERMINAL');
+  const terminalRemainingGross = (terminalPosition.mark - terminalPosition.entry) * terminalPosition.qtyRemaining;
+  const terminalRemainingFees = ((terminalPosition.entry + terminalPosition.mark) * terminalPosition.qtyRemaining * 0.0015) / 2;
+  const terminalRemainingPnl = terminalRemainingGross - terminalRemainingFees;
+  assert.ok(Math.abs(account.unrealizedPnl - (expectedRemainingPnl + terminalRemainingPnl)) < 0.000001,
+    'the account adds only remaining Radar and Terminal PnL because realized partials are already in canonical equity');
 });
 
 test('the consolidated journal includes Radar winners, Terminal trades, and deduplicates legacy mirrored IDs', () => {
@@ -266,16 +340,18 @@ test('the consolidated journal includes Radar winners, Terminal trades, and dedu
   assert.equal(radarClosed[0].partialCount, 1);
 });
 
-test('a unified close dispatches Radar positions to Radar and Terminal positions to Terminal', () => {
-  const { sandbox, api, state, closedByRadar } = buildUnifiedAccount();
-  sandbox.closeUnifiedPaperPosition('RADAR-OPEN-1', 'PAPER_RADAR');
+test('a unified close dispatches Radar positions to Radar and Terminal positions to Terminal', async () => {
+  const { sandbox, api, state, closedByRadar, ledgerClosures } = buildUnifiedAccount();
+  await sandbox.closeUnifiedPaperPosition('RADAR-OPEN-1', 'PAPER_RADAR');
   assert.equal(closedByRadar.length, 1);
   assert.equal(closedByRadar[0].id, 'RADAR-OPEN-1');
   assert.equal(state.openPositions.length, 1, 'closing Radar must not modify Terminal positions');
 
-  sandbox.closeUnifiedPaperPosition('TERMINAL-OPEN-1', 'PAPER_TERMINAL');
-  assert.equal(state.openPositions.length, 0, 'Terminal close is routed to its own state and ledger');
+  await sandbox.closeUnifiedPaperPosition('TERMINAL-OPEN-1', 'PAPER_TERMINAL');
+  assert.equal(state.openPositions.length, 0, 'Terminal cache is updated after canonical close confirmation');
   assert.equal(state.journal.length, 3);
+  assert.equal(ledgerClosures.length, 1, 'Terminal close is confirmed in the canonical Paper ledger first');
+  assert.equal(ledgerClosures[0].id, 'TERMINAL-OPEN-1');
   assert.equal(typeof sandbox.getUnifiedPaperAccountSnapshot, 'function');
 });
 
@@ -367,7 +443,8 @@ test('unified account preserves unavailable measurements and rolls stale Radar c
   const source = read('js/strategy/risk-guard.js');
   assert.ok(source.includes("if (value === null || value === undefined || value === '') return '—';"));
   assert.ok(source.includes('const radarDayIsCurrent = !ptgState || !ptgState.dayKey || ptgState.dayKey === todayKey;'));
-  assert.ok(source.includes('const dailyStartEquity = Math.max(1, equity - dailyPnl);'));
+  assert.ok(source.includes('const dailyStartEquity = Math.max(1, canonicalDaily && Number(canonicalDaily.startingEquityUsd) > 0'));
+  assert.ok(source.includes('Number(canonicalDaily.startingEquityUsd) : equity - dailyPnl'));
   assert.ok(source.includes('account.pauseUntilTs > Date.now()'));
   assert.ok(source.includes('data-paper-trade-id'));
   assert.ok(source.includes('expandedTradeIds.has(row.getAttribute'));
@@ -570,29 +647,168 @@ test('Terminal unlimited Paper mode removes direction caps only with explicit De
   assert.equal(api.checkRiskGuards('LONG').ok, true);
 });
 
-test('Cloud and local Paper enforce the shared cross-engine position snapshot contract', () => {
+test('Cloud, Radar and Terminal share one canonical position book without a browser mirror', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
   const paper = read('js/core/paperbot-telegram-live.js');
   const account = read('js/strategy/risk-guard.js');
   const panel = read('js/ui/backtest-telegram-paper.js');
+  const ledger = read('js/core/paper-account-ledger.js');
+  const indexApp = read('js/ui/index-app.js');
 
-  assert.ok(panel.includes("fbReq('paperbot_local_open_state', 'PUT'"), 'browser publishes local open positions');
-  assert.ok(panel.includes("fbReq('telegram_cloud_state', 'GET')"), 'browser refreshes the Cloud position book');
-  assert.ok(panel.includes('cloudSourceUpdatedAt'), 'Paper uses source freshness, not merely a successful HTTP read');
-  assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"), 'Cloud reads the local Paper book');
-  assert.ok(worker.includes('estado_paper_local_nao_sincronizado'), 'Cloud does not assume an unknown local book is empty');
-  assert.ok(worker.includes('limite_global_abertas'), 'Cloud enforces the combined global exposure cap');
-  assert.ok(worker.includes('simbolo_ja_aberto_no_paper_local'), 'Cloud blocks a symbol already open locally');
-  assert.ok(account.includes("source: 'PAPER_CLOUD'"), 'shared account exposes Cloud open positions to local risk');
-  assert.ok(paper.includes('getCloudSyncStatus'), 'local Paper requires a current Cloud state snapshot');
-  assert.ok(paper.includes('já aberta no Telegram Cloud'), 'local Paper blocks a duplicate Cloud symbol');
+  assert.ok(indexApp.includes('window.__EQ_TERMINAL_STATE__ = state'), 'Terminal exposes its existing state for the one-time browser migration');
+  assert.ok(panel.includes('root.__EQ_TERMINAL_STATE__'), 'the one-time browser migration reads the actual Terminal state');
+  assert.ok(account.includes('if (canonicalLedgerReady) {'), 'migrated closed history is sourced only from canonical CLOSED positions');
+  assert.ok(panel.includes("bootstrapLegacyBook('browser_v1'"), 'browser legacy records are migrated once');
+  assert.ok(panel.includes("bootstrapLegacyBook('cloud_v1'"), 'Cloud legacy records are migrated once');
+  assert.ok(panel.indexOf("bootstrapLegacyBook('cloud_v1'") < panel.indexOf('ledger.initializeAccount('),
+    'all legacy books are imported before the canonical account balance is seeded');
+  assert.ok(paper.includes("Number(canonicalBeforeReserve.account?.equityUsd) > 0"),
+    'Radar blocks entries until the one canonical equity exists');
+  assert.ok(read('js/ui/trade-panel.js').includes("Number(canonicalState.account?.equityUsd) > 0"),
+    'Terminal blocks entries until the one canonical equity exists');
+  assert.ok(panel.includes("bootstrapLegacyBook('cloud_v1'"), 'Cloud legacy records are migrated once');
+  assert.ok(panel.includes('ledger.getCachedState'), 'Cloud UI reads canonical cached positions');
+  assert.ok(panel.includes('function getCanonicalPaperState()'), 'the Paper UI has one canonical readiness gate');
+  assert.ok(panel.includes('var canonical = getCanonicalPaperState();'), 'open and closed Paper views prefer canonical rows');
+  assert.ok(panel.includes("ledger.reconcile({ browser: browserRows })"), 'browser reconciliation observes only real browser executor caches');
+  assert.ok(panel.includes('getPaperLedgerConfigStatus'), 'the UI exposes a safe Cloud/browser database identity comparison');
+  assert.ok(worker.includes('paperLedgerDatabaseKey'), 'Cloud publishes a non-secret Firebase/path identity');
+  assert.ok(!worker.includes('ledger.saveReconciliation(paperLedgerReport)'), 'Cloud must not overwrite the browser cache reconciliation with a self-comparison');
+  assert.ok(worker.includes('CANONICAL_CACHE_REBUILT'), 'Cloud reports cache rebuild status separately from browser reconciliation');
+  assert.ok(panel.includes('radar.getState()'), 'reconciliation compares the actual Radar execution cache');
+  assert.ok(panel.includes('root.__EQ_TERMINAL_STATE__'), 'reconciliation compares the actual Terminal execution cache');
+  assert.ok(!panel.includes("fbReq('paperbot_local_open_state', 'PUT'"), 'browser no longer publishes a second open-position book');
+  assert.ok(!worker.includes("fbReq('paperbot_local_open_state', 'GET')"), 'Cloud no longer depends on a browser-maintained book');
+  assert.ok(worker.includes('paperMigrationsReady'), 'Cloud blocks new entries until one-time browser migration is complete');
+  assert.ok(worker.includes('delete stateToSave.watching'), 'Cloud does not persist its tick cache as a second book');
+  assert.ok(worker.includes('tgState.watching = nextWatching'), 'Cloud reconstructs its tick cache from canonical rows');
+  assert.ok(paper.includes('await ledger.reserveOpen('), 'Radar uses atomic canonical reservations');
+  assert.ok(!paper.includes('Estado do Telegram Cloud indisponível/desatualizado'), 'Radar does not use Telegram freshness as a second-book admission gate');
+  assert.ok(account.includes('canonicalLedgerReady'), 'the account projection exposes canonical-ledger readiness');
+  assert.ok(ledger.includes('async function bootstrapLegacyBook'), 'legacy sources are imported through idempotent one-time migrations');
 });
 
-test('Cloud keeps the last known local Paper book when the browser is offline', () => {
+test('Cloud no longer requires a browser-maintained Paper book while the browser is offline', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
-  assert.ok(worker.includes('Number(localPaperState.updatedAt) > 0'));
-  assert.ok(worker.includes('Keep the last published local book'));
-  assert.ok(worker.includes('estado_paper_local_nao_sincronizado'));
-  assert.ok(worker.includes("fbReq('paperbot_local_open_state', 'GET')"));
-  assert.ok(!worker.includes('localPaperStateAgeMs'), 'Cloud must not require the browser tab to heartbeat every 90 seconds');
+  assert.ok(!worker.includes("fbReq('paperbot_local_open_state', 'GET')"));
+  assert.ok(worker.includes('paperMigrationsReady'), 'Cloud waits for the one-time canonical browser migration before new entries');
+  assert.ok(worker.includes('Cloud tick manager from canonical OPEN/CLOSING rows'));
+  assert.ok(worker.includes('tgState.watching = nextWatching'), 'Cloud rebuilds its in-memory manager from the ledger on each cycle');
+  assert.ok(!worker.includes('localPaperStateAgeMs'));
+});
+
+
+test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before opening and closing', () => {
+  const paper = read('js/core/paperbot-telegram-live.js');
+  const terminal = read('js/ui/trade-panel.js');
+  const risk = read('js/strategy/risk-guard.js');
+  const panel = read('js/ui/backtest-telegram-paper.js');
+  const index = read('index.html');
+  const cloud = read('cloud-worker/telegram-top3-notifier.js');
+
+  assert.match(index, /paper-account-ledger\.js[\s\S]*paperbot-telegram-live\.js/,
+    'browser must load the shared ledger before Paper Radar');
+  assert.match(panel, /function getPaperLedger\(\)/);
+  assert.match(panel, /async function reconcilePaperLedger\(force\)/);
+  assert.match(terminal, /await ledger\.reserveOpen\(/);
+  assert.match(terminal, /await ledger\.commitOpen\(/);
+  assert.match(terminal, /source: 'PAPER_TERMINAL'/);
+  assert.match(paper, /await ledger\.reserveOpen\(/);
+  assert.match(paper, /await ledger\.commitOpen\(/);
+  assert.match(paper, /await ledger\.closePosition\(/);
+  assert.match(risk, /async function closePaperPosition\(/);
+  assert.match(risk, /await ledger\.closePosition\(pos\.id, closeRecord\)/);
+  assert.match(risk, /root\.restoreTerminalPaperPositionsFromLedger = function/);
+  assert.match(panel, /await radar\.restoreCanonicalPositions\(\)/);
+  assert.match(panel, /root\.restoreTerminalPaperPositionsFromLedger\(terminalRows\)/);
+  assert.match(paper, /async function restoreCanonicalPositions\(\)/);
+  assert.match(cloud, /await getPaperLedger\(\)\.reserveOpen\(/);
+  assert.match(cloud, /await getPaperLedger\(\)\.commitOpen\(/);
+  assert.match(cloud, /async function closeCanonicalCloudPosition\([\s\S]*?await ledger\.closePosition\(/);
+  assert.match(cloud, /mode: 'SHADOW_ONLY'/);
+});
+
+
+test('Terminal close retry reuses the canonical closeRecord without crediting PnL twice', async () => {
+  const { api, state, ledgerClosures } = buildUnifiedAccount();
+  const original = state.openPositions[0];
+  const first = await api.closePaperPosition(original, 104, 'IDEMPOTENCY TEST');
+  assert.ok(first && Number.isFinite(Number(first.netUsd)));
+  assert.equal(ledgerClosures.length, 1);
+  const equityAfterFirstClose = state.risk.currentEquity;
+
+  // Simulate another stale browser tab restoring its pre-close local snapshot.
+  state.openPositions.push(Object.assign({}, original, { closeInProgress: false }));
+  const replay = await api.closePaperPosition(state.openPositions[0], 104, 'STALE TAB RETRY');
+  assert.equal(replay.id, original.id);
+  assert.equal(state.risk.currentEquity, equityAfterFirstClose);
+  assert.equal(state.journal.filter(record => record.id === original.id).length, 1);
+  assert.equal(ledgerClosures.length, 1, 'the canonical close is written only once');
+  assert.equal(state.openPositions.some(position => position.id === original.id), false);
+});
+
+test('Terminal positions recover from the canonical ledger after restart and closed PnL is applied once', () => {
+  const { sandbox, state, setCanonicalAccount } = buildUnifiedAccount();
+  const snapshot = {
+    id: 'TERMINAL-RECOVER-1',
+    source: 'PAPER_TERMINAL',
+    symbol: 'ADAUSDT',
+    side: 'SHORT',
+    entry: 1,
+    activeStop: 1.05,
+    initialQty: 100,
+    remQty: 100,
+    marginUsd: 100,
+    notional: 100,
+    leverage: 1,
+    openedAt: new Date(Date.now() - 60000).toISOString()
+  };
+  const openRow = {
+    id: snapshot.id,
+    symbol: snapshot.symbol,
+    side: snapshot.side,
+    source: 'PAPER_TERMINAL',
+    status: 'OPEN',
+    reservationId: 'TERM-RES-1',
+    snapshot
+  };
+  // A pre-migration Terminal cache can contain a source-less row without an ID.
+  state.openPositions = [Object.assign({}, snapshot, { id: undefined, source: undefined })];
+
+  const restored = sandbox.restoreTerminalPaperPositionsFromLedger([openRow]);
+  assert.equal(restored.restored, 1);
+  assert.equal(state.openPositions.length, 1);
+  assert.equal(state.openPositions[0].id, snapshot.id);
+
+  const closeRecord = {
+    id: snapshot.id,
+    source: 'PAPER_TERMINAL',
+    symbol: snapshot.symbol,
+    side: snapshot.side,
+    entry: 1,
+    exitPrice: 0.97,
+    qtyInitial: 100,
+    grossUsd: 3,
+    feesUsd: 0.2,
+    netUsd: 2.8,
+    reason: 'RECOVERED CLOSE'
+  };
+  const closedRow = Object.assign({}, openRow, { status: 'CLOSED', closeRecord });
+  const equityBefore = state.risk.currentEquity;
+  // The RTDB close transaction has already credited this PnL before
+  // the Terminal reloads its cache.
+  setCanonicalAccount(
+    Number((equityBefore + 2.8).toFixed(2)),
+    2.8
+  );
+  const recoveredClose = sandbox.restoreTerminalPaperPositionsFromLedger([closedRow]);
+  assert.equal(recoveredClose.closedRecovered, 1);
+  assert.equal(state.openPositions.length, 0);
+  assert.equal(state.risk.currentEquity, Number((equityBefore + 2.8).toFixed(2)));
+  assert.equal(state.journal.filter(row => row.id === snapshot.id).length, 1);
+
+  sandbox.restoreTerminalPaperPositionsFromLedger([closedRow]);
+  assert.equal(state.risk.currentEquity, Number((equityBefore + 2.8).toFixed(2)),
+    'replaying recovery must not realize the close twice');
+  assert.equal(state.journal.filter(row => row.id === snapshot.id).length, 1);
 });

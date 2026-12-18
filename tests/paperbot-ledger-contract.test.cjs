@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('PaperTelegram and Terminal do not write to the same position ledger', () => {
+test('Radar and Terminal keep separate execution caches but share the canonical account ledger', () => {
   const source = read('js/core/paperbot-telegram-live.js');
   assert.ok(!source.includes('LEGACY_STATE_KEY'));
   assert.ok(!source.includes('eq5_risk_paperbot_state_v1'));
@@ -17,6 +17,9 @@ test('PaperTelegram and Terminal do not write to the same position ledger', () =
   assert.ok(save.includes('safeWrite(CFG_KEY, cfg)'));
   assert.ok(save.includes('safeWrite(STATE_KEY, runtime)'));
   assert.ok(!save.includes('openPositions ='));
+  assert.ok(source.includes('getPaperLedger()'));
+  assert.ok(source.includes('await ledger.reserveOpen('));
+  assert.ok(source.includes('await ledger.closePosition('));
 });
 
 test('Telegram notification delivery is recorded only after Bot API confirms success', () => {

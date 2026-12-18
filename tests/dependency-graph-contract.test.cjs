@@ -144,3 +144,30 @@ test('Backtest loads the institutional Quant reality validator after the complet
   assert.match(read('js/strategy/backtest-reality-validator.js'), /btn-quant-reality-check/);
   assert.match(read('js/strategy/backtest-reality-validator.js'), /runFiveInstitutionalTests/);
 });
+
+
+test('the canonical Paper ledger loads before browser Paper executors', () => {
+  const html = read('index.html');
+  const refs = scriptRefs(html);
+  const ledger = refs.indexOf('./js/core/paper-account-ledger.js');
+  const radar = refs.indexOf('./js/core/paperbot-telegram-live.js');
+  const panel = refs.indexOf('./js/ui/backtest-telegram-paper.js');
+  assert.ok(ledger >= 0, 'Index must load the canonical Paper ledger');
+  assert.ok(radar > ledger, 'Paper Radar must load after the canonical ledger');
+  assert.ok(panel > ledger, 'Paper account panel must load after the canonical ledger');
+  assert.equal(refs.filter((src) => src === './js/core/paper-account-ledger.js').length, 1,
+    'Canonical ledger must not be loaded twice');
+  assert.ok(fs.existsSync(path.join(root, 'js/core/paper-account-ledger.js')));
+  const indexApp = read('js/ui/index-app.js');
+  assert.ok(indexApp.includes('window.__EQ_TERMINAL_STATE__ = state'),
+    'index app must expose the live Terminal state before the Paper panel migrates it');
+
+  const chartHtml = read('chart.html');
+  assert.match(chartHtml, /paper-account-ledger\.js\?v=1\.0\.2/,
+    'Chart page must not keep an older cached Paper ledger implementation');
+  const chartRefs = scriptRefs(chartHtml);
+  const chartLedger = chartRefs.indexOf('./js/core/paper-account-ledger.js');
+  const chartRadar = chartRefs.indexOf('./js/core/paperbot-telegram-live.js');
+  assert.ok(chartLedger >= 0 && chartRadar > chartLedger,
+    'standalone Chart must load the Paper ledger before its Radar bot');
+});

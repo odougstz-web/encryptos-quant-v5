@@ -1,6 +1,6 @@
 /**
  * ENCRYPTOS QUANT v5 — PAPER BOT & BOT TELEGRAM 24/7 (ESCADA 0-4) + MODAL FORENSE DE ENTRADAS REAIS
- * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.2)
+ * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.3)
  * Carregado em:    index.html (#view-risk)
  * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.2') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.3') {
     return;
   }
 
-  var VERSION = '2.6.2';
+  var VERSION = '2.6.3';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
@@ -226,15 +226,15 @@
     return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
   }
 
-  // Read-only ledger client factory. No Firebase write occurs until a mutating API is called.
   var paperLedgerClient = null;
   var paperLedgerClientKey = '';
+  var paperLedgerLastReconcileAt = 0;
 
   function getPaperLedger() {
-    var api = root.EncryptosPaperAccountLedger;
+    const api = root.EncryptosPaperAccountLedger;
     if (!api || typeof api.createFirebaseLedger !== 'function') return null;
-    var conn = getConn();
-    var key = conn.fbUrl + '|' + conn.fbSec;
+    const conn = getConn();
+    const key = conn.fbUrl + '|' + conn.fbSec;
     if (!paperLedgerClient || paperLedgerClientKey !== key) {
       paperLedgerClient = api.createFirebaseLedger({
         dbUrl: conn.fbUrl,
@@ -246,6 +246,216 @@
       paperLedgerClientKey = key;
     }
     return paperLedgerClient;
+  }
+
+  function getCloudLedgerRows() {
+    const watching = STATE.cloudState && STATE.cloudState.watching || {};
+    return Object.entries(watching).map(function (pair) {
+      const symbol = String(pair[0] || '').toUpperCase();
+      const position = pair[1] || {};
+      const openedAt = Number(position.openedAt);
+      const openedSec = Number(position.openedSec) || (Number.isFinite(openedAt) && openedAt > 0 ? Math.floor(openedAt / 1000) : 0);
+      const api = root.EncryptosPaperAccountLedger;
+      const legacyKey = String(position.signalId || [symbol, position.side, position.entry, position.stop].join(':'));
+      const fallbackId = openedSec > 0
+        ? ('TG_' + symbol + '_' + openedSec)
+        : ('TG_LEGACY_' + (api && api.stableHash ? api.stableHash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48)));
+      const id = String(position.id || fallbackId);
+      return Object.assign({}, position, { id: id, symbol: symbol, source: 'PAPER_CLOUD' });
+    });
+  }
+
+  function getRawLegacyBrowserBooks() {
+    var openRows = [];
+    var closedRows = [];
+    var seenOpen = new Set();
+    var seenClosed = new Set();
+    function addBook(raw, source) {
+      if (!raw || typeof raw !== 'object') return;
+      const hash = root.EncryptosPaperAccountLedger && root.EncryptosPaperAccountLedger.stableHash;
+      (Array.isArray(raw.openPositions) ? raw.openPositions : []).forEach(function (position) {
+        if (!position || typeof position !== 'object') return;
+        var row = Object.assign({}, position, { source: source });
+        var symbol = String(row.symbol || row.asset || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!symbol) return;
+        var openedAt = Number(row.openedAt || row.openedSec || row.ts || 0);
+        var openedSec = openedAt > 1000000000000 ? Math.floor(openedAt / 1000) : Math.floor(openedAt);
+        var legacyKey = [source, symbol, row.side || 'LONG', row.entry || row.entryPrice || '', row.stop || row.activeStop || '', openedSec].join(':');
+        var id = String(row.id || row.uid || (source + '_LEGACY_' + (hash ? hash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48))));
+        if (seenOpen.has(id)) return;
+        row.id = id;
+        seenOpen.add(id);
+        openRows.push(row);
+      });
+      (Array.isArray(raw.journal) ? raw.journal : []).forEach(function (record) {
+        if (!record || typeof record !== 'object') return;
+        var row = Object.assign({}, record, { source: source });
+        var symbol = String(row.symbol || row.asset || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!symbol) return;
+        var closedAt = Number(row.closedAt || row.closedAtMs || row.closedSec || 0);
+        var legacyKey = [source, symbol, row.side || 'LONG', row.entry || '', row.exit || row.exitPrice || '', closedAt, row.reason || ''].join(':');
+        var id = String(row.id || row.uid || (source + '_LEGACY_CLOSED_' + (hash ? hash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48))));
+        if (seenClosed.has(id)) return;
+        row.id = id;
+        seenClosed.add(id);
+        closedRows.push(row);
+      });
+    }
+    try {
+      var radar = root.EncryptosPaperTelegram && root.EncryptosPaperTelegram.getState
+        ? root.EncryptosPaperTelegram.getState() : null;
+      addBook(radar, 'PAPER_RADAR');
+    } catch (_) {}
+    try {
+      addBook(root.__EQ_TERMINAL_STATE__ || root.state || null, 'PAPER_TERMINAL');
+    } catch (_) {}
+    addBook(lsGet(KEYS.PAPER_LIVE, null), 'PAPER_RADAR');
+    addBook(lsGet(KEYS.PAPER_LEG, null), 'PAPER_TERMINAL');
+    return { openRows: openRows, closedRows: closedRows };
+  }
+
+  async function reconcilePaperLedger(force) {
+    const ledger = getPaperLedger();
+    if (!ledger) throw new Error('Ledger Paper indisponível no navegador.');
+    if (!force && Date.now() - paperLedgerLastReconcileAt < 30000) return null;
+
+    const localDatabaseKey = typeof ledger.getDatabaseKey === 'function' ? ledger.getDatabaseKey() : null;
+    const workerDatabaseKey = String(STATE.cloudState && STATE.cloudState.paperLedgerDatabaseKey || '');
+    if (workerDatabaseKey && localDatabaseKey && workerDatabaseKey !== localDatabaseKey) {
+      STATE.paperLedgerHealth = {
+        mode: 'CONFIG_MISMATCH',
+        localDatabaseKey,
+        workerDatabaseKey,
+        checkedAt: Date.now()
+      };
+      throw new Error('DIVERGÊNCIA REAL: Cloud Worker e navegador usam Firebase/path diferentes. Não vou reconciliar nem abrir como conta única.');
+    }
+    if (!workerDatabaseKey) {
+      STATE.paperLedgerHealth = {
+        mode: 'CONFIG_UNVERIFIED',
+        localDatabaseKey,
+        checkedAt: Date.now(),
+        message: 'O Worker ainda não publicou a identidade do ledger; banco comum ainda não foi comprovado.'
+      };
+    }
+
+    // Each legacy executor is imported exactly once. From this point onward its local
+    // state is a rebuildable execution cache, never a second account book.
+    const initialLedgerState = await ledger.read();
+    const needsAccountSeed = !initialLedgerState.account || !(Number(initialLedgerState.account.equityUsd) > 0);
+    const legacyAccount = needsAccountSeed && typeof root.getUnifiedPaperAccountSnapshot === 'function'
+      ? (root.getUnifiedPaperAccountSnapshot() || {}) : null;
+
+    // Commit the one-time source migrations before seeding equity. This makes
+    // Cloud partial PnL and a canonical close not yet mirrored to legacy history
+    // visible when the initial account balance is calculated.
+    const browserLegacy = getRawLegacyBrowserBooks();
+    const cloudLegacyRows = getCloudLedgerRows();
+    await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
+    await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
+      (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
+        .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
+      'CLOUD_FIRST_BOOT');
+
+    const existingLedgerState = await ledger.read();
+    if (!existingLedgerState.account || !(Number(existingLedgerState.account.equityUsd) > 0)) {
+      const legacyEquity = Number(legacyAccount && legacyAccount.equity);
+      if (!Number.isFinite(legacyEquity) || legacyEquity <= 0) {
+        throw new Error('Saldo legado Paper não pôde ser confirmado; conta canônica não foi inicializada.');
+      }
+
+      // Legacy Cloud aggregated realized PnL only on final close. Add active
+      // Cloud partials and ledger-only closes only when the old aggregate cannot
+      // already include them. The account seed is one-time and never repeated.
+      const cloudHistoryIds = new Set(
+        (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
+          .map(function (row) { return String(row && (row.id || row.uid) || ''); }).filter(Boolean)
+      );
+      const todayKey = new Date().toISOString().slice(0, 10);
+      let pendingCloudRealizedUsd = 0;
+      let pendingCloudDailyUsd = 0;
+      Object.values(existingLedgerState.positions || {}).forEach(function (position) {
+        if (String(position && position.source || '').toUpperCase() !== 'PAPER_CLOUD') return;
+        const status = String(position.status || '').toUpperCase();
+        if (status === 'OPEN' || status === 'CLOSING') {
+          pendingCloudRealizedUsd += Number(position.realizedNetUsd) || 0;
+          const snapshot = position.snapshot || {};
+          (Array.isArray(snapshot.partials) ? snapshot.partials : []).forEach(function (partial) {
+            const at = Number(partial && partial.at) || 0;
+            const net = Number(partial && (partial.netUsd ?? partial.realizedUsd));
+            if (at > 0 && new Date(at).toISOString().slice(0, 10) === todayKey && Number.isFinite(net)) {
+              pendingCloudDailyUsd += net;
+            }
+          });
+        } else if (status === 'CLOSED' && !cloudHistoryIds.has(String(position.id))) {
+          const closeRecord = position.closeRecord && typeof position.closeRecord === 'object'
+            ? position.closeRecord : {};
+          const history = closeRecord.history && typeof closeRecord.history === 'object'
+            ? closeRecord.history : closeRecord;
+          const net = Number(history.netUsd ?? history.realizedNetUsd ?? history.pnlUsd);
+          if (Number.isFinite(net)) {
+            pendingCloudRealizedUsd += net;
+            const closedAt = Number(position.closedAt || history.closedAt || history.closedSec) || 0;
+            const closedAtMs = closedAt > 1000000000000 ? closedAt : closedAt * 1000;
+            if (closedAtMs > 0 && new Date(closedAtMs).toISOString().slice(0, 10) === todayKey) {
+              pendingCloudDailyUsd += net;
+            }
+          }
+        }
+      });
+
+      const legacyDaily = legacyAccount.localDay || {};
+      await ledger.initializeAccount({
+        equityUsd: Number((legacyEquity + pendingCloudRealizedUsd).toFixed(8)),
+        source: 'LEGACY_ACCOUNT_MIGRATION',
+        daily: {
+          tradesOpened: legacyAccount.tradesToday ?? legacyDaily.count ?? 0,
+          netUsd: Number((Number(legacyAccount.dailyPnl ?? legacyDaily.netUsd ?? 0) + pendingCloudDailyUsd).toFixed(8)),
+          consecutiveLosses: legacyAccount.consecutiveLosses ?? 0,
+          pauseUntilTs: legacyAccount.pauseUntilTs ?? legacyDaily.pauseUntilTs ?? 0
+        }
+      });
+    }
+
+    const canonicalState = await ledger.read();
+    STATE.canonicalPaperState = canonicalState;
+    const canonicalRows = Object.values(canonicalState.positions || {});
+    const terminalRows = canonicalRows.filter(function (position) {
+      return String(position && position.source || '').toUpperCase() === 'PAPER_TERMINAL';
+    });
+
+    const radar = root.EncryptosPaperTelegram;
+    if (radar && typeof radar.restoreCanonicalPositions === 'function') {
+      await radar.restoreCanonicalPositions();
+    }
+    if (typeof root.restoreTerminalPaperPositionsFromLedger === 'function') {
+      root.restoreTerminalPaperPositionsFromLedger(terminalRows);
+    }
+
+    function readExecutorCache(raw, source) {
+      const rows = raw && Array.isArray(raw.openPositions) ? raw.openPositions : [];
+      return rows.filter(function (position) {
+        return position && typeof position === 'object' &&
+          !['CLOSED', 'CLOSING_PENDING'].includes(String(position.status || '').toUpperCase());
+      }).map(function (position) {
+        return Object.assign({}, position, { source: source });
+      });
+    }
+    const radarCache = radar && typeof radar.getState === 'function' ? radar.getState() : null;
+    const terminalCache = root.__EQ_TERMINAL_STATE__ || null;
+    const browserRows = readExecutorCache(radarCache, 'PAPER_RADAR')
+      .concat(readExecutorCache(terminalCache, 'PAPER_TERMINAL'));
+    // Cloud's tick manager is server-side, so it has no browser cache to compare.
+    // Its rows are taken from the canonical book after the Worker rebuilds them.
+    // Browser can observe only its real Radar/Terminal caches. The Cloud Worker
+    // rebuilds its ephemeral manager from the canonical book and no longer
+    // writes a competing self-comparison into state.reconciliation.
+    const report = await ledger.reconcile({ browser: browserRows });
+    await ledger.saveReconciliation(report);
+    paperLedgerLastReconcileAt = Date.now();
+    STATE.paperLedgerHealth = report;
+    STATE.canonicalPaperState = await ledger.read();
+    return report;
   }
 
   // Every dashboard read/write is bounded so one stalled Firebase request cannot freeze
@@ -375,8 +585,28 @@
     return 0;
   }
 
+  function getCanonicalPaperState() {
+    const ledger = getPaperLedger();
+    const state = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+    if (!state || !(Number(state.account?.equityUsd) > 0) ||
+        !state.migrations?.browser_v1 || !state.migrations?.cloud_v1) return null;
+    return state;
+  }
+
   function getCloudOpenTrades() {
     var wMap = (STATE.cloudState && STATE.cloudState.watching) || {};
+    var canonical = getCanonicalPaperState();
+    if (canonical) {
+      wMap = {};
+      Object.values(canonical.positions || {}).forEach(function (position) {
+        if (String(position.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+            !['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase())) return;
+        if (!position.snapshot || typeof position.snapshot !== 'object') return;
+        wMap[position.symbol] = Object.assign({}, position.snapshot, {
+          id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD'
+        });
+      });
+    }
     var out = [];
     Object.keys(wMap).forEach(function (k) {
       var w = wMap[k];
@@ -436,29 +666,45 @@
 
   function getLocalOpenTrades() {
     var out = [], seen = {};
-    var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), sources = [];
-    var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
-    if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
-      try {
-        var runtime = root.EncryptosPaperTelegram.getState();
-        if (runtime && Array.isArray(runtime.openPositions)) runtime.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
-      } catch (_) {}
-    }
-    if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
-    // Use the live terminal state first; localStorage is only the persistence fallback.
-    if (terminalState && Array.isArray(terminalState.openPositions)) {
-      terminalState.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
-    }
-    var telegramKnownIds = {};
-    if (pLive) {
-      (Array.isArray(pLive.openPositions) ? pLive.openPositions : []).concat(Array.isArray(pLive.journal) ? pLive.journal : []).forEach(function (p) {
-        if (p && p.id) telegramKnownIds[String(p.id)] = true;
+    var sources = [];
+    var canonical = getCanonicalPaperState();
+    if (canonical) {
+      Object.values(canonical.positions || {}).forEach(function (position) {
+        var source = String(position.source || '').toUpperCase();
+        if (!['PAPER_RADAR', 'PAPER_TERMINAL'].includes(source) ||
+            !['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()) ||
+            !position.snapshot || typeof position.snapshot !== 'object') return;
+        sources.push({
+          record: Object.assign({}, position.snapshot, {
+            id: position.id, symbol: position.symbol, side: position.side, source: position.source
+          }),
+          ledger: source === 'PAPER_RADAR' ? 'paper-telegram' : 'terminal-paper'
+        });
+      });
+    } else {
+      var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null);
+      var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
+      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
+        try {
+          var runtime = root.EncryptosPaperTelegram.getState();
+          if (runtime && Array.isArray(runtime.openPositions)) runtime.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
+        } catch (_) {}
+      }
+      if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
+      if (terminalState && Array.isArray(terminalState.openPositions)) {
+        terminalState.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
+      }
+      var telegramKnownIds = {};
+      if (pLive) {
+        (Array.isArray(pLive.openPositions) ? pLive.openPositions : []).concat(Array.isArray(pLive.journal) ? pLive.journal : []).forEach(function (p) {
+          if (p && p.id) telegramKnownIds[String(p.id)] = true;
+        });
+      }
+      if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) {
+        if (p && p.id && telegramKnownIds[String(p.id)]) return;
+        sources.push({ record: p, ledger: 'terminal-paper' });
       });
     }
-    if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) {
-      if (p && p.id && telegramKnownIds[String(p.id)]) return;
-      sources.push({ record: p, ledger: 'terminal-paper' });
-    });
 
     sources.forEach(function (source) {
       var p = source.record;
@@ -513,74 +759,90 @@
   function getClosedTradesUnified() {
     var out = [], seen = {};
     var delMap = (STATE.curation && STATE.curation.deletedIds) || {};
-    var tgHist = Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [];
+    var localSources = [];
+    var canonical = getCanonicalPaperState();
 
-    tgHist.forEach(function (h) {
-      if (!h || !h.symbol) return;
-      var sym = normSym(h.symbol);
-      var openedSec = timestampSec(h.openedSec || h.openedAt, timestampSec(h.closedAt, Math.floor(Date.now() / 1000)) - 900);
-      var uid = String(h.id || ('TG_' + sym + '_' + openedSec));
-      if (seen[uid] || delMap[uid]) return;
-      seen[uid] = 1;
-      var lev = Math.max(1, num(h.leverage, 10)), roe = num(h.roePct, 0);
-      out.push({
-        uid: uid, origin: 'CLOUD_CLOSED', originBadge: '☁️ Nuvem 24/7 · Telegram',
-        telegramEntryStatus: String(h.telegramEntryStatus || 'untracked'),
-        symbol: sym, side: String(h.side || 'LONG').toUpperCase(),
-        tf: String(h.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
-        subBotId: String(h.subBotId || extractSubBotTag(h.setupTag) || 'G8'),
-        setupTag: String(h.setupTag || 'Engine MTF Nuvem'), leverage: lev,
-        entry: num(h.entry, 0), exit: num(h.exit, 0), stop: num(h.stop, 0),
-        liq1: num(h.liq1, 0), target: num(h.target, 0),
-        mfePct: Number(num(h.mfePct, Math.max(0, roe / lev)).toFixed(2)),
-        maePct: Number(num(h.maePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)), netPct: Number(num(h.netPct, roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(h), beLocked: Boolean(h.beLocked), partialTaken: Boolean(h.partialTaken),
-        openedSec: openedSec, closedSec: timestampSec(h.closedSec || h.closedAt, 0),
-        reason: String(h.reason || (roe >= 0 ? 'TAKE PROFIT / SURF' : 'STOP LOSS')),
-        vec16: isVec16(h.vec16) ? h.vec16 : null, vec8: Array.isArray(h.vec8) ? h.vec8 : null, isOpen: false
+    if (canonical) {
+      Object.values(canonical.positions || {}).forEach(function (position) {
+        if (String(position.status || '').toUpperCase() !== 'CLOSED') return;
+        var closeRecord = position.closeRecord && typeof position.closeRecord === 'object'
+          ? position.closeRecord : {};
+        var record = closeRecord.history && typeof closeRecord.history === 'object'
+          ? closeRecord.history : closeRecord;
+        var source = String(position.source || '').toUpperCase();
+        var ledger = source === 'PAPER_CLOUD' ? 'paper-cloud'
+          : (source === 'PAPER_RADAR' ? 'paper-telegram' : 'terminal-paper');
+        localSources.push({
+          ledger: ledger,
+          record: Object.assign({}, position.snapshot || {}, record, {
+            id: position.id,
+            symbol: position.symbol,
+            source: position.source,
+            closedAt: position.closedAt || record.closedAt || record.closedSec
+          })
+        });
       });
-    });
+    } else {
+      var tgHist = Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [];
+      tgHist.forEach(function (h) {
+        if (h && typeof h === 'object') localSources.push({ record: h, ledger: 'paper-cloud' });
+      });
 
-    var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null), localSources = [];
-    var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
-    var radarRuntime = null;
-    if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
-      try { radarRuntime = root.EncryptosPaperTelegram.getState() || null; } catch (_) {}
+      var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null);
+      var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
+      var radarRuntime = null;
+      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
+        try { radarRuntime = root.EncryptosPaperTelegram.getState() || null; } catch (_) {}
+      }
+      if (Array.isArray(radarRuntime && radarRuntime.journal)) radarRuntime.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
+      if (Array.isArray(pLive && pLive.journal)) pLive.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
+      if (Array.isArray(terminalState && terminalState.journal)) terminalState.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
+      if (Array.isArray(pLeg && pLeg.journal)) pLeg.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
     }
-    // Live in-memory ledgers take precedence; persistent copies are retained as fallback and deduped by trade ID.
-    if (Array.isArray(radarRuntime && radarRuntime.journal)) radarRuntime.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
-    if (Array.isArray(pLive && pLive.journal)) pLive.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
-    if (Array.isArray(terminalState && terminalState.journal)) terminalState.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
-    if (Array.isArray(pLeg && pLeg.journal)) pLeg.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
 
     localSources.forEach(function (source) {
       var j = source.record;
       if (!j || !j.symbol) return;
-      var sym = normSym(j.symbol), openedSec = timestampSec(j.openedSec || j.openedAt, timestampSec(j.closedAt, Math.floor(Date.now() / 1000)));
-      var uid = String(j.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : 'TERM_') + sym + '_' + openedSec));
+      var sym = normSym(j.symbol);
+      var openedSec = timestampSec(j.openedSec || j.openedAt,
+        timestampSec(j.closedAt || j.closedSec, Math.floor(Date.now() / 1000)) - 900);
+      var uid = String(j.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : (source.ledger === 'paper-cloud' ? 'TG_' : 'TERM_')) + sym + '_' + openedSec));
       if (seen[uid] || delMap[uid]) return;
       seen[uid] = 1;
-      var lev = Math.max(1, num(j.leverage, 10)), roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
+      var lev = Math.max(1, num(j.leverage, 10));
+      var roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
+      var isCloud = source.ledger === 'paper-cloud';
       var isTg = source.ledger === 'paper-telegram';
       out.push({
-        uid: uid, ledger: source.ledger, origin: 'LOCAL_CLOSED',
-        originBadge: isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local',
-        telegramEntryStatus: isTg ? String(j.telegramEntryStatus || 'untracked') : 'not_applicable',
-        symbol: sym, side: String(j.side || 'LONG').toUpperCase(), tf: String(j.tf || '15m').toLowerCase(),
-        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName || j.viaLabel) || (isTg ? 'PTG' : 'LOC')),
-        setupTag: String(j.strategyName || j.viaLabel || j.setupTag || 'Paper Trade Local'), leverage: lev,
-        entry: num(j.entry || j.entryPrice, 0), exit: num(j.exit || j.exitPrice, 0),
-        stop: num(j.stop || j.stopPrice || j.activeStop, 0), liq1: num(j.liq1 || j.target1, 0),
-        target: num(j.target || j.target2 || j.surfTarget, 0),
+        uid: uid,
+        ledger: source.ledger,
+        origin: isCloud ? 'CLOUD_CLOSED' : 'LOCAL_CLOSED',
+        originBadge: isCloud ? '☁️ Nuvem 24/7 · Telegram' : (isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local'),
+        telegramEntryStatus: (isCloud || isTg) ? String(j.telegramEntryStatus || 'untracked') : 'not_applicable',
+        symbol: sym,
+        side: String(j.side || 'LONG').toUpperCase(),
+        tf: String(j.tf || (STATE.cloudConfig && STATE.cloudConfig.entryTf) || '15m').toLowerCase(),
+        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName || j.setupTag || j.viaLabel) || (isCloud ? 'G8' : (isTg ? 'PTG' : 'LOC'))),
+        setupTag: String(j.setupTag || j.strategyName || j.viaLabel || (isCloud ? 'Engine MTF Nuvem' : 'Paper Trade Local')),
+        leverage: lev,
+        entry: num(j.entry || j.entryPrice, 0),
+        exit: num(j.exit || j.exitPrice, 0),
+        stop: num(j.stop || j.stopPrice || j.activeStop || j.finalStop, 0),
+        liq1: num(j.liq1 || j.target1, 0),
+        target: num(j.target || j.target2 || j.surfTarget || j.targetPrice, 0),
         mfePct: Number(num(j.mfePct != null ? j.mfePct : (j.maxFavorablePct != null ? j.maxFavorablePct : j.maxWavePct), Math.max(0, roe / lev)).toFixed(2)),
         maePct: Number(num(j.maePct != null ? j.maePct : j.maxAdversePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)), netPct: Number(num(j.netPct, roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(j), beLocked: Boolean(j.beLocked || j.beMoved || j.hitLiq1),
-        partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1), openedSec: openedSec,
+        roePct: Number(roe.toFixed(1)),
+        netPct: Number(num(j.netPct, roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(j),
+        beLocked: Boolean(j.beLocked || j.beMoved || j.hitLiq1),
+        partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1),
+        openedSec: openedSec,
         closedSec: timestampSec(j.closedSec || j.closedAt, 0),
-        reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF LOCAL' : 'STOP LOSS LOCAL')),
-        vec16: isVec16(j.vec16) ? j.vec16 : null, vec8: Array.isArray(j.vec8) ? j.vec8 : null, isOpen: false
+        reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF' : 'STOP LOSS')),
+        vec16: isVec16(j.vec16) ? j.vec16 : null,
+        vec8: Array.isArray(j.vec8) ? j.vec8 : null,
+        isOpen: false
       });
     });
     return out.sort(function (a, b) { return (b.closedSec || b.openedSec) - (a.closedSec || a.openedSec); });
@@ -1172,28 +1434,6 @@
   /* =========================================================================
    * 5. SINCRONIA & COMANDOS DO PAINEL ESCADA 0-4 (PAUSAR, PING, FECHAR, ZERAR)
    * ========================================================================= */
-  async function publishLocalOpenStateToCloud() {
-    const account = root.getUnifiedPaperAccountSnapshot?.();
-    var openPositions = getLocalOpenTrades().map(function (p) {
-      return {
-        marginUsd: account?.openPositions?.find(row => row.id === p.uid)?.margin || null,
-        id: String(p.uid || ''),
-        symbol: normSym(p.symbol),
-        side: String(p.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG',
-        openedSec: timestampSec(p.openedSec, 0),
-        source: p.ledger === 'terminal-paper' ? 'PAPER_TERMINAL' : 'PAPER_RADAR'
-      };
-    }).filter(function (p) { return p.id && p.symbol; });
-    return fbReq('paperbot_local_open_state', 'PUT', {
-      schemaVersion: 1,
-      source: 'BROWSER_PAPER',
-      updatedAt: Date.now(),
-      localEquityUsd: account?.localEquityUsd ?? null,
-      daily: account?.localDay || null,
-      openCount: openPositions.length,
-      openPositions: openPositions
-    });
-  }
 
   async function syncAllCloudAndLocal(showFeedback) {
     if (STATE.syncing) return;
@@ -1233,8 +1473,9 @@
       }
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
       if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
-      await publishLocalOpenStateToCloud();
-      if (showFeedback) toast('☁️ Cloud Worker & Paper Terminal sincronizados!', 'ok');
+      // The canonical ledger replaces the old browser-to-Cloud open-position mirror.
+      try { await reconcilePaperLedger(true); } catch (ledgerError) { toast('⚠️ Ledger Paper: ' + (ledgerError.message || ledgerError), 'warn'); }
+      if (showFeedback) toast('☁️ Cloud Worker, Ledger e Paper Terminal sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
       renderWidget();
@@ -2283,7 +2524,6 @@
           // (open/closed tabs, counters and local rows) is coalesced to avoid a DOM
           // rebuild for every individual price tick from the Paper Bot stream.
           if (eventName === 'eq5:paperbot-opened' || eventName === 'eq5:paperbot-closed') {
-            publishLocalOpenStateToCloud();
           }
           refreshPerformanceDashboard();
           if (accountViewRefreshTimer !== null) return;
@@ -2316,8 +2556,17 @@
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
-    getPaperLedger: getPaperLedger,
-    getPaperDay: function () { return STATE.cloudState.paperDay; },
+    getPaperDay: function () {
+      const ledger = getPaperLedger();
+      const canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+      if (canonical && Number(canonical.account?.equityUsd) > 0 &&
+          canonical.migrations?.browser_v1 && canonical.migrations?.cloud_v1 && canonical.daily) return {
+        date: canonical.daily.date,
+        count: Number(canonical.daily.tradesOpened) || 0,
+        closedPnlUsd: Number(canonical.daily.netUsd) || 0
+      };
+      return STATE.cloudState.paperDay;
+    },
     getRealizedPaperUsd: function () { return STATE.cloudState.realizedPaperUsd || 0; },
     getCloudSyncStatus: function () {
       return {
@@ -2329,9 +2578,35 @@
           : null
       };
     },
+    getPaperLedger: getPaperLedger,
+    getPaperLedgerConfigStatus: function () {
+      const ledger = getPaperLedger();
+      const localDatabaseKey = ledger && typeof ledger.getDatabaseKey === 'function' ? ledger.getDatabaseKey() : null;
+      const workerDatabaseKey = String(STATE.cloudState && STATE.cloudState.paperLedgerDatabaseKey || '');
+      return {
+        localDatabaseKey,
+        workerDatabaseKey: workerDatabaseKey || null,
+        verified: Boolean(localDatabaseKey && workerDatabaseKey && localDatabaseKey === workerDatabaseKey),
+        mismatch: Boolean(localDatabaseKey && workerDatabaseKey && localDatabaseKey !== workerDatabaseKey)
+      };
+    },
+    reconcilePaperLedger: reconcilePaperLedger,
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
     getCloudClosedTrades: function () {
+      const canonical = getCanonicalPaperState();
+      if (canonical) {
+        return Object.values(canonical.positions || {}).filter(function (position) {
+          return String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
+            String(position.status || '').toUpperCase() === 'CLOSED' && position.closeRecord;
+        }).map(function (position) {
+          const record = position.closeRecord.history ||
+            (position.closeRecord.id ? position.closeRecord : position.closeRecord);
+          return Object.assign({}, record, { id: position.id, source: 'PAPER_CLOUD' });
+        }).sort(function (a, b) {
+          return Number(b.closedAt || b.closedSec || 0) - Number(a.closedAt || a.closedSec || 0);
+        });
+      }
       return Array.isArray(STATE.cloudState && STATE.cloudState.history)
         ? STATE.cloudState.history.slice()
         : [];

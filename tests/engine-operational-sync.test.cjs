@@ -30,11 +30,62 @@ function loadPaperBot() {
     createElement() { return { style: {}, appendChild() {}, addEventListener() {} }; },
     body: { appendChild() {} }
   };
+  let reservationSeq = 0;
+  const reservations = new Map();
+  const ledgerState = {
+    schemaVersion: 1,
+    revision: 0,
+    account: { initialEquityUsd: 1000, equityUsd: 1000, realizedNetUsd: 0 },
+    daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 0, netUsd: 0, startingEquityUsd: 1000, consecutiveLosses: 0, pauseUntilTs: 0 },
+    migrations: { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } },
+    positions: {},
+    reservations: {}
+  };
+  const ledger = {
+    async importLegacyOpenPositions() { return { ok: true, imported: 0, updated: 0 }; },
+    async read() { return JSON.parse(JSON.stringify(ledgerState)); },
+    async reserveOpen(input) {
+      const reservation = {
+        reservationId: 'TEST_RES_' + (++reservationSeq),
+        positionId: 'TEST_PAPER_' + reservationSeq,
+        idempotencyKey: input.idempotencyKey
+      };
+      reservations.set(reservation.reservationId, reservation);
+      ledgerState.reservations[reservation.reservationId] = Object.assign({}, reservation, {
+        symbol: input.symbol, side: input.side, source: input.source, status: 'RESERVED'
+      });
+      return { ok: true, reservation };
+    },
+    async commitOpen(reservationId, position) {
+      const reservation = ledgerState.reservations[reservationId];
+      if (reservation) reservation.status = 'OPEN';
+      ledgerState.positions[position.id] = {
+        id: position.id, symbol: position.symbol, side: position.side,
+        source: position.source, status: 'OPEN', snapshot: JSON.parse(JSON.stringify(position)),
+        reservationId, marginUsd: position.marginUsd
+      };
+      return { ok: true };
+    },
+    async releaseReservation() { return { ok: true }; },
+    async closePosition(id, closeRecord) {
+      if (ledgerState.positions[id]) {
+        ledgerState.positions[id].status = 'CLOSED';
+        ledgerState.positions[id].closeRecord = closeRecord;
+      }
+      return { ok: true };
+    },
+    async updatePosition(id, position) {
+      if (!ledgerState.positions[id]) return { ok: false, reason: 'not found' };
+      ledgerState.positions[id].snapshot = JSON.parse(JSON.stringify(position));
+      return { ok: true };
+    }
+  };
   const window = {
     localStorage,
     document,
     navigator: {},
     EncryptosEngineControl: EngineControl,
+    EncryptosBacktestTelegramPaper: { getPaperLedger: () => ledger },
     addEventListener(name, callback) { listeners[name] = callback; },
     removeEventListener() {},
     dispatchEvent() { return true; },
@@ -79,7 +130,7 @@ function loadPaperBot() {
   const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
   sandbox.window.EncryptosPaperExecution = require('../js/strategy/paper-execution.js');
   vm.runInNewContext(source, sandbox, { filename: 'js/core/paperbot-telegram-live.js', timeout: 5000 });
-  return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage };
+  return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage, ledger, reservations, ledgerState };
 }
 
 test('Desk shared contract round-trips ML and backtest thresholds for every motor', () => {
@@ -250,8 +301,8 @@ test('Telegram worker consumes Desk risk, strategy and macro-to-entry timeframe 
   assert.equal(merged.mlMinProb, 53);
 });
 
-test('Paper Bot blocks auto entries until Desk state is confirmed and honors pause/resume', () => {
-  const { bot } = loadPaperBot();
+test('Paper Bot blocks auto entries until Desk state is confirmed and honors pause/resume', async () => {
+  const { bot, reservations } = loadPaperBot();
   const order = {
     symbol: 'TESTUSDT',
     side: 'LONG',
@@ -267,7 +318,7 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
     signalMetrics: { takerRatio: 1.35, distEma29Pct: 5.0 }
   };
 
-  const unknown = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
+  const unknown = await bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
   assert.equal(unknown.ok, false);
   assert.match(unknown.reason, /Desk ainda não confirmado/);
   assert.equal(bot.getState().decisionLog[0].stage, 'EXECUTION');
@@ -291,7 +342,7 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   });
 
   bot.applyOperationalConfig({ engineControl: control, operational: { paused: true, enabled: false, botActive: false } });
-  const paused = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
+  const paused = await bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
   assert.equal(paused.ok, false);
   assert.match(paused.reason, /pausado pelo Desk/);
   assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
@@ -312,20 +363,24 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
     strategyName: 'E3 · Nova Oportunidade',
     signalMetrics: { takerRatio: 1.35, distEma29Pct: 1.0 }
   });
-  const e3Blocked = bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
+  const e3Blocked = await bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
   assert.equal(e3Blocked.ok, false);
   assert.match(e3Blocked.reason, /Amostra de backtest insuficiente/);
   assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
   assert.equal(bot.getState().decisionLog[0].strategyKey, 'E3');
 
   const e1Root = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
-  const opened = bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
+  const opened = await bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
   assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
   assert.equal(bot.getState().decisionLog[0].verdict, 'OPENED');
   assert.equal(bot.getState().decisionLog[0].positionId, opened.position.id);
   assert.equal(bot.getState().decisionLog[0].strategyKey, 'E1');
   assert.equal(bot.getState().decisionLog[0].schema, 'encryptos.decision-event.v1');
   assert.equal(bot.getState().decisionLog[0].sourcePipeline, 'LOCAL_PAPERBOT');
+  assert.equal(bot.getState().openPositions[0].source, 'PAPER_RADAR');
+  assert.match(bot.getState().openPositions[0].id, /^TEST_PAPER_/);
+  assert.equal(reservations.size, 1, 'only the approved E1 signal may reserve a position');
+  assert.equal(bot.getState().openPositions[0].paperReservationId, [...reservations.keys()][0]);
   assert.ok(bot.getState().decisionLog.length >= 4);
 });
 
@@ -398,4 +453,41 @@ test('Paper Bot settings modal cannot override the Desk master switch or shared 
   assert.doesNotMatch(source, /cfg\.enabled = Boolean\(document\.getElementById\('eq-ptg-on'/);
   assert.doesNotMatch(source, /cfg\.minOiTrend = Number\(document\.getElementById\('eq-ptg-oi'/);
   assert.doesNotMatch(source, /function setEnabled\(/);
+});
+
+
+test('Paper Radar restores canonical positions and reconciles a close after a browser restart', async () => {
+  const { bot, ledgerState } = loadPaperBot();
+  const snapshot = {
+    id: 'PAPER_RESTORE_1', source: 'PAPER_RADAR', symbol: 'SOLUSDT', side: 'LONG',
+    entry: 100, stop: 95, initialStop: 95, qtyInitial: 2, qtyOpen: 2,
+    notionalInitial: 200, marginUsd: 50, leverage: 4, lastPrice: 102,
+    openedAt: Date.now() - 60000, partials: []
+  };
+  ledgerState.positions[snapshot.id] = {
+    id: snapshot.id, symbol: snapshot.symbol, side: snapshot.side, source: 'PAPER_RADAR',
+    status: 'OPEN', reservationId: 'RES_RESTORE_1', snapshot
+  };
+
+  const restored = await bot.restoreCanonicalPositions();
+  assert.equal(restored.restored, 1);
+  assert.equal(bot.getState().openPositions.length, 1);
+  assert.equal(bot.getState().openPositions[0].id, snapshot.id);
+
+  const closeRecord = { id: snapshot.id, source: 'PAPER_RADAR', netUsd: 12.5, reason: 'STOP / TARGET RECOVERY' };
+  ledgerState.positions[snapshot.id].status = 'CLOSED';
+  ledgerState.positions[snapshot.id].closeRecord = closeRecord;
+  // Simulate the canonical RTDB transaction: close PnL is already credited
+  // before the browser performs restart recovery.
+  ledgerState.account.equityUsd = 1012.5;
+  ledgerState.account.realizedNetUsd = 12.5;
+  const reconciled = await bot.restoreCanonicalPositions();
+  assert.equal(reconciled.closedRecovered, 1);
+  assert.equal(bot.getState().openPositions.length, 0);
+  assert.equal(bot.getState().journal.some(row => row.id === snapshot.id), true);
+  assert.equal(bot.getState().equity, 1012.5);
+
+  await bot.restoreCanonicalPositions();
+  assert.equal(bot.getState().equity, 1012.5, 'restart reconciliation must not realize the same close twice');
+  assert.equal(bot.getState().journal.filter(row => row.id === snapshot.id).length, 1);
 });

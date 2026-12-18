@@ -20,6 +20,7 @@ const EngineControlConfig = require('../js/core/engine-control-config.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 
 const PaperExecution = require('../js/strategy/paper-execution.js');
+const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
 const VERSION = '5.1.0';
 
@@ -27,6 +28,29 @@ const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
 ).trim().replace(/\/+$/, '');
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
+let PAPER_LEDGER = null;
+
+function getPaperLedger() {
+  if (!PAPER_LEDGER) {
+    PAPER_LEDGER = PaperAccountLedger.createFirebaseLedger({
+      dbUrl: FIREBASE_DB_URL,
+      authSecret: FIREBASE_SECRET,
+      fetchImpl: globalThis.fetch,
+      reservationTtlMs: 90000,
+      maxAttempts: 10
+    });
+  }
+  return PAPER_LEDGER;
+}
+
+function cloudPaperPositionId(symbol, position) {
+  if (position?.id) return String(position.id);
+  const openedAt = Number(position?.openedAt);
+  const openedSec = Number(position?.openedSec) || (Number.isFinite(openedAt) && openedAt > 0 ? Math.floor(openedAt / 1000) : 0);
+  if (openedSec > 0) return 'TG_' + symbol + '_' + openedSec;
+  const legacyKey = String(position?.signalId || [symbol, position?.side, position?.entry, position?.stop].join(':'));
+  return 'TG_LEGACY_' + PaperAccountLedger.stableHash(legacyKey);
+}
 const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 let TELEGRAM_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
 const SITE_BASE_URL = String(
@@ -2422,7 +2446,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   const res = calcCombinedRoe(w, exitPx, cfg);
   const nowSec = Math.floor(Date.now() / 1000);
   const rec = {
-    id: `TG_${sym}_${w.openedSec || nowSec}`,
+    id: String(w.id || cloudPaperPositionId(sym, w)),
     symbol: sym,
     side: w.side,
     strategyKey: w.strategyKey || 'E1',
@@ -2536,6 +2560,51 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   return rec;
 }
 
+
+async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState) {
+  if (!w || w.closeInProgress) return { ok: false, reason: 'fechamento_cloud_em_andamento' };
+  w.closeInProgress = true;
+  const positionId = cloudPaperPositionId(sym, w);
+  try {
+    const ledger = getPaperLedger();
+    if (!ledger) throw new Error('ledger_paper_indisponivel');
+    const roe = calcCombinedRoe(w, exitPx, cfg);
+    const finalSnapshot = Object.assign({}, w, {
+      id: positionId,
+      symbol: sym,
+      source: 'PAPER_CLOUD',
+      lastPrice: exitPx
+    });
+    const result = await ledger.closePosition(positionId, {
+      exit: exitPx,
+      reason,
+      roePct: roe.totalRoePct,
+      netPct: roe.totalNetPct,
+      netUsd: Number(((roe.totalRoePct / 100) * Number(w.sizingSnapshot?.plannedMarginUsd || w.marginUsd || 0)).toFixed(2)),
+      source: 'PAPER_CLOUD',
+      signalId: w.signalId || null,
+      snapshot: finalSnapshot
+    });
+    if (!result.ok) throw new Error(result.reason || 'fechamento_canonico_recusado');
+
+    const history = Array.isArray(tgState.history) ? tgState.history : [];
+    const alreadyRecorded = history.find((record) => String(record.id) === String(positionId));
+    const record = alreadyRecorded || recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
+    if (ledger && typeof ledger.attachCloseHistory === 'function') {
+      try { await ledger.attachCloseHistory(positionId, record); }
+      catch (historyError) { log('PAPER-LEDGER-HISTORY-WARN', `${sym}: ${historyError?.message || historyError}`); }
+    }
+    w.closeSyncPending = false;
+    if (tgState.watching?.[sym] === w) delete tgState.watching[sym];
+    return { ok: true, idempotent: Boolean(alreadyRecorded || result.idempotent), record };
+  } catch (error) {
+    w.closeInProgress = false;
+    w.closeSyncPending = true;
+    log('LEDGER-CLOSE-WARN', `${sym}: ${error?.message || error}`);
+    return { ok: false, reason: error?.message || String(error) };
+  }
+}
+
 function findRecentConfirmedPivot(candles, side) {
   if (!Array.isArray(candles) || candles.length < 8) return null;
   const closed = candles.slice(0, -1);
@@ -2563,8 +2632,9 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     : (px >= w.stop || postStopClosedBars.some((bar) => bar.high >= w.stop));
   if (stopHit) {
     const reason = Number(w.surfStage) >= 1 ? 'STOP ESTRUTURAL / LUCRO PROTEGIDO' : 'STOP ESTRUTURAL INICIAL';
-    const rec = recordClosedAndLearn(sym, w, w.stop, reason, cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, w.stop, reason, cfg, tgState);
+    if (!closed.ok) return false;
+    const rec = closed.record;
     if (cfg.notifyClose) await sendTelegramMessage(
       'SURF ENCERRADO ' + sym + ' (' + w.side + ' ' + lev + 'x). ' +
       reason + '. ROE liquido: ' + fmtSigned(rec.roePct, 1, '%')
@@ -2606,6 +2676,15 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     const realizedSpot = Math.abs((price - w.entry) / w.entry) * 100;
     const realizedRoe = Math.max(thresholdRoe, (realizedSpot - ROUNDTRIP_COST_PCT) * lev);
     w.realizedRoePct = Number((Number(w.realizedRoePct || 0) + realizedRoe * fraction).toFixed(2));
+    const plannedQty = Number(w.sizingSnapshot?.plannedQty) || 0;
+    const plannedMarginUsd = Number(w.sizingSnapshot?.plannedMarginUsd) || 0;
+    (w.partials ||= []).push({
+      step: 'SURF_PARTIAL_' + stage,
+      price, qty: plannedQty * fraction,
+      netUsd: realizedRoe * fraction / 100 * plannedMarginUsd,
+      at: Date.now()
+    });
+    w.realizedUpdatedAtSec = nowSec;
     w.remWeight = Number(Math.max(0, Number(w.remWeight ?? 1) - fraction).toFixed(2));
     w.partialStage = stage;
     w.partialTaken = true;
@@ -2709,8 +2788,9 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   if (killzone && exhaustionCount >= 2 && Number(w.remWeight ?? 1) > 0) {
     const reason = 'KILLZONE SURF (' + exhaustionCount + '/4 exaustoes; FLI ' +
       (Number.isFinite(fli) ? fli.toFixed(2) : 'indisponivel') + ')';
-    const rec = recordClosedAndLearn(sym, w, px, reason, cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, px, reason, cfg, tgState);
+    if (!closed.ok) return false;
+    const rec = closed.record;
     if (cfg.notifyClose) await sendTelegramMessage(
       'MEGA-SURF ENCERRADO ' + sym + ' (' + w.side + ' ' + lev + 'x). ' +
       reason + '. ROE líquido total: ' + fmtSigned(rec.roePct, 1, '%') + '. MFE: +' + rec.mfePct + '% Spot.'
@@ -2719,8 +2799,9 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   }
 
   if (w.openedSec && nowSec - w.openedSec >= maxHoldSec) {
-    const rec = recordClosedAndLearn(sym, w, px, 'TIMEOUT SURF', cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, px, 'TIMEOUT SURF', cfg, tgState);
+    if (!closed.ok) return false;
+    const rec = closed.record;
     if (cfg.notifyClose) await sendTelegramMessage(
       'SURF ENCERRADO POR HORIZONTE ' + sym + '. ROE: ' + fmtSigned(rec.roePct, 1, '%')
     );
@@ -2769,8 +2850,17 @@ async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgSt
   w.lastRoePct = calcCombinedRoe(w, price, cfg).totalRoePct;
   if (next.close) {
     w.targetTouched = next.close === 'ALVO SURF MÁXIMO';
-    recordClosedAndLearn(sym, w, price, next.close, cfg, tgState);
-    delete tgState.watching[sym];
+    const closed = await closeCanonicalCloudPosition(sym, w, price, next.close, cfg, tgState);
+    if (!closed.ok) return false;
+  } else if (next.events.length || w.ledgerSyncPending) {
+    try {
+      const syncResult = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, w), w);
+      w.ledgerSyncPending = !syncResult.ok;
+      if (!syncResult.ok) log('LEDGER-SYNC-WARN', `${sym}: ${syncResult.reason || 'snapshot pendente'}`);
+    } catch (syncError) {
+      w.ledgerSyncPending = true;
+      log('LEDGER-SYNC-WARN', `${sym}: ${syncError.message || syncError}`);
+    }
   }
   for (const event of next.events) {
     if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyPartialBe) {
@@ -2883,6 +2973,15 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       const liq1Roe = (liq1MovePct - ROUNDTRIP_COST_PCT) * lev;
       w.partialTaken = true;
       w.realizedRoePct = Number((Math.max(roeNow, liq1Roe) * frac).toFixed(2));
+      const plannedQty = Number(w.sizingSnapshot?.plannedQty) || 0;
+      const plannedMarginUsd = Number(w.sizingSnapshot?.plannedMarginUsd) || 0;
+      (w.partials ||= []).push({
+        step: 'INTRABAR_PARTIAL',
+        price: w.liq1, qty: plannedQty * frac,
+        netUsd: Number(w.realizedRoePct || 0) / 100 * plannedMarginUsd,
+        at: Date.now()
+      });
+      w.realizedUpdatedAtSec = nowSec;
       w.remWeight = Number((1 - frac).toFixed(2));
       const bePx = intrabar.newBeStopPrice;
       if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
@@ -2922,8 +3021,9 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       const reason = w.beLocked
         ? '🛡️ STOP 0x0 / ESCADA'
         : (w.resetTightened ? '⚠️ STOP DEFESA BTC RESET (CORRELACIONADA)' : '🛑 STOP LOSS');
-      const rec = recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
-      delete tgState.watching[sym];
+      const closed = await closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState);
+      if (!closed.ok) continue;
+      const rec = closed.record;
       changed = true;
       if (cfg.notifyClose) {
         const scNote = (rec.mlOutcome === 'BE_SCRATCH' && rec.beLocked)
@@ -2939,8 +3039,9 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
     }
 
     if ((w.side === 'LONG' && bar1mHigh >= w.target) || (w.side === 'SHORT' && bar1mLow <= w.target)) {
-      const rec = recordClosedAndLearn(sym, w, w.target, '🌊 ALVO SURF / PISCINA ATINGIDA', cfg, tgState);
-      delete tgState.watching[sym];
+      const closed = await closeCanonicalCloudPosition(sym, w, w.target, '🌊 ALVO SURF / PISCINA ATINGIDA', cfg, tgState);
+      if (!closed.ok) continue;
+      const rec = closed.record;
       changed = true;
       if (cfg.notifyClose) {
         await sendTelegramMessage(
@@ -2976,8 +3077,9 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
     }
 
     if (w.openedSec && (nowSec - w.openedSec) >= maxHoldSec) {
-      const rec = recordClosedAndLearn(sym, w, px, `⏱️ TIMEOUT ${cfg.maxHoldHours}H`, cfg, tgState);
-      delete tgState.watching[sym];
+      const closed = await closeCanonicalCloudPosition(sym, w, px, `⏱️ TIMEOUT ${cfg.maxHoldHours}H`, cfg, tgState);
+      if (!closed.ok) continue;
+      const rec = closed.record;
       changed = true;
       if (cfg.notifyClose) {
         await sendTelegramMessage(`⏱️ <b>ENCERRADA POR TEMPO — ${esc(sym)}</b> | ROE: <b>${fmtSigned(rec.roePct, 1, '%')}</b>`);
@@ -2990,21 +3092,26 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
 async function processManualCommandIfAny(cfg, stdCoins, tgState) {
   const cmd = cfg.manualCommand;
   if (!cmd || !cmd.id || cmd.id === tgState.lastCommandId) return false;
-  tgState.lastCommandId = cmd.id;
+
   if (cmd.action === 'CLOSE_ALL' && tgState.watching) {
+    let allClosed = true;
     for (const [sym, w] of Object.entries(tgState.watching)) {
-      recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-      delete tgState.watching[sym];
+      const exit = numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
+      const result = await closeCanonicalCloudPosition(sym, w, exit, '🎛️ FECHADO PELA DESK', cfg, tgState);
+      if (!result.ok) allClosed = false;
     }
+    if (allClosed) tgState.lastCommandId = cmd.id;
     return true;
   }
   if (cmd.action === 'CLOSE_SYM' && cmd.symbol && tgState.watching?.[cmd.symbol]) {
     const sym = cmd.symbol;
     const w = tgState.watching[sym];
-    recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-    delete tgState.watching[sym];
+    const exit = numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
+    const result = await closeCanonicalCloudPosition(sym, w, exit, '🎛️ FECHADO PELA DESK', cfg, tgState);
+    if (result.ok) tgState.lastCommandId = cmd.id;
     return true;
   }
+  tgState.lastCommandId = cmd.id;
   return false;
 }
 
@@ -3118,30 +3225,142 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, localPaperState] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
-    getC3SetCached(),
-    fbReq('paperbot_local_open_state', 'GET')
+    getC3SetCached()
   ]);
-  // The browser Paper engine may be offline while the Cloud Worker keeps running.
-  // Keep the last published local book until the browser publishes a newer snapshot;
-  // an absent/invalid initial snapshot is still fail-closed.
-  const localPaperStateReady = Boolean(
-    localPaperState && Number(localPaperState.schemaVersion) === 1 &&
-    // RTDB removes empty arrays. Require an explicit count for an empty book.
-    (Array.isArray(localPaperState.openPositions) ||
-      (localPaperState.openCount === 0 && localPaperState.openPositions == null)) &&
-    Number(localPaperState.updatedAt) > 0
-  );
-  const localPaperOpenPositions = localPaperStateReady
-    ? (localPaperState.openPositions || []).filter((p) => p && /^[A-Z0-9]+USDT$/.test(String(p.symbol || '').toUpperCase()))
-    : [];
+  // The ledger is the only account book. telegram_cloud_state.watching is retained
+  // only as a migration source and a derived in-memory tick cache.
+  let paperLedgerReady = false;
+  let paperMigrationsReady = false;
+  let paperLedgerReport = null;
+  let canonicalPaperState = null;
+  let recoveryStateDirty = false;
+  let recoveryLogDirty = false;
+  let cloudBookRows = Object.entries(tgState.watching || {}).map(([symbol, position]) => Object.assign({}, position, {
+    id: cloudPaperPositionId(symbol, position), symbol, source: 'PAPER_CLOUD'
+  }));
+  try {
+    const ledger = getPaperLedger();
+    if (!ledger) throw new Error('ledger_paper_indisponivel');
+
+    // Import Cloud's full historical snapshots once. Browser/Radar/Terminal legacy
+    // records are imported by the browser bootstrap from their original local stores;
+    // the old paperbot_local_open_state mirror is intentionally no longer trusted.
+    await ledger.bootstrapLegacyBook('cloud_v1', cloudBookRows,
+      (Array.isArray(tgState.history) ? tgState.history : []).map((row) => Object.assign({}, row, { source: 'PAPER_CLOUD' })),
+      'CLOUD_FIRST_BOOT');
+
+    canonicalPaperState = await ledger.read();
+    if (typeof ledger.getDatabaseKey === 'function') {
+      // Safe identity only: hashes database URL + ledger path, never auth credentials.
+      tgState.paperLedgerDatabaseKey = ledger.getDatabaseKey();
+    }
+    tgState.history = Object.values(canonicalPaperState.positions || {}).filter((position) =>
+      String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
+      String(position.status || '').toUpperCase() === 'CLOSED' &&
+      position.closeRecord && typeof position.closeRecord === 'object'
+    ).map((position) => {
+      const record = position.closeRecord.history ||
+        (position.closeRecord.id ? position.closeRecord : null);
+      return record ? Object.assign({}, record, { id: position.id, source: 'PAPER_CLOUD' }) : null;
+    }).filter(Boolean).sort((a, b) => Number(b.closedAt || b.closedSec || 0) - Number(a.closedAt || a.closedSec || 0)).slice(0, 200);
+    paperLedgerReady = true;
+    paperMigrationsReady = Boolean(
+      Number(canonicalPaperState.account?.equityUsd) > 0 &&
+      canonicalPaperState.migrations?.browser_v1 &&
+      canonicalPaperState.migrations?.cloud_v1
+    );
+
+    // Rebuild the Cloud tick manager from canonical OPEN/CLOSING rows on every cycle.
+    // A deleted/stale row in telegram_cloud_state can never resurrect a closed trade.
+    const nextWatching = {};
+    for (const canonical of Object.values(canonicalPaperState.positions || {})) {
+      if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+          !['OPEN', 'CLOSING'].includes(String(canonical.status || '').toUpperCase())) continue;
+      const symbol = String(canonical.symbol || '').toUpperCase();
+      if (!symbol) continue;
+      if (!canonical.snapshot || typeof canonical.snapshot !== 'object') {
+        log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica sem snapshot; reserva mantida e novas entradas neste símbolo bloqueadas.`);
+        continue;
+      }
+      nextWatching[symbol] = Object.assign({}, canonical.snapshot, {
+        id: canonical.id, symbol, source: 'PAPER_CLOUD', ledgerRecoveredAt: Date.now()
+      });
+    }
+    tgState.watching = nextWatching;
+    cloudBookRows = Object.values(canonicalPaperState.positions || {}).filter((position) =>
+      String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
+      ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()) &&
+      position.snapshot && typeof position.snapshot === 'object'
+    ).map((position) => Object.assign({}, position.snapshot, {
+      id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD'
+    }));
+
+    // The Worker has just rebuilt its transient tick cache from these same
+    // canonical rows. Do not write this self-comparison into state.reconciliation:
+    // the browser owns the only real observation of its Radar/Terminal caches.
+    paperLedgerReport = {
+      mode: 'CANONICAL_CACHE_REBUILT',
+      checkedAt: Date.now(),
+      cloudOpenCount: Object.keys(nextWatching).length,
+      databaseKey: tgState.paperLedgerDatabaseKey || null,
+      persisted: false
+    };
+  } catch (ledgerError) {
+    log('PAPER-LEDGER', 'Ledger indisponível; novas entradas ficam bloqueadas: ' + (ledgerError?.message || ledgerError));
+  }
 
   const cfg = mergeRuntimeConfig(cloudCfg);
+
+  // A close may have reached the canonical ledger immediately before a worker crash.
+  // Rebuild the history/ML side effects only when that position is absent from the
+  // persisted history. The final snapshot was committed together with the close.
+  for (const canonical of Object.values(canonicalPaperState?.positions || {})) {
+    if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
+        String(canonical.status || '').toUpperCase() !== 'CLOSED') continue;
+    const positionId = String(canonical.id || '');
+    const closedSymbol = String(canonical.symbol || canonical.snapshot?.symbol || '').toUpperCase();
+    const staleWatcher = closedSymbol ? tgState.watching?.[closedSymbol] : null;
+    if (staleWatcher && cloudPaperPositionId(closedSymbol, staleWatcher) === positionId) {
+      delete tgState.watching[closedSymbol];
+      recoveryStateDirty = true;
+    }
+    if (!positionId || (tgState.history || []).some((record) => String(record.id) === positionId)) continue;
+    const closeRecord = canonical.closeRecord && typeof canonical.closeRecord === 'object'
+      ? canonical.closeRecord : {};
+    const recoveredSnapshot = closeRecord.snapshot || canonical.snapshot;
+    if (!recoveredSnapshot || typeof recoveredSnapshot !== 'object') {
+      log('PAPER-LEDGER-CLOSE-ORPHAN', `${canonical.symbol || positionId}: fechamento canônico sem snapshot; histórico mantido sem PnL/ML fabricado.`);
+      continue;
+    }
+    const symbol = String(canonical.symbol || recoveredSnapshot.symbol || '').toUpperCase();
+    const exit = numScalar(closeRecord.exit, recoveredSnapshot.lastPrice || recoveredSnapshot.entry);
+    if (!symbol || !(exit > 0)) {
+      log('PAPER-LEDGER-CLOSE-ORPHAN', `${positionId}: snapshot de fechamento incompleto; sem reconstrução automática.`);
+      continue;
+    }
+    const recoveredRecord = recordClosedAndLearn(
+      symbol,
+      Object.assign({}, recoveredSnapshot, { id: positionId, symbol, source: 'PAPER_CLOUD' }),
+      exit,
+      String(closeRecord.reason || 'FECHAMENTO RECUPERADO DO LEDGER'),
+      cfg,
+      tgState
+    );
+    if (typeof getPaperLedger().attachCloseHistory === 'function') {
+      try { await getPaperLedger().attachCloseHistory(positionId, recoveredRecord); }
+      catch (historyError) { log('PAPER-LEDGER-HISTORY-WARN', `${symbol}: ${historyError?.message || historyError}`); }
+    }
+    recoveryStateDirty = true;
+    recoveryLogDirty = true;
+    log('PAPER-LEDGER-CLOSE-RECOVERY', `${symbol}: histórico/ML recuperados para ${positionId} após reinício.`);
+  }
+
   const configReceivedAt = Date.now();
   const configReceiptStatus = !cloudCfg
     ? 'DEFAULTS_NO_REMOTE_CONFIG'
@@ -3155,7 +3374,7 @@ async function runCloudAlertCycle() {
 
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
-  if (!altSyms.length && !Object.keys(tgState.watching).length) {
+  if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
@@ -3178,19 +3397,25 @@ async function runCloudAlertCycle() {
   const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching);
   const candidates = opportunities.map(row => row.symbol);
 
-  let logDirty = false;
+  let logDirty = recoveryLogDirty;
   for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
     if (appendDecisionToBlackBox(tgState, sk)) logDirty = true;
   }
 
-  let stateDirty = await processManualCommandIfAny(cfg, stdCoins, tgState);
+  let stateDirty = recoveryStateDirty;
+  stateDirty = (await processManualCommandIfAny(cfg, stdCoins, tgState)) || stateDirty;
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
 
-  const baseEquity = Number(localPaperState?.localEquityUsd) > 0 ? Number(localPaperState.localEquityUsd) : Number(cfg.capitalUsd);
-  cfg.capitalUsd = baseEquity + tgState.realizedPaperUsd;
+  const canonicalEquity = Number(canonicalPaperState?.account?.equityUsd);
+  // The legacy local-state mirror was removed. Sizing now uses only canonical
+  // account equity; no executor-specific realized delta is added a second time.
+  cfg.capitalUsd = Number.isFinite(canonicalEquity) && canonicalEquity > 0
+    ? canonicalEquity
+    : Number(cfg.capitalUsd);
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
+  const shadowComparisons = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
 
@@ -3211,6 +3436,33 @@ async function runCloudAlertCycle() {
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
+    const legacyPanelRow = paperRows.find((row) =>
+      String(row.symbol || '').toUpperCase() === sym &&
+      (!row.side || String(row.side).toUpperCase() === String(discoverySide).toUpperCase())
+    ) || null;
+    const shadowInput = {
+      comparisonId: signalId,
+      symbol: sym,
+      side: discoverySide,
+      timestamp: Date.now(),
+      superPanelReference: legacyPanelRow
+        ? { verdict: 'APPROVED', strategyKey: legacyPanelRow.strategyKey || legacyPanelRow.strategy?.key, side: legacyPanelRow.side || discoverySide, score: legacyPanelRow.score }
+        : { verdict: 'VETOED', reason: 'não_qualificado_no_super_panel' },
+      currentCloudAudit: {
+        verdict: res.signal ? 'APPROVED' : 'VETOED',
+        strategyKey: candidate.strategyKey,
+        side: candidate.side || discoverySide,
+        score: candidate.score,
+        reason: res.veto || candidate.vetoReason
+      },
+      canonicalExecutionGate: {
+        verdict: res.signal ? 'PENDING_RESERVATION' : 'VETOED',
+        strategyKey: candidate.strategyKey,
+        side: candidate.side || discoverySide,
+        score: candidate.score,
+        reason: res.veto || candidate.vetoReason || candidate.audit?.routeVeto || ''
+      }
+    };
     if (res.radarEntry) {
       res.radarEntry.signalId = signalId;
       res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
@@ -3253,6 +3505,7 @@ async function runCloudAlertCycle() {
     });
 
     if (!res.signal) {
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, discoverySources: sources,
         tf: cfg.engineTf,
@@ -3273,6 +3526,9 @@ async function runCloudAlertCycle() {
     }
 
     if (cfg.paused || tgState.watching[sym]) {
+      shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
+      shadowInput.canonicalExecutionGate.reason = cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento';
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
         symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
@@ -3282,23 +3538,60 @@ async function runCloudAlertCycle() {
     }
 
     const sig = res.signal;
-    const openList = Object.values(tgState.watching);
-    const globalOpenList = openList.concat(localPaperOpenPositions);
-    const usedMargin = globalOpenList.reduce((sum, p) =>
-      sum + (Number(p.sizingSnapshot?.plannedMarginUsd ?? p.marginUsd) || 0) * (p.remWeight ?? 1), 0);
-    const localSymbolAlreadyOpen = localPaperOpenPositions.some((p) =>
-      String(p.symbol || '').toUpperCase() === sym
-    );
     let capBlockReason = null;
-    if (!localPaperStateReady) capBlockReason = 'estado_paper_local_nao_sincronizado';
-    else if (usedMargin + sig.plan.sizingSnapshot.plannedMarginUsd > cfg.capitalUsd) capBlockReason = 'margem_paper_insuficiente';
-    else if (localSymbolAlreadyOpen) capBlockReason = 'simbolo_ja_aberto_no_paper_local';
-    else if (cfg.maxOpenPositions > 0 && globalOpenList.length >= cfg.maxOpenPositions) capBlockReason = `limite_global_abertas(${globalOpenList.length}/${cfg.maxOpenPositions})`;
-    else if (cfg.maxOpenLong > 0 && sig.side === 'LONG' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'LONG').length >= cfg.maxOpenLong) capBlockReason = `limite_global_vagas_long(${cfg.maxOpenLong})`;
-    else if (cfg.maxOpenShort > 0 && sig.side === 'SHORT' && globalOpenList.filter((x) => String(x.side || '').toUpperCase() === 'SHORT').length >= cfg.maxOpenShort) capBlockReason = `limite_global_vagas_short(${cfg.maxOpenShort})`;
+    if (!paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
+    else if (!paperMigrationsReady) capBlockReason = 'migração_inicial_dos_livros_paper_pendente';
+    else if (cfg.paused) capBlockReason = 'bot_pausado_na_desk';
+    else if (tgState.watching[sym]) capBlockReason = 'ativo_ja_em_monitoramento';
 
-    if (!capBlockReason) capBlockReason = paperLimit(tgState, localPaperState.daily || {}, cfg);
+    let ledgerReservation = null;
+    if (!capBlockReason && !paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
+    if (!capBlockReason) {
+      try {
+        const reserveResult = await getPaperLedger().reserveOpen({
+          idempotencyKey: 'CLOUD:' + signalId,
+          symbol: sym,
+          side: sig.side,
+          source: 'PAPER_CLOUD',
+          owner: 'cloud-worker/telegram-top3-notifier.js',
+          marginUsd: Number(sig.plan?.sizingSnapshot?.plannedMarginUsd) || 0,
+          notionalUsd: Number(sig.plan?.sizingSnapshot?.plannedNotionalUsd) || 0,
+          policy: {
+            maxOpenPositions: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenPositions,
+            maxOpenLong: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenLong,
+            maxOpenShort: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenShort,
+            maxTradesPerDay: cfg.allowUnlimitedPaperEntries ? 0 : Number(cfg.maxTradesPerDay || cfg.maxTradesShift || 3),
+            maxDailyDdPct: Number(cfg.maxDailyDdPct) || 1.5,
+            maxConsecutiveLosses: 2,
+            pauseMinutes: 60,
+            equityUsd: Number(canonicalPaperState?.account?.equityUsd) || cfg.capitalUsd
+          }
+        });
+        if (!reserveResult.ok) {
+          capBlockReason = reserveResult.reason || 'reserva_paper_recusada';
+        } else if (reserveResult.status === 'CLOSED') {
+          capBlockReason = 'sinal_idempotente_ja_encerrado';
+        } else if (reserveResult.status === 'OPEN' || reserveResult.status === 'CLOSING') {
+          const recovered = reserveResult.position?.snapshot;
+          if (recovered && !tgState.watching[sym]) tgState.watching[sym] = recovered;
+          updateSignalCandidate(tgState, signalId, { verdict: 'RECOVERED', reason: 'posição_recuperada_do_ledger' });
+          shadowInput.canonicalExecutionGate.verdict = 'OPENED';
+          shadowInput.canonicalExecutionGate.reason = 'posição_canonica_existente';
+          shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
+          stateDirty = true;
+          continue;
+        } else {
+          ledgerReservation = reserveResult.reservation;
+        }
+      } catch (ledgerError) {
+        capBlockReason = 'ledger_paper_erro: ' + String(ledgerError?.message || ledgerError).slice(0, 160);
+      }
+    }
+
     if (capBlockReason) {
+      shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
+      shadowInput.canonicalExecutionGate.reason = capBlockReason;
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, discoverySources: sources, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
@@ -3314,9 +3607,10 @@ async function runCloudAlertCycle() {
     }
 
     sig.signalId = signalId;
-    paperDay(tgState).count++;
-    tgState.watching[sym] = {
+    const cloudPosition = {
+      id: ledgerReservation.positionId,
       signalId, discoverySources: sources,
+      source: 'PAPER_CLOUD',
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
       signalScore: sig.score,
@@ -3386,6 +3680,20 @@ async function runCloudAlertCycle() {
       telegramEntrySentAt: 0,
       telegramMessageId: null
     };
+    const ledgerCommit = await getPaperLedger().commitOpen(ledgerReservation.reservationId, cloudPosition);
+    if (!ledgerCommit.ok) {
+      await getPaperLedger().releaseReservation(ledgerReservation.reservationId, ledgerCommit.reason || 'commit_open_falhou').catch(() => {});
+      shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
+      shadowInput.canonicalExecutionGate.reason = ledgerCommit.reason || 'commit_open_falhou';
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
+      updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: shadowInput.canonicalExecutionGate.reason });
+      continue;
+    }
+    tgState.watching[sym] = cloudPosition;
+    paperDay(tgState).count++;
+    shadowInput.canonicalExecutionGate.verdict = 'APPROVED';
+    shadowInput.canonicalExecutionGate.reason = 'reserva_atomica_confirmada';
+    shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
     updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
 
     tgState.cooldownBySym[sym] = nowSec;
@@ -3486,8 +3794,27 @@ async function runCloudAlertCycle() {
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,
-    recentDecisions: (tgState.decisionLog || []).slice(0, 25)
+    recentDecisions: (tgState.decisionLog || []).slice(0, 25),
+    paperLedger: {
+      schemaVersion: PaperAccountLedger.SCHEMA_VERSION,
+      mode: 'ATOMIC_RESERVATIONS_SHADOW_RECONCILIATION',
+      ready: paperLedgerReady,
+      reconciliation: paperLedgerReport
+    },
+    paperShadow: {
+      mode: 'SHADOW_ONLY',
+      count: shadowComparisons.length,
+      rows: shadowComparisons.slice(-100)
+    }
   });
+
+  if (shadowComparisons.length) {
+    try {
+      await getPaperLedger().saveShadowComparisons(shadowComparisons);
+    } catch (shadowError) {
+      log('PAPER-SHADOW', 'Falha ao persistir comparação shadow: ' + (shadowError?.message || shadowError));
+    }
+  }
 
   if (logDirty || cycle % 4 === 0) {
     await fbReq('bot_decision_log', 'PUT', {
@@ -3502,6 +3829,17 @@ async function runCloudAlertCycle() {
     const stateToSave = Object.assign({}, tgState);
     delete stateToSave.decisionLog;
     delete stateToSave.pendingSave;
+    // Remove the Cloud watcher cache only after its one-time migration is committed.
+    if (paperLedgerReady && canonicalPaperState?.migrations?.cloud_v1) {
+      delete stateToSave.watching;
+    }
+    // Keep legacy Cloud realized-balance/day/history fields until the browser has
+    // imported the combined Radar + Terminal + Cloud account and seeded equity once.
+    if (paperMigrationsReady) {
+      delete stateToSave.history;
+      delete stateToSave.realizedPaperUsd;
+      delete stateToSave.paperDay;
+    }
     tgState.pendingSave = true;
     await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
       unifiedPaper: true,
