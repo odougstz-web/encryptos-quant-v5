@@ -260,9 +260,36 @@
     }
   }
 
+  let fallbackPaperLedger = null;
+  let fallbackPaperLedgerKey = '';
+
   function getPaperLedger() {
-    const api = root.EncryptosBacktestTelegramPaper;
-    return api && typeof api.getPaperLedger === 'function' ? api.getPaperLedger() : null;
+    const panelApi = root.EncryptosBacktestTelegramPaper;
+    if (panelApi && typeof panelApi.getPaperLedger === 'function') {
+      const shared = panelApi.getPaperLedger();
+      if (shared) return shared;
+    }
+    const api = root.EncryptosPaperAccountLedger;
+    if (!api || typeof api.createFirebaseLedger !== 'function') return null;
+    const cloudCfg = root.EncryptosCloudSync && typeof root.EncryptosCloudSync.getConfig === 'function'
+      ? root.EncryptosCloudSync.getConfig() : {};
+    const storedCfg = safeRead('eq_cloud_sync_cfg_v1', {}) || {};
+    const dbUrl = String(cloudCfg.dbUrl || storedCfg.dbUrl || 'https://encryptos-cloud-default-rtdb.firebaseio.com').trim();
+    const authSecret = String(cloudCfg.authSecret || storedCfg.authSecret || '').trim();
+    const key = dbUrl + '|' + authSecret;
+    if (!fallbackPaperLedger || fallbackPaperLedgerKey !== key) {
+      const fetchImpl = typeof root.fetch === 'function' ? root.fetch.bind(root) : null;
+      if (!fetchImpl) return null;
+      fallbackPaperLedger = api.createFirebaseLedger({
+        dbUrl,
+        authSecret,
+        fetchImpl,
+        reservationTtlMs: 90000,
+        maxAttempts: 10
+      });
+      fallbackPaperLedgerKey = key;
+    }
+    return fallbackPaperLedger;
   }
 
   function createManualIdempotencyKey() {
