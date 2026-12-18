@@ -94,30 +94,29 @@ jobs:
             LIQ_SUP_PID="$!"
           fi
 
-          NOTIFIER_SUP_PID=""
+          PAPER_ENGINE_SUP_PID=""
           if [ -f "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js" ]; then
             node --check "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
-            if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
-              (
-                set +e
-                while true; do
-                  node "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
-                  EXIT_CODE=$?
-                  if [ "$EXIT_CODE" -eq 0 ]; then
-                    break
-                  fi
-                  echo "[TG-SUPERVISOR] telegram-top3-notifier.js encerrou com codigo ${EXIT_CODE}; reiniciando em 10s..."
-                  sleep 10
-                done
-              ) &
-              NOTIFIER_SUP_PID="$!"
-            else
-              echo "AVISO: TELEGRAM_BOT_TOKEN nao configurado; seguindo sem o notificador Telegram."
+            (
+              set +e
+              while true; do
+                node "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
+                EXIT_CODE=$?
+                if [ "$EXIT_CODE" -eq 0 ]; then
+                  break
+                fi
+                echo "[PAPER-ENGINE-SUPERVISOR] telegram-top3-notifier.js encerrou com codigo ${EXIT_CODE}; reiniciando em 10s..."
+                sleep 10
+              done
+            ) &
+            PAPER_ENGINE_SUP_PID="$!"
+            if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+              echo "AVISO: TELEGRAM_BOT_TOKEN nao configurado; motor Paper Cloud segue ativo e as notificacoes Telegram ficam desabilitadas."
             fi
           fi
 
           cleanup_bg() {
-            for pid in "$NOTIFIER_SUP_PID" "$LIQ_SUP_PID"; do
+            for pid in "$PAPER_ENGINE_SUP_PID" "$LIQ_SUP_PID"; do
               if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 pkill -P "$pid" 2>/dev/null || true
                 kill "$pid" 2>/dev/null || true
