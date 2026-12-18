@@ -630,7 +630,9 @@
         return null;
       }
 
-      __eqDeps.state.openPositions.splice(idx, 1);
+      const currentIdx = __eqDeps.state.openPositions.findIndex((position) => position.id === pos.id);
+      if (currentIdx < 0) return closeRecord;
+      __eqDeps.state.openPositions.splice(currentIdx, 1);
       __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + netUsd).toFixed(2));
       if (netUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
       else __eqDeps.state.risk.consecutiveLosses = 0;
