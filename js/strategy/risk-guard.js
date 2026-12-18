@@ -221,12 +221,20 @@
           source: position.source, status: position.status
         });
       };
-      const terminalPositions = canonicalOpenRows.filter(function (position) {
-        return String(position.source || '').toUpperCase() === 'PAPER_TERMINAL';
-      }).map(snapshotFor);
-      const telegramPositions = canonicalOpenRows.filter(function (position) {
-        return String(position.source || '').toUpperCase() === 'PAPER_RADAR';
-      }).map(snapshotFor);
+      const terminalPositions = (canonicalLedgerReady
+        ? canonicalOpenRows.filter(function (position) {
+            return String(position.source || '').toUpperCase() === 'PAPER_TERMINAL';
+          }).map(snapshotFor)
+        : (Array.isArray(terminalState.openPositions) ? terminalState.openPositions : [])
+            .filter(function (position) { return String(position.status || '').toUpperCase() !== 'CLOSED'; })
+            .map(function (position) { return Object.assign({}, position, { source: 'PAPER_TERMINAL' }); }));
+      const telegramPositions = (canonicalLedgerReady
+        ? canonicalOpenRows.filter(function (position) {
+            return String(position.source || '').toUpperCase() === 'PAPER_RADAR';
+          }).map(snapshotFor)
+        : (Array.isArray(ptgState && ptgState.openPositions) ? ptgState.openPositions : [])
+            .filter(function (position) { return String(position.status || '').toUpperCase() !== 'CLOSED'; })
+            .map(function (position) { return Object.assign({}, position, { source: 'PAPER_RADAR' }); }));
       const positions = [];
       const seenOpen = new Set();
       let unrealizedPnl = 0;
@@ -351,9 +359,12 @@
       let unpricedCloud = false;
       let cloudPnl = 0;
       const cloudPaperApi = root.EncryptosBacktestTelegramPaper;
-      const cloudOpenRows = canonicalOpenRows.filter(function (position) {
-        return String(position.source || '').toUpperCase() === 'PAPER_CLOUD';
-      }).map(snapshotFor);
+      const cloudOpenRows = canonicalLedgerReady
+        ? canonicalOpenRows.filter(function (position) {
+            return String(position.source || '').toUpperCase() === 'PAPER_CLOUD';
+          }).map(snapshotFor)
+        : (cloudPaperApi && typeof cloudPaperApi.getCloudOpenTrades === 'function'
+            ? cloudPaperApi.getCloudOpenTrades() : []);
       const cloudOpenPositions = [];
       cloudOpenRows.forEach(function (p) {
         if (!p || !p.symbol) return;
