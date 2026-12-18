@@ -94,9 +94,17 @@ function buildUnifiedAccount(options = {}) {
     }]
   };
   const ledgerClosures = [];
+  const closedLedger = new Map();
   const paperLedger = {
     async importLegacyOpenPositions() { return { ok: true, imported: 0, updated: 0 }; },
-    async closePosition(id, record) { ledgerClosures.push({ id, record }); return { ok: true }; }
+    async closePosition(id, record) {
+      if (closedLedger.has(String(id))) {
+        return { ok: true, idempotent: true, position: { id, status: 'CLOSED', closeRecord: closedLedger.get(String(id)) } };
+      }
+      ledgerClosures.push({ id, record });
+      closedLedger.set(String(id), record);
+      return { ok: true, idempotent: false, position: { id, status: 'CLOSED', closeRecord: record } };
+    }
   };
   const paperRadarApi = {
     getState: () => paperRadar,
@@ -636,6 +644,24 @@ test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before ope
   assert.match(cloud, /mode: 'SHADOW_ONLY'/);
 });
 
+
+test('Terminal close retry reuses the canonical closeRecord without crediting PnL twice', async () => {
+  const { api, state, ledgerClosures } = buildUnifiedAccount();
+  const original = state.openPositions[0];
+  const first = await api.closePaperPosition(original, 104, 'IDEMPOTENCY TEST');
+  assert.ok(first && Number.isFinite(Number(first.netUsd)));
+  assert.equal(ledgerClosures.length, 1);
+  const equityAfterFirstClose = state.risk.currentEquity;
+
+  // Simulate another stale browser tab restoring its pre-close local snapshot.
+  state.openPositions.push(Object.assign({}, original, { closeInProgress: false }));
+  const replay = await api.closePaperPosition(state.openPositions[0], 104, 'STALE TAB RETRY');
+  assert.equal(replay.id, original.id);
+  assert.equal(state.risk.currentEquity, equityAfterFirstClose);
+  assert.equal(state.journal.filter(record => record.id === original.id).length, 1);
+  assert.equal(ledgerClosures.length, 1, 'the canonical close is written only once');
+  assert.equal(state.openPositions.some(position => position.id === original.id), false);
+});
 
 test('Terminal positions recover from the canonical ledger after restart and closed PnL is applied once', () => {
   const { sandbox, state } = buildUnifiedAccount();
