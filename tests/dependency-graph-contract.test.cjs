@@ -158,6 +158,9 @@ test('the canonical Paper ledger loads before browser Paper executors', () => {
   assert.equal(refs.filter((src) => src === './js/core/paper-account-ledger.js').length, 1,
     'Canonical ledger must not be loaded twice');
   assert.ok(fs.existsSync(path.join(root, 'js/core/paper-account-ledger.js')));
+  const indexApp = read('js/ui/index-app.js');
+  assert.ok(indexApp.includes('window.__EQ_TERMINAL_STATE__ = state'),
+    'index app must expose the live Terminal state before the Paper panel migrates it');
 
   const chartRefs = scriptRefs(read('chart.html'));
   const chartLedger = chartRefs.indexOf('./js/core/paper-account-ledger.js');
