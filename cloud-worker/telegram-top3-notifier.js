@@ -2569,13 +2569,20 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState)
     const ledger = getPaperLedger();
     if (!ledger) throw new Error('ledger_paper_indisponivel');
     const roe = calcCombinedRoe(w, exitPx, cfg);
+    const finalSnapshot = Object.assign({}, w, {
+      id: positionId,
+      symbol: sym,
+      source: 'PAPER_CLOUD',
+      lastPrice: exitPx
+    });
     const result = await ledger.closePosition(positionId, {
       exit: exitPx,
       reason,
       roePct: roe.totalRoePct,
       netPct: roe.totalNetPct,
       source: 'PAPER_CLOUD',
-      signalId: w.signalId || null
+      signalId: w.signalId || null,
+      snapshot: finalSnapshot
     });
     if (!result.ok) throw new Error(result.reason || 'fechamento_canonico_recusado');
 
