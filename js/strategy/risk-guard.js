@@ -629,7 +629,7 @@
       const openedAt = pos.openedAt || pos.ts || null;
       const openedAtMs = timestampPaper(openedAt);
       const closedAt = new Date().toISOString();
-      const closeRecord = {
+      let closeRecord = {
         id: pos.id,
         source: 'PAPER_TERMINAL',
         openedAt,
@@ -682,9 +682,10 @@
         (0, __eqDeps.showToast)('⚠️ Ledger Paper indisponível. Posição permanece aberta até confirmar fechamento.', 'warn');
         return null;
       }
+      let canonicalClose;
       try {
         await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_TERMINAL' })], 'PAPER_TERMINAL_PRECLOSE');
-        const canonicalClose = await ledger.closePosition(pos.id, closeRecord);
+        canonicalClose = await ledger.closePosition(pos.id, closeRecord);
         if (!canonicalClose.ok) {
           pos.closeInProgress = false;
           pos.closeSyncPending = true;
@@ -700,12 +701,38 @@
       }
 
       const currentIdx = __eqDeps.state.openPositions.findIndex((position) => position.id === pos.id);
-      if (currentIdx < 0) return closeRecord;
+      if (currentIdx < 0) return canonicalClose.position?.closeRecord || closeRecord;
+
+      const journaledRecord = (Array.isArray(__eqDeps.state.journal) ? __eqDeps.state.journal : [])
+        .find((record) => String(record.id) === String(pos.id));
+      const alreadyJournaled = Boolean(journaledRecord);
+      const storedCloseRecord = canonicalClose.idempotent === true
+        ? canonicalClose.position?.closeRecord
+        : null;
+      if (canonicalClose.idempotent === true) {
+        if (storedCloseRecord) closeRecord = storedCloseRecord;
+        else if (journaledRecord) closeRecord = journaledRecord;
+        else {
+          pos.closeInProgress = false;
+          pos.closeSyncPending = true;
+          (0, __eqDeps.showToast)('⚠️ Posição CLOSED sem closeRecord recuperável no ledger.', 'warn');
+          return null;
+        }
+      }
+
       __eqDeps.state.openPositions.splice(currentIdx, 1);
-      __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + netUsd).toFixed(2));
-      if (netUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
-      else __eqDeps.state.risk.consecutiveLosses = 0;
-      __eqDeps.state.journal.unshift(closeRecord);
+      const finalNetUsd = Number(closeRecord.netUsd);
+      if (!alreadyJournaled) {
+        if (!Number.isFinite(finalNetUsd)) {
+          pos.closeInProgress = false;
+          pos.closeSyncPending = true;
+          return null;
+        }
+        __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + finalNetUsd).toFixed(2));
+        if (finalNetUsd < 0) __eqDeps.state.risk.consecutiveLosses += 1;
+        else __eqDeps.state.risk.consecutiveLosses = 0;
+        __eqDeps.state.journal.unshift(closeRecord);
+      }
 
       (0, __eqDeps.saveRiskState)();
       (0, __eqDeps.renderRiskAndPaperBot)();
