@@ -1472,11 +1472,12 @@
       const localIdx = runtime.openPositions.findIndex((position) => String(position.id) === id);
       if (status === 'CLOSED') {
         if (localIdx >= 0) {
+          const localPosition = runtime.openPositions[localIdx];
           runtime.openPositions.splice(localIdx, 1);
           const closedRecord = canonical.closeRecord;
           if (closedRecord && !runtime.journal.some((row) => String(row.id) === id)) {
             const totalNetUsd = Number(closedRecord.netUsd);
-            const alreadyRealizedLocally = Number(runtime.openPositions[localIdx]?.realizedUsd) || 0;
+            const alreadyRealizedLocally = Number(localPosition?.realizedUsd) || 0;
             const remainingNetUsd = totalNetUsd - alreadyRealizedLocally;
             if (Number.isFinite(remainingNetUsd) && Number.isFinite(totalNetUsd)) {
               runtime.equity += remainingNetUsd;
