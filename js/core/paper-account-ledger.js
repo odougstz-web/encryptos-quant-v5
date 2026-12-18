@@ -151,6 +151,29 @@
     };
   }
 
+  // Read-only projection from the committed ledger. No price or leverage defaults.
+  function accountSummary(state) {
+    const account = state?.account;
+    if (!Number.isFinite(account?.equityUsd) || !(account.initialEquityUsd > 0)) return null;
+    const open = Object.values(state.positions || {}).filter(isOpenPosition).map(p => ({
+      symbol: cleanSymbol(p.symbol), side: p.side, source: p.source, status: p.status,
+      entry: nullableFinite(p.entry), stop: nullableFinite(p.stop), leverage: nullableFinite(p.leverage),
+      remainingFraction: nullableFinite(p.remainingFraction),
+      marginUsd: nullableFinite(p.marginUsd), notionalUsd: nullableFinite(p.notionalUsd)
+    }));
+    function remaining(field) {
+      if (open.some(p => !(p[field] > 0) || p.remainingFraction === null ||
+          p.remainingFraction < 0 || p.remainingFraction > 1)) return null;
+      return open.reduce((sum,p) => sum + p[field] * p.remainingFraction, 0);
+    }
+    return {
+      revision: state.revision, updatedAt: state.updatedAt, openCount: open.length, open,
+      equityUsd: account.equityUsd, initialEquityUsd: account.initialEquityUsd,
+      realizedNetUsd: nullableFinite(account.realizedNetUsd),
+      marginUsd: remaining('marginUsd'), notionalUsd: remaining('notionalUsd')
+    };
+  }
+
   function buildShadowComparison(input = {}) {
     const normalizeDecision = (engine, raw) => {
       const row = raw && typeof raw === 'object' ? raw : {};
@@ -333,7 +356,7 @@
     }
 
     function assertReady() {
-      if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(dbUrl)) {
+      if (!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(dbUrl)) {
         throw new Error('Firebase URL ausente ou inválida; reserva Paper bloqueada.');
       }
       if (typeof fetchImpl !== 'function') throw new Error('Fetch indisponível; reserva Paper bloqueada.');
@@ -1041,6 +1064,7 @@
     normalizeState,
     isOpenPosition,
     summarizePosition,
+    accountSummary,
     reconcileBooks,
     buildShadowComparison,
     createFirebaseLedger

@@ -39,14 +39,14 @@
   <script src="./js/core/cloud-sync.js?v=2.9.1"></script>
   <script src="./js/strategy/paper-execution.js?v=1"></script>
   <script src="./js/strategy/unified-paper-engine.js?v=1.0.0"></script>
-  <script src="./js/core/paper-account-ledger.js?v=1.0.3"></script>
+  <script src="./js/core/paper-account-ledger.js?v=5.2.0"></script>
   <script src="./js/core/paperbot-telegram-live.js?v=2.0.0"></script>
   <script src="./js/ml/neural-pattern-vault.js?v=2.1"></script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     window.__EASSETS_TERMINAL__ = true;
-    tailwind.config = {
+    if (window.tailwind) tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
@@ -62,7 +62,7 @@
     };
   </script>
   <link rel="stylesheet" href="./css/chart.css" />
-<link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
+<link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
 </head>
 <body class="eq-terminal-body font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-terminal-950 text-[#f4f4f5] eq-premium">
 
@@ -384,11 +384,11 @@
   </nav>
 
   <!-- MOTOR PRINCIPAL COMPLETO E AUDITADO -->
-  <script src="./js/ui/chart-format.js"></script>
+  <script src="./js/ui/chart-format.js?v=5.2.0"></script>
   <script src="./js/core/chart-dependencies.js"></script>
   <script src="./js/strategy/chart-fallback-engine.js"></script>
   <script src="./js/market/chart-indicators.js"></script>
-  <script src="./js/ui/chart-setup.js"></script>
+  <script src="./js/ui/chart-setup.js?v=5.2.0"></script>
   <script src="./js/market/liquidity-book.js"></script>
   <script src="./js/ui/liquidity-view.js"></script>
   <script src="./js/ui/wyckoff-overlay.js"></script>

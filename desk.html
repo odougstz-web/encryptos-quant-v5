@@ -22,8 +22,8 @@
 <script src="./js/strategy/surf-exit.js?v=5.0.1"></script>
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
-<script src="./js/core/desk-cloud-client.js"></script>
-<script src="./js/core/engine-control-config.js?v=1.0.0"></script>
+<script src="./js/core/desk-cloud-client.js?v=5.2.0"></script>
+<script src="./js/core/engine-control-config.js?v=5.2.0"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
@@ -257,7 +257,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{
 /* ===== END VISUAL REFINEMENT ===== */
 
 
-/* ===== ENCRYPTOS ALT SURF DESK — PREMIUM DESIGN SYSTEM ===== */
+/* ===== ENCRYPTOS QUANT / DESK — PREMIUM DESIGN SYSTEM ===== */
 
 html,body{
   background:
@@ -504,8 +504,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 .cfg-tab:focus-visible{outline:2px solid #00ff88;outline-offset:-2px}
 @media(max-width:650px){.cfg-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.cfg-nav .cfg-tab{min-width:0;padding:6px 2px;min-height:38px}}
 </style>
-<link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
-<link rel="stylesheet" href="./css/desk-layout.css?v=1">
+<link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
+<link rel="stylesheet" href="./css/desk-layout.css?v=2">
 </head>
 <body class="mode-cockpit eq-premium">
 <div id="topToast" class="top-toast mono">
@@ -525,7 +525,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#58c8dc" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke="#00ff88" stroke-width="3"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke="#00ff88" stroke-width="3"/></svg>
       </div>
       <div style="min-width:0;">
-        <div class="b-title">ENCRYPTOS <span>ALT SURF DESK</span></div>
+        <div class="b-title">ENCRYPTOS <span>QUANT / DESK</span></div>
         <div class="b-meta mono">
           <span class="live-b"><span class="live-d"></span><span id="liveClk">SESSÃO 00:00</span></span>
           <span id="marketConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> MERCADO · CONECTANDO</span>
@@ -535,7 +535,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
           <span>·</span><span id="wlHdrTxt">0W / 0L</span>
         </div>
         <div class="ctrl-r mono">
-          <button id="btnBotTgToggle" type="button" class="chip grn" title="Alterna o estado do roteador de alertas do Telegram via Firebase">🟢 Bot TG: TRUE</button>
+          <button id="btnBotTgToggle" type="button" class="chip grn" title="Alterna o estado do roteador de alertas do Telegram via Firebase">Paper · Consultando</button>
           <button id="btnAutoRadar" type="button" class="chip grn">🔄 Giro Alts: ON</button>
           <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
           <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
@@ -545,10 +545,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </div>
     <div class="eq-r mono">
-      <div class="eq-label mono">EQUITY MODELO</div>
-      <div id="bigBal" class="eq-big" title="Estimativa baseada na banca de referência e no histórico virtual/monitorado; não representa saldo confirmado de corretora.">$50.00</div>
+      <div class="eq-label mono">SALDO PAPER</div>
+      <div id="bigBal" class="eq-big" title="Saldo realizado do Ledger Paper">—</div>
       <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">1.0x</span><span id="gainPill" class="gpill">+$0.00</span></div>
-      <div class="eq-caption mono">Banca ref. + ROE monitorado · não é saldo da corretora</div>
+      <div class="eq-caption mono">Sem P&L flutuante · não é saldo da corretora</div>
     </div>
   </header>
 
@@ -582,8 +582,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     </div>
   </details>
   <section class="stat-strip" aria-label="Resumo operacional do terminal">
-    <article class="stat-card"><span class="stat-label" id="statPnlLabel">RESULTADO · ESTIMADO</span><strong class="stat-value" id="statPnl">--</strong><small>Modelo derivado do histórico</small></article>
-    <article class="stat-card"><span class="stat-label">WIN RATE · HISTÓRICO</span><strong class="stat-value" id="statWin">--</strong><small>Trades encerrados carregados</small></article>
+    <article class="stat-card"><span class="stat-label" id="statPnlLabel">P&L REALIZADO</span><strong class="stat-value" id="statPnl">--</strong><small>Líquido contabilizado</small></article>
+    <article class="stat-card"><span class="stat-label">MARGEM PAPER</span><strong class="stat-value" id="statWin">--</strong><small>Após parciais</small></article>
     <article class="stat-card"><span class="stat-label">POSIÇÕES MONITORADAS</span><strong class="stat-value" id="statOpen">--</strong><small>Estado recebido da nuvem</small></article>
     <article class="stat-card"><span class="stat-label">ALAVANCAGEM CONFIGURADA</span><strong class="stat-value" id="statLev">--</strong><small>Parâmetro do Bot</small></article>
     <article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article>
@@ -661,12 +661,12 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   <!-- ANDAR 4: EQUITY 24H + tail -f -->
   <section class="fl-mid">
     <div class="panel eq-p">
-      <div class="s-hdr mono"><span>EQUITY • 24H</span><span id="strkPill" class="strk">ALT SURF</span></div>
+      <div class="s-hdr mono"><span>POSIÇÕES PAPER</span><span id="strkPill" class="strk">ALT SURF</span></div>
       <div class="mono" style="padding:4px 8px 2px 8px;">
         <div style="display:flex;align-items:baseline;justify-content:space-between;"><span id="eqMult" class="mult-b">1.0x</span><span id="eqDiff" style="font-size:8.5px;color:var(--grn);font-weight:800;">+$0.00</span></div>
-        <div style="display:flex;justify-content:space-between;font-size:7.8px;color:var(--tx2);margin-top:1px;"><span>WIN% <strong id="eqWr" style="color:#fff;">--%</strong></span><span>FILA RAIZ <strong id="eqTrd" style="color:#00ff88;">0 alts</strong></span></div>
+        <div style="display:flex;justify-content:space-between;font-size:7.8px;color:var(--tx2);margin-top:1px;"><span>Exposição <strong id="eqWr" style="color:#fff;">--%</strong></span><span>FILA RAIZ <strong id="eqTrd" style="color:#00ff88;">0 alts</strong></span></div>
       </div>
-      <div class="eq-cvw"><canvas id="eqCanvas"></canvas></div>
+      <div class="eq-cvw"><div id="ledgerRows" class="mono"></div><canvas id="eqCanvas"></canvas></div>
     </div>
     <div class="panel lg-p">
       <div class="s-hdr mono"><span>REGISTRO DE EVENTOS</span><span id="lgCnt">0 eventos</span></div>
@@ -1434,11 +1434,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   function renderAgents(e){
     if(!e)return;
+    const remote=workerStatus().confirmed && S.radar?.scannedQueue?.find(row=>row.symbol===S.sym && row.tf===S.tf && row.agents12?.length===12);
+    if(remote)e=remote;
     var ag=Array.isArray(e.agents12)?e.agents12.slice(0,12):[];
     $id('agSym').textContent=sSym(S.sym)+'-PERP · '+S.tf.toUpperCase();
     var okC=ag.filter(function(a){return a.vote==='OK';}).length,vtC=ag.filter(function(a){return a.vote==='VETO';}).length,sg='';
     for(var s=0;s<12;s++)sg+='<span class="v-s '+(s<okC?'ok':(s>=12-vtC?'vt':''))+'"></span>';
-    $id('vSegs').innerHTML=sg; $id('vCnt').textContent=okC+'/12 OK (0 VETO p/ entrar)';
+    $id('vSegs').innerHTML=sg; $id('vCnt').textContent=(remote?'Worker':'Análise local')+' · '+okC+'/12 · '+vtC+' vetos';
     var pHtml='',nHtml='';
     for(var i=0;i<ag.length;i++){
       var a=ag[i],pt=COORDS[i],x1=(pt.x/100)*700,y1=(pt.y/100)*230,mx=(x1+350)*0.5,my=y1*0.72+115*0.28,st=a.vote==='OK'?'#00ff88':(a.vote==='VETO'?'#ff4769':'#7c3aed'),pid='ap_'+i;
@@ -1459,7 +1461,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   }
 
   function spark(vals,up){
-    var a=vals.length>=2?vals:[1,1.01,0.99,1.02],mn=Math.min.apply(null,a),mx=Math.max.apply(null,a),sp=Math.max(1e-9,mx-mn);
+    if(vals.length<2)return '';
+    var a=vals,mn=Math.min.apply(null,a),mx=Math.max.apply(null,a),sp=Math.max(1e-9,mx-mn);
     var pts=a.map(function(v,i){return((i/(a.length-1))*44).toFixed(1)+','+(12-((v-mn)/sp)*10).toFixed(1);}).join(' ');
     return '<svg width="44" height="13" viewBox="0 0 44 13" fill="none"><polyline points="'+pts+'" stroke="'+(up?'#00ff88':'#ff4769')+'" stroke-width="1.3"/></svg>';
   }
@@ -1482,22 +1485,20 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     Array.prototype.forEach.call($id('tkStrip').querySelectorAll('[data-tk]'),function(el){el.onclick=function(){setRadar(false,false);openCoin(el.getAttribute('data-tk'),S.tf,true,false);};});
   }
 
+  function workerStatus(){
+    return window.EncryptosEngineControl.paperStatus(S.botStateUnconfirmed ? null : S.cfg,S.radar);
+  }
+
   function renderBotTogglePill(){
-    var ps = isBotPaused(S.cfg);
-    var b = $id('btnBotTgToggle');
-    var cfgState=$id('cfgBotState');
-    $id('botAvatar').classList.toggle('paused', S.botStateUnconfirmed || ps);
-    if(S.botStateUnconfirmed){
-      b.textContent='⚠️ Bot TG: DESCONHECIDO';
-      b.className='chip amb';
-      $id('btnPauseBot').textContent='▶️ Inicializar e ligar Bot';
-      if(cfgState){cfgState.textContent='ESTADO DESCONHECIDO';cfgState.className='cfg-state paused';}
-      return;
-    }
-    b.textContent = ps ? '🟠 Bot TG: PAUSED' : '🟢 Bot TG: TRUE';
-    b.className = 'chip ' + (ps ? 'amb' : 'grn');
-    $id('btnPauseBot').textContent = ps ? '▶ Ligar bot na nuvem' : '⏸ Pausar Bot';
-    if(cfgState){cfgState.textContent=ps?'PAUSADO':'ATIVO';cfgState.className='cfg-state'+(ps?' paused':'');}
+    const status=workerStatus();
+    const button=$id('btnBotTgToggle');
+    button.textContent='Paper · '+status.label;
+    button.className='chip '+(status.active?'grn':'amb');
+    button.title=status.confirmed?(status.paused?'Retomar Paper':'Pausar Paper'):'Consultar o worker';
+    $id('botAvatar').classList.toggle('paused', !status.active);
+    $id('btnPauseBot').textContent=button.title;
+    $id('cfgBotState').textContent=status.label;
+    $id('cfgBotState').className='cfg-state'+(status.active?'':' paused');
   }
 
   function renderRunMode(){
@@ -1518,22 +1519,54 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var bs=Math.max(10,+S.baseBank||50),eq=bs,w=0,l=0,st=0,cv=[bs];
     if(S.demo){eq=S.dEq;w=S.dW;l=S.dL;cv=S.dCurve.slice(-40);st=Math.max(2,w-l);}
     else{
-      var hs=Array.isArray(S.botSt?.history)?S.botSt.history.slice().reverse():[],r=bs;
-      hs.forEach(function(h){var roe=+h.roePct||0;r=Math.max(bs*0.25,r*(1+(roe/100)*0.25));cv.push(+r.toFixed(2));if(roe>0){w++;st++;}else if(roe<-0.5){l++;st=0;}});
-      Object.values(S.botSt?.watching||{}).forEach(function(o){r+=bs*0.25*((+o.lastRoePct||0)/100);});
-      eq=+r.toFixed(2); if(cv.length===1)cv.push(eq);
+      const age=Date.now()-Number(S.radar?.ts);
+      const ledger=S.radar?.paperLedger;
+      const book=age>=0 && age<=120000 && ledger?.ready && ledger.migrationsReady ? ledger.summary : null;
+      const usd=value=>Number.isFinite(value)?fUsd(value):'—';
+      const net=book?.realizedNetUsd;
+      $id('bigBal').textContent=usd(book?.equityUsd);
+      $id('wlHdrTxt').textContent=book?'Ledger #'+book.revision:'Ledger sem confirmação';
+      $id('multTxt').textContent='Margem '+usd(book?.marginUsd);
+      $id('gainPill').textContent='Exposição '+usd(book?.notionalUsd);
+      $id('gainPill').className='gpill';
+      $id('statPnlLabel').textContent='P&L REALIZADO';
+      $id('statPnl').textContent=usd(net);
+      $id('statPnl').className='stat-value '+(net<0?'negative':net>0?'positive':'');
+      $id('statWin').textContent=usd(book?.marginUsd);
+      $id('statOpen').textContent=book?.openCount??'—';
+      $id('statLev').textContent=book && S.radar.activeConfig?.leverageCap?S.radar.activeConfig.leverageCap+'x':'—';
+      $id('statRadar').textContent=S.radar?.scannedQueue?.length??'—';
+      $id('statRegime').textContent=S.radar?.btcRegime?.label||'—';
+      $id('strkPill').textContent=workerStatus().label;
+      $id('eqMult').textContent=usd(book?.equityUsd);
+      $id('eqDiff').textContent=usd(net);
+      $id('eqWr').textContent=usd(book?.notionalUsd);
+      $id('eqTrd').textContent=S.radar?.version?'Worker '+S.radar.version:'—';
+      $id('eqCanvas').hidden=true;
+      const list=$id('ledgerRows');
+      list.hidden=false;
+      list.replaceChildren();
+      for(const row of book?.open||[]){
+        const line=document.createElement('div');
+        line.textContent=[row.symbol,row.side,row.source,'Entrada '+(row.entry??'—'),'Stop '+(row.stop??'—')].join(' · ');
+        list.appendChild(line);
+      }
+      if(!list.childElementCount) list.textContent=book?'Sem posições abertas':'Aguardando o Ledger do worker';
+      return;
     }
+    $id('eqCanvas').hidden=false;
+    $id('ledgerRows').hidden=true;
     var mu=eq/bs,df=eq-bs,pc=(df/bs)*100,tot=w+l,wr=tot>0?Math.round((w/tot)*100):0;
     $id('bigBal').textContent=fUsd(eq);
     $id('wlHdrTxt').textContent=w+'W/'+l+'L'+(tot>0?' ('+wr+'%)':'');
     $id('multTxt').textContent=mu.toFixed(1)+'x';
     var gp=$id('gainPill'); gp.textContent=(df>=0?'+':'')+fUsd(df)+' ('+(pc>=0?'+':'')+pc.toFixed(0)+'%)'; gp.className='gpill'+(df<0?' neg':'');
     $id('eqMult').textContent=mu.toFixed(1)+'x'; $id('eqDiff').textContent=(df>=0?'+':'')+fUsd(df); $id('eqDiff').style.color=df>=0?'#00ff88':'#ff4769';
-    $id('eqWr').textContent=tot>0?(wr+'%'):'--%'; $id('eqTrd').textContent=S.queue.length+' alts';
+    $id('eqWr').textContent='—'; $id('eqTrd').textContent=S.queue.length+' alts';
     var statPnl=$id('statPnl'),statLabel=$id('statPnlLabel'),statWin=$id('statWin');
     if(statPnl){statPnl.textContent=(df>=0?'+':'')+fUsd(df);statPnl.className='stat-value '+(df>=0?'positive':'negative');}
-    if(statLabel)statLabel.textContent=S.demo?'RESULTADO · DEMO SINTÉTICO':'RESULTADO · ESTIMADO';
-    if(statWin)statWin.textContent=tot>0?(wr+'%'):'--';
+    if(statLabel)statLabel.textContent=S.demo?'RESULTADO · DEMO SINTÉTICO':'P&L REALIZADO';
+    if(statWin)statWin.textContent='—';
     var watching=S.botSt&&S.botSt.watching&&typeof S.botSt.watching==='object'?Object.keys(S.botSt.watching).length:0;
     if($id('statOpen'))$id('statOpen').textContent=String(watching);
     if($id('statLev'))$id('statLev').textContent=(+S.cfg.leverage||0)+'x';
@@ -2129,7 +2162,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       var r=pulls.map(function(x){return x.data;});
       S.collectorHeartbeat=pulls[4]&&pulls[4].ok&&pulls[4].data&&typeof pulls[4].data==='object'?pulls[4].data:null;
       S.configSyncAcks=pulls[5]&&pulls[5].ok&&pulls[5].data&&typeof pulls[5].data==='object'?pulls[5].data:null;
-      if(r[0]&&typeof r[0]==='object')S.radar=r[0];
+      S.radar=r[0]||null; S.expired=false;
+      S.botStateUnconfirmed=true;
       if(r[1]&&typeof r[1]==='object'){
         S.firebaseConfigReadAt=Date.now();
         S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
@@ -2188,6 +2222,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   async function toggleBotFromRemoteState(){
     if(S.demo){showToast('MODO DEMO','Volte para NUVEM para alterar o estado remoto do Bot.','AÇÃO BLOQUEADA',false);return false;}
     if(S.botTogglePending||S.cfgSaving)return false;
+    const initial=workerStatus();
+    if(!initial.confirmed){await syncCloud(true);return false;}
     S.botTogglePending=true;
     var mainToggle=$id('btnBotTgToggle'),pauseBtn=$id('btnPauseBot');
     [mainToggle,pauseBtn].forEach(function(el){if(el)el.disabled=true;});
@@ -2202,10 +2238,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       }
       var state=remote.data.operational && typeof remote.data.operational==='object' ? remote.data.operational : remote.data;
       var currentPaused=typeof state.paused==='boolean'?state.paused:(typeof state.enabled==='boolean'?!state.enabled:(typeof state.botActive==='boolean'?!state.botActive:null));
-      if(currentPaused===null){
-        // Existing Firebase configs may predate the shared switch. Treat unknown as safely paused;
-        // this explicit Desk click initializes the remote flags to an active state.
-        currentPaused=true;
+      if(currentPaused!==initial.paused || !window.EncryptosEngineControl.paperStatus(remote.data,S.radar).confirmed){
+        showToast('ESTADO ALTERADO','Atualize o Desk antes de enviar um comando.','PAPER',false);
+        return false;
       }
       var nextPaused=!currentPaused;
       var confirmed=await cloudClient.setPaused(nextPaused);
@@ -2280,6 +2315,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
     refreshFreshness();
+    if(!S.demo && S.radar && Date.now()-S.radar.ts>120000 && !S.expired){S.expired=true;renderBotTogglePill();renderEquity();}
     if(S.autoRadar&&S.queue.length){
       if(--S.rSec<=0){
         S.rSec=10; S.rIdx=(S.rIdx+1)%S.queue.length;

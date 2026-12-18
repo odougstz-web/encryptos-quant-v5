@@ -105,3 +105,7 @@ body .ctrl-r #eq5FractalLauncher{position:static!important;inset:auto!important;
  body.eq-premium .tf-b{padding:6px 8px}
  .desk-root .eq-sub{grid-column:1/-1}
 }
+body.eq-premium.theme-carbon{--surface:var(--eq-surface);--edge:var(--eq-border);--accent:var(--eq-cyan);background:var(--eq-bg)}
+#ledgerRows{max-height:100%;overflow:auto;line-height:1.6;padding:8px;color:var(--eq-muted);font-size:12px;overflow-wrap:anywhere}
+#ledgerRows div{border-top:1px solid var(--edge);padding:6px 0;color:var(--eq-text)}
+@media(max-width:680px){body.eq-premium :is(.chip,.cfg-tab,.tf-b){min-height:40px}}

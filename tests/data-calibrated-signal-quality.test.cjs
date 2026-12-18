@@ -23,9 +23,9 @@ test('Cloud respects the Desk timeframe and never takes an OOS veto from a learn
   assert.match(source, /const profileTimeframe = cfg\.useLearnedProfiles !== false \? \(learnedProfile\?\.bestTf \|\| null\) : null/);
   assert.doesNotMatch(source, /if \(!oosApproved\) veto/);
   assert.match(source, /EngineControlConfig\.resolveTimeframes\(cfg\.engineControl\?\.mtf\?\.entryTf \|\| cfg\.engineTf, profileTimeframe, cfg\.engineControl\)/);
-  assert.match(source, /forceStrategyId: learnedProfile \? \(learnedProfile\.dnaSpec\?\.id \|\| learnedProfile\.rawStrategyId\)/);
+  assert.match(source, /forceStrategyId: \(!panelMaster && learnedProfile\) \? \(learnedProfile\.dnaSpec\?\.id \|\| learnedProfile\.rawStrategyId\)/);
   assert.match(source, /getAdaptiveProfilesCached\(\)/);
-  assert.match(source, /const tf = cfg\.mtfEnabled \? layers\.entryTf/);
+  assert.match(source, /let tf = cfg\.mtfEnabled \? layers\.entryTf/);
   assert.match(source, /macroTfList = \[\.\.\.new Set\(\[layers\.macroPrimaryTf, layers\.macroSecondaryTf, layers\.confirmationTf\]\)\]/);
   assert.match(source, /macroVeto/);
   assert.match(source, /btcCandlesForTf/);

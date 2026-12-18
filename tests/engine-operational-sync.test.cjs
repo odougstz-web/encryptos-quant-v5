@@ -391,8 +391,8 @@ test('Desk UI writes the same configurable backtest sample threshold consumed by
   assert.match(source, /id="cMinBtTrades"/);
   assert.match(source, /minBacktestTrades=Math\.max\(1,Math\.round\(\+S\.cfg\.minBacktestTrades\|\|20\)\)/);
   assert.match(source, /rawControl\.strategy\.minBacktestTrades=/);
-  assert.match(source, /Inicializar e ligar Bot/);
-  assert.match(source, /if\(currentPaused===null\)\{\s*\/\/ Existing Firebase configs may predate the shared switch\. Treat unknown as safely paused;/);
+  assert.match(source, /Consultar o worker/);
+  assert.match(source, /currentPaused!==initial.paused/);
   assert.doesNotMatch(source, /st\.totalExec>=2/);
 });
 

@@ -15,10 +15,21 @@ window.createDeskCloudClient = function (getConfig, defaultUrl) {
     return target;
   }
 
+  async function request(node, options) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch(url(node), {...options, signal:controller.signal});
+      return {ok:response.ok, status:response.status,
+        data:response.ok && !options.method ? await response.json() : null};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function read(node) {
     try {
-      const response = await fetch(url(node), {cache:'no-store'});
-      return {ok:response.ok, status:response.status, data:response.ok ? await response.json() : null};
+      return await request(node, {cache:'no-store'});
     } catch (_) {
       return {ok:false, status:0, data:null};
     }
@@ -26,7 +37,7 @@ window.createDeskCloudClient = function (getConfig, defaultUrl) {
 
   async function patch(node, fields) {
     try {
-      const response = await fetch(url(node), {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fields)});
+      const response = await request(node, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fields)});
       return {ok:response.ok, status:response.status};
     } catch (_) {
       return {ok:false, status:0};
@@ -34,6 +45,7 @@ window.createDeskCloudClient = function (getConfig, defaultUrl) {
   }
 
   async function setPaused(paused) {
+    if (typeof paused !== 'boolean') throw new TypeError('Comando Paper inválido');
     const configRevisionAt = Date.now();
     const configRevision = 'desk-switch-' + configRevisionAt;
     const fields = {paused, enabled:!paused, botActive:!paused, configRevision, configRevisionAt, configRevisionSource:'desk', updatedFromDeskAt:configRevisionAt};
@@ -42,7 +54,8 @@ window.createDeskCloudClient = function (getConfig, defaultUrl) {
     if (!write.ok) return null;
     const {data} = await read('telegram_cloud_config');
     return data && data.configRevision === configRevision && data.paused === paused &&
-      data.enabled === !paused && data.botActive === !paused && data.operational?.paused === paused ? data : null;
+      data.enabled === !paused && data.botActive === !paused && data.operational?.paused === paused &&
+      data.operational.enabled === !paused && data.operational.botActive === !paused ? data : null;
   }
 
   return {read, patch, setPaused};

@@ -35,7 +35,7 @@ test('local Paper Radar persists signal provenance and carries it into the close
     'signalId: pos.signalId',
     'telegramEntryMessageId: pos.telegramEntryMessageId'
   ]) assert.ok(source.includes(token), 'missing local Paper provenance field: ' + token);
-  assert.ok(source.includes('sig.signalId || sig.id'), 'auto-loop event ID must reach the local Paper Bot');
+  assert.ok(source.includes('rawOrder?.signalId || rawOrder?.id'), 'order ID must reach the local Paper Bot');
   assert.ok(source.includes('Sinal ID:'), 'local Telegram notification should show its signal correlation ID');
 });
 
@@ -103,7 +103,7 @@ test('Cloud signal exports the complete decision and Paper Bot preserves it thro
     'decisionContract: sig.decisionContract || sig.signalAudit || candidate || null'
   ]) assert.ok(cloud.includes(token), 'Cloud signal is missing contract field: ' + token);
   for (const token of [
-    'decisionContract: sig.decisionContract || sig.signalAudit || sig.audit || null',
+    'decisionContract: (rawOrder?.decisionContract || rawOrder?.signalAudit || rawOrder?.audit) ? JSON.parse(JSON.stringify(rawOrder.decisionContract || rawOrder.signalAudit || rawOrder.audit)) : null',
     'const decisionContract = order.decisionContract || order.signalAudit || order.audit || null;',
     'agents12: agents12.slice(0, 12)',
     'decisionContract,',

@@ -13,7 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    tailwind.config = {
+    if (window.tailwind) tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
@@ -30,7 +30,7 @@
   </style>
 <link rel="stylesheet" href="./css/theme-carbon.css" />
   <link rel="stylesheet" href="./css/layout-mobile-pc.css" />
-<link rel="stylesheet" href="./css/site-premium.css?v=1.0.0" />
+<link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
 </head>
 <body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10 eq-premium">
 
@@ -186,6 +186,8 @@
           <button type="button" data-view-tab="PATTERNS" class="view-tab-btn px-3 py-1.5 rounded-xl bg-terminal-850 text-[#a1a1aa] border border-terminal-800 font-bold">📊 Acerto por Padrão / Setup</button>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+          <label>Exibir <select id="signal-limit" class="bg-terminal-900"><option>50</option><option>100</option><option selected>190</option><option>500</option><option value="0">Todos</option></select></label>
+          <span id="signal-count" aria-live="polite"></span>
           <button id="btn-sel-all-visible" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#e4e4e7] font-bold">☑️ Marcar Visíveis</button>
           <button id="btn-sel-only-noise" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#f97316] font-bold">⚠️ Marcar Só Ruídos</button>
           <button id="btn-export-clean-csv" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-bold">⬇️ .CSV Limpo</button>
@@ -899,7 +901,8 @@
         document.getElementById('bulk-action-bar').classList.toggle('hidden', STATE.selectedIds.size === 0);
         document.getElementById('lbl-sel-count').textContent = String(STATE.selectedIds.size);
 
-        const rows = STATE.filteredSignals.slice(0, 160);
+        const rows = visibleSignals();
+        document.getElementById('signal-count').textContent=rows.length+' de '+STATE.filteredSignals.length;
         const tb = document.getElementById('desktop-signals-tbody');
         tb.innerHTML = rows.length ? rows.map((s) => {
           const chk = STATE.selectedIds.has(s.id) ? 'checked' : '';
@@ -924,7 +927,7 @@
         bindRowEvents(tb);
 
         const mc = document.getElementById('mobile-signals-cards');
-        mc.innerHTML = rows.slice(0, 90).map((s) => {
+        mc.innerHTML = rows.map((s) => {
           const chk = STATE.selectedIds.has(s.id) ? 'checked' : '';
           const rCls = s.roePct >= 20 ? 'sem-great' : (s.roePct > 0 ? 'sem-good' : (s.roePct <= -5 ? 'sem-bad' : 'sem-neutral'));
           return `<div class="bg-terminal-900 border ${s.isNoise ? 'border-[#f97316]/40' : 'border-terminal-800'} rounded-2xl p-3 space-y-2">
@@ -1073,6 +1076,12 @@
         );
       }
 
+      function visibleSignals(){
+        const limit=Number(document.getElementById('signal-limit').value);
+        return limit ? STATE.filteredSignals.slice(0,limit) : STATE.filteredSignals;
+      }
+      document.getElementById('signal-limit').onchange=()=>renderAll();
+
       function exportData(fmt) {
         const list = STATE.filteredSignals.filter((s) => !s.isNoise || ['APPROVED', 'GOLD'].includes(s.curationStatus));
         if (!list.length) { toast('Nenhum sinal limpo no filtro atual.', 'warn'); return; }
@@ -1133,8 +1142,8 @@
         el?.addEventListener(id === 'flt-search' ? 'input' : 'change', renderAll);
       });
 
-      document.getElementById('chk-header-all').onchange = (e) => { STATE.filteredSignals.slice(0, 160).forEach((s) => e.target.checked ? STATE.selectedIds.add(s.id) : STATE.selectedIds.delete(s.id)); renderAll(); };
-      document.getElementById('btn-sel-all-visible').onclick = () => { STATE.filteredSignals.slice(0, 160).forEach((s) => STATE.selectedIds.add(s.id)); renderAll(); };
+      document.getElementById('chk-header-all').onchange = (e) => { visibleSignals().forEach((s) => e.target.checked ? STATE.selectedIds.add(s.id) : STATE.selectedIds.delete(s.id)); renderAll(); };
+      document.getElementById('btn-sel-all-visible').onclick = () => { visibleSignals().forEach((s) => STATE.selectedIds.add(s.id)); renderAll(); };
       document.getElementById('btn-sel-only-noise').onclick = () => { STATE.selectedIds.clear(); STATE.allSignals.forEach((s) => { if (s.isNoise && !['APPROVED', 'GOLD'].includes(s.curationStatus)) STATE.selectedIds.add(s.id); }); renderAll(); toast(`⚠️ ${STATE.selectedIds.size} ruídos marcados!`, 'warn'); };
       document.getElementById('btn-clear-sel').onclick = () => { STATE.selectedIds.clear(); renderAll(); };
       document.getElementById('btn-bulk-approve').onclick = () => markSignalsStatus(Array.from(STATE.selectedIds), 'APPROVED');

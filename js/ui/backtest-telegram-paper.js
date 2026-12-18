@@ -220,7 +220,7 @@
     var fb = (root.EncryptosCloudSync && root.EncryptosCloudSync.getConfig && root.EncryptosCloudSync.getConfig()) || lsGet(KEYS.CLOUD_CFG, {}) || {};
     var sb = lsGet(KEYS.SB_CFG, {}) || {};
     var fbUrl = String(fb.dbUrl || fb.url || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
-    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(fbUrl)) fbUrl = DEFAULT_FB_URL;
+    if (!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(fbUrl)) fbUrl = DEFAULT_FB_URL;
     var sbUrl = String(sb.url || DEFAULT_SB_URL).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/i, '') || DEFAULT_SB_URL;
     var sbKey = String(sb.key || '').trim().replace(/^["']+|["']+$/g, '');
     return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
@@ -349,15 +349,20 @@
     // Commit the one-time source migrations before seeding equity. This makes
     // Cloud partial PnL and a canonical close not yet mirrored to legacy history
     // visible when the initial account balance is calculated.
-    const browserLegacy = getRawLegacyBrowserBooks();
-    const cloudLegacyRows = getCloudLedgerRows();
-    await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
-    await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
-      (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
-        .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
-      'CLOUD_FIRST_BOOT');
+    const migrated = initialLedgerState.migrations?.browser_v1?.completedAt &&
+      initialLedgerState.migrations?.cloud_v1?.completedAt;
+    if (!migrated) {
+      if (!STATE.cloudStateSync?.available) throw new Error('Migração pendente: estado Cloud indisponível.');
+      const browserLegacy = getRawLegacyBrowserBooks();
+      const cloudLegacyRows = getCloudLedgerRows();
+      await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
+      await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
+        (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
+          .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
+        'CLOUD_FIRST_BOOT');
 
-    const existingLedgerState = await ledger.read();
+    }
+    const existingLedgerState = migrated ? initialLedgerState : await ledger.read();
     if (!existingLedgerState.account || !(Number(existingLedgerState.account.equityUsd) > 0)) {
       const legacyEquity = Number(legacyAccount && legacyAccount.equity);
       if (!Number.isFinite(legacyEquity) || legacyEquity <= 0) {
@@ -417,7 +422,7 @@
       });
     }
 
-    const canonicalState = await ledger.read();
+    const canonicalState = needsAccountSeed ? await ledger.read() : existingLedgerState;
     STATE.canonicalPaperState = canonicalState;
     const canonicalRows = Object.values(canonicalState.positions || {});
     const terminalRows = canonicalRows.filter(function (position) {
@@ -1450,6 +1455,7 @@
       ]);
       if (res[0] && typeof res[0] === 'object') {
         STATE.cloudState = {
+          paperLedgerDatabaseKey: String(res[0].paperLedgerDatabaseKey || ''),
           watching: res[0].watching && typeof res[0].watching === 'object' ? res[0].watching : {},
           history: Array.isArray(res[0].history) ? res[0].history : [],
           paperDay: res[0].paperDay || null,
@@ -1463,6 +1469,7 @@
           syncedAt: cloudSourceUpdatedAt
         };
       }
+      else STATE.cloudStateSync = { available: false, syncedAt: 0 };
       if (res[1] && typeof res[1] === 'object') {
         STATE.cloudConfig = Object.assign({}, STATE.cloudConfig, res[1]);
       }
@@ -1472,9 +1479,26 @@
         lsSet(KEYS.CURATION, STATE.curation);
       }
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
-      if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
+      STATE.remoteConfig = res[1] || null;
+      STATE.cloudRadar = res[5] || null;
       // The canonical ledger replaces the old browser-to-Cloud open-position mirror.
-      try { await reconcilePaperLedger(true); } catch (ledgerError) { toast('⚠️ Ledger Paper: ' + (ledgerError.message || ledgerError), 'warn'); }
+      if (!STATE.cloudStateSync?.available) {
+        if (showFeedback) toast('Estado Cloud indisponível. Sincronização incompleta.', 'warn');
+        return;
+      }
+      try {
+        await reconcilePaperLedger(true);
+      } catch (ledgerError) {
+        const message = String(ledgerError?.message || 'Falha ao reconciliar o livro.');
+        STATE.lastLedgerError = { code: 'LEDGER_SYNC_FAILED', message, ts: Date.now(), source: 'Radar' };
+        toast('Ledger Paper: ' + message, 'warn');
+        return;
+      }
+      STATE.lastLedgerError = null;
+      if (!res[1] || !res[5] || !STATE.cloudState.paperLedgerDatabaseKey) {
+        if (showFeedback) toast('Sincronização parcial. Configuração, Radar ou identidade do Ledger pendente.', 'warn');
+        return;
+      }
       if (showFeedback) toast('☁️ Cloud Worker, Ledger e Paper Terminal sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
@@ -1490,12 +1514,36 @@
     }
   }
 
+  function paperStatus() {
+    return root.EncryptosEngineControl?.paperStatus?.(STATE.remoteConfig, STATE.cloudRadar) ||
+      { label: 'Sem confirmação', confirmed: false, active: false, paused: null };
+  }
+
   async function togglePauseCloudBot() {
-    var nextPaused = !Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
-    STATE.cloudConfig.paused = nextPaused;
-    renderWidget();
-    await fbReq('telegram_cloud_config', 'PATCH', { paused: nextPaused, updatedAt: Date.now() });
-    toast(nextPaused ? '⏸️ Bot Telegram Nuvem PAUSADO!' : '▶️ Bot Telegram Nuvem RETOMADO (24/7)!', nextPaused ? 'warn' : 'ok');
+    if (STATE.switchPending) return;
+    const current = paperStatus();
+    if (!current.confirmed) {
+      await syncAllCloudAndLocal(true);
+      return;
+    }
+    STATE.switchPending = true;
+    try {
+      const conn = getConn();
+      const client = root.createDeskCloudClient(() => ({dbUrl:conn.fbUrl, authSecret:conn.fbSec}), DEFAULT_FB_URL);
+      const remote = await client.read('telegram_cloud_config');
+      const fresh = root.EncryptosEngineControl.paperStatus(remote.data, STATE.cloudRadar);
+      if (!fresh.confirmed || fresh.paused !== current.paused) {
+        toast('Estado mudou ou expirou. Atualize antes de enviar o comando.', 'warn');
+        return;
+      }
+      const saved = await client.setPaused(!current.paused);
+      STATE.remoteConfig = saved;
+      toast(saved ? 'Comando salvo. Aguardando confirmação do worker.' : 'Comando sem confirmação do Firebase.', saved ? 'ok' : 'warn');
+    } finally {
+      STATE.switchPending = false;
+      renderWidget();
+      setTimeout(() => syncAllCloudAndLocal(false), 3500);
+    }
   }
 
   async function pingCloudBot() {
@@ -1508,8 +1556,8 @@
     var workerCycle = STATE.cloudRadar && STATE.cloudRadar.cycle ? ' · ciclo #' + STATE.cloudRadar.cycle : '';
     var openCnt = getCloudOpenTrades().length;
     var msg = ageSec !== null
-      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's) · ' + workerLabel + workerCycle + ' · Nuvem ' + (STATE.cloudConfig.paused ? 'PAUSADA' : 'ATIVA') + ' · ' + openCnt + ' aberta(s)')
-      : ('📡 Firebase OK · ' + workerLabel + workerCycle + ' · Nuvem ' + (STATE.cloudConfig.paused ? 'PAUSADA' : 'ATIVA') + ' · ' + openCnt + ' aberta(s)');
+      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's) · ' + workerLabel + workerCycle + ' · Nuvem ' + paperStatus().label + ' · ' + openCnt + ' aberta(s)')
+      : ('📡 Firebase OK · ' + workerLabel + workerCycle + ' · Nuvem ' + paperStatus().label + ' · ' + openCnt + ' aberta(s)');
     toast(msg, 'ok');
   }
 
@@ -2279,8 +2327,9 @@
     var cloudOpen = getCloudOpenTrades();
     var localOpen = getLocalOpenTrades();
     var closedAll = getClosedTradesUnified();
-    var paused = Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
-    var cloudEnabled = STATE.cloudConfig.enabled !== false && STATE.cloudConfig.botActive !== false && !paused;
+    var status = paperStatus();
+    var paused = status.paused;
+    var cloudEnabled = status.active;
     var workerTs = num(STATE.cloudRadar && STATE.cloudRadar.ts, 0);
     var workerAgeSec = workerTs > 0 ? Math.max(0, Math.round((Date.now() - workerTs) / 1000)) : null;
     var workerOnline = workerAgeSec !== null && workerAgeSec <= 120;
@@ -2342,7 +2391,7 @@
             '<div class="flex items-center gap-2 flex-wrap">' +
               '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 RADAR / PAPER BOT 24/7 — CONTA OPERACIONAL</strong>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (cloudEnabled ? 'badge-great' : 'badge-warn') + '">' +
-                (cloudEnabled ? '☁️ NUVEM: ATIVA' : (paused ? '☁️ NUVEM: PAUSADA' : '☁️ NUVEM: DESLIGADA')) +
+                ('Paper · ' + status.label) +
               '</span>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (workerOnline ? 'badge-great' : 'badge-warn') + '">' + esc(workerStatusLabel) + '</span>' +
             '</div>' +
@@ -2355,7 +2404,7 @@
         '<div id="eq-tgp-performance-dashboard">' + renderPerformanceDashboardHtml() + '</div>' +
 
         '<div class="flex flex-wrap items-center gap-1.5 text-[11px]">' +
-          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (paused ? '▶️ Retomar Bot' : '⏸️ Pausar Bot') + '</button>' +
+          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (!status.confirmed ? 'Atualizar estado' : paused ? 'Retomar Paper' : 'Pausar Paper') + '</button>' +
           '<button type="button" id="eq-tgp-btn-ping" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">📡 Ping TG</button>' +
           '<button type="button" id="eq-tgp-btn-sync" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (STATE.syncing ? '⏳ Sync...' : '↻ Sync') + '</button>' +
           '<a href="./desk.html" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">🎛️ Desk</a>' +
@@ -2552,6 +2601,7 @@
     VERSION: VERSION,
     openTradeAnalysis: openTradeAnalysis,
     syncAllCloudAndLocal: syncAllCloudAndLocal,
+    paperStatus, togglePauseCloudBot,
     curateForensicSample: curateForensicSample,
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
@@ -2570,6 +2620,7 @@
     getRealizedPaperUsd: function () { return STATE.cloudState.realizedPaperUsd || 0; },
     getCloudSyncStatus: function () {
       return {
+        ledgerError: STATE.lastLedgerError || null,
         unifiedPaper: STATE.cloudStateSync?.unifiedPaper === true,
         available: Boolean(STATE.cloudStateSync && STATE.cloudStateSync.available),
         syncedAt: Number(STATE.cloudStateSync && STATE.cloudStateSync.syncedAt) || 0,

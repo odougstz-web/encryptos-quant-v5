@@ -46,7 +46,7 @@ test('Desk has one source of root color tokens and uses the Carbon/Cyan accent s
   const rootBlocks = desk.match(/:root\s*\{/g) || [];
   assert.equal(rootBlocks.length, 1, 'Desk must not redefine root tokens in multiple visual refinement blocks');
   const css = read('css/site-premium.css');
-  assert.match(css, /--eq-cyan:\s*#58c8dc/i);
+  assert.match(css, /--eq-cyan:\s*#38bdf8/i);
   assert.match(css, /body\.eq-premium\.mode-cockpit \.top-header/i);
   assert.match(css, /body\.eq-premium\.mode-cockpit \.avatar/i);
 });

@@ -260,6 +260,9 @@
     if (!Number.isFinite(ts) || ts <= 0) ts = Date.now();
     var side = String(source.side || 'LONG').toUpperCase();
     var verdict = String(source.verdict || 'SKIPPED').toUpperCase();
+    var stage = String(source.stage || 'EXECUTION').toUpperCase();
+    var reason = [source.reason, source.vetoReason, source.message, source.reasonCode, source.code]
+      .find(function (s) { return typeof s === 'string' && s.trim() && !/^motivo[ _]n[aã]o[ _]informado$/i.test(s.trim()); });
     return Object.assign({}, source, {
       schema: 'encryptos.decision-event.v1',
       ts: Math.floor(ts),
@@ -274,9 +277,10 @@
       tf: String(source.tf || '—'),
       strategyKey: String(source.strategyKey || 'UNKNOWN'),
       sourcePipeline: String(source.sourcePipeline || 'UNKNOWN'),
-      stage: String(source.stage || 'EXECUTION').toUpperCase(),
+      stage: stage,
       verdict: verdict,
-      reason: String(source.reason || 'motivo_nao_informado')
+      reasonCode: String(source.reasonCode || source.code || (reason && /^[a-z0-9_]+$/i.test(reason) ? reason : stage + '_' + verdict + (reason ? '' : '_MISSING_DETAIL'))),
+      reason: reason || ('Evento ' + verdict + ' em ' + stage + ' sem detalhe do produtor. Consulte o sinal e o ciclo.')
     });
   }
 
@@ -420,6 +424,23 @@
       updatedAt: Number(source.updatedAt || raw.updatedAt || Date.now()),
       source: 'firebase'
     };
+  }
+
+  // A saved switch is only an intent. The worker echoes the consumed revision each cycle.
+  function paperStatus(config, radar, now = Date.now()) {
+    const desired = resolveOperationalState(config);
+    const actual = radar?.activeConfig;
+    const age = now - Number(radar?.ts);
+    const result = { label: 'Sem confirmação', confirmed: false, active: false, paused: null };
+    if (!desired || !actual?.unifiedPaper || !(age >= 0 && age <= 120000)) return result;
+    if (actual.operationalStateKnown !== true || actual.paused !== desired.paused ||
+        String(actual.configRevision || '') !== String(config.configRevision || '')) {
+      return { ...result, label: 'Aguardando worker' };
+    }
+    const ready = radar.paperLedger?.ready === true && radar.paperLedger?.migrationsReady === true;
+    return { confirmed: true, paused: desired.paused, active: !desired.paused && ready,
+      label: desired.paused ? 'Pausado' : !radar.paperLedger?.ready ? 'Ledger indisponível' :
+        !ready ? 'Migração pendente' : 'Ativo' };
   }
 
   function writeOperationalLocal(value) {
@@ -590,6 +611,7 @@
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,
     createDecisionEvent: createDecisionEvent,
+    paperStatus, resolveOperationalState,
     getConfig: getConfig,
     getOperationalState: function () { return operationalState ? copy(operationalState) : null; },
     setConfig: setConfig,

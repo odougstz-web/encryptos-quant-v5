@@ -18,7 +18,8 @@ test('Paper Bot enforces shared position and stop-risk limits', () => {
   assert.match(source, /Stop estrutural excede limite global/);
   assert.match(source, /riskPct = Math\.max\(0\.05, Math\.min\(3,/);
   assert.match(source, /EncryptosPaperExecution\.size/);
-  assert.match(source, /EncryptosPaperExecution\.step/);
+  assert.match(source, /EncryptosUnifiedPaperEngine\.transition\(pos,/);
+  assert.match(read('js/strategy/unified-paper-engine.js'), /PaperExecution\.step\(/);
 });
 
 test('recent Chart bridge orders are checked at startup, risk-vetoed and retried at bounded cadence', () => {
@@ -42,7 +43,7 @@ test('Super Panel awaits the Paper Bot, avoids duplicate attempts and reports th
         return new Promise(resolve => { settleOpen = resolve; });
       }
     } },
-    state: { autoExecHistory: {} },
+    state: { pendingManual: new Set() },
     toast: message => messages.push(message),
     lsSet: () => assert.fail('A recusa do Paper Bot não deve enfileirar outra ordem')
   };
@@ -53,16 +54,16 @@ test('Super Panel awaits the Paper Bot, avoids duplicate attempts and reports th
   ), context);
   const signal = { symbol: 'POWERUSDT', tf: '5m', readyToEnter: true, plan: {},
     chosenEngine: { id: 'E3', shortName: 'E3' } };
-  const pending = context.maybeAutoExecutePaper(signal);
-  await context.maybeAutoExecutePaper(signal);
+  const pending = context.dispatchToPaperBot(signal, true);
+  await context.dispatchToPaperBot(signal, true);
   assert.equal(payloads.length, 1);
   assert.deepEqual(messages, []);
 
   settleOpen({ ok: false, reason: 'Ledger Paper não confirmou a reserva.' });
   await pending;
-  assert.match(messages[0], /POWERUSDT.*Ledger Paper não confirmou a reserva/);
-  assert.equal(context.state.autoExecHistory.POWERUSDT.openedAt, 0);
-  await context.maybeAutoExecutePaper(signal);
+  assert.match(messages[0], /Ledger Paper não confirmou a reserva/);
+  assert.equal(context.state.pendingManual.size, 0);
+  assert.doesNotMatch(source, /maybeAutoExecutePaper|autoPaperExec/);
   assert.equal(payloads.length, 1);
 });
 
@@ -88,7 +89,7 @@ test('Super Panel uses the shared Cloud adaptive risk planner without replacing 
   assert.match(panel, /setupBucket: candidate\.bucket/);
   assert.match(panel, /btcRegime: state\.btcRegime/);
   assert.match(panel, /btcEas: candidate\.btcEas/);
-  assert.match(panel, /readyToEnter = engineDecision\.readyToEnter && \(!adaptivePlanRequired \|\| adaptivePlanValid\)/);
+  assert.match(panel, /readyToEnter = engineDecision\.readyToEnter && !candleShieldVeto && \(!adaptivePlanRequired \|\| adaptivePlanValid\) && flowGate\.approved/);
 });
 
 test('Paper applies validated Cloud stop/leverage but sizes and exits with the local Paper account', () => {

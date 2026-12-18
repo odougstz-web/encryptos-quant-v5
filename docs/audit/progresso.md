@@ -1,0 +1,41 @@
+# ENCRYPTOS | Registro de reengenharia
+
+## Fase 0 · base main 6816190
+
+Inventário textual dos 176 arquivos em inventario.md. HTML 422237 bytes, JS 3110558 bytes, CSS 37946 bytes incluindo fontes fora do caminho de produção. GitHub Pages estático sem bundle local. A leitura dirigida dos caminhos críticos ainda não certifica todo o repositório.
+
+| Área preservada | Caminho e controle |
+|---|---|
+| eAssets, fluxo, BTC e liquidações | userscripts → collector → standardized_latest, market-feeds, live-stream, liquidity-book. Top 35 e mínimo inclusivo de 753 trades no último minuto no pré-filtro do painel Cloud. Auditar separadamente o Auto-Loop. |
+| E1/E2/E3, C1–3, G1–8, F1–6, R1–5 | Super Painel, shared-e123-decision, curadoria, btc-regime-bots, phases, fractal-mtf-engine e notifier. Comparar entradas por replay antes de unificar filtros. |
+| LTB/LTA, EMA, ATR, OI, LSR, CVD, HFT, traps, agentes | js/market, js/strategy e avaliação profunda do notifier. Preservar vetos e A10. |
+| Stop, BE, parciais, surf | adaptive-leverage-risk, unified-paper-engine → paper-execution. Reserva com ETag e migrações browser_v1/cloud_v1 em paper-account-ledger. |
+| Controle e execução | Desk → telegram_cloud_config → coletor/notifier → desk_live_radar. GitHub Actions de coleta, watchdog, treino e CI. Telegram é canal de entrega. Não testar envio real. |
+| Diário e aprendizado | signals-db, Supabase, Firebase, ml-tracker, ml-trainer e js/ml. Log recente limita 140 decisões/24h e Radar publica 25. Não inferir 190 operações a partir desses recortes. |
+| UI | index, chart, desk, backtest, signals-db e shell mobile com iframe. Dependências CDN, armazenamento local e pontes entre páginas. |
+
+PR 41 (b4082aa) liberou contagem para validação. Na v1.4 o estado TRIGGERED, vencedor e escudo comandavam a prontidão. Hoje há decisão compartilhada, plano adaptativo e fluxo. Não restaurar limites nem eliminar filtros. PRs 98–105 introduziram adaptação, watchdog, unificação e controle. 106 já aguarda a abertura. 104 removeu a execução automática do Auto-Loop local. 107 incorporou A10 contextual e espera por pullback, sem commits posteriores na base. Nenhuma evidência estatística de superioridade de uma versão.
+
+Linha de base Node 24.22.3, node --test tests/*.test.* com 289/294. Cinco contratos textuais esperam código anterior à delegação de transições, escudo, prioridade do painel e retirada do listener local. Chromium isolado, 1440×900, 1,3 s após commit, Desk 55 requisições tentadas, DOMContentLoaded 364 ms, TaskDuration 359 ms e heap 2,3 MB. CDN bloqueada causa erro de inicialização Tailwind em quatro páginas. Não confundir com desempenho de produção.
+
+Riscos prioritários encontrados no código
+- Radar perde identidade do Ledger e anuncia sucesso depois de falha. Reconciliação repete migrações concluídas.
+- Preferência local Auto Paper diverge do worker. PATCH legado só na raiz ignora precedência de operational.
+- Desk estima saldo com 25% da banca por ROE mesmo após remoção de watching/history pelo worker.
+- Autenticação Firebase via URL, HTML dinâmico, listeners e timers precisam revisão. Não há regras RTDB versionadas que comprovem permissões de produção.
+
+## Checkpoint de integração · fases 1–6 parciais
+
+- 049aaf9 – js/core/paper-account-ledger, engine-control-config e js/ui/backtest-telegram-paper. Com migrações e saldo confirmados, o orquestrador passa de quatro leituras diretas para duas e evita duas chamadas de bootstrap. As leituras internas de restauração, reconciliação e transação continuam. Identidade, falha de rede e mensagem de veto têm testes. O motivo da falha de rede específica do iPhone continua indeterminado.
+- c66a238 – Super Painel, bootstrap, desk-cloud-client e notifier. Retirados disparo automático local do painel e PATCH legado. Abertura manual permanece. Auto Paper controla a configuração do worker inteiro e não os filtros visuais locais. Heartbeat até 120 s, estado operacional conhecido, revisão e prontidão do livro condicionam a indicação de ativo. O worker 5.2 precisa chegar junto com o frontend. Com versão anterior, o botão só consulta. O comando usa PATCH e leitura de retorno, sem exclusão distribuída entre dois operadores.
+- Os 12 pareceres voltam como auditoria baseada na versão anterior à PR 98. A10 registra reentrada e Taker contextual. Os pareceres não somam pontos nem criam veto novo. O Desk distingue análise local de parecer do worker por símbolo e período. Falta validar paridade por replay. O worker continua exigindo a primeira migração browser_v1.
+- 72031b2 – páginas HTML e CSS compartilhado. Saldo realizado, margem e exposição proporcional ao nocional de entrada, sem marcar a mercado. O resumo usa cache do último estado confirmado no ciclo. A série sintética de ROE saiu do modo nuvem. Diário com o mesmo limite na tabela, cartões e seleção, padrão 190, opção Todos. Exportação limpa ainda usa todos os sinais filtrados elegíveis. Não recupera registros ausentes no Firebase.
+- Gráfico mantém Lightweight Charts e atualizações incrementais. Formatação compartilhada abaixo de 0,01, limitada a 16 casas. Não há evidência que justifique trocar Canvas por WebGL ou licença Advanced Charts. Falta validar tickSize por ativo.
+
+### Evidências e limitações
+
+Node 24, node --test tests/*.test.* com 300/300. Contratos textuais atualizados para a arquitetura atual, remoção de ativação sem estado conhecido e novos tokens. Não executado envio externo. Chromium em 1440×900, 390×844 e 844×390 com HTTP local, CDN e serviços externos bloqueados, sockets interceptados. Cinco rotas sem exceções observadas após ajustes de interface, antes do último ajuste de precisão. Desk 1440, 55 tentativas antes e depois, heap 2,3 MB em ambos, DOMContentLoaded 364 → 495 ms, TaskDuration 359 → 495 ms em amostras únicas. Investigar em execuções repetidas. Sem conclusão de ganho global. Sem validação Safari, WebKit, disponibilidade 24/7, replay, latência Binance ou economia real de Firebase.
+
+Próximos testes em ambiente separado com dados autorizados. Verificar primeira migração, reinício, veto por símbolo, reconciliação de taxas e parciais, diário canônico, duplicidade de scanners e paridade MTF. Revisar permissões e isolar demonstrações automáticas. A reengenharia não está concluída.
+
+Rollback antes da implantação consiste em fechar o rascunho. Se integrado, reverter o merge em PR própria e restaurar frontend e worker compatíveis juntos. Não apagar o Ledger nem reiniciar migrações.

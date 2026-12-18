@@ -80,6 +80,7 @@ function initChart() {
       });
 
       __eqDeps.STATE.candleSeries = __eqDeps.STATE.chart.addCandlestickSeries({
+        priceFormat: { type: "custom", minMove: 1e-12, formatter: __eqDeps.fmtPrice },
         upColor: '#22c55e',
         downColor: '#ff1e42',
         borderVisible: false,

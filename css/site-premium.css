@@ -3,20 +3,20 @@
    Keep trading state, calculations and page-specific layout in their own modules. */
 :root {
   color-scheme: dark;
-  --eq-bg: #070b10;
-  --eq-surface: #0d131a;
-  --eq-raised: #121b24;
+  --eq-bg: #07090D;
+  --eq-surface: #0D1117;
+  --eq-raised: #131A22;
   --eq-hover: #192631;
-  --eq-border: rgba(149, 174, 191, .14);
+  --eq-border: #222C36;
   --eq-border-strong: rgba(149, 174, 191, .24);
-  --eq-text: #edf4f7;
-  --eq-muted: #91a1ad;
+  --eq-text: #E6EDF3;
+  --eq-muted: #8B98A5;
   --eq-subtle: #657581;
-  --eq-mint: #55d6a5;
-  --eq-cyan: #58c8dc;
-  --eq-violet: #9b8cff;
-  --eq-red: #fb7185;
-  --eq-amber: #f5b85b;
+  --eq-mint: #00FF88;
+  --eq-cyan: #38BDF8;
+  --eq-violet: #A78BFA;
+  --eq-red: #FF1E42;
+  --eq-amber: #FFB547;
   --eq-radius: 14px;
   --eq-shadow: 0 16px 42px rgba(0, 0, 0, .28);
 
@@ -300,4 +300,11 @@ body.eq-premium .eq-sidebar-group-divider {
 @media (max-width: 420px) {
   body.eq-premium .eq-sidebar-group-label { display: none; }
   body.eq-premium .eq-sidebar-groups { gap: 5px; }
+}
+
+.eq-premium :is(.mono,.font-mono,td,.stat-value){font-variant-numeric:tabular-nums}
+@media(max-width:680px){
+  .eq-premium :is(input,select,textarea):focus{font-size:16px!important}
+  #eq-se-toast,#eq-tgp-toast{max-width:calc(100vw - 28px);overflow-wrap:anywhere;pointer-events:none}
+  #eq-se-btn-autoexec,#signal-limit{min-height:44px}
 }
