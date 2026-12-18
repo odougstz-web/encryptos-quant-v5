@@ -857,7 +857,7 @@
     }
     if (next.close) {
       await closePaperPosition(pos.id, price, next.close);
-    } else if (next.events.length) {
+    } else if (next.events.length || pos.ledgerSyncPending) {
       const ledger = getPaperLedger();
       if (ledger) {
         try {
@@ -884,6 +884,8 @@
     const idx = runtime.openPositions.findIndex((p) => p.id === posId);
     if (idx === -1) return null;
     const pos = runtime.openPositions[idx];
+    if (pos.closeInProgress) return { ok: false, reason: 'fechamento_em_andamento' };
+    pos.closeInProgress = true;
     const exitPx = Number(exitPxRaw) || Number(pos.lastPrice) || pos.entry;
     const remainingLeg = pos.qtyOpen > 0
       ? calcLegBreakdown(pos.side, pos.entry, exitPx, pos.qtyOpen)
@@ -956,6 +958,7 @@
 
     const ledger = getPaperLedger();
     if (!ledger) {
+      pos.closeInProgress = false;
       pos.closeSyncPending = true;
       notifyToast('⚠️ Fechamento aguardando conexão com o ledger Paper.', 'warn');
       return { ok: false, reason: 'ledger_paper_indisponivel' };
@@ -964,12 +967,14 @@
       await ledger.importLegacyOpenPositions([Object.assign({}, pos, { source: 'PAPER_RADAR' })], 'PAPER_RADAR_PRECLOSE');
       const canonicalClose = await ledger.closePosition(pos.id, rec);
       if (!canonicalClose.ok) {
+        pos.closeInProgress = false;
         pos.closeSyncPending = true;
         notifyToast('⚠️ Fechamento Paper pendente de reconciliação: ' + (canonicalClose.reason || 'ledger'), 'warn');
         return { ok: false, reason: canonicalClose.reason || 'ledger_close_pending' };
       }
       pos.closeSyncPending = false;
     } catch (ledgerError) {
+      pos.closeInProgress = false;
       pos.closeSyncPending = true;
       notifyToast('⚠️ Fechamento Paper não confirmado: ' + (ledgerError?.message || ledgerError), 'warn');
       return { ok: false, reason: ledgerError?.message || 'ledger_close_error' };
