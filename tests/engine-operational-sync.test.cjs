@@ -30,11 +30,29 @@ function loadPaperBot() {
     createElement() { return { style: {}, appendChild() {}, addEventListener() {} }; },
     body: { appendChild() {} }
   };
+  let reservationSeq = 0;
+  const reservations = new Map();
+  const ledger = {
+    async importLegacyOpenPositions() { return { ok: true, imported: 0, updated: 0 }; },
+    async reserveOpen(input) {
+      const reservation = {
+        reservationId: 'TEST_RES_' + (++reservationSeq),
+        positionId: 'TEST_PAPER_' + reservationSeq,
+        idempotencyKey: input.idempotencyKey
+      };
+      reservations.set(reservation.reservationId, reservation);
+      return { ok: true, reservation };
+    },
+    async commitOpen() { return { ok: true }; },
+    async releaseReservation() { return { ok: true }; },
+    async closePosition() { return { ok: true }; }
+  };
   const window = {
     localStorage,
     document,
     navigator: {},
     EncryptosEngineControl: EngineControl,
+    EncryptosBacktestTelegramPaper: { getPaperLedger: () => ledger },
     addEventListener(name, callback) { listeners[name] = callback; },
     removeEventListener() {},
     dispatchEvent() { return true; },
@@ -79,7 +97,7 @@ function loadPaperBot() {
   const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
   sandbox.window.EncryptosPaperExecution = require('../js/strategy/paper-execution.js');
   vm.runInNewContext(source, sandbox, { filename: 'js/core/paperbot-telegram-live.js', timeout: 5000 });
-  return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage };
+  return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage, ledger, reservations };
 }
 
 test('Desk shared contract round-trips ML and backtest thresholds for every motor', () => {
@@ -138,7 +156,7 @@ test('Telegram worker obeys Desk total and directional caps; unlimited requires 
 });
 
 test('Paper Bot applies the Desk finite cap and only accepts explicit unlimited Paper mode', () => {
-  const { bot } = loadPaperBot();
+  const { bot, ledger, reservations } = loadPaperBot();
   const bounded = EngineControl.normalize({ risk: { maxOpenPositions: 3, allowUnlimitedPaperEntries: false } });
   bot.applyOperationalConfig({ engineControl: bounded, operational: { paused: false, enabled: true, botActive: true } });
   assert.equal(bot.getConfig().maxOpenPositions, 3);
@@ -250,7 +268,7 @@ test('Telegram worker consumes Desk risk, strategy and macro-to-entry timeframe 
   assert.equal(merged.mlMinProb, 53);
 });
 
-test('Paper Bot blocks auto entries until Desk state is confirmed and honors pause/resume', () => {
+test('Paper Bot blocks auto entries until Desk state is confirmed and honors pause/resume', async () => {
   const { bot } = loadPaperBot();
   const order = {
     symbol: 'TESTUSDT',
@@ -267,7 +285,7 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
     signalMetrics: { takerRatio: 1.35, distEma29Pct: 5.0 }
   };
 
-  const unknown = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
+  const unknown = await bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
   assert.equal(unknown.ok, false);
   assert.match(unknown.reason, /Desk ainda não confirmado/);
   assert.equal(bot.getState().decisionLog[0].stage, 'EXECUTION');
@@ -291,7 +309,7 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   });
 
   bot.applyOperationalConfig({ engineControl: control, operational: { paused: true, enabled: false, botActive: false } });
-  const paused = bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
+  const paused = await bot.openPaperPosition(order, { manual: false, source: 'sync-test' });
   assert.equal(paused.ok, false);
   assert.match(paused.reason, /pausado pelo Desk/);
   assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
@@ -312,20 +330,24 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
     strategyName: 'E3 · Nova Oportunidade',
     signalMetrics: { takerRatio: 1.35, distEma29Pct: 1.0 }
   });
-  const e3Blocked = bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
+  const e3Blocked = await bot.openPaperPosition(e3, { manual: false, source: 'sync-test' });
   assert.equal(e3Blocked.ok, false);
   assert.match(e3Blocked.reason, /Amostra de backtest insuficiente/);
   assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
   assert.equal(bot.getState().decisionLog[0].strategyKey, 'E3');
 
   const e1Root = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
-  const opened = bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
+  const opened = await bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
   assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
   assert.equal(bot.getState().decisionLog[0].verdict, 'OPENED');
   assert.equal(bot.getState().decisionLog[0].positionId, opened.position.id);
   assert.equal(bot.getState().decisionLog[0].strategyKey, 'E1');
   assert.equal(bot.getState().decisionLog[0].schema, 'encryptos.decision-event.v1');
   assert.equal(bot.getState().decisionLog[0].sourcePipeline, 'LOCAL_PAPERBOT');
+  assert.equal(bot.getState().openPositions[0].source, 'PAPER_RADAR');
+  assert.match(bot.getState().openPositions[0].id, /^TEST_PAPER_/);
+  assert.equal(reservations.size, 1, 'only the approved E1 signal may reserve a position');
+  assert.equal(bot.getState().openPositions[0].paperReservationId, [...reservations.keys()][0]);
   assert.ok(bot.getState().decisionLog.length >= 4);
 });
 
