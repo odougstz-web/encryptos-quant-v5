@@ -853,7 +853,7 @@
     var cbSpan = Math.max(1e-12, closedBar.high - closedBar.low);
     var upperWickPct = Number((((closedBar.high - Math.max(closedBar.open, closedBar.close)) / cbSpan) * 100).toFixed(1));
     var lowerWickPct = Number((((Math.min(closedBar.open, closedBar.close) - closedBar.low) / cbSpan) * 100).toFixed(1));
-    var cbBuy = Math.max(0, Math.min(closedBar.volume, closedBar.takerBuyVol || closedBar.volume * 0.5)), cbSell = Math.max(1e-9, closedBar.volume - cbBuy);
+    var cbBuy = Math.max(0, Math.min(closedBar.volume, (Number.isFinite(closedBar.takerBuyVol) ? closedBar.takerBuyVol : closedBar.volume * 0.5))), cbSell = Math.max(1e-9, closedBar.volume - cbBuy);
     var closedTaker = Number((cbBuy / cbSell).toFixed(2));
 
     var eng = root && root.EncryptosBacktestEngine, opt = null, feats = [], fLive = null, fClosed = null;
@@ -920,7 +920,7 @@
     var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
     var reloadSignal = Boolean(
       (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
-      (nearDynamicEmas && (closedBar.close > closedBar.open || liveBar.close > liveBar.open) && curPx >= ema21 * 0.997)
+      (nearDynamicEmas && closedBar.low <= ema21 * 1.008 && closedBar.close > closedBar.open && closedBar.close >= ema21 * 0.997 && curPx >= ema21 * 0.997)
     );
     var springOr2ndWave = Boolean(
       anyLtbBroken ||
@@ -1091,7 +1091,21 @@
       if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
     }
 
-    var readyToEnter = engineDecision.readyToEnter && (!adaptivePlanRequired || adaptivePlanValid);
+    var strategyCfg = sharedControl && sharedControl.strategy || {};
+    var freshBreak = sharedEngineDecision.freshClosedBreak(candlesTf.slice(0, -1), tf, root.EncryptosTrendlinesLtb && root.EncryptosTrendlinesLtb.computeAutoTrendlines).long;
+    var flowEvidence = {
+      ratio: closedTaker, minimum: Number(strategyCfg.minTakerRatio || 1.15), wick: upperWickPct,
+      realTaker: Number.isFinite(closedBar.takerBuyVol) && closedBar.takerBuyVol >= 0 && closedBar.volume > 0,
+      freshBreak: freshBreak, directionalClose: closedBar.close > closedBar.open,
+      macroCause: Boolean(candidate.accum.hasHtfAccum && !macroBlock),
+      flowConfirmed: Boolean(candidate.oiEff >= Number(strategyCfg.minOiTrend ?? 2) && hftJump >= 1.25),
+      nearBase: effDistBaseAtr <= 3.1 && Math.abs(distEma29Pct) <= Number(strategyCfg.maxDistEma29Pct || 3.5),
+      rejected: liveBar.close < closedBar.close
+    };
+    var flowGate = sharedEngineDecision.evaluateTakerContext(flowEvidence);
+    if (!flowGate.approved && !candleShieldVeto) candleShieldVeto = 'Taker / fluxo: ' + flowGate.mode + ' (' + closedTaker + ' / ' + flowGate.minimum + ')';
+    var monitoringState = sharedEngineDecision.monitoringState(candleShieldVeto, liveBar.close < closedBar.close);
+    var readyToEnter = engineDecision.readyToEnter && !candleShieldVeto && (!adaptivePlanRequired || adaptivePlanValid) && flowGate.approved;
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
@@ -1102,7 +1116,7 @@
     var reason = '';
     if (!readyToEnter) {
       reason = candleShieldVeto
-        ? ('🛡️ Escudo: ' + candleShieldVeto)
+        ? ('🛡️ Escudo: ' + candleShieldVeto + (monitoringState === 'WAIT_PULLBACK' ? ' · Aguardar pullback' : monitoringState === 'PULLBACK_FORMING' ? ' · Pullback em formação; aguardar retomada' : monitoringState === 'WAIT_FLOW' ? ' · Monitorar confirmação de fluxo' : ''))
         : (candidate.armingHint
           ? ('⏳ ' + candidate.armingHint + (anyLtbBroken ? ' · ↑LTB já rompeu' : ' · Teto $' + fmtPx(boxHigh)))
           : ('Tridente ativo (' + candidate.accum.label + ') · Aguardando rompimento de $' + fmtPx(boxHigh)));
@@ -1126,7 +1140,8 @@
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
-      readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason,
+      readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason, monitoringState: monitoringState, flowGate: flowGate, flowEvidence: flowEvidence,
+      structuralStopVeto: Boolean(adaptivePlanVeto && /stop_estrutural_esticado/.test(adaptivePlanVeto)),
       adaptiveRiskPlan: adaptivePlanValid ? adaptiveRiskPlan : null,
       adaptiveRiskPlanStatus: !adaptivePlanRequired
         ? 'FIXED_OVERRIDE'
@@ -1210,6 +1225,11 @@
       if (isManual) toast(reason, 'warn');
       return { ok: false, reason: reason };
     }
+    if (!auditedItem.readyToEnter) {
+      var blocked = auditedItem.reason || 'Gatilho ainda não confirmado.';
+      if (isManual) toast(blocked, 'warn');
+      return { ok: false, reason: blocked };
+    }
     var p = auditedItem.plan, alphaTag = auditedItem.isBinanceAlpha ? ' · 🟡ALPHA' : '';
     var control = root && root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null;
     var risk = control && control.risk || {};
@@ -1238,7 +1258,7 @@
           oiTrend: auditedItem.oiEff ?? null, oi4h: auditedItem.oiTr4h ?? null,
           expBtc5m: auditedItem.eb5 ?? null, lsrTrend5m: auditedItem.lsrTr5 ?? null,
           tradesPerMinute: auditedItem.trMin1 ?? null, hftRatio: auditedItem.tpsRatio ?? null,
-          atrPct: auditedItem.atrPct ?? null, takerRatio: auditedItem.closedTaker ?? null, rsi5m: auditedItem.rsi5 ?? null,
+          atrPct: auditedItem.atrPct ?? null, takerRatio: auditedItem.closedTaker ?? null, takerContext: auditedItem.flowEvidence || null, rsi5m: auditedItem.rsi5 ?? null,
           rsi15m: auditedItem.rsi15 ?? null, distanceEma29Pct: auditedItem.distEma29Pct ?? null,
           distanceBaseAtr: auditedItem.effDistBaseAtr ?? null, ltbBroken: Boolean(auditedItem.ltbBroken)
         },
@@ -1425,7 +1445,7 @@
               var stBadge = it.readyToEnter
                 ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO ACESO</span>'
                 : (it.shieldVeto
-                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">🛡️ VETO ESCUDO</span>'
+                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
                   : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMANDO BASE</span>');
               var lensTags = (it.lenses && it.lenses.length)
                 ? it.lenses.slice(0, 4).map(function (l) {
@@ -1463,7 +1483,7 @@
                   '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">' + lensTags + '</div>' +
                   '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;margin-top:7px;padding:7px 9px;border-radius:10px;background:#0a0a0d;border:1px solid #1f1f26;font-size:10px;color:#a1a1aa;">' +
                     '<div>Ent: <strong style="color:#fff;">$' + fmtPx(p.entry) + '</strong></div>' +
-                    '<div>Stop: <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong> <span style="font-size:9px;">(-' + (p.stopPct || '--') + '%)</span></div>' +
+                    (it.structuralStopVeto ? '<div>Stop: <strong class="sem-bad">Estrutural inviável</strong> (sem plano aprovado)</div>' : '<div>Stop: <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong> <span style="font-size:9px;">(-' + (p.stopPct || '--') + '%)</span></div>') +
                     '<div>0x0 ATR: <strong class="sem-good">$' + fmtPx(p.bePx) + '</strong></div>' +
                     '<div>Surf: <strong class="sem-great">$' + fmtPx(p.target) + '</strong> <span style="font-size:9px;">(' + (p.netRR || '--') + 'R)</span></div>' +
                     '<div>HFT: <strong style="color:#fff;">' + (it.trMin1 || 0) + '/m (' + (it.tpsRatio || 1).toFixed(1) + 'x)</strong></div>' +
@@ -1472,7 +1492,7 @@
                 '</div>' +
                 '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px;padding-top:6px;border-top:1px solid #1c1c22;">' +
                   '<div style="display:flex;gap:5px;">' +
-                    '<button type="button" data-se-exec="' + esc(it.symbol) + '" class="eq-se-btn ' + (it.readyToEnter ? 'is-green' : '') + '" style="height:26px;font-size:10px;">' + (it.readyToEnter ? '🚀 Paper Bot' : '⏳ Simular') + '</button>' +
+                    '<button type="button" data-se-exec="' + esc(it.symbol) + '" class="eq-se-btn ' + (it.readyToEnter ? 'is-green' : '') + '" style="height:26px;font-size:10px;">' + (it.readyToEnter ? '🚀 Paper Bot' : '⏳ Aguardar') + '</button>' +
                     '<a href="./chart.html?symbol=' + encodeURIComponent(it.symbol) + '&tf=' + encodeURIComponent(it.tf) + '" class="eq-se-btn" style="height:26px;font-size:10px;text-decoration:none;">📈 Chart</a>' +
                     '<a href="./desk.html?symbol=' + encodeURIComponent(it.symbol) + '&tf=' + encodeURIComponent(it.tf) + '" class="eq-se-btn" style="height:26px;font-size:10px;text-decoration:none;">⚡ Desk</a>' +
                   '</div>' +

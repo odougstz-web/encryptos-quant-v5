@@ -247,3 +247,21 @@ test('shared E1 absorption-arm classification uses the normalized Paper context'
   assert.equal(result.bucket, 'E1_WAVE_START');
   assert.equal(result.bucketState, 'ARMING');
 });
+
+test('contextual paper taker only accepts corroborated fresh closed break', () => {
+  const evidence = { ratio: 0.92, minimum: 1.15, wick: 16.1, realTaker: true, freshBreak: true, directionalClose: true, macroCause: true, flowConfirmed: true, nearBase: true, rejected: false };
+  assert.equal(Decision.evaluateTakerContext(evidence).mode, 'BREAKOUT_CONTEXT');
+  for (const key of ['realTaker','freshBreak','directionalClose','macroCause','flowConfirmed','nearBase']) {
+    assert.equal(Decision.evaluateTakerContext({ ...evidence, [key]: false }).approved, false, key);
+  }
+  assert.equal(Decision.evaluateTakerContext({ ...evidence, ratio: 0.84 }).approved, false);
+  assert.equal(Decision.evaluateTakerContext({ ...evidence, wick: 45 }).approved, false);
+  assert.equal(Decision.evaluateTakerContext({ ...evidence, rejected: true }).approved, false);
+  assert.equal(Decision.evaluateTakerContext({ ...evidence, ratio: 1.2, freshBreak: false }).mode, 'STANDARD');
+  assert.equal(Decision.evaluateTakerContext({ ...evidence, ratio: null }).approved, false);
+});
+test('stretch is a monitoring state, not automatic E2 entry', () => {
+  assert.equal(Decision.monitoringState('stop_estrutural_esticado(8.08%>5.5%)'), 'WAIT_PULLBACK');
+  assert.equal(Decision.monitoringState('stop_estrutural_esticado(8.08%>5.5%)', true), 'PULLBACK_FORMING');
+  assert.equal(Decision.monitoringState('taker_contexto(0.84)'), 'WAIT_FLOW');
+});

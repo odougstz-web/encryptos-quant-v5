@@ -441,7 +441,10 @@
       const minScore = String(meta.side || '').toUpperCase() === 'SHORT' ? Number(cfg.minScoreShort) : Number(cfg.minScoreLong);
       if (!meta.isRootEntry && Number.isFinite(score) && Number.isFinite(minScore) && score < minScore) return { ok: false, reason: `Score ${score.toFixed(1)} abaixo do mínimo Desk ${minScore}` };
       const takerRatio = Number(meta.takerRatio);
-      if (Number.isFinite(takerRatio) && Number.isFinite(Number(cfg.minTakerRatio)) && takerRatio < Number(cfg.minTakerRatio)) return { ok: false, reason: `Taker ${takerRatio.toFixed(2)} abaixo do mínimo Desk ${cfg.minTakerRatio}` };
+      if (Number.isFinite(takerRatio) && Number.isFinite(Number(cfg.minTakerRatio)) && takerRatio < Number(cfg.minTakerRatio)) {
+        const gate = root.EncryptosE123Decision?.evaluateTakerContext?.({ ...meta.takerContext, ratio: takerRatio, minimum: cfg.minTakerRatio });
+        if (!gate?.approved) return { ok: false, reason: `Taker ${takerRatio.toFixed(2)} abaixo do mínimo Desk ${cfg.minTakerRatio}` };
+      }
       const distEma29Pct = Number(meta.distEma29Pct);
       const isStretched = String(meta.side || '').toUpperCase() === 'SHORT'
         ? distEma29Pct < -Number(cfg.maxDistEma29Pct)
@@ -525,6 +528,7 @@
       score: rawOrder?.score ?? rawOrder?.scoreRaw,
       side,
       takerRatio: rawOrder?.takerRatio ?? rawOrder?.signalMetrics?.takerRatio ?? rawOrder?.signalAudit?.metrics?.takerRatio,
+      takerContext: rawOrder?.signalAudit?.source === 'SUPER_PANEL_RADAR' ? rawOrder?.signalAudit?.metrics?.takerContext : null,
       distEma29Pct: rawOrder?.distEma29Pct ?? rawOrder?.signalMetrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distEma29Pct,
       phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase,
       strategyKey: rawOrder?.strategyKey ?? rawOrder?.strategy?.key,

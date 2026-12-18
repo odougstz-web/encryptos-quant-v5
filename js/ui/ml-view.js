@@ -432,15 +432,15 @@
       for (let k = Math.max(0, idx - 2); k <= idx; k++) {
         const ck = candles[k];
         const v = Math.max(1e-9, ck.volume || 0);
-        const tb = clamp(Number.isFinite(ck.takerBuyVol) && ck.takerBuyVol > 0 ? ck.takerBuyVol : v * (ck.close >= ck.open ? 0.54 : 0.46), 0, v);
+        const tb = clamp(Number.isFinite(ck.takerBuyVol) && ck.takerBuyVol >= 0 ? ck.takerBuyVol : v * (ck.close >= ck.open ? 0.54 : 0.46), 0, v);
         buy3 += tb;
         sell3 += Math.max(0, v - tb);
       }
       const bVol = Math.max(1e-9, bar.volume || 0);
-      const bBuy = clamp(Number.isFinite(bar.takerBuyVol) && bar.takerBuyVol > 0 ? bar.takerBuyVol : bVol * (bar.close >= bar.open ? 0.54 : 0.46), 0, bVol);
+      const bBuy = clamp(Number.isFinite(bar.takerBuyVol) && bar.takerBuyVol >= 0 ? bar.takerBuyVol : bVol * (bar.close >= bar.open ? 0.54 : 0.46), 0, bVol);
       const bSell = Math.max(1e-9, bVol - bBuy);
       const barTakerLong = Number((bBuy / bSell).toFixed(2));
-      const barTakerShort = bBuy > 0 ? Number((bSell / bBuy).toFixed(2)) : 1.5;
+      const barTakerShort = Number((bSell / Math.max(1e-9, bBuy)).toFixed(2));
       const taker3Long = sell3 > 0 ? Number((buy3 / sell3).toFixed(2)) : 1.5;
       const taker3Short = buy3 > 0 ? Number((sell3 / buy3).toFixed(2)) : 1.5;
 
@@ -564,9 +564,18 @@
       const effTaker = side === 'LONG'
         ? Number(Math.max(taker3Long, barBull ? barTakerLong * 0.98 : 0).toFixed(2))
         : Number(Math.max(taker3Short, barBear ? barTakerShort * 0.98 : 0).toFixed(2));
-      const postAbsorptionTakerOk = side === 'LONG'
-        ? Boolean(effTaker >= cfg.minTakerRatio || (barBull && barTakerLong >= 1.04 && triadPowerAlive))
-        : Boolean(effTaker >= cfg.minTakerRatio);
+      const decision = root.EncryptosE123Decision;
+      const fresh = decision?.freshClosedBreak(candles.slice(0, idx + 1), tf, root.EncryptosTrendlinesLtb?.computeAutoTrendlines);
+      const flowGate = decision?.evaluateTakerContext({
+        ratio: side === 'LONG' ? barTakerLong : barTakerShort, minimum: cfg.minTakerRatio,
+        wick: side === 'LONG' ? upperWickPct : lowerWickPct,
+        realTaker: Number.isFinite(bar.takerBuyVol) && bar.takerBuyVol >= 0 && bar.volume > 0,
+        freshBreak: side === 'LONG' ? fresh?.long : fresh?.short,
+        directionalClose: side === 'LONG' ? barBull : barBear,
+        macroCause: hasHtfAccum, flowConfirmed: hasRealOiBar && oiBullOk && tpsRatio >= 1.25,
+        nearBase: effDistBaseAtr <= 3.1 && Math.abs(distEma29Pct) <= cfg.maxDistEma29Pct
+      });
+      const postAbsorptionTakerOk = flowGate ? flowGate.approved : (side === 'LONG' ? barTakerLong : barTakerShort) >= cfg.minTakerRatio;
       const wickOk = side === 'LONG' ? upperWickPct <= 44 : lowerWickPct <= 44;
 
       // Book & Funding (book ao vivo só julga as velas atuais para não distorcer velas antigas)
@@ -702,8 +711,8 @@
           id: 'A10',
           name: 'Taker & Pavio Anti-Trap',
           vote: (postAbsorptionTakerOk && wickOk) ? 'OK' : 'VETO',
-          observed: `Buy/Sell ${effTaker} (vela ${barTakerLong}) · Pavio Sup ${upperWickPct}%`,
-          required: `Taker Buy/Sell ≥ ${cfg.minTakerRatio} · Pavio oposto até 44%`
+          observed: `${side === 'LONG' ? 'Buy/Sell' : 'Sell/Buy'} vela ${side === 'LONG' ? barTakerLong : barTakerShort} · 3v ${effTaker} · Pavio oposto ${side === 'LONG' ? upperWickPct : lowerWickPct}% · ${flowGate?.mode || 'STANDARD'}`,
+          required: `Taker direcional ≥ ${cfg.minTakerRatio} ou rompimento fechado contextual · Pavio oposto até 44%`
         },
         {
           id: 'A11',
