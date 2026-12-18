@@ -2676,6 +2676,15 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
     const realizedSpot = Math.abs((price - w.entry) / w.entry) * 100;
     const realizedRoe = Math.max(thresholdRoe, (realizedSpot - ROUNDTRIP_COST_PCT) * lev);
     w.realizedRoePct = Number((Number(w.realizedRoePct || 0) + realizedRoe * fraction).toFixed(2));
+    const plannedQty = Number(w.sizingSnapshot?.plannedQty) || 0;
+    const plannedMarginUsd = Number(w.sizingSnapshot?.plannedMarginUsd) || 0;
+    (w.partials ||= []).push({
+      step: 'SURF_PARTIAL_' + stage,
+      price, qty: plannedQty * fraction,
+      netUsd: realizedRoe * fraction / 100 * plannedMarginUsd,
+      at: Date.now()
+    });
+    w.realizedUpdatedAtSec = nowSec;
     w.remWeight = Number(Math.max(0, Number(w.remWeight ?? 1) - fraction).toFixed(2));
     w.partialStage = stage;
     w.partialTaken = true;
@@ -2964,6 +2973,15 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       const liq1Roe = (liq1MovePct - ROUNDTRIP_COST_PCT) * lev;
       w.partialTaken = true;
       w.realizedRoePct = Number((Math.max(roeNow, liq1Roe) * frac).toFixed(2));
+      const plannedQty = Number(w.sizingSnapshot?.plannedQty) || 0;
+      const plannedMarginUsd = Number(w.sizingSnapshot?.plannedMarginUsd) || 0;
+      (w.partials ||= []).push({
+        step: 'INTRABAR_PARTIAL',
+        price: w.liq1, qty: plannedQty * frac,
+        netUsd: Number(w.realizedRoePct || 0) / 100 * plannedMarginUsd,
+        at: Date.now()
+      });
+      w.realizedUpdatedAtSec = nowSec;
       w.remWeight = Number((1 - frac).toFixed(2));
       const bePx = intrabar.newBeStopPrice;
       if ((w.side === 'LONG' && bePx > w.stop) || (w.side === 'SHORT' && bePx < w.stop)) {
