@@ -32,6 +32,7 @@ window.handleAutoLoopTfChange = (val) => __eqDeps.autoLoopCtrl?.updateConfig?.({
 
     switchMainTab(__eqDeps) {
 window.switchMainTab = function (tab) {
+      window.EncryptosForcaBtcLenses?.collapse?.();
       __eqDeps.state.activeTab = tab;
       ['top10', 'scanner', 'report', 'risk'].forEach((t) => {
         document.getElementById(`view-${t}`)?.classList.toggle('hidden', t !== tab);

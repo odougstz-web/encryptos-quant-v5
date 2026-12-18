@@ -24,7 +24,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.2.0';
+const VERSION = '5.4.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -507,10 +507,12 @@ async function fbReq(pathName, method = 'GET', bodyObj = null, required = false)
     };
     if (bodyObj !== null && method !== 'GET') opts.body = JSON.stringify(bodyObj);
     const res = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${clean}.json${authQ}`, opts);
-    if (!res.ok && required) throw new Error('Firebase ' + res.status);
+    if (!res.ok && required) throw Object.assign(new Error('Firebase'), {status:res.status});
     return res.ok ? await res.json() : null;
-  } catch (_) {
-    if (required) throw new Error('Firebase indisponível para ' + method + ' ' + clean);
+  } catch (error) {
+    const detail = error.status ? 'HTTP ' + error.status :
+      error.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK_OR_RESPONSE';
+    if (required) throw new Error('Firebase indisponível para ' + method + ' ' + clean + ' (' + detail + ')');
     return null;
   }
 }
@@ -1671,9 +1673,15 @@ function ensureSignalDiagnostics(tgState) {
   return tgState.signalDiagnostics;
 }
 
+// Firebase forbids these characters in map keys. Never change the original event.
+function diagnosticKey(value) {
+  return String(value).replace(/[.#$\[\]\/\u0000-\u001f\u007f%]/g,
+    char => '%' + char.charCodeAt(0).toString(16).padStart(2,'0'));
+}
+
 function signalDiagnosticsStrategyRow(diag, strategyKey) {
-  const key = String(strategyKey || 'UNKNOWN');
-  if (!diag.byStrategy[key]) {
+  const key = diagnosticKey(strategyKey || 'UNKNOWN');
+  if (!Object.hasOwn(diag.byStrategy,key)) {
     diag.byStrategy[key] = { evaluated: 0, vetoed: 0, qualified: 0, skipped: 0, opened: 0, telegramSent: 0, telegramFailed: 0, closed: 0, wins: 0, losses: 0, netRoePct: 0 };
   }
   return diag.byStrategy[key];
@@ -1695,7 +1703,7 @@ function recordSignalCandidate(tgState, event) {
   if (sample.verdict === 'VETOED') {
     diag.totals.vetoed += 1;
     row.vetoed += 1;
-    const reason = String(sample.reason || 'veto_sem_motivo').slice(0, 100);
+    const reason = diagnosticKey(String(sample.reason || 'veto_sem_motivo').slice(0, 100));
     diag.byVeto[reason] = (Number(diag.byVeto[reason]) || 0) + 1;
     const reasons = Object.entries(diag.byVeto).sort((a, b) => b[1] - a[1]).slice(0, 20);
     diag.byVeto = Object.fromEntries(reasons);
@@ -3621,6 +3629,8 @@ async function runCloudAlertCycle() {
       delete tgState.watching[closedSymbol];
       recoveryStateDirty = true;
     }
+    // The UI keeps only 200 rows. Older committed closes must not train again.
+    if (canonical.closeRecord?.history || canonical.closeRecord?.id) continue;
     if (!positionId || (tgState.history || []).some((record) => String(record.id) === positionId)) continue;
     const closeRecord = canonical.closeRecord && typeof canonical.closeRecord === 'object'
       ? canonical.closeRecord : {};
@@ -4218,6 +4228,7 @@ if (require.main === module) {
 
 module.exports = {
   VERSION,
+  recordSignalCandidate,
   loadRealEncryptosEngine,
   loadRealEngineInVm,
   runCloudAlertCycle,
