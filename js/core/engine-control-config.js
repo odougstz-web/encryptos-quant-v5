@@ -565,7 +565,18 @@
     const gate = executionGateForWorkerRow(radar, row);
     const analysis = ['Cloud', row.tf, row.side, 'Análise aprovada no ciclo'].join(' · ');
     if (gate?.verdict === 'SKIPPED' || gate?.verdict === 'VETOED') {
-      return { analysis, execution: 'Ledger · Execução recusada · ' + (gate.reason || 'Motivo não publicado') };
+      const reason = String(gate.reason || 'Motivo não publicado');
+      const preflight = {
+        bot_pausado_na_desk: 'Bot pausado no Desk',
+        ativo_ja_em_monitoramento: 'Já em acompanhamento',
+        ledger_paper_indisponivel: 'Ledger indisponível',
+        'migração_inicial_dos_livros_paper_pendente': 'Migração inicial do Ledger pendente'
+      };
+      if (Object.prototype.hasOwnProperty.call(preflight, reason)) {
+        return { analysis, execution: 'Execução Paper · Não iniciada · ' + preflight[reason] };
+      }
+      const ledgerLimit = /^(Limite (diário global|global de perdas)|Disjuntor diário global|Pausa disciplinar global)/i.test(reason);
+      return { analysis, execution: (ledgerLimit ? 'Ledger' : 'Execução Paper') + ' · Execução recusada · ' + reason };
     }
     if (gate?.verdict === 'APPROVED' && gate.reason === 'reserva_atomica_confirmada') {
       return { analysis, execution: 'Ledger · Abertura confirmada neste ciclo' };

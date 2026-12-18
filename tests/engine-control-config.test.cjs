@@ -300,6 +300,9 @@ test('chart correlates the exact symbol/side/timeframe and separates the Ledger 
     analysis: 'Cloud · 15m · LONG · Análise aprovada no ciclo',
     execution: 'Ledger · Execução recusada · ' + daily.reason
   });
+  radar.paperShadow.rows[1].decisions = [{ ...daily, reason: 'bot_pausado_na_desk' }];
+  assert.equal(EngineControl.workerChartAudit(radar, ctx, 1010).execution,
+    'Execução Paper · Não iniciada · Bot pausado no Desk');
   assert.deepEqual(EngineControl.currentWorkerRows(radar, 130000), []);
 });
 
