@@ -874,7 +874,9 @@
         const label = event.fraction
           ? 'PARCIAL ' + event.type + ' (' + (event.fraction * 100).toFixed(2) + '%)'
           : event.type;
-        sendTelegram(label + ' ' + pos.symbol + ' · Stop () {
+        sendTelegram(label + ' ' + pos.symbol + ' · Stop 
+
+  async function auditLiveVacuumFromEassets() {
     for (const pos of runtime.openPositions.slice()) {
       const price = Number(latestCoins[pos.symbol]?.price || livePrices[pos.symbol]);
       if (price > 0) await evaluatePositionTick(pos, price);
