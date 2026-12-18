@@ -62,22 +62,18 @@
       lastVal(raw['range_level:15m'], 0),
       lastVal(raw['range_level:1h'], 0));
 
-    const prevOi = Number(previousSummary?.oiCurr);
-    const prevLsr = Number(previousSummary?.lsrCurr);
-    const deltaOiPct = previousSummary && Number.isFinite(prevOi) && prevOi !== 0 &&
-      oiCurr !== null && oiCurr !== undefined
-      ? Number((((oiCurr - prevOi) / Math.abs(prevOi)) * 100).toFixed(2))
+    // Exact AutoLoop behavior: only calculate deltas when the prior snapshot
+    // has a truthy reading, and preserve its null/zero fallback semantics.
+    const deltaOiPct = (previousSummary && previousSummary.oiCurr && oiCurr)
+      ? Number((((oiCurr - previousSummary.oiCurr) / Math.abs(previousSummary.oiCurr)) * 100).toFixed(2))
       : null;
-    const deltaLsr = previousSummary && Number.isFinite(prevLsr) && prevLsr !== 0 &&
-      lsrCurr !== null && lsrCurr !== undefined
-      ? Number((lsrCurr - prevLsr).toFixed(3))
+    const deltaLsr = (previousSummary && previousSummary.lsrCurr && lsrCurr)
+      ? Number((lsrCurr - previousSummary.lsrCurr).toFixed(3))
       : null;
 
     const effOiTrend = oiTrend5m + (deltaOiPct ? deltaOiPct * 1.5 : 0);
     const effLsrTrend = lsrTrend5m + (deltaLsr ? deltaLsr * 15 : 0);
-    const fundingRaw = context.fundingRate ?? raw.funding_rate;
-    const funding = fundingRaw === null || fundingRaw === undefined || fundingRaw === ''
-      ? null : Number(fundingRaw);
+    const funding = context.fundingRate ?? lastVal(raw.funding_rate, null);
     const isExhausted = rsi5m > 74 || rsi15m > 76 ||
       (funding !== null && Number.isFinite(funding) && funding >= 0.00045);
 
