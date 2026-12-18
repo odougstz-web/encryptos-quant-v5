@@ -1,5 +1,24 @@
 (function (root) {
   'use strict';
+  function flowLabel(watch) {
+    if (!watch) return '';
+    const reasons = {
+      FETCHING_USD_M:'Consultando agressão real USD-M',
+      MISSING_OBSERVED_FLOW:'A fonte não trouxe agressão USD-M observada',
+      MISSING_CLOSED_BARS:'Janela de candles USD-M ainda incompleta',
+      INVALID_CANDLE:'Janela USD-M com candle inválido',
+      NO_COMPATIBLE_SERIES:'Sem série perpétua compatível com 15m',
+      UPSTREAM_HTTP:'Fonte USD-M não respondeu com candles',
+      UPSTREAM_INVALID:'Fonte USD-M retornou dados inválidos',
+      UPSTREAM_INCOMPLETE:'Fonte USD-M retornou janela incompleta',
+      UPSTREAM_UNAVAILABLE:'Fonte USD-M indisponível no momento'
+    };
+    if (watch.state === 'NO_DATA') return reasons[watch.dataReason] || watch.label;
+    const source = watch.source === 'DIRECT_USD_M_15M' ? ' · Binance USD-M 15m'
+      : watch.source === 'REUSED_USD_M' ? ' · USD-M ' + (watch.contextTf || '') : '';
+    return watch.label + source;
+  }
+
   function mount(host, context, select) {
     host.innerHTML = `
       <header><b>SUPER PAINEL</b><a href="./index.html">Radar ↗</a></header>
@@ -67,8 +86,8 @@
       find('.jh-cloud').textContent = verdict;
       find('.jh-cloud').classList.toggle('veto',remote?.verdict === 'VETOED');
       const watch = remote?.liquidityWatch;
-      find('.jh-watch').textContent = watch && watch.state !== 'IDLE'
-        ? 'Estudo LONG · ' + watch.tf + ' · ' + watch.label + (watch.swept && watch.state!=='WATCH_SWEEP' ? ' · varredura' : '') +
+      find('.jh-watch').textContent = watch
+        ? 'Estudo LONG · ' + watch.tf + ' · ' + flowLabel(watch) + (watch.swept && watch.state!=='WATCH_SWEEP' ? ' · varredura' : '') +
           (watch.entryConfluence ? ' · confluência com sinal Cloud' : '')
         : '';
       picks.replaceChildren();

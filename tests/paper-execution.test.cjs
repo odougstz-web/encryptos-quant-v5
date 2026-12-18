@@ -247,3 +247,52 @@ test('daily limits combine local and server activity once and reset on UTC rollo
   local.date = state.paperDay.date = '2001-01-01';
   assert.equal(worker.paperLimit(state,local,cfg), null);
 });
+
+test('flow observer repairs VIRTUAL with exact closed USD-M data, dedupes and does not delay execution', async t => {
+  const worker = require('../cloud-worker/telegram-top3-notifier.js');
+  const end = 900 * 240;
+  const quoteTape = Array.from({length:19},(_,i)=>{
+    const start = (end-19*900+i*900)*1000;
+    return [start,'101','102','100','101','1',start+899999,'100','20','0.5','50'];
+  });
+  const calls = [];
+  t.mock.method(global,'fetch',async url=>{
+    calls.push(new URL(url));
+    return Response.json(quoteTape);
+  });
+  const budget = {remaining:1};
+  const first = worker.observePerpFlow('VIRTUALUSDT', [], end+60, 1.15, budget);
+  assert.equal(first.state,'NO_DATA');
+  assert.equal(first.dataReason,'FETCHING_USD_M');
+  const pending = worker.requestPerpFlowRepair('VIRTUALUSDT',end+61,budget);
+  assert.equal(pending.pending,true);
+  assert.equal(budget.remaining,0);
+  assert.equal(worker.requestPerpFlowRepair('OTHERUSDT',end+61,budget),null);
+  await pending.done;
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].hostname,'fapi.binance.com');
+  assert.equal(calls[0].searchParams.get('endTime'),String(end*1000-1));
+  assert.equal(calls[0].searchParams.get('interval'),'15m');
+  const next = worker.observePerpFlow('VIRTUALUSDT', [], end+90,1.15,budget);
+  assert.equal(next.state,'IDLE');
+  assert.equal(next.source,'DIRECT_USD_M_15M');
+  assert.equal(worker.observePerpFlow('VIRTUALUSDT', [], end+901,1.15,budget).state,'NO_DATA');
+});
+
+test('flow observer reuses complete USD-M and never fetches or substitutes spot when it has a valid tape', async t => {
+  const worker = require('../cloud-worker/telegram-top3-notifier.js');
+  let calls = 0;
+  t.mock.method(global,'fetch',async ()=>{calls++;throw Error('not expected');});
+  const end = 900*240;
+  const real = Array.from({length:57},(_,i)=>({time:end-19*900+i*300,
+    open:101, high:102, low:100, close:101, volume:100, observedBuyQuote:50}));
+  const simulated = Array.from({length:19},(_,i)=>({time:end-19*900+i*900,
+    open:101, high:102, low:100, close:101, volume:100, observedBuyQuote:null,takerBuyVol:90}));
+  const budget = {remaining:4};
+  const out = worker.observePerpFlow('VIRTUALUSDT',[{tf:'15m',bars:simulated},{tf:'5m',bars:real}],end+1,1.15,budget);
+  assert.equal(out.state,'IDLE');
+  assert.equal(out.contextTf,'5m');
+  assert.equal(out.source,'REUSED_USD_M');
+  assert.equal(calls,0);
+  assert.equal(budget.remaining,4);
+});

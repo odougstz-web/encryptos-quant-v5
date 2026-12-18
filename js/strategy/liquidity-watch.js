@@ -85,26 +85,52 @@
     }
     return result('IDLE');
   }
-  // Build only complete UTC quarters from prices already fetched by the worker.
-  function closedQuarters(bars, tf, asOfSec) {
+  // Keep real quote-flow provenance and explain why a complete window was rejected.
+  function quarterWindow(bars, tf, asOfSec) {
     const step = seconds[tf];
-    if (!step || 900%step || !Array.isArray(bars)) return [];
+    const empty = reason => ({bars:[],reason});
+    if (!step || 900%step || !Array.isArray(bars) || !Number.isFinite(asOfSec)) return empty('NO_COMPATIBLE_SERIES');
     const count = 900/step, end = Math.floor(asOfSec/900)*900;
-    const parts = bars.filter(b=>b.time>=end-19*900 && b.time<end);
-    if (parts.length!==19*count) return [];
+    const parts = bars.filter(b=>b && b.time>=end-19*900 && b.time<end);
+    if (parts.length!==19*count) return empty('MISSING_CLOSED_BARS');
     const out = [];
     for (let i=0; i<parts.length; i+=count) {
       const group=parts.slice(i,i+count);
       const time=end-19*900+i*step;
-      if (group.some((b,j)=>b.time!==time+j*step || !Number.isFinite(b.observedBuyQuote) ||
-          !(b.volume>0) || b.observedBuyQuote<0 || b.observedBuyQuote>b.volume ||
-          !(b.low>0 && b.low<=Math.min(b.open,b.close) && b.high>=Math.max(b.open,b.close)))) return [];
+      if (group.some((b,j)=>b.time!==time+j*step)) return empty('MISSING_CLOSED_BARS');
+      if (group.some(b=>!Number.isFinite(b.observedBuyQuote) || !Number.isFinite(b.volume) ||
+          !(b.volume>0) || b.observedBuyQuote<0 || b.observedBuyQuote>b.volume)) return empty('MISSING_OBSERVED_FLOW');
+      if (group.some(b=>![b.low,b.open,b.high,b.close].every(Number.isFinite) ||
+          !(b.low>0 && b.low<=Math.min(b.open,b.close) && b.high>=Math.max(b.open,b.close)))) return empty('INVALID_CANDLE');
       out.push({time,open:group[0].open,close:group[count-1].close,
         high:Math.max(...group.map(b=>b.high)), low:Math.min(...group.map(b=>b.low)),
         volume:group.reduce((sum,b)=>sum+b.volume,0),
         observedBuyQuote:group.reduce((sum,b)=>sum+b.observedBuyQuote,0)});
     }
-    return out;
+    return {bars:out,reason:null};
+  }
+
+  function closedQuarters(bars, tf, asOfSec) {
+    return quarterWindow(bars, tf, asOfSec).bars;
+  }
+
+  function selectFlowContext(series, asOfSec) {
+    let failed = {bars:[],reason:'NO_COMPATIBLE_SERIES',tf:null};
+    for (const {bars,tf} of series || []) {
+      const window = quarterWindow(bars,tf,asOfSec);
+      if (window.bars.length) return {...window,tf};
+      if (window.reason === 'MISSING_OBSERVED_FLOW' ||
+          (window.reason !== 'NO_COMPATIBLE_SERIES' && failed.reason === 'NO_COMPATIBLE_SERIES')) failed = {...window,tf};
+    }
+    return failed;
+  }
+
+  function observedPerpBar(k, asOfMs) {
+    if (!Array.isArray(k) || !Number.isFinite(asOfMs) || !(Number(k[6]) > 0 && Number(k[6]) < asOfMs)) return null;
+    const vol = observedBuy(k, true);
+    if (vol === null) return null;
+    return {time: Math.floor(Number(k[0])/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4],
+      volume:+k[7],observedBuyQuote:vol};
   }
   // Qualify an existing Cloud signal, never a standalone entry.
   function confluence(watch, decision) {
@@ -118,5 +144,5 @@
       Number.isFinite(decision.lsr5m) && decision.lsr5m>0 &&
       Number.isFinite(decision.tradesRatio) && decision.tradesRatio>1;
   }
-  return {inspect,observedBuy,closedQuarters,confluence};
+  return {inspect,observedBuy,observedPerpBar,closedQuarters,selectFlowContext,confluence};
 });

@@ -73,3 +73,25 @@ test('a recuperação não supera veto, OI ausente, falta de corredor ou mediana
   agents[11].vote='VETO';
   assert.equal(confluence(watch,base),false);
 });
+
+test('real 5m tape survives an available but unusable 15m snapshot', () => {
+  const {selectFlowContext} = require('../js/strategy/liquidity-watch.js');
+  const base = sequence();
+  const five = base.flatMap(b => [0,300,600].map(offset => ({...b,time:b.time+offset,
+    volume:b.volume/3,observedBuyQuote:b.observedBuyQuote/3})));
+  const proxy = base.map(b => ({...b,observedBuyQuote:null,takerBuyVol:70}));
+  const selected = selectFlowContext([{tf:'15m',bars:proxy},{tf:'5m',bars:five}],18900);
+  assert.equal(selected.tf, '5m');
+  assert.equal(run(selected.bars).state, 'RECLAIM');
+  assert.equal(selectFlowContext([{tf:'15m',bars:proxy}],18900).reason,'MISSING_OBSERVED_FLOW');
+  assert.equal(selectFlowContext([{tf:'5m',bars:five.slice(0,-1)}],18900).reason,'MISSING_CLOSED_BARS');
+  assert.equal(selectFlowContext([{tf:'1h',bars:base}],18900).reason,'NO_COMPATIBLE_SERIES');
+});
+
+test('raw perp quote flow cannot be attached to a still-open or previously cached live candle', () => {
+  const {observedPerpBar} = require('../js/strategy/liquidity-watch.js');
+  const k = [900000,'100','102','99','101','1',1799999,'100','20','0.8','80'];
+  assert.equal(observedPerpBar(k,1799999),null);
+  assert.equal(observedPerpBar(k,1800000).observedBuyQuote,80);
+  k[10]=''; assert.equal(observedPerpBar(k,1800000),null);
+});
