@@ -81,7 +81,6 @@
       cloudLastTs: 0,
       cloudRadar: null,
       cloudCfg: null,
-      cloudBotState: null,
       cloudStdCoins: null,
       cloudAlphaPkg: null,
       cachedOptKey: '',
@@ -192,16 +191,14 @@
 
       inspectorState.cloudLoading = true;
       try {
-        const [radar, cfg, botState, stdLatest, alphaPkg] = await Promise.all([
+        const [radar, cfg, stdLatest, alphaPkg] = await Promise.all([
           fetchFirebaseNode('desk_live_radar'),
           fetchFirebaseNode('telegram_cloud_config'),
-          fetchFirebaseNode('telegram_cloud_state'),
           fetchFirebaseNode('standardized_latest'),
           inspectorState.cloudAlphaPkg ? Promise.resolve(inspectorState.cloudAlphaPkg) : fetchFirebaseNode('binance_alpha_registry')
         ]);
         if (radar && typeof radar === 'object') inspectorState.cloudRadar = radar;
         if (cfg && typeof cfg === 'object') inspectorState.cloudCfg = cfg;
-        if (botState && typeof botState === 'object') inspectorState.cloudBotState = botState;
         if (alphaPkg && typeof alphaPkg === 'object') inspectorState.cloudAlphaPkg = alphaPkg;
         if (stdLatest && typeof stdLatest === 'object') {
           inspectorState.cloudStdCoins = stdLatest.coins || stdLatest.data || null;
@@ -396,7 +393,7 @@
 
     /**
      * AUTÓPSIA CAUSAL COMPLETA DA VELA idx (ZERO LOOK-AHEAD BIAS):
-     * Avalia os 12 Agentes do Bot Telegram v4.3 + Fila Nuvem + Paper Bot Local naquela exata vela.
+     * Reconstitui os filtros locais da vela. O parecer Cloud é separado e descreve o último ciclo, não a vela.
      */
     function auditCandleBotDecision(feats, idx) {
       const candles = __eqDeps.STATE.candles || [];
@@ -756,51 +753,11 @@
       const maePct = Number((((side === 'LONG' ? (entry - minL) : (maxH - entry)) / Math.max(1e-9, entry)) * 100).toFixed(2));
       const mfeRoePct = Number(((mfePct - ROUNDTRIP_COST_PCT) * cfg.leverage).toFixed(1));
 
-      // Checagem cruzada com Fila da Nuvem & Paper Bot Local (explica por que não entrou ao vivo!)
-      const operationalNotes = [];
-      if (cfg.paused) {
-        operationalNotes.push('🟠 Bot Telegram está com status PAUSED na Desk (`telegram_cloud_config`).');
-      }
-      const cloudBotSt = inspectorState.cloudBotState;
-      if (isTailWindow && cloudBotSt) {
-        if (cloudBotSt.watching?.[sym]) {
-          operationalNotes.push(`🟢 ${sym} JÁ ESTÁ ABERTA em acompanhamento na nuvem (@ $${(0, __eqDeps.fmtPrice)(cloudBotSt.watching[sym].entry)}).`);
-        }
-        const cdSec = Number(cloudBotSt.cooldownBySym?.[sym] || 0);
-        if (cdSec > 0) {
-          const remMin = Math.ceil(((cdSec + (cfg.cooldownMin * 60)) - Math.floor(Date.now() / 1000)) / 60);
-          if (remMin > 0) operationalNotes.push(`⏳ Cooldown de ${cfg.cooldownMin}m ativo na nuvem para ${sym} (faltam ~${remMin} min).`);
-        }
-        const openCnt = Object.keys(cloudBotSt.watching || {}).length;
-        if (openCnt >= Number(cfg.maxOpenPositions || 6)) {
-          operationalNotes.push(`🔒 Limite máximo de posições simultâneas na nuvem atingido (${openCnt}/${cfg.maxOpenPositions || 6}).`);
-        }
-      }
-
-      const radarQueue = Array.isArray(inspectorState.cloudRadar?.scannedQueue) ? inspectorState.cloudRadar.scannedQueue : [];
-      const cloudQueueHit = radarQueue.find((q) => q && q.symbol === sym) || null;
-      if (isTailWindow && inspectorState.cloudRadar && !cloudQueueHit && !NO_SURF_MAJORS.has(sym)) {
-        const inStd = Boolean(inspectorState.cloudStdCoins?.[sym]);
-        operationalNotes.push(
-          inStd
-            ? `📡 ${sym} está no lote do eAssets, mas ficou fora das Top ${radarQueue.length || 10} candidatas do ciclo atual na nuvem.`
-            : `📡 ${sym} não veio no último lote exportado do eAssets (\`standardized_latest\`) na nuvem.`
-        );
-      }
-
-      // Alerta especial do Paper Bot Local (piso minOiTrend = 5.5 padrão no paperbot-telegram-live.js!)
-      const localPbCfg = root.EncryptosPaperTelegram?.getConfig?.();
-      const localPbSt = root.EncryptosPaperTelegram?.getState?.();
-      if (localPbCfg) {
-        if (!localPbCfg.enabled) {
-          operationalNotes.push('🤖 Paper Bot Local (navegador) está desativado no botão do topo.');
-        } else if (Number(localPbCfg.minOiTrend) > oiEff && hasRealOiBar) {
-          operationalNotes.push(`🤖 Paper Bot Local exige OI_Trend ≥ ${localPbCfg.minOiTrend} (vela está com ${oiEff}) — ajuste no modal do Paper Bot se quiser alinhar ao Tridente (${cfg.minOiTrend}).`);
-        }
-        if (localPbSt && Number(localPbSt.tradesToday) >= Number(localPbCfg.maxTradesShift || 3)) {
-          operationalNotes.push(`🤖 Paper Bot Local atingiu o limite diário do turno (${localPbSt.tradesToday}/${localPbCfg.maxTradesShift || 3} trades).`);
-        }
-      }
+      // Current Cloud cycle; never label it as a decision about this candle.
+      const cloudAudit = isTailWindow
+        ? (root.EncryptosEngineControl?.workerChartAudit(inspectorState.cloudRadar, { symbol: sym, tf, side }) ||
+          { analysis: 'Cloud · parecer indisponível', execution: null })
+        : null;
 
       return {
         idx,
@@ -859,8 +816,7 @@
         },
         agents,
         vetoAgents,
-        cloudQueueHit,
-        operationalNotes
+        cloudAudit
       };
     }
 
@@ -1018,7 +974,7 @@
         return true;
       });
 
-      const radarQueue = Array.isArray(inspectorState.cloudRadar?.scannedQueue) ? inspectorState.cloudRadar.scannedQueue : [];
+      const radarQueue = root.EncryptosEngineControl?.currentWorkerRows(inspectorState.cloudRadar) || [];
       const stdKeys = Object.keys(inspectorState.cloudStdCoins || {}).filter((s) => !NO_SURF_MAJORS.has(s));
       const winsDataset = (__eqDeps.STATE.mlDataset || []).filter((d) => d.label === 1).length;
 
@@ -1028,7 +984,7 @@
           <div class="flex items-center justify-between gap-1.5">
             <div>
               <strong class="text-white text-[11.5px] block">🕵️ Inspetor do Bot por Vela</strong>
-              <span class="text-[9.5px] text-[#8a8a95]">Toque em qualquer candle p/ ver por que entrou ou vetou</span>
+              <span class="text-[9.5px] text-[#8a8a95]">Toque num candle para ver a análise local; o Cloud aparece separado</span>
             </div>
             <button type="button" id="btn-insp-sync-cloud" title="Atualizar fila e parâmetros reais do Bot na Nuvem"
               class="px-2 py-1 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[10px] font-bold text-[#e4e4e7] shrink-0">
@@ -1050,7 +1006,7 @@
           ${inspectorState.showCoinDrawer ? `
             <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-2 space-y-1.5 max-h-48 overflow-y-auto clean-scroll">
               <div class="text-[9.5px] text-[#8a8a95] flex justify-between">
-                <span>Fila Real Auditada na Nuvem (1 toque abre):</span>
+                <span>${radarQueue.length ? 'Pareceres recentes do Cloud' : 'Lote eAssets · não é fila do Cloud'} (1 toque abre):</span>
                 <span>${inspectorState.cloudRadar?.version ? `Bot v${esc(inspectorState.cloudRadar.version)}` : 'Nuvem'}</span>
               </div>
               ${(radarQueue.length ? radarQueue : stdKeys.slice(0, 18).map((s) => ({ symbol: s, verdict: 'LOTE', vetoReason: 'No lote eAssets' }))).map((q) => `
@@ -1084,7 +1040,7 @@
                 </div>
               </div>
               <span class="px-2 py-1 rounded-lg text-[10px] font-extrabold shrink-0 ${audit.approvedOnCandle ? 'badge-great' : 'badge-bad'}">
-                ${audit.approvedOnCandle ? `✅ ENTRARIA (${audit.side})` : `⛔ VETADA (${audit.vetoAgents.length})`}
+                ${audit.approvedOnCandle ? `✅ LOCAL · ENTRARIA (${audit.side})` : `⛔ LOCAL · VETADA (${audit.vetoAgents.length})`}
               </span>
             </div>
 
@@ -1126,27 +1082,20 @@
               </div>
             ` : `
               <div class="bg-terminal-900/95 border border-[#00ff88]/40 rounded-xl p-2.5 space-y-1 text-[10px]">
-                <div class="font-extrabold sem-great">🚀 TODOS OS 12 FILTROS APROVADOS NA VELA!</div>
+                <div class="font-extrabold sem-great">🚀 FILTROS DA ANÁLISE LOCAL APROVADOS</div>
                 <div class="text-[#d4d4d8]">${esc(audit.engineName)} · ${esc(audit.accumLabel)} · Score <strong>${audit.finalScore}/100</strong> · ML <strong>${audit.mlProb}%</strong></div>
                 <div class="text-[#8a8a95]">Stop $${(0, __eqDeps.fmtPrice)(audit.plan.stop)} (-${audit.plan.stopDistPct}%) · 0x0 $${(0, __eqDeps.fmtPrice)(audit.plan.liq1)} · Surf $${(0, __eqDeps.fmtPrice)(audit.plan.target)}</div>
               </div>
             `}
 
-            ${audit.cloudQueueHit && audit.isTailWindow ? `
-              <div class="bg-terminal-900 border border-terminal-700 rounded-xl p-2 text-[10px] space-y-0.5">
-                <div class="flex items-center justify-between">
-                  <span class="text-[#8a8a95]">☁️ Veredito Gravado na Nuvem 24/7:</span>
-                  <strong class="${audit.cloudQueueHit.verdict === 'APPROVED' ? 'sem-great' : 'sem-warn'}">${esc(audit.cloudQueueHit.verdict)}</strong>
-                </div>
-                <div class="text-white font-semibold">${esc(audit.cloudQueueHit.vetoReason || '--')}</div>
+            ${audit.cloudAudit ? `
+              <div class="bg-terminal-900 border border-terminal-700 rounded-xl p-2 text-[10px] space-y-1">
+                <div class="text-[#8a8a95]">☁️ Último ciclo do Cloud · não é o veredito desta vela</div>
+                <div class="text-white font-semibold">${esc(audit.cloudAudit.analysis)}</div>
+                ${audit.cloudAudit.execution ? `<div class="text-[#d4d4d8]">${esc(audit.cloudAudit.execution)}</div>` : ''}
               </div>
             ` : ''}
 
-            ${audit.operationalNotes.length ? `
-              <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-2 space-y-1 text-[9.5px] text-[#d4d4d8]">
-                ${audit.operationalNotes.map((n) => `<div>${esc(n)}</div>`).join('')}
-              </div>
-            ` : ''}
 
             <div class="grid grid-cols-2 gap-1.5 text-[10px]">
               <button type="button" id="btn-insp-plot-plan"
@@ -1347,7 +1296,7 @@
 
       const feats = ensureFeatureMatrixCurrent();
       const scanRows = feats.length >= 25 ? scanCoinCandidateEntries(feats) : [];
-      const radarQueue = Array.isArray(inspectorState.cloudRadar?.scannedQueue) ? inspectorState.cloudRadar.scannedQueue : [];
+      const radarQueue = root.EncryptosEngineControl?.currentWorkerRows(inspectorState.cloudRadar) || [];
       const ds = [...(__eqDeps.STATE.mlDataset || [])].reverse();
       const wins = ds.filter((d) => d.label === 1).length;
       const missedPumps = scanRows.filter((r) => !r.approved && r.mfePct >= 1.8).length;
@@ -1386,14 +1335,14 @@
               <strong class="text-base sem-warn">${missedPumps}</strong>
             </div>
             <div class="bg-terminal-900 border border-terminal-800 rounded-xl p-3">
-              <span class="text-[10px] text-[#8a8a95] block">Fila Nuvem 24/7</span>
-              <strong class="text-base text-white">${radarQueue.length} moedas</strong>
+              <span class="text-[10px] text-[#8a8a95] block">Pareceres recentes Cloud</span>
+              <strong class="text-base text-white">${radarQueue.length} pareceres</strong>
             </div>
           </div>
 
           ${radarQueue.length ? `
             <div class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3 space-y-2">
-              <strong class="text-white text-xs block">☁️ Fila Moeda por Moeda na Nuvem (Toque para abrir e inspecionar as velas)</strong>
+              <strong class="text-white text-xs block">☁️ Pareceres publicados pelo Cloud (toque para abrir o gráfico)</strong>
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 ${radarQueue.map((q) => `
                   <button type="button" data-ws-open-coin="${esc(q.symbol)}"

@@ -260,3 +260,58 @@ test('shared Desk contract exposes finite LONG and SHORT caps and unlimited only
   assert.equal(unlimited.risk.maxOpenLong, 0);
   assert.equal(unlimited.risk.maxOpenShort, 0);
 });
+
+test('chart never infers a Top N cutoff from the number of published Cloud analyses', () => {
+  const ctx = { symbol: 'BTWUSDT', tf: '15M', side: 'LONG' };
+  const radar = { ts: 1000, scannedQueue: Array.from({ length: 11 }, (_, i) => ({
+    symbol: 'OTHER' + i + 'USDT', tf: '15m', side: 'LONG', verdict: 'VETOED'
+  })) };
+  assert.deepEqual(EngineControl.workerChartAudit(radar, ctx, 1010), {
+    analysis: 'Cloud · sem parecer para 15m · LONG no último ciclo; motivo não publicado', execution: null
+  });
+  radar.scanCoverage = { schemaVersion: 1, bySymbol: {
+    BTWUSDT: { status: 'NOT_QUEUED', reason: 'fora_da_fila_de_processamento_14(rank_85)' }
+  } };
+  assert.match(EngineControl.workerChartAudit(radar, ctx, 1010).analysis, /Não entrou na fila.*14 vagas/);
+  radar.scannedQueue = undefined;
+  radar.scanCoverage.bySymbol.BTWUSDT = { status: 'SKIPPED', tf: '15m', side: 'LONG', reason: 'sem_candles_suficientes' };
+  assert.match(EngineControl.workerChartAudit(radar, ctx, 1010).analysis, /15m.*LONG.*Pulada.*Candles insuficientes/);
+  assert.match(EngineControl.workerChartAudit(radar, ctx, 130000).analysis, /sem parecer recente/);
+});
+
+test('chart correlates the exact symbol/side/timeframe and separates the Ledger refusal', () => {
+  const ctx = { symbol: 'BTWUSDT', tf: '15m', side: 'LONG' };
+  const exact = { symbol: 'BTWUSDT', signalId: 'exact', tf: '15m', side: 'LONG', verdict: 'APPROVED' };
+  const others = [
+    { ...exact, signalId: 'wrong-tf', tf: '1m', verdict: 'VETOED', vetoReason: 'fase_F2_abaixo_minimo_F3' },
+    { ...exact, signalId: 'wrong-side', side: 'SHORT', verdict: 'VETOED', vetoReason: 'fluxo_contra' },
+    { ...exact, signalId: 'wrong-symbol', symbol: 'RIVERUSDT' }
+  ];
+  const daily = { engine: 'CANONICAL_EXECUTION_GATE', verdict: 'SKIPPED', reason: 'Limite diário global de operações (3/3, incluindo reservas).' };
+  const otherLedger = { symbol: 'BTWUSDT', comparisonId: 'old', side: 'LONG', decisions: [daily] };
+  const radar = { ts: 1000, scannedQueue: others, paperShadow: { rows: [otherLedger] } };
+  assert.deepEqual(EngineControl.workerChartAudit(radar, ctx, 1010), {
+    analysis: 'Cloud · sem parecer para 15m · LONG neste ciclo', execution: null
+  });
+  radar.scannedQueue.push(exact);
+  assert.match(EngineControl.workerChartAudit(radar, ctx, 1010).execution, /Sem confirmação/);
+  radar.paperShadow.rows.push({ ...otherLedger, comparisonId: 'exact' });
+  assert.deepEqual(EngineControl.workerChartAudit(radar, ctx, 1010), {
+    analysis: 'Cloud · 15m · LONG · Análise aprovada no ciclo',
+    execution: 'Ledger · Execução recusada · ' + daily.reason
+  });
+  radar.paperShadow.rows[1].decisions = [{ ...daily, reason: 'bot_pausado_na_desk' }];
+  assert.equal(EngineControl.workerChartAudit(radar, ctx, 1010).execution,
+    'Execução Paper · Não iniciada · Bot pausado no Desk');
+  assert.deepEqual(EngineControl.currentWorkerRows(radar, 130000), []);
+});
+
+test('standalone chart loads shared Cloud audit status, not legacy rank guesses', () => {
+  const fs = require('node:fs');
+  const p = name => require('node:path').join(__dirname, '..', name);
+  const chart = fs.readFileSync(p('chart.html'), 'utf8');
+  const view = fs.readFileSync(p('js/ui/ml-view.js'), 'utf8');
+  assert.match(chart, /engine-control-config\.js\?v=[^"]+"[\s\S]+?ml-view\.js\?v=/);
+  assert.match(view, /isTailWindow\s*\? \(root\.EncryptosEngineControl\?\.workerChartAudit\(inspectorState\.cloudRadar, \{ symbol: sym, tf, side \}\)/);
+  assert.doesNotMatch(view, /fora das Top|cloudQueueHit|fetchFirebaseNode\('telegram_cloud_state'\)/);
+});
