@@ -3062,21 +3062,26 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
 async function processManualCommandIfAny(cfg, stdCoins, tgState) {
   const cmd = cfg.manualCommand;
   if (!cmd || !cmd.id || cmd.id === tgState.lastCommandId) return false;
-  tgState.lastCommandId = cmd.id;
+
   if (cmd.action === 'CLOSE_ALL' && tgState.watching) {
+    let allClosed = true;
     for (const [sym, w] of Object.entries(tgState.watching)) {
-      recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-      delete tgState.watching[sym];
+      const exit = numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
+      const result = await closeCanonicalCloudPosition(sym, w, exit, '🎛️ FECHADO PELA DESK', cfg, tgState);
+      if (!result.ok) allClosed = false;
     }
+    if (allClosed) tgState.lastCommandId = cmd.id;
     return true;
   }
   if (cmd.action === 'CLOSE_SYM' && cmd.symbol && tgState.watching?.[cmd.symbol]) {
     const sym = cmd.symbol;
     const w = tgState.watching[sym];
-    recordClosedAndLearn(sym, w, numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry), '🎛️ FECHADO PELA DESK', cfg, tgState);
-    delete tgState.watching[sym];
+    const exit = numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
+    const result = await closeCanonicalCloudPosition(sym, w, exit, '🎛️ FECHADO PELA DESK', cfg, tgState);
+    if (result.ok) tgState.lastCommandId = cmd.id;
     return true;
   }
+  tgState.lastCommandId = cmd.id;
   return false;
 }
 
