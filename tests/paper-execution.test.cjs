@@ -2,19 +2,94 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const paper = require('../js/strategy/paper-execution.js');
+const ledgerApi = require('../js/core/paper-account-ledger.js');
 const worker = require('../cloud-worker/telegram-top3-notifier.js');
+
+let mockLedgerState = null;
+let mockLedgerRevision = 0;
+const mockFirebaseFetch = async (_url, options = {}) => {
+  if (options.method === 'GET') {
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: (name) => String(name).toLowerCase() === 'etag' ? '"v' + mockLedgerRevision + '"' : null },
+      json: async () => mockLedgerState == null ? null : JSON.parse(JSON.stringify(mockLedgerState))
+    };
+  }
+  if (options.method !== 'PUT') return { ok: false, status: 405, headers: { get: () => null }, json: async () => null };
+  const expected = options.headers && options.headers['If-Match'];
+  if (expected !== '"v' + mockLedgerRevision + '"') {
+    return { ok: false, status: 412, headers: { get: () => null }, json: async () => null };
+  }
+  mockLedgerState = JSON.parse(options.body);
+  mockLedgerRevision++;
+  return { ok: true, status: 200, headers: { get: () => null }, json: async () => mockLedgerState };
+};
+global.fetch = mockFirebaseFetch;
 const sym = 'ALTUSDT';
 const cfg = { notifyVacuum: false, notifyPartialBe: false, notifyClose: false, cooldownSec: 600, beReentrySec: 300 };
 function setup(side = 'LONG') {
   const dir = side === 'LONG' ? 1 : -1;
+  const positionId = 'TG_' + sym + '_1';
+  const reservationId = 'TEST_CLOUD_RESERVATION';
   const w = {
+    id: positionId,
+    source: 'PAPER_CLOUD',
     symbol: sym, side, entry: 100, stop: 100 - dir * 3, leverage: 10,
     liq1: 100 + dir * 3, liq2: 100 + dir * 5, target: 100 + dir * 10,
     openedSec: 1, remWeight: 1, realizedRoePct: 0, partialStage: 0, partialTakePct: 25,
     beTriggerRoePct: 10, beTriggerPrice: 100 + dir, strategyKey: 'E2',
     surfPresetVersion: 2, vec8: Array(8).fill(0.5),
-    sizingSnapshot: { plannedQty: 4, plannedMarginUsd: 40, plannedNotionalUsd: 400 }
+    sizingSnapshot: { plannedQty: 4, plannedMarginUsd: 40, plannedNotionalUsd: 400 },
+    qtyInitial: 4, qtyOpen: 4, marginUsd: 40, notionalInitial: 400,
+    partials: [], realizedUsd: 0, realizedGrossUsd: 0, feesUsd: 0
   };
+  mockLedgerRevision = 0;
+  mockLedgerState = ledgerApi.normalizeState({
+    revision: 0,
+    updatedAt: Date.now(),
+    account: { initialEquityUsd: 1000, equityUsd: 1000, realizedNetUsd: 0 },
+    daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 1, netUsd: 0, startingEquityUsd: 1000, consecutiveLosses: 0, pauseUntilTs: 0 },
+    reservations: {
+      [reservationId]: {
+        reservationId,
+        idempotencyKey: 'TEST_CLOUD:' + positionId,
+        positionId,
+        symbol: sym,
+        side,
+        source: 'PAPER_CLOUD',
+        status: 'OPEN',
+        marginUsd: 40,
+        notionalUsd: 400,
+        createdAt: 1,
+        updatedAt: 1,
+        expiresAt: 0
+      }
+    },
+    positions: {
+      [positionId]: {
+        id: positionId,
+        symbol: sym,
+        side,
+        source: 'PAPER_CLOUD',
+        status: 'OPEN',
+        reservationId,
+        entry: 100,
+        stop: 100 - dir * 3,
+        qty: 4,
+        remainingQty: 4,
+        remainingFraction: 1,
+        marginUsd: 40,
+        notionalUsd: 400,
+        leverage: 10,
+        openedAt: 1,
+        updatedAt: 1,
+        lastSeenAt: 1,
+        realizedNetUsd: 0,
+        snapshot: w
+      }
+    }
+  });
   return { watching: { [sym]: w }, cooldownBySym: {}, mlModel: worker.ensureMlModel() };
 }
 const tick = (state, price, bars = [], now = 500000) =>

@@ -18,8 +18,10 @@ const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
+const FourPillarRadar = require('../js/strategy/four-pillar-radar.js');
 
 const PaperExecution = require('../js/strategy/paper-execution.js');
+const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
 const VERSION = '5.1.0';
@@ -132,6 +134,11 @@ const ENV_DEFAULTS = {
   maxOpenPositions: Math.max(1, Number(process.env.TG_MAX_OPEN || 6)),
   maxOpenLong: Math.max(1, Number(process.env.TG_MAX_OPEN_LONG || 4)),
   maxOpenShort: Math.max(1, Number(process.env.TG_MAX_OPEN_SHORT || 3)),
+  useLearnedProfiles: String(process.env.TG_USE_LEARNED_PROFILES || 'true').toLowerCase() !== 'false',
+  skipQuarantinedCoins: String(process.env.TG_SKIP_QUARANTINED || 'true').toLowerCase() !== 'false',
+  radarAdaptiveMinScoreAPlus: Math.max(50, Math.min(99, Number(process.env.TG_RADAR_MIN_SCORE_APLUS || 74))),
+  radarAutoLoopMaxCoinsPerCycle: Math.max(1, Math.min(40, Number(process.env.TG_RADAR_MAX_COINS || 18))),
+  radarAutoLoopDedupeWindowMs: Math.max(60000, Number(process.env.TG_RADAR_DEDUPE_MS || 45 * 60 * 1000)),
   allowUnlimitedPaperEntries: false,
   cooldownMin: Math.max(10, Number(process.env.TG_COOLDOWN_MIN || 45)),
   beReentryCooldownMin: Math.max(3, Number(process.env.TG_BE_REENTRY_MIN || 5)),
@@ -199,6 +206,8 @@ let CACHED_ENGINE = null;
 let CACHED_ENGINE_INFO = { loaded: false, version: 'N/A', files: [], modules: [] };
 let CACHED_BRAIN_16D = { ts: 0, payload: null };
 let CACHED_C3_CLOUD = { ts: 0, set: new Set() };
+let CACHED_ADAPTIVE_PROFILES = { ts: 0, profiles: {} };
+const ADAPTIVE_DERIVATIVE_CACHE = new Map();
 
 const ALPHA_REGISTRY = {
   loaded: false, loading: false, ts: 0, source: 'init',
@@ -1776,10 +1785,15 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     return { signal: null, veto: 'nao_e_binance_alpha', radarEntry: null };
   }
 
-  // C10: respect the selected Desk timeframe, including for profiled symbols.
-  const profileTimeframe = null;
+  // C10: respect the Desk timeframe and the learned champion timeframe for each coin.
+  const learnedProfile = extras.learnedProfile && extras.learnedProfile.status !== 'QUARANTINE'
+    ? extras.learnedProfile : null;
+  const eng = loadRealEngineInVm();
+  const profileTimeframe = cfg.useLearnedProfiles !== false ? (learnedProfile?.bestTf || null) : null;
   const layers = EngineControlConfig.resolveTimeframes(cfg.engineControl?.mtf?.entryTf || cfg.engineTf, profileTimeframe, cfg.engineControl);
-  const tf = cfg.mtfEnabled ? layers.entryTf : (profileTimeframe || cfg.engineTf || '15m');
+  let tf = cfg.mtfEnabled ? layers.entryTf : (cfg.engineTf || '15m');
+  // Match AutoLoop: 1m is used only when the learned profile explicitly approves 1m.
+  if (tf === '1m' && (!learnedProfile || learnedProfile.bestTf !== '1m')) tf = '5m';
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
   const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
@@ -1807,7 +1821,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? ADAPTIVE_RISK_MOD.normalizeBeInputToSpotPct(cfg.beTriggerRoePct, 6, barInfo.atrPct, 1.8)
     : 1.35;
 
-  const eng = loadRealEngineInVm();
   const phaseModule = CACHED_SANDBOX?.EncryptosPhasesF1F6;
   let phaseInfo = { highestPhase: 0, score: 0, metrics: {} };
   try {
@@ -1830,7 +1843,19 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     requireMedian20: cfg.requireMedian20,
     tradesMedianRatio: phaseInfo.metrics?.tradesMedianRatio
   });
-  const mode = cfg.sideMode === 'LONG_ONLY' ? 'IGNITION_LONG' : 'IGNITION_BOTH';
+  const mode = extras.radarAutoLoopOnly
+    ? 'IGNITION_LONG'
+    : (prelimSide === 'LONG' ? 'IGNITION_LONG' : 'IGNITION_BOTH');
+  const baseSavedDna = typeof eng?.loadSavedDnaSpecs === 'function' ? eng.loadSavedDnaSpecs() : [];
+  const adaptiveDnaSpecs = Array.isArray(baseSavedDna) ? baseSavedDna.slice() : [];
+  if (learnedProfile?.dnaSpec && typeof learnedProfile.dnaSpec === 'object' &&
+      !adaptiveDnaSpecs.some((spec) => spec && spec.id === learnedProfile.dnaSpec.id)) {
+    adaptiveDnaSpecs.unshift(learnedProfile.dnaSpec);
+  }
+  const panelMaster = typeof eng?.getGlobalPanelStrategy === 'function' ? eng.getGlobalPanelStrategy() : null;
+  const needsRadarDerivatives = Boolean(extras.radarAutoLoopOnly || (learnedProfile && prelimSide === 'LONG'));
+  const adaptiveDerivatives = needsRadarDerivatives
+    ? await getAdaptiveRadarDerivatives(sym, tf) : { oiPoints: [], lsrPoints: [], unavailable: true };
   let opt = null, closedLive = null;
   if (eng) {
     try {
@@ -1840,6 +1865,11 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         mode,
         candles: candlesTf,
         btcCandles: btcCandlesForTf,
+        oiPoints: adaptiveDerivatives.oiPoints,
+        lsrPoints: adaptiveDerivatives.lsrPoints,
+        savedDnaSpecs: adaptiveDnaSpecs,
+        forceStrategyId: (!panelMaster && learnedProfile) ? (learnedProfile.dnaSpec?.id || learnedProfile.rawStrategyId) : undefined,
+        usePanelMaster: Boolean(panelMaster),
         eassetsSnapshot: coinObj,
         config: {
           leverage: cfg.leverage,
@@ -1868,6 +1898,22 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const fClosed = feats.length >= 2 ? feats[feats.length - 2] : (feats[0] || null);
   const fLive = feats.length ? feats[feats.length - 1] : null;
   const stats = best?.stats || { totalExec: 0, winRate: 50, netReturnPct: 0, oosNetPct: 0 };
+  const adaptiveLiveStatus = opt?.liveStatus || null;
+  const adaptiveLivePlan = adaptiveLiveStatus?.livePlan || adaptiveLiveStatus?.tacticalPlan || null;
+  const adaptiveLiveFeature = feats.length ? feats[feats.length - 1] : null;
+  const adaptiveSignature = prelimSide === 'LONG'
+    ? evaluateAdaptiveWinningSignature(learnedProfile, adaptiveLiveFeature)
+    : { matched: false, score: 50, details: [] };
+  const adaptiveEffectiveScore = Math.min(100, Math.round(
+    Number(adaptiveLiveStatus?.scoreLong || 0) + (adaptiveSignature.matched ? 4 : 0)
+  ));
+  const adaptiveRadarQualified = Boolean(
+    prelimSide === 'LONG' && opt?.ok && adaptiveLiveStatus &&
+    adaptiveLiveStatus.neural16D?.verdict !== 'TRAP_VETO' && adaptiveLivePlan &&
+    !isAdaptiveRadarExhaustion(adaptiveLiveFeature, 8) &&
+    adaptiveEffectiveScore >= Number(cfg.radarAdaptiveMinScoreAPlus || 74) &&
+    (adaptiveLiveStatus.directTrigger || (adaptiveEffectiveScore >= 80 && adaptiveSignature.matched))
+  );
 
   const prelimVec8 = buildFeatureVec8FromEngine(prelimSide, coinObj, stats);
   const prelimMlProb = predictStrategySpecialistMlProb(mlModel, prelimSide, prelimVec8, fClosed?.vec16, extras.brain16d, extras.forcedBucket || 'E1');
@@ -2113,7 +2159,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     Math.round(
       baseScore +
       (closedEngineConfirmed ? 5 : 0) +
-      (isFreshLtbSide ? 4 : 0)
+      (isFreshLtbSide ? 4 : 0) +
+      (adaptiveSignature.matched ? 4 : 0)
     ),
     15,
     99
@@ -2151,6 +2198,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
     if (!route.isRootEntry && finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
     else if (!mlApproved) veto = `ml_${route.strategyKey}_veto(${mlProb}%<${cfg.mlMinProb}%)`;
+    else if (extras.radarAutoLoopOnly && prelimSide === 'LONG' && !adaptiveRadarQualified) {
+      veto = 'radar_adaptive_a_plus_veto(' + adaptiveEffectiveScore + '<' + Number(cfg.radarAdaptiveMinScoreAPlus || 74) + ')';
+    }
   }
 
   const effLev = cfg.adaptiveLeverageEnabled
@@ -2273,7 +2323,26 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       symbolCooldownMode: symbolCooldownGate.mode,
       symbolCooldownRemainingSec: Number(symbolCooldownGate.remainingSec) || 0,
       macroContext,
-      macroVeto: Boolean(macroVeto)
+      macroVeto: Boolean(macroVeto),
+      adaptiveRadar: {
+        profileUsed: Boolean(learnedProfile),
+        profileStatus: learnedProfile?.status || null,
+        bestTf: learnedProfile?.bestTf || null,
+        confidence: Number(learnedProfile?.confidence) || null,
+        strategyId: learnedProfile?.dnaSpec?.id || learnedProfile?.rawStrategyId || null,
+        signatureMatched: Boolean(adaptiveSignature.matched),
+        signatureScore: Number(adaptiveSignature.score) || 0,
+        signatureDetails: adaptiveSignature.details || [],
+        effectiveScore: adaptiveEffectiveScore,
+        minimumScore: Number(cfg.radarAdaptiveMinScoreAPlus || 74),
+        directTrigger: Boolean(adaptiveLiveStatus?.directTrigger),
+        neuralVerdict: adaptiveLiveStatus?.neural16D?.verdict || null,
+        exhausted: isAdaptiveRadarExhaustion(adaptiveLiveFeature, 8),
+        qualified: adaptiveRadarQualified,
+        oiPoints: adaptiveDerivatives.oiPoints.length,
+        lsrPoints: adaptiveDerivatives.lsrPoints.length,
+        derivativePeriod: adaptiveDerivatives.period || null
+      }
     },
     plan: { entry, stop, liq1, liq2, target, stopDistPct, stopMode: requestedStopMode, approxLiqPrice: riskPlan?.approxLiqPrice || null, sizingSnapshot: cloudSizingSnapshot },
     macroContext,
@@ -2352,7 +2421,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       rootPillars: radarEntry.audit?.rootFivePillars || [],
       trapPillars: radarEntry.audit?.trapPillars || [],
       plan: radarEntry.plan,
-      reasons: [radarEntry.vetoReason, radarEntry.audit?.routeVeto, radarEntry.audit?.trapVetoReason].filter(Boolean),
+      reasons: [radarEntry.vetoReason, radarEntry.audit?.routeVeto, radarEntry.audit?.trapVetoReason, ...(radarEntry.audit?.adaptiveRadar?.signatureDetails || [])].filter(Boolean),
       vec8,
       vec16: Array.isArray(fClosed?.vec16) ? fClosed.vec16 : null
     }
@@ -2813,53 +2882,47 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
 // Version 2 uses the same Paper transitions, costs and quantities in both runtimes.
 // Keep the original rules for positions already in Firebase at migration time.
 async function managePaperTick(sym, w, price, coin, btcRegime, btcEas, cfg, tgState) {
-  const next = PaperExecution.step({
-    ...w, stage: w.partialStage, remaining: w.remWeight, vacuumWarned: w.vacWarned
-  }, price, coin, cfg);
-  w.lastPrice = price;
-  w.mfePct = Math.max(w.mfePct || 0, next.move);
-  w.maePct = Math.max(w.maePct || 0, -next.move);
-  w.stop = next.stop;
-  w.beLocked = next.beLocked;
-  w.vacWarned = next.vacuumWarned;
-  w.partialStage = next.stage;
-  w.surfStage = next.stage ? next.stage + 1 : Number(next.beLocked);
-  w.remWeight = next.remaining;
-  for (const event of next.events) {
-    if (event.fraction) {
-      const qty = w.sizingSnapshot.plannedQty * event.fraction;
-      const leg = PaperExecution.leg(w.side, w.entry, price, qty);
-      w.realizedRoePct += leg.netUsd / w.sizingSnapshot.plannedMarginUsd * 100;
-      w.partialTaken = true;
-      (w.partials ||= []).push({ step: event.type, price, qty, ...leg, at: Date.now() });
-    }
+  const transition = UnifiedPaperEngine.transition(w, price, coin, cfg);
+  if (!transition.ok) {
+    log('PAPER-ENGINE-TICK-WARN', sym + ': ' + transition.reason);
+    return false;
   }
+  Object.assign(w, transition.position);
+  const next = {
+    events: transition.events,
+    close: transition.close,
+    move: transition.move
+  };
+  let managementChanged = transition.changed;
+
   if (!next.close && btcRegime?.inAnyReset && w.side === 'LONG' && !w.beLocked) {
     const def = ADAPTIVE_RISK_MOD?.evaluateBtcResetDefense?.({
       position: w, currentPrice: price, btcRegime, coinEas: coin, btcEas
     });
-    if (def?.promoteToG5) {
+    if (def?.promoteToG5 && w.subBotId !== 'G5') {
       w.subBotId = 'G5';
       w.immuneToBtcReset = true;
+      managementChanged = true;
     } else if (def?.shouldTighten && def.newStopPrice > w.stop && def.newStopPrice < price) {
       w.stop = def.newStopPrice;
       w.resetTightened = true;
       next.events.push({ type: 'BTC RESET' });
+      managementChanged = true;
     }
   }
+
   w.lastRoePct = calcCombinedRoe(w, price, cfg).totalRoePct;
   if (next.close) {
-    w.targetTouched = next.close === 'ALVO SURF MÁXIMO';
     const closed = await closeCanonicalCloudPosition(sym, w, price, next.close, cfg, tgState);
     if (!closed.ok) return false;
-  } else if (next.events.length || w.ledgerSyncPending) {
+  } else if (managementChanged || w.ledgerSyncPending) {
     try {
       const syncResult = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, w), w);
       w.ledgerSyncPending = !syncResult.ok;
-      if (!syncResult.ok) log('LEDGER-SYNC-WARN', `${sym}: ${syncResult.reason || 'snapshot pendente'}`);
+      if (!syncResult.ok) log('LEDGER-SYNC-WARN', sym + ': ' + (syncResult.reason || 'snapshot pendente'));
     } catch (syncError) {
       w.ledgerSyncPending = true;
-      log('LEDGER-SYNC-WARN', `${sym}: ${syncError.message || syncError}`);
+      log('LEDGER-SYNC-WARN', sym + ': ' + (syncError.message || syncError));
     }
   }
   for (const event of next.events) {
@@ -3155,6 +3218,8 @@ async function ensureRuntimeStateLoaded() {
     cooldownBySym: (s?.cooldownBySym && typeof s.cooldownBySym === 'object') ? s.cooldownBySym : {},
     secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
     lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
+    radarAutoLoopLastTriggered: (s?.radarAutoLoopLastTriggered && typeof s.radarAutoLoopLastTriggered === 'object') ? s.radarAutoLoopLastTriggered : {},
+    fourPillarPrevSummary: (s?.fourPillarPrevSummary && typeof s.fourPillarPrevSummary === 'object') ? s.fourPillarPrevSummary : {},
     decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
     signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
     realizedPaperUsd: Number(s?.realizedPaperUsd) || 0,
@@ -3201,20 +3266,198 @@ function paperLimit(state, local, cfg) {
   return null;
 }
 
-function mergeOpportunities(cloud, paper, cfg, watching) {
+function mergeOpportunities(cloud, paper, cfg, watching, radarAutoLoop = []) {
   const rows = new Map();
   function add(symbol, side, source) {
-    if (!/^[A-Z0-9]+USDT$/.test(symbol) || watching?.[symbol] || NO_SURF_SYMBOLS.has(symbol)) return;
+    const normalized = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]+USDT$/.test(normalized) || watching?.[normalized] || NO_SURF_SYMBOLS.has(normalized)) return;
     if (cfg.sideMode === 'SHORT_ONLY' && side !== 'SHORT') return;
     if (cfg.sideMode === 'LONG_ONLY' && side !== 'LONG') return;
-    const key = symbol + ':' + side;
-    if (!rows.has(key)) rows.set(key, { symbol, side, sources: [] });
+    const key = normalized + ':' + side;
+    if (!rows.has(key)) rows.set(key, { symbol: normalized, side, sources: [] });
     const { sources } = rows.get(key);
     if (!sources.includes(source)) sources.push(source);
   }
   for (const sym of cloud.symbols) add(sym, cloud.preferredSideBySym[sym], 'CLOUD');
   for (const row of paper) add(row.symbol, 'LONG', 'SUPER_PANEL');
+  for (const row of radarAutoLoop) add(row.symbol, 'LONG', 'RADAR_AUTO_LOOP');
   return [...rows.values()];
+}
+
+
+async function getAdaptiveProfilesCached(force = false) {
+  if (!force && Date.now() - CACHED_ADAPTIVE_PROFILES.ts < 180000) {
+    return CACHED_ADAPTIVE_PROFILES.profiles;
+  }
+  const remote = await fbReq('learned_profiles', 'GET');
+  const profiles = remote && typeof remote === 'object' && !Array.isArray(remote) ? remote : {};
+  CACHED_ADAPTIVE_PROFILES.ts = Date.now();
+  CACHED_ADAPTIVE_PROFILES.profiles = profiles;
+  return profiles;
+}
+
+function pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, lastTriggered = {}, lastSummaryBySym = {}) {
+  const maxCoins = Math.max(1, Math.min(40, Math.floor(Number(cfg.radarAutoLoopMaxCoinsPerCycle) || 18)));
+  const now = Date.now();
+  const dedupeMs = Math.max(60000, Number(cfg.radarAutoLoopDedupeWindowMs) || 45 * 60 * 1000);
+  const useLearned = cfg.useLearnedProfiles !== false;
+  const skipQuarantine = cfg.skipQuarantinedCoins !== false;
+  const scoredRows = [];
+
+  for (const [rawSymbol, coin] of Object.entries(stdCoins || {})) {
+    const symbol = String(rawSymbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!symbol.endsWith('USDT') || symbol === 'BTCUSDT' || NO_SURF_SYMBOLS.has(symbol)) continue;
+    if (Number(lastTriggered[symbol] || 0) > 0 && now - Number(lastTriggered[symbol]) < dedupeMs) continue;
+    const profile = useLearned ? getAdaptiveProfile(adaptiveProfiles, symbol, cfg) : null;
+    if (skipQuarantine && profile?.status === 'QUARANTINE') continue;
+    const scored = FourPillarRadar.scoreAssetFourPillars(symbol, coin, lastSummaryBySym[symbol] || null, {
+      livePrice: numScalar(coin?.price, 0) || 0
+    });
+    if (!scored) continue;
+    lastSummaryBySym[symbol] = {
+      oiCurr: scored.oiCurr,
+      lsrCurr: scored.lsrCurr,
+      updatedAt: now
+    };
+    if (scored.isExhausted) continue;
+    const confidenceBonus = profile ? (Number(profile.confidence) || 60) * 0.22 : 0;
+    scoredRows.push({
+      symbol,
+      score: (Number(scored.ignitionLong) || 0) + confidenceBonus,
+      ignitionLong: Number(scored.ignitionLong) || 0,
+      confidence: Number(profile?.confidence) || null
+    });
+  }
+
+  scoredRows.sort((a, b) => b.score - a.score);
+  const out = [];
+  const add = (symbol) => {
+    const sym = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]+USDT$/.test(sym) || sym === 'BTCUSDT' || NO_SURF_SYMBOLS.has(sym) || out.includes(sym)) return;
+    if (Number(lastTriggered[sym] || 0) > 0 && now - Number(lastTriggered[sym]) < dedupeMs) return;
+    const profile = useLearned ? getAdaptiveProfile(adaptiveProfiles, sym, cfg) : null;
+    if (skipQuarantine && profile?.status === 'QUARANTINE') return;
+    out.push(sym);
+  };
+
+  for (const row of scoredRows.slice(0, maxCoins)) {
+    add(row.symbol);
+    if (out.length >= maxCoins) break;
+  }
+
+  // Match AutoLoop: fill remaining slots with learned non-quarantined profiles.
+  if (useLearned && out.length < maxCoins) {
+    const learned = Object.entries(adaptiveProfiles || {})
+      .filter(([, profile]) => profile && profile.status !== 'QUARANTINE')
+      .sort((a, b) => (Number(b[1]?.confidence) || 0) - (Number(a[1]?.confidence) || 0));
+    for (const [symbol] of learned) {
+      if (out.length >= maxCoins) break;
+      add(symbol);
+    }
+  }
+
+  // Bound the compact previous-cycle map so long-lived workers do not grow it forever.
+  const summaryKeys = Object.keys(lastSummaryBySym || {});
+  if (summaryKeys.length > 600) {
+    summaryKeys.sort((a, b) => Number(lastSummaryBySym[a]?.updatedAt || 0) - Number(lastSummaryBySym[b]?.updatedAt || 0));
+    for (const stale of summaryKeys.slice(0, summaryKeys.length - 600)) delete lastSummaryBySym[stale];
+  }
+
+  const fallbackPool = ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'BNBUSDT'];
+  for (const symbol of fallbackPool) {
+    if (out.length >= maxCoins) break;
+    add(symbol);
+  }
+  return out.slice(0, maxCoins).map((symbol) => ({
+    symbol,
+    side: 'LONG',
+    scoreSource: 'FOUR_PILLAR_RADAR',
+    learnedProfile: useLearned ? getAdaptiveProfile(adaptiveProfiles, symbol, cfg) : null
+  }));
+}
+
+function getAdaptiveProfile(profileMap, symbol, cfg) {
+  if (cfg?.useLearnedProfiles === false) return null;
+  const sym = String(symbol || '').toUpperCase();
+  const profile = profileMap && profileMap[sym];
+  return profile && typeof profile === 'object' ? profile : null;
+}
+
+function evaluateAdaptiveWinningSignature(profile, liveFeature) {
+  if (!profile || profile.status === 'QUARANTINE' || !profile.winningSignature || !liveFeature) {
+    return { matched: false, score: 50, details: [] };
+  }
+  const sig = profile.winningSignature;
+  let pts = 0;
+  const details = [];
+  const tpsNowJump = Number(liveFeature.tpsJumpRatio || 1);
+  if (Number.isFinite(Number(sig.minTpsJump)) && tpsNowJump >= Number(sig.minTpsJump) * 0.92) {
+    pts += 35;
+    details.push('TPS ' + tpsNowJump.toFixed(1) + 'x >= padrão ' + sig.minTpsJump + 'x');
+  }
+  const rsi = Number(liveFeature.rsi || 50);
+  const rsiBand = Array.isArray(sig.rsiBand) && sig.rsiBand.length >= 2 ? sig.rsiBand : [48, 72];
+  const rMin = Number(rsiBand[0]), rMax = Number(rsiBand[1]);
+  if (Number.isFinite(rsi) && rsi >= rMin - 3 && rsi <= rMax + 2) {
+    pts += 35;
+    details.push('RSI ' + rsi.toFixed(0) + ' na zona campeã [' + rMin + '-' + rMax + ']');
+  }
+  const cvd = Number(liveFeature.cvdImb4Pct || 0);
+  const medianCvd = Number(sig.medianCvdPct);
+  if (Number.isFinite(medianCvd) && cvd >= Math.min(1.8, medianCvd * 0.6)) {
+    pts += 30;
+    details.push('CVD +' + cvd.toFixed(1) + '% alinhado');
+  }
+  return { matched: pts >= 65, score: pts, details };
+}
+
+function isAdaptiveRadarExhaustion(sample, windowBars = 8) {
+  if (!sample || typeof sample !== 'object') return false;
+  const win = Math.max(2, Number(windowBars) || 8);
+  if (Boolean(sample.isExhausted)) return true;
+  const rsi = Number(sample.rsi);
+  const distBase = Number(sample.distFromBaseAtr);
+  const runBars = Number(sample.streakBars ?? sample.barsInMove ?? 0);
+  return (Number.isFinite(rsi) && rsi >= 76) ||
+    (Number.isFinite(distBase) && distBase > 3.2) ||
+    (Number.isFinite(runBars) && runBars >= win);
+}
+
+async function getAdaptiveRadarDerivatives(symbol, tf) {
+  const period = tf === '1m' || tf === '5m' ? '5m' : (tf === '15m' ? '15m' : '1h');
+  const key = String(symbol || '').toUpperCase() + ':' + period;
+  const cached = ADAPTIVE_DERIVATIVE_CACHE.get(key);
+  if (cached && Date.now() - cached.ts < 90000) return cached.value;
+
+  const base = 'https://fapi.binance.com/futures/data/';
+  const urls = [
+    base + 'openInterestHist?symbol=' + encodeURIComponent(symbol) + '&period=' + period + '&limit=120',
+    base + 'globalLongShortAccountRatio?symbol=' + encodeURIComponent(symbol) + '&period=' + period + '&limit=120'
+  ];
+  const rows = await Promise.all(urls.map(async (url) => {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(9000) });
+      return response.ok ? await response.json() : null;
+    } catch (_) { return null; }
+  }));
+  const parsePoints = (arr, selector) => Array.isArray(arr)
+    ? arr.map((item) => ({
+        time: Math.floor(Number(item.timestamp) / 1000),
+        value: Number(selector(item))
+      })).filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
+    : [];
+  const value = {
+    oiPoints: parsePoints(rows[0], (item) => item.sumOpenInterestValue || item.sumOpenInterest),
+    lsrPoints: parsePoints(rows[1], (item) => item.longShortRatio),
+    period,
+    unavailable: !Array.isArray(rows[0]) || !Array.isArray(rows[1])
+  };
+  ADAPTIVE_DERIVATIVE_CACHE.set(key, { ts: Date.now(), value });
+  if (ADAPTIVE_DERIVATIVE_CACHE.size > 240) {
+    const oldest = [...ADAPTIVE_DERIVATIVE_CACHE.entries()].sort((a, b) => a[1].ts - b[1].ts).slice(0, 80);
+    for (const [oldKey] of oldest) ADAPTIVE_DERIVATIVE_CACHE.delete(oldKey);
+  }
+  return value;
 }
 
 async function runCloudAlertCycle() {
@@ -3225,13 +3468,14 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, adaptiveProfiles] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
     getLiveBrain16dCached(),
-    getC3SetCached()
+    getC3SetCached(),
+    getAdaptiveProfilesCached()
   ]);
   // The ledger is the only account book. telegram_cloud_state.watching is retained
   // only as a migration source and a derived in-memory tick cache.
@@ -3394,7 +3638,8 @@ async function runCloudAlertCycle() {
   } catch (err) {
     log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
   }
-  const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching);
+  const radarAutoLoopCandidates = pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, tgState.radarAutoLoopLastTriggered, tgState.fourPillarPrevSummary);
+  const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching, radarAutoLoopCandidates);
   const candidates = opportunities.map(row => row.symbol);
 
   let logDirty = recoveryLogDirty;
@@ -3421,7 +3666,24 @@ async function runCloudAlertCycle() {
 
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
     const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
+    const rawAdaptiveProfile = getAdaptiveProfile(adaptiveProfiles, sym, cfg);
+    if (rawAdaptiveProfile?.status === 'QUARANTINE' && cfg.skipQuarantinedCoins !== false) {
+      const quarantineId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
+      const reason = 'RADAR_QUARANTINE: ' + String(rawAdaptiveProfile.quarantineReason || 'moeda reprovada no teste cego OOS');
+      recordSignalCandidate(tgState, {
+        signalId: quarantineId, cycle, symbol: sym, tf: cfg.engineTf,
+        strategyKey: rawAdaptiveProfile.strategyId || 'RADAR_QUARANTINE',
+        side: discoverySide, verdict: 'SKIPPED', reason
+      });
+      appendDecisionToBlackBox(tgState, { symbol: sym, discoverySources: sources, tf: cfg.engineTf, side: discoverySide, stage: 'ADAPTIVE_RADAR', verdict: 'SKIPPED', reason });
+      stateDirty = true;
+      log('RADAR-QUARANTINE', `${sym}: ${reason}`);
+      continue;
+    }
+    const learnedProfile = rawAdaptiveProfile && rawAdaptiveProfile.status !== 'QUARANTINE' ? rawAdaptiveProfile : null;
     const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
+      learnedProfile,
+      radarAutoLoopOnly: sources.includes('RADAR_AUTO_LOOP') && !sources.includes('CLOUD') && !sources.includes('SUPER_PANEL'),
       liq24x7,
       brain16d,
       btcEas: stdCoins.BTCUSDT || {},
@@ -3548,7 +3810,7 @@ async function runCloudAlertCycle() {
     if (!capBlockReason && !paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
     if (!capBlockReason) {
       try {
-        const reserveResult = await getPaperLedger().reserveOpen({
+        const reserveResult = await UnifiedPaperEngine.reserveOpen(getPaperLedger(), {
           idempotencyKey: 'CLOUD:' + signalId,
           symbol: sym,
           side: sig.side,
@@ -3569,10 +3831,9 @@ async function runCloudAlertCycle() {
         });
         if (!reserveResult.ok) {
           capBlockReason = reserveResult.reason || 'reserva_paper_recusada';
-        } else if (reserveResult.status === 'CLOSED') {
-          capBlockReason = 'sinal_idempotente_ja_encerrado';
-        } else if (reserveResult.status === 'OPEN' || reserveResult.status === 'CLOSING') {
-          const recovered = reserveResult.position?.snapshot;
+        } else if (reserveResult.recovered) {
+          const recoveredRecord = reserveResult.position || null;
+          const recovered = recoveredRecord?.snapshot || recoveredRecord;
           if (recovered && !tgState.watching[sym]) tgState.watching[sym] = recovered;
           updateSignalCandidate(tgState, signalId, { verdict: 'RECOVERED', reason: 'posição_recuperada_do_ledger' });
           shadowInput.canonicalExecutionGate.verdict = 'OPENED';
@@ -3639,6 +3900,7 @@ async function runCloudAlertCycle() {
       tf: sig.tf,
       profileTimeframe: sig.profileTimeframe || null,
       surfPresetVersion: 2,
+      beTriggerRoePct: Number(sig.beTriggerRoePct) || Number(cfg.beTriggerRoePct) || 8,
       partialTakePct: cfg.partialTakePct,
       partials: [],
       surfStage: 0,
@@ -3680,16 +3942,20 @@ async function runCloudAlertCycle() {
       telegramEntrySentAt: 0,
       telegramMessageId: null
     };
-    const ledgerCommit = await getPaperLedger().commitOpen(ledgerReservation.reservationId, cloudPosition);
+    const ledgerCommit = await UnifiedPaperEngine.commitOpen(getPaperLedger(), ledgerReservation, cloudPosition);
     if (!ledgerCommit.ok) {
-      await getPaperLedger().releaseReservation(ledgerReservation.reservationId, ledgerCommit.reason || 'commit_open_falhou').catch(() => {});
       shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
       shadowInput.canonicalExecutionGate.reason = ledgerCommit.reason || 'commit_open_falhou';
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: shadowInput.canonicalExecutionGate.reason });
       continue;
     }
-    tgState.watching[sym] = cloudPosition;
+    tgState.watching[sym] = ledgerCommit.position?.snapshot || cloudPosition;
+    if (sources.includes('RADAR_AUTO_LOOP')) {
+      tgState.radarAutoLoopLastTriggered = tgState.radarAutoLoopLastTriggered && typeof tgState.radarAutoLoopLastTriggered === 'object'
+        ? tgState.radarAutoLoopLastTriggered : {};
+      tgState.radarAutoLoopLastTriggered[sym] = Date.now();
+    }
     paperDay(tgState).count++;
     shadowInput.canonicalExecutionGate.verdict = 'APPROVED';
     shadowInput.canonicalExecutionGate.reason = 'reserva_atomica_confirmada';
@@ -3923,5 +4189,5 @@ module.exports = {
   evaluateSymbolCooldownGate,
   resolveCloudSizingSnapshot,
   mergeOpportunities, ensureMlModel, trainMlFromClosedTrade, paperLimit,
-  predictStrategySpecialistMlProb, checkPaperPosition
+  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates
 };

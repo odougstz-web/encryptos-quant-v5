@@ -20,9 +20,11 @@ test('adaptive timeframe learner requires meaningful IS/OOS samples', () => {
 
 test('Cloud respects the Desk timeframe and never takes an OOS veto from a learned profile', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /const profileTimeframe = null/);
+  assert.match(source, /const profileTimeframe = cfg\.useLearnedProfiles !== false \? \(learnedProfile\?\.bestTf \|\| null\) : null/);
   assert.doesNotMatch(source, /if \(!oosApproved\) veto/);
   assert.match(source, /EngineControlConfig\.resolveTimeframes\(cfg\.engineControl\?\.mtf\?\.entryTf \|\| cfg\.engineTf, profileTimeframe, cfg\.engineControl\)/);
+  assert.match(source, /forceStrategyId: learnedProfile \? \(learnedProfile\.dnaSpec\?\.id \|\| learnedProfile\.rawStrategyId\)/);
+  assert.match(source, /getAdaptiveProfilesCached\(\)/);
   assert.match(source, /const tf = cfg\.mtfEnabled \? layers\.entryTf/);
   assert.match(source, /macroTfList = \[\.\.\.new Set\(\[layers\.macroPrimaryTf, layers\.macroSecondaryTf, layers\.confirmationTf\]\)\]/);
   assert.match(source, /macroVeto/);
@@ -144,7 +146,8 @@ test('new Cloud positions use the Paper manager and legacy trades retain the ori
   const source = read('cloud-worker/telegram-top3-notifier.js');
   assert.match(source, /surfPresetVersion: 2/);
   assert.match(source, /await checkPaperPosition/);
-  assert.match(source, /PaperExecution\.step/);
+  assert.match(source, /UnifiedPaperEngine\.transition\(w, price, coin, cfg\)/);
+  assert.match(read('js/strategy/unified-paper-engine.js'), /PaperExecution\.step/);
   assert.match(source, /if \(Number\(w\.surfPresetVersion\) === 1\)/);
   assert.match(source, /await manageFractalSurfPosition/);
 });

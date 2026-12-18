@@ -35,11 +35,12 @@ test('Cloud decisions and Paper position creation precede best-effort Telegram d
   const cycle = worker.slice(cycleStart, mainStart);
 
   const positionCreate = cycle.indexOf('const cloudPosition = {');
-  const canonicalCommit = cycle.indexOf('await getPaperLedger().commitOpen(', positionCreate);
-  const watcherPublish = cycle.indexOf('tgState.watching[sym] = cloudPosition', canonicalCommit);
+  const canonicalCommit = cycle.indexOf('UnifiedPaperEngine.commitOpen(getPaperLedger(), ledgerReservation, cloudPosition)', positionCreate);
+  const watcherPublish = cycle.indexOf('tgState.watching[sym] = ledgerCommit.position?.snapshot || cloudPosition', canonicalCommit);
   const telegramSend = cycle.indexOf('sendTelegramMessageDetailed([', watcherPublish);
   assert.ok(positionCreate >= 0, 'Cloud position must be prepared by the Paper engine');
-  assert.ok(canonicalCommit > positionCreate, 'Cloud position must be committed to the canonical ledger');
+  assert.ok(cycle.includes('UnifiedPaperEngine.reserveOpen(getPaperLedger(), {'), 'Cloud must use the shared atomic reservation adapter');
+  assert.ok(canonicalCommit > positionCreate, 'Cloud position must be committed to the canonical ledger through the shared engine');
   assert.ok(watcherPublish > canonicalCommit, 'Cloud position must enter the watcher only after canonical commit');
   assert.ok(telegramSend > watcherPublish, 'Telegram delivery must happen after canonical Paper position creation');
   assert.doesNotMatch(cycle, /TELEGRAM_BOT_TOKEN/,

@@ -666,7 +666,7 @@
         : createManualIdempotencyKey()));
     let reserveResult;
     try {
-      reserveResult = await ledger.reserveOpen({
+      reserveResult = await root.EncryptosUnifiedPaperEngine.reserveOpen(ledger, {
         idempotencyKey,
         symbol,
         side,
@@ -696,13 +696,9 @@
       if (options.manual) notifyToast('🛑 ' + result.reason, 'warn');
       return result;
     }
-    if (reserveResult.status === 'CLOSED') {
-      const result = { ok: false, reason: 'Este sinal já foi encerrado no ledger; duplicata bloqueada.' };
-      recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
-      return result;
-    }
-    if (reserveResult.status === 'OPEN' || reserveResult.status === 'CLOSING') {
-      const recovered = reserveResult.position?.snapshot;
+    if (reserveResult.recovered) {
+      const recoveredRecord = reserveResult.position || null;
+      const recovered = recoveredRecord?.snapshot || recoveredRecord;
       if (recovered && !runtime.openPositions.some((position) => position.id === recovered.id)) {
         runtime.openPositions.unshift(recovered);
         saveAll();
@@ -798,31 +794,26 @@
       telegramEntrySentAt: 0
     };
 
-    let ledgerCommit;
-    try {
-      ledgerCommit = await ledger.commitOpen(reservation.reservationId, pos);
-    } catch (ledgerError) {
-      ledgerCommit = { ok: false, reason: ledgerError?.message || String(ledgerError) };
-    }
-    if (!ledgerCommit?.ok) {
-      await ledger.releaseReservation(reservation.reservationId, ledgerCommit?.reason || 'commit_open_falhou').catch(() => {});
-      const result = { ok: false, reason: 'Confirmação canônica da posição falhou: ' + (ledgerCommit?.reason || 'erro desconhecido') };
+    const ledgerCommit = await root.EncryptosUnifiedPaperEngine.commitOpen(ledger, reservation, pos);
+    if (!ledgerCommit.ok) {
+      const result = { ok: false, reason: 'Confirmação canônica da posição falhou: ' + (ledgerCommit.reason || 'erro desconhecido') };
       recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
       if (options.manual) notifyToast('🛑 ' + result.reason, 'warn');
       return result;
     }
-    runtime.openPositions.unshift(pos);
+    const committedSnapshot = ledgerCommit.position?.snapshot || pos;
+    runtime.openPositions.unshift(committedSnapshot);
     runtime.tradesToday += 1;
     runtime.cooldownMap[symbol] = Date.now();
     livePrices[symbol] = entry;
     saveAll();
-    recordExecutionDecision(rawOrder, 'OPENED', 'posicao_aberta', options, pos.id);
+    recordExecutionDecision(rawOrder, 'OPENED', 'posicao_aberta', options, committedSnapshot.id);
     ensureLiveStreams();
     renderModalBodyIfOpen();
 
-    notifyToast(`🚀 Paper Bot: ${side} ${symbol} (${pos.leverage}x)`, 'ok');
-    root.dispatchEvent(new CustomEvent('eq5:paperbot-opened', { detail: pos }));
-    root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: pos }));
+    notifyToast(`🚀 Paper Bot: ${side} ${symbol} (${committedSnapshot.leverage}x)`, 'ok');
+    root.dispatchEvent(new CustomEvent('eq5:paperbot-opened', { detail: committedSnapshot }));
+    root.dispatchEvent(new CustomEvent('eq5:paperbot-account-updated', { detail: committedSnapshot }));
 
     if (cfg.notifyEntry) {
       const oiTxt = pos.oiTrend !== null ? ` • OI_Trend: <b>${fmtSigned(pos.oiTrend, 2, '')}</b>` : '';
@@ -868,42 +859,32 @@
 
   async function evaluatePositionTick(pos, price) {
     if (!Number.isFinite(price) || price <= 0) return;
-    pos.lastPrice = price;
-    const next = root.EncryptosPaperExecution.step({
-      ...pos, stage: pos.hitLiq2 ? 2 : pos.hitLiq1 ? 1 : 0, remaining: pos.qtyOpen / pos.qtyInitial
-    }, price, latestCoins[pos.symbol], cfg);
-    pos.maxFavorablePct = Math.max(pos.maxFavorablePct || 0, next.move);
-    pos.maxAdversePct = Math.max(pos.maxAdversePct || 0, -next.move);
-    pos.stop = next.stop;
-    pos.beLocked = next.beLocked;
-    pos.vacuumWarned = next.vacuumWarned;
-    pos.hitLiq1 = next.stage >= 1;
-    pos.hitLiq2 = next.stage >= 2;
-    for (const event of next.events) {
-      if (event.fraction) {
-        const qty = Math.min(pos.qtyOpen, pos.qtyInitial * event.fraction);
-        const leg = calcLegBreakdown(pos.side, pos.entry, price, qty);
-        pos.qtyOpen = Math.max(0, pos.qtyOpen - qty);
-        pos.realizedUsd += leg.netUsd;
-        pos.realizedGrossUsd = (Number(pos.realizedGrossUsd) || 0) + leg.grossUsd;
-        pos.feesUsd = (Number(pos.feesUsd) || 0) + leg.feesUsd;
-        (pos.partials ||= []).push({ step: event.type, price, qty, ...leg, at: Date.now() });
-        runtime.equity += leg.netUsd;
-      }
+    const transition = root.EncryptosUnifiedPaperEngine?.transition
+      ? root.EncryptosUnifiedPaperEngine.transition(pos, price, latestCoins[pos.symbol], cfg)
+      : { ok: false, reason: 'Motor Paper unificado indisponível.' };
+    if (!transition.ok) {
+      console.warn('[PAPER-ENGINE-TICK]', transition.reason);
+      return;
+    }
+    Object.assign(pos, transition.position);
+    if (transition.realizedDeltaUsd) runtime.equity += transition.realizedDeltaUsd;
+
+    for (const event of transition.events) {
       if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyBe) {
-        const label = event.fraction ? 'PARCIAL ' + event.type + ' (' + (event.fraction * 100).toFixed(2) + '%)' : event.type;
+        const label = event.fraction
+          ? 'PARCIAL ' + event.type + ' (' + (event.fraction * 100).toFixed(2) + '%)'
+          : event.type;
         sendTelegram(label + ' ' + pos.symbol + ' · Stop $' + fmtPrice(pos.stop), event.type + '_' + pos.id);
       }
     }
-    if (next.close) {
-      await closePaperPosition(pos.id, price, next.close);
-    } else if (next.events.length || pos.ledgerSyncPending) {
+    if (transition.close) {
+      await closePaperPosition(pos.id, price, transition.close);
+    } else if (transition.changed || pos.ledgerSyncPending) {
       const ledger = getPaperLedger();
       if (ledger) {
         try {
           const sync = await ledger.updatePosition(pos.id, pos);
-          if (!sync.ok) pos.ledgerSyncPending = true;
-          else pos.ledgerSyncPending = false;
+          pos.ledgerSyncPending = !sync.ok;
         } catch (ledgerError) {
           pos.ledgerSyncPending = true;
           console.warn('[PAPER-LEDGER-SYNC]', ledgerError);

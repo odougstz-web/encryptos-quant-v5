@@ -682,7 +682,8 @@ test('Cloud, Radar and Terminal share one canonical position book without a brow
   assert.ok(worker.includes('paperMigrationsReady'), 'Cloud blocks new entries until one-time browser migration is complete');
   assert.ok(worker.includes('delete stateToSave.watching'), 'Cloud does not persist its tick cache as a second book');
   assert.ok(worker.includes('tgState.watching = nextWatching'), 'Cloud reconstructs its tick cache from canonical rows');
-  assert.ok(paper.includes('await ledger.reserveOpen('), 'Radar uses atomic canonical reservations');
+  assert.ok(paper.includes('await root.EncryptosUnifiedPaperEngine.reserveOpen(ledger,'), 'Radar uses the shared atomic open flow');
+  assert.ok(paper.includes('await root.EncryptosUnifiedPaperEngine.commitOpen(ledger,'), 'Radar uses the shared atomic commit flow');
   assert.ok(!paper.includes('Estado do Telegram Cloud indisponível/desatualizado'), 'Radar does not use Telegram freshness as a second-book admission gate');
   assert.ok(account.includes('canonicalLedgerReady'), 'the account projection exposes canonical-ledger readiness');
   assert.ok(ledger.includes('async function bootstrapLegacyBook'), 'legacy sources are imported through idempotent one-time migrations');
@@ -713,8 +714,9 @@ test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before ope
   assert.match(terminal, /await ledger\.reserveOpen\(/);
   assert.match(terminal, /await ledger\.commitOpen\(/);
   assert.match(terminal, /source: 'PAPER_TERMINAL'/);
-  assert.match(paper, /await ledger\.reserveOpen\(/);
-  assert.match(paper, /await ledger\.commitOpen\(/);
+  assert.match(paper, /EncryptosUnifiedPaperEngine\.reserveOpen\(ledger,/);
+  assert.match(paper, /EncryptosUnifiedPaperEngine\.commitOpen\(ledger,/);
+  assert.match(paper, /EncryptosUnifiedPaperEngine\.commitOpen\(ledger,/);
   assert.match(paper, /await ledger\.closePosition\(/);
   assert.match(risk, /async function closePaperPosition\(/);
   assert.match(risk, /await ledger\.closePosition\(pos\.id, closeRecord\)/);
@@ -722,8 +724,8 @@ test('Radar, Terminal and Cloud use the canonical atomic Paper ledger before ope
   assert.match(panel, /await radar\.restoreCanonicalPositions\(\)/);
   assert.match(panel, /root\.restoreTerminalPaperPositionsFromLedger\(terminalRows\)/);
   assert.match(paper, /async function restoreCanonicalPositions\(\)/);
-  assert.match(cloud, /await getPaperLedger\(\)\.reserveOpen\(/);
-  assert.match(cloud, /await getPaperLedger\(\)\.commitOpen\(/);
+  assert.match(cloud, /UnifiedPaperEngine\.reserveOpen\(getPaperLedger\(\),/);
+  assert.match(cloud, /UnifiedPaperEngine\.commitOpen\(getPaperLedger\(\),/);
   assert.match(cloud, /async function closeCanonicalCloudPosition\([\s\S]*?await ledger\.closePosition\(/);
   assert.match(cloud, /mode: 'SHADOW_ONLY'/);
 });

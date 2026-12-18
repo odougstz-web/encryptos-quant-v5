@@ -135,7 +135,7 @@ test('Paper unlimited mode is explicit and finite Desk / Paper / Cloud caps rema
   assert.match(worker, /maxOpenLong: cfg\.allowUnlimitedPaperEntries \? 0 : cfg\.maxOpenLong/);
   assert.match(worker, /maxOpenShort: cfg\.allowUnlimitedPaperEntries \? 0 : cfg\.maxOpenShort/);
   assert.match(worker, /maxTradesPerDay:/);
-  assert.match(worker, /await getPaperLedger\(\)\.reserveOpen\(/);
+  assert.match(worker, /UnifiedPaperEngine\.reserveOpen\(getPaperLedger\(\),/);
   assert.match(worker, /paperMigrationsReady/);
   assert.doesNotMatch(worker, /fbReq\('paperbot_local_open_state', 'GET'\)/);
   assert.doesNotMatch(worker, /estado_paper_local_nao_sincronizado/);
