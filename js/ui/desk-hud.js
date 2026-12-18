@@ -22,7 +22,7 @@
         <div class="jh-info">
           <h2></h2><div class="jh-engine"></div>
           <div class="jh-bars"></div><div class="jh-local"></div>
-          <div class="jh-cloud"></div>
+          <div class="jh-cloud"></div><div class="jh-watch"></div>
         </div>
       </div>
       <div class="jh-picks" aria-label="Top 5 do Super Painel"></div>`;
@@ -47,7 +47,7 @@
       const verdict = demo ? 'Simulação' : !symbol ? 'Selecione uma moeda no ranking' :
         fresh && !remote ? 'Cloud · sem análise neste período' :
         root.EncryptosEngineControl.workerVerdict(remote ? {...radar, scannedQueue:[remote]} : null, symbol);
-      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase]);
+      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch]);
       if (previous === signature) return;
       previous = signature;
       find('h2').textContent = symbol ? symbol.replace(/USDT$/, '') + ' / ' + tf : 'Radar';
@@ -64,6 +64,11 @@
       find('.jh-local').textContent = local ? [local.status,local.reason].filter(Boolean).join(' · ') : '';
       find('.jh-cloud').textContent = verdict;
       find('.jh-cloud').classList.toggle('veto',remote?.verdict === 'VETOED');
+      const watch = remote?.liquidityWatch;
+      find('.jh-watch').textContent = watch && watch.state !== 'IDLE'
+        ? 'Estudo LONG · ' + watch.tf + ' · ' + watch.label + (watch.swept && watch.state!=='WATCH_SWEEP' ? ' · varredura' : '') +
+          (watch.entryConfluence ? ' · confluência com sinal Cloud' : '')
+        : '';
       picks.replaceChildren();
       if (rows.length) {
         const stamp = document.createElement('span');

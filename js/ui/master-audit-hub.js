@@ -1,5 +1,5 @@
 /**
- * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.1.0)
+ * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.2.0)
  * Botão Mestre Único (Zero Build / Vanilla JS IIFE / Safari iOS / Stealth Carbono).
  * Reúne em 1 painel: Acertos (Aprender) · Erros (Corrigir) · Vetados vs. Entraria (Sincronia)
  * · Top Altas Perdidas do Dia (Raiz t0 + 12 Agentes) · Envio Direto p/ ML 16D · Cópia do Dossiê.
@@ -7,11 +7,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.1.0') {
+  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.2.0') {
     return;
   }
 
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const SB_CFG_KEY = 'eq_supabase_direct_cfg_v1';
   const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
@@ -216,6 +216,7 @@
               close,
               volume: quoteVol,
               trades: Number(k[8]) || 0,
+              observedBuyQuote: root.EncryptosLiquidityWatch?.observedBuy(k, url.includes('fapi.')),
               takerBuyVol: buyQuote,
               marketType: url.includes('fapi.') ? 'PERP' : 'SPOT'
             };
@@ -775,16 +776,35 @@
   }
 
   // A trigger at the close of the peak candle cannot capture its high.
-  function firstTriggerBeforePeak(hit, evaluate) {
+  function firstTriggerBeforePeak(hit, evaluate, requireApproval = false) {
     for (let offset = 0; offset < hit.fut.barsToPeak; offset++) {
       const audit = offset ? evaluate(hit.idx + offset) : hit.audit;
       if (!audit?.triggerType || audit.triggerType === 'SEM_GATILHO') continue;
+      if (requireApproval && audit.verdict !== 'ENTRARIA') continue;
       return {
+        ok12: audit.okCount, score: audit.score, price: audit.metrics.entryPrice,
+        warnings: audit.softWarns,
+        missingConfirmations: Math.max(0, 7-audit.okCount),
         barsAfterRoot: offset, candleTimeSec: audit.metrics.timeSec,
         trigger: audit.triggerType, verdict: audit.verdict, vetoes: audit.hardVetos
       };
     }
     return null;
+  }
+
+  // Same fixed one-hour window for the tracked traps and retrospectively chosen roots.
+  function studyLiquidity(kl, idx, tf, side, botCfg) {
+    const watch = root.EncryptosLiquidityWatch;
+    if (!watch || tf !== '15m' || side !== 'LONG' || idx < 18) return null;
+    const minTakerRatio = Number(botCfg?.minTakerRatio) || 1.15;
+    const path = [];
+    for (let i=idx; i<=idx+4 && i<kl.length-1; i++) {
+      const asOfSec = kl[i].time + 900;
+      if (kl[i].time !== kl[idx].time + (i-idx)*900 || asOfSec > Date.now()/1000) break;
+      const state = watch.inspect(kl.slice(i-18,i+1), {tf,side,asOfSec,minTakerRatio});
+      path.push({closeSec:asOfSec,...state});
+    }
+    return {tf, minTakerRatio, complete:path.length===5 && path.every(r=>r.state!=='NO_DATA'), path};
   }
 
   function bucketVetoLabel(raw) {
@@ -957,10 +977,11 @@
       for (let i = 0; i < uniqueTrades.length; i++) {
         const tr = uniqueTrades[i];
         const kl = await fetchKlines(tr.symbol, tr.tf || tf, 180);
-        let audit12 = null;
+        let audit12 = null, liquidityStudy = null;
         if (kl) {
           const barIdx = findClosestCandleIndex(kl, tr.timeSec);
           if (barIdx >= 22) {
+            liquidityStudy = studyLiquidity(kl, barIdx, tr.tf, tr.side, botCfg);
             audit12 = evaluateCandle12Agents(kl, barIdx, btcCandles, {
               side: tr.side, isNearLive: barIdx >= kl.length - 3, easSnap: easMap[tr.symbol], mlBrain, botCfg
             });
@@ -969,6 +990,7 @@
         const finalVec16 = audit12?.vec16 || tr.vec16;
         const enriched = {
           ...tr,
+          liquidityStudy,
           vec16: finalVec16,
           audit12,
           alreadyCurated: Boolean(approvedMap[tr.id]),
@@ -1081,13 +1103,23 @@
         // The latest queue, cooldown and universe cannot establish a past decision.
         const top35Now = nativeTopSet.size ? nativeTopSet.has(g.symbol) : null;
         const whyNotReasons = rootHit.audit.hardVetos;
-        const firstTrigger = firstTriggerBeforePeak(rootHit, (idx) => {
+        const cache = new Map();
+        const evaluate = (idx) => {
+          if (cache.has(idx)) return cache.get(idx);
           const history = kl.slice(0, idx + 1);
           const btc = btcCandles?.filter(b => b.time <= kl[idx].time);
-          return evaluateCandle12Agents(history, idx, btc, {
+          const result = evaluateCandle12Agents(history, idx, btc, {
             side: 'LONG', isNearLive: false, easSnap: null, mlBrain, botCfg
           });
-        });
+          cache.set(idx,result);
+          return result;
+        };
+        const firstTrigger = firstTriggerBeforePeak(rootHit, evaluate);
+        const firstEligible = firstTriggerBeforePeak(rootHit, evaluate, true);
+        const firstReason = firstTrigger?.vetoes?.length
+          ? firstTrigger.vetoes.join(' · ')
+          : firstTrigger?.missingConfirmations ? firstTrigger.ok12 + '/12 agentes favoráveis (mínimo 7)' : null;
+        const liquidityStudy = studyLiquidity(kl,rootHit.idx,tf,'LONG',botCfg);
 
         const missedId = `MISSED_${g.symbol}_${tf}_${rootHit.audit.metrics.timeSec}`;
         const rec = {
@@ -1103,7 +1135,7 @@
           maePct: rootHit.fut.maePct,
           netPct: rootHit.fut.netPct,
           barsToPeak: rootHit.fut.barsToPeak,
-          top35Now, firstTrigger,
+          top35Now, firstTrigger, firstReason, firstEligible, liquidityStudy,
           whyNotReasons: Array.from(new Set(whyNotReasons)),
           audit12: rootHit.audit,
           vec16: rootHit.audit.vec16,
@@ -1323,12 +1355,12 @@
       wins: d.wins.map((w) => ({
         s: w.symbol, side: w.side, tf: w.tf, src: w.source, px: w.entryPrice,
         mfe: w.mfePct, mae: w.maePct, roe: w.roePct, setup: w.setupTag,
-        audit12: shrinkAudit(w.audit12)
+        liquidityStudy:w.liquidityStudy, audit12: shrinkAudit(w.audit12)
       })),
       losses: d.losses.map((l) => ({
         s: l.symbol, side: l.side, tf: l.tf, src: l.source, px: l.entryPrice,
         mfe: l.mfePct, mae: l.maePct, roe: l.roePct, setup: l.setupTag,
-        audit12: shrinkAudit(l.audit12)
+        liquidityStudy:l.liquidityStudy, audit12: shrinkAudit(l.audit12)
       })),
       vetoedSync: d.vetoedSync.map((v) => ({
         s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,
@@ -1338,6 +1370,7 @@
       missedRalliesOfDay: d.missedRallies.map((m) => ({
         s: m.symbol, chg24h: m.chg24h, volM: m.quoteVolM, top35: null, top35AtAudit: m.top35Now,
         cloudDecisionAtRoot: null, firstTriggerBeforePeak: m.firstTrigger,
+        firstTriggerReason: m.firstReason, firstEligibleBeforePeak: m.firstEligible, liquidityStudy:m.liquidityStudy,
         rootTimeIso: new Date(m.timeSec * 1000).toISOString(),
         rootPx: m.entryPrice, mfe: m.mfePct, mae: m.maePct, barsToPk: m.barsToPeak,
         whyNot: m.whyNotReasons,
@@ -1531,6 +1564,11 @@
           Primeiro gatilho antes do pico · ${m.firstTrigger
             ? escapeHtml(m.firstTrigger.trigger + ' (+' + m.firstTrigger.barsAfterRoot + ' velas) · ' + m.firstTrigger.verdict)
             : 'Não identificado'}<br>
+          ${m.firstReason ? escapeHtml(m.firstReason) + '<br>' : ''}
+          Primeira aprovação local antes do pico · ${m.firstEligible
+            ? escapeHtml(m.firstEligible.trigger + ' (+' + m.firstEligible.barsAfterRoot + ' velas) · $' + fmtPrice(m.firstEligible.price))
+            : 'Nenhuma'}<br>
+          ${m.liquidityStudy ? 'Estudo 15m · ' + escapeHtml(m.liquidityStudy.path.map(r=>r.label).join(' → ')) + '<br>' : ''}
           Decisão Cloud e Top 35 na raiz sem confirmação histórica.
         </div>
         ${renderAgentPills(m.audit12)}
