@@ -464,3 +464,92 @@ test('consecutive-loss pause is shared after canonical closes', async () => {
   assert.match(blocked.reason, /Pausa disciplinar global/);
   assert.ok((await ledger.read()).daily.pauseUntilTs > now);
 });
+
+
+test('canonical account seeds once, credits partial PnL once, and close applies only the remaining PnL', async () => {
+  const mock = firebaseMock();
+  let now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const ledger = create(mock, () => now);
+  const seeded = await ledger.initializeAccount({
+    equityUsd: 1000,
+    source: 'LEGACY_ACCOUNT_MIGRATION',
+    daily: { tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 }
+  });
+  assert.equal(seeded.initialized, true);
+  assert.equal((await ledger.initializeAccount({ equityUsd: 500 })).initialized, false);
+  const reservation = await ledger.reserveOpen({
+    idempotencyKey: 'partial-once', symbol: 'BTCUSDT', side: 'LONG',
+    source: 'PAPER_RADAR', marginUsd: 50, notionalUsd: 200,
+    policy: { maxOpenPositions: 6, equityUsd: 1000 }
+  });
+  assert.equal(reservation.ok, true);
+  const openedPosition = Object.assign(position(reservation.reservation), { openedAt: now });
+  await ledger.commitOpen(reservation.reservation.reservationId, openedPosition);
+
+  const afterPartial = Object.assign({}, openedPosition, {
+    qtyOpen: 1,
+    remWeight: 0.5,
+    realizedUsd: 5,
+    partials: [{ step: 'TP1', qty: 1, netUsd: 5 }]
+  });
+  await ledger.updatePosition(reservation.reservation.positionId, afterPartial);
+  let state = await ledger.read();
+  assert.equal(state.account.equityUsd, 1005);
+  assert.equal(state.daily.netUsd, 5);
+
+  const closed = await ledger.closePosition(reservation.reservation.positionId, {
+    netUsd: 7, exit: 110, reason: 'TARGET', snapshot: afterPartial
+  });
+  assert.equal(closed.ok, true);
+  await ledger.attachCloseHistory(reservation.reservation.positionId, {
+    id: reservation.reservation.positionId, symbol: 'BTCUSDT', netUsd: 7, reason: 'TARGET'
+  });
+  const replay = await ledger.closePosition(reservation.reservation.positionId, { netUsd: 7 });
+  assert.equal(replay.idempotent, true);
+  state = await ledger.read();
+  assert.equal(state.account.equityUsd, 1007);
+  assert.equal(state.account.realizedNetUsd, 7);
+  assert.equal(state.daily.netUsd, 7);
+  assert.equal(state.positions[reservation.reservation.positionId].closeRecord.history.netUsd, 7);
+});
+
+test('active reservations are included in the shared daily trade cap under concurrent writers', async () => {
+  const mock = firebaseMock();
+  const a = create(mock);
+  const b = create(mock);
+  const policy = {
+    maxOpenPositions: 0,
+    maxOpenLong: 0,
+    maxOpenShort: 0,
+    maxTradesPerDay: 1,
+    maxDailyDdPct: 0,
+    maxConsecutiveLosses: 0,
+    equityUsd: 1000
+  };
+  const results = await Promise.all([
+    a.reserveOpen({ idempotencyKey: 'daily-cap-one', symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_RADAR', marginUsd: 10, policy }),
+    b.reserveOpen({ idempotencyKey: 'daily-cap-two', symbol: 'ETHUSDT', side: 'LONG', source: 'PAPER_CLOUD', marginUsd: 10, policy })
+  ]);
+  assert.equal(results.filter((row) => row.ok).length, 1);
+  assert.equal(results.filter((row) => !row.ok).length, 1);
+  const state = await a.read();
+  assert.equal(Object.values(state.reservations).filter((row) => row.status === 'RESERVED').length, 1);
+});
+
+test('daily reset is committed to the canonical book without changing account equity', async () => {
+  const mock = firebaseMock();
+  const ledger = create(mock);
+  await ledger.initializeAccount({
+    equityUsd: 987.65,
+    daily: { tradesOpened: 3, netUsd: -10, consecutiveLosses: 2, pauseUntilTs: 2000000 }
+  });
+  const result = await ledger.resetDailyCounters();
+  assert.equal(result.ok, true);
+  const state = await ledger.read();
+  assert.equal(state.account.equityUsd, 987.65);
+  assert.equal(state.daily.tradesOpened, 0);
+  assert.equal(state.daily.netUsd, 0);
+  assert.equal(state.daily.consecutiveLosses, 0);
+  assert.equal(state.daily.pauseUntilTs, 0);
+  assert.equal(state.daily.startingEquityUsd, 987.65);
+});
