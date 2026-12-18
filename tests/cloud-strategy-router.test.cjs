@@ -280,3 +280,55 @@ test('Cloud applies optional Trades Median20 confirmation only when enabled by D
   assert.equal(resolveMedian20Gate({ requireMedian20: true, tradesMedianRatio: 0.94 }).approved, false);
   assert.equal(resolveMedian20Gate({ requireMedian20: true, tradesMedianRatio: null }).approved, false);
 });
+
+test('closed phase cannot see an aggressive future/live candle or copy a 15m candle to 5m', () => {
+  const phases = require('../js/strategy/phases-f1-f6.js');
+  const now = 1800000;
+  const bars = Array.from({length:25},(_,i)=>({time:now-(24-i)*300,open:100,high:100.4,low:99.6,
+    close:100, volume:100, trades:100, observedTrades:100, observedBuyQuote:50}));
+  const spike = {...bars.at(-1),close:102,high:102.1,volume:180,observedTrades:250,observedBuyQuote:130};
+  bars[24]=spike;
+  for (const offset of [-1,2,195,299]) {
+    const evidence=phases.evaluateClosedPhaseEvidence({series:{'5m':bars},side:'LONG',asOfSec:now+offset});
+    assert.equal(evidence.phases.F4,false);
+    assert.ok(evidence.close5mSec<=now+offset);
+  }
+  const closed=phases.evaluateClosedPhaseEvidence({series:{'5m':bars},side:'LONG',asOfSec:now+300});
+  assert.equal(closed.close5mSec,now+300);
+  assert.equal(closed.phases.F4,true);
+  const sell=phases.evaluateClosedPhaseEvidence({series:{'5m':bars},side:'SHORT',asOfSec:now+300});
+  assert.equal(sell.phases.F4,false);
+  bars[24]={...spike,observedBuyQuote:null,takerBuyVol:130,observedTrades:null,trades:250};
+  const estimated=phases.evaluateClosedPhaseEvidence({series:{'5m':bars},side:'LONG',asOfSec:now+300});
+  assert.equal(estimated.phases.F4,false);
+  assert.equal(estimated.takerSource,'UNAVAILABLE');
+  assert.equal(estimated.tradesSource,'UNAVAILABLE');
+  const wrongTf=phases.evaluateClosedPhaseEvidence({series:{'15m':bars},side:'LONG',asOfSec:now+300});
+  assert.equal(wrongTf.status,'UNAVAILABLE');
+  assert.deepEqual(wrongTf.missingTf,['5m','15m','1h','4h']);
+});
+
+test('directional SHORT evidence uses seller aggressor in a closed candle', () => {
+  const phases=require('../js/strategy/phases-f1-f6.js');
+  const end=1800300;
+  const bars=Array.from({length:25},(_,i)=>({time:end-(25-i)*300,open:100,high:100.4,low:99.6,
+    close:100,volume:100,observedTrades:100,observedBuyQuote:50}));
+  bars[24]={...bars[24],close:98,low:97.9,volume:200,observedTrades:250,observedBuyQuote:25};
+  const yes=phases.evaluateClosedPhaseEvidence({series:{'5m':bars},side:'SHORT',asOfSec:end});
+  assert.equal(yes.phases.F4,true);
+  assert.equal(yes.takerSource,'OBSERVED_USD_M');
+  assert.equal(phases.evaluateClosedPhaseEvidence({series:{'5m':bars},side:'LONG',asOfSec:end}).phases.F4,false);
+});
+
+test('counterfactual E2 can pass in F2 without modifying active Cloud F3 policy', () => {
+  const { compareSetupPhase }=require('../js/strategy/phases-f1-f6.js');
+  const gate=resolvePhaseGate({highestPhase:2,minPhase:'F3'});
+  const base={evidence:{status:'PARTIAL',phases:{F2:true}},strategy:'E2',routeApproved:true,reloadConfirmed:true,flowApproved:true,legacyApproved:gate.approved};
+  assert.equal(gate.approved,false);
+  assert.equal(compareSetupPhase(base).result,'PASS');
+  assert.equal(compareSetupPhase(base).legacyApproved,false);
+  assert.equal(compareSetupPhase(base).mode,'SHADOW_ONLY');
+  for(const change of [{reloadConfirmed:false},{flowApproved:false},{strategy:'E3'},{strategy:'E1'},{evidence:{status:'UNAVAILABLE'}}]) {
+    assert.equal(compareSetupPhase({...base,...change}).result,'WAIT');
+  }
+});

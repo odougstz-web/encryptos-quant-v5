@@ -232,6 +232,9 @@ test('dry run evaluates both scanners against the same feed with Firebase and Te
   assert.equal(radar.scanCoverage.bySymbol.VVVUSDT?.reason, 'sem_candles_suficientes');
   assert.match(require('../js/core/engine-control-config').workerVerdict(radar, 'VVVUSDT', radar.ts), /Pulada · Candles insuficientes/);
   const row = radar.scannedQueue.find(candidate => candidate.symbol === 'GOODUSDT');
+  assert.equal(row.phaseShadow.mode, 'SHADOW_ONLY');
+  assert.equal(row.phaseShadow.legacyApproved, row.audit.phaseGateApproved);
+  assert.ok(['LONG','SHORT'].includes(row.phaseEvidence.side));
   assert.ok(row.discoverySources.includes('SUPER_PANEL'));
   assert.ok(row.discoverySources.includes('CLOUD'));
   assert.ok(row.plan.sizingSnapshot.plannedQty > 0);

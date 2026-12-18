@@ -41,7 +41,7 @@
         <div class="jh-info">
           <h2></h2><div class="jh-engine"></div>
           <div class="jh-bars"></div><div class="jh-local"></div>
-          <div class="jh-cloud"></div><div class="jh-watch"></div>
+          <div class="jh-cloud"></div><div class="jh-phase"></div><div class="jh-watch"></div>
         </div>
       </div>
       <div class="jh-picks" aria-label="Top 5 do Super Painel"></div>`;
@@ -68,7 +68,20 @@
       const verdict = demo ? 'Simulação' : !symbol ? 'Selecione uma moeda no ranking' :
         fresh && !remote && scanned.some(row => row.symbol === symbol) ? 'Cloud · sem análise neste período' :
         root.EncryptosEngineControl.workerVerdict(remote ? {...radar, scannedQueue:[remote]} : fresh ? radar : null, symbol);
-      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch]);
+      const evidence = remote?.phaseEvidence;
+      const shadow = remote?.phaseShadow;
+      const ledger = radar?.paperLedger;
+      const ledgerAge = Date.now() - Number(ledger?.publishedAt);
+      const protectedPosition = fresh && ledger?.ready && ledger?.migrationsReady &&
+        ledgerAge >= 0 && ledgerAge <= 120000 && Array.isArray(ledger.summary?.open) &&
+        ledger.summary.open.find(p=>p.symbol===symbol && p.side===remote?.side && p.breakEvenProtected===true);
+      const phaseText = evidence ? [
+        'Fase fechada ' + evidence.side + ': ' + (evidence.status==='UNAVAILABLE'?'sem janela confiável':evidence.phase),
+        evidence.status==='PARTIAL' ? 'dados parciais' : '',
+        shadow ? 'teste ' + (shadow.result==='PASS'?'passaria':'aguardaria') + ' · sem alterar o veto' : ''
+      ].filter(Boolean).join(' · ') : '';
+      const protection = protectedPosition ? 'Ledger Paper · stop 0x0 registrado' : '';
+      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch,phaseText,protection]);
       if (previous === signature) return;
       previous = signature;
       find('h2').textContent = symbol ? symbol.replace(/USDT$/, '') + ' / ' + tf : 'Radar';
@@ -85,6 +98,7 @@
       find('.jh-local').textContent = local ? [local.status,local.reason].filter(Boolean).join(' · ') : '';
       find('.jh-cloud').textContent = verdict;
       find('.jh-cloud').classList.toggle('veto',remote?.verdict === 'VETOED');
+      find('.jh-phase').textContent = [phaseText,protection].filter(Boolean).join(' · ');
       const watch = remote?.liquidityWatch;
       find('.jh-watch').textContent = watch
         ? 'Estudo LONG · ' + watch.tf + ' · ' + flowLabel(watch) + (watch.swept && watch.state!=='WATCH_SWEEP' ? ' · varredura' : '') +

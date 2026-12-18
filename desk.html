@@ -28,7 +28,7 @@
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
-<script src="./js/strategy/phases-f1-f6.js?v=1.0.0"></script>
+<script src="./js/strategy/phases-f1-f6.js?v=1.1.0"></script>
 <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
 <script src="./js/ui/forca-btc-lenses.js?v=5.4"></script>
 <script src="./js/ui/desk-ranking.js?v=5.8"></script>
@@ -510,7 +510,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/desk-layout.css?v=4">
 <link rel="stylesheet" href="./css/desk-hud.css?v=2">
 <script src="./js/ui/super-snapshot.js?v=1"></script>
-<script src="./js/ui/desk-hud.js?v=4"></script>
+<script src="./js/ui/desk-hud.js?v=5"></script>
 </head>
 <body class="mode-cockpit eq-premium">
 <div id="topToast" class="top-toast mono">
@@ -1130,9 +1130,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         var r=await fetch(urls[i].u,{signal:AbortSignal.timeout(6000)}); if(!r.ok)continue;
         var a=await r.json();
         if(Array.isArray(a)&&a.length>=24){
-          var mu=urls[i].m, rows=sortAsc(a.map(function(k){
+          var mu=urls[i].m, isUsdM=i===0, seenAt=Date.now(), rows=sortAsc(a.map(function(k){
             var o=+k[1]*mu,h=+k[2]*mu,lw=+k[3]*mu,c=+k[4]*mu,v=(+k[5]||0)/mu,qv=+k[7]||(v*c),trd=+k[8]||0,tb=(+k[9]||0)/mu,tbq=+k[10]||(tb*c);
-            return{time:Math.floor(+k[0]/1000),open:o,high:h,low:lw,close:c,volume:qv>0?qv:v*c,rawVolCoin:v,trades:trd,quoteVolume:qv,takerBuyVol:qv>0?tbq:tb*c};
+            return{time:Math.floor(+k[0]/1000),open:o,high:h,low:lw,close:c,volume:qv>0?qv:v*c,rawVolCoin:v,trades:trd,quoteVolume:qv,takerBuyVol:qv>0?tbq:tb*c,
+              observedBuyQuote:isUsdM?window.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k,seenAt)??null:null,
+              observedTrades:isUsdM?window.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k,seenAt)??null:null};
           }));
           if(rows.length>=24){S.kCache.set(key,{ts:Date.now(),rows:rows});return rows;}
         }
@@ -1232,7 +1234,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       }catch(_){}
     }
     S.phaseRes = phRes;
-    var hPhase = phRes?.highestPhase || 'F2';
+    var hPhase = window.EncryptosPhasesF1F6?.normalizePhase?.(phRes?.highestPhase) || 'F0';
     var trdMedR = phRes?.metrics?.tradesMedianRatio || 1.1;
     var volMedR = phRes?.metrics?.volMedianRatio || 1.1;
     var tak5m = phRes?.metrics?.takerBuyRatio || pk.takerRatio;

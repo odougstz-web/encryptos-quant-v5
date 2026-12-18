@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.3';
+const VERSION = '5.4.4';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1102,6 +1102,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
       observedBuyQuote: perp ? LiquidityWatch.observedPerpBar(k, receivedAt)?.observedBuyQuote ?? null : null,
+      observedTrades: perp ? CACHED_SANDBOX?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, receivedAt) ?? null : null,
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
       takerBuyVol: qv > 0 ? (tbQuote > 0 ? tbQuote : estimateBarBuyVol(o, h, l, c, qv)) : (tbCoin > 0 ? tbCoin * c : estimateBarBuyVol(o, h, l, c, vCoin * c))
     };
@@ -2349,7 +2350,20 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const watch = side === 'LONG'
     ? observePerpFlow(sym, availableFlowSeries, asOfSec, cfg.minTakerRatio, extras.perpFlowBudget)
     : null;
+  // Evidence and counterfactual are published only after the operational veto
+  // has been decided. Neither can approve or reject the running strategy.
+  let phaseEvidence = null, phaseShadow = null;
+  try {
+    phaseEvidence = phaseModule?.evaluateClosedPhaseEvidence?.({
+      side, asOfSec, series: { ...macroByTf, [tf]: candlesTf }
+    }) || null;
+    phaseShadow = phaseModule?.compareSetupPhase?.({
+      evidence: phaseEvidence, strategy: route.strategyKey, routeApproved: effectiveTriggerApproved,
+      reloadConfirmed: route.reloadConfirmed, flowApproved: deskTakerGate.approved, legacyApproved: phaseGate.approved
+    }) || null;
+  } catch (error) { log('PHASE-SHADOW-WARN', String(error?.message || error)); }
   const radarEntry = {
+    phaseEvidence, phaseShadow,
     liquidityWatch: watch && {
       ...watch,
       oiTrend5m:oi5Raw, lsr5m:lsrAvailable ? lsrRaw : null,
@@ -3900,6 +3914,9 @@ async function runCloudAlertCycle() {
       distEma29Pct: candidate.distEma29Pct ?? null,
       routeApproved: candidate.audit?.routeApproved ?? null,
       routeVeto: candidate.audit?.routeVeto ?? null,
+      phaseObserved: candidate.phaseEvidence?.phase ?? null,
+      phaseClose5mSec: candidate.phaseEvidence?.close5mSec ?? null,
+      phaseShadow: candidate.phaseShadow || null,
       trapApproved: candidate.audit?.trapApproved ?? null,
       trapType: candidate.trapType ?? null,
       trapVetoReason: candidate.audit?.trapVetoReason ?? null,

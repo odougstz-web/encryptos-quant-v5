@@ -636,3 +636,13 @@ test('ledger database identity is stable per Firebase URL and path without expos
   assert.notEqual(a.getDatabaseKey(), otherDatabase.getDatabaseKey());
   assert.equal(a.getDatabaseKey().includes('secret-A'), false);
 });
+
+test('Ledger summary confirms Paper break-even only with a committed fee-adjusted stop and lock', () => {
+  const state = { revision:1, account:{equityUsd:1000,initialEquityUsd:1000}, positions:{
+    a:{symbol:'TESTUSDT', side:'LONG', status:'OPEN', entry:100,stop:100, snapshot:{beLocked:true}},
+    b:{symbol:'OTHERUSDT', side:'LONG', status:'OPEN',entry:100,stop:101, snapshot:{beLocked:false}},
+    c:{symbol:'YESUSDT', side:'LONG', status:'OPEN',entry:100,stop:100.16,snapshot:{beLocked:true}},
+    d:{symbol:'SHORTUSDT', side:'SHORT',status:'OPEN',entry:100,stop:99.84,snapshot:{beLocked:true}}
+  }};
+  assert.deepEqual(ledgerApi.accountSummary(state).open.map(p=>p.breakEvenProtected),[false,false,true,true]);
+});

@@ -503,19 +503,14 @@
         hftAlive
       );
 
-      let phaseCode = 'F1';
-      if (isTailWindow && root.EncryptosPhasesF1F6?.evaluateCoinPhases && coinEas) {
-        try {
-          const ph = root.EncryptosPhasesF1F6.evaluateCoinPhases({
-            symbol: sym, coinEas, candles5m: candles, candles15m: candles, candles1h: candles, candles4h: candles
-          });
-          if (ph?.highestPhase) phaseCode = ph.highestPhase;
-        } catch (_) {}
-      } else {
-        if ((f.rangeReleaseUp || ltbBroken || f.wyckoffSpringBull) && eb5 > 1.2 && rsiVal <= 72) phaseCode = 'F4';
-        else if ((eb5 > 0 || eb1h > 0) && (hasSolidCause || f.htfTrendBull)) phaseCode = 'F3';
-        else if (hasSolidCause) phaseCode = 'F2';
-      }
+      const phaseStep = {'1m':60,'3m':180,'5m':300,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'1d':86400}[String(tf).toLowerCase()];
+      const barSec = bar.time > 1e11 ? Math.floor(bar.time/1000) : Number(bar.time);
+      const phaseEvidence = phaseStep && Number.isFinite(barSec)
+        ? root.EncryptosPhasesF1F6?.evaluateClosedPhaseEvidence?.({
+            side, asOfSec:Math.min(Math.floor(Date.now()/1000),barSec+phaseStep),
+            series:{[String(tf).toLowerCase()]:candles.slice(0,idx+1)}
+          }) : null;
+      const phaseCode = phaseEvidence?.phase || 'F0';
 
       // Base Dinâmica em ATR & Anti-Esticada
       const win6Low = Math.min(...candles.slice(Math.max(0, idx - 5), idx + 1).map((x) => x.low));
@@ -625,7 +620,8 @@
 
       const phaseRank = { F0: 0, F1: 1, F2: 2, F3: 3, F4: 4, F5: 4, F6: 4 };
       const reqPhaseRank = cfg.minPhase === 'F4' ? 4 : cfg.minPhase === 'F3' ? 3 : cfg.minPhase === 'F2' ? 2 : 0;
-      const effPhaseRank = Math.max(phaseRank[phaseCode] || 0, (triadPowerAlive && wyckoffTrigger) ? 3 : 0);
+      const effPhaseRank = phaseRank[phaseCode] || 0;
+      const phasePending = reqPhaseRank > 0 && (!phaseEvidence || phaseEvidence.status !== 'CLOSED') && effPhaseRank < reqPhaseRank;
 
       const btcOk = side === 'LONG' ? f.btcRegimeOkBull !== false : f.btcRegimeOkBear !== false;
       const lsrLongTrap = side === 'LONG' && lsrVal >= 1.95 && lsrTrend > 0.25;
@@ -647,8 +643,9 @@
         {
           id: 'A2',
           name: 'Base MTF & Fase',
-          vote: (side !== 'LONG' || reqPhaseRank === 0 || effPhaseRank >= reqPhaseRank) ? (hasSolidCause ? 'OK' : 'WAIT') : 'VETO',
-          observed: `${accumLabel} · Fase ${phaseCode}`,
+          vote: phasePending ? 'WAIT' :
+            (reqPhaseRank === 0 || effPhaseRank >= reqPhaseRank) ? (hasSolidCause ? 'OK' : 'WAIT') : 'VETO',
+          observed: `${accumLabel} · ${phaseCode}${phaseEvidence?.status === 'PARTIAL' ? ' · TFs ausentes' : !phaseEvidence || phaseEvidence.status === 'UNAVAILABLE' ? ' · fase não aferida' : ' · velas fechadas'}`,
           required: `Fase mínima ${cfg.minPhase} + Causa R3–R5`
         },
         {
@@ -769,7 +766,7 @@
         side,
         approvedOnCandle,
         engineName,
-        phaseCode,
+        phaseCode, phaseEvidence, phasePending,
         accumLabel,
         alphaInfo,
         finalScore,
@@ -1040,7 +1037,7 @@
                 </div>
               </div>
               <span class="px-2 py-1 rounded-lg text-[10px] font-extrabold shrink-0 ${audit.approvedOnCandle ? 'badge-great' : 'badge-bad'}">
-                ${audit.approvedOnCandle ? `✅ LOCAL · ENTRARIA (${audit.side})` : `⛔ LOCAL · VETADA (${audit.vetoAgents.length})`}
+                ${audit.approvedOnCandle ? ` ${audit.phasePending ? '⏳ LOCAL · FASE PENDENTE' : '✅ LOCAL · ENTRARIA (' + audit.side + ')'}` : `⛔ LOCAL · VETADA (${audit.vetoAgents.length})`}
               </span>
             </div>
 
@@ -1082,7 +1079,7 @@
               </div>
             ` : `
               <div class="bg-terminal-900/95 border border-[#00ff88]/40 rounded-xl p-2.5 space-y-1 text-[10px]">
-                <div class="font-extrabold sem-great">🚀 FILTROS DA ANÁLISE LOCAL APROVADOS</div>
+                <div class="font-extrabold sem-great">${audit.phasePending ? '⏳ SEM VETO LOCAL · FASE NÃO CONFIRMADA' : '🚀 SEM VETO NA ANÁLISE LOCAL'}</div>
                 <div class="text-[#d4d4d8]">${esc(audit.engineName)} · ${esc(audit.accumLabel)} · Score <strong>${audit.finalScore}/100</strong> · ML <strong>${audit.mlProb}%</strong></div>
                 <div class="text-[#8a8a95]">Stop $${(0, __eqDeps.fmtPrice)(audit.plan.stop)} (-${audit.plan.stopDistPct}%) · 0x0 $${(0, __eqDeps.fmtPrice)(audit.plan.liq1)} · Surf $${(0, __eqDeps.fmtPrice)(audit.plan.target)}</div>
               </div>
