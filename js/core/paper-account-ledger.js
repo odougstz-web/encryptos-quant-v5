@@ -690,7 +690,31 @@
           return { write: false, value: { ok: false, reason: 'Snapshot diverge da identidade canônica.' } };
         }
         const timestamp = now();
-        Object.assign(existing, {
+        const incomingSnapshot = incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : {};
+      const partialNet = Array.isArray(incomingSnapshot.partials)
+        ? incomingSnapshot.partials.reduce((sum, part) => sum + (nullableFinite(part && (part.netUsd ?? part.realizedUsd)) || 0), 0)
+        : null;
+      const snapshotRealized = nullableFinite(incomingSnapshot.realizedUsd ?? incomingSnapshot.realizedPnlUsd);
+      const roeRealizedUsd = nullableFinite(incomingSnapshot.realizedRoePct) !== null
+        ? (Number(incomingSnapshot.realizedRoePct) / 100) * finite(incomingSnapshot.sizingSnapshot?.plannedMarginUsd ?? incomingSnapshot.marginUsd, 0)
+        : null;
+      const nextRealizedNet = snapshotRealized !== null ? snapshotRealized : (partialNet !== null ? partialNet : roeRealizedUsd);
+      const priorRealizedNet = finite(existing.realizedNetUsd, 0);
+      const realizedDelta = nextRealizedNet !== null ? nextRealizedNet - priorRealizedNet : 0;
+      if (Math.abs(realizedDelta) > 1e-8) {
+        if (state.account && finite(state.account.equityUsd, 0) > 0) {
+          state.account.equityUsd = Number((finite(state.account.equityUsd, 0) + realizedDelta).toFixed(8));
+          state.account.realizedNetUsd = Number((finite(state.account.realizedNetUsd, 0) + realizedDelta).toFixed(8));
+          state.account.updatedAt = timestamp;
+        }
+        const todayKey = new Date(timestamp).toISOString().slice(0, 10);
+        if (!state.daily || state.daily.date !== todayKey) {
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+        }
+        state.daily.netUsd = Number((finite(state.daily.netUsd, 0) + realizedDelta).toFixed(8));
+        if (nextRealizedNet !== null) existing.realizedNetUsd = nextRealizedNet;
+      }
+      Object.assign(existing, {
           entry: incoming.entry ?? existing.entry,
           stop: incoming.stop ?? existing.stop,
           qty: incoming.qty ?? existing.qty,
@@ -723,7 +747,9 @@
         existing.closedAt = timestamp;
         existing.updatedAt = timestamp;
         existing.closeRecord = clone(closeRecord);
-        const realizedNetUsd = nullableFinite(closeRecord.netUsd ?? closeRecord.realizedNetUsd ?? closeRecord.pnlUsd);
+        const totalRealizedNetUsd = nullableFinite(closeRecord.netUsd ?? closeRecord.realizedNetUsd ?? closeRecord.pnlUsd);
+        const priorRealizedNetUsd = finite(existing.realizedNetUsd, 0);
+        const realizedNetUsd = totalRealizedNetUsd === null ? null : totalRealizedNetUsd - priorRealizedNetUsd;
         if (realizedNetUsd !== null && state.account && finite(state.account.equityUsd, 0) > 0) {
           state.account.equityUsd = Number((finite(state.account.equityUsd, 0) + realizedNetUsd).toFixed(8));
           state.account.realizedNetUsd = Number((finite(state.account.realizedNetUsd, 0) + realizedNetUsd).toFixed(8));
@@ -733,14 +759,14 @@
         if (!state.daily || state.daily.date !== todayKey) {
           state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
         }
-        const netUsd = nullableFinite(closeRecord.netUsd ?? closeRecord.realizedNetUsd ?? closeRecord.pnlUsd);
+        const netUsd = realizedNetUsd;
         if (netUsd !== null) {
-          state.daily.netUsd = finite(state.daily.netUsd, 0) + netUsd;
+          state.daily.netUsd = Number((finite(state.daily.netUsd, 0) + netUsd).toFixed(8));
           if (netUsd < -0.005) {
             state.daily.consecutiveLosses = Math.max(0, Math.floor(finite(state.daily.consecutiveLosses, 0))) + 1;
             const dailyPolicy = state.reservations[existing.reservationId]?.dailyPolicy || {};
-            const maxLosses = Math.max(0, Math.floor(finite(dailyPolicy.maxConsecutiveLosses, 0)));
-            const pauseMinutes = Math.max(0, finite(dailyPolicy.pauseMinutes, 60));
+            const maxLosses = Math.max(1, Math.floor(finite(dailyPolicy.maxConsecutiveLosses, 2)));
+            const pauseMinutes = Math.max(1, finite(dailyPolicy.pauseMinutes, 60));
             if (maxLosses > 0 && state.daily.consecutiveLosses >= maxLosses && pauseMinutes > 0) {
               state.daily.pauseUntilTs = timestamp + pauseMinutes * 60000;
             }
@@ -774,6 +800,21 @@
         existing.updatedAt = now();
         pushEvent(state, 'CLOSING', { positionId: id, attemptId: existing.closeAttemptId }, existing.updatedAt);
         return { value: { ok: true, status: 'CLOSING' } };
+      });
+    }
+
+    async function resetDailyCounters() {
+      return transact((state) => {
+        const timestamp = now();
+        state.daily = {
+          date: new Date(timestamp).toISOString().slice(0, 10),
+          tradesOpened: 0,
+          netUsd: 0,
+          consecutiveLosses: 0,
+          pauseUntilTs: 0
+        };
+        pushEvent(state, 'DAILY_COUNTERS_RESET', {}, timestamp);
+        return { value: { ok: true, daily: clone(state.daily) } };
       });
     }
 
@@ -820,6 +861,7 @@
       read,
       getCachedState: () => cachedState ? clone(cachedState) : null,
       initializeAccount,
+      resetDailyCounters,
       bootstrapLegacyBook,
       importLegacyOpenPositions,
       reserveOpen,
