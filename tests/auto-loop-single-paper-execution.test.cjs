@@ -4,19 +4,27 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const root = path.resolve(__dirname, '..');
-const scanner = fs.readFileSync(path.join(root, 'js/strategy/auto-scanner-loop.js'), 'utf8');
-const view = fs.readFileSync(path.join(root, 'js/ui/auto-loop-view.js'), 'utf8');
-const paperBot = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('Auto-Loop emits one canonical Paper execution event and no parallel UI position', () => {
-  assert.match(scanner, /if \(this\.cfg\.autoOpenPaperBot && typeof window !== 'undefined'\)\s*\{\s*window\.dispatchEvent\(new CustomEvent\('eq2:auto-signal'/);
-  assert.doesNotMatch(scanner, /bridge\.dispatchToPaperBot\s*\(/);
-  assert.doesNotMatch(view, /dispatchToPaperBot\s*:\s*\(/);
-  assert.doesNotMatch(view, /viaLabel:\s*`Auto-Loop/);
-  assert.match(paperBot, /addEventListener\('eq2:auto-signal'/);
+test('Cloud Worker is the sole automatic Paper executor; browser Auto-Loop is analysis-only', () => {
+  const scanner = read('js/strategy/auto-scanner-loop.js');
+  const paperBot = read('js/core/paperbot-telegram-live.js');
+  const worker = read('cloud-worker/telegram-top3-notifier.js');
+
+  assert.match(worker, /pickAutoLoopCandidates\(stdCoins, adaptiveProfiles, cfg, tgState\.radarAutoLoopLastTriggered, tgState\.fourPillarPrevSummary\)/);
+  assert.match(worker, /radarAutoLoopOnly: sources\.includes\('RADAR_AUTO_LOOP'\)/);
+  assert.match(worker, /UnifiedPaperEngine\.reserveOpen\(getPaperLedger\(\),/);
+  assert.match(worker, /async function checkOpenVirtualSignals/);
+  assert.match(scanner, /Browser Auto-Loop is analysis\/visualization only/);
+  assert.doesNotMatch(scanner, /dispatchEvent\(new CustomEvent\('eq2:auto-signal'/);
+  assert.doesNotMatch(paperBot, /addEventListener\('eq2:auto-signal'/);
 });
 
-test('Auto-Loop can still publish analysis signals when automatic execution is disabled', () => {
-  const eventBlock = scanner.match(/if \(this\.cfg\.autoOpenPaperBot && typeof window !== 'undefined'\)[\s\S]{0,220}/);
-  assert.ok(eventBlock, 'canonical execution dispatch must remain explicitly controlled by autoOpenPaperBot');
+test('Cloud Worker preserves Radar learned profiles, quarantine and A+ qualification', () => {
+  const worker = read('cloud-worker/telegram-top3-notifier.js');
+  assert.match(worker, /getAdaptiveProfilesCached\(\)/);
+  assert.match(worker, /rawAdaptiveProfile\?\.status === 'QUARANTINE'/);
+  assert.match(worker, /adaptiveRadarQualified/);
+  assert.match(worker, /radar_adaptive_a_plus_veto/);
+  assert.match(worker, /profileTimeframe = cfg\.useLearnedProfiles !== false \? \(learnedProfile\?\.bestTf \|\| null\) : null/);
 });
