@@ -2590,6 +2590,10 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState)
     const history = Array.isArray(tgState.history) ? tgState.history : [];
     const alreadyRecorded = history.find((record) => String(record.id) === String(positionId));
     const record = alreadyRecorded || recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
+    if (ledger && typeof ledger.attachCloseHistory === 'function') {
+      try { await ledger.attachCloseHistory(positionId, record); }
+      catch (historyError) { log('PAPER-LEDGER-HISTORY-WARN', `${sym}: ${historyError?.message || historyError}`); }
+    }
     w.closeSyncPending = false;
     if (tgState.watching?.[sym] === w) delete tgState.watching[sym];
     return { ok: true, idempotent: Boolean(alreadyRecorded || result.idempotent), record };
@@ -3234,6 +3238,15 @@ async function runCloudAlertCycle() {
       'CLOUD_FIRST_BOOT');
 
     canonicalPaperState = await ledger.read();
+    tgState.history = Object.values(canonicalPaperState.positions || {}).filter((position) =>
+      String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
+      String(position.status || '').toUpperCase() === 'CLOSED' &&
+      position.closeRecord && typeof position.closeRecord === 'object'
+    ).map((position) => {
+      const record = position.closeRecord.history ||
+        (position.closeRecord.id ? position.closeRecord : null);
+      return record ? Object.assign({}, record, { id: position.id, source: 'PAPER_CLOUD' }) : null;
+    }).filter(Boolean).sort((a, b) => Number(b.closedAt || b.closedSec || 0) - Number(a.closedAt || a.closedSec || 0)).slice(0, 200);
     paperLedgerReady = true;
     paperMigrationsReady = Boolean(
       canonicalPaperState.migrations?.browser_v1 &&
@@ -3307,7 +3320,7 @@ async function runCloudAlertCycle() {
       log('PAPER-LEDGER-CLOSE-ORPHAN', `${positionId}: snapshot de fechamento incompleto; sem reconstrução automática.`);
       continue;
     }
-    recordClosedAndLearn(
+    const recoveredRecord = recordClosedAndLearn(
       symbol,
       Object.assign({}, recoveredSnapshot, { id: positionId, symbol, source: 'PAPER_CLOUD' }),
       exit,
@@ -3315,6 +3328,10 @@ async function runCloudAlertCycle() {
       cfg,
       tgState
     );
+    if (typeof getPaperLedger().attachCloseHistory === 'function') {
+      try { await getPaperLedger().attachCloseHistory(positionId, recoveredRecord); }
+      catch (historyError) { log('PAPER-LEDGER-HISTORY-WARN', `${symbol}: ${historyError?.message || historyError}`); }
+    }
     recoveryStateDirty = true;
     recoveryLogDirty = true;
     log('PAPER-LEDGER-CLOSE-RECOVERY', `${symbol}: histórico/ML recuperados para ${positionId} após reinício.`);
@@ -3789,6 +3806,9 @@ async function runCloudAlertCycle() {
     delete stateToSave.decisionLog;
     delete stateToSave.pendingSave;
     delete stateToSave.watching;
+    delete stateToSave.history;
+    delete stateToSave.realizedPaperUsd;
+    delete stateToSave.paperDay;
     tgState.pendingSave = true;
     await fbReq('telegram_cloud_state', 'PUT', Object.assign(stateToSave, {
       unifiedPaper: true,
