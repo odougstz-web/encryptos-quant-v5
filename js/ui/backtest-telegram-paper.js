@@ -2579,6 +2579,17 @@
       };
     },
     getPaperLedger: getPaperLedger,
+    getPaperLedgerConfigStatus: function () {
+      const ledger = getPaperLedger();
+      const localDatabaseKey = ledger && typeof ledger.getDatabaseKey === 'function' ? ledger.getDatabaseKey() : null;
+      const workerDatabaseKey = String(STATE.cloudState && STATE.cloudState.paperLedgerDatabaseKey || '');
+      return {
+        localDatabaseKey,
+        workerDatabaseKey: workerDatabaseKey || null,
+        verified: Boolean(localDatabaseKey && workerDatabaseKey && localDatabaseKey === workerDatabaseKey),
+        mismatch: Boolean(localDatabaseKey && workerDatabaseKey && localDatabaseKey !== workerDatabaseKey)
+      };
+    },
     reconcilePaperLedger: reconcilePaperLedger,
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
