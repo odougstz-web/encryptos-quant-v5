@@ -1906,6 +1906,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       delete writeCfg.paused;
       delete writeCfg.enabled;
       delete writeCfg.botActive;
+      delete writeCfg.operational;
+      delete writeCfg.manualCommand;
       var write=await fbPatchChecked('telegram_cloud_config',writeCfg);
       if(!write.ok){
         S.cfg=oldCfg;
@@ -2085,7 +2087,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       setConfigSyncCard(key,'RECIBO ANTIGO','Revisão correta; última confirmação '+configSyncAge(ack.updatedAt),'warn');
       return;
     }
-    if(ack.status==='CONFIG_RECEIVED_OPERATIONAL_UNKNOWN' ||
+    if(ack.operationalStateKnown===false || ack.status==='CONFIG_RECEIVED_OPERATIONAL_UNKNOWN' ||
        ack.status==='CONFIG_APPLIED_OPERATIONAL_UNCONFIRMED' ||
        ack.operationalConfirmed===false && key==='paperBot'){
       setConfigSyncCard(key,'ESTADO OPERACIONAL INCERTO',
@@ -2198,7 +2200,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         $id('fbVerifyLine').style.color='#fbbf24';
         return false;
       }
-      var currentPaused=typeof remote.data.paused==='boolean'?remote.data.paused:(typeof remote.data.enabled==='boolean'?!remote.data.enabled:(typeof remote.data.botActive==='boolean'?!remote.data.botActive:null));
+      var state=remote.data.operational && typeof remote.data.operational==='object' ? remote.data.operational : remote.data;
+      var currentPaused=typeof state.paused==='boolean'?state.paused:(typeof state.enabled==='boolean'?!state.enabled:(typeof state.botActive==='boolean'?!state.botActive:null));
       if(currentPaused===null){
         // Existing Firebase configs may predate the shared switch. Treat unknown as safely paused;
         // this explicit Desk click initializes the remote flags to an active state.
