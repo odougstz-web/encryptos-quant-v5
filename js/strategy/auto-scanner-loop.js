@@ -516,16 +516,11 @@
             'ok'
           );
 
-          if (typeof window !== 'undefined') {
+          // Single execution path: the Paper Bot listener is the only component allowed
+          // to reserve/commit this signal in the canonical ledger. Never create a parallel
+          // UI-only position through bridge.dispatchToPaperBot().
+          if (this.cfg.autoOpenPaperBot && typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('eq2:auto-signal', { detail: hit }));
-          }
-
-          if (this.cfg.autoOpenPaperBot && typeof bridge?.dispatchToPaperBot === 'function') {
-            const dispatched = bridge.dispatchToPaperBot(hit);
-            if (dispatched === false) {
-              this.lastSkippedGuard += 1;
-              this._pushAudit(`🛡️ Guardião vetou abertura automática de ${sym}`, 'warn');
-            }
           }
         }
 
