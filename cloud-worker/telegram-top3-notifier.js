@@ -3290,9 +3290,6 @@ async function runCloudAlertCycle() {
       String(row.symbol || '').toUpperCase() === sym &&
       (!row.side || String(row.side).toUpperCase() === String(discoverySide).toUpperCase())
     ) || null;
-    const sharedRouteApproved = typeof candidate.audit?.routeApproved === 'boolean'
-      ? candidate.audit.routeApproved
-      : (typeof candidate.audit?.approved === 'boolean' ? candidate.audit.approved : Boolean(res.signal));
     const shadowInput = {
       comparisonId: signalId,
       symbol: sym,
@@ -3309,11 +3306,11 @@ async function runCloudAlertCycle() {
         reason: res.veto || candidate.vetoReason
       },
       canonicalPaper: {
-        verdict: sharedRouteApproved ? 'PENDING_RESERVATION' : 'VETOED',
+        verdict: res.signal ? 'PENDING_RESERVATION' : 'VETOED',
         strategyKey: candidate.strategyKey,
         side: candidate.side || discoverySide,
         score: candidate.score,
-        reason: candidate.audit?.routeVeto || res.veto || ''
+        reason: res.veto || candidate.vetoReason || candidate.audit?.routeVeto || ''
       }
     };
     if (res.radarEntry) {
