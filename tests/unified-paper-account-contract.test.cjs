@@ -660,6 +660,13 @@ test('Cloud, Radar and Terminal share one canonical position book without a brow
   assert.ok(account.includes('if (canonicalLedgerReady) {'), 'migrated closed history is sourced only from canonical CLOSED positions');
   assert.ok(panel.includes("bootstrapLegacyBook('browser_v1'"), 'browser legacy records are migrated once');
   assert.ok(panel.includes("bootstrapLegacyBook('cloud_v1'"), 'Cloud legacy records are migrated once');
+  assert.ok(panel.indexOf("bootstrapLegacyBook('cloud_v1'") < panel.indexOf('ledger.initializeAccount('),
+    'all legacy books are imported before the canonical account balance is seeded');
+  assert.ok(paper.includes("Number(canonicalBeforeReserve.account?.equityUsd) > 0"),
+    'Radar blocks entries until the one canonical equity exists');
+  assert.ok(read('js/ui/trade-panel.js').includes("Number(canonicalState.account?.equityUsd) > 0"),
+    'Terminal blocks entries until the one canonical equity exists');
+  assert.ok(panel.includes("bootstrapLegacyBook('cloud_v1'"), 'Cloud legacy records are migrated once');
   assert.ok(panel.includes('ledger.getCachedState'), 'Cloud UI reads canonical cached positions');
   assert.ok(panel.includes('radar.getState()'), 'reconciliation compares the actual Radar execution cache');
   assert.ok(panel.includes('root.__EQ_TERMINAL_STATE__'), 'reconciliation compares the actual Terminal execution cache');
