@@ -44,7 +44,12 @@ function getPaperLedger() {
 }
 
 function cloudPaperPositionId(symbol, position) {
-  return String(position?.id || ('TG_' + symbol + '_' + (Number(position?.openedSec) || 0)));
+  if (position?.id) return String(position.id);
+  const openedAt = Number(position?.openedAt);
+  const openedSec = Number(position?.openedSec) || (Number.isFinite(openedAt) && openedAt > 0 ? Math.floor(openedAt / 1000) : 0);
+  if (openedSec > 0) return 'TG_' + symbol + '_' + openedSec;
+  const legacyKey = String(position?.signalId || [symbol, position?.side, position?.entry, position?.stop].join(':'));
+  return 'TG_LEGACY_' + PaperAccountLedger.stableHash(legacyKey);
 }
 const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 let TELEGRAM_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
@@ -2441,7 +2446,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
   const res = calcCombinedRoe(w, exitPx, cfg);
   const nowSec = Math.floor(Date.now() / 1000);
   const rec = {
-    id: String(w.id || `TG_${sym}_${w.openedSec || nowSec}`),
+    id: String(w.id || cloudPaperPositionId(sym, w)),
     symbol: sym,
     side: w.side,
     strategyKey: w.strategyKey || 'E1',
@@ -3417,7 +3422,7 @@ async function runCloudAlertCycle() {
           capBlockReason = reserveResult.reason || 'reserva_paper_recusada';
         } else if (reserveResult.status === 'CLOSED') {
           capBlockReason = 'sinal_idempotente_ja_encerrado';
-        } else if (reserveResult.status === 'OPEN') {
+        } else if (reserveResult.status === 'OPEN' || reserveResult.status === 'CLOSING') {
           const recovered = reserveResult.position?.snapshot;
           if (recovered && !tgState.watching[sym]) tgState.watching[sym] = recovered;
           updateSignalCandidate(tgState, signalId, { verdict: 'RECOVERED', reason: 'posição_recuperada_do_ledger' });
