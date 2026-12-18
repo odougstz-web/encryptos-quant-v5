@@ -153,9 +153,9 @@
       };
     };
     const decisions = [
-      normalizeDecision('PAPER_LEGACY', input.paperLegacy),
-      normalizeDecision('CURRENT_ENGINE', input.currentEngine),
-      normalizeDecision('CANONICAL_PAPER', input.canonicalPaper)
+      normalizeDecision('SUPER_PANEL_REFERENCE', input.superPanelReference),
+      normalizeDecision('CURRENT_CLOUD_AUDIT', input.currentCloudAudit),
+      normalizeDecision('CANONICAL_EXECUTION_GATE', input.canonicalExecutionGate)
     ];
     const evaluated = decisions.filter((item) => item.verdict !== 'NOT_EVALUATED');
     const dimensions = ['verdict', 'strategyKey', 'side'];
