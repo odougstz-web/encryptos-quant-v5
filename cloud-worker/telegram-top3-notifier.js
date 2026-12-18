@@ -18,6 +18,7 @@ const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
+const FourPillarRadar = require('../js/strategy/four-pillar-radar.js');
 
 const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
@@ -136,6 +137,8 @@ const ENV_DEFAULTS = {
   useLearnedProfiles: String(process.env.TG_USE_LEARNED_PROFILES || 'true').toLowerCase() !== 'false',
   skipQuarantinedCoins: String(process.env.TG_SKIP_QUARANTINED || 'true').toLowerCase() !== 'false',
   radarAdaptiveMinScoreAPlus: Math.max(50, Math.min(99, Number(process.env.TG_RADAR_MIN_SCORE_APLUS || 74))),
+  radarAutoLoopMaxCoinsPerCycle: Math.max(1, Math.min(40, Number(process.env.TG_RADAR_MAX_COINS || 18))),
+  radarAutoLoopDedupeWindowMs: Math.max(60000, Number(process.env.TG_RADAR_DEDUPE_MS || 45 * 60 * 1000)),
   allowUnlimitedPaperEntries: false,
   cooldownMin: Math.max(10, Number(process.env.TG_COOLDOWN_MIN || 45)),
   beReentryCooldownMin: Math.max(3, Number(process.env.TG_BE_REENTRY_MIN || 5)),
@@ -3204,6 +3207,7 @@ async function ensureRuntimeStateLoaded() {
     cooldownBySym: (s?.cooldownBySym && typeof s.cooldownBySym === 'object') ? s.cooldownBySym : {},
     secondChanceBySym: (s?.secondChanceBySym && typeof s.secondChanceBySym === 'object') ? s.secondChanceBySym : {},
     lastTradeBySym: (s?.lastTradeBySym && typeof s.lastTradeBySym === 'object') ? s.lastTradeBySym : {},
+    radarAutoLoopLastTriggered: (s?.radarAutoLoopLastTriggered && typeof s.radarAutoLoopLastTriggered === 'object') ? s.radarAutoLoopLastTriggered : {},
     decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
     signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
     realizedPaperUsd: Number(s?.realizedPaperUsd) || 0,
@@ -3250,19 +3254,21 @@ function paperLimit(state, local, cfg) {
   return null;
 }
 
-function mergeOpportunities(cloud, paper, cfg, watching) {
+function mergeOpportunities(cloud, paper, cfg, watching, radarAutoLoop = []) {
   const rows = new Map();
   function add(symbol, side, source) {
-    if (!/^[A-Z0-9]+USDT$/.test(symbol) || watching?.[symbol] || NO_SURF_SYMBOLS.has(symbol)) return;
+    const normalized = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]+USDT$/.test(normalized) || watching?.[normalized] || NO_SURF_SYMBOLS.has(normalized)) return;
     if (cfg.sideMode === 'SHORT_ONLY' && side !== 'SHORT') return;
     if (cfg.sideMode === 'LONG_ONLY' && side !== 'LONG') return;
-    const key = symbol + ':' + side;
-    if (!rows.has(key)) rows.set(key, { symbol, side, sources: [] });
+    const key = normalized + ':' + side;
+    if (!rows.has(key)) rows.set(key, { symbol: normalized, side, sources: [] });
     const { sources } = rows.get(key);
     if (!sources.includes(source)) sources.push(source);
   }
   for (const sym of cloud.symbols) add(sym, cloud.preferredSideBySym[sym], 'CLOUD');
   for (const row of paper) add(row.symbol, 'LONG', 'SUPER_PANEL');
+  for (const row of radarAutoLoop) add(row.symbol, 'LONG', 'RADAR_AUTO_LOOP');
   return [...rows.values()];
 }
 
@@ -3276,6 +3282,74 @@ async function getAdaptiveProfilesCached(force = false) {
   CACHED_ADAPTIVE_PROFILES.ts = Date.now();
   CACHED_ADAPTIVE_PROFILES.profiles = profiles;
   return profiles;
+}
+
+function pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, lastTriggered = {}) {
+  const maxCoins = Math.max(1, Math.min(40, Math.floor(Number(cfg.radarAutoLoopMaxCoinsPerCycle) || 18)));
+  const now = Date.now();
+  const dedupeMs = Math.max(60000, Number(cfg.radarAutoLoopDedupeWindowMs) || 45 * 60 * 1000);
+  const useLearned = cfg.useLearnedProfiles !== false;
+  const skipQuarantine = cfg.skipQuarantinedCoins !== false;
+  const scoredRows = [];
+
+  for (const [rawSymbol, coin] of Object.entries(stdCoins || {})) {
+    const symbol = String(rawSymbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!symbol.endsWith('USDT') || symbol === 'BTCUSDT' || NO_SURF_SYMBOLS.has(symbol)) continue;
+    if (Number(lastTriggered[symbol] || 0) > 0 && now - Number(lastTriggered[symbol]) < dedupeMs) continue;
+    const profile = useLearned ? getAdaptiveProfile(adaptiveProfiles, symbol, cfg) : null;
+    if (skipQuarantine && profile?.status === 'QUARANTINE') continue;
+    const scored = FourPillarRadar.scoreAssetFourPillars(symbol, coin, null, {
+      livePrice: numScalar(coin?.price, 0) || 0,
+      fundingRate: coin?.funding_rate ?? coin?.fundingRate ?? null
+    });
+    if (!scored || scored.isExhausted) continue;
+    const confidenceBonus = profile ? (Number(profile.confidence) || 60) * 0.22 : 0;
+    scoredRows.push({
+      symbol,
+      score: (Number(scored.ignitionLong) || 0) + confidenceBonus,
+      ignitionLong: Number(scored.ignitionLong) || 0,
+      confidence: Number(profile?.confidence) || null
+    });
+  }
+
+  scoredRows.sort((a, b) => b.score - a.score);
+  const out = [];
+  const add = (symbol) => {
+    const sym = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]+USDT$/.test(sym) || sym === 'BTCUSDT' || NO_SURF_SYMBOLS.has(sym) || out.includes(sym)) return;
+    if (Number(lastTriggered[sym] || 0) > 0 && now - Number(lastTriggered[sym]) < dedupeMs) return;
+    const profile = useLearned ? getAdaptiveProfile(adaptiveProfiles, sym, cfg) : null;
+    if (skipQuarantine && profile?.status === 'QUARANTINE') return;
+    out.push(sym);
+  };
+
+  for (const row of scoredRows.slice(0, maxCoins)) {
+    add(row.symbol);
+    if (out.length >= maxCoins) break;
+  }
+
+  // Match AutoLoop: fill remaining slots with learned non-quarantined profiles.
+  if (useLearned && out.length < maxCoins) {
+    const learned = Object.entries(adaptiveProfiles || {})
+      .filter(([, profile]) => profile && profile.status !== 'QUARANTINE')
+      .sort((a, b) => (Number(b[1]?.confidence) || 0) - (Number(a[1]?.confidence) || 0));
+    for (const [symbol] of learned) {
+      if (out.length >= maxCoins) break;
+      add(symbol);
+    }
+  }
+
+  const fallbackPool = ['SOLUSDT', 'SUIUSDT', 'INJUSDT', 'NEARUSDT', 'AVAXUSDT', 'LINKUSDT', 'DOGEUSDT', 'BNBUSDT'];
+  for (const symbol of fallbackPool) {
+    if (out.length >= maxCoins) break;
+    add(symbol);
+  }
+  return out.slice(0, maxCoins).map((symbol) => ({
+    symbol,
+    side: 'LONG',
+    scoreSource: 'FOUR_PILLAR_RADAR',
+    learnedProfile: useLearned ? getAdaptiveProfile(adaptiveProfiles, symbol, cfg) : null
+  }));
 }
 
 function getAdaptiveProfile(profileMap, symbol, cfg) {
@@ -3540,7 +3614,8 @@ async function runCloudAlertCycle() {
   } catch (err) {
     log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
   }
-  const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching);
+  const radarAutoLoopCandidates = pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, tgState.radarAutoLoopLastTriggered);
+  const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching, radarAutoLoopCandidates);
   const candidates = opportunities.map(row => row.symbol);
 
   let logDirty = recoveryLogDirty;
@@ -3584,6 +3659,7 @@ async function runCloudAlertCycle() {
     const learnedProfile = rawAdaptiveProfile && rawAdaptiveProfile.status !== 'QUARANTINE' ? rawAdaptiveProfile : null;
     const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
       learnedProfile,
+      radarAutoLoopOnly: sources.includes('RADAR_AUTO_LOOP') && !sources.includes('CLOUD') && !sources.includes('SUPER_PANEL'),
       liq24x7,
       brain16d,
       btcEas: stdCoins.BTCUSDT || {},
@@ -3851,6 +3927,11 @@ async function runCloudAlertCycle() {
       continue;
     }
     tgState.watching[sym] = ledgerCommit.position?.snapshot || cloudPosition;
+    if (sources.includes('RADAR_AUTO_LOOP')) {
+      tgState.radarAutoLoopLastTriggered = tgState.radarAutoLoopLastTriggered && typeof tgState.radarAutoLoopLastTriggered === 'object'
+        ? tgState.radarAutoLoopLastTriggered : {};
+      tgState.radarAutoLoopLastTriggered[sym] = Date.now();
+    }
     paperDay(tgState).count++;
     shadowInput.canonicalExecutionGate.verdict = 'APPROVED';
     shadowInput.canonicalExecutionGate.reason = 'reserva_atomica_confirmada';
@@ -4084,5 +4165,5 @@ module.exports = {
   evaluateSymbolCooldownGate,
   resolveCloudSizingSnapshot,
   mergeOpportunities, ensureMlModel, trainMlFromClosedTrade, paperLimit,
-  predictStrategySpecialistMlProb, checkPaperPosition
+  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates
 };
