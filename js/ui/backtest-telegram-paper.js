@@ -329,13 +329,57 @@
       if (!Number.isFinite(legacyEquity) || legacyEquity <= 0) {
         throw new Error('Saldo legado Paper não pôde ser confirmado; conta canônica não foi inicializada.');
       }
+
+      // The old Cloud aggregate credited trades only on final close. Canonical
+      // snapshots may already contain realized partials on still-open Cloud rows,
+      // and a close may reach the ledger just before its legacy state/history PUT.
+      // Add only those Cloud realizations that the legacy Cloud history/balance
+      // cannot yet contain; never add them again after the account is initialized.
+      const cloudHistoryIds = new Set(
+        (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
+          .map(function (row) { return String(row && (row.id || row.uid) || ''); }).filter(Boolean)
+      );
+      const todayKey = new Date().toISOString().slice(0, 10);
+      let pendingCloudRealizedUsd = 0;
+      let pendingCloudDailyUsd = 0;
+      Object.values(existingLedgerState.positions || {}).forEach(function (position) {
+        if (String(position && position.source || '').toUpperCase() !== 'PAPER_CLOUD') return;
+        const status = String(position.status || '').toUpperCase();
+        if (status === 'OPEN' || status === 'CLOSING') {
+          const realized = Number(position.realizedNetUsd) || 0;
+          pendingCloudRealizedUsd += realized;
+          const snapshot = position.snapshot || {};
+          (Array.isArray(snapshot.partials) ? snapshot.partials : []).forEach(function (partial) {
+            const at = Number(partial && partial.at) || 0;
+            const net = Number(partial && (partial.netUsd ?? partial.realizedUsd));
+            if (at > 0 && new Date(at).toISOString().slice(0, 10) === todayKey && Number.isFinite(net)) {
+              pendingCloudDailyUsd += net;
+            }
+          });
+        } else if (status === 'CLOSED' && !cloudHistoryIds.has(String(position.id))) {
+          const closeRecord = position.closeRecord && typeof position.closeRecord === 'object'
+            ? position.closeRecord : {};
+          const history = closeRecord.history && typeof closeRecord.history === 'object'
+            ? closeRecord.history : closeRecord;
+          const net = Number(history.netUsd ?? history.realizedNetUsd ?? history.pnlUsd);
+          if (Number.isFinite(net)) {
+            pendingCloudRealizedUsd += net;
+            const closedAt = Number(position.closedAt || history.closedAt || history.closedSec) || 0;
+            const closedAtMs = closedAt > 1000000000000 ? closedAt : closedAt * 1000;
+            if (closedAtMs > 0 && new Date(closedAtMs).toISOString().slice(0, 10) === todayKey) {
+              pendingCloudDailyUsd += net;
+            }
+          }
+        }
+      });
+
       const legacyDaily = legacyAccount.localDay || {};
       await ledger.initializeAccount({
-        equityUsd: legacyEquity,
+        equityUsd: Number((legacyEquity + pendingCloudRealizedUsd).toFixed(8)),
         source: 'LEGACY_ACCOUNT_MIGRATION',
         daily: {
           tradesOpened: legacyAccount.tradesToday ?? legacyDaily.count ?? 0,
-          netUsd: legacyAccount.dailyPnl ?? legacyDaily.netUsd ?? 0,
+          netUsd: Number((Number(legacyAccount.dailyPnl ?? legacyDaily.netUsd ?? 0) + pendingCloudDailyUsd).toFixed(8)),
           consecutiveLosses: legacyAccount.consecutiveLosses ?? 0,
           pauseUntilTs: legacyAccount.pauseUntilTs ?? legacyDaily.pauseUntilTs ?? 0
         }
