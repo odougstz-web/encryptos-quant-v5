@@ -46,9 +46,19 @@
     const notionalUsd = Math.max(0, finite(
       sizing.plannedNotionalUsd ?? p.notionalInitial ?? p.notional, 0
     ));
+    const partials = Array.isArray(p.partials) ? p.partials.slice() : [];
+    const partialNetUsd = partials.reduce((sum, part) => sum + finite(part && (part.netUsd ?? part.realizedUsd), 0), 0);
+    const partialGrossUsd = partials.reduce((sum, part) => sum + finite(part && part.grossUsd, 0), 0);
+    const partialFeesUsd = partials.reduce((sum, part) => sum + finite(part && part.feesUsd, 0), 0);
+    const explicitRealizedUsd = p.realizedUsd ?? p.realizedPnlUsd;
+    const realizedUsd = explicitRealizedUsd !== null && explicitRealizedUsd !== undefined
+      ? finite(explicitRealizedUsd, 0)
+      : (partials.length ? partialNetUsd : finite(p.realizedRoePct, 0) * marginUsd / 100);
+    const explicitGrossUsd = p.realizedGrossUsd;
+    const explicitFeesUsd = p.feesUsd;
     const partialStage = Math.max(0, Math.min(2, Math.floor(finite(
       p.partialStage ?? p.stage ?? (p.hitLiq2 ? 2 : (p.hitLiq1 ? 1 : 0)), 0
-    )));
+    ))));
 
     return Object.assign({}, p, {
       qtyInitial,
@@ -57,11 +67,11 @@
       remainingQty: qtyOpen,
       remainingFraction: remWeight,
       partialStage,
-      partials: Array.isArray(p.partials) ? p.partials.slice() : [],
-      realizedUsd: finite(p.realizedUsd ?? p.realizedPnlUsd, 0),
-      realizedGrossUsd: finite(p.realizedGrossUsd, 0),
-      feesUsd: finite(p.feesUsd, 0),
-      realizedRoePct: finite(p.realizedRoePct, 0),
+      partials,
+      realizedUsd,
+      realizedGrossUsd: explicitGrossUsd !== null && explicitGrossUsd !== undefined ? finite(explicitGrossUsd, 0) : partialGrossUsd,
+      feesUsd: explicitFeesUsd !== null && explicitFeesUsd !== undefined ? finite(explicitFeesUsd, 0) : partialFeesUsd,
+      realizedRoePct: finite(p.realizedRoePct, marginUsd > 0 ? realizedUsd / marginUsd * 100 : 0),
       marginUsd,
       sizingSnapshot: Object.assign({}, sizing, {
         plannedQty: finite(sizing.plannedQty, qtyInitial),
