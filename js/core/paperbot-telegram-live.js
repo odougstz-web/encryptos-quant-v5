@@ -450,10 +450,13 @@
       const phase = String(meta.phase || '').toUpperCase();
       const minPhase = String(cfg.minPhase || 'ANY').toUpperCase();
       if (/^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
-      if (runtime.pauseUntilTs > Date.now()) {
-        return { ok: false, reason: `Pausa disciplinar (${Math.ceil((runtime.pauseUntilTs - Date.now()) / 60000)}m)` };
-      }
       const shared = getUnifiedAccountSnapshot();
+      const canonicalPauseUntil = shared?.canonicalLedgerReady
+        ? Number(shared.canonicalDaily?.pauseUntilTs) || 0
+        : Number(runtime.pauseUntilTs) || 0;
+      if (canonicalPauseUntil > Date.now()) {
+        return { ok: false, reason: `Pausa disciplinar (${Math.ceil((canonicalPauseUntil - Date.now()) / 60000)}m)` };
+      }
       const ddPct = shared && Number.isFinite(Number(shared.dailyPnlPct))
         ? Number(shared.dailyPnlPct)
         : ((runtime.equity - runtime.dayStartEquity) / Math.max(1, runtime.dayStartEquity)) * 100;
