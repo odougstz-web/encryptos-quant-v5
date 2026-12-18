@@ -700,10 +700,6 @@
           legacy: false
         });
         state.positions[id] = record;
-        const todayKey = new Date(timestamp).toISOString().slice(0, 10);
-        if (!state.daily || state.daily.date !== todayKey) {
-          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0)), consecutiveLosses: 0, pauseUntilTs: 0 };
-        }
         state.daily.tradesOpened = Math.max(0, Math.floor(finite(state.daily.tradesOpened, 0))) + 1;
         reservation.status = 'OPEN';
         reservation.updatedAt = timestamp;
