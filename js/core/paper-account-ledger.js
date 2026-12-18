@@ -28,6 +28,12 @@
     return Number.isFinite(parsed) ? parsed : fallback;
   }
 
+  function nullableFinite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
   function clone(value) {
     if (value === undefined) return null;
     return JSON.parse(JSON.stringify(value));
@@ -92,13 +98,13 @@
       side: cleanSide(p.side),
       source: String(p.source || p.ledger || p.owner || 'UNKNOWN'),
       status: String(p.status || 'OPEN').toUpperCase(),
-      entry: finite(p.entry ?? p.entryPrice, null),
-      stop: finite(p.stop ?? p.activeStop, null),
-      qty: finite(p.qtyInitial ?? p.initialQty ?? p.quantity, null),
-      remainingQty: finite(p.qtyOpen ?? p.remQty ?? p.remainingQty, null),
-      marginUsd: finite(p.marginUsd ?? p.margin, null),
-      notionalUsd: finite(p.notionalInitial ?? p.notional, null),
-      leverage: finite(p.leverage, null),
+      entry: nullableFinite(p.entry ?? p.entryPrice),
+      stop: nullableFinite(p.stop ?? p.activeStop),
+      qty: nullableFinite(p.qtyInitial ?? p.initialQty ?? p.quantity),
+      remainingQty: nullableFinite(p.qtyOpen ?? p.remQty ?? p.remainingQty),
+      marginUsd: nullableFinite(p.marginUsd ?? p.margin),
+      notionalUsd: nullableFinite(p.notionalInitial ?? p.notional),
+      leverage: nullableFinite(p.leverage),
       remainingFraction: finite(p.remWeight, 1),
       openedAt: finite(p.openedAt ?? p.openedSec, null),
       signalId: p.signalId ? String(p.signalId) : null,
@@ -233,13 +239,17 @@
           if (existing && String(existing.status).toUpperCase() === 'CLOSED') continue;
           if (existing && isOpenPosition(existing)) {
             if (String(existing.source) === String(p.source)) {
-              existing.snapshot = p.snapshot;
-              existing.lastSeenAt = timestamp;
-              existing.entry = p.entry ?? existing.entry;
-              existing.stop = p.stop ?? existing.stop;
-              existing.remainingQty = p.remainingQty ?? existing.remainingQty;
-              existing.marginUsd = p.marginUsd ?? existing.marginUsd;
-              updated++;
+              const snapshotChanged = JSON.stringify(existing.snapshot || null) !== JSON.stringify(p.snapshot || null);
+              const heartbeatDue = timestamp - finite(existing.lastSeenAt, 0) >= 60000;
+              if (snapshotChanged || heartbeatDue) {
+                existing.snapshot = p.snapshot;
+                existing.lastSeenAt = timestamp;
+                existing.entry = p.entry ?? existing.entry;
+                existing.stop = p.stop ?? existing.stop;
+                existing.remainingQty = p.remainingQty ?? existing.remainingQty;
+                existing.marginUsd = p.marginUsd ?? existing.marginUsd;
+                updated++;
+              }
             }
             continue;
           }
@@ -270,7 +280,7 @@
           imported++;
         }
         if (imported || updated) pushEvent(state, 'LEGACY_IMPORT', { source: sourceLabel, imported, updated }, timestamp);
-        return { value: { ok: true, imported, updated } };
+        return { write: imported + updated > 0, value: { ok: true, imported, updated } };
       });
     }
 
@@ -523,7 +533,7 @@
       updatePosition,
       closePosition,
       setClosing,
-      reconcile: (books) => reconcileBooks,
+      reconcile: async (books) => reconcileBooks(await read(), books, now()),
       saveReconciliation,
       saveShadowComparisons,
       normalizeState
