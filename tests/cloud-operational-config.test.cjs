@@ -225,3 +225,40 @@ test('Cloud directional position caps are sourced from shared Desk config', () =
   assert.equal(unlimited.maxOpenLong, 0);
   assert.equal(unlimited.maxOpenShort, 0);
 });
+
+test('Desk daily cap and independent cooldowns reach worker policy and receipt', () => {
+  const control = require('../js/core/engine-control-config.js');
+  const {paperLimit} = require('../cloud-worker/telegram-top3-notifier.js');
+  const config = control.toLegacy(control.normalize({
+    risk: {maxTradesPerDay:17,maxOpenPositions:4,cooldownMin:2},
+    worker: {beReentryCooldownMin:7}
+  }));
+  const cfg = mergeRuntimeConfig(config);
+  assert.equal(cfg.maxTradesShift,17);
+  assert.equal(cfg.maxTradesPerDay,17);
+  assert.equal(cfg.maxOpenPositions,4);
+  assert.equal(cfg.cooldownSec,120);
+  assert.equal(cfg.beReentrySec,420);
+  const snap = buildConfigSyncReceipt('telegramCloud',config,Date.now(),'APPLIED',1,cfg).configSnapshot;
+  assert.equal(snap.cooldownMin,2);
+  assert.equal(snap.beReentryCooldownMin,7);
+  assert.equal(snap.maxTradesPerDay,17);
+  const local = {date:new Date().toISOString().slice(0,10),count:16,maxTrades:3};
+  assert.equal(paperLimit({}, local, cfg),null);
+  local.count++;
+  assert.equal(paperLimit({}, local, cfg),'limite_diario_paper');
+});
+
+test('Zero disables the ordinary timer only, unlimited entries require opt-in', () => {
+  const cfg = mergeRuntimeConfig({cooldownMin:0,maxTradesPerDay:0});
+  assert.equal(cfg.maxTradesPerDay,3);
+  assert.equal(cfg.cooldownSec,0);
+  assert.ok(cfg.beReentrySec>0);
+  assert.ok(evaluateSymbolCooldownGate({nowSec:101,cooldownAtSec:100,cooldownSec:cfg.cooldownSec}).allowed);
+  assert.equal(mergeRuntimeConfig({maxTradesShift:11}).maxTradesPerDay,11);
+  const unbounded = mergeRuntimeConfig({allowUnlimitedPaperEntries:true,cooldownMin:21});
+  assert.equal(unbounded.maxTradesPerDay,0);
+  assert.equal(unbounded.maxOpenPositions,0);
+  assert.equal(unbounded.cooldownSec,1260);
+  assert.equal(mergeRuntimeConfig({}).cooldownSec,2700);
+});

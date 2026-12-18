@@ -369,7 +369,7 @@ function mergeRuntimeConfig(cloudCfg) {
   m.minTakerRatio = clamp(Number(m.minTakerRatio) || 1.05, 0.5, 5.0);
   m.minOiTrend = clamp(Number.isFinite(Number(m.minOiTrend)) ? Number(m.minOiTrend) : 0.25, 0, 20);
   m.mlMinProb = clamp(Number.isFinite(Number(m.mlMinProb)) ? Number(m.mlMinProb) : 42, 0, 100);
-  m.cooldownSec = Math.max(600, Number(m.cooldownMin || 45) * 60);
+  m.cooldownSec = m.cooldownMin * 60;
   m.beReentrySec = Math.max(180, Number(m.beReentryCooldownMin || 5) * 60);
   return m;
 }
@@ -463,6 +463,9 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
         sideMode: String(strategy.sideMode || 'BOTH'),
         minScoreLong: Number(strategy.minScoreLong || 0),
         minScoreShort: Number(strategy.minScoreShort || 0),
+        maxTradesPerDay: risk.maxTradesPerDay,
+        cooldownMin: risk.cooldownMin,
+        beReentryCooldownMin: control.worker.beReentryCooldownMin,
         maxOpenPositions: Number(risk.maxOpenPositions),
         maxOpenLong: Number(risk.maxOpenLong),
         maxOpenShort: Number(risk.maxOpenShort),
@@ -3312,7 +3315,7 @@ function paperLimit(state, local, cfg) {
   const day = paperDay(state);
   const sameDay = day.date === local.date;
   const count = day.count + (sameDay ? Number(local.count) || 0 : 0);
-  const maxTrades = cfg.allowUnlimitedPaperEntries ? 0 : Number(local.maxTrades) || 3;
+  const maxTrades = cfg.allowUnlimitedPaperEntries ? 0 : Number(cfg.maxTradesPerDay ?? cfg.maxTradesShift ?? local.maxTrades) || 3;
   if (maxTrades > 0 && count >= maxTrades) return 'limite_diario_paper';
   const net = day.closedPnlUsd + (sameDay ? Number(local.netUsd) || 0 : 0);
   const start = cfg.capitalUsd - net;
@@ -4101,6 +4104,9 @@ async function runCloudAlertCycle() {
     },
     activeConfig: {
       unifiedPaper: true,
+      maxTradesPerDay: cfg.maxTradesPerDay,
+      cooldownMin: cfg.cooldownMin,
+      beReentryCooldownMin: cfg.beReentryCooldownMin,
       configRevision: String(cloudCfg?.configRevision || ''),
       operationalStateKnown: cfg.operationalStateKnown,
       botActive: cfg.botActive,

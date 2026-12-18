@@ -30,6 +30,7 @@
       partialTakePct: 25,
       partialTriggerRoePct: 20,
       allowUnlimitedPaperEntries: false,
+      maxTradesPerDay: 3,
       maxOpenPositions: 6,
       maxOpenLong: 4,
       maxOpenShort: 3,
@@ -131,6 +132,9 @@
     c.risk.partialTakePct = numberIn(c.risk.partialTakePct, 25, 0, 100);
     c.risk.partialTriggerRoePct = numberIn(c.risk.partialTriggerRoePct, 20, 0, 1000);
     c.risk.allowUnlimitedPaperEntries = c.risk.allowUnlimitedPaperEntries === true;
+    var daily = Number(c.risk.maxTradesPerDay);
+    c.risk.maxTradesPerDay = c.risk.allowUnlimitedPaperEntries ? 0
+      : (Number.isInteger(daily) && daily >= 1 && daily <= 100 ? daily : 3);
     var requestedMaxOpen = Number(c.risk.maxOpenPositions);
     c.risk.maxOpenPositions = c.risk.allowUnlimitedPaperEntries ? 0
       : Math.round(numberIn(Number.isFinite(requestedMaxOpen) && requestedMaxOpen > 0 ? requestedMaxOpen : 6, 6, 1, 50));
@@ -140,7 +144,8 @@
       : Math.round(numberIn(Number.isFinite(requestedMaxLong) && requestedMaxLong > 0 ? requestedMaxLong : 4, 4, 1, 50));
     c.risk.maxOpenShort = c.risk.allowUnlimitedPaperEntries ? 0
       : Math.round(numberIn(Number.isFinite(requestedMaxShort) && requestedMaxShort > 0 ? requestedMaxShort : 3, 3, 1, 50));
-    c.risk.cooldownMin = numberIn(c.risk.cooldownMin, 45, 0, 1440);
+    c.risk.cooldownMin = c.risk.cooldownMin === 0 || c.risk.cooldownMin === '0' ? 0
+      : (Number(c.risk.cooldownMin) > 0 ? numberIn(c.risk.cooldownMin, 45, 0, 1440) : 45);
     c.risk.maxDailyDdPct = numberIn(c.risk.maxDailyDdPct, 1.5, 0.25, 50);
 
     c.mtf.enabled = c.mtf.enabled !== false;
@@ -204,6 +209,7 @@
       beTriggerRoePct: source.beTriggerRoePct,
       partialTakePct: source.partialTakePct,
       partialTriggerRoePct: source.partialTriggerRoePct,
+      maxTradesPerDay: source.maxTradesPerDay ?? source.maxTradesShift,
       maxOpenPositions: source.maxOpenPositions,
       maxOpenLong: source.maxOpenLong,
       maxOpenShort: source.maxOpenShort,
@@ -299,6 +305,8 @@
       beTriggerRoePct: c.risk.beTriggerRoePct,
       partialTakePct: c.risk.partialTakePct,
       partialTriggerRoePct: c.risk.partialTriggerRoePct,
+      maxTradesPerDay: c.risk.maxTradesPerDay,
+      maxTradesShift: c.risk.maxTradesPerDay,
       maxOpenPositions: c.risk.maxOpenPositions,
       maxOpenLong: c.risk.maxOpenLong,
       maxOpenShort: c.risk.maxOpenShort,
@@ -594,6 +602,11 @@
     var strategy = current.strategy || {};
     var mtf = current.mtf || {};
     var configSnapshot = {
+      maxTradesPerDay: risk.maxTradesPerDay,
+      maxOpenPositions: risk.maxOpenPositions,
+      maxOpenLong: risk.maxOpenLong,
+      maxOpenShort: risk.maxOpenShort,
+      cooldownMin: risk.cooldownMin,
       leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
       maxLeverage: Number(risk.maxLeverage || risk.leverage || 0),
       riskPerTradePct: Number(risk.riskPerTradePct || 0),
