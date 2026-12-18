@@ -197,8 +197,24 @@
       const dailyPnlPct = (dailyPnl / dailyStartEquity) * 100;
       const tradesToday = finitePaper([risk.tradesToday], 0) + (radarDayIsCurrent ? finitePaper([ptgState && ptgState.tradesToday], 0) : 0);
 
-      const terminalPositions = Array.isArray(terminalState.openPositions) ? terminalState.openPositions : [];
-      const telegramPositions = Array.isArray(ptgState && ptgState.openPositions) ? ptgState.openPositions : [];
+      const canonicalLedger = root.EncryptosBacktestTelegramPaper?.getPaperLedger?.();
+      const canonicalState = canonicalLedger && typeof canonicalLedger.getCachedState === 'function'
+        ? canonicalLedger.getCachedState() : null;
+      const canonicalOpenRows = Object.values(canonicalState && canonicalState.positions || {}).filter(function (position) {
+        return ['OPEN', 'CLOSING'].includes(String(position && position.status || '').toUpperCase());
+      });
+      const snapshotFor = function (position) {
+        return Object.assign({}, position && position.snapshot || {}, {
+          id: position.id, symbol: position.symbol, side: position.side,
+          source: position.source, status: position.status
+        });
+      };
+      const terminalPositions = canonicalOpenRows.filter(function (position) {
+        return String(position.source || '').toUpperCase() === 'PAPER_TERMINAL';
+      }).map(snapshotFor);
+      const telegramPositions = canonicalOpenRows.filter(function (position) {
+        return String(position.source || '').toUpperCase() === 'PAPER_RADAR';
+      }).map(snapshotFor);
       const positions = [];
       const seenOpen = new Set();
       let unrealizedPnl = 0;
@@ -321,13 +337,9 @@
       let unpricedCloud = false;
       let cloudPnl = 0;
       const cloudPaperApi = root.EncryptosBacktestTelegramPaper;
-      let cloudOpenRows = [];
-      try {
-        if (cloudPaperApi && typeof cloudPaperApi.getCloudOpenTrades === 'function') {
-          const rows = cloudPaperApi.getCloudOpenTrades();
-          if (Array.isArray(rows)) cloudOpenRows = rows;
-        }
-      } catch (_) {}
+      const cloudOpenRows = canonicalOpenRows.filter(function (position) {
+        return String(position.source || '').toUpperCase() === 'PAPER_CLOUD';
+      }).map(snapshotFor);
       const cloudOpenPositions = [];
       cloudOpenRows.forEach(function (p) {
         if (!p || !p.symbol) return;
@@ -336,11 +348,18 @@
         if (seenOpen.has(id)) return;
         seenOpen.add(id);
         cloudOpenPositions.push(p);
-        const sim = p.simulation;
+        const sim = p.simulation || {
+          qty: finitePaper([p.sizingSnapshot?.plannedQty, p.qtyInitial, p.qty]),
+          remaining: finitePaper([p.remWeight, p.remainingFraction], 1),
+          margin: finitePaper([p.sizingSnapshot?.plannedMarginUsd, p.marginUsd]),
+          partials: Array.isArray(p.partials) ? p.partials : []
+        };
+        const cloudEntry = finitePaper([p.entry]);
+        const cloudMark = finitePaper([p.lastPrice, p.exit, p.mark, cloudEntry]);
         const priced = sim?.qty > 0 && sim.margin > 0 && sim.remaining >= 0 && sim.remaining <= 1 &&
-          p.entry > 0 && p.exit > 0 && Array.isArray(sim.partials);
+          cloudEntry > 0 && cloudMark > 0 && Array.isArray(sim.partials);
         const realized = priced ? sim.partials.reduce((sum, x) => sum + x.netUsd, 0) : null;
-        const leg = priced ? netPaperLeg(p.side, p.entry, p.exit, sim.qty * sim.remaining, 0.0015) : null;
+        const leg = priced ? netPaperLeg(p.side, cloudEntry, cloudMark, sim.qty * sim.remaining, 0.0015) : null;
         const pnl = leg ? realized + leg.gross - leg.fees : null;
         if (pnl === null) unpricedCloud = true;
         else cloudPnl += pnl;
@@ -353,8 +372,8 @@
           side: String(p.side || 'LONG').toUpperCase(),
           tf: String(p.tf || '—'),
           strategy: String(p.setupTag || p.strategyName || p.strategyKey || 'Telegram Cloud'),
-          entry: finitePaper([p.entry]),
-          mark: finitePaper([p.exit, p.mark, p.currentPrice, p.entry]),
+          entry: cloudEntry,
+          mark: cloudMark,
           initialStop: finitePaper([p.initialStop, p.stop]),
           stop: finitePaper([p.stop]),
           liq1: finitePaper([p.liq1]),
@@ -363,7 +382,7 @@
           qtyInitial: priced ? sim.qty : null,
           qtyRemaining: priced ? sim.qty * sim.remaining : null,
           leverage: finitePaper([p.leverage]),
-          notional: priced ? sim.qty * p.entry : null,
+          notional: priced ? sim.qty * cloudEntry : null,
           margin: priced ? sim.margin : null,
           realizedUsd: realized,
           feesUsd: leg ? sim.partials.reduce((sum, x) => sum + x.feesUsd, leg.fees) : null,
@@ -391,15 +410,19 @@
       });
       // The Cloud Worker owns its persistent ledger in Firebase; include it without
       // synthesizing USD PnL or merging its risk counters into the local guard.
-      let cloudHistory = [];
-      try {
-        if (cloudPaperApi && typeof cloudPaperApi.getCloudClosedTrades === 'function') {
-          const rows = cloudPaperApi.getCloudClosedTrades();
-          if (Array.isArray(rows)) cloudHistory = rows;
-        }
-      } catch (_) {}
-      cloudHistory.forEach(function (j) {
-        const normalized = normalizeClosedTrade(j, 'PAPER_CLOUD');
+      const canonicalClosedRows = Object.values(canonicalState && canonicalState.positions || {}).filter(function (position) {
+        return String(position && position.status || '').toUpperCase() === 'CLOSED';
+      }).map(function (position) {
+        return Object.assign({}, position.snapshot || {}, position.closeRecord || {}, {
+          id: position.id,
+          source: position.source,
+          closedAt: position.closedAt || position.closeRecord?.closedAt,
+          snapshot: position.snapshot || null
+        });
+      });
+      canonicalClosedRows.forEach(function (record) {
+        const source = String(record.source || '').toUpperCase();
+        const normalized = normalizeClosedTrade(record, source);
         if (!normalized || seenClosed.has(normalized.id)) return;
         seenClosed.add(normalized.id);
         closedTrades.push(normalized);
@@ -473,6 +496,9 @@
         maxConsecutiveLosses: finitePaper([risk.maxConsecutiveLosses], 2),
         openPositions: positions,
         closedTrades: closedTrades,
+        canonicalLedgerReady: Boolean(canonicalState && canonicalState.migrations?.browser_v1 && canonicalState.migrations?.cloud_v1),
+        canonicalLedgerRevision: canonicalState ? Number(canonicalState.revision) || 0 : null,
+        canonicalDaily: canonicalState && canonicalState.daily ? Object.assign({}, canonicalState.daily) : null,
         closedCount: closedTrades.length,
         wins: wins.length,
         losses: losses.length,
@@ -538,6 +564,31 @@
         restored++;
       }
 
+      const ledgerApi = root.EncryptosBacktestTelegramPaper;
+      const ledger = ledgerApi && typeof ledgerApi.getPaperLedger === 'function' ? ledgerApi.getPaperLedger() : null;
+      const canonicalState = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
+      if (canonicalState && canonicalState.migrations?.browser_v1) {
+        const activeRows = rows.filter(function (row) {
+          return String(row.source || '').toUpperCase() === 'PAPER_TERMINAL' &&
+            ['OPEN', 'CLOSING'].includes(String(row.status || '').toUpperCase()) &&
+            row.snapshot && typeof row.snapshot === 'object';
+        });
+        const activeIds = new Set(activeRows.map(function (row) { return String(row.id); }));
+        for (let i = __eqDeps.state.openPositions.length - 1; i >= 0; i--) {
+          const local = __eqDeps.state.openPositions[i];
+          if (String(local.source || '').toUpperCase() === 'PAPER_TERMINAL' && !activeIds.has(String(local.id))) {
+            __eqDeps.state.openPositions.splice(i, 1);
+            closedRecovered++;
+          }
+        }
+        __eqDeps.state.openPositions = __eqDeps.state.openPositions.filter(function (position) {
+          return String(position.source || '').toUpperCase() !== 'PAPER_TERMINAL';
+        }).concat(activeRows.map(function (row) {
+          return Object.assign({}, row.snapshot, { id: row.id, source: 'PAPER_TERMINAL',
+            paperReservationId: row.reservationId || row.snapshot.paperReservationId || null });
+        }));
+        restored = activeRows.length;
+      }
       if (restored || closedRecovered || updated) {
         (0, __eqDeps.saveRiskState)();
         (0, __eqDeps.renderRiskAndPaperBot)();
