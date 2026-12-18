@@ -1507,27 +1507,10 @@ async function evaluateBtcMacroRegime(stdCoins, prevRegime) {
 
 function evaluateFreshLtbBreak(candles, tf) {
   const mod = CACHED_SANDBOX?.EncryptosTrendlinesLtb;
-  if (!mod?.computeAutoTrendlines || !Array.isArray(candles) || candles.length < 24) {
-    return { freshBreakLong: false, freshBreakShort: false };
-  }
-  try {
-    const nowClosed = candles.slice(0, -1);
-    const prev2Closed = candles.slice(0, -3);
-    const resNow = mod.computeAutoTrendlines(nowClosed, tf, { strictBacktest: true });
-    const resOld = prev2Closed.length >= 20 ? mod.computeAutoTrendlines(prev2Closed, tf, { strictBacktest: true }) : null;
-
-    const brokenLtbNow = Boolean(resNow?.brokenLtb || resNow?.ltb?.broken);
-    const brokenLtbOld = Boolean(resOld?.brokenLtb || resOld?.ltb?.broken);
-    const brokenLtaNow = Boolean(resNow?.brokenLta || resNow?.lta?.broken);
-    const brokenLtaOld = Boolean(resOld?.brokenLta || resOld?.lta?.broken);
-
-    return {
-      freshBreakLong: Boolean(brokenLtbNow && !brokenLtbOld),
-      freshBreakShort: Boolean(brokenLtaNow && !brokenLtaOld)
-    };
-  } catch (_) {
-    return { freshBreakLong: false, freshBreakShort: false };
-  }
+  const fresh = SharedE123Decision.freshClosedBreak(
+    Array.isArray(candles) ? candles.slice(0, -1) : [], tf, mod?.computeAutoTrendlines
+  );
+  return { freshBreakLong: fresh.long, freshBreakShort: fresh.short };
 }
 
 function assignDynamicSubBotTag(side, strategyKey, trapType, isDecoupledG5, freshLtb, accum, context = {}) {
@@ -2060,7 +2043,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     strategy: route.strategyKey, reloadConfirmed: route.reloadConfirmed,
     wick: side === 'LONG' ? barInfo.upperWickPct : barInfo.lowerWickPct,
     realTaker: Number.isFinite(barInfo.closedBar.takerBuyVol) && barInfo.closedBar.takerBuyVol >= 0 && barInfo.closedBar.volume > 0 && barInfo.closedBar.takerBuyVol <= barInfo.closedBar.volume,
-    freshBreak: side === 'LONG' ? SharedE123Decision.freshClosedBreak(candlesTf.slice(0, -1), tf, CACHED_SANDBOX?.EncryptosTrendlinesLtb?.computeAutoTrendlines).long : SharedE123Decision.freshClosedBreak(candlesTf.slice(0, -1), tf, CACHED_SANDBOX?.EncryptosTrendlinesLtb?.computeAutoTrendlines).short,
+    freshBreak: isFreshLtbSide,
     directionalClose: side === 'LONG' ? barInfo.closedBarBull : barInfo.closedBarBear,
     macroCause: Boolean((route.strategyKey === 'E2' ? !macroVeto : accum.hasHtfAccum) && btcSupportsSide),
     flowConfirmed: Boolean(oiAvailable && deskOiGate.approved && Number(hft.tpsRatio) >= 1.25),
