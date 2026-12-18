@@ -768,7 +768,6 @@
           entry: incoming.entry ?? existing.entry,
           stop: incoming.stop ?? existing.stop,
           qty: incoming.qty ?? existing.qty,
-          qty: incoming.qty ?? existing.qty,
           remainingQty: incoming.remainingQty ?? existing.remainingQty,
           marginUsd: incoming.marginUsd ?? existing.marginUsd,
           notionalUsd: incoming.notionalUsd ?? existing.notionalUsd,
