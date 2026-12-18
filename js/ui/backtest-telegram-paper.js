@@ -1454,7 +1454,8 @@
           history: Array.isArray(res[0].history) ? res[0].history : [],
           paperDay: res[0].paperDay || null,
           realizedPaperUsd: Number(res[0].realizedPaperUsd) || 0,
-          mlModel: res[0].mlModel || null
+          mlModel: res[0].mlModel || null,
+          paperLedgerDatabaseKey: String(res[0].paperLedgerDatabaseKey || '')
         };
         const cloudSourceUpdatedAt = Number(res[0].updatedAt) || 0;
         STATE.cloudStateSync = {
