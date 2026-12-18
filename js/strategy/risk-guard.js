@@ -679,6 +679,7 @@
       if (!ledger) {
         pos.closeInProgress = false;
         pos.closeSyncPending = true;
+        (0, __eqDeps.saveRiskState)();
         (0, __eqDeps.showToast)('⚠️ Ledger Paper indisponível. Posição permanece aberta até confirmar fechamento.', 'warn');
         return null;
       }
@@ -689,6 +690,7 @@
         if (!canonicalClose.ok) {
           pos.closeInProgress = false;
           pos.closeSyncPending = true;
+          (0, __eqDeps.saveRiskState)();
           (0, __eqDeps.showToast)('⚠️ Fechamento canônico pendente: ' + (canonicalClose.reason || 'ledger'), 'warn');
           return null;
         }
@@ -696,6 +698,7 @@
       } catch (ledgerError) {
         pos.closeInProgress = false;
         pos.closeSyncPending = true;
+        (0, __eqDeps.saveRiskState)();
         (0, __eqDeps.showToast)('⚠️ Fechamento não confirmado no ledger: ' + (ledgerError?.message || ledgerError), 'warn');
         return null;
       }
@@ -715,6 +718,7 @@
         else {
           pos.closeInProgress = false;
           pos.closeSyncPending = true;
+          (0, __eqDeps.saveRiskState)();
           (0, __eqDeps.showToast)('⚠️ Posição CLOSED sem closeRecord recuperável no ledger.', 'warn');
           return null;
         }
@@ -726,6 +730,7 @@
         if (!Number.isFinite(finalNetUsd)) {
           pos.closeInProgress = false;
           pos.closeSyncPending = true;
+          (0, __eqDeps.saveRiskState)();
           return null;
         }
         __eqDeps.state.risk.currentEquity = Number((__eqDeps.state.risk.currentEquity + finalNetUsd).toFixed(2));
