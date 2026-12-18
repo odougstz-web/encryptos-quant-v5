@@ -32,7 +32,15 @@ function loadPaperBot() {
   };
   let reservationSeq = 0;
   const reservations = new Map();
-  const ledgerState = { schemaVersion: 1, revision: 0, positions: {}, reservations: {} };
+  const ledgerState = {
+    schemaVersion: 1,
+    revision: 0,
+    account: { initialEquityUsd: 1000, equityUsd: 1000, realizedNetUsd: 0 },
+    daily: { date: new Date().toISOString().slice(0, 10), tradesOpened: 0, netUsd: 0, startingEquityUsd: 1000, consecutiveLosses: 0, pauseUntilTs: 0 },
+    migrations: { browser_v1: { completedAt: 1 }, cloud_v1: { completedAt: 1 } },
+    positions: {},
+    reservations: {}
+  };
   const ledger = {
     async importLegacyOpenPositions() { return { ok: true, imported: 0, updated: 0 }; },
     async read() { return JSON.parse(JSON.stringify(ledgerState)); },
