@@ -27,7 +27,7 @@
     candleLimit: 240,
     useLearnedProfiles: true,  // Usa o Melhor Timeframe + Estratégia aprendidos p/ cada moeda!
     skipQuarantinedCoins: true,// Ignora moedas reprovadas em todos os TFs no Teste Cego OOS
-    autoOpenPaperBot: true,    // Abre no Paper Bot respeitando o Guardião de Risco
+    autoOpenPaperBot: false,   // Descontinuado: execução automática exclusiva do Cloud Worker
     minScoreAPlus: 74,         // Score mínimo de Ignição Pura A+
     maxCoinsPerCycle: 18,      // Limite por ciclo p/ não sobrecarregar o celular
     dedupeWindowMs: 45 * 60 * 1000 // Evita reabrir a mesma moeda em 45 min
