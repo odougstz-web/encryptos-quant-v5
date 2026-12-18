@@ -505,6 +505,7 @@
           date,
           tradesOpened: Math.max(0, Math.floor(finite(dailyInput.tradesOpened, 0))),
           netUsd: finite(dailyInput.netUsd, 0),
+          startingEquityUsd: Math.max(0, Number((equityUsd - finite(dailyInput.netUsd, 0)).toFixed(8))),
           consecutiveLosses: Math.max(0, Math.floor(finite(dailyInput.consecutiveLosses, 0))),
           pauseUntilTs: Math.max(0, finite(dailyInput.pauseUntilTs, 0))
         };
@@ -550,7 +551,7 @@
         }
         const todayKey = new Date(timestamp).toISOString().slice(0, 10);
         if (!state.daily || state.daily.date !== todayKey) {
-          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, finite(policy.equityUsd, 0))), consecutiveLosses: 0, pauseUntilTs: 0 };
         }
         const daily = state.daily;
         const maxTradesPerDay = Math.max(0, Math.floor(finite(policy.maxTradesPerDay, 0)));
@@ -565,7 +566,7 @@
         }
         const equityForDailyGuard = finite(policy.equityUsd, 0);
         if (maxDailyDdPct > 0 && equityForDailyGuard > 0 &&
-            finite(daily.netUsd, 0) <= -(equityForDailyGuard * maxDailyDdPct / 100)) {
+            finite(daily.netUsd, 0) <= -(Math.max(1, finite(daily.startingEquityUsd, equityForDailyGuard)) * maxDailyDdPct / 100)) {
           return { write: false, value: { ok: false, reason: 'Disjuntor diário global atingido (' + maxDailyDdPct + '%).' } };
         }
         if (maxConsecutiveLosses > 0 && finite(daily.consecutiveLosses, 0) >= maxConsecutiveLosses) {
@@ -666,7 +667,7 @@
         state.positions[id] = record;
         const todayKey = new Date(timestamp).toISOString().slice(0, 10);
         if (!state.daily || state.daily.date !== todayKey) {
-          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0) - realizedDelta), consecutiveLosses: 0, pauseUntilTs: 0 };
         }
         state.daily.tradesOpened = Math.max(0, Math.floor(finite(state.daily.tradesOpened, 0))) + 1;
         reservation.status = 'OPEN';
@@ -726,7 +727,7 @@
         }
         const todayKey = new Date(timestamp).toISOString().slice(0, 10);
         if (!state.daily || state.daily.date !== todayKey) {
-          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, consecutiveLosses: 0, pauseUntilTs: 0 };
+          state.daily = { date: todayKey, tradesOpened: 0, netUsd: 0, startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0) - finite(realizedNetUsd, 0)), consecutiveLosses: 0, pauseUntilTs: 0 };
         }
         state.daily.netUsd = Number((finite(state.daily.netUsd, 0) + realizedDelta).toFixed(8));
         if (nextRealizedNet !== null) existing.realizedNetUsd = nextRealizedNet;
@@ -828,7 +829,8 @@
           tradesOpened: 0,
           netUsd: 0,
           consecutiveLosses: 0,
-          pauseUntilTs: 0
+          pauseUntilTs: 0,
+          startingEquityUsd: Math.max(0, finite(state.account?.equityUsd, 0))
         };
         pushEvent(state, 'DAILY_COUNTERS_RESET', {}, timestamp);
         return { value: { ok: true, daily: clone(state.daily) } };
