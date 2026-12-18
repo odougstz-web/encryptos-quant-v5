@@ -18,7 +18,8 @@ test('Paper Bot enforces shared position and stop-risk limits', () => {
   assert.match(source, /Stop estrutural excede limite global/);
   assert.match(source, /riskPct = Math\.max\(0\.05, Math\.min\(3,/);
   assert.match(source, /EncryptosPaperExecution\.size/);
-  assert.match(source, /EncryptosPaperExecution\.step/);
+  assert.match(source, /EncryptosUnifiedPaperEngine\.transition\(pos,/);
+  assert.match(read('js/strategy/unified-paper-engine.js'), /PaperExecution\.step\(/);
 });
 
 test('recent Chart bridge orders are checked at startup, risk-vetoed and retried at bounded cadence', () => {
@@ -88,7 +89,7 @@ test('Super Panel uses the shared Cloud adaptive risk planner without replacing 
   assert.match(panel, /setupBucket: candidate\.bucket/);
   assert.match(panel, /btcRegime: state\.btcRegime/);
   assert.match(panel, /btcEas: candidate\.btcEas/);
-  assert.match(panel, /readyToEnter = engineDecision\.readyToEnter && \(!adaptivePlanRequired \|\| adaptivePlanValid\)/);
+  assert.match(panel, /readyToEnter = engineDecision\.readyToEnter && !candleShieldVeto && \(!adaptivePlanRequired \|\| adaptivePlanValid\) && flowGate\.approved/);
 });
 
 test('Paper applies validated Cloud stop/leverage but sizes and exits with the local Paper account', () => {

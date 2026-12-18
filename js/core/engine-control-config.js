@@ -260,6 +260,9 @@
     if (!Number.isFinite(ts) || ts <= 0) ts = Date.now();
     var side = String(source.side || 'LONG').toUpperCase();
     var verdict = String(source.verdict || 'SKIPPED').toUpperCase();
+    var stage = String(source.stage || 'EXECUTION').toUpperCase();
+    var reason = [source.reason, source.vetoReason, source.message, source.reasonCode, source.code]
+      .find(function (s) { return typeof s === 'string' && s.trim() && !/^motivo[ _]n[aã]o[ _]informado$/i.test(s.trim()); });
     return Object.assign({}, source, {
       schema: 'encryptos.decision-event.v1',
       ts: Math.floor(ts),
@@ -274,9 +277,10 @@
       tf: String(source.tf || '—'),
       strategyKey: String(source.strategyKey || 'UNKNOWN'),
       sourcePipeline: String(source.sourcePipeline || 'UNKNOWN'),
-      stage: String(source.stage || 'EXECUTION').toUpperCase(),
+      stage: stage,
       verdict: verdict,
-      reason: String(source.reason || 'motivo_nao_informado')
+      reasonCode: String(source.reasonCode || source.code || (reason && /^[a-z0-9_]+$/i.test(reason) ? reason : stage + '_' + verdict + (reason ? '' : '_MISSING_DETAIL'))),
+      reason: reason || ('Evento ' + verdict + ' em ' + stage + ' sem detalhe do produtor. Consulte o sinal e o ciclo.')
     });
   }
 

@@ -220,7 +220,7 @@
     var fb = (root.EncryptosCloudSync && root.EncryptosCloudSync.getConfig && root.EncryptosCloudSync.getConfig()) || lsGet(KEYS.CLOUD_CFG, {}) || {};
     var sb = lsGet(KEYS.SB_CFG, {}) || {};
     var fbUrl = String(fb.dbUrl || fb.url || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
-    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(fbUrl)) fbUrl = DEFAULT_FB_URL;
+    if (!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(fbUrl)) fbUrl = DEFAULT_FB_URL;
     var sbUrl = String(sb.url || DEFAULT_SB_URL).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/i, '') || DEFAULT_SB_URL;
     var sbKey = String(sb.key || '').trim().replace(/^["']+|["']+$/g, '');
     return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
@@ -349,15 +349,20 @@
     // Commit the one-time source migrations before seeding equity. This makes
     // Cloud partial PnL and a canonical close not yet mirrored to legacy history
     // visible when the initial account balance is calculated.
-    const browserLegacy = getRawLegacyBrowserBooks();
-    const cloudLegacyRows = getCloudLedgerRows();
-    await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
-    await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
-      (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
-        .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
-      'CLOUD_FIRST_BOOT');
+    const migrated = initialLedgerState.migrations?.browser_v1?.completedAt &&
+      initialLedgerState.migrations?.cloud_v1?.completedAt;
+    if (!migrated) {
+      if (!STATE.cloudStateSync?.available) throw new Error('Migração pendente: estado Cloud indisponível.');
+      const browserLegacy = getRawLegacyBrowserBooks();
+      const cloudLegacyRows = getCloudLedgerRows();
+      await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
+      await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
+        (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
+          .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
+        'CLOUD_FIRST_BOOT');
 
-    const existingLedgerState = await ledger.read();
+    }
+    const existingLedgerState = migrated ? initialLedgerState : await ledger.read();
     if (!existingLedgerState.account || !(Number(existingLedgerState.account.equityUsd) > 0)) {
       const legacyEquity = Number(legacyAccount && legacyAccount.equity);
       if (!Number.isFinite(legacyEquity) || legacyEquity <= 0) {
@@ -417,7 +422,7 @@
       });
     }
 
-    const canonicalState = await ledger.read();
+    const canonicalState = needsAccountSeed ? await ledger.read() : existingLedgerState;
     STATE.canonicalPaperState = canonicalState;
     const canonicalRows = Object.values(canonicalState.positions || {});
     const terminalRows = canonicalRows.filter(function (position) {
@@ -1450,6 +1455,7 @@
       ]);
       if (res[0] && typeof res[0] === 'object') {
         STATE.cloudState = {
+          paperLedgerDatabaseKey: String(res[0].paperLedgerDatabaseKey || ''),
           watching: res[0].watching && typeof res[0].watching === 'object' ? res[0].watching : {},
           history: Array.isArray(res[0].history) ? res[0].history : [],
           paperDay: res[0].paperDay || null,
@@ -1463,6 +1469,7 @@
           syncedAt: cloudSourceUpdatedAt
         };
       }
+      else STATE.cloudStateSync = { available: false, syncedAt: 0 };
       if (res[1] && typeof res[1] === 'object') {
         STATE.cloudConfig = Object.assign({}, STATE.cloudConfig, res[1]);
       }
@@ -1474,7 +1481,23 @@
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
       if (res[5] && typeof res[5] === 'object') STATE.cloudRadar = res[5];
       // The canonical ledger replaces the old browser-to-Cloud open-position mirror.
-      try { await reconcilePaperLedger(true); } catch (ledgerError) { toast('⚠️ Ledger Paper: ' + (ledgerError.message || ledgerError), 'warn'); }
+      if (!STATE.cloudStateSync?.available) {
+        if (showFeedback) toast('Estado Cloud indisponível. Sincronização incompleta.', 'warn');
+        return;
+      }
+      try {
+        await reconcilePaperLedger(true);
+      } catch (ledgerError) {
+        const message = String(ledgerError?.message || 'Falha ao reconciliar o livro.');
+        STATE.lastLedgerError = { code: 'LEDGER_SYNC_FAILED', message, ts: Date.now(), source: 'Radar' };
+        toast('Ledger Paper: ' + message, 'warn');
+        return;
+      }
+      STATE.lastLedgerError = null;
+      if (!res[1] || !res[5] || !STATE.cloudState.paperLedgerDatabaseKey) {
+        if (showFeedback) toast('Sincronização parcial. Configuração, Radar ou identidade do Ledger pendente.', 'warn');
+        return;
+      }
       if (showFeedback) toast('☁️ Cloud Worker, Ledger e Paper Terminal sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
@@ -2570,6 +2593,7 @@
     getRealizedPaperUsd: function () { return STATE.cloudState.realizedPaperUsd || 0; },
     getCloudSyncStatus: function () {
       return {
+        ledgerError: STATE.lastLedgerError || null,
         unifiedPaper: STATE.cloudStateSync?.unifiedPaper === true,
         available: Boolean(STATE.cloudStateSync && STATE.cloudStateSync.available),
         syncedAt: Number(STATE.cloudStateSync && STATE.cloudStateSync.syncedAt) || 0,

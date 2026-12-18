@@ -333,7 +333,7 @@
     }
 
     function assertReady() {
-      if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(dbUrl)) {
+      if (!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(dbUrl)) {
         throw new Error('Firebase URL ausente ou inválida; reserva Paper bloqueada.');
       }
       if (typeof fetchImpl !== 'function') throw new Error('Fetch indisponível; reserva Paper bloqueada.');
