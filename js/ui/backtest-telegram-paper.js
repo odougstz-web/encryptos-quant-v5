@@ -309,6 +309,27 @@
 
     // Each legacy executor is imported exactly once. From this point onward its local
     // state is a rebuildable execution cache, never a second account book.
+    const existingLedgerState = await ledger.read();
+    if (!existingLedgerState.account || !(Number(existingLedgerState.account.equityUsd) > 0)) {
+      const legacyAccount = typeof root.getUnifiedPaperAccountSnapshot === 'function'
+        ? (root.getUnifiedPaperAccountSnapshot() || {}) : {};
+      const legacyEquity = Number(legacyAccount.equity);
+      if (!Number.isFinite(legacyEquity) || legacyEquity <= 0) {
+        throw new Error('Saldo legado Paper não pôde ser confirmado; conta canônica não foi inicializada.');
+      }
+      const legacyDaily = legacyAccount.localDay || {};
+      await ledger.initializeAccount({
+        equityUsd: legacyEquity,
+        source: 'LEGACY_ACCOUNT_MIGRATION',
+        daily: {
+          tradesOpened: legacyAccount.tradesToday ?? legacyDaily.count ?? 0,
+          netUsd: legacyAccount.dailyPnl ?? legacyDaily.netUsd ?? 0,
+          consecutiveLosses: legacyAccount.consecutiveLosses ?? 0,
+          pauseUntilTs: legacyAccount.pauseUntilTs ?? legacyDaily.pauseUntilTs ?? 0
+        }
+      });
+    }
+
     const browserLegacy = getRawLegacyBrowserBooks();
     const cloudLegacyRows = getCloudLedgerRows();
     await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
