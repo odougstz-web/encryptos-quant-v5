@@ -987,6 +987,7 @@
     if (!ledger) {
       pos.closeInProgress = false;
       pos.closeSyncPending = true;
+      saveAll();
       notifyToast('⚠️ Fechamento aguardando conexão com o ledger Paper.', 'warn');
       return { ok: false, reason: 'ledger_paper_indisponivel' };
     }
@@ -997,6 +998,7 @@
       if (!canonicalClose.ok) {
         pos.closeInProgress = false;
         pos.closeSyncPending = true;
+        saveAll();
         notifyToast('⚠️ Fechamento Paper pendente de reconciliação: ' + (canonicalClose.reason || 'ledger'), 'warn');
         return { ok: false, reason: canonicalClose.reason || 'ledger_close_pending' };
       }
@@ -1004,6 +1006,7 @@
     } catch (ledgerError) {
       pos.closeInProgress = false;
       pos.closeSyncPending = true;
+      saveAll();
       notifyToast('⚠️ Fechamento Paper não confirmado: ' + (ledgerError?.message || ledgerError), 'warn');
       return { ok: false, reason: ledgerError?.message || 'ledger_close_error' };
     }
@@ -1023,6 +1026,7 @@
       else {
         pos.closeInProgress = false;
         pos.closeSyncPending = true;
+        saveAll();
         return { ok: false, reason: 'Posição já CLOSED no ledger sem closeRecord recuperável.' };
       }
     }
@@ -1037,6 +1041,7 @@
       if (!Number.isFinite(netToApply) || !Number.isFinite(totalRecordedNet)) {
         pos.closeInProgress = false;
         pos.closeSyncPending = true;
+        saveAll();
         return { ok: false, reason: 'closeRecord sem netUsd confiável; fechamento aguardando reconciliação.' };
       }
       runtime.equity += netToApply;
