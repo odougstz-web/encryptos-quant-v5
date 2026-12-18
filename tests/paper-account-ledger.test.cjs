@@ -88,7 +88,7 @@ test('reservation is committed once and close is idempotent across restarts', as
   const ledger = create(mock);
   const reserved = await ledger.reserveOpen({
     idempotencyKey: 'terminal:order-1', symbol: 'ETHUSDT', side: 'SHORT',
-    source: 'PAPER_TERMINAL', marginUsd: 45, policy: { maxOpenShort: 2, equityUsd: 1000 }
+    source: 'PAPER_TERMINAL', marginUsd: 50, notionalUsd: 200, policy: { maxOpenShort: 2, equityUsd: 1000 }
   });
   const opened = await ledger.commitOpen(reserved.reservation.reservationId, Object.assign(position(reserved.reservation, 'PAPER_TERMINAL'), {
     symbol: 'ETHUSDT', side: 'SHORT'
