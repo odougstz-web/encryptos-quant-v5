@@ -321,20 +321,32 @@
 
     // Each legacy executor is imported exactly once. From this point onward its local
     // state is a rebuildable execution cache, never a second account book.
+    const initialLedgerState = await ledger.read();
+    const needsAccountSeed = !initialLedgerState.account || !(Number(initialLedgerState.account.equityUsd) > 0);
+    const legacyAccount = needsAccountSeed && typeof root.getUnifiedPaperAccountSnapshot === 'function'
+      ? (root.getUnifiedPaperAccountSnapshot() || {}) : null;
+
+    // Commit the one-time source migrations before seeding equity. This makes
+    // Cloud partial PnL and a canonical close not yet mirrored to legacy history
+    // visible when the initial account balance is calculated.
+    const browserLegacy = getRawLegacyBrowserBooks();
+    const cloudLegacyRows = getCloudLedgerRows();
+    await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
+    await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
+      (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
+        .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
+      'CLOUD_FIRST_BOOT');
+
     const existingLedgerState = await ledger.read();
     if (!existingLedgerState.account || !(Number(existingLedgerState.account.equityUsd) > 0)) {
-      const legacyAccount = typeof root.getUnifiedPaperAccountSnapshot === 'function'
-        ? (root.getUnifiedPaperAccountSnapshot() || {}) : {};
-      const legacyEquity = Number(legacyAccount.equity);
+      const legacyEquity = Number(legacyAccount && legacyAccount.equity);
       if (!Number.isFinite(legacyEquity) || legacyEquity <= 0) {
         throw new Error('Saldo legado Paper não pôde ser confirmado; conta canônica não foi inicializada.');
       }
 
-      // The old Cloud aggregate credited trades only on final close. Canonical
-      // snapshots may already contain realized partials on still-open Cloud rows,
-      // and a close may reach the ledger just before its legacy state/history PUT.
-      // Add only those Cloud realizations that the legacy Cloud history/balance
-      // cannot yet contain; never add them again after the account is initialized.
+      // Legacy Cloud aggregated realized PnL only on final close. Add active
+      // Cloud partials and ledger-only closes only when the old aggregate cannot
+      // already include them. The account seed is one-time and never repeated.
       const cloudHistoryIds = new Set(
         (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
           .map(function (row) { return String(row && (row.id || row.uid) || ''); }).filter(Boolean)
@@ -346,8 +358,7 @@
         if (String(position && position.source || '').toUpperCase() !== 'PAPER_CLOUD') return;
         const status = String(position.status || '').toUpperCase();
         if (status === 'OPEN' || status === 'CLOSING') {
-          const realized = Number(position.realizedNetUsd) || 0;
-          pendingCloudRealizedUsd += realized;
+          pendingCloudRealizedUsd += Number(position.realizedNetUsd) || 0;
           const snapshot = position.snapshot || {};
           (Array.isArray(snapshot.partials) ? snapshot.partials : []).forEach(function (partial) {
             const at = Number(partial && partial.at) || 0;
@@ -385,14 +396,6 @@
         }
       });
     }
-
-    const browserLegacy = getRawLegacyBrowserBooks();
-    const cloudLegacyRows = getCloudLedgerRows();
-    await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
-    await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
-      (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
-        .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
-      'CLOUD_FIRST_BOOT');
 
     const canonicalState = await ledger.read();
     STATE.canonicalPaperState = canonicalState;
