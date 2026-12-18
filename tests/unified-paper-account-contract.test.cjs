@@ -101,7 +101,7 @@ function buildUnifiedAccount(options = {}) {
   function buildCanonicalState() {
     const positions = {};
     const addOpen = (row, source) => {
-      if (!row || !row.id || !row.symbol) return;
+      if (!row || !(row.id || row.uid) || !row.symbol) return;
       const id = String(row.id || row.uid || '');
       if (!id) return;
       const closeRecord = closedLedger.get(id);
@@ -223,7 +223,14 @@ function buildUnifiedAccount(options = {}) {
     checkRiskGuards: () => ({ ok: true, reason: 'LIBERADO' })
   };
   const api = sandbox.EncryptosParts.terminalRisk(deps);
-  return { sandbox, api, deps, state, paperRadar, paperConfig, cloudClosedTrades, cloudOpenTrades, closedByRadar, ledgerClosures, eventHandlers };
+  return {
+    sandbox, api, deps, state, paperRadar, paperConfig,
+    cloudClosedTrades, cloudOpenTrades, closedByRadar, ledgerClosures, eventHandlers,
+    setCanonicalAccount(equityUsd, realizedNetUsd) {
+      canonicalEquity = Number(equityUsd);
+      canonicalRealizedNetUsd = Number(realizedNetUsd);
+    }
+  };
 }
 
 test('Radar and Terminal execution caches project one canonical Paper account', () => {
@@ -706,7 +713,7 @@ test('Terminal close retry reuses the canonical closeRecord without crediting Pn
 });
 
 test('Terminal positions recover from the canonical ledger after restart and closed PnL is applied once', () => {
-  const { sandbox, state } = buildUnifiedAccount();
+  const { sandbox, state, setCanonicalAccount } = buildUnifiedAccount();
   state.openPositions = [];
   const snapshot = {
     id: 'TERMINAL-RECOVER-1',
@@ -754,8 +761,10 @@ test('Terminal positions recover from the canonical ledger after restart and clo
   const equityBefore = state.risk.currentEquity;
   // The RTDB close transaction has already credited this PnL before
   // the Terminal reloads its cache.
-  canonicalEquity = Number((canonicalEquity + 2.8).toFixed(2));
-  canonicalRealizedNetUsd = Number((canonicalRealizedNetUsd + 2.8).toFixed(2));
+  setCanonicalAccount(
+    Number((equityBefore + 2.8).toFixed(2)),
+    2.8
+  );
   const recoveredClose = sandbox.restoreTerminalPaperPositionsFromLedger([closedRow]);
   assert.equal(recoveredClose.closedRecovered, 1);
   assert.equal(state.openPositions.length, 0);
