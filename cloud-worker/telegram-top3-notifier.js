@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.0';
+const VERSION = '5.4.1';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1403,28 +1403,19 @@ function classifyAndRouteStrategy(input) {
   const nearDynamicEmas = isLong
     ? Number(barInfo.distEma29Pct) >= -2.0 && Number(barInfo.distEma29Pct) <= 3.6
     : Number(barInfo.distEma29Pct) <= 2.0 && Number(barInfo.distEma29Pct) >= -3.6;
+  const closedSignals = SharedE123Decision.directionalChartSignals(fClosed, normalizedSide);
+  const liveSignals = SharedE123Decision.directionalChartSignals(fLive, normalizedSide);
   const releaseNow = Boolean(
-    (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp || fClosed.rangeReleaseDown || fClosed.boxBreakoutDown)) ||
-    (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp || fLive.rangeReleaseDown || fLive.boxBreakoutDown)) ||
+    closedSignals.release || liveSignals.release ||
     (bucketDecision.hasSolidCause && (isLong
       ? (curPrice >= barInfo.boxHigh12 * 0.999 || barInfo.closedBar.close > barInfo.closedBar.open)
       : (curPrice <= barInfo.boxLow12 * 1.001 || barInfo.closedBar.close < barInfo.closedBar.open)) && distBaseAtr <= 2.45)
   );
-  const reloadSignal = Boolean(
-    (fClosed && (fClosed.wyckoffReaccumSweepLps || fClosed.wyckoffRedistributionLps)) ||
-    (fLive && (fLive.wyckoffReaccumSweepLps || fLive.wyckoffRedistributionLps)) ||
-    (nearDynamicEmas && (isLong
-      ? (barInfo.closedBar.low <= barInfo.ema21 * 1.008 && barInfo.closedBar.close > barInfo.closedBar.open && curPrice >= barInfo.ema21 * 0.997)
-      : (barInfo.closedBar.high >= barInfo.ema21 * 0.992 && barInfo.closedBar.close < barInfo.closedBar.open && curPrice <= barInfo.ema21 * 1.003)))
-  );
-  const springOr2ndWave = Boolean(
-    isFreshLtb ||
-    (fClosed && (fClosed.wyckoffSpringBull || fClosed.wyckoffSpringBear || fClosed.boxSweepReclaimUp || fClosed.boxSweepReclaimDown)) ||
-    (fLive && (fLive.wyckoffSpringBull || fLive.wyckoffSpringBear || fLive.boxSweepReclaimUp || fLive.boxSweepReclaimDown)) ||
-    (bucket === 'E3_NEW_OPPORTUNITY' && releaseNow &&
-      (isLong ? Number(barInfo.lowerWickPct) >= 24 && barInfo.closedBar.close > barInfo.closedBar.open
-        : Number(barInfo.upperWickPct) >= 24 && barInfo.closedBar.close < barInfo.closedBar.open))
-  );
+  const reloadSignal = SharedE123Decision.confirmedReload({
+    side: normalizedSide, bar: barInfo.closedBar, ema21: barInfo.ema21, price: curPrice,
+    nearDynamicEmas, structuralReload: closedSignals.reload
+  });
+  const springOr2ndWave = Boolean(isFreshLtb || closedSignals.reclaim);
   const lsrSqueezeActive = isLong
     ? (Number(lsrTr5) < -0.5 || Number(lsr5) <= 1.15)
     : (Number(lsrTr5) > 0.5 || Number(lsr5) >= 1.85);
@@ -1448,7 +1439,7 @@ function classifyAndRouteStrategy(input) {
     side: normalizedSide, bucket, bucketState, oiEff, derivedEb: expBtc, hftJump,
     maxTl: hft.maxTl, trMin1: hft.trMin1, hasSolidCause: bucketDecision.hasSolidCause,
     releaseNow, closedTaker: directionalTaker,
-    liveContinuation: Boolean(liveContinuation), reloadSignal, springOr2ndWave,
+    liveContinuation: Boolean(liveContinuation), reloadSignal, springOr2ndWave, hadFirstShot: bucketDecision.hadFirstShot,
     candleShieldVeto: Boolean(candleShieldVeto) || !macroPermission, accum, lsrSqueezeActive, nearDynamicEmas,
     hasHigherLow4h: higherLow4h, anyLtbBroken: Boolean(isFreshLtb), preferredEngineKey: preferred
   });
@@ -1466,7 +1457,7 @@ function classifyAndRouteStrategy(input) {
     ? strategyKey + ' · ' + bucket + ' · score ' + engineDecision.winner.score
     : '';
   return {
-    strategyKey, strategyBucketId, strategyTitle, approved, routeVeto, triggerDetail,
+    strategyKey, strategyBucketId, strategyTitle, approved, routeVeto, triggerDetail, reloadConfirmed: reloadSignal,
     distBaseAtr, boxPosFrac, macroRange, macroOk: Boolean(macroPermission),
     isRootEntry: Boolean(approved && bucket === 'E1_WAVE_START'),
     rootFivePillarsApproved, rootPillars,
@@ -2057,13 +2048,21 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     oiAvailable ? directionalOiTrend : null,
     cfg.minOiTrend
   );
+  const macroBiasOpposes = (snapshot) => snapshot && snapshot.bias && snapshot.bias !== 'UNAVAILABLE' && snapshot.bias !== 'NEUTRAL' && snapshot.bias !== side;
+  const macroMode = macroContext.mode;
+  const macroUnavailable = [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias === 'UNAVAILABLE');
+  const macroVeto = cfg.mtfEnabled && macroMode === 'STRICT'
+    ? (macroUnavailable || [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias !== side))
+    : (cfg.mtfEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroContext.primary) && macroBiasOpposes(macroContext.secondary));
+
   const flowEvidence = {
     ratio: directionalTakerRatio, minimum: cfg.minTakerRatio,
+    strategy: route.strategyKey, reloadConfirmed: route.reloadConfirmed,
     wick: side === 'LONG' ? barInfo.upperWickPct : barInfo.lowerWickPct,
-    realTaker: Number.isFinite(barInfo.closedBar.takerBuyVol) && barInfo.closedBar.takerBuyVol >= 0 && barInfo.closedBar.volume > 0,
+    realTaker: Number.isFinite(barInfo.closedBar.takerBuyVol) && barInfo.closedBar.takerBuyVol >= 0 && barInfo.closedBar.volume > 0 && barInfo.closedBar.takerBuyVol <= barInfo.closedBar.volume,
     freshBreak: side === 'LONG' ? SharedE123Decision.freshClosedBreak(candlesTf.slice(0, -1), tf, CACHED_SANDBOX?.EncryptosTrendlinesLtb?.computeAutoTrendlines).long : SharedE123Decision.freshClosedBreak(candlesTf.slice(0, -1), tf, CACHED_SANDBOX?.EncryptosTrendlinesLtb?.computeAutoTrendlines).short,
     directionalClose: side === 'LONG' ? barInfo.closedBarBull : barInfo.closedBarBear,
-    macroCause: Boolean(accum.hasHtfAccum && btcSupportsSide),
+    macroCause: Boolean((route.strategyKey === 'E2' ? !macroVeto : accum.hasHtfAccum) && btcSupportsSide),
     flowConfirmed: Boolean(oiAvailable && deskOiGate.approved && Number(hft.tpsRatio) >= 1.25),
     nearBase: route.distBaseAtr <= 3.1 && Math.abs(barInfo.distEma29Pct) <= cfg.maxDistEma29Pct,
     rejected: side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close
@@ -2117,13 +2116,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       netRR: Number(Math.max(1, rr).toFixed(2)), stopMode: requestedStopMode
     });
   }
-
-  const macroBiasOpposes = (snapshot) => snapshot && snapshot.bias && snapshot.bias !== 'UNAVAILABLE' && snapshot.bias !== 'NEUTRAL' && snapshot.bias !== side;
-  const macroMode = macroContext.mode;
-  const macroUnavailable = [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias === 'UNAVAILABLE');
-  const macroVeto = cfg.mtfEnabled && macroMode === 'STRICT'
-    ? (macroUnavailable || [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias !== side))
-    : (cfg.mtfEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroContext.primary) && macroBiasOpposes(macroContext.secondary));
 
   const isDecoupledG5 = Boolean(riskPlan?.immuneToBtcReset ||
     (side === 'LONG' && btcRegime?.inAnyReset && eb5Val > 1.5 && eb1h >= 0));
@@ -2214,12 +2206,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!phaseGate.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
   else if (!median20Gate.approved) veto = `trades_abaixo_mediana20(${median20Gate.ratio === null ? 'indisponivel' : median20Gate.ratio.toFixed(2) + 'x'})`;
   else if (!deskOiGate.approved) veto = `oi_trend_direcional(${Number(deskOiGate.observed).toFixed(2)}<${deskOiGate.minimum})`;
-  else if (!deskTakerGate.approved) veto = `taker_contexto(${deskTakerGate.observed ?? 'indisponivel'}; minimo=${deskTakerGate.minimum}; ${deskTakerGate.mode})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryAllowed) veto = reentryReason;
   else if (isStretchedFromEma29 && !route.isRootEntry) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
+  else if (!deskTakerGate.approved) veto = `taker_contexto(${deskTakerGate.observed ?? 'indisponivel'}; minimo=${deskTakerGate.minimum}; ${deskTakerGate.mode})`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
   else if (!riskPlan || Number(riskPlan.netRR) < cfg.minCorridorRR) veto = `corredor_livre_inferior_${cfg.minCorridorRR}R(${riskPlan?.netRR ?? 'indisponivel'})`;
@@ -2290,7 +2282,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: !riskPlan?.feasible ? 'VETO' : isStretchedFromEma29 ? 'WAIT' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
     { id: 'A9', name: 'VELOCIDADE HFT', vote: !median20Gate.approved ? 'VETO' : !(hft.trMin1 > 0) ? 'WAIT' : (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
-    { id: 'A10', name: 'REENTRADA / TAKER', vote: !reentryAllowed ? 'VETO' : deskTakerGate.approved ? 'OK' : deskTakerGate.mode === 'WAIT_FLOW' ? 'WAIT' : 'VETO', detail: reentryMode + ' · Taker ' + deskTakerGate.mode },
+    { id: 'A10', name: 'REENTRADA / TAKER', vote: !reentryAllowed ? 'VETO' : deskTakerGate.approved ? 'OK' : deskTakerGate.mode.startsWith('WAIT_') ? 'WAIT' : 'VETO', detail: reentryMode + ' · Taker ' + deskTakerGate.mode },
     { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: isFreshLtbSide ? 'OK' : 'WAIT', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
     { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
   ];

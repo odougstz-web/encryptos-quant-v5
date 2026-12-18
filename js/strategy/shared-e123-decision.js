@@ -254,6 +254,27 @@
     return 'G1';
   }
 
+  function directionalChartSignals(features, side) {
+    const f = features || {};
+    return side === 'SHORT'
+      ? { release: Boolean(f.rangeReleaseDown || f.boxBreakoutDown),
+          reload: Boolean(f.wyckoffRedistributionLps),
+          reclaim: Boolean(f.wyckoffSpringBear || f.boxSweepReclaimDown) }
+      : { release: Boolean(f.rangeReleaseUp || f.boxBreakoutUp),
+          reload: Boolean(f.wyckoffReaccumSweepLps),
+          reclaim: Boolean(f.wyckoffSpringBull || f.boxSweepReclaimUp) };
+  }
+
+  function confirmedReload({ side, bar, ema21, price, nearDynamicEmas, structuralReload } = {}) {
+    if (!bar || nearDynamicEmas !== true || ![bar.open, bar.close, ema21, price].every(v => Number.isFinite(v) && v > 0)) return false;
+    if (side === 'SHORT') {
+      return bar.close < bar.open && bar.close <= ema21 && price <= ema21 &&
+        (structuralReload === true || (Number.isFinite(bar.high) && bar.high >= ema21));
+    }
+    return bar.close > bar.open && bar.close >= ema21 && price >= ema21 &&
+      (structuralReload === true || (Number.isFinite(bar.low) && bar.low <= ema21));
+  }
+
   function evaluateEngines(input = {}) {
     const side = String(input.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
     const sign = side === 'SHORT' ? -1 : 1;
@@ -300,11 +321,15 @@
       { key: STRATEGY_KEYS.E1, bucket: 'E1', score: scoreE1, triggered: !shielded && triadPowerConfirmed &&
         (bucket === 'E1_WAVE_START' || hasSolidCause) && releaseNow && (closedTaker >= 1.04 || liveContinuation) },
       { key: STRATEGY_KEYS.E2, bucket: 'E2', score: scoreE2, triggered: !shielded && triadPowerConfirmed && reloadSignal },
-      { key: STRATEGY_KEYS.E3, bucket: 'E3', score: scoreE3, triggered: !shielded && triadPowerConfirmed && springOr2ndWave }
+      { key: STRATEGY_KEYS.E3, bucket: 'E3', score: scoreE3, triggered: !shielded && triadPowerConfirmed && input.hadFirstShot === true && accum.hasHtfAccum === true && springOr2ndWave }
     ];
+    const classified = bucket === 'E1_WAVE_START' ? STRATEGY_KEYS.E1
+      : bucket === 'E2_PULLBACK' ? STRATEGY_KEYS.E2
+      : bucket === 'E3_NEW_OPPORTUNITY' ? STRATEGY_KEYS.E3 : '';
     const preferred = String(input.preferredEngineKey || '');
     candidates.sort((a, b) => {
       if (a.triggered !== b.triggered) return a.triggered ? -1 : 1;
+      if (a.triggered && (a.key === classified || b.key === classified)) return a.key === classified ? -1 : 1;
       if (a.key === preferred && b.score - a.score <= 6) return -1;
       if (b.key === preferred && a.score - b.score <= 6) return 1;
       return b.score - a.score;
@@ -339,6 +364,19 @@
     const valid = Number.isFinite(ratio) && ratio >= 0 && Number.isFinite(minimum) && minimum > 0;
     const wickOk = Number.isFinite(wick) && wick >= 0 && wick <= 44;
     if (!valid || !wickOk) return { approved: false, mode: 'VETO', observed: valid ? ratio : null, minimum };
+    if (input.strategy === 'E2') {
+      if (input.rejected === true) return { approved: false, mode: 'VETO', observed: ratio, minimum };
+      if (input.reloadConfirmed !== true) return { approved: false, mode: 'WAIT_RELOAD', observed: ratio, minimum };
+      if (input.realTaker !== true || input.directionalClose !== true || input.nearBase !== true) {
+        return { approved: false, mode: 'VETO', observed: ratio, minimum };
+      }
+      if (ratio >= minimum) return { approved: true, mode: 'STANDARD', observed: ratio, minimum };
+      // Reclaim is a different trigger than a breakout. Don't accept opposing
+      // flow, and require independent confirmation for a below-Desk reading.
+      const floor = Math.max(1.0, minimum * 0.80);
+      const approved = input.macroCause === true && input.flowConfirmed === true && wick <= 30 && ratio >= floor;
+      return { approved, mode: approved ? 'RELOAD_CONTEXT' : 'WAIT_FLOW', observed: ratio, minimum, floor };
+    }
     if (ratio >= minimum) return { approved: true, mode: 'STANDARD', observed: ratio, minimum };
     const floor = Math.max(0.90, minimum * 0.80);
     const contextual = input.realTaker === true && input.freshBreak === true &&
@@ -353,9 +391,10 @@
     if (/stop_estrutural_esticado|esticada|distância ema29/.test(text)) {
       return pullingBack ? 'PULLBACK_FORMING' : 'WAIT_PULLBACK';
     }
+    if (/wait_reload|gatilho_compartilhado_e2/.test(text)) return 'PULLBACK_FORMING';
     if (/taker|fluxo/.test(text)) return 'WAIT_FLOW';
     return null;
   }
 
-  return { freshClosedBreak, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
+  return { directionalChartSignals, confirmedReload, freshClosedBreak, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });

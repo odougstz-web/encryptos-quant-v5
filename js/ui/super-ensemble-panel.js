@@ -909,27 +909,24 @@
     }
 
     var hftJump = Math.max(candidate.tpsRatio, Number((fClosed && fClosed.tpsJumpRatio) || 1), Number((fLive && fLive.tpsJumpRatio) || 1));
-    var releaseNow = Boolean(
-      (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp)) ||
-      (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp)) ||
-      (candidate.hasSolidCause && (curPx >= boxHigh * 0.999 || closedBar.close > closedBar.open) && effDistBaseAtr <= 2.45)
-    );
-    var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
-    var reloadSignal = Boolean(
-      (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
-      (nearDynamicEmas && closedBar.low <= ema21 * 1.008 && closedBar.close > closedBar.open && closedBar.close >= ema21 * 0.997 && curPx >= ema21 * 0.997)
-    );
-    var springOr2ndWave = Boolean(
-      anyLtbBroken ||
-      (fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) ||
-      (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) ||
-      (candidate.bucket === 'E3_NEW_OPPORTUNITY' && (releaseNow || lowerWickPct >= 24) && closedBar.close > closedBar.open)
-    );
     var prefEngineKey = (BUCKET_META[candidate.bucket] && BUCKET_META[candidate.bucket].engineKey) || candidate.preEngine;
     var sharedEngineDecision = root && root.EncryptosE123Decision;
     if (!sharedEngineDecision || typeof sharedEngineDecision.evaluateEngines !== 'function') {
       throw new Error('Motor compartilhado E1/E2/E3 indisponível');
     }
+    var closedSignals = sharedEngineDecision.directionalChartSignals(fClosed, 'LONG');
+    var liveSignals = sharedEngineDecision.directionalChartSignals(fLive, 'LONG');
+    var freshBreak = sharedEngineDecision.freshClosedBreak(candlesTf.slice(0, -1), tf, root.EncryptosTrendlinesLtb && root.EncryptosTrendlinesLtb.computeAutoTrendlines).long;
+    var releaseNow = Boolean(
+      closedSignals.release || liveSignals.release ||
+      (candidate.hasSolidCause && (curPx >= boxHigh * 0.999 || closedBar.close > closedBar.open) && effDistBaseAtr <= 2.45)
+    );
+    var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
+    var reloadSignal = sharedEngineDecision.confirmedReload({
+      side: 'LONG', bar: closedBar, ema21: ema21, price: curPx,
+      nearDynamicEmas: nearDynamicEmas, structuralReload: closedSignals.reload
+    });
+    var springOr2ndWave = Boolean(freshBreak || closedSignals.reclaim);
     var engineDecision = sharedEngineDecision.evaluateEngines({
       side: 'LONG',
       bucket: candidate.bucket,
@@ -945,12 +942,13 @@
       liveContinuation: liveBar.close > closedBar.close,
       reloadSignal: reloadSignal,
       springOr2ndWave: springOr2ndWave,
+      hadFirstShot: candidate.hadFirstShot,
       candleShieldVeto: candleShieldVeto,
       accum: candidate.accum,
       lsrSqueezeActive: candidate.lsrSqueezeActive,
       nearDynamicEmas: nearDynamicEmas,
       hasHigherLow4h: Boolean(plan4h && plan4h.hasHigherLow),
-      anyLtbBroken: anyLtbBroken,
+      anyLtbBroken: freshBreak,
       preferredEngineKey: prefEngineKey
     });
     var triadPowerConfirmed = engineDecision.triadPowerConfirmed;
@@ -1089,12 +1087,12 @@
     }
 
     var strategyCfg = sharedControl && sharedControl.strategy || {};
-    var freshBreak = sharedEngineDecision.freshClosedBreak(candlesTf.slice(0, -1), tf, root.EncryptosTrendlinesLtb && root.EncryptosTrendlinesLtb.computeAutoTrendlines).long;
     var flowEvidence = {
       ratio: closedTaker, minimum: Number(strategyCfg.minTakerRatio || 1.15), wick: upperWickPct,
-      realTaker: Number.isFinite(closedBar.takerBuyVol) && closedBar.takerBuyVol >= 0 && closedBar.volume > 0,
+      strategy: winner.bucket, reloadConfirmed: reloadSignal,
+      realTaker: Number.isFinite(closedBar.takerBuyVol) && closedBar.takerBuyVol >= 0 && closedBar.volume > 0 && closedBar.takerBuyVol <= closedBar.volume,
       freshBreak: freshBreak, directionalClose: closedBar.close > closedBar.open,
-      macroCause: Boolean(candidate.accum.hasHtfAccum && !macroBlock),
+      macroCause: Boolean((winner.bucket === 'E2' || candidate.accum.hasHtfAccum) && !macroBlock),
       flowConfirmed: Boolean(candidate.oiEff >= Number(strategyCfg.minOiTrend ?? 2) && hftJump >= 1.25),
       nearBase: effDistBaseAtr <= 3.1 && Math.abs(distEma29Pct) <= Number(strategyCfg.maxDistEma29Pct || 3.5),
       rejected: liveBar.close < closedBar.close
