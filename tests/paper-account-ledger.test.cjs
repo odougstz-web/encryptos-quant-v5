@@ -173,6 +173,21 @@ test('Firebase ledger fails closed when conditional transaction metadata is abse
 });
 
 
+test('legacy Terminal quantity fields derive remaining exposure without remWeight', () => {
+  const summary = ledgerApi.summarizePosition({
+    id: 'TERM-LEGACY-FRACTION',
+    symbol: 'ETHUSDT',
+    side: 'LONG',
+    source: 'PAPER_TERMINAL',
+    initialQty: 8,
+    remQty: 3,
+    marginUsd: 80
+  });
+  assert.equal(summary.qty, 8);
+  assert.equal(summary.remainingQty, 3);
+  assert.equal(summary.remainingFraction, 0.375);
+});
+
 test('legacy reconciliation updates remaining quantity, fraction and margin after partials', async () => {
   const mock = firebaseMock();
   const ledger = create(mock);
