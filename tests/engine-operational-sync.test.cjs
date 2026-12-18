@@ -32,8 +32,10 @@ function loadPaperBot() {
   };
   let reservationSeq = 0;
   const reservations = new Map();
+  const ledgerState = { schemaVersion: 1, revision: 0, positions: {}, reservations: {} };
   const ledger = {
     async importLegacyOpenPositions() { return { ok: true, imported: 0, updated: 0 }; },
+    async read() { return JSON.parse(JSON.stringify(ledgerState)); },
     async reserveOpen(input) {
       const reservation = {
         reservationId: 'TEST_RES_' + (++reservationSeq),
@@ -41,11 +43,34 @@ function loadPaperBot() {
         idempotencyKey: input.idempotencyKey
       };
       reservations.set(reservation.reservationId, reservation);
+      ledgerState.reservations[reservation.reservationId] = Object.assign({}, reservation, {
+        symbol: input.symbol, side: input.side, source: input.source, status: 'RESERVED'
+      });
       return { ok: true, reservation };
     },
-    async commitOpen() { return { ok: true }; },
+    async commitOpen(reservationId, position) {
+      const reservation = ledgerState.reservations[reservationId];
+      if (reservation) reservation.status = 'OPEN';
+      ledgerState.positions[position.id] = {
+        id: position.id, symbol: position.symbol, side: position.side,
+        source: position.source, status: 'OPEN', snapshot: JSON.parse(JSON.stringify(position)),
+        reservationId, marginUsd: position.marginUsd
+      };
+      return { ok: true };
+    },
     async releaseReservation() { return { ok: true }; },
-    async closePosition() { return { ok: true }; }
+    async closePosition(id, closeRecord) {
+      if (ledgerState.positions[id]) {
+        ledgerState.positions[id].status = 'CLOSED';
+        ledgerState.positions[id].closeRecord = closeRecord;
+      }
+      return { ok: true };
+    },
+    async updatePosition(id, position) {
+      if (!ledgerState.positions[id]) return { ok: false, reason: 'not found' };
+      ledgerState.positions[id].snapshot = JSON.parse(JSON.stringify(position));
+      return { ok: true };
+    }
   };
   const window = {
     localStorage,
@@ -97,7 +122,7 @@ function loadPaperBot() {
   const source = fs.readFileSync(path.join(root, 'js/core/paperbot-telegram-live.js'), 'utf8');
   sandbox.window.EncryptosPaperExecution = require('../js/strategy/paper-execution.js');
   vm.runInNewContext(source, sandbox, { filename: 'js/core/paperbot-telegram-live.js', timeout: 5000 });
-  return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage, ledger, reservations };
+  return { bot: window.EncryptosPaperTelegram, window, listeners, localStorage, ledger, reservations, ledgerState };
 }
 
 test('Desk shared contract round-trips ML and backtest thresholds for every motor', () => {
@@ -420,4 +445,37 @@ test('Paper Bot settings modal cannot override the Desk master switch or shared 
   assert.doesNotMatch(source, /cfg\.enabled = Boolean\(document\.getElementById\('eq-ptg-on'/);
   assert.doesNotMatch(source, /cfg\.minOiTrend = Number\(document\.getElementById\('eq-ptg-oi'/);
   assert.doesNotMatch(source, /function setEnabled\(/);
+});
+
+
+test('Paper Radar restores canonical positions and reconciles a close after a browser restart', async () => {
+  const { bot, ledgerState } = loadPaperBot();
+  const snapshot = {
+    id: 'PAPER_RESTORE_1', source: 'PAPER_RADAR', symbol: 'SOLUSDT', side: 'LONG',
+    entry: 100, stop: 95, initialStop: 95, qtyInitial: 2, qtyOpen: 2,
+    notionalInitial: 200, marginUsd: 50, leverage: 4, lastPrice: 102,
+    openedAt: Date.now() - 60000, partials: []
+  };
+  ledgerState.positions[snapshot.id] = {
+    id: snapshot.id, symbol: snapshot.symbol, side: snapshot.side, source: 'PAPER_RADAR',
+    status: 'OPEN', reservationId: 'RES_RESTORE_1', snapshot
+  };
+
+  const restored = await bot.restoreCanonicalPositions();
+  assert.equal(restored.restored, 1);
+  assert.equal(bot.getState().openPositions.length, 1);
+  assert.equal(bot.getState().openPositions[0].id, snapshot.id);
+
+  const closeRecord = { id: snapshot.id, source: 'PAPER_RADAR', netUsd: 12.5, reason: 'STOP / TARGET RECOVERY' };
+  ledgerState.positions[snapshot.id].status = 'CLOSED';
+  ledgerState.positions[snapshot.id].closeRecord = closeRecord;
+  const reconciled = await bot.restoreCanonicalPositions();
+  assert.equal(reconciled.closedRecovered, 1);
+  assert.equal(bot.getState().openPositions.length, 0);
+  assert.equal(bot.getState().journal.some(row => row.id === snapshot.id), true);
+  assert.equal(bot.getState().equity, 1012.5);
+
+  await bot.restoreCanonicalPositions();
+  assert.equal(bot.getState().equity, 1012.5, 'restart reconciliation must not realize the same close twice');
+  assert.equal(bot.getState().journal.filter(row => row.id === snapshot.id).length, 1);
 });
