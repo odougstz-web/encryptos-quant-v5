@@ -494,7 +494,7 @@ test('server-side strategy loop remains independent of the browser and chained b
   assert.ok(worker.includes('await runCloudAlertCycle()'));
   assert.ok(workflow.includes('Auto-chain next collector turn with repository token'));
   assert.ok(workflow.includes('/actions/workflows/cloud-collector.yml/dispatches'));
-  assert.ok(watchdog.includes("cron: '7,22,37,52 * * * *'"));
+  assert.ok(watchdog.includes("cron: '2-59/5 * * * *'"));
   assert.ok(watchdog.includes('cloud-worker/actions-24x7-watchdog.js'));
 });
 

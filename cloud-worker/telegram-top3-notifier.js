@@ -3513,6 +3513,10 @@ async function runCloudAlertCycle() {
       version: VERSION
     }), true);
     delete tgState.pendingSave;
+  } else {
+    // Refresh only the persisted ledger timestamp after a successful clean cycle.
+    // Never advertise unsaved positions or refresh on a failed cycle.
+    await fbReq('telegram_cloud_state', 'PATCH', { updatedAt: Date.now() }, true);
   }
 
   return {
