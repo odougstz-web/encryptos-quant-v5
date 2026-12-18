@@ -3288,6 +3288,12 @@ async function runCloudAlertCycle() {
     if (String(canonical.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
         String(canonical.status || '').toUpperCase() !== 'CLOSED') continue;
     const positionId = String(canonical.id || '');
+    const closedSymbol = String(canonical.symbol || canonical.snapshot?.symbol || '').toUpperCase();
+    const staleWatcher = closedSymbol ? tgState.watching?.[closedSymbol] : null;
+    if (staleWatcher && cloudPaperPositionId(closedSymbol, staleWatcher) === positionId) {
+      delete tgState.watching[closedSymbol];
+      recoveryStateDirty = true;
+    }
     if (!positionId || (tgState.history || []).some((record) => String(record.id) === positionId)) continue;
     const closeRecord = canonical.closeRecord && typeof canonical.closeRecord === 'object'
       ? canonical.closeRecord : {};
@@ -3328,7 +3334,7 @@ async function runCloudAlertCycle() {
 
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
-  if (!altSyms.length && !Object.keys(tgState.watching).length) {
+  if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
