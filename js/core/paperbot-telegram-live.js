@@ -182,6 +182,8 @@
     if (Number.isFinite(Number(risk.partialTakePct))) cfg.partialTakePct = Number(risk.partialTakePct);
     if (Number.isFinite(Number(risk.partialTriggerRoePct))) cfg.partialTriggerRoePct = Number(risk.partialTriggerRoePct);
     cfg.allowUnlimitedPaperEntries = risk.allowUnlimitedPaperEntries === true;
+    cfg.maxTradesShift = cfg.allowUnlimitedPaperEntries ? 0
+      : Math.max(1, Math.min(100, Math.round(Number(risk.maxTradesPerDay) || 3)));
     cfg.maxOpenPositions = cfg.allowUnlimitedPaperEntries ? 0
       : Math.max(1, Math.min(50, Math.round(Number(risk.maxOpenPositions) > 0 ? Number(risk.maxOpenPositions) : 6)));
     cfg.maxOpenLong = cfg.allowUnlimitedPaperEntries ? 0
@@ -472,7 +474,7 @@
       );
       if (ddPct <= -Math.abs(Number(cfg.maxDailyDdPct) || 1.5)) return { ok: false, reason: `Disjuntor diário da conta (${ddPct.toFixed(2)}%)` };
       if (maxTrades > 0 && tradesToday >= maxTrades) return { ok: false, reason: `Limite de trades da conta (${tradesToday}/${maxTrades})` };
-      if (Date.now() - (runtime.cooldownMap[sym] || 0) < (Number(cfg.cooldownMin) || 45) * 60000) return { ok: false, reason: 'Cooldown ativo' };
+      if (Date.now() - (runtime.cooldownMap[sym] || 0) < (cfg.cooldownMin === 0 ? 0 : Number(cfg.cooldownMin) || 45) * 60000) return { ok: false, reason: 'Cooldown ativo' };
 
       const oiVal = Number(meta?.oiTrend);
       const directionalOiVal = String(meta.side || '').toUpperCase() === 'SHORT' ? -oiVal : oiVal;

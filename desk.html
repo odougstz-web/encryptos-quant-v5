@@ -24,7 +24,7 @@
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
 <script src="./js/core/paper-account-ledger.js?v=5.4"></script>
 <script src="./js/core/desk-cloud-client.js?v=5.2.0"></script>
-<script src="./js/core/engine-control-config.js?v=5.5"></script>
+<script src="./js/core/engine-control-config.js?v=5.7"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
@@ -852,17 +852,21 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     <section class="cfg-pane" data-cfg-pane="posicoes">
       <div class="cfg-pane-intro">A área abaixo lista posições virtuais acompanhadas pelo worker na nuvem. As ações removem esse acompanhamento e registram o resultado virtual; não enviam ordens de fechamento à corretora.</div>
       <div class="cfg-card">
-        <span class="cfg-card-title">Limites de acompanhamento</span>
+        <span class="cfg-card-title">Limites de operações Paper</span>
         <div class="c-grid">
-          <div><label class="c-lbl" for="cMaxO">Máximo de posições acompanhadas</label><input id="cMaxO" type="number" min="1" max="50" step="1" value="6" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cBeCd">Cooldown de reentrada / BE (min)</label><input id="cBeCd" type="number" min="3" max="240" step="1" value="15" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cMaxDay">Entradas por dia (UTC)</label><input required id="cMaxDay" type="number" min="1" max="100" step="1" value="3" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cMaxO">Posições simultâneas</label><input id="cMaxO" required type="number" min="1" max="50" step="1" value="6" class="c-inp" /></div>
         </div>
         <div class="c-grid">
-          <div><label class="c-lbl" for="cMaxLong">Máximo de posições LONG</label><input id="cMaxLong" type="number" min="1" max="50" step="1" value="4" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cMaxShort">Máximo de posições SHORT</label><input id="cMaxShort" type="number" min="1" max="50" step="1" value="3" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cCooldown">Cooldown por moeda (min)</label><input required id="cCooldown" type="number" min="0" max="1440" step="1" value="45" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBeCd">Reentrada após 0x0 (min)</label><input required id="cBeCd" type="number" min="3" max="240" step="1" value="15" class="c-inp" /></div>
+        </div>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="cMaxLong">Máximo de posições LONG</label><input id="cMaxLong" required type="number" min="1" max="50" step="1" value="4" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cMaxShort">Máximo de posições SHORT</label><input id="cMaxShort" required type="number" min="1" max="50" step="1" value="3" class="c-inp" /></div>
         </div>
         <label class="c-lbl" for="cUnlimitedPaperEntries" style="display:flex;align-items:center;gap:8px;margin-top:10px;"><input id="cUnlimitedPaperEntries" type="checkbox" /> Permitir entradas ilimitadas somente no teste Paper</label>
-        <div class="cfg-note warning">Desativado por padrão. Ao ativar, o limite total e os limites direcionais são removidos apenas do acompanhamento virtual; nunca libera ordens em corretora.</div>
+        <div class="cfg-note warning">Escolha de 1 a 100 entradas por dia e até 50 posições simultâneas. O modo ilimitado remove esses limites e os de LONG e SHORT só no Paper. Cooldown de 0 a 1440 min (0 desativa a espera geral). A espera após 0x0 (3 a 240 min), a quarentena pós-stop e as travas de risco continuam independentes.</div>
       </div>
       <div class="cfg-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><strong class="cfg-card-title" style="margin:0;">🌊 Acompanhamentos abertos na nuvem</strong><button id="btnCloseAll" type="button" class="chip" title="Remove todos os acompanhamentos virtuais; não fecha posições na corretora." style="border-color:var(--red);color:#ff8fa3;">Limpar monitoramento</button></div>
@@ -1863,12 +1867,15 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
     var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
     if(ec&&ec.risk&&ec.mtf){
-      $id('cMaxO').value=ec.risk.maxOpenPositions;
-      $id('cMaxLong').value=ec.risk.maxOpenLong;
-      $id('cMaxShort').value=ec.risk.maxOpenShort;
+      $id('cMaxDay').value=ec.risk.maxTradesPerDay || 3;
+      $id('cCooldown').value=ec.risk.cooldownMin;
+      $id('cBeCd').value=ec.worker.beReentryCooldownMin;
+      $id('cMaxO').value=ec.risk.maxOpenPositions || 6;
+      $id('cMaxLong').value=ec.risk.maxOpenLong || 4;
+      $id('cMaxShort').value=ec.risk.maxOpenShort || 3;
       $id('cUnlimitedPaperEntries').checked=ec.risk.allowUnlimitedPaperEntries===true;
-      ['cMaxO','cMaxLong','cMaxShort'].forEach(function(id){$id(id).disabled=$id('cUnlimitedPaperEntries').checked;});
-      $id('cUnlimitedPaperEntries').onchange=function(){var enabled=this.checked;['cMaxO','cMaxLong','cMaxShort'].forEach(function(id){$id(id).disabled=enabled;});};
+      ['cMaxDay','cMaxO','cMaxLong','cMaxShort'].forEach(function(id){$id(id).disabled=$id('cUnlimitedPaperEntries').checked;});
+      $id('cUnlimitedPaperEntries').onchange=function(){var enabled=this.checked;['cMaxDay','cMaxO','cMaxLong','cMaxShort'].forEach(function(id){$id(id).disabled=enabled;});};
       $id('cMtfEnabled').checked=ec.mtf.enabled!==false;
       $id('cRiskPct').value=ec.risk.riskPerTradePct;
       $id('cLevMode').value=ec.risk.leverageMode;
@@ -1930,6 +1937,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var numericFields=$id('cfgBg').querySelectorAll('input[type="number"]');
     for(var ni=0;ni<numericFields.length;ni++){
       if(!numericFields[ni].checkValidity()){
+        var pane=numericFields[ni].closest('[data-cfg-pane]');
+        if(pane)setCfgTab(pane.dataset.cfgPane);
         numericFields[ni].reportValidity();
         numericFields[ni].focus();
         return false;
@@ -1974,7 +1983,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         maxOpenPositions:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value)||6))),
         maxOpenLong:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value)||4))),
         maxOpenShort:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value)||3))),
-        beReentryCooldownMin:+$id('cBeCd').value||15,
+        maxTradesPerDay:$id('cUnlimitedPaperEntries').checked?0:Number($id('cMaxDay').value),
+        cooldownMin:Number($id('cCooldown').value),
+        beReentryCooldownMin:Number($id('cBeCd').value),
         requireLtbBreak:$id('cReqLtb').checked,
         requireMedian20:$id('cReqMed').checked,
         requireOosPositive:$id('cReqOos').checked,
@@ -2020,7 +2031,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         rawControl.risk.maxOpenPositions=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value)||6)));
         rawControl.risk.maxOpenLong=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value)||4)));
         rawControl.risk.maxOpenShort=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value)||3)));
-        rawControl.risk.cooldownMin=+$id('cBeCd').value||15;
+        rawControl.risk.maxTradesPerDay=nextCfg.maxTradesPerDay;
+        rawControl.risk.cooldownMin=nextCfg.cooldownMin;
         rawControl.mtf.enabled=$id('cMtfEnabled').checked;
         rawControl.mtf.travelMode=$id('cTravelMode').value;
         rawControl.mtf.macroFilterMode=$id('cMacroFilter').value;
@@ -2050,7 +2062,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         rawControl.worker.minCorridorRR=+$id('cMinCorridor').value||1.25;
         rawControl.worker.beAtrMult=+$id('cBeAtr').value||0.95;
         rawControl.worker.maxHoldHours=+$id('cMaxHold').value||72;
-        rawControl.worker.beReentryCooldownMin=+$id('cBeCd').value||15;
+        rawControl.worker.beReentryCooldownMin=nextCfg.beReentryCooldownMin;
         rawControl.worker.riskBudgetRoePct=+$id('cRiskBudget').value||11;
         rawControl.worker.capitalUsd=+$id('cCapitalUsd').value||1000;
         rawControl.worker.enableReversals=$id('cEnableReversals').checked;
@@ -2213,7 +2225,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(!snapshot||typeof snapshot!=='object')return 'parâmetros não informados';
     var lev=Number(snapshot.maxLeverage)||0,risk=Number(snapshot.riskPerTradePct)||0;
     var stop=String(snapshot.stopMode||'--'),tf=String(snapshot.entryTf||'--').toUpperCase(),side=String(snapshot.sideMode||'--');
-    return 'Lev '+lev+'x · risco '+risk+'% · stop '+stop+' · TF '+tf+' · '+side;
+    return 'Lev '+lev+'x · risco '+risk+'% · stop '+stop+' · TF '+tf+' · '+side+
+      (snapshot.maxTradesPerDay==null?'':' · '+(snapshot.maxTradesPerDay || '∞')+'/dia · '+(snapshot.maxOpenPositions || '∞')+' simultâneas · espera '+snapshot.cooldownMin+' min')+
+      (snapshot.beReentryCooldownMin==null?'':' · 0x0 '+snapshot.beReentryCooldownMin+' min');
   }
   function currentDeskConfigSnapshot(){
     var c=window.EncryptosEngineControl&&typeof window.EncryptosEngineControl.getConfig==='function'
@@ -2262,6 +2276,15 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         'Parâmetros recebidos, mas estado operacional não confirmado · '+configSyncAge(ack.updatedAt),'warn');
       return;
     }
+    if(key==='telegramCloud'||key==='paperBot'){
+      var expected=window.EncryptosEngineControl.toLegacy(window.EncryptosEngineControl.fromLegacy(S.cfg));
+      var fields=['maxTradesPerDay','maxOpenPositions','maxOpenLong','maxOpenShort','cooldownMin'];
+      if(key==='telegramCloud')fields.push('beReentryCooldownMin');
+      if(fields.some(function(field){return ack.configSnapshot?.[field]!==expected[field];})){
+        setConfigSyncCard(key,'LIMITES NÃO CONFIRMADOS','Recibo incompleto ou diferente do Desk. '+configSnapshotLabel(ack.configSnapshot),'warn');
+        return;
+      }
+    }
     setConfigSyncCard(key,'APLICADA',
       'Rev. '+configRevisionLabel(received)+' · '+configSnapshotLabel(ack.configSnapshot)+' · '+configSyncAge(ack.updatedAt),'good');
   }
@@ -2302,7 +2325,14 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       if(r[1]&&typeof r[1]==='object'){
         S.firebaseConfigReadAt=Date.now();
         S.cfg=Object.assign({},S.cfg,r[1],{enabledBots:Object.assign({},S.cfg.enabledBots,r[1].enabledBots||{})});
-        if(window.EncryptosEngineControl){window.EncryptosEngineControl.applyRemote(r[1]);S.cfg.engineControl=window.EncryptosEngineControl.getConfig();}
+        if(window.EncryptosEngineControl){
+          S.cfg.engineControl=window.EncryptosEngineControl.applyRemote(r[1]);
+          var limits=window.EncryptosEngineControl.toLegacy(S.cfg.engineControl);
+          ['maxTradesPerDay','maxTradesShift','maxOpenPositions','maxOpenLong','maxOpenShort',
+            'allowUnlimitedPaperEntries','cooldownMin','beReentryCooldownMin'].forEach(function(key){
+              S.cfg[key]=limits[key];
+            });
+        }
         if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
       }
       S.botSt=r[2]||null;

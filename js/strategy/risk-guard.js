@@ -180,7 +180,7 @@
         : Math.max(1, Math.min(50, Math.round(finitePaper([sharedRiskConfig.maxOpenLong, ptgConfig.maxOpenLong], 4) || 4)));
       const maxOpenShort = allowUnlimitedPaperEntries ? 0
         : Math.max(1, Math.min(50, Math.round(finitePaper([sharedRiskConfig.maxOpenShort, ptgConfig.maxOpenShort], 3) || 3)));
-      const configuredDailyTrades = finitePaper([risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3);
+      const configuredDailyTrades = finitePaper([sharedRiskConfig.maxTradesPerDay, risk.maxTradesPerDay, ptgConfig.maxTradesShift], 3);
       const maxTradesPerDay = allowUnlimitedPaperEntries ? 0
         : Math.max(1, Math.min(100, Math.round(configuredDailyTrades || 3)));
 

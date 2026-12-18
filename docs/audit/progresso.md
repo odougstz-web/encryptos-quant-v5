@@ -79,3 +79,11 @@ Mantidos os rankings, a conta Paper e as regras quantitativas. Nenhum scanner, t
 A Central misturava motivos atuais com raízes passadas pelo símbolo e reconhecia A10 e A12 como A1. O ranking agora conta cada categoria uma vez por raiz e só inclui vetos locais. Top 35 na raiz e decisão Cloud histórica ficam desconhecidos. O dossiê mantém as chaves v1, com valores nulos para comparações indisponíveis, e identifica os rótulos do rastreador. O primeiro gatilho local entre raiz e pico (exclusive) usa o histórico até a vela avaliada, sem novas requisições.
 
 A raiz é escolhida com dados futuros e o modelo e configuração são os da auditoria. Não usar como teste fora da amostra ou comprovação de oportunidade executável. O JSON anterior não traz a série intermediária. Nenhuma mudança de estratégia, risco ou treino. 314 testes Node passaram, incluindo três de regressão. Validação com série histórica do evento e Safari pendentes. Reverter este commit restaura a versão anterior sem migração.
+
+## Limites Paper no Desk · base 8aea436
+
+Em Configurar Desk → Posições, o limite diário de entradas (1–100, dia UTC) chega ao worker e ao Paper local pelos campos maxTradesPerDay e maxTradesShift. Os limites simultâneos total, LONG e SHORT continuam separados. Apenas a opção explícita de Paper ilimitado remove todos os limites de quantidade. O Ledger conta reservas e mantém disjuntores.
+
+Corrigido o uso do campo de 0x0 para salvar o cooldown geral. A espera geral passa a aceitar 0–1440 minutos, inclusive valores antes ignorados pelo piso de 10 minutos no worker. Se uma configuração antiga já contém 0 ou menos de 10 minutos, revisar antes de implantar. O 0x0 mantém 3–240 minutos e a quarentena após stop permanece independente. Recibos antigos sem valores de limite não confirmam aplicação.
+
+316 testes Node passaram. Chromium a 390 e 1280 px com Firebase simulado validou edição, rejeição de 101, persistência na reabertura e recibos completos/incompletos. Sem escrita de configuração remota ou deploy. Para reverter, restaurar valores anteriores no Desk e reverter o commit em conjunto no site e no worker.
