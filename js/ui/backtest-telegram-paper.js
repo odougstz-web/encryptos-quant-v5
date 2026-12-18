@@ -319,6 +319,26 @@
     if (!ledger) throw new Error('Ledger Paper indisponível no navegador.');
     if (!force && Date.now() - paperLedgerLastReconcileAt < 30000) return null;
 
+    const localDatabaseKey = typeof ledger.getDatabaseKey === 'function' ? ledger.getDatabaseKey() : null;
+    const workerDatabaseKey = String(STATE.cloudState && STATE.cloudState.paperLedgerDatabaseKey || '');
+    if (workerDatabaseKey && localDatabaseKey && workerDatabaseKey !== localDatabaseKey) {
+      STATE.paperLedgerHealth = {
+        mode: 'CONFIG_MISMATCH',
+        localDatabaseKey,
+        workerDatabaseKey,
+        checkedAt: Date.now()
+      };
+      throw new Error('DIVERGÊNCIA REAL: Cloud Worker e navegador usam Firebase/path diferentes. Não vou reconciliar nem abrir como conta única.');
+    }
+    if (!workerDatabaseKey) {
+      STATE.paperLedgerHealth = {
+        mode: 'CONFIG_UNVERIFIED',
+        localDatabaseKey,
+        checkedAt: Date.now(),
+        message: 'O Worker ainda não publicou a identidade do ledger; banco comum ainda não foi comprovado.'
+      };
+    }
+
     // Each legacy executor is imported exactly once. From this point onward its local
     // state is a rebuildable execution cache, never a second account book.
     const initialLedgerState = await ledger.read();
@@ -400,17 +420,8 @@
     const canonicalState = await ledger.read();
     STATE.canonicalPaperState = canonicalState;
     const canonicalRows = Object.values(canonicalState.positions || {});
-    const radarRows = canonicalRows.filter(function (position) {
-      return String(position && position.source || '').toUpperCase() === 'PAPER_RADAR';
-    });
     const terminalRows = canonicalRows.filter(function (position) {
       return String(position && position.source || '').toUpperCase() === 'PAPER_TERMINAL';
-    });
-    const cloudRows = canonicalRows.filter(function (position) {
-      return String(position && position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
-        ['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase());
-    }).map(function (position) {
-      return Object.assign({}, position.snapshot || {}, { id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD' });
     });
 
     const radar = root.EncryptosPaperTelegram;
@@ -436,7 +447,10 @@
       .concat(readExecutorCache(terminalCache, 'PAPER_TERMINAL'));
     // Cloud's tick manager is server-side, so it has no browser cache to compare.
     // Its rows are taken from the canonical book after the Worker rebuilds them.
-    const report = await ledger.reconcile({ browser: browserRows, cloud: cloudRows });
+    // Browser can observe only its real Radar/Terminal caches. The Cloud Worker
+    // rebuilds its ephemeral manager from the canonical book and no longer
+    // writes a competing self-comparison into state.reconciliation.
+    const report = await ledger.reconcile({ browser: browserRows });
     await ledger.saveReconciliation(report);
     paperLedgerLastReconcileAt = Date.now();
     STATE.paperLedgerHealth = report;
@@ -2569,9 +2583,8 @@
     getLocalOpenTrades: getLocalOpenTrades,
     getClosedTradesUnified: getClosedTradesUnified,
     getCloudClosedTrades: function () {
-      const ledger = getPaperLedger();
-      const canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
-      if (canonical && canonical.migrations?.cloud_v1) {
+      const canonical = getCanonicalPaperState();
+      if (canonical) {
         return Object.values(canonical.positions || {}).filter(function (position) {
           return String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
             String(position.status || '').toUpperCase() === 'CLOSED' && position.closeRecord;
