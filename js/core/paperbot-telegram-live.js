@@ -116,7 +116,7 @@
       sourcePipeline: String(order.sourcePipeline || (String(opts.source || '').includes('Auto-Loop') ? 'RADAR_AUTO_LOOP' : 'LOCAL_PAPERBOT')),
       stage: 'EXECUTION',
       verdict: String(verdict || 'SKIPPED'),
-      reason: String(reason || 'motivo_nao_informado'),
+      reason: String(reason || 'executor_sem_detalhe: retorno de abertura sem justificativa; verificar guardrails, reserva e commit do ledger'),
       manual: Boolean(opts.manual),
       positionId: positionId || null
     };
