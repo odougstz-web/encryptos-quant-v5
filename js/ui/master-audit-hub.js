@@ -1,5 +1,5 @@
 /**
- * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.0.0)
+ * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.1.0)
  * Botão Mestre Único (Zero Build / Vanilla JS IIFE / Safari iOS / Stealth Carbono).
  * Reúne em 1 painel: Acertos (Aprender) · Erros (Corrigir) · Vetados vs. Entraria (Sincronia)
  * · Top Altas Perdidas do Dia (Raiz t0 + 12 Agentes) · Envio Direto p/ ML 16D · Cópia do Dossiê.
@@ -7,11 +7,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.0.0') {
+  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.1.0') {
     return;
   }
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const SB_CFG_KEY = 'eq_supabase_direct_cfg_v1';
   const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
@@ -774,12 +774,25 @@
     return [];
   }
 
+  // A trigger at the close of the peak candle cannot capture its high.
+  function firstTriggerBeforePeak(hit, evaluate) {
+    for (let offset = 0; offset < hit.fut.barsToPeak; offset++) {
+      const audit = offset ? evaluate(hit.idx + offset) : hit.audit;
+      if (!audit?.triggerType || audit.triggerType === 'SEM_GATILHO') continue;
+      return {
+        barsAfterRoot: offset, candleTimeSec: audit.metrics.timeSec,
+        trigger: audit.triggerType, verdict: audit.verdict, vetoes: audit.hardVetos
+      };
+    }
+    return null;
+  }
+
   function bucketVetoLabel(raw) {
     const low = String(raw || '').toLowerCase();
     if (!low) return 'sem_motivo';
     if (low.includes('fora do top 35')) return 'fora_top35_eassets_na_raiz';
     if (low.includes('a11') || low.includes('corredor') || low.includes('corridor')) return 'corredor_curto';
-    if (low.includes('a1') || low.includes('base atr') || low.includes('esticad') || low.includes('ema29')) return 'esticada_longe_base';
+    if (/\ba1\b/.test(low) || low.includes('base atr') || low.includes('esticad') || low.includes('ema29')) return 'esticada_longe_base';
     if (low.includes('a6') || low.includes('pavio')) return 'pavio_rejeicao';
     if (low.includes('a7') || low.includes('oi')) return 'oi_ausente_ou_fraco';
     if (low.includes('a9') || low.includes('tps') || low.includes('hft')) return 'tps_hft_baixo';
@@ -790,6 +803,23 @@
     if (low.includes('cooldown')) return 'cooldown_ativo';
     if (low.includes('oos')) return 'oos_insuficiente';
     return String(raw).slice(0, 44);
+  }
+
+  function rankRootFilters(rallies) {
+    const filters = new Map();
+    for (const row of rallies) {
+      const seen = new Set();
+      for (const reason of row.whyNotReasons) {
+        const filter = bucketVetoLabel(reason);
+        if (seen.has(filter)) continue;
+        seen.add(filter);
+        const hit = filters.get(filter) || {filter, count: 0, symbols: [], sample: reason};
+        hit.count++;
+        hit.symbols.push(row.symbol);
+        filters.set(filter, hit);
+      }
+    }
+    return [...filters.values()].sort((a, b) => b.count - a.count);
   }
 
   async function runFullAudit() {
@@ -923,7 +953,7 @@
         .sort((a, b) => (b.timeSec || 0) - (a.timeSec || 0))
         .slice(0, 14);
 
-      setProgress(38, `Auditando ${uniqueTrades.length} operações reais (Acertos & Erros) nos 12 Agentes...`);
+      setProgress(38, `Auditando ${uniqueTrades.length} registros de curadoria nos 12 Agentes...`);
       for (let i = 0; i < uniqueTrades.length; i++) {
         const tr = uniqueTrades[i];
         const kl = await fetchKlines(tr.symbol, tr.tf || tf, 180);
@@ -1018,7 +1048,8 @@
           })
           : null;
         const chartEng = checkChartEngineSync(item.symbol, tf, kl, btcCandles, easMap[item.symbol]);
-        const divergence = Boolean(
+        const comparable = item.source === 'Radar Ao Vivo' && item.botTf === tf && audit12 && chartEng;
+        const divergence = !comparable ? null : Boolean(
           (audit12?.verdict === 'ENTRARIA' && item.botVeto) ||
           (chartEng?.directTrigger && item.botVeto) ||
           (!item.botVeto && item.botStatus === 'SIGNAL' && audit12?.verdict === 'VETADO')
@@ -1047,18 +1078,16 @@
         const rootHit = findBestMissedRoot(kl, btcCandles, easMap[g.symbol], mlBrain, botCfg);
         if (!rootHit) continue;
 
-        const whyNotReasons = [];
-        const wasInTop35 = nativeTopSet.has(g.symbol) || Boolean(easMap[g.symbol]);
-        const inRadar = radarQueue.find((q) => String(q?.symbol || q?.s || '').toUpperCase() === g.symbol);
-        const inLog = decisionLogs.find((l) => String(l?.symbol || l?.sym || l?.s || '').toUpperCase() === g.symbol);
-
-        if (!wasInTop35) whyNotReasons.push('Fora do Top 35 do coletor eAssets (sem giro suficiente na raiz)');
-        if (inRadar?.vetoReason) whyNotReasons.push(`Radar Bot vetou: ${inRadar.vetoReason}`);
-        if (inLog?.vetoReason) whyNotReasons.push(`Caixa-Preta vetou: ${inLog.vetoReason}`);
-        if (tgState?.cooldownBySym?.[g.symbol]) whyNotReasons.push('Moeda passou por Cooldown no Bot');
-        if (rootHit.audit.hardVetos.length) whyNotReasons.push(...rootHit.audit.hardVetos);
-        if (!whyNotReasons.length && rootHit.audit.softWarns.length) whyNotReasons.push(...rootHit.audit.softWarns.slice(0, 3));
-        if (!whyNotReasons.length) whyNotReasons.push('Passou nos 12 Agentes locais — provável corte de vaga (maxOpenLong) ou atraso no Top 10');
+        // The latest queue, cooldown and universe cannot establish a past decision.
+        const top35Now = nativeTopSet.size ? nativeTopSet.has(g.symbol) : null;
+        const whyNotReasons = rootHit.audit.hardVetos;
+        const firstTrigger = firstTriggerBeforePeak(rootHit, (idx) => {
+          const history = kl.slice(0, idx + 1);
+          const btc = btcCandles?.filter(b => b.time <= kl[idx].time);
+          return evaluateCandle12Agents(history, idx, btc, {
+            side: 'LONG', isNearLive: false, easSnap: null, mlBrain, botCfg
+          });
+        });
 
         const missedId = `MISSED_${g.symbol}_${tf}_${rootHit.audit.metrics.timeSec}`;
         const rec = {
@@ -1074,7 +1103,7 @@
           maePct: rootHit.fut.maePct,
           netPct: rootHit.fut.netPct,
           barsToPeak: rootHit.fut.barsToPeak,
-          wasInTop35,
+          top35Now, firstTrigger,
           whyNotReasons: Array.from(new Set(whyNotReasons)),
           audit12: rootHit.audit,
           vec16: rootHit.audit.vec16,
@@ -1087,26 +1116,8 @@
         }
       }
 
-      // 4. Ranking consolidado dos filtros que mais bloquearam oportunidades + Alertas de sincronia
-      const filterHits = new Map();
-      const registerBlock = (reason, sym) => {
-        const k = bucketVetoLabel(reason);
-        const cur = filterHits.get(k) || { filter: k, count: 0, symbols: new Set(), sample: String(reason).slice(0, 100) };
-        cur.count++;
-        if (sym) cur.symbols.add(sym);
-        filterHits.set(k, cur);
-      };
-
-      missedRallies.forEach((m) => m.whyNotReasons.forEach((r) => registerBlock(r, m.symbol)));
-      vetoedSync.forEach((v) => {
-        if (v.botVeto) registerBlock(v.botVeto, v.symbol);
-        (v.audit12?.hardVetos || []).forEach((r) => registerBlock(r, v.symbol));
-      });
-
-      const topBlockingFilters = Array.from(filterHits.values())
-        .map((x) => ({ filter: x.filter, count: x.count, symbols: Array.from(x.symbols).slice(0, 10), sample: x.sample }))
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 8);
+      // One count per filter and reconstructed root. Keep live decisions separate.
+      const topBlockingFilters = rankRootFilters(missedRallies);
 
       const syncAlerts = [];
       const botTf = botCfg.engineTf ? String(botCfg.engineTf).toLowerCase() : null;
@@ -1280,6 +1291,10 @@
   /* =========================================================================
    * 6. CÓPIA DO DOSSIÊ CONSOLIDADO (SAFARI iOS SAFE)
    * ========================================================================= */
+  function countDifferences(rows) {
+    return rows.some(row => row.divergence != null) ? rows.filter(row => row.divergence).length : null;
+  }
+
   function buildDossierJson() {
     const d = STATE.auditData;
     if (!d) return '';
@@ -1294,12 +1309,15 @@
       tf: d.tf,
       enginesSync: d.enginesSync,
       syncAlerts: d.syncAlerts,
+      rootAnalysis: 'Seleção retrospectiva por MFE/MAE em até 44 velas. Vetos locais reconstruídos com configuração e ML da auditoria. Top 35 e decisão Cloud na raiz desconhecidos.',
+      outcomeScope: 'Rótulos de curadoria. Top 3 Cloud é rastreamento com ROE estimado em 10x, sem confirmação de execução.',
       topBlockingFilters: d.topBlockingFilters,
       counts: {
         wins: d.wins.length,
         losses: d.losses.length,
         vetoedSync: d.vetoedSync.length,
-        divergences: d.vetoedSync.filter((x) => x.divergence).length,
+        notComparable: d.vetoedSync.filter(x => x.divergence == null).length,
+        divergences: countDifferences(d.vetoedSync),
         missedRallies: d.missedRallies.length
       },
       wins: d.wins.map((w) => ({
@@ -1313,12 +1331,13 @@
         audit12: shrinkAudit(l.audit12)
       })),
       vetoedSync: d.vetoedSync.map((v) => ({
-        s: v.symbol, src: v.source, top35: v.inTop35, div: v.divergence,
+        s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,
         botSt: v.botStatus, botVeto: v.botVeto, botSc: v.botScore, botMl: v.botMl,
         chartEng: v.chartEng, audit12: shrinkAudit(v.audit12)
       })),
       missedRalliesOfDay: d.missedRallies.map((m) => ({
-        s: m.symbol, chg24h: m.chg24h, volM: m.quoteVolM, top35: m.wasInTop35,
+        s: m.symbol, chg24h: m.chg24h, volM: m.quoteVolM, top35: null, top35AtAudit: m.top35Now,
+        cloudDecisionAtRoot: null, firstTriggerBeforePeak: m.firstTrigger,
         rootTimeIso: new Date(m.timeSec * 1000).toISOString(),
         rootPx: m.entryPrice, mfe: m.mfePct, mae: m.maePct, barsToPk: m.barsToPeak,
         whyNot: m.whyNotReasons,
@@ -1449,7 +1468,7 @@
           </div>
         </div>
         <div style="font-size:10.5px;color:#a1a1aa;margin-top:5px;">
-          Entrada: <strong style="color:#fff;">$${fmtPrice(item.entryPrice)}</strong> · ROE: <strong style="color:${item.roePct >= 0 ? '#22c55e' : '#ff1e42'};">${fmtSigned(item.roePct, 1)}</strong> ·
+          Entrada: <strong style="color:#fff;">$${fmtPrice(item.entryPrice)}</strong> · ${item.source === 'Top 3 Cloud' ? 'ROE estimado 10×' : 'ROE'}: <strong style="color:${item.roePct >= 0 ? '#22c55e' : '#ff1e42'};">${fmtSigned(item.roePct, 1)}</strong> ·
           12 Agentes: <span style="${badgeStyle(vKind)}padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:800;">${verdict} (${item.audit12 ? `${item.audit12.okCount}/12` : '--'})</span>
         </div>
         ${item.audit12?.hardVetos?.length ? `<div style="font-size:10px;color:#f97316;margin-top:4px;">⚠️ Alertas na vela: ${escapeHtml(item.audit12.hardVetos.join(' | '))}</div>` : ''}
@@ -1467,7 +1486,7 @@
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <strong style="font-size:12.5px;color:#ffffff;">${escapeHtml(v.symbol)}</strong>
             <span style="${badgeStyle('neutral')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">${escapeHtml(v.source)}</span>
-            ${v.divergence ? `<span style="${badgeStyle('warn')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:800;">⚡ DIVERGÊNCIA</span>` : `<span style="${badgeStyle('good')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">✓ Alinhado</span>`}
+            ${v.divergence == null ? '<span>Sem comparação direta</span>' : v.divergence ? `<span style="${badgeStyle('warn')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:800;">⚡ DIVERGÊNCIA</span>` : `<span style="${badgeStyle('good')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">Sem conflito detectado</span>`}
           </div>
           <a href="./chart.html?symbol=${encodeURIComponent(v.symbol)}" style="padding:3px 7px;border-radius:7px;background:#141418;border:1px solid #32323b;color:#e4e4e7;font-size:10px;text-decoration:none;font-weight:700;">📈 Chart</a>
         </div>
@@ -1498,7 +1517,7 @@
             <input type="checkbox" data-mah-chk="${escapeHtml(m.id)}" ${checked ? 'checked' : ''} style="width:16px;height:16px;accent-color:#00ff88;" />
             <strong style="font-size:12.5px;color:#ffffff;">${escapeHtml(m.symbol)}</strong>
             <span style="${badgeStyle('great')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:800;">+${m.chg24h}% (24h)</span>
-            <span style="${badgeStyle(m.wasInTop35 ? 'good' : 'warn')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">${m.wasInTop35 ? 'No Top35' : 'Fora Top35'}</span>
+            <span style="${badgeStyle('neutral')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">${m.top35Now == null ? 'Top 35 atual indisponível' : m.top35Now ? 'No Top 35 agora' : 'Fora do Top 35 agora'}</span>
           </label>
           <a href="./chart.html?symbol=${encodeURIComponent(m.symbol)}" style="padding:3px 7px;border-radius:7px;background:#141418;border:1px solid #32323b;color:#e4e4e7;font-size:10px;text-decoration:none;font-weight:700;">📈 Chart</a>
         </div>
@@ -1508,7 +1527,11 @@
           Base <strong>${m.audit12.metrics.distBaseAtr} ATR</strong> · RSI <strong>${m.audit12.metrics.rsi}</strong> · Corredor <strong>${m.audit12.metrics.corridorRR}R</strong>
         </div>
         <div style="background:#0c0c0e;border:1px solid rgba(249,115,22,0.35);border-radius:9px;padding:7px 9px;margin-top:6px;font-size:10px;color:#f97316;">
-          <strong>Por que o Bot não entrou:</strong> ${escapeHtml(m.whyNotReasons.join(' • '))}
+          <strong>Vetos locais na raiz retrospectiva</strong> · ${escapeHtml(m.whyNotReasons.join(' • ') || 'Nenhum')}<br>
+          Primeiro gatilho antes do pico · ${m.firstTrigger
+            ? escapeHtml(m.firstTrigger.trigger + ' (+' + m.firstTrigger.barsAfterRoot + ' velas) · ' + m.firstTrigger.verdict)
+            : 'Não identificado'}<br>
+          Decisão Cloud e Top 35 na raiz sem confirmação histórica.
         </div>
         ${renderAgentPills(m.audit12)}
       </div>
@@ -1610,7 +1633,7 @@
       return;
     }
 
-    const divCount = d.vetoedSync.filter((x) => x.divergence).length;
+    const divCount = countDifferences(d.vetoedSync);
     const tabs = [
       { id: 'missed', label: `🚀 Altas Perdidas (${d.missedRallies.length})` },
       { id: 'sync', label: `🚫 Vetados & Sync (${d.vetoedSync.length})` },
@@ -1640,16 +1663,16 @@
     body.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px;text-align:center;font-variant-numeric:tabular-nums;">
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
-          <div style="font-size:9px;color:#8a8a95;">ACERTOS</div>
+          <div style="font-size:9px;color:#8a8a95;">RÓTULOS WIN</div>
           <div style="font-size:16px;font-weight:800;color:#00ff88;">${d.wins.length}</div>
         </div>
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
-          <div style="font-size:9px;color:#8a8a95;">ERROS/TRAPS</div>
+          <div style="font-size:9px;color:#8a8a95;">RÓTULOS LOSS</div>
           <div style="font-size:16px;font-weight:800;color:#ff1e42;">${d.losses.length}</div>
         </div>
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
           <div style="font-size:9px;color:#8a8a95;">DIVERGÊNCIAS</div>
-          <div style="font-size:16px;font-weight:800;color:${divCount > 0 ? '#f97316' : '#22c55e'};">${divCount}</div>
+          <div style="font-size:16px;font-weight:800;color:${divCount > 0 ? '#f97316' : '#22c55e'};">${divCount ?? '—'}</div>
         </div>
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
           <div style="font-size:9px;color:#8a8a95;">ALTAS PERDIDAS</div>
@@ -1665,7 +1688,7 @@
 
       ${d.topBlockingFilters.length ? `
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:9px 11px;margin-bottom:10px;">
-          <div style="font-size:9.5px;color:#8a8a95;text-transform:uppercase;margin-bottom:6px;font-weight:700;">🔎 O Que Mais Travou Oportunidades Hoje</div>
+          <div style="font-size:9.5px;color:#8a8a95;text-transform:uppercase;margin-bottom:6px;font-weight:700;">🔎 Vetos locais por raiz retrospectiva</div>
           <div style="display:flex;flex-wrap:wrap;gap:5px;">
             ${d.topBlockingFilters.map((f) => `
               <span style="${badgeStyle('warn')}padding:3px 7px;border-radius:7px;font-size:10px;font-weight:700;">
