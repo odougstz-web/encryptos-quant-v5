@@ -430,7 +430,11 @@
   function computeAutoTrendlines(candles, tf, opts) {
     var cfg = opts || {};
     var normInterval = normTf(tf);
-    var profile = getTrendlineProfile(normInterval);
+    var profile = cfg.legacyV14 === true
+      ? { minSpanBars:3,minSwingAtr:0,touchAtr:0.28,touchPct:0.0018,minTouchGap:0,breakBufferAtr:0.16,maxDistanceAtr:8.5 }
+      : getTrendlineProfile(normInterval);
+    // Restore v1.4 geometry, not its 96%-elapsed heuristic for calling a candle closed.
+    if (cfg.legacyV14 === true) cfg = Object.assign({}, cfg, { strictBacktest:true,wing:2 });
     if (!Array.isArray(candles) || candles.length < 18) {
       return { tf: normInterval, ltb: null, lta: null, activeLtb: null, brokenLtb: null, res24: 0, sup24: 0, ema29: [], ema46: [], ema99: [] };
     }

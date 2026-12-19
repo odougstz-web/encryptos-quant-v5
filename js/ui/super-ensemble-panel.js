@@ -635,21 +635,50 @@
       }
 
       // 3) IDENTIFICAÇÃO EXATA DAS 3 GAVETAS OPERACIONAIS (TRIGGERED vs. ARMING)
-      var sharedE123 = root && root.EncryptosE123Decision;
-      if (!sharedE123 || typeof sharedE123.classifyBucket !== 'function') {
-        falseMoveVetos++;
-        return;
-      }
-      var bucketDecision = sharedE123.classifyBucket(Object.assign({ side: 'LONG' }, sharedContext));;
-      var hftAlive = bucketDecision.hftAlive;
-      var btcAndTrendTriggerOk = bucketDecision.btcAndTrendTriggerOk;
-      var tridentTriggered = bucketDecision.tridentTriggered;
-      var hadFirstShot = bucketDecision.hadFirstShot;
-      var hasSolidCause = bucketDecision.hasSolidCause;
-      var bucket = bucketDecision.bucket;
-      var bucketState = bucketDecision.bucketState;
-      var armingHint = bucketDecision.armingHint;
+      var hftAlive = Boolean(hft.trMin1 >= 550 || hft.tpsRatio >= 1.25 || (hft.maxTl >= 1 && hft.trMin1 >= 300));
+      var btcAndTrendTriggerOk = hasNullExp
+        ? Boolean(oiEff >= 5.0 && (lsr5 <= 1.15 || lsrTr5 < -0.5))
+        : Boolean(eb5Val > 0 && (exp5 > 0 || exp1 > 0.25));
+      var tridentTriggered = Boolean(hftAlive && oiEff >= 0.35 && btcAndTrendTriggerOk && rsi5 <= 75);
+
+      var hadFirstShot = Boolean(
+        chg1d >= 12.0 || eb4h >= 25.0 || eb1d >= 80.0 || hft.trades1D >= 2200000 ||
+        num(sess.hEb, 0) >= 3 || num(sess.pkEb, 0) >= 4.0
+      );
+      var hasSolidCause = Boolean(accum.hasHtfAccum || (accum.r5 >= 4 && hadFirstShot) || num(sess.hRng, 0) >= 4 || (hasNullExp && oiTr4h >= 40));
       if (hasSolidCause) mtfCauseCnt++;
+
+      var bucket = null, bucketState = null, armingHint = '';
+
+      // GAVETA 3 — 🎯 NOVA OPORTUNIDADE (2ª Onda / Reacumulação Pós-1º Tiro em Caixa 15m/1h R3-R5)
+      if ((accum.hasHtfAccum || (hasNullExp && oiTr4h >= 40)) && hadFirstShot) {
+        if (tridentTriggered) {
+          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'TRIGGERED';
+        } else if (macroAlive && rsi5 >= 30 && rsi5 <= 60) {
+          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'ARMING';
+          armingHint = '2º Andar (' + accum.label + ') · Aguardar romper LTB + OI 5m > 0';
+        }
+      }
+
+      // GAVETA 2 — 🔄 EM PULLBACK (Tendência Ativa descansando na EMA 21/29 sem caixa longa)
+      if (!bucket) {
+        if (tridentTriggered && !accum.hasHtfAccum && accum.r5 < 3) {
+          bucket = 'E2_PULLBACK'; bucketState = 'TRIGGERED';
+        } else if (!tridentTriggered && hftAlive && (eb15 >= 3.0 || eb5Val >= 2.5) && eb1h > 0 && oiTr4h >= 15 && rsi5 >= 38 && rsi5 <= 62) {
+          bucket = 'E2_PULLBACK'; bucketState = 'ARMING';
+          armingHint = 'Respiro na Média (RSI ' + rsi5 + ') · Aguardar OI 5m voltar > 0';
+        }
+      }
+
+      // GAVETA 1 — 🚀 COMEÇO DA ONDA (Raiz / 1º Tiro saindo de Caixa MTF R3-R5)
+      if (!bucket) {
+        if ((accum.maxRng >= 3 || hasNullExp) && tridentTriggered) {
+          bucket = 'E1_WAVE_START'; bucketState = 'TRIGGERED';
+        } else if (accum.maxRng >= 3 && oiEff >= 0.35 && (eb15 > 0 || eb1h > 0 || lsr5 <= 1.25) && rsi5 <= 62) {
+          bucket = 'E1_WAVE_START'; bucketState = 'ARMING';
+          armingHint = 'Absorvendo em ' + accum.label + ' c/ OI↑ · Aguardar EXP_BTC 5m > 0';
+        }
+      }
 
       if (!bucket) {
         falseMoveVetos++;

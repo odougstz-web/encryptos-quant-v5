@@ -55,7 +55,7 @@ function observeLegacyPaper({candidate,symbol,tf,barInfo,features,rows,nativeInp
   const ltb=(tape,period)=>{
     if (typeof trendlines!=='function' || tape.length<20 ||
         !tape.every(b=>b.marketSource==='BINANCE_USDM' && b.marketSymbol===symbol && b.marketTf===period)) return false;
-    const r=trendlines(tape,period,{strictBacktest:true});
+    const r=trendlines(tape,period,{strictBacktest:true,legacyV14:true,nowSec:Math.floor(atMs/1000)});
     return Boolean(r?.brokenLtb||r?.ltb?.broken);
   };
   let eb=candidate.eb5;

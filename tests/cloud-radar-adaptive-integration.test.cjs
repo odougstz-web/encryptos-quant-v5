@@ -15,7 +15,7 @@ test('Cloud Worker consumes the same persisted adaptive profiles used by the bro
   assert.match(worker, /learnedProfile/);
   assert.match(worker, /profileTimeframe = profileCandidate\?\.bestTf \|\| null/);
   assert.match(worker, /forceStrategyId: \(!panelMaster && learnedProfile\) \? \(learnedProfile\.dnaSpec\?\.id \|\| learnedProfile\.rawStrategyId\)/);
-  assert.match(worker, /const baseSavedDna = typeof eng\?\.loadSavedDnaSpecs === 'function' \? eng\.loadSavedDnaSpecs\(\) : \[\]/);
+  assert.match(worker, /const baseSavedDna = !useLegacyPanel && typeof eng\?\.loadSavedDnaSpecs === 'function' \? eng\.loadSavedDnaSpecs\(\) : \[\]/);
   assert.match(worker, /savedDnaSpecs: adaptiveDnaSpecs/);
   assert.match(worker, /usePanelMaster: Boolean\(panelMaster\)/);
   assert.match(worker, /FourPillarRadar\.scoreAssetFourPillars/);
