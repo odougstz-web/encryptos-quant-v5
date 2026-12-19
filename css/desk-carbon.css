@@ -4,7 +4,7 @@ body.eq-premium.desk-carbon:is(.mode-cockpit,.mode-touch) {
   --tx1:#f2f4f5;--tx2:#a7afb6;--grn:#38ff98;--amb:#ffab5c;--red:#ff5d76;
   --purp:#c1c8ce;--cyn:#9cb6cc;--surface:var(--bg1);--edge:var(--bd1);
   --muted:var(--tx2);--accent:var(--grn);
-  background:#0a0b0c;color:var(--tx1);min-height:100dvh;
+  background:#0a0b0c;color:var(--tx1);height:auto;min-height:100dvh;overflow-x:hidden;overflow-y:auto;
 }
 body.eq-premium.desk-carbon.theme-carbon {
   --bg0:#050607;--bg1:#0c0e10;--bg2:#131619;--edge:#262c30;background:var(--bg0);
@@ -161,4 +161,34 @@ body.eq-premium.desk-carbon.mode-cockpit .desk-root .fl-ag {height:285px;}
   body.eq-premium.desk-carbon.mode-cockpit .desk-root .stat-card small {display:none;}
 }
 
-body.eq-premium.desk-carbon.dc-config-open {overflow:hidden;}
+body.eq-premium.desk-carbon.dc-config-open:is(.mode-cockpit,.mode-touch) {overflow:hidden;}
+.desk-carbon .cfg-bg {z-index:100010;}
+.desk-carbon .dc-stat-cue {display:none;}
+.desk-carbon .dc-context {overflow:hidden;}
+.desk-carbon .dc-context summary {cursor:pointer;list-style:none;}
+.desk-carbon .dc-context summary::-webkit-details-marker {display:none;}
+.desk-carbon .dc-context-title {display:block;margin-top:4px;color:var(--tx1);font-size:15px;font-weight:720;}
+.desk-carbon .dc-context[open] summary .dc-tag::after {content:' ↑';}
+.desk-carbon #dc-context-host,.desk-carbon #dc-fractal-slot {padding:8px 12px;min-width:0;overflow-wrap:anywhere;}
+.desk-carbon #dc-context-host > button {margin:0 5px 6px 0;min-height:39px;}
+.desk-carbon #dc-fractal-slot #eq5FractalLauncher {position:static;inset:auto;z-index:auto;margin:0;min-height:39px;}
+.desk-carbon #eq5FractalLauncher:not(#dc-fractal-slot #eq5FractalLauncher) {position:static;inset:auto;z-index:auto;}
+@media(max-width:700px) {
+  body.eq-premium.desk-carbon .desk-root {gap:8px;}
+  .desk-carbon .desk-root .top-header .b-title {font-size:25px;margin-bottom:4px;}
+  .desk-carbon .desk-root .b-meta {font-size:9px;margin-bottom:4px;}
+  .desk-carbon .desk-root .eq-caption {font-size:9px;}
+  .desk-carbon .dc-rail {display:flex;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-inline:contain;}
+  .desk-carbon .dc-rail a {flex:0 0 auto;min-height:37px;padding:5px 11px;}
+  .desk-carbon .dc-rail a span {display:inline;}
+  .desk-carbon .dc-workspace [id] {scroll-margin-top:60px;}
+  .desk-carbon .dc-stat-cue {display:flex;justify-content:space-between;gap:6px;padding:0 3px;
+    color:var(--tx2);font:700 9px/1.15 'JetBrains Mono',monospace;}
+  .desk-carbon .dc-stat-cue span {color:var(--amb);font-weight:650;}
+  body.eq-premium.desk-carbon .desk-root .stat-strip {grid-template-columns:none;grid-auto-flow:column;
+    grid-auto-columns:minmax(105px,42%);overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity;}
+  body.eq-premium.desk-carbon .desk-root .stat-card {padding:7px 8px;scroll-snap-align:start;}
+  body.eq-premium.desk-carbon .desk-root .fl-chart {height:340px;min-height:328px;}
+  body.eq-premium.desk-carbon.mode-cockpit .desk-root .fl-chart {height:330px;min-height:320px;}
+}
+
