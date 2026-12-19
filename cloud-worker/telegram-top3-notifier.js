@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.6';
+const VERSION = '5.5.7';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -3817,6 +3817,11 @@ function enforceNativePaperUniverse(rows, stdCoins) {
   });
 }
 
+function selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, watching) {
+  const rows = mergeOpportunities({symbols:[]}, paperRows, cfg, watching);
+  return enforceNativePaperUniverse(rows, stdCoins);
+}
+
 function ledgerTelegramFields(row) {
   const receipt=row?.telegramDelivery;
   if(!receipt||String(row?.snapshot?.signalId||'')!==receipt.signalId)return {};
@@ -4011,14 +4016,11 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, top3Node, liq24x7, brain16d, c3Set, adaptiveProfiles] = await Promise.all([
+  const [cloudCfg, stdLatestRemote, liq24x7, c3Set] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
-    fbReq('ml_top3_tracker', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
-    getLiveBrain16dCached(),
-    getC3SetCached(),
-    getAdaptiveProfilesCached()
+    getC3SetCached()
   ]);
   // The ledger is the only account book. telegram_cloud_state.watching is retained
   // only as a migration source and a derived in-memory tick cache.
@@ -4178,18 +4180,13 @@ async function runCloudAlertCycle() {
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
 
-  const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime);
+  const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime, legacyV14Runtime.btc);
   tgState.btcRegime = btcRegime;
 
-  // Strict universe: only the eAssets standardized Top 35.
-  const shortlistPack = selectBidirectionalShortlistWithDiagnostics(
-    stdCoins, top3Node?.top3Now, tgState.watching, cfg, tgState.secondChanceBySym, c3Set
-  );
   let paperRows = [];
   try {
-    const originalRegime=await evaluateBtcMacroRegime(stdCoins,tgState.btcRegime,legacyV14Runtime.btc);
     const asMap=set=>Object.fromEntries([...set].map(x=>[x,true]));
-    legacyV14Runtime.setMarket({c3:c3Set,regime:originalRegime,liquidity:liq24x7,registry:{
+    legacyV14Runtime.setMarket({c3:c3Set,regime:btcRegime,liquidity:liq24x7,registry:{
       loaded:ALPHA_REGISTRY.loaded,officialBases:asMap(ALPHA_REGISTRY.officialBases),
       perpOnlySyms:asMap(ALPHA_REGISTRY.perpOnlySyms),alphaSubTypeSyms:asMap(ALPHA_REGISTRY.alphaSubTypeSyms),
       onboardMap:Object.fromEntries(ALPHA_REGISTRY.onboardMap)
@@ -4204,18 +4201,11 @@ async function runCloudAlertCycle() {
   } catch (err) {
     log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
   }
-  const radarAutoLoopCandidates = pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, tgState.radarAutoLoopLastTriggered, tgState.fourPillarPrevSummary);
-  // The adaptive Radar annotates qualified candidates, never adds a second entry route.
-  const assembledOpportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching, radarAutoLoopCandidates);
-  const nativeOpportunities = enforceNativePaperUniverse(assembledOpportunities, stdCoins);
-  const entryAuthority = partitionPaperEntryAuthority(nativeOpportunities, paperRows);
-  const opportunities = entryAuthority.eligible;
+  // Only the original Paper funnel supplies candidates. No Cloud-side shortlist,
+  // adaptive route, or independent SHORT decision participates in this loop.
+  const opportunities = selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, tgState.watching);
   const candidates = opportunities.map(row => row.symbol);
-
   let logDirty = recoveryLogDirty;
-  for (const sk of shortlistPack.skippedDiagnostics.slice(0, 10)) {
-    if (appendDecisionToBlackBox(tgState, sk)) logDirty = true;
-  }
 
   let stateDirty = recoveryStateDirty;
   stateDirty = (await processManualCommandIfAny(cfg, stdCoins, tgState)) || stateDirty;
@@ -4228,82 +4218,28 @@ async function runCloudAlertCycle() {
   cfg.capitalUsd = Number.isFinite(canonicalEquity) && canonicalEquity > 0
     ? canonicalEquity
     : Number(cfg.capitalUsd);
-  const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
-  const legacyPanelBySymbol=entryAuthority.bySymbol;
-  // Bounded diagnostics in the same published cycle; no extra scans or write.
+  const legacyPanelBySymbol=new Map(paperRows.map(row=>[row.symbol,row]));
   const scanCoverage = { schemaVersion: 1, snapshotCount: altSyms.length, bySymbol: {} };
   const inSnapshot = new Set(altSyms);
   function noteCoverage(symbol, status, reason, side, tf) {
     if (!inSnapshot.has(symbol)) return;
     scanCoverage.bySymbol[symbol] = { status, reason, ...(side ? { side } : {}), ...(tf ? { tf } : {}) };
   }
-  for (const row of shortlistPack.coverageDiagnostics) {
-    // A side-specific prefilter is more useful than a generic "no route" summary.
-    if (row.stage === 'PAPER_GAVETAS' && scanCoverage.bySymbol[row.symbol]?.side) continue;
-    noteCoverage(row.symbol, 'NOT_QUEUED', row.reason, row.side);
-  }
-  for (const symbol of altSyms) {
-    if (!scanCoverage.bySymbol[symbol]) noteCoverage(symbol, 'NOT_QUEUED', 'nenhuma_origem_enfileirou');
-  }
-  for (const row of opportunities) {
-    noteCoverage(row.symbol, 'QUEUED_NO_REPORT', 'sem_parecer_no_ciclo', row.side, cfg.engineTf);
-  }
-  const entrySymbols=new Set(opportunities.map(row=>row.symbol));
-  const nativeEntryKeys = new Set(nativeOpportunities.map(row => row.symbol + ':' + row.side));
-  for(const row of assembledOpportunities) {
-    if(!entrySymbols.has(row.symbol) && !nativeEntryKeys.has(row.symbol + ':' + row.side)){
-      const why=row.sources.includes('CLOUD')||row.sources.includes('SUPER_PANEL')
-        ? 'fora_top35_ou_753_trades_min' : 'radar_so_observacao';
-      noteCoverage(row.symbol,'NOT_QUEUED',why,row.side);
-    }
-  }
-
-  for (const row of entryAuthority.observationOnly) {
-    if (!entrySymbols.has(row.symbol)) noteCoverage(row.symbol, 'NOT_QUEUED', 'LONG_APENAS_OBSERVACAO_SEM_GAVETA_V14', row.side, cfg.engineTf);
-  }
+  for (const symbol of altSyms) noteCoverage(symbol, 'NOT_QUEUED', 'sem_candidato_paper_v14_neste_ciclo');
+  for (const row of opportunities) noteCoverage(row.symbol, 'QUEUED_NO_REPORT', 'sem_parecer_no_ciclo', 'LONG', cfg.engineTf);
 
   const shadowComparisons = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
   let telegramEntryConfirmed = 0;
-  const perpFlowBudget = { remaining: PERP_FLOW_REPAIR_PER_CYCLE };
   const paperKlineBudget = { remaining: 4 };
 
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
-    const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
-    const legacyPanelRow = discoverySide === 'LONG' ? legacyPanelBySymbol.get(sym) : null;
-    // v1.4 is the entry strategy, not a candidate for Adaptive Radar/ML.
-    const rawAdaptiveProfile = legacyPanelRow ? null : getAdaptiveProfile(adaptiveProfiles, sym, cfg);
-    if (rawAdaptiveProfile?.status === 'QUARANTINE' && cfg.skipQuarantinedCoins !== false) {
-      const quarantineId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
-      const reason = 'RADAR_QUARANTINE: ' + String(rawAdaptiveProfile.quarantineReason || 'moeda reprovada no teste cego OOS');
-      recordSignalCandidate(tgState, {
-        signalId: quarantineId, cycle, symbol: sym, tf: cfg.engineTf,
-        strategyKey: rawAdaptiveProfile.strategyId || 'RADAR_QUARANTINE',
-        side: discoverySide, verdict: 'SKIPPED', reason
-      });
-      appendDecisionToBlackBox(tgState, { symbol: sym, discoverySources: sources, tf: cfg.engineTf, side: discoverySide, stage: 'ADAPTIVE_RADAR', verdict: 'SKIPPED', reason });
-      stateDirty = true;
-      noteCoverage(sym, 'SKIPPED', reason, discoverySide, cfg.engineTf);
-      log('RADAR-QUARANTINE', `${sym}: ${reason}`);
-      continue;
-    }
-    const learnedProfile = rawAdaptiveProfile && rawAdaptiveProfile.status !== 'QUARANTINE' ? rawAdaptiveProfile : null;
-    const res = await auditCandidateFull(sym, coinPayload, btcCandlesTf, btcRegime, tgState.mlModel, cfg, {
-      learnedProfile,
-      radarAutoLoopOnly: sources.includes('RADAR_AUTO_LOOP') && !sources.includes('CLOUD') && !sources.includes('SUPER_PANEL'),
-      liq24x7,
-      brain16d,
-      btcEas: stdCoins.BTCUSDT || {},
-      preferredSide: discoverySide,
-      inC3: c3Set.has(sym),
-      forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
-      lastTradeBySym: tgState.lastTradeBySym,
-      cooldownBySym: tgState.cooldownBySym,
-      perpFlowBudget,paperKlineBudget,
-      legacyPanelRow,
-      sources
+    const legacyPanelRow = legacyPanelBySymbol.get(sym);
+    const res = await auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
+      liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,
+      paperKlineBudget, legacyPanelRow
     });
 
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
@@ -4347,10 +4283,10 @@ async function runCloudAlertCycle() {
       cycle,
       symbol: sym,
       tf: candidate.tf || res.auditTf || cfg.engineTf,
-      strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
+      strategyKey: candidate.strategyKey || 'UNKNOWN',
       side: candidate.side || discoverySide,
       score: candidate.score ?? null,
-      scoreThreshold: legacyPanelRow ? null : (candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong)),
+      scoreThreshold: null,
       mlProb: candidate.mlProb ?? null,
       oosNetPct: candidate.stats?.oosNetPct ?? null,
       backtestTrades: candidate.stats?.totalExec ?? null,
@@ -4394,7 +4330,7 @@ async function runCloudAlertCycle() {
         signalId,cycle,entryJournal:decisionSample.entryJournal,
         symbol: sym, discoverySources: sources,
         tf: res.radarEntry?.tf || res.auditTf || cfg.engineTf,
-        strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
+        strategyKey: res.radarEntry?.strategyKey || null,
         subBotId: res.radarEntry?.subBotId || null,
         stage: dataUnavailable ? 'MARKET_DATA' : 'DEEP_AUDIT',
         side: res.radarEntry?.side || discoverySide,
@@ -4426,26 +4362,15 @@ async function runCloudAlertCycle() {
     const sig = res.signal;
     const verifyEntry=()=>{
       const audit=sig.signalAudit?.structureAudit, d=audit?.entryDecision, now=Date.now();
-      // Defense in depth: a future discovery refactor cannot reintroduce an
-      // alternative LONG executor. SHORT keeps its existing closed proof.
-      if (sig.side === 'LONG' && (d?.version !== 'paper-v14-intrabar-1' || !legacyPanelBySymbol.has(sym)))
+      if (sig.side !== 'LONG' || d?.version !== 'paper-v14-intrabar-1' || !legacyPanelBySymbol.has(sym))
         return {ok:false,reason:'LONG_SEM_AUTORIDADE_SUPER_PANEL_V14'};
-      if(d?.version==='paper-v14-intrabar-1'){
-        const receipt=audit.legacyReceipt;
-        if (!d.approved || d.symbol!==sym || d.tf!==sig.tf || d.side!==sig.side ||
-            d.setup!==sig.strategyKey || d.eventId!==receipt?.eventId || d.observedMs!==receipt?.observedMs ||
-            d.data?.asOfMs!==receipt?.contextMs || sig.paperTrigger!==null || d.triggerCloseSec!==null)
-          return {ok:false,reason:'DECISAO_LEGADO_PAPER_DIVERGENTE'};
-        return validateLegacyPaper(receipt,{symbol:sym,side:sig.side,tf:sig.tf,setup:sig.strategyKey,
-          entry:Number(sig.entry),stop:Number(sig.stop),nowMs:now});
-      }
-      if (!d?.approved || d.eventId!==sig.paperTrigger?.eventId || d.symbol!==sym || d.tf!==sig.tf ||
-          d.side!==sig.side || d.setup!==sig.strategyKey || !Number.isSafeInteger(d.data?.asOfMs) ||
-          d.data.asOfMs>now || now-d.data.asOfMs>120000 ||
-          !SharedE123Decision.samePaperTrigger(audit.paperTrigger,sig.paperTrigger))
-        return {ok:false,reason:'DECISAO_PAPER_EXPIRADA_OU_DIVERGENTE'};
-      return SharedE123Decision.validatePaperTrigger(sig.paperTrigger,{symbol:sym,side:sig.side,tf:sig.tf,
-        setup:sig.strategyKey,entry:Number(sig.entry),stop:Number(sig.stop),asOfSec:Math.floor(now/1000)});
+      const receipt=audit.legacyReceipt;
+      if (!d.approved || d.symbol!==sym || d.tf!==sig.tf || d.side!==sig.side ||
+          d.setup!==sig.strategyKey || d.eventId!==receipt?.eventId || d.observedMs!==receipt?.observedMs ||
+          d.data?.asOfMs!==receipt?.contextMs || sig.paperTrigger!==null || d.triggerCloseSec!==null)
+        return {ok:false,reason:'DECISAO_LEGADO_PAPER_DIVERGENTE'};
+      return validateLegacyPaper(receipt,{symbol:sym,side:sig.side,tf:sig.tf,setup:sig.strategyKey,
+        entry:Number(sig.entry),stop:Number(sig.stop),nowMs:now});
     };
     const finalTrigger=verifyEntry();
     let capBlockReason = null;
@@ -4710,7 +4635,7 @@ async function runCloudAlertCycle() {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
-    paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'PAPER_CLOSED_STRUCTURE', observationOnlyLong: entryAuthority.observationOnly.length},
+    paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),
     cycle,
@@ -4874,6 +4799,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+    selectOriginalPaperOpportunities,
   VERSION,
   recordSignalCandidate,
   loadRealEncryptosEngine,

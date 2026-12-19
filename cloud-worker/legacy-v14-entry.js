@@ -60,10 +60,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   let veto=approved?null:result.reason||'LEGADO_V14_GATILHO_NAO_CONFIRMADO';
   if(!veto && cfg.enabledBots?.[candidate.subBotId]===false) veto='bot_'+candidate.subBotId+'_desligado_desk';
   if(!veto && cooldown?.allowed===false) veto=cooldown.reason;
-  // Original Paper Bot checkGuardrails applies the user-configured OI
-  // minimum to dispatch; old payload did not include OOS or ML.
-  if(!veto && Number(cfg.minOiTrend)>0 && Number.isFinite(result.oiEff) && result.oiEff<Number(cfg.minOiTrend))
-    veto='OI_Trend '+result.oiEff+' abaixo de '+cfg.minOiTrend;
+  // Market qualification comes only from the original setup, not a global
+  // Desk/Cloud OI floor layered on top of the original verdict.
   if(!veto && (!size||![entry,stop,liq1,liq2,target,beTriggerPrice].every(Number.isFinite)||
       !(stop<entry&&entry<liq1&&liq1<liq2&&liq2<=target&&beTriggerPrice>entry)||
       (Number.isFinite(Number(cfg.maxStopPct))&&(entry-stop)/entry*100>Number(cfg.maxStopPct)+1e-9))) veto='plano_paper_invalido_ou_fora_do_limite';

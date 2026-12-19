@@ -75,19 +75,23 @@ test('dossiê mantém Tracker separado e expõe revisão do worker e estatístic
  assert.equal(d.enginesSync.workerVersion,'5.5.3');assert.equal(d.paperStats.winRatePct,null);
  assert.match(src,/paper_execution_ledger\/positions/);
 });
-test('worker validates LONG authority before reservation/commit',()=>{
+test('worker only hands the original Paper LONG route to execution',()=>{
  const src=fs.readFileSync(require.resolve('../cloud-worker/telegram-top3-notifier.js'),'utf8');
- assert.match(src,/LONG_SEM_AUTORIDADE_SUPER_PANEL_V14/);
- assert.match(src,/partitionPaperEntryAuthority\(nativeOpportunities, paperRows\)/);
- assert.match(src,/const legacyPanelRow = discoverySide === 'LONG' \? legacyPanelBySymbol.get\(sym\) : null/);
+ const live=src.slice(src.indexOf('async function runCloudAlertCycle'),src.indexOf('async function main'));
+ assert.match(live,/selectOriginalPaperOpportunities\(paperRows, stdCoins, cfg, tgState.watching\)/);
+ assert.match(live,/await auditOriginalPaperCandidate\(/);
+ assert.match(live,/sig.side !== 'LONG'/);
+ assert.match(live,/validateLegacyPaper\(/);
+ assert.match(live,/maxConsecutiveLosses: 2/);
+ assert.doesNotMatch(live,/auditCandidateFull\(|selectBidirectionalShortlistWithDiagnostics\(|pickAutoLoopCandidates\(|getAdaptiveProfilesCached\(|getLiveBrain16dCached\(/);
 });
-
-test('a oportunidade LONG v1.4 não consulta perfil adaptativo nem veto por poucos sinais',()=>{
- const src=fs.readFileSync(require.resolve('../cloud-worker/telegram-top3-notifier.js'),'utf8');
- const route=src.slice(src.indexOf('const legacyPanelRow = discoverySide'),src.indexOf('const dataUnavailable = res.coverageStatus'));
- assert.match(route,/rawAdaptiveProfile = legacyPanelRow \? null : getAdaptiveProfile/);
- assert.match(route,/rawAdaptiveProfile\?\.status === 'QUARANTINE'/);
- assert.match(route,/legacyPanelRow,/);
+test('only native original-panel candidates can enter; no substitute on empty or SHORT-only funnels',()=>{
+ const {selectOriginalPaperOpportunities:select}=require('../cloud-worker/telegram-top3-notifier.js');
+ const market={EDENUSDT:{__panelRank:3,'trades_second:1m':20},MMTUSDT:{__panelRank:3,'trades_second:1m':20}};
+ assert.deepEqual(select([{symbol:'EDENUSDT'}],market,{},{}),[{symbol:'EDENUSDT',side:'LONG',sources:['SUPER_PANEL']}]);
+ assert.deepEqual(select([],market,{},{}),[]);
+ assert.deepEqual(select([{symbol:'EDENUSDT'}],market,{sideMode:'SHORT_ONLY'},{}),[]);
+ assert.deepEqual(select([{symbol:'EDENUSDT'}],market,{},{EDENUSDT:{}}),[]);
 });
 
 test('v1.4 recebe as features da estratégia original e não sofre outro veto macro MTF por cima da gaveta',()=>{

@@ -8,10 +8,9 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('Cloud Worker consumes the same persisted adaptive profiles used by the browser Radar', () => {
+test('Offline analysis helpers still accept profiles without being used by Cloud Paper', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
   assert.match(worker, /fbReq\('learned_profiles', 'GET'\)/);
-  assert.match(worker, /getAdaptiveProfilesCached\(\)/);
   assert.match(worker, /learnedProfile/);
   assert.match(worker, /profileTimeframe = profileCandidate\?\.bestTf \|\| null/);
   assert.match(worker, /forceStrategyId: \(!panelMaster && learnedProfile\) \? \(learnedProfile\.dnaSpec\?\.id \|\| learnedProfile\.rawStrategyId\)/);
@@ -19,15 +18,12 @@ test('Cloud Worker consumes the same persisted adaptive profiles used by the bro
   assert.match(worker, /savedDnaSpecs: adaptiveDnaSpecs/);
   assert.match(worker, /usePanelMaster: Boolean\(panelMaster\)/);
   assert.match(worker, /FourPillarRadar\.scoreAssetFourPillars/);
-  assert.match(worker, /pickAutoLoopCandidates\(stdCoins, adaptiveProfiles, cfg, tgState\.radarAutoLoopLastTriggered, tgState\.fourPillarPrevSummary\)/);
   assert.match(worker, /oiPoints: adaptiveDerivatives\.oiPoints/);
   assert.match(worker, /lsrPoints: adaptiveDerivatives\.lsrPoints/);
 });
 
-test('Cloud Worker preserves the Radar quarantine, winning-signature, exhaustion and A+ gates', () => {
+test('Independent Radar heuristics remain in the analysis helpers', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(worker, /rawAdaptiveProfile\?\.status === 'QUARANTINE'/);
-  assert.match(worker, /RADAR_QUARANTINE/);
   assert.match(worker, /function evaluateAdaptiveWinningSignature/);
   assert.match(worker, /function isAdaptiveRadarExhaustion/);
   assert.match(worker, /adaptiveLiveStatus\.neural16D\?\.verdict !== 'TRAP_VETO'/);
@@ -43,7 +39,6 @@ test('Cloud Worker is the only automatic executor while manual browser Paper act
   const scanner = read('js/strategy/auto-scanner-loop.js');
   assert.match(worker, /async function runCloudAlertCycle/);
   assert.match(worker, /UnifiedPaperEngine\.reserveOpen\(getPaperLedger\(\),/);
-  assert.match(worker, /pickAutoLoopCandidates\(stdCoins, adaptiveProfiles, cfg, tgState\.radarAutoLoopLastTriggered, tgState\.fourPillarPrevSummary\)/);
   assert.match(radar, /async function openPaperPosition/);
   assert.doesNotMatch(radar, /addEventListener\('eq2:auto-signal'/);
   assert.doesNotMatch(scanner, /dispatchEvent\(new CustomEvent\('eq2:auto-signal'/);

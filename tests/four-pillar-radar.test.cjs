@@ -89,12 +89,9 @@ test('Cloud candidate basket matches AutoLoop ranking, quarantine, exhaustion, l
   assert.equal(cooldown.some((row) => row.symbol === 'RADAR1USDT'), false);
 });
 
-test('Radar-only candidates carry their own qualification gate without overriding Cloud or SuperPanel sources', () => {
+test('Legacy Radar-only qualification remains testable off the operational path', () => {
   const worker = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(worker, /mergeOpportunities\(shortlistPack, paperRows, cfg, tgState\.watching, radarAutoLoopCandidates\)/);
-  assert.match(worker, /sources\.includes\('RADAR_AUTO_LOOP'\) && !sources\.includes\('CLOUD'\) && !sources\.includes\('SUPER_PANEL'\)/);
   assert.match(worker, /extras\.radarAutoLoopOnly && prelimSide === 'LONG' && !adaptiveRadarQualified/);
-  assert.match(worker, /sources\.includes\('RADAR_AUTO_LOOP'\)[\s\S]{0,220}radarAutoLoopLastTriggered\[sym\] = Date\.now\(\)/);
 });
 
 test('operational universe uses the native rank, verified HFT floor and does not open on Radar alone',()=>{
