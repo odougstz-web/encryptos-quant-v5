@@ -128,8 +128,9 @@ test('cloud entry notification is confirmed by Telegram API and its message ID i
   assert.ok(send.includes('body.result?.message_id'));
   assert.ok(source.includes('async function sendTelegramMessage(htmlText)'));
   assert.ok(source.includes('const entryDelivery = await sendTelegramMessageDetailed'));
-  assert.ok(source.includes("openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed'"));
-  assert.ok(source.includes('openedPosition.telegramMessageId = entryDelivery.messageId || null'));
+  assert.ok(source.includes('recordTelegramDelivery(openedPosition.id,signalId,{status,messageId})'));
+  assert.ok(source.includes('ledgerTelegramFields(canonical)'));
+  assert.ok(source.includes("entryDelivery.ok||entryDelivery.uncertain?'unknown':'failed'"));
   assert.ok(source.includes("telegramEntryStatus: String(w.telegramEntryStatus || 'untracked')"));
   assert.ok(source.includes('telegramMessageId: w.telegramMessageId || null'));
 });

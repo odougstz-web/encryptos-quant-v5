@@ -33,7 +33,8 @@
         entryPrice:number(p.entry??h.entry),setupTag:String(h.setupTag??snap.setupTag??snap.strategyName??'Paper'),
         mfePct:mfe??0,maePct:mae??0,roePct:roe??0,netPct:number(rec.netPct??h.netPct),netUsd,
         outcomeCat:netUsd===null?'UNCLASSIFIED':netUsd<-.005?'TRAP':mfe>=15?'MEGA':netUsd>.005?'WIN':'SCRATCH',
-        hasNativeVec16:native,vec16:native?vec:null,closeReason:String(rec.reason??h.reason??'')
+        hasNativeVec16:native,vec16:native?vec:null,closeReason:String(rec.reason??h.reason??''),
+        telegramStatus:p.telegramDelivery?.status??h.telegramEntryStatus??null,telegramMessageId:p.telegramDelivery?.messageId??h.telegramMessageId??null
       });
     }
     return result.sort((a,b)=>b.closedSec-a.closedSec || a.id.localeCompare(b.id));

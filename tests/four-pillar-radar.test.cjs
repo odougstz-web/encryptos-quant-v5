@@ -96,3 +96,16 @@ test('Radar-only candidates carry their own qualification gate without overridin
   assert.match(worker, /extras\.radarAutoLoopOnly && prelimSide === 'LONG' && !adaptiveRadarQualified/);
   assert.match(worker, /sources\.includes\('RADAR_AUTO_LOOP'\)[\s\S]{0,220}radarAutoLoopLastTriggered\[sym\] = Date\.now\(\)/);
 });
+
+test('operational universe uses the native rank, verified HFT floor and does not open on Radar alone',()=>{
+ const enforce=require('../cloud-worker/telegram-top3-notifier.js').enforceNativePaperUniverse;
+ const fixture={
+   A:{__panelRank:35,'trades_second:1m':12.55},
+   B:{__panelRank:36,'trades_second:1m':20},
+   C:{__panelRank:0,'trades_second:1m':20},
+   D:{__panelRank:5,'trades_second:1m':12.5},
+   E:{__panelRank:5,'trades_second:1m':20}
+ };
+ const q=Object.keys(fixture).concat('MISSING').map(symbol=>({symbol,side:'LONG',sources:symbol==='E'?['RADAR_AUTO_LOOP']:['CLOUD']}));
+ assert.deepEqual(enforce(q,fixture).map(r=>r.symbol),['A']);
+});

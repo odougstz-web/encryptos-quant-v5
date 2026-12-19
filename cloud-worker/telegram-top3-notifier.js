@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.5';
+const VERSION = '5.4.6';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -578,7 +578,7 @@ async function sendTelegramMessageDetailed(htmlText) {
     const ok = Boolean(r.ok && body && body.ok === true);
     return { ok, messageId: ok ? (body.result?.message_id ?? null) : null, reason: ok ? null : (body.description || 'telegram_rejected') };
   } catch (err) {
-    return { ok: false, messageId: null, reason: err?.message || 'network' };
+    return { ok: false, messageId: null, reason: 'telegram_transport_unknown', uncertain: true };
   }
 }
 
@@ -3460,6 +3460,25 @@ function mergeOpportunities(cloud, paper, cfg, watching, radarAutoLoop = []) {
 }
 
 
+function enforceNativePaperUniverse(rows, stdCoins) {
+  return rows.filter(({symbol,sources})=>{
+    const coin=stdCoins?.[symbol];
+    const rank=Number(coin?.__panelRank);
+    return (sources.includes('CLOUD')||sources.includes('SUPER_PANEL')) &&
+      Number.isInteger(rank)&&rank>=1&&rank<=35&&getEffectiveHftMetrics(coin).trMin1>=753;
+  });
+}
+
+function ledgerTelegramFields(row) {
+  const receipt=row?.telegramDelivery;
+  if(!receipt||String(row?.snapshot?.signalId||'')!==receipt.signalId)return {};
+  return {
+    telegramEntryStatus:receipt.status,
+    telegramEntrySentAt:receipt.status==='sent'?receipt.recordedAt:0,
+    telegramMessageId:receipt.status==='sent'?receipt.messageId:null
+  };
+}
+
 async function getAdaptiveProfilesCached(force = false) {
   if (!force && Date.now() - CACHED_ADAPTIVE_PROFILES.ts < 180000) {
     return CACHED_ADAPTIVE_PROFILES.profiles;
@@ -3686,7 +3705,7 @@ async function runCloudAlertCycle() {
     ).map((position) => {
       const record = position.closeRecord.history ||
         (position.closeRecord.id ? position.closeRecord : null);
-      return record ? Object.assign({}, record, { id: position.id, source: 'PAPER_CLOUD' }) : null;
+      return record ? Object.assign({}, record, { id: position.id, source: 'PAPER_CLOUD', ...ledgerTelegramFields(position) }) : null;
     }).filter(Boolean).sort((a, b) => Number(b.closedAt || b.closedSec || 0) - Number(a.closedAt || a.closedSec || 0)).slice(0, 200);
     paperLedgerReady = true;
     paperMigrationsReady = Boolean(
@@ -3707,7 +3726,7 @@ async function runCloudAlertCycle() {
         log('PAPER-LEDGER-ORPHAN', `${symbol}: posição canônica sem snapshot; reserva mantida e novas entradas neste símbolo bloqueadas.`);
         continue;
       }
-      nextWatching[symbol] = Object.assign({}, canonical.snapshot, {
+      nextWatching[symbol] = Object.assign({}, canonical.snapshot, ledgerTelegramFields(canonical), {
         id: canonical.id, symbol, source: 'PAPER_CLOUD', ledgerRecoveredAt: Date.now(),
         __paperExitSnapshotRevision: canonical.snapshotRevision ?? 0
       });
@@ -3768,7 +3787,7 @@ async function runCloudAlertCycle() {
     }
     const recoveredRecord = recordClosedAndLearn(
       symbol,
-      Object.assign({}, recoveredSnapshot, { id: positionId, symbol, source: 'PAPER_CLOUD' }),
+      Object.assign({}, recoveredSnapshot, ledgerTelegramFields(canonical), { id: positionId, symbol, source: 'PAPER_CLOUD' }),
       exit,
       String(closeRecord.reason || 'FECHAMENTO RECUPERADO DO LEDGER'),
       cfg,
@@ -3817,7 +3836,9 @@ async function runCloudAlertCycle() {
     log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
   }
   const radarAutoLoopCandidates = pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, tgState.radarAutoLoopLastTriggered, tgState.fourPillarPrevSummary);
-  const opportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching, radarAutoLoopCandidates);
+  // The adaptive Radar annotates qualified candidates, never adds a second entry route.
+  const assembledOpportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching, radarAutoLoopCandidates);
+  const opportunities = enforceNativePaperUniverse(assembledOpportunities, stdCoins);
   const candidates = opportunities.map(row => row.symbol);
 
   let logDirty = recoveryLogDirty;
@@ -3856,9 +3877,19 @@ async function runCloudAlertCycle() {
   for (const row of opportunities) {
     noteCoverage(row.symbol, 'QUEUED_NO_REPORT', 'sem_parecer_no_ciclo', row.side, cfg.engineTf);
   }
+  const entrySymbols=new Set(opportunities.map(row=>row.symbol));
+  for(const row of assembledOpportunities) {
+    if(!entrySymbols.has(row.symbol)){
+      const why=row.sources.includes('CLOUD')||row.sources.includes('SUPER_PANEL')
+        ? 'fora_top35_ou_753_trades_min' : 'radar_so_observacao';
+      noteCoverage(row.symbol,'NOT_QUEUED',why,row.side);
+    }
+  }
+
   const shadowComparisons = [];
   const nowSec = Math.floor(Date.now() / 1000);
   let signalsSent = 0;
+  let telegramEntryConfirmed = 0;
   const perpFlowBudget = { remaining: PERP_FLOW_REPAIR_PER_CYCLE };
 
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
@@ -4214,16 +4245,27 @@ async function runCloudAlertCycle() {
         `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
-      const openedPosition = tgState.watching[sym];
-      if (openedPosition) {
-        openedPosition.telegramEntryStatus = entryDelivery.ok ? 'sent' : 'failed';
-        openedPosition.telegramEntrySentAt = entryDelivery.ok ? Date.now() : 0;
-        openedPosition.telegramMessageId = entryDelivery.messageId || null;
+      const messageId=Number(entryDelivery.messageId);
+      const validReceipt=entryDelivery.ok && Number.isSafeInteger(messageId) && messageId>0;
+      const status=validReceipt?'sent':entryDelivery.ok||entryDelivery.uncertain?'unknown':'failed';
+      if (validReceipt) telegramEntryConfirmed++;
+      const openedPosition=tgState.watching[sym];
+      let receiptPersisted=false;
+      if(openedPosition){
+        try {
+          const saved=await getPaperLedger().recordTelegramDelivery(openedPosition.id,signalId,{status,messageId});
+          receiptPersisted=saved?.ok===true;
+          if(receiptPersisted)Object.assign(openedPosition, ledgerTelegramFields({
+            snapshot:{signalId},telegramDelivery:saved.receipt
+          }));
+          else log('TELEGRAM-RECEIPT-WARN',sym+' · recibo não confirmado no Ledger');
+        } catch (_) {
+          log('TELEGRAM-RECEIPT-WARN',sym+' · gravação do recibo sem confirmação; não reenviar');
+        }
       }
       updateSignalCandidate(tgState, signalId, {
-        telegramStatus: entryDelivery.ok ? 'sent' : 'failed',
-        telegramMessageId: entryDelivery.messageId || null,
-        telegramReason: entryDelivery.reason || null
+        telegramStatus:status, telegramMessageId:validReceipt?messageId:null,
+        telegramReason:entryDelivery.reason||null, telegramReceiptPersisted:receiptPersisted
       });
       stateDirty = true;
     }
@@ -4348,7 +4390,9 @@ async function runCloudAlertCycle() {
     operationalStateKnown: cfg.operationalStateKnown,
     candidatesCount: candidates.length,
     watchingCount: Object.keys(tgState.watching).length,
-    signalsSent
+    signalsSent,
+    paperOpened:signalsSent,
+    telegramEntryConfirmed
   };
 }
 
@@ -4406,5 +4450,5 @@ module.exports = {
   evaluateSymbolCooldownGate,
   resolveCloudSizingSnapshot,
   mergeOpportunities, ensureMlModel, trainMlFromClosedTrade, paperLimit,
-  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates, observePerpFlow, requestPerpFlowRepair
+  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates, enforceNativePaperUniverse, observePerpFlow, requestPerpFlowRepair
 };
