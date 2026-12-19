@@ -588,3 +588,6 @@ jobs:
 
       - name: Validar frescor do Radar, diário, laboratório e treino isolado
         run: node --test tests/stabilization-ui-contract.test.cjs tests/carbon-sync.test.cjs
+
+      - name: Testes do laboratório Paper offline (sem execução)
+        run: node --test tests/paper-entry-shadow.test.cjs tests/paper-runner-shadow.test.cjs tests/paper-shadow-replay.test.cjs
