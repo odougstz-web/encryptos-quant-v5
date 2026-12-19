@@ -1,0 +1,170 @@
+'use strict';
+
+// Closed candle snapshots from the official USD-M market stream.
+// One bounded subscription and a ring of receipt-stamped, exchange-final bars.
+const MS = Object.freeze({'1m':60000,'5m':300000,'15m':900000});
+const CAP = 64;
+const MAX_SYMBOLS = 35;
+const KEY = 'paper_usdm_stream_v1';
+const HOST = 'wss://fstream.binance.com/market/stream?streams=';
+const symbolOk = s => typeof s === 'string' && /^[A-Z0-9]{1,25}USDT$/.test(s);
+const num = x => typeof x === 'number' || (typeof x === 'string' && x.trim()) ? Number(x) : NaN;
+
+function decode(message, now) {
+  let parsed;
+  try { parsed = JSON.parse(message); } catch { return null; }
+  const d=parsed?.data,k=d?.k, sym=k?.s,tf=k?.i,step=MS[tf];
+  if (d?.e!=='kline'||!symbolOk(sym)||sym!==d.s||!step||parsed.stream!==sym.toLowerCase()+'@kline_'+tf||
+      typeof k.x!=='boolean'||!Number.isSafeInteger(k.t)||k.t<=0||k.t%step||k.T!==k.t+step-1||
+      !Number.isSafeInteger(d.E)||d.E<k.t||d.E>now+1000||now-d.E>15000||
+      (k.x?(now<=k.T||d.E<=k.T):(d.E>k.T||now>k.T))) return null;
+  const packed=[k.t,k.T,d.E,now,num(k.o),num(k.h),num(k.l),num(k.c),num(k.v),num(k.q),num(k.Q),k.n];
+  return toRow(packed,sym,tf,k.x,now)?{sym,tf,packed,closed:k.x}:null;
+}
+
+function toRow(a,sym,tf,closed,now){
+  if(!Array.isArray(a)||a.length!==12||!a.every(Number.isFinite))return null;
+  const [openMs,closeMs,eventMs,arrivalMs,open,high,low,close,base,quote,buy,trades]=a;
+  const step=MS[tf];
+  if(!step||![openMs,closeMs,eventMs,arrivalMs,trades].every(Number.isSafeInteger)||
+     openMs<=0||openMs%step||closeMs!==openMs+step-1||eventMs<openMs||
+     arrivalMs<eventMs-1000||arrivalMs-eventMs>15000||arrivalMs>now||
+     (closed?(arrivalMs<=closeMs||eventMs<=closeMs):(arrivalMs<openMs||eventMs>closeMs))||
+     !(low>0&&low<=Math.min(open,close)&&high>=Math.max(open,close))||
+     !(base>=0&&quote>=0&&buy>=0&&buy<=quote&&trades>=0))return null;
+  return {time:openMs/1000,open,high,low,close,marketSource:'BINANCE_USDM',marketSymbol:sym,marketTf:tf,
+    marketOpenTimeMs:openMs,marketCloseTimeMs:closeMs,marketObservedAtMs:arrivalMs,
+    marketTransport:'BINANCE_USDM_PUBLIC_WS',observedBuyQuote:closed&&quote>0?buy:null,
+    observedTrades:closed?trades:null,volume:quote,quoteVolume:quote,rawVolCoin:base,trades,takerBuyVol:buy};
+}
+
+function createPaperUsdmStream({read,write,now=Date.now,makeSocket,onLog=()=>{}}={}){
+  let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0, busy=false;
+  let subscriptionNonce=1;
+  let state='WAITING_SYMBOLS', reconnects=0;
+  const states=new Map(), dirty=new Map();
+  const create=makeSocket || (typeof WebSocket==='function' ? (url=>new WebSocket(url)) : null);
+  function store(sym,tf){
+    const key=sym+':'+tf;
+    if(!states.has(key))states.set(key,{closed:new Map(),current:null});
+    return states.get(key);
+  }
+  function receive(data){
+    const packet=decode(data,now());
+    if(!packet||!wanted.has(packet.sym))return false;
+    lastEvent=now(); state='RECEIVING';
+    const st=store(packet.sym,packet.tf),p=packet.packed;
+    if(packet.closed){
+      if(st.closed.has(p[0]))return true; // never overwrite a finalized candle
+      st.closed.set(p[0],p);
+      while(st.closed.size>CAP)st.closed.delete(Math.min(...st.closed.keys()));
+      const slot=Math.floor(p[0]/MS[packet.tf])%CAP;
+      dirty.set(packet.sym+'/'+packet.tf+'/'+slot,p);
+      if(st.current?.[0]<=p[0])st.current=null;
+    }else if(!st.closed.has(p[0])&&(!st.current||p[0]>st.current[0]||(p[0]===st.current[0]&&p[2]>=st.current[2]))){
+      st.current=p;
+    }
+    return true;
+  }
+  async function hydrate(sym){
+    try {
+      const old=await read?.(KEY+'/'+sym);
+      if(!wanted.has(sym))return;
+      const at=now();
+      for(const [tf,step] of Object.entries(MS)){
+        const st=store(sym,tf);
+        for(const p of Object.values(old?.[tf]||{})){
+          if(toRow(p,sym,tf,true,at)&&p[0]>=Math.floor(at/step)*step-CAP*step&&!st.closed.has(p[0])){
+            st.closed.set(p[0],p);
+          }
+        }
+      }
+    }catch { onLog('persisted_history_unavailable'); }
+  }
+  function disconnect(){
+    const ws=socket;socket=null;
+    if(ws)try{ws.close();}catch{}
+  }
+  const names = list=>list.flatMap(s=>Object.keys(MS).map(t=>s.toLowerCase()+'@kline_'+t));
+  function tick(){
+    const at=now();
+    if(!create){state='WS_UNAVAILABLE';return;}
+    if(!symbols.length)return;
+    if(socket&&at-Math.max(startAt,lastEvent)>30000){
+      disconnect();state='STALE';nextConnect=at+30000;
+    }
+    if(socket||at<nextConnect)return;
+    nextConnect=at+30000;startAt=at;state='CONNECTING';
+    try {
+      const ws=create(HOST+names(symbols).join('/'));
+      socket=ws;reconnects++;
+      ws.addEventListener('open',()=>{if(socket===ws)state='OPEN';});
+      ws.addEventListener('message',ev=>{if(socket===ws&&typeof ev.data==='string')receive(ev.data);});
+      ws.addEventListener('error',()=>{if(socket===ws){state='CONNECTION_ERROR';disconnect();nextConnect=now()+120000;}});
+      ws.addEventListener('close',()=>{if(socket===ws){socket=null;state='DISCONNECTED';nextConnect=now()+30000;}});
+    }catch{state='CONNECTION_ERROR';nextConnect=at+120000;}
+  }
+  function updateSymbols(next){
+    const list=[...new Set((next||[]).filter(symbolOk))].slice(0,MAX_SYMBOLS).sort();
+    const fingerprint=list.join(',');
+    if(fingerprint===streamsKey){tick();return;}
+    const prev=wanted;
+    streamsKey=fingerprint;symbols=list;wanted=new Set(list);
+    const incoming=list.filter(s=>!prev.has(s));
+    for(const key of states.keys())if(!wanted.has(key.split(':')[0]))states.delete(key);
+    if(socket?.readyState===1&&list.length){
+      try{
+        const outgoing=[...prev].filter(s=>!wanted.has(s));
+        for(const [method,items] of [['UNSUBSCRIBE',outgoing],['SUBSCRIBE',incoming]]){
+          if(items.length)socket.send(JSON.stringify({method,params:names(items),id:subscriptionNonce++}));
+        }
+      }catch{disconnect();nextConnect=now()+30000;}
+    }else if(socket)disconnect();
+    tick();
+    // Isolated loads; one failed key never imports another symbol's history.
+    void (async()=>{for(let i=0;i<incoming.length;i+=5) await Promise.all(incoming.slice(i,i+5).map(hydrate));})();
+  }
+  function window(sym,tf,limit,at=now()){
+    const step=MS[tf], st=states.get(sym+':'+tf);
+    if(!step||!st?.current||!wanted.has(sym))return [];
+    const open=Math.floor(at/step)*step;
+    const cur=st.current;
+    if(cur[0]!==open||at-cur[3]>(tf==='1m'?14000:38000))return [];
+    const live=toRow(cur,sym,tf,false,at);
+    if(!live)return [];
+    const contiguous=[];
+    for(let t=open-step;contiguous.length<Math.min(CAP,Math.max(0,limit-1));t-=step){
+      const row=toRow(st.closed.get(t),sym,tf,true,at);
+      if(!row)break;
+      contiguous.push(row);
+    }
+    return [...contiguous.reverse(),live];
+  }
+  async function flush(force=false){
+    const at=now();
+    if(!write||busy||!dirty.size||(!force&&at-lastFlush<10000))return;
+    lastFlush=at;busy=true;
+    const batch=new Map(dirty);
+    try{
+      await write(KEY,Object.fromEntries(batch));
+      for(const [key,value] of batch)if(dirty.get(key)===value)dirty.delete(key);
+    }catch{onLog('closed_history_write_failed');}
+    finally{
+      busy=false;
+      // Bound retained dirt during extended storage outage.
+      while(dirty.size>MAX_SYMBOLS*Object.keys(MS).length*CAP)dirty.delete(dirty.keys().next().value);
+    }
+  }
+  function status(){
+    let ready=0,observed=0;
+    for(const sym of symbols)for(const tf of Object.keys(MS)){
+      const ys=window(sym,tf,40);
+      if(ys.length)observed++;
+      if(ys.length>=40)ready++;
+    }
+    return {state,trackedSymbols:symbols.length,observedWindows:observed,readyWindows:ready,
+      lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size};
+  }
+  return {updateSymbols,tick,window,flush,status,close:disconnect};
+}
+module.exports={createPaperUsdmStream,decode};

@@ -26,7 +26,9 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.5.0';
+const VERSION = '5.5.1';
+const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
+let paperUsdmStream = null;
 const { readEntryTrends, evaluateReloadPhase } = require('../js/strategy/paper-reload-phase.js');
 
 const FIREBASE_DB_URL = String(
@@ -1119,6 +1121,12 @@ function paperKlineCoverage(rows, sym, tf, nowMs) {
 }
 
 async function fetchPaperEntryKlines(sym, tf, limit, repairBudget) {
+  const at=Date.now();
+  const streamed=paperUsdmStream?.window(sym,tf,limit,at);
+  if(streamed?.length&&!paperKlineCoverage(streamed,sym,tf,at)){
+    return {rows:streamed,audit:{source:'DIRECT_USD_M_WEBSOCKET',failure:null,repair:null,contextMarket:'BINANCE_USDM'}};
+  }
+
   const entry = { source:null, failure:null, repair:null, repairBudget };
   const rows = await fetchKlinesResilient(sym, tf, limit, entry);
   const {source,failure,repair} = entry;
@@ -4056,6 +4064,15 @@ async function runCloudAlertCycle() {
   }
 
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
+  if(paperUsdmStream&&Number.isSafeInteger(stdLatestRemote?.ts)&&
+      Date.now()>=stdLatestRemote.ts&&Date.now()-stdLatestRemote.ts<120000){
+    const nativeSymbols=Object.keys(stdCoins)
+      .filter(s=>Number(stdCoins[s]?.__panelRank)>0&&Number(stdCoins[s]?.__panelRank)<=35)
+      .sort((a,b)=>stdCoins[a].__panelRank-stdCoins[b].__panelRank);
+    paperUsdmStream.updateSymbols(nativeSymbols);
+  }
+  paperUsdmStream?.tick();
+  void paperUsdmStream?.flush();
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
@@ -4561,6 +4578,7 @@ async function runCloudAlertCycle() {
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
+    paperUsdmStream:paperUsdmStream?.status() || null,
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),
     cycle,
@@ -4688,6 +4706,13 @@ async function runCloudAlertCycle() {
 
 async function main() {
   const onceMode = process.argv.includes('--once');
+  if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true'){
+    paperUsdmStream=createPaperUsdmStream({
+      read:path=>fbReq(path,'GET'),
+      write:(path,changes)=>fbReq(path,'PATCH',changes,true),
+      onLog:event=>log('USD-M-STREAM',event)
+    });
+  }
   log('START', `Iniciando Roteador 3 Estratégias (E1/E2/E3) v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
   const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
 
@@ -4704,6 +4729,8 @@ async function main() {
     }
     await sleep(POLL_SEC * 1000);
   }
+  paperUsdmStream?.close();
+  await paperUsdmStream?.flush(true);
   log('END', `Turno v${VERSION} encerrado com segurança.`);
 }
 
