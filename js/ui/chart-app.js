@@ -19,8 +19,6 @@
       get checkBtcRelativeStrength() { return checkBtcRelativeStrength; }, set checkBtcRelativeStrength(value) { checkBtcRelativeStrength = value; },
       get clearAiPriceLines() { return clearAiPriceLines; }, set clearAiPriceLines(value) { clearAiPriceLines = value; },
       get closeSidebarPanel() { return closeSidebarPanel; }, set closeSidebarPanel(value) { closeSidebarPanel = value; },
-      get connectLiveLiquidityDepth() { return connectLiveLiquidityDepth; }, set connectLiveLiquidityDepth(value) { connectLiveLiquidityDepth = value; },
-      get disconnectLiveLiquidityDepth() { return disconnectLiveLiquidityDepth; }, set disconnectLiveLiquidityDepth(value) { disconnectLiveLiquidityDepth = value; },
       get computeCandleIndicatorSeries() { return computeCandleIndicatorSeries; }, set computeCandleIndicatorSeries(value) { computeCandleIndicatorSeries = value; },
       get computeTimelineFlipMarkers() { return computeTimelineFlipMarkers; }, set computeTimelineFlipMarkers(value) { computeTimelineFlipMarkers = value; },
       get connectLiveKlineWs() { return connectLiveKlineWs; }, set connectLiveKlineWs(value) { connectLiveKlineWs = value; },
@@ -56,8 +54,6 @@
       get normSym() { return normSym; }, set normSym(value) { normSym = value; },
       get openFallbackCloudSyncModal() { return openFallbackCloudSyncModal; }, set openFallbackCloudSyncModal(value) { openFallbackCloudSyncModal = value; },
       get plotCustomPlanLines() { return plotCustomPlanLines; }, set plotCustomPlanLines(value) { plotCustomPlanLines = value; },
-      get persistMobileChartPrefs() { return persistMobileChartPrefs; }, set persistMobileChartPrefs(value) { persistMobileChartPrefs = value; },
-      get syncChartLayerButtons() { return syncChartLayerButtons; }, set syncChartLayerButtons(value) { syncChartLayerButtons = value; },
       get readCoinEasSeries() { return readCoinEasSeries; }, set readCoinEasSeries(value) { readCoinEasSeries = value; },
       get rebuildSortedWallsCache() { return rebuildSortedWallsCache; }, set rebuildSortedWallsCache(value) { rebuildSortedWallsCache = value; },
       get renderAiPriceLines() { return renderAiPriceLines; }, set renderAiPriceLines(value) { renderAiPriceLines = value; },
@@ -103,7 +99,7 @@
     let { installInlineFallbackEngine } = window.EncryptosParts.chartFallbackEngine(__chartDeps);
     let { isFreshEngineLoaded, ensureBacktestEngine, mapKline, calcEma, renderEmaOverlay, updateOhlcLegend, updateHeaderPrice } = window.EncryptosParts.chartIndicators(__chartDeps);
     let { syncChartDimensionsNow, scheduleChartResize, initChart } = window.EncryptosParts.chartSetup(__chartDeps);
-    let { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw, connectLiveLiquidityDepth, disconnectLiveLiquidityDepth } = window.EncryptosParts.liquidityBook(__chartDeps);
+    let { fetchMultiExchangeLiquidity, mergeCoinGlassWalls, rebuildSortedWallsCache, scheduleHeatmapDraw } = window.EncryptosParts.liquidityBook(__chartDeps);
     let { drawHeatmapOverlay, renderWallsSidebar, renderLiquidityOverlay } = window.EncryptosParts.liquidityView(__chartDeps);
     let { detectEqhEql, renderWyckoffOverlay } = window.EncryptosParts.wyckoffOverlay(__chartDeps);
     let { computeTimelineFlipMarkers, applyChartMarkers, clearAiPriceLines, plotCustomPlanLines } = window.EncryptosParts.chartMarkers(__chartDeps);
@@ -169,13 +165,6 @@
 
     
 
-    const IS_COMPACT_MOBILE = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches;
-    const MOBILE_CHART_PREFS_KEY = 'eq_tv_mobile_chart_prefs_v1';
-    const MOBILE_CHART_PREFS = IS_COMPACT_MOBILE ? (safeLsGet(MOBILE_CHART_PREFS_KEY, {}) || {}) : {};
-    const mobileVisualPref = (key, mobileDefault, desktopDefault) => IS_COMPACT_MOBILE
-      ? (typeof MOBILE_CHART_PREFS[key] === 'boolean' ? MOBILE_CHART_PREFS[key] : mobileDefault)
-      : desktopDefault;
-
     const STATE = {
       symbol: getInitialSymbol(),
       tf: '15m',
@@ -188,17 +177,17 @@
       aiStopMode: 'MARGIN_100',
       aiStopFixedPct: 5,
       aiBeTriggerPct: 5,
-      showFlip1m: mobileVisualPref('showFlip1m', false, true),
+      showFlip1m: true,
       showWyckoff: false,
-      showLiquidity: mobileVisualPref('showLiquidity', false, true),
-      showEma: mobileVisualPref('showEma', false, true),
-      showFlow: mobileVisualPref('showFlow', false, true),
+      showLiquidity: true,
+      showEma: true,
+      showFlow: true,
       flowCollapsed: false,
       zenMode: false,
       sidebarDesktopOpen: true,
       mobileSheetTall: false,
       showSubPanes: false,
-      glueToCandles: mobileVisualPref('glueToCandles', false, true),
+      glueToCandles: true,
       autoSnap: true,
       showHud: false,
       activeSideTab: 'ai',
@@ -257,31 +246,6 @@
       mlDataset: safeLsGet(ML_DATASET_KEY, []),
       mlModel: safeLsGet(ML_MODEL_KEY, null)
     };
-
-    function persistMobileChartPrefs() {
-      if (!IS_COMPACT_MOBILE) return;
-      safeLsSet(MOBILE_CHART_PREFS_KEY, {
-        showFlip1m: STATE.showFlip1m,
-        showLiquidity: STATE.showLiquidity,
-        showEma: STATE.showEma,
-        showFlow: STATE.showFlow,
-        glueToCandles: STATE.glueToCandles
-      });
-    }
-
-    function syncChartLayerButtons() {
-      styleToggleBtn('btn-ind-flip', STATE.showFlip1m);
-      styleToggleBtn('btn-ind-liq', STATE.showLiquidity);
-      styleToggleBtn('btn-ind-ema', STATE.showEma);
-      styleToggleBtn('btn-ind-flow', STATE.showFlow);
-      const glueBtn = document.getElementById('btn-toggle-glue');
-      if (glueBtn) {
-        glueBtn.textContent = STATE.glueToCandles ? 'Grudar Candles: ON' : 'Grudar Candles: OFF';
-        glueBtn.className = STATE.glueToCandles
-          ? 'px-2 py-0.5 rounded-md border bg-terminal-850 text-white border-terminal-700 font-semibold transition'
-          : 'px-2 py-0.5 rounded-md border bg-terminal-900 text-[#8a8a95] border-terminal-800 transition';
-      }
-    }
 
     const DOM = {};
     const PERF = {

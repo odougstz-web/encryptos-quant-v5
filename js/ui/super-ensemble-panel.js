@@ -40,6 +40,7 @@
   var LS_PREV_EB5_KEY = 'eq5_super_prev_eb5_v1';
   var LS_CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   var LS_CLOUD_LATEST_KEY = 'eq_cloud_standardized_latest_v1';
+  var PENDING_ORDER_KEY = 'eq5_pending_4d_order';
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var ALPHA_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -85,7 +86,6 @@
   ];
 
   var klineCache = new Map();
-  var paperUnavailableUntil = 0;
   var top5AuditCache = new Map();
 
   var state = {
@@ -94,6 +94,7 @@
     onlyBinanceAlpha: false,
     activeBucketFilter: 'ALL', // 'ALL' | 'E1_WAVE_START' | 'E2_PULLBACK' | 'E3_NEW_OPPORTUNITY'
     tf: '15m',
+    autoPaperExec: false,
     enabledBots: { G1: true, G2: true, G3: true, G4: true, G5: true, G6: true, G7: true, G8: true },
     alphaRegistry: {
       loaded: false, loading: false, updatedAt: 0, source: 'init',
@@ -118,7 +119,7 @@
     auditingTop5: false,
     lastAuditKey: '',
     lastAuditTs: 0,
-    pendingManual: new Set()
+    autoExecHistory: {}
   };
 
   function lsGet(k, fb) { try { return (typeof localStorage !== 'undefined' && localStorage.getItem(k)) ? JSON.parse(localStorage.getItem(k)) : fb; } catch (_) { return fb; } }
@@ -154,6 +155,7 @@
       if (typeof p.onlyBinanceAlpha === 'boolean') state.onlyBinanceAlpha = p.onlyBinanceAlpha;
       if (p.activeBucketFilter && BUCKET_META[p.activeBucketFilter]) state.activeBucketFilter = p.activeBucketFilter;
       if (p.tf && ['5m', '15m', '1h'].indexOf(p.tf) !== -1) state.tf = p.tf;
+      if (typeof p.autoPaperExec === 'boolean') state.autoPaperExec = p.autoPaperExec;
       if (p.enabledBots && typeof p.enabledBots === 'object') state.enabledBots = Object.assign({}, state.enabledBots, p.enabledBots);
     }
     var prevEb = lsGet(LS_PREV_EB5_KEY, null); if (prevEb && typeof prevEb === 'object') state.prevEb5Map = prevEb;
@@ -165,7 +167,7 @@
     lsSet(LS_PREFS_KEY, {
       open: state.open, unifiedCleanMode: state.unifiedCleanMode,
       onlyBinanceAlpha: state.onlyBinanceAlpha, activeBucketFilter: state.activeBucketFilter,
-      tf: state.tf, enabledBots: state.enabledBots
+      tf: state.tf, autoPaperExec: state.autoPaperExec, enabledBots: state.enabledBots
     });
   }
 
@@ -191,18 +193,6 @@
     var k = 2 / (period + 1), prev = Number(arr[0]) || 0; out[0] = prev;
     for (var i = 1; i < n; i++) { var v = Number(arr[i]); prev = Number.isFinite(v) ? (v * k + prev * (1 - k)) : prev; out[i] = prev; }
     return out;
-  }
-
-  function summarizeMacroTrend(candles, timeframe) {
-    var closed = Array.isArray(candles) && candles.length > 1 ? candles.slice(0, -1) : [];
-    if (closed.length < 25) return { timeframe: timeframe, bias: 'UNAVAILABLE', bars: closed.length, closeVsEmaPct: null, emaSlopePct: null };
-    var closes = closed.map(function (c) { return Number(c.close); });
-    var ema = calcEmaSeries(closes, 21), last = closes.length - 1, prior = Math.max(0, last - 4);
-    var close = closes[last], emaNow = ema[last], emaPrior = ema[prior];
-    var distance = emaNow > 0 ? ((close - emaNow) / emaNow) * 100 : 0;
-    var slope = emaPrior > 0 ? ((emaNow - emaPrior) / emaPrior) * 100 : 0;
-    var bias = distance > 0.15 && slope > 0.02 ? 'LONG' : (distance < -0.15 && slope < -0.02 ? 'SHORT' : 'NEUTRAL');
-    return { timeframe: timeframe, bias: bias, bars: closed.length, closeVsEmaPct: Number(distance.toFixed(2)), emaSlopePct: Number(slope.toFixed(3)) };
   }
 
   function calcAtr14(candles, endIdx) {
@@ -264,7 +254,6 @@
     try {
       var fbPair = await Promise.all([fbJson('binance_alpha_registry', 'GET'), fbJson('telegram_cloud_config', 'GET')]);
       var cloudReg = fbPair[0], cloudCfg = fbPair[1];
-      if (cloudCfg && root && root.EncryptosEngineControl) root.EncryptosEngineControl.applyRemote(cloudCfg);
       if (cloudCfg && typeof cloudCfg.onlyBinanceAlpha === 'boolean') { state.onlyBinanceAlpha = cloudCfg.onlyBinanceAlpha; savePrefs(); }
       if (cloudReg && hydrateAlphaRegistry(cloudReg, 'firebase-cloud') && !forceRefresh && (Date.now() - reg.updatedAt) < ALPHA_TTL_MS) return reg;
 
@@ -360,18 +349,12 @@
       (root && root.EncryptosCloudSync && root.EncryptosCloudSync.getLatestBatch && root.EncryptosCloudSync.getLatestBatch()) ||
       lsGet(LS_CLOUD_LATEST_KEY, null) || {};
     var out = {}, curated = (batch && (batch.coins || batch.data)) || {};
-    var directBySymbol = {};
-    var readRanges = root?.EncryptosE123Decision?.readEassetsRangeLevels;
     var rankOrd = 0;
     Object.keys(curated).forEach(function (k) {
       var sym = normSym(k);
       if (sym && sym.length >= 5 && curated[k] && typeof curated[k] === 'object' && !Array.isArray(curated[k])) {
         rankOrd++;
-        directBySymbol[sym] = curated[k];
-        out[sym] = Object.assign({ __panelRank: curated[k].__panelRank || rankOrd }, curated[k], {
-          __paperInputs: root?.EncryptosE123Decision?.readPaperInputs?.(curated[k],batch.ts),
-          __eassetsRangeLevels: curated[k].__eassetsRangeLevels ?? readRanges?.(curated[k])
-        });
+        out[sym] = Object.assign({ __panelRank: curated[k].__panelRank || rankOrd }, curated[k]);
       }
     });
 
@@ -394,8 +377,6 @@
         var sym = normSym(rawK), px = g(row, 'p', 0); if (!sym || px <= 0) return;
         if (!out[sym]) { rankOrd++; out[sym] = { __panelRank: rankOrd }; }
         var target = out[sym];
-        target.__eassetsRangeLevels = directBySymbol[sym]?.__eassetsRangeLevels ??
-          readRanges?.(directBySymbol[sym], mat.cols, row);
         Object.keys(colMap).forEach(function (mc) { var dest = colMap[mc]; if (target[dest] === undefined) target[dest] = g(row, mc, dest === 'lsr:5m' ? 1.45 : 0); });
         if (!target.__session) target.__session = { hEb: g(row, 'hEb', 0), pkEb: g(row, 'pkEb', 0), hOi: g(row, 'hOi', 0), hRng: g(row, 'hRng', 0), hHft: g(row, 'hHft', 0), cooled: Boolean(g(row, 'cool', 0)) };
       });
@@ -407,9 +388,7 @@
         var sym = normSym(k);
         if (sym && !out[sym] && termState.rawSymbolsMap[k]) {
           rankOrd++;
-          out[sym] = Object.assign({ __panelRank: rankOrd }, termState.rawSymbolsMap[k], {
-            __eassetsRangeLevels: termState.rawSymbolsMap[k].__eassetsRangeLevels ?? readRanges?.(termState.rawSymbolsMap[k])
-          });
+          out[sym] = Object.assign({ __panelRank: rankOrd }, termState.rawSymbolsMap[k]);
         }
       });
     }
@@ -443,20 +422,6 @@
   }
 
   function assignNaturalSubBot(m, btcRegime) {
-    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.assignSubBot === 'function') {
-      return root.EncryptosE123Decision.assignSubBot({
-        side: 'LONG',
-        bucket: m.bucket,
-        btcReset: Boolean(btcRegime && btcRegime.inAnyReset),
-        eb5: m.eb5,
-        eb1h: m.eb1h,
-        flipped: m.flipped,
-        hasHtfAccum: m.hasHtfAccum,
-        maxRng: m.maxRng,
-        rsi5: m.rsi5,
-        inC2OrC3: m.inC2OrC3
-      });
-    }
     if (btcRegime && btcRegime.inAnyReset && m.eb5 > 1.5 && m.eb1h >= 0) return 'G5';
     if (m.bucket === 'E3_NEW_OPPORTUNITY' || m.flipped) return 'G8';
     if (m.hasHtfAccum && m.eb1h > 1.2 && m.eb5 > 1.5) return 'G7';
@@ -480,7 +445,6 @@
    * 3. CLASSIFICADOR DAS 3 GAVETAS OPERACIONAIS + HFT SEM 30M + VETO FACA CAINDO
    * ========================================================================= */
   function extractEassetsMtfAccumulation(c) {
-    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractMtfAccumulation === 'function') return root.EncryptosE123Decision.extractMtfAccumulation(c || {});
     var r5 = Math.round(Math.max(num(c['range_level:5m'], 0), num(c['range_level:1m'], 0)));
     var r15 = Math.round(Math.max(num(c['range_level:15m'], 0), num(c['range_level:30m'], 0)));
     var r1h = Math.round(num(c['range_level:1h'], 0));
@@ -505,7 +469,6 @@
   }
 
   function extractHftMetricsF1Copy(c) {
-    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractHftMetrics === 'function') return root.EncryptosE123Decision.extractHftMetrics(c || {});
     var trMin1 = num(c['trades_minute:1m'], 0);
     var trMin5 = num(c['trades_minute:5m'], 0);
     var trMin30 = num(c['trades_minute:30m'], 0);
@@ -567,46 +530,44 @@
       if (price <= 0) return;
       totalAlts++;
 
-      var sharedDecisionEngine = root && root.EncryptosE123Decision;
-      if (!sharedDecisionEngine || typeof sharedDecisionEngine.normalizeCoinContext !== 'function') {
-        falseMoveVetos++;
-        return;
-      }
-      var sharedContext = sharedDecisionEngine.normalizeCoinContext(c, btcObj);
-      var hasNullExp = sharedContext.hasNullExp;
+      var hasNullExp = (c['exp:5m'] === null || c['exp:5m'] === undefined) && (c['exp:1m'] === null || c['exp:1m'] === undefined);
       var oiUsd = num(c['oi:5m'] != null ? c['oi:5m'] : c.oi, 0);
       var alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, onboardMap, hasNullExp);
       if (alphaInfo.isAlpha) alphaInUniverse++;
       if (onlyAlpha && !alphaInfo.isAlpha) { nonAlphaSkipped++; return; }
 
-      var hft = sharedContext.hft;
-      var accum = sharedContext.accum;
-      var panelRank = num(c.__panelRank, 99);
-      // Same native eAssets Top 35 + >=753 trades/min universe gate as Cloud.
-      if (panelRank > 35 || hft.trMin1 < 753) { falseMoveVetos++; return; }
+      var hft = extractHftMetricsF1Copy(c);
+      var accum = extractEassetsMtfAccumulation(c);
 
-      var chg1d = sharedContext.chg1d;
-      var oiTr5Raw = sharedContext.oi5Raw;
-      var oiTr4h = sharedContext.oiTr4h;
-      var oiEff = sharedContext.oiEff;
-      var lsr5 = sharedContext.lsr5;
-      var lsrTr5 = sharedContext.lsrTr5;
-      var lsrTr4h = sharedContext.lsrTr4h;
-      var exp1 = sharedContext.exp1;
-      var exp5 = sharedContext.exp5;
-      var exp15 = sharedContext.exp15;
-      var exp1h = sharedContext.exp1h;
-      var eb1 = sharedContext.eb1;
-      var eb5 = sharedContext.eb5;
-      var eb5Val = sharedContext.eb5;
-      var eb15 = sharedContext.eb15;
-      var eb1h = sharedContext.eb1h;
-      var eb4h = sharedContext.eb4h;
-      var eb1d = sharedContext.eb1d;
-      var rsi1 = sharedContext.rsi1;
-      var rsi5 = sharedContext.rsi5;
-      var rsi15 = sharedContext.rsi15;
-      var sess = sharedContext.session;
+      var chg1d = num(c['price_change:1D'] != null ? c['price_change:1D'] : c.price_change_24h, 0);
+      var oiTr5Raw = (c['oi_trend:5m'] !== null && c['oi_trend:5m'] !== undefined) ? num(c['oi_trend:5m'], null) : num(c.oi_trend, null);
+      var oiTr4h = num(c['oi_trend:4h'], 0);
+      var oiEff = (oiTr5Raw !== null && oiTr5Raw !== 0) ? oiTr5Raw : Number((oiTr4h * 0.22).toFixed(2));
+
+      var lsr5 = num(c['lsr:5m'] != null ? c['lsr:5m'] : c.lsr, 1.35);
+      var lsrTr5 = num(c['lsr_trend:5m'] != null ? c['lsr_trend:5m'] : c.lsr_trend, 0);
+      var lsrTr4h = num(c['lsr_trend:4h'], 0);
+
+      var exp1 = num(c['exp:1m'], 0);
+      var exp5 = num(c['exp:5m'] != null ? c['exp:5m'] : c.exp, exp1);
+      var exp15 = num(c['exp:15m'], exp5), exp1h = num(c['exp:1h'], exp15);
+
+      var eb1 = num(c['exp_btc:1m'], 0);
+      var eb5 = (c['exp_btc:5m'] !== null && c['exp_btc:5m'] !== undefined) ? num(c['exp_btc:5m'], 0) : null;
+      if (!hasNullExp && (eb5 === null || eb5 === 0)) {
+        var btcE5 = num(btcObj['exp:5m'], 0);
+        eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
+      }
+      var eb5Val = eb5 !== null ? eb5 : 0;
+      var eb15 = num(c['exp_btc:15m'], eb5Val), eb1h = num(c['exp_btc:1h'], eb15), eb4h = num(c['exp_btc:4h'], eb1h), eb1d = num(c['exp_btc:1D'], 0);
+
+      var rsi1 = Math.round(num(c['rsi:1m'], 50));
+      var rsi5 = (c['rsi:5m'] !== null && c['rsi:5m'] !== undefined)
+        ? Math.round(num(c['rsi:5m'], 50))
+        : (hasNullExp ? Math.round(rsi1 * 0.88) : rsi1);
+      var rsi15 = Math.round(num(c['rsi:15m'], rsi5));
+
+      var sess = (c.__session && typeof c.__session === 'object') ? c.__session : {};
       var stg = num(c.__stage, 0);
 
       var prevEb = state.prevEb5Map[sym]; nextPrevEb[sym] = eb5Val;
@@ -635,21 +596,50 @@
       }
 
       // 3) IDENTIFICAÇÃO EXATA DAS 3 GAVETAS OPERACIONAIS (TRIGGERED vs. ARMING)
-      var sharedE123 = root && root.EncryptosE123Decision;
-      if (!sharedE123 || typeof sharedE123.classifyBucket !== 'function') {
-        falseMoveVetos++;
-        return;
-      }
-      var bucketDecision = sharedE123.classifyBucket(Object.assign({ side: 'LONG' }, sharedContext));;
-      var hftAlive = bucketDecision.hftAlive;
-      var btcAndTrendTriggerOk = bucketDecision.btcAndTrendTriggerOk;
-      var tridentTriggered = bucketDecision.tridentTriggered;
-      var hadFirstShot = bucketDecision.hadFirstShot;
-      var hasSolidCause = bucketDecision.hasSolidCause;
-      var bucket = bucketDecision.bucket;
-      var bucketState = bucketDecision.bucketState;
-      var armingHint = bucketDecision.armingHint;
+      var hftAlive = Boolean(hft.trMin1 >= 550 || hft.tpsRatio >= 1.25 || (hft.maxTl >= 1 && hft.trMin1 >= 300));
+      var btcAndTrendTriggerOk = hasNullExp
+        ? Boolean(oiEff >= 5.0 && (lsr5 <= 1.15 || lsrTr5 < -0.5))
+        : Boolean(eb5Val > 0 && (exp5 > 0 || exp1 > 0.25));
+      var tridentTriggered = Boolean(hftAlive && oiEff >= 0.35 && btcAndTrendTriggerOk && rsi5 <= 75);
+
+      var hadFirstShot = Boolean(
+        chg1d >= 12.0 || eb4h >= 25.0 || eb1d >= 80.0 || hft.trades1D >= 2200000 ||
+        num(sess.hEb, 0) >= 3 || num(sess.pkEb, 0) >= 4.0
+      );
+      var hasSolidCause = Boolean(accum.hasHtfAccum || (accum.r5 >= 4 && hadFirstShot) || num(sess.hRng, 0) >= 4 || (hasNullExp && oiTr4h >= 40));
       if (hasSolidCause) mtfCauseCnt++;
+
+      var bucket = null, bucketState = null, armingHint = '';
+
+      // GAVETA 3 — 🎯 NOVA OPORTUNIDADE (2ª Onda / Reacumulação Pós-1º Tiro em Caixa 15m/1h R3-R5)
+      if ((accum.hasHtfAccum || (hasNullExp && oiTr4h >= 40)) && hadFirstShot) {
+        if (tridentTriggered) {
+          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'TRIGGERED';
+        } else if (macroAlive && rsi5 >= 30 && rsi5 <= 60) {
+          bucket = 'E3_NEW_OPPORTUNITY'; bucketState = 'ARMING';
+          armingHint = '2º Andar (' + accum.label + ') · Aguardar romper LTB + OI 5m > 0';
+        }
+      }
+
+      // GAVETA 2 — 🔄 EM PULLBACK (Tendência Ativa descansando na EMA 21/29 sem caixa longa)
+      if (!bucket) {
+        if (tridentTriggered && !accum.hasHtfAccum && accum.r5 < 3) {
+          bucket = 'E2_PULLBACK'; bucketState = 'TRIGGERED';
+        } else if (!tridentTriggered && hftAlive && (eb15 >= 3.0 || eb5Val >= 2.5) && eb1h > 0 && oiTr4h >= 15 && rsi5 >= 38 && rsi5 <= 62) {
+          bucket = 'E2_PULLBACK'; bucketState = 'ARMING';
+          armingHint = 'Respiro na Média (RSI ' + rsi5 + ') · Aguardar OI 5m voltar > 0';
+        }
+      }
+
+      // GAVETA 1 — 🚀 COMEÇO DA ONDA (Raiz / 1º Tiro saindo de Caixa MTF R3-R5)
+      if (!bucket) {
+        if ((accum.maxRng >= 3 || hasNullExp) && tridentTriggered) {
+          bucket = 'E1_WAVE_START'; bucketState = 'TRIGGERED';
+        } else if (accum.maxRng >= 3 && oiEff >= 0.35 && (eb15 > 0 || eb1h > 0 || lsr5 <= 1.25) && rsi5 <= 62) {
+          bucket = 'E1_WAVE_START'; bucketState = 'ARMING';
+          armingHint = 'Absorvendo em ' + accum.label + ' c/ OI↑ · Aguardar EXP_BTC 5m > 0';
+        }
+      }
 
       if (!bucket) {
         falseMoveVetos++;
@@ -737,7 +727,7 @@
         isBinanceAlpha: alphaInfo.isAlpha, isPerpOnly: Boolean(alphaInfo.isPerpOnly), alphaBadge: alphaInfo.badge,
         lenses: lenses, flipped: flipped,
         subBotId: subBotId, preEngine: bMeta.engineKey, funding: funding,
-        ensembleScore: ensembleScore, asymmetryPotential: asymmetryPotential, rawCoin: c, btcEas: btcObj
+        ensembleScore: ensembleScore, asymmetryPotential: asymmetryPotential, rawCoin: c
       });
     });
 
@@ -779,74 +769,58 @@
   async function fetchKlinesCached(sym, tf, limit) {
     if (typeof fetch !== 'function') return [];
     var clean = normSym(sym), key = clean + ':' + tf + ':' + limit, hit = klineCache.get(key);
-    var stepMs = ({'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400})[tf]*1000;
-    if (hit && (Date.now() - hit.ts) < 35000 && hit.rows.at(-1)?.time === Math.floor(Date.now()/stepMs)*stepMs/1000) return hit.rows;
-    if (Date.now()<paperUnavailableUntil) return [];
-    try {
-      const url='https://fapi.binance.com/fapi/v1/klines?symbol='+clean+'&interval='+tf+'&limit='+limit;
-      const response=await fetch(url);
-      if (response.status===451) {
-        paperUnavailableUntil=Date.now()+Math.max(180,Number(response.headers?.get?.('Retry-After'))||0)*1000;
-        return [];
-      }
-      if (!response.ok) return [];
-      const arr=await response.json(), observedAt=Date.now();
-      if (!Array.isArray(arr)||arr.length<35) return [];
-      const rows=arr.map(k=>{
-        const observedBuyQuote=root?.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k,observedAt)??null;
-        return {time:Number(k[0])/1000,open:+k[1],high:+k[2],low:+k[3],close:+k[4],
-          volume:+k[7],marketSource:'BINANCE_USDM',marketSymbol:clean,marketTf:tf,
-          marketOpenTimeMs:k[0],marketCloseTimeMs:k[6],marketObservedAtMs:observedAt,
-          trades:+k[8],takerBuyVol:observedBuyQuote,observedBuyQuote,
-          observedTrades:root?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k,observedAt)??null};
+    if (hit && (Date.now() - hit.ts) < 35000) return hit.rows;
+    var parseK = function (arr, mult) {
+      return arr.map(function (k) {
+        var o = +k[1] * mult, h = +k[2] * mult, l = +k[3] * mult, c = +k[4] * mult, v = (+k[5] || 0) / mult, qv = +k[7] || (v * c);
+        return { time: Math.floor(+k[0] / 1000), open: o, high: h, low: l, close: c, volume: qv > 0 ? qv : v * c, trades: +k[8] || 0, takerBuyVol: +k[10] || (qv * (c >= o ? 0.55 : 0.45)) };
       });
-      const open=Math.floor(observedAt/stepMs)*stepMs;
-      if (!rows.slice(-26).every((b,i)=>b.marketOpenTimeMs===open-(25-i)*stepMs &&
-          b.marketCloseTimeMs===b.marketOpenTimeMs+stepMs-1 &&
-          [b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0) &&
-          b.low<=Math.min(b.open,b.close) && b.high>=Math.max(b.open,b.close) &&
-          (i===25 || b.marketCloseTimeMs<observedAt))) return [];
-      klineCache.set(key,{ts:observedAt,rows});
-      if (klineCache.size>90) klineCache.delete(klineCache.keys().next().value);
-      return rows;
-    } catch (_) {}
+    };
+    var isPerpFirst = Boolean(state.alphaRegistry.perpOnlySyms[clean] || clean !== 'BTCUSDT');
+    var fapiEntry = { u: 'https://fapi.binance.com/fapi/v1/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + limit, m: 1 };
+    var spotEntry = { u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + limit, m: 1 };
+    var urls = isPerpFirst ? [fapiEntry, spotEntry] : [spotEntry, fapiEntry];
+    if (/^1000000[A-Z0-9]+USDT$/.test(clean)) urls.push({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(7) + '&interval=' + tf + '&limit=' + limit, m: 1000000 });
+    else if (/^1000[A-Z0-9]+USDT$/.test(clean)) urls.push({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(4) + '&interval=' + tf + '&limit=' + limit, m: 1000 });
+
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        var res = await fetch(urls[i].u); if (!res.ok) continue;
+        var arr = await res.json();
+        if (Array.isArray(arr) && arr.length >= 35) {
+          var rows = parseK(arr, urls[i].m); klineCache.set(key, { ts: Date.now(), rows: rows });
+          if (klineCache.size > 90) klineCache.delete(klineCache.keys().next().value);
+          return rows;
+        }
+      } catch (_) {}
+    }
     return [];
   }
 
   async function auditCoinAcross3Engines(candidate, tfOverride, btcCandlesShared) {
-    var sym = candidate.symbol;
-    var controlApi = root && root.EncryptosEngineControl;
-    var sharedControl = controlApi ? controlApi.getConfig() : null;
-    var layers = controlApi?.resolvePaperEntryTimeframes?.(sharedControl?.mtf?.entryTf || tfOverride || state.tf || '15m', null, sharedControl);
-    var tf = layers?.entryTf || ((tfOverride || state.tf) === '15m' ? '15m' : '5m');
-    var rangeLevels = candidate.rawCoin?.__eassetsRangeLevels ??
-      root?.EncryptosE123Decision?.readEassetsRangeLevels?.(candidate.rawCoin) ?? {};
-    var nativeInputs=candidate.rawCoin?.__paperInputs;
-    var cacheKey = [sym,tf,nativeInputs?.asOfMs,candidate.bucket,candidate.bucketState,sharedControl?.revision?.id || '',JSON.stringify(sharedControl?.strategy || {}),JSON.stringify(sharedControl?.worker || {}),JSON.stringify(sharedControl?.risk || {}),Math.floor(Date.now()/((tf==='15m'?900:tf==='1m'?60:300)*1000))].join(':');
+    var sym = candidate.symbol, tf = tfOverride || state.tf || '15m', cacheKey = sym + ':' + tf + ':' + candidate.bucketState;
     var cached = top5AuditCache.get(cacheKey);
     if (cached && (Date.now() - cached.ts) < 20000) {
       return Object.assign({}, cached.data, {
         ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
         bucket: candidate.bucket, bucketState: candidate.bucketState, bucketShortTag: candidate.bucketShortTag,
-        curTier: candidate.curTier, inC3: candidate.inC3, isBinanceAlpha: candidate.isBinanceAlpha, eassetsRangeLevels: rangeLevels
+        curTier: candidate.curTier, inC3: candidate.inC3, isBinanceAlpha: candidate.isBinanceAlpha
       });
     }
 
     var klinePack = await Promise.all([
       fetchKlinesCached(sym, tf, 240), fetchKlinesCached(sym, '1h', 96), fetchKlinesCached(sym, '4h', 72),
-      fetchKlinesCached(sym, '1d', 90),
-      btcCandlesShared?.length && btcCandlesShared.at(-1)?.marketTf === tf ? Promise.resolve(btcCandlesShared) : fetchKlinesCached('BTCUSDT', tf, 240)
+      btcCandlesShared && btcCandlesShared.length ? Promise.resolve(btcCandlesShared) : fetchKlinesCached('BTCUSDT', tf, 240)
     ]);
-    var candlesTf = klinePack[0], c1h = klinePack[1], c4h = klinePack[2], c1d = klinePack[3], btcTf = klinePack[4];
+    var candlesTf = klinePack[0], c1h = klinePack[1], c4h = klinePack[2], btcTf = klinePack[3];
     if (!candlesTf || candlesTf.length < 45) {
       return {
         symbol: sym, shortSym: candidate.shortSym, tf: tf, price: candidate.price,
         bucket: candidate.bucket, bucketState: candidate.bucketState, bucketShortTag: candidate.bucketShortTag,
-        isBinanceAlpha: candidate.isBinanceAlpha, accumLabel: candidate.accum.label, eassetsRangeLevels: rangeLevels,
+        isBinanceAlpha: candidate.isBinanceAlpha, accumLabel: candidate.accum.label,
         chosenEngine: ENGINE_CATALOG[candidate.preEngine] || ENGINE_CATALOG.E1_BOX_IGNITION,
         scores: { E1: 60, E2: 55, E3: 55 }, readyToEnter: false,
-        status:'DATA_UNAVAILABLE',
-        reason:Date.now()<paperUnavailableUntil?'Dados indisponíveis · USD_M_HTTP_451':'Dados indisponíveis · velas USD-M incompletas', candidate: candidate
+        reason: candidate.armingHint || 'Aguardando candles da corretora', candidate: candidate
       };
     }
 
@@ -871,16 +845,15 @@
     var cbSpan = Math.max(1e-12, closedBar.high - closedBar.low);
     var upperWickPct = Number((((closedBar.high - Math.max(closedBar.open, closedBar.close)) / cbSpan) * 100).toFixed(1));
     var lowerWickPct = Number((((Math.min(closedBar.open, closedBar.close) - closedBar.low) / cbSpan) * 100).toFixed(1));
-    var cbBuy = Math.max(0, Math.min(closedBar.volume, (Number.isFinite(closedBar.takerBuyVol) ? closedBar.takerBuyVol : closedBar.volume * 0.5))), cbSell = Math.max(1e-9, closedBar.volume - cbBuy);
+    var cbBuy = Math.max(0, Math.min(closedBar.volume, closedBar.takerBuyVol || closedBar.volume * 0.5)), cbSell = Math.max(1e-9, closedBar.volume - cbBuy);
     var closedTaker = Number((cbBuy / cbSell).toFixed(2));
 
     var eng = root && root.EncryptosBacktestEngine, opt = null, feats = [], fLive = null, fClosed = null;
     if (eng && typeof eng.runFullOptimization === 'function') {
       try {
-        var riskCfg = sharedControl && sharedControl.risk || {};
         opt = eng.runFullOptimization({
           symbol: sym, tf: tf, mode: 'IGNITION_LONG', candles: candlesTf, btcCandles: btcTf, eassetsSnapshot: candidate.rawCoin,
-          config: { leverage: Number(riskCfg.maxLeverage || 10), stopMode: riskCfg.stopMode || 'STRUCTURAL', stopFixedPct: Number(riskCfg.fixedStopPct || 3), beTriggerPct: Number(riskCfg.beTriggerRoePct || 8), totalCostPct: ROUNDTRIP_COST }, autoRefinePerCoin: false
+          config: { leverage: 10, stopMode: 'STRUCTURAL', beTriggerPct: 12, totalCostPct: ROUNDTRIP_COST }, autoRefinePerCoin: false
         });
         feats = Array.isArray(opt && opt.features) ? opt.features : [];
         fLive = feats.length ? feats[feats.length - 1] : null;
@@ -888,10 +861,7 @@
       } catch (_) {}
     }
 
-    var phaseInfo = { highestPhase: null };
-    var phaseEvidence = root?.EncryptosPhasesF1F6?.evaluateClosedPhaseEvidence?.({
-      side:'LONG', series:{'1h':c1h,'4h':c4h,[tf]:candlesTf}
-    });
+    var phaseInfo = { highestPhase: derivedEb > 0 && candidate.eb1h >= 0 ? 'F3' : 'F2' };
     if (root && root.EncryptosPhasesF1F6 && typeof root.EncryptosPhasesF1F6.evaluateCoinPhases === 'function') {
       try { var phRes = root.EncryptosPhasesF1F6.evaluateCoinPhases({ symbol: sym, coinEas: candidate.rawCoin, candles5m: tf === '5m' ? candlesTf : null, candles15m: tf === '15m' ? candlesTf : null, candles1h: c1h, candles4h: c4h }); if (phRes && phRes.highestPhase) phaseInfo = phRes; } catch (_) {}
     }
@@ -933,249 +903,99 @@
     }
 
     var hftJump = Math.max(candidate.tpsRatio, Number((fClosed && fClosed.tpsJumpRatio) || 1), Number((fLive && fLive.tpsJumpRatio) || 1));
-    var prefEngineKey = (BUCKET_META[candidate.bucket] && BUCKET_META[candidate.bucket].engineKey) || candidate.preEngine;
-    var sharedEngineDecision = root && root.EncryptosE123Decision;
-    if (!sharedEngineDecision || typeof sharedEngineDecision.evaluateEngines !== 'function') {
-      throw new Error('Motor compartilhado E1/E2/E3 indisponível');
-    }
-    var paperClockSec=Math.floor(Date.now()/1000);
-    var paperEvidence=sharedEngineDecision.buildPaperTriggerEvidence({
-      candles:candlesTf,symbol:sym,tf,side:'LONG',asOfSec:paperClockSec,triggerOpenSec:closedBar.time
-    });
-    var paperBucket=sharedEngineDecision.resolvePaperTriggerBucket({
-      bucket:candidate.bucket,bucketState:candidate.bucketState,evidence:paperEvidence,
-      accum:candidate.accum,hasNullExp:candidate.hasNullExp===true
-    });
-    var paperTrigger=sharedEngineDecision.lockPaperTrigger(paperEvidence,paperBucket);
-    if(paperTrigger.status==='PASS'){
-      var fit=sharedEngineDecision.validatePaperTrigger(paperTrigger,{
-        symbol:sym,side:'LONG',tf,setup:paperTrigger.setup,entry:curPx,asOfSec:paperClockSec
-      });
-      if(!fit.ok)paperTrigger=Object.assign({},paperTrigger,{status:'WAIT',reason:fit.reason});
-    }
-    var freshBreak = sharedEngineDecision.freshClosedBreak(candlesTf.slice(0, -1), tf, root.EncryptosTrendlinesLtb && root.EncryptosTrendlinesLtb.computeAutoTrendlines).long;
-    var releaseNow = paperTrigger.status==='PASS' && paperTrigger.setup==='E1';
+    var triadPowerConfirmed = Boolean(
+      candidate.bucketState === 'TRIGGERED' &&
+      candidate.oiEff >= 0.35 &&
+      derivedEb > 0 &&
+      (hftJump >= 1.22 || candidate.maxTl >= 1 || candidate.trMin1 >= 750)
+    );
+
+    // Pontuação e Gatilhos das 3 Engines alinhados às 3 Gavetas
+    var releaseNow = Boolean(
+      (fClosed && (fClosed.rangeReleaseUp || fClosed.boxBreakoutUp)) ||
+      (fLive && (fLive.rangeReleaseUp || fLive.boxBreakoutUp)) ||
+      (candidate.hasSolidCause && (curPx >= boxHigh * 0.999 || closedBar.close > closedBar.open) && effDistBaseAtr <= 2.45)
+    );
+    var scoreE1 = clamp(Math.round(
+      36 + (candidate.bucket === 'E1_WAVE_START' ? 16 : 0) + (candidate.accum.maxRng >= 3 ? 16 : 0) +
+      (releaseNow ? 15 : 0) + (triadPowerConfirmed ? 12 : 0) + (candidate.lsrSqueezeActive ? 6 : 2)
+    ), 15, 99);
+    var triggerE1 = Boolean(!candleShieldVeto && triadPowerConfirmed && (candidate.bucket === 'E1_WAVE_START' || candidate.hasSolidCause) && releaseNow && (closedTaker >= 1.04 || liveBar.close > closedBar.close));
+
     var nearDynamicEmas = distEma29Pct >= -2.0 && distEma29Pct <= 3.6;
-    var reloadSignal = paperTrigger.status==='PASS' && paperTrigger.setup==='E2';
-    var springOr2ndWave = paperTrigger.status==='PASS' && paperTrigger.setup==='E3';
-    var engineDecision = sharedEngineDecision.evaluateEngines({
-      side: 'LONG',
-      requirePaperTrigger:true, paperTrigger, nativeInputs,
-      bucket: paperBucket,
-      bucketState: candidate.bucketState,
-      oiEff: candidate.oiEff,
-      derivedEb: derivedEb,
-      hftJump: hftJump,
-      maxTl: candidate.maxTl,
-      trMin1: candidate.trMin1,
-      hasSolidCause: candidate.hasSolidCause,
-      releaseNow: releaseNow,
-      closedTaker: closedTaker,
-      liveContinuation: false,
-      reloadSignal: reloadSignal,
-      springOr2ndWave: springOr2ndWave,
-      hadFirstShot: candidate.hadFirstShot,
-      candleShieldVeto: candleShieldVeto,
-      accum: candidate.accum,
-      lsrSqueezeActive: candidate.lsrSqueezeActive,
-      nearDynamicEmas: nearDynamicEmas,
-      hasHigherLow4h: Boolean(plan4h && plan4h.hasHigherLow),
-      anyLtbBroken: freshBreak,
-      preferredEngineKey: prefEngineKey
+    var reloadSignal = Boolean(
+      (fClosed && fClosed.wyckoffReaccumSweepLps) || (fLive && fLive.wyckoffReaccumSweepLps) ||
+      (nearDynamicEmas && (closedBar.close > closedBar.open || liveBar.close > liveBar.open) && curPx >= ema21 * 0.997)
+    );
+    var scoreE2 = clamp(Math.round(
+      36 + (candidate.bucket === 'E2_PULLBACK' ? 18 : 0) + (nearDynamicEmas ? 15 : 0) +
+      (reloadSignal ? 14 : 0) + (triadPowerConfirmed ? 12 : 0) + (plan4h && plan4h.hasHigherLow ? 6 : 0)
+    ), 15, 99);
+    var triggerE2 = Boolean(!candleShieldVeto && triadPowerConfirmed && reloadSignal);
+
+    var springOr2ndWave = Boolean(
+      anyLtbBroken ||
+      (fClosed && (fClosed.wyckoffSpringBull || fClosed.boxSweepReclaimUp)) ||
+      (fLive && (fLive.wyckoffSpringBull || fLive.boxSweepReclaimUp)) ||
+      (candidate.bucket === 'E3_NEW_OPPORTUNITY' && (releaseNow || lowerWickPct >= 24) && closedBar.close > closedBar.open)
+    );
+    var scoreE3 = clamp(Math.round(
+      36 + (candidate.bucket === 'E3_NEW_OPPORTUNITY' ? 18 : 0) + (anyLtbBroken ? 22 : 0) +
+      (springOr2ndWave ? 14 : 0) + (triadPowerConfirmed ? 12 : 0)
+    ), 15, 99);
+    var triggerE3 = Boolean(!candleShieldVeto && triadPowerConfirmed && springOr2ndWave);
+
+    var candidatesE = [
+      { key: 'E1_BOX_IGNITION', score: scoreE1, triggered: triggerE1 },
+      { key: 'E2_RELOAD_INCUBATOR', score: scoreE2, triggered: triggerE2 },
+      { key: 'E3_SWEEP_LTB', score: scoreE3, triggered: triggerE3 }
+    ];
+    var prefEngineKey = (BUCKET_META[candidate.bucket] && BUCKET_META[candidate.bucket].engineKey) || candidate.preEngine;
+    candidatesE.sort(function (a, b) {
+      if (a.triggered !== b.triggered) return a.triggered ? -1 : 1;
+      if (a.key === prefEngineKey && b.score - a.score <= 6) return -1;
+      if (b.key === prefEngineKey && a.score - b.score <= 6) return 1;
+      return b.score - a.score;
     });
-    var triadPowerConfirmed = engineDecision.triadPowerConfirmed;
-    var scoreE1 = engineDecision.scores.E1;
-    var scoreE2 = engineDecision.scores.E2;
-    var scoreE3 = engineDecision.scores.E3;
-    var candidatesE = engineDecision.candidates;
-    var winner = engineDecision.winner;
-    var chosenMeta = ENGINE_CATALOG[winner.key];
+    var winner = candidatesE[0], chosenMeta = ENGINE_CATALOG[winner.key];
 
     var entry = curPx;
     var structStopBase = Math.min(shelfLow6, ema21) - atr * 0.22;
     if (winner.key === 'E3_SWEEP_LTB') structStopBase = Math.min(closedBar.low, liveBar.low, shelfLow6) - atr * 0.20;
-    var riskCfg = sharedControl && sharedControl.risk || {};
-    var stopMode = String(riskCfg.stopMode || 'STRUCTURAL').toUpperCase();
     var stopDist = clamp(Math.abs(entry - structStopBase), entry * 0.008, entry * (candidate.isBinanceAlpha ? 0.035 : 0.032));
-    if (stopMode === 'FIXED_PCT' || stopMode === 'ATR') {
-      var configuredStopPct = stopMode === 'FIXED_PCT'
-        ? Number(riskCfg.fixedStopPct || riskCfg.maxStopPct || 3)
-        : atrPct * Number(riskCfg.atrStopMult || 1.5);
-      configuredStopPct = clamp(configuredStopPct, Number(riskCfg.minStopPct || 0.75), Number(riskCfg.maxStopPct || 3));
-      stopDist = entry * configuredStopPct / 100;
-    }
     var stop = Number((entry - stopDist).toPrecision(8));
     var beMoveFrac = Math.max(0.012 + ROUNDTRIP_COST, Math.min(0.024, (atrPct / 100) * 1.15 + ROUNDTRIP_COST));
     var bePx = Number((entry * (1 + beMoveFrac)).toPrecision(8));
     var liq1 = Number((entry + stopDist * 1.70 + entry * ROUNDTRIP_COST).toPrecision(8));
     var target = Number((entry + stopDist * (candidate.isBinanceAlpha || candidate.accum.r1h >= 4 || candidate.accum.r4h >= 3 ? 5.6 : 4.6)).toPrecision(8));
 
-    var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym];
-    var adaptiveRiskPlan = null;
-    var adaptivePlanValid = false;
-    // Cloud's adaptive planner determines leverage in every adaptive stop mode.
-    // Only STRUCTURAL consumes its structural stop/ladder; FIXED_PCT and ATR remain Desk overrides.
-    var adaptivePlanRequired = String(riskCfg.leverageMode || 'ADAPTIVE').toUpperCase() !== 'FIXED';
-    var adaptivePlanVeto = '';
-    var adaptiveLiq2 = 0;
-    if (adaptivePlanRequired) {
-      var adaptiveRiskApi = root && root.EncryptosAdaptiveRisk;
-      if (!adaptiveRiskApi || typeof adaptiveRiskApi.computePersonalizedTradePlan !== 'function') {
-        adaptivePlanVeto = 'Planejador adaptativo compartilhado indisponível';
-      } else {
-        try {
-          adaptiveRiskPlan = adaptiveRiskApi.computePersonalizedTradePlan({
-            symbol: sym,
-            side: 'LONG',
-            tf: tf,
-            entryPrice: entry,
-            rawStopPrice: structStopBase,
-            atr: atr,
-            candles: candlesTf,
-            feature: fClosed,
-            coinEas: candidate.rawCoin || {},
-            btcEas: candidate.btcEas || {},
-            btcRegime: state.btcRegime,
-            liqSnap: liqSnap,
-            isBinanceAlpha: Boolean(candidate.isBinanceAlpha),
-            isPerpOnly: Boolean(candidate.isPerpOnly),
-            setupBucket: candidate.bucket,
-            subBotId: candidate.subBotId,
-            score: Number(candidate.ensembleScore) || 0,
-            capitalUsd: Number(sharedControl && sharedControl.worker && sharedControl.worker.capitalUsd) || 1000,
-            riskPerTradePct: Number(riskCfg.riskPerTradePct) || 0.5,
-            userMaxLev: Number(riskCfg.maxLeverage || riskCfg.leverage) || 10,
-            beTriggerInput: Number(riskCfg.beTriggerRoePct ?? 8),
-            partialTriggerRoePct: Number(riskCfg.partialTriggerRoePct ?? 20)
-          });
-          var adaptiveEntry = Number(adaptiveRiskPlan && adaptiveRiskPlan.entry);
-          var adaptiveStop = Number(adaptiveRiskPlan && adaptiveRiskPlan.stop);
-          var adaptiveLev = Number(adaptiveRiskPlan && adaptiveRiskPlan.leverage);
-          var adaptiveLiq1 = Number(adaptiveRiskPlan && adaptiveRiskPlan.liq1);
-          var adaptiveTarget = Number(adaptiveRiskPlan && adaptiveRiskPlan.target);
-          adaptiveLiq2 = Number(adaptiveRiskPlan && adaptiveRiskPlan.liq2);
-          adaptivePlanValid = Boolean(
-            adaptiveRiskPlan && adaptiveRiskPlan.feasible === true &&
-            String(adaptiveRiskPlan.symbol || '').toUpperCase() === sym &&
-            String(adaptiveRiskPlan.side || '').toUpperCase() === 'LONG' &&
-            Number.isFinite(adaptiveEntry) && Math.abs(adaptiveEntry - entry) <= Math.max(entry * 0.001, 1e-8) &&
-            Number.isFinite(adaptiveStop) && adaptiveStop > 0 && adaptiveStop < entry &&
-            Number.isFinite(adaptiveLev) && adaptiveLev >= 1 && adaptiveLev <= 50 &&
-            Number.isFinite(adaptiveLiq1) && adaptiveLiq1 > entry &&
-            Number.isFinite(adaptiveTarget) && adaptiveTarget > entry
-          );
-          if (adaptivePlanValid) {
-            if (!Number.isFinite(adaptiveLiq2) || adaptiveLiq2 <= entry) {
-              adaptiveLiq2 = entry + (adaptiveTarget - entry) * 0.62;
-            }
-            if (stopMode === 'STRUCTURAL') {
-              // Use the Cloud's asset-specific anti-violin stop and its matched leverage.
-              // Keep the Paper Bot's own partial/Surf ladder geometry, recalculated from that stop.
-              stop = adaptiveStop;
-              stopDist = Math.abs(entry - stop);
-              liq1 = Number((entry + stopDist * 1.70 + entry * ROUNDTRIP_COST).toPrecision(8));
-              target = Number((entry + stopDist * (candidate.isBinanceAlpha || candidate.accum.r1h >= 4 || candidate.accum.r4h >= 3 ? 5.6 : 4.6)).toPrecision(8));
-              adaptiveLiq2 = Number((entry + (target - entry) * 0.62).toPrecision(8));
-            } else {
-              // Match the Cloud adapter: keep explicit ATR/FIXED_PCT stops, but share adaptive leverage.
-              adaptiveLiq2 = entry + (target - entry) * 0.62;
-            }
-          } else {
-            adaptivePlanVeto = String(adaptiveRiskPlan && adaptiveRiskPlan.vetoReason || 'Plano adaptativo inválido/inviável');
-          }
-        } catch (adaptiveErr) {
-          adaptivePlanVeto = 'Falha no planejador adaptativo: ' + String(adaptiveErr && adaptiveErr.message || adaptiveErr);
-        }
-      }
-      if (adaptivePlanVeto) candleShieldVeto = candleShieldVeto || adaptivePlanVeto;
-    }
-    var corridorRR = null;
-    var macroCache = { '1h': c1h, '4h': c4h, '1d': c1d };
-    var macroTfs = Array.from(new Set([layers && layers.macroPrimaryTf || '4h', layers && layers.macroSecondaryTf || '1d', layers && layers.confirmationTf || '1h']));
-    var macroMissing = macroTfs.filter(function (t) { return !macroCache[t] || macroCache[t].length < 25; });
-    if (macroMissing.length) {
-      var macroExtra = await Promise.all(macroMissing.map(function (t) { return fetchKlinesCached(sym, t, 120); }));
-      macroMissing.forEach(function (t, i) { macroCache[t] = macroExtra[i]; });
-    }
-    var macroPrimary = summarizeMacroTrend(macroCache[layers && layers.macroPrimaryTf || '4h'], layers && layers.macroPrimaryTf || '4h');
-    var macroSecondary = summarizeMacroTrend(macroCache[layers && layers.macroSecondaryTf || '1d'], layers && layers.macroSecondaryTf || '1d');
-    var macroConfirmation = summarizeMacroTrend(macroCache[layers && layers.confirmationTf || '1h'], layers && layers.confirmationTf || '1h');
-    var macroMode = sharedControl && sharedControl.mtf ? sharedControl.mtf.macroFilterMode : 'BALANCED';
-    var macroEnabled = !(sharedControl && sharedControl.mtf && sharedControl.mtf.enabled === false);
-    var macroBiasOpposes = function (snapshot) { return snapshot && snapshot.bias !== 'UNAVAILABLE' && snapshot.bias !== 'NEUTRAL' && snapshot.bias !== 'LONG'; };
-    var macroBlock = macroEnabled && macroMode === 'STRICT'
-      ? [macroPrimary, macroSecondary, macroConfirmation].some(function (x) { return x.bias !== 'LONG'; })
-      : (macroEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroPrimary) && macroBiasOpposes(macroSecondary));
-    if (sharedControl && sharedControl.strategy && sharedControl.strategy.sideMode === 'SHORT_ONLY') {
-      candleShieldVeto = candleShieldVeto || 'Desk em SHORT_ONLY: Super Painel atual é um scanner LONG';
-    }
-    if (macroBlock && !candleShieldVeto) candleShieldVeto = macroMode === 'STRICT'
-      ? 'Macro MTF rigoroso: ' + macroPrimary.timeframe + '/' + macroSecondary.timeframe + '/' + macroConfirmation.timeframe + ' não estão alinhados para LONG'
-      : 'Macro MTF: ' + macroPrimary.timeframe + ' e ' + macroSecondary.timeframe + ' em tendência contrária';
+    var liqSnap = state.liq24x7 && state.liq24x7.coins && state.liq24x7.coins[sym], corridorRR = null;
     if (liqSnap && liqSnap.ok && liqSnap.nearestAskWall && liqSnap.nearestAskWall.distPct > 0) {
       var netRoom = Math.max(0, liqSnap.nearestAskWall.distPct - 0.15), effRiskPct = (stopDist / entry) * 100 + 0.15;
       corridorRR = Number((netRoom / Math.max(0.25, effRiskPct)).toFixed(2));
-      if (!candleShieldVeto && corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
+      if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
     }
 
-    var strategyCfg = sharedControl && sharedControl.strategy || {};
-    var flowEvidence = sharedEngineDecision.paperFlowEvidence({
-      strategy: winner.bucket, reloadConfirmed: reloadSignal,proof:paperTrigger,bar:closedBar,
-      inputs:nativeInputs,entry,side:'LONG',tf,minimum:Number(strategyCfg.minTakerRatio??1.15),
-      minOiTrend:Number(strategyCfg.minOiTrend??2),
-      macroCause:Boolean((winner.bucket==='E2'||candidate.accum.hasHtfAccum)&&!macroBlock)
-    });
-    var entryDecision=sharedEngineDecision.decidePaperEntry({
-      proof:paperTrigger,inputs:nativeInputs,bar:closedBar,flowEvidence,
-      routeApproved:engineDecision.readyToEnter,routeReason:candleShieldVeto,
-      symbol:sym,side:'LONG',tf,setup:winner.bucket,entry,stop,nowMs:Date.now(),
-      minOiTrend:Number(strategyCfg.minOiTrend??2),
-      previousRange:sharedEngineDecision.observePaperRange(sym,'LONG',tf,nativeInputs,Date.now()),
-      previous:{rejected:liveBar.close<closedBar.close}
-    });
-    var flowGate=entryDecision.flow;
-    if (!entryDecision.approved && !candleShieldVeto) candleShieldVeto=entryDecision.reason;
+    var readyToEnter = Boolean(candidate.bucketState === 'TRIGGERED' && winner.triggered && !candleShieldVeto);
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
-    var decisionAt = Date.now();
-    var structureAudit = {
-      paperTrigger,entryDecision,
-      structure: sharedEngineDecision.observePaperStructure({candles:candlesTf,tf,side:'LONG',asOfSec:Math.floor(decisionAt/1000),atr,entry}),
-      corridor: sharedEngineDecision.observePaperCorridor({liq:liqSnap,side:'LONG',entry,stop:!adaptivePlanVeto?stop:null,nowMs:decisionAt,costPct:ROUNDTRIP_COST*100}),
-      rrToTarget:netRR, routeApproved:engineDecision.readyToEnter, flowApproved:flowGate.approved,
-      threshold:Number(sharedControl?.worker?.minCorridorRR ?? 1.25), emaException:false, routeTriggerOpenSec:closedBar.time
-    };
-    if(!candleShieldVeto && winner.bucket!=='E1' && distEma29Pct > Number(strategyCfg.maxDistEma29Pct ?? 3.5)){
-      structureAudit.emaException=sharedEngineDecision.canUseStructureInsteadOfEma({
-        strategy:winner.bucket,side:'LONG',tf,structure:sharedEngineDecision.paperTriggerForRisk(paperTrigger),corridor:structureAudit.corridor,
-        entry,stop,rrToTarget:netRR,minimum:structureAudit.threshold,baseDistAtr:effDistBaseAtr,
-        routeApproved:structureAudit.routeApproved,flowApproved:structureAudit.flowApproved,nowMs:decisionAt,
-        routeTriggerOpenSec:closedBar.time
-      });
-      if(!structureAudit.emaException)candleShieldVeto='Distância EMA29 '+fmtSigned(distEma29Pct,2,'%')+' acima do limite Desk';
-    }
-    structureAudit.firstEffectiveVeto=candleShieldVeto;
-    var triggerDisplay = sharedEngineDecision.describePaperTrigger?.(paperTrigger,candleShieldVeto,winner.bucket);
-    var monitoringState = triggerDisplay?.state || sharedEngineDecision.monitoringState(candleShieldVeto, liveBar.close < closedBar.close);
-    var readyToEnter = engineDecision.readyToEnter && !candleShieldVeto && (!adaptivePlanRequired || adaptivePlanValid) && flowGate.approved && entryDecision.approved;
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
-    var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
-    var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * riskPerTradePct / 100) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
+    var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * 0.005) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
     var qtyFmt = entry >= 100 ? Number(rawQty.toFixed(3)) : (entry >= 1 ? Number(rawQty.toFixed(2)) : Math.round(rawQty));
 
     var ltbTag = ltb4h.brokenLtb ? 'LTB 4H' : (ltb1h.brokenLtb ? 'LTB 1H' : (ltbTf.brokenLtb ? ('LTB ' + tf) : 'LTB'));
     var reason = '';
     if (!readyToEnter) {
-      reason = triggerDisplay ? ('⏳ ' + triggerDisplay.label) : candleShieldVeto
-        ? ('🛡️ Escudo: ' + candleShieldVeto + (monitoringState === 'WAIT_PULLBACK' ? ' · Aguardar pullback' : monitoringState === 'PULLBACK_FORMING' ? ' · Pullback em formação; aguardar retomada' : monitoringState === 'WAIT_FLOW' ? ' · Monitorar confirmação de fluxo' : ''))
+      reason = candleShieldVeto
+        ? ('🛡️ Escudo: ' + candleShieldVeto)
         : (candidate.armingHint
           ? ('⏳ ' + candidate.armingHint + (anyLtbBroken ? ' · ↑LTB já rompeu' : ' · Teto $' + fmtPx(boxHigh)))
           : ('Tridente ativo (' + candidate.accum.label + ') · Aguardando rompimento de $' + fmtPx(boxHigh)));
     } else if (winner.key === 'E1_BOX_IGNITION') {
       reason = '🚀 Começo da Onda: ' + candidate.accum.label + ' ➔ HFT ' + candidate.trMin1 + '/m (' + hftJump.toFixed(1) + 'x) + OI ' + fmtSigned(candidate.oiEff, 1);
     } else if (winner.key === 'E2_RELOAD_INCUBATOR') {
-      reason = '🔄 Pullback Concluído: Reteste defendido em $' + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + candidate.trMin1 + '/m + OI ' + fmtSigned(candidate.oiEff, 1);
+      reason = '🔄 Pullback Concluído: Retomou EMA21 ($' + fmtPx(ema21) + ') c/ HFT ' + candidate.trMin1 + '/m + OI ' + fmtSigned(candidate.oiEff, 1);
     } else {
-      reason = (paperTrigger.triggerKind==='SECOND_LEG_RECLAIM'?'🎯 Segunda pernada no nível defendido a $':'🎯 Segunda caixa rompida no USD-M a $') + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + hftJump.toFixed(1) + 'x + OI ' + fmtSigned(candidate.oiEff, 1);
+      reason = '🎯 Nova Oportunidade: ' + (anyLtbBroken ? ('↑ Rompeu ' + ltbTag) : ('2ª Onda ' + candidate.accum.label)) + ' c/ HFT ' + hftJump.toFixed(1) + 'x + OI ' + fmtSigned(candidate.oiEff, 1);
     }
 
     var auditedObj = {
@@ -1185,28 +1005,14 @@
       isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
       accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
       lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
-      phaseEvidence: phaseEvidence || null, phase: phaseInfo.highestPhase || null, ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
-      macro: { enabled: macroEnabled, mode: macroMode, primary: macroPrimary, secondary: macroSecondary, confirmation: macroConfirmation, entryTf: tf, layers: layers, veto: Boolean(macroBlock) },
+      phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr,
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
-      trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: flowEvidence.ratio,
+      trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
-      structureAudit, paperTrigger, paperBucket, eassetsRangeLevels: rangeLevels,
-      nativeSnapshotAt: nativeInputs?.asOfMs ?? null,
-      readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason, monitoringState: monitoringState, flowGate: flowGate, flowEvidence: flowEvidence,
-      structuralStopVeto: Boolean(adaptivePlanVeto && /stop_estrutural_esticado/.test(adaptivePlanVeto)),
-      adaptiveRiskPlan: adaptivePlanValid ? adaptiveRiskPlan : null,
-      adaptiveRiskPlanStatus: !adaptivePlanRequired
-        ? 'FIXED_OVERRIDE'
-        : (!adaptivePlanValid ? 'VETO' : (stopMode === 'STRUCTURAL' ? 'STRUCTURAL_AND_LEVERAGE' : 'LEVERAGE_ONLY')),
+      readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason,
       plan: {
         side: 'LONG', entry: entry, stop: stop, stopPct: Number(((stopDist / entry) * 100).toFixed(2)),
-        bePx: bePx, liq1: liq1, liq2: adaptivePlanValid ? adaptiveLiq2 : Number((entry + (target - entry) * 0.62).toPrecision(8)),
-        target: target, netRR: netRR, qty: qtyFmt,
-        leverage: adaptivePlanValid ? adaptiveRiskPlan.leverage : null,
-        leverageReason: adaptivePlanValid ? adaptiveRiskPlan.leverageReason : null,
-        riskTier: adaptivePlanValid ? adaptiveRiskPlan.tier : null,
-        expectedStopRoePct: adaptivePlanValid ? adaptiveRiskPlan.expectedStopRoePct : null,
-        approxLiqPrice: adaptivePlanValid ? adaptiveRiskPlan.approxLiqPrice : null,
+        bePx: bePx, liq1: liq1, target: target, netRR: netRR, qty: qtyFmt,
         ema46_4h: plan4h ? plan4h.ema46 : null, hasHigherLow4h: Boolean(plan4h && plan4h.hasHigherLow)
       }
     };
@@ -1214,18 +1020,38 @@
     return auditedObj;
   }
 
-  async function refreshTop5DeepAudit() {
-    // Super Painel selects and ranks; only the Cloud evaluates these LONGs.
-    // Publish context, not a local trigger, veto or trade plan.
-    var shortlist = evaluateSuperFunnel().top5Seed;
-    var control=root.EncryptosEngineControl?.getConfig?.();
-    var tf=root.EncryptosEngineControl?.resolvePaperEntryTimeframes?.(control?.mtf?.entryTf||state.tf,null,control)?.entryTf||'5m';
-    state.top5Audited=shortlist.map(function (row) {
-      return Object.assign({},row,{tf:tf,eassetsRangeLevels:row.rawCoin?.__eassetsRangeLevels||{}});
-    });
-    root.SuperSnapshot?.publish(state.top5Audited);
-    renderSuperPanelDom();
-    return state.top5Audited;
+  async function refreshTop5DeepAudit(force) {
+    if (state.auditingTop5) return state.top5Audited;
+    var funnel = evaluateSuperFunnel(), top5Seed = funnel.top5Seed;
+    if (!top5Seed.length) { state.top5Audited = []; renderSuperPanelDom(); return []; }
+
+    var keyNow = state.tf + '|' + state.activeBucketFilter + '|' + (state.onlyBinanceAlpha ? 'ALPHA' : 'ALL') + '|' + top5Seed.map(function (x) { return x.symbol + ':' + x.bucketState; }).join(',');
+    if (!force && keyNow === state.lastAuditKey && (Date.now() - state.lastAuditTs) < 18000 && state.top5Audited.length) {
+      renderSuperPanelDom(); return state.top5Audited;
+    }
+
+    state.auditingTop5 = true; renderSuperPanelDom();
+    try {
+      var pullAux = await Promise.all([
+        (Date.now() - Number((state.liq24x7 && state.liq24x7.updatedAt) || 0) > 45000) ? fbJson('liquidity_24x7', 'GET') : Promise.resolve(state.liq24x7),
+        !state.brain16d ? fbJson('ml_brain_live', 'GET') : Promise.resolve(state.brain16d),
+        fetchKlinesCached('BTCUSDT', state.tf, 240)
+      ]);
+      if (pullAux[0]) state.liq24x7 = pullAux[0];
+      if (pullAux[1]) state.brain16d = pullAux[1];
+      var btcTf = pullAux[2];
+
+      var audited = await Promise.all(top5Seed.map(function (cand) { return auditCoinAcross3Engines(cand, state.tf, btcTf); }));
+      audited.sort(function (a, b) {
+        if (a.readyToEnter !== b.readyToEnter) return a.readyToEnter ? -1 : 1;
+        return (b.ensembleScore - a.ensembleScore);
+      });
+
+      state.top5Audited = audited; state.lastAuditKey = keyNow; state.lastAuditTs = Date.now();
+      // Segurança total: Auto-Paper SÓ executa quando readyToEnter === true (Gatilho Aceso!), nunca em ARMING!
+      if (state.autoPaperExec) audited.forEach(function (it) { if (it.readyToEnter) maybeAutoExecutePaper(it); });
+      return audited;
+    } finally { state.auditingTop5 = false; renderSuperPanelDom(); }
   }
 
   function setBucketFilter(bucketId) {
@@ -1251,101 +1077,32 @@
     toast(map[clean] ? ('🟡 ' + clean + ' marcada como Binance Alpha!') : ('Tag Alpha removida de ' + clean), 'warn');
   }
 
-  async function dispatchToPaperBot(auditedItem, isManual) {
-    if (!auditedItem?.plan) {
-      var reason = 'Sinal sem plano de execução.';
-      if (isManual) toast(reason, 'warn');
-      return { ok: false, reason: reason };
-    }
-    if (!auditedItem.readyToEnter) {
-      var blocked = auditedItem.reason || 'Gatilho ainda não confirmado.';
-      if (isManual) toast(blocked, 'warn');
-      return { ok: false, reason: blocked };
-    }
+  function dispatchToPaperBot(auditedItem, isManual) {
+    if (!auditedItem || !auditedItem.plan) return;
     var p = auditedItem.plan, alphaTag = auditedItem.isBinanceAlpha ? ' · 🟡ALPHA' : '';
-    var control = root && root.EncryptosEngineControl ? root.EncryptosEngineControl.getConfig() : null;
-    var risk = control && control.risk || {};
-    var selectedLev = Number(risk.maxLeverage || 10);
-    if (risk.leverageMode !== 'FIXED' && Number(p.leverage) > 0) selectedLev = Math.min(selectedLev, Number(p.leverage));
     var orderPayload = {
       symbol: auditedItem.symbol, tf: auditedItem.tf, side: 'LONG', entry: p.entry, stop: p.stop,
-      liq1: p.liq1, liq2: Number(p.liq2 || (p.entry + (p.target - p.entry) * 0.62)), target: p.target,
-      leverage: selectedLev, stopMode: risk.stopMode || 'STRUCTURAL', beTriggerPct: Number(risk.beTriggerRoePct ?? 8),
-      plan: p,
-      adaptiveRiskPlan: auditedItem.adaptiveRiskPlan || null,
-      paperTrigger:auditedItem.paperTrigger || null,
-      oiTrend:auditedItem.structureAudit?.entryDecision?.data?.oiTrend,
-      score: Number(auditedItem.ensembleScore) || 0,
-      atrPct: Number(auditedItem.atrPct || 0), maxStopPct: Number(risk.maxStopPct || 3),
+      liq1: p.liq1, liq2: Number((p.entry + (p.target - p.entry) * 0.62).toPrecision(8)), target: p.target,
+      leverage: 10, stopMode: 'STRUCTURAL', beTriggerPct: 12, qty: p.qty, oiTrend: auditedItem.oiEff,
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),
-      strategyKey: auditedItem.chosenEngine.id.slice(0,2),
       strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.accumLabel + alphaTag + ')',
-      signalAudit: {
-        version: 1, capturedAt: Date.now(), source: 'SUPER_PANEL_RADAR',
-        symbol: auditedItem.symbol, timeframe: auditedItem.tf, phase: auditedItem.phase || null,
-        engine: auditedItem.chosenEngine.shortName, engineId: auditedItem.chosenEngine.id,
-        bucket: auditedItem.paperBucket || auditedItem.bucket, scoutedBucket:auditedItem.bucket, bucketState: auditedItem.bucketState,
-        accumulation: auditedItem.accumLabel, alpha: Boolean(auditedItem.isBinanceAlpha),
-        readyToEnter: Boolean(auditedItem.readyToEnter), reason: auditedItem.reason || null,
-        veto: auditedItem.shieldVeto || null, lenses: Array.isArray(auditedItem.lenses) ? auditedItem.lenses.slice(0, 8) : [],
-        scores: auditedItem.scores || null, ensembleScore: auditedItem.ensembleScore ?? null,
-        metrics: {
-          oiTrend: auditedItem.oiEff ?? null, oi4h: auditedItem.oiTr4h ?? null,
-          expBtc5m: auditedItem.eb5 ?? null, lsrTrend5m: auditedItem.lsrTr5 ?? null,
-          tradesPerMinute: auditedItem.trMin1 ?? null, hftRatio: auditedItem.tpsRatio ?? null,
-          atrPct: auditedItem.atrPct ?? null, takerRatio: auditedItem.closedTaker ?? null, takerContext: auditedItem.flowEvidence || null, rsi5m: auditedItem.rsi5 ?? null,
-          rsi15m: auditedItem.rsi15 ?? null, distanceEma29Pct: auditedItem.distEma29Pct ?? null,
-          distanceBaseAtr: auditedItem.effDistBaseAtr ?? null, ltbBroken: Boolean(auditedItem.ltbBroken)
-        },
-        plan: { entry: p.entry, stop: p.stop, stopPct: p.stopPct ?? null, breakEven: p.bePx ?? null, liq1: p.liq1, liq2: Number(p.liq2 || (p.entry + (p.target - p.entry) * 0.62)), target: p.target, leverage: p.leverage ?? null, leverageReason: p.leverageReason ?? null, riskTier: p.riskTier ?? null, netRR: p.netRR ?? null },
-        structureAudit: auditedItem.structureAudit || null,
-        paperTrigger:auditedItem.paperTrigger || null,
-        macro: auditedItem.macro || null
-      },
       ts: Date.now()
     };
-    if (state.pendingManual.has(auditedItem.symbol)) return {ok:false, reason:'Abertura pendente'};
-    state.pendingManual.add(auditedItem.symbol);
-    var result;
-    try {
-      if (typeof root.EncryptosPaperTelegram?.openPaperPosition !== 'function') {
-        result = { ok: false, reason: 'Executor Paper indisponível. Nenhuma ordem enviada.' };
-      } else {
-        result = await root.EncryptosPaperTelegram.openPaperPosition(orderPayload, {
-          manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName
-        });
-      }
-    } catch (error) {
-      result = { ok: false, reason: error?.message || 'Falha ao executar a ordem no Paper Bot.' };
+    lsSet(PENDING_ORDER_KEY, orderPayload);
+    if (root && root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
+      root.EncryptosPaperTelegram.openPaperPosition(orderPayload, { manual: Boolean(isManual), source: auditedItem.chosenEngine.shortName });
+    } else if (isManual && root && typeof root.checkPendingExternalOrder === 'function') {
+      root.checkPendingExternalOrder(true);
     }
-    state.pendingManual.delete(auditedItem.symbol);
-    if (result?.ok !== true) {
-      result = { ok: false, reason: result?.reason || 'O Paper Bot não confirmou a abertura.' };
-    }
-    if (isManual) {
-      toast(result.ok ? ('🚀 ' + auditedItem.symbol + ' (' + auditedItem.chosenEngine.shortName + alphaTag + ') aberta no Paper Bot!') : ('🛑 ' + result.reason), result.ok ? 'ok' : 'warn');
-    }
-    return result;
+    if (isManual) toast('🚀 ' + auditedItem.symbol + ' (' + auditedItem.chosenEngine.shortName + alphaTag + ') enviada ao Paper Bot!', 'ok');
   }
 
-  function renderPaperSwitch() {
-    document.querySelectorAll('[data-worker-symbol]').forEach(function (line) {
-      const api = root.EncryptosBacktestTelegramPaper;
-      const verdict=api?.workerLongVerdict?.(line.dataset.workerSymbol);
-      line.textContent = verdict ? verdict.replace(/^Cloud/, 'Paper v1.4') : 'Paper v1.4 · aguardando Cloud';
-    });
-    const button = document.getElementById('eq-se-btn-autoexec');
-    if (!button) return;
-    const api = root.EncryptosBacktestTelegramPaper;
-    const status = api?.paperStatus?.();
-    button.textContent = 'Auto Paper · ' + (status?.label || 'Sem confirmação');
-    button.classList.toggle('is-green', Boolean(status?.active));
-    button.title = !status?.confirmed ? 'Consultar worker' : status.paused ? 'Retomar Paper na nuvem' : 'Pausar Paper na nuvem';
-    button.disabled = !api?.togglePauseCloudBot;
-    button.onclick = async function () {
-      button.disabled = true;
-      try { await api.togglePauseCloudBot(); } finally { renderPaperSwitch(); }
-    };
+  function maybeAutoExecutePaper(auditedItem) {
+    if (!auditedItem.readyToEnter) return;
+    if (state.onlyBinanceAlpha && !auditedItem.isBinanceAlpha) return;
+    if (Date.now() - (state.autoExecHistory[auditedItem.symbol] || 0) < 45 * 60 * 1000) return;
+    state.autoExecHistory[auditedItem.symbol] = Date.now();
+    dispatchToPaperBot(auditedItem, false);
   }
 
   function toggleCoinInC3(sym) {
@@ -1363,7 +1120,6 @@
     if (typeof document === 'undefined') return;
     ['eq-m3-macro-bots-host', 'eq-m4-forca-btc-host', 'eq-m5-curadoria-host'].forEach(function (id) {
       var el = document.getElementById(id);
-      if (id==='eq-m4-forca-btc-host') return;
       if (el) el.style.display = (state.unifiedCleanMode && !el.getAttribute('data-se-manual-peek')) ? 'none' : '';
     });
   }
@@ -1371,10 +1127,6 @@
   function peekSubModuleHost(hostId, openFn) {
     if (typeof document === 'undefined') return;
     var el = document.getElementById(hostId); if (!el) return;
-    if (hostId==='eq-m4-forca-btc-host' && !el.hidden && el.style.display!=='none') {
-      root.EncryptosForcaBtcLenses?.collapse?.();
-      return;
-    }
     if (el.style.display !== 'none' && el.getAttribute('data-se-manual-peek') === '1') {
       el.removeAttribute('data-se-manual-peek');
       if (state.unifiedCleanMode) el.style.display = 'none';
@@ -1413,8 +1165,6 @@
     var hdrBtn = document.getElementById('eq-btn-toggle-super-ensemble');
     var readyCnt = state.top5Audited.filter(function (x) { return x.readyToEnter; }).length;
     if (hdrBtn) {
-      hdrBtn.setAttribute('aria-expanded', String(state.open));
-      hdrBtn.setAttribute('aria-label', state.open ? 'Recolher Super Painel' : 'Abrir Super Painel');
       hdrBtn.innerHTML = '<span>' + (state.onlyBinanceAlpha ? '🟡 Alpha 3G' : '⚡ Super Funil') + '</span>' +
         '<span style="padding:0 5px;border-radius:99px;background:' + (readyCnt > 0 ? 'rgba(0,255,136,.2)' : '#232329') + ';color:' + (readyCnt > 0 ? '#00ff88' : '#a1a1aa') + ';font-size:9.5px;">' + readyCnt + '/5</span>';
     }
@@ -1464,7 +1214,7 @@
               '</div>' +
               '<div style="display:flex;justify-content:space-between;font-size:9.5px;color:#e4e4e7;margin-top:4px;">' +
                 '<span>' + esc(c.bucketShortTag) + '</span>' +
-                '<span class="' + (isTrig ? 'sem-great' : 'sem-warn') + '">' + (isTrig ? 'PRÉ-SINAL' : 'ARMANDO') + '</span>' +
+                '<span class="' + (isTrig ? 'sem-great' : 'sem-warn') + '">' + (isTrig ? 'GATILHO' : 'ARMANDO') + '</span>' +
               '</div>' +
               '<div style="display:flex;justify-content:space-between;font-size:9px;color:#8a8a95;margin-top:3px;">' +
                 '<span>' + c.trMin1 + '/m (' + c.tpsRatio + 'x)</span>' +
@@ -1474,10 +1224,18 @@
       : '<div style="padding:12px;border-radius:12px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
           'Nenhuma moeda qualificada nesta gaveta no momento (Faca Caindo e Moedas Zumbis foram filtradas).' + '</div>';
 
-    var top5Html = !state.top5Audited.length
+    var top5Html = state.auditingTop5 && !state.top5Audited.length
+      ? '<div style="padding:16px;border-radius:13px;background:#070709;border:1px solid #232329;color:#d4d4d8;font-size:11px;">⏳ Auditando candles perpétuos (FAPI) e 3 Gavetas para as <strong>Top 5</strong>...</div>'
+      : (!state.top5Audited.length
         ? '<div style="padding:14px;border-radius:13px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">Nenhuma oportunidade ativa para esta gaveta agora.</div>'
         : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(284px,1fr));gap:10px;">' +
             state.top5Audited.map(function (it, idx) {
+              var p = it.plan || {}, engM = it.chosenEngine || ENGINE_CATALOG.E1_BOX_IGNITION;
+              var stBadge = it.readyToEnter
+                ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO ACESO</span>'
+                : (it.shieldVeto
+                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">🛡️ VETO ESCUDO</span>'
+                  : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMANDO BASE</span>');
               var lensTags = (it.lenses && it.lenses.length)
                 ? it.lenses.slice(0, 4).map(function (l) {
                     return String(l).indexOf('ALPHA') !== -1
@@ -1486,32 +1244,44 @@
                   }).join('')
                 : '';
 
-              return '<div class="eq-se-card5">' +
+              return '<div class="eq-se-card5' + (it.readyToEnter ? ' is-ready' : '') + '">' +
                 '<div>' +
                   '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">' +
                     '<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' +
-                      '<span style="font-size:10px;color:' + '#f97316' + ';font-weight:800;">TOP ' + (idx + 1) + '</span>' +
+                      '<span style="font-size:10px;color:' + (it.readyToEnter ? '#00ff88' : '#f97316') + ';font-weight:800;">TOP ' + (idx + 1) + '</span>' +
                       '<strong style="font-size:14px;color:#fff;">' + esc(it.symbol) + '</strong>' +
                       '<span style="padding:1px 5px;border-radius:5px;background:#141418;border:1px solid #32323b;font-size:9.5px;color:#fff;font-weight:700;">' + esc(it.subBotId) + ' · ' + esc(it.curTier) + '</span>' +
-                    '</div>' +
+                    '</div>' + stBadge +
                   '</div>' +
                   '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:#a1a1aa;margin-top:4px;">' +
                     '<span>$' + fmtPx(it.price) + ' <span class="' + (it.chg1d >= 0 ? 'sem-good' : 'sem-bad') + '">(' + fmtSigned(it.chg1d, 1, '%') + ')</span></span>' +
                     '<span>4P <strong style="color:#fff;">' + (it.classic4P || '--') + '</strong> · Score <strong class="sem-great">' + it.ensembleScore + '</strong></span>' +
                   '</div>' +
                   '<div style="margin-top:7px;padding:7px 9px;border-radius:10px;background:#0c0c10;border:1px solid #23232b;">' +
-                    '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);overflow-wrap:anywhere;"></div>' +
-                    '<div style="font-size:10.5px;margin-top:4px;color:#a1a1aa;">Gaveta do painel: ' + esc(it.bucketShortTag||'—') + ' · ' +
-                      esc(root.EncryptosE123Decision?.describeEassetsRange?.(it.eassetsRangeLevels,it.tf) || 'Range eAssets · indisponível') + '</div>' +
+                    '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;">' +
+                      '<strong style="color:' + (it.readyToEnter ? '#00ff88' : '#f97316') + ';">' + engM.icon + ' ' + esc(engM.shortName) + '</strong>' +
+                      '<span style="font-size:9.5px;color:#8a8a95;">Base ' + (it.effDistBaseAtr != null ? it.effDistBaseAtr : '--') + ' ATR' + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
+                    '</div>' +
+                    '<div style="font-size:9.8px;color:#d4d4d8;margin-top:3px;line-height:1.35;">' + esc(it.reason || '') + '</div>' +
+                    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +
+                      '<div><div style="display:flex;justify-content:space-between;"><span>🚀 E1</span><strong style="color:#fff;">' + (it.scores ? it.scores.E1 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E1 : 0) + '%;background:' + (engM.id === 'E1_BOX_IGNITION' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
+                      '<div><div style="display:flex;justify-content:space-between;"><span>🔄 E2</span><strong style="color:#fff;">' + (it.scores ? it.scores.E2 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E2 : 0) + '%;background:' + (engM.id === 'E2_RELOAD_INCUBATOR' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
+                      '<div><div style="display:flex;justify-content:space-between;"><span>🎯 E3</span><strong style="color:#fff;">' + (it.scores ? it.scores.E3 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E3 : 0) + '%;background:' + (engM.id === 'E3_SWEEP_LTB' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
+                    '</div>' +
                   '</div>' +
                   '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">' + lensTags + '</div>' +
                   '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;margin-top:7px;padding:7px 9px;border-radius:10px;background:#0a0a0d;border:1px solid #1f1f26;font-size:10px;color:#a1a1aa;">' +
+                    '<div>Ent: <strong style="color:#fff;">$' + fmtPx(p.entry) + '</strong></div>' +
+                    '<div>Stop: <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong> <span style="font-size:9px;">(-' + (p.stopPct || '--') + '%)</span></div>' +
+                    '<div>0x0 ATR: <strong class="sem-good">$' + fmtPx(p.bePx) + '</strong></div>' +
+                    '<div>Surf: <strong class="sem-great">$' + fmtPx(p.target) + '</strong> <span style="font-size:9px;">(' + (p.netRR || '--') + 'R)</span></div>' +
                     '<div>HFT: <strong style="color:#fff;">' + (it.trMin1 || 0) + '/m (' + (it.tpsRatio || 1).toFixed(1) + 'x)</strong></div>' +
                     '<div>OI 5m/4h: <strong class="' + ((it.oiEff || 0) > 0 ? 'sem-great' : 'sem-warn') + '">' + fmtSigned(it.oiEff, 1) + ' / ' + fmtSigned(it.oiTr4h || 0, 0) + '</strong></div>' +
                   '</div>' +
                 '</div>' +
                 '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px;padding-top:6px;border-top:1px solid #1c1c22;">' +
                   '<div style="display:flex;gap:5px;">' +
+                    '<button type="button" data-se-exec="' + esc(it.symbol) + '" class="eq-se-btn ' + (it.readyToEnter ? 'is-green' : '') + '" style="height:26px;font-size:10px;">' + (it.readyToEnter ? '🚀 Paper Bot' : '⏳ Simular') + '</button>' +
                     '<a href="./chart.html?symbol=' + encodeURIComponent(it.symbol) + '&tf=' + encodeURIComponent(it.tf) + '" class="eq-se-btn" style="height:26px;font-size:10px;text-decoration:none;">📈 Chart</a>' +
                     '<a href="./desk.html?symbol=' + encodeURIComponent(it.symbol) + '&tf=' + encodeURIComponent(it.tf) + '" class="eq-se-btn" style="height:26px;font-size:10px;text-decoration:none;">⚡ Desk</a>' +
                   '</div>' +
@@ -1521,7 +1291,7 @@
                     '<button type="button" data-se-c3="' + esc(it.symbol) + '" class="eq-se-btn ' + (it.inC3 ? 'is-on' : '') + '" style="height:26px;padding:0 7px;font-size:10px;">★ C3</button>' +
                   '</div>' +
                 '</div></div>';
-            }).join('') + '</div>';
+            }).join('') + '</div>');
 
     host.innerHTML =
       '<div class="eq-se-shell space-y-3 mb-3.5" style="' + (state.onlyBinanceAlpha ? 'border-color:rgba(249,115,22,.45);' : '') + '">' +
@@ -1532,7 +1302,7 @@
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (rg.inAnyReset ? 'badge-bad' : 'badge-great') + '">' + esc(rg.label) + '</span>' +
             '</div>' +
             '<div style="font-size:10.5px;color:#8a8a95;margin-top:2px;">' +
-              'Lote: <strong style="color:#fff;">' + state.universeCount + '</strong> · Pré-sinais: <strong class="sem-great">' + state.triadAliveCount + '</strong> · Armando na Base: <strong class="sem-warn">' + state.armingCount + '</strong> · Vetadas (Faca/Zumbi): <strong class="sem-bad">' + state.falseMoveVetoCount + '</strong>' +
+              'Lote: <strong style="color:#fff;">' + state.universeCount + '</strong> · Gatilho Aceso: <strong class="sem-great">' + state.triadAliveCount + '</strong> · Armando na Base: <strong class="sem-warn">' + state.armingCount + '</strong> · Vetadas (Faca/Zumbi): <strong class="sem-bad">' + state.falseMoveVetoCount + '</strong>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;">' +
@@ -1542,7 +1312,7 @@
             '<div style="display:inline-flex;background:#08080a;border:1px solid #232329;border-radius:9px;padding:2px;">' +
               ['5m', '15m', '1h'].map(function (t) { return '<button type="button" data-se-tf="' + t + '" style="padding:3px 8px;border-radius:7px;font-size:10px;font-weight:800;cursor:pointer;border:0;background:' + (state.tf === t ? '#fff' : 'transparent') + ';color:' + (state.tf === t ? '#050506' : '#8a8a95') + ';">' + t.toUpperCase() + '</button>'; }).join('') +
             '</div>' +
-            '<button type="button" id="eq-se-btn-autoexec" class="eq-se-btn" disabled>Auto Paper · Consultando</button>' +
+            '<button type="button" id="eq-se-btn-autoexec" class="eq-se-btn ' + (state.autoPaperExec ? 'is-green' : '') + '">' + (state.autoPaperExec ? '🤖 Auto-Paper: ON' : '🤖 Auto-Paper: OFF') + '</button>' +
             '<button type="button" id="eq-se-btn-cleanmode" class="eq-se-btn ' + (state.unifiedCleanMode ? 'is-on' : '') + '">' + (state.unifiedCleanMode ? '🎛️ Unificado' : '📑 Tudo Aberto') + '</button>' +
             '<button type="button" id="eq-se-btn-refresh" class="eq-se-btn">' + (state.auditingTop5 ? '⏳...' : '↻ Auditar') + '</button>' +
           '</div>' +
@@ -1565,21 +1335,21 @@
         '</div>' +
         '<div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:10.5px;">' +
-            '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ PRÉ-SINAL + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
+            '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ GATILHO ACESO + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
             '<span style="color:#71717a;font-size:9.5px;">Pass-Through F1 Copy + HFT 1D</span>' +
           '</div>' + top10Html +
         '</div>' +
         '<div>' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;font-size:10.5px;">' +
-            '<strong style="color:#00ff88;">2️⃣ TOP 5 · PAPER v1.4</strong>' +
-            '<span style="color:#8a8a95;font-size:9.5px;">Ranking do Super Painel · decisão do Cloud</span>' +
+            '<strong style="color:#00ff88;">2️⃣ TOP 5 AUDITORIA DE CANDLES (🚀 E1 Começo | 🔄 E2 Pullback | 🎯 E3 Nova Oportunidade)</strong>' +
+            '<span style="color:#8a8a95;font-size:9.5px;">Base Dinâmica EMA21/Caixa · Pós-0,15% custos</span>' +
           '</div>' + top5Html +
         '</div></div>';
 
     var bAlpha = document.getElementById('eq-se-btn-onlyalpha'); if (bAlpha) bAlpha.onclick = toggleOnlyBinanceAlphaMode;
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-bkt]'), function (b) { b.onclick = function () { setBucketFilter(b.getAttribute('data-se-bkt')); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-tf]'), function (b) { b.onclick = function () { state.tf = b.getAttribute('data-se-tf'); savePrefs(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }; });
-    renderPaperSwitch();
+    var bAuto = document.getElementById('eq-se-btn-autoexec'); if (bAuto) bAuto.onclick = function () { state.autoPaperExec = !state.autoPaperExec; savePrefs(); renderSuperPanelDom(); toast(state.autoPaperExec ? '🤖 Auto-Paper LIGADO (só dispara em 🟢 GATILHO ACESO)!' : '🤖 Auto-Paper desligado.', 'ok'); };
     var bClean = document.getElementById('eq-se-btn-cleanmode'); if (bClean) bClean.onclick = function () { state.unifiedCleanMode = !state.unifiedCleanMode; savePrefs(); ['eq-m3-macro-bots-host', 'eq-m4-forca-btc-host', 'eq-m5-curadoria-host'].forEach(function (id) { var el = document.getElementById(id); if (el) el.removeAttribute('data-se-manual-peek'); }); renderSuperPanelDom(); };
     var bRef = document.getElementById('eq-se-btn-refresh'); if (bRef) bRef.onclick = function () { top5AuditCache.clear(); ensureBinanceAlphaRegistryLoaded(true).then(function () { refreshTop5DeepAudit(true); }); };
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-gbot]'), function (b) { b.onclick = function () { var gid = b.getAttribute('data-se-gbot'); state.enabledBots[gid] = state.enabledBots[gid] === false; savePrefs(); fbJson('telegram_cloud_config/enabledBots', 'PATCH', state.enabledBots); evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }; });
@@ -1590,6 +1360,7 @@
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-12pts]'), function (el) { el.onclick = function () { if (root && typeof root.appSelectSymbol === 'function') root.appSelectSymbol(el.getAttribute('data-se-12pts'), true); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-alphatag]'), function (el) { el.onclick = function () { toggleManualAlphaTag(el.getAttribute('data-se-alphatag')); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-c3]'), function (el) { el.onclick = function () { toggleCoinInC3(el.getAttribute('data-se-c3')); }; });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-se-exec]'), function (el) { el.onclick = function () { var item = state.top5Audited.find(function (x) { return x.symbol === el.getAttribute('data-se-exec'); }); if (item) dispatchToPaperBot(item, true); }; });
   }
 
   function mountDomHosts() {
@@ -1600,9 +1371,7 @@
     if (!document.getElementById('eq-btn-toggle-super-ensemble')) {
       var btn = document.createElement('button'); btn.id = 'eq-btn-toggle-super-ensemble'; btn.type = 'button'; btn.className = 'eq-se-btn is-green shrink-0';
       btn.onclick = function () { state.open = !state.open; savePrefs(); if (state.open && typeof root.switchMainTab === 'function') root.switchMainTab('top10'); renderSuperPanelDom(); };
-      btn.setAttribute('aria-controls', HOST_ID);
-      var toolbar = document.querySelector('[data-index-super-tools], #eq-unified-header-v1 .eq-uh-actions');
-      if (toolbar) toolbar.appendChild(btn);
+      var uhActions = document.querySelector('#eq-unified-header-v1 .eq-uh-actions'); if (uhActions) uhActions.insertBefore(btn, uhActions.firstChild);
     }
     applyUnifiedCleanModeToSubHosts();
   }
@@ -1613,7 +1382,6 @@
     ensureBinanceAlphaRegistryLoaded(false).then(function () { evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }).catch(function () {});
     setTimeout(function () { mountDomHosts(); applyUnifiedCleanModeToSubHosts(); refreshTop5DeepAudit(false); }, 900);
     if (root && typeof root.addEventListener === 'function') {
-      root.addEventListener('eq5:cloud-paper-history-updated', renderPaperSwitch);
       root.addEventListener('eq94:eassets-data', function () { mountDomHosts(); evaluateSuperFunnel(); refreshTop5DeepAudit(false); });
       root.addEventListener('eq:stages-updated', function () { evaluateSuperFunnel(); refreshTop5DeepAudit(false); });
     }

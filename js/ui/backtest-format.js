@@ -84,23 +84,10 @@ function copyTextSafe(text, okMsg) {
     }
 
 async function fetchJson(url) {
-      let controller = null, timeoutId = null;
       try {
-        if (typeof AbortController === 'function') {
-          controller = new AbortController();
-          timeoutId = setTimeout(() => controller.abort(), 12000);
-        }
-        const res = await fetch(url, {
-          cache: 'no-store',
-          signal: controller ? controller.signal : undefined
-        });
-        if (!res.ok) return null;
-        return await res.json();
-      } catch (_) {
-        return null;
-      } finally {
-        if (timeoutId !== null) clearTimeout(timeoutId);
-      }
+        const res = await fetch(url);
+        return res.ok ? await res.json() : null;
+      } catch (_) { return null; }
     }
 
     return { signedToneText, winRateToneText, scoreToneBadge, showToast, normSym, fmtPrice, fmtSigned, copyTextSafe, fetchJson };

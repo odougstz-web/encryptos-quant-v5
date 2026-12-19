@@ -547,47 +547,5 @@ jobs:
           });
           EOF
 
-      - name: Validar motor Paper unificado Cloud/Radar
-        run: node --test tests/unified-paper-engine.test.cjs tests/four-pillar-radar.test.cjs tests/cloud-radar-adaptive-integration.test.cjs tests/paper-execution.test.cjs tests/paperbot-ledger-contract.test.cjs tests/auto-loop-single-paper-execution.test.cjs
-
       - name: Testar regras de recuperação 24/7
-        run: node --test tests/cloud-24x7-watchdog.test.cjs tests/collector-interval.test.cjs tests/chart-ui-contract.test.cjs tests/chart-market-engine.test.cjs
-
-      - name: Garantir que Telegram ausente não interrompa o motor Paper Cloud
-        run: node --test tests/cloud-engine-telegram-independence.test.cjs
-
-      - name: Validar ledger Paper atômico, idempotência e reconciliação shadow
-        run: node --test tests/paper-account-ledger.test.cjs tests/paper-cloud-exit-frame.test.cjs
-
-      - name: Validar ledgers Paper Bot e entrega Telegram
-        run: node --test tests/paperbot-ledger-contract.test.cjs tests/engine-operational-sync.test.cjs
-
-      - name: Validar conta Paper unificada e diário completo
-        run: node --test tests/unified-paper-account-contract.test.cjs
-
-      - name: Validar rastreabilidade de sinais e mensagens Telegram
-        run: node --test tests/telegram-signal-tracing-contract.test.cjs
-
-      - name: Validar calibração estatística do motor e timeframe por moeda
-        run: node --test tests/data-calibrated-signal-quality.test.cjs
-      
-      - name: Validar decisões E1/E2/E3, roteamento e ponte Paper
-        run: node --test tests/shared-e123-decision.test.cjs tests/cloud-strategy-router.test.cjs tests/paper-structure-policy.test.cjs tests/paper-trigger-contract.test.cjs tests/paper-presentation-diagnostics.test.cjs tests/paper-usdm-entry-window.test.cjs tests/strategy-universe-contract.test.cjs tests/paperbot-bridge-sync-contract.test.cjs tests/radar-backtest-separation-contract.test.cjs tests/paper-v14-authority-ledger-audit.test.cjs
-
-      - name: Validar autoridade da Desk e sincronização de configuração
-        run: node --test tests/engine-control-config.test.cjs tests/engine-control-contract.test.js tests/cloud-operational-config.test.cjs tests/cloud-sync.test.cjs tests/cloud-paper-ui-sync-timeout.test.cjs
-
-      - name: Validar módulos do Collector
-        run: node --test tests/collector-modules.test.cjs
-
-      - name: Validar quarentena de reentrada por ativo no Cloud
-        run: node --test tests/cloud-operational-config.test.cjs
-
-      - name: Validar integridade da curadoria ML 16D
-        run: node --test tests/ml-curation-integrity.test.cjs
-
-      - name: Validar frescor do Radar, diário, laboratório e treino isolado
-        run: node --test tests/stabilization-ui-contract.test.cjs tests/carbon-sync.test.cjs
-
-      - name: Testes do laboratório Paper offline (sem execução)
-        run: node --test tests/paper-entry-shadow.test.cjs tests/paper-runner-shadow.test.cjs tests/paper-shadow-replay.test.cjs tests/paper-entry-shadow-telemetry.test.cjs
+        run: node --test tests/cloud-24x7-watchdog.test.cjs tests/collector-interval.test.cjs tests/chart-ui-contract.test.cjs

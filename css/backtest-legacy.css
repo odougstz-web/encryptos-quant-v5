@@ -1,0 +1,6 @@
+
+    html, body { background-color: #090c10; color: #edf2f7; margin: 0; padding: 0; }
+    .clean-scroll::-webkit-scrollbar { height: 5px; width: 5px; }
+    .clean-scroll::-webkit-scrollbar-track { background: transparent; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #243042; border-radius: 99px; }
+  

@@ -7,7 +7,7 @@
  *  - Mediana Móvel de 20 velas (Trades e Volume), imune a picos isolados de Flush/Crash;
  *  - Razão Agressora Taker (Taker Comprador = V_buy / V_sell >= 1,15 e Simetria Vendedor);
  *  - Escada Multi-Timeframe F1 (4h/1h) -> F2 (15m) -> F3 (6 Condições 5m) -> F4 (Rompimento 6v)
- *    -> F5 (Sustentação / Pullback EMA29) -> F6 (avanço de preço, não confirma o stop 0x0);
+ *    -> F5 (Sustentação / Pullback EMA29) -> F6 (Surf Sem Risco 0x0 pós-0,15% roundtrip);
  *  - Integração Plug-and-Play: Checklist Lateral + 4 Linhas de Preço F4/24v no chart.html
  *    e Matriz de Condições F1-F6 (Tabela Desktop + Cards Verticais Mobile) no index.html.
  */
@@ -542,142 +542,6 @@
     return out;
   }
 
-  // Separate, read-only evidence contract. Do not use the legacy live-bar picker.
-  function normalizePhase(value) {
-    var match = /^(?:F)?([0-6])$/i.exec(String(value == null ? '' : value).trim());
-    return match ? 'F' + match[1] : 'F0';
-  }
-
-  function evidenceBarFromBinance(raw, observedAtMs) {
-    const num = x => (typeof x === 'number' || (typeof x === 'string' && x.trim() !== '')) ? Number(x) : NaN;
-    const q = num(raw?.[7]), buy = num(raw?.[10]), closeMs = num(raw?.[6]);
-    if (!(closeMs > 0 && closeMs < observedAtMs && q > 0 && buy >= 0 && buy <= q)) return null;
-    return buy;
-  }
-
-  function evidenceTradesFromBinance(raw, observedAtMs) {
-    const count = Number(raw?.[8]), closeMs = Number(raw?.[6]);
-    return raw?.[8] != null && String(raw[8]).trim() !== '' &&
-      Number.isSafeInteger(count) && count >= 0 && closeMs > 0 && closeMs < observedAtMs ? count : null;
-  }
-
-  function evidenceSeries(series, tf, asOfSec) {
-    const step = TF_SECONDS[tf], rows = series?.[tf];
-    if (!step || !Array.isArray(rows)) return [];
-    const end = Math.floor(asOfSec / step) * step;
-    const closed = rows.filter(row => {
-      const t = Number(row?.time);
-      const sec = t > 1e11 ? Math.floor(t / 1000) : t;
-      return Number.isSafeInteger(sec) && sec + step <= asOfSec;
-    }).map(row => ({
-      ...row, time: Number(row.time) > 1e11 ? Math.floor(Number(row.time)/1000) : Number(row.time)
-    })).slice(-720);
-    if (closed.length < 21 || closed.at(-1).time !== end-step) return [];
-    let first=closed.length;
-    for (let i=closed.length-1; i>=0; i--) {
-      const b=closed[i];
-      if (b.time !== end-(closed.length-i)*step ||
-          ![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite) ||
-          !(b.low > 0 && b.low <= Math.min(b.open,b.close) && b.high >= Math.max(b.open,b.close) && b.volume >= 0)) break;
-      first=i;
-    }
-    return closed.length-first >= 21 ? closed.slice(first) : [];
-  }
-
-  function aggregateClosed(rows, sourceStep, targetStep, asOfSec) {
-    const ratio=targetStep/sourceStep, end=Math.floor(asOfSec/targetStep)*targetStep;
-    const map=new Map(rows.map(row=>[row.time,row]));
-    const result=[];
-    for(let start=end-targetStep; result.length<90; start-=targetStep) {
-      const chunk=Array.from({length:ratio},(_,i)=>map.get(start+i*sourceStep));
-      if (chunk.some(b=>!b)) break;
-      const sum=field=>chunk.reduce((acc,b)=>acc+b[field],0);
-      const observed=chunk.every(b=>Number.isFinite(b.observedBuyQuote) &&
-        b.observedBuyQuote>=0 && b.observedBuyQuote<=b.volume);
-      result.unshift({time:start,open:chunk[0].open,close:chunk.at(-1).close,
-        high:Math.max(...chunk.map(b=>b.high)),low:Math.min(...chunk.map(b=>b.low)),volume:sum('volume'),
-        observedTrades:chunk.every(b=>Number.isSafeInteger(b.observedTrades)&&b.observedTrades>=0)?sum('observedTrades'):null,
-        observedBuyQuote:observed?sum('observedBuyQuote'):null});
-    }
-    return result.length>=21?result:[];
-  }
-
-  function evaluateClosedPhaseEvidence({series = {}, side, asOfSec = Math.floor(Date.now()/1000)} = {}) {
-    const validSide = side === 'LONG' || side === 'SHORT';
-    if (!validSide || !Number.isFinite(asOfSec)) return { version:1, status:'UNAVAILABLE', phase:'F0', side:null };
-    const dir = side === 'SHORT' ? -1 : 1;
-    const tfs = ['5m','15m','1h','4h'];
-    const closed = Object.fromEntries(tfs.map(tf => [tf,evidenceSeries(series,tf,asOfSec)]));
-    const derivedTf = [];
-    if (!closed['5m'].length) {
-      closed['5m'] = aggregateClosed(evidenceSeries(series,'1m',asOfSec),60,300,asOfSec);
-      if (closed['5m'].length) derivedTf.push('5m');
-    }
-    if (!closed['15m'].length) {
-      closed['15m'] = aggregateClosed(closed['5m'],300,900,asOfSec);
-      if (closed['15m'].length) derivedTf.push('15m');
-    }
-    const m = Object.fromEntries(tfs.map(tf => [tf,analyzeTfCandles(closed[tf],tf,asOfSec)]));
-    const bars5 = closed['5m'], bars15 = closed['15m'], bar = bars5.at(-1), five = m['5m'];
-    const support = (rows,n) => {
-      if (rows.length < n*2) return false;
-      const recent=rows.slice(-n), prev=rows.slice(-n*2,-n);
-      const bound = (seq) => dir > 0 ? Math.min(...seq.map(b=>b.low)) : Math.max(...seq.map(b=>b.high));
-      return dir*(bound(recent)-bound(prev)) >= -bound(prev)*0.0015;
-    };
-    const healthy = (tf) => {
-      const x = m[tf];
-      return Boolean(x && dir*(x.rsi-50) >= 0 && dir*x.expCalc >= 0);
-    };
-    const active = (x,tf) => Boolean(x && dir*(x.price-closed[tf].at(-2).close) > 0);
-    const realTrades = bars5.length > 20 && [bar,...bars5.slice(-21,-1)].every(b => Number.isSafeInteger(b.observedTrades) && b.observedTrades >= 0);
-    const tradeMedian = realTrades ? calcMedian(bars5.slice(-21,-1).map(x=>x.observedTrades)) : 0;
-    const aboveMedian = realTrades && tradeMedian > 0 && bar.observedTrades > tradeMedian;
-    const flowObserved = Boolean(bar && bar.volume > 0 && Number.isFinite(bar.observedBuyQuote) &&
-      bar.observedBuyQuote >= 0 && bar.observedBuyQuote <= bar.volume);
-    const share = flowObserved ? (dir > 0 ? bar.observedBuyQuote : bar.volume-bar.observedBuyQuote)/bar.volume : null;
-    const f1 = healthy('1h') && healthy('4h') && support(closed['1h'],6);
-    const f2 = healthy('15m') && support(bars15,6);
-    const f3 = healthy('5m') && dir*(five.expCalc-five.expPrevCalc) > 0 &&
-      aboveMedian && active(five,'5m') && dir*(five.price-five.ema29) >= 0;
-    const f4 = Boolean(five && (dir > 0 ? five.brokeHigh6 : five.brokeLow6) &&
-      five.volAbove15xMedian && flowObserved && share >= 1.15/2.15 && healthy('5m'));
-    const f5 = Boolean(five && (f4 || f3 && f2) && dir*(five.price-five.ema29) > 0 &&
-      dir*(five.ema29-five.ema46) >= 0);
-    const breakRef = five && (dir > 0 ? five.high6 : five.low6);
-    const f6 = Boolean(f5 && breakRef > 0 && dir*(five.price/breakRef-1) >= 0.005);
-    const phases = {F1:f1,F2:f2,F3:f3,F4:f4,F5:f5,F6:f6};
-    const phase = Object.keys(phases).reverse().find(key=>phases[key]) || 'F0';
-    const missing = tfs.filter(tf=>!m[tf]);
-    const prior = bars15.slice(-21,-4);
-    const priorImpulse = prior.some((b,i)=>i>=3 && dir*(b.close/prior[i-3].close-1)>=0.015);
-    return {version:1, phase, side, status: missing.length===tfs.length ? 'UNAVAILABLE' : missing.length ? 'PARTIAL' : 'CLOSED',
-      missingTf:missing, derivedTf, close5mSec:bar ? bar.time+300 : null, phases, priorImpulse,
-      takerSource:flowObserved ? 'OBSERVED_USD_M' : 'UNAVAILABLE',
-      tradesSource:realTrades ? 'OBSERVED_COUNT' : 'UNAVAILABLE'};
-  }
-
-  function compareSetupPhase({ evidence, strategy, routeApproved, reloadConfirmed, flowApproved, legacyApproved } = {}) {
-    const base = { mode:'SHADOW_ONLY', legacyApproved:legacyApproved===true };
-    const requiredTf = {E1:['5m'], E2:['15m'], E3:['5m','15m']}[strategy];
-    if (!requiredTf) return {...base,result:'WAIT',reason:'ESTRATEGIA_NAO_CLASSIFICADA'};
-    const p = evidence?.phases;
-    const missing = new Set(evidence?.missingTf || []);
-    const missingTf = requiredTf.filter(tf => missing.has(tf));
-    if (!p || evidence.status === 'UNAVAILABLE' || missingTf.length) {
-      return {...base,result:'INSUFFICIENT_DATA',reason:'SEM_DADOS_DE_FASE',missingTf:(!p || evidence.status==='UNAVAILABLE') ? requiredTf : missingTf};
-    }
-    if (!routeApproved || !flowApproved) return {...base,result:'WAIT',reason:'FALTA_GATILHO_OU_FLUXO'};
-    if (strategy==='E2') return {...base,result:p.F2&&reloadConfirmed?'PASS':'WAIT',reason:'E2_BASE_E_RETOMADA_FECHADA'};
-    const ignition = p.F3 || p.F4;
-    const baseReady = strategy==='E1' || (p.F2 && evidence.priorImpulse);
-    if (baseReady && !ignition && (evidence.tradesSource==='UNAVAILABLE' || evidence.takerSource==='UNAVAILABLE')) {
-      return {...base,result:'INSUFFICIENT_DATA',reason:'SEM_ORIGEM_DO_FLUXO',
-        missingSources:[...(evidence.tradesSource==='UNAVAILABLE'?['TRADES']:[]),...(evidence.takerSource==='UNAVAILABLE'?['TAKER']:[])]};
-    }
-    return {...base,result:baseReady&&ignition?'PASS':'WAIT',reason:strategy==='E1'?'E1_IGNICAO_OU_ROMPIMENTO_FECHADO':'E3_PRIMEIRA_PERNA_BASE_E_RETOMADA'};
-  }
-
   function getLiveEassetsMap() {
     if (!root) return {};
     try {
@@ -920,9 +784,9 @@
           '<div><div class="font-bold text-[#d4d4d8] mb-1">F1 · Recuperação estrutural (4h/1h)</div><div class="flex flex-wrap gap-1">' + renderChecklistPillsHtml(ev.checklists.F1) + '</div></div>' +
           '<div><div class="font-bold text-[#d4d4d8] mb-1">F2 · Acumulação de força (15m)</div><div class="flex flex-wrap gap-1">' + renderChecklistPillsHtml(ev.checklists.F2) + '</div></div>' +
           '<div><div class="font-bold text-[#d4d4d8] mb-1">F3 · Ignição antecipada (5m)</div><div class="flex flex-wrap gap-1">' + renderChecklistPillsHtml(ev.checklists.F3) + '</div></div>' +
-          '<div><div class="font-bold text-[#d4d4d8] mb-1">F4 · Rompimento indicativo</div><div class="flex flex-wrap gap-1">' + renderChecklistPillsHtml(ev.checklists.F4) + '</div></div>' +
+          '<div><div class="font-bold text-[#d4d4d8] mb-1">F4 · Rompimento confirmado</div><div class="flex flex-wrap gap-1">' + renderChecklistPillsHtml(ev.checklists.F4) + '</div></div>' +
           '<div class="eq-f1f6-mono bg-[#050506] border border-[#232329] rounded-xl p-2 space-y-1 text-[10px]">' +
-            '<div class="flex justify-between"><span class="text-[#8a8a95]">F5 / F6:</span><strong class="' + (ev.phases.F6 ? 'sem-great' : ev.phases.F5 ? 'sem-good' : 'text-[#8a8a95]') + '">' + (ev.phases.F5 ? 'F5 ativa' : 'F5 pendente') + ' · ' + (ev.phases.F6 ? 'F6 avanço · não confirma 0x0' : 'F6 aguardando') + '</strong></div>' +
+            '<div class="flex justify-between"><span class="text-[#8a8a95]">F5 / F6:</span><strong class="' + (ev.phases.F6 ? 'sem-great' : ev.phases.F5 ? 'sem-good' : 'text-[#8a8a95]') + '">' + (ev.phases.F5 ? 'F5 ativa' : 'F5 pendente') + ' · ' + (ev.phases.F6 ? 'F6 sem risco (0x0)' : 'F6 aguardando') + '</strong></div>' +
             '<div class="flex justify-between"><span class="text-[#8a8a95]">Trades vs Mediana 20:</span><strong class="' + (m.tradesMedianRatio > 1 ? 'sem-great' : 'text-white') + '">' + escHtml(medTxt) + '</strong></div>' +
             '<div class="flex justify-between"><span class="text-[#8a8a95]">Taker Comprador:</span><strong class="' + ((m.takerBuyRatio || 0) >= 1.15 ? 'sem-great' : 'text-white') + '">' + escHtml(takerTxt) + '</strong></div>' +
             '<div class="flex justify-between"><span class="text-[#8a8a95]">RSI 5m (Calc / eAs):</span><strong class="text-white">' + escHtml(rsiTxt) + '</strong></div>' +
@@ -1206,7 +1070,6 @@
     calcMedian: calcMedian,
     analyzeTfCandles: analyzeTfCandles,
     evaluateCoinPhases: evaluateCoinPhases,
-    normalizePhase, evidenceBarFromBinance, evidenceTradesFromBinance, evaluateClosedPhaseEvidence, compareSetupPhase,
     fetchCandlesSafe: fetchCandlesSafe,
     fetchAndEvaluateSymbol: fetchAndEvaluateSymbol,
     refreshChartPhases: refreshChartPhases,

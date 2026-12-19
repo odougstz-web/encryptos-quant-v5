@@ -3,11 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <script src="./js/ui/mobile-shell-redirect.js?v=1.0.0"></script>
   <meta name="eassets-terminal" content="active" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#070b10" />
+  <meta name="theme-color" content="#050506" />
   <title>ENCRYPTOS Chart Pro — Institutional Quant Terminal</title>
   <meta name="description" content="Terminal quantitativo ENCRYPTOS para análise de mercado, fluxo, liquidez, IA e dados em tempo real." />
   <meta name="color-scheme" content="dark" />
@@ -30,23 +29,20 @@
   <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
   <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
   <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
-  <script src="./js/strategy/phases-f1-f6.js?v=1.1.0"></script>
+  <script src="./js/strategy/phases-f1-f6.js?v=1.0.0"></script>
   <script src="./js/market/trendlines-ltb.js?v=1.0.2"></script>
   <script src="./js/ml/ml-brain-bridge.js?v=5.0.1"></script>
-  <script src="./js/ml/supabase-wyckoff-trainer.js?v=5.0.2"></script>
+  <script src="./js/ml/supabase-wyckoff-trainer.js?v=5.0.1"></script>
   <script src="./js/ui/chart-ai-chat.js?v=1.1"></script>
   <script src="./js/ui/chart-liquidity-bubbles.js?v=1.0.0"></script>
   <script src="./js/core/cloud-sync.js?v=2.9.1"></script>
-  <script src="./js/strategy/paper-execution.js?v=1"></script>
-  <script src="./js/strategy/unified-paper-engine.js?v=1.0.0"></script>
-  <script src="./js/core/paper-account-ledger.js?v=5.5.3"></script>
-  <script src="./js/core/paperbot-telegram-live.js?v=5.5.0-entry"></script>
+  <script src="./js/core/paperbot-telegram-live.js?v=1.0.0"></script>
   <script src="./js/ml/neural-pattern-vault.js?v=2.1"></script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     window.__EASSETS_TERMINAL__ = true;
-    if (window.tailwind) tailwind.config = {
+    tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
@@ -62,9 +58,8 @@
     };
   </script>
   <link rel="stylesheet" href="./css/chart.css" />
-<link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
 </head>
-<body class="eq-terminal-body font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-terminal-950 text-[#f4f4f5] eq-premium">
+<body class="eq-terminal-body font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-terminal-950 text-[#f4f4f5]">
 
   <!-- TOAST DE NOTIFICAÇÕES -->
   <div id="toast-wrap" class="fixed top-12 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs"></div>
@@ -332,20 +327,13 @@
       </div>
 
       <div class="flex items-center justify-between px-2.5 py-2 border-b border-terminal-800 bg-terminal-950/60">
-        <div class="eq-sidebar-groups flex items-center gap-2 min-w-0 overflow-x-auto clean-scroll">
-          <div class="eq-sidebar-group flex items-center gap-1">
-            <span class="eq-sidebar-group-label">INTEL</span>
-            <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2.5 py-1 rounded-lg bg-terminal-850 text-white border border-terminal-700 font-bold">🚀 IA</button>
-            <button type="button" data-side-tab="chat" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">💬 Chat</button>
-            <button type="button" data-side-tab="ml" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">🧬 ML</button>
-          </div>
-          <span class="eq-sidebar-group-divider" aria-hidden="true"></span>
-          <div class="eq-sidebar-group flex items-center gap-1">
-            <span class="eq-sidebar-group-label">MERCADO</span>
-            <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Book</button>
-            <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Sinais</button>
-            <button type="button" data-side-tab="watchlist" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Lista</button>
-          </div>
+        <div class="flex items-center gap-1 font-mono text-[10.5px] font-semibold overflow-x-auto clean-scroll">
+          <button type="button" data-side-tab="ai" class="side-tab-btn shrink-0 px-2.5 py-1 rounded-lg bg-terminal-850 text-white border border-terminal-700 font-bold">🚀 IA</button>
+          <button type="button" data-side-tab="chat" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">💬 Chat</button>
+          <button type="button" data-side-tab="ml" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">🧬 ML</button>
+          <button type="button" data-side-tab="walls" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Book</button>
+          <button type="button" data-side-tab="signals" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Sinais</button>
+          <button type="button" data-side-tab="watchlist" class="side-tab-btn shrink-0 px-2 py-1 rounded-lg text-[#8a8a95] hover:text-white border border-transparent">Lista</button>
         </div>
         <div class="flex items-center gap-1 shrink-0 ml-1">
           <button id="btn-expand-sidebar-mobile" type="button" title="Alternar altura 64% / 90% no celular" class="lg:hidden w-7 h-6 rounded-md bg-terminal-850 border border-terminal-700 text-white text-[11px] font-bold">⤢</button>
@@ -384,11 +372,11 @@
   </nav>
 
   <!-- MOTOR PRINCIPAL COMPLETO E AUDITADO -->
-  <script src="./js/ui/chart-format.js?v=5.2.0"></script>
+  <script src="./js/ui/chart-format.js"></script>
   <script src="./js/core/chart-dependencies.js"></script>
   <script src="./js/strategy/chart-fallback-engine.js"></script>
   <script src="./js/market/chart-indicators.js"></script>
-  <script src="./js/ui/chart-setup.js?v=5.2.0"></script>
+  <script src="./js/ui/chart-setup.js"></script>
   <script src="./js/market/liquidity-book.js"></script>
   <script src="./js/ui/liquidity-view.js"></script>
   <script src="./js/ui/wyckoff-overlay.js"></script>
@@ -399,18 +387,14 @@
   <script src="./js/ml/chart-analysis-1.js"></script>
   <script src="./js/ml/chart-analysis-2.js?v=5.0.1"></script>
   <script src="./js/ml/chart-training.js"></script>
-  <script src="./js/strategy/shared-e123-decision.js?v=5.5.1-feed-ui"></script>
-  <script src="./js/core/engine-control-config.js?v=5.5.1-feed-ui"></script>
-  <script src="./js/ui/ml-view.js?v=5.2.2"></script>
+  <script src="./js/ui/ml-view.js"></script>
   <script src="./js/ui/chart-sidebar.js"></script>
-  <script src="./js/market/chart-live.js?v=5.4"></script>
+  <script src="./js/market/chart-live.js"></script>
   <script src="./js/ui/chart-events-1.js"></script>
-  <script src="./js/ui/chart-events-2.js?v=5.3"></script>
+  <script src="./js/ui/chart-events-2.js"></script>
   <script src="./js/ui/chart-app.js"></script>
   <script src="./js/ui/unified-header.js"></script>
   <script src="./js/ui/blackbox-copy-bridge.js?v=1.0.0"></script>
-  <script src="./js/strategy/liquidity-watch.js?v=1"></script>
-  <script src="./js/strategy/paper-entry-shadow.js?v=1"></script>
-  <script src="./js/ui/master-audit-hub.js?v=1.3.2"></script>
+  <script src="./js/ui/master-audit-hub.js?v=1.0.0"></script>
 </body>
 </html>

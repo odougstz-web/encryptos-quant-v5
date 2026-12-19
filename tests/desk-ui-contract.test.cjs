@@ -28,10 +28,10 @@ test('desk keeps unique DOM IDs and all literal $id references resolve', () => {
 });
 
 test('saving preferences does not overwrite operational bot flags', () => {
-  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
+  const saveFn = getBetween(html, 'async function saveCfg(extra){', 'async function sendCmd');
   const saveHandler = getBetween(html, "$id('btnSaveCfg').onclick", "$id('btnCloseAll').onclick");
 
-  assert.match(saveFn, /delete writeCfg\.operational/);
+  assert.match(saveFn, /explicitOperationalChange/);
   assert.match(saveFn, /delete writeCfg\.paused/);
   assert.match(saveFn, /delete writeCfg\.enabled/);
   assert.match(saveFn, /delete writeCfg\.botActive/);
@@ -71,8 +71,6 @@ test('existing market, strategy and ML modules remain loaded', () => {
     './js/strategy/adaptive-leverage-risk.js',
     './js/strategy/institutional-trap-engine.js',
     './js/strategy/backtest-engine.js',
-    './js/strategy/fractal-mtf-engine.js',
-    './js/core/engine-control-config.js',
     './js/strategy/phases-f1-f6.js',
     './js/strategy/btc-regime-bots.js',
     './js/ui/forca-btc-lenses.js',
@@ -81,66 +79,6 @@ test('existing market, strategy and ML modules remain loaded', () => {
   for (const dependency of dependencies) {
     assert.ok(html.includes('src="' + dependency), 'Missing dependency: ' + dependency);
   }
-});
-
-test('Desk exposes shared MTF layers and operational risk controls', () => {
-  const ids = ['cMtfEnabled', 'cTravelMode', 'cMacroFilter', 'cMacro1', 'cMacro2', 'cConfirmTf', 'cTf', 'cSurfTf', 'cSurfTf2', 'cExitTf', 'cUseLearnedTf', 'cLevMode', 'cStopMode', 'cStopFixed', 'cStopAtr', 'cRiskPct'];
-  for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing shared control: ' + id);
-
-  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
-  assert.match(saveFn, /rawControl\.risk\.leverageMode/);
-  assert.match(saveFn, /rawControl\.risk\.stopMode/);
-  assert.match(saveFn, /rawControl\.risk\.riskPerTradePct/);
-  assert.match(saveFn, /rawControl\.mtf\.macroPrimaryTf/);
-  assert.match(saveFn, /rawControl\.mtf\.macroSecondaryTf/);
-  assert.match(saveFn, /rawControl\.mtf\.confirmationTf/);
-  assert.match(saveFn, /rawControl\.mtf\.useLearnedTimeframe/);
-  assert.match(saveFn, /nextCfg\.engineControl=unified/);
-  assert.match(html, /EncryptosEngineControl\.applyRemote\(confirmed\)/);
-});
-
-test('shared controls are consumed by Paper Bot, Super Panel and Cloud Worker', () => {
-  const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
-  const panel = fs.readFileSync(path.join(__dirname, '..', 'js/ui/super-ensemble-panel.js'), 'utf8');
-  const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
-
-  assert.match(paper, /refreshOperationalConfig/);
-  assert.match(paper, /engineControlSnapshot/);
-  assert.match(paper, /stopModeApplied/);
-  assert.match(panel, /controlApi\?\.resolvePaperEntryTimeframes\?\.\(/);
-  assert.match(panel, /macroPrimary/);
-  assert.match(panel, /riskCfg\.riskPerTradePct/);
-  assert.match(worker, /EngineControlConfig\.resolvePaperEntryTimeframes/);
-  assert.match(worker, /summarizeMacroTrend/);
-  assert.match(worker, /macroVeto/);
-});
-
-test('Paper unlimited mode is explicit and finite Desk / Paper / Cloud caps remain active by default', () => {
-  const paper = fs.readFileSync(path.join(__dirname, '..', 'js/core/paperbot-telegram-live.js'), 'utf8');
-  const risk = fs.readFileSync(path.join(__dirname, '..', 'js/strategy/risk-guard.js'), 'utf8');
-  const worker = fs.readFileSync(path.join(__dirname, '..', 'cloud-worker/telegram-top3-notifier.js'), 'utf8');
-
-  assert.match(html, /maxOpenPositions:6/);
-  assert.match(html, /id="cUnlimitedPaperEntries"/);
-  assert.match(html, /allowUnlimitedPaperEntries:\$id\('cUnlimitedPaperEntries'\)\.checked/);
-  assert.match(html, /maxOpenPositions:\$id\('cUnlimitedPaperEntries'\)\.checked\?0:Math\.max\(1/);
-  assert.doesNotMatch(html, /var c=S\.cfg; c\.maxOpenPositions=0/);
-  assert.match(paper, /cfg\.allowUnlimitedPaperEntries === true \? 0/);
-  assert.match(paper, /maxOpen > 0 && sharedOpenCount >= maxOpen/);
-  assert.match(paper, /maxTrades > 0 && tradesToday >= maxTrades/);
-  assert.match(paper, /runtime\.openPositions\.some\(\(p\) => p\.symbol === sym\)/);
-  assert.match(risk, /maxTradesPerDay > 0 && account\.tradesToday >= account\.maxTradesPerDay/);
-  assert.match(worker, /allowUnlimitedPaperEntries/);
-  assert.match(worker, /maxOpenPositions: cfg\.allowUnlimitedPaperEntries \? 0 : cfg\.maxOpenPositions/);
-  assert.match(worker, /maxOpenLong: cfg\.allowUnlimitedPaperEntries \? 0 : cfg\.maxOpenLong/);
-  assert.match(worker, /maxOpenShort: cfg\.allowUnlimitedPaperEntries \? 0 : cfg\.maxOpenShort/);
-  assert.match(worker, /maxTradesPerDay:/);
-  assert.match(worker, /UnifiedPaperEngine\.reserveOpen\(getPaperLedger\(\),/);
-  assert.match(worker, /paperMigrationsReady/);
-  assert.doesNotMatch(worker, /fbReq\('paperbot_local_open_state', 'GET'\)/);
-  assert.doesNotMatch(worker, /estado_paper_local_nao_sincronizado/);
-  assert.doesNotMatch(paper, /PAPER_TEST_UNLIMITED_ENTRIES/);
-  assert.doesNotMatch(worker, /PAPER_TEST_UNLIMITED_ENTRIES/);
 });
 
 test('configuration centre exposes all eight requested categories', () => {
@@ -152,7 +90,7 @@ test('configuration centre exposes all eight requested categories', () => {
 });
 
 test('modeled equity and virtual tracking are not presented as broker balance or execution', () => {
-  assert.match(html, /SALDO PAPER/);
+  assert.match(html, /EQUITY MODELO/);
   assert.match(html, /não é saldo da corretora/);
   assert.match(html, /não envia ordens de fechamento à corretora/i);
   assert.match(html, /Remove somente o acompanhamento virtual/);
@@ -166,7 +104,7 @@ test('DEMO mode blocks remote commands and labels synthetic output', () => {
 });
 
 test('saved Firebase secret is not echoed into the password field', () => {
-  const renderFn = getBetween(html, 'function renderCfg(){', 'async function saveCfg(){');
+  const renderFn = getBetween(html, 'function renderCfg(){', 'async function saveCfg(extra){');
   assert.match(renderFn, /cFbSec'\)\.value=''/);
   assert.match(html, /Deixe em branco para manter o valor atual/);
 });
@@ -174,8 +112,7 @@ test('saved Firebase secret is not echoed into the password field', () => {
 test('manual Bot toggles read the latest remote state before changing it', () => {
   const toggleFn = getBetween(html, 'async function toggleBotFromRemoteState(){', "$id('btnBotTgToggle').onclick");
   assert.match(toggleFn, /fbGetStatus\('telegram_cloud_config'\)/);
-  assert.match(toggleFn, /cloudClient\.setPaused\(nextPaused\)/);
-  assert.doesNotMatch(toggleFn, /saveCfg\(/);
+  assert.match(toggleFn, /currentPaused/);
   assert.match(toggleFn, /if\(S\.demo\)/);
 });
 
@@ -204,47 +141,4 @@ test('inline JavaScript parses without syntax errors', () => {
     index = closing + '</script>'.length;
   }
   assert.ok(checked > 0, 'No inline JavaScript was syntax-checked');
-});
-
-
-test('Desk exposes and saves Cloud Worker settings through the shared Firebase contract', () => {
-  const ids = ['cEngineCandles','cEngineCandidates','cMinStop','cMinCorridor','cBeAtr','cMaxHold','cRiskBudget','cCapitalUsd','cEnableReversals','cUseLiquidity','cEnableMl','cOnlyAlpha','cAutoTighten'];
-  for (const id of ids) assert.match(html, new RegExp('id="' + id + '"'), 'Missing Cloud Worker control: ' + id);
-  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
-  assert.match(saveFn, /rawControl\.worker\.engineCandlesLimit/);
-  assert.match(saveFn, /rawControl\.worker\.engineMaxCandidates/);
-  assert.match(saveFn, /rawControl\.worker\.enableReversals/);
-  assert.match(saveFn, /rawControl\.worker\.useLiquidityFilter/);
-  assert.match(saveFn, /rawControl\.worker\.onlyBinanceAlpha/);
-  assert.match(saveFn, /fbPatchChecked\('telegram_cloud_config',writeCfg\)/);
-});
-
-test('the main terminal no longer loads the independent Auto Scanner Loop', () => {
-  assert.doesNotMatch(html, /auto-scanner-loop\.js/);
-  assert.doesNotMatch(html, /RADAR AUTOMÁTICO EM LOOP/);
-});
-
-
-test('Desk publishes a revision marker and displays per-consumer receipts without changing strategy gates', () => {
-  assert.match(html, /id="configSyncPanel"/);
-  for (const consumer of ['desk','telegramCloud','paperBot','autoLoop','collector']) {
-    assert.match(html, new RegExp('data-config-sync="' + consumer + '"'));
-  }
-  const saveFn = getBetween(html, 'async function saveCfg(){', 'async function sendCmd');
-  assert.match(saveFn, /configRevisionAt/);
-  assert.match(saveFn, /configRevisionSource='desk'/);
-  assert.match(saveFn, /confirmed\.configRevision/);
-  assert.match(html, /engine_config_sync_status/);
-  assert.match(html, /function renderConfigSyncStatus\(\)/);
-  assert.match(html, /não consome telegram_cloud_config/);
-});
-
-
-test('Desk exposes and persists shared directional caps', () => {
-  assert.match(html, /id="cMaxLong"/);
-  assert.match(html, /id="cMaxShort"/);
-  assert.match(html, /maxOpenLong:\$id\('cUnlimitedPaperEntries'\)\.checked\?0:Math\.max/);
-  assert.match(html, /maxOpenShort:\$id\('cUnlimitedPaperEntries'\)\.checked\?0:Math\.max/);
-  assert.match(html, /rawControl\.risk\.maxOpenLong=/);
-  assert.match(html, /rawControl\.risk\.maxOpenShort=/);
 });

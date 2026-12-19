@@ -80,7 +80,6 @@ function initChart() {
       });
 
       __eqDeps.STATE.candleSeries = __eqDeps.STATE.chart.addCandlestickSeries({
-        priceFormat: { type: "custom", minMove: 1e-12, formatter: __eqDeps.fmtPrice },
         upColor: '#22c55e',
         downColor: '#ff1e42',
         borderVisible: false,
@@ -137,8 +136,6 @@ function initChart() {
 
       __eqDeps.STATE.chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
         (0, __eqDeps.scheduleHeatmapDraw)();
-        (0, __eqDeps.scheduleFlowDraw)();
-        window.dispatchEvent(new CustomEvent('eq:main-chart-range-changed', { detail: { range: range || null } }));
         if (__eqDeps.STATE.isSyncingRange || !range || !__eqDeps.STATE.subCharts.size) return;
         if (__eqDeps.PERF.rangeRaf) cancelAnimationFrame(__eqDeps.PERF.rangeRaf);
         __eqDeps.PERF.rangeRaf = requestAnimationFrame(() => {

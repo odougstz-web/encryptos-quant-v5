@@ -2,12 +2,11 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <script src="./js/ui/mobile-shell-redirect.js?v=1.0.0"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="eassets-terminal" content="active" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#070b10" />
+  <meta name="theme-color" content="#050506" />
   <title>Encryptos Scanner &amp; Batch Backtest — HUD Carbono, 10x &amp; Surf</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -26,13 +25,13 @@
   <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
   <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
   <script src="./js/ml/ml-brain-bridge.js?v=5.0.1"></script>
-  <script src="./js/ml/supabase-wyckoff-trainer.js?v=5.0.2"></script>
+  <script src="./js/ml/supabase-wyckoff-trainer.js?v=5.0.1"></script>
   <script src="./js/core/cloud-sync.js?v=2.9.1"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     window.__EASSETS_TERMINAL__ = true;
-    if (window.tailwind) tailwind.config = {
+    tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
@@ -48,12 +47,10 @@
     };
   </script>
 
-<link rel="stylesheet" href="./css/theme-carbon.css" />
-  <link rel="stylesheet" href="./css/layout-mobile-pc.css" />
-<link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
+  <link rel="stylesheet" href="./css/backtest.css" />
 </head>
 
-<body class="bg-terminal-950 text-[#f4f4f5] font-sans antialiased min-h-[100dvh] pb-24 lg:pb-12 overflow-x-hidden selection:bg-[#00ff88]/20 selection:text-[#00ff88] eq-premium">
+<body class="bg-terminal-950 text-[#f4f4f5] font-sans antialiased min-h-[100dvh] pb-24 lg:pb-12 overflow-x-hidden selection:bg-[#00ff88]/20 selection:text-[#00ff88]">
 
   <!-- TOASTS -->
   <div id="toast-wrap" class="fixed top-16 right-3 left-3 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"></div>
@@ -92,6 +89,7 @@
         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
           <button id="btn-modal-refine-dna" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-white font-bold">🧬 DNA</button>
           <button id="btn-modal-pin-strat" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#d4d4d8] font-bold">🌐 Mestre</button>
+          <button id="btn-modal-send-order" type="button" class="px-2.5 py-1.5 rounded-xl bg-[#00ff88] text-[#050506] font-extrabold">🚀 Ordem</button>
         </div>
       </div>
       <div id="modal-dna-box" class="hidden bg-terminal-950 border border-terminal-700 rounded-xl p-3 text-[11px] space-y-2"></div>
@@ -241,7 +239,14 @@
             </select>
           </div>
 
-          
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velas</label>
+            <select id="sel-limit" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
+              <option value="300">300</option>
+              <option value="500" selected>500</option>
+              <option value="1000">1000</option>
+            </select>
+          </div>
 
           <div>
             <label class="block text-[9.5px] text-[#8a8a95] mb-1">Direção</label>
@@ -271,7 +276,18 @@
             </select>
           </div>
 
-          
+          <div>
+            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Surf / Saída</label>
+            <select id="sel-surf-lock" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#d4d4d8] font-bold outline-none">
+              <option value="AUTO" selected>🤖 Auto</option>
+              <option value="SURF_LIQ_WYCKOFF_STEP">🪜 Escada 50%</option>
+              <option value="SURF_MEGA_RUNNER">🏄 Runner Livre</option>
+              <option value="SURF_CHANDELIER_CLIMAX">💎 Chandelier</option>
+              <option value="SURF_HL_STRUCT">🌊 Pivôs HL</option>
+              <option value="SURF_EMA21_WAVE">🚀 EMA21</option>
+              <option value="LIQ_POOLS_SPLIT">🧲 Pools Liq</option>
+            </select>
+          </div>
 
           <!-- ALAVANCAGEM -->
           <div>
@@ -322,44 +338,18 @@
               class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none tabular-nums" />
           </div>
 
-          
-
-          <div id="active-risk-summary" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[10px] text-[#a1a1aa] truncate">
-            10x · Stop 100% (-10% preço) · BE +5%
-          </div>
-        </div>
-        <details class="eq-disclosure">
-          <summary>Configuração avançada · histórico, saída e velocidade</summary>
-          <div class="eq-disclosure-content grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px]">
-<div>
-            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velas</label>
-            <select id="sel-limit" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
-              <option value="300">300</option>
-              <option value="500" selected>500</option>
-              <option value="1000">1000</option>
-            </select>
-          </div>
-<div>
-            <label class="block text-[9.5px] text-[#8a8a95] mb-1">Surf / Saída</label>
-            <select id="sel-surf-lock" class="w-full px-2 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-[#d4d4d8] font-bold outline-none">
-              <option value="AUTO" selected>🤖 Auto</option>
-              <option value="SURF_LIQ_WYCKOFF_STEP">🪜 Escada 50%</option>
-              <option value="SURF_MEGA_RUNNER">🏄 Runner Livre</option>
-              <option value="SURF_CHANDELIER_CLIMAX">💎 Chandelier</option>
-              <option value="SURF_HL_STRUCT">🌊 Pivôs HL</option>
-              <option value="SURF_EMA21_WAVE">🚀 EMA21</option>
-              <option value="LIQ_POOLS_SPLIT">🧲 Pools Liq</option>
-            </select>
-          </div>
-<div>
+          <div>
             <label class="block text-[9.5px] text-[#8a8a95] mb-1">Velocidade</label>
             <select id="sel-concurrency" class="w-full px-2.5 py-1.5 rounded-xl bg-terminal-950 border border-terminal-800 text-white font-bold outline-none">
               <option value="3" selected>3x Turbo ⚡</option>
               <option value="1">1x Sequencial</option>
             </select>
           </div>
+
+          <div id="active-risk-summary" class="bg-terminal-950 border border-terminal-800 rounded-xl px-2.5 py-1.5 text-[10px] text-[#a1a1aa] truncate">
+            10x · Stop 100% (-10% preço) · BE +5%
           </div>
-        </details>
+        </div>
       </div>
 
       <!-- Barra Estratégia Mestre -->
@@ -399,7 +389,6 @@
           <div id="batch-progress-bar" class="h-full bg-[#00ff88] transition-all duration-150" style="width: 0%"></div>
         </div>
       </div>
-      <div id="batch-error-summary" class="hidden rounded-xl border border-[#f97316]/45 bg-[#f97316]/10 px-3 py-2 text-[10.5px] leading-relaxed text-[#fdba74] font-mono" role="status" aria-live="polite"></div>
     </section>
 
     <!-- 3. KPIs CONSOLIDADOS (ESCALA SEMÂNTICA 5 NÍVEIS) -->
@@ -526,17 +515,16 @@
   <script src="./js/core/backtest-data.js?v=5.0.1"></script>
   <script src="./js/ui/backtest-scanner.js?v=5.0.1"></script>
   <script src="./js/market/backtest-market.js?v=5.0.1"></script>
-  <script src="./js/strategy/backtest-runner.js?v=5.0.2"></script>
+  <script src="./js/strategy/backtest-runner.js?v=5.0.1"></script>
   <script src="./js/ui/backtest-results-1.js?v=5.0.1"></script>
   <script src="./js/ui/backtest-results-2.js?v=5.0.1"></script>
-  <script src="./js/ui/backtest-audit.js?v=5.0.2"></script>
+  <script src="./js/ui/backtest-audit.js?v=5.0.1"></script>
   <script src="./js/core/backtest-cloud.js?v=5.0.1"></script>
   <script src="./js/ui/backtest-events.js?v=5.0.1"></script>
   <script src="./js/ui/backtest-app.js?v=5.0.1"></script>
-  <script src="./js/strategy/backtest-reality-validator.js?v=1.0.0"></script>
+  <script src="./js/ui/backtest-telegram-paper.js?v=2.2.0"></script>
   <script src="./js/ui/unified-header.js"></script>
   <script src="./js/ui/blackbox-copy-bridge.js?v=1.0.0"></script>
-  <script src="./js/strategy/liquidity-watch.js?v=1"></script>
-  <script src="./js/ui/master-audit-hub.js?v=1.2.0"></script>
+  <script src="./js/ui/master-audit-hub.js?v=1.0.0"></script>
 </body>
 </html>

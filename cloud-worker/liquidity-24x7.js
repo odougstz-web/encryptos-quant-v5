@@ -66,8 +66,7 @@ const liqEventsMemory = new Map();
 const CONTRACT_SPECS_CACHE = {
   ts: 0,
   loading: false,
-  maxLevBySym: new Map(),
-  maxLevSourceBySym: new Map()
+  maxLevBySym: new Map()
 };
 
 /* =========================================================================
@@ -168,7 +167,6 @@ async function refreshGlobalContractSpecsIfNeeded() {
         const maxLev = num(row?.maxLever, 0);
         if (sym && maxLev >= 2) {
           CONTRACT_SPECS_CACHE.maxLevBySym.set(sym, maxLev);
-          CONTRACT_SPECS_CACHE.maxLevSourceBySym.set(sym, 'BITGET_CONTRACT_METADATA');
         }
       }
     }
@@ -181,7 +179,6 @@ async function refreshGlobalContractSpecsIfNeeded() {
         const norm = name.startsWith('K') && name.length > 3 ? `1000${name.slice(1)}USDT` : `${name}USDT`;
         if (!CONTRACT_SPECS_CACHE.maxLevBySym.has(norm)) {
           CONTRACT_SPECS_CACHE.maxLevBySym.set(norm, maxLev);
-          CONTRACT_SPECS_CACHE.maxLevSourceBySym.set(norm, 'HYPERLIQUID_UNIVERSE_METADATA');
         }
       }
     }
@@ -196,15 +193,10 @@ async function refreshGlobalContractSpecsIfNeeded() {
 async function fetchExchangeMaxLeverageAndMmr(symbol, oiUsd = 0) {
   await refreshGlobalContractSpecsIfNeeded();
   const meta = parseSymbolMeta(symbol);
-  const directKey = CONTRACT_SPECS_CACHE.maxLevBySym.has(meta.symbol)
-    ? meta.symbol
-    : `${meta.rawBase}USDT`;
-  const direct = CONTRACT_SPECS_CACHE.maxLevBySym.get(directKey) || 0;
+  const direct = CONTRACT_SPECS_CACHE.maxLevBySym.get(meta.symbol) ||
+    CONTRACT_SPECS_CACHE.maxLevBySym.get(`${meta.rawBase}USDT`) || 0;
 
   let maxLeverage = direct;
-  const contractLeverageSource = direct > 0
-    ? (CONTRACT_SPECS_CACHE.maxLevSourceBySym.get(directKey) || 'EXCHANGE_INSTRUMENT_METADATA')
-    : 'HEURISTIC_FALLBACK';
   if (maxLeverage <= 0) {
     if (MAJOR_HIGH_LEV_BASES.has(meta.rawBase)) maxLeverage = 100;
     else if (MID_HIGH_LEV_BASES.has(meta.rawBase)) maxLeverage = 50;
@@ -215,10 +207,7 @@ async function fetchExchangeMaxLeverageAndMmr(symbol, oiUsd = 0) {
   const mmrFrac = maxLeverage >= 100 ? 0.004 : (maxLeverage >= 50 ? 0.0065 : (maxLeverage >= 25 ? 0.010 : 0.015));
   return {
     maxLeverage: clamp(Math.round(maxLeverage), 5, 125),
-    mmrFrac,
-    contractLeverageSource,
-    contractLeverageScope: 'CROSS_EXCHANGE_REFERENCE',
-    mmrSource: 'LEVERAGE_TIER_ESTIMATE'
+    mmrFrac
   };
 }
 
@@ -833,12 +822,6 @@ async function buildSyntheticLiquidationPools(symbol, refPrice, opts = {}) {
   };
 
   const result = {
-    model: 'OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1',
-    isEstimated: true,
-    mmrFrac: spec.mmrFrac,
-    contractLeverageSource: spec.contractLeverageSource || 'HEURISTIC_FALLBACK',
-    contractLeverageScope: spec.contractLeverageScope || 'CROSS_EXCHANGE_REFERENCE',
-    mmrSource: spec.mmrSource || 'LEVERAGE_TIER_ESTIMATE',
     maxContractLeverage: spec.maxLeverage,
     shortPoolsAbove: shortPoolsAbove.map(stripGravity),
     longPoolsBelow: longPoolsBelow.map(stripGravity),
@@ -886,7 +869,7 @@ async function fetchExecutedLiquidationsMultiEx(meta, refPrice, derivCtx = {}) {
     const k = `OKX_${ts}_${liqType}_${Math.round(bkPx * 1000)}`;
     if (!seenKeys.has(k)) {
       seenKeys.add(k);
-      events.push({ k, ts, px: roundPx(bkPx), usd: estUsd, side: liqType, src: 'OKX', priceType: 'BANKRUPTCY_PRICE' });
+      events.push({ k, ts, px: roundPx(bkPx), usd: estUsd, side: liqType, src: 'OKX' });
     }
   }
 
@@ -913,8 +896,7 @@ async function fetchExecutedLiquidationsMultiEx(meta, refPrice, derivCtx = {}) {
             px: roundPx(refPrice),
             usd: Math.round(oiDropUsd),
             side: liqType,
-            src: 'OI_FLUSH',
-            priceType: 'OBSERVATION_PRICE_ESTIMATE'
+            src: 'OI_FLUSH'
           });
         }
       }

@@ -143,11 +143,6 @@
       journal: []
     };
 
-    // Read-only bridge used by the Paper ledger's one-time migration and
-    // recovery path. The state remains owned by this app; the ledger is the
-    // only cross-executor financial authority after bootstrap.
-    window.__EQ_TERMINAL_STATE__ = state;
-
     let autoLoopCtrl = null;
     let pasteDebounceTimer = null;
     let fallbackCloudTimer = null;

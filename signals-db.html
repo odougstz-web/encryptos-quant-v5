@@ -2,20 +2,17 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <script src="./js/ui/mobile-shell-redirect.js?v=1.0.0"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#070b10" />
-  <script src="./js/core/paper-account-ledger.js?v=5.5"></script>
-  <script src="./js/core/paper-journal-view.js?v=2"></script>
+  <meta name="theme-color" content="#050506" />
   <title>Encryptos Quant v5 — Banco de Sinais, Curadoria Anti-Ruído &amp; Treino 16D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    if (window.tailwind) tailwind.config = {
+    tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
@@ -26,15 +23,30 @@
     };
   </script>
   <style>
+    :root {
+      --sem-great: #00ff88; --sem-good: #22c55e; --sem-neutral: #9ca3af; --sem-warn: #f97316; --sem-bad: #ff1e42;
+    }
+    html, body { background: #050506; color: #f4f4f5; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .sem-great { color: var(--sem-great); text-shadow: 0 0 10px rgba(0,255,136,.22); }
+    .sem-good { color: var(--sem-good); }
+    .sem-neutral { color: var(--sem-neutral); }
+    .sem-warn { color: var(--sem-warn); }
+    .sem-bad { color: var(--sem-bad); text-shadow: 0 0 10px rgba(255,30,66,.22); }
+    .badge-great { background: rgba(0,255,136,.13); color: #00ff88; border: 1px solid rgba(0,255,136,.44); }
+    .badge-good { background: rgba(34,197,94,.13); color: #22c55e; border: 1px solid rgba(34,197,94,.36); }
+    .badge-neutral { background: rgba(156,163,175,.10); color: #a1a1aa; border: 1px solid #2a2a32; }
+    .badge-warn { background: rgba(249,115,22,.14); color: #f97316; border: 1px solid rgba(249,115,22,.44); }
+    .badge-bad { background: rgba(255,30,66,.15); color: #ff1e42; border: 1px solid rgba(255,30,66,.45); }
+    .clean-scroll::-webkit-scrollbar { height: 5px; width: 5px; }
+    .clean-scroll::-webkit-scrollbar-track { background: transparent; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #2d2d35; border-radius: 99px; }
     .masked-secret { -webkit-text-security: disc; text-security: disc; }
-    input[type="checkbox"].curate-chk { accent-color: var(--sem-great); width: 17px; height: 17px; cursor: pointer; }
+    input[type="checkbox"].curate-chk { accent-color: #00ff88; width: 17px; height: 17px; cursor: pointer; }
     @media (max-width: 1023px) { input, select, textarea { font-size: 16px !important; } }
   </style>
-<link rel="stylesheet" href="./css/theme-carbon.css" />
-  <link rel="stylesheet" href="./css/layout-mobile-pc.css" />
-<link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
 </head>
-<body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10 eq-premium">
+<body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10">
 
   <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs sm:max-w-sm"></div>
 
@@ -120,18 +132,6 @@
   </header>
 
   <main class="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 space-y-4">
-    <section id="telegram-signal-diagnostics" class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <strong class="text-xs sm:text-sm text-white">🧭 Auditoria de Decisões do Telegram</strong>
-          <p class="text-[10px] text-[#8a8a95] mt-0.5">Mede o worker Cloud Telegram: candidatos, vetos, entradas, envio confirmado e resultados E1/E2/E3. É separado do Radar Auto-Loop local.</p>
-        </div>
-        <span id="telegram-diagnostics-updated" class="text-[10px] text-[#8a8a95]">Aguardando dados</span>
-      </div>
-      <div id="telegram-diagnostics-content" class="space-y-3">
-        <div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3 text-[11px] text-[#a1a1aa]">A auditoria começa a acumular a partir da versão instrumentada do worker. Os registros antigos não são reconstruídos nem tratados como mensagens Telegram confirmadas.</div>
-      </div>
-    </section>
     <!-- 1. CENTRAL DE POLÍTICA DE ARMAZENAMENTO, FAXINA 1-CLIQUE & RETREINO 16D -->
     <section class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
@@ -148,10 +148,7 @@
         </div>
       </div>
 
-      <details class="eq-disclosure">
-        <summary>Política avançada · critérios de limpeza e proteção</summary>
-        <div class="eq-disclosure-content">
-
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-terminal-800 font-mono text-[11px]">
         <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
           <div><span class="text-[10px] text-[#8a8a95] block">Regra de Armazenamento</span><strong id="lbl-policy-desc" class="text-white text-[11px]">Auto Estrito (Zero Scratch)</strong></div>
           <select id="sel-storage-policy" class="rounded-lg bg-terminal-900 border border-terminal-700 px-2 py-1.5 text-[11px] text-white font-bold outline-none">
@@ -172,8 +169,7 @@
           <div><span class="text-[10px] text-[#8a8a95] block">Trava Anti-Ressurreição</span><strong class="text-white text-[11px]"><span id="lbl-tombstone-count">0</span> IDs banidos do Trainer</strong></div>
           <button id="btn-reset-tombstones" type="button" class="px-2.5 py-1.5 rounded-lg bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[10px] text-[#a1a1aa] hover:text-white font-bold">Zerar Lista</button>
         </div>
-        </div>
-      </details>
+      </div>
       <div id="clean-train-banner" class="hidden bg-terminal-950 border border-[#00ff88]/40 rounded-xl p-2.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"></div>
     </section>
 
@@ -188,8 +184,6 @@
           <button type="button" data-view-tab="PATTERNS" class="view-tab-btn px-3 py-1.5 rounded-xl bg-terminal-850 text-[#a1a1aa] border border-terminal-800 font-bold">📊 Acerto por Padrão / Setup</button>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
-          <label>Exibir <select id="signal-limit" class="bg-terminal-900"><option>50</option><option>100</option><option selected>190</option><option>500</option><option value="0">Todos</option></select></label>
-          <span id="signal-count" aria-live="polite"></span>
           <button id="btn-sel-all-visible" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#e4e4e7] font-bold">☑️ Marcar Visíveis</button>
           <button id="btn-sel-only-noise" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-700 text-[#f97316] font-bold">⚠️ Marcar Só Ruídos</button>
           <button id="btn-export-clean-csv" type="button" class="px-2.5 py-1.5 rounded-xl bg-terminal-850 hover:bg-terminal-800 border border-terminal-800 text-[#d4d4d8] font-bold">⬇️ .CSV Limpo</button>
@@ -197,7 +191,7 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 font-mono text-xs">
         <input id="flt-search" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar moeda ou setup (ex: EDEN, E1)..." class="rounded-xl bg-terminal-950 border border-terminal-800 focus:border-terminal-700 px-3 py-2 text-white outline-none" />
         <select id="flt-curation" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Status: Todos os Sinais</option>
@@ -206,17 +200,12 @@
           <option value="PENDING">⏳ Pendentes de Escolha</option>
           <option value="NOISE_ONLY">⚠️ Só Ruídos / Scratches / Duplicados</option>
         </select>
-      </div>
-      <details class="eq-disclosure">
-        <summary>Filtros avançados · fonte, resultado e vetor ML</summary>
-        <div class="eq-disclosure-content grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-xs">
         <select id="flt-source" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Fonte: Todas (Nuvem + Local)</option>
           <option value="TG_BOT">🤖 Bot Telegram 24/7</option>
           <option value="TOP3_ML">🏆 Top 3 Tracker ML</option>
           <option value="NEURAL_16D">🧬 Cofre Neural / Dataset 16D</option>
-          <option value="PAPER_LEDGER">Ledger Paper confirmado</option>
-          <option value="PAPER_LOCAL">💼 Histórico Paper local</option>
+          <option value="PAPER_LOCAL">💼 Paper Bot Local</option>
         </select>
         <select id="flt-outcome" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Desfecho: Todos</option>
@@ -231,8 +220,7 @@
           <option value="HAS_VEC16">🧬 Com vec16 Canônico (Pronto p/ IA)</option>
           <option value="NO_VEC16">⚠️ Sem vec16 (Incompleto)</option>
         </select>
-        </div>
-      </details>
+      </div>
     </section>
 
     <!-- BARRA FLUTUANTE DE AÇÃO EM LOTE -->
@@ -328,18 +316,7 @@
       const fmtP = (p) => { const n = Number(p); if (!Number.isFinite(n) || n <= 0) return '--'; return n >= 1000 ? n.toFixed(2) : n >= 10 ? n.toFixed(3) : n >= 1 ? n.toFixed(4) : n >= 0.01 ? n.toFixed(5) : n.toFixed(6); };
       const fmtS = (n, d = 2, suf = '') => `${(Number(n) || 0) >= 0 ? '+' : ''}${(Number(n) || 0).toFixed(d)}${suf}`;
       const fmtDt = (ts) => (Number.isFinite(ts) && ts > 0) ? new Date(ts * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '--';
-      const toTimestampSec = (value) => {
-        if (value === null || value === undefined || value === '') return 0;
-        const n = Number(value);
-        if (Number.isFinite(n) && n > 0) return n > 100000000000 ? Math.floor(n / 1000) : Math.floor(n);
-        const parsed = Date.parse(String(value));
-        return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
-      };
-      const localPaperTradeId = (record, ledgerKey) => {
-        const stamp = toTimestampSec(record?.openedSec ?? record?.openedAt ?? record?.ts ?? record?.closedSec ?? record?.closedAt);
-        return String(record?.id || ('PB_' + ledgerKey + '_' + String(record?.symbol || 'UNKNOWN') + '_' + stamp));
-      };
-      const isVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => typeof x==='number' && Number.isFinite(x));
+      const isVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => Number.isFinite(Number(x)));
 
       // Trava por padrão o auto-envio cego de velas do gráfico p/ proteger o banco limpo
       (function enforceCleanAutoSendDefault() {
@@ -465,18 +442,6 @@
         return { isNoise: reasons.length > 0, noiseReasons: reasons };
       }
 
-      async function readJournalFromLedger(workerKey){
-        const c=getConn(), api=window.EncryptosPaperAccountLedger, view=window.EncryptosPaperJournalView;
-        if(!c.fbSec||!workerKey||!api||!view||!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(c.fbUrl))return null;
-        const client=api.createFirebaseLedger({dbUrl:c.fbUrl,authSecret:c.fbSec,requestTimeoutMs:6500});
-        if(client.getDatabaseKey()!==workerKey)return null;
-        try {
-          const ledger=await client.read();
-          if(!ledger?.migrations?.browser_v1||!ledger?.migrations?.cloud_v1)return null;
-          return view.rows(ledger);
-        } catch (_) {return null;}
-      }
-
       async function loadAllSignals() {
         const pill = document.getElementById('hdr-sync-pill');
         if (pill) { pill.className = 'px-2 py-0.5 rounded-md badge-neutral font-mono text-[10px] font-bold'; pill.textContent = '⏳ Sincronizando...'; }
@@ -500,9 +465,7 @@
         STATE.rawNodes = { tgState, top3Tracker: top3, neuralVault: neural, mlCompact: compact };
         const delMap = STATE.curation.deletedIds || {};
         const map = new Map();
-        const add = (it) => { if (it?.id && (it.source==='PAPER_LEDGER'||!delMap[it.id]) && !map.has(it.id)) map.set(it.id, it); };
-        const canonicalJournal=await readJournalFromLedger(tgState?.paperLedgerDatabaseKey);
-        for(const row of canonicalJournal || [])add(row);
+        const add = (it) => { if (it?.id && !delMap[it.id] && !map.has(it.id)) map.set(it.id, it); };
 
         for (const [sym, w] of Object.entries(tgState?.watching || {})) {
           if (!w || typeof w !== 'object') continue;
@@ -575,35 +538,17 @@
             hasNativeVec16: isVec16(s.vec16), vec16: isVec16(s.vec16) ? s.vec16 : null
           });
         }
-        const paperJournalById = new Map();
-        for (const ledgerKey of [KEYS.PAPER_LIVE, KEYS.PAPER_LEG]) {
-          const ledger = lsGet(ledgerKey, null);
-          for (const j of (Array.isArray(ledger?.journal) ? ledger.journal : [])) {
-            if (!j?.symbol) continue;
-            const id = localPaperTradeId(j, ledgerKey);
-            if (!paperJournalById.has(id)) paperJournalById.set(id, { record: j, ledgerKey: ledgerKey });
-          }
-        }
-        for (const entry of paperJournalById.values()) {
-          const j = entry.record, ledgerKey = entry.ledgerKey;
-          const id = localPaperTradeId(j, ledgerKey);
-          const leverage = Math.max(1, Number(j.leverage) || 10);
-          const roe = Number(j.roePct ?? j.pnlPct) || 0;
-          const mfe = Number(j.maxFavorablePct ?? j.mfePct ?? Math.max(0, roe / leverage)) || 0;
-          const mae = Number(j.maxAdversePct ?? j.maePct) || 0;
-          const netPct = Number.isFinite(Number(j.netPct)) ? Number(j.netPct) : (roe / leverage);
-          const isRadar = ledgerKey === KEYS.PAPER_LIVE;
+        const pb = lsGet(KEYS.PAPER_LIVE, null) || lsGet(KEYS.PAPER_LEG, null);
+        for (const j of (Array.isArray(pb?.journal) ? pb.journal : [])) {
+          if (!j?.symbol) continue;
+          const id = String(j.id || `PB_${j.symbol}_${j.closedAt || j.openedAt || 0}`), roe = Number(j.roePct ?? j.pnlPct) || 0, mfe = Number(j.maxFavorablePct ?? Math.max(0, roe / 10)) || 0;
           add({
-            id, rawRefId: j.id, originNode: 'PAPER_LOCAL', source: 'PAPER_LOCAL',
-            sourceLabel: isRadar ? '🛡️ Paper Bot Radar' : '🧪 Paper Terminal',
+            id, rawRefId: j.id, originNode: 'PAPER_LOCAL', source: 'PAPER_LOCAL', sourceLabel: '💼 Paper Bot Local',
             symbol: String(j.symbol).toUpperCase(), tf: String(j.tf || '15m'), side: String(j.side || 'LONG').toUpperCase(),
-            timeSec: toTimestampSec(j.openedSec ?? j.openedAt ?? j.ts ?? j.closedSec ?? j.closedAt) || Math.floor(Date.now() / 1000),
-            entryPrice: Number(j.entry ?? j.entryPrice) || 0,
-            setupTag: String(j.strategyName || j.viaLabel || 'Paper Trade'),
-            mfePct: Number(mfe.toFixed(2)), maePct: Number(mae.toFixed(2)), roePct: Number(roe.toFixed(1)),
-            netPct: Number(netPct.toFixed(2)),
-            outcomeCat: mfe >= 15 ? 'MEGA' : (roe >= 4 ? 'WIN' : (roe <= -4 ? 'TRAP' : 'SCRATCH')),
-            hasNativeVec16: isVec16(j.vec16), vec16: isVec16(j.vec16) ? j.vec16 : null
+            timeSec: Math.floor((Number(j.openedAt || j.closedAt) || Date.now()) / 1000), entryPrice: Number(j.entry) || 0,
+            setupTag: String(j.strategyName || 'Paper Trade'), mfePct: Number(mfe.toFixed(2)), maePct: 0, roePct: Number(roe.toFixed(1)),
+            netPct: Number((roe / 10).toFixed(2)), outcomeCat: mfe >= 15 ? 'MEGA' : (roe >= 4 ? 'WIN' : (roe <= -4 ? 'TRAP' : 'SCRATCH')),
+            hasNativeVec16: false, vec16: null
           });
         }
 
@@ -623,7 +568,7 @@
         if (pill) {
           const nc = list.filter((x) => x.isNoise && !['APPROVED', 'GOLD'].includes(x.curationStatus)).length;
           pill.className = `px-2 py-0.5 rounded-md ${nc > 0 ? 'badge-warn' : 'badge-great'} font-mono text-[10px] font-bold`;
-          pill.textContent = `${list.length} Sinais · ${nc} Ruídos · ${canonicalJournal ? canonicalJournal.length+' fechadas no Ledger' : 'Ledger sem confirmação'}`;
+          pill.textContent = `${list.length} Sinais · ${nc} Ruídos`;
         }
       }
 
@@ -631,9 +576,7 @@
         if (!ids.length || STATE.busy) return;
         STATE.busy = true;
         try {
-          const byId = new Map(STATE.allSignals.map((s) => [s.id, s])), now = Date.now();
-          const idSet = new Set(ids.filter(id=>byId.get(id)?.source!=='PAPER_LEDGER'));
-          if(!idSet.size){toast('Operações do Ledger não podem ser removidas pela curadoria.','warn');return;}
+          const idSet = new Set(ids), byId = new Map(STATE.allSignals.map((s) => [s.id, s])), now = Date.now();
           let tTg = false, tTop3 = false, tComp = false;
           const neuralNulls = {};
 
@@ -661,24 +604,18 @@
           if (Object.keys(neuralNulls).length) tasks.push(fbReq('neural_pattern_vault', 'PATCH', neuralNulls));
           if (tComp && Array.isArray(STATE.rawNodes.mlCompact?.samples)) {
             const kept = STATE.rawNodes.mlCompact.samples.filter((s) => s && !idSet.has(String(s.id)));
-            // A exclusão fica no cofre de curadoria; só o worker reescreve a fonte de treino.
-            STATE.rawNodes.mlCompact.samples = kept;
+            tasks.push(fbReq('ml_dataset_compact', 'PUT', { updatedAt: now, count: kept.length, samples: kept }));
           }
 
           const lf = lsGet(KEYS.FORENSIC, null);
           if (Array.isArray(lf?.samples)) { lf.samples = lf.samples.filter((s) => !idSet.has(String(s?.id || `${s?.symbol}_${s?.tf || '15m'}_${s?.time}`))); lsSet(KEYS.FORENSIC, lf); }
           const cml = lsGet(KEYS.CHART_ML, null);
           if (Array.isArray(cml)) lsSet(KEYS.CHART_ML, cml.filter((s) => s && !idSet.has(String(s.id))));
-          for (const ledgerKey of [KEYS.PAPER_LIVE, KEYS.PAPER_LEG]) {
-            const paperLedger = lsGet(ledgerKey, null);
-            if (Array.isArray(paperLedger?.journal)) {
-              paperLedger.journal = paperLedger.journal.filter((j) => j && !idSet.has(localPaperTradeId(j, ledgerKey)));
-              lsSet(ledgerKey, paperLedger);
-            }
-          }
+          const pb = lsGet(KEYS.PAPER_LIVE, null);
+          if (Array.isArray(pb?.journal)) { pb.journal = pb.journal.filter((j) => j && !idSet.has(String(j.id))); lsSet(KEYS.PAPER_LIVE, pb); }
 
           await Promise.all(tasks);
-          STATE.allSignals = STATE.allSignals.filter((s) => s.source==='PAPER_LEDGER'||!idSet.has(s.id));
+          STATE.allSignals = STATE.allSignals.filter((s) => !idSet.has(s.id));
           syncPolicyUi();
           renderAll();
           toast(`🧹 ${idSet.size} sinal(is) removido(s) e bloqueado(s) no armazenamento!`, 'ok');
@@ -750,7 +687,7 @@
 
       async function retrainCleanBrain() {
         const cleanPool = STATE.allSignals.filter((s) => {
-          if (!s.hasNativeVec16 || !(Number(s.entryPrice)>0) || !isVec16(s.vec16) || ['OPEN','UNCLASSIFIED'].includes(s.outcomeCat)) return false;
+          if (!isVec16(s.vec16) || s.outcomeCat === 'OPEN') return false;
           if (STATE.curation.approvedById?.[s.id]) return true;
           if (STATE.curation.policyMode === 'MANUAL_ONLY') return false;
           return !s.isNoise && ['WIN', 'MEGA', 'TRAP'].includes(s.outcomeCat);
@@ -764,7 +701,7 @@
           const isTrap = m ? m.y_win === 0 : s.outcomeCat === 'TRAP';
           const isMega = m ? m.y_mega === 1 : s.outcomeCat === 'MEGA';
           return {
-            id: s.id, symbol: s.symbol, tf: s.tf, candle_time: s.timeSec, entry_price: s.entryPrice,
+            id: s.id, symbol: s.symbol, tf: s.tf, candle_time: s.timeSec, entry_price: s.entryPrice || 1,
             mfe_pct: s.mfePct, mae_pct: s.maePct, net_pct: s.netPct, y_win: isTrap ? 0 : 1, y_mega: isMega ? 1 : 0,
             label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'), sampleWeight: m ? (m.weight || 1.6) : 1.0, vec16: s.vec16
           };
@@ -783,16 +720,18 @@
           trainCount: trainSet.length, oosTestCount: testSet.length, megaSamplesCount: ordered.filter((d) => d.y_mega === 1).length,
           featureNames: names, winModel: winHead, megaModel: megaHead, topDrivers: imp.slice(0, 5), topTraps: imp.slice(-3).reverse()
         };
-        if (!lsSet('eq_ml_candidate_signals_v1', { ...brain, status:'LOCAL_CANDIDATE', source:'SIGNALS_DB' })) {
-          toast('Não foi possível salvar o candidato neste navegador. O modelo ativo não mudou.', 'warn');
-          return;
-        }
+        lsSet('eq_real_ml_brain_live_v1', brain);
+        await Promise.all([
+          fbReq('ml_brain_live', 'PUT', brain),
+          fbReq('ml_dataset_compact', 'PUT', { updatedAt: Date.now(), count: Math.min(700, ordered.length), samples: ordered.slice(-700) }),
+          sbUpsert(ordered.slice(-300))
+        ]);
         const bEl = document.getElementById('clean-train-banner');
         if (bEl) {
           bEl.classList.remove('hidden');
-          bEl.innerHTML = `<span>🧠 <strong class="sem-great">Candidato 16D local (sem alterar o modelo ativo)</strong> ${ordered.length} sinais limpos (0 Scratches) · LogLoss ${winHead.lossBefore} ➔ <strong>${winHead.lossAfter}</strong></span><span>Teste Cego OOS: Base ${winHead.baseOosWinRatePct}% ➔ <strong class="sem-great">${winHead.mlOosWinRatePct}% (${fmtS(winHead.oosLiftPct, 0, '% Lift')})</strong></span>`;
+          bEl.innerHTML = `<span>🧠 <strong class="sem-great">Cérebro 16D Curado Ativo!</strong> ${ordered.length} sinais limpos (0 Scratches) · LogLoss ${winHead.lossBefore} ➔ <strong>${winHead.lossAfter}</strong></span><span>Teste Cego OOS: Base ${winHead.baseOosWinRatePct}% ➔ <strong class="sem-great">${winHead.mlOosWinRatePct}% (${fmtS(winHead.oosLiftPct, 0, '% Lift')})</strong></span>`;
         }
-        toast(`🧠 Candidato 16D salvo só neste navegador (OOS ${winHead.mlOosWinRatePct}%)!`, 'ok');
+        toast(`🧠 Cérebro 16D retreinado só com sinais limpos (OOS ${winHead.mlOosWinRatePct}%)!`, 'ok');
       }
 
       function syncPolicyUi() {
@@ -818,69 +757,7 @@
         : s.outcomeCat === 'TRAP' ? `<span class="px-2 py-0.5 rounded-md badge-bad text-[10px] font-bold">🔴 STOP ${fmtS(s.roePct, 0, '%')}</span>`
         : '<span class="px-2 py-0.5 rounded-md badge-neutral text-[10px] font-semibold">⚪ SCRATCH</span>';
 
-      function renderTelegramSignalDiagnostics() {
-        const host = document.getElementById('telegram-diagnostics-content');
-        const updated = document.getElementById('telegram-diagnostics-updated');
-        if (!host) return;
-        const diag = STATE.rawNodes?.tgState?.signalDiagnostics;
-        if (!diag || typeof diag !== 'object' || !diag.totals) {
-          host.innerHTML = '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3 text-[11px] text-[#a1a1aa]">Sem trilha de auditoria anterior. Os próximos ciclos do worker passam a registrar candidatos, E1/E2/E3, vetos, OOS, ML, fluxo, mensagem Telegram e desfecho. Nada é contado retroativamente.</div>';
-          if (updated) updated.textContent = 'Sem dados históricos instrumentados';
-          return;
-        }
-        const totals = diag.totals || {};
-        const pct = (v) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : Number(v).toFixed(1) + '%';
-        const count = (v) => Number.isFinite(Number(v)) ? String(Number(v)) : '0';
-        const strategies = Object.entries(diag.byStrategy || {}).sort((a, b) => b[1].evaluated - a[1].evaluated);
-        const recent = Array.isArray(diag.recent) ? diag.recent.slice(0, 8) : [];
-        const kpis = [
-          ['Avaliados', count(totals.evaluated)],
-          ['Vetados', count(totals.vetoed)],
-          ['Qualificados / abertos', count(totals.qualified) + ' / ' + count(totals.opened)],
-          ['Telegram enviado / falhou', count(totals.telegramSent) + ' / ' + count(totals.telegramFailed)],
-          ['Encerrados', count(totals.closed)],
-          ['Vitórias / perdas', count(totals.wins) + ' / ' + count(totals.losses)]
-        ];
-        const strategyRows = strategies.length ? strategies.map(([key, row]) =>
-          '<tr class="border-b border-terminal-800/70">' +
-          '<td class="py-1.5 pr-3 font-bold text-white">' + esc(key) + '</td>' +
-          '<td class="py-1.5 px-2">' + count(row.evaluated) + '</td>' +
-          '<td class="py-1.5 px-2">' + count(row.vetoed) + '</td>' +
-          '<td class="py-1.5 px-2">' + count(row.opened) + '</td>' +
-          '<td class="py-1.5 px-2">' + count(row.telegramSent) + ' / ' + count(row.telegramFailed) + '</td>' +
-          '<td class="py-1.5 px-2">' + count(row.wins) + ' / ' + count(row.losses) + '</td>' +
-          '<td class="py-1.5 px-2 text-right">' + (Number(row.netRoePct) >= 0 ? '+' : '') + pct(row.netRoePct) + '</td></tr>'
-        ).join('') : '<tr><td colspan="7" class="py-3 text-[#8a8a95]">Nenhuma estratégia registrada ainda.</td></tr>';
-        const vetoRows = Object.entries(diag.byVeto || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
-        const vetoHtml = vetoRows.length ? vetoRows.map(([reason, n]) =>
-          '<div class="flex items-center justify-between gap-3 border-b border-terminal-800/60 py-1.5"><span class="truncate text-[#c4c4cc]">' + esc(reason) + '</span><strong class="text-white">' + count(n) + '</strong></div>'
-        ).join('') : '<div class="text-[10px] text-[#8a8a95]">Sem vetos registrados.</div>';
-        const recentHtml = recent.length ? recent.map((item) => {
-          const status = String(item.verdict || '—');
-          const statusClass = status === 'CLOSED' ? 'sem-good' : (status === 'VETOED' ? 'sem-warn' : (status === 'OPENED' ? 'sem-good' : 'text-[#a1a1aa]'));
-          const stamp = Number(item.ts) > 0 ? new Date(Number(item.ts)).toLocaleString() : '—';
-          const value = (v) => v === null || v === undefined || v === '' ? '—' : String(v);
-          return '<div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-1 border-b border-terminal-800/60 py-2 text-[10px]">' +
-            '<div><strong class="text-white">' + esc(value(item.symbol)) + '</strong> <span class="text-[#8a8a95]">' + esc(value(item.strategyKey)) + ' · ' + esc(value(item.side)) + ' · ' + esc(value(item.tf)) + '</span>' +
-            '<div class="text-[#a1a1aa] mt-0.5">Score ' + esc(value(item.score)) + '/' + esc(value(item.scoreThreshold)) + ' · OOS ' + esc(pct(item.oosNetPct)) + ' · ML ' + esc(pct(item.mlProb)) + ' · OI ' + esc(value(item.oiEff)) + ' · RSI ' + esc(value(item.rsi5)) + '</div>' +
-            '<div class="text-[#8a8a95] mt-0.5">' + esc(value(item.reason)) + '</div>' +
-            (item.telegramMessageId ? '<div class="text-[#8a8a95]">Telegram message ID: ' + esc(value(item.telegramMessageId)) + '</div>' : '') +
-            '</div><div class="text-right"><strong class="' + statusClass + '">' + esc(status) + '</strong><div class="text-[#8a8a95] mt-0.5">' + esc(stamp) + '</div><div class="text-[#8a8a95]">' + esc(value(item.telegramStatus || 'TG não registrado')) + '</div></div></div>';
-        }).join('') : '<div class="text-[10px] text-[#8a8a95]">Ainda sem amostras recentes.</div>';
-        host.innerHTML =
-          '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + kpis.map(([label, value]) =>
-            '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-2"><div class="text-[9px] text-[#8a8a95]">' + esc(label) + '</div><strong class="text-sm text-white">' + esc(value) + '</strong></div>'
-          ).join('') + '</div>' +
-          '<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">' +
-          '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><strong class="text-[10px] text-white">Resultado por estratégia · ROE agregado</strong><div class="overflow-x-auto mt-2"><table class="w-full text-left text-[10px]"><thead class="text-[#8a8a95]"><tr><th class="pr-3">Setup</th><th class="px-2">Aval.</th><th class="px-2">Veto</th><th class="px-2">Abertas</th><th class="px-2">TG S/F</th><th class="px-2">W/L</th><th class="px-2 text-right">ROE</th></tr></thead><tbody>' + strategyRows + '</tbody></table></div></div>' +
-          '<div class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><strong class="text-[10px] text-white">Principais motivos de veto</strong><div class="mt-2">' + vetoHtml + '</div></div></div>' +
-          '<details class="rounded-xl bg-terminal-950 border border-terminal-800 p-3"><summary class="cursor-pointer text-[10px] font-bold text-[#d4d4d8]">Últimas decisões · score, OOS, ML, fluxo e envio</summary><div class="mt-2">' + recentHtml + '</div></details>' +
-          '<p class="text-[9px] text-[#8a8a95]">Resumo UTC: ' + esc(String(diag.dayKey || '—')) + ' · Atualizado: ' + esc(new Date(Number(diag.updatedAt || 0)).toLocaleString()) + '. A amostra histórica anterior à instrumentação não é retroativamente estimada.</p>';
-        if (updated) updated.textContent = 'Última atualização: ' + (Number(diag.updatedAt) > 0 ? new Date(Number(diag.updatedAt)).toLocaleTimeString() : '—');
-      }
-
       function renderAll() {
-        renderTelegramSignalDiagnostics();
         const q = String(document.getElementById('flt-search')?.value || '').trim().toUpperCase();
         const fc = document.getElementById('flt-curation')?.value || 'ALL';
         const fs = document.getElementById('flt-source')?.value || 'ALL';
@@ -919,8 +796,7 @@
         document.getElementById('bulk-action-bar').classList.toggle('hidden', STATE.selectedIds.size === 0);
         document.getElementById('lbl-sel-count').textContent = String(STATE.selectedIds.size);
 
-        const rows = visibleSignals();
-        document.getElementById('signal-count').textContent=rows.length+' de '+STATE.filteredSignals.length;
+        const rows = STATE.filteredSignals.slice(0, 160);
         const tb = document.getElementById('desktop-signals-tbody');
         tb.innerHTML = rows.length ? rows.map((s) => {
           const chk = STATE.selectedIds.has(s.id) ? 'checked' : '';
@@ -931,7 +807,7 @@
             <td class="py-2.5 px-2.5 text-[#a1a1aa]">${fmtDt(s.timeSec)}<div class="text-[10px] text-[#8a8a95]">$${fmtP(s.entryPrice)}</div></td>
             <td class="py-2.5 px-2.5 max-w-[230px]"><div class="text-white font-semibold truncate">${esc(s.setupTag)}</div>${s.isNoise ? `<div class="text-[10px] text-[#f97316] truncate">${esc(s.noiseReasons[0])}</div>` : ''}</td>
             <td class="py-2.5 px-2.5">${outBadge(s)}<div class="text-[10px] text-[#8a8a95] mt-0.5">Calor -${s.maePct.toFixed(1)}%</div></td>
-            <td class="py-2.5 px-2.5 font-extrabold ${rCls}">${fmtS(s.roePct, 1, '%')}<div class="text-[10px] text-[#8a8a95] font-normal">${s.netPct==null?'—':fmtS(s.netPct, 2, '% líq')}</div></td>
+            <td class="py-2.5 px-2.5 font-extrabold ${rCls}">${fmtS(s.roePct, 1, '%')}<div class="text-[10px] text-[#8a8a95] font-normal">${fmtS(s.netPct, 2, '% líq')}</div></td>
             <td class="py-2.5 px-2.5">${s.hasNativeVec16 ? '<span class="sem-great font-bold text-[10.5px]">🧬 vec16 Real</span>' : (s.vec16 ? '<span class="sem-good text-[10.5px]">🧬 vec16 Sint.</span>' : '<span class="sem-warn text-[10.5px]">Sem vetor</span>')}</td>
             <td class="py-2.5 px-2.5">${curBadge(s)}</td>
             <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
@@ -945,7 +821,7 @@
         bindRowEvents(tb);
 
         const mc = document.getElementById('mobile-signals-cards');
-        mc.innerHTML = rows.map((s) => {
+        mc.innerHTML = rows.slice(0, 90).map((s) => {
           const chk = STATE.selectedIds.has(s.id) ? 'checked' : '';
           const rCls = s.roePct >= 20 ? 'sem-great' : (s.roePct > 0 ? 'sem-good' : (s.roePct <= -5 ? 'sem-bad' : 'sem-neutral'));
           return `<div class="bg-terminal-900 border ${s.isNoise ? 'border-[#f97316]/40' : 'border-terminal-800'} rounded-2xl p-3 space-y-2">
@@ -1083,7 +959,7 @@
         if (!noisy.length) { toast('✨ Seu banco já está 100% limpo (0 ruídos pendentes)!', 'ok'); return; }
         askConfirm(
           `🧹 Faxina Anti-Ruído (${noisy.length} sinais)`,
-          `<p>Serão excluídos da curadoria e do treino (registros do Ledger não são apagados) pelo <code class="text-white">ml-trainer.js</code>:</p>
+          `<p>Serão removidos do Firebase, do cache local, do Supabase e banidos do <code class="text-white">ml-trainer.js</code>:</p>
            <ul class="list-disc pl-5 text-[11px] text-[#f97316] space-y-0.5">
              <li>Scratches / 0x0 mornos com MFE abaixo de <strong>+${STATE.curation.minCleanMfePct || 2.5}%</strong>;</li>
              <li>Duplicatas da mesma moeda em menos de 45 min;</li>
@@ -1094,18 +970,12 @@
         );
       }
 
-      function visibleSignals(){
-        const limit=Number(document.getElementById('signal-limit').value);
-        return limit ? STATE.filteredSignals.slice(0,limit) : STATE.filteredSignals;
-      }
-      document.getElementById('signal-limit').onchange=()=>renderAll();
-
       function exportData(fmt) {
-        const list = visibleSignals().filter((s) => s.source==='PAPER_LEDGER'||!s.isNoise||['APPROVED','GOLD'].includes(s.curationStatus));
-        if (!list.length) { toast('Nenhum registro exportável na seleção atual.', 'warn'); return; }
+        const list = STATE.filteredSignals.filter((s) => !s.isNoise || ['APPROVED', 'GOLD'].includes(s.curationStatus));
+        if (!list.length) { toast('Nenhum sinal limpo no filtro atual.', 'warn'); return; }
         let body = '', mime = 'application/json', ext = 'json';
         if (fmt === 'csv') {
-          const hdr = ['id', 'symbol', 'tf', 'side', 'timeSec', 'entryPrice', 'mfePct', 'maePct', 'roePct', 'netPct', 'netUsd', 'closedSec', 'closeReason', 'source', 'telegramStatus', 'telegramMessageId', 'outcomeCat', 'curationStatus', 'setupTag'];
+          const hdr = ['id', 'symbol', 'tf', 'side', 'timeSec', 'entryPrice', 'mfePct', 'maePct', 'roePct', 'outcomeCat', 'curationStatus', 'setupTag'];
           body = '\uFEFF' + [hdr.join(',')].concat(list.map((s) => hdr.map((k) => `"${String(s[k] ?? '').replace(/"/g, '""')}"`).join(','))).join('\n');
           mime = 'text/csv;charset=utf-8;'; ext = 'csv';
         } else {
@@ -1160,8 +1030,8 @@
         el?.addEventListener(id === 'flt-search' ? 'input' : 'change', renderAll);
       });
 
-      document.getElementById('chk-header-all').onchange = (e) => { visibleSignals().forEach((s) => e.target.checked ? STATE.selectedIds.add(s.id) : STATE.selectedIds.delete(s.id)); renderAll(); };
-      document.getElementById('btn-sel-all-visible').onclick = () => { visibleSignals().forEach((s) => STATE.selectedIds.add(s.id)); renderAll(); };
+      document.getElementById('chk-header-all').onchange = (e) => { STATE.filteredSignals.slice(0, 160).forEach((s) => e.target.checked ? STATE.selectedIds.add(s.id) : STATE.selectedIds.delete(s.id)); renderAll(); };
+      document.getElementById('btn-sel-all-visible').onclick = () => { STATE.filteredSignals.slice(0, 160).forEach((s) => STATE.selectedIds.add(s.id)); renderAll(); };
       document.getElementById('btn-sel-only-noise').onclick = () => { STATE.selectedIds.clear(); STATE.allSignals.forEach((s) => { if (s.isNoise && !['APPROVED', 'GOLD'].includes(s.curationStatus)) STATE.selectedIds.add(s.id); }); renderAll(); toast(`⚠️ ${STATE.selectedIds.size} ruídos marcados!`, 'warn'); };
       document.getElementById('btn-clear-sel').onclick = () => { STATE.selectedIds.clear(); renderAll(); };
       document.getElementById('btn-bulk-approve').onclick = () => markSignalsStatus(Array.from(STATE.selectedIds), 'APPROVED');

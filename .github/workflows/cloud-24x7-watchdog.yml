@@ -2,8 +2,8 @@ name: Encryptos 24/7 Watchdog
 
 on:
   schedule:
-    # Verifica turnos ausentes a cada 5 min; GitHub pode atrasar agendamentos.
-    - cron: '2-59/5 * * * *'
+    # Evita os minutos de pico da hora cheia; recupera turnos ausentes a cada 15 min.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:

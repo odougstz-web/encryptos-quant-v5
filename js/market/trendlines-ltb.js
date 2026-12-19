@@ -29,8 +29,6 @@
   var ROUNDTRIP_COST = 0.0015; // 0,10% Taker ida/volta + 0,05% slippage
   var STYLE_ID = 'eq-trendlines-ltb-style-v1';
   var LS_PREFS_KEY = 'eq5_ltb_prefs_v1';
-  var MOBILE_PRESET_KEY = 'eq5_ltb_mobile_clean_v1';
-  var IS_COMPACT_MOBILE = !!(root && typeof root.matchMedia === 'function' && root.matchMedia('(max-width: 767px)').matches);
   var LS_LINES_KEY = 'eq5_custom_trendlines_v1';
   var KLINE_TTL_MS = 30000;
 
@@ -38,24 +36,6 @@
     '1m': 60, '3m': 180, '5m': 300, '15m': 900,
     '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400
   };
-
-  // Noise filters scale with candle duration; the right-side pivot confirmation remains causal.
-  var TF_TREND_PROFILES = {
-    '1m':  { pivotWing: 2, minSpanBars: 6, minSwingAtr: 0.55, touchAtr: 0.22, touchPct: 0.0012, minTouchGap: 2, breakBufferAtr: 0.16, maxDistanceAtr: 7.0 },
-    '3m':  { pivotWing: 2, minSpanBars: 5, minSwingAtr: 0.52, touchAtr: 0.23, touchPct: 0.0013, minTouchGap: 2, breakBufferAtr: 0.16, maxDistanceAtr: 7.5 },
-    '5m':  { pivotWing: 2, minSpanBars: 5, minSwingAtr: 0.50, touchAtr: 0.24, touchPct: 0.0014, minTouchGap: 2, breakBufferAtr: 0.17, maxDistanceAtr: 7.5 },
-    '15m': { pivotWing: 2, minSpanBars: 4, minSwingAtr: 0.48, touchAtr: 0.25, touchPct: 0.0015, minTouchGap: 2, breakBufferAtr: 0.18, maxDistanceAtr: 8.0 },
-    '30m': { pivotWing: 2, minSpanBars: 4, minSwingAtr: 0.52, touchAtr: 0.26, touchPct: 0.0016, minTouchGap: 2, breakBufferAtr: 0.18, maxDistanceAtr: 8.0 },
-    '1h':  { pivotWing: 2, minSpanBars: 4, minSwingAtr: 0.58, touchAtr: 0.28, touchPct: 0.0017, minTouchGap: 2, breakBufferAtr: 0.20, maxDistanceAtr: 8.5 },
-    '4h':  { pivotWing: 3, minSpanBars: 4, minSwingAtr: 0.70, touchAtr: 0.30, touchPct: 0.0019, minTouchGap: 2, breakBufferAtr: 0.22, maxDistanceAtr: 9.0 },
-    '1d':  { pivotWing: 3, minSpanBars: 3, minSwingAtr: 0.82, touchAtr: 0.32, touchPct: 0.0022, minTouchGap: 1, breakBufferAtr: 0.24, maxDistanceAtr: 10.0 }
-  };
-
-  function getTrendlineProfile(tf) {
-    var key = normTf(tf);
-    var profile = TF_TREND_PROFILES[key] || TF_TREND_PROFILES['15m'];
-    return Object.assign({ timeframe: key }, profile);
-  }
 
   var klineCache = new Map();
   var capturedDeps = null;
@@ -322,8 +302,8 @@
     var tfSec = TF_SECONDS[normTf(tf)] || 300;
     var lastIdx = candles.length - 1;
     var tBar = candles[lastIdx].time > 1e11 ? Math.floor(candles[lastIdx].time / 1000) : candles[lastIdx].time;
-    var now = Number.isFinite(Number(nowSec)) ? Number(nowSec) : Math.floor(Date.now() / 1000);
-    return now >= (tBar + tfSec) ? lastIdx : (lastIdx - 1);
+    var now = nowSec || Math.floor(Date.now() / 1000);
+    return (now - tBar) >= tfSec * 0.96 || (now - tBar) < 0 ? lastIdx : (lastIdx - 1);
   }
 
   /**
@@ -333,8 +313,7 @@
    */
   function detectCausalPivots(candles, tf, opts) {
     var cfg = opts || {};
-    var profile = getTrendlineProfile(tf);
-    var wing = Number.isFinite(Number(cfg.wing)) ? Math.max(1, Math.floor(Number(cfg.wing))) : (cfg.strictBacktest ? Math.max(2, profile.pivotWing) : profile.pivotWing);
+    var wing = cfg.strictBacktest ? 2 : 1;
     var closedIdx = cfg.maxEvalIdx !== undefined ? cfg.maxEvalIdx : resolveLastClosedIndex(candles, tf, cfg.nowSec);
     var highs = [], lows = [];
     if (!Array.isArray(candles) || closedIdx < wing * 2 + 1) return { highs: highs, lows: lows, closedIdx: closedIdx };
@@ -430,7 +409,6 @@
   function computeAutoTrendlines(candles, tf, opts) {
     var cfg = opts || {};
     var normInterval = normTf(tf);
-    var profile = getTrendlineProfile(normInterval);
     if (!Array.isArray(candles) || candles.length < 18) {
       return { tf: normInterval, ltb: null, lta: null, activeLtb: null, brokenLtb: null, res24: 0, sup24: 0, ema29: [], ema46: [], ema99: [] };
     }
@@ -466,18 +444,16 @@
         for (var b = a + 1; b < pool.length; b++) {
           var p2 = pool[b];
           var spanBars = p2.idx - p1.idx;
-          if (spanBars < profile.minSpanBars) continue;
+          if (spanBars < 3) continue;
           if (isLtb && p2.price >= p1.price * 0.9992) continue;
           if (!isLtb && p2.price <= p1.price * 1.0008) continue;
 
           var slopePerBar = (p2.price - p1.price) / spanBars;
           var refAtr = Math.max(atrArr[p2.idx] || 0, p2.price * 0.0025);
-          if (Math.abs(p2.price - p1.price) < refAtr * profile.minSwingAtr) continue;
           if (Math.abs(slopePerBar) > refAtr * 1.45) continue; // Evita linhas quase verticais
 
           var violatedBetween = false;
           var touches = 0;
-          var lastTouchIdx = -9999;
           var broken = false, breakIdx = -1, breakTime = 0, breakClose = 0, breakLinePrice = 0;
 
           for (var k = p1.idx; k <= closedIdx; k++) {
@@ -485,17 +461,17 @@
             var lPx = p1.price + slopePerBar * (k - p1.idx);
             if (lPx <= 0) { violatedBetween = true; break; }
             var atrK = Math.max(atrArr[k] || refAtr, bar.close * 0.002);
-            var bodyBreakTol = atrK * profile.breakBufferAtr;
-            var touchTol = Math.max(atrK * profile.touchAtr, lPx * profile.touchPct);
+            var bodyBreakTol = atrK * 0.16;
+            var touchTol = Math.max(atrK * 0.28, lPx * 0.0018);
 
             if (k <= p2.idx) {
               if (isLtb && bar.close > lPx + bodyBreakTol) { violatedBetween = true; break; }
               if (!isLtb && bar.close < lPx - bodyBreakTol) { violatedBetween = true; break; }
-              var anchorTouch = isLtb ? Math.abs(bar.high - lPx) <= touchTol : Math.abs(bar.low - lPx) <= touchTol;
-              if (anchorTouch && k - lastTouchIdx >= profile.minTouchGap) { touches++; lastTouchIdx = k; }
+              if (isLtb && Math.abs(bar.high - lPx) <= touchTol) touches++;
+              if (!isLtb && Math.abs(bar.low - lPx) <= touchTol) touches++;
             } else if (!broken) {
               if (isLtb) {
-                if (Math.abs(bar.high - lPx) <= touchTol && bar.close <= lPx * 1.0004 && k - lastTouchIdx >= profile.minTouchGap) { touches++; lastTouchIdx = k; }
+                if (Math.abs(bar.high - lPx) <= touchTol && bar.close <= lPx * 1.0004) touches++;
                 if (bar.close > lPx * 1.0003 && (bar.close > bar.open || bar.close > lPx + bodyBreakTol)) {
                   broken = true;
                   breakIdx = k;
@@ -504,7 +480,7 @@
                   breakLinePrice = lPx;
                 }
               } else {
-                if (Math.abs(bar.low - lPx) <= touchTol && bar.close >= lPx * 0.9996 && k - lastTouchIdx >= profile.minTouchGap) { touches++; lastTouchIdx = k; }
+                if (Math.abs(bar.low - lPx) <= touchTol && bar.close >= lPx * 0.9996) touches++;
                 if (bar.close < lPx * 0.9997 && (bar.close < bar.open || bar.close < lPx - bodyBreakTol)) {
                   broken = true;
                   breakIdx = k;
@@ -554,7 +530,7 @@
             }
           } else {
             var distAtr = Math.abs(curLinePx - curClose) / Math.max(refAtr, 1e-9);
-            if (distAtr <= profile.maxDistanceAtr) {
+            if (distAtr <= 8.5) {
               var aScore = touches * 24 + Math.min(35, spanBars * 0.85) - distAtr * 4.2;
               if (aScore > bestActiveScore) {
                 bestActiveScore = aScore;
@@ -753,8 +729,8 @@
   var ui = {
     mounted: false,
     tool: 'move', // 'move' | 'line' | 'ruler'
-    showEmas294699: !IS_COMPACT_MOBILE,
-    showAutoLines: !IS_COMPACT_MOBILE,
+    showEmas294699: true,
+    showAutoLines: true,
     showResSup24: false,
     showAll5MtfBars: false,
     expMode: 'BTC', // 'BTC' | 'USD'
@@ -800,12 +776,6 @@
       if (typeof p.showAutoLines === 'boolean') ui.showAutoLines = p.showAutoLines;
       if (typeof p.showResSup24 === 'boolean') ui.showResSup24 = p.showResSup24;
       if (typeof p.showAll5MtfBars === 'boolean') ui.showAll5MtfBars = p.showAll5MtfBars;
-    }
-    if (IS_COMPACT_MOBILE && safeLsGet(MOBILE_PRESET_KEY, false) !== true) {
-      ui.showEmas294699 = false;
-      ui.showAutoLines = false;
-      saveUiPrefs();
-      safeLsSet(MOBILE_PRESET_KEY, true);
     }
     var savedLines = safeLsGet(LS_LINES_KEY, null);
     if (savedLines && typeof savedLines === 'object') ui.customLines = savedLines;
@@ -2013,8 +1983,7 @@
       if (!candles.length) return;
       var last = candles[candles.length - 1];
       var st = getChartStateObj();
-      // Trendline analysis only changes when a candle closes/rolls; avoid recomputing on every intrabar tick.
-      var hash = (st ? st.symbol + ':' + st.tf : '') + ':' + candles.length + ':' + last.time;
+      var hash = (st ? st.symbol + ':' + st.tf : '') + ':' + candles.length + ':' + last.time + ':' + last.close;
       if (hash !== ui.lastCandleHash) {
         var needFull = !ui.lastCandleHash || (st && (normSym(st.symbol) !== ui.symbol || normTf(st.tf) !== ui.tf));
         ui.lastCandleHash = hash;
@@ -2038,9 +2007,7 @@
   return {
     VERSION: VERSION,
     ROUNDTRIP_COST: ROUNDTRIP_COST,
-    resolveLastClosedIndex: resolveLastClosedIndex,
     detectCausalPivots: detectCausalPivots,
-    getTrendlineProfile: getTrendlineProfile,
     computeAutoTrendlines: computeAutoTrendlines,
     auditLineBreakout: auditLineBreakout,
     computeMtfAlignment: computeMtfAlignment,

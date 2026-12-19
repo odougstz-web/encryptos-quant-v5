@@ -53,77 +53,38 @@ function renderVaultModalList() {
 
 function pickBestMatchingStrategy(optRes, features, ctx) {
       const engine = window.EncryptosBacktestEngine;
-      if (!optRes) return optRes;
-      const rule=__eqDeps.STATE.ruleLock || 'AUTO', surf=__eqDeps.STATE.surfLock || 'AUTO';
-      if ((rule==='AUTO'||rule==='PANEL_MASTER') && surf==='AUTO') return optRes;
-      const matching = (optRes.strategies || []).filter((s) => {
-        const vault = rule.startsWith('VAULT:') && rule.slice(6);
-        const ruleOk = vault ? (s.id===vault || s.strategy?.dnaSpec?.id===vault)
-          : rule==='PANEL_MASTER' ? s===optRes.best || Boolean(s.id && s.id===optRes.best?.id)
-          : rule==='AUTO' || s.strategy?.ruleId===rule;
-        return ruleOk && (surf==='AUTO' || s.strategy?.riskPid===surf);
+      if (!optRes || !Array.isArray(optRes.strategies) || !optRes.strategies.length) return optRes;
+      if (String(__eqDeps.STATE.ruleLock).startsWith('VAULT:')) {
+        const vid = __eqDeps.STATE.ruleLock.slice(6);
+        const found = optRes.strategies.find((s) => s.id === vid || s.strategy?.dnaSpec?.id === vid);
+        if (found) {
+          const lv = engine?.evaluateLiveStatus ? engine.evaluateLiveStatus(found, features, ctx) : optRes.liveStatus;
+          return { ...optRes, best: found, liveStatus: lv };
+        }
+      }
+      if (__eqDeps.STATE.ruleLock === 'AUTO' && __eqDeps.STATE.surfLock === 'AUTO') return optRes;
+      if (__eqDeps.STATE.ruleLock === 'PANEL_MASTER') return optRes;
+
+      const matching = optRes.strategies.filter((s) => {
+        const ruleOk = __eqDeps.STATE.ruleLock === 'AUTO' || s.strategy?.ruleId === __eqDeps.STATE.ruleLock;
+        const surfOk = __eqDeps.STATE.surfLock === 'AUTO' || s.strategy?.riskPid === __eqDeps.STATE.surfLock;
+        return ruleOk && surfOk;
       });
-      if (!matching.length) return {...optRes,best:null,liveStatus:null,lockMismatch:true};
+      if (!matching.length) return optRes;
       const chosen = matching[0];
       const liveStatus = engine?.evaluateLiveStatus ? engine.evaluateLiveStatus(chosen, features, ctx) : optRes.liveStatus;
       return { ...optRes, best: chosen, liveStatus };
     }
 
-async function fetchKlinesWithFallback(sym, tf, limit) {
-      const clean = (0, __eqDeps.normSym)(sym);
-      const multMatch = clean.match(/^(1000000|1000)([A-Z0-9]+)(USDT|USDC)$/);
-      const spotSymbol = multMatch ? (multMatch[2] + multMatch[3]) : clean;
-      const scale = multMatch ? Number(multMatch[1]) : 1;
-      const endpoints = [
-        {
-          url: `https://fapi.binance.com/fapi/v1/klines?symbol=${clean}&interval=${tf}&limit=${limit}`,
-          source: 'Binance USD-M Futures',
-          scale: 1
-        },
-        {
-          url: `https://api.binance.com/api/v3/klines?symbol=${spotSymbol}&interval=${tf}&limit=${limit}`,
-          source: 'Binance Spot (fallback)',
-          scale: scale
-        },
-        {
-          url: `https://data-api.binance.vision/api/v3/klines?symbol=${spotSymbol}&interval=${tf}&limit=${limit}`,
-          source: 'Binance Vision (fallback)',
-          scale: scale
-        }
-      ];
-      const failures = [];
-      for (const endpoint of endpoints) {
-        const raw = await (0, __eqDeps.fetchJson)(endpoint.url);
-        if (!Array.isArray(raw) || raw.length < 35) {
-          failures.push(endpoint.source + ': sem histórico suficiente');
-          continue;
-        }
-        let rows = raw;
-        if (endpoint.scale !== 1) {
-          rows = raw.map((row) => {
-            if (!Array.isArray(row)) return row;
-            const scaled = row.slice();
-            for (let i = 1; i <= 4; i++) {
-              const value = Number(scaled[i]);
-              if (Number.isFinite(value)) scaled[i] = String(value * endpoint.scale);
-            }
-            return scaled;
-          });
-        }
-        return { raw: rows, source: endpoint.source, reason: '' };
-      }
-      return { raw: null, source: '', reason: failures.join(' · ') || 'Nenhuma fonte respondeu.' };
-    }
-
-    async function evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod, savedDna, btcDataSource) {
+async function evaluateSingleSymbolInBatch(sym, btcRaw, btcCandles, derivPeriod, savedDna) {
       const engine = window.EncryptosBacktestEngine;
-      const marketData = sym === 'BTCUSDT' && Array.isArray(btcRaw) && btcRaw.length >= 35
-        ? { raw: btcRaw, source: btcDataSource || 'BTC referência' }
-        : await fetchKlinesWithFallback(sym, __eqDeps.STATE.tf, __eqDeps.STATE.limit);
-      const klRaw = marketData.raw;
+      let klRaw = sym === 'BTCUSDT' && btcRaw
+        ? btcRaw
+        : await (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${__eqDeps.STATE.tf}&limit=${__eqDeps.STATE.limit}`);
       if (!Array.isArray(klRaw) || klRaw.length < 35) {
-        throw new Error('Candles indisponíveis (' + (marketData.reason || 'menos de 35 velas') + ')');
+        klRaw = await (0, __eqDeps.fetchJson)(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${__eqDeps.STATE.tf}&limit=${__eqDeps.STATE.limit}`);
       }
+      if (!Array.isArray(klRaw) || klRaw.length < 35) return null;
 
       const [oiRaw, lsrRaw] = await Promise.all([
         (0, __eqDeps.fetchJson)(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=${derivPeriod}&limit=250`),
@@ -149,7 +110,6 @@ async function fetchKlinesWithFallback(sym, tf, limit) {
         eassetsSnapshot: __eqDeps.STATE.eassetsRawMap[sym] || liveCloudSnap || null,
         timelineRows: __eqDeps.STATE.timelineMap[sym] || (Array.isArray(liveCloudTl) && liveCloudTl.length ? liveCloudTl : null),
         savedDnaSpecs: savedDna,
-        marketDataSource: marketData.source,
         config: {
           leverage: __eqDeps.STATE.leverage,
           stopMode: __eqDeps.STATE.stopMode,
@@ -163,7 +123,6 @@ async function fetchKlinesWithFallback(sym, tf, limit) {
 
       let opt = engine.runFullOptimization(ctx);
       opt = (0, __eqDeps.pickBestMatchingStrategy)(opt, opt?.features, ctx);
-      if (opt?.lockMismatch) throw new Error('Nenhuma estratégia respeitou as travas de regra e Surf selecionadas.');
       if (!opt || !opt.ok || !opt.best) return null;
 
       __eqDeps.STATE.featuresBySym[sym] = opt.features;
@@ -190,7 +149,6 @@ async function fetchKlinesWithFallback(sym, tf, limit) {
         heldHigherLowVsBtc: Boolean(lastFeat?.heldHigherLowVsBtc),
         boxSweepReclaimUp: Boolean(lastFeat?.boxSweepReclaimUp),
         fromCloudFeed: Boolean(opt.features?.dataFeedMeta?.mtf?.fromCloud || liveCloudSnap),
-        marketDataSource: marketData.source,
         best: opt.best, liveStatus: opt.liveStatus, scanner: scanSnap
       };
     }
@@ -216,14 +174,10 @@ async function runBatchBacktest() {
       __eqDeps.STATE.running = true;
       __eqDeps.STATE.abortFlag = false;
       __eqDeps.STATE.results = [];
-      __eqDeps.STATE.failedSymbols = [];
       __eqDeps.STATE.featuresBySym = {};
       __eqDeps.STATE.ctxBySym = {};
       __eqDeps.STATE.selectedCurveSym = null;
       __eqDeps.STATE.page = 1;
-      (0, __eqDeps.renderBatchKpis)();
-      (0, __eqDeps.renderEquityCurveCanvas)();
-      (0, __eqDeps.renderResultsViews)();
 
       document.getElementById('btn-start-batch')?.classList.add('opacity-50', 'pointer-events-none');
       document.getElementById('btn-stop-batch')?.classList.remove('hidden');
@@ -231,29 +185,20 @@ async function runBatchBacktest() {
       const progLbl = document.getElementById('batch-progress-label');
       const progPct = document.getElementById('batch-progress-pct');
       const progBar = document.getElementById('batch-progress-bar');
-      const failBox = document.getElementById('batch-error-summary');
       progBox?.classList.remove('hidden');
-      if (failBox) { failBox.classList.add('hidden'); failBox.textContent = ''; }
 
       const startedMs = Date.now();
       try {
-        if (progLbl) progLbl.textContent = `Carregando referência BTCUSDT (${__eqDeps.STATE.tf.toUpperCase()} • ${__eqDeps.STATE.leverage}x)...`;
-        if (progPct) progPct.textContent = '4%';
-        if (progBar) progBar.style.width = '4%';
+        progLbl.textContent = `Carregando referência BTCUSDT (${__eqDeps.STATE.tf.toUpperCase()} • ${__eqDeps.STATE.leverage}x)...`;
+        progPct.textContent = '4%';
+        progBar.style.width = '4%';
 
-        const [btcData] = await Promise.all([
-          fetchKlinesWithFallback('BTCUSDT', __eqDeps.STATE.tf, __eqDeps.STATE.limit),
+        const [btcRaw] = await Promise.all([
+          (0, __eqDeps.fetchJson)(`https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=${__eqDeps.STATE.tf}&limit=${__eqDeps.STATE.limit}`),
           Object.keys(__eqDeps.STATE.liveFundingMap).length ? Promise.resolve() : (0, __eqDeps.syncLiveFundingMap)()
         ]);
-        const btcRaw = btcData.raw;
-        if (!Array.isArray(btcRaw) || btcRaw.length < 35) {
-          throw new Error('Não foi possível carregar o BTC de referência. ' + (btcData.reason || 'Fontes de candles indisponíveis.'));
-        }
-        const btcCandles = btcRaw.map(__eqDeps.mapKline);
-        if (btcCandles.length) {
-          const btcPill = document.getElementById('btc-price-pill');
-          if (btcPill) btcPill.textContent = '$' + (0, __eqDeps.fmtPrice)(btcCandles[btcCandles.length - 1].close);
-        }
+        const btcCandles = Array.isArray(btcRaw) ? btcRaw.map(__eqDeps.mapKline) : [];
+        if (btcCandles.length) document.getElementById('btc-price-pill').textContent = '$' + (0, __eqDeps.fmtPrice)(btcCandles[btcCandles.length - 1].close);
 
         const derivPeriod = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' }[__eqDeps.STATE.tf] || '15m';
         const savedDna = engine.loadSavedDnaSpecs ? engine.loadSavedDnaSpecs() : [];
@@ -262,28 +207,12 @@ async function runBatchBacktest() {
           if (__eqDeps.STATE.abortFlag) break;
           const chunk = symbols.slice(offset, offset + __eqDeps.STATE.concurrency);
           const pct = Math.round((Math.min(symbols.length, offset + chunk.length) / symbols.length) * 100);
-          if (progLbl) progLbl.textContent = `Turbo ${__eqDeps.STATE.concurrency}x (${__eqDeps.STATE.leverage}x): [${chunk.join(', ')}]`;
-          if (progPct) progPct.textContent = `${pct}%`;
-          if (progBar) progBar.style.width = `${pct}%`;
+          progLbl.textContent = `Turbo ${__eqDeps.STATE.concurrency}x (${__eqDeps.STATE.leverage}x): [${chunk.join(', ')}]`;
+          progPct.textContent = `${pct}%`;
+          progBar.style.width = `${pct}%`;
 
-          const chunkRes = await Promise.all(chunk.map(async (sym) => {
-            try {
-              const item = await (0, __eqDeps.evaluateSingleSymbolInBatch)(sym, btcRaw, btcCandles, derivPeriod, savedDna, btcData.source);
-              return { symbol: sym, item: item, error: null };
-            } catch (error) {
-              return { symbol: sym, item: null, error: error && error.message ? error.message : String(error || 'Falha desconhecida') };
-            }
-          }));
-          for (const result of chunkRes) {
-            if (result.item) __eqDeps.STATE.results.push(result.item);
-            else __eqDeps.STATE.failedSymbols.push({ symbol: result.symbol, reason: result.error || 'Sem resultado' });
-          }
-          if (failBox && __eqDeps.STATE.failedSymbols.length) {
-            failBox.classList.remove('hidden');
-            failBox.textContent = 'Sem análise (' + __eqDeps.STATE.failedSymbols.length + '): ' +
-              __eqDeps.STATE.failedSymbols.slice(0, 8).map((x) => x.symbol + ' — ' + x.reason).join(' | ') +
-              (__eqDeps.STATE.failedSymbols.length > 8 ? ' | +' + (__eqDeps.STATE.failedSymbols.length - 8) + ' outras' : '');
-          }
+          const chunkRes = await Promise.all(chunk.map((sym) => (0, __eqDeps.evaluateSingleSymbolInBatch)(sym, btcRaw, btcCandles, derivPeriod, savedDna).catch(() => null)));
+          for (const item of chunkRes) if (item) __eqDeps.STATE.results.push(item);
 
           (0, __eqDeps.renderBatchKpis)();
           (0, __eqDeps.renderEquityCurveCanvas)();
@@ -292,28 +221,13 @@ async function runBatchBacktest() {
         }
 
         const sec = ((Date.now() - startedMs) / 1000).toFixed(1);
-        const failed = __eqDeps.STATE.failedSymbols.length;
-        const stopped = Boolean(__eqDeps.STATE.abortFlag);
-        if (__eqDeps.STATE.results.length) {
-          (0, __eqDeps.showToast)(
-            '✅ Lote ' + (stopped ? 'interrompido' : 'concluído') + ' em ' + sec + 's: ' +
-            __eqDeps.STATE.results.length + '/' + symbols.length + ' moedas · ' + failed + ' falhas.',
-            failed ? 'info' : 'ok'
-          );
-        } else {
-          const firstReason = __eqDeps.STATE.failedSymbols[0]?.reason || 'Histórico insuficiente ou API indisponível.';
-          (0, __eqDeps.showToast)('LAB sem resultados: ' + firstReason, 'err');
-        }
-      } catch (error) {
-        const reason = error && error.message ? error.message : String(error || 'Falha desconhecida');
-        if (progLbl) progLbl.textContent = 'Falha no Backtest: ' + reason;
-        if (failBox) { failBox.classList.remove('hidden'); failBox.textContent = reason; }
-        (0, __eqDeps.showToast)('LAB: ' + reason, 'err');
+        if (__eqDeps.STATE.results.length) (0, __eqDeps.showToast)(`✅ Lote (${__eqDeps.STATE.leverage}x) concluído em ${sec}s: ${__eqDeps.STATE.results.length} moedas!`, 'ok');
+        else (0, __eqDeps.showToast)('Nenhum par retornou histórico suficiente.', 'err');
       } finally {
         __eqDeps.STATE.running = false;
         document.getElementById('btn-start-batch')?.classList.remove('opacity-50', 'pointer-events-none');
         document.getElementById('btn-stop-batch')?.classList.add('hidden');
-        setTimeout(() => progBox?.classList.add('hidden'), 1800);
+        setTimeout(() => progBox?.classList.add('hidden'), 750);
       }
     }
 

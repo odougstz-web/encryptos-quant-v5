@@ -27,7 +27,7 @@
     candleLimit: 240,
     useLearnedProfiles: true,  // Usa o Melhor Timeframe + Estratégia aprendidos p/ cada moeda!
     skipQuarantinedCoins: true,// Ignora moedas reprovadas em todos os TFs no Teste Cego OOS
-    autoOpenPaperBot: false,   // Descontinuado: execução automática exclusiva do Cloud Worker
+    autoOpenPaperBot: true,    // Abre no Paper Bot respeitando o Guardião de Risco
     minScoreAPlus: 74,         // Score mínimo de Ignição Pura A+
     maxCoinsPerCycle: 18,      // Limite por ciclo p/ não sobrecarregar o celular
     dedupeWindowMs: 45 * 60 * 1000 // Evita reabrir a mesma moeda em 45 min
@@ -46,15 +46,12 @@
     return s || 'BTCUSDT';
   }
 
-  function calcIndicativeQty(plan, equity = 10000, sharedControl) {
+  function calcIndicativeQty(plan, equity = 10000) {
     if (!plan || !Number.isFinite(plan.entry) || !Number.isFinite(plan.stop) || plan.entry <= 0) return 0;
-    const risk = sharedControl?.risk || {};
     const unitRisk = Math.abs(plan.entry - plan.stop) + plan.entry * FEE_SLIP_FRAC;
     if (unitRisk <= 0) return 0;
-    const riskFrac = (Number(risk.riskPerTradePct) || (RISK_PER_TRADE_FRAC * 100)) / 100;
-    const maxLeverage = Number(risk.maxLeverage || MAX_LEV_CAP);
-    const rawQty = (equity * riskFrac) / unitRisk;
-    const maxQty = (equity * maxLeverage) / plan.entry;
+    const rawQty = (equity * RISK_PER_TRADE_FRAC) / unitRisk;
+    const maxQty = (equity * MAX_LEV_CAP) / plan.entry;
     const qty = Math.min(rawQty, maxQty);
     return plan.entry >= 100 ? Number(qty.toFixed(3)) : plan.entry >= 1 ? Number(qty.toFixed(2)) : Math.round(qty);
   }
@@ -314,9 +311,7 @@
       this._notifyUi();
 
       const foundSignals = [];
-      const sharedControl = root.EncryptosEngineControl?.getConfig?.() || null;
-      const sharedRisk = sharedControl?.risk || {};
-      const fallbackTf = sharedControl?.mtf?.entryTf || this.cfg.tf || '15m';
+      const fallbackTf = this.cfg.tf || '15m';
       const lim = Number(this.cfg.candleLimit) || 240;
       const periodMap = { '1m': '5m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
 
@@ -340,15 +335,11 @@
 
           // Consulta o Timeframe Campeão e Estratégia aprendida especificamente para esta moeda!
           const learnedProf = useLearned ? learner.getApprovedProfile(sym) : null;
-          const timeframeLayers = root.EncryptosEngineControl
-            ? root.EncryptosEngineControl.resolveTimeframes(fallbackTf, learnedProf?.bestTf || null, sharedControl)
-            : null;
-          let coinTf = timeframeLayers?.entryTf || learnedProf?.bestTf || fallbackTf;
+          let coinTf = learnedProf?.bestTf || fallbackTf;
 
           // Proteção extra: nunca roda 1m às cegas em moeda não aprovada explicitamente para 1m!
-          if (coinTf === '1m' && (!learnedProf || learnedProf.bestTf !== '1m')) coinTf = '5m';
-          if (sharedControl?.mtf?.enabled && root.EncryptosFractalEngine?.prefetchHtfContext) {
-            await root.EncryptosFractalEngine.prefetchHtfContext(sym);
+          if (coinTf === '1m' && (!learnedProf || learnedProf.bestTf !== '1m')) {
+            coinTf = '5m';
           }
 
           const derivPeriod = periodMap[coinTf] || '15m';
@@ -392,14 +383,6 @@
               eassetsSnapshot: bridge?.getRawAsset?.(sym) || null,
               timelineRows: bridge?.getTimelineRows?.(sym) || null,
               savedDnaSpecs: coinDnaList,
-              config: {
-                leverage: Number(sharedRisk.maxLeverage || sharedRisk.leverage || 10),
-                stopMode: sharedRisk.stopMode || 'STRUCTURAL',
-                stopFixedPct: Number(sharedRisk.fixedStopPct || 3),
-                stopAtrMult: Number(sharedRisk.atrStopMult || 1.5),
-                beTriggerPct: Number(sharedRisk.beTriggerRoePct ?? 8),
-                totalCostPct: FEE_SLIP_FRAC
-              },
               forceStrategyId: (!panelMaster && learnedProf) ? (learnedProf.dnaSpec?.id || learnedProf.rawStrategyId) : undefined,
               usePanelMaster: Boolean(panelMaster)
             });
@@ -442,69 +425,27 @@
           }
 
           const equityRef = Number(bridge?.getEquity?.()) || 10000;
-          const indicativeQty = calcIndicativeQty(plan, equityRef, { risk: Object.assign({}, sharedRisk, { riskPerTradePct: Number(sharedRisk.riskPerTradePct) || 0.5 }) });
+          const indicativeQty = calcIndicativeQty(plan, equityRef);
 
           this.lastTriggeredMap.set(sym, Date.now());
-          const signalTs = Date.now();
-          const signalId = `RADAR_LOOP_${sym}_${this.cycleCount}_${signalTs}`;
-          const bestStats = opt?.best?.stats || {};
-          const rawEassets = bridge?.getRawAsset?.(sym) || {};
-          const oiCandidate = rawEassets['oi_trend:5m'] ?? rawEassets.oi_trend ?? rawEassets.oiTrend5m ??
-            lastFeat?.oiTrend ?? lastFeat?.oiTrend5m ?? lastFeat?.oiChangePct ?? lastFeat?.oiTrendPct;
-          const oiTrend = oiCandidate === null || oiCandidate === undefined || oiCandidate === ''
-            ? undefined
-            : (Number.isFinite(Number(oiCandidate)) ? Number(oiCandidate) : undefined);
-          const mlCandidate = lv.neural16D?.probability ?? lv.neural16D?.prob ?? lv.neural16D?.winProbability ??
-            lv.realMl?.probability ?? lv.realMl?.prob;
-          const mlProb = mlCandidate === null || mlCandidate === undefined || mlCandidate === ''
-            ? undefined
-            : (Number.isFinite(Number(mlCandidate)) ? Number(mlCandidate) : undefined);
-          const signalMetrics = {
-            rsi: Number.isFinite(Number(lastFeat?.rsi)) ? Number(lastFeat.rsi) : undefined,
-            oiTrend,
-            exp: Number.isFinite(Number(lastFeat?.exp)) ? Number(lastFeat.exp) : undefined,
-            expBtc: Number.isFinite(Number(lastFeat?.expBtc)) ? Number(lastFeat.expBtc) : undefined,
-            tpsJumpRatio: Number.isFinite(Number(lastFeat?.tpsJumpRatio)) ? Number(lastFeat.tpsJumpRatio) : undefined,
-            distFromBaseAtr: Number.isFinite(Number(lastFeat?.distFromBaseAtr)) ? Number(lastFeat.distFromBaseAtr) : undefined,
-            rangeLvl: Number.isFinite(Number(lastFeat?.rangeLvl)) ? Number(lastFeat.rangeLvl) : undefined
-          };
-          const signalStats = {
-            totalExec: Number(bestStats.totalExec) || 0,
-            winRate: Number.isFinite(Number(bestStats.winRate)) ? Number(bestStats.winRate) : undefined,
-            oosNetPct: Number.isFinite(Number(bestStats.oosNetPct)) ? Number(bestStats.oosNetPct) : undefined,
-            netReturnPct: Number.isFinite(Number(bestStats.netReturnPct)) ? Number(bestStats.netReturnPct) : undefined
-          };
           const hit = {
-            id: signalId,
-            signalId,
-            sourcePipeline: 'RADAR_AUTO_LOOP',
+            id: `${sym}_${Date.now()}`,
             cycleNumber: this.cycleCount,
-            signalTs,
             symbol: sym,
             tf: coinTf,
-            leverage: Number(sharedRisk.maxLeverage || sharedRisk.leverage || plan.leverage || 10),
-            stopMode: sharedRisk.stopMode || 'STRUCTURAL',
-            atrPct: Number(lastFeat?.atrPct) || (Number(lastFeat?.atr) > 0 && Number(lastFeat?.close || lastCandle.close) > 0 ? (Number(lastFeat.atr) / Number(lastFeat.close || lastCandle.close)) * 100 : undefined),
             learnedProfileUsed: Boolean(learnedProf),
             learnedConfidence: learnedProf?.confidence || null,
             signatureMatched: sigAlign.matched,
             score: effectiveScore,
-            scoreRaw: Number(lv?.scoreLong) || 0,
-            scoreThreshold: Number(this.cfg.minScoreAPlus) || 74,
             isAPlus: Boolean(lv.isAPlus || sigAlign.matched),
             directTrigger: Boolean(lv.directTrigger),
-            neuralVerdict: lv.neural16D?.verdict || null,
-            mlProb,
-            oiTrend,
-            stats: signalStats,
-            signalMetrics,
             exhaustionWindowBars: this.exhaustionWindowBars,
             strategyName: lv.strategyName,
             reasons: [...(lv.reasons || []), ...(sigAlign.details || [])],
             plan,
             indicativeQty,
             formattedSummary: '',
-            ts: signalTs
+            ts: Date.now()
           };
           hit.formattedSummary = formatHitSummaryLine(hit);
 
@@ -516,9 +457,17 @@
             'ok'
           );
 
-          // Browser Auto-Loop is analysis/visualization only.
-          // Cloud Worker independently evaluates the same persisted Radar profile and is
-          // the sole automatic executor, so this page must never emit an order event.
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('eq2:auto-signal', { detail: hit }));
+          }
+
+          if (this.cfg.autoOpenPaperBot && typeof bridge?.dispatchToPaperBot === 'function') {
+            const dispatched = bridge.dispatchToPaperBot(hit);
+            if (dispatched === false) {
+              this.lastSkippedGuard += 1;
+              this._pushAudit(`🛡️ Guardião vetou abertura automática de ${sym}`, 'warn');
+            }
+          }
         }
 
         this.lastCycleDurationMs = Date.now() - startedAt;

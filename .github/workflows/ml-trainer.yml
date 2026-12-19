@@ -1,5 +1,7 @@
 name: Encryptos Real ML Trainer
 on:
+  schedule:
+    - cron: "15 */2 * * *"
   workflow_dispatch:
     inputs:
       max_coins:

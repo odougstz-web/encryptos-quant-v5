@@ -2337,7 +2337,7 @@
     if (!sym) return Promise.resolve(false);
     var now = Date.now();
     if (!STATE.htfKlinesCache[sym]) STATE.htfKlinesCache[sym] = {};
-    var tfs = ['15m', '1h', '4h', '1d'];
+    var tfs = ['15m', '1h', '4h'];
     var jobs = [];
 
     for (var i = 0; i < tfs.length; i++) {

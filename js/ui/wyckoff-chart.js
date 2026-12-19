@@ -692,7 +692,7 @@
   function connectLiveWs(sym, tf) {
     if (STATE.ws) { try { STATE.ws.close(); } catch (_) {} STATE.ws = null; }
     try {
-      const ws = new WebSocket('wss://fstream.binance.com/market/ws/' + sym.toLowerCase() + '@kline_' + tf);
+      const ws = new WebSocket('wss://fstream.binance.com/ws/' + sym.toLowerCase() + '@kline_' + tf);
       STATE.ws = ws;
       ws.onmessage = (ev) => {
         try {

@@ -249,12 +249,6 @@
       '#' + DRAWER_ID + '.is-collapsed { max-height: 0 !important; opacity: 0; pointer-events: none; border-bottom-color: transparent; }',
       '#' + DRAWER_ID + '.is-expanded { max-height: 440px; opacity: 1; overflow-y: auto; }',
 
-      '@media (max-width: 767px) {',
-      '  body:not(.eq-draw-tools-on) #eq-ltb-top-toolbar, body:not(.eq-draw-tools-on) #eq-ltb-legend-bar, body:not(.eq-draw-tools-on) #eq-ltb-bottom-logstrip { display:none !important; }',
-      '  body.eq-draw-tools-on #eq-ltb-top-toolbar { display:flex !important; }',
-      '  body.eq-draw-tools-on #eq-ltb-legend-bar { display:flex !important; }',
-      '  body.eq-draw-tools-on #eq-ltb-bottom-logstrip { display:flex !important; }',
-      '}',
       '@media (max-width: 1023px) {',
       '  #' + HEADER_ID + ' .eq-ht-nav { display: none; }',
       '}'

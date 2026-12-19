@@ -26,8 +26,6 @@ function setup() {
   const elements = { 'btn-cloud-sync': new Element('button') };
   const content = new Element('div');
   const close = new Element('button');
-  elements['btn-cloud-sync'].parentElement = new Element('header');
-  elements['eq-ml-weights'] = content;
   const document = {
     readyState: 'loading', hidden: false, body: new Element('body'),
     createElement: tag => new Element(tag),
@@ -40,7 +38,7 @@ function setup() {
     addEventListener: (name, fn) => { windowListeners[name] = fn; }
   };
   const fetch = url => new Promise((resolve, reject) => calls.push({ url, resolve, reject }));
-  const context = { ...window, EncryptosFeature16: require('../js/ml/feature-vec16.js'), document, window, fetch, setInterval: fn => { timer = fn; }, Date, Number, String, Math, Array, encodeURIComponent };
+  const context = { document, window, fetch, setInterval: fn => { timer = fn; }, Date, Number, String, Math, Array, encodeURIComponent };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/ml/ml-brain-bridge.js'), 'utf8'), context);
   listeners.DOMContentLoaded();
   return { elements, content, calls, tick: () => timer(), setConfig: cfg => { config = cfg; windowListeners['eq:cloud-config-updated'](); } };
@@ -61,18 +59,18 @@ test('lê modelo real, apresenta amostras, acurácia e todos os pesos, e atualiz
   assert.match(s.calls[0].url, /ml_brain_live\.json\?auth=a%2Bb$/);
   reply(s.calls[0], payload);
   await settle();
-  assert.equal(s.elements['btn-real-ml-audit'].textContent, '🧠 ML 123 • OOS 72%');
+  assert.equal(s.elements['btn-ml-brain'].textContent, '🧠 ML 123 • OOS 72%');
   const table = s.content.children.find(child => child.tag === 'table');
   assert.deepEqual(table.children[1].children.map(child => child.textContent), ['OI_Fluxo', '1.2500', '0.2500']);
   assert.equal(table.children[2].children[0].textContent, '<img src=x>');
   s.tick();
   reply(s.calls[1], { ...payload, totalSamplesInDb: 130, winModel: { ...payload.winModel, oosAccuracyPct: 75 } });
   await settle();
-  assert.equal(s.elements['btn-real-ml-audit'].textContent, '🧠 ML 130 • OOS 75%');
+  assert.equal(s.elements['btn-ml-brain'].textContent, '🧠 ML 130 • OOS 75%');
   s.tick();
   s.calls[2].reject(new Error('offline'));
   await settle();
-  assert.match(s.elements['btn-real-ml-audit'].title, /última leitura/);
+  assert.match(s.elements['btn-ml-brain'].title, /última leitura/);
 });
 
 test('indica ausência de modelo e descarta respostas da configuração anterior', async () => {
@@ -82,19 +80,16 @@ test('indica ausência de modelo e descarta respostas da configuração anterior
   await settle();
   reply(s.calls[0], payload);
   await settle();
-  assert.equal(s.elements['btn-real-ml-audit'].textContent, '🧠 ML — • OOS —%');
-  assert.match(s.elements['btn-real-ml-audit'].title, /Aguardando publicação/);
+  assert.equal(s.elements['btn-ml-brain'].textContent, '🧠 ML — • OOS —%');
+  assert.match(s.elements['btn-ml-brain'].title, /Aguardando publicação/);
   s.setConfig({ enabled: false, dbUrl: 'https://new.example.test' });
-  assert.match(s.elements['btn-real-ml-audit'].title, /desativada/);
+  assert.match(s.elements['btn-ml-brain'].title, /desativada/);
   assert.equal(s.calls.length, 2);
 });
 
-test('as três páginas carregam o encoder e o motor antes da ponte', () => {
+test('as três páginas carregam a ponte imediatamente após o motor', () => {
   for (const page of ['index.html', 'backtest.html', 'chart.html']) {
     const html = fs.readFileSync(path.join(__dirname, '..', page), 'utf8');
-    const encoder = html.indexOf('js/ml/feature-vec16.js');
-    const engine = html.indexOf('js/strategy/backtest-engine.js');
-    const bridge = html.indexOf('js/ml/ml-brain-bridge.js');
-    assert.ok(encoder >= 0 && engine > encoder && bridge > engine, page);
+    assert.match(html, /<script src="\.\/js\/backtest-engine\.js\?v=3\.9"><\/script>\s*<script src="\.\/js\/ml-brain-bridge\.js\?v=2\.1"><\/script>/);
   }
 });

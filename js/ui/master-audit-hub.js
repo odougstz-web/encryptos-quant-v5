@@ -1,5 +1,5 @@
 /**
- * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.3.2)
+ * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.0.0)
  * Botão Mestre Único (Zero Build / Vanilla JS IIFE / Safari iOS / Stealth Carbono).
  * Reúne em 1 painel: Acertos (Aprender) · Erros (Corrigir) · Vetados vs. Entraria (Sincronia)
  * · Top Altas Perdidas do Dia (Raiz t0 + 12 Agentes) · Envio Direto p/ ML 16D · Cópia do Dossiê.
@@ -7,11 +7,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.3.2') {
+  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.0.0') {
     return;
   }
 
-  const VERSION = '1.3.2';
+  const VERSION = '1.0.0';
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const SB_CFG_KEY = 'eq_supabase_direct_cfg_v1';
   const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
@@ -60,7 +60,6 @@
   }
 
   function safeNum(v, dec = 2) {
-    if (v == null || v === '') return null;
     const n = Number(v);
     return Number.isFinite(n) ? Number(n.toFixed(dec)) : null;
   }
@@ -208,20 +207,15 @@
           const rows = arr.map((k) => {
             const close = Number(k[4]);
             const quoteVol = Number(k[7]) || (Number(k[5]) * close);
-            const buy = k[10] == null || k[10] === '' ? null : Number(k[10]);
-            const buyQuote = Number.isFinite(buy) && buy >= 0 && buy <= quoteVol ? buy : (quoteVol * (close >= Number(k[1]) ? 0.54 : 0.46));
-            const marketSource = url.includes('fapi.') ? 'BINANCE_USDM' : 'BINANCE_SPOT';
+            const buyQuote = Number(k[10]) || (quoteVol * (close >= Number(k[1]) ? 0.54 : 0.46));
             return {
               time: Math.floor(Number(k[0]) / 1000),
-              closeSec: (Number(k[6]) + 1) / 1000,
-              marketSource, marketSymbol:sym, marketTf:tf,
               open: Number(k[1]),
               high: Number(k[2]),
               low: Number(k[3]),
               close,
               volume: quoteVol,
               trades: Number(k[8]) || 0,
-              observedBuyQuote: root.EncryptosLiquidityWatch?.observedBuy(k, url.includes('fapi.')),
               takerBuyVol: buyQuote,
               marketType: url.includes('fapi.') ? 'PERP' : 'SPOT'
             };
@@ -780,155 +774,12 @@
     return [];
   }
 
-  // Pin analytical windows to real exchange closes. The open tail cannot set
-  // the peak, trigger a retrospective entry, or participate in the sync check.
-  function closedAuditBars(rows, tf, asOfSec) {
-    const step = TF_SEC[tf];
-    return step && Array.isArray(rows) ? rows.filter(row => Number.isSafeInteger(row?.time) &&
-      row.closeSec === row.time + step && row.closeSec <= asOfSec) : [];
-  }
-
-  function paperAuditAt(candles, idx, symbol, tf, side='LONG') {
-    const trigger = candles?.[idx];
-    const api = root.EncryptosE123Decision;
-    if (!api?.buildPaperTriggerEvidence || ![60,300,900].includes(TF_SEC[tf])) return null;
-    if (!trigger || trigger.marketSource !== 'BINANCE_USDM' || trigger.marketSymbol !== symbol ||
-        trigger.marketTf !== tf || trigger.closeSec !== trigger.time + TF_SEC[tf]) {
-      return {status:'INSUFFICIENT_DATA',reason:'SEM_VELA_USDM_IDENTIFICADA'};
-    }
-    return api.buildPaperTriggerEvidence({candles:candles.slice(Math.max(0,idx-24),idx+1),
-      symbol, tf, side, asOfSec:trigger.closeSec, triggerOpenSec:trigger.time});
-  }
-
-  function liveCloudAuditRows(radar, asOfMs) {
-    const ts=Number(radar?.ts);
-    if (!(ts>0 && asOfMs-ts>=0 && asOfMs-ts<=120000)) return [];
-    const queue=Array.isArray(radar.scannedQueue)?radar.scannedQueue:[];
-    const rows=queue.map(q=>{
-      const tape=q.structureAudit?.paperKlines;
-      const failed=[tape?.repair,tape?.failure].includes('USD_M_HTTP_451')?'USD_M_HTTP_451':tape?.failure||null;
-      const botStatus=failed?'DATA_UNAVAILABLE':String(q.verdict||q.status||'AUDITED').toUpperCase();
-      return {symbol:q.symbol, source:'Radar Ao Vivo',botStatus,botSide:q.side||null,botTf:q.tf||null,
-        cloudTrigger:q.structureAudit?.paperTrigger||null, botKlineFailure:failed,
-        botVeto:botStatus==='VETOED'?(q.structureAudit?.firstEffectiveVeto||q.vetoReason||null):null,
-        cloudStopStage:failed?'DADOS':botStatus==='VETOED'?'ESTRATEGIA':null,
-        botScore:failed?null:safeNum(q.score??q.finalScore,1),
-        botMl:failed?null:safeNum(q.mlProb??q.ml,1)};
-    });
-    const seen=new Set(rows.map(x=>x.symbol));
-    const coverage=radar.scanCoverage?.schemaVersion===1?Object.entries(radar.scanCoverage.bySymbol||{}):[];
-    for(const [symbol,q] of coverage) {
-      if(seen.has(symbol)||q.status!=='DATA_UNAVAILABLE') continue;
-      rows.push({symbol,source:'Radar Ao Vivo',botStatus:'DATA_UNAVAILABLE',botSide:q.side||null,
-        botTf:q.tf||null,cloudStopStage:'DADOS',botKlineFailure:q.paperKlines?.failure||q.reason||null,
-        botVeto:null,botScore:null,botMl:null});
-    }
-    return rows;
-  }
-
-  function cloudAuditLabel(item) {
-    if(item.botStatus==='DATA_UNAVAILABLE') return 'Dados indisponíveis · '+(item.botKlineFailure||'sem velas confirmadas');
-    if(item.botStatus==='APPROVED') return 'Sinal aprovado · abertura não confirmada aqui';
-    if(item.botStatus==='APPROVED_OPENED') return 'Abertura Paper registrada';
-    if(item.botStatus==='VETOED') return 'Primeiro veto publicado · '+(item.botVeto||'motivo não registrado');
-    return [item.botStatus,item.botVeto].filter(Boolean).join(' · ');
-  }
-
-  function compareCloudAudit(item, radarTs, nowMs, tf, local, audit12) {
-    const fail = reason => ({divergence:null, reason});
-    if (item.source !== 'Radar Ao Vivo' || !(nowMs-radarTs>=0 && nowMs-radarTs<=120000)) return fail('Sem parecer Cloud atual com identificação');
-    if (item.botTf !== tf || item.botSide !== 'LONG') return fail('Outro período ou lado');
-    if (item.botKlineFailure) return fail('Cloud sem prova USD-M: ' + item.botKlineFailure);
-    const remote = item.cloudTrigger;
-    if (!remote?.triggerCloseSec || remote.triggerCloseSec !== local?.triggerCloseSec) return fail('Sem a mesma vela fechada nos dois motores');
-    if (!root.EncryptosE123Decision?.samePaperTrigger?.(local, remote)) return fail('Sem prova da mesma caixa e molde');
-    if (!['APPROVED','VETOED'].includes(item.botStatus) || !audit12) return fail('Sem veredito comparável neste ciclo');
-    const difference = (audit12.verdict === 'ENTRARIA' && item.botStatus === 'VETOED') ||
-      (audit12.verdict === 'VETADO' && item.botStatus === 'APPROVED');
-    return {divergence:difference, reason:difference ? 'Mesma estrutura; vereditos diferentes (filtros separados)' : 'Mesma vela, caixa e molde'};
-  }
-
-  function paperRallyReplay(candles, hit, symbol, tf, macro15m) {
-    const seal=(proof, idx, setup) => {
-      const bar=candles[idx], peakIndex=hit.idx+hit.fut.barsToPeak;
-      const remaining=candles.slice(idx+1,peakIndex+1);
-      if (!remaining.length) return null;
-      return {setup, candleOpenSec:bar.time, candleCloseSec:bar.closeSec, price:bar.close,
-        barsAfterRoot:idx-hit.idx,
-        remainingMfePct:safeNum(Math.max(0,(Math.max(...remaining.map(x=>x.high))/bar.close-1)*100)),
-        adverseThroughPeakPct:safeNum(Math.max(0,(1-Math.min(...remaining.map(x=>x.low))/bar.close)*100)),
-        referenceLevel:proof.entryAnchor ?? proof.defendedLevel ?? proof.breakoutLevel ?? null};
-    };
-    const atRoot=paperAuditAt(candles,hit.idx,symbol,tf);
-    const result={source:'BINANCE_USDM', scope:'REPLAY_ESTRUTURAL_SEM_EXECUCAO', rootStatus:atRoot?.status ?? 'UNSUPPORTED',
-      rootReason:atRoot?.reason ?? null, firstOperationalStructure:null, firstShadowE2:null, firstShadowE3:null};
-    if (!atRoot || atRoot.reason === 'SEM_VELA_USDM_IDENTIFICADA') return result;
-    const shadow=root.EncryptosPaperEntryShadow?.evaluateEntryShadow;
-    const snap=(rows, frame, asOfSec) => {
-      if (!Array.isArray(rows) || !rows.length) return null;
-      const end=Math.floor(asOfSec/TF_SEC[frame])*TF_SEC[frame];
-      const bars=rows.filter(r=>r.closeSec<=end).slice(-36);
-      if (bars.some(r=>r.marketSource!=='BINANCE_USDM'||r.marketSymbol!==symbol||r.marketTf!==frame)) return null;
-      return {symbol,tf:frame,source:'BINANCE_USDM',observedAtSec:asOfSec,completeThroughSec:end,candles:bars};
-    };
-    for (let offset=0;offset<hit.fut.barsToPeak;offset++) {
-      const idx=hit.idx+offset;
-      const proof=offset===0?atRoot:paperAuditAt(candles,idx,symbol,tf);
-      if (!result.firstOperationalStructure&&proof?.status==='PASS') result.firstOperationalStructure=seal(proof,idx,proof.setup);
-      if (!shadow||!['5m','15m'].includes(tf)) continue;
-      const asOfSec=candles[idx].closeSec;
-      const entryCandles=snap(candles,tf,asOfSec);
-      if (!entryCandles) continue;
-      for (const setup of ['E2','E3']) {
-        const key='firstShadow'+setup;
-        if (result[key]) continue;
-        const macro=setup==='E3'?snap(tf==='15m'?candles:macro15m,'15m',asOfSec):null;
-        if (setup==='E3'&&!macro) continue;
-        const observed=shadow({symbol,side:'LONG',strategy:setup,entryTf:tf,asOfSec,entryCandles,macro15m:macro});
-        if (observed?.structure?.state==='PROVEN') result[key]=seal(observed.structure.proof,idx,setup);
-      }
-    }
-    return result;
-  }
-
-  // A trigger at the close of the peak candle cannot capture its high.
-  function firstTriggerBeforePeak(hit, evaluate, requireApproval = false) {
-    for (let offset = 0; offset < hit.fut.barsToPeak; offset++) {
-      const audit = offset ? evaluate(hit.idx + offset) : hit.audit;
-      if (!audit?.triggerType || audit.triggerType === 'SEM_GATILHO') continue;
-      if (requireApproval && audit.verdict !== 'ENTRARIA') continue;
-      return {
-        ok12: audit.okCount, score: audit.score, price: audit.metrics.entryPrice,
-        warnings: audit.softWarns,
-        missingConfirmations: Math.max(0, 7-audit.okCount),
-        barsAfterRoot: offset, candleTimeSec: audit.metrics.timeSec,
-        trigger: audit.triggerType, verdict: audit.verdict, vetoes: audit.hardVetos
-      };
-    }
-    return null;
-  }
-
-  // Same fixed one-hour window for the tracked traps and retrospectively chosen roots.
-  function studyLiquidity(kl, idx, tf, side, botCfg) {
-    const watch = root.EncryptosLiquidityWatch;
-    if (!watch || tf !== '15m' || side !== 'LONG' || idx < 18) return null;
-    const minTakerRatio = Number(botCfg?.minTakerRatio) || 1.15;
-    const path = [];
-    for (let i=idx; i<=idx+4 && i<kl.length-1; i++) {
-      const asOfSec = kl[i].time + 900;
-      if (kl[i].time !== kl[idx].time + (i-idx)*900 || asOfSec > Date.now()/1000) break;
-      const state = watch.inspect(kl.slice(i-18,i+1), {tf,side,asOfSec,minTakerRatio});
-      path.push({closeSec:asOfSec,...state});
-    }
-    return {tf, minTakerRatio, complete:path.length===5 && path.every(r=>r.state!=='NO_DATA'), path};
-  }
-
   function bucketVetoLabel(raw) {
     const low = String(raw || '').toLowerCase();
     if (!low) return 'sem_motivo';
     if (low.includes('fora do top 35')) return 'fora_top35_eassets_na_raiz';
     if (low.includes('a11') || low.includes('corredor') || low.includes('corridor')) return 'corredor_curto';
-    if (/\ba1\b/.test(low) || low.includes('base atr') || low.includes('esticad') || low.includes('ema29')) return 'esticada_longe_base';
+    if (low.includes('a1') || low.includes('base atr') || low.includes('esticad') || low.includes('ema29')) return 'esticada_longe_base';
     if (low.includes('a6') || low.includes('pavio')) return 'pavio_rejeicao';
     if (low.includes('a7') || low.includes('oi')) return 'oi_ausente_ou_fraco';
     if (low.includes('a9') || low.includes('tps') || low.includes('hft')) return 'tps_hft_baixo';
@@ -941,23 +792,6 @@
     return String(raw).slice(0, 44);
   }
 
-  function rankRootFilters(rallies) {
-    const filters = new Map();
-    for (const row of rallies) {
-      const seen = new Set();
-      for (const reason of row.whyNotReasons) {
-        const filter = bucketVetoLabel(reason);
-        if (seen.has(filter)) continue;
-        seen.add(filter);
-        const hit = filters.get(filter) || {filter, count: 0, symbols: [], sample: reason};
-        hit.count++;
-        hit.symbols.push(row.symbol);
-        filters.set(filter, hit);
-      }
-    }
-    return [...filters.values()].sort((a, b) => b.count - a.count);
-  }
-
   async function runFullAudit() {
     if (STATE.running) return;
     STATE.running = true;
@@ -968,8 +802,6 @@
     try {
       const cfg = getCloudCfg();
       const tf = STATE.tf || '15m';
-      const auditAsOfMs = Date.now();
-      const auditAsOfSec = Math.floor(auditAsOfMs/1000);
 
       const [
         tgState,
@@ -979,8 +811,7 @@
         top3Node,
         curationVault,
         mlBrain,
-        stdLatest,
-        ledgerPositions
+        stdLatest
       ] = await Promise.all([
         fbRequest(cfg, 'telegram_cloud_state'),
         fbRequest(cfg, 'telegram_cloud_config'),
@@ -989,8 +820,7 @@
         fbRequest(cfg, 'ml_top3_tracker'),
         fbRequest(cfg, 'ml_curation_vault'),
         fbRequest(cfg, 'ml_brain_live'),
-        fbRequest(cfg, 'standardized_latest'),
-        fbRequest(cfg, 'paper_execution_ledger/positions', 'GET', null, 12000)
+        fbRequest(cfg, 'standardized_latest')
       ]);
 
       const botCfg = radarNode?.activeConfig || tgConfig || {};
@@ -1005,52 +835,62 @@
         fetchTop24hAltGainers(14)
       ]);
 
-      // 1. O Ledger canônico substituiu watching/history do nó Telegram.
-      // Nunca usar rótulos do Tracker como prova de abertura ou resultado.
+      // 1. Reunir sinais executados pelo Bot (Acertos & Erros)
       const wins = [];
       const losses = [];
-      const tracker = [];
       const botTouchedSyms = new Set();
-      const ledgerReader = root.EncryptosPaperAccountLedger?.readClosedPaperHistory;
-      const ledgerAvailable = ledgerPositions != null && typeof ledgerReader === 'function';
-      const closedPaper = ledgerAvailable ? ledgerReader(ledgerPositions) : [];
-      const closedTotal = ledgerAvailable ? Object.values(ledgerPositions).filter(p => p?.status==='CLOSED' && ['PAPER_CLOUD','PAPER_RADAR','PAPER_TERMINAL'].includes(p.source)).length : null;
-      const paperStats = { available:ledgerAvailable, closedTotal, closed:0, wins:0, losses:0, scratch:0, netUsd:0, missingNetUsd:0, missingHistory:ledgerAvailable ? Math.max(0,closedTotal-closedPaper.length) : null };
+
       const rawBotTrades = [];
-      const rawTracker = [];
-      const numeric = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
-      const asSec = value => {
-        if (!numeric(value) || Number(value) <= 0) return null;
-        return Math.floor(Number(value) >= 1e12 ? Number(value)/1000 : Number(value));
-      };
-      for (const p of Object.values(ledgerPositions || {})) {
-        if (p?.symbol && ['PAPER_CLOUD','PAPER_RADAR','PAPER_TERMINAL'].includes(p.source) &&
-            (['OPEN','CLOSING'].includes(p.status) || (p.status==='CLOSED' && (asSec(p.closedAt) || 0) >= auditAsOfSec - 86400))) botTouchedSyms.add(String(p.symbol).toUpperCase());
+      for (const w of Object.values(tgState?.watching || {})) {
+        if (!w?.symbol) continue;
+        botTouchedSyms.add(String(w.symbol).toUpperCase());
+        const mfe = Number(w.mfePct) || 0;
+        const roe = Number(w.lastRoePct) || 0;
+        if (mfe >= 6 || roe >= 35) {
+          rawBotTrades.push({
+            id: `TG_OPEN_${w.symbol}_${w.openedSec || 0}`,
+            source: 'Bot TG (Aberta)',
+            symbol: String(w.symbol).toUpperCase(),
+            tf: w.tf || tf,
+            side: String(w.side || 'LONG').toUpperCase(),
+            timeSec: Number(w.openedSec) || Math.floor(Date.now() / 1000),
+            entryPrice: Number(w.entry) || 0,
+            mfePct: mfe,
+            maePct: Math.abs(Number(w.maePct) || 0),
+            roePct: roe,
+            netPct: safeNum(roe / (Number(botCfg.leverage) || 10), 2) || 0,
+            setupTag: w.setupTag || `${w.subBotId || 'Bot'} Aberta`,
+            vec16: isValidVec16(w.vec16) ? w.vec16 : null,
+            outcome: 'WIN'
+          });
+        }
       }
-      for (const h of closedPaper) {
-        const netUsd = h.netUsd ?? h.realizedNetUsd ?? h.pnlUsd;
-        if (!numeric(netUsd)) { paperStats.missingNetUsd++; continue; }
-        const pnl = Number(netUsd);
-        paperStats.netUsd += pnl;
-        paperStats.closed++;
-        if (pnl > 0.005) paperStats.wins++;
-        else if (pnl < -0.005) paperStats.losses++;
-        else paperStats.scratch++;
-        const opened = asSec(h.openedSec ?? h.openedAt ?? h.openedAtMs);
-        if (Math.abs(pnl) <= 0.005 || !opened || !TF_SEC[h.tf] ||
-            !numeric(h.entry) || Number(h.entry) <= 0 || !numeric(h.netPct) ||
-            !numeric(h.mfePct) || !numeric(h.maePct) || !numeric(h.roePct ?? h.realizedRoePct)) continue;
+
+      for (const h of (Array.isArray(tgState?.history) ? tgState.history : []).slice(-25)) {
+        if (!h?.symbol) continue;
+        const sym = String(h.symbol).toUpperCase();
+        botTouchedSyms.add(sym);
+        const roe = Number(h.roePct ?? h.realizedRoePct) || 0;
+        const mfe = Number(h.mfePct) || 0;
+        const mae = Math.abs(Number(h.maePct) || 0);
+        if (h.mlOutcome === 'BE_SCRATCH' || (Math.abs(roe) < 8 && mfe < 3.5)) continue;
         rawBotTrades.push({
-          id:h.id, source:h.source, ledgerConfirmed:true, ledgerLegacy:h.ledgerLegacy,
-          symbol:h.symbol, tf:h.tf, side:String(h.side || 'LONG').toUpperCase(),
-          timeSec:opened, entryPrice:Number(h.entry), mfePct:Number(h.mfePct),
-          maePct:Math.abs(Number(h.maePct)), roePct:Number(h.roePct ?? h.realizedRoePct),
-          netPct:Number(h.netPct), netUsd:pnl, setupTag:h.setupTag || h.strategyKey || h.closeReason || 'PAPER',
-          vec16:isValidVec16(h.vec16) ? h.vec16 : null, outcome:pnl > 0 ? 'WIN' : 'LOSS'
+          id: String(h.id || `TG_${sym}_${h.openedSec || 0}`),
+          source: 'Bot TG (Fechada)',
+          symbol: sym,
+          tf: h.tf || tf,
+          side: String(h.side || 'LONG').toUpperCase(),
+          timeSec: Number(h.openedSec) || Math.floor((Number(h.closedAt) || Date.now()) / 1000),
+          entryPrice: Number(h.entry) || 0,
+          mfePct: mfe,
+          maePct: mae,
+          roePct: roe,
+          netPct: Number(h.netPct ?? (roe / 10)) || 0,
+          setupTag: h.setupTag || h.closeReason || 'Bot TG 24/7',
+          vec16: isValidVec16(h.vec16) ? h.vec16 : null,
+          outcome: roe >= 8 ? 'WIN' : 'LOSS'
         });
       }
-      paperStats.netUsd = paperStats.closed ? safeNum(paperStats.netUsd,2) : null;
-      paperStats.winRatePct = paperStats.closed > 0 ? safeNum(paperStats.wins / paperStats.closed * 100,1) : null;
 
       for (const t3 of (Array.isArray(top3Node?.historyCompact) ? top3Node.historyCompact : []).slice(-24)) {
         if (!t3?.s || t3.lbl === 'SCRATCH' || t3.lbl === 'TRACKING') continue;
@@ -1058,9 +898,8 @@
         const isWin = ['WIN', 'MEGA_WIN', 'MEGA_40_50'].includes(t3.lbl);
         const mae = Math.abs(Number(t3.mae) || 0);
         if (!isWin && mae > 35) continue; // descarta anomalia de cotação (ex: XMR MAE 66%)
-        rawTracker.push({
+        rawBotTrades.push({
           id: `TOP3_${t3.id}`,
-          ledgerConfirmed:false,
           source: 'Top 3 Cloud',
           symbol: sym,
           tf: '15m',
@@ -1077,44 +916,34 @@
         });
       }
 
-      // Independent budgets: Tracker can no longer crowd all PAPER trades out.
-      const recentUnique = rows => {
-        const seenTrade = new Set();
-        return rows.filter(tr => !deletedMap[tr.id] && !seenTrade.has(tr.id) && seenTrade.add(tr.id))
-          .sort((a,b)=>(b.timeSec||0)-(a.timeSec||0)).slice(0,14);
-      };
-      const uniqueTrades = [...recentUnique(rawBotTrades), ...recentUnique(rawTracker)];
+      // Deduplica e audita até 14 trades recentes com candles reais
+      const seenTrade = new Set();
+      const uniqueTrades = rawBotTrades
+        .filter((tr) => !deletedMap[tr.id] && !seenTrade.has(tr.id) && seenTrade.add(tr.id))
+        .sort((a, b) => (b.timeSec || 0) - (a.timeSec || 0))
+        .slice(0, 14);
 
-      setProgress(38, `Auditando ${uniqueTrades.length} registros de curadoria nos 12 Agentes...`);
-      const btcByAuditTf = new Map([[tf,btcCandles]]);
+      setProgress(38, `Auditando ${uniqueTrades.length} operações reais (Acertos & Erros) nos 12 Agentes...`);
       for (let i = 0; i < uniqueTrades.length; i++) {
         const tr = uniqueTrades[i];
         const kl = await fetchKlines(tr.symbol, tr.tf || tf, 180);
-        let audit12 = null, liquidityStudy = null;
+        let audit12 = null;
         if (kl) {
           const barIdx = findClosestCandleIndex(kl, tr.timeSec);
           if (barIdx >= 22) {
-            liquidityStudy = studyLiquidity(kl, barIdx, tr.tf, tr.side, botCfg);
-            if (!btcByAuditTf.has(tr.tf)) btcByAuditTf.set(tr.tf, await fetchKlines('BTCUSDT', tr.tf, 180));
-            audit12 = evaluateCandle12Agents(kl, barIdx, btcByAuditTf.get(tr.tf), {
+            audit12 = evaluateCandle12Agents(kl, barIdx, btcCandles, {
               side: tr.side, isNearLive: barIdx >= kl.length - 3, easSnap: easMap[tr.symbol], mlBrain, botCfg
             });
           }
         }
-        const finalVec16 = tr.ledgerConfirmed ? tr.vec16 : null;
+        const finalVec16 = audit12?.vec16 || tr.vec16;
         const enriched = {
           ...tr,
-          liquidityStudy,
           vec16: finalVec16,
           audit12,
           alreadyCurated: Boolean(approvedMap[tr.id]),
-          suggestedStatus: tr.outcome === 'WIN' ? 'GOLD' :
-            (tr.netPct <= -0.5 && tr.mfePct < 6 ? 'TRAP_VETO' : 'REVIEW_EXIT')
+          suggestedStatus: tr.outcome === 'WIN' ? 'GOLD' : 'TRAP_VETO'
         };
-        if (!tr.ledgerConfirmed) {
-          tracker.push(enriched);
-          continue;
-        }
         if (tr.outcome === 'WIN') {
           wins.push(enriched);
           if (isValidVec16(finalVec16) && !enriched.alreadyCurated && enriched.mfePct >= 5) {
@@ -1122,7 +951,7 @@
           }
         } else {
           losses.push(enriched);
-          if (enriched.suggestedStatus === 'TRAP_VETO' && isValidVec16(finalVec16) && !enriched.alreadyCurated) {
+          if (isValidVec16(finalVec16) && !enriched.alreadyCurated) {
             STATE.selectedIds.add(enriched.id);
           }
         }
@@ -1131,19 +960,34 @@
       // 2. Vetados vs. Entraria (Sincronia Bot Nuvem × Motor Gráfico)
       setProgress(58, 'Cruzando Caixa-Preta 24h + Radar Ao Vivo com o Motor do Gráfico...');
       const decisionLogs = normalizeLogArray(decisionLogRaw);
-      const syncCandidates = liveCloudAuditRows(radarNode,auditAsOfMs);
-      const seenSync = new Set(syncCandidates.map(q=>q.symbol));
-      for (const lg of [...decisionLogs].sort((a,b)=>Number(b.ts||0)-Number(a.ts||0)).slice(0,14)) {
+      const radarQueue = Array.isArray(radarNode?.scannedQueue) ? radarNode.scannedQueue : [];
+      const syncCandidates = [];
+      const seenSync = new Set();
+
+      for (const q of radarQueue.slice(0, 8)) {
+        const sym = String(q?.symbol || q?.s || '').toUpperCase();
+        if (!sym || seenSync.has(sym)) continue;
+        seenSync.add(sym);
+        syncCandidates.push({
+          symbol: sym,
+          source: 'Radar Ao Vivo',
+          botStatus: String(q.status || (q.vetoReason ? 'VETOED' : 'AUDITED')).toUpperCase(),
+          botVeto: q.vetoReason || q.veto || q.reason || null,
+          botScore: safeNum(q.score ?? q.finalScore, 1),
+          botMl: safeNum(q.mlProb ?? q.ml, 1),
+          botTf: q.tf || botCfg.engineTf || null
+        });
+      }
+
+      for (const lg of decisionLogs.slice(-14).reverse()) {
         const sym = String(lg?.symbol || lg?.sym || lg?.s || '').toUpperCase();
         if (!sym || seenSync.has(sym) || syncCandidates.length >= 10) continue;
         seenSync.add(sym);
         syncCandidates.push({
           symbol: sym,
           source: 'Caixa-Preta 24h',
-          botStatus: lg.stage==='MARKET_DATA' || lg.reason==='USD_M_HTTP_451'
-            ? 'DATA_UNAVAILABLE' : String(lg.verdict || lg.status || 'SEM_VEREDITO').toUpperCase(),
-          botKlineFailure:lg.stage==='MARKET_DATA' || lg.reason==='USD_M_HTTP_451' ? lg.reason||null : null,
-          botVeto: lg.stage==='MARKET_DATA' || lg.reason==='USD_M_HTTP_451' ? null : lg.vetoReason || lg.veto || lg.reason || null,
+          botStatus: String(lg.status || 'VETOED').toUpperCase(),
+          botVeto: lg.vetoReason || lg.veto || lg.reason || null,
           botScore: safeNum(lg.score, 1),
           botMl: safeNum(lg.mlProb, 1),
           botTf: lg.tf || botCfg.engineTf || null
@@ -1166,22 +1010,25 @@
 
       const vetoedSync = [];
       for (const item of syncCandidates.slice(0, 8)) {
-        const kl = closedAuditBars(await fetchKlines(item.symbol, tf, 180),tf,auditAsOfSec);
-        const closedIdx = kl.length - 1;
+        const kl = await fetchKlines(item.symbol, tf, 180);
+        const closedIdx = kl ? kl.length - 2 : -1;
         const audit12 = closedIdx >= 22
           ? evaluateCandle12Agents(kl, closedIdx, btcCandles, {
             side: 'LONG', isNearLive: true, easSnap: easMap[item.symbol], mlBrain, botCfg
           })
           : null;
         const chartEng = checkChartEngineSync(item.symbol, tf, kl, btcCandles, easMap[item.symbol]);
-        const comparison = compareCloudAudit(item,Number(radarNode?.ts),auditAsOfMs,tf,
-          paperAuditAt(kl,closedIdx,item.symbol,tf),audit12);
+        const divergence = Boolean(
+          (audit12?.verdict === 'ENTRARIA' && item.botVeto) ||
+          (chartEng?.directTrigger && item.botVeto) ||
+          (!item.botVeto && item.botStatus === 'SIGNAL' && audit12?.verdict === 'VETADO')
+        );
         vetoedSync.push({
           ...item,
           inTop35: nativeTopSet.has(item.symbol),
           audit12,
           chartEng,
-          divergence:comparison.divergence, comparisonReason:comparison.reason
+          divergence
         });
       }
 
@@ -1195,34 +1042,23 @@
       for (let i = 0; i < missedCandidates.length; i++) {
         const g = missedCandidates[i];
         setProgress(76 + Math.round(((i + 1) / Math.max(1, missedCandidates.length)) * 20), `Analisando raiz de ${g.symbol} (+${g.chg24h.toFixed(1)}% 24h)...`);
-        const kl = closedAuditBars(await fetchKlines(g.symbol, tf, 180),tf,auditAsOfSec);
-        if (kl.length < 50) continue;
+        const kl = await fetchKlines(g.symbol, tf, 180);
+        if (!kl) continue;
         const rootHit = findBestMissedRoot(kl, btcCandles, easMap[g.symbol], mlBrain, botCfg);
         if (!rootHit) continue;
 
-        // The latest queue, cooldown and universe cannot establish a past decision.
-        const top35Now = nativeTopSet.size ? nativeTopSet.has(g.symbol) : null;
-        const whyNotReasons = rootHit.audit.hardVetos;
-        const cache = new Map();
-        const evaluate = (idx) => {
-          if (cache.has(idx)) return cache.get(idx);
-          const history = kl.slice(0, idx + 1);
-          const btc = btcCandles?.filter(b => b.time <= kl[idx].time);
-          const result = evaluateCandle12Agents(history, idx, btc, {
-            side: 'LONG', isNearLive: false, easSnap: null, mlBrain, botCfg
-          });
-          cache.set(idx,result);
-          return result;
-        };
-        const firstTrigger = firstTriggerBeforePeak(rootHit, evaluate);
-        const firstEligible = firstTriggerBeforePeak(rootHit, evaluate, true);
-        const firstReason = firstTrigger?.vetoes?.length
-          ? firstTrigger.vetoes.join(' · ')
-          : firstTrigger?.missingConfirmations ? firstTrigger.ok12 + '/12 agentes favoráveis (mínimo 7)' : null;
-        const liquidityStudy = studyLiquidity(kl,rootHit.idx,tf,'LONG',botCfg);
-        const macro15m = tf==='5m' && kl[0]?.marketSource==='BINANCE_USDM'
-          ? closedAuditBars(await fetchKlines(g.symbol,'15m',180),'15m',auditAsOfSec) : null;
-        const paperReplay = paperRallyReplay(kl,rootHit,g.symbol,tf,macro15m);
+        const whyNotReasons = [];
+        const wasInTop35 = nativeTopSet.has(g.symbol) || Boolean(easMap[g.symbol]);
+        const inRadar = radarQueue.find((q) => String(q?.symbol || q?.s || '').toUpperCase() === g.symbol);
+        const inLog = decisionLogs.find((l) => String(l?.symbol || l?.sym || l?.s || '').toUpperCase() === g.symbol);
+
+        if (!wasInTop35) whyNotReasons.push('Fora do Top 35 do coletor eAssets (sem giro suficiente na raiz)');
+        if (inRadar?.vetoReason) whyNotReasons.push(`Radar Bot vetou: ${inRadar.vetoReason}`);
+        if (inLog?.vetoReason) whyNotReasons.push(`Caixa-Preta vetou: ${inLog.vetoReason}`);
+        if (tgState?.cooldownBySym?.[g.symbol]) whyNotReasons.push('Moeda passou por Cooldown no Bot');
+        if (rootHit.audit.hardVetos.length) whyNotReasons.push(...rootHit.audit.hardVetos);
+        if (!whyNotReasons.length && rootHit.audit.softWarns.length) whyNotReasons.push(...rootHit.audit.softWarns.slice(0, 3));
+        if (!whyNotReasons.length) whyNotReasons.push('Passou nos 12 Agentes locais — provável corte de vaga (maxOpenLong) ou atraso no Top 10');
 
         const missedId = `MISSED_${g.symbol}_${tf}_${rootHit.audit.metrics.timeSec}`;
         const rec = {
@@ -1238,7 +1074,7 @@
           maePct: rootHit.fut.maePct,
           netPct: rootHit.fut.netPct,
           barsToPeak: rootHit.fut.barsToPeak,
-          top35Now, firstTrigger, firstReason, firstEligible, liquidityStudy, paperReplay,
+          wasInTop35,
           whyNotReasons: Array.from(new Set(whyNotReasons)),
           audit12: rootHit.audit,
           vec16: rootHit.audit.vec16,
@@ -1246,16 +1082,35 @@
           suggestedStatus: 'GOLD'
         };
         missedRallies.push(rec);
-        // Retrospective root is a research reference, not an automatic ML win.
+        if (!rec.alreadyCurated && rec.mfePct >= 12 && rec.maePct <= 2.8 && isValidVec16(rec.vec16)) {
+          STATE.selectedIds.add(rec.id);
+        }
       }
 
-      // One count per filter and reconstructed root. Keep live decisions separate.
-      const topBlockingFilters = rankRootFilters(missedRallies);
+      // 4. Ranking consolidado dos filtros que mais bloquearam oportunidades + Alertas de sincronia
+      const filterHits = new Map();
+      const registerBlock = (reason, sym) => {
+        const k = bucketVetoLabel(reason);
+        const cur = filterHits.get(k) || { filter: k, count: 0, symbols: new Set(), sample: String(reason).slice(0, 100) };
+        cur.count++;
+        if (sym) cur.symbols.add(sym);
+        filterHits.set(k, cur);
+      };
+
+      missedRallies.forEach((m) => m.whyNotReasons.forEach((r) => registerBlock(r, m.symbol)));
+      vetoedSync.forEach((v) => {
+        if (v.botVeto) registerBlock(v.botVeto, v.symbol);
+        (v.audit12?.hardVetos || []).forEach((r) => registerBlock(r, v.symbol));
+      });
+
+      const topBlockingFilters = Array.from(filterHits.values())
+        .map((x) => ({ filter: x.filter, count: x.count, symbols: Array.from(x.symbols).slice(0, 10), sample: x.sample }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8);
 
       const syncAlerts = [];
       const botTf = botCfg.engineTf ? String(botCfg.engineTf).toLowerCase() : null;
       if (botTf && botTf !== tf) syncAlerts.push(`TF divergente: Central em ${tf.toUpperCase()} vs Bot Nuvem em ${botTf.toUpperCase()}.`);
-      if (!ledgerAvailable) syncAlerts.push('Ledger PAPER indisponível; Tracker não substitui operações.');
       if (!decisionLogs.length) syncAlerts.push('Nó bot_decision_log está vazio (usando desk_live_radar + reconstrução dos 12 Agentes).');
       if (radarNode?.paused || radarNode?.botActive === false) syncAlerts.push('Bot Telegram está PAUSADO na nuvem.');
       const divCount = vetoedSync.filter((x) => x.divergence).length;
@@ -1270,11 +1125,6 @@
         enginesSync: {
           browserEngineVersion: String(root.EncryptosBacktestEngine?.VERSION || 'STANDALONE_12A'),
           botEngineVersion: radarNode?.engineInfo?.version || radarNode?.version || null,
-          workerVersion: radarNode?.version || null,
-          workerCommit: radarNode?.workerCommit || null,
-          workerCycle: radarNode?.cycle ?? null,
-          workerCycleAt: radarNode?.ts ?? null,
-          paperEntryAuthority: radarNode?.paperEntryAuthority ?? null,
           botTf,
           botMinScoreLong: safeNum(botCfg.minScoreLong, 0),
           botMinMlProb: safeNum(botCfg.mlMinProb, 0),
@@ -1289,8 +1139,6 @@
         topBlockingFilters,
         wins,
         losses,
-        tracker,
-        paperStats,
         vetoedSync,
         missedRallies
       };
@@ -1312,7 +1160,7 @@
     if (!STATE.auditData) return [];
     return [
       ...STATE.auditData.wins.map((x) => ({ ...x, group: 'WIN' })),
-      ...STATE.auditData.losses.filter(x => x.suggestedStatus === 'TRAP_VETO').map((x) => ({ ...x, group: 'LOSS' })),
+      ...STATE.auditData.losses.map((x) => ({ ...x, group: 'LOSS' })),
       ...STATE.auditData.missedRallies.map((x) => ({ ...x, group: 'MISSED' }))
     ];
   }
@@ -1432,10 +1280,6 @@
   /* =========================================================================
    * 6. CÓPIA DO DOSSIÊ CONSOLIDADO (SAFARI iOS SAFE)
    * ========================================================================= */
-  function countDifferences(rows) {
-    return rows.some(row => row.divergence != null) ? rows.filter(row => row.divergence).length : null;
-  }
-
   function buildDossierJson() {
     const d = STATE.auditData;
     if (!d) return '';
@@ -1450,46 +1294,31 @@
       tf: d.tf,
       enginesSync: d.enginesSync,
       syncAlerts: d.syncAlerts,
-      rootAnalysis: 'Seleção retrospectiva por MFE/MAE em até 44 velas. Vetos locais reconstruídos com configuração e ML da auditoria. Top 35 e decisão Cloud na raiz desconhecidos.',
-      outcomeScope: 'Wins/losses: registros fechados no ledger, com resultado em USD e dados suficientes para curadoria. paperStats: resultados fechados com PnL informado, incluindo scratch. Tracker: observação separada, ROE estimado em 10x.',
-      paperStats: d.paperStats,
-      tracker: (d.tracker || []).map(t => ({
-        s:t.symbol, src:t.source, tf:t.tf, side:t.side, px:t.entryPrice, mfe:t.mfePct,
-        mae:t.maePct, roe:t.roePct, outcome:t.outcome, ledgerConfirmed:false, audit12:shrinkAudit(t.audit12)
-      })),
       topBlockingFilters: d.topBlockingFilters,
       counts: {
         wins: d.wins.length,
         losses: d.losses.length,
-        tracker: (d.tracker || []).length,
         vetoedSync: d.vetoedSync.length,
-        notComparable: d.vetoedSync.filter(x => x.divergence == null).length,
-        cloudDataUnavailable: d.vetoedSync.filter(x => x.botStatus==='DATA_UNAVAILABLE').length,
-        divergences: countDifferences(d.vetoedSync),
+        divergences: d.vetoedSync.filter((x) => x.divergence).length,
         missedRallies: d.missedRallies.length
       },
       wins: d.wins.map((w) => ({
         s: w.symbol, side: w.side, tf: w.tf, src: w.source, px: w.entryPrice,
-        mfe: w.mfePct, mae: w.maePct, roe: w.roePct, setup: w.setupTag, positionId:w.id, netUsd:w.netUsd, ledgerConfirmed:true,
-        liquidityStudy:w.liquidityStudy, audit12: shrinkAudit(w.audit12)
+        mfe: w.mfePct, mae: w.maePct, roe: w.roePct, setup: w.setupTag,
+        audit12: shrinkAudit(w.audit12)
       })),
       losses: d.losses.map((l) => ({
         s: l.symbol, side: l.side, tf: l.tf, src: l.source, px: l.entryPrice,
-        mfe: l.mfePct, mae: l.maePct, roe: l.roePct, setup: l.setupTag, positionId:l.id, netUsd:l.netUsd, ledgerConfirmed:true,
-        liquidityStudy:l.liquidityStudy, audit12: shrinkAudit(l.audit12)
+        mfe: l.mfePct, mae: l.maePct, roe: l.roePct, setup: l.setupTag,
+        audit12: shrinkAudit(l.audit12)
       })),
       vetoedSync: d.vetoedSync.map((v) => ({
-        s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,
+        s: v.symbol, src: v.source, top35: v.inTop35, div: v.divergence,
         botSt: v.botStatus, botVeto: v.botVeto, botSc: v.botScore, botMl: v.botMl,
-        comparisonReason:v.comparisonReason, botKlineFailure:v.botKlineFailure ?? null,
-        firstCloudVeto:v.botStatus==='VETOED'?v.botVeto??null:null,
         chartEng: v.chartEng, audit12: shrinkAudit(v.audit12)
       })),
       missedRalliesOfDay: d.missedRallies.map((m) => ({
-        s: m.symbol, chg24h: m.chg24h, volM: m.quoteVolM, top35: null, top35AtAudit: m.top35Now,
-        cloudDecisionAtRoot: null, firstTriggerBeforePeak: m.firstTrigger,
-        firstTriggerReason: m.firstReason, firstEligibleBeforePeak: m.firstEligible, liquidityStudy:m.liquidityStudy,
-        paperReplay:m.paperReplay ?? null,
+        s: m.symbol, chg24h: m.chg24h, volM: m.quoteVolM, top35: m.wasInTop35,
         rootTimeIso: new Date(m.timeSec * 1000).toISOString(),
         rootPx: m.entryPrice, mfe: m.mfePct, mae: m.maePct, barsToPk: m.barsToPeak,
         whyNot: m.whyNotReasons,
@@ -1602,7 +1431,7 @@
 
   function renderTradeCard(item, isLoss) {
     const checked = STATE.selectedIds.has(item.id);
-    const hasVec = item.ledgerConfirmed && item.suggestedStatus !== 'REVIEW_EXIT' && isValidVec16(item.vec16);
+    const hasVec = isValidVec16(item.vec16);
     const verdict = item.audit12?.verdict || 'N/A';
     const vKind = verdict === 'ENTRARIA' ? 'great' : (verdict === 'OBSERVAR' ? 'warn' : 'bad');
     return `
@@ -1620,7 +1449,7 @@
           </div>
         </div>
         <div style="font-size:10.5px;color:#a1a1aa;margin-top:5px;">
-          Entrada: <strong style="color:#fff;">$${fmtPrice(item.entryPrice)}</strong> · ${item.source === 'Top 3 Cloud' ? 'ROE estimado 10×' : 'ROE'}: <strong style="color:${item.roePct >= 0 ? '#22c55e' : '#ff1e42'};">${fmtSigned(item.roePct, 1)}</strong> ·
+          Entrada: <strong style="color:#fff;">$${fmtPrice(item.entryPrice)}</strong> · ROE: <strong style="color:${item.roePct >= 0 ? '#22c55e' : '#ff1e42'};">${fmtSigned(item.roePct, 1)}</strong> ·
           12 Agentes: <span style="${badgeStyle(vKind)}padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:800;">${verdict} (${item.audit12 ? `${item.audit12.okCount}/12` : '--'})</span>
         </div>
         ${item.audit12?.hardVetos?.length ? `<div style="font-size:10px;color:#f97316;margin-top:4px;">⚠️ Alertas na vela: ${escapeHtml(item.audit12.hardVetos.join(' | '))}</div>` : ''}
@@ -1638,14 +1467,14 @@
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <strong style="font-size:12.5px;color:#ffffff;">${escapeHtml(v.symbol)}</strong>
             <span style="${badgeStyle('neutral')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">${escapeHtml(v.source)}</span>
-            ${v.divergence == null ? '<span>Sem comparação direta</span>' : v.divergence ? `<span style="${badgeStyle('warn')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:800;">⚡ DIVERGÊNCIA</span>` : `<span style="${badgeStyle('good')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">Sem conflito detectado</span>`}
+            ${v.divergence ? `<span style="${badgeStyle('warn')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:800;">⚡ DIVERGÊNCIA</span>` : `<span style="${badgeStyle('good')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">✓ Alinhado</span>`}
           </div>
           <a href="./chart.html?symbol=${encodeURIComponent(v.symbol)}" style="padding:3px 7px;border-radius:7px;background:#141418;border:1px solid #32323b;color:#e4e4e7;font-size:10px;text-decoration:none;font-weight:700;">📈 Chart</a>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px;margin-top:7px;font-size:10.5px;">
           <div style="background:#0c0c0e;border:1px solid #232329;border-radius:9px;padding:7px;">
             <div style="font-size:9px;color:#8a8a95;text-transform:uppercase;">Bot Nuvem (${escapeHtml(v.botTf || '--')})</div>
-            <div style="color:${v.botStatus==='DATA_UNAVAILABLE'?'#f97316':v.botStatus==='VETOED'?'#ff1e42':'#a1a1aa'};font-weight:800;margin-top:2px;">${escapeHtml(cloudAuditLabel(v))}</div>
+            <div style="color:${v.botVeto ? '#ff1e42' : '#00ff88'};font-weight:800;margin-top:2px;">${escapeHtml(v.botVeto || v.botStatus)}</div>
             <div style="font-size:9.5px;color:#8a8a95;margin-top:2px;">Score: ${v.botScore ?? '--'} · ML: ${v.botMl !== null ? `${v.botMl}%` : '--'} · Top35: ${v.inTop35 ? 'Sim' : 'Não'}</div>
           </div>
           <div style="background:#0c0c0e;border:1px solid #232329;border-radius:9px;padding:7px;">
@@ -1654,17 +1483,9 @@
             <div style="font-size:9.5px;color:#8a8a95;margin-top:2px;">Gatilho: ${escapeHtml(a12?.triggerType || '--')} · Base: ${a12?.metrics?.distBaseAtr ?? '--'} ATR</div>
           </div>
         </div>
-        ${v.comparisonReason ? `<p style="font-size:10px;color:#a1a1aa;">${escapeHtml(v.comparisonReason)}</p>` : ''}
         ${renderAgentPills(a12)}
       </div>
     `;
-  }
-
-  function paperStudyLabel(label, r) {
-    if (!r) return label + ': não encontrada antes do pico';
-    return label + ': ' + r.setup + ' às ' +
-      new Date(r.candleCloseSec*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) +
-      ' · $' + fmtPrice(r.price) + ' · espaço observado até o pico +' + r.remainingMfePct + '%';
   }
 
   function renderMissedCard(m) {
@@ -1677,7 +1498,7 @@
             <input type="checkbox" data-mah-chk="${escapeHtml(m.id)}" ${checked ? 'checked' : ''} style="width:16px;height:16px;accent-color:#00ff88;" />
             <strong style="font-size:12.5px;color:#ffffff;">${escapeHtml(m.symbol)}</strong>
             <span style="${badgeStyle('great')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:800;">+${m.chg24h}% (24h)</span>
-            <span style="${badgeStyle('neutral')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">${m.top35Now == null ? 'Top 35 atual indisponível' : m.top35Now ? 'No Top 35 agora' : 'Fora do Top 35 agora'}</span>
+            <span style="${badgeStyle(m.wasInTop35 ? 'good' : 'warn')}padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;">${m.wasInTop35 ? 'No Top35' : 'Fora Top35'}</span>
           </label>
           <a href="./chart.html?symbol=${encodeURIComponent(m.symbol)}" style="padding:3px 7px;border-radius:7px;background:#141418;border:1px solid #32323b;color:#e4e4e7;font-size:10px;text-decoration:none;font-weight:700;">📈 Chart</a>
         </div>
@@ -1687,24 +1508,7 @@
           Base <strong>${m.audit12.metrics.distBaseAtr} ATR</strong> · RSI <strong>${m.audit12.metrics.rsi}</strong> · Corredor <strong>${m.audit12.metrics.corridorRR}R</strong>
         </div>
         <div style="background:#0c0c0e;border:1px solid rgba(249,115,22,0.35);border-radius:9px;padding:7px 9px;margin-top:6px;font-size:10px;color:#f97316;">
-          <strong>Vetos locais na raiz retrospectiva</strong> · ${escapeHtml(m.whyNotReasons.join(' • ') || 'Nenhum')}<br>
-          Primeiro gatilho antes do pico · ${m.firstTrigger
-            ? escapeHtml(m.firstTrigger.trigger + ' (+' + m.firstTrigger.barsAfterRoot + ' velas) · ' + m.firstTrigger.verdict)
-            : 'Não identificado'}<br>
-          ${m.firstReason ? escapeHtml(m.firstReason) + '<br>' : ''}
-          Primeiro parecer favorável dos 12 agentes (não é entrada Paper) · ${m.firstEligible
-            ? escapeHtml(m.firstEligible.trigger + ' (+' + m.firstEligible.barsAfterRoot + ' velas) · $' + fmtPrice(m.firstEligible.price))
-            : 'Nenhuma'}<br>
-          ${m.liquidityStudy ? 'Estudo 15m · ' + escapeHtml(m.liquidityStudy.path.map(r=>r.label).join(' → ')) + '<br>' : ''}
-          ${m.paperReplay && ['SEM_VELA_USDM_IDENTIFICADA','SEM_JANELA_DE_ENTRADA','VELAS_PERP_FECHADAS_INCOMPLETAS'].includes(m.paperReplay.rootReason)
-            ? 'Raiz sem janela de velas USD-M comprovada.<br>' : ''}
-          ${m.paperReplay?.rootStatus === 'UNSUPPORTED' ? 'Replay estrutural Paper indisponível neste período.<br>' : ''}
-          ${m.paperReplay && m.paperReplay.rootStatus !== 'UNSUPPORTED' && m.paperReplay.rootReason !== 'SEM_VELA_USDM_IDENTIFICADA'
-            ? escapeHtml(paperStudyLabel('Estrutura da regra atual',m.paperReplay.firstOperationalStructure)) + '<br>' +
-            escapeHtml(paperStudyLabel('E2 em simulação paralela',m.paperReplay.firstShadowE2)) + '<br>' +
-            escapeHtml(paperStudyLabel('E3 em simulação paralela',m.paperReplay.firstShadowE3)) + '<br>' +
-            'Estrutura observada não confirma entrada ou execução.<br>' : ''}
-          Decisão Cloud e Top 35 na raiz sem confirmação histórica.
+          <strong>Por que o Bot não entrou:</strong> ${escapeHtml(m.whyNotReasons.join(' • '))}
         </div>
         ${renderAgentPills(m.audit12)}
       </div>
@@ -1806,13 +1610,12 @@
       return;
     }
 
-    const divCount = countDifferences(d.vetoedSync);
+    const divCount = d.vetoedSync.filter((x) => x.divergence).length;
     const tabs = [
       { id: 'missed', label: `🚀 Altas Perdidas (${d.missedRallies.length})` },
       { id: 'sync', label: `🚫 Vetados & Sync (${d.vetoedSync.length})` },
-      { id: 'wins', label: `✅ Acertos PAPER (${d.wins.length})` },
-      { id: 'losses', label: `🛑 Erros PAPER (${d.losses.length})` },
-      { id: 'tracker', label: `Top 3 · Observação (${(d.tracker || []).length})` }
+      { id: 'wins', label: `✅ Acertos (${d.wins.length})` },
+      { id: 'losses', label: `🛑 Erros (${d.losses.length})` }
     ];
 
     let tabHtml = '';
@@ -1824,8 +1627,6 @@
       tabHtml = d.vetoedSync.length
         ? d.vetoedSync.map(renderSyncCard).join('')
         : '<div style="padding:18px;text-align:center;color:#8a8a95;font-size:11px;">Sem moedas na fila do Radar/Caixa-Preta neste momento.</div>';
-    } else if (STATE.activeTab === 'tracker') {
-      tabHtml = (d.tracker || []).length ? d.tracker.map(t => renderTradeCard(t,t.outcome==='LOSS')).join('') : '<div>Sem registros recentes do Tracker.</div>';
     } else if (STATE.activeTab === 'wins') {
       tabHtml = d.wins.length
         ? d.wins.map((w) => renderTradeCard(w, false)).join('')
@@ -1839,16 +1640,16 @@
     body.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px;text-align:center;font-variant-numeric:tabular-nums;">
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
-          <div style="font-size:9px;color:#8a8a95;">RÓTULOS WIN</div>
+          <div style="font-size:9px;color:#8a8a95;">ACERTOS</div>
           <div style="font-size:16px;font-weight:800;color:#00ff88;">${d.wins.length}</div>
         </div>
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
-          <div style="font-size:9px;color:#8a8a95;">RÓTULOS LOSS</div>
+          <div style="font-size:9px;color:#8a8a95;">ERROS/TRAPS</div>
           <div style="font-size:16px;font-weight:800;color:#ff1e42;">${d.losses.length}</div>
         </div>
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
           <div style="font-size:9px;color:#8a8a95;">DIVERGÊNCIAS</div>
-          <div style="font-size:16px;font-weight:800;color:${divCount > 0 ? '#f97316' : '#22c55e'};">${divCount ?? '—'}</div>
+          <div style="font-size:16px;font-weight:800;color:${divCount > 0 ? '#f97316' : '#22c55e'};">${divCount}</div>
         </div>
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:8px 4px;">
           <div style="font-size:9px;color:#8a8a95;">ALTAS PERDIDAS</div>
@@ -1856,10 +1657,6 @@
         </div>
       </div>
 
-      <div style="font-size:11px;color:#a1a1aa;margin:6px 0 10px;">
-        Ledger PAPER: ${d.paperStats?.available ? `${d.paperStats.closed} fechados com PnL · ${d.paperStats.winRatePct ?? '—'}% win · líquido USD ${d.paperStats.netUsd} · ${d.paperStats.missingNetUsd} sem PnL informado · ${d.paperStats.missingHistory} sem histórico confirmado` : 'indisponível'}.
-        Top 3 é observação, não execução.
-      </div>
       ${d.syncAlerts.length ? `
         <div style="background:#0c0c0e;border:1px solid rgba(249,115,22,0.45);border-radius:12px;padding:9px 11px;margin-bottom:10px;font-size:10.5px;color:#f97316;">
           <strong>⚠️ Alertas de Sincronia:</strong> ${escapeHtml(d.syncAlerts.join(' | '))}
@@ -1868,7 +1665,7 @@
 
       ${d.topBlockingFilters.length ? `
         <div style="background:#0c0c0e;border:1px solid #232329;border-radius:12px;padding:9px 11px;margin-bottom:10px;">
-          <div style="font-size:9.5px;color:#8a8a95;text-transform:uppercase;margin-bottom:6px;font-weight:700;">🔎 Vetos locais por raiz retrospectiva</div>
+          <div style="font-size:9.5px;color:#8a8a95;text-transform:uppercase;margin-bottom:6px;font-weight:700;">🔎 O Que Mais Travou Oportunidades Hoje</div>
           <div style="display:flex;flex-wrap:wrap;gap:5px;">
             ${d.topBlockingFilters.map((f) => `
               <span style="${badgeStyle('warn')}padding:3px 7px;border-radius:7px;font-size:10px;font-weight:700;">

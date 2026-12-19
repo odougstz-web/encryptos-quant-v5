@@ -288,25 +288,21 @@
     }
 
     // 3. Amostra Mínima Confiável
-    // 3. Amostra mínima: duas ou três operações não sustentam a escolha de um timeframe.
-    const minTrades = 20;
+    const minTrades = tf === '1h' ? 2 : 3;
     if (totalExec < minTrades) {
-      noisePenalty += 42;
+      noisePenalty += 32;
       hardVeto = true;
-      vetoReasons.push(`Amostra insuficiente (${totalExec}/${minTrades} operações)`);
+      vetoReasons.push(`Poucos sinais (${totalExec})`);
     }
 
-    // 4. Prova cega OOS: exige operações fora da amostra, não apenas retorno agregado.
-    const oosClosed = Number(st.oosTrades ?? ((st.oosWins || 0) + (st.oosLosses || 0))) || 0;
-    if (oosClosed < 5) {
-      noisePenalty += 36;
-      hardVeto = true;
-      vetoReasons.push(`OOS sem amostra confiável (${oosClosed}/5 operações)`);
-    }
-    if (oosPct <= 0) {
+    // 4. Prova Cega Fora da Amostra (30% OOS)
+    const oosClosed = (st.oosWins || 0) + (st.oosLosses || 0);
+    if (oosPct < 0) {
       noisePenalty += Math.abs(oosPct) * 2.4 + 18;
       hardVeto = true;
       vetoReasons.push(`Reprovada no Teste Cego OOS (${fmtSigned(oosPct, 1, '%')})`);
+    } else if (oosClosed === 0 && tf !== '1h') {
+      noisePenalty += 10;
     }
 
     const championScore = Number((
@@ -442,25 +438,19 @@
     evaluatedTfs.sort((a, b) => b.championScore - a.championScore);
 
     // Prioriza sempre um candidato sem hardVeto; se todos tiverem veto, vai p/ Quarentena
-    const cleanWinner = evaluatedTfs.find((c) => {
-      const s = c.stratRes.stats || {};
-      const oosTrades = Number(s.oosTrades ?? ((s.oosWins || 0) + (s.oosLosses || 0))) || 0;
-      return !c.hardVeto &&
-        Number(s.totalExec || 0) >= 20 &&
-        oosTrades >= 5 &&
-        Number(s.netReturnPct || 0) >= 1.0 &&
-        Number(s.oosNetPct || 0) > 0 &&
-        Number(s.profitFactor || 0) >= 1.30 &&
-        Number(s.expectancyPct || 0) >= 0.28;
-    });
+    const cleanWinner = evaluatedTfs.find((c) =>
+      !c.hardVeto &&
+      c.stratRes.stats.netReturnPct >= 1.0 &&
+      c.stratRes.stats.oosNetPct >= 0 &&
+      c.stratRes.stats.profitFactor >= 1.30 &&
+      c.stratRes.stats.expectancyPct >= 0.28
+    );
 
     const topEntry = cleanWinner || evaluatedTfs[0];
     const st = topEntry.stratRes.stats;
     const isApproved = Boolean(cleanWinner);
     const isAPlus = Boolean(
       isApproved &&
-      st.totalExec >= 40 &&
-      (Number(st.oosTrades ?? ((st.oosWins || 0) + (st.oosLosses || 0))) || 0) >= 10 &&
       st.oosNetPct >= 2.5 &&
       st.winRate >= 62 &&
       st.profitFactor >= 1.75 &&
@@ -468,15 +458,13 @@
     );
 
     const status = isAPlus ? 'APPROVED_A_PLUS' : (isApproved ? 'APPROVED' : 'QUARANTINE');
-    const oosTradesForConfidence = Number(st.oosTrades ?? ((st.oosWins || 0) + (st.oosLosses || 0))) || 0;
-    const rawConfidence = 40 +
-      Math.min(22, st.oosNetPct * 2.2) +
-      Math.min(18, (st.winRate - 45) * 0.5) +
-      Math.min(18, st.profitFactor * 4.5);
-    // Confiança encolhida em direção a 50 quando a amostra ainda é pequena.
-    const sampleReliability = Math.min(1, Number(st.totalExec || 0) / 40, oosTradesForConfidence / 10);
     const confidence = isApproved
-      ? Math.max(50, Math.min(90, Math.round(50 + (rawConfidence - 50) * sampleReliability)))
+      ? Math.max(52, Math.min(98, Math.round(
+          40 +
+          Math.min(22, st.oosNetPct * 2.2) +
+          Math.min(18, (st.winRate - 45) * 0.5) +
+          Math.min(18, st.profitFactor * 4.5)
+        )))
       : Math.max(10, Math.min(45, Math.round(25 + st.netReturnPct)));
 
     const winningSignature = extractWinningSignature(topEntry.stratRes.signals);

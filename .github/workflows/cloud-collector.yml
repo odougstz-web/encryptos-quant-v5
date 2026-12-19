@@ -11,10 +11,54 @@ on:
         options:
           - compacted
           - raw
+      coin_limit:
+        description: 'Top N moedas do F1 Copy por Trades/m 1m (ex: 35, 30 ou ALL)'
+        required: true
+        default: '35'
+        type: string
       run_minutes:
         description: 'Duracao do turno em minutos (max 345)'
         required: true
         default: '236'
+        type: string
+      tg_side_mode:
+        description: 'Direcao base do Bot Telegram (sobreposta pela Perp Desk)'
+        required: true
+        default: 'BOTH'
+        type: choice
+        options:
+          - BOTH
+          - LONG_ONLY
+          - SHORT_ONLY
+      tg_max_stop_pct:
+        description: 'Teto maximo de Stop Loss estrutural em % (ex: 3.2)'
+        required: true
+        default: '3.2'
+        type: string
+      tg_partial_pct:
+        description: 'Parcial unica realizada em Liq 1 em % (ex: 25)'
+        required: true
+        default: '25'
+        type: string
+      tg_partial_roe_pct:
+        description: 'Gatilho em ROE% (10x) p/ parcial unica + lote livre (ex: 20)'
+        required: true
+        default: '20'
+        type: string
+      tg_min_oi:
+        description: 'Piso base de OI_Trend no Tridente MTF (ex: 0.35)'
+        required: true
+        default: '0.35'
+        type: string
+      tg_min_score:
+        description: 'Score minimo base LONG no Tridente MTF (0-99, ex: 66)'
+        required: true
+        default: '66'
+        type: string
+      tg_ml_min_prob:
+        description: 'Probabilidade minima do ML 16D em % (ex: 45)'
+        required: true
+        default: '45'
         type: string
 
 permissions:
@@ -38,7 +82,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run eAssets F1 Copy Top-35 Collector + Desk-Controlled Telegram Router
+      - name: Run Cloud Collector Top-35 F1 Copy + Liquidity 6-Ex + Telegram Tridente v4.3
         env:
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
           FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
@@ -46,7 +90,7 @@ jobs:
           EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
           EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
           EASSETS_JSON_FORMAT: ${{ github.event.inputs.json_format || 'compacted' }}
-          EASSETS_COIN_LIMIT: '35'
+          EASSETS_COIN_LIMIT: ${{ github.event.inputs.coin_limit || '35' }}
           EASSETS_CANDLES_LIMIT: '1'
           PANEL_LOOP_SEC: '2'
           INITIAL_HYDRATION_SEC: '120'
@@ -58,6 +102,31 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ENCRYPTOS_SITE_URL: 'https://odougstz-web.github.io/encryptos-quant-v5'
           TG_POLL_SEC: '20'
+          TG_ENGINE_TF: '15m'
+          TG_ENGINE_CANDLES: '360'
+          TG_ENGINE_CANDIDATES: '10'
+          TG_SIDE_MODE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
+          TG_ENABLE_REVERSALS: 'true'
+          TG_MAX_STOP_PCT: ${{ github.event.inputs.tg_max_stop_pct || '3.2' }}
+          TG_MIN_STOP_PCT: '0.8'
+          TG_PARTIAL_PCT: ${{ github.event.inputs.tg_partial_pct || '25' }}
+          TG_PARTIAL_ROE_PCT: ${{ github.event.inputs.tg_partial_roe_pct || '20' }}
+          TG_BE_ROE_PCT: '12'
+          TG_BE_REENTRY_MIN: '5'
+          TG_MAX_HOLD_HOURS: '24'
+          TG_AUTO_TIGHTEN_VACUUM: 'true'
+          TG_PRESET_LEVERAGE: '10'
+          TG_MIN_OI_TREND: ${{ github.event.inputs.tg_min_oi || '0.35' }}
+          TG_MIN_TAKER_RATIO: '1.06'
+          TG_MIN_SCORE_LONG: ${{ github.event.inputs.tg_min_score || '66' }}
+          TG_MIN_SCORE_SHORT: '72'
+          TG_COOLDOWN_MIN: '45'
+          TG_MAX_OPEN: '6'
+          TG_MAX_OPEN_LONG: '4'
+          TG_MAX_OPEN_SHORT: '2'
+          TG_ML_ENABLED: 'true'
+          TG_ML_MIN_PROB: ${{ github.event.inputs.tg_ml_min_prob || '45' }}
+          TG_ML_AUTO_TIGHTEN: 'true'
         run: |
           set -euo pipefail
           ROOT_DIR="$(pwd)"
@@ -94,29 +163,30 @@ jobs:
             LIQ_SUP_PID="$!"
           fi
 
-          PAPER_ENGINE_SUP_PID=""
+          NOTIFIER_SUP_PID=""
           if [ -f "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js" ]; then
             node --check "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
-            (
-              set +e
-              while true; do
-                PAPER_USDM_STREAM_ENABLED=true NODE_OPTIONS=--experimental-websocket node "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
-                EXIT_CODE=$?
-                if [ "$EXIT_CODE" -eq 0 ]; then
-                  break
-                fi
-                echo "[PAPER-ENGINE-SUPERVISOR] telegram-top3-notifier.js encerrou com codigo ${EXIT_CODE}; reiniciando em 10s..."
-                sleep 10
-              done
-            ) &
-            PAPER_ENGINE_SUP_PID="$!"
-            if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
-              echo "AVISO: TELEGRAM_BOT_TOKEN nao configurado; motor Paper Cloud segue ativo e as notificacoes Telegram ficam desabilitadas."
+            if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+              (
+                set +e
+                while true; do
+                  node "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
+                  EXIT_CODE=$?
+                  if [ "$EXIT_CODE" -eq 0 ]; then
+                    break
+                  fi
+                  echo "[TG-SUPERVISOR] telegram-top3-notifier.js encerrou com codigo ${EXIT_CODE}; reiniciando em 10s..."
+                  sleep 10
+                done
+              ) &
+              NOTIFIER_SUP_PID="$!"
+            else
+              echo "AVISO: TELEGRAM_BOT_TOKEN nao configurado; seguindo sem o notificador Telegram."
             fi
           fi
 
           cleanup_bg() {
-            for pid in "$PAPER_ENGINE_SUP_PID" "$LIQ_SUP_PID"; do
+            for pid in "$NOTIFIER_SUP_PID" "$LIQ_SUP_PID"; do
               if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 pkill -P "$pid" 2>/dev/null || true
                 kill "$pid" 2>/dev/null || true
@@ -146,7 +216,15 @@ jobs:
           ACTIONS_TOKEN: ${{ github.token }}
           GITHUB_REPO: ${{ github.repository }}
           IN_FMT: ${{ github.event.inputs.json_format || 'compacted' }}
+          IN_LIMIT: ${{ github.event.inputs.coin_limit || '35' }}
           IN_MIN: ${{ github.event.inputs.run_minutes || '236' }}
+          IN_SIDE: ${{ github.event.inputs.tg_side_mode || 'BOTH' }}
+          IN_STOP: ${{ github.event.inputs.tg_max_stop_pct || '3.2' }}
+          IN_PPCT: ${{ github.event.inputs.tg_partial_pct || '25' }}
+          IN_PROE: ${{ github.event.inputs.tg_partial_roe_pct || '20' }}
+          IN_OI: ${{ github.event.inputs.tg_min_oi || '0.35' }}
+          IN_SC: ${{ github.event.inputs.tg_min_score || '66' }}
+          IN_ML: ${{ github.event.inputs.tg_ml_min_prob || '45' }}
         run: |
           set -euo pipefail
           if [ -z "${ACTIONS_TOKEN:-}" ]; then
@@ -157,7 +235,15 @@ jobs:
             ref: "main",
             inputs: {
               json_format: process.env.IN_FMT || "compacted",
-              run_minutes: process.env.IN_MIN || "236"
+              coin_limit: process.env.IN_LIMIT || "35",
+              run_minutes: process.env.IN_MIN || "236",
+              tg_side_mode: process.env.IN_SIDE || "BOTH",
+              tg_max_stop_pct: process.env.IN_STOP || "3.2",
+              tg_partial_pct: process.env.IN_PPCT || "25",
+              tg_partial_roe_pct: process.env.IN_PROE || "20",
+              tg_min_oi: process.env.IN_OI || "0.35",
+              tg_min_score: process.env.IN_SC || "66",
+              tg_ml_min_prob: process.env.IN_ML || "45"
             }
           }))')
           HTTP_CODE=$(curl -sS -o /tmp/encryptos-dispatch-response.json -w '%{http_code}' \

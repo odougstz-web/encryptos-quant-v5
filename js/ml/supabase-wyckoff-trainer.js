@@ -434,6 +434,21 @@
       const imp = FEATURE_NAMES.map((name, idx) => ({ idx, name, weightWin: winHead.weights[idx], weightMega: megaHead.weights[idx] }))
         .sort((a, b) => b.weightWin - a.weightWin);
 
+      // 1. Salva o novo modelo treinado direto em public.ml_models no Supabase
+      await fetch(`${state.cfg.url}/rest/v1/ml_models`, {
+        method: 'POST',
+        headers: buildSbHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+        body: JSON.stringify([{
+          sample_count: valid.length,
+          oos_accuracy_pct: winHead.oosAccuracyPct,
+          oos_lift_pct: winHead.oosLiftPct,
+          loss_before: winHead.lossBefore,
+          loss_after: winHead.lossAfter,
+          weights_win: winHead.weights,
+          weights_mega: megaHead.weights
+        }])
+      }).catch(() => {});
+
       const brainPayload = {
         schema: 'encryptos.ml.brain.v1',
         isRealTrainedModel: true,
@@ -452,17 +467,20 @@
         topTraps: imp.slice(-3).reverse()
       };
 
+      // 2. Aplica na hora no motor ao vivo da página + espelha no Firebase p/ todos os aparelhos
+      root.EncryptosRealML?.setLiveBrain?.(brainPayload);
       try {
-        localStorage.setItem('eq_ml_candidate_chart_v1', JSON.stringify({
-          ...brainPayload, status:'LOCAL_CANDIDATE', source:'CHART'
-        }));
-      } catch (_) {
-        toast('O navegador não salvou o candidato. O modelo ativo não mudou.', 'warn');
-        return null;
-      }
+        const fbCfg = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
+        const fbUrl = (fbCfg?.dbUrl || DEFAULT_FB_URL).replace(/\/+$/, '');
+        const fbAuth = fbCfg?.authSecret ? `?auth=${encodeURIComponent(fbCfg.authSecret)}` : '';
+        await fetch(`${fbUrl}/encryptos_v5/ml_brain_live.json${fbAuth}`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(brainPayload)
+        });
+      } catch (_) {}
 
       renderChartSidebarLiquidityCard();
-      toast(`🧠 Candidato 16D local (${valid.length} casos · OOS ${winHead.mlOosWinRatePct}%). O modelo ativo não mudou.`, 'ok');
+      root.__EQ_CHART_BRIDGE__?.runAi?.();
+      toast(`🧠 IA Treinada no Supabase (${valid.length} casos · OOS ${winHead.mlOosWinRatePct}%) e aplicada ao vivo!`, 'ok');
       return brainPayload;
     } finally {
       state.busy = false;

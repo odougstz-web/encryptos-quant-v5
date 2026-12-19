@@ -49,8 +49,7 @@ function fmtPrice(p) {
       if (p >= 100) return p.toFixed(2);
       if (p >= 1) return p.toFixed(3);
       if (p >= 0.01) return p.toFixed(5);
-      const decimals = Math.min(16, Math.max(6, 6 - Math.floor(Math.log10(p))));
-      return p.toFixed(decimals);
+      return p.toFixed(6);
     }
 
 function fmtUsd(v) {

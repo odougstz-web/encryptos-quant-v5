@@ -5,28 +5,7 @@
 
 function renderBatchKpis() {
       const list = __eqDeps.STATE.results;
-      if (!list.length) {
-        const reset = (id, value, className) => {
-          const el = document.getElementById(id);
-          if (!el) return;
-          el.textContent = value;
-          if (className) el.className = className;
-        };
-        reset('kpi-net-sum', '—', 'text-base sm:text-lg font-extrabold sem-neutral mt-0.5');
-        reset('kpi-coins-tested', '0 moedas analisadas', 'text-[9.5px] text-[#71717a]');
-        reset('kpi-oos-sum', '—', 'text-base sm:text-lg font-extrabold sem-neutral mt-0.5');
-        reset('kpi-oos-info', '0 positivas OOS', 'text-[9.5px] text-[#71717a]');
-        reset('kpi-winrate', '—', 'text-base sm:text-lg font-extrabold sem-neutral mt-0.5');
-        reset('kpi-wl-count', '0W / 0L / 0BE', 'text-[9.5px] text-[#71717a]');
-        reset('kpi-pf', '—', 'text-base sm:text-lg font-extrabold sem-neutral mt-0.5');
-        reset('kpi-avg-dd', 'DD Médio —', 'text-[9.5px] text-[#71717a]');
-        reset('kpi-max-wave', '—', 'text-base sm:text-lg font-extrabold sem-neutral mt-0.5');
-        reset('kpi-max-wave-sym', '—', 'text-[9.5px] text-[#71717a]');
-        reset('kpi-live-ignitions', '0', 'text-xl font-extrabold sem-neutral mt-0.5');
-        reset('kpi-decision-sub', '0 em Decisão', 'text-[9.5px] text-[#71717a]');
-        ['rf-all', 'rf-live', 'rf-sweep', 'rf-box', 'rf-ign', 'rf-hf', 'rf-oilsr', 'rf-oos'].forEach((id) => reset(id, '0', ''));
-        return;
-      }
+      if (!list.length) return;
 
       let netSum = 0, oosSum = 0, totW = 0, totL = 0, totBe = 0, pfSum = 0, ddSum = 0;
       let profitable = 0, oosPos = 0, liveRel = 0, inBoxCnt = 0, sweepReadyCnt = 0;

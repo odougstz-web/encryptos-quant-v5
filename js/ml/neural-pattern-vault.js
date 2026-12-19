@@ -61,10 +61,8 @@
 
   var TOTAL_WEIGHT = DNA_DIMENSIONS.reduce(function (acc, d) { return acc + d.weight; }, 0);
 
-  var IS_COMPACT_MOBILE = !!(root && typeof root.matchMedia === 'function' && root.matchMedia('(max-width: 767px)').matches);
-
   var state = {
-    mode: IS_COMPACT_MOBILE ? 'OFF' : 'SIGNALS', // 'SIGNALS' | 'ALL' | 'OFF'
+    mode: 'SIGNALS', // 'SIGNALS' | 'ALL' | 'OFF'
     patterns: [],
     byId: new Map(),
     forensicByTime: new Map(),

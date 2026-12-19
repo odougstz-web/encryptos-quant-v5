@@ -2,8 +2,8 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#070b10" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#050506" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Encryptos" />
@@ -659,9 +659,8 @@
       to { transform: translateY(0) scale(1); opacity: 1; }
     }
   </style>
-<link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
 </head>
-<body class="eq-premium">
+<body>
   <div class="toast-host" id="toastHost"></div>
 
   <!-- Pílula para Sair do Modo Foco Total -->
@@ -678,7 +677,7 @@
           <span class="brand-mark"><span class="brand-dot" id="brandLiveDot"></span></span>
           <div class="nav-titles">
             <span id="navTitle" class="nav-title">Radar</span>
-            <span id="navSub" class="nav-sub num">Paper · —</span>
+            <span id="navSub" class="nav-sub num">Live 0ms</span>
           </div>
         </div>
 
@@ -747,7 +746,7 @@
             </svg>
           </span>
           <span class="tab-label">Desk 24/7</span>
-          <span id="badgeDesk" class="tab-badge num">—</span>
+          <span id="badgeDesk" class="tab-badge num">0</span>
         </button>
 
         <button class="tab-btn" data-tab="lab" type="button">
@@ -770,7 +769,7 @@
       <div class="ios-group">
         <div class="ios-group-header">
           <strong>Encryptos Studio</strong>
-          <span id="sheetStatus" class="num">Ledger sem confirmação</span>
+          <span id="sheetStatus" class="num">Bot 24/7 em vigília</span>
         </div>
 
         <!-- Ações exclusivas quando o Supergráfico está aberto -->
@@ -885,8 +884,6 @@
 
       var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
       var LS_ACTIVE_TAB_KEY = 'eq_mobile_master_tab_v3';
-      var LS_LAB_SUB_TAB_KEY = 'eq_mobile_lab_sub_tab_v1';
-      var VALID_LAB_SUB_TABS = ['lab_bt', 'lab_db'];
 
       /* Mapeamento das 4 Abas Mestras + Sub-Ambientes Keep-Alive */
       var MASTER_TABS = {
@@ -943,8 +940,7 @@
         loadedFlags: {},
         btcPrice: null,
         btcChg24h: 0,
-        openBotCount:null,
-        openBotPublishedAt:0,
+        openBotCount: 0,
         decisions: [],
         playbooks: [],
         intelMode: 'blackbox',
@@ -1094,12 +1090,10 @@
               } else if (/signals-db\.html/i.test(rawHref)) {
                 ev.preventDefault(); ev.stopPropagation();
                 state.labSubTab = 'lab_db';
-                lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
                 openMasterTab('lab', rawHref);
               } else if (/backtest\.html/i.test(rawHref)) {
                 ev.preventDefault(); ev.stopPropagation();
                 state.labSubTab = 'lab_bt';
-                lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
                 openMasterTab('lab', rawHref);
               } else if (/index\.html/i.test(rawHref)) {
                 ev.preventDefault(); ev.stopPropagation();
@@ -1150,7 +1144,6 @@
                 return;
               }
               state.labSubTab = subId;
-              lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
               renderContextualSubBar();
               activateFrame(subId, null);
             }
@@ -1231,9 +1224,6 @@
 
         state.activeTab = tabKey;
         lsSet(LS_ACTIVE_TAB_KEY, tabKey);
-        if (tabKey === 'lab' && VALID_LAB_SUB_TABS.indexOf(state.labSubTab) !== -1) {
-          lsSet(LS_LAB_SUB_TAB_KEY, state.labSubTab);
-        }
 
         document.getElementById('navTitle').textContent = cfg.title;
         document.querySelectorAll('.tab-btn').forEach(function (b) {
@@ -1274,7 +1264,7 @@
         if (typeof WebSocket !== 'function') return;
         if (state.wsBtc && state.wsBtc.readyState <= 1) return;
         try {
-          var ws = new WebSocket('wss://fstream.binance.com/market/ws/btcusdt@miniTicker');
+          var ws = new WebSocket('wss://fstream.binance.com/ws/btcusdt@miniTicker');
           state.wsBtc = ws;
           ws.onmessage = function (ev) {
             try {
@@ -1294,62 +1284,38 @@
         } catch (_) {}
       }
 
-      let telemetryGeneration=0;
-      function telemetryFresh(ts){
-        const age=Date.now()-Number(ts);
-        return Number(ts)>0&&age>=0&&age<=120000;
-      }
-      async function readMobileTelemetry(cred,path){
-        const ctrl=typeof AbortController==='function'?new AbortController():null;
-        let timer;
-        try{
-          return await Promise.race([
-            fetch(cred.url+'/encryptos_v5/'+path+'.json'+cred.authQ,{cache:'no-store',signal:ctrl?.signal})
-              .then(r=>r.ok?r.json():null),
-            new Promise(resolve=>{timer=setTimeout(function(){resolve(null);ctrl?.abort();},6500);})
-          ]);
-        }catch(_){return null;}
-        finally{if(timer)clearTimeout(timer);}
-      }
-      async function refreshCloudTelemetry(){
-        const token=++telemetryGeneration;
+      async function refreshCloudTelemetry() {
         var cred = getFirebaseCredentials();
-        if(!telemetryFresh(state.openBotPublishedAt)){
-          state.openBotCount=null;
-          state.openBotPublishedAt=0;
-          renderMobileLedgerCount();
-        }
-        await Promise.all([
-          readMobileTelemetry(cred,'desk_live_radar/paperLedger').then(w=>{
-            if(token!==telemetryGeneration)return;
-            const count=w?.summary?.openCount;
-            const ok=w?.ready===true&&w?.migrationsReady===true&&telemetryFresh(w.publishedAt)&&Number.isInteger(count)&&count>=0;
-            state.openBotCount=ok?count:null;
-            state.openBotPublishedAt=ok?Number(w.publishedAt):0;
-            renderMobileLedgerCount();
-          }),
-          readMobileTelemetry(cred,'bot_decision_log').then(lg=>{
-            if(token!==telemetryGeneration||!Array.isArray(lg?.items))return;
-            state.decisions=lg.items;
-            const el=document.getElementById('subBlackBoxCnt');if(el)el.textContent=state.decisions.length+' eventos';
-          }),
-          readMobileTelemetry(cred,'champion_playbooks').then(pb=>{
-            if(token!==telemetryGeneration||!Array.isArray(pb?.items))return;
-            state.playbooks=pb.items;
-            const el=document.getElementById('subPlaybooksCnt');if(el)el.textContent=state.playbooks.length+' moldes';
-          })
-        ]);
-      }
-      function renderMobileLedgerCount(){
+        try {
+          var results = await Promise.all([
+            fetch(cred.url + '/encryptos_v5/telegram_cloud_state/watching.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
+            fetch(cred.url + '/encryptos_v5/bot_decision_log.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
+            fetch(cred.url + '/encryptos_v5/champion_playbooks.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; })
+          ]);
+
+          if (results[0] && results[0].ok) {
+            var w = await results[0].json();
+            state.openBotCount = (w && typeof w === 'object') ? Object.keys(w).length : 0;
+          }
+          if (results[1] && results[1].ok) {
+            var lg = await results[1].json();
+            if (lg && Array.isArray(lg.items)) state.decisions = lg.items;
+          }
+          if (results[2] && results[2].ok) {
+            var pb = await results[2].json();
+            if (pb && Array.isArray(pb.items)) state.playbooks = pb.items;
+          }
+        } catch (_) {}
+
         var navSub = document.getElementById('navSub');
         if (navSub) {
-          navSub.textContent = state.openBotCount > 0 ? (state.openBotCount + ' ativa(s)') : state.openBotCount===0?'0 abertas':'Paper · —';
+          navSub.textContent = state.openBotCount > 0 ? (state.openBotCount + ' ativa(s)') : 'Live 0ms';
           navSub.className = 'nav-sub num' + (state.openBotCount > 0 ? ' sem-great' : '');
         }
 
         var bDesk = document.getElementById('badgeDesk');
         if (bDesk) {
-          bDesk.textContent = String(state.openBotCount??'—');
+          bDesk.textContent = String(state.openBotCount);
           bDesk.classList.toggle('is-shown', state.openBotCount > 0);
         }
 
@@ -1357,9 +1323,14 @@
         if (sheetSt) {
           sheetSt.textContent = state.openBotCount > 0
             ? (state.openBotCount + ' posição(ões) aberta(s)')
-            : state.openBotCount===0?'Sem posições abertas':'Ledger sem confirmação';
+            : 'Bot 24/7 em vigília';
         }
 
+        var bbCnt = document.getElementById('subBlackBoxCnt');
+        if (bbCnt && state.decisions.length) bbCnt.textContent = state.decisions.length + ' eventos';
+
+        var pbCnt = document.getElementById('subPlaybooksCnt');
+        if (pbCnt && state.playbooks.length) pbCnt.textContent = state.playbooks.length + ' moldes';
       }
 
       /* =========================================================================
@@ -1570,26 +1541,9 @@
       var fromQuery = normalizeLegacyTabName(urlParams.get('tab'));
       var fromSaved = normalizeLegacyTabName(lsGet(LS_ACTIVE_TAB_KEY, 'radar'));
       var initChoice = fromQuery || fromSaved || { tab: 'radar', sub: null };
-      var savedLabSubTab = lsGet(LS_LAB_SUB_TAB_KEY, 'lab_bt');
-      if (fromQuery && fromQuery.tab === 'lab' && fromQuery.sub) {
-        state.labSubTab = fromQuery.sub;
-      } else if (!fromQuery && initChoice.tab === 'lab' && VALID_LAB_SUB_TABS.indexOf(savedLabSubTab) !== -1) {
-        state.labSubTab = savedLabSubTab;
-      } else if (initChoice.sub) {
-        state.labSubTab = initChoice.sub;
-      }
-      if (VALID_LAB_SUB_TABS.indexOf(state.labSubTab) === -1) state.labSubTab = 'lab_bt';
+      if (initChoice.sub) state.labSubTab = initChoice.sub;
 
-      // Preserve direct chart deep links when Safari is routed through this native mobile shell.
-      var initialFrameUrl = null;
-      if (['chart','desk'].includes(initChoice.tab) && (urlParams.has('symbol') || urlParams.has('tf'))) {
-        var chartParams = new URLSearchParams(urlParams);
-        chartParams.delete('tab');
-        chartParams.delete('_m');
-        initialFrameUrl = './' + initChoice.tab + '.html?' + chartParams.toString();
-        if (window.location.hash) initialFrameUrl += window.location.hash;
-      }
-      openMasterTab(initChoice.tab, initialFrameUrl);
+      openMasterTab(initChoice.tab, null);
       startZeroMsBtcSocket();
       refreshCloudTelemetry();
       setInterval(refreshCloudTelemetry, 18000);

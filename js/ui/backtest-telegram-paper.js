@@ -1,10 +1,10 @@
 /**
  * ENCRYPTOS QUANT v5 — PAPER BOT & BOT TELEGRAM 24/7 (ESCADA 0-4) + MODAL FORENSE DE ENTRADAS REAIS
- * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.6.3)
- * Carregado em:    index.html (#view-risk)
+ * Arquivo Oficial: js/ui/backtest-telegram-paper.js (v2.4.0)
+ * Carregado em:    backtest.html e index.html
  * Padrão IIFE Zero-Build • 100% Safari iOS Safe (Zero alert/confirm/prompt) • Stealth Carbono 5 Níveis
  *
- * O que entrega na v2.5.0:
+ * O que entrega na v2.4.0:
  *  1. Painel unificado Escada 0–4 com as 3 abas (#eq-tgp-tab-cloud, #eq-tgp-tab-paper, #eq-tgp-tab-closed)
  *     sincronizando Nuvem 24/7 (Firebase telegram_cloud_state) + Simulador Local (Paper Bot) + Últimos Fechados.
  *  2. Ao tocar em QUALQUER moeda entrada (Nuvem 24/7, Simulador Local ou Últimos Fechados), abre a Tela Completa
@@ -17,11 +17,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.6.3') {
+  if (root.EncryptosBacktestTelegramPaper && root.EncryptosBacktestTelegramPaper.VERSION === '2.4.0') {
     return;
   }
 
-  var VERSION = '2.6.3';
+  var VERSION = '2.4.0';
   var ROUNDTRIP_COST = 0.0015;
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
   var DEFAULT_SB_URL = 'https://aenhisptimkzdhgbxdeg.supabase.co';
@@ -32,9 +32,10 @@
     SB_CFG: 'eq_supabase_direct_cfg_v1',
     CURATION: 'eq5_ml_curation_vault_v2',
     FORENSIC: 'eq_forensic_ml_bank_v1',
-    BRAIN_CANDIDATE: 'eq_ml_candidate_radar_v1',
+    BRAIN_LIVE: 'eq_real_ml_brain_live_v1',
     PAPER_LIVE: 'eq5_paperbot_live_positions_v1',
     PAPER_LEG: 'eq5_risk_paperbot_state_v1',
+    PENDING_4D: 'eq5_pending_4d_order'
   };
 
   var FEATURE_NAMES_16 = [
@@ -52,15 +53,11 @@
   var klineCache = new Map();
 
   var STATE = {
-    activeTab: 'paper', // 'cloud' | 'paper' | 'closed' — abre mostrando as posições locais do Radar/Terminal
-    closedPage: 0,
-    historyFilter: 'all',
+    activeTab: 'closed', // 'cloud' | 'paper' | 'closed'
     collapsed: false,
     syncing: false,
     cloudConfig: { paused: false, entryTf: '15m', minPhase: 'F3', leverage: 10 },
     cloudState: { watching: {}, history: [] },
-    cloudStateSync: { available: false, syncedAt: 0 },
-    cloudRadar: null,
     heartbeat: null,
     latestBatch: null,
     curation: lsGet(KEYS.CURATION, {
@@ -168,29 +165,6 @@
     return Array.isArray(v) && v.length === 16 && v.every(function (x) { return Number.isFinite(Number(x)); });
   }
 
-  // Manual ML curation is only valid when the sample is a reconstructable trade.
-  // Forensic observations with no real entry price must not be coerced to $1.
-  function isValidCuratedSamplePayload(sample) {
-    if (!sample || typeof sample !== 'object') return false;
-    var price = Number(sample.price);
-    var timeSec = Number(sample.timeSec);
-    var mfe = Number(sample.mfePct);
-    var mae = Number(sample.maePct);
-    var net = Number(sample.netPct);
-    var tf = String(sample.tf || '15m').toLowerCase();
-    return Boolean(
-      String(sample.id || '').trim() &&
-      String(sample.symbol || '').trim() &&
-      ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].indexOf(tf) !== -1 &&
-      Number.isFinite(price) && price > 0 &&
-      Number.isFinite(timeSec) && timeSec > 0 &&
-      Number.isFinite(mfe) && mfe >= 0 &&
-      Number.isFinite(mae) && mae >= 0 &&
-      Number.isFinite(net) &&
-      isVec16(sample.vec16)
-    );
-  }
-
   function toast(msg, tone) {
     if (root && typeof root.showToast === 'function') {
       try {
@@ -219,286 +193,30 @@
     var fb = (root.EncryptosCloudSync && root.EncryptosCloudSync.getConfig && root.EncryptosCloudSync.getConfig()) || lsGet(KEYS.CLOUD_CFG, {}) || {};
     var sb = lsGet(KEYS.SB_CFG, {}) || {};
     var fbUrl = String(fb.dbUrl || fb.url || DEFAULT_FB_URL).trim().replace(/\/+$/, '');
-    if (!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(fbUrl)) fbUrl = DEFAULT_FB_URL;
+    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)/i.test(fbUrl)) fbUrl = DEFAULT_FB_URL;
     var sbUrl = String(sb.url || DEFAULT_SB_URL).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/i, '') || DEFAULT_SB_URL;
     var sbKey = String(sb.key || '').trim().replace(/^["']+|["']+$/g, '');
     return { fbUrl: fbUrl, fbSec: String(fb.authSecret || fb.secret || '').trim(), sbUrl: sbUrl, sbKey: sbKey };
   }
-
-  var paperLedgerClient = null;
-  var paperLedgerClientKey = '';
-  var paperLedgerLastReconcileAt = 0;
-
-  function getPaperLedger() {
-    const api = root.EncryptosPaperAccountLedger;
-    if (!api || typeof api.createFirebaseLedger !== 'function') return null;
-    const conn = getConn();
-    const key = conn.fbUrl + '|' + conn.fbSec;
-    if (!paperLedgerClient || paperLedgerClientKey !== key) {
-      paperLedgerClient = api.createFirebaseLedger({
-        dbUrl: conn.fbUrl,
-        authSecret: conn.fbSec,
-        fetchImpl: root.fetch ? root.fetch.bind(root) : fetch.bind(globalThis),
-        reservationTtlMs: 90000,
-        maxAttempts: 10
-      });
-      paperLedgerClientKey = key;
-    }
-    return paperLedgerClient;
-  }
-
-  function getCloudLedgerRows() {
-    const watching = STATE.cloudState && STATE.cloudState.watching || {};
-    return Object.entries(watching).map(function (pair) {
-      const symbol = String(pair[0] || '').toUpperCase();
-      const position = pair[1] || {};
-      const openedAt = Number(position.openedAt);
-      const openedSec = Number(position.openedSec) || (Number.isFinite(openedAt) && openedAt > 0 ? Math.floor(openedAt / 1000) : 0);
-      const api = root.EncryptosPaperAccountLedger;
-      const legacyKey = String(position.signalId || [symbol, position.side, position.entry, position.stop].join(':'));
-      const fallbackId = openedSec > 0
-        ? ('TG_' + symbol + '_' + openedSec)
-        : ('TG_LEGACY_' + (api && api.stableHash ? api.stableHash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48)));
-      const id = String(position.id || fallbackId);
-      return Object.assign({}, position, { id: id, symbol: symbol, source: 'PAPER_CLOUD' });
-    });
-  }
-
-  function getRawLegacyBrowserBooks() {
-    var openRows = [];
-    var closedRows = [];
-    var seenOpen = new Set();
-    var seenClosed = new Set();
-    function addBook(raw, source) {
-      if (!raw || typeof raw !== 'object') return;
-      const hash = root.EncryptosPaperAccountLedger && root.EncryptosPaperAccountLedger.stableHash;
-      (Array.isArray(raw.openPositions) ? raw.openPositions : []).forEach(function (position) {
-        if (!position || typeof position !== 'object') return;
-        var row = Object.assign({}, position, { source: source });
-        var symbol = String(row.symbol || row.asset || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-        if (!symbol) return;
-        var openedAt = Number(row.openedAt || row.openedSec || row.ts || 0);
-        var openedSec = openedAt > 1000000000000 ? Math.floor(openedAt / 1000) : Math.floor(openedAt);
-        var legacyKey = [source, symbol, row.side || 'LONG', row.entry || row.entryPrice || '', row.stop || row.activeStop || '', openedSec].join(':');
-        var id = String(row.id || row.uid || (source + '_LEGACY_' + (hash ? hash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48))));
-        if (seenOpen.has(id)) return;
-        row.id = id;
-        seenOpen.add(id);
-        openRows.push(row);
-      });
-      (Array.isArray(raw.journal) ? raw.journal : []).forEach(function (record) {
-        if (!record || typeof record !== 'object') return;
-        var row = Object.assign({}, record, { source: source });
-        var symbol = String(row.symbol || row.asset || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-        if (!symbol) return;
-        var closedAt = Number(row.closedAt || row.closedAtMs || row.closedSec || 0);
-        var legacyKey = [source, symbol, row.side || 'LONG', row.entry || '', row.exit || row.exitPrice || '', closedAt, row.reason || ''].join(':');
-        var id = String(row.id || row.uid || (source + '_LEGACY_CLOSED_' + (hash ? hash(legacyKey) : legacyKey.replace(/[^A-Z0-9]/gi, '').slice(0, 48))));
-        if (seenClosed.has(id)) return;
-        row.id = id;
-        seenClosed.add(id);
-        closedRows.push(row);
-      });
-    }
-    try {
-      var radar = root.EncryptosPaperTelegram && root.EncryptosPaperTelegram.getState
-        ? root.EncryptosPaperTelegram.getState() : null;
-      addBook(radar, 'PAPER_RADAR');
-    } catch (_) {}
-    try {
-      addBook(root.__EQ_TERMINAL_STATE__ || root.state || null, 'PAPER_TERMINAL');
-    } catch (_) {}
-    addBook(lsGet(KEYS.PAPER_LIVE, null), 'PAPER_RADAR');
-    addBook(lsGet(KEYS.PAPER_LEG, null), 'PAPER_TERMINAL');
-    return { openRows: openRows, closedRows: closedRows };
-  }
-
-  async function reconcilePaperLedger(force) {
-    const ledger = getPaperLedger();
-    if (!ledger) throw new Error('Ledger Paper indisponível no navegador.');
-    if (!force && Date.now() - paperLedgerLastReconcileAt < 30000) return null;
-
-    const localDatabaseKey = typeof ledger.getDatabaseKey === 'function' ? ledger.getDatabaseKey() : null;
-    const workerDatabaseKey = String(STATE.cloudState && STATE.cloudState.paperLedgerDatabaseKey || '');
-    if (workerDatabaseKey && localDatabaseKey && workerDatabaseKey !== localDatabaseKey) {
-      STATE.paperLedgerHealth = {
-        mode: 'CONFIG_MISMATCH',
-        localDatabaseKey,
-        workerDatabaseKey,
-        checkedAt: Date.now()
-      };
-      throw new Error('DIVERGÊNCIA REAL: Cloud Worker e navegador usam Firebase/path diferentes. Não vou reconciliar nem abrir como conta única.');
-    }
-    if (!workerDatabaseKey) {
-      STATE.paperLedgerHealth = {
-        mode: 'CONFIG_UNVERIFIED',
-        localDatabaseKey,
-        checkedAt: Date.now(),
-        message: 'O Worker ainda não publicou a identidade do ledger; banco comum ainda não foi comprovado.'
-      };
-    }
-
-    // Each legacy executor is imported exactly once. From this point onward its local
-    // state is a rebuildable execution cache, never a second account book.
-    const initialLedgerState = await ledger.read();
-    const needsAccountSeed = !initialLedgerState.account || !(Number(initialLedgerState.account.equityUsd) > 0);
-    const legacyAccount = needsAccountSeed && typeof root.getUnifiedPaperAccountSnapshot === 'function'
-      ? (root.getUnifiedPaperAccountSnapshot() || {}) : null;
-
-    // Commit the one-time source migrations before seeding equity. This makes
-    // Cloud partial PnL and a canonical close not yet mirrored to legacy history
-    // visible when the initial account balance is calculated.
-    const migrated = initialLedgerState.migrations?.browser_v1?.completedAt &&
-      initialLedgerState.migrations?.cloud_v1?.completedAt;
-    if (!migrated) {
-      if (!STATE.cloudStateSync?.available) throw new Error('Migração pendente: estado Cloud indisponível.');
-      const browserLegacy = getRawLegacyBrowserBooks();
-      const cloudLegacyRows = getCloudLedgerRows();
-      await ledger.bootstrapLegacyBook('browser_v1', browserLegacy.openRows, browserLegacy.closedRows, 'BROWSER_FIRST_BOOT');
-      await ledger.bootstrapLegacyBook('cloud_v1', cloudLegacyRows,
-        (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
-          .map(function (row) { return Object.assign({}, row, { source: 'PAPER_CLOUD' }); }),
-        'CLOUD_FIRST_BOOT');
-
-    }
-    const existingLedgerState = migrated ? initialLedgerState : await ledger.read();
-    if (!existingLedgerState.account || !(Number(existingLedgerState.account.equityUsd) > 0)) {
-      const legacyEquity = Number(legacyAccount && legacyAccount.equity);
-      if (!Number.isFinite(legacyEquity) || legacyEquity <= 0) {
-        throw new Error('Saldo legado Paper não pôde ser confirmado; conta canônica não foi inicializada.');
-      }
-
-      // Legacy Cloud aggregated realized PnL only on final close. Add active
-      // Cloud partials and ledger-only closes only when the old aggregate cannot
-      // already include them. The account seed is one-time and never repeated.
-      const cloudHistoryIds = new Set(
-        (Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [])
-          .map(function (row) { return String(row && (row.id || row.uid) || ''); }).filter(Boolean)
-      );
-      const todayKey = new Date().toISOString().slice(0, 10);
-      let pendingCloudRealizedUsd = 0;
-      let pendingCloudDailyUsd = 0;
-      Object.values(existingLedgerState.positions || {}).forEach(function (position) {
-        if (String(position && position.source || '').toUpperCase() !== 'PAPER_CLOUD') return;
-        const status = String(position.status || '').toUpperCase();
-        if (status === 'OPEN' || status === 'CLOSING') {
-          pendingCloudRealizedUsd += Number(position.realizedNetUsd) || 0;
-          const snapshot = position.snapshot || {};
-          (Array.isArray(snapshot.partials) ? snapshot.partials : []).forEach(function (partial) {
-            const at = Number(partial && partial.at) || 0;
-            const net = Number(partial && (partial.netUsd ?? partial.realizedUsd));
-            if (at > 0 && new Date(at).toISOString().slice(0, 10) === todayKey && Number.isFinite(net)) {
-              pendingCloudDailyUsd += net;
-            }
-          });
-        } else if (status === 'CLOSED' && !cloudHistoryIds.has(String(position.id))) {
-          const closeRecord = position.closeRecord && typeof position.closeRecord === 'object'
-            ? position.closeRecord : {};
-          const history = closeRecord.history && typeof closeRecord.history === 'object'
-            ? closeRecord.history : closeRecord;
-          const net = Number(history.netUsd ?? history.realizedNetUsd ?? history.pnlUsd);
-          if (Number.isFinite(net)) {
-            pendingCloudRealizedUsd += net;
-            const closedAt = Number(position.closedAt || history.closedAt || history.closedSec) || 0;
-            const closedAtMs = closedAt > 1000000000000 ? closedAt : closedAt * 1000;
-            if (closedAtMs > 0 && new Date(closedAtMs).toISOString().slice(0, 10) === todayKey) {
-              pendingCloudDailyUsd += net;
-            }
-          }
-        }
-      });
-
-      const legacyDaily = legacyAccount.localDay || {};
-      await ledger.initializeAccount({
-        equityUsd: Number((legacyEquity + pendingCloudRealizedUsd).toFixed(8)),
-        source: 'LEGACY_ACCOUNT_MIGRATION',
-        daily: {
-          tradesOpened: legacyAccount.tradesToday ?? legacyDaily.count ?? 0,
-          netUsd: Number((Number(legacyAccount.dailyPnl ?? legacyDaily.netUsd ?? 0) + pendingCloudDailyUsd).toFixed(8)),
-          consecutiveLosses: legacyAccount.consecutiveLosses ?? 0,
-          pauseUntilTs: legacyAccount.pauseUntilTs ?? legacyDaily.pauseUntilTs ?? 0
-        }
-      });
-    }
-
-    const canonicalState = needsAccountSeed ? await ledger.read() : existingLedgerState;
-    STATE.canonicalPaperState = canonicalState;
-    const canonicalRows = Object.values(canonicalState.positions || {});
-    const terminalRows = canonicalRows.filter(function (position) {
-      return String(position && position.source || '').toUpperCase() === 'PAPER_TERMINAL';
-    });
-
-    const radar = root.EncryptosPaperTelegram;
-    if (radar && typeof radar.restoreCanonicalPositions === 'function') {
-      await radar.restoreCanonicalPositions();
-    }
-    if (typeof root.restoreTerminalPaperPositionsFromLedger === 'function') {
-      root.restoreTerminalPaperPositionsFromLedger(terminalRows);
-    }
-
-    function readExecutorCache(raw, source) {
-      const rows = raw && Array.isArray(raw.openPositions) ? raw.openPositions : [];
-      return rows.filter(function (position) {
-        return position && typeof position === 'object' &&
-          !['CLOSED', 'CLOSING_PENDING'].includes(String(position.status || '').toUpperCase());
-      }).map(function (position) {
-        return Object.assign({}, position, { source: source });
-      });
-    }
-    const radarCache = radar && typeof radar.getState === 'function' ? radar.getState() : null;
-    const terminalCache = root.__EQ_TERMINAL_STATE__ || null;
-    const browserRows = readExecutorCache(radarCache, 'PAPER_RADAR')
-      .concat(readExecutorCache(terminalCache, 'PAPER_TERMINAL'));
-    // Cloud's tick manager is server-side, so it has no browser cache to compare.
-    // Its rows are taken from the canonical book after the Worker rebuilds them.
-    // Browser can observe only its real Radar/Terminal caches. The Cloud Worker
-    // rebuilds its ephemeral manager from the canonical book and no longer
-    // writes a competing self-comparison into state.reconciliation.
-    const report = await ledger.reconcile({ browser: browserRows });
-    await ledger.saveReconciliation(report);
-    paperLedgerLastReconcileAt = Date.now();
-    STATE.paperLedgerHealth = report;
-    STATE.canonicalPaperState = await ledger.read();
-    return report;
-  }
-
-  // Every dashboard read/write is bounded so one stalled Firebase request cannot freeze
-  // the entire Cloud + Paper panel or leave STATE.syncing locked forever.
-  var CLOUD_SYNC_REQUEST_TIMEOUT_MS = 12000;
 
   async function fbReq(pathName, method, bodyObj) {
     if (typeof fetch !== 'function') return null;
     var c = getConn();
     var authQ = c.fbSec ? ('?auth=' + encodeURIComponent(c.fbSec)) : '';
     var m = method || 'GET';
-    var controller = typeof AbortController === 'function' ? new AbortController() : null;
-    var timeoutId = null;
     try {
       var opts = { method: m, cache: 'no-store', headers: { Accept: 'application/json' } };
-      if (controller) opts.signal = controller.signal;
       if (bodyObj !== undefined && m !== 'GET') {
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(bodyObj);
       }
-      var request = (async function () {
-        var r = await fetch(c.fbUrl + '/encryptos_v5/' + String(pathName || '').replace(/^\/+/, '') + '.json' + authQ, opts);
-        return r.ok ? await r.json() : null;
-      })();
-      var timeout = new Promise(function (_, reject) {
-        timeoutId = setTimeout(function () {
-          if (controller) {
-            try { controller.abort(); } catch (_) {}
-          }
-          reject(new Error('Firebase request timeout after ' + CLOUD_SYNC_REQUEST_TIMEOUT_MS + 'ms'));
-        }, CLOUD_SYNC_REQUEST_TIMEOUT_MS);
-      });
-      return await Promise.race([request, timeout]);
+      var r = await fetch(c.fbUrl + '/encryptos_v5/' + String(pathName || '').replace(/^\/+/, '') + '.json' + authQ, opts);
+      return r.ok ? await r.json() : null;
     } catch (_) {
       return null;
-    } finally {
-      if (timeoutId !== null) clearTimeout(timeoutId);
     }
   }
+
   function sbHeaders(key, extra) {
     var h = Object.assign({ apikey: key }, extra || {});
     if (key && key.indexOf('eyJ') === 0) h.Authorization = 'Bearer ' + key;
@@ -589,28 +307,8 @@
     return 0;
   }
 
-  function getCanonicalPaperState() {
-    const ledger = getPaperLedger();
-    const state = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
-    if (!state || !(Number(state.account?.equityUsd) > 0) ||
-        !state.migrations?.browser_v1 || !state.migrations?.cloud_v1) return null;
-    return state;
-  }
-
   function getCloudOpenTrades() {
     var wMap = (STATE.cloudState && STATE.cloudState.watching) || {};
-    var canonical = getCanonicalPaperState();
-    if (canonical) {
-      wMap = {};
-      Object.values(canonical.positions || {}).forEach(function (position) {
-        if (String(position.source || '').toUpperCase() !== 'PAPER_CLOUD' ||
-            !['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase())) return;
-        if (!position.snapshot || typeof position.snapshot !== 'object') return;
-        wMap[position.symbol] = Object.assign({}, position.snapshot, {
-          id: position.id, symbol: position.symbol, source: 'PAPER_CLOUD'
-        });
-      });
-    }
     var out = [];
     Object.keys(wMap).forEach(function (k) {
       var w = wMap[k];
@@ -632,13 +330,7 @@
       out.push({
         uid: String(w.id || ('TG_OPEN_' + sym + '_' + openedSec)),
         origin: 'CLOUD_OPEN',
-        simulation: w.surfPresetVersion === 2 ? {
-          qty: w.sizingSnapshot?.plannedQty, remaining: w.remWeight,
-          margin: w.sizingSnapshot?.plannedMarginUsd, partials: w.partials || []
-        } : null,
-        liq2: num(w.liq2, 0), initialStop: num(w.initialStop, 0),
         originBadge: '☁️ Nuvem 24/7 (Aberta)',
-        telegramEntryStatus: String(w.telegramEntryStatus || 'untracked'),
         symbol: sym,
         side: side,
         tf: String(w.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
@@ -670,185 +362,164 @@
 
   function getLocalOpenTrades() {
     var out = [], seen = {};
+    var pLive = lsGet(KEYS.PAPER_LIVE, null);
+    var pLeg = lsGet(KEYS.PAPER_LEG, null);
     var sources = [];
-    var canonical = getCanonicalPaperState();
-    if (canonical) {
-      Object.values(canonical.positions || {}).forEach(function (position) {
-        var source = String(position.source || '').toUpperCase();
-        if (!['PAPER_RADAR', 'PAPER_TERMINAL'].includes(source) ||
-            !['OPEN', 'CLOSING'].includes(String(position.status || '').toUpperCase()) ||
-            !position.snapshot || typeof position.snapshot !== 'object') return;
-        sources.push({
-          record: Object.assign({}, position.snapshot, {
-            id: position.id, symbol: position.symbol, side: position.side, source: position.source
-          }),
-          ledger: source === 'PAPER_RADAR' ? 'paper-telegram' : 'terminal-paper'
-        });
-      });
-    } else {
-      var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null);
-      var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
-      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
-        try {
-          var runtime = root.EncryptosPaperTelegram.getState();
-          if (runtime && Array.isArray(runtime.openPositions)) runtime.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
-        } catch (_) {}
-      }
-      if (pLive && Array.isArray(pLive.openPositions)) pLive.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'paper-telegram' }); });
-      if (terminalState && Array.isArray(terminalState.openPositions)) {
-        terminalState.openPositions.forEach(function (p) { sources.push({ record: p, ledger: 'terminal-paper' }); });
-      }
-      var telegramKnownIds = {};
-      if (pLive) {
-        (Array.isArray(pLive.openPositions) ? pLive.openPositions : []).concat(Array.isArray(pLive.journal) ? pLive.journal : []).forEach(function (p) {
-          if (p && p.id) telegramKnownIds[String(p.id)] = true;
-        });
-      }
-      if (pLeg && Array.isArray(pLeg.openPositions)) pLeg.openPositions.forEach(function (p) {
-        if (p && p.id && telegramKnownIds[String(p.id)]) return;
-        sources.push({ record: p, ledger: 'terminal-paper' });
-      });
+    if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
+      try {
+        var st = root.EncryptosPaperTelegram.getState();
+        if (st && Array.isArray(st.positions)) sources = sources.concat(st.positions);
+        else if (st && st.positions && typeof st.positions === 'object') sources = sources.concat(Object.values(st.positions));
+      } catch (_) {}
     }
+    if (pLive) {
+      if (Array.isArray(pLive.positions)) sources = sources.concat(pLive.positions);
+      else if (pLive.positions && typeof pLive.positions === 'object') sources = sources.concat(Object.values(pLive.positions));
+    }
+    if (pLeg && Array.isArray(pLeg.positions)) sources = sources.concat(pLeg.positions);
 
-    sources.forEach(function (source) {
-      var p = source.record;
+    sources.forEach(function (p) {
       if (!p || typeof p !== 'object') return;
       var sym = normSym(p.symbol);
       if (!sym) return;
-      var openedSec = num(p.openedSec, 0) || timestampSec(p.openedAt || p.ts, Math.floor(Date.now() / 1000));
-      var uid = String(p.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : 'TERM_') + sym + '_' + openedSec));
+      var openedSec = num(p.openedSec, 0) || Math.floor(num(p.openedAt || p.ts, Date.now()) / 1000);
+      var uid = String(p.id || ('LOC_OPEN_' + sym + '_' + openedSec));
       if (seen[uid]) return;
       seen[uid] = 1;
       var snap = getEassetsCoinSnapshot(sym);
-      var entry = num(p.entry != null ? p.entry : p.entryPrice, 0);
-      var curPx = num(p.lastPrice || p.currentPrice, 0) || num(snap && snap.price, entry);
+      var entry = num(p.entry || p.entryPrice, 0);
+      var curPx = num(p.currentPrice || p.lastPrice, 0) || num(snap && snap.price, entry);
       var lev = Math.max(1, num(p.leverage, 10));
       var side = String(p.side || 'LONG').toUpperCase();
-      var rawPct = entry > 0 && curPx > 0 ? (side === 'SHORT' ? ((entry - curPx) / entry * 100) : ((curPx - entry) / entry * 100)) : 0;
-      var storedRoe = Number(p.roePct);
-      var roe = Number.isFinite(storedRoe) ? storedRoe : Number(((rawPct - ROUNDTRIP_COST * 100) * lev).toFixed(1));
-      var isTg = source.ledger === 'paper-telegram';
+      var rawPct = entry > 0 && curPx > 0
+        ? (side === 'SHORT' ? (((entry - curPx) / entry) * 100) : (((curPx - entry) / entry) * 100))
+        : 0;
+      var roe = Number.isFinite(Number(p.roePct)) ? Number(p.roePct) : Number(((rawPct - ROUNDTRIP_COST * 100) * lev).toFixed(1));
       out.push({
-        uid: uid, rawLocalId: p.id || sym, ledger: source.ledger, origin: 'LOCAL_OPEN',
-        originBadge: isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local',
-        telegramEntryStatus: isTg ? String(p.telegramEntryStatus || 'untracked') : 'not_applicable',
-        symbol: sym, side: side, tf: String(p.tf || '15m').toLowerCase(),
-        subBotId: String(p.subBotId || (isTg ? 'PTG' : 'LOC')),
-        setupTag: String(p.strategyName || p.viaLabel || p.setupTag || 'Paper Bot Local'),
-        leverage: lev, entry: entry, exit: curPx,
-        stop: num(p.stop || p.activeStop || p.stopPrice, 0),
-        liq1: num(p.liq1 || p.target1 || p.partialPrice, 0),
-        target: num(p.target || p.target2 || p.surfTarget || p.targetPrice, 0),
-        mfePct: Number(Math.max(num(p.mfePct || p.maxFavorablePct || p.maxWavePct, 0), rawPct).toFixed(2)),
+        uid: uid,
+        rawLocalId: p.id || sym,
+        origin: 'LOCAL_OPEN',
+        originBadge: '🛡️ Simulador Local (Aberta)',
+        symbol: sym,
+        side: side,
+        tf: String(p.tf || '15m').toLowerCase(),
+        subBotId: String(p.subBotId || 'LOC'),
+        setupTag: String(p.strategyName || p.setupTag || 'Paper Bot Local'),
+        leverage: lev,
+        entry: entry,
+        exit: curPx,
+        stop: num(p.stop || p.stopPrice, 0),
+        liq1: num(p.liq1, 0),
+        target: num(p.target, 0),
+        mfePct: Number(Math.max(num(p.mfePct || p.maxFavorablePct, 0), rawPct).toFixed(2)),
         maePct: Number(Math.max(num(p.maePct || p.maxAdversePct, 0), rawPct < 0 ? Math.abs(rawPct) : 0).toFixed(2)),
-        roePct: Number(roe.toFixed(1)), netPct: Number((roe / lev).toFixed(2)),
-        ladderStep: computeLadderStep(p), beLocked: Boolean(p.beLocked || p.beMoved || p.hitLiq1),
-        partialTaken: Boolean(p.partialTaken || p.liq1Hit || p.hitLiq1),
-        openedSec: openedSec, closedSec: 0,
-        reason: p.vacuumWarned || p.vacWarned ? '⚠️ VÁCUO / STOP APERTADO' : (p.beLocked || p.beMoved || p.hitLiq1 ? '🛡️ TRAVADO NO 0x0' : '🌊 POSIÇÃO LOCAL ATIVA'),
-        vec16: isVec16(p.vec16) ? p.vec16 : null, vec8: Array.isArray(p.vec8) ? p.vec8 : null, isOpen: true
+        roePct: Number(roe.toFixed(1)),
+        netPct: Number((roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(p),
+        beLocked: Boolean(p.beLocked || p.beMoved),
+        partialTaken: Boolean(p.partialTaken || p.liq1Hit),
+        openedSec: openedSec,
+        closedSec: 0,
+        reason: p.beLocked || p.beMoved ? '🛡️ TRAVADO NO 0x0' : '🌊 POSIÇÃO LOCAL ATIVA',
+        vec16: isVec16(p.vec16) ? p.vec16 : null,
+        vec8: null,
+        isOpen: true
       });
     });
     return out.sort(function (a, b) { return b.openedSec - a.openedSec; });
   }
 
-  function timestampSec(value, fallback) {
-    if (value === null || value === undefined || value === '') return fallback || 0;
-    var n = Number(value);
-    if (Number.isFinite(n) && n > 0) return n > 100000000000 ? Math.floor(n / 1000) : Math.floor(n);
-    var parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : (fallback || 0);
-  }
-
   function getClosedTradesUnified() {
     var out = [], seen = {};
     var delMap = (STATE.curation && STATE.curation.deletedIds) || {};
-    var localSources = [];
-    var canonical = getCanonicalPaperState();
+    var tgHist = Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [];
 
-    if (canonical) {
-      Object.values(canonical.positions || {}).forEach(function (position) {
-        if (String(position.status || '').toUpperCase() !== 'CLOSED') return;
-        var closeRecord = position.closeRecord && typeof position.closeRecord === 'object'
-          ? position.closeRecord : {};
-        var record = closeRecord.history && typeof closeRecord.history === 'object'
-          ? closeRecord.history : closeRecord;
-        var source = String(position.source || '').toUpperCase();
-        var ledger = source === 'PAPER_CLOUD' ? 'paper-cloud'
-          : (source === 'PAPER_RADAR' ? 'paper-telegram' : 'terminal-paper');
-        localSources.push({
-          ledger: ledger,
-          record: Object.assign({}, position.snapshot || {}, record, {
-            id: position.id,
-            symbol: position.symbol,
-            source: position.source,
-            closedAt: position.closedAt || record.closedAt || record.closedSec
-          })
-        });
+    tgHist.forEach(function (h) {
+      if (!h || !h.symbol) return;
+      var sym = normSym(h.symbol);
+      var openedSec = num(h.openedSec, 0) || Math.floor((num(h.closedAt, Date.now()) - 900000) / 1000);
+      var uid = String(h.id || ('TG_' + sym + '_' + openedSec));
+      if (seen[uid] || delMap[uid]) return;
+      seen[uid] = 1;
+      var lev = Math.max(1, num(h.leverage, 10));
+      var roe = num(h.roePct, 0);
+      out.push({
+        uid: uid,
+        origin: 'CLOUD_CLOSED',
+        originBadge: '☁️ Bot Nuvem 24/7',
+        symbol: sym,
+        side: String(h.side || 'LONG').toUpperCase(),
+        tf: String(h.tf || STATE.cloudConfig.entryTf || '15m').toLowerCase(),
+        subBotId: String(h.subBotId || extractSubBotTag(h.setupTag) || 'G8'),
+        setupTag: String(h.setupTag || 'Engine MTF Nuvem'),
+        leverage: lev,
+        entry: num(h.entry, 0),
+        exit: num(h.exit, 0),
+        stop: num(h.stop, 0),
+        liq1: num(h.liq1, 0),
+        target: num(h.target, 0),
+        mfePct: Number(num(h.mfePct, Math.max(0, roe / lev)).toFixed(2)),
+        maePct: Number(num(h.maePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
+        roePct: Number(roe.toFixed(1)),
+        netPct: Number(num(h.netPct, roe / lev).toFixed(2)),
+        ladderStep: computeLadderStep(h),
+        beLocked: Boolean(h.beLocked),
+        partialTaken: Boolean(h.partialTaken),
+        openedSec: openedSec,
+        closedSec: Math.floor(num(h.closedAt, Date.now()) / 1000),
+        reason: String(h.reason || (roe >= 0 ? 'TAKE PROFIT / SURF' : 'STOP LOSS')),
+        vec16: isVec16(h.vec16) ? h.vec16 : null,
+        vec8: Array.isArray(h.vec8) ? h.vec8 : null,
+        isOpen: false
       });
-    } else {
-      var tgHist = Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history : [];
-      tgHist.forEach(function (h) {
-        if (h && typeof h === 'object') localSources.push({ record: h, ledger: 'paper-cloud' });
-      });
+    });
 
-      var pLive = lsGet(KEYS.PAPER_LIVE, null), pLeg = lsGet(KEYS.PAPER_LEG, null);
-      var terminalState = root.__EQ_TERMINAL_STATE__ || root.state || null;
-      var radarRuntime = null;
-      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.getState === 'function') {
-        try { radarRuntime = root.EncryptosPaperTelegram.getState() || null; } catch (_) {}
-      }
-      if (Array.isArray(radarRuntime && radarRuntime.journal)) radarRuntime.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
-      if (Array.isArray(pLive && pLive.journal)) pLive.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'paper-telegram' }); });
-      if (Array.isArray(terminalState && terminalState.journal)) terminalState.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
-      if (Array.isArray(pLeg && pLeg.journal)) pLeg.journal.forEach(function (j) { localSources.push({ record: j, ledger: 'terminal-paper' }); });
-    }
+    var pLive = lsGet(KEYS.PAPER_LIVE, null);
+    var pLeg = lsGet(KEYS.PAPER_LEG, null);
+    var journals = [];
+    if (Array.isArray(pLive && pLive.journal)) journals = journals.concat(pLive.journal);
+    if (Array.isArray(pLeg && pLeg.journal)) journals = journals.concat(pLeg.journal);
 
-    localSources.forEach(function (source) {
-      var j = source.record;
+    journals.forEach(function (j) {
       if (!j || !j.symbol) return;
       var sym = normSym(j.symbol);
-      var openedSec = timestampSec(j.openedSec || j.openedAt,
-        timestampSec(j.closedAt || j.closedSec, Math.floor(Date.now() / 1000)) - 900);
-      var uid = String(j.id || ((source.ledger === 'paper-telegram' ? 'PTG_' : (source.ledger === 'paper-cloud' ? 'TG_' : 'TERM_')) + sym + '_' + openedSec));
+      var openedSec = Math.floor(num(j.openedAt || j.closedAt, Date.now()) / 1000);
+      var uid = String(j.id || ('PB_' + sym + '_' + openedSec));
       if (seen[uid] || delMap[uid]) return;
       seen[uid] = 1;
       var lev = Math.max(1, num(j.leverage, 10));
       var roe = num(j.roePct != null ? j.roePct : j.pnlPct, 0);
-      var isCloud = source.ledger === 'paper-cloud';
-      var isTg = source.ledger === 'paper-telegram';
       out.push({
         uid: uid,
-        ledger: source.ledger,
-        origin: isCloud ? 'CLOUD_CLOSED' : 'LOCAL_CLOSED',
-        originBadge: isCloud ? '☁️ Nuvem 24/7 · Telegram' : (isTg ? '🛡️ Paper Local · TG' : '🧪 Paper Terminal · Local'),
-        telegramEntryStatus: (isCloud || isTg) ? String(j.telegramEntryStatus || 'untracked') : 'not_applicable',
+        origin: 'LOCAL_CLOSED',
+        originBadge: '🛡️ Simulador Local',
         symbol: sym,
         side: String(j.side || 'LONG').toUpperCase(),
-        tf: String(j.tf || (STATE.cloudConfig && STATE.cloudConfig.entryTf) || '15m').toLowerCase(),
-        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName || j.setupTag || j.viaLabel) || (isCloud ? 'G8' : (isTg ? 'PTG' : 'LOC'))),
-        setupTag: String(j.setupTag || j.strategyName || j.viaLabel || (isCloud ? 'Engine MTF Nuvem' : 'Paper Trade Local')),
+        tf: String(j.tf || '15m').toLowerCase(),
+        subBotId: String(j.subBotId || extractSubBotTag(j.strategyName) || 'LOC'),
+        setupTag: String(j.strategyName || j.setupTag || 'Paper Trade Local'),
         leverage: lev,
         entry: num(j.entry || j.entryPrice, 0),
         exit: num(j.exit || j.exitPrice, 0),
-        stop: num(j.stop || j.stopPrice || j.activeStop || j.finalStop, 0),
-        liq1: num(j.liq1 || j.target1, 0),
-        target: num(j.target || j.target2 || j.surfTarget || j.targetPrice, 0),
-        mfePct: Number(num(j.mfePct != null ? j.mfePct : (j.maxFavorablePct != null ? j.maxFavorablePct : j.maxWavePct), Math.max(0, roe / lev)).toFixed(2)),
+        stop: num(j.stop || j.stopPrice, 0),
+        liq1: num(j.liq1, 0),
+        target: num(j.target, 0),
+        mfePct: Number(num(j.mfePct != null ? j.mfePct : j.maxFavorablePct, Math.max(0, roe / lev)).toFixed(2)),
         maePct: Number(num(j.maePct != null ? j.maePct : j.maxAdversePct, roe < 0 ? Math.abs(roe / lev) : 0).toFixed(2)),
         roePct: Number(roe.toFixed(1)),
-        netPct: Number(num(j.netPct, roe / lev).toFixed(2)),
+        netPct: Number((roe / lev).toFixed(2)),
         ladderStep: computeLadderStep(j),
-        beLocked: Boolean(j.beLocked || j.beMoved || j.hitLiq1),
-        partialTaken: Boolean(j.partialTaken || j.liq1Hit || j.hitLiq1),
+        beLocked: Boolean(j.beLocked),
+        partialTaken: Boolean(j.partialTaken),
         openedSec: openedSec,
-        closedSec: timestampSec(j.closedSec || j.closedAt, 0),
-        reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF' : 'STOP LOSS')),
+        closedSec: Math.floor(num(j.closedAt || Date.now()) / 1000),
+        reason: String(j.reason || j.exitReason || (roe >= 0 ? 'ALVO / SURF LOCAL' : 'STOP LOSS LOCAL')),
         vec16: isVec16(j.vec16) ? j.vec16 : null,
-        vec8: Array.isArray(j.vec8) ? j.vec8 : null,
+        vec8: null,
         isOpen: false
       });
     });
+
     return out.sort(function (a, b) { return (b.closedSec || b.openedSec) - (a.closedSec || a.openedSec); });
   }
 
@@ -1262,27 +933,20 @@
       return;
     }
 
-    if (!isValidCuratedSamplePayload(sampleObj)) {
-      toast('⚠️ Amostra não curada: exige preço real de entrada, horário, métricas completas e vetor 16D válido. Registros forenses sem preço não entram no treino.', 'warn');
-      return;
-    }
-
-    var samplePrice = Number(sampleObj.price);
-    var sampleTime = Number(sampleObj.timeSec);
     var isTrap = modeTag === 'TRAP_VETO';
-    var mfe = Number(sampleObj.mfePct);
-    var mae = Number(sampleObj.maePct);
-    var net = Number(sampleObj.netPct);
+    var mfe = num(sampleObj.mfePct, isTrap ? 0.4 : 8.0);
+    var mae = num(sampleObj.maePct, isTrap ? 3.2 : 0.6);
+    var net = num(sampleObj.netPct, isTrap ? -2.6 : Math.max(1.5, mfe * 0.68));
     var isMega = !isTrap && mfe >= 15;
-    var v16 = sampleObj.vec16;
+    var v16 = isVec16(sampleObj.vec16) ? sampleObj.vec16 : null;
 
     delete STATE.curation.deletedIds[id];
     STATE.curation.approvedById[id] = {
       id: id,
       symbol: sampleObj.symbol,
       tf: sampleObj.tf || '15m',
-      timeSec: sampleTime,
-      entryPrice: samplePrice,
+      timeSec: sampleObj.timeSec || Math.floor(Date.now() / 1000),
+      entryPrice: num(sampleObj.price, 1),
       mfePct: mfe,
       maePct: mae,
       netPct: net,
@@ -1305,8 +969,8 @@
         id: id,
         symbol: sampleObj.symbol,
         tf: sampleObj.tf || '15m',
-        time: sampleTime,
-        price: samplePrice,
+        time: sampleObj.timeSec || Math.floor(Date.now() / 1000),
+        price: num(sampleObj.price, 1),
         mfePct: mfe,
         maePct: mae,
         netPct: net,
@@ -1319,19 +983,19 @@
     }
 
     var cloudTasks = [fbReq('ml_curation_vault', 'PUT', STATE.curation)];
-    if (v16 && samplePrice > 0) {
+    if (v16 && num(sampleObj.price, 0) > 0) {
       var safeKey = id.replace(/[.#$/\[\]]/g, '_');
       var patchObj = {};
       patchObj[safeKey] = {
         id: id,
         symbol: sampleObj.symbol,
         tf: sampleObj.tf || '15m',
-        time: sampleTime,
+        time: sampleObj.timeSec || Math.floor(Date.now() / 1000),
         side: 'LONG',
         kind: isTrap ? 'TRAP_STOP' : (isMega ? 'MEGA_ROOT' : 'STRATEGY_TRADE'),
         outcome: isTrap ? 'LOSS' : 'WIN',
         isGold: !isTrap,
-        entryPrice: samplePrice,
+        entryPrice: num(sampleObj.price, 1),
         mfePct: mfe,
         maePct: mae,
         netPct: net,
@@ -1344,8 +1008,8 @@
         id: id,
         symbol: sampleObj.symbol,
         tf: ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].indexOf(sampleObj.tf) !== -1 ? sampleObj.tf : '15m',
-        candle_time: Math.floor(sampleTime),
-        entry_price: samplePrice,
+        candle_time: Math.floor(sampleObj.timeSec || (Date.now() / 1000)),
+        entry_price: num(sampleObj.price, 1),
         mfe_pct: Number(mfe.toFixed(2)),
         mae_pct: Number(mae.toFixed(2)),
         net_pct: Number(net.toFixed(2)),
@@ -1420,7 +1084,7 @@
     };
 
     var winM = fit('y_win'), megaM = fit('y_mega');
-    var brain = {
+    var brain = Object.assign(lsGet(KEYS.BRAIN_LIVE, {}) || {}, {
       schema: 'encryptos.ml.brain.v1',
       isRealTrainedModel: true,
       curatedCleanOnly: true,
@@ -1428,26 +1092,19 @@
       totalSamplesInDb: arr.length,
       featureNames: FEATURE_NAMES_16,
       winModel: Object.assign({}, winM, { mlOosWinRatePct: winM.oosAccuracyPct }),
-      megaModel: megaM, status:'LOCAL_CANDIDATE', source:'RADAR'
-    };
-    if (!lsSet(KEYS.BRAIN_CANDIDATE, brain)) {
-      toast('O navegador não salvou o candidato. O modelo ativo não mudou.', 'warn');
-      return;
-    }
-    toast('🧠 Candidato 16D local (' + arr.length + ' amostras · Acurácia OOS ' + winM.oosAccuracyPct + '%). O modelo ativo não mudou.', 'ok');
+      megaModel: megaM
+    });
+    lsSet(KEYS.BRAIN_LIVE, brain);
+    await fbReq('ml_brain_live', 'PUT', brain);
+    toast('🧠 Cérebro 16D atualizado na nuvem (' + arr.length + ' amostras · Acurácia OOS ' + winM.oosAccuracyPct + '%)!', 'ok');
   }
 
   /* =========================================================================
    * 5. SINCRONIA & COMANDOS DO PAINEL ESCADA 0-4 (PAUSAR, PING, FECHAR, ZERAR)
    * ========================================================================= */
-
   async function syncAllCloudAndLocal(showFeedback) {
     if (STATE.syncing) return;
     STATE.syncing = true;
-    const attemptedAt=Date.now();
-    let verifiedAt=0;
-    STATE.lastCloudSyncAttemptAt=attemptedAt;
-    const fresh = ts => Number.isFinite(ts) && ts > 0 && Date.now()-ts >= 0 && Date.now()-ts <= 120000;
     renderWidget();
     try {
       var res = await Promise.all([
@@ -1455,26 +1112,15 @@
         fbReq('telegram_cloud_config', 'GET'),
         fbReq('collector_heartbeat', 'GET'),
         fbReq('ml_curation_vault', 'GET'),
-        !STATE.latestBatch ? fbReq('standardized_latest', 'GET') : Promise.resolve(STATE.latestBatch),
-        fbReq('desk_live_radar', 'GET')
+        !STATE.latestBatch ? fbReq('standardized_latest', 'GET') : Promise.resolve(STATE.latestBatch)
       ]);
       if (res[0] && typeof res[0] === 'object') {
         STATE.cloudState = {
-          paperLedgerDatabaseKey: String(res[0].paperLedgerDatabaseKey || ''),
           watching: res[0].watching && typeof res[0].watching === 'object' ? res[0].watching : {},
           history: Array.isArray(res[0].history) ? res[0].history : [],
-          paperDay: res[0].paperDay || null,
-          realizedPaperUsd: Number(res[0].realizedPaperUsd) || 0,
           mlModel: res[0].mlModel || null
         };
-        const cloudSourceUpdatedAt = Number(res[0].updatedAt) || 0;
-        STATE.cloudStateSync = {
-          unifiedPaper: res[0].unifiedPaper === true,
-          available: cloudSourceUpdatedAt > 0,
-          syncedAt: cloudSourceUpdatedAt
-        };
       }
-      else STATE.cloudStateSync = { available: false, syncedAt: 0 };
       if (res[1] && typeof res[1] === 'object') {
         STATE.cloudConfig = Object.assign({}, STATE.cloudConfig, res[1]);
       }
@@ -1484,93 +1130,29 @@
         lsSet(KEYS.CURATION, STATE.curation);
       }
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
-      STATE.remoteConfig = res[1] || null;
-      STATE.cloudRadar = res[5] || null;
-      // The canonical ledger replaces the old browser-to-Cloud open-position mirror.
-      if (!STATE.cloudStateSync?.available) {
-        if (showFeedback) toast('Estado Cloud indisponível. Sincronização incompleta.', 'warn');
-        return;
-      }
-      try {
-        await reconcilePaperLedger(true);
-      } catch (ledgerError) {
-        const message = String(ledgerError?.message || 'Falha ao reconciliar o livro.');
-        STATE.lastLedgerError = { code: 'LEDGER_SYNC_FAILED', message, ts: Date.now(), source: 'Radar' };
-        toast('Ledger Paper: ' + message, 'warn');
-        return;
-      }
-      STATE.lastLedgerError = null;
-      if (!res[1] || !res[5] || !STATE.cloudState.paperLedgerDatabaseKey) {
-        if (showFeedback) toast('Sincronização parcial. Configuração, Radar ou identidade do Ledger pendente.', 'warn');
-        return;
-      }
-      if (!fresh(STATE.cloudStateSync.syncedAt) || !fresh(Number(res[5].ts))) {
-        if (showFeedback) toast('Cloud ou Radar com dados antigos. Mostrando dados sem confirmação de atualização.', 'warn');
-        return;
-      }
-      verifiedAt=Math.min(STATE.cloudStateSync.syncedAt,Number(res[5].ts));
-      STATE.lastVerifiedCloudSyncAt=Math.max(Number(STATE.lastVerifiedCloudSyncAt)||0,verifiedAt);
-      if (showFeedback) toast('☁️ Cloud Worker, Ledger e Paper Terminal sincronizados!', 'ok');
+      if (showFeedback) toast('☁️ Bot Nuvem 24/7 & Simulador Local sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
       renderWidget();
-      if (root && typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
-        root.dispatchEvent(new root.CustomEvent('eq5:cloud-paper-history-updated', {
-          detail: {
-            count: Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history.length : 0,
-            syncedAt: verifiedAt||null,
-            syncAttemptedAt: attemptedAt,
-            lastVerifiedSyncAt: STATE.lastVerifiedCloudSyncAt||null
-          }
-        }));
-      }
     }
-  }
-
-  function paperStatus() {
-    return root.EncryptosEngineControl?.paperStatus?.(STATE.remoteConfig, STATE.cloudRadar) ||
-      { label: 'Sem confirmação', confirmed: false, active: false, paused: null };
   }
 
   async function togglePauseCloudBot() {
-    if (STATE.switchPending) return;
-    const current = paperStatus();
-    if (!current.confirmed) {
-      await syncAllCloudAndLocal(true);
-      return;
-    }
-    STATE.switchPending = true;
-    try {
-      const conn = getConn();
-      const client = root.createDeskCloudClient(() => ({dbUrl:conn.fbUrl, authSecret:conn.fbSec}), DEFAULT_FB_URL);
-      const remote = await client.read('telegram_cloud_config');
-      const fresh = root.EncryptosEngineControl.paperStatus(remote.data, STATE.cloudRadar);
-      if (!fresh.confirmed || fresh.paused !== current.paused) {
-        toast('Estado mudou ou expirou. Atualize antes de enviar o comando.', 'warn');
-        return;
-      }
-      const saved = await client.setPaused(!current.paused);
-      STATE.remoteConfig = saved;
-      toast(saved ? 'Comando salvo. Aguardando confirmação do worker.' : 'Comando sem confirmação do Firebase.', saved ? 'ok' : 'warn');
-    } finally {
-      STATE.switchPending = false;
-      renderWidget();
-      setTimeout(() => syncAllCloudAndLocal(false), 3500);
-    }
+    var nextPaused = !Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
+    STATE.cloudConfig.paused = nextPaused;
+    renderWidget();
+    await fbReq('telegram_cloud_config', 'PATCH', { paused: nextPaused, updatedAt: Date.now() });
+    toast(nextPaused ? '⏸️ Bot Telegram Nuvem PAUSADO!' : '▶️ Bot Telegram Nuvem RETOMADO (24/7)!', nextPaused ? 'warn' : 'ok');
   }
 
   async function pingCloudBot() {
     await syncAllCloudAndLocal(false);
     var hb = STATE.heartbeat;
     var ageSec = hb && hb.ts ? Math.max(0, Math.round((Date.now() - Number(hb.ts)) / 1000)) : null;
-    var cloudRadarTs = Number(STATE.cloudRadar && STATE.cloudRadar.ts) || 0;
-    var workerAgeSec = cloudRadarTs > 0 ? Math.max(0, Math.round((Date.now() - cloudRadarTs) / 1000)) : null;
-    var workerLabel = workerAgeSec === null ? 'Worker sem heartbeat' : (workerAgeSec <= 120 ? 'Worker ONLINE ' + workerAgeSec + 's' : 'Worker desatualizado ' + workerAgeSec + 's');
-    var workerCycle = STATE.cloudRadar && STATE.cloudRadar.cycle ? ' · ciclo #' + STATE.cloudRadar.cycle : '';
     var openCnt = getCloudOpenTrades().length;
     var msg = ageSec !== null
-      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's) · ' + workerLabel + workerCycle + ' · Nuvem ' + paperStatus().label + ' · ' + openCnt + ' aberta(s)')
-      : ('📡 Firebase OK · ' + workerLabel + workerCycle + ' · Nuvem ' + paperStatus().label + ' · ' + openCnt + ' aberta(s)');
+      ? ('📡 Coletor ' + (hb.status || 'ONLINE') + ' (' + ageSec + 's atrás) · Bot TG ' + (STATE.cloudConfig.paused ? 'PAUSADO' : 'ATIVO') + ' · ' + openCnt + ' aberta(s)')
+      : ('📡 Firebase OK · Bot TG ' + (STATE.cloudConfig.paused ? 'PAUSADO' : 'ATIVO') + ' · ' + openCnt + ' aberta(s)');
     toast(msg, 'ok');
   }
 
@@ -1582,24 +1164,17 @@
       await fbReq('telegram_cloud_config', 'PATCH', { remoteCloseSymbols: curList, updatedAt: Date.now() });
       toast('📡 Comando de fechamento enviado para ' + trade.symbol + ' na nuvem!', 'warn');
       setTimeout(function () { syncAllCloudAndLocal(false); }, 3500);
-      return;
-    }
-    if (trade.origin === 'LOCAL_OPEN') {
-      if (trade.ledger === 'paper-telegram') {
-        if (!root.EncryptosPaperTelegram || typeof root.EncryptosPaperTelegram.closePaperPosition !== 'function') {
-          toast('Paper Bot Telegram ainda não carregou; posição mantida aberta.', 'warn');
-          return;
-        }
-        root.EncryptosPaperTelegram.closePaperPosition(trade.rawLocalId || trade.symbol, trade.exit, 'FECHADO PELO USUÁRIO');
-      } else if (trade.ledger === 'terminal-paper') {
-        if (typeof root.closePaperPositionManual !== 'function') {
-          toast('Paper Terminal ainda não carregou; posição mantida aberta.', 'warn');
-          return;
-        }
-        root.closePaperPositionManual(trade.rawLocalId || trade.symbol);
+    } else if (trade.origin === 'LOCAL_OPEN') {
+      if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.closePaperPosition === 'function') {
+        try { root.EncryptosPaperTelegram.closePaperPosition(trade.rawLocalId || trade.symbol, 'FECHADO PELO USUÁRIO'); } catch (_) {}
+      }
+      var pLive = lsGet(KEYS.PAPER_LIVE, null);
+      if (pLive && Array.isArray(pLive.positions)) {
+        pLive.positions = pLive.positions.filter(function (p) { return normSym(p && p.symbol) !== trade.symbol; });
+        lsSet(KEYS.PAPER_LIVE, pLive);
       }
       renderWidget();
-      toast('🛡️ Posição ' + trade.symbol + ' encaminhada ao ledger correto para fechamento.', 'ok');
+      toast('🛡️ Posição local ' + trade.symbol + ' encerrada!', 'ok');
     }
   }
 
@@ -2036,11 +1611,10 @@
 
     var btnOrder = box.querySelector('#eq-tgp-btn-order');
     if (btnOrder) {
-      btnOrder.onclick = async function () {
+      btnOrder.onclick = function () {
         var a = STATE.modal.analysis;
-        if (!a || btnOrder.disabled) return;
-        var px = Number(a.telemetry?.livePrice);
-        if (!Number.isFinite(px) || px <= 0) return toast('Sem preço confirmado para a simulação.', 'warn');
+        if (!a) return;
+        var px = a.telemetry.livePrice || 1;
         var payload = {
           symbol: a.symbol,
           tf: a.tf,
@@ -2056,19 +1630,11 @@
           strategyName: a.strategyName,
           ts: Date.now()
         };
-        if (typeof root.EncryptosPaperTelegram?.openPaperPosition !== 'function') {
-          return toast('Executor Paper indisponível. Nenhuma ordem enviada.', 'warn');
+        lsSet(KEYS.PENDING_4D, payload);
+        if (root.EncryptosPaperTelegram && typeof root.EncryptosPaperTelegram.openPaperPosition === 'function') {
+          root.EncryptosPaperTelegram.openPaperPosition(payload, { manual: true, source: 'ForensicModal' });
         }
-        btnOrder.disabled = true;
-        try {
-          const result = await root.EncryptosPaperTelegram.openPaperPosition(payload, { manual: true, source: 'ForensicModal' });
-          if (result?.ok === true) toast(a.symbol + ' · abertura Paper confirmada.', 'ok');
-          else toast(a.symbol + ' · ' + (result?.reason || 'Abertura sem confirmação do executor.'), 'warn');
-        } catch (_) {
-          toast('Sem confirmação de abertura. Confira o Ledger antes de repetir.', 'warn');
-        } finally {
-          btnOrder.disabled = false;
-        }
+        toast('🚀 Ordem de ' + a.symbol + ' enviada ao Simulador Paper Bot!', 'ok');
         renderWidget();
       };
     }
@@ -2078,268 +1644,43 @@
    * 7. RENDERIZAÇÃO DO CARD ESCADA 0-4 (FIEL AO PRINT 2 + LINHAS CLICÁVEIS)
    * ========================================================================= */
   function renderTradeRowHtml(t) {
-    var roe = Number(t.roePct), mfe = Number(t.mfePct);
-    var roeCls = roe >= 20 ? 'sem-great' : (roe > 0 ? 'sem-good' : (roe < 0 ? 'sem-bad' : 'sem-neutral'));
-    var icon = t.isOpen ? '🌊' : (/DESK/i.test(t.reason) ? '🎛️' : (/RESET/i.test(t.reason) ? '⚠️' : (roe > 0 ? '🟢' : '🔴')));
+    var roeCls = t.roePct >= 20 ? 'sem-great' : (t.roePct > 0 ? 'sem-good' : (t.roePct < 0 ? 'sem-bad' : 'sem-neutral'));
+    var icon = t.isOpen ? '🌊' : (/DESK/i.test(t.reason) ? '🎛️' : (/RESET/i.test(t.reason) ? '⚠️' : (t.roePct > 0 ? '🟢' : '🔴')));
     var cur = STATE.curation.approvedById && STATE.curation.approvedById[t.uid];
     var curBadge = cur ? '<span class="px-1.5 py-0.5 rounded badge-great text-[9px] font-extrabold">' + esc(cur.status) + '</span>' : '';
-    var tgStatus = String(t.telegramEntryStatus || 'untracked');
-    var tgLabels = {
-      sent: ['TG ENVIADO', 'badge-great'], failed: ['TG FALHOU', 'badge-bad'],
-      disabled: ['TG DESATIVADO', 'badge-neutral'], deduped: ['TG DUPLICADO', 'badge-warn'],
-      pending: ['TG PENDENTE', 'badge-warn'], not_applicable: ['SEM TELEGRAM', 'badge-neutral'],
-      untracked: ['TG NÃO RASTREADO', 'badge-neutral']
-    };
-    var tgMeta = tgLabels[tgStatus] || tgLabels.untracked;
-    var originBadge = '<span class="px-1.5 py-0.5 rounded border border-[#32323b] bg-[#141418] text-[#b7c0cc] text-[9px] font-bold">' + esc(t.originBadge || 'Origem não identificada') + '</span>';
-    var tgBadge = '<span class="px-1.5 py-0.5 rounded ' + tgMeta[1] + ' text-[9px] font-extrabold">' + tgMeta[0] + '</span>';
+
     var ladderBar = t.isOpen
       ? '<div class="flex items-center gap-1 mt-1.5">' +
-          [0, 1, 2, 3, 4].map(function (st) { return '<div class="h-1 flex-1 rounded-full ' + (t.ladderStep >= st ? 'bg-[#00ff88]' : 'bg-[#23232b]') + '"></div>'; }).join('') +
+          [0, 1, 2, 3, 4].map(function (st) {
+            var on = t.ladderStep >= st;
+            return '<div class="h-1 flex-1 rounded-full ' + (on ? 'bg-[#00ff88]' : 'bg-[#23232b]') + '"></div>';
+          }).join('') +
           '<span class="text-[9.5px] text-[#8a8a95] ml-1">Escada ' + t.ladderStep + '/4 · Ent $' + fmtPx(t.entry) + '</span>' +
-        '</div>' : '';
+        '</div>'
+      : '';
+
     var closeBtn = t.isOpen
       ? '<button type="button" data-tgp-close-pos="' + esc(t.uid) + '" class="px-2 py-0.5 rounded-lg bg-[#1c1c24] hover:bg-[#ff1e42] text-[#d4d4d8] hover:text-white border border-[#32323b] text-[9.5px] font-extrabold">✕ Fechar</button>'
       : '';
+
     return '<div data-tgp-open-forensic="' + esc(t.uid) + '" class="group cursor-pointer rounded-xl bg-[#070709] hover:bg-[#111116] border border-[#22222a] hover:border-[#3b3b48] px-3 py-2.5 transition">' +
       '<div class="flex items-center justify-between gap-2 flex-wrap">' +
         '<div class="flex items-center gap-1.5 min-w-0 flex-wrap text-[11px]">' +
           '<strong class="text-white font-extrabold group-hover:underline">' + esc(t.symbol) + '</strong>' +
-          '<span class="text-[#8a8a95]">' + esc(t.side) + ' • ' + esc(t.subBotId) + '</span><span>' + icon + '</span>' +
+          '<span class="text-[#8a8a95]">' + esc(t.side) + ' • ' + esc(t.subBotId) + '</span>' +
+          '<span>' + icon + '</span>' +
           '<span class="text-[#d4d4d8] truncate max-w-[190px] sm:max-w-[320px]">' + esc(t.reason) + '</span>' +
+          curBadge +
         '</div>' +
         '<div class="flex items-center gap-2 tabular-nums text-[11px]">' +
-          '<span class="text-[#8a8a95]">MFE +' + (Number.isFinite(mfe) ? mfe.toFixed(1) : '0.0') + '%</span>' +
-          '<strong class="' + roeCls + '">' + fmtSigned(Number.isFinite(roe) ? roe : 0, 1, '% ROE') + '</strong>' + closeBtn +
+          '<span class="text-[#8a8a95]">MFE +' + t.mfePct.toFixed(1) + '%</span>' +
+          '<strong class="' + roeCls + '">' + fmtSigned(t.roePct, 1, '% ROE') + '</strong>' +
+          '<span class="px-1.5 py-0.5 rounded-md bg-[#141418] border border-[#2e2e38] text-[9.5px] text-[#a1a1aa] group-hover:text-white font-bold">🔬 Análise</span>' +
+          closeBtn +
         '</div>' +
       '</div>' +
-      '<div class="flex flex-wrap gap-1.5 mt-1">' + originBadge + tgBadge + curBadge + '</div>' +
-      '<div class="mt-1 text-right"><span class="px-1.5 py-0.5 rounded-md bg-[#141418] border border-[#2e2e38] text-[9.5px] text-[#a1a1aa] font-bold">🔬 Análise</span></div>' +
       ladderBar +
     '</div>';
-  }
-
-
-  function finiteStat(value) {
-    if (value === null || value === undefined || value === '') return null;
-    var n = Number(value);
-    return Number.isFinite(n) ? n : null;
-  }
-
-  function getExitCaptureStats(trades) {
-    var totals = { count: 0, captureTotal: 0, givebackTotal: 0 };
-    var byStrategy = {
-      E1: { count: 0, captureTotal: 0, givebackTotal: 0 },
-      E2: { count: 0, captureTotal: 0, givebackTotal: 0 },
-      E3: { count: 0, captureTotal: 0, givebackTotal: 0 }
-    };
-
-    (Array.isArray(trades) ? trades : []).forEach(function (trade) {
-      if (!trade || trade.isOpen) return;
-      var mfe = finiteStat(trade.mfePct);
-      var netSpotPct = finiteStat(trade.netPct);
-      if (netSpotPct === null) {
-        var netUsd = finiteStat(trade.netUsd);
-        var notional = finiteStat(trade.notional);
-        var roePct = finiteStat(trade.roePct);
-        var leverage = finiteStat(trade.leverage);
-        if (netUsd !== null && notional !== null && notional > 0) {
-          netSpotPct = (netUsd / notional) * 100;
-        } else if (roePct !== null && leverage !== null && leverage > 0) {
-          netSpotPct = roePct / leverage;
-        }
-      }
-      if (mfe === null || mfe <= 0 || netSpotPct === null) return;
-
-      var capturePct = (netSpotPct / mfe) * 100;
-      var givebackPct = mfe - netSpotPct;
-      totals.count += 1;
-      totals.captureTotal += capturePct;
-      totals.givebackTotal += givebackPct;
-
-      var key = String(trade.strategyKey || '').toUpperCase();
-      if (byStrategy[key]) {
-        byStrategy[key].count += 1;
-        byStrategy[key].captureTotal += capturePct;
-        byStrategy[key].givebackTotal += givebackPct;
-      }
-    });
-
-    Object.keys(byStrategy).forEach(function (key) {
-      var row = byStrategy[key];
-      row.averageCapturePct = row.count ? row.captureTotal / row.count : null;
-      row.averageGivebackPct = row.count ? row.givebackTotal / row.count : null;
-      delete row.captureTotal;
-      delete row.givebackTotal;
-    });
-
-    return {
-      count: totals.count,
-      averageCapturePct: totals.count ? totals.captureTotal / totals.count : null,
-      averageGivebackPct: totals.count ? totals.givebackTotal / totals.count : null,
-      byStrategy: byStrategy
-    };
-  }
-
-  function getAccountPerformanceStats() {
-    var account = null;
-    try {
-      if (root && typeof root.getUnifiedPaperAccountSnapshot === 'function') {
-        account = root.getUnifiedPaperAccountSnapshot();
-      }
-    } catch (_) {}
-    account = account && typeof account === 'object' ? account : {};
-    var allClosed = Array.isArray(account.closedTrades) ? account.closedTrades : [];
-    var exitCapture = getExitCaptureStats(allClosed);
-    var known = allClosed.filter(function (trade) {
-      return trade && finiteStat(trade.netUsd) !== null;
-    });
-    var wins = known.filter(function (trade) { return Number(trade.netUsd) > 0.005; });
-    var losses = known.filter(function (trade) { return Number(trade.netUsd) < -0.005; });
-    var breakeven = known.length - wins.length - losses.length;
-    var netClosed = known.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0);
-    var grossWins = wins.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0);
-    var grossLosses = Math.abs(losses.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0));
-    var profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? Infinity : null);
-    var avgWin = wins.length ? grossWins / wins.length : null;
-    var avgLoss = losses.length
-      ? losses.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0) / losses.length
-      : null;
-
-    // Rebuild peak-to-trough drawdown from closed trades with a known net P&L.
-    var ordered = known.slice().sort(function (a, b) {
-      return (Number(a.closedAtMs) || 0) - (Number(b.closedAtMs) || 0);
-    });
-    var realizedCurve = 0, realizedPeak = 0, maxDrawdown = 0;
-    ordered.forEach(function (trade) {
-      realizedCurve += Number(trade.netUsd);
-      realizedPeak = Math.max(realizedPeak, realizedCurve);
-      maxDrawdown = Math.max(maxDrawdown, realizedPeak - realizedCurve);
-    });
-
-    var openPositions = Array.isArray(account.openPositions) ? account.openPositions : [];
-    var allOpenPnlReady = !openPositions.length || openPositions.every(function (position) {
-      return position && position.pnlReady === true;
-    });
-    var radarTrades = known.filter(function (trade) { return trade.source === 'PAPER_RADAR'; });
-    var terminalTrades = known.filter(function (trade) { return trade.source === 'PAPER_TERMINAL'; });
-    var sumNet = function (trades) {
-      return trades.length ? trades.reduce(function (sum, trade) { return sum + Number(trade.netUsd); }, 0) : null;
-    };
-
-    return {
-      closedCount: known.length,
-      totalClosedCount: finiteStat(account.closedCount) === null ? allClosed.length : Number(account.closedCount),
-      unknownClosedCount: Math.max(0, allClosed.length - known.length),
-      wins: wins.length,
-      losses: losses.length,
-      breakeven: breakeven,
-      winRate: known.length ? (wins.length / known.length) * 100 : null,
-      netClosedUsd: known.length ? netClosed : null,
-      profitFactor: profitFactor,
-      avgWinUsd: avgWin,
-      avgLossUsd: avgLoss,
-      maxDrawdownUsd: known.length ? -maxDrawdown : null,
-      unrealizedPnlUsd: allOpenPnlReady ? finiteStat(account.unrealizedPnl) : null,
-      openCount: openPositions.length,
-      totalEquityUsd: finiteStat(account.totalEquity),
-      dailyPnlUsd: finiteStat(account.dailyPnl),
-      dailyPnlPct: finiteStat(account.dailyPnlPct),
-      radarNetClosedUsd: sumNet(radarTrades),
-      radarClosedCount: radarTrades.length,
-      terminalNetClosedUsd: sumNet(terminalTrades),
-      terminalClosedCount: terminalTrades.length,
-      exitCaptureCount: exitCapture.count,
-      averageMfeCapturePct: exitCapture.averageCapturePct,
-      averageMfeGivebackPct: exitCapture.averageGivebackPct,
-      exitCaptureByStrategy: exitCapture.byStrategy
-    };
-  }
-
-  function formatPerformanceMoney(value, withSign) {
-    var number = finiteStat(value);
-    if (number === null) return '—';
-    var sign = withSign ? (number > 0 ? '+' : (number < 0 ? '−' : '')) : '';
-    return sign + '$' + Math.abs(number).toFixed(2);
-  }
-
-  function formatPerformancePct(value, withSign) {
-    var number = finiteStat(value);
-    if (number === null) return '—';
-    var sign = withSign ? (number > 0 ? '+' : (number < 0 ? '−' : '')) : '';
-    return sign + Math.abs(number).toFixed(1) + '%';
-  }
-
-  function renderPerformanceDashboardHtml() {
-    var stats = getAccountPerformanceStats();
-    var tone = function (value) {
-      return value === null ? 'sem-neutral' : (value > 0.005 ? 'sem-great' : (value < -0.005 ? 'sem-bad' : 'sem-neutral'));
-    };
-    var profitFactor = stats.profitFactor === null
-      ? '—'
-      : (stats.profitFactor === Infinity ? '∞' : stats.profitFactor.toFixed(2) + 'x');
-    var winRate = stats.winRate === null ? '—' : stats.winRate.toFixed(1) + '%';
-    var dailyNote = stats.dailyPnlPct === null
-      ? 'Variação do dia indisponível'
-      : 'Variação do dia: ' + stats.dailyPnlPct.toFixed(2) + '%';
-    var openNote = stats.openCount + ' posição(ões) · P&L ' +
-      (stats.unrealizedPnlUsd === null ? 'incompleto' : 'marcado a mercado');
-    var closedNote = stats.closedCount + ' trade(s) com P&L líquido' +
-      (stats.unknownClosedCount ? ' · ' + stats.unknownClosedCount + ' sem P&L auditável' : '');
-    var cards = [
-      ['P&L líquido realizado', formatPerformanceMoney(stats.netClosedUsd, true), closedNote, tone(stats.netClosedUsd)],
-      ['P&L em aberto', formatPerformanceMoney(stats.unrealizedPnlUsd, true), openNote, tone(stats.unrealizedPnlUsd)],
-      ['Patrimônio total', formatPerformanceMoney(stats.totalEquityUsd, false), 'Radar + Paper Terminal · conta unificada', 'sem-neutral'],
-      ['P&L do dia', formatPerformanceMoney(stats.dailyPnlUsd, true), dailyNote, tone(stats.dailyPnlUsd)],
-      ['Posições abertas', String(stats.openCount), 'Radar + Terminal · posições ao vivo', 'sem-neutral'],
-      ['Taxa de acerto', winRate, stats.wins + ' gains · ' + stats.losses + ' perdas · ' + stats.breakeven + ' BE', 'sem-neutral'],
-      ['Profit Factor', profitFactor, 'Ganhos líquidos ÷ perdas líquidas', 'sem-neutral'],
-      ['Média por gain', formatPerformanceMoney(stats.avgWinUsd, false), stats.wins + ' trade(s) vencedores', 'sem-great'],
-      ['Média por loss', formatPerformanceMoney(stats.avgLossUsd, true), stats.losses + ' trade(s) perdedores', 'sem-bad'],
-      ['DD máx. realizado', formatPerformanceMoney(stats.maxDrawdownUsd, true), 'Pico a fundo · histórico com P&L conhecido', 'sem-bad'],
-      ['Captura média do MFE', formatPerformancePct(stats.averageMfeCapturePct, true), stats.exitCaptureCount + ' trade(s) · retorno spot líquido ÷ MFE', 'sem-neutral'],
-      ['Devolução média do pico', formatPerformancePct(stats.averageMfeGivebackPct, true), 'MFE − retorno spot líquido · pontos percentuais', 'sem-neutral']
-    ];
-    var cardsHtml = cards.map(function (card) {
-      return '<div class="rounded-xl bg-[#070709] border border-[#22222a] px-3 py-2.5 min-w-0">' +
-        '<div class="text-[9px] uppercase tracking-wide text-[#8a8a95] truncate">' + esc(card[0]) + '</div>' +
-        '<strong class="block mt-1 text-sm sm:text-base font-extrabold tabular-nums ' + card[3] + '">' + esc(card[1]) + '</strong>' +
-        '<div class="mt-1 text-[9px] text-[#71717a] leading-snug">' + esc(card[2]) + '</div>' +
-      '</div>';
-    }).join('');
-    var radar = stats.radarClosedCount
-      ? formatPerformanceMoney(stats.radarNetClosedUsd, true) + ' (' + stats.radarClosedCount + ')'
-      : '— (0)';
-    var terminal = stats.terminalClosedCount
-      ? formatPerformanceMoney(stats.terminalNetClosedUsd, true) + ' (' + stats.terminalClosedCount + ')'
-      : '— (0)';
-    var captureByStrategy = ['E1', 'E2', 'E3'].map(function (key) {
-      var row = stats.exitCaptureByStrategy[key];
-      return key + ': ' + (row.count
-        ? formatPerformancePct(row.averageCapturePct, true) + ' (n=' + row.count + ')'
-        : '— (n=0)');
-    }).join(' · ');
-
-    return '<section class="rounded-2xl bg-[#0a0a0d] border border-[#282832] p-3 space-y-2.5">' +
-      '<div class="flex flex-wrap items-center justify-between gap-2">' +
-        '<div><strong class="text-[11px] sm:text-xs text-white">📊 Painel de Lucros &amp; Perdas</strong>' +
-        '<div class="text-[9.5px] text-[#8a8a95]">Conta unificada · números líquidos pós-custos · sem duplicar Radar/Terminal</div></div>' +
-        '<span class="text-[9px] text-[#71717a]">Atualização ao vivo</span>' +
-      '</div>' +
-      '<div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">' + cardsHtml + '</div>' +
-      '<div class="text-[9.5px] text-[#8a8a95] border-t border-[#22222a] pt-2">Por origem · <span class="text-[#d4d4d8]">Radar: ' + esc(radar) +
-        '</span> · <span class="text-[#d4d4d8]">Terminal: ' + esc(terminal) + '</span></div>' +
-      '<div class="text-[9.5px] text-[#8a8a95]">Captura do MFE por estratégia · <span class="text-[#d4d4d8]">' + esc(captureByStrategy) +
-        '</span></div>' +
-      '<div class="text-[9px] text-[#71717a]">Métrica em retorno spot líquido: Cloud ROE ÷ alavancagem quando necessário; nenhum ROE é convertido em USD.</div>' +
-    '</section>';
-  }
-
-  function refreshPerformanceDashboard() {
-    var container = typeof document !== 'undefined'
-      ? document.getElementById('eq-tgp-performance-dashboard')
-      : null;
-    if (container) container.innerHTML = renderPerformanceDashboardHtml();
   }
 
   function renderWidget() {
@@ -2349,57 +1690,23 @@
     var cloudOpen = getCloudOpenTrades();
     var localOpen = getLocalOpenTrades();
     var closedAll = getClosedTradesUnified();
-    var status = paperStatus();
-    var paused = status.paused;
-    var cloudEnabled = status.active;
-    var workerTs = num(STATE.cloudRadar && STATE.cloudRadar.ts, 0);
-    var workerAgeSec = workerTs > 0 ? Math.max(0, Math.round((Date.now() - workerTs) / 1000)) : null;
-    var workerOnline = workerAgeSec !== null && workerAgeSec <= 120;
-    var workerStatusLabel = workerAgeSec === null ? 'WORKER SEM HEARTBEAT' : (workerOnline ? 'WORKER ONLINE · ' + workerAgeSec + 's' : 'WORKER SEM ATUALIZAÇÃO · ' + workerAgeSec + 's');
+    var paused = Boolean(STATE.cloudConfig && STATE.cloudConfig.paused);
     var entryTf = String((STATE.cloudConfig && STATE.cloudConfig.entryTf) || '5m');
     var minPhase = String((STATE.cloudConfig && STATE.cloudConfig.minPhase) || 'F3');
     var btcPill = (typeof document !== 'undefined' && document.getElementById('btc-regime-pill') && document.getElementById('btc-regime-pill').textContent) || 'Mercado lateral';
 
-    var historyFiltered = closedAll.filter(function (t) {
-      if (STATE.historyFilter === 'telegram') return t.telegramEntryStatus === 'sent';
-      if (STATE.historyFilter === 'cloud') return t.origin === 'CLOUD_CLOSED';
-      if (STATE.historyFilter === 'local') return t.origin === 'LOCAL_CLOSED';
-      return true;
-    });
-    var pageSize = 8;
-    var totalPages = Math.max(1, Math.ceil(historyFiltered.length / pageSize));
-    STATE.closedPage = Math.max(0, Math.min(Number(STATE.closedPage) || 0, totalPages - 1));
     var activeList = STATE.activeTab === 'cloud'
       ? cloudOpen
-      : (STATE.activeTab === 'paper' ? localOpen : historyFiltered.slice(STATE.closedPage * pageSize, (STATE.closedPage + 1) * pageSize));
+      : (STATE.activeTab === 'paper' ? localOpen : closedAll.slice(0, 25));
+
     var rowsHtml = activeList.length
       ? activeList.map(renderTradeRowHtml).join('')
       : '<div class="rounded-xl bg-[#070709] border border-[#22222a] p-4 text-center text-[11px] text-[#8a8a95]">' +
-          (STATE.activeTab === 'cloud' ? 'Nenhuma posição aberta na Nuvem 24/7 neste instante.' :
-            (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta no Paper Bot Radar / Terminal agora.' : 'Nenhum resultado para este filtro.')) +
+          (STATE.activeTab === 'cloud'
+            ? 'Nenhuma posição aberta na Nuvem 24/7 neste instante.'
+            : (STATE.activeTab === 'paper' ? 'Nenhuma posição aberta no Simulador Local agora.' : 'Nenhum trade fechado registrado ainda.')) +
         '</div>';
-    var historyControls = '';
-    if (STATE.activeTab === 'closed') {
-      var cloudCount = closedAll.filter(function (t) { return t.origin === 'CLOUD_CLOSED'; }).length;
-      var localCount = closedAll.filter(function (t) { return t.origin === 'LOCAL_CLOSED'; }).length;
-      var telegramCount = closedAll.filter(function (t) { return t.telegramEntryStatus === 'sent'; }).length;
-      var from = historyFiltered.length ? STATE.closedPage * pageSize + 1 : 0;
-      var to = Math.min(historyFiltered.length, (STATE.closedPage + 1) * pageSize);
-      historyControls =
-        '<div class="flex flex-wrap items-center justify-between gap-2 text-[10px]">' +
-          '<select id="eq-tgp-history-filter" class="px-2 py-1.5 rounded-lg bg-[#141418] border border-[#32323b] text-[#e4e4e7]">' +
-            '<option value="all" ' + (STATE.historyFilter === 'all' ? 'selected' : '') + '>Todos (' + closedAll.length + ')</option>' +
-            '<option value="telegram" ' + (STATE.historyFilter === 'telegram' ? 'selected' : '') + '>TG enviado (' + telegramCount + ')</option>' +
-            '<option value="cloud" ' + (STATE.historyFilter === 'cloud' ? 'selected' : '') + '>Nuvem (' + cloudCount + ')</option>' +
-            '<option value="local" ' + (STATE.historyFilter === 'local' ? 'selected' : '') + '>Locais (' + localCount + ')</option>' +
-          '</select>' +
-          '<div class="flex items-center gap-2">' +
-            '<span class="text-[#8a8a95]">Página ' + (STATE.closedPage + 1) + '/' + totalPages + ' · ' + from + '–' + to + ' de ' + historyFiltered.length + '</span>' +
-            '<button id="eq-tgp-history-prev" type="button" ' + (STATE.closedPage <= 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-[#32323b] bg-[#141418] text-[#e4e4e7] disabled:opacity-30">‹</button>' +
-            '<button id="eq-tgp-history-next" type="button" ' + (STATE.closedPage >= totalPages - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg border border-[#32323b] bg-[#141418] text-[#e4e4e7] disabled:opacity-30">›</button>' +
-          '</div>' +
-        '</div>';
-    }
+
     var tabCls = function (tKey) {
       return STATE.activeTab === tKey
         ? 'px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold text-[11px]'
@@ -2411,22 +1718,19 @@
         '<div class="flex flex-wrap items-start justify-between gap-2">' +
           '<div class="space-y-1">' +
             '<div class="flex items-center gap-2 flex-wrap">' +
-              '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 RADAR / PAPER BOT 24/7 — CONTA OPERACIONAL</strong>' +
-              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (cloudEnabled ? 'badge-great' : 'badge-warn') + '">' +
-                ('Paper · ' + status.label) +
+              '<strong class="text-xs sm:text-sm text-white font-extrabold">🤖 Paper Bot &amp; Bot Telegram 24/7 (Escada 0-4)</strong>' +
+              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (paused ? 'badge-warn' : 'badge-great') + '">' +
+                (paused ? '🟠 BOT TG: PAUSADO' : '🟢 BOT TG: TRUE') +
               '</span>' +
-              '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (workerOnline ? 'badge-great' : 'badge-warn') + '">' + esc(workerStatusLabel) + '</span>' +
             '</div>' +
             '<div class="text-[10.5px] text-[#8a8a95]">' +
-              'BTC Mestre: <span class="text-[#d4d4d8]">' + esc(btcPill) + '</span> • Filtro Raiz: <strong class="text-white">TF ' + esc(entryTf) + ' / ≥ ' + esc(minPhase) + '</strong> • Custos 0,15% incluídos' +
+              'BTC Mestre: <span class="text-[#d4d4d8]">' + esc(btcPill) + '</span> • Filtro Raiz: <strong class="text-white">TF ' + esc(entryTf) + ' / ≥ ' + esc(minPhase) + '</strong> • Custos 0,15% incluídos • <span class="text-[#00ff88]">Toque na moeda p/ Análise Forense</span>' +
             '</div>' +
-            '<div class="text-[9.5px] text-[#71717a]">Nuvem 24/7 = worker externo com análise e posições em Firebase. Radar + Terminal local = simulador desta sessão do navegador.</div>' +
           '</div>' +
         '</div>' +
-        '<div id="eq-tgp-performance-dashboard">' + renderPerformanceDashboardHtml() + '</div>' +
 
         '<div class="flex flex-wrap items-center gap-1.5 text-[11px]">' +
-          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (!status.confirmed ? 'Atualizar estado' : paused ? 'Retomar Paper' : 'Pausar Paper') + '</button>' +
+          '<button type="button" id="eq-tgp-btn-pause" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (paused ? '▶️ Retomar Bot' : '⏸️ Pausar Bot') + '</button>' +
           '<button type="button" id="eq-tgp-btn-ping" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">📡 Ping TG</button>' +
           '<button type="button" id="eq-tgp-btn-sync" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-white font-bold">' + (STATE.syncing ? '⏳ Sync...' : '↻ Sync') + '</button>' +
           '<a href="./desk.html" class="px-2.5 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-[#32323b] text-[#e4e4e7] font-bold">🎛️ Desk</a>' +
@@ -2439,15 +1743,14 @@
             '<div class="flex flex-wrap items-center justify-between gap-2">' +
               '<div class="flex flex-wrap items-center gap-1.5">' +
                 '<button type="button" id="eq-tgp-tab-cloud" class="' + tabCls('cloud') + '">☁️ Nuvem 24/7 (' + cloudOpen.length + ')</button>' +
-                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Radar + Terminal local (' + localOpen.length + ')</button>' +
+                '<button type="button" id="eq-tgp-tab-paper" class="' + tabCls('paper') + '">🛡️ Simulador Local (' + localOpen.length + ')</button>' +
                 '<button type="button" id="eq-tgp-tab-closed" class="' + tabCls('closed') + '">📊 Últimos Fechados (' + closedAll.length + ')</button>' +
               '</div>' +
               '<button type="button" id="eq-tgp-btn-zero" class="px-2.5 py-1 rounded-xl badge-bad text-[10.5px] font-extrabold">' +
                 (STATE.activeTab === 'paper' ? '✕ Zerar Local' : '✕ Zerar Nuvem') +
               '</button>' +
             '</div>' +
-            historyControls +
-            '<div class="space-y-1.5 max-h-[480px] overflow-y-auto clean-scroll pr-0.5">' + rowsHtml + '</div>' +
+            '<div class="space-y-1.5 max-h-[340px] overflow-y-auto clean-scroll pr-0.5">' + rowsHtml + '</div>' +
           '</div>'
         )) +
       '</section>';
@@ -2459,10 +1762,7 @@
 
     var tCloud = document.getElementById('eq-tgp-tab-cloud'); if (tCloud) tCloud.onclick = function () { STATE.activeTab = 'cloud'; renderWidget(); };
     var tPaper = document.getElementById('eq-tgp-tab-paper'); if (tPaper) tPaper.onclick = function () { STATE.activeTab = 'paper'; renderWidget(); };
-    var tClosed = document.getElementById('eq-tgp-tab-closed'); if (tClosed) tClosed.onclick = function () { STATE.activeTab = 'closed'; STATE.closedPage = 0; renderWidget(); };
-    var historyFilter = document.getElementById('eq-tgp-history-filter'); if (historyFilter) historyFilter.onchange = function () { STATE.historyFilter = historyFilter.value || 'all'; STATE.closedPage = 0; renderWidget(); };
-    var historyPrev = document.getElementById('eq-tgp-history-prev'); if (historyPrev) historyPrev.onclick = function () { STATE.closedPage = Math.max(0, STATE.closedPage - 1); renderWidget(); };
-    var historyNext = document.getElementById('eq-tgp-history-next'); if (historyNext) historyNext.onclick = function () { STATE.closedPage += 1; renderWidget(); };
+    var tClosed = document.getElementById('eq-tgp-tab-closed'); if (tClosed) tClosed.onclick = function () { STATE.activeTab = 'closed'; renderWidget(); };
     var bZero = document.getElementById('eq-tgp-btn-zero'); if (bZero) bZero.onclick = askZeroAction;
 
     var allMap = {};
@@ -2485,7 +1785,7 @@
   }
 
   /* =========================================================================
-   * 8. MONTAGEM NO DOM (INDEX.HTML / VIEW-RISK) & PONTE DE CLIQUE GLOBAL
+   * 8. MONTAGEM NO DOM (BACKTEST.HTML + INDEX.HTML) & PONTE DE CLIQUE GLOBAL
    * ========================================================================= */
   function injectStyles() {
     if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
@@ -2498,20 +1798,42 @@
 
   function findOrCreateHost() {
     if (typeof document === 'undefined' || !document.body) return null;
-    var viewRisk = document.getElementById('view-risk');
-    if (!viewRisk) return null;
     var existing = document.getElementById(WIDGET_ID) ||
       document.getElementById('eq-bt-tg-paper-host') ||
       document.getElementById('bt-telegram-paper-host');
     if (existing) {
       existing.id = WIDGET_ID;
-      if (existing.parentNode !== viewRisk) viewRisk.insertBefore(existing, viewRisk.firstChild);
       return existing;
     }
+
     var host = document.createElement('div');
     host.id = WIDGET_ID;
-    viewRisk.insertBefore(host, viewRisk.firstChild);
-    return host;
+
+    // Em backtest.html: posiciona logo acima de "1. Cesta do Scanner" (igual ao Print 2!)
+    var basketAnchor = document.getElementById('scanner-basket-section') ||
+      document.getElementById('scanner-basket-pills') ||
+      document.getElementById('basket-pills');
+    if (basketAnchor) {
+      var cardSec = basketAnchor.closest('section') || basketAnchor.parentElement;
+      if (cardSec && cardSec.parentElement) {
+        cardSec.parentElement.insertBefore(host, cardSec);
+        return host;
+      }
+    }
+
+    // Em index.html: posiciona no topo da aba Guardião & Paper Bot (#view-risk)
+    var viewRisk = document.getElementById('view-risk');
+    if (viewRisk) {
+      viewRisk.insertBefore(host, viewRisk.firstChild);
+      return host;
+    }
+
+    var mainEl = document.querySelector('main');
+    if (mainEl) {
+      mainEl.insertBefore(host, mainEl.firstChild);
+      return host;
+    }
+    return null;
   }
 
   function ensureDomMounted() {
@@ -2571,7 +1893,6 @@
   }
 
   function boot() {
-    if (typeof document === 'undefined' || !document.getElementById('view-risk')) return;
     ensureDomMounted();
     attachTerminalJournalDelegation();
     renderWidget();
@@ -2588,30 +1909,11 @@
           renderWidget();
         }
       });
-      var accountViewRefreshTimer = null;
-      ['eq5:paperbot-account-updated', 'eq5:paperbot-opened', 'eq5:paperbot-closed'].forEach(function (eventName) {
-        root.addEventListener(eventName, function () {
-          // The compact performance cards can refresh immediately; the full widget
-          // (open/closed tabs, counters and local rows) is coalesced to avoid a DOM
-          // rebuild for every individual price tick from the Paper Bot stream.
-          if (eventName === 'eq5:paperbot-opened' || eventName === 'eq5:paperbot-closed') {
-          }
-          refreshPerformanceDashboard();
-          if (accountViewRefreshTimer !== null) return;
-          accountViewRefreshTimer = setTimeout(function () {
-            accountViewRefreshTimer = null;
-            if (typeof document !== 'undefined' && !document.hidden) renderWidget();
-          }, 1000);
-        });
-      });
     }
 
     setInterval(function () {
       if (typeof document !== 'undefined' && !document.hidden) syncAllCloudAndLocal(false);
     }, 20000);
-    setInterval(function () {
-      if (typeof document !== 'undefined' && !document.hidden) refreshPerformanceDashboard();
-    }, 2500);
   }
 
   if (typeof document !== 'undefined') {
@@ -2623,109 +1925,11 @@
     VERSION: VERSION,
     openTradeAnalysis: openTradeAnalysis,
     syncAllCloudAndLocal: syncAllCloudAndLocal,
-    paperStatus, togglePauseCloudBot,
-    workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
-    workerLongVerdict: symbol => {
-      const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
-      if(!radar) return 'Cloud · aguardando dados';
-      const rows=api.currentWorkerRows(radar).filter(row=>row.side==='LONG'&&row.symbol===symbol);
-      const trace=radar.scanCoverage?.bySymbol?.[symbol];
-      if(!rows.length && trace?.side==='SHORT') return 'Cloud · sem parecer LONG neste ciclo';
-      return api.workerVerdict({...radar,scannedQueue:rows},symbol);
-    },
-    workerTriggerVerdict: ({symbol,tf,side,paperTrigger}={}) => {
-      const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
-      const rows=api.currentWorkerRows(radar);
-      const paperKlineDetail = tape => {
-        if (tape?.source === 'RECOVERED_USD_M_CLOSED_WINDOW' && !tape.failure) return ' · Velas USD-M recuperadas na Binance';
-        const code = tape?.repair && /^USD_M_HTTP_\d+$/.test(tape.repair) ? tape.repair : tape?.failure;
-        if (/^USD_M_HTTP_\d+$/.test(code)) return ' · Binance USD-M: HTTP ' + code.slice('USD_M_HTTP_'.length);
-        const labels = {
-          USD_M_MARK_NOT_CURRENT:'sem preço atual confirmado',
-          USD_M_CONTIGUOUS_CLOSES_MISSING:'histórico fechado com lacuna',
-          USD_M_WARMUP_INCOMPLETE:'histórico inicial insuficiente',
-          USD_M_INVALID_PAYLOAD:'resposta inválida do provedor',
-          USD_M_FETCH_UNAVAILABLE:'provedor temporariamente indisponível',
-        };
-        return Object.hasOwn(labels,code) ? ' · Binance USD-M: ' + labels[code] : '';
-      };
-      const matching=rows.filter(r=>r.symbol===symbol&&r.tf===tf&&r.side===side);
-      const pair=matching.find(r=>root.EncryptosE123Decision?.samePaperTrigger?.(paperTrigger,r.structureAudit?.paperTrigger));
-      if(pair)return api.workerVerdict({...radar,scannedQueue:[pair]},symbol)+' · mesma vela/caixa/molde'+paperKlineDetail(pair.structureAudit?.paperKlines);
-      const unpaired=matching[0]||rows.find(r=>r.symbol===symbol);
-      const verdict=api.workerVerdict(unpaired ? {...radar,scannedQueue:[unpaired]} : radar,symbol);
-      const tape=unpaired?.structureAudit?.paperKlines;
-      const trace=radar?.scanCoverage?.bySymbol?.[symbol];
-      if ((unpaired?.verdict === 'VETOED' && [tape?.failure,tape?.repair].includes('USD_M_HTTP_451')) ||
-          (!unpaired && trace?.status === 'DATA_UNAVAILABLE' && trace.reason === 'USD_M_HTTP_451')) return verdict;
-      return unpaired
-        ? verdict+' · ' +
-          (root.EncryptosE123Decision?.describePaperTriggerPair?.(paperTrigger,unpaired.structureAudit?.paperTrigger) || 'sem par estrutural neste ciclo')+paperKlineDetail(unpaired.structureAudit?.paperKlines)
-        : verdict+(Number(radar?.ts)>0 && Date.now()-Number(radar.ts)>=0 && Date.now()-Number(radar.ts)<=120000
-          ? paperKlineDetail(radar?.scanCoverage?.bySymbol?.[symbol]?.paperKlines) : '');
-    },
     curateForensicSample: curateForensicSample,
-    isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,
     getCloudOpenTrades: getCloudOpenTrades,
-    getPaperDay: function () {
-      const ledger = getPaperLedger();
-      const canonical = ledger && typeof ledger.getCachedState === 'function' ? ledger.getCachedState() : null;
-      if (canonical && Number(canonical.account?.equityUsd) > 0 &&
-          canonical.migrations?.browser_v1 && canonical.migrations?.cloud_v1 && canonical.daily) return {
-        date: canonical.daily.date,
-        count: Number(canonical.daily.tradesOpened) || 0,
-        closedPnlUsd: Number(canonical.daily.netUsd) || 0
-      };
-      return STATE.cloudState.paperDay;
-    },
-    getRealizedPaperUsd: function () { return STATE.cloudState.realizedPaperUsd || 0; },
-    getCloudSyncStatus: function () {
-      return {
-        ledgerError: STATE.lastLedgerError || null,
-        unifiedPaper: STATE.cloudStateSync?.unifiedPaper === true,
-        available: Boolean(STATE.cloudStateSync && STATE.cloudStateSync.available),
-        syncedAt: Number(STATE.cloudStateSync && STATE.cloudStateSync.syncedAt) || 0,
-        ageMs: STATE.cloudStateSync && STATE.cloudStateSync.syncedAt
-          ? Math.max(0, Date.now() - Number(STATE.cloudStateSync.syncedAt))
-          : null
-      };
-    },
-    getPaperLedger: getPaperLedger,
-    getPaperLedgerConfigStatus: function () {
-      const ledger = getPaperLedger();
-      const localDatabaseKey = ledger && typeof ledger.getDatabaseKey === 'function' ? ledger.getDatabaseKey() : null;
-      const workerDatabaseKey = String(STATE.cloudState && STATE.cloudState.paperLedgerDatabaseKey || '');
-      return {
-        localDatabaseKey,
-        workerDatabaseKey: workerDatabaseKey || null,
-        verified: Boolean(localDatabaseKey && workerDatabaseKey && localDatabaseKey === workerDatabaseKey),
-        mismatch: Boolean(localDatabaseKey && workerDatabaseKey && localDatabaseKey !== workerDatabaseKey)
-      };
-    },
-    reconcilePaperLedger: reconcilePaperLedger,
     getLocalOpenTrades: getLocalOpenTrades,
-    getClosedTradesUnified: getClosedTradesUnified,
-    getCloudClosedTrades: function () {
-      const canonical = getCanonicalPaperState();
-      if (canonical) {
-        return Object.values(canonical.positions || {}).filter(function (position) {
-          return String(position.source || '').toUpperCase() === 'PAPER_CLOUD' &&
-            String(position.status || '').toUpperCase() === 'CLOSED' && position.closeRecord;
-        }).map(function (position) {
-          const record = position.closeRecord.history ||
-            (position.closeRecord.id ? position.closeRecord : position.closeRecord);
-          return Object.assign({}, record, { id: position.id, source: 'PAPER_CLOUD' });
-        }).sort(function (a, b) {
-          return Number(b.closedAt || b.closedSec || 0) - Number(a.closedAt || a.closedSec || 0);
-        });
-      }
-      return Array.isArray(STATE.cloudState && STATE.cloudState.history)
-        ? STATE.cloudState.history.slice()
-        : [];
-    },
-    getAccountPerformanceStats: getAccountPerformanceStats,
-    getExitCaptureStats: getExitCaptureStats
+    getClosedTradesUnified: getClosedTradesUnified
   };
 
   root.EncryptosBacktestTelegramPaper = api;
