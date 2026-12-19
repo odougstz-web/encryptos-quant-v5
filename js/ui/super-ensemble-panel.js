@@ -1416,6 +1416,8 @@
     var hdrBtn = document.getElementById('eq-btn-toggle-super-ensemble');
     var readyCnt = state.top5Audited.filter(function (x) { return x.readyToEnter; }).length;
     if (hdrBtn) {
+      hdrBtn.setAttribute('aria-expanded', String(state.open));
+      hdrBtn.setAttribute('aria-label', state.open ? 'Recolher Super Painel' : 'Abrir Super Painel');
       hdrBtn.innerHTML = '<span>' + (state.onlyBinanceAlpha ? '🟡 Alpha 3G' : '⚡ Super Funil') + '</span>' +
         '<span style="padding:0 5px;border-radius:99px;background:' + (readyCnt > 0 ? 'rgba(0,255,136,.2)' : '#232329') + ';color:' + (readyCnt > 0 ? '#00ff88' : '#a1a1aa') + ';font-size:9.5px;">' + readyCnt + '/5</span>';
     }
@@ -1630,7 +1632,9 @@
     if (!document.getElementById('eq-btn-toggle-super-ensemble')) {
       var btn = document.createElement('button'); btn.id = 'eq-btn-toggle-super-ensemble'; btn.type = 'button'; btn.className = 'eq-se-btn is-green shrink-0';
       btn.onclick = function () { state.open = !state.open; savePrefs(); if (state.open && typeof root.switchMainTab === 'function') root.switchMainTab('top10'); renderSuperPanelDom(); };
-      var uhActions = document.querySelector('#eq-unified-header-v1 .eq-uh-actions'); if (uhActions) uhActions.insertBefore(btn, uhActions.firstChild);
+      btn.setAttribute('aria-controls', HOST_ID);
+      var toolbar = document.querySelector('[data-index-super-tools], #eq-unified-header-v1 .eq-uh-actions');
+      if (toolbar) toolbar.appendChild(btn);
     }
     applyUnifiedCleanModeToSubHosts();
   }
