@@ -26,7 +26,8 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.5.1';
+const VERSION = '5.5.2';
+const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
 const { readEntryTrends, evaluateReloadPhase } = require('../js/strategy/paper-reload-phase.js');
@@ -1838,6 +1839,7 @@ function recordSignalCandidate(tgState, event) {
     stage:event.stage || (event.verdict==='SKIPPED'?'SKIPPED':event.verdict),
     reason:event.reason||null,changed:decision?.changed||[],
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
+    intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION
   };
   diag.recent.unshift(sample);
@@ -2212,7 +2214,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     candles:tapeFailure ? [] : candlesTf,symbol:sym,tf,side,asOfSec:paperClockSec,triggerOpenSec:barInfo.closedBar?.time
   });
   const nativeInputs=coinObj?.__paperInputs;
-  const route = classifyAndRouteStrategy({
+  let route = classifyAndRouteStrategy({
     side, requirePaperTrigger:true, paperEvidence, paperClockSec, nativeInputs,
     curPrice,
     barInfo,
@@ -2257,6 +2259,34 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     minOiTrend: cfg.minOiTrend,
     minTakerRatio: cfg.minTakerRatio
   });
+
+  // The v1.4 rule is confined to already-qualified Super Panel LONG rows.
+  // Their rank and discovery gates are unchanged, and SHORT remains closed-only.
+  const useLegacyPanel = side==='LONG' && Boolean(extras.legacyPanelRow);
+  let legacyEntry = null;
+  if (useLegacyPanel) {
+    try {
+      const trendlines=CACHED_SANDBOX?.EncryptosTrendlinesLtb?.computeAutoTrendlines;
+      const c4h=macroByTf['4h']||[];
+      const plan4h=c4h.length>=24 && c4h.every(b=>b.marketSource==='BINANCE_USDM')
+        ? CACHED_SANDBOX?.EncryptosCuradoriaC1C3?.computePlan4hFromCandles?.(sym,c4h) : null;
+      legacyEntry=observeLegacyPaper({candidate:extras.legacyPanelRow,symbol:sym,tf,barInfo,
+        features:feats,rows:candlesTf,nativeInputs,source:paperKlines.audit.source,failure:tapeFailure,atMs:paperClockMs,
+        trendlines,c1h:macroByTf['1h'],c4h,higherLow4h:Boolean(plan4h?.hasHigherLow),btcRows:btcCandlesForTf});
+    } catch (err) {
+      log('LEGACY-V14-WARN', `${sym}: ${err.message}`);
+      legacyEntry={status:'DATA_UNAVAILABLE',reason:'LEGADO_V14_FALHA_DE_FEATURES'};
+    }
+    const strategyKey=legacyEntry.setup||route.strategyKey;
+    const approved=legacyEntry.status==='OBSERVED' && btcSupportsSide;
+    route={...route,strategyKey,strategyTitle:STRATEGY_LABELS[strategyKey],
+      strategyBucketId:legacyEntry.bucket||route.strategyBucketId,
+      approved,routeVeto:!btcSupportsSide?'macro_BTC_contra_operacao':legacyEntry.reason||null,
+      triggerDetail:approved?strategyKey+' · Super Painel v1.4 · intrabar':'',
+      reloadConfirmed:approved && strategyKey==='E2',
+      // A legacy ignition is not the newer root exemption from risk/Desk.
+      isRootSetup:strategyKey==='E1',isRootEntry:false,paperTrigger:null};
+  }
 
   const directionalTakerRatio = side === 'SHORT'
     ? Number(barInfo.closedBarTakerShort)
@@ -2437,7 +2467,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     riskApproved:riskPlan?.feasible===true && Number(riskPlan.netRR)>=cfg.minCorridorRR
   });
   structureAudit.reloadPhase = reloadPhase;
-  const entryDecision=SharedE123Decision.decidePaperEntry({
+  let entryDecision=SharedE123Decision.decidePaperEntry({
     proof:route.paperTrigger,inputs:nativeInputs,bar:barInfo.closedBar,flowEvidence,
     routeApproved:route.approved,routeReason:route.routeVeto,symbol:sym,side,tf,
     setup:route.strategyKey,entry:curPrice,nowMs:decisionAt,minOiTrend:cfg.minOiTrend,
@@ -2447,6 +2477,27 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       trigger:route.approved?legacyTriggerApproved:null,
       rejected:side==='LONG'?curPrice<barInfo.closedBar.close:curPrice>barInfo.closedBar.close}
   });
+  if (useLegacyPanel) {
+    const receipt=legacyEntry.receipt||null;
+    const fit=validateLegacyPaper(receipt,{symbol:sym,side,tf,setup:route.strategyKey,
+      entry:curPrice,stop:Number(riskPlan?.stop),nowMs:decisionAt});
+    const corridor=structureAudit.corridor;
+    const book=Array.isArray(liqSnap?.topAskWalls)?liqSnap.topAskWalls:[];
+    const legacyAskWall= corridor.status==='OBSERVED' && corridor.sameContract && corridor.roomRR<1.25 &&
+      book.some(w=>w?.isFirm===true && w.isSpoofSuspect!==true && Number(w.price)===corridor.wallPrice &&
+        Number(w.usd)>55000 && Array.isArray(w.exchanges) && w.exchanges.length===1 && w.exchanges[0]==='BINANCE_PERP');
+    const status=legacyEntry.status==='DATA_UNAVAILABLE'?'DATA_UNAVAILABLE':
+      route.approved&&fit.ok&&!legacyAskWall?'QUALIFIED':'ANALYSIS_VETO';
+    structureAudit.legacyReceipt=receipt;
+    structureAudit.legacyCandidates=legacyEntry.candidates||null;
+    entryDecision={version:'paper-v14-intrabar-1',symbol:sym,tf,side,setup:route.strategyKey,
+      approved:status==='QUALIFIED',selected:true,triggered:Boolean(receipt),status,
+      reason:legacyAskWall?'LEGADO_V14_PAREDE_ASK':
+        (status==='QUALIFIED'?'LEGADO_V14_INTRABAR':route.routeVeto||fit.reason),
+      eventId:receipt?.eventId??null,triggerCloseSec:null,triggerKind:receipt?.kind??null,
+      observedMs:receipt?.observedMs??null,data:legacyEntry.data||null,
+      changed:[],flow:{approved:null,mode:'V14_PER_SETUP',observed:legacyEntry.data?.taker??null}};
+  }
   structureAudit.entryDecision=entryDecision;
   const effectiveTriggerApproved=entryDecision.approved;
   // Keep the independent LSR, funding, OI, BTC and corridor evidence on
@@ -2473,13 +2524,13 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryAllowed) veto = reentryReason;
   else if (!effectiveTriggerApproved) veto=entryDecision.reason;
-  else if (!contextApproved) veto=route.isRootSetup
+  else if (!useLegacyPanel && !contextApproved) veto=route.isRootSetup
     ? 'contexto_raiz_'+route.rootPillars.find(p=>p.id!=='ABSORPTION'&&!p.ok)?.id
     : 'contexto_'+(trapAudit?.pillars?.find(p=>p.id!=='P3_TRAP_TRIGGER'&&!p.ok)?.id||'indisponivel');
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
   else if (!riskPlan || Number(riskPlan.netRR) < cfg.minCorridorRR) veto = `rr_ao_alvo_surf_inferior_${cfg.minCorridorRR}R(${riskPlan?.netRR ?? 'indisponivel'})`;
-  else if (isStretchedFromEma29 && !route.isRootEntry && !structuredEmaException) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
-  else {
+  else if (!useLegacyPanel && isStretchedFromEma29 && !route.isRootEntry && !structuredEmaException) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
+  else if (!useLegacyPanel) {
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
     if (!route.isRootEntry && finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
     else if (!mlApproved) veto = `ml_${route.strategyKey}_veto(${mlProb}%<${cfg.mlMinProb}%)`;
@@ -2550,9 +2601,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: !riskPlan?.feasible ? 'VETO' : isStretchedFromEma29 ? 'WAIT' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
     { id: 'A9', name: 'VELOCIDADE HFT', vote: !median20Gate.approved ? 'WAIT' : !(hft.trMin1 > 0) ? 'WAIT' : (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
-    { id: 'A10', name: 'REENTRADA / TAKER', vote: !reentryAllowed ? 'VETO' : deskTakerGate.approved ? 'OK' : deskTakerGate.mode.startsWith('WAIT_') ? 'WAIT' : 'VETO', detail: reentryMode + ' · Taker ' + deskTakerGate.mode },
+    { id: 'A10', name: 'REENTRADA / TAKER', vote: !reentryAllowed ? 'VETO' : useLegacyPanel ? 'WAIT' : deskTakerGate.approved ? 'OK' : deskTakerGate.mode.startsWith('WAIT_') ? 'WAIT' : 'VETO', detail: reentryMode + (useLegacyPanel ? ' · Taker por setup v1.4' : ' · Taker ' + deskTakerGate.mode) },
     { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: isFreshLtbSide ? 'OK' : 'WAIT', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
-    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
+    { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: useLegacyPanel?'WAIT':a12.vote, detail: a12.detail + (useLegacyPanel?' · diagnóstico v1.4':'') }
   ];
   const stratDisplay = `${route.strategyTitle}${alphaInfo.isAlpha ? ` · ${alphaInfo.badge}` : ''} (R${route.effRange})`;
   // Observe only after the decision. Never change veto, signal, score or position size.
@@ -2696,6 +2747,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       tradesMedian20Ratio: median20Gate.ratio,
       deskOiGate,
       deskTakerGate, flowEvidence,
+      entryPolicy:useLegacyPanel?'PAPER_LEGACY_V14_INTRABAR':'PAPER_CLOSED_STRUCTURE',
       directionalOiTrend,
       directionalTakerRatio,
       isStretchedFromEma29: Boolean(isStretchedFromEma29),
@@ -4118,6 +4170,7 @@ async function runCloudAlertCycle() {
     : Number(cfg.capitalUsd);
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
+  const legacyPanelBySymbol=new Map(paperRows.map(row=>[row.symbol,row]));
   // Bounded diagnostics in the same published cycle; no extra scans or write.
   const scanCoverage = { schemaVersion: 1, snapshotCount: altSyms.length, bySymbol: {} };
   const inSnapshot = new Set(altSyms);
@@ -4182,6 +4235,7 @@ async function runCloudAlertCycle() {
       lastTradeBySym: tgState.lastTradeBySym,
       cooldownBySym: tgState.cooldownBySym,
       perpFlowBudget,paperKlineBudget,
+      legacyPanelRow:discoverySide==='LONG' ? legacyPanelBySymbol.get(sym) : null,
       sources
     });
 
@@ -4252,7 +4306,7 @@ async function runCloudAlertCycle() {
       phaseShadow: candidate.phaseShadow || null,
       entryShadow: candidate.entryShadow || null,
       structureAudit: candidate.structureAudit || null,
-      paperTriggerId: candidate.structureAudit?.paperTrigger?.eventId || null,
+      paperTriggerId: candidate.structureAudit?.paperTrigger?.eventId || candidate.structureAudit?.legacyReceipt?.eventId || null,
       trapApproved: candidate.audit?.trapApproved ?? null,
       trapType: candidate.trapType ?? null,
       trapVetoReason: candidate.audit?.trapVetoReason ?? null,
@@ -4309,6 +4363,15 @@ async function runCloudAlertCycle() {
     const sig = res.signal;
     const verifyEntry=()=>{
       const audit=sig.signalAudit?.structureAudit, d=audit?.entryDecision, now=Date.now();
+      if(d?.version==='paper-v14-intrabar-1'){
+        const receipt=audit.legacyReceipt;
+        if (!d.approved || d.symbol!==sym || d.tf!==sig.tf || d.side!==sig.side ||
+            d.setup!==sig.strategyKey || d.eventId!==receipt?.eventId || d.observedMs!==receipt?.observedMs ||
+            d.data?.asOfMs!==receipt?.contextMs || sig.paperTrigger!==null || d.triggerCloseSec!==null)
+          return {ok:false,reason:'DECISAO_LEGADO_PAPER_DIVERGENTE'};
+        return validateLegacyPaper(receipt,{symbol:sym,side:sig.side,tf:sig.tf,setup:sig.strategyKey,
+          entry:Number(sig.entry),stop:Number(sig.stop),nowMs:now});
+      }
       if (!d?.approved || d.eventId!==sig.paperTrigger?.eventId || d.symbol!==sym || d.tf!==sig.tf ||
           d.side!==sig.side || d.setup!==sig.strategyKey || !Number.isSafeInteger(d.data?.asOfMs) ||
           d.data.asOfMs>now || now-d.data.asOfMs>120000 ||
@@ -4391,6 +4454,7 @@ async function runCloudAlertCycle() {
       id: ledgerReservation.positionId,
       signalId, discoverySources: sources,
       paperTrigger:sig.paperTrigger,
+      legacyPaperReceipt:sig.signalAudit?.structureAudit?.legacyReceipt || null,
       source: 'PAPER_CLOUD',
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
