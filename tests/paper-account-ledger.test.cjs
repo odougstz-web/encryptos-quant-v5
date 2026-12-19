@@ -646,3 +646,23 @@ test('Ledger summary confirms Paper break-even only with a committed fee-adjuste
   }};
   assert.deepEqual(ledgerApi.accountSummary(state).open.map(p=>p.breakEvenProtected),[false,false,true,true]);
 });
+
+test('Telegram receipt follows exact Paper Cloud signal without modifying the exposure snapshot',async()=>{
+ const mock=firebaseMock();const ledger=create(mock);
+ await ledger.initializeAccount({equityUsd:1000});
+ const r=await ledger.reserveOpen({symbol:'BTCUSDT',side:'LONG',source:'PAPER_CLOUD',marginUsd:50,notionalUsd:200,idempotencyKey:'telegram-fixture'});
+ assert.equal(r.ok,true);
+ const id=r.reservation.positionId;
+ assert.equal((await ledger.commitOpen(r.reservation.reservationId,{...position(r.reservation,'PAPER_CLOUD'),signalId:'SIG',openedSec:90,lastTickSec:91})).ok,true);
+ const expected=mock.state.positions[id].snapshot;
+ const before=mock.calls.put;
+ assert.equal((await ledger.recordTelegramDelivery(id,'OTHER',{status:'sent',messageId:123})).ok,false);
+ assert.equal((await ledger.recordTelegramDelivery(id,'SIG',{status:'sent',messageId:null})).ok,false);
+ assert.equal(mock.calls.put,before);
+ assert.equal((await ledger.recordTelegramDelivery(id,'SIG',{status:'unknown'})).receipt.status,'unknown');
+ assert.equal((await ledger.recordTelegramDelivery(id,'SIG',{status:'sent',messageId:123})).receipt.messageId,123);
+ assert.equal((await ledger.recordTelegramDelivery(id,'SIG',{status:'failed'})).idempotent,true);
+ assert.deepEqual(mock.state.positions[id].snapshot,expected);
+ assert.equal(mock.state.positions[id].telegramDelivery.status,'sent');
+ assert.equal(mock.state.positions[id].snapshotRevision,undefined);
+});

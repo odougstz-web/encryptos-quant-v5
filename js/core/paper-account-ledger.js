@@ -696,7 +696,7 @@
           return { write: false, value: { ok: false, reason: 'Disjuntor diário global atingido (' + maxDailyDdPct + '%).' } };
         }
         if (maxConsecutiveLosses > 0 && finite(daily.consecutiveLosses, 0) >= maxConsecutiveLosses) {
-          return { write: false, value: { ok: false, reason: 'Limite global de perdas consecutivas atingido.' } };
+          return { write: false, value: { ok: false, reason: 'Limite global de perdas consecutivas atingido. O fim da pausa não zera a sequência; a virada do dia UTC reinicia o contador.' } };
         }
         const exposure = activeExposure(state, timestamp);
         const duplicate = exposure.positions.concat(exposure.reservations).find((item) => cleanSymbol(item.symbol) === symbol);
@@ -795,7 +795,7 @@
           return { write: false, value: { ok: false, reason: 'Disjuntor diário global atingido antes do commit.' } };
         }
         if (maxConsecutiveLosses > 0 && finite(daily.consecutiveLosses, 0) >= maxConsecutiveLosses) {
-          return { write: false, value: { ok: false, reason: 'Limite global de perdas consecutivas atingido antes do commit.' } };
+          return { write: false, value: { ok: false, reason: 'Limite global de perdas consecutivas atingido antes do commit. O fim da pausa não zera a sequência.' } };
         }
         const p = summarizePosition(Object.assign({}, incoming, { source: incoming.source || reservation.source }));
         const committedMargin = p.marginUsd === null ? 0 : p.marginUsd;
@@ -980,6 +980,28 @@
       });
     }
 
+    async function recordTelegramDelivery(positionId, signalId, delivery) {
+      const id=String(positionId||'').trim(), sid=String(signalId||'').trim();
+      const status=delivery?.status, messageId=Number(delivery?.messageId);
+      if(!id||!sid||!['sent','failed','unknown'].includes(status)||
+          (status==='sent'&&(!Number.isSafeInteger(messageId)||messageId<=0))) {
+        return {ok:false,reason:'Recibo Telegram incompleto.'};
+      }
+      return transact(state=>{
+        const p=state.positions[id];
+        if(p?.source!=='PAPER_CLOUD'||String(p?.snapshot?.signalId||'')!==sid){
+          return {write:false,value:{ok:false,reason:'Sinal não corresponde à posição Paper Cloud.'}};
+        }
+        const next={signalId:sid,status,messageId:status==='sent'?messageId:null,recordedAt:now()};
+        const prior=p.telegramDelivery;
+        if(prior?.status==='sent'||(prior?.status===status&&(prior?.messageId??null)===next.messageId)){
+          return {write:false,value:{ok:true,idempotent:true,receipt:clone(prior)}};
+        }
+        p.telegramDelivery=next;
+        return {value:{ok:true,receipt:clone(next)}};
+      });
+    }
+
     async function attachCloseHistory(positionId, historyRecord) {
       const id = String(positionId || '').trim();
       const history = historyRecord && typeof historyRecord === 'object' ? clone(historyRecord) : null;
@@ -1087,6 +1109,7 @@
       updatePosition,
       closePosition,
       attachCloseHistory,
+      recordTelegramDelivery,
       setClosing,
       reconcile: async (books) => reconcileBooks(await read(), books, now()),
       saveReconciliation,

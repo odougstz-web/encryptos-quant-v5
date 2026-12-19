@@ -52,7 +52,8 @@ test('Cloud Telegram worker records bounded candidate diagnostics and outcome co
     'sourcePipeline: \'CLOUD_TELEGRAM_WORKER\'',
     'telegramMessageId: w.telegramMessageId || null',
     'signalId,',
-    'telegramStatus: entryDelivery.ok ? \'sent\' : \'failed\'',
+    'telegramStatus:status',
+    'telegramReceiptPersisted:receiptPersisted',
     'recordSignalOutcome(tgState, rec)'
   ]) assert.ok(source.includes(token), 'missing Cloud Telegram diagnostics: ' + token);
 });
