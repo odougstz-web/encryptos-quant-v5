@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.7';
+const VERSION = '5.5.8';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -1123,6 +1123,15 @@ function paperKlineCoverage(rows, sym, tf, nowMs) {
   return rows.length >= 40 ? null : 'USD_M_WARMUP_INCOMPLETE';
 }
 
+function readOriginalPaperStream(stream, sym, tf, nowMs = Date.now()) {
+  const rows=stream.window(sym,tf,240,nowMs);
+  const coverage=paperKlineCoverage(rows,sym,tf,nowMs);
+  const failure=coverage || (rows.length<45?'USD_M_WARMUP_INCOMPLETE':null);
+  return {rows,audit:{source:rows.length?'DIRECT_USD_M_WEBSOCKET':null,
+    failure,repair:null,contextMarket:rows.length?'BINANCE_USDM':null,
+    closedCandles:Math.max(0,rows.length-1),requiredClosedCandles:44,mode:'WEBSOCKET_ONLY'}};
+}
+
 async function fetchPaperEntryKlines(sym, tf, limit, repairBudget) {
   const at=Date.now();
   const streamed=paperUsdmStream?.window(sym,tf,limit,at);
@@ -1996,7 +2005,10 @@ function observePerpFlow(symbol, series, asOfSec, minTakerRatio, budget) {
 async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   const configuredEntryTf=cfg.mtfEnabled?(cfg.engineControl?.mtf?.entryTf||cfg.engineTf):cfg.engineTf;
   const tf=EngineControlConfig.resolvePaperEntryTimeframes(configuredEntryTf,null,cfg.engineControl,{mtfEnabled:cfg.mtfEnabled}).entryTf;
-  const paper=await fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget);
+  // When the long-running stream is configured, it is the only entry candle
+  // transport. Do not ask the refused REST host to hide an actual gap.
+  const paper=paperUsdmStream ? readOriginalPaperStream(paperUsdmStream,sym,tf)
+    : await fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget);
   if(paper.audit.failure)return {signal:null,veto:paper.audit.failure,coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
   const [c1h,c4h,btcRows]=await Promise.all([
     fetchKlinesResilient(sym,'1h',96),fetchKlinesResilient(sym,'4h',72),fetchKlinesResilient('BTCUSDT',tf,240)
@@ -4799,7 +4811,8 @@ if (require.main === module) {
 }
 
 module.exports = {
-    selectOriginalPaperOpportunities,
+  readOriginalPaperStream,
+  selectOriginalPaperOpportunities,
   VERSION,
   recordSignalCandidate,
   loadRealEncryptosEngine,

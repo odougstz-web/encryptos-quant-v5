@@ -62,3 +62,37 @@ test('only final candles persist, duplicate final ignored, persisted row survive
  b.messages(packet(t+step,false));
  assert.equal(b.s.window(sym,tf,40).at(-2).observedBuyQuote,0);
 });
+test('temporarily leaving the native Top35 keeps a warm subscription, not entry eligibility',()=>{
+ let time=t+500; const hooks={};const sent=[];
+ const socket={readyState:1,addEventListener:(e,f)=>hooks[e]=f,close(){},send(msg){sent.push(JSON.parse(msg));}};
+ const s=createPaperUsdmStream({now:()=>time,makeSocket:()=>socket});
+ s.updateSymbols([sym,'VVVUSDT']);
+ s.updateSymbols([sym]);
+ assert.equal(s.status().nativeSymbols,1);
+ assert.equal(s.status().retainedSymbols,1);
+ assert.equal(sent.length,0);
+ hooks.message({data:JSON.stringify(packet(t,false,{s:'VVVUSDT'}))});
+ assert.equal(s.window('VVVUSDT',tf,45).length,1);
+ time+=4*60*60*1000+10;
+ s.updateSymbols([sym]);
+ assert.equal(s.status().retainedSymbols,0);
+ assert.ok(sent.some(m=>m.method==='UNSUBSCRIBE'&&m.params.includes('vvvusdt@kline_5m')));
+});
+test('live original Paper reports actual WebSocket warmup without invoking REST',async()=>{
+ const {readOriginalPaperStream}=require('../cloud-worker/telegram-top3-notifier.js');
+ const load=Object.fromEntries(Array.from({length:44},(_,i)=>[i,pack(t-(i+1)*step)]));
+ const a=fixture(async()=>({[tf]:load}));
+ assert.equal(readOriginalPaperStream(a.s,sym,tf,t+500).audit.failure,'USD_M_MARK_NOT_CURRENT');
+ await new Promise(resolve=>setImmediate(resolve));
+ a.messages(packet(t,false));
+ const good=readOriginalPaperStream(a.s,sym,tf,t+500);
+ assert.equal(good.audit.failure,null);
+ assert.equal(good.audit.closedCandles,44);
+ delete load[41];
+ const b=fixture(async()=>({[tf]:load}));
+ await new Promise(resolve=>setImmediate(resolve)); b.messages(packet(t,false));
+ const wait=readOriginalPaperStream(b.s,sym,tf,t+500);
+ assert.equal(wait.audit.failure,'USD_M_WARMUP_INCOMPLETE');
+ assert.equal(wait.audit.closedCandles,41);
+ assert.equal(wait.audit.mode,'WEBSOCKET_ONLY');
+});
