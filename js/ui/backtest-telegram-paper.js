@@ -2628,13 +2628,6 @@
     workerTriggerVerdict: ({symbol,tf,side,paperTrigger}={}) => {
       const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
       const rows=api.currentWorkerRows(radar);
-      const presentation = verdict => verdict
-        .replace(/gaveta_(E1_WAVE_START|E2_PULLBACK|E3_NEW_OPPORTUNITY)_ARMING$/, (_, bucket) => ({
-          E1_WAVE_START:'E1 em preparação: aguardar fechamento fora da caixa inicial',
-          E2_PULLBACK:'E2 em preparação: aguardar reteste defendido',
-          E3_NEW_OPPORTUNITY:'E3 em preparação: aguardar confirmação e rompimento da nova caixa'
-        })[bucket])
-        .replace(/radar_so_observacao$/, 'Radar apenas observando, sem envio para a fila');
       const paperKlineDetail = tape => {
         if (tape?.source === 'RECOVERED_USD_M_CLOSED_WINDOW' && !tape.failure) return ' · Velas USD-M recuperadas na Binance';
         const code = tape?.repair && /^USD_M_HTTP_\d+$/.test(tape.repair) ? tape.repair : tape?.failure;
@@ -2650,12 +2643,12 @@
       };
       const matching=rows.filter(r=>r.symbol===symbol&&r.tf===tf&&r.side===side);
       const pair=matching.find(r=>root.EncryptosE123Decision?.samePaperTrigger?.(paperTrigger,r.structureAudit?.paperTrigger));
-      if(pair)return presentation(api.workerVerdict({...radar,scannedQueue:[pair]},symbol))+' · mesma vela/caixa/molde'+paperKlineDetail(pair.structureAudit?.paperKlines);
+      if(pair)return api.workerVerdict({...radar,scannedQueue:[pair]},symbol)+' · mesma vela/caixa/molde'+paperKlineDetail(pair.structureAudit?.paperKlines);
       const unpaired=matching[0]||rows.find(r=>r.symbol===symbol);
       return unpaired
-        ? presentation(api.workerVerdict({...radar,scannedQueue:[unpaired]},symbol))+' · ' +
+        ? api.workerVerdict({...radar,scannedQueue:[unpaired]},symbol)+' · ' +
           (root.EncryptosE123Decision?.describePaperTriggerPair?.(paperTrigger,unpaired.structureAudit?.paperTrigger) || 'sem par estrutural neste ciclo')+paperKlineDetail(unpaired.structureAudit?.paperKlines)
-        : presentation(api.workerVerdict(radar,symbol))+(Number(radar?.ts)>0 && Date.now()-Number(radar.ts)>=0 && Date.now()-Number(radar.ts)<=120000
+        : api.workerVerdict(radar,symbol)+(Number(radar?.ts)>0 && Date.now()-Number(radar.ts)>=0 && Date.now()-Number(radar.ts)<=120000
           ? paperKlineDetail(radar?.scanCoverage?.bySymbol?.[symbol]?.paperKlines) : '');
     },
     curateForensicSample: curateForensicSample,

@@ -484,7 +484,10 @@
       ja_em_gestao_paper: 'Já em gestão Paper; sem nova entrada',
       preco_indisponivel: 'Preço indisponível',
       nao_e_binance_alpha: 'Fora do filtro Binance Alpha',
-      sem_candles_suficientes: 'Candles insuficientes',
+      sem_candles_suficientes: 'Velas insuficientes',
+      radar_so_observacao: 'Sem indicação da Cloud ou do Super Painel neste ciclo',
+      E1_sem_causa_solida_com_exaustao: 'E1: exaustão sem base de acumulação reconhecida',
+      fora_top35_ou_753_trades_min: 'Não cumpriu Top 35 eAssets ou 753 negócios por minuto',
       nenhuma_origem_enfileirou: 'Nenhuma origem incluiu a moeda neste ciclo',
       sem_parecer_no_ciclo: 'Sem parecer publicado neste ciclo'
     };
@@ -496,6 +499,16 @@
     if (text.startsWith('sem_gaveta_E1_E2_E3')) return 'Sem setup E1/E2/E3 na triagem';
     if (text.startsWith('RADAR_QUARANTINE:')) return text.replace('RADAR_QUARANTINE:', 'Quarentena:');
     return text || 'Motivo não publicado';
+  }
+
+  // These are display labels only; neither the trace nor the decision is changed.
+  function notQueuedLabel(reason) {
+    const code = String(reason || '');
+    if (code === 'radar_so_observacao') return 'Só observação';
+    if (code === 'nenhuma_origem_enfileirou') return 'Sem indicação';
+    if (code === 'ja_em_gestao_paper') return 'Já em gestão';
+    if (/^fora_da_fila_de_processamento_\d+\(/.test(code)) return 'Limite da fila';
+    return code ? 'Bloqueado na triagem' : 'Fora da fila';
   }
 
   function isWorkerScanFresh(radar, now) {
@@ -529,16 +542,27 @@
       if (!trace) return 'Cloud · fora do snapshot deste ciclo';
       const prefix = ['Cloud', trace.tf, trace.side].filter(Boolean).join(' · ');
       const detail = coverageReason(trace.reason);
-      if (trace.status === 'NOT_QUEUED') return prefix + ' · Não entrou na fila · ' + detail;
-      if (trace.status === 'SKIPPED') return prefix + ' · Pulada · ' + detail;
-      return prefix + ' · Enfileirada · ' + detail;
+      if (trace.status === 'NOT_QUEUED') return prefix + ' · ' + notQueuedLabel(trace.reason) + ' · ' + detail;
+      if (trace.status === 'SKIPPED') return prefix + ' · Análise não concluída · ' + detail;
+      if (trace.status === 'QUEUED_NO_REPORT') return prefix + ' · Na fila · ' + detail;
+      return prefix + ' · Sem estado confirmado · ' + detail;
     }
     const prefix = ['Cloud', row.tf, row.side].filter(Boolean).join(' · ');
     const reason = String(row.vetoReason || '').trim();
     const median = /^trades_abaixo_mediana20\(([0-9.]+)x\)/.exec(reason);
     if (row.verdict === 'VETOED') {
-      const detail = median ? 'Negócios em ' + median[1] + '× a mediana de 20 períodos' : reason || 'Detalhe ausente no ciclo ' + radar.cycle;
-      return prefix + ' · Vetada · ' + detail;
+      const arming = {
+        gaveta_E1_WAVE_START_ARMING: 'E1 em preparação: aguardar fechamento fora da caixa inicial',
+        gaveta_E2_PULLBACK_ARMING: 'E2 em preparação: aguardar reteste defendido',
+        gaveta_E3_NEW_OPPORTUNITY_ARMING: 'E3 em preparação: aguardar confirmação e rompimento da nova caixa'
+      };
+      if (Object.prototype.hasOwnProperty.call(arming, reason)) {
+        return prefix + ' · Aguardando gatilho · ' + arming[reason];
+      }
+      const phase = /^fase_(F[0-6])_abaixo_minimo_(F[0-6])$/.exec(reason);
+      const detail = median ? 'Negócios em ' + median[1] + '× a mediana de 20 períodos' :
+        phase ? 'Fase ' + phase[1] + ' abaixo do mínimo ' + phase[2] : reason || 'Detalhe ausente no ciclo ' + radar.cycle;
+      return prefix + ' · Vetada na Cloud · ' + detail;
     }
     if (row.verdict === 'APPROVED') {
       const gate = executionGateForWorkerRow(radar, row);

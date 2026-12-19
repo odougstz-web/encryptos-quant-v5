@@ -272,10 +272,10 @@ test('chart never infers a Top N cutoff from the number of published Cloud analy
   radar.scanCoverage = { schemaVersion: 1, bySymbol: {
     BTWUSDT: { status: 'NOT_QUEUED', reason: 'fora_da_fila_de_processamento_14(rank_85)' }
   } };
-  assert.match(EngineControl.workerChartAudit(radar, ctx, 1010).analysis, /Não entrou na fila.*14 vagas/);
+  assert.match(EngineControl.workerChartAudit(radar, ctx, 1010).analysis, /Limite da fila.*14 vagas/);
   radar.scannedQueue = undefined;
   radar.scanCoverage.bySymbol.BTWUSDT = { status: 'SKIPPED', tf: '15m', side: 'LONG', reason: 'sem_candles_suficientes' };
-  assert.match(EngineControl.workerChartAudit(radar, ctx, 1010).analysis, /15m.*LONG.*Pulada.*Candles insuficientes/);
+  assert.match(EngineControl.workerChartAudit(radar, ctx, 1010).analysis, /15m.*LONG.*Análise não concluída.*Velas insuficientes/);
   assert.match(EngineControl.workerChartAudit(radar, ctx, 130000).analysis, /sem parecer recente/);
 });
 
