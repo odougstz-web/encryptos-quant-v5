@@ -1136,7 +1136,8 @@
       if(!structureAudit.emaException)candleShieldVeto='Distância EMA29 '+fmtSigned(distEma29Pct,2,'%')+' acima do limite Desk';
     }
     structureAudit.firstEffectiveVeto=candleShieldVeto;
-    var monitoringState = sharedEngineDecision.monitoringState(candleShieldVeto, liveBar.close < closedBar.close);
+    var triggerDisplay = sharedEngineDecision.describePaperTrigger?.(paperTrigger,candleShieldVeto,winner.bucket);
+    var monitoringState = triggerDisplay?.state || sharedEngineDecision.monitoringState(candleShieldVeto, liveBar.close < closedBar.close);
     var readyToEnter = engineDecision.readyToEnter && !candleShieldVeto && (!adaptivePlanRequired || adaptivePlanValid) && flowGate.approved;
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
@@ -1146,7 +1147,7 @@
     var ltbTag = ltb4h.brokenLtb ? 'LTB 4H' : (ltb1h.brokenLtb ? 'LTB 1H' : (ltbTf.brokenLtb ? ('LTB ' + tf) : 'LTB'));
     var reason = '';
     if (!readyToEnter) {
-      reason = candleShieldVeto
+      reason = triggerDisplay ? ('⏳ ' + triggerDisplay.label) : candleShieldVeto
         ? ('🛡️ Escudo: ' + candleShieldVeto + (monitoringState === 'WAIT_PULLBACK' ? ' · Aguardar pullback' : monitoringState === 'PULLBACK_FORMING' ? ' · Pullback em formação; aguardar retomada' : monitoringState === 'WAIT_FLOW' ? ' · Monitorar confirmação de fluxo' : ''))
         : (candidate.armingHint
           ? ('⏳ ' + candidate.armingHint + (anyLtbBroken ? ' · ↑LTB já rompeu' : ' · Teto $' + fmtPx(boxHigh)))
@@ -1484,7 +1485,7 @@
               var stBadge = it.readyToEnter
                 ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO LOCAL</span>'
                 : (it.shieldVeto
-                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_DATA' ? '⏳ SEM TAKER MEDIDO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
+                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_E1' ? '⏳ AGUARDAR FECHAMENTO' : it.monitoringState === 'WAIT_E2' ? '⏳ AGUARDAR RETESTE' : it.monitoringState === 'WAIT_E3' ? '⏳ AGUARDAR NOVA CAIXA' : it.monitoringState === 'WAIT_CANDLES' ? '⏳ SEM VELAS CONFIRMADAS' : it.monitoringState === 'WAIT_SETUP' ? '⏳ A CONFIRMAR MOLDE' : it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_DATA' ? '⏳ SEM TAKER MEDIDO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
                   : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMANDO BASE</span>');
               var lensTags = (it.lenses && it.lenses.length)
                 ? it.lenses.slice(0, 4).map(function (l) {
@@ -1518,7 +1519,7 @@
                       (it.phaseEvidence.status === 'PARTIAL' ? ' · dados parciais' : '')) + '</div>' : '') +
                     (it.structureAudit?.structure?.status==='OBSERVED' ?
                       '<div style="font-size:10px;margin-top:4px;color:#a1a1aa;">Caixa fechada R' + esc(it.structureAudit.structure.rangeLevel) +
-                      ' · corredor ' + (it.structureAudit.corridor.status==='OBSERVED' ? esc(it.structureAudit.corridor.roomRR)+'R medido' : 'não medido') +
+                      ' · corredor ' + esc(root.EncryptosE123Decision.describePaperCorridor?.(it.structureAudit.corridor) || 'não medido') +
                       (it.structureAudit.emaException ? ' · base confirmada acima da EMA' : '') + '</div>' : '') +
                     '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);margin-top:5px;overflow-wrap:anywhere;"></div>' +
                     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +

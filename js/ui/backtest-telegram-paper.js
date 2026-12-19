@@ -2628,13 +2628,21 @@
     workerTriggerVerdict: ({symbol,tf,side,paperTrigger}={}) => {
       const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
       const rows=api.currentWorkerRows(radar);
+      const presentation = verdict => verdict
+        .replace(/gaveta_(E1_WAVE_START|E2_PULLBACK|E3_NEW_OPPORTUNITY)_ARMING$/, (_, bucket) => ({
+          E1_WAVE_START:'E1 em preparação: aguardar fechamento fora da caixa inicial',
+          E2_PULLBACK:'E2 em preparação: aguardar reteste defendido',
+          E3_NEW_OPPORTUNITY:'E3 em preparação: aguardar confirmação e rompimento da nova caixa'
+        })[bucket])
+        .replace(/radar_so_observacao$/, 'Radar apenas observando, sem envio para a fila');
       const matching=rows.filter(r=>r.symbol===symbol&&r.tf===tf&&r.side===side);
       const pair=matching.find(r=>root.EncryptosE123Decision?.samePaperTrigger?.(paperTrigger,r.structureAudit?.paperTrigger));
-      if(pair)return api.workerVerdict({...radar,scannedQueue:[pair]},symbol)+' · mesma vela/caixa/molde';
+      if(pair)return presentation(api.workerVerdict({...radar,scannedQueue:[pair]},symbol))+' · mesma vela/caixa/molde';
       const unpaired=matching[0]||rows.find(r=>r.symbol===symbol);
       return unpaired
-        ? api.workerVerdict({...radar,scannedQueue:[unpaired]},symbol)+' · sem par estrutural neste ciclo'
-        : api.workerVerdict(radar,symbol);
+        ? presentation(api.workerVerdict({...radar,scannedQueue:[unpaired]},symbol))+' · ' +
+          (root.EncryptosE123Decision?.describePaperTriggerPair?.(paperTrigger,unpaired.structureAudit?.paperTrigger) || 'sem par estrutural neste ciclo')
+        : presentation(api.workerVerdict(radar,symbol));
     },
     curateForensicSample: curateForensicSample,
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
