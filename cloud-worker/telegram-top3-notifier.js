@@ -26,7 +26,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.9';
+const VERSION = '5.4.10';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -220,6 +220,8 @@ const ALPHA_REGISTRY = {
 const KLINE_CACHE = new Map();
 const KLINE_1M_CACHE = new Map();
 const PERP_FLOW_REPAIR_CACHE = new Map();
+const PAPER_KLINE_CACHE = new Map();
+let paperKlineRepairBackoffUntilMs = 0;
 const PERP_FLOW_REPAIR_PER_CYCLE = 4;
 let perpFlowBackoffUntilMs = 0;
 const DECISION_DEDUPE_MAP = new Map();
@@ -1088,13 +1090,47 @@ function estimateBarBuyVol(o, h, l, c, v) {
   return v * frac;
 }
 
-async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
+const PAPER_ENTRY_SECONDS = Object.freeze({'1m':60,'5m':300,'15m':900});
+
+// Current candle supplies only the mark. All 25 structural candles must be
+// contiguous official closes, with an observation made after actual close.
+function paperKlineCoverage(rows, sym, tf, nowMs) {
+  const step = PAPER_ENTRY_SECONDS[tf];
+  if (!step || !Array.isArray(rows)) return 'UNSUPPORTED_ENTRY_TF';
+  const stepMs = step * 1000;
+  const open = Math.floor(nowMs / stepMs) * stepMs;
+  const valid = (row, expectedMs) => row?.marketSource === 'BINANCE_USDM' &&
+    row.marketSymbol === sym && row.marketTf === tf && row.time === expectedMs / 1000 &&
+    row.marketOpenTimeMs === expectedMs && row.marketCloseTimeMs === expectedMs + stepMs - 1 &&
+    Number.isSafeInteger(row.marketObservedAtMs) && row.marketObservedAtMs <= nowMs &&
+    [row.open,row.high,row.low,row.close].every(x => Number.isFinite(x) && x > 0) &&
+    row.low <= Math.min(row.open,row.close) && row.high >= Math.max(row.open,row.close);
+  const live = rows.at(-1);
+  if (!valid(live,open) || live.marketObservedAtMs < open ||
+      nowMs - live.marketObservedAtMs > (tf === '1m' ? 14000 : 38000)) return 'USD_M_MARK_NOT_CURRENT';
+  const closed = rows.slice(-26,-1);
+  if (closed.length !== 25 || !closed.every((row,i) => valid(row,open-(25-i)*stepMs) &&
+      row.marketObservedAtMs > row.marketCloseTimeMs)) return 'USD_M_CONTIGUOUS_CLOSES_MISSING';
+  return rows.length >= 40 ? null : 'USD_M_WARMUP_INCOMPLETE';
+}
+
+async function fetchPaperEntryKlines(sym, tf, limit, repairBudget) {
+  const entry = { source:null, failure:null, repair:null, repairBudget };
+  const rows = await fetchKlinesResilient(sym, tf, limit, entry);
+  const {source,failure,repair} = entry;
+  return { rows, audit:{source,failure,repair,contextMarket:rows.at(-1)?.marketSource || null} };
+}
+
+async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = null) {
   const cleanSym = String(sym || '').toUpperCase();
   const ttlMs = tf === '1m' ? 14000 : 38000;
-  const cacheMap = tf === '1m' ? KLINE_1M_CACHE : KLINE_CACHE;
+  const cacheMap = paperEntry ? PAPER_KLINE_CACHE : tf === '1m' ? KLINE_1M_CACHE : KLINE_CACHE;
   const cacheKey = `${cleanSym}:${tf}:${limit}`;
   const hit = cacheMap.get(cacheKey);
-  if (hit && (Date.now() - hit.ts) < ttlMs) return hit.rows;
+  if (hit && (Date.now() - hit.ts) < ttlMs && (!paperEntry || !paperKlineCoverage(hit.rows,cleanSym,tf,Date.now()))) {
+    if (paperEntry) Object.assign(paperEntry,hit.paperAudit);
+    return hit.rows;
+  }
 
   const parseBin = (arr, mult, perp, receivedAt) => dedupeCandlesAsc(arr.map((k) => {
     const o = parseFloat(k[1]) * mult, h = parseFloat(k[2]) * mult, l = parseFloat(k[3]) * mult, c = parseFloat(k[4]) * mult;
@@ -1104,6 +1140,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
       marketSource: perp ? 'BINANCE_USDM' : 'BINANCE_SPOT', marketSymbol:cleanSym, marketTf:tf,
+      marketOpenTimeMs: perp ? Number(k[0]) : null,
       marketCloseTimeMs: perp ? Number(k[6]) : null,
       marketObservedAtMs: perp ? receivedAt : null,
       observedBuyQuote: perp ? LiquidityWatch.observedPerpBar(k, receivedAt)?.observedBuyQuote ?? null : null,
@@ -1129,8 +1166,59 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
   const fapiUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=${cleanSym}&interval=${tf}&limit=${limit}`;
   const spotUrl = `https://data-api.binance.vision/api/v3/klines?symbol=${cleanSym}&interval=${tf}&limit=${limit}`;
 
-  let rows = await tryUrl(isPerpFirst ? fapiUrl : spotUrl, 1, minNeed);
-  if (rows.length < minNeed) rows = await tryUrl(isPerpFirst ? spotUrl : fapiUrl, 1, minNeed);
+  let rows;
+  if (paperEntry) {
+    async function official(url, timeoutMs) {
+      try {
+        const response = await fetch(url,{signal:AbortSignal.timeout(timeoutMs)});
+        if (!response.ok) {
+          if ([418,429,451].includes(response.status)) {
+            const retryAfter = Number(response.headers?.get?.('retry-after'));
+            paperKlineRepairBackoffUntilMs = Math.max(paperKlineRepairBackoffUntilMs,
+              Date.now() + Math.max(180000, Number.isFinite(retryAfter) ? retryAfter * 1000 : 0));
+          }
+          return {rows:[], failure:'USD_M_HTTP_'+response.status};
+        }
+        const data = await response.json();
+        const unique = Array.isArray(data) && data.every(row=>Array.isArray(row) && Number.isSafeInteger(Number(row[0]))) &&
+          new Set(data.map(row=>Number(row[0]))).size === data.length;
+        return unique ? {rows:parseBin(data,1,true,Date.now()), failure:null}
+          : {rows:[], failure:'USD_M_INVALID_PAYLOAD'};
+      } catch (_) { return {rows:[], failure:'USD_M_FETCH_UNAVAILABLE'}; }
+    }
+    const primary = await official(fapiUrl,6000);
+    rows = primary.rows;
+    paperEntry.failure = primary.failure || paperKlineCoverage(rows,cleanSym,tf,Date.now());
+    if (!paperEntry.failure) paperEntry.source = 'DIRECT_USD_M';
+    // One bounded repair only when the same contract already supplied a current
+    // mark but the recent official closed history was incomplete. The separate
+    // query ends at the last close; never include Spot or an invented live bar.
+    const canRepair = ['USD_M_CONTIGUOUS_CLOSES_MISSING','USD_M_WARMUP_INCOMPLETE'].includes(paperEntry.failure);
+    const repairBudget = paperEntry.repairBudget;
+    if (canRepair && repairBudget?.remaining > 0 && Date.now() >= paperKlineRepairBackoffUntilMs) {
+      repairBudget.remaining--;
+      const live = rows.at(-1);
+      const rebuilt = await official(fapiUrl+'&endTime='+(live.marketOpenTimeMs-1),3000);
+      const closed = rebuilt.rows.filter(row=>row.marketOpenTimeMs < live.marketOpenTimeMs);
+      const candidate = [...closed,live];
+      paperEntry.repair = rebuilt.failure || paperKlineCoverage(candidate,cleanSym,tf,Date.now());
+      if (!paperEntry.repair) {
+        rows = candidate;
+        paperEntry.source = 'RECOVERED_USD_M_CLOSED_WINDOW';
+        paperEntry.failure = null;
+        paperEntry.repair = 'RECOVERED';
+      }
+    } else if (canRepair) {
+      paperEntry.repair = Date.now() < paperKlineRepairBackoffUntilMs ? 'USD_M_REPAIR_BACKOFF' : 'USD_M_REPAIR_BUDGET';
+    }
+    if (!paperEntry.source && rows.length < 40) {
+      const contextual = await tryUrl(spotUrl,1,minNeed);
+      if (contextual.length > rows.length) rows = contextual;
+    }
+  } else {
+    rows = await tryUrl(isPerpFirst ? fapiUrl : spotUrl, 1, minNeed);
+    if (rows.length < minNeed) rows = await tryUrl(isPerpFirst ? spotUrl : fapiUrl, 1, minNeed);
+  }
 
   if (rows.length < minNeed && BYBIT_INTERVAL_MAP[tf]) {
     try {
@@ -1205,8 +1293,9 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
     } catch (_) {}
   }
 
-  if (rows.length >= minNeed) {
-    cacheMap.set(cacheKey, { ts: Date.now(), rows });
+  if (rows.length >= minNeed && (!paperEntry || paperEntry.source)) {
+    cacheMap.set(cacheKey, { ts: Date.now(), rows,
+      paperAudit:paperEntry ? {source:paperEntry.source,failure:paperEntry.failure,repair:paperEntry.repair} : null });
     if (cacheMap.size > 140) cacheMap.delete(cacheMap.keys().next().value);
   }
   return rows;
@@ -1875,7 +1964,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const tf = layers.entryTf;
   const learnedProfile = layers.profileCompatible ? profileCandidate : null;
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
-  const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
+  const paperKlines = await fetchPaperEntryKlines(sym,tf,cfg.engineCandlesLimit,extras.paperKlineBudget);
+  const candlesTf = paperKlines.rows;
   const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
   const macroRows = await Promise.all(macroTfList.map((macroTf) => fetchKlinesResilient(sym, macroTf, Math.min(160, Math.max(60, cfg.engineCandlesLimit)))));
   const macroByTf = Object.fromEntries(macroTfList.map((macroTf, index) => [macroTf, macroRows[index]]));
@@ -1888,7 +1978,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   };
   const curPrice = candlesTf?.at(-1)?.close || numScalar(coinObj?.price, 0);
   if (!candlesTf || candlesTf.length < 40 || curPrice <= 0) {
-    return { signal: null, veto: 'sem_candles_suficientes', radarEntry: null, auditTf: tf };
+    return { signal: null, veto: 'sem_candles_suficientes', radarEntry: null, auditTf: tf, paperKlineAudit:paperKlines.audit };
   }
 
   const barInfo = calcClosedBarAnalytics(candlesTf);
@@ -2066,9 +2156,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const closedEngineConfirmed = Boolean(closedLive?.directTrigger && closedLive?.livePlan?.side === side);
 
   // Roteador das 3 Estratégias (E1: Início da Arrancada | E2: Pullback | E3: 2ª Pernada)
-  const paperClockSec=Math.floor(Date.now()/1000);
+  const paperClockMs=Date.now(), paperClockSec=Math.floor(paperClockMs/1000);
+  const tapeFailure=paperKlines.audit.failure || paperKlineCoverage(candlesTf,sym,tf,paperClockMs);
   const paperEvidence=SharedE123Decision.buildPaperTriggerEvidence({
-    candles:candlesTf,symbol:sym,tf,side,asOfSec:paperClockSec,triggerOpenSec:barInfo.closedBar?.time
+    candles:tapeFailure ? [] : candlesTf,symbol:sym,tf,side,asOfSec:paperClockSec,triggerOpenSec:barInfo.closedBar?.time
   });
   const route = classifyAndRouteStrategy({
     side, requirePaperTrigger:true, paperEvidence, paperClockSec,
@@ -2279,6 +2370,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const decisionAt=Date.now(), structureAsOfSec=Math.floor(decisionAt/1000);
   const structureAudit = {
     paperTrigger:route.paperTrigger,
+    paperKlines:{...paperKlines.audit,failure:tapeFailure},
     structure: SharedE123Decision.observePaperStructure({candles:candlesTf,tf,side,asOfSec:structureAsOfSec,atr:barInfo.atr14,entry:curPrice}),
     corridor: SharedE123Decision.observePaperCorridor({liq:liqSnap,side,entry:curPrice,stop:riskPlan?.feasible===true?Number(riskPlan.stop):null,nowMs:decisionAt,costPct:ROUNDTRIP_COST_PCT}),
     rrToTarget: riskPlan?.feasible===true ? riskPlan.netRR??null : null,
@@ -3973,6 +4065,7 @@ async function runCloudAlertCycle() {
   let signalsSent = 0;
   let telegramEntryConfirmed = 0;
   const perpFlowBudget = { remaining: PERP_FLOW_REPAIR_PER_CYCLE };
+  const paperKlineBudget = { remaining: 4 };
 
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
     const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
@@ -4003,7 +4096,7 @@ async function runCloudAlertCycle() {
       forcedBucket: shortlistPack.forcedBucketBySym[sym] || null,
       lastTradeBySym: tgState.lastTradeBySym,
       cooldownBySym: tgState.cooldownBySym,
-      perpFlowBudget,
+      perpFlowBudget,paperKlineBudget,
       sources
     });
 
@@ -4044,6 +4137,7 @@ async function runCloudAlertCycle() {
       delete scanCoverage.bySymbol[sym];
     } else if (!scannedQueue.some(row => row.symbol === sym)) {
       noteCoverage(sym, 'SKIPPED', res.veto || 'sem_parecer_no_ciclo', discoverySide, res.auditTf);
+      if (res.paperKlineAudit && scanCoverage.bySymbol[sym]) scanCoverage.bySymbol[sym].paperKlines = res.paperKlineAudit;
     }
     const decisionSample = recordSignalCandidate(tgState, {
       signalId,
@@ -4549,5 +4643,5 @@ module.exports = {
   evaluateSymbolCooldownGate,
   resolveCloudSizingSnapshot,
   mergeOpportunities, ensureMlModel, trainMlFromClosedTrade, paperLimit,
-  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates, enforceNativePaperUniverse, observePerpFlow, requestPerpFlowRepair
+  predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates, enforceNativePaperUniverse, observePerpFlow, requestPerpFlowRepair, fetchPaperEntryKlines
 };
