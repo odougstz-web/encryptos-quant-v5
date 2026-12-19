@@ -244,7 +244,10 @@ test('dry run uses original LONG strategy with Firebase and Telegram mocked', as
   assert.equal(row.side,'LONG');
   assert.equal(row.mlProb,null);
   assert.ok(row.discoverySources.includes('SUPER_PANEL'));
-  assert.ok(row.discoverySources.includes('CLOUD'));
+  assert.deepEqual(row.discoverySources,['SUPER_PANEL']);
+  assert.equal(radar.paperEntryAuthority.cloudAnalysis,false);
+  assert.equal(radar.paperEntryAuthority.short,'DISABLED_NO_LEGACY_AUTHORITY');
+  assert.ok(radar.scannedQueue.every(row=>row.side==='LONG'));
   assert.equal(row.plan.entry,row.structureAudit.legacyOriginal.plan.entry);
 });
 

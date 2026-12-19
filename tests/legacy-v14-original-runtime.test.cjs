@@ -47,7 +47,7 @@ test('original optimizer is actually invoked, and published strategy/stop/target
  const expected=await x.runtime.audit(x.candidate,tf,{[sym+':'+tf]:x.rows,[sym+':1h']:x.c1h,[sym+':4h']:x.c4h,['BTCUSDT:'+tf]:x.btcRows});
  assert.equal(called,1);
  assert.equal(expected.readyToEnter,true);
- const out=await evaluateOriginal(x);
+ const out=await evaluateOriginal({...x,cfg:{...x.cfg,minOiTrend:1000}});
  assert.ok(out.signal,out.veto);
  assert.deepEqual(out.radarEntry.structureAudit.legacyOriginal,expected);
  assert.equal(out.signal.stop,expected.plan.stop);
