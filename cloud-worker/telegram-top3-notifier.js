@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.6';
+const VERSION = '5.4.7';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1098,6 +1098,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
   const parseBin = (arr, mult, perp, receivedAt) => dedupeCandlesAsc(arr.map((k) => {
     const o = parseFloat(k[1]) * mult, h = parseFloat(k[2]) * mult, l = parseFloat(k[3]) * mult, c = parseFloat(k[4]) * mult;
     const vCoin = (parseFloat(k[5]) || 0) / mult, qv = parseFloat(k[7]) || (vCoin * c), trades = Number(k[8]) || 0;
+    const rawTaker = LiquidityWatch.observedBuy(k, perp);
     const tbCoin = (parseFloat(k[9]) || 0) / mult, tbQuote = parseFloat(k[10]) || (tbCoin * c);
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
@@ -1105,7 +1106,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
       observedBuyQuote: perp ? LiquidityWatch.observedPerpBar(k, receivedAt)?.observedBuyQuote ?? null : null,
       observedTrades: perp ? CACHED_SANDBOX?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, receivedAt) ?? null : null,
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
-      takerBuyVol: qv > 0 ? (tbQuote > 0 ? tbQuote : estimateBarBuyVol(o, h, l, c, qv)) : (tbCoin > 0 ? tbCoin * c : estimateBarBuyVol(o, h, l, c, vCoin * c))
+      takerBuyVol: rawTaker ?? (qv > 0 ? (tbQuote > 0 ? tbQuote : estimateBarBuyVol(o, h, l, c, qv)) : (tbCoin > 0 ? tbCoin * c : estimateBarBuyVol(o, h, l, c, vCoin * c)))
     };
   }));
 
@@ -1477,7 +1478,8 @@ function classifyAndRouteStrategy(input) {
   return {
     strategyKey, strategyBucketId, strategyTitle, approved, routeVeto, triggerDetail, reloadConfirmed: reloadSignal,
     distBaseAtr, boxPosFrac, macroRange, macroOk: Boolean(macroPermission),
-    isRootEntry: Boolean(approved && bucket === 'E1_WAVE_START'),
+    isRootSetup: bucket === 'E1_WAVE_START' && strategyKey === 'E1',
+    isRootEntry: SharedE123Decision.isConfirmedRoot({approved,bucket,strategy:strategyKey,rootFivePillarsApproved}),
     rootFivePillarsApproved, rootPillars,
     candleShieldVeto,
     isStretchedFromEma29: Boolean(candleShieldVeto && candleShieldVeto.startsWith('Esticada')),
@@ -1847,15 +1849,14 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     return { signal: null, veto: 'nao_e_binance_alpha', radarEntry: null };
   }
 
-  // C10: respect the Desk timeframe and the learned champion timeframe for each coin.
-  const learnedProfile = extras.learnedProfile && extras.learnedProfile.status !== 'QUARANTINE'
+  const profileCandidate = cfg.useLearnedProfiles !== false && extras.learnedProfile?.status !== 'QUARANTINE'
     ? extras.learnedProfile : null;
   const eng = loadRealEngineInVm();
-  const profileTimeframe = cfg.useLearnedProfiles !== false ? (learnedProfile?.bestTf || null) : null;
-  const layers = EngineControlConfig.resolveTimeframes(cfg.engineControl?.mtf?.entryTf || cfg.engineTf, profileTimeframe, cfg.engineControl);
-  let tf = cfg.mtfEnabled ? layers.entryTf : (cfg.engineTf || '15m');
-  // Match AutoLoop: 1m is used only when the learned profile explicitly approves 1m.
-  if (tf === '1m' && (!learnedProfile || learnedProfile.bestTf !== '1m')) tf = '5m';
+  const profileTimeframe = profileCandidate?.bestTf || null;
+  const configuredEntryTf = cfg.mtfEnabled ? (cfg.engineControl?.mtf?.entryTf || cfg.engineTf) : cfg.engineTf;
+  const layers = EngineControlConfig.resolvePaperEntryTimeframes(configuredEntryTf, profileTimeframe, cfg.engineControl, { mtfEnabled: cfg.mtfEnabled });
+  const tf = layers.entryTf;
+  const learnedProfile = layers.profileCompatible ? profileCandidate : null;
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = await fetchKlinesResilient(sym, tf, cfg.engineCandlesLimit);
   const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
@@ -2112,7 +2113,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ratio: directionalTakerRatio, minimum: cfg.minTakerRatio,
     strategy: route.strategyKey, reloadConfirmed: route.reloadConfirmed,
     wick: side === 'LONG' ? barInfo.upperWickPct : barInfo.lowerWickPct,
-    realTaker: Number.isFinite(barInfo.closedBar.takerBuyVol) && barInfo.closedBar.takerBuyVol >= 0 && barInfo.closedBar.volume > 0 && barInfo.closedBar.takerBuyVol <= barInfo.closedBar.volume,
+    requireMeasuredTaker: true,
+    realTaker: SharedE123Decision.measuredTaker(barInfo.closedBar),
     freshBreak: isFreshLtbSide,
     directionalClose: side === 'LONG' ? barInfo.closedBarBull : barInfo.closedBarBear,
     macroCause: Boolean((route.strategyKey === 'E2' ? !macroVeto : accum.hasHtfAccum) && btcSupportsSide),
@@ -2220,13 +2222,13 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   // C05 uses the five pieces of evidence. C07 cannot pick a side or supply a separate entry.
   const trapPillarsApproved = trapAudit?.pillars?.length === 5 && trapAudit.pillars.every(p => p.ok);
   const effectiveTriggerApproved = Boolean(route.approved && (
-    (route.isRootEntry && route.rootFivePillarsApproved) ||
-    (!route.isRootEntry && (trapPillarsApproved || closedEngineConfirmed || route.rootFivePillarsApproved))
+    (route.isRootSetup && route.rootFivePillarsApproved) ||
+    (!route.isRootSetup && (trapPillarsApproved || closedEngineConfirmed || route.rootFivePillarsApproved))
   ));
 
   const baseScore = Math.max(
     trapPillarsApproved ? Number(trapAudit.score || 0) : 0,
-    Number(closedLive?.scoreLong || 0),
+    Number((side === 'SHORT' ? closedLive?.scoreShort : closedLive?.scoreLong) || 0),
     route.approved ? 68 : 0
   ) || 62;
   const finalScore = clamp(
@@ -2252,6 +2254,26 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const mlSamplesReady = Boolean(extras.brain16d?.isRealTrainedModel || (mlModel[side === 'SHORT' ? 'short' : 'long']?.samples >= 5));
   const mlApproved = route.isRootEntry || !cfg.mlEnabled || !mlSamplesReady || mlProb >= cfg.mlMinProb;
 
+  const decisionAt=Date.now(), structureAsOfSec=Math.floor(decisionAt/1000);
+  const structureAudit = {
+    structure: SharedE123Decision.observePaperStructure({candles:candlesTf,tf,side,asOfSec:structureAsOfSec,atr:barInfo.atr14,entry:curPrice}),
+    corridor: SharedE123Decision.observePaperCorridor({liq:liqSnap,side,entry:curPrice,stop:riskPlan?.feasible===true?Number(riskPlan.stop):null,nowMs:decisionAt,costPct:ROUNDTRIP_COST_PCT}),
+    rrToTarget: riskPlan?.feasible===true ? riskPlan.netRR??null : null,
+    stopAnchorCandidate: trapAudit?.plan?.stop ? (trapAudit.approved?'TRAP_CONFIRMED':'TRAP_UNCONFIRMED')
+      : closedLive?.livePlan?.stop ? 'CLOSED_ENGINE' : 'STRUCTURAL_FALLBACK',
+    emaWouldVeto:isStretchedFromEma29 && !route.isRootEntry,
+    riskVeto:riskPlan?.vetoReason || null,
+    firstEffectiveVeto:null
+  };
+  const structuredEmaException = isStretchedFromEma29 && !route.isRootEntry && riskPlan?.feasible===true &&
+    SharedE123Decision.canUseStructureInsteadOfEma({
+      strategy:route.strategyKey,side,tf,structure:structureAudit.structure,corridor:structureAudit.corridor,
+      entry:curPrice,stop:Number(riskPlan.stop),rrToTarget:Number(riskPlan.netRR),minimum:Number(cfg.minCorridorRR),
+      baseDistAtr:route.distBaseAtr,routeApproved:effectiveTriggerApproved,flowApproved:deskTakerGate.approved,nowMs:decisionAt,
+      routeTriggerOpenSec:barInfo.closedBar.time
+    });
+  structureAudit.emaException = structuredEmaException;
+
   let veto = null;
   if (macroVeto) veto = macroMode === 'STRICT'
     ? 'macro_mtf_nao_alinhado_1d_4h_1h'
@@ -2262,12 +2284,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryAllowed) veto = reentryReason;
-  else if (isStretchedFromEma29 && !route.isRootEntry) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
   else if (!deskTakerGate.approved) veto = `taker_contexto(${deskTakerGate.observed ?? 'indisponivel'}; minimo=${deskTakerGate.minimum}; ${deskTakerGate.mode})`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
-  else if (!riskPlan || Number(riskPlan.netRR) < cfg.minCorridorRR) veto = `corredor_livre_inferior_${cfg.minCorridorRR}R(${riskPlan?.netRR ?? 'indisponivel'})`;
+  else if (!riskPlan || Number(riskPlan.netRR) < cfg.minCorridorRR) veto = `rr_ao_alvo_surf_inferior_${cfg.minCorridorRR}R(${riskPlan?.netRR ?? 'indisponivel'})`;
+  else if (isStretchedFromEma29 && !route.isRootEntry && !structuredEmaException) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
   else {
     const reqSc = side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong;
     if (!route.isRootEntry && finalScore < reqSc) veto = `score(${finalScore}<${reqSc})`;
@@ -2276,6 +2298,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       veto = 'radar_adaptive_a_plus_veto(' + adaptiveEffectiveScore + '<' + Number(cfg.radarAdaptiveMinScoreAPlus || 74) + ')';
     }
   }
+
+  structureAudit.firstEffectiveVeto=veto||null;
 
   const effLev = cfg.adaptiveLeverageEnabled
     ? clamp(Number(riskPlan?.leverage) || 1, 1, cfg.leverage)
@@ -2364,7 +2388,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     }) || null;
   } catch (error) { log('PHASE-SHADOW-WARN', String(error?.message || error)); }
   const radarEntry = {
-    phaseEvidence, phaseShadow,
+    phaseEvidence, phaseShadow, structureAudit,
     liquidityWatch: watch && {
       ...watch,
       oiTrend5m:oi5Raw, lsr5m:lsrAvailable ? lsrRaw : null,
@@ -2409,7 +2433,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     tpsRatio: hft.tpsRatio,
     atrPct: barInfo.atrPct,
     verdict: veto ? 'VETOED' : 'APPROVED',
-    monitoringState: SharedE123Decision.monitoringState(riskPlan?.vetoReason || veto, side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close),
+    monitoringState: SharedE123Decision.monitoringState(veto || riskPlan?.vetoReason, side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close),
     vetoReason: veto || `APROVADA ${route.strategyKey} (${effLev}x · Base ${route.distBaseAtr} ATR)`,
     strategyName: stratDisplay,
     stats: {
@@ -2463,6 +2487,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       macroVeto: Boolean(macroVeto),
       adaptiveRadar: {
         profileUsed: Boolean(learnedProfile),
+        trainedTimeframe: profileTimeframe,
+        profileCompatible: layers.profileCompatible,
         profileStatus: learnedProfile?.status || null,
         bestTf: learnedProfile?.bestTf || null,
         confidence: Number(learnedProfile?.confidence) || null,
@@ -2481,7 +2507,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         derivativePeriod: adaptiveDerivatives.period || null
       }
     },
-    plan: { entry, stop, liq1, liq2, target, stopDistPct, stopMode: requestedStopMode, approxLiqPrice: riskPlan?.approxLiqPrice || null, sizingSnapshot: cloudSizingSnapshot },
+    plan: { valid:riskPlan?.feasible===true, entry, stop:riskPlan?.feasible===true?stop:null, liq1, liq2, target, stopDistPct:riskPlan?.feasible===true?stopDistPct:null, stopMode: requestedStopMode, approxLiqPrice: riskPlan?.approxLiqPrice || null, sizingSnapshot: cloudSizingSnapshot },
     macroContext,
     agents12,
     ts: Date.now()
@@ -3937,9 +3963,9 @@ async function runCloudAlertCycle() {
       symbol: sym,
       side: discoverySide,
       timestamp: Date.now(),
-      superPanelReference: legacyPanelRow
-        ? { verdict: 'APPROVED', strategyKey: legacyPanelRow.strategyKey || legacyPanelRow.strategy?.key, side: legacyPanelRow.side || discoverySide, score: legacyPanelRow.score }
-        : { verdict: 'VETOED', reason: 'não_qualificado_no_super_panel' },
+      // This is a shortlist row, not a candle-aligned Paper decision.
+      superPanelReference: { verdict:'NOT_EVALUATED',
+        reason:legacyPanelRow?'presente_na_pre_triagem_sem_mesma_vela_caixa_e_revisao':'sem_par_local_comparavel' },
       currentCloudAudit: {
         verdict: res.signal ? 'APPROVED' : 'VETOED',
         strategyKey: candidate.strategyKey,
@@ -3988,6 +4014,7 @@ async function runCloudAlertCycle() {
       phaseObserved: candidate.phaseEvidence?.phase ?? null,
       phaseClose5mSec: candidate.phaseEvidence?.close5mSec ?? null,
       phaseShadow: candidate.phaseShadow || null,
+      structureAudit: candidate.structureAudit || null,
       trapApproved: candidate.audit?.trapApproved ?? null,
       trapType: candidate.trapType ?? null,
       trapVetoReason: candidate.audit?.trapVetoReason ?? null,
@@ -4006,7 +4033,7 @@ async function runCloudAlertCycle() {
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       if (appendDecisionToBlackBox(tgState, {
         symbol: sym, discoverySources: sources,
-        tf: cfg.engineTf,
+        tf: res.radarEntry?.tf || res.auditTf || cfg.engineTf,
         strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
         subBotId: res.radarEntry?.subBotId || null,
         stage: 'DEEP_AUDIT',

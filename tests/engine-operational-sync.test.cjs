@@ -371,7 +371,11 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   assert.equal(bot.getState().decisionLog[0].verdict, 'SKIPPED');
   assert.equal(bot.getState().decisionLog[0].strategyKey, 'E3');
 
-  const e1Root = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
+  const e1Tag = Object.assign({}, order, { strategyName: 'E1 · Começo da Onda' });
+  const e1TagOnly = await bot.openPaperPosition(e1Tag, { manual: false, source: 'sync-test' });
+  assert.equal(e1TagOnly.ok,false);
+  assert.match(e1TagOnly.reason,/Score/);
+  const e1Root = Object.assign({}, e1Tag, {strategyKey:'E1', route:{isRootEntry:true,rootFivePillarsApproved:true}});
   const opened = await bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
   assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
   assert.equal(bot.getState().decisionLog[0].verdict, 'OPENED');

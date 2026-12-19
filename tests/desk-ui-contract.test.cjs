@@ -107,10 +107,10 @@ test('shared controls are consumed by Paper Bot, Super Panel and Cloud Worker', 
   assert.match(paper, /refreshOperationalConfig/);
   assert.match(paper, /engineControlSnapshot/);
   assert.match(paper, /stopModeApplied/);
-  assert.match(panel, /controlApi\.resolveTimeframes\(tfOverride \|\| state\.tf/);
+  assert.match(panel, /controlApi\?\.resolvePaperEntryTimeframes\?\.\(/);
   assert.match(panel, /macroPrimary/);
   assert.match(panel, /riskCfg\.riskPerTradePct/);
-  assert.match(worker, /EngineControlConfig\.resolveTimeframes/);
+  assert.match(worker, /EngineControlConfig\.resolvePaperEntryTimeframes/);
   assert.match(worker, /summarizeMacroTrend/);
   assert.match(worker, /macroVeto/);
 });

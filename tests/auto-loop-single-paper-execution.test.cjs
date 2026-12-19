@@ -26,5 +26,5 @@ test('Cloud Worker preserves Radar learned profiles, quarantine and A+ qualifica
   assert.match(worker, /rawAdaptiveProfile\?\.status === 'QUARANTINE'/);
   assert.match(worker, /adaptiveRadarQualified/);
   assert.match(worker, /radar_adaptive_a_plus_veto/);
-  assert.match(worker, /profileTimeframe = cfg\.useLearnedProfiles !== false \? \(learnedProfile\?\.bestTf \|\| null\) : null/);
+  assert.match(worker, /profileTimeframe = profileCandidate\?\.bestTf \|\| null/);
 });

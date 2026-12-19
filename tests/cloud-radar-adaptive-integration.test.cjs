@@ -13,7 +13,7 @@ test('Cloud Worker consumes the same persisted adaptive profiles used by the bro
   assert.match(worker, /fbReq\('learned_profiles', 'GET'\)/);
   assert.match(worker, /getAdaptiveProfilesCached\(\)/);
   assert.match(worker, /learnedProfile/);
-  assert.match(worker, /profileTimeframe = cfg\.useLearnedProfiles !== false \? \(learnedProfile\?\.bestTf \|\| null\) : null/);
+  assert.match(worker, /profileTimeframe = profileCandidate\?\.bestTf \|\| null/);
   assert.match(worker, /forceStrategyId: \(!panelMaster && learnedProfile\) \? \(learnedProfile\.dnaSpec\?\.id \|\| learnedProfile\.rawStrategyId\)/);
   assert.match(worker, /const baseSavedDna = typeof eng\?\.loadSavedDnaSpecs === 'function' \? eng\.loadSavedDnaSpecs\(\) : \[\]/);
   assert.match(worker, /savedDnaSpecs: adaptiveDnaSpecs/);

@@ -357,10 +357,109 @@
     } catch (_) { return { long: false, short: false }; }
   }
 
+  // Counterfactual only. Never reads open candles or supplies an execution gate.
+  function observePaperStructure({ candles, tf, side, asOfSec, atr, entry } = {}) {
+    const step = {'1m':60,'5m':300,'15m':900}[tf];
+    const fail = (reason) => ({ mode:'SHADOW_ONLY', status:'INSUFFICIENT_DATA', reason, tf:tf||null, side:side||null });
+    if (!step || !Array.isArray(candles) || !['LONG','SHORT'].includes(side) ||
+        !Number.isFinite(asOfSec) || !(atr>0) || !(entry>0)) return fail('SEM_JANELA_DE_ENTRADA');
+    const end = Math.floor(asOfSec/step)*step;
+    const rows = candles.filter(c=>Number.isSafeInteger(c?.time)&&c.time+step<=asOfSec).slice(-25);
+    const valid = (b,i) => b.time===end-(25-i)*step && b.marketSource==='BINANCE_USDM' &&
+      [b.open,b.close,b.low,b.high].every(Number.isFinite) && b.low>0 &&
+      b.low<=Math.min(b.open,b.close) && b.high>=Math.max(b.open,b.close);
+    if (rows.length!==25 || !rows.every(valid)) return fail('VELAS_PERP_FECHADAS_INCOMPLETAS');
+    const sign=side==='LONG'?1:-1, high=bars=>Math.max(...bars.map(b=>b.high)), low=bars=>Math.min(...bars.map(b=>b.low));
+    const trigger=rows.at(-1), box=rows.slice(-13,-1), outside=rows.slice(0,12);
+    const boxHigh=high(box), boxLow=low(box);
+    const rangeRatio=(boxHigh-boxLow)/Math.max(1e-12, high(rows.slice(0,-1))-low(rows.slice(0,-1)));
+    const boxRange=rangeRatio<=0.28?5:rangeRatio<=0.38?4:rangeRatio<=0.5?3:2;
+    const edge=sign>0?boxHigh:boxLow, oppositeEdge=sign>0?boxLow:boxHigh;
+    const breaks=sign*(trigger.close-edge)>0 && sign*(box.at(-1).close-edge)<=0;
+    const validDirectionalClose=sign*(trigger.close-trigger.open)>0;
+    const swept=sign>0 ? (trigger.low<boxLow*0.9995&&trigger.close>boxLow)
+      : (trigger.high>boxHigh*1.0005&&trigger.close<boxHigh);
+    const withinDistance=(level,limit) => sign*(entry-level)>=0 && sign*(entry-level)<=limit*atr;
+    const previous=rows.slice(-16,-4);
+    const reloadLevel=sign>0?high(previous):low(previous);
+    const crossed=rows.slice(-4,-1).some(b=>sign*(b.close-reloadLevel)>0);
+    const touched=sign*(sign>0?trigger.low-reloadLevel:trigger.high-reloadLevel)<=0.15*atr;
+    const reload=crossed && touched && validDirectionalClose && sign*(trigger.close-reloadLevel)>0 && withinDistance(reloadLevel,1);
+    const priorImpulse=outside.some((b,i)=>i>=3&&sign*(b.close-outside[i-3].close)>=4.5*atr);
+    const protectedRetest=sign>0 ? boxLow>low(outside) : boxHigh<high(outside);
+    return {
+      mode:'SHADOW_ONLY',status:'OBSERVED', tf, side,
+      boxId:[tf,side,box[0].time,box.at(-1).time,boxLow,boxHigh].join(':'), triggerCloseSec:trigger.time+step,
+      boxHigh,boxLow,rangeLevel:boxRange,rangeRatio:Number(rangeRatio.toFixed(3)),reloadLevel,
+      sweep:swept,breakout:breaks,priorImpulse,protectedRetest,
+      E2Invalidation:sign>0?Math.min(trigger.low,reloadLevel):Math.max(trigger.high,reloadLevel),
+      E3Invalidation:sign>0?Math.min(trigger.low,edge):Math.max(trigger.high,edge),
+      E1:boxRange>=3&&validDirectionalClose&&((breaks&&withinDistance(edge,1))||(swept&&withinDistance(oppositeEdge,2.45))),
+      E2:reload,
+      E3:boxRange>=3&&priorImpulse&&protectedRetest&&validDirectionalClose&&breaks&&withinDistance(edge,1)
+    };
+  }
+
+  function observePaperCorridor({liq, side, entry, stop, nowMs, costPct=0.15} = {}) {
+    const sign=side==='LONG'?1:side==='SHORT'?-1:0;
+    const age=Number(nowMs)-Number(liq?.ts);
+    const absent = (reason)=>({status:'UNKNOWN',reason});
+    if (!sign || !(entry>0) || !(stop>0) || sign*(entry-stop)<=0) return absent('PLANO_SEM_STOP_VALIDO');
+    if (!liq?.ok || !(age>=0 && age<=75000)) return absent('BOOK_INDISPONIVEL_OU_ANTIGO');
+    if (!(Number(liq.refPrice)>0)) return absent('BOOK_SEM_REFERENCIA');
+    const walls=sign>0?liq.topAskWalls:liq.topBidWalls;
+    const ahead=(Array.isArray(walls)?walls:[]).filter(w=>w?.isFirm===true && w.isSpoofSuspect!==true &&
+      Number.isFinite(Number(w.price)) && sign*(Number(w.price)-entry)>0);
+    const next=ahead.sort((a,b)=>sign*(a.price-b.price))[0];
+    if (!next) return absent('SEM_PAREDE_FIRME_ADIANTE');
+    const wallPrice=Number(next.price), roomPct=100*sign*(wallPrice-entry)/entry;
+    const riskPct=100*Math.abs(entry-stop)/entry;
+    const sources=Array.isArray(next.exchanges)?next.exchanges: [];
+    return { status:'OBSERVED', wallPrice, bookAt:Number(liq.ts), sources,
+      sameContract:sources.length===1&&sources[0]==='BINANCE_PERP',
+      roomPct:Number(roomPct.toFixed(3)), roomRR:Number((Math.max(0,roomPct-costPct)/(riskPct+costPct)).toFixed(2)) };
+  }
+
+  // Only replaces the standalone EMA veto for an already eligible E2/E3.
+  // No proof means the original EMA guard still applies.
+  function canUseStructureInsteadOfEma({ strategy, side, tf, structure, corridor, entry, stop, rrToTarget,
+    minimum, baseDistAtr, routeApproved, flowApproved, nowMs, routeTriggerOpenSec } = {}) {
+    const sign=side==='LONG'?1:side==='SHORT'?-1:0, step={'1m':60,'5m':300,'15m':900}[tf];
+    if (!sign || !step || !(entry>0) || !(stop>0) || sign*(entry-stop)<=0 ||
+        !Number.isFinite(minimum) || minimum<=0 || routeApproved!==true || flowApproved!==true ||
+        !Number.isFinite(baseDistAtr) || baseDistAtr>3.1 || baseDistAtr<0 ||
+        !['E2','E3'].includes(strategy) || structure?.status!=='OBSERVED' ||
+        structure.side!==side || structure.tf!==tf || structure[strategy]!==true ||
+        !Number.isFinite(routeTriggerOpenSec) || routeTriggerOpenSec+step!==structure.triggerCloseSec ||
+        corridor?.status!=='OBSERVED' || corridor.sameContract!==true) return false;
+    const candleAge=nowMs/1000-structure.triggerCloseSec, bookAge=nowMs-corridor.bookAt;
+    const invalidation=structure[strategy+'Invalidation'];
+    if (!(candleAge>=0&&candleAge<step&&bookAge>=0&&bookAge<=75000) ||
+        !(Number.isFinite(invalidation)&&invalidation>0&&sign*(invalidation-stop)>=0) ||
+        !Number.isFinite(rrToTarget) || rrToTarget<minimum) return false;
+    // Recalculate with the actual entry/stop; a stale geometry must not open a route.
+    const roomPct=100*sign*(Number(corridor.wallPrice)-entry)/entry;
+    const riskPct=100*Math.abs(entry-stop)/entry;
+    const wallRR=(roomPct-0.15)/(riskPct+0.15);
+    return wallRR>=minimum;
+  }
+
+  function isConfirmedRoot({ approved, bucket, strategy, rootFivePillarsApproved } = {}) {
+    return approved === true && bucket === 'E1_WAVE_START' && strategy === 'E1' && rootFivePillarsApproved === true;
+  }
+
+  function measuredTaker(bar) {
+    return bar?.marketSource === 'BINANCE_USDM' && Number.isFinite(bar.observedBuyQuote) &&
+      Number.isFinite(bar.volume) && bar.volume > 0 && bar.observedBuyQuote >= 0 && bar.observedBuyQuote <= bar.volume;
+  }
+
   function evaluateTakerContext(input = {}) {
     const ratio = input.ratio == null ? NaN : Number(input.ratio);
     const minimum = Number(input.minimum);
     const wick = input.wick == null ? NaN : Number(input.wick);
+    if (input.requireMeasuredTaker === true && input.realTaker !== true) {
+      return { approved:false, mode:'WAIT_DATA', observed:null, minimum };
+    }
     const valid = Number.isFinite(ratio) && ratio >= 0 && Number.isFinite(minimum) && minimum > 0;
     const wickOk = Number.isFinite(wick) && wick >= 0 && wick <= 44;
     if (!valid || !wickOk) return { approved: false, mode: 'VETO', observed: valid ? ratio : null, minimum };
@@ -392,9 +491,10 @@
       return pullingBack ? 'PULLBACK_FORMING' : 'WAIT_PULLBACK';
     }
     if (/wait_reload|gatilho_compartilhado_e2/.test(text)) return 'PULLBACK_FORMING';
+    if (/wait_data/.test(text)) return 'WAIT_DATA';
     if (/taker|fluxo/.test(text)) return 'WAIT_FLOW';
     return null;
   }
 
-  return { directionalChartSignals, confirmedReload, freshClosedBreak, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
+  return { directionalChartSignals, confirmedReload, freshClosedBreak, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });

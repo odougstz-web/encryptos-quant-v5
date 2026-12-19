@@ -20,12 +20,12 @@ test('adaptive timeframe learner requires meaningful IS/OOS samples', () => {
 
 test('Cloud respects the Desk timeframe and never takes an OOS veto from a learned profile', () => {
   const source = read('cloud-worker/telegram-top3-notifier.js');
-  assert.match(source, /const profileTimeframe = cfg\.useLearnedProfiles !== false \? \(learnedProfile\?\.bestTf \|\| null\) : null/);
+  assert.match(source, /const profileTimeframe = profileCandidate\?\.bestTf \|\| null/);
   assert.doesNotMatch(source, /if \(!oosApproved\) veto/);
-  assert.match(source, /EngineControlConfig\.resolveTimeframes\(cfg\.engineControl\?\.mtf\?\.entryTf \|\| cfg\.engineTf, profileTimeframe, cfg\.engineControl\)/);
+  assert.match(source, /EngineControlConfig\.resolvePaperEntryTimeframes\(configuredEntryTf, profileTimeframe, cfg\.engineControl/);
   assert.match(source, /forceStrategyId: \(!panelMaster && learnedProfile\) \? \(learnedProfile\.dnaSpec\?\.id \|\| learnedProfile\.rawStrategyId\)/);
   assert.match(source, /getAdaptiveProfilesCached\(\)/);
-  assert.match(source, /let tf = cfg\.mtfEnabled \? layers\.entryTf/);
+  assert.match(source, /const tf = layers\.entryTf/);
   assert.match(source, /macroTfList = \[\.\.\.new Set\(\[layers\.macroPrimaryTf, layers\.macroSecondaryTf, layers\.confirmationTf\]\)\]/);
   assert.match(source, /macroVeto/);
   assert.match(source, /btcCandlesForTf/);
@@ -39,7 +39,7 @@ test('Cloud confirmation remains downstream of the shared Paper strategy engine'
   assert.match(source, /id: 'LSR'/);
   assert.match(source, /fundingRate !== null/);
   assert.match(source, /const oosApproved = resolveOosApproval\(/);
-  assert.match(source, /route\.isRootEntry && route\.rootFivePillarsApproved/);
+  assert.match(source, /route\.isRootSetup && route\.rootFivePillarsApproved/);
   assert.match(source, /macroVeto/);
   const shared = read('js/strategy/shared-e123-decision.js');
   assert.match(shared, /oi >= 0\.35/);
