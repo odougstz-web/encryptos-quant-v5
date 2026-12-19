@@ -533,6 +533,16 @@
       ? match.decisions.find(d => d?.engine === 'CANONICAL_EXECUTION_GATE') : null;
   }
 
+  function usdMRefusalLabel(radar, now) {
+    const ws = radar?.paperUsdmStream;
+    const age = now - ws?.lastEventAt;
+    if (ws?.state === 'RECEIVING' && ws.observedWindows > 0 &&
+        Number.isFinite(age) && age >= 0 && age <= 45000) {
+      return 'Aguardando velas contínuas · WebSocket recebendo; REST HTTP 451; setup não avaliado';
+    }
+    return 'Dados indisponíveis · Binance USD-M recusou acesso (HTTP 451); setup não avaliado';
+  }
+
   // Only show the worker's current scan. A qualified signal is not a filled position.
   function workerVerdict(radar, symbol, now = Date.now()) {
     const hasCoverage = radar?.scanCoverage?.schemaVersion === 1;
@@ -545,8 +555,8 @@
       const prefix = ['Cloud', trace.tf, trace.side].filter(Boolean).join(' · ');
       const detail = coverageReason(trace.reason);
       if (trace.status === 'NOT_QUEUED') return prefix + ' · ' + notQueuedLabel(trace.reason) + ' · ' + detail;
-      if (trace.status === 'DATA_UNAVAILABLE') return prefix + ' · Dados indisponíveis · ' +
-        (trace.reason === 'USD_M_HTTP_451' ? 'Binance USD-M recusou acesso (HTTP 451); setup não avaliado' : detail);
+      if (trace.status === 'DATA_UNAVAILABLE') return prefix + ' · ' +
+        (trace.reason === 'USD_M_HTTP_451' ? usdMRefusalLabel(radar,now) : 'Dados indisponíveis · ' + detail);
       if (trace.status === 'SKIPPED') return prefix + ' · Análise não concluída · ' + detail;
       if (trace.status === 'QUEUED_NO_REPORT') return prefix + ' · Na fila · ' + detail;
       return prefix + ' · Sem estado confirmado · ' + detail;
@@ -557,7 +567,7 @@
     // trading verdict when the required market explicitly refused access.
     if (row.verdict === 'VETOED' && [row.structureAudit?.paperKlines?.failure,
       row.structureAudit?.paperKlines?.repair].includes('USD_M_HTTP_451')) {
-      return prefix + ' · Dados indisponíveis · Binance USD-M recusou acesso (HTTP 451); setup não avaliado';
+      return prefix + ' · ' + usdMRefusalLabel(radar,now);
     }
     if (row.verdict==='DATA_UNAVAILABLE') return prefix+' · Dados indisponíveis · '+reason;
     const median = /^trades_abaixo_mediana20\(([0-9.]+)x\)/.exec(reason);

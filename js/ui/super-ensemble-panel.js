@@ -1191,6 +1191,7 @@
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: flowEvidence.ratio,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
       structureAudit, paperTrigger, paperBucket, eassetsRangeLevels: rangeLevels,
+      nativeSnapshotAt: nativeInputs?.asOfMs ?? null,
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason, monitoringState: monitoringState, flowGate: flowGate, flowEvidence: flowEvidence,
       structuralStopVeto: Boolean(adaptivePlanVeto && /stop_estrutural_esticado/.test(adaptivePlanVeto)),
       adaptiveRiskPlan: adaptivePlanValid ? adaptiveRiskPlan : null,
@@ -1222,7 +1223,13 @@
     var entryTf=root.EncryptosEngineControl?.resolvePaperEntryTimeframes?.(currentControl?.mtf?.entryTf||state.tf,null,currentControl)?.entryTf||'5m';
     var candleClock=Math.floor(Date.now()/((entryTf==='15m'?900:entryTf==='1m'?60:300)*1000));
     var keyNow = entryTf + ':' + candleClock + '|' + state.activeBucketFilter + '|' + (state.onlyBinanceAlpha ? 'ALPHA' : 'ALL') + '|' + top5Seed.map(function (x) { return x.symbol + ':' + x.bucket + ':' + x.bucketState; }).join(',');
-    if (!force && keyNow === state.lastAuditKey && (Date.now() - state.lastAuditTs) < 18000 && state.top5Audited.length) {
+    // Do not retain an eAssets wait result once a newer native snapshot
+    // becomes available. The new audit still runs all time and identity guards.
+    var freshSnapshotBySymbol = new Map(top5Seed.map(x => [x.symbol, x.rawCoin?.__paperInputs?.asOfMs]));
+    var snapshotCanRetry = state.top5Audited.some(it => it.monitoringState === 'WAIT_EASSETS' &&
+      Number.isSafeInteger(freshSnapshotBySymbol.get(it.symbol)) &&
+      freshSnapshotBySymbol.get(it.symbol) > (it.nativeSnapshotAt ?? 0));
+    if (!force && !snapshotCanRetry && keyNow === state.lastAuditKey && (Date.now() - state.lastAuditTs) < 18000 && state.top5Audited.length) {
       const picked = new Map(top5Seed.map(item => [item.symbol, item.rawCoin?.__eassetsRangeLevels ?? {}]));
       state.top5Audited.forEach(item => { if (picked.has(item.symbol)) item.eassetsRangeLevels = picked.get(item.symbol); });
       renderSuperPanelDom(); return state.top5Audited;
@@ -1507,6 +1514,8 @@
               var p = it.plan || {}, engM = it.chosenEngine || ENGINE_CATALOG.E1_BOX_IGNITION;
               var stBadge = it.readyToEnter
                 ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO LOCAL</span>'
+                : it.monitoringState === 'WAIT_EASSETS'
+                  ? '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">⏳ AGUARDANDO EASSETS</span>'
                 : (it.shieldVeto
                   ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_E1' ? '⏳ AGUARDAR FECHAMENTO' : it.monitoringState === 'WAIT_E2' ? '⏳ AGUARDAR RETESTE' : it.monitoringState === 'WAIT_E3' ? '⏳ AGUARDAR NOVA CAIXA' : it.monitoringState === 'WAIT_CANDLES' ? '⏳ SEM VELAS CONFIRMADAS' : it.monitoringState === 'WAIT_SETUP' ? '⏳ A CONFIRMAR MOLDE' : it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_DATA' ? '⏳ SEM TAKER MEDIDO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
                   : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMANDO BASE</span>');

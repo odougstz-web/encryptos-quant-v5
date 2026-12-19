@@ -885,6 +885,12 @@
       E2: ['WAIT_E2','Aguardar reteste defendido da borda rompida'],
       E3: ['WAIT_E3','Aguardar retomada no nível defendido ou rompimento de nova caixa']
     };
+    if (reason === 'SNAPSHOT_EASSETS_FORA_DA_VELA') {
+      return {state:'WAIT_EASSETS',label:'Aguardando dados eAssets atualizados após o fechamento desta vela'};
+    }
+    if (typeof reason === 'string' && reason.startsWith('EASSETS_AUSENTE_')) {
+      return {state:'WAIT_EASSETS',label:'O lote eAssets ainda não trouxe todos os dados do setup'};
+    }
     if (reason === 'E1_SEM_SAIDA_FECHADA_E2_SEM_RETESTE_E3_SEM_NOVA_CAIXA') {
       const [state,label] = Object.hasOwn(waiting,setup) ? waiting[setup] : ['WAIT_SETUP','Aguardar confirmação do molde'];
       return {state,label};
