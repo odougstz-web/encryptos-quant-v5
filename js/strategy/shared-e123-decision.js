@@ -91,6 +91,7 @@
 
   function describeUsdMTrigger(trigger) {
     if (trigger?.status === 'PASS') {
+      if (trigger.triggerKind === 'SECOND_LEG_RECLAIM') return 'Gatilho USD-M · segunda pernada com nível defendido';
       const label = {E1:'rompimento fechado',E2:'reteste defendido',E3:'segunda caixa rompida'};
       const setup = trigger.setup || trigger.provenSetup;
       return 'Gatilho USD-M · ' + (Object.prototype.hasOwnProperty.call(label, setup) ? label[setup] : 'confirmado');
@@ -329,7 +330,8 @@
     const candidate = input.candidate || {};
     const accum = input.accum || {};
     const scoresIn = input.scores || {};
-    const triadPowerConfirmed = Boolean(
+    const triadPowerConfirmed = input.requirePaperTrigger && input.nativeInputs ?
+      bucketState==='TRIGGERED' && paperTrident(input.nativeInputs,input.paperTrigger?.tf,side) : Boolean(
       bucketState === 'TRIGGERED' && oiEff >= 0.35 && derivedEb > 0 &&
       (hftJump >= 1.22 || maxTl >= 1 || trMin1 >= 750)
     );
@@ -376,9 +378,10 @@
         }
         // The structural receipt replaces only the legacy trigger evidence.
         // Context and every downstream execution/risk gate still apply.
+        // A10 owns the measured taker decision. Never demand another print
+        // at 1.04 before that context has even been evaluated.
         candidate.triggered=!shielded&&triadPowerConfirmed&&
-          (candidate.bucket==='E1'?(bucket==='E1_WAVE_START'||hasSolidCause)&&closedTaker>=1.04:
-            candidate.bucket==='E3'?accum.hasHtfAccum===true:true);
+          (candidate.bucket!=='E3'||accum.hasHtfAccum===true);
       }
     }
     const preferred = String(input.preferredEngineKey || '');
@@ -418,8 +421,10 @@
 
   function priceKey(value) { return Number(value).toPrecision(12); }
   function entryIdentity(p) {
-    return [p.source,p.symbol,p.side,p.tf,p.setup,p.anchorStartSec,p.anchorEndSec,
+    const identity = [p.source,p.symbol,p.side,p.tf,p.setup,p.anchorStartSec,p.anchorEndSec,
       priceKey(p.boxLow),priceKey(p.boxHigh),p.legStartSec||0,p.legEndSec||0].join(':');
+    return p.version === 2 ? [identity,p.triggerKind,p.breakoutCloseSec,p.defenseSec || 0,
+      priceKey(p.referenceAtr),p.rangeLevel ?? 'NA'].join(':') : identity;
   }
 
   // The same fixed history, direction and candle clock produce the same
@@ -428,8 +433,8 @@
     const step=PAPER_STEPS[tf], sym=String(symbol||'').toUpperCase();
     const meta={version:1,symbol:sym,tf:tf||null,side:side||null,source:PAPER_MARKET};
     const wait=(status,reason)=>({...meta,status,reason,provenSetup:null});
-    if(!step || !/^[A-Z0-9]{2,24}USDT$/.test(sym) || !['LONG','SHORT'].includes(side) ||
-       !Number.isFinite(asOfSec) || !Array.isArray(candles)) return wait('INSUFFICIENT_DATA','SEM_JANELA_DE_ENTRADA');
+    if(!step || !/^[A-Z0-9]{1,24}USDT$/.test(sym) || !['LONG','SHORT'].includes(side) ||
+       !Number.isFinite(asOfSec) || (!Array.isArray(candles)||!candles.length)) return wait('INSUFFICIENT_DATA','SEM_JANELA_DE_ENTRADA');
     const end=Math.floor(asOfSec/step)*step;
     if(!Number.isSafeInteger(triggerOpenSec)||triggerOpenSec!==end-step) {
       return wait('INSUFFICIENT_DATA','VELA_DO_GATILHO_FORA_DO_CICLO');
@@ -476,21 +481,76 @@
     const E2=protectedAfterBreak&&touched&&directional&&trigger.c>reload&&extensionsOk(reload);
     const E3=breaks&&boxCompressed&&Boolean(impulse)&&extensionsOk(boxHigh);
     const E1=breaks&&span>0&&span<=3.1*atr&&(boxCompressed||span<=2*atr)&&!retainedImpulse&&extensionsOk(boxHigh);
-    const setup=E3?'E3':E2?'E2':E1?'E1':null;
+    // Keep an existing receipt stable. For a pending setup use the last
+    // takeover of a fully known ceiling. No high/low from the live bar.
+    let setup=E3?'E3':E2?'E2':E1?'E1':null;
+    let kind, defended, leg;
+    if (!setup && directional) {
+      // Same 12-bar level as the original breakout. A retest can settle
+      // on one bar and reclaim on the next, still below the impulse high.
+      for (let i=23; i>=16; i--) {
+        const prior=axis.slice(i-12,i), level=hi(prior), b=axis[i];
+        if (b.c<=level || b.c<=b.o) continue;
+        const held=axis.slice(i+1,24);
+        const test=trigger.lo<=level+tolerance ? trigger : held.at(-1);
+        if (test && test.lo<=level+tolerance && test.lo>=level-tolerance &&
+            test.lo<b.c && held.every(v=>v.c>=level && v.lo>=level-tolerance) &&
+            trigger.lo>=level-tolerance && trigger.c>level && extensionsOk(level) &&
+            (test===trigger || trigger.c>test.hi)) {
+          setup='E2'; kind='DEFENDED_RETEST';
+          defended={prior,level,test,breakout:b};
+        }
+        break;
+      }
+
+      // A first directional leg must take a pre-existing swing and leave
+      // a higher floor. A long wick, a rising price or a Range reset alone
+      // cannot prove it. The trigger takes the reaction high, not the peak.
+      if (!setup && trigger.c>axis[23].hi) {
+        for (let i=20; i>=12; i--) {
+          const prior=axis.slice(i-12,i), level=hi(prior), b=axis[i];
+          if (b.c<=level || b.c<=b.o) continue;
+          const origin=prior.slice(-4).reduce((a,v)=>v.lo<a.lo?v:a);
+          const rest=axis.slice(i+1,24);
+          const peak=hi([b,...rest.slice(0,-1)]);
+          const support=lo(rest);
+          const test=rest.findLast(v=>v.lo===support);
+          const defendedLevel=support<=level+tolerance && support>=level-tolerance;
+          const tight=hi(rest)-support<=2*atr && hi(rest)-support<=0.5*(peak-origin.lo);
+          if (b.c-origin.lo>=atr && peak-level>=atr && support>=level-tolerance &&
+              rest.every(v=>v.c>=level) && rest.at(-1).c<peak && rest.some(v=>v.c<v.o) &&
+              (defendedLevel || tight) && trigger.lo>=support-tolerance &&
+              trigger.c>level && trigger.c-support<=atr && trigger.c<=peak+atr) {
+            setup='E3'; kind='SECOND_LEG_RECLAIM';
+            defended={prior,level:support,test,breakout:b};
+            leg={start:origin.time,end:b.time+step};
+          }
+          break;
+        }
+      }
+
+      // A measured expansion out of the same bounded base also counts when
+      // the preceding 12 bars are too similar for a compression ratio.
+      if (!setup && breaks && !retainedImpulse && span>0 && span<=3.1*atr &&
+          trigger.c-trigger.o>=atr && trigger.o<=boxHigh && extensionsOk(boxHigh)) {
+        setup='E1'; kind='BASE_EXPANSION';
+      }
+    }
     if(!setup) {
       const result=wait('WAIT','E1_SEM_SAIDA_FECHADA_E2_SEM_RETESTE_E3_SEM_NOVA_CAIXA');
       return {...result,triggerOpenSec:trigger.time,triggerCloseSec:end,rangeLevel};
     }
 
-    const anchor=setup==='E2'?oldBox:box;
-    const edge=setup==='E2'?reload:boxHigh;
+    const anchor=defended?.prior ?? (setup==='E2'?oldBox:box);
+    const edge=defended?.level ?? (setup==='E2'?reload:boxHigh);
     const contract={...meta,status:'PASS',setup,provenSetup:setup,
+      ...(kind ? {version:2,defenseSec:defended?.test.time ?? null} : {}),
       anchorStartSec:anchor[0].time,anchorEndSec:anchor.at(-1).time+step,
-      legStartSec:setup==='E3'?impulse[0].time:null,legEndSec:setup==='E3'?impulse[3].time+step:null,
-      breakoutCloseSec:setup==='E2'?between[breakoutIdx].time+step:end,
+      legStartSec:leg?.start ?? (setup==='E3'?impulse[0].time:null),legEndSec:leg?.end ?? (setup==='E3'?impulse[3].time+step:null),
+      breakoutCloseSec:defended?defended.breakout.time+step:setup==='E2'?between[breakoutIdx].time+step:end,
       triggerOpenSec:trigger.time,triggerCloseSec:end,entryAnchor:sign*edge,
-      invalidation:sign*Math.min(trigger.lo,edge),referenceAtr:atr,
-      triggerKind:setup==='E2'?'DEFENDED_RETEST':setup==='E3'?'SECOND_BOX_BREAK':'ROOT_BOX_BREAK',
+      invalidation:sign*Math.min(trigger.lo,edge,defended?.test.lo ?? edge),referenceAtr:atr,
+      triggerKind:kind || (setup==='E2'?'DEFENDED_RETEST':setup==='E3'?'SECOND_BOX_BREAK':'ROOT_BOX_BREAK'),
       boxLow:sign>0?lo(anchor):-hi(anchor),boxHigh:sign>0?hi(anchor):-lo(anchor),
       rangeLevel:setup==='E2'?null:rangeLevel};
     contract.boxId=entryIdentity(contract);
@@ -519,17 +579,27 @@
   function validatePaperTrigger(proof,{symbol,side,tf,setup,entry,stop,asOfSec}={}) {
     const reject=reason=>({ok:false,reason});
     const step=PAPER_STEPS[tf], sign=side==='LONG'?1:side==='SHORT'?-1:0;
-    if(!step||!sign||!proof||proof.status!=='PASS'||proof.version!==1)return reject('GATILHO_ESTRUTURAL_NAO_CONFIRMADO');
+    if(!step||!sign||!proof||proof.status!=='PASS'||![1,2].includes(proof.version))return reject('GATILHO_ESTRUTURAL_NAO_CONFIRMADO');
+    const reclaim=setup==='E3' && proof.version===2 && proof.triggerKind==='SECOND_LEG_RECLAIM';
+    const boundary=sign>0?proof.boxHigh:proof.boxLow;
     if(proof.source!==PAPER_MARKET||symbol!==proof.symbol||side!==proof.side||tf!==proof.tf||
        setup!==proof.setup||setup!==proof.provenSetup||!['E1','E2','E3'].includes(setup)||
        ![proof.anchorStartSec,proof.anchorEndSec,proof.triggerOpenSec,proof.triggerCloseSec].every(Number.isSafeInteger)||
        ![proof.boxLow,proof.boxHigh,proof.entryAnchor,proof.invalidation,proof.referenceAtr].every(x=>Number.isFinite(x)&&x>0)||
        proof.boxHigh<=proof.boxLow||proof.anchorEndSec-proof.anchorStartSec!==12*step||proof.anchorEndSec>proof.triggerOpenSec||
-       proof.entryAnchor!==(sign>0?proof.boxHigh:proof.boxLow)||sign*(proof.entryAnchor-proof.invalidation)<0||
-       (setup==='E1'&&(proof.triggerKind!=='ROOT_BOX_BREAK'||proof.breakoutCloseSec!==proof.triggerCloseSec))||
+       (!reclaim && proof.entryAnchor!==boundary)||sign*(proof.entryAnchor-proof.invalidation)<0||
+       (setup==='E1'&&(proof.triggerKind!==(proof.version===2?'BASE_EXPANSION':'ROOT_BOX_BREAK')||proof.breakoutCloseSec!==proof.triggerCloseSec))||
        (setup==='E2'&&(proof.triggerKind!=='DEFENDED_RETEST'||!Number.isSafeInteger(proof.breakoutCloseSec)||
          proof.breakoutCloseSec<=proof.anchorEndSec||proof.breakoutCloseSec>proof.triggerOpenSec))||
-       (setup==='E3'&&(proof.triggerKind!=='SECOND_BOX_BREAK'||!Number.isSafeInteger(proof.legStartSec)||
+       (proof.version===2 && setup!=='E1' && (
+         !Number.isSafeInteger(proof.defenseSec)||proof.defenseSec%step!==0||
+         proof.breakoutCloseSec!==proof.anchorEndSec+step||proof.defenseSec<proof.breakoutCloseSec||
+         proof.defenseSec>proof.triggerOpenSec||proof.triggerOpenSec-proof.anchorEndSec>12*step))||
+       (reclaim && (!Number.isSafeInteger(proof.legStartSec)||proof.legStartSec%step!==0||proof.legStartSec<proof.anchorEndSec-4*step||
+         proof.legStartSec>=proof.anchorEndSec||proof.legEndSec!==proof.breakoutCloseSec||
+         proof.defenseSec>=proof.triggerOpenSec||proof.triggerOpenSec-proof.legEndSec<3*step||
+         sign*(proof.entryAnchor-boundary)<-0.15*proof.referenceAtr))||
+       (setup==='E3'&&!reclaim&&(proof.version!==1||proof.triggerKind!=='SECOND_BOX_BREAK'||!Number.isSafeInteger(proof.legStartSec)||
          !Number.isSafeInteger(proof.legEndSec)||proof.legEndSec-proof.legStartSec!==4*step||
          proof.legEndSec>proof.anchorStartSec||![3,4,5].includes(proof.rangeLevel)||proof.breakoutCloseSec!==proof.triggerCloseSec))||
        proof.triggerCloseSec!==proof.triggerOpenSec+step||proof.boxId!==entryIdentity(proof)||
@@ -645,6 +715,132 @@
     return approved === true && bucket === 'E1_WAVE_START' && strategy === 'E1' && rootFivePillarsApproved === true;
   }
 
+  // Only the selected candidate consumes this snapshot. Read native fields
+  // before display/shortlist aliases fill blanks or borrow another period.
+  function readPaperInputs(row, asOfMs) {
+    const read = key => {
+      const value=row?.[key];
+      if (typeof value!=='number' && (typeof value!=='string'||!value.trim())) return null;
+      return Number.isFinite(Number(value)) ? Number(value) : null;
+    };
+    const ranges=readEassetsRangeLevels(row);
+    const frames={};
+    for (const tf of Object.keys(PAPER_STEPS)) {
+      frames[tf]={ema:read('ema_trend:'+tf),btc:read('exp_btc:'+tf),range:ranges[tf]??null};
+    }
+    return {
+      asOfMs:Number.isSafeInteger(asOfMs) ? asOfMs : null, frames,
+      // The published feed has OI Trend 5m and 4h. The trident uses 5m
+      // explicitly for both entry clocks. Never synthesize it from 4h.
+      oiTf:'5m', oi:read('oi_trend:5m'), tradesTf:'1m', trades:read('trades_minute:1m'),
+      hft:extractHftMetrics(row||{})
+    };
+  }
+
+  // Preserve the last actual observation before the close. A single low
+  // Range value cannot be interpreted as a release. No cross-frame carry.
+  const rangeHistory=new Map();
+  function observePaperRange(symbol,side,tf,inputs,nowMs) {
+    const width=PAPER_STEPS[tf]*1000, ts=inputs?.asOfMs;
+    const range=inputs?.frames?.[tf]?.range;
+    if (!width || !Number.isSafeInteger(ts) || !Number.isSafeInteger(range) ||
+        ts>nowMs || nowMs-ts>120000) return null;
+    const key=[symbol,side,tf].join(':'), start=Math.floor(ts/width)*width;
+    const last=rangeHistory.get(key);
+    if (last && ts<last.ts) return null;
+    const prior=last?.start===start ? last.prior : last?.start===start-width ? last.range : null;
+    rangeHistory.set(key,{ts,start,range,prior});
+    if (rangeHistory.size>512) rangeHistory.delete(rangeHistory.keys().next().value);
+    return prior;
+  }
+
+  function paperTrident(inputs, tf, side) {
+    const sign=side==='SHORT'?-1:1;
+    const frame=inputs?.frames?.[tf];
+    return Number.isFinite(inputs?.oi) && sign*inputs.oi>=0.35 &&
+      Number.isFinite(frame?.btc) && sign*frame.btc>0 && Number.isFinite(inputs.trades) &&
+      (inputs.trades>=750 || inputs.hft?.tpsRatio>=1.22 || inputs.hft?.maxTl>=1);
+  }
+
+  // One measured flow receipt for the panel, worker and final bridge.
+  function paperFlowEvidence({proof,bar,inputs,strategy,reloadConfirmed,minimum,
+    minOiTrend,macroCause,entry,side,tf}={}) {
+    const sign=side==='SHORT'?-1:1;
+    const realTaker=measuredTaker(bar) && bar.time===proof?.triggerOpenSec &&
+      bar.marketTf===tf && bar.marketSymbol===proof.symbol && proof.side===side;
+    const buy=bar?.observedBuyQuote, sell=realTaker ? bar.volume-buy : null;
+    const ratio=realTaker ? Number(((sign>0?buy:sell)/Math.max(1e-9,sign>0?sell:buy)).toFixed(2)) : null;
+    const span=bar?.high-bar?.low;
+    const wick=span>0 ? Number((100*(sign>0?bar.high-Math.max(bar.open,bar.close):
+      Math.min(bar.open,bar.close)-bar.low)/span).toFixed(1)) : null;
+    const frame=inputs?.frames?.[tf];
+    const trendAligned=Number.isFinite(frame?.ema) && sign*frame.ema>=0;
+    const atLevel=proof?.status==='PASS' && sign*(entry-proof.entryAnchor)>0 &&
+      sign*(entry-proof.entryAnchor)<=proof.referenceAtr;
+    const continuation=strategy==='E2'||proof?.triggerKind==='SECOND_LEG_RECLAIM';
+    return {
+      strategy,reloadConfirmed,ratio,minimum,wick,requireMeasuredTaker:true,realTaker,
+      directionalClose:sign*(bar?.close-bar?.open)>0,nearBase:atLevel,
+      freshBreak:proof?.status==='PASS'&&!continuation,macroCause,
+      // Trend contextualizes below-Desk flow. A lagging EMA in an E1
+      // expansion is not a second breakout requirement.
+      flowConfirmed:paperTrident(inputs,tf,side) && sign*inputs.oi>=minOiTrend &&
+        inputs.hft.tpsRatio>=1.25 && (!continuation||trendAligned),
+      // A tick below a bullish close is not loss of the defended level.
+      rejected:!atLevel, continuation
+    };
+  }
+
+  function decidePaperEntry({proof,inputs,bar,flowEvidence,routeApproved,routeReason,
+    symbol,side,tf,setup,entry,stop,nowMs,minOiTrend,previousRange=null,previous={}}={}) {
+    const frame=inputs?.frames?.[tf];
+    const flow=evaluateTakerContext(flowEvidence);
+    const structure=validatePaperTrigger(proof,{symbol,side,tf,setup,entry,stop,asOfSec:Math.floor(nowMs/1000)});
+    const data={
+      emaTrend:frame?.ema??null,relativeBtc:frame?.btc??null,rangeLevel:frame?.range??null,
+      oiTrend:inputs?.oi??null,oiTf:inputs?.oiTf??null,trades:inputs?.trades??null,tradesTf:inputs?.tradesTf??null,
+      asOfMs:inputs?.asOfMs??null,taker:flow.observed,previousRange,
+      rangeRelease:previousRange===5 && frame?.range===1 ? 'UNCONFIRMED' : null
+    };
+    const changed=[];
+    if (proof?.version===2) changed.push(proof.triggerKind);
+    if (setup==='E1' && flow.approved && flow.observed<1.04) changed.push('TAKER_1_04');
+    if (previous.phase===false) changed.push('FASE_IGNICAO');
+    if (previous.median===false) changed.push('MEDIANA_20');
+    if (previous.trigger===false) changed.push('SEGUNDO_GATILHO');
+    if (previous.rejected===true && !flowEvidence?.rejected && flow.approved &&
+        (setup==='E2'||flow.mode!=='STANDARD')) changed.push('TICK_APOS_FECHAMENTO');
+    const done=(status,reason)=>({
+      version:'paper-entry-2',symbol,side,tf,setup,eventId:proof?.eventId??null,
+      triggerCloseSec:proof?.triggerCloseSec??null,triggerKind:proof?.triggerKind??null,
+      selected:true,triggered:proof?.status==='PASS',status,reason,changed,data,flow,
+      approved:status==='QUALIFIED'
+    });
+    if (proof?.status==='INSUFFICIENT_DATA') return done('DATA_UNAVAILABLE',proof.reason);
+    if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(inputs?.asOfMs) ||
+        inputs.asOfMs>nowMs || nowMs-inputs.asOfMs>120000 ||
+        inputs.asOfMs<proof?.triggerCloseSec*1000) return done('DATA_UNAVAILABLE','SNAPSHOT_EASSETS_FORA_DA_VELA');
+    for (const key of ['emaTrend','relativeBtc','rangeLevel','oiTrend','trades']) {
+      if (!Number.isFinite(data[key])) return done('DATA_UNAVAILABLE','EASSETS_AUSENTE_'+key);
+    }
+    if (inputs.oiTf!=='5m'||inputs.tradesTf!=='1m'||!Number.isFinite(minOiTrend)||
+        !Number.isFinite(flowEvidence?.minimum)) return done('DATA_UNAVAILABLE','CONTEXTO_DE_FLUXO_INCOMPLETO');
+    if (proof?.status!=='PASS') return done('ANALYSIS_VETO',proof?.reason||routeReason||structure.reason);
+    if (!structure.ok) return done('ANALYSIS_VETO',structure.reason);
+    if (!measuredTaker(bar) || flowEvidence.realTaker!==true || flowEvidence.strategy!==setup ||
+        bar.marketSymbol!==symbol || bar.marketTf!==tf || bar.time!==proof.triggerOpenSec ||
+        bar.marketOpenTimeMs!==proof.triggerOpenSec*1000 || bar.marketCloseTimeMs!==proof.triggerCloseSec*1000-1 ||
+        !Number.isSafeInteger(bar.marketObservedAtMs) || bar.marketObservedAtMs<=bar.marketCloseTimeMs ||
+        bar.marketObservedAtMs>nowMs || !Number.isSafeInteger(bar.observedTrades) ||
+        bar.observedTrades<0) return done('DATA_UNAVAILABLE','FLUXO_USD_M_INDISPONIVEL');
+    if (!paperTrident(inputs,tf,side) || (side==='SHORT'?-1:1)*inputs.oi<minOiTrend)
+      return done('ANALYSIS_VETO','TRIDENTE_OI_BTC_ATIVIDADE');
+    if (routeApproved!==true) return done('ANALYSIS_VETO',routeReason||'ROTA_NAO_CONFIRMADA');
+    if (!flow.approved) return done('ANALYSIS_VETO','TAKER_'+flow.mode);
+    if (data.rangeRelease && flowEvidence.directionalClose && flow.observed>1) data.rangeRelease='CONFIRMED';
+    return done('QUALIFIED',proof.triggerKind);
+  }
+
   function measuredTaker(bar) {
     return bar?.marketSource === 'BINANCE_USDM' && Number.isFinite(bar.observedBuyQuote) &&
       Number.isFinite(bar.volume) && bar.volume > 0 && bar.observedBuyQuote >= 0 && bar.observedBuyQuote <= bar.volume;
@@ -660,9 +856,9 @@
     const valid = Number.isFinite(ratio) && ratio >= 0 && Number.isFinite(minimum) && minimum > 0;
     const wickOk = Number.isFinite(wick) && wick >= 0 && wick <= 44;
     if (!valid || !wickOk) return { approved: false, mode: 'VETO', observed: valid ? ratio : null, minimum };
-    if (input.strategy === 'E2') {
+    if (input.strategy === 'E2' || input.continuation===true) {
       if (input.rejected === true) return { approved: false, mode: 'VETO', observed: ratio, minimum };
-      if (input.reloadConfirmed !== true) return { approved: false, mode: 'WAIT_RELOAD', observed: ratio, minimum };
+      if (input.strategy==='E2' && input.reloadConfirmed !== true) return { approved: false, mode: 'WAIT_RELOAD', observed: ratio, minimum };
       if (input.realTaker !== true || input.directionalClose !== true || input.nearBase !== true) {
         return { approved: false, mode: 'VETO', observed: ratio, minimum };
       }
@@ -687,7 +883,7 @@
     const waiting = {
       E1: ['WAIT_E1','Aguardar fechamento fora da caixa inicial'],
       E2: ['WAIT_E2','Aguardar reteste defendido da borda rompida'],
-      E3: ['WAIT_E3','Aguardar confirmação de uma nova caixa e seu rompimento']
+      E3: ['WAIT_E3','Aguardar retomada no nível defendido ou rompimento de nova caixa']
     };
     if (reason === 'E1_SEM_SAIDA_FECHADA_E2_SEM_RETESTE_E3_SEM_NOVA_CAIXA') {
       const [state,label] = Object.hasOwn(waiting,setup) ? waiting[setup] : ['WAIT_SETUP','Aguardar confirmação do molde'];
@@ -740,5 +936,5 @@
     return null;
   }
 
-  return { readEassetsRangeLevels, describeEassetsRange, describeUsdMTrigger, describePaperTrigger, describePaperCorridor, describePaperTriggerPair, directionalChartSignals, confirmedReload, freshClosedBreak, buildPaperTriggerEvidence, resolvePaperTriggerBucket, lockPaperTrigger, validatePaperTrigger, paperTriggerForRisk, samePaperTrigger, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
+  return { observePaperRange, readPaperInputs, paperTrident, paperFlowEvidence, decidePaperEntry, readEassetsRangeLevels, describeEassetsRange, describeUsdMTrigger, describePaperTrigger, describePaperCorridor, describePaperTriggerPair, directionalChartSignals, confirmedReload, freshClosedBreak, buildPaperTriggerEvidence, resolvePaperTriggerBucket, lockPaperTrigger, validatePaperTrigger, paperTriggerForRisk, samePaperTrigger, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });

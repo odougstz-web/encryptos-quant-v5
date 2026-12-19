@@ -26,7 +26,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.12';
+const VERSION = '5.5.0';
 const { readEntryTrends, evaluateReloadPhase } = require('../js/strategy/paper-reload-phase.js');
 
 const FIREBASE_DB_URL = String(
@@ -802,6 +802,7 @@ function unpackStandardizedCoins(stdLatest) {
       const matrixHasSpotExp = idx.e5 !== undefined || idx.e1 !== undefined;
       out[sym] = Object.assign({}, directCoin, {
         __entryTrends: readEntryTrends(directCoin, stdLatest.ts),
+        __paperInputs: SharedE123Decision.readPaperInputs(directCoin, stdLatest.ts),
         __hasNullExp: Boolean(directHasNullExp || !matrixHasSpotExp),
         price: p,
         'price:1m': p,
@@ -863,7 +864,7 @@ function unpackStandardizedCoins(stdLatest) {
       price: p,
       __panelRank: fbRank,
       __hasNullExp: Object.keys(v).length > 5 && v['exp:5m'] == null && v['exp:1m'] == null
-    }, v, { __entryTrends: readEntryTrends(v, stdLatest.ts) });
+    }, v, { __entryTrends: readEntryTrends(v, stdLatest.ts), __paperInputs: SharedE123Decision.readPaperInputs(v, stdLatest.ts) });
   }
 
   if (CACHED_SANDBOX) {
@@ -1582,7 +1583,7 @@ function classifyAndRouteStrategy(input) {
     ? SharedE123Decision.STRATEGY_KEYS.E3
     : bucket === 'E2_PULLBACK' ? SharedE123Decision.STRATEGY_KEYS.E2 : SharedE123Decision.STRATEGY_KEYS.E1);
   const engineDecision = SharedE123Decision.evaluateEngines({
-    side: normalizedSide, bucket, bucketState, oiEff, derivedEb: expBtc, hftJump, requirePaperTrigger, paperTrigger,
+    side: normalizedSide, bucket, bucketState, oiEff, derivedEb: expBtc, hftJump, requirePaperTrigger, paperTrigger, nativeInputs:input.nativeInputs,
     maxTl: hft.maxTl, trMin1: hft.trMin1, hasSolidCause: bucketDecision.hasSolidCause,
     releaseNow, closedTaker: directionalTaker,
     liveContinuation: Boolean(liveContinuation), reloadSignal, springOr2ndWave, hadFirstShot: bucketDecision.hadFirstShot,
@@ -1823,6 +1824,14 @@ function recordSignalCandidate(tgState, event) {
     dayKey: diag.dayKey,
     sourcePipeline: 'CLOUD_TELEGRAM_WORKER'
   }, event, { strategyKey });
+  const decision=event.structureAudit?.entryDecision;
+  sample.entryJournal={
+    selected:true,triggered:decision?.triggered??null,
+    stage:event.stage || (event.verdict==='SKIPPED'?'SKIPPED':event.verdict),
+    reason:event.reason||null,changed:decision?.changed||[],
+    triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
+    ledgerConfirmed:false,workerVersion:VERSION
+  };
   diag.recent.unshift(sample);
   if (diag.recent.length > 300) diag.recent.length = 300;
   diag.totals.evaluated += 1;
@@ -1865,6 +1874,13 @@ function updateSignalCandidate(tgState, signalId, patch) {
     diag.totals.telegramSent += 1; row.telegramSent += 1;
   } else if (patch.telegramStatus === 'failed' && sample.telegramStatus !== 'failed') {
     diag.totals.telegramFailed += 1; row.telegramFailed += 1;
+  }
+  if (patch.verdict && sample.entryJournal) {
+    const opened=patch.verdict==='OPENED' && Boolean(patch.positionId);
+    Object.assign(sample.entryJournal,{
+      stage:opened?'PAPER_OPEN_CONFIRMED':patch.verdict==='SKIPPED'?'EXECUTION_BLOCKED':patch.verdict,
+      reason:patch.reason||null,ledgerConfirmed:opened,positionId:patch.positionId||null
+    });
   }
   Object.assign(sample, patch, { updatedAt: Date.now() });
   diag.updatedAt = Date.now();
@@ -2187,8 +2203,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const paperEvidence=SharedE123Decision.buildPaperTriggerEvidence({
     candles:tapeFailure ? [] : candlesTf,symbol:sym,tf,side,asOfSec:paperClockSec,triggerOpenSec:barInfo.closedBar?.time
   });
+  const nativeInputs=coinObj?.__paperInputs;
   const route = classifyAndRouteStrategy({
-    side, requirePaperTrigger:true, paperEvidence, paperClockSec,
+    side, requirePaperTrigger:true, paperEvidence, paperClockSec, nativeInputs,
     curPrice,
     barInfo,
     accum,
@@ -2247,20 +2264,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ? (macroUnavailable || [macroContext.primary, macroContext.secondary, macroContext.confirmation].some((x) => x.bias !== side))
     : (cfg.mtfEnabled && macroMode === 'BALANCED' && macroBiasOpposes(macroContext.primary) && macroBiasOpposes(macroContext.secondary));
 
-  const flowEvidence = {
-    ratio: directionalTakerRatio, minimum: cfg.minTakerRatio,
+  const flowEvidence = SharedE123Decision.paperFlowEvidence({
     strategy: route.strategyKey, reloadConfirmed: route.reloadConfirmed,
-    wick: side === 'LONG' ? barInfo.upperWickPct : barInfo.lowerWickPct,
-    requireMeasuredTaker: true,
-    realTaker: SharedE123Decision.measuredTaker(barInfo.closedBar),
-    freshBreak: route.paperTrigger?.status==='PASS'&&['E1','E3'].includes(route.strategyKey),
-    directionalClose: side === 'LONG' ? barInfo.closedBarBull : barInfo.closedBarBear,
-    macroCause: Boolean((route.strategyKey === 'E2' ? !macroVeto : accum.hasHtfAccum) && btcSupportsSide),
-    flowConfirmed: Boolean(oiAvailable && deskOiGate.approved && Number(hft.tpsRatio) >= 1.25),
-    nearBase: route.strategyKey==='E2'&&route.paperTrigger?.status==='PASS' ||
-      (route.distBaseAtr<=3.1&&Math.abs(barInfo.distEma29Pct)<=cfg.maxDistEma29Pct),
-    rejected: side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close
-  };
+    proof:route.paperTrigger,bar:barInfo.closedBar,inputs:nativeInputs,entry:curPrice,side,tf,
+    minimum:cfg.minTakerRatio,minOiTrend:cfg.minOiTrend,
+    macroCause: Boolean((route.strategyKey === 'E2' ? !macroVeto : accum.hasHtfAccum) && btcSupportsSide)
+  });
   const deskTakerGate = SharedE123Decision.evaluateTakerContext(flowEvidence);
 
   const vec8 = buildFeatureVec8FromEngine(side, coinObj, stats);
@@ -2360,7 +2369,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   // C05 uses the five pieces of evidence. C07 cannot pick a side or supply a separate entry.
   const trapPillarsApproved = trapAudit?.pillars?.length === 5 && trapAudit.pillars.every(p => p.ok);
-  const effectiveTriggerApproved = Boolean(route.approved && (
+  const legacyTriggerApproved = Boolean(route.approved && (
     (route.isRootSetup && route.rootFivePillarsApproved) ||
     (!route.isRootSetup && (trapPillarsApproved || closedEngineConfirmed || route.rootFivePillarsApproved))
   ));
@@ -2406,6 +2415,38 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     riskVeto:riskPlan?.vetoReason || null,
     firstEffectiveVeto:null
   };
+  const executionStructureFit=SharedE123Decision.validatePaperTrigger(route.paperTrigger,{
+    symbol:sym,side,tf,setup:route.strategyKey,entry:curPrice,
+    stop:riskPlan?.feasible===true?Number(riskPlan.stop):undefined,asOfSec:structureAsOfSec
+  });
+  // Re-evaluate the PR #138 exception only for the before/after receipt.
+  const reloadPhase = evaluateReloadPhase({
+    phase:phaseGate, strategy:route.strategyKey, side, tf, nowMs:decisionAt,
+    trends:coinObj?.__entryTrends, proof:route.paperTrigger,
+    validStructure:executionStructureFit.ok, effectiveTriggerApproved:legacyTriggerApproved,
+    reloadConfirmed:route.reloadConfirmed, flowApproved:deskTakerGate.approved && flowEvidence.realTaker,
+    oiApproved:deskOiGate.approved, btcSupportsSide,
+    riskApproved:riskPlan?.feasible===true && Number(riskPlan.netRR)>=cfg.minCorridorRR
+  });
+  structureAudit.reloadPhase = reloadPhase;
+  const entryDecision=SharedE123Decision.decidePaperEntry({
+    proof:route.paperTrigger,inputs:nativeInputs,bar:barInfo.closedBar,flowEvidence,
+    routeApproved:route.approved,routeReason:route.routeVeto,symbol:sym,side,tf,
+    setup:route.strategyKey,entry:curPrice,nowMs:decisionAt,minOiTrend:cfg.minOiTrend,
+    stop:riskPlan?.feasible===true?Number(riskPlan.stop):undefined,
+    previousRange:SharedE123Decision.observePaperRange(sym,side,tf,nativeInputs,decisionAt),
+    previous:{phase:reloadPhase.approved,median:median20Gate.approved,
+      trigger:route.approved?legacyTriggerApproved:null,
+      rejected:side==='LONG'?curPrice<barInfo.closedBar.close:curPrice>barInfo.closedBar.close}
+  });
+  structureAudit.entryDecision=entryDecision;
+  const effectiveTriggerApproved=entryDecision.approved;
+  // Keep the independent LSR, funding, OI, BTC and corridor evidence on
+  // their existing paths. Only the repeated candle proof is redundant.
+  const rootContext=route.rootPillars.every(p=>p.id==='ABSORPTION'||p.ok);
+  const trapContext=trapAudit?.pillars?.length===5 &&
+    trapAudit.pillars.every(p=>p.id==='P3_TRAP_TRIGGER'||p.ok);
+  const contextApproved=route.isRootSetup ? rootContext : (rootContext||trapContext||closedEngineConfirmed);
   const structuredEmaException = isStretchedFromEma29 && !route.isRootEntry && riskPlan?.feasible===true &&
     SharedE123Decision.canUseStructureInsteadOfEma({
       strategy:route.strategyKey,side,tf,structure:SharedE123Decision.paperTriggerForRisk(route.paperTrigger),corridor:structureAudit.corridor,
@@ -2415,35 +2456,18 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     });
   structureAudit.emaException = structuredEmaException;
 
-  const executionStructureFit=SharedE123Decision.validatePaperTrigger(route.paperTrigger,{
-    symbol:sym,side,tf,setup:route.strategyKey,entry:curPrice,
-    stop:riskPlan?.feasible===true?Number(riskPlan.stop):undefined,asOfSec:structureAsOfSec
-  });
-  // F3 is an ignition check. For a confirmed E2 reload, fresh native
-  // continuation and the same valid box can confirm F2 without a second ignition.
-  const reloadPhase = evaluateReloadPhase({
-    phase:phaseGate, strategy:route.strategyKey, side, tf, nowMs:decisionAt,
-    trends:coinObj?.__entryTrends, proof:route.paperTrigger,
-    validStructure:executionStructureFit.ok, effectiveTriggerApproved,
-    reloadConfirmed:route.reloadConfirmed, flowApproved:deskTakerGate.approved && flowEvidence.realTaker,
-    oiApproved:deskOiGate.approved, btcSupportsSide,
-    riskApproved:riskPlan?.feasible===true && Number(riskPlan.netRR)>=cfg.minCorridorRR
-  });
-  structureAudit.reloadPhase = reloadPhase;
   let veto = null;
-  if (macroVeto) veto = macroMode === 'STRICT'
+  if (entryDecision.status==='DATA_UNAVAILABLE') veto=tapeFailure||entryDecision.reason;
+  else if (macroVeto) veto = macroMode === 'STRICT'
     ? 'macro_mtf_nao_alinhado_1d_4h_1h'
     : 'macro_mtf_4h_1d_contra_operacao';
-  else if (!reloadPhase.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
-  else if (!median20Gate.approved) veto = `trades_abaixo_mediana20(${median20Gate.ratio === null ? 'indisponivel' : median20Gate.ratio.toFixed(2) + 'x'})`;
-  else if (!deskOiGate.approved) veto = `oi_trend_direcional(${Number(deskOiGate.observed).toFixed(2)}<${deskOiGate.minimum})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryAllowed) veto = reentryReason;
-  else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
-  else if (!executionStructureFit.ok) veto = executionStructureFit.reason;
-  else if (!deskTakerGate.approved) veto = `taker_contexto(${deskTakerGate.observed ?? 'indisponivel'}; minimo=${deskTakerGate.minimum}; ${deskTakerGate.mode})`;
-  else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
+  else if (!effectiveTriggerApproved) veto=entryDecision.reason;
+  else if (!contextApproved) veto=route.isRootSetup
+    ? 'contexto_raiz_'+route.rootPillars.find(p=>p.id!=='ABSORPTION'&&!p.ok)?.id
+    : 'contexto_'+(trapAudit?.pillars?.find(p=>p.id!=='P3_TRAP_TRIGGER'&&!p.ok)?.id||'indisponivel');
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
   else if (!riskPlan || Number(riskPlan.netRR) < cfg.minCorridorRR) veto = `rr_ao_alvo_surf_inferior_${cfg.minCorridorRR}R(${riskPlan?.netRR ?? 'indisponivel'})`;
   else if (isStretchedFromEma29 && !route.isRootEntry && !structuredEmaException) veto = `Distância EMA29 ${fmtSigned(barInfo.distEma29Pct, 2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%`;
@@ -2456,7 +2480,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     }
   }
 
-  structureAudit.firstEffectiveVeto=veto||null;
+
 
   const effLev = cfg.adaptiveLeverageEnabled
     ? clamp(Number(riskPlan?.leverage) || 1, 1, cfg.leverage)
@@ -2488,6 +2512,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     veto = 'plano_paper_invalido_ou_fora_do_limite';
   }
 
+  structureAudit.firstEffectiveVeto=veto||null;
+  const missingData=entryDecision.status==='DATA_UNAVAILABLE';
   const pList = Array.isArray(trapAudit?.pillars) ? trapAudit.pillars : [];
   // Historical audit votes describe evidence only. The gates above own the verdict.
   const p1Vote = !lsrAvailable ? 'WAIT' : resolvePillarAgentVote(pList[0]);
@@ -2515,7 +2541,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     { id: 'A6', name: 'P5 CORREDOR BOOK', vote: p5Vote, detail: pList[4]?.detail || (p5Vote === 'WAIT' ? 'Pilar não retornou confirmação' : 'Book OK') },
     { id: 'A7', name: 'ALAV. PERSONALIZADA', vote: !riskPlan?.feasible ? 'VETO' : isStretchedFromEma29 ? 'WAIT' : 'OK', detail: `${effLev}x (Base ${route.distBaseAtr} ATR · EMA29 ${fmtSigned(barInfo.distEma29Pct, 2, '%')})` },
     { id: 'A8', name: 'TRAVA 0x0 1M', vote: 'OK', detail: `+${beTriggerSpotPct.toFixed(2)}% Spot (+${beTriggerRoePct}% ROE)` },
-    { id: 'A9', name: 'VELOCIDADE HFT', vote: !median20Gate.approved ? 'VETO' : !(hft.trMin1 > 0) ? 'WAIT' : (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
+    { id: 'A9', name: 'VELOCIDADE HFT', vote: !median20Gate.approved ? 'WAIT' : !(hft.trMin1 > 0) ? 'WAIT' : (route.strategyKey === 'E1' || hft.tpsRatio >= 1.05 || hft.trMin1 >= 350) ? 'OK' : 'WAIT', detail: `${hft.trMin1}/m (${hft.tpsRatio}x)` },
     { id: 'A10', name: 'REENTRADA / TAKER', vote: !reentryAllowed ? 'VETO' : deskTakerGate.approved ? 'OK' : deskTakerGate.mode.startsWith('WAIT_') ? 'WAIT' : 'VETO', detail: reentryMode + ' · Taker ' + deskTakerGate.mode },
     { id: 'A11', name: 'LTB FRESCA (≤2V)', vote: isFreshLtbSide ? 'OK' : 'WAIT', detail: isFreshLtbSide ? '↑ Rompeu Agora (≤2v)' : `Opcional (${route.strategyKey})` },
     { id: 'A12', name: `ML ${route.strategyKey} 16D`, vote: a12.vote, detail: a12.detail }
@@ -2615,7 +2641,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     trMin1: hft.trMin1,
     tpsRatio: hft.tpsRatio,
     atrPct: barInfo.atrPct,
-    verdict: veto ? 'VETOED' : 'APPROVED',
+    verdict: missingData ? 'DATA_UNAVAILABLE' : veto ? 'VETOED' : 'APPROVED',
     monitoringState: SharedE123Decision.monitoringState(veto || riskPlan?.vetoReason, side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close),
     vetoReason: veto || `APROVADA ${route.strategyKey} (${effLev}x · Base ${route.distBaseAtr} ATR)`,
     strategyName: stratDisplay,
@@ -2654,6 +2680,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       phase: phaseLabel,
       phaseScore: Number(phaseInfo.score) || 0,
       phaseGateApproved: reloadPhase.approved,
+      phaseMode: 'DIAGNOSTIC', median20Mode: 'DIAGNOSTIC',
       legacyPhaseGateApproved: phaseGate.approved,
       reloadPhase,
       phaseMinRequired: phaseGate.required,
@@ -2699,7 +2726,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     ts: Date.now()
   };
 
-  if (veto) return { signal: null, veto, radarEntry };
+  if (veto) return { signal:null,veto,radarEntry,auditTf:tf,
+    ...(missingData?{coverageStatus:'DATA_UNAVAILABLE',paperKlineAudit:structureAudit.paperKlines}:{}) };
 
   return {
     veto: null,
@@ -3872,6 +3900,7 @@ async function runCloudAlertCycle() {
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
 
   const cycle = ++RUNTIME_CYCLE_COUNT;
+  const cycleSamples=[];
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
@@ -4139,7 +4168,7 @@ async function runCloudAlertCycle() {
       sources
     });
 
-    const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE';
+    const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
@@ -4183,7 +4212,7 @@ async function runCloudAlertCycle() {
       signalId,
       cycle,
       symbol: sym,
-      tf: candidate.tf || cfg.engineTf,
+      tf: candidate.tf || res.auditTf || cfg.engineTf,
       strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
       side: candidate.side || discoverySide,
       score: candidate.score ?? null,
@@ -4218,12 +4247,17 @@ async function runCloudAlertCycle() {
       entry: candidate.plan?.entry ?? null,
       stop: candidate.plan?.stop ?? null,
       verdict: res.signal ? 'QUALIFIED' : dataUnavailable ? 'SKIPPED' : 'VETOED',
-      reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
+      reason: res.veto || candidate.vetoReason || 'vetado_auditoria',
+      stage:dataUnavailable?'DATA_UNAVAILABLE':res.signal?'QUALIFIED':'ANALYSIS_VETO',
+      configRevision:cloudCfg?.configRevision||null,
+      paperKlines:res.paperKlineAudit||null
     });
 
+    cycleSamples.push(decisionSample);
     if (!res.signal) {
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       if (appendDecisionToBlackBox(tgState, {
+        signalId,cycle,entryJournal:decisionSample.entryJournal,
         symbol: sym, discoverySources: sources,
         tf: res.radarEntry?.tf || res.auditTf || cfg.engineTf,
         strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
@@ -4248,15 +4282,25 @@ async function runCloudAlertCycle() {
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: cfg.paused ? 'bot_pausado_na_desk' : 'ativo_ja_em_monitoramento' });
       if (cfg.paused && appendDecisionToBlackBox(tgState, {
-        symbol: sym, tf: cfg.engineTf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
+        signalId,cycle,entryJournal:decisionSample.entryJournal,
+        symbol: sym, tf: res.signal.tf, strategyKey: res.signal.strategyKey, subBotId: res.signal.subBotId,
         stage: 'EXECUTION', side: res.signal.side, score: res.signal.score, verdict: 'SKIPPED', reason: 'bot_pausado_na_desk'
       })) logDirty = true;
       continue;
     }
 
     const sig = res.signal;
-    const finalTrigger=SharedE123Decision.validatePaperTrigger(sig.paperTrigger,{symbol:sym,side:sig.side,tf:sig.tf,setup:sig.strategyKey,
-      entry:Number(sig.entry),stop:Number(sig.stop),asOfSec:Math.floor(Date.now()/1000)});
+    const verifyEntry=()=>{
+      const audit=sig.signalAudit?.structureAudit, d=audit?.entryDecision, now=Date.now();
+      if (!d?.approved || d.eventId!==sig.paperTrigger?.eventId || d.symbol!==sym || d.tf!==sig.tf ||
+          d.side!==sig.side || d.setup!==sig.strategyKey || !Number.isSafeInteger(d.data?.asOfMs) ||
+          d.data.asOfMs>now || now-d.data.asOfMs>120000 ||
+          !SharedE123Decision.samePaperTrigger(audit.paperTrigger,sig.paperTrigger))
+        return {ok:false,reason:'DECISAO_PAPER_EXPIRADA_OU_DIVERGENTE'};
+      return SharedE123Decision.validatePaperTrigger(sig.paperTrigger,{symbol:sym,side:sig.side,tf:sig.tf,
+        setup:sig.strategyKey,entry:Number(sig.entry),stop:Number(sig.stop),asOfSec:Math.floor(now/1000)});
+    };
+    const finalTrigger=verifyEntry();
     let capBlockReason = null;
     if (!paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
     else if (!paperMigrationsReady) capBlockReason = 'migração_inicial_dos_livros_paper_pendente';
@@ -4312,6 +4356,7 @@ async function runCloudAlertCycle() {
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       updateSignalCandidate(tgState, signalId, { verdict: 'SKIPPED', reason: capBlockReason });
       if (appendDecisionToBlackBox(tgState, {
+        signalId,cycle,entryJournal:decisionSample.entryJournal,
         symbol: sym, discoverySources: sources, tf: sig.tf, strategyKey: sig.strategyKey, subBotId: sig.subBotId, stage: 'EXECUTION',
         side: sig.side, score: sig.score, mlProb: sig.mlProb,
         decisionContract: sig.decisionContract || res.radarEntry || null,
@@ -4402,8 +4447,7 @@ async function runCloudAlertCycle() {
       telegramEntrySentAt: 0,
       telegramMessageId: null
     };
-    const beforeCommit=SharedE123Decision.validatePaperTrigger(sig.paperTrigger,{symbol:sym,side:sig.side,tf:sig.tf,
-      setup:sig.strategyKey,entry:Number(sig.entry),stop:Number(sig.stop),asOfSec:Math.floor(Date.now()/1000)});
+    const beforeCommit=verifyEntry();
     if(!beforeCommit.ok){
       try{await getPaperLedger().releaseReservation(ledgerReservation.reservationId,beforeCommit.reason);}catch(_){}
       shadowInput.canonicalExecutionGate.verdict='SKIPPED';
@@ -4421,6 +4465,14 @@ async function runCloudAlertCycle() {
       continue;
     }
     tgState.watching[sym] = ledgerCommit.position?.snapshot || cloudPosition;
+    if (ledgerCommit.idempotent) {
+      updateSignalCandidate(tgState,signalId,{verdict:'RECOVERED',reason:'posição_recuperada_do_ledger'});
+      shadowInput.canonicalExecutionGate.verdict='OPENED';
+      shadowInput.canonicalExecutionGate.reason='posição_canonica_existente';
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
+      stateDirty=true;
+      continue;
+    }
     if (sources.includes('RADAR_AUTO_LOOP')) {
       tgState.radarAutoLoopLastTriggered = tgState.radarAutoLoopLastTriggered && typeof tgState.radarAutoLoopLastTriggered === 'object'
         ? tgState.radarAutoLoopLastTriggered : {};
@@ -4430,11 +4482,13 @@ async function runCloudAlertCycle() {
     shadowInput.canonicalExecutionGate.verdict = 'APPROVED';
     shadowInput.canonicalExecutionGate.reason = 'reserva_atomica_confirmada';
     shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
-    updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry });
+    updateSignalCandidate(tgState, signalId, { verdict: 'OPENED', openedAt: Date.now(), entry: sig.entry,
+      positionId:ledgerReservation.positionId,reason:'reserva_atomica_confirmada' });
 
     tgState.cooldownBySym[sym] = nowSec;
     if (tgState.secondChanceBySym?.[sym]) delete tgState.secondChanceBySym[sym];
     appendDecisionToBlackBox(tgState, {
+      signalId,cycle,entryJournal:decisionSample.entryJournal,
       symbol: sym, discoverySources: sources,
       tf: sig.tf,
       strategyKey: sig.strategyKey,
@@ -4506,6 +4560,9 @@ async function runCloudAlertCycle() {
 
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
+    workerCommit: process.env.GITHUB_SHA || null,
+    entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
+        setup:row.strategyKey,...row.entryJournal})),
     cycle,
     ts: Date.now(),
     botActive: cfg.botActive,

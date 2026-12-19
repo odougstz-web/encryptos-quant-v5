@@ -400,7 +400,9 @@
   function resolvePaperEntryTimeframes(baseTf, learnedTf, rawConfig, opts) {
     var c=normalize(rawConfig || getConfig());
     var layers=resolveTimeframes(baseTf,null,c);
-    var requested=String(opts?.mtfEnabled===false ? (baseTf||c.mtf.entryTf) : layers.entryTf).toLowerCase();
+    // An explicit Paper clock wins over the preset's default entry clock.
+    var explicit=String(baseTf||c.mtf.entryTf).toLowerCase();
+    var requested=['5m','15m'].includes(explicit) || opts?.mtfEnabled===false ? explicit : layers.entryTf;
     var profileTf=validTf(learnedTf,null);
     var fastExplicit=c.mtf.travelMode==='FAST_HFT_SCALP'&&requested==='1m'&&
       String(baseTf||c.mtf.entryTf).toLowerCase()==='1m';
@@ -557,6 +559,7 @@
       row.structureAudit?.paperKlines?.repair].includes('USD_M_HTTP_451')) {
       return prefix + ' · Dados indisponíveis · Binance USD-M recusou acesso (HTTP 451); setup não avaliado';
     }
+    if (row.verdict==='DATA_UNAVAILABLE') return prefix+' · Dados indisponíveis · '+reason;
     const median = /^trades_abaixo_mediana20\(([0-9.]+)x\)/.exec(reason);
     if (row.verdict === 'VETOED') {
       const arming = {
