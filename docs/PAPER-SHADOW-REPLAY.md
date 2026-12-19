@@ -1,6 +1,6 @@
 # Laboratório Paper em paralelo (somente replay)
 
-O laboratório **não habilita, agenda, altera ou executa ordens**. É um comparador offline: lê um JSON local e devolve hipóteses auditáveis. Radar, Cloud, Desk, Ledger, Telegram e configurações do bot não importam esses módulos. Nenhum segredo ou computador com sessão de exchange é necessário.
+O laboratório **não habilita, agenda, altera ou executa ordens**. É um comparador offline: lê um JSON local e devolve hipóteses auditáveis. O comparador offline não precisa do Cloud. A integração do Cloud, quando publicada, é somente de diagnóstico e não participa dos sinais ou das ordens. Nenhum segredo ou computador com sessão de exchange é necessário.
 
 ```bash
 node tools/replay-paper-shadow.cjs observacoes.json > comparacao.json
@@ -28,3 +28,9 @@ As duas velas consecutivas de 15m incluem `symbol,tf:"15m",marketSource:"BINANCE
 Amostra pública: oito ativos, dois períodos de entrada, dois sentidos, E2/E3, entre 12/12 18h e 13/12 06h UTC e entre 18/12 21h15 e 19/12 01h15 UTC de 2026. Só candles USD-M fechados, janelas retrospectivas com corte causal. Foram 8.192 avaliações de configurações por combinação de ativo, horário, período, direção e molde. Sem OUSDT, por incompatibilidade conhecida do contrato atual com o símbolo, o E2 teve **30 provas contra 18**, e o E3 **6 contra 0**. Oito provas E2 adicionais foram observadas em OUSDT pelo laboratório; o comparador atual retorna dados insuficientes no ativo.
 
 Isso é cobertura de estrutura, não sinais executáveis, acerto, P&L ou melhoria confirmada. As velas públicas não trazem os recibos de fase, fluxo, risco, corredor e elegibilidade usados em cada ciclo. Os exports de operações também não trazem, por padronização, os dois comprovantes temporais de parcial exigidos para ligar o replay de saída ao resultado histórico. O contrato de saída foi verificado com fixtures LONG/SHORT, horários e quantidades consistentes e cenários sem recibos. O próximo teste precisa desses eventos observados e de uma amostra independente com perdas antes de qualquer promoção.
+
+## Captura Cloud em paralelo
+
+O worker pode publicar `entryShadow` no diagnóstico já existente, após calcular o veto e o plano atuais. A saída compara E2/E3 no mesmo ativo, lado, período e fechamento. Guarda a estratégia e o primeiro veto atuais, o estado da fonte de candles, a estrutura nova e o motivo. Guarda apenas o recibo resumido, sem séries OHLC ou dados de posição. O veredito atual é de auditoria, não abertura/reserva. Nenhum campo desse recibo lê ou controla o executor.
+
+Se o timeframe do gatilho é 5m e não existe janela 15m nativa completa, o observador usa apenas grupos completos de três velas USD-M observadas e fechadas, sem novo fetch do worker. Se o relógio ou a fonte não coincidem, o diagnóstico mantém a falta explícita. O Taker, stop e corredor do plano vigente são diagnósticos desse plano, não aprovação do contrafactual.

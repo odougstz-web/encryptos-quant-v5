@@ -590,4 +590,4 @@ jobs:
         run: node --test tests/stabilization-ui-contract.test.cjs tests/carbon-sync.test.cjs
 
       - name: Testes do laboratório Paper offline (sem execução)
-        run: node --test tests/paper-entry-shadow.test.cjs tests/paper-runner-shadow.test.cjs tests/paper-shadow-replay.test.cjs
+        run: node --test tests/paper-entry-shadow.test.cjs tests/paper-runner-shadow.test.cjs tests/paper-shadow-replay.test.cjs tests/paper-entry-shadow-telemetry.test.cjs
