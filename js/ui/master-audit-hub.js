@@ -800,6 +800,40 @@
       symbol, tf, side, asOfSec:trigger.closeSec, triggerOpenSec:trigger.time});
   }
 
+  function liveCloudAuditRows(radar, asOfMs) {
+    const ts=Number(radar?.ts);
+    if (!(ts>0 && asOfMs-ts>=0 && asOfMs-ts<=120000)) return [];
+    const queue=Array.isArray(radar.scannedQueue)?radar.scannedQueue:[];
+    const rows=queue.map(q=>{
+      const tape=q.structureAudit?.paperKlines;
+      const failed=[tape?.repair,tape?.failure].includes('USD_M_HTTP_451')?'USD_M_HTTP_451':tape?.failure||null;
+      const botStatus=failed?'DATA_UNAVAILABLE':String(q.verdict||q.status||'AUDITED').toUpperCase();
+      return {symbol:q.symbol, source:'Radar Ao Vivo',botStatus,botSide:q.side||null,botTf:q.tf||null,
+        cloudTrigger:q.structureAudit?.paperTrigger||null, botKlineFailure:failed,
+        botVeto:botStatus==='VETOED'?(q.structureAudit?.firstEffectiveVeto||q.vetoReason||null):null,
+        cloudStopStage:failed?'DADOS':botStatus==='VETOED'?'ESTRATEGIA':null,
+        botScore:failed?null:safeNum(q.score??q.finalScore,1),
+        botMl:failed?null:safeNum(q.mlProb??q.ml,1)};
+    });
+    const seen=new Set(rows.map(x=>x.symbol));
+    const coverage=radar.scanCoverage?.schemaVersion===1?Object.entries(radar.scanCoverage.bySymbol||{}):[];
+    for(const [symbol,q] of coverage) {
+      if(seen.has(symbol)||q.status!=='DATA_UNAVAILABLE') continue;
+      rows.push({symbol,source:'Radar Ao Vivo',botStatus:'DATA_UNAVAILABLE',botSide:q.side||null,
+        botTf:q.tf||null,cloudStopStage:'DADOS',botKlineFailure:q.paperKlines?.failure||q.reason||null,
+        botVeto:null,botScore:null,botMl:null});
+    }
+    return rows;
+  }
+
+  function cloudAuditLabel(item) {
+    if(item.botStatus==='DATA_UNAVAILABLE') return 'Dados indisponíveis · '+(item.botKlineFailure||'sem velas confirmadas');
+    if(item.botStatus==='APPROVED') return 'Sinal aprovado · abertura não confirmada aqui';
+    if(item.botStatus==='APPROVED_OPENED') return 'Abertura Paper registrada';
+    if(item.botStatus==='VETOED') return 'Primeiro veto publicado · '+(item.botVeto||'motivo não registrado');
+    return [item.botStatus,item.botVeto].filter(Boolean).join(' · ');
+  }
+
   function compareCloudAudit(item, radarTs, nowMs, tf, local, audit12) {
     const fail = reason => ({divergence:null, reason});
     if (item.source !== 'Radar Ao Vivo' || !(nowMs-radarTs>=0 && nowMs-radarTs<=120000)) return fail('Sem parecer Cloud atual com identificação');
@@ -1096,37 +1130,19 @@
       // 2. Vetados vs. Entraria (Sincronia Bot Nuvem × Motor Gráfico)
       setProgress(58, 'Cruzando Caixa-Preta 24h + Radar Ao Vivo com o Motor do Gráfico...');
       const decisionLogs = normalizeLogArray(decisionLogRaw);
-      const radarQueue = Array.isArray(radarNode?.scannedQueue) ? radarNode.scannedQueue : [];
-      const syncCandidates = [];
-      const seenSync = new Set();
-
-      for (const q of radarQueue.slice(0, 8)) {
-        const sym = String(q?.symbol || q?.s || '').toUpperCase();
-        if (!sym || seenSync.has(sym)) continue;
-        seenSync.add(sym);
-        syncCandidates.push({
-          symbol: sym,
-          source: 'Radar Ao Vivo',
-          botStatus: String(q.verdict || q.status || (q.vetoReason ? 'VETOED' : 'AUDITED')).toUpperCase(),
-          botSide: q.side || null,
-          cloudTrigger: q.structureAudit?.paperTrigger || null,
-          botKlineFailure: q.structureAudit?.paperKlines?.failure || null,
-          botVeto: q.vetoReason || q.veto || q.reason || null,
-          botScore: safeNum(q.score ?? q.finalScore, 1),
-          botMl: safeNum(q.mlProb ?? q.ml, 1),
-          botTf: q.tf || botCfg.engineTf || null
-        });
-      }
-
-      for (const lg of decisionLogs.slice(-14).reverse()) {
+      const syncCandidates = liveCloudAuditRows(radarNode,auditAsOfMs);
+      const seenSync = new Set(syncCandidates.map(q=>q.symbol));
+      for (const lg of [...decisionLogs].sort((a,b)=>Number(b.ts||0)-Number(a.ts||0)).slice(0,14)) {
         const sym = String(lg?.symbol || lg?.sym || lg?.s || '').toUpperCase();
         if (!sym || seenSync.has(sym) || syncCandidates.length >= 10) continue;
         seenSync.add(sym);
         syncCandidates.push({
           symbol: sym,
           source: 'Caixa-Preta 24h',
-          botStatus: String(lg.status || 'VETOED').toUpperCase(),
-          botVeto: lg.vetoReason || lg.veto || lg.reason || null,
+          botStatus: lg.stage==='MARKET_DATA' || lg.reason==='USD_M_HTTP_451'
+            ? 'DATA_UNAVAILABLE' : String(lg.verdict || lg.status || 'SEM_VEREDITO').toUpperCase(),
+          botKlineFailure:lg.stage==='MARKET_DATA' || lg.reason==='USD_M_HTTP_451' ? lg.reason||null : null,
+          botVeto: lg.stage==='MARKET_DATA' || lg.reason==='USD_M_HTTP_451' ? null : lg.vetoReason || lg.veto || lg.reason || null,
           botScore: safeNum(lg.score, 1),
           botMl: safeNum(lg.mlProb, 1),
           botTf: lg.tf || botCfg.engineTf || null
@@ -1433,6 +1449,7 @@
         losses: d.losses.length,
         vetoedSync: d.vetoedSync.length,
         notComparable: d.vetoedSync.filter(x => x.divergence == null).length,
+        cloudDataUnavailable: d.vetoedSync.filter(x => x.botStatus==='DATA_UNAVAILABLE').length,
         divergences: countDifferences(d.vetoedSync),
         missedRallies: d.missedRallies.length
       },
@@ -1450,6 +1467,7 @@
         s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,
         botSt: v.botStatus, botVeto: v.botVeto, botSc: v.botScore, botMl: v.botMl,
         comparisonReason:v.comparisonReason, botKlineFailure:v.botKlineFailure ?? null,
+        firstCloudVeto:v.botStatus==='VETOED'?v.botVeto??null:null,
         chartEng: v.chartEng, audit12: shrinkAudit(v.audit12)
       })),
       missedRalliesOfDay: d.missedRallies.map((m) => ({
@@ -1612,7 +1630,7 @@
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px;margin-top:7px;font-size:10.5px;">
           <div style="background:#0c0c0e;border:1px solid #232329;border-radius:9px;padding:7px;">
             <div style="font-size:9px;color:#8a8a95;text-transform:uppercase;">Bot Nuvem (${escapeHtml(v.botTf || '--')})</div>
-            <div style="color:${v.botVeto ? '#ff1e42' : '#00ff88'};font-weight:800;margin-top:2px;">${escapeHtml(v.botVeto || v.botStatus)}</div>
+            <div style="color:${v.botStatus==='DATA_UNAVAILABLE'?'#f97316':v.botStatus==='VETOED'?'#ff1e42':'#a1a1aa'};font-weight:800;margin-top:2px;">${escapeHtml(cloudAuditLabel(v))}</div>
             <div style="font-size:9.5px;color:#8a8a95;margin-top:2px;">Score: ${v.botScore ?? '--'} · ML: ${v.botMl !== null ? `${v.botMl}%` : '--'} · Top35: ${v.inTop35 ? 'Sim' : 'Não'}</div>
           </div>
           <div style="background:#0c0c0e;border:1px solid #232329;border-radius:9px;padding:7px;">
