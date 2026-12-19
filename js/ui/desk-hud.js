@@ -54,7 +54,7 @@
     });
     let previous;
     function update() {
-      const {symbol,tf,demo,radar} = context();
+      const {symbol,tf,demo,radar,eassetsRanges} = context();
       const rows = demo ? [] : root.SuperSnapshot.read();
       const match = r => r?.symbol === symbol && r.tf === tf;
       const local = rows.find(match);
@@ -82,7 +82,8 @@
       ].filter(Boolean).join(' · ') : '';
       const protection = protectedPosition ? 'Ledger Paper · stop 0x0 registrado' : '';
       const struct=remote?.structureAudit;
-      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch,phaseText,protection,struct]);
+      const eassetsText = !demo && symbol ? root.EncryptosE123Decision?.describeEassetsRange?.(eassetsRanges,tf) : '';
+      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch,phaseText,protection,struct,eassetsText]);
       if (previous === signature) return;
       previous = signature;
       find('h2').textContent = symbol ? symbol.replace(/USDT$/, '') + ' / ' + tf : 'Radar';
@@ -105,12 +106,13 @@
         ? 'Estudo LONG · ' + watch.tf + ' · ' + flowLabel(watch) + (watch.swept && watch.state!=='WATCH_SWEEP' ? ' · varredura' : '') +
           (watch.entryConfluence ? ' · confluência com sinal Cloud' : '')
         : '';
-      find('.jh-structure').textContent=struct ? [
-        struct.structure?.status==='OBSERVED'?'Caixa fechada R'+struct.structure.rangeLevel:'Caixa sem janela USD-M',
-        struct.corridor?.status==='OBSERVED'?'Parede '+struct.corridor.roomRR+'R'+(struct.corridor.sameContract?' USD-M':' multi/fonte não exclusiva'):'Corredor não medido',
-        struct.rrToTarget!=null?'Alvo '+struct.rrToTarget+'R':'',
-        struct.emaException?'Base estrutural confirmada':''
-      ].filter(Boolean).join(' · '):'';
+      find('.jh-structure').textContent = [
+        eassetsText,
+        struct ? root.EncryptosE123Decision?.describeUsdMTrigger?.(struct.paperTrigger) : '',
+        struct ? 'Corredor ' + (root.EncryptosE123Decision?.describePaperCorridor?.(struct.corridor) || 'não medido') : '',
+        struct?.rrToTarget!=null?'Alvo '+struct.rrToTarget+'R':'',
+        struct?.emaException?'Base estrutural confirmada':''
+      ].filter(Boolean).join(' · ');
       picks.replaceChildren();
       if (rows.length) {
         const stamp = document.createElement('span');

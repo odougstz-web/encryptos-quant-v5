@@ -131,3 +131,75 @@ test('Super Painel cards render the screenshot states from the published Cloud c
   assert.match(lines[2].textContent,/Bloqueado na triagem.*E1: exaustão/);
   assert.match(lines[3].textContent,/Só observação/);
 });
+
+test('eAssets Range Level uses the exact period and preserves zero and missing separately', () => {
+  const api=harness().EncryptosE123Decision;
+  const native={'range_level:5m':4,'range_level:1m':0,'range_level:1D':1,'range_level:1h':null};
+  const raw=api.readEassetsRangeLevels(native,['rng5','rng15','rng1','rng1h','rng4h'],[2,'2',5,'',true]);
+  assert.deepEqual(JSON.parse(JSON.stringify(raw)),{'1m':0,'5m':4,'15m':2,'1d':1});
+  assert.equal(api.describeEassetsRange(raw,'5m'),'Range eAssets 5m · R4');
+  assert.equal(api.describeEassetsRange(raw,'15M'),'Range eAssets 15m · R2');
+  assert.equal(api.describeEassetsRange(raw,'1m'),'Range eAssets 1m · R0');
+  assert.equal(api.describeEassetsRange(raw,'1h'),'Range eAssets 1h · não informado');
+  assert.equal(api.describeEassetsRange(api.readEassetsRangeLevels({'range_level:4h':5}), '5m'),'Range eAssets 5m · não informado');
+  assert.equal(api.describeUsdMTrigger({status:'WAIT',rangeLevel:5}),'Gatilho USD-M · não confirmado');
+  assert.match(api.describeUsdMTrigger({status:'INSUFFICIENT_DATA'}),/dados insuficientes/);
+});
+
+test('Radar preserves published Range Level against matrix defaults and local diagnostic R2', () => {
+  const ctx=harness();
+  vm.runInContext(read(panel).replace('getState: function () { return state; }',
+    'getState: function () { return state; }, renderForTest: renderSuperPanelDom'),ctx);
+  const radar=ctx.EncryptosSuperEnsemble;
+  const map=radar.collectUnified500Map({
+    coins:{MMTUSDT:{price:1,'range_level:5m':4}},
+    matrix:{cols:['p','rng5','rng15'],rows:{MMTUSDT:[1,1,2],INITUSDT:[2]}}
+  });
+  assert.equal(map.MMTUSDT.__eassetsRangeLevels['5m'],4);
+  assert.equal(map.MMTUSDT.__eassetsRangeLevels['15m'],2);
+  assert.equal(map.INITUSDT['range_level:5m'],0,'existing normalized fallback is unchanged');
+  assert.equal(map.INITUSDT.__eassetsRangeLevels['5m'],undefined,'fallback is not reported as a published R0');
+  const host={style:{},querySelectorAll:()=>[]};
+  ctx.document={getElementById:id=>id==='eq-super-ensemble-host'?host:null,querySelectorAll:()=>[]};
+  radar.getState().open=true;
+  radar.getState().top5Audited=[{
+    symbol:'MMTUSDT',tf:'5m',price:1,chosenEngine:radar.ENGINE_CATALOG.E1_BOX_IGNITION,
+    eassetsRangeLevels:map.MMTUSDT.__eassetsRangeLevels,readyToEnter:false,reason:'Aguardar fechamento',
+    structureAudit:{paperTrigger:{status:'WAIT'},structure:{status:'OBSERVED',rangeLevel:2},
+      corridor:{status:'OBSERVED',sameContract:false,roomRR:0}}
+  },{
+    symbol:'INITUSDT',tf:'5m',price:1,chosenEngine:radar.ENGINE_CATALOG.E1_BOX_IGNITION,
+    eassetsRangeLevels:map.INITUSDT.__eassetsRangeLevels,readyToEnter:false,reason:'Aguardando candles'
+  }];
+  radar.renderForTest();
+  assert.match(host.innerHTML,/Range eAssets 5m · R4/);
+  assert.match(host.innerHTML,/Range eAssets 5m · não informado/);
+  assert.match(host.innerHTML,/Gatilho USD-M · não confirmado · corredor não confirmado no contrato Binance Perp/);
+  assert.doesNotMatch(host.innerHTML,/Caixa fechada R2|Range eAssets 5m · R0|corredor 0R/);
+  assert.equal(radar.getState().top5Audited[0].readyToEnter,false);
+});
+
+test('Desk HUD shows exact eAssets input separately from the worker proof, even without worker data', () => {
+  const ctx=harness();
+  const elements = {};
+  const blank = () => ({style:{setProperty(){}},classList:{toggle(){}},setAttribute(){},append(){},replaceChildren(){}});
+  ctx.window=ctx;
+  ctx.document={createElement:blank};
+  ctx.addEventListener=()=>{};
+  ctx.SuperSnapshot={read:()=>[]};
+  vm.runInContext(read('js/ui/desk-hud.js'),ctx);
+  const context={symbol:'MMTUSDT',tf:'5m',demo:false,eassetsRanges:{'5m':4}};
+  const host={querySelector:s=>elements[s]??=blank()};
+  const render=ctx.DeskHud.mount(host,()=>context,()=>{});
+  render();
+  assert.equal(elements['.jh-structure'].textContent,'Range eAssets 5m · R4');
+  context.radar={ts:Date.now(),scannedQueue:[{symbol:'MMTUSDT',tf:'5m',side:'LONG',verdict:'VETOED',
+    structureAudit:{paperTrigger:{status:'INSUFFICIENT_DATA'},structure:{status:'OBSERVED',rangeLevel:2},
+      corridor:{status:'OBSERVED',sameContract:false,roomRR:0}}}]};
+  render();
+  assert.match(elements['.jh-structure'].textContent,/R4.*dados insuficientes.*Corredor não confirmado no contrato Binance Perp/);
+  context.eassetsRanges={'5m':1};
+  render();
+  assert.match(elements['.jh-structure'].textContent,/5m · R1/);
+  assert.doesNotMatch(elements['.jh-structure'].textContent,/R2|0R/);
+});

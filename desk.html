@@ -29,6 +29,7 @@
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/phases-f1-f6.js?v=1.1.0"></script>
+<script src="./js/strategy/shared-e123-decision.js?v=1.5.2"></script>
 <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
 <script src="./js/ui/forca-btc-lenses.js?v=5.4"></script>
 <script src="./js/ui/desk-ranking.js?v=5.8"></script>
@@ -510,7 +511,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/desk-layout.css?v=4">
 <link rel="stylesheet" href="./css/desk-hud.css?v=2">
 <script src="./js/ui/super-snapshot.js?v=1"></script>
-<script src="./js/ui/desk-hud.js?v=7"></script>
+<script src="./js/ui/desk-hud.js?v=8"></script>
 <link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.3">
 </head>
 <body class="mode-cockpit eq-premium desk-carbon">
@@ -1009,7 +1010,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(!b||typeof b!=='object')return {};
     var out={}, rc=(b.coins&&typeof b.coins==='object')?b.coins:((b.data&&typeof b.data==='object')?b.data:{});
     Object.keys(rc).forEach(function(k){if(!SKIP[k.toLowerCase()]&&rc[k]&&typeof rc[k]==='object'&&!Array.isArray(rc[k]))out[nSym(k)]=Object.assign({},rc[k]);});
-    var m=b.matrix;
+    var readRanges=window.EncryptosE123Decision?.readEassetsRangeLevels;
+    var m=b.matrix, nativeRows={...out};
     if(m&&Array.isArray(m.cols)&&m.rows){
       var ix={}; m.cols.forEach(function(c,i){ix[c]=i;});
       var g=function(r,c,f){var p=ix[c];return(p!==undefined&&p<r.length&&Number.isFinite(+r[p]))?+r[p]:f;};
@@ -1019,12 +1021,14 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         var r=m.rows[k]; if(!Array.isArray(r)||!r.length)return;
         var sy=nSym(k),px=g(r,'p',0); if(px<=0)return;
         var c=out[sy]||{};
+        c.__eassetsRangeLevels=readRanges?.(nativeRows[sy],m.cols,r);
         Object.keys(km).forEach(function(mc){if(c[km[mc]]===undefined)c[km[mc]]=g(r,mc,0);});
         c.__session = c.__session || { hEb:g(r,'hEb',0), pkEb:g(r,'pkEb',0), hOi:g(r,'hOi',0), hRng:g(r,'hRng',0), cooled:Boolean(g(r,'cool',0)) };
         out[sy]=c;
       });
     }
     Object.keys(out).forEach(function(sy){
+      out[sy].__eassetsRangeLevels ??= readRanges?.(nativeRows[sy]);
       var eb=nv(out[sy]['exp_btc:5m'],0);
       if(S.prevEb5[sy]!==undefined && S.prevEb5[sy]<=0 && eb>0) S.flippedMap[sy]=Date.now();
       S.prevEb5[sy]=eb;
@@ -1534,7 +1538,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   const updateHud = DeskHud.mount($id('signalHud'), () => ({
     symbol: loadId ? S.sym : '', tf: S.tf, demo: S.demo,
-    radar: S.radar
+    radar: S.radar, eassetsRanges: S.std?.[S.sym]?.__eassetsRangeLevels
   }), row => {
     setRadar(false,true);
     openCoin(row.symbol,row.tf,true,false);
