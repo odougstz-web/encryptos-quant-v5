@@ -22,7 +22,7 @@ test('actual Worker Paper loader uses exact USD-M and never promotes a contextua
     const url=new URL(raw);
     calls.push(raw);
     if(url.hostname==='fapi.binance.com'){
-      if (mode==='denied') return reply(null,451);
+      if (mode==='denied') return {...reply(null,451),headers:{get:name=>name==='retry-after'?'240':null}};
       const rows=windowFor(300,42,Math.floor(clock/300000)*300000);
       if(url.searchParams.has('endTime')) return reply(rows.slice(0,-1));
       if(mode==='gap' || mode==='no-budget') rows.splice(rows.length-6,1);
@@ -77,5 +77,33 @@ test('actual Worker Paper loader uses exact USD-M and never promotes a contextua
     assert.equal(market.audit.contextMarket,'BINANCE_SPOT');
     assert.equal(calls.filter(u=>u.includes('fapi.binance.com')).length,1);
     assert.ok(calls.every(u=>!u.includes('endTime=')));
+
+    calls=[];mode='healthy';
+    market=await fetchPaperEntryKlines('RIVERUSDT','5m',60,budget);
+    assert.equal(market.audit.source,'DIRECT_USD_M','fresh official cache stays eligible during backoff');
+    assert.equal(calls.length,0);
+    market=await fetchPaperEntryKlines('FRAXUSDT','5m',60,budget);
+    assert.equal(market.audit.failure,'USD_M_HTTP_451');
+    assert.equal(market.audit.repair,'USD_M_PRIMARY_BACKOFF');
+    assert.equal(market.audit.source,null);
+    assert.equal(calls.length,1);
+    assert.match(calls[0],/data-api\.binance\.vision/);
+    market=await fetchPaperEntryKlines('FRAXUSDT','5m',60,budget);
+    assert.equal(market.audit.source,null);
+    assert.equal(calls.length,1,'context cached without becoming eligible');
+
+    clock+=181000;
+    calls=[];
+    market=await fetchPaperEntryKlines('FRAXUSDT','5m',60,budget);
+    assert.equal(market.audit.repair,'USD_M_PRIMARY_BACKOFF','honors Retry-After longer than base backoff');
+    assert.equal(calls.length,1);
+    assert.match(calls[0],/data-api\.binance\.vision/);
+    clock+=60000;
+    calls=[];
+    market=await fetchPaperEntryKlines('FRAXUSDT','5m',60,budget);
+    assert.equal(market.audit.source,'DIRECT_USD_M');
+    assert.equal(market.audit.failure,null);
+    assert.equal(calls.length,1);
+    assert.match(calls[0],/fapi\.binance\.com/);
   } finally { global.fetch=originalFetch; Date.now=originalClock; }
 });
