@@ -19,13 +19,14 @@ const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
 const LiquidityWatch = require('../js/strategy/liquidity-watch.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
+const {observePaperEntryComparison} = require('../js/strategy/paper-entry-shadow-telemetry.js');
 const FourPillarRadar = require('../js/strategy/four-pillar-radar.js');
 
 const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.8';
+const VERSION = '5.4.9';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1103,6 +1104,8 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
       marketSource: perp ? 'BINANCE_USDM' : 'BINANCE_SPOT', marketSymbol:cleanSym, marketTf:tf,
+      marketCloseTimeMs: perp ? Number(k[6]) : null,
+      marketObservedAtMs: perp ? receivedAt : null,
       observedBuyQuote: perp ? LiquidityWatch.observedPerpBar(k, receivedAt)?.observedBuyQuote ?? null : null,
       observedTrades: perp ? CACHED_SANDBOX?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, receivedAt) ?? null : null,
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
@@ -2412,8 +2415,34 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       reloadConfirmed: route.reloadConfirmed, flowApproved: deskTakerGate.approved, legacyApproved: phaseGate.approved
     }) || null;
   } catch (error) { log('PHASE-SHADOW-WARN', String(error?.message || error)); }
+  // Counterfactual telemetry only: collect baseline reasons after the veto and
+  // sizing gates. The observer never supplies a signal, order or fallback.
+  let entryShadow = null;
+  try {
+    const confirmedPhaseMatches = tf === '5m' && phaseEvidence?.phase === phaseGate.actual &&
+      phaseEvidence?.close5mSec === barInfo.closedBar?.time + 300;
+    const corridor = structureAudit.corridor;
+    entryShadow = observePaperEntryComparison({
+      symbol:sym,side,tf,asOfSec:structureAsOfSec,candles:candlesTf,native15m:macroByTf['15m'],
+      baseline:{
+        strategy:route.strategyKey,verdict:veto?'VETOED':'APPROVED',firstVeto:veto,
+        triggerCloseSec:barInfo.closedBar?.time + ({'5m':300, '15m':900}[tf] || 0),
+        structureStatus:route.paperTrigger?.status,structureReason:route.paperTrigger?.reason
+      },
+      checks:{
+        phase:phaseGate.checked ? phaseGate.approved : undefined,
+        sharedPhase:phaseGate.checked && confirmedPhaseMatches ? phaseGate.approved : undefined,
+        flow:flowEvidence.realTaker && Number.isFinite(deskTakerGate.observed) ? deskTakerGate.approved : undefined,
+        risk:typeof riskPlan?.feasible==='boolean' ? riskPlan.feasible : undefined,
+        corridor:corridor?.status==='OBSERVED'&&corridor.sameContract===true&&Number.isFinite(corridor.roomRR)
+          ? corridor.roomRR>=cfg.minCorridorRR : undefined,
+        macro:cfg.mtfEnabled && !macroUnavailable ? !macroVeto : undefined,
+        eligibility:botEnabledByUser&&botAllowedByRegime&&reentryAllowed
+      }
+    });
+  } catch (error) { log('ENTRY-SHADOW-WARN', String(error?.message || error)); }
   const radarEntry = {
-    phaseEvidence, phaseShadow, structureAudit,
+    phaseEvidence, phaseShadow, structureAudit, entryShadow,
     liquidityWatch: watch && {
       ...watch,
       oiTrend5m:oi5Raw, lsr5m:lsrAvailable ? lsrRaw : null,
@@ -4041,6 +4070,7 @@ async function runCloudAlertCycle() {
       phaseObserved: candidate.phaseEvidence?.phase ?? null,
       phaseClose5mSec: candidate.phaseEvidence?.close5mSec ?? null,
       phaseShadow: candidate.phaseShadow || null,
+      entryShadow: candidate.entryShadow || null,
       structureAudit: candidate.structureAudit || null,
       paperTriggerId: candidate.structureAudit?.paperTrigger?.eventId || null,
       trapApproved: candidate.audit?.trapApproved ?? null,
