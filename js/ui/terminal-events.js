@@ -38,11 +38,13 @@ window.switchMainTab = function (tab) {
         document.getElementById(`view-${t}`)?.classList.toggle('hidden', t !== tab);
       });
       document.querySelectorAll('.nav-tab-btn').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-tab') === tab));
         b.className = b.getAttribute('data-tab') === tab
           ? 'nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition bg-terminal-850 text-white border border-terminal-700'
           : 'nav-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold transition text-[#8a8a95] hover:text-white border border-transparent';
       });
       document.querySelectorAll('.mobile-nav-btn').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-tab') === tab));
         b.className = b.getAttribute('data-tab') === tab
           ? 'mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl bg-terminal-850 text-white border border-terminal-700'
           : 'mobile-nav-btn flex flex-col items-center justify-center py-2 rounded-xl text-[#8a8a95] border border-transparent';
