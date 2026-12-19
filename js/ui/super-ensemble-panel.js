@@ -359,12 +359,17 @@
       (root && root.EncryptosCloudSync && root.EncryptosCloudSync.getLatestBatch && root.EncryptosCloudSync.getLatestBatch()) ||
       lsGet(LS_CLOUD_LATEST_KEY, null) || {};
     var out = {}, curated = (batch && (batch.coins || batch.data)) || {};
+    var directBySymbol = {};
+    var readRanges = root?.EncryptosE123Decision?.readEassetsRangeLevels;
     var rankOrd = 0;
     Object.keys(curated).forEach(function (k) {
       var sym = normSym(k);
       if (sym && sym.length >= 5 && curated[k] && typeof curated[k] === 'object' && !Array.isArray(curated[k])) {
         rankOrd++;
-        out[sym] = Object.assign({ __panelRank: curated[k].__panelRank || rankOrd }, curated[k]);
+        directBySymbol[sym] = curated[k];
+        out[sym] = Object.assign({ __panelRank: curated[k].__panelRank || rankOrd }, curated[k], {
+          __eassetsRangeLevels: curated[k].__eassetsRangeLevels ?? readRanges?.(curated[k])
+        });
       }
     });
 
@@ -387,6 +392,8 @@
         var sym = normSym(rawK), px = g(row, 'p', 0); if (!sym || px <= 0) return;
         if (!out[sym]) { rankOrd++; out[sym] = { __panelRank: rankOrd }; }
         var target = out[sym];
+        target.__eassetsRangeLevels = directBySymbol[sym]?.__eassetsRangeLevels ??
+          readRanges?.(directBySymbol[sym], mat.cols, row);
         Object.keys(colMap).forEach(function (mc) { var dest = colMap[mc]; if (target[dest] === undefined) target[dest] = g(row, mc, dest === 'lsr:5m' ? 1.45 : 0); });
         if (!target.__session) target.__session = { hEb: g(row, 'hEb', 0), pkEb: g(row, 'pkEb', 0), hOi: g(row, 'hOi', 0), hRng: g(row, 'hRng', 0), hHft: g(row, 'hHft', 0), cooled: Boolean(g(row, 'cool', 0)) };
       });
@@ -398,7 +405,9 @@
         var sym = normSym(k);
         if (sym && !out[sym] && termState.rawSymbolsMap[k]) {
           rankOrd++;
-          out[sym] = Object.assign({ __panelRank: rankOrd }, termState.rawSymbolsMap[k]);
+          out[sym] = Object.assign({ __panelRank: rankOrd }, termState.rawSymbolsMap[k], {
+            __eassetsRangeLevels: termState.rawSymbolsMap[k].__eassetsRangeLevels ?? readRanges?.(termState.rawSymbolsMap[k])
+          });
         }
       });
     }
@@ -803,13 +812,15 @@
     var sharedControl = controlApi ? controlApi.getConfig() : null;
     var layers = controlApi?.resolvePaperEntryTimeframes?.(sharedControl?.mtf?.entryTf || tfOverride || state.tf || '15m', null, sharedControl);
     var tf = layers?.entryTf || ((tfOverride || state.tf) === '15m' ? '15m' : '5m');
+    var rangeLevels = candidate.rawCoin?.__eassetsRangeLevels ??
+      root?.EncryptosE123Decision?.readEassetsRangeLevels?.(candidate.rawCoin) ?? {};
     var cacheKey = [sym,tf,candidate.bucket,candidate.bucketState,sharedControl?.revision?.id || '',JSON.stringify(sharedControl?.strategy || {}),JSON.stringify(sharedControl?.worker || {}),JSON.stringify(sharedControl?.risk || {}),Math.floor(Date.now()/((tf==='15m'?900:tf==='1m'?60:300)*1000))].join(':');
     var cached = top5AuditCache.get(cacheKey);
     if (cached && (Date.now() - cached.ts) < 20000) {
       return Object.assign({}, cached.data, {
         ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
         bucket: candidate.bucket, bucketState: candidate.bucketState, bucketShortTag: candidate.bucketShortTag,
-        curTier: candidate.curTier, inC3: candidate.inC3, isBinanceAlpha: candidate.isBinanceAlpha
+        curTier: candidate.curTier, inC3: candidate.inC3, isBinanceAlpha: candidate.isBinanceAlpha, eassetsRangeLevels: rangeLevels
       });
     }
 
@@ -823,7 +834,7 @@
       return {
         symbol: sym, shortSym: candidate.shortSym, tf: tf, price: candidate.price,
         bucket: candidate.bucket, bucketState: candidate.bucketState, bucketShortTag: candidate.bucketShortTag,
-        isBinanceAlpha: candidate.isBinanceAlpha, accumLabel: candidate.accum.label,
+        isBinanceAlpha: candidate.isBinanceAlpha, accumLabel: candidate.accum.label, eassetsRangeLevels: rangeLevels,
         chosenEngine: ENGINE_CATALOG[candidate.preEngine] || ENGINE_CATALOG.E1_BOX_IGNITION,
         scores: { E1: 60, E2: 55, E3: 55 }, readyToEnter: false,
         reason: candidate.armingHint || 'Aguardando candles da corretora', candidate: candidate
@@ -1157,7 +1168,7 @@
     } else if (winner.key === 'E2_RELOAD_INCUBATOR') {
       reason = '🔄 Pullback Concluído: Reteste defendido em $' + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + candidate.trMin1 + '/m + OI ' + fmtSigned(candidate.oiEff, 1);
     } else {
-      reason = '🎯 Nova caixa R' + paperTrigger.rangeLevel + ' rompida a $' + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + hftJump.toFixed(1) + 'x + OI ' + fmtSigned(candidate.oiEff, 1);
+      reason = '🎯 Segunda caixa rompida no USD-M a $' + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + hftJump.toFixed(1) + 'x + OI ' + fmtSigned(candidate.oiEff, 1);
     }
 
     var auditedObj = {
@@ -1172,7 +1183,7 @@
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
-      structureAudit, paperTrigger, paperBucket,
+      structureAudit, paperTrigger, paperBucket, eassetsRangeLevels: rangeLevels,
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason, monitoringState: monitoringState, flowGate: flowGate, flowEvidence: flowEvidence,
       structuralStopVeto: Boolean(adaptivePlanVeto && /stop_estrutural_esticado/.test(adaptivePlanVeto)),
       adaptiveRiskPlan: adaptivePlanValid ? adaptiveRiskPlan : null,
@@ -1205,6 +1216,8 @@
     var candleClock=Math.floor(Date.now()/((entryTf==='15m'?900:entryTf==='1m'?60:300)*1000));
     var keyNow = entryTf + ':' + candleClock + '|' + state.activeBucketFilter + '|' + (state.onlyBinanceAlpha ? 'ALPHA' : 'ALL') + '|' + top5Seed.map(function (x) { return x.symbol + ':' + x.bucket + ':' + x.bucketState; }).join(',');
     if (!force && keyNow === state.lastAuditKey && (Date.now() - state.lastAuditTs) < 18000 && state.top5Audited.length) {
+      const picked = new Map(top5Seed.map(item => [item.symbol, item.rawCoin?.__eassetsRangeLevels ?? {}]));
+      state.top5Audited.forEach(item => { if (picked.has(item.symbol)) item.eassetsRangeLevels = picked.get(item.symbol); });
       renderSuperPanelDom(); return state.top5Audited;
     }
 
@@ -1513,16 +1526,18 @@
                   '<div style="margin-top:7px;padding:7px 9px;border-radius:10px;background:#0c0c10;border:1px solid #23232b;">' +
                     '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;">' +
                       '<strong style="color:' + (it.readyToEnter ? '#00ff88' : '#f97316') + ';">' + engM.icon + ' ' + esc(engM.shortName) + '</strong>' +
-                      '<span style="font-size:9.5px;color:#8a8a95;">Base ' + (it.effDistBaseAtr != null ? it.effDistBaseAtr : '--') + ' ATR' + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
+                      '<span style="font-size:9.5px;color:#8a8a95;">Dist. local ' + (it.effDistBaseAtr != null ? it.effDistBaseAtr : '--') + ' ATR' + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
                     '</div>' +
                     '<div style="font-size:11px;color:#d4d4d8;margin-top:4px;line-height:1.4;">Radar · ' + esc(it.tf) + ' · ' + esc(it.reason || '') + '</div>' +
                     (it.phaseEvidence ? '<div style="font-size:11px;margin-top:4px;color:#8a8a95;">Fase local fechada · ' +
                       esc(it.phaseEvidence.status === 'UNAVAILABLE' ? 'sem janela confiável' : it.phaseEvidence.phase +
                       (it.phaseEvidence.status === 'PARTIAL' ? ' · dados parciais' : '')) + '</div>' : '') +
-                    (it.structureAudit?.structure?.status==='OBSERVED' ?
-                      '<div style="font-size:10px;margin-top:4px;color:#a1a1aa;">Caixa fechada R' + esc(it.structureAudit.structure.rangeLevel) +
-                      ' · corredor ' + esc(root.EncryptosE123Decision.describePaperCorridor?.(it.structureAudit.corridor) || 'não medido') +
-                      (it.structureAudit.emaException ? ' · base confirmada acima da EMA' : '') + '</div>' : '') +
+                    '<div style="font-size:11px;margin-top:4px;color:#d4d4d8;">' +
+                      esc(root.EncryptosE123Decision?.describeEassetsRange?.(it.eassetsRangeLevels,it.tf) || 'Range eAssets · indisponível') + '</div>' +
+                    '<div style="font-size:10px;margin-top:4px;color:#a1a1aa;">' +
+                      esc(root.EncryptosE123Decision?.describeUsdMTrigger?.(it.structureAudit?.paperTrigger || it.paperTrigger) || 'Gatilho USD-M · não confirmado') +
+                      ' · corredor ' + esc(root.EncryptosE123Decision?.describePaperCorridor?.(it.structureAudit?.corridor) || 'não medido') +
+                      (it.structureAudit?.emaException ? ' · base confirmada acima da EMA' : '') + '</div>' +
                     '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);margin-top:5px;overflow-wrap:anywhere;"></div>' +
                     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +
                       '<div><div style="display:flex;justify-content:space-between;"><span>🚀 E1</span><strong style="color:#fff;">' + (it.scores ? it.scores.E1 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E1 : 0) + '%;background:' + (engM.id === 'E1_BOX_IGNITION' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +

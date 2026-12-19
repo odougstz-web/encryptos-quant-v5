@@ -58,6 +58,47 @@
     };
   }
 
+  const EASSETS_RANGE_COLUMNS = Object.freeze({
+    '1m':'rng1','5m':'rng5','15m':'rng15','30m':'rng30','1h':'rng1h','4h':'rng4h','1d':'rng1d'
+  });
+
+  // Preserve published eAssets values, including an explicit zero. Neither
+  // neighbouring periods nor candle-derived compression fill a missing value.
+  function readEassetsRangeLevels(coin = {}, columns = [], row = []) {
+    if (!Array.isArray(columns)) columns = [];
+    if (!Array.isArray(row)) row = [];
+    const levels = {};
+    const level = value => {
+      if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+(?:\.0+)?$/.test(value.trim()))) return null;
+      const numeric = Number(value);
+      return Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : null;
+    };
+    for (const [tf,col] of Object.entries(EASSETS_RANGE_COLUMNS)) {
+      const direct = level(coin?.['range_level:'+tf]) ?? (tf === '1d' ? level(coin?.['range_level:1D']) : null);
+      const index = columns.indexOf(col);
+      const value = direct ?? (index >= 0 ? level(row[index]) : null);
+      if (value !== null) levels[tf] = value;
+    }
+    return levels;
+  }
+
+  function describeEassetsRange(levels, tf) {
+    const period = String(tf || '').toLowerCase();
+    const level = Object.prototype.hasOwnProperty.call(EASSETS_RANGE_COLUMNS, period) ? levels?.[period] : null;
+    return 'Range eAssets ' + period + ' · ' +
+      (Number.isSafeInteger(level) && level >= 0 ? 'R' + level : 'não informado');
+  }
+
+  function describeUsdMTrigger(trigger) {
+    if (trigger?.status === 'PASS') {
+      const label = {E1:'rompimento fechado',E2:'reteste defendido',E3:'segunda caixa rompida'};
+      const setup = trigger.setup || trigger.provenSetup;
+      return 'Gatilho USD-M · ' + (Object.prototype.hasOwnProperty.call(label, setup) ? label[setup] : 'confirmado');
+    }
+    return trigger?.status === 'INSUFFICIENT_DATA'
+      ? 'Gatilho USD-M · dados insuficientes' : 'Gatilho USD-M · não confirmado';
+  }
+
   function extractMtfAccumulation(coin = {}) {
     const r5 = Math.round(Math.max(n(coin['range_level:5m']), n(coin['range_level:1m'])));
     const r15 = Math.round(Math.max(n(coin['range_level:15m']), n(coin['range_level:30m'])));
@@ -699,5 +740,5 @@
     return null;
   }
 
-  return { describePaperTrigger, describePaperCorridor, describePaperTriggerPair, directionalChartSignals, confirmedReload, freshClosedBreak, buildPaperTriggerEvidence, resolvePaperTriggerBucket, lockPaperTrigger, validatePaperTrigger, paperTriggerForRisk, samePaperTrigger, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
+  return { readEassetsRangeLevels, describeEassetsRange, describeUsdMTrigger, describePaperTrigger, describePaperCorridor, describePaperTriggerPair, directionalChartSignals, confirmedReload, freshClosedBreak, buildPaperTriggerEvidence, resolvePaperTriggerBucket, lockPaperTrigger, validatePaperTrigger, paperTriggerForRisk, samePaperTrigger, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });
