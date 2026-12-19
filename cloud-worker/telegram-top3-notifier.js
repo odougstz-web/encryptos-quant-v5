@@ -221,7 +221,8 @@ const KLINE_CACHE = new Map();
 const KLINE_1M_CACHE = new Map();
 const PERP_FLOW_REPAIR_CACHE = new Map();
 const PAPER_KLINE_CACHE = new Map();
-let paperKlineRepairBackoffUntilMs = 0;
+const PAPER_KLINE_CONTEXT_CACHE = new Map();
+let paperKlineHostBackoff = { untilMs:0, failure:null };
 const PERP_FLOW_REPAIR_PER_CYCLE = 4;
 let perpFlowBackoffUntilMs = 0;
 const DECISION_DEDUPE_MAP = new Map();
@@ -1173,9 +1174,13 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = n
         const response = await fetch(url,{signal:AbortSignal.timeout(timeoutMs)});
         if (!response.ok) {
           if ([418,429,451].includes(response.status)) {
-            const retryAfter = Number(response.headers?.get?.('retry-after'));
-            paperKlineRepairBackoffUntilMs = Math.max(paperKlineRepairBackoffUntilMs,
-              Date.now() + Math.max(180000, Number.isFinite(retryAfter) ? retryAfter * 1000 : 0));
+            const now = Date.now();
+            const rawRetry = response.headers?.get?.('retry-after') || '';
+            const retryMs = /^\d+$/.test(rawRetry) ? Number(rawRetry)*1000 : Date.parse(rawRetry)-now;
+            paperKlineHostBackoff = {
+              untilMs:Math.max(paperKlineHostBackoff.untilMs,now+Math.max(180000,Number.isFinite(retryMs)?retryMs:0)),
+              failure:'USD_M_HTTP_'+response.status
+            };
           }
           return {rows:[], failure:'USD_M_HTTP_'+response.status};
         }
@@ -1186,7 +1191,9 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = n
           : {rows:[], failure:'USD_M_INVALID_PAYLOAD'};
       } catch (_) { return {rows:[], failure:'USD_M_FETCH_UNAVAILABLE'}; }
     }
-    const primary = await official(fapiUrl,6000);
+    const primaryBackoff = Date.now() < paperKlineHostBackoff.untilMs;
+    const primary = primaryBackoff ? {rows:[],failure:paperKlineHostBackoff.failure} : await official(fapiUrl,6000);
+    if (primaryBackoff) paperEntry.repair = 'USD_M_PRIMARY_BACKOFF';
     rows = primary.rows;
     paperEntry.failure = primary.failure || paperKlineCoverage(rows,cleanSym,tf,Date.now());
     if (!paperEntry.failure) paperEntry.source = 'DIRECT_USD_M';
@@ -1195,7 +1202,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = n
     // query ends at the last close; never include Spot or an invented live bar.
     const canRepair = ['USD_M_CONTIGUOUS_CLOSES_MISSING','USD_M_WARMUP_INCOMPLETE'].includes(paperEntry.failure);
     const repairBudget = paperEntry.repairBudget;
-    if (canRepair && repairBudget?.remaining > 0 && Date.now() >= paperKlineRepairBackoffUntilMs) {
+    if (canRepair && repairBudget?.remaining > 0 && Date.now() >= paperKlineHostBackoff.untilMs) {
       repairBudget.remaining--;
       const live = rows.at(-1);
       const rebuilt = await official(fapiUrl+'&endTime='+(live.marketOpenTimeMs-1),3000);
@@ -1209,9 +1216,12 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = n
         paperEntry.repair = 'RECOVERED';
       }
     } else if (canRepair) {
-      paperEntry.repair = Date.now() < paperKlineRepairBackoffUntilMs ? 'USD_M_REPAIR_BACKOFF' : 'USD_M_REPAIR_BUDGET';
+      paperEntry.repair = Date.now() < paperKlineHostBackoff.untilMs ? 'USD_M_REPAIR_BACKOFF' : 'USD_M_REPAIR_BUDGET';
     }
     if (!paperEntry.source && rows.length < 40) {
+      const contextHit = PAPER_KLINE_CONTEXT_CACHE.get(cacheKey);
+      const contextAge = Date.now() - Number(contextHit?.ts);
+      if (contextAge>=0 && contextAge<ttlMs) return contextHit.rows;
       const contextual = await tryUrl(spotUrl,1,minNeed);
       if (contextual.length > rows.length) rows = contextual;
     }
@@ -1297,6 +1307,10 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = n
     cacheMap.set(cacheKey, { ts: Date.now(), rows,
       paperAudit:paperEntry ? {source:paperEntry.source,failure:paperEntry.failure,repair:paperEntry.repair} : null });
     if (cacheMap.size > 140) cacheMap.delete(cacheMap.keys().next().value);
+  }
+  if (paperEntry && !paperEntry.source && rows.length >= minNeed && rows.every(b=>b.marketSource!=='BINANCE_USDM')) {
+    PAPER_KLINE_CONTEXT_CACHE.set(cacheKey,{ts:Date.now(),rows});
+    if (PAPER_KLINE_CONTEXT_CACHE.size>140) PAPER_KLINE_CONTEXT_CACHE.delete(PAPER_KLINE_CONTEXT_CACHE.keys().next().value);
   }
   return rows;
 }
