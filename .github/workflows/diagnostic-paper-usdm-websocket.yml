@@ -2,6 +2,8 @@ name: Diagnóstico Paper USD-M WebSocket
 on:
   push:
     branches: [diagnostic-paper-usdm-websocket]
+  pull_request:
+    paths: ['.github/workflows/diagnostic-paper-usdm-websocket.yml']
 permissions: {}
 jobs:
   probe:
