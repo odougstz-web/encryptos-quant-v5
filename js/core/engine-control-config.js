@@ -395,6 +395,27 @@
     return layers;
   }
 
+  // Paper E1/E2/E3 execute on Desk's 5m/15m. A profile trained on another
+  // timeframe is visible as context, not an entry override or score bonus.
+  function resolvePaperEntryTimeframes(baseTf, learnedTf, rawConfig, opts) {
+    var c=normalize(rawConfig || getConfig());
+    var layers=resolveTimeframes(baseTf,null,c);
+    var requested=String(opts?.mtfEnabled===false ? (baseTf||c.mtf.entryTf) : layers.entryTf).toLowerCase();
+    var profileTf=validTf(learnedTf,null);
+    var fastExplicit=c.mtf.travelMode==='FAST_HFT_SCALP'&&requested==='1m'&&
+      String(baseTf||c.mtf.entryTf).toLowerCase()==='1m';
+    var entryTf=(requested==='5m'||requested==='15m'||fastExplicit)?requested:
+      (String(c.mtf.entryTf).toLowerCase()==='15m'?'15m':'5m');
+    return Object.assign({},layers,{
+      entryTf:entryTf,
+      requestedEntryTf:requested,
+      entryTfClamped:requested!==entryTf,
+      learnedTimeframeUsed:false,
+      profileTimeframe:profileTf,
+      profileCompatible: Boolean(c.mtf.useLearnedTimeframe&&profileTf&&profileTf===entryTf)
+    });
+  }
+
   function readLocal() {
     try {
       if (typeof localStorage === 'undefined') return null;
@@ -759,6 +780,7 @@
     fromLegacy: fromLegacy,
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,
+    resolvePaperEntryTimeframes: resolvePaperEntryTimeframes,
     createDecisionEvent: createDecisionEvent,
     paperStatus, workerVerdict, workerChartAudit, currentWorkerRows, resolveOperationalState,
     getConfig: getConfig,

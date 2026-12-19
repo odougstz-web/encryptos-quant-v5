@@ -41,7 +41,7 @@
         <div class="jh-info">
           <h2></h2><div class="jh-engine"></div>
           <div class="jh-bars"></div><div class="jh-local"></div>
-          <div class="jh-cloud"></div><div class="jh-phase"></div><div class="jh-watch"></div>
+          <div class="jh-cloud"></div><div class="jh-phase"></div><div class="jh-watch"></div><div class="jh-structure"></div>
         </div>
       </div>
       <div class="jh-picks" aria-label="Top 5 do Super Painel"></div>`;
@@ -81,7 +81,8 @@
         shadow ? 'teste ' + (shadow.result==='PASS'?'passaria':shadow.result==='INSUFFICIENT_DATA'?'sem dados suficientes':'aguardaria') + ' · sem alterar o veto' : ''
       ].filter(Boolean).join(' · ') : '';
       const protection = protectedPosition ? 'Ledger Paper · stop 0x0 registrado' : '';
-      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch,phaseText,protection]);
+      const struct=remote?.structureAudit;
+      const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch,phaseText,protection,struct]);
       if (previous === signature) return;
       previous = signature;
       find('h2').textContent = symbol ? symbol.replace(/USDT$/, '') + ' / ' + tf : 'Radar';
@@ -104,6 +105,12 @@
         ? 'Estudo LONG · ' + watch.tf + ' · ' + flowLabel(watch) + (watch.swept && watch.state!=='WATCH_SWEEP' ? ' · varredura' : '') +
           (watch.entryConfluence ? ' · confluência com sinal Cloud' : '')
         : '';
+      find('.jh-structure').textContent=struct ? [
+        struct.structure?.status==='OBSERVED'?'Caixa fechada R'+struct.structure.rangeLevel:'Caixa sem janela USD-M',
+        struct.corridor?.status==='OBSERVED'?'Parede '+struct.corridor.roomRR+'R'+(struct.corridor.sameContract?' USD-M':' multi/fonte não exclusiva'):'Corredor não medido',
+        struct.rrToTarget!=null?'Alvo '+struct.rrToTarget+'R':'',
+        struct.emaException?'Base estrutural confirmada':''
+      ].filter(Boolean).join(' · '):'';
       picks.replaceChildren();
       if (rows.length) {
         const stamp = document.createElement('span');

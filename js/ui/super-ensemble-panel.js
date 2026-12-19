@@ -772,7 +772,8 @@
     var parseK = function (arr, mult, perp, observedAt) {
       return arr.map(function (k) {
         var o = +k[1] * mult, h = +k[2] * mult, l = +k[3] * mult, c = +k[4] * mult, v = (+k[5] || 0) / mult, qv = +k[7] || (v * c);
-        return { time: Math.floor(+k[0] / 1000), open: o, high: h, low: l, close: c, volume: qv > 0 ? qv : v * c, trades: +k[8] || 0, takerBuyVol: +k[10] || (qv * (c >= o ? 0.55 : 0.45)), observedBuyQuote: perp ? root?.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k, observedAt) ?? null : null, observedTrades: perp ? root?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, observedAt) ?? null : null };
+        var observedBuyQuote=perp ? root?.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k, observedAt) ?? null : null;
+        return { time: Math.floor(+k[0] / 1000), open: o, high: h, low: l, close: c, volume: qv > 0 ? qv : v * c, marketSource:perp?'BINANCE_USDM':'BINANCE_SPOT', trades: +k[8] || 0, takerBuyVol: observedBuyQuote ?? (+k[10] || (qv * (c >= o ? 0.55 : 0.45))), observedBuyQuote, observedTrades: perp ? root?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, observedAt) ?? null : null };
       });
     };
     var isPerpFirst = Boolean(state.alphaRegistry.perpOnlySyms[clean] || clean !== 'BTCUSDT');
@@ -800,9 +801,9 @@
     var sym = candidate.symbol;
     var controlApi = root && root.EncryptosEngineControl;
     var sharedControl = controlApi ? controlApi.getConfig() : null;
-    var layers = controlApi ? controlApi.resolveTimeframes(tfOverride || state.tf || '15m', null, sharedControl) : null;
-    var tf = layers ? layers.entryTf : (tfOverride || state.tf || '15m');
-    var cacheKey = sym + ':' + tf + ':' + candidate.bucketState;
+    var layers = controlApi?.resolvePaperEntryTimeframes?.(sharedControl?.mtf?.entryTf || tfOverride || state.tf || '15m', null, sharedControl);
+    var tf = layers?.entryTf || ((tfOverride || state.tf) === '15m' ? '15m' : '5m');
+    var cacheKey = [sym,tf,candidate.bucket,candidate.bucketState,sharedControl?.revision?.id || '',JSON.stringify(sharedControl?.strategy || {}),JSON.stringify(sharedControl?.worker || {}),JSON.stringify(sharedControl?.risk || {}),Math.floor(Date.now()/((tf==='15m'?900:tf==='1m'?60:300)*1000))].join(':');
     var cached = top5AuditCache.get(cacheKey);
     if (cached && (Date.now() - cached.ts) < 20000) {
       return Object.assign({}, cached.data, {
@@ -1086,14 +1087,15 @@
     if (liqSnap && liqSnap.ok && liqSnap.nearestAskWall && liqSnap.nearestAskWall.distPct > 0) {
       var netRoom = Math.max(0, liqSnap.nearestAskWall.distPct - 0.15), effRiskPct = (stopDist / entry) * 100 + 0.15;
       corridorRR = Number((netRoom / Math.max(0.25, effRiskPct)).toFixed(2));
-      if (corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
+      if (!candleShieldVeto && corridorRR < 1.25 && liqSnap.nearestAskWall.usd > 55000) candleShieldVeto = 'Parede ASK (' + corridorRR + 'R < 1.25R)';
     }
 
     var strategyCfg = sharedControl && sharedControl.strategy || {};
     var flowEvidence = {
       ratio: closedTaker, minimum: Number(strategyCfg.minTakerRatio || 1.15), wick: upperWickPct,
       strategy: winner.bucket, reloadConfirmed: reloadSignal,
-      realTaker: Number.isFinite(closedBar.takerBuyVol) && closedBar.takerBuyVol >= 0 && closedBar.volume > 0 && closedBar.takerBuyVol <= closedBar.volume,
+      requireMeasuredTaker: true,
+      realTaker: sharedEngineDecision.measuredTaker(closedBar),
       freshBreak: freshBreak, directionalClose: closedBar.close > closedBar.open,
       macroCause: Boolean((winner.bucket === 'E2' || candidate.accum.hasHtfAccum) && !macroBlock),
       flowConfirmed: Boolean(candidate.oiEff >= Number(strategyCfg.minOiTrend ?? 2) && hftJump >= 1.25),
@@ -1102,9 +1104,26 @@
     };
     var flowGate = sharedEngineDecision.evaluateTakerContext(flowEvidence);
     if (!flowGate.approved && !candleShieldVeto) candleShieldVeto = 'Taker / fluxo: ' + flowGate.mode + ' (' + closedTaker + ' / ' + flowGate.minimum + ')';
+    var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
+    var decisionAt = Date.now();
+    var structureAudit = {
+      structure: sharedEngineDecision.observePaperStructure({candles:candlesTf,tf,side:'LONG',asOfSec:Math.floor(decisionAt/1000),atr,entry}),
+      corridor: sharedEngineDecision.observePaperCorridor({liq:liqSnap,side:'LONG',entry,stop:!adaptivePlanVeto?stop:null,nowMs:decisionAt,costPct:ROUNDTRIP_COST*100}),
+      rrToTarget:netRR, routeApproved:engineDecision.readyToEnter, flowApproved:flowGate.approved,
+      threshold:Number(sharedControl?.worker?.minCorridorRR ?? 1.25), emaException:false, routeTriggerOpenSec:closedBar.time
+    };
+    if(!candleShieldVeto && winner.bucket!=='E1' && distEma29Pct > Number(strategyCfg.maxDistEma29Pct ?? 3.5)){
+      structureAudit.emaException=sharedEngineDecision.canUseStructureInsteadOfEma({
+        strategy:winner.bucket,side:'LONG',tf,structure:structureAudit.structure,corridor:structureAudit.corridor,
+        entry,stop,rrToTarget:netRR,minimum:structureAudit.threshold,baseDistAtr:effDistBaseAtr,
+        routeApproved:structureAudit.routeApproved,flowApproved:structureAudit.flowApproved,nowMs:decisionAt,
+        routeTriggerOpenSec:closedBar.time
+      });
+      if(!structureAudit.emaException)candleShieldVeto='Distância EMA29 '+fmtSigned(distEma29Pct,2,'%')+' acima do limite Desk';
+    }
+    structureAudit.firstEffectiveVeto=candleShieldVeto;
     var monitoringState = sharedEngineDecision.monitoringState(candleShieldVeto, liveBar.close < closedBar.close);
     var readyToEnter = engineDecision.readyToEnter && !candleShieldVeto && (!adaptivePlanRequired || adaptivePlanValid) && flowGate.approved;
-    var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
     var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * riskPerTradePct / 100) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
@@ -1138,6 +1157,7 @@
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
       trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
+      structureAudit,
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason, monitoringState: monitoringState, flowGate: flowGate, flowEvidence: flowEvidence,
       structuralStopVeto: Boolean(adaptivePlanVeto && /stop_estrutural_esticado/.test(adaptivePlanVeto)),
       adaptiveRiskPlan: adaptivePlanValid ? adaptiveRiskPlan : null,
@@ -1241,6 +1261,7 @@
       score: Number(auditedItem.ensembleScore) || 0,
       atrPct: Number(auditedItem.atrPct || 0), maxStopPct: Number(risk.maxStopPct || 3),
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),
+      strategyKey: auditedItem.chosenEngine.id.slice(0,2),
       strategyName: auditedItem.chosenEngine.shortName + ' (' + auditedItem.accumLabel + alphaTag + ')',
       signalAudit: {
         version: 1, capturedAt: Date.now(), source: 'SUPER_PANEL_RADAR',
@@ -1260,6 +1281,7 @@
           distanceBaseAtr: auditedItem.effDistBaseAtr ?? null, ltbBroken: Boolean(auditedItem.ltbBroken)
         },
         plan: { entry: p.entry, stop: p.stop, stopPct: p.stopPct ?? null, breakEven: p.bePx ?? null, liq1: p.liq1, liq2: Number(p.liq2 || (p.entry + (p.target - p.entry) * 0.62)), target: p.target, leverage: p.leverage ?? null, leverageReason: p.leverageReason ?? null, riskTier: p.riskTier ?? null, netRR: p.netRR ?? null },
+        structureAudit: auditedItem.structureAudit || null,
         macro: auditedItem.macro || null
       },
       ts: Date.now()
@@ -1441,7 +1463,7 @@
               var stBadge = it.readyToEnter
                 ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO LOCAL</span>'
                 : (it.shieldVeto
-                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
+                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_DATA' ? '⏳ SEM TAKER MEDIDO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
                   : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMANDO BASE</span>');
               var lensTags = (it.lenses && it.lenses.length)
                 ? it.lenses.slice(0, 4).map(function (l) {
@@ -1473,6 +1495,10 @@
                     (it.phaseEvidence ? '<div style="font-size:11px;margin-top:4px;color:#8a8a95;">Fase local fechada · ' +
                       esc(it.phaseEvidence.status === 'UNAVAILABLE' ? 'sem janela confiável' : it.phaseEvidence.phase +
                       (it.phaseEvidence.status === 'PARTIAL' ? ' · dados parciais' : '')) + '</div>' : '') +
+                    (it.structureAudit?.structure?.status==='OBSERVED' ?
+                      '<div style="font-size:10px;margin-top:4px;color:#a1a1aa;">Caixa fechada R' + esc(it.structureAudit.structure.rangeLevel) +
+                      ' · corredor ' + (it.structureAudit.corridor.status==='OBSERVED' ? esc(it.structureAudit.corridor.roomRR)+'R medido' : 'não medido') +
+                      (it.structureAudit.emaException ? ' · base confirmada acima da EMA' : '') + '</div>' : '') +
                     '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);margin-top:5px;overflow-wrap:anywhere;"></div>' +
                     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +
                       '<div><div style="display:flex;justify-content:space-between;"><span>🚀 E1</span><strong style="color:#fff;">' + (it.scores ? it.scores.E1 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E1 : 0) + '%;background:' + (engM.id === 'E1_BOX_IGNITION' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +

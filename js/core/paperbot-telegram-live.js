@@ -443,15 +443,22 @@
       const minScore = String(meta.side || '').toUpperCase() === 'SHORT' ? Number(cfg.minScoreShort) : Number(cfg.minScoreLong);
       if (!meta.isRootEntry && Number.isFinite(score) && Number.isFinite(minScore) && score < minScore) return { ok: false, reason: `Score ${score.toFixed(1)} abaixo do mínimo Desk ${minScore}` };
       const takerRatio = Number(meta.takerRatio);
-      if (Number.isFinite(takerRatio) && Number.isFinite(Number(cfg.minTakerRatio)) && takerRatio < Number(cfg.minTakerRatio)) {
+      if (meta.takerContext?.requireMeasuredTaker === true || (Number.isFinite(takerRatio) && Number.isFinite(Number(cfg.minTakerRatio)) && takerRatio < Number(cfg.minTakerRatio))) {
         const gate = root.EncryptosE123Decision?.evaluateTakerContext?.({ ...meta.takerContext, ratio: takerRatio, minimum: cfg.minTakerRatio });
-        if (!gate?.approved) return { ok: false, reason: `Taker ${takerRatio.toFixed(2)} abaixo do mínimo Desk ${cfg.minTakerRatio}` };
+        if (!gate?.approved) return { ok: false, reason:gate?.mode==='WAIT_DATA'?'Taker USD-M medido indisponível':`Taker ${Number.isFinite(takerRatio)?takerRatio.toFixed(2):'indisponível'} · ${gate?.mode||'abaixo do mínimo Desk'}` };
       }
       const distEma29Pct = Number(meta.distEma29Pct);
       const isStretched = String(meta.side || '').toUpperCase() === 'SHORT'
         ? distEma29Pct < -Number(cfg.maxDistEma29Pct)
         : distEma29Pct > Number(cfg.maxDistEma29Pct);
-      if (!meta.isRootEntry && Number.isFinite(distEma29Pct) && Number.isFinite(Number(cfg.maxDistEma29Pct)) && isStretched) return { ok: false, reason: `Distância EMA29 ${distEma29Pct.toFixed(2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%` };
+      const proof=meta.structureAudit;
+      const structuralException=proof?.emaException===true && root.EncryptosE123Decision?.canUseStructureInsteadOfEma?.({
+        strategy:meta.strategyKey,side:requestedSide,tf:meta.tf,structure:proof.structure,corridor:proof.corridor,
+        entry:meta.entry,stop:meta.stop,rrToTarget:Number(proof.rrToTarget),
+        minimum:Math.max(Number(cfg.minCorridorRR)||1.25,Number(proof.threshold)||1.25),baseDistAtr:meta.baseDistAtr,
+        routeApproved:proof.routeApproved,flowApproved:proof.flowApproved,nowMs:Date.now(),routeTriggerOpenSec:proof.routeTriggerOpenSec
+      });
+      if (!meta.isRootEntry && Number.isFinite(distEma29Pct) && Number.isFinite(Number(cfg.maxDistEma29Pct)) && isStretched && !structuralException) return { ok: false, reason: `Distância EMA29 ${distEma29Pct.toFixed(2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%` };
       const phase = String(meta.phase || '').toUpperCase();
       const minPhase = String(cfg.minPhase || 'ANY').toUpperCase();
       if (/^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
@@ -531,11 +538,15 @@
       side,
       takerRatio: rawOrder?.takerRatio ?? rawOrder?.signalMetrics?.takerRatio ?? rawOrder?.signalAudit?.metrics?.takerRatio,
       takerContext: rawOrder?.signalAudit?.source === 'SUPER_PANEL_RADAR' ? rawOrder?.signalAudit?.metrics?.takerContext : null,
-      distEma29Pct: rawOrder?.distEma29Pct ?? rawOrder?.signalMetrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distEma29Pct,
+      distEma29Pct: rawOrder?.distEma29Pct ?? rawOrder?.signalMetrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distEma29Pct ?? rawOrder?.signalAudit?.metrics?.distanceEma29Pct,
       phase: rawOrder?.phase ?? rawOrder?.signalAudit?.phase ?? rawOrder?.signalAudit?.metrics?.phase,
       strategyKey: rawOrder?.strategyKey ?? rawOrder?.strategy?.key,
+      entry, stop:Number(rawOrder?.stop), tf:rawOrder?.tf,
+      structureAudit:rawOrder?.signalAudit?.source==='SUPER_PANEL_RADAR'?rawOrder?.signalAudit?.structureAudit:null,
+      baseDistAtr:Number(rawOrder?.signalAudit?.metrics?.distanceBaseAtr),
       strategyName: rawOrder?.strategyName ?? rawOrder?.strategy?.name,
-      isRootEntry: Boolean(rawOrder?.isRootEntry ?? rawOrder?.route?.isRootEntry ?? rawOrder?.signalAudit?.route?.isRootEntry ?? /^E1(?:_|\b)/i.test(String(rawOrder?.strategyKey || rawOrder?.strategyName || rawOrder?.strategy?.name || '')))
+      isRootEntry: Boolean((rawOrder?.strategyKey || rawOrder?.strategy?.key)==='E1' &&
+        rawOrder?.route?.isRootEntry===true && rawOrder?.route?.rootFivePillarsApproved===true)
     }, Boolean(options.manual));
 
     if (!guard.ok) {
