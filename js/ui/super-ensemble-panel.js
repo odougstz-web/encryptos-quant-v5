@@ -1214,48 +1214,18 @@
     return auditedObj;
   }
 
-  async function refreshTop5DeepAudit(force) {
-    if (state.auditingTop5) return state.top5Audited;
-    var funnel = evaluateSuperFunnel(), top5Seed = funnel.top5Seed;
-    if (!top5Seed.length) { root.SuperSnapshot?.publish([]); state.top5Audited = []; renderSuperPanelDom(); return []; }
-
-    var currentControl=root.EncryptosEngineControl?.getConfig?.();
-    var entryTf=root.EncryptosEngineControl?.resolvePaperEntryTimeframes?.(currentControl?.mtf?.entryTf||state.tf,null,currentControl)?.entryTf||'5m';
-    var candleClock=Math.floor(Date.now()/((entryTf==='15m'?900:entryTf==='1m'?60:300)*1000));
-    var keyNow = entryTf + ':' + candleClock + '|' + state.activeBucketFilter + '|' + (state.onlyBinanceAlpha ? 'ALPHA' : 'ALL') + '|' + top5Seed.map(function (x) { return x.symbol + ':' + x.bucket + ':' + x.bucketState; }).join(',');
-    // Do not retain an eAssets wait result once a newer native snapshot
-    // becomes available. The new audit still runs all time and identity guards.
-    var freshSnapshotBySymbol = new Map(top5Seed.map(x => [x.symbol, x.rawCoin?.__paperInputs?.asOfMs]));
-    var snapshotCanRetry = state.top5Audited.some(it => it.monitoringState === 'WAIT_EASSETS' &&
-      Number.isSafeInteger(freshSnapshotBySymbol.get(it.symbol)) &&
-      freshSnapshotBySymbol.get(it.symbol) > (it.nativeSnapshotAt ?? 0));
-    if (!force && !snapshotCanRetry && keyNow === state.lastAuditKey && (Date.now() - state.lastAuditTs) < 18000 && state.top5Audited.length) {
-      const picked = new Map(top5Seed.map(item => [item.symbol, item.rawCoin?.__eassetsRangeLevels ?? {}]));
-      state.top5Audited.forEach(item => { if (picked.has(item.symbol)) item.eassetsRangeLevels = picked.get(item.symbol); });
-      renderSuperPanelDom(); return state.top5Audited;
-    }
-
-    state.auditingTop5 = true; renderSuperPanelDom();
-    try {
-      var pullAux = await Promise.all([
-        (Date.now() - Number((state.liq24x7 && state.liq24x7.updatedAt) || 0) > 45000) ? fbJson('liquidity_24x7', 'GET') : Promise.resolve(state.liq24x7),
-        !state.brain16d ? fbJson('ml_brain_live', 'GET') : Promise.resolve(state.brain16d),
-        fetchKlinesCached('BTCUSDT', entryTf, 240)
-      ]);
-      if (pullAux[0]) state.liq24x7 = pullAux[0];
-      if (pullAux[1]) state.brain16d = pullAux[1];
-      var btcTf = pullAux[2];
-
-      var audited = await Promise.all(top5Seed.map(function (cand) { return auditCoinAcross3Engines(cand, state.tf, btcTf); }));
-      audited.sort(function (a, b) {
-        if (a.readyToEnter !== b.readyToEnter) return a.readyToEnter ? -1 : 1;
-        return (b.ensembleScore - a.ensembleScore);
-      });
-
-      root.SuperSnapshot?.publish(audited);
-      state.top5Audited = audited; state.lastAuditKey = keyNow; state.lastAuditTs = Date.now();
-      return audited;
-    } finally { state.auditingTop5 = false; renderSuperPanelDom(); }
+  async function refreshTop5DeepAudit() {
+    // Super Painel selects and ranks; only the Cloud evaluates these LONGs.
+    // Publish context, not a local trigger, veto or trade plan.
+    var shortlist = evaluateSuperFunnel().top5Seed;
+    var control=root.EncryptosEngineControl?.getConfig?.();
+    var tf=root.EncryptosEngineControl?.resolvePaperEntryTimeframes?.(control?.mtf?.entryTf||state.tf,null,control)?.entryTf||'5m';
+    state.top5Audited=shortlist.map(function (row) {
+      return Object.assign({},row,{tf:tf,eassetsRangeLevels:row.rawCoin?.__eassetsRangeLevels||{}});
+    });
+    root.SuperSnapshot?.publish(state.top5Audited);
+    renderSuperPanelDom();
+    return state.top5Audited;
   }
 
   function setBucketFilter(bucketId) {
@@ -1361,9 +1331,8 @@
   function renderPaperSwitch() {
     document.querySelectorAll('[data-worker-symbol]').forEach(function (line) {
       const api = root.EncryptosBacktestTelegramPaper;
-      const item=state.top5Audited.find(row=>row.symbol===line.dataset.workerSymbol);
-      line.textContent = api?.workerTriggerVerdict?.({symbol:line.dataset.workerSymbol,tf:item?.tf,side:'LONG',paperTrigger:item?.paperTrigger}) ||
-        api?.workerVerdict?.(line.dataset.workerSymbol) || 'Cloud · consultando';
+      const verdict=api?.workerLongVerdict?.(line.dataset.workerSymbol);
+      line.textContent = verdict ? verdict.replace(/^Cloud/, 'Paper v1.4') : 'Paper v1.4 · aguardando Cloud';
     });
     const button = document.getElementById('eq-se-btn-autoexec');
     if (!button) return;
@@ -1505,20 +1474,10 @@
       : '<div style="padding:12px;border-radius:12px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
           'Nenhuma moeda qualificada nesta gaveta no momento (Faca Caindo e Moedas Zumbis foram filtradas).' + '</div>';
 
-    var top5Html = state.auditingTop5 && !state.top5Audited.length
-      ? '<div style="padding:16px;border-radius:13px;background:#070709;border:1px solid #232329;color:#d4d4d8;font-size:11px;">⏳ Auditando candles perpétuos (FAPI) e 3 Gavetas para as <strong>Top 5</strong>...</div>'
-      : (!state.top5Audited.length
+    var top5Html = !state.top5Audited.length
         ? '<div style="padding:14px;border-radius:13px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">Nenhuma oportunidade ativa para esta gaveta agora.</div>'
         : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(284px,1fr));gap:10px;">' +
             state.top5Audited.map(function (it, idx) {
-              var p = it.plan || {}, engM = it.chosenEngine || ENGINE_CATALOG.E1_BOX_IGNITION;
-              var stBadge = it.readyToEnter
-                ? '<span class="px-2 py-0.5 rounded-md badge-great text-[9.5px] font-extrabold">🟢 GATILHO LOCAL</span>'
-                : it.monitoringState === 'WAIT_EASSETS'
-                  ? '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">⏳ AGUARDANDO EASSETS</span>'
-                : (it.shieldVeto
-                  ? '<span class="px-2 py-0.5 rounded-md badge-bad text-[9.5px] font-bold">' + (it.monitoringState === 'WAIT_E1' ? '⏳ AGUARDAR FECHAMENTO' : it.monitoringState === 'WAIT_E2' ? '⏳ AGUARDAR RETESTE' : it.monitoringState === 'WAIT_E3' ? '⏳ AGUARDAR NOVA CAIXA' : it.monitoringState === 'WAIT_CANDLES' ? '⏳ SEM VELAS CONFIRMADAS' : it.monitoringState === 'WAIT_SETUP' ? '⏳ A CONFIRMAR MOLDE' : it.monitoringState === 'WAIT_PULLBACK' ? '⏳ AGUARDAR PULLBACK' : it.monitoringState === 'PULLBACK_FORMING' ? '⏳ PULLBACK EM FORMAÇÃO' : it.monitoringState === 'WAIT_DATA' ? '⏳ SEM TAKER MEDIDO' : it.monitoringState === 'WAIT_FLOW' ? '⏳ AGUARDAR FLUXO' : '🛡️ VETO ESCUDO') + '</span>'
-                  : '<span class="px-2 py-0.5 rounded-md badge-warn text-[9.5px] font-bold">🟡 ARMANDO BASE</span>');
               var lensTags = (it.lenses && it.lenses.length)
                 ? it.lenses.slice(0, 4).map(function (l) {
                     return String(l).indexOf('ALPHA') !== -1
@@ -1527,54 +1486,32 @@
                   }).join('')
                 : '';
 
-              return '<div class="eq-se-card5' + (it.readyToEnter ? ' is-ready' : '') + '">' +
+              return '<div class="eq-se-card5">' +
                 '<div>' +
                   '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">' +
                     '<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' +
-                      '<span style="font-size:10px;color:' + (it.readyToEnter ? '#00ff88' : '#f97316') + ';font-weight:800;">TOP ' + (idx + 1) + '</span>' +
+                      '<span style="font-size:10px;color:' + '#f97316' + ';font-weight:800;">TOP ' + (idx + 1) + '</span>' +
                       '<strong style="font-size:14px;color:#fff;">' + esc(it.symbol) + '</strong>' +
                       '<span style="padding:1px 5px;border-radius:5px;background:#141418;border:1px solid #32323b;font-size:9.5px;color:#fff;font-weight:700;">' + esc(it.subBotId) + ' · ' + esc(it.curTier) + '</span>' +
-                    '</div>' + stBadge +
+                    '</div>' +
                   '</div>' +
                   '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:#a1a1aa;margin-top:4px;">' +
                     '<span>$' + fmtPx(it.price) + ' <span class="' + (it.chg1d >= 0 ? 'sem-good' : 'sem-bad') + '">(' + fmtSigned(it.chg1d, 1, '%') + ')</span></span>' +
                     '<span>4P <strong style="color:#fff;">' + (it.classic4P || '--') + '</strong> · Score <strong class="sem-great">' + it.ensembleScore + '</strong></span>' +
                   '</div>' +
                   '<div style="margin-top:7px;padding:7px 9px;border-radius:10px;background:#0c0c10;border:1px solid #23232b;">' +
-                    '<div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;">' +
-                      '<strong style="color:' + (it.readyToEnter ? '#00ff88' : '#f97316') + ';">' + engM.icon + ' ' + esc(engM.shortName) + '</strong>' +
-                      '<span style="font-size:9.5px;color:#8a8a95;">Dist. local ' + (it.effDistBaseAtr != null ? it.effDistBaseAtr : '--') + ' ATR' + (it.ltbBroken ? ' · ↑LTB' : '') + '</span>' +
-                    '</div>' +
-                    '<div style="font-size:11px;color:#d4d4d8;margin-top:4px;line-height:1.4;">Radar · ' + esc(it.tf) + ' · ' + esc(it.reason || '') + '</div>' +
-                    (it.phaseEvidence ? '<div style="font-size:11px;margin-top:4px;color:#8a8a95;">Fase local fechada · ' +
-                      esc(it.phaseEvidence.status === 'UNAVAILABLE' ? 'sem janela confiável' : it.phaseEvidence.phase +
-                      (it.phaseEvidence.status === 'PARTIAL' ? ' · dados parciais' : '')) + '</div>' : '') +
-                    '<div style="font-size:11px;margin-top:4px;color:#d4d4d8;">' +
+                    '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);overflow-wrap:anywhere;"></div>' +
+                    '<div style="font-size:10.5px;margin-top:4px;color:#a1a1aa;">Gaveta do painel: ' + esc(it.bucketShortTag||'—') + ' · ' +
                       esc(root.EncryptosE123Decision?.describeEassetsRange?.(it.eassetsRangeLevels,it.tf) || 'Range eAssets · indisponível') + '</div>' +
-                    '<div style="font-size:10px;margin-top:4px;color:#a1a1aa;">' +
-                      esc(root.EncryptosE123Decision?.describeUsdMTrigger?.(it.structureAudit?.paperTrigger || it.paperTrigger) || 'Gatilho USD-M · não confirmado') +
-                      ' · corredor ' + esc(root.EncryptosE123Decision?.describePaperCorridor?.(it.structureAudit?.corridor) || 'não medido') +
-                      (it.structureAudit?.emaException ? ' · base confirmada acima da EMA' : '') + '</div>' +
-                    '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);margin-top:5px;overflow-wrap:anywhere;"></div>' +
-                    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px;font-size:9px;color:#8a8a95;">' +
-                      '<div><div style="display:flex;justify-content:space-between;"><span>🚀 E1</span><strong style="color:#fff;">' + (it.scores ? it.scores.E1 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E1 : 0) + '%;background:' + (engM.id === 'E1_BOX_IGNITION' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
-                      '<div><div style="display:flex;justify-content:space-between;"><span>🔄 E2</span><strong style="color:#fff;">' + (it.scores ? it.scores.E2 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E2 : 0) + '%;background:' + (engM.id === 'E2_RELOAD_INCUBATOR' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
-                      '<div><div style="display:flex;justify-content:space-between;"><span>🎯 E3</span><strong style="color:#fff;">' + (it.scores ? it.scores.E3 : '--') + '</strong></div><div class="eq-se-ebar"><div style="height:100%;width:' + (it.scores ? it.scores.E3 : 0) + '%;background:' + (engM.id === 'E3_SWEEP_LTB' ? '#00ff88' : '#52525b') + ';"></div></div></div>' +
-                    '</div>' +
                   '</div>' +
                   '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">' + lensTags + '</div>' +
                   '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;margin-top:7px;padding:7px 9px;border-radius:10px;background:#0a0a0d;border:1px solid #1f1f26;font-size:10px;color:#a1a1aa;">' +
-                    '<div>Ent: <strong style="color:#fff;">$' + fmtPx(p.entry) + '</strong></div>' +
-                    (it.structuralStopVeto ? '<div>Stop: <strong class="sem-bad">Estrutural inviável</strong> (sem plano aprovado)</div>' : '<div>Stop: <strong class="sem-bad">$' + fmtPx(p.stop) + '</strong> <span style="font-size:9px;">(-' + (p.stopPct || '--') + '%)</span></div>') +
-                    '<div>0x0 ATR: <strong class="sem-good">$' + fmtPx(p.bePx) + '</strong></div>' +
-                    '<div>Surf: <strong class="sem-great">$' + fmtPx(p.target) + '</strong> <span style="font-size:9px;">(' + (p.netRR || '--') + 'R)</span></div>' +
                     '<div>HFT: <strong style="color:#fff;">' + (it.trMin1 || 0) + '/m (' + (it.tpsRatio || 1).toFixed(1) + 'x)</strong></div>' +
                     '<div>OI 5m/4h: <strong class="' + ((it.oiEff || 0) > 0 ? 'sem-great' : 'sem-warn') + '">' + fmtSigned(it.oiEff, 1) + ' / ' + fmtSigned(it.oiTr4h || 0, 0) + '</strong></div>' +
                   '</div>' +
                 '</div>' +
                 '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px;padding-top:6px;border-top:1px solid #1c1c22;">' +
                   '<div style="display:flex;gap:5px;">' +
-                    '<button type="button" data-se-exec="' + esc(it.symbol) + '" class="eq-se-btn ' + (it.readyToEnter ? 'is-green' : '') + '" style="height:26px;font-size:10px;">' + (it.readyToEnter ? '🚀 Paper Bot' : '⏳ Aguardar') + '</button>' +
                     '<a href="./chart.html?symbol=' + encodeURIComponent(it.symbol) + '&tf=' + encodeURIComponent(it.tf) + '" class="eq-se-btn" style="height:26px;font-size:10px;text-decoration:none;">📈 Chart</a>' +
                     '<a href="./desk.html?symbol=' + encodeURIComponent(it.symbol) + '&tf=' + encodeURIComponent(it.tf) + '" class="eq-se-btn" style="height:26px;font-size:10px;text-decoration:none;">⚡ Desk</a>' +
                   '</div>' +
@@ -1584,7 +1521,7 @@
                     '<button type="button" data-se-c3="' + esc(it.symbol) + '" class="eq-se-btn ' + (it.inC3 ? 'is-on' : '') + '" style="height:26px;padding:0 7px;font-size:10px;">★ C3</button>' +
                   '</div>' +
                 '</div></div>';
-            }).join('') + '</div>');
+            }).join('') + '</div>';
 
     host.innerHTML =
       '<div class="eq-se-shell space-y-3 mb-3.5" style="' + (state.onlyBinanceAlpha ? 'border-color:rgba(249,115,22,.45);' : '') + '">' +
@@ -1634,8 +1571,8 @@
         '</div>' +
         '<div>' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;font-size:10.5px;">' +
-            '<strong style="color:#00ff88;">2️⃣ TOP 5 AUDITORIA DE CANDLES (🚀 E1 Começo | 🔄 E2 Pullback | 🎯 E3 Nova Oportunidade)</strong>' +
-            '<span style="color:#8a8a95;font-size:9.5px;">Base Dinâmica EMA21/Caixa · Pós-0,15% custos</span>' +
+            '<strong style="color:#00ff88;">2️⃣ TOP 5 · PAPER v1.4</strong>' +
+            '<span style="color:#8a8a95;font-size:9.5px;">Ranking do Super Painel · decisão do Cloud</span>' +
           '</div>' + top5Html +
         '</div></div>';
 
@@ -1653,7 +1590,6 @@
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-12pts]'), function (el) { el.onclick = function () { if (root && typeof root.appSelectSymbol === 'function') root.appSelectSymbol(el.getAttribute('data-se-12pts'), true); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-alphatag]'), function (el) { el.onclick = function () { toggleManualAlphaTag(el.getAttribute('data-se-alphatag')); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-c3]'), function (el) { el.onclick = function () { toggleCoinInC3(el.getAttribute('data-se-c3')); }; });
-    Array.prototype.forEach.call(host.querySelectorAll('[data-se-exec]'), function (el) { el.onclick = function () { var item = state.top5Audited.find(function (x) { return x.symbol === el.getAttribute('data-se-exec'); }); if (item) dispatchToPaperBot(item, true); }; });
   }
 
   function mountDomHosts() {

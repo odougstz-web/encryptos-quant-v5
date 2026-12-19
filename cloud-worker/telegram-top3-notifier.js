@@ -26,7 +26,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.5.3';
+const VERSION = '5.5.4';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -4230,7 +4230,9 @@ async function runCloudAlertCycle() {
 
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
     const coinPayload = stdCoins[sym] || shortlistPack.syntheticCoinsBySym[sym] || {};
-    const rawAdaptiveProfile = getAdaptiveProfile(adaptiveProfiles, sym, cfg);
+    const legacyPanelRow = discoverySide === 'LONG' ? legacyPanelBySymbol.get(sym) : null;
+    // v1.4 is the entry strategy, not a candidate for Adaptive Radar/ML.
+    const rawAdaptiveProfile = legacyPanelRow ? null : getAdaptiveProfile(adaptiveProfiles, sym, cfg);
     if (rawAdaptiveProfile?.status === 'QUARANTINE' && cfg.skipQuarantinedCoins !== false) {
       const quarantineId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
       const reason = 'RADAR_QUARANTINE: ' + String(rawAdaptiveProfile.quarantineReason || 'moeda reprovada no teste cego OOS');
@@ -4258,7 +4260,7 @@ async function runCloudAlertCycle() {
       lastTradeBySym: tgState.lastTradeBySym,
       cooldownBySym: tgState.cooldownBySym,
       perpFlowBudget,paperKlineBudget,
-      legacyPanelRow:discoverySide==='LONG' ? legacyPanelBySymbol.get(sym) : null,
+      legacyPanelRow,
       sources
     });
 
@@ -4266,10 +4268,6 @@ async function runCloudAlertCycle() {
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
-    const legacyPanelRow = paperRows.find((row) =>
-      String(row.symbol || '').toUpperCase() === sym &&
-      (!row.side || String(row.side).toUpperCase() === String(discoverySide).toUpperCase())
-    ) || null;
     const shadowInput = {
       comparisonId: signalId,
       symbol: sym,

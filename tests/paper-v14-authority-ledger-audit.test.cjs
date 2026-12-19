@@ -79,5 +79,13 @@ test('worker validates LONG authority before reservation/commit',()=>{
  const src=fs.readFileSync(require.resolve('../cloud-worker/telegram-top3-notifier.js'),'utf8');
  assert.match(src,/LONG_SEM_AUTORIDADE_SUPER_PANEL_V14/);
  assert.match(src,/partitionPaperEntryAuthority\(nativeOpportunities, paperRows\)/);
- assert.match(src,/legacyPanelRow:discoverySide==='LONG' \? legacyPanelBySymbol.get\(sym\) : null/);
+ assert.match(src,/const legacyPanelRow = discoverySide === 'LONG' \? legacyPanelBySymbol.get\(sym\) : null/);
+});
+
+test('a oportunidade LONG v1.4 não consulta perfil adaptativo nem veto por poucos sinais',()=>{
+ const src=fs.readFileSync(require.resolve('../cloud-worker/telegram-top3-notifier.js'),'utf8');
+ const route=src.slice(src.indexOf('const legacyPanelRow = discoverySide'),src.indexOf('const dataUnavailable = res.coverageStatus'));
+ assert.match(route,/rawAdaptiveProfile = legacyPanelRow \? null : getAdaptiveProfile/);
+ assert.match(route,/rawAdaptiveProfile\?\.status === 'QUARANTINE'/);
+ assert.match(route,/legacyPanelRow,/);
 });
