@@ -1,0 +1,104 @@
+'use strict';
+const {createRuntime,REFERENCE_COMMIT}=require('./legacy-v14-runtime.js');
+const {validateLegacyPaper}=require('./paper-legacy-live.js');
+const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
+const PaperExecution=require('../js/strategy/paper-execution.js');
+const PERIOD={'1m':60000,'5m':300000,'15m':900000};
+const SOURCES=new Set(['DIRECT_USD_M_WEBSOCKET','DIRECT_USD_M','RECOVERED_USD_M_CLOSED_WINDOW']);
+const TYPES={E1_BOX_IGNITION:'E1',E2_RELOAD_INCUBATOR:'E2',E3_SWEEP_LTB:'E3'};
+const KIND='PAPER_LEGACY_V14_INTRABAR';
+const round=(x,n=2)=>Number(x.toFixed(n));
+const known=(b,sym,tf)=>b?.marketSource==='BINANCE_USDM'&&b.marketSymbol===sym&&b.marketTf===tf;
+function validateTape(rows,sym,tf,at){
+  const step=PERIOD[tf], live=rows?.at(-1);
+  return step&&rows?.length>=45&&live.marketOpenTimeMs===Math.floor(at/step)*step&&
+    live.marketCloseTimeMs===live.marketOpenTimeMs+step-1&&at<live.marketCloseTimeMs&&
+    live.marketObservedAtMs>=live.marketOpenTimeMs&&live.marketObservedAtMs<live.marketCloseTimeMs&&
+    at-live.marketObservedAtMs>=0&&at-live.marketObservedAtMs<=(tf==='1m'?14000:38000)&&
+    measuredTaker(rows.at(-2))&&rows.every((b,i)=>known(b,sym,tf)&&
+      b.marketOpenTimeMs===live.marketOpenTimeMs-(rows.length-1-i)*step&&
+      b.marketCloseTimeMs===b.marketOpenTimeMs+step-1&&Number.isSafeInteger(b.marketObservedAtMs)&&
+      b.marketObservedAtMs<=at&&(i===rows.length-1||b.marketObservedAtMs>b.marketCloseTimeMs)&&
+      [b.open,b.high,b.low,b.close].every(x=>Number.isFinite(x)&&x>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close));
+}
+async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInputs,c1h,c4h,btcRows,liquidity,cfg,cooldown,atrPct=null,clock=()=>Date.now()}){
+  const unavailable=reason=>({signal:null,veto:reason,coverageStatus:'DATA_UNAVAILABLE',auditTf:tf,radarEntry:null});
+  const at=clock(), live=rows?.at(-1), ts=nativeInputs?.asOfMs;
+  if(failure||!SOURCES.has(source)||!validateTape(rows,sym,tf,at)) return unavailable(failure||'LEGADO_V14_HISTORICO_USD_M_INDISPONIVEL');
+  if(candidate?.symbol!==sym||!Number.isSafeInteger(ts)||ts<live.marketOpenTimeMs||ts>at||at-ts>120000)
+    return unavailable('LEGADO_V14_SNAPSHOT_EASSETS_FORA_DA_VELA');
+  const runtime=createRuntime({clock:()=>at});
+  const tape={};
+  tape[sym+':'+tf]=rows;
+  tape[sym+':1h']=(c1h||[]).filter(b=>known(b,sym,'1h'));
+  tape[sym+':4h']=(c4h||[]).filter(b=>known(b,sym,'4h'));
+  tape['BTCUSDT:'+tf]=(btcRows||[]).filter(b=>b.marketSymbol==='BTCUSDT'&&b.marketTf===tf);
+  const result=await runtime.audit(candidate,tf,tape,liquidity);
+  const p=result.plan, setup=TYPES[result.chosenEngine?.id], score=result.scores?.[setup]??result.ensembleScore??0;
+  const approved=result.readyToEnter===true&&!!setup&&!!p;
+  const receipt=approved?{
+    kind:KIND,version:1,referenceCommit:REFERENCE_COMMIT,symbol:sym,side:'LONG',tf,setup,source,
+    openMs:live.marketOpenTimeMs,scheduledCloseMs:live.marketCloseTimeMs,observedMs:live.marketObservedAtMs,
+    decidedMs:at,contextMs:ts,price:live.close,closed:false,
+    eventId:[KIND,sym,tf,setup,live.marketOpenTimeMs,live.marketObservedAtMs,live.close].join(':')
+  }:null;
+  const entry=p?.entry, stop=p?.stop;
+  const leverage=Math.min(10,Number(cfg.leverage)||10);
+  const size=approved?PaperExecution.size(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage):null;
+  // Preserve the engine's original stops/targets. Desk and the canonical
+  // ledger are execution safety only; they cannot replace the old pattern.
+  const liq1=p?.liq1, target=p?.target, liq2=p?Number((entry+(target-entry)*0.62).toPrecision(8)):null;
+  const stopDistPct=p?round((entry-stop)/entry*100):null;
+  // The historical dispatchToPaperBot sends beTriggerPct:12, not its
+  // informational plan.bePx. Preserve the actual order payload behavior.
+  const beTriggerRoePct=p?12:null;
+  const beTriggerSpotPct=p?12/leverage:null;
+  const beTriggerPrice=p?entry*(1+beTriggerSpotPct/100):null;
+  const sizingSnapshot=size?{plannedQty:size.qty,plannedNotionalUsd:size.notional,plannedMarginUsd:size.marginUsd,
+    plannedMaxLossUsd:size.riskUsd,sizingEntryPrice:entry,sizingStopPrice:stop,sizingLeverage:leverage,
+    sizingSource:'PAPER_EXECUTION',sizingBasis:'STRUCTURAL',sizingStatus:'SIMULATED'}:null;
+  let veto=approved?null:result.reason||'LEGADO_V14_GATILHO_NAO_CONFIRMADO';
+  if(!veto && cfg.enabledBots?.[candidate.subBotId]===false) veto='bot_'+candidate.subBotId+'_desligado_desk';
+  if(!veto && cooldown?.allowed===false) veto=cooldown.reason;
+  // Original Paper Bot checkGuardrails applies the user-configured OI
+  // minimum to dispatch; old payload did not include OOS or ML.
+  if(!veto && Number(cfg.minOiTrend)>0 && Number.isFinite(result.oiEff) && result.oiEff<Number(cfg.minOiTrend))
+    veto='OI_Trend '+result.oiEff+' abaixo de '+cfg.minOiTrend;
+  if(!veto && (!size||![entry,stop,liq1,liq2,target,beTriggerPrice].every(Number.isFinite)||
+      !(stop<entry&&entry<liq1&&liq1<liq2&&liq2<=target&&beTriggerPrice>entry)||
+      (Number.isFinite(Number(cfg.maxStopPct))&&(entry-stop)/entry*100>Number(cfg.maxStopPct)+1e-9))) veto='plano_paper_invalido_ou_fora_do_limite';
+  if(!veto){const fit=validateLegacyPaper(receipt,{symbol:sym,side:'LONG',tf,setup,entry,stop,nowMs:clock()});if(!fit.ok)veto=fit.reason;}
+  const data={asOfMs:ts,relativeBtc:result.eb5,oiTrend:result.oiEff,taker:result.closedTaker};
+  const entryDecision={version:'paper-v14-intrabar-1',symbol:sym,side:'LONG',tf,setup:setup||null,
+    approved,selected:true,triggered:approved,status:approved?'QUALIFIED':'ANALYSIS_VETO',
+    reason:approved?'LEGADO_V14_ORIGINAL':veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
+    triggerKind:receipt?.kind??null,observedMs:receipt?.observedMs??null,data,changed:[]};
+  const structureAudit={paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
+    legacyOriginal:result,entryDecision,firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
+  const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
+  const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';
+  const phase=typeof result.phase==='number'?'F'+result.phase:result.phase||'F0';
+  const plan={valid:!veto,entry:entry??null,stop:stop??null,liq1:liq1??null,liq2,target:target??null,stopDistPct,
+    stopMode:'STRUCTURAL',sizingSnapshot,originalPlan:p||null};
+  const common={symbol:sym,side:'LONG',tf,strategyKey:setup||null,strategyBucket:result.chosenEngine?.bucket||candidate.bucket,
+    phase,phaseScore:0,subBotId:candidate.subBotId,immuneToBtcReset:candidate.subBotId==='G5',trapType:result.bucket,
+    tier:'LEGACY_V14',leverage,expectedStopRoePct:stopDistPct==null?null:round(-(stopDistPct+0.15)*leverage,1),
+    beTriggerSpotPct,beTriggerRoePct,isBinanceAlpha:result.isBinanceAlpha,alphaBadge:result.alphaBadge,
+    accumLabel:result.accumLabel,ltbBroken:result.ltbBroken,distBaseAtr:result.effDistBaseAtr,distEma29Pct:result.distEma29Pct,
+    score,mlProb:null,oiEff:result.oiEff??candidate.oiEff,lsr5:candidate.lsr5??0,lsrVal:candidate.lsr5??0,
+    tps1:candidate.tps1,trMin1:result.trMin1,tpsRatio:result.tpsRatio,eb5:result.eb5,atrPct,stats,strategyName,plan,
+    agents12:[],partial1Pct:cfg.partialTakePct,partial2Pct:Math.min(cfg.partialTakePct,100-cfg.partialTakePct)};
+  const radarEntry={...common,price:result.price,structureAudit,verdict:veto?'VETOED':'APPROVED',
+    vetoReason:approved&&veto?'Execução PAPER: '+veto:veto||result.reason,monitoringState:veto?'WAIT':'TRIGGERED',
+    audit:{entryPolicy:KIND,referenceCommit:REFERENCE_COMMIT,routeApproved:approved,
+      routeVeto:approved?null:result.reason,effectiveTriggerApproved:approved,scoreThreshold:null,
+      oiTr4h:result.oiTr4h,rsi5:candidate.rsi5,rootFivePillars:[],trapPillars:[]},ts:at};
+  if(veto)return {signal:null,veto,radarEntry,auditTf:tf};
+  const signal={...common,entry,stop,stopDistPct,liq1,liq2,target,beTriggerPrice,
+    beLockStopPrice:entry*(1+0.0015/2)/(1-0.0015/2),approxLiqPrice:null,
+    oiTrend:common.oiEff,oiAvailable:true,takerRatio:result.closedTaker,paperTrigger:null,
+    signalAudit:radarEntry,decisionContract:radarEntry,rootPillars:[],trapPillars:[],vec8:null,vec16:null,
+    stopMode:'STRUCTURAL',surfPresetVersion:2};
+  return {signal,veto:null,radarEntry,auditTf:tf};
+}
+module.exports={evaluateOriginal,validateTape};

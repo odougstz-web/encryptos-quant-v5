@@ -172,7 +172,7 @@ test('sizing respects both available margin and loss including execution costs',
   assert.equal(paper.size(100,100,1000,3,1),null);
 });
 
-test('dry run evaluates both scanners against the same feed with Firebase and Telegram mocked', async t => {
+test('dry run uses original LONG strategy with Firebase and Telegram mocked', async t => {
   const base = {
     price: 1,
     __tpsRatio: 1.3,
@@ -211,19 +211,24 @@ test('dry run evaluates both scanners against the same feed with Firebase and Te
   const writes = {};
   const snapshot = { schemaVersion: 1, openCount: 0, updatedAt: Date.now(), localEquityUsd: 1000 };
   const mock = {
-    standardized_latest: { coins }, paperbot_local_open_state: snapshot,
+    standardized_latest: { coins, ts: Date.now() }, paperbot_local_open_state: snapshot,
     telegram_cloud_config: { paused: true, onlyBinanceAlpha: false, notifyStatusChange: false },
     telegram_cloud_state: { ...setup(), watching: {} }
   };
-  const candles = Array.from({length:360}, (_, i) => [
-    Date.now() - (360-i)*60000, 1, 1.02, 0.99, 1.01, 5000, 0, 5050, 800, 3000, 3030
-  ]);
+  const candles = period => {
+    const width={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000}[period]||300000;
+    const open=Math.floor(Date.now()/width)*width;
+    return Array.from({length:240}, (_, i) => {
+      const start=open-(239-i)*width, price=1+(i%4)*0.0001;
+      return [start,price,price+0.005,price-0.005,price+0.001,5000,start+width-1,5050,800,3000,3030];
+    });
+  };
   t.mock.method(global, 'fetch', async (url, options = {}) => {
     const requestUrl = new URL(url);
     const key = requestUrl.pathname.split('/').pop().replace('.json', '');
     if (key === 'klines' && requestUrl.searchParams.get('symbol') === 'VVVUSDT') return Response.json([]);
     if (options.body) writes[key] = JSON.parse(options.body);
-    return Response.json(key === 'klines' ? candles : mock[key] || writes[key] || null);
+    return Response.json(key === 'klines' ? candles(requestUrl.searchParams.get('interval')) : mock[key] || writes[key] || null);
   });
   const result = await worker.runCloudAlertCycle();
   assert.equal(result.paused, true);
@@ -231,16 +236,16 @@ test('dry run evaluates both scanners against the same feed with Firebase and Te
   assert.equal(result.signalsSent, 0);
   assert.ok(writes.desk_live_radar.scannedQueue.length > 0);
   const radar = writes.desk_live_radar;
-  assert.equal(radar.scanCoverage.bySymbol.VVVUSDT?.status, 'SKIPPED');
-  assert.equal(radar.scanCoverage.bySymbol.VVVUSDT?.reason, 'sem_candles_suficientes');
-  assert.match(require('../js/core/engine-control-config').workerVerdict(radar, 'VVVUSDT', radar.ts), /Análise não concluída · Velas insuficientes/);
+  assert.equal(radar.scanCoverage.bySymbol.VVVUSDT?.status, 'DATA_UNAVAILABLE');
+  assert.match(radar.scanCoverage.bySymbol.VVVUSDT?.reason, /USD_M/);
   const row = radar.scannedQueue.find(candidate => candidate.symbol === 'GOODUSDT');
-  assert.equal(row.phaseShadow.mode, 'SHADOW_ONLY');
-  assert.equal(row.phaseShadow.legacyApproved, row.audit.phaseGateApproved);
-  assert.ok(['LONG','SHORT'].includes(row.phaseEvidence.side));
+  assert.equal(row.audit.entryPolicy,'PAPER_LEGACY_V14_INTRABAR');
+  assert.equal(row.structureAudit.legacyReference,'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20');
+  assert.equal(row.side,'LONG');
+  assert.equal(row.mlProb,null);
   assert.ok(row.discoverySources.includes('SUPER_PANEL'));
   assert.ok(row.discoverySources.includes('CLOUD'));
-  assert.ok(row.plan.sizingSnapshot.plannedQty > 0);
+  assert.equal(row.plan.entry,row.structureAudit.legacyOriginal.plan.entry);
 });
 
 test('daily limits combine local and server activity once and reset on UTC rollover', () => {

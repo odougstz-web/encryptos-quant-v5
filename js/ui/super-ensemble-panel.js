@@ -480,7 +480,6 @@
    * 3. CLASSIFICADOR DAS 3 GAVETAS OPERACIONAIS + HFT SEM 30M + VETO FACA CAINDO
    * ========================================================================= */
   function extractEassetsMtfAccumulation(c) {
-    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractMtfAccumulation === 'function') return root.EncryptosE123Decision.extractMtfAccumulation(c || {});
     var r5 = Math.round(Math.max(num(c['range_level:5m'], 0), num(c['range_level:1m'], 0)));
     var r15 = Math.round(Math.max(num(c['range_level:15m'], 0), num(c['range_level:30m'], 0)));
     var r1h = Math.round(num(c['range_level:1h'], 0));
@@ -505,7 +504,6 @@
   }
 
   function extractHftMetricsF1Copy(c) {
-    if (root && root.EncryptosE123Decision && typeof root.EncryptosE123Decision.extractHftMetrics === 'function') return root.EncryptosE123Decision.extractHftMetrics(c || {});
     var trMin1 = num(c['trades_minute:1m'], 0);
     var trMin5 = num(c['trades_minute:5m'], 0);
     var trMin30 = num(c['trades_minute:30m'], 0);
@@ -567,46 +565,46 @@
       if (price <= 0) return;
       totalAlts++;
 
-      var sharedDecisionEngine = root && root.EncryptosE123Decision;
-      if (!sharedDecisionEngine || typeof sharedDecisionEngine.normalizeCoinContext !== 'function') {
-        falseMoveVetos++;
-        return;
-      }
-      var sharedContext = sharedDecisionEngine.normalizeCoinContext(c, btcObj);
-      var hasNullExp = sharedContext.hasNullExp;
+      var hasNullExp = (c['exp:5m'] === null || c['exp:5m'] === undefined) && (c['exp:1m'] === null || c['exp:1m'] === undefined);
       var oiUsd = num(c['oi:5m'] != null ? c['oi:5m'] : c.oi, 0);
       var alphaInfo = classifyBinanceAlphaCoin(sym, oiUsd, onboardMap, hasNullExp);
       if (alphaInfo.isAlpha) alphaInUniverse++;
       if (onlyAlpha && !alphaInfo.isAlpha) { nonAlphaSkipped++; return; }
 
-      var hft = sharedContext.hft;
-      var accum = sharedContext.accum;
+      var hft = extractHftMetricsF1Copy(c);
+      var accum = extractEassetsMtfAccumulation(c);
       var panelRank = num(c.__panelRank, 99);
-      // Same native eAssets Top 35 + >=753 trades/min universe gate as Cloud.
       if (panelRank > 35 || hft.trMin1 < 753) { falseMoveVetos++; return; }
 
-      var chg1d = sharedContext.chg1d;
-      var oiTr5Raw = sharedContext.oi5Raw;
-      var oiTr4h = sharedContext.oiTr4h;
-      var oiEff = sharedContext.oiEff;
-      var lsr5 = sharedContext.lsr5;
-      var lsrTr5 = sharedContext.lsrTr5;
-      var lsrTr4h = sharedContext.lsrTr4h;
-      var exp1 = sharedContext.exp1;
-      var exp5 = sharedContext.exp5;
-      var exp15 = sharedContext.exp15;
-      var exp1h = sharedContext.exp1h;
-      var eb1 = sharedContext.eb1;
-      var eb5 = sharedContext.eb5;
-      var eb5Val = sharedContext.eb5;
-      var eb15 = sharedContext.eb15;
-      var eb1h = sharedContext.eb1h;
-      var eb4h = sharedContext.eb4h;
-      var eb1d = sharedContext.eb1d;
-      var rsi1 = sharedContext.rsi1;
-      var rsi5 = sharedContext.rsi5;
-      var rsi15 = sharedContext.rsi15;
-      var sess = sharedContext.session;
+      var chg1d = num(c['price_change:1D'] != null ? c['price_change:1D'] : c.price_change_24h, 0);
+      var oiTr5Raw = (c['oi_trend:5m'] !== null && c['oi_trend:5m'] !== undefined) ? num(c['oi_trend:5m'], null) : num(c.oi_trend, null);
+      var oiTr4h = num(c['oi_trend:4h'], 0);
+      var oiEff = (oiTr5Raw !== null && oiTr5Raw !== 0) ? oiTr5Raw : Number((oiTr4h * 0.22).toFixed(2));
+
+      var lsr5 = num(c['lsr:5m'] != null ? c['lsr:5m'] : c.lsr, 1.35);
+      var lsrTr5 = num(c['lsr_trend:5m'] != null ? c['lsr_trend:5m'] : c.lsr_trend, 0);
+      var lsrTr4h = num(c['lsr_trend:4h'], 0);
+
+      var exp1 = num(c['exp:1m'], 0);
+      var exp5 = num(c['exp:5m'] != null ? c['exp:5m'] : c.exp, exp1);
+      var exp15 = num(c['exp:15m'], exp5), exp1h = num(c['exp:1h'], exp15);
+
+      var eb1 = num(c['exp_btc:1m'], 0);
+      var eb5 = (c['exp_btc:5m'] !== null && c['exp_btc:5m'] !== undefined) ? num(c['exp_btc:5m'], 0) : null;
+      if (!hasNullExp && (eb5 === null || eb5 === 0)) {
+        var btcE5 = num(btcObj['exp:5m'], 0);
+        eb5 = (exp5 !== 0 || btcE5 !== 0) ? Number((exp5 - btcE5).toFixed(2)) : 0;
+      }
+      var eb5Val = eb5 !== null ? eb5 : 0;
+      var eb15 = num(c['exp_btc:15m'], eb5Val), eb1h = num(c['exp_btc:1h'], eb15), eb4h = num(c['exp_btc:4h'], eb1h), eb1d = num(c['exp_btc:1D'], 0);
+
+      var rsi1 = Math.round(num(c['rsi:1m'], 50));
+      var rsi5 = (c['rsi:5m'] !== null && c['rsi:5m'] !== undefined)
+        ? Math.round(num(c['rsi:5m'], 50))
+        : (hasNullExp ? Math.round(rsi1 * 0.88) : rsi1);
+      var rsi15 = Math.round(num(c['rsi:15m'], rsi5));
+
+      var sess = (c.__session && typeof c.__session === 'object') ? c.__session : {};
       var stg = num(c.__stage, 0);
 
       var prevEb = state.prevEb5Map[sym]; nextPrevEb[sym] = eb5Val;

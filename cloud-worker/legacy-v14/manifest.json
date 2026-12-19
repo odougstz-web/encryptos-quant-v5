@@ -1,0 +1,24 @@
+{
+  "commit": "448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20",
+  "files": {
+    "js/ml/feature-vec16.js": "fd2a80e020f71e37248e7560b5399f8c4cdbfcc6",
+    "js/ml/pattern-scorer.js": "65acfa95f976fc07a40a94b85bb89147d2e044ce",
+    "js/market/indicators.js": "b1a0dbf36efb9fb2ac2f8af8cfaceca3c48eea1c",
+    "js/market/market-feeds.js": "58e3dddcb1e432dec91dac9bf862c5dff7a43a64",
+    "js/market/feature-matrix.js": "435a09c7823a2eecf498a25df3d52632c75047c3",
+    "js/strategy/surf-exit.js": "6036cb0b071cc4f6609304a2a870e9831fddaf9c",
+    "js/strategy/wyckoff-catalog.js": "239de739fc66aff27381d17e8b73a14b00f4c3ea",
+    "js/strategy/adaptive-leverage-risk.js": "a81b0160c4109ca8e2d01e8da42797b39ae6d274",
+    "js/strategy/institutional-trap-engine.js": "d2f2a4040324b2f8870cd0a9b408af005642268f",
+    "js/strategy/backtest-engine.js": "baaf810d08aa0b21b1cc0b2b481774a61759e8d1",
+    "js/strategy/futures-6pillars-enhancer.js": "1f26e329f538c76c8eea4815e7656d501f08cc87",
+    "js/strategy/phases-f1-f6.js": "8f039b0252889286530f2b1fb3a32e9adfbf3d6f",
+    "js/market/trendlines-ltb.js": "5ca2d4b95cee48674db1b263803c34a654506a78",
+    "js/strategy/btc-regime-bots.js": "7f79e2a8834f3f027376682a5afe636bfda7393c",
+    "js/ui/forca-btc-lenses.js": "8ece780f6b49c15d6f50403d4bd1a3fc8fa57da5",
+    "js/ui/curadoria-c1c3.js": "fe61930ab211c793317aa550ec2a3d20b4eafb92",
+    "js/ml/ml-brain-bridge.js": "bc1ef1883e89226b79c931c5df41469a1356611d",
+    "js/ml/supabase-wyckoff-trainer.js": "d3520c731c1db1569bc50d2e6bd5600970f5fb8a",
+    "js/ui/super-ensemble-panel.js": "42a3ac7f76cd88ee3e088d063ae8c75831302c91"
+  }
+}
