@@ -572,7 +572,7 @@ jobs:
         run: node --test tests/data-calibrated-signal-quality.test.cjs
       
       - name: Validar decisões E1/E2/E3, roteamento e ponte Paper
-        run: node --test tests/shared-e123-decision.test.cjs tests/cloud-strategy-router.test.cjs tests/paper-structure-policy.test.cjs tests/paper-trigger-contract.test.cjs tests/paper-presentation-diagnostics.test.cjs tests/strategy-universe-contract.test.cjs tests/paperbot-bridge-sync-contract.test.cjs tests/radar-backtest-separation-contract.test.cjs
+        run: node --test tests/shared-e123-decision.test.cjs tests/cloud-strategy-router.test.cjs tests/paper-structure-policy.test.cjs tests/paper-trigger-contract.test.cjs tests/paper-presentation-diagnostics.test.cjs tests/paper-usdm-entry-window.test.cjs tests/strategy-universe-contract.test.cjs tests/paperbot-bridge-sync-contract.test.cjs tests/radar-backtest-separation-contract.test.cjs
 
       - name: Validar autoridade da Desk e sincronização de configuração
         run: node --test tests/engine-control-config.test.cjs tests/engine-control-contract.test.js tests/cloud-operational-config.test.cjs tests/cloud-sync.test.cjs tests/cloud-paper-ui-sync-timeout.test.cjs
