@@ -69,8 +69,11 @@ corrente fornece preço de referência, nunca confirmação do gatilho.
 
 Quando o preço atual USD-M existe e a série oficial está incompleta, o worker
 pode fazer uma consulta oficial adicional com janela de fechamento explícita,
-até quatro recuperações por ciclo. Não faz recuperação em HTTP 418/429/451;
-continua bloqueando nova abertura sem prova. Outras bolsas e Spot permanecem
+até quatro recuperações por ciclo. HTTP 418/429/451 pausa as consultas
+USD-M dos candidatos Paper (incluindo recuperação) por pelo menos três
+minutos ou pelo prazo mais longo em `Retry-After`. O cache oficial fresco
+continua válido; sem prova, a entrada fica bloqueada. A série contextual tem
+cache separado e curto. Outras bolsas e Spot permanecem
 contextuais e não substituem a série oficial. O parecer publica origem, falha e
 recuperação em `structureAudit.paperKlines` (ou na cobertura quando não há
 candles suficientes). Nenhum critério de estratégia, fluxo ou risco é relaxado.
