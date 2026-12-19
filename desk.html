@@ -696,7 +696,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
           <option value="c2_c3">🗂️ Lente: Curadoria C2/C3</option>
         </select>
           <button id="btnJarvis" type="button" class="chip on" style="border-color:#38bdf8;color:#38bdf8;" title="Ativar Modo JARVIS Holográfico">🤖 JARVIS</button>
-          <button id="btnScale" type="button" class="chip on">⤢ 1-Tela</button>
+          <button id="btnScale" type="button" class="chip on" title="Alternar a densidade da interface">Densidade: compacta</button>
           <button id="btnModeSim" type="button" class="chip">NUVEM</button>
     </div>
     <div class="config-sync-grid">
@@ -917,7 +917,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       <div class="cfg-card">
         <span class="cfg-card-title">Aparência</span>
         <button id="btnTheme" type="button" class="chip" style="height:34px;padding:0 12px;font-size:10px;">🎨 Alternar tema Carbon</button>
-        <div class="cfg-note">Os atalhos JARVIS, 1-Tela/Scroll e Nuvem/DEMO ficam em Saúde do sistema e recibos, no fim do Desk.</div>
+        <div class="cfg-note">Os atalhos JARVIS, densidade e Nuvem/DEMO ficam em Saúde do sistema e recibos, no fim do Desk.</div>
       </div>
     </section>
 
@@ -2432,7 +2432,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(+p.baseBank>=10)S.baseBank=+p.baseBank;
     S.lens='rank'; $id('lensSel').value='rank';
   }
-  function applyMode(){ document.body.classList.toggle('mode-cockpit',S.oneScreen); document.body.classList.toggle('mode-touch',!S.oneScreen); document.body.classList.toggle('theme-carbon',S.carbon); $id('btnScale').textContent=S.oneScreen?'⤢ 1-Tela':'↕ Scroll'; $id('btnScale').classList.toggle('on',S.oneScreen); setTimeout(resizeCh,60); }
+  function applyMode(){ document.body.classList.toggle('mode-cockpit',S.oneScreen); document.body.classList.toggle('mode-touch',!S.oneScreen); document.body.classList.toggle('theme-carbon',S.carbon); $id('btnScale').textContent=S.oneScreen?'Densidade: compacta':'Densidade: conforto'; $id('btnScale').classList.toggle('on',S.oneScreen); setTimeout(resizeCh,60); }
   function setRadar(on,quiet){ S.autoRadar=Boolean(on); savePrefs(); $id('btnAutoRadar').textContent=S.autoRadar?'🔄 Giro Alts: ON':'⏸ Giro: Fixo'; $id('btnAutoRadar').className='chip '+(S.autoRadar?'grn':'amb'); if(!quiet)showToast('GIRO DE ALTCOINS NA RAIZ',S.autoRadar?'Navegando só nas melhores Alts na base (sem BTC/ETH)':'Altcoin fixada p/ sua análise manual',S.autoRadar?'AUTO':'FIXO',true); }
 
   /* ==================== EVENTOS ==================== */
