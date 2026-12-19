@@ -193,6 +193,6 @@ body.eq-premium.desk-carbon.dc-config-open:is(.mode-cockpit,.mode-touch) {overfl
   body.eq-premium.desk-carbon .desk-root .stat-strip {grid-template-columns:none;grid-auto-flow:column;
     grid-auto-columns:minmax(105px,42%);overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity;}
   body.eq-premium.desk-carbon .desk-root .stat-card {padding:7px 8px;scroll-snap-align:start;}
-  body.eq-premium.desk-carbon .desk-root .fl-chart {height:395px;min-height:380px;}
-  body.eq-premium.desk-carbon.mode-cockpit .desk-root .fl-chart {height:385px;min-height:374px;}
+  body.eq-premium.desk-carbon:is(.mode-cockpit,.mode-touch) .desk-root .fl-chart {height:auto;min-height:440px;}
+  body.eq-premium.desk-carbon .desk-root #chStage {min-height:230px;flex:1 0 230px;}
 }
