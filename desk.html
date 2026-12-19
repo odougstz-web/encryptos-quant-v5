@@ -511,7 +511,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/desk-hud.css?v=2">
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=7"></script>
-<link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.1">
+<link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.2">
 </head>
 <body class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
@@ -921,7 +921,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <div class="cfg-actions"><div class="cfg-note"><strong>Salvar ajustes do Paper</strong><br>Não liga nem pausa o Bot.</div>
+    <div class="cfg-actions"><div class="cfg-note"><strong>Salvar ajustes do Paper</strong><br>Salvar preferências não liga, pausa ou reativa o Bot.</div>
       <button id="btnSaveCfg" type="button" class="chip grn">Salvar preferências</button>
     </div>
   </div>
@@ -2563,7 +2563,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   };
   document.querySelector('a[href="#configSyncPanel"]').onclick=function(){$id('configSyncPanel').open=true;};
   function placeFractalLauncher(){
-    var launcher=$id('eq5FractalLauncher'),slot=$id('dc-fractal-slot');
+    var launcher=document.querySelector('#eq5FractalLauncher'),slot=$id('dc-fractal-slot');
     if(launcher&&slot&&launcher.parentNode!==slot)slot.appendChild(launcher);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',placeFractalLauncher,{once:true});
