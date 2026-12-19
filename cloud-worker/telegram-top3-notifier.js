@@ -25,8 +25,10 @@ const FourPillarRadar = require('../js/strategy/four-pillar-radar.js');
 const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
-const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.5.5';
+const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
+const {evaluateOriginal}=require('./legacy-v14-entry.js');
+const legacyV14Runtime=createLegacyV14Runtime();
+const VERSION = '5.5.6';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -1626,13 +1628,13 @@ function classifyAndRouteStrategy(input) {
   };
 }
 
-async function evaluateBtcMacroRegime(stdCoins, prevRegime) {
+async function evaluateBtcMacroRegime(stdCoins, prevRegime, originalModule) {
   const [btc15, btc1h, btc4h] = await Promise.all([
     fetchKlinesResilient('BTCUSDT', '15m', 48),
     fetchKlinesResilient('BTCUSDT', '1h', 48),
     fetchKlinesResilient('BTCUSDT', '4h', 40)
   ]);
-  const mod = CACHED_SANDBOX?.EncryptosBtcRegimeBots;
+  const mod = originalModule || CACHED_SANDBOX?.EncryptosBtcRegimeBots;
   if (mod?.buildMajorAssetSummary && mod?.evaluateBtcRegime) {
     try {
       const btcSum = mod.buildMajorAssetSummary('BTCUSDT', stdCoins.BTCUSDT || {}, btc15, btc1h, btc4h);
@@ -1991,7 +1993,35 @@ function observePerpFlow(symbol, series, asOfSec, minTakerRatio, budget) {
   };
 }
 
+async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
+  const configuredEntryTf=cfg.mtfEnabled?(cfg.engineControl?.mtf?.entryTf||cfg.engineTf):cfg.engineTf;
+  const tf=EngineControlConfig.resolvePaperEntryTimeframes(configuredEntryTf,null,cfg.engineControl,{mtfEnabled:cfg.mtfEnabled}).entryTf;
+  const paper=await fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget);
+  if(paper.audit.failure)return {signal:null,veto:paper.audit.failure,coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
+  const [c1h,c4h,btcRows]=await Promise.all([
+    fetchKlinesResilient(sym,'1h',96),fetchKlinesResilient(sym,'4h',72),fetchKlinesResilient('BTCUSDT',tf,240)
+  ]);
+  const liquidity=extras.liq24x7?.coins?.[sym];
+  const freshLiquidity=liquidity?.ok && Date.now()-Number(liquidity.ts||0)<75000 ? {coins:{[sym]:liquidity}}:null;
+  const cooldown=evaluateSymbolCooldownGate({side:'LONG',nowSec:Math.floor(Date.now()/1000),
+    cooldownAtSec:extras.cooldownBySym?.[sym],lastTrade:extras.lastTradeBySym?.[sym],
+    cooldownSec:cfg.cooldownSec,beReentrySec:cfg.beReentrySec});
+  try{
+    const result=await evaluateOriginal({candidate:extras.legacyPanelRow,sym,tf,rows:paper.rows,
+      source:paper.audit.source,failure:paperKlineCoverage(paper.rows,sym,tf,Date.now()),nativeInputs:coinObj.__paperInputs,
+      c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
+    return {...result,paperKlineAudit:paper.audit};
+  }catch(err){
+    log('LEGACY-V14-ORIGINAL',sym+': '+err.message);
+    return {signal:null,veto:'LEGADO_V14_ORIGINAL_INDISPONIVEL',coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
+  }
+}
+
 async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel, cfg, extras = {}) {
+  // Absolute separation: original LONG never runs the modern optimizer,
+  // strategy router, ML, audit votes or adaptive risk calculations.
+  if(extras.preferredSide==='LONG' && extras.legacyPanelRow)
+    return auditOriginalPaperCandidate(sym,coinObj,cfg,extras);
   ensureStrategyModulesLoaded();
   if (cfg.onlyAltsRoot && NO_SURF_SYMBOLS.has(sym)) {
     return { signal: null, veto: 'major_excluida_surf', radarEntry: null };
@@ -4157,9 +4187,20 @@ async function runCloudAlertCycle() {
   );
   let paperRows = [];
   try {
-    paperRows = SuperPanel.evaluateSuperFunnel(stdCoins, {
+    const originalRegime=await evaluateBtcMacroRegime(stdCoins,tgState.btcRegime,legacyV14Runtime.btc);
+    const asMap=set=>Object.fromEntries([...set].map(x=>[x,true]));
+    legacyV14Runtime.setMarket({c3:c3Set,regime:originalRegime,liquidity:liq24x7,registry:{
+      loaded:ALPHA_REGISTRY.loaded,officialBases:asMap(ALPHA_REGISTRY.officialBases),
+      perpOnlySyms:asMap(ALPHA_REGISTRY.perpOnlySyms),alphaSubTypeSyms:asMap(ALPHA_REGISTRY.alphaSubTypeSyms),
+      onboardMap:Object.fromEntries(ALPHA_REGISTRY.onboardMap)
+    }});
+    const originalUniverse=Object.fromEntries(Object.entries(stdCoins).filter(([symbol,coin])=>
+      symbol==='BTCUSDT'||(Number.isInteger(Number(coin.__panelRank))&&Number(coin.__panelRank)>=1&&
+        Number(coin.__panelRank)<=35&&getEffectiveHftMetrics(coin).trMin1>=753)).map(([symbol,coin])=>
+        [symbol,coin.__hasNullExp?{...coin,'exp:1m':null,'exp:5m':null}:coin]));
+    paperRows = legacyV14Runtime.panel.evaluateSuperFunnel(originalUniverse, {
       enabledBots: cfg.enabledBots, onlyBinanceAlpha: cfg.onlyBinanceAlpha
-    }).allQualified;
+    }).top5Seed;
   } catch (err) {
     log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
   }
@@ -4276,7 +4317,7 @@ async function runCloudAlertCycle() {
       timestamp: Date.now(),
       // This is a shortlist row, not a candle-aligned Paper decision.
       superPanelReference: { verdict:'NOT_EVALUATED',
-        reason:legacyPanelRow?'presente_na_pre_triagem_sem_mesma_vela_caixa_e_revisao':'sem_par_local_comparavel' },
+        reason:legacyPanelRow?'motor_original_executado_no_worker':'sem_par_local_comparavel' },
       currentCloudAudit: {
         verdict: res.signal ? 'APPROVED' : dataUnavailable ? 'NOT_EVALUATED' : 'VETOED',
         strategyKey: candidate.strategyKey,
@@ -4309,7 +4350,7 @@ async function runCloudAlertCycle() {
       strategyKey: candidate.strategyKey || shortlistPack.forcedBucketBySym[sym] || 'UNKNOWN',
       side: candidate.side || discoverySide,
       score: candidate.score ?? null,
-      scoreThreshold: candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
+      scoreThreshold: legacyPanelRow ? null : (candidate.audit?.scoreThreshold ?? (candidate.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong)),
       mlProb: candidate.mlProb ?? null,
       oosNetPct: candidate.stats?.oosNetPct ?? null,
       backtestTrades: candidate.stats?.totalExec ?? null,
@@ -4341,7 +4382,7 @@ async function runCloudAlertCycle() {
       stop: candidate.plan?.stop ?? null,
       verdict: res.signal ? 'QUALIFIED' : dataUnavailable ? 'SKIPPED' : 'VETOED',
       reason: res.veto || candidate.vetoReason || 'vetado_auditoria',
-      stage:dataUnavailable?'DATA_UNAVAILABLE':res.signal?'QUALIFIED':'ANALYSIS_VETO',
+      stage:dataUnavailable?'DATA_UNAVAILABLE':res.signal?'QUALIFIED':candidate.structureAudit?.entryDecision?.executionVeto?'EXECUTION':'ANALYSIS_VETO',
       configRevision:cloudCfg?.configRevision||null,
       paperKlines:res.paperKlineAudit||null
     });
@@ -4485,7 +4526,7 @@ async function runCloudAlertCycle() {
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
       signalScore: sig.score,
-      signalScoreThreshold: candidate.audit?.scoreThreshold ?? (sig.side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong),
+      signalScoreThreshold: sig.side==='LONG' ? null : (candidate.audit?.scoreThreshold ?? cfg.minScoreShort),
       signalStats: sig.stats || null,
       signalMetrics: {
         oiEff: sig.oiEff, lsr5: sig.lsrVal, tpsRatio: sig.tpsRatio, atrPct: sig.atrPct,
@@ -4636,7 +4677,7 @@ async function runCloudAlertCycle() {
         sig.beTriggerRoePct > 0 ? `🔒 0x0 em <code>${fmtPrice(sig.beTriggerPrice)}</code>` : '🔒 Proteção na primeira parcial',
         `💰 Parciais: ${sig.partial1Pct}% em <code>${fmtPrice(sig.liq1)}</code> · ${sig.partial2Pct}% em <code>${fmtPrice(sig.liq2)}</code>`,
         `🏄 Surf: ${100 - sig.partial1Pct - sig.partial2Pct}% até <code>${fmtPrice(sig.target)}</code>`,
-        `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
+        sig.side==='LONG' ? `📊 Motor original v1.4: <b>${sig.score}/100</b>` : `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
       const messageId=Number(entryDelivery.messageId);
@@ -4669,7 +4710,7 @@ async function runCloudAlertCycle() {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
-    paperEntryAuthority: {long:'SUPER_PANEL_V14',short:'PAPER_CLOSED_STRUCTURE', observationOnlyLong: entryAuthority.observationOnly.length},
+    paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'PAPER_CLOSED_STRUCTURE', observationOnlyLong: entryAuthority.observationOnly.length},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),
     cycle,
