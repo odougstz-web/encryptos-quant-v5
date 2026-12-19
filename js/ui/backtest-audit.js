@@ -15,7 +15,7 @@
   'use strict';
 
   var CURATED_STORE_KEY = 'eq5_ml_curated_teacher_v1';
-  var BRAIN_CACHE_KEY = 'eq_real_ml_brain_live_v1';
+  var BRAIN_CANDIDATE_KEY = 'eq_ml_candidate_audit_v1';
   var CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   var SB_CFG_KEY = 'eq_supabase_direct_cfg_v1';
   var DEFAULT_FB_URL = 'https://encryptos-cloud-default-rtdb.firebaseio.com';
@@ -747,53 +747,12 @@
           topTraps: imp.slice(-3).reverse()
         };
 
-        lsSet(BRAIN_CACHE_KEY, brainPayload);
-        if (root.EncryptosRealML && typeof root.EncryptosRealML.setLiveBrain === 'function') {
-          root.EncryptosRealML.setLiveBrain(brainPayload);
+        lsSet(BRAIN_CANDIDATE_KEY, Object.assign(brainPayload,{status:'LOCAL_CANDIDATE',source:'AUDIT'}));
+        if (lsGet(BRAIN_CANDIDATE_KEY, null)?.trainedAt !== brainPayload.trainedAt) {
+          notify('O navegador não salvou o candidato. O modelo ativo não mudou.', 'warn');
+          return;
         }
-
-        await Promise.all([
-          fbReq('ml_brain_live', 'PUT', brainPayload),
-          fbReq('ml_dataset_compact', 'PUT', {
-            updatedAt: Date.now(),
-            noisePurged: true,
-            count: Math.min(600, cleanSet.length),
-            samples: cleanSet.slice(-600)
-          })
-        ]);
-
-        var sb = getSbConn();
-        if (sb.ready && typeof fetch === 'function') {
-          await fetch(sb.url + '/rest/v1/ml_models', {
-            method: 'POST',
-            headers: buildSbHeaders(sb.key, { 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
-            body: JSON.stringify([{
-              sample_count: cleanSet.length,
-              oos_accuracy_pct: winHead.oosAccuracyPct,
-              oos_lift_pct: winHead.oosLiftPct,
-              loss_before: winHead.lossBefore,
-              loss_after: winHead.lossAfter,
-              weights_win: winHead.weights,
-              weights_mega: megaHead.weights
-            }])
-          }).catch(function () {});
-        }
-
-        // Reavalia o status ao vivo de todas as moedas já rodadas no lote com o cérebro limpo!
-        var eng = root.EncryptosBacktestEngine;
-        if (eng && typeof eng.evaluateLiveStatus === 'function' && Array.isArray(__eqDeps.STATE.results)) {
-          __eqDeps.STATE.results.forEach(function (r) {
-            var fArr = __eqDeps.STATE.featuresBySym[r.symbol];
-            var ctx = __eqDeps.STATE.ctxBySym[r.symbol];
-            if (Array.isArray(fArr) && fArr.length) {
-              r.liveStatus = eng.evaluateLiveStatus(r.best, fArr, ctx || { symbol: r.symbol, tf: r.tf });
-            }
-          });
-          (0, __eqDeps.renderBatchKpis)();
-          (0, __eqDeps.renderResultsViews)();
-        }
-
-        notify('🧠 Cérebro 16D Retreinado SEM RUÍDO (' + cleanSet.length + ' amostras puras · OOS ' + winHead.mlOosWinRatePct + '%)!', 'ok');
+        notify('🧠 Candidato 16D local (' + cleanSet.length + ' amostras · OOS ' + winHead.mlOosWinRatePct + '%). O modelo ativo não mudou.', 'ok');
       } finally {
         teacherState.busyTrain = false;
         rerenderActiveModalOrBrain();

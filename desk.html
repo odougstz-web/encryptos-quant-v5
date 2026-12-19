@@ -510,7 +510,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/desk-layout.css?v=4">
 <link rel="stylesheet" href="./css/desk-hud.css?v=2">
 <script src="./js/ui/super-snapshot.js?v=1"></script>
-<script src="./js/ui/desk-hud.js?v=5"></script>
+<script src="./js/ui/desk-hud.js?v=6"></script>
 </head>
 <body class="mode-cockpit eq-premium">
 <div id="topToast" class="top-toast mono">
@@ -1962,16 +1962,29 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     Array.prototype.forEach.call($id('cOpenList').querySelectorAll('[data-cl1]'),function(b){b.onclick=function(){var sym=b.getAttribute('data-cl1');if(window.confirm('Remover '+sym+' do monitoramento virtual? Nenhuma ordem será enviada à corretora.'))sendCmd('CLOSE_SYM',sym);};});
   }
 
+  function configFieldsMatch(expected,actual){
+    if(expected===null||typeof expected!=='object')return expected===actual;
+    if(!actual||typeof actual!=='object')return false;
+    return Object.keys(expected).every(function(key){
+      // Firebase removes null properties rather than storing them.
+      if(expected[key]===null&&actual[key]===undefined)return true;
+      return Object.prototype.hasOwnProperty.call(actual,key)&&configFieldsMatch(expected[key],actual[key]);
+    });
+  }
+
   async function saveCfg(){
     var configRevisionAt=Date.now();
     var configRevision='desk-'+configRevisionAt;
     if(S.cfgSaving||S.botTogglePending)return false;
     var numericFields=$id('cfgBg').querySelectorAll('input[type="number"]');
     for(var ni=0;ni<numericFields.length;ni++){
-      if(!numericFields[ni].checkValidity()){
+      const input=numericFields[ni];
+      if(input.disabled)continue;
+      if(!input.checkValidity()||input.value.trim()===''||!Number.isFinite(Number(input.value))){
         var pane=numericFields[ni].closest('[data-cfg-pane]');
         if(pane)setCfgTab(pane.dataset.cfgPane);
         numericFields[ni].reportValidity();
+        showToast('VALOR INVÁLIDO','Preencha o campo destacado com um número válido.','REVISAR',false);
         numericFields[ni].focus();
         return false;
       }
@@ -1992,45 +2005,45 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         lsS('eq_cloud_sync_cfg_v1',curFb);
         $id('cFbSec').value='';
       }
-      S.baseBank=Math.max(10,+$id('cBank').value||50);
+      S.baseBank=Math.max(10,Number($id('cBank').value));
       savePrefs();
 
       var nextCfg=Object.assign({},S.cfg,{
         onlyAltsRoot:$id('cOnlyAlts').checked,
         preferredLens:S.lens==='rank'?S.cfg.preferredLens:S.lens,
-        maxDistEma29Pct:+$id('cMaxDistEma').value||3.5,
+        maxDistEma29Pct:Number($id('cMaxDistEma').value),
         sideMode:$id('cSide').value,
         engineTf:$id('cTf').value,
         minPhase:$id('cPhase').value,
-        leverage:+$id('cLev').value||10,
-        minScoreLong:+$id('cScL').value||70,
-        minScoreShort:+$id('cScS').value||74,
-        minOiTrend:+$id('cOi').value||2.0,
-        minTakerRatio:+$id('cTak').value||1.15,
-        maxStopPct:+$id('cStp').value||3.0,
-        beTriggerRoePct:+$id('cBe').value||8,
-        partialTakePct:+$id('cPrtP').value||25,
-        partialTriggerRoePct:+$id('cPrtR').value||20,
+        leverage:Number($id('cLev').value),
+        minScoreLong:Number($id('cScL').value),
+        minScoreShort:Number($id('cScS').value),
+        minOiTrend:Number($id('cOi').value),
+        minTakerRatio:Number($id('cTak').value),
+        maxStopPct:Number($id('cStp').value),
+        beTriggerRoePct:Number($id('cBe').value),
+        partialTakePct:Number($id('cPrtP').value),
+        partialTriggerRoePct:Number($id('cPrtR').value),
         allowUnlimitedPaperEntries:$id('cUnlimitedPaperEntries').checked,
-        maxOpenPositions:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value)||6))),
-        maxOpenLong:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value)||4))),
-        maxOpenShort:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value)||3))),
+        maxOpenPositions:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value)))),
+        maxOpenLong:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value)))),
+        maxOpenShort:$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value)))),
         maxTradesPerDay:$id('cUnlimitedPaperEntries').checked?0:Number($id('cMaxDay').value),
         cooldownMin:Number($id('cCooldown').value),
         beReentryCooldownMin:Number($id('cBeCd').value),
         requireLtbBreak:$id('cReqLtb').checked,
         requireMedian20:$id('cReqMed').checked,
         requireOosPositive:$id('cReqOos').checked,
-        mlMinProb:+$id('cMlMinProb').value||46,
-        minBacktestTrades:Math.round(+$id('cMinBtTrades').value||20),
-        engineCandlesLimit:Math.round(+$id('cEngineCandles').value||360),
-        engineMaxCandidates:Math.round(+$id('cEngineCandidates').value||14),
-        minStopPct:+$id('cMinStop').value||0.75,
-        minCorridorRR:+$id('cMinCorridor').value||1.25,
-        beAtrMult:+$id('cBeAtr').value||0.95,
-        maxHoldHours:+$id('cMaxHold').value||72,
-        riskBudgetRoePct:+$id('cRiskBudget').value||11,
-        capitalUsd:+$id('cCapitalUsd').value||1000,
+        mlMinProb:Number($id('cMlMinProb').value),
+        minBacktestTrades:Math.round(Number($id('cMinBtTrades').value)),
+        engineCandlesLimit:Math.round(Number($id('cEngineCandles').value)),
+        engineMaxCandidates:Math.round(Number($id('cEngineCandidates').value)),
+        minStopPct:Number($id('cMinStop').value),
+        minCorridorRR:Number($id('cMinCorridor').value),
+        beAtrMult:Number($id('cBeAtr').value),
+        maxHoldHours:Number($id('cMaxHold').value),
+        riskBudgetRoePct:Number($id('cRiskBudget').value),
+        capitalUsd:Number($id('cCapitalUsd').value),
         enableReversals:$id('cEnableReversals').checked,
         useLiquidityFilter:$id('cUseLiquidity').checked,
         mlEnabled:$id('cEnableMl').checked,
@@ -2049,20 +2062,20 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         var baseControl=window.EncryptosEngineControl.fromLegacy(S.cfg);
         var rawControl=JSON.parse(JSON.stringify(baseControl));
         rawControl.risk.leverageMode=$id('cLevMode').value;
-        rawControl.risk.riskPerTradePct=+$id('cRiskPct').value||0.5;
-        rawControl.risk.leverage=+$id('cLev').value||10;
-        rawControl.risk.maxLeverage=+$id('cLev').value||10;
+        rawControl.risk.riskPerTradePct=Number($id('cRiskPct').value);
+        rawControl.risk.leverage=Number($id('cLev').value);
+        rawControl.risk.maxLeverage=Number($id('cLev').value);
         rawControl.risk.stopMode=$id('cStopMode').value;
-        rawControl.risk.fixedStopPct=+$id('cStopFixed').value||3;
-        rawControl.risk.atrStopMult=+$id('cStopAtr').value||1.5;
-        rawControl.risk.maxStopPct=+$id('cStp').value||3;
-        rawControl.risk.beTriggerRoePct=+$id('cBe').value||8;
-        rawControl.risk.partialTakePct=+$id('cPrtP').value||25;
-        rawControl.risk.partialTriggerRoePct=+$id('cPrtR').value||20;
+        rawControl.risk.fixedStopPct=Number($id('cStopFixed').value);
+        rawControl.risk.atrStopMult=Number($id('cStopAtr').value);
+        rawControl.risk.maxStopPct=Number($id('cStp').value);
+        rawControl.risk.beTriggerRoePct=Number($id('cBe').value);
+        rawControl.risk.partialTakePct=Number($id('cPrtP').value);
+        rawControl.risk.partialTriggerRoePct=Number($id('cPrtR').value);
         rawControl.risk.allowUnlimitedPaperEntries=$id('cUnlimitedPaperEntries').checked;
-        rawControl.risk.maxOpenPositions=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value)||6)));
-        rawControl.risk.maxOpenLong=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value)||4)));
-        rawControl.risk.maxOpenShort=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value)||3)));
+        rawControl.risk.maxOpenPositions=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxO').value))));
+        rawControl.risk.maxOpenLong=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxLong').value))));
+        rawControl.risk.maxOpenShort=$id('cUnlimitedPaperEntries').checked?0:Math.max(1,Math.min(50,Math.round(Number($id('cMaxShort').value))));
         rawControl.risk.maxTradesPerDay=nextCfg.maxTradesPerDay;
         rawControl.risk.cooldownMin=nextCfg.cooldownMin;
         rawControl.mtf.enabled=$id('cMtfEnabled').checked;
@@ -2078,25 +2091,25 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         rawControl.mtf.useLearnedTimeframe=$id('cUseLearnedTf').checked;
         rawControl.strategy.sideMode=$id('cSide').value;
         rawControl.strategy.minPhase=$id('cPhase').value;
-        rawControl.strategy.maxDistEma29Pct=+$id('cMaxDistEma').value||3.5;
-        rawControl.strategy.minScoreLong=+$id('cScL').value||70;
-        rawControl.strategy.minScoreShort=+$id('cScS').value||74;
-        rawControl.strategy.minOiTrend=+$id('cOi').value||2;
-        rawControl.strategy.minTakerRatio=+$id('cTak').value||1.15;
-        rawControl.strategy.mlMinProb=+$id('cMlMinProb').value||46;
-        rawControl.strategy.minBacktestTrades=Math.round(+$id('cMinBtTrades').value||20);
+        rawControl.strategy.maxDistEma29Pct=Number($id('cMaxDistEma').value);
+        rawControl.strategy.minScoreLong=Number($id('cScL').value);
+        rawControl.strategy.minScoreShort=Number($id('cScS').value);
+        rawControl.strategy.minOiTrend=Number($id('cOi').value);
+        rawControl.strategy.minTakerRatio=Number($id('cTak').value);
+        rawControl.strategy.mlMinProb=Number($id('cMlMinProb').value);
+        rawControl.strategy.minBacktestTrades=Math.round(Number($id('cMinBtTrades').value));
         rawControl.strategy.requireOosPositive=$id('cReqOos').checked;
         rawControl.strategy.requireLtbBreak=$id('cReqLtb').checked;
         rawControl.strategy.requireMedian20=$id('cReqMed').checked;
-        rawControl.worker.engineCandlesLimit=+$id('cEngineCandles').value||360;
-        rawControl.worker.engineMaxCandidates=+$id('cEngineCandidates').value||14;
-        rawControl.risk.minStopPct=+$id('cMinStop').value||0.75;
-        rawControl.worker.minCorridorRR=+$id('cMinCorridor').value||1.25;
-        rawControl.worker.beAtrMult=+$id('cBeAtr').value||0.95;
-        rawControl.worker.maxHoldHours=+$id('cMaxHold').value||72;
+        rawControl.worker.engineCandlesLimit=Number($id('cEngineCandles').value);
+        rawControl.worker.engineMaxCandidates=Number($id('cEngineCandidates').value);
+        rawControl.risk.minStopPct=Number($id('cMinStop').value);
+        rawControl.worker.minCorridorRR=Number($id('cMinCorridor').value);
+        rawControl.worker.beAtrMult=Number($id('cBeAtr').value);
+        rawControl.worker.maxHoldHours=Number($id('cMaxHold').value);
         rawControl.worker.beReentryCooldownMin=nextCfg.beReentryCooldownMin;
-        rawControl.worker.riskBudgetRoePct=+$id('cRiskBudget').value||11;
-        rawControl.worker.capitalUsd=+$id('cCapitalUsd').value||1000;
+        rawControl.worker.riskBudgetRoePct=Number($id('cRiskBudget').value);
+        rawControl.worker.capitalUsd=Number($id('cCapitalUsd').value);
         rawControl.worker.enableReversals=$id('cEnableReversals').checked;
         rawControl.worker.useLiquidityFilter=$id('cUseLiquidity').checked;
         rawControl.worker.enableMl=$id('cEnableMl').checked;
@@ -2106,12 +2119,6 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         nextCfg.engineControl=unified;
         Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
       }
-
-      S.cfg=nextCfg;
-      renderCfg();
-      renderBotTogglePill();
-      renderNode();
-      renderEquity();
 
       var writeCfg=Object.assign({},nextCfg);
       delete writeCfg.paused;
@@ -2141,13 +2148,25 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         return false;
       }
       var revisionConfirmed=String(confirmed.configRevision||'')===configRevision;
+      var ec=window.EncryptosEngineControl;
+      var expected=ec&&nextCfg.engineControl?Object.assign({},ec.toLegacy(nextCfg.engineControl),{
+        onlyAltsRoot:nextCfg.onlyAltsRoot,enabledBots:nextCfg.enabledBots,engineControl:nextCfg.engineControl
+      }):{onlyAltsRoot:nextCfg.onlyAltsRoot,enabledBots:nextCfg.enabledBots};
+      var valuesConfirmed=configFieldsMatch(expected,confirmed);
       S.firebaseConfigReadAt=Date.now();
-      S.configWriteReceipt={revision:configRevision,sentAt:configRevisionAt,confirmedAt:Date.now(),confirmed:revisionConfirmed};
+      S.configWriteReceipt={revision:configRevision,sentAt:configRevisionAt,confirmedAt:Date.now(),confirmed:revisionConfirmed&&valuesConfirmed};
       if(!revisionConfirmed){
         $id('fbVerifyLine').textContent='Firebase respondeu, mas a revisão gravada não confere com a enviada. Não considere esta configuração sincronizada.';
         $id('fbVerifyLine').style.color='#fbbf24';
         renderConfigSyncStatus();
         showToast('REVISÃO NÃO CONFIRMADA','O Firebase não devolveu o marcador enviado pelo Desk.','REVISAR',false);
+        return false;
+      }
+      if(!valuesConfirmed){
+        $id('fbVerifyLine').textContent='O Firebase respondeu com valores diferentes. Revise antes de considerar esta configuração ativa.';
+        $id('fbVerifyLine').style.color='#fbbf24';
+        renderConfigSyncStatus();
+        showToast('VALORES NÃO CONFIRMADOS','Os dados lidos não correspondem ao envio do Desk.','REVISAR',false);
         return false;
       }
       var confirmedPaused=typeof confirmed.paused==='boolean'?confirmed.paused:(typeof confirmed.enabled==='boolean'?!confirmed.enabled:(typeof confirmed.botActive==='boolean'?!confirmed.botActive:null));
@@ -2172,7 +2191,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       $id('fbVerifyLine').textContent=(confirmedPaused?'✅ Preferências salvas. Estado remoto continua pausado.':'✅ Preferências salvas. Estado remoto ativo preservado.');
       $id('fbVerifyLine').style.color='#4ade80';
       renderConfigSyncStatus();
-      showToast('CONFIGURAÇÕES SALVAS','Preferências confirmadas no Firebase.',confirmedPaused?'PAUSADO':'ATIVO',true);
+      showToast('CONFIGURAÇÕES SALVAS','Valores confirmados no Firebase. Confira o recibo do worker.',confirmedPaused?'PAUSADO':'ATIVO',true);
       return true;
     }catch(err){
       S.cfg=oldCfg;

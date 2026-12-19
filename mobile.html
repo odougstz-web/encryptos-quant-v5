@@ -678,7 +678,7 @@
           <span class="brand-mark"><span class="brand-dot" id="brandLiveDot"></span></span>
           <div class="nav-titles">
             <span id="navTitle" class="nav-title">Radar</span>
-            <span id="navSub" class="nav-sub num">Live 0ms</span>
+            <span id="navSub" class="nav-sub num">Paper · —</span>
           </div>
         </div>
 
@@ -747,7 +747,7 @@
             </svg>
           </span>
           <span class="tab-label">Desk 24/7</span>
-          <span id="badgeDesk" class="tab-badge num">0</span>
+          <span id="badgeDesk" class="tab-badge num">—</span>
         </button>
 
         <button class="tab-btn" data-tab="lab" type="button">
@@ -770,7 +770,7 @@
       <div class="ios-group">
         <div class="ios-group-header">
           <strong>Encryptos Studio</strong>
-          <span id="sheetStatus" class="num">Bot 24/7 em vigília</span>
+          <span id="sheetStatus" class="num">Ledger sem confirmação</span>
         </div>
 
         <!-- Ações exclusivas quando o Supergráfico está aberto -->
@@ -943,7 +943,8 @@
         loadedFlags: {},
         btcPrice: null,
         btcChg24h: 0,
-        openBotCount: 0,
+        openBotCount:null,
+        openBotPublishedAt:0,
         decisions: [],
         playbooks: [],
         intelMode: 'blackbox',
@@ -1293,33 +1294,53 @@
         } catch (_) {}
       }
 
-      async function refreshCloudTelemetry() {
-        var cred = getFirebaseCredentials();
-        state.openBotCount=null;
-        try {
-          var results = await Promise.all([
-            fetch(cred.url + '/encryptos_v5/desk_live_radar/paperLedger.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
-            fetch(cred.url + '/encryptos_v5/bot_decision_log.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; }),
-            fetch(cred.url + '/encryptos_v5/champion_playbooks.json' + cred.authQ, { cache: 'no-store' }).catch(function () { return null; })
+      let telemetryGeneration=0;
+      function telemetryFresh(ts){
+        const age=Date.now()-Number(ts);
+        return Number(ts)>0&&age>=0&&age<=120000;
+      }
+      async function readMobileTelemetry(cred,path){
+        const ctrl=typeof AbortController==='function'?new AbortController():null;
+        let timer;
+        try{
+          return await Promise.race([
+            fetch(cred.url+'/encryptos_v5/'+path+'.json'+cred.authQ,{cache:'no-store',signal:ctrl?.signal})
+              .then(r=>r.ok?r.json():null),
+            new Promise(resolve=>{timer=setTimeout(function(){resolve(null);ctrl?.abort();},6500);})
           ]);
-
-          if (results[0] && results[0].ok) {
-            var w = await results[0].json();
-            const age=Date.now()-Number(w?.publishedAt);
-            if(w?.ready && w.migrationsReady && age>=0 && age<=120000 && Number.isInteger(w.summary?.openCount)){
-              state.openBotCount=w.summary.openCount;
-            }
-          }
-          if (results[1] && results[1].ok) {
-            var lg = await results[1].json();
-            if (lg && Array.isArray(lg.items)) state.decisions = lg.items;
-          }
-          if (results[2] && results[2].ok) {
-            var pb = await results[2].json();
-            if (pb && Array.isArray(pb.items)) state.playbooks = pb.items;
-          }
-        } catch (_) {}
-
+        }catch(_){return null;}
+        finally{if(timer)clearTimeout(timer);}
+      }
+      async function refreshCloudTelemetry(){
+        const token=++telemetryGeneration;
+        var cred = getFirebaseCredentials();
+        if(!telemetryFresh(state.openBotPublishedAt)){
+          state.openBotCount=null;
+          state.openBotPublishedAt=0;
+          renderMobileLedgerCount();
+        }
+        await Promise.all([
+          readMobileTelemetry(cred,'desk_live_radar/paperLedger').then(w=>{
+            if(token!==telemetryGeneration)return;
+            const count=w?.summary?.openCount;
+            const ok=w?.ready===true&&w?.migrationsReady===true&&telemetryFresh(w.publishedAt)&&Number.isInteger(count)&&count>=0;
+            state.openBotCount=ok?count:null;
+            state.openBotPublishedAt=ok?Number(w.publishedAt):0;
+            renderMobileLedgerCount();
+          }),
+          readMobileTelemetry(cred,'bot_decision_log').then(lg=>{
+            if(token!==telemetryGeneration||!Array.isArray(lg?.items))return;
+            state.decisions=lg.items;
+            const el=document.getElementById('subBlackBoxCnt');if(el)el.textContent=state.decisions.length+' eventos';
+          }),
+          readMobileTelemetry(cred,'champion_playbooks').then(pb=>{
+            if(token!==telemetryGeneration||!Array.isArray(pb?.items))return;
+            state.playbooks=pb.items;
+            const el=document.getElementById('subPlaybooksCnt');if(el)el.textContent=state.playbooks.length+' moldes';
+          })
+        ]);
+      }
+      function renderMobileLedgerCount(){
         var navSub = document.getElementById('navSub');
         if (navSub) {
           navSub.textContent = state.openBotCount > 0 ? (state.openBotCount + ' ativa(s)') : state.openBotCount===0?'0 abertas':'Paper · —';
@@ -1339,11 +1360,6 @@
             : state.openBotCount===0?'Sem posições abertas':'Ledger sem confirmação';
         }
 
-        var bbCnt = document.getElementById('subBlackBoxCnt');
-        if (bbCnt && state.decisions.length) bbCnt.textContent = state.decisions.length + ' eventos';
-
-        var pbCnt = document.getElementById('subPlaybooksCnt');
-        if (pbCnt && state.playbooks.length) pbCnt.textContent = state.playbooks.length + ' moldes';
       }
 
       /* =========================================================================
