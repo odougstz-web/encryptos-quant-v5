@@ -26,7 +26,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.10';
+const VERSION = '5.4.11';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1218,6 +1218,12 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = n
     } else if (canRepair) {
       paperEntry.repair = Date.now() < paperKlineHostBackoff.untilMs ? 'USD_M_REPAIR_BACKOFF' : 'USD_M_REPAIR_BUDGET';
     }
+    // A refused USD-M feed is not an E1/E2/E3 verdict. Do not fetch a
+    // different market solely to populate an unusable execution audit.
+    if (paperEntry.failure === 'USD_M_HTTP_451' || paperEntry.repair === 'USD_M_HTTP_451') {
+      paperEntry.failure = 'USD_M_HTTP_451';
+      return [];
+    }
     if (!paperEntry.source && rows.length < 40) {
       const contextHit = PAPER_KLINE_CONTEXT_CACHE.get(cacheKey);
       const contextAge = Date.now() - Number(contextHit?.ts);
@@ -1977,8 +1983,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const layers = EngineControlConfig.resolvePaperEntryTimeframes(configuredEntryTf, profileTimeframe, cfg.engineControl, { mtfEnabled: cfg.mtfEnabled });
   const tf = layers.entryTf;
   const learnedProfile = layers.profileCompatible ? profileCandidate : null;
-  const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const paperKlines = await fetchPaperEntryKlines(sym,tf,cfg.engineCandlesLimit,extras.paperKlineBudget);
+  if (paperKlines.audit.failure === 'USD_M_HTTP_451') {
+    return { signal:null, veto:paperKlines.audit.failure, coverageStatus:'DATA_UNAVAILABLE',
+      radarEntry:null, auditTf:tf, paperKlineAudit:paperKlines.audit };
+  }
+  const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = paperKlines.rows;
   const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
   const macroRows = await Promise.all(macroTfList.map((macroTf) => fetchKlinesResilient(sym, macroTf, Math.min(160, Math.max(60, cfg.engineCandlesLimit)))));
@@ -4114,6 +4124,7 @@ async function runCloudAlertCycle() {
       sources
     });
 
+    const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE';
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
@@ -4130,14 +4141,14 @@ async function runCloudAlertCycle() {
       superPanelReference: { verdict:'NOT_EVALUATED',
         reason:legacyPanelRow?'presente_na_pre_triagem_sem_mesma_vela_caixa_e_revisao':'sem_par_local_comparavel' },
       currentCloudAudit: {
-        verdict: res.signal ? 'APPROVED' : 'VETOED',
+        verdict: res.signal ? 'APPROVED' : dataUnavailable ? 'NOT_EVALUATED' : 'VETOED',
         strategyKey: candidate.strategyKey,
         side: candidate.side || discoverySide,
         score: candidate.score,
         reason: res.veto || candidate.vetoReason
       },
       canonicalExecutionGate: {
-        verdict: res.signal ? 'PENDING_RESERVATION' : 'VETOED',
+        verdict: res.signal ? 'PENDING_RESERVATION' : dataUnavailable ? 'SKIPPED' : 'VETOED',
         strategyKey: candidate.strategyKey,
         side: candidate.side || discoverySide,
         score: candidate.score,
@@ -4150,7 +4161,7 @@ async function runCloudAlertCycle() {
       scannedQueue.push(res.radarEntry);
       delete scanCoverage.bySymbol[sym];
     } else if (!scannedQueue.some(row => row.symbol === sym)) {
-      noteCoverage(sym, 'SKIPPED', res.veto || 'sem_parecer_no_ciclo', discoverySide, res.auditTf);
+      noteCoverage(sym, res.coverageStatus || 'SKIPPED', res.veto || 'sem_parecer_no_ciclo', discoverySide, res.auditTf);
       if (res.paperKlineAudit && scanCoverage.bySymbol[sym]) scanCoverage.bySymbol[sym].paperKlines = res.paperKlineAudit;
     }
     const decisionSample = recordSignalCandidate(tgState, {
@@ -4191,7 +4202,7 @@ async function runCloudAlertCycle() {
       isStretchedFromEma29: candidate.audit?.isStretchedFromEma29 ?? null,
       entry: candidate.plan?.entry ?? null,
       stop: candidate.plan?.stop ?? null,
-      verdict: res.signal ? 'QUALIFIED' : 'VETOED',
+      verdict: res.signal ? 'QUALIFIED' : dataUnavailable ? 'SKIPPED' : 'VETOED',
       reason: res.veto || candidate.vetoReason || 'vetado_auditoria'
     });
 
@@ -4202,7 +4213,7 @@ async function runCloudAlertCycle() {
         tf: res.radarEntry?.tf || res.auditTf || cfg.engineTf,
         strategyKey: res.radarEntry?.strategyKey || shortlistPack.forcedBucketBySym[sym] || null,
         subBotId: res.radarEntry?.subBotId || null,
-        stage: 'DEEP_AUDIT',
+        stage: dataUnavailable ? 'MARKET_DATA' : 'DEEP_AUDIT',
         side: res.radarEntry?.side || discoverySide,
         score: res.radarEntry?.score || 0,
         mlProb: res.radarEntry?.mlProb || 0,
@@ -4210,7 +4221,7 @@ async function runCloudAlertCycle() {
         distBaseAtr: res.radarEntry?.distBaseAtr ?? null,
         oiEff: res.radarEntry?.oiEff ?? null,
         tpsRatio: res.radarEntry?.tpsRatio ?? null,
-        verdict: 'VETOED',
+        verdict: dataUnavailable ? 'SKIPPED' : 'VETOED',
         reason: res.veto || 'vetado_auditoria'
       })) logDirty = true;
       continue;

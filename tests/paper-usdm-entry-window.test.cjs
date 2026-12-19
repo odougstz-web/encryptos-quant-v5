@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {fetchPaperEntryKlines} = require('../cloud-worker/telegram-top3-notifier.js');
+const {fetchPaperEntryKlines,auditCandidateFull,mergeRuntimeConfig} = require('../cloud-worker/telegram-top3-notifier.js');
 
 const end = 1799999700000; // exact 5m boundary at a fixed clock
 function windowFor(tf=300, count=42, boundary=end) {
@@ -24,8 +24,8 @@ test('actual Worker Paper loader uses exact USD-M and never promotes a contextua
     if(url.hostname==='fapi.binance.com'){
       if (mode==='denied') return {...reply(null,451),headers:{get:name=>name==='retry-after'?'240':null}};
       const rows=windowFor(300,42,Math.floor(clock/300000)*300000);
-      if(url.searchParams.has('endTime')) return reply(rows.slice(0,-1));
-      if(mode==='gap' || mode==='no-budget') rows.splice(rows.length-6,1);
+      if(url.searchParams.has('endTime')) return mode==='repair-refused' ? reply(null,451) : reply(rows.slice(0,-1));
+      if(mode==='gap' || mode==='no-budget' || mode==='repair-refused') rows.splice(rows.length-6,1);
       if(mode==='bad-close') rows.at(-3)[6] -= 1;
       if(mode==='duplicate') rows.splice(rows.length-4,0,rows.at(-4));
       return reply(rows);
@@ -74,8 +74,10 @@ test('actual Worker Paper loader uses exact USD-M and never promotes a contextua
     assert.equal(market.audit.failure,'USD_M_HTTP_451');
     assert.equal(market.audit.repair,null);
     assert.equal(market.audit.source,null);
-    assert.equal(market.audit.contextMarket,'BINANCE_SPOT');
-    assert.equal(calls.filter(u=>u.includes('fapi.binance.com')).length,1);
+    assert.equal(market.audit.contextMarket,null);
+    assert.deepEqual(market.rows,[]);
+    assert.equal(calls.length,1);
+    assert.match(calls[0],/fapi\.binance\.com/);
     assert.ok(calls.every(u=>!u.includes('endTime=')));
 
     calls=[];mode='healthy';
@@ -86,18 +88,19 @@ test('actual Worker Paper loader uses exact USD-M and never promotes a contextua
     assert.equal(market.audit.failure,'USD_M_HTTP_451');
     assert.equal(market.audit.repair,'USD_M_PRIMARY_BACKOFF');
     assert.equal(market.audit.source,null);
-    assert.equal(calls.length,1);
-    assert.match(calls[0],/data-api\.binance\.vision/);
-    market=await fetchPaperEntryKlines('FRAXUSDT','5m',60,budget);
-    assert.equal(market.audit.source,null);
-    assert.equal(calls.length,1,'context cached without becoming eligible');
+    assert.equal(calls.length,0,'no Spot or secondary market during a refusal');
+    const candidate=await auditCandidateFull('FRAXUSDT',{price:1},[],{}, {},mergeRuntimeConfig({onlyBinanceAlpha:false}),{preferredSide:'SHORT'});
+    assert.equal(candidate.veto,'USD_M_HTTP_451');
+    assert.equal(candidate.coverageStatus,'DATA_UNAVAILABLE');
+    assert.equal(candidate.signal,null);
+    assert.equal(candidate.radarEntry,null);
+    assert.equal(calls.length,0,'failed read cannot start macro/phase/flow analysis');
 
     clock+=181000;
     calls=[];
     market=await fetchPaperEntryKlines('FRAXUSDT','5m',60,budget);
     assert.equal(market.audit.repair,'USD_M_PRIMARY_BACKOFF','honors Retry-After longer than base backoff');
-    assert.equal(calls.length,1);
-    assert.match(calls[0],/data-api\.binance\.vision/);
+    assert.equal(calls.length,0);
     clock+=60000;
     calls=[];
     market=await fetchPaperEntryKlines('FRAXUSDT','5m',60,budget);
@@ -105,5 +108,13 @@ test('actual Worker Paper loader uses exact USD-M and never promotes a contextua
     assert.equal(market.audit.failure,null);
     assert.equal(calls.length,1);
     assert.match(calls[0],/fapi\.binance\.com/);
+
+    calls=[];mode='repair-refused';
+    market=await fetchPaperEntryKlines('GAPUSDT','5m',60,budget);
+    assert.equal(market.audit.failure,'USD_M_HTTP_451','repair refusal supersedes an ordinary gap');
+    assert.equal(market.audit.repair,'USD_M_HTTP_451');
+    assert.deepEqual(market.rows,[]);
+    assert.equal(calls.length,2);
+    assert.ok(calls.every(url=>new URL(url).hostname==='fapi.binance.com'));
   } finally { global.fetch=originalFetch; Date.now=originalClock; }
 });

@@ -543,12 +543,20 @@
       const prefix = ['Cloud', trace.tf, trace.side].filter(Boolean).join(' · ');
       const detail = coverageReason(trace.reason);
       if (trace.status === 'NOT_QUEUED') return prefix + ' · ' + notQueuedLabel(trace.reason) + ' · ' + detail;
+      if (trace.status === 'DATA_UNAVAILABLE') return prefix + ' · Dados indisponíveis · ' +
+        (trace.reason === 'USD_M_HTTP_451' ? 'Binance USD-M recusou acesso (HTTP 451); setup não avaliado' : detail);
       if (trace.status === 'SKIPPED') return prefix + ' · Análise não concluída · ' + detail;
       if (trace.status === 'QUEUED_NO_REPORT') return prefix + ' · Na fila · ' + detail;
       return prefix + ' · Sem estado confirmado · ' + detail;
     }
     const prefix = ['Cloud', row.tf, row.side].filter(Boolean).join(' · ');
     const reason = String(row.vetoReason || '').trim();
+    // Compatibility with old workers: contextual phase/volume is not a
+    // trading verdict when the required market explicitly refused access.
+    if (row.verdict === 'VETOED' && [row.structureAudit?.paperKlines?.failure,
+      row.structureAudit?.paperKlines?.repair].includes('USD_M_HTTP_451')) {
+      return prefix + ' · Dados indisponíveis · Binance USD-M recusou acesso (HTTP 451); setup não avaliado';
+    }
     const median = /^trades_abaixo_mediana20\(([0-9.]+)x\)/.exec(reason);
     if (row.verdict === 'VETOED') {
       const arming = {
