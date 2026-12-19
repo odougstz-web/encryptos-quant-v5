@@ -19,7 +19,7 @@ test('Carbon workspaces preserve control, feed, canvas and config mounts without
     'btnPauseBot','btnCloseAll','btnSaveCfg','fbVerifyLine','cFbSec']) {
     assert.ok(ids.includes(id),id);
   }
-  assert.match(html, /href="\.\/css\/desk-carbon\.css\?v=1\.0\.0"/);
+  assert.match(html, /href="\.\/css\/desk-carbon\.css\?v=1\.0\.1"/);
   assert.match(css, /--grn:#38ff98;--amb:#ffab5c;--red:#ff5d76/);
   assert.match(css, /\.dc-market-grid\s*\{display:grid;grid-template-columns:/);
   assert.match(css, /@media\(max-width:700px\)/);
@@ -60,4 +60,15 @@ test('actual Desk tab handlers keep one selected tab and move focus from keyboar
   tabs[7].onkeydown({key:'ArrowRight',preventDefault(){}});
   assert.deepEqual(tabs.map(t=>t.tabIndex),[0,-1,-1,-1,-1,-1,-1,-1]);
   assert.deepEqual(panes.map(p=>p.active),[true,false,false,false,false,false,false,false]);
+});
+
+test('legacy context has a separate collapsed mount and does not precede chart/Radar',()=>{
+  const panel=body.match(/<details class="dc-section dc-context" id="dc-context">[\s\S]*?<\/details>/)[0];
+  assert.match(panel,/<main id="dc-context-host" role="presentation"><\/main>/);
+  assert.equal((body.match(/<main\b/g)||[]).length,1);
+  assert.ok(body.indexOf('id="dc-chart"')<body.indexOf('id="dc-context"'));
+  assert.ok(body.indexOf('id="dc-radar"')<body.indexOf('id="dc-context"'));
+  assert.match(body,/<div id="dc-fractal-slot"><\/div>/);
+  assert.match(html,/querySelector\('\.desk-root'\)\.inert=true/);
+  assert.match(css,/overflow-y:auto/);
 });
