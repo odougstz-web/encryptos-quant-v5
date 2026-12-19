@@ -55,7 +55,7 @@ test('Super Painel renders the selected setup and labels a non-contract corridor
   assert.match(api.describePaperCorridor({status:'UNKNOWN',reason:'BOOK_INDISPONIVEL_OU_ANTIGO'}),/não medido/);
 });
 
-test('public Cloud verdict keeps primary phase veto and explains incomplete structural data', () => {
+test('public Cloud verdict distinguishes a refused data feed from a strategy veto', () => {
   const ctx=harness();
   const raw=read(cloud).replace('root.EncryptosBacktestTelegramPaper = api;',
     'root.EncryptosBacktestTelegramPaper = api; root.testRadar = radar => { STATE.cloudRadar = radar; };');
@@ -65,9 +65,8 @@ test('public Cloud verdict keeps primary phase veto and explains incomplete stru
     structureAudit:{paperTrigger:{status:'INSUFFICIENT_DATA',reason:'VELAS_PERP_FECHADAS_INCOMPLETAS'},paperKlines:{failure:'USD_M_HTTP_451'}}};
   ctx.testRadar({cycle:'test',publishedAt:now,generatedAt:now,ts:now,updatedAt:now,scannedQueue:[row]});
   const output=ctx.EncryptosBacktestTelegramPaper.workerTriggerVerdict({symbol:'RIVERUSDT',tf:'5m',side:'LONG',paperTrigger:{status:'WAIT'}});
-  assert.match(output,/Vetada na Cloud.*Fase F2 abaixo do mínimo F3/);
-  assert.match(output,/Binance USD-M: HTTP 451/);
-  assert.match(output,/Velas fechadas do perpétuo incompletas/);
+  assert.match(output,/Dados indisponíveis.*Binance USD-M.*HTTP 451.*setup não avaliado/);
+  assert.doesNotMatch(output,/Vetada na Cloud|Fase F2/);
   assert.doesNotMatch(output,/mesma vela\/caixa\/molde/);
   const mmt={...row,symbol:'MMTUSDT',vetoReason:'gaveta_E1_WAVE_START_ARMING',structureAudit:{}};
   ctx.testRadar({cycle:'arming',ts:now,scannedQueue:[mmt]});
@@ -91,6 +90,7 @@ test('published queue states are distinct and the browser never rewrites the wor
     ['NOT_QUEUED','','Fora da fila','Motivo não publicado'],
     ['QUEUED_NO_REPORT','sem_parecer_no_ciclo','Na fila','Sem parecer publicado'],
     ['SKIPPED','sem_candles_suficientes','Análise não concluída','Velas insuficientes'],
+    ['DATA_UNAVAILABLE','USD_M_HTTP_451','Dados indisponíveis','setup não avaliado'],
     ['UNKNOWN','', 'Sem estado confirmado','Motivo não publicado']
   ];
   for (const [status,reason,label,detail] of cases) {
@@ -127,7 +127,8 @@ test('Super Painel cards render the screenshot states from the published Cloud c
       paperKlines:{failure:'USD_M_HTTP_451'}}}]});
   ctx.EncryptosSuperEnsemble.refreshCloudLabels();
   assert.match(lines[0].textContent,/Só observação/);
-  assert.match(lines[1].textContent,/Vetada na Cloud.*Fase F2 abaixo do mínimo F3.*HTTP 451/);
+  assert.match(lines[1].textContent,/Dados indisponíveis.*HTTP 451/);
+  assert.doesNotMatch(lines[1].textContent,/Fase F2/);
   assert.match(lines[2].textContent,/Bloqueado na triagem.*E1: exaustão/);
   assert.match(lines[3].textContent,/Só observação/);
 });

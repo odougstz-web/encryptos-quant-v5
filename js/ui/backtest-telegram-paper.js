@@ -2645,10 +2645,15 @@
       const pair=matching.find(r=>root.EncryptosE123Decision?.samePaperTrigger?.(paperTrigger,r.structureAudit?.paperTrigger));
       if(pair)return api.workerVerdict({...radar,scannedQueue:[pair]},symbol)+' · mesma vela/caixa/molde'+paperKlineDetail(pair.structureAudit?.paperKlines);
       const unpaired=matching[0]||rows.find(r=>r.symbol===symbol);
+      const verdict=api.workerVerdict(unpaired ? {...radar,scannedQueue:[unpaired]} : radar,symbol);
+      const tape=unpaired?.structureAudit?.paperKlines;
+      const trace=radar?.scanCoverage?.bySymbol?.[symbol];
+      if ((unpaired?.verdict === 'VETOED' && [tape?.failure,tape?.repair].includes('USD_M_HTTP_451')) ||
+          (!unpaired && trace?.status === 'DATA_UNAVAILABLE' && trace.reason === 'USD_M_HTTP_451')) return verdict;
       return unpaired
-        ? api.workerVerdict({...radar,scannedQueue:[unpaired]},symbol)+' · ' +
+        ? verdict+' · ' +
           (root.EncryptosE123Decision?.describePaperTriggerPair?.(paperTrigger,unpaired.structureAudit?.paperTrigger) || 'sem par estrutural neste ciclo')+paperKlineDetail(unpaired.structureAudit?.paperKlines)
-        : api.workerVerdict(radar,symbol)+(Number(radar?.ts)>0 && Date.now()-Number(radar.ts)>=0 && Date.now()-Number(radar.ts)<=120000
+        : verdict+(Number(radar?.ts)>0 && Date.now()-Number(radar.ts)>=0 && Date.now()-Number(radar.ts)<=120000
           ? paperKlineDetail(radar?.scanCoverage?.bySymbol?.[symbol]?.paperKlines) : '');
     },
     curateForensicSample: curateForensicSample,
