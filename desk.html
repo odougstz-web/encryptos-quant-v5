@@ -511,7 +511,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/desk-hud.css?v=2">
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=7"></script>
-<link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.0">
+<link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.1">
 </head>
 <body class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
@@ -559,7 +559,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     <a href="#dc-audit"><span>03</span> Auditoria</a><a href="#dc-paper"><span>04</span> Paper</a>
     <a href="#dc-flow"><span>05</span> Fluxo</a><a href="#configSyncPanel"><span>06</span> Conexões</a>
   </nav>
-  <section class="stat-strip" aria-label="Resumo operacional do terminal">
+  <span class="dc-stat-cue">Métricas Paper <span>Deslize para ver as seis →</span></span>
+  <section class="stat-strip" tabindex="0" aria-label="Resumo operacional do terminal">
     <article class="stat-card"><span class="stat-label" id="statPnlLabel">P&L REALIZADO</span><strong class="stat-value" id="statPnl">--</strong><small>Líquido contabilizado</small></article>
     <article class="stat-card"><span class="stat-label">MARGEM PAPER</span><strong class="stat-value" id="statWin">--</strong><small>Após parciais</small></article>
     <article class="stat-card"><span class="stat-label">POSIÇÕES MONITORADAS</span><strong class="stat-value" id="statOpen">--</strong><small>Estado recebido da nuvem</small></article>
@@ -567,7 +568,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     <article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article>
     <article class="stat-card"><span class="stat-label">REGIME BTC</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article>
   </section>
-  <main class="dc-workspace" aria-label="Área operacional" id="dc-main">
+  <div class="dc-workspace" role="main" aria-label="Área operacional" id="dc-main">
     <div class="dc-market-grid">
       <section id="dc-chart" class="panel fl-chart" aria-labelledby="dcChartTitle" tabindex="-1">
     <header class="dc-section-head"><div><span class="dc-kicker">01 / MERCADO</span><h2 id="dcChartTitle">Gráfico operacional</h2></div><span class="dc-tag">Candles e estrutura</span></header>
@@ -618,6 +619,12 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     </div>
   </aside>
     </div>
+    <details class="dc-section dc-context" id="dc-context">
+      <summary class="dc-section-head"><span><span class="dc-kicker">CONTEXTO</span><span class="dc-context-title">Macro BTC, lentes e curadoria</span></span><span class="dc-tag">Expandir contexto</span></summary>
+      <!-- Os módulos legados montam seus controles no primeiro elemento main. -->
+      <main id="dc-context-host" role="presentation"></main>
+      <div id="dc-fractal-slot"></div>
+    </details>
     <section id="dc-audit" class="panel fl-ag" aria-labelledby="dcAuditTitle" tabindex="-1">
     <header class="dc-section-head"><div><span class="dc-kicker">03 / DECISÃO</span><h2 id="dcAuditTitle">Auditoria de 12 agentes</h2></div><span class="dc-tag">Detalhe do ativo</span></header>
     <div class="s-hdr mono">
@@ -715,7 +722,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </article>
     </div>
   </details>
-  </main>
+  </div>
   <footer class="reas-bar mono">
     <span class="r-bdg">ANÁLISE</span>
     <div style="flex:1;overflow:hidden;"><div id="reasTrk" class="r-trk">Caçando Altcoins na Raiz (F1–F6 + LTA/LTB Multi-TF + EMA 46 4h + 6 Pilares)...</div></div>
@@ -914,7 +921,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <div class="cfg-actions"><div class="cfg-note"><strong>Somente preferências</strong><br>Salvar não liga, pausa ou reativa o Bot.</div>
+    <div class="cfg-actions"><div class="cfg-note"><strong>Salvar ajustes do Paper</strong><br>Não liga nem pausa o Bot.</div>
       <button id="btnSaveCfg" type="button" class="chip grn">Salvar preferências</button>
     </div>
   </div>
@@ -2530,11 +2537,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   var openM=function(){
     cfgOpener=this;renderCfg();$id('cfgBg').classList.add('open');
     document.body.classList.add('dc-config-open');
+    document.querySelector('.desk-root').inert=true;
     $id('btnCloseCfg').focus();
   };
   function closeCfg(){
     $id('cfgBg').classList.remove('open');$id('cFbSec').value='';
     document.body.classList.remove('dc-config-open');
+    document.querySelector('.desk-root').inert=false;
     if(cfgOpener?.isConnected)cfgOpener.focus();
     cfgOpener=null;
   }
@@ -2553,6 +2562,12 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
   };
   document.querySelector('a[href="#configSyncPanel"]').onclick=function(){$id('configSyncPanel').open=true;};
+  function placeFractalLauncher(){
+    var launcher=$id('eq5FractalLauncher'),slot=$id('dc-fractal-slot');
+    if(launcher&&slot&&launcher.parentNode!==slot)slot.appendChild(launcher);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',placeFractalLauncher,{once:true});
+  else placeFractalLauncher();
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
   $id('btnPauseBot').onclick=function(){toggleBotFromRemoteState();};
   $id('btnSaveCfg').onclick=async function(){
