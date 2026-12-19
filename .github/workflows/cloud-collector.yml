@@ -100,7 +100,7 @@ jobs:
             (
               set +e
               while true; do
-                node "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
+                PAPER_USDM_STREAM_ENABLED=true NODE_OPTIONS=--experimental-websocket node "$ROOT_DIR/cloud-worker/telegram-top3-notifier.js"
                 EXIT_CODE=$?
                 if [ "$EXIT_CODE" -eq 0 ]; then
                   break
