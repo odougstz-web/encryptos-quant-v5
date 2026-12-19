@@ -26,7 +26,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.5.2';
+const VERSION = '5.5.3';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -3761,6 +3761,22 @@ function mergeOpportunities(cloud, paper, cfg, watching, radarAutoLoop = []) {
 }
 
 
+// The restored v1.4 panel is the sole LONG entry authority. The other
+// discovery sources remain useful for coverage/diagnostics; never let a
+// shortlist-only LONG fall back to a different entry strategy.
+function partitionPaperEntryAuthority(rows, paperRows) {
+  const bySymbol = new Map((paperRows || []).map(row => [row.symbol, row]));
+  const eligible = [], observationOnly = [];
+  for (const row of rows || []) {
+    if (row.side === 'LONG' && (!row.sources?.includes('SUPER_PANEL') || !bySymbol.has(row.symbol))) {
+      observationOnly.push(row);
+    } else {
+      eligible.push(row);
+    }
+  }
+  return { eligible, observationOnly, bySymbol };
+}
+
 function enforceNativePaperUniverse(rows, stdCoins) {
   return rows.filter(({symbol,sources})=>{
     const coin=stdCoins?.[symbol];
@@ -4149,7 +4165,9 @@ async function runCloudAlertCycle() {
   const radarAutoLoopCandidates = pickAutoLoopCandidates(stdCoins, adaptiveProfiles, cfg, tgState.radarAutoLoopLastTriggered, tgState.fourPillarPrevSummary);
   // The adaptive Radar annotates qualified candidates, never adds a second entry route.
   const assembledOpportunities = mergeOpportunities(shortlistPack, paperRows, cfg, tgState.watching, radarAutoLoopCandidates);
-  const opportunities = enforceNativePaperUniverse(assembledOpportunities, stdCoins);
+  const nativeOpportunities = enforceNativePaperUniverse(assembledOpportunities, stdCoins);
+  const entryAuthority = partitionPaperEntryAuthority(nativeOpportunities, paperRows);
+  const opportunities = entryAuthority.eligible;
   const candidates = opportunities.map(row => row.symbol);
 
   let logDirty = recoveryLogDirty;
@@ -4170,7 +4188,7 @@ async function runCloudAlertCycle() {
     : Number(cfg.capitalUsd);
   const btcCandlesTf = await fetchKlinesResilient('BTCUSDT', cfg.engineTf, cfg.engineCandlesLimit);
   const scannedQueue = [];
-  const legacyPanelBySymbol=new Map(paperRows.map(row=>[row.symbol,row]));
+  const legacyPanelBySymbol=entryAuthority.bySymbol;
   // Bounded diagnostics in the same published cycle; no extra scans or write.
   const scanCoverage = { schemaVersion: 1, snapshotCount: altSyms.length, bySymbol: {} };
   const inSnapshot = new Set(altSyms);
@@ -4190,12 +4208,17 @@ async function runCloudAlertCycle() {
     noteCoverage(row.symbol, 'QUEUED_NO_REPORT', 'sem_parecer_no_ciclo', row.side, cfg.engineTf);
   }
   const entrySymbols=new Set(opportunities.map(row=>row.symbol));
+  const nativeEntryKeys = new Set(nativeOpportunities.map(row => row.symbol + ':' + row.side));
   for(const row of assembledOpportunities) {
-    if(!entrySymbols.has(row.symbol)){
+    if(!entrySymbols.has(row.symbol) && !nativeEntryKeys.has(row.symbol + ':' + row.side)){
       const why=row.sources.includes('CLOUD')||row.sources.includes('SUPER_PANEL')
         ? 'fora_top35_ou_753_trades_min' : 'radar_so_observacao';
       noteCoverage(row.symbol,'NOT_QUEUED',why,row.side);
     }
+  }
+
+  for (const row of entryAuthority.observationOnly) {
+    if (!entrySymbols.has(row.symbol)) noteCoverage(row.symbol, 'NOT_QUEUED', 'LONG_APENAS_OBSERVACAO_SEM_GAVETA_V14', row.side, cfg.engineTf);
   }
 
   const shadowComparisons = [];
@@ -4363,6 +4386,10 @@ async function runCloudAlertCycle() {
     const sig = res.signal;
     const verifyEntry=()=>{
       const audit=sig.signalAudit?.structureAudit, d=audit?.entryDecision, now=Date.now();
+      // Defense in depth: a future discovery refactor cannot reintroduce an
+      // alternative LONG executor. SHORT keeps its existing closed proof.
+      if (sig.side === 'LONG' && (d?.version !== 'paper-v14-intrabar-1' || !legacyPanelBySymbol.has(sym)))
+        return {ok:false,reason:'LONG_SEM_AUTORIDADE_SUPER_PANEL_V14'};
       if(d?.version==='paper-v14-intrabar-1'){
         const receipt=audit.legacyReceipt;
         if (!d.approved || d.symbol!==sym || d.tf!==sig.tf || d.side!==sig.side ||
@@ -4643,6 +4670,7 @@ async function runCloudAlertCycle() {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
+    paperEntryAuthority: {long:'SUPER_PANEL_V14',short:'PAPER_CLOSED_STRUCTURE', observationOnlyLong: entryAuthority.observationOnly.length},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),
     cycle,
@@ -4830,6 +4858,6 @@ module.exports = {
   buildConfigSyncReceipt,
   evaluateSymbolCooldownGate,
   resolveCloudSizingSnapshot,
-  mergeOpportunities, ensureMlModel, trainMlFromClosedTrade, paperLimit,
+  mergeOpportunities, partitionPaperEntryAuthority, ensureMlModel, trainMlFromClosedTrade, paperLimit,
   predictStrategySpecialistMlProb, checkPaperPosition, pickAutoLoopCandidates, enforceNativePaperUniverse, observePerpFlow, requestPerpFlowRepair, fetchPaperEntryKlines
 };

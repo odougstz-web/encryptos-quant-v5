@@ -94,6 +94,28 @@
     };
   }
 
+  // Read-only projection of the canonical book, shared by audit and ML.
+  // A tracker, reservation, or open position is not a realized trade.
+  // A close awaiting its final history is omitted, not fabricated.
+  function readClosedPaperHistory(positions, sourceFilter) {
+    const allowed = new Set(['PAPER_CLOUD', 'PAPER_RADAR', 'PAPER_TERMINAL']);
+    if (!positions || typeof positions !== 'object' || Array.isArray(positions)) return [];
+    return Object.entries(positions).flatMap(([key, position]) => {
+      if (!position || position.status !== 'CLOSED' || position.id !== key ||
+          !allowed.has(position.source) || (sourceFilter && position.source !== sourceFilter)) return [];
+      const close = position.closeRecord;
+      const record = close?.history || (close?.id ? close : null);
+      if (!record || String(record.id || '') !== key || !position.symbol ||
+          String(record.symbol || '').toUpperCase() !== position.symbol) return [];
+      return [{ ...record, id:key, symbol:position.symbol, source:position.source,
+        netUsd:close.netUsd ?? close.realizedNetUsd ?? close.pnlUsd ?? record.netUsd ?? record.realizedNetUsd ?? record.pnlUsd ?? null,
+        ledgerConfirmed:true, ledgerLegacy:position.legacy === true }];
+    }).sort((a,b) => {
+      const millis = r => { const v = Number(r.closedAt || r.closedSec || 0); return v < 1e12 ? v * 1000 : v; };
+      return millis(b) - millis(a);
+    });
+  }
+
   function isOpenPosition(position) {
     return Boolean(position && ACTIVE_POSITION_STATES.has(String(position.status || '').toUpperCase()));
   }
@@ -1132,6 +1154,7 @@
     cleanSide,
     stableHash,
     normalizeState,
+    readClosedPaperHistory,
     isOpenPosition,
     summarizePosition,
     accountSummary,
