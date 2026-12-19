@@ -85,6 +85,7 @@
   ];
 
   var klineCache = new Map();
+  var paperUnavailableUntil = 0;
   var top5AuditCache = new Map();
 
   var state = {
@@ -368,6 +369,7 @@
         rankOrd++;
         directBySymbol[sym] = curated[k];
         out[sym] = Object.assign({ __panelRank: curated[k].__panelRank || rankOrd }, curated[k], {
+          __paperInputs: root?.EncryptosE123Decision?.readPaperInputs?.(curated[k],batch.ts),
           __eassetsRangeLevels: curated[k].__eassetsRangeLevels ?? readRanges?.(curated[k])
         });
       }
@@ -777,32 +779,37 @@
   async function fetchKlinesCached(sym, tf, limit) {
     if (typeof fetch !== 'function') return [];
     var clean = normSym(sym), key = clean + ':' + tf + ':' + limit, hit = klineCache.get(key);
-    if (hit && (Date.now() - hit.ts) < 35000) return hit.rows;
-    var parseK = function (arr, mult, perp, observedAt) {
-      return arr.map(function (k) {
-        var o = +k[1] * mult, h = +k[2] * mult, l = +k[3] * mult, c = +k[4] * mult, v = (+k[5] || 0) / mult, qv = +k[7] || (v * c);
-        var observedBuyQuote=perp ? root?.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k, observedAt) ?? null : null;
-        return { time: Math.floor(+k[0] / 1000), open: o, high: h, low: l, close: c, volume: qv > 0 ? qv : v * c, marketSource:perp?'BINANCE_USDM':'BINANCE_SPOT', marketSymbol:clean, marketTf:tf, trades: +k[8] || 0, takerBuyVol: observedBuyQuote ?? (+k[10] || (qv * (c >= o ? 0.55 : 0.45))), observedBuyQuote, observedTrades: perp ? root?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, observedAt) ?? null : null };
+    var stepMs = ({'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400})[tf]*1000;
+    if (hit && (Date.now() - hit.ts) < 35000 && hit.rows.at(-1)?.time === Math.floor(Date.now()/stepMs)*stepMs/1000) return hit.rows;
+    if (Date.now()<paperUnavailableUntil) return [];
+    try {
+      const url='https://fapi.binance.com/fapi/v1/klines?symbol='+clean+'&interval='+tf+'&limit='+limit;
+      const response=await fetch(url);
+      if (response.status===451) {
+        paperUnavailableUntil=Date.now()+Math.max(180,Number(response.headers?.get?.('Retry-After'))||0)*1000;
+        return [];
+      }
+      if (!response.ok) return [];
+      const arr=await response.json(), observedAt=Date.now();
+      if (!Array.isArray(arr)||arr.length<35) return [];
+      const rows=arr.map(k=>{
+        const observedBuyQuote=root?.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k,observedAt)??null;
+        return {time:Number(k[0])/1000,open:+k[1],high:+k[2],low:+k[3],close:+k[4],
+          volume:+k[7],marketSource:'BINANCE_USDM',marketSymbol:clean,marketTf:tf,
+          marketOpenTimeMs:k[0],marketCloseTimeMs:k[6],marketObservedAtMs:observedAt,
+          trades:+k[8],takerBuyVol:observedBuyQuote,observedBuyQuote,
+          observedTrades:root?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k,observedAt)??null};
       });
-    };
-    var isPerpFirst = Boolean(state.alphaRegistry.perpOnlySyms[clean] || clean !== 'BTCUSDT');
-    var fapiEntry = { u: 'https://fapi.binance.com/fapi/v1/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + limit, m: 1 };
-    var spotEntry = { u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean + '&interval=' + tf + '&limit=' + limit, m: 1 };
-    var urls = isPerpFirst ? [fapiEntry, spotEntry] : [spotEntry, fapiEntry];
-    if (/^1000000[A-Z0-9]+USDT$/.test(clean)) urls.push({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(7) + '&interval=' + tf + '&limit=' + limit, m: 1000000 });
-    else if (/^1000[A-Z0-9]+USDT$/.test(clean)) urls.push({ u: 'https://data-api.binance.vision/api/v3/klines?symbol=' + clean.slice(4) + '&interval=' + tf + '&limit=' + limit, m: 1000 });
-
-    for (var i = 0; i < urls.length; i++) {
-      try {
-        var res = await fetch(urls[i].u); if (!res.ok) continue;
-        var arr = await res.json();
-        if (Array.isArray(arr) && arr.length >= 35) {
-          var rows = parseK(arr, urls[i].m, urls[i] === fapiEntry, Date.now()); klineCache.set(key, { ts: Date.now(), rows: rows });
-          if (klineCache.size > 90) klineCache.delete(klineCache.keys().next().value);
-          return rows;
-        }
-      } catch (_) {}
-    }
+      const open=Math.floor(observedAt/stepMs)*stepMs;
+      if (!rows.slice(-26).every((b,i)=>b.marketOpenTimeMs===open-(25-i)*stepMs &&
+          b.marketCloseTimeMs===b.marketOpenTimeMs+stepMs-1 &&
+          [b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0) &&
+          b.low<=Math.min(b.open,b.close) && b.high>=Math.max(b.open,b.close) &&
+          (i===25 || b.marketCloseTimeMs<observedAt))) return [];
+      klineCache.set(key,{ts:observedAt,rows});
+      if (klineCache.size>90) klineCache.delete(klineCache.keys().next().value);
+      return rows;
+    } catch (_) {}
     return [];
   }
 
@@ -814,7 +821,8 @@
     var tf = layers?.entryTf || ((tfOverride || state.tf) === '15m' ? '15m' : '5m');
     var rangeLevels = candidate.rawCoin?.__eassetsRangeLevels ??
       root?.EncryptosE123Decision?.readEassetsRangeLevels?.(candidate.rawCoin) ?? {};
-    var cacheKey = [sym,tf,candidate.bucket,candidate.bucketState,sharedControl?.revision?.id || '',JSON.stringify(sharedControl?.strategy || {}),JSON.stringify(sharedControl?.worker || {}),JSON.stringify(sharedControl?.risk || {}),Math.floor(Date.now()/((tf==='15m'?900:tf==='1m'?60:300)*1000))].join(':');
+    var nativeInputs=candidate.rawCoin?.__paperInputs;
+    var cacheKey = [sym,tf,nativeInputs?.asOfMs,candidate.bucket,candidate.bucketState,sharedControl?.revision?.id || '',JSON.stringify(sharedControl?.strategy || {}),JSON.stringify(sharedControl?.worker || {}),JSON.stringify(sharedControl?.risk || {}),Math.floor(Date.now()/((tf==='15m'?900:tf==='1m'?60:300)*1000))].join(':');
     var cached = top5AuditCache.get(cacheKey);
     if (cached && (Date.now() - cached.ts) < 20000) {
       return Object.assign({}, cached.data, {
@@ -837,7 +845,8 @@
         isBinanceAlpha: candidate.isBinanceAlpha, accumLabel: candidate.accum.label, eassetsRangeLevels: rangeLevels,
         chosenEngine: ENGINE_CATALOG[candidate.preEngine] || ENGINE_CATALOG.E1_BOX_IGNITION,
         scores: { E1: 60, E2: 55, E3: 55 }, readyToEnter: false,
-        reason: candidate.armingHint || 'Aguardando candles da corretora', candidate: candidate
+        status:'DATA_UNAVAILABLE',
+        reason:Date.now()<paperUnavailableUntil?'Dados indisponíveis · USD_M_HTTP_451':'Dados indisponíveis · velas USD-M incompletas', candidate: candidate
       };
     }
 
@@ -879,7 +888,7 @@
       } catch (_) {}
     }
 
-    var phaseInfo = { highestPhase: derivedEb > 0 && candidate.eb1h >= 0 ? 'F3' : 'F2' };
+    var phaseInfo = { highestPhase: null };
     var phaseEvidence = root?.EncryptosPhasesF1F6?.evaluateClosedPhaseEvidence?.({
       side:'LONG', series:{'1h':c1h,'4h':c4h,[tf]:candlesTf}
     });
@@ -951,7 +960,7 @@
     var springOr2ndWave = paperTrigger.status==='PASS' && paperTrigger.setup==='E3';
     var engineDecision = sharedEngineDecision.evaluateEngines({
       side: 'LONG',
-      requirePaperTrigger:true, paperTrigger,
+      requirePaperTrigger:true, paperTrigger, nativeInputs,
       bucket: paperBucket,
       bucketState: candidate.bucketState,
       oiEff: candidate.oiEff,
@@ -1110,28 +1119,26 @@
     }
 
     var strategyCfg = sharedControl && sharedControl.strategy || {};
-    var flowEvidence = {
-      ratio: closedTaker, minimum: Number(strategyCfg.minTakerRatio || 1.15), wick: upperWickPct,
-      strategy: winner.bucket, reloadConfirmed: reloadSignal,
-      requireMeasuredTaker: true,
-      realTaker: sharedEngineDecision.measuredTaker(closedBar),
-      freshBreak: paperTrigger.status==='PASS'&&['E1','E3'].includes(winner.bucket), directionalClose: closedBar.close > closedBar.open,
-      macroCause: Boolean((winner.bucket === 'E2' || candidate.accum.hasHtfAccum) && !macroBlock),
-      flowConfirmed: Boolean(candidate.oiEff >= Number(strategyCfg.minOiTrend ?? 2) && hftJump >= 1.25),
-      nearBase: winner.bucket==='E2'&&paperTrigger.status==='PASS' ||
-        (effDistBaseAtr<=3.1&&Math.abs(distEma29Pct)<=Number(strategyCfg.maxDistEma29Pct ?? 3.5)),
-      rejected: liveBar.close < closedBar.close
-    };
-    var structureFit=sharedEngineDecision.validatePaperTrigger(paperTrigger,{
-      symbol:sym,side:'LONG',tf,setup:winner.bucket,entry,stop,asOfSec:Math.floor(Date.now()/1000)
+    var flowEvidence = sharedEngineDecision.paperFlowEvidence({
+      strategy: winner.bucket, reloadConfirmed: reloadSignal,proof:paperTrigger,bar:closedBar,
+      inputs:nativeInputs,entry,side:'LONG',tf,minimum:Number(strategyCfg.minTakerRatio??1.15),
+      minOiTrend:Number(strategyCfg.minOiTrend??2),
+      macroCause:Boolean((winner.bucket==='E2'||candidate.accum.hasHtfAccum)&&!macroBlock)
     });
-    if(!candleShieldVeto && !structureFit.ok)candleShieldVeto=paperTrigger.reason || structureFit.reason;
-    var flowGate = sharedEngineDecision.evaluateTakerContext(flowEvidence);
-    if (!flowGate.approved && !candleShieldVeto) candleShieldVeto = 'Taker / fluxo: ' + flowGate.mode + ' (' + closedTaker + ' / ' + flowGate.minimum + ')';
+    var entryDecision=sharedEngineDecision.decidePaperEntry({
+      proof:paperTrigger,inputs:nativeInputs,bar:closedBar,flowEvidence,
+      routeApproved:engineDecision.readyToEnter,routeReason:candleShieldVeto,
+      symbol:sym,side:'LONG',tf,setup:winner.bucket,entry,stop,nowMs:Date.now(),
+      minOiTrend:Number(strategyCfg.minOiTrend??2),
+      previousRange:sharedEngineDecision.observePaperRange(sym,'LONG',tf,nativeInputs,Date.now()),
+      previous:{rejected:liveBar.close<closedBar.close}
+    });
+    var flowGate=entryDecision.flow;
+    if (!entryDecision.approved && !candleShieldVeto) candleShieldVeto=entryDecision.reason;
     var netRR = Number((((target - entry) - entry * ROUNDTRIP_COST) / (stopDist + entry * ROUNDTRIP_COST)).toFixed(2));
     var decisionAt = Date.now();
     var structureAudit = {
-      paperTrigger,
+      paperTrigger,entryDecision,
       structure: sharedEngineDecision.observePaperStructure({candles:candlesTf,tf,side:'LONG',asOfSec:Math.floor(decisionAt/1000),atr,entry}),
       corridor: sharedEngineDecision.observePaperCorridor({liq:liqSnap,side:'LONG',entry,stop:!adaptivePlanVeto?stop:null,nowMs:decisionAt,costPct:ROUNDTRIP_COST*100}),
       rrToTarget:netRR, routeApproved:engineDecision.readyToEnter, flowApproved:flowGate.approved,
@@ -1149,7 +1156,7 @@
     structureAudit.firstEffectiveVeto=candleShieldVeto;
     var triggerDisplay = sharedEngineDecision.describePaperTrigger?.(paperTrigger,candleShieldVeto,winner.bucket);
     var monitoringState = triggerDisplay?.state || sharedEngineDecision.monitoringState(candleShieldVeto, liveBar.close < closedBar.close);
-    var readyToEnter = engineDecision.readyToEnter && !candleShieldVeto && (!adaptivePlanRequired || adaptivePlanValid) && flowGate.approved;
+    var readyToEnter = engineDecision.readyToEnter && !candleShieldVeto && (!adaptivePlanRequired || adaptivePlanValid) && flowGate.approved && entryDecision.approved;
     var cap = Number((typeof document !== 'undefined' && document.getElementById('calcCapital') && document.getElementById('calcCapital').value) || 1000);
     var riskPerTradePct = Number(riskCfg.riskPerTradePct) || 0.5;
     var rawQty = (stopDist + entry * ROUNDTRIP_COST) > 0 ? ((cap * riskPerTradePct / 100) / (stopDist + entry * ROUNDTRIP_COST)) : 0;
@@ -1168,7 +1175,7 @@
     } else if (winner.key === 'E2_RELOAD_INCUBATOR') {
       reason = '🔄 Pullback Concluído: Reteste defendido em $' + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + candidate.trMin1 + '/m + OI ' + fmtSigned(candidate.oiEff, 1);
     } else {
-      reason = '🎯 Segunda caixa rompida no USD-M a $' + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + hftJump.toFixed(1) + 'x + OI ' + fmtSigned(candidate.oiEff, 1);
+      reason = (paperTrigger.triggerKind==='SECOND_LEG_RECLAIM'?'🎯 Segunda pernada no nível defendido a $':'🎯 Segunda caixa rompida no USD-M a $') + fmtPx(paperTrigger.entryAnchor) + ' c/ HFT ' + hftJump.toFixed(1) + 'x + OI ' + fmtSigned(candidate.oiEff, 1);
     }
 
     var auditedObj = {
@@ -1178,10 +1185,10 @@
       isBinanceAlpha: candidate.isBinanceAlpha, alphaBadge: candidate.alphaBadge,
       accumLabel: candidate.accum.label, lsrStageLabel: candidate.lsrStageLabel,
       lenses: candidate.lenses, ensembleScore: candidate.ensembleScore, classic4P: candidate.classic4P,
-      phaseEvidence: phaseEvidence || null, phase: phaseInfo.highestPhase || 'F3', ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
+      phaseEvidence: phaseEvidence || null, phase: phaseInfo.highestPhase || null, ltbBroken: anyLtbBroken, distEma29Pct: distEma29Pct, effDistBaseAtr: effDistBaseAtr, atrPct: atrPct,
       macro: { enabled: macroEnabled, mode: macroMode, primary: macroPrimary, secondary: macroSecondary, confirmation: macroConfirmation, entryTf: tf, layers: layers, veto: Boolean(macroBlock) },
       oiEff: candidate.oiEff, oiTr4h: candidate.oiTr4h, eb5: derivedEb, lsrTr5: candidate.lsrTr5,
-      trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: closedTaker,
+      trMin1: candidate.trMin1, tpsRatio: hftJump, closedTaker: flowEvidence.ratio,
       chosenEngine: chosenMeta, scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
       structureAudit, paperTrigger, paperBucket, eassetsRangeLevels: rangeLevels,
       readyToEnter: readyToEnter, shieldVeto: candleShieldVeto, reason: reason, monitoringState: monitoringState, flowGate: flowGate, flowEvidence: flowEvidence,
@@ -1290,6 +1297,7 @@
       plan: p,
       adaptiveRiskPlan: auditedItem.adaptiveRiskPlan || null,
       paperTrigger:auditedItem.paperTrigger || null,
+      oiTrend:auditedItem.structureAudit?.entryDecision?.data?.oiTrend,
       score: Number(auditedItem.ensembleScore) || 0,
       atrPct: Number(auditedItem.atrPct || 0), maxStopPct: Number(risk.maxStopPct || 3),
       isBinanceAlpha: Boolean(auditedItem.isBinanceAlpha),

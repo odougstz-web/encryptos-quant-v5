@@ -459,9 +459,10 @@
         routeApproved:proof.routeApproved,flowApproved:proof.flowApproved,nowMs:Date.now(),routeTriggerOpenSec:proof.routeTriggerOpenSec
       });
       if (!meta.isRootEntry && Number.isFinite(distEma29Pct) && Number.isFinite(Number(cfg.maxDistEma29Pct)) && isStretched && !structuralException) return { ok: false, reason: `Distância EMA29 ${distEma29Pct.toFixed(2)}% acima do limite Desk ${cfg.maxDistEma29Pct}%` };
+      const confirmedSetup=meta.structureAudit?.entryDecision?.approved===true;
       const phase = String(meta.phase || '').toUpperCase();
       const minPhase = String(cfg.minPhase || 'ANY').toUpperCase();
-      if (/^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
+      if (!confirmedSetup && /^F[1-6]$/.test(phase) && /^F[2-4]$/.test(minPhase) && Number(phase.slice(1)) < Number(minPhase.slice(1))) return { ok: false, reason: `Fase ${phase} abaixo da fase mínima Desk ${minPhase}` };
       const shared = getUnifiedAccountSnapshot();
       const canonicalPauseUntil = shared?.canonicalLedgerReady
         ? Number(shared.canonicalDaily?.pauseUntilTs) || 0
@@ -488,7 +489,7 @@
       if (Number(cfg.minOiTrend) > 0 && Number.isFinite(directionalOiVal) && directionalOiVal < Number(cfg.minOiTrend)) {
         return { ok: false, reason: `OI_Trend direcional ${directionalOiVal.toFixed(2)} abaixo de ${cfg.minOiTrend}` };
       }
-      if (cfg.requireOosPositive && !meta.isRootEntry) {
+      if (!confirmedSetup && cfg.requireOosPositive && !meta.isRootEntry) {
         if (Number.isFinite(Number(meta?.trades)) && Number(meta.trades) < (Number(cfg.minBacktestTrades) || 20)) {
           return { ok: false, reason: `Amostra de backtest insuficiente (${meta.trades}/${cfg.minBacktestTrades})` };
         }
@@ -533,10 +534,21 @@
     // bypass the shared candle receipt. Discretionary manual Paper stays separate.
     const frameworkTrade=!options.manual || rawOrder?.signalAudit?.source==='SUPER_PANEL_RADAR';
     const triggerProof=rawOrder?.paperTrigger || rawOrder?.signalAudit?.paperTrigger;
-    const verifyTrigger=(stop)=>root.EncryptosE123Decision?.validatePaperTrigger?.(triggerProof,{
+    const verifyTrigger=(stop)=>{
+      if (triggerProof && rawOrder?.signalAudit?.source==='SUPER_PANEL_RADAR') {
+        const audit=rawOrder.signalAudit.structureAudit;
+        const d=audit?.entryDecision;
+        if (!d?.approved || d.version!=='paper-entry-2' || d.eventId!==triggerProof?.eventId ||
+            d.symbol!==symbol || d.side!==side || d.tf!==rawOrder.tf || d.setup!==triggerProof?.setup ||
+            !Number.isSafeInteger(d.data?.asOfMs) || d.data.asOfMs>Date.now() || Date.now()-d.data.asOfMs>120000 ||
+            !root.EncryptosE123Decision?.samePaperTrigger?.(audit.paperTrigger,triggerProof))
+          return {ok:false,reason:'Decisão Paper ausente, expirada ou divergente do gatilho'};
+      }
+      return root.EncryptosE123Decision?.validatePaperTrigger?.(triggerProof,{
       symbol,side,tf:rawOrder?.tf,setup:rawOrder?.strategyKey ?? rawOrder?.strategy?.key,
       entry,stop,asOfSec:Math.floor(Date.now()/1000)
     }) || {ok:false,reason:'CONTRATO_ESTRUTURAL_INDISPONIVEL'};
+    };
     const guard = checkGuardrails(symbol, {
       oiTrend: Number.isFinite(oiTrend) ? oiTrend : undefined,
       trades: rawOrder?.stats?.totalExec ?? rawOrder?.trades,
