@@ -19,10 +19,11 @@ test('Carbon workspaces preserve control, feed, canvas and config mounts without
     'btnPauseBot','btnCloseAll','btnSaveCfg','fbVerifyLine','cFbSec']) {
     assert.ok(ids.includes(id),id);
   }
-  assert.match(html, /href="\.\/css\/desk-carbon\.css\?v=1\.0\.2"/);
+  assert.match(html, /href="\.\/css\/desk-carbon\.css\?v=1\.0\.3"/);
   assert.match(css, /--grn:#38ff98;--amb:#ffab5c;--red:#ff5d76/);
   assert.match(css, /\.dc-market-grid\s*\{display:grid;grid-template-columns:/);
   assert.match(css, /@media\(max-width:700px\)/);
+  assert.match(css, /#chStage \{min-height:230px;flex:1 0 230px;/);
   const rail=body.match(/<nav class="dc-rail"[\s\S]*?<\/nav>/)[0];
   for(const id of ['dc-chart','dc-radar','dc-audit','dc-paper','dc-flow','configSyncPanel']) {
     assert.ok(ids.includes(id));
