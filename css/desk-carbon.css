@@ -174,11 +174,16 @@ body.eq-premium.desk-carbon.dc-config-open:is(.mode-cockpit,.mode-touch) {overfl
 .desk-carbon #dc-fractal-slot #eq5FractalLauncher {position:static;inset:auto;z-index:auto;margin:0;min-height:39px;}
 .desk-carbon #eq5FractalLauncher:not(#dc-fractal-slot #eq5FractalLauncher) {position:static;inset:auto;z-index:auto;}
 @media(max-width:700px) {
+  /* The iOS shell injects a fixed-height cockpit with !important. The
+     Carbon Desk uses normal document flow inside that iframe, too. */
+  body.eq-premium.desk-carbon.mode-cockpit,
+  body.eq-premium.desk-carbon.mode-cockpit .desk-root {height:auto!important;}
   body.eq-premium.desk-carbon .desk-root {gap:8px;}
   .desk-carbon .desk-root .top-header .b-title {font-size:25px;margin-bottom:4px;}
   .desk-carbon .desk-root .b-meta {font-size:9px;margin-bottom:4px;}
   .desk-carbon .desk-root .eq-caption {font-size:9px;}
-  .desk-carbon .dc-rail {display:flex;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-inline:contain;}
+  .desk-carbon .dc-rail {display:flex;flex:0 0 auto;min-height:47px;overflow-x:auto;
+    overflow-y:hidden;scrollbar-width:thin;overscroll-behavior-inline:contain;}
   .desk-carbon .dc-rail a {flex:0 0 auto;min-height:37px;padding:5px 11px;}
   .desk-carbon .dc-rail a span {display:inline;}
   .desk-carbon .dc-workspace [id] {scroll-margin-top:60px;}
@@ -188,7 +193,6 @@ body.eq-premium.desk-carbon.dc-config-open:is(.mode-cockpit,.mode-touch) {overfl
   body.eq-premium.desk-carbon .desk-root .stat-strip {grid-template-columns:none;grid-auto-flow:column;
     grid-auto-columns:minmax(105px,42%);overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity;}
   body.eq-premium.desk-carbon .desk-root .stat-card {padding:7px 8px;scroll-snap-align:start;}
-  body.eq-premium.desk-carbon .desk-root .fl-chart {height:340px;min-height:328px;}
-  body.eq-premium.desk-carbon.mode-cockpit .desk-root .fl-chart {height:330px;min-height:320px;}
+  body.eq-premium.desk-carbon .desk-root .fl-chart {height:395px;min-height:380px;}
+  body.eq-premium.desk-carbon.mode-cockpit .desk-root .fl-chart {height:385px;min-height:374px;}
 }
-
