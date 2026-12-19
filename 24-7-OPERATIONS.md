@@ -57,3 +57,20 @@ Em ambiente Paper isolado, verifique LONG e SHORT com reserva, parcial, stop, fe
 A fila operável vem das rotas de estratégia Cloud/Super Painel dentro do Top 35 eAssets, com piso de 753 trades/min. Radar adaptativo pode anotar, mas não inaugura uma segunda fila. A fase por setup ainda é observação: não tratar candles ou fonte de Taker ausentes como veto avaliado, nem promover mudanças sem comparação por setup, lado e período.
 
 A pausa temporizada e o limite diário por sequência de perdas são dois bloqueios. O fim da pausa não zera o contador. O timeout da saída v2 vale para novas posições Paper com preço elegível da Binance USD-M; não força posições existentes a fechar por idade após a atualização.
+
+### Fontes do Paper: fila e vela não são a mesma coisa
+
+O painel eAssets fornece universo, ranking e indicadores agregados. A projeção
+`standardized_latest` não contém a série de 25 velas fechadas contíguas do
+contrato nem seus recibos de fechamento; não é reconstruída nem rotulada USD-M.
+O gatilho do Paper usa somente velas do perpétuo Binance USD-M com símbolo,
+período, open time, close time e observação posterior ao fechamento. A vela
+corrente fornece preço de referência, nunca confirmação do gatilho.
+
+Quando o preço atual USD-M existe e a série oficial está incompleta, o worker
+pode fazer uma consulta oficial adicional com janela de fechamento explícita,
+até quatro recuperações por ciclo. Não faz recuperação em HTTP 418/429/451;
+continua bloqueando nova abertura sem prova. Outras bolsas e Spot permanecem
+contextuais e não substituem a série oficial. O parecer publica origem, falha e
+recuperação em `structureAudit.paperKlines` (ou na cobertura quando não há
+candles suficientes). Nenhum critério de estratégia, fluxo ou risco é relaxado.
