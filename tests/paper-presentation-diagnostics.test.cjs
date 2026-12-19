@@ -16,7 +16,7 @@ function harness() {
   return context;
 }
 
-test('Super Painel renders the selected setup and labels a non-contract corridor honestly', () => {
+test('Super Painel does not display stale local setup, veto or corridor as a Paper decision', () => {
   const ctx = harness();
   const api = ctx.EncryptosE123Decision;
   const end=90000, sym='RIVERUSDT';
@@ -45,9 +45,11 @@ test('Super Painel renders the selected setup and labels a non-contract corridor
       shieldVeto:locked.reason,monitoringState:display.state,reason:display.label,
       structureAudit:{structure:{status:'OBSERVED',rangeLevel:3},corridor:{status:'OBSERVED',sameContract:false,roomRR:0}}}];
     ui.renderForTest();
-    assert.ok(host.innerHTML?.includes(badge),host.innerHTML);
-    assert.ok(host.innerHTML?.includes(label));
-    assert.ok(host.innerHTML?.includes('não confirmado no contrato Binance Perp'));
+    assert.match(host.innerHTML,/TOP 5 · PAPER v1\.4/);
+    assert.match(host.innerHTML,/data-worker-symbol=/);
+    assert.ok(!host.innerHTML.includes(badge));
+    assert.ok(!host.innerHTML.includes(label));
+    assert.doesNotMatch(host.innerHTML,/corredor|data-se-exec|GATILHO LOCAL/);
     assert.doesNotMatch(host.innerHTML,/PULLBACK EM FORMAÇÃO|0R medido|E1_SEM_SAIDA/);
     assert.equal(locked.reason,before);
   }
@@ -175,7 +177,7 @@ test('Radar preserves published Range Level against matrix defaults and local di
   radar.renderForTest();
   assert.match(host.innerHTML,/Range eAssets 5m · R4/);
   assert.match(host.innerHTML,/Range eAssets 5m · não informado/);
-  assert.match(host.innerHTML,/Gatilho USD-M · não confirmado · corredor não confirmado no contrato Binance Perp/);
+  assert.doesNotMatch(host.innerHTML,/Gatilho USD-M|corredor não confirmado/);
   assert.doesNotMatch(host.innerHTML,/Caixa fechada R2|Range eAssets 5m · R0|corredor 0R/);
   assert.equal(radar.getState().top5Audited[0].readyToEnter,false);
 });
@@ -218,7 +220,8 @@ test('eAssets snapshot wait is not displayed as a strategy veto, and REST 451 do
   ui.getState().open=true;
   ui.getState().top5Audited=[{symbol:'AKEUSDT',tf:'5m',price:1,reason:local.label,monitoringState:local.state,shieldVeto:'SNAPSHOT_EASSETS_FORA_DA_VELA'}];
   ui.renderForTest();
-  assert.match(host.innerHTML,/AGUARDANDO EASSETS/);
+  assert.match(host.innerHTML,/TOP 5 · PAPER v1\.4/);
+  assert.doesNotMatch(host.innerHTML,/AGUARDANDO EASSETS|VETO ESCUDO/);
   assert.doesNotMatch(host.innerHTML,/VETO ESCUDO/);
   const now=Date.now();
   const radar={ts:now,scanCoverage:{schemaVersion:1,bySymbol:{AKEUSDT:{tf:'5m',side:'LONG',status:'DATA_UNAVAILABLE',reason:'USD_M_HTTP_451'}}},

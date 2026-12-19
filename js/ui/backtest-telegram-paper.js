@@ -2625,6 +2625,14 @@
     syncAllCloudAndLocal: syncAllCloudAndLocal,
     paperStatus, togglePauseCloudBot,
     workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
+    workerLongVerdict: symbol => {
+      const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
+      if(!radar) return 'Cloud · aguardando dados';
+      const rows=api.currentWorkerRows(radar).filter(row=>row.side==='LONG'&&row.symbol===symbol);
+      const trace=radar.scanCoverage?.bySymbol?.[symbol];
+      if(!rows.length && trace?.side==='SHORT') return 'Cloud · sem parecer LONG neste ciclo';
+      return api.workerVerdict({...radar,scannedQueue:rows},symbol);
+    },
     workerTriggerVerdict: ({symbol,tf,side,paperTrigger}={}) => {
       const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
       const rows=api.currentWorkerRows(radar);
