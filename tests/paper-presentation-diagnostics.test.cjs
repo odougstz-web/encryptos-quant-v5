@@ -204,3 +204,28 @@ test('Desk HUD shows exact eAssets input separately from the worker proof, even 
   assert.match(elements['.jh-structure'].textContent,/5m · R1/);
   assert.doesNotMatch(elements['.jh-structure'].textContent,/R2|0R/);
 });
+
+test('eAssets snapshot wait is not displayed as a strategy veto, and REST 451 does not imply an active WebSocket is down', () => {
+  const ctx=harness();
+  const local=ctx.EncryptosE123Decision.describePaperTrigger({status:'PASS'},'SNAPSHOT_EASSETS_FORA_DA_VELA','E3');
+  assert.equal(local.state,'WAIT_EASSETS');
+  assert.match(local.label,/após o fechamento/);
+  const host={style:{},querySelectorAll:()=>[]};
+  vm.runInContext(read(panel).replace('getState: function () { return state; }',
+    'getState: function () { return state; }, renderForTest: renderSuperPanelDom'),ctx);
+  ctx.document={getElementById:id=>id==='eq-super-ensemble-host'?host:null,querySelectorAll:()=>[]};
+  const ui=ctx.EncryptosSuperEnsemble;
+  ui.getState().open=true;
+  ui.getState().top5Audited=[{symbol:'AKEUSDT',tf:'5m',price:1,reason:local.label,monitoringState:local.state,shieldVeto:'SNAPSHOT_EASSETS_FORA_DA_VELA'}];
+  ui.renderForTest();
+  assert.match(host.innerHTML,/AGUARDANDO EASSETS/);
+  assert.doesNotMatch(host.innerHTML,/VETO ESCUDO/);
+  const now=Date.now();
+  const radar={ts:now,scanCoverage:{schemaVersion:1,bySymbol:{AKEUSDT:{tf:'5m',side:'LONG',status:'DATA_UNAVAILABLE',reason:'USD_M_HTTP_451'}}},
+    paperUsdmStream:{state:'RECEIVING',lastEventAt:now-150,observedWindows:10,readyWindows:0}};
+  const status=()=>ctx.EncryptosEngineControl.workerVerdict(radar,'AKEUSDT',now);
+  assert.match(status(),/Aguardando velas contínuas.*WebSocket recebendo.*REST HTTP 451.*setup não avaliado/);
+  radar.paperUsdmStream.lastEventAt=now-46000;
+  assert.match(status(),/Dados indisponíveis.*HTTP 451/);
+  assert.doesNotMatch(status(),/WebSocket recebendo/);
+});

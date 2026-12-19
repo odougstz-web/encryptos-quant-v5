@@ -36,7 +36,7 @@
         }
         var sc = document.createElement('script');
         sc.id = 'eq-super-ensemble-loader';
-        sc.src = './js/ui/super-ensemble-panel.js?v=5.5.0-entry';
+        sc.src = './js/ui/super-ensemble-panel.js?v=5.5.1-feed-ui';
         sc.async = true;
         sc.onload = function () {
           syncSuperEnsembleNow();
