@@ -2625,6 +2625,17 @@
     syncAllCloudAndLocal: syncAllCloudAndLocal,
     paperStatus, togglePauseCloudBot,
     workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
+    workerTriggerVerdict: ({symbol,tf,side,paperTrigger}={}) => {
+      const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
+      const rows=api.currentWorkerRows(radar);
+      const matching=rows.filter(r=>r.symbol===symbol&&r.tf===tf&&r.side===side);
+      const pair=matching.find(r=>root.EncryptosE123Decision?.samePaperTrigger?.(paperTrigger,r.structureAudit?.paperTrigger));
+      if(pair)return api.workerVerdict({...radar,scannedQueue:[pair]},symbol)+' · mesma vela/caixa/molde';
+      const unpaired=matching[0]||rows.find(r=>r.symbol===symbol);
+      return unpaired
+        ? api.workerVerdict({...radar,scannedQueue:[unpaired]},symbol)+' · sem par estrutural neste ciclo'
+        : api.workerVerdict(radar,symbol);
+    },
     curateForensicSample: curateForensicSample,
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
     retrainBrainFromCuratedModal: retrainBrainFromCuratedModal,

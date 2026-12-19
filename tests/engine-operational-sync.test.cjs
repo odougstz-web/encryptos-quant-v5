@@ -8,6 +8,8 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const EngineControl = require('../js/core/engine-control-config.js');
+const E123 = require('../js/strategy/shared-e123-decision.js');
+const {candles:triggerFixture}=require('./fixtures/paper-trigger-fixture.cjs');
 const { mergeRuntimeConfig } = require('../cloud-worker/telegram-top3-notifier.js');
 
 function memoryStorage() {
@@ -85,6 +87,7 @@ function loadPaperBot() {
     document,
     navigator: {},
     EncryptosEngineControl: EngineControl,
+    EncryptosE123Decision:E123,
     EncryptosBacktestTelegramPaper: { getPaperLedger: () => ledger },
     addEventListener(name, callback) { listeners[name] = callback; },
     removeEventListener() {},
@@ -375,7 +378,19 @@ test('Paper Bot blocks auto entries until Desk state is confirmed and honors pau
   const e1TagOnly = await bot.openPaperPosition(e1Tag, { manual: false, source: 'sync-test' });
   assert.equal(e1TagOnly.ok,false);
   assert.match(e1TagOnly.reason,/Score/);
-  const e1Root = Object.assign({}, e1Tag, {strategyKey:'E1', route:{isRootEntry:true,rootFivePillarsApproved:true}});
+  const clockSec=Math.floor(Date.now()/1000), closeSec=Math.floor(clockSec/300)*300;
+  const rawBars=triggerFixture({end:closeSec,symbol:'TESTUSDT',setup:'E1'});
+  const shift=100-rawBars.at(-1).close;
+  const bars=rawBars.map(x=>({...x,open:x.open+shift,close:x.close+shift,low:x.low+shift,high:x.high+shift}));
+  const proof=E123.buildPaperTriggerEvidence({candles:bars,symbol:'TESTUSDT',side:'LONG',tf:'5m',asOfSec:clockSec,triggerOpenSec:closeSec-300});
+  assert.equal(proof.status,'PASS',proof.reason);
+  const noProof=await bot.openPaperPosition({...e1Tag, strategyKey:'E1', route:{isRootEntry:true,rootFivePillarsApproved:true}}, {manual:false});
+  assert.equal(noProof.ok,false);
+  assert.match(noProof.reason,/GATILHO_ESTRUTURAL/);
+  const signalClick=await bot.openPaperPosition({...e1Tag,strategyKey:'E1',signalAudit:{source:'SUPER_PANEL_RADAR'}},{manual:true});
+  assert.equal(signalClick.ok,false);
+  assert.match(signalClick.reason,/GATILHO_ESTRUTURAL/);
+  const e1Root = Object.assign({}, e1Tag, {strategyKey:'E1', paperTrigger:proof, route:{isRootEntry:true,rootFivePillarsApproved:true}});
   const opened = await bot.openPaperPosition(e1Root, { manual: false, source: 'sync-test' });
   assert.equal(opened.ok, true, opened.reason || 'E1 root entry should preserve the Telegram root-entry exception.');
   assert.equal(bot.getState().decisionLog[0].verdict, 'OPENED');

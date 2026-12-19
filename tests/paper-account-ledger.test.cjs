@@ -666,3 +666,19 @@ test('Telegram receipt follows exact Paper Cloud signal without modifying the ex
  assert.equal(mock.state.positions[id].telegramDelivery.status,'sent');
  assert.equal(mock.state.positions[id].snapshotRevision,undefined);
 });
+
+test('one strategy entry per symbol/side/TF candle: another executor or pending retry cannot claim the same receipt',async()=>{
+ const mock=firebaseMock(),ledger=create(mock);
+ await ledger.initializeAccount({equityUsd:1000});
+ const base={idempotencyKey:'PAPER_SETUP:BTCUSDT:LONG:5m:1800000',symbol:'BTCUSDT',side:'LONG',marginUsd:50,notionalUsd:200,owner:'cloud',source:'PAPER_CLOUD'};
+ const first=await ledger.reserveOpen(base);assert.equal(first.ok,true);
+ assert.equal((await ledger.reserveOpen({...base,owner:'browser',source:'PAPER_RADAR'})).ok,false);
+ assert.match((await ledger.reserveOpen(base)).reason,/em confirmação/);
+ const id=first.reservation.reservationId;
+ assert.equal((await ledger.commitOpen(id,position(first.reservation,'PAPER_CLOUD'))).ok,true);
+ assert.equal((await ledger.reserveOpen(base)).status,'OPEN');
+ assert.equal((await ledger.reserveOpen({...base,owner:'browser',source:'PAPER_RADAR'})).ok,false);
+ assert.equal((await ledger.closePosition(first.reservation.positionId,{netUsd:2})).ok,true);
+ assert.equal((await ledger.reserveOpen(base)).status,'CLOSED');
+ assert.equal(Object.keys(mock.state.positions).length,1);
+});
