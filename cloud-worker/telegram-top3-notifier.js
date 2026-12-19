@@ -26,7 +26,8 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.11';
+const VERSION = '5.4.12';
+const { readEntryTrends, evaluateReloadPhase } = require('../js/strategy/paper-reload-phase.js');
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -800,6 +801,7 @@ function unpackStandardizedCoins(stdLatest) {
         Object.prototype.hasOwnProperty.call(directCoin, 'exp:1m') && directCoin['exp:1m'] == null;
       const matrixHasSpotExp = idx.e5 !== undefined || idx.e1 !== undefined;
       out[sym] = Object.assign({}, directCoin, {
+        __entryTrends: readEntryTrends(directCoin, stdLatest.ts),
         __hasNullExp: Boolean(directHasNullExp || !matrixHasSpotExp),
         price: p,
         'price:1m': p,
@@ -861,7 +863,7 @@ function unpackStandardizedCoins(stdLatest) {
       price: p,
       __panelRank: fbRank,
       __hasNullExp: Object.keys(v).length > 5 && v['exp:5m'] == null && v['exp:1m'] == null
-    }, v);
+    }, v, { __entryTrends: readEntryTrends(v, stdLatest.ts) });
   }
 
   if (CACHED_SANDBOX) {
@@ -2417,11 +2419,22 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     symbol:sym,side,tf,setup:route.strategyKey,entry:curPrice,
     stop:riskPlan?.feasible===true?Number(riskPlan.stop):undefined,asOfSec:structureAsOfSec
   });
+  // F3 is an ignition check. For a confirmed E2 reload, fresh native
+  // continuation and the same valid box can confirm F2 without a second ignition.
+  const reloadPhase = evaluateReloadPhase({
+    phase:phaseGate, strategy:route.strategyKey, side, tf, nowMs:decisionAt,
+    trends:coinObj?.__entryTrends, proof:route.paperTrigger,
+    validStructure:executionStructureFit.ok, effectiveTriggerApproved,
+    reloadConfirmed:route.reloadConfirmed, flowApproved:deskTakerGate.approved && flowEvidence.realTaker,
+    oiApproved:deskOiGate.approved, btcSupportsSide,
+    riskApproved:riskPlan?.feasible===true && Number(riskPlan.netRR)>=cfg.minCorridorRR
+  });
+  structureAudit.reloadPhase = reloadPhase;
   let veto = null;
   if (macroVeto) veto = macroMode === 'STRICT'
     ? 'macro_mtf_nao_alinhado_1d_4h_1h'
     : 'macro_mtf_4h_1d_contra_operacao';
-  else if (!phaseGate.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
+  else if (!reloadPhase.approved) veto = `fase_${phaseGate.actual}_abaixo_minimo_${phaseGate.required}`;
   else if (!median20Gate.approved) veto = `trades_abaixo_mediana20(${median20Gate.ratio === null ? 'indisponivel' : median20Gate.ratio.toFixed(2) + 'x'})`;
   else if (!deskOiGate.approved) veto = `oi_trend_direcional(${Number(deskOiGate.observed).toFixed(2)}<${deskOiGate.minimum})`;
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
@@ -2640,7 +2653,9 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       scoreThreshold: side === 'SHORT' ? cfg.minScoreShort : cfg.minScoreLong,
       phase: phaseLabel,
       phaseScore: Number(phaseInfo.score) || 0,
-      phaseGateApproved: phaseGate.approved,
+      phaseGateApproved: reloadPhase.approved,
+      legacyPhaseGateApproved: phaseGate.approved,
+      reloadPhase,
       phaseMinRequired: phaseGate.required,
       median20Approved: median20Gate.approved,
       tradesMedian20Ratio: median20Gate.ratio,
