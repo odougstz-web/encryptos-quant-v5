@@ -78,7 +78,7 @@
       const phaseText = evidence ? [
         'Fase fechada ' + evidence.side + ': ' + (evidence.status==='UNAVAILABLE'?'sem janela confiável':evidence.phase),
         evidence.status==='PARTIAL' ? 'dados parciais' : '',
-        shadow ? 'teste ' + (shadow.result==='PASS'?'passaria':'aguardaria') + ' · sem alterar o veto' : ''
+        shadow ? 'teste ' + (shadow.result==='PASS'?'passaria':shadow.result==='INSUFFICIENT_DATA'?'sem dados suficientes':'aguardaria') + ' · sem alterar o veto' : ''
       ].filter(Boolean).join(' · ') : '';
       const protection = protectedPosition ? 'Ledger Paper · stop 0x0 registrado' : '';
       const signature = JSON.stringify([symbol,tf,rows,verdict,score,remote?.strategyKey,remote?.phase,remote?.liquidityWatch,phaseText,protection]);

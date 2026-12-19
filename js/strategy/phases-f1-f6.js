@@ -659,13 +659,23 @@
 
   function compareSetupPhase({ evidence, strategy, routeApproved, reloadConfirmed, flowApproved, legacyApproved } = {}) {
     const base = { mode:'SHADOW_ONLY', legacyApproved:legacyApproved===true };
-    if (!evidence?.phases || evidence.status === 'UNAVAILABLE') return {...base,result:'WAIT',reason:'SEM_DADOS_DE_FASE'};
+    const requiredTf = {E1:['5m'], E2:['15m'], E3:['5m','15m']}[strategy];
+    if (!requiredTf) return {...base,result:'WAIT',reason:'ESTRATEGIA_NAO_CLASSIFICADA'};
+    const p = evidence?.phases;
+    const missing = new Set(evidence?.missingTf || []);
+    const missingTf = requiredTf.filter(tf => missing.has(tf));
+    if (!p || evidence.status === 'UNAVAILABLE' || missingTf.length) {
+      return {...base,result:'INSUFFICIENT_DATA',reason:'SEM_DADOS_DE_FASE',missingTf:(!p || evidence.status==='UNAVAILABLE') ? requiredTf : missingTf};
+    }
     if (!routeApproved || !flowApproved) return {...base,result:'WAIT',reason:'FALTA_GATILHO_OU_FLUXO'};
-    const p = evidence.phases;
-    if (strategy==='E1') return {...base,result:p.F3||p.F4?'PASS':'WAIT',reason:'E1_IGNICAO_OU_ROMPIMENTO_FECHADO'};
     if (strategy==='E2') return {...base,result:p.F2&&reloadConfirmed?'PASS':'WAIT',reason:'E2_BASE_E_RETOMADA_FECHADA'};
-    if (strategy==='E3') return {...base,result:p.F2&&evidence.priorImpulse&&(p.F3||p.F4)?'PASS':'WAIT',reason:'E3_PRIMEIRA_PERNA_BASE_E_RETOMADA'};
-    return {...base,result:'WAIT',reason:'ESTRATEGIA_NAO_CLASSIFICADA'};
+    const ignition = p.F3 || p.F4;
+    const baseReady = strategy==='E1' || (p.F2 && evidence.priorImpulse);
+    if (baseReady && !ignition && (evidence.tradesSource==='UNAVAILABLE' || evidence.takerSource==='UNAVAILABLE')) {
+      return {...base,result:'INSUFFICIENT_DATA',reason:'SEM_ORIGEM_DO_FLUXO',
+        missingSources:[...(evidence.tradesSource==='UNAVAILABLE'?['TRADES']:[]),...(evidence.takerSource==='UNAVAILABLE'?['TAKER']:[])]};
+    }
+    return {...base,result:baseReady&&ignition?'PASS':'WAIT',reason:strategy==='E1'?'E1_IGNICAO_OU_ROMPIMENTO_FECHADO':'E3_PRIMEIRA_PERNA_BASE_E_RETOMADA'};
   }
 
   function getLiveEassetsMap() {

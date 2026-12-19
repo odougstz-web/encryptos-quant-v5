@@ -22,7 +22,7 @@ test('ledger rejects lookalike hosts before transmitting credentials', async () 
 
 test('Radar checks worker identity, avoids repeated migration and never confirms a failed read', async () => {
   const messages=[];
-  let reads=0, key='a', offline=false;
+  let reads=0, key='a', offline=false, lag=0;
   const snapshot={positions:{}, account:{equityUsd:50}, migrations:{browser_v1:{completedAt:1},cloud_v1:{completedAt:1}}};
   const ledger={getDatabaseKey:()=> 'a',read:async()=>{
     reads++;
@@ -31,7 +31,7 @@ test('Radar checks worker identity, avoids repeated migration and never confirms
   },reconcile:async()=>({}),saveReconciliation:async()=>{}};
   const env={root:{},STATE:{curation:{}},renderWidget(){},getPaperLedger:()=>ledger,paperLedgerLastReconcileAt:0,
     toast:(text,type)=>messages.push(type),fbReq:async path=>path==='telegram_cloud_state'?{updatedAt:Date.now(),paperLedgerDatabaseKey:key}:
-    path==='ml_curation_vault'?null:{}};
+    path==='ml_curation_vault'?null:path==='desk_live_radar'?{ts:Date.now()-lag}:{}};
   vm.createContext(env);
   vm.runInContext(panel.slice(panel.indexOf('  async function reconcilePaperLedger'),panel.indexOf('  // Every dashboard read'))+
     panel.slice(panel.indexOf('  async function syncAllCloudAndLocal'),panel.indexOf('  async function togglePauseCloudBot')),env);
@@ -44,8 +44,10 @@ test('Radar checks worker identity, avoids repeated migration and never confirms
   assert.equal(env.STATE.paperLedgerHealth.mode,'CONFIG_MISMATCH');
   key='a'; offline=true;
   await env.syncAllCloudAndLocal(true);
-  assert.deepEqual(messages,['ok','warn','warn']);
   assert.equal(env.STATE.lastLedgerError.code,'LEDGER_SYNC_FAILED');
+  offline=false;lag=60*60*1000;
+  await env.syncAllCloudAndLocal(true);
+  assert.deepEqual(messages,['ok','warn','warn','warn']);
 });
 
 test('requested switch is not a heartbeat or proof of readiness', () => {

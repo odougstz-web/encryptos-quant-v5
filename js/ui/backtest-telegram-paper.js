@@ -32,7 +32,7 @@
     SB_CFG: 'eq_supabase_direct_cfg_v1',
     CURATION: 'eq5_ml_curation_vault_v2',
     FORENSIC: 'eq_forensic_ml_bank_v1',
-    BRAIN_LIVE: 'eq_real_ml_brain_live_v1',
+    BRAIN_CANDIDATE: 'eq_ml_candidate_radar_v1',
     PAPER_LIVE: 'eq5_paperbot_live_positions_v1',
     PAPER_LEG: 'eq5_risk_paperbot_state_v1',
   };
@@ -1420,7 +1420,7 @@
     };
 
     var winM = fit('y_win'), megaM = fit('y_mega');
-    var brain = Object.assign(lsGet(KEYS.BRAIN_LIVE, {}) || {}, {
+    var brain = {
       schema: 'encryptos.ml.brain.v1',
       isRealTrainedModel: true,
       curatedCleanOnly: true,
@@ -1428,11 +1428,13 @@
       totalSamplesInDb: arr.length,
       featureNames: FEATURE_NAMES_16,
       winModel: Object.assign({}, winM, { mlOosWinRatePct: winM.oosAccuracyPct }),
-      megaModel: megaM
-    });
-    lsSet(KEYS.BRAIN_LIVE, brain);
-    await fbReq('ml_brain_live', 'PUT', brain);
-    toast('🧠 Cérebro 16D atualizado na nuvem (' + arr.length + ' amostras · Acurácia OOS ' + winM.oosAccuracyPct + '%)!', 'ok');
+      megaModel: megaM, status:'LOCAL_CANDIDATE', source:'RADAR'
+    };
+    if (!lsSet(KEYS.BRAIN_CANDIDATE, brain)) {
+      toast('O navegador não salvou o candidato. O modelo ativo não mudou.', 'warn');
+      return;
+    }
+    toast('🧠 Candidato 16D local (' + arr.length + ' amostras · Acurácia OOS ' + winM.oosAccuracyPct + '%). O modelo ativo não mudou.', 'ok');
   }
 
   /* =========================================================================
@@ -1442,6 +1444,10 @@
   async function syncAllCloudAndLocal(showFeedback) {
     if (STATE.syncing) return;
     STATE.syncing = true;
+    const attemptedAt=Date.now();
+    let verifiedAt=0;
+    STATE.lastCloudSyncAttemptAt=attemptedAt;
+    const fresh = ts => Number.isFinite(ts) && ts > 0 && Date.now()-ts >= 0 && Date.now()-ts <= 120000;
     renderWidget();
     try {
       var res = await Promise.all([
@@ -1498,6 +1504,12 @@
         if (showFeedback) toast('Sincronização parcial. Configuração, Radar ou identidade do Ledger pendente.', 'warn');
         return;
       }
+      if (!fresh(STATE.cloudStateSync.syncedAt) || !fresh(Number(res[5].ts))) {
+        if (showFeedback) toast('Cloud ou Radar com dados antigos. Mostrando dados sem confirmação de atualização.', 'warn');
+        return;
+      }
+      verifiedAt=Math.min(STATE.cloudStateSync.syncedAt,Number(res[5].ts));
+      STATE.lastVerifiedCloudSyncAt=Math.max(Number(STATE.lastVerifiedCloudSyncAt)||0,verifiedAt);
       if (showFeedback) toast('☁️ Cloud Worker, Ledger e Paper Terminal sincronizados!', 'ok');
     } finally {
       STATE.syncing = false;
@@ -1506,7 +1518,9 @@
         root.dispatchEvent(new root.CustomEvent('eq5:cloud-paper-history-updated', {
           detail: {
             count: Array.isArray(STATE.cloudState && STATE.cloudState.history) ? STATE.cloudState.history.length : 0,
-            syncedAt: Date.now()
+            syncedAt: verifiedAt||null,
+            syncAttemptedAt: attemptedAt,
+            lastVerifiedSyncAt: STATE.lastVerifiedCloudSyncAt||null
           }
         }));
       }

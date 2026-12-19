@@ -7,6 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#070b10" />
+  <script src="./js/core/paper-account-ledger.js?v=1.1"></script>
+  <script src="./js/core/paper-journal-view.js?v=1"></script>
   <title>Encryptos Quant v5 — Banco de Sinais, Curadoria Anti-Ruído &amp; Treino 16D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -213,7 +215,8 @@
           <option value="TG_BOT">🤖 Bot Telegram 24/7</option>
           <option value="TOP3_ML">🏆 Top 3 Tracker ML</option>
           <option value="NEURAL_16D">🧬 Cofre Neural / Dataset 16D</option>
-          <option value="PAPER_LOCAL">💼 Paper Bot Local</option>
+          <option value="PAPER_LEDGER">Ledger Paper confirmado</option>
+          <option value="PAPER_LOCAL">💼 Histórico Paper local</option>
         </select>
         <select id="flt-outcome" class="rounded-xl bg-terminal-950 border border-terminal-800 px-3 py-2 text-white outline-none">
           <option value="ALL">Desfecho: Todos</option>
@@ -336,7 +339,7 @@
         const stamp = toTimestampSec(record?.openedSec ?? record?.openedAt ?? record?.ts ?? record?.closedSec ?? record?.closedAt);
         return String(record?.id || ('PB_' + ledgerKey + '_' + String(record?.symbol || 'UNKNOWN') + '_' + stamp));
       };
-      const isVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => Number.isFinite(Number(x)));
+      const isVec16 = (v) => Array.isArray(v) && v.length === 16 && v.every((x) => typeof x==='number' && Number.isFinite(x));
 
       // Trava por padrão o auto-envio cego de velas do gráfico p/ proteger o banco limpo
       (function enforceCleanAutoSendDefault() {
@@ -462,6 +465,18 @@
         return { isNoise: reasons.length > 0, noiseReasons: reasons };
       }
 
+      async function readJournalFromLedger(workerKey){
+        const c=getConn(), api=window.EncryptosPaperAccountLedger, view=window.EncryptosPaperJournalView;
+        if(!c.fbSec||!workerKey||!api||!view||!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(c.fbUrl))return null;
+        const client=api.createFirebaseLedger({dbUrl:c.fbUrl,authSecret:c.fbSec,requestTimeoutMs:6500});
+        if(client.getDatabaseKey()!==workerKey)return null;
+        try {
+          const ledger=await client.read();
+          if(!ledger?.migrations?.browser_v1||!ledger?.migrations?.cloud_v1)return null;
+          return view.rows(ledger);
+        } catch (_) {return null;}
+      }
+
       async function loadAllSignals() {
         const pill = document.getElementById('hdr-sync-pill');
         if (pill) { pill.className = 'px-2 py-0.5 rounded-md badge-neutral font-mono text-[10px] font-bold'; pill.textContent = '⏳ Sincronizando...'; }
@@ -485,7 +500,9 @@
         STATE.rawNodes = { tgState, top3Tracker: top3, neuralVault: neural, mlCompact: compact };
         const delMap = STATE.curation.deletedIds || {};
         const map = new Map();
-        const add = (it) => { if (it?.id && !delMap[it.id] && !map.has(it.id)) map.set(it.id, it); };
+        const add = (it) => { if (it?.id && (it.source==='PAPER_LEDGER'||!delMap[it.id]) && !map.has(it.id)) map.set(it.id, it); };
+        const canonicalJournal=await readJournalFromLedger(tgState?.paperLedgerDatabaseKey);
+        for(const row of canonicalJournal || [])add(row);
 
         for (const [sym, w] of Object.entries(tgState?.watching || {})) {
           if (!w || typeof w !== 'object') continue;
@@ -606,7 +623,7 @@
         if (pill) {
           const nc = list.filter((x) => x.isNoise && !['APPROVED', 'GOLD'].includes(x.curationStatus)).length;
           pill.className = `px-2 py-0.5 rounded-md ${nc > 0 ? 'badge-warn' : 'badge-great'} font-mono text-[10px] font-bold`;
-          pill.textContent = `${list.length} Sinais · ${nc} Ruídos`;
+          pill.textContent = `${list.length} Sinais · ${nc} Ruídos · ${canonicalJournal ? canonicalJournal.length+' fechadas no Ledger' : 'Ledger sem confirmação'}`;
         }
       }
 
@@ -614,7 +631,9 @@
         if (!ids.length || STATE.busy) return;
         STATE.busy = true;
         try {
-          const idSet = new Set(ids), byId = new Map(STATE.allSignals.map((s) => [s.id, s])), now = Date.now();
+          const byId = new Map(STATE.allSignals.map((s) => [s.id, s])), now = Date.now();
+          const idSet = new Set(ids.filter(id=>byId.get(id)?.source!=='PAPER_LEDGER'));
+          if(!idSet.size){toast('Operações do Ledger não podem ser removidas pela curadoria.','warn');return;}
           let tTg = false, tTop3 = false, tComp = false;
           const neuralNulls = {};
 
@@ -642,7 +661,8 @@
           if (Object.keys(neuralNulls).length) tasks.push(fbReq('neural_pattern_vault', 'PATCH', neuralNulls));
           if (tComp && Array.isArray(STATE.rawNodes.mlCompact?.samples)) {
             const kept = STATE.rawNodes.mlCompact.samples.filter((s) => s && !idSet.has(String(s.id)));
-            tasks.push(fbReq('ml_dataset_compact', 'PUT', { updatedAt: now, count: kept.length, samples: kept }));
+            // A exclusão fica no cofre de curadoria; só o worker reescreve a fonte de treino.
+            STATE.rawNodes.mlCompact.samples = kept;
           }
 
           const lf = lsGet(KEYS.FORENSIC, null);
@@ -658,7 +678,7 @@
           }
 
           await Promise.all(tasks);
-          STATE.allSignals = STATE.allSignals.filter((s) => !idSet.has(s.id));
+          STATE.allSignals = STATE.allSignals.filter((s) => s.source==='PAPER_LEDGER'||!idSet.has(s.id));
           syncPolicyUi();
           renderAll();
           toast(`🧹 ${idSet.size} sinal(is) removido(s) e bloqueado(s) no armazenamento!`, 'ok');
@@ -730,7 +750,7 @@
 
       async function retrainCleanBrain() {
         const cleanPool = STATE.allSignals.filter((s) => {
-          if (!isVec16(s.vec16) || s.outcomeCat === 'OPEN') return false;
+          if (!s.hasNativeVec16 || !(Number(s.entryPrice)>0) || !isVec16(s.vec16) || ['OPEN','UNCLASSIFIED'].includes(s.outcomeCat)) return false;
           if (STATE.curation.approvedById?.[s.id]) return true;
           if (STATE.curation.policyMode === 'MANUAL_ONLY') return false;
           return !s.isNoise && ['WIN', 'MEGA', 'TRAP'].includes(s.outcomeCat);
@@ -744,7 +764,7 @@
           const isTrap = m ? m.y_win === 0 : s.outcomeCat === 'TRAP';
           const isMega = m ? m.y_mega === 1 : s.outcomeCat === 'MEGA';
           return {
-            id: s.id, symbol: s.symbol, tf: s.tf, candle_time: s.timeSec, entry_price: s.entryPrice || 1,
+            id: s.id, symbol: s.symbol, tf: s.tf, candle_time: s.timeSec, entry_price: s.entryPrice,
             mfe_pct: s.mfePct, mae_pct: s.maePct, net_pct: s.netPct, y_win: isTrap ? 0 : 1, y_mega: isMega ? 1 : 0,
             label: isTrap ? 'TRAP_LOSS' : (isMega ? 'MEGA_40_50' : 'WIN'), sampleWeight: m ? (m.weight || 1.6) : 1.0, vec16: s.vec16
           };
@@ -763,18 +783,16 @@
           trainCount: trainSet.length, oosTestCount: testSet.length, megaSamplesCount: ordered.filter((d) => d.y_mega === 1).length,
           featureNames: names, winModel: winHead, megaModel: megaHead, topDrivers: imp.slice(0, 5), topTraps: imp.slice(-3).reverse()
         };
-        lsSet('eq_real_ml_brain_live_v1', brain);
-        await Promise.all([
-          fbReq('ml_brain_live', 'PUT', brain),
-          fbReq('ml_dataset_compact', 'PUT', { updatedAt: Date.now(), count: Math.min(700, ordered.length), samples: ordered.slice(-700) }),
-          sbUpsert(ordered.slice(-300))
-        ]);
+        if (!lsSet('eq_ml_candidate_signals_v1', { ...brain, status:'LOCAL_CANDIDATE', source:'SIGNALS_DB' })) {
+          toast('Não foi possível salvar o candidato neste navegador. O modelo ativo não mudou.', 'warn');
+          return;
+        }
         const bEl = document.getElementById('clean-train-banner');
         if (bEl) {
           bEl.classList.remove('hidden');
-          bEl.innerHTML = `<span>🧠 <strong class="sem-great">Cérebro 16D Curado Ativo!</strong> ${ordered.length} sinais limpos (0 Scratches) · LogLoss ${winHead.lossBefore} ➔ <strong>${winHead.lossAfter}</strong></span><span>Teste Cego OOS: Base ${winHead.baseOosWinRatePct}% ➔ <strong class="sem-great">${winHead.mlOosWinRatePct}% (${fmtS(winHead.oosLiftPct, 0, '% Lift')})</strong></span>`;
+          bEl.innerHTML = `<span>🧠 <strong class="sem-great">Candidato 16D local (sem alterar o modelo ativo)</strong> ${ordered.length} sinais limpos (0 Scratches) · LogLoss ${winHead.lossBefore} ➔ <strong>${winHead.lossAfter}</strong></span><span>Teste Cego OOS: Base ${winHead.baseOosWinRatePct}% ➔ <strong class="sem-great">${winHead.mlOosWinRatePct}% (${fmtS(winHead.oosLiftPct, 0, '% Lift')})</strong></span>`;
         }
-        toast(`🧠 Cérebro 16D retreinado só com sinais limpos (OOS ${winHead.mlOosWinRatePct}%)!`, 'ok');
+        toast(`🧠 Candidato 16D salvo só neste navegador (OOS ${winHead.mlOosWinRatePct}%)!`, 'ok');
       }
 
       function syncPolicyUi() {
@@ -913,7 +931,7 @@
             <td class="py-2.5 px-2.5 text-[#a1a1aa]">${fmtDt(s.timeSec)}<div class="text-[10px] text-[#8a8a95]">$${fmtP(s.entryPrice)}</div></td>
             <td class="py-2.5 px-2.5 max-w-[230px]"><div class="text-white font-semibold truncate">${esc(s.setupTag)}</div>${s.isNoise ? `<div class="text-[10px] text-[#f97316] truncate">${esc(s.noiseReasons[0])}</div>` : ''}</td>
             <td class="py-2.5 px-2.5">${outBadge(s)}<div class="text-[10px] text-[#8a8a95] mt-0.5">Calor -${s.maePct.toFixed(1)}%</div></td>
-            <td class="py-2.5 px-2.5 font-extrabold ${rCls}">${fmtS(s.roePct, 1, '%')}<div class="text-[10px] text-[#8a8a95] font-normal">${fmtS(s.netPct, 2, '% líq')}</div></td>
+            <td class="py-2.5 px-2.5 font-extrabold ${rCls}">${fmtS(s.roePct, 1, '%')}<div class="text-[10px] text-[#8a8a95] font-normal">${s.netPct==null?'—':fmtS(s.netPct, 2, '% líq')}</div></td>
             <td class="py-2.5 px-2.5">${s.hasNativeVec16 ? '<span class="sem-great font-bold text-[10.5px]">🧬 vec16 Real</span>' : (s.vec16 ? '<span class="sem-good text-[10.5px]">🧬 vec16 Sint.</span>' : '<span class="sem-warn text-[10.5px]">Sem vetor</span>')}</td>
             <td class="py-2.5 px-2.5">${curBadge(s)}</td>
             <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
@@ -1065,7 +1083,7 @@
         if (!noisy.length) { toast('✨ Seu banco já está 100% limpo (0 ruídos pendentes)!', 'ok'); return; }
         askConfirm(
           `🧹 Faxina Anti-Ruído (${noisy.length} sinais)`,
-          `<p>Serão removidos do Firebase, do cache local, do Supabase e banidos do <code class="text-white">ml-trainer.js</code>:</p>
+          `<p>Serão excluídos da curadoria e do treino (registros do Ledger não são apagados) pelo <code class="text-white">ml-trainer.js</code>:</p>
            <ul class="list-disc pl-5 text-[11px] text-[#f97316] space-y-0.5">
              <li>Scratches / 0x0 mornos com MFE abaixo de <strong>+${STATE.curation.minCleanMfePct || 2.5}%</strong>;</li>
              <li>Duplicatas da mesma moeda em menos de 45 min;</li>
@@ -1083,11 +1101,11 @@
       document.getElementById('signal-limit').onchange=()=>renderAll();
 
       function exportData(fmt) {
-        const list = STATE.filteredSignals.filter((s) => !s.isNoise || ['APPROVED', 'GOLD'].includes(s.curationStatus));
-        if (!list.length) { toast('Nenhum sinal limpo no filtro atual.', 'warn'); return; }
+        const list = visibleSignals().filter((s) => s.source==='PAPER_LEDGER'||!s.isNoise||['APPROVED','GOLD'].includes(s.curationStatus));
+        if (!list.length) { toast('Nenhum registro exportável na seleção atual.', 'warn'); return; }
         let body = '', mime = 'application/json', ext = 'json';
         if (fmt === 'csv') {
-          const hdr = ['id', 'symbol', 'tf', 'side', 'timeSec', 'entryPrice', 'mfePct', 'maePct', 'roePct', 'outcomeCat', 'curationStatus', 'setupTag'];
+          const hdr = ['id', 'symbol', 'tf', 'side', 'timeSec', 'entryPrice', 'mfePct', 'maePct', 'roePct', 'netPct', 'netUsd', 'closedSec', 'closeReason', 'source', 'outcomeCat', 'curationStatus', 'setupTag'];
           body = '\uFEFF' + [hdr.join(',')].concat(list.map((s) => hdr.map((k) => `"${String(s[k] ?? '').replace(/"/g, '""')}"`).join(','))).join('\n');
           mime = 'text/csv;charset=utf-8;'; ext = 'csv';
         } else {

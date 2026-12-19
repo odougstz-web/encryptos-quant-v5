@@ -328,7 +328,26 @@ test('counterfactual E2 can pass in F2 without modifying active Cloud F3 policy'
   assert.equal(compareSetupPhase(base).result,'PASS');
   assert.equal(compareSetupPhase(base).legacyApproved,false);
   assert.equal(compareSetupPhase(base).mode,'SHADOW_ONLY');
-  for(const change of [{reloadConfirmed:false},{flowApproved:false},{strategy:'E3'},{strategy:'E1'},{evidence:{status:'UNAVAILABLE'}}]) {
+  for(const change of [{reloadConfirmed:false},{flowApproved:false},{strategy:'E3'},{strategy:'E1'}]) {
     assert.equal(compareSetupPhase({...base,...change}).result,'WAIT');
   }
+});
+
+
+test('shadow separates unavailable closed bars and source provenance from a real wait', () => {
+  const {compareSetupPhase}=require('../js/strategy/phases-f1-f6.js');
+  const base={routeApproved:true,flowApproved:true,reloadConfirmed:true,legacyApproved:false};
+  const partial={status:'PARTIAL',missingTf:['5m'],phases:{F2:true,F3:false,F4:false},priorImpulse:true};
+  for(const strategy of ['E1','E3']){
+    const x=compareSetupPhase({...base,strategy,evidence:partial});
+    assert.equal(x.result,'INSUFFICIENT_DATA');
+    assert.deepEqual(x.missingTf,['5m']);
+    assert.equal(x.legacyApproved,false);
+  }
+  assert.equal(compareSetupPhase({...base,strategy:'E2',evidence:partial}).result,'PASS');
+  assert.equal(compareSetupPhase({...base,strategy:'E2',evidence:{...partial,missingTf:['15m']}}).result,'INSUFFICIENT_DATA');
+  const full={...partial,status:'CLOSED',missingTf:[],tradesSource:'OBSERVED_COUNT',takerSource:'OBSERVED_USD_M'};
+  assert.equal(compareSetupPhase({...base,strategy:'E1',evidence:full}).result,'WAIT');
+  assert.equal(compareSetupPhase({...base,strategy:'E1',evidence:{...full,takerSource:'UNAVAILABLE'}}).result,'INSUFFICIENT_DATA');
+  assert.equal(compareSetupPhase({...base,strategy:'E1',evidence:{...full,tradesSource:'UNAVAILABLE',phases:{F4:true}}}).result,'PASS');
 });

@@ -53,24 +53,17 @@ function renderVaultModalList() {
 
 function pickBestMatchingStrategy(optRes, features, ctx) {
       const engine = window.EncryptosBacktestEngine;
-      if (!optRes || !Array.isArray(optRes.strategies) || !optRes.strategies.length) return optRes;
-      if (String(__eqDeps.STATE.ruleLock).startsWith('VAULT:')) {
-        const vid = __eqDeps.STATE.ruleLock.slice(6);
-        const found = optRes.strategies.find((s) => s.id === vid || s.strategy?.dnaSpec?.id === vid);
-        if (found) {
-          const lv = engine?.evaluateLiveStatus ? engine.evaluateLiveStatus(found, features, ctx) : optRes.liveStatus;
-          return { ...optRes, best: found, liveStatus: lv };
-        }
-      }
-      if (__eqDeps.STATE.ruleLock === 'AUTO' && __eqDeps.STATE.surfLock === 'AUTO') return optRes;
-      if (__eqDeps.STATE.ruleLock === 'PANEL_MASTER') return optRes;
-
-      const matching = optRes.strategies.filter((s) => {
-        const ruleOk = __eqDeps.STATE.ruleLock === 'AUTO' || s.strategy?.ruleId === __eqDeps.STATE.ruleLock;
-        const surfOk = __eqDeps.STATE.surfLock === 'AUTO' || s.strategy?.riskPid === __eqDeps.STATE.surfLock;
-        return ruleOk && surfOk;
+      if (!optRes) return optRes;
+      const rule=__eqDeps.STATE.ruleLock || 'AUTO', surf=__eqDeps.STATE.surfLock || 'AUTO';
+      if ((rule==='AUTO'||rule==='PANEL_MASTER') && surf==='AUTO') return optRes;
+      const matching = (optRes.strategies || []).filter((s) => {
+        const vault = rule.startsWith('VAULT:') && rule.slice(6);
+        const ruleOk = vault ? (s.id===vault || s.strategy?.dnaSpec?.id===vault)
+          : rule==='PANEL_MASTER' ? s===optRes.best || Boolean(s.id && s.id===optRes.best?.id)
+          : rule==='AUTO' || s.strategy?.ruleId===rule;
+        return ruleOk && (surf==='AUTO' || s.strategy?.riskPid===surf);
       });
-      if (!matching.length) return optRes;
+      if (!matching.length) return {...optRes,best:null,liveStatus:null,lockMismatch:true};
       const chosen = matching[0];
       const liveStatus = engine?.evaluateLiveStatus ? engine.evaluateLiveStatus(chosen, features, ctx) : optRes.liveStatus;
       return { ...optRes, best: chosen, liveStatus };
@@ -170,6 +163,7 @@ async function fetchKlinesWithFallback(sym, tf, limit) {
 
       let opt = engine.runFullOptimization(ctx);
       opt = (0, __eqDeps.pickBestMatchingStrategy)(opt, opt?.features, ctx);
+      if (opt?.lockMismatch) throw new Error('Nenhuma estratégia respeitou as travas de regra e Surf selecionadas.');
       if (!opt || !opt.ok || !opt.best) return null;
 
       __eqDeps.STATE.featuresBySym[sym] = opt.features;
