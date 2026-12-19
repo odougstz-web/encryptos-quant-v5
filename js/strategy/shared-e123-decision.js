@@ -641,6 +641,53 @@
     return { approved: contextual, mode: contextual ? 'BREAKOUT_CONTEXT' : 'WAIT_FLOW', observed: ratio, minimum, floor };
   }
 
+  // Display helpers only; do not use these strings as execution inputs.
+  function describePaperTrigger(proof, reason, setup = proof?.setup) {
+    const waiting = {
+      E1: ['WAIT_E1','Aguardar fechamento fora da caixa inicial'],
+      E2: ['WAIT_E2','Aguardar reteste defendido da borda rompida'],
+      E3: ['WAIT_E3','Aguardar confirmação de uma nova caixa e seu rompimento']
+    };
+    if (reason === 'E1_SEM_SAIDA_FECHADA_E2_SEM_RETESTE_E3_SEM_NOVA_CAIXA') {
+      const [state,label] = Object.hasOwn(waiting,setup) ? waiting[setup] : ['WAIT_SETUP','Aguardar confirmação do molde'];
+      return {state,label};
+    }
+    if (proof?.status === 'INSUFFICIENT_DATA' && reason === proof.reason) {
+      const labels = {
+        SEM_JANELA_DE_ENTRADA: 'Sem janela de entrada verificável',
+        VELA_DO_GATILHO_FORA_DO_CICLO: 'Aguardar a vela fechada deste ciclo',
+        VELAS_PERP_FECHADAS_INCOMPLETAS: 'Velas fechadas do perpétuo incompletas',
+        ATR_FECHADO_INDISPONIVEL: 'ATR das velas fechadas indisponível'
+      };
+      return {state:'WAIT_CANDLES',label:Object.hasOwn(labels,reason) ? labels[reason] : 'Dados de velas insuficientes'};
+    }
+    if (reason === 'MOLDE_DIVERGE_DA_CAIXA') return {state:'WAIT_SETUP',label:'A caixa fechada não confirmou o molde selecionado'};
+    return null;
+  }
+
+  function describePaperCorridor(corridor) {
+    if (corridor?.status === 'OBSERVED' && corridor.sameContract === true && Number.isFinite(corridor.roomRR)) {
+      return corridor.roomRR === 0 ? '0R líquido até a parede (após custos)'
+        : corridor.roomRR + 'R líquido até a parede';
+    }
+    if (corridor?.status === 'OBSERVED') return 'não confirmado no contrato Binance Perp';
+    const detail = {
+      PLANO_SEM_STOP_VALIDO:'sem plano de stop válido',
+      BOOK_INDISPONIVEL_OU_ANTIGO:'livro indisponível ou antigo',
+      BOOK_SEM_REFERENCIA:'livro sem preço de referência',
+      SEM_PAREDE_FIRME_ADIANTE:'sem parede firme observada'
+    };
+    return 'não medido' + (Object.hasOwn(detail,corridor?.reason) ? ' (' + detail[corridor.reason] + ')' : '');
+  }
+
+  function describePaperTriggerPair(local, cloud) {
+    if (!cloud) return 'Cloud não publicou prova de caixa neste ciclo';
+    if (cloud.status === 'INSUFFICIENT_DATA') return 'Estrutura Cloud: ' + describePaperTrigger(cloud,cloud.reason).label;
+    if (local?.status !== 'PASS') return 'Sem gatilho estrutural local confirmado para comparar';
+    if (cloud.status !== 'PASS') return 'Sem gatilho estrutural Cloud confirmado para comparar';
+    return 'Sem par da mesma vela/caixa/molde neste ciclo';
+  }
+
   function monitoringState(reason, pullingBack = false) {
     const text = String(reason || '').toLowerCase();
     if (/stop_estrutural_esticado|esticada|distância ema29/.test(text)) {
@@ -652,5 +699,5 @@
     return null;
   }
 
-  return { directionalChartSignals, confirmedReload, freshClosedBreak, buildPaperTriggerEvidence, resolvePaperTriggerBucket, lockPaperTrigger, validatePaperTrigger, paperTriggerForRisk, samePaperTrigger, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
+  return { describePaperTrigger, describePaperCorridor, describePaperTriggerPair, directionalChartSignals, confirmedReload, freshClosedBreak, buildPaperTriggerEvidence, resolvePaperTriggerBucket, lockPaperTrigger, validatePaperTrigger, paperTriggerForRisk, samePaperTrigger, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });
