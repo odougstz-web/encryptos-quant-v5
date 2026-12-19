@@ -191,4 +191,3 @@
 
   return Object.freeze({VERSION,evaluateEntryShadow});
 });
-

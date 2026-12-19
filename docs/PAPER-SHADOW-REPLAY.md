@@ -1,5 +1,5 @@
 # Laboratório Paper em paralelo (somente replay)
- 
+
 O laboratório **não habilita, agenda, altera ou executa ordens**. É um comparador offline: lê um JSON local e devolve hipóteses auditáveis. Radar, Cloud, Desk, Ledger, Telegram e configurações do bot não importam esses módulos. Nenhum segredo ou computador com sessão de exchange é necessário.
 
 ```bash

@@ -92,4 +92,3 @@ test('E1 forwards only correctly scoped baseline; never supplies a new entry',()
   assert.equal(y.structure,undefined);
   assert.equal(run({...x,baseline:{...rails('SHORT','E1','15m'),verdict:'VETOED'}}).status,'PENDING');
 });
-
