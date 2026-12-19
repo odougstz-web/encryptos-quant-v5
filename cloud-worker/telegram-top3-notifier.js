@@ -20,6 +20,8 @@ const EngineControlConfig = require('../js/core/engine-control-config.js');
 const LiquidityWatch = require('../js/strategy/liquidity-watch.js');
 const SharedE123Decision = require('../js/strategy/shared-e123-decision.js');
 const {observePaperEntryComparison} = require('../js/strategy/paper-entry-shadow-telemetry.js');
+const {createLiquidityContextObserver} = require('../js/strategy/paper-liquidity-context-shadow.js');
+const liquidityContextObserver = createLiquidityContextObserver();
 const FourPillarRadar = require('../js/strategy/four-pillar-radar.js');
 
 const PaperExecution = require('../js/strategy/paper-execution.js');
@@ -4011,6 +4013,7 @@ async function runCloudAlertCycle() {
     await ensureAlphaRegistryCached(false);
   }
 
+  liquidityContextObserver.ingest(stdLatestRemote);
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
@@ -4155,14 +4158,21 @@ async function runCloudAlertCycle() {
         reason: res.veto || candidate.vetoReason || candidate.audit?.routeVeto || ''
       }
     };
+    // Diagnostic only: attach after the existing audit. Not read by reserve,
+    // order construction, training, or the candidate/Top 5 selector.
+    const liquidityContextShadow = liquidityContextObserver.observe({
+      symbol: sym, tf: candidate.tf || res.auditTf, side: candidate.side || discoverySide,
+      trigger: candidate.structureAudit?.paperTrigger, corridor: candidate.structureAudit?.corridor
+    });
     if (res.radarEntry) {
       res.radarEntry.signalId = signalId;
       res.radarEntry.sourcePipeline = 'CLOUD_TELEGRAM_WORKER';
-      scannedQueue.push(res.radarEntry);
+      scannedQueue.push(liquidityContextShadow ? {...res.radarEntry,liquidityContextShadow} : res.radarEntry);
       delete scanCoverage.bySymbol[sym];
     } else if (!scannedQueue.some(row => row.symbol === sym)) {
       noteCoverage(sym, res.coverageStatus || 'SKIPPED', res.veto || 'sem_parecer_no_ciclo', discoverySide, res.auditTf);
       if (res.paperKlineAudit && scanCoverage.bySymbol[sym]) scanCoverage.bySymbol[sym].paperKlines = res.paperKlineAudit;
+      if (liquidityContextShadow && scanCoverage.bySymbol[sym]) scanCoverage.bySymbol[sym].liquidityContextShadow = liquidityContextShadow;
     }
     const decisionSample = recordSignalCandidate(tgState, {
       signalId,
