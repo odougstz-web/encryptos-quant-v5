@@ -89,3 +89,14 @@ test('a oportunidade LONG v1.4 não consulta perfil adaptativo nem veto por pouc
  assert.match(route,/rawAdaptiveProfile\?\.status === 'QUARANTINE'/);
  assert.match(route,/legacyPanelRow,/);
 });
+
+test('v1.4 recebe as features da estratégia original e não sofre outro veto macro MTF por cima da gaveta',()=>{
+ const src=fs.readFileSync(require.resolve('../cloud-worker/telegram-top3-notifier.js'),'utf8');
+ assert.match(src,/const panelMaster = !useLegacyPanel/);
+ assert.match(src,/config: useLegacyPanel \? \{leverage:10,stopMode:'STRUCTURAL',beTriggerPct:12,totalCostPct:ROUNDTRIP_COST\}/);
+ assert.match(src,/else if \(!useLegacyPanel && macroVeto\)/);
+ assert.match(src,/const subBotId = \(useLegacyPanel && extras.legacyPanelRow.subBotId\)/);
+ assert.match(src,/if \(cfg.onlyBinanceAlpha && !alphaInfo.isAlpha\)/);
+ assert.match(src,/else if \(!reentryAllowed\)/);
+ assert.match(src,/if \(!paperLedgerReady\)/);
+});

@@ -65,3 +65,11 @@ test('the actual worker optimizer yields candle-aligned feature timestamps',()=>
  const y=observeLegacyPaper({...x,features:o.features});
  assert.notEqual(y.status,'DATA_UNAVAILABLE');
 });
+test('v1.4 mede LTB pela geometria histórica com a hora do dado, sem chamar a vela atual de fechada',()=>{
+ const x=config('E3'),calls=[];
+ x.trendlines=(tape,period,opts)=>{calls.push([tape,period,opts]);return {brokenLtb:true}};
+ const out=observeLegacyPaper(x);
+ assert.equal(out.setup,'E3');
+ assert.equal(out.receipt.closed,false);
+ assert.deepEqual(calls.map(([,p,opts])=>[p,opts]),[['5m',{strictBacktest:true,legacyV14:true,nowSec:Math.floor(atMs/1000)}]]);
+});

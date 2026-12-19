@@ -26,7 +26,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.5.4';
+const VERSION = '5.5.5';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -2003,7 +2003,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     return { signal: null, veto: 'nao_e_binance_alpha', radarEntry: null };
   }
 
-  const profileCandidate = cfg.useLearnedProfiles !== false && extras.learnedProfile?.status !== 'QUARANTINE'
+  const useLegacyPanel = extras.preferredSide === 'LONG' && Boolean(extras.legacyPanelRow);
+  const profileCandidate = !useLegacyPanel && cfg.useLearnedProfiles !== false && extras.learnedProfile?.status !== 'QUARANTINE'
     ? extras.learnedProfile : null;
   const eng = loadRealEngineInVm();
   const profileTimeframe = profileCandidate?.bestTf || null;
@@ -2018,7 +2019,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   }
   const btcCandlesForTf = tf === cfg.engineTf ? btcCandlesTf : await fetchKlinesResilient('BTCUSDT', tf, cfg.engineCandlesLimit);
   const candlesTf = paperKlines.rows;
-  const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf])];
+  const macroTfList = [...new Set([layers.macroPrimaryTf, layers.macroSecondaryTf, layers.confirmationTf, ...(useLegacyPanel ? ['1h','4h'] : [])])];
   const macroRows = await Promise.all(macroTfList.map((macroTf) => fetchKlinesResilient(sym, macroTf, Math.min(160, Math.max(60, cfg.engineCandlesLimit)))));
   const macroByTf = Object.fromEntries(macroTfList.map((macroTf, index) => [macroTf, macroRows[index]]));
   const macroContext = {
@@ -2068,14 +2069,14 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const mode = extras.radarAutoLoopOnly
     ? 'IGNITION_LONG'
     : (prelimSide === 'LONG' ? 'IGNITION_LONG' : 'IGNITION_BOTH');
-  const baseSavedDna = typeof eng?.loadSavedDnaSpecs === 'function' ? eng.loadSavedDnaSpecs() : [];
+  const baseSavedDna = !useLegacyPanel && typeof eng?.loadSavedDnaSpecs === 'function' ? eng.loadSavedDnaSpecs() : [];
   const adaptiveDnaSpecs = Array.isArray(baseSavedDna) ? baseSavedDna.slice() : [];
   if (learnedProfile?.dnaSpec && typeof learnedProfile.dnaSpec === 'object' &&
       !adaptiveDnaSpecs.some((spec) => spec && spec.id === learnedProfile.dnaSpec.id)) {
     adaptiveDnaSpecs.unshift(learnedProfile.dnaSpec);
   }
-  const panelMaster = typeof eng?.getGlobalPanelStrategy === 'function' ? eng.getGlobalPanelStrategy() : null;
-  const needsRadarDerivatives = Boolean(extras.radarAutoLoopOnly || (learnedProfile && prelimSide === 'LONG'));
+  const panelMaster = !useLegacyPanel && typeof eng?.getGlobalPanelStrategy === 'function' ? eng.getGlobalPanelStrategy() : null;
+  const needsRadarDerivatives = !useLegacyPanel && Boolean(extras.radarAutoLoopOnly || (learnedProfile && prelimSide === 'LONG'));
   const adaptiveDerivatives = needsRadarDerivatives
     ? await getAdaptiveRadarDerivatives(sym, tf) : { oiPoints: [], lsrPoints: [], unavailable: true };
   let opt = null, closedLive = null;
@@ -2093,7 +2094,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         forceStrategyId: (!panelMaster && learnedProfile) ? (learnedProfile.dnaSpec?.id || learnedProfile.rawStrategyId) : undefined,
         usePanelMaster: Boolean(panelMaster),
         eassetsSnapshot: coinObj,
-        config: {
+        config: useLegacyPanel ? {leverage:10,stopMode:'STRUCTURAL',beTriggerPct:12,totalCostPct:ROUNDTRIP_COST} : {
           leverage: cfg.leverage,
           stopMode: cfg.stopMode || 'STRUCTURAL',
           stopFixedPct: cfg.stopFixedPct,
@@ -2262,7 +2263,6 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   // The v1.4 rule is confined to already-qualified Super Panel LONG rows.
   // Their rank and discovery gates are unchanged, and SHORT remains closed-only.
-  const useLegacyPanel = side==='LONG' && Boolean(extras.legacyPanelRow);
   let legacyEntry = null;
   if (useLegacyPanel) {
     try {
@@ -2278,10 +2278,10 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       legacyEntry={status:'DATA_UNAVAILABLE',reason:'LEGADO_V14_FALHA_DE_FEATURES'};
     }
     const strategyKey=legacyEntry.setup||route.strategyKey;
-    const approved=legacyEntry.status==='OBSERVED' && btcSupportsSide;
+    const approved=legacyEntry.status==='OBSERVED';
     route={...route,strategyKey,strategyTitle:STRATEGY_LABELS[strategyKey],
       strategyBucketId:legacyEntry.bucket||route.strategyBucketId,
-      approved,routeVeto:!btcSupportsSide?'macro_BTC_contra_operacao':legacyEntry.reason||null,
+      approved,routeVeto:legacyEntry.reason||null,
       triggerDetail:approved?strategyKey+' · Super Painel v1.4 · intrabar':'',
       reloadConfirmed:approved && strategyKey==='E2',
       // A legacy ignition is not the newer root exemption from risk/Desk.
@@ -2363,7 +2363,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const inC2OrC3 = Boolean(alphaInfo.isAlpha || extras.inC3 ||
     (oiUsd >= 1500000 && oiUsd <= 42000000) ||
     (oiUsd === 0 && oiTr4h >= 3.5));
-  const subBotId = assignDynamicSubBotTag(side, route.strategyKey, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, accum, {
+  const subBotId = (useLegacyPanel && extras.legacyPanelRow.subBotId) || assignDynamicSubBotTag(side, route.strategyKey, trapAudit?.trapType, isDecoupledG5, isFreshLtbSide, accum, {
     btcReset: btcRegime?.inAnyReset,
     eb5: eb5Val,
     eb1h,
@@ -2373,7 +2373,8 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   });
 
   const botEnabledByUser = cfg.enabledBots?.[subBotId] !== false;
-  const botAllowedByRegime = side === 'SHORT' || isDecoupledG5 || !btcRegime?.bots ||
+  // For v1.4 the candidate already passed the original Super Panel BTC/sub-bot gate.
+  const botAllowedByRegime = useLegacyPanel || side === 'SHORT' || isDecoupledG5 || !btcRegime?.bots ||
     (btcRegime.bots.find((b) => b.id === subBotId)?.allowed !== false);
 
   const isOppositeTrap = Boolean(trapAudit?.approved && trapAudit?.trapType && trapAudit.trapType !== 'NONE');
@@ -2517,7 +2518,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   let veto = null;
   if (entryDecision.status==='DATA_UNAVAILABLE') veto=tapeFailure||entryDecision.reason;
-  else if (macroVeto) veto = macroMode === 'STRICT'
+  else if (!useLegacyPanel && macroVeto) veto = macroMode === 'STRICT'
     ? 'macro_mtf_nao_alinhado_1d_4h_1h'
     : 'macro_mtf_4h_1d_contra_operacao';
   else if (!botEnabledByUser) veto = `bot_${subBotId}_desligado_desk`;
