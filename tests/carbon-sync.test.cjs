@@ -145,10 +145,10 @@ test('Cloud card distinguishes missing snapshot, not queued, skipped, and audite
     VVVUSDT: { status: 'NOT_QUEUED', reason: 'fora_da_fila_de_processamento_14(rank_88)' },
     RIVERUSDT: { status: 'SKIPPED', tf: '5m', side: 'LONG', reason: 'sem_candles_suficientes' }
   } } };
-  assert.match(control.workerVerdict(radar, 'VVVUSDT', 110), /Não entrou na fila.*14 vagas/);
-  assert.match(control.workerVerdict(radar, 'RIVERUSDT', 110), /5m.*Pulada.*Candles insuficientes/);
+  assert.match(control.workerVerdict(radar, 'VVVUSDT', 110), /Limite da fila.*14 vagas/);
+  assert.match(control.workerVerdict(radar, 'RIVERUSDT', 110), /5m.*Análise não concluída.*Velas insuficientes/);
   assert.match(control.workerVerdict(radar, 'EDENUSDT', 110), /fora do snapshot/);
   radar.scannedQueue = [{ symbol: 'VVVUSDT', tf: '1m', side: 'LONG', verdict: 'VETOED', vetoReason: 'fase_F2_abaixo_minimo_F3' }];
-  assert.match(control.workerVerdict(radar, 'VVVUSDT', 110), /1m.*Vetada.*fase_F2/);
+  assert.match(control.workerVerdict(radar, 'VVVUSDT', 110), /1m.*Vetada na Cloud.*Fase F2 abaixo do mínimo F3/);
   assert.match(control.workerVerdict(radar, 'VVVUSDT', 130000), /sem análise recente/);
 });
