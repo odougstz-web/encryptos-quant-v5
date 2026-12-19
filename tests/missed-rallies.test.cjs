@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const source = fs.readFileSync(require.resolve('../js/ui/master-audit-hub.js'), 'utf8');
 const ctx = {};
 vm.runInNewContext(source.replace('root.EncryptosMasterAuditHub = {',
-  'root.helpers = {rankRootFilters,firstTriggerBeforePeak,buildDossierJson,closedAuditBars,compareCloudAudit,paperRallyReplay,paperAuditAt,STATE}; root.EncryptosMasterAuditHub = {'),ctx);
+  'root.helpers = {rankRootFilters,firstTriggerBeforePeak,buildDossierJson,closedAuditBars,compareCloudAudit,paperRallyReplay,paperAuditAt,liveCloudAuditRows,cloudAuditLabel,STATE}; root.EncryptosMasterAuditHub = {'),ctx);
 const {rankRootFilters, firstTriggerBeforePeak, buildDossierJson, STATE} = ctx.helpers;
 
 test('A10 e A12 não contam como A1 e a mesma raiz conta uma vez por filtro', () => {
@@ -97,4 +97,24 @@ test('research replay shows a later Paper proof and remaining upside, never incl
   const spot=rows.map(x=>({...x,marketSource:'BINANCE_SPOT'}));
   assert.equal(paperRallyReplay(spot,{idx:0,fut:{barsToPeak:2}},'RIVERUSDT','5m').firstOperationalStructure,null);
   assert.deepEqual(times,[]);
+});
+
+test('Central mantém recusa de dados fora do primeiro veto e separa aprovação de abertura',()=>{
+  const {liveCloudAuditRows,cloudAuditLabel}=ctx.helpers;
+  const radar={ts:2000,scannedQueue:[
+    {symbol:'RIVERUSDT',verdict:'VETOED',vetoReason:'fase_F2_abaixo_minimo_F3',score:94,
+      structureAudit:{paperKlines:{failure:'USD_M_HTTP_451'}}},
+    {symbol:'XMRUSDT',verdict:'VETOED',vetoReason:'fallback',structureAudit:{firstEffectiveVeto:'corredor_curto'}},
+    {symbol:'FRAXUSDT',verdict:'APPROVED'}],
+    scanCoverage:{schemaVersion:1,bySymbol:{SKYAIUSDT:{status:'DATA_UNAVAILABLE',reason:'USD_M_HTTP_451'},
+      INITUSDT:{status:'NOT_QUEUED',reason:'radar_so_observacao'}}}};
+  const rows=liveCloudAuditRows(radar,2100);
+  assert.equal(rows.length,4);
+  assert.match(cloudAuditLabel(rows[0]),/Dados indisponíveis.*451/);
+  assert.equal(rows[0].botVeto,null);
+  assert.equal(rows[0].botScore,null);
+  assert.match(cloudAuditLabel(rows[1]),/Primeiro veto publicado.*corredor_curto/);
+  assert.match(cloudAuditLabel(rows[2]),/abertura não confirmada/);
+  assert.match(cloudAuditLabel(rows[3]),/Dados indisponíveis.*451/);
+  assert.equal(liveCloudAuditRows(radar,130000).length,0);
 });
