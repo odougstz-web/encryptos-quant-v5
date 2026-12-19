@@ -2635,14 +2635,28 @@
           E3_NEW_OPPORTUNITY:'E3 em preparação: aguardar confirmação e rompimento da nova caixa'
         })[bucket])
         .replace(/radar_so_observacao$/, 'Radar apenas observando, sem envio para a fila');
+      const paperKlineDetail = tape => {
+        if (tape?.source === 'RECOVERED_USD_M_CLOSED_WINDOW' && !tape.failure) return ' · Velas USD-M recuperadas na Binance';
+        const code = tape?.repair && /^USD_M_HTTP_\d+$/.test(tape.repair) ? tape.repair : tape?.failure;
+        if (/^USD_M_HTTP_\d+$/.test(code)) return ' · Binance USD-M: HTTP ' + code.slice('USD_M_HTTP_'.length);
+        const labels = {
+          USD_M_MARK_NOT_CURRENT:'sem preço atual confirmado',
+          USD_M_CONTIGUOUS_CLOSES_MISSING:'histórico fechado com lacuna',
+          USD_M_WARMUP_INCOMPLETE:'histórico inicial insuficiente',
+          USD_M_INVALID_PAYLOAD:'resposta inválida do provedor',
+          USD_M_FETCH_UNAVAILABLE:'provedor temporariamente indisponível',
+        };
+        return Object.hasOwn(labels,code) ? ' · Binance USD-M: ' + labels[code] : '';
+      };
       const matching=rows.filter(r=>r.symbol===symbol&&r.tf===tf&&r.side===side);
       const pair=matching.find(r=>root.EncryptosE123Decision?.samePaperTrigger?.(paperTrigger,r.structureAudit?.paperTrigger));
-      if(pair)return presentation(api.workerVerdict({...radar,scannedQueue:[pair]},symbol))+' · mesma vela/caixa/molde';
+      if(pair)return presentation(api.workerVerdict({...radar,scannedQueue:[pair]},symbol))+' · mesma vela/caixa/molde'+paperKlineDetail(pair.structureAudit?.paperKlines);
       const unpaired=matching[0]||rows.find(r=>r.symbol===symbol);
       return unpaired
         ? presentation(api.workerVerdict({...radar,scannedQueue:[unpaired]},symbol))+' · ' +
-          (root.EncryptosE123Decision?.describePaperTriggerPair?.(paperTrigger,unpaired.structureAudit?.paperTrigger) || 'sem par estrutural neste ciclo')
-        : presentation(api.workerVerdict(radar,symbol));
+          (root.EncryptosE123Decision?.describePaperTriggerPair?.(paperTrigger,unpaired.structureAudit?.paperTrigger) || 'sem par estrutural neste ciclo')+paperKlineDetail(unpaired.structureAudit?.paperKlines)
+        : presentation(api.workerVerdict(radar,symbol))+(Number(radar?.ts)>0 && Date.now()-Number(radar.ts)>=0 && Date.now()-Number(radar.ts)<=120000
+          ? paperKlineDetail(radar?.scanCoverage?.bySymbol?.[symbol]?.paperKlines) : '');
     },
     curateForensicSample: curateForensicSample,
     isValidCuratedSamplePayload: isValidCuratedSamplePayload,
