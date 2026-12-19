@@ -1,5 +1,5 @@
 /**
- * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.2.0)
+ * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.3.0)
  * Botão Mestre Único (Zero Build / Vanilla JS IIFE / Safari iOS / Stealth Carbono).
  * Reúne em 1 painel: Acertos (Aprender) · Erros (Corrigir) · Vetados vs. Entraria (Sincronia)
  * · Top Altas Perdidas do Dia (Raiz t0 + 12 Agentes) · Envio Direto p/ ML 16D · Cópia do Dossiê.
@@ -7,11 +7,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.2.0') {
+  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.3.0') {
     return;
   }
 
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const SB_CFG_KEY = 'eq_supabase_direct_cfg_v1';
   const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
@@ -60,6 +60,7 @@
   }
 
   function safeNum(v, dec = 2) {
+    if (v == null || v === '') return null;
     const n = Number(v);
     return Number.isFinite(n) ? Number(n.toFixed(dec)) : null;
   }
@@ -207,9 +208,13 @@
           const rows = arr.map((k) => {
             const close = Number(k[4]);
             const quoteVol = Number(k[7]) || (Number(k[5]) * close);
-            const buyQuote = Number(k[10]) || (quoteVol * (close >= Number(k[1]) ? 0.54 : 0.46));
+            const buy = k[10] == null || k[10] === '' ? null : Number(k[10]);
+            const buyQuote = Number.isFinite(buy) && buy >= 0 && buy <= quoteVol ? buy : (quoteVol * (close >= Number(k[1]) ? 0.54 : 0.46));
+            const marketSource = url.includes('fapi.') ? 'BINANCE_USDM' : 'BINANCE_SPOT';
             return {
               time: Math.floor(Number(k[0]) / 1000),
+              closeSec: (Number(k[6]) + 1) / 1000,
+              marketSource, marketSymbol:sym, marketTf:tf,
               open: Number(k[1]),
               high: Number(k[2]),
               low: Number(k[3]),
@@ -775,6 +780,83 @@
     return [];
   }
 
+  // Pin analytical windows to real exchange closes. The open tail cannot set
+  // the peak, trigger a retrospective entry, or participate in the sync check.
+  function closedAuditBars(rows, tf, asOfSec) {
+    const step = TF_SEC[tf];
+    return step && Array.isArray(rows) ? rows.filter(row => Number.isSafeInteger(row?.time) &&
+      row.closeSec === row.time + step && row.closeSec <= asOfSec) : [];
+  }
+
+  function paperAuditAt(candles, idx, symbol, tf, side='LONG') {
+    const trigger = candles?.[idx];
+    const api = root.EncryptosE123Decision;
+    if (!api?.buildPaperTriggerEvidence || ![60,300,900].includes(TF_SEC[tf])) return null;
+    if (!trigger || trigger.marketSource !== 'BINANCE_USDM' || trigger.marketSymbol !== symbol ||
+        trigger.marketTf !== tf || trigger.closeSec !== trigger.time + TF_SEC[tf]) {
+      return {status:'INSUFFICIENT_DATA',reason:'SEM_VELA_USDM_IDENTIFICADA'};
+    }
+    return api.buildPaperTriggerEvidence({candles:candles.slice(Math.max(0,idx-24),idx+1),
+      symbol, tf, side, asOfSec:trigger.closeSec, triggerOpenSec:trigger.time});
+  }
+
+  function compareCloudAudit(item, radarTs, nowMs, tf, local, audit12) {
+    const fail = reason => ({divergence:null, reason});
+    if (item.source !== 'Radar Ao Vivo' || !(nowMs-radarTs>=0 && nowMs-radarTs<=120000)) return fail('Sem parecer Cloud atual com identificação');
+    if (item.botTf !== tf || item.botSide !== 'LONG') return fail('Outro período ou lado');
+    if (item.botKlineFailure) return fail('Cloud sem prova USD-M: ' + item.botKlineFailure);
+    const remote = item.cloudTrigger;
+    if (!remote?.triggerCloseSec || remote.triggerCloseSec !== local?.triggerCloseSec) return fail('Sem a mesma vela fechada nos dois motores');
+    if (!root.EncryptosE123Decision?.samePaperTrigger?.(local, remote)) return fail('Sem prova da mesma caixa e molde');
+    if (!['APPROVED','VETOED'].includes(item.botStatus) || !audit12) return fail('Sem veredito comparável neste ciclo');
+    const difference = (audit12.verdict === 'ENTRARIA' && item.botStatus === 'VETOED') ||
+      (audit12.verdict === 'VETADO' && item.botStatus === 'APPROVED');
+    return {divergence:difference, reason:difference ? 'Mesma estrutura; vereditos diferentes (filtros separados)' : 'Mesma vela, caixa e molde'};
+  }
+
+  function paperRallyReplay(candles, hit, symbol, tf, macro15m) {
+    const seal=(proof, idx, setup) => {
+      const bar=candles[idx], peakIndex=hit.idx+hit.fut.barsToPeak;
+      const remaining=candles.slice(idx+1,peakIndex+1);
+      if (!remaining.length) return null;
+      return {setup, candleOpenSec:bar.time, candleCloseSec:bar.closeSec, price:bar.close,
+        barsAfterRoot:idx-hit.idx,
+        remainingMfePct:safeNum(Math.max(0,(Math.max(...remaining.map(x=>x.high))/bar.close-1)*100)),
+        adverseThroughPeakPct:safeNum(Math.max(0,(1-Math.min(...remaining.map(x=>x.low))/bar.close)*100)),
+        referenceLevel:proof.entryAnchor ?? proof.defendedLevel ?? proof.breakoutLevel ?? null};
+    };
+    const atRoot=paperAuditAt(candles,hit.idx,symbol,tf);
+    const result={source:'BINANCE_USDM', scope:'REPLAY_ESTRUTURAL_SEM_EXECUCAO', rootStatus:atRoot?.status ?? 'UNSUPPORTED',
+      rootReason:atRoot?.reason ?? null, firstOperationalStructure:null, firstShadowE2:null, firstShadowE3:null};
+    if (!atRoot || atRoot.reason === 'SEM_VELA_USDM_IDENTIFICADA') return result;
+    const shadow=root.EncryptosPaperEntryShadow?.evaluateEntryShadow;
+    const snap=(rows, frame, asOfSec) => {
+      if (!Array.isArray(rows) || !rows.length) return null;
+      const end=Math.floor(asOfSec/TF_SEC[frame])*TF_SEC[frame];
+      const bars=rows.filter(r=>r.closeSec<=end).slice(-36);
+      if (bars.some(r=>r.marketSource!=='BINANCE_USDM'||r.marketSymbol!==symbol||r.marketTf!==frame)) return null;
+      return {symbol,tf:frame,source:'BINANCE_USDM',observedAtSec:asOfSec,completeThroughSec:end,candles:bars};
+    };
+    for (let offset=0;offset<hit.fut.barsToPeak;offset++) {
+      const idx=hit.idx+offset;
+      const proof=offset===0?atRoot:paperAuditAt(candles,idx,symbol,tf);
+      if (!result.firstOperationalStructure&&proof?.status==='PASS') result.firstOperationalStructure=seal(proof,idx,proof.setup);
+      if (!shadow||!['5m','15m'].includes(tf)) continue;
+      const asOfSec=candles[idx].closeSec;
+      const entryCandles=snap(candles,tf,asOfSec);
+      if (!entryCandles) continue;
+      for (const setup of ['E2','E3']) {
+        const key='firstShadow'+setup;
+        if (result[key]) continue;
+        const macro=setup==='E3'?snap(tf==='15m'?candles:macro15m,'15m',asOfSec):null;
+        if (setup==='E3'&&!macro) continue;
+        const observed=shadow({symbol,side:'LONG',strategy:setup,entryTf:tf,asOfSec,entryCandles,macro15m:macro});
+        if (observed?.structure?.state==='PROVEN') result[key]=seal(observed.structure.proof,idx,setup);
+      }
+    }
+    return result;
+  }
+
   // A trigger at the close of the peak candle cannot capture its high.
   function firstTriggerBeforePeak(hit, evaluate, requireApproval = false) {
     for (let offset = 0; offset < hit.fut.barsToPeak; offset++) {
@@ -852,6 +934,8 @@
     try {
       const cfg = getCloudCfg();
       const tf = STATE.tf || '15m';
+      const auditAsOfMs = Date.now();
+      const auditAsOfSec = Math.floor(auditAsOfMs/1000);
 
       const [
         tgState,
@@ -1023,7 +1107,10 @@
         syncCandidates.push({
           symbol: sym,
           source: 'Radar Ao Vivo',
-          botStatus: String(q.status || (q.vetoReason ? 'VETOED' : 'AUDITED')).toUpperCase(),
+          botStatus: String(q.verdict || q.status || (q.vetoReason ? 'VETOED' : 'AUDITED')).toUpperCase(),
+          botSide: q.side || null,
+          cloudTrigger: q.structureAudit?.paperTrigger || null,
+          botKlineFailure: q.structureAudit?.paperKlines?.failure || null,
           botVeto: q.vetoReason || q.veto || q.reason || null,
           botScore: safeNum(q.score ?? q.finalScore, 1),
           botMl: safeNum(q.mlProb ?? q.ml, 1),
@@ -1062,26 +1149,22 @@
 
       const vetoedSync = [];
       for (const item of syncCandidates.slice(0, 8)) {
-        const kl = await fetchKlines(item.symbol, tf, 180);
-        const closedIdx = kl ? kl.length - 2 : -1;
+        const kl = closedAuditBars(await fetchKlines(item.symbol, tf, 180),tf,auditAsOfSec);
+        const closedIdx = kl.length - 1;
         const audit12 = closedIdx >= 22
           ? evaluateCandle12Agents(kl, closedIdx, btcCandles, {
             side: 'LONG', isNearLive: true, easSnap: easMap[item.symbol], mlBrain, botCfg
           })
           : null;
         const chartEng = checkChartEngineSync(item.symbol, tf, kl, btcCandles, easMap[item.symbol]);
-        const comparable = item.source === 'Radar Ao Vivo' && item.botTf === tf && audit12 && chartEng;
-        const divergence = !comparable ? null : Boolean(
-          (audit12?.verdict === 'ENTRARIA' && item.botVeto) ||
-          (chartEng?.directTrigger && item.botVeto) ||
-          (!item.botVeto && item.botStatus === 'SIGNAL' && audit12?.verdict === 'VETADO')
-        );
+        const comparison = compareCloudAudit(item,Number(radarNode?.ts),auditAsOfMs,tf,
+          paperAuditAt(kl,closedIdx,item.symbol,tf),audit12);
         vetoedSync.push({
           ...item,
           inTop35: nativeTopSet.has(item.symbol),
           audit12,
           chartEng,
-          divergence
+          divergence:comparison.divergence, comparisonReason:comparison.reason
         });
       }
 
@@ -1095,8 +1178,8 @@
       for (let i = 0; i < missedCandidates.length; i++) {
         const g = missedCandidates[i];
         setProgress(76 + Math.round(((i + 1) / Math.max(1, missedCandidates.length)) * 20), `Analisando raiz de ${g.symbol} (+${g.chg24h.toFixed(1)}% 24h)...`);
-        const kl = await fetchKlines(g.symbol, tf, 180);
-        if (!kl) continue;
+        const kl = closedAuditBars(await fetchKlines(g.symbol, tf, 180),tf,auditAsOfSec);
+        if (kl.length < 50) continue;
         const rootHit = findBestMissedRoot(kl, btcCandles, easMap[g.symbol], mlBrain, botCfg);
         if (!rootHit) continue;
 
@@ -1120,6 +1203,9 @@
           ? firstTrigger.vetoes.join(' · ')
           : firstTrigger?.missingConfirmations ? firstTrigger.ok12 + '/12 agentes favoráveis (mínimo 7)' : null;
         const liquidityStudy = studyLiquidity(kl,rootHit.idx,tf,'LONG',botCfg);
+        const macro15m = tf==='5m' && kl[0]?.marketSource==='BINANCE_USDM'
+          ? closedAuditBars(await fetchKlines(g.symbol,'15m',180),'15m',auditAsOfSec) : null;
+        const paperReplay = paperRallyReplay(kl,rootHit,g.symbol,tf,macro15m);
 
         const missedId = `MISSED_${g.symbol}_${tf}_${rootHit.audit.metrics.timeSec}`;
         const rec = {
@@ -1135,7 +1221,7 @@
           maePct: rootHit.fut.maePct,
           netPct: rootHit.fut.netPct,
           barsToPeak: rootHit.fut.barsToPeak,
-          top35Now, firstTrigger, firstReason, firstEligible, liquidityStudy,
+          top35Now, firstTrigger, firstReason, firstEligible, liquidityStudy, paperReplay,
           whyNotReasons: Array.from(new Set(whyNotReasons)),
           audit12: rootHit.audit,
           vec16: rootHit.audit.vec16,
@@ -1143,9 +1229,7 @@
           suggestedStatus: 'GOLD'
         };
         missedRallies.push(rec);
-        if (!rec.alreadyCurated && rec.mfePct >= 12 && rec.maePct <= 2.8 && isValidVec16(rec.vec16)) {
-          STATE.selectedIds.add(rec.id);
-        }
+        // Retrospective root is a research reference, not an automatic ML win.
       }
 
       // One count per filter and reconstructed root. Keep live decisions separate.
@@ -1365,12 +1449,14 @@
       vetoedSync: d.vetoedSync.map((v) => ({
         s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,
         botSt: v.botStatus, botVeto: v.botVeto, botSc: v.botScore, botMl: v.botMl,
+        comparisonReason:v.comparisonReason, botKlineFailure:v.botKlineFailure ?? null,
         chartEng: v.chartEng, audit12: shrinkAudit(v.audit12)
       })),
       missedRalliesOfDay: d.missedRallies.map((m) => ({
         s: m.symbol, chg24h: m.chg24h, volM: m.quoteVolM, top35: null, top35AtAudit: m.top35Now,
         cloudDecisionAtRoot: null, firstTriggerBeforePeak: m.firstTrigger,
         firstTriggerReason: m.firstReason, firstEligibleBeforePeak: m.firstEligible, liquidityStudy:m.liquidityStudy,
+        paperReplay:m.paperReplay ?? null,
         rootTimeIso: new Date(m.timeSec * 1000).toISOString(),
         rootPx: m.entryPrice, mfe: m.mfePct, mae: m.maePct, barsToPk: m.barsToPeak,
         whyNot: m.whyNotReasons,
@@ -1535,9 +1621,17 @@
             <div style="font-size:9.5px;color:#8a8a95;margin-top:2px;">Gatilho: ${escapeHtml(a12?.triggerType || '--')} · Base: ${a12?.metrics?.distBaseAtr ?? '--'} ATR</div>
           </div>
         </div>
+        ${v.comparisonReason ? `<p style="font-size:10px;color:#a1a1aa;">${escapeHtml(v.comparisonReason)}</p>` : ''}
         ${renderAgentPills(a12)}
       </div>
     `;
+  }
+
+  function paperStudyLabel(label, r) {
+    if (!r) return label + ': não encontrada antes do pico';
+    return label + ': ' + r.setup + ' às ' +
+      new Date(r.candleCloseSec*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) +
+      ' · $' + fmtPrice(r.price) + ' · espaço observado até o pico +' + r.remainingMfePct + '%';
   }
 
   function renderMissedCard(m) {
@@ -1565,10 +1659,18 @@
             ? escapeHtml(m.firstTrigger.trigger + ' (+' + m.firstTrigger.barsAfterRoot + ' velas) · ' + m.firstTrigger.verdict)
             : 'Não identificado'}<br>
           ${m.firstReason ? escapeHtml(m.firstReason) + '<br>' : ''}
-          Primeira aprovação local antes do pico · ${m.firstEligible
+          Primeiro parecer favorável dos 12 agentes (não é entrada Paper) · ${m.firstEligible
             ? escapeHtml(m.firstEligible.trigger + ' (+' + m.firstEligible.barsAfterRoot + ' velas) · $' + fmtPrice(m.firstEligible.price))
             : 'Nenhuma'}<br>
           ${m.liquidityStudy ? 'Estudo 15m · ' + escapeHtml(m.liquidityStudy.path.map(r=>r.label).join(' → ')) + '<br>' : ''}
+          ${m.paperReplay && ['SEM_VELA_USDM_IDENTIFICADA','SEM_JANELA_DE_ENTRADA','VELAS_PERP_FECHADAS_INCOMPLETAS'].includes(m.paperReplay.rootReason)
+            ? 'Raiz sem janela de velas USD-M comprovada.<br>' : ''}
+          ${m.paperReplay?.rootStatus === 'UNSUPPORTED' ? 'Replay estrutural Paper indisponível neste período.<br>' : ''}
+          ${m.paperReplay && m.paperReplay.rootStatus !== 'UNSUPPORTED' && m.paperReplay.rootReason !== 'SEM_VELA_USDM_IDENTIFICADA'
+            ? escapeHtml(paperStudyLabel('Estrutura da regra atual',m.paperReplay.firstOperationalStructure)) + '<br>' +
+            escapeHtml(paperStudyLabel('E2 em simulação paralela',m.paperReplay.firstShadowE2)) + '<br>' +
+            escapeHtml(paperStudyLabel('E3 em simulação paralela',m.paperReplay.firstShadowE3)) + '<br>' +
+            'Estrutura observada não confirma entrada ou execução.<br>' : ''}
           Decisão Cloud e Top 35 na raiz sem confirmação histórica.
         </div>
         ${renderAgentPills(m.audit12)}
