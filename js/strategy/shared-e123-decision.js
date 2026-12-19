@@ -326,6 +326,20 @@
     const classified = bucket === 'E1_WAVE_START' ? STRATEGY_KEYS.E1
       : bucket === 'E2_PULLBACK' ? STRATEGY_KEYS.E2
       : bucket === 'E3_NEW_OPPORTUNITY' ? STRATEGY_KEYS.E3 : '';
+    if (input.requirePaperTrigger === true) {
+      const proof=input.paperTrigger;
+      for(const candidate of candidates){
+        if(candidate.key!==classified||proof?.status!=='PASS'||proof.setup!==candidate.bucket) {
+          candidate.triggered=false;
+          continue;
+        }
+        // The structural receipt replaces only the legacy trigger evidence.
+        // Context and every downstream execution/risk gate still apply.
+        candidate.triggered=!shielded&&triadPowerConfirmed&&
+          (candidate.bucket==='E1'?(bucket==='E1_WAVE_START'||hasSolidCause)&&closedTaker>=1.04:
+            candidate.bucket==='E3'?accum.hasHtfAccum===true:true);
+      }
+    }
     const preferred = String(input.preferredEngineKey || '');
     candidates.sort((a, b) => {
       if (a.triggered !== b.triggered) return a.triggered ? -1 : 1;
@@ -334,7 +348,7 @@
       if (b.key === preferred && a.score - b.score <= 6) return 1;
       return b.score - a.score;
     });
-    const winner = candidates[0];
+    const winner = input.requirePaperTrigger===true ? candidates.find(row=>row.key===classified)||candidates[0] : candidates[0];
     return {
       triadPowerConfirmed, candidates, winner,
       scores: { E1: scoreE1, E2: scoreE2, E3: scoreE3 },
@@ -355,6 +369,148 @@
         short: Boolean((now.brokenLta || now.lta?.broken) && !(old.brokenLta || old.lta?.broken) && old.lta)
       };
     } catch (_) { return { long: false, short: false }; }
+  }
+
+  const PAPER_STEPS = Object.freeze({'1m':60,'5m':300,'15m':900});
+  const PAPER_BUCKETS = Object.freeze({E1_WAVE_START:'E1',E2_PULLBACK:'E2',E3_NEW_OPPORTUNITY:'E3'});
+  const PAPER_MARKET = 'BINANCE_USDM';
+
+  function priceKey(value) { return Number(value).toPrecision(12); }
+  function entryIdentity(p) {
+    return [p.source,p.symbol,p.side,p.tf,p.setup,p.anchorStartSec,p.anchorEndSec,
+      priceKey(p.boxLow),priceKey(p.boxHigh),p.legStartSec||0,p.legEndSec||0].join(':');
+  }
+
+  // The same fixed history, direction and candle clock produce the same
+  // geometry independently of the browser's fetch limit or the Cloud's ATR warmup.
+  function buildPaperTriggerEvidence({candles, symbol, tf, side, asOfSec, triggerOpenSec} = {}) {
+    const step=PAPER_STEPS[tf], sym=String(symbol||'').toUpperCase();
+    const meta={version:1,symbol:sym,tf:tf||null,side:side||null,source:PAPER_MARKET};
+    const wait=(status,reason)=>({...meta,status,reason,provenSetup:null});
+    if(!step || !/^[A-Z0-9]{2,24}USDT$/.test(sym) || !['LONG','SHORT'].includes(side) ||
+       !Number.isFinite(asOfSec) || !Array.isArray(candles)) return wait('INSUFFICIENT_DATA','SEM_JANELA_DE_ENTRADA');
+    const end=Math.floor(asOfSec/step)*step;
+    if(!Number.isSafeInteger(triggerOpenSec)||triggerOpenSec!==end-step) {
+      return wait('INSUFFICIENT_DATA','VELA_DO_GATILHO_FORA_DO_CICLO');
+    }
+    const rows=candles.filter(r=>Number.isSafeInteger(r?.time)&&r.time+step<=asOfSec).slice(-25);
+    const valid=(b,i)=>b.time===end-(25-i)*step && b.marketSource===PAPER_MARKET &&
+       b.marketSymbol===sym && b.marketTf===tf && [b.open,b.close,b.low,b.high].every(Number.isFinite) &&
+       b.low>0 && b.low<=Math.min(b.open,b.close) && b.high>=Math.max(b.open,b.close);
+    if(rows.length!==25||!rows.every(valid))return wait('INSUFFICIENT_DATA','VELAS_PERP_FECHADAS_INCOMPLETAS');
+
+    const sign=side==='LONG'?1:-1;
+    const axis=rows.map(b=>({time:b.time,o:sign*b.open,c:sign*b.close,
+      lo:sign*(sign>0?b.low:b.high),hi:sign*(sign>0?b.high:b.low)}));
+    const hi=a=>Math.max(...a.map(b=>b.hi)), lo=a=>Math.min(...a.map(b=>b.lo));
+    const atr=axis.slice(10,24).reduce((sum,b,i)=>{
+      const prev=axis[9+i].c;
+      return sum+Math.max(b.hi,prev)-Math.min(b.lo,prev);
+    },0)/14;
+    if(!Number.isFinite(atr)||atr<=0)return wait('INSUFFICIENT_DATA','ATR_FECHADO_INDISPONIVEL');
+    const trigger=axis[24], box=axis.slice(12,24), before=axis.slice(0,12);
+    const boxHigh=hi(box),boxLow=lo(box),span=boxHigh-boxLow;
+    const fullSpan=hi(axis.slice(0,24))-lo(axis.slice(0,24));
+    const ratio=fullSpan>0?span/fullSpan:1;
+    const rangeLevel=ratio<=0.28?5:ratio<=0.38?4:ratio<=0.50?3:2;
+    const directional=trigger.c>trigger.o;
+    const breaks=directional&&trigger.c>boxHigh;
+    const tolerance=0.15*atr;
+    const extensionsOk=(level)=>trigger.c-level<=atr;
+    const impulseCandidates=[];
+    for(let i=0;i+3<before.length;i++){
+      const legs=before.slice(i,i+4);
+      if(legs[3].c-legs[0].c>=4.5*atr &&
+         legs.slice(1).every((b,j)=>b.c>=legs[j].c) &&
+         before.slice(i+4).every(b=>b.c>=legs[3].c-0.5*atr)) impulseCandidates.push(legs);
+    }
+    const impulse=impulseCandidates.findLast(legs=>boxLow>=legs[3].c-0.5*atr)||null;
+    const retainedImpulse=impulseCandidates.length>0;
+    const boxCompressed=span>0&&rangeLevel>=3;
+
+    const oldBox=axis.slice(9,21), reload=hi(oldBox), between=axis.slice(21,24);
+    const breakoutIdx=between.findIndex((b,i)=>b.c>reload && (i===0||between[i-1].c<=reload));
+    const protectedAfterBreak=breakoutIdx>=0&&between.slice(breakoutIdx+1).every(b=>b.c>reload&&b.lo>=reload-tolerance);
+    const touched=trigger.lo>=reload-tolerance&&trigger.lo<=reload+tolerance&&trigger.lo<between.at(-1).c;
+    const E2=protectedAfterBreak&&touched&&directional&&trigger.c>reload&&extensionsOk(reload);
+    const E3=breaks&&boxCompressed&&Boolean(impulse)&&extensionsOk(boxHigh);
+    const E1=breaks&&span>0&&span<=3.1*atr&&(boxCompressed||span<=2*atr)&&!retainedImpulse&&extensionsOk(boxHigh);
+    const setup=E3?'E3':E2?'E2':E1?'E1':null;
+    if(!setup) {
+      const result=wait('WAIT','E1_SEM_SAIDA_FECHADA_E2_SEM_RETESTE_E3_SEM_NOVA_CAIXA');
+      return {...result,triggerOpenSec:trigger.time,triggerCloseSec:end,rangeLevel};
+    }
+
+    const anchor=setup==='E2'?oldBox:box;
+    const edge=setup==='E2'?reload:boxHigh;
+    const contract={...meta,status:'PASS',setup,provenSetup:setup,
+      anchorStartSec:anchor[0].time,anchorEndSec:anchor.at(-1).time+step,
+      legStartSec:setup==='E3'?impulse[0].time:null,legEndSec:setup==='E3'?impulse[3].time+step:null,
+      breakoutCloseSec:setup==='E2'?between[breakoutIdx].time+step:end,
+      triggerOpenSec:trigger.time,triggerCloseSec:end,entryAnchor:sign*edge,
+      invalidation:sign*Math.min(trigger.lo,edge),referenceAtr:atr,
+      triggerKind:setup==='E2'?'DEFENDED_RETEST':setup==='E3'?'SECOND_BOX_BREAK':'ROOT_BOX_BREAK',
+      boxLow:sign>0?lo(anchor):-hi(anchor),boxHigh:sign>0?hi(anchor):-lo(anchor),
+      rangeLevel:setup==='E2'?null:rangeLevel};
+    contract.boxId=entryIdentity(contract);
+    contract.eventId=[contract.boxId,end,priceKey(contract.entryAnchor),priceKey(contract.invalidation)].join(':');
+    return contract;
+  }
+
+  function resolvePaperTriggerBucket({bucket,bucketState,evidence,accum,hasNullExp}={}) {
+    // The local/Cloud shortlist is eligibility, not the mold. A confirmed
+    // candle may refine an already TRIGGERED candidate exactly once.
+    if (!PAPER_BUCKETS[bucket] || bucketState!=='TRIGGERED' || evidence?.status!=='PASS') return bucket;
+    if(evidence.setup==='E3' && accum?.hasHtfAccum===true) return 'E3_NEW_OPPORTUNITY';
+    if(evidence.setup==='E2') return 'E2_PULLBACK';
+    if(evidence.setup==='E1' && (Number(accum?.maxRng)>=3 || hasNullExp===true)) return 'E1_WAVE_START';
+    return bucket;
+  }
+
+  function lockPaperTrigger(evidence, bucket) {
+    const expected=PAPER_BUCKETS[bucket]||null;
+    if(!expected)return {...evidence,status:'WAIT',reason:'SEM_MOLDE_NA_GAVETA',setup:null};
+    if(evidence?.status!=='PASS')return {...evidence,setup:expected};
+    if(evidence.setup!==expected) return {...evidence,status:'WAIT',reason:'MOLDE_DIVERGE_DA_CAIXA',setup:expected};
+    return {...evidence,reason:null};
+  }
+
+  function validatePaperTrigger(proof,{symbol,side,tf,setup,entry,stop,asOfSec}={}) {
+    const reject=reason=>({ok:false,reason});
+    const step=PAPER_STEPS[tf], sign=side==='LONG'?1:side==='SHORT'?-1:0;
+    if(!step||!sign||!proof||proof.status!=='PASS'||proof.version!==1)return reject('GATILHO_ESTRUTURAL_NAO_CONFIRMADO');
+    if(proof.source!==PAPER_MARKET||symbol!==proof.symbol||side!==proof.side||tf!==proof.tf||
+       setup!==proof.setup||setup!==proof.provenSetup||!['E1','E2','E3'].includes(setup)||
+       ![proof.anchorStartSec,proof.anchorEndSec,proof.triggerOpenSec,proof.triggerCloseSec].every(Number.isSafeInteger)||
+       ![proof.boxLow,proof.boxHigh,proof.entryAnchor,proof.invalidation,proof.referenceAtr].every(x=>Number.isFinite(x)&&x>0)||
+       proof.boxHigh<=proof.boxLow||proof.anchorEndSec-proof.anchorStartSec!==12*step||proof.anchorEndSec>proof.triggerOpenSec||
+       proof.entryAnchor!==(sign>0?proof.boxHigh:proof.boxLow)||sign*(proof.entryAnchor-proof.invalidation)<0||
+       (setup==='E1'&&(proof.triggerKind!=='ROOT_BOX_BREAK'||proof.breakoutCloseSec!==proof.triggerCloseSec))||
+       (setup==='E2'&&(proof.triggerKind!=='DEFENDED_RETEST'||!Number.isSafeInteger(proof.breakoutCloseSec)||
+         proof.breakoutCloseSec<=proof.anchorEndSec||proof.breakoutCloseSec>proof.triggerOpenSec))||
+       (setup==='E3'&&(proof.triggerKind!=='SECOND_BOX_BREAK'||!Number.isSafeInteger(proof.legStartSec)||
+         !Number.isSafeInteger(proof.legEndSec)||proof.legEndSec-proof.legStartSec!==4*step||
+         proof.legEndSec>proof.anchorStartSec||![3,4,5].includes(proof.rangeLevel)||proof.breakoutCloseSec!==proof.triggerCloseSec))||
+       proof.triggerCloseSec!==proof.triggerOpenSec+step||proof.boxId!==entryIdentity(proof)||
+       proof.eventId!==[proof.boxId,proof.triggerCloseSec,priceKey(proof.entryAnchor),priceKey(proof.invalidation)].join(':')) {
+      return reject('IDENTIDADE_DA_CAIXA_DIVERGENTE');
+    }
+    if(!Number.isFinite(asOfSec)||proof.triggerCloseSec!==Math.floor(asOfSec/step)*step) return reject('GATILHO_ESTRUTURAL_EXPIRADO');
+    if(!Number.isFinite(entry)||entry<=0||sign*(entry-proof.entryAnchor)<=0||
+       sign*(entry-proof.entryAnchor)>proof.referenceAtr) return reject('PRECO_FORA_DA_CAIXA_EXECUTAVEL');
+    if(stop!==undefined&&(!Number.isFinite(stop)||stop<=0||sign*(stop-proof.invalidation)>0)) return reject('STOP_DENTRO_DA_INVALIDACAO_DA_CAIXA');
+    return {ok:true,key:['PAPER_SETUP',symbol,side,tf,proof.triggerCloseSec].join(':')};
+  }
+
+  function paperTriggerForRisk(proof) {
+    if(proof?.status!=='PASS')return null;
+    return {status:'OBSERVED',side:proof.side,tf:proof.tf,triggerCloseSec:proof.triggerCloseSec,
+      [proof.setup]:true,[proof.setup+'Invalidation']:proof.invalidation};
+  }
+
+  function samePaperTrigger(left,right) {
+    return left?.status==='PASS'&&right?.status==='PASS'&&typeof left.eventId==='string'&&
+      left.eventId===right.eventId&&left.symbol===right.symbol&&left.tf===right.tf&&left.side===right.side&&left.setup===right.setup;
   }
 
   // Counterfactual only. Never reads open candles or supplies an execution gate.
@@ -490,11 +646,11 @@
     if (/stop_estrutural_esticado|esticada|distância ema29/.test(text)) {
       return pullingBack ? 'PULLBACK_FORMING' : 'WAIT_PULLBACK';
     }
-    if (/wait_reload|gatilho_compartilhado_e2/.test(text)) return 'PULLBACK_FORMING';
+    if (/wait_reload|gatilho_compartilhado_e2|sem_reteste/.test(text)) return 'PULLBACK_FORMING';
     if (/wait_data/.test(text)) return 'WAIT_DATA';
     if (/taker|fluxo/.test(text)) return 'WAIT_FLOW';
     return null;
   }
 
-  return { directionalChartSignals, confirmedReload, freshClosedBreak, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
+  return { directionalChartSignals, confirmedReload, freshClosedBreak, buildPaperTriggerEvidence, resolvePaperTriggerBucket, lockPaperTrigger, validatePaperTrigger, paperTriggerForRisk, samePaperTrigger, observePaperStructure, observePaperCorridor, canUseStructureInsteadOfEma, isConfirmedRoot, measuredTaker, evaluateTakerContext, monitoringState, STRATEGY_KEYS, getEffectiveOiTrend, extractHftMetrics, extractMtfAccumulation, normalizeCoinContext, classifyBucket, evaluateEngines, assignSubBot };
 });

@@ -351,3 +351,30 @@ test('shadow separates unavailable closed bars and source provenance from a real
   assert.equal(compareSetupPhase({...base,strategy:'E1',evidence:{...full,takerSource:'UNAVAILABLE'}}).result,'INSUFFICIENT_DATA');
   assert.equal(compareSetupPhase({...base,strategy:'E1',evidence:{...full,tradesSource:'UNAVAILABLE',phases:{F4:true}}}).result,'PASS');
 });
+
+test('operating Cloud route will not promote open continuation, a forced bucket or old LTB without closed structure',()=>{
+ const base=baseInput({requirePaperTrigger:true, forcedBucket:'E3',isFreshLtb:true,liveContinuation:true,paperClockSec:1800025,
+   paperEvidence:{version:1,status:'INSUFFICIENT_DATA',reason:'VELAS_PERP_FECHADAS_INCOMPLETAS'}});
+ const route=classifyAndRouteStrategy(base);
+ assert.equal(route.approved,false);
+ assert.equal(route.routeVeto,'VELAS_PERP_FECHADAS_INCOMPLETAS');
+ assert.equal(route.isRootEntry,false);
+});
+for(const side of ['LONG','SHORT']) for(const setup of ['E1','E2','E3']) test('Cloud persists the same closed '+setup+' contract for '+side,()=>{
+ const P=require('../js/strategy/shared-e123-decision');
+ const {candles}=require('./fixtures/paper-trigger-fixture.cjs');
+ const rows=candles({setup,side}), symbol='TESTUSDT',tf='5m',paperClockSec=1800025,trigger=rows.at(-1);
+ const evidence=P.buildPaperTriggerEvidence({candles:rows,symbol,side,tf,asOfSec:paperClockSec,triggerOpenSec:trigger.time});
+ const sign=side==='LONG'?1:-1;
+ const base=baseInput({side,curPrice:trigger.close,requirePaperTrigger:true,paperClockSec,paperEvidence:evidence,
+  accum:{maxRng:4,macroRange:4,hasHtfAccum:true,r5:4,r15:4,r1h:4,r4h:0,r1d:0},
+  oiEff:sign*6,oiTr4h:sign*30,expBtc:sign*4,expBtc1h:sign*2,expBtc15:sign*3,exp5:sign*3,exp1:sign*1,
+  lsr5:side==='LONG'?1.05:2.2,lsrTr5:sign*(-0.6),forcedBucket:setup==='E3'?'E1':'E3'});
+ base.barInfo={...base.barInfo,closedBar:trigger,closedBarBull:side==='LONG',closedBarBear:side==='SHORT'};
+ const route=classifyAndRouteStrategy(base);
+ assert.equal(route.approved,true,route.routeVeto);
+ assert.equal(route.strategyKey,setup);
+ assert.equal(P.samePaperTrigger(route.paperTrigger,evidence),true);
+ assert.equal(route.reloadConfirmed,setup==='E2');
+ assert.equal(route.isRootEntry,setup==='E1');
+});

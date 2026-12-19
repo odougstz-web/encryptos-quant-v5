@@ -664,6 +664,13 @@
           if (existing.idempotencyKey !== idempotencyKey) {
             return { write: false, value: { ok: false, reason: 'Colisão de chave de idempotência; reserva recusada.' } };
           }
+          if (idempotencyKey.startsWith('PAPER_SETUP:') &&
+              (existing.owner!==owner || existing.source!==source)) {
+            return {write:false,value:{ok:false,reason:'Esta vela já tem uma reserva Paper de outro executor.'}};
+          }
+          if (idempotencyKey.startsWith('PAPER_SETUP:') && String(existing.status).toUpperCase()==='RESERVED') {
+            return {write:false,value:{ok:false,reason:'Esta vela já tem uma reserva Paper em confirmação.'}};
+          }
           if (['RESERVED', 'OPEN', 'CLOSING', 'CLOSED'].includes(String(existing.status).toUpperCase())) {
             return { write: false, value: { ok: true, idempotent: true, status: existing.status, reservation: clone(existing), position: clone(state.positions[existing.positionId] || null) } };
           }

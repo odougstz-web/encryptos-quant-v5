@@ -25,7 +25,7 @@ const PaperExecution = require('../js/strategy/paper-execution.js');
 const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const SuperPanel = require('../js/ui/super-ensemble-panel.js');
-const VERSION = '5.4.7';
+const VERSION = '5.4.8';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -1102,7 +1102,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360) {
     const tbCoin = (parseFloat(k[9]) || 0) / mult, tbQuote = parseFloat(k[10]) || (tbCoin * c);
     return {
       time: Math.floor(Number(k[0]) / 1000), open: o, high: h, low: l, close: c,
-      marketSource: perp ? 'BINANCE_USDM' : 'BINANCE_SPOT',
+      marketSource: perp ? 'BINANCE_USDM' : 'BINANCE_SPOT', marketSymbol:cleanSym, marketTf:tf,
       observedBuyQuote: perp ? LiquidityWatch.observedPerpBar(k, receivedAt)?.observedBuyQuote ?? null : null,
       observedTrades: perp ? CACHED_SANDBOX?.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k, receivedAt) ?? null : null,
       volume: qv > 0 ? qv : vCoin * c, rawVolCoin: vCoin, quoteVolume: qv, trades,
@@ -1410,7 +1410,7 @@ function classifyAndRouteStrategy(input) {
   });
   let bucket = bucketDecision.bucket;
   let bucketState = bucketDecision.bucketState;
-  if (forcedBucket) {
+  if (forcedBucket && input.requirePaperTrigger!==true) {
     const forced = String(forcedBucket).toUpperCase();
     const forcedMap = { E1: 'E1_WAVE_START', E2: 'E2_PULLBACK', E3: 'E3_NEW_OPPORTUNITY' };
     if (forcedMap[forced]) {
@@ -1419,6 +1419,19 @@ function classifyAndRouteStrategy(input) {
     }
   }
 
+  const requirePaperTrigger=input.requirePaperTrigger===true;
+  const scoutedBucket=bucket;
+  if(requirePaperTrigger)bucket=SharedE123Decision.resolvePaperTriggerBucket({
+    bucket,bucketState,evidence:input.paperEvidence,accum,hasNullExp:Boolean(hasNullExp)
+  });
+  let paperTrigger=requirePaperTrigger?SharedE123Decision.lockPaperTrigger(input.paperEvidence,bucket):null;
+  if(paperTrigger?.status==='PASS'){
+    const fit=SharedE123Decision.validatePaperTrigger(paperTrigger,{
+      symbol:input.paperEvidence.symbol,side:normalizedSide,tf:input.paperEvidence.tf,setup:paperTrigger.setup,
+      entry:curPrice,asOfSec:input.paperClockSec
+    });
+    if(!fit.ok)paperTrigger={...paperTrigger,status:'WAIT',reason:fit.reason};
+  }
   const nearDynamicEmas = isLong
     ? Number(barInfo.distEma29Pct) >= -2.0 && Number(barInfo.distEma29Pct) <= 3.6
     : Number(barInfo.distEma29Pct) <= 2.0 && Number(barInfo.distEma29Pct) >= -3.6;
@@ -1430,7 +1443,7 @@ function classifyAndRouteStrategy(input) {
       ? (curPrice >= barInfo.boxHigh12 * 0.999 || barInfo.closedBar.close > barInfo.closedBar.open)
       : (curPrice <= barInfo.boxLow12 * 1.001 || barInfo.closedBar.close < barInfo.closedBar.open)) && distBaseAtr <= 2.45)
   );
-  const reloadSignal = SharedE123Decision.confirmedReload({
+  const reloadSignal = requirePaperTrigger ? (paperTrigger?.status==='PASS'&&paperTrigger.setup==='E2') : SharedE123Decision.confirmedReload({
     side: normalizedSide, bar: barInfo.closedBar, ema21: barInfo.ema21, price: curPrice,
     nearDynamicEmas, structuralReload: closedSignals.reload
   });
@@ -1455,7 +1468,7 @@ function classifyAndRouteStrategy(input) {
     ? SharedE123Decision.STRATEGY_KEYS.E3
     : bucket === 'E2_PULLBACK' ? SharedE123Decision.STRATEGY_KEYS.E2 : SharedE123Decision.STRATEGY_KEYS.E1);
   const engineDecision = SharedE123Decision.evaluateEngines({
-    side: normalizedSide, bucket, bucketState, oiEff, derivedEb: expBtc, hftJump,
+    side: normalizedSide, bucket, bucketState, oiEff, derivedEb: expBtc, hftJump, requirePaperTrigger, paperTrigger,
     maxTl: hft.maxTl, trMin1: hft.trMin1, hasSolidCause: bucketDecision.hasSolidCause,
     releaseNow, closedTaker: directionalTaker,
     liveContinuation: Boolean(liveContinuation), reloadSignal, springOr2ndWave, hadFirstShot: bucketDecision.hadFirstShot,
@@ -1471,12 +1484,13 @@ function classifyAndRouteStrategy(input) {
   else if (bucketState !== 'TRIGGERED') routeVeto = 'gaveta_' + bucket + '_ARMING';
   else if (!macroPermission) routeVeto = 'macro_BTC_contra_operacao';
   else if (candleShieldVeto) routeVeto = candleShieldVeto;
+  else if (requirePaperTrigger && paperTrigger?.status!=='PASS') routeVeto = paperTrigger?.reason || 'GATILHO_ESTRUTURAL_NAO_CONFIRMADO';
   else if (!engineDecision.winner.triggered) routeVeto = 'gatilho_compartilhado_' + strategyKey + '_aguardando';
   const triggerDetail = approved
     ? strategyKey + ' · ' + bucket + ' · score ' + engineDecision.winner.score
     : '';
   return {
-    strategyKey, strategyBucketId, strategyTitle, approved, routeVeto, triggerDetail, reloadConfirmed: reloadSignal,
+    strategyKey, strategyBucketId, scoutedBucket, strategyTitle, approved, routeVeto, triggerDetail, reloadConfirmed: reloadSignal, paperTrigger,
     distBaseAtr, boxPosFrac, macroRange, macroOk: Boolean(macroPermission),
     isRootSetup: bucket === 'E1_WAVE_START' && strategyKey === 'E1',
     isRootEntry: SharedE123Decision.isConfirmedRoot({approved,bucket,strategy:strategyKey,rootFivePillarsApproved}),
@@ -2049,8 +2063,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   const closedEngineConfirmed = Boolean(closedLive?.directTrigger && closedLive?.livePlan?.side === side);
 
   // Roteador das 3 Estratégias (E1: Início da Arrancada | E2: Pullback | E3: 2ª Pernada)
+  const paperClockSec=Math.floor(Date.now()/1000);
+  const paperEvidence=SharedE123Decision.buildPaperTriggerEvidence({
+    candles:candlesTf,symbol:sym,tf,side,asOfSec:paperClockSec,triggerOpenSec:barInfo.closedBar?.time
+  });
   const route = classifyAndRouteStrategy({
-    side,
+    side, requirePaperTrigger:true, paperEvidence, paperClockSec,
     curPrice,
     barInfo,
     accum,
@@ -2115,11 +2133,12 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     wick: side === 'LONG' ? barInfo.upperWickPct : barInfo.lowerWickPct,
     requireMeasuredTaker: true,
     realTaker: SharedE123Decision.measuredTaker(barInfo.closedBar),
-    freshBreak: isFreshLtbSide,
+    freshBreak: route.paperTrigger?.status==='PASS'&&['E1','E3'].includes(route.strategyKey),
     directionalClose: side === 'LONG' ? barInfo.closedBarBull : barInfo.closedBarBear,
     macroCause: Boolean((route.strategyKey === 'E2' ? !macroVeto : accum.hasHtfAccum) && btcSupportsSide),
     flowConfirmed: Boolean(oiAvailable && deskOiGate.approved && Number(hft.tpsRatio) >= 1.25),
-    nearBase: route.distBaseAtr <= 3.1 && Math.abs(barInfo.distEma29Pct) <= cfg.maxDistEma29Pct,
+    nearBase: route.strategyKey==='E2'&&route.paperTrigger?.status==='PASS' ||
+      (route.distBaseAtr<=3.1&&Math.abs(barInfo.distEma29Pct)<=cfg.maxDistEma29Pct),
     rejected: side === 'LONG' ? curPrice < barInfo.closedBar.close : curPrice > barInfo.closedBar.close
   };
   const deskTakerGate = SharedE123Decision.evaluateTakerContext(flowEvidence);
@@ -2256,6 +2275,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
 
   const decisionAt=Date.now(), structureAsOfSec=Math.floor(decisionAt/1000);
   const structureAudit = {
+    paperTrigger:route.paperTrigger,
     structure: SharedE123Decision.observePaperStructure({candles:candlesTf,tf,side,asOfSec:structureAsOfSec,atr:barInfo.atr14,entry:curPrice}),
     corridor: SharedE123Decision.observePaperCorridor({liq:liqSnap,side,entry:curPrice,stop:riskPlan?.feasible===true?Number(riskPlan.stop):null,nowMs:decisionAt,costPct:ROUNDTRIP_COST_PCT}),
     rrToTarget: riskPlan?.feasible===true ? riskPlan.netRR??null : null,
@@ -2267,13 +2287,17 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   };
   const structuredEmaException = isStretchedFromEma29 && !route.isRootEntry && riskPlan?.feasible===true &&
     SharedE123Decision.canUseStructureInsteadOfEma({
-      strategy:route.strategyKey,side,tf,structure:structureAudit.structure,corridor:structureAudit.corridor,
+      strategy:route.strategyKey,side,tf,structure:SharedE123Decision.paperTriggerForRisk(route.paperTrigger),corridor:structureAudit.corridor,
       entry:curPrice,stop:Number(riskPlan.stop),rrToTarget:Number(riskPlan.netRR),minimum:Number(cfg.minCorridorRR),
       baseDistAtr:route.distBaseAtr,routeApproved:effectiveTriggerApproved,flowApproved:deskTakerGate.approved,nowMs:decisionAt,
       routeTriggerOpenSec:barInfo.closedBar.time
     });
   structureAudit.emaException = structuredEmaException;
 
+  const executionStructureFit=SharedE123Decision.validatePaperTrigger(route.paperTrigger,{
+    symbol:sym,side,tf,setup:route.strategyKey,entry:curPrice,
+    stop:riskPlan?.feasible===true?Number(riskPlan.stop):undefined,asOfSec:structureAsOfSec
+  });
   let veto = null;
   if (macroVeto) veto = macroMode === 'STRICT'
     ? 'macro_mtf_nao_alinhado_1d_4h_1h'
@@ -2285,6 +2309,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
   else if (!botAllowedByRegime) veto = `btc_reset_bloqueou_${subBotId}_correlacionada`;
   else if (!reentryAllowed) veto = reentryReason;
   else if (!route.approved) veto = route.routeVeto || `veto_${route.strategyKey}`;
+  else if (!executionStructureFit.ok) veto = executionStructureFit.reason;
   else if (!deskTakerGate.approved) veto = `taker_contexto(${deskTakerGate.observed ?? 'indisponivel'}; minimo=${deskTakerGate.minimum}; ${deskTakerGate.mode})`;
   else if (!effectiveTriggerApproved) veto = `veto_5pilares(${trapAudit?.vetoReason || 'sem_confirmacao_estrategia'})`;
   else if (riskPlan && !riskPlan.feasible) veto = riskPlan.vetoReason || 'risco_inviavel';
@@ -2443,6 +2468,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
     },
     audit: {
       routeApproved: Boolean(route.approved),
+      scoutedBucket:route.scoutedBucket,
       routeVeto: route.routeVeto || null,
       isRootEntry: Boolean(route.isRootEntry),
       macroRange: route.macroRange,
@@ -2579,6 +2605,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
       strategyName: stratDisplay,
       stats: radarEntry.stats,
       signalAudit: radarEntry,
+      paperTrigger:route.paperTrigger,
       decisionContract: radarEntry,
       agents12: Array.isArray(radarEntry.agents12) ? radarEntry.agents12.slice(0, 12) : [],
       rootPillars: radarEntry.audit?.rootFivePillars || [],
@@ -4015,6 +4042,7 @@ async function runCloudAlertCycle() {
       phaseClose5mSec: candidate.phaseEvidence?.close5mSec ?? null,
       phaseShadow: candidate.phaseShadow || null,
       structureAudit: candidate.structureAudit || null,
+      paperTriggerId: candidate.structureAudit?.paperTrigger?.eventId || null,
       trapApproved: candidate.audit?.trapApproved ?? null,
       trapType: candidate.trapType ?? null,
       trapVetoReason: candidate.audit?.trapVetoReason ?? null,
@@ -4063,17 +4091,20 @@ async function runCloudAlertCycle() {
     }
 
     const sig = res.signal;
+    const finalTrigger=SharedE123Decision.validatePaperTrigger(sig.paperTrigger,{symbol:sym,side:sig.side,tf:sig.tf,setup:sig.strategyKey,
+      entry:Number(sig.entry),stop:Number(sig.stop),asOfSec:Math.floor(Date.now()/1000)});
     let capBlockReason = null;
     if (!paperLedgerReady) capBlockReason = 'ledger_paper_indisponivel';
     else if (!paperMigrationsReady) capBlockReason = 'migração_inicial_dos_livros_paper_pendente';
     else if (cfg.paused) capBlockReason = 'bot_pausado_na_desk';
     else if (tgState.watching[sym]) capBlockReason = 'ativo_ja_em_monitoramento';
+    else if (!finalTrigger.ok) capBlockReason=finalTrigger.reason;
 
     let ledgerReservation = null;
     if (!capBlockReason) {
       try {
         const reserveResult = await UnifiedPaperEngine.reserveOpen(getPaperLedger(), {
-          idempotencyKey: 'CLOUD:' + signalId,
+          idempotencyKey: finalTrigger.key,
           symbol: sym,
           side: sig.side,
           source: 'PAPER_CLOUD',
@@ -4133,6 +4164,7 @@ async function runCloudAlertCycle() {
     const cloudPosition = {
       id: ledgerReservation.positionId,
       signalId, discoverySources: sources,
+      paperTrigger:sig.paperTrigger,
       source: 'PAPER_CLOUD',
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
@@ -4206,6 +4238,16 @@ async function runCloudAlertCycle() {
       telegramEntrySentAt: 0,
       telegramMessageId: null
     };
+    const beforeCommit=SharedE123Decision.validatePaperTrigger(sig.paperTrigger,{symbol:sym,side:sig.side,tf:sig.tf,
+      setup:sig.strategyKey,entry:Number(sig.entry),stop:Number(sig.stop),asOfSec:Math.floor(Date.now()/1000)});
+    if(!beforeCommit.ok){
+      try{await getPaperLedger().releaseReservation(ledgerReservation.reservationId,beforeCommit.reason);}catch(_){}
+      shadowInput.canonicalExecutionGate.verdict='SKIPPED';
+      shadowInput.canonicalExecutionGate.reason=beforeCommit.reason;
+      shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
+      updateSignalCandidate(tgState, signalId, {verdict:'SKIPPED',reason:beforeCommit.reason});
+      continue;
+    }
     const ledgerCommit = await UnifiedPaperEngine.commitOpen(getPaperLedger(), ledgerReservation, cloudPosition);
     if (!ledgerCommit.ok) {
       shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';

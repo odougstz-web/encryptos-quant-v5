@@ -453,7 +453,7 @@
         : distEma29Pct > Number(cfg.maxDistEma29Pct);
       const proof=meta.structureAudit;
       const structuralException=proof?.emaException===true && root.EncryptosE123Decision?.canUseStructureInsteadOfEma?.({
-        strategy:meta.strategyKey,side:requestedSide,tf:meta.tf,structure:proof.structure,corridor:proof.corridor,
+        strategy:meta.strategyKey,side:requestedSide,tf:meta.tf,structure:root.EncryptosE123Decision.paperTriggerForRisk(proof.paperTrigger),corridor:proof.corridor,
         entry:meta.entry,stop:meta.stop,rrToTarget:Number(proof.rrToTarget),
         minimum:Math.max(Number(cfg.minCorridorRR)||1.25,Number(proof.threshold)||1.25),baseDistAtr:meta.baseDistAtr,
         routeApproved:proof.routeApproved,flowApproved:proof.flowApproved,nowMs:Date.now(),routeTriggerOpenSec:proof.routeTriggerOpenSec
@@ -529,6 +529,14 @@
     const oiTrend = rawOiTrend === null || rawOiTrend === undefined || rawOiTrend === ''
       ? undefined
       : (Number.isFinite(Number(rawOiTrend)) ? Number(rawOiTrend) : undefined);
+    // Strategy-derived entries (including a click on the Super Panel) cannot
+    // bypass the shared candle receipt. Discretionary manual Paper stays separate.
+    const frameworkTrade=!options.manual || rawOrder?.signalAudit?.source==='SUPER_PANEL_RADAR';
+    const triggerProof=rawOrder?.paperTrigger || rawOrder?.signalAudit?.paperTrigger;
+    const verifyTrigger=(stop)=>root.EncryptosE123Decision?.validatePaperTrigger?.(triggerProof,{
+      symbol,side,tf:rawOrder?.tf,setup:rawOrder?.strategyKey ?? rawOrder?.strategy?.key,
+      entry,stop,asOfSec:Math.floor(Date.now()/1000)
+    }) || {ok:false,reason:'CONTRATO_ESTRUTURAL_INDISPONIVEL'};
     const guard = checkGuardrails(symbol, {
       oiTrend: Number.isFinite(oiTrend) ? oiTrend : undefined,
       trades: rawOrder?.stats?.totalExec ?? rawOrder?.trades,
@@ -555,6 +563,13 @@
       return guard;
     }
 
+    if(frameworkTrade){
+      const proofCheck=verifyTrigger(undefined);
+      if(!proofCheck.ok){
+        recordExecutionDecision(rawOrder,'SKIPPED',proofCheck.reason,options);
+        return proofCheck;
+      }
+    }
     const stopMode = String(cfg.stopMode || rawOrder?.stopMode || 'STRUCTURAL').toUpperCase();
     const candidateAdaptivePlan = rawOrder?.adaptiveRiskPlan && typeof rawOrder.adaptiveRiskPlan === 'object'
       ? rawOrder.adaptiveRiskPlan
@@ -677,7 +692,12 @@
       recordExecutionDecision(rawOrder, 'SKIPPED', result.reason, options);
       return result;
     }
-    const idempotencyKey = String(options.idempotencyKey || rawOrder?.paperIdempotencyKey ||
+    const finalProof=frameworkTrade?verifyTrigger(stop):null;
+    if(frameworkTrade && !finalProof.ok){
+      recordExecutionDecision(rawOrder,'SKIPPED',finalProof.reason,options);
+      return finalProof;
+    }
+    const idempotencyKey = String(finalProof?.key || options.idempotencyKey || rawOrder?.paperIdempotencyKey ||
       ((rawOrder?.signalId || rawOrder?.id)
         ? 'PAPER_RADAR:' + String(rawOrder.signalId || rawOrder.id)
         : createManualIdempotencyKey()));
@@ -811,6 +831,14 @@
       telegramEntrySentAt: 0
     };
 
+    if(frameworkTrade){
+      const beforeCommit=verifyTrigger(stop);
+      if(!beforeCommit.ok){
+        try{await ledger.releaseReservation(reservation.reservationId,beforeCommit.reason);}catch(_){}
+        recordExecutionDecision(rawOrder,'SKIPPED',beforeCommit.reason,options);
+        return beforeCommit;
+      }
+    }
     const ledgerCommit = await root.EncryptosUnifiedPaperEngine.commitOpen(ledger, reservation, pos);
     if (!ledgerCommit.ok) {
       const result = { ok: false, reason: 'Confirmação canônica da posição falhou: ' + (ledgerCommit.reason || 'erro desconhecido') };
