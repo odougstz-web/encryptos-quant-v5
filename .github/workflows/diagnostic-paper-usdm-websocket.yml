@@ -1,0 +1,57 @@
+name: Diagnóstico Paper USD-M WebSocket
+on:
+  push:
+    branches: [diagnostic-paper-usdm-websocket]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verificar dados públicos do mesmo perpétuo (sem ordens)
+        run: |
+          node --input-type=module <<'JS'
+          const symbols = 'AKE EDEN JELLYJELLY LISTA MMT O POWER RIVER SKYAI USELESS'.split(' ').map(s=>s+'USDT');
+          const streams = [...symbols.map(s=>s.toLowerCase()+'@kline_5m'),'mmtusdt@kline_1m'];
+          const endpoint='wss://fstream.binance.com/market/stream?streams='+streams.join('/');
+          // One direct connection to the documented market-data service. No
+          // fallback, proxy, secrets, account access or order route.
+          const seen=new Set();
+          let confirmed=false;
+          let done=false;
+          const ws = new WebSocket(endpoint);
+          function finish(reason){
+            if(done)return;
+            done=true;
+            clearTimeout(timeout);
+            const missing=symbols.filter(s=>!seen.has(s));
+            console.log(JSON.stringify({reason,missing,confirmed}));
+            ws.close();
+            process.exit(missing.length===0&&confirmed?0:1);
+          }
+          const timeout=setTimeout(()=>finish('read_deadline'),95000);
+          ws.addEventListener('open',()=>console.log('documented market endpoint accepted WebSocket'));
+          ws.addEventListener('error',e=>finish('connection_error: '+String(e.message||'unknown')));
+          ws.addEventListener('close',e=>finish('server_close: '+e.code));
+          ws.addEventListener('message',e=>{
+            let msg;
+            try{msg=JSON.parse(e.data)}catch{return}
+            const k=msg.data?.k;
+            if(!k||k.s!==msg.data.s||!symbols.includes(k.s))return;
+            const age=Date.now()-msg.data.E;
+            const q=Number(k.q),Q=Number(k.Q),n=k.n;
+            const step=k.i==='1m'?60000:k.i==='5m'?300000:0;
+            if(!step||!Number.isSafeInteger(k.t)||k.t%step||k.T!==k.t+step-1||
+               !(age>=-1000&&age<5000)||!Number.isSafeInteger(n)||n<=0||!(q>0&&Q>=0&&Q<=q)||
+               ![k.o,k.h,k.l,k.c].every(v=>Number.isFinite(Number(v))&&Number(v)>0))return;
+            if(k.i==='5m')seen.add(k.s);
+            if(k.i==='1m'&&k.s==='MMTUSDT'&&k.x===true&&msg.data.E>k.T){
+              confirmed=true;
+              console.log(JSON.stringify({closedSymbol:k.s,closeTimeMs:k.T,lagMs:Date.now()-k.T,tradeCount:n}));
+            }
+            if(seen.size===symbols.length&&confirmed)finish('matched_current_native_bars');
+          });
+          JS
