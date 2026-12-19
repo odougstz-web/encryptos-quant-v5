@@ -1,5 +1,5 @@
 /**
- * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.3.0)
+ * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.3.2)
  * Botão Mestre Único (Zero Build / Vanilla JS IIFE / Safari iOS / Stealth Carbono).
  * Reúne em 1 painel: Acertos (Aprender) · Erros (Corrigir) · Vetados vs. Entraria (Sincronia)
  * · Top Altas Perdidas do Dia (Raiz t0 + 12 Agentes) · Envio Direto p/ ML 16D · Cópia do Dossiê.
@@ -7,11 +7,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.3.0') {
+  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.3.2') {
     return;
   }
 
-  const VERSION = '1.3.0';
+  const VERSION = '1.3.2';
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const SB_CFG_KEY = 'eq_supabase_direct_cfg_v1';
   const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
@@ -979,7 +979,8 @@
         top3Node,
         curationVault,
         mlBrain,
-        stdLatest
+        stdLatest,
+        ledgerPositions
       ] = await Promise.all([
         fbRequest(cfg, 'telegram_cloud_state'),
         fbRequest(cfg, 'telegram_cloud_config'),
@@ -988,7 +989,8 @@
         fbRequest(cfg, 'ml_top3_tracker'),
         fbRequest(cfg, 'ml_curation_vault'),
         fbRequest(cfg, 'ml_brain_live'),
-        fbRequest(cfg, 'standardized_latest')
+        fbRequest(cfg, 'standardized_latest'),
+        fbRequest(cfg, 'paper_execution_ledger/positions', 'GET', null, 12000)
       ]);
 
       const botCfg = radarNode?.activeConfig || tgConfig || {};
@@ -1003,62 +1005,52 @@
         fetchTop24hAltGainers(14)
       ]);
 
-      // 1. Reunir sinais executados pelo Bot (Acertos & Erros)
+      // 1. O Ledger canônico substituiu watching/history do nó Telegram.
+      // Nunca usar rótulos do Tracker como prova de abertura ou resultado.
       const wins = [];
       const losses = [];
+      const tracker = [];
       const botTouchedSyms = new Set();
-
+      const ledgerReader = root.EncryptosPaperAccountLedger?.readClosedPaperHistory;
+      const ledgerAvailable = ledgerPositions != null && typeof ledgerReader === 'function';
+      const closedPaper = ledgerAvailable ? ledgerReader(ledgerPositions) : [];
+      const closedTotal = ledgerAvailable ? Object.values(ledgerPositions).filter(p => p?.status==='CLOSED' && ['PAPER_CLOUD','PAPER_RADAR','PAPER_TERMINAL'].includes(p.source)).length : null;
+      const paperStats = { available:ledgerAvailable, closedTotal, closed:0, wins:0, losses:0, scratch:0, netUsd:0, missingNetUsd:0, missingHistory:ledgerAvailable ? Math.max(0,closedTotal-closedPaper.length) : null };
       const rawBotTrades = [];
-      for (const w of Object.values(tgState?.watching || {})) {
-        if (!w?.symbol) continue;
-        botTouchedSyms.add(String(w.symbol).toUpperCase());
-        const mfe = Number(w.mfePct) || 0;
-        const roe = Number(w.lastRoePct) || 0;
-        if (mfe >= 6 || roe >= 35) {
-          rawBotTrades.push({
-            id: `TG_OPEN_${w.symbol}_${w.openedSec || 0}`,
-            source: 'Bot TG (Aberta)',
-            symbol: String(w.symbol).toUpperCase(),
-            tf: w.tf || tf,
-            side: String(w.side || 'LONG').toUpperCase(),
-            timeSec: Number(w.openedSec) || Math.floor(Date.now() / 1000),
-            entryPrice: Number(w.entry) || 0,
-            mfePct: mfe,
-            maePct: Math.abs(Number(w.maePct) || 0),
-            roePct: roe,
-            netPct: safeNum(roe / (Number(botCfg.leverage) || 10), 2) || 0,
-            setupTag: w.setupTag || `${w.subBotId || 'Bot'} Aberta`,
-            vec16: isValidVec16(w.vec16) ? w.vec16 : null,
-            outcome: 'WIN'
-          });
-        }
+      const rawTracker = [];
+      const numeric = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+      const asSec = value => {
+        if (!numeric(value) || Number(value) <= 0) return null;
+        return Math.floor(Number(value) >= 1e12 ? Number(value)/1000 : Number(value));
+      };
+      for (const p of Object.values(ledgerPositions || {})) {
+        if (p?.symbol && ['PAPER_CLOUD','PAPER_RADAR','PAPER_TERMINAL'].includes(p.source) &&
+            (['OPEN','CLOSING'].includes(p.status) || (p.status==='CLOSED' && (asSec(p.closedAt) || 0) >= auditAsOfSec - 86400))) botTouchedSyms.add(String(p.symbol).toUpperCase());
       }
-
-      for (const h of (Array.isArray(tgState?.history) ? tgState.history : []).slice(-25)) {
-        if (!h?.symbol) continue;
-        const sym = String(h.symbol).toUpperCase();
-        botTouchedSyms.add(sym);
-        const roe = Number(h.roePct ?? h.realizedRoePct) || 0;
-        const mfe = Number(h.mfePct) || 0;
-        const mae = Math.abs(Number(h.maePct) || 0);
-        if (h.mlOutcome === 'BE_SCRATCH' || (Math.abs(roe) < 8 && mfe < 3.5)) continue;
+      for (const h of closedPaper) {
+        const netUsd = h.netUsd ?? h.realizedNetUsd ?? h.pnlUsd;
+        if (!numeric(netUsd)) { paperStats.missingNetUsd++; continue; }
+        const pnl = Number(netUsd);
+        paperStats.netUsd += pnl;
+        paperStats.closed++;
+        if (pnl > 0.005) paperStats.wins++;
+        else if (pnl < -0.005) paperStats.losses++;
+        else paperStats.scratch++;
+        const opened = asSec(h.openedSec ?? h.openedAt ?? h.openedAtMs);
+        if (Math.abs(pnl) <= 0.005 || !opened || !TF_SEC[h.tf] ||
+            !numeric(h.entry) || Number(h.entry) <= 0 || !numeric(h.netPct) ||
+            !numeric(h.mfePct) || !numeric(h.maePct) || !numeric(h.roePct ?? h.realizedRoePct)) continue;
         rawBotTrades.push({
-          id: String(h.id || `TG_${sym}_${h.openedSec || 0}`),
-          source: 'Bot TG (Fechada)',
-          symbol: sym,
-          tf: h.tf || tf,
-          side: String(h.side || 'LONG').toUpperCase(),
-          timeSec: Number(h.openedSec) || Math.floor((Number(h.closedAt) || Date.now()) / 1000),
-          entryPrice: Number(h.entry) || 0,
-          mfePct: mfe,
-          maePct: mae,
-          roePct: roe,
-          netPct: Number(h.netPct ?? (roe / 10)) || 0,
-          setupTag: h.setupTag || h.closeReason || 'Bot TG 24/7',
-          vec16: isValidVec16(h.vec16) ? h.vec16 : null,
-          outcome: roe >= 8 ? 'WIN' : 'LOSS'
+          id:h.id, source:h.source, ledgerConfirmed:true, ledgerLegacy:h.ledgerLegacy,
+          symbol:h.symbol, tf:h.tf, side:String(h.side || 'LONG').toUpperCase(),
+          timeSec:opened, entryPrice:Number(h.entry), mfePct:Number(h.mfePct),
+          maePct:Math.abs(Number(h.maePct)), roePct:Number(h.roePct ?? h.realizedRoePct),
+          netPct:Number(h.netPct), netUsd:pnl, setupTag:h.setupTag || h.strategyKey || h.closeReason || 'PAPER',
+          vec16:isValidVec16(h.vec16) ? h.vec16 : null, outcome:pnl > 0 ? 'WIN' : 'LOSS'
         });
       }
+      paperStats.netUsd = paperStats.closed ? safeNum(paperStats.netUsd,2) : null;
+      paperStats.winRatePct = paperStats.closed > 0 ? safeNum(paperStats.wins / paperStats.closed * 100,1) : null;
 
       for (const t3 of (Array.isArray(top3Node?.historyCompact) ? top3Node.historyCompact : []).slice(-24)) {
         if (!t3?.s || t3.lbl === 'SCRATCH' || t3.lbl === 'TRACKING') continue;
@@ -1066,8 +1058,9 @@
         const isWin = ['WIN', 'MEGA_WIN', 'MEGA_40_50'].includes(t3.lbl);
         const mae = Math.abs(Number(t3.mae) || 0);
         if (!isWin && mae > 35) continue; // descarta anomalia de cotação (ex: XMR MAE 66%)
-        rawBotTrades.push({
+        rawTracker.push({
           id: `TOP3_${t3.id}`,
+          ledgerConfirmed:false,
           source: 'Top 3 Cloud',
           symbol: sym,
           tf: '15m',
@@ -1084,14 +1077,16 @@
         });
       }
 
-      // Deduplica e audita até 14 trades recentes com candles reais
-      const seenTrade = new Set();
-      const uniqueTrades = rawBotTrades
-        .filter((tr) => !deletedMap[tr.id] && !seenTrade.has(tr.id) && seenTrade.add(tr.id))
-        .sort((a, b) => (b.timeSec || 0) - (a.timeSec || 0))
-        .slice(0, 14);
+      // Independent budgets: Tracker can no longer crowd all PAPER trades out.
+      const recentUnique = rows => {
+        const seenTrade = new Set();
+        return rows.filter(tr => !deletedMap[tr.id] && !seenTrade.has(tr.id) && seenTrade.add(tr.id))
+          .sort((a,b)=>(b.timeSec||0)-(a.timeSec||0)).slice(0,14);
+      };
+      const uniqueTrades = [...recentUnique(rawBotTrades), ...recentUnique(rawTracker)];
 
       setProgress(38, `Auditando ${uniqueTrades.length} registros de curadoria nos 12 Agentes...`);
+      const btcByAuditTf = new Map([[tf,btcCandles]]);
       for (let i = 0; i < uniqueTrades.length; i++) {
         const tr = uniqueTrades[i];
         const kl = await fetchKlines(tr.symbol, tr.tf || tf, 180);
@@ -1100,20 +1095,26 @@
           const barIdx = findClosestCandleIndex(kl, tr.timeSec);
           if (barIdx >= 22) {
             liquidityStudy = studyLiquidity(kl, barIdx, tr.tf, tr.side, botCfg);
-            audit12 = evaluateCandle12Agents(kl, barIdx, btcCandles, {
+            if (!btcByAuditTf.has(tr.tf)) btcByAuditTf.set(tr.tf, await fetchKlines('BTCUSDT', tr.tf, 180));
+            audit12 = evaluateCandle12Agents(kl, barIdx, btcByAuditTf.get(tr.tf), {
               side: tr.side, isNearLive: barIdx >= kl.length - 3, easSnap: easMap[tr.symbol], mlBrain, botCfg
             });
           }
         }
-        const finalVec16 = audit12?.vec16 || tr.vec16;
+        const finalVec16 = tr.ledgerConfirmed ? tr.vec16 : null;
         const enriched = {
           ...tr,
           liquidityStudy,
           vec16: finalVec16,
           audit12,
           alreadyCurated: Boolean(approvedMap[tr.id]),
-          suggestedStatus: tr.outcome === 'WIN' ? 'GOLD' : 'TRAP_VETO'
+          suggestedStatus: tr.outcome === 'WIN' ? 'GOLD' :
+            (tr.netPct <= -0.5 && tr.mfePct < 6 ? 'TRAP_VETO' : 'REVIEW_EXIT')
         };
+        if (!tr.ledgerConfirmed) {
+          tracker.push(enriched);
+          continue;
+        }
         if (tr.outcome === 'WIN') {
           wins.push(enriched);
           if (isValidVec16(finalVec16) && !enriched.alreadyCurated && enriched.mfePct >= 5) {
@@ -1121,7 +1122,7 @@
           }
         } else {
           losses.push(enriched);
-          if (isValidVec16(finalVec16) && !enriched.alreadyCurated) {
+          if (enriched.suggestedStatus === 'TRAP_VETO' && isValidVec16(finalVec16) && !enriched.alreadyCurated) {
             STATE.selectedIds.add(enriched.id);
           }
         }
@@ -1254,6 +1255,7 @@
       const syncAlerts = [];
       const botTf = botCfg.engineTf ? String(botCfg.engineTf).toLowerCase() : null;
       if (botTf && botTf !== tf) syncAlerts.push(`TF divergente: Central em ${tf.toUpperCase()} vs Bot Nuvem em ${botTf.toUpperCase()}.`);
+      if (!ledgerAvailable) syncAlerts.push('Ledger PAPER indisponível; Tracker não substitui operações.');
       if (!decisionLogs.length) syncAlerts.push('Nó bot_decision_log está vazio (usando desk_live_radar + reconstrução dos 12 Agentes).');
       if (radarNode?.paused || radarNode?.botActive === false) syncAlerts.push('Bot Telegram está PAUSADO na nuvem.');
       const divCount = vetoedSync.filter((x) => x.divergence).length;
@@ -1268,6 +1270,11 @@
         enginesSync: {
           browserEngineVersion: String(root.EncryptosBacktestEngine?.VERSION || 'STANDALONE_12A'),
           botEngineVersion: radarNode?.engineInfo?.version || radarNode?.version || null,
+          workerVersion: radarNode?.version || null,
+          workerCommit: radarNode?.workerCommit || null,
+          workerCycle: radarNode?.cycle ?? null,
+          workerCycleAt: radarNode?.ts ?? null,
+          paperEntryAuthority: radarNode?.paperEntryAuthority ?? null,
           botTf,
           botMinScoreLong: safeNum(botCfg.minScoreLong, 0),
           botMinMlProb: safeNum(botCfg.mlMinProb, 0),
@@ -1282,6 +1289,8 @@
         topBlockingFilters,
         wins,
         losses,
+        tracker,
+        paperStats,
         vetoedSync,
         missedRallies
       };
@@ -1303,7 +1312,7 @@
     if (!STATE.auditData) return [];
     return [
       ...STATE.auditData.wins.map((x) => ({ ...x, group: 'WIN' })),
-      ...STATE.auditData.losses.map((x) => ({ ...x, group: 'LOSS' })),
+      ...STATE.auditData.losses.filter(x => x.suggestedStatus === 'TRAP_VETO').map((x) => ({ ...x, group: 'LOSS' })),
       ...STATE.auditData.missedRallies.map((x) => ({ ...x, group: 'MISSED' }))
     ];
   }
@@ -1442,11 +1451,17 @@
       enginesSync: d.enginesSync,
       syncAlerts: d.syncAlerts,
       rootAnalysis: 'Seleção retrospectiva por MFE/MAE em até 44 velas. Vetos locais reconstruídos com configuração e ML da auditoria. Top 35 e decisão Cloud na raiz desconhecidos.',
-      outcomeScope: 'Rótulos de curadoria. Top 3 Cloud é rastreamento com ROE estimado em 10x, sem confirmação de execução.',
+      outcomeScope: 'Wins/losses: registros fechados no ledger, com resultado em USD e dados suficientes para curadoria. paperStats: resultados fechados com PnL informado, incluindo scratch. Tracker: observação separada, ROE estimado em 10x.',
+      paperStats: d.paperStats,
+      tracker: (d.tracker || []).map(t => ({
+        s:t.symbol, src:t.source, tf:t.tf, side:t.side, px:t.entryPrice, mfe:t.mfePct,
+        mae:t.maePct, roe:t.roePct, outcome:t.outcome, ledgerConfirmed:false, audit12:shrinkAudit(t.audit12)
+      })),
       topBlockingFilters: d.topBlockingFilters,
       counts: {
         wins: d.wins.length,
         losses: d.losses.length,
+        tracker: (d.tracker || []).length,
         vetoedSync: d.vetoedSync.length,
         notComparable: d.vetoedSync.filter(x => x.divergence == null).length,
         cloudDataUnavailable: d.vetoedSync.filter(x => x.botStatus==='DATA_UNAVAILABLE').length,
@@ -1455,12 +1470,12 @@
       },
       wins: d.wins.map((w) => ({
         s: w.symbol, side: w.side, tf: w.tf, src: w.source, px: w.entryPrice,
-        mfe: w.mfePct, mae: w.maePct, roe: w.roePct, setup: w.setupTag,
+        mfe: w.mfePct, mae: w.maePct, roe: w.roePct, setup: w.setupTag, positionId:w.id, netUsd:w.netUsd, ledgerConfirmed:true,
         liquidityStudy:w.liquidityStudy, audit12: shrinkAudit(w.audit12)
       })),
       losses: d.losses.map((l) => ({
         s: l.symbol, side: l.side, tf: l.tf, src: l.source, px: l.entryPrice,
-        mfe: l.mfePct, mae: l.maePct, roe: l.roePct, setup: l.setupTag,
+        mfe: l.mfePct, mae: l.maePct, roe: l.roePct, setup: l.setupTag, positionId:l.id, netUsd:l.netUsd, ledgerConfirmed:true,
         liquidityStudy:l.liquidityStudy, audit12: shrinkAudit(l.audit12)
       })),
       vetoedSync: d.vetoedSync.map((v) => ({
@@ -1587,7 +1602,7 @@
 
   function renderTradeCard(item, isLoss) {
     const checked = STATE.selectedIds.has(item.id);
-    const hasVec = isValidVec16(item.vec16);
+    const hasVec = item.ledgerConfirmed && item.suggestedStatus !== 'REVIEW_EXIT' && isValidVec16(item.vec16);
     const verdict = item.audit12?.verdict || 'N/A';
     const vKind = verdict === 'ENTRARIA' ? 'great' : (verdict === 'OBSERVAR' ? 'warn' : 'bad');
     return `
@@ -1795,8 +1810,9 @@
     const tabs = [
       { id: 'missed', label: `🚀 Altas Perdidas (${d.missedRallies.length})` },
       { id: 'sync', label: `🚫 Vetados & Sync (${d.vetoedSync.length})` },
-      { id: 'wins', label: `✅ Acertos (${d.wins.length})` },
-      { id: 'losses', label: `🛑 Erros (${d.losses.length})` }
+      { id: 'wins', label: `✅ Acertos PAPER (${d.wins.length})` },
+      { id: 'losses', label: `🛑 Erros PAPER (${d.losses.length})` },
+      { id: 'tracker', label: `Top 3 · Observação (${(d.tracker || []).length})` }
     ];
 
     let tabHtml = '';
@@ -1808,6 +1824,8 @@
       tabHtml = d.vetoedSync.length
         ? d.vetoedSync.map(renderSyncCard).join('')
         : '<div style="padding:18px;text-align:center;color:#8a8a95;font-size:11px;">Sem moedas na fila do Radar/Caixa-Preta neste momento.</div>';
+    } else if (STATE.activeTab === 'tracker') {
+      tabHtml = (d.tracker || []).length ? d.tracker.map(t => renderTradeCard(t,t.outcome==='LOSS')).join('') : '<div>Sem registros recentes do Tracker.</div>';
     } else if (STATE.activeTab === 'wins') {
       tabHtml = d.wins.length
         ? d.wins.map((w) => renderTradeCard(w, false)).join('')
@@ -1838,6 +1856,10 @@
         </div>
       </div>
 
+      <div style="font-size:11px;color:#a1a1aa;margin:6px 0 10px;">
+        Ledger PAPER: ${d.paperStats?.available ? `${d.paperStats.closed} fechados com PnL · ${d.paperStats.winRatePct ?? '—'}% win · líquido USD ${d.paperStats.netUsd} · ${d.paperStats.missingNetUsd} sem PnL informado · ${d.paperStats.missingHistory} sem histórico confirmado` : 'indisponível'}.
+        Top 3 é observação, não execução.
+      </div>
       ${d.syncAlerts.length ? `
         <div style="background:#0c0c0e;border:1px solid rgba(249,115,22,0.45);border-radius:12px;padding:9px 11px;margin-bottom:10px;font-size:10.5px;color:#f97316;">
           <strong>⚠️ Alertas de Sincronia:</strong> ${escapeHtml(d.syncAlerts.join(' | '))}

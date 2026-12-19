@@ -18,7 +18,8 @@
 
 const { encodeTrainerVec16 } = require('../js/ml/feature-vec16.js');
 
-const VERSION = '2.2.1';
+const VERSION = '2.2.2';
+const {readClosedPaperHistory} = require('../js/core/paper-account-ledger.js');
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -418,6 +419,14 @@ function isCloudWorkerHistoryId(rawId) {
   return /^TG_[A-Z0-9]+_\d+$/i.test(String(rawId || '').trim());
 }
 
+// Tracker ranks are observation, not executed Paper outcomes. Exclude
+// them also on re-import from prior compact/Supabase/curation copies.
+function isTrackerObservationId(rawId) {
+  return /^TOP3_/i.test(String(rawId || '').trim());
+}
+function requiresLedgerProvenance(rawId) {
+  return isCloudWorkerHistoryId(rawId) || /^PAPER_[A-Z0-9]+$/i.test(String(rawId || '').trim());
+}
 function isIdDeleted(deletedMap, rawId) {
   if (!deletedMap || !rawId) return false;
   const s = String(rawId);
@@ -519,7 +528,7 @@ function isFalsePositiveTrapRow(row) {
 }
 
 function isCleanContrastiveSample(row, curation) {
-  if (!row || !row.id || !row.symbol || !isValidVec16(row.vec16)) return false;
+  if (!row || !row.id || isTrackerObservationId(row.id) || !row.symbol || !isValidVec16(row.vec16)) return false;
   if (
     !isNumericValue(row.entry_price) || Number(row.entry_price) <= 0 ||
     !isNumericValue(row.candle_time) || Number(row.candle_time) <= 0 ||
@@ -539,7 +548,7 @@ function isCleanContrastiveSample(row, curation) {
   const mae = Math.abs(Number(row.mae_pct) || 0);
   if (mae > 35) return false;
 
-  if (curation.approvedById[row.id] && !isCloudWorkerHistoryId(row.id)) return isValidCuratedApproval(curation.approvedById[row.id]);
+  if (curation.approvedById[row.id] && !requiresLedgerProvenance(row.id)) return isValidCuratedApproval(curation.approvedById[row.id]);
 
   const lbl = String(row.label || '').toUpperCase();
   if (lbl === 'SCRATCH' || lbl === 'BE_SCRATCH' || lbl === 'TRACKING') return false;
@@ -1024,21 +1033,20 @@ async function main() {
     : 'VAZIA (0 chars — usando espelho Firebase)';
   log('ML-ENV-CHECK', `v${VERSION} | SUPABASE_URL=${SUPABASE_URL || 'VAZIA'} | SUPABASE_KEY=${keyStatus}`);
 
-  const [curationRaw, latestCloud, top3Cloud, prevCompact, neuralVault, tgState] = await Promise.all([
+  const [curationRaw, latestCloud, prevCompact, neuralVault, ledgerPositions] = await Promise.all([
     fbGetSafe('ml_curation_vault'),
     fbGetSafe('standardized_latest'),
-    fbGetSafe('ml_top3_tracker'),
     fbGetSafe('ml_dataset_compact'),
     fbGetSafe('neural_pattern_vault'),
-    fbGetSafe('telegram_cloud_state')
+    fbGetSafe('paper_execution_ledger/positions')
   ]);
 
   const curation = parseCurationConfig(curationRaw);
   const deletedCount = Object.keys(curation.deletedIds).length;
   const approvedEntries = Object.values(curation.approvedById);
-  const validCuratedEntries = approvedEntries.filter(isValidCuratedApproval);
-  const unverifiedCloudApprovalCount = validCuratedEntries.filter((entry) => isCloudWorkerHistoryId(entry.id)).length;
-  const validApprovedEntries = validCuratedEntries.filter((entry) => !isCloudWorkerHistoryId(entry.id));
+  const validCuratedEntries = approvedEntries.filter(entry => !isTrackerObservationId(entry?.id) && isValidCuratedApproval(entry));
+  const unverifiedCloudApprovalCount = validCuratedEntries.filter((entry) => requiresLedgerProvenance(entry.id)).length;
+  const validApprovedEntries = validCuratedEntries.filter((entry) => !requiresLedgerProvenance(entry.id));
   const invalidApprovedCount = approvedEntries.length - validCuratedEntries.length;
   log('ML-CURATION', `Modo=${curation.policyMode} | MFE mín=+${curation.minCleanMfePct}% | Escolhidos válidos=${validApprovedEntries.length} | Inválidos ignorados=${invalidApprovedCount} | Curadorias Cloud antigas sem proveniência ignoradas=${unverifiedCloudApprovalCount} | Banidos=${deletedCount}`);
 
@@ -1111,39 +1119,20 @@ async function main() {
     });
   }
 
-  for (const h of (Array.isArray(top3Cloud?.historyCompact) ? top3Cloud.historyCompact : [])) {
-    if (!h || !isValidVec16(h.v16) || !h.lbl || h.lbl === 'TRACKING' || h.lbl === 'SCRATCH') continue;
-    const id = `TOP3_${h.id}`;
-    if (isIdDeleted(curation.deletedIds, id) || NO_SURF_SYMBOLS.has(String(h.s || '').toUpperCase())) continue;
-    const yWin = ['WIN', 'MEGA_WIN', 'MEGA_40_50'].includes(h.lbl) ? 1 : 0;
-    const yMega = ['MEGA_WIN', 'MEGA_40_50'].includes(h.lbl) || (Number(h.mfe) || 0) >= 18 ? 1 : 0;
-    const row = {
-      id,
-      symbol: String(h.s).toUpperCase(),
-      tf: '15m',
-      bucket: h.bkt || null,
-      candle_time: Number(h.t0) || 0,
-      entry_price: Number(h.p0),
-      mfe_pct: Number(h.mfe) || 0,
-      mae_pct: Math.abs(Number(h.mae) || 0),
-      net_pct: Number(((Number(h.rEnd) || 0) - ROUNDTRIP_COST_PCT).toFixed(2)),
-      y_win: yWin,
-      y_mega: yMega,
-      label: h.lbl,
-      sampleWeight: yWin ? 1.35 : 1.75,
-      vec16: h.v16
-    };
-    if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
-  }
+  // Top 3 stays in its own tracker; never admit the estimated outcome
+  // as a supervised PAPER trade. Existing stored rows are not deleted.
 
   if (neuralVault && typeof neuralVault === 'object') {
     for (const [vk, v] of Object.entries(neuralVault)) {
       const row = buildNeuralVaultTrainingRow(v, vk, curation.deletedIds);
-      if (row && isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
+      if (row && !requiresLedgerProvenance(row.id) && isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
     }
   }
 
-  for (const t of (Array.isArray(tgState?.history) ? tgState.history : [])) {
+  const ledgerHistory = readClosedPaperHistory(ledgerPositions);
+  log('ML-PAPER', ledgerPositions == null ? 'Ledger indisponível: sem novos resultados PAPER.' :
+    `Livro canônico: ${ledgerHistory.length} fechamentos com histórico, entrada validada individualmente.`);
+  for (const t of ledgerHistory) {
     if (!t || !t.symbol || t.mlOutcome === 'BE_SCRATCH') continue;
     const inputs = resolveCloudHistoryTrainingInputs(t);
     if (!inputs) continue;
@@ -1151,7 +1140,7 @@ async function main() {
     if (isIdDeleted(curation.deletedIds, id) || NO_SURF_SYMBOLS.has(String(t.symbol).toUpperCase())) continue;
     const { entryPrice, openedSec, timeframe, roePct: roe, mfePct: mfe, maePct, netPct, vec16 } = inputs;
     if (Math.abs(roe) < 5.0 && mfe < curation.minCleanMfePct) continue;
-    const isWin = roe >= 5.0;
+    const isWin = netPct > 0 && roe >= 5.0;
     const isMega = isWin && (mfe >= 16 || roe >= 120);
     const row = {
       id,
@@ -1172,7 +1161,7 @@ async function main() {
     if (isCleanContrastiveSample(row, curation)) realCloudSamples.push(row);
   }
 
-  const dedupedCloudSamples = dedupeRowsById(realCloudSamples);
+  const dedupedCloudSamples = dedupeRowsById(realCloudSamples.filter(row => !isTrackerObservationId(row.id)));
   const strictManualActive = curation.policyMode === 'MANUAL_ONLY' && validApprovedEntries.length >= 16;
   const freshToPersist = dedupeRowsById(
     strictManualActive
@@ -1215,7 +1204,7 @@ async function main() {
     }
     // Old TG_* rows may contain Vec16 values synthesized from their final outcome.
     // Rebuild them only from raw Cloud history after entry-time provenance checks.
-    if (source === 'persisted' && isCloudWorkerHistoryId(row?.id)) {
+    if (source === 'persisted' && requiresLedgerProvenance(row?.id)) {
       purgedUnverifiedCloudRows++;
       return;
     }
@@ -1224,7 +1213,7 @@ async function main() {
       return;
     }
     if (!isCleanContrastiveSample(row, curation)) return;
-    const ap = isCloudWorkerHistoryId(row.id) ? null : curation.approvedById[row.id];
+    const ap = requiresLedgerProvenance(row.id) ? null : curation.approvedById[row.id];
     if (strictManualActive && !ap && Number(row.y_win) === 1) return;
     const weight = ap
       ? (ap.status === 'GOLD' ? 2.4 : (ap.status === 'TRAP_VETO' ? 2.2 : 1.65))
@@ -1382,6 +1371,8 @@ module.exports = {
   classifyStrategyBucketFromSample,
   isFalsePositiveTrapRow,
   isCloudWorkerHistoryId,
+  isTrackerObservationId,
+  requiresLedgerProvenance,
   sbInsert,
   sbFetchRecentSamples,
   fbReq,
