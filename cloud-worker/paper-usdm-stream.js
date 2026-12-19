@@ -4,7 +4,9 @@
 // One bounded subscription and a ring of receipt-stamped, exchange-final bars.
 const MS = Object.freeze({'1m':60000,'5m':300000,'15m':900000});
 const CAP = 64;
-const MAX_SYMBOLS = 35;
+const MAX_NATIVE_SYMBOLS = 35;
+const MAX_SYMBOLS = 60;
+const KEEP_RECENT_MS = 4 * 60 * 60 * 1000;
 const KEY = 'paper_usdm_stream_v1';
 const HOST = 'wss://fstream.binance.com/market/stream?streams=';
 const symbolOk = s => typeof s === 'string' && /^[A-Z0-9]{1,25}USDT$/.test(s);
@@ -41,6 +43,8 @@ function toRow(a,sym,tf,closed,now){
 function createPaperUsdmStream({read,write,now=Date.now,makeSocket,onLog=()=>{}}={}){
   let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0, busy=false;
   let subscriptionNonce=1;
+  let nativeCount=0;
+  const recentlyNative=new Map();
   let state='WAITING_SYMBOLS', reconnects=0;
   const states=new Map(), dirty=new Map();
   const create=makeSocket || (typeof WebSocket==='function' ? (url=>new WebSocket(url)) : null);
@@ -105,7 +109,16 @@ function createPaperUsdmStream({read,write,now=Date.now,makeSocket,onLog=()=>{}}
     }catch{state='CONNECTION_ERROR';nextConnect=at+120000;}
   }
   function updateSymbols(next){
-    const list=[...new Set((next||[]).filter(symbolOk))].slice(0,MAX_SYMBOLS).sort();
+    const active=[...new Set((next||[]).filter(symbolOk))].slice(0,MAX_NATIVE_SYMBOLS);
+    const at=now();
+    nativeCount=active.length;
+    for(const [sym,stamp] of recentlyNative) if(at-stamp>=KEEP_RECENT_MS) recentlyNative.delete(sym);
+    for(const sym of active) { recentlyNative.delete(sym); recentlyNative.set(sym,at); }
+    while(recentlyNative.size>MAX_SYMBOLS) recentlyNative.delete(recentlyNative.keys().next().value);
+    const activeSet=new Set(active);
+    const retained=[...recentlyNative.keys()].reverse().filter(sym=>!activeSet.has(sym))
+      .slice(0,MAX_SYMBOLS-active.length);
+    const list=[...active,...retained].sort();
     const fingerprint=list.join(',');
     if(fingerprint===streamsKey){tick();return;}
     const prev=wanted;
@@ -162,7 +175,7 @@ function createPaperUsdmStream({read,write,now=Date.now,makeSocket,onLog=()=>{}}
       if(ys.length)observed++;
       if(ys.length>=40)ready++;
     }
-    return {state,trackedSymbols:symbols.length,observedWindows:observed,readyWindows:ready,
+    return {state,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
       lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size};
   }
   return {updateSymbols,tick,window,flush,status,close:disconnect};

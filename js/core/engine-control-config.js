@@ -555,8 +555,17 @@
       const prefix = ['Cloud', trace.tf, trace.side].filter(Boolean).join(' · ');
       const detail = coverageReason(trace.reason);
       if (trace.status === 'NOT_QUEUED') return prefix + ' · ' + notQueuedLabel(trace.reason) + ' · ' + detail;
-      if (trace.status === 'DATA_UNAVAILABLE') return prefix + ' · ' +
-        (trace.reason === 'USD_M_HTTP_451' ? usdMRefusalLabel(radar,now) : 'Dados indisponíveis · ' + detail);
+      if (trace.status === 'DATA_UNAVAILABLE') {
+        const tape=trace.paperKlines;
+        if(tape?.mode==='WEBSOCKET_ONLY') {
+          const n=Number(tape.closedCandles)||0, need=Number(tape.requiredClosedCandles)||44;
+          return prefix + ' · ' + (trace.reason==='USD_M_MARK_NOT_CURRENT'
+            ? 'Aguardando preço atual no WebSocket; setup não avaliado'
+            : 'Aguardando velas contínuas no WebSocket ('+n+'/'+need+'); setup não avaliado');
+        }
+        return prefix + ' · ' +
+          (trace.reason === 'USD_M_HTTP_451' ? usdMRefusalLabel(radar,now) : 'Dados indisponíveis · ' + detail);
+      }
       if (trace.status === 'SKIPPED') return prefix + ' · Análise não concluída · ' + detail;
       if (trace.status === 'QUEUED_NO_REPORT') return prefix + ' · Na fila · ' + detail;
       return prefix + ' · Sem estado confirmado · ' + detail;
