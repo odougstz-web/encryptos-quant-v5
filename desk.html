@@ -511,8 +511,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/desk-hud.css?v=2">
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=7"></script>
+<link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.0">
 </head>
-<body class="mode-cockpit eq-premium">
+<body class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
   <div>
     <div id="ttLbl" style="font-size:8px;font-weight:900;color:#00ff88;">ENCRYPTOS BOT • STATUS</div>
@@ -526,38 +527,154 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   <header class="top-header">
     <div class="brand-l">
       <a href="./index.html" class="chip mono" aria-label="Voltar ao terminal">←</a>
-      <div id="botAvatar" class="avatar" title="Abrir Controle Total do Bot">
+      <button type="button" id="botAvatar" class="avatar" title="Configurar Desk" aria-label="Configurar Desk" aria-haspopup="dialog" aria-controls="cfgBg">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#58c8dc" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke="#00ff88" stroke-width="3"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke="#00ff88" stroke-width="3"/></svg>
-      </div>
+      </button>
       <div style="min-width:0;">
-        <div class="b-title">JARVIS <span>ENCRYPTOS / DESK</span></div>
+        <div class="dc-kicker"><span></span> ENCRYPTOS / QUANT TERMINAL</div><h1 class="b-title">Trading Desk</h1>
         <div class="b-meta mono">
           <span class="live-b"><span class="live-d"></span><span id="liveClk">SESSÃO 00:00</span></span>
           <span id="marketConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> MERCADO · CONECTANDO</span>
           <span id="cloudConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> CLOUD · CONECTANDO</span>
           <span id="runModePill" class="run-mode-pill" role="status" aria-live="polite">NUVEM · MONITORAMENTO</span>
           <span id="btcMacroPill" style="color:#38bdf8;font-weight:700;">BTC Mestre: sync...</span>
-          <span>·</span><span id="wlHdrTxt">0W / 0L</span>
+          <span id="wlHdrTxt">0W / 0L</span>
         </div>
         <div class="ctrl-r mono">
-          <button id="btnBotTgToggle" type="button" class="chip grn" title="Alterna o estado do roteador de alertas do Telegram via Firebase">Paper · Consultando</button>
+          <button id="btnBotTgToggle" type="button" class="chip amb" title="Alterna o estado do roteador de alertas do Telegram via Firebase">Paper · Consultando</button>
           <button id="btnAutoRadar" type="button" class="chip grn">🔄 Giro Alts: ON</button>
-          <button id="btnCfg" type="button" class="chip on">Configurar Desk</button>
+          <button id="btnCfg" type="button" class="chip on" aria-haspopup="dialog" aria-controls="cfgBg">Configurar Desk</button>
         </div>
       </div>
     </div>
     <div class="eq-r mono">
       <div class="eq-label mono">SALDO PAPER</div>
       <div id="bigBal" class="eq-big" title="Saldo realizado do Ledger Paper">—</div>
-      <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">1.0x</span><span id="gainPill" class="gpill">+$0.00</span></div>
+      <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">1.0x</span><span id="gainPill" class="gpill">—</span></div>
       <div class="eq-caption mono">Sem P&L flutuante · não é saldo da corretora</div>
     </div>
   </header>
-
-
-  <details id="configSyncPanel" class="config-sync-panel" aria-label="Revisão e confirmação da configuração por motor">
+  <nav class="dc-rail" aria-label="Áreas do Desk">
+    <a href="#dc-chart"><span>01</span> Gráfico</a><a href="#dc-radar"><span>02</span> Radar</a>
+    <a href="#dc-audit"><span>03</span> Auditoria</a><a href="#dc-paper"><span>04</span> Paper</a>
+    <a href="#dc-flow"><span>05</span> Fluxo</a><a href="#configSyncPanel"><span>06</span> Conexões</a>
+  </nav>
+  <section class="stat-strip" aria-label="Resumo operacional do terminal">
+    <article class="stat-card"><span class="stat-label" id="statPnlLabel">P&L REALIZADO</span><strong class="stat-value" id="statPnl">--</strong><small>Líquido contabilizado</small></article>
+    <article class="stat-card"><span class="stat-label">MARGEM PAPER</span><strong class="stat-value" id="statWin">--</strong><small>Após parciais</small></article>
+    <article class="stat-card"><span class="stat-label">POSIÇÕES MONITORADAS</span><strong class="stat-value" id="statOpen">--</strong><small>Estado recebido da nuvem</small></article>
+    <article class="stat-card"><span class="stat-label">ALAVANCAGEM CONFIGURADA</span><strong class="stat-value" id="statLev">--</strong><small>Parâmetro do Bot</small></article>
+    <article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article>
+    <article class="stat-card"><span class="stat-label">REGIME BTC</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article>
+  </section>
+  <main class="dc-workspace" aria-label="Área operacional" id="dc-main">
+    <div class="dc-market-grid">
+      <section id="dc-chart" class="panel fl-chart" aria-labelledby="dcChartTitle" tabindex="-1">
+    <header class="dc-section-head"><div><span class="dc-kicker">01 / MERCADO</span><h2 id="dcChartTitle">Gráfico operacional</h2></div><span class="dc-tag">Candles e estrutura</span></header>
+    <div class="ch-hdr mono">
+      <div style="display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;">
+        <span style="color:var(--grn);">●</span>
+        <strong id="chSym" style="font-size:11.5px;font-weight:900;color:#fff;">SOL-PERP</strong>
+        <a hidden id="fullChart" class="chip" href="./chart.html">Abrir gráfico ↗</a>
+        <span id="chOhlc" style="color:var(--tx2);font-size:8px;">C --</span>
+      </div>
+      <div class="dc-chart-controls">
+        <div class="tf-g">
+          <button type="button" data-tf="1m" class="tf-b">1m</button>
+          <button type="button" data-tf="5m" class="tf-b">5m</button>
+          <button type="button" data-tf="15m" class="tf-b on">15m</button>
+          <button type="button" data-tf="1h" class="tf-b">1H</button>
+          <button type="button" data-tf="4h" class="tf-b">4H</button>
+        </div>
+        <button id="btnTogLtb" type="button" class="chip grn">📐 LTB</button>
+        <button id="btnTogEma" type="button" class="chip on">EMA/F4</button>
+        <span id="posBadge" class="pos-b">RAIZ · F3</span>
+      </div>
+    </div>
+    <div id="chStage" class="ch-stage">
+      <div id="tvMount"></div>
+      <canvas id="ltbCanvas"></canvas>
+      <div class="ch-float mono">
+        <span style="color:#eab308;">EMA29</span><span style="color:#22d3ee;">EMA46</span><span style="color:#58c8dc;">EMA99</span>
+        <span id="ltbStat" style="color:#00ff88;font-weight:800;">Auditando pivôs LTA/LTB...</span>
+      </div>
+      <div id="liqFloat" class="liq-tag mono">EMA46 4H · CALCULANDO</div>
+      <div id="cinHud" class="cin-hud pump mono">
+        <div id="cinTop" style="font-size:8px;letter-spacing:.13em;color:#a7f3d0;font-weight:800;">ENCRYPTOS ALT HUNTER</div>
+        <div id="cinTit" style="font-size:21px;font-weight:900;color:#fff;margin:2px 0;">RAIZ DETECTADA</div>
+        <div id="cinSub" style="font-size:9.8px;color:#e2e8f0;font-weight:700;">LTB rompida perto da base com OI e Taker ativos</div>
+      </div>
+    </div>
+  </section>
+      <aside id="dc-radar" class="panel rank-panel" aria-labelledby="dcRadarTitle" tabindex="-1">
+    <header class="dc-section-head"><div><span class="dc-kicker">02 / UNIVERSO</span><h2 id="dcRadarTitle">Radar eAssets</h2></div><span class="dc-tag">Triagem</span></header>
+    <div id="signalHud" aria-label="Super Painel"></div>
+    <div class="jh-rank">
+    <div class="rank-head"><button type="button" id="rankToggle" aria-controls="deskLenses" aria-expanded="false">Top 3 · Radar</button><button class="chip" id="copyRanking">Copiar análise e vetos</button></div>
+    <div id="deskLenses" hidden></div>
+    <div id="tkStrip" class="tk-strip mono"></div>
+    <div id="rankReason" aria-live="polite"></div>
+    <textarea id="rankText" readonly hidden aria-label="Copiar relatório manualmente"></textarea>
+    </div>
+  </aside>
+    </div>
+    <section id="dc-audit" class="panel fl-ag" aria-labelledby="dcAuditTitle" tabindex="-1">
+    <header class="dc-section-head"><div><span class="dc-kicker">03 / DECISÃO</span><h2 id="dcAuditTitle">Auditoria de 12 agentes</h2></div><span class="dc-tag">Detalhe do ativo</span></header>
+    <div class="s-hdr mono">
+      <span>12 AGENTES ENCRYPTOS • <span id="agSym" style="color:#fff;">SOL-PERP</span></span>
+      <div style="display:flex;align-items:center;gap:5px;"><div id="vSegs" class="v-segs"></div><span id="vCnt" style="color:#e2e8f0;">--/12 OK</span></div>
+      <span id="distBaseHdr" style="color:var(--grn);">Base OK</span>
+    </div>
+    <div class="arena mono">
+      <svg id="agSvg" viewBox="0 0 700 230" preserveAspectRatio="none"></svg>
+      <div id="agNodes"></div>
+      <div id="coreHub" class="core" role="link" tabindex="0" aria-label="Abrir gráfico completo deste ativo" title="Abrir Supergráfico Pro desta Altcoin">
+        <div id="cRing" class="c-ring">
+          <span id="coreLevBadge" class="c-lev">10x</span>
+          <strong id="coreSideLabel" style="font-size:10px;font-weight:900;color:#fff;">RAIZ</strong>
+          <span id="cScore" style="font-size:8px;color:var(--tx2);font-weight:700;">--/100</span>
+        </div>
+        <div id="cCap" class="c-cap">carregando 5 módulos...</div>
+      </div>
+    </div>
+  </section>
+    <section id="dc-paper" class="dc-section" aria-labelledby="dcPaperTitle" tabindex="-1">
+    <header class="dc-section-head"><div><span class="dc-kicker">04 / PAPER</span><h2 id="dcPaperTitle">Posições e eventos</h2></div><span class="dc-tag">Ambiente simulado</span></header>
+    <div class="fl-mid">
+    <div class="panel eq-p">
+      <div class="s-hdr mono"><span>POSIÇÕES PAPER</span><span id="strkPill" class="strk">ALT SURF</span></div>
+      <div class="mono" style="padding:4px 8px 2px 8px;">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;"><span id="eqMult" class="mult-b">1.0x</span><span id="eqDiff" style="font-size:8.5px;color:var(--grn);font-weight:800;">+$0.00</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:7.8px;color:var(--tx2);margin-top:1px;"><span>Exposição <strong id="eqWr" style="color:#fff;">--%</strong></span><span>FILA RAIZ <strong id="eqTrd" style="color:#00ff88;">0 alts</strong></span></div>
+      </div>
+      <div class="eq-cvw"><div id="ledgerRows" class="mono"></div><canvas id="eqCanvas"></canvas></div>
+    </div>
+    <div class="panel lg-p">
+      <div class="s-hdr mono"><span>REGISTRO DE EVENTOS</span><span id="lgCnt">0 eventos</span></div>
+      <div id="lgList" class="lg-list mono"></div>
+    </div>
+  </div>
+  </section>
+    <section id="dc-flow" class="dc-section" aria-labelledby="dcFlowTitle" tabindex="-1">
+    <header class="dc-section-head"><div><span class="dc-kicker">05 / FLUXO</span><h2 id="dcFlowTitle">Liquidez e sub-bots</h2></div><span class="dc-tag">Microestrutura</span></header>
+    <div class="fl-bot">
+    <div class="panel" style="display:flex;flex-direction:column;">
+      <div class="s-hdr mono"><span>BOOK • <span id="obSym" style="color:#fff;">SOL</span></span><span id="obSp">sp 0.01%</span></div>
+      <div id="obBody" class="m-body mono"></div>
+    </div>
+    <div class="panel" style="display:flex;flex-direction:column;">
+      <div class="s-hdr mono"><span>LIQUIDAÇÕES</span><span class="liq-head-right"><span id="lqWsStatus" class="mini-status connecting"><i></i> WS</span><span id="lqSum" style="color:#fff;">--</span></span></div>
+      <div id="lqBody" class="m-body mono" style="justify-content:flex-start;gap:2px;"></div>
+    </div>
+    <div class="panel" style="display:flex;flex-direction:column;">
+      <div class="s-hdr mono"><span>SUB-BOTS • G1..G8</span><span id="ndCnt" style="color:var(--grn);">8/8 G</span></div>
+      <div id="ndBody" class="m-body mono"></div>
+    </div>
+  </div>
+  </section>
+    <details id="configSyncPanel" class="config-sync-panel" aria-label="Revisão e confirmação da configuração por motor" tabindex="-1">
     <summary class="config-sync-heading">
-      <strong>Conexões e configurações</strong>
+      <strong>Saúde do sistema e recibos</strong>
       <small id="workerLine">Consultando worker…</small>
     </summary>
     <div id="serviceHealth" class="health-grid"></div>
@@ -598,116 +715,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </article>
     </div>
   </details>
-  <section class="stat-strip" aria-label="Resumo operacional do terminal">
-    <article class="stat-card"><span class="stat-label" id="statPnlLabel">P&L REALIZADO</span><strong class="stat-value" id="statPnl">--</strong><small>Líquido contabilizado</small></article>
-    <article class="stat-card"><span class="stat-label">MARGEM PAPER</span><strong class="stat-value" id="statWin">--</strong><small>Após parciais</small></article>
-    <article class="stat-card"><span class="stat-label">POSIÇÕES MONITORADAS</span><strong class="stat-value" id="statOpen">--</strong><small>Estado recebido da nuvem</small></article>
-    <article class="stat-card"><span class="stat-label">ALAVANCAGEM CONFIGURADA</span><strong class="stat-value" id="statLev">--</strong><small>Parâmetro do Bot</small></article>
-    <article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article>
-    <article class="stat-card"><span class="stat-label">REGIME BTC</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article>
-  </section>
-
-  <section class="panel rank-panel" aria-label="Rankings do Radar">
-    <div id="signalHud" aria-label="Super Painel"></div>
-    <div class="jh-rank">
-    <div class="rank-head"><button type="button" id="rankToggle" aria-controls="deskLenses" aria-expanded="false">Top 3 · Radar</button><button class="chip" id="copyRanking">Copiar análise e vetos</button></div>
-    <div id="deskLenses" hidden></div>
-    <div id="tkStrip" class="tk-strip mono"></div>
-    <div id="rankReason" aria-live="polite"></div>
-    <textarea id="rankText" readonly hidden aria-label="Copiar relatório manualmente"></textarea>
-    </div>
-  </section>
-
-  <section class="panel fl-chart">
-    <div class="ch-hdr mono">
-      <div style="display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;">
-        <span style="color:var(--grn);">●</span>
-        <strong id="chSym" style="font-size:11.5px;font-weight:900;color:#fff;">SOL-PERP</strong>
-        <a hidden id="fullChart" class="chip" href="./chart.html">Abrir gráfico ↗</a>
-        <span id="chOhlc" style="color:var(--tx2);font-size:8px;">C --</span>
-      </div>
-      <div style="display:flex;align-items:center;gap:3.5px;">
-        <div class="tf-g">
-          <button type="button" data-tf="1m" class="tf-b">1m</button>
-          <button type="button" data-tf="5m" class="tf-b">5m</button>
-          <button type="button" data-tf="15m" class="tf-b on">15m</button>
-          <button type="button" data-tf="1h" class="tf-b">1H</button>
-          <button type="button" data-tf="4h" class="tf-b">4H</button>
-        </div>
-        <button id="btnTogLtb" type="button" class="chip grn">📐 LTB</button>
-        <button id="btnTogEma" type="button" class="chip on">EMA/F4</button>
-        <span id="posBadge" class="pos-b">RAIZ · F3</span>
-      </div>
-    </div>
-    <div id="chStage" class="ch-stage">
-      <div id="tvMount"></div>
-      <canvas id="ltbCanvas"></canvas>
-      <div class="ch-float mono">
-        <span style="color:#eab308;">EMA29</span><span style="color:#22d3ee;">EMA46</span><span style="color:#58c8dc;">EMA99</span>
-        <span id="ltbStat" style="color:#00ff88;font-weight:800;">Auditando pivôs LTA/LTB...</span>
-      </div>
-      <div id="liqFloat" class="liq-tag mono">EMA46 4H · CALCULANDO</div>
-      <div id="cinHud" class="cin-hud pump mono">
-        <div id="cinTop" style="font-size:8px;letter-spacing:.13em;color:#a7f3d0;font-weight:800;">ENCRYPTOS ALT HUNTER</div>
-        <div id="cinTit" style="font-size:21px;font-weight:900;color:#fff;margin:2px 0;">RAIZ DETECTADA</div>
-        <div id="cinSub" style="font-size:9.8px;color:#e2e8f0;font-weight:700;">LTB rompida perto da base com OI e Taker ativos</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ANDAR 3: 12 AGENTES REAIS DA SUA ESTRATÉGIA (F1-F6 + LTB + EMA46 4H + ANTI-ESTICADA + 6 PILARES) -->
-  <section class="panel fl-ag">
-    <div class="s-hdr mono">
-      <span>12 AGENTES ENCRYPTOS • <span id="agSym" style="color:#fff;">SOL-PERP</span></span>
-      <div style="display:flex;align-items:center;gap:5px;"><div id="vSegs" class="v-segs"></div><span id="vCnt" style="color:#e2e8f0;">--/12 OK</span></div>
-      <span id="distBaseHdr" style="color:var(--grn);">Base OK</span>
-    </div>
-    <div class="arena mono">
-      <svg id="agSvg" viewBox="0 0 700 230" preserveAspectRatio="none"></svg>
-      <div id="agNodes"></div>
-      <div id="coreHub" class="core" title="Abrir Supergráfico Pro desta Altcoin">
-        <div id="cRing" class="c-ring">
-          <span id="coreLevBadge" class="c-lev">10x</span>
-          <strong id="coreSideLabel" style="font-size:10px;font-weight:900;color:#fff;">RAIZ</strong>
-          <span id="cScore" style="font-size:8px;color:var(--tx2);font-weight:700;">--/100</span>
-        </div>
-        <div id="cCap" class="c-cap">carregando 5 módulos...</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ANDAR 4: EQUITY 24H + tail -f -->
-  <section class="fl-mid">
-    <div class="panel eq-p">
-      <div class="s-hdr mono"><span>POSIÇÕES PAPER</span><span id="strkPill" class="strk">ALT SURF</span></div>
-      <div class="mono" style="padding:4px 8px 2px 8px;">
-        <div style="display:flex;align-items:baseline;justify-content:space-between;"><span id="eqMult" class="mult-b">1.0x</span><span id="eqDiff" style="font-size:8.5px;color:var(--grn);font-weight:800;">+$0.00</span></div>
-        <div style="display:flex;justify-content:space-between;font-size:7.8px;color:var(--tx2);margin-top:1px;"><span>Exposição <strong id="eqWr" style="color:#fff;">--%</strong></span><span>FILA RAIZ <strong id="eqTrd" style="color:#00ff88;">0 alts</strong></span></div>
-      </div>
-      <div class="eq-cvw"><div id="ledgerRows" class="mono"></div><canvas id="eqCanvas"></canvas></div>
-    </div>
-    <div class="panel lg-p">
-      <div class="s-hdr mono"><span>REGISTRO DE EVENTOS</span><span id="lgCnt">0 eventos</span></div>
-      <div id="lgList" class="lg-list mono"></div>
-    </div>
-  </section>
-
-  <!-- ANDAR 5: BOOK + LIQUIDATIONS + SUB-BOTS G1..G8 -->
-  <section class="fl-bot">
-    <div class="panel" style="display:flex;flex-direction:column;">
-      <div class="s-hdr mono"><span>BOOK • <span id="obSym" style="color:#fff;">SOL</span></span><span id="obSp">sp 0.01%</span></div>
-      <div id="obBody" class="m-body mono"></div>
-    </div>
-    <div class="panel" style="display:flex;flex-direction:column;">
-      <div class="s-hdr mono"><span>LIQUIDAÇÕES</span><span class="liq-head-right"><span id="lqWsStatus" class="mini-status connecting"><i></i> WS</span><span id="lqSum" style="color:#fff;">--</span></span></div>
-      <div id="lqBody" class="m-body mono" style="justify-content:flex-start;gap:2px;"></div>
-    </div>
-    <div class="panel" style="display:flex;flex-direction:column;">
-      <div class="s-hdr mono"><span>SUB-BOTS • G1..G8</span><span id="ndCnt" style="color:var(--grn);">8/8 G</span></div>
-      <div id="ndBody" class="m-body mono"></div>
-    </div>
-  </section>
-
+  </main>
   <footer class="reas-bar mono">
     <span class="r-bdg">ANÁLISE</span>
     <div style="flex:1;overflow:hidden;"><div id="reasTrk" class="r-trk">Caçando Altcoins na Raiz (F1–F6 + LTA/LTB Multi-TF + EMA 46 4h + 6 Pilares)...</div></div>
@@ -717,26 +725,26 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <!-- MODAL DE CONTROLE TOTAL DO BOT -->
 <div id="cfgBg" class="cfg-bg">
   <div class="cfg-sh mono" role="dialog" aria-modal="true" aria-labelledby="cfgTitle">
-    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #26213a;padding-bottom:9px;margin-bottom:7px;gap:10px;">
+    <div class="dc-dialog-head">
       <div>
-        <strong id="cfgTitle" style="font-size:13px;color:#fff;">🎛️ Central de Controle ENCRYPTOS</strong>
+        <span class="dc-kicker">ENCRYPTOS / PAPER</span><h2 id="cfgTitle">Configurações do Desk</h2>
         <div id="fbVerifyLine" role="status" aria-live="polite" style="font-size:9.5px;color:var(--grn);margin-top:3px;">Sincronização Firebase · aguardando estado</div>
       </div>
       <button id="btnCloseCfg" type="button" class="chip" style="height:28px;padding:0 10px;font-size:11px;" aria-label="Fechar configurações">✕</button>
     </div>
 
-    <nav class="cfg-nav" aria-label="Categorias de configuração">
-      <button type="button" class="cfg-tab active" data-cfg-tab="geral" aria-selected="true">Operação</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="risco" aria-selected="false">Risco</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="estrategias" aria-selected="false">Estratégias</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="bots" aria-selected="false">Perfis BTC</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="posicoes" aria-selected="false">Posições</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="firebase" aria-selected="false">Firebase</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="telegram" aria-selected="false">Telegram</button>
-      <button type="button" class="cfg-tab" data-cfg-tab="visual" aria-selected="false">Aparência</button>
+    <nav class="cfg-nav" role="tablist" aria-label="Categorias de configuração">
+      <button type="button" class="cfg-tab active" data-cfg-tab="geral" aria-selected="true" role="tab" id="dc-tab-geral" aria-controls="dc-pane-geral">Operação</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="risco" aria-selected="false" role="tab" id="dc-tab-risco" aria-controls="dc-pane-risco">Risco</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="estrategias" aria-selected="false" role="tab" id="dc-tab-estrategias" aria-controls="dc-pane-estrategias">Estratégias</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="bots" aria-selected="false" role="tab" id="dc-tab-bots" aria-controls="dc-pane-bots">Perfis BTC</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="posicoes" aria-selected="false" role="tab" id="dc-tab-posicoes" aria-controls="dc-pane-posicoes">Posições</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="firebase" aria-selected="false" role="tab" id="dc-tab-firebase" aria-controls="dc-pane-firebase">Firebase</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="telegram" aria-selected="false" role="tab" id="dc-tab-telegram" aria-controls="dc-pane-telegram">Telegram</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="visual" aria-selected="false" role="tab" id="dc-tab-visual" aria-controls="dc-pane-visual">Aparência</button>
     </nav>
 
-    <section class="cfg-pane active" data-cfg-pane="geral">
+    <section class="cfg-pane active" data-cfg-pane="geral" role="tabpanel" id="dc-pane-geral" aria-labelledby="dc-tab-geral">
       <div class="cfg-pane-intro">Parâmetros gerais do terminal e ativo em análise. Os campos mantêm os contratos existentes com o motor de estratégias.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Ativo em análise</span>
@@ -772,7 +780,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <section class="cfg-pane" data-cfg-pane="risco">
+    <section class="cfg-pane" data-cfg-pane="risco" role="tabpanel" id="dc-pane-risco" aria-labelledby="dc-tab-risco">
       <div class="cfg-pane-intro">Parâmetros operacionais do Paper Bot, Super Painel e Cloud Worker, centralizados no Desk e sincronizados pelo Firebase. As alterações se aplicam a novas entradas após a confirmação no Firebase; posições abertas preservam seu plano original.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Banca de referência e exposição</span>
@@ -827,7 +835,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <section class="cfg-pane" data-cfg-pane="estrategias">
+    <section class="cfg-pane" data-cfg-pane="estrategias" role="tabpanel" id="dc-pane-estrategias" aria-labelledby="dc-tab-estrategias">
       <div class="cfg-pane-intro">Filtros já existentes no Desk. Nenhum critério novo de entrada, saída ou pontuação é criado por esta interface.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Filtros de estratégia</span>
@@ -840,7 +848,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <section class="cfg-pane" data-cfg-pane="bots">
+    <section class="cfg-pane" data-cfg-pane="bots" role="tabpanel" id="dc-pane-bots" aria-labelledby="dc-tab-bots">
       <div class="cfg-pane-intro">Ative ou desative os sub-bots G1 a G8. Um bloqueio do regime BTC continua soberano sobre a preferência local.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Sub-Bots G1 → G8</span>
@@ -849,7 +857,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <section class="cfg-pane" data-cfg-pane="posicoes">
+    <section class="cfg-pane" data-cfg-pane="posicoes" role="tabpanel" id="dc-pane-posicoes" aria-labelledby="dc-tab-posicoes">
       <div class="cfg-pane-intro">A área abaixo lista posições virtuais acompanhadas pelo worker na nuvem. As ações removem esse acompanhamento e registram o resultado virtual; não enviam ordens de fechamento à corretora.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Limites de operações Paper</span>
@@ -875,7 +883,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <section class="cfg-pane" data-cfg-pane="firebase">
+    <section class="cfg-pane" data-cfg-pane="firebase" role="tabpanel" id="dc-pane-firebase" aria-labelledby="dc-tab-firebase">
       <div class="cfg-pane-intro">Conectividade e credenciais do Firebase. O estado de conexão exibido no cabeçalho vem das respostas reais de leitura do terminal.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Autenticação opcional</span>
@@ -885,7 +893,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <section class="cfg-pane" data-cfg-pane="telegram">
+    <section class="cfg-pane" data-cfg-pane="telegram" role="tabpanel" id="dc-pane-telegram" aria-labelledby="dc-tab-telegram">
       <div class="cfg-pane-intro">Este controle altera o estado operacional do roteador de alertas no Firebase. Não equivale a execução autenticada de ordens em uma corretora.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Estado do Bot Telegram</span>
@@ -897,18 +905,17 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       </div>
     </section>
 
-    <section class="cfg-pane" data-cfg-pane="visual">
+    <section class="cfg-pane" data-cfg-pane="visual" role="tabpanel" id="dc-pane-visual" aria-labelledby="dc-tab-visual">
       <div class="cfg-pane-intro">Preferências de apresentação não alteram sinais, filtros, risco ou configurações operacionais.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Aparência</span>
         <button id="btnTheme" type="button" class="chip" style="height:34px;padding:0 12px;font-size:10px;">🎨 Alternar tema Carbon</button>
-        <div class="cfg-note">Os atalhos JARVIS, 1-Tela/Scroll e Nuvem/DEMO continuam disponíveis no cabeçalho do Desk.</div>
+        <div class="cfg-note">Os atalhos JARVIS, 1-Tela/Scroll e Nuvem/DEMO ficam em Saúde do sistema e recibos, no fim do Desk.</div>
       </div>
     </section>
 
-    <div class="cfg-actions">
-      <button id="btnSaveCfg" type="button" style="width:100%;height:40px;border-radius:9px;border:0;background:#00ff88;color:#050506;font-weight:900;font-size:12px;cursor:pointer;">💾 Salvar preferências</button>
-      <div class="cfg-note" style="text-align:center;">Salvar preferências não liga, pausa ou reativa o Bot.</div>
+    <div class="cfg-actions"><div class="cfg-note"><strong>Somente preferências</strong><br>Salvar não liga, pausa ou reativa o Bot.</div>
+      <button id="btnSaveCfg" type="button" class="chip grn">Salvar preferências</button>
     </div>
   </div>
 </div>
@@ -1330,8 +1337,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function initCh(){
     var m=$id('tvMount'); if(!m||!window.LightweightCharts||S.chart)return Boolean(S.chart);
     var r=m.getBoundingClientRect();
-    S.chart=window.LightweightCharts.createChart(m,{width:Math.max(260,Math.floor(r.width||360)),height:Math.max(110,Math.floor(r.height||195)),layout:{background:{color:'#07060d'},textColor:'#7c859e',fontFamily:'JetBrains Mono, monospace',fontSize:9.5},grid:{vertLines:{color:'rgba(88,200,220,.07)'},horzLines:{color:'rgba(88,200,220,.07)'}},crosshair:{mode:window.LightweightCharts.CrosshairMode.Normal},rightPriceScale:{borderColor:'rgba(255,255,255,.07)',scaleMargins:{top:0.12,bottom:0.14}},timeScale:{borderColor:'rgba(255,255,255,.07)',timeVisible:true,secondsVisible:false,rightOffset:6}});
-    S.cSer=S.chart.addCandlestickSeries({priceFormat:{type:'custom',minMove:1e-12,formatter:fPx},upColor:'#f8fafc',downColor:'#ff4769',wickUpColor:'#e2e8f0',wickDownColor:'#ff4769',borderVisible:false});
+    S.chart=window.LightweightCharts.createChart(m,{width:Math.max(260,Math.floor(r.width||360)),height:Math.max(110,Math.floor(r.height||195)),layout:{background:{color:'#0a0d0e'},textColor:'#a7afb6',fontFamily:'JetBrains Mono, monospace',fontSize:10},grid:{vertLines:{color:'rgba(167,175,182,.08)'},horzLines:{color:'rgba(167,175,182,.08)'}},crosshair:{mode:window.LightweightCharts.CrosshairMode.Normal},rightPriceScale:{borderColor:'rgba(255,255,255,.07)',scaleMargins:{top:0.12,bottom:0.14}},timeScale:{borderColor:'rgba(255,255,255,.07)',timeVisible:true,secondsVisible:false,rightOffset:6}});
+    S.cSer=S.chart.addCandlestickSeries({priceFormat:{type:'custom',minMove:1e-12,formatter:fPx},upColor:'#38ff98',downColor:'#ff5d76',wickUpColor:'#38ff98',wickDownColor:'#ff5d76',borderVisible:false});
     S.e29=S.chart.addLineSeries({color:'#eab308',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.e46=S.chart.addLineSeries({color:'#22d3ee',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.e99=S.chart.addLineSeries({color:'#58c8dc',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
@@ -2427,13 +2434,27 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       var active=tab.getAttribute('data-cfg-tab')===key;
       tab.classList.toggle('active',active);
       tab.setAttribute('aria-selected',active?'true':'false');
+      tab.tabIndex=active?0:-1;
     });
     document.querySelectorAll('[data-cfg-pane]').forEach(function(pane){
       pane.classList.toggle('active',pane.getAttribute('data-cfg-pane')===key);
     });
   }
   document.querySelectorAll('[data-cfg-tab]').forEach(function(tab){
+    tab.tabIndex=tab.getAttribute('aria-selected')==='true'?0:-1;
     tab.onclick=function(){setCfgTab(tab.getAttribute('data-cfg-tab'));};
+    tab.onkeydown=function(event){
+      var tabs=Array.from(document.querySelectorAll('[data-cfg-tab]'));
+      var current=tabs.indexOf(tab), next=current;
+      if(event.key==='Home')next=0;
+      else if(event.key==='End')next=tabs.length-1;
+      else if(event.key==='ArrowRight'||event.key==='ArrowDown')next=(current+1)%tabs.length;
+      else if(event.key==='ArrowLeft'||event.key==='ArrowUp')next=(current+tabs.length-1)%tabs.length;
+      else return;
+      event.preventDefault();
+      setCfgTab(tabs[next].getAttribute('data-cfg-tab'));
+      tabs[next].focus();
+    };
   });
 
   async function toggleBotFromRemoteState(){
@@ -2505,15 +2526,38 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(S.queue.length) openCoin(S.queue[0].symbol, S.queue[0].decision?.tf||S.tf, true, false);
   };
   $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
-  var openM=function(){renderCfg();setCfgTab('geral');$id('cfgBg').classList.add('open');};
+  var cfgOpener=null;
+  var openM=function(){
+    cfgOpener=this;renderCfg();$id('cfgBg').classList.add('open');
+    document.body.classList.add('dc-config-open');
+    $id('btnCloseCfg').focus();
+  };
+  function closeCfg(){
+    $id('cfgBg').classList.remove('open');$id('cFbSec').value='';
+    document.body.classList.remove('dc-config-open');
+    if(cfgOpener?.isConnected)cfgOpener.focus();
+    cfgOpener=null;
+  }
   $id('btnCfg').onclick=openM; $id('botAvatar').onclick=openM;
-  $id('btnCloseCfg').onclick=function(){$id('cfgBg').classList.remove('open');$id('cFbSec').value='';};
-  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg'){e.currentTarget.classList.remove('open');$id('cFbSec').value='';}};
+  $id('btnCloseCfg').onclick=closeCfg;
+  $id('cfgBg').onclick=function(e){if(e.target.id==='cfgBg')closeCfg();};
+  $id('cfgBg').onkeydown=function(e){
+    if(e.key==='Escape'){e.preventDefault();closeCfg();return;}
+    if(e.key!=='Tab')return;
+    var items=Array.from(this.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex]')).filter(function(node){
+      return !node.disabled&&node.tabIndex>=0&&node.getClientRects().length>0;
+    });
+    if(!items.length)return;
+    var first=items[0],last=items[items.length-1];
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+  };
+  document.querySelector('a[href="#configSyncPanel"]').onclick=function(){$id('configSyncPanel').open=true;};
   $id('btnTheme').onclick=function(){S.carbon=!S.carbon;savePrefs();applyMode();};
   $id('btnPauseBot').onclick=function(){toggleBotFromRemoteState();};
   $id('btnSaveCfg').onclick=async function(){
     var ok=await saveCfg();
-    if(ok)$id('cfgBg').classList.remove('open');
+    if(ok)closeCfg();
   };
   $id('btnCloseAll').onclick=function(){
     var openCount=cloudPositions().length;
@@ -2522,12 +2566,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(!window.confirm(confirmation))return;
     sendCmd('CLOSE_ALL');
   };
-  $id('symForm').onsubmit=function(e){e.preventDefault();var v=$id('symInp').value.trim();if(!v)return;setRadar(false,true);$id('cfgBg').classList.remove('open');openCoin(v,S.tf,true,false);};
+  $id('symForm').onsubmit=function(e){e.preventDefault();var v=$id('symInp').value.trim();if(!v)return;setRadar(false,true);closeCfg();openCoin(v,S.tf,true,false);};
   document.querySelectorAll('.tf-b').forEach(function(b){b.onclick=function(){setRadar(false,true);openCoin(S.sym,b.getAttribute('data-tf'),true,false);};});
   $id('btnTogLtb').onclick=function(){S.showLtb=!S.showLtb;savePrefs();this.classList.toggle('grn',S.showLtb);schedLtb();};
   $id('btnTogEma').onclick=function(){S.showEma=!S.showEma;savePrefs();this.classList.toggle('on',S.showEma);paintAll(false);};
   $id('cinHud').onclick=function(){this.classList.remove('show');};
   $id('coreHub').onclick=function(){window.location.href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);};
+  $id('coreHub').onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();this.click();}};
 
   setInterval(function(){
     var sc=Math.floor((Date.now()-S.t0)/1000);
