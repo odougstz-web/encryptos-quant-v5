@@ -809,7 +809,7 @@
       const failed=[tape?.repair,tape?.failure].includes('USD_M_HTTP_451')?'USD_M_HTTP_451':tape?.failure||null;
       const botStatus=failed?'DATA_UNAVAILABLE':String(q.verdict||q.status||'AUDITED').toUpperCase();
       return {symbol:q.symbol, source:'Radar Ao Vivo',botStatus,botSide:q.side||null,botTf:q.tf||null,
-        cloudTrigger:q.structureAudit?.paperTrigger||null, botKlineFailure:failed,
+        cloudTrigger:q.structureAudit?.paperTrigger||null, botKlineFailure:failed, liquidityContextShadow:liquidityContextAudit(q),
         botVeto:botStatus==='VETOED'?(q.structureAudit?.firstEffectiveVeto||q.vetoReason||null):null,
         cloudStopStage:failed?'DADOS':botStatus==='VETOED'?'ESTRATEGIA':null,
         botScore:failed?null:safeNum(q.score??q.finalScore,1),
@@ -821,9 +821,32 @@
       if(seen.has(symbol)||q.status!=='DATA_UNAVAILABLE') continue;
       rows.push({symbol,source:'Radar Ao Vivo',botStatus:'DATA_UNAVAILABLE',botSide:q.side||null,
         botTf:q.tf||null,cloudStopStage:'DADOS',botKlineFailure:q.paperKlines?.failure||q.reason||null,
+        liquidityContextShadow:liquidityContextAudit(q),
         botVeto:null,botScore:null,botMl:null});
     }
     return rows;
+  }
+
+  function liquidityContextAudit(row) {
+    const v=row?.liquidityContextShadow;
+    if(v?.version!==1 || v.mode!=='SHADOW_ONLY') return null;
+    const n=x=>Number.isFinite(x)?x:null;
+    const point=x=>x?{ ts:n(x.ts), range:n(x.range), ema:n(x.ema), oi:n(x.oi), lsr:n(x.lsr),
+      expBtc:n(x.expBtc), rsi:n(x.rsi), tradeLevel:n(x.tradeLevel), tradesPerMinute:n(x.tradesPerMinute) }:null;
+    return { mode:'SHADOW_ONLY', source:'EASSETS_SNAPSHOT', state:String(v.state||'UNAVAILABLE').slice(0,65),
+      tf:['1m','5m','15m'].includes(v.tf)?v.tf:null, previous:point(v.previous),observed:point(v.observed),
+      emaTurn:typeof v.emaTurn==='boolean'?v.emaTurn:null, rangeRelease:typeof v.rangeRelease==='boolean'?v.rangeRelease:null,
+      room:v.room?.state==='OBSERVED'?{state:'OBSERVED',roomRR:n(v.room.roomRR)}:{state:'UNKNOWN'} };
+  }
+
+  function liquidityContextLabel(v) {
+    if(!v?.observed || !v.tf) return '';
+    const before=v.previous?.range, after=v.observed.range;
+    const range=Number.isFinite(after)?(Number.isFinite(before)?'R'+before+' → R'+after:'R'+after+' (sem anterior)'):'Range não informado';
+    const ema=v.emaTurn===true?' · EMA Trend virou a favor':'';
+    const book=v.room?.state==='OBSERVED'&&Number.isFinite(v.room.roomRR)?' · corredor '+v.room.roomRR+'R':' · corredor não medido';
+    const noBreak=v.state==='RANGE_DROPPED_WITHOUT_BREAKOUT_PROOF'?' · sem prova de rompimento':'';
+    return 'Contexto em teste '+v.tf+' · '+range+ema+noBreak+book;
   }
 
   function cloudAuditLabel(item) {
@@ -1467,7 +1490,7 @@
         s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,
         botSt: v.botStatus, botVeto: v.botVeto, botSc: v.botScore, botMl: v.botMl,
         comparisonReason:v.comparisonReason, botKlineFailure:v.botKlineFailure ?? null,
-        firstCloudVeto:v.botStatus==='VETOED'?v.botVeto??null:null,
+        firstCloudVeto:v.botStatus==='VETOED'?v.botVeto??null:null, liquidityContextShadow:v.liquidityContextShadow??null,
         chartEng: v.chartEng, audit12: shrinkAudit(v.audit12)
       })),
       missedRalliesOfDay: d.missedRallies.map((m) => ({
@@ -1631,6 +1654,7 @@
           <div style="background:#0c0c0e;border:1px solid #232329;border-radius:9px;padding:7px;">
             <div style="font-size:9px;color:#8a8a95;text-transform:uppercase;">Bot Nuvem (${escapeHtml(v.botTf || '--')})</div>
             <div style="color:${v.botStatus==='DATA_UNAVAILABLE'?'#f97316':v.botStatus==='VETOED'?'#ff1e42':'#a1a1aa'};font-weight:800;margin-top:2px;">${escapeHtml(cloudAuditLabel(v))}</div>
+            ${v.liquidityContextShadow?.observed?'<div style="color:#a1a1aa;">'+escapeHtml(liquidityContextLabel(v.liquidityContextShadow))+'</div>':''}
             <div style="font-size:9.5px;color:#8a8a95;margin-top:2px;">Score: ${v.botScore ?? '--'} · ML: ${v.botMl !== null ? `${v.botMl}%` : '--'} · Top35: ${v.inTop35 ? 'Sim' : 'Não'}</div>
           </div>
           <div style="background:#0c0c0e;border:1px solid #232329;border-radius:9px;padding:7px;">
