@@ -2625,6 +2625,12 @@
     syncAllCloudAndLocal: syncAllCloudAndLocal,
     paperStatus, togglePauseCloudBot,
     workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
+    workerSweepContext: symbol => {
+      const t=STATE.cloudRadar?.sweepContext;
+      const age=Date.now()-Number(t?.asOf);
+      return t?.version===1&&t.mode==='OBSERVATION_ONLY'&&t.market==='BINANCE_USDM'&&age>=0&&age<=120000
+        ? t.bySymbol?.[symbol] || null : null;
+    },
     workerLongVerdict: symbol => {
       const api=root.EncryptosEngineControl, radar=STATE.cloudRadar;
       if(!radar) return 'Cloud · aguardando dados';
