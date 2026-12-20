@@ -4,7 +4,7 @@
   else root.EncryptosDeskLiveMarks = factory(root.EncryptosPaperExecution);
 })(globalThis, function (paper) {
   'use strict';
-  const symbolOK = s => typeof s === 'string' && /^[A-Z0-9]{2,24}USDT$/.test(s);
+  const symbolOK = s => typeof s === 'string' && /^[A-Z0-9]{1,24}USDT$/.test(s);
   const positive = n => typeof n === 'number' && Number.isFinite(n) && n > 0;
   const supported = new Set(['DIRECT_USD_M_WEBSOCKET','DIRECT_USD_M','RECOVERED_USD_M_CLOSED_WINDOW']);
   const MAX_AGE = 8000;
