@@ -65,12 +65,22 @@
         ? Number(w.lastTickSec)*1000 : null;
       const published = !cloud || savedAt !== null;
       const newest = mark && (!savedAt || mark.ts >= savedAt) ? mark : null;
+      const rollingSurf = cloud && (newest?.rollingSurf===true || w?.paperStructuralSurfVersion===1);
+      const stageNow = finite(newest?.partialStage ?? w?.partialStage);
+      const rawTarget = newest?.rollingSurf ? newest.liquidityTarget : w?.paperLiquiditySurf?.target;
+      const targetAge = now-Number(rawTarget?.seenAt);
+      const surfTarget = rollingSurf&&finite(rawTarget?.price)>0&&(
+        (rawTarget.source==='BOOK_USDM'&&targetAge>=0&&targetAge<=75000)||
+        (rawTarget.source==='SHORTS_ESTIMADOS'&&targetAge>=0&&targetAge<=300000)||
+        (rawTarget.source==='TOPO_15M_ESTIMADO'&&newest&&newest.surfData==='USD_M_VERIFIED'))
+        ? rawTarget:null;
       const status = p.status === 'CLOSING' ? 'Fechamento pendente'
+        : rollingSurf&&stageNow===2 ? 'Surf · liquidez dinâmica'
         : w?.vacWarned ? 'Vácuo no topo · stop ajustado'
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, cloud, rollingSurf, stageNow, surfTarget, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -91,6 +101,10 @@
       '<span class="dp-bars" aria-hidden="true">' + [0,1,2,3,4].map(i => '<i' +
       (row.stage !== null && i <= row.stage ? ' class="is-lit"' : '') + '></i>').join('') +
       '</span><span>Escada ' + (row.stage === null ? '—' : row.stage + '/4') + ' · Ent ' + esc(price(row.entry)) + '</span></div>';
+    const surfInfo = !row.closed&&row.rollingSurf
+      ? '<p class="dp-mark-state">'+esc(row.surfTarget
+        ? 'Próxima liquidez: '+price(row.surfTarget.price)+(row.surfTarget.source==='BOOK_USDM'?' · livro USD-M':row.surfTarget.source==='SHORTS_ESTIMADOS'?' · shorts estimados':' · topo 15m estimado')
+        : row.stageNow===2?'Surf · aguardando nova zona confirmada':'Surf dinâmico após Liq2')+'</p>' : '';
     const details = '<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
       '</dd></div><div><dt>' + (row.closed ? 'Saída' : 'Stop') + '</dt><dd>' +
       esc(price(row.closed ? row.exit : row.stop)) + '</dd></div><div><dt>Período</dt><dd>' +
@@ -110,7 +124,7 @@
       '><summary class="dp-button">🔬 Análise</summary><div class="dp-analysis-body">' + details + '</div></details>' +
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
         '<button class="dp-button dp-close" type="button" data-dp-close="' + esc(row.symbol) + '">× Fechar</button>' : '') +
-      '</div>' + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + (live ? '<div class="dp-live-line" data-live-position="'+esc(row.id)+'"><span data-live-state>Conectando preço ao vivo…</span><span data-live-price></span><strong class="dp-roe" data-live-roe></strong></div>' : '') + progress + '</article>';
+      '</div>' + surfInfo + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + (live ? '<div class="dp-live-line" data-live-position="'+esc(row.id)+'"><span data-live-state>Conectando preço ao vivo…</span><span data-live-price></span><strong class="dp-roe" data-live-roe></strong></div>' : '') + progress + '</article>';
   }
   const api = { groupEvents, openIds, model, rowHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;

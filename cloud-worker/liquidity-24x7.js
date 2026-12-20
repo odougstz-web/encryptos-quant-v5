@@ -834,6 +834,7 @@ async function buildSyntheticLiquidationPools(symbol, refPrice, opts = {}) {
 
   const result = {
     model: 'OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1',
+    generatedAt: now, referencePrice: refPrice,
     isEstimated: true,
     mmrFrac: spec.mmrFrac,
     contractLeverageSource: spec.contractLeverageSource || 'HEURISTIC_FALLBACK',

@@ -115,7 +115,7 @@
       hitLiq1: next.stage >= 1,
       hitLiq2: next.stage >= 2,
       partialTaken: Boolean(current.partialTaken || next.stage > 0),
-      targetTouched: Boolean(current.targetTouched || next.close === 'ALVO SURF MÁXIMO')
+      targetTouched: Boolean(current.targetTouched || next.close === 'ALVO SURF MÁXIMO' || next.events.some(e=>e.type==='SURF_REF'))
     });
 
     const enrichedEvents = [];

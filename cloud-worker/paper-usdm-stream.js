@@ -176,17 +176,18 @@ function createPaperUsdmStream({read,write,historyFetch,now=Date.now,makeSocket,
       ws.addEventListener('close',()=>{if(socket===ws){socket=null;state='DISCONNECTED';nextConnect=now()+30000;}});
     }catch{state='CONNECTION_ERROR';nextConnect=at+120000;}
   }
-  function updateSymbols(next){
+  function updateSymbols(next,pins=[]){
+    const pinned=[...new Set(pins.filter(symbolOk))];
     const active=[...new Set((next||[]).filter(symbolOk))].slice(0,MAX_NATIVE_SYMBOLS);
     const at=now();
     nativeCount=active.length; activeSymbols=active;
     for(const [sym,stamp] of recentlyNative) if(at-stamp>=KEEP_RECENT_MS) recentlyNative.delete(sym);
     for(const sym of active) { recentlyNative.delete(sym); recentlyNative.set(sym,at); }
     while(recentlyNative.size>MAX_SYMBOLS) recentlyNative.delete(recentlyNative.keys().next().value);
-    const activeSet=new Set(active);
+    const activeSet=new Set([...active,...pinned].slice(0,MAX_SYMBOLS));
     const retained=[...recentlyNative.keys()].reverse().filter(sym=>!activeSet.has(sym))
-      .slice(0,MAX_SYMBOLS-active.length);
-    const list=[...active,...retained].sort();
+      .slice(0,MAX_SYMBOLS-activeSet.size);
+    const list=[...activeSet,...retained].sort();
     const fingerprint=list.join(',');
     if(fingerprint===streamsKey){tick();return;}
     const prev=wanted;
