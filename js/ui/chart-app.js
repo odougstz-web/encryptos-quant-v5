@@ -485,6 +485,25 @@
 
     
 
+    window.__cgView101 = () => {
+      const scale = STATE.chart?.timeScale(), series = STATE.candleSeries;
+      const tf = /^(\d+)([mhd])$/i.exec(STATE.tf);
+      if (!scale || !series || !tf) return null;
+      const seconds = Number(tf[1]) * ({ m:60, h:3600, d:86400 })[tf[2].toLowerCase()];
+      const spacing = scale.options().barSpacing;
+      return {
+        symbol: STATE.symbol,
+        width: scale.width(),
+        height: document.getElementById('tv-chart-mount').clientHeight - scale.height(),
+        span: Math.max(2, Math.min(24, spacing * 600 / seconds)),
+        toY: price => series.priceToCoordinate(price),
+        x: ms => {
+          const bar = Math.floor(ms / 1000 / seconds) * seconds;
+          const pos = scale.timeToCoordinate(bar);
+          return Number.isFinite(pos) ? pos + spacing * ((ms / 1000 - bar) / seconds - .5) : null;
+        }
+      };
+    };
     window.__EQ_CHART_BRIDGE__ = {
       toast: showToast,
       getState: () => ({
