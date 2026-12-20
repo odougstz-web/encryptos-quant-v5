@@ -1,0 +1,4 @@
+{"rules":{".read":false,".write":false,"cg_v1":{"latest":{
+ ".read":"auth != null && (auth.uid === 'READER_UID' || auth.uid === 'WRITER_UID')",
+ ".write":"auth != null && auth.uid === 'WRITER_UID' && newData.hasChildren(['SKYAIUSDT','USELESSUSDT'])"
+}}}}
