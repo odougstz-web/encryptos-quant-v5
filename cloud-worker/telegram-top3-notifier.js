@@ -28,7 +28,8 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.12';
+const VERSION = '5.5.13';
+const {openWatch,inspectWatch,gateAfterBe}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
@@ -2005,6 +2006,11 @@ function observePerpFlow(symbol, series, asOfSec, minTakerRatio, budget) {
   };
 }
 
+function readBeWatch(record,symbol){
+  const now=Date.now();
+  return inspectWatch(record?.watch,symbol,paperUsdmStream?.window(symbol,'1m',65,now),now);
+}
+
 async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   const configuredEntryTf=cfg.mtfEnabled?(cfg.engineControl?.mtf?.entryTf||cfg.engineTf):cfg.engineTf;
   const tf=EngineControlConfig.resolvePaperEntryTimeframes(configuredEntryTf,null,cfg.engineControl,{mtfEnabled:cfg.mtfEnabled}).entryTf;
@@ -2017,14 +2023,17 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   ]);
   const liquidity=extras.liq24x7?.coins?.[sym];
   const freshLiquidity=liquidity?.ok && Date.now()-Number(liquidity.ts||0)<75000 ? {coins:{[sym]:liquidity}}:null;
-  const cooldown=evaluateSymbolCooldownGate({side:'LONG',nowSec:Math.floor(Date.now()/1000),
+  const baseCooldown=evaluateSymbolCooldownGate({side:'LONG',nowSec:Math.floor(Date.now()/1000),
     cooldownAtSec:extras.cooldownBySym?.[sym],lastTrade:extras.lastTradeBySym?.[sym],
     cooldownSec:cfg.cooldownSec,beReentrySec:cfg.beReentrySec});
+  const reentry = readBeWatch(extras.secondChanceBySym?.[sym],sym);
+  const cooldown = gateAfterBe(baseCooldown,reentry);
   try{
     const result=await evaluateOriginal({candidate:extras.legacyPanelRow,sym,tf,rows:paper.rows,
       source:paper.audit.source,failure:paperKlineCoverage(paper.rows,sym,tf,Date.now()),nativeInputs:coinObj.__paperInputs,
       c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
-    return {...result,paperKlineAudit:paper.audit};
+    if(reentry&&result.radarEntry)result.radarEntry.beReentryWatch=reentry;
+    return {...result,paperKlineAudit:paper.audit,beReentryWatch:reentry};
   }catch(err){
     log('LEGACY-V14-ORIGINAL',sym+': '+err.message);
     return {signal:null,veto:'LEGADO_V14_ORIGINAL_INDISPONIVEL',coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
@@ -3105,6 +3114,8 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     tgState.cooldownBySym[sym] = nowSec;
     delete tgState.secondChanceBySym[sym];
   }
+  const reentry = openWatch(w,rec,exitPx,reason);
+  if(reentry)tgState.secondChanceBySym[sym]={...(tgState.secondChanceBySym[sym]||{}),watch:reentry};
 
   tgState.history = Array.isArray(tgState.history) ? tgState.history : [];
   tgState.history.unshift(rec);
@@ -4274,7 +4285,7 @@ async function runCloudAlertCycle() {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
     const res = await auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
       liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,
-      paperKlineBudget, legacyPanelRow
+      paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym
     });
 
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
@@ -4400,6 +4411,12 @@ async function runCloudAlertCycle() {
       if (sig.side !== 'LONG' || d?.version !== 'paper-v14-intrabar-1' || !legacyPanelBySymbol.has(sym))
         return {ok:false,reason:'LONG_SEM_AUTORIDADE_SUPER_PANEL_V14'};
       const receipt=audit.legacyReceipt;
+      if(res.beReentryWatch){
+        const fresh=readBeWatch(tgState.secondChanceBySym?.[sym],sym);
+        if(fresh?.status!=='READY'||fresh.sourcePositionId!==res.beReentryWatch.sourcePositionId||
+          fresh.confirmedMs!==res.beReentryWatch.confirmedMs||receipt?.observedMs<fresh.confirmedMs||Number(sig.stop)<fresh.floor)
+          return {ok:false,reason:'retomada_1m_desatualizada'};
+      }
       if (!d.approved || d.symbol!==sym || d.tf!==sig.tf || d.side!==sig.side ||
           d.setup!==sig.strategyKey || d.eventId!==receipt?.eventId || d.observedMs!==receipt?.observedMs ||
           d.data?.asOfMs!==receipt?.contextMs || sig.paperTrigger!==null || d.triggerCloseSec!==null)
@@ -4483,6 +4500,7 @@ async function runCloudAlertCycle() {
       paperTrigger:sig.paperTrigger,
       legacyPaperReceipt:sig.signalAudit?.structureAudit?.legacyReceipt || null,
       source: 'PAPER_CLOUD',
+      paperReentryFrom: res.beReentryWatch?.sourcePositionId || null,
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
       signalScore: sig.score,
@@ -4678,6 +4696,8 @@ async function runCloudAlertCycle() {
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
     sweepContext,
+    paperReentryWatch: Object.fromEntries(Object.entries(tgState.secondChanceBySym || {})
+      .slice(0,64).flatMap(([sym,x])=>{const obs=readBeWatch(x,sym);return obs?[[sym,obs]]:[];})),
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),
