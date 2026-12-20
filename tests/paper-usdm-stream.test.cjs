@@ -96,3 +96,78 @@ test('live original Paper reports actual WebSocket warmup without invoking REST'
  assert.equal(wait.audit.closedCandles,41);
  assert.equal(wait.audit.mode,'WEBSOCKET_ONLY');
 });
+
+const immediate=()=>new Promise(resolve=>setImmediate(resolve));
+function restRow(open,{buy='150',high='1.2'}={}){
+ return [open,'1',high,'.9','1.1','250',open+step-1,'300',43,'125',buy,'0'];
+}
+function fullRest(before){return Array.from({length:44},(_,i)=>restRow(before-(44-i)*step));}
+
+test('prewarms the complete eAssets universe, skips reusable history and still requires a fresh WS mark', async()=>{
+ let at=t+500; const calls=[],hooks={}, writes=[];
+ const load=Object.fromEntries(Array.from({length:44},(_,i)=>[i,pack(t-(i+1)*step)]));
+ const opts={now:()=>at,makeSocket:()=>({readyState:1,addEventListener:(name,f)=>hooks[name]=f,send(){},close(){}}),
+   read:async key=>key.endsWith('/'+sym)?{[tf]:load}:null,
+   write:async (key,rows)=>writes.push([key,rows]),
+   historyFetch:async(s,period,end,limit)=>{
+    calls.push([s,period,end,limit]); return {ok:true,json:async()=>[...fullRest(end+1),restRow(end+1)]};
+   }};
+ const roster=[sym,...Array.from({length:33},(_,i)=>'S'+i+'USDT')];
+ const stream=createPaperUsdmStream(opts); stream.updateSymbols(roster);
+ await stream.prewarm(); assert.equal(calls.length,0,'wait for Firebase cache check');
+ await immediate(); await stream.prewarm();
+ assert.deepEqual(calls.map(call=>call[0]),roster.slice(1));
+ assert.ok(calls.every(call=>call.slice(1).join(',')===[tf,t-1,64].join(',')));
+ assert.equal(stream.status().history5m.ready,34);
+ const target=roster[1];
+ assert.deepEqual(stream.window(target,tf,45),[],'REST cannot create current price');
+ hooks.message({data:JSON.stringify(packet(t,false,{s:target}))});
+ const {readOriginalPaperStream}=require('../cloud-worker/telegram-top3-notifier.js');
+ const ready=readOriginalPaperStream(stream,target,tf,at);
+ assert.equal(ready.audit.failure,null);
+ assert.equal(ready.audit.source,'RECOVERED_USD_M_CLOSED_WINDOW');
+ assert.equal(ready.audit.historicalRest,44);
+ assert.equal(ready.rows.at(-1).marketTransport,'BINANCE_USDM_PUBLIC_WS');
+ assert.equal(ready.rows.at(-2).observedTrades,43);
+ assert.equal(ready.rows.at(-2).observedBuyQuote,150);
+ await stream.flush(true);
+ assert.ok(Object.values(writes[0][1]).every(p=>p[0]<t),'never persist the REST current candle');
+ const saved=Object.fromEntries(Object.entries(writes[0][1]).filter(([k])=>k.startsWith(target+'/')).map(([k,p])=>[k.split('/').at(-1),p]));
+ const migrated=createPaperUsdmStream({...opts, read:async()=>({[tf]:saved})});
+ migrated.updateSymbols([target]); await immediate(); await migrated.prewarm();
+ assert.equal(calls.length,33,'no repeat REST when transitioning to a new turn');
+ hooks.message({data:JSON.stringify(packet(t,false,{s:target}))});
+ assert.equal(readOriginalPaperStream(migrated,target,tf,at).audit.failure,null);
+});
+
+test('REST keeps true gaps and official WS closes, and one 451 disables REST for all symbols', async()=>{
+ let at=t+500, calls=0, denied=false; const hooks={};
+ const s=createPaperUsdmStream({now:()=>at,makeSocket:()=>({readyState:1,addEventListener:(e,f)=>hooks[e]=f,send(){},close(){}}),
+   historyFetch:async()=>{
+    calls++; if(denied)return {ok:false,status:451};
+    return {ok:true,json:async()=>fullRest(t).filter(r=>r[0]!==t-8*step)};
+   }});
+ s.updateSymbols([sym]); await immediate();
+ hooks.message({data:JSON.stringify(packet(t-step,true,{Q:'0'}))});
+ await s.prewarm();
+ hooks.message({data:JSON.stringify(packet(t,false))});
+ assert.equal(s.window(sym,tf,45).length,8);
+ assert.equal(s.window(sym,tf,45).at(-2).observedBuyQuote,0);
+ assert.equal(s.status().history5m.ready,0);
+ denied=true; s.updateSymbols([sym,'APRUSDT','RIVERUSDT']); await immediate(); await s.prewarm();
+ assert.equal(calls,2);
+ assert.equal(s.status().history5m.rest,'HTTP_451');
+ at+=3600000; await s.prewarm(); assert.equal(calls,2);
+});
+
+test('malformed and duplicate REST candles cannot seed the live window',async()=>{
+ for(const broken of [rows=>rows.push(rows[0]),rows=>rows.at(-1)[2]='0.8']){
+  const hooks={}, rows=fullRest(t); broken(rows);
+  const s=createPaperUsdmStream({now:()=>t+500,makeSocket:()=>({readyState:1,addEventListener:(e,f)=>hooks[e]=f}),
+    historyFetch:async()=>({ok:true,json:async()=>rows})});
+  s.updateSymbols([sym]); await immediate(); await s.prewarm();
+  hooks.message({data:JSON.stringify(packet(t,false))});
+  assert.equal(s.window(sym,tf,45).length,1);
+  assert.equal(s.status().history5m.rest,'NO_VALID_HISTORY');
+ }
+});
