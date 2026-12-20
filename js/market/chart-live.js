@@ -239,6 +239,8 @@ function connectLiveKlineWs(sym, tf, isSpotOnly = false) {
 
 async function loadAllData() {
       const seq = ++__eqDeps.STATE.loadSeq;
+      __eqDeps.STATE.paperEntryMarket = null;
+      if (__eqDeps.STATE.paperEntryFeed) (0, __eqDeps.applyChartMarkers)();
       if (depthContextSymbol && depthContextSymbol !== __eqDeps.STATE.symbol) {
         (0, __eqDeps.disconnectLiveLiquidityDepth)();
         depthContextSymbol = '';
@@ -338,6 +340,14 @@ async function loadAllData() {
           color: b.close >= b.open ? 'rgba(34, 197, 94, 0.24)' : 'rgba(255, 30, 66, 0.24)'
         })));
         __eqDeps.STATE.chart.timeScale().fitContent();
+      }
+
+      __eqDeps.STATE.paperEntryMarket = {
+        symbol: sym, tf, market: isSpotOnly ? 'BINANCE_SPOT' : 'BINANCE_USDM'
+      };
+      if (__eqDeps.STATE.paperEntryFeed) {
+        (0, __eqDeps.applyChartMarkers)();
+        void __eqDeps.STATE.paperEntryFeed.refresh();
       }
 
       const lastBar = __eqDeps.STATE.candles[__eqDeps.STATE.candles.length - 1];

@@ -24,6 +24,7 @@
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
 <script src="./js/core/paper-account-ledger.js?v=5.5.3"></script>
 <script src="./js/core/desk-cloud-client.js?v=5.2.1"></script>
+<script src="./js/ui/chart-paper-entries.js?v=1"></script>
 <script src="./js/core/engine-control-config.js?v=5.5.8-ws-only"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
@@ -594,6 +595,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         </div>
         <button id="btnTogLtb" type="button" class="chip grn">📐 LTB</button>
         <button id="btnTogEma" type="button" class="chip on">EMA/F4</button>
+        <button id="desk-paper-entries" type="button" class="chip" aria-pressed="true" title="Entradas simuladas confirmadas, nos candles de futuros">Entradas Paper</button>
         <span id="posBadge" class="pos-b">RAIZ · F3</span>
       </div>
     </div>
@@ -1171,7 +1173,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         if(Array.isArray(a)&&a.length>=24){
           var mu=urls[i].m, isUsdM=i===0, seenAt=Date.now(), rows=sortAsc(a.map(function(k){
             var o=+k[1]*mu,h=+k[2]*mu,lw=+k[3]*mu,c=+k[4]*mu,v=(+k[5]||0)/mu,qv=+k[7]||(v*c),trd=+k[8]||0,tb=(+k[9]||0)/mu,tbq=+k[10]||(tb*c);
-            return{time:Math.floor(+k[0]/1000),open:o,high:h,low:lw,close:c,volume:qv>0?qv:v*c,rawVolCoin:v,trades:trd,quoteVolume:qv,takerBuyVol:qv>0?tbq:tb*c,
+            return{market:isUsdM?'BINANCE_USDM':'BINANCE_SPOT',time:Math.floor(+k[0]/1000),open:o,high:h,low:lw,close:c,volume:qv>0?qv:v*c,rawVolCoin:v,trades:trd,quoteVolume:qv,takerBuyVol:qv>0?tbq:tb*c,
               observedBuyQuote:isUsdM?window.EncryptosPhasesF1F6?.evidenceBarFromBinance?.(k,seenAt)??null:null,
               observedTrades:isUsdM?window.EncryptosPhasesF1F6?.evidenceTradesFromBinance?.(k,seenAt)??null:null};
           }));
@@ -1423,9 +1425,17 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     });
   }
 
+  const paperEntryFeed=window.EncryptosChartPaperEntries?.mount({
+    getContext:()=>!S.demo&&S.candles.length?{
+      symbol:S.sym,tf:S.tf,candles:S.candles,market:S.paperChartMarket
+    }:null,
+    repaint:()=>S.cSer?.setMarkers(paperEntryFeed.markers()),
+    button:$id('desk-paper-entries')
+  });
   function paintAll(fit){
     if(!initCh()||!S.candles.length||!S.pack)return;
     S.cSer.setData(S.candles);
+    if(paperEntryFeed)S.cSer.setMarkers(paperEntryFeed.markers());
     var p=S.pack;
     if(S.showEma){
       S.e29.setData(S.candles.map(function(c,i){return{time:c.time,value:p.ema29[i]};}));
@@ -1438,7 +1448,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var act=S.locAudit, ow=confirmedBook()?.open?.find(row=>row.symbol===S.sym), pl=ow?{entry:ow.entry,stop:ow.stop,liq1:ow.liq1,f4Break:act?.plan?.f4Break}:act?.plan;
     if(pl && S.showEma){
       var lines=[{p:pl.stop,t:'STOP BASE',c:'#ff4769',s:2},{p:pl.liq1,t:'0x0+25%',c:'#00ff88',s:2}];
-      if(ow && ow.entry>0) lines.push({p:ow.entry,t:'ENTRADA PAPER',c:'#38bdf8',s:2});
+      if(ow && ow.entry>0 && S.paperChartMarket==='BINANCE_USDM' && !S.demo) lines.push({p:ow.entry,t:'ENTRADA PAPER',c:'#38bdf8',s:2});
       if(pl.f4Break>0) lines.push({p:pl.f4Break,t:'GATILHO F4',c:'#38bdf8',s:1});
       if(S.plan4h?.ema46>0) lines.push({p:S.plan4h.ema46,t:'EMA46 4H',c:'#58c8dc',s:2});
       lines.forEach(function(x){if(+x.p>0)try{S.pLines.push(S.cSer.createPriceLine({price:+x.p,color:x.c,lineWidth:1,lineStyle:x.s,axisLabelVisible:true,title:x.t}));}catch(_){}});
@@ -1472,7 +1482,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     const current=++loadId;
     setMarketWsState('connecting');
     if(S.sym!==nSym(sym)) $id('agNodes').replaceChildren();
-    S.sym=nSym(sym); S.tf=tf||S.tf; S.locAudit=null; S.candles=[];
+    S.sym=nSym(sym); S.tf=tf||S.tf; S.locAudit=null; S.candles=[]; S.paperChartMarket=null;
+    S.cSer?.setMarkers([]);
     $id('fullChart').hidden=false;
     $id('fullChart').href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);
     $id('chSym').textContent=sSym(S.sym)+'-PERP';
@@ -1507,6 +1518,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     $id('tvMount').style.visibility='';
     $id('ltbCanvas').style.visibility='';
     S.candles=res[0];
+    S.paperChartMarket=res[0][0]?.market;
     S.c5m=S.tf==='5m'?res[0]:(res[1]||[]);
     S.c15m=S.tf==='15m'?res[0]:(res[2]||[]);
     S.c1h=S.tf==='1h'?res[0]:(res[3]||[]);
@@ -1518,7 +1530,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     S.pack4h=S.c4h.length>=24?calcTechPack(S.c4h,'4h'):null;
     S.locAudit=runFull5ModuleAudit(S.sym);
 
-    paintAll(fit!==false); startWs(S.sym,S.tf); fetchBookRest(S.sym);
+    paintAll(fit!==false); if(paperEntryFeed)void paperEntryFeed.refresh(); startWs(S.sym,S.tf); fetchBookRest(S.sym);
     var act=S.locAudit;
     if(act){
       addLog(act.verdict==='APPROVED'?'LONG':'SKIP',S.sym,S.tf+' · '+act.subBotId+' · '+act.phase+' · '+act.vetoReason,act.ltbBroken?'↑LTB':(act.score+'pt'),act.verdict==='APPROVED');
@@ -2674,7 +2686,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     renderTickers(); renderEquity();
     if(S.queue.length) openCoin(S.queue[0].symbol, S.queue[0].decision?.tf||S.tf, true, false);
   };
-  $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();};
+  $id('btnModeSim').onclick=function(){S.demo=!S.demo;renderRunMode();renderEquity();if(paperEntryFeed){S.cSer?.setMarkers(paperEntryFeed.markers());void paperEntryFeed.refresh();}};
   var cfgOpener=null;
   var openM=function(){
     cfgOpener=this;renderCfg();$id('cfgBg').classList.add('open');
