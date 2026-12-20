@@ -513,8 +513,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=8"></script>
 <link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.3">
-<link rel="stylesheet" href="./css/desk-positions.css?v=2">
-<script src="./js/ui/desk-positions.js?v=2"></script>
+<link rel="stylesheet" href="./css/desk-positions.css?v=3">
+<script src="./js/strategy/paper-execution.js?v=1.0"></script>
+<script src="./js/ui/desk-live-marks.js?v=1"></script>
+<script src="./js/ui/desk-positions.js?v=3"></script>
 </head>
 <body class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
@@ -1688,6 +1690,30 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   }
   const positionTabs={cloud:'☁ Nuvem 24/7',local:'🛡 Local',closed:'▤ Fechados'};
   let positionTab='cloud',positionPage=0;
+  const deskMarks=window.EncryptosDeskLiveMarks;
+  let livePositionBases=new Map(), positionQuoteFrame=0;
+  const positionPriceFeed=deskMarks?.createFeed({WebSocketCtor:window.WebSocket,onQuote:()=>{
+    if(!positionQuoteFrame)positionQuoteFrame=requestAnimationFrame(()=>{
+      positionQuoteFrame=0;paintDeskLiveMarks();
+    });
+  }});
+  function paintDeskLiveMarks(){
+    if(!deskMarks||S.demo||positionTab!=='cloud'||document.hidden)return;
+    const active=!!confirmedBook();
+    const signed=n=>(n>0?'+':'')+n.toFixed(1)+'%';
+    for(const el of $id('ledgerRows').querySelectorAll('[data-live-position]')){
+      const row=active?livePositionBases.get(el.dataset.livePosition):null;
+      const q=row?positionPriceFeed?.get(row.symbol):null;
+      const display=row&&q?deskMarks.estimate(row,q):null;
+      const px=el.querySelector('[data-live-price]'),roe=el.querySelector('[data-live-roe]');
+      const state=el.querySelector('[data-live-state]');
+      px.textContent=display?'$'+fPx(display.price):'';
+      roe.textContent=display?signed(display.roe)+' ROE estimado':'';
+      roe.dataset.tone=display?(display.roe>0?'gain':display.roe<0?'loss':'neutral'):'neutral';
+      state.textContent=display?'Ao vivo · Binance USD-M':'Ao vivo indisponível · veja ROE Paper';
+    }
+  }
+
   async function refreshPositionDetails(){
     const api=window.EncryptosDeskPositions,book=confirmedBook();
     if(!api||S.demo||!book||S.positionLoading)return;
@@ -1725,7 +1751,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       'TF '+(fresh(S.radar?.ts)?S.radar?.activeConfig?.entryTf||S.radar?.activeConfig?.engineTf||'—':'—'),
       'Posições simuladas'
     ].join(' · ');
-    if(S.demo||!api)return;
+    if(S.demo||!api){livePositionBases.clear();positionPriceFeed?.setSymbols([]);return;}
     const groups=api.model(confirmedBook(),S.positionDetails?.scope===JSON.stringify(getFbCfg())?S.positionDetails:null,Date.now(),
       fresh(S.radar?.ts)?S.radar?.paperPositionMarks:null);
     document.querySelectorAll('[data-dp-tab]').forEach(b=>{
@@ -1740,6 +1766,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       :positionTab==='local'?'Posições Radar / Terminal registradas no Ledger.'
       :'Fechar encerra somente a posição simulada. Não envia ordem à corretora.';
     const rows=groups[positionTab];
+    livePositionBases=new Map(positionTab==='cloud'?(rows||[]).flatMap(row=>{
+      const b=deskMarks?.basis(row,row.liveRecord);
+      return b?[[row.id,b]]:[];
+    }):[]);
+    positionPriceFeed?.setSymbols(document.hidden?[]:[...livePositionBases.values()].map(x=>x.symbol));
     const pageCount=Math.max(1,Math.ceil((rows?.length||0)/8));
     positionPage=Math.min(positionPage,pageCount-1);
     const history=positionTab==='closed';
@@ -1753,14 +1784,15 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     const focusKey=focus?.closest('details')?.dataset.positionKey;
     const focusAction=focus?.dataset?.dpClose;
     const html=rows?.length?(history?rows.slice(positionPage*8,positionPage*8+8):rows).map(row=>api.rowHtml(row,{
-      price:n=>Number(n)>0?'$'+fPx(n):'—',close:!S.commandPending,expanded
+      price:n=>Number(n)>0?'$'+fPx(n):'—',close:!S.commandPending,expanded,live:livePositionBases.has(row.id)
     })).join(''):'<div class="dp-empty">'+(rows===null?(history?'Histórico da nuvem sem atualização recente.':'Aguardando confirmação do Ledger.')
       :history?'Nenhum fechamento publicado.':'Nenhuma posição aberta nesta aba.')+'</div>';
-    if(list.innerHTML!==html){
-      list.innerHTML=html;
+    if(S.positionHtml!==html){
+      S.positionHtml=html;list.innerHTML=html;
       if(focusKey)[...list.querySelectorAll('details')].find(el=>el.dataset.positionKey===focusKey)?.querySelector(focus.tagName==='A'?'a':'summary')?.focus({preventScroll:true});
       if(focusAction)[...list.querySelectorAll('[data-dp-close]')].find(el=>el.dataset.dpClose===focusAction)?.focus({preventScroll:true});
     }
+    paintDeskLiveMarks();
   }
   $id('dpLive').addEventListener('click',function(event){
     const tab=event.target.closest('[data-dp-tab]')?.dataset.dpTab;
@@ -2703,6 +2735,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
     refreshFreshness();
+    paintDeskLiveMarks();
     if(sc%5===0){renderHealth();updateHud();if(positionTab==='closed')renderDeskPositions();}
     if(!S.demo && S.radar && Date.now()-S.radar.ts>120000 && !S.expired){S.expired=true;renderBotTogglePill();renderEquity();renderOpenPositions();refreshRank(S.lastRankBatch);S.queue=buildAltSurfQueue();renderTickers();}
     if(!document.hidden&&S.autoRadar&&S.queue.length>1){
@@ -2719,6 +2752,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   },1000);
   setInterval(function(){if(!document.hidden)syncCloud(false);},14000);
   document.addEventListener('visibilitychange',function(){
+    renderDeskPositions();
     if(document.hidden)return;
     syncCloud(false);
     if(loadId && (!S.wsM || S.wsM.readyState>=2))openCoin(S.sym,S.tf,false,false);

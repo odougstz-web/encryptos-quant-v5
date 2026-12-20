@@ -70,7 +70,7 @@
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, cloud, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -86,7 +86,7 @@
     const ts = Number(row.closedAt ?? row.closedSec);
     return ts < 1e12 ? ts * 1000 : ts;
   }
-  function rowHtml(row, { price, close, expanded = new Set() }) {
+  function rowHtml(row, { price, close, expanded = new Set(), live = false }) {
     const progress = row.closed ? '' : '<div class="dp-progress">' +
       '<span class="dp-bars" aria-hidden="true">' + [0,1,2,3,4].map(i => '<i' +
       (row.stage !== null && i <= row.stage ? ' class="is-lit"' : '') + '></i>').join('') +
@@ -110,7 +110,7 @@
       '><summary class="dp-button">🔬 Análise</summary><div class="dp-analysis-body">' + details + '</div></details>' +
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
         '<button class="dp-button dp-close" type="button" data-dp-close="' + esc(row.symbol) + '">× Fechar</button>' : '') +
-      '</div>' + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + progress + '</article>';
+      '</div>' + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + (live ? '<div class="dp-live-line" data-live-position="'+esc(row.id)+'"><span data-live-state>Conectando preço ao vivo…</span><span data-live-price></span><strong class="dp-roe" data-live-roe></strong></div>' : '') + progress + '</article>';
   }
   const api = { groupEvents, openIds, model, rowHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;

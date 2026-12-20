@@ -289,3 +289,28 @@ test('Desk positions separate canonical Cloud, local and recent closes without i
   assert.match(view,/data-dp-close="OUSDT"/);
   assert.doesNotMatch(panel.rowHtml(shown.local[0],{price:()=>'$0.005481',close:true}),/data-dp-close/);
 });
+
+test('Desk estimates live ROE only from fresh exact USD-M marks and ledger-confirmed quantities', () => {
+  const live = require('../js/ui/desk-live-marks.js');
+  const execution = require('../js/strategy/paper-execution.js');
+  const now=1797738000000;
+  const row={symbol:'OUSDT',side:'LONG',source:'PAPER_CLOUD',status:'OPEN',entry:100,remainingFraction:.5};
+  const record={...row,marginUsd:100,remainingQty:5,realizedNetUsd:15,openedAt:now-20000,snapshot:{
+    legacyPaperReceipt:{kind:'PAPER_LEGACY_V14_INTRABAR',symbol:'OUSDT',side:'LONG',source:'DIRECT_USD_M_WEBSOCKET'}
+  }};
+  const b=live.basis(row,record);
+  assert.ok(b);
+  assert.equal(live.basis(row,{...record,status:'CLOSING'}),null);
+  assert.equal(live.basis(row,{...record,remainingFraction:1}),null);
+  assert.equal(live.basis(row,{...record,snapshot:{}}),null);
+  assert.equal(live.basis(row,{...record,snapshot:{legacyPaperReceipt:{...record.snapshot.legacyPaperReceipt,source:'BITGET'}}}),null);
+  const packet={stream:'ousdt@markPrice@1s',data:{e:'markPriceUpdate',s:'OUSDT',p:'98',E:now-100}};
+  const q=live.quoteEvent(packet,now);
+  assert.equal(live.estimate(b,q,now).roe,15+execution.leg('LONG',100,98,5).netUsd);
+  assert.equal(live.estimate(b,{...q,price:90},now).roe,15+execution.leg('LONG',100,90,5).netUsd);
+  assert.equal(live.estimate(b,{...q,ts:now-10000},now),null);
+  assert.equal(live.estimate({...b,openedAt:now-10},q,now),null);
+  assert.equal(live.quoteEvent({...packet,stream:'ethusdt@markPrice@1s'},now),null);
+  assert.equal(live.quoteEvent({...packet,data:{...packet.data,E:now+3000}},now),null);
+  assert.equal(live.quoteEvent({...packet,data:{...packet.data,p:'0'}},now),null);
+});

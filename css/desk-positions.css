@@ -53,3 +53,7 @@ body.eq-premium.desk-carbon .desk-root .fl-mid>.dp-panel {height:auto;min-width:
 }
 
 .dp-mark-state {color:#a1a1ad;font-size:10px;margin:4px 0 0;line-height:1.35}
+
+.dp-live-line {display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap;color:#b1b1bd;font-size:10px;margin:5px 0 0;line-height:1.45}
+.dp-live-line [data-live-state] {color:#8dced5}
+.dp-live-line [data-live-price] {color:#dedee5}
