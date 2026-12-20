@@ -54,7 +54,7 @@ test('treina, grava nas tabelas e publica no Firebase com dados sintéticos', as
       }
       throw new Error(`Unexpected URL: ${url}`);
     };
-    await trainer.main();
+    await trainer.legacyTrainer();
     assert(writes.some(x => x.path === '/rest/v1/ml_samples' && x.body.length));
     assert(writes.some(x => x.path === '/rest/v1/ml_models'));
     const brain = writes.find(x => x.path.endsWith('/ml_brain_live.json')).body;

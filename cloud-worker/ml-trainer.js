@@ -155,7 +155,7 @@ async function fbReq(path, method = 'GET', body = null) {
   if (!FIREBASE_DB_URL.startsWith('https://')) return null;
   const cleanPath = String(path || '').replace(/^\/+/, '');
   const auth = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
-  const r = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${cleanPath}.json${auth}`, {
+  const r = await fetch(`${FIREBASE_DB_URL}/encryptos_v5${cleanPath?'/'+cleanPath:''}.json${auth}`, {
     method,
     headers: body !== null ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
     body: body !== null ? JSON.stringify(body) : undefined
@@ -1025,7 +1025,7 @@ function unpackCoinsFromLatest(latestCloud) {
 /* =========================================================================
  * 5. PIPELINE PRINCIPAL DE TREINAMENTO 16D MULTI-ESTRATÉGIA (E1 / E2 / E3)
  * ========================================================================= */
-async function main() {
+async function legacyTrainer() {
   const activeKey = getActiveSupabaseKey();
   const hasSupabase = Boolean(SUPABASE_URL && activeKey);
   const keyStatus = activeKey
@@ -1353,6 +1353,46 @@ async function main() {
   return brainPayload;
 }
 
+// New official entry point. The previous SQL/mining pipeline is retained in
+// code for historical reproducibility, not read or invoked by this cohort.
+async function main({db=fbReq,clock=Date.now}={}) {
+  const cohort=require('./ml-paper-cohort');
+  const [prior,positions,curation,forensic,neural,currentBrain,currentCompact]=await Promise.all([
+    db('ml_paper_v3'),db('paper_execution_ledger/positions'),db('ml_curation_vault'),
+    db('forensic_ml_bank'),db('neural_pattern_vault'),db('ml_brain_live'),db('ml_dataset_compact')
+  ]);
+  if(!Number.isSafeInteger(prior?.cutoverMs)&&prior!==null)throw Error('Estado da coorte ML inválido; nenhum reset aplicado.');
+  if(prior && prior.cohort!==cohort.COHORT)throw Error('Coorte ML diferente; nenhuma publicação efetuada.');
+  const now=clock();
+  const cutoverMs=prior?.cutoverMs??now;
+  const refs=cohort.references(curation,forensic,neural);
+  const dataset=cohort.buildRows(positions,cutoverMs);
+  const heads=rows=>({
+    realized:cohort.modelFor(rows,'y_win',trainLogisticHead),
+    excursion:cohort.modelFor(rows,'y_mega',trainLogisticHead)
+  });
+  const models={global:heads(dataset)};
+  for(const setup of ['E1','E2','E3'])models[setup]=heads(dataset.filter(x=>x.strategyKey===setup));
+  const good=dataset.filter(x=>x.y_win===1).length;
+  const status=models.global.realized.status==='SHADOW_EVALUATED'?'SHADOW_ONLY':'COLLECTING';
+  const report={schema:'encryptos.ml.paper_cohort.v1',cohort:cohort.COHORT,version:cohort.VERSION,
+    status,mode:'SHADOW_ONLY',cutoverMs,updatedAt:now,retainedReferences:refs,models,
+    samples:dataset.length,positive:good,negative:dataset.length-good,mega:dataset.filter(x=>x.y_mega===1).length};
+  const archivedAt=prior?.archivedAt??now;
+  const updates={ml_paper_v3:{...report,archivedAt},
+    ml_brain_live:{schema:'encryptos.ml.paper_cohort.v1',version:cohort.VERSION,cohort:cohort.COHORT,
+      status,curationPolicyMode:'PAPER_V14_SHADOW',isRealTrainedModel:false,totalSamplesInDb:dataset.length,
+      totalPosSamples:good,totalNegSamples:dataset.length-good,cutoverMs,updatedAt:now,retainedReferences:refs},
+    ml_dataset_compact:{cohort:cohort.COHORT,curationMode:'PAPER_V14_SHADOW',updatedAt:now,count:dataset.length,
+      posCount:good,negCount:dataset.length-good,samples:dataset.slice(-700)}};
+  if(!prior)updates['ml_paper_v3_archive/'+archivedAt]={brain:currentBrain,compact:currentCompact,archivedAt};
+  // Atomically switch active readers and save the rollback copy; no DELETE
+  // against the journal, account, curated wins, forensic vault, or Supabase.
+  await db('', 'PATCH',updates);
+  log('ML-PAPER-V3',JSON.stringify({cutoverMs,status,references:refs,samples:dataset.length,positive:good,negative:dataset.length-good}));
+  return report;
+}
+
 if (require.main === module) {
   main().catch((err) => {
     console.error('[ML-FATAL]', err.message || err);
@@ -1391,5 +1431,6 @@ module.exports = {
   splitDatasetWithTemporalEmbargo,
   trainLogisticHead,
   trainStrategySpecialists,
+  legacyTrainer,
   main
 };

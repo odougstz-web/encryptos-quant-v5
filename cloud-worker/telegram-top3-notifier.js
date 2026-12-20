@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.10';
+const VERSION = '5.5.11';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -3051,6 +3051,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     vec8: Array.isArray(w.vec8) ? w.vec8 : null,
     vec16: Array.isArray(w.vec16) ? w.vec16 : null,
     mlProbAtEntry: w.mlProb || null,
+    mlEntryV3: w.mlEntryV3 || null,
     openedSec: w.openedSec || 0,
     telegramEntryStatus: String(w.telegramEntryStatus || 'untracked'),
     telegramEntrySentAt: Number(w.telegramEntrySentAt) || 0,
@@ -4545,6 +4546,7 @@ async function runCloudAlertCycle() {
       mlProb: sig.mlProb,
       vec8: sig.vec8,
       vec16: sig.vec16,
+      mlEntryV3: sig.mlEntryV3 || null,
       openedSec: Math.floor(Date.now() / 1000),
       telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
       telegramEntrySentAt: 0,

@@ -33,7 +33,9 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   tape[sym+':1h']=(c1h||[]).filter(b=>known(b,sym,'1h'));
   tape[sym+':4h']=(c4h||[]).filter(b=>known(b,sym,'4h'));
   tape['BTCUSDT:'+tf]=(btcRows||[]).filter(b=>b.marketSymbol==='BTCUSDT'&&b.marketTf===tf);
-  const result=await runtime.audit(candidate,tf,tape,liquidity);
+  const result=await runtime.audit(candidate,tf,tape,liquidity,true);
+  const feature=result.mlFeature;
+  delete result.mlFeature;
   const p=result.plan, setup=TYPES[result.chosenEngine?.id], score=result.scores?.[setup]??result.ensembleScore??0;
   const approved=result.readyToEnter===true&&!!setup&&!!p;
   const receipt=approved?{
@@ -96,6 +98,10 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     beLockStopPrice:entry*(1+0.0015/2)/(1-0.0015/2),approxLiqPrice:null,
     oiTrend:common.oiEff,oiAvailable:true,takerRatio:result.closedTaker,paperTrigger:null,
     signalAudit:radarEntry,decisionContract:radarEntry,rootPillars:[],trapPillars:[],vec8:null,vec16:null,
+    mlEntryV3:feature?.timeSec===live.marketOpenTimeMs/1000 ? {
+      schema:'PAPER_V14_USDM_VEC16_V1',symbol:sym,tf,setup,asOfMs:at,eventId:receipt.eventId,
+      vec16:feature.vec16
+    } : null,
     stopMode:'STRUCTURAL',surfPresetVersion:2};
   return {signal,veto:null,radarEntry,auditTf:tf};
 }
