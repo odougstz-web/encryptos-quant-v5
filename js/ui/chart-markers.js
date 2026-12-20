@@ -150,6 +150,7 @@ function applyChartMarkers() {
         combined.push(...window.__EQ_WYCKOFF_LIQ_MARKERS__);
       }
 
+      combined.push(...(__eqDeps.STATE.paperEntryFeed?.markers() || []));
       const validMarkers = combined.filter((m) => m && Number.isFinite(m.time));
       validMarkers.sort((a, b) => a.time - b.time);
       window.__EQ_ACTIVE_CHART_MARKERS__ = validMarkers;

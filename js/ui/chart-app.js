@@ -379,6 +379,15 @@
 
     
 
+    STATE.paperEntryFeed = window.EncryptosChartPaperEntries?.mount({
+      getContext: () => {
+        const loaded = STATE.paperEntryMarket;
+        return loaded && loaded.symbol === STATE.symbol && loaded.tf === STATE.tf
+          ? { ...loaded, candles: STATE.candles } : null;
+      },
+      repaint: applyChartMarkers,
+      button: document.getElementById('btn-paper-entries')
+    });
     window.__EQ_REFRESH_MERGED_MARKERS__ = applyChartMarkers;
 
     

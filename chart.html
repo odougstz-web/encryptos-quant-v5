@@ -264,6 +264,9 @@
         <button id="btn-toggle-glue" type="button" title="Grudar sinais HFT diretamente nos candles" class="px-2 py-0.5 rounded-md border bg-terminal-850 text-white border-terminal-700 font-semibold transition">
           Grudar Candles: ON
         </button>
+        <button id="btn-paper-entries" type="button" aria-pressed="true" title="Entradas simuladas confirmadas, nos candles de futuros" class="px-2 py-0.5 rounded-md border bg-terminal-900 border-terminal-800 text-[#00ff88] aria-pressed:text-[#00ff88]">
+          Entradas Paper
+        </button>
         <button id="btn-toggle-hud" type="button" class="px-2 py-0.5 rounded-md border bg-terminal-900 text-[#8a8a95] border-terminal-800 transition">
           HUD: OFF
         </button>
@@ -392,7 +395,9 @@
   <script src="./js/market/liquidity-book.js"></script>
   <script src="./js/ui/liquidity-view.js"></script>
   <script src="./js/ui/wyckoff-overlay.js"></script>
-  <script src="./js/ui/chart-markers.js"></script>
+  <script src="./js/core/desk-cloud-client.js?v=5.2.1"></script>
+  <script src="./js/ui/chart-paper-entries.js?v=1"></script>
+  <script src="./js/ui/chart-markers.js?v=paper-entries-1"></script>
   <script src="./js/ui/flow-view.js"></script>
   <script src="./js/market/chart-data.js"></script>
   <script src="./js/ui/indicator-view.js"></script>
@@ -403,10 +408,10 @@
   <script src="./js/core/engine-control-config.js?v=5.5.1-feed-ui"></script>
   <script src="./js/ui/ml-view.js?v=5.2.2"></script>
   <script src="./js/ui/chart-sidebar.js"></script>
-  <script src="./js/market/chart-live.js?v=5.4"></script>
+  <script src="./js/market/chart-live.js?v=5.4-paper-entries-1"></script>
   <script src="./js/ui/chart-events-1.js"></script>
   <script src="./js/ui/chart-events-2.js?v=5.3"></script>
-  <script src="./js/ui/chart-app.js"></script>
+  <script src="./js/ui/chart-app.js?v=paper-entries-1"></script>
   <script src="./js/ui/unified-header.js"></script>
   <script src="./js/ui/blackbox-copy-bridge.js?v=1.0.0"></script>
   <script src="./js/strategy/liquidity-watch.js?v=1"></script>
