@@ -118,7 +118,7 @@ function fixture() {
   return {asOfMs,coins,klines,tf:'5m',options:{onlyBinanceAlpha:false}};
 }
 
-async function replay({sha,pr,paths},snapshot){
+async function replay({sha,pr,paths},snapshot,capture){
   const {asOfMs,coins,klines,tf,options,config}=structuredClone(snapshot);
   assert(Number.isSafeInteger(asOfMs) && asOfMs>1e12 && coins && klines && tf);
   const missing=new Set();
@@ -139,7 +139,16 @@ async function replay({sha,pr,paths},snapshot){
   ctx.window=ctx; ctx.addEventListener=()=>{}; ctx.setInterval=()=>0;
   for(const path of paths){
     const src=execFileSync('git',['show',sha+':'+path],{encoding:'utf8',maxBuffer:8e6});
-    vm.runInContext(src,ctx,{filename:path,timeout:5000});
+    let code=src;
+    if(capture && pr==='15dec' && path==='js/ui/super-ensemble-panel.js'){
+      // Expõe o despachante histórico apenas no sandbox. Nenhum storage persistente.
+      code=src.replace('VERSION: VERSION,','dispatchOffline: dispatchToPaperBot, VERSION: VERSION,');
+      ctx.EncryptosPaperTelegram={openPaperPosition(order,opts){
+        assert.equal(opts.manual,false);
+        capture(structuredClone(order));
+      }};
+    }
+    vm.runInContext(code,ctx,{filename:path,timeout:5000});
   }
   if(config && ctx.EncryptosEngineControl) ctx.EncryptosEngineControl.applyRemote(config);
   if(!config && !process.argv[2] && ctx.EncryptosE123Decision?.readPaperInputs) for(const coin of Object.values(coins)) coin.__paperInputs=ctx.EncryptosE123Decision.readPaperInputs(coin,asOfMs);
@@ -148,6 +157,7 @@ async function replay({sha,pr,paths},snapshot){
   const audit=[];
   for(const item of funnel.top5Seed){
     const a=await panel.auditCoinAcross3Engines(item,tf);
+    if(capture && pr==="15dec" && a.readyToEnter) panel.dispatchOffline(a,false);
     audit.push({symbol:item.symbol,bucket:item.bucket,state:item.bucketState,score:item.ensembleScore,
       engine:a.chosenEngine?.id,ready:a.readyToEnter,reason:a.reason,plan:a.plan});
   }
@@ -178,7 +188,8 @@ function management({sha,pr}) {
   return {pr,trace,exit:env.exit};
 }
 
-(async()=>{
+module.exports={fixture,replay,legacy:versions.find(v=>v.pr==="15dec")};
+if(require.main===module) (async()=>{
   const file=process.argv[2];
   const snapshot=file?JSON.parse(fs.readFileSync(file,'utf8')):fixture();
   const results=[];
