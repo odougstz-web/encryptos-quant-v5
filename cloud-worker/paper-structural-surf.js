@@ -62,24 +62,32 @@ function proposeTrail(w,rows,book,px,now){
     if(![-2,-1,1,2].every(k=>b.low<t[i+k].low))continue;
     if(t.slice(i+1).some(c=>c.low<=b.low))continue;
     const wall=observedWall(book,w.symbol,'BID',now,b.low,px);
-    const stop=Number(((wall?.price||b.low)*0.9995).toPrecision(10));
+    // A nearby lower pocket can leave breathing room below the confirmed
+    // pivot. An estimate cannot widen a stop already on the position.
+    const lower=estimateMagnet(book,w.symbol,px,now,'LONG',b.low);
+    const anchor=Math.min(b.low,wall?.price||b.low,lower?.price||b.low);
+    const stop=Number((anchor*0.9995).toPrecision(10));
     if(!(stop>w.stop&&stop<px))return null;
     const resistance=observedWall(book,w.symbol,'ASK',now,b.low,px);
     return {stop,pivot:b.low,pivotAt:b.marketOpenTimeMs,confirmedAt:confirmed,appliedAt:now,
-      support:wall?.price||null,resistance:resistance?.price||null,mode:wall?'FUNDO_E_LIQUIDEZ_USDM':'FUNDO_15M'};
+      support:wall?.price||null,lowerPool:lower?.price||null,resistance:resistance?.price||null,
+      mode:lower?'FUNDO_E_BOLSAO_INFERIOR_ESTIMADO':wall?'FUNDO_E_LIQUIDEZ_USDM':'FUNDO_15M'};
   }
   return null;
 }
-function shortMagnet(book,symbol,price,now) {
+function estimateMagnet(book,symbol,price,now,side,pivot=null) {
   const pool=book?.leveragePools;
   if(book?.symbol!==symbol||pool?.isEstimated!==true||
     pool.model!=='OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1'||
     !Number.isSafeInteger(pool.generatedAt)||now-pool.generatedAt<0||now-pool.generatedAt>300000||
     !pos(pool.referencePrice)||Math.abs(pool.referencePrice/price-1)>0.02)return null;
-  const next=(Array.isArray(pool.shortPoolsAbove)?pool.shortPoolsAbove:[]).filter(x=>
-    x?.side==='SHORT_LIQ'&&x.isVirgin===true&&pos(x.price)&&pos(x.usd)&&x.price>price*1.001&&x.price<=price*1.15)
-    .sort((a,b)=>a.price-b.price||b.usd-a.usd)[0];
-  return next ? {price:next.price,source:'SHORTS_ESTIMADOS',seenAt:pool.generatedAt,estimatedUsd:next.usd} : null;
+  const up=side==='SHORT', rows=up?pool.shortPoolsAbove:pool.longPoolsBelow;
+  const next=(Array.isArray(rows)?rows:[]).filter(x=>
+    x?.side===(up?'SHORT_LIQ':'LONG_LIQ')&&x.isVirgin===true&&pos(x.price)&&pos(x.usd)&&
+    (up?x.price>price*1.001&&x.price<=price*1.15:x.price<price*0.999&&x.price>=price*0.85)&&
+    (!pivot || (x.price<=pivot&&x.price>=pivot*0.994)))
+    .sort((a,b)=>(up?a.price-b.price:b.price-a.price)||b.usd-a.usd)[0];
+  return next ? {price:next.price,source:up?'SHORTS_ESTIMADOS':'LONGS_ESTIMADOS',seenAt:pool.generatedAt,estimatedUsd:next.usd} : null;
 }
 
 // Project the rolling squeeze objective independently from visible asks.
@@ -91,7 +99,7 @@ function advanceLiquiditySurf(w,rows,book,live,now){
   if(!fillAt||!pos(price)||!Number.isSafeInteger(observedAt)||observedAt>now||now-observedAt>14000)return null;
   const prev=w.paperLiquiditySurf||{}, old=prev.bookTarget || (prev.target?.source==='BOOK_USDM'?prev.target:null);
   let visited=prev.visited&&now-prev.visited.at<=90*60000?prev.visited:null;
-  if(old?.source==='BOOK_USDM'&&observedAt>=old.seenAt&&observedAt-old.seenAt<=75000&&price>=old.price){
+  if(old?.source==='BOOK_USDM'&&observedAt>=old.seenAt&&observedAt-old.seenAt<=(old.feed==='USD_M_DEPTH20_WS'?5000:75000)&&price>=old.price){
     visited={price:old.price,at:observedAt,source:old.source};
   }
   const frame=FRAME['15m'], expected=Math.floor(now/frame)*frame-frame;
@@ -99,8 +107,11 @@ function advanceLiquiditySurf(w,rows,book,live,now){
     (b.marketTransport===WS||b.marketTransport===REST)&&b.marketObservedAtMs>b.marketCloseTimeMs)
     .map(b=>[b.marketOpenTimeMs,b]));
   const depth=observedWall(book,w.symbol,'ASK',now,0,price,visited?.price);
-  const bookTarget=depth?{price:depth.price,source:'BOOK_USDM',seenAt:book.ts}:null;
-  const poolTarget=shortMagnet(book,w.symbol,price,now);
+  const bookTarget=depth?{price:depth.price,source:'BOOK_USDM',seenAt:book.ts,feed:book.bookFeed||'USD_M_COLLECTOR'}:null;
+  const poolTarget=estimateMagnet(book,w.symbol,price,now,'SHORT');
+  const lowerPool=estimateMagnet(book,w.symbol,price,now,'LONG');
+  const bid=observedWall(book,w.symbol,'BID',now,price,price);
+  const lowerBook=bid?{price:bid.price,source:'BOOK_USDM',seenAt:book.ts,feed:book.bookFeed||'USD_M_COLLECTOR'}:null;
   let target=poolTarget||bookTarget;
   if(!target){
     const bars=[];
@@ -115,6 +126,6 @@ function advanceLiquiditySurf(w,rows,book,live,now){
   const rejection=visited&&prior&&next&&prior.marketOpenTimeMs>=visited.at&&
     prior.close<visited.price&&next.close<prior.low&&price<prior.low
     ? {level:visited.price,broken:prior.low,confirmedAt:next.marketCloseTimeMs+1} : null;
-  return {target,bookTarget,poolTarget,visited,rejection};
+  return {target,bookTarget,poolTarget,lowerTarget:lowerPool||lowerBook,lowerPool,lowerBook,visited,rejection};
 }
 module.exports={exactExitTape,proposeTrail,advanceLiquiditySurf};

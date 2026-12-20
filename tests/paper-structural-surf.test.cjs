@@ -94,3 +94,20 @@ test('the short magnet rolls independently of the actual order book; model alone
  a.equal(y.target.price,119);a.equal(y.visited,null);a.equal(y.rejection,null);
  a.equal(advanceLiquiditySurf(w,[],model(base,111,115),{close:111,marketObservedAtMs:base+301000},base+301000).target,null);
 });
+
+test('lower estimated pocket is shown, can cushion a confirmed pivot, and cannot widen a stop',()=>{
+ const {advanceLiquiditySurf}=require('../cloud-worker/paper-structural-surf');
+ const turn=[111,109,106,108,110].map((low,i)=>row('15m',base+i*f,low)),now=base+5*f;
+ const w={...initial,stop:103,qtyOpen:50,partialStage:2,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base+f}]};
+ const pool={symbol,leveragePools:{isEstimated:true,model:'OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1',
+   generatedAt:now,referencePrice:112,
+   shortPoolsAbove:[{side:'SHORT_LIQ',isVirgin:true,price:116,usd:8000}],
+   longPoolsBelow:[{side:'LONG_LIQ',isVirgin:true,price:109.5,usd:18000},{side:'LONG_LIQ',isVirgin:true,price:105.7,usd:40000}]}};
+ const t=advanceLiquiditySurf(w,turn,pool,{close:112,marketObservedAtMs:now},now);
+ a.equal(t.target.price,116);a.equal(t.lowerTarget.price,109.5);
+ a.equal(t.lowerTarget.source,'LONGS_ESTIMADOS');a.equal(t.rejection,null);
+ const p=proposeTrail(w,turn,pool,112,now);
+ a.equal(p.lowerPool,105.7);a.ok(p.stop<105.7&&p.stop>103);
+ a.equal(proposeTrail({...w,stop:105.8},turn,pool,112,now),null);
+});
