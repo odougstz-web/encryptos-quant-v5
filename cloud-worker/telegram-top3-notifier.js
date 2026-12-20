@@ -28,7 +28,9 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.11';
+const VERSION = '5.5.12';
+const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
+const archiveSweepContext=makeSweepArchive(fbReq);
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -4214,7 +4216,7 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime, legacyV14Runtime.btc);
   tgState.btcRegime = btcRegime;
 
-  let paperRows = [];
+  let paperRows = [], sweepTop10 = [];
   try {
     const asMap=set=>Object.fromEntries([...set].map(x=>[x,true]));
     legacyV14Runtime.setMarket({c3:c3Set,regime:btcRegime,liquidity:liq24x7,registry:{
@@ -4226,9 +4228,11 @@ async function runCloudAlertCycle() {
       symbol==='BTCUSDT'||(Number.isInteger(Number(coin.__panelRank))&&Number(coin.__panelRank)>=1&&
         Number(coin.__panelRank)<=35&&getEffectiveHftMetrics(coin).trMin1>=753)).map(([symbol,coin])=>
         [symbol,coin.__hasNullExp?{...coin,'exp:1m':null,'exp:5m':null}:coin]));
-    paperRows = legacyV14Runtime.panel.evaluateSuperFunnel(originalUniverse, {
+    const funnel = legacyV14Runtime.panel.evaluateSuperFunnel(originalUniverse, {
       enabledBots: cfg.enabledBots, onlyBinanceAlpha: cfg.onlyBinanceAlpha
-    }).top5Seed;
+    });
+    paperRows = funnel.top5Seed;
+    sweepTop10 = funnel.top10;
   } catch (err) {
     log('SUPER-PANEL', 'Falha no scanner Paper: ' + err.message);
   }
@@ -4663,10 +4667,17 @@ async function runCloudAlertCycle() {
     }
   }
 
+  // Diagnostic stage is downstream of all entry/exit decisions.
+  let sweepContext = null;
+  try {
+    sweepContext = projectSweepContext({top10:sweepTop10,top5:paperRows,stream:paperUsdmStream,now:Date.now()});
+    void archiveSweepContext(sweepContext,cycle);
+  } catch (_) { /* An unavailable context must never affect Paper. */ }
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
+    sweepContext,
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),

@@ -91,6 +91,7 @@
   var state = {
     open: true,
     unifiedCleanMode: true,
+    showSweepContext: true,
     onlyBinanceAlpha: false,
     activeBucketFilter: 'ALL', // 'ALL' | 'E1_WAVE_START' | 'E2_PULLBACK' | 'E3_NEW_OPPORTUNITY'
     tf: '15m',
@@ -150,6 +151,7 @@
     var p = lsGet(LS_PREFS_KEY, null);
     if (p && typeof p === 'object') {
       if (typeof p.open === 'boolean') state.open = p.open;
+      if (typeof p.showSweepContext === 'boolean') state.showSweepContext = p.showSweepContext;
       if (typeof p.unifiedCleanMode === 'boolean') state.unifiedCleanMode = p.unifiedCleanMode;
       if (typeof p.onlyBinanceAlpha === 'boolean') state.onlyBinanceAlpha = p.onlyBinanceAlpha;
       if (p.activeBucketFilter && BUCKET_META[p.activeBucketFilter]) state.activeBucketFilter = p.activeBucketFilter;
@@ -163,7 +165,7 @@
 
   function savePrefs() {
     lsSet(LS_PREFS_KEY, {
-      open: state.open, unifiedCleanMode: state.unifiedCleanMode,
+      open: state.open, unifiedCleanMode: state.unifiedCleanMode, showSweepContext: state.showSweepContext,
       onlyBinanceAlpha: state.onlyBinanceAlpha, activeBucketFilter: state.activeBucketFilter,
       tf: state.tf, enabledBots: state.enabledBots
     });
@@ -1355,7 +1357,23 @@
     return result;
   }
 
+  function renderSweepContext() {
+    const api=root.EncryptosBacktestTelegramPaper;
+    document.querySelectorAll('[data-sweep-context]').forEach(function (line) {
+      const ctx=api?.workerSweepContext?.(line.dataset.sweepContext);
+      const labels={SWEPT:'Varreu o fundo',RECLAIMED:'Recuperou o piso',RESUMED:'Retomou',WARMUP:'Carregando velas'};
+      const label=ctx&&Object.hasOwn(labels,ctx.stage)?labels[ctx.stage]:'';
+      line.hidden=!state.showSweepContext||!label;
+      if(!label)return;
+      if(ctx.stage==='WARMUP'){line.textContent='Liquidez · carregando velas';return;}
+      const mark=ctx.stage==='RESUMED'&&Number.isFinite(ctx.activity)?' · '+ctx.activity.toFixed(1)+'× negócios':'';
+      line.textContent='Liquidez · '+label+' · piso '+fmtPx(ctx.lo)+' · fundo '+fmtPx(ctx.defended)+' · teto '+fmtPx(ctx.hi)+mark+
+        (ctx.macroAccepted?' · acima do teto':'');
+    });
+  }
+
   function renderPaperSwitch() {
+    renderSweepContext();
     document.querySelectorAll('[data-worker-symbol]').forEach(function (line) {
       const api = root.EncryptosBacktestTelegramPaper;
       const verdict=api?.workerLongVerdict?.(line.dataset.workerSymbol);
@@ -1496,7 +1514,7 @@
               '<div style="display:flex;justify-content:space-between;font-size:9px;color:#8a8a95;margin-top:3px;">' +
                 '<span>' + c.trMin1 + '/m (' + c.tpsRatio + 'x)</span>' +
                 '<span>OI5 ' + fmtSigned(c.oiEff, 1) + ' · 4H ' + fmtSigned(c.oiTr4h, 0) + '</span>' +
-              '</div></div>';
+              '</div><div hidden data-sweep-context="' + esc(c.symbol) + '" style="color:#67e8f9;font-size:9px;margin-top:4px;"></div></div>';
           }).join('') + '</div>'
       : '<div style="padding:12px;border-radius:12px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
           'Nenhuma moeda qualificada nesta gaveta no momento (Faca Caindo e Moedas Zumbis foram filtradas).' + '</div>';
@@ -1527,6 +1545,7 @@
                     '<span>4P <strong style="color:#fff;">' + (it.classic4P || '--') + '</strong> · Score <strong class="sem-great">' + it.ensembleScore + '</strong></span>' +
                   '</div>' +
                   '<div style="margin-top:7px;padding:7px 9px;border-radius:10px;background:#0c0c10;border:1px solid #23232b;">' +
+                    '<div hidden data-sweep-context="' + esc(it.symbol) + '" style="font-size:10.5px;color:#67e8f9;margin-bottom:3px;"></div>' +
                     '<div data-worker-symbol="' + esc(it.symbol) + '" style="font-size:11px;color:var(--eq-cyan);overflow-wrap:anywhere;"></div>' +
                     '<div style="font-size:10.5px;margin-top:4px;color:#a1a1aa;">Gaveta do painel: ' + esc(it.bucketShortTag||'—') + ' · ' +
                       esc(root.EncryptosE123Decision?.describeEassetsRange?.(it.eassetsRangeLevels,it.tf) || 'Range eAssets · indisponível') + '</div>' +
@@ -1593,7 +1612,7 @@
         '<div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:10.5px;">' +
             '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ PRÉ-SINAL + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
-            '<span style="color:#71717a;font-size:9.5px;">Pass-Through F1 Copy + HFT 1D</span>' +
+            '<button type="button" id="eq-se-btn-sweep" class="eq-se-btn" aria-pressed="' + state.showSweepContext + '" title="Contexto de liquidez; não muda ranking nem ordens">Liquidez · ' + (state.showSweepContext?'ON':'OFF') + '</button>' +
           '</div>' + top10Html +
         '</div>' +
         '<div>' +
@@ -1607,6 +1626,13 @@
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-bkt]'), function (b) { b.onclick = function () { setBucketFilter(b.getAttribute('data-se-bkt')); }; });
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-tf]'), function (b) { b.onclick = function () { state.tf = b.getAttribute('data-se-tf'); savePrefs(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }; });
     renderPaperSwitch();
+    var bSweep=document.getElementById('eq-se-btn-sweep');
+    if(bSweep)bSweep.onclick=function(){
+      state.showSweepContext=!state.showSweepContext; savePrefs();
+      bSweep.setAttribute('aria-pressed',String(state.showSweepContext));
+      bSweep.textContent='Liquidez · '+(state.showSweepContext?'ON':'OFF');
+      renderSweepContext();
+    };
     var bClean = document.getElementById('eq-se-btn-cleanmode'); if (bClean) bClean.onclick = function () { state.unifiedCleanMode = !state.unifiedCleanMode; savePrefs(); ['eq-m3-macro-bots-host', 'eq-m4-forca-btc-host', 'eq-m5-curadoria-host'].forEach(function (id) { var el = document.getElementById(id); if (el) el.removeAttribute('data-se-manual-peek'); }); renderSuperPanelDom(); };
     var bRef = document.getElementById('eq-se-btn-refresh'); if (bRef) bRef.onclick = function () { top5AuditCache.clear(); ensureBinanceAlphaRegistryLoaded(true).then(function () { refreshTop5DeepAudit(true); }); };
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-gbot]'), function (b) { b.onclick = function () { var gid = b.getAttribute('data-se-gbot'); state.enabledBots[gid] = state.enabledBots[gid] === false; savePrefs(); fbJson('telegram_cloud_config/enabledBots', 'PATCH', state.enabledBots); evaluateSuperFunnel(); top5AuditCache.clear(); refreshTop5DeepAudit(true); }; });
