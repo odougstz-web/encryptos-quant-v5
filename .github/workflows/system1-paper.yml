@@ -1,0 +1,32 @@
+name: Sistema 1 Paper 15m
+on:
+  push:
+    branches: [main]
+    paths: ['cloud-worker/system1-live.cjs', '.github/workflows/system1-paper.yml']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */4 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: system1-paper-15m
+  cancel-in-progress: false
+jobs:
+  paper:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 254
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node cloud-worker/system1-live.cjs --test
+      - name: Sistema 1 simulado em conta separada
+        env:
+          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
+          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
+        run: node cloud-worker/system1-live.cjs --live
