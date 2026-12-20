@@ -44,24 +44,36 @@
     }
     return ids;
   }
-  function model(book, details, now = Date.now()) {
+  function model(book, details, now = Date.now(), paperMarks = []) {
     const age = now - Number(details?.updatedAt);
     const state = age >= 0 && age <= 120000 ? details : null;
     const records = collection(state?.open);
+    const marks=collection(paperMarks);
     const keyOf = p => [p.source, p.symbol, p.side, p.entry].join('|');
     const all = collection(book?.open).map(p => {
       const cloud = p.source === 'PAPER_CLOUD';
       const matching = records.filter(w => ['OPEN','CLOSING'].includes(w.status) &&
         w.symbol === p.symbol && w.side === p.side && w.source === p.source &&
         finite(p.entry) > 0 && finite(w.entry) === finite(p.entry));
-      const w = matching.length === 1 ? matching[0].snapshot : null;
+      const canonical = matching.length === 1 ? matching[0] : null;
+      const w = canonical?.snapshot;
+      const markRows = marks.filter(m => cloud && p.status === 'OPEN' && m.symbol === p.symbol &&
+        m.side === p.side && finite(m.entry) === finite(p.entry) && (!canonical?.id || m.id === canonical.id) &&
+        finite(m.roePct)!==null && finite(m.mfePct)!==null && finite(m.ts)>0 && now-m.ts>=0 && now-m.ts<=120000);
+      const mark = markRows.length === 1 ? markRows[0] : null;
+      const savedAt = finite(w?.lastTickSec) > 0 && Number(w.lastTickSec) > Number(w.openedSec || 0)
+        ? Number(w.lastTickSec)*1000 : null;
+      const published = !cloud || savedAt !== null;
+      const newest = mark && (!savedAt || mark.ts >= savedAt) ? mark : null;
       const status = p.status === 'CLOSING' ? 'Fechamento pendente'
         : w?.vacWarned ? 'Vácuo no topo · stop ajustado'
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, id: keyOf(p), statusLabel: status, roe: finite(w?.lastRoePct ?? w?.roePct),
-        mfe: finite(w?.mfePct ?? w?.maxWavePct), stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
+      return { ...p, cloud, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+        mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
+        markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
+          : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
         group: w?.subBotId || w?.botId, tf: openTf(w?.tf || w?.profileTimeframe), setup: w?.setupTag || w?.strategyName };
     });
     const closed = collection(state?.closed).filter(r => r.symbol && finite(r.closedAt ?? r.closedSec) > 0)
@@ -98,7 +110,7 @@
       '><summary class="dp-button">🔬 Análise</summary><div class="dp-analysis-body">' + details + '</div></details>' +
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
         '<button class="dp-button dp-close" type="button" data-dp-close="' + esc(row.symbol) + '">× Fechar</button>' : '') +
-      '</div>' + progress + '</article>';
+      '</div>' + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + progress + '</article>';
   }
   const api = { groupEvents, openIds, model, rowHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;

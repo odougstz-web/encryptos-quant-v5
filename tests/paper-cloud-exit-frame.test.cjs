@@ -61,3 +61,17 @@ for(const side of ['LONG','SHORT']) test(side+' exit frame: ACK lost, CAS, reloa
  id=await setup(50,false);await run(fresh(id),[{time:3990,close:100.01,marketSource:'BINANCE_USDM'}],4000);assert.equal(doc.positions[id].status,'OPEN');
  id=await setup(50);await run(fresh(id),[{time:3990,close:flip(97,103),marketSource:'BINANCE_USDM'}],4000);assert.equal(doc.positions[id].closeRecord.reason,'STOP LOSS');
 });
+
+test('Worker emits an unchanged negative tick without overwriting the Ledger',()=>{
+  const {projectPaperPositionMarks}=require('../cloud-worker/telegram-top3-notifier.js');
+  const now=1797738000000;
+  const position={id:'P1',symbol:'TESTUSDT',source:'PAPER_CLOUD',status:'OPEN',entry:100,side:'LONG'};
+  const live={id:'P1',entry:100,side:'LONG',openedSec:now/1000-30,lastTickSec:now/1000-1,
+    lastPrice:99.3,lastRoePct:-7.2,mfePct:0};
+  const rows=projectPaperPositionMarks({TESTUSDT:live},{P1:position},now);
+  assert.equal(rows[0].roePct,-7.2);
+  assert.equal(rows[0].ts,now-1000);
+  assert.deepEqual(projectPaperPositionMarks({TESTUSDT:{...live,lastTickSec:live.openedSec}},{P1:position},now),[]);
+  assert.deepEqual(projectPaperPositionMarks({TESTUSDT:live},{P1:{...position,status:'CLOSED'}},now),[]);
+  assert.deepEqual(projectPaperPositionMarks({TESTUSDT:live},{P1:position},now+120000),[]);
+});

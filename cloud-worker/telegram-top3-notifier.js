@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.8';
+const VERSION = '5.5.9';
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -3364,6 +3364,23 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
   return changed;
 }
 
+// Fast read-only marks: normal price changes do not need an atomic ledger write.
+function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now()) {
+  const marks = [];
+  for (const [symbol, w] of Object.entries(watching || {})) {
+    const p = canonicalPositions?.[w.id];
+    const ts = Number(w.lastTickSec) * 1000;
+    // Never promote the initial 0% placeholder or a stale/closed position into a live mark.
+    if (!p || p.status !== 'OPEN' || p.source !== 'PAPER_CLOUD' || p.symbol !== symbol ||
+        p.side !== w.side || p.entry !== w.entry || !ts || ts > now || now-ts>120000 ||
+        ts <= Number(w.openedSec)*1000 || !(w.lastPrice>0) ||
+        !Number.isFinite(w.lastRoePct) || !Number.isFinite(w.mfePct)) continue;
+    marks.push({ id:p.id, symbol, side:p.side, entry:p.entry, ts,
+      roePct:w.lastRoePct, mfePct:w.mfePct });
+  }
+  return marks;
+}
+
 // Version 2 uses the same Paper transitions, costs and quantities in both runtimes.
 // Keep the original rules for positions already in Firebase at migration time.
 function projectPaperTick(w, price, coin, btcRegime, btcEas, cfg) {
@@ -4652,6 +4669,8 @@ async function runCloudAlertCycle() {
         setup:row.strategyKey,...row.entryJournal})),
     cycle,
     ts: Date.now(),
+    paperPositionMarks: paperLedgerReady && paperMigrationsReady
+      ? projectPaperPositionMarks(tgState.watching, getPaperLedger().getCachedState()?.positions) : [],
     botActive: cfg.botActive,
     paused: cfg.paused,
     onlyBinanceAlpha: cfg.onlyBinanceAlpha,
@@ -4833,6 +4852,7 @@ module.exports = {
   calcClosedBarAnalytics,
   auditCandidateFull,
   checkOpenVirtualSignals,
+  projectPaperPositionMarks,
   mergeRuntimeConfig,
   buildConfigSyncReceipt,
   evaluateSymbolCooldownGate,

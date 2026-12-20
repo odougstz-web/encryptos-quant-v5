@@ -262,13 +262,21 @@ test('Desk positions separate canonical Cloud, local and recent closes without i
     52:{ type:'OPENED', at:t-100, positionId:'PAPER_CURRENT', ...cloud }
   });
   assert.deepEqual(panel.openIds(base,events.opened),['PAPER_CURRENT']);
-  const details = { updatedAt:t-1, open:[{...cloud,snapshot:{lastRoePct:124.7,mfePct:17.8,surfStage:3}}], closed:events.closed };
+  const details = { updatedAt:t-1, open:[{...cloud,snapshot:{lastRoePct:124.7,mfePct:17.8,surfStage:3,lastTickSec:t/1000-10}}], closed:events.closed };
   const shown = panel.model(base,details,t);
   assert.equal(shown.cloud[0].roe,124.7);
   assert.equal(shown.cloud[0].stage,3);
   assert.equal(shown.local[0].roe,null);
   assert.equal(shown.local[0].stage,null);
   assert.equal(shown.closed[0].mfe,7);
+  const current = { id:'PAPER_CURRENT', symbol:cloud.symbol, side:cloud.side, entry:cloud.entry, ts:t-100,
+    roePct:-8.2, mfePct:4.3 };
+  const initial = { updatedAt:t-1, open:[{...cloud,snapshot:{lastRoePct:0,mfePct:0}}]};
+  assert.equal(panel.model(base,initial,t).cloud[0].roe,null);
+  assert.equal(panel.model(base,initial,t,[current]).cloud[0].roe,-8.2);
+  assert.equal(panel.model(base,initial,t,[{...current,entry:1}]).cloud[0].roe,null);
+  assert.equal(panel.model(base,initial,t,[{...current,ts:t-120001}]).cloud[0].roe,null);
+  assert.match(panel.rowHtml(panel.model(base,initial,t,[current]).cloud[0],{price:()=>'$0.92920'}),/data-tone="loss">-8.2% ROE/);
   assert.equal(panel.model(base,details,t+120000).cloud[0].roe,null);
   assert.equal(panel.model(null,details,t).cloud,null);
   assert.equal(panel.model({open:[]},details,t).cloud.length,0);

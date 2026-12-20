@@ -51,3 +51,5 @@ body.eq-premium.desk-carbon .desk-root .fl-mid>.dp-panel {height:auto;min-width:
   .desk-carbon #dc-paper .dp-position .dp-button {min-height:28px;padding:4px 6px;font-size:10px;letter-spacing:normal}
   .dp-position .dp-progress {font-size:9px}
 }
+
+.dp-mark-state {color:#a1a1ad;font-size:10px;margin:4px 0 0;line-height:1.35}
