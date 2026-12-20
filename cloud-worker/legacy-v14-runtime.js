@@ -14,7 +14,7 @@ const scripts=Object.entries(manifest.files).map(([file,sha])=>{
 });
 function createRuntime({clock=()=>Date.now(),c3=[],registry=null,regime=null}={}){
   const store=new Map([['eq5_curadoria_c3_list_v1',JSON.stringify(Object.fromEntries([...c3].map(s=>[s,{}])))]]);
-  let tapes={}, activeRegime=regime;
+  let tapes={}, activeRegime=regime, paperFeature=null;
   class Clock extends Date {
     constructor(...args){super(...(args.length?args:[clock()]));}
     static now(){return clock();}
@@ -36,6 +36,17 @@ function createRuntime({clock=()=>Date.now(),c3=[],registry=null,regime=null}={}
   for(const script of scripts) script.runInContext(ctx,{timeout:1500});
   const panel=ctx.EncryptosSuperEnsemble, btc=ctx.EncryptosBtcRegimeBots;
   if(registry) Object.assign(panel.getState().alphaRegistry,JSON.parse(JSON.stringify(registry)));
+  const engine=ctx.EncryptosBacktestEngine;
+  const optimize=engine.runFullOptimization;
+  engine.runFullOptimization=function(input){
+    const out=optimize.apply(this,arguments);
+    const last=out?.features?.at(-1);
+    if(input?.mode==='IGNITION_LONG' && Number.isSafeInteger(last?.time) &&
+      Array.isArray(last.vec16)&&last.vec16.length===16&&last.vec16.every(x=>Number.isFinite(x)&&Math.abs(x)<=1)){
+      paperFeature={symbol:input.symbol,tf:input.tf,timeSec:last.time,vec16:Array.from(last.vec16)};
+    }
+    return out;
+  };
   const original=btc.getSnapshot;
   btc.getSnapshot=()=>({...original(),regime:activeRegime?JSON.parse(JSON.stringify(activeRegime)):null});
   function setMarket({c3=[],registry=null,regime=null,liquidity=null}={}){
@@ -45,10 +56,12 @@ function createRuntime({clock=()=>Date.now(),c3=[],registry=null,regime=null}={}
     panel.getState().liq24x7=liquidity;
   }
   return {panel,btc,engine:ctx.EncryptosBacktestEngine,setMarket,
-    async audit(candidate,tf,input,liq24x7){
-      tapes=input;
+    async audit(candidate,tf,input,liq24x7,capture=false){
+      tapes=input; paperFeature=null;
       panel.getState().liq24x7=liq24x7||null;
-      return JSON.parse(JSON.stringify(await panel.auditCoinAcross3Engines(candidate,tf)));
+      const result=JSON.parse(JSON.stringify(await panel.auditCoinAcross3Engines(candidate,tf)));
+      if(capture&&paperFeature?.symbol===candidate.symbol&&paperFeature.tf===tf)result.mlFeature=paperFeature;
+      return result;
     }};
 }
 module.exports={createRuntime,REFERENCE_COMMIT:manifest.commit};

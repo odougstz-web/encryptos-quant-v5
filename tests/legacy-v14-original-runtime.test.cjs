@@ -56,6 +56,10 @@ test('original optimizer is actually invoked, and published strategy/stop/target
  assert.equal(out.signal.beTriggerRoePct,12);
  assert.equal(out.signal.beTriggerPrice,expected.plan.entry*1.012);
  assert.equal(out.signal.mlProb,null);
+ assert.equal(out.signal.mlEntryV3?.asOfMs,at);
+ assert.equal(out.signal.mlEntryV3?.eventId,out.radarEntry.structureAudit.legacyReceipt.eventId);
+ assert.equal(out.signal.mlEntryV3?.vec16.length,16);
+ assert.equal(out.signal.vec16,null,'collection must not re-enable the legacy online learner');
  assert.equal(validateLegacyPaper(out.radarEntry.structureAudit.legacyReceipt,{symbol:sym,side:'LONG',tf,setup:out.signal.strategyKey,entry:out.signal.entry,stop:out.signal.stop,nowMs:at}).ok,true);
 });
 test('arming, invalid tape and HTTP 451 cannot open, and risk refusal does not change the old verdict',async()=>{
