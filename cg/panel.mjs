@@ -1,9 +1,10 @@
 import {attach} from './overlay.mjs'
 import {symbols} from './core.mjs'
-import {login,url} from './auth.mjs'
+import {openSession} from './browser-session.mjs'
+import {createReader} from './reader.mjs'
 import {base,key} from './config.mjs'
 
-function start(){
+async function start(){
  const host=document.createElement('div')
  document.body.append(host)
  const root=host.attachShadow({mode:'closed'})
@@ -18,11 +19,13 @@ function start(){
  const el=s=>root.querySelector(s),form=el('form'),sel=el('select')
  const symbol=()=>{const s=(document.getElementById('leg-sym')||document.getElementById('chSym'))?.textContent||''
  return s.trim().toUpperCase().split(/[ •-]/)[0].replace(/USDT$/,'')+'USDT'}
- let sym='',token='',data=null,version=0,last=0
+ const reader=createReader(base)
+ let session,sym='',data=null,last=0,job=null
  function clear(msg){data=null;el('pre').textContent='';el('#message').textContent=msg}
  function draw(){
   const k=sel.value,a=data?.[k],msg=el('#message')
   el('pre').textContent=''
+  if(!session?.current())return
   if(a?.symbol!==sym||a.source!=='CoinGlass'||a.layer!==k||a.market!=='Binance USD-M PERP'){msg.textContent='Indisponível';return}
   if(!Number.isSafeInteger(a.collectedAt)||Math.abs(Date.now()-a.collectedAt)>=900000){msg.textContent='Coleta atrasada';return}
   const when=new Date(a.collectedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})
@@ -32,28 +35,49 @@ function start(){
   el('pre').textContent=a.rows.map(r=>r.side+'  '+r.price+'  '+(k==='orders'?'US$ '+r.usd+' · '+(r.lastUpdateText||'sem hora na fonte'):'força '+r.intensity+' · '+r.tier)).join('\n')
  }
  async function refresh(){
-  const v=++version
-  sym=symbol();last=Date.now()
+  if(document.hidden||!session)return
+  const selected=symbol(),who=session.current()
+  if(job&&job.symbol===selected)return
+  cancel()
+  const changed=sym!==selected
+  sym=selected;last=Date.now()
   el('b').textContent=symbols.includes(sym)?sym:'selecione SKYAI ou USELESS'
-  form.hidden=!!token;el('#exit').hidden=!token
-  clear('Entre com o leitor privado')
-  if(!token||!symbols.includes(sym))return
+  form.hidden=!!who;el('#exit').hidden=!who
+  if(!who||!symbols.includes(sym)){clear(!who?'Entre com o leitor privado':'Selecione SKYAI ou USELESS');return}
+  if(changed)clear('Carregando')
+  const current={symbol:sym,controller:new AbortController()}
+  job=current
   try{
-   const r=await fetch(url(base,'latest/'+sym,token),{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)})
-   if(!r.ok)throw Error()
-   const value=await r.json()
-   if(v===version&&sym===symbol()){data=value;draw()}
-  }catch{if(v===version){token='';form.hidden=false;clear('Falha na leitura. Entre novamente.')}}
+   const value=await reader.read(who,sym,{visible:()=>!document.hidden,signal:current.controller.signal})
+   if(job===current&&session.current()===who&&sym===symbol()){data=value;draw()}
+  }catch{
+   if(job===current&&!current.controller.signal.aborted){
+    draw()
+    el('#message').textContent+=' · Falha de conexão; nova tentativa automática'
+   }
+  }finally{if(job===current)job=null}
  }
+ function cancel(){job?.controller.abort();job=null}
+ form.hidden=true;el('#exit').hidden=true
+ clear('Conectando ao leitor privado')
+ sel.onchange=draw
+ try{session=await openSession(base,key)}catch{clear('Não foi possível iniciar o login. Recarregue a página.');return}
  form.onsubmit=async e=>{
   e.preventDefault()
-  try{token=await login(key,form.elements[0].value,form.elements[1].value);refresh()}
+  try{await session.login(form.elements[0].value,form.elements[1].value)}
   catch{clear('Login indisponível')}finally{form.reset()}
  }
- el('#exit').onclick=()=>{token='';refresh()}
- sel.onchange=draw
- setInterval(()=>{if(sym!==symbol()||(token&&Date.now()-last>=60000))refresh()},500)
- attach(()=>token&&data&&sym===symbol()?{data,layer:sel.value}:null)
- refresh()
+ el('#exit').onclick=async()=>{try{await session.logout()}catch{el('#message').textContent='Falha ao sair. Tente novamente.'}}
+ session.watch(()=>{
+  cancel();reader.reset();clear('Entre com o leitor privado')
+  form.hidden=!!session.current();el('#exit').hidden=!session.current()
+  refresh()
+ })
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel();else refresh()})
+ setInterval(()=>{
+  if(document.hidden)return
+  if(sym!==symbol()||(session.current()&&Date.now()-last>=60000))refresh()
+ },500)
+ attach(()=>session.current()&&data&&sym===symbol()?{data,layer:sel.value}:null)
 }
 if(base&&key)start()
