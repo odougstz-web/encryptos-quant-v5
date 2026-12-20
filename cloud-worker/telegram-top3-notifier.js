@@ -28,7 +28,9 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.14';
+const VERSION = '5.5.15';
+const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
+const surfMarketFeed=createSurfMarketFeed();
 const {exactExitTape,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
 const {openWatch,inspectWatch,gateAfterBe}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
@@ -3391,10 +3393,14 @@ function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now(
         p.side !== w.side || p.entry !== w.entry || !ts || ts > now || now-ts>120000 ||
         ts <= Number(w.openedSec)*1000 || !(w.lastPrice>0) ||
         !Number.isFinite(w.lastRoePct) || !Number.isFinite(w.mfePct)) continue;
+    const exactMarket=PaperExecution.structuralSurfEnabled(w)?surfMarketFeed.snapshot(symbol,now):null;
     marks.push({ id:p.id, symbol, side:p.side, entry:p.entry, ts,
       roePct:w.lastRoePct, mfePct:w.mfePct,
       ...(PaperExecution.structuralSurfEnabled(w)?{rollingSurf:true,partialStage:w.partialStage,
-        liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,surfData:w.paperSurfData||null}:{}) });
+        liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,
+        liquidityBelow:w.paperLiquiditySurf?.lowerTarget||null,
+        observedBook:exactMarket?.book?.bookFeed||null,
+        forcedSample:exactMarket?.liq||null, surfData:w.paperSurfData||null}:{}) });
   }
   return marks;
 }
@@ -3583,16 +3589,20 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
   const asOf=Date.now();
   if(tick.ok&&!tick.close&&!tick.events.some(e=>e.type==='LIQ1'||e.type==='LIQ2')){
     const structure=paperUsdmStream?.window(sym,'15m',49,asOf);
-    const liquidity=advanceLiquiditySurf(w,structure,book,live,asOf);
+    const observed=surfMarketFeed.snapshot(sym,asOf).book;
+    // Prefer an exact, fresh public USD-M book. Preserve separately timestamped
+    // model pools. Never blend live quotes across venues.
+    const currentBook=observed?{...book,...observed}:book;
+    const liquidity=advanceLiquiditySurf(w,structure,currentBook,live,asOf);
     if(liquidity){
-      const prev=w.paperLiquiditySurf||{}, old=prev.target, newTarget=liquidity.target;
+      const prev=w.paperLiquiditySurf||{};
       next.paperLiquiditySurf=liquidity;
-      if(old?.price!==newTarget?.price||old?.source!==newTarget?.source||
-        prev.bookTarget?.price!==liquidity.bookTarget?.price||
-        prev.visited?.at!==liquidity.visited?.at)tick.changed=true;
+      // Quotes and reshuffling estimates are presentation-only. Persist actual
+      // visits, trail changes and exits atomically; do not write on every book tick.
+      if(prev.visited?.at!==liquidity.visited?.at)tick.changed=true;
       if(liquidity.rejection)tick.close='REJEIÇÃO DE LIQUIDEZ / ESTRUTURA SURF';
     }
-    const trail=tick.close?null:proposeTrail(w,structure,book,live.close,asOf);
+    const trail=tick.close?null:proposeTrail(w,structure,currentBook,live.close,asOf);
     if(trail&&trail.stop>next.stop){
       next.stop=trail.stop;next.structuralSurf=trail;
       tick.changed=true;tick.events.push({type:'TRAIL_SURF'});
@@ -4303,8 +4313,10 @@ async function runCloudAlertCycle() {
       .sort((a,b)=>stdCoins[a].__panelRank-stdCoins[b].__panelRank);
     lastNativePaperTapeSymbols=nativeSymbols;
   }
-  paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,Object.values(tgState.watching||{})
-    .filter(w=>PaperExecution.structuralSurfEnabled(w)).map(w=>w.symbol));
+  const managedSurfSymbols=Object.values(tgState.watching||{})
+    .filter(w=>PaperExecution.structuralSurfEnabled(w)).map(w=>w.symbol);
+  paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,managedSurfSymbols);
+  surfMarketFeed.update(managedSurfSymbols);
   paperUsdmStream?.tick();
   void paperUsdmStream?.prewarm();
   void paperUsdmStream?.flush();
@@ -4788,7 +4800,8 @@ async function runCloudAlertCycle() {
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
     sweepContext,
-    paperSurfPolicy:{version:1,mode:'STRUCTURAL_LIQUIDITY',fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
+    paperSurfMarket:surfMarketFeed.status(),
+    paperSurfPolicy:{version:1,mode:'STRUCTURAL_LIQUIDITY',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)
       .map(w=>({symbol:w.symbol,positionId:w.id,stop:w.stop,partialStage:w.partialStage,reference:w.target,
         referenceTouched:w.targetTouched,dataStatus:w.paperSurfData||null,trail:w.structuralSurf||null,liquidity:w.paperLiquiditySurf||null})),
@@ -4952,6 +4965,7 @@ async function main() {
     }
     await sleep(POLL_SEC * 1000);
   }
+  surfMarketFeed.close();
   paperUsdmStream?.close();
   await paperUsdmStream?.flush(true);
   log('END', `Turno v${VERSION} encerrado com segurança.`);

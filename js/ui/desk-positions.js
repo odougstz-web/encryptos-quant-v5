@@ -70,17 +70,23 @@
       const rawTarget = newest?.rollingSurf ? newest.liquidityTarget : w?.paperLiquiditySurf?.target;
       const targetAge = now-Number(rawTarget?.seenAt);
       const surfTarget = rollingSurf&&finite(rawTarget?.price)>0&&(
-        (rawTarget.source==='BOOK_USDM'&&targetAge>=0&&targetAge<=75000)||
+        (rawTarget.source==='BOOK_USDM'&&targetAge>=0&&targetAge<=(rawTarget.feed==='USD_M_DEPTH20_WS'?15000:75000))||
         (rawTarget.source==='SHORTS_ESTIMADOS'&&targetAge>=0&&targetAge<=300000)||
         (rawTarget.source==='TOPO_15M_ESTIMADO'&&newest&&newest.surfData==='USD_M_VERIFIED'))
         ? rawTarget:null;
+      const low = newest?.rollingSurf ? newest.liquidityBelow : w?.paperLiquiditySurf?.lowerTarget;
+      const lowAge=now-Number(low?.seenAt);
+      const surfBelow=rollingSurf&&finite(low?.price)>0&&lowAge>=0&&(
+        (low.source==='LONGS_ESTIMADOS'&&lowAge<=300000)||
+        (low.source==='BOOK_USDM'&&lowAge<=(low.feed==='USD_M_DEPTH20_WS'?15000:75000)))?low:null;
+      const forceSample=newest?.forcedSample?.source==='USD_M_FORCE_ORDER_SAMPLE' ? newest.forcedSample : null;
       const status = p.status === 'CLOSING' ? 'Fechamento pendente'
         : rollingSurf&&stageNow===2 ? 'Surf · liquidez dinâmica'
         : w?.vacWarned ? 'Vácuo no topo · stop ajustado'
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, rollingSurf, stageNow, surfTarget, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, cloud, rollingSurf, stageNow, surfTarget, surfBelow, forceSample, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -103,14 +109,20 @@
       '</span><span>Escada ' + (row.stage === null ? '—' : row.stage + '/4') + ' · Ent ' + esc(price(row.entry)) + '</span></div>';
     const surfInfo = !row.closed&&row.rollingSurf
       ? '<p class="dp-mark-state">'+esc(row.surfTarget
-        ? 'Próxima liquidez: '+price(row.surfTarget.price)+(row.surfTarget.source==='BOOK_USDM'?' · livro USD-M':row.surfTarget.source==='SHORTS_ESTIMADOS'?' · shorts estimados':' · topo 15m estimado')
-        : row.stageNow===2?'Surf · aguardando nova zona confirmada':'Surf dinâmico após Liq2')+'</p>' : '';
+        ? 'Acima: '+price(row.surfTarget.price)+(row.surfTarget.source==='BOOK_USDM'?' · livro USD-M':row.surfTarget.source==='SHORTS_ESTIMADOS'?' · shorts estimados':' · topo 15m estimado')
+        : row.stageNow===2?'Acima: sem zona recente':'Surf dinâmico após Liq2')+'</p>'+
+        (row.stageNow===2?'<p class="dp-mark-state">'+esc(row.surfBelow
+          ? 'Abaixo: '+price(row.surfBelow.price)+(row.surfBelow.source==='LONGS_ESTIMADOS'?' · longs estimados':' · livro USD-M')
+          :'Abaixo: sem zona recente')+'</p>':'') : '';
     const details = '<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
       '</dd></div><div><dt>' + (row.closed ? 'Saída' : 'Stop') + '</dt><dd>' +
       esc(price(row.closed ? row.exit : row.stop)) + '</dd></div><div><dt>Período</dt><dd>' +
       esc(row.tf || '—') + '</dd></div><div><dt>Alavancagem</dt><dd>' + (finite(row.leverage) > 0 ? esc(row.leverage) + 'x' : '—') +
       '</dd></div></dl>' +
       (row.setup ? '<p>' + esc(row.setup) + '</p>' : '') +
+      (row.forceSample ? '<p>'+esc(row.forceSample.count>0
+        ? 'Amostra de liquidações recebidas (5m): shorts USD '+row.forceSample.shortsUsd+' · longs USD '+row.forceSample.longsUsd
+        : 'Liquidações USD-M: nenhum evento recebido na janela (feed amostral).')+'</p>':'') +
       (row.closed ? '<p>' + esc(new Intl.DateTimeFormat('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }).format(timestamp(row))) + ' · Brasília</p>' : '') +
       '<a class="dp-button" target="_top" href="./chart.html?symbol=' + encodeURIComponent(row.symbol) +
       (row.tf ? '&amp;tf=' + encodeURIComponent(row.tf) : '') + '">Abrir gráfico ↗</a>';
