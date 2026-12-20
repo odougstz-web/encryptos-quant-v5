@@ -42,3 +42,12 @@ body.eq-premium.desk-carbon .desk-root .fl-mid>.dp-panel {height:auto;min-width:
 .dp-tab-scroll {overflow:auto}
 @media(max-width:480px){.dp-tabs .dp-button {font-size:10px;padding-inline:7px}.dp-position {padding:9px 10px}.dp-top,.dp-tools,.dp-tabs,.dp-controls {gap:5px}}
 #dc-paper [hidden] {display:none!important}
+.dp-position header strong,.dp-position .dp-side {flex:none;white-space:nowrap}
+.dp-position .dp-position-status {flex:1;min-width:0}
+.dp-position .dp-controls > span,.dp-position .dp-roe {white-space:nowrap}
+.desk-carbon #dc-paper .dp-position header,.desk-carbon #dc-paper .dp-position .dp-controls {border:none;padding:0}
+@media(max-width:480px){
+  .desk-carbon #dc-paper .dp-position .dp-controls {font-size:11px}
+  .desk-carbon #dc-paper .dp-position .dp-button {min-height:28px;padding:4px 6px;font-size:10px;letter-spacing:normal}
+  .dp-position .dp-progress {font-size:9px}
+}
