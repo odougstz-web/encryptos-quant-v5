@@ -24,7 +24,7 @@
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
 <script src="./js/core/paper-account-ledger.js?v=5.5.3"></script>
 <script src="./js/core/desk-cloud-client.js?v=5.2.1"></script>
-<script src="./js/ui/chart-paper-entries.js?v=1"></script>
+<script src="./js/ui/chart-paper-entries.js?v=2"></script>
 <script src="./js/core/engine-control-config.js?v=5.5.8-ws-only"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
@@ -1429,6 +1429,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     getContext:()=>!S.demo&&S.candles.length?{
       symbol:S.sym,tf:S.tf,candles:S.candles,market:S.paperChartMarket
     }:null,
+    getSeries:()=>S.cSer,
     repaint:()=>S.cSer?.setMarkers(paperEntryFeed.markers()),
     button:$id('desk-paper-entries')
   });
@@ -1448,7 +1449,6 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var act=S.locAudit, ow=confirmedBook()?.open?.find(row=>row.symbol===S.sym), pl=ow?{entry:ow.entry,stop:ow.stop,liq1:ow.liq1,f4Break:act?.plan?.f4Break}:act?.plan;
     if(pl && S.showEma){
       var lines=[{p:pl.stop,t:'STOP BASE',c:'#ff4769',s:2},{p:pl.liq1,t:'0x0+25%',c:'#00ff88',s:2}];
-      if(ow && ow.entry>0 && S.paperChartMarket==='BINANCE_USDM' && !S.demo) lines.push({p:ow.entry,t:'ENTRADA PAPER',c:'#38bdf8',s:2});
       if(pl.f4Break>0) lines.push({p:pl.f4Break,t:'GATILHO F4',c:'#38bdf8',s:1});
       if(S.plan4h?.ema46>0) lines.push({p:S.plan4h.ema46,t:'EMA46 4H',c:'#58c8dc',s:2});
       lines.forEach(function(x){if(+x.p>0)try{S.pLines.push(S.cSer.createPriceLine({price:+x.p,color:x.c,lineWidth:1,lineStyle:x.s,axisLabelVisible:true,title:x.t}));}catch(_){}});
@@ -1483,7 +1483,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     setMarketWsState('connecting');
     if(S.sym!==nSym(sym)) $id('agNodes').replaceChildren();
     S.sym=nSym(sym); S.tf=tf||S.tf; S.locAudit=null; S.candles=[]; S.paperChartMarket=null;
-    S.cSer?.setMarkers([]);
+    S.cSer?.setMarkers(paperEntryFeed?.markers() || []);
     $id('fullChart').hidden=false;
     $id('fullChart').href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);
     $id('chSym').textContent=sSym(S.sym)+'-PERP';

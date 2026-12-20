@@ -385,6 +385,7 @@
         return loaded && loaded.symbol === STATE.symbol && loaded.tf === STATE.tf
           ? { ...loaded, candles: STATE.candles } : null;
       },
+      getSeries: () => STATE.candleSeries,
       repaint: applyChartMarkers,
       button: document.getElementById('btn-paper-entries')
     });

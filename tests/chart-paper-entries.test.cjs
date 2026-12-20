@@ -38,3 +38,38 @@ test('use bounded unique canonical ids from selected coin, including recent clos
   },'APRUSDT'), ['first','second']);
   assert.equal(eventsForSymbol(Array.from({length:50},(_,i)=>ev('id'+i)), 'APRUSDT').length,24);
 });
+
+test('An open or closing entry line is exact and independent of visible candle; closed leaves only its arrow', () => {
+  const { activeLinesFor } = require('../js/ui/chart-paper-entries.js');
+  const entries = [sample('live'),sample('exit-in-flight',{status:'CLOSING',side:'SHORT',entry:0.02209}),
+    sample('closed',{status:'CLOSED'}),sample('unconfirmed',{status:'RESERVED'})];
+  const lines = activeLinesFor(entries,{...options,candles:[]});
+  assert.deepEqual(lines,[
+    {id:'live',price:0.02208,color:'#00ff88',title:'LONG PAPER'},
+    {id:'exit-in-flight',price:0.02209,color:'#ff4769',title:'SHORT PAPER'}
+  ]);
+  assert.deepEqual(activeLinesFor(entries,{...options, market:'BINANCE_SPOT'}),[]);
+  assert.deepEqual(markersFor([entries[2]],options).map(m=>m.id), ['paper-entry:closed']);
+});
+
+test('line renderer preserves unchanged lines and drops them on close, symbol switch, or hide', () => {
+  const { createLineRenderer, activeLinesFor } = require('../js/ui/chart-paper-entries.js');
+  const calls = [];
+  const series = {
+    createPriceLine: opts => (calls.push(['add',opts]),opts),
+    removePriceLine: opts => calls.push(['remove',opts])
+  };
+  const line = activeLinesFor([sample('p')],options);
+  const render = createLineRenderer();
+  render(series,line);
+  render(series,line);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][1].price, 0.02208);
+  assert.equal(calls[0][1].axisLabelVisible,true);
+  assert.equal(calls[0][1].title,'LONG PAPER');
+  render(series,activeLinesFor([sample('p',{status:'CLOSED'})],options));
+  assert.equal(calls[1][0],'remove');
+  render(series,line);
+  render(null,[]);
+  assert.deepEqual(calls.map(c=>c[0]), ['add','remove','add','remove']);
+});
