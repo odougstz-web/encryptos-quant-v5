@@ -1,0 +1,106 @@
+(function (root) {
+  'use strict';
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const finite = value => (typeof value === 'number' || (typeof value === 'string' && value.trim())) &&
+    Number.isFinite(Number(value)) ? Number(value) : null;
+  const signed = value => value === null ? '—' : (value > 0 ? '+' : '') + value.toFixed(1) + '%';
+  const collection = value => Object.values(value || {}).filter(row => row && typeof row === 'object');
+  const openTf = (value) => /^(1m|5m|15m|30m|1h|4h|1d)$/.test(value) ? value : '';
+  const boundedStage = value => {
+    const n = finite(value);
+    return Number.isInteger(n) && n >= 0 && n <= 4 ? n : null;
+  };
+  function ladder(row) {
+    const explicit = boundedStage(row.ladderStep) ?? boundedStage(row.surfStage);
+    if (explicit !== null) return explicit;
+    if (row.vacWarned === true) return 4;
+    if (row.partialTaken === true) return finite(row.mfePct) >= 6 ? 3 : 2;
+    if (row.beLocked === true) return 1;
+    return null;
+  }
+  function groupEvents(raw) {
+    const rows = collection(raw).sort((a,b) => Number(b.at) - Number(a.at));
+    const closed = new Map(), opened = new Map();
+    for (const ev of rows) {
+      if (!/^[A-Za-z0-9_-]{1,120}$/.test(ev.positionId || '')) continue;
+      if (ev.type === 'CLOSED' && !closed.has(ev.positionId)) {
+        const record = ev.closeRecord?.history || ev.closeRecord;
+        if (record && Number(ev.at) > 0) closed.set(ev.positionId, {
+          ...record, id:ev.positionId, symbol:ev.symbol || record.symbol,
+          source:ev.source || record.source, closedAt:record.closedAt || ev.at
+        });
+      }
+      if (ev.type === 'OPENED' && !opened.has(ev.positionId)) opened.set(ev.positionId,ev);
+    }
+    return { closed:[...closed.values()], opened:[...opened.values()].filter(ev=>!closed.has(ev.positionId)) };
+  }
+  function openIds(book, events) {
+    const rows = collection(book?.open);
+    const ids = [];
+    for (const row of rows) {
+      const ev = events.find(e=>e.symbol===row.symbol && e.source===row.source && e.side===row.side);
+      if (ev && !ids.includes(ev.positionId)) ids.push(ev.positionId);
+      if(ids.length>=35)break;
+    }
+    return ids;
+  }
+  function model(book, details, now = Date.now()) {
+    const age = now - Number(details?.updatedAt);
+    const state = age >= 0 && age <= 120000 ? details : null;
+    const records = collection(state?.open);
+    const keyOf = p => [p.source, p.symbol, p.side, p.entry].join('|');
+    const all = collection(book?.open).map(p => {
+      const cloud = p.source === 'PAPER_CLOUD';
+      const matching = records.filter(w => ['OPEN','CLOSING'].includes(w.status) &&
+        w.symbol === p.symbol && w.side === p.side && w.source === p.source &&
+        finite(p.entry) > 0 && finite(w.entry) === finite(p.entry));
+      const w = matching.length === 1 ? matching[0].snapshot : null;
+      const status = p.status === 'CLOSING' ? 'Fechamento pendente'
+        : w?.vacWarned ? 'Vácuo no topo · stop ajustado'
+        : w?.partialTaken ? 'Parcial feita · surf livre'
+        : p.breakEvenProtected ? 'Protegida no 0x0'
+        : w ? 'Monitorando escada' : 'Posição aberta';
+      return { ...p, cloud, id: keyOf(p), statusLabel: status, roe: finite(w?.lastRoePct ?? w?.roePct),
+        mfe: finite(w?.mfePct ?? w?.maxWavePct), stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
+        group: w?.subBotId || w?.botId, tf: openTf(w?.tf || w?.profileTimeframe), setup: w?.setupTag || w?.strategyName };
+    });
+    const closed = collection(state?.closed).filter(r => r.symbol && finite(r.closedAt ?? r.closedSec) > 0)
+      .map(r => ({ ...r, id: 'closed|' + r.id, closed: true, statusLabel: r.reason || 'Fechada',
+        tf: openTf(r.tf || r.profileTimeframe), roe: finite(r.roePct), mfe: finite(r.mfePct ?? r.maxWavePct), stage: null }))
+      .sort((a,b) => timestamp(b) - timestamp(a));
+    return { cloud: book ? all.filter(p => p.cloud) : null, local: book ? all.filter(p => !p.cloud) : null, closed: state ? closed : null };
+  }
+  function timestamp(row) {
+    const ts = Number(row.closedAt ?? row.closedSec);
+    return ts < 1e12 ? ts * 1000 : ts;
+  }
+  function rowHtml(row, { price, close, expanded = new Set() }) {
+    const progress = row.closed ? '' : '<div class="dp-progress">' +
+      '<span class="dp-bars" aria-hidden="true">' + [0,1,2,3,4].map(i => '<i' +
+      (row.stage !== null && i <= row.stage ? ' class="is-lit"' : '') + '></i>').join('') +
+      '</span><span>Escada ' + (row.stage === null ? '—' : row.stage + '/4') + ' · Ent ' + esc(price(row.entry)) + '</span></div>';
+    const details = '<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
+      '</dd></div><div><dt>' + (row.closed ? 'Saída' : 'Stop') + '</dt><dd>' +
+      esc(price(row.closed ? row.exit : row.stop)) + '</dd></div><div><dt>Período</dt><dd>' +
+      esc(row.tf || '—') + '</dd></div><div><dt>Alavancagem</dt><dd>' + (finite(row.leverage) > 0 ? esc(row.leverage) + 'x' : '—') +
+      '</dd></div></dl>' +
+      (row.setup ? '<p>' + esc(row.setup) + '</p>' : '') +
+      (row.closed ? '<p>' + esc(new Intl.DateTimeFormat('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }).format(timestamp(row))) + ' · Brasília</p>' : '') +
+      '<a class="dp-button" target="_top" href="./chart.html?symbol=' + encodeURIComponent(row.symbol) +
+      (row.tf ? '&amp;tf=' + encodeURIComponent(row.tf) : '') + '">Abrir gráfico ↗</a>';
+    return '<article class="dp-position">' +
+      '<header><strong>' + esc(row.symbol) + '</strong><span class="dp-side" data-side="' + esc(row.side) + '">' +
+      esc(row.side || '—') + (row.group ? ' · ' + esc(row.group) : '') +
+      '</span><span class="dp-position-status" title="' + esc(row.statusLabel) + '">' + esc(row.statusLabel) + '</span></header>' +
+      '<div class="dp-controls"><span>MFE ' + signed(row.mfe) + '</span><strong class="dp-roe" data-tone="' +
+      (row.roe > 0 ? 'gain' : row.roe < 0 ? 'loss' : 'neutral') + '">' + signed(row.roe) + ' ROE</strong>' +
+      '<details class="dp-analysis" data-position-key="' + esc(row.id) + '"' + (expanded.has(row.id) ? ' open' : '') +
+      '><summary class="dp-button">🔬 Análise</summary><div class="dp-analysis-body">' + details + '</div></details>' +
+      (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
+        '<button class="dp-button dp-close" type="button" data-dp-close="' + esc(row.symbol) + '">× Fechar</button>' : '') +
+      '</div>' + progress + '</article>';
+  }
+  const api = { groupEvents, openIds, model, rowHtml };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.EncryptosDeskPositions = api;
+})(typeof globalThis === 'object' ? globalThis : this);

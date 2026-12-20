@@ -248,3 +248,36 @@ test('Desk exposes and persists shared directional caps', () => {
   assert.match(html, /rawControl\.risk\.maxOpenLong=/);
   assert.match(html, /rawControl\.risk\.maxOpenShort=/);
 });
+
+test('Desk positions separate canonical Cloud, local and recent closes without inventing metrics', () => {
+  const panel = require('../js/ui/desk-positions.js');
+  const t = 1797770000000;
+  const cloud = { symbol:'OUSDT', side:'LONG', source:'PAPER_CLOUD', status:'OPEN', entry:.9292 };
+  const local = { symbol:'TRUTHUSDT', side:'LONG', source:'PAPER_RADAR', status:'OPEN', entry:.005481 };
+  const base = { open:[cloud,local] };
+  const events = panel.groupEvents({
+    50:{ type:'OPENED', at:t-300, positionId:'PAPER_OLD', ...cloud },
+    51:{ type:'CLOSED', at:t-200, positionId:'PAPER_OLD', ...cloud,
+      closeRecord:{history:{side:'LONG',entry:1,exit:1.02,maxWavePct:7,roePct:19}} },
+    52:{ type:'OPENED', at:t-100, positionId:'PAPER_CURRENT', ...cloud }
+  });
+  assert.deepEqual(panel.openIds(base,events.opened),['PAPER_CURRENT']);
+  const details = { updatedAt:t-1, open:[{...cloud,snapshot:{lastRoePct:124.7,mfePct:17.8,surfStage:3}}], closed:events.closed };
+  const shown = panel.model(base,details,t);
+  assert.equal(shown.cloud[0].roe,124.7);
+  assert.equal(shown.cloud[0].stage,3);
+  assert.equal(shown.local[0].roe,null);
+  assert.equal(shown.local[0].stage,null);
+  assert.equal(shown.closed[0].mfe,7);
+  assert.equal(panel.model(base,details,t+120000).cloud[0].roe,null);
+  assert.equal(panel.model(null,details,t).cloud,null);
+  assert.equal(panel.model({open:[]},details,t).cloud.length,0);
+  assert.equal(panel.model(base,{...details,open:[{...details.open[0],entry:1}]},t).cloud[0].roe,null);
+  const view = panel.rowHtml({...shown.cloud[0],statusLabel:'<img src=x>'},{price:()=>'$0.92920',close:true});
+  assert.match(view,/\+124\.7% ROE/);
+  assert.match(view,/Escada 3\/4/);
+  assert.equal((view.match(/class="is-lit"/g)||[]).length,4);
+  assert.doesNotMatch(view,/<img/);
+  assert.match(view,/data-dp-close="OUSDT"/);
+  assert.doesNotMatch(panel.rowHtml(shown.local[0],{price:()=>'$0.005481',close:true}),/data-dp-close/);
+});

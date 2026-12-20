@@ -23,7 +23,7 @@
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
 <script src="./js/core/paper-account-ledger.js?v=5.5.3"></script>
-<script src="./js/core/desk-cloud-client.js?v=5.2.0"></script>
+<script src="./js/core/desk-cloud-client.js?v=5.2.1"></script>
 <script src="./js/core/engine-control-config.js?v=5.5.8-ws-only"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
@@ -513,6 +513,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=8"></script>
 <link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.3">
+<link rel="stylesheet" href="./css/desk-positions.css?v=1">
+<script src="./js/ui/desk-positions.js?v=1"></script>
 </head>
 <body class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
@@ -649,13 +651,30 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     <section id="dc-paper" class="dc-section" aria-labelledby="dcPaperTitle" tabindex="-1">
     <header class="dc-section-head"><div><span class="dc-kicker">04 / PAPER</span><h2 id="dcPaperTitle">Posições e eventos</h2></div><span class="dc-tag">Ambiente simulado</span></header>
     <div class="fl-mid">
-    <div class="panel eq-p">
-      <div class="s-hdr mono"><span>POSIÇÕES PAPER</span><span id="strkPill" class="strk">ALT SURF</span></div>
-      <div class="mono" style="padding:4px 8px 2px 8px;">
-        <div style="display:flex;align-items:baseline;justify-content:space-between;"><span id="eqMult" class="mult-b">1.0x</span><span id="eqDiff" style="font-size:8.5px;color:var(--grn);font-weight:800;">+$0.00</span></div>
-        <div style="display:flex;justify-content:space-between;font-size:7.8px;color:var(--tx2);margin-top:1px;"><span>Exposição <strong id="eqWr" style="color:#fff;">--%</strong></span><span>FILA RAIZ <strong id="eqTrd" style="color:#00ff88;">0 alts</strong></span></div>
+    <div class="panel eq-p dp-panel mono">
+      <div class="dp-top"><h3>🤖 Paper Bot 24/7 · Escada 0–4</h3><span id="strkPill" class="dp-status">Aguardando estado</span></div>
+      <p class="dp-context" id="dpContext">Aguardando leitura do Desk…</p>
+      <div class="dp-tools">
+        <button id="dpPause" type="button" class="dp-button">Consultar o worker</button>
+        <button id="dpRefresh" type="button" class="dp-button">↻ Sincronizar</button>
+        <a href="./signals-db.html" class="dp-button">▤ Sinais DB</a>
       </div>
-      <div class="eq-cvw"><div id="ledgerRows" class="mono"></div><canvas id="eqCanvas"></canvas></div>
+      <div id="dpLive" hidden>
+        <div class="dp-tabs" role="group" aria-label="Lista de posições">
+          <button type="button" class="dp-button" data-dp-tab="cloud" aria-pressed="true">☁ Nuvem 24/7 (—)</button>
+          <button type="button" class="dp-button" data-dp-tab="local" aria-pressed="false">🛡 Local (—)</button>
+          <button type="button" class="dp-button" data-dp-tab="closed" aria-pressed="false">▤ Fechados (—)</button>
+        </div>
+        <div class="dp-tools"><button id="dpCloseAll" type="button" class="dp-button dp-danger" hidden>× Zerar Nuvem</button></div>
+        <p class="dp-virtual" id="dpNote">Posições simuladas. Fechar não envia ordem à corretora.</p>
+        <div id="ledgerRows" class="dp-list"></div>
+        <div class="dp-footer" id="dpHistoryNav" hidden>
+          <button id="dpPrev" type="button" class="dp-button">‹ Anterior</button>
+          <span id="dpPage"></span><button id="dpNext" type="button" class="dp-button">Próxima ›</button>
+        </div>
+      </div>
+      <div class="dp-footer"><span>Conta <strong id="eqMult">—</strong></span><span>· Realizado <strong id="eqDiff">—</strong></span><span>· Exposição <strong id="eqWr">—</strong></span><span id="eqTrd">—</span></div>
+      <div class="eq-cvw" id="dpDemoChart" hidden><canvas id="eqCanvas"></canvas></div>
     </div>
     <div class="panel lg-p">
       <div class="s-hdr mono"><span>REGISTRO DE EVENTOS</span><span id="lgCnt">0 eventos</span></div>
@@ -1591,6 +1610,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     button.title=status.confirmed?(status.paused?'Retomar Paper':'Pausar Paper'):'Consultar o worker';
     $id('botAvatar').classList.toggle('paused', !status.active);
     $id('btnPauseBot').textContent=button.title;
+    $id('dpPause').textContent=S.demo?'Paper · Demo':button.title;
     $id('cfgBotState').textContent=status.label;
     $id('cfgBotState').className='cfg-state'+(status.active?'':' paused');
   }
@@ -1666,6 +1686,94 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function cloudPositions(){
     return (confirmedBook()?.open||[]).filter(row=>row.source==='PAPER_CLOUD');
   }
+  const positionTabs={cloud:'☁ Nuvem 24/7',local:'🛡 Local',closed:'▤ Fechados'};
+  let positionTab='cloud',positionPage=0;
+  async function refreshPositionDetails(){
+    const api=window.EncryptosDeskPositions,book=confirmedBook();
+    if(!api||S.demo||!book||S.positionLoading)return;
+    const now=Date.now(),scope=JSON.stringify(getFbCfg());
+    S.positionLoading=true;
+    try{
+      const key=JSON.stringify((book.open||[]).map(p=>[p.symbol,p.side,p.source,p.entry]).sort());
+      let events=S.positionEvents;
+      if(!events||events.scope!==scope||events.key!==key||now-events.ts>45000){
+        const res=await fbGetStatus('paper_execution_ledger/events',{orderBy:'"$key"',limitToLast:60});
+        if(!res.ok){
+          if(JSON.stringify(getFbCfg())===scope){S.positionDetails=null;renderDeskPositions();}
+          return;
+        }
+        events={scope,key,ts:now,...api.groupEvents(res.data)};
+        S.positionEvents=events;
+      }
+      const ids=api.openIds(book,events.opened);
+      const rows=await Promise.all(ids.map(id=>fbGetStatus('paper_execution_ledger/positions/'+id)));
+      if(JSON.stringify(getFbCfg())!==scope)return;
+      S.positionDetails={updatedAt:Date.now(),scope,open:rows.filter(r=>r.ok&&r.data).map(r=>r.data),closed:events.closed};
+      renderDeskPositions();
+    }finally{S.positionLoading=false;}
+  }
+  function renderDeskPositions(){
+    const api=window.EncryptosDeskPositions;
+    const status=workerStatus(),live=$id('dpLive');
+    live.hidden=S.demo;
+    $id('dpPause').disabled=S.demo||!!S.botTogglePending;
+    $id('dpPause').textContent=S.demo?'Paper · Demo':$id('btnBotTgToggle').title;
+    $id('strkPill').textContent=S.demo?'Modo demo':'Paper · '+status.label;
+    $id('strkPill').dataset.active=String(!S.demo&&status.active);
+    $id('dpContext').textContent=S.demo?'Simulação sintética, sem comandos remotos.':[
+      'BTC '+(fresh(S.radar?.ts)?S.radar?.btcRegime?.label||'—':'—'),
+      'TF '+(fresh(S.radar?.ts)?S.radar?.activeConfig?.entryTf||S.radar?.activeConfig?.engineTf||'—':'—'),
+      'Posições simuladas'
+    ].join(' · ');
+    if(S.demo||!api)return;
+    const groups=api.model(confirmedBook(),S.positionDetails?.scope===JSON.stringify(getFbCfg())?S.positionDetails:null);
+    document.querySelectorAll('[data-dp-tab]').forEach(b=>{
+      const tab=b.dataset.dpTab;
+      b.textContent=positionTabs[tab]+' ('+(groups[tab]?.length??'—')+')';
+      b.setAttribute('aria-pressed',String(tab===positionTab));
+    });
+    const bulk=$id('dpCloseAll');
+    bulk.hidden=positionTab!=='cloud'||!groups.cloud?.some(p=>p.status==='OPEN');
+    bulk.disabled=!!S.commandPending;
+    $id('dpNote').textContent=positionTab==='closed'?'Fechamentos recentes registrados no Ledger Paper.'
+      :positionTab==='local'?'Posições Radar / Terminal registradas no Ledger.'
+      :'Fechar encerra somente a posição simulada. Não envia ordem à corretora.';
+    const rows=groups[positionTab];
+    const pageCount=Math.max(1,Math.ceil((rows?.length||0)/8));
+    positionPage=Math.min(positionPage,pageCount-1);
+    const history=positionTab==='closed';
+    $id('dpHistoryNav').hidden=!history||pageCount<2;
+    $id('dpPrev').disabled=positionPage===0;
+    $id('dpNext').disabled=positionPage>=pageCount-1;
+    $id('dpPage').textContent=(positionPage+1)+' / '+pageCount;
+    const list=$id('ledgerRows');
+    const expanded=new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.positionKey));
+    const focus=document.activeElement;
+    const focusKey=focus?.closest('details')?.dataset.positionKey;
+    const focusAction=focus?.dataset?.dpClose;
+    const html=rows?.length?(history?rows.slice(positionPage*8,positionPage*8+8):rows).map(row=>api.rowHtml(row,{
+      price:n=>Number(n)>0?'$'+fPx(n):'—',close:!S.commandPending,expanded
+    })).join(''):'<div class="dp-empty">'+(rows===null?(history?'Histórico da nuvem sem atualização recente.':'Aguardando confirmação do Ledger.')
+      :history?'Nenhum fechamento publicado.':'Nenhuma posição aberta nesta aba.')+'</div>';
+    if(list.innerHTML!==html){
+      list.innerHTML=html;
+      if(focusKey)[...list.querySelectorAll('details')].find(el=>el.dataset.positionKey===focusKey)?.querySelector(focus.tagName==='A'?'a':'summary')?.focus({preventScroll:true});
+      if(focusAction)[...list.querySelectorAll('[data-dp-close]')].find(el=>el.dataset.dpClose===focusAction)?.focus({preventScroll:true});
+    }
+  }
+  $id('dpLive').addEventListener('click',function(event){
+    const tab=event.target.closest('[data-dp-tab]')?.dataset.dpTab;
+    if(tab){positionTab=tab;positionPage=0;renderDeskPositions();refreshPositionDetails();return;}
+    const sym=event.target.closest('[data-dp-close]')?.dataset.dpClose;
+    if(sym&&!S.demo&&!S.commandPending&&cloudPositions().some(p=>p.symbol===sym&&p.status==='OPEN')&&
+      window.confirm('Fechar '+sym+' apenas no Paper? Nenhuma ordem será enviada à corretora.'))sendCmd('CLOSE_SYM',sym);
+  });
+  $id('dpPause').onclick=function(){toggleBotFromRemoteState();};
+  $id('dpRefresh').onclick=function(){S.positionEvents=null;syncCloud(false);};
+  $id('dpCloseAll').onclick=function(){if(!S.demo&&!S.commandPending)$id('btnCloseAll').click();};
+  $id('dpPrev').onclick=function(){positionPage=Math.max(0,positionPage-1);renderDeskPositions();};
+  $id('dpNext').onclick=function(){positionPage++;renderDeskPositions();};
+
   function renderEquity(){
     renderRunMode();
     var bs=Math.max(10,+S.baseBank||50),eq=bs,w=0,l=0,st=0,cv=[bs];
@@ -1693,20 +1801,14 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       $id('eqDiff').textContent=usd(net);
       $id('eqWr').textContent=usd(book?.notionalUsd);
       $id('eqTrd').textContent=S.radar?.version?'Worker '+S.radar.version:'—';
+      $id('dpDemoChart').hidden=true;
       $id('eqCanvas').hidden=true;
-      const list=$id('ledgerRows');
-      list.hidden=false;
-      list.replaceChildren();
-      for(const row of book?.open||[]){
-        const line=document.createElement('div');
-        line.textContent=[row.symbol,row.side,row.source,'Entrada '+(row.entry??'—'),'Stop '+(row.stop??'—')].join(' · ');
-        list.appendChild(line);
-      }
-      if(!list.childElementCount) list.textContent=book?'Sem posições abertas':isLegacyWorker()?'A versão anterior não publica as posições.':'Aguardando o Ledger do worker';
+      renderDeskPositions();
       return;
     }
+    $id('dpDemoChart').hidden=false;
     $id('eqCanvas').hidden=false;
-    $id('ledgerRows').hidden=true;
+    renderDeskPositions();
     var mu=eq/bs,df=eq-bs,pc=(df/bs)*100,tot=w+l,wr=tot>0?Math.round((w/tot)*100):0;
     $id('bigBal').textContent=fUsd(eq);
     $id('wlHdrTxt').textContent=w+'W/'+l+'L'+(tot>0?' ('+wr+'%)':'');
@@ -2232,6 +2334,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     S.commandPending=true;
     var closeAll=$id('btnCloseAll');
     if(closeAll)closeAll.disabled=true;
+    renderDeskPositions();
     try{
       var res=await fbPatchChecked('telegram_cloud_config',{
         manualCommand:{id:'cmd_'+Date.now(),action:act,symbol:sym||'',ts:Date.now()}
@@ -2244,6 +2347,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     }finally{
       S.commandPending=false;
       if(closeAll)closeAll.disabled=false;
+      renderDeskPositions();
     }
   }
 
@@ -2403,6 +2507,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         if(typeof r[1].paused==='boolean'||typeof r[1].enabled==='boolean'||typeof r[1].botActive==='boolean')S.botStateUnconfirmed=false;
       }
       S.botSt=r[2]||null;
+      refreshPositionDetails();
       S.legacyAccount=await legacyAccount().catch(()=>null);
       renderHealth();
       if(r[3])S.std=unpackBatch(r[3]);
@@ -2597,7 +2702,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var sc=Math.floor((Date.now()-S.t0)/1000);
     $id('liveClk').textContent='SESSÃO '+String(Math.floor(sc/60)).padStart(2,'0')+':'+String(sc%60).padStart(2,'0');
     refreshFreshness();
-    if(sc%5===0){renderHealth();updateHud();}
+    if(sc%5===0){renderHealth();updateHud();if(positionTab==='closed')renderDeskPositions();}
     if(!S.demo && S.radar && Date.now()-S.radar.ts>120000 && !S.expired){S.expired=true;renderBotTogglePill();renderEquity();renderOpenPositions();refreshRank(S.lastRankBatch);S.queue=buildAltSurfQueue();renderTickers();}
     if(!document.hidden&&S.autoRadar&&S.queue.length>1){
       if(--S.rSec<=0){
@@ -2619,7 +2724,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   });
 
   /* Boot: inicia direto em Altcoin (C3 ou SOLUSDT), NUNCA em BTC/ETH! */
-  loadPrefs(); S.lens='rank';refreshRank(null); applyMode(); renderRunMode(); renderBotTogglePill(); startLiqWs(); renderNode();
+  loadPrefs(); S.lens='rank';refreshRank(null); applyMode(); renderRunMode(); renderBotTogglePill(); renderDeskPositions(); startLiqWs(); renderNode();
   var qp=new URLSearchParams(window.location.search);
   var c3Keys=Object.keys(getC3Map()).filter(function(k){return !NO_SURF[k];});
   var iSym=qp.get('symbol')||(c3Keys[0]||'SOLUSDT'), iTf=qp.get('tf')||'15m';
