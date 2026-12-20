@@ -1,0 +1,120 @@
+'use strict';
+const FRAME={'1m':60000,'15m':900000};
+const WS='BINANCE_USDM_PUBLIC_WS', REST='BINANCE_USDM_PUBLIC_REST';
+const pos=x=>Number.isFinite(x)&&x>0;
+function exactRow(row,symbol,tf,now){
+  const len=FRAME[tf],o=row?.marketOpenTimeMs,c=row?.marketCloseTimeMs,ts=row?.marketObservedAtMs;
+  return Object.hasOwn(FRAME,tf)&&row?.marketSource==='BINANCE_USDM'&&row.marketSymbol===symbol&&row.marketTf===tf&&
+    [o,c,ts].every(Number.isSafeInteger)&&o>0&&o%len===0&&c===o+len-1&&o<=ts&&ts<=now&&row.time===o/1000&&
+    [row.open,row.high,row.low,row.close].every(pos)&&row.low<=Math.min(row.open,row.close)&&row.high>=Math.max(row.open,row.close);
+}
+function exactExitTape(rows,symbol,now){
+  const minute=Math.floor(now/FRAME['1m'])*FRAME['1m'];
+  const clean=(Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,symbol,'1m',now)&&
+    (b.marketTransport===WS || b.marketTransport===REST || b.marketTransport===undefined));
+  const byOpen=new Map(clean.map(x=>[x.marketOpenTimeMs,x]));
+  const closed=[];
+  // Only bounded, contiguous completed candles. If the last close is missing,
+  // protect with the verified live price but do not invent an OHLC path.
+  for(let t=minute-FRAME['1m'];closed.length<64;t-=FRAME['1m']){
+    const b=byOpen.get(t);
+    if(!b||b.marketObservedAtMs<=b.marketCloseTimeMs)break;
+    closed.push(b);
+  }
+  const current=byOpen.get(minute);
+  const live=current&&current.marketTransport!==REST&&current.marketObservedAtMs<=current.marketCloseTimeMs&&
+    now-current.marketObservedAtMs<=14000 ? current:null;
+  return {closed:closed.reverse(),live};
+}
+function partialsVerified(w,now){
+  const a=w?.partials;
+  if(w?.partialStage!==2||w.beLocked!==true||!pos(w.qtyInitial)||!pos(w.qtyOpen)||
+    !pos(w.liq1)||!pos(w.liq2)||w.liq2<=w.liq1||w.stop<w.liq1||
+    !Array.isArray(a)||a.length!==2||a[0]?.type!=='LIQ1'||a[1]?.type!=='LIQ2'||
+    a.some(f=>!pos(f.qty)||!Number.isSafeInteger(f.at)||f.at>now||f.at<(w.openedSec||0)*1000)||
+    a[0].at>a[1].at||Math.abs(a[0].qty+a[1].qty+w.qtyOpen-w.qtyInitial)>Math.max(1e-10,w.qtyInitial*1e-8))return null;
+  return a[1].at;
+}
+function observedWall(book,symbol,side,now,pivot,price,ignore=0){
+  if(book?.ok!==true||book.symbol!==symbol||!Number.isSafeInteger(book.ts)||now-book.ts<0||now-book.ts>75000||
+    !pos(book.refPrice)||Math.abs(book.refPrice/price-1)>0.02)return null;
+  const walls=side==='BID'?book.topBidWalls:book.topAskWalls;
+  return (Array.isArray(walls)?walls:[]).filter(w=>w?.side===side&&pos(w.price)&&pos(w.usd)&&
+    w.isFirm===true&&w.isSpoofSuspect===false&&Array.isArray(w.exchanges)&&w.exchanges.length===1&&
+    w.exchanges[0]==='BINANCE_PERP'&&(!ignore||Math.abs(w.price/ignore-1)>0.0015)&&(side==='BID'?w.price<=pivot&&w.price>=pivot*0.994:w.price>price))
+    .sort((a,b)=>side==='BID'?b.price-a.price:a.price-b.price)[0]||null;
+}
+// A pivot only becomes usable after two subsequent bars close. The candidate
+// can be applied to future prices only, never to the wick which confirmed it.
+function proposeTrail(w,rows,book,px,now){
+  const liq2At=partialsVerified(w,now);
+  if(!liq2At||!pos(px))return null;
+  const frame=FRAME['15m'], expected=Math.floor(now/frame)*frame-frame;
+  const map=new Map((Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,w.symbol,'15m',now)&&
+    (b.marketTransport===WS||b.marketTransport===REST)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+    .map(b=>[b.marketOpenTimeMs,b]));
+  const t=[];
+  for(let at=expected;t.length<24&&map.has(at);at-=frame)t.push(map.get(at));
+  t.reverse();
+  for(let i=t.length-3;i>=2;i--){
+    const b=t[i], confirmed=t[i+2].marketCloseTimeMs+1;
+    if(b.marketOpenTimeMs<liq2At || confirmed<=Number(w.structuralSurf?.confirmedAt||0))continue;
+    if(![-2,-1,1,2].every(k=>b.low<t[i+k].low))continue;
+    if(t.slice(i+1).some(c=>c.low<=b.low))continue;
+    const wall=observedWall(book,w.symbol,'BID',now,b.low,px);
+    const stop=Number(((wall?.price||b.low)*0.9995).toPrecision(10));
+    if(!(stop>w.stop&&stop<px))return null;
+    const resistance=observedWall(book,w.symbol,'ASK',now,b.low,px);
+    return {stop,pivot:b.low,pivotAt:b.marketOpenTimeMs,confirmedAt:confirmed,appliedAt:now,
+      support:wall?.price||null,resistance:resistance?.price||null,mode:wall?'FUNDO_E_LIQUIDEZ_USDM':'FUNDO_15M'};
+  }
+  return null;
+}
+function shortMagnet(book,symbol,price,now) {
+  const pool=book?.leveragePools;
+  if(book?.symbol!==symbol||pool?.isEstimated!==true||
+    pool.model!=='OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1'||
+    !Number.isSafeInteger(pool.generatedAt)||now-pool.generatedAt<0||now-pool.generatedAt>300000||
+    !pos(pool.referencePrice)||Math.abs(pool.referencePrice/price-1)>0.02)return null;
+  const next=(Array.isArray(pool.shortPoolsAbove)?pool.shortPoolsAbove:[]).filter(x=>
+    x?.side==='SHORT_LIQ'&&x.isVirgin===true&&pos(x.price)&&pos(x.usd)&&x.price>price*1.001&&x.price<=price*1.15)
+    .sort((a,b)=>a.price-b.price||b.usd-a.usd)[0];
+  return next ? {price:next.price,source:'SHORTS_ESTIMADOS',seenAt:pool.generatedAt,estimatedUsd:next.usd} : null;
+}
+
+// Project the rolling squeeze objective independently from visible asks.
+// Only a previously tracked fresh book wall can start the book-rejection rule.
+// Estimated shorts/peaks and prices that merely cross a level are not fills.
+function advanceLiquiditySurf(w,rows,book,live,now){
+  const fillAt=partialsVerified(w,now);
+  const price=live?.close, observedAt=live?.marketObservedAtMs;
+  if(!fillAt||!pos(price)||!Number.isSafeInteger(observedAt)||observedAt>now||now-observedAt>14000)return null;
+  const prev=w.paperLiquiditySurf||{}, old=prev.bookTarget || (prev.target?.source==='BOOK_USDM'?prev.target:null);
+  let visited=prev.visited&&now-prev.visited.at<=90*60000?prev.visited:null;
+  if(old?.source==='BOOK_USDM'&&observedAt>=old.seenAt&&observedAt-old.seenAt<=75000&&price>=old.price){
+    visited={price:old.price,at:observedAt,source:old.source};
+  }
+  const frame=FRAME['15m'], expected=Math.floor(now/frame)*frame-frame;
+  const map=new Map((Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,w.symbol,'15m',now)&&
+    (b.marketTransport===WS||b.marketTransport===REST)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+    .map(b=>[b.marketOpenTimeMs,b]));
+  const depth=observedWall(book,w.symbol,'ASK',now,0,price,visited?.price);
+  const bookTarget=depth?{price:depth.price,source:'BOOK_USDM',seenAt:book.ts}:null;
+  const poolTarget=shortMagnet(book,w.symbol,price,now);
+  let target=poolTarget||bookTarget;
+  if(!target){
+    const bars=[];
+    for(let t=expected;bars.length<48&&map.has(t);t-=frame)bars.push(map.get(t));
+    bars.reverse();
+    const peaks=bars.filter((b,i)=>i>=2&&i+2<bars.length&&b.high>price&&
+      (!visited||Math.abs(b.high/visited.price-1)>0.0015)&&[-2,-1,1,2].every(k=>b.high>bars[i+k].high));
+    const peak=peaks.sort((a,b)=>a.high-b.high)[0];
+    if(peak)target={price:peak.high,source:'TOPO_15M_ESTIMADO',seenAt:peak.marketCloseTimeMs+1};
+  }
+  const prior=map.get(expected-frame), next=map.get(expected);
+  const rejection=visited&&prior&&next&&prior.marketOpenTimeMs>=visited.at&&
+    prior.close<visited.price&&next.close<prior.low&&price<prior.low
+    ? {level:visited.price,broken:prior.low,confirmedAt:next.marketCloseTimeMs+1} : null;
+  return {target,bookTarget,poolTarget,visited,rejection};
+}
+module.exports={exactExitTape,proposeTrail,advanceLiquiditySurf};

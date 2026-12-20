@@ -1,0 +1,96 @@
+const {test}=require('node:test');
+const a=require('node:assert/strict');
+const E=require('../js/strategy/unified-paper-engine');
+const {exactExitTape,proposeTrail}=require('../cloud-worker/paper-structural-surf');
+const symbol='SKYAIUSDT', base=1800000000000, f=900000;
+const initial={source:'PAPER_CLOUD',symbol,side:'LONG',surfPresetVersion:2,paperStructuralSurfVersion:1,
+ legacyPaperReceipt:{kind:'PAPER_LEGACY_V14_INTRABAR',symbol},entry:100,initialStop:97,stop:97,
+ liq1:103,liq2:105,target:109,qtyInitial:100,qtyOpen:100,remWeight:1,leverage:10,
+ sizingSnapshot:{plannedQty:100,plannedMarginUsd:1000,plannedNotionalUsd:10000},marginUsd:1000,
+ openedSec:base/1000-100,partialTakePct:25,beTriggerRoePct:12};
+test('Paper Structural Surf keeps normal partials and original balance; old snapshots still close at the fixed target',()=>{
+ const p1=E.transition(initial,103,null,{});
+ a.equal(p1.position.qtyOpen,75);
+ a.equal(p1.position.partialStage,1);
+ const p2=E.transition(p1.position,105,null,{});
+ a.equal(p2.position.qtyOpen,50);
+ a.equal(p2.position.stop,103);
+ const p3=E.transition(p2.position,109,null,{});
+ a.equal(p3.position.targetTouched,true);
+ a.equal(p3.position.qtyOpen,50);
+ a.deepEqual(p3.events.map(e=>e.type),['SURF_REF']);
+ a.equal(p3.close,null);
+ a.equal(E.transition(p3.position,110,null,{}).events.length,0);
+ a.equal(E.transition(p3.position,102,null,{}).close,'STOP ESTRUTURAL SURF');
+ a.equal(E.transition({...p2.position,paperStructuralSurfVersion:undefined},109,null,{}).close,'ALVO SURF MÁXIMO');
+});
+test('the pre-partial 0x0 and structural loss are unchanged',()=>{
+ const p1=E.transition(initial,102,null,{});
+ a.equal(p1.position.beLocked,true);
+ a.equal(E.transition(p1.position,100,null,{}).close,'STOP 0x0 / ESCADA');
+ a.equal(E.transition(initial,96,null,{}).close,'STOP LOSS');
+});
+function row(tf,o,low, closed=true) {
+ const len=tf==='15m'?f:60000;
+ return {time:o/1000,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketSymbol:symbol,marketTf:tf,
+   marketOpenTimeMs:o,marketCloseTimeMs:o+len-1,marketObservedAtMs:closed?o+len:o+1,
+   open:low+1,high:low+3,low,close:low+2};
+}
+test('stop rises only after two closed right-hand candles and verified Liq1/Liq2 quantities',()=>{
+ const turn=[111,109,106,108,110].map((low,i)=>row('15m',base+i*f,low));
+ const w={...initial,stop:103,qtyOpen:50,partialStage:2,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base+f}]};
+ const now=base+5*f, book={ok:true,symbol,ts:now-10,refPrice:112,
+   topBidWalls:[{side:'BID',price:105.8,usd:400000,isFirm:true,isSpoofSuspect:false,exchanges:['BINANCE_PERP']}],
+   topAskWalls:[{side:'ASK',price:115,usd:400000,isFirm:true,isSpoofSuspect:false,exchanges:['BINANCE_PERP']}]};
+ a.equal(proposeTrail(w,turn,book,112,now-1),null);
+ const r=proposeTrail(w,turn,book,112,now);
+ a.deepEqual([r.pivot,r.support,r.resistance,r.mode],[106,105.8,115,'FUNDO_E_LIQUIDEZ_USDM']);
+ a.ok(103<r.stop&&r.stop<105.8);
+ a.equal(proposeTrail({...w,stop:107},turn,book,112,now),null);
+ a.equal(proposeTrail({...w,partials:w.partials.slice(0,1)},turn,book,112,now),null);
+ const mixed={...book,topBidWalls:[{...book.topBidWalls[0],exchanges:['BINANCE_SPOT','BINANCE_PERP']}]};
+ a.equal(proposeTrail(w,turn,mixed,112,now).mode,'FUNDO_15M');
+});
+test('no Spot mark and no future or gapped historical bar are accepted as exit evidence',()=>{
+ const now=base+2*60000+100;
+ const old=row('1m',base,101), latest=row('1m',base+60000,102), live=row('1m',base+2*60000,102,false);
+ a.deepEqual(exactExitTape([old,latest,live],symbol,now),{closed:[old,latest],live});
+ a.deepEqual(exactExitTape([old,{...live,marketSource:'BINANCE_SPOT'}],symbol,now),{closed:[],live:null});
+ a.deepEqual(exactExitTape([old,latest,{...live,marketObservedAtMs:now+1}],symbol,now),{closed:[old,latest],live:null});
+});
+
+test('a moving book target is renewed in place; touching it is not an exit',()=>{
+ const {advanceLiquiditySurf}=require('../cloud-worker/paper-structural-surf');
+ const w={...initial,stop:103,partialStage:2,qtyOpen:50,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base}]};
+ const book=(px,wall,ts)=>({ok:true,symbol,ts,refPrice:px,
+   topAskWalls:[{side:'ASK',price:wall,usd:400000,isFirm:true,isSpoofSuspect:false,exchanges:['BINANCE_PERP']}]});
+ const quote=(price,ts)=>({close:price,marketObservedAtMs:ts});
+ const first=advanceLiquiditySurf(w,[],book(111,114,base),quote(111,base),base);
+ a.equal(first.target.price,114);
+ const drift=advanceLiquiditySurf({...w,paperLiquiditySurf:first},[],book(111,117,base+20000),quote(111,base+20000),base+20000);
+ a.equal(drift.target.price,117);a.equal(drift.visited,null);
+ const reached=advanceLiquiditySurf({...w,paperLiquiditySurf:drift},[],book(117,120,base+30000),quote(117,base+30000),base+30000);
+ a.equal(reached.target.price,120);a.equal(reached.visited.price,117);a.equal(reached.rejection,null);
+ const prior=row('15m',base+f,112), next=row('15m',base+2*f,108);
+ const closed=advanceLiquiditySurf({...w,paperLiquiditySurf:reached},[prior,next],null,quote(110,base+3*f),base+3*f);
+ a.equal(closed.rejection.level,117);a.equal(closed.rejection.broken,112);
+ const recovered=advanceLiquiditySurf({...w,paperLiquiditySurf:reached},[prior,next],null,quote(113,base+3*f),base+3*f);
+ a.equal(recovered.rejection,null);
+ const late=advanceLiquiditySurf({...w,paperLiquiditySurf:drift},[],null,quote(117,base+130000),base+130000);
+ a.equal(late.visited,null);
+});
+
+test('the short magnet rolls independently of the actual order book; model alone cannot trigger a close',()=>{
+ const {advanceLiquiditySurf}=require('../cloud-worker/paper-structural-surf');
+ const w={...initial,stop:103,partialStage:2,qtyOpen:50,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base}]};
+ const model=(now,ref,price)=>({symbol,leveragePools:{isEstimated:true,model:'OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1',
+   generatedAt:now,referencePrice:ref,shortPoolsAbove:[{side:'SHORT_LIQ',isVirgin:true,price,usd:40000}]}});
+ const x=advanceLiquiditySurf(w,[],model(base,111,115),{close:111,marketObservedAtMs:base},base);
+ a.equal(x.target.price,115);a.equal(x.target.source,'SHORTS_ESTIMADOS');a.equal(x.bookTarget,null);
+ const y=advanceLiquiditySurf({...w,paperLiquiditySurf:x},[],model(base+30000,115.5,119),{close:115.5,marketObservedAtMs:base+30000},base+30000);
+ a.equal(y.target.price,119);a.equal(y.visited,null);a.equal(y.rejection,null);
+ a.equal(advanceLiquiditySurf(w,[],model(base,111,115),{close:111,marketObservedAtMs:base+301000},base+301000).target,null);
+});

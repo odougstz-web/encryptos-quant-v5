@@ -27,18 +27,25 @@
     return value == null || !Number.isFinite(Number(value)) ? 25 : Math.max(0, Math.min(100, Number(value)));
   }
 
+  function structuralSurfEnabled(p) {
+    return p?.paperStructuralSurfVersion===1&&p.source==='PAPER_CLOUD'&&p.side==='LONG'&&
+      p.surfPresetVersion===2&&p.legacyPaperReceipt?.kind==='PAPER_LEGACY_V14_INTRABAR'&&
+      p.legacyPaperReceipt.symbol===p.symbol;
+  }
+
   // One step per observed price. Quantities are fractions of the original position.
   function step(pos, price, coin, cfg) {
     const { entry, side, leverage } = pos;
     const dir = side === 'SHORT' ? -1 : 1;
     const move = dir * (price - entry) / entry * 100;
     const reached = level => level > 0 && dir * (price - level) >= 0;
+    const structural = structuralSurfEnabled(pos);
     const result = {
       stop: pos.stop, beLocked: !!pos.beLocked, vacuumWarned: !!pos.vacuumWarned,
       stage: pos.stage || 0, remaining: pos.remaining, events: [], close: null, move
     };
     if (dir * (price - pos.stop) <= 0) {
-      result.close = pos.beLocked ? 'STOP 0x0 / ESCADA' : 'STOP LOSS';
+      result.close = structural && pos.stage >= 2 ? 'STOP ESTRUTURAL SURF' : (pos.beLocked ? 'STOP 0x0 / ESCADA' : 'STOP LOSS');
       return result;
     }
     function lock(level) {
@@ -62,7 +69,8 @@
         result.events.push({ type: 'LIQ' + stage, fraction });
       }
     }
-    if (result.remaining <= 0 || reached(pos.target)) {
+    if(structural && reached(pos.target) && !pos.targetTouched) result.events.push({type:'SURF_REF'});
+    if (result.remaining <= 0 || (!structural && reached(pos.target))) {
       result.close = result.remaining <= 0 ? 'REALIZAÇÃO TOTAL' : 'ALVO SURF MÁXIMO';
       return result;
     }
@@ -72,11 +80,11 @@
       const lsr = Number(coin['lsr_trend:5m'] ?? coin.lsr_trend);
       if (oi <= 0 && dir * lsr > 0 && (dir > 0 ? rsi >= 74 : rsi <= 26)) {
         result.vacuumWarned = true;
-        if (cfg.autoTightenVacuum !== false) lock(entry + (price - entry) * 0.68);
+        if (cfg.autoTightenVacuum !== false && !(structural&&result.stage>=2)) lock(entry + (price - entry) * 0.68);
         result.events.push({ type: 'VÁCUO' });
       }
     }
     return result;
   }
-  return { leg, size, step, partialPercent };
+  return { leg, size, step, partialPercent, structuralSurfEnabled };
 });
