@@ -513,8 +513,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=8"></script>
 <link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.3">
-<link rel="stylesheet" href="./css/desk-positions.css?v=1">
-<script src="./js/ui/desk-positions.js?v=1"></script>
+<link rel="stylesheet" href="./css/desk-positions.css?v=2">
+<script src="./js/ui/desk-positions.js?v=2"></script>
 </head>
 <body class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
@@ -1726,7 +1726,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       'Posições simuladas'
     ].join(' · ');
     if(S.demo||!api)return;
-    const groups=api.model(confirmedBook(),S.positionDetails?.scope===JSON.stringify(getFbCfg())?S.positionDetails:null);
+    const groups=api.model(confirmedBook(),S.positionDetails?.scope===JSON.stringify(getFbCfg())?S.positionDetails:null,Date.now(),
+      fresh(S.radar?.ts)?S.radar?.paperPositionMarks:null);
     document.querySelectorAll('[data-dp-tab]').forEach(b=>{
       const tab=b.dataset.dpTab;
       b.textContent=positionTabs[tab]+' ('+(groups[tab]?.length??'—')+')';
