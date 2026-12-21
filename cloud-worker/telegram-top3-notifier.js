@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.16';
+const VERSION = '5.5.17';
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
 const {exactExitTape,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
@@ -4550,7 +4550,8 @@ async function runCloudAlertCycle() {
             maxOpenLong: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenLong,
             maxOpenShort: cfg.allowUnlimitedPaperEntries ? 0 : cfg.maxOpenShort,
             maxTradesPerDay: cfg.allowUnlimitedPaperEntries ? 0 : Number(cfg.maxTradesPerDay || cfg.maxTradesShift || 3),
-            maxDailyDdPct: Number(cfg.maxDailyDdPct) || 1.5,
+            // Paper Cloud training records daily P&L without pausing on it.
+            maxDailyDdPct: 0,
             // Paper training keeps the counter but does not halt on a streak.
             maxConsecutiveLosses: 0,
             pauseMinutes: 60,
