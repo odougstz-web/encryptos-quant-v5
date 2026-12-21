@@ -322,3 +322,41 @@ test('Paper 15m recovers a missing close only from three aligned final 5m bars, 
  await immediate();native.messages(p15(current,false));
  assert.equal(readOriginalPaperStream(native.s,sym,'15m',now).audit.reconstructed,0);
 });
+
+test('Paper reads the fresh exact quote after macro I/O crosses the entry candle boundary',async()=>{
+ const {readOriginalPaperStream,readOriginalPaperInputs}=require('../cloud-worker/telegram-top3-notifier');
+ const history=Object.fromEntries(Array.from({length:44},(_,i)=>[i,pack(t-(i+1)*step)]));
+ for(const nextMark of [true,false]){
+   const a=fixture(async()=>({[tf]:history}));await immediate();
+   let now=t+step-500;
+   a.time(now);
+   const pre=packet(t,false);pre.data.E=now-5;a.messages(pre);
+   const previous=readOriginalPaperStream(a.s,sym,tf,now);
+   assert.equal(previous.audit.failure,null);
+   const macro=['1h','4h','BTC'];
+   const r=await readOriginalPaperInputs(sym,tf,{stream:a.s,now:()=>now,
+     readFallback:()=>assert.fail('no REST fallback for a missing live quote'),
+     loadMacro:async()=>{
+       await immediate();
+       now=t+step+500;a.time(now);
+       a.messages(packet(t,true));
+       if(nextMark)a.messages(packet(t+step,false));
+       assert.equal(previous.rows.at(-1).marketOpenTimeMs,t);
+       return macro;
+     }});
+   assert.equal(r.macro,macro);
+   if(nextMark){
+     assert.equal(r.paper.audit.failure,null);
+     assert.equal(r.paper.rows.at(-1).marketOpenTimeMs,t+step);
+     assert.ok(r.paper.audit.closedCandles>=44);
+     assert.equal(r.paper.rows.at(-2).marketOpenTimeMs,t);
+   }else{
+     assert.equal(r.paper.audit.failure,'USD_M_MARK_NOT_CURRENT');
+     assert.deepEqual(r.paper.rows,[]);
+   }
+ }
+ const a=fixture();await immediate();
+ const empty=await readOriginalPaperInputs(sym,tf,{stream:a.s,now:()=>t+500,loadMacro:()=>assert.fail('do not fetch macro without tape')});
+ assert.equal(empty.paper.audit.failure,'USD_M_MARK_NOT_CURRENT');
+ assert.equal(empty.macro,null);
+});
