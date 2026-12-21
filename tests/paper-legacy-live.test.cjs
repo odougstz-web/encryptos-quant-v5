@@ -34,6 +34,10 @@ test('all original setups produce separate live receipts, not closed proofs',()=
 });
 test('late commit, wrong side, forged ID and invalid stop fail closed',()=>{
  const r=observeLegacyPaper(config()).receipt;
+ const until=verify(r).validBeforeMs;
+ assert.equal(until,r.observedMs+38001);
+ assert.equal(verify(r,{nowMs:until-1}).ok,true);
+ assert.equal(verify(r,{nowMs:until}).reason,'LEGADO_V14_INTRABAR_EXPIRADO');
  for(const p of [{nowMs:openMs+step},{nowMs:atMs+38000},{side:'SHORT'},{stop:101},{entry:102},{symbol:'WRONGUSDT'}]){
    assert.equal(verify(r,p).ok,false);
  }

@@ -785,6 +785,17 @@
         if (reservation.status === 'OPEN') return { write: false, value: { ok: true, idempotent: true, position: clone(state.positions[reservation.positionId]) } };
         if (reservation.status !== 'RESERVED') return { write: false, value: { ok: false, reason: 'Reserva não está ativa (' + reservation.status + ').' } };
         const timestamp = now();
+        const deadline = incoming.paperEntryValidBeforeMs;
+        // A new canonical open must not use a proof that lapsed during I/O.
+        // Run this after every GET, also on a retry after an ETag conflict.
+        if (reservation.source === 'PAPER_CLOUD' && deadline !== undefined) {
+          if (!Number.isSafeInteger(deadline) || deadline <= 0) {
+            return { write: false, value: { ok: false, reason: 'LEGADO_V14_RECIBO_DIVERGENTE' } };
+          }
+          if (timestamp >= deadline) {
+            return { write: false, value: { ok: false, reason: 'LEGADO_V14_INTRABAR_EXPIRADO' } };
+          }
+        }
         if (finite(reservation.expiresAt, 0) <= timestamp) {
           reservation.status = 'EXPIRED';
           reservation.updatedAt = timestamp;
