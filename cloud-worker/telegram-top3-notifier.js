@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.9';
+const VERSION = '5.6.10';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -4337,10 +4337,10 @@ async function runCloudAlertCycle() {
   surfMarketFeed.update(managedSurfSymbols);
   paperUsdmStream?.tick();
   void paperUsdmStream?.prewarm();
-  void paperUsdmStream?.recoverBackup();
   void paperUsdmStream?.flush();
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
+    void paperUsdmStream?.recoverBackup();
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
@@ -4372,6 +4372,7 @@ async function runCloudAlertCycle() {
   // adaptive route, or independent SHORT decision participates in this loop.
   const opportunities = selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, tgState.watching);
   const candidates = opportunities.map(row => row.symbol);
+  void paperUsdmStream?.recoverBackup(candidates);
   let logDirty = recoveryLogDirty;
 
   let stateDirty = recoveryStateDirty;

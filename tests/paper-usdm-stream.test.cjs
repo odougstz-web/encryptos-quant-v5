@@ -360,3 +360,33 @@ test('Paper reads the fresh exact quote after macro I/O crosses the entry candle
  assert.equal(empty.paper.audit.failure,'USD_M_MARK_NOT_CURRENT');
  assert.equal(empty.macro,null);
 });
+
+test('backup serves the selected native candidates first and reprioritizes the next bounded batch',async()=>{
+ const native=['AAAUSDT','BBBUSDT','CCCUSDT','DDDUSDT','EEEUSDT','FFFUSDT','GGGUSDT','HHHUSDT','IIIUSDT','JJJUSDT','KATUSDT','TRUSTUSDT'];
+ const calls=[];let release;
+ const waiting=new Promise(resolve=>{release=resolve;});
+ let inFlight=0,maxInFlight=0;
+ const readySymbol='CCCUSDT';
+ const ready=Object.fromEntries(Array.from({length:44},(_,i)=>[i,pack(t-(i+1)*step)]));
+ const s=createPaperUsdmStream({now:()=>t+500,
+   makeSocket:()=>({readyState:1,addEventListener(){},close(){},send(){}}),
+   read:async path=>path.endsWith('/'+readySymbol)?{[tf]:ready}:null,
+   backupRead:async (symbol,frame)=>{
+     assert.equal(frame,tf);
+     calls.push(symbol); maxInFlight=Math.max(maxInFlight,++inFlight);
+     if(calls.length<=5)await waiting;
+     inFlight--; return [{last:pack(t-step)}];
+   }});
+ s.updateSymbols(native,['PINNEDUSDT']);await immediate();
+ const run=s.recoverBackup(['TRUSTUSDT','PINNEDUSDT','TRUSTUSDT',readySymbol]);
+ assert.deepEqual(calls,['TRUSTUSDT','AAAUSDT','BBBUSDT','DDDUSDT','EEEUSDT']);
+ await s.recoverBackup(['KATUSDT']);
+ release();await run;
+ assert.equal(calls[5],'KATUSDT');
+ assert.equal(maxInFlight,5);
+ assert.deepEqual(new Set(calls),new Set(native.filter(x=>x!==readySymbol)));
+ assert.equal(s.status().history5m.backupPriorityRestored,2);
+ assert.equal(s.status().history5m.backupRestored,native.length-1);
+ await s.recoverBackup(['TRUSTUSDT']);
+ assert.equal(calls.length,native.length-1,'do not bypass the original retry interval');
+});
