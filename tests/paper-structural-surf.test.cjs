@@ -170,7 +170,8 @@ test('Surf reads real stream closes on both sides of a native gap before enforci
  a.equal(trail.confirmedAt,end);
  a.equal(trail.appliedAt,now);
  a.equal(proposeTrail(w,rows,null,104,now),null);
- a.deepEqual(stream.closedWindow(symbol,'15m',48,now),[]);
+ a.equal(stream.closedWindow(symbol,'15m',48,now).length,5);
+ a.equal(stream.availableClosedBars(symbol,'15m',48,now).length,4);
  a.equal(stream.closedWindow(symbol,'5m',64,now).length,3);
  emit('15m',base+4*f,108.5);
  a.equal(readSurfStructure(stream,symbol,now).at(-1).low,108.5);

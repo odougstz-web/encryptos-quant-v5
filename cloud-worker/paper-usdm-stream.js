@@ -7,6 +7,7 @@ const CAP = 64;
 const MINUTE_CAP = CAP * 5;
 const capFor = tf => tf === '1m' ? MINUTE_CAP : CAP;
 const AGG = 'BINANCE_USDM_FINAL_1M_AGGREGATE';
+const AGG15 = 'BINANCE_USDM_FINAL_5M_AGGREGATE';
 const MAX_NATIVE_SYMBOLS = 35;
 const MAX_SYMBOLS = 60;
 const KEEP_RECENT_MS = 4 * 60 * 60 * 1000;
@@ -92,31 +93,37 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     while(st.closed.size>capFor(tf))st.closed.delete(Math.min(...st.closed.keys()));
     if(persist&&st.closed.has(p[0]))dirty.set(sym+'/'+tf+'/'+(Math.floor(p[0]/MS[tf])%capFor(tf)),p);
   }
-  function repaired5m(sym,start,at){
-    const min=states.get(sym+':1m')?.closed;
-    if(!min)return null;
-    const slice=Array.from({length:5},(_,i)=>{
-      const t=start+i*MS['1m'];
-      const packed=min.get(t);
-      return packed?.[0]===t ? toRow(packed,sym,'1m',true,at):null;
-    });
-    if(slice.some(b=>!b))return null;
+  function nativeClose(sym,tf,start,at){
+    return toRow(states.get(sym+':'+tf)?.closed.get(start),sym,tf,true,at);
+  }
+  function repairedClose(sym,tf,start,at){
+    if(tf!=='5m'&&tf!=='15m')return null;
+    if(start%MS[tf]||start+MS[tf]>at)return null;
+    const child=tf==='15m'?'5m':'1m';
+    if(tf==='5m'&&!states.get(sym+':1m')?.closed.size)return null;
+    // Compose only complete, aligned child closes for the exact contract.
+    // A 5m child may itself be proven by five exact closed 1m candles.
+    const slice=[];
+    for(let offset=0;offset<MS[tf];offset+=MS[child]){
+      const row=closedRow(sym,child,start+offset,at);
+      if(!row)return null;
+      slice.push(row);
+    }
     const sum=k=>slice.reduce((n,b)=>n+b[k],0);
     const volume=sum('volume'), buy=sum('takerBuyVol'), trades=sum('observedTrades');
     if(!Number.isSafeInteger(trades)||!Number.isFinite(volume)||!Number.isFinite(buy)||buy>volume)return null;
     return {
       time:start/1000,open:slice[0].open,high:Math.max(...slice.map(b=>b.high)),
       low:Math.min(...slice.map(b=>b.low)),close:slice.at(-1).close,
-      marketSource:'BINANCE_USDM',marketSymbol:sym,marketTf:'5m',marketTransport:AGG,
-      marketOpenTimeMs:start,marketCloseTimeMs:start+MS['5m']-1,
+      marketSource:'BINANCE_USDM',marketSymbol:sym,marketTf:tf,marketTransport:tf==='15m'?AGG15:AGG,
+      marketOpenTimeMs:start,marketCloseTimeMs:start+MS[tf]-1,
       marketObservedAtMs:Math.max(...slice.map(b=>b.marketObservedAtMs)),
       volume,quoteVolume:volume,rawVolCoin:sum('rawVolCoin'),trades,takerBuyVol:buy,
       observedTrades:trades,observedBuyQuote:volume>0?buy:null
     };
   }
   function closedRow(sym,tf,t,at){
-    return toRow(states.get(sym+':'+tf)?.closed.get(t),sym,tf,true,at)
-      || (tf==='5m'?repaired5m(sym,t,at):null);
+    return nativeClose(sym,tf,t,at)||repairedClose(sym,tf,t,at);
   }
   function closedCount(sym,tf,at=now()){
     return closedWindow(sym,tf,CAP,at).length;
@@ -311,7 +318,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     if((tf!=='5m'&&tf!=='15m')||!wanted.has(sym)||!Number.isSafeInteger(at)||!Number.isSafeInteger(limit)||limit<=0)return [];
     const step=MS[tf], open=Math.floor(at/step)*step, rows=[];
     for(let i=1;i<=Math.min(capFor(tf),limit);i++){
-      const row=closedRow(sym,tf,open-i*step,at);
+      const row=tf==='15m'?nativeClose(sym,tf,open-i*step,at):closedRow(sym,tf,open-i*step,at);
       if(row)rows.push(row);
     }
     return rows.reverse();
