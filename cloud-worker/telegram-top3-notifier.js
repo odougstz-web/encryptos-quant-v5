@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.7';
+const VERSION = '5.6.8';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -2020,16 +2020,29 @@ function readBeWatch(record,symbol){
   return inspectWatch(record?.watch,symbol,paperUsdmStream?.window(symbol,'1m',65,now),now);
 }
 
+async function readOriginalPaperInputs(sym,tf,{stream,readFallback,loadMacro,now=Date.now}){
+  const snapshot=()=>readOriginalPaperStream(stream,sym,tf,now());
+  const initial=stream?snapshot():await readFallback();
+  if(initial.audit.failure)return {paper:initial,macro:null};
+  const macro=await loadMacro();
+  // Macro requests can cross a candle boundary or outlive the first quote.
+  // Re-read the exact live tape for the decision, never re-stamp an old mark.
+  const paper=stream?snapshot():initial;
+  return {paper,macro};
+}
+
 async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   const configuredEntryTf=cfg.mtfEnabled?(cfg.engineControl?.mtf?.entryTf||cfg.engineTf):cfg.engineTf;
   const tf=EngineControlConfig.resolvePaperEntryTimeframes(configuredEntryTf,null,cfg.engineControl,{mtfEnabled:cfg.mtfEnabled}).entryTf;
-  // Live price is WS-only; the collector may prewarm finalized USD-M history.
-  const paper=paperUsdmStream ? readOriginalPaperStream(paperUsdmStream,sym,tf)
-    : await fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget);
+  const {paper,macro}=await readOriginalPaperInputs(sym,tf,{
+    stream:paperUsdmStream,
+    readFallback:()=>fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget),
+    loadMacro:()=>Promise.all([
+      fetchKlinesResilient(sym,'1h',96),fetchKlinesResilient(sym,'4h',72),fetchKlinesResilient('BTCUSDT',tf,240)
+    ])
+  });
   if(paper.audit.failure)return {signal:null,veto:paper.audit.failure,coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
-  const [c1h,c4h,btcRows]=await Promise.all([
-    fetchKlinesResilient(sym,'1h',96),fetchKlinesResilient(sym,'4h',72),fetchKlinesResilient('BTCUSDT',tf,240)
-  ]);
+  const [c1h,c4h,btcRows]=macro;
   const liquidity=extras.liq24x7?.coins?.[sym];
   const freshLiquidity=liquidity?.ok && Date.now()-Number(liquidity.ts||0)<75000 ? {coins:{[sym]:liquidity}}:null;
   const baseCooldown=evaluateSymbolCooldownGate({side:'LONG',nowSec:Math.floor(Date.now()/1000),
@@ -5006,6 +5019,7 @@ if (require.main === module) {
 
 module.exports = {
   readOriginalPaperStream,
+  readOriginalPaperInputs,
   selectOriginalPaperOpportunities,
   VERSION,
   recordSignalCandidate,
