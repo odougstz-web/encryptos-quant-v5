@@ -133,3 +133,48 @@ test('structural trail receives final 15m closes assembled from three exact 5m c
  const native=row('15m',base+2*f,105);
  a.equal(closedSurfStructure([native],five,symbol,at)[2],native);
 });
+
+test('Surf reads real stream closes on both sides of a native gap before enforcing continuity',()=>{
+ const {createPaperUsdmStream}=require('../cloud-worker/paper-usdm-stream');
+ const {readSurfStructure}=require('../cloud-worker/paper-structural-surf');
+ const end=base+5*f, step=f/3;
+ let now=base, receive;
+ const stream=createPaperUsdmStream({now:()=>now,makeSocket:()=>({
+   readyState:1,send(){},close(){},addEventListener(name,cb){if(name==='message')receive=cb;}
+ })});
+ stream.updateSymbols([symbol,'RIVERUSDT']);
+ const emit=(tf,t,low,closed=true,s=symbol)=>{
+   const T=t+(tf==='15m'?f:step)-1;
+   const E=closed?T+1:T-1000;
+   now=E+500;
+   const data={e:'kline',s,E,k:{s,i:tf,t,T,x:closed,o:low+1,h:low+3,l:low,c:low+2,q:300,Q:150,n:43,v:250}};
+   receive({data:JSON.stringify({stream:s.toLowerCase()+'@kline_'+tf,data})});
+ };
+ [107,106,105,107].forEach((low,i)=>emit('15m',base+i*f,low));
+ now=end+500;
+ const w={...initial,stop:103,qtyOpen:50,partialStage:2,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base}]};
+ a.deepEqual(stream.closedWindow(symbol,'15m',48,now),[]);
+ a.equal(stream.availableClosedBars(symbol,'15m',3,now).length,2); // cap is slots, not matches
+ emit('5m',base+4*f,108);
+ emit('5m',base+4*f+step,109);
+ emit('5m',end-step,110,false);
+ emit('5m',end-step,110,true,'RIVERUSDT');
+ a.equal(proposeTrail(w,readSurfStructure(stream,symbol,now),null,111,now),null);
+ emit('5m',end-step,110);
+ const rows=readSurfStructure(stream,symbol,now);
+ a.equal(rows.length,5);
+ a.equal(rows.at(-1).marketTransport,'BINANCE_USDM_FINAL_5M_AGGREGATE');
+ const trail=proposeTrail(w,rows,null,111,now);
+ a.equal(trail.stop,104.9475);
+ a.equal(trail.confirmedAt,end);
+ a.equal(trail.appliedAt,now);
+ a.equal(proposeTrail(w,rows,null,104,now),null);
+ a.deepEqual(stream.closedWindow(symbol,'15m',48,now),[]);
+ a.equal(stream.closedWindow(symbol,'5m',64,now).length,3);
+ emit('15m',base+4*f,108.5);
+ a.equal(readSurfStructure(stream,symbol,now).at(-1).low,108.5);
+ now+=f;
+ a.equal(proposeTrail(w,readSurfStructure(stream,symbol,now),null,111,now),null);
+ stream.close();
+});
