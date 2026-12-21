@@ -294,6 +294,17 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     }
     return contiguous.reverse();
   }
+  // Surf combines final bars from two frames before it checks continuity.
+  // Keep this separate from the fresh, gap-free windows used for entry and tape.
+  function availableClosedBars(sym,tf,limit,at=now()){
+    if((tf!=='5m'&&tf!=='15m')||!wanted.has(sym)||!Number.isSafeInteger(at)||!Number.isSafeInteger(limit)||limit<=0)return [];
+    const step=MS[tf], open=Math.floor(at/step)*step, rows=[];
+    for(let i=1;i<=Math.min(capFor(tf),limit);i++){
+      const row=closedRow(sym,tf,open-i*step,at);
+      if(row)rows.push(row);
+    }
+    return rows.reverse();
+  }
   async function flush(force=false){
     const at=now();
     if(!write||busy||!dirty.size||(!force&&at-lastFlush<10000))return;
@@ -321,6 +332,6 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
       history5m:{rest:historyStatus,backupRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};
   }
-  return {updateSymbols,tick,prewarm,recoverBackup,window,closedWindow,flush,status,close:disconnect};
+  return {updateSymbols,tick,prewarm,recoverBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};
 }
 module.exports={createPaperUsdmStream,decode};

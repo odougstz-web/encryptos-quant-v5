@@ -47,6 +47,11 @@ function closedSurfStructure(native15,five,symbol,now){
   }
   return [...map.values()].sort((a,b)=>a.marketOpenTimeMs-b.marketOpenTimeMs);
 }
+function readSurfStructure(stream,symbol,now){
+  return closedSurfStructure(
+    stream?.availableClosedBars(symbol,'15m',48,now),
+    stream?.availableClosedBars(symbol,'5m',64,now),symbol,now);
+}
 function partialsVerified(w,now){
   const a=w?.partials;
   if(w?.partialStage!==2||w.beLocked!==true||!pos(w.qtyInitial)||!pos(w.qtyOpen)||
@@ -149,4 +154,4 @@ function advanceLiquiditySurf(w,rows,book,live,now){
     ? {level:visited.price,broken:prior.low,confirmedAt:next.marketCloseTimeMs+1} : null;
   return {target,bookTarget,poolTarget,lowerTarget:lowerPool||lowerBook,lowerPool,lowerBook,visited,rejection};
 }
-module.exports={exactExitTape,closedSurfStructure,proposeTrail,advanceLiquiditySurf};
+module.exports={exactExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};
