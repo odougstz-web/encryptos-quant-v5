@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.8';
+const VERSION = '5.6.9';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -4724,6 +4724,7 @@ async function runCloudAlertCycle() {
       updateSignalCandidate(tgState, signalId, {verdict:'SKIPPED',reason:beforeCommit.reason});
       continue;
     }
+    cloudPosition.paperEntryValidBeforeMs = beforeCommit.validBeforeMs;
     const ledgerCommit = await UnifiedPaperEngine.commitOpen(getPaperLedger(), ledgerReservation, cloudPosition);
     if (!ledgerCommit.ok) {
       shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';

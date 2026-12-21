@@ -105,12 +105,12 @@ function validateLegacyPaper(receipt,{symbol,side,tf,setup,entry,stop,nowMs}={})
       receipt.contextMs<receipt.openMs || receipt.contextMs>receipt.decidedMs ||
       receipt.eventId!==[KIND,symbol,tf,setup,receipt.openMs,receipt.observedMs,receipt.price].join(':'))
     return reject('LEGADO_V14_RECIBO_DIVERGENTE');
-  if (nowMs<receipt.decidedMs || nowMs>=receipt.scheduledCloseMs || nowMs-receipt.observedMs>maxAge(tf) ||
-      nowMs-receipt.contextMs>120000) return reject('LEGADO_V14_INTRABAR_EXPIRADO');
+  const validBeforeMs=Math.min(receipt.scheduledCloseMs,receipt.observedMs+maxAge(tf)+1,receipt.contextMs+120001);
+  if (nowMs<receipt.decidedMs || nowMs>=validBeforeMs) return reject('LEGADO_V14_INTRABAR_EXPIRADO');
   if (!Number.isFinite(entry)||entry<=0||entry!==receipt.price||!Number.isFinite(stop)||stop<=0||stop>=entry)
     return reject('LEGADO_V14_PLANO_DE_RISCO_INVALIDO');
   // Same canonical candle key as the closed route at the same instant,
   // regardless of which setup won or how often the live quote changed.
-  return {ok:true,key:eventKey(symbol,tf,receipt.openMs)};
+  return {ok:true,key:eventKey(symbol,tf,receipt.openMs),validBeforeMs};
 }
 module.exports={observeLegacyPaper,validateLegacyPaper};

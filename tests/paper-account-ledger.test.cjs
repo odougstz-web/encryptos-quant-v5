@@ -721,3 +721,48 @@ test('Paper Cloud training can continue past the usual drawdown cap without clea
   assert.equal(committed.ok, true);
   assert.equal((await ledger.read()).daily.netUsd, -16);
 });
+
+test('a Paper Cloud entry expiring in ledger I/O cannot open on a compare-and-swap retry', async () => {
+  const Engine = require('../js/strategy/unified-paper-engine.js');
+  const mock = firebaseMock();
+  let now = 1000000, expireDuringPut = false, putConflicts = 0;
+  const deadline = now + 500;
+  const ledger = create({ fetchImpl: async (url, options) => {
+    if (expireDuringPut && options.method === 'PUT') {
+      expireDuringPut = false;
+      now = deadline;
+      putConflicts++;
+      return { ok: false, status: 412 };
+    }
+    return mock.fetchImpl(url, options);
+  } }, () => now);
+  const reserve = async key => {
+    const result = await Engine.reserveOpen(ledger, {
+      symbol: 'BTCUSDT', side: 'LONG', source: 'PAPER_CLOUD', idempotencyKey: key
+    });
+    assert.equal(result.ok, true);
+    return result.reservation;
+  };
+  const r = await reserve('PAPER_SETUP:BTCUSDT:LONG:5m:first');
+  expireDuringPut = true;
+  const rejected = await Engine.commitOpen(ledger, r, {
+    ...position(r, 'PAPER_CLOUD'), paperEntryValidBeforeMs: deadline
+  });
+  assert.equal(putConflicts, 1);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.reason, 'LEGADO_V14_INTRABAR_EXPIRADO');
+  let state = await ledger.read();
+  assert.equal(state.positions[r.positionId], undefined);
+  assert.equal(state.reservations[r.reservationId].status, 'RELEASED');
+  assert.equal(state.daily.tradesOpened, 0);
+
+  const next = await reserve('PAPER_SETUP:BTCUSDT:LONG:5m:second');
+  const nextDeadline = now + 500;
+  now = nextDeadline - 1;
+  const snapshot = { ...position(next, 'PAPER_CLOUD'), paperEntryValidBeforeMs: nextDeadline };
+  assert.equal((await Engine.commitOpen(ledger, next, snapshot)).ok, true);
+  now = nextDeadline;
+  assert.equal((await Engine.commitOpen(ledger, next, snapshot)).idempotent, true);
+  state = await ledger.read();
+  assert.equal(state.daily.tradesOpened, 1);
+});
