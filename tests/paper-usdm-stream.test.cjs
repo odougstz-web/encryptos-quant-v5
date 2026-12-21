@@ -171,3 +171,15 @@ test('malformed and duplicate REST candles cannot seed the live window',async()=
   assert.equal(s.status().history5m.rest,'NO_VALID_HISTORY');
  }
 });
+
+test('observation reads final bars between WS marks, never borrows a future received close',async()=>{
+ const a=fixture();
+ a.messages(packet(t,false));
+ a.time(t+step+20);
+ a.messages(packet(t,true));
+ assert.deepEqual(a.s.window(sym,tf,64),[],'execution still needs a mark from the current candle');
+ const closed=a.s.closedWindow(sym,tf,64);
+ assert.equal(closed.length,1);
+ assert.equal(closed[0].marketOpenTimeMs,t);
+ assert.deepEqual(a.s.closedWindow(sym,tf,64,t+step+19),[]);
+});

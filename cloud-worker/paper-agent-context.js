@@ -50,21 +50,37 @@ function breakout(one,five){
 }
 
 function capture({symbol,now,stream,decision}){
-  const get=tf=>confirmed(stream?.window(symbol,tf,241,now)||[],symbol,tf,now);
+  const get=tf=>confirmed(stream?.closedWindow?.(symbol,tf,240,now) ?? stream?.window?.(symbol,tf,241,now) ?? [],symbol,tf,now);
   const one=get('1m'), five=get('5m'), quarter=get('15m');
   const box=breakout(one,five);
   const sweep=observeSweep({symbol,one,five,quarter,now});
   const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter},side:'LONG',asOfSec:Math.floor(now/1000)});
   // Without 1h / 4h there is no F1 verdict. Do not conflate F0 with missing.
-  const phase=!evidence.missingTf.some(t=>t==='5m'||t==='15m') && evidence.phase>='F2'?evidence.phase:null;
+  const phase=evidence.phase>='F2'?evidence.phase:null;
   const route=sweep.stage==='RESUMED' && sweep.macroAccepted?'RECLAIM':
     box.state==='WARMUP'?'WARMUP':box.state==='ABOVE'?(sweep.stage==='WARMUP'?'BREAK_ONLY':'DIRECT'):'UNCONFIRMED';
-  const last=one.at(-1);
+  const last=one.at(-1), last5=five.at(-1);
   const buyShare=last?.volume>0 && Number.isFinite(last.observedBuyQuote) &&
     last.observedBuyQuote>=0 && last.observedBuyQuote<=last.volume ? last.observedBuyQuote/last.volume:null;
   return {version:1,asOfMs:now,symbol,phase,route,box,sweep,close:last?.close??null,buyShare,
+    source:'BINANCE_USDM_CLOSED',phaseClose5mMs:evidence.close5mSec===null?null:1000*evidence.close5mSec,close5mMs:last5?last5.marketCloseTimeMs+1:null,
+    phaseMissingTf:evidence.missingTf,close1mMs:last?last.marketCloseTimeMs+1:null,
+    level:route==='RECLAIM'?sweep.hi:['DIRECT','BREAK_ONLY','UNCONFIRMED'].includes(route)?box.ceiling??null:null,
     ltb:typeof decision.ltbBroken==='boolean'?decision.ltbBroken:null,
     stopPct:decision.plan?.stopDistPct??null,bePct:decision.beTriggerSpotPct??null,
     tps:decision.tpsRatio??null,leverage:decision.leverage??null};
 }
-module.exports={capture,breakout,confirmed};
+function observeDecision(result,stream){
+  const row=result?.radarEntry, signal=result?.signal;
+  if(!row)return null;
+  const observed=capture({symbol:row.symbol,now:row.ts,stream,decision:row});
+  row.learningContext=observed;
+  const r=signal?.signalAudit?.structureAudit?.legacyReceipt;
+  if(signal?.strategyKey==='E3' && signal.side==='LONG' && r?.kind==='PAPER_LEGACY_V14_INTRABAR' &&
+      r.decidedMs===row.ts && r.symbol===row.symbol && r.tf===row.tf && r.setup==='E3' &&
+      typeof r.eventId==='string' && r.eventId){
+    signal.paperEntryContext={...observed,eventId:r.eventId,tf:r.tf,setup:r.setup,mode:'OBSERVATION_ONLY'};
+  }
+  return observed;
+}
+module.exports={capture,breakout,confirmed,observeDecision};

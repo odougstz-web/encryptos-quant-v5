@@ -217,13 +217,20 @@ function createPaperUsdmStream({read,write,historyFetch,now=Date.now,makeSocket,
     if(cur[0]!==open||at-cur[3]>(tf==='1m'?14000:38000))return [];
     const live=toRow(cur,sym,tf,false,at);
     if(!live)return [];
-    const contiguous=[];
-    for(let t=open-step;contiguous.length<Math.min(CAP,Math.max(0,limit-1));t-=step){
+    return [...closedWindow(sym,tf,Math.max(0,limit-1),at),live];
+  }
+  // Observation can use final bars even between live mark packets. The
+  // execution window above still requires exactly the same fresh WS mark.
+  function closedWindow(sym,tf,limit,at=now()){
+    const step=MS[tf], st=states.get(sym+':'+tf);
+    if(!step||!st||!wanted.has(sym)||!Number.isSafeInteger(at))return [];
+    const open=Math.floor(at/step)*step, contiguous=[];
+    for(let t=open-step;contiguous.length<Math.min(CAP,Math.max(0,limit));t-=step){
       const row=toRow(st.closed.get(t),sym,tf,true,at);
       if(!row)break;
       contiguous.push(row);
     }
-    return [...contiguous.reverse(),live];
+    return contiguous.reverse();
   }
   async function flush(force=false){
     const at=now();
@@ -252,6 +259,6 @@ function createPaperUsdmStream({read,write,historyFetch,now=Date.now,makeSocket,
       history5m:{rest:historyStatus,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};
   }
-  return {updateSymbols,tick,prewarm,window,flush,status,close:disconnect};
+  return {updateSymbols,tick,prewarm,window,closedWindow,flush,status,close:disconnect};
 }
 module.exports={createPaperUsdmStream,decode};

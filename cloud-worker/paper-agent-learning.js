@@ -3,7 +3,7 @@
 // Twelve independent online logistic regressions per endpoint and setup/TF.
 // Only the verified v1.4 entry snapshot is used. No order or veto API.
 const {buildRows}=require('./ml-paper-cohort');
-const {capture}=require('./paper-agent-context');
+const {observeDecision}=require('./paper-agent-context');
 const TARGETS=['profit','liq1','surf'];
 const ROLES=[
   ['Regime BTC e funding',[12,5,15]],
@@ -151,7 +151,7 @@ function createLearning(){
       const routes={};
       for(const r of batch){
         last=Math.max(last,r.closeMs);
-        const k=['RECLAIM','DIRECT','BREAK_ONLY','UNCONFIRMED'].includes(r.context?.route)?r.context.route:'UNKNOWN';
+        const k=['RECLAIM','DIRECT','BREAK_ONLY','UNCONFIRMED','WARMUP'].includes(r.context?.route)?r.context.route:'UNKNOWN';
         const bucket=routes[k]||={n:0,wins:0,net:0};
         bucket.n++;bucket.wins+=r.profit;bucket.net+=r.net;
       }
@@ -167,8 +167,7 @@ function createLearning(){
   function observe(result,stream){
     const row=result.radarEntry, signal=result.signal;
     if(!row)return;
-    const context=capture({symbol:row.symbol,now:row.ts,stream,decision:row});
-    row.learningContext=context;
+    const context=row.learningContext || observeDecision(result,stream);
     const feature=signal?.mlEntryV3;
     if(!feature || feature.asOfMs!==row.ts || feature.symbol!==row.symbol ||
         feature.tf!==row.tf || feature.setup!==row.strategyKey)return;

@@ -140,3 +140,36 @@ test('fixed Surf preset 2 retains confirmed negatives alongside its targets only
   b.PAPER_6.snapshot.surfPresetVersion=1;
   assert.deepEqual(rows(b).map(r=>r.surf),[1,0,0,null,null,null,null]);
 });
+
+test('an E3 with no Vec16 still records decision-time evidence, never assigns a route to another event',()=>{
+  const {observeDecision}=require('../cloud-worker/paper-agent-context');
+  const now=time('06:03:32');
+  const position5=position(5), actual=position5.snapshot.legacyPaperReceipt;
+  const tape={closedWindow:(...args)=>stream.window(...args).map(b=>({...b,volume:10*b.observedTrades,observedBuyQuote:5*b.observedTrades})),window:()=>assert.fail('must not need a live mark')};
+  const signal={side:'LONG',strategyKey:'E3',mlEntryV3:null,entry:.07782,stop:.075,
+    signalAudit:{structureAudit:{legacyReceipt:{...actual,decidedMs:now}}}};
+  const radarEntry={ts:now,symbol,tf,strategyKey:'E3'};
+  const first=observeDecision({signal,radarEntry},tape);
+  assert.equal(first.route,'RECLAIM');
+  assert.equal(first.close1mMs,time('06:03:00'));
+  assert.equal(first.close5mMs,time('06:00:00'));
+  assert.equal(first.level,.07562);
+  assert.equal(signal.paperEntryContext.eventId,actual.eventId);
+  assert.equal(signal.mlEntryV3,null);
+  assert.equal(signal.stop,.075);
+  signal.signalAudit.structureAudit.legacyReceipt.symbol='RIVERUSDT';
+  delete signal.paperEntryContext;
+  observeDecision({signal,radarEntry},tape);
+  assert.equal(signal.paperEntryContext,undefined);
+});
+
+test('closed cohort prefers receipt-bound observations and separates warmup from pre-fix history',()=>{
+  const b=book(3);
+  for(const [i,route] of ['RECLAIM','WARMUP','DIRECT'].entries()){
+    const {snapshot:s}=b['PAPER_'+i];
+    s.paperEntryContext={mode:'OBSERVATION_ONLY',version:1,route,setup:'E3',tf,symbol,asOfMs:s.mlEntryV3.asOfMs,
+      eventId:i===2?'different':s.mlEntryV3.eventId};
+  }
+  const g=createLearning().refresh(b,time('12:00:00')).cohorts.E3_5m;
+  assert.deepEqual(Object.fromEntries(Object.entries(g.routes).map(([k,v])=>[k,v.n])),{RECLAIM:1,WARMUP:1,UNKNOWN:1});
+});
