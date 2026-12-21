@@ -71,7 +71,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
   let activeSymbols=[],warmBusy=false,restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
   const frames=recordedTfs.filter(tf=>Object.hasOwn(MS,tf));
   const hydrating=new Map(), nextWarm=new Map(), nextBackup=new Map();
-  let backupBusy=false, backupRestored=0;
+  let backupBusy=false, backupRestored=0, backupPriorityRestored=0, backupPriorities=[];
   let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0, busy=false;
   let subscriptionNonce=1, subscribed=new Set();
   let nativeCount=0;
@@ -130,34 +130,43 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
   }
   // The independent recorder only supplies closed native bars. It cannot
   // synthesize a mark, authorize a setup or make a gap look continuous.
-  async function recoverBackup(){
+  async function recoverBackup(prioritySymbols=[]){
+    // Prioritize only the existing native roster. Ranking/entry is owned by
+    // the Super Panel; this only reorders the same bounded background reads.
+    backupPriorities=[...new Set(prioritySymbols.filter(s=>activeSymbols.includes(s)))].slice(0,5);
     if(!backupRead||backupBusy)return;
-    const at=now();
-    const keys=activeSymbols.filter(s=>!hydrating.has(s)&&at>=(nextBackup.get(s)??0)&&
-      closedCount(s,BOOT_TF,at)<HISTORY_REQUIRED);
-    if(!keys.length)return;
+    const eligible=(s,at)=>activeSymbols.includes(s)&&!hydrating.has(s)&&at>=(nextBackup.get(s)??0)&&
+      closedCount(s,BOOT_TF,at)<HISTORY_REQUIRED;
+    const at=now(), pending=new Set(activeSymbols.filter(s=>eligible(s,at)));
+    if(!pending.size)return;
     backupBusy=true;
     try{
-      for(let i=0;i<keys.length;i+=5)await Promise.all(keys.slice(i,i+5).map(async sym=>{
-        nextBackup.set(sym,now()+60000);
-        try{
-          const snapshots=await backupRead(sym,BOOT_TF);
-          if(!wanted.has(sym)||!Array.isArray(snapshots))return;
-          const received=now(), step=MS[BOOT_TF], end=Math.floor(received/step)*step;
-          for(const snapshot of snapshots){
-            for(const p of Object.values(snapshot||{})){
-              if(p?.length!==12||p[0]<end-CAP*step||p[0]>=end||
-                 !toRow(p,sym,BOOT_TF,true,received))continue;
-              if(!states.get(sym+':'+BOOT_TF)?.closed.has(p[0])){
-                // Journal the time the executor actually acquired this bar;
-                // historical replay must not see it before recovery.
-                const q=[...p];q[2]=received;q[3]=received;q.push(RECORDER);
-                remember(sym,BOOT_TF,q,true);backupRestored++;
+      while(pending.size){
+        const current=now(), priority=backupPriorities;
+        const batch=[...new Set([...priority,...pending])].filter(s=>pending.has(s)).slice(0,5);
+        for(const s of batch)pending.delete(s);
+        await Promise.all(batch.filter(s=>eligible(s,current)).map(async sym=>{
+          nextBackup.set(sym,now()+60000);
+          try{
+            const snapshots=await backupRead(sym,BOOT_TF);
+            if(!wanted.has(sym)||!Array.isArray(snapshots))return;
+            const received=now(), step=MS[BOOT_TF], end=Math.floor(received/step)*step;
+            for(const snapshot of snapshots){
+              for(const p of Object.values(snapshot||{})){
+                if(p?.length!==12||p[0]<end-CAP*step||p[0]>=end||
+                   !toRow(p,sym,BOOT_TF,true,received))continue;
+                if(!states.get(sym+':'+BOOT_TF)?.closed.has(p[0])){
+                  // Journal the time the executor actually acquired this bar;
+                  // historical replay must not see it before recovery.
+                  const q=[...p];q[2]=received;q[3]=received;q.push(RECORDER);
+                  remember(sym,BOOT_TF,q,true);backupRestored++;
+                  if(priority.includes(sym))backupPriorityRestored++;
+                }
               }
             }
-          }
-        }catch{onLog('backup_history_unavailable');}
-      }));
+          }catch{onLog('backup_history_unavailable');}
+        }));
+      }
     }finally{backupBusy=false;}
   }
   async function prewarm(){
@@ -347,7 +356,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     }
     return {state,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
       lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,
-      history5m:{rest:historyStatus,backupRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
+      history5m:{rest:historyStatus,backupRestored,backupPriorityRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};
   }
   return {updateSymbols,tick,prewarm,recoverBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};
