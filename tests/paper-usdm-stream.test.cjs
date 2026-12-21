@@ -284,3 +284,41 @@ test('a moving roster during the WS handshake neither disconnects the tape nor s
  assert.equal(sent.length,2);
  s.close();
 });
+
+test('Paper 15m recovers a missing close only from three aligned final 5m bars, with a fresh native mark',async()=>{
+ const f=step*3, current=Math.floor(t/f)*f, now=current+500, gap=current-f*3;
+ const p15=(open,closed)=>{
+   const p=packet(open,closed);
+   p.stream=sym.toLowerCase()+'@kline_15m';p.data.k.i='15m';p.data.k.T=open+f-1;
+   if(closed)p.data.E=open+f;
+   return p;
+ };
+ const record15=open=>decode(JSON.stringify(p15(open,true)),open+f+20).packed;
+ const older=Object.fromEntries(Array.from({length:44},(_,i)=>[i,record15(current-(i+1)*f)]));
+ const original=older[2];delete older[2];
+ const five=[0,1,2].map(i=>pack(gap+i*step));
+ const {readOriginalPaperStream}=require('../cloud-worker/telegram-top3-notifier');
+ for(const parts of [five.slice(0,2),five]){
+   const a=fixture(async()=>({'15m':older,'5m':parts}));a.time(now);
+   await immediate();
+   assert.equal(readOriginalPaperStream(a.s,sym,'15m',now).audit.failure,'USD_M_MARK_NOT_CURRENT');
+   a.messages(p15(current,false));
+   const r=readOriginalPaperStream(a.s,sym,'15m',now);
+   if(parts.length<3){
+     assert.equal(r.audit.failure,'USD_M_CONTIGUOUS_CLOSES_MISSING');
+     continue;
+   }
+   assert.equal(r.audit.failure,null);
+   assert.equal(r.audit.closedCandles,44);
+   assert.equal(r.audit.reconstructed,1);
+   assert.equal(r.audit.source,'RECOVERED_USD_M_CLOSED_WINDOW');
+   const fixed=r.rows.find(b=>b.marketOpenTimeMs===gap);
+   assert.deepEqual([fixed.marketTransport,fixed.observedTrades,fixed.observedBuyQuote,fixed.volume],
+     ['BINANCE_USDM_FINAL_5M_AGGREGATE',129,450,900]);
+   assert.equal(fixed.marketObservedAtMs,five[2][3]);
+   assert.equal(a.s.availableClosedBars(sym,'15m',48,now).some(b=>b.marketOpenTimeMs===gap),false);
+ }
+ const native=fixture(async()=>({'15m':{...older,2:original},'5m':five}));native.time(now);
+ await immediate();native.messages(p15(current,false));
+ assert.equal(readOriginalPaperStream(native.s,sym,'15m',now).audit.reconstructed,0);
+});

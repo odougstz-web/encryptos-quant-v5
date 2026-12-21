@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.6';
+const VERSION = '5.6.7';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -1139,7 +1139,7 @@ function readOriginalPaperStream(stream, sym, tf, nowMs = Date.now()) {
   const history=rows.slice(0,-1);
   const historicalRest=history.filter(row=>row.marketTransport==='BINANCE_USDM_PUBLIC_REST').length;
   const historicalRecorder=history.filter(row=>row.marketTransport==='BINANCE_USDM_RECORDER_WS').length;
-  const reconstructed=history.filter(row=>row.marketTransport==='BINANCE_USDM_FINAL_1M_AGGREGATE').length;
+  const reconstructed=history.filter(row=>row.marketTransport==='BINANCE_USDM_FINAL_1M_AGGREGATE'||row.marketTransport==='BINANCE_USDM_FINAL_5M_AGGREGATE').length;
   return {rows,audit:{source:rows.length?(historicalRest||historicalRecorder||reconstructed?'RECOVERED_USD_M_CLOSED_WINDOW':'DIRECT_USD_M_WEBSOCKET'):null,
     failure,repair:null,contextMarket:rows.length?'BINANCE_USDM':null,historicalRest,historicalRecorder,reconstructed,
     closedCandles:Math.max(0,rows.length-1),requiredClosedCandles:44,mode:'WEBSOCKET_ONLY'}};
