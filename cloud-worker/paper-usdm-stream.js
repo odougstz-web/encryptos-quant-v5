@@ -72,7 +72,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
   const hydrating=new Map(), nextWarm=new Map(), nextBackup=new Map();
   let backupBusy=false, backupRestored=0;
   let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0, busy=false;
-  let subscriptionNonce=1;
+  let subscriptionNonce=1, subscribed=new Set();
   let nativeCount=0;
   const recentlyNative=new Map();
   let state='WAITING_SYMBOLS', reconnects=0;
@@ -216,10 +216,21 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     finally{if(hydrating.get(sym)===token)hydrating.delete(sym);}
   }
   function disconnect(){
-    const ws=socket;socket=null;
+    const ws=socket;socket=null;subscribed=new Set();
     if(ws)try{ws.close();}catch{}
   }
   const names = list=>list.flatMap(s=>frames.map(t=>s.toLowerCase()+'@kline_'+t));
+  function reconcileSubscriptions(ws){
+    if(socket!==ws||ws.readyState!==1)return;
+    const outgoing=[...subscribed].filter(s=>!wanted.has(s));
+    const incoming=[...wanted].filter(s=>!subscribed.has(s));
+    try{
+      for(const [method,items] of [['UNSUBSCRIBE',outgoing],['SUBSCRIBE',incoming]]){
+        if(items.length)ws.send(JSON.stringify({method,params:names(items),id:subscriptionNonce++}));
+      }
+      subscribed=new Set(wanted);
+    }catch{disconnect();state='SUBSCRIPTION_ERROR';nextConnect=now()+30000;}
+  }
   function tick(){
     const at=now();
     if(!create){state='WS_UNAVAILABLE';return;}
@@ -231,11 +242,15 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     nextConnect=at+30000;startAt=at;state='CONNECTING';
     try {
       const ws=create(HOST+names(symbols).join('/'));
-      socket=ws;reconnects++;
-      ws.addEventListener('open',()=>{if(socket===ws)state='OPEN';});
+      socket=ws;subscribed=new Set(symbols);reconnects++;
+      ws.addEventListener('open',()=>{
+        if(socket!==ws)return;
+        state='OPEN';
+        reconcileSubscriptions(ws);
+      });
       ws.addEventListener('message',ev=>{if(socket===ws&&typeof ev.data==='string')receive(ev.data);});
       ws.addEventListener('error',()=>{if(socket===ws){state='CONNECTION_ERROR';disconnect();nextConnect=now()+120000;}});
-      ws.addEventListener('close',()=>{if(socket===ws){socket=null;state='DISCONNECTED';nextConnect=now()+30000;}});
+      ws.addEventListener('close',()=>{if(socket===ws){socket=null;subscribed=new Set();state='DISCONNECTED';nextConnect=now()+30000;}});
     }catch{state='CONNECTION_ERROR';nextConnect=at+120000;}
   }
   function updateSymbols(next,pins=[]){
@@ -256,14 +271,10 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     streamsKey=fingerprint;symbols=list;wanted=new Set(list);
     const incoming=list.filter(s=>!prev.has(s));
     for(const key of states.keys())if(!wanted.has(key.split(':')[0]))states.delete(key);
-    if(socket?.readyState===1&&list.length){
-      try{
-        const outgoing=[...prev].filter(s=>!wanted.has(s));
-        for(const [method,items] of [['UNSUBSCRIBE',outgoing],['SUBSCRIBE',incoming]]){
-          if(items.length)socket.send(JSON.stringify({method,params:names(items),id:subscriptionNonce++}));
-        }
-      }catch{disconnect();nextConnect=now()+30000;}
-    }else if(socket)disconnect();
+    if(socket&&!list.length)disconnect();
+    // During CONNECTING, keep the handshake. The open callback applies the
+    // difference from its original URL to the most recent native/pinned set.
+    else if(socket?.readyState===1)reconcileSubscriptions(socket);
     for(const sym of prev)if(!wanted.has(sym)){hydrating.delete(sym);nextWarm.delete(sym);nextBackup.delete(sym);}
     tick();
     // Mark the entire batch before starting asynchronous reads.
