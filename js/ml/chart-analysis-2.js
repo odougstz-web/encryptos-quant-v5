@@ -222,6 +222,25 @@
       });
     }
 
+    function paperCycleEvidence(radar,symbol,now=Date.now()) {
+      if(!Number.isFinite(radar?.ts)||now-radar.ts<0||now-radar.ts>120000)
+        return {status:'CYCLE_UNAVAILABLE'};
+      const ranks=radar.sweepContext?.bySymbol?.[symbol];
+      const cover=radar.scanCoverage?.bySymbol?.[symbol];
+      const queued=(Array.isArray(radar.scannedQueue)?radar.scannedQueue:[]).find(x=>(x?.symbol||x?.s)===symbol);
+      const journal=(Array.isArray(radar.entryJournal)?radar.entryJournal:[]).find(x=>x?.symbol===symbol);
+      const k=cover?.paperKlines;
+      const status=journal?.ledgerConfirmed===true && journal.positionId?'PAPER_OPEN_CONFIRMED':
+        cover?.status==='DATA_UNAVAILABLE'||queued?.verdict==='DATA_UNAVAILABLE'||journal?.stage==='DATA_UNAVAILABLE'?'DATA_UNAVAILABLE':
+        journal?.stage==='EXECUTION_BLOCKED'?'EXECUTION_BLOCKED':
+        queued?.verdict||cover?.status||(ranks?.rank5?'RANKED_NO_REPORT':'NOT_IN_SNAPSHOT');
+      return {status,rank10:ranks?.rank10??null,rank5:ranks?.rank5??null,
+        reason:status==='DATA_UNAVAILABLE'?cover?.reason??journal?.reason??queued?.vetoReason??null:
+          status==='EXECUTION_BLOCKED'?journal.reason??null:cover?.reason??null,
+        closedCandles:k?.closedCandles??null,requiredClosedCandles:k?.requiredClosedCandles??null,
+        positionId:status==='PAPER_OPEN_CONFIRMED'?journal.positionId:null};
+    }
+
     async function copyChartSyncDiagnostics() {
       const sym = String(__eqDeps.STATE.symbol || 'BTCUSDT').toUpperCase();
       const tf = String(__eqDeps.STATE.tf || '15m').toLowerCase();
@@ -284,15 +303,21 @@
       if (botEngVer && chartEngVer !== 'N/A' && botEngVer !== chartEngVer) {
         syncAlerts.push(`Versão Engine divergente: Gráfico v${chartEngVer} vs Bot Nuvem v${botEngVer}`);
       }
-      if (!radarCoin && !tgWatching) {
-        syncAlerts.push(`${sym} não está na fila ativa (Top ${radarQueue.length || 0}) do desk_live_radar neste ciclo`);
-      } else if (radarCoin) {
-        const botVeto = radarCoin.vetoReason || radarCoin.veto || radarCoin.reason || null;
-        if (cur.directTrigger && botVeto) {
-          syncAlerts.push(`DIVERGÊNCIA: Gráfico deu GATILHO AO VIVO mas Bot Nuvem vetou (${botVeto})`);
-        } else if (!cur.directTrigger && !botVeto && /SIGNAL|OPEN|ENTRY|BUY|SELL/i.test(String(radarCoin.status || ''))) {
-          syncAlerts.push(`DIVERGÊNCIA: Bot Nuvem liberou (${radarCoin.status}) mas Gráfico está aguardando/vetado`);
-        }
+      const paper=paperCycleEvidence(radarNode,sym);
+      const spot=paper.rank5?'Top '+paper.rank5+' da fila Paper':paper.rank10?'Top '+paper.rank10+' da triagem':'Paper';
+      if(paper.status==='CYCLE_UNAVAILABLE')syncAlerts.push('Paper: sem ciclo recente para comparar.');
+      else if(paper.status==='DATA_UNAVAILABLE'){
+        const bars=Number.isInteger(paper.closedCandles)&&Number.isInteger(paper.requiredClosedCandles)
+          ? ' · '+paper.closedCandles+'/'+paper.requiredClosedCandles+' velas fechadas':'';
+        syncAlerts.push(sym+' · '+spot+' · dados indisponíveis'+bars+'; gatilho não avaliado.');
+      } else if(paper.status==='EXECUTION_BLOCKED')
+        syncAlerts.push(sym+' · Paper: execução não confirmada ('+(paper.reason||'bloqueio de execução')+').');
+      else if(!radarCoin && !tgWatching && paper.status!=='PAPER_OPEN_CONFIRMED'){
+        syncAlerts.push(sym+' · '+(paper.rank5?'selecionada, sem parecer neste ciclo':paper.rank10
+          ? 'na triagem, fora da fila ativa neste ciclo':'fora da fila ativa neste ciclo'));
+      } else if (radarCoin?.verdict==='VETOED' && cur.directTrigger) {
+        const botVeto = radarCoin.vetoReason || radarCoin.veto || radarCoin.reason || 'motivo não registrado';
+        syncAlerts.push(`DIVERGÊNCIA: Gráfico deu GATILHO AO VIVO mas Bot Nuvem vetou (${botVeto})`);
       }
       if (closedBar && (closedBar.tpsJumpRatio === 1 || closedBar.expBtc === 0 || closedBar.oiTrend === null)) {
         syncAlerts.push('Atenção dados na vela fechada: TPS=1.00x, EXP_BTC=0 ou OI ausente (verificar fallback Perp-Only)');
@@ -373,6 +398,7 @@
           botActiveConfig: radarNode?.activeConfig || null,
           btcRegime: radarNode?.btcRegime || null,
           radarCoinEntry: radarCoin,
+          paperCycleEvidence: paper,
           watchingPosition: tgWatching,
           cooldownUntilSec: tgCooldownSec,
           recentBotHistory: tgHistoryCoin,
@@ -687,6 +713,6 @@
       });
     }
 
-    return { renderAiSidebar, copyChartSyncDiagnostics };
+    return { renderAiSidebar, copyChartSyncDiagnostics, paperCycleEvidence };
   };
 })(window);
