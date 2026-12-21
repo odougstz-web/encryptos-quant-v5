@@ -3,7 +3,7 @@
 // Observation only. Never used by the original funnel, entry or exit decisions.
 const MIN = 60000, BUCKET = 5 * MIN;
 const FRAME = {'1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN};
-const SRC = new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST']);
+const SRC = new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_FINAL_1M_AGGREGATE','BINANCE_USDM_RECORDER_WS']);
 function tape(rows, symbol, tf, now) {
   const step = FRAME[tf], expected = Math.floor(now / step) * step - step;
   const map = new Map((Array.isArray(rows) ? rows : []).slice(-65).filter(b =>

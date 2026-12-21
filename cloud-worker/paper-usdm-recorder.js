@@ -1,0 +1,59 @@
+'use strict';
+
+// Market-data-only backup, independent of execution, chat and ledger.
+const {createPaperUsdmStream}=require('./paper-usdm-stream');
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const ROOT='paper_usdm_recorder_v1';
+function roster(batch,at){
+  if(!Number.isSafeInteger(batch?.ts)||batch.ts>at||at-batch.ts>=120000)return null;
+  return Object.entries(batch.coins||{}).filter(([s,c])=>/^[A-Z0-9]{1,25}USDT$/.test(s)&&
+    Number.isSafeInteger(Number(c?.__panelRank))&&Number(c.__panelRank)>=1&&Number(c.__panelRank)<=35)
+    .sort((a,b)=>a[1].__panelRank-b[1].__panelRank).map(([s])=>s).slice(0,35);
+}
+async function main(){
+  const lane=process.env.PAPER_RECORDER_LANE;
+  if(!['a','b'].includes(lane)||typeof WebSocket!=='function')throw Error('Recorder configuration requires a lane and WebSocket');
+  const db=new URL(process.env.FIREBASE_DB_URL||'https://encryptos-cloud-default-rtdb.firebaseio.com');
+  if(db.protocol!=='https:'||db.username||db.password||db.search||db.hash)throw Error('Invalid Firebase HTTPS origin');
+  const secret=process.env.FIREBASE_SECRET||'';
+  const request=async (path,method='GET',data)=>{
+    const endpoint=new URL('/encryptos_v5/'+path+'.json',db);
+    if(secret)endpoint.searchParams.set('auth',secret);
+    const response=await fetch(endpoint,{method,redirect:'error',signal:AbortSignal.timeout(8000),
+      headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
+    if(!response.ok)throw Error('Firebase HTTP '+response.status);
+    return response.json();
+  };
+  const key=ROOT+'/'+lane;
+  const tape=createPaperUsdmStream({storageKey:key,recordedTfs:['5m'],
+    read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes),
+    onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
+  let stop=false;
+  for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stop=true;});
+  const deadline=Date.now()+95*60000;
+  let nextRead=0,nextStatus=0;
+  try{
+    while(!stop&&Date.now()<deadline){
+      const at=Date.now();
+      if(at>=nextRead){
+        nextRead=at+20000;
+        try{
+          const symbols=roster(await request('standardized_latest'),Date.now());
+          if(symbols?.length)tape.updateSymbols(symbols);
+        }catch{console.warn('Recorder '+lane+': eAssets roster unavailable');}
+      }
+      tape.tick();
+      await tape.flush();
+      if(at>=nextStatus){
+        nextStatus=at+60000;
+        const {state,nativeSymbols,history5m,lastEventAt}=tape.status();
+        try{await request(ROOT+'/health/'+lane,'PUT',{state,nativeSymbols,ready:history5m.ready,
+          lastEventAt,at:Date.now(),commit:process.env.GITHUB_SHA||null});}
+        catch{console.warn('Recorder '+lane+': health write unavailable');}
+      }
+      if(!stop)await sleep(2500);
+    }
+  }finally{tape.close();await tape.flush(true);}
+}
+if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
+module.exports={roster};

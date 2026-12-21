@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.2';
+const VERSION = '5.6.3';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -1136,9 +1136,12 @@ function readOriginalPaperStream(stream, sym, tf, nowMs = Date.now()) {
   const rows=stream.window(sym,tf,240,nowMs);
   const coverage=paperKlineCoverage(rows,sym,tf,nowMs);
   const failure=coverage || (rows.length<45?'USD_M_WARMUP_INCOMPLETE':null);
-  const historicalRest=rows.slice(0,-1).filter(row=>row.marketTransport==='BINANCE_USDM_PUBLIC_REST').length;
-  return {rows,audit:{source:rows.length?(historicalRest?'RECOVERED_USD_M_CLOSED_WINDOW':'DIRECT_USD_M_WEBSOCKET'):null,
-    failure,repair:null,contextMarket:rows.length?'BINANCE_USDM':null,historicalRest,
+  const history=rows.slice(0,-1);
+  const historicalRest=history.filter(row=>row.marketTransport==='BINANCE_USDM_PUBLIC_REST').length;
+  const historicalRecorder=history.filter(row=>row.marketTransport==='BINANCE_USDM_RECORDER_WS').length;
+  const reconstructed=history.filter(row=>row.marketTransport==='BINANCE_USDM_FINAL_1M_AGGREGATE').length;
+  return {rows,audit:{source:rows.length?(historicalRest||historicalRecorder||reconstructed?'RECOVERED_USD_M_CLOSED_WINDOW':'DIRECT_USD_M_WEBSOCKET'):null,
+    failure,repair:null,contextMarket:rows.length?'BINANCE_USDM':null,historicalRest,historicalRecorder,reconstructed,
     closedCandles:Math.max(0,rows.length-1),requiredClosedCandles:44,mode:'WEBSOCKET_ONLY'}};
 }
 
@@ -4321,6 +4324,7 @@ async function runCloudAlertCycle() {
   surfMarketFeed.update(managedSurfSymbols);
   paperUsdmStream?.tick();
   void paperUsdmStream?.prewarm();
+  void paperUsdmStream?.recoverBackup();
   void paperUsdmStream?.flush();
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
@@ -4961,6 +4965,7 @@ async function main() {
     paperUsdmStream=createPaperUsdmStream({
       read:path=>fbReq(path,'GET'),
       write:(path,changes)=>fbReq(path,'PATCH',changes,true),
+      backupRead:(symbol,tf)=>Promise.all(['a','b'].map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET'))),
       historyFetch:(symbol,interval,endTime,limit)=>{
         const url=new URL('https://fapi.binance.com/fapi/v1/klines');
         url.search=new URLSearchParams({symbol,interval,endTime,limit}).toString();

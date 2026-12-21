@@ -4,7 +4,7 @@ const {observeSweep}=require('./paper-sweep-context');
 const {evaluateClosedPhaseEvidence}=require('../js/strategy/phases-f1-f6');
 const MIN=60000;
 const steps={'1m':MIN,'5m':5*MIN,'15m':15*MIN};
-const transports=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST']);
+const transports=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_FINAL_1M_AGGREGATE','BINANCE_USDM_RECORDER_WS']);
 const high=rows=>Math.max(...rows.map(b=>b.high));
 const low=rows=>Math.min(...rows.map(b=>b.low));
 
