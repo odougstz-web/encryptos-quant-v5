@@ -1107,8 +1107,16 @@
         if (Math.abs(pnl) <= 0.005 || !opened || !TF_SEC[h.tf] ||
             !numeric(h.entry) || Number(h.entry) <= 0 || !numeric(h.netPct) ||
             !numeric(h.mfePct) || !numeric(h.maePct) || !numeric(h.roePct ?? h.realizedRoePct)) continue;
+        const snap = ledgerPositions[h.id]?.snapshot;
+        const observed = snap?.paperEntryContext, receipt = snap?.legacyPaperReceipt;
+        const paperEntryContext = h.source==='PAPER_CLOUD' && !h.ledgerLegacy &&
+          observed?.version===1 && observed.mode==='OBSERVATION_ONLY' && observed.symbol===h.symbol &&
+          observed.tf===h.tf && observed.setup==='E3' && h.strategyKey==='E3' &&
+          receipt?.kind==='PAPER_LEGACY_V14_INTRABAR' && receipt.symbol===h.symbol &&
+          receipt.tf===h.tf && receipt.setup==='E3' && observed.asOfMs===receipt.decidedMs &&
+          typeof observed.eventId==='string' && observed.eventId && observed.eventId===receipt.eventId ? observed:null;
         rawBotTrades.push({
-          id:h.id, source:h.source, ledgerConfirmed:true, ledgerLegacy:h.ledgerLegacy,
+          paperEntryContext, id:h.id, source:h.source, ledgerConfirmed:true, ledgerLegacy:h.ledgerLegacy,
           symbol:h.symbol, tf:h.tf, side:String(h.side || 'LONG').toUpperCase(),
           timeSec:opened, entryPrice:Number(h.entry), mfePct:Number(h.mfePct),
           maePct:Math.abs(Number(h.maePct)), roePct:Number(h.roePct ?? h.realizedRoePct),
@@ -1507,7 +1515,7 @@
       enginesSync: d.enginesSync,
       syncAlerts: d.syncAlerts,
       horizonMinutes: 44 * TF_SEC[d.tf] / 60,
-      entryAnalysis: 'TF de entrada no ledger. A caixa do setup pode ter outro período. Replay local com velas USD-M fechadas e configuração atual, sem pesos ML atuais ou OI/LSR ao vivo. O estudo de liquidez inclui o caminho posterior.',
+      entryAnalysis: 'TF de entrada no ledger. A caixa do setup pode ter outro período. Replay local com velas USD-M fechadas e configuração atual, sem pesos ML atuais ou OI/LSR ao vivo. O estudo de liquidez inclui o caminho posterior. paperEntryContext é a leitura original gravada no sinal E3, não um veto nem um replay.',
       rootAnalysis: 'Seleção retrospectiva por MFE/MAE em até 44 velas. Vetos locais reconstruídos com configuração atual sem aplicar o ML de hoje. Top 35 e decisão Cloud na raiz desconhecidos.',
       outcomeScope: 'Wins/losses: até 14 registros recentes no total, fechados no ledger, com resultado em USD e dados suficientes para curadoria. paperStats: resultados fechados com PnL informado, incluindo scratch. surfExits conta somente saídas ALVO SURF MÁXIMO. Tracker: observação separada, ROE estimado em 10x.',
       paperStats: d.paperStats,
@@ -1529,12 +1537,12 @@
       wins: d.wins.map((w) => ({
         s: w.symbol, side: w.side, tf: w.tf, src: w.source, px: w.entryPrice,
         mfe: w.mfePct, mae: w.maePct, roe: w.roePct, setup: w.setupTag, positionId:w.id, netUsd:w.netUsd, ledgerConfirmed:true,
-        liquidityStudy:w.liquidityStudy, entryAudit:w.entryAudit, audit12:shrinkAudit(w.audit12)
+        liquidityStudy:w.liquidityStudy, entryAudit:w.entryAudit, paperEntryContext:w.paperEntryContext??null, audit12:shrinkAudit(w.audit12)
       })),
       losses: d.losses.map((l) => ({
         s: l.symbol, side: l.side, tf: l.tf, src: l.source, px: l.entryPrice,
         mfe: l.mfePct, mae: l.maePct, roe: l.roePct, setup: l.setupTag, positionId:l.id, netUsd:l.netUsd, ledgerConfirmed:true,
-        liquidityStudy:l.liquidityStudy, entryAudit:l.entryAudit, audit12:shrinkAudit(l.audit12)
+        liquidityStudy:l.liquidityStudy, entryAudit:l.entryAudit, paperEntryContext:l.paperEntryContext??null, audit12:shrinkAudit(l.audit12)
       })),
       vetoedSync: d.vetoedSync.map((v) => ({
         s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,

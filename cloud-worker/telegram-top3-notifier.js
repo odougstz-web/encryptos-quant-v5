@@ -28,7 +28,8 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.1';
+const VERSION = '5.6.2';
+const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
@@ -1860,7 +1861,7 @@ function recordSignalCandidate(tgState, event) {
     reason:event.reason||null,changed:decision?.changed||[],
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
-    ledgerConfirmed:false,workerVersion:VERSION
+    ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null
   };
   diag.recent.unshift(sample);
   if (diag.recent.length > 300) diag.recent.length = 300;
@@ -4398,9 +4399,11 @@ async function runCloudAlertCycle() {
     });
 
     // Observer runs only after v1.4 has made its decision. No network reads.
-    if(learning && res.radarEntry){
-      try{paperAgents.observe(res,paperUsdmStream);}
-      catch(error){log('PAPER-AGENTS',String(error.message));}
+    if(res.radarEntry){
+      try{
+        observeEntryContext(res,paperUsdmStream);
+        if(learning)paperAgents.observe(res,paperUsdmStream);
+      }catch(error){log('PAPER-AGENTS',String(error.message));}
     }
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
     const candidate = res.radarEntry || {};
@@ -4460,6 +4463,7 @@ async function runCloudAlertCycle() {
       distEma29Pct: candidate.distEma29Pct ?? null,
       routeApproved: candidate.audit?.routeApproved ?? null,
       routeVeto: candidate.audit?.routeVeto ?? null,
+      paperEntryContext: res.signal?.paperEntryContext ?? null,
       phaseObserved: candidate.phaseEvidence?.phase ?? null,
       phaseClose5mSec: candidate.phaseEvidence?.close5mSec ?? null,
       phaseShadow: candidate.phaseShadow || null,
@@ -4687,6 +4691,7 @@ async function runCloudAlertCycle() {
       vec8: sig.vec8,
       vec16: sig.vec16,
       mlEntryV3: sig.mlEntryV3 || null,
+      paperEntryContext: sig.paperEntryContext || null,
       openedSec: Math.floor(Date.now() / 1000),
       telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
       telegramEntrySentAt: 0,

@@ -2,7 +2,7 @@
   'use strict';
   const labels={profit:'Lucro líquido',liq1:'Chegou à Liq1',surf:'Tocou o alvo Surf'};
   const routes={DIRECT:'Rompimento direto',RECLAIM:'Varreu e retomou',BREAK_ONLY:'Rompimento · varredura pendente',
-    UNCONFIRMED:'Sem saída confirmada',UNKNOWN:'Sem contexto'};
+    UNCONFIRMED:'Sem saída confirmada',WARMUP:'Histórico insuficiente',UNKNOWN:'Sem contexto registrado'};
   const states={COLLECTING:'Coletando',BETTER:'Menor erro',REVIEW:'Em revisão'};
   const num=x=>Number.isFinite(x)?x.toLocaleString('pt-BR',{maximumFractionDigits:8}):'—';
   const loss=x=>Number.isFinite(x)?x.toFixed(4).replace('.',','):'—';
@@ -14,12 +14,16 @@
   function context(radar,symbol){
     if(!current(radar))return null;
     const c=candidates(radar).find(r=>r.symbol===symbol)?.learningContext;
-    if(!c?.box || c.box.state==='WARMUP')return null;
+    if(!c?.box)return null;
+    const info=[routes[c.route],c.phase && 'Fase 5m '+c.phase,
+      Number.isFinite(c.level) && 'Nível '+num(c.level),
+      Number.isFinite(c.close) && 'Último fecho 1m '+num(c.close)];
+    if(c.box.state==='WARMUP')return info.filter(Boolean).join(' · ') || null;
     const state={ABOVE:num(c.box.count)+(c.box.count===1?' fecho acima':' fechos acima'),TOUCHED:'Tocou o teto',
       RETURNED:'Voltou à caixa',NO_CROSS:'Sem cruzamento'}[c.box.state];
     const sweep=c.sweep;
     const detail={SWEPT:'Varreu',RECLAIMED:'Recuperou',RESUMED:'Retomou'}[sweep?.stage];
-    return [c.phase,state,'piso '+num(c.box.floor),'teto '+num(c.box.ceiling),
+    return [...info,state,'piso '+num(c.box.floor),'teto '+num(c.box.ceiling),
       detail && (detail+' · fundo '+num(sweep.defended)+' · teto 15m '+num(sweep.hi)),
       sweep?.macroAccepted?'Acima do teto de 15m':''].filter(Boolean).join(' · ');
   }

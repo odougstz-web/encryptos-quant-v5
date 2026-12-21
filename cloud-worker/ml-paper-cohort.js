@@ -36,7 +36,10 @@ function buildRows(positions,cutoverMs,{asOfMs=Infinity,agents=false}={}){
       const proof=validateLegacyPaper(r,{symbol:rec.symbol,side:rec.side,tf:f.tf,setup:f.setup,
         entry:rec.entry,stop:rec.initialStop??snap.initialStop,nowMs:f.asOfMs});
       if(!proof.ok)continue;
-      const c=f.context;
+      const saved=snap?.paperEntryContext;
+      const c=saved?.mode==='OBSERVATION_ONLY' && saved.eventId===r.eventId && saved.tf===f.tf &&
+        saved.setup===f.setup && saved.version===1 && saved.asOfMs===f.asOfMs && saved.symbol===f.symbol
+        ? saved:f.context;
       const context=c?.version===1 && c.asOfMs===f.asOfMs && c.symbol===f.symbol ? c:null;
       // Before structural trailing, the same v2 engine closed immediately at
       // the target. Keep its confirmed stops alongside its explicit targets.
