@@ -1,5 +1,5 @@
 /**
- * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.3.2)
+ * ENCRYPTOS MASTER AUDIT & ML HUB — js/ui/master-audit-hub.js (v1.4.0)
  * Botão Mestre Único (Zero Build / Vanilla JS IIFE / Safari iOS / Stealth Carbono).
  * Reúne em 1 painel: Acertos (Aprender) · Erros (Corrigir) · Vetados vs. Entraria (Sincronia)
  * · Top Altas Perdidas do Dia (Raiz t0 + 12 Agentes) · Envio Direto p/ ML 16D · Cópia do Dossiê.
@@ -7,11 +7,11 @@
 (function (root) {
   'use strict';
 
-  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.3.2') {
+  if (root.EncryptosMasterAuditHub && root.EncryptosMasterAuditHub.VERSION === '1.4.0') {
     return;
   }
 
-  const VERSION = '1.3.2';
+  const VERSION = '1.4.0';
   const CLOUD_CFG_KEY = 'eq_cloud_sync_cfg_v1';
   const SB_CFG_KEY = 'eq_supabase_direct_cfg_v1';
   const RISK_STORE_KEY = 'eq5_risk_paperbot_state_v1';
@@ -40,6 +40,7 @@
     savingMl: false,
     activeTab: 'missed',
     tf: '15m',
+    followCloud: true,
     progressPct: 0,
     progressMsg: 'Pronto para auditar Bot, 12 Agentes e Top Altas do Dia.',
     auditData: null,
@@ -186,9 +187,9 @@
   /* =========================================================================
    * 2. BUSCA DE MERCADO (PERP-FIRST BINANCE FUTURES + FALLBACK SPOT)
    * ========================================================================= */
-  async function fetchKlines(symbol, tf = '15m', limit = 180) {
+  async function fetchKlines(symbol, tf = '15m', limit = 180, endSec = null) {
     const sym = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const key = `${sym}_${tf}_${limit}`;
+    const key = `${sym}_${tf}_${limit}_${endSec ?? "live"}`;
     const cached = STATE.klineCache.get(key);
     if (cached && Date.now() - cached.ts < 60000) return cached.rows;
 
@@ -197,6 +198,11 @@
       `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=${limit}`
     ];
 
+    // Historical comparisons require the same futures market and close boundary.
+    if (endSec != null) {
+      urls.length = 1;
+      urls[0] += '&endTime=' + (endSec * 1000 - 1);
+    }
     for (const url of urls) {
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const tm = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
@@ -222,6 +228,7 @@
               volume: quoteVol,
               trades: Number(k[8]) || 0,
               observedBuyQuote: root.EncryptosLiquidityWatch?.observedBuy(k, url.includes('fapi.')),
+              measuredTaker: Number(k[7]) > 0 && Number.isFinite(buy) && buy >= 0 && buy <= Number(k[7]),
               takerBuyVol: buyQuote,
               marketType: url.includes('fapi.') ? 'PERP' : 'SPOT'
             };
@@ -691,18 +698,74 @@
     };
   }
 
-  function findClosestCandleIndex(candles, targetTimeSec) {
-    if (!Array.isArray(candles) || !candles.length || !Number.isFinite(Number(targetTimeSec))) return -1;
-    let bestIdx = -1, bestDiff = Infinity;
-    for (let i = 0; i < candles.length; i++) {
-      const diff = Math.abs(candles[i].time - Number(targetTimeSec));
-      if (diff < bestDiff) { bestDiff = diff; bestIdx = i; }
-    }
-    const maxTol = (candles.length >= 2 ? Math.abs(candles[1].time - candles[0].time) : 900) * 3;
-    return bestDiff <= maxTol ? bestIdx : -1;
+  function auditTf(botTf, selected, follow) {
+    const frame = String(follow ? botTf : selected).toLowerCase();
+    return Object.hasOwn(TF_SEC, frame) ? frame : '15m';
   }
 
-  function findBestMissedRoot(candles, btcCandles, easSnap, mlBrain, botCfg) {
+  function agentSnapshot(radar, now) {
+    const a = radar?.agentLearning;
+    const age = now - Number(radar?.ts);
+    if (!(age >= 0 && age <= 120000) || a?.schema !== 'paper.agents.v1' ||
+        a.mode !== 'SHADOW_ONLY' || !Number.isSafeInteger(a.samples) || a.samples < 0 ||
+        !Number.isSafeInteger(a.closed) || a.closed < a.samples ||
+        !Array.isArray(a.roles) || a.roles.length !== 12 || a.lastCloseMs > radar.ts) return null;
+    return {schema:a.schema, mode:a.mode, samples:a.samples, closed:a.closed,
+      roles:a.roles.length, lastCloseMs:a.lastCloseMs ?? null, cohorts:a.cohorts || {}};
+  }
+
+  function countEntry(stats, h, pnl) {
+    const tf = Object.hasOwn(TF_SEC,h.tf) ? h.tf : 'unknown';
+    const r = stats[tf] ??= {closed:0,wins:0,losses:0,scratch:0,surfExits:0,netUsd:0};
+    r.closed++;
+    r[pnl > 0.005 ? 'wins' : pnl < -0.005 ? 'losses' : 'scratch']++;
+    if (/^ALVO SURF M[ÁA]XIMO$/i.test(String(h.reason || h.closeReason || '').trim())) r.surfExits++;
+    r.netUsd += pnl;
+  }
+
+  function entryBars(rows, symbol, tf, cut) {
+    const bars = closedAuditBars(rows, tf, cut);
+    if (bars.length < 50 || !bars.every((b,i) =>
+      b.closeSec === cut - (bars.length-1-i)*TF_SEC[tf] &&
+      b.marketSource === 'BINANCE_USDM' && b.marketSymbol === symbol && b.marketTf === tf &&
+      [b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite) &&
+      b.low > 0 && b.low <= Math.min(b.open,b.close) && b.high >= Math.max(b.open,b.close))) return [];
+    return bars;
+  }
+
+  async function replayEntry(tr, asOfSec, botCfg) {
+    const {tf, timeSec, symbol, side} = tr;
+    const step = TF_SEC[tf];
+    const cut = Math.floor(timeSec / step) * step;
+    const entryAudit = {entrySec:timeSec, closeSec:null, status:'INVALID_TIME'};
+    const result = {entryAudit, audit12:null, liquidityStudy:null};
+    if (!Number.isSafeInteger(timeSec) || !(cut > 0 && timeSec <= asOfSec)) return result;
+    // Only the separate liquidity study may inspect closes after entry.
+    const end = tf === '15m' ? Math.min(cut+5*step, Math.floor(asOfSec/step)*step) : cut;
+    const [rows, btcRows] = await Promise.all([
+      fetchKlines(symbol, tf, 180 + (end-cut)/step, end),
+      fetchKlines('BTCUSDT', tf, 180, cut)
+    ]);
+    const bars = entryBars(rows,symbol,tf,cut);
+    const btc = entryBars(btcRows,'BTCUSDT',tf,cut);
+    if (!bars.length || btc.length < bars.length) {
+      entryAudit.status = bars.length ? 'BTC_HISTORY_MISSING' : 'USDM_HISTORY_MISSING';
+      return result;
+    }
+    if (!bars.slice(-4).every(b=>b.measuredTaker)) {
+      entryAudit.status = 'TAKER_MISSING';
+      return result;
+    }
+    entryAudit.closeSec = cut;
+    entryAudit.status = 'CLOSED_REPLAY';
+    result.audit12 = evaluateCandle12Agents(bars,bars.length-1,btc,{
+      side, isNearLive:false, easSnap:null, mlBrain:null, botCfg
+    });
+    result.liquidityStudy = studyLiquidity(rows,rows.indexOf(bars.at(-1)),tf,side,botCfg);
+    return result;
+  }
+
+  function findBestMissedRoot(candles, btcCandles, botCfg) {
     if (!Array.isArray(candles) || candles.length < 50) return null;
     let best = null;
     const startIdx = Math.max(24, candles.length - 110);
@@ -713,7 +776,7 @@
       if (fut.mfePct < 9.5 || fut.maePct > 3.6) continue;
 
       const audit = evaluateCandle12Agents(candles, i, btcCandles, {
-        side: 'LONG', isNearLive: false, easSnap: null, mlBrain, botCfg
+        side: 'LONG', isNearLive: false, easSnap: null, mlBrain: null, botCfg
       });
       if (!audit) continue;
 
@@ -967,7 +1030,7 @@
 
     try {
       const cfg = getCloudCfg();
-      const tf = STATE.tf || '15m';
+      STATE.klineCache.clear();
       const auditAsOfMs = Date.now();
       const auditAsOfSec = Math.floor(auditAsOfMs/1000);
 
@@ -994,6 +1057,9 @@
       ]);
 
       const botCfg = radarNode?.activeConfig || tgConfig || {};
+      const botTf = String(botCfg.engineTf || botCfg.mtf?.entryTf || tgConfig?.engineTf || '').toLowerCase() || null;
+      const tf = STATE.tf = auditTf(botTf, STATE.tf, STATE.followCloud);
+      const agentLearning = agentSnapshot(radarNode, Date.now());
       const { map: easMap, nativeTop } = unpackEassetsMap(stdLatest);
       const nativeTopSet = new Set(nativeTop);
       const approvedMap = curationVault?.approvedById || {};
@@ -1015,7 +1081,7 @@
       const ledgerAvailable = ledgerPositions != null && typeof ledgerReader === 'function';
       const closedPaper = ledgerAvailable ? ledgerReader(ledgerPositions) : [];
       const closedTotal = ledgerAvailable ? Object.values(ledgerPositions).filter(p => p?.status==='CLOSED' && ['PAPER_CLOUD','PAPER_RADAR','PAPER_TERMINAL'].includes(p.source)).length : null;
-      const paperStats = { available:ledgerAvailable, closedTotal, closed:0, wins:0, losses:0, scratch:0, netUsd:0, missingNetUsd:0, missingHistory:ledgerAvailable ? Math.max(0,closedTotal-closedPaper.length) : null };
+      const paperStats = { byEntryTf:{}, available:ledgerAvailable, closedTotal, closed:0, wins:0, losses:0, scratch:0, netUsd:0, missingNetUsd:0, missingHistory:ledgerAvailable ? Math.max(0,closedTotal-closedPaper.length) : null };
       const rawBotTrades = [];
       const rawTracker = [];
       const numeric = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
@@ -1031,6 +1097,7 @@
         const netUsd = h.netUsd ?? h.realizedNetUsd ?? h.pnlUsd;
         if (!numeric(netUsd)) { paperStats.missingNetUsd++; continue; }
         const pnl = Number(netUsd);
+        countEntry(paperStats.byEntryTf,h,pnl);
         paperStats.netUsd += pnl;
         paperStats.closed++;
         if (pnl > 0.005) paperStats.wins++;
@@ -1049,6 +1116,7 @@
           vec16:isValidVec16(h.vec16) ? h.vec16 : null, outcome:pnl > 0 ? 'WIN' : 'LOSS'
         });
       }
+      for (const r of Object.values(paperStats.byEntryTf)) r.netUsd = safeNum(r.netUsd,2);
       paperStats.netUsd = paperStats.closed ? safeNum(paperStats.netUsd,2) : null;
       paperStats.winRatePct = paperStats.closed > 0 ? safeNum(paperStats.wins / paperStats.closed * 100,1) : null;
 
@@ -1065,7 +1133,7 @@
           symbol: sym,
           tf: '15m',
           side: 'LONG',
-          timeSec: Number(t3.t0) || 0,
+          timeSec: asSec(t3.t0),
           entryPrice: Number(t3.p0) || 0,
           mfePct: Number(t3.mfe) || 0,
           maePct: mae,
@@ -1086,25 +1154,13 @@
       const uniqueTrades = [...recentUnique(rawBotTrades), ...recentUnique(rawTracker)];
 
       setProgress(38, `Auditando ${uniqueTrades.length} registros de curadoria nos 12 Agentes...`);
-      const btcByAuditTf = new Map([[tf,btcCandles]]);
       for (let i = 0; i < uniqueTrades.length; i++) {
         const tr = uniqueTrades[i];
-        const kl = await fetchKlines(tr.symbol, tr.tf || tf, 180);
-        let audit12 = null, liquidityStudy = null;
-        if (kl) {
-          const barIdx = findClosestCandleIndex(kl, tr.timeSec);
-          if (barIdx >= 22) {
-            liquidityStudy = studyLiquidity(kl, barIdx, tr.tf, tr.side, botCfg);
-            if (!btcByAuditTf.has(tr.tf)) btcByAuditTf.set(tr.tf, await fetchKlines('BTCUSDT', tr.tf, 180));
-            audit12 = evaluateCandle12Agents(kl, barIdx, btcByAuditTf.get(tr.tf), {
-              side: tr.side, isNearLive: barIdx >= kl.length - 3, easSnap: easMap[tr.symbol], mlBrain, botCfg
-            });
-          }
-        }
+        const {entryAudit, audit12, liquidityStudy} = await replayEntry(tr, auditAsOfSec, botCfg);
         const finalVec16 = tr.ledgerConfirmed ? tr.vec16 : null;
         const enriched = {
           ...tr,
-          liquidityStudy,
+          entryAudit, liquidityStudy,
           vec16: finalVec16,
           audit12,
           alreadyCurated: Boolean(approvedMap[tr.id]),
@@ -1197,7 +1253,7 @@
         setProgress(76 + Math.round(((i + 1) / Math.max(1, missedCandidates.length)) * 20), `Analisando raiz de ${g.symbol} (+${g.chg24h.toFixed(1)}% 24h)...`);
         const kl = closedAuditBars(await fetchKlines(g.symbol, tf, 180),tf,auditAsOfSec);
         if (kl.length < 50) continue;
-        const rootHit = findBestMissedRoot(kl, btcCandles, easMap[g.symbol], mlBrain, botCfg);
+        const rootHit = findBestMissedRoot(kl, btcCandles, botCfg);
         if (!rootHit) continue;
 
         // The latest queue, cooldown and universe cannot establish a past decision.
@@ -1209,7 +1265,7 @@
           const history = kl.slice(0, idx + 1);
           const btc = btcCandles?.filter(b => b.time <= kl[idx].time);
           const result = evaluateCandle12Agents(history, idx, btc, {
-            side: 'LONG', isNearLive: false, easSnap: null, mlBrain, botCfg
+            side: 'LONG', isNearLive: false, easSnap: null, mlBrain: null, botCfg
           });
           cache.set(idx,result);
           return result;
@@ -1253,7 +1309,6 @@
       const topBlockingFilters = rankRootFilters(missedRallies);
 
       const syncAlerts = [];
-      const botTf = botCfg.engineTf ? String(botCfg.engineTf).toLowerCase() : null;
       if (botTf && botTf !== tf) syncAlerts.push(`TF divergente: Central em ${tf.toUpperCase()} vs Bot Nuvem em ${botTf.toUpperCase()}.`);
       if (!ledgerAvailable) syncAlerts.push('Ledger PAPER indisponível; Tracker não substitui operações.');
       if (!decisionLogs.length) syncAlerts.push('Nó bot_decision_log está vazio (usando desk_live_radar + reconstrução dos 12 Agentes).');
@@ -1280,6 +1335,7 @@
           botMinMlProb: safeNum(botCfg.mlMinProb, 0),
           botMaxDistEma29Pct: safeNum(botCfg.maxDistEma29Pct, 2),
           botMinTakerRatio: safeNum(botCfg.minTakerRatio, 2),
+          agentLearning,
           mlBrainVersion: mlBrain?.version || null,
           mlSamplesInDb: safeNum(mlBrain?.totalSamplesInDb, 0),
           mlOosWinRatePct: safeNum(mlBrain?.winModel?.mlOosWinRatePct, 1),
@@ -1450,12 +1506,14 @@
       tf: d.tf,
       enginesSync: d.enginesSync,
       syncAlerts: d.syncAlerts,
-      rootAnalysis: 'Seleção retrospectiva por MFE/MAE em até 44 velas. Vetos locais reconstruídos com configuração e ML da auditoria. Top 35 e decisão Cloud na raiz desconhecidos.',
-      outcomeScope: 'Wins/losses: registros fechados no ledger, com resultado em USD e dados suficientes para curadoria. paperStats: resultados fechados com PnL informado, incluindo scratch. Tracker: observação separada, ROE estimado em 10x.',
+      horizonMinutes: 44 * TF_SEC[d.tf] / 60,
+      entryAnalysis: 'TF de entrada no ledger. A caixa do setup pode ter outro período. Replay local com velas USD-M fechadas e configuração atual, sem pesos ML atuais ou OI/LSR ao vivo. O estudo de liquidez inclui o caminho posterior.',
+      rootAnalysis: 'Seleção retrospectiva por MFE/MAE em até 44 velas. Vetos locais reconstruídos com configuração atual sem aplicar o ML de hoje. Top 35 e decisão Cloud na raiz desconhecidos.',
+      outcomeScope: 'Wins/losses: até 14 registros recentes no total, fechados no ledger, com resultado em USD e dados suficientes para curadoria. paperStats: resultados fechados com PnL informado, incluindo scratch. surfExits conta somente saídas ALVO SURF MÁXIMO. Tracker: observação separada, ROE estimado em 10x.',
       paperStats: d.paperStats,
       tracker: (d.tracker || []).map(t => ({
         s:t.symbol, src:t.source, tf:t.tf, side:t.side, px:t.entryPrice, mfe:t.mfePct,
-        mae:t.maePct, roe:t.roePct, outcome:t.outcome, ledgerConfirmed:false, audit12:shrinkAudit(t.audit12)
+        mae:t.maePct, roe:t.roePct, outcome:t.outcome, ledgerConfirmed:false, entryAudit:t.entryAudit, audit12:shrinkAudit(t.audit12)
       })),
       topBlockingFilters: d.topBlockingFilters,
       counts: {
@@ -1471,12 +1529,12 @@
       wins: d.wins.map((w) => ({
         s: w.symbol, side: w.side, tf: w.tf, src: w.source, px: w.entryPrice,
         mfe: w.mfePct, mae: w.maePct, roe: w.roePct, setup: w.setupTag, positionId:w.id, netUsd:w.netUsd, ledgerConfirmed:true,
-        liquidityStudy:w.liquidityStudy, audit12: shrinkAudit(w.audit12)
+        liquidityStudy:w.liquidityStudy, entryAudit:w.entryAudit, audit12:shrinkAudit(w.audit12)
       })),
       losses: d.losses.map((l) => ({
         s: l.symbol, side: l.side, tf: l.tf, src: l.source, px: l.entryPrice,
         mfe: l.mfePct, mae: l.maePct, roe: l.roePct, setup: l.setupTag, positionId:l.id, netUsd:l.netUsd, ledgerConfirmed:true,
-        liquidityStudy:l.liquidityStudy, audit12: shrinkAudit(l.audit12)
+        liquidityStudy:l.liquidityStudy, entryAudit:l.entryAudit, audit12:shrinkAudit(l.audit12)
       })),
       vetoedSync: d.vetoedSync.map((v) => ({
         s: v.symbol, src: v.source, botTf: v.botTf, top35: v.inTop35, div: v.divergence,
@@ -1621,7 +1679,11 @@
         </div>
         <div style="font-size:10.5px;color:#a1a1aa;margin-top:5px;">
           Entrada: <strong style="color:#fff;">$${fmtPrice(item.entryPrice)}</strong> · ${item.source === 'Top 3 Cloud' ? 'ROE estimado 10×' : 'ROE'}: <strong style="color:${item.roePct >= 0 ? '#22c55e' : '#ff1e42'};">${fmtSigned(item.roePct, 1)}</strong> ·
-          12 Agentes: <span style="${badgeStyle(vKind)}padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:800;">${verdict} (${item.audit12 ? `${item.audit12.okCount}/12` : '--'})</span>
+          Replay gráfico: <span style="${badgeStyle(vKind)}padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:800;">${verdict} (${item.audit12 ? `${item.audit12.okCount}/12` : '--'})</span>
+        </div>
+        <div style="font-size:11px;color:#cbd5e1;margin-top:5px;">
+          <strong>Entrada ${escapeHtml(item.tf)}</strong> · ${escapeHtml(item.setupTag || '')}
+          ${item.entryAudit && !item.audit12 ? ' · Sem histórico USD-M completo para replay' : ''}
         </div>
         ${item.audit12?.hardVetos?.length ? `<div style="font-size:10px;color:#f97316;margin-top:4px;">⚠️ Alertas na vela: ${escapeHtml(item.audit12.hardVetos.join(' | '))}</div>` : ''}
         ${renderAgentPills(item.audit12)}
@@ -1735,9 +1797,8 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <select id="eq-mah-tf" style="background:#050506;border:1px solid #32323b;border-radius:9px;padding:6px 8px;color:#ffffff;font-family:inherit;font-size:16px;font-weight:700;outline:none;">
-            <option value="5m" ${STATE.tf === '5m' ? 'selected' : ''}>5m</option>
-            <option value="15m" ${STATE.tf === '15m' ? 'selected' : ''}>15m</option>
-            <option value="1h" ${STATE.tf === '1h' ? 'selected' : ''}>1H</option>
+            <option value="auto" ${STATE.followCloud ? 'selected' : ''}>Auto · Bot</option>
+            ${Object.keys(TF_SEC).map(t=>`<option value="${t}" ${!STATE.followCloud && STATE.tf === t ? 'selected' : ''}>${t}</option>`).join('')}
           </select>
           <button id="eq-mah-rerun" type="button" ${STATE.running ? 'disabled' : ''} style="padding:7px 11px;border-radius:9px;background:#ffffff;color:#050506;border:none;font-size:11px;font-weight:800;cursor:pointer;opacity:${STATE.running ? '0.5' : '1'};">
             ${STATE.running ? '⏳ Rodando...' : '🔄 Rodar Raio-X'}
@@ -1770,7 +1831,8 @@
       modal.style.display = 'none';
     });
     document.getElementById('eq-mah-tf')?.addEventListener('change', (ev) => {
-      STATE.tf = ev.target.value || '15m';
+      STATE.followCloud = ev.target.value === 'auto';
+      if (!STATE.followCloud) STATE.tf = ev.target.value;
       runFullAudit();
     });
     document.getElementById('eq-mah-rerun')?.addEventListener('click', () => runFullAudit());
@@ -1784,6 +1846,8 @@
     const body = document.getElementById('eq-mah-body');
     const applyBtn = document.getElementById('eq-mah-apply-ml');
     const rerunBtn = document.getElementById('eq-mah-rerun');
+    const tfSelect = document.getElementById('eq-mah-tf');
+    if (tfSelect) tfSelect.disabled = STATE.running;
     if (applyBtn) {
       applyBtn.textContent = STATE.savingMl ? '⏳ Salvando no ML...' : `⚡ Aplicar no ML (${STATE.selectedIds.size})`;
       applyBtn.disabled = Boolean(STATE.savingMl || STATE.running || STATE.selectedIds.size === 0);
@@ -1858,7 +1922,13 @@
 
       <div style="font-size:11px;color:#a1a1aa;margin:6px 0 10px;">
         Ledger PAPER: ${d.paperStats?.available ? `${d.paperStats.closed} fechados com PnL · ${d.paperStats.winRatePct ?? '—'}% win · líquido USD ${d.paperStats.netUsd} · ${d.paperStats.missingNetUsd} sem PnL informado · ${d.paperStats.missingHistory} sem histórico confirmado` : 'indisponível'}.
-        Top 3 é observação, não execução.
+        <br>Entradas por período · resultados com PnL · Surf conta saídas no alvo máximo
+        ${Object.entries(d.paperStats?.byEntryTf || {}).map(([t,r])=>`<div><strong>${t==='unknown'?'Sem TF':escapeHtml(t)}</strong> · ${r.wins}/${r.closed} ganhos · ${r.surfExits} Surf · US$ ${r.netUsd}</div>`).join('')}
+        <br>Cartões de ganhos e perdas mostram até 14 operações recentes. Top 3 é observação separada.
+        <br>Gráfico ${escapeHtml(d.tf)} · até ${44*TF_SEC[d.tf]/60} min por alta · alterar aqui afeta só a análise.
+        <br>Treino periódico · ${d.enginesSync.mlSamplesInDb ?? '—'} exemplos
+        <br>Agentes Paper em observação · ${d.enginesSync.agentLearning?.samples ?? '—'} entradas verificadas
+        <br>O replay gráfico usa regras locais. Os agentes Paper aprendem no Cloud.
       </div>
       ${d.syncAlerts.length ? `
         <div style="background:#0c0c0e;border:1px solid rgba(249,115,22,0.45);border-radius:12px;padding:9px 11px;margin-bottom:10px;font-size:10.5px;color:#f97316;">
