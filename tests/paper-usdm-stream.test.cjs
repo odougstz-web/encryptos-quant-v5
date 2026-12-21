@@ -183,3 +183,73 @@ test('observation reads final bars between WS marks, never borrows a future rece
  assert.equal(closed[0].marketOpenTimeMs,t);
  assert.deepEqual(a.s.closedWindow(sym,tf,64,t+step+19),[]);
 });
+
+test('repairs the missing 5m bar from exactly five final native one-minute bars',async()=>{
+ const liveT=t+500, hist=Object.fromEntries(Array.from({length:44},(_,i)=>[i,pack(t-(i+1)*step)]));
+ const gap=t-6*step;
+ delete hist[5];
+ function minute(start,i){
+   const close=start+59999;
+   const p=packet(start,true);
+   p.stream=sym.toLowerCase()+'@kline_1m';
+   Object.assign(p.data.k,{i:'1m',T:close,o:String(1+i/100),h:String(1.2+i/100),l:'.9',
+     c:String(1.1+i/100),n:i+1,q:'300',Q:'200'});
+   p.data.E=close+2;
+   return decode(JSON.stringify(p),close+3).packed;
+ }
+ const m=Array.from({length:5},(_,i)=>minute(gap+i*60000,i));
+ for(const parts of [m.filter((_,i)=>i!==2),m]){
+   const a=fixture(async()=>({[tf]:hist,'1m':parts}));
+   await immediate();
+   const {readOriginalPaperStream}=require('../cloud-worker/telegram-top3-notifier');
+   assert.equal(readOriginalPaperStream(a.s,sym,tf,liveT).audit.failure,'USD_M_MARK_NOT_CURRENT');
+   a.messages(packet(t,false));
+   const r=readOriginalPaperStream(a.s,sym,tf,liveT);
+   if(parts.length<5){assert.equal(r.audit.failure,'USD_M_CONTIGUOUS_CLOSES_MISSING');continue;}
+   assert.equal(r.audit.failure,null);
+   assert.equal(r.audit.closedCandles,44);
+   assert.equal(r.audit.reconstructed,1);
+   assert.equal(r.audit.source,'RECOVERED_USD_M_CLOSED_WINDOW');
+   const fixed=r.rows.find(b=>b.marketOpenTimeMs===gap);
+   assert.deepEqual([fixed.open,fixed.high,fixed.low,fixed.close,fixed.volume,fixed.observedBuyQuote,fixed.observedTrades],[1,1.24,.9,1.1400000000000001,1500,1000,15]);
+   assert.equal(fixed.marketObservedAtMs,m.at(-1)[3]);
+ }
+});
+
+test('isolated 451 leaves recorder recovery available; only received history enters the tape',async()=>{
+ let at=t+500;
+ const hooks={},writes=[];
+ const initial=Object.fromEntries(Array.from({length:44},(_,i)=>[i,pack(t-(i+1)*step)]));
+ const missing=initial[5]; delete initial[5];
+ const stream=createPaperUsdmStream({now:()=>at,
+   makeSocket:()=>({readyState:1,addEventListener:(n,f)=>hooks[n]=f,close(){},send(){}}),
+   read:async()=>({[tf]:initial}),write:async(...args)=>writes.push(args),
+   historyFetch:async()=>({ok:false,status:451}),
+   backupRead:async(s,p)=>{assert.equal(s,sym);assert.equal(p,tf);return [
+     {missing,future:pack(t),markedRest:[...pack(t-7*step),'BINANCE_USDM_PUBLIC_REST']},
+     {copy:missing}
+   ];}
+ });
+ stream.updateSymbols([sym]); await immediate();
+ await stream.prewarm(); assert.equal(stream.status().history5m.rest,'HTTP_451');
+ await stream.recoverBackup();
+ assert.equal(stream.status().history5m.backupRestored,1);
+ assert.equal(stream.status().history5m.ready,1);
+ assert.deepEqual(stream.window(sym,tf,45),[]);
+ hooks.message({data:JSON.stringify(packet(t,false))});
+ const {readOriginalPaperStream}=require('../cloud-worker/telegram-top3-notifier');
+ const r=readOriginalPaperStream(stream,sym,tf,at);
+ assert.equal(r.audit.failure,null);
+ assert.equal(r.audit.historicalRecorder,1);
+ assert.equal(r.rows.find(b=>b.marketOpenTimeMs===missing[0]).marketObservedAtMs,at);
+ assert.equal(stream.closedWindow(sym,tf,44,at-1).length,5);
+ await stream.flush(true);assert.equal(writes[0][0],'paper_usdm_stream_v1');
+ assert.ok(Object.values(writes[0][1]).every(p=>p[0]<t));
+});
+
+test('backup recorder tracks only the fresh native roster, ordered and bounded',()=>{
+ const {roster}=require('../cloud-worker/paper-usdm-recorder');
+ assert.equal(roster({ts:t-120000,coins:{}},t),null);
+ assert.deepEqual(roster({ts:t,coins:{BXYUSDT:{__panelRank:20},CRYPTOUSDT:{__panelRank:36},AXYUSDT:{__panelRank:1},BTCUSD:{__panelRank:2}}},t),
+ ['AXYUSDT','BXYUSDT']);
+});

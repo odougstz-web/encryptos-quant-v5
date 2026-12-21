@@ -1,0 +1,35 @@
+name: Paper USD-M Candle Backup
+
+on:
+  schedule:
+    - cron: '13 0-22/2 * * *'
+    - cron: '13 1-23/2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/paper-usdm-recorder.yml'
+      - 'cloud-worker/paper-usdm-recorder.js'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-usdm-recorder-${{ github.event.schedule == '13 1-23/2 * * *' && 'b' || 'a' }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Record official final 5m candles
+        env:
+          PAPER_RECORDER_LANE: ${{ github.event.schedule == '13 1-23/2 * * *' && 'b' || 'a' }}
+          FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL }}
+          FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
+        run: node cloud-worker/paper-usdm-recorder.js
