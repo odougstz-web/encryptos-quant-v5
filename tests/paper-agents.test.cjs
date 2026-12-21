@@ -122,3 +122,21 @@ test('agent observation never rewrites the trading inputs or the original plan',
   assert.equal(signal.mlProb,null);assert.equal(signal.vec16,null);
   assert.deepEqual([signal.entry,signal.stop,signal.score,radarEntry.score],[.07782,.075,99,99]);
 });
+
+test('fixed Surf preset 2 retains confirmed negatives alongside its targets only',()=>{
+  const b=book(7);
+  for(const p of Object.values(b)){
+    delete p.snapshot.paperStructuralSurfVersion;
+    p.snapshot.surfPresetVersion=2;
+    p.snapshot.target=.08;
+    p.closeRecord.history.reason='STOP LOSS';
+    p.closeRecord.history.targetTouched=false;
+  }
+  b.PAPER_0.closeRecord.history.reason='ALVO SURF MÁXIMO';
+  b.PAPER_1.closeRecord.history.reason='STOP 0x0 / ESCADA';
+  delete b.PAPER_3.closeRecord.history.targetTouched;
+  b.PAPER_4.closeRecord.history.reason='REALIZAÇÃO TOTAL';
+  b.PAPER_5.snapshot.target=.065;
+  b.PAPER_6.snapshot.surfPresetVersion=1;
+  assert.deepEqual(rows(b).map(r=>r.surf),[1,0,0,null,null,null,null]);
+});

@@ -38,8 +38,14 @@ function buildRows(positions,cutoverMs,{asOfMs=Infinity,agents=false}={}){
       if(!proof.ok)continue;
       const c=f.context;
       const context=c?.version===1 && c.asOfMs===f.asOfMs && c.symbol===f.symbol ? c:null;
+      // Before structural trailing, the same v2 engine closed immediately at
+      // the target. Keep its confirmed stops alongside its explicit targets.
+      // A complete partial exit can take precedence over a target on one tick.
+      const fixedStop=snap.surfPresetVersion===2 && snap.paperStructuralSurfVersion==null &&
+        Number.isFinite(snap.target) && snap.target>rec.entry &&
+        (rec.reason==='STOP LOSS'||rec.reason==='STOP 0x0 / ESCADA');
       const surf=rec.reason==='ALVO SURF MÁXIMO'||rec.targetTouched===true ? 1 :
-        (rec.targetTouched===false && snap.paperStructuralSurfVersion===1 ? 0:null);
+        (rec.targetTouched===false && (snap.paperStructuralSurfVersion===1||fixedStop) ? 0:null);
       const net=Math.abs(rec.netUsd)<.005?0:rec.netUsd;
       rows.push({id:rec.id,event:proof.key,entryMs:f.asOfMs,closeMs,setup:f.setup,tf:f.tf,
         vec16:f.vec16,context,net,profit:Number(net>0),surf,
