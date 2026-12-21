@@ -63,6 +63,12 @@
       const strategyMatch = strategyText.match(/\b(E1|E2|E3)(?:[_\s.-]|$)/);
       const strategyKey = strategyMatch ? strategyMatch[1] : (['E1', 'E2', 'E3'].includes(String(record.strategyKey || '').toUpperCase()) ? String(record.strategyKey).toUpperCase() : 'OTHER');
       const isCloud = source === 'PAPER_CLOUD';
+      const f=record.mlEntryV3, receipt=record.legacyPaperReceipt;
+      const captured=isCloud && f?.schema==='PAPER_V14_USDM_VEC16_V1' && f.symbol===record.symbol &&
+        f.tf===record.tf && f.setup===strategyKey && Number.isSafeInteger(f.asOfMs) &&
+        typeof f.eventId==='string' && f.eventId.length>0 && receipt?.eventId===f.eventId &&
+        receipt.decidedMs===f.asOfMs && Array.isArray(f.vec16) && f.vec16.length===16 &&
+        f.vec16.every(x=>Number.isFinite(x)&&Math.abs(x)<=1) ? f:null;
       const notional = finitePaper([record.notionalInitial, record.notional]);
       const leverage = finitePaper([record.leverage]);
       const roePct = finitePaper([record.roePct, record.roe]);
@@ -86,7 +92,8 @@
         trapType: String(record.trapType || ''),
         mlOutcome: String(record.mlOutcome || ''),
         vec8: Array.isArray(record.vec8) ? record.vec8.slice(0, 8) : null,
-        vec16: Array.isArray(record.vec16) ? record.vec16.slice(0, 16) : null,
+        vec16: captured ? captured.vec16.slice() : Array.isArray(record.vec16) ? record.vec16.slice(0, 16) : null,
+        mlEntryV3: captured,
         signalId: record.signalId ? String(record.signalId) : null,
         signalCycle: finitePaper([record.signalCycle]),
         signalScore: finitePaper([record.signalScore]),
@@ -1146,7 +1153,7 @@
 
     root.exportUnifiedPaperAccountCsv = function () {
       const account = getUnifiedPaperAccountSnapshot();
-      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Strategy Key', 'Strategy Bucket', 'Subbot', 'Trap', 'ML Outcome', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio', 'Signal Metrics JSON', 'Signal Audit JSON', 'Vec8 JSON', 'Vec16 JSON', 'Realized USD', 'Parciais JSON', 'Conciliação Net-(Gross-Taxas) USD'];
+      const headers = ['ID', 'Origem', 'Pipeline', 'Signal ID', 'Ciclo Sinal', 'Score Sinal', 'Score Mínimo', 'ML %', 'OOS Net %', 'Backtest Trades', 'Backtest Win Rate %', 'Neural Verdict', 'Data abertura', 'Data fechamento', 'Ativo', 'TF', 'Lado', 'Alavancagem', 'Setup', 'Strategy Key', 'Strategy Bucket', 'Subbot', 'Trap', 'ML Outcome', 'Entrada', 'Saída', 'Stop inicial', 'Stop final', 'Liq1', 'Liq2', 'Surf', 'Qtd', 'Notional', 'Margem', 'Gross USD', 'Taxas USD', 'Net USD', 'ROE %', 'MFE %', 'MAE %', 'Parciais', 'Motivo', 'Telegram', 'Telegram Message ID', 'OI Trend', 'RSI', 'TPS Ratio', 'Signal Metrics JSON', 'Signal Audit JSON', 'Vec8 JSON', 'Vec16 JSON', 'Realized USD', 'Parciais JSON', 'Conciliação Net-(Gross-Taxas) USD', 'Vec16 Schema', 'ML Decisão ms', 'ML Evento', 'ML Contexto JSON', 'ML Agentes JSON'];
       const csv = function (v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; };
       const reconciliationDelta = function (trade) {
         const raw = [trade.grossUsd, trade.feesUsd, trade.netUsd];
@@ -1167,7 +1174,10 @@
           t.signalMetrics?.oiTrend ?? t.signalMetrics?.oiEff, t.signalMetrics?.rsi ?? t.signalMetrics?.rsi5, t.signalMetrics?.tpsJumpRatio ?? t.signalMetrics?.tpsRatio,
           t.signalMetrics ? JSON.stringify(t.signalMetrics) : '', t.signalAudit ? JSON.stringify(t.signalAudit) : '',
           t.vec8 ? JSON.stringify(t.vec8) : '', t.vec16 ? JSON.stringify(t.vec16) : '',
-          t.realizedUsd, Array.isArray(t.partials) ? JSON.stringify(t.partials) : '', reconciliationDelta(t)
+          t.realizedUsd, Array.isArray(t.partials) ? JSON.stringify(t.partials) : '', reconciliationDelta(t),
+          t.mlEntryV3?.schema, t.mlEntryV3?.asOfMs, t.mlEntryV3?.eventId,
+          t.mlEntryV3?.context ? JSON.stringify(t.mlEntryV3.context) : '',
+          t.mlEntryV3?.prediction ? JSON.stringify(t.mlEntryV3.prediction) : ''
         ].map(csv).join(',');
       });
       const blob = new Blob(['\uFEFF' + [headers.map(csv).join(',')].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8;' });

@@ -814,3 +814,17 @@ test('Terminal positions recover from the canonical ledger after restart and clo
     'replaying recovery must not realize the close twice');
   assert.equal(state.journal.filter(row => row.id === snapshot.id).length, 1);
 });
+
+test('journal exposes original Paper v3 vector only when its receipt matches',()=>{
+  const {api,cloudClosedTrades}=buildUnifiedAccount();
+  const feature={symbol:'SKYAIUSDT',setup:'E3',tf:'5m',asOfMs:1800000000000,eventId:'test',
+    schema:'PAPER_V14_USDM_VEC16_V1',vec16:Array(16).fill(.5)};
+  const row={id:'PAPER_sample',symbol:feature.symbol,side:'LONG',tf:'5m',strategyKey:'E3',
+    legacyPaperReceipt:{eventId:'test',decidedMs:feature.asOfMs},mlEntryV3:feature,vec16:null};
+  cloudClosedTrades.push(row);
+  const readRow=()=>api.getUnifiedPaperAccountSnapshot().closedTrades.find(r=>r.id===row.id);
+  assert.equal(readRow().vec16.length,16);
+  assert.equal(readRow().mlEntryV3.schema,feature.schema);
+  row.legacyPaperReceipt.eventId='other';
+  assert.equal(readRow().vec16,null);
+});

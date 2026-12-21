@@ -1363,6 +1363,12 @@
       const ctx=api?.workerSweepContext?.(line.dataset.sweepContext);
       const labels={SWEPT:'Varreu o fundo',RECLAIMED:'Recuperou o piso',RESUMED:'Retomou',WARMUP:'Carregando velas'};
       const label=ctx&&Object.hasOwn(labels,ctx.stage)?labels[ctx.stage]:'';
+      const agent=api?.workerAgentContext?.(line.dataset.sweepContext);
+      if(agent && state.showSweepContext){
+        line.hidden=false;
+        line.textContent=agent;
+        return;
+      }
       line.hidden=!state.showSweepContext||!label;
       if(!label)return;
       if(ctx.stage==='WARMUP'){line.textContent='Liquidez · carregando velas';return;}

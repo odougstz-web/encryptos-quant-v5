@@ -34,7 +34,7 @@
   <script src="./js/strategy/btc-regime-bots.js?v=1.0.0"></script>
   <script src="./js/ui/forca-btc-lenses.js?v=5.4"></script>
   <script src="./js/ui/curadoria-c1c3.js?v=1.0.0"></script>
-  <script src="./js/ml/ml-brain-bridge.js?v=5.0.1"></script>
+  <script src="./js/ml/ml-brain-bridge.js?v=5.6.0"></script>
   <script src="./js/ml/supabase-wyckoff-trainer.js?v=5.0.2"></script>
   <script src="./js/core/cloud-sync.js?v=2.9.1"></script>
   <script src="./js/strategy/paper-execution.js?v=1"></script>
@@ -202,6 +202,12 @@
         <div class="ic-section-tools" data-index-super-tools><span class="ic-chip">eAssets · Ignição e fluxo</span></div>
       </div>
       <section id="eq-super-ensemble-host" aria-label="Super Painel"></section>
+      <details id="eq-agent-lab" class="hud-surface rounded-2xl p-3" style="padding:14px;min-width:0;max-width:100%;box-sizing:border-box;font-family:Inter,system-ui,sans-serif">
+        <summary style="cursor:pointer;font-size:13px;font-weight:700">Vec16 · 12 agentes Paper <span id="eq-agent-status" style="font-size:11px;color:#9baebd">Aguardando Cloud</span></summary>
+        <div id="eq-agent-content" style="font-size:12px;line-height:1.6;color:#d0d6df;margin-top:10px">
+          O painel recebe dados do Radar Cloud. As leituras são experimentais e não alteram ordens.
+        </div>
+      </details>
       <div class="ic-opportunity-body">
         <!-- Métricas da leitura complementar. -->
         <div class="ic-stats grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 font-mono tabular-nums">
@@ -536,18 +542,31 @@
   <script src="./js/strategy/four-pillar-radar.js?v=1.0.0"></script>
   <script src="./js/strategy/wyckoff-rules.js"></script>
   <script src="./js/ui/scanner-view.js"></script>
-  <script src="./js/strategy/risk-guard.js?v=5.7"></script>
+  <script src="./js/strategy/risk-guard.js?v=5.8"></script>
   <script src="./js/market/live-stream.js?v=2"></script>
   <script src="./js/ui/auto-loop-view.js"></script>
   <script src="./js/core/terminal-cloud.js"></script>
   <script src="./js/ui/super-snapshot.js?v=1"></script>
-  <script src="./js/ui/index-bootstrap.js?v=5.5.12-sweep-context"></script>
+  <script src="./js/ui/index-bootstrap.js?v=5.6.0-agents"></script>
   <script src="./js/core/storage-handlers.js"></script>
   <script src="./js/ui/trade-panel.js"></script>
   <script src="./js/ui/terminal-events.js?v=5.5"></script>
   <script src="./js/ui/index-app.js"></script>
   <script src="./js/core/desk-cloud-client.js?v=5.2.0"></script>
-  <script src="./js/ui/backtest-telegram-paper.js?v=5.5.12-sweep-context"></script>
+  <style>
+    @media (max-width: 680px) {
+      #eq-agent-content table { display:block; min-width:0 !important; }
+      #eq-agent-content tr:first-child { display:none; }
+      #eq-agent-content tr { display:grid; grid-template-columns:1fr 1fr; padding:6px 0; }
+      #eq-agent-content td { padding:2px 4px !important; }
+      #eq-agent-content td:first-child { grid-column:1/-1; color:#f1f5f9; font-weight:600; }
+      #eq-agent-content td:nth-child(2)::before { content:"Brier "; color:#94a3b8; }
+      #eq-agent-content td:nth-child(4)::before { content:"Estimativa "; color:#94a3b8; }
+      #eq-agent-content td:nth-child(5) { color:#75dfdb; }
+    }
+  </style>
+  <script src="./js/ui/paper-agent-lab.js?v=5.6.0"></script>
+  <script src="./js/ui/backtest-telegram-paper.js?v=5.6.0-agents"></script>
   <script src="./js/ui/unified-header.js"></script>
   <script src="./js/ui/blackbox-copy-bridge.js?v=1.0.0"></script>
   <script src="./js/strategy/liquidity-watch.js?v=1"></script>

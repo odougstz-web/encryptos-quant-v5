@@ -1,0 +1,70 @@
+'use strict';
+
+const {observeSweep}=require('./paper-sweep-context');
+const {evaluateClosedPhaseEvidence}=require('../js/strategy/phases-f1-f6');
+const MIN=60000;
+const steps={'1m':MIN,'5m':5*MIN,'15m':15*MIN};
+const transports=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST']);
+const high=rows=>Math.max(...rows.map(b=>b.high));
+const low=rows=>Math.min(...rows.map(b=>b.low));
+
+// A late observation, a missing minute or a spot row breaks the usable tail.
+function confirmed(rows,symbol,tf,now){
+  const step=steps[tf], end=Math.floor(now/step)*step;
+  const bars=rows.filter(b=>b?.marketOpenTimeMs<end).slice(-240);
+  let i=bars.length;
+  while(i){
+    const b=bars[i-1], start=end-(bars.length-i+1)*step;
+    if(b.marketSymbol!==symbol || b.marketTf!==tf || b.marketSource!=='BINANCE_USDM' ||
+       !transports.has(b.marketTransport) || b.marketOpenTimeMs!==start || b.marketCloseTimeMs!==start+step-1 ||
+       !Number.isSafeInteger(b.marketObservedAtMs) || b.marketObservedAtMs<start+step || b.marketObservedAtMs>now ||
+       ![b.open,b.high,b.low,b.close].every(Number.isFinite) || !(b.low>0 && b.low<=Math.min(b.open,b.close) &&
+       b.high>=Math.max(b.open,b.close))) break;
+    i--;
+  }
+  return bars.slice(i);
+}
+
+// Freeze the ceiling BEFORE each possible crossing. Never move the goalpost
+// after the close of a 5m candle containing that crossing.
+function breakout(one,five){
+  const minutes=one.slice(-5);
+  if(minutes.length<5 || five.length<13)return {state:'WARMUP'};
+  let touched=false, rejected=null;
+  for(let i=minutes.length-1;i>=0;i--){
+    const b=minutes[i];
+    const box=five.filter(f=>f.marketCloseTimeMs<b.marketOpenTimeMs).slice(-12);
+    if(box.length<12)return {state:'WARMUP'};
+    const ceiling=high(box), floor=low(box);
+    if(b.high>=ceiling)touched=true;
+    if(b.open>ceiling || b.close<=ceiling)continue;
+    const levels={ceiling,floor,crossMs:b.marketCloseTimeMs+1};
+    if(minutes.slice(i).every(m=>m.close>ceiling)){
+      return {...levels,state:'ABOVE',count:minutes.length-i};
+    }
+    rejected ||= levels;
+  }
+  if(rejected)return {...rejected,state:'RETURNED',count:0};
+  const current=five.slice(-12);
+  return {state:touched?'TOUCHED':'NO_CROSS',ceiling:high(current),floor:low(current),count:0};
+}
+
+function capture({symbol,now,stream,decision}){
+  const get=tf=>confirmed(stream?.window(symbol,tf,241,now)||[],symbol,tf,now);
+  const one=get('1m'), five=get('5m'), quarter=get('15m');
+  const box=breakout(one,five);
+  const sweep=observeSweep({symbol,one,five,quarter,now});
+  const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter},side:'LONG',asOfSec:Math.floor(now/1000)});
+  // Without 1h / 4h there is no F1 verdict. Do not conflate F0 with missing.
+  const phase=!evidence.missingTf.some(t=>t==='5m'||t==='15m') && evidence.phase>='F2'?evidence.phase:null;
+  const route=sweep.stage==='RESUMED' && sweep.macroAccepted?'RECLAIM':
+    box.state==='WARMUP'?'WARMUP':box.state==='ABOVE'?(sweep.stage==='WARMUP'?'BREAK_ONLY':'DIRECT'):'UNCONFIRMED';
+  const last=one.at(-1);
+  const buyShare=last?.volume>0 && Number.isFinite(last.observedBuyQuote) &&
+    last.observedBuyQuote>=0 && last.observedBuyQuote<=last.volume ? last.observedBuyQuote/last.volume:null;
+  return {version:1,asOfMs:now,symbol,phase,route,box,sweep,close:last?.close??null,buyShare,
+    ltb:typeof decision.ltbBroken==='boolean'?decision.ltbBroken:null,
+    stopPct:decision.plan?.stopDistPct??null,bePct:decision.beTriggerSpotPct??null,
+    tps:decision.tpsRatio??null,leverage:decision.leverage??null};
+}
+module.exports={capture,breakout,confirmed};
