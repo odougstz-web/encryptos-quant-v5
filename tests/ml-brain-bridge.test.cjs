@@ -50,8 +50,8 @@ const payload = {
   schema: 'encryptos.ml.brain.v1', isRealTrainedModel: true, trainedAt: 1700000000000,
   totalSamplesInDb: 123, trainCount: 86, oosTestCount: 37,
   featureNames: ['OI_Fluxo', '<img src=x>'],
-  winModel: { oosAccuracyPct: 72, baseOosWinRatePct: 45, mlOosWinRatePct: 60, oosSelectedCount: 5, weights: [1.25, -0.5] },
-  megaModel: { weights: [0.25, -1] }
+  winModel: { oosAccuracyPct: 72, baseOosWinRatePct: 45, mlOosWinRatePct: 60, oosSelectedCount: 5, weights: [1.25, -0.5, ...Array(14).fill(0)] },
+  megaModel: { weights: [0.25, -1, ...Array(14).fill(0)] }
 };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const reply = (call, data) => call.resolve({ ok: true, json: async () => data });
@@ -97,4 +97,16 @@ test('as três páginas carregam o encoder e o motor antes da ponte', () => {
     const bridge = html.indexOf('js/ml/ml-brain-bridge.js');
     assert.ok(encoder >= 0 && engine > encoder && bridge > engine, page);
   }
+});
+
+test('invalid dimensions never activate live decisions, v3 is shown as observation only',async()=>{
+ const s=setup();
+ reply(s.calls[0],{...payload,winModel:{weights:[1,2]}});
+ await settle();
+ assert.equal(s.elements['btn-real-ml-audit'].textContent,'🧠 ML — • OOS —%');
+ s.tick();
+ reply(s.calls[1],{schema:'encryptos.ml.paper_cohort.v1',curationPolicyMode:'PAPER_V14_SHADOW',
+   totalSamplesInDb:26,isRealTrainedModel:false});
+ await settle();
+ assert.equal(s.elements['btn-real-ml-audit'].textContent,'ML v3 · 26 em observação');
 });

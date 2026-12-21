@@ -28,6 +28,7 @@
 
   const state = {
     brain: loadCachedBrain(),
+    collecting: null,
     hooked: false,
     lastValidation: null
   };
@@ -40,10 +41,16 @@
     return 1 / (1 + Math.exp(-Math.max(-14, Math.min(14, z))));
   }
 
+  function validHead(head) {
+    return Array.isArray(head?.weights) && head.weights.length===16 &&
+      Array.from(head.weights).every(Number.isFinite) &&
+      (head.bias===undefined || Number.isFinite(head.bias));
+  }
+
   function loadCachedBrain() {
     try {
       const raw = JSON.parse(localStorage.getItem(BRAIN_CACHE_KEY) || 'null');
-      if (raw && raw.isRealTrainedModel && Array.isArray(raw.winModel?.weights)) return raw;
+      if (raw?.isRealTrainedModel===true && validHead(raw.winModel)) return raw;
     } catch (_) {}
     return null;
   }
@@ -52,7 +59,7 @@
 
   function predictWithTrainedBrain(f) {
     const b = state.brain;
-    if (!b || !Array.isArray(b.winModel?.weights) || !f) return null;
+    if (!b || !validHead(b.winModel) || !f) return null;
     const x = encodeEngineFeature16(f);
     const wWin = b.winModel.weights;
     const bWin = Number(b.winModel.bias) || 0;
@@ -60,7 +67,7 @@
     const winProbPct = Math.round(sigmoid(zWin) * 100);
 
     let megaProbPct = 0;
-    if (Array.isArray(b.megaModel?.weights)) {
+    if (validHead(b.megaModel)) {
       const wMega = b.megaModel.weights;
       const bMega = Number(b.megaModel.bias) || 0;
       const zMega = x.reduce((s, v, i) => s + v * (Number(wMega[i]) || 0), bMega);
@@ -156,7 +163,8 @@
   }
 
   function setLiveBrain(brainPayload) {
-    if (!brainPayload || !brainPayload.isRealTrainedModel) return false;
+    if (brainPayload?.isRealTrainedModel!==true || !validHead(brainPayload.winModel)) return false;
+    state.collecting=null;
     state.brain = brainPayload;
     syncLearnedTfsToBotMemory(brainPayload);
     try { localStorage.setItem(BRAIN_CACHE_KEY, JSON.stringify(brainPayload)); } catch (_) {}
@@ -173,6 +181,7 @@
       cfg = root.EncryptosCloudSync?.getConfig?.() || JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
     } catch (_) {}
     if (cfg?.enabled === false) {
+      state.collecting=null;
       state.brain = null;
       updateHeaderBadge('Sincronização desativada');
       return null;
@@ -184,10 +193,14 @@
       if (!r.ok) throw new Error('ML indisponível');
       const data = await r.json();
       if (id !== requestId) return null;
-      if (data?.isRealTrainedModel && Array.isArray(data.winModel?.weights)) setLiveBrain(data);
-      else {
+      if (!setLiveBrain(data)) {
         state.brain = null;
-        updateHeaderBadge('Aguardando publicação do modelo');
+        state.collecting = data?.schema==='encryptos.ml.paper_cohort.v1' &&
+          data.curationPolicyMode==='PAPER_V14_SHADOW' && Number.isSafeInteger(data.totalSamplesInDb)
+          ? data.totalSamplesInDb : null;
+        try { localStorage.removeItem(BRAIN_CACHE_KEY); } catch (_) {}
+        updateHeaderBadge(state.collecting===null ? 'Aguardando publicação do modelo' :
+          'Amostras da coorte v3. Os agentes do Paper aparecem no Radar, em Oportunidades.');
       }
       return data;
     } catch (_) {
@@ -246,7 +259,8 @@
           </div>
         ` : `
           <div style="background:#090c10;border:1px solid #202938;border-radius:12px;padding:12px;color:#7c8b9e;">
-            Nenhum modelo treinado recebido ainda. Conecte o botão <strong>🗄️ Supabase</strong> ao lado e toque em <strong>🧠 Treinar IA Supabase</strong>!
+            ${state.collecting===null?'Aguardando um modelo válido de 16 dimensões.':
+              'Paper em observação · '+state.collecting+' exemplos no treino periódico v3. Veja o aprendizado contínuo em Radar → Oportunidades → Vec16 · 12 agentes Paper. Os grupos usam critérios diferentes de inclusão.'}
           </div>
         `}
       </div>`;
@@ -273,7 +287,7 @@
     }
     const b = state.brain;
     btn.className = 'px-2.5 py-1.5 rounded-xl bg-[#c084fc]/15 hover:bg-[#c084fc]/25 border border-[#c084fc]/50 font-mono text-[11px] font-extrabold text-[#e9d5ff] transition shrink-0';
-    btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.oosAccuracyPct ?? b.winModel?.mlOosWinRatePct ?? '--'}%` : '🧠 ML — • OOS —%';
+    btn.textContent = b ? `🧠 ML ${b.totalSamplesInDb} • OOS ${b.winModel?.oosAccuracyPct ?? b.winModel?.mlOosWinRatePct ?? '--'}%` : state.collecting===null ? '🧠 ML — • OOS —%' : 'ML v3 · '+state.collecting+' em observação';
     btn.title = message || 'Auditoria do modelo 16D';
     renderWeights(document.getElementById('eq-ml-weights'), b);
   }
@@ -285,6 +299,7 @@
     setInterval(() => { if (!state.hooked) hookEngine(); }, 1500);
     setInterval(() => { if (!document.hidden) pullBrainFromCloud(); }, 180000);
     root.addEventListener?.('eq:cloud-config-updated', () => {
+      state.collecting=null;
       state.brain = null;
       try { localStorage.removeItem(BRAIN_CACHE_KEY); } catch (_) {}
       pullBrainFromCloud();

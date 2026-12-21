@@ -1366,7 +1366,7 @@ async function main({db=fbReq,clock=Date.now}={}) {
   const now=clock();
   const cutoverMs=prior?.cutoverMs??now;
   const refs=cohort.references(curation,forensic,neural);
-  const dataset=cohort.buildRows(positions,cutoverMs);
+  const dataset=cohort.buildRows(positions,cutoverMs,{asOfMs:now});
   const heads=rows=>({
     realized:cohort.modelFor(rows,'y_win',trainLogisticHead),
     excursion:cohort.modelFor(rows,'y_mega',trainLogisticHead)

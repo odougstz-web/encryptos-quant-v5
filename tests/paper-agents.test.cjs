@@ -1,0 +1,124 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createLearning,fit,assess,ROLES}=require('../cloud-worker/paper-agent-learning');
+const {buildRows}=require('../cloud-worker/ml-paper-cohort');
+const {REFERENCE_COMMIT}=require('../cloud-worker/legacy-v14-runtime');
+const {capture,confirmed,breakout}=require('../cloud-worker/paper-agent-context');
+const data=require('./fixtures/paper-sweep-skyai-20261220.json');
+const symbol='SKYAIUSDT',tf='5m';
+const time=t=>Date.parse('2026-12-20T'+t+'-03:00');
+const stream={window(s,p){
+  return data[p].map(([start,end,open,high,low,close,trades])=>({
+    time:start/1000,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',
+    marketSymbol:s,marketTf:p,marketOpenTimeMs:start,marketCloseTimeMs:end,
+    marketObservedAtMs:end+1,open,high,low,close,observedTrades:trades
+  }));
+}};
+test('SKYAI real tape: local reclaim, then 3 closes above a fixed prior ceiling',()=>{
+  const get=t=>capture({symbol,now:time(t),stream,decision:{}});
+  const early=get('05:56:40');
+  assert.equal(early.sweep.stage,'RESUMED');
+  assert.equal(early.sweep.macroAccepted,false);
+  const c=get('06:03:32');
+  assert.equal(c.route,'RECLAIM');
+  assert.equal(c.sweep.hi,.07562);
+  assert.equal(c.close,.07755);
+  assert.equal(c.box.ceiling,.07599);
+  assert.equal(c.box.count,3);
+  assert.equal(c.box.crossMs,time('06:01:00'));
+  assert.equal(c.buyShare,null);
+  assert.equal(c.phase,null,'no volume in historical fixture');
+});
+test('late, incomplete and spot bars cannot supply the last close',()=>{
+  const now=time('06:03:32');
+  for(const patch of [{marketObservedAtMs:now+1},{marketSource:'BINANCE_SPOT'},{marketSymbol:'OTHERUSDT'}]){
+    const rows=stream.window(symbol,'1m');
+    Object.assign(rows.find(b=>b.marketOpenTimeMs===time('06:02:00')),patch);
+    assert.deepEqual(confirmed(rows,symbol,'1m',now),[]);
+  }
+  const one=confirmed(stream.window(symbol,'1m'),symbol,'1m',now);
+  const five=confirmed(stream.window(symbol,'5m'),symbol,'5m',now);
+  one.at(-1).close=.075;
+  assert.equal(breakout(one,five).state,'RETURNED');
+  assert.equal(breakout(one.slice(-4),five).state,'WARMUP');
+});
+const base=time('00:00:00');
+function position(i){
+  const id='PAPER_'+i,open=base+300000*i,at=open+5000,setup='E3',price=.07;
+  const kind='PAPER_LEGACY_V14_INTRABAR',eventId=[kind,symbol,tf,setup,open,at-10,price].join(':');
+  const receipt={kind,version:1,referenceCommit:REFERENCE_COMMIT,symbol,side:'LONG',tf,setup,price,
+    source:'DIRECT_USD_M_WEBSOCKET',openMs:open,observedMs:at-10,scheduledCloseMs:open+299999,
+    decidedMs:at,contextMs:at-20,closed:false,eventId};
+  const vec16=Array.from({length:16},(_,j)=>j===0?(i%2?1:-1):0);
+  return {id,symbol,source:'PAPER_CLOUD',status:'CLOSED',
+    snapshot:{legacyPaperReceipt:receipt,paperStructuralSurfVersion:1,initialStop:.069,
+      mlEntryV3:{schema:'PAPER_V14_USDM_VEC16_V1',symbol,tf,setup,eventId,vec16,asOfMs:at}},
+    closeRecord:{netUsd:i%2?7:-4,history:{id,symbol,side:'LONG',tf,strategyKey:setup,entry:price,
+      openedSec:at/1000,closedAt:at+75000,reason:'STOP',mfePct:18,maePct:1,partialStage:i%3,
+      targetTouched:i%5===0}}};
+}
+const book=n=>Object.fromEntries(Array.from({length:n},(_,i)=>['PAPER_'+i,position(i)]));
+const rows=b=>buildRows(b,0,{agents:true});
+test('closed ledger only, full receipt and identity, no future labels, no duplicate candles',()=>{
+  const b=book(8);
+  b.PAPER_0.closeRecord.netUsd=0;
+  b.PAPER_1.closeRecord.history.reason='manual';
+  b.PAPER_2.snapshot.legacyPaperReceipt.observedMs--;
+  b.PAPER_3.snapshot.mlEntryV3.vec16[0]=NaN;
+  b.PAPER_4.status='OPEN';
+  b.PAPER_5.source='PAPER_RADAR';
+  b.PAPER_6.snapshot.mlEntryV3.asOfMs++;
+  assert.deepEqual(rows(b).map(x=>x.id),['PAPER_0','PAPER_7']);
+  const first=rows(b)[0];
+  assert.deepEqual([first.profit,first.liq1,first.surf],[0,0,1]);
+  const dup=structuredClone(b.PAPER_7);
+  dup.id=dup.closeRecord.history.id='copy';
+  b.copy=dup;
+  assert.equal(rows(b).length,1);
+  assert.equal(buildRows(b,0,{agents:true,asOfMs:first.closeMs-1}).length,0);
+});
+test('missing surf label is not a negative, excursion alone is not a surf',()=>{
+  const b=book(4);
+  delete b.PAPER_1.closeRecord.history.targetTouched;
+  b.PAPER_2.closeRecord.history.reason='ALVO SURF MÁXIMO';
+  assert.deepEqual(rows(b).map(x=>x.surf),[1,null,1,0]);
+});
+test('12 independent learners, bounded forward validation, idempotent replay and corrections',()=>{
+  const learner=createLearning(), b=book(112),now=time('12:00:00');
+  const first=learner.refresh(b,now);
+  assert.equal(learner.refresh(b,now),first);
+  assert.deepEqual(createLearning().refresh(b,now),first);
+  const m=first.cohorts.E3_5m.metrics;
+  assert.equal(m.profit.tested,60);
+  assert.equal(m.profit.agents.length,12);
+  assert.equal(m.profit.agents[2].status,'BETTER');
+  assert.equal(m.profit.agents[0].status,'REVIEW');
+  assert.notEqual(m.profit.yes,m.surf.yes);
+  assert.deepEqual([...new Set(ROLES.flatMap(x=>x.indices))].sort((a,b)=>a-b),Array.from({length:16},(_,i)=>i));
+  b.PAPER_111.closeRecord.netUsd=-1;
+  assert.equal(learner.refresh(b,now).cohorts.E3_5m.metrics.profit.yes,55);
+  const cold=assess(fit(rows(book(5))),rows(b)[0]);
+  assert.ok(cold.every(a=>a.vote==='OBSERVE'&&!a.estimates.profit));
+});
+test('positions still open at forecast time cannot teach that forecast, including ties',()=>{
+  const r=rows(book(50));
+  for(const x of r)x.closeMs=r.at(-1).entryMs;
+  const m=fit(r);
+  assert.equal(m.metrics.profit.tested,0);
+  assert.equal(m.metrics.profit.n,50);
+});
+test('agent observation never rewrites the trading inputs or the original plan',()=>{
+  const learner=createLearning(),now=time('06:03:32');
+  learner.refresh(book(65),now);
+  const f={...position(80).snapshot.mlEntryV3,asOfMs:now};
+  const radarEntry={ts:now,symbol,tf,strategyKey:'E3',plan:Object.freeze({stopDistPct:3}),score:99};
+  const signal={mlEntryV3:f,mlProb:null,vec16:null,entry:.07782,stop:.075,score:99};
+  learner.observe({signal,radarEntry},stream);
+  assert.equal(signal.agents12.length,12);
+  assert.equal(signal.mlEntryV3.context.box.count,3);
+  assert.equal(signal.mlEntryV3.prediction.samples,65);
+  assert.ok(signal.agents12[2].estimates.profit.p<.5);
+  assert.equal(signal.mlProb,null);assert.equal(signal.vec16,null);
+  assert.deepEqual([signal.entry,signal.stop,signal.score,radarEntry.score],[.07782,.075,99,99]);
+});

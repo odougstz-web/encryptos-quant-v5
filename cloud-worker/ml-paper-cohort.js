@@ -4,6 +4,7 @@ const VERSION='3.0.0';
 const COHORT='paper-v14-usdm-v1';
 const {REFERENCE_COMMIT}=require('./legacy-v14-runtime.js');
 const {readClosedPaperHistory}=require('../js/core/paper-account-ledger.js');
+const {validateLegacyPaper}=require('./paper-legacy-live');
 const SETUPS=new Set(['E1','E2','E3']);
 const TFS=new Set(['1m','5m','15m']);
 const SOURCES=new Set(['DIRECT_USD_M_WEBSOCKET','RECOVERED_USD_M_CLOSED_WINDOW']);
@@ -12,7 +13,7 @@ const MEGA_MFE_PCT=16;
 const both=(rows,k,n)=>[0,1].every(label=>rows.filter(r=>r[k]===label).length>=n);
 const lower=s=>String(s||'').toLowerCase();
 
-function buildRows(positions,cutoverMs){
+function buildRows(positions,cutoverMs,{asOfMs=Infinity,agents=false}={}){
   const seen=new Set(), rows=[];
   for(const rec of readClosedPaperHistory(positions,'PAPER_CLOUD')){
     const position=positions[rec.id], snap=position.snapshot;
@@ -20,16 +21,31 @@ function buildRows(positions,cutoverMs){
     const closeMs=rec.closedAt, openedMs=rec.openedSec*1000;
     if(rec.ledgerLegacy||f?.schema!=='PAPER_V14_USDM_VEC16_V1'||!vec(f.vec16)||
        r?.kind!=='PAPER_LEGACY_V14_INTRABAR'||r.referenceCommit!==REFERENCE_COMMIT||!SOURCES.has(r.source)||
-       r.closed!==false||r.decidedMs!==f.asOfMs||r.eventId!==f.eventId||typeof r.eventId!=='string'||
+       r.closed!==false||r.decidedMs!==f.asOfMs||r.eventId!==f.eventId||typeof r.eventId!=='string'||!r.eventId.trim()||
        f.symbol!==rec.symbol||r.symbol!==rec.symbol||r.side!=='LONG'||rec.side!=='LONG'||
        !TFS.has(f.tf)||f.tf!==r.tf||f.tf!==rec.tf||!SETUPS.has(f.setup)||f.setup!==r.setup||f.setup!==rec.strategyKey||
        !Number.isSafeInteger(f.asOfMs)||f.asOfMs<cutoverMs||!Number.isSafeInteger(openedMs)||
        openedMs+999<f.asOfMs||openedMs-f.asOfMs>60000||
-       !Number.isSafeInteger(closeMs)||closeMs<Math.max(openedMs,f.asOfMs)||
+       !Number.isSafeInteger(closeMs)||closeMs>asOfMs||closeMs<Math.max(openedMs,f.asOfMs)||
        !Number.isFinite(rec.netUsd)||!Number.isFinite(rec.mfePct)||rec.mfePct<0||
        !Number.isFinite(rec.maePct)||rec.maePct<0||
-       rec.mlOutcome==='BE_SCRATCH'||Math.abs(rec.netUsd)<0.01||
+       (!agents&&(rec.mlOutcome==='BE_SCRATCH'||Math.abs(rec.netUsd)<0.01))||
        /manual|reset|zerar|migrac/.test(lower(rec.reason))||seen.has(f.eventId))continue;
+    if(agents){
+      // This replay includes scratches. They are not losses or successful entries.
+      const proof=validateLegacyPaper(r,{symbol:rec.symbol,side:rec.side,tf:f.tf,setup:f.setup,
+        entry:rec.entry,stop:rec.initialStop??snap.initialStop,nowMs:f.asOfMs});
+      if(!proof.ok)continue;
+      const c=f.context;
+      const context=c?.version===1 && c.asOfMs===f.asOfMs && c.symbol===f.symbol ? c:null;
+      const surf=rec.reason==='ALVO SURF MÁXIMO'||rec.targetTouched===true ? 1 :
+        (rec.targetTouched===false && snap.paperStructuralSurfVersion===1 ? 0:null);
+      const net=Math.abs(rec.netUsd)<.005?0:rec.netUsd;
+      rows.push({id:rec.id,event:proof.key,entryMs:f.asOfMs,closeMs,setup:f.setup,tf:f.tf,
+        vec16:f.vec16,context,net,profit:Number(net>0),surf,
+        liq1:Number.isInteger(rec.partialStage)&&rec.partialStage>=0?Number(rec.partialStage>=1):null});
+      continue;
+    }
     seen.add(f.eventId);
     rows.push({id:rec.id,symbol:rec.symbol,tf:f.tf,strategyKey:f.setup,candle_time:Math.floor(f.asOfMs/1000),
       entryMs:f.asOfMs,closeMs,vec16:f.vec16,entry_price:rec.entry,
@@ -37,7 +53,12 @@ function buildRows(positions,cutoverMs){
       y_win:Number(rec.netUsd>0),y_mega:Number(rec.mfePct>=MEGA_MFE_PCT),
       label:rec.netUsd>0?(rec.mfePct>=MEGA_MFE_PCT?'MEGA_40_50':'WIN'):'TRAP_LOSS'});
   }
-  return rows.sort((a,b)=>a.entryMs-b.entryMs||a.id.localeCompare(b.id));
+  rows.sort((a,b)=>a.entryMs-b.entryMs||a.id.localeCompare(b.id));
+  if(!agents)return rows;
+  // Exclude all ambiguous events rather than picking the most profitable copy.
+  const counts=new Map();
+  for(const row of rows)counts.set(row.event,(counts.get(row.event)||0)+1);
+  return rows.filter(row=>counts.get(row.event)===1);
 }
 
 // Strict temporal holdout; even a position opened before the split cannot

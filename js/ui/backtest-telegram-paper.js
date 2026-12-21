@@ -1486,6 +1486,7 @@
       if (res[4] && typeof res[4] === 'object') STATE.latestBatch = res[4];
       STATE.remoteConfig = res[1] || null;
       STATE.cloudRadar = res[5] || null;
+      try { root.EncryptosAgentLab?.sync(STATE.cloudRadar); } catch (_) { /* optional UI */ }
       // The canonical ledger replaces the old browser-to-Cloud open-position mirror.
       if (!STATE.cloudStateSync?.available) {
         if (showFeedback) toast('Estado Cloud indisponível. Sincronização incompleta.', 'warn');
@@ -2625,6 +2626,7 @@
     syncAllCloudAndLocal: syncAllCloudAndLocal,
     paperStatus, togglePauseCloudBot,
     workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
+    workerAgentContext: symbol => root.EncryptosAgentLab?.context(STATE.cloudRadar,symbol),
     workerSweepContext: symbol => {
       const t=STATE.cloudRadar?.sweepContext;
       const age=Date.now()-Number(t?.asOf);

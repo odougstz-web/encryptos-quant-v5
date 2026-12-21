@@ -28,7 +28,8 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.5.17';
+const VERSION = '5.6.0';
+const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
 const {exactExitTape,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
@@ -4366,6 +4367,12 @@ async function runCloudAlertCycle() {
   cfg.capitalUsd = Number.isFinite(canonicalEquity) && canonicalEquity > 0
     ? canonicalEquity
     : Number(cfg.capitalUsd);
+  let learning=null;
+  if(paperLedgerReady){
+    try{
+      learning=paperAgents.refresh(canonicalPaperState.positions,Date.now());
+    }catch(error){log('PAPER-AGENTS',String(error.message));}
+  }
   const scannedQueue = [];
   const legacyPanelBySymbol=new Map(paperRows.map(row=>[row.symbol,row]));
   const scanCoverage = { schemaVersion: 1, snapshotCount: altSyms.length, bySymbol: {} };
@@ -4390,6 +4397,11 @@ async function runCloudAlertCycle() {
       paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym
     });
 
+    // Observer runs only after v1.4 has made its decision. No network reads.
+    if(learning && res.radarEntry){
+      try{paperAgents.observe(res,paperUsdmStream);}
+      catch(error){log('PAPER-AGENTS',String(error.message));}
+    }
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
     const candidate = res.radarEntry || {};
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
@@ -4802,6 +4814,7 @@ async function runCloudAlertCycle() {
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
     sweepContext,
+    agentLearning:learning,
     paperSurfMarket:surfMarketFeed.status(),
     paperSurfPolicy:{version:1,mode:'STRUCTURAL_LIQUIDITY',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)
