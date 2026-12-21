@@ -28,12 +28,12 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.3';
+const VERSION = '5.6.4';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
-const {exactExitTape,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
+const {exactExitTape,closedSurfStructure,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
 const {openWatch,inspectWatch,gateAfterBe}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
@@ -3593,7 +3593,9 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
   enforcePaperMaxHold(tick,next,cfg,Math.floor(live.marketObservedAtMs/1000),'BINANCE_USDM');
   const asOf=Date.now();
   if(tick.ok&&!tick.close&&!tick.events.some(e=>e.type==='LIQ1'||e.type==='LIQ2')){
-    const structure=paperUsdmStream?.window(sym,'15m',49,asOf);
+    const structure=closedSurfStructure(
+      paperUsdmStream?.closedWindow(sym,'15m',48,asOf),
+      paperUsdmStream?.closedWindow(sym,'5m',64,asOf),sym,asOf);
     const observed=surfMarketFeed.snapshot(sym,asOf).book;
     // Prefer an exact, fresh public USD-M book. Preserve separately timestamped
     // model pools. Never blend live quotes across venues.
@@ -4625,6 +4627,7 @@ async function runCloudAlertCycle() {
       legacyPaperReceipt:sig.signalAudit?.structureAudit?.legacyReceipt || null,
       source: 'PAPER_CLOUD',
       paperReentryFrom: res.beReentryWatch?.sourcePositionId || null,
+      paperReentryRoute: res.beReentryWatch?.route || null,
       sourcePipeline: 'CLOUD_TELEGRAM_WORKER',
       signalCycle: cycle,
       signalScore: sig.score,

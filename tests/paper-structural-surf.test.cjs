@@ -111,3 +111,25 @@ test('lower estimated pocket is shown, can cushion a confirmed pivot, and cannot
  a.equal(p.lowerPool,105.7);a.ok(p.stop<105.7&&p.stop>103);
  a.equal(proposeTrail({...w,stop:105.8},turn,pool,112,now),null);
 });
+
+test('structural trail receives final 15m closes assembled from three exact 5m closes, not the current candle',()=>{
+ const {closedSurfStructure}=require('../cloud-worker/paper-structural-surf');
+ const step=f/3, at=base+5*f;
+ const five=[111,109,106,108,110].flatMap((low,j)=>[0,1,2].map(i=>{
+   const o=base+j*f+i*step;
+   return {...row('1m',o,low+i*.1),marketTf:'5m',marketCloseTimeMs:o+step-1,marketObservedAtMs:o+step};
+ }));
+ const closed=closedSurfStructure([],five,symbol,at);
+ a.equal(closed.length,5);
+ a.equal(closed[2].low,106);
+ a.equal(closed[2].marketTransport,'BINANCE_USDM_FINAL_5M_AGGREGATE');
+ const w={...initial,stop:103,qtyOpen:50,partialStage:2,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base+f}]};
+ a.equal(proposeTrail(w,closed,null,112,at).pivot,106);
+ for(const extra of [five.slice(0,-1),[...five.slice(0,-1),{...five.at(-1),marketObservedAtMs:at+1}],
+   [...five.slice(0,-1),{...five.at(-1),marketSource:'BINANCE_SPOT'}]]){
+   a.equal(proposeTrail(w,closedSurfStructure([],extra,symbol,at),null,112,at),null);
+ }
+ const native=row('15m',base+2*f,105);
+ a.equal(closedSurfStructure([native],five,symbol,at)[2],native);
+});
