@@ -83,7 +83,7 @@ test('worker only hands the original Paper LONG route to execution',()=>{
  assert.match(live,/sig.side !== 'LONG'/);
  assert.match(live,/validateLegacyPaper\(/);
  assert.match(live,/maxConsecutiveLosses: 0/);
- assert.match(live,/maxDailyDdPct: Number\(cfg.maxDailyDdPct\) \|\| 1\.5/);
+ assert.match(live,/maxDailyDdPct: 0/);
  assert.doesNotMatch(live,/auditCandidateFull\(|selectBidirectionalShortlistWithDiagnostics\(|pickAutoLoopCandidates\(|getAdaptiveProfilesCached\(|getLiveBrain16dCached\(/);
 });
 test('only native original-panel candidates can enter; no substitute on empty or SHORT-only funnels',()=>{

@@ -683,7 +683,7 @@ test('one strategy entry per symbol/side/TF candle: another executor or pending 
  assert.equal(Object.keys(mock.state.positions).length,1);
 });
 
-test('Paper Cloud training ignores a stale stop pause but still enforces daily drawdown', async () => {
+test('Paper Cloud training can continue past the usual drawdown cap without clearing ledger history', async () => {
   const now = Date.UTC(2026, 11, 21, 20);
   const ledger = create(firebaseMock(), () => now);
   const oldPause = now + 30000;
@@ -693,9 +693,9 @@ test('Paper Cloud training ignores a stale stop pause but still enforces daily d
       consecutiveLosses: 2, pauseUntilTs: oldPause }
   });
   const policy = { maxDailyDdPct: 1.5, maxConsecutiveLosses: 0, equityUsd: 1000 };
-  const reserve = (symbol) => ledger.reserveOpen({
+  const reserve = (symbol, override = {}) => ledger.reserveOpen({
     idempotencyKey: 'training-' + symbol, symbol, side: 'LONG', source: 'PAPER_CLOUD',
-    marginUsd: 50, notionalUsd: 200, policy
+    marginUsd: 50, notionalUsd: 200, policy: { ...policy, ...override }
   });
   const { ok, reservation } = await reserve('BTCUSDT');
   assert.equal(ok, true);
@@ -712,4 +712,12 @@ test('Paper Cloud training ignores a stale stop pause but still enforces daily d
   const blocked = await reserve('ETHUSDT');
   assert.equal(blocked.ok, false);
   assert.match(blocked.reason, /Disjuntor diário global/);
+  const training = await reserve('ETHUSDT', { maxDailyDdPct: 0 });
+  assert.equal(training.ok, true);
+  const committed = await ledger.commitOpen(training.reservation.reservationId, {
+    ...position(training.reservation), symbol: 'ETHUSDT', source: 'PAPER_CLOUD',
+    marginUsd: 50, notionalInitial: 200
+  });
+  assert.equal(committed.ok, true);
+  assert.equal((await ledger.read()).daily.netUsd, -16);
 });
