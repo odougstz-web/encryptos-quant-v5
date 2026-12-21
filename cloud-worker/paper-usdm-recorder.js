@@ -30,7 +30,9 @@ async function main(){
     onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
   let stop=false;
   for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stop=true;});
-  const deadline=Date.now()+95*60000;
+  // Stagger lane turnover as well as cron start times; bootstrapping both
+  // together must not make their first rotation simultaneous.
+  const deadline=Date.now()+(lane==='b'?105:88)*60000;
   let nextRead=0,nextStatus=0;
   try{
     while(!stop&&Date.now()<deadline){

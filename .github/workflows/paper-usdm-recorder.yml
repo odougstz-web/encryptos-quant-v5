@@ -5,6 +5,12 @@ on:
     - cron: '13 0-22/2 * * *'
     - cron: '13 1-23/2 * * *'
   workflow_dispatch:
+    inputs:
+      lane:
+        type: choice
+        required: true
+        default: a
+        options: [a, b]
   push:
     branches: [main]
     paths:
@@ -13,15 +19,20 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: paper-usdm-recorder-${{ github.event.schedule == '13 1-23/2 * * *' && 'b' || 'a' }}
-  cancel-in-progress: false
+  actions: write
 
 jobs:
   record:
+    name: Recorder ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(github.event_name == 'push' && '["a","b"]' || format('["{0}"]', inputs.lane || (github.event.schedule == '13 1-23/2 * * *' && 'b' || 'a'))) }}
+    concurrency:
+      group: paper-usdm-recorder-${{ matrix.lane }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,7 +40,24 @@ jobs:
           node-version: '22'
       - name: Record official final 5m candles
         env:
-          PAPER_RECORDER_LANE: ${{ github.event.schedule == '13 1-23/2 * * *' && 'b' || 'a' }}
+          PAPER_RECORDER_LANE: ${{ matrix.lane }}
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL }}
           FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
         run: node cloud-worker/paper-usdm-recorder.js
+      # Cron can be delayed or skipped. Renew each lane after a normal turn;
+      # its own concurrency group prevents overlapping writers on that lane.
+      - name: Queue the next turn of this lane
+        if: ${{ success() }}
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+          RECORDER_LANE: ${{ matrix.lane }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          case "$RECORDER_LANE" in a|b) ;; *) exit 1 ;; esac
+          curl --fail --silent --show-error --max-time 18 \
+            -H "Authorization: Bearer ${ACTIONS_TOKEN}" \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            -X POST "https://api.github.com/repos/${REPOSITORY}/actions/workflows/paper-usdm-recorder.yml/dispatches" \
+            -d "{\"ref\":\"main\",\"inputs\":{\"lane\":\"${RECORDER_LANE}\"}}"
