@@ -390,3 +390,41 @@ test('backup serves the selected native candidates first and reprioritizes the n
  await s.recoverBackup(['TRUSTUSDT']);
  assert.equal(calls.length,native.length-1,'do not bypass the original retry interval');
 });
+
+test('an unexpired 0x0 watch keeps its exact 1m feed across a new turn without joining the native roster',async()=>{
+ const {activeReentrySymbols,inspectWatch}=require('../cloud-worker/paper-reentry-watch');
+ const at=t+4*60000+500;
+ const watched='TRUSTUSDT';
+ const makeWatch=(symbol,closedMs)=>({watch:{version:1,symbol,side:'LONG',id:'PAPER_'+symbol,closedMs,floor:90,level:100}});
+ const state=Object.fromEntries(Array.from({length:70},(_,i)=>['EX'+i+'USDT',makeWatch('EX'+i+'USDT',at-1800000)]));
+ state[watched]=makeWatch(watched,t+60000);
+ state.LATEUSDT=makeWatch('LATEUSDT',at+1);
+ state.WRONGUSDT=makeWatch('OTHERUSDT',t);
+ const pins=activeReentrySymbols(state,at);
+ assert.deepEqual(pins,[watched]);
+ assert.equal(activeReentrySymbols(state,t+60000+1800000).includes(watched),false);
+ const msg=(o,closed,v)=>{
+   const T=o+59999,E=closed?T+2:o+10;
+   const [open,high,low,close]=v;
+   return {stream:'trustusdt@kline_1m',data:{e:'kline',s:watched,E,
+     k:{s:watched,i:'1m',t:o,T,x:closed,o:open,h:high,l:low,c:close,q:30,Q:15,n:10,v:20}}};
+ };
+ const stops=[[100,102,98,101],[101,105,100,104],[104,106,103,105]];
+ const tape=stops.map((v,i)=>{
+   const o=t+(i+1)*60000;
+   return decode(JSON.stringify(msg(o,true,v)),o+60000+20).packed;
+ });
+ let receive, subscribed;
+ const stream=createPaperUsdmStream({now:()=>at,read:async path=>path.endsWith('/'+watched)?{'1m':tape}:null,
+   makeSocket:url=>{subscribed=url;return {readyState:1,addEventListener(k,fn){if(k==='message')receive=fn;},send(){},close(){}};}});
+ const withoutPins=createPaperUsdmStream({now:()=>at,
+   makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ withoutPins.updateSymbols([sym]);
+ assert.equal(inspectWatch(state[watched].watch,watched,withoutPins.window(watched,'1m',65,at),at).status,'WAIT_USDM_1M');
+ stream.updateSymbols([sym],pins);await immediate();
+ assert.match(subscribed,/trustusdt@kline_1m/);
+ assert.equal(stream.status().nativeSymbols,1);
+ const live=msg(t+4*60000,false,[105,106,104,105]);
+ receive({data:JSON.stringify(live)});
+ assert.equal(inspectWatch(state[watched].watch,watched,stream.window(watched,'1m',65,at),at).status,'READY');
+});
