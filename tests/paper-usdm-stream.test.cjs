@@ -253,3 +253,34 @@ test('backup recorder tracks only the fresh native roster, ordered and bounded',
  assert.deepEqual(roster({ts:t,coins:{BXYUSDT:{__panelRank:20},CRYPTOUSDT:{__panelRank:36},AXYUSDT:{__panelRank:1},BTCUSD:{__panelRank:2}}},t),
  ['AXYUSDT','BXYUSDT']);
 });
+
+test('a moving roster during the WS handshake neither disconnects the tape nor subscribes removed pins',async()=>{
+ let at=t+500, connections=0, closed=0;const sent=[], hooks={};
+ const ws={readyState:0,send(msg){sent.push(JSON.parse(msg));},close(){closed++;},
+   addEventListener(n,f){hooks[n]=f;}};
+ const s=createPaperUsdmStream({now:()=>at,makeSocket:url=>{
+   connections++;
+   assert.match(url,/mmtusdt@kline_5m/);
+   assert.match(url,/riverusdt@kline_5m/);
+   return ws;
+ }});
+ s.updateSymbols([sym],['RIVERUSDT']);
+ s.updateSymbols([sym],['KATUSDT']);
+ s.updateSymbols([sym],['TRUSTUSDT']);
+ assert.equal(connections,1);
+ assert.equal(closed,0);
+ assert.deepEqual(sent,[]);
+ ws.readyState=1;hooks.open();
+ assert.equal(s.status().state,'OPEN');
+ assert.deepEqual(sent.map(x=>[x.method,x.params.filter(p=>p.endsWith('_5m'))]),[
+   ['UNSUBSCRIBE',['riverusdt@kline_5m']],['SUBSCRIBE',['trustusdt@kline_5m']]
+ ]);
+ const mark=packet(t,false,{s:'TRUSTUSDT'});
+ hooks.message({data:JSON.stringify(mark)});
+ assert.equal(s.window('TRUSTUSDT',tf,45).length,1);
+ hooks.message({data:JSON.stringify(packet(t,false,{s:'RIVERUSDT'}))});
+ assert.deepEqual(s.window('RIVERUSDT',tf,45),[]);
+ s.updateSymbols([sym],['TRUSTUSDT']);
+ assert.equal(sent.length,2);
+ s.close();
+});
