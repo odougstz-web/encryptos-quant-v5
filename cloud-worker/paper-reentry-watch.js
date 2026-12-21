@@ -53,11 +53,11 @@ function inspectWatch(watch,symbol,rows,now){
     if(reclaim && b.low<reclaim.low){reclaim=null;confirmation=null;continue;}
     if(reclaim && !confirmation && b.close>reclaim.high && b.close>b.open)confirmation=b;
   }
-  const retest=confirmation ? {confirmedMs:confirmation.marketCloseTimeMs+1,high:reclaim.high,low:reclaim.low} : null;
-  const trigger = freshBox && (!retest || freshBox.confirmedMs>retest.confirmedMs) ? freshBox : retest;
+  const retest=confirmation ? {confirmedMs:confirmation.marketCloseTimeMs+1,high:reclaim.high,low:reclaim.low,route:'RETESTE_RECUPERADO'} : null;
+  const trigger = freshBox && (!retest || freshBox.confirmedMs>retest.confirmedMs) ? {...freshBox,route:'NOVA_BASE_DEFENDIDA'} : retest;
   if(!trigger || now-trigger.confirmedMs>FRESH_MS)return state(reclaim?'WAIT_FRESH_BREAK':'WAIT_RECLAIM');
-  if(!liveOK || live.close<trigger.high || live.low<=watch.floor)return state('WAIT_LIVE_HOLD');
-  return state('READY',{confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.high,defendedLow:trigger.low,price:live.close});
+  if(bars.get(liveTime-MIN)?.close<trigger.high || !liveOK || live.close<trigger.high || live.low<=watch.floor)return state('WAIT_LIVE_HOLD');
+  return state('READY',{confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.high,defendedLow:trigger.low,price:live.close,route:trigger.route});
 }
 function gateAfterBe(base,observation){
   if(!observation)return base;

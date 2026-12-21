@@ -49,6 +49,19 @@ function breakout(one,five){
   return {state:touched?'TOUCHED':'NO_CROSS',ceiling:high(current),floor:low(current),count:0};
 }
 
+// Tactical 1m evidence is independent of the phase score. A retracement
+// below the test bar is worth logging, not a blanket veto on all E3s.
+function microAcceptance(one,decisionPx,heldLevel=null){
+  if(one.length<6||!(decisionPx>0))return {state:'WARMUP'};
+  const last=one.at(-1), prev=one.at(-2);
+  const tests=one.slice(-6,-1);
+  const test=tests.reduce((top,b)=>b.high>=top.high?b:top);
+  const state=heldLevel>0 && last.close>heldLevel && decisionPx>=heldLevel?'ACIMA_NIVEL_RECUPERADO':
+    last.close>test.high && decisionPx>=test.high?'ACIMA_TETO_1M':
+    Math.max(last.close,decisionPx)<test.low&&last.close<prev.close?'DEVOLVEU_TESTE_1M':'SEM_CONFIRMACAO_1M';
+  return {state,high:test.high,low:test.low,testAt:test.marketCloseTimeMs+1,heldLevel,close:last.close,
+    closeAt:last.marketCloseTimeMs+1,decisionPx};
+}
 function capture({symbol,now,stream,decision}){
   const get=tf=>confirmed(stream?.closedWindow?.(symbol,tf,240,now) ?? stream?.window?.(symbol,tf,241,now) ?? [],symbol,tf,now);
   const one=get('1m'), five=get('5m'), quarter=get('15m');
@@ -64,7 +77,7 @@ function capture({symbol,now,stream,decision}){
     last.observedBuyQuote>=0 && last.observedBuyQuote<=last.volume ? last.observedBuyQuote/last.volume:null;
   return {version:1,asOfMs:now,symbol,phase,route,box,sweep,close:last?.close??null,buyShare,
     source:'BINANCE_USDM_CLOSED',phaseClose5mMs:evidence.close5mSec===null?null:1000*evidence.close5mSec,close5mMs:last5?last5.marketCloseTimeMs+1:null,
-    phaseMissingTf:evidence.missingTf,close1mMs:last?last.marketCloseTimeMs+1:null,
+    microAcceptance:microAcceptance(one,decision.price,route==='RECLAIM'?sweep.hi:box.state==='ABOVE'?box.ceiling:null),phaseMissingTf:evidence.missingTf,close1mMs:last?last.marketCloseTimeMs+1:null,
     level:route==='RECLAIM'?sweep.hi:['DIRECT','BREAK_ONLY','UNCONFIRMED'].includes(route)?box.ceiling??null:null,
     ltb:typeof decision.ltbBroken==='boolean'?decision.ltbBroken:null,
     stopPct:decision.plan?.stopDistPct??null,bePct:decision.beTriggerSpotPct??null,
@@ -83,4 +96,4 @@ function observeDecision(result,stream){
   }
   return observed;
 }
-module.exports={capture,breakout,confirmed,observeDecision};
+module.exports={capture,breakout,confirmed,observeDecision,microAcceptance};

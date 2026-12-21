@@ -38,3 +38,15 @@ test('a sweep below the original floor invalidates; no stale, Spot, missing or s
  a.equal(inspectWatch(watch,symbol,[b[0],{...b[1],marketSource:'BINANCE_SPOT'},b[2],b[3]],sTime(3)).status,'WAIT_USDM_1M');
  a.equal(inspectWatch(watch,symbol,b,sTime(34)),null);
 });
+test('a confirmed return under the prior breakout does not re-enter on a live tick alone',()=>{
+ const retest=row(1,[100,100.5,99.8,100.3]);
+ const breakout=row(2,[100.3,101,100.22,100.8]);
+ const returned=row(3,[100.8,100.82,100.3,100.4]);
+ const mark=row(4,[100.65,100.65,100.65,100.65],false);
+ a.equal(inspectWatch(watch,symbol,[retest,breakout,returned,mark],sTime(4)).status,'WAIT_LIVE_HOLD');
+ const recovered=row(4,[100.4,100.72,100.35,100.7]);
+ const held=row(5,[100.7,100.7,100.7,100.7],false);
+ const ready=inspectWatch(watch,symbol,[retest,breakout,returned,recovered,held],sTime(5));
+ a.equal(ready.status,'READY');
+ a.equal(ready.route,'RETESTE_RECUPERADO');
+});

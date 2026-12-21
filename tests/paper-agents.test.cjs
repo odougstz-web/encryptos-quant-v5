@@ -173,3 +173,13 @@ test('closed cohort prefers receipt-bound observations and separates warmup from
   const g=createLearning().refresh(b,time('12:00:00')).cohorts.E3_5m;
   assert.deepEqual(Object.fromEntries(Object.entries(g.routes).map(([k,v])=>[k,v.n])),{RECLAIM:1,WARMUP:1,UNKNOWN:1});
 });
+
+test('E3 tactical context distinguishes holding a micro ceiling from giving back the test',()=>{
+ const {microAcceptance}=require('../cloud-worker/paper-agent-context');
+ const row=(i,low,high,close)=>({marketCloseTimeMs:1800000000000+i*60000-1,low,high,close});
+ const a=[row(0,99,100,99.5),row(1,99,101,99.7),row(2,100,102,101),row(3,101,104,103),row(4,101,102,101.2)];
+ assert.equal(microAcceptance([...a,row(5,101,106,105)],105.2).state,'ACIMA_TETO_1M');
+ assert.equal(microAcceptance([...a,row(5,99,101,100)],100.2).state,'DEVOLVEU_TESTE_1M');
+ assert.equal(microAcceptance([...a,row(5,99,101,100)],101.2).state,'SEM_CONFIRMACAO_1M');
+ assert.equal(microAcceptance(a,100).state,'WARMUP');
+});

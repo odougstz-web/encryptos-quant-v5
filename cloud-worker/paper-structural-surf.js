@@ -1,6 +1,9 @@
 'use strict';
-const FRAME={'1m':60000,'15m':900000};
+const FRAME={'1m':60000,'5m':300000,'15m':900000};
 const WS='BINANCE_USDM_PUBLIC_WS', REST='BINANCE_USDM_PUBLIC_REST';
+const AGG_5='BINANCE_USDM_FINAL_1M_AGGREGATE', REC='BINANCE_USDM_RECORDER_WS', AGG_15='BINANCE_USDM_FINAL_5M_AGGREGATE';
+const valid5=new Set([WS,REST,REC,AGG_5]);
+const valid15=new Set([WS,REST,AGG_15]);
 const pos=x=>Number.isFinite(x)&&x>0;
 function exactRow(row,symbol,tf,now){
   const len=FRAME[tf],o=row?.marketOpenTimeMs,c=row?.marketCloseTimeMs,ts=row?.marketObservedAtMs;
@@ -25,6 +28,24 @@ function exactExitTape(rows,symbol,now){
   const live=current&&current.marketTransport!==REST&&current.marketObservedAtMs<=current.marketCloseTimeMs&&
     now-current.marketObservedAtMs<=14000 ? current:null;
   return {closed:closed.reverse(),live};
+}
+// Prefer a native 15m close. Fill holes with exactly three received,
+// aligned 5m closes of the same contract, never with an in-progress candle.
+function closedSurfStructure(native15,five,symbol,now){
+  const final=(b,tf,allowed)=>exactRow(b,symbol,tf,now)&&allowed.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs;
+  const map=new Map((native15||[]).filter(x=>final(x,'15m',valid15)).map(b=>[b.marketOpenTimeMs,b]));
+  const inputs=new Map((five||[]).filter(x=>final(x,'5m',valid5)).map(b=>[b.marketOpenTimeMs,b]));
+  const frame=FRAME['15m'], step=FRAME['5m'];
+  const end=Math.floor(now/frame)*frame;
+  for(let t=end-frame;t>=end-24*frame;t-=frame){
+    if(map.has(t))continue;
+    const parts=[inputs.get(t),inputs.get(t+step),inputs.get(t+2*step)];
+    if(parts.some(x=>!x))continue;
+    map.set(t,{time:t/1000,marketSource:'BINANCE_USDM',marketSymbol:symbol,marketTf:'15m',marketTransport:AGG_15,
+      marketOpenTimeMs:t,marketCloseTimeMs:t+frame-1,marketObservedAtMs:Math.max(...parts.map(b=>b.marketObservedAtMs)),
+      open:parts[0].open,high:Math.max(...parts.map(b=>b.high)),low:Math.min(...parts.map(b=>b.low)),close:parts[2].close});
+  }
+  return [...map.values()].sort((a,b)=>a.marketOpenTimeMs-b.marketOpenTimeMs);
 }
 function partialsVerified(w,now){
   const a=w?.partials;
@@ -51,7 +72,7 @@ function proposeTrail(w,rows,book,px,now){
   if(!liq2At||!pos(px))return null;
   const frame=FRAME['15m'], expected=Math.floor(now/frame)*frame-frame;
   const map=new Map((Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,w.symbol,'15m',now)&&
-    (b.marketTransport===WS||b.marketTransport===REST)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+    valid15.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
     .map(b=>[b.marketOpenTimeMs,b]));
   const t=[];
   for(let at=expected;t.length<24&&map.has(at);at-=frame)t.push(map.get(at));
@@ -104,7 +125,7 @@ function advanceLiquiditySurf(w,rows,book,live,now){
   }
   const frame=FRAME['15m'], expected=Math.floor(now/frame)*frame-frame;
   const map=new Map((Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,w.symbol,'15m',now)&&
-    (b.marketTransport===WS||b.marketTransport===REST)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+    valid15.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
     .map(b=>[b.marketOpenTimeMs,b]));
   const depth=observedWall(book,w.symbol,'ASK',now,0,price,visited?.price);
   const bookTarget=depth?{price:depth.price,source:'BOOK_USDM',seenAt:book.ts,feed:book.bookFeed||'USD_M_COLLECTOR'}:null;
@@ -128,4 +149,4 @@ function advanceLiquiditySurf(w,rows,book,live,now){
     ? {level:visited.price,broken:prior.low,confirmedAt:next.marketCloseTimeMs+1} : null;
   return {target,bookTarget,poolTarget,lowerTarget:lowerPool||lowerBook,lowerPool,lowerBook,visited,rejection};
 }
-module.exports={exactExitTape,proposeTrail,advanceLiquiditySurf};
+module.exports={exactExitTape,closedSurfStructure,proposeTrail,advanceLiquiditySurf};
