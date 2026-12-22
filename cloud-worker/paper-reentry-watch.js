@@ -8,6 +8,15 @@ const positive=x=>Number.isFinite(x)&&x>0;
 const validSymbol=x=>typeof x==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(x);
 
 function openWatch(position, record, exit, reason) {
+  // A true initial stop invalidates the old setup. Arm a distinct, bounded
+  // recovery watch; no prior BE, positive P&L, or fixed cooldown shortcut.
+  if(reason==='STOP LOSS'&&position?.paperStructuralSurfVersion===2&&
+    position.source==='PAPER_CLOUD'&&position.side==='LONG'&&position.legacyPaperReceipt&&
+    position.surfPresetVersion===2&&validSymbol(position.symbol)&&Number.isSafeInteger(record?.closedAt)&&record.id&&
+    [position.entry,position.initialStop,exit].every(positive)&&position.initialStop<position.entry&&exit<=position.initialStop){
+    return {version:2,kind:'HARD_STOP',id:String(record.id),symbol:position.symbol,side:'LONG',
+      closedMs:record.closedAt,floor:position.initialStop,level:position.entry};
+  }
   // Called only after canonical Paper close. Do not infer from aggregate ROE,
   // which can be positive after a partial even when the residual exits at 0x0.
   if(reason!=='STOP 0x0 / ESCADA'||position?.source!=='PAPER_CLOUD'||
@@ -71,6 +80,7 @@ function inspectWatch(watch,symbol,rows,now){
   const bars=new Map((Array.isArray(rows)?rows:[]).map(b=>[b.marketOpenTimeMs,b]));
   const live=bars.get(liveTime);
   const liveOK=tickRow(live,symbol,liveTime,now,false);
+  if(watch.kind==='HARD_STOP')return inspectHardStop(watch,symbol,bars,now,liveTime,live,liveOK,state);
   let lostAt=null;
   for(let t=start;t<liveTime;t+=MIN){
     const b=bars.get(t);
@@ -104,6 +114,46 @@ function inspectWatch(watch,symbol,rows,now){
   if(!trigger || now-trigger.confirmedMs>FRESH_MS)return state(reclaim?'WAIT_FRESH_BREAK':'WAIT_RECLAIM');
   if(bars.get(liveTime-MIN)?.close<trigger.high || !liveOK || live.close<trigger.high || live.low<=watch.floor)return state('WAIT_LIVE_HOLD');
   return state('READY',{confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.high,defendedLow:trigger.low,price:live.close,route:trigger.route});
+}
+
+// A stopped setup may recover at the old stop (not the old entry) or form
+// a genuinely new defended base. Only closed post-stop evidence qualifies.
+function inspectHardStop(watch,symbol,bars,now,liveTime,live,liveOK,state){
+  const start=Math.floor(watch.closedMs/MIN)*MIN;
+  const closed=[];
+  for(let t=start;t<liveTime;t+=MIN){
+    const b=bars.get(t);
+    if(!tickRow(b,symbol,t,now,true))return state('WAIT_USDM_1M',{kind:'HARD_STOP'});
+    closed.push(b);
+  }
+  let low=Infinity, swept=false, trigger=null;
+  for(let i=0;i<closed.length;i++){
+    const b=closed[i], end=b.marketCloseTimeMs+1;
+    if(b.low<low){low=b.low;trigger=null;}
+    if(b.low<=watch.floor)swept=true;
+    if(trigger&&(b.low<trigger.low||b.close<trigger.level))trigger=null;
+    if(end<=watch.closedMs)continue;
+    const flow=b.volume>0&&Number.isFinite(b.observedBuyQuote)&&b.observedBuyQuote>b.volume/2&&b.observedBuyQuote<=b.volume;
+    if(swept&&b.close>watch.floor&&b.close>b.open&&flow&&(!trigger||trigger.route!=='STOP_SWEEP_RECLAIM')){
+      trigger={low,level:watch.floor,confirmedMs:end,route:'STOP_SWEEP_RECLAIM'};
+    }
+    const prev=closed[i-2],test=closed[i-1];
+    if(prev&&test&&test.marketCloseTimeMs+1>watch.closedMs&&test.low<prev.low&&
+      test.low>low&&b.low>test.low&&b.close>test.high&&b.close>b.open&&flow){
+      trigger={low:test.low,level:test.high,confirmedMs:end,route:'STOP_NEW_DEFENDED_BASE'};
+    }
+  }
+  const context={kind:'HARD_STOP',watchVersion:2,symbol,newWave:true};
+  if(!trigger||now-trigger.confirmedMs>FRESH_MS)return state('WAIT_FRESH_BREAK',context);
+  if(!liveOK||live.close<trigger.level||live.low<=trigger.low||closed.at(-1)?.close<trigger.level)
+    return state('WAIT_LIVE_HOLD',context);
+  const recent=[];for(let t=trigger.confirmedMs-MIN;recent.length<16;t-=MIN){const b=bars.get(t);if(!tickRow(b,symbol,t,now,true))break;recent.unshift(b);}
+  if(recent.length<5)return state('WAIT_USDM_1M',context);
+  const typical=require('./paper-micro-timing').typicalRange(recent);
+  const stop=trigger.low-typical*.2;
+  if(!positive(stop)||stop>=trigger.low||stop>=live.close)return state('WAIT_STRUCTURAL_STOP',context);
+  return state('READY',{...context,confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.level,defendedLow:trigger.low,
+    structuralStop:stop,price:live.close,route:trigger.route});
 }
 
 // A new wave requires a freshly defended micro floor. The 18-candle chart
@@ -167,8 +217,8 @@ function inspectDefinitive(watch,symbol,bars,now,start,liveTime,live,liveOK,stat
 function gateAfterBe(base,observation){
   if(!observation)return base;
   return observation.status==='READY'
-    ? {allowed:true,mode:'PAPER_BE_RECLAIM_1M',reason:'retomada_1m_confirmada',remainingSec:0}
-    : {allowed:false,mode:'PAPER_BE_WATCH_1M',remainingSec:base.remainingSec,
+    ? {allowed:true,mode:observation.kind==='HARD_STOP'?'PAPER_STOP_NEW_STRUCTURE_1M':'PAPER_BE_RECLAIM_1M',reason:'retomada_1m_confirmada',remainingSec:0}
+    : {allowed:false,mode:observation.kind==='HARD_STOP'?'PAPER_STOP_WATCH_1M':'PAPER_BE_WATCH_1M',remainingSec:base.remainingSec,
         reason:({STRUCTURE_LOST:'retomada_1m_perdeu_fundo_original',WAIT_USDM_1M:'retomada_1m_aguarda_dados_usdm',
           WAIT_RECLAIM:'retomada_1m_aguarda_recuperar_nivel',WAIT_FRESH_BREAK:'retomada_1m_aguarda_rompimento_novo',
           WAIT_LIVE_HOLD:'retomada_1m_aguarda_sustentar_nivel',WAIT_WYCKOFF_RECLAIM:'retomada_1m_utad_sem_recuperacao',WAIT_STRUCTURAL_STOP:'retomada_1m_stop_estrutural_invalido'})[observation.status]||'retomada_1m_aguardando'};
