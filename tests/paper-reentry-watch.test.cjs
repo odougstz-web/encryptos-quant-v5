@@ -50,3 +50,16 @@ test('a confirmed return under the prior breakout does not re-enter on a live ti
  a.equal(ready.status,'READY');
  a.equal(ready.route,'RETESTE_RECUPERADO');
 });
+
+test('recovered official final minutes preserve the watch, but only a fresh WS mark can authorize readiness',()=>{
+ const b=[row(1,[100,100.5,99.8,100.3]),row(2,[100.3,101,100.22,100.8]),row(3,[100.8,100.8,100.8,100.8],false)];
+ b[0].marketTransport='BINANCE_USDM_PUBLIC_REST';
+ b[1].marketTransport='BINANCE_USDM_RECORDER_WS';
+ b[0].marketObservedAtMs=sTime(3)-5;
+ b[1].marketObservedAtMs=sTime(3)-4;
+ a.equal(inspectWatch(watch,symbol,b,sTime(3)).status,'READY');
+ a.equal(inspectWatch(watch,symbol,b.slice(0,2),sTime(3)).status,'WAIT_LIVE_HOLD');
+ a.equal(inspectWatch(watch,symbol,[...b.slice(0,2),{...b[2],marketTransport:'BINANCE_USDM_PUBLIC_REST'}],sTime(3)).status,'WAIT_LIVE_HOLD');
+ a.equal(inspectWatch(watch,symbol,[{...b[0],marketObservedAtMs:sTime(3)+1},b[1],b[2]],sTime(3)).status,'WAIT_USDM_1M');
+ a.equal(inspectWatch(watch,symbol,[{...b[0],low:94},b[1],b[2]],sTime(3)).status,'STRUCTURE_LOST');
+});

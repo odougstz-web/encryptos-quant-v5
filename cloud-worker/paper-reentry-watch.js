@@ -1,6 +1,7 @@
 'use strict';
 const MIN=60000, WATCH_MS=30*MIN, FRESH_MS=3*MIN;
 const WS='BINANCE_USDM_PUBLIC_WS';
+const FINAL_TRANSPORTS=new Set([WS,'BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECORDER_WS']);
 const positive=x=>Number.isFinite(x)&&x>0;
 const validSymbol=x=>typeof x==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(x);
 
@@ -18,7 +19,7 @@ function openWatch(position, record, exit, reason) {
     closedMs:record.closedAt,floor:position.initialStop,level:Math.max(position.entry,position.stop,exit)};
 }
 function tickRow(b,sym,t,now,closed){
-  return b?.marketSource==='BINANCE_USDM'&&b.marketTransport===WS&&b.marketSymbol===sym&&b.marketTf==='1m'&&
+  return b?.marketSource==='BINANCE_USDM'&&(closed?FINAL_TRANSPORTS.has(b.marketTransport):b.marketTransport===WS)&&b.marketSymbol===sym&&b.marketTf==='1m'&&
     b.marketOpenTimeMs===t&&b.marketCloseTimeMs===t+MIN-1&&Number.isSafeInteger(b.marketObservedAtMs)&&
     b.marketObservedAtMs<=now&&(closed?b.marketObservedAtMs>b.marketCloseTimeMs:now-b.marketObservedAtMs<=14000&&b.marketObservedAtMs>=t)&&
     [b.open,b.high,b.low,b.close].every(positive)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close);
