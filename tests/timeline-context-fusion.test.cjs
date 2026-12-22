@@ -43,3 +43,12 @@ test('open timeline covers canonical open or closing positions outside original 
  a.deepEqual(x.map(v=>v.symbol),['AUSDT','BUSDT']);
  a.equal(x[0].frames['1m'].rangeLevel,0);a.equal(x[1].phase,'UNAVAILABLE');
 });
+test('all native panel symbols get context without modifying original Top5 or expanding universe',()=>{
+ const {projectTimelinePanel}=require('../cloud-worker/timeline-context-fusion');
+ const coins={AUSDT:{__timelineContext:snap({'1m':frame()})},BUSDT:{__timelineContext:snap({'5m':frame()})},BAD:{}};
+ const p=projectTimelinePanel(coins,{context:()=>null},T);
+ a.deepEqual(p.map(r=>r.symbol),['AUSDT','BUSDT']);
+ a.equal(p[0].phase,'REVERSAL_CONTEXT_UP');a.equal(p[1].frames['5m'].liveStatus,'OBSERVED');
+ a.equal(p[1].phase,'UNAVAILABLE');
+ a.deepEqual(projectTimelineTop5([{symbol:'BUSDT'}],coins,{context:()=>null},T).map(r=>r.symbol),['BUSDT']);
+});

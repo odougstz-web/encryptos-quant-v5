@@ -178,7 +178,17 @@
         '<button class="dp-button dp-close" type="button" data-dp-close="' + esc(row.symbol) + '">× Fechar</button>' : '') +
       '</div>' + surfInfo + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + (live ? '<div class="dp-live-line" data-live-position="'+esc(row.id)+'"><span data-live-state>Conectando preço ao vivo…</span><span data-live-price></span><strong class="dp-roe" data-live-roe></strong></div>' : '') + progress + timelineHtml(row,expanded) + '</article>';
   }
-  const api = { groupEvents, openIds, model, rowHtml };
+  function workerTimelineContext(radar,symbol,now=Date.now()){
+    const ts=finite(radar?.ts);
+    if(ts===null||now-ts<0||now-ts>120000)return null;
+    for(const group of [radar.timelinePanelContext,radar.timelineTop5Context,radar.timelineOpenContext]){
+      const matches=collection(group).filter(r=>r.symbol===symbol&&r.mode==='CONTEXT_ONLY'&&
+        finite(r.asOf)!==null&&now-r.asOf>=0&&now-r.asOf<=120000);
+      if(matches.length===1)return matches[0];
+    }
+    return null;
+  }
+  const api = { groupEvents, openIds, model, rowHtml, timelineView, timelineHtml, workerTimelineContext };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.EncryptosDeskPositions = api;
 })(typeof globalThis === 'object' ? globalThis : this);

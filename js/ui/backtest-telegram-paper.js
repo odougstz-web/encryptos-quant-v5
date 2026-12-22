@@ -2627,6 +2627,7 @@
     paperStatus, togglePauseCloudBot,
     workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
     workerAgentContext: symbol => root.EncryptosAgentLab?.context(STATE.cloudRadar,symbol),
+    workerTimelineContext: symbol => root.EncryptosDeskPositions?.workerTimelineContext?.(STATE.cloudRadar,symbol) || null,
     workerSweepContext: symbol => {
       const t=STATE.cloudRadar?.sweepContext;
       const age=Date.now()-Number(t?.asOf);
