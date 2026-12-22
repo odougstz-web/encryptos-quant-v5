@@ -29,7 +29,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.35';
+const VERSION = '5.6.36';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -2131,7 +2131,7 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
     const result=await evaluateOriginal({candidate:extras.legacyPanelRow,sym,tf,rows:paper.rows,
       source:paper.audit.source,failure:paperKlineCoverage(paper.rows,sym,tf,Date.now()),nativeInputs:coinObj.__paperInputs,
       c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,
-      reentry,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
+      reentry,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,timelineContext:coinObj.__timelineContext,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
     if(result.radarEntry){
       if(reentry)result.radarEntry.beReentryWatch=reentry;
       if(result.radarEntry.structureAudit){
@@ -5062,6 +5062,7 @@ async function runCloudAlertCycle() {
         referenceTouched:w.targetTouched,dataStatus:w.paperSurfData||null,trail:w.structuralSurf||null,liquidity:w.paperLiquiditySurf||null,macro:w.paperMacroSurf||null,netProtection:w.paperNetProtection||null})),
     paperReentryWatch: Object.fromEntries(activeReentrySymbols(tgState.secondChanceBySym,Date.now())
       .slice(0,64).flatMap(sym=>{const obs=readBeWatch(tgState.secondChanceBySym[sym],sym);return obs?[[sym,obs]]:[];})),
+    timelineEntryPolicy:{mode:'OPTIONAL_ARMING_RECHECK',scope:'PAPER_E1_E3',source:'NATIVE_1M_EMA_AND_USDM_CLOSED',rankingUnchanged:true},
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),

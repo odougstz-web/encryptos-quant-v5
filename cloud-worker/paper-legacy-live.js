@@ -1,6 +1,7 @@
 'use strict';
 const {evaluateLegacyLongEntry,REFERENCE_COMMIT}=require('../js/strategy/legacy-paper-long-v14.cjs');
 const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
+const {validateTimelineIgnition}=require('./paper-timeline-ignition');
 const KIND='PAPER_LEGACY_V14_INTRABAR';
 const TYPES={E1_BOX_IGNITION:'E1',E2_RELOAD_INCUBATOR:'E2',E3_SWEEP_LTB:'E3'};
 const BUCKET={E1:'E1_WAVE_START',E2:'E2_PULLBACK',E3:'E3_NEW_OPPORTUNITY'};
@@ -118,7 +119,10 @@ function validateLegacyPaper(receipt,{symbol,side,tf,setup,entry,stop,nowMs}={})
       fast.ceilingObservedMs>maxFreeze||fast.ceilingObservedMs>=fast.crossMs)
       return reject('PAPER_E3_TETO_1M_SEM_PROVA_CAUSAL');
   }
-  const validBeforeMs=Math.min(receipt.scheduledCloseMs,receipt.observedMs+maxAge(tf)+1,receipt.contextMs+120001,fast?.expiresMs??Infinity);
+  const ignition=receipt.timelineEntryAssist;
+  if(ignition&&(fast||!validateTimelineIgnition(ignition,{symbol,tf,setup,entry,decidedMs:receipt.decidedMs,quoteAt:receipt.observedMs})))
+    return reject('PAPER_TIMELINE_IGNITION_DIVERGENTE');
+  const validBeforeMs=Math.min(receipt.scheduledCloseMs,receipt.observedMs+maxAge(tf)+1,receipt.contextMs+120001,fast?.expiresMs??Infinity,ignition?.expiresMs??Infinity);
   if (nowMs<receipt.decidedMs || nowMs>=validBeforeMs) return reject('LEGADO_V14_INTRABAR_EXPIRADO');
   if (!Number.isFinite(entry)||entry<=0||entry!==receipt.price||!Number.isFinite(stop)||stop<=0||stop>=entry)
     return reject('LEGADO_V14_PLANO_DE_RISCO_INVALIDO');
