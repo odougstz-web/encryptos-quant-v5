@@ -1,6 +1,10 @@
 name: Encryptos Cloud Collector
 
 on:
+  # Rotate only on an explicit PAPER release marker merged into main.
+  push:
+    branches: [main]
+    paths: ['cloud-worker/PAPER_RELEASE']
   workflow_dispatch:
     inputs:
       json_format:
@@ -23,7 +27,7 @@ permissions:
 
 concurrency:
   group: encryptos-cloud-collector-singleton
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   collect-and-notify:
