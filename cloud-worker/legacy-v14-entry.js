@@ -40,8 +40,11 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   if(fastStream&&tf==='5m'&&['E2_PULLBACK','E3_NEW_OPPORTUNITY'].includes(candidate.bucket)){
     const check=checkFastLtb({symbol:sym,tf,stream:fastStream,now:at,livePrice:live.close});
     const {event,...diagnostic}=check;
-    fastLtbCheck=diagnostic;
-    if(event&&result.readyToEnter&&result.chosenEngine?.id==='E3_SWEEP_LTB')fastLtb=event;
+    fastLtbCheck={...diagnostic,...(event?{evidence:event,promotedFromArming:false}:{} )};
+    // A coincident 1m confirmation is evidence only when the original
+    // engine already approved. Do not put its shorter expiry on a valid
+    // legacy receipt, or claim its entry was advanced by the new route.
+    if(event&&result.readyToEnter)fastLtbCheck.originalAlreadyQualified=true;
     // Only the E3 timing condition can be satisfied by the new close.
     // Keep the original triad, candle shield, liquidity, plan and ledger.
     if(event&&!result.readyToEnter&&candidate.bucketState==='ARMING'){
