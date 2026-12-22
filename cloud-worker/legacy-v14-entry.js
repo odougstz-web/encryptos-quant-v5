@@ -24,7 +24,7 @@ function validateTape(rows,sym,tf,at){
       b.marketObservedAtMs<=at&&(i===rows.length-1||b.marketObservedAtMs>b.marketCloseTimeMs)&&
       [b.open,b.high,b.low,b.close].every(x=>Number.isFinite(x)&&x>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close));
 }
-async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInputs,c1h,c4h,btcRows,liquidity,cfg,cooldown,fastStream=null,timelineContext=null,atrPct=null,reentry=null,clock=()=>Date.now()}){
+async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInputs,c1h,c4h,btcRows,liquidity,cfg,cooldown,fastStream=null,timelineContext=null,atrPct=null,reentry=null,microTiming=null,microStream=null,clock=()=>Date.now()}){
   const unavailable=reason=>({signal:null,veto:reason,coverageStatus:'DATA_UNAVAILABLE',auditTf:tf,radarEntry:null});
   const at=clock(), live=rows?.at(-1), ts=nativeInputs?.asOfMs;
   if(failure||!SOURCES.has(source)||!validateTape(rows,sym,tf,at)) return unavailable(failure||'LEGADO_V14_HISTORICO_USD_M_INDISPONIVEL');
@@ -69,6 +69,18 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
       }else timelineEntryCheck.legacyRejected=accelerated.reason||'LEGADO_NAO_CONFIRMADO_MESMO_MOLDE';
     }
   }
+  const microCheck=!reentry&&microTiming?microTiming.inspect({symbol:sym,now:at,price:live.close,stream:microStream}):null;
+  const microRecovery=microCheck?.state==='RECOVERED'?microCheck:null;
+  // Recovery is a timing event, never an independent strategy. Recheck the
+  // original selected bucket with the same inputs, and only accept that setup.
+  const recoveryProof=reentry?.kind==='HARD_STOP'&&reentry.status==='READY'?reentry:microRecovery;
+  if(recoveryProof&&!result.readyToEnter&&candidate.bucketState==='ARMING'){
+    const expected={E1_WAVE_START:'E1',E2_PULLBACK:'E2',E3_NEW_OPPORTUNITY:'E3'}[candidate.bucket];
+    if(expected){
+      const retrigger=await runtime.audit({...candidate,bucketState:'TRIGGERED'},tf,tape,liquidity,true);
+      if(retrigger.readyToEnter&&TYPES[retrigger.chosenEngine?.id]===expected)result=retrigger;
+    }
+  }
   const feature=result.mlFeature;
   delete result.mlFeature;
   const p=result.plan, setup=TYPES[result.chosenEngine?.id], score=result.scores?.[setup]??result.ensembleScore??0;
@@ -77,14 +89,14 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     kind:KIND,version:1,referenceCommit:REFERENCE_COMMIT,symbol:sym,side:'LONG',tf,setup,source,
     openMs:live.marketOpenTimeMs,scheduledCloseMs:live.marketCloseTimeMs,observedMs:live.marketObservedAtMs,
     decidedMs:at,contextMs:ts,price:live.close,closed:false,
-    ...(fastLtb?{fastLtb}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),
+    ...(fastLtb?{fastLtb}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(microRecovery?{microRecovery}:{}),
     eventId:[KIND,sym,tf,setup,live.marketOpenTimeMs,live.marketObservedAtMs,live.close].join(':')
   }:null;
   const entry=p?.entry;
   // Explicit Desk structural/adaptive mode opts into the new risk planning.
   // Historical replay callers without operational configuration retain parity.
   const structural=approved&&(cfg.stopMode==='STRUCTURAL'||cfg.adaptiveLeverageEnabled===true)
-    ? structuralRisk({rows,entry,setup,cfg,reentry}):null;
+    ? structuralRisk({rows,entry,setup,cfg,reentry:reentry||microRecovery}):null;
   const stop=structural?structural.ok?structural.stop:null:p?.stop;
   const leverage=structural?structural.ok?structural.leverage:null:Math.min(10,Number(cfg.leverage)||10);
   const size=approved?PaperExecution.size(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage):null;
@@ -103,6 +115,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   let veto=approved?null:result.reason||'LEGADO_V14_GATILHO_NAO_CONFIRMADO';
   if(!veto && cfg.enabledBots?.[candidate.subBotId]===false) veto='bot_'+candidate.subBotId+'_desligado_desk';
   if(!veto && cooldown?.allowed===false) veto=cooldown.reason;
+  if(!veto&&microCheck?.defer)veto='PAPER_ARMADA_AGUARDA_RECUPERACAO_1M';
   // Market qualification comes only from the original setup, not a global
   // Desk/Cloud OI floor layered on top of the original verdict.
   if(!veto&&structural&&!structural.ok)veto=structural.reason;
@@ -113,10 +126,10 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   const data={asOfMs:ts,relativeBtc:result.eb5,oiTrend:result.oiEff,taker:result.closedTaker};
   const entryDecision={version:'paper-v14-intrabar-1',symbol:sym,side:'LONG',tf,setup:setup||null,
     approved,selected:true,triggered:approved,status:approved?'QUALIFIED':'ANALYSIS_VETO',
-    reason:approved?(fastLtb?'PAPER_E3_LTB5M_FECHAMENTO1M':timelineEntryAssist?'PAPER_TIMELINE_IGNITION_1M':'LEGADO_V14_ORIGINAL'):veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
+    reason:approved?(fastLtb?'PAPER_E3_LTB5M_FECHAMENTO1M':timelineEntryAssist?'PAPER_TIMELINE_IGNITION_1M':recoveryProof?'PAPER_NEW_STRUCTURE_RECOVERY_1M':'LEGADO_V14_ORIGINAL'):veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
     triggerKind:receipt?.kind??null,observedMs:receipt?.observedMs??null,data,changed:[]};
   const structureAudit={paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
-    legacyOriginal:result,entryDecision,...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
+    legacyOriginal:result,entryDecision,...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';
   const phase=typeof result.phase==='number'?'F'+result.phase:result.phase||'F0';
@@ -131,7 +144,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     tps1:candidate.tps1,trMin1:result.trMin1,tpsRatio:result.tpsRatio,eb5:result.eb5,atrPct,stats,strategyName,plan,
     agents12:[],partial1Pct:cfg.partialTakePct,partial2Pct:Math.min(cfg.partialTakePct,100-cfg.partialTakePct)};
   const radarEntry={...common,price:result.price,structureAudit,verdict:veto?'VETOED':'APPROVED',
-    vetoReason:approved&&veto?'Execução PAPER: '+veto:veto||result.reason,monitoringState:veto?'WAIT':'TRIGGERED',
+    vetoReason:approved&&veto?'Execução PAPER: '+veto:veto||result.reason,monitoringState:veto==='PAPER_ARMADA_AGUARDA_RECUPERACAO_1M'?'ARMING':veto?'WAIT':'TRIGGERED',
     audit:{entryPolicy:KIND,referenceCommit:REFERENCE_COMMIT,routeApproved:approved,
       routeVeto:approved?null:result.reason,effectiveTriggerApproved:approved,scoreThreshold:null,
       oiTr4h:result.oiTr4h,rsi5:candidate.rsi5,rootFivePillars:[],trapPillars:[]},ts:at};

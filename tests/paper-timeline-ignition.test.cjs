@@ -79,3 +79,15 @@ test('E3 requires closed lower sweep/reclaim; wick or failed live reclaim never 
  assert.equal(checkTimelineIgnition({...opts,stream:{closedWindow:(_,tf)=>tf==='1m'?wick:five}}).event,null);
  assert.equal(checkTimelineIgnition({...opts,stream:{closedWindow:(_,tf)=>tf==='1m'?one:five.slice(0,-1)}}).event,null);
 });
+test('experimental micro timing postpones an otherwise approved Paper entry but clear or unavailable retains original route',async()=>{
+ const {args}=setup();const orig={...args,candidate:{...args.candidate,bucketState:'TRIGGERED'}};
+ const base=await evaluateOriginal(orig);assert.ok(base.signal);
+ const waiting=await evaluateOriginal({...orig,microTiming:{inspect:()=>({state:'ARMED_DOWNSIDE',defer:true})}});
+ assert.equal(waiting.signal,null);assert.equal(waiting.veto,'PAPER_ARMADA_AGUARDA_RECUPERACAO_1M');
+ assert.equal(waiting.radarEntry.monitoringState,'ARMING');
+ for(const state of ['CLEAR','UNAVAILABLE']){
+  const r=await evaluateOriginal({...orig,microTiming:{inspect:()=>({state,defer:false})}});
+  assert.equal(r.signal?.entry,base.signal.entry);assert.equal(r.signal?.stop,base.signal.stop);
+  assert.equal(r.radarEntry.structureAudit.entryDecision.reason,base.radarEntry.structureAudit.entryDecision.reason);
+ }
+});
