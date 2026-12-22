@@ -2,7 +2,7 @@
 // Only PAPER sizing. Leave strategy, target prices, existing positions and the
 // immutable v1.4 source untouched. Never shorten a structural invalidation level.
 const COST_PCT=0.15;
-function structuralRisk({rows,entry,setup,cfg}){
+function structuralRisk({rows,entry,setup,cfg,reentry=null}){
   const fail=(reason,details={})=>({ok:false,reason,...details});
   if(!Array.isArray(rows)||rows.length<45||!Number.isFinite(entry)||entry<=0)
     return fail('PAPER_ESTRUTURA_SEM_HISTORICO');
@@ -19,12 +19,16 @@ function structuralRisk({rows,entry,setup,cfg}){
   }
   if(!(atr>0))atr=entry*0.012;
   const shelf=Math.min(...closed.slice(-6).map(b=>b.low));
-  const anchor=setup==='E3'?Math.min(shelf,live.low):Math.min(shelf,ema21);
-  const buffer=atr*(setup==='E3'?0.20:0.22);
+  const micro=reentry?.status==='READY'&&reentry.watchVersion===2&&
+    reentry.symbol===live.marketSymbol&&Number.isFinite(reentry.defendedLow)&&
+    Number.isFinite(reentry.structuralStop)&&(reentry.newWave===true?reentry.structuralStop>0:reentry.structuralStop>reentry.floor)&&
+    reentry.structuralStop<reentry.defendedLow&&reentry.defendedLow<entry&&entry>=reentry.reclaimHigh;
+  const anchor=micro?reentry.defendedLow:setup==='E3'?Math.min(shelf,live.low):Math.min(shelf,ema21);
+  const buffer=micro?anchor-reentry.structuralStop:atr*(setup==='E3'?0.20:0.22);
   const stop=Number((anchor-buffer).toPrecision(12));
   const dist=(entry-stop)/entry*100;
   const cap=Math.min(3.5,Number(cfg.maxStopPct)>0?Number(cfg.maxStopPct):3.5);
-  const data={anchor,buffer,stop,stopDistPct:dist,maxStopPct:cap};
+  const data={anchor,buffer,stop,stopDistPct:dist,maxStopPct:cap,...(micro?{source:reentry.route,confirmedMs:reentry.confirmedMs}:{} )};
   if(!(stop>0&&stop<entry))return fail('PAPER_STOP_ESTRUTURAL_INVALIDO',data);
   if(dist>cap+1e-9)return fail('PAPER_STOP_ESTRUTURAL_ACIMA_TETO',data);
   const levCap=Math.max(1,Math.floor(Number(cfg.leverage)||1));

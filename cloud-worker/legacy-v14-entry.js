@@ -23,7 +23,7 @@ function validateTape(rows,sym,tf,at){
       b.marketObservedAtMs<=at&&(i===rows.length-1||b.marketObservedAtMs>b.marketCloseTimeMs)&&
       [b.open,b.high,b.low,b.close].every(x=>Number.isFinite(x)&&x>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close));
 }
-async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInputs,c1h,c4h,btcRows,liquidity,cfg,cooldown,fastStream=null,atrPct=null,clock=()=>Date.now()}){
+async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInputs,c1h,c4h,btcRows,liquidity,cfg,cooldown,fastStream=null,atrPct=null,reentry=null,clock=()=>Date.now()}){
   const unavailable=reason=>({signal:null,veto:reason,coverageStatus:'DATA_UNAVAILABLE',auditTf:tf,radarEntry:null});
   const at=clock(), live=rows?.at(-1), ts=nativeInputs?.asOfMs;
   if(failure||!SOURCES.has(source)||!validateTape(rows,sym,tf,at)) return unavailable(failure||'LEGADO_V14_HISTORICO_USD_M_INDISPONIVEL');
@@ -71,7 +71,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   // Explicit Desk structural/adaptive mode opts into the new risk planning.
   // Historical replay callers without operational configuration retain parity.
   const structural=approved&&(cfg.stopMode==='STRUCTURAL'||cfg.adaptiveLeverageEnabled===true)
-    ? structuralRisk({rows,entry,setup,cfg}):null;
+    ? structuralRisk({rows,entry,setup,cfg,reentry}):null;
   const stop=structural?structural.ok?structural.stop:null:p?.stop;
   const leverage=structural?structural.ok?structural.leverage:null:Math.min(10,Number(cfg.leverage)||10);
   const size=approved?PaperExecution.size(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage):null;

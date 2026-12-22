@@ -58,24 +58,12 @@ function renderWyckoffOverlay() {
       const c = __eqDeps.STATE.candles;
       const markers = [];
       for (let i = 18; i < c.length; i++) {
-        const cur = c[i];
-        const prev = c.slice(i - 18, i);
-        const localHigh = Math.max(...prev.map((x) => x.high));
-        const localLow = Math.min(...prev.map((x) => x.low));
-        const avgVol = prev.reduce((acc, x) => acc + x.volume, 0) / prev.length;
-        const body = Math.abs(cur.close - cur.open) || (cur.high - cur.low) * 0.1;
-        const lowerWick = Math.min(cur.open, cur.close) - cur.low;
-        const upperWick = cur.high - Math.max(cur.open, cur.close);
-
-        if (cur.low < localLow && cur.close > localLow && lowerWick > body * 0.75) {
-          markers.push({ time: cur.time, position: 'belowBar', color: '#00ff88', shape: 'arrowUp', text: 'SPRING', price: cur.low });
-        } else if (cur.high > localHigh && cur.close < localHigh && upperWick > body * 0.75) {
-          markers.push({ time: cur.time, position: 'aboveBar', color: '#ff1e42', shape: 'arrowDown', text: 'UTAD', price: cur.high });
-        } else if (cur.close > localHigh && cur.close > cur.open && cur.volume > avgVol * 1.6) {
-          markers.push({ time: cur.time, position: 'belowBar', color: '#22c55e', shape: 'arrowUp', text: 'SOS', price: cur.close });
-        } else if (cur.close < localLow && cur.close < cur.open && cur.volume > avgVol * 1.6) {
-          markers.push({ time: cur.time, position: 'aboveBar', color: '#f97316', shape: 'arrowDown', text: 'SOW', price: cur.close });
-        }
+        const cur=c[i], event=root.EncryptosWyckoffCandleEvents?.eventAt(c,i);
+        if(!event)continue;
+        const bullish=event.type==='SPRING'||event.type==='SOS';
+        const color={SPRING:'#00ff88',UTAD:'#ff1e42',SOS:'#22c55e',SOW:'#f97316'}[event.type];
+        markers.push({time:cur.time,position:bullish?'belowBar':'aboveBar',color,shape:bullish?'arrowUp':'arrowDown',
+          text:event.type,price:event.type==='SPRING'?cur.low:event.type==='UTAD'?cur.high:cur.close});
       }
 
       __eqDeps.STATE.markers = markers.slice(-24);

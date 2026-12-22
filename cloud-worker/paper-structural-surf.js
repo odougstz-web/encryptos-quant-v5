@@ -184,7 +184,7 @@ function readMacroSurf(stream,symbol,price,now,native){
   const references=[];
   for(const tf of ['1h','4h']){
     const f=FRAME[tf], expected=Math.floor(now/f)*f-f;
-    const map=new Map((stream?.availableClosedBars(symbol,tf,48,now)||[])
+    const map=new Map((stream?.closedWindow(symbol,tf,48,now)||[])
       .filter(b=>exactRow(b,symbol,tf,now)&&[WS,REST].includes(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
       .map(b=>[b.marketOpenTimeMs,b]));
     const bars=[];for(let t=expected;bars.length<48&&map.has(t);t-=f)bars.push(map.get(t));
