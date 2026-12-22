@@ -5,8 +5,12 @@
 const MS = Object.freeze({'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000});
 const CAP = 64;
 const MINUTE_CAP = CAP * 5;
+// 12 hours of final 5m candles: enough to reconstruct 44 x 15m windows.
+// New slots have their own prefix so the former modulo-64 ring is not
+// overwritten during the migration; old slots remain a bounded read source.
+const FIVE_CAP=144;
 const capFor = (tf,sym) => tf==='1m'?MINUTE_CAP:tf==='1h'?96:tf==='4h'?72:tf==='1d'?16:
-  sym==='BTCUSDT'&&(tf==='5m'||tf==='15m')?240:CAP;
+  sym==='BTCUSDT'&&(tf==='5m'||tf==='15m')?240:tf==='5m'?FIVE_CAP:CAP;
 const minClosed=(sym,tf)=>tf==='1h'?95:tf==='4h'?71:tf==='1d'?8:
   sym==='BTCUSDT'&&['1m','5m','15m'].includes(tf)?239:44;
 const AGG = 'BINANCE_USDM_FINAL_1M_AGGREGATE';
@@ -75,7 +79,7 @@ function packHistorical(rows, sym, tf, before, at, transport=REST) {
   return packed;
 }
 function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,backupFrames=[],storageKey=KEY,recordedTfs=['1m','5m','15m'],warmTfs=['5m'],now=Date.now,makeSocket,onLog=()=>{}}={}){
-  let activeSymbols=[],reentryWarmSymbols=[],warmBusy=false,warmCursor=0,warmPriority=[],restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
+  let activeSymbols=[],reentryWarmSymbols=[],managedSymbols=[],warmBusy=false,warmCursor=0,warmPriority=[],restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
   const frames=recordedTfs.filter(tf=>Object.hasOwn(MS,tf));
   const warmFrames=[...new Set(warmTfs)].filter(tf=>frames.includes(tf));
   const providesFullHistory=warmFrames.length>1;
@@ -104,7 +108,10 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     if(old && (old.length===12||p.length!==12))return;
     st.closed.set(p[0],p);
     while(st.closed.size>capFor(tf,sym))st.closed.delete(Math.min(...st.closed.keys()));
-    if(persist&&st.closed.has(p[0]))dirty.set(sym+'/'+tf+'/'+(Math.floor(p[0]/MS[tf])%capFor(tf,sym)),p);
+    if(persist&&st.closed.has(p[0])){
+      const slot=Math.floor(p[0]/MS[tf])%capFor(tf,sym);
+      dirty.set(sym+'/'+tf+'/'+(tf==='5m'&&sym!=='BTCUSDT'?'ring144_'+slot:slot),p);
+    }
   }
   function nativeClose(sym,tf,start,at){
     return toRow(states.get(sym+':'+tf)?.closed.get(start),sym,tf,true,at);
@@ -166,7 +173,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
             const received=now(), step=MS[BOOT_TF], end=Math.floor(received/step)*step;
             for(const snapshot of snapshots){
               for(const p of Object.values(snapshot||{})){
-                if(p?.length!==12||p[0]<end-CAP*step||p[0]>=end||
+                if(p?.length!==12||p[0]<end-capFor(BOOT_TF,sym)*step||p[0]>=end||
                    !toRow(p,sym,BOOT_TF,true,received))continue;
                 if(!states.get(sym+':'+BOOT_TF)?.closed.has(p[0])){
                   // Journal the time the executor actually acquired this bar;
@@ -184,10 +191,17 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   }
   async function recoverFrameBackup(prioritySymbols=[]){
     if(!backupRead||frameBackupBusy||!backupFrames.length)return;
-    const at=now(), order=[...new Set([...prioritySymbols.filter(s=>activeSymbols.includes(s)),...activeSymbols])];
-    const depth={'1m':44,'15m':16,'1h':12,'4h':4,'1d':2};
-    const jobs=order.flatMap(sym=>backupFrames.filter(tf=>frames.includes(tf)&&depth[tf]&&
-      !hydrating.has(sym)&&at>=(nextFrameBackup.get(sym+':'+tf)??0)&&closedCount(sym,tf,at)<depth[tf])
+    const at=now(), order=[...new Set([...managedSymbols,...reentryWarmSymbols,
+      ...prioritySymbols.filter(s=>activeSymbols.includes(s)),...activeSymbols])];
+    // Restore the usable trading/conduction history, not just a small
+    // recent tail. Positions already in the ledger stay protected even
+    // after leaving the native shortlist. No change to entry eligibility.
+    const depth=(sym,tf)=>tf==='1m'?needed(sym,tf):tf==='5m'&&frames.includes('15m')&&
+      closedCount(sym,'5m',at)>=HISTORY_REQUIRED&&closedCount(sym,'15m',at)<needed(sym,'15m')?
+      Math.min(3*needed(sym,'15m'),capFor('5m',sym)):tf==='15m'?Math.min(needed(sym,tf),capFor(tf,sym)):
+      tf==='1h'?24:tf==='4h'?6:tf==='1d'?2:0;
+    const jobs=order.filter(sym=>wanted.has(sym)).flatMap(sym=>backupFrames.filter(tf=>frames.includes(tf)&&depth(sym,tf)&&
+      !hydrating.has(sym)&&at>=(nextFrameBackup.get(sym+':'+tf)??0)&&closedCount(sym,tf,at)<depth(sym,tf))
       .map(tf=>({sym,tf}))).slice(0,6);
     if(!jobs.length)return;
     frameBackupBusy=true;
@@ -223,7 +237,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     };
     const eligible=s=>wanted.has(s)&&!hydrating.has(s)&&at>=(nextArchive.get(s)??0)&&
       MACRO_FRAMES.some(tf=>frames.includes(tf)&&missingPublished(s,tf));
-    const order=[...new Set([...prioritySymbols.filter(s=>activeSymbols.includes(s)),...activeSymbols])];
+    const order=[...new Set([...managedSymbols,...prioritySymbols.filter(s=>activeSymbols.includes(s)),...activeSymbols])];
     const batch=order.filter(eligible).slice(0,3);
     if(!batch.length)return;
     archiveBusy=true;archiveStatus='LOADING';
@@ -271,7 +285,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
           (hydratingAtStart.has(sym)||hydrating.has(sym))||at<(nextWarm.get(sym+':'+tf)??0)||closedCount(sym,tf,at)>=needed(sym,tf))return false;
         sent++;
         nextWarm.set(sym+':'+tf,at+WARM_RETRY_MS);
-        const before=Math.floor(at/MS[tf])*MS[tf], limit=tf==='1m'&&sym!=='BTCUSDT'?(reentryWarmSymbols.includes(sym)?82:CAP):capFor(tf,sym);
+        const before=Math.floor(at/MS[tf])*MS[tf], limit=tf==='1m'&&sym!=='BTCUSDT'?(reentryWarmSymbols.includes(sym)?82:CAP):tf==='5m'&&sym!=='BTCUSDT'?CAP:capFor(tf,sym);
         try{
           const response=await historyFetch(sym,tf,before-1,limit);
           const stamped=now();
@@ -390,6 +404,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     for(const sym of active) { recentlyNative.delete(sym); recentlyNative.set(sym,at); }
     while(recentlyNative.size>MAX_SYMBOLS) recentlyNative.delete(recentlyNative.keys().next().value);
     const activeSet=new Set([...active,...pinned].slice(0,MAX_SYMBOLS));
+    managedSymbols=pinned.filter(s=>activeSet.has(s)&&!reentryPins.includes(s));
     // Extra minute history only for protected, unexpired watches already pinned.
     // It does not affect native universe, ranking, entries or the shared request cap.
     reentryWarmSymbols=[...new Set(reentryPins.filter(sym=>pinned.includes(sym)&&activeSet.has(sym)))];
@@ -477,7 +492,8 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
         ready:activeSymbols.filter(s=>closedCount(s,tf)>=needed(s,tf)).length,target:activeSymbols.length,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)
       }])),
-      multiFrameBackup:{restored:frameBackupRestored,inFlight:frameBackupBusy,frames:backupFrames},
+      multiFrameBackup:{restored:frameBackupRestored,inFlight:frameBackupBusy,frames:backupFrames,
+        managedSymbols:managedSymbols.length,requested15m:44,ring5m: FIVE_CAP},
       archiveHistory:{status:archiveStatus,restored:archiveRestored,inFlight:archiveBusy,source:'BINANCE_USDM_PUBLIC_DAILY_ARCHIVE',throughClosedUtcDay:true},
       history5m:{rest:historyStatus,backupRestored,backupPriorityRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};

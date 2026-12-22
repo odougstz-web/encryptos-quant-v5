@@ -5077,7 +5077,8 @@ async function runCloudAlertCycle() {
       minOiTrend: cfg.minOiTrend,
       leverageCap: cfg.leverage,
       paperStructuralStopCapPct: Math.min(3.5,cfg.maxStopPct),
-      riskBudgetRoePct: cfg.riskBudgetRoePct
+      riskBudgetRoePct: cfg.riskBudgetRoePct,
+      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,
@@ -5173,7 +5174,7 @@ async function main() {
       read:path=>fbReq(path,'GET'),
       write:(path,changes)=>fbReq(path,'PATCH',changes,true,ACK_ONLY),
       backupRead:async(symbol,tf)=>(await Promise.allSettled((tf==='1m'?['a']:['a','b']).map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET')))).filter(r=>r.status==='fulfilled').map(r=>r.value),
-      backupFrames:['1m','15m','1h','4h','1d'],
+      backupFrames:['1m','15m','5m','1h','4h','1d'],
       archiveFetch:require('./paper-usdm-public-archive').createPublicArchiveReader(),
       historyFetch:(symbol,interval,endTime,limit)=>{
         const url=new URL('https://fapi.binance.com/fapi/v1/klines');

@@ -44,7 +44,7 @@ function closedSurfStructure(native15,five,symbol,now){
   const inputs=new Map((five||[]).filter(x=>final(x,'5m',valid5)).map(b=>[b.marketOpenTimeMs,b]));
   const frame=FRAME['15m'], step=FRAME['5m'];
   const end=Math.floor(now/frame)*frame;
-  for(let t=end-frame;t>=end-24*frame;t-=frame){
+  for(let t=end-frame;t>=end-48*frame;t-=frame){
     if(map.has(t))continue;
     const parts=[inputs.get(t),inputs.get(t+step),inputs.get(t+2*step)];
     if(parts.some(x=>!x))continue;
@@ -57,7 +57,7 @@ function closedSurfStructure(native15,five,symbol,now){
 function readSurfStructure(stream,symbol,now){
   return closedSurfStructure(
     stream?.availableClosedBars(symbol,'15m',48,now),
-    stream?.availableClosedBars(symbol,'5m',64,now),symbol,now);
+    stream?.availableClosedBars(symbol,'5m',144,now),symbol,now);
 }
 function partialsVerified(w,now){
   const a=w?.partials;
