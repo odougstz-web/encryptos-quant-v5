@@ -453,3 +453,47 @@ test('ledger recovers a missing 0x0 watch after history was saved, only from the
    {...row,closeRecord:{...row.closeRecord,snapshot:{...snap,paperReentryFrom:'PAPER_PREVIOUS'}}},
  ])assert.deepEqual(recoverClosedWatches({[id]:altered},{},end),{});
 });
+
+test('preloads every requested timeframe for the native roster and reuses exact macro depth before a signal',async()=>{
+ const {readWarmPaperContext}=require('../cloud-worker/telegram-top3-notifier');
+ const now=t+500, calls=[], frames=['5m','15m','1m','1h','4h'], hooks={};
+ const ms={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
+ const stream=createPaperUsdmStream({recordedTfs:frames,warmTfs:frames,now:()=>now,
+   makeSocket:()=>({readyState:1,addEventListener:(e,f)=>hooks[e]=f,close(){},send(){}}),
+   historyFetch:async (symbol,tf,end,limit)=>{
+     calls.push([symbol,tf,limit]);
+     const before=end+1;
+     const rows=Array.from({length:limit},(_,i)=>{
+       const open=before-(limit-i)*ms[tf];
+       return [open,'1','1.2','.9','1.1','250',open+ms[tf]-1,'300',43,'125','150','0'];
+     });
+     return {ok:true,json:async()=>rows};
+   }});
+ stream.updateSymbols(['BTCUSDT','MMTUSDT'],['PINNEDUSDT']); await immediate();await stream.prewarm();
+ assert.equal(calls.length,10);
+ assert.ok(calls.every(([sym])=>sym!=='PINNEDUSDT'));
+ assert.deepEqual(calls.filter(([sym])=>sym==='MMTUSDT').map(x=>x[1]),frames);
+ assert.equal(stream.status().historyByTf['1h'].ready,2);
+ assert.equal(stream.status().historyByTf['4h'].ready,2);
+ assert.equal(stream.status().historyByTf['15m'].btcRequiredClosed,239);
+ const send=(symbol,tf)=>{
+   const open=Math.floor(now/ms[tf])*ms[tf];
+   const p=packet(open,false,{s:symbol});
+   p.stream=symbol.toLowerCase()+'@kline_'+tf;
+   Object.assign(p.data.k,{i:tf,T:open+ms[tf]-1});
+   p.data.E=now-1;
+   hooks.message({data:JSON.stringify(p)});
+ };
+ let fallback=0;
+ const read=async()=>{fallback++;return ['fallback'];};
+ assert.deepEqual(await readWarmPaperContext('MMTUSDT','1h',96,null,{},stream,read,()=>now),['fallback']);
+ for(const [symbol,tf,limit] of [['MMTUSDT','1h',96],['MMTUSDT','4h',72],['BTCUSDT','5m',240]]){
+   send(symbol,tf);
+   const out=await readWarmPaperContext(symbol,tf,limit,null,{},stream,read,()=>now);
+   assert.equal(out.length,limit);
+   assert.equal(out[0].marketTransport,'BINANCE_USDM_PUBLIC_REST');
+   assert.equal(out.at(-1).marketTransport,'BINANCE_USDM_PUBLIC_WS');
+ }
+ assert.equal(fallback,1);
+ const total=calls.length; await stream.prewarm();assert.equal(calls.length,total);
+});
