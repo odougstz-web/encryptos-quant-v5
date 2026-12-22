@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.26';
+const VERSION = '5.6.27';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -547,6 +547,16 @@ async function fbReq(pathName, method = 'GET', bodyObj = null, required = false)
   }
 }
 
+// The collector records native export observations before matrix aliases.
+function readNativeTimelineContext(asOf, now=Date.now()){
+  try{
+    const data=JSON.parse(fs.readFileSync('/tmp/eassets_macro_observations.json','utf8'));
+    if(!Number.isSafeInteger(asOf)||data.schema!=='encryptos.timeline.live.context.v1'||data.source!=='NATIVE_PANEL_OBSERVATIONS'||
+      !Number.isSafeInteger(data.sourceBatchMs)||!Number.isSafeInteger(data.observedAt)||
+      data.sourceBatchMs>asOf||data.observedAt<data.sourceBatchMs||data.observedAt>now||now-data.observedAt>120000)return null;
+    return data;
+  }catch{return null;}
+}
 function readLocalIpcSnapshotIfFresh() {
   try {
     if (!LOCAL_IPC_SNAPSHOT_PATH || !fs.existsSync(LOCAL_IPC_SNAPSHOT_PATH)) return null;
@@ -2118,8 +2128,18 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
       reentry,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
     if(result.radarEntry){
       if(reentry)result.radarEntry.beReentryWatch=reentry;
-      if(result.radarEntry.structureAudit)
+      if(result.radarEntry.structureAudit){
         result.radarEntry.structureAudit.wyckoffContext=readWyckoffContext(paperUsdmStream,sym,Date.now());
+        // Same existing selected setup, no new global veto or synthetic trade.
+        // Record the native context at decision time, not raw licensed history.
+        const x=coinObj.__timelineContext;
+        if(x&&x.sourceBatchMs<=result.radarEntry.ts&&Date.now()-x.observedAt<=120000)
+          result.radarEntry.structureAudit.timelineIgnition={
+            mode:'NATIVE_OBSERVATION_ONLY',observedAt:x.observedAt,sourceBatchMs:x.sourceBatchMs,
+            states:Object.fromEntries(Object.entries(x.frames).map(([tf,v])=>[tf,{ema:v.ema,
+              ignitionHint:v.ignitionHint,transitionCount:v.recentEmaTransitions?.length||0,
+              hasOiDelta:v.bucketOiDelta!==null,hasExpBtcDelta:v.bucketExpBtcDelta!==null}]))};
+      }
     }
     return {...result,paperKlineAudit:paper.audit,beReentryWatch:reentry};
   }catch(err){
@@ -4448,6 +4468,12 @@ async function runCloudAlertCycle() {
   }
 
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
+  const timelineContext=readNativeTimelineContext(stdLatestRemote?.ts);
+  if(timelineContext)for(const [sym,row] of Object.entries(stdCoins)){
+    const context=timelineContext.symbols?.[sym];
+    if(context)row.__timelineContext={mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:timelineContext.sourceBatchMs,
+      observedAt:timelineContext.observedAt,frames:context};
+  }
   if(paperUsdmStream&&Number.isSafeInteger(stdLatestRemote?.ts)&&
       Date.now()>=stdLatestRemote.ts&&Date.now()-stdLatestRemote.ts<120000){
     const nativeSymbols=Object.keys(stdCoins)
@@ -4997,6 +5023,7 @@ async function runCloudAlertCycle() {
     agentLearning:learning,
     paperSurfMarket:surfMarketFeed.status(),
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
+    timelineNativeContext:{status:timelineContext?'OBSERVED':'UNAVAILABLE',observedAt:timelineContext?.observedAt??null,symbols:Object.keys(timelineContext?.symbols||{}).length,mode:'CONTEXT_ONLY'},
     paperSurfPolicy:{version:2,mode:'STRUCTURAL_LIQUIDITY_NET_BE_AFTER_LIQ1',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)
       .map(w=>({symbol:w.symbol,positionId:w.id,stop:w.stop,partialStage:w.partialStage,reference:w.target,

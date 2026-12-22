@@ -27,7 +27,7 @@ function createSessionTracker({
   SKIP_META_KEYS,
   MATRIX_COLS,
   LEGACY_COINS_CAP,
-  updateTop3TrackerAndMl
+  updateTop3TrackerAndMl, timelineArchive=null
 }) {
   async function loadInitialSessionsState() {
     const base = { startedAt: Date.now(), ticks: 0, lastSaveTs: 0, bySym: {} };
@@ -351,6 +351,13 @@ function createSessionTracker({
     await saveSessionsState(sessionsState, false);
 
     if (savedOk) {
+      // Native payload before any ranking aliases or computed EXP BTC.
+      // The archive cannot delay or change the existing selector.
+      if(timelineArchive){
+        const wanted=new Set(nativeOrderedSyms.slice(0,35));if(btcEntry)wanted.add('BTCUSDT');
+        const rawRows=entries.map(([k,v])=>[normSym(k),v]).filter(([sym])=>wanted.has(sym));
+        timelineArchive.offer(rawRows,now);
+      }
       const kb = (JSON.stringify(payload).length / 1024).toFixed(1);
       log(
         'PASS-THROUGH',

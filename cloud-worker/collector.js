@@ -116,8 +116,8 @@ function clamp1(v) {
   return v < -1 ? -1 : v > 1 ? 1 : Number(v.toFixed(3));
 }
 
-async function fbRequest(path, method = 'GET', bodyObj = null) {
-  if (!FIREBASE_DB_URL.startsWith('https://')) return null;
+async function fbRequest(path, method = 'GET', bodyObj = null, required=false) {
+  if (!FIREBASE_DB_URL.startsWith('https://')) {if(required)throw Error('Firebase unavailable');return null;}
   const cleanPath = String(path || '').replace(/^\/+/, '');
   const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
   const url = `${FIREBASE_DB_URL}/encryptos_v5/${cleanPath}.json${authQ}`;
@@ -134,12 +134,12 @@ async function fbRequest(path, method = 'GET', bodyObj = null) {
     const res = await fetch(url, opts);
     if (!res.ok) {
       log('FB-WARN', `HTTP ${res.status} em ${cleanPath}`);
-      return null;
+      if(required)throw Error('Firebase HTTP '+res.status);return null;
     }
     return await res.json();
   } catch (err) {
     log('FB-ERR', `${cleanPath}: ${err.message}`);
-    return null;
+    if(required)throw err;return null;
   }
 }
 
@@ -151,6 +151,9 @@ const { createPanelExporter } = require('./panel-exporter');
 const { createSessionTracker } = require('./session-tracker');
 const { createMlTracker } = require('./ml-tracker');
 const { createTimelineCollector } = require('./timeline-collector');
+const {createTimelineNativeArchive,writeLocalContext}=require('./timeline-native-archive');
+const timelineArchive=createTimelineNativeArchive({fbRequest,secret:process.env.TIMELINE_ARCHIVE_KEY||FIREBASE_SECRET,log,
+  writeContext:obj=>writeLocalContext('/tmp/eassets_macro_observations.json',obj)});
 
 const { loginAndHydratePanelOnce } = createAuthSession({
   EASSETS_EMAIL, EASSETS_PASSWORD, EASSETS_COOKIES_JSON,
@@ -166,7 +169,7 @@ const { loadInitialMlTrackerState, updateTop3TrackerAndMl } = createMlTracker({
 });
 
 const { loadInitialSessionsState, saveSessionsState, decaySessionsOnCleanup, processAllCoinsSessionsAndPublish } = createSessionTracker({
-  fbRequest, log, r2, normSym, numScalar, clamp1, SKIP_META_KEYS, MATRIX_COLS, LEGACY_COINS_CAP, updateTop3TrackerAndMl
+  fbRequest, log, r2, normSym, numScalar, clamp1, SKIP_META_KEYS, MATRIX_COLS, LEGACY_COINS_CAP, updateTop3TrackerAndMl, timelineArchive
 });
 
 const { harvestCoinTimelineInDedicatedTab } = createTimelineCollector({
@@ -294,6 +297,7 @@ async function main() {
             nativeTop5: (resPack?.stagesSummary?.nativeTopOrder || []).slice(0, 5),
             stages: resPack?.stagesSummary?.counts || null,
             sessionTicks: sessionsState.ticks,
+            timelineNative:timelineArchive.health(),
             top3Root: (mlState.top3Now || []).map((x) => `#${x.rk} ${x.s}(Sc:${x.sc})`),
             ts: Date.now()
           });
@@ -354,4 +358,4 @@ module.exports = {
   normSym,
   numScalar,
   main
-};
+};
