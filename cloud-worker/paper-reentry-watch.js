@@ -1,5 +1,7 @@
 'use strict';
-const MIN=60000, WATCH_MS=30*MIN, FRESH_MS=3*MIN;
+const MIN=60000, WATCH_MS=30*MIN, WATCH_V2_MS=60*MIN, FRESH_MS=3*MIN;
+const {eventAt}=require('../js/strategy/wyckoff-candle-events');
+const duration=w=>w?.version===2?WATCH_V2_MS:WATCH_MS;
 const WS='BINANCE_USDM_PUBLIC_WS';
 const FINAL_TRANSPORTS=new Set([WS,'BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECORDER_WS']);
 const positive=x=>Number.isFinite(x)&&x>0;
@@ -14,8 +16,8 @@ function openWatch(position, record, exit, reason) {
     !Number.isSafeInteger(record?.closedAt)||!record.id||position.paperReentryFrom||
     ![position.entry,position.initialStop,position.stop,exit].every(positive)||
     position.initialStop>=position.entry||position.initialStop>=exit||
-    position.stop<position.entry)return null;
-  return {version:1,id:String(record.id),symbol:position.symbol,side:'LONG',
+    (position.stop<position.entry && !(position.paperStructuralSurfVersion===2&&position.paperNetProtection?.source==='LIQ1_LEDGER_NET'&&position.paperNetProtection.price<=position.stop)))return null;
+  return {version:position.paperStructuralSurfVersion===2?2:1,id:String(record.id),symbol:position.symbol,side:'LONG',
     closedMs:record.closedAt,floor:position.initialStop,level:Math.max(position.entry,position.stop,exit)};
 }
 function tickRow(b,sym,t,now,closed){
@@ -25,9 +27,9 @@ function tickRow(b,sym,t,now,closed){
     [b.open,b.high,b.low,b.close].every(positive)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close);
 }
 function activeWatch(watch,symbol,now){
-  return watch?.version===1&&watch.side==='LONG'&&watch.symbol===symbol&&validSymbol(symbol)&&Boolean(watch.id)&&
+  return [1,2].includes(watch?.version)&&watch.side==='LONG'&&watch.symbol===symbol&&validSymbol(symbol)&&Boolean(watch.id)&&
     Number.isSafeInteger(now)&&Number.isSafeInteger(watch.closedMs)&&positive(watch.floor)&&positive(watch.level)&&
-    watch.floor<watch.level&&now>=watch.closedMs&&now-watch.closedMs<WATCH_MS;
+    watch.floor<watch.level&&now>=watch.closedMs&&now-watch.closedMs<duration(watch);
 }
 function activeReentrySymbols(records,now){
   return Object.keys(records||{}).filter(sym=>activeWatch(records[sym]?.watch,sym,now))
@@ -50,7 +52,7 @@ function recoverClosedWatches(positions,records,now){
     const close=row.closeRecord, snap=close?.snapshot;
     if(blocked.has(sym)||row.legacy===true||row.source!=='PAPER_CLOUD'||row.side!=='LONG'||
       snap?.id!==row.id||snap.symbol!==sym||snap.source!==row.source||snap.side!==row.side||
-      now-row.closedAt>=WATCH_MS)continue;
+      now-row.closedAt>=(snap?.paperStructuralSurfVersion===2?WATCH_V2_MS:WATCH_MS))continue;
     const watch=openWatch(snap,row,close.exit,close.reason);
     if(!watch)continue;
     const existing=records?.[sym];
@@ -69,12 +71,20 @@ function inspectWatch(watch,symbol,rows,now){
   const bars=new Map((Array.isArray(rows)?rows:[]).map(b=>[b.marketOpenTimeMs,b]));
   const live=bars.get(liveTime);
   const liveOK=tickRow(live,symbol,liveTime,now,false);
+  let lostAt=null;
   for(let t=start;t<liveTime;t+=MIN){
     const b=bars.get(t);
     if(!tickRow(b,symbol,t,now,true))return state('WAIT_USDM_1M');
-    if(b.low<=watch.floor)return state('STRUCTURE_LOST',{at:t+MIN});
+    if(b.low<=watch.floor){
+      if(watch.version===1)return state('STRUCTURE_LOST',{at:t+MIN});
+      lostAt??=t+MIN;
+    }
   }
-  if(liveOK && live.low<=watch.floor && liveTime>=start)return state('STRUCTURE_LOST',{at:live.marketObservedAtMs});
+  if(liveOK && live.low<=watch.floor && liveTime>=start){
+    if(watch.version===1)return state('STRUCTURE_LOST',{at:live.marketObservedAtMs});
+    lostAt??=live.marketObservedAtMs;
+  }
+  if(watch.version===2)return inspectDefinitive(watch,symbol,bars,now,start,liveTime,live,liveOK,state,lostAt);
   let reclaim=null, confirmation=null, freshBox=null;
   for(let t=start;t<liveTime;t+=MIN){
     const b=bars.get(t);
@@ -95,6 +105,65 @@ function inspectWatch(watch,symbol,rows,now){
   if(bars.get(liveTime-MIN)?.close<trigger.high || !liveOK || live.close<trigger.high || live.low<=watch.floor)return state('WAIT_LIVE_HOLD');
   return state('READY',{confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.high,defendedLow:trigger.low,price:live.close,route:trigger.route});
 }
+
+// A new wave requires a freshly defended micro floor. The 18-candle chart
+// labels and 5-candle local sweep have different names and provenance.
+// The first completed pullback candle may predate the canonical close,
+// but its subsequent breakout must be observed AFTER the close.
+function inspectDefinitive(watch,symbol,bars,now,start,liveTime,live,liveOK,state,lostAt){
+  const closed=[];
+  for(let t=liveTime-MIN;closed.length<80;t-=MIN){
+    const b=bars.get(t);if(!tickRow(b,symbol,t,now,true))break;
+    closed.unshift(b);
+  }
+  let armed=null,trigger=null,utad=null,lastChart=null,acceptedSpring=null;
+  for(let i=0;i<closed.length;i++){
+    const b=closed[i],end=b.marketCloseTimeMs+1;
+    const chart=eventAt(closed,i,18),local=eventAt(closed,i,5);
+    if(chart)lastChart={type:chart.type,at:end,high:chart.high,low:chart.low};
+    if(chart?.type==='UTAD'){utad={high:chart.high,at:end};trigger=null;}
+    if(utad&&b.close>utad.high)utad=null;
+    if(b.marketOpenTimeMs<start-5*MIN)continue;
+    if(lostAt&&end<lostAt){armed=null;trigger=null;acceptedSpring=null;continue;}
+    if(armed&&b.low<armed.low){armed=null;trigger=null;}
+    if(acceptedSpring&&b.low<acceptedSpring.low){acceptedSpring=null;trigger=null;}
+    if(trigger&&b.low<trigger.low)trigger=null;
+    if(trigger&&b.close<trigger.high)trigger=null;
+    if(armed&&end>watch.closedMs&&b.close>armed.high&&b.close>b.open){
+      trigger={...armed,confirmedMs:end};acceptedSpring=trigger;
+      // A reclaimed spring after an upthrust is a new setup; the old
+      // upper liquidity level is a target/context, not an entry requirement.
+      if(utad&&armed.setupAt>utad.at)utad=null;
+      armed=null;
+    }
+    if((lostAt?chart?.type==='SPRING':(chart?.type==='SPRING'||local?.type==='SPRING'))&&
+        (lostAt||b.low>watch.floor)&& (lostAt||b.close>watch.level)){
+      armed={low:b.low,high:b.high,route:lostAt?'WYCKOFF_NOVA_ONDA':chart?.type==='SPRING'?'WYCKOFF_SPRING_18':'SWEEP_LOCAL_5',setupAt:end,newWave:Boolean(lostAt)};
+    }
+    // Defended retest of a real pullback: lower low vs prior bar, then
+    // a higher low with bullish recovery above its high (not every green tick).
+    const a=closed[i-2],test=closed[i-1];
+    if(a&&test&&test.low<a.low&&b.low>test.low&&b.close>test.high&&b.close>b.open&&
+        (lostAt?acceptedSpring&&test.low>acceptedSpring.low&&b.close>=acceptedSpring.high:test.low>watch.floor&&b.close>watch.level)&&end>watch.closedMs){
+      const candidate={low:test.low,high:test.high,route:lostAt?'WYCKOFF_NOVA_ONDA_RELOAD':'RELOAD_FUNDO_DEFENDIDO',newWave:Boolean(lostAt),setupAt:test.marketCloseTimeMs+1,confirmedMs:end};
+      if(!trigger||candidate.confirmedMs>trigger.confirmedMs)trigger=candidate;
+    }
+  }
+  const context={lastChart,utad,watchVersion:2,symbol,lostAt};
+  if(lostAt&&!acceptedSpring)return state('STRUCTURE_LOST',context);
+  if(utad)return state('WAIT_WYCKOFF_RECLAIM',context);
+  if(!trigger||now-trigger.confirmedMs>FRESH_MS)return state('WAIT_FRESH_BREAK',context);
+  if(!liveOK||live.close<trigger.high||live.low<=trigger.low||
+    closed.at(-1)?.close<trigger.high)return state('WAIT_LIVE_HOLD',context);
+  const recent=closed.slice(-14);
+  if(recent.length<5)return state('WAIT_USDM_1M',context);
+  const range=recent.reduce((sum,b,i)=>sum+Math.max(b.high-b.low,i?Math.abs(b.high-recent[i-1].close):0,i?Math.abs(b.low-recent[i-1].close):0),0)/recent.length;
+  const stop=trigger.low-range*.2;
+  if(!((trigger.newWave?stop>0:stop>watch.floor)&&stop<live.close))return state('WAIT_STRUCTURAL_STOP',context);
+  return state('READY',{...context,confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.high,
+    defendedLow:trigger.low,structuralStop:stop,price:live.close,route:trigger.route,newWave:trigger.newWave===true});
+}
+
 function gateAfterBe(base,observation){
   if(!observation)return base;
   return observation.status==='READY'
@@ -102,6 +171,24 @@ function gateAfterBe(base,observation){
     : {allowed:false,mode:'PAPER_BE_WATCH_1M',remainingSec:base.remainingSec,
         reason:({STRUCTURE_LOST:'retomada_1m_perdeu_fundo_original',WAIT_USDM_1M:'retomada_1m_aguarda_dados_usdm',
           WAIT_RECLAIM:'retomada_1m_aguarda_recuperar_nivel',WAIT_FRESH_BREAK:'retomada_1m_aguarda_rompimento_novo',
-          WAIT_LIVE_HOLD:'retomada_1m_aguarda_sustentar_nivel'})[observation.status]||'retomada_1m_aguardando'};
+          WAIT_LIVE_HOLD:'retomada_1m_aguarda_sustentar_nivel',WAIT_WYCKOFF_RECLAIM:'retomada_1m_utad_sem_recuperacao',WAIT_STRUCTURAL_STOP:'retomada_1m_stop_estrutural_invalido'})[observation.status]||'retomada_1m_aguardando'};
 }
-module.exports={openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe};
+// Describe the exact same chart markers on each native closed frame. This
+// is evidence for every original entry, not a second global scoring engine.
+function readWyckoffContext(stream,symbol,now){
+  const frames={};
+  for(const [tf,step] of [['1m',MIN],['5m',5*MIN],['15m',15*MIN]]){
+    const rows=stream?.closedWindow(symbol,tf,44,now)||[];
+    const final=rows.length>=19&&rows.every((b,i)=>b.marketSource==='BINANCE_USDM'&&b.marketSymbol===symbol&&b.marketTf===tf&&
+      b.marketOpenTimeMs===Math.floor(now/step)*step-(rows.length-i)*step&&b.marketCloseTimeMs===b.marketOpenTimeMs+step-1&&
+      b.marketObservedAtMs>b.marketCloseTimeMs&&b.marketObservedAtMs<=now);
+    if(!final){frames[tf]={status:'UNAVAILABLE'};continue;}
+    let last=null;
+    for(let i=Math.max(18,rows.length-12);i<rows.length;i++){
+      const marker=eventAt(rows,i);if(marker)last={...marker,at:rows[i].marketCloseTimeMs+1};
+    }
+    frames[tf]={status:'CLOSED_USDM',last};
+  }
+  return {mode:'CONTEXT_ONLY_EXCEPT_REENTRY',observedAt:now,frames};
+}
+module.exports={openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext};

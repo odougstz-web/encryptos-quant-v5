@@ -260,7 +260,7 @@ test('v2 macro context uses only continuous finalized USD-M pivots, never a form
  const h=3600000, start=Math.ceil(base/h)*h, now=start+5*h;
  const rows=[105,107,110,106,105].map((high,i)=>{const t=start+i*h;return {...row('1m',t,90),
  marketTf:'1h',marketCloseTimeMs:t+h-1,marketObservedAtMs:t+h,high};});
- const stream={availableClosedBars:(s,tf)=>tf==='1h'?rows:[]};
+ const stream={closedWindow:(s,tf)=>tf==='1h'?rows:[]};
  const out=readMacroSurf(stream,symbol,102,now,{asOfMs:now-1,ema:{'1D':3}});
  a.equal(out.references[0].price,110);a.equal(out.references[0].source,'TOPO_1H_ESTIMADO');
  a.equal(out.eassets.ema['1D'],3);

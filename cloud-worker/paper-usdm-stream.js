@@ -75,7 +75,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
   const frames=recordedTfs.filter(tf=>Object.hasOwn(MS,tf));
   const warmFrames=[...new Set(warmTfs)].filter(tf=>frames.includes(tf));
   const providesFullHistory=warmFrames.length>1;
-  const needed=(sym,tf)=>providesFullHistory?minClosed(sym,tf):HISTORY_REQUIRED;
+  const needed=(sym,tf)=>tf==='1m'&&sym!=='BTCUSDT'&&reentryWarmSymbols.includes(sym)?80:providesFullHistory?minClosed(sym,tf):HISTORY_REQUIRED;
   const hydrating=new Map(), nextWarm=new Map(), nextBackup=new Map();
   let backupBusy=false, backupRestored=0, backupPriorityRestored=0, backupPriorities=[];
   let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0, busy=false;
@@ -192,7 +192,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
           closedCount(sym,tf,at)>=needed(sym,tf))continue;
         sent++;
         nextWarm.set(sym+':'+tf,at+WARM_RETRY_MS);
-        const before=Math.floor(at/MS[tf])*MS[tf], limit=tf==='1m'&&sym!=='BTCUSDT'?CAP:capFor(tf,sym);
+        const before=Math.floor(at/MS[tf])*MS[tf], limit=tf==='1m'&&sym!=='BTCUSDT'?(reentryWarmSymbols.includes(sym)?82:CAP):capFor(tf,sym);
         try {
           const response=await historyFetch(sym,tf,before-1,limit);
           const stamped=now();
