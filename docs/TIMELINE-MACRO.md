@@ -1,0 +1,37 @@
+# Timeline macro: native export and separate historical backfill
+
+The existing F1 collector remains unchanged in selection, count, ordering,
+and polling interval. After the native panel snapshot is successfully saved,
+the new sidecar samples the already-exported source fields **before** derived
+matrix aliases and EXP BTC fallback values. This is not a new browser collector.
+
+- Scope: native Top 35 and BTC reference. No external universe or ranking change.
+- Frames: 1m, 5m, 15m, 30m, 1h, 4h, 1D, 1W when the corresponding native fields are actually present.
+- History: up to 600 observed time buckets per frame, gaps explicit. Each record
+  includes the panel receipt timestamp and actual sidecar observation time.
+  These are not validated candle closes. Missing values stay null, zero stays zero.
+- Native live context is refreshed on each existing panel receipt. For EMA,
+  record actual observed transitions and their bounding times; an absent or
+  stale feed never invents a transition. Context at a Paper decision is stored
+  descriptively; the current E1/E2/E3 qualification and structural risk are unchanged.
+- Private cloud archive path: timeline_native_v1, AES-256-GCM encrypted.
+  Use TIMELINE_ARCHIVE_KEY (strong stable secret) or existing FIREBASE_SECRET as
+  the key material; no key means no archive. Never log or publish the key.
+  No raw account-only timeline rows are committed to Git. Recovery validates
+  encrypted cursor and exact slots; failure is reported, not treated as data.
+- Collector heartbeat timelineNative exposes archive status, counts, and actual
+  timestamps. The Paper radar timelineNativeContext reports observation readiness.
+- For historical replay: authorized historical export/import is still required.
+  Screen labels from Timeline are not the source receipt timestamp; don't
+  assign a later observation to an earlier decision. The archive does not claim
+  a full 600-candle backfill or a native EMA for absent TFs.
+- Offline reader: provide a private export of the encrypted archive and set the
+  same stable key in the environment. Run
+  `node tools/timeline-native-read.cjs archive.json SKYAIUSDT 2026-12-22T03:00:00Z private-output.json`.
+  Files are written with private permissions. Do not commit the output/key.
+- Reusing the private SQLite Timeline pilot: import native authorized historical
+  exports separately, with symbol, timeframe, displayed time label, observation
+  time and source. Wait for full native export to finish and preserve distinct
+  observations. Do not treat the historical sample as a live candle or publish
+  the account-only source rows. No additional automated navigation of the
+  provider's account-only Timeline has been enabled by this version.

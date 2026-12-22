@@ -42,6 +42,7 @@ jobs:
         env:
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL || vars.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com' }}
           FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET || vars.FIREBASE_SECRET }}
+          TIMELINE_ARCHIVE_KEY: ${{ secrets.TIMELINE_ARCHIVE_KEY }}
           EASSETS_EMAIL: ${{ secrets.EASSETS_EMAIL }}
           EASSETS_PASSWORD: ${{ secrets.EASSETS_PASSWORD }}
           EASSETS_COOKIES_JSON: ${{ secrets.EASSETS_COOKIES_JSON }}
