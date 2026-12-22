@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.33';
+const VERSION = '5.6.34';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -4857,6 +4857,7 @@ async function runCloudAlertCycle() {
       profileTimeframe: sig.profileTimeframe || null,
       surfPresetVersion: 2,
       paperStructuralSurfVersion: 2,
+      paperSurfTrailVersion: 2,
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
       paperExitMaxHoldEligible: true,
