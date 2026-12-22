@@ -1,0 +1,32 @@
+/* Timeline de contexto: oito TFs, visual compacto e sem confundir ausência com neutro. */
+.dp-timeline {margin-top:10px;padding-top:9px;border-top:1px solid #27272e;color:#b7b7c2;font-size:10px}
+.dp-tl-head {display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap}
+.dp-tl-head strong {color:#e0e3e8;font-size:11px}
+.dp-tl-head span {color:#9195a0}
+.dp-tl-phase {margin:5px 0 7px;color:#8dced5}
+.dp-tl-grid {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+.dp-tl-tile {display:grid;min-width:0;text-align:center;padding:5px 2px;border:1px solid #30333c;border-radius:7px;background:#13141a;color:#a1a1ad;font-size:9px}
+.dp-tl-tile b {color:#e8eaec;font-size:10px}
+.dp-tl-tile[data-ema=POSITIVE] {color:#00ff88;background:#09261b;border-color:#195c40}
+.dp-tl-tile[data-ema=NEGATIVE] {color:#ff687d;background:#2a111b;border-color:#662b3b}
+.dp-tl-tile[data-ema=NEUTRAL] {color:#d1b36f}
+.dp-tl-tile small {color:inherit;font-size:9px}
+.dp-tl-detail {margin-top:7px}
+.dp-tl-detail summary {cursor:pointer;color:#a4cbd0;font-size:10px;padding:3px 0}
+.dp-tl-detail summary:focus-visible {outline:2px solid #00ff88}
+.dp-tl-facts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:5px}
+.dp-tl-fact {display:grid;gap:2px;border:1px solid #2c2f36;background:#111318;border-radius:7px;padding:6px;overflow-wrap:anywhere}
+.dp-tl-fact strong {color:#e8eaec}
+.dp-tl-fact small {color:#9599a5}
+@media(max-width:640px){.dp-tl-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.dp-tl-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.eq-se-timeline {margin-top:7px;border:1px solid #26323b;border-radius:9px;padding:5px 7px;background:#0d1117;min-width:0;cursor:default}
+.eq-se-timeline>summary {cursor:pointer;display:flex;justify-content:space-between;gap:6px;font-size:10px;font-weight:700;color:#73cdd9;list-style:none}
+.eq-se-timeline>summary::after {content:'+';color:#73cdd9}
+.eq-se-timeline[open]>summary::after {content:'−'}
+.eq-se-timeline [data-se-timeline-status] {margin-left:auto;color:#a1a1ad;font-weight:500}
+.eq-se-timeline .dp-timeline {border-top:0;margin-top:3px;padding-top:3px}
+.eq-se-top10-pill .dp-tl-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
+.eq-se-top10-pill .dp-tl-facts {grid-template-columns:repeat(2,minmax(0,1fr))}
+.eq-se-card5 .dp-tl-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
+.eq-se-card5 .dp-tl-facts {grid-template-columns:repeat(2,minmax(0,1fr))}

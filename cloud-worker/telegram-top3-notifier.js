@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.31';
+const VERSION = '5.6.32';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -40,7 +40,7 @@ const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js')
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
 const {readLocalContext}=require('./timeline-native-archive');
-const {projectTimelineContext,projectTimelineTop5,projectTimelineOpen}=require('./timeline-context-fusion');
+const {projectTimelineContext,projectTimelineTop5,projectTimelineOpen,projectTimelinePanel}=require('./timeline-context-fusion');
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -5028,7 +5028,7 @@ async function runCloudAlertCycle() {
     sweepContext = projectSweepContext({top10:sweepTop10,top5:paperRows,stream:paperUsdmStream,now:Date.now()});
     void archiveSweepContext(sweepContext,cycle);
   } catch (_) { /* An unavailable context must never affect Paper. */ }
-  let timelineTop5Context=[],timelineOpenContext=[];
+  let timelineTop5Context=[],timelineOpenContext=[],timelinePanelContext=[];
   // Desk is a live diagnostic: take the most recent observed batch at
   // publication, separately from the as-of decision context above.
   // Never change the selected candidates, ledger, or execution prices.
@@ -5038,6 +5038,7 @@ async function runCloudAlertCycle() {
   const deskTimelineCoins=timelineCoinsFromSnapshot(deskTimeline);
   try{timelineTop5Context=projectTimelineTop5(paperRows,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
   try{if(paperLedgerReady&&paperMigrationsReady)timelineOpenContext=projectTimelineOpen(getPaperLedger().getCachedState()?.positions,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
+  try{timelinePanelContext=projectTimelinePanel(deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
@@ -5049,6 +5050,7 @@ async function runCloudAlertCycle() {
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
     timelineHistoryQueue:timelineHistoryQueue.status(),
     timelineTop5Context,
+    timelinePanelContext,
     timelineOpenContext,
     timelineNativeContext:{status:deskTimeline?'OBSERVED':'UNAVAILABLE',reason:deskTimelineRead.status,decisionStatus:timelineRead.status,observedAt:deskTimeline?.observedAt??null,sourceBatchMs:deskTimeline?.sourceBatchMs??null,symbols:Object.keys(deskTimeline?.symbols||{}).length,mode:'CONTEXT_ONLY'},
     paperSurfPolicy:{version:2,mode:'STRUCTURAL_LIQUIDITY_NET_BE_AFTER_LIQ1',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},

@@ -59,4 +59,9 @@ function projectTimelineOpen(positions,coins,queue,asOf){
    typeof p.symbol==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(p.symbol)).map(p=>p.symbol))];
  return symbols.map(symbol=>({symbol,...projectTimelineContext(coins?.[symbol]?.__timelineContext,queue.context(symbol,asOf),asOf)}));
 }
-module.exports={projectTimelineContext,projectTimelineTop5,projectTimelineOpen};
+function projectTimelinePanel(coins,queue,asOf){
+ // Only the already-observed native export; no expanded discovery universe.
+ return Object.keys(coins||{}).filter(symbol=>/^[A-Z0-9]{1,25}USDT$/.test(symbol)).slice(0,36)
+   .map(symbol=>({symbol,...projectTimelineContext(coins[symbol]?.__timelineContext,queue.context(symbol,asOf),asOf)}));
+}
+module.exports={projectTimelineContext,projectTimelineTop5,projectTimelineOpen,projectTimelinePanel};

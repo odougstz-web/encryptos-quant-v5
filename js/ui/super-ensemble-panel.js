@@ -87,6 +87,8 @@
   var klineCache = new Map();
   var paperUnavailableUntil = 0;
   var top5AuditCache = new Map();
+  var timelineExpanded = new Set();
+  var timelineDetailsExpanded = new Set();
 
   var state = {
     open: true,
@@ -1378,7 +1380,35 @@
     });
   }
 
+  function timelineSlot(symbol,area){
+    var key=area+'|'+symbol;
+    return '<details class="eq-se-timeline" data-se-timeline="'+esc(symbol)+'" data-se-timeline-key="'+esc(key)+'"'+(timelineExpanded.has(key)?' open':'')+'><summary><span>Timeline</span><span data-se-timeline-status>—</span></summary><div data-se-timeline-body></div></details>';
+  }
+  function renderTimelineCards(){
+    if(typeof document==='undefined')return;
+    const api=root.EncryptosBacktestTelegramPaper,ui=root.EncryptosDeskPositions;
+    document.querySelectorAll('[data-se-timeline]').forEach(function(slot){
+      const symbol=slot.dataset.seTimeline,key=slot.dataset.seTimelineKey;
+      const raw=api?.workerTimelineContext?.(symbol);
+      const view=raw&&ui?.timelineView?.(raw,Date.now());
+      const status=slot.querySelector('[data-se-timeline-status]'),body=slot.querySelector('[data-se-timeline-body]');
+      if(status)status.textContent=view?view.frames.filter(f=>f.observed).length+'/8 TFs':'sem leitura';
+      if(!body||!ui?.timelineHtml)return;
+      const previous=body.querySelector('details[data-position-key]');
+      if(previous){if(previous.open)timelineDetailsExpanded.add('timeline|'+key);else timelineDetailsExpanded.delete('timeline|'+key);}
+      if(slot.open){
+        const next=ui.timelineHtml({id:key,symbol,timeline:view},timelineDetailsExpanded);
+        if(body.dataset.rendered!==next){body.innerHTML=next;body.dataset.rendered=next;}
+      }
+      slot.onclick=function(ev){ev.stopPropagation();};
+      slot.ontoggle=function(){
+        if(slot.open){timelineExpanded.add(key);renderTimelineCards();}
+        else timelineExpanded.delete(key);
+      };
+    });
+  }
   function renderPaperSwitch() {
+    renderTimelineCards();
     renderSweepContext();
     document.querySelectorAll('[data-worker-symbol]').forEach(function (line) {
       const api = root.EncryptosBacktestTelegramPaper;
@@ -1520,7 +1550,7 @@
               '<div style="display:flex;justify-content:space-between;font-size:9px;color:#8a8a95;margin-top:3px;">' +
                 '<span>' + c.trMin1 + '/m (' + c.tpsRatio + 'x)</span>' +
                 '<span>OI5 ' + fmtSigned(c.oiEff, 1) + ' · 4H ' + fmtSigned(c.oiTr4h, 0) + '</span>' +
-              '</div><div hidden data-sweep-context="' + esc(c.symbol) + '" style="color:#67e8f9;font-size:9px;margin-top:4px;"></div></div>';
+              '</div><div hidden data-sweep-context="' + esc(c.symbol) + '" style="color:#67e8f9;font-size:9px;margin-top:4px;"></div>' + timelineSlot(c.symbol,'top10') + '</div>';
           }).join('') + '</div>'
       : '<div style="padding:12px;border-radius:12px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
           'Nenhuma moeda qualificada nesta gaveta no momento (Faca Caindo e Moedas Zumbis foram filtradas).' + '</div>';
@@ -1561,6 +1591,7 @@
                     '<div>HFT: <strong style="color:#fff;">' + (it.trMin1 || 0) + '/m (' + (it.tpsRatio || 1).toFixed(1) + 'x)</strong></div>' +
                     '<div>OI 5m/4h: <strong class="' + ((it.oiEff || 0) > 0 ? 'sem-great' : 'sem-warn') + '">' + fmtSigned(it.oiEff, 1) + ' / ' + fmtSigned(it.oiTr4h || 0, 0) + '</strong></div>' +
                   '</div>' +
+                  timelineSlot(it.symbol,'top5') +
                 '</div>' +
                 '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px;padding-top:6px;border-top:1px solid #1c1c22;">' +
                   '<div style="display:flex;gap:5px;">' +
@@ -1575,6 +1606,11 @@
                 '</div></div>';
             }).join('') + '</div>';
 
+    Array.prototype.forEach.call(host.querySelectorAll('[data-se-timeline]'),function(slot){
+      if(slot.open)timelineExpanded.add(slot.dataset.seTimelineKey);else timelineExpanded.delete(slot.dataset.seTimelineKey);
+      const detail=slot.querySelector('details[data-position-key]');
+      if(detail){if(detail.open)timelineDetailsExpanded.add(detail.dataset.positionKey);else timelineDetailsExpanded.delete(detail.dataset.positionKey);}
+    });
     host.innerHTML =
       '<div class="eq-se-shell space-y-3 mb-3.5" style="' + (state.onlyBinanceAlpha ? 'border-color:rgba(249,115,22,.45);' : '') + '">' +
         '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid #232329;">' +
