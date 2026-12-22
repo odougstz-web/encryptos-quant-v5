@@ -217,12 +217,42 @@ function inspectDefinitive(watch,symbol,bars,now,start,liveTime,live,liveOK,stat
     defendedLow:trigger.low,structuralStop:stop,price:live.close,route:trigger.route,newWave:trigger.newWave===true});
 }
 
+// Essential recovery rule: a stopped wave has already lost a structural
+// level. A one-minute micro bounce alone cannot recreate that structure.
+// A final 5m close must reclaim the old invalidation, OR a genuinely new
+// 5m defended base below it must be confirmed and protected. No independent
+// EMA, OI, ML, score or time-delay gate; BE/reloads with intact risk are unchanged.
+function confirmHardStop5m(observation,symbol,rows,now){
+  if(observation?.kind!=='HARD_STOP'||observation.status!=='READY')return observation;
+  const width=5*MIN,current=Math.floor(now/width)*width;
+  const valid=b=>b?.marketSource==='BINANCE_USDM'&&b.marketSymbol===symbol&&b.marketTf==='5m'&&
+    (FINAL_TRANSPORTS.has(b.marketTransport)||b.marketTransport==='BINANCE_USDM_FINAL_1M_AGGREGATE')&&
+    Number.isSafeInteger(b.marketOpenTimeMs)&&b.marketOpenTimeMs%width===0&&
+    b.marketCloseTimeMs===b.marketOpenTimeMs+width-1&&Number.isSafeInteger(b.marketObservedAtMs)&&b.marketObservedAtMs>b.marketCloseTimeMs&&
+    b.marketObservedAtMs<=now&&[b.open,b.high,b.low,b.close].every(positive)&&
+    b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close);
+  const final=(Array.isArray(rows)?rows:[]).filter(valid),byTime=new Map(final.map(b=>[b.marketOpenTimeMs,b]));
+  const b=byTime.get(current-width),test=byTime.get(current-2*width),a=byTime.get(current-3*width);
+  const evidence={timeframe:'5m',close:b?.close??null,closeAt:b?b.marketCloseTimeMs+1:null,
+    oldFloor:observation.floor};
+  const wait=status=>({...observation,status,reentryStructure:{...evidence,state:status}});
+  if(!b||observation.symbol!==symbol||!Number.isSafeInteger(observation.closedMs)||!positive(observation.floor)||!positive(observation.price))return wait('WAIT_USDM_5M');
+  if(b.marketCloseTimeMs+1<=observation.closedMs)return wait('WAIT_5M_STRUCTURE');
+  if(b.close>=observation.floor&&observation.price>=observation.floor)
+    return {...observation,reentryStructure:{...evidence,state:'OLD_FLOOR_RECLAIMED'}};
+  if(a&&test&&test.marketOpenTimeMs>=observation.closedMs&&test.low<a.low&&b.low>test.low&&
+     b.close>test.high&&b.close>b.open&&observation.price>=test.high&&
+     observation.structuralStop<test.low)
+    return {...observation,reentryStructure:{...evidence,state:'NEW_5M_DEFENDED_BASE',floor:test.low,level:test.high}};
+  return wait('WAIT_5M_STRUCTURE');
+}
+
 function gateAfterBe(base,observation){
   if(!observation)return base;
   return observation.status==='READY'
-    ? {allowed:true,mode:observation.kind==='HARD_STOP'?'PAPER_STOP_NEW_STRUCTURE_1M':'PAPER_BE_RECLAIM_1M',reason:'retomada_1m_confirmada',remainingSec:0}
+    ? {allowed:true,mode:observation.reentryStructure?'PAPER_STOP_RECOVERY_1M_5M':observation.kind==='HARD_STOP'?'PAPER_STOP_NEW_STRUCTURE_1M':'PAPER_BE_RECLAIM_1M',reason:observation.reentryStructure?'retomada_1m_estrutura_5m_confirmada':'retomada_1m_confirmada',remainingSec:0}
     : {allowed:false,mode:observation.kind==='HARD_STOP'?'PAPER_STOP_WATCH_1M':'PAPER_BE_WATCH_1M',remainingSec:base.remainingSec,
-        reason:({STRUCTURE_LOST:'retomada_1m_perdeu_fundo_original',WAIT_USDM_1M:'retomada_1m_aguarda_dados_usdm',
+        reason:({STRUCTURE_LOST:'retomada_1m_perdeu_fundo_original',WAIT_USDM_1M:'retomada_1m_aguarda_dados_usdm',WAIT_USDM_5M:'retomada_5m_aguarda_dados_usdm',WAIT_5M_STRUCTURE:'retomada_5m_aguarda_estrutura_defendida',
           WAIT_RECLAIM:'retomada_1m_aguarda_recuperar_nivel',WAIT_FRESH_BREAK:'retomada_1m_aguarda_rompimento_novo',
           WAIT_LIVE_HOLD:'retomada_1m_aguarda_sustentar_nivel',WAIT_WYCKOFF_RECLAIM:'retomada_1m_utad_sem_recuperacao',WAIT_STRUCTURAL_STOP:'retomada_1m_stop_estrutural_invalido'})[observation.status]||'retomada_1m_aguardando'};
 }
@@ -244,4 +274,4 @@ function readWyckoffContext(stream,symbol,now){
   }
   return {mode:'CONTEXT_ONLY_EXCEPT_REENTRY',observedAt:now,frames};
 }
-module.exports={openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext};
+module.exports={openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext,confirmHardStop5m};
