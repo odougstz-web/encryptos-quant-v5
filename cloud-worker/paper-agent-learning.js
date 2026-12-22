@@ -33,7 +33,7 @@ function inputs(row){
     above:Number.isInteger(b?.count)?b.count/5:null,
     returned:b && b.state!=='WARMUP'?Number(b.state==='RETURNED'):null,
     resume:c?.sweep && c.sweep.stage!=='WARMUP'?Number(c.route==='RECLAIM'):null,
-    phase:/^F[2-6]$/.test(c?.phase)?Number(c.phase[1])/6:null,
+    phase:/^F[1-6]$/.test(c?.phase)?Number(c.phase[1])/6:null,
     room:c?.close>0 && b?.ceiling>0?scale(b.ceiling/c.close-1,.03):null,
     stop:scale(c?.stopPct,3),lev:scale(c?.leverage,10),breakeven:scale(c?.bePct,2),
     speed:scale(c?.tps,3),buy:Number.isFinite(c?.buyShare)?2*c.buyShare-1:null,

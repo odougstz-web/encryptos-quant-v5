@@ -262,3 +262,14 @@ test('Zero disables the ordinary timer only, unlimited entries require opt-in', 
   assert.equal(unbounded.cooldownSec,1260);
   assert.equal(mergeRuntimeConfig({}).cooldownSec,2700);
 });
+
+test('Desk risk, Cloud and sync receipt preserve zero and custom ROE points',()=>{
+  const desk=require('../js/core/engine-control-config');
+  for(const roe of [0,8,12,35]){
+    const control=desk.normalizePaperRisk({risk:{beTriggerRoePct:roe}});
+    const cfg={...desk.toLegacy(control),engineControl:control,paused:false};
+    const effective=mergeRuntimeConfig(cfg);
+    assert.equal(effective.beTriggerRoePct,roe);
+    assert.equal(buildConfigSyncReceipt('telegramCloud',cfg,Date.now(),'APPLIED',1,effective).configSnapshot.beTriggerRoePct,roe);
+  }
+});

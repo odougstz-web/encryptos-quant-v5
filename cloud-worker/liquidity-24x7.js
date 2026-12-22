@@ -1,32 +1,10 @@
-/**
- * ENCRYPTOS QUANT v5 — MOTOR DE LIQUIDEZ, PISCINAS DE ALAVANCAGEM (10x–50x) & LIQUIDAÇÕES 24/7 NA NUVEM
- * Arquivo Oficial: cloud-worker/liquidity-24x7.js (v2.0.0)
- * Node.js 20 Puro (Zero Dependências Externas) • 100% Imune a HTTP 451 nos EUA (GitHub Actions)
- *
- * O que mudou na v2.0.0 (Auditoria Completa de Microestrutura):
- *  1. MAPA MAGNÉTICO DE PISCINAS DE ALAVANCAGEM VIRGENS (5x, 10x, 20x, 25x, 50x, 100x + WIPEOUT TRACKING):
- *     - Respeita o teto real de alavancagem e MMR de cada contrato (ex: 20x/25x em Binance Alpha vs 100x em Majors);
- *     - Ancora clusters de abertura de posições (Candles 15m VWAP + Volume/OI + LSR + EQH/EQL) e APAGA
- *       dinamicamente qualquer piscina cujo preço já foi varrido por pavios posteriores (só sobram piscinas virgens!);
- *     - Entrega shortLiqPoolAbove e longLiqPoolBelow prontos para o Bot (Passos 1–3) e para o Heatmap do chart.html.
- *  2. LIQUIDAÇÕES FORÇADAS EXECUTADAS MULTI-EX + DETECTOR DERIVATIVO (ZERO ERRO 451):
- *     - Coleta ordens reais de liquidação (OKX Swap liquidation-orders + detector de flush por queda de OI + HFT),
- *       mantendo histórico recente (recentEvents) para plotar bolhas de liquidação imediatas ao abrir o gráfico.
- *  3. PROFUNDIDADE EXECUTÁVEL (±1% / ±2% USD) & FILTRO ANTI-SPOOFING POR PERSISTÊNCIA:
- *     - Soma Order Book L2 em USD de 6 fontes (Binance Perp, Binance Vision Spot, OKX Swap+Spot, Bitget Perp,
- *       Hyperliquid Perp e Bybit Perp) com alinhamento automático de escala 1000x/1000000x;
- *     - Rastreia a firmeza de cada parede ao longo dos ciclos: diferencia Parede Institucional Firme (isFirm)
- *       de Ordem Fantasma cancelada antes do toque (spoofingWarning).
- *  4. SEPARAÇÃO ENTRE BOLSÃO DE EXPLOSÃO (AIR POCKET) vs. VÁCUO REAL DE EXAUSTÃO:
- *     - Livro ASK fino COM piscina virgem de Shorts acima = airPocketAbove (combustível explosivo pró-Long, nunca veto!);
- *     - Vácuo perigoso (exhaustionVacuum) só acende quando as piscinas na direção do movimento já foram limpas e o OI para.
- */
+// Binance USD-M book and estimated OI cohorts. Legacy exports are isolated.
 'use strict';
 const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 
 const fs = require('fs');
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
@@ -42,13 +20,11 @@ const LOCAL_IPC_LIQ_OUTPUT_PATH = String(
 
 const ROUNDTRIP_COST = 0.0015;      // 0,10% Taker ida/volta + 0,05% slippage
 const CACHE_TTL_MS = Math.max(8000, Number(process.env.LIQ_CACHE_TTL_MS || 15000));
-const POOLS_TTL_MS = Math.max(25000, Number(process.env.LIQ_POOLS_TTL_MS || 45000));
 const POLL_SEC = Math.max(15, Number(process.env.LIQ_POLL_SEC || 22));
 const MAX_RUN_MINUTES = Math.max(5, Number(process.env.MAX_RUN_MINUTES || 236));
 const MAX_SYNC_COINS = Math.max(10, Math.min(24, Number(process.env.LIQ_MAX_COINS || 18)));
 
 const BIN_STEP_PCT = 0.25;          // Agrupamento granular de paredes a cada 0,25%
-const POOL_BIN_STEP_PCT = 0.32;     // Agrupamento de piscinas de liquidação a cada 0,32%
 const MAX_SCAN_DIST_PCT = 25.0;     // Raio de varredura do book e alavancagens (±25%)
 const FUNDING_TRAP_LIMIT = 0.00045; // +0,045% veto de topo / -0,045% veto de fundo
 
@@ -59,7 +35,7 @@ const MID_HIGH_LEV_BASES = new Set([
 ]);
 
 const memoryCache = new Map();
-const poolsCache = new Map();
+
 const wallPersistenceMemory = new Map();
 const oiRingMemory = new Map();
 const liqEventsMemory = new Map();
@@ -274,138 +250,9 @@ async function fetchBinancePerpBook(meta, refPrice) {
   const bids = normalizeBookSide(data.bids, refPrice, false);
   const asks = normalizeBookSide(data.asks, refPrice, true);
   if (!bids.length && !asks.length) return null;
-  return { source: 'BINANCE_PERP', bids, asks };
+  return { source: 'BINANCE_PERP', observedAt: Date.now(), bids, asks };
 }
 
-async function fetchBinanceVisionSpotBook(meta, refPrice) {
-  const spotSym = `${meta.rawBase}USDT`;
-  const url = `https://data-api.binance.vision/api/v3/depth?symbol=${encodeURIComponent(spotSym)}&limit=500`;
-  const data = await fetchJsonSafe(url, {}, 3800);
-  if (!data || !Array.isArray(data.bids) || !Array.isArray(data.asks)) return null;
-  const bids = normalizeBookSide(data.bids, refPrice, false);
-  const asks = normalizeBookSide(data.asks, refPrice, true);
-  if (!bids.length && !asks.length) return null;
-  return { source: 'BINANCE_SPOT', bids, asks };
-}
-
-async function fetchOkxUnifiedBook(meta, refPrice) {
-  // Prioriza Spot USD real p/ escala unitária limpa -> fallback SWAP na OKX (100% funcional nos EUA!)
-  const spotUrl = `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(`${meta.rawBase}-USDT`)}&sz=200`;
-  const spotData = await fetchJsonSafe(spotUrl, {}, 3400);
-  const sRow = Array.isArray(spotData?.data) ? spotData.data[0] : null;
-  if (sRow && Array.isArray(sRow.bids) && Array.isArray(sRow.asks)) {
-    const bids = normalizeBookSide(sRow.bids, refPrice, false);
-    const asks = normalizeBookSide(sRow.asks, refPrice, true);
-    if (bids.length || asks.length) return { source: 'OKX_BOOK', bids, asks };
-  }
-
-  const swapUrl = `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(`${meta.rawBase}-USDT-SWAP`)}&sz=200`;
-  const swapData = await fetchJsonSafe(swapUrl, {}, 3400);
-  const row = Array.isArray(swapData?.data) ? swapData.data[0] : null;
-  if (row && Array.isArray(row.bids) && Array.isArray(row.asks)) {
-    const bids = normalizeBookSide(row.bids, refPrice, false);
-    const asks = normalizeBookSide(row.asks, refPrice, true);
-    if (bids.length || asks.length) return { source: 'OKX_PERP', bids, asks };
-  }
-  return null;
-}
-
-async function fetchBitgetFuturesBook(meta, refPrice) {
-  const candidates = [meta.symbol];
-  if (meta.rawBase !== meta.baseWithPrefix) candidates.push(`${meta.rawBase}USDT`);
-  for (const sym of candidates) {
-    const url = `https://api.bitget.com/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol=${encodeURIComponent(sym)}&limit=100`;
-    const data = await fetchJsonSafe(url, {}, 3800);
-    const res = data?.data;
-    if (res && Array.isArray(res.bids) && Array.isArray(res.asks)) {
-      const bids = normalizeBookSide(res.bids, refPrice, false);
-      const asks = normalizeBookSide(res.asks, refPrice, true);
-      if (bids.length || asks.length) return { source: 'BITGET_PERP', bids, asks };
-    }
-  }
-  return null;
-}
-
-async function fetchBybitLinearBook(meta, refPrice) {
-  const candidates = [meta.symbol];
-  if (meta.rawBase !== meta.baseWithPrefix) candidates.push(`${meta.rawBase}USDT`);
-  for (const sym of candidates) {
-    const url = `https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${encodeURIComponent(sym)}&limit=200`;
-    const data = await fetchJsonSafe(url, {}, 3200);
-    const res = data?.result;
-    if (res && Array.isArray(res.b) && Array.isArray(res.a)) {
-      const bids = normalizeBookSide(res.b, refPrice, false);
-      const asks = normalizeBookSide(res.a, refPrice, true);
-      if (bids.length || asks.length) return { source: 'BYBIT_PERP', bids, asks };
-    }
-  }
-  return null;
-}
-
-async function fetchHyperliquidBook(meta, refPrice) {
-  const coins = meta.prefixMult === 1000 ? [`k${meta.rawBase}`, meta.rawBase] : [meta.rawBase];
-  for (const coin of coins) {
-    const data = await fetchJsonSafe(
-      'https://api.hyperliquid.xyz/info',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'l2Book', coin })
-      },
-      3800
-    );
-    const lvls = data?.levels;
-    if (Array.isArray(lvls) && Array.isArray(lvls[0]) && Array.isArray(lvls[1])) {
-      const bids = normalizeBookSide(lvls[0], refPrice, false);
-      const asks = normalizeBookSide(lvls[1], refPrice, true);
-      if (bids.length || asks.length) return { source: 'HYPERLIQUID', bids, asks };
-    }
-  }
-  return null;
-}
-
-async function fetchFundingRateResilient(meta) {
-  const bData = await fetchJsonSafe(
-    `https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${encodeURIComponent(meta.symbol)}`,
-    {},
-    2400
-  );
-  if (bData && bData.lastFundingRate !== undefined) return num(bData.lastFundingRate, 0);
-
-  const bgCandidates = [meta.symbol];
-  if (meta.rawBase !== meta.baseWithPrefix) bgCandidates.push(`${meta.rawBase}USDT`);
-  for (const sym of bgCandidates) {
-    const bgData = await fetchJsonSafe(
-      `https://api.bitget.com/api/v2/mix/market/current-fund-rate?symbol=${encodeURIComponent(sym)}&productType=usdt-futures`,
-      {},
-      2600
-    );
-    const bgRow = Array.isArray(bgData?.data) ? bgData.data[0] : null;
-    if (bgRow && bgRow.fundingRate !== undefined) return num(bgRow.fundingRate, 0);
-  }
-
-  const okxData = await fetchJsonSafe(
-    `https://www.okx.com/api/v5/public/funding-rate?instId=${encodeURIComponent(`${meta.rawBase}-USDT-SWAP`)}`,
-    {},
-    2600
-  );
-  const okxRow = Array.isArray(okxData?.data) ? okxData.data[0] : null;
-  if (okxRow && okxRow.fundingRate !== undefined) return num(okxRow.fundingRate, 0);
-
-  const byData = await fetchJsonSafe(
-    `https://api.bybit.com/v5/market/tickers?category=linear&symbol=${encodeURIComponent(meta.symbol)}`,
-    {},
-    2400
-  );
-  const byRow = byData?.result?.list?.[0];
-  if (byRow && byRow.fundingRate !== undefined && byRow.fundingRate !== '') return num(byRow.fundingRate, 0);
-
-  return 0;
-}
-
-/* =========================================================================
- * 4. PAREDES INSTITUCIONAIS, PROFUNDIDADE EXECUTÁVEL (±1%/±2%) & ANTI-SPOOFING
- * ========================================================================= */
 function buildClusteredWallsAndDepth(books, refPrice, isAsk) {
   const buckets = new Map();
   let totalUsd = 0;
@@ -578,287 +425,14 @@ function evaluateWallPersistenceAndSpoofing(symbol, refPrice, askSide, bidSide) 
 }
 
 /* =========================================================================
- * 5. MAPA MAGNÉTICO DE PISCINAS DE ALAVANCAGEM (10x–50x) + WIPEOUT TRACKING
  * ========================================================================= */
-async function fetch15mCandlesUsSafe(meta, limit = 96) {
-  // Ordem resiliente e imune a HTTP 451 nos EUA (Bitget Perp -> OKX Swap -> Binance Vision -> FAPI)
-  const bgCandidates = [meta.symbol];
-  if (meta.rawBase !== meta.baseWithPrefix) bgCandidates.push(`${meta.rawBase}USDT`);
-
-  for (const sym of bgCandidates) {
-    const bgUrl = `https://api.bitget.com/api/v2/mix/market/candles?productType=USDT-FUTURES&symbol=${encodeURIComponent(sym)}&granularity=15m&limit=${limit}`;
-    const bg = await fetchJsonSafe(bgUrl, {}, 3800);
-    if (Array.isArray(bg?.data) && bg.data.length >= 24) {
-      return bg.data
-        .map((k) => ({
-          time: Math.floor(num(k[0], 0) / 1000),
-          open: num(k[1], 0),
-          high: num(k[2], 0),
-          low: num(k[3], 0),
-          close: num(k[4], 0),
-          volume: num(k[6], 0) || (num(k[5], 0) * num(k[4], 0))
-        }))
-        .filter((b) => b.time > 0 && b.close > 0)
-        .sort((a, b) => a.time - b.time);
-    }
-  }
-
-  const okxUrl = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(`${meta.rawBase}-USDT-SWAP`)}&bar=15m&limit=${limit}`;
-  const okx = await fetchJsonSafe(okxUrl, {}, 3800);
-  if (Array.isArray(okx?.data) && okx.data.length >= 24) {
-    return okx.data
-      .map((k) => ({
-        time: Math.floor(num(k[0], 0) / 1000),
-        open: num(k[1], 0),
-        high: num(k[2], 0),
-        low: num(k[3], 0),
-        close: num(k[4], 0),
-        volume: num(k[7], 0) || (num(k[5], 0) * num(k[4], 0))
-      }))
-      .filter((b) => b.time > 0 && b.close > 0)
-      .sort((a, b) => a.time - b.time);
-  }
-
-  const visUrl = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(`${meta.rawBase}USDT`)}&interval=15m&limit=${limit}`;
-  const vis = await fetchJsonSafe(visUrl, {}, 3800);
-  if (Array.isArray(vis) && vis.length >= 24) {
-    const mult = meta.prefixMult || 1;
-    return vis
-      .map((k) => ({
-        time: Math.floor(num(k[0], 0) / 1000),
-        open: num(k[1], 0) * mult,
-        high: num(k[2], 0) * mult,
-        low: num(k[3], 0) * mult,
-        close: num(k[4], 0) * mult,
-        volume: num(k[7], 0) || (num(k[5], 0) * num(k[4], 0))
-      }))
-      .filter((b) => b.time > 0 && b.close > 0)
-      .sort((a, b) => a.time - b.time);
-  }
-
-  const fapiUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(meta.symbol)}&interval=15m&limit=${limit}`;
-  const fapi = await fetchJsonSafe(fapiUrl, {}, 3200);
-  if (Array.isArray(fapi) && fapi.length >= 24) {
-    return fapi
-      .map((k) => ({
-        time: Math.floor(num(k[0], 0) / 1000),
-        open: num(k[1], 0),
-        high: num(k[2], 0),
-        low: num(k[3], 0),
-        close: num(k[4], 0),
-        volume: num(k[7], 0) || (num(k[5], 0) * num(k[4], 0))
-      }))
-      .filter((b) => b.time > 0 && b.close > 0)
-      .sort((a, b) => a.time - b.time);
-  }
-
-  return [];
+const {loadCohorts}=require('./usdm-cohorts');
+// Preserve the exported method name for callers. Legacy dollar estimates
+// are deliberately absent. Visible depth and estimated zones stay separate.
+async function buildSyntheticLiquidationPools(symbol) {
+  return loadCohorts(symbol,fetchJsonSafe);
 }
 
-async function buildSyntheticLiquidationPools(symbol, refPrice, opts = {}) {
-  const meta = parseSymbolMeta(symbol);
-  const now = Date.now();
-  const cached = poolsCache.get(meta.symbol);
-  if (!opts.forceFreshPools && cached && (now - cached.ts) < POOLS_TTL_MS && Math.abs(cached.refPrice - refPrice) / refPrice < 0.012) {
-    return cached.data;
-  }
-
-  const oiUsd = Math.max(500000, num(opts.oiUsd, 8e6));
-  const lsrVal = clamp(num(opts.lsr, 1.25), 0.15, 6.0);
-  const lsrTrend = num(opts.lsrTrend, 0);
-  const fundingRate = num(opts.fundingRate, 0);
-  const spec = opts.contractSpec || (await fetchExchangeMaxLeverageAndMmr(meta.symbol, oiUsd));
-
-  const candles = Array.isArray(opts.candles15m) && opts.candles15m.length >= 24
-    ? opts.candles15m
-    : await fetch15mCandlesUsSafe(meta, 96);
-
-  if (!candles.length || refPrice <= 0) {
-    return {
-      shortPoolsAbove: [],
-      longPoolsBelow: [],
-      shortLiqPoolAbove: null,
-      longLiqPoolBelow: null,
-      magnetDirection: 'BALANCED',
-      fuelRatioUpVsDown: 1.0
-    };
-  }
-
-  // Bandas reais de alavancagem filtradas pelo teto real do contrato!
-  const candidateTiers = [
-    { lev: 100, weight: 0.11 },
-    { lev: 50, weight: 0.22 },
-    { lev: 25, weight: 0.28 },
-    { lev: 20, weight: 0.23 },
-    { lev: 10, weight: 0.16 }
-  ].filter((t) => t.lev <= spec.maxLeverage);
-
-  if (!candidateTiers.length) {
-    candidateTiers.push({ lev: Math.min(10, spec.maxLeverage), weight: 1.0 });
-  }
-  const tierWeightSum = candidateTiers.reduce((s, t) => s + t.weight, 0) || 1;
-
-  // Proporção global Longs vs Shorts calibrada por LSR + tendência do LSR + Funding Rate
-  const rawLongShare = lsrVal / (1 + lsrVal);
-  const fundingBias = fundingRate >= 0.00025 ? 0.06 : (fundingRate <= -0.00015 ? -0.06 : 0);
-  const trendBias = lsrTrend <= -3.0 ? -0.05 : (lsrTrend >= 3.0 ? 0.05 : 0);
-  const baseLongShare = clamp(rawLongShare + fundingBias + trendBias, 0.18, 0.82);
-
-  // Pré-computa a máxima futura e a mínima futura a partir de cada vela i+1..N-1 (Wipeout Tracking O(N)!)
-  const n = candles.length;
-  const futureMaxHigh = new Array(n).fill(0);
-  const futureMinLow = new Array(n).fill(Infinity);
-  let runMaxH = refPrice;
-  let runMinL = refPrice;
-  for (let i = n - 1; i >= 0; i--) {
-    futureMaxHigh[i] = runMaxH;
-    futureMinLow[i] = runMinL;
-    if (candles[i].high > runMaxH) runMaxH = candles[i].high;
-    if (candles[i].low > 0 && candles[i].low < runMinL) runMinL = candles[i].low;
-  }
-
-  const totalVol = candles.reduce((s, b) => s + Math.max(1, b.volume || 1), 0) || 1;
-  const activeLeveragedOiPoolUsd = oiUsd * 0.28;
-
-  const shortBins = new Map();
-  const longBins = new Map();
-
-  const addClusterToBin = (binMap, liqPx, usd, levLabel, isStopPool = false) => {
-    if (usd < 1500 || liqPx <= 0) return;
-    const pctFromRef = ((liqPx - refPrice) / refPrice) * 100;
-    const absDist = Math.abs(pctFromRef);
-    if (absDist < 0.22 || absDist > MAX_SCAN_DIST_PCT) return;
-
-    const binKey = Math.round(pctFromRef / POOL_BIN_STEP_PCT);
-    let b = binMap.get(binKey);
-    if (!b) {
-      b = { weightedPx: 0, usd: 0, clusters: 0, levCounts: {}, hasStopPool: false };
-      binMap.set(binKey, b);
-    }
-    b.weightedPx += liqPx * usd;
-    b.usd += usd;
-    b.clusters += 1;
-    b.levCounts[levLabel] = (b.levCounts[levLabel] || 0) + usd;
-    if (isStopPool) b.hasStopPool = true;
-  };
-
-  for (let i = 0; i < n; i++) {
-    const bar = candles[i];
-    const vwap = (bar.high + bar.low + 2 * bar.close) * 0.25;
-    const volShare = Math.max(1, bar.volume || 1) / totalVol;
-    const recencyMult = 0.65 + 0.70 * (i / Math.max(1, n - 1));
-    const barOiUsd = activeLeveragedOiPoolUsd * volShare * recencyMult;
-
-    const barBullish = bar.close >= bar.open;
-    const localLongShare = clamp(baseLongShare + (barBullish ? 0.04 : -0.04), 0.15, 0.85);
-    const localShortShare = 1 - localLongShare;
-
-    for (let t = 0; t < candidateTiers.length; t++) {
-      const tier = candidateTiers[t];
-      const normW = tier.weight / tierWeightSum;
-      const lev = tier.lev;
-
-      // 1. Piscina de Shorts abertos na vela i (liquidam ACIMA de P0)
-      const shortLiqPx = vwap * (1 + (1 / lev) - spec.mmrFrac - ROUNDTRIP_COST);
-      // WIPEOUT CHECK: Se qualquer máxima futura já tocou shortLiqPx, esses shorts JÁ FORAM LIQUIDADOS!
-      if (shortLiqPx > refPrice * 1.002 && futureMaxHigh[i] < shortLiqPx * 0.9995) {
-        addClusterToBin(shortBins, shortLiqPx, barOiUsd * localShortShare * normW, `${lev}x`, false);
-      }
-
-      // 2. Piscina de Longs abertos na vela i (liquidam ABAIXO de P0)
-      const longLiqPx = vwap * (1 - (1 / lev) + spec.mmrFrac + ROUNDTRIP_COST);
-      // WIPEOUT CHECK: Se qualquer mínima futura já furou longLiqPx, esses longs JÁ FORAM LIQUIDADOS!
-      if (longLiqPx > 0 && longLiqPx < refPrice * 0.998 && futureMinLow[i] > longLiqPx * 1.0005) {
-        addClusterToBin(longBins, longLiqPx, barOiUsd * localLongShare * normW, `${lev}x`, false);
-      }
-    }
-
-    // 3. Piscinas de Stops Técnicos em Topos/Fundos de Swing Virgens (EQH / EQL causais c/ 2 velas à direita)
-    if (i >= 2 && i <= n - 3) {
-      const isSwingHigh = bar.high >= candles[i - 1].high && bar.high >= candles[i - 2].high &&
-        bar.high >= candles[i + 1].high && bar.high >= candles[i + 2].high;
-      if (isSwingHigh && bar.high > refPrice * 1.003 && futureMaxHigh[i] <= bar.high * 1.001) {
-        addClusterToBin(shortBins, bar.high * 1.0025, oiUsd * 0.012 * (1 - baseLongShare), 'EQH', true);
-      }
-
-      const isSwingLow = bar.low <= candles[i - 1].low && bar.low <= candles[i - 2].low &&
-        bar.low <= candles[i + 1].low && bar.low <= candles[i + 2].low;
-      if (isSwingLow && bar.low < refPrice * 0.997 && futureMinLow[i] >= bar.low * 0.999) {
-        addClusterToBin(longBins, bar.low * 0.9975, oiUsd * 0.012 * baseLongShare, 'EQL', true);
-      }
-    }
-  }
-
-  const formatPoolList = (binMap, sideTag) => {
-    const raw = [];
-    for (const b of binMap.values()) {
-      if (b.usd < 4000) continue;
-      const px = b.weightedPx / b.usd;
-      const distPct = Math.abs(((px - refPrice) / refPrice) * 100);
-      const topLev = Object.entries(b.levCounts).sort((a, c) => c[1] - a[1])[0]?.[0] || '25x';
-      raw.push({
-        side: sideTag,
-        price: roundPx(px),
-        distPct: Number(distPct.toFixed(2)),
-        usd: Math.round(b.usd),
-        leverageBand: topLev,
-        clusterCount: b.clusters,
-        isVirgin: true,
-        hasStopPool: b.hasStopPool,
-        gravityScore: b.usd / Math.pow(Math.max(0.6, distPct), 0.72),
-        label: `${sideTag === 'SHORT_LIQ' ? '🧲' : '🩸'} ${topLev} ${sideTag === 'SHORT_LIQ' ? 'SHORTS' : 'LONGS'}`
-      });
-    }
-    return raw.sort((a, c) => c.gravityScore - a.gravityScore).slice(0, 6).sort((a, c) => a.distPct - c.distPct);
-  };
-
-  const shortPoolsAbove = formatPoolList(shortBins, 'SHORT_LIQ');
-  const longPoolsBelow = formatPoolList(longBins, 'LONG_LIQ');
-
-  const bestShortMagnet = [...shortPoolsAbove].sort((a, c) => c.gravityScore - a.gravityScore)[0] || null;
-  const bestLongMagnet = [...longPoolsBelow].sort((a, c) => c.gravityScore - a.gravityScore)[0] || null;
-
-  const totalShortFuelUsd = shortPoolsAbove.reduce((s, p) => s + p.usd, 0);
-  const totalLongFuelUsd = longPoolsBelow.reduce((s, p) => s + p.usd, 0);
-  const fuelRatioUpVsDown = Number(((totalShortFuelUsd + 1000) / (totalLongFuelUsd + 1000)).toFixed(2));
-
-  const magnetDirection = fuelRatioUpVsDown >= 1.32
-    ? 'SHORT_SQUEEZE_UP'
-    : (fuelRatioUpVsDown <= 0.75 ? 'LONG_FLUSH_DOWN' : 'BALANCED');
-
-  const stripGravity = (p) => {
-    if (!p) return null;
-    const copy = Object.assign({}, p);
-    delete copy.gravityScore;
-    return copy;
-  };
-
-  const result = {
-    model: 'OHLCV_OI_LSR_FUNDING_LIQUIDATION_POOLS_V1',
-    generatedAt: now, referencePrice: refPrice,
-    isEstimated: true,
-    mmrFrac: spec.mmrFrac,
-    contractLeverageSource: spec.contractLeverageSource || 'HEURISTIC_FALLBACK',
-    contractLeverageScope: spec.contractLeverageScope || 'CROSS_EXCHANGE_REFERENCE',
-    mmrSource: spec.mmrSource || 'LEVERAGE_TIER_ESTIMATE',
-    maxContractLeverage: spec.maxLeverage,
-    shortPoolsAbove: shortPoolsAbove.map(stripGravity),
-    longPoolsBelow: longPoolsBelow.map(stripGravity),
-    shortLiqPoolAbove: stripGravity(bestShortMagnet),
-    longLiqPoolBelow: stripGravity(bestLongMagnet),
-    totalShortFuelUsd: Math.round(totalShortFuelUsd),
-    totalLongFuelUsd: Math.round(totalLongFuelUsd),
-    fuelRatioUpVsDown,
-    magnetDirection
-  };
-
-  poolsCache.set(meta.symbol, { ts: now, refPrice, data: result });
-  return result;
-}
-
-/* =========================================================================
- * 6. LIQUIDAÇÕES REAIS EXECUTADAS MULTI-EX + DETECTOR DE FLUSH POR QUEDA DE OI
- * ========================================================================= */
 async function fetchExecutedLiquidationsMultiEx(meta, refPrice, derivCtx = {}) {
   const now = Date.now();
   const sym = meta.symbol;
@@ -971,10 +545,10 @@ async function fetchExecutedLiquidationsMultiEx(meta, refPrice, derivCtx = {}) {
 }
 
 /* =========================================================================
- * 7. SNAPSHOT CONSOLIDADO 24/7 POR MOEDA (BOOK 6-EX + POOLS 10x–50x + LIQS)
  * ========================================================================= */
 async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
   const meta = parseSymbolMeta(symbol);
+  if(meta.symbol!==symbol)return {ok:false,reason:'invalid_usdm_symbol'};
   const px = num(refPrice, 0);
   if (px <= 0) {
     return { ok: false, symbol: meta.symbol, reason: 'invalid_ref_price' };
@@ -987,39 +561,15 @@ async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
     return cached;
   }
 
-  const oiUsd = num(opts.oiUsd, 0);
-  const contractSpec = await fetchExchangeMaxLeverageAndMmr(meta.symbol, oiUsd);
-
-  const settled = await Promise.allSettled([
-    fetchBinancePerpBook(meta, px),
-    fetchBinanceVisionSpotBook(meta, px),
-    fetchOkxUnifiedBook(meta, px),
-    fetchBitgetFuturesBook(meta, px),
-    fetchHyperliquidBook(meta, px),
-    fetchBybitLinearBook(meta, px),
-    fetchFundingRateResilient(meta),
-    fetchExecutedLiquidationsMultiEx(meta, px, { oiUsd, trMin1: opts.trMin1 })
+  const [book,leveragePools]=await Promise.all([
+    fetchBinancePerpBook(meta,px).catch(()=>null),
+    buildSyntheticLiquidationPools(meta.symbol)
   ]);
-
-  const books = [];
-  for (let i = 0; i < 6; i++) {
-    const r = settled[i];
-    if (r.status === 'fulfilled' && r.value) books.push(r.value);
-  }
-  const fundingRate = settled[6].status === 'fulfilled' ? num(settled[6].value, 0) : 0;
-  const executedLiquidations = settled[7].status === 'fulfilled' && settled[7].value
-    ? settled[7].value
-    : { shortLiqUsd5m: 0, longLiqUsd5m: 0, shortLiqUsd15m: 0, longLiqUsd15m: 0, netSqueezeUsd15m: 0, cascadeState: 'CALM', recentEvents: [] };
-
-  const leveragePools = await buildSyntheticLiquidationPools(meta.symbol, px, {
-    oiUsd,
-    lsr: opts.lsr,
-    lsrTrend: opts.lsrTrend,
-    fundingRate,
-    contractSpec,
-    candles15m: opts.candles15m,
-    forceFreshPools: Boolean(opts.forceFreshPools)
-  });
+  const books=book?[book]:[];
+  const fundingRate=leveragePools.latest?.funding??null;
+  const executedLiquidations={status:'UNAVAILABLE',source:'BINANCE_USDM'};
+  const contractSpec=null;
+  const bookAt=book?.observedAt??null;
 
   if (books.length === 0) {
     const emptySnap = {
@@ -1030,11 +580,11 @@ async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
       ts: now,
       sources: [],
       sourceCount: 0,
-      fundingRate: Number(fundingRate.toFixed(6)),
+      fundingRate,
       contractSpec,
       leveragePools,
-      shortLiqPoolAbove: leveragePools.shortLiqPoolAbove,
-      longLiqPoolBelow: leveragePools.longLiqPoolBelow,
+      shortLiqPoolAbove: null,
+      longLiqPoolBelow: null,
       executedLiquidations,
       reason: 'no_orderbook_reachable'
     };
@@ -1047,7 +597,6 @@ async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
   const antiSpoofing = evaluateWallPersistenceAndSpoofing(meta.symbol, px, askSide, bidSide);
 
   const lsrTrend = num(opts.lsrTrend, 0);
-  const oiTrend = num(opts.oiTrend, 0);
   const squeezeBoost = lsrTrend < -0.45 ? 0.35 : (lsrTrend > 0.45 ? -0.20 : 0);
 
   const distAbove = askSide.nearestWall ? Math.max(0.20, askSide.nearestWall.distPct) : 6.0;
@@ -1060,16 +609,10 @@ async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
     ? Number((((bidSide.nearZoneUsd - askSide.nearZoneUsd) / sumNear) * 100).toFixed(1))
     : 0;
 
-  // CORREÇÃO CRÍTICA v2.0.0: Diferencia BOLSÃO DE EXPLOSÃO (Air Pocket) de VÁCUO DE EXAUSTÃO!
-  const thinAskBook = askSide.nearZoneUsd < (bidSide.nearZoneUsd * 0.44);
-  const thinBidBook = bidSide.nearZoneUsd < (askSide.nearZoneUsd * 0.44);
-  const hasShortFuelAbove = Boolean(leveragePools.shortLiqPoolAbove && leveragePools.totalShortFuelUsd >= 25000);
-  const hasLongFuelBelow = Boolean(leveragePools.longLiqPoolBelow && leveragePools.totalLongFuelUsd >= 25000);
 
-  const airPocketAbove = Boolean(thinAskBook && hasShortFuelAbove && oiTrend >= 0);
-  const airPocketBelow = Boolean(thinBidBook && hasLongFuelBelow);
-  const exhaustionVacuumAbove = Boolean(thinAskBook && !airPocketAbove && (!hasShortFuelAbove || oiTrend <= 0));
-  const exhaustionVacuumBelow = Boolean(thinBidBook && !airPocketBelow && (!hasLongFuelBelow || oiTrend <= 0));
+
+  // Book thinness alone cannot establish exhaustion or liquidation size.
+  const airPocketAbove=null,airPocketBelow=null,exhaustionVacuumAbove=null,exhaustionVacuumBelow=null;
 
   const total1PctUsd = askSide.depth1PctUsd + bidSide.depth1PctUsd;
   const total2PctUsd = askSide.depth2PctUsd + bidSide.depth2PctUsd;
@@ -1082,9 +625,9 @@ async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
     refPrice: px,
     ts: now,
     sources: books.map((b) => b.source),
-    sourceCount: books.length,
+    sourceCount: books.length,bookAt,
     contractSpec,
-    fundingRate: Number(fundingRate.toFixed(6)),
+    fundingRate,
     askTotalUsd: askSide.totalUsd,
     bidTotalUsd: bidSide.totalUsd,
     askNearUsd: askSide.nearZoneUsd,
@@ -1107,8 +650,8 @@ async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
     topAskWalls: askSide.walls,
     topBidWalls: bidSide.walls,
     leveragePools,
-    shortLiqPoolAbove: leveragePools.shortLiqPoolAbove,
-    longLiqPoolBelow: leveragePools.longLiqPoolBelow,
+    shortLiqPoolAbove: null,
+    longLiqPoolBelow: null,
     executedLiquidations,
     pocketState: {
       airPocketAbove,
@@ -1374,11 +917,11 @@ function unpackCoinsMap(std) {
 
 async function syncHotCoinsLiquidityOnce() {
   const localStd = readLocalStandardizedIfFresh();
-  const [std, watching, top3, radar] = await Promise.all([
+  const [std, watching, top3, scannedQueue] = await Promise.all([
     localStd ? Promise.resolve(localStd) : fbGet('encryptos_v5/standardized_latest'),
     fbGet('encryptos_v5/telegram_cloud_state/watching'),
     fbGet('encryptos_v5/ml_top3_tracker'),
-    fbGet('encryptos_v5/desk_live_radar')
+    fbGet('encryptos_v5/desk_live_radar/scannedQueue')
   ]);
 
   const coinsMap = unpackCoinsMap(std);
@@ -1394,8 +937,8 @@ async function syncHotCoinsLiquidityOnce() {
     const s = item?.symbol || item?.s;
     if (s) prioritySymbols.add(String(s).toUpperCase());
   }
-  if (Array.isArray(radar?.scannedQueue)) {
-    for (const r of radar.scannedQueue.slice(0, 8)) {
+  if (Array.isArray(scannedQueue)) {
+    for (const r of scannedQueue.slice(0, 8)) {
       if (r?.symbol) prioritySymbols.add(String(r.symbol).toUpperCase());
     }
   }
@@ -1437,7 +980,7 @@ async function syncHotCoinsLiquidityOnce() {
       })
     );
     for (const snap of snaps) {
-      if (snap && (snap.ok || snap.shortLiqPoolAbove || snap.longLiqPoolBelow)) {
+      if (snap && (snap.leveragePools || snap.ok)) {
         pack[snap.symbol] = snap;
       }
     }
@@ -1464,12 +1007,12 @@ async function runStandaloneLiquidityDaemon() {
   const onceMode = process.argv.includes('--once');
   const startedAt = Date.now();
   const maxMs = MAX_RUN_MINUTES * 60 * 1000;
-  console.log(`[LIQ-24x7:START] v${VERSION} Coletor 6-Ex + Piscinas 10x-50x + Liquidações ativo (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m)`);
+  console.log(`[LIQ-24x7:START] v${VERSION} Book e zonas estimadas USD-M ativo (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m)`);
 
   while ((Date.now() - startedAt) < maxMs) {
     try {
       const count = await syncHotCoinsLiquidityOnce();
-      console.log(`[LIQ-24x7:SYNC] ${count} moedas sincronizadas (Book 6-Ex + Pools Virgens + Anti-Spoofing)`);
+      console.log(`[LIQ-24x7:SYNC] ${count} moedas sincronizadas (Book USD-M + coortes + Anti-Spoofing)`);
       if (onceMode) break;
     } catch (err) {
       console.error('[LIQ-24x7:ERR]', err?.message || err);

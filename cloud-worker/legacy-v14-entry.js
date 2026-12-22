@@ -4,7 +4,7 @@ const {validateLegacyPaper}=require('./paper-legacy-live.js');
 const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
 const {checkFastLtb,laterQuarter}=require('./paper-fast-ltb');
 const {checkTimelineIgnition}=require('./paper-timeline-ignition');
-const {structuralRisk}=require('./paper-structural-risk');
+const {structuralRisk,observeWideStop}=require('./paper-structural-risk');
 const PaperExecution=require('../js/strategy/paper-execution.js');
 const PERIOD={'1m':60000,'5m':300000,'15m':900000};
 const SOURCES=new Set(['DIRECT_USD_M_WEBSOCKET','DIRECT_USD_M','RECOVERED_USD_M_CLOSED_WINDOW']);
@@ -104,11 +104,10 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   // new position, not to historical or active positions.
   const liq1=p?.liq1, target=p?.target, liq2=p?Number((entry+(target-entry)*0.62).toPrecision(8)):null;
   const stopDistPct=p&&stop>0?round((entry-stop)/entry*100):null;
-  // The historical dispatchToPaperBot sends beTriggerPct:12, not its
-  // informational plan.bePx. Preserve the actual order payload behavior.
-  const beTriggerRoePct=p?12:null;
-  const beTriggerSpotPct=p&&leverage>0?12/leverage:null;
-  const beTriggerPrice=p&&beTriggerSpotPct!==null?entry*(1+beTriggerSpotPct/100):null;
+  // Desk uses ROE points. Zero disables the standalone BE, never the hard stop.
+  const beTriggerRoePct=p?Number(cfg.beTriggerRoePct??8):null;
+  const beTriggerSpotPct=p&&leverage>0?beTriggerRoePct/leverage:null;
+  const beTriggerPrice=p&&beTriggerSpotPct>0?entry*(1+beTriggerSpotPct/100):null;
   const sizingSnapshot=size?{plannedQty:size.qty,plannedNotionalUsd:size.notional,plannedMarginUsd:size.marginUsd,
     plannedMaxLossUsd:size.riskUsd,sizingEntryPrice:entry,sizingStopPrice:stop,sizingLeverage:leverage,
     sizingSource:'PAPER_EXECUTION',sizingBasis:'STRUCTURAL',sizingStatus:'SIMULATED'}:null;
@@ -119,8 +118,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   // Market qualification comes only from the original setup, not a global
   // Desk/Cloud OI floor layered on top of the original verdict.
   if(!veto&&structural&&!structural.ok)veto=structural.reason;
-  if(!veto && (!size||![entry,stop,liq1,liq2,target,beTriggerPrice].every(Number.isFinite)||
-      !(stop<entry&&entry<liq1&&liq1<liq2&&liq2<=target&&beTriggerPrice>entry)||
+  if(!veto && (!size||![entry,stop,liq1,liq2,target,beTriggerRoePct].every(Number.isFinite)||
+      !(stop<entry&&entry<liq1&&liq1<liq2&&liq2<=target&&beTriggerRoePct<=500&&(beTriggerRoePct===0||beTriggerPrice>entry))||
       (Number.isFinite(Number(cfg.maxStopPct))&&(entry-stop)/entry*100>Number(cfg.maxStopPct)+1e-9))) veto='plano_paper_invalido_ou_fora_do_limite';
   if(!veto){const fit=validateLegacyPaper(receipt,{symbol:sym,side:'LONG',tf,setup,entry,stop,nowMs:clock()});if(!fit.ok)veto=fit.reason;}
   const data={asOfMs:ts,relativeBtc:result.eb5,oiTrend:result.oiEff,taker:result.closedTaker};
@@ -128,7 +127,15 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     approved,selected:true,triggered:approved,status:approved?'QUALIFIED':'ANALYSIS_VETO',
     reason:approved?(fastLtb?'PAPER_E3_LTB5M_FECHAMENTO1M':timelineEntryAssist?'PAPER_TIMELINE_IGNITION_1M':recoveryProof?'PAPER_NEW_STRUCTURE_RECOVERY_1M':'LEGADO_V14_ORIGINAL'):veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
     triggerKind:receipt?.kind??null,observedMs:receipt?.observedMs??null,data,changed:[]};
-  const structureAudit={paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
+  const wave=require('./paper-fractal').readWave(microStream,sym,at);
+  const pools=liquidity?.coins?.[sym]?.leveragePools;
+  const available=pools?.symbol===sym&&pools.model==='USDM_COHORT_V2'&&pools.generatedAt<=at&&at-pools.generatedAt<900000;
+  const contextV1={schema:'PAPER_CONTEXT_V1',asOfMs:at,tf:wave.tf,state:wave.state,
+    structure:Object.fromEntries(Object.entries(wave.frames).map(([tf,f])=>[tf,f?.event??'UNAVAILABLE'])),
+    defended:wave.frames[wave.tf]?.support?.value??null,
+    deltaUnits:available?pools.latest?.deltaUnits??null:null,
+    visited:available&&pools.latest?pools.recent.length:null};
+  const structureAudit={contextV1,wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
     legacyOriginal:result,entryDecision,...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';
@@ -155,7 +162,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     signalAudit:radarEntry,decisionContract:radarEntry,rootPillars:[],trapPillars:[],vec8:null,vec16:null,
     mlEntryV3:feature?.timeSec===live.marketOpenTimeMs/1000 ? {
       schema:'PAPER_V14_USDM_VEC16_V1',symbol:sym,tf,setup,asOfMs:at,eventId:receipt.eventId,
-      vec16:feature.vec16
+      vec16:feature.vec16,contextV1
     } : null,
     stopMode:'STRUCTURAL',surfPresetVersion:2};
   return {signal,veto:null,radarEntry,auditTf:tf};

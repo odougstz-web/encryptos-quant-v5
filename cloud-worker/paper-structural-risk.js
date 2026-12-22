@@ -40,3 +40,14 @@ function structuralRisk({rows,entry,setup,cfg,reentry=null}){
     estimatedStopRoePct:-(dist+COST_PCT)*leverage};
 }
 module.exports={structuralRisk};
+
+// Counterfactual only. Never changes an order, a Desk limit or an open position.
+function observeWideStop(plan,entry,cfg){
+  if(plan?.reason!=='PAPER_STOP_ESTRUTURAL_ACIMA_TETO'||!(plan.stop>0&&plan.stop<entry))return null;
+  const leverage=Math.min(3,Math.floor(Number(cfg.leverage)));
+  const size=require('../js/strategy/paper-execution').size(entry,plan.stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage);
+  if(!size)return null;
+  return {mode:'SHADOW_ONLY',entry,stop:plan.stop,stopDistPct:plan.stopDistPct,leverage,
+    stopRoePct:-(plan.stopDistPct+COST_PCT)*leverage,qty:size.qty,marginUsd:size.marginUsd,riskUsd:size.riskUsd};
+}
+module.exports.observeWideStop=observeWideStop;

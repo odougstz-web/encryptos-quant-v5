@@ -589,12 +589,11 @@
     }
 
     var ctx = state.ctx;
-    var activePoolPack = state.prefs.showPools && state.cloudSnap && state.cloudSnap.leveragePools ? state.cloudSnap.leveragePools : state.localPools;
-    if (activePoolPack && Number(activePoolPack.maxContractLeverage) > 0) {
-      cv.title = 'Pools ESTIMADOS por OHLCV, OI, LSR e funding · alavancagem de referência (' + String(activePoolPack.contractLeverageScope || 'CROSS_EXCHANGE_REFERENCE') + '): ' + Number(activePoolPack.maxContractLeverage) + 'x (' + String(activePoolPack.contractLeverageSource || 'HEURISTIC_FALLBACK') + ') · MMR estimado: ' + String(activePoolPack.mmrSource || 'ESTIMATED') + ' · Livro Binance: top 100 níveis, diff sequence 100ms; RPI não visível.';
-    } else {
-      cv.title = 'Pools de liquidação ESTIMADOS; não representam posições privadas reais.';
-    }
+    var activePoolPack = state.prefs.showPools && state.cloudSnap && state.cloudSnap.leveragePools;
+    if (!activePoolPack || activePoolPack.symbol !== state.symbol || activePoolPack.source !== 'BINANCE_USDM' ||
+        activePoolPack.model !== 'USDM_COHORT_V2' || activePoolPack.status !== 'ESTIMATED' ||
+        !(Date.now() >= activePoolPack.generatedAt && Date.now() - activePoolPack.generatedAt < 900000)) activePoolPack = null;
+    cv.title = activePoolPack ? 'Pools ESTIMADOS USD-M por variação de OI e estrutura. Sem tamanho confirmado.' : 'Zonas USD-M indisponíveis.';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
@@ -632,16 +631,9 @@
 
     // 1. DESENHA AS PISCINAS DE ALAVANCAGEM VIRGENS (10x / 20x / 25x / 50x / 100x)
     if (state.prefs.showPools) {
-      var poolPack = (state.cloudSnap && state.cloudSnap.leveragePools)
-        ? state.cloudSnap.leveragePools
-        : (state.localPools || (state.localPools = computeLocalPoolsFromCandles(state.symbol, candles, bridge.eassetsCoin, bridge.fundingRate)));
-
+      var poolPack = activePoolPack;
       if (poolPack) {
-        var allPools = []
-          .concat(poolPack.shortPoolsAbove || [])
-          .concat(poolPack.longPoolsBelow || []);
-
-        var maxPoolUsd = allPools.reduce(function (m, p) { return Math.max(m, num(p.usd, 0)); }, 1);
+        var allPools = [].concat(poolPack.upper || [], poolPack.lower || []);
         var usedYs = [];
         ctx.font = '700 9.5px "JetBrains Mono", monospace';
 
@@ -650,8 +642,8 @@
           var y = priceToY(pool.price);
           if (y === null || y < 10 || y > h - 24) continue;
 
-          var ratio = Math.min(1, Math.pow(num(pool.usd, 0) / maxPoolUsd, 0.62));
-          var isShortPool = pool.side === 'SHORT_LIQ';
+          var ratio = 0.35; // Uniform width. No volume or liquidation size implied.
+          var isShortPool = pool.side === 'upper';
           var bandH = Math.max(4, Math.min(14, 4 + ratio * 10));
 
           var grad = ctx.createLinearGradient(0, 0, plotW, 0);
@@ -673,12 +665,7 @@
 
           if (ratio >= 0.42 && !usedYs.some(function (uy) { return Math.abs(uy - y) < 17; })) {
             usedYs.push(y);
-            var leverageSource = String(poolPack.contractLeverageSource || 'HEURISTIC_FALLBACK');
-            var leverageSourceTag = leverageSource.indexOf('BITGET') >= 0 ? 'BG' : (leverageSource.indexOf('HYPERLIQUID') >= 0 ? 'HL' : 'EST');
-            var maxContractTxt = Number(poolPack.maxContractLeverage) > 0
-              ? ' · REF ' + Number(poolPack.maxContractLeverage) + 'x/' + leverageSourceTag
-              : '';
-            var tagTxt = (pool.label || (isShortPool ? '🧲 25x SHORTS' : '🩸 25x LONGS')) + ' · EST. MMR' + maxContractTxt + ' · ' + fmtUsdShort(pool.usd);
+            var tagTxt = 'USD-M ' + pool.tf + (isShortPool ? ' ↑' : ' ↓') + ' · EST.';
             var twTag = ctx.measureText(tagTxt).width + 10;
             var tx = Math.max(8, plotW - barW - twTag - 6);
 
@@ -816,9 +803,6 @@
       connectLiveBubblesWebSockets(nextSym);
     }
 
-    if (Array.isArray(st.candles) && st.candles.length >= 24) {
-      state.localPools = computeLocalPoolsFromCandles(nextSym, st.candles, st.eassetsCoin, st.fundingRate);
-    }
     scheduleOverlayRender();
   }
 

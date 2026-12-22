@@ -1371,7 +1371,7 @@ async function main({db=fbReq,clock=Date.now}={}) {
     realized:cohort.modelFor(rows,'y_win',trainLogisticHead),
     excursion:cohort.modelFor(rows,'y_mega',trainLogisticHead)
   });
-  const models={global:heads(dataset)};
+  const models={global:heads(dataset),walkForward:cohort.walkForward(dataset,trainLogisticHead)};
   for(const setup of ['E1','E2','E3'])models[setup]=heads(dataset.filter(x=>x.strategyKey===setup));
   const good=dataset.filter(x=>x.y_win===1).length;
   const status=models.global.realized.status==='SHADOW_EVALUATED'?'SHADOW_ONLY':'COLLECTING';

@@ -29,7 +29,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.39';
+const VERSION = '5.6.40';
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
@@ -152,7 +152,7 @@ const ENV_DEFAULTS = {
   riskPerTradePct: Math.max(0.2, Math.min(3.0, Number(process.env.TG_RISK_PCT || 0.5))),
   partialTakePct: 25,
   partialTriggerRoePct: Math.max(75, Number(process.env.TG_PARTIAL_ROE_PCT || 75)),
-  beTriggerRoePct: Math.max(35, Number(process.env.TG_BE_ROE_PCT || 35)),
+  beTriggerRoePct: Number(process.env.TG_BE_ROE_PCT ?? 8),
   beAtrMult: Math.max(0.6, Math.min(2.0, Number(process.env.TG_BE_ATR_MULT || 0.95))),
   maxHoldHours: Math.max(24, Math.min(168, Number(process.env.TG_MAX_HOLD_HOURS || 72))),
   autoTightenVacuum: String(process.env.TG_AUTO_TIGHTEN_VACUUM || 'true').toLowerCase() !== 'false',
@@ -485,6 +485,7 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
       }
     : {
         paperRiskPolicy:'STRUCTURAL_FIRST_V1',
+        beTriggerRoePct:Number(effective.beTriggerRoePct??risk.beTriggerRoePct),
         maxStopPct:Math.min(3.5,Number(effective.maxStopPct??risk.maxStopPct)),
         riskBudgetRoePct:Number(effective.riskBudgetRoePct??control.worker.riskBudgetRoePct),
         leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
@@ -1818,6 +1819,7 @@ function recordSignalCandidate(tgState, event) {
   }, event, { strategyKey });
   const decision=event.structureAudit?.entryDecision;
   sample.entryJournal={
+    contextV1:event.structureAudit?.contextV1??null,wideStopShadow:event.structureAudit?.wideStopShadow??null,
     selected:true,triggered:decision?.triggered??null,
     stage:event.stage || (event.verdict==='SKIPPED'?'SKIPPED':event.verdict),
     reason:event.reason||null,changed:decision?.changed||[],
@@ -2202,7 +2204,7 @@ async function auditCandidateFull(sym, coinObj, btcCandlesTf, btcRegime, mlModel
         forceStrategyId: (!panelMaster && learnedProfile) ? (learnedProfile.dnaSpec?.id || learnedProfile.rawStrategyId) : undefined,
         usePanelMaster: Boolean(panelMaster),
         eassetsSnapshot: coinObj,
-        config: useLegacyPanel ? {leverage:10,stopMode:'STRUCTURAL',beTriggerPct:12,totalCostPct:ROUNDTRIP_COST} : {
+        config: useLegacyPanel ? {leverage:10,stopMode:'STRUCTURAL',beTriggerPct:cfg.beTriggerRoePct,totalCostPct:ROUNDTRIP_COST} : {
           leverage: cfg.leverage,
           stopMode: cfg.stopMode || 'STRUCTURAL',
           stopFixedPct: cfg.stopFixedPct,
@@ -3647,7 +3649,12 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
     // model pools. Never blend live quotes across venues.
     const currentBook=observed?{...book,...observed}:book;
     const macro=w.paperStructuralSurfVersion===2?readMacroSurf(paperUsdmStream,sym,live.close,asOf,coin?.__surfContext):null;
-    if(macro)next.paperMacroSurf=macro;
+    if(macro){
+      const {readWave,shadowPlan}=require('./paper-fractal');
+      const wave=readWave(paperUsdmStream,sym,asOf,w.paperMacroSurf?.shadow);
+      const shadow=shadowPlan(w,wave,currentBook?.leveragePools,live.close);
+      next.paperMacroSurf={...macro,shadow};
+    }
     const liquidity=advanceLiquiditySurf(w,structure,currentBook,live,asOf,macro);
     if(liquidity){
       const prev=w.paperLiquiditySurf||{};
@@ -3726,7 +3733,7 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
         })
       : {
           hitStop: w.side === 'LONG' ? bar1mLow <= w.stop : bar1mHigh >= w.stop,
-          lockBeNow: !w.beLocked && favPct >= (Number(w.beTriggerSpotPct) || 1.35),
+          lockBeNow: !w.beLocked && w.beTriggerRoePct > 0 && favPct >= w.beTriggerSpotPct,
           newBeStopPrice: w.side === 'LONG' ? w.entry * (1 + BE_LOCK_OFFSET) : w.entry * (1 - BE_LOCK_OFFSET),
           takePartial1Now: !w.partialTaken && (w.side === 'LONG' ? bar1mHigh >= w.liq1 : bar1mLow <= w.liq1)
         };
@@ -4815,7 +4822,7 @@ async function runCloudAlertCycle() {
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
       paperExitMaxHoldEligible: true,
-      beTriggerRoePct: Number(sig.beTriggerRoePct) || Number(cfg.beTriggerRoePct) || 8,
+      beTriggerRoePct: Number(sig.beTriggerRoePct ?? cfg.beTriggerRoePct ?? 8),
       partialTakePct: cfg.partialTakePct,
       partials: [],
       surfStage: 0,
@@ -5152,8 +5159,8 @@ async function main() {
   const onceMode = process.argv.includes('--once');
   if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true'){
     paperUsdmStream=createPaperUsdmStream({
-      recordedTfs:['1m','5m','15m','1h','4h'],
-      warmTfs:['1m','5m','15m','1h','4h'],
+      recordedTfs:['1m','5m','15m','1h','4h','1d'],
+      warmTfs:['1m','5m','15m','1h','4h','1d'],
       read:path=>fbReq(path,'GET'),
       write:(path,changes)=>fbReq(path,'PATCH',changes,true,ACK_ONLY),
       backupRead:(symbol,tf)=>Promise.all(['a','b'].map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET'))),

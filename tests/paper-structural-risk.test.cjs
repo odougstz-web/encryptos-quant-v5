@@ -36,3 +36,13 @@ test('invalid structure or missing tape fails closed; fixed sizing still obeys s
  assert.equal(structuralRisk({rows:tape(98),entry:100,setup:'E3',cfg:c}).leverage,7);
  assert.equal(structuralRisk({rows:tape(95),entry:100,setup:'E3',cfg:c}).ok,false);
 });
+test('3x wide stop observation cannot approve a rejected plan or expand dollar risk',()=>{
+ const {observeWideStop}=require('../cloud-worker/paper-structural-risk');
+ const plan=Object.freeze({reason:'PAPER_STOP_ESTRUTURAL_ACIMA_TETO',ok:false,stop:84.71,stopDistPct:15.29});
+ const preview=observeWideStop(plan,100,{...cfg,capitalUsd:10000,riskPerTradePct:0.5});
+ assert.equal(preview.mode,'SHADOW_ONLY');
+ assert.equal(preview.leverage,3);
+ assert.ok(preview.riskUsd<=50.0000001);
+ assert.equal(plan.ok,false);
+ assert.equal(observeWideStop({ok:true},100,cfg),null);
+});

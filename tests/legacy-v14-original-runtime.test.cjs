@@ -53,8 +53,8 @@ test('original optimizer is actually invoked, and published strategy/stop/target
  assert.equal(out.signal.stop,expected.plan.stop);
  assert.equal(out.signal.liq1,expected.plan.liq1);
  assert.equal(out.signal.target,expected.plan.target);
- assert.equal(out.signal.beTriggerRoePct,12);
- assert.equal(out.signal.beTriggerPrice,expected.plan.entry*1.012);
+ assert.equal(out.signal.beTriggerRoePct,8);
+ assert.equal(out.signal.beTriggerPrice,expected.plan.entry*1.008);
  assert.equal(out.signal.mlProb,null);
  assert.equal(out.signal.mlEntryV3?.asOfMs,at);
  assert.equal(out.signal.mlEntryV3?.eventId,out.radarEntry.structureAudit.legacyReceipt.eventId);
@@ -88,4 +88,15 @@ test('new operational structural settings use the un-clamped anchor and adapt le
  const denied=await evaluateOriginal({...x,cfg:{...x.cfg,stopMode:'STRUCTURAL',adaptiveLeverageEnabled:true,maxStopPct:0.01}});
  assert.equal(denied.signal,null);
  assert.equal(denied.veto,'PAPER_STOP_ESTRUTURAL_ACIMA_TETO');
+});
+
+test('Desk ROE goes through original signal with explicit zero and spot conversion',async()=>{
+ for(const roe of [0,4,12,27]){
+   const x=fixture();
+   const {signal}=await evaluateOriginal({...x,cfg:{...x.cfg,beTriggerRoePct:roe}});
+   assert.equal(signal.beTriggerRoePct,roe);
+   assert.equal(signal.beTriggerSpotPct,roe/signal.leverage);
+   assert.equal(signal.beTriggerPrice,roe?signal.entry*(1+roe/signal.leverage/100):null);
+   assert.ok(signal.stop<signal.entry);
+ }
 });
