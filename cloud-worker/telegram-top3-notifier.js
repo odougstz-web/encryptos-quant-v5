@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.17';
+const VERSION = '5.6.18';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -1654,9 +1654,9 @@ function classifyAndRouteStrategy(input) {
 
 async function evaluateBtcMacroRegime(stdCoins, prevRegime, originalModule) {
   const [btc15, btc1h, btc4h] = await Promise.all([
-    fetchKlinesResilient('BTCUSDT', '15m', 48),
-    fetchKlinesResilient('BTCUSDT', '1h', 48),
-    fetchKlinesResilient('BTCUSDT', '4h', 40)
+    readWarmPaperContext('BTCUSDT', '15m', 48),
+    readWarmPaperContext('BTCUSDT', '1h', 48),
+    readWarmPaperContext('BTCUSDT', '4h', 40)
   ]);
   const mod = originalModule || CACHED_SANDBOX?.EncryptosBtcRegimeBots;
   if (mod?.buildMajorAssetSummary && mod?.evaluateBtcRegime) {
@@ -2042,7 +2042,13 @@ function samePaperMacroCandle(tf,a,b){
   return width>0&&Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a<=b&&
     Math.floor(a/width)===Math.floor(b/width);
 }
-function createPaperMacroLoader(read=fetchKlinesResilient,now=Date.now){
+function readWarmPaperContext(sym,tf,limit,paperEntry=null,options,stream=paperUsdmStream,read=fetchKlinesResilient,now=Date.now){
+  const rows=stream?.window(sym,tf,limit,now())||[];
+  // Needs the same full depth and a fresh native quote; do not invent higher
+  // timeframe history or silently convert a shorter series into full context.
+  return rows.length===limit ? Promise.resolve(rows) : read(sym,tf,limit,paperEntry,options);
+}
+function createPaperMacroLoader(read=readWarmPaperContext,now=Date.now){
   const pending=new Map();
   let btcLookups=0,btcShared=0;
   function readBtc(tf){
@@ -5101,6 +5107,8 @@ async function main() {
   const onceMode = process.argv.includes('--once');
   if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true'){
     paperUsdmStream=createPaperUsdmStream({
+      recordedTfs:['1m','5m','15m','1h','4h'],
+      warmTfs:['5m','15m','1m','1h','4h'],
       read:path=>fbReq(path,'GET'),
       write:(path,changes)=>fbReq(path,'PATCH',changes,true),
       backupRead:(symbol,tf)=>Promise.all(['a','b'].map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET'))),
@@ -5147,6 +5155,7 @@ module.exports = {
   paperMacroLookahead,
   samePaperMacroCandle,
   createPaperMacroLoader,
+  readWarmPaperContext,
   drainPaperEntryNotices,
   selectOriginalPaperOpportunities,
   describePaperIntake,
