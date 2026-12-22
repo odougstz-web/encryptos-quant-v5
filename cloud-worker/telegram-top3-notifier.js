@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.13';
+const VERSION = '5.6.14';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -4168,6 +4168,14 @@ async function getAdaptiveRadarDerivatives(symbol, tf) {
   return value;
 }
 
+async function drainPaperEntryNotices(notices,onError){
+  // Keep Telegram fan-out serial and best-effort, without blocking any
+  // candidate in the just-completed Paper scan.
+  for(const {symbol,signalId,send} of notices){
+    try{await send();}catch(error){onError(symbol,signalId,error);}
+  }
+}
+
 async function runCloudAlertCycle() {
   const eng = loadRealEngineInVm();
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
@@ -4423,6 +4431,8 @@ async function runCloudAlertCycle() {
   let telegramEntryConfirmed = 0;
   const paperKlineBudget = { remaining: 4 };
 
+  const paperEntryNotices=[];
+  try {
   for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
     const res = await auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
@@ -4797,7 +4807,7 @@ async function runCloudAlertCycle() {
     signalsSent++;
 
     log('SIGNAL', `🚀 [${sig.strategyKey}] ${sig.side} ${sig.leverage}x ${sym} (${sig.strategyName} | ${sig.subBotId} | Stop -${sig.stopDistPct}% | 0x0 +${sig.beTriggerSpotPct}% | Sc ${sig.score})`);
-    if (cfg.notifyEntry) {
+    if (cfg.notifyEntry) paperEntryNotices.push({symbol:sym,signalId,send:async()=>{
       const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
@@ -4839,7 +4849,14 @@ async function runCloudAlertCycle() {
         telegramReason:entryDelivery.reason||null, telegramReceiptPersisted:receiptPersisted
       });
       stateDirty = true;
-    }
+    }});
+  }
+  } finally {
+    await drainPaperEntryNotices(paperEntryNotices,(symbol,signalId,error)=>{
+      log('TELEGRAM-ENTRY-WARN',symbol+' · '+String(error?.message||error));
+      updateSignalCandidate(tgState,signalId,{telegramStatus:'unknown',telegramReason:'delivery_unconfirmed'});
+      stateDirty=true;
+    });
   }
 
   // Diagnostic stage is downstream of all entry/exit decisions.
@@ -5036,6 +5053,7 @@ if (require.main === module) {
 module.exports = {
   readOriginalPaperStream,
   readOriginalPaperInputs,
+  drainPaperEntryNotices,
   selectOriginalPaperOpportunities,
   VERSION,
   recordSignalCandidate,

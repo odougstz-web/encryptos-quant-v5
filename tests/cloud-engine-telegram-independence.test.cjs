@@ -49,3 +49,29 @@ test('Cloud decisions and Paper position creation precede best-effort Telegram d
   assert.doesNotMatch(worker, /ledger\.saveReconciliation\(paperLedgerReport\)/,
     'Worker cannot overwrite the browser reconciliation with a comparison against its own canonical rows');
 });
+
+test('the Paper candidate loop enqueues entry alerts and completes before the serial Telegram drain',()=>{
+  const worker=read('cloud-worker/telegram-top3-notifier.js');
+  const scan=worker.slice(worker.indexOf('const paperEntryNotices=[];'),worker.indexOf('// Diagnostic stage is downstream'));
+  const commit=scan.indexOf('UnifiedPaperEngine.commitOpen(');
+  const queued=scan.indexOf('paperEntryNotices.push({');
+  const drain=scan.indexOf('await drainPaperEntryNotices(paperEntryNotices');
+  assert.ok(scan.indexOf('of opportunities)')<commit&&commit>0&&queued>commit&&drain>queued);
+  assert.match(scan,/paperEntryNotices\.push\(\{symbol:sym,signalId,send:async\(\)=>\{/);
+  assert.match(scan,/\}\}\);\s*\}\s*\} finally \{\s*await drainPaperEntryNotices/);
+});
+
+test('deferred entry alerts send in order; one ambiguous failure cannot stop the rest',async()=>{
+  const {drainPaperEntryNotices}=require('../cloud-worker/telegram-top3-notifier');
+  const seen=[];let release;
+  const paused=new Promise(resolve=>{release=resolve;});
+  const notices=[
+    {symbol:'AAA',signalId:'1',send:async()=>{seen.push('send-A');await paused;throw Error('connection lost');}},
+    {symbol:'BBB',signalId:'2',send:async()=>{seen.push('send-B');}},
+  ];
+  seen.push('open-A','open-B');
+  const done=drainPaperEntryNotices(notices,(symbol,signalId)=>seen.push('unknown-'+symbol+'-'+signalId));
+  assert.deepEqual(seen,['open-A','open-B','send-A']);
+  release();await done;
+  assert.deepEqual(seen,['open-A','open-B','send-A','unknown-AAA-1','send-B']);
+});
