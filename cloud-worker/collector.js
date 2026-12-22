@@ -16,6 +16,8 @@
 'use strict';
 
 const { chromium } = require('playwright');
+const {createCollectorRecovery}=require('./collector-recovery');
+const COLLECTOR_VERSION='5.2.1';
 const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 
 /* =========================================================================
@@ -194,22 +196,23 @@ async function wakeUpPanelGrid(easPage) {
   await easPage.mouse.wheel(0, -260).catch(() => {});
 }
 
-async function performTwoHourCleanup(easPage, tlPageRef, tlBusy, netStats, sessionsState, mlState, lastEvalPack) {
-  log('CLEANUP-2H', '🧹 Limpando RAM do Chromium + salvando telemetria & Top 3...');
+async function performTwoHourCleanup(tlPageRef, tlBusy, sessionsState, mlState, lastEvalPack) {
+  log('CLEANUP-2H', '🧹 Salvando telemetria & Top 3, sem recarregar o painel ativo...');
   if (lastEvalPack) await updateTop3TrackerAndMl(lastEvalPack.allEvaluated, lastEvalPack.priceMap, mlState, true);
   decaySessionsOnCleanup(sessionsState);
   await saveSessionsState(sessionsState, true);
-  await Promise.all([fbRequest('coins', 'DELETE'), fbRequest('collector_debug', 'DELETE')]).catch(() => {});
   if (!tlBusy && tlPageRef.page && !tlPageRef.page.isClosed()) {
     await tlPageRef.page.close().catch(() => {});
     tlPageRef.page = null;
   }
+}
+
+async function recoverPanelOnce(easPage, netStats) {
+  log('PANEL-RECOVERY', 'Sem lote novo por 120s: uma recarga normal, seguida de hidratação completa.');
   netStats.latestNetworkJson = '';
-  if (easPage && !easPage.isClosed()) {
-    await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-    await sleep(18000);
-    await wakeUpPanelGrid(easPage);
-  }
+  await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await sleep(INITIAL_HYDRATION_SEC * 1000);
+  if (easPage.url().toLowerCase().includes('/panel')) await wakeUpPanelGrid(easPage);
 }
 
 /* =========================================================================
@@ -217,7 +220,7 @@ async function performTwoHourCleanup(easPage, tlPageRef, tlBusy, netStats, sessi
  * ========================================================================= */
 async function main() {
   const scopeLabel = WANT_ALL_COINS ? `ALL (${TARGET_COIN_LIMIT})` : `Top ${TARGET_COIN_LIMIT} F1 Copy`;
-  log('BOOT', `Iniciando Collector v5.2.0 (${scopeLabel} | Formato ${EASSETS_JSON_FORMAT} | Cap ${LEGACY_COINS_CAP}) | Turno ${MAX_RUN_MINUTES}m | Loop ${PANEL_LOOP_MS / 1000}s`);
+  log('BOOT', `Iniciando Collector v${COLLECTOR_VERSION} (${scopeLabel} | Formato ${EASSETS_JSON_FORMAT} | Cap ${LEGACY_COINS_CAP}) | Turno ${MAX_RUN_MINUTES}m | Loop ${PANEL_LOOP_MS / 1000}s`);
   const deadlineMs = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
 
   const args = [
@@ -254,20 +257,25 @@ async function main() {
     const [sessionsState, mlState] = await Promise.all([loadInitialSessionsState(), loadInitialMlTrackerState()]);
     await fbRequest('collector_heartbeat', 'PUT', {
       status: 'HYDRATING_PANEL',
-      version: '5.2.0',
+      version: COLLECTOR_VERSION,
       coinLimitMode: WANT_ALL_COINS ? 'ALL' : TARGET_COIN_LIMIT,
       startedAt: Date.now()
     }, false, ACK_ONLY);
     await loginAndHydratePanelOnce(context, easPage, netStats);
 
-    let lastTick = 0, lastQueuePoll = 0, queuePollBusy = false, lastCleanup = Date.now(), lastEvalPack = null, emptyStreak = 0, cycle = 0, lastQueueId = '', tlBusy = false;
+    let lastTick = 0, lastQueuePoll = 0, queuePollBusy = false, lastCleanup = Date.now(), lastEvalPack = null, cycle = 0, lastQueueId = '', tlBusy = false;
 
+    const recovery = createCollectorRecovery({graceMs: INITIAL_HYDRATION_SEC * 1000});
     while (Date.now() < deadlineMs) {
       const now = Date.now();
-      if (now - lastCleanup >= CLEANUP_INTERVAL_MS || emptyStreak >= 5) {
+      if (now - lastCleanup >= CLEANUP_INTERVAL_MS) {
         lastCleanup = now;
-        emptyStreak = 0;
-        await performTwoHourCleanup(easPage, tlPageRef, tlBusy, netStats, sessionsState, mlState, lastEvalPack);
+        await performTwoHourCleanup(tlPageRef, tlBusy, sessionsState, mlState, lastEvalPack);
+      }
+      if (recovery.shouldReload(now) && !easPage.isClosed() && easPage.url().toLowerCase().includes('/panel')) {
+        recovery.markReload();
+        try { await recoverPanelOnce(easPage, netStats); }
+        catch (e) { log('PANEL-RECOVERY-WARN', 'Recarga falhou; aguardando sem repetir.'); }
       }
 
       if (now - lastTick >= PANEL_LOOP_MS) {
@@ -280,21 +288,19 @@ async function main() {
             await loginAndHydratePanelOnce(context, easPage, netStats);
           }
 
-          const cap = await triggerPanelJsonModalAndCapture(easPage, netStats);
+          const panelReady = easPage.url().toLowerCase().includes('/panel');
+          const cap = panelReady ? await triggerPanelJsonModalAndCapture(easPage, netStats) : {raw:'',via:'PANEL_NOT_READY'};
           const resPack = await processAllCoinsSessionsAndPublish(cap.raw, cap.via, sessionsState, mlState);
-          if (resPack) {
-            emptyStreak = 0;
-            lastEvalPack = resPack;
-          } else {
-            emptyStreak++;
-          }
+          recovery.observe(Boolean(resPack), Date.now());
+          if (resPack) lastEvalPack = resPack;
 
           await fbRequest('collector_heartbeat', 'PUT', {
             status: resPack ? 'ONLINE_PASSTHROUGH' : 'WAITING_DATA',
-            version: '5.2.0',
+            version: COLLECTOR_VERSION,
             cycle,
             coinLimitMode: WANT_ALL_COINS ? 'ALL' : TARGET_COIN_LIMIT,
             totalCoins: resPack?.totalMatrixCoins || 0,
+            recovery: {...recovery.status(Date.now()), reason: resPack ? null : panelReady ? 'NO_VALID_EXPORT' : 'PANEL_NOT_READY'},
             nativeTop5: (resPack?.stagesSummary?.nativeTopOrder || []).slice(0, 5),
             stages: resPack?.stagesSummary?.counts || null,
             sessionTicks: sessionsState.ticks,
@@ -303,6 +309,7 @@ async function main() {
             ts: Date.now()
           }, false, ACK_ONLY);
         } catch (e) {
+          recovery.observe(false, Date.now());
           log('LOOP-ERR', `Ciclo #${cycle}: ${e.message}`);
         }
       }
@@ -337,7 +344,7 @@ async function main() {
 
     await saveSessionsState(sessionsState, true);
     if (lastEvalPack) await updateTop3TrackerAndMl(lastEvalPack.allEvaluated, lastEvalPack.priceMap, mlState, false);
-    log('DONE', `Turno v5.2.0 finalizado (${cycle} ciclos | Limite ${scopeLabel}).`);
+    log('DONE', `Turno v${COLLECTOR_VERSION} finalizado (${cycle} ciclos | Limite ${scopeLabel}).`);
   } finally {
     await browser.close();
   }
@@ -351,7 +358,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  VERSION: '5.2.0',
+  VERSION: COLLECTOR_VERSION,
   WANT_ALL_COINS,
   TARGET_COIN_LIMIT,
   LEGACY_COINS_CAP,
