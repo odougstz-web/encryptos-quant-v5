@@ -29,6 +29,13 @@ function exactExitTape(rows,symbol,now){
     now-current.marketObservedAtMs<=14000 ? current:null;
   return {closed:closed.reverse(),live};
 }
+// Exit candles and the live mark are independent evidence. A native final
+// 1m close remains usable during the interval before the next live mark.
+function readStructuralExitTape(stream,symbol,now,history=[]){
+  const closed=stream?.closedWindow(symbol,'1m',64,now)||[];
+  const mark=stream?.window(symbol,'1m',1,now)||[];
+  return exactExitTape([...(Array.isArray(history)?history:[]),...closed,...mark],symbol,now);
+}
 // Prefer a native 15m close. Fill holes with exactly three received,
 // aligned 5m closes of the same contract, never with an in-progress candle.
 function closedSurfStructure(native15,five,symbol,now){
@@ -154,4 +161,4 @@ function advanceLiquiditySurf(w,rows,book,live,now){
     ? {level:visited.price,broken:prior.low,confirmedAt:next.marketCloseTimeMs+1} : null;
   return {target,bookTarget,poolTarget,lowerTarget:lowerPool||lowerBook,lowerPool,lowerBook,visited,rejection};
 }
-module.exports={exactExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};
+module.exports={exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};
