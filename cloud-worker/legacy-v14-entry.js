@@ -2,6 +2,7 @@
 const {createRuntime,REFERENCE_COMMIT}=require('./legacy-v14-runtime.js');
 const {validateLegacyPaper}=require('./paper-legacy-live.js');
 const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
+const {observeFastLtb,laterQuarter}=require('./paper-fast-ltb');
 const PaperExecution=require('../js/strategy/paper-execution.js');
 const PERIOD={'1m':60000,'5m':300000,'15m':900000};
 const SOURCES=new Set(['DIRECT_USD_M_WEBSOCKET','DIRECT_USD_M','RECOVERED_USD_M_CLOSED_WINDOW']);
@@ -21,7 +22,7 @@ function validateTape(rows,sym,tf,at){
       b.marketObservedAtMs<=at&&(i===rows.length-1||b.marketObservedAtMs>b.marketCloseTimeMs)&&
       [b.open,b.high,b.low,b.close].every(x=>Number.isFinite(x)&&x>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close));
 }
-async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInputs,c1h,c4h,btcRows,liquidity,cfg,cooldown,atrPct=null,clock=()=>Date.now()}){
+async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInputs,c1h,c4h,btcRows,liquidity,cfg,cooldown,fastStream=null,atrPct=null,clock=()=>Date.now()}){
   const unavailable=reason=>({signal:null,veto:reason,coverageStatus:'DATA_UNAVAILABLE',auditTf:tf,radarEntry:null});
   const at=clock(), live=rows?.at(-1), ts=nativeInputs?.asOfMs;
   if(failure||!SOURCES.has(source)||!validateTape(rows,sym,tf,at)) return unavailable(failure||'LEGADO_V14_HISTORICO_USD_M_INDISPONIVEL');
@@ -33,7 +34,21 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   tape[sym+':1h']=(c1h||[]).filter(b=>known(b,sym,'1h'));
   tape[sym+':4h']=(c4h||[]).filter(b=>known(b,sym,'4h'));
   tape['BTCUSDT:'+tf]=(btcRows||[]).filter(b=>b.marketSymbol==='BTCUSDT'&&b.marketTf===tf);
-  const result=await runtime.audit(candidate,tf,tape,liquidity,true);
+  let result=await runtime.audit(candidate,tf,tape,liquidity,true);
+  let fastLtb=null;
+  if(fastStream&&tf==='5m'&&['E2_PULLBACK','E3_NEW_OPPORTUNITY'].includes(candidate.bucket)){
+    const event=observeFastLtb({symbol:sym,tf,stream:fastStream,now:at,livePrice:live.close});
+    if(event&&result.readyToEnter&&result.chosenEngine?.id==='E3_SWEEP_LTB')fastLtb=event;
+    // Only the E3 timing condition can be satisfied by the new close.
+    // Keep the original triad, candle shield, liquidity, plan and ledger.
+    if(event&&!result.readyToEnter&&candidate.bucketState==='ARMING'){
+      const fast=await runtime.audit({...candidate,bucketState:'TRIGGERED'},tf,tape,liquidity,true);
+      if(fast.readyToEnter&&fast.chosenEngine?.id==='E3_SWEEP_LTB'){
+        result=fast;
+        fastLtb=event;
+      }
+    }
+  }
   const feature=result.mlFeature;
   delete result.mlFeature;
   const p=result.plan, setup=TYPES[result.chosenEngine?.id], score=result.scores?.[setup]??result.ensembleScore??0;
@@ -42,6 +57,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     kind:KIND,version:1,referenceCommit:REFERENCE_COMMIT,symbol:sym,side:'LONG',tf,setup,source,
     openMs:live.marketOpenTimeMs,scheduledCloseMs:live.marketCloseTimeMs,observedMs:live.marketObservedAtMs,
     decidedMs:at,contextMs:ts,price:live.close,closed:false,
+    ...(fastLtb?{fastLtb}:{}),
     eventId:[KIND,sym,tf,setup,live.marketOpenTimeMs,live.marketObservedAtMs,live.close].join(':')
   }:null;
   const entry=p?.entry, stop=p?.stop;
@@ -71,10 +87,10 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   const data={asOfMs:ts,relativeBtc:result.eb5,oiTrend:result.oiEff,taker:result.closedTaker};
   const entryDecision={version:'paper-v14-intrabar-1',symbol:sym,side:'LONG',tf,setup:setup||null,
     approved,selected:true,triggered:approved,status:approved?'QUALIFIED':'ANALYSIS_VETO',
-    reason:approved?'LEGADO_V14_ORIGINAL':veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
+    reason:approved?(fastLtb?'PAPER_E3_LTB5M_FECHAMENTO1M':'LEGADO_V14_ORIGINAL'):veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
     triggerKind:receipt?.kind??null,observedMs:receipt?.observedMs??null,data,changed:[]};
   const structureAudit={paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
-    legacyOriginal:result,entryDecision,firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
+    legacyOriginal:result,entryDecision,...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';
   const phase=typeof result.phase==='number'?'F'+result.phase:result.phase||'F0';
