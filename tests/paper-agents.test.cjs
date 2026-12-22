@@ -9,7 +9,7 @@ const data=require('./fixtures/paper-sweep-skyai-20261220.json');
 const symbol='SKYAIUSDT',tf='5m';
 const time=t=>Date.parse('2026-12-20T'+t+'-03:00');
 const stream={window(s,p){
-  return data[p].map(([start,end,open,high,low,close,trades])=>({
+  return (data[p]??[]).map(([start,end,open,high,low,close,trades])=>({
     time:start/1000,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',
     marketSymbol:s,marketTf:p,marketOpenTimeMs:start,marketCloseTimeMs:end,
     marketObservedAtMs:end+1,open,high,low,close,observedTrades:trades
@@ -182,4 +182,30 @@ test('E3 tactical context distinguishes holding a micro ceiling from giving back
  assert.equal(microAcceptance([...a,row(5,99,101,100)],100.2).state,'DEVOLVEU_TESTE_1M');
  assert.equal(microAcceptance([...a,row(5,99,101,100)],101.2).state,'SEM_CONFIRMACAO_1M');
  assert.equal(microAcceptance(a,100).state,'WARMUP');
+});
+
+test('phase capture includes final native macro frames and reports gaps, late receipts and wrong contracts',()=>{
+  const now=time('06:03:32');
+  const make=(tf,n)=>{
+    const ms={'1h':3600000,'4h':14400000}[tf],end=Math.floor(now/ms)*ms;
+    return Array.from({length:n},(_,i)=>{
+      const start=end-(n-i)*ms;
+      return {time:start/1000,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',
+        marketSymbol:symbol,marketTf:tf,marketOpenTimeMs:start,marketCloseTimeMs:start+ms-1,
+        marketObservedAtMs:start+ms,open:100+i,low:99+i,high:102+i,close:101+i,volume:10000};
+    });
+  };
+  const inspect=rows=>capture({symbol,now,decision:{},stream:{closedWindow:(s,tf)=>
+    tf==='1h'?rows:tf==='4h'?make(tf,72):stream.window(s,tf)}});
+  const bars=make('1h',96);
+  const full=inspect(bars);
+  assert.equal(full.phase,'F1');
+  assert.ok(!full.phaseMissingTf.includes('1h')&&!full.phaseMissingTf.includes('4h'));
+  for(const patch of [{marketObservedAtMs:now+1},{marketSymbol:'BTCUSDT'},{marketSource:'SPOT'},
+    {marketTransport:'BINANCE_USDM_FINAL_5M_AGGREGATE'}]){
+    const bad=inspect([...bars.slice(0,-1),{...bars.at(-1),...patch}]);
+    assert.ok(bad.phaseMissingTf.includes('1h'));
+    assert.equal(bad.phase,null);
+  }
+  assert.ok(inspect(bars.filter((_,i)=>i!==91)).phaseMissingTf.includes('1h'));
 });

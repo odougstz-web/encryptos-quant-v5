@@ -85,3 +85,20 @@ test('snapshot with a real book and absent derivatives reports absence and never
    a.equal(urls.length,6);
  }finally{global.fetch=saved;}
 });
+
+test('SKYAI closed 22:46 bar confirms fast LTB while the normal E3 invalidation exceeds the Desk cap',()=>{
+ const tape=require('./fixtures/skyai-fast-ltb-20261221.json');
+ const {inspect}=require('../tools/audit-paper-root.cjs');
+ const now=Date.parse('2026-12-21T22:47:00-03:00');
+ const feed={minute:tape['1m'].map(x=>[...x.slice(0,5),null,x[5]]),
+   stream:{closedWindow:(s,tf,n)=>tape[tf].slice(-n).map(([start,open,high,low,close,end])=>({
+     time:start/1000,marketOpenTimeMs:start,marketCloseTimeMs:end,marketObservedAtMs:end+1,
+     marketTransport:'BINANCE_USDM_PUBLIC_REST',marketSource:'BINANCE_USDM',marketSymbol:s,
+     marketTf:tf,open,high,low,close}))}};
+ const signal=inspect(feed,symbol,now,.05422);
+ a.equal(signal.state,'FECHAMENTO_1M_CONFIRMADO');
+ a.equal(signal.ceiling,.0535);
+ a.equal(signal.risk,'PAPER_STOP_ESTRUTURAL_ACIMA_TETO');
+ a.ok(signal.dist>20);
+ a.equal(inspect({...feed,minute:feed.minute.slice(0,-1)},symbol,now,.05422).status,'GAP');
+});

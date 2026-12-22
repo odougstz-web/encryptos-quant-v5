@@ -29,7 +29,30 @@ Base da PR #210 em 17e43488b9efd9a43bb6c42cd5fbda4d4ec2e0a3. Corte dos dados em 
 - As velas USD-M de 1m começam no primeiro minuto completo após a abertura. A simulação considera primeiro o stop vigente, com gap no preço de abertura, depois níveis em ordem crescente e fechamento. Só usa suporte com dois candles fechados à direita e após LIQ1. As horas simuladas representam o fim da vela. O caminho intraminuto, latência, pausas, quotes e book histórico não foram reconstruídos. B e C não reproduzem o worker inteiro. MFE e MAE de A são os valores salvos, inclusive zeros possivelmente incompletos. Custos simulados de 0,15% sobre a média dos preços por perna.
 - Variação positiva de OI serve como indício de formação. Extremos de cada intervalo definem zonas candidatas. Uma visita e um fechamento além da zona têm estados distintos. Os horizontes se sobrepõem. Os valores de OI não identificam o lado do titular. Dados de 15m, OI, LSR e funding são limitados ao momento da decisão, com disponibilidade idealizada no timestamp do dado. A janela de até 500 observações de 15m cobre cerca de cinco dias de coortes. A leitura diária de candles é independente.
 - As velas de cinco minutos agregadas por hora de abertura confirmam 0,04212 às 22h05, 0,04356 às 22h25, fechamento de 0,05160 na vela das 22h35, mínimas de 0,05492 às 23h, 0,06923 às 02h25 e 0,085 às 06h30. O fechamento da vela de 12h07 foi 0,11234. De meia-noite ao meio-dia, OI passou de 210.928.179 a 250.380.179 e LSR de 1,1133 a 0,6116. Candles diários seguem a fronteira UTC da Binance.
-- Sem histórico nativo eAssets completo e ordenado por recebimento, a cor às 22h34 e o instante de elegibilidade anterior continuam sem confirmação. O replay não usa EMA calculada localmente como substituto. Não houve promoção da hipótese, publicação ou reinício.
+## Verificação da Timeline nativa de SKYAIUSDT
+
+Consultei o painel eAssets Binance USD-M em 22/12. Os horários abaixo identificam a abertura da vela em Brasília. O valor final de 22h34 só fica disponível às 22h35 ou depois. A Timeline histórica não registra o instante em que o coletor recebeu a mudança. Não usei a consulta retrospectiva como sinal de execução.
+
+- EMA Trend de 1m vermelha às 22h27, cinza entre 22h28 e 22h33 e verde às 22h34. A linha das 22h34 mostra preço 0,04810, RSI 65,73, EXP BTC 11 e cerca de 9 mil negócios. A virada de cor ocorreu com redução de negócios frente aos dois minutos anteriores. OI e LSR não aparecem nessas linhas de 1m.
+- Em 5m a EMA permaneceu vermelha nas velas de 22h35 e 22h40. Na de 22h45 ficou cinza, com OI Trend verde, LSR 0,96 e EXP BTC 1. A primeira verde nessa sequência foi a das 23h30. Em 15m a EMA ainda estava vermelha na vela das 22h30. As últimas velas encerradas de 1h e 4h antes da abertura da posição mostravam, respectivamente, vermelho e verde.
+- A EMA de 1m permaneceu verde na limpeza. A mínima da vela das 23h04 foi 0,05492, abaixo do stop já promovido de 0,0553629822 e acima do stop inicial. O preço fechou em 0,05787. O stop continua obrigatório.
+- A linha de 22h50 exibe 0,05556 no painel e 0,05550 no kline de 1m. O recibo intrabar tem preço 0,05528. Mantive cada fonte e instante separados.
+
+### Diagnóstico de entrada condicional
+
+O teste usa o primeiro preço do minuto seguinte ao fechamento, 64 velas fechadas de 5m, o detector checkFastLtb e a invalidação E3 normal de structuralRisk. Exclui qualquer recuperação micro especial. O preço de decisão da última linha vem do recibo. O teste examina componentes isolados. Não reconstitui a fila Top35, a hora de recebimento da transição, o estado de ARMING ou os vetos do worker daquela noite.
+
+| Instante | Cotação | Teste da LTB curta | Stop E3 padrão | Distância |
+|---|---|---|---|---|
+| 22h35 | 0,04811 | Pavio, fechamento abaixo de 0,04855 | 0,04174452 | 13,23% |
+| 22h37 | 0,04928 | Fechamento acima de 0,04876 | 0,04174452 | 15,29% |
+| 22h41 | 0,05232 | Fechamento acima de 0,05185 | 0,04234935 | 19,06% |
+| 22h47 | 0,05422 | Fechamento acima de 0,05350 | 0,04314246 | 20,43% |
+| 22h50min50s | 0,05528 | Janela rápida expirada | 0,04311530 | 22,01% |
+
+Nenhuma dessas distâncias cabe no teto de 3,5%. O recibo histórico registrou rota direta F4, nível 0,05350, quatro fechamentos acima, cruzamento às 22h47 e stop a 3,5%. O resultado registrado não é reproduzido pela invalidação padrão nessa simulação. Não se pode atribuir à configuração histórica uma causa específica sem a trilha do plano original. B e C continuam condicionados à entrada histórica.
+
+O registro de fase indicou ausência de 1h e 4h. A função capture em paper-agent-context.js só encaminhava 5m e 15m. A revisão inclui as séries nativas maiores finalizadas, mantém lacunas explícitas e permite F1 no contexto de aprendizado. Isso não altera o voto de entrada. Não houve promoção da hipótese, publicação ou reinício.
 
 ## Entradas e saídas
 
@@ -115,5 +138,6 @@ node --test tests/*.test.*
 node tools/capture-fractal.cjs /tmp/positions /tmp/data
 node tools/replay-fractal.cjs /tmp/positions /tmp/data /tmp/eq-base 35
 node tools/replay-fractal.cjs /tmp/positions /tmp/data /tmp/eq-base 0
+node tools/audit-paper-root.cjs /tmp/data /tmp/positions
 node tools/walk-paper.cjs /tmp/positions 1797743780815 1797952080000
 ```

@@ -3,7 +3,7 @@
 const {observeSweep}=require('./paper-sweep-context');
 const {evaluateClosedPhaseEvidence}=require('../js/strategy/phases-f1-f6');
 const MIN=60000;
-const steps={'1m':MIN,'5m':5*MIN,'15m':15*MIN};
+const steps={'1m':MIN,'5m':5*MIN,'15m':15*MIN,'1h':60*MIN,'4h':240*MIN};
 const transports=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_FINAL_1M_AGGREGATE','BINANCE_USDM_FINAL_5M_AGGREGATE','BINANCE_USDM_RECORDER_WS']);
 const high=rows=>Math.max(...rows.map(b=>b.high));
 const low=rows=>Math.min(...rows.map(b=>b.low));
@@ -11,6 +11,7 @@ const low=rows=>Math.min(...rows.map(b=>b.low));
 // A late observation, a missing minute or a spot row breaks the usable tail.
 function confirmed(rows,symbol,tf,now){
   const step=steps[tf], end=Math.floor(now/step)*step;
+  if(!step||!Array.isArray(rows))return [];
   const bars=rows.filter(b=>b?.marketOpenTimeMs<end).slice(-240);
   let i=bars.length;
   while(i){
@@ -67,9 +68,13 @@ function capture({symbol,now,stream,decision}){
   const one=get('1m'), five=get('5m'), quarter=get('15m');
   const box=breakout(one,five);
   const sweep=observeSweep({symbol,one,five,quarter,now});
-  const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter},side:'LONG',asOfSec:Math.floor(now/1000)});
-  // Without 1h / 4h there is no F1 verdict. Do not conflate F0 with missing.
-  const phase=evidence.phase>='F2'?evidence.phase:null;
+  // Macro evidence belongs to the observation only. No live candle or
+  // lower-frame aggregate may stand in for a native final 1h / 4h bar.
+  const macro=tf=>confirmed(stream?.closedWindow?.(symbol,tf,96,now),symbol,tf,now)
+    .filter(b=>['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST'].includes(b.marketTransport)&&
+      b.time===b.marketOpenTimeMs/1000);
+  const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter,'1h':macro('1h'),'4h':macro('4h')},side:'LONG',asOfSec:Math.floor(now/1000)});
+  const phase=evidence.phase==='F0'?null:evidence.phase;
   const route=sweep.stage==='RESUMED' && sweep.macroAccepted?'RECLAIM':
     box.state==='WARMUP'?'WARMUP':box.state==='ABOVE'?(sweep.stage==='WARMUP'?'BREAK_ONLY':'DIRECT'):'UNCONFIRMED';
   const last=one.at(-1), last5=five.at(-1);
