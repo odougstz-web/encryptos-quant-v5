@@ -108,3 +108,30 @@ test('lookahead rechecks context across a candle boundary or an unsuccessful spe
   retry.prime('AAA','5m');await new Promise(resolve=>setImmediate(resolve));
   assert.equal(await retry.take('AAA','5m'),4);
 });
+
+test('overlapping Paper context loads share BTC only within the exact effective candle',async()=>{
+ const {createPaperMacroLoader,samePaperMacroCandle}=require('../cloud-worker/telegram-top3-notifier');
+ let at=1800000300000-1;const boundary=at+1;
+ const finish=[], names=[];
+ const grouped=createPaperMacroLoader((sym,tf,limit,entry,opts)=>{
+   names.push([sym,tf,limit]);
+   if(sym!=='BTCUSDT')return [sym,tf];
+   assert.equal(opts.sameCandleCache,true);
+   return new Promise(resolve=>finish.push(resolve));
+ },()=>at);
+ const aa=grouped.load('AAAUSDT','5m'), bb=grouped.load('BBBUSDT','5m');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(finish.length,1);
+ assert.equal(names.filter(x=>x[0]!=='BTCUSDT').length,4);
+ assert.deepEqual(grouped.status(),{btcLookups:1,btcShared:1});
+ at=boundary;
+ assert.equal(samePaperMacroCandle('5m',at-1,at),false);
+ assert.equal(samePaperMacroCandle('5m',undefined,at),false);
+ const cc=grouped.load('CCCUSDT','5m'), dd=grouped.load('DDDUSDT','15m');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(finish.length,3);
+ finish[0](['BTC-previous']);finish[1](['BTC-next']);finish[2](['BTC-15m']);
+ const out=await Promise.all([aa,bb,cc,dd]);
+ assert.deepEqual(out.map(x=>x[2][0]),['BTC-previous','BTC-previous','BTC-next','BTC-15m']);
+ assert.deepEqual(grouped.status(),{btcLookups:3,btcShared:1});
+});
