@@ -28,13 +28,13 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.10';
+const VERSION = '5.6.11';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
 const {exactExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
-const {openWatch,inspectWatch,gateAfterBe}=require('./paper-reentry-watch.js');
+const {openWatch,inspectWatch,activeReentrySymbols,gateAfterBe}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
@@ -4333,7 +4333,10 @@ async function runCloudAlertCycle() {
   }
   const managedSurfSymbols=Object.values(tgState.watching||{})
     .filter(w=>PaperExecution.structuralSurfEnabled(w)).map(w=>w.symbol);
-  paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,managedSurfSymbols);
+  // A still-live 0x0 watch may outlast a Top35 slot or survive a new turn.
+  // Open positions remain first among pins, and no pin grants entry eligibility.
+  const reentryPins=activeReentrySymbols(tgState.secondChanceBySym,Date.now());
+  paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,[...managedSurfSymbols,...reentryPins]);
   surfMarketFeed.update(managedSurfSymbols);
   paperUsdmStream?.tick();
   void paperUsdmStream?.prewarm();
@@ -4845,8 +4848,8 @@ async function runCloudAlertCycle() {
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)
       .map(w=>({symbol:w.symbol,positionId:w.id,stop:w.stop,partialStage:w.partialStage,reference:w.target,
         referenceTouched:w.targetTouched,dataStatus:w.paperSurfData||null,trail:w.structuralSurf||null,liquidity:w.paperLiquiditySurf||null})),
-    paperReentryWatch: Object.fromEntries(Object.entries(tgState.secondChanceBySym || {})
-      .slice(0,64).flatMap(([sym,x])=>{const obs=readBeWatch(x,sym);return obs?[[sym,obs]]:[];})),
+    paperReentryWatch: Object.fromEntries(activeReentrySymbols(tgState.secondChanceBySym,Date.now())
+      .slice(0,64).flatMap(sym=>{const obs=readBeWatch(tgState.secondChanceBySym[sym],sym);return obs?[[sym,obs]]:[];})),
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),

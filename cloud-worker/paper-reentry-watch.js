@@ -23,10 +23,17 @@ function tickRow(b,sym,t,now,closed){
     b.marketObservedAtMs<=now&&(closed?b.marketObservedAtMs>b.marketCloseTimeMs:now-b.marketObservedAtMs<=14000&&b.marketObservedAtMs>=t)&&
     [b.open,b.high,b.low,b.close].every(positive)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close);
 }
+function activeWatch(watch,symbol,now){
+  return watch?.version===1&&watch.side==='LONG'&&watch.symbol===symbol&&validSymbol(symbol)&&Boolean(watch.id)&&
+    Number.isSafeInteger(now)&&Number.isSafeInteger(watch.closedMs)&&positive(watch.floor)&&positive(watch.level)&&
+    watch.floor<watch.level&&now>=watch.closedMs&&now-watch.closedMs<WATCH_MS;
+}
+function activeReentrySymbols(records,now){
+  return Object.keys(records||{}).filter(sym=>activeWatch(records[sym]?.watch,sym,now))
+    .sort((a,b)=>records[b].watch.closedMs-records[a].watch.closedMs||a.localeCompare(b));
+}
 function inspectWatch(watch,symbol,rows,now){
-  if(watch?.version!==1||watch.side!=='LONG'||watch.symbol!==symbol||!validSymbol(symbol)||!watch.id||
-     !Number.isSafeInteger(now)||!Number.isSafeInteger(watch.closedMs)||!positive(watch.floor)||!positive(watch.level)||
-     watch.floor>=watch.level||now<watch.closedMs||now-watch.closedMs>=WATCH_MS)return null;
+  if(!activeWatch(watch,symbol,now))return null;
   const ctx={sourcePositionId:watch.id,closedMs:watch.closedMs,floor:watch.floor,level:watch.level};
   const state=(status,more)=>({...ctx,status,...more});
   const start=Math.ceil(watch.closedMs/MIN)*MIN, liveTime=Math.floor(now/MIN)*MIN;
@@ -68,4 +75,4 @@ function gateAfterBe(base,observation){
           WAIT_RECLAIM:'retomada_1m_aguarda_recuperar_nivel',WAIT_FRESH_BREAK:'retomada_1m_aguarda_rompimento_novo',
           WAIT_LIVE_HOLD:'retomada_1m_aguarda_sustentar_nivel'})[observation.status]||'retomada_1m_aguardando'};
 }
-module.exports={openWatch,inspectWatch,gateAfterBe};
+module.exports={openWatch,inspectWatch,activeReentrySymbols,gateAfterBe};
