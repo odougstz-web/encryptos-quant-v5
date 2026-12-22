@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.30';
+const VERSION = '5.6.31';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -39,6 +39,7 @@ const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfte
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
+const {readLocalContext}=require('./timeline-native-archive');
 const {projectTimelineContext,projectTimelineTop5,projectTimelineOpen}=require('./timeline-context-fusion');
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
@@ -551,14 +552,15 @@ async function fbReq(pathName, method = 'GET', bodyObj = null, required = false)
 }
 
 // The collector records native export observations before matrix aliases.
+const NATIVE_TIMELINE_IPC='/tmp/eassets_macro_observations.json';
 function readNativeTimelineContext(asOf, now=Date.now()){
-  try{
-    const data=JSON.parse(fs.readFileSync('/tmp/eassets_macro_observations.json','utf8'));
-    if(!Number.isSafeInteger(asOf)||data.schema!=='encryptos.timeline.live.context.v1'||data.source!=='NATIVE_PANEL_OBSERVATIONS'||
-      !Number.isSafeInteger(data.sourceBatchMs)||!Number.isSafeInteger(data.observedAt)||
-      data.sourceBatchMs>asOf||data.observedAt<data.sourceBatchMs||data.observedAt>now||now-data.observedAt>120000)return null;
-    return data;
-  }catch{return null;}
+  return readLocalContext(NATIVE_TIMELINE_IPC,asOf,now);
+}
+function timelineCoinsFromSnapshot(snapshot){
+  return Object.fromEntries(Object.entries(snapshot?.symbols||{}).map(([sym,frames])=>[sym,{
+    __timelineContext:{mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:snapshot.sourceBatchMs,
+      observedAt:snapshot.observedAt,frames}
+  }]));
 }
 function readLocalIpcSnapshotIfFresh() {
   try {
@@ -4476,7 +4478,8 @@ async function runCloudAlertCycle() {
   }
 
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
-  const timelineContext=readNativeTimelineContext(stdLatestRemote?.ts);
+  const timelineRead=readNativeTimelineContext(stdLatestRemote?.ts);
+  const timelineContext=timelineRead.context;
   if(timelineContext)for(const [sym,row] of Object.entries(stdCoins)){
     const context=timelineContext.symbols?.[sym];
     if(context)row.__timelineContext={mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:timelineContext.sourceBatchMs,
@@ -5026,8 +5029,15 @@ async function runCloudAlertCycle() {
     void archiveSweepContext(sweepContext,cycle);
   } catch (_) { /* An unavailable context must never affect Paper. */ }
   let timelineTop5Context=[],timelineOpenContext=[];
-  try{timelineTop5Context=projectTimelineTop5(paperRows,stdCoins,timelineHistoryQueue,Date.now());}catch(_){/* diagnostic only */}
-  try{if(paperLedgerReady&&paperMigrationsReady)timelineOpenContext=projectTimelineOpen(getPaperLedger().getCachedState()?.positions,stdCoins,timelineHistoryQueue,Date.now());}catch(_){/* diagnostic only */}
+  // Desk is a live diagnostic: take the most recent observed batch at
+  // publication, separately from the as-of decision context above.
+  // Never change the selected candidates, ledger, or execution prices.
+  const deskTimelineAt=Date.now();
+  const deskTimelineRead=readNativeTimelineContext(deskTimelineAt,deskTimelineAt);
+  const deskTimeline=deskTimelineRead.context;
+  const deskTimelineCoins=timelineCoinsFromSnapshot(deskTimeline);
+  try{timelineTop5Context=projectTimelineTop5(paperRows,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
+  try{if(paperLedgerReady&&paperMigrationsReady)timelineOpenContext=projectTimelineOpen(getPaperLedger().getCachedState()?.positions,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
@@ -5040,7 +5050,7 @@ async function runCloudAlertCycle() {
     timelineHistoryQueue:timelineHistoryQueue.status(),
     timelineTop5Context,
     timelineOpenContext,
-    timelineNativeContext:{status:timelineContext?'OBSERVED':'UNAVAILABLE',observedAt:timelineContext?.observedAt??null,symbols:Object.keys(timelineContext?.symbols||{}).length,mode:'CONTEXT_ONLY'},
+    timelineNativeContext:{status:deskTimeline?'OBSERVED':'UNAVAILABLE',reason:deskTimelineRead.status,decisionStatus:timelineRead.status,observedAt:deskTimeline?.observedAt??null,sourceBatchMs:deskTimeline?.sourceBatchMs??null,symbols:Object.keys(deskTimeline?.symbols||{}).length,mode:'CONTEXT_ONLY'},
     paperSurfPolicy:{version:2,mode:'STRUCTURAL_LIQUIDITY_NET_BE_AFTER_LIQ1',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)
       .map(w=>({symbol:w.symbol,positionId:w.id,stop:w.stop,partialStage:w.partialStage,reference:w.target,
