@@ -28,9 +28,18 @@
   }
 
   function structuralSurfEnabled(p) {
-    return p?.paperStructuralSurfVersion===1&&p.source==='PAPER_CLOUD'&&p.side==='LONG'&&
+    return [1,2].includes(p?.paperStructuralSurfVersion)&&p.source==='PAPER_CLOUD'&&p.side==='LONG'&&
       p.surfPresetVersion===2&&p.legacyPaperReceipt?.kind==='PAPER_LEGACY_V14_INTRABAR'&&
       p.legacyPaperReceipt.symbol===p.symbol;
+  }
+
+  // Net break-even for the whole trade, including already filled partials
+  // and the same round-trip cost used by the ledger.
+  function netProtectedStop(entry, initialStop, qty, net) {
+    if (![entry,initialStop,qty,net].every(Number.isFinite) || entry<=0 || initialStop<=0 ||
+        initialStop>=entry || qty<=0 || net<=0) return null;
+    const floor=(entry*(1+cost/2)-net/qty)/(1-cost/2);
+    return Math.max(initialStop,Math.ceil(floor*1e12)/1e12);
   }
 
   // One step per observed price. Quantities are fractions of the original position.
@@ -63,7 +72,11 @@
       if (result.stage >= stage || !reached(level) || !reached(be) || result.remaining <= 0) continue;
       const fraction = Math.min(result.remaining, partialPercent(pos.partialTakePct ?? cfg.partialTakePct) / 100);
       result.stage = stage;
-      lock(stage === 1 ? be : pos.liq1);
+      if (pos.paperStructuralSurfVersion===2 && structural && fraction>0) {
+        // After a real partial, the unified engine calculates the net floor
+        // from actual filled quantity and fees. Do not force Liq1 as a stop.
+        if(stage===1) lock(be);
+      } else lock(stage === 1 ? be : pos.liq1);
       if (fraction > 0) {
         result.remaining -= fraction;
         result.events.push({ type: 'LIQ' + stage, fraction });
@@ -80,11 +93,11 @@
       const lsr = Number(coin['lsr_trend:5m'] ?? coin.lsr_trend);
       if (oi <= 0 && dir * lsr > 0 && (dir > 0 ? rsi >= 74 : rsi <= 26)) {
         result.vacuumWarned = true;
-        if (cfg.autoTightenVacuum !== false && !(structural&&result.stage>=2)) lock(entry + (price - entry) * 0.68);
+        if (cfg.autoTightenVacuum !== false && !(structural&&result.stage>=(pos.paperStructuralSurfVersion===2?1:2))) lock(entry + (price - entry) * 0.68);
         result.events.push({ type: 'VÁCUO' });
       }
     }
     return result;
   }
-  return { leg, size, step, partialPercent, structuralSurfEnabled };
+  return { leg, size, step, partialPercent, structuralSurfEnabled, netProtectedStop };
 });

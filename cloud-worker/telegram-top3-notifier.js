@@ -28,13 +28,13 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.24';
+const VERSION = '5.6.25';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
-const {readStructuralExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
+const {readStructuralExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
 const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
@@ -820,6 +820,7 @@ function unpackStandardizedCoins(stdLatest) {
       const matrixHasSpotExp = idx.e5 !== undefined || idx.e1 !== undefined;
       out[sym] = Object.assign({}, directCoin, {
         __entryTrends: readEntryTrends(directCoin, stdLatest.ts),
+        __surfContext:readNativeSurfContext(directCoin,stdLatest.ts),
         __paperInputs: SharedE123Decision.readPaperInputs(directCoin, stdLatest.ts),
         __hasNullExp: Boolean(directHasNullExp || !matrixHasSpotExp),
         price: p,
@@ -882,7 +883,7 @@ function unpackStandardizedCoins(stdLatest) {
       price: p,
       __panelRank: fbRank,
       __hasNullExp: Object.keys(v).length > 5 && v['exp:5m'] == null && v['exp:1m'] == null
-    }, v, { __entryTrends: readEntryTrends(v, stdLatest.ts), __paperInputs: SharedE123Decision.readPaperInputs(v, stdLatest.ts) });
+    }, v, { __surfContext:readNativeSurfContext(v,stdLatest.ts), __entryTrends: readEntryTrends(v, stdLatest.ts), __paperInputs: SharedE123Decision.readPaperInputs(v, stdLatest.ts) });
   }
 
   if (CACHED_SANDBOX) {
@@ -3481,7 +3482,7 @@ function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now(
         liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,
         liquidityBelow:w.paperLiquiditySurf?.lowerTarget||null,
         observedBook:exactMarket?.book?.bookFeed||null,
-        forcedSample:exactMarket?.liq||null, surfData:w.paperSurfData||null}:{}) });
+        forcedSample:exactMarket?.liq||null, macro:w.paperMacroSurf||null, netProtection:w.paperNetProtection||null, surfData:w.paperSurfData||null}:{}) });
   }
   return marks;
 }
@@ -3649,7 +3650,7 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
         next.mfePct=Math.max(next.mfePct||0,(bar.high-w.entry)/w.entry*100);
         // A partial could have moved the stop during this very bar. Do not
         // infer a second fill or stop from an unknown intraminute path.
-        const moved=Number(next.stop)>Number(w.stop);
+        const moved=Number(next.stop)!==Number(w.stop);
         if(!moved||bar.close>next.stop) {
           steps.push(enforcePaperMaxHold(projectPaperTick(next,bar.close,null,null,null,cfg),next,cfg,end/1000,'BINANCE_USDM'));
         }
@@ -3665,7 +3666,7 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
   const live=tape.live;
   if(!live || Date.now()-live.marketObservedAtMs>14000 || live.marketObservedAtMs<=Math.max(openMs,Number(w.paperSurfQuoteAt||0)))return changed;
   const next={...w,paperSurfQuoteAt:live.marketObservedAtMs};
-  const tick=projectPaperTick(next,live.close,coin,btcRegime,btcEas,cfg);
+  let tick=projectPaperTick(next,live.close,coin,btcRegime,btcEas,cfg);
   enforcePaperMaxHold(tick,next,cfg,Math.floor(live.marketObservedAtMs/1000),'BINANCE_USDM');
   const asOf=Date.now();
   if(tick.ok&&!tick.close&&!tick.events.some(e=>e.type==='LIQ1'||e.type==='LIQ2')){
@@ -3674,7 +3675,9 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
     // Prefer an exact, fresh public USD-M book. Preserve separately timestamped
     // model pools. Never blend live quotes across venues.
     const currentBook=observed?{...book,...observed}:book;
-    const liquidity=advanceLiquiditySurf(w,structure,currentBook,live,asOf);
+    const macro=w.paperStructuralSurfVersion===2?readMacroSurf(paperUsdmStream,sym,live.close,asOf,coin?.__surfContext):null;
+    if(macro)next.paperMacroSurf=macro;
+    const liquidity=advanceLiquiditySurf(w,structure,currentBook,live,asOf,macro);
     if(liquidity){
       const prev=w.paperLiquiditySurf||{};
       next.paperLiquiditySurf=liquidity;
@@ -3682,8 +3685,17 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
       // visits, trail changes and exits atomically; do not write on every book tick.
       if(prev.visited?.at!==liquidity.visited?.at)tick.changed=true;
       if(liquidity.rejection)tick.close='REJEIÇÃO DE LIQUIDEZ / ESTRUTURA SURF';
+      if(!tick.close&&liquidity.partial2&&next.partialStage===1){
+        const originalLiq2=next.liq2;
+        const copy={...next,liq2:liquidity.partial2.price};
+        const reduced=projectPaperTick(copy,live.close,null,null,null,cfg);
+        if(reduced.ok&&reduced.events.some(e=>e.type==='LIQ2'&&e.qty>0)){
+          Object.assign(next,copy,{liq2:originalLiq2,paperDynamicPartial2:liquidity.partial2});
+          tick={...reduced,events:[...tick.events,...reduced.events],changed:true};
+        }
+      }
     }
-    const trail=tick.close?null:proposeTrail(w,structure,currentBook,live.close,asOf);
+    const trail=tick.close||tick.events.some(e=>e.type==='LIQ2')?null:proposeTrail(w,structure,currentBook,live.close,asOf);
     if(trail&&trail.stop>next.stop){
       next.stop=trail.stop;next.structuralSurf=trail;
       tick.changed=true;tick.events.push({type:'TRAIL_SURF'});
@@ -4797,7 +4809,7 @@ async function runCloudAlertCycle() {
       tf: sig.tf,
       profileTimeframe: sig.profileTimeframe || null,
       surfPresetVersion: 2,
-      paperStructuralSurfVersion: 1,
+      paperStructuralSurfVersion: 2,
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
       paperExitMaxHoldEligible: true,
@@ -4978,10 +4990,10 @@ async function runCloudAlertCycle() {
     sweepContext,
     agentLearning:learning,
     paperSurfMarket:surfMarketFeed.status(),
-    paperSurfPolicy:{version:1,mode:'STRUCTURAL_LIQUIDITY',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
+    paperSurfPolicy:{version:2,mode:'STRUCTURAL_LIQUIDITY_NET_BE_AFTER_LIQ1',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)
       .map(w=>({symbol:w.symbol,positionId:w.id,stop:w.stop,partialStage:w.partialStage,reference:w.target,
-        referenceTouched:w.targetTouched,dataStatus:w.paperSurfData||null,trail:w.structuralSurf||null,liquidity:w.paperLiquiditySurf||null})),
+        referenceTouched:w.targetTouched,dataStatus:w.paperSurfData||null,trail:w.structuralSurf||null,liquidity:w.paperLiquiditySurf||null,macro:w.paperMacroSurf||null,netProtection:w.paperNetProtection||null})),
     paperReentryWatch: Object.fromEntries(activeReentrySymbols(tgState.secondChanceBySym,Date.now())
       .slice(0,64).flatMap(sym=>{const obs=readBeWatch(tgState.secondChanceBySym[sym],sym);return obs?[[sym,obs]]:[];})),
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},

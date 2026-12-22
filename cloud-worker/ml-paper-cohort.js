@@ -48,7 +48,7 @@ function buildRows(positions,cutoverMs,{asOfMs=Infinity,agents=false}={}){
         Number.isFinite(snap.target) && snap.target>rec.entry &&
         (rec.reason==='STOP LOSS'||rec.reason==='STOP 0x0 / ESCADA');
       const surf=rec.reason==='ALVO SURF MÁXIMO'||rec.targetTouched===true ? 1 :
-        (rec.targetTouched===false && (snap.paperStructuralSurfVersion===1||fixedStop) ? 0:null);
+        (rec.targetTouched===false && ([1,2].includes(snap.paperStructuralSurfVersion)||fixedStop) ? 0:null);
       const net=Math.abs(rec.netUsd)<.005?0:rec.netUsd;
       rows.push({id:rec.id,event:proof.key,entryMs:f.asOfMs,closeMs,setup:f.setup,tf:f.tf,
         vec16:f.vec16,context,net,profit:Number(net>0),surf,

@@ -65,14 +65,14 @@
         ? Number(w.lastTickSec)*1000 : null;
       const published = !cloud || savedAt !== null;
       const newest = mark && (!savedAt || mark.ts >= savedAt) ? mark : null;
-      const rollingSurf = cloud && (newest?.rollingSurf===true || w?.paperStructuralSurfVersion===1);
+      const rollingSurf = cloud && (newest?.rollingSurf===true || [1,2].includes(w?.paperStructuralSurfVersion));
       const stageNow = finite(newest?.partialStage ?? w?.partialStage);
       const rawTarget = newest?.rollingSurf ? newest.liquidityTarget : w?.paperLiquiditySurf?.target;
       const targetAge = now-Number(rawTarget?.seenAt);
       const surfTarget = rollingSurf&&finite(rawTarget?.price)>0&&(
         (rawTarget.source==='BOOK_USDM'&&targetAge>=0&&targetAge<=(rawTarget.feed==='USD_M_DEPTH20_WS'?15000:75000))||
         (rawTarget.source==='SHORTS_ESTIMADOS'&&targetAge>=0&&targetAge<=300000)||
-        (rawTarget.source==='TOPO_15M_ESTIMADO'&&newest&&newest.surfData==='USD_M_VERIFIED'))
+        (['TOPO_15M_ESTIMADO','TOPO_1H_ESTIMADO','TOPO_4H_ESTIMADO'].includes(rawTarget.source)&&newest&&newest.surfData==='USD_M_VERIFIED'))
         ? rawTarget:null;
       const low = newest?.rollingSurf ? newest.liquidityBelow : w?.paperLiquiditySurf?.lowerTarget;
       const lowAge=now-Number(low?.seenAt);
@@ -80,13 +80,15 @@
         (low.source==='LONGS_ESTIMADOS'&&lowAge<=300000)||
         (low.source==='BOOK_USDM'&&lowAge<=(low.feed==='USD_M_DEPTH20_WS'?15000:75000)))?low:null;
       const forceSample=newest?.forcedSample?.source==='USD_M_FORCE_ORDER_SAMPLE' ? newest.forcedSample : null;
+      const macro=newest?.macro?.mode==='CONTEXT_ONLY'&&now-newest.macro.observedAt>=0&&now-newest.macro.observedAt<=120000?newest.macro:null;
+      const netProtection=newest?.netProtection||w?.paperNetProtection;
       const status = p.status === 'CLOSING' ? 'Fechamento pendente'
-        : rollingSurf&&stageNow===2 ? 'Surf · liquidez dinâmica'
+        : rollingSurf&&(stageNow===2||w?.paperStructuralSurfVersion===2&&stageNow===1) ? 'Surf · liquidez dinâmica'
         : w?.vacWarned ? 'Vácuo no topo · stop ajustado'
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, rollingSurf, stageNow, surfTarget, surfBelow, forceSample, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, cloud, rollingSurf, stageNow, macro, netProtection, surfTarget, surfBelow, forceSample, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -109,16 +111,18 @@
       '</span><span>Escada ' + (row.stage === null ? '—' : row.stage + '/4') + ' · Ent ' + esc(price(row.entry)) + '</span></div>';
     const surfInfo = !row.closed&&row.rollingSurf
       ? '<p class="dp-mark-state">'+esc(row.surfTarget
-        ? 'Acima: '+price(row.surfTarget.price)+(row.surfTarget.source==='BOOK_USDM'?' · livro USD-M':row.surfTarget.source==='SHORTS_ESTIMADOS'?' · shorts estimados':' · topo 15m estimado')
-        : row.stageNow===2?'Acima: sem zona recente':'Surf dinâmico após Liq2')+'</p>'+
-        (row.stageNow===2?'<p class="dp-mark-state">'+esc(row.surfBelow
+        ? 'Acima: '+price(row.surfTarget.price)+(row.surfTarget.source==='BOOK_USDM'?' · livro USD-M':row.surfTarget.source==='SHORTS_ESTIMADOS'?' · shorts estimados':' · '+row.surfTarget.source.replace('TOPO_','topo ').replace('_ESTIMADO',' estimado'))
+        : row.stageNow>=1?'Acima: sem zona recente':'Surf dinâmico após parcial')+'</p>'+
+        (row.stageNow>=1?'<p class="dp-mark-state">'+esc(row.surfBelow
           ? 'Abaixo: '+price(row.surfBelow.price)+(row.surfBelow.source==='LONGS_ESTIMADOS'?' · longs estimados':' · livro USD-M')
           :'Abaixo: sem zona recente')+'</p>':'') : '';
-    const details = '<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
+    const details = (row.netProtection&&row.stageNow>=1?'<p>'+esc('0x0 líquido da posição: '+price(row.netProtection.price))+'</p>':'')+'<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
       '</dd></div><div><dt>' + (row.closed ? 'Saída' : 'Stop') + '</dt><dd>' +
       esc(price(row.closed ? row.exit : row.stop)) + '</dd></div><div><dt>Período</dt><dd>' +
       esc(row.tf || '—') + '</dd></div><div><dt>Alavancagem</dt><dd>' + (finite(row.leverage) > 0 ? esc(row.leverage) + 'x' : '—') +
       '</dd></div></dl>' +
+      (row.macro?.references?.length ? '<p>'+esc('Referências macro: '+row.macro.references.map(r=>r.source.replace('TOPO_','').replace('_ESTIMADO','')+' '+price(r.price)).join(' · '))+'</p>':'')+
+      (row.macro?.eassets ? '<p>'+esc('eAssets contexto: EMA 1m '+(row.macro.eassets.ema?.['1m']??'—')+' · EMA 15m '+(row.macro.eassets.ema?.['15m']??'—')+' · EMA 1D '+(row.macro.eassets.ema?.['1D']??'—')+' · OI 5m '+(row.macro.eassets.oiTrend5??'—')+' · EXP BTC 5m '+(row.macro.eassets.btc5??'—'))+'</p>':'')+
       (row.setup ? '<p>' + esc(row.setup) + '</p>' : '') +
       (row.forceSample ? '<p>'+esc(row.forceSample.count>0
         ? 'Amostra de liquidações recebidas (5m): shorts USD '+row.forceSample.shortsUsd+' · longs USD '+row.forceSample.longsUsd
