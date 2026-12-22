@@ -103,7 +103,7 @@ function createTimelineNativeArchive({fbRequest,secret,now=Date.now,writeContext
             const k=sym+'/'+tf;
             if(compare.emaChanged&&compare.gapMs>0&&compare.gapMs<=MAX_AGE){
               const existing=(recentChanges[k]||[]).filter(e=>b.sourceBatchMs-e.at<=300000);
-              existing.push({from:compare.emaPrevious,to:compare.ema,at:b.sourceBatchMs,previousAt:compare.previousBatchMs});
+              existing.push({from:compare.emaPrevious,to:compare.ema,at:b.sourceBatchMs,previousAt:compare.previousBatchMs,expBtcDelta:compare.expBtcDelta});
               recentChanges[k]=existing.slice(-3);
             }
             const transitions=(recentChanges[k]||[]).filter(e=>b.sourceBatchMs-e.at<=300000);
