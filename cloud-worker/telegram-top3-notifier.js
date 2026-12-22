@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.16';
+const VERSION = '5.6.17';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -4016,13 +4016,41 @@ function partitionPaperEntryAuthority(rows, paperRows) {
   return { eligible, observationOnly, bySymbol };
 }
 
+function paperNativeIntake(coin){
+  const rank=Number(coin?.__panelRank);
+  const tradesMin=getEffectiveHftMetrics(coin).trMin1;
+  return {rank:Number.isInteger(rank)&&rank>=1?rank:null,tradesMin,minimumTradesMin:753,
+    allowed:Number.isInteger(rank)&&rank>=1&&rank<=35&&tradesMin>=753};
+}
+
 function enforceNativePaperUniverse(rows, stdCoins) {
-  return rows.filter(({symbol,sources})=>{
-    const coin=stdCoins?.[symbol];
-    const rank=Number(coin?.__panelRank);
-    return (sources.includes('CLOUD')||sources.includes('SUPER_PANEL')) &&
-      Number.isInteger(rank)&&rank>=1&&rank<=35&&getEffectiveHftMetrics(coin).trMin1>=753;
-  });
+  return rows.filter(({symbol,sources})=>
+    (sources.includes('CLOUD')||sources.includes('SUPER_PANEL')) && paperNativeIntake(stdCoins?.[symbol]).allowed);
+}
+
+function describePaperIntake({symbols,coins,funnel,opportunities,watching,cfg,snapshotAt,now}){
+  const symbolSet=rows=>new Set((rows||[]).map(row=>row.symbol));
+  const qualified=symbolSet(funnel?.allQualified), top10=symbolSet(funnel?.top10), top5=symbolSet(funnel?.top5Seed);
+  const queued=symbolSet(opportunities), bySymbol={}, counts={};
+  const snapshotFresh=Number.isSafeInteger(snapshotAt)&&snapshotAt<=now&&now-snapshotAt<120000;
+  for(const sym of symbols){
+    const native=paperNativeIntake(coins?.[sym]);
+    let reason;
+    if(queued.has(sym))reason='encaminhada_motor_paper';
+    else if(!snapshotFresh)reason='snapshot_eassets_indisponivel_ou_atrasado';
+    else if(native.rank===null||native.rank>35)reason='fora_top35_eassets';
+    else if(!native.allowed)reason=native.tradesMin>0?'atividade_abaixo_753_trades_min':'atividade_1m_sem_valor_positivo';
+    else if(!funnel)reason='funil_paper_indisponivel';
+    else if(!qualified.has(sym))reason='nao_qualificou_no_funil_original';
+    else if(!top10.has(sym))reason='qualificou_fora_top10';
+    else if(!top5.has(sym))reason='top10_fora_top5';
+    else if(watching?.[sym])reason='ativo_ja_em_monitoramento';
+    else if(cfg?.sideMode==='SHORT_ONLY')reason='modo_short_sem_motor_legado';
+    else reason='top5_nao_encaminhado';
+    counts[reason]=(counts[reason]||0)+1;
+    bySymbol[sym]={reason,rank:native.rank,tradesMin:native.tradesMin,minimumTradesMin:native.minimumTradesMin};
+  }
+  return {snapshotAt:snapshotFresh?snapshotAt:null,snapshotFresh,counts,bySymbol};
 }
 
 function selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, watching) {
@@ -4417,7 +4445,7 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime, legacyV14Runtime.btc);
   tgState.btcRegime = btcRegime;
 
-  let paperRows = [], sweepTop10 = [];
+  let paperRows = [], sweepTop10 = [], originalFunnel=null;
   try {
     const asMap=set=>Object.fromEntries([...set].map(x=>[x,true]));
     legacyV14Runtime.setMarket({c3:c3Set,regime:btcRegime,liquidity:liq24x7,registry:{
@@ -4426,12 +4454,12 @@ async function runCloudAlertCycle() {
       onboardMap:Object.fromEntries(ALPHA_REGISTRY.onboardMap)
     }});
     const originalUniverse=Object.fromEntries(Object.entries(stdCoins).filter(([symbol,coin])=>
-      symbol==='BTCUSDT'||(Number.isInteger(Number(coin.__panelRank))&&Number(coin.__panelRank)>=1&&
-        Number(coin.__panelRank)<=35&&getEffectiveHftMetrics(coin).trMin1>=753)).map(([symbol,coin])=>
+      symbol==='BTCUSDT'||paperNativeIntake(coin).allowed).map(([symbol,coin])=>
         [symbol,coin.__hasNullExp?{...coin,'exp:1m':null,'exp:5m':null}:coin]));
     const funnel = legacyV14Runtime.panel.evaluateSuperFunnel(originalUniverse, {
       enabledBots: cfg.enabledBots, onlyBinanceAlpha: cfg.onlyBinanceAlpha
     });
+    originalFunnel=funnel;
     paperRows = funnel.top5Seed;
     sweepTop10 = funnel.top10;
   } catch (err) {
@@ -4463,13 +4491,19 @@ async function runCloudAlertCycle() {
   }
   const scannedQueue = [];
   const legacyPanelBySymbol=new Map(paperRows.map(row=>[row.symbol,row]));
-  const scanCoverage = { schemaVersion: 1, snapshotCount: altSyms.length, bySymbol: {} };
+  const intake=describePaperIntake({symbols:altSyms,coins:stdCoins,funnel:originalFunnel,opportunities,
+    watching:tgState.watching,cfg,snapshotAt:stdLatestRemote?.ts,now:Date.now()});
+  const scanCoverage = {schemaVersion:2,snapshotCount:altSyms.length,snapshotFresh:intake.snapshotFresh,
+    snapshotAt:intake.snapshotAt,intakeCounts:intake.counts,bySymbol:{}};
   const inSnapshot = new Set(altSyms);
   function noteCoverage(symbol, status, reason, side, tf) {
     if (!inSnapshot.has(symbol)) return;
     scanCoverage.bySymbol[symbol] = { status, reason, ...(side ? { side } : {}), ...(tf ? { tf } : {}) };
   }
-  for (const symbol of altSyms) noteCoverage(symbol, 'NOT_QUEUED', 'sem_candidato_paper_v14_neste_ciclo');
+  for (const symbol of altSyms) {
+    noteCoverage(symbol,'NOT_QUEUED',intake.bySymbol[symbol].reason);
+    scanCoverage.bySymbol[symbol].intake=intake.bySymbol[symbol];
+  }
   for (const row of opportunities) noteCoverage(row.symbol, 'QUEUED_NO_REPORT', 'sem_parecer_no_ciclo', 'LONG', cfg.engineTf);
 
   const shadowComparisons = [];
@@ -5115,6 +5149,8 @@ module.exports = {
   createPaperMacroLoader,
   drainPaperEntryNotices,
   selectOriginalPaperOpportunities,
+  describePaperIntake,
+  unpackStandardizedCoins,
   VERSION,
   recordSignalCandidate,
   loadRealEncryptosEngine,
