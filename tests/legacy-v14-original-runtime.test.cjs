@@ -72,3 +72,20 @@ test('arming, invalid tape and HTTP 451 cannot open, and risk refusal does not c
  const d=fixture();d.cooldown={allowed:false,reason:'cooldown_ativo'};
  const out=await evaluateOriginal(d);assert.equal(out.signal,null);assert.equal(out.radarEntry.audit.routeApproved,true);assert.equal(out.veto,'cooldown_ativo');
 });
+test('new operational structural settings use the un-clamped anchor and adapt leverage without altering the original audit',async()=>{
+ const x=fixture();
+ const old=await evaluateOriginal(x);
+ assert.ok(old.signal);
+ const live=await evaluateOriginal({...x,cfg:{...x.cfg,stopMode:'STRUCTURAL',adaptiveLeverageEnabled:true,leverage:15,riskBudgetRoePct:11}});
+ assert.ok(live.signal,live.veto);
+ const risk=live.radarEntry.structureAudit.structuralRisk;
+ assert.equal(risk.ok,true);
+ assert.equal(live.signal.stop,risk.stop);
+ assert.equal(live.signal.leverage,risk.leverage);
+ assert.ok(-risk.estimatedStopRoePct<=11);
+ assert.equal(live.signal.target,old.signal.target);
+ assert.deepEqual(live.radarEntry.structureAudit.legacyOriginal,old.radarEntry.structureAudit.legacyOriginal);
+ const denied=await evaluateOriginal({...x,cfg:{...x.cfg,stopMode:'STRUCTURAL',adaptiveLeverageEnabled:true,maxStopPct:0.01}});
+ assert.equal(denied.signal,null);
+ assert.equal(denied.veto,'PAPER_STOP_ESTRUTURAL_ACIMA_TETO');
+});
