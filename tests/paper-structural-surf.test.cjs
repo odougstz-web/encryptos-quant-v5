@@ -279,3 +279,43 @@ test('historical losing controls RIVER and USELESS 20/12: no partial, no changed
    a.equal(E.transition(peak,exit,null,{}).close,'STOP LOSS');
  }
 });
+
+test('new Surf trail ratchets on a defended rising 15m pullback only after a closed reclaim',()=>{
+ const bars=[
+   [0.05336,0.06141,0.05229,0.06137],
+   [0.06134,0.06217,0.05492,0.06107],
+   [0.06105,0.06358,0.05850,0.06209],
+   [0.06208,0.06677,0.05970,0.06101],
+   [0.06103,0.06852,0.06036,0.06705],
+   [0.06707,0.06843,0.06552,0.06736],
+   [0.06733,0.06970,0.06475,0.06918],
+   [0.06918,0.07462,0.06822,0.07361]
+ ].map(([open,high,low,close],i)=>({...row('15m',base+i*f,low),open,high,low,close}));
+ const w={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:2,
+   entry:.05528,initialStop:.0533452,stop:.054266616316,liq1:.05865208,liq2:.061997626,
+   qtyOpen:75,partialStage:1,beLocked:true,partials:[{type:'LIQ1',qty:25,at:base+200000}]};
+ a.equal(proposeTrail(w,bars,null,.06101,base+4*f),null);
+ a.equal(proposeTrail(w,bars,null,.06705,base+5*f-1),null);
+ const first=proposeTrail(w,bars,null,.06705,base+5*f);
+ a.equal(first.confirmation,'RECLAIM'); a.equal(first.pivot,.05970);
+ a.ok(first.stop>.0596&&first.stop<.0597);
+ a.equal(proposeTrail({...w,paperSurfTrailVersion:undefined},bars,null,.06705,base+5*f),null);
+ const moved={...w,stop:first.stop,structuralSurf:first};
+ a.equal(proposeTrail(moved,bars,null,.06918,base+7*f),null);
+ const second=proposeTrail(moved,bars,null,.07361,base+8*f);
+ a.equal(second.pivot,.06475); a.ok(second.stop>.0647&&second.stop<.06475);
+ a.equal(proposeTrail({...moved,stop:.065},bars,null,.07361,base+8*f),null);
+});
+
+test('new Surf reclaim ignores a wick above resistance, a lower retest, and an unfilled partial',()=>{
+ const bars=[[100,109,99,108],[108,110,104,106],[106,111,105,109],[109,113,106,112]]
+   .map(([open,high,low,close],i)=>({...row('15m',base+i*f,low),open,high,low,close}));
+ const w={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:2,stop:100,qtyOpen:75,
+   partialStage:1,beLocked:true,partials:[{type:'LIQ1',qty:25,at:base+1000}]};
+ a.equal(proposeTrail(w,bars,null,109,base+3*f),null);
+ a.equal(proposeTrail(w,bars,null,112,base+4*f).pivot,104);
+ a.equal(proposeTrail(w,[...bars.slice(0,2),{...bars[2],low:103},bars[3]],null,112,base+4*f).pivot,103);
+ a.equal(proposeTrail({...w,structuralSurf:{pivot:104,confirmedAt:base+2*f}},[...bars.slice(0,2),{...bars[2],low:103},bars[3]],null,112,base+4*f),null);
+ a.equal(proposeTrail({...w,partials:[]},bars,null,112,base+4*f),null);
+ a.equal(proposeTrail(w,bars.slice(0,2).concat(bars[3]),null,112,base+4*f),null);
+});

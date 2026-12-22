@@ -90,14 +90,12 @@ function proposeTrail(w,rows,book,px,now){
   const t=[];
   for(let at=expected;t.length<24&&map.has(at);at-=frame)t.push(map.get(at));
   t.reverse();
-  for(let i=t.length-3;i>=2;i--){
-    const b=t[i], confirmed=t[i+2].marketCloseTimeMs+1;
-    if(b.marketOpenTimeMs<liq2At || confirmed<=Number(w.structuralSurf?.confirmedAt||0))continue;
-    if(![-2,-1,1,2].every(k=>b.low<t[i+k].low))continue;
-    if(t.slice(i+1).some(c=>c.low<=b.low))continue;
+  const adaptive=w.paperStructuralSurfVersion===2&&w.paperSurfTrailVersion===2;
+  const previousConfirmed=Number(w.structuralSurf?.confirmedAt||0);
+  const previousPivot=Number(w.structuralSurf?.pivot||0);
+  const propose=(b,confirmed,kind)=>{
+    if(b.marketOpenTimeMs<liq2At || confirmed<=previousConfirmed || (adaptive&&b.low<=previousPivot))return null;
     const wall=observedWall(book,w.symbol,'BID',now,b.low,px);
-    // A nearby lower pocket can leave breathing room below the confirmed
-    // pivot. An estimate cannot widen a stop already on the position.
     const lower=estimateMagnet(book,w.symbol,px,now,'LONG',b.low);
     const anchor=Math.min(b.low,wall?.price||b.low,lower?.price||b.low);
     const stop=Number((anchor*0.9995).toPrecision(10));
@@ -105,9 +103,36 @@ function proposeTrail(w,rows,book,px,now){
     const resistance=observedWall(book,w.symbol,'ASK',now,b.low,px);
     return {stop,pivot:b.low,pivotAt:b.marketOpenTimeMs,confirmedAt:confirmed,appliedAt:now,
       support:wall?.price||null,lowerPool:lower?.price||null,resistance:resistance?.price||null,
-      mode:lower?'FUNDO_E_BOLSAO_INFERIOR_ESTIMADO':wall?'FUNDO_E_LIQUIDEZ_USDM':'FUNDO_15M'};
+      mode:lower?'FUNDO_E_BOLSAO_INFERIOR_ESTIMADO':wall?'FUNDO_E_LIQUIDEZ_USDM':kind==='RECLAIM'?'FUNDO_DEFENDIDO_15M':'FUNDO_15M',
+      ...(adaptive?{confirmation:kind}: {})};
+  };
+  let best=null;
+  for(let i=t.length-3;i>=2;i--){
+    const b=t[i], confirmed=t[i+2].marketCloseTimeMs+1;
+    if(b.marketOpenTimeMs<liq2At || confirmed<=previousConfirmed)continue;
+    if(![-2,-1,1,2].every(k=>b.low<t[i+k].low))continue;
+    if(t.slice(i+1).some(c=>c.low<=b.low))continue;
+    best=propose(b,confirmed,'PIVOT_2X2');
+    if(!adaptive)return best;
+    if(best)break;
   }
-  return null;
+  if(!adaptive)return best;
+  // A rising market may never form a 2x2 pivot: both left lows are lower.
+  // Require an actual retracement, then a completed 15m reclaim above both
+  // preceding highs, with the pullback low untouched. Only future prices
+  // see the ratchet. No ROE, fixed profit threshold or EMA micro stop.
+  for(let i=t.length-2;i>=1;i--){
+    const prev=t[i-1], b=t[i];
+    if(b.marketOpenTimeMs<liq2At || b.low>=prev.close ||
+      !(b.low<prev.low || b.close<prev.close) ||
+      t.slice(i+1).some(c=>c.low<=b.low))continue;
+    const ceiling=Math.max(prev.high,b.high);
+    const recovered=t.slice(i+1,i+4).find(c=>c.close>ceiling);
+    if(!recovered)continue;
+    const candidate=propose(b,recovered.marketCloseTimeMs+1,'RECLAIM');
+    if(candidate&&(!best||candidate.stop>best.stop))best=candidate;
+  }
+  return best;
 }
 function estimateMagnet(book,symbol,price,now,side,pivot=null) {
   const pool=book?.leveragePools;
