@@ -63,7 +63,7 @@
     }
     // Solve net = 0 using the same average entry/exit fee as the ledger.
     const be = entry * (1 + dir * cost / 2) / (1 - dir * cost / 2);
-    if (!pos.beLocked && pos.beTriggerRoePct > 0 && move * leverage >= pos.beTriggerRoePct && reached(be)) {
+    if (!pos.beLocked && pos.beTriggerRoePct > 0 && reached(entry * (1 + dir * (pos.beTriggerRoePct / leverage) / 100)) && reached(be)) {
       lock(be);
       result.events.push({ type: 'BE' });
     }

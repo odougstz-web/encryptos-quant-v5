@@ -58,6 +58,9 @@ function buildRows(positions,cutoverMs,{asOfMs=Infinity,agents=false}={}){
     seen.add(f.eventId);
     rows.push({id:rec.id,symbol:rec.symbol,tf:f.tf,strategyKey:f.setup,candle_time:Math.floor(f.asOfMs/1000),
       entryMs:f.asOfMs,closeMs,vec16:f.vec16,entry_price:rec.entry,
+      feesUsd:position.closeRecord?.history?.feesUsd??null,
+      contextV1:f.contextV1?.schema==='PAPER_CONTEXT_V1'&&f.contextV1.asOfMs===f.asOfMs?f.contextV1:null,
+      entryReachedLiq1:rec.partialStage>=1,retainedPct:rec.mfePct>0?rec.netPct/rec.mfePct*100:null,
       mfe_pct:rec.mfePct,mae_pct:rec.maePct,net_pct:rec.netPct,netUsd:rec.netUsd,
       y_win:Number(rec.netUsd>0),y_mega:Number(rec.mfePct>=MEGA_MFE_PCT),
       label:rec.netUsd>0?(rec.mfePct>=MEGA_MFE_PCT?'MEGA_40_50':'WIN'):'TRAP_LOSS'});
@@ -94,3 +97,32 @@ function references(curation,forensic,neural){
   return {savedMegaWins:curated.length,forensicMegaRows:megaPattern(forensic?.samples||forensic).length,neuralMegaRows:megaPattern(neural).length};
 }
 module.exports={VERSION,COHORT,buildRows,modelFor,references};
+
+// Expanding folds. Evaluate the frozen Vec16 only, never impute missing
+// pre-cutover macro features or feed realized outcomes to the model.
+function walkForward(rows,fit){
+  const folds=[],predictions=[];
+  const width=Math.max(1,Math.ceil(rows.length/6));
+  for(let i=Math.ceil(rows.length/2);i<rows.length;i+=width){
+    const test=rows.slice(i,i+width),start=test[0].entryMs;
+    const train=rows.slice(0,i).filter(r=>r.closeMs<start);
+    if(!both(train,'y_win',1)||train.length<10)continue;
+    const model=fit(train,[],'y_win');
+    folds.push({start,train:train.length,test:test.length});
+    for(const row of test){
+      const score=model.weights.reduce((z,w,k)=>z+w*row.vec16[k],model.bias);
+      predictions.push({...row,p:1/(1+Math.exp(-score))});
+    }
+  }
+  function stats(list){
+    let net=0,peak=0,drawdown=0;
+    for(const x of [...list].sort((a,b)=>a.closeMs-b.closeMs)){
+      net+=x.netUsd;peak=Math.max(net,peak);drawdown=Math.max(drawdown,peak-net);
+    }
+    return {n:list.length,losses:list.filter(x=>x.netUsd<0).length,net,drawdown,
+      fees:list.every(x=>Number.isFinite(x.feesUsd))?list.reduce((s,x)=>s+x.feesUsd,0):null};
+  }
+  return {mode:'SHADOW_ONLY',folds,all:stats(predictions),selected:stats(predictions.filter(x=>x.p>=.58)),
+    accuracy:predictions.length?predictions.filter(x=>Number(x.p>=.52)===x.y_win).length/predictions.length:null};
+}
+module.exports.walkForward=walkForward;

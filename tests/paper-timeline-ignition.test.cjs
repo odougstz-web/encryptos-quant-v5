@@ -91,3 +91,13 @@ test('experimental micro timing postpones an otherwise approved Paper entry but 
   assert.equal(r.radarEntry.structureAudit.entryDecision.reason,base.radarEntry.structureAudit.entryDecision.reason);
  }
 });
+test('observed red to neutral to green still needs the fresh USD-M close at 45 seconds',()=>{
+ const {args}=setup(),context=args.timelineContext;
+ const f=context.frames['1m'];
+ f.recentEmaTransitions.unshift({from:'NEGATIVE',to:'NEUTRAL',at:at-60000,previousAt:at-90000});
+ const check=delay=>checkTimelineIgnition({symbol,tf:'5m',candidate:args.candidate,stream:args.fastStream,
+   context,now:cross+delay,quoteAt:cross+delay-1,livePrice:.05422});
+ assert.equal(check(44999).state,'CONFIRMED');
+ assert.equal(check(45000).event,null);
+ assert.equal(check(59000).event,null);
+});

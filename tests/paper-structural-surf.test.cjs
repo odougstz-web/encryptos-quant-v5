@@ -209,17 +209,20 @@ test('structural exit sees a verified 1m stop bar between live packets, not inve
  a.equal(gapped.live.marketOpenTimeMs,base+2*60000);
 });
 
-test('v2 replay SKYAI: actual Liq1 protects whole-trade net and survives the later wick; initial stop is never widened',()=>{
+test('v2 replay SKYAI: actual Liq1 cannot relax an earlier BE to survive the later wick; initial stop is never widened',()=>{
  const x={...initial,paperStructuralSurfVersion:2,entry:.05528,initialStop:.0533452,stop:.0533452,
  liq1:.05865208,liq2:.061997626,target:.07};
  const early=E.transition(x,.0562,null,{}).position;
  a.ok(early.beLocked&&early.stop>x.entry);
  const fill=E.transition(early,x.liq1,null,{}).position;
  a.equal(fill.partialStage,1);a.equal(fill.qtyOpen,75);
- a.ok(fill.stop>=x.initialStop&&fill.stop<.05492);
+ a.equal(fill.stop,early.stop);
  const cost=require('../js/strategy/paper-execution');
  a.ok(fill.realizedUsd+cost.leg('LONG',x.entry,fill.stop,fill.qtyOpen).netUsd>=-1e-7);
- a.equal(E.transition(fill,.05492,null,{}).close,null);
+ a.equal(E.transition(fill,.05492,null,{}).close,'STOP 0x0 / ESCADA');
+ const deferred=E.transition({...x,beTriggerRoePct:0},x.liq1,null,{}).position;
+ a.ok(deferred.stop>=x.initialStop&&deferred.stop<.05492);
+ a.ok(deferred.realizedUsd+cost.leg('LONG',x.entry,deferred.stop,deferred.qtyOpen).netUsd>=-1e-7);
  a.equal(E.transition({...fill,paperStructuralSurfVersion:1,stop:early.stop},.05492,null,{}).close,'STOP 0x0 / ESCADA');
  const p2=E.transition(fill,.06217,null,{}).position;
  a.equal(p2.partialStage,2);a.equal(p2.qtyOpen,50);a.equal(p2.stop,fill.stop);

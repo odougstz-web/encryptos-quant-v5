@@ -8,6 +8,9 @@ const positive=x=>Number.isFinite(x)&&x>0;
 const validSymbol=x=>typeof x==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(x);
 
 function openWatch(position, record, exit, reason) {
+  const shadow=position?.paperMacroSurf?.shadow;
+  const wave=shadow?.symbol===position?.symbol&&shadow?.now<=record?.closedAt?
+    {previousWave:{tf:shadow.tf,state:shadow.state,at:shadow.now}}:{};
   // A true initial stop invalidates the old setup. Arm a distinct, bounded
   // recovery watch; no prior BE, positive P&L, or fixed cooldown shortcut.
   if(reason==='STOP LOSS'&&position?.paperStructuralSurfVersion===2&&
@@ -15,7 +18,7 @@ function openWatch(position, record, exit, reason) {
     position.surfPresetVersion===2&&validSymbol(position.symbol)&&Number.isSafeInteger(record?.closedAt)&&record.id&&
     [position.entry,position.initialStop,exit].every(positive)&&position.initialStop<position.entry&&exit<=position.initialStop){
     return {version:2,kind:'HARD_STOP',id:String(record.id),symbol:position.symbol,side:'LONG',
-      closedMs:record.closedAt,floor:position.initialStop,level:position.entry};
+      ...wave,closedMs:record.closedAt,floor:position.initialStop,level:position.entry};
   }
   // Called only after canonical Paper close. Do not infer from aggregate ROE,
   // which can be positive after a partial even when the residual exits at 0x0.
@@ -27,7 +30,7 @@ function openWatch(position, record, exit, reason) {
     position.initialStop>=position.entry||position.initialStop>=exit||
     (position.stop<position.entry && !(position.paperStructuralSurfVersion===2&&position.paperNetProtection?.source==='LIQ1_LEDGER_NET'&&position.paperNetProtection.price<=position.stop)))return null;
   return {version:position.paperStructuralSurfVersion===2?2:1,id:String(record.id),symbol:position.symbol,side:'LONG',
-    closedMs:record.closedAt,floor:position.initialStop,level:Math.max(position.entry,position.stop,exit)};
+    ...wave,closedMs:record.closedAt,floor:position.initialStop,level:Math.max(position.entry,position.stop,exit)};
 }
 function tickRow(b,sym,t,now,closed){
   return b?.marketSource==='BINANCE_USDM'&&(closed?FINAL_TRANSPORTS.has(b.marketTransport):b.marketTransport===WS)&&b.marketSymbol===sym&&b.marketTf==='1m'&&

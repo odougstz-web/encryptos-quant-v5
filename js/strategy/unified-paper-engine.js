@@ -161,8 +161,8 @@
       const be=entry*(1+0.0015/2)/(1-0.0015/2);
       const floor=PaperExecution.netProtectedStop(entry,current.initialStop,updated.qtyOpen,updated.realizedUsd);
       if (floor!==null && floor<px && updated.stop<=be+entry*1e-10 && current.stop<=be+entry*1e-10) {
-        updated.stop=floor;
-        updated.paperNetProtection={version:1,price:floor,realizedUsd:updated.realizedUsd,remainingQty:updated.qtyOpen,
+        updated.stop=Math.max(current.stop,floor);
+        updated.paperNetProtection={version:1,price:updated.stop,realizedUsd:updated.realizedUsd,remainingQty:updated.qtyOpen,
           source:'LIQ1_LEDGER_NET'};
       }
     }

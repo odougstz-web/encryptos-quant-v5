@@ -2,12 +2,12 @@
 
 // Closed candle snapshots from the official USD-M market stream.
 // One bounded subscription and a ring of receipt-stamped, exchange-final bars.
-const MS = Object.freeze({'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000});
+const MS = Object.freeze({'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000});
 const CAP = 64;
 const MINUTE_CAP = CAP * 5;
-const capFor = (tf,sym) => tf==='1m'?MINUTE_CAP:tf==='1h'?96:tf==='4h'?72:
+const capFor = (tf,sym) => tf==='1m'?MINUTE_CAP:tf==='1h'?96:tf==='4h'?72:tf==='1d'?16:
   sym==='BTCUSDT'&&(tf==='5m'||tf==='15m')?240:CAP;
-const minClosed=(sym,tf)=>tf==='1h'?95:tf==='4h'?71:
+const minClosed=(sym,tf)=>tf==='1h'?95:tf==='4h'?71:tf==='1d'?8:
   sym==='BTCUSDT'&&['1m','5m','15m'].includes(tf)?239:44;
 const AGG = 'BINANCE_USDM_FINAL_1M_AGGREGATE';
 const AGG15 = 'BINANCE_USDM_FINAL_5M_AGGREGATE';
@@ -393,7 +393,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     }
     return {state,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
       lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,reentryWarmSymbols:reentryWarmSymbols.length,
-      historyPriority:{frames:['1m','5m','15m','1h','4h'],prioritySymbols:warmPriority,policy:'MICRO_FIRST_BOUNDED_FAIR_BACKGROUND',maxPriorityRequests:15,maxRequests:MAX_NATIVE_SYMBOLS},
+      historyPriority:{frames:warmFrames,prioritySymbols:warmPriority,policy:'MICRO_FIRST_BOUNDED_FAIR_BACKGROUND',maxPriorityRequests:15,maxRequests:MAX_NATIVE_SYMBOLS},
       historyByTf:Object.fromEntries(warmFrames.map(tf=>[tf,{
         ready:activeSymbols.filter(s=>closedCount(s,tf)>=needed(s,tf)).length,target:activeSymbols.length,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)

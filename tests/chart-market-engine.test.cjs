@@ -126,8 +126,8 @@ test('liquidation chart distinguishes confirmed exchange events from estimated O
   assert.match(bubbles, /eq:main-chart-range-changed/);
   assert.match(bubbles, /ctx\.setLineDash\(\[3, 2\]\)/);
   assert.match(bubbles, /Pools ESTIMADOS/);
-  assert.match(bubbles, /contractLeverageScope/);
-  assert.match(bubbles, /HEURISTIC_FALLBACK/);
+  assert.match(bubbles, /USDM_COHORT_V2/);
+  assert.doesNotMatch(bubbles, /state.localPools = computeLocalPoolsFromCandles/);
   const worker = read('cloud-worker/liquidity-24x7.js');
   assert.match(worker, /maxLevSourceBySym/);
   assert.match(worker, /CROSS_EXCHANGE_REFERENCE/);

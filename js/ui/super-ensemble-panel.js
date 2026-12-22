@@ -911,7 +911,7 @@
         var riskCfg = sharedControl && sharedControl.risk || {};
         opt = eng.runFullOptimization({
           symbol: sym, tf: tf, mode: 'IGNITION_LONG', candles: candlesTf, btcCandles: btcTf, eassetsSnapshot: candidate.rawCoin,
-          config: { leverage: Number(riskCfg.maxLeverage || 10), stopMode: riskCfg.stopMode || 'STRUCTURAL', stopFixedPct: Number(riskCfg.fixedStopPct || 3), beTriggerPct: Number(riskCfg.beTriggerRoePct || 8), totalCostPct: ROUNDTRIP_COST }, autoRefinePerCoin: false
+          config: { leverage: Number(riskCfg.maxLeverage || 10), stopMode: riskCfg.stopMode || 'STRUCTURAL', stopFixedPct: Number(riskCfg.fixedStopPct || 3), beTriggerPct: Number(riskCfg.beTriggerRoePct ?? 8), totalCostPct: ROUNDTRIP_COST }, autoRefinePerCoin: false
         });
         feats = Array.isArray(opt && opt.features) ? opt.features : [];
         fLive = feats.length ? feats[feats.length - 1] : null;

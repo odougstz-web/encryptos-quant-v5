@@ -225,4 +225,4 @@ function readMacroSurf(stream,symbol,price,now,native){
   return {mode:'CONTEXT_ONLY',observedAt:now,referenceSource:'BINANCE_USDM_CLOSED_PIVOTS',references:references.slice(0,4),
     eassets:fresh?native:null};
 }
-module.exports={readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};
+module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};
