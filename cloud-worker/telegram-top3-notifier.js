@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.27';
+const VERSION = '5.6.28';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -38,6 +38,7 @@ const {readStructuralExitTape,readSurfStructure,proposeTrail,advanceLiquiditySur
 const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
+const {createHistoryQueue}=require('./timeline-history-queue');
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -48,6 +49,7 @@ const FIREBASE_DB_URL = String(
   process.env.FIREBASE_DB_URL || 'https://encryptos-cloud-default-rtdb.firebaseio.com'
 ).trim().replace(/\/+$/, '');
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
+const timelineHistoryQueue=createHistoryQueue({fbRequest:fbReq,secret:process.env.TIMELINE_ARCHIVE_KEY||FIREBASE_SECRET});
 let PAPER_LEDGER = null;
 
 function getPaperLedger() {
@@ -2132,6 +2134,10 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
         result.radarEntry.structureAudit.wyckoffContext=readWyckoffContext(paperUsdmStream,sym,Date.now());
         // Same existing selected setup, no new global veto or synthetic trade.
         // Record the native context at decision time, not raw licensed history.
+        const history=timelineHistoryQueue.context(sym,result.radarEntry.ts);
+        if(history)result.radarEntry.structureAudit.timelineHistory={
+          mode:history.mode,cacheStatus:history.cacheStatus,
+          coverage:Object.fromEntries(Object.entries(history.frames).map(([tf,v])=>[tf,{samples:v.samples,status:v.status,lastObservedAt:v.lastObservedAt}]))};
         const x=coinObj.__timelineContext;
         if(x&&x.sourceBatchMs<=result.radarEntry.ts&&Date.now()-x.observedAt<=120000)
           result.radarEntry.structureAudit.timelineIgnition={
@@ -4523,6 +4529,9 @@ async function runCloudAlertCycle() {
   }
   // Only the original Paper funnel supplies candidates. No Cloud-side shortlist,
   // adaptive route, or independent SHORT decision participates in this loop.
+  // Cache is fed by authorized historical exports. It never precedes or
+  // changes the original ranking and paper evaluation does not await it.
+  timelineHistoryQueue.update(lastNativePaperTapeSymbols,sweepTop10,paperRows);
   const opportunities = selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, tgState.watching);
   const candidates = opportunities.map(row => row.symbol);
   void paperUsdmStream?.recoverBackup(candidates);
@@ -5023,6 +5032,7 @@ async function runCloudAlertCycle() {
     agentLearning:learning,
     paperSurfMarket:surfMarketFeed.status(),
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
+    timelineHistoryQueue:timelineHistoryQueue.status(),
     timelineNativeContext:{status:timelineContext?'OBSERVED':'UNAVAILABLE',observedAt:timelineContext?.observedAt??null,symbols:Object.keys(timelineContext?.symbols||{}).length,mode:'CONTEXT_ONLY'},
     paperSurfPolicy:{version:2,mode:'STRUCTURAL_LIQUIDITY_NET_BE_AFTER_LIQ1',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)

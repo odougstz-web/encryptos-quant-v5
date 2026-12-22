@@ -35,3 +35,29 @@ matrix aliases and EXP BTC fallback values. This is not a new browser collector.
   observations. Do not treat the historical sample as a live candle or publish
   the account-only source rows. No additional automated navigation of the
   provider's account-only Timeline has been enabled by this version.
+
+## Priority history queue (5.6.28)
+The original Top 35 order is used as the allowed universe; the original Top 5
+and Top 10 are read first (two concurrent private archive reads maximum).
+The worker only reads the encrypted historical cache. Empty, partial, failed
+and ready coverage is separately reported in `timelineHistoryQueue`. No
+ranking, qualification, risk or exit logic is changed. The absence of a
+historical import does not prevent a Paper candidate from being evaluated.
+
+Supported normalized **authorized** import file:
+```json
+{"schema":"encryptos.timeline.authorized-import.v1","rows":[
+{"symbol":"SKYAIUSDT","tf":"5m","label":"2026-12-21 22:20","observedAt":1797900000000,"price":0.04477,"ema":"NEGATIVE"}
+]}
+```
+The label is the displayed time, never assigned a candle-close timestamp.
+Use real observation times. Optional numeric keys are oi, lsr, oiTrend,
+lsrTrend, trades, expBtc and range. Unknown values are null. The offline
+`tools/timeline-history-pack.cjs` encrypts up to 600 distinct labels
+
+per symbol/TF and preserves distinct observed revisions. Pass the existing
+encrypted historical subtree if appending, so previous observations are merged.
+An authorized administrator may import the resulting encrypted multi-path
+patch into timeline_native_v1; the utility does not contact the provider or
+write to a database. Never publish raw licensed history or archive keys.
+The provider's native historical export/access must be verified separately.
