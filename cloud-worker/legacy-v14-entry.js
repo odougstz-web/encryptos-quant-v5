@@ -2,7 +2,7 @@
 const {createRuntime,REFERENCE_COMMIT}=require('./legacy-v14-runtime.js');
 const {validateLegacyPaper}=require('./paper-legacy-live.js');
 const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
-const {observeFastLtb,laterQuarter}=require('./paper-fast-ltb');
+const {checkFastLtb,laterQuarter}=require('./paper-fast-ltb');
 const {structuralRisk}=require('./paper-structural-risk');
 const PaperExecution=require('../js/strategy/paper-execution.js');
 const PERIOD={'1m':60000,'5m':300000,'15m':900000};
@@ -36,9 +36,11 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   tape[sym+':4h']=(c4h||[]).filter(b=>known(b,sym,'4h'));
   tape['BTCUSDT:'+tf]=(btcRows||[]).filter(b=>b.marketSymbol==='BTCUSDT'&&b.marketTf===tf);
   let result=await runtime.audit(candidate,tf,tape,liquidity,true);
-  let fastLtb=null;
+  let fastLtb=null,fastLtbCheck=null;
   if(fastStream&&tf==='5m'&&['E2_PULLBACK','E3_NEW_OPPORTUNITY'].includes(candidate.bucket)){
-    const event=observeFastLtb({symbol:sym,tf,stream:fastStream,now:at,livePrice:live.close});
+    const check=checkFastLtb({symbol:sym,tf,stream:fastStream,now:at,livePrice:live.close});
+    const {event,...diagnostic}=check;
+    fastLtbCheck=diagnostic;
     if(event&&result.readyToEnter&&result.chosenEngine?.id==='E3_SWEEP_LTB')fastLtb=event;
     // Only the E3 timing condition can be satisfied by the new close.
     // Keep the original triad, candle shield, liquidity, plan and ledger.
@@ -47,7 +49,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
       if(fast.readyToEnter&&fast.chosenEngine?.id==='E3_SWEEP_LTB'){
         result=fast;
         fastLtb=event;
-      }
+        fastLtbCheck.promotedFromArming=true;
+      } else { fastLtbCheck.legacyRejected=fast.reason||'E3_NAO_CONFIRMADO'; }
     }
   }
   const feature=result.mlFeature;
@@ -97,7 +100,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     reason:approved?(fastLtb?'PAPER_E3_LTB5M_FECHAMENTO1M':'LEGADO_V14_ORIGINAL'):veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
     triggerKind:receipt?.kind??null,observedMs:receipt?.observedMs??null,data,changed:[]};
   const structureAudit={paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
-    legacyOriginal:result,entryDecision,...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
+    legacyOriginal:result,entryDecision,...(fastLtbCheck?{fastLtbCheck}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';
   const phase=typeof result.phase==='number'?'F'+result.phase:result.phase||'F0';

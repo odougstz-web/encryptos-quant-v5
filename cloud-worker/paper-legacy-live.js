@@ -111,6 +111,13 @@ function validateLegacyPaper(receipt,{symbol,side,tf,setup,entry,stop,nowMs}={})
       fast.crossMs>receipt.decidedMs||!isTime(fast.ltbBreakMs)||fast.ltbBreakMs>=fast.crossMs||
       !Number.isFinite(fast.ceiling)||!(fast.ceiling>0&&fast.close1m>fast.ceiling&&entry>fast.ceiling)))
     return reject('PAPER_E3_TETO_1M_DIVERGENTE');
+  if(fast&&Object.hasOwn(fast,'freezeMs')){
+    const minuteOpen=fast.crossMs-60000;
+    const maxFreeze=minuteOpen+(minuteOpen%300000===0?5000:0);
+    if(!isTime(fast.freezeMs)||fast.freezeMs!==maxFreeze||!isTime(fast.ceilingObservedMs)||
+      fast.ceilingObservedMs>maxFreeze||fast.ceilingObservedMs>=fast.crossMs)
+      return reject('PAPER_E3_TETO_1M_SEM_PROVA_CAUSAL');
+  }
   const validBeforeMs=Math.min(receipt.scheduledCloseMs,receipt.observedMs+maxAge(tf)+1,receipt.contextMs+120001,fast?.expiresMs??Infinity);
   if (nowMs<receipt.decidedMs || nowMs>=validBeforeMs) return reject('LEGADO_V14_INTRABAR_EXPIRADO');
   if (!Number.isFinite(entry)||entry<=0||entry!==receipt.price||!Number.isFinite(stop)||stop<=0||stop>=entry)

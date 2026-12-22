@@ -77,3 +77,25 @@ test('a selected arming candidate can open via E3, still subject to original pow
  assert.equal((await evaluateOriginal({...args,fastStream:stream,candidate:{...candidate,oiEff:0}})).signal,null);
  assert.equal((await evaluateOriginal({...args,fastStream:stream,cooldown:{allowed:false,reason:'cooldown'}})).veto,'cooldown');
 });
+
+test('the first minute of a new 5m candle accepts normal final-candle publication latency, never future bars',()=>{
+ const {checkFastLtb}=require('../cloud-worker/paper-fast-ltb');
+ const at=1797903960000+2000; // 22:46:02, first hypothetical minute after 22:45
+ const five=windows['5m'];
+ const b5=five.at(-1);
+ assert.equal(b5.marketCloseTimeMs+1,at-62000);
+ const start=at-62000;
+ const prev={...windows['1m'][0],marketOpenTimeMs:start-60000,marketCloseTimeMs:start-1,marketObservedAtMs:start+1,close:.05335,open:.05254,high:.0535,low:.05213};
+ const micro={...prev,marketOpenTimeMs:start,marketCloseTimeMs:start+59999,marketObservedAtMs:start+60001,
+   open:.05336,high:.0541,low:.05229,close:.0538};
+ const input={...opts,now:at,livePrice:.0539};
+ const makeStream=(delay,bar=micro)=>({closedWindow:(_,tf,limit)=>tf==='1m'?[prev,bar]:
+   tf==='5m'?[...five.slice(0,-1),{...b5,marketObservedAtMs:start+delay}].slice(-limit):[]});
+ const good=checkFastLtb({...input,stream:makeStream(1200)});
+ assert.equal(good.event.ceiling,.0535);
+ assert.equal(good.event.freezeMs,start+5000);
+ assert.equal(good.event.ceilingObservedMs,start+1200);
+ assert.equal(checkFastLtb({...input,stream:makeStream(6000)}).state,'HISTORICO_5M_SEM_TETO_CAUSAL');
+ assert.equal(checkFastLtb({...input,stream:makeStream(1200,{...micro,close:.0534})}).state,'PAVIO_SEM_FECHAMENTO');
+ assert.equal(checkFastLtb({...input,livePrice:.0534,stream:makeStream(1200)}).state,'DEVOLVEU_TETO_ANTES_ABERTURA');
+});
