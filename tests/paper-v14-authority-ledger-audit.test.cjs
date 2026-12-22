@@ -105,3 +105,23 @@ test('v1.4 recebe as features da estratégia original e não sofre outro veto ma
  assert.match(src,/else if \(!reentryAllowed\)/);
  assert.match(src,/if \(!paperLedgerReady\)/);
 });
+
+test('Paper intake attributes empty queue to the native floor, funnel rank, watch, or stale input',()=>{
+ const {describePaperIntake,selectOriginalPaperOpportunities}=require('../cloud-worker/telegram-top3-notifier');
+ const now=1800000000000,symbols=['LOWUSDT','MISSINGUSDT','OUTUSDT','FLOORUSDT','T10USDT','WATCHUSDT','LIVEUSDT'];
+ const coins=Object.fromEntries(symbols.map((sym,i)=>[sym,{__panelRank:i+1,'trades_minute:1m':753}]));
+ coins.LOWUSDT['trades_minute:1m']=752;
+ delete coins.MISSINGUSDT['trades_minute:1m'];
+ coins.OUTUSDT.__panelRank=36;
+ const rows=(...syms)=>syms.map(symbol=>({symbol}));
+ const funnel={allQualified:rows('T10USDT','WATCHUSDT','LIVEUSDT'),top10:rows('T10USDT','WATCHUSDT','LIVEUSDT'),top5Seed:rows('WATCHUSDT','LIVEUSDT')};
+ const watching={WATCHUSDT:{}},cfg={};
+ const opportunities=selectOriginalPaperOpportunities(funnel.top5Seed,coins,cfg,watching);
+ const result=describePaperIntake({symbols,coins,funnel,opportunities,watching,cfg,snapshotAt:now-1,now});
+ assert.deepEqual(Object.values(result.bySymbol).map(x=>x.reason),[
+   'atividade_abaixo_753_trades_min','atividade_1m_sem_valor_positivo','fora_top35_eassets',
+   'nao_qualificou_no_funil_original','top10_fora_top5','ativo_ja_em_monitoramento','encaminhada_motor_paper'
+ ]);
+ assert.equal(result.bySymbol.FLOORUSDT.minimumTradesMin,753);
+ assert.equal(describePaperIntake({symbols,coins,funnel,opportunities:[],snapshotAt:now-120000,now}).counts.snapshot_eassets_indisponivel_ou_atrasado,symbols.length);
+});
