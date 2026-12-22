@@ -53,7 +53,7 @@ function compareFrame(before,after,sym){
   return {observedAt:after.observedAt,sourceBatchMs:after.sourceBatchMs,previousBatchMs:before?.sourceBatchMs??null,
     gapMs:gap,ema,emaPrevious:prevEMA,emaChanged:prevEMA!==null&&ema!==null&&prevEMA!==ema,
     oiDelta:delta('oi'),oiTrend:val(q,'oi_trend'),lsrTrend:val(q,'lsr_trend'),expBtc:val(q,'exp_btc'),
-    expBtcDelta:delta('exp_btc'),range:val(q,'range_level'),rangePrevious:val(p,'range_level'),trades:val(q,'trades_minute')};
+    expBtcDelta:delta('exp_btc'),range:val(q,'range_level'),rangePrevious:val(p,'range_level'),trades:val(q,'trades_minute'),tradesChange:delta('trades_minute')};
 }
 function createTimelineNativeArchive({fbRequest,secret,now=Date.now,writeContext,log=()=>{}}){
   const key=keyFrom(secret);

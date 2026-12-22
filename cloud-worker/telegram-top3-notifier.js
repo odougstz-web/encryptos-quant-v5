@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.28';
+const VERSION = '5.6.29';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -39,6 +39,7 @@ const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfte
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
+const {projectTimelineContext,projectTimelineTop5}=require('./timeline-context-fusion');
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -2139,6 +2140,7 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
           mode:history.mode,cacheStatus:history.cacheStatus,
           coverage:Object.fromEntries(Object.entries(history.frames).map(([tf,v])=>[tf,{samples:v.samples,status:v.status,lastObservedAt:v.lastObservedAt}]))};
         const x=coinObj.__timelineContext;
+        try{result.radarEntry.structureAudit.timelineFusion=projectTimelineContext(x,history,result.radarEntry.ts);}catch(_){/* diagnostic only */}
         if(x&&x.sourceBatchMs<=result.radarEntry.ts&&Date.now()-x.observedAt<=120000)
           result.radarEntry.structureAudit.timelineIgnition={
             mode:'NATIVE_OBSERVATION_ONLY',observedAt:x.observedAt,sourceBatchMs:x.sourceBatchMs,
@@ -5023,6 +5025,8 @@ async function runCloudAlertCycle() {
     sweepContext = projectSweepContext({top10:sweepTop10,top5:paperRows,stream:paperUsdmStream,now:Date.now()});
     void archiveSweepContext(sweepContext,cycle);
   } catch (_) { /* An unavailable context must never affect Paper. */ }
+  let timelineTop5Context=[];
+  try{timelineTop5Context=projectTimelineTop5(paperRows,stdCoins,timelineHistoryQueue,Date.now());}catch(_){/* diagnostic only */}
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
@@ -5033,6 +5037,7 @@ async function runCloudAlertCycle() {
     paperSurfMarket:surfMarketFeed.status(),
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
     timelineHistoryQueue:timelineHistoryQueue.status(),
+    timelineTop5Context,
     timelineNativeContext:{status:timelineContext?'OBSERVED':'UNAVAILABLE',observedAt:timelineContext?.observedAt??null,symbols:Object.keys(timelineContext?.symbols||{}).length,mode:'CONTEXT_ONLY'},
     paperSurfPolicy:{version:2,mode:'STRUCTURAL_LIQUIDITY_NET_BE_AFTER_LIQ1',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)
