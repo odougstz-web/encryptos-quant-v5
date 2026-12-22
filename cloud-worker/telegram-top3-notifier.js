@@ -29,7 +29,8 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.37';
+const VERSION = '5.6.38';
+const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
@@ -630,44 +631,52 @@ async function sendTelegramMessage(htmlText) {
 /* =========================================================================
  * 2. REGISTRO BINANCE ALPHA / SCANNER DE RAIZ E1 & SANDBOX
  * ========================================================================= */
-async function ensureAlphaRegistryCached(force = false) {
-  const now = Date.now();
-  if (!force && ALPHA_REGISTRY.loaded && (now - ALPHA_REGISTRY.ts < 3600000)) return ALPHA_REGISTRY;
-  if (ALPHA_REGISTRY.loading) return ALPHA_REGISTRY;
-  ALPHA_REGISTRY.loading = true;
+async function ensureAlphaRegistryCached(force = false, deps = {}) {
+  const now = deps.now?.() ?? Date.now(), reg=deps.registry||ALPHA_REGISTRY;
+  const read=deps.read||fbReq, fetchImpl=deps.fetchImpl||fetch;
+  // Low-bandwidth pull of the Super Painel's canonical shared registry. Do
+  // not let a blocked exchangeInfo request erase the same Alpha listing.
+  if (!force && reg.lastAttemptAt && now-reg.lastAttemptAt < (reg.loaded?300000:60000)) return reg;
+  if (reg.loading) return reg;
+  reg.loading=true; reg.lastAttemptAt=now;
   try {
+    let shared=null;
+    try { shared=await read('binance_alpha_registry','GET'); } catch (_) {}
+    if(applyPanelRegistry(reg,shared,now)) return reg;
+    reg.lastSharedStatus=shared?'INVALID_OR_OLDER':'UNAVAILABLE';
+    if(reg.source==='PANEL_FIREBASE'&&reg.loaded) return reg;
+    if(!force&&reg.loaded&&now-reg.ts<3600000) return reg;
     const [fapiRes, spotRes] = await Promise.all([
-      fetch('https://fapi.binance.com/fapi/v1/exchangeInfo', { signal: AbortSignal.timeout(7000) }).catch(() => null),
-      fetch('https://data-api.binance.vision/api/v3/exchangeInfo', { signal: AbortSignal.timeout(7000) }).catch(() => null)
+      fetchImpl('https://fapi.binance.com/fapi/v1/exchangeInfo', { signal: AbortSignal.timeout(7000) }).catch(() => null),
+      fetchImpl('https://data-api.binance.vision/api/v3/exchangeInfo', { signal: AbortSignal.timeout(7000) }).catch(() => null)
     ]);
     const spotBases = new Set();
     if (spotRes && spotRes.ok) {
       const sd = await spotRes.json().catch(() => null);
-      for (const s of (sd?.symbols || [])) {
-        if (s?.status === 'TRADING' && s.quoteAsset === 'USDT') spotBases.add(cleanBaseToken(s.symbol));
+      for (const item of (sd?.symbols || [])) {
+        if (item?.status === 'TRADING' && item.quoteAsset === 'USDT') spotBases.add(cleanBaseToken(item.symbol));
       }
     }
     if (fapiRes && fapiRes.ok) {
       const fd = await fapiRes.json().catch(() => null);
-      for (const s of (fd?.symbols || [])) {
-        if (s?.contractType !== 'PERPETUAL' || s?.status !== 'TRADING') continue;
-        const sym = String(s.symbol || '').toUpperCase();
-        const base = cleanBaseToken(sym);
-        if (spotBases.size > 20 && !spotBases.has(base)) ALPHA_REGISTRY.perpOnlySyms.add(sym);
-        if (Array.isArray(s.underlyingSubType) && s.underlyingSubType.some((t) => /ALPHA|MEME|SEED|NEW/i.test(String(t)))) {
-          ALPHA_REGISTRY.alphaSubTypeSyms.add(sym);
+      if(Array.isArray(fd?.symbols)&&fd.symbols.length){
+        const perpOnlySyms=new Set(),alphaSubTypeSyms=new Set(),onboardMap=new Map();
+        for (const item of fd.symbols) {
+          if (item?.contractType !== 'PERPETUAL' || item?.status !== 'TRADING') continue;
+          const sym = String(item.symbol || '').toUpperCase();
+          const base = cleanBaseToken(sym);
+          if (spotBases.size > 20 && !spotBases.has(base)) perpOnlySyms.add(sym);
+          if (Array.isArray(item.underlyingSubType) && item.underlyingSubType.some((t) => /ALPHA|MEME|SEED|NEW/i.test(String(t)))) alphaSubTypeSyms.add(sym);
+          if (Number(item.onboardDate) > 0) onboardMap.set(sym,Number(item.onboardDate));
         }
-        if (Number(s.onboardDate) > 0) ALPHA_REGISTRY.onboardMap.set(sym, Number(s.onboardDate));
+        Object.assign(reg,{perpOnlySyms,alphaSubTypeSyms,onboardMap,loaded:true,ts:now,source:'FAPI_VISION_FALLBACK'});
       }
-      ALPHA_REGISTRY.loaded = true;
-      ALPHA_REGISTRY.ts = now;
-      ALPHA_REGISTRY.source = 'fapi+vision';
     }
   } catch (_) {
   } finally {
-    ALPHA_REGISTRY.loading = false;
+    reg.loading = false;
   }
-  return ALPHA_REGISTRY;
+  return reg;
 }
 
 function classifyBinanceAlphaCoin(sym, oiUsd = 0, coinObj = null) {
@@ -4090,7 +4099,7 @@ function enforceNativePaperUniverse(rows, stdCoins) {
     (sources.includes('CLOUD')||sources.includes('SUPER_PANEL')) && paperNativeIntake(stdCoins?.[symbol]).allowed);
 }
 
-function describePaperIntake({symbols,coins,funnel,opportunities,watching,cfg,snapshotAt,now}){
+function describePaperIntake({symbols,coins,funnel,opportunities,watching,cfg,snapshotAt,now,alphaBySymbol=null}){
   const symbolSet=rows=>new Set((rows||[]).map(row=>row.symbol));
   const qualified=symbolSet(funnel?.allQualified), top10=symbolSet(funnel?.top10), top5=symbolSet(funnel?.top5Seed);
   const queued=symbolSet(opportunities), bySymbol={}, counts={};
@@ -4103,6 +4112,7 @@ function describePaperIntake({symbols,coins,funnel,opportunities,watching,cfg,sn
     else if(native.rank===null||native.rank>35)reason='fora_top35_eassets';
     else if(!native.allowed)reason=native.tradesMin>0?'atividade_abaixo_753_trades_min':'atividade_1m_sem_valor_positivo';
     else if(!funnel)reason='funil_paper_indisponivel';
+    else if(!qualified.has(sym)&&cfg?.onlyBinanceAlpha&&alphaBySymbol?.[sym]?.isAlpha===false)reason='fora_cadastro_alpha_super_painel';
     else if(!qualified.has(sym))reason='nao_qualificou_no_funil_original';
     else if(!top10.has(sym))reason='qualificou_fora_top10';
     else if(!top5.has(sym))reason='top10_fora_top5';
@@ -4110,7 +4120,7 @@ function describePaperIntake({symbols,coins,funnel,opportunities,watching,cfg,sn
     else if(cfg?.sideMode==='SHORT_ONLY')reason='modo_short_sem_motor_legado';
     else reason='top5_nao_encaminhado';
     counts[reason]=(counts[reason]||0)+1;
-    bySymbol[sym]={reason,rank:native.rank,tradesMin:native.tradesMin,minimumTradesMin:native.minimumTradesMin};
+    bySymbol[sym]={reason,rank:native.rank,tradesMin:native.tradesMin,minimumTradesMin:native.minimumTradesMin,...(alphaBySymbol?.[sym]?{alpha:alphaBySymbol[sym]}:{})};
   }
   return {snapshotAt:snapshotFresh?snapshotAt:null,snapshotFresh,counts,bySymbol};
 }
@@ -4475,9 +4485,7 @@ async function runCloudAlertCycle() {
       ? (cloudCfg.configRevision ? 'APPLIED' : 'APPLIED_LEGACY')
       : 'CONFIG_RECEIVED_OPERATIONAL_UNKNOWN');
   await publishConfigSyncReceipt('telegramCloud', cloudCfg, configReceivedAt, configReceiptStatus, cycle, cfg);
-  if (cfg.onlyBinanceAlpha || !ALPHA_REGISTRY.loaded) {
-    await ensureAlphaRegistryCached(false);
-  }
+  await ensureAlphaRegistryCached(false);
 
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const timelineRead=readNativeTimelineContext(stdLatestRemote?.ts);
@@ -4514,7 +4522,7 @@ async function runCloudAlertCycle() {
   const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime, legacyV14Runtime.btc);
   tgState.btcRegime = btcRegime;
 
-  let paperRows = [], sweepTop10 = [], originalFunnel=null;
+  let paperRows = [], sweepTop10 = [], originalFunnel=null,alphaBySymbol={};
   try {
     const asMap=set=>Object.fromEntries([...set].map(x=>[x,true]));
     legacyV14Runtime.setMarket({c3:c3Set,regime:btcRegime,liquidity:liq24x7,registry:{
@@ -4525,6 +4533,10 @@ async function runCloudAlertCycle() {
     const originalUniverse=Object.fromEntries(Object.entries(stdCoins).filter(([symbol,coin])=>
       symbol==='BTCUSDT'||paperNativeIntake(coin).allowed).map(([symbol,coin])=>
         [symbol,coin.__hasNullExp?{...coin,'exp:1m':null,'exp:5m':null}:coin]));
+    alphaBySymbol=Object.fromEntries(Object.entries(originalUniverse).filter(([sym])=>sym!=='BTCUSDT').map(([sym,c])=>{
+      const a=legacyV14Runtime.panel.classifyBinanceAlphaCoin(sym,Number(c['oi:5m']??c.oi)||0,{},c['exp:5m']==null&&c['exp:1m']==null);
+      return [sym,{isAlpha:a.isAlpha,badge:a.badge||null,registrySource:ALPHA_REGISTRY.source,registryUpdatedAt:ALPHA_REGISTRY.registryUpdatedAt??null}];
+    }));
     const funnel = legacyV14Runtime.panel.evaluateSuperFunnel(originalUniverse, {
       enabledBots: cfg.enabledBots, onlyBinanceAlpha: cfg.onlyBinanceAlpha
     });
@@ -4566,13 +4578,13 @@ async function runCloudAlertCycle() {
   const scannedQueue = [];
   const legacyPanelBySymbol=new Map(paperRows.map(row=>[row.symbol,row]));
   const intake=describePaperIntake({symbols:altSyms,coins:stdCoins,funnel:originalFunnel,opportunities,
-    watching:tgState.watching,cfg,snapshotAt:stdLatestRemote?.ts,now:Date.now()});
+    watching:tgState.watching,cfg,snapshotAt:stdLatestRemote?.ts,now:Date.now(),alphaBySymbol});
   const scanCoverage = {schemaVersion:2,snapshotCount:altSyms.length,snapshotFresh:intake.snapshotFresh,
     snapshotAt:intake.snapshotAt,intakeCounts:intake.counts,bySymbol:{}};
   const inSnapshot = new Set(altSyms);
   function noteCoverage(symbol, status, reason, side, tf) {
     if (!inSnapshot.has(symbol)) return;
-    scanCoverage.bySymbol[symbol] = { status, reason, ...(side ? { side } : {}), ...(tf ? { tf } : {}) };
+    scanCoverage.bySymbol[symbol] = { status, reason, ...(scanCoverage.bySymbol[symbol]?.intake?{intake:scanCoverage.bySymbol[symbol].intake}:{}), ...(side ? { side } : {}), ...(tf ? { tf } : {}) };
   }
   for (const symbol of altSyms) {
     noteCoverage(symbol,'NOT_QUEUED',intake.bySymbol[symbol].reason);
@@ -5079,6 +5091,7 @@ async function runCloudAlertCycle() {
         referenceTouched:w.targetTouched,dataStatus:w.paperSurfData||null,trail:w.structuralSurf||null,liquidity:w.paperLiquiditySurf||null,macro:w.paperMacroSurf||null,netProtection:w.paperNetProtection||null})),
     paperReentryWatch: Object.fromEntries(activeReentrySymbols(tgState.secondChanceBySym,Date.now())
       .slice(0,64).flatMap(sym=>{const obs=readBeWatch(tgState.secondChanceBySym[sym],sym);return obs?[[sym,obs]]:[];})),
+    paperAlphaRegistry:describeAlphaRegistry(ALPHA_REGISTRY,Date.now()),
     paperEntryTimingPolicy:{mode:'DOWNSIDE_ARM_RECLAIM_AND_HARD_STOP_NEW_STRUCTURE',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:3.5,existingSurfUnchanged:true},
     timelineEntryPolicy:{mode:'OPTIONAL_ARMING_RECHECK',scope:'PAPER_E1_E3',source:'NATIVE_1M_EMA_AND_USDM_CLOSED',rankingUnchanged:true},
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
@@ -5266,6 +5279,7 @@ module.exports = {
   drainPaperEntryNotices,
   selectOriginalPaperOpportunities,
   describePaperIntake,
+  ensureAlphaRegistryCached,
   unpackStandardizedCoins,
   VERSION,
   recordSignalCandidate,
