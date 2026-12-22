@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.15';
+const VERSION = '5.6.16';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -1158,13 +1158,15 @@ async function fetchPaperEntryKlines(sym, tf, limit, repairBudget) {
   return { rows, audit:{source,failure,repair,contextMarket:rows.at(-1)?.marketSource || null} };
 }
 
-async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = null) {
+async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = null, {sameCandleCache=false}={}) {
+  const requestedAt=Date.now();
   const cleanSym = String(sym || '').toUpperCase();
   const ttlMs = tf === '1m' ? 14000 : 38000;
   const cacheMap = paperEntry ? PAPER_KLINE_CACHE : tf === '1m' ? KLINE_1M_CACHE : KLINE_CACHE;
   const cacheKey = `${cleanSym}:${tf}:${limit}`;
   const hit = cacheMap.get(cacheKey);
-  if (hit && (Date.now() - hit.ts) < ttlMs && (!paperEntry || !paperKlineCoverage(hit.rows,cleanSym,tf,Date.now()))) {
+  if (hit && (requestedAt-hit.ts) < ttlMs && (!sameCandleCache||samePaperMacroCandle(tf,hit.requestedAt,requestedAt)) &&
+      (!paperEntry || !paperKlineCoverage(hit.rows,cleanSym,tf,requestedAt))) {
     if (paperEntry) Object.assign(paperEntry,hit.paperAudit);
     return hit.rows;
   }
@@ -1346,7 +1348,7 @@ async function fetchKlinesResilient(sym, tf = '15m', limit = 360, paperEntry = n
   }
 
   if (rows.length >= minNeed && (!paperEntry || paperEntry.source)) {
-    cacheMap.set(cacheKey, { ts: Date.now(), rows,
+    cacheMap.set(cacheKey, { ts: Date.now(), requestedAt, rows,
       paperAudit:paperEntry ? {source:paperEntry.source,failure:paperEntry.failure,repair:paperEntry.repair} : null });
     if (cacheMap.size > 140) cacheMap.delete(cacheMap.keys().next().value);
   }
@@ -2035,14 +2037,30 @@ function originalPaperTf(cfg) {
   const configured=cfg.mtfEnabled?(cfg.engineControl?.mtf?.entryTf||cfg.engineTf):cfg.engineTf;
   return EngineControlConfig.resolvePaperEntryTimeframes(configured,null,cfg.engineControl,{mtfEnabled:cfg.mtfEnabled}).entryTf;
 }
-function loadOriginalPaperMacro(sym,tf){
-  return Promise.all([
-    fetchKlinesResilient(sym,'1h',96),fetchKlinesResilient(sym,'4h',72),fetchKlinesResilient('BTCUSDT',tf,240)
-  ]);
+function samePaperMacroCandle(tf,a,b){
+  const width=PAPER_ENTRY_SECONDS[tf]*1000;
+  return width>0&&Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a<=b&&
+    Math.floor(a/width)===Math.floor(b/width);
+}
+function createPaperMacroLoader(read=fetchKlinesResilient,now=Date.now){
+  const pending=new Map();
+  let btcLookups=0,btcShared=0;
+  function readBtc(tf){
+    const t=now(), key=tf+':'+Math.floor(t/(PAPER_ENTRY_SECONDS[tf]*1000));
+    const active=pending.get(key);
+    if(active){btcShared++;return active;}
+    btcLookups++;
+    const job=Promise.resolve().then(()=>read('BTCUSDT',tf,240,null,{sameCandleCache:true}))
+      .finally(()=>pending.delete(key));
+    pending.set(key,job);return job;
+  }
+  return {
+    load:(sym,tf)=>Promise.all([read(sym,'1h',96),read(sym,'4h',72),readBtc(tf)]),
+    status:()=>({btcLookups,btcShared})
+  };
 }
 function paperMacroLookahead(load,now=Date.now){
   let slot=null;
-  const bucket=(tf,at)=>Math.floor(at/(PAPER_ENTRY_SECONDS[tf]*1000));
   const key=(sym,tf)=>sym+':'+tf;
   function prime(sym,tf){
     if(slot&&!slot.done)return;
@@ -2054,7 +2072,7 @@ function paperMacroLookahead(load,now=Date.now){
   async function take(sym,tf){
     const current=now();
     if(slot?.key===key(sym,tf) && current>=slot.startedAt && current-slot.startedAt<=12000 &&
-      bucket(tf,current)===bucket(tf,slot.startedAt)){
+      samePaperMacroCandle(tf,slot.startedAt,current)){
       const request=slot;slot=null;
       const result=await request.result;
       if(result.ok)return result.value;
@@ -2068,7 +2086,7 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   const {paper,macro}=await readOriginalPaperInputs(sym,tf,{
     stream:paperUsdmStream,
     readFallback:()=>fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget),
-    loadMacro:()=>extras.macroLookahead?extras.macroLookahead.take(sym,tf):loadOriginalPaperMacro(sym,tf)
+    loadMacro:()=>extras.macroLookahead?extras.macroLookahead.take(sym,tf):(extras.macroLoader||createPaperMacroLoader()).load(sym,tf)
   });
   if(paper.audit.failure)return {signal:null,veto:paper.audit.failure,coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
   const [c1h,c4h,btcRows]=macro;
@@ -4461,14 +4479,15 @@ async function runCloudAlertCycle() {
   const paperKlineBudget = { remaining: 4 };
 
   const paperEntryNotices=[];
-  const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(loadOriginalPaperMacro):null;
+  const macroLoader=createPaperMacroLoader();
+  const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(macroLoader.load):null;
   const effectiveEntryTf=originalPaperTf(cfg);
   try {
   for (const [i,{symbol:sym,side:discoverySide,sources}] of opportunities.entries()) {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
     const audit = auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
       liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,
-      paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead
+      paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead, macroLoader
     });
     const nextSym=opportunities[i+1]?.symbol;
     if(macroLookahead&&nextSym&&!readOriginalPaperStream(paperUsdmStream,nextSym,effectiveEntryTf).audit.failure){
@@ -4906,6 +4925,7 @@ async function runCloudAlertCycle() {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
+    paperMacroContext:macroLoader.status(),
     sweepContext,
     agentLearning:learning,
     paperSurfMarket:surfMarketFeed.status(),
@@ -5091,6 +5111,8 @@ module.exports = {
   readOriginalPaperStream,
   readOriginalPaperInputs,
   paperMacroLookahead,
+  samePaperMacroCandle,
+  createPaperMacroLoader,
   drainPaperEntryNotices,
   selectOriginalPaperOpportunities,
   VERSION,
