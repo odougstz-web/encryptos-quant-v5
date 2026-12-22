@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.19';
+const VERSION = '5.6.20';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -5020,6 +5020,7 @@ async function runCloudAlertCycle() {
       minScoreShort: cfg.minScoreShort,
       minOiTrend: cfg.minOiTrend,
       leverageCap: cfg.leverage,
+      paperStructuralStopCapPct: Math.min(3.5,cfg.maxStopPct),
       riskBudgetRoePct: cfg.riskBudgetRoePct
     },
     watchingCount: Object.keys(tgState.watching).length,
