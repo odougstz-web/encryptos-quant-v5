@@ -28,12 +28,12 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.12';
+const VERSION = '5.6.13';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
-const {exactExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
+const {readStructuralExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
 const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
@@ -3552,20 +3552,20 @@ async function checkPaperPosition(sym, w, coin, btcRegime, btcEas, cfg, tgState,
 // Dedicated timing for the new structural Surf: completed bars and live
 // quotes have separate cursors. An intrabar stop change applies forward only.
 async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgState,book) {
-  const now=Date.now();
-  const rows=paperUsdmStream?.window(sym,'1m',65,now);
-  let tape=exactExitTape(rows,sym,now);
-  if(!tape.live){
-    const fallback=await fetchKlinesResilient(sym,'1m',65);
-    const retryNow=Date.now();
-    tape=exactExitTape(fallback,sym,retryNow);
-  }
   const openMs=Math.max(Number(w.openedSec||0)*1000+999,Number(w.paperSurfOpenedAt||0));
   let changed=false;
   if(!Number.isSafeInteger(openMs)||openMs<=1000)return false;
   const expected=Math.max(Math.ceil(openMs/60000)*60000,Number(w.paperSurfClosedThrough||0));
-  w.paperSurfData=tape.live?(tape.closed.length&&tape.closed[0].marketOpenTimeMs>expected
-    ? 'USD_M_HISTORY_GAP' : 'USD_M_VERIFIED'):'USD_M_LIVE_UNAVAILABLE';
+  const usableFrom=Math.max(expected,Number(w.paperSurfStateAt||0));
+  let asOfTape=Date.now(), tape=readStructuralExitTape(paperUsdmStream,sym,asOfTape);
+  if(!tape.live&&!tape.closed.some(b=>b.marketOpenTimeMs>=usableFrom)){
+    const fallback=await fetchKlinesResilient(sym,'1m',65);
+    asOfTape=Date.now();
+    tape=readStructuralExitTape(paperUsdmStream,sym,asOfTape,fallback);
+  }
+  const hasGap=expected<Math.floor(asOfTape/60000)*60000&&
+    (!tape.closed.length||tape.closed[0].marketOpenTimeMs>expected);
+  w.paperSurfData=tape.live?(hasGap?'USD_M_HISTORY_GAP':'USD_M_VERIFIED'):'USD_M_LIVE_UNAVAILABLE';
   for(const bar of tape.closed) {
     const start=bar.marketOpenTimeMs, end=bar.marketCloseTimeMs+1;
     if(start<expected||start<Number(w.paperSurfStateAt||0))continue;

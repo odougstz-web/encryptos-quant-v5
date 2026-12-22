@@ -179,3 +179,32 @@ test('Surf reads real stream closes on both sides of a native gap before enforci
  a.equal(proposeTrail(w,readSurfStructure(stream,symbol,now),null,111,now),null);
  stream.close();
 });
+
+test('structural exit sees a verified 1m stop bar between live packets, not invented marks or gapped history',()=>{
+ const {createPaperUsdmStream}=require('../cloud-worker/paper-usdm-stream');
+ const {readStructuralExitTape}=require('../cloud-worker/paper-structural-surf');
+ let now=base+100, receive;
+ const s=createPaperUsdmStream({now:()=>now,makeSocket:()=>({
+   readyState:1,send(){},close(){},addEventListener(n,f){if(n==='message')receive=f;}
+ })});
+ s.updateSymbols([symbol]);
+ const emit=(t,closed)=>{
+   const T=t+59999,E=closed?T+2:t+100;
+   now=E+20;
+   receive({data:JSON.stringify({stream:symbol.toLowerCase()+'@kline_1m',
+     data:{e:'kline',s:symbol,E,k:{s:symbol,i:'1m',t,T,x:closed,o:104,h:105,l:102,c:104,v:100,q:400,Q:200,n:12}}})});
+ };
+ emit(base,true);
+ a.deepEqual(exactExitTape(s.window(symbol,'1m',65,now),symbol,now),{closed:[],live:null});
+ const tape=readStructuralExitTape(s,symbol,now);
+ a.equal(tape.live,null);
+ a.equal(tape.closed[0].low,102);
+ const p={...initial,stop:103,beLocked:true,stopProtectsProfit:true};
+ a.ok(E.transition(p,Math.min(p.stop,tape.closed[0].open),null,{}).close);
+ const wrongMarket={...tape.closed[0],marketSymbol:'TRUSTUSDT'};
+ a.equal(readStructuralExitTape(null,symbol,now,[wrongMarket]).closed.length,0);
+ emit(base+2*60000,false);
+ const gapped=readStructuralExitTape(s,symbol,now);
+ a.equal(gapped.closed.length,0);
+ a.equal(gapped.live.marketOpenTimeMs,base+2*60000);
+});
