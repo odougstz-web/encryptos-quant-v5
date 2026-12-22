@@ -18,6 +18,10 @@ const KEY = 'paper_usdm_stream_v1';
 const REST = 'BINANCE_USDM_PUBLIC_REST';
 const WS = 'BINANCE_USDM_PUBLIC_WS';
 const RECORDER = 'BINANCE_USDM_RECORDER_WS';
+const ARCHIVE='BINANCE_USDM_PUBLIC_ARCHIVE_1H', ARCHIVE_AGG='BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE';
+const MACRO_FRAMES=['1h','4h','1d'];
+const CHILD={'5m':'1m','15m':'5m','1h':'15m','4h':'1h','1d':'4h'};
+const AGG_MACRO='BINANCE_USDM_FINAL_ALIGNED_AGGREGATE';
 const HISTORY_REQUIRED = 44;
 const WARM_RETRY_MS = 180000;
 const BOOT_TF = '5m';
@@ -38,7 +42,7 @@ function decode(message, now) {
 }
 
 function toRow(a,sym,tf,closed,now){
-  const historical=closed&&[REST,RECORDER].includes(a?.[12]);
+  const historical=closed&&[REST,RECORDER,ARCHIVE,ARCHIVE_AGG].includes(a?.[12]);
   if(!Array.isArray(a)||a.length!==(historical?13:12)||!a.slice(0,12).every(Number.isFinite))return null;
   const [openMs,closeMs,eventMs,arrivalMs,open,high,low,close,base,quote,buy,trades]=a;
   const step=MS[tf];
@@ -56,7 +60,7 @@ function toRow(a,sym,tf,closed,now){
 
 // REST contributes finalized history only. Cut at the boundary at request
 // start, so a forming REST row cannot become "closed" by a slow response.
-function packHistorical(rows, sym, tf, before, at) {
+function packHistorical(rows, sym, tf, before, at, transport=REST) {
   const step=MS[tf];
   if(!step||!Array.isArray(rows)||rows.length>capFor(tf,sym)||rows.some(k=>!Array.isArray(k)||k.length!==12)||
      new Set(rows.map(k=>k[0])).size!==rows.length)return [];
@@ -64,19 +68,22 @@ function packHistorical(rows, sym, tf, before, at) {
   for(const k of rows){
     const [open,o,h,l,c,base,close,quote,trades,,buy]=k;
     if(!Number.isSafeInteger(open)||open>=before||open<before-capFor(tf,sym)*step)continue;
-    const row=[open,close,at,at,num(o),num(h),num(l),num(c),num(base),num(quote),num(buy),trades,REST];
+    const row=[open,close,at,at,num(o),num(h),num(l),num(c),num(base),num(quote),num(buy),trades,transport];
     if(!toRow(row,sym,tf,true,at))return [];
     packed.push(row);
   }
   return packed;
 }
-function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KEY,recordedTfs=['1m','5m','15m'],warmTfs=['5m'],now=Date.now,makeSocket,onLog=()=>{}}={}){
+function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,backupFrames=[],storageKey=KEY,recordedTfs=['1m','5m','15m'],warmTfs=['5m'],now=Date.now,makeSocket,onLog=()=>{}}={}){
   let activeSymbols=[],reentryWarmSymbols=[],warmBusy=false,warmCursor=0,warmPriority=[],restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
   const frames=recordedTfs.filter(tf=>Object.hasOwn(MS,tf));
   const warmFrames=[...new Set(warmTfs)].filter(tf=>frames.includes(tf));
   const providesFullHistory=warmFrames.length>1;
   const needed=(sym,tf)=>tf==='1m'&&sym!=='BTCUSDT'&&reentryWarmSymbols.includes(sym)?80:providesFullHistory?minClosed(sym,tf):HISTORY_REQUIRED;
   const hydrating=new Map(), nextWarm=new Map(), nextBackup=new Map();
+  let archiveBusy=false, archiveRestored=0, archiveStatus=archiveFetch?'IDLE':'OFF';
+  const nextArchive=new Map(), nextFrameBackup=new Map();
+  let frameBackupBusy=false, frameBackupRestored=0;
   let backupBusy=false, backupRestored=0, backupPriorityRestored=0, backupPriorities=[];
   let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0, busy=false;
   let subscriptionNonce=1, subscribed=new Set();
@@ -103,9 +110,9 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     return toRow(states.get(sym+':'+tf)?.closed.get(start),sym,tf,true,at);
   }
   function repairedClose(sym,tf,start,at){
-    if(tf!=='5m'&&tf!=='15m')return null;
+    if(!CHILD[tf])return null;
     if(start%MS[tf]||start+MS[tf]>at)return null;
-    const child=tf==='15m'?'5m':'1m';
+    const child=CHILD[tf];
     if(tf==='5m'&&!states.get(sym+':1m')?.closed.size)return null;
     // Compose only complete, aligned child closes for the exact contract.
     // A 5m child may itself be proven by five exact closed 1m candles.
@@ -121,7 +128,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     return {
       time:start/1000,open:slice[0].open,high:Math.max(...slice.map(b=>b.high)),
       low:Math.min(...slice.map(b=>b.low)),close:slice.at(-1).close,
-      marketSource:'BINANCE_USDM',marketSymbol:sym,marketTf:tf,marketTransport:tf==='15m'?AGG15:AGG,
+      marketSource:'BINANCE_USDM',marketSymbol:sym,marketTf:tf,marketTransport:tf==='15m'?AGG15:tf==='5m'?AGG:AGG_MACRO,
       marketOpenTimeMs:start,marketCloseTimeMs:start+MS[tf]-1,
       marketObservedAtMs:Math.max(...slice.map(b=>b.marketObservedAtMs)),
       volume,quoteVolume:volume,rawVolCoin:sum('rawVolCoin'),trades,takerBuyVol:buy,
@@ -175,10 +182,82 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
       }
     }finally{backupBusy=false;}
   }
+  async function recoverFrameBackup(prioritySymbols=[]){
+    if(!backupRead||frameBackupBusy||!backupFrames.length)return;
+    const at=now(), order=[...new Set([...prioritySymbols.filter(s=>activeSymbols.includes(s)),...activeSymbols])];
+    const depth={'1m':44,'15m':16,'1h':12,'4h':4,'1d':2};
+    const jobs=order.flatMap(sym=>backupFrames.filter(tf=>frames.includes(tf)&&depth[tf]&&
+      !hydrating.has(sym)&&at>=(nextFrameBackup.get(sym+':'+tf)??0)&&closedCount(sym,tf,at)<depth[tf])
+      .map(tf=>({sym,tf}))).slice(0,6);
+    if(!jobs.length)return;
+    frameBackupBusy=true;
+    try{
+      await Promise.all(jobs.map(async({sym,tf})=>{
+        nextFrameBackup.set(sym+':'+tf,at+(tf==='1m'?3:10)*60000);
+        try{
+          const snapshots=await backupRead(sym,tf),received=now();
+          if(!wanted.has(sym)||!Array.isArray(snapshots))return;
+          const end=Math.floor(received/MS[tf])*MS[tf];
+          for(const snapshot of snapshots)for(const p of Object.values(snapshot||{})){
+            if(p?.length!==12||p[0]<end-capFor(tf,sym)*MS[tf]||p[0]>=end||!toRow(p,sym,tf,true,received))continue;
+            if(!states.get(sym+':'+tf)?.closed.has(p[0])){
+              const q=[...p];q[2]=received;q[3]=received;q.push(RECORDER);
+              remember(sym,tf,q,true);frameBackupRestored++;
+            }
+          }
+        }catch{onLog('frame_backup_unavailable');}
+      }));
+    }finally{frameBackupBusy=false;}
+  }
+  async function recoverArchive(prioritySymbols=[]){
+    if(!archiveFetch||archiveBusy)return;
+    const at=now(), cutoff=Math.floor(at/MS['1d'])*MS['1d'];
+    const missingPublished=(s,tf)=>{
+      const width=MS[tf],current=Math.floor(at/width)*width;
+      // Never repeatedly download old archives just because an *intraday*
+      // row is missing. Only request the part of the needed window ending
+      // before today's UTC boundary.
+      for(let t=cutoff-width;t>=current-needed(s,tf)*width;t-=width)
+        if(!closedRow(s,tf,t,at))return true;
+      return false;
+    };
+    const eligible=s=>wanted.has(s)&&!hydrating.has(s)&&at>=(nextArchive.get(s)??0)&&
+      MACRO_FRAMES.some(tf=>frames.includes(tf)&&missingPublished(s,tf));
+    const order=[...new Set([...prioritySymbols.filter(s=>activeSymbols.includes(s)),...activeSymbols])];
+    const batch=order.filter(eligible).slice(0,3);
+    if(!batch.length)return;
+    archiveBusy=true;archiveStatus='LOADING';
+    try{
+      await Promise.all(batch.map(async sym=>{
+        const started=now(), until=Math.floor(started/MS['1d'])*MS['1d'];
+        // The archive only covers completed UTC days. Recheck missing days
+        // periodically; avoid repeated downloads in every trading cycle.
+        nextArchive.set(sym,started+120*60000);
+        try{
+          const data=await archiveFetch(sym,started),received=now();
+          if(!wanted.has(sym))return;
+          let count=0;
+          for(const tf of MACRO_FRAMES.filter(t=>frames.includes(t))){
+            const before=Math.floor(received/MS[tf])*MS[tf], floor=before-capFor(tf,sym)*MS[tf];
+            const rows=(Array.isArray(data?.[tf])?data[tf]:[]).filter(k=>Array.isArray(k)&&k[0]>=floor&&k[0]<until);
+            for(const p of packHistorical(rows,sym,tf,before,received,tf==='1h'?ARCHIVE:ARCHIVE_AGG)){
+              // Preserve live and REST bars. Historical archive is evidence
+              // only for closed intervals, never a current execution price.
+              if(!states.get(sym+':'+tf)?.closed.has(p[0])){remember(sym,tf,p,true);count++;}
+            }
+          }
+          archiveRestored+=count;
+        }catch{onLog('public_archive_unavailable');}
+      }));
+      archiveStatus=archiveRestored?'RECEIVED_PUBLISHED_DAYS':'NO_PUBLISHED_ROWS';
+    }finally{archiveBusy=false;}
+  }
   async function prewarm(prioritySymbols=[]){
     // Priority is only I/O scheduling of the original native candidates.
     // Retain the existing limit, source rules and round-robin for the rest.
     warmPriority=[...new Set(prioritySymbols.filter(s=>activeSymbols.includes(s)))].slice(0,10);
+    void recoverArchive(warmPriority);
+    void recoverFrameBackup(warmPriority);
     if(!historyFetch||warmBusy||now()<restUntil)return;
     warmBusy=true;
     try{
@@ -328,7 +407,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     // During CONNECTING, keep the handshake. The open callback applies the
     // difference from its original URL to the most recent native/pinned set.
     else if(socket?.readyState===1)reconcileSubscriptions(socket);
-    for(const sym of prev)if(!wanted.has(sym)){hydrating.delete(sym);for(const tf of frames)nextWarm.delete(sym+':'+tf);nextBackup.delete(sym);}
+    for(const sym of prev)if(!wanted.has(sym)){hydrating.delete(sym);for(const tf of frames)nextWarm.delete(sym+':'+tf);nextBackup.delete(sym);nextArchive.delete(sym);for(const tf of frames)nextFrameBackup.delete(sym+':'+tf);}
     tick();
     // Mark the entire batch before starting asynchronous reads.
     const loads=incoming.map(sym=>{const token={};hydrating.set(sym,token);return [sym,token];});
@@ -398,9 +477,11 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
         ready:activeSymbols.filter(s=>closedCount(s,tf)>=needed(s,tf)).length,target:activeSymbols.length,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)
       }])),
+      multiFrameBackup:{restored:frameBackupRestored,inFlight:frameBackupBusy,frames:backupFrames},
+      archiveHistory:{status:archiveStatus,restored:archiveRestored,inFlight:archiveBusy,source:'BINANCE_USDM_PUBLIC_DAILY_ARCHIVE',throughClosedUtcDay:true},
       history5m:{rest:historyStatus,backupRestored,backupPriorityRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};
   }
-  return {updateSymbols,tick,prewarm,recoverBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};
+  return {updateSymbols,tick,prewarm,recoverBackup,recoverArchive,recoverFrameBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};
 }
 module.exports={createPaperUsdmStream,decode};

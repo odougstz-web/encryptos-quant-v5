@@ -26,7 +26,7 @@ async function main(){
     return firebaseSuccessBody(response,responseMode);
   };
   const key=ROOT+'/'+lane;
-  const tape=createPaperUsdmStream({storageKey:key,recordedTfs:['5m'],
+  const tape=createPaperUsdmStream({storageKey:key,recordedTfs:lane==='a'?['1m','5m','15m','1h','4h','1d']:['5m','15m','1h','4h','1d'],
     read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),
     onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
   let stop=false;

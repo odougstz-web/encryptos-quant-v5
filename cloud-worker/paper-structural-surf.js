@@ -3,7 +3,7 @@ const FRAME={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
 const WS='BINANCE_USDM_PUBLIC_WS', REST='BINANCE_USDM_PUBLIC_REST';
 const AGG_5='BINANCE_USDM_FINAL_1M_AGGREGATE', REC='BINANCE_USDM_RECORDER_WS', AGG_15='BINANCE_USDM_FINAL_5M_AGGREGATE';
 const valid5=new Set([WS,REST,REC,AGG_5]);
-const valid15=new Set([WS,REST,AGG_15]);
+const valid15=new Set([WS,REST,REC,AGG_15]);
 const pos=x=>Number.isFinite(x)&&x>0;
 function exactRow(row,symbol,tf,now){
   const len=FRAME[tf],o=row?.marketOpenTimeMs,c=row?.marketCloseTimeMs,ts=row?.marketObservedAtMs;
@@ -14,7 +14,7 @@ function exactRow(row,symbol,tf,now){
 function exactExitTape(rows,symbol,now){
   const minute=Math.floor(now/FRAME['1m'])*FRAME['1m'];
   const clean=(Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,symbol,'1m',now)&&
-    (b.marketTransport===WS || b.marketTransport===REST || b.marketTransport===undefined));
+    (b.marketTransport===WS || b.marketTransport===REST || b.marketTransport===REC || b.marketTransport===undefined));
   const byOpen=new Map(clean.map(x=>[x.marketOpenTimeMs,x]));
   const closed=[];
   // Only bounded, contiguous completed candles. If the last close is missing,
@@ -25,7 +25,7 @@ function exactExitTape(rows,symbol,now){
     closed.push(b);
   }
   const current=byOpen.get(minute);
-  const live=current&&current.marketTransport!==REST&&current.marketObservedAtMs<=current.marketCloseTimeMs&&
+  const live=current&&current.marketTransport!==REST&&current.marketTransport!==REC&&current.marketObservedAtMs<=current.marketCloseTimeMs&&
     now-current.marketObservedAtMs<=14000 ? current:null;
   return {closed:closed.reverse(),live};
 }
@@ -210,7 +210,7 @@ function readMacroSurf(stream,symbol,price,now,native){
   for(const tf of ['1h','4h']){
     const f=FRAME[tf], expected=Math.floor(now/f)*f-f;
     const map=new Map((stream?.closedWindow(symbol,tf,48,now)||[])
-      .filter(b=>exactRow(b,symbol,tf,now)&&[WS,REST].includes(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+      .filter(b=>exactRow(b,symbol,tf,now)&&[WS,REST,REC,'BINANCE_USDM_PUBLIC_ARCHIVE_1H','BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE','BINANCE_USDM_FINAL_ALIGNED_AGGREGATE'].includes(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
       .map(b=>[b.marketOpenTimeMs,b]));
     const bars=[];for(let t=expected;bars.length<48&&map.has(t);t-=f)bars.push(map.get(t));
     bars.reverse();
