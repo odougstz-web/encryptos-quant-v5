@@ -71,7 +71,7 @@ function packHistorical(rows, sym, tf, before, at) {
   return packed;
 }
 function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KEY,recordedTfs=['1m','5m','15m'],warmTfs=['5m'],now=Date.now,makeSocket,onLog=()=>{}}={}){
-  let activeSymbols=[],warmBusy=false,warmCursor=0,restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
+  let activeSymbols=[],reentryWarmSymbols=[],warmBusy=false,warmCursor=0,restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
   const frames=recordedTfs.filter(tf=>Object.hasOwn(MS,tf));
   const warmFrames=[...new Set(warmTfs)].filter(tf=>frames.includes(tf));
   const providesFullHistory=warmFrames.length>1;
@@ -181,14 +181,14 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     try{
       // Rotate over known symbol/frame pairs; retrying a slow early frame
       // cannot indefinitely starve the later frames. No scan waits on this.
-      const tasks=warmFrames.flatMap(tf=>activeSymbols.map(sym=>({sym,tf})));
+      const tasks=warmFrames.flatMap(tf=>[...new Set([...activeSymbols,...(tf==='1m'?reentryWarmSymbols:[])])].map(sym=>({sym,tf})));
       const start=tasks.length?warmCursor%tasks.length:0;
       for(let i=0,sent=0;i<tasks.length&&sent<MAX_NATIVE_SYMBOLS;i++){
         const at=now();
         if(at<restUntil)break;
         const {sym,tf}=tasks[(start+i)%tasks.length];
         warmCursor=(start+i+1)%tasks.length;
-        if(!activeSymbols.includes(sym)||hydrating.has(sym)||at<(nextWarm.get(sym+':'+tf)??0)||
+        if((!activeSymbols.includes(sym)&&!(tf==='1m'&&reentryWarmSymbols.includes(sym)))||hydrating.has(sym)||at<(nextWarm.get(sym+':'+tf)??0)||
           closedCount(sym,tf,at)>=needed(sym,tf))continue;
         sent++;
         nextWarm.set(sym+':'+tf,at+WARM_RETRY_MS);
@@ -280,7 +280,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
       ws.addEventListener('close',()=>{if(socket===ws){socket=null;subscribed=new Set();state='DISCONNECTED';nextConnect=now()+30000;}});
     }catch{state='CONNECTION_ERROR';nextConnect=at+120000;}
   }
-  function updateSymbols(next,pins=[]){
+  function updateSymbols(next,pins=[],reentryPins=[]){
     const pinned=[...new Set(pins.filter(symbolOk))];
     const active=[...new Set((next||[]).filter(symbolOk))].slice(0,MAX_NATIVE_SYMBOLS);
     const at=now();
@@ -289,6 +289,9 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     for(const sym of active) { recentlyNative.delete(sym); recentlyNative.set(sym,at); }
     while(recentlyNative.size>MAX_SYMBOLS) recentlyNative.delete(recentlyNative.keys().next().value);
     const activeSet=new Set([...active,...pinned].slice(0,MAX_SYMBOLS));
+    // Extra minute history only for protected, unexpired watches already pinned.
+    // It does not affect native universe, ranking, entries or the shared request cap.
+    reentryWarmSymbols=[...new Set(reentryPins.filter(sym=>pinned.includes(sym)&&activeSet.has(sym)))];
     const retained=[...recentlyNative.keys()].reverse().filter(sym=>!activeSet.has(sym))
       .slice(0,MAX_SYMBOLS-activeSet.size);
     const list=[...activeSet,...retained].sort();
@@ -366,7 +369,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
       if(ys.length>=40)ready++;
     }
     return {state,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
-      lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,
+      lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,reentryWarmSymbols:reentryWarmSymbols.length,
       historyByTf:Object.fromEntries(warmFrames.map(tf=>[tf,{
         ready:activeSymbols.filter(s=>closedCount(s,tf)>=needed(s,tf)).length,target:activeSymbols.length,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)

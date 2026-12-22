@@ -497,3 +497,28 @@ test('preloads every requested timeframe for the native roster and reuses exact 
  assert.equal(fallback,1);
  const total=calls.length; await stream.prewarm();assert.equal(calls.length,total);
 });
+
+test('reentry watches outside the native roster can recover official closed 1m bars without changing entry universe',async()=>{
+ const calls=[],at=t+500;
+ const stream=createPaperUsdmStream({recordedTfs:['5m','1m'],warmTfs:['5m','1m'],now:()=>at,
+   makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}}),
+   historyFetch:async (symbol,tf,end,limit)=>{
+    calls.push([symbol,tf]);
+    const step=tf==='1m'?60000:300000;
+    const data=Array.from({length:limit},(_,i)=>{
+      const o=end+1-(limit-i)*step;
+      return [o,'1','1.2','.9','1.1','250',o+step-1,'300',43,'125','150','0'];
+    });
+    return {ok:true,json:async()=>data};
+   }});
+ stream.updateSymbols([sym],['WATCHUSDT','SURFUSDT'],['WATCHUSDT','UNPINNEDUSDT']);
+ await immediate();await stream.prewarm();
+ assert.deepEqual(calls,[[sym,'5m'],[sym,'1m'],['WATCHUSDT','1m']]);
+ assert.equal(stream.status().nativeSymbols,1);
+ assert.equal(stream.status().historyByTf['1m'].target,1);
+ assert.equal(stream.status().reentryWarmSymbols,1);
+ assert.equal(stream.closedWindow('WATCHUSDT','1m',3,at).at(-1).marketTransport,'BINANCE_USDM_PUBLIC_REST');
+ assert.equal(stream.window('WATCHUSDT','1m',3,at).length,0); // execution still waits for live WS
+ stream.updateSymbols([sym],['WATCHUSDT'],[]);
+ assert.equal(stream.status().reentryWarmSymbols,0);
+});

@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.23';
+const VERSION = '5.6.24';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -2024,7 +2024,9 @@ function observePerpFlow(symbol, series, asOfSec, minTakerRatio, budget) {
 
 function readBeWatch(record,symbol){
   const now=Date.now();
-  return inspectWatch(record?.watch,symbol,paperUsdmStream?.window(symbol,'1m',65,now),now);
+  const live=paperUsdmStream?.window(symbol,'1m',65,now);
+  const tape=live?.length?live:paperUsdmStream?.closedWindow(symbol,'1m',65,now);
+  return inspectWatch(record?.watch,symbol,tape,now);
 }
 
 async function readOriginalPaperInputs(sym,tf,{stream,readFallback,loadMacro,now=Date.now}){
@@ -4442,7 +4444,7 @@ async function runCloudAlertCycle() {
   // A still-live 0x0 watch may outlast a Top35 slot or survive a new turn.
   // Open positions remain first among pins, and no pin grants entry eligibility.
   const reentryPins=activeReentrySymbols(tgState.secondChanceBySym,Date.now());
-  paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,[...managedSurfSymbols,...reentryPins]);
+  paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,[...managedSurfSymbols,...reentryPins],reentryPins);
   surfMarketFeed.update(managedSurfSymbols);
   paperUsdmStream?.tick();
   void paperUsdmStream?.prewarm();
