@@ -14,6 +14,7 @@
 'use strict';
 
 const fs = require('fs');
+const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
@@ -28,7 +29,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.34';
+const VERSION = '5.6.35';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -525,11 +526,11 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
 async function publishConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, effectiveConfig) {
   const receipt = buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, effectiveConfig);
   if (!receipt) return null;
-  const saved = await fbReq(`engine_config_sync_status/${engine}`, 'PATCH', receipt);
+  const saved = await fbReq(`engine_config_sync_status/${engine}`, 'PATCH', receipt, false, ACK_ONLY);
   return saved ? receipt : null;
 }
 
-async function fbReq(pathName, method = 'GET', bodyObj = null, required = false) {
+async function fbReq(pathName, method = 'GET', bodyObj = null, required = false, responseMode) {
   if (!FIREBASE_DB_URL.startsWith('https://')) return null;
   const clean = String(pathName || '').replace(/^\/+/, '');
   const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
@@ -540,9 +541,9 @@ async function fbReq(pathName, method = 'GET', bodyObj = null, required = false)
       signal: AbortSignal.timeout(12000)
     };
     if (bodyObj !== null && method !== 'GET') opts.body = JSON.stringify(bodyObj);
-    const res = await fetch(`${FIREBASE_DB_URL}/encryptos_v5/${clean}.json${authQ}`, opts);
+    const res = await fetch(firebaseRequestUrl(`${FIREBASE_DB_URL}/encryptos_v5/${clean}.json${authQ}`,method,responseMode), opts);
     if (!res.ok && required) throw Object.assign(new Error('Firebase'), {status:res.status});
-    return res.ok ? await res.json() : null;
+    return res.ok ? await firebaseSuccessBody(res,responseMode) : null;
   } catch (error) {
     const detail = error.status ? 'HTTP ' + error.status :
       error.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK_OR_RESPONSE';
@@ -5124,7 +5125,7 @@ async function runCloudAlertCycle() {
       count: shadowComparisons.length,
       rows: shadowComparisons.slice(-100)
     }
-  });
+  }, false, ACK_ONLY);
 
   if (shadowComparisons.length) {
     try {
@@ -5140,7 +5141,7 @@ async function runCloudAlertCycle() {
       updatedAt: Date.now(),
       count: (tgState.decisionLog || []).length,
       items: tgState.decisionLog || []
-    });
+    }, false, ACK_ONLY);
   }
 
   if (stateDirty || cycle % 3 === 0 || cycle === 1 || tgState.pendingSave) {
@@ -5167,12 +5168,12 @@ async function runCloudAlertCycle() {
       adaptiveLeverageEnabled: cfg.adaptiveLeverageEnabled,
       updatedAt: Date.now(),
       version: VERSION
-    }), true);
+    }), true, ACK_ONLY);
     delete tgState.pendingSave;
   } else {
     // Refresh only the persisted ledger timestamp after a successful clean cycle.
     // Never advertise unsaved positions or refresh on a failed cycle.
-    await fbReq('telegram_cloud_state', 'PATCH', { updatedAt: Date.now() }, true);
+    await fbReq('telegram_cloud_state', 'PATCH', { updatedAt: Date.now() }, true, ACK_ONLY);
   }
 
   return {
@@ -5197,7 +5198,7 @@ async function main() {
       recordedTfs:['1m','5m','15m','1h','4h'],
       warmTfs:['1m','5m','15m','1h','4h'],
       read:path=>fbReq(path,'GET'),
-      write:(path,changes)=>fbReq(path,'PATCH',changes,true),
+      write:(path,changes)=>fbReq(path,'PATCH',changes,true,ACK_ONLY),
       backupRead:(symbol,tf)=>Promise.all(['a','b'].map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET'))),
       historyFetch:(symbol,interval,endTime,limit)=>{
         const url=new URL('https://fapi.binance.com/fapi/v1/klines');

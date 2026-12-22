@@ -2,6 +2,7 @@
 
 // Market-data-only backup, independent of execution, chat and ledger.
 const {createPaperUsdmStream}=require('./paper-usdm-stream');
+const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const ROOT='paper_usdm_recorder_v1';
 function roster(batch,at){
@@ -16,17 +17,17 @@ async function main(){
   const db=new URL(process.env.FIREBASE_DB_URL||'https://encryptos-cloud-default-rtdb.firebaseio.com');
   if(db.protocol!=='https:'||db.username||db.password||db.search||db.hash)throw Error('Invalid Firebase HTTPS origin');
   const secret=process.env.FIREBASE_SECRET||'';
-  const request=async (path,method='GET',data)=>{
+  const request=async (path,method='GET',data,responseMode)=>{
     const endpoint=new URL('/encryptos_v5/'+path+'.json',db);
     if(secret)endpoint.searchParams.set('auth',secret);
-    const response=await fetch(endpoint,{method,redirect:'error',signal:AbortSignal.timeout(8000),
+    const response=await fetch(firebaseRequestUrl(endpoint,method,responseMode),{method,redirect:'error',signal:AbortSignal.timeout(8000),
       headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
     if(!response.ok)throw Error('Firebase HTTP '+response.status);
-    return response.json();
+    return firebaseSuccessBody(response,responseMode);
   };
   const key=ROOT+'/'+lane;
   const tape=createPaperUsdmStream({storageKey:key,recordedTfs:['5m'],
-    read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes),
+    read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),
     onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
   let stop=false;
   for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stop=true;});
@@ -50,7 +51,7 @@ async function main(){
         nextStatus=at+60000;
         const {state,nativeSymbols,history5m,lastEventAt}=tape.status();
         try{await request(ROOT+'/health/'+lane,'PUT',{state,nativeSymbols,ready:history5m.ready,
-          lastEventAt,at:Date.now(),commit:process.env.GITHUB_SHA||null});}
+          lastEventAt,at:Date.now(),commit:process.env.GITHUB_SHA||null},ACK_ONLY);}
         catch{console.warn('Recorder '+lane+': health write unavailable');}
       }
       if(!stop)await sleep(2500);

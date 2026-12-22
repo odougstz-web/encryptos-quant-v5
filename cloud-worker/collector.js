@@ -16,6 +16,7 @@
 'use strict';
 
 const { chromium } = require('playwright');
+const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 
 /* =========================================================================
  * 1. CONFIGURAÇÕES DO ROBÔ NA NUVEM (TOP 35 F1 COPY + PASS-THROUGH + 2H)
@@ -116,7 +117,7 @@ function clamp1(v) {
   return v < -1 ? -1 : v > 1 ? 1 : Number(v.toFixed(3));
 }
 
-async function fbRequest(path, method = 'GET', bodyObj = null, required=false) {
+async function fbRequest(path, method = 'GET', bodyObj = null, required=false, responseMode) {
   if (!FIREBASE_DB_URL.startsWith('https://')) {if(required)throw Error('Firebase unavailable');return null;}
   const cleanPath = String(path || '').replace(/^\/+/, '');
   const authQ = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
@@ -131,12 +132,12 @@ async function fbRequest(path, method = 'GET', bodyObj = null, required=false) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(bodyObj);
     }
-    const res = await fetch(url, opts);
+    const res = await fetch(firebaseRequestUrl(url,method,responseMode), opts);
     if (!res.ok) {
       log('FB-WARN', `HTTP ${res.status} em ${cleanPath}`);
       if(required)throw Error('Firebase HTTP '+res.status);return null;
     }
-    return await res.json();
+    return await firebaseSuccessBody(res,responseMode);
   } catch (err) {
     log('FB-ERR', `${cleanPath}: ${err.message}`);
     if(required)throw err;return null;
@@ -256,7 +257,7 @@ async function main() {
       version: '5.2.0',
       coinLimitMode: WANT_ALL_COINS ? 'ALL' : TARGET_COIN_LIMIT,
       startedAt: Date.now()
-    });
+    }, false, ACK_ONLY);
     await loginAndHydratePanelOnce(context, easPage, netStats);
 
     let lastTick = 0, lastQueuePoll = 0, queuePollBusy = false, lastCleanup = Date.now(), lastEvalPack = null, emptyStreak = 0, cycle = 0, lastQueueId = '', tlBusy = false;
@@ -300,7 +301,7 @@ async function main() {
             timelineNative:timelineArchive.health(),
             top3Root: (mlState.top3Now || []).map((x) => `#${x.rk} ${x.s}(Sc:${x.sc})`),
             ts: Date.now()
-          });
+          }, false, ACK_ONLY);
         } catch (e) {
           log('LOOP-ERR', `Ciclo #${cycle}: ${e.message}`);
         }

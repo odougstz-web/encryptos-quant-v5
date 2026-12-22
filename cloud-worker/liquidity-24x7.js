@@ -22,6 +22,7 @@
  *     - Vácuo perigoso (exhaustionVacuum) só acende quando as piscinas na direção do movimento já foram limpas e o OI para.
  */
 'use strict';
+const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 
 const fs = require('fs');
 
@@ -96,11 +97,11 @@ function roundPx(px) {
   return Number(n.toPrecision(8));
 }
 
-async function fetchJsonSafe(url, options = {}, timeoutMs = 4200) {
+async function fetchJsonSafe(url, options = {}, timeoutMs = 4200, responseMode) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
+    const res = await fetch(firebaseRequestUrl(url,options.method,responseMode), {
       ...options,
       signal: ctrl.signal,
       headers: {
@@ -110,7 +111,7 @@ async function fetchJsonSafe(url, options = {}, timeoutMs = 4200) {
       }
     });
     if (!res.ok) return null;
-    return await res.json();
+    return await firebaseSuccessBody(res,responseMode);
   } catch (_) {
     return null;
   } finally {
@@ -1326,7 +1327,7 @@ async function fbPut(nodePath, payload) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     },
-    8000
+    8000, ACK_ONLY
   );
 }
 

@@ -52,7 +52,7 @@ function createSessionTracker({
       ticks: sessionsState.ticks,
       coinCount: Object.keys(sessionsState.bySym).length,
       bySym: sessionsState.bySym
-    });
+    }, false, {silent:true});
   }
 
   function decaySessionsOnCleanup(sessionsState) {
@@ -347,7 +347,7 @@ function createSessionTracker({
       data: curatedCoins
     };
 
-    const savedOk = await fbRequest('standardized_latest', 'PUT', payload);
+    const savedOk = await fbRequest('standardized_latest', 'PUT', payload, false, {silent:true});
     await saveSessionsState(sessionsState, false);
 
     if (savedOk) {
