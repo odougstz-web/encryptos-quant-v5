@@ -32,6 +32,34 @@ function activeReentrySymbols(records,now){
   return Object.keys(records||{}).filter(sym=>activeWatch(records[sym]?.watch,sym,now))
     .sort((a,b)=>records[b].watch.closedMs-records[a].watch.closedMs||a.localeCompare(b));
 }
+// Reconcile the unread side effect from canonical close truth. This deliberately
+// does not replay P&L, learning, notifications or an opening.
+function recoverClosedWatches(positions,records,now){
+  const latest=new Map(), blocked=new Set();
+  for(const row of Object.values(positions||{})){
+    if(!validSymbol(row?.symbol)||!row.id)continue;
+    if(row.status==='OPEN'||row.status==='CLOSING'){blocked.add(row.symbol);continue;}
+    if(row.status!=='CLOSED'||!Number.isSafeInteger(row.closedAt)||row.closedAt>now)continue;
+    const prior=latest.get(row.symbol);
+    if(!prior||row.closedAt>prior.closedAt)latest.set(row.symbol,row);
+    else if(row.closedAt===prior.closedAt&&row.id!==prior.id)blocked.add(row.symbol);
+  }
+  const out={};
+  for(const [sym,row] of latest){
+    const close=row.closeRecord, snap=close?.snapshot;
+    if(blocked.has(sym)||row.legacy===true||row.source!=='PAPER_CLOUD'||row.side!=='LONG'||
+      snap?.id!==row.id||snap.symbol!==sym||snap.source!==row.source||snap.side!==row.side||
+      now-row.closedAt>=WATCH_MS)continue;
+    const watch=openWatch(snap,row,close.exit,close.reason);
+    if(!watch)continue;
+    const existing=records?.[sym];
+    if(existing?.watch?.id===watch.id&&existing.watch.closedMs===watch.closedMs)continue;
+    if(existing?.watch?.id!==watch.id&&(existing?.watch?.closedMs>watch.closedMs||
+      Number(existing?.exitedAtSec)*1000>watch.closedMs))continue;
+    out[sym]={...existing,exitedAtSec:Math.floor(row.closedAt/1000),prevEntry:snap.entry,side:snap.side,watch};
+  }
+  return out;
+}
 function inspectWatch(watch,symbol,rows,now){
   if(!activeWatch(watch,symbol,now))return null;
   const ctx={sourcePositionId:watch.id,closedMs:watch.closedMs,floor:watch.floor,level:watch.level};
@@ -75,4 +103,4 @@ function gateAfterBe(base,observation){
           WAIT_RECLAIM:'retomada_1m_aguarda_recuperar_nivel',WAIT_FRESH_BREAK:'retomada_1m_aguarda_rompimento_novo',
           WAIT_LIVE_HOLD:'retomada_1m_aguarda_sustentar_nivel'})[observation.status]||'retomada_1m_aguardando'};
 }
-module.exports={openWatch,inspectWatch,activeReentrySymbols,gateAfterBe};
+module.exports={openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe};

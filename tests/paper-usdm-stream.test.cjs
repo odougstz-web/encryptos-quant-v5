@@ -428,3 +428,28 @@ test('an unexpired 0x0 watch keeps its exact 1m feed across a new turn without j
  receive({data:JSON.stringify(live)});
  assert.equal(inspectWatch(state[watched].watch,watched,stream.window(watched,'1m',65,at),at).status,'READY');
 });
+
+test('ledger recovers a missing 0x0 watch after history was saved, only from the original recent close',()=>{
+ const {recoverClosedWatches,activeReentrySymbols}=require('../cloud-worker/paper-reentry-watch');
+ const end=t+900000, closedAt=end-60000;
+ const id='PAPER_ORIGINAL', sym='TRUSTUSDT';
+ const snap={id,symbol:sym,source:'PAPER_CLOUD',side:'LONG',surfPresetVersion:2,legacyPaperReceipt:{},
+   beLocked:true,entry:100,initialStop:95,stop:101};
+ const row={id,symbol:sym,source:'PAPER_CLOUD',side:'LONG',status:'CLOSED',closedAt,
+   closeRecord:{reason:'STOP 0x0 / ESCADA',exit:100.5,snapshot:snap,history:{id}}};
+ const rows={[id]:row};
+ const watches=recoverClosedWatches(rows,{},end);
+ assert.deepEqual(activeReentrySymbols(watches,end),[sym]);
+ assert.deepEqual(watches[sym].watch,{version:1,id,symbol:sym,side:'LONG',closedMs:closedAt,floor:95,level:101});
+ assert.deepEqual(recoverClosedWatches(rows,watches,end),{});
+ assert.deepEqual(recoverClosedWatches(rows,{},closedAt+1800000),{});
+ for(const extra of [
+   {id:'PAPER_LATER',symbol:sym,status:'OPEN',source:'PAPER_RADAR'},
+   {id:'PAPER_NEW_STOP',symbol:sym,status:'CLOSED',closedAt:closedAt+1},
+ ])assert.deepEqual(recoverClosedWatches({...rows,[extra.id]:extra},{},end),{});
+ for(const altered of [
+   {...row,legacy:true},
+   {...row,closeRecord:{...row.closeRecord,exit:null}},
+   {...row,closeRecord:{...row.closeRecord,snapshot:{...snap,paperReentryFrom:'PAPER_PREVIOUS'}}},
+ ])assert.deepEqual(recoverClosedWatches({[id]:altered},{},end),{});
+});
