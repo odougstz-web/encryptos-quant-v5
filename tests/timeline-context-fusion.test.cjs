@@ -1,0 +1,38 @@
+const {test}=require('node:test'),a=require('node:assert/strict');
+const {projectTimelineContext,projectTimelineTop5}=require('../cloud-worker/timeline-context-fusion');
+const T=1800000000000;
+const frame=(fields={})=>({sourceBatchMs:T-1000,observedAt:T-900,ema:'POSITIVE',
+  recentEmaTransitions:[{from:'NEGATIVE',to:'POSITIVE',at:T-1000,previousAt:T-60000}],expBtc:2,
+  range:0,rangePrevious:5,...fields});
+const snap=frames=>({mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:T-1000,observedAt:T-900,frames});
+test('no history or prior observation cannot manufacture reversal or entry',()=>{
+ const r=projectTimelineContext(snap({'1m':frame({recentEmaTransitions:[]})}),null,T);
+ a.equal(r.phase,'MONITORING');a.equal(r.frames['1m'].emaTransition,null);
+ a.equal(r.frames['1m'].historicalSamples,0);a.equal(r.frames['1m'].oiTrend,null);
+ a.equal(r.fired,undefined);a.equal(r.score,undefined);
+});
+test('1m leads regardless of contradictory 5m or higher TF, explicit zero survives',()=>{
+ const r=projectTimelineContext(snap({'1m':frame(),'5m':frame({ema:'NEGATIVE'}),'4h':frame({ema:'NEUTRAL'})}),null,T);
+ a.equal(r.phase,'REVERSAL_CONTEXT_UP');a.equal(r.continuationEma,'NEGATIVE');
+ a.deepEqual(r.frames['1m'].rangeTransition,{from:5,to:0});
+ a.equal(r.frames['4h'].liveEma,'NEUTRAL');a.equal(r.frames['1W'].historicalStatus,'MISSING');
+});
+test('stale/future observations and future history never become current reversal',()=>{
+ a.equal(projectTimelineContext(snap({'1m':frame()}),null,T+121000).phase,'UNAVAILABLE');
+ a.equal(projectTimelineContext(snap({'1m':frame()}),null,T-950).phase,'UNAVAILABLE');
+ const r=projectTimelineContext(snap({'1m':frame({recentEmaTransitions:[{from:'NEGATIVE',to:'POSITIVE',at:T+1,previousAt:T-1000}]})}),
+ {frames:{'4h':{lastObservedAt:T+1,samples:600,ema:'POSITIVE'}}},T);
+ a.equal(r.phase,'MONITORING');a.equal(r.frames['4h'].historicalSamples,0);
+});
+test('history is context only and existing Top5 order remains exact',()=>{
+ const h={frames:{'4h':{status:'PARTIAL',lastObservedAt:T-3600000,samples:18,ema:'POSITIVE'}},cacheStatus:'LOADED'};
+ const rows=[{symbol:'BUSDT'},{symbol:'AUSDT'}];
+ const r=projectTimelineTop5(rows,{'BUSDT':{__timelineContext:snap({'1m':frame()})}}, {context:()=>h},T);
+ a.deepEqual(r.map(x=>x.symbol),['BUSDT','AUSDT']);a.equal(r[1].phase,'UNAVAILABLE');
+ a.equal(r[1].frames['4h'].historicalSamples,18);a.equal(r[1].frames['4h'].liveEma,null);
+});
+test('neutral and zero are observations, not missing values; no RSI filter or LSR veto',()=>{
+ const r=projectTimelineContext(snap({'1m':frame({ema:'NEUTRAL',oiTrend:0,lsrTrend:0,expBtc:0,tradesChange:0,rsi:99})}),null,T);
+ a.equal(r.frames['1m'].liveEma,'NEUTRAL');a.equal(r.frames['1m'].oiTrend,'FLAT');a.equal(r.frames['1m'].activity,'FLAT');
+ a.equal(r.phase,'MONITORING');a.equal(r.veto,undefined);
+});

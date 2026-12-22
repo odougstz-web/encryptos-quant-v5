@@ -61,3 +61,12 @@ An authorized administrator may import the resulting encrypted multi-path
 patch into timeline_native_v1; the utility does not contact the provider or
 write to a database. Never publish raw licensed history or archive keys.
 The provider's native historical export/access must be verified separately.
+
+## Context fusion (5.6.29)
+The original selected Top 5 receives immediate read-only context even without a
+trade. 1m observed EMA transitions and relative BTC direction describe a
+reversal context; the 5m and macro frames remain independent evidence. Historical
+coverage is separate from live observations, and zero/neutral are not missing.
+Stale and future observations do not describe a current reversal. No score,
+RSI veto, shortlist promotion, side authorization or position opening is added.
+The same projection records diagnostics at the original Paper decision time.
