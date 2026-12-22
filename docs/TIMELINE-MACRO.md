@@ -77,3 +77,16 @@ A Paper decision may only read observations from its captured source batch or
 earlier; the Desk separately reads the latest fresh context at publication.
 This prevents a fast collector overwriting the snapshot a slower decision is
 auditing. No new market data source or entry authority is involved.
+
+## Prioridade operacional (5.6.33)
+Cinco TFs principais: 1m (virada), 5m (entrada/fluxo), 15m (estrutura e
+continuação), 1h e 4h (macro). 1D/30m/1W continuam visíveis se o exportador
+nativo os fornecer; não são requisitos de entrada. O exportador já entrega
+os campos juntos e não é consultado novamente por TF. O arquivo nativo
+grava uma observação por bucket, inclusive 1D somente uma vez ao dia.
+No USD-M, o aquecimento REST (quando disponível) prioriza 1m/5m/15m de
+candidatos já escolhidos e vigias de retomada, com teto de 15 requisições
+prioritárias dentro do orçamento de 35, deixando rotação justa para o
+resto, inclusive 1h/4h. Cache persistido é recuperado na ordem nativa.
+HTTP 451 permanece indisponibilidade, não é contornado ou convertido
+em sinal. Nenhuma nova exigência de entrada, confirmação ou saída.

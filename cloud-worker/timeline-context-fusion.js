@@ -1,7 +1,8 @@
 'use strict';
 // Observations only. No scoring, shortlist mutation, veto, or execution API.
 const {FRAMES}=require('./timeline-native-archive');
-const TFS=Object.keys(FRAMES), MACRO=['15m','30m','1h','4h','1D','1W'];
+const TFS=Object.keys(FRAMES), MACRO=['15m','1h','4h'];
+const CORE=['1m','5m','15m','1h','4h'],OPTIONAL=['1D','30m','1W'];
 const MAX_AGE=120000, TRANSITION_AGE=300000;
 const direction=n=>Number.isFinite(n)?n>0?'UP':n<0?'DOWN':'FLAT':null;
 const ema=v=>['POSITIVE','NEGATIVE','NEUTRAL'].includes(v)?v:null;
@@ -43,6 +44,8 @@ function projectTimelineContext(native,history,asOf){
    weakening&&micro.relativeBtc==='DOWN'?'REVERSAL_CONTEXT_DOWN':
    confirmed||weakening?'EMA_TRANSITION_ONLY':'MONITORING';
  return {mode:'CONTEXT_ONLY',phase,asOf,observedAt:live?native.observedAt:null,
+   priority:{core:CORE,optional:OPTIONAL,observedCore:CORE.filter(tf=>frames[tf].liveStatus==='OBSERVED'),
+     policy:'MACRO_CACHE_MICRO_REALTIME'},
    macro:{liveFrames:MACRO.filter(tf=>frames[tf].liveStatus==='OBSERVED'),
      historicalFrames:MACRO.filter(tf=>frames[tf].historicalSamples>0)},
    historicalCacheStatus:history?.cacheStatus??'UNAVAILABLE',
