@@ -25,7 +25,7 @@
 <script src="./js/core/paper-account-ledger.js?v=5.5.3"></script>
 <script src="./js/core/desk-cloud-client.js?v=5.2.1"></script>
 <script src="./js/ui/chart-paper-entries.js?v=2"></script>
-<script src="./js/core/engine-control-config.js?v=5.5.8-ws-only"></script>
+<script src="./js/core/engine-control-config.js?v=5.6.21-paper-risk"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
@@ -814,21 +814,23 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     <section class="cfg-pane" data-cfg-pane="risco" role="tabpanel" id="dc-pane-risco" aria-labelledby="dc-tab-risco">
       <div class="cfg-pane-intro">Parâmetros operacionais do Paper Bot, Super Painel e Cloud Worker, centralizados no Desk e sincronizados pelo Firebase. As alterações se aplicam a novas entradas após a confirmação no Firebase; posições abertas preservam seu plano original.</div>
       <div class="cfg-card">
-        <span class="cfg-card-title">Banca de referência e exposição</span>
+        <span class="cfg-card-title">Paper · stop estrutural e exposição</span>
+        <div class="cfg-pane-intro">1. Stop abaixo da estrutura, sem encurtar: até 3,5% no preço. 2. Alavancagem adaptativa pelo stop + custos e orçamento de ROE. 3. Risco por operação define o tamanho na conta Paper. Se a estrutura exceder o teto, não há plano válido.</div>
         <div class="c-grid">
-          <div><label class="c-lbl" for="cLev">Teto de alavancagem (x)</label><input id="cLev" type="number" min="1" max="50" value="10" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cLev">Teto de alavancagem (x)</label><input id="cLev" type="number" min="1" max="25" step="1" value="10" class="c-inp" /></div>
           <div><label class="c-lbl" for="cLevMode">Alavancagem por entrada</label><select id="cLevMode" class="c-inp"><option value="ADAPTIVE">Adaptativa · stop/moeda</option><option value="FIXED">Fixa · usar teto</option></select></div>
           <div><label class="c-lbl" for="cBank">Banca de referência ($)</label><input id="cBank" type="number" min="10" value="50" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cStopMode">Tipo de stop</label><select id="cStopMode" class="c-inp"><option value="STRUCTURAL">Estrutural · pivô/liquidez</option><option value="ATR">ATR · volatilidade</option><option value="FIXED_PCT">Percentual fixo</option></select></div>
-          <div><label class="c-lbl" for="cStopFixed">Stop fixo (%)</label><input id="cStopFixed" type="number" min="0.25" max="15" step="0.05" value="3" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cStopAtr">Multiplicador ATR</label><input id="cStopAtr" type="number" min="0.5" max="5" step="0.1" value="1.5" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cStopMode">Tipo de stop</label><select id="cStopMode" class="c-inp" disabled><option value="STRUCTURAL">Estrutural · pivô/liquidez (Paper)</option><option value="ATR">ATR · volatilidade</option><option value="FIXED_PCT">Percentual fixo</option></select></div>
+          <div><label class="c-lbl" for="cStopFixed">Stop fixo (%) · não aplicado</label><input id="cStopFixed" type="number" disabled min="0.25" max="15" step="0.05" value="3" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cStopAtr">Multiplicador ATR · não aplicado</label><input id="cStopAtr" type="number" disabled min="0.5" max="5" step="0.1" value="1.5" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cRiskBudget">Orçamento de risco (ROE%)</label><input id="cRiskBudget" type="number" min="6.5" max="16" step="0.5" value="11" class="c-inp" /></div>
           <div><label class="c-lbl" for="cRiskPct">Risco máximo por operação (%)</label><input id="cRiskPct" type="number" min="0.1" max="3" step="0.05" value="0.5" class="c-inp" /></div>
           
           
           
           
-          <div><label class="c-lbl" for="cStp">Stop máximo (%)</label><input id="cStp" type="number" step="0.2" value="3.0" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cBe">Breakeven trigger (ROE%)</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cStp">Stop estrutural máximo (% preço)</label><input id="cStp" type="number" min="1" max="3.5" step="0.05" value="3.5" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBe">BE configurado (ROE%) · v1.4 usa 12%</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtP">Parcial (% do lote)</label><input id="cPrtP" type="number" value="25" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtR">Gatilho parcial (ROE%)</label><input id="cPrtR" type="number" value="20" class="c-inp" /></div>
         </div>
@@ -848,11 +850,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
           <div class="eq-disclosure-content c-grid">
             <div><label class="c-lbl" for="cEngineCandles">Candles por análise</label><input id="cEngineCandles" type="number" min="120" max="500" step="1" value="360" class="c-inp" /></div>
             <div><label class="c-lbl" for="cEngineCandidates">Candidatas por ciclo</label><input id="cEngineCandidates" type="number" min="8" max="20" step="1" value="14" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cMinStop">Stop mínimo (%)</label><input id="cMinStop" type="number" min="0.5" max="3" step="0.05" value="0.75" class="c-inp" /></div>
+            <div><label class="c-lbl" for="cMinStop">Stop mínimo (%) · não aplicado ao estrutural</label><input id="cMinStop" type="number" disabled min="0.5" max="3" step="0.05" value="0.75" class="c-inp" /></div>
             <div><label class="c-lbl" for="cMinCorridor">R/R mínimo do corredor</label><input id="cMinCorridor" type="number" min="0.5" max="10" step="0.05" value="1.25" class="c-inp" /></div>
             <div><label class="c-lbl" for="cBeAtr">Multiplicador ATR do BE</label><input id="cBeAtr" type="number" min="0.5" max="2" step="0.05" value="0.95" class="c-inp" /></div>
             <div><label class="c-lbl" for="cMaxHold">Tempo máximo de posição (h)</label><input id="cMaxHold" type="number" min="24" max="168" step="1" value="72" class="c-inp" /></div>
-            <div><label class="c-lbl" for="cRiskBudget">Orçamento de risco (ROE%)</label><input id="cRiskBudget" type="number" min="6.5" max="16" step="0.5" value="11" class="c-inp" /></div>
+
             <div><label class="c-lbl" for="cCapitalUsd">Capital base Cloud (US$)</label><input id="cCapitalUsd" type="number" min="10" step="10" value="1000" class="c-inp" /></div>
             <label style="display:flex;align-items:center;gap:7px;"><input id="cEnableReversals" type="checkbox" checked /> Permitir reversões</label>
             <label style="display:flex;align-items:center;gap:7px;"><input id="cUseLiquidity" type="checkbox" checked /> Exigir filtro de liquidez</label>
@@ -2062,7 +2064,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var c=S.cfg; renderBotTogglePill();
     var fmap={cSide:'sideMode',cTf:'engineTf',cPhase:'minPhase',cMaxDistEma:'maxDistEma29Pct',cLev:'leverage',cScL:'minScoreLong',cScS:'minScoreShort',cOi:'minOiTrend',cTak:'minTakerRatio',cMlMinProb:'mlMinProb',cMinBtTrades:'minBacktestTrades',cStp:'maxStopPct',cBe:'beTriggerRoePct',cPrtP:'partialTakePct',cPrtR:'partialTriggerRoePct',cMaxO:'maxOpenPositions',cMaxLong:'maxOpenLong',cMaxShort:'maxOpenShort',cBeCd:'beReentryCooldownMin'};
     Object.keys(fmap).forEach(function(id){if(c[fmap[id]]!=null)$id(id).value=c[fmap[id]];});
-    var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.fromLegacy(c):(c.engineControl||{});
+    var ec=window.EncryptosEngineControl?window.EncryptosEngineControl.normalizePaperRisk(window.EncryptosEngineControl.fromLegacy(c)):(c.engineControl||{});
     if(ec&&ec.risk&&ec.mtf){
       $id('cMaxDay').value=ec.risk.maxTradesPerDay || 3;
       $id('cCooldown').value=ec.risk.cooldownMin;
@@ -2077,6 +2079,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       $id('cRiskPct').value=ec.risk.riskPerTradePct;
       $id('cLevMode').value=ec.risk.leverageMode;
       $id('cStopMode').value=ec.risk.stopMode;
+      $id('cStp').value=ec.risk.maxStopPct;
+      $id('cLev').value=ec.risk.maxLeverage;
       $id('cStopFixed').value=ec.risk.fixedStopPct;
       $id('cStopAtr').value=ec.risk.atrStopMult;
       $id('cTravelMode').value=ec.mtf.travelMode;
@@ -2100,7 +2104,9 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     $id('cMinCorridor').value=c.minCorridorRR||1.25;
     $id('cBeAtr').value=c.beAtrMult||0.95;
     $id('cMaxHold').value=c.maxHoldHours||72;
-    $id('cRiskBudget').value=c.riskBudgetRoePct||11;
+    $id('cRiskBudget').value=ec?.worker?.riskBudgetRoePct??c.riskBudgetRoePct??11;
+    $id('cRiskBudget').disabled=$id('cLevMode').value!=='ADAPTIVE';
+    $id('cLevMode').onchange=function(){ $id('cRiskBudget').disabled=this.value!=='ADAPTIVE'; };
     $id('cCapitalUsd').value=c.capitalUsd||1000;
     $id('cEnableReversals').checked=c.enableReversals!==false;
     $id('cUseLiquidity').checked=c.useLiquidityFilter!==false;
@@ -2280,7 +2286,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         rawControl.worker.enableMl=$id('cEnableMl').checked;
         rawControl.worker.onlyBinanceAlpha=$id('cOnlyAlpha').checked;
         rawControl.worker.autoTightenVacuum=$id('cAutoTighten').checked;
-        var unified=window.EncryptosEngineControl.normalize(rawControl);
+        var unified=window.EncryptosEngineControl.normalizePaperRisk(rawControl);
         nextCfg.engineControl=unified;
         Object.assign(nextCfg,window.EncryptosEngineControl.toLegacy(unified));
       }
@@ -2442,6 +2448,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var lev=Number(snapshot.maxLeverage)||0,risk=Number(snapshot.riskPerTradePct)||0;
     var stop=String(snapshot.stopMode||'--'),tf=String(snapshot.entryTf||'--').toUpperCase(),side=String(snapshot.sideMode||'--');
     return 'Lev '+lev+'x · risco '+risk+'% · stop '+stop+' · TF '+tf+' · '+side+
+      (snapshot.maxStopPct==null?'':' · teto stop '+snapshot.maxStopPct+'% · '+snapshot.leverageMode+' · risco ROE '+snapshot.riskBudgetRoePct+'%')+
       (snapshot.maxTradesPerDay==null?'':' · '+(snapshot.maxTradesPerDay || '∞')+'/dia · '+(snapshot.maxOpenPositions || '∞')+' simultâneas · espera '+snapshot.cooldownMin+' min')+
       (snapshot.beReentryCooldownMin==null?'':' · 0x0 '+snapshot.beReentryCooldownMin+' min');
   }
@@ -2495,7 +2502,17 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(key==='telegramCloud'||key==='paperBot'){
       var expected=window.EncryptosEngineControl.toLegacy(window.EncryptosEngineControl.fromLegacy(S.cfg));
       var fields=['maxTradesPerDay','maxOpenPositions','maxOpenLong','maxOpenShort','cooldownMin'];
-      if(key==='telegramCloud')fields.push('beReentryCooldownMin');
+      if(key==='telegramCloud'){
+        fields.push('beReentryCooldownMin');
+        var policy=window.EncryptosEngineControl.normalizePaperRisk(window.EncryptosEngineControl.fromLegacy(S.cfg));
+        var expectedRisk={paperRiskPolicy:'STRUCTURAL_FIRST_V1',stopMode:'STRUCTURAL',maxStopPct:policy.risk.maxStopPct,
+          maxLeverage:policy.risk.maxLeverage,leverageMode:policy.risk.leverageMode,
+          riskBudgetRoePct:policy.worker.riskBudgetRoePct,riskPerTradePct:policy.risk.riskPerTradePct};
+        if(Object.keys(expectedRisk).some(function(field){return ack.configSnapshot?.[field]!==expectedRisk[field];})){
+          setConfigSyncCard(key,'RISCO A CONFIRMAR','Aguardando recibo do motor com teto estrutural e alavancagem efetivos.','warn');
+          return;
+        }
+      }
       if(fields.some(function(field){return ack.configSnapshot?.[field]!==expected[field];})){
         setConfigSyncCard(key,'LIMITES NÃO CONFIRMADOS','Recibo incompleto ou diferente do Desk. '+configSnapshotLabel(ack.configSnapshot),'warn');
         return;

@@ -292,7 +292,8 @@ test('Telegram worker consumes Desk risk, strategy and macro-to-entry timeframe 
   assert.equal(merged.leverage, 8);
   assert.equal(merged.adaptiveLeverageEnabled, false);
   assert.equal(merged.riskPerTradePct, 0.75);
-  assert.equal(merged.stopMode, 'ATR');
+  assert.equal(merged.stopMode, 'STRUCTURAL');
+  assert.equal(merged.maxStopPct, 3.2);
   assert.equal(merged.stopAtrMult, 1.8);
   assert.equal(merged.sideMode, 'LONG_ONLY');
   assert.equal(merged.engineTf, '5m');
@@ -511,4 +512,14 @@ test('Paper Radar restores canonical positions and reconciles a close after a br
   await bot.restoreCanonicalPositions();
   assert.equal(bot.getState().equity, 1012.5, 'restart reconciliation must not realize the same close twice');
   assert.equal(bot.getState().journal.filter(row => row.id === snapshot.id).length, 1);
+});
+
+test('Paper operational risk clamps structural stop and leverage while retaining the selected ROE budget',()=>{
+ const config=mergeRuntimeConfig({paused:false,adaptiveLeverageEnabled:true,stopMode:'ATR',maxStopPct:5,leverage:45,riskBudgetRoePct:11});
+ assert.equal(config.stopMode,'STRUCTURAL');
+ assert.equal(config.maxStopPct,3.5);
+ assert.equal(config.leverage,25);
+ assert.equal(config.adaptiveLeverageEnabled,true);
+ assert.equal(config.riskBudgetRoePct,11);
+ assert.equal(config.engineControl.risk.maxStopPct,3.5);
 });

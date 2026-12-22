@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.20';
+const VERSION = '5.6.21';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -350,7 +350,7 @@ function mergeRuntimeConfig(cloudCfg) {
   const sharedSource = cloudCfg && cloudCfg.engineControl
     ? cloudCfg
     : Object.assign({}, ENV_DEFAULTS, cloudCfg || {});
-  const sharedControl = EngineControlConfig.fromLegacy(sharedSource);
+  const sharedControl = EngineControlConfig.normalizePaperRisk(EngineControlConfig.fromLegacy(sharedSource));
   Object.assign(m, EngineControlConfig.toLegacy(sharedControl));
   m.engineControl = sharedControl;
   m.allowUnlimitedPaperEntries = sharedControl.risk?.allowUnlimitedPaperEntries === true;
@@ -477,6 +477,9 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
         onlyBinanceAlpha: effective.onlyBinanceAlpha === true
       }
     : {
+        paperRiskPolicy:'STRUCTURAL_FIRST_V1',
+        maxStopPct:Math.min(3.5,Number(effective.maxStopPct??risk.maxStopPct)),
+        riskBudgetRoePct:Number(effective.riskBudgetRoePct??control.worker.riskBudgetRoePct),
         leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
         maxLeverage: Number(risk.maxLeverage || risk.leverage || 0),
         riskPerTradePct: Number(risk.riskPerTradePct || 0),
