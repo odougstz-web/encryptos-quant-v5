@@ -70,3 +70,10 @@ coverage is separate from live observations, and zero/neutral are not missing.
 Stale and future observations do not describe a current reversal. No score,
 RSI veto, shortlist promotion, side authorization or position opening is added.
 The same projection records diagnostics at the original Paper decision time.
+
+## Collector-to-Desk IPC (5.6.31)
+The live archive keeps a bounded private IPC ring (64 snapshots / 120 seconds).
+A Paper decision may only read observations from its captured source batch or
+earlier; the Desk separately reads the latest fresh context at publication.
+This prevents a fast collector overwriting the snapshot a slower decision is
+auditing. No new market data source or entry authority is involved.

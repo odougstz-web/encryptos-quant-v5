@@ -138,9 +138,49 @@ function createTimelineNativeArchive({fbRequest,secret,now=Date.now,writeContext
   }
   return {offer,health,idle:async()=>{while(busy)await new Promise(r=>setTimeout(r,5));}};
 }
-function writeLocalContext(file,obj){
+// Local IPC producer writes immutable recent observations as well as the latest
+// snapshot. This prevents a faster collector from overwriting the exact context
+// of the panel batch that the slower worker is evaluating.
+const IPC_TTL=120000,IPC_LIMIT=64;
+function validContext(data,asOf,now){
+  return Number.isSafeInteger(asOf)&&Number.isSafeInteger(now)&&
+    data?.schema==='encryptos.timeline.live.context.v1'&&data.source==='NATIVE_PANEL_OBSERVATIONS'&&
+    Number.isSafeInteger(data.sourceBatchMs)&&Number.isSafeInteger(data.observedAt)&&
+    data.sourceBatchMs<=asOf&&data.sourceBatchMs<=data.observedAt&&data.observedAt<=now&&
+    now-data.sourceBatchMs<=IPC_TTL&&data.symbols&&typeof data.symbols==='object';
+}
+function atomicContext(file,obj){
   const tmp=file+'.'+process.pid+'.tmp';
   try{fs.writeFileSync(tmp,JSON.stringify(obj),{mode:0o600});fs.renameSync(tmp,file);}
   finally{try{fs.unlinkSync(tmp);}catch(_){}}
 }
-module.exports={createTimelineNativeArchive,buildBatch,compareFrame,keyFrom,seal,unseal,writeLocalContext,FRAMES,FIELDS};
+function writeLocalContext(file,obj){
+  if(!validContext(obj,obj?.sourceBatchMs,obj?.observedAt))return;
+  const dir=file+'.history';
+  fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  atomicContext(dir+'/'+obj.sourceBatchMs+'.json',obj);
+  atomicContext(file,obj);
+  const names=fs.readdirSync(dir).filter(n=>/^\d+\.json$/.test(n)).sort((a,b)=>parseInt(b)-parseInt(a));
+  for(const [i,name] of names.entries()){
+    if(i<IPC_LIMIT&&Number.parseInt(name)>=obj.sourceBatchMs-IPC_TTL)continue;
+    try{fs.unlinkSync(dir+'/'+name);}catch(_){}
+  }
+}
+function readLocalContext(file,asOf,now=Date.now()){
+  if(!Number.isSafeInteger(asOf)||!Number.isSafeInteger(now))return {context:null,status:'INVALID_SCOPE'};
+  const read=p=>{try{return JSON.parse(fs.readFileSync(p,'utf8'));}catch{return null;}};
+  const latest=read(file);
+  // The latest observation is sufficient only when it is in the requested
+  // source window. A prior matching record must not be replaced by future data.
+  if(validContext(latest,asOf,now))return {context:latest,status:'OBSERVED'};
+  const dir=file+'.history';let names=[];
+  try{names=fs.readdirSync(dir).filter(n=>/^\d+\.json$/.test(n)&&Number.parseInt(n)<=asOf&&now-Number.parseInt(n)<=IPC_TTL)
+    .sort((a,b)=>parseInt(b)-parseInt(a)).slice(0,IPC_LIMIT);}catch(_){}
+  for(const name of names){
+    const value=read(dir+'/'+name);if(validContext(value,asOf,now)&&value.sourceBatchMs===Number.parseInt(name))
+      return {context:value,status:'OBSERVED'};
+  }
+  return {context:null,status:!latest?'NO_LOCAL_SNAPSHOT':latest.sourceBatchMs>asOf?'AFTER_SOURCE_BATCH':
+    now-latest.sourceBatchMs>IPC_TTL?'STALE':'INVALID_CONTEXT'};
+}
+module.exports={createTimelineNativeArchive,buildBatch,compareFrame,keyFrom,seal,unseal,writeLocalContext,readLocalContext,FRAMES,FIELDS};

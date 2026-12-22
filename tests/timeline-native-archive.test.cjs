@@ -66,3 +66,31 @@ test('offline as-of reader excludes later samples and cross-slot replacements',a
  const report=readArchive(d,keyFrom(secret),{symbol:'SKYAIUSDT',asOf:S+100});
  a.equal(report.frames['1m'].length,1);a.equal(report.frames['1m'][0].fields.ema_trend,-2);
 });
+test('local IPC retains matching as-of observations instead of discarding faster collector updates',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {writeLocalContext,readLocalContext}=require('../cloud-worker/timeline-native-archive');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'timeline-ipc-test-')),file=path.join(dir,'context.json');
+ const context=t=>({schema:'encryptos.timeline.live.context.v1',source:'NATIVE_PANEL_OBSERVATIONS',sourceBatchMs:t,observedAt:t+5,symbols:{SKYAIUSDT:{}}});
+ try{
+  writeLocalContext(file,context(S));writeLocalContext(file,context(S+2000));writeLocalContext(file,context(S+4000));
+  const prior=readLocalContext(file,S+2000,S+5000);a.equal(prior.status,'OBSERVED');a.equal(prior.context.sourceBatchMs,S+2000);
+  const desk=readLocalContext(file,S+5000,S+5000);a.equal(desk.context.sourceBatchMs,S+4000);
+  a.equal(readLocalContext(file,S-1,S+5000).status,'AFTER_SOURCE_BATCH');
+  a.equal(readLocalContext(file,S+5000,S+125000).status,'STALE');
+  a.equal(readLocalContext(file,S+4000,S+4001).context.sourceBatchMs,S+2000);
+  a.equal(fs.statSync(file).mode&0o777,0o600);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('local IPC buffer bounded, future or invalid context never becomes latest desk observation',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {writeLocalContext,readLocalContext}=require('../cloud-worker/timeline-native-archive');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'timeline-ipc-test-')),file=path.join(dir,'context.json');
+ const context=t=>({schema:'encryptos.timeline.live.context.v1',source:'NATIVE_PANEL_OBSERVATIONS',sourceBatchMs:t,observedAt:t,symbols:{XUSDT:{}}});
+ try{
+  for(let i=0;i<100;i++)writeLocalContext(file,context(S+i*1000));
+  a.equal(fs.readdirSync(file+'.history').length,64);
+  a.equal(readLocalContext(file,S+98000,S+100000).context.sourceBatchMs,S+98000);
+  fs.writeFileSync(file,'{');a.equal(readLocalContext(file,S+100000,S+100000).context.sourceBatchMs,S+99000);
+  writeLocalContext(file,context(S+250000));a.equal(fs.readdirSync(file+'.history').length,1);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
