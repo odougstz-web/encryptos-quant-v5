@@ -30,6 +30,7 @@ const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js')
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
 const VERSION = '5.6.42';
+const {inspectEntryTrap}=require('./paper-entry-trap');
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
@@ -38,7 +39,7 @@ const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
 const {readStructuralExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
-const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext,confirmHardStop5m}=require('./paper-reentry-watch.js');
+const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
@@ -1981,9 +1982,7 @@ function readBeWatch(record,symbol){
   const now=Date.now();
   const live=paperUsdmStream?.window(symbol,'1m',82,now);
   const tape=live?.length?live:paperUsdmStream?.closedWindow(symbol,'1m',82,now);
-  const observation=inspectWatch(record?.watch,symbol,tape,now);
-  return observation?.kind==='HARD_STOP'&&observation.status==='READY'
-    ? confirmHardStop5m(observation,symbol,paperUsdmStream?.closedWindow(symbol,'5m',3,now),now) : observation;
+  return inspectWatch(record?.watch,symbol,tape,now);
 }
 
 async function readOriginalPaperInputs(sym,tf,{stream,readFallback,loadMacro,now=Date.now}){
@@ -4684,6 +4683,11 @@ async function runCloudAlertCycle() {
       if (sig.side !== 'LONG' || d?.version !== 'paper-v14-intrabar-1' || !legacyPanelBySymbol.has(sym))
         return {ok:false,reason:'LONG_SEM_AUTORIDADE_SUPER_PANEL_V14'};
       const receipt=audit.legacyReceipt;
+      const entryQuote=paperUsdmStream?.window(sym,sig.tf,1,now)?.at(-1);
+      if(entryQuote){
+        const trap=inspectEntryTrap({symbol:sym,now,price:entryQuote.close,stream:paperUsdmStream});
+        if(trap.defer)return {ok:false,reason:trap.reason};
+      }
       if(receipt?.microRecovery){
         const live=paperUsdmStream?.window(sym,'1m',1,now)?.at(-1);
         if(!live||live.marketSource!=='BINANCE_USDM'||live.marketSymbol!==sym||live.marketTf!=='1m'||live.marketTransport!=='BINANCE_USDM_PUBLIC_WS'||now-live.marketObservedAtMs>14000||live.marketObservedAtMs>now||live.marketOpenTimeMs!==Math.floor(now/60000)*60000||live.low<=receipt.microRecovery.defendedLow)return {ok:false,reason:'retomada_micro_sem_cotacao_fresca'};
@@ -5029,7 +5033,7 @@ async function runCloudAlertCycle() {
     paperReentryWatch: Object.fromEntries(activeReentrySymbols(tgState.secondChanceBySym,Date.now())
       .slice(0,64).flatMap(sym=>{const obs=readBeWatch(tgState.secondChanceBySym[sym],sym);return obs?[[sym,obs]]:[];})),
     paperAlphaRegistry:describeAlphaRegistry(ALPHA_REGISTRY,Date.now()),
-    paperEntryTimingPolicy:{mode:'DOWNSIDE_ARM_RECLAIM_AND_HARD_STOP_5M_STRUCTURE',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:3.5,existingSurfUnchanged:true},
+    paperEntryTimingPolicy:{mode:'STRUCTURAL_TRAP_ONLY_WITH_ORIGINAL_TIMING',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:3.5,existingSurfUnchanged:true},
     timelineEntryPolicy:{mode:'OPTIONAL_ARMING_RECHECK',scope:'PAPER_E1_E3',source:'NATIVE_1M_EMA_AND_USDM_CLOSED',rankingUnchanged:true},
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
