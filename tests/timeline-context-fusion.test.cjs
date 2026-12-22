@@ -36,3 +36,10 @@ test('neutral and zero are observations, not missing values; no RSI filter or LS
  a.equal(r.frames['1m'].liveEma,'NEUTRAL');a.equal(r.frames['1m'].oiTrend,'FLAT');a.equal(r.frames['1m'].activity,'FLAT');
  a.equal(r.phase,'MONITORING');a.equal(r.veto,undefined);
 });
+test('open timeline covers canonical open or closing positions outside original Top5 without expanding candidate list',()=>{
+ const {projectTimelineOpen}=require('../cloud-worker/timeline-context-fusion');
+ const p={x:{symbol:'AUSDT',status:'OPEN'},y:{symbol:'BUSDT',status:'CLOSING'},z:{symbol:'CUSDT',status:'CLOSED'},d:{symbol:'AUSDT',status:'OPEN'}};
+ const x=projectTimelineOpen(p,{AUSDT:{__timelineContext:snap({'1m':frame()})}},{context:()=>null},T);
+ a.deepEqual(x.map(v=>v.symbol),['AUSDT','BUSDT']);
+ a.equal(x[0].frames['1m'].rangeLevel,0);a.equal(x[1].phase,'UNAVAILABLE');
+});

@@ -44,11 +44,12 @@
     }
     return ids;
   }
-  function model(book, details, now = Date.now(), paperMarks = []) {
+  function model(book, details, now = Date.now(), paperMarks = [], timelineContexts = []) {
     const age = now - Number(details?.updatedAt);
     const state = age >= 0 && age <= 120000 ? details : null;
     const records = collection(state?.open);
     const marks=collection(paperMarks);
+    const timelines=new Map(collection(timelineContexts).filter(t=>t.mode==='CONTEXT_ONLY'&&finite(t.asOf)>0&&now-t.asOf>=0&&now-t.asOf<=120000).map(t=>[t.symbol,t]));
     const keyOf = p => [p.source, p.symbol, p.side, p.entry].join('|');
     const all = collection(book?.open).map(p => {
       const cloud = p.source === 'PAPER_CLOUD';
@@ -88,7 +89,7 @@
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, rollingSurf, stageNow, macro, netProtection, surfTarget, surfBelow, forceSample, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -99,6 +100,41 @@
         tf: openTf(r.tf || r.profileTimeframe), roe: finite(r.roePct), mfe: finite(r.mfePct ?? r.maxWavePct), stage: null }))
       .sort((a,b) => timestamp(b) - timestamp(a));
     return { cloud: book ? all.filter(p => p.cloud) : null, local: book ? all.filter(p => !p.cloud) : null, closed: state ? closed : null };
+  }
+  const timelineFrames=['1m','5m','15m','30m','1h','4h','1D','1W'];
+  const emaLabel={POSITIVE:'Verde',NEGATIVE:'Vermelho',NEUTRAL:'Neutro'};
+  const dirLabel={UP:'↑',DOWN:'↓',FLAT:'='};
+  const phaseLabel={REVERSAL_CONTEXT_UP:'Virada de alta observada',REVERSAL_CONTEXT_DOWN:'Virada de baixa observada',EMA_TRANSITION_ONLY:'Mudança de EMA observada',MONITORING:'Monitorando 1m',UNAVAILABLE:'1m sem leitura recente'};
+  function timelineView(context,now){
+    if(!context)return null;
+    const at=finite(context.observedAt);
+    const live=at!==null&&now-at>=0&&now-at<=120000;
+    return {phase:live?(phaseLabel[context.phase]||'Monitorando'):'Sem observação recente',
+      observedAt:live?at:null, frames:timelineFrames.map(tf=>{
+        const f=context.frames?.[tf]||{};
+        const observed=live&&f.liveStatus==='OBSERVED';
+        const range=finite(f.rangeLevel);
+        const a=finite(f.rangeTransition?.from),b=finite(f.rangeTransition?.to);
+        const hist=finite(f.historicalSamples);
+        return {tf, observed, ema:observed&&Object.hasOwn(emaLabel,f.liveEma)?f.liveEma:null,
+          transition:observed&&Object.hasOwn(emaLabel,f.emaTransition?.from)&&Object.hasOwn(emaLabel,f.emaTransition?.to)?[f.emaTransition.from,f.emaTransition.to]:null,
+          range:observed&&range!==null&&range>=0&&range<=5?range:null,
+          rangeChange:observed&&a!==null&&b!==null&&a>=0&&a<=5&&b>=0&&b<=5?[a,b]:null,
+          oi:observed?dirLabel[f.oiTrend]||'—':'—',oiChange:observed?dirLabel[f.oiChange]||'—':'—',
+          lsr:observed?dirLabel[f.lsrTrend]||'—':'—',btc:observed?dirLabel[f.relativeBtc]||'—':'—',
+          activity:observed?dirLabel[f.activity]||'—':'—',
+          historical:hist!==null&&hist>0?Math.min(600,Math.floor(hist)):null};
+      })};
+  }
+  function timelineHtml(row,expanded){
+    if(row.closed)return '';
+    const t=row.timeline;
+    if(!t)return '<section class="dp-timeline"><div class="dp-tl-head"><strong>Timeline · eAssets</strong><span>Contexto aguardando dados</span></div></section>';
+    const time=t.observedAt?new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(t.observedAt)+' BRT':'sem leitura recente';
+    const tiles=t.frames.map(f=>'<div class="dp-tl-tile" data-ema="'+esc(f.ema||'UNKNOWN')+'"><b>'+esc(f.tf)+'</b><span>'+esc(emaLabel[f.ema]||'—')+'</span><small>'+esc(f.rangeChange?'R'+f.rangeChange[0]+'→R'+f.rangeChange[1]:f.range!==null?'R'+f.range:'R—')+'</small></div>').join('');
+    const key='timeline|'+row.id;
+    const facts=t.frames.map(f=>'<div class="dp-tl-fact"><strong>'+esc(f.tf)+'</strong><span>'+esc(f.transition?emaLabel[f.transition[0]]+' → '+emaLabel[f.transition[1]]:f.observed?'Sem virada registrada':'Sem leitura ao vivo')+'</span><span>'+esc('OI '+f.oi+' · Δ OI '+f.oiChange+' · LSR '+f.lsr)+'</span><span>'+esc('EXP BTC '+f.btc+' · Atividade '+f.activity)+'</span><small>'+esc(f.historical===null?'Histórico não importado':'Histórico '+f.historical+'/600')+'</small></div>').join('');
+    return '<section class="dp-timeline"><div class="dp-tl-head"><strong>Timeline · eAssets</strong><span>'+esc(time)+'</span></div><p class="dp-tl-phase">'+esc(t.phase)+' · contexto, não sinal</p><div class="dp-tl-grid">'+tiles+'</div><details data-position-key="'+esc(key)+'" class="dp-tl-detail"'+(expanded.has(key)?' open':'')+'><summary>Ver fluxo e histórico por TF</summary><div class="dp-tl-facts">'+facts+'</div></details></section>';
   }
   function timestamp(row) {
     const ts = Number(row.closedAt ?? row.closedSec);
@@ -140,7 +176,7 @@
       '><summary class="dp-button">🔬 Análise</summary><div class="dp-analysis-body">' + details + '</div></details>' +
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
         '<button class="dp-button dp-close" type="button" data-dp-close="' + esc(row.symbol) + '">× Fechar</button>' : '') +
-      '</div>' + surfInfo + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + (live ? '<div class="dp-live-line" data-live-position="'+esc(row.id)+'"><span data-live-state>Conectando preço ao vivo…</span><span data-live-price></span><strong class="dp-roe" data-live-roe></strong></div>' : '') + progress + '</article>';
+      '</div>' + surfInfo + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + (live ? '<div class="dp-live-line" data-live-position="'+esc(row.id)+'"><span data-live-state>Conectando preço ao vivo…</span><span data-live-price></span><strong class="dp-roe" data-live-roe></strong></div>' : '') + progress + timelineHtml(row,expanded) + '</article>';
   }
   const api = { groupEvents, openIds, model, rowHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;
