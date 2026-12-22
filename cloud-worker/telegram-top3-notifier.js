@@ -28,7 +28,8 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.18';
+const VERSION = '5.6.19';
+const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -1866,7 +1867,8 @@ function recordSignalCandidate(tgState, event) {
     reason:event.reason||null,changed:decision?.changed||[],
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
-    ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null
+    ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
+    ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
   };
   diag.recent.unshift(sample);
   if (diag.recent.length > 300) diag.recent.length = 300;
@@ -2106,7 +2108,8 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   try{
     const result=await evaluateOriginal({candidate:extras.legacyPanelRow,sym,tf,rows:paper.rows,
       source:paper.audit.source,failure:paperKlineCoverage(paper.rows,sym,tf,Date.now()),nativeInputs:coinObj.__paperInputs,
-      c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
+      c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,
+      fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
     if(reentry&&result.radarEntry)result.radarEntry.beReentryWatch=reentry;
     return {...result,paperKlineAudit:paper.audit,beReentryWatch:reentry};
   }catch(err){
@@ -4482,6 +4485,7 @@ async function runCloudAlertCycle() {
   stateDirty = (await processManualCommandIfAny(cfg, stdCoins, tgState)) || stateDirty;
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
+  if(recordFastQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
 
   const canonicalEquity = Number(canonicalPaperState?.account?.equityUsd);
   // The legacy local-state mirror was removed. Sizing now uses only canonical
