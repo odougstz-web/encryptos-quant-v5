@@ -29,7 +29,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.40';
+const VERSION = '5.6.41';
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
@@ -2006,9 +2006,12 @@ function samePaperMacroCandle(tf,a,b){
 }
 function readWarmPaperContext(sym,tf,limit,paperEntry=null,options,stream=paperUsdmStream,read=fetchKlinesResilient,now=Date.now){
   const rows=stream?.window(sym,tf,limit,now())||[];
-  // Needs the same full depth and a fresh native quote; do not invent higher
-  // timeframe history or silently convert a shorter series into full context.
-  return rows.length===limit ? Promise.resolve(rows) : read(sym,tf,limit,paperEntry,options);
+  // The full native window is preferred. For a running PAPER stream, use
+  // only the actual contiguous same-contract rows (even if less than the
+  // requested depth); never wait on a different exchange/spot fallback.
+  if(rows.length===limit)return Promise.resolve(rows);
+  if(stream&&options?.exactStreamOnly)return Promise.resolve(rows.length?rows:(stream.closedWindow(sym,tf,limit,now())||[]));
+  return read(sym,tf,limit,paperEntry,options);
 }
 function createPaperMacroLoader(read=readWarmPaperContext,now=Date.now){
   const pending=new Map();
@@ -2018,12 +2021,12 @@ function createPaperMacroLoader(read=readWarmPaperContext,now=Date.now){
     const active=pending.get(key);
     if(active){btcShared++;return active;}
     btcLookups++;
-    const job=Promise.resolve().then(()=>read('BTCUSDT',tf,240,null,{sameCandleCache:true}))
+    const job=Promise.resolve().then(()=>read('BTCUSDT',tf,240,null,{sameCandleCache:true,exactStreamOnly:true}))
       .finally(()=>pending.delete(key));
     pending.set(key,job);return job;
   }
   return {
-    load:(sym,tf)=>Promise.all([read(sym,'1h',96),read(sym,'4h',72),readBtc(tf)]),
+    load:(sym,tf)=>Promise.all([read(sym,'1h',96,null,{exactStreamOnly:true}),read(sym,'4h',72,null,{exactStreamOnly:true}),readBtc(tf)]),
     status:()=>({btcLookups,btcShared})
   };
 }
@@ -5163,7 +5166,9 @@ async function main() {
       warmTfs:['1m','5m','15m','1h','4h','1d'],
       read:path=>fbReq(path,'GET'),
       write:(path,changes)=>fbReq(path,'PATCH',changes,true,ACK_ONLY),
-      backupRead:(symbol,tf)=>Promise.all(['a','b'].map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET'))),
+      backupRead:async(symbol,tf)=>(await Promise.allSettled((tf==='1m'?['a']:['a','b']).map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET')))).filter(r=>r.status==='fulfilled').map(r=>r.value),
+      backupFrames:['1m','15m','1h','4h','1d'],
+      archiveFetch:require('./paper-usdm-public-archive').createPublicArchiveReader(),
       historyFetch:(symbol,interval,endTime,limit)=>{
         const url=new URL('https://fapi.binance.com/fapi/v1/klines');
         url.search=new URLSearchParams({symbol,interval,endTime,limit}).toString();
