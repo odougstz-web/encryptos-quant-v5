@@ -4,7 +4,7 @@ const {validateLegacyPaper}=require('./paper-legacy-live.js');
 const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
 const {checkFastLtb,laterQuarter}=require('./paper-fast-ltb');
 const {checkTimelineIgnition}=require('./paper-timeline-ignition');
-const {structuralRisk}=require('./paper-structural-risk');
+const {structuralRisk,observeWideStop}=require('./paper-structural-risk');
 const PaperExecution=require('../js/strategy/paper-execution.js');
 const PERIOD={'1m':60000,'5m':300000,'15m':900000};
 const SOURCES=new Set(['DIRECT_USD_M_WEBSOCKET','DIRECT_USD_M','RECOVERED_USD_M_CLOSED_WINDOW']);
@@ -135,7 +135,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     defended:wave.frames[wave.tf]?.support?.value??null,
     deltaUnits:available?pools.latest?.deltaUnits??null:null,
     visited:available&&pools.latest?pools.recent.length:null};
-  const structureAudit={contextV1,paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
+  const structureAudit={contextV1,wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
     legacyOriginal:result,entryDecision,...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';

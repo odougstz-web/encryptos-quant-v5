@@ -29,7 +29,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.39';
+const VERSION = '5.6.40';
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
@@ -1819,6 +1819,7 @@ function recordSignalCandidate(tgState, event) {
   }, event, { strategyKey });
   const decision=event.structureAudit?.entryDecision;
   sample.entryJournal={
+    contextV1:event.structureAudit?.contextV1??null,wideStopShadow:event.structureAudit?.wideStopShadow??null,
     selected:true,triggered:decision?.triggered??null,
     stage:event.stage || (event.verdict==='SKIPPED'?'SKIPPED':event.verdict),
     reason:event.reason||null,changed:decision?.changed||[],
