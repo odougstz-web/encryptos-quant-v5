@@ -76,6 +76,25 @@ test('a selected arming candidate can open via E3, still subject to original pow
  assert.equal(validateLegacyPaper({...legacyReceipt,fastLtb:{...legacyReceipt.fastLtb,ceiling:1}},params).ok,false);
  assert.equal((await evaluateOriginal({...args,fastStream:stream,candidate:{...candidate,oiEff:0}})).signal,null);
  assert.equal((await evaluateOriginal({...args,fastStream:stream,cooldown:{allowed:false,reason:'cooldown'}})).veto,'cooldown');
+ // Same real price fixture, with the original route already qualified.
+ // Simulate a fresh tick near the 45s fast expiry and the canonical ledger
+ // committing just after it: a regular legacy receipt remains valid.
+ const lateAt=cross+40000;
+ const armed={...args,candidate:{...candidate,bucketState:'TRIGGERED'},
+   rows:[...bars.slice(0,-1),{...bars.at(-1),marketObservedAtMs:lateAt-100}],
+   nativeInputs:{asOfMs:lateAt-500},clock:()=>lateAt};
+ const original=await evaluateOriginal(armed);
+ const coincident=await evaluateOriginal({...armed,fastStream:stream});
+ assert.ok(original.signal,original.veto);assert.ok(coincident.signal,coincident.veto);
+ const audit=coincident.radarEntry.structureAudit;
+ assert.equal(audit.entryDecision.reason,'LEGADO_V14_ORIGINAL');
+ assert.equal(audit.fastLtb,undefined);
+ assert.equal(audit.fastLtbCheck.originalAlreadyQualified,true);
+ assert.equal(audit.fastLtbCheck.evidence.crossMs,cross);
+ assert.equal(audit.legacyReceipt.fastLtb,undefined);
+ assert.equal(validateLegacyPaper(audit.legacyReceipt,{...params,entry:coincident.signal.entry,stop:coincident.signal.stop,nowMs:cross+46000}).ok,true);
+ assert.equal(coincident.signal.entry,original.signal.entry);
+ assert.equal(coincident.signal.stop,original.signal.stop);
 });
 
 test('the first minute of a new 5m candle accepts normal final-candle publication latency, never future bars',()=>{
