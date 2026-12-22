@@ -79,7 +79,7 @@ test('worker only hands the original Paper LONG route to execution',()=>{
  const src=fs.readFileSync(require.resolve('../cloud-worker/telegram-top3-notifier.js'),'utf8');
  const live=src.slice(src.indexOf('async function runCloudAlertCycle'),src.indexOf('async function main'));
  assert.match(live,/selectOriginalPaperOpportunities\(paperRows, stdCoins, cfg, tgState.watching\)/);
- assert.match(live,/await auditOriginalPaperCandidate\(/);
+ assert.match(live,/const audit = auditOriginalPaperCandidate\(/);
  assert.match(live,/sig.side !== 'LONG'/);
  assert.match(live,/validateLegacyPaper\(/);
  assert.match(live,/maxConsecutiveLosses: 0/);
