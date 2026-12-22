@@ -29,7 +29,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.38';
+const VERSION = '5.6.39';
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
@@ -814,102 +814,28 @@ function unpackStandardizedCoins(stdLatest) {
   const out = {};
   if (!stdLatest || typeof stdLatest !== 'object') return out;
   const direct = stdLatest.coins || stdLatest.data || {};
-
-  const mat = stdLatest.matrix;
-  if (mat && Array.isArray(mat.cols) && mat.rows && typeof mat.rows === 'object') {
-    const idx = {};
-    mat.cols.forEach((c, i) => { idx[c] = i; });
-    const g = (arr, k, fb = 0) => {
-      const p = idx[k];
-      if (p === undefined || p >= arr.length) return fb;
-      const n = Number(arr[p]);
-      return Number.isFinite(n) ? n : fb;
-    };
-    const gv = (arr, matrixKey, directCoin, directKey, fb = 0) => {
-      if (idx[matrixKey] !== undefined) return g(arr, matrixKey, fb);
-      const raw = directCoin && directCoin[directKey];
-      if (raw === null || raw === undefined || raw === '') return fb;
-      const value = Number(raw);
-      return Number.isFinite(value) ? value : fb;
-    };
-    let rank = 0;
-    for (const [rawSym, arr] of Object.entries(mat.rows)) {
-      if (!Array.isArray(arr) || !arr.length) continue;
-      const sym = String(rawSym).toUpperCase().endsWith('USDT') ? String(rawSym).toUpperCase() : `${String(rawSym).toUpperCase()}USDT`;
-      const p = g(arr, 'p', 0);
-      if (p <= 0) continue;
-      rank++;
-      const directCoin = direct[sym] && typeof direct[sym] === 'object' ? direct[sym] : {};
-      const directHasNullExp =
-        Object.prototype.hasOwnProperty.call(directCoin, 'exp:5m') && directCoin['exp:5m'] == null &&
-        Object.prototype.hasOwnProperty.call(directCoin, 'exp:1m') && directCoin['exp:1m'] == null;
-      const matrixHasSpotExp = idx.e5 !== undefined || idx.e1 !== undefined;
-      out[sym] = Object.assign({}, directCoin, {
-        __entryTrends: readEntryTrends(directCoin, stdLatest.ts),
-        __surfContext:readNativeSurfContext(directCoin,stdLatest.ts),
-        __paperInputs: SharedE123Decision.readPaperInputs(directCoin, stdLatest.ts),
-        __hasNullExp: Boolean(directHasNullExp || !matrixHasSpotExp),
-        price: p,
-        'price:1m': p,
-        'price_change:1D': gv(arr, 'c1d', directCoin, 'price_change:1D', 0),
-        'oi:5m': gv(arr, 'oi5', directCoin, 'oi:5m', 0),
-        'oi_trend:5m': gv(arr, 'oiTr5', directCoin, 'oi_trend:5m', 0),
-        'oi_trend:4h': gv(arr, 'oiTr4h', directCoin, 'oi_trend:4h', 0),
-        'lsr:5m': gv(arr, 'lsr5', directCoin, 'lsr:5m', 1.40),
-        'lsr_trend:5m': gv(arr, 'lsrTr5', directCoin, 'lsr_trend:5m', 0),
-        'lsr_trend:4h': gv(arr, 'lsrTr4h', directCoin, 'lsr_trend:4h', 0),
-        'trades_second:1m': gv(arr, 'tps1', directCoin, 'trades_second:1m', 0),
-        'trades_second:5m': gv(arr, 'tps5', directCoin, 'trades_second:5m', 0),
-        'trades_second:30m': gv(arr, 'tps30', directCoin, 'trades_second:30m', 0),
-        'trades_level:1m': gv(arr, 'tl1', directCoin, 'trades_level:1m', 0),
-        'trades_level:5m': gv(arr, 'tl5', directCoin, 'trades_level:5m', 0),
-        'trades_level:15m': gv(arr, 'tl15', directCoin, 'trades_level:15m', 0),
-        'trades_level:1h': gv(arr, 'tl1h', directCoin, 'trades_level:1h', 0),
-        'trades_minute:1m': gv(arr, 'trm1', directCoin, 'trades_minute:1m', 0),
-        'trades_minute:5m': gv(arr, 'trm5', directCoin, 'trades_minute:5m', 0),
-        'trades_minute:30m': gv(arr, 'trm30', directCoin, 'trades_minute:30m', 0),
-        'trades:1D': gv(arr, 'trd1d', directCoin, 'trades:1D', 0),
-        'exp:1m': gv(arr, 'e1', directCoin, 'exp:1m', 0),
-        'exp:5m': gv(arr, 'e5', directCoin, 'exp:5m', 0),
-        'exp:15m': gv(arr, 'e15', directCoin, 'exp:15m', 0),
-        'exp:1h': gv(arr, 'e1h', directCoin, 'exp:1h', 0),
-        'exp:4h': gv(arr, 'e4h', directCoin, 'exp:4h', 0),
-        'exp_btc:1m': gv(arr, 'eb1', directCoin, 'exp_btc:1m', 0),
-        'exp_btc:5m': gv(arr, 'eb5', directCoin, 'exp_btc:5m', 0),
-        'exp_btc:15m': gv(arr, 'eb15', directCoin, 'exp_btc:15m', 0),
-        'exp_btc:1h': gv(arr, 'eb1h', directCoin, 'exp_btc:1h', 0),
-        'exp_btc:4h': gv(arr, 'eb4h', directCoin, 'exp_btc:4h', 0),
-        'rsi:1m': gv(arr, 'rsi1', directCoin, 'rsi:1m', 50),
-        'rsi:5m': gv(arr, 'rsi5', directCoin, 'rsi:5m', 50),
-        'rsi:15m': gv(arr, 'rsi15', directCoin, 'rsi:15m', 50),
-        'range_level:1m': gv(arr, 'rng1', directCoin, 'range_level:1m', 0),
-        'range_level:5m': gv(arr, 'rng5', directCoin, 'range_level:5m', 0),
-        'range_level:15m': gv(arr, 'rng15', directCoin, 'range_level:15m', 0),
-        'range_level:30m': gv(arr, 'rng30', directCoin, 'range_level:30m', 0),
-        'range_level:1h': gv(arr, 'rng1h', directCoin, 'range_level:1h', 0),
-        'range_level:4h': gv(arr, 'rng4h', directCoin, 'range_level:4h', 0),
-        'range_level:1D': gv(arr, 'rng1d', directCoin, 'range_level:1D', 0),
-        __panelRank: rank,
-        __tpsRatio: gv(arr, 'tpsR', directCoin, '__tpsRatio', 1),
-        __stage: g(arr, 'stg', 0),
-        __stageScore: g(arr, 'stgSc', 0)
-      });
-    }
+  const directBySymbol = new Map();
+  for (const [rawSymbol, row] of Object.entries(direct)) {
+    let symbol = String(rawSymbol || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (symbol && !/(USDT|USDC|BUSD|FDUSD)$/.test(symbol)) symbol += 'USDT';
+    if (symbol && row && typeof row === 'object' && !Array.isArray(row)) directBySymbol.set(symbol, row);
   }
 
-  let fbRank = Object.keys(out).length;
-  for (const [rawSym, v] of Object.entries(direct)) {
-    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
-    const sym = String(rawSym).toUpperCase();
-    if (!sym.endsWith('USDT') || out[sym]) continue;
-    const p = numScalar(v['price:1m'] ?? v.price ?? v['price:5m'], 0);
-    if (p <= 0) continue;
-    fbRank++;
-    out[sym] = Object.assign({
-      price: p,
-      __panelRank: fbRank,
-      __hasNullExp: Object.keys(v).length > 5 && v['exp:5m'] == null && v['exp:1m'] == null
-    }, v, { __surfContext:readNativeSurfContext(v,stdLatest.ts), __entryTrends: readEntryTrends(v, stdLatest.ts), __paperInputs: SharedE123Decision.readPaperInputs(v, stdLatest.ts) });
+  // Use the same frozen v1.4 intake as the original Paper funnel. In particular
+  // never replace native rank or precise direct metrics with matrix order/rounding.
+  // The matrix fills missing decision fields and carries accumulated session context.
+  const normalized = legacyV14Runtime.panel.collectUnified500Map(stdLatest);
+  for (const [symbol, coin] of Object.entries(normalized)) {
+    if (!symbol.endsWith('USDT') || numScalar(coin['price:1m'] ?? coin.price, 0) <= 0) continue;
+    const native = directBySymbol.get(symbol) || {};
+    out[symbol] = {
+      ...coin,
+      // Read source-sensitive observations from the native payload, not defaults
+      // synthesized by the legacy matrix mapper.
+      __entryTrends:readEntryTrends(native, stdLatest.ts),
+      __surfContext:readNativeSurfContext(native, stdLatest.ts),
+      __paperInputs:SharedE123Decision.readPaperInputs(native, stdLatest.ts)
+    };
   }
 
   if (CACHED_SANDBOX) {
@@ -4531,8 +4457,7 @@ async function runCloudAlertCycle() {
       onboardMap:Object.fromEntries(ALPHA_REGISTRY.onboardMap)
     }});
     const originalUniverse=Object.fromEntries(Object.entries(stdCoins).filter(([symbol,coin])=>
-      symbol==='BTCUSDT'||paperNativeIntake(coin).allowed).map(([symbol,coin])=>
-        [symbol,coin.__hasNullExp?{...coin,'exp:1m':null,'exp:5m':null}:coin]));
+      symbol==='BTCUSDT'||paperNativeIntake(coin).allowed));
     alphaBySymbol=Object.fromEntries(Object.entries(originalUniverse).filter(([sym])=>sym!=='BTCUSDT').map(([sym,c])=>{
       const a=legacyV14Runtime.panel.classifyBinanceAlphaCoin(sym,Number(c['oi:5m']??c.oi)||0,{},c['exp:5m']==null&&c['exp:1m']==null);
       return [sym,{isAlpha:a.isAlpha,badge:a.badge||null,registrySource:ALPHA_REGISTRY.source,registryUpdatedAt:ALPHA_REGISTRY.registryUpdatedAt??null}];
