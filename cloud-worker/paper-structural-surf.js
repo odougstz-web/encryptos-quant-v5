@@ -1,5 +1,5 @@
 'use strict';
-const FRAME={'1m':60000,'5m':300000,'15m':900000};
+const FRAME={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
 const WS='BINANCE_USDM_PUBLIC_WS', REST='BINANCE_USDM_PUBLIC_REST';
 const AGG_5='BINANCE_USDM_FINAL_1M_AGGREGATE', REC='BINANCE_USDM_RECORDER_WS', AGG_15='BINANCE_USDM_FINAL_5M_AGGREGATE';
 const valid5=new Set([WS,REST,REC,AGG_5]);
@@ -61,12 +61,13 @@ function readSurfStructure(stream,symbol,now){
 }
 function partialsVerified(w,now){
   const a=w?.partials;
-  if(w?.partialStage!==2||w.beLocked!==true||!pos(w.qtyInitial)||!pos(w.qtyOpen)||
-    !pos(w.liq1)||!pos(w.liq2)||w.liq2<=w.liq1||w.stop<w.liq1||
-    !Array.isArray(a)||a.length!==2||a[0]?.type!=='LIQ1'||a[1]?.type!=='LIQ2'||
+  const count=w?.paperStructuralSurfVersion===2?w.partialStage:2;
+  if(![1,2].includes(count)||w?.partialStage!==count||w.beLocked!==true||!pos(w.qtyInitial)||!pos(w.qtyOpen)||
+    !pos(w.liq1)||!pos(w.liq2)||w.liq2<=w.liq1||(w.paperStructuralSurfVersion!==2&&w.stop<w.liq1)||
+    !Array.isArray(a)||a.length!==count||a[0]?.type!=='LIQ1'||(count===2&&a[1]?.type!=='LIQ2')||
     a.some(f=>!pos(f.qty)||!Number.isSafeInteger(f.at)||f.at>now||f.at<(w.openedSec||0)*1000)||
-    a[0].at>a[1].at||Math.abs(a[0].qty+a[1].qty+w.qtyOpen-w.qtyInitial)>Math.max(1e-10,w.qtyInitial*1e-8))return null;
-  return a[1].at;
+    (count===2&&a[0].at>a[1].at)||Math.abs(a.reduce((sum,x)=>sum+x.qty,0)+w.qtyOpen-w.qtyInitial)>Math.max(1e-10,w.qtyInitial*1e-8))return null;
+  return w.paperStructuralSurfVersion===2?a[0].at:a[1].at;
 }
 function observedWall(book,symbol,side,now,pivot,price,ignore=0){
   if(book?.ok!==true||book.symbol!==symbol||!Number.isSafeInteger(book.ts)||now-book.ts<0||now-book.ts>75000||
@@ -126,7 +127,7 @@ function estimateMagnet(book,symbol,price,now,side,pivot=null) {
 // Project the rolling squeeze objective independently from visible asks.
 // Only a previously tracked fresh book wall can start the book-rejection rule.
 // Estimated shorts/peaks and prices that merely cross a level are not fills.
-function advanceLiquiditySurf(w,rows,book,live,now){
+function advanceLiquiditySurf(w,rows,book,live,now,macro=null){
   const fillAt=partialsVerified(w,now);
   const price=live?.close, observedAt=live?.marketObservedAtMs;
   if(!fillAt||!pos(price)||!Number.isSafeInteger(observedAt)||observedAt>now||now-observedAt>14000)return null;
@@ -155,10 +156,48 @@ function advanceLiquiditySurf(w,rows,book,live,now){
     const peak=peaks.sort((a,b)=>a.high-b.high)[0];
     if(peak)target={price:peak.high,source:'TOPO_15M_ESTIMADO',seenAt:peak.marketCloseTimeMs+1};
   }
+  if(w.paperStructuralSurfVersion===2 && !poolTarget && !bookTarget && macro?.references?.length){
+    const nearest=macro.references[0];
+    if(!target||nearest.price<target.price)target=nearest;
+  }
   const prior=map.get(expected-frame), next=map.get(expected);
-  const rejection=visited&&prior&&next&&prior.marketOpenTimeMs>=visited.at&&
+  const rejection=w.partialStage>=2&&visited&&prior&&next&&prior.marketOpenTimeMs>=visited.at&&
     prior.close<visited.price&&next.close<prior.low&&price<prior.low
     ? {level:visited.price,broken:prior.low,confirmedAt:next.marketCloseTimeMs+1} : null;
-  return {target,bookTarget,poolTarget,lowerTarget:lowerPool||lowerBook,lowerPool,lowerBook,visited,rejection};
+  // Only a *new* crossing of a previously observed firm wall can advance
+  // Liq2. Estimated pools and historical peaks are context, not fill evidence.
+  const partial2=w.paperStructuralSurfVersion===2&&w.partialStage===1&&visited&&
+    visited.at!==prev.visited?.at&&visited.price>w.liq1&&visited.price<w.liq2&&
+    price>=visited.price?{price:visited.price,at:visited.at,source:'BOOK_USDM'}:null;
+  return {target,bookTarget,poolTarget,lowerTarget:lowerPool||lowerBook,lowerPool,lowerBook,visited,rejection,partial2};
 }
-module.exports={exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};
+// Native eAssets observations only: never use compact matrix defaults or
+// the historical Timeline as if a row had been known before receipt.
+function readNativeSurfContext(row,asOfMs){
+  const read=k=>{const v=row?.[k];return (typeof v==='number'||typeof v==='string'&&v.trim())&&Number.isFinite(Number(v))?Number(v):null};
+  return {asOfMs:Number.isSafeInteger(asOfMs)?asOfMs:null,
+    ema:Object.fromEntries(['1m','5m','15m','1D'].map(tf=>[tf,read('ema_trend:'+tf)])),
+    oi5:read('oi:5m'),oiTrend5:read('oi_trend:5m'),lsr5:read('lsr:5m'),btc5:read('exp_btc:5m'),
+    trades1:read('trades_minute:1m')};
+}
+function readMacroSurf(stream,symbol,price,now,native){
+  const references=[];
+  for(const tf of ['1h','4h']){
+    const f=FRAME[tf], expected=Math.floor(now/f)*f-f;
+    const map=new Map((stream?.availableClosedBars(symbol,tf,48,now)||[])
+      .filter(b=>exactRow(b,symbol,tf,now)&&[WS,REST].includes(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+      .map(b=>[b.marketOpenTimeMs,b]));
+    const bars=[];for(let t=expected;bars.length<48&&map.has(t);t-=f)bars.push(map.get(t));
+    bars.reverse();
+    for(let i=2;i+2<bars.length;i++){
+      const b=bars[i];
+      if(b.high>price && [-2,-1,1,2].every(k=>b.high>bars[i+k].high))
+        references.push({price:b.high,source:'TOPO_'+tf.toUpperCase()+'_ESTIMADO',seenAt:bars[i+2].marketCloseTimeMs+1});
+    }
+  }
+  references.sort((a,b)=>a.price-b.price);
+  const fresh=Number.isSafeInteger(native?.asOfMs)&&native.asOfMs<=now&&now-native.asOfMs<=120000;
+  return {mode:'CONTEXT_ONLY',observedAt:now,referenceSource:'BINANCE_USDM_CLOSED_PIVOTS',references:references.slice(0,4),
+    eassets:fresh?native:null};
+}
+module.exports={readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};

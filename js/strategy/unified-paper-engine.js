@@ -149,6 +149,23 @@
       updated.qtyOpen = Math.max(0, Math.min(current.qtyInitial, current.qtyInitial * updated.remWeight));
       updated.remainingQty = updated.qtyOpen;
     }
+    // Version 2: allow the remaining lot to breathe after a verified partial
+    // while preserving modeled break-even on the complete Paper position.
+    // Only rebase the exact mechanical BE at the first fill; never loosen
+    // an independently tightened or confirmed structural stop.
+    if (PaperExecution.structuralSurfEnabled(current) && current.paperStructuralSurfVersion===2 &&
+        updated.partialStage===1 && current.partialStage===0 && updated.qtyOpen>0 &&
+        enrichedEvents.some(e=>e.type==='LIQ1' && e.qty>0 && e.netUsd>0) &&
+        updated.partials.length===1 && Math.abs(updated.partials[0].qty+updated.qtyOpen-updated.qtyInitial)<Math.max(1e-10,updated.qtyInitial*1e-8) &&
+        Math.abs(updated.realizedUsd-updated.partials[0].netUsd)<=1e-7 && !current.structuralSurf) {
+      const be=entry*(1+0.0015/2)/(1-0.0015/2);
+      const floor=PaperExecution.netProtectedStop(entry,current.initialStop,updated.qtyOpen,updated.realizedUsd);
+      if (floor!==null && floor<px && updated.stop<=be+entry*1e-10 && current.stop<=be+entry*1e-10) {
+        updated.stop=floor;
+        updated.paperNetProtection={version:1,price:floor,realizedUsd:updated.realizedUsd,remainingQty:updated.qtyOpen,
+          source:'LIQ1_LEDGER_NET'};
+      }
+    }
     const remainingQty = updated.qtyOpen;
     if (updated.marginUsd > 0 && current.qtyInitial > 0) {
       const unrealized = PaperExecution.leg(side, entry, px, remainingQty).netUsd;
@@ -157,7 +174,7 @@
     }
 
     const changed = enrichedEvents.length > 0 ||
-      Number(next.stop) !== Number(current.stop) ||
+      Number(updated.stop) !== Number(current.stop) ||
       Number(next.stage) !== Number(current.partialStage) ||
       Boolean(next.beLocked) !== Boolean(current.beLocked) ||
       Boolean(next.vacuumWarned) !== Boolean(current.vacuumWarned) ||

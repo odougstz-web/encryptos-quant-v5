@@ -208,3 +208,74 @@ test('structural exit sees a verified 1m stop bar between live packets, not inve
  a.equal(gapped.closed.length,0);
  a.equal(gapped.live.marketOpenTimeMs,base+2*60000);
 });
+
+test('v2 replay SKYAI: actual Liq1 protects whole-trade net and survives the later wick; initial stop is never widened',()=>{
+ const x={...initial,paperStructuralSurfVersion:2,entry:.05528,initialStop:.0533452,stop:.0533452,
+ liq1:.05865208,liq2:.061997626,target:.07};
+ const early=E.transition(x,.0562,null,{}).position;
+ a.ok(early.beLocked&&early.stop>x.entry);
+ const fill=E.transition(early,x.liq1,null,{}).position;
+ a.equal(fill.partialStage,1);a.equal(fill.qtyOpen,75);
+ a.ok(fill.stop>=x.initialStop&&fill.stop<.05492);
+ const cost=require('../js/strategy/paper-execution');
+ a.ok(fill.realizedUsd+cost.leg('LONG',x.entry,fill.stop,fill.qtyOpen).netUsd>=-1e-7);
+ a.equal(E.transition(fill,.05492,null,{}).close,null);
+ a.equal(E.transition({...fill,paperStructuralSurfVersion:1,stop:early.stop},.05492,null,{}).close,'STOP 0x0 / ESCADA');
+ const p2=E.transition(fill,.06217,null,{}).position;
+ a.equal(p2.partialStage,2);a.equal(p2.qtyOpen,50);a.equal(p2.stop,fill.stop);
+ // An existing independent tightened stop cannot be lowered.
+ const guarded=E.transition({...early,stop:.056},x.liq1,null,{}).position;
+ a.equal(guarded.stop,.056);
+ a.equal(E.transition(x,.0533,null,{}).close,'STOP LOSS');
+ // Without a real partial, keep the original pre-partial protection.
+ a.equal(E.transition(early,.05528,null,{}).close,'STOP 0x0 / ESCADA');
+});
+test('v2 trailing starts after verified first partial; no premature or synthetic protection',()=>{
+ const {proposeTrail}=require('../cloud-worker/paper-structural-surf');
+ const turn=[111,109,106,108,110].map((low,i)=>row('15m',base+i*f,low));
+ const w={...initial,paperStructuralSurfVersion:2,stop:99,qtyOpen:75,partialStage:1,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base+f}]};
+ a.ok(proposeTrail(w,turn,null,112,base+5*f).stop>99);
+ a.equal(proposeTrail({...w,qtyOpen:74},turn,null,112,base+5*f),null);
+ a.equal(proposeTrail(w,turn,null,112,base+5*f-1),null);
+});
+test('v2 partial target follows a fresh, actually crossed book wall; estimates and stale walls cannot fill',()=>{
+ const {advanceLiquiditySurf,readNativeSurfContext}=require('../cloud-worker/paper-structural-surf');
+ const w={...initial,paperStructuralSurfVersion:2,stop:99,qtyOpen:75,partialStage:1,beLocked:true,
+   partials:[{type:'LIQ1',qty:25,at:base-1000}]};
+ const book=(ts,px,wall)=>({ok:true,symbol,ts,refPrice:px,bookFeed:'USD_M_DEPTH20_WS',
+   topAskWalls:[{side:'ASK',price:wall,usd:400000,isFirm:true,isSpoofSuspect:false,exchanges:['BINANCE_PERP']}]});
+ const quote=(price,ts)=>({close:price,marketObservedAtMs:ts});
+ const start=advanceLiquiditySurf(w,[],book(base,103.5,104),quote(103.5,base),base);
+ const next=advanceLiquiditySurf({...w,paperLiquiditySurf:start},[],null,quote(104.2,base+1000),base+1000);
+ a.equal(next.partial2.price,104);
+ a.equal(advanceLiquiditySurf({...w,paperLiquiditySurf:start},[],null,quote(104.2,base+9000),base+9000).partial2,null);
+ a.equal(advanceLiquiditySurf({...w,paperLiquiditySurf:{target:{price:104,source:'SHORTS_ESTIMADOS',seenAt:base}}},[],null,quote(104.2,base+1000),base+1000).partial2,null);
+ const native=readNativeSurfContext({'ema_trend:1m':0,'ema_trend:5m':-2,'ema_trend:1h':6,'exp_btc:5m':3},base);
+ a.deepEqual(native.ema,{'1m':0,'5m':-2,'15m':null,'1D':null});
+ a.equal(native.oi5,null);a.equal(native.btc5,3);
+});
+test('v2 macro context uses only continuous finalized USD-M pivots, never a forming higher-timeframe candle',()=>{
+ const {readMacroSurf}=require('../cloud-worker/paper-structural-surf');
+ const h=3600000, start=Math.ceil(base/h)*h, now=start+5*h;
+ const rows=[105,107,110,106,105].map((high,i)=>{const t=start+i*h;return {...row('1m',t,90),
+ marketTf:'1h',marketCloseTimeMs:t+h-1,marketObservedAtMs:t+h,high};});
+ const stream={availableClosedBars:(s,tf)=>tf==='1h'?rows:[]};
+ const out=readMacroSurf(stream,symbol,102,now,{asOfMs:now-1,ema:{'1D':3}});
+ a.equal(out.references[0].price,110);a.equal(out.references[0].source,'TOPO_1H_ESTIMADO');
+ a.equal(out.eassets.ema['1D'],3);
+ a.equal(readMacroSurf(stream,symbol,102,now-1,{asOfMs:now}).references.length,0);
+ a.equal(readMacroSurf(stream,symbol,102,now,{asOfMs:now-120001}).eassets,null);
+});
+
+test('historical losing controls RIVER and USELESS 20/12: no partial, no changed initial stop',()=>{
+ for(const [symbol,entry,stop,liq1,liq2,high,exit] of [
+ ['RIVERUSDT',1.3023,1.2918816,1.3219647,1.3384727,1.3069,1.2886],
+ ['USELESSUSDT',.11713,.11595667,.11930036,.12120381,.11728,.11581]]){
+   const w={...initial,symbol,legacyPaperReceipt:{kind:'PAPER_LEGACY_V14_INTRABAR',symbol},
+     paperStructuralSurfVersion:2,entry,initialStop:stop,stop,liq1,liq2,target:liq2*1.1};
+   const peak=E.transition(w,high,null,{}).position;
+   a.equal(peak.partialStage,0);a.equal(peak.stop,stop);
+   a.equal(E.transition(peak,exit,null,{}).close,'STOP LOSS');
+ }
+});
