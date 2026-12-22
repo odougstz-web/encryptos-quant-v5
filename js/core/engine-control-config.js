@@ -192,6 +192,17 @@
     return c;
   }
 
+  // Paper operational contract, separate from generic Backtest/Chart modes.
+  function normalizePaperRisk(raw) {
+    var c = normalize(raw);
+    c.risk.stopMode = 'STRUCTURAL';
+    c.risk.maxStopPct = numberIn(c.risk.maxStopPct, 3.5, 1, 3.5);
+    c.risk.minStopPct = Math.min(c.risk.minStopPct, c.risk.maxStopPct);
+    c.risk.maxLeverage = Math.floor(numberIn(c.risk.maxLeverage, 10, 1, 25));
+    c.risk.leverage = Math.min(c.risk.leverage, c.risk.maxLeverage);
+    return c;
+  }
+
   function fromLegacy(raw) {
     var source = raw || {};
     var nested = source.engineControl || source;
@@ -831,6 +842,7 @@
     OPERATIONAL_STORAGE_KEY: OPERATIONAL_STORAGE_KEY,
     DEFAULT_CONFIG: copy(DEFAULT_CONFIG),
     normalize: normalize,
+    normalizePaperRisk: normalizePaperRisk,
     fromLegacy: fromLegacy,
     toLegacy: toLegacy,
     resolveTimeframes: resolveTimeframes,

@@ -314,3 +314,14 @@ test('Desk estimates live ROE only from fresh exact USD-M marks and ledger-confi
   assert.equal(live.quoteEvent({...packet,data:{...packet.data,E:now+3000}},now),null);
   assert.equal(live.quoteEvent({...packet,data:{...packet.data,p:'0'}},now),null);
 });
+
+test('Desk saves and displays the Paper structural risk contract and waits for an effective worker receipt',()=>{
+ assert.match(html,/id="cStp"[^>]*max="3\.5"/);
+ assert.match(html,/id="cStopMode"[^>]*disabled/);
+ assert.match(html,/id="cLev"[^>]*max="25"/);
+ assert.match(html,/normalizePaperRisk\(rawControl\)/);
+ assert.match(html,/paperRiskPolicy:'STRUCTURAL_FIRST_V1'/);
+ assert.match(html,/RISCO A CONFIRMAR/);
+ const mainRisk=html.slice(html.indexOf('Paper · stop estrutural e exposição'),html.indexOf('Parâmetros avançados · pontuação'));
+ assert.match(mainRisk,/id="cRiskBudget"/);
+});
