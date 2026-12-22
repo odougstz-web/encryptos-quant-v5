@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.14';
+const VERSION = '5.6.15';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -2031,15 +2031,44 @@ async function readOriginalPaperInputs(sym,tf,{stream,readFallback,loadMacro,now
   return {paper,macro};
 }
 
+function originalPaperTf(cfg) {
+  const configured=cfg.mtfEnabled?(cfg.engineControl?.mtf?.entryTf||cfg.engineTf):cfg.engineTf;
+  return EngineControlConfig.resolvePaperEntryTimeframes(configured,null,cfg.engineControl,{mtfEnabled:cfg.mtfEnabled}).entryTf;
+}
+function loadOriginalPaperMacro(sym,tf){
+  return Promise.all([
+    fetchKlinesResilient(sym,'1h',96),fetchKlinesResilient(sym,'4h',72),fetchKlinesResilient('BTCUSDT',tf,240)
+  ]);
+}
+function paperMacroLookahead(load,now=Date.now){
+  let slot=null;
+  const bucket=(tf,at)=>Math.floor(at/(PAPER_ENTRY_SECONDS[tf]*1000));
+  const key=(sym,tf)=>sym+':'+tf;
+  function prime(sym,tf){
+    if(slot&&!slot.done)return;
+    const request={key:key(sym,tf),startedAt:now(),done:false};
+    slot=request;
+    request.result=Promise.resolve().then(()=>load(sym,tf)).then(value=>({ok:true,value}),()=>({ok:false}))
+      .then(result=>{request.done=true;return result;});
+  }
+  async function take(sym,tf){
+    const current=now();
+    if(slot?.key===key(sym,tf) && current>=slot.startedAt && current-slot.startedAt<=12000 &&
+      bucket(tf,current)===bucket(tf,slot.startedAt)){
+      const request=slot;slot=null;
+      const result=await request.result;
+      if(result.ok)return result.value;
+    }
+    return load(sym,tf);
+  }
+  return {prime,take};
+}
 async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
-  const configuredEntryTf=cfg.mtfEnabled?(cfg.engineControl?.mtf?.entryTf||cfg.engineTf):cfg.engineTf;
-  const tf=EngineControlConfig.resolvePaperEntryTimeframes(configuredEntryTf,null,cfg.engineControl,{mtfEnabled:cfg.mtfEnabled}).entryTf;
+  const tf=originalPaperTf(cfg);
   const {paper,macro}=await readOriginalPaperInputs(sym,tf,{
     stream:paperUsdmStream,
     readFallback:()=>fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget),
-    loadMacro:()=>Promise.all([
-      fetchKlinesResilient(sym,'1h',96),fetchKlinesResilient(sym,'4h',72),fetchKlinesResilient('BTCUSDT',tf,240)
-    ])
+    loadMacro:()=>extras.macroLookahead?extras.macroLookahead.take(sym,tf):loadOriginalPaperMacro(sym,tf)
   });
   if(paper.audit.failure)return {signal:null,veto:paper.audit.failure,coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
   const [c1h,c4h,btcRows]=macro;
@@ -4432,13 +4461,21 @@ async function runCloudAlertCycle() {
   const paperKlineBudget = { remaining: 4 };
 
   const paperEntryNotices=[];
+  const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(loadOriginalPaperMacro):null;
+  const effectiveEntryTf=originalPaperTf(cfg);
   try {
-  for (const { symbol: sym, side: discoverySide, sources } of opportunities) {
+  for (const [i,{symbol:sym,side:discoverySide,sources}] of opportunities.entries()) {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
-    const res = await auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
+    const audit = auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
       liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,
-      paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym
+      paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead
     });
+    const nextSym=opportunities[i+1]?.symbol;
+    if(macroLookahead&&nextSym&&!readOriginalPaperStream(paperUsdmStream,nextSym,effectiveEntryTf).audit.failure){
+      macroLookahead.prime(nextSym,effectiveEntryTf);
+    }
+    const res=await audit;
+
 
     // Observer runs only after v1.4 has made its decision. No network reads.
     if(res.radarEntry){
@@ -5053,6 +5090,7 @@ if (require.main === module) {
 module.exports = {
   readOriginalPaperStream,
   readOriginalPaperInputs,
+  paperMacroLookahead,
   drainPaperEntryNotices,
   selectOriginalPaperOpportunities,
   VERSION,

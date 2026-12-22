@@ -56,7 +56,7 @@ test('the Paper candidate loop enqueues entry alerts and completes before the se
   const commit=scan.indexOf('UnifiedPaperEngine.commitOpen(');
   const queued=scan.indexOf('paperEntryNotices.push({');
   const drain=scan.indexOf('await drainPaperEntryNotices(paperEntryNotices');
-  assert.ok(scan.indexOf('of opportunities)')<commit&&commit>0&&queued>commit&&drain>queued);
+  assert.ok(scan.indexOf('of opportunities.entries())')<commit&&commit>0&&queued>commit&&drain>queued);
   assert.match(scan,/paperEntryNotices\.push\(\{symbol:sym,signalId,send:async\(\)=>\{/);
   assert.match(scan,/\}\}\);\s*\}\s*\} finally \{\s*await drainPaperEntryNotices/);
 });
@@ -74,4 +74,37 @@ test('deferred entry alerts send in order; one ambiguous failure cannot stop the
   assert.deepEqual(seen,['open-A','open-B','send-A']);
   release();await done;
   assert.deepEqual(seen,['open-A','open-B','send-A','unknown-AAA-1','send-B']);
+});
+
+test('overlaps the next context request without exceeding one speculative slot or reloading it',async()=>{
+  const {paperMacroLookahead}=require('../cloud-worker/telegram-top3-notifier');
+  const calls=[], finish={};
+  const q=paperMacroLookahead(s=>new Promise(resolve=>{calls.push(s);finish[s]=resolve;}),()=>1800000000010);
+  const a=q.take('AAA','5m');
+  q.prime('BBB','5m');
+  q.prime('CCC','5m'); // only one lookahead
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['AAA','BBB']);
+  finish.AAA('ctx-A');
+  assert.equal(await a,'ctx-A');
+  const b=q.take('BBB','5m');
+  q.prime('CCC','5m');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['AAA','BBB','CCC']);
+  finish.BBB('ctx-B');finish.CCC('ctx-C');
+  assert.equal(await b,'ctx-B');
+  assert.equal(await q.take('CCC','5m'),'ctx-C');
+  assert.deepEqual(calls,['AAA','BBB','CCC']);
+});
+
+test('lookahead rechecks context across a candle boundary or an unsuccessful speculative read',async()=>{
+  const {paperMacroLookahead}=require('../cloud-worker/telegram-top3-notifier');
+  let calls=0, at=1800000300000-1;
+  const q=paperMacroLookahead(async()=>++calls,()=>at);
+  q.prime('AAA','5m');await new Promise(resolve=>setImmediate(resolve));
+  at+=1;
+  assert.equal(await q.take('AAA','5m'),2);
+  const retry=paperMacroLookahead(async()=>{if(++calls===3)throw Error('temporary');return calls;},()=>at);
+  retry.prime('AAA','5m');await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(await retry.take('AAA','5m'),4);
 });
