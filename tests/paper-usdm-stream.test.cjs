@@ -522,3 +522,18 @@ test('reentry watches outside the native roster can recover official closed 1m b
  stream.updateSymbols([sym],['WATCHUSDT'],[]);
  assert.equal(stream.status().reentryWarmSymbols,0);
 });
+test('prioritizes 1m/5m/15m of original shortlist without starving macro or expanding native universe',async()=>{
+ const at=t+500,calls=[],frames=['1m','5m','15m','1h','4h'];
+ const roster=Array.from({length:35},(_,i)=>'M'+i+'USDT');
+ const s=createPaperUsdmStream({recordedTfs:frames,warmTfs:frames,now:()=>at,
+   makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}}),
+   historyFetch:async(symbol,tf)=>{calls.push([symbol,tf]);return {ok:true,json:async()=>[]};}});
+ s.updateSymbols(roster,['PINUSDT'],['PINUSDT']);await immediate();
+ await s.prewarm([roster[34],roster[33],roster[32],roster[31],roster[30],'OUTSIDEUSDT']);
+ assert.deepEqual(calls.slice(0,4),[['PINUSDT','1m'],[roster[34],'1m'],[roster[34],'5m'],[roster[34],'15m']]);
+ assert.equal(calls.length,35);assert.equal(s.status().historyPriority.maxPriorityRequests,15);
+ assert.ok(!calls.some(([symbol])=>symbol==='OUTSIDEUSDT'));assert.equal(s.status().nativeSymbols,35);
+ const before=calls.length;await s.prewarm([roster[34],roster[33],roster[32],roster[31],roster[30]]);
+ assert.ok(calls.length>before);assert.ok(calls.slice(before).some(([s,tf])=>tf==='5m'||tf==='15m'));
+ assert.ok(new Set(calls.map(x=>x.join('|'))).size===calls.length,'no duplicate history requests inside retry TTL');
+});

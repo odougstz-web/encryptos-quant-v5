@@ -52,3 +52,11 @@ test('all native panel symbols get context without modifying original Top5 or ex
  a.equal(p[1].phase,'UNAVAILABLE');
  a.deepEqual(projectTimelineTop5([{symbol:'BUSDT'}],coins,{context:()=>null},T).map(r=>r.symbol),['BUSDT']);
 });
+test('five priority frames, daily and optional frames remain visible but never required',()=>{
+ const r=projectTimelineContext(snap({'1m':frame(),'1D':frame(),'4h':frame()}),null,T);
+ a.deepEqual(r.priority.core,['1m','5m','15m','1h','4h']);
+ a.deepEqual(r.priority.optional,['1D','30m','1W']);
+ a.deepEqual(r.priority.observedCore,['1m','4h']);
+ a.deepEqual(r.macro.liveFrames,['4h']);a.equal(r.frames['1D'].liveStatus,'OBSERVED');
+ a.equal(r.phase,'REVERSAL_CONTEXT_UP');
+});

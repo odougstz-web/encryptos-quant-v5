@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.32';
+const VERSION = '5.6.33';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -4500,10 +4500,10 @@ async function runCloudAlertCycle() {
   paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,[...managedSurfSymbols,...reentryPins],reentryPins);
   surfMarketFeed.update(managedSurfSymbols);
   paperUsdmStream?.tick();
-  void paperUsdmStream?.prewarm();
   void paperUsdmStream?.flush();
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
+    void paperUsdmStream?.prewarm();
     void paperUsdmStream?.recoverBackup();
     log('WAIT', `Ciclo #${cycle}: aguardando Altcoins em standardized_latest.`);
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
@@ -4539,6 +4539,7 @@ async function runCloudAlertCycle() {
   timelineHistoryQueue.update(lastNativePaperTapeSymbols,sweepTop10,paperRows);
   const opportunities = selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, tgState.watching);
   const candidates = opportunities.map(row => row.symbol);
+  void paperUsdmStream?.prewarm([...paperRows,...sweepTop10].map(row=>row.symbol));
   void paperUsdmStream?.recoverBackup(candidates);
   let logDirty = recoveryLogDirty;
 
@@ -5193,7 +5194,7 @@ async function main() {
   if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true'){
     paperUsdmStream=createPaperUsdmStream({
       recordedTfs:['1m','5m','15m','1h','4h'],
-      warmTfs:['5m','15m','1m','1h','4h'],
+      warmTfs:['1m','5m','15m','1h','4h'],
       read:path=>fbReq(path,'GET'),
       write:(path,changes)=>fbReq(path,'PATCH',changes,true),
       backupRead:(symbol,tf)=>Promise.all(['a','b'].map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET'))),

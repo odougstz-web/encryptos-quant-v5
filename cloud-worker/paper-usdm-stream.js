@@ -71,7 +71,7 @@ function packHistorical(rows, sym, tf, before, at) {
   return packed;
 }
 function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KEY,recordedTfs=['1m','5m','15m'],warmTfs=['5m'],now=Date.now,makeSocket,onLog=()=>{}}={}){
-  let activeSymbols=[],reentryWarmSymbols=[],warmBusy=false,warmCursor=0,restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
+  let activeSymbols=[],reentryWarmSymbols=[],warmBusy=false,warmCursor=0,warmPriority=[],restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
   const frames=recordedTfs.filter(tf=>Object.hasOwn(MS,tf));
   const warmFrames=[...new Set(warmTfs)].filter(tf=>frames.includes(tf));
   const providesFullHistory=warmFrames.length>1;
@@ -175,25 +175,25 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
       }
     }finally{backupBusy=false;}
   }
-  async function prewarm(){
+  async function prewarm(prioritySymbols=[]){
+    // Priority is only I/O scheduling of the original native candidates.
+    // Retain the existing limit, source rules and round-robin for the rest.
+    warmPriority=[...new Set(prioritySymbols.filter(s=>activeSymbols.includes(s)))].slice(0,10);
     if(!historyFetch||warmBusy||now()<restUntil)return;
     warmBusy=true;
     try{
-      // Rotate over known symbol/frame pairs; retrying a slow early frame
-      // cannot indefinitely starve the later frames. No scan waits on this.
       const tasks=warmFrames.flatMap(tf=>[...new Set([...activeSymbols,...(tf==='1m'?reentryWarmSymbols:[])])].map(sym=>({sym,tf})));
-      const start=tasks.length?warmCursor%tasks.length:0;
-      for(let i=0,sent=0;i<tasks.length&&sent<MAX_NATIVE_SYMBOLS;i++){
+      const taskKey=t=>t.sym+':'+t.tf;
+      let sent=0,urgentSent=0;
+      const tried=new Set(),hydratingAtStart=new Set(hydrating.keys());
+      async function runTask({sym,tf}){
         const at=now();
-        if(at<restUntil)break;
-        const {sym,tf}=tasks[(start+i)%tasks.length];
-        warmCursor=(start+i+1)%tasks.length;
-        if((!activeSymbols.includes(sym)&&!(tf==='1m'&&reentryWarmSymbols.includes(sym)))||hydrating.has(sym)||at<(nextWarm.get(sym+':'+tf)??0)||
-          closedCount(sym,tf,at)>=needed(sym,tf))continue;
+        if(at<restUntil||(!activeSymbols.includes(sym)&&!(tf==='1m'&&reentryWarmSymbols.includes(sym)))||
+          (hydratingAtStart.has(sym)||hydrating.has(sym))||at<(nextWarm.get(sym+':'+tf)??0)||closedCount(sym,tf,at)>=needed(sym,tf))return false;
         sent++;
         nextWarm.set(sym+':'+tf,at+WARM_RETRY_MS);
         const before=Math.floor(at/MS[tf])*MS[tf], limit=tf==='1m'&&sym!=='BTCUSDT'?(reentryWarmSymbols.includes(sym)?82:CAP):capFor(tf,sym);
-        try {
+        try{
           const response=await historyFetch(sym,tf,before-1,limit);
           const stamped=now();
           if(!response.ok){
@@ -204,12 +204,34 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
               const retry=/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-stamped;
               restUntil=stamped+Math.max(WARM_RETRY_MS,Number.isFinite(retry)?retry:0);
             }
-            continue;
+            return true;
           }
           const rows=packHistorical(await response.json(),sym,tf,before,stamped);
           if(wanted.has(sym))for(const p of rows)remember(sym,tf,p,true);
           historyStatus=rows.length?'RECEIVING':'NO_VALID_HISTORY';
         }catch{historyStatus='UNAVAILABLE';}
+        return true;
+      }
+      // For an actual shortlist, warm 1m reversal, 5m entry and 15m
+      // structure of existing candidates before filling background gaps.
+      // Prioritize active reentry watches when there is a candidate set.
+      // At most 15 requests are reserved; at least 20 can serve the rest.
+      if(warmPriority.length){
+        const urgent=[...reentryWarmSymbols.filter(()=>warmFrames.includes('1m')).map(sym=>({sym,tf:'1m'})),
+          ...warmPriority.flatMap(sym=>['1m','5m','15m'].filter(tf=>warmFrames.includes(tf)).map(tf=>({sym,tf})))];
+        for(const task of urgent){
+          if(urgentSent>=15||now()<restUntil)break;
+          const key=taskKey(task);if(tried.has(key))continue;
+          tried.add(key);if(await runTask(task))urgentSent++;
+        }
+      }
+      const start=tasks.length?warmCursor%tasks.length:0;
+      for(let i=0;i<tasks.length&&sent<MAX_NATIVE_SYMBOLS;i++){
+        if(now()<restUntil)break;
+        const task=tasks[(start+i)%tasks.length];
+        warmCursor=(start+i+1)%tasks.length;
+        if(tried.has(taskKey(task)))continue;
+        await runTask(task);
       }
     }finally{warmBusy=false;}
   }
@@ -299,7 +321,8 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     if(fingerprint===streamsKey){tick();return;}
     const prev=wanted;
     streamsKey=fingerprint;symbols=list;wanted=new Set(list);
-    const incoming=list.filter(s=>!prev.has(s));
+    // Cache reads begin in existing native panel activity order, not alphabetic.
+    const incoming=[...active,...pinned,...retained].filter((s,i,a)=>wanted.has(s)&&!prev.has(s)&&a.indexOf(s)===i);
     for(const key of states.keys())if(!wanted.has(key.split(':')[0]))states.delete(key);
     if(socket&&!list.length)disconnect();
     // During CONNECTING, keep the handshake. The open callback applies the
@@ -370,6 +393,7 @@ function createPaperUsdmStream({read,write,historyFetch,backupRead,storageKey=KE
     }
     return {state,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
       lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,reentryWarmSymbols:reentryWarmSymbols.length,
+      historyPriority:{frames:['1m','5m','15m','1h','4h'],prioritySymbols:warmPriority,policy:'MICRO_FIRST_BOUNDED_FAIR_BACKGROUND',maxPriorityRequests:15,maxRequests:MAX_NATIVE_SYMBOLS},
       historyByTf:Object.fromEntries(warmFrames.map(tf=>[tf,{
         ready:activeSymbols.filter(s=>closedCount(s,tf)>=needed(s,tf)).length,target:activeSymbols.length,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)
