@@ -120,7 +120,7 @@ function createTimelineNativeArchive({fbRequest,secret,now=Date.now,writeContext
         }
         if(Object.keys(updates).length){
           updates.state=seal(key,'state',cursor);
-          const ok=await fbRequest(ROOT,'PATCH',updates,true);
+          const ok=await fbRequest(ROOT,'PATCH',updates,true,{silent:true});
           if(!ok)throw Error('archive write not confirmed');
           state=cursor;lastArchiveAt=now();for(const [tf,b] of Object.entries(item.batches))if(state.frames[tf]?.bucket===b.bucket&&(!previous[tf]||b.bucket>previous[tf].bucket))previous[tf]=b;
         }
