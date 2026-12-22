@@ -28,13 +28,13 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.11';
+const VERSION = '5.6.12';
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
 const {exactExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf}=require('./paper-structural-surf.js');
-const {openWatch,inspectWatch,activeReentrySymbols,gateAfterBe}=require('./paper-reentry-watch.js');
+const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
@@ -3025,9 +3025,9 @@ function updateModel(b, tradeRec, roe, net) {
   return outcome;
 }
 
-function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
+function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState, closedAt=Date.now()) {
   const res = calcCombinedRoe(w, exitPx, cfg);
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = Math.floor(closedAt / 1000);
   const rec = {
     id: String(w.id || cloudPaperPositionId(sym, w)),
     symbol: sym,
@@ -3089,7 +3089,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     telegramEntryStatus: String(w.telegramEntryStatus || 'untracked'),
     telegramEntrySentAt: Number(w.telegramEntrySentAt) || 0,
     closedSec: nowSec,
-    closedAt: Date.now(),
+    closedAt,
     reason
   };
   if (Number(w.surfPresetVersion) === 2 && rec.plannedQty > 0) {
@@ -3119,25 +3119,27 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState) {
     };
   }
 
-  tgState.lastTradeBySym = (tgState.lastTradeBySym && typeof tgState.lastTradeBySym === 'object') ? tgState.lastTradeBySym : {};
-  tgState.lastTradeBySym[sym] = {
-    side: w.side,
-    roePct: rec.roePct,
-    beLocked: rec.beLocked,
-    reason,
-    closedSec: nowSec
-  };
+  if(Number(tgState.lastTradeBySym?.[sym]?.closedSec||0)<=nowSec){
+    tgState.lastTradeBySym = (tgState.lastTradeBySym && typeof tgState.lastTradeBySym === 'object') ? tgState.lastTradeBySym : {};
+    tgState.lastTradeBySym[sym] = {
+      side: w.side,
+      roePct: rec.roePct,
+      beLocked: rec.beLocked,
+      reason,
+      closedSec: nowSec
+    };
 
-  tgState.secondChanceBySym = (tgState.secondChanceBySym && typeof tgState.secondChanceBySym === 'object') ? tgState.secondChanceBySym : {};
-  if (Math.abs(rec.roePct) < 0.05 && rec.beLocked) {
-    tgState.cooldownBySym[sym] = nowSec - Math.max(0, cfg.cooldownSec - cfg.beReentrySec);
-    tgState.secondChanceBySym[sym] = { exitedAtSec: nowSec, prevEntry: w.entry, side: w.side };
-  } else {
-    tgState.cooldownBySym[sym] = nowSec;
-    delete tgState.secondChanceBySym[sym];
+    tgState.secondChanceBySym = (tgState.secondChanceBySym && typeof tgState.secondChanceBySym === 'object') ? tgState.secondChanceBySym : {};
+    if (Math.abs(rec.roePct) < 0.05 && rec.beLocked) {
+      tgState.cooldownBySym[sym] = nowSec - Math.max(0, cfg.cooldownSec - cfg.beReentrySec);
+      tgState.secondChanceBySym[sym] = { exitedAtSec: nowSec, prevEntry: w.entry, side: w.side };
+    } else {
+      tgState.cooldownBySym[sym] = nowSec;
+      delete tgState.secondChanceBySym[sym];
+    }
+    const reentry = openWatch(w,rec,exitPx,reason);
+    if(reentry)tgState.secondChanceBySym[sym]={...(tgState.secondChanceBySym[sym]||{}),watch:reentry};
   }
-  const reentry = openWatch(w,rec,exitPx,reason);
-  if(reentry)tgState.secondChanceBySym[sym]={...(tgState.secondChanceBySym[sym]||{}),watch:reentry};
 
   tgState.history = Array.isArray(tgState.history) ? tgState.history : [];
   tgState.history.unshift(rec);
@@ -3180,7 +3182,7 @@ async function closeCanonicalCloudPosition(sym, w, exitPx, reason, cfg, tgState,
     }
     const history = Array.isArray(tgState.history) ? tgState.history : [];
     const alreadyRecorded = history.find((record) => String(record.id) === String(positionId));
-    const record = alreadyRecorded || recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState);
+    const record = alreadyRecorded || recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState, result.position?.closedAt);
     if (ledger && typeof ledger.attachCloseHistory === 'function') {
       try { await ledger.attachCloseHistory(positionId, record); }
       catch (historyError) { log('PAPER-LEDGER-HISTORY-WARN', `${sym}: ${historyError?.message || historyError}`); }
@@ -4301,7 +4303,8 @@ async function runCloudAlertCycle() {
       exit,
       String(closeRecord.reason || 'FECHAMENTO RECUPERADO DO LEDGER'),
       cfg,
-      tgState
+      tgState,
+      canonical.closedAt
     );
     if (typeof getPaperLedger().attachCloseHistory === 'function') {
       try { await getPaperLedger().attachCloseHistory(positionId, recoveredRecord); }
@@ -4310,6 +4313,14 @@ async function runCloudAlertCycle() {
     recoveryStateDirty = true;
     recoveryLogDirty = true;
     log('PAPER-LEDGER-CLOSE-RECOVERY', `${symbol}: histórico/ML recuperados para ${positionId} após reinício.`);
+  }
+
+  if(paperLedgerReady){
+    const watches=recoverClosedWatches(canonicalPaperState.positions,tgState.secondChanceBySym,Date.now());
+    if(Object.keys(watches).length){
+      tgState.secondChanceBySym={...tgState.secondChanceBySym,...watches};
+      recoveryStateDirty=true;
+    }
   }
 
   const configReceivedAt = Date.now();
