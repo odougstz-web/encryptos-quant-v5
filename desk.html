@@ -514,10 +514,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=8"></script>
 <link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.3">
-<link rel="stylesheet" href="./css/desk-positions.css?v=3">
+<link rel="stylesheet" href="./css/desk-positions.css?v=4-timeline">
 <script src="./js/strategy/paper-execution.js?v=1.0"></script>
 <script src="./js/ui/desk-live-marks.js?v=1"></script>
-<script src="./js/ui/desk-positions.js?v=5-surf-liquidez"></script>
+<script src="./js/ui/desk-positions.js?v=6-timeline"></script>
 </head>
 <body class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
@@ -1767,7 +1767,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     ].join(' · ');
     if(S.demo||!api){livePositionBases.clear();positionPriceFeed?.setSymbols([]);return;}
     const groups=api.model(confirmedBook(),S.positionDetails?.scope===JSON.stringify(getFbCfg())?S.positionDetails:null,Date.now(),
-      fresh(S.radar?.ts)?S.radar?.paperPositionMarks:null);
+      fresh(S.radar?.ts)?S.radar?.paperPositionMarks:null,
+      fresh(S.radar?.ts)?S.radar?.timelineOpenContext:null);
     document.querySelectorAll('[data-dp-tab]').forEach(b=>{
       const tab=b.dataset.dpTab;
       b.textContent=positionTabs[tab]+' ('+(groups[tab]?.length??'—')+')';

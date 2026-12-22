@@ -28,7 +28,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.29';
+const VERSION = '5.6.30';
 const {recordFastQuarters}=require('./paper-fast-ltb');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
@@ -39,7 +39,7 @@ const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfte
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
-const {projectTimelineContext,projectTimelineTop5}=require('./timeline-context-fusion');
+const {projectTimelineContext,projectTimelineTop5,projectTimelineOpen}=require('./timeline-context-fusion');
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
 let paperUsdmStream = null;
@@ -5025,8 +5025,9 @@ async function runCloudAlertCycle() {
     sweepContext = projectSweepContext({top10:sweepTop10,top5:paperRows,stream:paperUsdmStream,now:Date.now()});
     void archiveSweepContext(sweepContext,cycle);
   } catch (_) { /* An unavailable context must never affect Paper. */ }
-  let timelineTop5Context=[];
+  let timelineTop5Context=[],timelineOpenContext=[];
   try{timelineTop5Context=projectTimelineTop5(paperRows,stdCoins,timelineHistoryQueue,Date.now());}catch(_){/* diagnostic only */}
+  try{if(paperLedgerReady&&paperMigrationsReady)timelineOpenContext=projectTimelineOpen(getPaperLedger().getCachedState()?.positions,stdCoins,timelineHistoryQueue,Date.now());}catch(_){/* diagnostic only */}
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
@@ -5038,6 +5039,7 @@ async function runCloudAlertCycle() {
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
     timelineHistoryQueue:timelineHistoryQueue.status(),
     timelineTop5Context,
+    timelineOpenContext,
     timelineNativeContext:{status:timelineContext?'OBSERVED':'UNAVAILABLE',observedAt:timelineContext?.observedAt??null,symbols:Object.keys(timelineContext?.symbols||{}).length,mode:'CONTEXT_ONLY'},
     paperSurfPolicy:{version:2,mode:'STRUCTURAL_LIQUIDITY_NET_BE_AFTER_LIQ1',lowerPockets:true,fixedTarget:'REFERENCE_ONLY',target:'ROLLING_USDM_LIQUIDITY',appliesTo:'NEW_PAPER_V14_LONG'},
     paperStructuralSurf:Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).slice(0,35)

@@ -29,7 +29,7 @@ function summarizeFrame(tf,live,historical,asOf){
    emaTransition:change?.to===current?{from:change.from,to:change.to,at:change.at,previousAt:change.previousAt}:null,
    relativeBtc:direction(last?.expBtc),relativeBtcChange:direction(last?.expBtcDelta),
    oiChange:direction(last?.oiDelta),oiTrend:direction(last?.oiTrend),lsrTrend:direction(last?.lsrTrend),
-   activity:direction(last?.tradesChange),rangeTransition:range!==null&&before!==null&&range!==before?
+   activity:direction(last?.tradesChange),rangeLevel:range,rangeTransition:range!==null&&before!==null&&range!==before?
      {from:before,to:range}:null};
 }
 function projectTimelineContext(native,history,asOf){
@@ -54,4 +54,9 @@ function projectTimelineTop5(rows,coins,queue,asOf){
    return {symbol,...projectTimelineContext(coins?.[symbol]?.__timelineContext,queue.context(symbol,asOf),asOf)};
  });
 }
-module.exports={projectTimelineContext,projectTimelineTop5};
+function projectTimelineOpen(positions,coins,queue,asOf){
+ const symbols=[...new Set(Object.values(positions||{}).filter(p=>['OPEN','CLOSING'].includes(p?.status)&&
+   typeof p.symbol==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(p.symbol)).map(p=>p.symbol))];
+ return symbols.map(symbol=>({symbol,...projectTimelineContext(coins?.[symbol]?.__timelineContext,queue.context(symbol,asOf),asOf)}));
+}
+module.exports={projectTimelineContext,projectTimelineTop5,projectTimelineOpen};
