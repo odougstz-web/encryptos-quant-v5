@@ -5,6 +5,9 @@ const {evaluateClosedPhaseEvidence}=require('../js/strategy/phases-f1-f6');
 const MIN=60000;
 const steps={'1m':MIN,'5m':5*MIN,'15m':15*MIN,'1h':60*MIN,'4h':240*MIN};
 const transports=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_FINAL_1M_AGGREGATE','BINANCE_USDM_FINAL_5M_AGGREGATE','BINANCE_USDM_RECORDER_WS']);
+const macroTransport=(tf,transport)=>(tf==='1h'||tf==='4h')&&(
+  transport==='BINANCE_USDM_FINAL_ALIGNED_AGGREGATE'||(tf==='1h'&&transport==='BINANCE_USDM_PUBLIC_ARCHIVE_1H')||
+  (tf==='4h'&&transport==='BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE'));
 const high=rows=>Math.max(...rows.map(b=>b.high));
 const low=rows=>Math.min(...rows.map(b=>b.low));
 
@@ -17,7 +20,7 @@ function confirmed(rows,symbol,tf,now){
   while(i){
     const b=bars[i-1], start=end-(bars.length-i+1)*step;
     if(b.marketSymbol!==symbol || b.marketTf!==tf || b.marketSource!=='BINANCE_USDM' ||
-       !transports.has(b.marketTransport) || b.marketOpenTimeMs!==start || b.marketCloseTimeMs!==start+step-1 ||
+       (!transports.has(b.marketTransport)&&!macroTransport(tf,b.marketTransport)) || b.marketOpenTimeMs!==start || b.marketCloseTimeMs!==start+step-1 ||
        !Number.isSafeInteger(b.marketObservedAtMs) || b.marketObservedAtMs<start+step || b.marketObservedAtMs>now ||
        ![b.open,b.high,b.low,b.close].every(Number.isFinite) || !(b.low>0 && b.low<=Math.min(b.open,b.close) &&
        b.high>=Math.max(b.open,b.close))) break;
@@ -68,12 +71,13 @@ function capture({symbol,now,stream,decision}){
   const one=get('1m'), five=get('5m'), quarter=get('15m');
   const box=breakout(one,five);
   const sweep=observeSweep({symbol,one,five,quarter,now});
-  // Macro evidence belongs to the observation only. No live candle or
-  // lower-frame aggregate may stand in for a native final 1h / 4h bar.
+  // Macro evidence is observation-only. Accept native recorder/archive
+  // closes and proven aligned aggregates, not partial or foreign candles.
   const macro=tf=>confirmed(stream?.closedWindow?.(symbol,tf,96,now),symbol,tf,now)
-    .filter(b=>['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST'].includes(b.marketTransport)&&
+    .filter(b=>(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECORDER_WS'].includes(b.marketTransport)||macroTransport(tf,b.marketTransport))&&
       b.time===b.marketOpenTimeMs/1000);
-  const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter,'1h':macro('1h'),'4h':macro('4h')},side:'LONG',asOfSec:Math.floor(now/1000)});
+  const hour=macro('1h'),four=macro('4h');
+  const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter,'1h':hour,'4h':four},side:'LONG',asOfSec:Math.floor(now/1000)});
   const phase=evidence.phase==='F0'?null:evidence.phase;
   const route=sweep.stage==='RESUMED' && sweep.macroAccepted?'RECLAIM':
     box.state==='WARMUP'?'WARMUP':box.state==='ABOVE'?(sweep.stage==='WARMUP'?'BREAK_ONLY':'DIRECT'):'UNCONFIRMED';
@@ -82,7 +86,7 @@ function capture({symbol,now,stream,decision}){
     last.observedBuyQuote>=0 && last.observedBuyQuote<=last.volume ? last.observedBuyQuote/last.volume:null;
   return {version:1,asOfMs:now,symbol,phase,route,box,sweep,close:last?.close??null,buyShare,
     source:'BINANCE_USDM_CLOSED',phaseClose5mMs:evidence.close5mSec===null?null:1000*evidence.close5mSec,close5mMs:last5?last5.marketCloseTimeMs+1:null,
-    microAcceptance:microAcceptance(one,decision.price,route==='RECLAIM'?sweep.hi:box.state==='ABOVE'?box.ceiling:null),phaseMissingTf:evidence.missingTf,close1mMs:last?last.marketCloseTimeMs+1:null,
+    microAcceptance:microAcceptance(one,decision.price,route==='RECLAIM'?sweep.hi:box.state==='ABOVE'?box.ceiling:null),phaseMissingTf:evidence.missingTf,macroEvidence:{'1h':{count:hour.length,sources:[...new Set(hour.map(b=>b.marketTransport))]},'4h':{count:four.length,sources:[...new Set(four.map(b=>b.marketTransport))]}},close1mMs:last?last.marketCloseTimeMs+1:null,
     level:route==='RECLAIM'?sweep.hi:['DIRECT','BREAK_ONLY','UNCONFIRMED'].includes(route)?box.ceiling??null:null,
     ltb:typeof decision.ltbBroken==='boolean'?decision.ltbBroken:null,
     stopPct:decision.plan?.stopDistPct??null,bePct:decision.beTriggerSpotPct??null,
