@@ -31,6 +31,7 @@ const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
 const VERSION = '5.6.44';
+const {projectLab}=require('./paper-strategy-lab');
 const {inspectEntryTrap}=require('./paper-entry-trap');
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
@@ -5048,6 +5049,10 @@ async function runCloudAlertCycle() {
   try{timelineTop5Context=projectTimelineTop5(paperRows,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
   try{if(paperLedgerReady&&paperMigrationsReady)timelineOpenContext=projectTimelineOpen(getPaperLedger().getCachedState()?.positions,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
   try{timelinePanelContext=projectTimelinePanel(deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
+  let strategyLab=null;
+  try { strategyLab=projectLab(cloudCfg?.strategyLab,tgState.watching,
+    paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null,
+    tgState.signalDiagnostics?.recent||cycleSamples,paperUsdmStream,Date.now()); } catch (_) { /* Diagnostic only. */ }
   await fbReq('desk_live_radar', 'PUT', {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
@@ -5057,6 +5062,7 @@ async function runCloudAlertCycle() {
     agentLearning:learning,
     paperSurfMarket:surfMarketFeed.status(),
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
+    strategyLab,
     timelineHistoryQueue:timelineHistoryQueue.status(),
     timelineTop5Context,
     timelinePanelContext,

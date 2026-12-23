@@ -31,7 +31,7 @@ test('Carbon workspaces preserve control, feed, canvas and config mounts without
   }
   const tabs=[...body.matchAll(/data-cfg-tab="([^"]+)"[^>]+role="tab" id="dc-tab-\1" aria-controls="dc-pane-\1"/g)];
   const panes=[...body.matchAll(/data-cfg-pane="([^"]+)"[^>]+role="tabpanel" id="dc-pane-\1" aria-labelledby="dc-tab-\1"/g)];
-  assert.equal(tabs.length,8);
+  assert.equal(tabs.length,9);
   assert.deepEqual(tabs.map(m=>m[1]),panes.map(m=>m[1]));
   for (const id of ['cRiskPct','cUseLearnedTf','cOnlyAlpha','cUnlimitedPaperEntries','cMaxHold','cTak','cFbSec']) assert.ok(ids.includes(id),id);
 });
@@ -40,7 +40,7 @@ test('actual Desk tab handlers keep one selected tab and move focus from keyboar
   const prefix=html.indexOf('  function setCfgTab(key)');
   const suffix=html.indexOf('  async function toggleBotFromRemoteState()',prefix);
   assert.ok(prefix>=0&&suffix>prefix);
-  const keys=['geral','risco','estrategias','bots','posicoes','firebase','telegram','visual'];
+  const keys=['geral','risco','estrategias','lab','bots','posicoes','firebase','telegram','visual'];
   const make=(key,i,type)=>({
     active:i===0,selected:i===0?'true':'false',
     focus(){this.focused=true;},
@@ -50,17 +50,20 @@ test('actual Desk tab handlers keep one selected tab and move focus from keyboar
   });
   const tabs=keys.map((key,i)=>make(key,i,'tab'));
   const panes=keys.map((key,i)=>make(key,i,'pane'));
-  vm.runInNewContext(html.slice(prefix,suffix),{document:{querySelectorAll:sel=>sel==='[data-cfg-tab]'?tabs:panes}});
+  const actions={style:{}};let loads=0;
+  vm.runInNewContext(html.slice(prefix,suffix),{strategyLabUI:{load(){loads++;}},document:{querySelector:()=>actions,querySelectorAll:sel=>sel==='[data-cfg-tab]'?tabs:panes}});
   assert.equal(tabs[0].tabIndex,0);
   let prevented=false;
   tabs[0].onkeydown({key:'End',preventDefault(){prevented=true;}});
   assert.equal(prevented,true);
-  assert.equal(tabs[7].focused,true);
-  assert.equal(tabs[7].selected,'true');
-  assert.equal(panes[7].active,true);
-  tabs[7].onkeydown({key:'ArrowRight',preventDefault(){}});
-  assert.deepEqual(tabs.map(t=>t.tabIndex),[0,-1,-1,-1,-1,-1,-1,-1]);
-  assert.deepEqual(panes.map(p=>p.active),[true,false,false,false,false,false,false,false]);
+  assert.equal(tabs[8].focused,true);
+  assert.equal(tabs[8].selected,'true');
+  assert.equal(panes[8].active,true);
+  tabs[8].onkeydown({key:'ArrowRight',preventDefault(){}});
+  assert.deepEqual(tabs.map(t=>t.tabIndex),[0,-1,-1,-1,-1,-1,-1,-1,-1]);
+  assert.deepEqual(panes.map(p=>p.active),[true,false,false,false,false,false,false,false,false]);
+  tabs[3].onclick();assert.equal(loads,1);assert.equal(actions.style.display,'none');
+  tabs[0].onclick();assert.equal(actions.style.display,'');
 });
 
 test('legacy context has a separate collapsed mount and does not precede chart/Radar',()=>{

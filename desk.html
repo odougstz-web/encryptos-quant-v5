@@ -23,9 +23,11 @@
 <script src="./js/strategy/wyckoff-catalog.js?v=5.0.1"></script>
 <script src="./js/strategy/adaptive-leverage-risk.js?v=1.0.0"></script>
 <script src="./js/core/paper-account-ledger.js?v=5.5.3"></script>
-<script src="./js/core/desk-cloud-client.js?v=5.2.1"></script>
+<script src="./js/core/desk-cloud-client.js?v=5.2.2-lab"></script>
 <script src="./js/ui/chart-paper-entries.js?v=2"></script>
 <script src="./js/core/engine-control-config.js?v=5.6.21-paper-risk"></script>
+<script src="./js/core/paper-strategy-lab-config.js?v=1"></script>
+<script src="./js/ui/paper-strategy-lab-ui.js?v=1"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
 <script src="./js/strategy/backtest-engine.js?v=5.0.1"></script>
 <script src="./js/strategy/fractal-mtf-engine.js?v=1.0.0"></script>
@@ -775,6 +777,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       <button type="button" class="cfg-tab active" data-cfg-tab="geral" aria-selected="true" role="tab" id="dc-tab-geral" aria-controls="dc-pane-geral">Operação</button>
       <button type="button" class="cfg-tab" data-cfg-tab="risco" aria-selected="false" role="tab" id="dc-tab-risco" aria-controls="dc-pane-risco">Risco</button>
       <button type="button" class="cfg-tab" data-cfg-tab="estrategias" aria-selected="false" role="tab" id="dc-tab-estrategias" aria-controls="dc-pane-estrategias">Estratégias</button>
+      <button type="button" class="cfg-tab" data-cfg-tab="lab" aria-selected="false" role="tab" id="dc-tab-lab" aria-controls="dc-pane-lab">Ajustes do motor</button>
       <button type="button" class="cfg-tab" data-cfg-tab="bots" aria-selected="false" role="tab" id="dc-tab-bots" aria-controls="dc-pane-bots">Perfis BTC</button>
       <button type="button" class="cfg-tab" data-cfg-tab="posicoes" aria-selected="false" role="tab" id="dc-tab-posicoes" aria-controls="dc-pane-posicoes">Posições</button>
       <button type="button" class="cfg-tab" data-cfg-tab="firebase" aria-selected="false" role="tab" id="dc-tab-firebase" aria-controls="dc-pane-firebase">Firebase</button>
@@ -837,7 +840,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
           
           
           <div><label class="c-lbl" for="cStp">Stop estrutural máximo (% preço)</label><input id="cStp" type="number" min="1" max="3.5" step="0.05" value="3.5" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cBe">BE configurado (ROE%) · v1.4 usa 12%</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cBe">BE configurado (ROE%)</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtP">Parcial (% do lote)</label><input id="cPrtP" type="number" value="25" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtR">Gatilho parcial (ROE%)</label><input id="cPrtR" type="number" value="20" class="c-inp" /></div>
         </div>
@@ -885,6 +888,42 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
           <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqMed" type="checkbox" checked /><span>┄ Exigir Mediana 20</span></label>
           <label style="display:flex;align-items:center;gap:7px;background:#07060d;padding:9px;border-radius:8px;border:1px solid #241f38;cursor:pointer;"><input id="cReqOos" type="checkbox" checked /><span>🧪 Walk-Forward OOS &gt; 0%</span></label>
         </div>
+      </div>
+    </section>
+
+    <section class="cfg-pane" data-cfg-pane="lab" role="tabpanel" id="dc-pane-lab" aria-labelledby="dc-tab-lab">
+      <div class="cfg-pane-intro">Laboratório PAPER · decisões originais preservadas. Ajuste hipóteses e acompanhe lacunas reais; o estudo não abre, fecha ou veta operações.</div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Revisão e controle do estudo</span>
+        <div class="cfg-note" id="labReceipt" role="status">Carregue a configuração remota.</div>
+        <div class="c-grid">
+          <div><label class="c-lbl" for="labMode">Modo</label><select id="labMode" class="c-inp"><option value="ORIGINAL">Original · sem estudo</option><option value="SHADOW">Paralelo · observar hipóteses</option></select></div>
+          <div><label class="c-lbl" for="labRunner">Mega runner (% do lote inicial)</label><input id="labRunner" type="number" min="0" max="50" step="1" value="25" class="c-inp"></div>
+          <div><label class="c-lbl" for="labMin1h">Barras de continuidade pós-entrada · 1h</label><input id="labMin1h" type="number" min="1" max="4" step="1" value="2" class="c-inp"></div>
+          <div><label class="c-lbl" for="labMin4h">Barras de continuidade pós-entrada · 4h</label><input id="labMin4h" type="number" min="1" max="4" step="1" value="2" class="c-inp"></div>
+          <div><label class="c-lbl" for="labReclaim">Fechamentos 15m abaixo do fundo defendido</label><input id="labReclaim" type="number" min="1" max="3" step="1" value="2" class="c-inp"></div>
+          <label class="c-lbl"><input id="labEntries" type="checkbox" checked> Observar lacunas de entrada</label>
+          <label class="c-lbl"><input id="labReentries" type="checkbox" checked> Observar reentradas após stop</label>
+        </div>
+        <label class="c-lbl" for="labNote">Motivo do ajuste (ex.: replay RIVER / SKYAI)</label>
+        <input id="labNote" maxlength="240" type="text" class="c-inp" placeholder="Hipótese a validar">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">
+          <button type="button" id="btnLabSave" class="chip grn" disabled>Salvar estudo</button>
+          <button type="button" id="btnLabReload" class="chip">Recarregar</button>
+          <button type="button" id="btnLabRestore" class="chip" disabled>Restaurar anterior</button>
+          <button type="button" id="btnLabOriginal" class="chip" disabled>Modo original</button>
+        </div>
+        <div class="cfg-note" id="labSaveStatus" role="status" aria-live="polite">Aguardando leitura.</div>
+      </div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Lacunas em observação · recibos do worker</span>
+        <div class="cfg-note">Entrada: confirmação micro e devolução. Surf: pivôs defendidos, continuidade e devolução spot. Reentrada: recuperação sem nova estrutura confirmada. Histórico de liquidez indisponível não vira zero.</div>
+        <div id="labObservations"></div>
+      </div>
+      <div class="cfg-card">
+        <span class="cfg-card-title">Revisões anteriores (até 6)</span>
+        <div id="labHistory" class="cfg-note">Aguardando leitura.</div>
+        <div class="cfg-note">Restaurar preenche o rascunho; salvar cria outra revisão. Risco, stop, seleção e posições ficam intactos.</div>
       </div>
     </section>
 
@@ -1030,6 +1069,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function getFbCfg(){ return lsG('eq_cloud_sync_cfg_v1',{})||{}; }
   var cloudClient=window.createDeskCloudClient(getFbCfg, FB_DEF);
   var fbGetStatus=cloudClient.read, fbPatchChecked=cloudClient.patch;
+  var strategyLabUI=window.createPaperStrategyLabUI&&window.EncryptosStrategyLab?window.createPaperStrategyLabUI(cloudClient,function(){return S.radar;},function(){return S.demo;}):{load:function(){ $id("labSaveStatus").textContent="Módulo de estudos indisponível."; },renderReceipt:function(){}};
   async function fbGet(node){return (await cloudClient.read(node)).data;}
   function setCloudUiState(state){
     var el=$id('cloudConn');if(!el)return;
@@ -2226,7 +2266,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var numericFields=$id('cfgBg').querySelectorAll('input[type="number"]');
     for(var ni=0;ni<numericFields.length;ni++){
       const input=numericFields[ni];
-      if(input.disabled)continue;
+      if(input.disabled||input.closest('[data-cfg-pane="lab"]'))continue;
       if(!input.checkValidity()||input.value.trim()===''||!Number.isFinite(Number(input.value))){
         var pane=numericFields[ni].closest('[data-cfg-pane]');
         if(pane)setCfgTab(pane.dataset.cfgPane);
@@ -2308,6 +2348,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       if(window.EncryptosEngineControl){
         var baseControl=window.EncryptosEngineControl.fromLegacy(S.cfg);
         var rawControl=JSON.parse(JSON.stringify(baseControl));
+        delete rawControl.strategyLab;
         rawControl.risk.leverageMode=$id('cLevMode').value;
         rawControl.risk.riskPerTradePct=Number($id('cRiskPct').value);
         rawControl.risk.leverage=Number($id('cLev').value);
@@ -2373,6 +2414,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       delete writeCfg.botActive;
       delete writeCfg.operational;
       delete writeCfg.manualCommand;
+      delete writeCfg.strategyLab; // Independent ETag-guarded study editor.
       var write=await fbPatchChecked('telegram_cloud_config',writeCfg);
       if(!write.ok){
         S.cfg=oldCfg;
@@ -2630,6 +2672,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       S.collectorHeartbeat=pulls[4]&&pulls[4].ok&&pulls[4].data&&typeof pulls[4].data==='object'?pulls[4].data:null;
       S.configSyncAcks=pulls[5]&&pulls[5].ok&&pulls[5].data&&typeof pulls[5].data==='object'?pulls[5].data:null;
       S.radar=r[0]||null; S.expired=false;
+      strategyLabUI.renderReceipt();
       S.botStateUnconfirmed=true;
       if(r[1]&&typeof r[1]==='object'){
         S.firebaseConfigReadAt=Date.now();
@@ -2685,6 +2728,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   /* ==================== EVENTOS ==================== */
   function setCfgTab(key){
+    document.querySelector('.cfg-actions').style.display=key==='lab'?'none':'';
+    if(key==='lab')strategyLabUI.load();
     document.querySelectorAll('[data-cfg-tab]').forEach(function(tab){
       var active=tab.getAttribute('data-cfg-tab')===key;
       tab.classList.toggle('active',active);
