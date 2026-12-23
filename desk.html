@@ -1378,10 +1378,10 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function initCh(){
     var m=$id('tvMount'); if(!m||!window.LightweightCharts||S.chart)return Boolean(S.chart);
     var r=m.getBoundingClientRect();
-    S.chart=window.LightweightCharts.createChart(m,{width:Math.max(260,Math.floor(r.width||360)),height:Math.max(110,Math.floor(r.height||195)),layout:{background:{color:'#0b1014'},textColor:'#a7afb6',fontFamily:'JetBrains Mono, monospace',fontSize:10},grid:{vertLines:{color:'rgba(167,175,182,.08)'},horzLines:{color:'rgba(167,175,182,.08)'}},crosshair:{mode:window.LightweightCharts.CrosshairMode.Normal},rightPriceScale:{borderColor:'rgba(255,255,255,.07)',scaleMargins:{top:0.12,bottom:0.14}},timeScale:{borderColor:'rgba(255,255,255,.07)',timeVisible:true,secondsVisible:false,rightOffset:6}});
+    S.chart=window.LightweightCharts.createChart(m,{width:Math.max(260,Math.floor(r.width||360)),height:Math.max(110,Math.floor(r.height||195)),layout:{background:{color:'#070709'},textColor:'#a7afb6',fontFamily:'JetBrains Mono, monospace',fontSize:10},grid:{vertLines:{color:'rgba(167,175,182,.08)'},horzLines:{color:'rgba(167,175,182,.08)'}},crosshair:{mode:window.LightweightCharts.CrosshairMode.Normal},rightPriceScale:{borderColor:'rgba(255,255,255,.07)',scaleMargins:{top:0.12,bottom:0.14}},timeScale:{borderColor:'rgba(255,255,255,.07)',timeVisible:true,secondsVisible:false,rightOffset:6}});
     S.volumeView=S.chart.addHistogramSeries({priceScaleId:'volume',priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false});
     S.volumeView.priceScale().applyOptions({scaleMargins:{top:.88,bottom:0}});
-    S.cSer=S.chart.addCandlestickSeries({priceFormat:{type:'custom',minMove:1e-12,formatter:fPx},upColor:'#56f5a8',downColor:'#ff7e8f',wickUpColor:'#56f5a8',wickDownColor:'#ff7e8f',borderVisible:false});
+    S.cSer=S.chart.addCandlestickSeries({priceFormat:{type:'custom',minMove:1e-12,formatter:fPx},upColor:'#00ff88',downColor:'#ff1e42',wickUpColor:'#00ff88',wickDownColor:'#ff1e42',borderVisible:false});
     S.e29=S.chart.addLineSeries({color:'#eab308',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.e46=S.chart.addLineSeries({color:'#22d3ee',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.e99=S.chart.addLineSeries({color:'#aa9ff5',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});

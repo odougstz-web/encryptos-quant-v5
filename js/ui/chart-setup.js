@@ -45,14 +45,14 @@ function initChart() {
         width: initW,
         height: initH,
         layout: {
-          background: { color: '#0b1014' },
+          background: { color: '#070709' },
           textColor: '#8a8a95',
           fontFamily: '"JetBrains Mono", monospace',
           fontSize: 10.5
         },
         grid: {
-          vertLines: { color: 'rgba(38, 49, 56, 0.55)' },
-          horzLines: { color: 'rgba(38, 49, 56, 0.55)' }
+          vertLines: { color: 'rgba(42, 44, 49, 0.55)' },
+          horzLines: { color: 'rgba(42, 44, 49, 0.55)' }
         },
         crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
         rightPriceScale: {
@@ -81,11 +81,11 @@ function initChart() {
 
       __eqDeps.STATE.candleSeries = __eqDeps.STATE.chart.addCandlestickSeries({
         priceFormat: { type: "custom", minMove: 1e-12, formatter: __eqDeps.fmtPrice },
-        upColor: '#56f5a8',
-        downColor: '#ff7e8f',
+        upColor: '#00ff88',
+        downColor: '#ff1e42',
         borderVisible: false,
-        wickUpColor: '#56f5a8',
-        wickDownColor: '#ff7e8f'
+        wickUpColor: '#00ff88',
+        wickDownColor: '#ff1e42'
       });
 
       __eqDeps.STATE.volumeSeries = __eqDeps.STATE.chart.addHistogramSeries({
