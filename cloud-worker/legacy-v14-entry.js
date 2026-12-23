@@ -82,6 +82,20 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
       if(retrigger.readyToEnter&&TYPES[retrigger.chosenEngine?.id]===expected)result=retrigger;
     }
   }
+  // The chart diagonal is an additional timing route, never an independent
+  // veto or a shorter expiry for an already qualified legacy/assist signal.
+  const local=tf==='5m'&&!reentry&&fastStream
+    ?require('./paper-diagonal').diagonal({rows,stream:fastStream,symbol:sym,now:at}):null;
+  let diagonalAssist=null;
+  if(local?.event&&!result.readyToEnter&&candidate.bucketState==='ARMING'){
+    const expected={E1_WAVE_START:'E1',E3_NEW_OPPORTUNITY:'E3'}[candidate.bucket];
+    if(expected){
+      const retry=await runtime.audit({...candidate,bucketState:'TRIGGERED'},tf,tape,liquidity,true);
+      if(retry.readyToEnter&&retry.plan&&TYPES[retry.chosenEngine?.id]===expected){
+        result=retry;diagonalAssist=local.event;
+      }
+    }
+  }
   const feature=result.mlFeature;
   delete result.mlFeature;
   const p=result.plan, setup=TYPES[result.chosenEngine?.id], score=result.scores?.[setup]??result.ensembleScore??0;
@@ -90,7 +104,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     kind:KIND,version:1,referenceCommit:REFERENCE_COMMIT,symbol:sym,side:'LONG',tf,setup,source,
     openMs:live.marketOpenTimeMs,scheduledCloseMs:live.marketCloseTimeMs,observedMs:live.marketObservedAtMs,
     decidedMs:at,contextMs:ts,price:live.close,closed:false,
-    ...(fastLtb?{fastLtb}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(microRecovery?{microRecovery}:{}),
+    ...(diagonalAssist?{diagonal:diagonalAssist}:{}),...(fastLtb?{fastLtb}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(microRecovery?{microRecovery}:{}),
     eventId:[KIND,sym,tf,setup,live.marketOpenTimeMs,live.marketObservedAtMs,live.close].join(':')
   }:null;
   const entry=p?.entry;
@@ -128,7 +142,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   const data={asOfMs:ts,relativeBtc:result.eb5,oiTrend:result.oiEff,taker:result.closedTaker};
   const entryDecision={version:'paper-v14-intrabar-1',symbol:sym,side:'LONG',tf,setup:setup||null,
     approved,selected:true,triggered:approved,status:approved?'QUALIFIED':'ANALYSIS_VETO',
-    reason:approved?(fastLtb?'PAPER_E3_LTB5M_FECHAMENTO1M':timelineEntryAssist?'PAPER_TIMELINE_IGNITION_1M':recoveryProof?'PAPER_NEW_STRUCTURE_RECOVERY_1M':'LEGADO_V14_ORIGINAL'):veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
+    reason:approved?(diagonalAssist?'PAPER_LTB_DIAGONAL_1M':fastLtb?'PAPER_E3_LTB5M_FECHAMENTO1M':timelineEntryAssist?'PAPER_TIMELINE_IGNITION_1M':recoveryProof?'PAPER_NEW_STRUCTURE_RECOVERY_1M':'LEGADO_V14_ORIGINAL'):veto,executionVeto:approved?veto:null,eventId:receipt?.eventId??null,triggerCloseSec:null,
     triggerKind:receipt?.kind??null,observedMs:receipt?.observedMs??null,data,changed:[]};
   const wave=require('./paper-fractal').readWave(microStream,sym,at);
   const pools=liquidity?.coins?.[sym]?.leveragePools;
@@ -138,7 +152,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     defended:wave.frames[wave.tf]?.support?.value??null,
     deltaUnits:available?pools.latest?.deltaUnits??null:null,
     visited:available&&pools.latest?pools.recent.length:null};
-  const structureAudit={contextV1,wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
+  const structureAudit={...(local?{localLtb:{...local,promotedFromArming:!!diagonalAssist}}:{}),contextV1,wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
     legacyOriginal:result,entryDecision,...(trap?{entryTrap:trap}:{}),...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';

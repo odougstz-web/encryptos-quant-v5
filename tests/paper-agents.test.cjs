@@ -209,3 +209,24 @@ test('phase capture includes final native macro frames and reports gaps, late re
   }
   assert.ok(inspect(bars.filter((_,i)=>i!==91)).phaseMissingTf.includes('1h'));
 });
+
+test('macro phase observation recognizes exact recorder, archive and aligned aggregate evidence without changing micro acceptance',()=>{
+ const now=time('06:03:32'),ms={'1h':3600000,'4h':14400000};
+ const bars=(tf,source)=>{
+   const step=ms[tf],end=Math.floor(now/step)*step;
+   return Array.from({length:44},(_,i)=>{
+     const start=end-(44-i)*step,p=1+i*.001;
+     return {time:start/1000,marketSource:'BINANCE_USDM',marketSymbol:symbol,marketTf:tf,marketTransport:source,marketOpenTimeMs:start,marketCloseTimeMs:start+step-1,marketObservedAtMs:start+step,open:p,high:p+.01,low:p-.01,close:p+.002,volume:1000,observedBuyQuote:600,observedTrades:100};
+   });
+ };
+ const hour=bars('1h','BINANCE_USDM_PUBLIC_ARCHIVE_1H'),four=bars('4h','BINANCE_USDM_FINAL_ALIGNED_AGGREGATE');
+ hour.at(-1).marketTransport='BINANCE_USDM_RECORDER_WS';
+ const tape={closedWindow:(_,tf)=>tf==='1h'?hour:tf==='4h'?four:[]};
+ const obs=capture({symbol,now,stream:tape,decision:{}});
+ assert.equal(obs.macroEvidence['1h'].count,44);
+ assert.equal(obs.macroEvidence['4h'].count,44);
+ assert.ok(!obs.phaseMissingTf.includes('1h')&&!obs.phaseMissingTf.includes('4h'));
+ assert.deepEqual(confirmed(hour.map(b=>({...b,marketTf:'1m'})),symbol,'1m',now),[]);
+ hour.at(-1).marketObservedAtMs=now+1;
+ assert.equal(capture({symbol,now,stream:tape,decision:{}}).macroEvidence['1h'].count,0);
+});
