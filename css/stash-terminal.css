@@ -1,0 +1,215 @@
+/* Encryptos Carbon / Stash study — presentation only.
+   References: dark analytical hierarchy (#3), financial clarity (#5),
+   terminal density (#7). No data, strategy or entry controls are changed. */
+body.eq-premium:is(.index-carbon,.desk-carbon) {
+  color: var(--eq-text, var(--tx1));
+  font-variant-numeric: tabular-nums;
+}
+
+/* Radar: flat surfaces, brighter data, less decorative chrome. */
+body.eq-premium.index-carbon .ic-mast {
+  background: var(--eq-surface);
+  border-radius: 12px;
+  gap: 1px;
+  padding: 1px;
+  overflow: hidden;
+}
+.index-carbon .ic-identity {padding: 16px 18px;}
+body.eq-premium.index-carbon :is(.ic-feed,#btcRegimePill) {
+  background: var(--eq-raised);
+  border: 0;
+  border-radius: 9px;
+}
+.index-carbon .ic-section-head {padding-bottom: 11px;}
+body.eq-premium.index-carbon .ic-stats .hud-surface {
+  background: var(--eq-surface);
+  border-radius: 10px;
+}
+.index-carbon .ic-stats [id^="stat"] {margin-block: 4px;}
+body.eq-premium.index-carbon .eq-se-shell {
+  background: var(--eq-surface);
+  border-radius: 12px;
+  box-shadow: none;
+  max-width: 100%;
+}
+body.index-carbon .eq-se-shell div:has(> .eq-se-card5) {
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)) !important;
+  align-items: start;
+  min-width: 0;
+}
+body.index-carbon .eq-se-shell .eq-se-card5 {
+  background: #0b0d0f;
+  border-radius: 10px;
+  border-color: #30363b;
+  padding: 13px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+body.index-carbon .eq-se-shell .eq-se-card5.is-ready {
+  border-color: #309461;
+  box-shadow: inset 2px 0 0 var(--eq-mint) !important;
+}
+body.index-carbon .eq-se-shell .eq-se-card5 > div:first-child > div:nth-child(1) strong {
+  font-size: 16px !important;
+  letter-spacing: -.025em;
+}
+body.index-carbon .eq-se-shell .eq-se-card5 > div:first-child > div:nth-child(2) {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  line-height: 1.5;
+  font-size: 11.5px !important;
+}
+body.index-carbon .eq-se-shell .eq-se-card5 [data-worker-symbol] {
+  line-height: 1.55;
+  font-size: 12px !important;
+}
+body.index-carbon .eq-se-shell .eq-se-top10-pill {
+  border-radius: 9px;
+  min-width: min(198px, 80vw);
+  background: #0b0d0f;
+}
+body.index-carbon .eq-se-shell :is(.eq-se-btn,.eq-se-bktbtn,.eq-se-gchip) {
+  box-shadow: none;
+  border-radius: 7px;
+  max-width: 100%;
+}
+body.index-carbon .eq-se-shell :is(.eq-se-btn,.eq-se-bktbtn,.eq-se-gchip):hover:not(:disabled) {
+  border-color: var(--eq-muted);
+}
+body.index-carbon .eq-se-shell [data-se-tf] {
+  min-width: 38px;
+  min-height: 30px;
+}
+
+/* Desk: one clear account hierarchy; funded values keep their own tones. */
+body.eq-premium.desk-carbon .desk-root .top-header {
+  background: var(--bg1);
+  border-radius: 12px;
+}
+.desk-carbon .desk-root .eq-r {font-variant-numeric: tabular-nums;}
+body.eq-premium.desk-carbon .desk-root .stat-card {
+  border-radius: 9px;
+  background: var(--bg1);
+  min-width: 0;
+}
+.desk-carbon .desk-root .stat-label {line-height: 1.45;}
+.desk-carbon .desk-root .stat-value {font-variant-numeric: tabular-nums;}
+.desk-carbon .dc-section-head {padding-block: 12px;}
+.desk-carbon .dc-section-head .dc-tag {color: var(--tx2);}
+
+/* Position journal: no clipped symbols/status, full ROE and MFE separate,
+   a wide readable live-price row, and visible controls at narrow widths. */
+body.eq-premium.desk-carbon .desk-root .fl-mid > .dp-panel {
+  background: var(--bg1);
+  border-radius: 12px;
+  padding: 14px;
+}
+body.desk-carbon #dc-paper .dp-position {
+  background: #0b0d0f;
+  border-radius: 10px;
+  border-color: #30363b;
+  padding: 13px;
+}
+.desk-carbon #dc-paper .dp-position header {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  column-gap: 8px;
+  row-gap: 6px;
+}
+.desk-carbon #dc-paper .dp-position header strong {
+  font-size: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.desk-carbon #dc-paper .dp-position .dp-side {
+  border: 1px solid var(--edge);
+  background: var(--bg2);
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+}
+.desk-carbon #dc-paper .dp-position-status {
+  grid-column: 1/-1;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.4;
+  color: var(--tx2);
+}
+.desk-carbon #dc-paper .dp-controls {gap: 7px 10px; align-items: center;}
+.desk-carbon #dc-paper .dp-controls > .dp-roe {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.04em;
+}
+.desk-carbon #dc-paper .dp-controls .dp-button {
+  min-height: 34px;
+  border-radius: 7px;
+  font-weight: 650;
+}
+.desk-carbon #dc-paper .dp-close {
+  color: #ff8397;
+  border-color: #58313a;
+  background: #211317;
+}
+.desk-carbon #dc-paper .dp-live-line {
+  padding: 8px;
+  margin-top: 8px;
+  background: var(--bg1);
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+  line-height: 1.4;
+}
+.desk-carbon #dc-paper .dp-live-line [data-live-state] {flex-basis: 100%;}
+.desk-carbon #dc-paper .dp-live-line [data-live-price]:not(:empty) {font-size: 13px;font-weight: 650;}
+.desk-carbon #dc-paper .dp-live-line [data-live-roe]:not(:empty) {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 700;
+}
+.desk-carbon #dc-paper .dp-progress {
+  border-top: 1px solid var(--edge);
+  padding-top: 9px;
+}
+.desk-carbon #dc-paper .dp-bars i {height: 5px;border-radius: 2px;}
+.desk-carbon #dc-paper .dp-analysis-body {border-radius: 7px;}
+@media (min-width: 1140px) {
+  body.index-carbon .eq-se-shell div:has(> .eq-se-card5) {
+    grid-template-columns: repeat(3,minmax(0,1fr)) !important;
+  }
+  body.desk-carbon #ledgerRows.dp-list:not([hidden]) {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    align-items: start;
+    gap: 10px;
+  }
+  .desk-carbon #ledgerRows.dp-list > .dp-empty {grid-column: 1/-1;}
+}
+@media (max-width: 767px) {
+  body.eq-premium.index-carbon .ic-mast {gap: 4px;padding: 4px;}
+  .index-carbon .ic-identity {padding: 10px 12px;}
+  .index-carbon .ic-identity h1 {font-size: clamp(26px,7vw,35px);}
+  body.index-carbon .eq-se-shell :is(.eq-se-btn,.eq-se-bktbtn,.eq-se-gchip,[data-se-tf]) {
+    min-height: 40px;
+  }
+  body.index-carbon .eq-se-shell .eq-se-card5 {padding: 11px;}
+  body.desk-carbon #dc-paper .dp-position {padding: 11px;}
+  .desk-carbon #dc-paper .dp-controls {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 6px 8px;
+  }
+  .desk-carbon #dc-paper .dp-controls > .dp-roe {justify-self: end;}
+  .desk-carbon #dc-paper .dp-controls .dp-button {min-height: 40px;justify-content: center;}
+  .desk-carbon #dc-paper .dp-controls .dp-analysis > summary {grid-column: 1;grid-row: 2;}
+  .desk-carbon #dc-paper .dp-controls > .dp-close {grid-column: 2;grid-row: 2;}
+  .desk-carbon #dc-paper .dp-controls .dp-analysis-body {grid-column: 1/-1;grid-row: 3;}
+  .desk-carbon #dc-paper .dp-controls .dp-analysis:not([open]) .dp-analysis-body {display: none;}
+
+  .desk-carbon #dc-paper .dp-tabs .dp-button {min-height: 40px;}
+  .desk-carbon #dc-paper .dp-controls .dp-roe {font-size: 16px;}
+}
+@media (prefers-reduced-motion: reduce) {
+  .index-carbon .eq-se-shell :is(button,a),.desk-carbon #dc-paper .dp-button {
+    transition: none;
+  }
+}
