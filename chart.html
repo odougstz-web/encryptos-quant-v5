@@ -19,6 +19,8 @@
   <!-- Biblioteca Gráfica Oficial TradingView Lightweight Charts v4.2.0 -->
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 
+  <script src="./js/ui/chart-timezone.js?v=1"></script>
+
  <!-- Módulos Isolados Oficiais -->
   <script src="./js/ml/feature-vec16.js?v=5.0.1"></script>
   <script src="./js/ml/pattern-scorer.js?v=5.0.1"></script>
@@ -285,6 +287,7 @@
         <!-- Legenda OHLC Pré-Alocada (Zero innerHTML a 60fps!) -->
         <div id="tv-ohlc-legend" class="pointer-events-none absolute top-1.5 left-2.5 z-20 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono tabular-nums bg-terminal-900/90 backdrop-blur-md px-2 py-0.5 rounded-lg border border-terminal-800 max-w-[calc(100%-82px)] sm:max-w-[68%]">
           <span id="leg-sym" class="font-extrabold text-white">BTCUSDT • 15M</span>
+          <span title="Horário de Brasília (UTC−3)" class="text-[#8a8a95]">BRT</span>
           <span id="leg-ohlc" class="sem-neutral">
             O:<span id="leg-o">--</span> H:<span id="leg-h">--</span> L:<span id="leg-l">--</span> C:<span id="leg-c">--</span>
           </span>
@@ -394,7 +397,7 @@
   <script src="./js/core/chart-dependencies.js"></script>
   <script src="./js/strategy/chart-fallback-engine.js"></script>
   <script src="./js/market/chart-indicators.js"></script>
-  <script src="./js/ui/chart-setup.js?cx=1&amp;v=5.2.0"></script>
+  <script src="./js/ui/chart-setup.js?cx=1&amp;v=5.2.0-brt"></script>
   <script src="./js/market/liquidity-book.js"></script>
   <script src="./js/ui/liquidity-view.js"></script>
   <script src="./js/strategy/wyckoff-candle-events.js"></script>
@@ -404,14 +407,14 @@
   <script src="./js/ui/chart-markers.js?v=paper-entries-1"></script>
   <script src="./js/ui/flow-view.js"></script>
   <script src="./js/market/chart-data.js"></script>
-  <script src="./js/ui/indicator-view.js"></script>
+  <script src="./js/ui/indicator-view.js?v=brt1"></script>
   <script src="./js/ml/chart-analysis-1.js"></script>
   <script src="./js/ml/chart-analysis-2.js?v=5.0.2"></script>
   <script src="./js/ml/chart-training.js"></script>
   <script src="./js/strategy/shared-e123-decision.js?v=5.5.1-feed-ui"></script>
   <script src="./js/core/engine-control-config.js?v=5.5.1-feed-ui"></script>
-  <script src="./js/ui/ml-view.js?v=5.2.2"></script>
-  <script src="./js/ui/chart-sidebar.js"></script>
+  <script src="./js/ui/ml-view.js?v=5.2.2-brt"></script>
+  <script src="./js/ui/chart-sidebar.js?v=brt1"></script>
   <script src="./js/market/chart-live.js?v=5.4-paper-entries-1"></script>
   <script src="./js/ui/chart-events-1.js"></script>
   <script src="./js/ui/chart-events-2.js?v=5.3"></script>
