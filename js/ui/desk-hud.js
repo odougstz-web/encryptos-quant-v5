@@ -53,6 +53,7 @@
       return {bar,name};
     });
     let previous;
+    const watchList=root.CarbonX?.watch(select);
     function update() {
       const {symbol,tf,demo,radar,eassetsRanges} = context();
       const rows = demo ? [] : root.SuperSnapshot.read();
@@ -62,6 +63,7 @@
       const scanned = Array.isArray(radar?.scannedQueue) ? radar.scannedQueue : [];
       const fresh = !demo && age >= 0 && age <= 120000 &&
         (Array.isArray(radar?.scannedQueue) || radar?.scanCoverage?.schemaVersion === 1);
+      watchList?.({rows,scanned:fresh?scanned:[],radar:fresh?radar:null,coins:!demo?context().coins:null,current:symbol,tf});
       const remote = fresh && scanned.find(match);
       const value = local?.score ?? remote?.score;
       const score = Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;

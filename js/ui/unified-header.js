@@ -506,6 +506,7 @@
     cockpit.id = 'eq-chart-cockpit-v2';
 
     var left = document.createElement('div');
+    left.className="cx-instrument";
     left.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;flex-shrink:0;';
 
     if (!IN_IFRAME) {
@@ -535,6 +536,11 @@
     btnTfMob.className = 'eq-ht-btn';
     btnTfMob.style.display = isMobileViewport ? 'inline-flex' : 'none';
     btnTfMob.innerHTML = '<span id="eq-active-tf-lbl">15m</span>' + SVG.chev;
+    var initialTf=new URLSearchParams(location.search).get('tf');
+    var selectedTf=Array.from(tfBar?.querySelectorAll('[data-tf]')||[]).find(function(btn){
+      return btn.dataset.tf===initialTf;
+    });
+    if(selectedTf)btnTfMob.querySelector('span').textContent=selectedTf.textContent;
     center.appendChild(btnTfMob);
 
     var popTf = document.createElement('div');
@@ -745,6 +751,14 @@
     });
     appHeader.style.padding = '0';
     appHeader.style.border = '0';
+    if(document.body.dataset.cx==="chart"){
+      var heading=document.createElement("div");
+      heading.className="cx-chart-heading";
+      heading.innerHTML="<span>Workspace</span> / <strong>Gráfico e estrutura</strong>";
+      var connection=document.getElementById("chart-connection-status");
+      if(connection)heading.appendChild(connection);
+      appHeader.appendChild(heading);
+    }
     appHeader.appendChild(cockpit);
 
     polishChartSidebarAndMobileDock();

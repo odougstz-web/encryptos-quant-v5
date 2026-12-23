@@ -33,8 +33,10 @@
 <link rel="stylesheet" href="./css/theme-carbon.css" />
   <link rel="stylesheet" href="./css/layout-mobile-pc.css" />
 <link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
+<link rel="stylesheet" href="./css/carbon-x.css?v=1">
+<script defer src="./js/ui/carbon-x.js?v=1"></script>
 </head>
-<body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10 eq-premium">
+<body class="font-sans antialiased min-h-[100dvh] bg-terminal-950 text-[#f4f4f5] pb-[88px] lg:pb-10 eq-premium" data-cx="db">
 
   <div id="toast-wrap" class="fixed top-14 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs sm:max-w-sm"></div>
 
@@ -120,6 +122,9 @@
   </header>
 
   <main class="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+    <div class="cx-heading"><div><small>ENCRYPTOS / RESEARCH</small><h1>Banco de sinais</h1></div>
+      <nav aria-label="Seções"><a href="#telegram-signal-diagnostics">Diagnóstico</a><a href="#cx-policy">Curadoria</a><a href="#cx-filters">Filtros</a><a href="#sec-signals-list">Registros</a></nav>
+    </div>
     <section id="telegram-signal-diagnostics" class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -133,7 +138,7 @@
       </div>
     </section>
     <!-- 1. CENTRAL DE POLÍTICA DE ARMAZENAMENTO, FAXINA 1-CLIQUE & RETREINO 16D -->
-    <section class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3">
+    <section id="cx-policy" class="bg-terminal-900 border border-terminal-700 rounded-2xl p-3.5 sm:p-4 space-y-3">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div class="space-y-1">
           <div class="flex items-center gap-2 flex-wrap">
@@ -181,7 +186,7 @@
     <section id="kpi-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 font-mono tabular-nums"></section>
 
     <!-- 3. ABAS & FILTROS -->
-    <section class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3 space-y-3">
+    <section id="cx-filters" class="bg-terminal-900 border border-terminal-800 rounded-2xl p-3 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
           <button type="button" data-view-tab="SIGNALS" class="view-tab-btn px-3 py-1.5 rounded-xl bg-white text-[#050506] font-extrabold">📋 Sinais &amp; Escolha</button>

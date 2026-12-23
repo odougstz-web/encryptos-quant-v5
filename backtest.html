@@ -51,9 +51,11 @@
 <link rel="stylesheet" href="./css/theme-carbon.css" />
   <link rel="stylesheet" href="./css/layout-mobile-pc.css" />
 <link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
+<link rel="stylesheet" href="./css/carbon-x.css?v=1">
+<script defer src="./js/ui/carbon-x.js?v=1"></script>
 </head>
 
-<body class="bg-terminal-950 text-[#f4f4f5] font-sans antialiased min-h-[100dvh] pb-24 lg:pb-12 overflow-x-hidden selection:bg-[#00ff88]/20 selection:text-[#00ff88] eq-premium">
+<body class="bg-terminal-950 text-[#f4f4f5] font-sans antialiased min-h-[100dvh] pb-24 lg:pb-12 overflow-x-hidden selection:bg-[#00ff88]/20 selection:text-[#00ff88] eq-premium" data-cx="lab">
 
   <!-- TOASTS -->
   <div id="toast-wrap" class="fixed top-16 right-3 left-3 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"></div>
@@ -155,9 +157,12 @@
 
   <!-- CONTEÚDO PRINCIPAL -->
   <main class="max-w-[1440px] mx-auto px-3 sm:px-5 pt-3.5 space-y-3.5">
+    <div class="cx-heading"><div><small>ENCRYPTOS / RESEARCH</small><h1>Lab IA</h1></div>
+      <nav aria-label="Seções"><a href="#cx-universe">Universo</a><a href="#cx-params">Parâmetros</a><a href="#cx-equity">Patrimônio</a><a href="#cx-results">Resultados</a></nav>
+    </div>
 
     <!-- 1. KPIs DO SCANNER LIVE (4 CARDS CLICÁVEIS) -->
-    <section class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 font-mono tabular-nums">
+    <section id="cx-universe" class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 font-mono tabular-nums">
       <button type="button" data-scan-bucket="ignition" class="scanner-kpi-card text-left hud-surface hover:border-terminal-700 rounded-2xl p-3 transition active:scale-[0.99]">
         <div class="text-[9.5px] sm:text-[10px] uppercase text-[#8a8a95]">Ignição ≥ 68</div>
         <div id="scan-kpi-ignition" class="text-xl font-extrabold sem-great mt-0.5">0</div>
@@ -181,7 +186,7 @@
     </section>
 
     <!-- 2. CONTROLE DO SCANNER, ESTRATÉGIA, ALAVANCAGEM 10X, STOP 100% E BE +5% -->
-    <section class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
+    <section id="cx-params" class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
       <!-- Linha A: Cestas do Scanner -->
       <div class="space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -403,7 +408,7 @@
     </section>
 
     <!-- 3. KPIs CONSOLIDADOS (ESCALA SEMÂNTICA 5 NÍVEIS) -->
-    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 font-mono tabular-nums">
+    <section id="cx-metrics" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 font-mono tabular-nums">
       <div class="hud-surface rounded-2xl p-3">
         <div id="kpi-net-title" class="text-[9.5px] text-[#8a8a95] uppercase">Retorno ROE (10x)</div>
         <div id="kpi-net-sum" class="text-base sm:text-lg font-extrabold sem-neutral mt-0.5">--%</div>
@@ -437,7 +442,7 @@
     </section>
 
     <!-- 4. CURVA DE PATRIMÔNIO INTERATIVA -->
-    <section class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-2 font-mono">
+    <section id="cx-equity" class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-2 font-mono">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 id="equity-chart-title" class="text-xs sm:text-sm font-extrabold text-white">📈 Curva de Patrimônio Acumulada (Pós-Taxas 0,15%)</h2>
@@ -451,7 +456,7 @@
     </section>
 
     <!-- 5. RESULTADOS DO BACKTEST + SCANNER -->
-    <section class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
+    <section id="cx-results" class="hud-surface rounded-2xl p-3.5 sm:p-4 space-y-3 font-mono">
       <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
         <div class="relative flex-1 max-w-md">
           <input id="result-search-input" type="text" placeholder="Filtrar moeda nos resultados..."
