@@ -30,7 +30,7 @@ const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js')
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.44';
+const VERSION = '5.6.45';
 const {inspectEntryTrap}=require('./paper-entry-trap');
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
@@ -1831,6 +1831,11 @@ function recordSignalCandidate(tgState, event) {
     entryTrap:event.structureAudit?.entryTrap??null,
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
+    ...(event.structureAudit?.localLtb?{diagonalTiming:{
+      state:event.structureAudit.localLtb.state,
+      promoted:event.structureAudit.localLtb.promotedFromArming===true,
+      ...(event.structureAudit.legacyReceipt?.diagonal?{receipt:event.structureAudit.legacyReceipt.diagonal}:{})
+    }}:{}),
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
   };
   diag.recent.unshift(sample);
