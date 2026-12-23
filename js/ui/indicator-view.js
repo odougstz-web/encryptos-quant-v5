@@ -62,7 +62,8 @@ function renderIndicatorSubPanes() {
           layout: { background: { color: '#050506' }, textColor: '#8a8a95', fontFamily: '"JetBrains Mono", monospace', fontSize: 9 },
           grid: { vertLines: { color: 'rgba(35, 35, 41, 0.30)' }, horzLines: { color: 'rgba(35, 35, 41, 0.30)' } },
           rightPriceScale: { borderColor: '#232329', scaleMargins: { top: 0.18, bottom: 0.15 } },
-          timeScale: { visible: false },
+          localization: { timeFormatter: root.EncryptosChartTime.timeFormatter },
+          timeScale: { visible: false, tickMarkFormatter: root.EncryptosChartTime.tickMarkFormatter },
           crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal }
         });
 

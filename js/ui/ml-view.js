@@ -137,7 +137,7 @@
       if (!Number.isFinite(tsSec) || tsSec <= 0) return '--';
       try {
         return new Date(tsSec * 1000).toLocaleString('pt-BR', {
-          day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+          timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
         });
       } catch (_) {
         return '--';
@@ -1417,7 +1417,7 @@
                   ${ds.slice(0, 80).map((d) => `
                     <tr>
                       <td class="py-2 px-3 font-bold text-white">${esc(d.symbol)} <span class="text-[#8a8a95]">${esc(String(d.tf || '').toUpperCase())}</span></td>
-                      <td class="py-2 px-2.5 text-[#8a8a95]">${new Date(d.time * 1000).toLocaleString('pt-BR')}</td>
+                      <td class="py-2 px-2.5 text-[#8a8a95]">${new Date(d.time * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</td>
                       <td class="py-2 px-2.5">${d.tpsJump}x · ${(0, __eqDeps.fmtSigned)(d.cvdPct, 1, '%')} · ${(0, __eqDeps.fmtSigned)(d.expBtc, 1)}</td>
                       <td class="py-2 px-2.5">R${d.rangeLvl} · RSI ${d.rsi}</td>
                       <td class="py-2 px-2.5 sem-great font-bold">+${d.mfePct}% (${d.mfeR}R)</td>

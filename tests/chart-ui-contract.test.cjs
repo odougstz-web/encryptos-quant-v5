@@ -226,3 +226,25 @@ test('Safari mobile entry points share the native mobile shell without redirecti
   assert.equal(runRedirect('/index.html', '', { embedded: true }).length, 0);
   assert.equal(runRedirect('/index.html', '', { mobile: false }).length, 0);
 });
+
+test('Chart and Desk render UTC candle timestamps in Brasília without altering them', () => {
+  const clock = require('../js/ui/chart-timezone.js');
+  const epoch = Date.parse('2026-12-23T22:49:00Z') / 1000;
+  assert.equal(clock.zone, 'America/Sao_Paulo');
+  assert.equal(clock.tickMarkFormatter(epoch, 3), '19:49');
+  assert.equal(clock.timeFormatter(epoch), '23/12/2026 19:49 BRT');
+  const rollover = Date.parse('2026-12-24T01:15:00Z') / 1000;
+  assert.equal(clock.timeFormatter(rollover), '23/12/2026 22:15 BRT');
+  assert.equal(clock.tickMarkFormatter(rollover, 2), '23/12');
+  assert.equal(clock.tickMarkFormatter(Date.parse('2026-12-24T03:00:00Z') / 1000, 3), '24/12');
+  assert.equal(clock.timeFormatter({year:2026,month:12,day:24}), '24/12/2026');
+  for (const page of ['chart.html','desk.html']) {
+    const source = read(page);
+    assert.ok(source.indexOf('chart-timezone.js') >= 0);
+    assert.match(source, /Horário de Brasília/);
+  }
+  for (const file of ['js/ui/chart-setup.js','js/ui/indicator-view.js','desk.html']) {
+    assert.match(read(file), /EncryptosChartTime\.tickMarkFormatter/);
+    assert.match(read(file), /EncryptosChartTime\.timeFormatter/);
+  }
+});

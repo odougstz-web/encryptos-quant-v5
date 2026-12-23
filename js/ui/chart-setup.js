@@ -60,7 +60,9 @@ function initChart() {
           autoScale: __eqDeps.STATE.autoSnap,
           scaleMargins: { top: 0.10, bottom: 0.18 }
         },
+        localization: { timeFormatter: root.EncryptosChartTime.timeFormatter },
         timeScale: {
+          tickMarkFormatter: root.EncryptosChartTime.tickMarkFormatter,
           borderColor: '#232329',
           timeVisible: true,
           secondsVisible: false,

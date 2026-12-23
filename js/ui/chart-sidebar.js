@@ -12,7 +12,7 @@ function renderSignalsSidebar() {
             <div class="bg-terminal-950 border border-terminal-800 rounded-xl p-2.5 flex items-center justify-between text-[10.5px]">
               <div>
                 <strong class="${m.side === 'LONG' ? 'sem-great' : 'sem-bad'}">${m.side === 'LONG' ? '🚀 IGNIÇÃO' : '🩸 FLUSH'}</strong>
-                <span class="text-[#8a8a95] ml-1">${new Date(m.time * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                <span class="text-[#8a8a95] ml-1">${root.EncryptosChartTime.timeFormatter(m.time)}</span>
                 <div class="text-[10px] text-[#8a8a95] mt-0.5">TPS ${(m.tpsJump || 1).toFixed(1)}x · EXP ${(0, __eqDeps.fmtSigned)(m.exp, 1)} · RSI ${(m.rsi || 50).toFixed(0)}</div>
               </div>
               <strong class="text-white">$${(0, __eqDeps.fmtPrice)(m.price)}</strong>
