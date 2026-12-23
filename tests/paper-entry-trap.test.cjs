@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {inspectEntryTrap}=require('../cloud-worker/paper-entry-trap');
+const {inspectEntryTrap,createEntryTrap,MICRO,PENDING}=require('../cloud-worker/paper-entry-trap');
 const M=60000,W=5*M,T=Date.UTC(2026,0,1,12),symbol='TESTUSDT',now=T+2*M+1000;
 const bar=(t,w,o,h,l,c)=>({marketSource:'BINANCE_USDM',marketSymbol:symbol,marketTf:w===M?'1m':'5m',
   marketTransport:'BINANCE_USDM_PUBLIC_WS',marketOpenTimeMs:t,marketCloseTimeMs:t+w-1,marketObservedAtMs:t+w,
@@ -32,6 +32,8 @@ test('a valid 5m breakout retest is not a trap; closing below the actual breakou
 test('missing, stale and wrong-contract bars do not become trap verdicts',()=>{
  const drop=[...stable,bar(T-W,W,102,103,97,98)];
  assert.equal(exec(drop,[],100.5).status,'RECLAIM_UNVERIFIED');
+ assert.equal(exec(drop,[],100.5).defer,true);
+ assert.equal(exec(drop,[],100.5).reason,PENDING);
  assert.equal(exec(drop.slice(0,-1),[],98).status,'UNAVAILABLE');
  assert.equal(exec([...stable,{...drop.at(-1),marketSymbol:'OTHERUSDT'}],[],98).status,'UNAVAILABLE');
 });
@@ -42,4 +44,37 @@ test('rolling a broken floor into the next candle is not recovery; a new defende
  assert.equal(exec([...prior,drop,a,b],[],95).defer,true);
  const recovered=bar(T-W,W,96,99,94,98);
  assert.equal(exec([...prior,drop,a,recovered],[],98.5).defer,false);
+});
+
+const t1=now-1000;
+const microBars=Array.from({length:16},(_,i)=>bar(t1-(16-i)*M,M,100,101,99,100));
+const inspect=(guard,t,one,price,setup='E1',five=[])=>guard({symbol,now:t,price,entryTf:'5m',setup,stream:{closedWindow:(s,tf)=>tf==='1m'?one:five}});
+test('micro drop needs both conditions and cannot be bypassed by switching molds',()=>{
+ const g=createEntryTrap();
+ assert.equal(inspect(g,now,microBars,99).defer,false);
+ assert.equal(inspect(g,now,microBars,95).defer,false);
+ assert.equal(inspect(g,now,microBars,94).reason,MICRO);
+ assert.equal(inspect(g,now,microBars.slice(1),99.1,'E3').reason,MICRO);
+ assert.equal(inspect(g,now,microBars,99.1,'E3').defer,true);
+ assert.equal(inspect(g,now,[],undefined).reason,MICRO);
+ const red=bar(t1,M,94,100,93,98);
+ assert.equal(inspect(g,now+M,[...microBars,red],99.3).defer,true);
+ const reclaim=bar(t1+M,M,98,100,97,99.5);
+ assert.equal(inspect(g,now+2*M,[...microBars,red,reclaim],99.6).status,'RECLAIMED');
+});
+test('missing 1m without proven failure is not a new veto',()=>{
+ assert.equal(inspect(createEntryTrap(),now,microBars.slice(1),94).defer,false);
+ for(const bad of [{marketSymbol:'OTHERUSDT'},{marketObservedAtMs:now+1}])assert.equal(inspect(createEntryTrap(),now,[...microBars.slice(0,-1),{...microBars.at(-1),...bad}],94).defer,false);
+});
+test('new defended base or bounded expiry are distinct',()=>{
+ const g=createEntryTrap();assert.equal(inspect(g,now,microBars,94).defer,true);
+ const a=bar(t1,M,94,95,92,94),b=bar(t1+M,M,94,96,93,95.5),c=bar(t1+2*M,M,95.5,97,95,96.5);
+ assert.equal(inspect(g,now+3*M,[...microBars,a,b,c],96.5).status,'NEW_DEFENDED_BASE');
+ const h=createEntryTrap();assert.equal(inspect(h,now,microBars,94).defer,true);
+ assert.equal(inspect(h,now+5*M+1,[],94).status,'EXPIRED_NOT_RECLAIMED');
+});
+test('recovered 5m floor does not bypass an unresolved micro failure',()=>{
+ const g=createEntryTrap(), prior=stable.map(b=>({...b,low:90})), drop=bar(T-W,W,102,103,89,89.5);
+ assert.equal(inspect(g,now,microBars,94,'E1',[...prior,drop]).reason,MICRO);
+ assert.equal(inspect(g,now,microBars,99.1,'E2',[...prior,drop]).reason,MICRO);
 });

@@ -29,7 +29,7 @@ const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.42';
+const VERSION = '5.6.43';
 const {inspectEntryTrap}=require('./paper-entry-trap');
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
@@ -1827,6 +1827,7 @@ function recordSignalCandidate(tgState, event) {
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
+    entryTrap:event.structureAudit?.entryTrap??null,
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
   };
   diag.recent.unshift(sample);
@@ -4684,10 +4685,10 @@ async function runCloudAlertCycle() {
         return {ok:false,reason:'LONG_SEM_AUTORIDADE_SUPER_PANEL_V14'};
       const receipt=audit.legacyReceipt;
       const entryQuote=paperUsdmStream?.window(sym,sig.tf,1,now)?.at(-1);
-      if(entryQuote){
-        const trap=inspectEntryTrap({symbol:sym,now,price:entryQuote.close,stream:paperUsdmStream});
-        if(trap.defer)return {ok:false,reason:trap.reason};
-      }
+      const trapQuote=entryQuote||paperUsdmStream?.window(sym,'1m',1,now)?.at(-1);
+      const trap=inspectEntryTrap({symbol:sym,now,price:trapQuote?.close,stream:paperUsdmStream});
+      decisionSample.entryJournal.finalEntryTrap={...trap,checkedAt:now};
+      if(trap.defer)return {ok:false,reason:trap.reason};
       if(receipt?.microRecovery){
         const live=paperUsdmStream?.window(sym,'1m',1,now)?.at(-1);
         if(!live||live.marketSource!=='BINANCE_USDM'||live.marketSymbol!==sym||live.marketTf!=='1m'||live.marketTransport!=='BINANCE_USDM_PUBLIC_WS'||now-live.marketObservedAtMs>14000||live.marketObservedAtMs>now||live.marketOpenTimeMs!==Math.floor(now/60000)*60000||live.low<=receipt.microRecovery.defendedLow)return {ok:false,reason:'retomada_micro_sem_cotacao_fresca'};
@@ -5033,7 +5034,7 @@ async function runCloudAlertCycle() {
     paperReentryWatch: Object.fromEntries(activeReentrySymbols(tgState.secondChanceBySym,Date.now())
       .slice(0,64).flatMap(sym=>{const obs=readBeWatch(tgState.secondChanceBySym[sym],sym);return obs?[[sym,obs]]:[];})),
     paperAlphaRegistry:describeAlphaRegistry(ALPHA_REGISTRY,Date.now()),
-    paperEntryTimingPolicy:{mode:'STRUCTURAL_TRAP_ONLY_WITH_ORIGINAL_TIMING',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:3.5,existingSurfUnchanged:true},
+    paperEntryTimingPolicy:{mode:'STRUCTURAL_TRAP_ONLY_WITH_ORIGINAL_TIMING',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:3.5,existingSurfUnchanged:true,microActiveFall:true},
     timelineEntryPolicy:{mode:'OPTIONAL_ARMING_RECHECK',scope:'PAPER_E1_E3',source:'NATIVE_1M_EMA_AND_USDM_CLOSED',rankingUnchanged:true},
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
