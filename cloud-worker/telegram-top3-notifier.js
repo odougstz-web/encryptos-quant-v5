@@ -30,11 +30,12 @@ const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js')
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.44';
+const VERSION = '5.6.45';
 const {inspectEntryTrap}=require('./paper-entry-trap');
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
+const {recordDiagonalQuarters}=require('./paper-diagonal');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -1832,6 +1833,11 @@ function recordSignalCandidate(tgState, event) {
     entryTrap:event.structureAudit?.entryTrap??null,
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
+    ...(event.structureAudit?.localLtb?{diagonalTiming:{
+      state:event.structureAudit.localLtb.state,
+      promoted:event.structureAudit.localLtb.promotedFromArming===true,
+      ...(event.structureAudit.legacyReceipt?.diagonal?{receipt:event.structureAudit.legacyReceipt.diagonal}:{})
+    }}:{}),
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
   };
   diag.recent.unshift(sample);
@@ -4521,6 +4527,7 @@ async function runCloudAlertCycle() {
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
   if(recordFastQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
+  if(recordDiagonalQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
 
   const canonicalEquity = Number(canonicalPaperState?.account?.equityUsd);
   // The legacy local-state mirror was removed. Sizing now uses only canonical

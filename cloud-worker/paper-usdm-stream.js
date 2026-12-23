@@ -46,7 +46,8 @@ function decode(message, now) {
 }
 
 function toRow(a,sym,tf,closed,now){
-  const historical=closed&&[REST,RECORDER,ARCHIVE,ARCHIVE_AGG].includes(a?.[12]);
+  if(a?.[12]===AGG_MACRO&&!MACRO_FRAMES.includes(tf))return null;
+  const historical=closed&&[REST,RECORDER,ARCHIVE,ARCHIVE_AGG,AGG_MACRO].includes(a?.[12]);
   if(!Array.isArray(a)||a.length!==(historical?13:12)||!a.slice(0,12).every(Number.isFinite))return null;
   const [openMs,closeMs,eventMs,arrivalMs,open,high,low,close,base,quote,buy,trades]=a;
   const step=MS[tf];
@@ -85,6 +86,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   const providesFullHistory=warmFrames.length>1;
   const needed=(sym,tf)=>tf==='1m'&&sym!=='BTCUSDT'&&reentryWarmSymbols.includes(sym)?80:providesFullHistory?minClosed(sym,tf):HISTORY_REQUIRED;
   const hydrating=new Map(), nextWarm=new Map(), nextBackup=new Map();
+  let repairCursor=0,lastRepair=0,macroRepairs=0;
   let archiveBusy=false, archiveRestored=0, archiveStatus=archiveFetch?'IDLE':'OFF';
   const nextArchive=new Map(), nextFrameBackup=new Map();
   let frameBackupBusy=false, frameBackupRestored=0;
@@ -105,7 +107,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     const st=store(sym,tf), old=st.closed.get(p[0]);
     // Preserve WS closes over history, including when a REST request races
     // a final WS event. An existing REST record can be upgraded to WS.
-    if(old && (old.length===12||p.length!==12))return;
+    if(old && (old.length===12||(p.length!==12&&!(old[12]===AGG_MACRO&&p[12]!==AGG_MACRO))))return;
     st.closed.set(p[0],p);
     while(st.closed.size>capFor(tf,sym))st.closed.delete(Math.min(...st.closed.keys()));
     if(persist&&st.closed.has(p[0])){
@@ -144,6 +146,39 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   }
   function closedRow(sym,tf,t,at){
     return nativeClose(sym,tf,t,at)||repairedClose(sym,tf,t,at);
+  }
+  // A native macro close can be missed at a recorder/worker handover even
+  // when the complete child tape was received. Persist only exact aligned
+  // repairs before the child ring evicts them, with actual receipt provenance.
+  function retainMacroRepairs(at,force=false){
+    if(!write||!symbols.length||(!force&&at-lastRepair<10000))return;
+    lastRepair=at;
+    const order=[...new Set([...managedSymbols,...symbols])];
+    const count=Math.min(10,order.length);
+    let filled=0,visited=0;
+    for(;visited<count&&filled<12;visited++){
+      const sym=order[(repairCursor+visited)%order.length];
+      if(hydrating.has(sym))continue;
+      for(const tf of MACRO_FRAMES){
+        if(!frames.includes(tf)||!frames.includes(CHILD[tf]))continue;
+        const width=MS[tf],child=CHILD[tf],childState=states.get(sym+':'+child);
+        if(!childState?.closed.size)continue;
+        const depth=Math.min(capFor(tf,sym),Math.floor(capFor(child,sym)*MS[child]/width));
+        const end=Math.floor(at/width)*width;
+        for(let i=1;i<=depth&&filled<12;i++){
+          const start=end-i*width;
+          if(at<start+width+5000||states.get(sym+':'+tf)?.closed.has(start))continue;
+          const b=repairedClose(sym,tf,start,at);
+          if(!b)continue;
+          const p=[start,b.marketCloseTimeMs,b.marketObservedAtMs,b.marketObservedAtMs,
+            b.open,b.high,b.low,b.close,b.rawVolCoin,b.volume,b.takerBuyVol,b.observedTrades,AGG_MACRO];
+          if(!toRow(p,sym,tf,true,at))continue;
+          remember(sym,tf,p,true);
+          if(states.get(sym+':'+tf)?.closed.has(start)){macroRepairs++;filled++;}
+        }
+      }
+    }
+    repairCursor=(repairCursor+Math.max(1,visited))%order.length;
   }
   function closedCount(sym,tf,at=now()){
     return closedWindow(sym,tf,capFor(tf,sym),at).length;
@@ -199,7 +234,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     const depth=(sym,tf)=>tf==='1m'?needed(sym,tf):tf==='5m'&&frames.includes('15m')&&
       closedCount(sym,'5m',at)>=HISTORY_REQUIRED&&closedCount(sym,'15m',at)<needed(sym,'15m')?
       Math.min(3*needed(sym,'15m'),capFor('5m',sym)):tf==='15m'?Math.min(needed(sym,tf),capFor(tf,sym)):
-      tf==='1h'?24:tf==='4h'?6:tf==='1d'?2:0;
+      MACRO_FRAMES.includes(tf)?Math.min(needed(sym,tf),capFor(tf,sym)):0;
     const jobs=order.filter(sym=>wanted.has(sym)).flatMap(sym=>backupFrames.filter(tf=>frames.includes(tf)&&depth(sym,tf)&&
       !hydrating.has(sym)&&at>=(nextFrameBackup.get(sym+':'+tf)??0)&&closedCount(sym,tf,at)<depth(sym,tf))
       .map(tf=>({sym,tf}))).slice(0,6);
@@ -207,15 +242,19 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     frameBackupBusy=true;
     try{
       await Promise.all(jobs.map(async({sym,tf})=>{
-        nextFrameBackup.set(sym+':'+tf,at+(tf==='1m'?3:10)*60000);
+        const macroMinimum={'1h':24,'4h':6,'1d':2}[tf];
+        const retry=macroMinimum&&closedCount(sym,tf,at)>=macroMinimum?30:tf==='1m'?3:10;
+        nextFrameBackup.set(sym+':'+tf,at+retry*60000);
         try{
           const snapshots=await backupRead(sym,tf),received=now();
           if(!wanted.has(sym)||!Array.isArray(snapshots))return;
           const end=Math.floor(received/MS[tf])*MS[tf];
           for(const snapshot of snapshots)for(const p of Object.values(snapshot||{})){
-            if(p?.length!==12||p[0]<end-capFor(tf,sym)*MS[tf]||p[0]>=end||!toRow(p,sym,tf,true,received))continue;
-            if(!states.get(sym+':'+tf)?.closed.has(p[0])){
-              const q=[...p];q[2]=received;q[3]=received;q.push(RECORDER);
+            const aggregate=MACRO_FRAMES.includes(tf)&&p?.length===13&&p[12]===AGG_MACRO;
+            if((p?.length!==12&&!aggregate)||p[0]<end-capFor(tf,sym)*MS[tf]||p[0]>=end||!toRow(p,sym,tf,true,received))continue;
+            const existing=states.get(sym+':'+tf)?.closed.get(p[0]);
+            if(!existing||existing[12]===AGG_MACRO&&!aggregate){
+              const q=p.slice(0,12);q[2]=received;q[3]=received;q.push(aggregate?AGG_MACRO:RECORDER);
               remember(sym,tf,q,true);frameBackupRestored++;
             }
           }
@@ -257,7 +296,8 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
             for(const p of packHistorical(rows,sym,tf,before,received,tf==='1h'?ARCHIVE:ARCHIVE_AGG)){
               // Preserve live and REST bars. Historical archive is evidence
               // only for closed intervals, never a current execution price.
-              if(!states.get(sym+':'+tf)?.closed.has(p[0])){remember(sym,tf,p,true);count++;}
+              const existing=states.get(sym+':'+tf)?.closed.get(p[0]);
+              if(!existing||existing[12]===AGG_MACRO){remember(sym,tf,p,true);count++;}
             }
           }
           archiveRestored+=count;
@@ -465,7 +505,9 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   }
   async function flush(force=false){
     const at=now();
-    if(!write||busy||!dirty.size||(!force&&at-lastFlush<10000))return;
+    if(!write||busy||(!force&&at-lastFlush<10000))return;
+    retainMacroRepairs(at,force);
+    if(!dirty.size)return;
     lastFlush=at;busy=true;
     const batch=new Map(dirty);
     try{
@@ -493,7 +535,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)
       }])),
       multiFrameBackup:{restored:frameBackupRestored,inFlight:frameBackupBusy,frames:backupFrames,
-        managedSymbols:managedSymbols.length,requested15m:44,ring5m: FIVE_CAP},
+        managedSymbols:managedSymbols.length,requested15m:44,ring5m: FIVE_CAP,macroRepairs},
       archiveHistory:{status:archiveStatus,restored:archiveRestored,inFlight:archiveBusy,source:'BINANCE_USDM_PUBLIC_DAILY_ARCHIVE',throughClosedUtcDay:true},
       history5m:{rest:historyStatus,backupRestored,backupPriorityRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};

@@ -557,7 +557,7 @@ jobs:
         run: node --test tests/cloud-engine-telegram-independence.test.cjs
 
       - name: Validar ledger Paper atômico, idempotência e reconciliação shadow
-        run: node --test tests/paper-account-ledger.test.cjs tests/paper-cloud-exit-frame.test.cjs tests/paper-usdm-stream.test.cjs tests/paper-structural-surf.test.cjs tests/paper-surf-market-feed.test.cjs tests/liquidity-context.test.cjs
+        run: node --test tests/paper-account-ledger.test.cjs tests/paper-cloud-exit-frame.test.cjs tests/paper-usdm-stream.test.cjs tests/paper-structural-surf.test.cjs tests/paper-usdm-public-archive.test.cjs tests/paper-usdm-surf-continuity.test.cjs tests/paper-surf-market-feed.test.cjs tests/liquidity-context.test.cjs
 
       - name: Validar ledgers Paper Bot e entrega Telegram
         run: node --test tests/paperbot-ledger-contract.test.cjs tests/engine-operational-sync.test.cjs
@@ -590,4 +590,4 @@ jobs:
         run: node --test tests/stabilization-ui-contract.test.cjs tests/carbon-sync.test.cjs
 
       - name: Testes do laboratório Paper offline (sem execução)
-        run: node --test tests/paper-fractal.test.cjs tests/paper-timeline-ignition.test.cjs tests/paper-entry-shadow.test.cjs tests/paper-runner-shadow.test.cjs tests/paper-shadow-replay.test.cjs tests/paper-entry-shadow-telemetry.test.cjs
+        run: node --test tests/paper-fractal.test.cjs tests/paper-diagonal.test.cjs tests/paper-timeline-ignition.test.cjs tests/paper-entry-shadow.test.cjs tests/paper-runner-shadow.test.cjs tests/paper-shadow-replay.test.cjs tests/paper-entry-shadow-telemetry.test.cjs

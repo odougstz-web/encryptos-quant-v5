@@ -75,3 +75,49 @@ test('multi-TF recorder recovers exact final rows, not fresh prices, and preserv
  assert.deepEqual(tape.window(sym,'1h',2,at),[]);
  assert.equal(tape.status().multiFrameBackup.restored,1);
 });
+
+test('macro repairs survive child ring eviction and restart, never create a live quote or fill a missing child',async()=>{
+ const Q=900000,at=midnight+12*H+6000,target=midnight+5*H,other=midnight+4*H;
+ const pack=(t,step,p=1)=>[t,t+step-1,t+step,t+step+2,p,p+.2,p-.1,p+.1,50,100,55,5];
+ const h={};
+ for(let i=1;i<=96;i++){
+   const t=midnight+12*H-i*H;
+   if(t!==target&&t!==other)h[t]=pack(t,H);
+ }
+ const quarters={};
+ for(const t of [target,other])for(let i=0;i<4;i++){
+   if(t===other&&i===2)continue;
+   quarters[t+i*Q]=pack(t+i*Q,Q);
+ }
+ const written={};
+ const tape=createPaperUsdmStream({recordedTfs:['15m','1h'],warmTfs:['15m','1h'],now:()=>at,makeSocket:fakeSocket,
+   read:async()=>({'15m':quarters,'1h':h}),write:async(_,batch)=>Object.assign(written,batch)});
+ tape.updateSymbols([sym]);await immediate();
+ assert.equal(tape.closedWindow(sym,'1h',95,at).length,7,'only the provable hour is repaired, the incomplete older hour stops continuity');
+ await tape.flush(true);
+ const persisted=Object.values(written).filter(p=>p[12]==='BINANCE_USDM_FINAL_ALIGNED_AGGREGATE');
+ assert.equal(persisted.length,1);assert.equal(persisted[0][0],target);
+ assert.equal(persisted[0][3],target+H+2);
+ assert.equal(tape.status().multiFrameBackup.macroRepairs,1);
+ const restarted=createPaperUsdmStream({recordedTfs:['15m','1h'],warmTfs:['15m','1h'],now:()=>at,makeSocket:fakeSocket,
+   read:async()=>({'1h':{...h,[target]:persisted[0]}})});
+ restarted.updateSymbols([sym]);await immediate();
+ assert.equal(restarted.closedWindow(sym,'1h',95,at).length,7);
+ assert.equal(restarted.closedWindow(sym,'1h',95,at)[0].marketTransport,'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE');
+ assert.deepEqual(restarted.window(sym,'1h',48,at),[]);
+});
+test('full macro target is backfilled even after recent 24h are ready and a genuine recorder close upgrades an aggregate',async()=>{
+ const at=midnight+12*H+6000,start=midnight+12*H,pack=(t)=>[t,t+H-1,t+H,t+H+2,1,1.2,.9,1.1,50,100,55,5];
+ const initial=Object.fromEntries(Array.from({length:26},(_,i)=>[i,pack(start-(i+1)*H)]));
+ initial[0]=[...initial[0],'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE'];
+ delete initial[25];
+ let calls=0;
+ const recorder=Object.fromEntries(Array.from({length:95},(_,i)=>[i,pack(start-(i+1)*H)]));
+ const tape=createPaperUsdmStream({recordedTfs:['1h','4h'],warmTfs:['1h','4h'],backupFrames:['1h'],now:()=>at,makeSocket:fakeSocket,
+   read:async()=>({'1h':initial}),backupRead:async()=>{calls++;return [recorder];}});
+ tape.updateSymbols([sym]);await immediate();
+ assert.equal(tape.closedWindow(sym,'1h',95,at).length,25);
+ await tape.recoverFrameBackup([sym]);await tape.recoverFrameBackup([sym]);
+ assert.equal(calls,1);assert.equal(tape.closedWindow(sym,'1h',95,at).length,95);
+ assert.equal(tape.closedWindow(sym,'1h',1,at)[0].marketTransport,'BINANCE_USDM_RECORDER_WS');
+});
