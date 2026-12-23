@@ -63,8 +63,10 @@
   </script>
   <link rel="stylesheet" href="./css/chart.css" />
 <link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
+<link rel="stylesheet" href="./css/carbon-x.css?v=1">
+<script defer src="./js/ui/carbon-x.js?v=1"></script>
 </head>
-<body class="eq-terminal-body font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-terminal-950 text-[#f4f4f5] eq-premium">
+<body data-cx="chart" class="eq-terminal-body font-sans antialiased h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-terminal-950 text-[#f4f4f5] eq-premium">
 
   <!-- TOAST DE NOTIFICAÇÕES -->
   <div id="toast-wrap" class="fixed top-12 right-3 z-50 flex flex-col gap-1.5 pointer-events-none max-w-xs"></div>
@@ -276,7 +278,7 @@
   </header>
 
   <!-- CORPO PRINCIPAL (PALCO GPU-ISOLADO + SIDEBAR RETRÁTIL / BOTTOM-SHEET MOBILE) -->
-  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+  <div class="cx-chart-grid flex-1 min-h-0 flex relative overflow-hidden">
     <main class="flex-1 min-w-0 flex flex-col bg-terminal-950 overflow-hidden pb-[52px] lg:pb-0">
       <!-- Palco Principal do Gráfico -->
       <div id="chart-stage" class="eq-chart-stage relative flex-1 min-h-[200px] w-full overflow-hidden" role="region" aria-label="Gráfico de preços e indicadores">
@@ -329,6 +331,7 @@
 
     <!-- PAINEL LATERAL DIREITO (RETRÁTIL NO PC & BOTTOM-SHEET ERGONÔMICO NO IPHONE) -->
     <aside id="right-sidebar" class="eq-intel-sidebar hidden lg:flex flex-col w-full lg:w-[340px] xl:w-[368px] h-[64dvh] lg:h-auto shrink-0 bg-terminal-900 border-t lg:border-t-0 lg:border-l border-terminal-800 rounded-t-3xl lg:rounded-none overflow-hidden z-30 fixed lg:static inset-x-0 bottom-0 lg:inset-auto shadow-[0_-18px_45px_rgba(0,0,0,0.85)] lg:shadow-none pb-[env(safe-area-inset-bottom)] lg:pb-0">
+      <div class="cx-inspector"><strong>Leitura de mercado</strong><small>Estrutura, fluxo e auditoria</small></div>
       <!-- Handle tátil Mobile -->
       <div class="lg:hidden flex justify-center pt-2 pb-0.5 bg-terminal-900">
         <div class="w-10 h-1 rounded-full bg-terminal-700"></div>
@@ -391,7 +394,7 @@
   <script src="./js/core/chart-dependencies.js"></script>
   <script src="./js/strategy/chart-fallback-engine.js"></script>
   <script src="./js/market/chart-indicators.js"></script>
-  <script src="./js/ui/chart-setup.js?v=5.2.0"></script>
+  <script src="./js/ui/chart-setup.js?cx=1&amp;v=5.2.0"></script>
   <script src="./js/market/liquidity-book.js"></script>
   <script src="./js/ui/liquidity-view.js"></script>
   <script src="./js/strategy/wyckoff-candle-events.js"></script>
@@ -413,7 +416,7 @@
   <script src="./js/ui/chart-events-1.js"></script>
   <script src="./js/ui/chart-events-2.js?v=5.3"></script>
   <script src="./js/ui/chart-app.js?v=paper-entries-2"></script>
-  <script src="./js/ui/unified-header.js"></script>
+  <script src="./js/ui/unified-header.js?v=cx1"></script>
   <script src="./js/ui/blackbox-copy-bridge.js?v=1.0.0"></script>
   <script src="./js/strategy/liquidity-watch.js?v=1"></script>
   <script src="./js/strategy/paper-entry-shadow.js?v=1"></script>

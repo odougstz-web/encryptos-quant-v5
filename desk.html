@@ -512,15 +512,17 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/desk-layout.css?v=4">
 <link rel="stylesheet" href="./css/desk-hud.css?v=2">
 <script src="./js/ui/super-snapshot.js?v=1"></script>
-<script src="./js/ui/desk-hud.js?v=8"></script>
+<script src="./js/ui/desk-hud.js?v=8-cx"></script>
 <link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.3">
 <link rel="stylesheet" href="./css/desk-positions.css?v=5-timeline">
 <script src="./js/strategy/paper-execution.js?v=1.0"></script>
 <script src="./js/ui/desk-live-marks.js?v=1"></script>
 <link rel="stylesheet" href="./css/timeline-context.css?v=1">
-<script src="./js/ui/desk-positions.js?v=7-timeline"></script>
+<script src="./js/ui/desk-positions.js?v=7-timeline-cx"></script>
+<link rel="stylesheet" href="./css/carbon-x.css?v=1">
+<script src="./js/ui/carbon-x.js?v=1"></script>
 </head>
-<body class="mode-cockpit eq-premium desk-carbon">
+<body data-cx="desk" class="mode-cockpit eq-premium desk-carbon">
 <div id="topToast" class="top-toast mono">
   <div>
     <div id="ttLbl" style="font-size:8px;font-weight:900;color:#00ff88;">ENCRYPTOS BOT • STATUS</div>
@@ -532,53 +534,49 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <div class="desk-root">
   <!-- ANDAR 1: HEADER + CHAVE DIRETA BOT TG TRUE/PAUSED + FILTRO MESTRE BTC -->
   <header class="top-header">
-    <div class="brand-l">
-      <a href="./index.html" class="chip mono" aria-label="Voltar ao terminal">←</a>
-      <button type="button" id="botAvatar" class="avatar" title="Configurar Desk" aria-label="Configurar Desk" aria-haspopup="dialog" aria-controls="cfgBg">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#58c8dc" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke="#00ff88" stroke-width="3"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke="#00ff88" stroke-width="3"/></svg>
+    <div class="cx-title"><span>Workspace /</span><h1>Trading Desk</h1></div>
+    <span id="cloudConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> CLOUD · CONECTANDO</span><span class="cx-mode">PAPER</span><button type="button" id="botAvatar" class="avatar" title="Configurar Desk" aria-label="Configurar Desk" aria-haspopup="dialog" aria-controls="cfgBg"><svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M3 6h7m4 0h7M3 18h11m4 0h3M10 3h4v6h-4zM14 15h4v6h-4z"/></svg>
       </button>
+    <details class="cx-tools"><summary>Controles</summary>
+          <div class="brand-l">
+      <a href="./index.html" class="chip mono" aria-label="Voltar ao terminal">←</a>
+
       <div style="min-width:0;">
-        <div class="dc-kicker"><span></span> ENCRYPTOS / QUANT TERMINAL</div><h1 class="b-title">Trading Desk</h1>
+        <div class="dc-kicker"><span></span> ENCRYPTOS / QUANT TERMINAL</div>
         <div class="b-meta mono">
           <span class="live-b"><span class="live-d"></span><span id="liveClk">SESSÃO 00:00</span></span>
           <span id="marketConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> MERCADO · CONECTANDO</span>
-          <span id="cloudConn" class="conn-pill connecting" role="status" aria-live="polite"><i></i> CLOUD · CONECTANDO</span>
+
           <span id="runModePill" class="run-mode-pill" role="status" aria-live="polite">NUVEM · MONITORAMENTO</span>
           <span id="btcMacroPill" style="color:#38bdf8;font-weight:700;">BTC Mestre: sync...</span>
           <span id="wlHdrTxt">0W / 0L</span>
         </div>
         <div class="ctrl-r mono">
           <button id="btnBotTgToggle" type="button" class="chip amb" title="Alterna o estado do roteador de alertas do Telegram via Firebase">Paper · Consultando</button>
-          <button id="btnAutoRadar" type="button" class="chip grn">🔄 Giro Alts: ON</button>
+          <button id="btnAutoRadar" type="button" class="chip grn">Giro Alts: ON</button>
           <button id="btnCfg" type="button" class="chip on" aria-haspopup="dialog" aria-controls="cfgBg">Configurar Desk</button>
         </div>
       </div>
     </div>
-    <div class="eq-r mono">
-      <div class="eq-label mono">SALDO PAPER</div>
-      <div id="bigBal" class="eq-big" title="Saldo realizado do Ledger Paper">—</div>
-      <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">1.0x</span><span id="gainPill" class="gpill">—</span></div>
-      <div class="eq-caption mono">Sem P&L flutuante · não é saldo da corretora</div>
-    </div>
-  </header>
   <nav class="dc-rail" aria-label="Áreas do Desk">
     <a href="#dc-chart"><span>01</span> Gráfico</a><a href="#dc-radar"><span>02</span> Radar</a>
     <a href="#dc-audit"><span>03</span> Auditoria</a><a href="#dc-paper"><span>04</span> Paper</a>
     <a href="#dc-flow"><span>05</span> Fluxo</a><a href="#configSyncPanel"><span>06</span> Conexões</a>
   </nav>
-  <span class="dc-stat-cue">Métricas Paper <span>Deslize para ver as seis →</span></span>
-  <section class="stat-strip" tabindex="0" aria-label="Resumo operacional do terminal">
-    <article class="stat-card"><span class="stat-label" id="statPnlLabel">P&L REALIZADO</span><strong class="stat-value" id="statPnl">--</strong><small>Líquido contabilizado</small></article>
-    <article class="stat-card"><span class="stat-label">MARGEM PAPER</span><strong class="stat-value" id="statWin">--</strong><small>Após parciais</small></article>
-    <article class="stat-card"><span class="stat-label">POSIÇÕES MONITORADAS</span><strong class="stat-value" id="statOpen">--</strong><small>Estado recebido da nuvem</small></article>
-    <article class="stat-card"><span class="stat-label">ALAVANCAGEM CONFIGURADA</span><strong class="stat-value" id="statLev">--</strong><small>Parâmetro do Bot</small></article>
-    <article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article>
-    <article class="stat-card"><span class="stat-label">REGIME BTC</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article>
-  </section>
+<div class="cx-stats"><article class="stat-card"><span class="stat-label">MARGEM PAPER</span><strong class="stat-value" id="statWin">--</strong><small>Após parciais</small></article><article class="stat-card"><span class="stat-label">ALAVANCAGEM CONFIGURADA</span><strong class="stat-value" id="statLev">--</strong><small>Parâmetro do Bot</small></article><article class="stat-card"><span class="stat-label">FILA DO RADAR</span><strong class="stat-value" id="statRadar">--</strong><small>Altcoins selecionadas</small></article></div>
+    </details>
+  </header>
+  <section class="cx-summary" aria-label="Resumo Paper">    <div class="eq-r mono">
+      <div class="eq-label mono" aria-label="SALDO PAPER">Saldo Paper · Realizado</div>
+      <div id="bigBal" class="eq-big" title="Saldo realizado do Ledger Paper">—</div>
+      <div class="eq-sub"><span id="multTxt" style="color:var(--tx2);">—</span><span id="gainPill" class="gpill">—</span></div>
+      <div class="eq-caption mono">Sem P&L flutuante · não é saldo da corretora</div>
+    </div>
+<article class="stat-card"><span class="stat-label" id="statPnlLabel">P&L REALIZADO</span><strong class="stat-value" id="statPnl">--</strong><small>Líquido contabilizado</small></article><article class="stat-card"><span class="stat-label">Posições</span><strong class="stat-value" id="statOpen">--</strong><small>Abertas no Ledger</small></article><article class="stat-card"><span class="stat-label">BTC mestre</span><strong class="stat-value stat-context" id="statRegime">AGUARDANDO</strong><small>Filtro mestre de mercado</small></article></section>
   <div class="dc-workspace" role="main" aria-label="Área operacional" id="dc-main">
     <div class="dc-market-grid">
       <section id="dc-chart" class="panel fl-chart" aria-labelledby="dcChartTitle" tabindex="-1">
-    <header class="dc-section-head"><div><span class="dc-kicker">01 / MERCADO</span><h2 id="dcChartTitle">Gráfico operacional</h2></div><span class="dc-tag">Candles e estrutura</span></header>
+    <header class="dc-section-head"><div><span class="dc-kicker">Estrutura de preço · leitura fractal</span><h2 id="dcChartTitle">Gráfico operacional</h2></div><span class="dc-tag"><span id="cx-market">—</span></span></header>
     <div class="ch-hdr mono">
       <div style="display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;">
         <span style="color:var(--grn);">●</span>
@@ -594,19 +592,19 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
           <button type="button" data-tf="1h" class="tf-b">1H</button>
           <button type="button" data-tf="4h" class="tf-b">4H</button>
         </div>
-        <button id="btnTogLtb" type="button" class="chip grn">📐 LTB</button>
+        <button id="btnTogLtb" type="button" class="chip grn">LTB</button>
         <button id="btnTogEma" type="button" class="chip on">EMA/F4</button>
         <button id="desk-paper-entries" type="button" class="chip" aria-pressed="true" title="Entradas simuladas confirmadas, nos candles de futuros">Entradas Paper</button>
-        <span id="posBadge" class="pos-b">RAIZ · F3</span>
+        <span id="posBadge" class="pos-b">—</span>
       </div>
     </div>
+      <div class="ch-float mono">
+        <span style="color:#eab308;">EMA29</span><span style="color:#22d3ee;">EMA46</span><span style="color:#aa9ff5;">EMA99</span>
+        <span>LTB / LTA</span>
+      </div>
     <div id="chStage" class="ch-stage">
       <div id="tvMount"></div>
       <canvas id="ltbCanvas"></canvas>
-      <div class="ch-float mono">
-        <span style="color:#eab308;">EMA29</span><span style="color:#22d3ee;">EMA46</span><span style="color:#58c8dc;">EMA99</span>
-        <span id="ltbStat" style="color:#00ff88;font-weight:800;">Auditando pivôs LTA/LTB...</span>
-      </div>
       <div id="liqFloat" class="liq-tag mono">EMA46 4H · CALCULANDO</div>
       <div id="cinHud" class="cin-hud pump mono">
         <div id="cinTop" style="font-size:8px;letter-spacing:.13em;color:#a7f3d0;font-weight:800;">ENCRYPTOS ALT HUNTER</div>
@@ -614,9 +612,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         <div id="cinSub" style="font-size:9.8px;color:#e2e8f0;font-weight:700;">LTB rompida perto da base com OI e Taker ativos</div>
       </div>
     </div>
+    <div class="cx-context"><div>Estrutura        <span id="ltbStat" style="color:#00ff88;font-weight:800;">—</span></div><div>Range 15m<b id="cx-range">—</b></div><div>OI 5m<b id="cx-oi">—</b></div><div>Liquidez<b id="cx-liq">—</b></div></div>
   </section>
       <aside id="dc-radar" class="panel rank-panel" aria-labelledby="dcRadarTitle" tabindex="-1">
-    <header class="dc-section-head"><div><span class="dc-kicker">02 / UNIVERSO</span><h2 id="dcRadarTitle">Radar eAssets</h2></div><span class="dc-tag">Triagem</span></header>
+    <header class="dc-section-head"><div><span class="dc-kicker">Top 5 · Universo eAssets</span><h2 id="dcRadarTitle">Radar · Oportunidades</h2></div><span class="dc-tag"><span id="cx-count">—</span></span></header>
+    <div class="cx-watch" id="cx-watch"></div>
+    <details id="cx-detail"><summary>Super Painel · Detalhes e vetos</summary>
+    <div id="cx-timeline"></div>
     <div id="signalHud" aria-label="Super Painel"></div>
     <div class="jh-rank">
     <div class="rank-head"><button type="button" id="rankToggle" aria-controls="deskLenses" aria-expanded="false">Top 3 · Radar</button><button class="chip" id="copyRanking">Copiar análise e vetos</button></div>
@@ -625,8 +627,44 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     <div id="rankReason" aria-live="polite"></div>
     <textarea id="rankText" readonly hidden aria-label="Copiar relatório manualmente"></textarea>
     </div>
+    </details>
   </aside>
     </div>
+    <section id="dc-paper" class="dc-section" aria-labelledby="dcPaperTitle" tabindex="-1">
+    <header class="dc-section-head"><div><span class="dc-kicker">Condução da onda · Conta simulada</span><h2 id="dcPaperTitle">Posições Paper</h2></div><span class="dc-tag">Ambiente simulado</span></header>
+    <div class="fl-mid">
+    <div class="panel eq-p dp-panel mono">
+      <details class="cx-manage"><summary>Gestão e sincronização</summary><div class="dp-top"><h3>Paper Bot 24/7 · Escada 0–4</h3><span id="strkPill" class="dp-status">Aguardando estado</span></div>
+      <p class="dp-context" id="dpContext">Aguardando leitura do Desk…</p>
+      <div class="dp-tools">
+        <button id="dpPause" type="button" class="dp-button">Consultar o worker</button>
+        <button id="dpRefresh" type="button" class="dp-button">↻ Sincronizar</button>
+        <a href="./signals-db.html" class="dp-button">▤ Sinais DB</a>
+      </div>
+        <div class="dp-tools"><button id="dpCloseAll" type="button" class="dp-button dp-danger" hidden>× Zerar Nuvem</button></div>
+      </details><div id="dpLive" hidden>
+        <div class="dp-tabs" role="group" aria-label="Lista de posições">
+          <button type="button" class="dp-button" data-dp-tab="cloud" aria-pressed="true">☁ Nuvem 24/7 (—)</button>
+          <button type="button" class="dp-button" data-dp-tab="local" aria-pressed="false">🛡 Local (—)</button>
+          <button type="button" class="dp-button" data-dp-tab="closed" aria-pressed="false">▤ Fechados (—)</button>
+        </div>
+        <p class="dp-virtual" id="dpNote">Posições simuladas. Fechar não envia ordem à corretora.</p>
+        <div class="cx-columns" aria-hidden="true"><span>Ativo / lado</span><span>Estado</span><span>Entrada</span><span>Preço / saída</span><span>MFE</span><span>ROE Paper</span><span>Escada</span><span>Análise</span><span>Ação</span></div>
+        <div id="ledgerRows" class="dp-list"></div>
+        <div class="dp-footer" id="dpHistoryNav" hidden>
+          <button id="dpPrev" type="button" class="dp-button">‹ Anterior</button>
+          <span id="dpPage"></span><button id="dpNext" type="button" class="dp-button">Próxima ›</button>
+        </div>
+      </div>
+      <div class="dp-footer"><span>Conta <strong id="eqMult">—</strong></span><span>· Realizado <strong id="eqDiff">—</strong></span><span>· Exposição <strong id="eqWr">—</strong></span><span id="eqTrd">—</span></div>
+      <div class="eq-cvw" id="dpDemoChart" hidden><canvas id="eqCanvas"></canvas></div>
+    </div>
+    <details class="panel lg-p"><summary>Registro de eventos</summary>
+      <div class="s-hdr mono"><span>REGISTRO DE EVENTOS</span><span id="lgCnt">0 eventos</span></div>
+      <div id="lgList" class="lg-list mono"></div>
+    </details>
+  </div>
+  </section>
     <details class="dc-section dc-context" id="dc-context">
       <summary class="dc-section-head"><span><span class="dc-kicker">CONTEXTO</span><span class="dc-context-title">Macro BTC, lentes e curadoria</span></span><span class="dc-tag">Expandir contexto</span></summary>
       <!-- Os módulos legados montam seus controles no primeiro elemento main. -->
@@ -652,40 +690,6 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         <div id="cCap" class="c-cap">carregando 5 módulos...</div>
       </div>
     </div>
-  </section>
-    <section id="dc-paper" class="dc-section" aria-labelledby="dcPaperTitle" tabindex="-1">
-    <header class="dc-section-head"><div><span class="dc-kicker">04 / PAPER</span><h2 id="dcPaperTitle">Posições e eventos</h2></div><span class="dc-tag">Ambiente simulado</span></header>
-    <div class="fl-mid">
-    <div class="panel eq-p dp-panel mono">
-      <div class="dp-top"><h3>🤖 Paper Bot 24/7 · Escada 0–4</h3><span id="strkPill" class="dp-status">Aguardando estado</span></div>
-      <p class="dp-context" id="dpContext">Aguardando leitura do Desk…</p>
-      <div class="dp-tools">
-        <button id="dpPause" type="button" class="dp-button">Consultar o worker</button>
-        <button id="dpRefresh" type="button" class="dp-button">↻ Sincronizar</button>
-        <a href="./signals-db.html" class="dp-button">▤ Sinais DB</a>
-      </div>
-      <div id="dpLive" hidden>
-        <div class="dp-tabs" role="group" aria-label="Lista de posições">
-          <button type="button" class="dp-button" data-dp-tab="cloud" aria-pressed="true">☁ Nuvem 24/7 (—)</button>
-          <button type="button" class="dp-button" data-dp-tab="local" aria-pressed="false">🛡 Local (—)</button>
-          <button type="button" class="dp-button" data-dp-tab="closed" aria-pressed="false">▤ Fechados (—)</button>
-        </div>
-        <div class="dp-tools"><button id="dpCloseAll" type="button" class="dp-button dp-danger" hidden>× Zerar Nuvem</button></div>
-        <p class="dp-virtual" id="dpNote">Posições simuladas. Fechar não envia ordem à corretora.</p>
-        <div id="ledgerRows" class="dp-list"></div>
-        <div class="dp-footer" id="dpHistoryNav" hidden>
-          <button id="dpPrev" type="button" class="dp-button">‹ Anterior</button>
-          <span id="dpPage"></span><button id="dpNext" type="button" class="dp-button">Próxima ›</button>
-        </div>
-      </div>
-      <div class="dp-footer"><span>Conta <strong id="eqMult">—</strong></span><span>· Realizado <strong id="eqDiff">—</strong></span><span>· Exposição <strong id="eqWr">—</strong></span><span id="eqTrd">—</span></div>
-      <div class="eq-cvw" id="dpDemoChart" hidden><canvas id="eqCanvas"></canvas></div>
-    </div>
-    <div class="panel lg-p">
-      <div class="s-hdr mono"><span>REGISTRO DE EVENTOS</span><span id="lgCnt">0 eventos</span></div>
-      <div id="lgList" class="lg-list mono"></div>
-    </div>
-  </div>
   </section>
     <section id="dc-flow" class="dc-section" aria-labelledby="dcFlowTitle" tabindex="-1">
     <header class="dc-section-head"><div><span class="dc-kicker">05 / FLUXO</span><h2 id="dcFlowTitle">Liquidez e sub-bots</h2></div><span class="dc-tag">Microestrutura</span></header>
@@ -1374,11 +1378,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function initCh(){
     var m=$id('tvMount'); if(!m||!window.LightweightCharts||S.chart)return Boolean(S.chart);
     var r=m.getBoundingClientRect();
-    S.chart=window.LightweightCharts.createChart(m,{width:Math.max(260,Math.floor(r.width||360)),height:Math.max(110,Math.floor(r.height||195)),layout:{background:{color:'#0a0d0e'},textColor:'#a7afb6',fontFamily:'JetBrains Mono, monospace',fontSize:10},grid:{vertLines:{color:'rgba(167,175,182,.08)'},horzLines:{color:'rgba(167,175,182,.08)'}},crosshair:{mode:window.LightweightCharts.CrosshairMode.Normal},rightPriceScale:{borderColor:'rgba(255,255,255,.07)',scaleMargins:{top:0.12,bottom:0.14}},timeScale:{borderColor:'rgba(255,255,255,.07)',timeVisible:true,secondsVisible:false,rightOffset:6}});
-    S.cSer=S.chart.addCandlestickSeries({priceFormat:{type:'custom',minMove:1e-12,formatter:fPx},upColor:'#38ff98',downColor:'#ff5d76',wickUpColor:'#38ff98',wickDownColor:'#ff5d76',borderVisible:false});
+    S.chart=window.LightweightCharts.createChart(m,{width:Math.max(260,Math.floor(r.width||360)),height:Math.max(110,Math.floor(r.height||195)),layout:{background:{color:'#0b1014'},textColor:'#a7afb6',fontFamily:'JetBrains Mono, monospace',fontSize:10},grid:{vertLines:{color:'rgba(167,175,182,.08)'},horzLines:{color:'rgba(167,175,182,.08)'}},crosshair:{mode:window.LightweightCharts.CrosshairMode.Normal},rightPriceScale:{borderColor:'rgba(255,255,255,.07)',scaleMargins:{top:0.12,bottom:0.14}},timeScale:{borderColor:'rgba(255,255,255,.07)',timeVisible:true,secondsVisible:false,rightOffset:6}});
+    S.volumeView=S.chart.addHistogramSeries({priceScaleId:'volume',priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false});
+    S.volumeView.priceScale().applyOptions({scaleMargins:{top:.88,bottom:0}});
+    S.cSer=S.chart.addCandlestickSeries({priceFormat:{type:'custom',minMove:1e-12,formatter:fPx},upColor:'#56f5a8',downColor:'#ff7e8f',wickUpColor:'#56f5a8',wickDownColor:'#ff7e8f',borderVisible:false});
     S.e29=S.chart.addLineSeries({color:'#eab308',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.e46=S.chart.addLineSeries({color:'#22d3ee',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
-    S.e99=S.chart.addLineSeries({color:'#58c8dc',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+    S.e99=S.chart.addLineSeries({color:'#aa9ff5',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.m20=S.chart.addLineSeries({color:'rgba(255,255,255,.38)',lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     S.chart.timeScale().subscribeVisibleLogicalRangeChange(schedLtb); S.chart.subscribeCrosshairMove(schedLtb);
     if(typeof ResizeObserver==='function')new ResizeObserver(resizeCh).observe(m);
@@ -1394,6 +1400,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(typeof ts.logicalToCoordinate==='function'){var x=ts.logicalToCoordinate(lg);if(x!=null&&Number.isFinite(+x))return +x;}
     return null;
   }
+  function volumeBar(b){return Number.isFinite(b.volume)?{time:b.time,value:b.volume,color:b.close>=b.open?"#255744":"#59313e"}:{time:b.time};}
   function pToY(p){ try{var y=S.cSer?.priceToCoordinate(p);return(y!=null&&Number.isFinite(+y))?+y:null;}catch(_){return null;} }
   function schedLtb(){ if(S.raf)return; S.raf=true; requestAnimationFrame(function(){S.raf=false;drawLtb();}); }
 
@@ -1439,6 +1446,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function paintAll(fit){
     if(!initCh()||!S.candles.length||!S.pack)return;
     S.cSer.setData(S.candles);
+    S.volumeView.setData(S.candles.map(volumeBar));
+    $id('cx-market').textContent=({BINANCE_USDM:'Binance · USD-M',BINANCE_SPOT:'Binance · Spot'})[S.candles.at(-1)?.market]||'—';
     if(paperEntryFeed)S.cSer.setMarkers(paperEntryFeed.markers());
     var p=S.pack;
     if(S.showEma){
@@ -1459,7 +1468,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(fit)try{S.chart.timeScale().fitContent();}catch(_){}
 
     var ls=S.candles[S.candles.length-1],pr=S.candles[Math.max(0,S.candles.length-2)],chg=pr.close>0?(((ls.close-pr.close)/pr.close)*100):0;
-    $id('chSym').textContent=sSym(S.sym)+'-PERP';
+    $id('chSym').textContent=sSym(S.sym)+' / USDT';
     $id('chOhlc').innerHTML='$<strong style="color:#fff;">'+fPx(ls.close)+'</strong> <span style="color:'+(chg>=0?'#00ff88':'#ff4769')+';">'+(chg>=0?'+':'')+chg.toFixed(2)+'%</span>';
     var lst=$id('ltbStat');
     if(p.ltb){lst.textContent=p.ltb.broken?('↑ LTB '+S.tf.toUpperCase()+' ROMPIDA'):('LTB '+S.tf.toUpperCase()+' $'+fPx(p.ltb.currentLinePrice)+' ('+p.ltb.touches+'t)');lst.style.color=p.ltb.broken?'#00ff88':'#38bdf8';}
@@ -1485,11 +1494,14 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     const current=++loadId;
     setMarketWsState('connecting');
     if(S.sym!==nSym(sym)) $id('agNodes').replaceChildren();
-    S.sym=nSym(sym); S.tf=tf||S.tf; S.locAudit=null; S.candles=[]; S.paperChartMarket=null;
+    S.sym=nSym(sym); S.tf=tf||S.tf;
+    $id('cx-market').textContent=$id('ltbStat').textContent='—'; S.locAudit=null; S.candles=[]; S.paperChartMarket=null;
     S.cSer?.setMarkers(paperEntryFeed?.markers() || []);
     $id('fullChart').hidden=false;
     $id('fullChart').href='./chart.html?symbol='+encodeURIComponent(S.sym)+'&tf='+encodeURIComponent(S.tf);
-    $id('chSym').textContent=sSym(S.sym)+'-PERP';
+    const chartLink=document.querySelector('.cx-rail [data-area=chart]');
+    if(chartLink)chartLink.href=$id('fullChart').href;
+    $id('chSym').textContent=sSym(S.sym)+' / USDT';
     $id('tvMount').style.visibility='hidden';
     $id('ltbCanvas').style.visibility='hidden';
     $id('chOhlc').textContent='Carregando…';
@@ -1574,7 +1586,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 
   const updateHud = DeskHud.mount($id('signalHud'), () => ({
     symbol: loadId ? S.sym : '', tf: S.tf, demo: S.demo,
-    radar: S.radar, eassetsRanges: S.std?.[S.sym]?.__eassetsRangeLevels
+    coins:S.cxCoins, radar: S.radar, eassetsRanges: S.std?.[S.sym]?.__eassetsRangeLevels
   }), row => {
     setRadar(false,true);
     openCoin(row.symbol,row.tf,true,false);
@@ -1703,7 +1715,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
   function cloudPositions(){
     return (confirmedBook()?.open||[]).filter(row=>row.source==='PAPER_CLOUD');
   }
-  const positionTabs={cloud:'☁ Nuvem 24/7',local:'🛡 Local',closed:'▤ Fechados'};
+  const positionTabs={cloud:'Nuvem',local:'Local',closed:'Fechadas'};
   let positionTab='cloud',positionPage=0;
   const deskMarks=window.EncryptosDeskLiveMarks;
   let livePositionBases=new Map(), positionQuoteFrame=0;
@@ -1982,7 +1994,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
               if(b.time>=S.candles[li].time){
                 if(b.time===S.candles[li].time)S.candles[li]=Object.assign({},S.candles[li],b);
                 else S.candles.push(b);
-                S.cSer.update(b);schedLtb();
+                S.cSer.update(b);S.volumeView.update(volumeBar(b));schedLtb();
               }
             }
           }
@@ -2575,6 +2587,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       S.legacyAccount=await legacyAccount().catch(()=>null);
       renderHealth();
       if(r[3])S.std=unpackBatch(r[3]);
+      S.cxCoins=r[3]?S.std:null;
 
       await refreshBtcMasterFilter();
 

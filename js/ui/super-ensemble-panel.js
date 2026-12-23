@@ -1486,6 +1486,7 @@
     document.head.appendChild(st);
   }
 
+  var expandedCarbon = new Set();
   function renderSuperPanelDom() {
     if (typeof document === 'undefined') return;
     applyUnifiedCleanModeToSubHosts();
@@ -1555,9 +1556,14 @@
       : '<div style="padding:12px;border-radius:12px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">' +
           'Nenhuma moeda qualificada nesta gaveta no momento (Faca Caindo e Moedas Zumbis foram filtradas).' + '</div>';
 
+    Array.prototype.forEach.call(host.querySelectorAll('details[data-cx-symbol]'),function(el){
+      if(el.open) expandedCarbon.add(el.dataset.cxSymbol);
+      else expandedCarbon.delete(el.dataset.cxSymbol);
+    });
+    var toolsOpen=host.querySelectorAll(".cx-funnel-tools")[0]?.open;
     var top5Html = !state.top5Audited.length
         ? '<div style="padding:14px;border-radius:13px;background:#070709;border:1px solid #232329;color:#8a8a95;font-size:11px;">Nenhuma oportunidade ativa para esta gaveta agora.</div>'
-        : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(284px,1fr));gap:10px;">' +
+        : '<div class="cx-audits">' +
             state.top5Audited.map(function (it, idx) {
               var lensTags = (it.lenses && it.lenses.length)
                 ? it.lenses.slice(0, 4).map(function (l) {
@@ -1567,7 +1573,11 @@
                   }).join('')
                 : '';
 
-              return '<div class="eq-se-card5">' +
+              var meta=[it.bucketShortTag,it.tf,Number.isFinite(it.trMin1)?it.trMin1+'/m':null].filter(Boolean).join(' · ');
+              return '<details class="cx-audit" data-cx-symbol="'+esc(it.symbol)+'"'+(expandedCarbon.has(it.symbol)?' open':'')+'>'+
+                '<summary class="cx-row"><span class="cx-id"><i class="cx-token">'+esc(it.symbol[0])+'</i><span>'+esc(it.symbol)+'<small>'+esc(meta)+'</small></span></span>'+
+                '<span>'+(it.price>0?'$'+fmtPx(it.price):'—')+'<small>Detalhes</small></span>'+
+                '<strong>'+esc(it.ensembleScore??'—')+'<small>Score</small></strong></summary><div class="eq-se-card5">' +
                 '<div>' +
                   '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">' +
                     '<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' +
@@ -1588,8 +1598,8 @@
                   '</div>' +
                   '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">' + lensTags + '</div>' +
                   '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;margin-top:7px;padding:7px 9px;border-radius:10px;background:#0a0a0d;border:1px solid #1f1f26;font-size:10px;color:#a1a1aa;">' +
-                    '<div>HFT: <strong style="color:#fff;">' + (it.trMin1 || 0) + '/m (' + (it.tpsRatio || 1).toFixed(1) + 'x)</strong></div>' +
-                    '<div>OI 5m/4h: <strong class="' + ((it.oiEff || 0) > 0 ? 'sem-great' : 'sem-warn') + '">' + fmtSigned(it.oiEff, 1) + ' / ' + fmtSigned(it.oiTr4h || 0, 0) + '</strong></div>' +
+                    '<div>HFT: <strong style="color:#fff;">' + (it.trMin1 ?? '—') + '/m (' + (Number.isFinite(it.tpsRatio)?it.tpsRatio.toFixed(1):'—') + 'x)</strong></div>' +
+                    '<div>OI 5m/4h: <strong class="' + ((it.oiEff || 0) > 0 ? 'sem-great' : 'sem-warn') + '">' + fmtSigned(it.oiEff, 1) + ' / ' + (Number.isFinite(it.oiTr4h)?fmtSigned(it.oiTr4h, 0):'—') + '</strong></div>' +
                   '</div>' +
                   timelineSlot(it.symbol,'top5') +
                 '</div>' +
@@ -1603,7 +1613,7 @@
                     '<button type="button" data-se-12pts="' + esc(it.symbol) + '" class="eq-se-btn" style="height:26px;padding:0 7px;font-size:9.5px;">12Pts</button>' +
                     '<button type="button" data-se-c3="' + esc(it.symbol) + '" class="eq-se-btn ' + (it.inC3 ? 'is-on' : '') + '" style="height:26px;padding:0 7px;font-size:10px;">★ C3</button>' +
                   '</div>' +
-                '</div></div>';
+                '</div></div></details>';
             }).join('') + '</div>';
 
     Array.prototype.forEach.call(host.querySelectorAll('[data-se-timeline]'),function(slot){
@@ -1616,7 +1626,7 @@
         '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid #232329;">' +
           '<div>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-              '<strong style="font-size:13.5px;color:#fff;">⚡ SUPER PAINEL v1.4 — 3 GAVETAS (COMEÇO DA ONDA · PULLBACK · NOVA OPORTUNIDADE)</strong>' +
+              '<strong style="font-size:13.5px;color:#fff;">Super Painel v1.4</strong>' +
               '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (rg.inAnyReset ? 'badge-bad' : 'badge-great') + '">' + esc(rg.label) + '</span>' +
             '</div>' +
             '<div style="font-size:10.5px;color:#8a8a95;margin-top:2px;">' +
@@ -1641,7 +1651,7 @@
           bucketTabsHtml +
         '</div>' +
 
-        '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">' +
+        '<details class="cx-funnel-tools"'+(toolsOpen?' open':'')+'><summary>Escudos, macro, 16 lentes BTC e curadoria</summary><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">' +
           '<div style="display:flex;align-items:center;gap:5px;overflow-x:auto;padding-bottom:2px;" class="clean-scroll">' +
             '<span style="font-size:10px;color:#8a8a95;font-weight:700;margin-right:2px;">🛡️ ESCUDO:</span>' + gChipsHtml +
           '</div>' +
@@ -1650,17 +1660,17 @@
             '<button type="button" id="eq-se-peek-m4" class="eq-se-btn" style="height:25px;font-size:9.8px;">⚓ 16 Lentes BTC</button>' +
             '<button type="button" id="eq-se-peek-m5" class="eq-se-btn" style="height:25px;font-size:9.8px;">🗂️ Curadoria C1–C3</button>' +
           '</div>' +
-        '</div>' +
-        '<div>' +
+        '</div></details>' +
+        '<div class="cx-ten">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:10.5px;">' +
-            '<strong style="color:#e4e4e7;">1️⃣ RADAR TOP 10 (⚡ PRÉ-SINAL + ⏳ ARMANDO NA BASE · SEM FACA CAINDO / ZUMBIS)</strong>' +
+            '<strong style="color:#e4e4e7;">Radar Top 10 · Pré-sinais</strong>' +
             '<button type="button" id="eq-se-btn-sweep" class="eq-se-btn" aria-pressed="' + state.showSweepContext + '" title="Contexto de liquidez; não muda ranking nem ordens">Liquidez · ' + (state.showSweepContext?'ON':'OFF') + '</button>' +
           '</div>' + top10Html +
         '</div>' +
-        '<div>' +
+        '<div class="cx-five">' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;font-size:10.5px;">' +
-            '<strong style="color:#00ff88;">2️⃣ TOP 5 · PAPER v1.4</strong>' +
-            '<span style="color:#8a8a95;font-size:9.5px;">Ranking do Super Painel · decisão do Cloud</span>' +
+            '<strong style="color:#00ff88;">TOP 5 · PAPER v1.4</strong>' +
+            '<span style="color:#8a8a95;font-size:9.5px;">Ranking do Super Painel · decisão Paper</span>' +
           '</div>' + top5Html +
         '</div></div>';
 

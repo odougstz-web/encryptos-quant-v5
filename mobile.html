@@ -660,8 +660,10 @@
     }
   </style>
 <link rel="stylesheet" href="./css/site-premium.css?v=5.2.0" />
+<link rel="stylesheet" href="./css/carbon-x.css?v=1">
+<script defer src="./js/ui/carbon-x.js?v=1"></script>
 </head>
-<body class="eq-premium">
+<body data-cx="mobile" class="eq-premium">
   <div class="toast-host" id="toastHost"></div>
 
   <!-- Pílula para Sair do Modo Foco Total -->
@@ -675,7 +677,7 @@
     <header class="ios-nav">
       <div class="ios-nav-inner">
         <div class="nav-brand">
-          <span class="brand-mark"><span class="brand-dot" id="brandLiveDot"></span></span>
+          <span class="brand-mark">E<span class="brand-dot" id="brandLiveDot"></span></span>
           <div class="nav-titles">
             <span id="navTitle" class="nav-title">Radar</span>
             <span id="navSub" class="nav-sub num">Paper · —</span>
@@ -746,7 +748,7 @@
               <path d="M7 14l3-3 2.5 2.5L17 9"></path>
             </svg>
           </span>
-          <span class="tab-label">Desk 24/7</span>
+          <span class="tab-label">Posições</span>
           <span id="badgeDesk" class="tab-badge num">—</span>
         </button>
 
@@ -895,8 +897,8 @@
           title: 'Radar',
           defaultFrame: 'radar_main',
           subItems: [
-            { id: 'top10', label: 'Oportunidades' },
-            { id: 'scanner', label: 'Scanner 500+' },
+            { id: 'top10', label: 'Mercado' },
+            { id: 'scanner', label: 'Scanner' },
             { id: 'report', label: 'Dossiê' },
             { id: 'risk', label: 'Risco & Bot' }
           ]
@@ -909,7 +911,7 @@
         },
         desk: {
           key: 'desk',
-          title: 'Desk 24/7',
+          title: 'Cockpit',
           defaultFrame: 'desk_main',
           subItems: []
         },
@@ -928,7 +930,7 @@
       var FRAME_SPECS = {
         radar_main: { key: 'radar_main', master: 'radar', title: 'Radar', src: './index.html' },
         chart_main: { key: 'chart_main', master: 'chart', title: 'Gráfico', src: './chart.html' },
-        desk_main:  { key: 'desk_main',  master: 'desk',  title: 'Desk 24/7', src: './desk.html' },
+        desk_main:  { key: 'desk_main',  master: 'desk',  title: 'Cockpit', src: './desk.html' },
         lab_bt:     { key: 'lab_bt',     master: 'lab',   title: 'Backtest Lote', src: './backtest.html' },
         lab_db:     { key: 'lab_db',     master: 'lab',   title: 'Banco de Sinais', src: './signals-db.html' }
       };
@@ -1457,7 +1459,19 @@
       document.querySelectorAll('.tab-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var tab = btn.getAttribute('data-tab');
-          if (tab) openMasterTab(tab, null);
+          if (!tab) return;
+          var target = null;
+          if (tab==='chart' && state.activeTab==='desk') {
+            var chart=state.frames.desk_main?.contentDocument?.getElementById('fullChart');
+            if(chart&&!chart.hidden)target=chart.getAttribute('href');
+          }
+          openMasterTab(tab, target);
+          if(tab==='desk'){
+            var frame=state.frames.desk_main;
+            var positions=function(){frame.contentDocument?.getElementById('dc-paper')?.scrollIntoView();};
+            if(state.loadedFlags.desk_main)positions();
+            else frame.addEventListener('load',positions,{once:true});
+          }
         });
       });
 
@@ -1582,7 +1596,7 @@
 
       // Preserve direct chart deep links when Safari is routed through this native mobile shell.
       var initialFrameUrl = null;
-      if (['chart','desk'].includes(initChoice.tab) && (urlParams.has('symbol') || urlParams.has('tf'))) {
+      if (['chart','desk'].includes(initChoice.tab) && (urlParams.has('symbol') || urlParams.has('tf') || window.location.hash)) {
         var chartParams = new URLSearchParams(urlParams);
         chartParams.delete('tab');
         chartParams.delete('_m');

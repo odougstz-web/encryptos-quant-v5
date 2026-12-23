@@ -144,7 +144,7 @@
     const progress = row.closed ? '' : '<div class="dp-progress">' +
       '<span class="dp-bars" aria-hidden="true">' + [0,1,2,3,4].map(i => '<i' +
       (row.stage !== null && i <= row.stage ? ' class="is-lit"' : '') + '></i>').join('') +
-      '</span><span>Escada ' + (row.stage === null ? '—' : row.stage + '/4') + ' · Ent ' + esc(price(row.entry)) + '</span></div>';
+      '</span><span>Escada ' + (row.stage === null ? '—' : row.stage + '/4') + '</span></div>';
     const surfInfo = !row.closed&&row.rollingSurf
       ? '<p class="dp-mark-state">'+esc(row.surfTarget
         ? 'Acima: '+price(row.surfTarget.price)+(row.surfTarget.source==='BOOK_USDM'?' · livro USD-M':row.surfTarget.source==='SHORTS_ESTIMADOS'?' · shorts estimados':' · '+row.surfTarget.source.replace('TOPO_','topo ').replace('_ESTIMADO',' estimado'))
@@ -166,17 +166,23 @@
       (row.closed ? '<p>' + esc(new Intl.DateTimeFormat('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }).format(timestamp(row))) + ' · Brasília</p>' : '') +
       '<a class="dp-button" target="_top" href="./chart.html?symbol=' + encodeURIComponent(row.symbol) +
       (row.tf ? '&amp;tf=' + encodeURIComponent(row.tf) : '') + '">Abrir gráfico ↗</a>';
-    return '<article class="dp-position">' +
-      '<header><strong>' + esc(row.symbol) + '</strong><span class="dp-side" data-side="' + esc(row.side) + '">' +
-      esc(row.side || '—') + (row.group ? ' · ' + esc(row.group) : '') +
-      '</span><span class="dp-position-status" title="' + esc(row.statusLabel) + '">' + esc(row.statusLabel) + '</span></header>' +
-      '<div class="dp-controls"><span>MFE ' + signed(row.mfe) + '</span><strong class="dp-roe" data-tone="' +
-      (row.roe > 0 ? 'gain' : row.roe < 0 ? 'loss' : 'neutral') + '">' + signed(row.roe) + ' ROE</strong>' +
-      '<details class="dp-analysis" data-position-key="' + esc(row.id) + '"' + (expanded.has(row.id) ? ' open' : '') +
-      '><summary class="dp-button">🔬 Análise</summary><div class="dp-analysis-body">' + details + '</div></details>' +
+    const saved = (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '');
+    const asset = '<span class="cx-id"><i class="cx-token">'+esc(row.symbol?.[0]||'—')+'</i><span><strong>'+esc(row.symbol)+'</strong>'+
+      '<small class="dp-side" data-side="'+esc(row.side)+'">'+esc(row.side||'—')+
+      (finite(row.leverage)>0?' · '+esc(row.leverage)+'x':'')+(row.group?' · '+esc(row.group):'')+'</small></span></span>';
+    const quote = live ? '<span data-live-price></span>' : esc(row.closed ? price(row.exit) : '—');
+    return '<article class="dp-position"'+(live?' data-live-position="'+esc(row.id)+'"':'')+'>'+asset+
+      '<span class="dp-position-status">'+esc(row.statusLabel)+'</span>'+
+      '<span class="cx-entry">'+esc(price(row.entry))+'</span><span class="cx-quote">'+quote+'</span>'+
+      '<span class="cx-mfe">'+signed(row.mfe)+'</span><strong class="dp-roe" data-tone="'+
+      (row.roe>0?'gain':row.roe<0?'loss':'neutral')+'">'+signed(row.roe)+' ROE</strong>'+
+      (progress||'<span class="dp-progress">—</span>')+
+      '<details class="dp-analysis" data-position-key="'+esc(row.id)+'"'+(expanded.has(row.id)?' open':'')+'>'+
+      '<summary class="dp-button">Análise</summary><div class="dp-analysis-body">'+
+      saved+surfInfo+(live?'<div class="dp-live-line"><span data-live-state>Conectando preço ao vivo…</span><strong class="dp-roe" data-live-roe></strong></div>':'')+
+      details+timelineHtml(row,expanded)+'</div></details>'+
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
-        '<button class="dp-button dp-close" type="button" data-dp-close="' + esc(row.symbol) + '">× Fechar</button>' : '') +
-      '</div>' + surfInfo + (row.markState ? '<p class="dp-mark-state">'+esc(row.markState)+(row.markAt?' · '+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(row.markAt)):'')+'</p>' : '') + (live ? '<div class="dp-live-line" data-live-position="'+esc(row.id)+'"><span data-live-state>Conectando preço ao vivo…</span><span data-live-price></span><strong class="dp-roe" data-live-roe></strong></div>' : '') + progress + timelineHtml(row,expanded) + '</article>';
+        '<button class="dp-button dp-close" type="button" data-dp-close="'+esc(row.symbol)+'">× Fechar</button>' : '')+'</article>';
   }
   function workerTimelineContext(radar,symbol,now=Date.now()){
     const ts=finite(radar?.ts);
