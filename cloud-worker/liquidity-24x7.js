@@ -3,6 +3,7 @@
 const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 
 const fs = require('fs');
+const {bookContext}=require('../js/market/liquidity-context.js');
 
 const VERSION = '2.1.0';
 
@@ -250,7 +251,7 @@ async function fetchBinancePerpBook(meta, refPrice) {
   const bids = normalizeBookSide(data.bids, refPrice, false);
   const asks = normalizeBookSide(data.asks, refPrice, true);
   if (!bids.length && !asks.length) return null;
-  return { source: 'BINANCE_PERP', observedAt: Date.now(), bids, asks };
+  return { source: 'BINANCE_PERP', observedAt: Date.now(), bids, asks, contextBook:bookContext(meta.symbol,data,Date.now()) };
 }
 
 function buildClusteredWallsAndDepth(books, refPrice, isAsk) {
@@ -626,6 +627,7 @@ async function getLiquiditySnapshot(symbol, refPrice, opts = {}) {
     ts: now,
     sources: books.map((b) => b.source),
     sourceCount: books.length,bookAt,
+    contextBook:book?.contextBook||null,
     contractSpec,
     fundingRate,
     askTotalUsd: askSide.totalUsd,

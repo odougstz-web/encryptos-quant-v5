@@ -1,4 +1,5 @@
 'use strict';
+const {bookContext,liquidationWindows}=require('../js/market/liquidity-context.js');
 const BASE='wss://fstream.binance.com';
 const ROUTES={depth:{route:'public',suffix:'@depth20@500ms'},force:{route:'market',suffix:'@forceOrder'}};
 const valid=s=>typeof s==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(s);
@@ -39,13 +40,13 @@ function notableWalls(cur,prev,side){
 
 function createSurfMarketFeed({now=Date.now,makeSocket}={}){
   const factory=makeSocket||(typeof WebSocket==='function'?(url=>new WebSocket(url)):null);
-  const states=Object.fromEntries(Object.keys(ROUTES).map(k=>[k,{socket:null,open:false,retry:0,key:'',messageAt:0}]));
-  let wanted=new Set(), depth=new Map(), events=new Map();
+  const states=Object.fromEntries(Object.keys(ROUTES).map(k=>[k,{socket:null,open:false,retry:0,key:'',messageAt:0,connectedAt:0}]));
+  let wanted=new Set(), depth=new Map(), events=new Map(), contextEvents=new Map();
   const close=(key)=>{
-    const x=states[key],old=x.socket;x.socket=null;x.open=false;x.messageAt=0;
+    const x=states[key],old=x.socket;x.socket=null;x.open=false;x.messageAt=0;x.connectedAt=0;
     if(old)try{old.close();}catch(_){}
     if(key==='depth')depth.clear();
-    if(key==='force')events.clear();
+    if(key==='force'){events.clear();contextEvents.clear();}
   };
   function receive(key,raw){
     let p;try{p=JSON.parse(raw);}catch{return;}
@@ -64,6 +65,10 @@ function createSurfMarketFeed({now=Date.now,makeSocket}={}){
       const es=(events.get(s)||[]).filter(x=>at-x.ts<=300000);
       if(!es.some(x=>x.key===e.key))es.push(e);
       events.set(s,es.slice(-400));
+      // Independent context retention; the existing execution snapshot stays unchanged.
+      const history=(contextEvents.get(s)||[]).filter(x=>at-x.ts<=900000);
+      if(!history.some(x=>x.key===e.key))history.push(e);
+      contextEvents.set(s,history.slice(-1200));
     }
     states[key].messageAt=at;
   }
@@ -81,7 +86,7 @@ function createSurfMarketFeed({now=Date.now,makeSocket}={}){
         const joined=list.map(s=>s.toLowerCase()+r.suffix).join('/');
         const ws=factory(BASE+'/'+r.route+'/stream?streams='+joined);
         x.socket=ws;
-        ws.addEventListener('open',()=>{if(x.socket===ws){x.open=true;x.messageAt=now();}});
+        ws.addEventListener('open',()=>{if(x.socket===ws){x.open=true;x.messageAt=now();x.connectedAt=x.messageAt;}});
         ws.addEventListener('message',e=>{if(x.socket===ws&&typeof e.data==='string')receive(k,e.data);});
         ws.addEventListener('error',()=>{if(x.socket===ws){close(k);x.retry=now()+30000;}});
         ws.addEventListener('close',()=>{if(x.socket===ws)close(k);});
@@ -99,7 +104,13 @@ function createSurfMarketFeed({now=Date.now,makeSocket}={}){
       lastAt:es.at(-1)?.ts||null}:null;
     return {book,liq};
   }
-  return {update,snapshot,status:()=>({symbols:wanted.size,depthConnected:states.depth.open,forceConnected:states.force.open}),
+  function context(symbol,at=now()){
+    if(!wanted.has(symbol))return null;
+    const frame=depth.get(symbol)?.cur;
+    return {mode:'CONTEXT_ONLY',asOf:at,book:frame?bookContext(symbol,frame,at,'USD_M_DEPTH20_WS'):null,
+      liquidations:states.force.open?liquidationWindows(contextEvents.get(symbol),states.force.connectedAt,at):null};
+  }
+  return {update,snapshot,context,status:()=>({symbols:wanted.size,depthConnected:states.depth.open,forceConnected:states.force.open}),
     close:()=>Object.keys(ROUTES).forEach(close)};
 }
 module.exports={createSurfMarketFeed,decodeDepth,decodeLiquidation,notableWalls};
