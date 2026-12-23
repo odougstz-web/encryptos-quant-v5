@@ -50,6 +50,7 @@ const {readLocalContext}=require('./timeline-native-archive');
 const {projectTimelineContext,projectTimelineTop5,projectTimelineOpen,projectTimelinePanel}=require('./timeline-context-fusion');
 const {observeLegacyPaper,validateLegacyPaper}=require('./paper-legacy-live.js');
 const { createPaperUsdmStream } = require('./paper-usdm-stream.js');
+const {createRecorderBackupReader}=require('./paper-usdm-backup-reader');
 let paperUsdmStream = null;
 let lastNativePaperTapeSymbols = [];
 const { readEntryTrends, evaluateReloadPhase } = require('../js/strategy/paper-reload-phase.js');
@@ -5215,7 +5216,7 @@ async function main() {
       warmTfs:['1m','5m','15m','1h','4h','1d'],
       read:path=>fbReq(path,'GET'),
       write:(path,changes)=>fbReq(path,'PATCH',changes,true,ACK_ONLY),
-      backupRead:async(symbol,tf)=>(await Promise.allSettled((tf==='1m'?['a']:['a','b']).map(lane=>fbReq('paper_usdm_recorder_v1/'+lane+'/'+symbol+'/'+tf,'GET')))).filter(r=>r.status==='fulfilled').map(r=>r.value),
+      backupRead:createRecorderBackupReader({read:path=>fbReq(path,'GET')}),
       backupFrames:['1m','15m','5m','1h','4h','1d'],
       archiveFetch:require('./paper-usdm-public-archive').createPublicArchiveReader(),
       historyFetch:(symbol,interval,endTime,limit)=>{

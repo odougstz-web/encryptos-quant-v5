@@ -2,6 +2,7 @@
 
 // Market-data-only backup, independent of execution, chat and ledger.
 const {createPaperUsdmStream}=require('./paper-usdm-stream');
+const {createReservoir}=require('./paper-usdm-reservoir');
 const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const ROOT='paper_usdm_recorder_v1';
@@ -30,6 +31,7 @@ async function main(){
   const tape=createPaperUsdmStream({storageKey:key,recordedTfs,
     read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),
     onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
+  const reservoir=createReservoir({lane,write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),onLog:msg=>console.warn('Reservoir '+lane+': '+msg)});
   let stop=false;
   for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stop=true;});
   // Stagger lane turnover as well as cron start times; bootstrapping both
@@ -43,21 +45,23 @@ async function main(){
         nextRead=at+20000;
         try{
           const symbols=roster(await request('standardized_latest'),Date.now());
-          if(symbols?.length)tape.updateSymbols(symbols);
+          if(symbols?.length){tape.updateSymbols(symbols);reservoir.updateRoster(symbols);}
         }catch{console.warn('Recorder '+lane+': eAssets roster unavailable');}
       }
       tape.tick();
+      reservoir.tick();
+      void reservoir.flush();
       await tape.flush();
       if(at>=nextStatus){
         nextStatus=at+60000;
         const {state,nativeSymbols,history5m,lastEventAt,multiFrameBackup}=tape.status();
         try{await request(ROOT+'/health/'+lane,'PUT',{state,nativeSymbols,ready:history5m.ready,
-          lastEventAt,recordedTfs,ring5m:multiFrameBackup.ring5m,at:Date.now(),commit:process.env.GITHUB_SHA||null},ACK_ONLY);}
+          lastEventAt,recordedTfs,ring5m:multiFrameBackup.ring5m,reservoir:reservoir.status(),at:Date.now(),commit:process.env.GITHUB_SHA||null},ACK_ONLY);}
         catch{console.warn('Recorder '+lane+': health write unavailable');}
       }
       if(!stop)await sleep(2500);
     }
-  }finally{tape.close();await tape.flush(true);}
+  }finally{reservoir.close();tape.close();await tape.flush(true);await reservoir.flush(true);await reservoir.flush(true);}
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
 module.exports={roster};

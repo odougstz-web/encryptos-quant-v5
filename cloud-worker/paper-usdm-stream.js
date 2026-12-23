@@ -78,6 +78,14 @@ function packHistorical(rows, sym, tf, before, at, transport=REST) {
   }
   return packed;
 }
+// Prepared public REST seed rows preserve their source; a ring recorder
+// remains native WS. Re-stamp recovery time so replay never sees future imports.
+function recoverPacked(p,sym,tf,received){
+  const transport=p?.length===12?RECORDER:p?.length===13&&p[12]===REST?REST:null;
+  if(!transport||!toRow(p,sym,tf,true,received))return null;
+  const q=p.slice(0,12);q[2]=received;q[3]=received;q.push(transport);
+  return q;
+}
 function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,backupFrames=[],storageKey=KEY,recordedTfs=['1m','5m','15m'],warmTfs=['5m'],now=Date.now,makeSocket,onLog=()=>{}}={}){
   let activeSymbols=[],reentryWarmSymbols=[],managedSymbols=[],warmBusy=false,warmCursor=0,warmPriority=[],restUntil=0,historyStatus=historyFetch?'IDLE':'OFF';
   const frames=recordedTfs.filter(tf=>Object.hasOwn(MS,tf));
@@ -168,17 +176,16 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
         await Promise.all(batch.filter(s=>eligible(s,current)).map(async sym=>{
           nextBackup.set(sym,now()+60000);
           try{
-            const snapshots=await backupRead(sym,BOOT_TF);
+            const snapshots=await backupRead(sym,BOOT_TF,HISTORY_REQUIRED);
             if(!wanted.has(sym)||!Array.isArray(snapshots))return;
             const received=now(), step=MS[BOOT_TF], end=Math.floor(received/step)*step;
             for(const snapshot of snapshots){
               for(const p of Object.values(snapshot||{})){
-                if(p?.length!==12||p[0]<end-capFor(BOOT_TF,sym)*step||p[0]>=end||
-                   !toRow(p,sym,BOOT_TF,true,received))continue;
+                const q=recoverPacked(p,sym,BOOT_TF,received);
+                if(!q||p[0]<end-capFor(BOOT_TF,sym)*step||p[0]>=end)continue;
                 if(!states.get(sym+':'+BOOT_TF)?.closed.has(p[0])){
                   // Journal the time the executor actually acquired this bar;
                   // historical replay must not see it before recovery.
-                  const q=[...p];q[2]=received;q[3]=received;q.push(RECORDER);
                   remember(sym,BOOT_TF,q,true);backupRestored++;
                   if(priority.includes(sym))backupPriorityRestored++;
                 }
@@ -209,13 +216,13 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       await Promise.all(jobs.map(async({sym,tf})=>{
         nextFrameBackup.set(sym+':'+tf,at+(tf==='1m'?3:10)*60000);
         try{
-          const snapshots=await backupRead(sym,tf),received=now();
+          const snapshots=await backupRead(sym,tf,depth(sym,tf)),received=now();
           if(!wanted.has(sym)||!Array.isArray(snapshots))return;
           const end=Math.floor(received/MS[tf])*MS[tf];
           for(const snapshot of snapshots)for(const p of Object.values(snapshot||{})){
-            if(p?.length!==12||p[0]<end-capFor(tf,sym)*MS[tf]||p[0]>=end||!toRow(p,sym,tf,true,received))continue;
+            const q=recoverPacked(p,sym,tf,received);
+            if(!q||p[0]<end-capFor(tf,sym)*MS[tf]||p[0]>=end)continue;
             if(!states.get(sym+':'+tf)?.closed.has(p[0])){
-              const q=[...p];q[2]=received;q[3]=received;q.push(RECORDER);
               remember(sym,tf,q,true);frameBackupRestored++;
             }
           }
@@ -500,4 +507,4 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   }
   return {updateSymbols,tick,prewarm,recoverBackup,recoverArchive,recoverFrameBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};
 }
-module.exports={createPaperUsdmStream,decode};
+module.exports={createPaperUsdmStream,decode,toRow,packHistorical};
