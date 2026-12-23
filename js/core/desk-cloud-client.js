@@ -45,6 +45,25 @@ window.createDeskCloudClient = function (getConfig, defaultUrl) {
     }
   }
 
+  // Conditional writes are reserved for the isolated study field; never overwrite the operational root.
+  const labNode='telegram_cloud_config/strategyLab';
+  async function readLab() {
+    const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),12000);
+    try {
+      const response=await fetch(url(labNode),{cache:'no-store',headers:{'X-Firebase-ETag':'true'},signal:controller.signal});
+      const etag=response.headers.get('ETag');
+      return {ok:response.ok&&Boolean(etag),status:response.status,etag,data:response.ok?await response.json():null};
+    } catch (_) {return {ok:false,status:0,data:null};}
+    finally{clearTimeout(timer);}
+  }
+  async function replaceLab(config,etag) {
+    if(typeof etag!=='string'||!etag)return {ok:false,status:0};
+    try {
+      const response=await request(labNode,{method:'PUT',headers:{'Content-Type':'application/json','If-Match':etag},body:JSON.stringify(config)});
+      return {ok:response.ok,status:response.status};
+    }catch(_){return {ok:false,status:0};}
+  }
+
   async function setPaused(paused) {
     if (typeof paused !== 'boolean') throw new TypeError('Comando Paper inválido');
     const configRevisionAt = Date.now();
@@ -59,5 +78,5 @@ window.createDeskCloudClient = function (getConfig, defaultUrl) {
       data.operational.enabled === !paused && data.operational.botActive === !paused ? data : null;
   }
 
-  return {read, patch, setPaused};
+  return {read, patch, setPaused, readLab, replaceLab};
 };
