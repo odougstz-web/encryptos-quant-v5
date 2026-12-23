@@ -13,10 +13,10 @@ function diagonal({rows,stream,symbol,now}){
   const history=rows.filter(b=>b.marketCloseTimeMs<bar)
     .map(b=>({...b,time:b.marketOpenTimeMs/1000}));
   const {ltb}=computeAutoTrendlines(history,'5m',{maxEvalIdx:history.length-1});
-  if(!ltb)return {state:'SEM_LTB_LOCAL',required:false};
+  if(!ltb)return {state:'SEM_LTB_LOCAL',available:false};
   const line={t1:ltb.t1*1000,t2:ltb.t2*1000,p1:ltb.p1,p2:ltb.p2};
   const ceiling=level(line,bar), previous=level(line,bar-F);
-  const info={required:true,...line,bar,crossMs,ceiling};
+  const info={available:true,...line,bar,crossMs,ceiling};
   const wait=state=>({...info,state});
   if(ltb.broken||history.at(-1).close>previous)return wait('LTB_JA_ROMPIDA');
   const freeze=crossMs-M+(bar===crossMs-M?5000:0);

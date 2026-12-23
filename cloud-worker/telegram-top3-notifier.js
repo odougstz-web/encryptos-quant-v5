@@ -1831,6 +1831,11 @@ function recordSignalCandidate(tgState, event) {
     entryTrap:event.structureAudit?.entryTrap??null,
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
+    ...(event.structureAudit?.localLtb?{diagonalTiming:{
+      state:event.structureAudit.localLtb.state,
+      promoted:event.structureAudit.localLtb.promotedFromArming===true,
+      ...(event.structureAudit.legacyReceipt?.diagonal?{receipt:event.structureAudit.legacyReceipt.diagonal}:{})
+    }}:{}),
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
   };
   diag.recent.unshift(sample);

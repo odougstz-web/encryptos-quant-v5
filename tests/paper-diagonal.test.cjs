@@ -32,3 +32,32 @@ test('wick, chase, reversal, expiry and foreign data',()=>{
   assert.equal(check([.0454],.0455,100,'SPOT').state,'LTB_FALTA_1M');
   assert.ok(check([.045,.0454]).event);
 });
+
+test('historical POWER diagonal anticipates horizontal ceiling, SKYAI demonstrates false breakout risk',()=>{
+  const {checkFastLtb}=require('../cloud-worker/paper-fast-ltb');
+  const fixtures=require('./fixtures/paper-diagonal-20261222-usdm.json');
+  for(const [symbol,f] of Object.entries(fixtures)){
+    const row=(tf,[start,open,high,low,close,end])=>({
+      time:start/1000,marketSymbol:symbol,marketSource:'BINANCE_USDM',marketTf:tf,
+      marketTransport:'BINANCE_USDM_PUBLIC_REST',marketOpenTimeMs:start,marketCloseTimeMs:end,
+      marketObservedAtMs:end+3,open,high,low,close});
+    const five=f['5m'].map(x=>row('5m',x)),one=f['1m'].map(x=>row('1m',x));
+    const closed=one.filter(x=>x.marketCloseTimeMs<f.crossMs),price=closed.at(-1).close;
+    // The last completed 1m close is a quote proxy, not an observed fill.
+    // The historical publication delay is modeled, not known WS latency.
+    const now=f.crossMs+2000,stream={closedWindow:(_,tf,n)=>(tf==='1m'?closed:five).slice(-n)};
+    const actual=diagonal({rows:[...five,{marketObservedAtMs:now-100,close:price}],
+      symbol,stream,now});
+    assert.equal(actual.state,'LTB_CONFIRMADA');
+    assert.equal(checkFastLtb({symbol,tf:'5m',stream,now,livePrice:price}).event,null);
+    assert.ok(price<Math.max(...five.slice(-12).map(x=>x.high)));
+    const future=one.filter(x=>x.marketOpenTimeMs>=f.crossMs);
+    if(symbol==='POWERUSDT'){
+      assert.equal(price,.15249);
+      assert.ok(Math.max(...future.map(x=>x.high))/price>1.019);
+    }else{
+      assert.equal(price,.11321);
+      assert.ok(Math.min(...future.map(x=>x.low))/price<.972);
+    }
+  }
+});

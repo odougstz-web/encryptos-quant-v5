@@ -101,7 +101,7 @@ test('observed red to neutral to green still needs the fresh USD-M close at 45 s
  assert.equal(check(45000).event,null);
  assert.equal(check(59000).event,null);
 });
-test('old local LTB without new box close cannot authorize TRIGGERED E1 or E3',async()=>{
+test('old local LTB is diagnostic only, never vetoes original TRIGGERED E1/E3',async()=>{
  for(const bucket of ['E1_WAVE_START','E3_NEW_OPPORTUNITY']){
   const {args,windows}=setup();
   const candidate={...args.candidate,bucket,bucketState:'TRIGGERED'};
@@ -110,9 +110,12 @@ test('old local LTB without new box close cannot authorize TRIGGERED E1 or E3',a
   assert.ok(original.signal);
   windows['1m'].at(-1).close=.05349;
   const current=await evaluateOriginal(input);
-  assert.equal(current.signal,null);
-  assert.equal(current.veto,'LTB_JA_ROMPIDA');
-  assert.equal(current.radarEntry.monitoringState,'ARMING');
+  assert.ok(current.signal,current.veto);
+  assert.equal(current.radarEntry.structureAudit.localLtb.state,'LTB_JA_ROMPIDA');
+  assert.equal(current.radarEntry.structureAudit.localLtb.promotedFromArming,false);
+  assert.deepEqual(current.radarEntry.structureAudit.legacyReceipt,original.radarEntry.structureAudit.legacyReceipt);
+  assert.equal(current.signal.entry,original.signal.entry);
+  assert.equal(current.signal.stop,original.signal.stop);
  }
 });
 test('diagonal can advance an armed setup below the box and binds the receipt',async()=>{
@@ -128,7 +131,36 @@ test('diagonal can advance an armed setup below the box and binds the receipt',a
  assert.ok(result.signal,result.veto);
  const receipt=result.radarEntry.structureAudit.legacyReceipt;
  assert.equal(receipt.diagonal.crossMs,start+60000);
+ assert.equal(result.radarEntry.structureAudit.entryDecision.reason,'PAPER_LTB_DIAGONAL_1M');
+ assert.equal(result.radarEntry.structureAudit.localLtb.promotedFromArming,true);
  const params={symbol,side:'LONG',setup:receipt.setup,tf:'5m',entry:result.signal.entry,stop:result.signal.stop,nowMs:now};
  assert.ok(validateLegacyPaper(receipt,params).ok);
  assert.equal(validateLegacyPaper({...receipt,diagonal:{...receipt.diagonal,ceiling:1}},params).ok,false);
+});
+
+test('a concurrent diagonal does not replace a qualified original receipt or its expiry',async()=>{
+ const {args,windows}=setup();
+ const prefix=windows['5m'].slice(0,58);
+ const start=prefix.at(-1).marketCloseTimeMs+1,now=start+62000;
+ const live=row('5m',[start,.04472,.0456,.0445,.0455,start+299999]);
+ live.marketObservedAtMs=now-50;
+ windows['5m']=prefix;
+ windows['1m']=[row('1m',[start,.04472,.0456,.0445,.0454,start+59999])];
+ const input={...args,candidate:{...args.candidate,bucketState:'TRIGGERED'},rows:[...prefix,live],
+   clock:()=>now,nativeInputs:{asOfMs:now-500},timelineContext:null};
+ const base=await evaluateOriginal({...input,fastStream:null});
+ const actual=await evaluateOriginal(input);
+ assert.ok(base.signal,base.veto);assert.ok(actual.signal,actual.veto);
+ const audit=actual.radarEntry.structureAudit;
+ assert.equal(audit.localLtb.state,'LTB_CONFIRMADA');
+ assert.equal(audit.localLtb.promotedFromArming,false);
+ assert.equal(audit.legacyReceipt.diagonal,undefined);
+ assert.deepEqual(audit.legacyReceipt,base.radarEntry.structureAudit.legacyReceipt);
+ // A wick or absence of micro history is never a general veto.
+ for(const bars of [[],[{...windows['1m'][0],close:.045}]]){
+   windows['1m']=bars;
+   const r=await evaluateOriginal(input);
+   assert.ok(r.signal,r.veto);
+   assert.deepEqual(r.radarEntry.structureAudit.legacyReceipt,audit.legacyReceipt);
+ }
 });
