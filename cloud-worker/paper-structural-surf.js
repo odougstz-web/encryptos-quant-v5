@@ -4,6 +4,9 @@ const WS='BINANCE_USDM_PUBLIC_WS', REST='BINANCE_USDM_PUBLIC_REST';
 const AGG_5='BINANCE_USDM_FINAL_1M_AGGREGATE', REC='BINANCE_USDM_RECORDER_WS', AGG_15='BINANCE_USDM_FINAL_5M_AGGREGATE';
 const valid5=new Set([WS,REST,REC,AGG_5]);
 const valid15=new Set([WS,REST,REC,AGG_15]);
+const AGG_1H='BINANCE_USDM_FINAL_15M_AGGREGATE';
+const validMacro=new Set([WS,REST,REC,'BINANCE_USDM_PUBLIC_ARCHIVE_1H','BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE','BINANCE_USDM_FINAL_ALIGNED_AGGREGATE']);
+const valid1h=new Set([...validMacro,AGG_1H]);
 const pos=x=>Number.isFinite(x)&&x>0;
 function exactRow(row,symbol,tf,now){
   const len=FRAME[tf],o=row?.marketOpenTimeMs,c=row?.marketCloseTimeMs,ts=row?.marketObservedAtMs;
@@ -59,6 +62,26 @@ function readSurfStructure(stream,symbol,now){
     stream?.availableClosedBars(symbol,'15m',48,now),
     stream?.availableClosedBars(symbol,'5m',144,now),symbol,now);
 }
+// Recover a complete 1h bar from exactly four verified, aligned 15m
+// closes, without requesting another market feed or forward-filling gaps.
+function closedMacroSurfStructure(native1h,quarter,symbol,now){
+  const final=(b,tf,allowed)=>exactRow(b,symbol,tf,now)&&allowed.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs;
+  const map=new Map((native1h||[]).filter(b=>final(b,'1h',valid1h)).map(b=>[b.marketOpenTimeMs,b]));
+  const inputs=new Map((quarter||[]).filter(b=>final(b,'15m',valid15)).map(b=>[b.marketOpenTimeMs,b]));
+  const frame=FRAME['1h'], step=FRAME['15m'], end=Math.floor(now/frame)*frame;
+  for(let t=end-frame;t>=end-24*frame;t-=frame){
+    if(map.has(t))continue;
+    const parts=[0,1,2,3].map(i=>inputs.get(t+i*step));
+    if(parts.some(x=>!x))continue;
+    map.set(t,{time:t/1000,marketSource:'BINANCE_USDM',marketSymbol:symbol,marketTf:'1h',marketTransport:AGG_1H,
+      marketOpenTimeMs:t,marketCloseTimeMs:t+frame-1,marketObservedAtMs:Math.max(...parts.map(b=>b.marketObservedAtMs)),
+      open:parts[0].open,high:Math.max(...parts.map(b=>b.high)),low:Math.min(...parts.map(b=>b.low)),close:parts[3].close});
+  }
+  return [...map.values()].filter(b=>b.marketCloseTimeMs<now).sort((a,b)=>a.marketOpenTimeMs-b.marketOpenTimeMs);
+}
+function readMacroSurfStructure(stream,symbol,now,quarter=[]){
+  return closedMacroSurfStructure(stream?.closedWindow(symbol,'1h',48,now),quarter,symbol,now);
+}
 function partialsVerified(w,now){
   const a=w?.partials;
   const count=w?.paperStructuralSurfVersion===2?w.partialStage:2;
@@ -80,17 +103,18 @@ function observedWall(book,symbol,side,now,pivot,price,ignore=0){
 }
 // A pivot only becomes usable after two subsequent bars close. The candidate
 // can be applied to future prices only, never to the wick which confirmed it.
-function proposeTrail(w,rows,book,px,now){
+function proposeTrailForFrame(w,rows,book,px,now,tf){
+  if(tf==='1h'&&w.paperSurfTrailVersion!==3)return null;
   const liq2At=partialsVerified(w,now);
   if(!liq2At||!pos(px))return null;
-  const frame=FRAME['15m'], expected=Math.floor(now/frame)*frame-frame;
-  const map=new Map((Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,w.symbol,'15m',now)&&
-    valid15.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+  const frame=FRAME[tf], expected=Math.floor(now/frame)*frame-frame, allowed=tf==='1h'?valid1h:valid15;
+  const map=new Map((Array.isArray(rows)?rows:[]).filter(b=>exactRow(b,w.symbol,tf,now)&&
+    allowed.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
     .map(b=>[b.marketOpenTimeMs,b]));
   const t=[];
   for(let at=expected;t.length<24&&map.has(at);at-=frame)t.push(map.get(at));
   t.reverse();
-  const adaptive=w.paperStructuralSurfVersion===2&&w.paperSurfTrailVersion===2;
+  const adaptive=w.paperStructuralSurfVersion===2&&[2,3].includes(w.paperSurfTrailVersion);
   const previousConfirmed=Number(w.structuralSurf?.confirmedAt||0);
   const previousPivot=Number(w.structuralSurf?.pivot||0);
   const propose=(b,confirmed,kind)=>{
@@ -103,8 +127,8 @@ function proposeTrail(w,rows,book,px,now){
     const resistance=observedWall(book,w.symbol,'ASK',now,b.low,px);
     return {stop,pivot:b.low,pivotAt:b.marketOpenTimeMs,confirmedAt:confirmed,appliedAt:now,
       support:wall?.price||null,lowerPool:lower?.price||null,resistance:resistance?.price||null,
-      mode:lower?'FUNDO_E_BOLSAO_INFERIOR_ESTIMADO':wall?'FUNDO_E_LIQUIDEZ_USDM':kind==='RECLAIM'?'FUNDO_DEFENDIDO_15M':'FUNDO_15M',
-      ...(adaptive?{confirmation:kind}: {})};
+      mode:lower?'FUNDO_E_BOLSAO_INFERIOR_ESTIMADO':wall?'FUNDO_E_LIQUIDEZ_USDM':kind==='RECLAIM'?'FUNDO_DEFENDIDO_'+tf.toUpperCase():'FUNDO_'+tf.toUpperCase(),
+      ...(adaptive?{confirmation:kind}: {}),...(w.paperSurfTrailVersion===3?{tf,source:'BINANCE_USDM_CLOSED_STRUCTURE'}:{})};
   };
   let best=null;
   for(let i=t.length-3;i>=2;i--){
@@ -133,6 +157,15 @@ function proposeTrail(w,rows,book,px,now){
     if(candidate&&(!best||candidate.stop>best.stop))best=candidate;
   }
   return best;
+}
+// New positions may defend a higher, confirmed 1h floor even if the
+// 15m tape has a hole. Choose only an actual tighter valid structural stop.
+// The v2 position plan and its historical behavior are untouched.
+function proposeTrail(w,rows,book,px,now,hour=[]){
+  const local=proposeTrailForFrame(w,rows,book,px,now,'15m');
+  if(w.paperSurfTrailVersion!==3)return local;
+  const macro=proposeTrailForFrame(w,hour,book,px,now,'1h');
+  return macro&&(!local||macro.stop>local.stop)?macro:local;
 }
 function estimateMagnet(book,symbol,price,now,side,pivot=null) {
   const pool=book?.leveragePools;
@@ -205,12 +238,12 @@ function readNativeSurfContext(row,asOfMs){
     oi5:read('oi:5m'),oiTrend5:read('oi_trend:5m'),lsr5:read('lsr:5m'),btc5:read('exp_btc:5m'),
     trades1:read('trades_minute:1m')};
 }
-function readMacroSurf(stream,symbol,price,now,native){
+function readMacroSurf(stream,symbol,price,now,native,hour=null){
   const references=[];
   for(const tf of ['1h','4h']){
     const f=FRAME[tf], expected=Math.floor(now/f)*f-f;
-    const map=new Map((stream?.closedWindow(symbol,tf,48,now)||[])
-      .filter(b=>exactRow(b,symbol,tf,now)&&[WS,REST,REC,'BINANCE_USDM_PUBLIC_ARCHIVE_1H','BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE','BINANCE_USDM_FINAL_ALIGNED_AGGREGATE'].includes(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+    const map=new Map((tf==='1h'&&hour?hour:(stream?.closedWindow(symbol,tf,48,now)||[]))
+      .filter(b=>exactRow(b,symbol,tf,now)&&(tf==='1h'?valid1h:validMacro).has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
       .map(b=>[b.marketOpenTimeMs,b]));
     const bars=[];for(let t=expected;bars.length<48&&map.has(t);t-=f)bars.push(map.get(t));
     bars.reverse();
@@ -225,4 +258,4 @@ function readMacroSurf(stream,symbol,price,now,native){
   return {mode:'CONTEXT_ONLY',observedAt:now,referenceSource:'BINANCE_USDM_CLOSED_PIVOTS',references:references.slice(0,4),
     eassets:fresh?native:null};
 }
-module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,proposeTrail,advanceLiquiditySurf};
+module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,advanceLiquiditySurf};

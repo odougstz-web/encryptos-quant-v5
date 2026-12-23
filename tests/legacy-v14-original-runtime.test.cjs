@@ -100,3 +100,30 @@ test('Desk ROE goes through original signal with explicit zero and spot conversi
    assert.ok(signal.stop<signal.entry);
  }
 });
+
+test('native boundary retry re-evaluates the same original candidate only after authentic fresh export',async()=>{
+ const {createPaperBoundarySync}=require('../cloud-worker/paper-boundary-sync');
+ const x=fixture(),old=open-200,fresh=open+19200;
+ const prior=await evaluateOriginal({...x,nativeInputs:{asOfMs:old}});
+ assert.equal(prior.signal,null);assert.equal(prior.veto,'LEGADO_V14_SNAPSHOT_EASSETS_FORA_DA_VELA');
+ let time=at,reads=0,lookups=0;
+ const paper={rows:x.rows,audit:{source:x.source,failure:null}};
+ const call={symbol:sym,tf,paper,coin:{__paperInputs:{asOfMs:old}},candidate:x.candidate};
+ const align=createPaperBoundarySync({
+   now:()=>time,readSnapshot:()=>({ts:++reads===1?old:fresh}),sleep:async ms=>{time+=ms},
+   lookup:snapshot=>{lookups++;return new Map([[sym,{candidate:x.candidate,coin:{__paperInputs:{asOfMs:snapshot.ts}}}]]);},
+   readTape:()=>paper
+ });
+ const y=await align(call);
+ assert.equal(y.receipt.previousSnapshotMs,old);assert.equal(y.receipt.snapshotMs,fresh);assert.equal(lookups,1);
+ const res=await evaluateOriginal({...x,nativeInputs:y.coin.__paperInputs,rows:y.paper.rows,candidate:y.candidate,clock:()=>time});
+ assert.ok(res.signal,res.veto);assert.equal(res.radarEntry.structureAudit.entryDecision.data.asOfMs,fresh);
+ const mismatch=createPaperBoundarySync({now:()=>at,readSnapshot:()=>({ts:fresh}),readTape:()=>assert.fail('different mold never reads tape'),
+  sleep:async()=>assert.fail('fresh snapshot found'),lookup:()=>new Map([[sym,{candidate:{...x.candidate,bucket:'DIFFERENT'},coin:{__paperInputs:{asOfMs:fresh}}}]])});
+ assert.equal(await mismatch(call),null);
+ let timed=at,polls=0;
+ const waiting=createPaperBoundarySync({now:()=>timed,readSnapshot:()=>{polls++;return {ts:old}},readTape:()=>assert.fail('no genuine receipt'),
+  sleep:async ms=>{timed+=ms},lookup:()=>assert.fail('no fresh snapshot')});
+ assert.equal(await waiting(call),null);assert.equal(timed,at+3500);assert.equal(await waiting(call),null);assert.equal(timed,at+3500);
+ assert.ok(polls<=12);
+});

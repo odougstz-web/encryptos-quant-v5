@@ -63,3 +63,31 @@ test('recovered official final minutes preserve the watch, but only a fresh WS m
  a.equal(inspectWatch(watch,symbol,[{...b[0],marketObservedAtMs:sTime(3)+1},b[1],b[2]],sTime(3)).status,'WAIT_USDM_1M');
  a.equal(inspectWatch(watch,symbol,[{...b[0],low:94},b[1],b[2]],sTime(3)).status,'STRUCTURE_LOST');
 });
+
+test('canonical HOME Surf close provides 15m evidence, not a new reentry veto',()=>{
+ const {surfExitEvidence,inspectSurfReentry}=require('../cloud-worker/paper-reentry-watch');
+ const home='HOMEUSDT',opened=1797956122000,closed=1797967802000;
+ const p={...pos,symbol:home,paperStructuralSurfVersion:2,paperSurfTrailVersion:2,openedSec:opened/1000,
+   structuralSurf:{pivot:.00690,stop:.00689655,pivotAt:1797962400000,confirmedAt:1797965100000,appliedAt:1797965115655}};
+ const record={id:'PAPER_65d3c3f566ca75a6',closedAt:closed};
+ const ev=surfExitEvidence(p,record,.00689655,'STOP ESTRUTURAL SURF');
+ a.equal(ev.floor,.00690);a.equal(ev.sourceTf,'15m');
+ a.equal(openWatch(p,record,.00689655,'STOP ESTRUTURAL SURF'),null);
+ a.equal(surfExitEvidence(p,record,.00689655,'STOP LOSS'),null);
+ a.equal(surfExitEvidence({...p,structuralSurf:{...p.structuralSurf,appliedAt:closed+1}},record,.00689655,'STOP ESTRUTURAL SURF'),null);
+ const tf=5*M,start=1797967800000;
+ const b=(i,[open,high,low,close])=>({marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketSymbol:home,marketTf:'5m',
+  marketOpenTimeMs:start+i*tf,marketCloseTimeMs:start+(i+1)*tf-1,marketObservedAtMs:start+(i+1)*tf,
+  open,high,low,close});
+ const real=[b(0,[.006947,.006983,.0068,.006968]),b(1,[.006968,.007048,.006863,.006887]),b(2,[.006887,.006944,.006851,.006898])];
+ const now=start+3*tf+M+7000;
+ const inspect=(bars,price=.006928,time=now)=>inspectSurfReentry(ev,{symbol:home,now:time,price,stream:{closedWindow:()=>bars}});
+ a.equal(inspect(real).state,'NO_FRESH_STRUCTURE_5M');
+ a.equal(inspect([...real,b(3,[.006898,.006955,.006787,.0068])]).state,'NO_FRESH_STRUCTURE_5M');
+ a.equal(inspect([]).state,'WAIT_POST_EXIT_5M');
+ a.equal(inspect(real,.006928,closed+61*M),null);
+ const lower=[b(1,[.006968,.007048,.006863,.006887]),b(2,[.006887,.006894,.006840,.006874]),b(3,[.006874,.006900,.006847,.006897])];
+ a.equal(inspect(lower,.006897,start+4*tf+100).state,'ACCEPTED_NEW_DEFENDED_BASE_5M');
+ a.equal(inspect(lower,.006890,start+4*tf+100).state,'NO_FRESH_STRUCTURE_5M');
+ a.equal(gateAfterBe(base,inspect(real)),base,'shadow must never override original cooldown');
+});

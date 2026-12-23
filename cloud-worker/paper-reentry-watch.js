@@ -7,6 +7,40 @@ const FINAL_TRANSPORTS=new Set([WS,'BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECO
 const positive=x=>Number.isFinite(x)&&x>0;
 const validSymbol=x=>typeof x==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(x);
 
+// Record the actual structural level that ended a profitable surf. This
+// observes subsequent acceptance, but cannot veto an original setup until
+// a representative replay cohort validates that policy.
+function surfExitEvidence(position,record,exit,reason){
+ const t=position?.structuralSurf,closedMs=record?.closedAt;
+ const tf=position?.paperSurfTrailVersion===3?t?.tf:'15m';
+ const frame=tf==='15m'?15*MIN:tf==='1h'?60*MIN:0;
+ if(reason!=='STOP ESTRUTURAL SURF'||position?.source!=='PAPER_CLOUD'||position.side!=='LONG'||!position.legacyPaperReceipt||
+   position.paperStructuralSurfVersion!==2||!validSymbol(position.symbol)||!record?.id||!Number.isSafeInteger(closedMs)||
+   !frame||![t?.pivot,t?.stop,exit].every(positive)||!(exit<=t.stop&&t.stop<t.pivot)||
+   ![t.pivotAt,t.confirmedAt,t.appliedAt].every(Number.isSafeInteger)||t.pivotAt%frame!==0||t.confirmedAt%frame!==0||
+   !(t.pivotAt<t.confirmedAt&&t.confirmedAt<=t.appliedAt&&t.appliedAt<=closedMs))return null;
+ return {kind:tf==='1h'?'SURF_1H_FLOOR':'SURF_15M_FLOOR',sourceTf:tf,symbol:position.symbol,closedMs,
+   sourcePositionId:String(record.id),floor:t.pivot,pivotAt:t.pivotAt,confirmedAt:t.confirmedAt};
+}
+function inspectSurfReentry(evidence,{symbol,now,price,stream}={}){
+ if(!['SURF_15M_FLOOR','SURF_1H_FLOOR'].includes(evidence?.kind)||evidence.symbol!==symbol||!Number.isSafeInteger(now)||
+    !Number.isSafeInteger(evidence.closedMs)||now<evidence.closedMs||now-evidence.closedMs>=WATCH_V2_MS||!positive(evidence.floor)||!positive(price))return null;
+ const out={mode:'SHADOW_ONLY',...evidence,checkedAt:now,price};
+ if(evidence.kind==='SURF_1H_FLOOR')return {...out,state:'TRACKED_1H_FLOOR_NO_5M_INFERENCE'};
+ const {confirmed}=require('./paper-agent-context');
+ const bars=confirmed(stream?.closedWindow?.(symbol,'5m',13,now)||[],symbol,'5m',now).filter(b=>b.marketOpenTimeMs>=evidence.closedMs);
+ const floor=evidence.floor,historyComplete=bars[0]?.marketOpenTimeMs===Math.ceil(evidence.closedMs/(5*MIN))*5*MIN;
+ const last=bars.at(-1),state={...out,lastClose:last?.close??null,historyComplete};
+ if(!last)return {...state,state:'WAIT_POST_EXIT_5M'};
+ if(!bars.some(b=>b.close<floor))return {...state,state:historyComplete?'NO_CONFIRMED_FLOOR_LOSS':'WAIT_POST_EXIT_5M'};
+ const lastAt=last.marketCloseTimeMs+1;
+ if(last.close>=floor&&price>=floor)return {...state,state:'ACCEPTED_ORIGINAL_FLOOR_5M',acceptedAt:lastAt,acceptedLevel:floor};
+ const a=bars.at(-3),test=bars.at(-2);
+ if(a&&test&&test.low<a.low&&last.low>test.low&&last.close>test.high&&last.close>last.open&&price>=test.high)
+   return {...state,state:'ACCEPTED_NEW_DEFENDED_BASE_5M',acceptedAt:lastAt,acceptedLevel:test.high,defendedLow:test.low};
+ return {...state,state:'NO_FRESH_STRUCTURE_5M'};
+}
+
 function openWatch(position, record, exit, reason) {
   const shadow=position?.paperMacroSurf?.shadow;
   const wave=shadow?.symbol===position?.symbol&&shadow?.now<=record?.closedAt?
@@ -218,7 +252,7 @@ function inspectDefinitive(watch,symbol,bars,now,start,liveTime,live,liveOK,stat
 }
 
 function gateAfterBe(base,observation){
-  if(!observation)return base;
+  if(!observation||observation.mode==='SHADOW_ONLY')return base;
   return observation.status==='READY'
     ? {allowed:true,mode:observation.kind==='HARD_STOP'?'PAPER_STOP_NEW_STRUCTURE_1M':'PAPER_BE_RECLAIM_1M',reason:'retomada_1m_confirmada',remainingSec:0}
     : {allowed:false,mode:observation.kind==='HARD_STOP'?'PAPER_STOP_WATCH_1M':'PAPER_BE_WATCH_1M',remainingSec:base.remainingSec,
@@ -244,4 +278,4 @@ function readWyckoffContext(stream,symbol,now){
   }
   return {mode:'CONTEXT_ONLY_EXCEPT_REENTRY',observedAt:now,frames};
 }
-module.exports={openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext};
+module.exports={surfExitEvidence,inspectSurfReentry,openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext};
