@@ -1,3 +1,4 @@
+(function(root){
 'use strict';
 const Q=900000;
 const number=x=>x==null||String(x).trim()===''||!Number.isFinite(+x)?null:+x;
@@ -85,4 +86,6 @@ async function loadCohorts(symbol,get,now=Date.now()){
   if(r.status==='UNAVAILABLE'||r.latest.end<key*Q)record.expires=now+60000;
   return r;
 }
-module.exports={cohorts,loadCohorts};
+const api={cohorts,loadCohorts};
+if(typeof module==='object'&&module.exports)module.exports=api;else root.EncryptosUsdmCohorts=api;
+})(typeof globalThis==='object'?globalThis:this);

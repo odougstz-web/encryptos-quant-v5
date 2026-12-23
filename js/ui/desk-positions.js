@@ -80,6 +80,7 @@
       const surfBelow=rollingSurf&&finite(low?.price)>0&&lowAge>=0&&(
         (low.source==='LONGS_ESTIMADOS'&&lowAge<=300000)||
         (low.source==='BOOK_USDM'&&lowAge<=(low.feed==='USD_M_DEPTH20_WS'?15000:75000)))?low:null;
+      const marketContext=newest?.marketContext?.mode==='CONTEXT_ONLY'&&finite(newest.marketContext.asOf)>0&&now-newest.marketContext.asOf>=0&&now-newest.marketContext.asOf<=120000?newest.marketContext:null;
       const forceSample=newest?.forcedSample?.source==='USD_M_FORCE_ORDER_SAMPLE' ? newest.forcedSample : null;
       const macro=newest?.macro?.mode==='CONTEXT_ONLY'&&now-newest.macro.observedAt>=0&&now-newest.macro.observedAt<=120000?newest.macro:null;
       const netProtection=newest?.netProtection||w?.paperNetProtection;
@@ -89,7 +90,7 @@
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, marketContext, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -140,6 +141,40 @@
     const ts = Number(row.closedAt ?? row.closedSec);
     return ts < 1e12 ? ts * 1000 : ts;
   }
+  function marketBookHtml(book,price,now=Date.now()){
+    if(!book||!['USD_M_DEPTH500_REST','USD_M_DEPTH20_WS'].includes(book.source)||finite(book.ts)===null||now-book.ts<0||now-book.ts>15000)return '<p class="dp-mark-state">Livro: aguardando profundidade recente.</p>';
+    const cash=n=>finite(n)!==null?'US$ '+Number(n).toLocaleString('pt-BR',{maximumFractionDigits:0}):'—';
+    const stamp=new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(book.ts);
+    const columns=[['ASK · acima',book.asks,'ask'],['BID · abaixo',book.bids,'bid']].map(([title,bands,side])=>{
+      const accepted=Array.isArray(bands)?bands.filter(b=>finite(b.low)>0&&finite(b.high)>=finite(b.low)&&finite(b.usd)>=0).slice(0,5):[];
+      const max=Math.max(1,...accepted.map(b=>Number(b.usd)));
+      return '<div class="dp-liq-side" data-side="'+side+'"><b>'+title+'</b>'+accepted.map(b=>'<div class="dp-liq-band"><span>'+esc(price(b.low)+(b.low===b.high?'':' – '+price(b.high)))+'</span><strong>'+esc(cash(b.usd))+'</strong><i style="width:'+Math.min(100,100*Number(b.usd)/max)+'%"></i></div>').join('')+'</div>';
+    }).join('');
+    return '<p class="dp-mark-state">'+esc('Binance USD-M · '+(book.source==='USD_M_DEPTH500_REST'?'REST até 500 níveis/lado':'WS até 20 níveis/lado')+' · '+stamp+' · '+book.bidLevels+'/'+book.askLevels+' níveis · '+price(book.low)+' a '+price(book.high))+'</p><div class="dp-liq-cols">'+columns+'</div><small>Faixas de 0,5% do preço médio; até 5 maiores por lado. Ordens visíveis podem ser canceladas. Não são liquidações.</small>';
+  }
+  function cohortHtml(cohort,price,now=Date.now()){
+    if(cohort?.mode!=='ESTIMATED_OI_REGIONS'||cohort.source!=='BINANCE_USDM'||cohort.model!=='USDM_COHORT_V2'||!(finite(cohort.ts)>0)||now-cohort.ts<0||now-cohort.ts>900000)return '';
+    const cash=n=>finite(n)!==null?'US$ '+Number(n).toLocaleString('pt-BR',{maximumFractionDigits:0}):'—';
+    const cohortRows=['upper','lower'].flatMap(side=>(Array.isArray(cohort[side])?cohort[side]:[]).slice(0,5).filter(z=>finite(z.price)>0&&['15m','1h','4h','1d'].includes(z.tf)).map(z=>'<p>'+esc((side==='upper'?'Acima':'Abaixo')+' · '+z.tf+' · '+price(z.price)+(finite(z.deltaValue)!==null?' · Δ OI '+cash(z.deltaValue):''))+'</p>')).join('');
+    return (cohortRows||'<p class="dp-mark-state">Nenhuma região não revisitada identificada pelo modelo.</p>')+'<small>Regiões de formação de OI não revisitadas; Δ OI não é volume de liquidação previsto.</small>';
+  }
+  function liquidityHtml(row,price,now=Date.now()){
+    if(row.closed||!row.cloud)return '';
+    const context=row.marketContext;
+    const liq=context?.liquidations;
+    const fresh=liq?.source==='USD_M_FORCE_ORDER_SAMPLE'&&finite(liq.ts)>0&&now-liq.ts>=0&&now-liq.ts<=120000;
+    const cash=n=>finite(n)!==null?'US$ '+Number(n).toLocaleString('pt-BR',{maximumFractionDigits:0}):'—';
+    const windows=fresh&&Array.isArray(liq.windows)?[1,5,15].map(m=>{
+      const w=liq.windows.find(x=>x.minutes===m);
+      if(!w||finite(w.coverageSec)===null||finite(w.count)===null||finite(w.longsUsd)===null||finite(w.shortsUsd)===null)return '<div><b>'+m+'m</b><span>—</span></div>';
+      return '<div><b>'+m+'m</b><span>LONG '+esc((w.coverageSec>0||w.count>0?cash(w.longsUsd):'—'))+'</span><span>SHORT '+esc((w.coverageSec>0||w.count>0?cash(w.shortsUsd):'—'))+'</span><small>'+esc(w.count+' eventos · '+w.coverageSec+'/'+m*60+'s observados'+(w.coverageSec<m*60?' · parcial':''))+'</small></div>';
+    }).join(''):'';
+    const estimated=[row.surfTarget,row.surfBelow].filter(x=>x&&['SHORTS_ESTIMADOS','LONGS_ESTIMADOS'].includes(x.source));
+    const cohort=context?.estimated;
+    const cohortRows=cohortHtml(cohort,price,now);
+    const zones=cohortRows|| (estimated.length?estimated.map(z=>'<p>'+esc((z.source==='SHORTS_ESTIMADOS'?'Shorts acima: ':'Longs abaixo: ')+price(z.price)+(finite(z.estimatedUsd)>0?' · '+cash(z.estimatedUsd):''))+'</p>').join(''):'<p class="dp-mark-state">Sem bolsão de liquidação estimado recente. Topos e fundos estruturais não são heatmap.</p>');
+    return '<section class="dp-liquidity"><div class="dp-liq-head"><strong>Liquidez e liquidações</strong><span>Contexto · não sinal</span></div><div data-depth-symbol="'+esc(row.symbol)+'" data-worker-depth-at="'+esc(finite(context?.book?.ts)??0)+'" data-worker-depth-mid="'+esc(finite(context?.book?.mid)??0)+'">'+marketBookHtml(context?.book,price,now)+'</div><h4>Liquidações executadas · amostra USD-M</h4>'+(windows?'<p class="dp-mark-state">'+esc(new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(liq.ts))+' · Brasília</p><div class="dp-liq-windows">'+windows+'</div><small>Sem eventos recebidos não prova ausência de liquidações. A cobertura reinicia com a conexão.</small>':'<p class="dp-mark-state">Aguardando janelas do worker; sem dados ≠ zero.</p>')+'<h4>Bolsões estimados · modelo</h4><div data-cohort-symbol="'+esc(row.symbol)+'" data-worker-cohort-at="'+esc(cohortRows?cohort.ts:0)+'">'+zones+'</div>'+'</section>';
+  }
   function rowHtml(row, { price, close, expanded = new Set(), live = false }) {
     const progress = row.closed ? '' : '<div class="dp-progress">' +
       '<span class="dp-bars" aria-hidden="true">' + [0,1,2,3,4].map(i => '<i' +
@@ -160,7 +195,7 @@
       (row.macro?.references?.length ? '<p>'+esc('Referências macro: '+row.macro.references.map(r=>r.source.replace('TOPO_','').replace('_ESTIMADO','')+' '+price(r.price)).join(' · '))+'</p>':'')+
       (row.macro?.eassets ? '<p>'+esc('eAssets contexto: EMA 1m '+(row.macro.eassets.ema?.['1m']??'—')+' · EMA 15m '+(row.macro.eassets.ema?.['15m']??'—')+' · EMA 1D '+(row.macro.eassets.ema?.['1D']??'—')+' · OI 5m '+(row.macro.eassets.oiTrend5??'—')+' · EXP BTC 5m '+(row.macro.eassets.btc5??'—'))+'</p>':'')+
       (row.setup ? '<p>' + esc(row.setup) + '</p>' : '') +
-      (row.forceSample ? '<p>'+esc(row.forceSample.count>0
+      (row.forceSample && !row.marketContext?.liquidations ? '<p>'+esc(row.forceSample.count>0
         ? 'Amostra de liquidações recebidas (5m): shorts USD '+row.forceSample.shortsUsd+' · longs USD '+row.forceSample.longsUsd
         : 'Liquidações USD-M: nenhum evento recebido na janela (feed amostral).')+'</p>':'') +
       (row.closed ? '<p>' + esc(new Intl.DateTimeFormat('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }).format(timestamp(row))) + ' · Brasília</p>' : '') +
@@ -180,7 +215,7 @@
       '<details class="dp-analysis" data-position-key="'+esc(row.id)+'"'+(expanded.has(row.id)?' open':'')+'>'+
       '<summary class="dp-button">Análise</summary><div class="dp-analysis-body">'+
       saved+surfInfo+(live?'<div class="dp-live-line"><span data-live-state>Conectando preço ao vivo…</span><strong class="dp-roe" data-live-roe></strong></div>':'')+
-      details+timelineHtml(row,expanded)+'</div></details>'+
+      details+liquidityHtml(row,price)+timelineHtml(row,expanded)+'</div></details>'+
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
         '<button class="dp-button dp-close" type="button" data-dp-close="'+esc(row.symbol)+'">× Fechar</button>' : '')+'</article>';
   }
@@ -194,7 +229,7 @@
     }
     return null;
   }
-  const api = { groupEvents, openIds, model, rowHtml, timelineView, timelineHtml, workerTimelineContext };
+  const api = { groupEvents, openIds, model, rowHtml, timelineView, timelineHtml, workerTimelineContext, marketBookHtml, liquidityHtml, cohortHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.EncryptosDeskPositions = api;
 })(typeof globalThis === 'object' ? globalThis : this);

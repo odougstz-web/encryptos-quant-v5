@@ -514,11 +514,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <script src="./js/ui/super-snapshot.js?v=1"></script>
 <script src="./js/ui/desk-hud.js?v=8-cx"></script>
 <link rel="stylesheet" href="./css/desk-carbon.css?v=1.0.3">
-<link rel="stylesheet" href="./css/desk-positions.css?v=5-timeline">
+<link rel="stylesheet" href="./css/desk-positions.css?v=6-liquidity">
 <script src="./js/strategy/paper-execution.js?v=1.0"></script>
 <script src="./js/ui/desk-live-marks.js?v=1"></script>
 <link rel="stylesheet" href="./css/timeline-context.css?v=1">
-<script src="./js/ui/desk-positions.js?v=7-timeline-cx"></script>
+<script src="./js/market/liquidity-context.js?v=1"></script>
+<script src="./cloud-worker/usdm-cohorts.js?v=1-browser-context"></script>
+<script src="./js/ui/desk-positions.js?v=8-liquidity"></script>
 <link rel="stylesheet" href="./css/carbon-x.css?v=1">
 <script src="./js/ui/carbon-x.js?v=1"></script>
 </head>
@@ -1765,6 +1767,65 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       renderDeskPositions();
     }finally{S.positionLoading=false;}
   }
+  // Public depth only while a real Paper analysis is open. No Firebase or order writes.
+  const deskDepthReader=window.EncryptosLiquidityContext?.createRestBookReader();
+  const deskCohortCache=new Map();
+  let deskCohortBusy=false,deskCohortBlockedUntil=0;
+  async function refreshDeskCohort(symbol,mid,price){
+    if(!window.EncryptosUsdmCohorts||!window.EncryptosLiquidityContext||S.demo||document.hidden||positionTab!=='cloud')return;
+    const nodes=()=>[...document.querySelectorAll('#ledgerRows details.dp-analysis[open] [data-cohort-symbol]')].filter(n=>n.dataset.cohortSymbol===symbol&&Date.now()-Number(n.dataset.workerCohortAt)>900000);
+    if(!nodes().length)return;
+    const paint=()=>{
+      if(S.demo||document.hidden||positionTab!=='cloud')return;
+      const pool=deskCohortCache.get(symbol)?.pool;
+      const context=window.EncryptosLiquidityContext.cohortContext(symbol,pool,mid,Date.now());
+      for(const el of nodes()){
+        if(context){el.innerHTML=window.EncryptosDeskPositions.cohortHtml(context,price);el.dataset.cohortDirect='true';}
+        else if(el.dataset.cohortDirect==='true'){el.textContent='Modelo sem dados recentes.';delete el.dataset.cohortDirect;}
+      }
+    };
+    paint();
+    const at=Date.now(),old=deskCohortCache.get(symbol);
+    if(deskCohortBusy||at<deskCohortBlockedUntil||old&&at<old.retryAt)return;
+    deskCohortBusy=true;
+    try{
+      const pool=await window.EncryptosUsdmCohorts.loadCohorts(symbol,async url=>{
+        const response=await fetch(url,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(!response.ok){if([418,429,451].includes(response.status))deskCohortBlockedUntil=Date.now()+300000;return null;}
+        return response.json();
+      },at);
+      deskCohortCache.set(symbol,{pool,retryAt:pool?.status==='ESTIMATED'?Math.floor(at/900000)*900000+900000:at+60000});
+      if(deskCohortCache.size>35)deskCohortCache.delete(deskCohortCache.keys().next().value);
+      paint();
+    }catch(_){deskCohortCache.set(symbol,{pool:old?.pool,retryAt:Date.now()+60000});}
+    finally{deskCohortBusy=false;}
+  }
+  function refreshDeskDepth(){
+    if(S.demo||document.hidden||positionTab!=='cloud'||!deskDepthReader)return;
+    const selector='#ledgerRows details.dp-analysis[open] [data-depth-symbol]';
+    for(const node of document.querySelectorAll(selector)){
+      const symbol=node.dataset.depthSymbol;
+      const price=n=>Number(n)>0?'$'+fPx(n):'—';
+      if(node.__workerDepthHtml===undefined)node.__workerDepthHtml=node.innerHTML;
+      const paint=()=>{
+        if(S.demo||document.hidden||positionTab!=='cloud'||!node.isConnected||!node.closest('details')?.open)return;
+        const b=deskDepthReader.peek(symbol);
+        if(b){node.innerHTML=window.EncryptosDeskPositions.marketBookHtml(b,price);node.dataset.depthRest='true';void refreshDeskCohort(symbol,b.mid,price);}
+        else {
+          const age=Date.now()-Number(node.dataset.workerDepthAt);
+          const fresh=age>=0&&age<=15000;
+          const fallback=fresh?node.__workerDepthHtml:window.EncryptosDeskPositions.marketBookHtml(null,price);
+          if(node.innerHTML!==fallback)node.innerHTML=fallback;
+          delete node.dataset.depthRest;
+          if(fresh&&Number(node.dataset.workerDepthMid)>0)void refreshDeskCohort(symbol,Number(node.dataset.workerDepthMid),price);
+        }
+      };
+      paint();
+      void deskDepthReader.read(symbol).then(paint);
+    }
+  }
+  $id('ledgerRows').addEventListener('toggle',event=>{if(event.target.matches?.('details.dp-analysis')&&event.target.open)refreshDeskDepth();},true);
+  setInterval(refreshDeskDepth,5000);
   function renderDeskPositions(){
     const api=window.EncryptosDeskPositions;
     const status=workerStatus(),live=$id('dpLive');
@@ -1821,6 +1882,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       if(focusAction)[...list.querySelectorAll('[data-dp-close]')].find(el=>el.dataset.dpClose===focusAction)?.focus({preventScroll:true});
     }
     paintDeskLiveMarks();
+    refreshDeskDepth();
   }
   $id('dpLive').addEventListener('click',function(event){
     const tab=event.target.closest('[data-dp-tab]')?.dataset.dpTab;

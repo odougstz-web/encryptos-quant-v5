@@ -39,6 +39,7 @@ const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
+const {cohortContext,age:marketContextAge}=require('../js/market/liquidity-context.js');
 const {readStructuralExitTape,readSurfStructure,readMacroSurfStructure,proposeTrail,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
 const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext,surfExitEvidence,inspectSurfReentry}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
@@ -3456,7 +3457,7 @@ async function manageFractalSurfPosition(sym, w, coin, px, favPct, lev, nowSec, 
 }
 
 // Fast read-only marks: normal price changes do not need an atomic ledger write.
-function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now()) {
+function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now(), liquidityPack = null) {
   const marks = [];
   for (const [symbol, w] of Object.entries(watching || {})) {
     const p = canonicalPositions?.[w.id];
@@ -3467,13 +3468,20 @@ function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now(
         ts <= Number(w.openedSec)*1000 || !(w.lastPrice>0) ||
         !Number.isFinite(w.lastRoePct) || !Number.isFinite(w.mfePct)) continue;
     const exactMarket=PaperExecution.structuralSurfEnabled(w)?surfMarketFeed.snapshot(symbol,now):null;
+    const marketContext=exactMarket?surfMarketFeed.context(symbol,now):null;
+    const cachedLiquidity=liquidityPack?.coins?.[symbol];
+    if(marketContext){
+      const deeper=cachedLiquidity?.contextBook;
+      if(deeper?.symbol===symbol&&deeper.source==='USD_M_DEPTH500_REST'&&marketContextAge(now,deeper.ts,15000))marketContext.book=deeper;
+      marketContext.estimated=cohortContext(symbol,cachedLiquidity?.leveragePools,w.lastPrice,now);
+    }
     marks.push({ id:p.id, symbol, side:p.side, entry:p.entry, ts,
       roePct:w.lastRoePct, mfePct:w.mfePct,
       ...(PaperExecution.structuralSurfEnabled(w)?{rollingSurf:true,partialStage:w.partialStage,
         liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,
         liquidityBelow:w.paperLiquiditySurf?.lowerTarget||null,
         observedBook:exactMarket?.book?.bookFeed||null,
-        forcedSample:exactMarket?.liq||null, macro:w.paperMacroSurf||null, netProtection:w.paperNetProtection||null, surfData:w.paperSurfData||null}:{}) });
+        forcedSample:exactMarket?.liq||null, marketContext, macro:w.paperMacroSurf||null, netProtection:w.paperNetProtection||null, surfData:w.paperSurfData||null}:{}) });
   }
   return marks;
 }
@@ -5069,7 +5077,7 @@ async function runCloudAlertCycle() {
     cycle,
     ts: Date.now(),
     paperPositionMarks: paperLedgerReady && paperMigrationsReady
-      ? projectPaperPositionMarks(tgState.watching, getPaperLedger().getCachedState()?.positions) : [],
+      ? projectPaperPositionMarks(tgState.watching, getPaperLedger().getCachedState()?.positions, Date.now(), liq24x7) : [],
     botActive: cfg.botActive,
     paused: cfg.paused,
     onlyBinanceAlpha: cfg.onlyBinanceAlpha,
