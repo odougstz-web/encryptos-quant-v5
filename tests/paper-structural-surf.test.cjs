@@ -322,3 +322,44 @@ test('new Surf reclaim ignores a wick above resistance, a lower retest, and an u
  a.equal(proposeTrail({...w,partials:[]},bars,null,112,base+4*f),null);
  a.equal(proposeTrail(w,bars.slice(0,2).concat(bars[3]),null,112,base+4*f),null);
 });
+
+test('1h trailing uses only completed native or four exact aligned 15m bars, preserving v2 plans',()=>{
+ const {closedMacroSurfStructure}=require('../cloud-worker/paper-structural-surf');
+ const hour=4*f, start=base-Math.floor(base%hour), now=start+5*hour;
+ const hbars=[111,109,106,108,110].map((low,i)=>({...row('15m',start+i*hour,low),marketTf:'1h',marketCloseTimeMs:start+(i+1)*hour-1,marketObservedAtMs:start+(i+1)*hour}));
+ const w={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,stop:100,qtyOpen:75,partialStage:1,
+   beLocked:true,partials:[{type:'LIQ1',qty:25,at:start-1000}]};
+ a.equal(proposeTrail({...w,paperSurfTrailVersion:2},[],null,112,now,hbars),null);
+ a.equal(proposeTrail(w,[],null,112,now-1,hbars),null);
+ const tr=proposeTrail(w,[],null,112,now,hbars);
+ a.equal(tr.tf,'1h');a.equal(tr.pivot,106);a.equal(tr.mode,'FUNDO_1H');a.ok(tr.stop>100&&tr.stop<106);
+ a.equal(proposeTrail({...w,stop:107},[],null,112,now,hbars),null);
+ a.equal(proposeTrail({...w,partials:[]},[],null,112,now,hbars),null);
+ a.equal(proposeTrail(w,[],null,112,now,hbars.filter((_,i)=>i!==3)),null);
+ const quarter=[111,109,106,108].map((low,i)=>row('15m',start+i*f,low));
+ const aggregated=closedMacroSurfStructure([],quarter,symbol,start+hour);
+ a.equal(aggregated.length,1);a.equal(aggregated[0].low,106);a.equal(aggregated[0].marketObservedAtMs,start+hour);
+ a.equal(aggregated[0].marketTransport,'BINANCE_USDM_FINAL_15M_AGGREGATE');
+ a.equal(closedMacroSurfStructure([],quarter.slice(1),symbol,start+hour).length,0);
+ a.equal(closedMacroSurfStructure([],quarter,symbol,start+hour-1).length,0);
+ a.equal(closedMacroSurfStructure([],quarter.map((b,i)=>i===1?{...b,marketSymbol:'OTHERUSDT'}:b),symbol,start+hour).length,0);
+ a.equal(closedMacroSurfStructure([hbars[0]],quarter,symbol,start+hour)[0].marketTransport,'BINANCE_USDM_PUBLIC_WS');
+});
+
+test('v3 only rebases the exact mechanical BE after a verified positive partial to protect whole-trade net zero',()=>{
+ const cost=require('../js/strategy/paper-execution');
+ const x={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,entry:.05528,initialStop:.0533452,stop:.0533452,
+   liq1:.05865208,liq2:.061997626,target:.07,beTriggerRoePct:35};
+ const early=E.transition(x,.0573,null,{}).position;
+ a.ok(early.beLocked&&early.stop>x.entry);
+ const fill=E.transition(early,x.liq1,null,{}).position;
+ a.equal(fill.partialStage,1);a.ok(fill.paperNetProtection.rebasedMechanicalBe);
+ a.ok(fill.stop>=x.initialStop&&fill.stop<.05492);
+ a.ok(fill.realizedUsd+cost.leg('LONG',x.entry,fill.stop,fill.qtyOpen).netUsd>=-1e-7);
+ a.equal(E.transition(fill,.05492,null,{}).close,null);
+ a.equal(E.transition({...early,resetTightened:true},x.liq1,null,{}).position.stop,early.stop);
+ a.equal(E.transition({...early,vacuumWarned:true},x.liq1,null,{}).position.stop,early.stop);
+ a.equal(E.transition({...early,stop:.056},x.liq1,null,{}).position.stop,.056);
+ a.equal(E.transition({...early,paperSurfTrailVersion:2},x.liq1,null,{}).position.stop,early.stop);
+ a.equal(E.transition(early,.05528,null,{}).close,'STOP 0x0 / ESCADA');
+});

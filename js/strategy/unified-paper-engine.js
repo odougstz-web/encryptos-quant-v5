@@ -161,9 +161,16 @@
       const be=entry*(1+0.0015/2)/(1-0.0015/2);
       const floor=PaperExecution.netProtectedStop(entry,current.initialStop,updated.qtyOpen,updated.realizedUsd);
       if (floor!==null && floor<px && updated.stop<=be+entry*1e-10 && current.stop<=be+entry*1e-10) {
-        updated.stop=Math.max(current.stop,floor);
+        // A new v3 Surf plan distinguishes the standalone mechanical price
+        // BE from real structural protection. A positive, ledger-accounted
+        // first partial can fund the remaining lot's net-zero floor; never
+        // lower a tightened, vacuum/reset, pivot, or unknown stop.
+        const mechanicalOnly=current.paperSurfTrailVersion===3&&current.beLocked===true&&
+          Math.abs(current.stop-be)<=entry*1e-10&&!current.resetTightened&&!current.vacuumWarned&&!current.vacWarned&&
+          !current.paperNetProtection;
+        updated.stop=mechanicalOnly?floor:Math.max(current.stop,floor);
         updated.paperNetProtection={version:1,price:updated.stop,realizedUsd:updated.realizedUsd,remainingQty:updated.qtyOpen,
-          source:'LIQ1_LEDGER_NET'};
+          source:'LIQ1_LEDGER_NET',...(mechanicalOnly?{rebasedMechanicalBe:true}:{})};
       }
     }
     const remainingQty = updated.qtyOpen;

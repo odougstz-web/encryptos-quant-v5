@@ -28,8 +28,9 @@ const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
+const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.43';
+const VERSION = '5.6.44';
 const {inspectEntryTrap}=require('./paper-entry-trap');
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
@@ -38,8 +39,8 @@ const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
-const {readStructuralExitTape,readSurfStructure,proposeTrail,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
-const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext}=require('./paper-reentry-watch.js');
+const {readStructuralExitTape,readSurfStructure,readMacroSurfStructure,proposeTrail,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
+const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext,surfExitEvidence,inspectSurfReentry}=require('./paper-reentry-watch.js');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
@@ -812,7 +813,7 @@ const loadRealEncryptosEngine = loadRealEngineInVm;
 /* =========================================================================
  * 3. DESEMPACOTADOR DO SNAPSHOT PADRONIZADO + MÉTRICAS HFT / OI / MTF
  * ========================================================================= */
-function unpackStandardizedCoins(stdLatest) {
+function unpackStandardizedCoins(stdLatest, updateSandbox = true) {
   const out = {};
   if (!stdLatest || typeof stdLatest !== 'object') return out;
   const direct = stdLatest.coins || stdLatest.data || {};
@@ -840,7 +841,7 @@ function unpackStandardizedCoins(stdLatest) {
     };
   }
 
-  if (CACHED_SANDBOX) {
+  if (updateSandbox && CACHED_SANDBOX) {
     CACHED_SANDBOX.__ENCRYPTOS_CLOUD_LATEST__ = { ts: Date.now(), coins: out, matrix: stdLatest.matrix || null };
   }
   return out;
@@ -1828,6 +1829,8 @@ function recordSignalCandidate(tgState, event) {
     intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
     entryTrap:event.structureAudit?.entryTrap??null,
+    boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
+    surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
   };
   diag.recent.unshift(sample);
@@ -2056,12 +2059,17 @@ function paperMacroLookahead(load,now=Date.now){
 }
 async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   const tf=originalPaperTf(cfg);
-  const {paper,macro}=await readOriginalPaperInputs(sym,tf,{
+  let {paper,macro}=await readOriginalPaperInputs(sym,tf,{
     stream:paperUsdmStream,
     readFallback:()=>fetchPaperEntryKlines(sym,tf,240,extras.paperKlineBudget),
     loadMacro:()=>extras.macroLookahead?extras.macroLookahead.take(sym,tf):(extras.macroLoader||createPaperMacroLoader()).load(sym,tf)
   });
   if(paper.audit.failure)return {signal:null,veto:paper.audit.failure,coverageStatus:'DATA_UNAVAILABLE',radarEntry:null,auditTf:tf,paperKlineAudit:paper.audit};
+  let legacyPanelRow=extras.legacyPanelRow,aligned=null;
+  try{
+    if(extras.boundarySync)aligned=await extras.boundarySync({symbol:sym,tf,paper,coin:coinObj,candidate:legacyPanelRow});
+  }catch(error){log('PAPER-BOUNDARY',sym+': '+String(error.message));}
+  if(aligned){paper={...aligned.paper,audit:{...aligned.paper.audit,boundarySync:aligned.receipt}};coinObj=aligned.coin;legacyPanelRow=aligned.candidate;}
   const [c1h,c4h,btcRows]=macro;
   const liquidity=extras.liq24x7?.coins?.[sym];
   const freshLiquidity=liquidity?.ok && Date.now()-Number(liquidity.ts||0)<75000 ? {coins:{[sym]:liquidity}}:null;
@@ -2071,13 +2079,16 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
   const reentry = readBeWatch(extras.secondChanceBySym?.[sym],sym);
   const cooldown = gateAfterBe(baseCooldown,reentry);
   try{
-    const result=await evaluateOriginal({candidate:extras.legacyPanelRow,sym,tf,rows:paper.rows,
+    const result=await evaluateOriginal({candidate:legacyPanelRow,sym,tf,rows:paper.rows,
       source:paper.audit.source,failure:paperKlineCoverage(paper.rows,sym,tf,Date.now()),nativeInputs:coinObj.__paperInputs,
       c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,
       reentry,microTiming:paperMicroTiming,microStream:paperUsdmStream,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,timelineContext:coinObj.__timelineContext,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
     if(result.radarEntry){
       if(reentry)result.radarEntry.beReentryWatch=reentry;
       if(result.radarEntry.structureAudit){
+        if(aligned)result.radarEntry.structureAudit.paperKlines.boundarySync=aligned.receipt;
+        const surfReentry=inspectSurfReentry(extras.lastTradeBySym?.[sym]?.surfExit,{symbol:sym,now:result.radarEntry.ts,price:paper.rows.at(-1)?.close,stream:paperUsdmStream});
+        if(surfReentry)result.radarEntry.structureAudit.surfReentryShadow=surfReentry;
         result.radarEntry.structureAudit.wyckoffContext=readWyckoffContext(paperUsdmStream,sym,Date.now());
         // Same existing selected setup, no new global veto or synthetic trade.
         // Record the native context at decision time, not raw licensed history.
@@ -3161,7 +3172,9 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState, closedAt=Dat
 
   if(Number(tgState.lastTradeBySym?.[sym]?.closedSec||0)<=nowSec){
     tgState.lastTradeBySym = (tgState.lastTradeBySym && typeof tgState.lastTradeBySym === 'object') ? tgState.lastTradeBySym : {};
+    const surfExit=surfExitEvidence(w,rec,exitPx,reason);
     tgState.lastTradeBySym[sym] = {
+      ...(surfExit?{surfExit}:{}),
       side: w.side,
       roePct: rec.roePct,
       beLocked: rec.beLocked,
@@ -3653,7 +3666,8 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
     // Prefer an exact, fresh public USD-M book. Preserve separately timestamped
     // model pools. Never blend live quotes across venues.
     const currentBook=observed?{...book,...observed}:book;
-    const macro=w.paperStructuralSurfVersion===2?readMacroSurf(paperUsdmStream,sym,live.close,asOf,coin?.__surfContext):null;
+    const hour=w.paperSurfTrailVersion===3?readMacroSurfStructure(paperUsdmStream,sym,asOf,structure):null;
+    const macro=w.paperStructuralSurfVersion===2?readMacroSurf(paperUsdmStream,sym,live.close,asOf,coin?.__surfContext,hour):null;
     if(macro){
       const {readWave,shadowPlan}=require('./paper-fractal');
       const wave=readWave(paperUsdmStream,sym,asOf,w.paperMacroSurf?.shadow);
@@ -3678,7 +3692,7 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
         }
       }
     }
-    const trail=tick.close||tick.events.some(e=>e.type==='LIQ2')?null:proposeTrail(w,structure,currentBook,live.close,asOf);
+    const trail=tick.close||tick.events.some(e=>e.type==='LIQ2')?null:proposeTrail(w,structure,currentBook,live.close,asOf,hour||[]);
     if(trail&&trail.stop>next.stop){
       next.stop=trail.stop;next.structuralSurf=trail;
       tick.changed=true;tick.events.push({type:'TRAIL_SURF'});
@@ -4539,12 +4553,25 @@ async function runCloudAlertCycle() {
   const macroLoader=createPaperMacroLoader();
   const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(macroLoader.load):null;
   const effectiveEntryTf=originalPaperTf(cfg);
+  const boundarySync=paperUsdmStream&&effectiveEntryTf==='5m'?createPaperBoundarySync({
+    readSnapshot:readLocalIpcSnapshotIfFresh,readTape:(sym,tf)=>readOriginalPaperStream(paperUsdmStream,sym,tf),sleep,
+    lookup:snapshot=>{
+      const coins=unpackStandardizedCoins(snapshot,false);
+      const context=readNativeTimelineContext(snapshot.ts).context;
+      if(context)for(const [sym,row] of Object.entries(coins))if(context.symbols?.[sym]){
+        row.__timelineContext={mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:context.sourceBatchMs,observedAt:context.observedAt,frames:context.symbols[sym]};
+      }
+      const universe=Object.fromEntries(Object.entries(coins).filter(([sym,row])=>sym==='BTCUSDT'||paperNativeIntake(row).allowed));
+      const refreshed=legacyV14Runtime.panel.evaluateSuperFunnel(universe,{enabledBots:cfg.enabledBots,onlyBinanceAlpha:cfg.onlyBinanceAlpha});
+      return new Map(refreshed.top5Seed.map(candidate=>[candidate.symbol,{candidate,coin:coins[candidate.symbol]}]));
+    }
+  }):null;
   try {
   for (const [i,{symbol:sym,side:discoverySide,sources}] of opportunities.entries()) {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
     const audit = auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
       liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,
-      paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead, macroLoader
+      paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead, macroLoader, boundarySync
     });
     const nextSym=opportunities[i+1]?.symbol;
     if(macroLookahead&&nextSym&&!readOriginalPaperStream(paperUsdmStream,nextSym,effectiveEntryTf).audit.failure){
@@ -4828,7 +4855,7 @@ async function runCloudAlertCycle() {
       profileTimeframe: sig.profileTimeframe || null,
       surfPresetVersion: 2,
       paperStructuralSurfVersion: 2,
-      paperSurfTrailVersion: 2,
+      paperSurfTrailVersion: 3,
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
       paperExitMaxHoldEligible: true,
