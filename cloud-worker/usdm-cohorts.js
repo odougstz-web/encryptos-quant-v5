@@ -14,6 +14,11 @@ function cohorts({symbol,source,bars,oi,lsr,fund,now}){
       .sort((a,b)=>a[key]-b[key]).map(x=>[x[key],x]));
   }
   const interests=series(oi),ratios=series(lsr),rates=series(fund,'fundingTime');
+  // Already fetched via official settled funding history; no extra call.
+  result.fundingSettlements=Array.isArray(fund)?[...rates.values()].flatMap(r=>{
+    const rate=number(r.fundingRate),markPrice=number(r.markPrice);
+    return rate!==null&&markPrice>0?[{fundingTime:r.fundingTime,rate,markPrice}]:[];
+  }).slice(-50):null;
   const map=new Map();
   for(const r of available(bars)){
     if(!Array.isArray(r)||!Number.isSafeInteger(r[0])||r[0]%Q||r[6]!==r[0]+Q-1||r[6]>=now)continue;

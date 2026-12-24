@@ -213,7 +213,8 @@ test('micro gate arms only E1 with both real obstructions; neutral E3 requires t
  assert.equal(readMicroGate({...input,setup:'E3',phase:'F3'}).defer,false);
  assert.equal(readMicroGate({...input,setup:'E3',phase:'F2',timelineContext:null}).defer,false);
  assert.equal(readMicroGate({...input,setup:'E3',phase:'F2',timelineContext:{...input.timelineContext,frames:{'1m':{...frame,ema:'NEGATIVE'}}}}).defer,false);
- assert.equal(readMicroGate({...input,setup:'E2',phase:'F2'}).defer,false);
+ assert.equal(readMicroGate({...input,setup:'E2',phase:'F2'}).reason,'PAPER_E2_AGUARDA_ROMPIMENTO_LTB_1M');
+ assert.equal(readMicroGate({...input,setup:'E2',phase:'F2',local:{obstruction:[]}}).defer,false);
 });
 
 test('early partial shadow requires observed firm wall before test, micro and 5m loss, no expanding macro and fresh negative OI',()=>{
@@ -251,4 +252,14 @@ test('rejection projection sizes a real legal partial with shared execution and 
  assert.equal(proposal.qty,5);assert.ok(proposal.netUsd>0);assert.equal(proposal.remainingQty,15);assert.equal(JSON.stringify(w),before);
  assert.equal(projectFirstPartial({...w,qtyInitial:3,qtyOpen:3},p,{}),null);
  assert.equal(projectFirstPartial(w,{...p,price:99},{}),null);
+});
+test('E2 upper sweep is blocked only after close below preceding 15m floor',()=>{
+ const {readMicroGate}=require('../cloud-worker/paper-micro-acceptance');
+ const now=1800000001000, W=900000, end=Math.floor(now/W)*W;
+ const mk=(t,o,h,l,c)=>({...bar('5m',t,o,h,l,c),marketTf:'15m',marketCloseTimeMs:t+W-1,marketObservedAtMs:t+W});
+ const history=Array.from({length:21},(_,i)=>mk(end-(22-i)*W,100,105,99,103));
+ const bad=mk(end-W,104,108,96,98);
+ const check=last=>readMicroGate({symbol:sym,now,price:98,setup:'E2',phase:'F3',local:{obstruction:[]},stream:{closedWindow:(_s,tf)=>tf==='15m'?[...history,last]:[]}});
+ assert.equal(check(bad).reason,'PAPER_E2_AGUARDA_RETESTE_SWEEP_15M');
+ assert.equal(check({...bad,close:101}).defer,false);
 });

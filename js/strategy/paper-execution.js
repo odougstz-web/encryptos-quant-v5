@@ -29,13 +29,18 @@
     return Number((Math.floor(qty / step + 1e-10) * step).toPrecision(14));
   }
 
-  function sizeWithMarketRules(entry, stop, equity, riskPct, leverage, rules) {
+  function sizeWithMarketRules(entry, stop, equity, riskPct, leverage, rules, marginPolicy=null) {
     const raw = size(entry, stop, equity, riskPct, leverage);
     if (!raw) return {ok:false,reason:'PAPER_BANCA_OU_RISCO_INVALIDO'};
     const {minQty, maxQty, stepSize, minNotional} = rules || {};
     if (![minQty,maxQty,stepSize,minNotional].every(x=>Number.isFinite(x)&&x>0))
       return {ok:false,reason:'PAPER_REGRA_LOTE_USDM_INDISPONIVEL'};
-    const qty=roundQtyDown(Math.min(raw.qty,maxQty),stepSize), notional=qty*entry;
+    const marginPct=marginPolicy?.marginPct, lossRoePct=marginPolicy?.lossRoePct;
+    const unitRisk=Math.abs(entry-stop)+Math.max(entry,(entry+stop)/2)*cost;
+    if(marginPolicy&&(!(marginPct>0&&marginPct<=100&&lossRoePct>0&&lossRoePct<=50)||unitRisk/entry*leverage*100>lossRoePct+1e-9))
+      return {ok:false,reason:'PAPER_ORCAMENTO_ROE_INVIAVEL'};
+    const marginLimit=marginPolicy?equity*marginPct/100:Infinity;
+    const qty=roundQtyDown(Math.min(raw.qty,maxQty,marginLimit*leverage/entry),stepSize), notional=qty*entry;
     if(qty<minQty||notional<minNotional)
       return {ok:false,reason:'PAPER_LOTE_ABAIXO_MINIMO_USDM',notional,minNotional,qty,minQty};
     const riskUsd=qty*(Math.abs(entry-stop)+Math.max(entry,(entry+stop)/2)*cost);

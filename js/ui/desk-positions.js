@@ -90,7 +90,7 @@
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, liquidationWave:newest?.liquidationWave||w?.paperLiquidationCheckpoints?.at(-1)||null,prePartialRejection:newest?.prePartialRejection||w?.paperPrePartialRejection||null, paperMoneyScale:finite(book?.paperSession?.brlPerUsd),cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, marketContext, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, fundingDiary:newest?.fundingDiary||w?.paperFundingDiary||null, liquidationWave:newest?.liquidationWave||w?.paperLiquidationCheckpoints?.at(-1)||null,prePartialRejection:newest?.prePartialRejection||w?.paperPrePartialRejection||null, paperMoneyScale:finite(book?.paperSession?.brlPerUsd),cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, marketContext, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -225,7 +225,7 @@
       '<details class="dp-analysis" data-position-key="'+esc(row.id)+'"'+(expanded.has(row.id)?' open':'')+'>'+
       '<summary class="dp-button">Análise</summary><div class="dp-analysis-body">'+
       saved+surfInfo+(live?'<div class="dp-live-line"><span data-live-state>Conectando preço ao vivo…</span><strong class="dp-roe" data-live-roe></strong></div>':'')+
-      details+liquidationWaveHtml(row.liquidationWave,price)+liquidityHtml(row,price)+timelineHtml(row,expanded)+'</div></details>'+
+      details+fundingDiaryHtml(row.fundingDiary,moneyScale)+liquidationWaveHtml(row.liquidationWave,price)+liquidityHtml(row,price)+timelineHtml(row,expanded)+'</div></details>'+
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
         '<button class="dp-button dp-close" type="button" data-dp-close="'+esc(row.symbol)+'">× Fechar</button>' : '')+'</article>';
   }
@@ -234,6 +234,11 @@
     if(ts===null||now-ts<0||now-ts>120000)return null;
     const matches=collection(radar.liquidationTop10Context).filter(r=>r.symbol===symbol&&r.mode==='CONTEXT_ONLY'&&finite(r.asOfMs)!==null&&now-r.asOfMs>=0&&now-r.asOfMs<=120000);
     return matches.length===1?matches[0]:null;
+  }
+  function fundingDiaryHtml(f,scale){
+    if(!f)return '';
+    const n=Number(f.observedNetUsd), count=(f.events||[]).filter(x=>x.status==='OBSERVED_SETTLED').length;
+    return '<div class="pos-note">Funding liquidado (diário, sem crédito no saldo): '+(count&&Number.isFinite(n)?(n>=0?'+':'')+(scale>0?new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n*scale):'$'+n.toFixed(4))+' · '+count+' evento(s)':'sem evento verificável')+' · '+(f.status==='OBSERVED'?'cobertura observada':f.status==='UNAVAILABLE'?'indisponível':'cobertura parcial')+'</div>';
   }
   function liquidationWaveHtml(w,formatPrice,now=Date.now()){
     if(!w||w.mode!=='CONTEXT_ONLY')return '';

@@ -798,3 +798,16 @@ test('Paper BRL session is explicit, atomic, flat-book only; keeps history and n
   assert.equal((await ledger.initializeAccount({equityUsd:10000})).initialized,false);
   assert.equal((await ledger.reserveOpen({symbol:'ETHUSDT',idempotencyKey:'too-much',marginUsd:5,notionalUsd:20,policy:{...policy,paperRiskUsd:.5}})).ok,false);
 });
+test('margin and ROE limits are checked atomically on a canonical PAPER session',async()=>{
+ const mock=firebaseMock(),ledger=create(mock);
+ await ledger.initializeAccount({equityUsd:10000});
+ const request={id:'PAPER_BRL_MARGIN_TEST',initialBrl:250,brlPerUsd:5.6568,fxDate:'2026-12-23',expectedInitialEquityUsd:10000};
+ assert.equal((await ledger.beginPaperSession(request)).ok,true);
+ const policy={paperSessionId:request.id,paperRiskUsd:.15,paperRiskPct:.5,paperMarginPct:1,paperLossRoePct:50};
+ const args={symbol:'BTCUSDT',source:'PAPER_CLOUD',idempotencyKey:'margin-limit',marginUsd:.4,notionalUsd:5,policy};
+ assert.equal((await ledger.reserveOpen({...args,marginUsd:1})).reason,'PAPER_ORCAMENTO_MARGEM_DESATUALIZADO');
+ assert.equal((await ledger.reserveOpen({...args,policy:{...policy,paperRiskUsd:.21}})).reason,'PAPER_ORCAMENTO_MARGEM_DESATUALIZADO');
+ const good=await ledger.reserveOpen(args);assert.equal(good.ok,true);
+ const invalid={...position(good.reservation),sizingSnapshot:{paperSessionId:request.id,plannedMaxLossUsd:.15,plannedMarginUsd:.2}};
+ assert.equal((await ledger.commitOpen(good.reservation.reservationId,invalid)).reason,'PAPER_ORCAMENTO_MARGEM_DESATUALIZADO');
+});

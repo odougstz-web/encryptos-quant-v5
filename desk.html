@@ -26,7 +26,7 @@
 <script src="./js/core/paper-account-ledger.js?v=5.5.3"></script>
 <script src="./js/core/desk-cloud-client.js?v=5.2.2-lab"></script>
 <script src="./js/ui/chart-paper-entries.js?v=2"></script>
-<script src="./js/core/engine-control-config.js?v=5.6.21-paper-risk"></script>
+<script src="./js/core/engine-control-config.js?v=paper-margin-v2"></script>
 <script src="./js/core/paper-strategy-lab-config.js?v=1"></script>
 <script src="./js/ui/paper-strategy-lab-ui.js?v=1"></script>
 <script src="./js/strategy/institutional-trap-engine.js?v=1.0.0"></script>
@@ -523,7 +523,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
 <link rel="stylesheet" href="./css/timeline-context.css?v=1">
 <script src="./js/market/liquidity-context.js?v=1"></script>
 <script src="./cloud-worker/usdm-cohorts.js?v=1-browser-context"></script>
-<script src="./js/ui/desk-positions.js?v=8-liquidity"></script>
+<script src="./js/ui/desk-positions.js?v=9-funding"></script>
 <link rel="stylesheet" href="./css/carbon-x.css?v=1">
 <script src="./js/ui/carbon-x.js?v=1"></script>
 </head>
@@ -826,7 +826,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       <div class="cfg-pane-intro">Parâmetros operacionais do Paper Bot, Super Painel e Cloud Worker, centralizados no Desk e sincronizados pelo Firebase. As alterações se aplicam a novas entradas após a confirmação no Firebase; posições abertas preservam seu plano original.</div>
       <div class="cfg-card">
         <span class="cfg-card-title">Paper · stop estrutural e exposição</span>
-        <div class="cfg-pane-intro">1. Stop abaixo da estrutura, sem encurtar: até 3,5% no preço. 2. Alavancagem adaptativa pelo stop + custos e orçamento de ROE. 3. Risco por operação define o tamanho na conta Paper. Se a estrutura exceder o teto, não há plano válido.</div>
+        <div class="cfg-pane-intro">1. Stop abaixo da estrutura, sem teto fixo de distância. 2. Alavancagem calculada pelo stop e perda máxima sobre a margem, incluindo custos. 3. Limites de margem e perda da banca simultâneos; lote mínimo jamais aumenta a exposição.</div>
         <div class="c-grid">
           <div><label class="c-lbl" for="cLev">Teto de alavancagem (x)</label><input id="cLev" type="number" min="1" max="25" step="1" value="10" class="c-inp" /></div>
           <div><label class="c-lbl" for="cLevMode">Alavancagem por entrada</label><select id="cLevMode" class="c-inp"><option value="ADAPTIVE">Adaptativa · stop/moeda</option><option value="FIXED">Fixa · usar teto</option></select></div>
@@ -834,13 +834,15 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
           <div><label class="c-lbl" for="cStopMode">Tipo de stop</label><select id="cStopMode" class="c-inp" disabled><option value="STRUCTURAL">Estrutural · pivô/liquidez (Paper)</option><option value="ATR">ATR · volatilidade</option><option value="FIXED_PCT">Percentual fixo</option></select></div>
           <div><label class="c-lbl" for="cStopFixed">Stop fixo (%) · não aplicado</label><input id="cStopFixed" type="number" disabled min="0.25" max="15" step="0.05" value="3" class="c-inp" /></div>
           <div><label class="c-lbl" for="cStopAtr">Multiplicador ATR · não aplicado</label><input id="cStopAtr" type="number" disabled min="0.5" max="5" step="0.1" value="1.5" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cRiskBudget">Orçamento de risco (ROE%)</label><input id="cRiskBudget" type="number" min="6.5" max="16" step="0.5" value="11" class="c-inp" /></div>
-          <div><label class="c-lbl" for="cRiskPct">Risco máximo por operação (%)</label><input id="cRiskPct" type="number" min="0.1" max="3" step="0.05" value="0.5" class="c-inp" /></div>
+          <div hidden><label class="c-lbl" for="cRiskBudget">Orçamento de risco legado (ROE%)</label><input id="cRiskBudget" type="number" min="6.5" max="16" step="0.5" value="11" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cPaperMarginPct">Margem máxima (% da banca)</label><input id="cPaperMarginPct" type="number" min="0.1" max="100" step="0.1" value="1" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cPaperLossRoePct">Perda máxima (% da margem)</label><input id="cPaperLossRoePct" type="number" min="1" max="50" step="1" value="50" class="c-inp" /></div>
+          <div><label class="c-lbl" for="cRiskPct">Perda máxima (% da banca)</label><input id="cRiskPct" type="number" min="0.1" max="3" step="0.05" value="0.5" class="c-inp" /></div>
           
           
           
           
-          <div><label class="c-lbl" for="cStp">Stop estrutural máximo (% preço)</label><input id="cStp" type="number" min="1" max="3.5" step="0.05" value="3.5" class="c-inp" /></div>
+          <div hidden><label class="c-lbl" for="cStp">Teto legado (não aplicado ao PAPER)</label><input id="cStp" type="number" min="1" max="3.5" step="0.05" value="3.5" class="c-inp" /></div>
           <div><label class="c-lbl" for="cBe">BE configurado (ROE%)</label><input id="cBe" type="number" value="8" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtP">Parcial (% do lote)</label><input id="cPrtP" type="number" value="25" class="c-inp" /></div>
           <div><label class="c-lbl" for="cPrtR">Gatilho parcial (ROE%)</label><input id="cPrtR" type="number" value="20" class="c-inp" /></div>
@@ -2197,6 +2199,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       $id('cUnlimitedPaperEntries').onchange=function(){var enabled=this.checked;['cMaxDay','cMaxO','cMaxLong','cMaxShort'].forEach(function(id){$id(id).disabled=enabled;});};
       $id('cMtfEnabled').checked=ec.mtf.enabled!==false;
       $id('cRiskPct').value=ec.risk.riskPerTradePct;
+      $id('cPaperMarginPct').value=ec.risk.paperMarginPct;
+      $id('cPaperLossRoePct').value=ec.risk.paperLossRoePct;
       $id('cLevMode').value=ec.risk.leverageMode;
       $id('cStopMode').value=ec.risk.stopMode;
       $id('cStp').value=ec.risk.maxStopPct;
@@ -2357,6 +2361,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         delete rawControl.strategyLab;
         rawControl.risk.leverageMode=$id('cLevMode').value;
         rawControl.risk.riskPerTradePct=Number($id('cRiskPct').value);
+        rawControl.risk.paperMarginPct=Number($id('cPaperMarginPct').value);
+        rawControl.risk.paperLossRoePct=Number($id('cPaperLossRoePct').value);
         rawControl.risk.leverage=Number($id('cLev').value);
         rawControl.risk.maxLeverage=Number($id('cLev').value);
         rawControl.risk.stopMode=$id('cStopMode').value;
@@ -2572,7 +2578,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var lev=Number(snapshot.maxLeverage)||0,risk=Number(snapshot.riskPerTradePct)||0;
     var stop=String(snapshot.stopMode||'--'),tf=String(snapshot.entryTf||'--').toUpperCase(),side=String(snapshot.sideMode||'--');
     return 'Lev '+lev+'x · risco '+risk+'% · stop '+stop+' · TF '+tf+' · '+side+
-      (snapshot.maxStopPct==null?'':' · teto stop '+snapshot.maxStopPct+'% · '+snapshot.leverageMode+' · risco ROE '+snapshot.riskBudgetRoePct+'%')+
+      (snapshot.paperRiskPolicy==='STRUCTURAL_MARGIN_V2'?' · margem '+snapshot.paperMarginPct+'% · perda ROE '+snapshot.paperLossRoePct+'%':snapshot.maxStopPct==null?'':' · teto stop '+snapshot.maxStopPct+'% · '+snapshot.leverageMode+' · risco ROE '+snapshot.riskBudgetRoePct+'%')+
       (snapshot.maxTradesPerDay==null?'':' · '+(snapshot.maxTradesPerDay || '∞')+'/dia · '+(snapshot.maxOpenPositions || '∞')+' simultâneas · espera '+snapshot.cooldownMin+' min')+
       (snapshot.beReentryCooldownMin==null?'':' · 0x0 '+snapshot.beReentryCooldownMin+' min');
   }
@@ -2629,11 +2635,11 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
       if(key==='telegramCloud'){
         fields.push('beReentryCooldownMin');
         var policy=window.EncryptosEngineControl.normalizePaperRisk(window.EncryptosEngineControl.fromLegacy(S.cfg));
-        var expectedRisk={paperRiskPolicy:'STRUCTURAL_FIRST_V1',stopMode:'STRUCTURAL',maxStopPct:policy.risk.maxStopPct,
+        var expectedRisk={paperRiskPolicy:'STRUCTURAL_MARGIN_V2',stopMode:'STRUCTURAL',paperMarginPct:policy.risk.paperMarginPct,paperLossRoePct:policy.risk.paperLossRoePct,
           maxLeverage:policy.risk.maxLeverage,leverageMode:policy.risk.leverageMode,
           riskBudgetRoePct:policy.worker.riskBudgetRoePct,riskPerTradePct:policy.risk.riskPerTradePct};
         if(Object.keys(expectedRisk).some(function(field){return ack.configSnapshot?.[field]!==expectedRisk[field];})){
-          setConfigSyncCard(key,'RISCO A CONFIRMAR','Aguardando recibo do motor com teto estrutural e alavancagem efetivos.','warn');
+          setConfigSyncCard(key,'RISCO A CONFIRMAR','Aguardando recibo com margem, perda e alavancagem efetivas.','warn');
           return;
         }
       }

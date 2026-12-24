@@ -320,8 +320,9 @@ test('Desk saves and displays the Paper structural risk contract and waits for a
  assert.match(html,/id="cStopMode"[^>]*disabled/);
  assert.match(html,/id="cLev"[^>]*max="25"/);
  assert.match(html,/normalizePaperRisk\(rawControl\)/);
- assert.match(html,/paperRiskPolicy:'STRUCTURAL_FIRST_V1'/);
+ assert.match(html,/paperRiskPolicy:'STRUCTURAL_MARGIN_V2'/);
  assert.match(html,/RISCO A CONFIRMAR/);
  const mainRisk=html.slice(html.indexOf('Paper · stop estrutural e exposição'),html.indexOf('Parâmetros avançados · pontuação'));
- assert.match(mainRisk,/id="cRiskBudget"/);
+ assert.match(mainRisk,/id="cPaperMarginPct"/);
+ assert.match(mainRisk,/id="cPaperLossRoePct"/);
 });

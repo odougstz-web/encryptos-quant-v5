@@ -496,9 +496,10 @@ function buildConfigSyncReceipt(engine, cloudCfg, receivedAt, status, cycle, eff
         onlyBinanceAlpha: effective.onlyBinanceAlpha === true
       }
     : {
-        paperRiskPolicy:'STRUCTURAL_FIRST_V1',
+        paperRiskPolicy:'STRUCTURAL_MARGIN_V2',
+        paperMarginPct:Number(risk.paperMarginPct),paperLossRoePct:Number(risk.paperLossRoePct),
         beTriggerRoePct:Number(effective.beTriggerRoePct??risk.beTriggerRoePct),
-        maxStopPct:Math.min(3.5,Number(effective.maxStopPct??risk.maxStopPct)),
+        maxStopPct:null,
         riskBudgetRoePct:Number(effective.riskBudgetRoePct??control.worker.riskBudgetRoePct),
         leverageMode: String(risk.leverageMode || 'ADAPTIVE'),
         maxLeverage: Number(risk.maxLeverage || risk.leverage || 0),
@@ -3157,6 +3158,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState, closedAt=Dat
     const legs = w.partials || [];
     const tail = PaperExecution.leg(w.side, w.entry, exitPx, rec.plannedQty * w.remWeight);
     rec.partials = legs;
+    if(w.paperFundingDiary)rec.paperFundingDiary=w.paperFundingDiary;
     rec.qtyInitial = rec.qtyClosed = rec.plannedQty;
     rec.realizedUsd = legs.reduce((sum, leg) => sum + leg.netUsd, 0);
     rec.grossUsd = legs.reduce((sum, leg) => sum + leg.grossUsd, tail.grossUsd);
@@ -3489,7 +3491,7 @@ function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now(
     marks.push({ id:p.id, symbol, side:p.side, entry:p.entry, ts,
       roePct:w.lastRoePct, mfePct:w.mfePct,
       ...(PaperExecution.structuralSurfEnabled(w)?{rollingSurf:true,partialStage:w.partialStage,
-        liquidationWave:w.paperLiquidationCheckpoints?.at(-1)||w.decisionContract?.structureAudit?.liquidationWave||null,prePartialRejection:w.paperPrePartialRejection||null,liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,
+        fundingDiary:w.paperFundingDiary||null,liquidationWave:w.paperLiquidationCheckpoints?.at(-1)||w.decisionContract?.structureAudit?.liquidationWave||null,prePartialRejection:w.paperPrePartialRejection||null,liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,
         liquidityBelow:w.paperLiquiditySurf?.lowerTarget||null,
         observedBook:exactMarket?.book?.bookFeed||null,
         forcedSample:exactMarket?.liq||null, marketContext, macro:w.paperMacroSurf||null, netProtection:w.paperNetProtection||null, surfData:w.paperSurfData||null}:{}) });
@@ -3676,8 +3678,11 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
   const live=tape.live;
   if(!live || Date.now()-live.marketObservedAtMs>14000 || live.marketObservedAtMs<=Math.max(openMs,Number(w.paperSurfQuoteAt||0)))return changed;
   const next={...w,paperSurfQuoteAt:live.marketObservedAtMs};
+  const funding=require('./paper-funding-observation').observeSettledFunding(w,book?.leveragePools,Date.now(),openMs);
+  if(funding)next.paperFundingDiary=funding;
   let tick=projectPaperTick(next,live.close,coin,btcRegime,btcEas,cfg);
   enforcePaperMaxHold(tick,next,cfg,Math.floor(live.marketObservedAtMs/1000),'BINANCE_USDM');
+  if(funding&&JSON.stringify(funding)!==JSON.stringify(w.paperFundingDiary))tick.changed=true;
   const asOf=Date.now();
   if(tick.ok&&!tick.close&&!tick.events.some(e=>e.type==='LIQ1'||e.type==='LIQ2')){
     const structure=readSurfStructure(paperUsdmStream,sym,asOf);
@@ -4595,6 +4600,7 @@ async function runCloudAlertCycle() {
   if(paperLedgerReady)canonicalPaperState=getPaperLedger().getCachedState()||canonicalPaperState;
   const paperSession=canonicalPaperState?.account?.paperSession;
   cfg.paperSessionId=paperSession?.id||null;
+  cfg.paperMarginRiskV2=Boolean(paperSession);
   if(paperSession){
     void paperOrderRules.refresh();
     cfg.paperOrderRules=paperOrderRules.get;
@@ -4802,6 +4808,16 @@ async function runCloudAlertCycle() {
       const trap=inspectEntryTrap({symbol:sym,now,price:trapQuote?.close,stream:paperUsdmStream});
       decisionSample.entryJournal.finalEntryTrap={...trap,checkedAt:now};
       if(trap.defer)return {ok:false,reason:trap.reason};
+      if(receipt?.baseRecovery){
+        const live=paperUsdmStream?.window(sym,'1m',1,now)?.at(-1);
+        const proof=receipt.baseRecovery;
+        const bars=require('./paper-agent-context').confirmed(paperUsdmStream?.closedWindow(sym,'1m',16,now)||[],sym,'1m',now);
+        const fresh=require('./paper-entry-trap').newDefendedBase(bars,live?.close,proof.failedAt);
+        if(!live||live.marketSource!=='BINANCE_USDM'||live.marketSymbol!==sym||live.marketTf!=='1m'||live.marketTransport!=='BINANCE_USDM_PUBLIC_WS'||
+          now-live.marketObservedAtMs>14000||live.marketObservedAtMs>now||live.low<=proof.defendedLow||
+          !fresh||fresh.baseAt!==proof.baseAt||fresh.confirmedAt!==proof.confirmedAt||fresh.level!==proof.level)
+          return {ok:false,reason:'PAPER_RELOAD_BASE_1M_DESATUALIZADA'};
+      }
       if(receipt?.microRecovery){
         const live=paperUsdmStream?.window(sym,'1m',1,now)?.at(-1);
         if(!live||live.marketSource!=='BINANCE_USDM'||live.marketSymbol!==sym||live.marketTf!=='1m'||live.marketTransport!=='BINANCE_USDM_PUBLIC_WS'||now-live.marketObservedAtMs>14000||live.marketObservedAtMs>now||live.marketOpenTimeMs!==Math.floor(now/60000)*60000||live.low<=receipt.microRecovery.defendedLow)return {ok:false,reason:'retomada_micro_sem_cotacao_fresca'};
@@ -4861,7 +4877,7 @@ async function runCloudAlertCycle() {
             maxConsecutiveLosses: 0,
             pauseMinutes: 60,
             equityUsd: Number(canonicalPaperState?.account?.equityUsd) || cfg.capitalUsd,
-            ...(paperSession?{paperSessionId:paperSession.id,paperRiskUsd:Number(sig.plan?.sizingSnapshot?.plannedMaxLossUsd),paperRiskPct:cfg.riskPerTradePct}:{} )
+            ...(paperSession?{paperSessionId:paperSession.id,paperRiskUsd:Number(sig.plan?.sizingSnapshot?.plannedMaxLossUsd),paperRiskPct:cfg.riskPerTradePct,...(cfg.paperMarginRiskV2?{paperMarginPct:cfg.paperMarginPct,paperLossRoePct:cfg.paperLossRoePct}:{} )}:{} )
           }
         });
         if (!reserveResult.ok) {
@@ -5163,7 +5179,7 @@ async function runCloudAlertCycle() {
     paperReentryWatch: Object.fromEntries(activeReentrySymbols(tgState.secondChanceBySym,Date.now())
       .slice(0,64).flatMap(sym=>{const obs=readBeWatch(tgState.secondChanceBySym[sym],sym);return obs?[[sym,obs]]:[];})),
     paperAlphaRegistry:describeAlphaRegistry(ALPHA_REGISTRY,Date.now()),
-    paperEntryTimingPolicy:{mode:'STRUCTURAL_TRAP_ONLY_WITH_ORIGINAL_TIMING',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:3.5,existingSurfUnchanged:true,microActiveFall:true},
+    paperEntryTimingPolicy:{mode:'STRUCTURAL_TRAP_ONLY_WITH_ORIGINAL_TIMING',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:cfg.paperMarginRiskV2?null:3.5,existingSurfUnchanged:true,microActiveFall:true},
     timelineEntryPolicy:{mode:'OPTIONAL_ARMING_RECHECK',scope:'PAPER_E1_E3',source:'NATIVE_1M_EMA_AND_USDM_CLOSED',rankingUnchanged:true},
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
@@ -5206,7 +5222,8 @@ async function runCloudAlertCycle() {
       minScoreShort: cfg.minScoreShort,
       minOiTrend: cfg.minOiTrend,
       leverageCap: cfg.leverage,
-      paperStructuralStopCapPct: Math.min(3.5,cfg.maxStopPct),
+      paperStructuralStopCapPct: cfg.paperMarginRiskV2?null:Math.min(3.5,cfg.maxStopPct),
+      paperRiskPolicy:cfg.paperMarginRiskV2?'STRUCTURAL_MARGIN_V2':'STRUCTURAL_FIRST_V1',paperMarginPct:cfg.paperMarginPct,paperLossRoePct:cfg.paperLossRoePct,
       riskBudgetRoePct: cfg.riskBudgetRoePct,
       beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct
     },

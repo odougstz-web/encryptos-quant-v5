@@ -122,7 +122,12 @@ function validateLegacyPaper(receipt,{symbol,side,tf,setup,entry,stop,nowMs}={})
   const ignition=receipt.timelineEntryAssist;
   if(ignition&&(fast||!validateTimelineIgnition(ignition,{symbol,tf,setup,entry,decidedMs:receipt.decidedMs,quoteAt:receipt.observedMs})))
     return reject('PAPER_TIMELINE_IGNITION_DIVERGENTE');
-  const validBeforeMs=Math.min(receipt.scheduledCloseMs,receipt.observedMs+maxAge(tf)+1,receipt.contextMs+120001,fast?.expiresMs??Infinity,ignition?.expiresMs??Infinity);
+  const base=receipt.baseRecovery;
+  if(base&&(base.kind!=='NEW_DEFENDED_BASE_1M'||![base.failedAt,base.baseAt,base.confirmedAt].every(isTime)||
+      base.failedAt>base.baseAt||base.confirmedAt-base.baseAt<240000||base.confirmedAt>receipt.decidedMs||
+      base.confirmedAt%60000!==0||!(base.defendedLow>0&&base.level>base.defendedLow&&entry>=base.level)))
+    return reject('PAPER_RELOAD_BASE_1M_DIVERGENTE');
+  const validBeforeMs=Math.min(receipt.scheduledCloseMs,receipt.observedMs+maxAge(tf)+1,receipt.contextMs+120001,fast?.expiresMs??Infinity,ignition?.expiresMs??Infinity,base?base.confirmedAt+60000:Infinity);
   if (nowMs<receipt.decidedMs || nowMs>=validBeforeMs) return reject('LEGADO_V14_INTRABAR_EXPIRADO');
   if (!Number.isFinite(entry)||entry<=0||entry!==receipt.price||!Number.isFinite(stop)||stop<=0||stop>=entry)
     return reject('LEGADO_V14_PLANO_DE_RISCO_INVALIDO');

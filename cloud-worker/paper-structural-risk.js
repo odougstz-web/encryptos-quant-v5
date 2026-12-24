@@ -27,16 +27,18 @@ function structuralRisk({rows,entry,setup,cfg,reentry=null}){
   const buffer=micro?anchor-reentry.structuralStop:atr*(setup==='E3'?0.20:0.22);
   const stop=Number((anchor-buffer).toPrecision(12));
   const dist=(entry-stop)/entry*100;
-  const cap=Math.min(3.5,Number(cfg.maxStopPct)>0?Number(cfg.maxStopPct):3.5);
+  const marginPolicy=cfg.paperMarginRiskV2===true;
+  const cap=marginPolicy?null:Math.min(3.5,Number(cfg.maxStopPct)>0?Number(cfg.maxStopPct):3.5);
   const data={anchor,buffer,stop,stopDistPct:dist,maxStopPct:cap,...(micro?{source:reentry.route,confirmedMs:reentry.confirmedMs}:{} )};
   if(!(stop>0&&stop<entry))return fail('PAPER_STOP_ESTRUTURAL_INVALIDO',data);
-  if(dist>cap+1e-9)return fail('PAPER_STOP_ESTRUTURAL_ACIMA_TETO',data);
+  if(!marginPolicy&&dist>cap+1e-9)return fail('PAPER_STOP_ESTRUTURAL_ACIMA_TETO',data);
   const levCap=Math.max(1,Math.floor(Number(cfg.leverage)||1));
-  const budget=Number(cfg.riskBudgetRoePct);
+  const budget=Number(marginPolicy?cfg.paperLossRoePct:cfg.riskBudgetRoePct);
+  if(marginPolicy&&(!(budget>0&&budget<=50)||!(cfg.paperMarginPct>0&&cfg.paperMarginPct<=100)))return fail('PAPER_ORCAMENTO_MARGEM_INVALIDO',data);
   const adaptive=cfg.adaptiveLeverageEnabled===true;
   const leverage=adaptive?Math.min(levCap,Math.floor((Number.isFinite(budget)&&budget>0?budget:11)/(dist+COST_PCT)+1e-10)):levCap;
-  if(leverage<1)return fail('PAPER_ORCAMENTO_ROE_INVIAVEL',data);
-  return {ok:true,...data,leverage,leverageCap:levCap,adaptive,budgetRoePct:adaptive?(Number.isFinite(budget)&&budget>0?budget:11):null,
+  if(leverage<1||marginPolicy&&(dist+COST_PCT)*leverage>budget+1e-9)return fail('PAPER_ORCAMENTO_ROE_INVIAVEL',data);
+  return {ok:true,...data,...(marginPolicy?{riskPolicy:'STRUCTURAL_MARGIN_V2',marginPct:cfg.paperMarginPct,lossRoePct:budget}:{}),leverage,leverageCap:levCap,adaptive,budgetRoePct:adaptive?(Number.isFinite(budget)&&budget>0?budget:11):null,
     estimatedStopRoePct:-(dist+COST_PCT)*leverage};
 }
 module.exports={structuralRisk};

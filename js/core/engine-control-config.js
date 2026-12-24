@@ -21,6 +21,8 @@
       leverage: 10,
       maxLeverage: 10,
       riskPerTradePct: 0.5,
+      paperMarginPct: 1,
+      paperLossRoePct: 50,
       stopMode: 'STRUCTURAL',
       fixedStopPct: 3.0,
       atrStopMult: 1.5,
@@ -122,6 +124,8 @@
     c.risk.maxLeverage = numberIn(c.risk.maxLeverage, c.risk.leverage, 1, 50);
     c.risk.leverage = Math.min(c.risk.leverage, c.risk.maxLeverage);
     c.risk.riskPerTradePct = numberIn(c.risk.riskPerTradePct, 0.5, 0.1, 3);
+    c.risk.paperMarginPct = numberIn(c.risk.paperMarginPct, 1, 0.1, 100);
+    c.risk.paperLossRoePct = numberIn(c.risk.paperLossRoePct, 50, 1, 50);
     c.risk.stopMode = ['STRUCTURAL', 'FIXED_PCT', 'ATR'].indexOf(String(c.risk.stopMode).toUpperCase()) >= 0
       ? String(c.risk.stopMode).toUpperCase() : 'STRUCTURAL';
     c.risk.fixedStopPct = numberIn(c.risk.fixedStopPct, 3, 0.25, 15);
@@ -212,6 +216,8 @@
       leverage: source.leverage,
       maxLeverage: source.leverage,
       riskPerTradePct: source.riskPerTradePct,
+      paperMarginPct: source.paperMarginPct,
+      paperLossRoePct: source.paperLossRoePct,
       stopMode: source.stopMode,
       fixedStopPct: source.stopFixedPct,
       atrStopMult: source.stopAtrMult,
@@ -308,6 +314,8 @@
       leverage: c.risk.maxLeverage,
       adaptiveLeverageEnabled: c.risk.leverageMode === 'ADAPTIVE',
       riskPerTradePct: c.risk.riskPerTradePct,
+      paperMarginPct: c.risk.paperMarginPct,
+      paperLossRoePct: c.risk.paperLossRoePct,
       stopMode: c.risk.stopMode,
       stopFixedPct: c.risk.fixedStopPct,
       stopAtrMult: c.risk.atrStopMult,

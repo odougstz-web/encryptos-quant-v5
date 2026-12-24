@@ -86,7 +86,12 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   const microRecovery=microCheck?.state==='RECOVERED'?microCheck:null;
   // Recovery is a timing event, never an independent strategy. Recheck the
   // original selected bucket with the same inputs, and only accept that setup.
-  const recoveryProof=reentry?.kind==='HARD_STOP'&&reentry.status==='READY'?reentry:microRecovery;
+  const trapObservation=inspectEntryTrap({symbol:sym,now:at,price:live.close,stream:microStream,entryRows:rows,entryTf:tf});
+  // If the old broken region has not been recovered, an independently
+  // confirmed NEW base can serve as timing proof, but only the original
+  // candidate's own strategy may authorize an entry.
+  const baseRecovery=trapObservation.status==='NEW_DEFENDED_BASE'&&trapObservation.recovery?.kind==='NEW_DEFENDED_BASE_1M'?trapObservation.recovery:null;
+  const recoveryProof=reentry?.kind==='HARD_STOP'&&reentry.status==='READY'?reentry:microRecovery||baseRecovery;
   if(recoveryProof&&!result.readyToEnter&&candidate.bucketState==='ARMING'){
     const expected={E1_WAVE_START:'E1',E2_PULLBACK:'E2',E3_NEW_OPPORTUNITY:'E3'}[candidate.bucket];
     if(expected){
@@ -107,13 +112,13 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
       Object.assign(ltbValidity,local,...(memoryBlocked?[{memoryBlocked}]:[]));
       const newBase=confirmedDefendedNewBase(reentry,sym,at,live.close);
       const spring=confirmedIndependentSpring({symbol:sym,now:at,price:live.close,stream:microStream,entryRows:rows,entryTf:tf});
-      if(newBase||spring){
+      if(newBase||spring||baseRecovery&&!local.obstruction?.some(x=>x.tf==='1m')){
         // Independently proven recovery means this is not merely an old LTB
         // reused as a trigger. Keep the original qualified setup and record
         // the causal recovery instead of cutting a valid wave at a micro dip.
         ltbValidity.state='VERIFIED_INDEPENDENT_RECOVERY';
         ltbValidity.independentRecovery=newBase?{kind:'STOP_NEW_DEFENDED_BASE',confirmedAt:reentry.confirmedMs,
-          level:reentry.reclaimHigh,defendedLow:reentry.defendedLow}:spring;
+          level:reentry.reclaimHigh,defendedLow:reentry.defendedLow}:spring||baseRecovery;
       }else{
         const revisedProofs={};
         const filtered=createRuntime({clock:()=>at,ltbEvidenceFilter:(pack,frame)=>{
@@ -161,8 +166,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     ltbValidity={...(ltbValidity||{version:1,asOfMs:at,removed:[]}),state:'WAIT_SWEEP_RESISTANCE',sweepResistance};
   }
   let microGate=null;
-  if(result.readyToEnter&&!structureWait&&['E1_BOX_IGNITION','E3_SWEEP_LTB'].includes(result.chosenEngine?.id)){
-    const independent=Boolean(fastLtb||timelineEntryAssist||microRecovery||confirmedDefendedNewBase(reentry,sym,at,live.close)||
+  if(result.readyToEnter&&!structureWait&&['E1_BOX_IGNITION','E2_RELOAD_INCUBATOR','E3_SWEEP_LTB'].includes(result.chosenEngine?.id)){
+    const independent=Boolean(fastLtb||timelineEntryAssist||microRecovery||baseRecovery&&!local?.obstruction?.some(x=>x.tf==='1m')||confirmedDefendedNewBase(reentry,sym,at,live.close)||
       confirmedIndependentSpring({symbol:sym,now:at,price:live.close,stream:microStream,entryRows:rows,entryTf:tf}));
     microGate=readMicroGate({symbol:sym,now:at,price:live.close,setup:TYPES[result.chosenEngine.id],phase:result.phase,
       stream:microStream,entryRows:rows,entryTf:tf,timelineContext,independent,local});
@@ -176,8 +181,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     kind:KIND,version:1,referenceCommit:REFERENCE_COMMIT,symbol:sym,side:'LONG',tf,setup,source,
     openMs:live.marketOpenTimeMs,scheduledCloseMs:live.marketCloseTimeMs,observedMs:live.marketObservedAtMs,
     decidedMs:at,contextMs:ts,price:live.close,closed:false,
-    ...(fastLtb?{fastLtb}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(microRecovery?{microRecovery}:{}),
-    ...(setup==='E3'&&result.ltbBroken&&claimedProof(effectiveProofs,tf)?(microGate?.independent?{ltbContextProof:claimedProof(effectiveProofs,tf)}:{ltbProof:claimedProof(effectiveProofs,tf)}):{}),
+    ...(fastLtb?{fastLtb}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(microRecovery?{microRecovery}:{}),...(baseRecovery?{baseRecovery}:{}),
+    ...(setup==='E3'&&result.ltbBroken&&claimedProof(effectiveProofs,tf)?((microGate?.independent||baseRecovery)?{ltbContextProof:claimedProof(effectiveProofs,tf)}:{ltbProof:claimedProof(effectiveProofs,tf)}):{}),
     eventId:[KIND,sym,tf,setup,live.marketOpenTimeMs,live.marketObservedAtMs,live.close].join(':')
   }:null;
   const entry=p?.entry;
@@ -187,7 +192,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     ? structuralRisk({rows,entry,setup,cfg,reentry:reentry||microRecovery}):null;
   const stop=structural?structural.ok?structural.stop:null:p?.stop;
   const leverage=structural?structural.ok?structural.leverage:null:Math.min(10,Number(cfg.leverage)||10);
-  const sizeCheck=approved&&cfg.paperSessionId?PaperExecution.sizeWithMarketRules(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage,cfg.paperOrderRules?.(sym)):null;
+  const sizeCheck=approved&&cfg.paperSessionId?PaperExecution.sizeWithMarketRules(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage,cfg.paperOrderRules?.(sym),cfg.paperMarginRiskV2?{marginPct:cfg.paperMarginPct,lossRoePct:cfg.paperLossRoePct}:null):null;
   const size=approved?(sizeCheck?sizeCheck.size:PaperExecution.size(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage)):null;
   // Preserve the original targets and strategy. Risk is applied only to the
   // new position, not to historical or active positions.
@@ -199,8 +204,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   const beTriggerPrice=p&&beTriggerSpotPct>0?entry*(1+beTriggerSpotPct/100):null;
   const sizingSnapshot=size?{plannedQty:size.qty,plannedNotionalUsd:size.notional,plannedMarginUsd:size.marginUsd,
     plannedMaxLossUsd:size.riskUsd,sizingEntryPrice:entry,sizingStopPrice:stop,sizingLeverage:leverage,
-    sizingSource:'PAPER_EXECUTION',sizingBasis:'STRUCTURAL',sizingStatus:'SIMULATED',...(sizeCheck?.ok?{orderRules:sizeCheck.rules,paperSessionId:cfg.paperSessionId}:{} )}:null;
-  const trap=approved?inspectEntryTrap({symbol:sym,now:at,price:live.close,stream:microStream,entryRows:rows,entryTf:tf}):null;
+    sizingSource:'PAPER_EXECUTION',sizingBasis:'STRUCTURAL',sizingStatus:'SIMULATED',...(cfg.paperMarginRiskV2?{riskPolicy:'STRUCTURAL_MARGIN_V2',marginPct:cfg.paperMarginPct,lossRoePct:cfg.paperLossRoePct,accountRiskPct:cfg.riskPerTradePct}:{}),...(sizeCheck?.ok?{orderRules:sizeCheck.rules,paperSessionId:cfg.paperSessionId}:{} )}:null;
+  const trap=approved?trapObservation:null;
   let veto=structureWait?structureReason:approved?null:result.reason||'LEGADO_V14_GATILHO_NAO_CONFIRMADO';
   if(!veto && cfg.enabledBots?.[candidate.subBotId]===false) veto='bot_'+candidate.subBotId+'_desligado_desk';
   if(!veto && cooldown?.allowed===false) veto=cooldown.reason;
@@ -212,7 +217,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   if(!veto&&sizeCheck&&!sizeCheck.ok)veto=sizeCheck.reason;
   if(!veto && (!size||![entry,stop,liq1,liq2,target,beTriggerRoePct].every(Number.isFinite)||
       !(stop<entry&&entry<liq1&&liq1<liq2&&liq2<=target&&beTriggerRoePct<=500&&(beTriggerRoePct===0||beTriggerPrice>entry))||
-      (Number.isFinite(Number(cfg.maxStopPct))&&(entry-stop)/entry*100>Number(cfg.maxStopPct)+1e-9))) veto='plano_paper_invalido_ou_fora_do_limite';
+      (!cfg.paperMarginRiskV2&&Number.isFinite(Number(cfg.maxStopPct))&&(entry-stop)/entry*100>Number(cfg.maxStopPct)+1e-9))) veto='plano_paper_invalido_ou_fora_do_limite';
   if(!veto){const fit=validateLegacyPaper(receipt,{symbol:sym,side:'LONG',tf,setup,entry,stop,nowMs:clock()});if(!fit.ok)veto=fit.reason;}
   const data={asOfMs:ts,relativeBtc:result.eb5,oiTrend:result.oiEff,taker:result.closedTaker};
   const entryDecision={version:'paper-v14-intrabar-1',symbol:sym,side:'LONG',tf,setup:setup||null,
