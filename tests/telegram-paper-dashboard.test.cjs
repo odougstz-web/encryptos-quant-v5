@@ -45,3 +45,44 @@ test('poll accepts only pinned private user, acknowledges updates before respons
  assert.equal(calls[send-1].payload.offset,16);assert.equal(calls[0].payload.scope.chat_id,'123');
  assert.ok(!createQueryPoller({chatId:'-123',request:()=>{throw Error('not allowed')},getSnapshot:()=>recent}).enabled);
 });
+test('expanded dashboard: only session actual closures, no double count or unknown-as-zero',()=>{
+ const {projectSessionHistory}=require('../cloud-worker/telegram-paper-dashboard');
+ const s={id:'SESSION'};
+ const rows={a:{status:'CLOSED',paperSessionId:'SESSION',symbol:'AUSDT',closedAt:now-1000,closeRecord:{netUsd:1,roePct:12,exit:2,history:{strategyKey:'E1',tf:'5m',entry:1,mfePct:12}}},
+ b:{status:'CLOSED',paperSessionId:'SESSION',symbol:'BUSDT',closedAt:now-2000,closeRecord:{netUsd:-.2,history:{strategyKey:'E2'}}},
+ c:{status:'CLOSED',paperSessionId:'SESSION',symbol:'CUSDT',closedAt:now-3000,closeRecord:{history:{strategyKey:'E3'}}},
+ d:{status:'CLOSED',paperSessionId:'PREVIOUS',symbol:'DUSDT',closedAt:now-4000,closeRecord:{netUsd:100}}};
+ const h=projectSessionHistory(rows,s);
+ assert.equal(h.summary.n,3);assert.equal(h.summary.wins,1);assert.equal(h.summary.losses,1);assert.equal(h.summary.unknown,1);
+ assert.equal(h.summary.netUsd,.8);assert.equal(h.rows[0].setup,'E1');
+ assert.match(render(parse('/historico A'),{...recent,sessionHistory:h},now),/MFE 12,00%/);
+ assert.doesNotMatch(render(parse('/historico A'),{...recent,sessionHistory:h},now),/BUSDT/);
+ assert.match(render(parse('/performance'),{...recent,sessionHistory:h},now),/1 sem valor verificável/);
+});
+test('all commands respond from bounded snapshot, no invented macro, no orders',()=>{
+ const {COMMANDS}=require('../cloud-worker/telegram-paper-dashboard');
+ const context={...recent,timelinePanelContext:[{symbol:'SKYAIUSDT',asOf:now-1000,observedAt:now-1000,frames:{'1m':{liveStatus:'OBSERVED',liveEma:'POSITIVE',oiTrend:'UP',historicalSamples:10}}}],
+  queryRisk:{accountRiskPct:.5},paperUsdmStream:{state:'RECEIVING',historyByTf:{'5m':{ready:34,target:34}}},agentLearning:{mode:'SHADOW_ONLY',samples:10,roles:[],cohorts:{}},sessionHistory:{rows:[],summary:{n:0,wins:0,losses:0,zeros:0,unknown:0,known:0,netUsd:0,bySetup:{}}}};
+ for(const [c] of COMMANDS){
+  const query=parse('/'+c+(['moeda','macro','liquidez','grafico'].includes(c)?' SKYAI':''));
+  const body=render(query,context,now);assert.equal(typeof body,'string');assert.ok(body.length<4096,c);
+ }
+ assert.match(render(parse('/macro SKYAI'),context,now),/EMA ↑/);
+ assert.match(render(parse('/risco'),context,now),/0,50%/);
+ assert.match(render(parse('/motor'),context,now),/34\/34/);
+ assert.match(render(parse('/ml'),context,now),/SHADOW_ONLY/);
+ assert.match(render(parse('/grafico SKYAI'),context,now),/chart.html\?symbol=SKYAIUSDT/);
+ assert.match(render(parse('/surf SKYAI'),context,now),/POSIÇÕES ABERTAS/);
+});
+test('keyboard is only private and bot health reports actual registration and delivery',async()=>{
+ const calls=[];let first=true;
+ const p=createQueryPoller({chatId:'7',now:()=>now,getSnapshot:()=>recent,request:async(method,payload)=>{
+  calls.push({method,payload});if(method==='getUpdates'&&first){first=false;return {ok:true,result:[{update_id:5,message:{chat:{type:'private',id:7},from:{id:7},date:now/1000,text:'/menu'}}]};}
+  return {ok:true,result:[]};
+ }});
+ await p.start();await p.poll();
+ const sent=calls.find(x=>x.method==='sendMessage');assert.ok(sent.payload.reply_markup.keyboard.length>3);
+ assert.equal(p.status().menu,'REGISTERED');assert.equal(p.status().lastReplyAt,now);assert.equal(p.status().replies,1);
+ const e=createQueryPoller({chatId:'7',now:()=>now,getSnapshot:()=>recent,request:async()=>({ok:false,error_code:409})});await e.start();await e.poll();
+ assert.equal(e.status().lastErrorCode,409);assert.equal(e.status().lastPollAt,null);assert.equal(e.status().menu,'REJECTED');
+});

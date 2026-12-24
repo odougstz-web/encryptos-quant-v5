@@ -94,7 +94,7 @@ const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const TELEGRAM_EXPLICIT_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
 let TELEGRAM_CHAT_ID = TELEGRAM_EXPLICIT_CHAT_ID;
 const TelegramDashboard=require('./telegram-paper-dashboard');
-let lastTelegramDashboard=null;
+let lastTelegramDashboard=null,telegramQueryPoller=null;
 const SITE_BASE_URL = String(
   process.env.ENCRYPTOS_SITE_URL || 'https://odougstz-web.github.io/encryptos-quant-v5'
 ).trim().replace(/\/+$/, '');
@@ -5244,6 +5244,7 @@ async function runCloudAlertCycle() {
     scannedQueue,
     scanCoverage,
     recentDecisions: (tgState.decisionLog || []).slice(0, 25),
+    telegramQuery: telegramQueryPoller?.status()||{enabled:false,menu:'NOT_REGISTERED'},
     paperLedger: {
       schemaVersion: PaperAccountLedger.SCHEMA_VERSION,
       mode: 'ATOMIC_RESERVATIONS_SHADOW_RECONCILIATION',
@@ -5262,9 +5263,12 @@ async function runCloudAlertCycle() {
   };
   await fbReq('desk_live_radar','PUT',radarPublication,false,ACK_ONLY);
   // No extra DB reads and no mutation of the snapshots used for execution.
-  lastTelegramDashboard={...radarPublication,todayClosed:TelegramDashboard.projectToday(
-    paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null,
-    radarPublication.paperLedger?.summary?.paperSession,radarPublication.ts)};
+  const queryPositions=paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null;
+  const querySession=radarPublication.paperLedger?.summary?.paperSession;
+  lastTelegramDashboard={...radarPublication,
+    queryRisk:{accountRiskPct:cfg.riskPerTradePct},
+    todayClosed:TelegramDashboard.projectToday(queryPositions,querySession,radarPublication.ts),
+    sessionHistory:TelegramDashboard.projectSessionHistory(queryPositions,querySession)};
 
   if (shadowComparisons.length) {
     try {
@@ -5359,6 +5363,7 @@ async function main() {
       return r.json();
     },onError:msg=>log('TG-DASHBOARD',msg)
   }):null;
+  telegramQueryPoller=dashboard;
   let dashboardTimer=null;
   if(dashboard?.enabled){
     void dashboard.start();dashboardTimer=setInterval(()=>void dashboard.poll(),5000);
