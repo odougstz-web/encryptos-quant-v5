@@ -1,0 +1,38 @@
+name: Diagnóstico Paper USD-M transporte de produção
+on:
+  push:
+    branches: [diagnostic-paper-usdm-websocket]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'f438156a2b7023691be97a25143fcbefc6dbf4b0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Validar cliente Node-20 do worker e fechamento real
+        run: |
+          NODE_OPTIONS=--experimental-websocket node --test tests/paper-usdm-stream.test.cjs
+          NODE_OPTIONS=--experimental-websocket node <<'JS'
+          const {createPaperUsdmStream}=require('./cloud-worker/paper-usdm-stream');
+          let writes=0;
+          const feed=createPaperUsdmStream({write:async(_,batch)=>{writes+=Object.keys(batch).length;}});
+          feed.updateSymbols(['MMTUSDT','RIVERUSDT']);
+          const start=Date.now();
+          const timer=setInterval(async()=>{
+            await feed.flush(true);
+            const win=feed.window('MMTUSDT','1m',40);
+            const bar=win.at(-2);
+            if(writes>0&&Number.isFinite(bar?.observedBuyQuote)&&Number.isFinite(bar?.observedTrades)){
+              console.log(JSON.stringify({transport:'production_client',symbol:bar.marketSymbol,tradeCount:bar.observedTrades,closeMs:bar.marketCloseTimeMs,writes}));
+              clearInterval(timer);feed.close();
+            }else if(Date.now()-start>90000){
+              console.error(JSON.stringify(feed.status()));clearInterval(timer);feed.close();process.exitCode=1;
+            }
+          },2000);
+          JS
