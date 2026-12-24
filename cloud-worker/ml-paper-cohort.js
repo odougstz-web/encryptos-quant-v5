@@ -40,7 +40,10 @@ function buildRows(positions,cutoverMs,{asOfMs=Infinity,agents=false}={}){
       const c=saved?.mode==='OBSERVATION_ONLY' && saved.eventId===r.eventId && saved.tf===f.tf &&
         saved.setup===f.setup && saved.version===1 && saved.asOfMs===f.asOfMs && saved.symbol===f.symbol
         ? saved:f.context;
-      const context=c?.version===1 && c.asOfMs===f.asOfMs && c.symbol===f.symbol ? c:null;
+      let context=c?.version===1 && c.asOfMs===f.asOfMs && c.symbol===f.symbol ? c:null;
+      const liquid=f.contextV1?.liquidationWave;
+      if(liquid?.version===1&&liquid.mode==='CONTEXT_ONLY'&&liquid.symbol===f.symbol&&liquid.asOfMs===f.asOfMs)
+        context={...(context||{}),liquidationWave:liquid};
       // Before structural trailing, the same v2 engine closed immediately at
       // the target. Keep its confirmed stops alongside its explicit targets.
       // A complete partial exit can take precedence over a target on one tick.

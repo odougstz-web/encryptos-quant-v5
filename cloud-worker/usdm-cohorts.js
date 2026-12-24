@@ -34,7 +34,10 @@ function cohorts({symbol,source,bars,oi,lsr,fund,now}){
       if(![a,b].every(x=>number(x?.sumOpenInterest)>0&&number(x?.sumOpenInterestValue)>0))continue;
       const rows=tape.slice(i+1-n,i+1),volume=rows.reduce((s,x)=>s+x.volume,0);
       const rate=[...rates.values()].reverse().find(x=>x.fundingTime<=end&&end-x.fundingTime<=86400000);
+      const oldLsr=number(ratios.get(end-n*Q)?.longShortRatio),newLsr=number(ratios.get(end)?.longShortRatio);
       const info={tf,end,deltaUnits:+b.sumOpenInterest-a.sumOpenInterest,deltaValue:+b.sumOpenInterestValue-a.sumOpenInterestValue,
+        oiDeltaPct:(+b.sumOpenInterest/+a.sumOpenInterest-1)*100,
+        lsrDeltaPct:oldLsr>0&&newLsr>0?(newLsr/oldLsr-1)*100:null,
         lsr:number(ratios.get(end)?.longShortRatio),funding:number(rate?.fundingRate),fundingAt:rate?.fundingTime??null,
         volume,takerShare:volume?rows.reduce((s,x)=>s+x.buy,0)/volume:null};
       if(n===1)result.latest=info;

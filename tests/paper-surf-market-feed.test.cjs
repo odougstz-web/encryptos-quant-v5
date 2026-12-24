@@ -33,7 +33,7 @@ test('feed isolates per-symbol routes, deduplicates events and expires book fram
  const [depth,liq]=sockets;
  const emit=(ws,stream,data)=>ws.emit('message',{data:JSON.stringify({stream,data})});
  a.ok(depth.url.includes('/public/stream?streams=skyaiusdt@depth20@500ms'));
- a.ok(liq.url.includes('/market/stream?streams=skyaiusdt@forceOrder'));
+ a.ok(liq.url.includes('/market/stream?streams=!forceOrder@arr'));
  depth.emit('open');liq.emit('open');
  emit(depth,'otherusdt@depth20@500ms',frame(time));
  a.equal(feed.snapshot(s).book,null);
@@ -41,10 +41,71 @@ test('feed isolates per-symbol routes, deduplicates events and expires book fram
  time+=2000;
  emit(depth,'skyaiusdt@depth20@500ms',frame(time,2));
  a.equal(feed.snapshot(s).book.topAskWalls[0].price,101);
- emit(liq,'skyaiusdt@forceOrder',force(time));
- emit(liq,'skyaiusdt@forceOrder',force(time));
- emit(liq,'skyaiusdt@forceOrder',force(time,'SELL'));
+ emit(liq,'!forceOrder@arr',force(time));
+ emit(liq,'!forceOrder@arr',force(time));
+ emit(liq,'!forceOrder@arr',force(time,'SELL'));
  a.deepEqual([feed.snapshot(s).liq.shortsUsd,feed.snapshot(s).liq.longsUsd,feed.snapshot(s).liq.count],[300,300,2]);
  time+=5100;a.equal(feed.snapshot(s).book,null);
  feed.close();a.equal(feed.snapshot(s).liq,null);
+});
+
+test('Top10 force-order coverage is pre-entry, stable across rank changes, per-symbol and causal',()=>{
+ let time=T;const sockets=[];
+ const feed=createSurfMarketFeed({now:()=>time,makeSocket:url=>{
+  const handlers={};const sock={url,addEventListener:(name,fn)=>handlers[name]=fn,close(){},emit:(name,data)=>handlers[name]?.(data)};
+  sockets.push(sock);return sock;
+ }});
+ feed.update([],['POWERUSDT']);a.equal(sockets.length,1);const ws=sockets[0];ws.emit('open');
+ const send=d=>ws.emit('message',{data:JSON.stringify({stream:'!forceOrder@arr',data:d})});
+ time+=2000;
+ send({...force(time),o:{...force(time).o,s:'POWERUSDT'}});
+ send({...force(time),st:2,o:{...force(time).o,s:'POWERUSDT'}});
+ a.equal(feed.liquidationObservation('POWERUSDT').samples.length,1);
+ a.equal(feed.liquidationObservation('POWERUSDT',time-1).samples.length,0);
+ a.equal(feed.liquidationObservation(s),null);
+ time+=1000;feed.update([s],['POWERUSDT','HOMEUSDT']);
+ a.equal(sockets.length,2,'only new managed depth socket; same force socket');
+ send({...force(time),o:{...force(time).o,s:'HOMEUSDT'}});
+ a.equal(feed.liquidationObservation('HOMEUSDT').connectedAt,time);
+ a.equal(feed.liquidationObservation('POWERUSDT').connectedAt,T);
+ time=T+76000;
+ const row=feed.completedMinute(T+60000,time);
+ a.equal(row.symbols.POWERUSDT.coverageSec,60);a.equal(row.symbols.POWERUSDT.short[0],1);
+ a.equal(row.symbols.HOMEUSDT.coverageSec,57);a.equal(row.symbols.HOMEUSDT.short[0],1);
+ feed.update([s],['HOMEUSDT']);
+ a.equal(feed.liquidationObservation('POWERUSDT'),null);
+ a.equal(sockets.length,2);
+ ws.emit('close');
+ a.equal(feed.liquidationObservation('HOMEUSDT'),null);
+});
+
+test('completed archive is bounded global slots, one write per minute, no raw samples',async()=>{
+ const {createLiquidationArchive}=require('../cloud-worker/paper-liquidation-archive');
+ let time=T+76000;const writes=[];
+ const arc=createLiquidationArchive({clock:()=>time,write:async(p,row)=>writes.push([p,row])});
+ const feed={completedMinute:(end)=>({version:1,endMs:end,source:'USD_M_FORCE_ORDER_SAMPLE',symbols:{SKYAIUSDT:{coverageSec:60,short:[1,100,1,1,1],long:[0,0,null,null,null]}}})};
+ a.equal(await arc.flush(feed),true);a.equal(await arc.flush(feed),false);a.equal(writes.length,1);
+ time+=180*60000;a.equal(await arc.flush(feed),true);
+ a.equal(writes[0][0],writes[1][0]);a.equal(arc.status().retentionMinutes,180);
+});
+test('liquidity lifecycle records genuine sampled short fills near PRE-window range and does not veto OI drop',()=>{
+ const {describeLiquidationWave,appendWaveCheckpoint}=require('../cloud-worker/paper-liquidation-wave');
+ const now=T+1800000+1000,at=now,ms={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
+ const stream={closedWindow:(_s,tf,n,t)=>{
+   const step=ms[tf],end=Math.floor(t/step)*step;
+   return Array.from({length:n},(_,i)=>{
+    const o=end-(n-i)*step,up=tf==='1m'&&t===now;
+    return {marketSymbol:s,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketOpenTimeMs:o,marketCloseTimeMs:o+step-1,marketObservedAtMs:o+step,open:up?102+i*.4:101,high:up?104:103,low:100,close:up?102.5+i*.5:102,volume:10000};
+   });
+ }};
+ const pool={symbol:s,source:'BINANCE_USDM',model:'USDM_COHORT_V2',status:'ESTIMATED',generatedAt:now-100,latest:{end:now-1000,deltaUnits:-10,oiDeltaPct:-1,lsrDeltaPct:-2,lsr:.5}};
+ const observation={symbol:s,source:'USD_M_FORCE_ORDER_SAMPLE',asOfMs:now,connectedAt:now-600000,samples:[{ts:now-60000,receivedAt:now-59900,side:'SHORT_LIQ',price:103.1,usd:1000}],windows:[{minutes:5,coverageSec:300,shortsUsd:1000,longsUsd:0,count:1}]};
+ const input={symbol:s,now,price:104,stream,observation,pool,wave:{frames:{'5m':{event:'ACCEPTED'}}}};
+ const out=describeLiquidationWave(input);a.equal(out.stage,'UPPER_SWEEP_OBSERVED_ACCEPTED');a.equal(out.nearShortUsd,1000,'overlapping levels never multiply sampled USD');a.equal(out.positioning.native.oiDeltaPct,-1);
+ a.ok(out.regions.every(r=>r.knownAt<=now-300000));
+ a.equal(describeLiquidationWave({...input,observation:{...observation,samples:[]}}).stage,'PRICE_UP_OI_DOWN_CAUSE_UNVERIFIED');
+ a.equal(describeLiquidationWave({...input,observation:null}).stage,'LIQUIDATIONS_UNAVAILABLE');
+ a.equal(describeLiquidationWave({...input,pool:{...pool,latest:{...pool.latest,deltaUnits:12,oiDeltaPct:1.2}},observation:{...observation,samples:[]}}).stage,'NEW_FUEL_COMPATIBLE');
+ const points=appendWaveCheckpoint([],out,now-5*60000);a.equal(points[0].checkpoint,5);
+ a.equal(appendWaveCheckpoint(points,out,now-5*60000),null);
 });

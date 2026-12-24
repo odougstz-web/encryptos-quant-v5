@@ -43,6 +43,10 @@ const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
 const surfMarketFeed=createSurfMarketFeed();
+const {createLiquidationArchive}=require('./paper-liquidation-archive');
+const liquidationArchive=createLiquidationArchive({write:(path,row)=>fbReq(path,'PUT',row,true,ACK_ONLY)});
+const {describeLiquidationWave,appendWaveCheckpoint}=require('./paper-liquidation-wave');
+let lastLiquidationTop10=[],lastLiquidationRankAt=0;
 const {cohortContext,age:marketContextAge}=require('../js/market/liquidity-context.js');
 const {readStructuralExitTape,readSurfStructure,readMacroSurfStructure,proposeTrail,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
 const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext,surfExitEvidence,inspectSurfReentry}=require('./paper-reentry-watch.js');
@@ -2088,7 +2092,7 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
     const result=await evaluateOriginal({candidate:legacyPanelRow,sym,tf,rows:paper.rows,
       source:paper.audit.source,failure:paperKlineCoverage(paper.rows,sym,tf,Date.now()),nativeInputs:coinObj.__paperInputs,
       c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,
-      reentry,invalidatedProofs:extras.invalidatedWaves?.[sym],microTiming:paperMicroTiming,microStream:paperUsdmStream,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,timelineContext:coinObj.__timelineContext,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
+      reentry,invalidatedProofs:extras.invalidatedWaves?.[sym],liquidationObservation:surfMarketFeed.liquidationObservation(sym,Date.now()),liquidationPool:liquidity?.leveragePools,microTiming:paperMicroTiming,microStream:paperUsdmStream,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,timelineContext:coinObj.__timelineContext,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
     if(result.radarEntry){
       if(reentry)result.radarEntry.beReentryWatch=reentry;
       if(result.radarEntry.structureAudit){
@@ -3485,7 +3489,7 @@ function projectPaperPositionMarks(watching, canonicalPositions, now = Date.now(
     marks.push({ id:p.id, symbol, side:p.side, entry:p.entry, ts,
       roePct:w.lastRoePct, mfePct:w.mfePct,
       ...(PaperExecution.structuralSurfEnabled(w)?{rollingSurf:true,partialStage:w.partialStage,
-        prePartialRejection:w.paperPrePartialRejection||null,liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,
+        liquidationWave:w.paperLiquidationCheckpoints?.at(-1)||w.decisionContract?.structureAudit?.liquidationWave||null,prePartialRejection:w.paperPrePartialRejection||null,liquidityTarget:w.paperLiquiditySurf?.target||null, liquidityBook:w.paperLiquiditySurf?.bookTarget||null,
         liquidityBelow:w.paperLiquiditySurf?.lowerTarget||null,
         observedBook:exactMarket?.book?.bookFeed||null,
         forcedSample:exactMarket?.liq||null, marketContext, macro:w.paperMacroSurf||null, netProtection:w.paperNetProtection||null, surfData:w.paperSurfData||null}:{}) });
@@ -3688,6 +3692,14 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
       const wave=readWave(paperUsdmStream,sym,asOf,w.paperMacroSurf?.shadow);
       const shadow=shadowPlan(w,wave,currentBook?.leveragePools,live.close);
       next.paperMacroSurf={...macro,shadow};
+      // Receipt sampled at the live checkpoint; do not alter stops or partials.
+      if(w.paperLiquidationContextVersion===1)try{
+        const observed=surfMarketFeed.liquidationObservation(sym,asOf);
+        const context=describeLiquidationWave({symbol:sym,now:asOf,price:live.close,stream:paperUsdmStream,
+          observation:observed,pool:currentBook?.leveragePools,timelineContext:coin?.__timelineContext,wave});
+        const checkpoints=appendWaveCheckpoint(w.paperLiquidationCheckpoints,context,openMs);
+        if(checkpoints){next.paperLiquidationCheckpoints=checkpoints;tick.changed=true;}
+      }catch(_){/* observation only */}
     }
     // Watch the first rejected liquidity objective prospectively. The old
     // generic 1m partial failed replay. Shadow only until native evidence
@@ -4520,7 +4532,8 @@ async function runCloudAlertCycle() {
   // Open positions remain first among pins, and no pin grants entry eligibility.
   const reentryPins=activeReentrySymbols(tgState.secondChanceBySym,Date.now());
   paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,[...managedSurfSymbols,...reentryPins],reentryPins);
-  surfMarketFeed.update(managedSurfSymbols);
+  void liquidationArchive.flush(surfMarketFeed);
+  surfMarketFeed.update(managedSurfSymbols,paperUsdmStream?lastLiquidationTop10:[]);
   paperUsdmStream?.tick();
   void paperUsdmStream?.flush();
   const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
@@ -4561,6 +4574,11 @@ async function runCloudAlertCycle() {
   // adaptive route, or independent SHORT decision participates in this loop.
   // Cache is fed by authorized historical exports. It never precedes or
   // changes the original ranking and paper evaluation does not await it.
+  if(originalFunnel&&Number.isSafeInteger(stdLatestRemote?.ts)&&Date.now()-stdLatestRemote.ts>=0&&Date.now()-stdLatestRemote.ts<=120000){
+    lastLiquidationTop10=sweepTop10.slice(0,10).map(row=>typeof row==='string'?row:row.symbol).filter(Boolean);
+    lastLiquidationRankAt=stdLatestRemote.ts;
+  }else if(Date.now()-lastLiquidationRankAt>120000)lastLiquidationTop10=[];
+  surfMarketFeed.update(managedSurfSymbols,paperUsdmStream?lastLiquidationTop10:[]);
   timelineHistoryQueue.update(lastNativePaperTapeSymbols,sweepTop10,paperRows);
   const opportunities = selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, tgState.watching);
   const candidates = opportunities.map(row => row.symbol);
@@ -4927,6 +4945,7 @@ async function runCloudAlertCycle() {
       paperSurfTrailVersion: 3,
       paperSurfAdaptiveVersion: 1,
       paperPrePartialRejectionVersion:1,
+      paperLiquidationContextVersion:1,
       paperPrePartialRejectionPaper:cfg.prePartialRejectionPaperEnabled===true,
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
@@ -5123,10 +5142,16 @@ async function runCloudAlertCycle() {
     paperMacroContext:macroLoader.status(),
     sweepContext,
     agentLearning:learning,
-    paperSurfMarket:surfMarketFeed.status(),
+    paperSurfMarket:{...surfMarketFeed.status(),archive:liquidationArchive.status()},
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
     strategyLab,
     timelineHistoryQueue:timelineHistoryQueue.status(),
+    liquidationTop10Context:lastLiquidationTop10.flatMap(symbol=>{try{
+      const now=Date.now(),obs=surfMarketFeed.liquidationObservation(symbol,now),coin=stdCoins[symbol];
+      return [describeLiquidationWave({symbol,now,price:Number(coin?.price),stream:paperUsdmStream,observation:obs,
+        pool:liq24x7?.coins?.[symbol]?.leveragePools,timelineContext:coin?.__timelineContext,
+        wave:require('./paper-fractal').readWave(paperUsdmStream,symbol,now)})];
+    }catch(_){return [];}}),
     timelineTop5Context,
     timelinePanelContext,
     timelineOpenContext,

@@ -28,7 +28,7 @@ test('worker maintains 15m context but preserves original five minute execution 
   const h={};const ws={addEventListener:(k,f)=>h[k]=f,close(){},emit:(k,d)=>h[k]?.(d)};sockets.push(ws);return ws;
  }});
  feed.update([S]);const [,f]=sockets;f.emit('open');
- const emit=(at,side)=>f.emit('message',{data:JSON.stringify({stream:'btwusdt@forceOrder',data:{e:'forceOrder',E:at,o:{s:S,S:side,X:'FILLED',ap:'100',z:'2',T:at}}})});
+ const emit=(at,side)=>f.emit('message',{data:JSON.stringify({stream:'!forceOrder@arr',data:{e:'forceOrder',E:at,o:{s:S,S:side,X:'FILLED',ap:'100',z:'2',T:at}}})});
  now+=2000;emit(now,'SELL');emit(now,'SELL');
  now+=400000;emit(now,'BUY');
  a.equal(feed.snapshot(S).liq.count,1);
