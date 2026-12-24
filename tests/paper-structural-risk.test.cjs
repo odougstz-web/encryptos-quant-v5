@@ -46,3 +46,29 @@ test('3x wide stop observation cannot approve a rejected plan or expand dollar r
  assert.equal(plan.ok,false);
  assert.equal(observeWideStop({ok:true},100,cfg),null);
 });
+test('new session derives leverage from loss on margin, not price cap; native lot never inflates',()=>{
+ const modern={...cfg,paperMarginRiskV2:true,paperMarginPct:1,paperLossRoePct:50};
+ const plan=structuralRisk({rows:tape(85),entry:100,setup:'E3',cfg:modern});
+ assert.equal(plan.ok,true);assert.equal(plan.maxStopPct,null);assert.equal(plan.leverage,2);assert.ok(plan.stop<85);
+ assert.ok(-plan.estimatedStopRoePct<=50);
+ const {sizeWithMarketRules}=require('../js/strategy/paper-execution');
+ const rules={minQty:.001,maxQty:1000,stepSize:.001,minNotional:5};
+ const policy={marginPct:1,lossRoePct:50};
+ const small=sizeWithMarketRules(.10476,.0887959069981,44.19459765,.5,3,rules,policy);
+ assert.equal(small.reason,'PAPER_LOTE_ABAIXO_MINIMO_USDM');
+ const large=sizeWithMarketRules(.10476,.0887959069981,1000,.5,3,rules,policy);
+ assert.ok(large.ok);assert.ok(large.size.marginUsd<=10);assert.ok(large.size.riskUsd<=5);assert.ok(large.size.riskUsd/large.size.marginUsd<=.5);
+ assert.equal(sizeWithMarketRules(.10476,.0887959069981,1000,.5,4,rules,policy).ok,false);
+ assert.equal(structuralRisk({rows:tape(85),entry:100,setup:'E3',cfg:{...modern,adaptiveLeverageEnabled:false}}).ok,false);
+});
+test('settled funding is diary only, signed and idempotent with observed remaining qty',()=>{
+ const {observeSettledFunding}=require('../cloud-worker/paper-funding-observation');
+ const now=1800000000000,opened=now-8*3600000,pool={symbol:'TESTUSDT',source:'BINANCE_USDM',generatedAt:now,fundingSettlements:[
+  {fundingTime:opened-3600000,rate:.001,markPrice:100},{fundingTime:now-3600000,rate:-.001,markPrice:100}]};
+ const w={symbol:'TESTUSDT',side:'LONG',qtyInitial:10,partials:[{at:now-2*3600000,qty:3}]};
+ const f=observeSettledFunding(w,pool,now,opened);
+ assert.equal(f.observedNetUsd,.7);assert.equal(f.events.length,1);assert.equal(f.mode,'DIARY_ONLY');
+ assert.deepEqual(observeSettledFunding({...w,paperFundingDiary:f},pool,now,opened),f);
+ assert.equal(observeSettledFunding(w,null,now,opened).status,'UNAVAILABLE');
+ assert.equal(observeSettledFunding({...w,partials:[{at:now-3600000,qty:3}]},pool,now,opened).events[0].status,'QUANTITY_UNCERTAIN');
+});

@@ -92,6 +92,8 @@ function observeDecision(result,stream){
   const row=result?.radarEntry, signal=result?.signal;
   if(!row)return null;
   const observed=capture({symbol:row.symbol,now:row.ts,stream,decision:row});
+  const liquidationWave=row.structureAudit?.liquidationWave;
+  if(liquidationWave?.mode==='CONTEXT_ONLY'&&liquidationWave.symbol===row.symbol&&liquidationWave.asOfMs===row.ts)observed.liquidationWave=liquidationWave;
   row.learningContext=observed;
   const r=signal?.signalAudit?.structureAudit?.legacyReceipt;
   if(signal?.strategyKey==='E3' && signal.side==='LONG' && r?.kind==='PAPER_LEGACY_V14_INTRABAR' &&

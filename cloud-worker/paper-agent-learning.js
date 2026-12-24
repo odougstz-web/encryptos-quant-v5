@@ -7,11 +7,11 @@ const {observeDecision}=require('./paper-agent-context');
 const TARGETS=['profit','liq1','surf'];
 const ROLES=[
   ['Regime BTC e funding',[12,5,15]],
-  ['Posicionamento LSR',[1,0,11]],
-  ['Entrada de OI e fluxo',[0,4,14]],
+  ['Posicionamento LSR',[1,0,11],['nativeLsrDelta']],
+  ['Entrada de OI e fluxo',[0,4,14],['nativeOiDelta','liqBias']],
   ['Rota e caixa',[2,6,7,9],['above','returned','resume','phase']],
   ['Força relativa',[5,10,12]],
-  ['Espaço para liquidez',[13,9,8],['room']],
+  ['Espaço para liquidez',[13,9,8],['room','liqBias','liqCoverage','liqAccepted']],
   ['Risco e alavancagem',[9,15,11],['stop','lev']],
   ['Proteção e pavio',[8,6,9],['breakeven','above']],
   ['Atividade HFT',[3,14,4],['speed']],
@@ -23,13 +23,22 @@ const dim=['OI','LSR','range','TPS','CVD','força BTC','varredura','saída da ca
   'distância da base','expansão','RSI','regime','liquidez','volume','EMA'];
 const labels={above:'fechos acima',returned:'devolução',resume:'retomada',phase:'fase',
   room:'distância ao teto',stop:'distância do stop',lev:'alavancagem',breakeven:'proteção',
-  speed:'atividade',buy:'agressão',ltb:'LTB'};
+  speed:'atividade',buy:'agressão',ltb:'LTB',nativeLsrDelta:'Δ LSR USD-M',nativeOiDelta:'Δ OI USD-M',liqBias:'liquidações observadas',liqCoverage:'cobertura amostral',liqAccepted:'aceitação da região'};
 const fixed=v=>Number(v.toFixed(5));
 const scale=(v,f)=>Number.isFinite(v)?Math.tanh(v/f):null;
 const schema='paper.agents.v1';
 function inputs(row){
-  const c=row.context, b=c?.box;
+  const c=row.context, b=c?.box, liquid=c?.liquidationWave;
+  const known=liquid?.version===1&&liquid.mode==='CONTEXT_ONLY'&&liquid.asOfMs===(row.entryMs??row.asOfMs);
+  const coverage=known?liquid.coverage?.find(x=>x.minutes===5)?.coverageSec:null;
+  const observed=known&&liquid.source==='USD_M_FORCE_ORDER_SAMPLE'&&Number.isFinite(coverage)&&coverage>0;
+  const short=observed?liquid.nearShortUsd:null,long=observed?liquid.nearLongUsd:null;
+  const units=known?liquid.positioning?.native:null;
   const extras={
+    nativeOiDelta:scale(units?.oiDeltaPct,3),nativeLsrDelta:scale(units?.lsrDeltaPct,3),
+    liqBias:Number.isFinite(short)&&Number.isFinite(long)&&short+long>0?(short-long)/(short+long):null,
+    liqCoverage:observed?Math.min(1,coverage/300):null,
+    liqAccepted:observed&&liquid.regions?.length?Number(liquid.accepted===true):null,
     above:Number.isInteger(b?.count)?b.count/5:null,
     returned:b && b.state!=='WARMUP'?Number(b.state==='RETURNED'):null,
     resume:c?.sweep && c.sweep.stage!=='WARMUP'?Number(c.route==='RECLAIM'):null,

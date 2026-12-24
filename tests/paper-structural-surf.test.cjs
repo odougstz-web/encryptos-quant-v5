@@ -363,3 +363,32 @@ test('v3 only rebases the exact mechanical BE after a verified positive partial 
  a.equal(E.transition({...early,paperSurfTrailVersion:2},x.liq1,null,{}).position.stop,early.stop);
  a.equal(E.transition(early,.05528,null,{}).close,'STOP 0x0 / ESCADA');
 });
+
+test('adaptive 15m stair is new-position only, requires real partial and preserves strong or unavailable 1h',()=>{
+ const {proposeAdaptiveStair}=require('../cloud-worker/paper-structural-surf');
+ const now=base+4*f;
+ const qs=[100,102,104,108].map((low,i)=>({...row('15m',base+i*f,low),
+   open:low+.2,high:low+1,close:low+.8}));
+ const hourRow=(low,i)=>{const t=now-(i+1)*3600000;return {time:t/1000,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketSymbol:symbol,marketTf:'1h',
+   marketOpenTimeMs:t,marketCloseTimeMs:t+3600000-1,marketObservedAtMs:t+3600000,open:low+1,low,high:low+3,close:low+2};};
+ const strong=[97,95,92].map(hourRow).reverse();
+ const weak=[96,98,92].map(hourRow).reverse();
+ const w={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,paperSurfAdaptiveVersion:1,
+   stop:100,qtyOpen:75,partialStage:1,beLocked:true,partials:[{type:'LIQ1',qty:25,at:base-10}]};
+ a.equal(proposeAdaptiveStair(w,qs,null,109,now,strong),null,'hourly expansion protects even the first partial');
+ a.equal(proposeAdaptiveStair(w,qs,null,109,now,[]),null,'missing macro is not weakness');
+ a.equal(proposeAdaptiveStair({...w,paperSurfAdaptiveVersion:undefined},qs,null,109,now,weak),null);
+ a.equal(proposeAdaptiveStair({...w,partialStage:0,partials:[]},qs,null,109,now,weak),null);
+ const next=proposeAdaptiveStair(w,qs,null,109,now,weak);
+ a.ok(next);a.equal(next.mode,'ESCADA_15M_ADAPTATIVA');a.equal(next.pivot,104);a.equal(next.stop,103.948);
+ a.equal(next.confirmedAt,now);a.equal(next.appliedAt,now);
+ a.equal(proposeAdaptiveStair({...w,stop:105},qs,null,109,now,weak),null,'never loosens a prior stop');
+ a.equal(proposeAdaptiveStair({...w,structuralSurf:{confirmedAt:now}},qs,null,109,now,weak),null,'no repeated proof');
+ a.equal(proposeAdaptiveStair(w,qs,null,109,now-1,weak),null,'no future close');
+ const second={...w,partialStage:2,qtyOpen:50,partials:[...w.partials,{type:'LIQ2',qty:25,at:base+f}]};
+ a.equal(proposeAdaptiveStair(second,qs,null,109,now,strong),null);
+ a.equal(proposeAdaptiveStair(second,qs,null,109,now,weak).stop,next.stop);
+ a.equal(proposeAdaptiveStair(w,qs,null,109,now,weak.map(x=>({...x,marketSymbol:'OTHERUSDT'}))),null);
+ const book={ok:true,symbol,ts:now,refPrice:109,topBidWalls:[{side:'BID',price:103.8,usd:100000,isFirm:true,isSpoofSuspect:false,exchanges:['BINANCE_PERP']}]};
+ a.equal(proposeAdaptiveStair(w,qs,book,109,now,weak).stop,103.7481,'real nearby liquidity only lowers the proposed anchor, never current stop');
+});

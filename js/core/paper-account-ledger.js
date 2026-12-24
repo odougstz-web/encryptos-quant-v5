@@ -703,6 +703,10 @@
         if(session&&(policy.paperSessionId!==session.id||!(state.account.equityUsd>0)||!(marginUsd>0&&notionalUsd>0)||
           !(Number(policy.paperRiskUsd)>0&&Number(policy.paperRiskPct)>0&&Number(policy.paperRiskPct)<=3&&Number(policy.paperRiskUsd)<=state.account.equityUsd*Number(policy.paperRiskPct)/100+1e-8)))
           return {write:false,value:{ok:false,reason:'PAPER_SESSAO_DIMENSIONAMENTO_DESATUALIZADO'}};
+        if(session&&policy.paperMarginPct!=null&&(!(Number(policy.paperMarginPct)>0&&Number(policy.paperMarginPct)<=100&&Number(policy.paperLossRoePct)>0&&Number(policy.paperLossRoePct)<=50)||
+          marginUsd>state.account.equityUsd*Number(policy.paperMarginPct)/100+1e-8||
+          Number(policy.paperRiskUsd)>marginUsd*Number(policy.paperLossRoePct)/100+1e-8))
+          return {write:false,value:{ok:false,reason:'PAPER_ORCAMENTO_MARGEM_DESATUALIZADO'}};
         for (const reservation of Object.values(state.reservations)) {
           if (reservation.status === 'RESERVED' && finite(reservation.expiresAt, 0) <= timestamp) {
             reservation.status = 'EXPIRED';
@@ -795,7 +799,7 @@
           createdAt: timestamp,
           updatedAt: timestamp,
           expiresAt: timestamp + reservationTtlMs,
-          ...(session?{paperSessionId:session.id,paperRiskUsd:Number(policy.paperRiskUsd),paperRiskPct:Number(policy.paperRiskPct)}:{}),
+          ...(session?{paperSessionId:session.id,paperRiskUsd:Number(policy.paperRiskUsd),paperRiskPct:Number(policy.paperRiskPct),...(policy.paperMarginPct!=null?{paperMarginPct:Number(policy.paperMarginPct),paperLossRoePct:Number(policy.paperLossRoePct)}:{})}:{}),
           dailyPolicy: { maxTradesPerDay, maxDailyDdPct, maxConsecutiveLosses, pauseMinutes, lossStreakPauseDisabled: policy.maxConsecutiveLosses === 0, equityUsd: finite(policy.equityUsd, 0) }
         };
         state.reservations[reservationKey] = reservation;
@@ -818,6 +822,11 @@
         if(session&&(reservation.paperSessionId!==session.id||incoming.sizingSnapshot?.paperSessionId!==session.id||!(state.account.equityUsd>0)||
           !(Number(incoming.sizingSnapshot?.plannedMaxLossUsd)>0&&Number(incoming.sizingSnapshot?.plannedMaxLossUsd)<=reservation.paperRiskUsd+1e-8&&reservation.paperRiskUsd<=state.account.equityUsd*reservation.paperRiskPct/100+1e-8)))
           return {write:false,value:{ok:false,reason:'PAPER_SESSAO_DIMENSIONAMENTO_DESATUALIZADO'}};
+        if(session&&reservation.paperMarginPct!=null&&(
+          !(Number(incoming.sizingSnapshot?.plannedMarginUsd)>0)||
+          Number(incoming.sizingSnapshot.plannedMarginUsd)>state.account.equityUsd*reservation.paperMarginPct/100+1e-8||
+          Number(incoming.sizingSnapshot.plannedMaxLossUsd)>Number(incoming.sizingSnapshot.plannedMarginUsd)*reservation.paperLossRoePct/100+1e-8))
+          return {write:false,value:{ok:false,reason:'PAPER_ORCAMENTO_MARGEM_DESATUALIZADO'}};
         const deadline = incoming.paperEntryValidBeforeMs;
         // A new canonical open must not use a proof that lapsed during I/O.
         // Run this after every GET, also on a retry after an ETag conflict.

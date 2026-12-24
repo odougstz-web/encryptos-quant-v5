@@ -14,6 +14,11 @@ function cohorts({symbol,source,bars,oi,lsr,fund,now}){
       .sort((a,b)=>a[key]-b[key]).map(x=>[x[key],x]));
   }
   const interests=series(oi),ratios=series(lsr),rates=series(fund,'fundingTime');
+  // Already fetched via official settled funding history; no extra call.
+  result.fundingSettlements=Array.isArray(fund)?[...rates.values()].flatMap(r=>{
+    const rate=number(r.fundingRate),markPrice=number(r.markPrice);
+    return rate!==null&&markPrice>0?[{fundingTime:r.fundingTime,rate,markPrice}]:[];
+  }).slice(-50):null;
   const map=new Map();
   for(const r of available(bars)){
     if(!Array.isArray(r)||!Number.isSafeInteger(r[0])||r[0]%Q||r[6]!==r[0]+Q-1||r[6]>=now)continue;
@@ -34,7 +39,10 @@ function cohorts({symbol,source,bars,oi,lsr,fund,now}){
       if(![a,b].every(x=>number(x?.sumOpenInterest)>0&&number(x?.sumOpenInterestValue)>0))continue;
       const rows=tape.slice(i+1-n,i+1),volume=rows.reduce((s,x)=>s+x.volume,0);
       const rate=[...rates.values()].reverse().find(x=>x.fundingTime<=end&&end-x.fundingTime<=86400000);
+      const oldLsr=number(ratios.get(end-n*Q)?.longShortRatio),newLsr=number(ratios.get(end)?.longShortRatio);
       const info={tf,end,deltaUnits:+b.sumOpenInterest-a.sumOpenInterest,deltaValue:+b.sumOpenInterestValue-a.sumOpenInterestValue,
+        oiDeltaPct:(+b.sumOpenInterest/+a.sumOpenInterest-1)*100,
+        lsrDeltaPct:oldLsr>0&&newLsr>0?(newLsr/oldLsr-1)*100:null,
         lsr:number(ratios.get(end)?.longShortRatio),funding:number(rate?.fundingRate),fundingAt:rate?.fundingTime??null,
         volume,takerShare:volume?rows.reduce((s,x)=>s+x.buy,0)/volume:null};
       if(n===1)result.latest=info;

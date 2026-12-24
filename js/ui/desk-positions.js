@@ -90,7 +90,7 @@
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, paperMoneyScale:finite(book?.paperSession?.brlPerUsd),cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, marketContext, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, fundingDiary:newest?.fundingDiary||w?.paperFundingDiary||null, liquidationWave:newest?.liquidationWave||w?.paperLiquidationCheckpoints?.at(-1)||null,prePartialRejection:newest?.prePartialRejection||w?.paperPrePartialRejection||null, paperMoneyScale:finite(book?.paperSession?.brlPerUsd),cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, marketContext, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -193,7 +193,11 @@
       ? new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value*moneyScale):'—';
     const amounts=moneyScale>0?'<p>'+esc((row.paperHistoricalProjection?'Histórico proporcional · ':'PAPER · ')+
       (row.closed?'Resultado '+money(row.netUsd??row.pnlUsd):'Margem '+money(row.marginUsd)+' · Nocional '+money(row.notionalUsd)))+'</p>':'';
-    const details = amounts+(row.netProtection&&row.stageNow>=1?'<p>'+esc('0x0 líquido da posição: '+price(row.netProtection.price))+'</p>':'')+'<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
+    const shadow=row.prePartialRejection;
+    const rejection=shadow?.mode==='PAPER_EXECUTED'?'<p>'+esc('Parcial PAPER · rejeição confirmada '+price(shadow.level))+'</p>':shadow?.mode==='SHADOW_ONLY'?'<p>'+esc(shadow.state==='CONFIRMED'
+      ? 'Parcial em estudo · rejeição confirmada '+price(shadow.level)+(shadow.projection?' · resultado simulado '+money(shadow.projection.netUsd):' · sem lote executável')
+      : 'Parcial em estudo · parede ASK rastreada '+price(shadow.level))+'</p>':'';
+    const details = amounts+rejection+(row.netProtection&&row.stageNow>=1?'<p>'+esc('0x0 líquido da posição: '+price(row.netProtection.price))+'</p>':'')+'<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
       '</dd></div><div><dt>' + (row.closed ? 'Saída' : 'Stop') + '</dt><dd>' +
       esc(price(row.closed ? row.exit : row.stop)) + '</dd></div><div><dt>Período</dt><dd>' +
       esc(row.tf || '—') + '</dd></div><div><dt>Alavancagem</dt><dd>' + (finite(row.leverage) > 0 ? esc(row.leverage) + 'x' : '—') +
@@ -221,9 +225,31 @@
       '<details class="dp-analysis" data-position-key="'+esc(row.id)+'"'+(expanded.has(row.id)?' open':'')+'>'+
       '<summary class="dp-button">Análise</summary><div class="dp-analysis-body">'+
       saved+surfInfo+(live?'<div class="dp-live-line"><span data-live-state>Conectando preço ao vivo…</span><strong class="dp-roe" data-live-roe></strong></div>':'')+
-      details+liquidityHtml(row,price)+timelineHtml(row,expanded)+'</div></details>'+
+      details+fundingDiaryHtml(row.fundingDiary,moneyScale)+liquidationWaveHtml(row.liquidationWave,price)+liquidityHtml(row,price)+timelineHtml(row,expanded)+'</div></details>'+
       (close && row.cloud && row.status === 'OPEN' && /^[A-Z0-9]+$/.test(row.symbol) ?
         '<button class="dp-button dp-close" type="button" data-dp-close="'+esc(row.symbol)+'">× Fechar</button>' : '')+'</article>';
+  }
+  function workerLiquidationContext(radar,symbol,now=Date.now()){
+    const ts=finite(radar?.ts);
+    if(ts===null||now-ts<0||now-ts>120000)return null;
+    const matches=collection(radar.liquidationTop10Context).filter(r=>r.symbol===symbol&&r.mode==='CONTEXT_ONLY'&&finite(r.asOfMs)!==null&&now-r.asOfMs>=0&&now-r.asOfMs<=120000);
+    return matches.length===1?matches[0]:null;
+  }
+  function fundingDiaryHtml(f,scale){
+    if(!f)return '';
+    const n=Number(f.observedNetUsd), count=(f.events||[]).filter(x=>x.status==='OBSERVED_SETTLED').length;
+    return '<div class="pos-note">Funding liquidado (diário, sem crédito no saldo): '+(count&&Number.isFinite(n)?(n>=0?'+':'')+(scale>0?new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n*scale):'$'+n.toFixed(4))+' · '+count+' evento(s)':'sem evento verificável')+' · '+(f.status==='OBSERVED'?'cobertura observada':f.status==='UNAVAILABLE'?'indisponível':'cobertura parcial')+'</div>';
+  }
+  function liquidationWaveHtml(w,formatPrice,now=Date.now()){
+    if(!w||w.mode!=='CONTEXT_ONLY')return '';
+    const labels={LIQUIDATIONS_UNAVAILABLE:'Feed amostral indisponível',UPPER_SWEEP_OBSERVED_ACCEPTED:'Limpeza superior observada e defendida',NEW_FUEL_COMPATIBLE:'Novo combustível compatível',PRICE_UP_OI_DOWN_CAUSE_UNVERIFIED:'Alta com OI caindo · causa não comprovada',REJECTION_AFTER_OBSERVED_SWEEP:'Rejeição após limpeza observada',MONITORING:'Monitorando'};
+    const cash=v=>finite(v)===null?'—':'US$ '+Number(v).toLocaleString('pt-BR',{maximumFractionDigits:0});
+    const coverage=collection(w.coverage).find(v=>v.minutes===5);
+    const native=w.positioning?.native,stamp=finite(w.asOfMs);
+    const change=v=>finite(v)===null?'—':Number(v).toFixed(2)+'%';
+    const stats=coverage?'5m shorts '+cash(coverage.shortsUsd)+' · longs '+cash(coverage.longsUsd)+' · cobertura '+coverage.coverageSec+'/300s':'Sem amostra válida';
+    const region=collection(w.regions).slice(0,2).map(r=>r.tf+' '+formatPrice(r.level)+' · '+cash(r.sampledUsd)).join(' | ');
+    return '<div class="dp-mark-state"><strong>'+esc(labels[w.stage]||'Contexto da onda')+'</strong> · '+esc(stamp!==null&&now-stamp<=120000?'agora':'última observação')+'<p>'+esc(stats)+'</p><p>'+esc('Δ OI contratos '+change(native?.oiDeltaPct)+' · Δ LSR '+change(native?.lsrDeltaPct)+(native?' · 15m USD-M':''))+'</p>'+(region?'<p>'+esc('Regiões testadas: '+region)+'</p>':'')+'</div>';
   }
   function workerTimelineContext(radar,symbol,now=Date.now()){
     const ts=finite(radar?.ts);
@@ -235,7 +261,7 @@
     }
     return null;
   }
-  const api = { groupEvents, openIds, model, rowHtml, timelineView, timelineHtml, workerTimelineContext, marketBookHtml, liquidityHtml, cohortHtml };
+  const api = { groupEvents, openIds, model, rowHtml, timelineView, timelineHtml, workerTimelineContext,workerLiquidationContext,liquidationWaveHtml, marketBookHtml, liquidityHtml, cohortHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.EncryptosDeskPositions = api;
 })(typeof globalThis === 'object' ? globalThis : this);

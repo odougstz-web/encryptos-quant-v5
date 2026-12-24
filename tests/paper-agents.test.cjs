@@ -209,3 +209,17 @@ test('phase capture includes final native macro frames and reports gaps, late re
   }
   assert.ok(inspect(bars.filter((_,i)=>i!==91)).phaseMissingTf.includes('1h'));
 });
+
+test('liquidation wave is an as-of entry feature only, old Vec16 remains intact, unknown context stays unknown',()=>{
+ const b=book(3),p=b.PAPER_0.snapshot.mlEntryV3;
+ const f={version:1,mode:'CONTEXT_ONLY',symbol,asOfMs:p.asOfMs,source:'USD_M_FORCE_ORDER_SAMPLE',coverage:[{minutes:5,coverageSec:300}],nearShortUsd:500,nearLongUsd:100,regions:[{level:.071}],accepted:true,positioning:{native:{oiDeltaPct:-1,lsrDeltaPct:-2}}};
+ p.contextV1={schema:'PAPER_CONTEXT_V1',asOfMs:p.asOfMs,liquidationWave:f};
+ const p1=b.PAPER_1.snapshot.mlEntryV3;
+ p1.contextV1={schema:'PAPER_CONTEXT_V1',asOfMs:p1.asOfMs,liquidationWave:{...f,asOfMs:p1.asOfMs+1}};
+ const out=rows(b);
+ assert.deepEqual(out[0].context.liquidationWave,f);
+ assert.equal(out[1].context?.liquidationWave,undefined);
+ assert.equal(out[2].context?.liquidationWave,undefined);
+ assert.equal(out[0].vec16.length,16);
+ assert.equal(assess(fit(out),out[0]).every(x=>x.mode==='SHADOW_ONLY'),true);
+});

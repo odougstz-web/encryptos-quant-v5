@@ -9,6 +9,22 @@ const FAILED='PAPER_AGUARDA_RECLAIM_ROMPIMENTO_FALSO_5M';
 const MICRO='PAPER_AGUARDA_RECLAIM_QUEDA_1M';
 const PENDING='PAPER_AGUARDA_FECHAMENTO_1M_RECLAIM_5M';
 const TTL_MS=5*M, MAX_LATCHES=128;
+// A new base is separate from reclaiming the OLD ceiling. Require a closed
+// low, at least two later closed minutes that defend it and a close above
+// the intervening resistance. No live low or future candle can qualify.
+function newDefendedBase(one,price,failedAt){
+  if(!Number.isFinite(price)||price<=0||!Number.isSafeInteger(failedAt))return null;
+  const after=one.filter(b=>b.marketOpenTimeMs>=failedAt);
+  if(after.length<4)return null;
+  const i=after.slice(0,-2).reduce((best,b,j)=>b.low<=after[best].low?j:best,0);
+  const base=after[i],tail=after.slice(i+1);
+  if(tail.length<3||tail.some(b=>b.low<=base.low))return null;
+  const last=tail.at(-1), prior=tail.slice(0,-1);
+  const level=Math.max(base.high,...prior.map(b=>b.high));
+  if(last.close<=level||price<level||last.close<=last.open)return null;
+  return {kind:'NEW_DEFENDED_BASE_1M',failedAt,baseAt:base.marketOpenTimeMs,defendedLow:base.low,
+    level,confirmedAt:last.marketCloseTimeMs+1};
+}
 const median15=values=>[...values].sort((a,b)=>a-b)[7];
 const tr=(b,p)=>Math.max(b.high-b.low,Math.abs(b.high-p.close),Math.abs(b.low-p.close));
 // A micro failure is scoped to the symbol, not the setup label. The
@@ -31,7 +47,8 @@ function createEntryTrap(){
     const reclaimed=close1&&close1.marketCloseTimeMs+1>micro.failedAt&&close1.close>=micro.level&&price>=micro.level;
     const base=one.at(-2),retest=close1;
     const defended=base&&retest&&base.marketOpenTimeMs>=micro.failedAt&&retest.low>base.low&&retest.close>base.high&&price>=base.high;
-    if(reclaimed||defended){
+    const fresh=newDefendedBase(one,price,micro.failedAt);
+    if(reclaimed||defended||fresh){
       microRecovered={...clear(reclaimed?'RECLAIMED':'NEW_DEFENDED_BASE'),...micro,kind:'MICRO_FALL'};
       latches.delete(key);micro=null;
     }
@@ -51,6 +68,8 @@ function createEntryTrap(){
   if(five.length<5)return pendingMicro||microRecovered||expired||clear('UNAVAILABLE');
   const last=five.at(-1);
   const decision=(kind,level,failedAt)=>{
+    const fresh=newDefendedBase(one,price,failedAt);
+    if(fresh&&!pendingMicro)return {...clear('NEW_DEFENDED_BASE'),kind,level,failedAt,recovery:fresh};
     // A later one-minute close back through the same level plus current
     // price acceptance can release immediately: no additional 5m wait.
     if(price>=level){
@@ -80,10 +99,11 @@ function createEntryTrap(){
     const cap=Math.max(...base.map(x=>x.high));
     if(!(b.open<=cap&&b.close>cap))continue;
     const broken=Math.min(cap,b.low);
-    if(last.close<broken)return decision('FAILED_BREAK',broken,last.marketCloseTimeMs+1);
+    const failure=five.slice(i+1).find(x=>x.close<broken);
+    if(failure&&last.close<broken&&!five.some((x,j)=>j>five.indexOf(failure)&&x.close>=broken))return decision('FAILED_BREAK',broken,failure.marketCloseTimeMs+1);
   }
   return pendingMicro||microRecovered||expired||clear();
  };
 }
 const inspectEntryTrap=createEntryTrap();
-module.exports={inspectEntryTrap,createEntryTrap,FLOOR,FAILED,MICRO,PENDING};
+module.exports={inspectEntryTrap,createEntryTrap,newDefendedBase,FLOOR,FAILED,MICRO,PENDING};

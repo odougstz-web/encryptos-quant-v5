@@ -12,7 +12,7 @@ const scripts=Object.entries(manifest.files).map(([file,sha])=>{
   if(actual!==sha) throw Error('Historical source mismatch: '+file);
   return new vm.Script(bytes.toString('utf8'),{filename:'legacy-v14/'+file});
 });
-function createRuntime({clock=()=>Date.now(),c3=[],registry=null,regime=null}={}){
+function createRuntime({clock=()=>Date.now(),c3=[],registry=null,regime=null,ltbEvidenceFilter=null}={}){
   const store=new Map([['eq5_curadoria_c3_list_v1',JSON.stringify(Object.fromEntries([...c3].map(s=>[s,{}])))]]);
   let tapes={}, activeRegime=regime, paperFeature=null;
   class Clock extends Date {
@@ -35,6 +35,17 @@ function createRuntime({clock=()=>Date.now(),c3=[],registry=null,regime=null}={}
   });
   for(const script of scripts) script.runInContext(ctx,{timeout:1500});
   const panel=ctx.EncryptosSuperEnsemble, btc=ctx.EncryptosBtcRegimeBots;
+  // The historical script remains byte-identical; its same scoring and engine
+  // selection run on corrected evidence. This optional adapter is scoped to
+  // the panel's explicit strict trendline calls, never the optimizer.
+  if(typeof ltbEvidenceFilter==='function'){
+    const trend=ctx.EncryptosTrendlinesLtb, compute=trend.computeAutoTrendlines;
+    trend.computeAutoTrendlines=function(rows,tf,options){
+      const pack=compute.apply(this,arguments);
+      return options?.strictBacktest===true?ltbEvidenceFilter(pack,tf):pack;
+    };
+  }
+
   if(registry) Object.assign(panel.getState().alphaRegistry,JSON.parse(JSON.stringify(registry)));
   const engine=ctx.EncryptosBacktestEngine;
   const optimize=engine.runFullOptimization;

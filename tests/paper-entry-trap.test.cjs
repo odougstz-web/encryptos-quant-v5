@@ -78,3 +78,13 @@ test('recovered 5m floor does not bypass an unresolved micro failure',()=>{
  assert.equal(inspect(g,now,microBars,94,'E1',[...prior,drop]).reason,MICRO);
  assert.equal(inspect(g,now,microBars,99.1,'E2',[...prior,drop]).reason,MICRO);
 });
+test('first failed breakout timestamp is frozen; a new defended base can qualify BELOW old ceiling',()=>{
+ const before=Array.from({length:4},(_,i)=>bar(T-(6-i)*W,W,101,105,100,103));
+ const cross=bar(T-2*W,W,104,109,103,108), failed=bar(T-W,W,108,109,95,99);
+ const bars=[bar(T,M,99,100,94,96),bar(T+M,M,96,98,95,97),bar(T+2*M,M,97,99,96,98),bar(T+3*M,M,98,101,97,100.5)];
+ const g=createEntryTrap();
+ const x=inspect(g,T+4*M+1000,bars,100,'E3',[...before,cross,failed]);
+ assert.equal(x.status,'NEW_DEFENDED_BASE');assert.equal(x.recovery.defendedLow,94);assert.equal(x.recovery.level,100); // initial base high
+ assert.equal(inspect(createEntryTrap(),T+4*M+1000,bars,98,'E3',[...before,cross,failed]).defer,true);
+ assert.equal(inspect(createEntryTrap(),T+3*M+1000,bars.slice(0,-1),100,'E3',[...before,cross,failed]).defer,true);
+});
