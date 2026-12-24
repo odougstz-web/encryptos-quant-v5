@@ -20,7 +20,7 @@ for(const side of ['LONG','SHORT']) test(side+' exit frame: ACK lost, CAS, reloa
   if(failure==='ACK_LOST')throw Error('timeout after write');
   return {ok:true};
  }});
- const context={UnifiedPaperEngine,log(){},getPaperLedger:()=>ledger,cloudPaperPositionId:(_,p)=>p.id,
+ const context={UnifiedPaperEngine,TelegramDashboard:require("../cloud-worker/telegram-paper-dashboard"),esc:v=>String(v),log(){},getPaperLedger:()=>ledger,cloudPaperPositionId:(_,p)=>p.id,
    calcCombinedRoe:()=>({totalRoePct:0}),numScalar:(v,d)=>Number(v)||d,fmtPrice:v=>v,fmtSigned:v=>v,
    sendTelegramMessage:async v=>messages.push(v),
    closeCanonicalCloudPosition:async (sym,p,px,reason,cfg,st,options)=>ledger.closePosition(p.id,{

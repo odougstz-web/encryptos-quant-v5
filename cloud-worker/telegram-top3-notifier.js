@@ -91,7 +91,10 @@ function cloudPaperPositionId(symbol, position) {
   return 'TG_LEGACY_' + PaperAccountLedger.stableHash(legacyKey);
 }
 const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
-let TELEGRAM_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
+const TELEGRAM_EXPLICIT_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
+let TELEGRAM_CHAT_ID = TELEGRAM_EXPLICIT_CHAT_ID;
+const TelegramDashboard=require('./telegram-paper-dashboard');
+let lastTelegramDashboard=null;
 const SITE_BASE_URL = String(
   process.env.ENCRYPTOS_SITE_URL || 'https://odougstz-web.github.io/encryptos-quant-v5'
 ).trim().replace(/\/+$/, '');
@@ -3552,16 +3555,21 @@ async function persistPaperStep(sym, current, next, steps, cfg, tgState, cursorS
   }
   Object.assign(current, next);
   if (!closed?.idempotent) {
+    const session=getPaperLedger().getCachedState()?.account?.paperSession;
+    const fx=session?.id===current.sizingSnapshot?.paperSessionId?session?.brlPerUsd:null;
     for (const { events } of steps) {
       for (const event of events) {
         if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyPartialBe) {
           const label = event.fraction ? 'PARCIAL ' + event.type + ' ' + (100 * event.fraction).toFixed(2) + '%' : event.type;
-          await sendTelegramMessage(label + ' ' + sym + ' · Stop ' + fmtPrice(current.stop));
+          const realized=Number.isFinite(event.netUsd)?' · Líquido parcial '+TelegramDashboard.money(event.netUsd,fx):'';
+          await sendTelegramMessage('<b>PAPER • '+esc(sym)+' · '+esc(label)+'</b>\nStop '+fmtPrice(current.stop)+realized+'\n/posicoes · /moeda '+esc(sym));
         }
       }
     }
     if (last.close && cfg.notifyClose) await sendTelegramMessage(
-      sym + ' · ' + last.close + ' · ROE líquido ' + fmtSigned(current.lastRoePct, 2, '%')
+      '<b>PAPER ENCERRADO • '+esc(sym)+'</b>\n'+esc(last.close)+' · ROE líquido '+fmtSigned(current.lastRoePct, 2, '%')+
+      (Number.isFinite(closed?.record?.netUsd)?'\nResultado realizado '+TelegramDashboard.money(closed.record.netUsd,fx):'')+
+      '\n/hoje'
     );
   }
   return { ok: true, closed: Boolean(last.close) };
@@ -5082,19 +5090,24 @@ async function runCloudAlertCycle() {
       const chartLink = `${SITE_BASE_URL}/chart.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const deskLink = `${SITE_BASE_URL}/desk.html?symbol=${encodeURIComponent(sym)}&tf=${sig.tf}`;
       const shieldBadge = sig.immuneToBtcReset ? ' • <b>🛡️ IMUNE BTC RESET (G5)</b>' : '';
+      const sizing=sig.plan?.sizingSnapshot, fx=paperSession?.brlPerUsd;
+      const wave=sig.signalAudit?.structureAudit?.liquidationWave;
+      const riskMoney=TelegramDashboard.money(sizing?.plannedMaxLossUsd,fx),marginMoney=TelegramDashboard.money(sizing?.plannedMarginUsd,fx);
       const liqLine = sig.approxLiqPrice ? ` (Liq Isolada ~<code>$${fmtPrice(sig.approxLiqPrice)}</code>)` : '';
 
       const entryDelivery = await sendTelegramMessageDetailed([
-        `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>[${esc(sig.strategyKey)}] ${sig.side} ${sig.leverage}x ${esc(sym)} (${sig.subBotId})</b>`,
+        `${sig.side === 'LONG' ? '🟢' : '🔴'} <b>ENTRADA PAPER CONFIRMADA • ${esc(sym)}</b>\n${esc(sig.strategyKey)} · ${sig.side} ${sig.leverage}x · ${esc(sig.subBotId)} · ${esc(sig.tf)}`,
         `🧾 Sinal ID: <code>${esc(signalId)}</code>`,
         `🧬 ${esc(sig.strategyName)}${shieldBadge}`,
-        `⚖️ Alavancagem Personalizada: <b>${sig.leverage}x</b> (${esc(sig.tier)}) • Risco Máx: <b>${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')}</b>`,
-        `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${sig.lsrVal.toFixed(2)}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
-        `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop Anti-Violino: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
+        `⚖️ Margem: <b>${marginMoney}</b> · Perda estimada no stop: <b>${riskMoney}</b> (${fmtSigned(sig.expectedStopRoePct, 1, '% ROE')})`,
+        `⚡ HFT: <b>${sig.trMin1}/min (${sig.tpsRatio}x)</b> · OI: <b>${fmtSigned(sig.oiEff, 2)}</b> · LSR: <b>${Number.isFinite(sig.lsrVal)?sig.lsrVal.toFixed(2):'—'}</b> · BTC: <b>${fmtSigned(sig.eb5, 1)}</b>`,
+        `🎯 Entrada: <code>$${fmtPrice(sig.entry)}</code> | 🛑 Stop estrutural: <code>$${fmtPrice(sig.stop)}</code> (-${sig.stopDistPct}%)${liqLine}`,
         sig.beTriggerRoePct > 0 ? `🔒 0x0 em <code>${fmtPrice(sig.beTriggerPrice)}</code>` : '🔒 Proteção na primeira parcial',
-        `💰 Parciais: ${sig.partial1Pct}% em <code>${fmtPrice(sig.liq1)}</code> · ${sig.partial2Pct}% em <code>${fmtPrice(sig.liq2)}</code>`,
-        `🏄 Surf: ${100 - sig.partial1Pct - sig.partial2Pct}% até <code>${fmtPrice(sig.target)}</code>`,
+        `💰 Referências iniciais de parcial: ${sig.partial1Pct}% em <code>${fmtPrice(sig.liq1)}</code> · ${sig.partial2Pct}% em <code>${fmtPrice(sig.liq2)}</code>`,
+        `🏄 Surf: ${100 - sig.partial1Pct - sig.partial2Pct}% · condução estrutural e liquidez dinâmica; referência inicial <code>${fmtPrice(sig.target)}</code>`,
         sig.side==='LONG' ? `📊 Motor original v1.4: <b>${sig.score}/100</b>` : `📊 Pilares: <b>${sig.score}/100</b> · ML-${esc(sig.strategyKey)}: <b>${sig.mlProb}%</b>`,
+        ...(wave?.source?[`🧲 Contexto de liquidez (amostral): ${esc(wave.stage)}`]:[]),
+        `🔎 /moeda ${esc(sym)} · /posicoes · /liquidez ${esc(sym)}`,
         `🔗 <a href="${deskLink}">Abrir na Perp Desk</a> · <a href="${chartLink}">Supergráfico Pro</a>`
       ].join('\n'));
       const messageId=Number(entryDelivery.messageId);
@@ -5151,7 +5164,7 @@ async function runCloudAlertCycle() {
   try { strategyLab=projectLab(cloudCfg?.strategyLab,tgState.watching,
     paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null,
     tgState.signalDiagnostics?.recent||cycleSamples,paperUsdmStream,Date.now()); } catch (_) { /* Diagnostic only. */ }
-  await fbReq('desk_live_radar', 'PUT', {
+  const radarPublication={
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
@@ -5246,7 +5259,12 @@ async function runCloudAlertCycle() {
       count: shadowComparisons.length,
       rows: shadowComparisons.slice(-100)
     }
-  }, false, ACK_ONLY);
+  };
+  await fbReq('desk_live_radar','PUT',radarPublication,false,ACK_ONLY);
+  // No extra DB reads and no mutation of the snapshots used for execution.
+  lastTelegramDashboard={...radarPublication,todayClosed:TelegramDashboard.projectToday(
+    paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null,
+    radarPublication.paperLedger?.summary?.paperSession,radarPublication.ts)};
 
   if (shadowComparisons.length) {
     try {
@@ -5333,6 +5351,18 @@ async function main() {
   }
   log('START', `Iniciando Roteador 3 Estratégias (E1/E2/E3) v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
   const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
+  const dashboard=!onceMode&&TELEGRAM_BOT_TOKEN&&TELEGRAM_EXPLICIT_CHAT_ID?TelegramDashboard.createQueryPoller({
+    chatId:TELEGRAM_EXPLICIT_CHAT_ID,getSnapshot:()=>lastTelegramDashboard,
+    request:async(method,payload)=>{
+      const r=await fetch('https://api.telegram.org/bot'+TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload),signal:AbortSignal.timeout(8000)});
+      return r.json();
+    },onError:msg=>log('TG-DASHBOARD',msg)
+  }):null;
+  let dashboardTimer=null;
+  if(dashboard?.enabled){
+    void dashboard.start();dashboardTimer=setInterval(()=>void dashboard.poll(),5000);
+  }
 
   while (Date.now() < deadline) {
     try {
@@ -5347,6 +5377,8 @@ async function main() {
     }
     await sleep(POLL_SEC * 1000);
   }
+  if(dashboardTimer)clearInterval(dashboardTimer);
+  dashboard?.stop();
   surfMarketFeed.close();
   paperUsdmStream?.close();
   await paperUsdmStream?.flush(true);
