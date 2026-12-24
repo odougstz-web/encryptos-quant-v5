@@ -4866,6 +4866,7 @@ async function runCloudAlertCycle() {
       surfPresetVersion: 2,
       paperStructuralSurfVersion: 2,
       paperSurfTrailVersion: 3,
+      paperSurfAdaptiveVersion: 1,
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
       paperExitMaxHoldEligible: true,

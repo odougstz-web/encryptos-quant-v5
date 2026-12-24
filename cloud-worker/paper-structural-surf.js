@@ -158,6 +158,46 @@ function proposeTrailForFrame(w,rows,book,px,now,tf){
   }
   return best;
 }
+// Experimental refinement, only for newly versioned PAPER positions.
+// A rising 15m stair confirms a shelf without requiring a 2x2 pivot.
+// The broad trail stays authoritative while 1h is expanding or missing,
+// even before Liq2: an early ratchet would otherwise cut the later runner.
+function proposeAdaptiveStair(w,rows,book,px,now,hour=[]){
+  if(w.paperSurfAdaptiveVersion!==1||w.paperSurfTrailVersion!==3||w.paperStructuralSurfVersion!==2||!pos(px))return null;
+  const fillAt=partialsVerified(w,now);
+  if(!fillAt)return null;
+  const contiguous=(input,tf,allowed,n)=>{
+    const frame=FRAME[tf],end=Math.floor(now/frame)*frame;
+    const map=new Map((Array.isArray(input)?input:[]).filter(b=>exactRow(b,w.symbol,tf,now)&&allowed.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs)
+      .map(b=>[b.marketOpenTimeMs,b]));
+    const result=[];for(let t=end-frame;result.length<n&&map.has(t);t-=frame)result.push(map.get(t));
+    return result.reverse();
+  };
+  const h=contiguous(hour,'1h',valid1h,3);
+  const expanding=h.length===3&&['high','low','close'].every(k=>h[0][k]<h[1][k]&&h[1][k]<h[2][k]);
+  if(h.length!==3||expanding)return null;
+  const q=contiguous(rows,'15m',valid15,12);
+  let best=null;
+  // At most nine completed 15m confirmations. A shelf that was touched
+  // or undercut afterwards is not defended. Apply only to future quotes.
+  for(let i=Math.max(2,q.length-9);i<q.length;i++){
+    if(i<3)continue;
+    const [a,b,c]=q.slice(i-2,i+1),confirmedAt=c.marketCloseTimeMs+1;
+    if(b.marketOpenTimeMs<fillAt||confirmedAt<=Number(w.structuralSurf?.confirmedAt||0)||
+       !(b.low>a.low&&c.low>b.low&&c.close>b.high&&b.high>a.high)||
+       q.slice(i+1).some(x=>x.low<=b.low))continue;
+    const wall=observedWall(book,w.symbol,'BID',now,b.low,px),lower=estimateMagnet(book,w.symbol,px,now,'LONG',b.low);
+    const anchor=Math.min(b.low,wall?.price||b.low,lower?.price||b.low);
+    const stop=Number((anchor*0.9995).toPrecision(10));
+    if(!(stop>w.stop&&stop<px)||best&&stop<=best.stop)continue;
+    const resistance=observedWall(book,w.symbol,'ASK',now,b.low,px);
+    best={stop,pivot:b.low,pivotAt:b.marketOpenTimeMs,confirmedAt,appliedAt:now,
+      support:wall?.price||null,lowerPool:lower?.price||null,resistance:resistance?.price||null,
+      mode:'ESCADA_15M_ADAPTATIVA',confirmation:'ESCADA_CONFIRMADA',tf:'15m',source:'BINANCE_USDM_CLOSED_STRUCTURE',
+      macroState:h.length!==3?'UNAVAILABLE':expanding?'EXPANDING':'NOT_EXPANDING'};
+  }
+  return best;
+}
 // New positions may defend a higher, confirmed 1h floor even if the
 // 15m tape has a hole. Choose only an actual tighter valid structural stop.
 // The v2 position plan and its historical behavior are untouched.
@@ -165,7 +205,9 @@ function proposeTrail(w,rows,book,px,now,hour=[]){
   const local=proposeTrailForFrame(w,rows,book,px,now,'15m');
   if(w.paperSurfTrailVersion!==3)return local;
   const macro=proposeTrailForFrame(w,hour,book,px,now,'1h');
-  return macro&&(!local||macro.stop>local.stop)?macro:local;
+  const baseline=macro&&(!local||macro.stop>local.stop)?macro:local;
+  const stair=proposeAdaptiveStair(w,rows,book,px,now,hour);
+  return stair&&(!baseline||stair.stop>baseline.stop)?stair:baseline;
 }
 function estimateMagnet(book,symbol,price,now,side,pivot=null) {
   const pool=book?.leveragePools;
@@ -258,4 +300,4 @@ function readMacroSurf(stream,symbol,price,now,native,hour=null){
   return {mode:'CONTEXT_ONLY',observedAt:now,referenceSource:'BINANCE_USDM_CLOSED_PIVOTS',references:references.slice(0,4),
     eassets:fresh?native:null};
 }
-module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,advanceLiquiditySurf};
+module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,proposeAdaptiveStair,advanceLiquiditySurf};
