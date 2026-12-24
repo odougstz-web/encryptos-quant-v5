@@ -766,3 +766,35 @@ test('a Paper Cloud entry expiring in ledger I/O cannot open on a compare-and-sw
   state = await ledger.read();
   assert.equal(state.daily.tradesOpened, 1);
 });
+
+test('Paper BRL session is explicit, atomic, flat-book only; keeps history and never reseeds', async () => {
+  const mock=firebaseMock(),ledger=create(mock);
+  await ledger.initializeAccount({equityUsd:10000});
+  const first=await ledger.reserveOpen({symbol:'BTCUSDT',idempotencyKey:'old-entry',source:'PAPER_RADAR',marginUsd:50,notionalUsd:200});
+  await ledger.commitOpen(first.reservation.reservationId,position(first.reservation));
+  const request={id:'PAPER_BRL_TEST',initialBrl:250,brlPerUsd:5.6568,fxDate:'2026-12-23',expectedInitialEquityUsd:10000};
+  assert.equal((await ledger.beginPaperSession(request)).ok,false);
+  await ledger.closePosition(first.reservation.positionId,{netUsd:-4,reason:'MANUAL RESET SESSÃO PAPER'});
+  const prior=JSON.parse(JSON.stringify(mock.state.positions));
+  const before=mock.state.account.equityUsd;
+  const started=await ledger.beginPaperSession(request);
+  assert.equal(started.ok,true);
+  assert.equal(started.account.initialEquityUsd,44.19459765);
+  assert.equal(started.account.realizedNetUsd,0);
+  assert.equal(started.account.previousSessions[0].equityUsd,before);
+  assert.deepEqual(mock.state.positions,prior);
+  assert.equal(mock.state.daily.netUsd,0);
+  assert.equal((await ledger.reserveOpen({symbol:'BTCUSDT',source:'PAPER_RADAR',idempotencyKey:'old-client',marginUsd:10,notionalUsd:10})).ok,false);
+  const policy={paperSessionId:request.id,paperRiskUsd:.2,paperRiskPct:.5};
+  const good=await ledger.reserveOpen({symbol:'BTCUSDT',source:'PAPER_RADAR',idempotencyKey:'new-client',marginUsd:5,notionalUsd:20,policy});
+  assert.equal(good.ok,true);
+  const newPosition={...position(good.reservation),qtyInitial:.2,qtyOpen:.2,marginUsd:5,notionalInitial:20,sizingSnapshot:{paperSessionId:request.id,plannedMaxLossUsd:.2}};
+  assert.equal((await ledger.commitOpen(good.reservation.reservationId,newPosition)).ok,true);
+  await ledger.closePosition(good.reservation.positionId,{netUsd:1,reason:'SURF'});
+  assert.equal(mock.state.account.equityUsd,45.19459765);
+  assert.equal((await ledger.beginPaperSession(request)).idempotent,true);
+  assert.equal(mock.state.account.equityUsd,45.19459765);
+  assert.deepEqual(mock.state.positions[first.reservation.positionId],prior[first.reservation.positionId]);
+  assert.equal((await ledger.initializeAccount({equityUsd:10000})).initialized,false);
+  assert.equal((await ledger.reserveOpen({symbol:'ETHUSDT',idempotencyKey:'too-much',marginUsd:5,notionalUsd:20,policy:{...policy,paperRiskUsd:.5}})).ok,false);
+});

@@ -23,6 +23,25 @@
     return { qty, notional, marginUsd: notional / leverage, leverage, riskUsd: qty * unitRisk };
   }
 
+  // Round DOWN to the exchange lot; never enlarge a position to reach a minimum.
+  function roundQtyDown(qty, step) {
+    if (!(Number.isFinite(qty) && Number.isFinite(step) && qty >= 0 && step > 0)) return 0;
+    return Number((Math.floor(qty / step + 1e-10) * step).toPrecision(14));
+  }
+
+  function sizeWithMarketRules(entry, stop, equity, riskPct, leverage, rules) {
+    const raw = size(entry, stop, equity, riskPct, leverage);
+    if (!raw) return {ok:false,reason:'PAPER_BANCA_OU_RISCO_INVALIDO'};
+    const {minQty, maxQty, stepSize, minNotional} = rules || {};
+    if (![minQty,maxQty,stepSize,minNotional].every(x=>Number.isFinite(x)&&x>0))
+      return {ok:false,reason:'PAPER_REGRA_LOTE_USDM_INDISPONIVEL'};
+    const qty=roundQtyDown(Math.min(raw.qty,maxQty),stepSize), notional=qty*entry;
+    if(qty<minQty||notional<minNotional)
+      return {ok:false,reason:'PAPER_LOTE_ABAIXO_MINIMO_USDM',notional,minNotional,qty,minQty};
+    const riskUsd=qty*(Math.abs(entry-stop)+Math.max(entry,(entry+stop)/2)*cost);
+    return {ok:true,size:{qty,notional,marginUsd:notional/leverage,riskUsd},rules};
+  }
+
   function partialPercent(value) {
     return value == null || !Number.isFinite(Number(value)) ? 25 : Math.max(0, Math.min(100, Number(value)));
   }
@@ -70,7 +89,15 @@
     for (const stage of [1, 2]) {
       const level = stage === 1 ? pos.liq1 : pos.liq2;
       if (result.stage >= stage || !reached(level) || !reached(be) || result.remaining <= 0) continue;
-      const fraction = Math.min(result.remaining, partialPercent(pos.partialTakePct ?? cfg.partialTakePct) / 100);
+      let fraction = Math.min(result.remaining, partialPercent(pos.partialTakePct ?? cfg.partialTakePct) / 100);
+      // Reduce-only partials still need legal exchange lot quantities. No fictitious fill.
+      const rules=pos.sizingSnapshot?.orderRules;
+      if(rules && fraction>0){
+        const qty=roundQtyDown(pos.qtyInitial*fraction,rules.stepSize);
+        const rem=roundQtyDown(pos.qtyInitial*result.remaining-qty,rules.stepSize);
+        if(qty<rules.minQty || (rem>0&&rem<rules.minQty))continue;
+        fraction=qty/pos.qtyInitial;
+      }
       result.stage = stage;
       if (pos.paperStructuralSurfVersion===2 && structural && fraction>0) {
         // After a real partial, the unified engine calculates the net floor
@@ -99,5 +126,5 @@
     }
     return result;
   }
-  return { leg, size, step, partialPercent, structuralSurfEnabled, netProtectedStop };
+  return { leg, size, sizeWithMarketRules, roundQtyDown, step, partialPercent, structuralSurfEnabled, netProtectedStop };
 });

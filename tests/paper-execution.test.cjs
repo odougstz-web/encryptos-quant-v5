@@ -314,3 +314,33 @@ test('flow observer reuses complete USD-M and never fetches or substitutes spot 
   assert.equal(calls,0);
   assert.equal(budget.remaining,4);
 });
+
+test('small PAPER wallet rounds entry down without inflating risk to meet USD-M minimums',()=>{
+  const api=require('../js/strategy/paper-execution');
+  const rules={minQty:1,maxQty:100000,stepSize:1,minNotional:5};
+  const result=api.sizeWithMarketRules(.1,.097,44.19459765,.5,3,rules);
+  assert.equal(result.ok,true);
+  assert.equal(result.size.qty,Math.floor(result.size.qty));
+  assert.ok(result.size.riskUsd<=44.19459765*.005);
+  assert.equal(api.sizeWithMarketRules(.1,.097,5,.5,3,rules).reason,'PAPER_LOTE_ABAIXO_MINIMO_USDM');
+  assert.equal(api.sizeWithMarketRules(.1,.097,44,.5,3,null).reason,'PAPER_REGRA_LOTE_USDM_INDISPONIVEL');
+});
+test('new wallet partials are actual reduce-only lot quantities, not fractional imaginary fills',()=>{
+  const api=require('../js/strategy/paper-execution');
+  const rules={minQty:1,maxQty:100000,stepSize:1,minNotional:5};
+  const p={entry:1,stop:.97,side:'LONG',leverage:3,beTriggerRoePct:35,liq1:1.05,liq2:1.1,target:1.2,stage:0,remaining:1,partialTakePct:25,qtyInitial:7,sizingSnapshot:{orderRules:rules}};
+  const result=api.step(p,1.06,null,{});
+  assert.equal(result.events.find(e=>e.type==='LIQ1').fraction*7,1);
+  const tooSmall=api.step({...p,qtyInitial:3},1.06,null,{});
+  assert.equal(tooSmall.stage,0);
+  assert.equal(tooSmall.remaining,1);
+  assert.equal(tooSmall.events.find(e=>e.type==='LIQ1'),undefined);
+});
+test('contract catalog refuses stale and missing rules; uses explicit native market filters',()=>{
+  const {parse,createRules}=require('../cloud-worker/paper-usdm-order-rules');
+  const at=1e9,seed=parse({symbols:[{symbol:'XUSDT',status:'TRADING',quoteAsset:'USDT',contractType:'PERPETUAL',filters:[{filterType:'MARKET_LOT_SIZE',minQty:'1',maxQty:'1000',stepSize:'1'},{filterType:'MIN_NOTIONAL',notional:'5'}]}]},at);
+  const rules=createRules({seed,clock:()=>at});
+  assert.equal(rules.get('XUSDT').minNotional,5);
+  assert.equal(rules.get('MISSING'),null);
+  assert.equal(createRules({seed,clock:()=>at+8*86400000}).get('XUSDT'),null);
+});
