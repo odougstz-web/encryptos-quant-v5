@@ -251,6 +251,31 @@
     const region=collection(w.regions).slice(0,2).map(r=>r.tf+' '+formatPrice(r.level)+' · '+cash(r.sampledUsd)).join(' | ');
     return '<div class="dp-mark-state"><strong>'+esc(labels[w.stage]||'Contexto da onda')+'</strong> · '+esc(stamp!==null&&now-stamp<=120000?'agora':'última observação')+'<p>'+esc(stats)+'</p><p>'+esc('Δ OI contratos '+change(native?.oiDeltaPct)+' · Δ LSR '+change(native?.lsrDeltaPct)+(native?' · 15m USD-M':''))+'</p>'+(region?'<p>'+esc('Regiões testadas: '+region)+'</p>':'')+'</div>';
   }
+  function workerSupplementalContext(radar,symbol,now=Date.now()){
+    const ts=finite(radar?.ts);
+    if(ts===null||now-ts<0||now-ts>120000)return null;
+    const row=collection(radar.scannedQueue).find(x=>x.symbol===symbol);
+    const coverage=radar.scanCoverage?.bySymbol?.[symbol];
+    const range=row?.structureAudit?.rangeLiquidityContext||coverage?.rangeLiquidityContext;
+    const diagonal=row?.structureAudit?.diagonalShadow;
+    const fresh=x=>finite(x?.asOfMs)!==null&&now-x.asOfMs>=0&&now-x.asOfMs<=120000;
+    return {range:range?.mode==='OBSERVATION_ONLY'&&range.symbol===symbol&&fresh(range)?range:null,
+      diagonal:diagonal?.mode==='SHADOW_ONLY'&&fresh(diagonal)?diagonal:null};
+  }
+  function supplementalContextHtml(context,formatPrice){
+    const range=context?.range,d=context?.diagonal;
+    if(!range&&!d)return '';
+    const row=[];
+    if(range){
+      const prev=finite(range.range?.previous),level=finite(range.range?.current),rr=finite(range.corridor?.roomRR);
+      row.push('Range eAssets · '+(prev===null?'—':'R'+prev)+' → '+(level===null?'—':'R'+level)+(range.range?.release===true?' · soltura observada':''));
+      row.push('Fluxo compatível com novo combustível: '+(range.flow?.supports===true?'sim':range.flow?.supports===false?'sem confluência':'indisponível'));
+      row.push('Corredor firme observado: '+(range.corridor?.status==='OBSERVED'&&rr!==null?rr.toFixed(2)+'R':'indisponível'));
+    }
+    if(d)row.push('Diagonal 5m · observação: '+(d.state==='LTB_CONFIRMADA'?'fechou acima no 1m':String(d.state||'indisponível'))+
+      (finite(d.ceiling)!==null?' · '+formatPrice(d.ceiling):''));
+    return '<div class="dp-mark-state"><strong>Contexto extra · não é gatilho</strong>'+row.map(x=>'<p>'+esc(x)+'</p>').join('')+'</div>';
+  }
   function workerTimelineContext(radar,symbol,now=Date.now()){
     const ts=finite(radar?.ts);
     if(ts===null||now-ts<0||now-ts>120000)return null;
@@ -261,7 +286,7 @@
     }
     return null;
   }
-  const api = { groupEvents, openIds, model, rowHtml, timelineView, timelineHtml, workerTimelineContext,workerLiquidationContext,liquidationWaveHtml, marketBookHtml, liquidityHtml, cohortHtml };
+  const api = { groupEvents, openIds, model, rowHtml, timelineView, timelineHtml, workerTimelineContext,workerLiquidationContext,workerSupplementalContext,supplementalContextHtml,liquidationWaveHtml, marketBookHtml, liquidityHtml, cohortHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.EncryptosDeskPositions = api;
 })(typeof globalThis === 'object' ? globalThis : this);
