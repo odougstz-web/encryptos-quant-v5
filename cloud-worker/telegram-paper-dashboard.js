@@ -281,4 +281,62 @@ function createQueryPoller({chatId,request,getSnapshot,now=Date.now,onError=()=>
  }
  return {enabled,poll,start,status,stop:()=>{stopped=true;}};
 }
-module.exports={COMMANDS,parse,render,projectToday,projectSessionHistory,createQueryPoller,money};
+// One summary per Brasília quarter-hour (UTC offset is a whole number of hours).
+// A durable, single-slot claim is made before delivery; ambiguous sends are never
+// retried. The singleton worker owns the claim; no strategy/ledger writes.
+const POSITION_REPORT_MS=15*60*1000;
+function renderPositionReport(s,now=Date.now()){
+ const a=s?.paperLedger?.summary;
+ if(!finite(s?.ts)||now<s.ts||now-s.ts>90000||s.paperLedger?.ready!==true||
+    s.paperLedger?.migrationsReady!==true||!Array.isArray(a?.open))return null;
+ const fx=a.paperSession?.brlPerUsd,marks=Array.isArray(s.paperPositionMarks)?s.paperPositionMarks:[];
+ const rows=a.open.map(p=>{
+  const mark=marks.find(m=>m.symbol===p.symbol&&m.side===p.side&&finite(m.entry)&&Number(m.entry)===Number(p.entry));
+  const fresh=finite(mark?.ts)&&now>=mark.ts&&now-mark.ts<=90000&&mark.surfData==='USD_M_VERIFIED';
+  const roe=fresh&&finite(mark.roePct)?pct(mark.roePct):'indisponível';
+  return '<b>'+esc(p.symbol)+' · '+esc(p.side)+' '+num(p.leverage,0)+'x</b>\n'+
+   'ROE estimado '+(fresh&&finite(mark.roePct)&&Number(mark.roePct)>0?'+':'')+roe+
+   ' · restante '+pct(finite(p.remainingFraction)?p.remainingFraction*100:null)+'\n'+
+   'Entrada '+px(p.entry)+' · stop '+px(p.stop)+
+   (fresh&&finite(mark.liquidityTarget?.price)?' · ref. acima '+px(mark.liquidityTarget.price):'');
+ });
+ const header='<b>📊 ENCRYPTOS • PAPER | ATUALIZAÇÃO 15M</b>\n'+
+   localTime(s.ts)+' BRT · '+a.open.length+' posição(ões) aberta(s)\n'+
+   'Saldo realizado '+money(a.equityUsd,fx)+' · margem comprometida '+money(a.marginUsd,fx);
+ const footer='\n\n<i>ROE estimado: somente marcas USD-M recentes. Saldo não inclui P&L aberto.</i>\n/posicoes · /surf · /hoje';
+ let body=header,shown=0;
+ for(const row of rows){if(body.length+row.length+footer.length>3650)break;body+='\n\n'+row;shown++;}
+ if(!rows.length)body+='\n\nNenhuma posição aberta confirmada.';
+ if(shown<rows.length)body+='\n\nMais '+(rows.length-shown)+' no Desk ou /posicoes.';
+ return body+footer;
+}
+function createPositionReporter({chatId,request,getSnapshot,claimSlot,now=Date.now,onError=()=>{}}){
+ const id=String(chatId??''),enabled=/^[1-9]\d*$/.test(id);
+ let busy=false,stopped=false,lastSlot=-1;
+ const health={enabled,intervalMinutes:15,lastAttemptAt:null,lastSentAt:null,lastSlot:null,status:'WAITING_FRESH_SNAPSHOT'};
+ async function tick(){
+  if(!enabled||stopped||busy)return;
+  const at=now(),slot=Math.floor(at/POSITION_REPORT_MS);
+  if(slot<=lastSlot)return;
+  const makeText=()=>renderPositionReport(getSnapshot(),now());
+  if(!makeText())return;
+  busy=true;
+  try{
+   // No catch-up flood: only the current quarter is eligible.
+   const claimed=await claimSlot(slot,at);
+   lastSlot=slot;
+   health.lastSlot=slot;
+   if(!claimed){health.status='ALREADY_CLAIMED';return;}
+   health.lastAttemptAt=now();
+   if(stopped||Math.floor(now()/POSITION_REPORT_MS)!==slot){health.status='SLOT_EXPIRED';return;}
+   const body=makeText();
+   if(!body){health.status='SNAPSHOT_EXPIRED';return;}
+   const r=await request('sendMessage',{chat_id:id,text:body,parse_mode:'HTML',disable_web_page_preview:true});
+   if(r?.ok===true){health.status='SENT';health.lastSentAt=now();}
+   else health.status='DELIVERY_REJECTED';
+  }catch(_){lastSlot=slot;health.status='CLAIM_OR_DELIVERY_UNAVAILABLE';onError('telegram position report: entrega não confirmada');}
+  finally{busy=false;}
+ }
+ return {enabled,tick,status:()=>({...health}),stop:()=>{stopped=true;}};
+}
+module.exports={COMMANDS,parse,render,projectToday,projectSessionHistory,createQueryPoller,renderPositionReport,createPositionReporter,money};

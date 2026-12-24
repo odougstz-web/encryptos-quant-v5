@@ -32,7 +32,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.49';
+const VERSION = '5.6.50';
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -94,7 +94,7 @@ const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const TELEGRAM_EXPLICIT_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
 let TELEGRAM_CHAT_ID = TELEGRAM_EXPLICIT_CHAT_ID;
 const TelegramDashboard=require('./telegram-paper-dashboard');
-let lastTelegramDashboard=null,telegramQueryPoller=null;
+let lastTelegramDashboard=null,telegramQueryPoller=null,telegramPositionReporter=null;
 const SITE_BASE_URL = String(
   process.env.ENCRYPTOS_SITE_URL || 'https://odougstz-web.github.io/encryptos-quant-v5'
 ).trim().replace(/\/+$/, '');
@@ -5245,6 +5245,7 @@ async function runCloudAlertCycle() {
     scanCoverage,
     recentDecisions: (tgState.decisionLog || []).slice(0, 25),
     telegramQuery: telegramQueryPoller?.status()||{enabled:false,menu:'NOT_REGISTERED'},
+    telegramPositionReport:telegramPositionReporter?.status()||{enabled:false,intervalMinutes:15},
     paperLedger: {
       schemaVersion: PaperAccountLedger.SCHEMA_VERSION,
       mode: 'ATOMIC_RESERVATIONS_SHADOW_RECONCILIATION',
@@ -5355,18 +5356,31 @@ async function main() {
   }
   log('START', `Iniciando Roteador 3 Estratégias (E1/E2/E3) v${VERSION} (ciclo=${POLL_SEC}s, turno=${MAX_RUN_MINUTES}m, once=${onceMode})`);
   const deadline = Date.now() + MAX_RUN_MINUTES * 60 * 1000;
-  const dashboard=!onceMode&&TELEGRAM_BOT_TOKEN&&TELEGRAM_EXPLICIT_CHAT_ID?TelegramDashboard.createQueryPoller({
-    chatId:TELEGRAM_EXPLICIT_CHAT_ID,getSnapshot:()=>lastTelegramDashboard,
-    request:async(method,payload)=>{
-      const r=await fetch('https://api.telegram.org/bot'+TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(payload),signal:AbortSignal.timeout(8000)});
-      return r.json();
-    },onError:msg=>log('TG-DASHBOARD',msg)
+  const telegramRequest=async(method,payload)=>{
+    const r=await fetch('https://api.telegram.org/bot'+TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload),signal:AbortSignal.timeout(8000)});
+    return r.json();
+  };
+  const dashboardOptions={chatId:TELEGRAM_EXPLICIT_CHAT_ID,getSnapshot:()=>lastTelegramDashboard,
+    request:telegramRequest,onError:msg=>log('TG-DASHBOARD',msg)};
+  const dashboard=!onceMode&&TELEGRAM_BOT_TOKEN&&TELEGRAM_EXPLICIT_CHAT_ID?TelegramDashboard.createQueryPoller(dashboardOptions):null;
+  const positionReporter=dashboard?.enabled?TelegramDashboard.createPositionReporter({...dashboardOptions,
+    // The Actions collector is singleton. Reserve precisely one compact node
+    // per snapshot quarter before sending, including across worker rotation.
+    claimSlot:async(slot,at)=>{
+      const path='telegram_position_report_cursor';
+      const prior=await fbReq(path,'GET',null,true);
+      if(Number.isSafeInteger(prior?.slot)&&prior.slot>=slot)return false;
+      await fbReq(path,'PUT',{slot,claimedAt:at},true,ACK_ONLY);
+      return true;
+    }
   }):null;
   telegramQueryPoller=dashboard;
+  telegramPositionReporter=positionReporter;
   let dashboardTimer=null;
   if(dashboard?.enabled){
-    void dashboard.start();dashboardTimer=setInterval(()=>void dashboard.poll(),5000);
+    void dashboard.start();
+    dashboardTimer=setInterval(()=>{void dashboard.poll();void positionReporter?.tick();},5000);
   }
 
   while (Date.now() < deadline) {
@@ -5384,6 +5398,7 @@ async function main() {
   }
   if(dashboardTimer)clearInterval(dashboardTimer);
   dashboard?.stop();
+  positionReporter?.stop();
   surfMarketFeed.close();
   paperUsdmStream?.close();
   await paperUsdmStream?.flush(true);
