@@ -86,3 +86,32 @@ test('keyboard is only private and bot health reports actual registration and de
  const e=createQueryPoller({chatId:'7',now:()=>now,getSnapshot:()=>recent,request:async()=>({ok:false,error_code:409})});await e.start();await e.poll();
  assert.equal(e.status().lastErrorCode,409);assert.equal(e.status().lastPollAt,null);assert.equal(e.status().menu,'REJECTED');
 });
+
+test('15m position report uses fresh canonical snapshot, BRL and verified matching marks',()=>{
+ const {renderPositionReport}=require('../cloud-worker/telegram-paper-dashboard');
+ const snap={...recent,paperPositionMarks:[{symbol:'SKYAIUSDT',side:'LONG',entry:.1,ts:now-1000,roePct:12.3,surfData:'USD_M_VERIFIED'}]};
+ const r=renderPositionReport(snap,now);
+ assert.match(r,/ATUALIZAÇÃO 15M/);assert.match(r,/ROE estimado \+12,30%/);assert.match(r,/stop \$0.09/);assert.match(r,/Saldo realizado R\$/);
+ assert.doesNotMatch(renderPositionReport({...snap,paperPositionMarks:[{...snap.paperPositionMarks[0],entry:.2}]},now),/12,30/);
+ assert.match(renderPositionReport({...snap,paperPositionMarks:[{...snap.paperPositionMarks[0],ts:now-91000}]},now),/ROE estimado indisponível/);
+ assert.equal(renderPositionReport({...snap,ts:now-91000},now),null);
+ assert.equal(renderPositionReport({...snap,paperLedger:{ready:false}},now),null);
+ assert.match(renderPositionReport({...snap,paperLedger:{...snap.paperLedger,summary:{...snap.paperLedger.summary,open:[]}}},now),/Nenhuma posição aberta confirmada/);
+});
+test('15m reporter persists claim before sending, skips retry and stale data; private chat only',async()=>{
+ const {createPositionReporter}=require('../cloud-worker/telegram-paper-dashboard');
+ let at=now,slot=-1,available=false,fail=false,sends=0;
+ const make=()=>createPositionReporter({chatId:'123',now:()=>at,getSnapshot:()=>available?{...recent,ts:at-1000}:null,
+  claimSlot:async(s)=>{if(s<=slot)return false;slot=s;return true;},
+  request:async(m,p)=>{assert.equal(m,'sendMessage');assert.equal(p.chat_id,'123');assert.equal(slot,Math.floor(at/900000));sends++;if(fail)throw Error('ambiguous');return {ok:true};}});
+ const p=make();await p.tick();assert.equal(sends,0);
+ available=true;await Promise.all([p.tick(),p.tick()]);assert.equal(sends,1);assert.equal(p.status().status,'SENT');
+ const restarted=make();await restarted.tick();assert.equal(sends,1);
+ at+=899999;await p.tick();assert.equal(sends,1);
+ at++;fail=true;await p.tick();assert.equal(sends,2);assert.equal(p.status().status,'CLAIM_OR_DELIVERY_UNAVAILABLE');
+ await make().tick();assert.equal(sends,2);
+ at+=900000;fail=false;await p.tick();assert.equal(sends,3);
+ p.stop();at+=900000;await p.tick();assert.equal(sends,3);
+ const denied=createPositionReporter({chatId:'-123',getSnapshot:()=>recent,claimSlot:()=>{throw Error('no');},request:()=>{throw Error('no');}});
+ await denied.tick();assert.equal(denied.enabled,false);
+});
