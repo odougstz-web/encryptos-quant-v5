@@ -100,7 +100,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     ? structuralRisk({rows,entry,setup,cfg,reentry:reentry||microRecovery}):null;
   const stop=structural?structural.ok?structural.stop:null:p?.stop;
   const leverage=structural?structural.ok?structural.leverage:null:Math.min(10,Number(cfg.leverage)||10);
-  const size=approved?PaperExecution.size(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage):null;
+  const sizeCheck=approved&&cfg.paperSessionId?PaperExecution.sizeWithMarketRules(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage,cfg.paperOrderRules?.(sym)):null;
+  const size=approved?(sizeCheck?sizeCheck.size:PaperExecution.size(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage)):null;
   // Preserve the original targets and strategy. Risk is applied only to the
   // new position, not to historical or active positions.
   const liq1=p?.liq1, target=p?.target, liq2=p?Number((entry+(target-entry)*0.62).toPrecision(8)):null;
@@ -111,7 +112,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   const beTriggerPrice=p&&beTriggerSpotPct>0?entry*(1+beTriggerSpotPct/100):null;
   const sizingSnapshot=size?{plannedQty:size.qty,plannedNotionalUsd:size.notional,plannedMarginUsd:size.marginUsd,
     plannedMaxLossUsd:size.riskUsd,sizingEntryPrice:entry,sizingStopPrice:stop,sizingLeverage:leverage,
-    sizingSource:'PAPER_EXECUTION',sizingBasis:'STRUCTURAL',sizingStatus:'SIMULATED'}:null;
+    sizingSource:'PAPER_EXECUTION',sizingBasis:'STRUCTURAL',sizingStatus:'SIMULATED',...(sizeCheck?.ok?{orderRules:sizeCheck.rules,paperSessionId:cfg.paperSessionId}:{} )}:null;
   const trap=approved?inspectEntryTrap({symbol:sym,now:at,price:live.close,stream:microStream,entryRows:rows,entryTf:tf}):null;
   let veto=approved?null:result.reason||'LEGADO_V14_GATILHO_NAO_CONFIRMADO';
   if(!veto && cfg.enabledBots?.[candidate.subBotId]===false) veto='bot_'+candidate.subBotId+'_desligado_desk';
@@ -121,6 +122,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   // Market qualification comes only from the original setup, not a global
   // Desk/Cloud OI floor layered on top of the original verdict.
   if(!veto&&structural&&!structural.ok)veto=structural.reason;
+  if(!veto&&sizeCheck&&!sizeCheck.ok)veto=sizeCheck.reason;
   if(!veto && (!size||![entry,stop,liq1,liq2,target,beTriggerRoePct].every(Number.isFinite)||
       !(stop<entry&&entry<liq1&&liq1<liq2&&liq2<=target&&beTriggerRoePct<=500&&(beTriggerRoePct===0||beTriggerPrice>entry))||
       (Number.isFinite(Number(cfg.maxStopPct))&&(entry-stop)/entry*100>Number(cfg.maxStopPct)+1e-9))) veto='plano_paper_invalido_ou_fora_do_limite';

@@ -206,6 +206,7 @@
       revision: state.revision, updatedAt: state.updatedAt, openCount: open.length, open,
       equityUsd: account.equityUsd, initialEquityUsd: account.initialEquityUsd,
       realizedNetUsd: nullableFinite(account.realizedNetUsd),
+      paperSession: account.paperSession || null,
       marginUsd: remaining('marginUsd'), notionalUsd: remaining('notionalUsd')
     };
   }
@@ -629,7 +630,7 @@
       const equityUsd = finite(input.equityUsd, 0);
       if (!(equityUsd > 0)) return { ok: false, reason: 'Saldo inicial Paper inválido; conta canônica não inicializada.' };
       return transact((state) => {
-        if (state.account && finite(state.account.equityUsd, 0) > 0) {
+        if (state.account && (state.account.paperSession || finite(state.account.equityUsd, 0) > 0)) {
           return { write: false, value: { ok: true, initialized: false, account: clone(state.account) } };
         }
         const timestamp = now();
@@ -660,6 +661,29 @@
       });
     }
 
+    // New training session, not a historical rewrite. Explicit, idempotent, flat-book only.
+    async function beginPaperSession(input = {}) {
+      const id=String(input.id||''),initialBrl=Number(input.initialBrl),brlPerUsd=Number(input.brlPerUsd);
+      if(!/^[A-Za-z0-9_-]{6,80}$/.test(id)||!(initialBrl>0&&brlPerUsd>0&&Number.isFinite(initialBrl)&&Number.isFinite(brlPerUsd)))
+        return {ok:false,reason:'PAPER_SESSAO_INVALIDA'};
+      return transact(state=>{
+        const current=state.account,at=now();
+        if(current?.paperSession?.id===id)return {write:false,value:{ok:true,idempotent:true,account:clone(current)}};
+        if(!current||Number(current.initialEquityUsd)!==Number(input.expectedInitialEquityUsd))
+          return {write:false,value:{ok:false,reason:'PAPER_SESSAO_CONTA_DIVERGENTE'}};
+        if(activeExposure(state,at).total)
+          return {write:false,value:{ok:false,reason:'PAPER_SESSAO_AGUARDA_POSICOES_E_RESERVAS'}};
+        const archived=clone(current);delete archived.previousSessions;
+        const equityUsd=Number((initialBrl/brlPerUsd).toFixed(8));
+        state.account={initialEquityUsd:equityUsd,equityUsd,realizedNetUsd:0,createdAt:at,updatedAt:at,source:'PAPER_BRL_TRAINING',
+          paperSession:{id,initialBrl,brlPerUsd,startedAt:at,legacyInitialEquityUsd:current.initialEquityUsd,fxDate:String(input.fxDate||''),fxSource:'BCB_PTAX_VENDA'},
+          previousSessions:[...(Array.isArray(current.previousSessions)?current.previousSessions:[]),{...archived,endedAt:at,finalDaily:clone(state.daily)}]};
+        state.daily={date:new Date(at).toISOString().slice(0,10),tradesOpened:0,netUsd:0,startingEquityUsd:equityUsd,consecutiveLosses:0,pauseUntilTs:0};
+        pushEvent(state,'PAPER_SESSION_STARTED',{sessionId:id,initialBrl,brlPerUsd,equityUsd},at);
+        return {value:{ok:true,account:clone(state.account)}};
+      });
+    }
+
     async function reserveOpen(input = {}) {
       const symbol = cleanSymbol(input.symbol);
       const side = cleanSide(input.side);
@@ -675,6 +699,10 @@
       const reservationKey = 'r_' + stableHash(idempotencyKey);
       const timestamp = now();
       return transact((state) => {
+        const session=state.account?.paperSession;
+        if(session&&(policy.paperSessionId!==session.id||!(state.account.equityUsd>0)||!(marginUsd>0&&notionalUsd>0)||
+          !(Number(policy.paperRiskUsd)>0&&Number(policy.paperRiskPct)>0&&Number(policy.paperRiskPct)<=3&&Number(policy.paperRiskUsd)<=state.account.equityUsd*Number(policy.paperRiskPct)/100+1e-8)))
+          return {write:false,value:{ok:false,reason:'PAPER_SESSAO_DIMENSIONAMENTO_DESATUALIZADO'}};
         for (const reservation of Object.values(state.reservations)) {
           if (reservation.status === 'RESERVED' && finite(reservation.expiresAt, 0) <= timestamp) {
             reservation.status = 'EXPIRED';
@@ -767,6 +795,7 @@
           createdAt: timestamp,
           updatedAt: timestamp,
           expiresAt: timestamp + reservationTtlMs,
+          ...(session?{paperSessionId:session.id,paperRiskUsd:Number(policy.paperRiskUsd),paperRiskPct:Number(policy.paperRiskPct)}:{}),
           dailyPolicy: { maxTradesPerDay, maxDailyDdPct, maxConsecutiveLosses, pauseMinutes, lossStreakPauseDisabled: policy.maxConsecutiveLosses === 0, equityUsd: finite(policy.equityUsd, 0) }
         };
         state.reservations[reservationKey] = reservation;
@@ -785,6 +814,10 @@
         if (reservation.status === 'OPEN') return { write: false, value: { ok: true, idempotent: true, position: clone(state.positions[reservation.positionId]) } };
         if (reservation.status !== 'RESERVED') return { write: false, value: { ok: false, reason: 'Reserva não está ativa (' + reservation.status + ').' } };
         const timestamp = now();
+        const session=state.account?.paperSession;
+        if(session&&(reservation.paperSessionId!==session.id||incoming.sizingSnapshot?.paperSessionId!==session.id||!(state.account.equityUsd>0)||
+          !(Number(incoming.sizingSnapshot?.plannedMaxLossUsd)>0&&Number(incoming.sizingSnapshot?.plannedMaxLossUsd)<=reservation.paperRiskUsd+1e-8&&reservation.paperRiskUsd<=state.account.equityUsd*reservation.paperRiskPct/100+1e-8)))
+          return {write:false,value:{ok:false,reason:'PAPER_SESSAO_DIMENSIONAMENTO_DESATUALIZADO'}};
         const deadline = incoming.paperEntryValidBeforeMs;
         // A new canonical open must not use a proof that lapsed during I/O.
         // Run this after every GET, also on a retry after an ETag conflict.
@@ -857,7 +890,8 @@
           realizedNetUsd: 0,
           updatedAt: timestamp,
           lastSeenAt: timestamp,
-          legacy: false
+          legacy: false,
+          ...(session?{paperSessionId:session.id}:{} )
         });
         state.positions[id] = record;
         state.daily.tradesOpened = Math.max(0, Math.floor(finite(state.daily.tradesOpened, 0))) + 1;
@@ -933,7 +967,7 @@
       const priorRealizedNet = finite(existing.realizedNetUsd, 0);
       const realizedDelta = nextRealizedNet !== null ? nextRealizedNet - priorRealizedNet : 0;
       if (Math.abs(realizedDelta) > 1e-8) {
-        if (state.account && finite(state.account.equityUsd, 0) > 0) {
+        if (state.account && (state.account.paperSession || finite(state.account.equityUsd, 0) > 0)) {
           state.account.equityUsd = Number((finite(state.account.equityUsd, 0) + realizedDelta).toFixed(8));
           state.account.realizedNetUsd = Number((finite(state.account.realizedNetUsd, 0) + realizedDelta).toFixed(8));
           state.account.updatedAt = timestamp;
@@ -984,7 +1018,7 @@
         const totalRealizedNetUsd = nullableFinite(closeRecord.netUsd ?? closeRecord.realizedNetUsd ?? closeRecord.pnlUsd);
         const priorRealizedNetUsd = finite(existing.realizedNetUsd, 0);
         const realizedNetUsd = totalRealizedNetUsd === null ? null : totalRealizedNetUsd - priorRealizedNetUsd;
-        if (realizedNetUsd !== null && state.account && finite(state.account.equityUsd, 0) > 0) {
+        if (realizedNetUsd !== null && state.account && (state.account.paperSession || finite(state.account.equityUsd, 0) > 0)) {
           state.account.equityUsd = Number((finite(state.account.equityUsd, 0) + realizedNetUsd).toFixed(8));
           state.account.realizedNetUsd = Number((finite(state.account.realizedNetUsd, 0) + realizedNetUsd).toFixed(8));
           state.account.updatedAt = timestamp;
@@ -1141,6 +1175,7 @@
       getCachedState: () => cachedState ? clone(cachedState) : null,
       getDatabaseKey: () => 'PLE_DB_' + stableHash(dbUrl.toLowerCase() + '|' + path),
       initializeAccount,
+      beginPaperSession,
       resetDailyCounters,
       bootstrapLegacyBook,
       importLegacyOpenPositions,

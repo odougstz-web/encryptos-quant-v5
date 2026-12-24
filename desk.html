@@ -1944,11 +1944,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(S.demo){eq=S.dEq;w=S.dW;l=S.dL;cv=S.dCurve.slice(-40);st=Math.max(2,w-l);}
     else{
       const book=confirmedBook();
-      const usd=value=>Number.isFinite(value)?fUsd(value):'—';
+      const session=book?.paperSession;
+      const usd=value=>Number.isFinite(value)?(session&&Number(session.brlPerUsd)>0
+        ? new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value*session.brlPerUsd):fUsd(value)):'—';
       const direct=isLegacyWorker()?S.legacyAccount:null;
       const net=book?.realizedNetUsd??direct?.realizedNetUsd;
       $id('bigBal').textContent=usd(book?.equityUsd??direct?.equityUsd);
-      $id('wlHdrTxt').textContent=book?'Ledger #'+book.revision:direct?'Ledger · leitura direta':'Ledger sem confirmação';
+      $id('wlHdrTxt').textContent=book?(session?'PAPER · banca inicial R$ '+Number(session.initialBrl).toFixed(2).replace('.',','):'Ledger #'+book.revision):direct?'Ledger · leitura direta':'Ledger sem confirmação';
       $id('multTxt').textContent='Margem '+usd(book?.marginUsd);
       $id('gainPill').textContent='Exposição '+usd(book?.notionalUsd);
       $id('gainPill').className='gpill';
