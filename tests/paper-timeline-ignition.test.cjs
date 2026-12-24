@@ -60,7 +60,12 @@ test('native context must be observed and fresh, no synthetic or future proof, n
  assert.equal(noProof.signal,null);
  const original={...args,candidate:{...args.candidate,bucketState:'TRIGGERED'}};
  const a=await evaluateOriginal(original),b=await evaluateOriginal({...original,timelineContext:null});
- assert.ok(a.signal);assert.deepEqual(a.signal,b.signal);
+ assert.ok(a.signal);assert.ok(b.signal);
+ // The new lifecycle receipt may describe an observed EMA transition; it
+ // cannot change an already approved order or any execution field.
+ const strip=s=>{const copy=JSON.parse(JSON.stringify(s));for(const k of ['signalAudit','decisionContract'])delete copy[k].structureAudit.waveLifecycle;return copy;};
+ assert.equal(a.signal.decisionContract.structureAudit.waveLifecycle.mode,'CONTEXT_ONLY');
+ assert.deepEqual(strip(a.signal),strip(b.signal));
  const e3=await evaluateOriginal({...args,candidate:{...args.candidate,bucket:'E3_NEW_OPPORTUNITY'}});
  assert.equal(e3.signal?.strategyKey,'E3');assert.equal(e3.radarEntry.structureAudit.entryDecision.reason,'PAPER_E3_LTB5M_FECHAMENTO1M');
  assert.equal(e3.radarEntry.structureAudit.legacyReceipt.timelineEntryAssist,undefined);

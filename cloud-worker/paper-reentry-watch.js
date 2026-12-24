@@ -163,16 +163,25 @@ function inspectHardStop(watch,symbol,bars,now,liveTime,live,liveOK,state){
     if(!tickRow(b,symbol,t,now,true))return state('WAIT_USDM_1M',{kind:'HARD_STOP'});
     closed.push(b);
   }
-  let low=Infinity, swept=false, trigger=null;
+  let low=Infinity, swept=false, trigger=null, armed=null;
   for(let i=0;i<closed.length;i++){
     const b=closed[i], end=b.marketCloseTimeMs+1;
-    if(b.low<low){low=b.low;trigger=null;}
+    if(b.low<low){low=b.low;trigger=null;armed=null;}
     if(b.low<=watch.floor)swept=true;
     if(trigger&&(b.low<trigger.low||b.close<trigger.level))trigger=null;
     if(end<=watch.closedMs)continue;
     const flow=b.volume>0&&Number.isFinite(b.observedBuyQuote)&&b.observedBuyQuote>b.volume/2&&b.observedBuyQuote<=b.volume;
-    if(swept&&b.close>watch.floor&&b.close>b.open&&flow&&(!trigger||trigger.route!=='STOP_SWEEP_RECLAIM')){
-      trigger={low,level:watch.floor,confirmedMs:end,route:'STOP_SWEEP_RECLAIM'};
+    // A close back through the old stop arms a sweep, not a new wave.
+    // Freeze the actual reclaim candle's high. A subsequent final close
+    // must break that high with buyer flow and the swept low still intact.
+    // A separately defended new base below the old entry remains eligible.
+    if(armed&&b.close<watch.floor)armed=null;
+    if(armed&&!trigger&&end>armed.armedAt&&b.close>armed.high&&b.close>b.open&&flow){
+      trigger={low:armed.low,level:armed.high,confirmedMs:end,route:'STOP_SWEEP_RECLAIM',
+        sweepArmedAt:armed.armedAt,reclaimedFloor:watch.floor};
+    }
+    if(swept&&!armed&&b.close>watch.floor&&b.close>b.open&&flow){
+      armed={high:b.high,low,armedAt:end};
     }
     const prev=closed[i-2],test=closed[i-1];
     if(prev&&test&&test.marketCloseTimeMs+1>watch.closedMs&&test.low<prev.low&&
@@ -180,8 +189,8 @@ function inspectHardStop(watch,symbol,bars,now,liveTime,live,liveOK,state){
       trigger={low:test.low,level:test.high,confirmedMs:end,route:'STOP_NEW_DEFENDED_BASE'};
     }
   }
-  const context={kind:'HARD_STOP',watchVersion:2,symbol,newWave:true};
-  if(!trigger||now-trigger.confirmedMs>FRESH_MS)return state('WAIT_FRESH_BREAK',context);
+  const context={kind:'HARD_STOP',watchVersion:2,symbol,newWave:false};
+  if(!trigger||now-trigger.confirmedMs>FRESH_MS)return state('WAIT_FRESH_BREAK',{...context,...(armed?{sweepArmedAt:armed.armedAt,sweepHigh:armed.high,defendedLow:armed.low}:{})});
   if(!liveOK||live.close<trigger.level||live.low<=trigger.low||closed.at(-1)?.close<trigger.level)
     return state('WAIT_LIVE_HOLD',context);
   const recent=[];for(let t=trigger.confirmedMs-MIN;recent.length<16;t-=MIN){const b=bars.get(t);if(!tickRow(b,symbol,t,now,true))break;recent.unshift(b);}
@@ -189,8 +198,8 @@ function inspectHardStop(watch,symbol,bars,now,liveTime,live,liveOK,state){
   const typical=require('./paper-micro-timing').typicalRange(recent);
   const stop=trigger.low-typical*.2;
   if(!positive(stop)||stop>=trigger.low||stop>=live.close)return state('WAIT_STRUCTURAL_STOP',context);
-  return state('READY',{...context,confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.level,defendedLow:trigger.low,
-    structuralStop:stop,price:live.close,route:trigger.route});
+  return state('READY',{...context,newWave:true,confirmedMs:trigger.confirmedMs,reclaimHigh:trigger.level,defendedLow:trigger.low,
+    structuralStop:stop,price:live.close,route:trigger.route,...(trigger.sweepArmedAt?{sweepArmedAt:trigger.sweepArmedAt,reclaimedFloor:trigger.reclaimedFloor}:{})});
 }
 
 // A new wave requires a freshly defended micro floor. The 18-candle chart
