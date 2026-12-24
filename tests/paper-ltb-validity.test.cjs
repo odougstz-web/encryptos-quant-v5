@@ -175,3 +175,80 @@ test('native normalized control geometry retains defended macro bases, fresh bre
   }else assert.ok(local.obstruction.some(x=>x.tf==='1m'),c.case);
  }
 });
+
+test('durable memory is exact claimed proof after hard stop only; unrelated or new proof remains live',()=>{
+ const {proofKey,indexInvalidatedWaves,invalidationFor,claimedProof}=require('../cloud-worker/paper-wave-memory');
+ const f=fixture(),pack=computeAutoTrendlines(f.five,'5m',{strictBacktest:true,maxEvalIdx:f.five.length-1});
+ const proof=require('../cloud-worker/paper-ltb-validity').lineEvidence(pack.brokenLtb,'5m',f.now);
+ assert.ok(proofKey(proof)); const receipt={kind:'PAPER_LEGACY_V14_INTRABAR',setup:'E3',symbol:sym,decidedMs:f.now-60000,ltbProof:proof};
+ const stopped={id:'stop-one',status:'CLOSED',symbol:sym,source:'PAPER_CLOUD',side:'LONG',closedAt:f.now-1000,closeRecord:{reason:'STOP LOSS',snapshot:{legacyPaperReceipt:receipt}}};
+ const dead=indexInvalidatedWaves({stopped},f.now);
+ assert.ok(invalidationFor(proof,dead[sym],f.now));
+ const local={state:'STRUCTURE_NOT_INVALIDATED'};
+ assert.equal(refineTrendlinePack(pack,'5m',local,f.now,{invalidatedProofs:dead[sym]}).removed.reason,'STOP_LOSS_INVALIDATED_PROOF');
+ const other={...proof,pivots:[proof.pivots[0],{...proof.pivots[1],at:proof.pivots[1].at-300000}]};
+ assert.equal(invalidationFor(other,dead[sym],f.now),null);
+ assert.equal(invalidationFor(proof,dead.OTHERUSDT,f.now),null);
+ assert.equal(invalidationFor(proof,dead[sym],proof.breakMs+300000),null);
+ assert.deepEqual(indexInvalidatedWaves({z:{...stopped,closeRecord:{...stopped.closeRecord,reason:'STOP 0x0 / ESCADA'}}},f.now),{});
+ assert.deepEqual(indexInvalidatedWaves({z:{...stopped,closeRecord:{...stopped.closeRecord,snapshot:{legacyPaperReceipt:{...receipt,ltbProof:null}}}}},f.now),{});
+ assert.equal(claimedProof({'5m':proof,'4h':{...proof,tf:'4h'}},'5m').tf,'4h');
+});
+
+test('micro gate arms only E1 with both real obstructions; neutral E3 requires the observed context',()=>{
+ const {readMicroGate}=require('../cloud-worker/paper-micro-acceptance');
+ const now=1800000001000,one=[],five=[];
+ for(const [tf,a,n] of [['1m',one,30],['5m',five,30]]){
+  const end=Math.floor(now/step[tf])*step[tf];
+  for(let i=n;i>0;i--)a.push(bar(tf,end-i*step[tf],100,tf==='1m'?101:102,99,100));
+ }
+ const frame={sourceBatchMs:now-500,observedAt:now-250,ema:'NEUTRAL'};
+ const input={symbol:sym,now,price:100,entryRows:five,entryTf:'5m',
+  stream:{closedWindow:(s,tf,n)=>(tf==='1m'?one:five).slice(-n)},local:{obstruction:[{tf:'1m',projected:102}]},
+  timelineContext:{mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:now-500,observedAt:now-250,frames:{'1m':frame}}};
+ assert.equal(readMicroGate({...input,setup:'E1',phase:'F4'}).reason,'PAPER_E1_AGUARDA_ACEITACAO_1M');
+ assert.equal(readMicroGate({...input,setup:'E1',phase:'F4',independent:true}).defer,false);
+ assert.equal(readMicroGate({...input,setup:'E1',local:{obstruction:[]}}).defer,false);
+ assert.equal(readMicroGate({...input,setup:'E3',phase:'F2'}).reason,'PAPER_E3_AGUARDA_ACEITACAO_1M');
+ assert.equal(readMicroGate({...input,setup:'E3',phase:'F3'}).defer,false);
+ assert.equal(readMicroGate({...input,setup:'E3',phase:'F2',timelineContext:null}).defer,false);
+ assert.equal(readMicroGate({...input,setup:'E3',phase:'F2',timelineContext:{...input.timelineContext,frames:{'1m':{...frame,ema:'NEGATIVE'}}}}).defer,false);
+ assert.equal(readMicroGate({...input,setup:'E2',phase:'F2'}).defer,false);
+});
+
+test('early partial shadow requires observed firm wall before test, micro and 5m loss, no expanding macro and fresh negative OI',()=>{
+ const {observePrePartial}=require('../cloud-worker/paper-prepartial-rejection');
+ const now=1800000000000+20*60000+1000,end=now-1000;
+ const sizes={'1m':60000,'5m':300000,'15m':900000,'1h':3600000};
+ const rows=(tf,a)=>{const n=sizes[tf],e=Math.floor(now/n)*n;return a.map((v,i)=>({time:(e-(a.length-i)*n)/1000,marketOpenTimeMs:e-(a.length-i)*n,marketCloseTimeMs:e-(a.length-i-1)*n-1,marketObservedAtMs:e-(a.length-i-1)*n,marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',open:v[0],high:v[1],low:v[2],close:v[3]}));};
+ const w={symbol:sym,side:'LONG',entry:100,stop:97,liq1:106,partialStage:0,paperPrePartialRejectionVersion:1};
+ const live={marketSymbol:sym,marketTf:'1m',marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketObservedAtMs:now-10,close:102};
+ const wall={symbol:sym,ok:true,bookFeed:'USD_M_DEPTH20_WS',ts:now-100,refPrice:102,topAskWalls:[{side:'ASK',price:104,usd:7000,isFirm:true,isSpoofSuspect:false,exchanges:['BINANCE_PERP']}]};
+ const x={w,book:wall,live,now};
+ assert.equal(observePrePartial(x).state,'ARMED');
+ assert.equal(observePrePartial({...x,book:{...wall,bookFeed:'ESTIMATED'}}),null);
+ const arm={state:'ARMED',seenAt:end-4*60000,level:104,source:'BOOK_USDM_FIRM_ASK',wallUsd:7000};
+ const input={...x,w:{...w,paperPrePartialRejection:arm},
+ one:rows('1m',[[103,104.5,103,103.5],[103.5,104,102,102.5],[102.5,103,101,102]]),
+ five:rows('5m',[[103,105,103,104],[104,105,103,104],[104,105,101,102]]),
+ quarter:rows('15m',[[100,105,99,104],[104,105,99,104],[104,105,99,103]]),
+ hour:rows('1h',[[100,105,99,104],[104,105,99,104],[104,105,99,103]]),native:{asOfMs:now-1000,oiTrend5:-2}};
+ const proposal=observePrePartial(input);
+ assert.equal(proposal?.state,'CONFIRMED');assert.equal(proposal.mode,'SHADOW_ONLY');
+ assert.equal(observePrePartial({...input,native:{...input.native,oiTrend5:4}}),null);
+ assert.equal(observePrePartial({...input,hour:[]}),null);
+ assert.equal(observePrePartial({...input,hour:rows('1h',[[98,100,97,99],[99,103,98,102],[102,105,101,104]])}),null);
+ assert.equal(observePrePartial({...input,w:{...input.w,paperPrePartialRejection:{...arm,seenAt:now-500}}}),null);
+});
+test('rejection projection sizes a real legal partial with shared execution and does not mutate original position',()=>{
+ const {projectFirstPartial}=require('../cloud-worker/paper-prepartial-rejection');
+ const w={side:'LONG',symbol:sym,entry:100,stop:97,initialStop:97,liq1:106,liq2:110,target:120,leverage:3,
+  qtyInitial:20,qtyOpen:20,remWeight:1,partialStage:0,partialTakePct:25,marginUsd:2000/3,
+  sizingSnapshot:{plannedQty:20,plannedMarginUsd:2000/3,plannedNotionalUsd:2000,orderRules:{minQty:1,stepSize:1}},
+  beTriggerRoePct:35};
+ const p={state:'CONFIRMED',price:102};const before=JSON.stringify(w);
+ const proposal=projectFirstPartial(w,p,{partialTakePct:25});
+ assert.equal(proposal.qty,5);assert.ok(proposal.netUsd>0);assert.equal(proposal.remainingQty,15);assert.equal(JSON.stringify(w),before);
+ assert.equal(projectFirstPartial({...w,qtyInitial:3,qtyOpen:3},p,{}),null);
+ assert.equal(projectFirstPartial(w,{...p,price:99},{}),null);
+});

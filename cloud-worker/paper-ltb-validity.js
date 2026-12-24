@@ -4,6 +4,7 @@
 const {confirmed}=require('./paper-agent-context');
 const {computeAutoTrendlines}=require('../js/market/trendlines-ltb');
 const {eventAt}=require('../js/strategy/wyckoff-candle-events');
+const {invalidationFor}=require('./paper-wave-memory');
 const STEP={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
 const WAIT='PAPER_E3_AGUARDA_NOVA_BASE_ESTRUTURAL';
 const WAIT_PULLBACK='PAPER_E2_AGUARDA_RELOAD_OU_NOVA_ONDA';
@@ -52,10 +53,10 @@ function readLocalInvalidation({symbol,now,price,stream,entryRows,entryTf}){
  const failedAt=Math.max(fiveLost?five.lostLta.breakMs:0,microLost?one.lostLta.breakMs:0);
  return {...outcome,state:'LOCAL_STRUCTURE_INVALIDATED',failedAt};
 }
-function refineTrendlinePack(pack,tf,local,now,{pullbackTransition=false}={}){
+function refineTrendlinePack(pack,tf,local,now,{pullbackTransition=false,invalidatedProofs=null}={}){
  const localFailed=local?.state==='LOCAL_STRUCTURE_INVALIDATED'&&!(local.fiveBaseIntact===true&&local.fiveLossRecent!==true);
  const pullbackObstructed=pullbackTransition&&local?.one&&local?.five&&local.obstruction?.length>0;
- if(!pack||(!localFailed&&!pullbackObstructed))return {pack,removed:null};
+ if(!pack||(!localFailed&&!pullbackObstructed&&!invalidatedProofs))return {pack,removed:null};
  const old=pack.brokenLtb||(pack.ltb?.broken?pack.ltb:null);
  const proof=lineEvidence(old,tf,now);
  // A fresh break after the local failure is different evidence. An old
@@ -64,9 +65,10 @@ function refineTrendlinePack(pack,tf,local,now,{pullbackTransition=false}={}){
  const age=Math.floor(now/STEP[tf])-Math.floor(proof.breakMs/STEP[tf]);
  const invalidated=localFailed&&(proof.breakMs<local.failedAt||proof.breakMs>now);
  const stalePullback=pullbackObstructed&&(age>1||proof.breakMs>now);
- if(!invalidated&&!stalePullback)return {pack,removed:null};
+ const dead=invalidationFor(proof,invalidatedProofs,now);
+ if(!invalidated&&!stalePullback&&!dead)return {pack,removed:null};
  return {pack:{...pack,brokenLtb:null,ltb:pack.ltb?.broken?(pack.activeLtb||null):pack.ltb},
-   removed:{...proof,age,reason:invalidated?'LOCAL_STRUCTURE_INVALIDATED':'PULLBACK_OBSTRUCTED_OLD_PROOF'}};
+   removed:{...proof,age,reason:dead?'STOP_LOSS_INVALIDATED_PROOF':invalidated?'LOCAL_STRUCTURE_INVALIDATED':'PULLBACK_OBSTRUCTED_OLD_PROOF',...(dead?{priorStopClosedAt:dead.closedAt,priorStopPositionId:dead.positionId}:{})}};
 }
 function confirmedIndependentSpring({symbol,now,price,stream,entryRows,entryTf}){
  for(const tf of ['1m','5m']){

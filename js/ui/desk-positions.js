@@ -90,7 +90,7 @@
         : w?.partialTaken ? 'Parcial feita · surf livre'
         : p.breakEvenProtected ? 'Protegida no 0x0'
         : w ? 'Monitorando escada' : 'Posição aberta';
-      return { ...p, cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, marketContext, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
+      return { ...p, prePartialRejection:newest?.prePartialRejection||w?.paperPrePartialRejection||null, paperMoneyScale:finite(book?.paperSession?.brlPerUsd),cloud, rollingSurf, stageNow, macro, timeline:timelineView(timelines.get(p.symbol),now), netProtection, surfTarget, surfBelow, forceSample, marketContext, liveRecord:canonical, id: keyOf(p), statusLabel: status, roe: newest ? finite(newest.roePct) : published ? finite(w?.lastRoePct ?? w?.roePct) : null,
         mfe: newest ? finite(newest.mfePct) : published ? finite(w?.mfePct ?? w?.maxWavePct) : null,
         markAt: newest?.ts ?? savedAt, markState: !cloud ? '' : newest ? 'ROE do Paper'
           : published ? 'Último valor salvo' : 'Aguardando atualização do ROE',  stage: w ? (ladder(w) ?? (cloud ? 0 : null)) : null,
@@ -98,6 +98,8 @@
     });
     const closed = collection(state?.closed).filter(r => r.symbol && finite(r.closedAt ?? r.closedSec) > 0)
       .map(r => ({ ...r, id: 'closed|' + r.id, closed: true, statusLabel: r.reason || 'Fechada',
+        paperHistoricalProjection:!!book?.paperSession&&timestamp(r)<book.paperSession.startedAt,
+        paperMoneyScale:book?.paperSession?(timestamp(r)<book.paperSession.startedAt?book.paperSession.initialBrl/book.paperSession.legacyInitialEquityUsd:book.paperSession.brlPerUsd):null,
         tf: openTf(r.tf || r.profileTimeframe), roe: finite(r.roePct), mfe: finite(r.mfePct ?? r.maxWavePct), stage: null }))
       .sort((a,b) => timestamp(b) - timestamp(a));
     return { cloud: book ? all.filter(p => p.cloud) : null, local: book ? all.filter(p => !p.cloud) : null, closed: state ? closed : null };
@@ -187,7 +189,15 @@
         (row.stageNow>=1?'<p class="dp-mark-state">'+esc(row.surfBelow
           ? 'Abaixo: '+price(row.surfBelow.price)+(row.surfBelow.source==='LONGS_ESTIMADOS'?' · longs estimados':' · livro USD-M')
           :'Abaixo: sem zona recente')+'</p>':'') : '';
-    const details = (row.netProtection&&row.stageNow>=1?'<p>'+esc('0x0 líquido da posição: '+price(row.netProtection.price))+'</p>':'')+'<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
+    const moneyScale=finite(row.paperMoneyScale),money=value=>finite(value)!==null&&moneyScale>0
+      ? new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value*moneyScale):'—';
+    const amounts=moneyScale>0?'<p>'+esc((row.paperHistoricalProjection?'Histórico proporcional · ':'PAPER · ')+
+      (row.closed?'Resultado '+money(row.netUsd??row.pnlUsd):'Margem '+money(row.marginUsd)+' · Nocional '+money(row.notionalUsd)))+'</p>':'';
+    const shadow=row.prePartialRejection;
+    const rejection=shadow?.mode==='PAPER_EXECUTED'?'<p>'+esc('Parcial PAPER · rejeição confirmada '+price(shadow.level))+'</p>':shadow?.mode==='SHADOW_ONLY'?'<p>'+esc(shadow.state==='CONFIRMED'
+      ? 'Parcial em estudo · rejeição confirmada '+price(shadow.level)+(shadow.projection?' · resultado simulado '+money(shadow.projection.netUsd):' · sem lote executável')
+      : 'Parcial em estudo · parede ASK rastreada '+price(shadow.level))+'</p>':'';
+    const details = amounts+rejection+(row.netProtection&&row.stageNow>=1?'<p>'+esc('0x0 líquido da posição: '+price(row.netProtection.price))+'</p>':'')+'<dl class="dp-facts"><div><dt>Entrada</dt><dd>' + esc(price(row.entry)) +
       '</dd></div><div><dt>' + (row.closed ? 'Saída' : 'Stop') + '</dt><dd>' +
       esc(price(row.closed ? row.exit : row.stop)) + '</dd></div><div><dt>Período</dt><dd>' +
       esc(row.tf || '—') + '</dd></div><div><dt>Alavancagem</dt><dd>' + (finite(row.leverage) > 0 ? esc(row.leverage) + 'x' : '—') +

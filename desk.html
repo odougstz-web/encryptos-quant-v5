@@ -872,6 +872,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
             <label style="display:flex;align-items:center;gap:7px;"><input id="cEnableMl" type="checkbox" checked /> Ativar ML no Cloud</label>
             <label style="display:flex;align-items:center;gap:7px;"><input id="cOnlyAlpha" type="checkbox" /> Somente Binance Alpha</label>
             <label style="display:flex;align-items:center;gap:7px;"><input id="cAutoTighten" type="checkbox" checked /> Apertar stop em vácuo</label>
+            <label style="display:flex;align-items:center;gap:7px;"><input id="cEarlyPartialPaper" type="checkbox" /> Parcial em rejeição de liquidez (teste PAPER; desligado = estudo)</label>
           </div>
           <div class="cfg-note">O Cloud Worker usa estes valores enviados pelo Desk no Firebase. Os valores do workflow ficam somente como fallback quando ainda não existe configuração salva.</div>
         </details>
@@ -1944,11 +1945,13 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     if(S.demo){eq=S.dEq;w=S.dW;l=S.dL;cv=S.dCurve.slice(-40);st=Math.max(2,w-l);}
     else{
       const book=confirmedBook();
-      const usd=value=>Number.isFinite(value)?fUsd(value):'—';
+      const session=book?.paperSession;
+      const usd=value=>Number.isFinite(value)?(session&&Number(session.brlPerUsd)>0
+        ? new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value*session.brlPerUsd):fUsd(value)):'—';
       const direct=isLegacyWorker()?S.legacyAccount:null;
       const net=book?.realizedNetUsd??direct?.realizedNetUsd;
       $id('bigBal').textContent=usd(book?.equityUsd??direct?.equityUsd);
-      $id('wlHdrTxt').textContent=book?'Ledger #'+book.revision:direct?'Ledger · leitura direta':'Ledger sem confirmação';
+      $id('wlHdrTxt').textContent=book?(session?'PAPER · banca inicial R$ '+Number(session.initialBrl).toFixed(2).replace('.',','):'Ledger #'+book.revision):direct?'Ledger · leitura direta':'Ledger sem confirmação';
       $id('multTxt').textContent='Margem '+usd(book?.marginUsd);
       $id('gainPill').textContent='Exposição '+usd(book?.notionalUsd);
       $id('gainPill').className='gpill';
@@ -2230,6 +2233,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     $id('cEnableMl').checked=c.mlEnabled!==false;
     $id('cOnlyAlpha').checked=c.onlyBinanceAlpha===true;
     $id('cAutoTighten').checked=c.autoTightenVacuum!==false;
+    $id('cEarlyPartialPaper').checked=c.prePartialRejectionPaperEnabled===true;
     $id('cFbSec').value='';
 
     var en=c.enabledBots||{},bb=S.btcRegimeObj?.bots||S.radar?.btcRegime?.bots||[];
@@ -2337,6 +2341,7 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
         mlEnabled:$id('cEnableMl').checked,
         onlyBinanceAlpha:$id('cOnlyAlpha').checked,
         autoTightenVacuum:$id('cAutoTighten').checked,
+        prePartialRejectionPaperEnabled:$id('cEarlyPartialPaper').checked,
         updatedFromDeskAt:configRevisionAt
       });
       nextCfg.enabledBots=Object.assign({},S.cfg.enabledBots);

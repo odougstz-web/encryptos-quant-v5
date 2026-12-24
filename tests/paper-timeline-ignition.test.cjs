@@ -63,7 +63,7 @@ test('native context must be observed and fresh, no synthetic or future proof, n
  assert.ok(a.signal);assert.ok(b.signal);
  // The new lifecycle receipt may describe an observed EMA transition; it
  // cannot change an already approved order or any execution field.
- const strip=s=>{const copy=JSON.parse(JSON.stringify(s));for(const k of ['signalAudit','decisionContract'])delete copy[k].structureAudit.waveLifecycle;return copy;};
+ const strip=s=>{const copy=JSON.parse(JSON.stringify(s));for(const k of ['signalAudit','decisionContract']){delete copy[k].structureAudit.waveLifecycle;delete copy[k].structureAudit.microGate;}return copy;};
  assert.equal(a.signal.decisionContract.structureAudit.waveLifecycle.mode,'CONTEXT_ONLY');
  assert.deepEqual(strip(a.signal),strip(b.signal));
  const e3=await evaluateOriginal({...args,candidate:{...args.candidate,bucket:'E3_NEW_OPPORTUNITY'}});

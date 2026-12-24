@@ -15,7 +15,7 @@ function describeWaveLifecycle({wave,nativeInputs,timelineContext,now,bucket,sel
  const expandingFrames=['15m','1h','4h'].filter(tf=>f[tf]?.expanding);
  const compatibleFuel=actualOi===null||lsrDirection===null?null:actualOi>0&&lsrDirection==='DOWN';
  const ignition=actualOi!==null&&hft!==null&&actualOi>0&&hft>=1.22&&emaTransition?.to==='POSITIVE';
- const wait=typeof veto==='string'&&(/PAPER_E[23]_AGUARDA_|PAPER_STOP_SWEEP_|retomada_1m_aguarda_/).test(veto);
+ const wait=typeof veto==='string'&&(/PAPER_E[123]_AGUARDA_|PAPER_E3_ROMPIMENTO_INVALIDADO_|PAPER_STOP_SWEEP_|retomada_1m_aguarda_/).test(veto);
  let stage='SEM_DADOS';
  if(reentry?.kind==='HARD_STOP'&&reentry.status!=='READY')stage='RETOMADA_ARMADA';
  else if(veto&&wait)stage=typeof veto==='string'&&veto.startsWith('PAPER_E2')?'PULLBACK_ARMADO':'RETOMADA_ARMADA';

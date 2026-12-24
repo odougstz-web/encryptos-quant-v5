@@ -1,0 +1,11 @@
+# Refinement of the same PAPER engine
+## Failed wave identity
+Record the exact claimed, completed native LTB proof (frame, original two pivots and breakout time) in the E3 receipt. Rebuild memory from canonical CLOSED hard-stop events and their receipt, rather than from time-based cooldown or inferred historical labels. Expire memory after six days; a 0x0, manual close or unidentified proof does not invalidate anything. Remove only the matching stale proof and run the original v1.4 scorer again on the corrected evidence. An independent confirmed spring or defended base and genuinely fresh proof on another frame remain eligible.
+
+## Micro acceptance
+E1 awaits acceptance only when both the prior 5m box ceiling and an intact 1m LTB remain above the current quote and last completed micro candle. E3's narrowly scoped wait requires F2, a currently observed NEUTRAL native EMA trend, no confirmed box crossing, and no independent micro proof. Missing data are not treated as negative or neutral, and there is no mandatory new 5m/15m delay. F1-F6 remain context; E2 is preserved.
+
+## First partial in a liquidity rejection
+Track a previously observed firm native USD-M ask before a completed candle tests it. Require another completed 1m candle below the test low, a completed 5m structure loss, positive net on the actual quote, verified non-expanding 15m/1h context and native OI weakening. An estimate or wick alone is not a trade. Save one bounded proof and calculate the legal first partial and fee-aware remaining protection through the existing shared execution routine. Default study mode does not modify P&L. Desk risk settings include an explicit experimental PAPER option for new positions; no order is sent to a broker. Existing positions retain their management plan.
+
+Historical testing is a matched-entry conditional replay (native closed OHLC, no assumed future price), not a complete chronological universe replay. Prior position proof geometry is reconstructable in analysis but cannot be manufactured in live receipts. Full historical firm-book and time-aligned OI observations were unavailable; prospective shadow receipts and controlled tests are required before treating partial results as measured performance. Preserve actual history and the BRL canonical session from the current main; no release marker bump in this PR.
