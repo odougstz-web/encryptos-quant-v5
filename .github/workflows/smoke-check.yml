@@ -557,7 +557,7 @@ jobs:
         run: node --test tests/cloud-engine-telegram-independence.test.cjs
 
       - name: Validar ledger Paper atômico, idempotência e reconciliação shadow
-        run: node --test tests/paper-account-ledger.test.cjs tests/paper-cloud-exit-frame.test.cjs tests/paper-usdm-stream.test.cjs tests/paper-usdm-reservoir.test.cjs tests/paper-structural-surf.test.cjs tests/paper-surf-market-feed.test.cjs tests/liquidity-context.test.cjs
+        run: node --test tests/paper-account-ledger.test.cjs tests/paper-cloud-exit-frame.test.cjs tests/paper-usdm-stream.test.cjs tests/paper-diagonal-shadow.test.cjs tests/paper-range-liquidity-context.test.cjs tests/paper-usdm-reservoir.test.cjs tests/paper-structural-surf.test.cjs tests/paper-surf-market-feed.test.cjs tests/liquidity-context.test.cjs
 
       - name: Validar ajustes isolados e recibos do laboratório PAPER
         run: node --test tests/paper-strategy-lab.test.cjs
@@ -569,7 +569,7 @@ jobs:
         run: node --test tests/unified-paper-account-contract.test.cjs
 
       - name: Validar rastreabilidade de sinais e mensagens Telegram
-        run: node --test tests/telegram-signal-tracing-contract.test.cjs
+        run: node --test tests/telegram-signal-tracing-contract.test.cjs tests/telegram-paper-dashboard.test.cjs
 
       - name: Validar calibração estatística do motor e timeframe por moeda
         run: node --test tests/data-calibrated-signal-quality.test.cjs

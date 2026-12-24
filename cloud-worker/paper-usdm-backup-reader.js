@@ -29,7 +29,8 @@ function createRecorderBackupReader({read,now=Date.now,onLog=()=>{}}){
     const settled=await Promise.allSettled(paths.map(path=>read(path)));
     return settled.flatMap(r=>r.status==='fulfilled'&&r.value&&typeof r.value==='object'?[r.value]:[]);
   }
-  const nativeOnly=snap=>Object.fromEntries(Object.entries(snap||{}).filter(([,p])=>Array.isArray(p)&&p.length===12));
+  const nativeOnly=(snap,tf)=>Object.fromEntries(Object.entries(snap||{}).filter(([,p])=>Array.isArray(p)&&
+    (p.length===12||(['1h','4h','1d'].includes(tf)&&p.length===13&&p[12]==='BINANCE_USDM_FINAL_ALIGNED_AGGREGATE'))));
   return async function backupRead(sym,tf,requested=44){
     if(!safe(sym)||!['1m','5m','15m','1h','4h','1d'].includes(tf))return [];
     const key=sym+':'+tf,target=Math.max(1,Math.min(RING,Number(requested)||44));
@@ -40,9 +41,9 @@ function createRecorderBackupReader({read,now=Date.now,onLog=()=>{}}){
     }
     const run=(async()=>{
       // First retain existing recorder behavior, then consult reservoir only for a genuine 5m gap.
-      const rows=(await many((tf==='1m'?['a']:['a','b']).map(l=>'paper_usdm_recorder_v1/'+l+'/'+sym+'/'+tf))).map(nativeOnly);
+      const rows=(await many((tf==='1m'?['a']:['a','b']).map(l=>'paper_usdm_recorder_v1/'+l+'/'+sym+'/'+tf))).map(snap=>nativeOnly(snap,tf));
       if(tf==='5m'&&recentCount(rows,sym,tf,now())<target){
-        rows.push(...(await many(['a','b'].map(l=>ROOT+'/'+l+'/'+sym+'/'+tf))).map(nativeOnly));
+        rows.push(...(await many(['a','b'].map(l=>ROOT+'/'+l+'/'+sym+'/'+tf))).map(snap=>nativeOnly(snap,tf)));
         if(recentCount(rows,sym,tf,now())<target){
           const raw=(await many([SEED_ROOT+'/'+sym+'/'+tf]))[0],seed=prepareSeed(raw,sym,tf,now());
           if(seed)rows.push(seed);

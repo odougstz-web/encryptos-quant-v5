@@ -77,6 +77,14 @@ function render(q,s,now=Date.now()){
  const list=Array.isArray(s.sessionHistory?.rows)?s.sessionHistory.rows:null;
  const dir=(v)=>({UP:'↑',DOWN:'↓',FLAT:'·',POSITIVE:'↑',NEGATIVE:'↓',NEUTRAL:'·'})[v]||'—';
  const detailsFor=sym=>queue.find(x=>x.symbol===sym)||null;
+ const supplemental=r=>{
+  const range=r?.structureAudit?.rangeLiquidityContext??r?.entryJournal?.rangeLiquidityContext;
+  const d=r?.structureAudit?.diagonalShadow??r?.entryJournal?.diagonalShadow;
+  const fresh=x=>finite(x?.asOfMs)&&now-x.asOfMs>=0&&now-x.asOfMs<=120000;
+  return [...(range?.mode==='OBSERVATION_ONLY'&&fresh(range)?['Range: '+(finite(range.range?.previous)?'R'+range.range.previous:'—')+' → '+(finite(range.range?.current)?'R'+range.range.current:'—')+(range.range?.release===true?' · soltura observada':''),
+    'Corredor de liquidez firme: '+(range.corridor?.status==='OBSERVED'?num(range.corridor.roomRR)+'R':'indisponível')]:[]),
+    ...(d?.mode==='SHADOW_ONLY'&&fresh(d)?['Diagonal 5m · '+esc(d.state)+' · observação, não gatilho']:[])];
+ };
  const facts=r=>[esc(r.strategyKey||r.setup||'—')+' · '+esc(r.tf||'—')+' · Score '+num(r.score,0),
    'Preço '+px(r.price??r.entry)+' · OI Trend '+num(r.oiEff)+' · LSR '+num(r.lsrVal??r.lsr5),
    esc(label(r.vetoReason??r.reason??r.entryJournal?.reason))];
@@ -128,7 +136,7 @@ function render(q,s,now=Date.now()){
  case 'moeda': {
   if(!q.symbol)return 'Use /moeda SKYAI (ou outro símbolo).';
   const r=queue.find(x=>x.symbol===q.symbol),p=opens.find(x=>x.symbol===q.symbol),prior=recent.find(x=>x.symbol===q.symbol);
-  out=['<b>🔍 '+esc(q.symbol)+' • CONTEXTO</b>',...(p?[position(p)]:[]),...(r?[decision(r),...facts(r)]:prior?['Última decisão: '+localTime(prior.ts),...facts(prior)]:['Sem análise neste ciclo; não é sinal de entrada.']),timeline(q.symbol),...liquidity(q.symbol).slice(1)];break;
+  out=['<b>🔍 '+esc(q.symbol)+' • CONTEXTO</b>',...(p?[position(p)]:[]),...(r?[decision(r),...facts(r)]:prior?['Última decisão: '+localTime(prior.ts),...facts(prior)]:['Sem análise neste ciclo; não é sinal de entrada.']),timeline(q.symbol),...supplemental(r||prior),...liquidity(q.symbol).slice(1)];break;
  }
  case 'liquidez':if(!q.symbol)return 'Use /liquidez SKYAI (ou outro símbolo).';out=liquidity(q.symbol);break;
  case 'surf': {

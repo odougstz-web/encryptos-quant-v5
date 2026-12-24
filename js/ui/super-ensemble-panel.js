@@ -1397,7 +1397,7 @@
       const previous=body.querySelector('details[data-position-key]');
       if(previous){if(previous.open)timelineDetailsExpanded.add('timeline|'+key);else timelineDetailsExpanded.delete('timeline|'+key);}
       if(slot.open){
-        const next=ui.timelineHtml({id:key,symbol,timeline:view},timelineDetailsExpanded)+(ui.liquidationWaveHtml?.(api?.workerLiquidationContext?.(symbol),fmtPx,Date.now())||'');
+        const next=ui.timelineHtml({id:key,symbol,timeline:view},timelineDetailsExpanded)+(ui.liquidationWaveHtml?.(api?.workerLiquidationContext?.(symbol),fmtPx,Date.now())||'')+(ui.supplementalContextHtml?.(api?.workerSupplementalContext?.(symbol),fmtPx)||'');
         if(body.dataset.rendered!==next){body.innerHTML=next;body.dataset.rendered=next;}
       }
       slot.onclick=function(ev){ev.stopPropagation();};

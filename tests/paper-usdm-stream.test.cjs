@@ -537,3 +537,51 @@ test('prioritizes 1m/5m/15m of original shortlist without starving macro or expa
  assert.ok(calls.length>before);assert.ok(calls.slice(before).some(([s,tf])=>tf==='5m'||tf==='15m'));
  assert.ok(new Set(calls.map(x=>x.join('|'))).size===calls.length,'no duplicate history requests inside retry TTL');
 });
+
+test('complete aligned macro repair survives turn rotation, native row replaces it, no fabricated partial',async()=>{
+ const H=3600000,Q=900000, at=Math.floor(t/H)*H+10000, start=at-10000-H, observed=start+H+10;
+ const pack15=(i)=>{const o=start+i*Q;return [o,o+Q-1,o+Q+2,o+Q+10,1+i*.01,1.2,.9,1.1+i*.01,10,20,8,5];};
+ const child=Object.fromEntries(Array.from({length:4},(_,i)=>[i,pack15(i)]));
+ let writes=[];let time=at;let msg=null;
+ const stream=createPaperUsdmStream({recordedTfs:['15m','1h'],now:()=>time,
+   read:async()=>({'15m':child}),write:async(path,batch)=>writes.push(batch),
+   makeSocket:()=>({readyState:1,addEventListener:(k,f)=>{if(k==='message')msg=f;},send(){},close(){}})});
+ stream.updateSymbols([sym]);await new Promise(r=>setImmediate(r));
+ await stream.flush(true);
+ const rows=writes.flatMap(x=>Object.entries(x)).filter(([k])=>k.includes('/1h/'));
+ assert.equal(rows.length,1);const packed=rows[0][1];assert.equal(packed[12],'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE');
+ assert.equal(packed[3],observed); assert.equal(packed[10],32);assert.equal(packed[11],20);
+ assert.equal(stream.status().multiFrameBackup.macroRepairs,1);
+ const restarted=createPaperUsdmStream({recordedTfs:['1h'],now:()=>time,read:async()=>({'1h':{old:packed}}),makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ restarted.updateSymbols([sym]);await new Promise(r=>setImmediate(r));
+ assert.equal(restarted.closedWindow(sym,'1h',1,time)[0].marketTransport,'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE');
+ assert.equal(restarted.closedWindow(sym,'1h',1,time)[0].marketObservedAtMs,observed);
+ assert.equal(restarted.window(sym,'1h',2,time).length,0,'macro history is not an execution mark');
+ // A later official native history acquisition must upgrade the repair.
+ const native=[start,start+H-1,time,time,1.01,1.25,.91,1.15,41,81,33,21,'BINANCE_USDM_PUBLIC_REST'];
+ const upgrade=createPaperUsdmStream({recordedTfs:['1h'],now:()=>time,read:async()=>({'1h':{old:packed,native}}),makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ upgrade.updateSymbols([sym]);await new Promise(r=>setImmediate(r));
+ assert.equal(upgrade.closedWindow(sym,'1h',1,time)[0].marketTransport,'BINANCE_USDM_PUBLIC_REST');
+ const missing={...child}; delete missing[2];const bad=createPaperUsdmStream({recordedTfs:['15m','1h'],now:()=>time,read:async()=>({'15m':missing}),write:async()=>{throw Error('must not persist incomplete macro')},makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ bad.updateSymbols([sym]);await new Promise(r=>setImmediate(r));
+ await bad.flush(true);assert.equal(bad.status().multiFrameBackup.macroRepairs,0);
+ assert.equal(bad.closedWindow(sym,'1h',1,time).length,0);
+});
+test('aligned aggregate is valid only for closed macro frames and recovery keeps provenance',()=>{
+ const {toRow}=require('../cloud-worker/paper-usdm-stream');
+ const H=3600000,start=Math.floor(t/H)*H-H,observed=start+H+5;
+ const r=[start,start+H-1,observed,observed,1,1.2,.9,1.1,10,20,8,5,'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE'];
+ assert.ok(toRow(r,sym,'1h',true,observed));assert.equal(toRow(r,sym,'1h',false,observed),null);
+ assert.equal(toRow(r,sym,'1h',true,observed-1),null);
+ assert.equal(toRow([...r.slice(0,1),start+300000-1,...r.slice(2)],sym,'5m',true,observed),null);
+});
+test('macro backup seeks complete configured depth instead of stopping at 24 or 6 bars',async()=>{
+ const H=3600000,at=Math.floor(t/H)*H+10000,end=Math.floor(at/H)*H;
+ const hours=Object.fromEntries(Array.from({length:24},(_,i)=>{const o=end-(i+1)*H;return [i,[o,o+H-1,o+H+2,o+H+10,1,1.2,.9,1.1,10,20,8,5]];}));
+ const calls=[];const s=createPaperUsdmStream({recordedTfs:['1h','4h'],warmTfs:['1h','4h'],backupFrames:['1h','4h'],now:()=>at,
+  read:async()=>({'1h':hours}),backupRead:async(sym,tf,n)=>{calls.push([sym,tf,n]);return [];},
+  makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ s.updateSymbols([sym]);await new Promise(r=>setImmediate(r));
+ await s.recoverFrameBackup([sym]);assert.deepEqual(calls,[[sym,'1h',95],[sym,'4h',71]]);
+ await s.recoverFrameBackup([sym]);assert.equal(calls.length,2,'no repeat call before retry window');
+});

@@ -39,6 +39,7 @@ const {inspectEntryTrap}=require('./paper-entry-trap');
 const {applyPanelRegistry,describeAlphaRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
 const {recordFastQuarters}=require('./paper-fast-ltb');
+const {recordDiagonalQuarters}=require('./paper-diagonal-shadow');
 const {observeDecision:observeEntryContext}=require('./paper-agent-context');
 const paperAgents=require('./paper-agent-learning').createLearning();
 const {createSurfMarketFeed}=require('./paper-surf-market-feed.js');
@@ -46,6 +47,7 @@ const surfMarketFeed=createSurfMarketFeed();
 const {createLiquidationArchive}=require('./paper-liquidation-archive');
 const liquidationArchive=createLiquidationArchive({write:(path,row)=>fbReq(path,'PUT',row,true,ACK_ONLY)});
 const {describeLiquidationWave,appendWaveCheckpoint}=require('./paper-liquidation-wave');
+const {describeRangeLiquidityContext}=require('./paper-range-liquidity-context');
 let lastLiquidationTop10=[],lastLiquidationRankAt=0;
 const {cohortContext,age:marketContextAge}=require('../js/market/liquidity-context.js');
 const {readStructuralExitTape,readSurfStructure,readMacroSurfStructure,proposeTrail,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
@@ -1845,6 +1847,8 @@ function recordSignalCandidate(tgState, event) {
     entryTrap:event.structureAudit?.entryTrap??null,
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
+    diagonalShadow:event.structureAudit?.diagonalShadow??null,
+    rangeLiquidityContext:event.structureAudit?.rangeLiquidityContext??event.rangeLiquidityContext??null,
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
   };
   diag.recent.unshift(sample);
@@ -2100,6 +2104,15 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
     if(result.radarEntry){
       if(reentry)result.radarEntry.beReentryWatch=reentry;
       if(result.radarEntry.structureAudit){
+        // Additional context only, after v1.4 and risk have already decided.
+        // Keep separate from ML contextV1 and the authenticated entry receipt.
+        try{
+          const audit=result.radarEntry.structureAudit;
+          audit.rangeLiquidityContext=describeRangeLiquidityContext({symbol:sym,side:'LONG',tf,
+            now:result.radarEntry.ts,nativeInputs:coinObj.__paperInputs,timelineContext:coinObj.__timelineContext,
+            entry:result.radarEntry.plan?.entry,stop:result.radarEntry.plan?.stop,liquidity,
+            receipt:audit.legacyReceipt,decision:audit.entryDecision});
+        }catch(_){/* diagnostic only */}
         if(aligned)result.radarEntry.structureAudit.paperKlines.boundarySync=aligned.receipt;
         const surfReentry=inspectSurfReentry(extras.lastTradeBySym?.[sym]?.surfExit,{symbol:sym,now:result.radarEntry.ts,price:paper.rows.at(-1)?.close,stream:paperUsdmStream});
         if(surfReentry)result.radarEntry.structureAudit.surfReentryShadow=surfReentry;
@@ -4604,6 +4617,7 @@ async function runCloudAlertCycle() {
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
   if(recordFastQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
+  if(recordDiagonalQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
 
   if(paperLedgerReady)canonicalPaperState=getPaperLedger().getCachedState()||canonicalPaperState;
   const paperSession=canonicalPaperState?.account?.paperSession;
@@ -4689,6 +4703,12 @@ async function runCloudAlertCycle() {
     }
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
     const candidate = res.radarEntry || {};
+    // Fresh native context remains an observation even when market data is unavailable.
+    let rangeLiquidityContext=candidate.structureAudit?.rangeLiquidityContext??null;
+    if(!res.radarEntry)try{
+      rangeLiquidityContext=describeRangeLiquidityContext({symbol:sym,side:discoverySide,tf:res.auditTf||effectiveEntryTf,
+        now:Date.now(),nativeInputs:stdCoins[sym]?.__paperInputs,timelineContext:stdCoins[sym]?.__timelineContext});
+    }catch(_){/* diagnostic only */}
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
     const shadowInput = {
@@ -4722,6 +4742,7 @@ async function runCloudAlertCycle() {
     } else if (!scannedQueue.some(row => row.symbol === sym)) {
       noteCoverage(sym, res.coverageStatus || 'SKIPPED', res.veto || 'sem_parecer_no_ciclo', discoverySide, res.auditTf);
       if (res.paperKlineAudit && scanCoverage.bySymbol[sym]) scanCoverage.bySymbol[sym].paperKlines = res.paperKlineAudit;
+      if (rangeLiquidityContext && scanCoverage.bySymbol[sym]) scanCoverage.bySymbol[sym].rangeLiquidityContext=rangeLiquidityContext;
     }
     const decisionSample = recordSignalCandidate(tgState, {
       signalId,
@@ -4751,6 +4772,7 @@ async function runCloudAlertCycle() {
       phaseShadow: candidate.phaseShadow || null,
       entryShadow: candidate.entryShadow || null,
       structureAudit: candidate.structureAudit || null,
+      rangeLiquidityContext,
       paperTriggerId: candidate.structureAudit?.paperTrigger?.eventId || candidate.structureAudit?.legacyReceipt?.eventId || null,
       trapApproved: candidate.audit?.trapApproved ?? null,
       trapType: candidate.trapType ?? null,

@@ -2628,6 +2628,7 @@
     workerVerdict: symbol => root.EncryptosEngineControl.workerVerdict(STATE.cloudRadar, symbol),
     workerAgentContext: symbol => root.EncryptosAgentLab?.context(STATE.cloudRadar,symbol),
     workerLiquidationContext: symbol => root.EncryptosDeskPositions?.workerLiquidationContext?.(STATE.cloudRadar,symbol) || null,
+    workerSupplementalContext: symbol => root.EncryptosDeskPositions?.workerSupplementalContext?.(STATE.cloudRadar,symbol) || null,
     workerTimelineContext: symbol => root.EncryptosDeskPositions?.workerTimelineContext?.(STATE.cloudRadar,symbol) || null,
     workerSweepContext: symbol => {
       const t=STATE.cloudRadar?.sweepContext;

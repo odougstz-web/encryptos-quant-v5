@@ -3,6 +3,7 @@ const {createRuntime,REFERENCE_COMMIT}=require('./legacy-v14-runtime.js');
 const {validateLegacyPaper}=require('./paper-legacy-live.js');
 const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
 const {checkFastLtb,laterQuarter}=require('./paper-fast-ltb');
+const {observeDiagonal}=require('./paper-diagonal-shadow');
 const {checkTimelineIgnition}=require('./paper-timeline-ignition');
 const {structuralRisk,observeWideStop}=require('./paper-structural-risk');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -237,7 +238,9 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     deltaUnits:available?pools.latest?.deltaUnits??null:null,
     visited:available&&pools.latest?pools.recent.length:null,...(liquidationWave?{liquidationWave}:{} )};
   const waveLifecycle=describeWaveLifecycle({wave,nativeInputs,timelineContext,now:at,bucket:candidate.bucket,selectedSetup:setup,approved:approved&&!veto,veto,localValidity:ltbValidity,reentry});
-  const structureAudit={contextV1,waveLifecycle,...(liquidationWave?{liquidationWave}:{}),wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
+  let diagonalShadow=null;
+  if(tf==='5m'&&microStream)try{diagonalShadow=observeDiagonal({rows,stream:microStream,symbol:sym,now:at});}catch(_){/* context cannot veto */}
+  const structureAudit={contextV1,waveLifecycle,...(diagonalShadow?{diagonalShadow}:{}),...(liquidationWave?{liquidationWave}:{}),wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
     legacyOriginal:invalidatedOriginal||result,...(invalidatedOriginal?{refinedOriginal:result}:{}),...(ltbValidity?{ltbValidity}:{}),entryDecision,...(trap?{entryTrap:trap}:{}),...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),...(microGate?{microGate}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';
