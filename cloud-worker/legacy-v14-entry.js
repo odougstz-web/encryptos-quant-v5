@@ -6,6 +6,7 @@ const {checkFastLtb,laterQuarter}=require('./paper-fast-ltb');
 const {checkTimelineIgnition}=require('./paper-timeline-ignition');
 const {structuralRisk,observeWideStop}=require('./paper-structural-risk');
 const {inspectEntryTrap}=require('./paper-entry-trap');
+const {readLocalInvalidation,refineTrendlinePack,WAIT:WAIT_FRESH_STRUCTURE}=require('./paper-ltb-validity');
 const PaperExecution=require('../js/strategy/paper-execution.js');
 const PERIOD={'1m':60000,'5m':300000,'15m':900000};
 const SOURCES=new Set(['DIRECT_USD_M_WEBSOCKET','DIRECT_USD_M','RECOVERED_USD_M_CLOSED_WINDOW']);
@@ -82,10 +83,40 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
       if(retrigger.readyToEnter&&TYPES[retrigger.chosenEngine?.id]===expected)result=retrigger;
     }
   }
+  let ltbValidity=null, invalidatedOriginal=null, structureWait=false;
+  if(result.readyToEnter && result.chosenEngine?.id==='E3_SWEEP_LTB' && result.ltbBroken){
+    const local=readLocalInvalidation({symbol:sym,now:at,price:live.close,stream:microStream,entryRows:rows,entryTf:tf});
+    ltbValidity={version:local.version,asOfMs:at,state:local.state,removed:[]};
+    if(local.state==='LOCAL_STRUCTURE_INVALIDATED'){
+      Object.assign(ltbValidity,local);
+      const filtered=createRuntime({clock:()=>at,ltbEvidenceFilter:(pack,frame)=>{
+        const refined=refineTrendlinePack(pack,frame,local,at);
+        if(refined.removed)ltbValidity.removed.push(refined.removed);
+        return refined.pack;
+      }});
+      // Use a new runtime to avoid the original 20s result cache; keep
+      // identical candle, eAssets, liquidity, and promoted timing inputs.
+      const effectiveCandidate={...candidate,bucketState:result.bucketState};
+      const reconsidered=await filtered.audit(effectiveCandidate,tf,tape,liquidity,true);
+      if(ltbValidity.removed.length){
+        invalidatedOriginal={...result};delete invalidatedOriginal.mlFeature;
+        const expected={E1_WAVE_START:'E1',E2_PULLBACK:'E2',E3_NEW_OPPORTUNITY:'E3'}[candidate.bucket];
+        const revisedSetup=TYPES[reconsidered.chosenEngine?.id];
+        // Do not silently turn a rejected E3 into a different entry from
+        // the same candidate. Genuine original E1/E2 buckets may qualify via
+        // their own route, or a separate original spring may still win E3.
+        structureWait=!reconsidered.readyToEnter||(revisedSetup!=='E3'&&(revisedSetup!==expected||candidate.bucketState!=='TRIGGERED'));
+        result=reconsidered;
+        ltbValidity.state=structureWait?'WAIT_FRESH_STRUCTURE':'INDEPENDENT_OR_FRESH_PROOF';
+        ltbValidity.originalScores=invalidatedOriginal.scores;
+        ltbValidity.effectiveScores=result.scores;
+      }
+    }
+  }
   const feature=result.mlFeature;
   delete result.mlFeature;
   const p=result.plan, setup=TYPES[result.chosenEngine?.id], score=result.scores?.[setup]??result.ensembleScore??0;
-  const approved=result.readyToEnter===true&&!!setup&&!!p;
+  const approved=!structureWait&&result.readyToEnter===true&&!!setup&&!!p;
   const receipt=approved?{
     kind:KIND,version:1,referenceCommit:REFERENCE_COMMIT,symbol:sym,side:'LONG',tf,setup,source,
     openMs:live.marketOpenTimeMs,scheduledCloseMs:live.marketCloseTimeMs,observedMs:live.marketObservedAtMs,
@@ -113,7 +144,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     plannedMaxLossUsd:size.riskUsd,sizingEntryPrice:entry,sizingStopPrice:stop,sizingLeverage:leverage,
     sizingSource:'PAPER_EXECUTION',sizingBasis:'STRUCTURAL',sizingStatus:'SIMULATED'}:null;
   const trap=approved?inspectEntryTrap({symbol:sym,now:at,price:live.close,stream:microStream,entryRows:rows,entryTf:tf}):null;
-  let veto=approved?null:result.reason||'LEGADO_V14_GATILHO_NAO_CONFIRMADO';
+  let veto=structureWait?WAIT_FRESH_STRUCTURE:approved?null:result.reason||'LEGADO_V14_GATILHO_NAO_CONFIRMADO';
   if(!veto && cfg.enabledBots?.[candidate.subBotId]===false) veto='bot_'+candidate.subBotId+'_desligado_desk';
   if(!veto && cooldown?.allowed===false) veto=cooldown.reason;
   if(!veto&&trap?.defer)veto=trap.reason;
@@ -139,7 +170,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     deltaUnits:available?pools.latest?.deltaUnits??null:null,
     visited:available&&pools.latest?pools.recent.length:null};
   const structureAudit={contextV1,wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
-    legacyOriginal:result,entryDecision,...(trap?{entryTrap:trap}:{}),...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
+    legacyOriginal:invalidatedOriginal||result,...(invalidatedOriginal?{refinedOriginal:result}:{}),...(ltbValidity?{ltbValidity}:{}),entryDecision,...(trap?{entryTrap:trap}:{}),...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';
   const phase=typeof result.phase==='number'?'F'+result.phase:result.phase||'F0';
@@ -154,9 +185,9 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     tps1:candidate.tps1,trMin1:result.trMin1,tpsRatio:result.tpsRatio,eb5:result.eb5,atrPct,stats,strategyName,plan,
     agents12:[],partial1Pct:cfg.partialTakePct,partial2Pct:Math.min(cfg.partialTakePct,100-cfg.partialTakePct)};
   const radarEntry={...common,price:result.price,structureAudit,verdict:veto?'VETOED':'APPROVED',
-    vetoReason:approved&&veto?'Execução PAPER: '+veto:veto||result.reason,monitoringState:(veto==='PAPER_ARMADA_AGUARDA_RECUPERACAO_1M'||(trap?.defer&&veto===trap.reason))?'ARMING':veto?'WAIT':'TRIGGERED',
+    vetoReason:approved&&veto?'Execução PAPER: '+veto:veto||result.reason,monitoringState:(veto===WAIT_FRESH_STRUCTURE||veto==='PAPER_ARMADA_AGUARDA_RECUPERACAO_1M'||(trap?.defer&&veto===trap.reason))?'ARMING':veto?'WAIT':'TRIGGERED',
     audit:{entryPolicy:KIND,referenceCommit:REFERENCE_COMMIT,routeApproved:approved,
-      routeVeto:approved?null:result.reason,effectiveTriggerApproved:approved,scoreThreshold:null,
+      routeVeto:approved?null:veto,effectiveTriggerApproved:approved,scoreThreshold:null,
       oiTr4h:result.oiTr4h,rsi5:candidate.rsi5,rootFivePillars:[],trapPillars:[]},ts:at};
   if(veto)return {signal:null,veto,radarEntry,auditTf:tf};
   const signal={...common,entry,stop,stopDistPct,liq1,liq2,target,beTriggerPrice,
