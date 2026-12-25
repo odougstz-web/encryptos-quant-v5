@@ -573,6 +573,19 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     forcedDrainInFlight=forceJob;
     try{return await forceJob;}finally{if(forcedDrainInFlight===forceJob)forcedDrainInFlight=null;}
   }
+  // Only the recorder uses this: promote native minute receipts of the
+  // existing active/pinned contracts. Do not create marks or fill gaps.
+  function promoteNativeMinuteHistory(sym,rows){
+    if(!frames.includes('1m')||!wanted.has(sym)||hydrating.has(sym)||!Array.isArray(rows)||rows.length>MINUTE_CAP||
+      (!activeSymbols.includes(sym)&&!managedSymbols.includes(sym)&&!reentryWarmSymbols.includes(sym)))return 0;
+    const at=now(),end=Math.floor(at/MS['1m'])*MS['1m'];
+    let added=0;
+    for(const p of rows){
+      if(p?.length!==12||!toRow(p,sym,'1m',true,at)||p[0]<end-MINUTE_CAP*MS['1m']||p[0]>=end||states.get(sym+':1m')?.closed.get(p[0])?.length===12)continue;
+      remember(sym,'1m',p.slice(),true);added++;
+    }
+    return added;
+  }
   function status(){
     let ready=0,observed=0;
     for(const sym of symbols)for(const tf of frames){
@@ -607,6 +620,6 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
         hydrationInFlight,hydrationQueued:hydrationQueue.size,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};
   }
-  return {updateSymbols,tick,prewarm,recoverBackup,recoverArchive,recoverFrameBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};
+  return {updateSymbols,promoteNativeMinuteHistory,tick,prewarm,recoverBackup,recoverArchive,recoverFrameBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};
 }
 module.exports={createPaperUsdmStream,decode,toRow,packHistorical};

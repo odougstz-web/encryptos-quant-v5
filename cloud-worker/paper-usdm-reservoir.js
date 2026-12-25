@@ -9,15 +9,19 @@ const HOST='wss://fstream.binance.com/market/stream?streams=';
 const MARKET_CATALOG='!markPrice@arr@1s';
 const symbolOk=s=>typeof s==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(s);
 const wsName=s=>s.toLowerCase()+'@kline_'+TF;
+const MINUTE_STEP=60000, MINUTE_RING=80, BTC_MINUTE_RING=239;
+const minuteCap=s=>s==='BTCUSDT'?BTC_MINUTE_RING:MINUTE_RING;
 function catalogSymbols(message,at){
   let j;try{j=JSON.parse(message);}catch{return [];}
   if(j?.stream!==MARKET_CATALOG||!Array.isArray(j.data))return [];
   return [...new Set(j.data.filter(x=>x?.e==='markPriceUpdate'&&symbolOk(x.s)&&(x.st===undefined||x.st===1)&&
     Number.isSafeInteger(x.E)&&x.E<=at+1000&&at-x.E<=15000).map(x=>x.s))];
 }
-function createReservoir({lane,write,now=Date.now,makeSocket=url=>new WebSocket(url),onLog=()=>{}}={}){
+function createReservoir({lane,write,warmMinute=false,now=Date.now,makeSocket=url=>new WebSocket(url),onLog=()=>{}}={}){
   if(!['a','b'].includes(lane)||typeof write!=='function')throw new TypeError('Reservoir lane and writer required');
-  const known=new Set(), shards=[], dirty=new Map(), latest=new Map();
+  const known=new Set(), shards=[], dirty=new Map(), latest=new Map(), minutes=new Map();
+  let lastMinuteFinal=0;
+  const streamNames=s=>warmMinute?[wsName(s),s.toLowerCase()+'@kline_1m']:[wsName(s)];
   let catalog=null,catalogAt=0,catalogDue=0,catalogStarted=0,lastSaved=0,lastFinal=0,saved=0,dropped=0,busy=null,stopped=false,lastFlush=0,serial=0;
   function report(msg){try{onLog(msg);}catch{}}
   function addSymbols(input){
@@ -40,7 +44,17 @@ function createReservoir({lane,write,now=Date.now,makeSocket=url=>new WebSocket(
     if(typeof message!=='string'||!/"x"\s*:\s*true/.test(message))return;
     try{const type=JSON.parse(message)?.data?.st;if(type!==undefined&&type!==1)return;}catch{return;}
     const p=decode(message,now());
-    if(!p?.closed||p.tf!==TF||!shard.desired.has(p.sym)||p.packed[0]<=(latest.get(p.sym)??0))return;
+    if(!p?.closed||!shard.desired.has(p.sym))return;
+    if(p.tf==='1m'&&warmMinute){
+      // Only a bounded volatile tail: never write all-market minute data to Firebase.
+      let ring=minutes.get(p.sym);if(!ring){ring=new Map();minutes.set(p.sym,ring);}
+      const end=Math.floor(now()/MINUTE_STEP)*MINUTE_STEP,cap=minuteCap(p.sym);
+      if(p.packed[0]<end-cap*MINUTE_STEP||p.packed[0]>=end||ring.has(p.packed[0]))return;
+      ring.set(p.packed[0],p.packed);lastMinuteFinal=now();
+      for(const t of ring.keys())if(t<end-cap*MINUTE_STEP)ring.delete(t);
+      return;
+    }
+    if(p.tf!==TF||p.packed[0]<=(latest.get(p.sym)??0))return;
     latest.set(p.sym,p.packed[0]);lastFinal=now();
     const slot=Math.floor(p.packed[0]/STEP)%RING;
     dirty.set(p.sym+'/'+TF+'/r'+String(slot),p.packed);
@@ -48,7 +62,7 @@ function createReservoir({lane,write,now=Date.now,makeSocket=url=>new WebSocket(
   }
   function connectShard(shard){
     if(shard.socket||now()<shard.due||!shard.desired.size)return;
-    const starting=[...shard.desired], url=HOST+starting.map(wsName).join('/');
+    const starting=[...shard.desired], url=HOST+starting.flatMap(streamNames).join('/');
     shard.started=now();
     try{
       const socket=makeSocket(url);shard.socket=socket;shard.sent=new Set(starting);shard.last=0;
@@ -94,7 +108,7 @@ function createReservoir({lane,write,now=Date.now,makeSocket=url=>new WebSocket(
       const missing=[...shard.desired].filter(s=>!shard.sent.has(s));
       if(missing.length){
         const id=++serial;shard.pendingAck={id,at,symbols:missing};
-        try{shard.socket.send(JSON.stringify({method:'SUBSCRIBE',params:missing.map(wsName),id}));}catch{disconnectShard(shard);}
+        try{shard.socket.send(JSON.stringify({method:'SUBSCRIBE',params:missing.flatMap(streamNames),id}));}catch{disconnectShard(shard);}
       }
     }
   }
@@ -119,10 +133,28 @@ function createReservoir({lane,write,now=Date.now,makeSocket=url=>new WebSocket(
     stopped=true;const old=catalog;catalog=null;try{old?.close();}catch{}
     for(const shard of shards)disconnectShard(shard);
   }
+  function minuteHistory(sym){
+    if(!warmMinute||!known.has(sym))return [];
+    const end=Math.floor(now()/MINUTE_STEP)*MINUTE_STEP;
+    return [...(minutes.get(sym)?.values()||[])].filter(p=>p[0]>=end-minuteCap(sym)*MINUTE_STEP&&p[0]<end).map(p=>p.slice());
+  }
+  function minuteStatus(){
+    const end=Math.floor(now()/MINUTE_STEP)*MINUTE_STEP;
+    let ready=0,slots=0;
+    for(const [sym,ring] of minutes){
+      const floor=end-minuteCap(sym)*MINUTE_STEP;
+      for(const t of ring.keys())if(t<floor)ring.delete(t);
+      slots+=ring.size;
+      const required=sym==='BTCUSDT'?239:44;
+      let n=0;while(n<required&&ring.has(end-(n+1)*MINUTE_STEP))n++;
+      if(n===required)ready++;
+    }
+    return {mode:warmMinute?'VOLATILE_PROMOTION_ONLY':'OFF',ready,slots,ring:MINUTE_RING,btcRing:BTC_MINUTE_RING,lastFinalAt:lastMinuteFinal||null};
+  }
   function status(){return {mode:'MARKET_HISTORY_ONLY',source:'BINANCE_USDM_NATIVE_KLINE',catalogSource:MARKET_CATALOG,
     catalogAt:catalogAt||null,trackedSymbols:known.size,maxSymbols:MAX_SYMBOLS,shards:shards.length,
     receivingShards:shards.filter(s=>s.last&&now()-s.last<=45000&&s.socket?.readyState===1).length,
-    finalSymbols:latest.size,ring:RING,lastFinalAt:lastFinal||null,lastSavedAt:lastSaved||null,saved,pending:dirty.size,dropped};}
-  return {updateRoster:addSymbols,tick,flush,close,status};
+    finalSymbols:latest.size,ring:RING,lastFinalAt:lastFinal||null,lastSavedAt:lastSaved||null,saved,pending:dirty.size,dropped,minuteWarm:minuteStatus()};}
+  return {updateRoster:addSymbols,tick,flush,close,status,minuteHistory};
 }
 module.exports={createReservoir,catalogSymbols,ROOT,TF,STEP,RING,MAX_SYMBOLS,SHARD_SIZE,MAX_PENDING};
