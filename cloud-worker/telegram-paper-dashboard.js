@@ -139,6 +139,8 @@ function render(q,s,now=Date.now()){
    const f=mark?.fundingDiary;
    return [position(p),'MFE observado (preço): '+pct(mark?.mfePct)+' · etapa parcial '+num(mark?.partialStage,0),
     'Estrutura '+esc(trail?.macro?.shadow?.state||mark?.macro?.shadow?.state||'indisponível')+' · TF '+esc(trail?.macro?.shadow?.tf||'—'),
+    ...(trail?.adaptiveBe||mark?.adaptiveBe?['0x0 adaptativo '+esc((trail?.adaptiveBe||mark?.adaptiveBe).mode)+' · '+esc((trail?.adaptiveBe||mark?.adaptiveBe).reason)]:[]),
+    ...(trail?.coverage?.state==='HISTORY_GAP'||mark?.surfCoverage?.state==='HISTORY_GAP'?['⚠️ Histórico de condução com lacuna não resolvida; preços antigos não são fills.']:[]),
     'Referência acima '+px(mark?.liquidityTarget?.price)+' · abaixo '+px(mark?.liquidityBelow?.price),
     'Funding em diário: '+(f?.events?.length?money(f.observedNetUsd,fx)+' · não contabilizado no saldo':'sem evento verificável'),chart(p.symbol)].join('\n');
   }):['Nenhuma posição aberta confirmada para essa consulta.']),selected.length>6?'Exibindo 6 de '+selected.length:''];break;
