@@ -27,7 +27,7 @@ const MACRO_FRAMES=['1h','4h','1d'];
 const CHILD={'5m':'1m','15m':'5m','1h':'15m','4h':'1h','1d':'4h'};
 const AGG_MACRO='BINANCE_USDM_FINAL_ALIGNED_AGGREGATE';
 const HISTORY_REQUIRED = 44;
-const FLUSH_BATCH_LIMIT=256, SHUTDOWN_BATCH_LIMIT=8;
+const FLUSH_BATCH_LIMIT=256, MIN_FLUSH_BATCH=16, NORMAL_BATCH_LIMIT=3, SHUTDOWN_BATCH_LIMIT=8;
 const WARM_RETRY_MS = 180000;
 const BOOT_TF = '5m';
 const HOST = 'wss://fstream.binance.com/market/stream?streams=';
@@ -99,7 +99,8 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   let frameBackupBusy=false, frameBackupRestored=0;
   let backupBusy=false, backupRestored=0, backupPriorityRestored=0, backupPriorities=[];
   let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0;
-  let flushInFlight=null, flushFailures=0, flushDropped=0,lastFlushAck=null,lastFlushError=null;
+  let flushInFlight=null,forcedDrainInFlight=null, flushFailures=0, flushDropped=0,lastFlushAck=null,lastFlushError=null;
+  let flushLimit=128, flushConsecutiveFailures=0,flushSuccesses=0,flushRetryAt=0,flushBatchScope='ROOT',lastWriteDurationMs=null,acknowledgedSlots=0;
   let subscriptionNonce=1, subscribed=new Set();
   let nativeCount=0;
   const recentlyNative=new Map();
@@ -486,46 +487,78 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     if(error?.name==='TimeoutError'||/\bTIMEOUT\b/.test(String(error?.message||'')))return 'TIMEOUT';
     return 'NETWORK_OR_RESPONSE';
   }
+  function selectWriteBatch(){
+    const entries=[...dirty], at=now();
+    const pin=new Set([...managedSymbols,...reentryWarmSymbols,...warmPriority]);
+    // Fresh native minute closes of monitored symbols get bounded priority
+    // even during recovery bursts. Leave a quarter of each batch for oldest
+    // dirty slots so earlier history cannot starve.
+    const urgent=entries.filter(([k,p])=>p.length===12&&k.split('/')[1]==='1m'&&
+      (pin.has(k.split('/')[0])||p[1]>=at-5*60000));
+    const ordered=[...new Map([...urgent.slice(0,Math.floor(flushLimit*.75)),...entries]).entries()];
+    const scoped=flushConsecutiveFailures>=2||flushLimit<=MIN_FLUSH_BATCH;
+    if(!scoped)return {batch:new Map(ordered.slice(0,flushLimit)),path:storageKey,scope:'ROOT'};
+    const prefix=ordered[0][0].split('/').slice(0,2).join('/')+'/';
+    return {batch:new Map(ordered.filter(([key])=>key.startsWith(prefix)).slice(0,flushLimit)),
+      path:storageKey+'/'+prefix.slice(0,-1),prefix,scope:'SYMBOL_TF'};
+  }
   async function writeBatch(){
-    const batch=new Map([...dirty].slice(0,FLUSH_BATCH_LIMIT));
+    const {batch,path,prefix,scope}=selectWriteBatch(),started=now();
+    flushBatchScope=scope;
     try{
-      await write(storageKey,Object.fromEntries(batch));
+      const payload=Object.fromEntries([...batch].map(([k,v])=>[prefix?k.slice(prefix.length):k,v]));
+      await write(path,payload);
       for(const [key,value] of batch)if(dirty.get(key)===value)dirty.delete(key);
-      lastFlushAck=now();lastFlushError=null;
+      acknowledgedSlots+=batch.size;
+      lastFlushAck=now();lastFlushError=null;flushRetryAt=0;
+      flushConsecutiveFailures=0;
+      if(++flushSuccesses>=3){flushLimit=Math.min(FLUSH_BATCH_LIMIT,flushLimit*2);flushSuccesses=0;}
       return true;
     }catch(error){
-      lastFlushError=classifyWriteError(error);flushFailures++;
-      onLog('closed_history_write_failed:'+lastFlushError);
+      lastFlushError=classifyWriteError(error);flushFailures++;flushConsecutiveFailures++;flushSuccesses=0;
+      if(lastFlushError==='TIMEOUT'||lastFlushError==='HTTP_413'||lastFlushError==='NETWORK_OR_RESPONSE'||/^HTTP_5/.test(lastFlushError))
+        flushLimit=Math.max(MIN_FLUSH_BATCH,Math.floor(flushLimit/2));
+      flushRetryAt=now()+Math.min(60000,5000*2**Math.min(4,flushConsecutiveFailures-1));
+      onLog('closed_history_write_failed:'+lastFlushError+' batch='+batch.size+' scope='+scope);
       return false;
     }finally{
-      // A long outage must remain bounded, and any evicted dirty rows are visible.
+      lastWriteDurationMs=Math.max(0,now()-started);
+      // Retain slots until ACK, including the ambiguous timeout case.
       while(dirty.size>MAX_SYMBOLS*frames.reduce((n,tf)=>n+capFor(tf,'BTCUSDT'),0)){
         dirty.delete(dirty.keys().next().value);flushDropped++;
       }
     }
   }
   function reportFlush(){return {pending:dirty.size,dropped:flushDropped,lastAckAt:lastFlushAck,lastError:lastFlushError};}
+  async function drainWrites(limit,maxMs){
+    const started=now();
+    for(let i=0;i<limit&&dirty.size&&(i===0||now()-started<maxMs);i++){
+      if(!await writeBatch())break;
+    }
+  }
   async function flush(force=false){
     if(!write)return reportFlush();
     if(!force){
       const at=now();
-      if(flushInFlight||!dirty.size||at-lastFlush<10000)return reportFlush();
+      if(forcedDrainInFlight||flushInFlight||!dirty.size||at-lastFlush<10000||at<flushRetryAt)return reportFlush();
       lastFlush=at;
-      const job=writeBatch();flushInFlight=job;
+      const job=drainWrites(NORMAL_BATCH_LIMIT,15000);flushInFlight=job;
       try{await job;}finally{if(flushInFlight===job)flushInFlight=null;}
       return reportFlush();
     }
-    // Handoff must wait for an already in-flight ACK, then drain the closures
-    // that arrived during it. Never allow a concurrent patch of the same ring.
-    let batches=0;
-    while((flushInFlight||dirty.size)&&batches<SHUTDOWN_BATCH_LIMIT){
-      if(flushInFlight){const job=flushInFlight;await job;if(flushInFlight===job)flushInFlight=null;continue;}
-      const job=writeBatch();flushInFlight=job;batches++;
-      let ok=false;
-      try{ok=await job;}finally{if(flushInFlight===job)flushInFlight=null;}
-      if(!ok)break;
-    }
-    return reportFlush();
+    // Wait for the active writer before draining the remaining slots.
+    // Concurrent close callers join the same force drain, never another writer.
+    if(forcedDrainInFlight)return forcedDrainInFlight;
+    const forceJob=(async()=>{
+      if(flushInFlight){const active=flushInFlight;await active;if(flushInFlight===active)flushInFlight=null;}
+      if(dirty.size){
+        const job=drainWrites(SHUTDOWN_BATCH_LIMIT,100000);flushInFlight=job;
+        try{await job;}finally{if(flushInFlight===job)flushInFlight=null;}
+      }
+      return reportFlush();
+    })();
+    forcedDrainInFlight=forceJob;
+    try{return await forceJob;}finally{if(forcedDrainInFlight===forceJob)forcedDrainInFlight=null;}
   }
   function status(){
     let ready=0,observed=0;
@@ -546,6 +579,8 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,
       persistence:{state:flushInFlight?'WRITING':dirty.size?'PENDING':'IDLE',pending:dirty.size,failures:flushFailures,
         dropped:flushDropped,lastAckAt:lastFlushAck,lastError:lastFlushError,
+        acknowledgedSlots,adaptiveBatchLimit:flushLimit,consecutiveFailures:flushConsecutiveFailures,
+        retryAt:flushRetryAt||null,lastWriteDurationMs,lastBatchScope:flushBatchScope,
         oldestReceiptAt:dirty.size?Math.min(...[...dirty.values()].map(p=>p[3])):null},reentryWarmSymbols:reentryWarmSymbols.length,
       historyPriority:{frames:warmFrames,prioritySymbols:warmPriority,policy:'MICRO_FIRST_BOUNDED_FAIR_BACKGROUND',maxPriorityRequests:15,maxRequests:MAX_NATIVE_SYMBOLS},
       historyByTf:Object.fromEntries(warmFrames.map(tf=>[tf,{
