@@ -3,6 +3,8 @@
 // Official all-market mark feed discovers contract names; only final native KLINES are stored.
 const {decode}=require('./paper-usdm-stream');
 const ROOT='paper_usdm_reservoir_v1', TF='5m', STEP=300000, RING=144;
+const MACRO_RINGS=Object.freeze({'1h':24});
+const MACRO_STEPS=Object.freeze({'1h':3600000});
 const MAX_SYMBOLS=1200, SHARD_SIZE=120, MAX_SHARDS=Math.ceil(MAX_SYMBOLS/SHARD_SIZE);
 const MAX_PENDING=MAX_SYMBOLS*12, BATCH=250;
 const HOST='wss://fstream.binance.com/market/stream?streams=';
@@ -17,11 +19,12 @@ function catalogSymbols(message,at){
   return [...new Set(j.data.filter(x=>x?.e==='markPriceUpdate'&&symbolOk(x.s)&&(x.st===undefined||x.st===1)&&
     Number.isSafeInteger(x.E)&&x.E<=at+1000&&at-x.E<=15000).map(x=>x.s))];
 }
-function createReservoir({lane,write,warmMinute=false,now=Date.now,makeSocket=url=>new WebSocket(url),onLog=()=>{}}={}){
+function createReservoir({lane,write,warmMinute=false,warmMacro=false,now=Date.now,makeSocket=url=>new WebSocket(url),onLog=()=>{}}={}){
   if(!['a','b'].includes(lane)||typeof write!=='function')throw new TypeError('Reservoir lane and writer required');
-  const known=new Set(), shards=[], dirty=new Map(), latest=new Map(), minutes=new Map();
+  const known=new Set(), shards=[], dirty=new Map(), latest=new Map(), minutes=new Map(), macroLatest=new Map();
   let lastMinuteFinal=0;
-  const streamNames=s=>warmMinute?[wsName(s),s.toLowerCase()+'@kline_1m']:[wsName(s)];
+  const streamNames=s=>[wsName(s),...(warmMinute?[s.toLowerCase()+'@kline_1m']:[]),
+    ...(warmMacro?Object.keys(MACRO_RINGS).map(tf=>s.toLowerCase()+'@kline_'+tf):[])];
   let catalog=null,catalogAt=0,catalogDue=0,catalogStarted=0,lastSaved=0,lastFinal=0,saved=0,dropped=0,busy=null,stopped=false,lastFlush=0,serial=0;
   function report(msg){try{onLog(msg);}catch{}}
   function addSymbols(input){
@@ -52,6 +55,18 @@ function createReservoir({lane,write,warmMinute=false,now=Date.now,makeSocket=ur
       if(p.packed[0]<end-cap*MINUTE_STEP||p.packed[0]>=end||ring.has(p.packed[0]))return;
       ring.set(p.packed[0],p.packed);lastMinuteFinal=now();
       for(const t of ring.keys())if(t<end-cap*MINUTE_STEP)ring.delete(t);
+      return;
+    }
+    // Slow macro closes are cheap and preserve context before a contract
+    // becomes a candidate. Same native final source, bounded per TF, never
+    // a selection signal or live price. Separate dedupe from the 5m stream.
+    if(warmMacro&&Object.hasOwn(MACRO_RINGS,p.tf)){
+      const step=MACRO_STEPS[p.tf],cap=MACRO_RINGS[p.tf],key=p.sym+':'+p.tf;
+      const end=Math.floor(now()/step)*step;
+      if(p.packed[0]<end-cap*step||p.packed[0]>=end||p.packed[0]<=(macroLatest.get(key)??0))return;
+      macroLatest.set(key,p.packed[0]);
+      dirty.set(p.sym+'/'+p.tf+'/r'+String(Math.floor(p.packed[0]/step)%cap),p.packed);
+      while(dirty.size>MAX_PENDING){dirty.delete(dirty.keys().next().value);dropped++;}
       return;
     }
     if(p.tf!==TF||p.packed[0]<=(latest.get(p.sym)??0))return;
@@ -154,7 +169,7 @@ function createReservoir({lane,write,warmMinute=false,now=Date.now,makeSocket=ur
   function status(){return {mode:'MARKET_HISTORY_ONLY',source:'BINANCE_USDM_NATIVE_KLINE',catalogSource:MARKET_CATALOG,
     catalogAt:catalogAt||null,trackedSymbols:known.size,maxSymbols:MAX_SYMBOLS,shards:shards.length,
     receivingShards:shards.filter(s=>s.last&&now()-s.last<=45000&&s.socket?.readyState===1).length,
-    finalSymbols:latest.size,ring:RING,lastFinalAt:lastFinal||null,lastSavedAt:lastSaved||null,saved,pending:dirty.size,dropped,minuteWarm:minuteStatus()};}
+    finalSymbols:latest.size,ring:RING,lastFinalAt:lastFinal||null,lastSavedAt:lastSaved||null,saved,pending:dirty.size,dropped,minuteWarm:minuteStatus(),macroWarm:{enabled:warmMacro,rings:MACRO_RINGS,final1h:[...macroLatest.keys()].filter(k=>k.endsWith(':1h')).length}};}
   return {updateRoster:addSymbols,tick,flush,close,status,minuteHistory};
 }
-module.exports={createReservoir,catalogSymbols,ROOT,TF,STEP,RING,MAX_SYMBOLS,SHARD_SIZE,MAX_PENDING};
+module.exports={createReservoir,catalogSymbols,ROOT,TF,STEP,RING,MAX_SYMBOLS,SHARD_SIZE,MAX_PENDING,MACRO_RINGS,MACRO_STEPS};

@@ -102,3 +102,31 @@ test('SKYAI closed 22:46 bar confirms fast LTB while the normal E3 invalidation 
  a.ok(signal.dist>20);
  a.equal(inspect({...feed,minute:feed.minute.slice(0,-1)},symbol,now,.05422).status,'GAP');
 });
+
+test('25 Dec macro data replay: AT/PLAY/USELESS retain the paid runner only with actual closed HTF context; RECALL/GWEI controls',()=>{
+ const {selectMacroRunner}=require('../cloud-worker/paper-structural-surf');
+ const fx=require('./fixtures/paper-macro-surf-20261225.json');
+ for(const c of fx.cases){
+  const {symbol,asOfMs:now,frames}=c;
+  const stream={closedWindow(s,tf,n,at){
+   if(s!==symbol)return [];
+   return (frames[tf]||[]).filter(x=>x[5]<at).slice(-n).map(([open,o,h,l,close,end,vol])=>({
+    marketSource:'BINANCE_USDM',marketSymbol:symbol,marketTf:tf,marketOpenTimeMs:open,marketCloseTimeMs:end,
+    marketObservedAtMs:end+1,open:+o,high:+h,low:+l,close:+close,volume:+vol}));
+  }};
+  const wave=readWave(stream,symbol,now);
+  a.equal(wave.state,c.expected,symbol);
+  // Synthetic paid position verifies only the unchanged selection policy;
+  // retrieved exchange history does not establish worker receipt or fill.
+  const w={symbol,paperMacroRunnerVersion:1,paperMacroRunnerPaper:true,paperStructuralSurfVersion:2,
+   paperSurfTrailVersion:3,partialStage:1,beLocked:true,qtyInitial:100,qtyOpen:75,liq1:105,liq2:110,
+   stop:100,initialStop:95,realizedUsd:5,paperNetProtection:{source:'LIQ1_LEDGER_NET',price:100,realizedUsd:5},
+   partials:[{type:'LIQ1',qty:25,at:now-3600000}],openedSec:Math.floor((now-7200000)/1000)};
+  const local={stop:104,tf:'15m'},macro={stop:102,tf:'1h'};
+  const result=selectMacroRunner(w,local,macro,wave,112,now);
+  a.equal(result.trail,['ATUSDT','PLAYUSDT','USELESSUSDT'].includes(symbol)?macro:local,symbol);
+  // A missing 4h row must never manufacture a bullish macro permission.
+  const gapped={closedWindow(s,tf,n,at){return tf==='4h'?stream.closedWindow(s,tf,n,at).slice(-2):stream.closedWindow(s,tf,n,at)}};
+  a.equal(selectMacroRunner(w,local,macro,readWave(gapped,symbol,now),112,now).trail,local,symbol);
+ }
+});

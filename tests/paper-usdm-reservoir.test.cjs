@@ -10,9 +10,9 @@ const catalog=(xs,at=t)=>JSON.stringify({stream:'!markPrice@arr@1s',data:xs.map(
 function final(start,s=sym,closed=true){const T=start+STEP-1,E=closed?T+2:start+10;return {stream:s.toLowerCase()+'@kline_5m',data:{e:'kline',s,E,k:{s,i:'5m',t:start,T,x:closed,o:'1',h:'1.2',l:'.9',c:'1.1',q:'300',Q:'150',n:43,v:'250'}}};}
 const pack=(start,s=sym)=>decode(JSON.stringify(final(start,s)),start+STEP+20).packed;
 function restRow(open){return [open,'1','1.2','.9','1.1','250',open+STEP-1,'300',43,'125','150','0'];}
-function fixture(write=async()=>{},warmMinute=false){
+function fixture(write=async()=>{},warmMinute=false,warmMacro=false){
  let at=t+500;const sockets=[];
- const r=createReservoir({lane:'a',warmMinute,now:()=>at,write,makeSocket:url=>{
+ const r=createReservoir({lane:'a',warmMinute,warmMacro,now:()=>at,write,makeSocket:url=>{
   const hooks={},sent=[];const sock={url,hooks,sent,readyState:1,addEventListener(e,f){hooks[e]=f;},send(raw){sent.push(JSON.parse(raw));},close(){this.readyState=3;}};
   sockets.push(sock);return sock;
  }});
@@ -189,4 +189,45 @@ test('volatile minute warmup bounded to 80 native closes and preserves missing m
  a.equal(f.r.minuteHistory(sym).length,79);a.equal(f.r.status().minuteWarm.ready,0);
  a.equal(f.r.status().minuteWarm.slots,79);a.equal(f.r.status().pending,0);
  f.time(t+181*60000);a.equal(f.r.minuteHistory(sym).length,0);a.equal(f.r.status().minuteWarm.slots,0);
+});
+
+
+test('wide macro prewarms a non-native contract, only exact closed 1h native bars, separate bounded ring',async()=>{
+ const writes=[],f=fixture(async(path,changes)=>writes.push({path,changes}),true,true);
+ f.r.updateRoster(['BTCUSDT']);f.r.tick();f.msg(f.sockets[0],catalog([sym,'BTCUSDT']));f.r.tick();
+ const sock=f.sockets[1];a.ok(sock.sent[0].params.includes('qusdt@kline_1h'));a.ok(!sock.sent[0].params.includes('qusdt@kline_4h'));
+ f.msg(sock,{id:sock.sent[0].id,result:null});
+ const start=Math.floor(t/3600000)*3600000;
+ const macro=(tf,start,closed=true,s=sym)=>{
+  const width=tf==='1h'?3600000:14400000;
+  const j=final(start,s,closed);j.stream=s.toLowerCase()+'@kline_'+tf;j.data.k.i=tf;j.data.k.T=start+width-1;j.data.E=closed?start+width+1:start+1;return j;
+ };
+ f.time(start+3600000+20);f.msg(sock,macro('1h',start));f.msg(sock,macro('1h',start));f.msg(sock,macro('1h',start+3600000,false));
+ f.msg(sock,macro('1h',start,true,'FOREIGNUSDT'));
+ await f.r.flush(true);
+ const changes=writes.flatMap(x=>Object.entries(x.changes));
+ a.deepEqual(changes.map(([k])=>k),[sym+'/1h/r'+(start/3600000%24)]);
+ a.ok(changes.every(([,p])=>p.length===12));a.equal(f.r.status().macroWarm.final1h,1);a.equal(f.r.status().finalSymbols,0);
+});
+test('PLAY missing 4h candle restored via four native hourly receipts from wide lane, no future receipt or mark',async()=>{
+ const width=3600000, four=4*width,now=Date.UTC(2026,11,25,22,5,47),end=Math.floor(now/four)*four;
+ const symbol='PLAYUSDT',start=end-3*four;
+ // Real market geometry is covered separately by the five-case fixture.
+ const row=(start,width,delta=100)=>[start,start+width-1,start+width+1,start+width+delta,1,1.2,.9,1.1,250,300,150,43];
+ const hours=Array.from({length:4},(_,i)=>row(start+i*width,width));
+ // Last two 4h closes exist; the third is absent on BOTH narrow lanes.
+ const narrow4={last:row(end-four,four),prev:row(end-2*four,four)};
+ const calls=[];
+ const read=createRecorderBackupReader({now:()=>now,read:async p=>{
+   calls.push(p);
+   return p==='paper_usdm_recorder_v1/a/'+symbol+'/4h'?narrow4:
+    p===ROOT+'/b/'+symbol+'/1h'?Object.fromEntries(hours.map((r,i)=>[i,r])):null;
+ }});
+ const stream=createPaperUsdmStream({now:()=>now,read:async()=>null,backupRead:read,recordedTfs:['1h','4h'],warmTfs:['1h','4h'],backupFrames:['1h','4h'],
+  makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ stream.updateSymbols([symbol],[symbol]);await new Promise(r=>setImmediate(r));await stream.recoverFrameBackup([symbol]);
+ const rows=stream.closedWindow(symbol,'4h',8,now);a.equal(rows.length,3);a.equal(rows[0].marketOpenTimeMs,start);
+ a.equal(rows[0].marketTransport,'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE');a.equal(rows[0].marketObservedAtMs,now);
+ a.equal(stream.closedWindow(symbol,'4h',8,now-1).length,0);a.equal(stream.window(symbol,'4h',8,now).length,0);
+ a.ok(calls.includes(ROOT+'/b/'+symbol+'/1h'));a.ok(!calls.some(p=>p.startsWith(ROOT)&&p.endsWith('/4h')));
 });
