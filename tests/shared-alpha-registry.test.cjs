@@ -156,3 +156,19 @@ test('cold-start original FAPI fallback remains local unverified, preserves prev
  assert.equal(reg.source,'PANEL_FIREBASE');assert.equal(reg.registryUpdatedAt,saved.updatedAt);
  assert.equal(reg.perpOnlySyms.has('PREONLYUSDT'),false);assert.equal(writes,0);
 });
+
+test('legacy production quote-only sentinel cannot erase the known Alpha registry on blocked REST',async()=>{
+ const reg=make(),legacy={...saved,perpOnlySyms:[symbol,'USDT'],alphaSubTypeSyms:['USDT',symbol]};
+ let writes=0;
+ await ensureAlphaRegistryCached(false,{registry:reg,now:()=>now,read:async()=>legacy,
+   fetchImpl:async()=>({ok:false,status:451}),publish:async()=>{writes++;}});
+ assert.equal(writes,0);assert.equal(reg.loaded,true);assert.equal(reg.registryUpdatedAt,saved.updatedAt);
+ assert.deepEqual([...reg.perpOnlySyms],[symbol]);assert.deepEqual([...reg.alphaSubTypeSyms],[symbol]);
+ assert.equal(describeAlphaRegistry(reg,now).freshness,'STALE');
+ assert.equal(describeAlphaRegistry(reg,now).verified,false);
+ const {parsePanelRegistry}=require('../cloud-worker/shared-alpha-registry');
+ const v2={...legacy,schema:'encryptos.alpha-registry.v2',verification:'COMPLETE',sourceCounts:{futures:100,spot:100,alpha:100,onboard:0,
+   membership:{officialBases:1,perpOnlySyms:2,alphaSubTypeSyms:2}}};
+ assert.equal(parsePanelRegistry(v2,now),null);
+ assert.equal(parsePanelRegistry({...legacy,perpOnlySyms:[symbol,'BAD/USDT']},now),null);
+});
