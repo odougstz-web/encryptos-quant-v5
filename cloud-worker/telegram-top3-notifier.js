@@ -1,7 +1,7 @@
 /**
  * ENCRYPTOS CLOUD TOP 3 TELEGRAM NOTIFIER — DECISÃO E1/E2/E3 COMPARTILHADA COM PAPER/SUPER PAINEL v4.9.0
  * Arquivo Oficial: cloud-worker/telegram-top3-notifier.js (v4.9.0)
- * Node.js 20 Puro (Zero Deps Externas) • Sidecar 24/7 • ML especialista por estratégia
+ * Node.js 22 Puro (Zero Deps Externas) • Sidecar 24/7 • ML especialista por estratégia
  *
  * Mudanças v4.9.0:
  *  1. Cloud e Super Painel usam o mesmo módulo puro js/strategy/shared-e123-decision.js para classificar
@@ -32,7 +32,9 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.52.1';
+const VERSION = '5.6.52.2';
+const {createPaperRuntimeHealth}=require('./paper-runtime-health');
+let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -5168,6 +5170,7 @@ async function runCloudAlertCycle() {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
+    paperRuntimeHealth:paperRuntimeHealth?.snapshot()||null,
     paperMacroContext:macroLoader.status(),
     sweepContext,
     agentLearning:learning,
@@ -5338,6 +5341,7 @@ async function runCloudAlertCycle() {
 async function main() {
   const onceMode = process.argv.includes('--once');
   if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true'){
+    paperRuntimeHealth=createPaperRuntimeHealth();
     paperUsdmStream=createPaperUsdmStream({
       recordedTfs:['1m','5m','15m','1h','4h','1d'],
       warmTfs:['1m','5m','15m','1h','4h','1d'],
@@ -5407,6 +5411,7 @@ async function main() {
   }
   if(dashboardTimer)clearInterval(dashboardTimer);
   if(historyTimer)clearInterval(historyTimer);
+  paperRuntimeHealth?.close();
   dashboard?.stop();
   positionReporter?.stop();
   surfMarketFeed.close();
