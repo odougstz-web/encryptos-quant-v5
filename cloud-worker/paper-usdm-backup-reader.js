@@ -1,12 +1,12 @@
 'use strict';
 // Bounded per-symbol reads. The large market reservoir is never read at its root.
 const {toRow,packHistorical}=require('./paper-usdm-stream');
-const {ROOT,RING,STEP}=require('./paper-usdm-reservoir');
+const {ROOT,RING,STEP,MACRO_STEPS}=require('./paper-usdm-reservoir');
 const SEED_ROOT='paper_usdm_history_seed_v1', REST='BINANCE_USDM_PUBLIC_REST';
 const safe=s=>typeof s==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(s);
 function recentCount(snapshots,sym,tf,at){
-  const step=tf==='1m'?60000:tf==='5m'?STEP:0;if(!step)return 0;
-  const ring=tf==='1m'?320:RING;
+  const step=tf==='1m'?60000:tf==='5m'?STEP:MACRO_STEPS[tf]||0;if(!step)return 0;
+  const ring=tf==='1m'?320:tf==='1h'?96:RING;
   const end=Math.floor(at/step)*step,map=new Set();
   for(const snap of snapshots)for(const p of Object.values(snap||{})){
     if(toRow(p,sym,tf,true,at)&&p[0]>=end-ring*step&&p[0]<end)map.add(p[0]);
@@ -54,6 +54,12 @@ function createRecorderBackupReader({read,now=Date.now,onLog=()=>{}}){
           const raw=(await many([SEED_ROOT+'/'+sym+'/'+tf]))[0],seed=prepareSeed(raw,sym,tf,now());
           if(seed)rows.push(seed);
         }
+      }
+      // A symbol can be absent from both native rosters for hours. Borrow
+      // exact already-recorded macro closes from the existing wide lanes,
+      // only when the per-symbol recorder tail is actually incomplete.
+      if(Object.hasOwn(MACRO_STEPS,tf)&&recentCount(rows,sym,tf,now())<target){
+        rows.push(...(await many(['a','b'].map(l=>ROOT+'/'+l+'/'+sym+'/'+tf))).map(nativeOnly));
       }
       const result={at:now(),target,rows};cache.set(key,result);
       while(cache.size>360)cache.delete(cache.keys().next().value);

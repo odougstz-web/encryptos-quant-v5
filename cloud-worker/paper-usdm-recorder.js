@@ -51,7 +51,7 @@ async function main(){
   const tape=createPaperUsdmStream({storageKey:key,recordedTfs,warmTfs:['1m','5m'],
     read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),
     onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
-  const reservoir=createReservoir({lane,warmMinute:true,write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),onLog:msg=>console.warn('Reservoir '+lane+': '+msg)});
+  const reservoir=createReservoir({lane,warmMinute:true,warmMacro:true,write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),onLog:msg=>console.warn('Reservoir '+lane+': '+msg)});
   let stop=false;
   for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stop=true;});
   // Stagger lane turnover as well as cron start times; bootstrapping both
