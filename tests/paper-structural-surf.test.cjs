@@ -392,3 +392,23 @@ test('adaptive 15m stair is new-position only, requires real partial and preserv
  const book={ok:true,symbol,ts:now,refPrice:109,topBidWalls:[{side:'BID',price:103.8,usd:100000,isFirm:true,isSpoofSuspect:false,exchanges:['BINANCE_PERP']}]};
  a.equal(proposeAdaptiveStair(w,qs,book,109,now,weak).stop,103.7481,'real nearby liquidity only lowers the proposed anchor, never current stop');
 });
+
+test('paid macro runner does not ratchet local structure during confirmed expansion, never reduces stop',()=>{
+ const {selectMacroRunner}=require('../cloud-worker/paper-structural-surf');
+ const now=base+4*3600000,px=125;
+ const w={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,paperMacroRunnerVersion:1,paperMacroRunnerPaper:true,
+   stop:103,qtyOpen:50,partialStage:2,beLocked:true,realizedUsd:20,paperNetProtection:{source:'LIQ1_LEDGER_NET',price:102,realizedUsd:10},
+   partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base+f}]};
+ const h={count:12,at:Math.floor(now/3600000)*3600000,close:120,event:'RANGE',expanding:true};
+ const four={...h,at:Math.floor(now/14400000)*14400000};
+ const wave={symbol,now,tf:'4h',state:'SUSTAINED',frames:{'1h':h,'4h':four}};
+ const local={stop:118,tf:'15m'},macro={stop:112,tf:'1h'};
+ a.equal(selectMacroRunner(w,local,macro,wave,px,now).trail,macro);
+ a.equal(selectMacroRunner(w,local,null,wave,px,now).trail,null);
+ a.equal(selectMacroRunner({...w,stop:115},local,macro,wave,px,now).trail,null);
+ for(const bad of [{...wave,now:now-1},{...wave,state:'UNAVAILABLE'},{...wave,frames:{'1h':h,'4h':{...four,event:'FALSE_BREAK'}}},{...wave,frames:{'1h':{...h,event:'INVALIDATION'},'4h':four}}])
+   a.equal(selectMacroRunner(w,local,macro,bad,px,now).trail,local);
+ for(const bad of [{...w,paperMacroRunnerVersion:undefined},{...w,paperMacroRunnerPaper:false},{...w,paperNetProtection:null},{...w,realizedUsd:-1},{...w,stop:101}])
+   a.equal(selectMacroRunner(bad,local,macro,wave,px,now).trail,local);
+ a.equal(selectMacroRunner(w,local,macro,wave,px,now,true).trail,local);
+});

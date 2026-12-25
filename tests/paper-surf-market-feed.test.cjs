@@ -109,3 +109,22 @@ test('liquidity lifecycle records genuine sampled short fills near PRE-window ra
  const points=appendWaveCheckpoint([],out,now-5*60000);a.equal(points[0].checkpoint,5);
  a.equal(appendWaveCheckpoint(points,out,now-5*60000),null);
 });
+
+test('native adjacent official OI contract evidence is available without liquidity heatmap or LSR, eAssets cannot impersonate it',()=>{
+ const {cohorts}=require('../cloud-worker/usdm-cohorts');
+ const {nativePositioning}=require('../cloud-worker/paper-liquidation-wave');
+ const now=1800000000000+3000,end=Math.floor(now/900000)*900000,symbol='TESTUSDT';
+ const pool=cohorts({source:'BINANCE_USDM',symbol,now,bars:[],oi:[
+  {symbol,timestamp:end-900000,sumOpenInterest:'100'},
+  {symbol,timestamp:end,sumOpenInterest:'110'}
+ ]});
+ a.equal(pool.status,'UNAVAILABLE');a.equal(pool.latest,null);a.equal(pool.positioningStatus,'OBSERVED_NATIVE_POSITIONING');
+ a.equal(pool.positioningLatest.deltaUnits,10);
+ const n=nativePositioning(pool,symbol,now,null);a.equal(n.native.source,'BINANCE_USDM_OI_CONTRACTS');a.equal(n.native.oiDeltaUnits,10);
+ a.equal(nativePositioning(pool,'OTHERUSDT',now,null).native,null);
+ a.equal(nativePositioning({...pool,positioningLatest:{...pool.positioningLatest,start:end-2*900000}},symbol,now,null).native,null);
+ const bad=cohorts({source:'BINANCE_USDM',symbol,now,bars:[],oi:[{symbol,timestamp:end-1800000,sumOpenInterest:'100'},{symbol,timestamp:end,sumOpenInterest:'110'}]});
+ a.equal(bad.positioningStatus,'UNAVAILABLE');
+ const f={mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:now-500,observedAt:now-400,frames:{'5m':{sourceBatchMs:now-500,observedAt:now-400,oiDelta:0,gapMs:2000,oiWindow:{kind:'NATIVE_PANEL_OI_OBSERVATION_WINDOW',previousBatchMs:now-300500,sourceBatchMs:now-500,gapMs:300000,direction:'UP',changePct:5}}}};
+ const e=nativePositioning(null,symbol,now,f);a.equal(e.native,null);a.equal(e.eassets.oiChange,'UP');a.equal(e.eassets.instantOiChange,'FLAT');
+});

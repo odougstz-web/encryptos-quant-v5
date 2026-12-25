@@ -7,17 +7,23 @@ const FRAME={'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
 const positive=n=>Number.isFinite(n)&&n>0;
 const sign=x=>Number.isFinite(x)?x>0?'UP':x<0?'DOWN':'FLAT':null;
 function nativePositioning(pool,symbol,now,timeline){
- const current=pool?.latest;
+ const separate=pool?.positioningLatest;
+ const validSeparate=pool?.positioningStatus==='OBSERVED_NATIVE_POSITIONING'&&
+  ['BINANCE_USDM_OI_CONTRACTS','BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR'].includes(separate?.source)&&
+  separate?.tf==='15m'&&Number.isSafeInteger(separate?.start)&&separate.end-separate.start===900000&&separate.end%900000===0&&
+  Number.isFinite(separate.deltaUnits)&&Number.isFinite(separate.oiDeltaPct);
+ const current=validSeparate?separate:pool?.latest;
  const verified=pool?.symbol===symbol&&pool.source==='BINANCE_USDM'&&pool.model==='USDM_COHORT_V2'&&
-  pool.status==='ESTIMATED'&&Number.isSafeInteger(pool.generatedAt)&&pool.generatedAt<=now&&now-pool.generatedAt<=900000&&
+  (validSeparate||pool.status==='ESTIMATED')&&Number.isSafeInteger(pool.generatedAt)&&pool.generatedAt<=now&&now-pool.generatedAt<=900000&&
   Number.isSafeInteger(current?.end)&&current.end<=pool.generatedAt&&now-current.end<1800000;
  const frame=projectTimelineContext(timeline,null,now).frames['5m'];
  const previous=timeline?.frames?.['5m'];
  const validDelta=frame.liveStatus==='OBSERVED'&&Number.isFinite(previous?.gapMs)&&previous.gapMs>0&&previous.gapMs<=120000;
- return {native:verified?{source:'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR',tf:'15m',end:current.end,
+ return {native:verified?{source:validSeparate?separate.source:'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR',tf:'15m',end:current.end,
   oiDeltaUnits:Number.isFinite(current.deltaUnits)?current.deltaUnits:null,oiDeltaPct:Number.isFinite(current.oiDeltaPct)?current.oiDeltaPct:null,
   lsrDeltaPct:Number.isFinite(current.lsrDeltaPct)?current.lsrDeltaPct:null,lsr:Number.isFinite(current.lsr)?current.lsr:null}:null,
-  eassets:{source:'EASSETS_OBSERVED_NOT_CONTRACT_UNITS',tf:'5m',oiChange:validDelta?frame.oiChange:null,lsrTrend:frame.liveStatus==='OBSERVED'?frame.lsrTrend:null}};
+  eassets:{source:'EASSETS_OBSERVED_NOT_CONTRACT_UNITS',tf:'5m',oiChange:frame.oiWindow?.direction??null,
+    oiWindow:frame.oiWindow??null,instantOiChange:validDelta?frame.oiChange:null,lsrTrend:frame.liveStatus==='OBSERVED'?frame.lsrTrend:null}};
 }
 function describeLiquidationWave({symbol,now,price,stream,observation,pool,timelineContext,wave}={}){
  const positioning=nativePositioning(pool,symbol,now,timelineContext);

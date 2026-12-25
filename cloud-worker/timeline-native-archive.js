@@ -6,6 +6,7 @@ const ROOT='timeline_native_v1', SCHEMA='encryptos.timeline.native.observation.v
 const FRAMES={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1D':86400000,'1W':604800000};
 const FIELDS=['price','price_change','oi','oi_trend','lsr','lsr_trend','ema_trend','trades','trades_level','trades_minute','trades_second','rsi','exp','exp_btc','range_level'];
 const LIMIT=600, MAX_AGE=120000;
+const OI_SAMPLE_MS=30000,OI_MIN_MS=240000,OI_MAX_MS=360000,OI_KEEP_MS=390000;
 const nativeSymbol=s=>/^[A-Z0-9]{1,25}USDT$/.test(s);
 function scalar(v){
   if(Array.isArray(v)){if(v.length!==1)return null;v=v[0];}
@@ -55,8 +56,26 @@ function compareFrame(before,after,sym){
     oiDelta:delta('oi'),oiTrend:val(q,'oi_trend'),lsrTrend:val(q,'lsr_trend'),expBtc:val(q,'exp_btc'),
     expBtcDelta:delta('exp_btc'),range:val(q,'range_level'),rangePrevious:val(p,'range_level'),trades:val(q,'trades_minute'),tradesChange:delta('trades_minute')};
 }
+// A distinct observed window avoids reporting every unchanged two-second
+// panel tick as proof of flat OI. Do not invent candles or native units.
+// Retain only up to 14 sampled endpoints per currently observed symbol.
+function observeOiWindow(memory,batch,sym){
+  const v=batch.rows[sym]?.[FIELDS.indexOf('oi')],at=batch.sourceBatchMs;
+  if(!(Number.isFinite(v)&&v>0)||!Number.isSafeInteger(at))return null;
+  const kept=(memory.get(sym)||[]).filter(x=>x.at<at&&at-x.at<=OI_KEEP_MS);
+  const prior=kept.filter(x=>at-x.at>=OI_MIN_MS&&at-x.at<=OI_MAX_MS)
+    .sort((a,b)=>Math.abs(at-a.at-300000)-Math.abs(at-b.at-300000))[0];
+  if(!kept.length||at-kept.at(-1).at>=OI_SAMPLE_MS)kept.push({at,value:v});
+  memory.delete(sym);memory.set(sym,kept.slice(-14));
+  while(memory.size>160)memory.delete(memory.keys().next().value);
+  if(!prior)return null;
+  const delta=v-prior.value;
+  return {kind:'NATIVE_PANEL_OI_OBSERVATION_WINDOW',previousBatchMs:prior.at,sourceBatchMs:at,
+    gapMs:at-prior.at,direction:delta>0?'UP':delta<0?'DOWN':'FLAT',changePct:delta/prior.value*100};
+}
 function createTimelineNativeArchive({fbRequest,secret,now=Date.now,writeContext,log=()=>{}}){
   const key=keyFrom(secret);
+  const oiMemory=new Map();
   let state=null, previous={}, livePrevious={}, recentChanges={}, queue=null, busy=false, lastSource=0, lastArchiveAt=0;
   let status=key?'WAITING_SOURCE':'DISABLED_NO_PRIVATE_KEY';
   const path=(tf,bucket)=>'frames/'+tf+'/'+String(bucket%LIMIT);
@@ -101,13 +120,14 @@ function createTimelineNativeArchive({fbRequest,secret,now=Date.now,writeContext
             const compare=compareFrame(old,b,sym);
             const base=compareFrame(previous[tf],b,sym);
             const k=sym+'/'+tf;
+            const oiWindow=tf==='5m'?observeOiWindow(oiMemory,b,sym):null;
             if(compare.emaChanged&&compare.gapMs>0&&compare.gapMs<=MAX_AGE){
               const existing=(recentChanges[k]||[]).filter(e=>b.sourceBatchMs-e.at<=300000);
               existing.push({from:compare.emaPrevious,to:compare.ema,at:b.sourceBatchMs,previousAt:compare.previousBatchMs,expBtcDelta:compare.expBtcDelta});
               recentChanges[k]=existing.slice(-3);
             }
             const transitions=(recentChanges[k]||[]).filter(e=>b.sourceBatchMs-e.at<=300000);
-            (summaries[sym]??={})[tf]={...compare,bucketOiDelta:base?.oiDelta??null,bucketExpBtcDelta:base?.expBtcDelta??null,
+            (summaries[sym]??={})[tf]={...compare,...(tf==='5m'?{oiWindow}:{}),bucketOiDelta:base?.oiDelta??null,bucketExpBtcDelta:base?.expBtcDelta??null,
               recentEmaTransitions:transitions,ignitionHint:tf==='1m'&&transitions.at(-1)?.to==='POSITIVE'&&
                 compare.ema==='POSITIVE'&&compare.expBtc>0?'EMA_POSITIVE_EXP_BTC_POSITIVE':null};
           }
@@ -124,11 +144,12 @@ function createTimelineNativeArchive({fbRequest,secret,now=Date.now,writeContext
           if(!ok)throw Error('archive write not confirmed');
           state=cursor;lastArchiveAt=now();for(const [tf,b] of Object.entries(item.batches))if(state.frames[tf]?.bucket===b.bucket&&(!previous[tf]||b.bucket>previous[tf].bucket))previous[tf]=b;
         }
+        for(const [sym,points] of oiMemory)if(!points.some(x=>item.ts-x.at<=OI_KEEP_MS))oiMemory.delete(sym);
         for(const k of Object.keys(recentChanges))if(!recentChanges[k].some(e=>item.ts-e.at<=300000))delete recentChanges[k];
         if(writeContext)writeContext({schema:'encryptos.timeline.live.context.v1',source:'NATIVE_PANEL_OBSERVATIONS',sourceBatchMs:item.ts,observedAt:item.captured,symbols:summaries});
         status='RECEIVING';
       }
-    }catch(e){status='ARCHIVE_UNAVAILABLE';state=null;previous={};livePrevious={};recentChanges={};log('TL-NATIVE','Archive unavailable; original collector and Paper unaffected.');}
+    }catch(e){status='ARCHIVE_UNAVAILABLE';state=null;previous={};livePrevious={};recentChanges={};oiMemory.clear();log('TL-NATIVE','Archive unavailable; original collector and Paper unaffected.');}
     finally{busy=false;if(queue)void drain();}
   }
   function health(){
