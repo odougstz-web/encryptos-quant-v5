@@ -32,7 +32,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.52.2';
+const VERSION = '5.6.52.3';
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
@@ -4362,6 +4362,7 @@ async function drainPaperEntryNotices(notices,onError){
 }
 
 async function runCloudAlertCycle() {
+  paperRuntimeHealth?.startCycle();
   const eng = loadRealEngineInVm();
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
 
@@ -4526,6 +4527,7 @@ async function runCloudAlertCycle() {
   await publishConfigSyncReceipt('telegramCloud', cloudCfg, configReceivedAt, configReceiptStatus, cycle, cfg);
   await ensureAlphaRegistryCached(false);
 
+  paperRuntimeHealth?.phase('FUNNEL');
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const timelineRead=readNativeTimelineContext(stdLatestRemote?.ts);
   const timelineContext=timelineRead.context;
@@ -4601,12 +4603,14 @@ async function runCloudAlertCycle() {
   void paperUsdmStream?.recoverBackup(candidates);
   let logDirty = recoveryLogDirty;
 
+  paperRuntimeHealth?.phase('MANAGEMENT');
   let stateDirty = recoveryStateDirty;
   stateDirty = (await processManualCommandIfAny(cfg, stdCoins, tgState)) || stateDirty;
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
   if(recordFastQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
 
+  paperRuntimeHealth?.phase('LEARNING_AND_INTAKE');
   if(paperLedgerReady)canonicalPaperState=getPaperLedger().getCachedState()||canonicalPaperState;
   const paperSession=canonicalPaperState?.account?.paperSession;
   cfg.paperSessionId=paperSession?.id||null;
@@ -4651,6 +4655,7 @@ async function runCloudAlertCycle() {
   let telegramEntryConfirmed = 0;
   const paperKlineBudget = { remaining: 4 };
 
+  paperRuntimeHealth?.phase('ENTRY');
   const paperEntryNotices=[];
   const macroLoader=createPaperMacroLoader();
   const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(macroLoader.load):null;
@@ -5145,6 +5150,7 @@ async function runCloudAlertCycle() {
     });
   }
 
+  paperRuntimeHealth?.phase('DIAGNOSTICS');
   // Diagnostic stage is downstream of all entry/exit decisions.
   let sweepContext = null;
   try {
@@ -5166,6 +5172,7 @@ async function runCloudAlertCycle() {
   try { strategyLab=projectLab(cloudCfg?.strategyLab,tgState.watching,
     paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null,
     tgState.signalDiagnostics?.recent||cycleSamples,paperUsdmStream,Date.now()); } catch (_) { /* Diagnostic only. */ }
+  paperRuntimeHealth?.phase('STREAM_STATUS');
   const radarPublication={
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
@@ -5341,7 +5348,7 @@ async function runCloudAlertCycle() {
 async function main() {
   const onceMode = process.argv.includes('--once');
   if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true'){
-    paperRuntimeHealth=createPaperRuntimeHealth();
+    paperRuntimeHealth=createPaperRuntimeHealth({profile:true});
     paperUsdmStream=createPaperUsdmStream({
       recordedTfs:['1m','5m','15m','1h','4h','1d'],
       warmTfs:['1m','5m','15m','1h','4h','1d'],
