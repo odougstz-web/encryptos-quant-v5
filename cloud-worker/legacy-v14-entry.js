@@ -1,4 +1,5 @@
 'use strict';
+const {describeLotMinimum}=require('./paper-lot-minimum-shadow');
 const {createRuntime,REFERENCE_COMMIT}=require('./legacy-v14-runtime.js');
 const {validateLegacyPaper}=require('./paper-legacy-live.js');
 const {measuredTaker}=require('../js/strategy/shared-e123-decision.js');
@@ -193,7 +194,8 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     ? structuralRisk({rows,entry,setup,cfg,reentry:reentry||microRecovery}):null;
   const stop=structural?structural.ok?structural.stop:null:p?.stop;
   const leverage=structural?structural.ok?structural.leverage:null:Math.min(10,Number(cfg.leverage)||10);
-  const sizeCheck=approved&&cfg.paperSessionId?PaperExecution.sizeWithMarketRules(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage,cfg.paperOrderRules?.(sym),cfg.paperMarginRiskV2?{marginPct:cfg.paperMarginPct,lossRoePct:cfg.paperLossRoePct}:null):null;
+  const orderRules=approved&&cfg.paperSessionId?cfg.paperOrderRules?.(sym):null;
+  const sizeCheck=approved&&cfg.paperSessionId?PaperExecution.sizeWithMarketRules(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage,orderRules,cfg.paperMarginRiskV2?{marginPct:cfg.paperMarginPct,lossRoePct:cfg.paperLossRoePct}:null):null;
   const size=approved?(sizeCheck?sizeCheck.size:PaperExecution.size(entry,stop,Number(cfg.capitalUsd),Number(cfg.riskPerTradePct),leverage)):null;
   // Preserve the original targets and strategy. Risk is applied only to the
   // new position, not to historical or active positions.
@@ -239,7 +241,11 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
     visited:available&&pools.latest?pools.recent.length:null,...(liquidationWave?{liquidationWave}:{} )};
   const waveLifecycle=describeWaveLifecycle({wave,nativeInputs,timelineContext,now:at,bucket:candidate.bucket,selectedSetup:setup,approved:approved&&!veto,veto,localValidity:ltbValidity,reentry});
   const e3RefinementShadow=observeE3Refinement({setup,at,microGate,ltbValidity,legacyReceipt:receipt});
-  const structureAudit={contextV1,waveLifecycle,...(e3RefinementShadow?{e3RefinementShadow}:{}),...(liquidationWave?{liquidationWave}:{}),wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
+  let lotMinimumShadow=null;
+  if(veto==='PAPER_LOTE_ABAIXO_MINIMO_USDM'&&validateLegacyPaper(receipt,{symbol:sym,side:'LONG',tf,setup,entry,stop,nowMs:clock()}).ok){
+    lotMinimumShadow=describeLotMinimum({veto,receipt,sizeCheck,rules:orderRules,entry,stop,liq1,leverage,cfg});
+  }
+  const structureAudit={contextV1,waveLifecycle,...(lotMinimumShadow?{lotMinimumShadow}:{}),...(e3RefinementShadow?{e3RefinementShadow}:{}),...(liquidationWave?{liquidationWave}:{}),wideStopShadow:observeWideStop(structural,entry,cfg),paperTrigger:null,legacyReceipt:receipt,legacyReference:REFERENCE_COMMIT,
     legacyOriginal:invalidatedOriginal||result,...(invalidatedOriginal?{refinedOriginal:result}:{}),...(ltbValidity?{ltbValidity}:{}),entryDecision,...(trap?{entryTrap:trap}:{}),...(microCheck?{microTiming:microCheck}:{}),...(reentry?.kind==='HARD_STOP'?{hardStopRecovery:reentry}:{}),...(fastLtbCheck?{fastLtbCheck}:{}),...(timelineEntryCheck?{timelineEntryCheck}:{}),...(timelineEntryAssist?{timelineEntryAssist}:{}),...(structural?{structuralRisk:structural}:{}),...(fastLtb?{fastLtb,fastLtb15m:laterQuarter(fastStream,sym,fastLtb,at)}:{}),...(microGate?{microGate}:{}),firstEffectiveVeto:veto,paperKlines:{source,failure:null,contextMarket:'BINANCE_USDM'}};
   const stats={totalExec:null,winRate:null,oosNetPct:null}; // No independent statistical gate.
   const strategyName=(result.chosenEngine?.shortName||'Super Painel v1.4')+' ('+(result.accumLabel||candidate.accum?.label||'')+')';

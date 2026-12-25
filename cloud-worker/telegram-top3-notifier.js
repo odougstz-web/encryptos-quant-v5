@@ -32,11 +32,12 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.55.1';
+const VERSION = '5.6.56';
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
+const {rememberLotMinimum,observePath}=require('./paper-lot-minimum-shadow');
 const {inspectEntryTrap}=require('./paper-entry-trap');
 const {refreshRegistry,describeAlphaRegistry,publishVerifiedRegistry}=require('./shared-alpha-registry');
 const paperMicroTiming=require('./paper-micro-timing').createMicroTiming();
@@ -1808,6 +1809,7 @@ function recordSignalCandidate(tgState, event) {
     intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
     entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,
+    ...(event.structureAudit?.lotMinimumShadow?{lotMinimumShadow:event.structureAudit.lotMinimumShadow}:{}),
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
@@ -4058,6 +4060,7 @@ async function ensureRuntimeStateLoaded() {
     fourPillarPrevSummary: (s?.fourPillarPrevSummary && typeof s.fourPillarPrevSummary === 'object') ? s.fourPillarPrevSummary : {},
     decisionLog: Array.isArray(prevLog?.items) ? prevLog.items : [],
     signalDiagnostics: s?.signalDiagnostics && typeof s.signalDiagnostics === 'object' ? s.signalDiagnostics : null,
+    lotMinimumShadows: Array.isArray(s?.lotMinimumShadows)?s.lotMinimumShadows.slice(0,64):[],
     realizedPaperUsd: Number(s?.realizedPaperUsd) || 0,
     paperDay: s?.paperDay || null,
     mlModel: ensureMlModel(s?.mlModel),
@@ -4789,6 +4792,9 @@ async function runCloudAlertCycle() {
     });
 
     cycleSamples.push(decisionSample);
+    if(!res.signal&&decisionSample.entryJournal?.lotMinimumShadow){
+      tgState.lotMinimumShadows=rememberLotMinimum(tgState.lotMinimumShadows,decisionSample.entryJournal.lotMinimumShadow,Date.now());
+    }
     if (!res.signal) {
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
       if (appendDecisionToBlackBox(tgState, {
@@ -5198,6 +5204,7 @@ async function runCloudAlertCycle() {
     sweepContext,
     agentLearning:learning,
     paperSurfMarket:{...surfMarketFeed.status(),archive:liquidationArchive.status()},
+    paperLotMinimumShadows:(tgState.lotMinimumShadows=rememberLotMinimum(tgState.lotMinimumShadows,null,Date.now()).map(row=>observePath(row,paperUsdmStream,Date.now()))),
     paperEngineEdition:'SUPER_ENGINE_DEFINITIVE_PAPER',
     strategyLab,
     timelineHistoryQueue:timelineHistoryQueue.status(),
