@@ -32,7 +32,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.52';
+const VERSION = '5.6.52.1';
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -5379,7 +5379,14 @@ async function main() {
   telegramPositionReporter=positionReporter;
   let dashboardTimer=null;
   // Independent bounded history writer; never wait on it in the engine cycle.
-  const historyTimer=paperUsdmStream?setInterval(()=>void paperUsdmStream.flush(),10000):null;
+  const historyTimer=paperUsdmStream?setInterval(()=>{
+    paperUsdmStream.tick();
+    void paperUsdmStream.flush();
+    // Recovery and socket maintenance cannot depend on the duration of a
+    // Paper cycle. The recovery function retains its bounded concurrency,
+    // per-symbol backoff, and most recently confirmed native priorities.
+    void paperUsdmStream.recoverFrameBackup();
+  },10000):null;
   if(dashboard?.enabled){
     void dashboard.start();
     dashboardTimer=setInterval(()=>{void dashboard.poll();void positionReporter?.tick();},5000);
