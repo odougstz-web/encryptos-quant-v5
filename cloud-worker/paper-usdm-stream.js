@@ -471,10 +471,10 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   // Surf combines final bars from two frames before it checks continuity.
   // Keep this separate from the fresh, gap-free windows used for entry and tape.
   function availableClosedBars(sym,tf,limit,at=now()){
-    if((tf!=='5m'&&tf!=='15m')||!wanted.has(sym)||!Number.isSafeInteger(at)||!Number.isSafeInteger(limit)||limit<=0)return [];
+    if((tf!=='1m'&&tf!=='5m'&&tf!=='15m')||!wanted.has(sym)||!Number.isSafeInteger(at)||!Number.isSafeInteger(limit)||limit<=0)return [];
     const step=MS[tf], open=Math.floor(at/step)*step, rows=[];
     for(let i=1;i<=Math.min(capFor(tf,sym),limit);i++){
-      const row=tf==='15m'?nativeClose(sym,tf,open-i*step,at):closedRow(sym,tf,open-i*step,at);
+      const row=tf==='15m'||tf==='1m'?nativeClose(sym,tf,open-i*step,at):closedRow(sym,tf,open-i*step,at);
       if(row)rows.push(row);
     }
     return rows.reverse();

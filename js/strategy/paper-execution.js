@@ -87,9 +87,21 @@
     }
     // Solve net = 0 using the same average entry/exit fee as the ledger.
     const be = entry * (1 + dir * cost / 2) / (1 - dir * cost / 2);
-    if (!pos.beLocked && pos.beTriggerRoePct > 0 && reached(entry * (1 + dir * (pos.beTriggerRoePct / leverage) / 100)) && reached(be)) {
-      lock(be);
-      result.events.push({ type: 'BE' });
+    // New PAPER positions may use the exact contemporaneous structural
+    // decision supplied by the Cloud. Existing plans and browser/legacy
+    // positions keep the original behavior; no stop is ever moved down.
+    const decision=cfg?.paperAdaptiveBeDecision;
+    const adaptive=structural&&pos.paperAdaptiveBeVersion===1&&pos.paperAdaptiveBePaper===true&&
+      side==='LONG'&&result.stage===0&&!result.beLocked&&decision?.version===1&&decision.entry===entry&&decision.price===price&&
+      Number.isSafeInteger(decision.at)&&['DEFER','PROTECT'].includes(decision.mode);
+    const previouslyArmed=adaptive&&Number.isSafeInteger(decision.armedAt)&&decision.armedAt<=decision.at;
+    if (!pos.beLocked && pos.beTriggerRoePct > 0 && (reached(entry * (1 + dir * (pos.beTriggerRoePct / leverage) / 100))||previouslyArmed) && reached(be)) {
+      if(adaptive&&decision.mode==='DEFER'&&Number.isFinite(decision.stop)&&decision.stop>=result.stop&&decision.stop>=pos.initialStop&&decision.stop<be&&decision.stop<price){
+        if(decision.stop>result.stop){result.stop=decision.stop;result.events.push({type:'BE_ADAPTIVE_DEFENDED'});}
+      }else {
+        lock(be);
+        result.events.push({ type: 'BE' });
+      }
     }
     for (const stage of [1, 2]) {
       const level = stage === 1 ? pos.liq1 : pos.liq2;
