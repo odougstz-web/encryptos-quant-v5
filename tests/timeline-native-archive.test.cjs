@@ -94,3 +94,14 @@ test('local IPC buffer bounded, future or invalid context never becomes latest d
   writeLocalContext(file,context(S+250000));a.equal(fs.readdirSync(file+'.history').length,1);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('real observed 5m OI endpoints distinguish unchanged fast ticks from a meaningful interval, no extra archive writes',async()=>{
+ const m=memory();let clock=S+100;const contexts=[];const c=createTimelineNativeArchive({fbRequest:m.fb,secret,now:()=>clock,writeContext:x=>contexts.push(x)});
+ const sample=async (offset,oi)=>{clock=S+offset+100;c.offer([['SKYAIUSDT',{'oi:5m':oi}]],S+offset);await c.idle();return contexts.at(-1).symbols.SKYAIUSDT['5m'];};
+ a.equal((await sample(0,100)).oiWindow,null);
+ a.equal((await sample(2000,100)).oiDelta,0);
+ a.equal((await sample(120000,110)).oiWindow,null);
+ const last=await sample(300000,110);a.equal(last.oiDelta,0);a.equal(last.oiWindow.direction,'UP');a.equal(last.oiWindow.gapMs,300000);a.ok(Math.abs(last.oiWindow.changePct-10)<1e-8);
+ a.equal((await sample(900000,115)).oiWindow,null,'missing interval must not imply unchanged OI');
+ a.equal(c.health().frames['5m'].samples,3);
+});

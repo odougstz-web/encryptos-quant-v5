@@ -13,6 +13,15 @@ function fresh(native,asOf){
    native.sourceBatchMs<=native.observedAt&&native.observedAt<=asOf&&
    asOf-native.sourceBatchMs<=MAX_AGE;
 }
+function observedOiWindow(last){
+ const w=last?.oiWindow;
+ if(w?.kind!=='NATIVE_PANEL_OI_OBSERVATION_WINDOW'||w.sourceBatchMs!==last?.sourceBatchMs||
+    !Number.isSafeInteger(w.previousBatchMs)||!Number.isSafeInteger(w.sourceBatchMs)||
+    w.gapMs!==w.sourceBatchMs-w.previousBatchMs||w.gapMs<240000||w.gapMs>360000||
+    !['UP','DOWN','FLAT'].includes(w.direction)||!Number.isFinite(w.changePct)||w.direction!==direction(w.changePct))return null;
+ return {kind:w.kind,previousBatchMs:w.previousBatchMs,sourceBatchMs:w.sourceBatchMs,gapMs:w.gapMs,
+    direction:w.direction,changePct:w.changePct};
+}
 function summarizeFrame(tf,live,historical,asOf){
  const last=live&&Number.isSafeInteger(live.sourceBatchMs)&&Number.isSafeInteger(live.observedAt)&&
    live.sourceBatchMs<=live.observedAt&&live.observedAt<=asOf&&
@@ -29,7 +38,7 @@ function summarizeFrame(tf,live,historical,asOf){
    historicalEma:ema(hist?.ema),liveEma:current,
    emaTransition:change?.to===current?{from:change.from,to:change.to,at:change.at,previousAt:change.previousAt}:null,
    relativeBtc:direction(last?.expBtc),relativeBtcChange:direction(last?.expBtcDelta),
-   oiChange:direction(last?.oiDelta),oiTrend:direction(last?.oiTrend),lsrTrend:direction(last?.lsrTrend),
+   oiChange:direction(last?.oiDelta),...(tf==='5m'?{oiWindow:observedOiWindow(last)}:{}),oiTrend:direction(last?.oiTrend),lsrTrend:direction(last?.lsrTrend),
    activity:direction(last?.tradesChange),rangeLevel:range,rangeTransition:range!==null&&before!==null&&range!==before?
      {from:before,to:range}:null};
 }

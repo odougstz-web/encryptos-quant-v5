@@ -75,3 +75,8 @@ test('observed bars bypassed by the execution cursor are not falsely identified 
  const later={...p,paperSurfClosedThrough:t+3*M,paperSurfCoverage:r};
  a.strictEqual(reconcileExitCoverage(later,{closed:[rows[2]]},rows,at+100),r);
 });
+
+test('official net contract units may confirm fuel independently of unavailable LSR, but raw eAssets OI never can',()=>{
+ a.equal(read({positioning:{native:{...positioning.native,source:'BINANCE_USDM_OI_CONTRACTS',lsrDeltaPct:null}}}).mode,'DEFER');
+ a.equal(read({positioning:{eassets:{source:'EASSETS_OBSERVED_NOT_CONTRACT_UNITS',oiChange:'UP',oiWindow:{changePct:20},lsrTrend:'DOWN'}}}).mode,'PROTECT');
+});

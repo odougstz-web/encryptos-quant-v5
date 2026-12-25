@@ -9,7 +9,7 @@ const high=rows=>Math.max(...rows.map(b=>b.high));
 const low=rows=>Math.min(...rows.map(b=>b.low));
 
 // A late observation, a missing minute or a spot row breaks the usable tail.
-function confirmed(rows,symbol,tf,now){
+function confirmed(rows,symbol,tf,now,allowedTransports=transports){
   const step=steps[tf], end=Math.floor(now/step)*step;
   if(!step||!Array.isArray(rows))return [];
   const bars=rows.filter(b=>b?.marketOpenTimeMs<end).slice(-240);
@@ -17,7 +17,7 @@ function confirmed(rows,symbol,tf,now){
   while(i){
     const b=bars[i-1], start=end-(bars.length-i+1)*step;
     if(b.marketSymbol!==symbol || b.marketTf!==tf || b.marketSource!=='BINANCE_USDM' ||
-       !transports.has(b.marketTransport) || b.marketOpenTimeMs!==start || b.marketCloseTimeMs!==start+step-1 ||
+       !allowedTransports.has(b.marketTransport) || b.marketOpenTimeMs!==start || b.marketCloseTimeMs!==start+step-1 ||
        !Number.isSafeInteger(b.marketObservedAtMs) || b.marketObservedAtMs<start+step || b.marketObservedAtMs>now ||
        ![b.open,b.high,b.low,b.close].every(Number.isFinite) || !(b.low>0 && b.low<=Math.min(b.open,b.close) &&
        b.high>=Math.max(b.open,b.close))) break;
@@ -68,12 +68,22 @@ function capture({symbol,now,stream,decision}){
   const one=get('1m'), five=get('5m'), quarter=get('15m');
   const box=breakout(one,five);
   const sweep=observeSweep({symbol,one,five,quarter,now});
-  // Macro evidence belongs to the observation only. No live candle or
-  // lower-frame aggregate may stand in for a native final 1h / 4h bar.
-  const macro=tf=>confirmed(stream?.closedWindow?.(symbol,tf,96,now),symbol,tf,now)
-    .filter(b=>['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST'].includes(b.marketTransport)&&
-      b.time===b.marketOpenTimeMs/1000);
-  const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter,'1h':macro('1h'),'4h':macro('4h')},side:'LONG',asOfSec:Math.floor(now/1000)});
+  // Observation only. The official recorder preserves an actual final
+  // bar; the checksum-verified archive/fully aligned closed aggregates are
+  // legitimate macro context, but never mislabeled as native exchange bars.
+  // Keep the strict micro timing allowlist and original entry authority.
+  const macro=tf=>{
+    const allowed=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECORDER_WS',
+      'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE',tf==='1h'?'BINANCE_USDM_PUBLIC_ARCHIVE_1H':'BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE']);
+    const input=stream?.closedWindow?.(symbol,tf,96,now)||[];
+    return confirmed((Array.isArray(input)?input:[]).map(b=>b?.time===b?.marketOpenTimeMs/1000?b:{...b,marketTransport:null}),symbol,tf,now,allowed);
+  };
+  const hour=macro('1h'),four=macro('4h');
+  const evidence=evaluateClosedPhaseEvidence({series:{'5m':five,'15m':quarter,'1h':hour,'4h':four},side:'LONG',asOfSec:Math.floor(now/1000)});
+  const phaseMacroSources=Object.fromEntries([['1h',hour],['4h',four]].map(([tf,bars])=>{
+    const sources={};for(const b of bars)sources[b.marketTransport]=(sources[b.marketTransport]||0)+1;
+    return [tf,{closed:bars.length,sources,qualifies:!evidence.missingTf.includes(tf)}];
+  }));
   const phase=evidence.phase==='F0'?null:evidence.phase;
   const route=sweep.stage==='RESUMED' && sweep.macroAccepted?'RECLAIM':
     box.state==='WARMUP'?'WARMUP':box.state==='ABOVE'?(sweep.stage==='WARMUP'?'BREAK_ONLY':'DIRECT'):'UNCONFIRMED';
@@ -82,7 +92,7 @@ function capture({symbol,now,stream,decision}){
     last.observedBuyQuote>=0 && last.observedBuyQuote<=last.volume ? last.observedBuyQuote/last.volume:null;
   return {version:1,asOfMs:now,symbol,phase,route,box,sweep,close:last?.close??null,buyShare,
     source:'BINANCE_USDM_CLOSED',phaseClose5mMs:evidence.close5mSec===null?null:1000*evidence.close5mSec,close5mMs:last5?last5.marketCloseTimeMs+1:null,
-    microAcceptance:microAcceptance(one,decision.price,route==='RECLAIM'?sweep.hi:box.state==='ABOVE'?box.ceiling:null),phaseMissingTf:evidence.missingTf,close1mMs:last?last.marketCloseTimeMs+1:null,
+    microAcceptance:microAcceptance(one,decision.price,route==='RECLAIM'?sweep.hi:box.state==='ABOVE'?box.ceiling:null),phaseMissingTf:evidence.missingTf,phaseMacroSources,close1mMs:last?last.marketCloseTimeMs+1:null,
     level:route==='RECLAIM'?sweep.hi:['DIRECT','BREAK_ONLY','UNCONFIRMED'].includes(route)?box.ceiling??null:null,
     ltb:typeof decision.ltbBroken==='boolean'?decision.ltbBroken:null,
     stopPct:decision.plan?.stopDistPct??null,bePct:decision.beTriggerSpotPct??null,

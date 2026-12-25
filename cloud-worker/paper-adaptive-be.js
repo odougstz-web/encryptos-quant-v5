@@ -17,7 +17,7 @@ function decideAdaptiveBe({w,price,now,five,quarter,positioning,liquidation,hasG
  // protective level has already been tightened, retain the existing plan.
  if(w.stop>=be||price<=w.stop||w.vacuumWarned||w.resetTightened)return null;
  const native=positioning?.native;
- const nativeFuel=native?.source==='BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR'&&freshness(native.end,now,20*M)&&Number.isFinite(native.oiDeltaUnits)&&native.oiDeltaUnits>0;
+ const nativeFuel=['BINANCE_USDM_OI_CONTRACTS','BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR'].includes(native?.source)&&freshness(native.end,now,20*M)&&Number.isFinite(native.oiDeltaUnits)&&native.oiDeltaUnits>0;
  const event=liquidation?.stage==='UPPER_SWEEP_OBSERVED_ACCEPTED'&&liquidation.symbol===w.symbol&&freshness(liquidation.asOfMs,now,M)&&liquidation.accepted===true&&positive(liquidation.nearShortUsd);
  const fuel=nativeFuel?'OI_CONTRACTS_EXPANDING':event?'OBSERVED_SHORT_SWEEP_ACCEPTED':null;
  const strong=!hasGap&&!failed(five)&&!failed(quarter)&&five.expanding===true&&quarter.expanding===true&&higherLow(quarter)&&Boolean(fuel);

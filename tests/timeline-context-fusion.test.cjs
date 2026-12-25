@@ -60,3 +60,12 @@ test('five priority frames, daily and optional frames remain visible but never r
  a.deepEqual(r.macro.liveFrames,['4h']);a.equal(r.frames['1D'].liveStatus,'OBSERVED');
  a.equal(r.phase,'REVERSAL_CONTEXT_UP');
 });
+
+test('OI interval observation is causal and separate from an unchanged fast sample',()=>{
+ const a0=T-1000,w={kind:'NATIVE_PANEL_OI_OBSERVATION_WINDOW',sourceBatchMs:a0,previousBatchMs:a0-300000,gapMs:300000,direction:'UP',changePct:4};
+ const x=projectTimelineContext(snap({'5m':frame({oiDelta:0,oiWindow:w})}),null,T).frames['5m'];
+ a.equal(x.oiChange,'FLAT');a.equal(x.oiWindow.direction,'UP');a.equal(x.oiWindow.gapMs,300000);
+ for(const invalid of [{...w,previousBatchMs:a0+1},{...w,sourceBatchMs:T+1},{...w,direction:'DOWN'}]){
+  a.equal(projectTimelineContext(snap({'5m':frame({oiWindow:invalid})}),null,T).frames['5m'].oiWindow,null);
+ }
+});

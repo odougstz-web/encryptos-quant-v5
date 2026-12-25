@@ -223,3 +223,23 @@ test('liquidation wave is an as-of entry feature only, old Vec16 remains intact,
  assert.equal(out[0].vec16.length,16);
  assert.equal(assess(fit(out),out[0]).every(x=>x.mode==='SHADOW_ONLY'),true);
 });
+
+test('macro phase accepts actual recorder and verified official archive evidence with provenance, never a future or wrong-contract aggregate',()=>{
+ const now=time('06:03:32');
+ const make=(tf,n)=>{const ms={'1h':3600000,'4h':14400000}[tf],end=Math.floor(now/ms)*ms;
+  return Array.from({length:n},(_,i)=>{const t=end-(n-i)*ms;return {time:t/1000,marketSource:'BINANCE_USDM',
+   marketTransport:i>=n-3?'BINANCE_USDM_RECORDER_WS':tf==='1h'?'BINANCE_USDM_PUBLIC_ARCHIVE_1H':'BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE',
+   marketSymbol:symbol,marketTf:tf,marketOpenTimeMs:t,marketCloseTimeMs:t+ms-1,marketObservedAtMs:t+ms,
+   open:100+i,low:99+i,high:102+i,close:101+i,volume:10000};});};
+ const hour=make('1h',96),four=make('4h',72);
+ const read=(a,b)=>capture({symbol,now,decision:{},stream:{closedWindow:(s,tf)=>tf==='1h'?a:tf==='4h'?b:stream.window(s,tf)}});
+ const r=read(hour,four);assert.equal(r.phase,'F1');
+ assert.equal(r.phaseMacroSources['1h'].sources.BINANCE_USDM_RECORDER_WS,3);
+ assert.equal(r.phaseMacroSources['4h'].sources.BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE,69);
+ assert.equal(r.phaseMacroSources['1h'].qualifies,true);
+ const aligned=[...four.slice(0,-1),{...four.at(-1),marketTransport:'BINANCE_USDM_FINAL_ALIGNED_AGGREGATE'}];
+ assert.equal(read(hour,aligned).phaseMacroSources['4h'].sources.BINANCE_USDM_FINAL_ALIGNED_AGGREGATE,1);
+ for(const patch of [{marketObservedAtMs:now+1},{marketSymbol:'OTHERUSDT'},{marketTransport:'BINANCE_USDM_PUBLIC_ARCHIVE_1H'}]){
+  assert.ok(read(hour,[...four.slice(0,-1),{...four.at(-1),...patch}]).phaseMissingTf.includes('4h'));
+ }
+});

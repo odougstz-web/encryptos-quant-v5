@@ -14,6 +14,22 @@ function cohorts({symbol,source,bars,oi,lsr,fund,now}){
       .sort((a,b)=>a[key]-b[key]).map(x=>[x[key],x]));
   }
   const interests=series(oi),ratios=series(lsr),rates=series(fund,'fundingTime');
+  // Native positions are a separate source from the optional heatmap.
+  // Valid adjacent official snapshots can establish OI units even when
+  // kline/funding data are blocked; do not fabricate a liquidity cohort.
+  const ends=[...interests.keys()].filter(t=>t%Q===0&&now-t<2*Q).reverse();
+  for(const end of ends){
+    const a=number(interests.get(end-Q)?.sumOpenInterest),b=number(interests.get(end)?.sumOpenInterest);
+    if(!(a>0&&b>0))continue;
+    const oldLsr=number(ratios.get(end-Q)?.longShortRatio),newLsr=number(ratios.get(end)?.longShortRatio);
+    const ratioKnown=oldLsr>0&&newLsr>0;
+    result.positioningLatest={source:ratioKnown?'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR':'BINANCE_USDM_OI_CONTRACTS',
+      tf:'15m',start:end-Q,end,deltaUnits:b-a,oiDeltaPct:(b/a-1)*100,
+      lsrDeltaPct:ratioKnown?(newLsr/oldLsr-1)*100:null,lsr:newLsr>0?newLsr:null};
+    break;
+  }
+  result.positioningStatus=result.positioningLatest?'OBSERVED_NATIVE_POSITIONING':'UNAVAILABLE';
+
   // Already fetched via official settled funding history; no extra call.
   result.fundingSettlements=Array.isArray(fund)?[...rates.values()].flatMap(r=>{
     const rate=number(r.fundingRate),markPrice=number(r.markPrice);

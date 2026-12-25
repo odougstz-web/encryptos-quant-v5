@@ -201,14 +201,44 @@ function proposeAdaptiveStair(w,rows,book,px,now,hour=[]){
 // New positions may defend a higher, confirmed 1h floor even if the
 // 15m tape has a hole. Choose only an actual tighter valid structural stop.
 // The v2 position plan and its historical behavior are untouched.
-function proposeTrail(w,rows,book,px,now,hour=[]){
+// A paid runner may use the confirmed higher clock rather than the
+// tightest local shelf. Never lower an existing stop, invent a partial,
+// defer a liquidity rejection or treat a missing macro frame as bullish.
+function selectMacroRunner(w,baseline,macro,wave,px,now,hasGap=false){
+  const result=(mode,reason,trail)=>({trail,runner:{version:1,mode,reason,tf:wave?.tf??null,
+    localStop:baseline?.stop??null,macroStop:macro?.stop??null}});
+  if(w.paperMacroRunnerVersion!==1)return {trail:baseline,runner:null};
+  if(w.paperMacroRunnerPaper!==true)return result('BASELINE','DISABLED',baseline);
+  const net=w.paperNetProtection;
+  if(hasGap||!partialsVerified(w,now)||net?.source!=='LIQ1_LEDGER_NET'||
+    !pos(net.price)||!pos(net.realizedUsd)||!pos(w.realizedUsd)||!pos(w.initialStop)||
+    !pos(w.stop)||!pos(px)||w.stop<Math.max(w.initialStop,net.price)||px<=w.stop)
+    return result('BASELINE','NET_OR_DATA_NOT_VERIFIED',baseline);
+  const frames=wave?.frames,tf=wave?.tf,m=frames?.[tf],h=frames?.['1h'],four=frames?.['4h'];
+  const fresh=(f,k)=>f&&f.count>=8&&f.at===Math.floor(now/FRAME[k])*FRAME[k]&&pos(f.close);
+  const adverse=f=>['INVALIDATION','FALSE_BREAK'].includes(f?.event);
+  if(wave?.symbol!==w.symbol||wave.now!==now||!['1h','4h'].includes(tf)||
+    !['SUSTAINED','PULLBACK','RESUMPTION'].includes(wave.state)||!fresh(h,'1h')||
+    !fresh(four,'4h')||adverse(h)||adverse(four)||!m?.expanding)
+    return result('BASELINE','MACRO_NOT_CONFIRMED',baseline);
+  // A fresh, verified structure proposal can only raise the current stop.
+  // No synthetic support price from the wave classification is used.
+  const selected=macro&&macro.tf==='1h'&&macro.stop>w.stop&&macro.stop<px?macro:null;
+  return result(selected?'MACRO_TRAIL':'HOLD_MACRO_RUNNER','PAID_MACRO_EXPANSION',selected);
+}
+function proposeTrailDecision(w,rows,book,px,now,hour=[],runnerContext={}){
   const local=proposeTrailForFrame(w,rows,book,px,now,'15m');
-  if(w.paperSurfTrailVersion!==3)return local;
+  if(w.paperSurfTrailVersion!==3)return {trail:local,runner:null};
   const macro=proposeTrailForFrame(w,hour,book,px,now,'1h');
   const baseline=macro&&(!local||macro.stop>local.stop)?macro:local;
   const stair=proposeAdaptiveStair(w,rows,book,px,now,hour);
-  return stair&&(!baseline||stair.stop>baseline.stop)?stair:baseline;
+  const best=stair&&(!baseline||stair.stop>baseline.stop)?stair:baseline;
+  return selectMacroRunner(w,best,macro,runnerContext.wave,px,now,runnerContext.hasGap);
 }
+function proposeTrail(w,rows,book,px,now,hour=[]){
+  return proposeTrailDecision(w,rows,book,px,now,hour).trail;
+}
+
 function estimateMagnet(book,symbol,price,now,side,pivot=null) {
   const pool=book?.leveragePools;
   if(book?.symbol!==symbol||pool?.isEstimated!==true||
@@ -300,4 +330,4 @@ function readMacroSurf(stream,symbol,price,now,native,hour=null){
   return {mode:'CONTEXT_ONLY',observedAt:now,referenceSource:'BINANCE_USDM_CLOSED_PIVOTS',references:references.slice(0,4),
     eassets:fresh?native:null};
 }
-module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,proposeAdaptiveStair,advanceLiquiditySurf};
+module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,proposeTrailDecision,selectMacroRunner,proposeAdaptiveStair,advanceLiquiditySurf};
