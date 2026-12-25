@@ -93,7 +93,8 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   const warmFrames=[...new Set(warmTfs)].filter(tf=>frames.includes(tf));
   const providesFullHistory=warmFrames.length>1;
   const needed=(sym,tf)=>tf==='1m'&&sym!=='BTCUSDT'&&reentryWarmSymbols.includes(sym)?80:providesFullHistory?minClosed(sym,tf):HISTORY_REQUIRED;
-  const hydrating=new Map(), nextWarm=new Map(), nextBackup=new Map();
+  const hydrating=new Map(), hydrationQueue=new Map(), nextWarm=new Map(), nextBackup=new Map();
+  let hydrationInFlight=0;
   let archiveBusy=false, archiveRestored=0, archiveStatus=archiveFetch?'IDLE':'OFF';
   const nextArchive=new Map(), nextFrameBackup=new Map();
   let frameBackupBusy=false, frameBackupRestored=0;
@@ -373,6 +374,19 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     }catch { onLog('persisted_history_unavailable'); }
     finally{if(hydrating.get(sym)===token)hydrating.delete(sym);}
   }
+  // One shared queue across roster changes. Open positions and active watches
+  // warm first; same five-reader budget, with no new history or eligibility.
+  function pumpHydration(){
+    while(hydrationInFlight<5&&hydrationQueue.size){
+      const order=[...new Set([...managedSymbols,...reentryWarmSymbols,...activeSymbols,...hydrationQueue.keys()])];
+      const sym=order.find(s=>hydrationQueue.has(s));
+      if(!sym)break;
+      const token=hydrationQueue.get(sym);hydrationQueue.delete(sym);
+      if(!wanted.has(sym)||hydrating.get(sym)!==token)continue;
+      hydrationInFlight++;
+      void hydrate(sym,token).finally(()=>{hydrationInFlight--;pumpHydration();});
+    }
+  }
   function disconnect(){
     const ws=socket;socket=null;subscribed=new Set();
     if(ws)try{ws.close();}catch{}
@@ -432,18 +446,17 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     const prev=wanted;
     streamsKey=fingerprint;symbols=list;wanted=new Set(list);
     // Cache reads begin in existing native panel activity order, not alphabetic.
-    const incoming=[...active,...pinned,...retained].filter((s,i,a)=>wanted.has(s)&&!prev.has(s)&&a.indexOf(s)===i);
+    const incoming=[...pinned,...active,...retained].filter((s,i,a)=>wanted.has(s)&&!prev.has(s)&&a.indexOf(s)===i);
     for(const key of states.keys())if(!wanted.has(key.split(':')[0]))states.delete(key);
     if(socket&&!list.length)disconnect();
     // During CONNECTING, keep the handshake. The open callback applies the
     // difference from its original URL to the most recent native/pinned set.
     else if(socket?.readyState===1)reconcileSubscriptions(socket);
-    for(const sym of prev)if(!wanted.has(sym)){hydrating.delete(sym);for(const tf of frames)nextWarm.delete(sym+':'+tf);nextBackup.delete(sym);nextArchive.delete(sym);for(const tf of frames)nextFrameBackup.delete(sym+':'+tf);}
+    for(const sym of prev)if(!wanted.has(sym)){hydrating.delete(sym);hydrationQueue.delete(sym);for(const tf of frames)nextWarm.delete(sym+':'+tf);nextBackup.delete(sym);nextArchive.delete(sym);for(const tf of frames)nextFrameBackup.delete(sym+':'+tf);}
     tick();
     // Mark the entire batch before starting asynchronous reads.
-    const loads=incoming.map(sym=>{const token={};hydrating.set(sym,token);return [sym,token];});
-    void (async()=>{for(let i=0;i<loads.length;i+=5)
-      await Promise.all(loads.slice(i,i+5).map(([sym,token])=>hydrate(sym,token)));})();
+    for(const sym of incoming){const token={};hydrating.set(sym,token);hydrationQueue.set(sym,token);}
+    pumpHydration();
   }
   function window(sym,tf,limit,at=now()){
     const step=MS[tf], st=states.get(sym+':'+tf);
@@ -591,6 +604,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
         managedSymbols:managedSymbols.length,requested15m:44,ring5m: FIVE_CAP,microPriority},
       archiveHistory:{status:archiveStatus,restored:archiveRestored,inFlight:archiveBusy,source:'BINANCE_USDM_PUBLIC_DAILY_ARCHIVE',throughClosedUtcDay:true},
       history5m:{rest:historyStatus,backupRestored,backupPriorityRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
+        hydrationInFlight,hydrationQueued:hydrationQueue.size,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};
   }
   return {updateSymbols,tick,prewarm,recoverBackup,recoverArchive,recoverFrameBackup,window,closedWindow,availableClosedBars,flush,status,close:disconnect};

@@ -616,3 +616,20 @@ test('writer adapts to repeated root TIMEOUT, uses same scoped ring and ACKs eve
  assert.ok([...written.keys()].every(k=>k.startsWith('paper_usdm_stream_v1/'+sym+'/1m/')));
 
 });
+
+test('hydration concurrency is global across roster changes; open positions and reentry watches run before background',async()=>{
+ const reads=[],releases=[],at=t+500;let active=0,max=0;
+ const s=createPaperUsdmStream({now:()=>at,read:path=>new Promise(resolve=>{
+   reads.push(path.split('/').at(-1));active++;max=Math.max(max,active);
+   releases.push(()=>{active--;resolve(null);});
+ }),makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ s.updateSymbols(['AUSDT','BUSDT','CUSDT','DUSDT','EUSDT','FUSDT'],['PUSDT','WUSDT'],['WUSDT']);
+ assert.deepEqual(reads,['PUSDT','WUSDT','AUSDT','BUSDT','CUSDT']);
+ s.updateSymbols(['AUSDT','BUSDT','CUSDT','DUSDT','EUSDT','FUSDT','NEWUSDT'],['PUSDT','QUSDT','WUSDT'],['WUSDT']);
+ assert.equal(reads.length,5);assert.equal(s.status().history5m.hydrationInFlight,5);
+ releases.shift()();await immediate();
+ assert.equal(reads[5],'QUSDT');assert.equal(max,5);
+ while(releases.length){releases.shift()();await immediate();}
+ assert.equal(s.status().history5m.hydrationQueued,0);assert.equal(s.status().history5m.hydrationInFlight,0);
+ assert.equal(new Set(reads).size,reads.length);assert.equal(s.status().nativeSymbols,7);
+});
