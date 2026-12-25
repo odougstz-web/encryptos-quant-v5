@@ -36,7 +36,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.59';
+const VERSION = '5.6.60';
 const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessageDetailed(message),onIssue:kind=>log('PAPER-EXIT-NOTICE',kind)});
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
@@ -61,6 +61,7 @@ const {cohortContext,age:marketContextAge}=require('../js/market/liquidity-conte
 const {readStructuralExitTape,readSurfStructure,readMacroSurfStructure,proposeTrailDecision,advanceLiquiditySurf,readNativeSurfContext,readMacroSurf}=require('./paper-structural-surf.js');
 const {openWatch,inspectWatch,activeReentrySymbols,recoverClosedWatches,gateAfterBe,readWyckoffContext,surfExitEvidence,inspectSurfReentry}=require('./paper-reentry-watch.js');
 const {compactClose,indexRecentEpisodes,appendRecentEpisode,observeEpisode,episodeDeferral}=require('./paper-wave-episode');
+const {observeIgnitionAcceptance,applyIgnitionAcceptance}=require('./paper-ignition-acceptance');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
@@ -1814,7 +1815,7 @@ function recordSignalCandidate(tgState, event) {
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
-    entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,reentryEpisodeShadow:event.structureAudit?.reentryEpisodeShadow??null,
+    entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,reentryEpisodeShadow:event.structureAudit?.reentryEpisodeShadow??null,ignitionAcceptance:event.structureAudit?.ignitionAcceptance??null,
     ...(event.structureAudit?.lotMinimumShadow?{lotMinimumShadow:event.structureAudit.lotMinimumShadow}:{}),
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
@@ -2093,6 +2094,13 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
             a.reentryEpisodeGuard={version:1,state:'WAIT_NEW_STRUCTURE',reason:defer};
             result={...result,signal:null,veto:defer};
           }
+        }catch(_){/* observation cannot block execution */}
+        try{
+          const a=result.radarEntry.structureAudit;
+          const ignition=observeIgnitionAcceptance({symbol:sym,now:result.radarEntry.ts,price:result.signal?.entry??result.radarEntry.price,
+            setup:result.radarEntry.strategyKey,stream:paperUsdmStream,context:a.contextV1,micro:a.microGate,
+            episode:a.reentryEpisodeShadow,reentry,enabled:extras.ignitionAcceptancePaperEnabled===true});
+          result=applyIgnitionAcceptance(result,ignition);
         }catch(_){/* observation cannot block execution */}
 
         result.radarEntry.structureAudit.wyckoffContext=readWyckoffContext(paperUsdmStream,sym,Date.now());
@@ -4747,7 +4755,7 @@ async function runCloudAlertCycle() {
   for (const [i,{symbol:sym,side:discoverySide,sources}] of opportunities.entries()) {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
     const audit = auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
-      liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,invalidatedWaves,episodeBySymbol,episodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,
+      liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,invalidatedWaves,episodeBySymbol,episodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,ignitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,
       paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead, macroLoader, boundarySync
     });
     const nextSym=opportunities[i+1]?.symbol;
@@ -5337,7 +5345,7 @@ async function runCloudAlertCycle() {
       paperStructuralStopCapPct: cfg.paperMarginRiskV2?null:Math.min(3.5,cfg.maxStopPct),
       paperRiskPolicy:cfg.paperMarginRiskV2?'STRUCTURAL_MARGIN_V2':'STRUCTURAL_FIRST_V1',paperMarginPct:cfg.paperMarginPct,paperLossRoePct:cfg.paperLossRoePct,
       riskBudgetRoePct: cfg.riskBudgetRoePct,
-      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false
+      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,paperIgnitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,
