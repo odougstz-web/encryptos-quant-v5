@@ -156,7 +156,8 @@ jobs:
               const raw = fs.readFileSync(abs, 'utf8');
 
               if (/^<{7}\s/m.test(raw) && /^={7}\s*$/m.test(raw) && /^>{7}\s/m.test(raw)) {
-                fail(rel, 'Marcadores de conflito Git (              }
+                fail(rel, 'Marcadores de conflito Git (<<<<<<< / >>>>>>>) encontrados no arquivo.');
+              }
 
               if (/\.json$/i.test(rel) && !rel.startsWith('.vscode/')) {
                 try {
@@ -179,7 +180,385 @@ jobs:
             }
             addCheck('Workflows & JSON', errors.length === 0 ? 'OK' : 'ERRO', `${yamlChecked} workflow(s) verificado(s)`);
 
-            /* ============================================================
+            /* ===================================================================
+               2. SINTAXE DE TODOS OS ARQUIVOS .JS E .USER.JS
+               =================================================================== */
+            const jsFiles = allFiles.filter((f) => /\.js$/i.test(f));
+            let jsOk = 0;
+            for (const abs of jsFiles) {
+              const rel = relOf(abs);
+              const code = fs.readFileSync(abs, 'utf8');
+              if (!code.trim()) {
+                warn(rel, 'Arquivo JS esta completamente vazio.');
+                continue;
+              }
+              try {
+                new vm.Script(code, { filename: rel });
+                jsOk++;
+              } catch (err) {
+                try {
+                  execFileSync(process.execPath, ['--check', abs], { stdio: 'pipe' });
+                  jsOk++;
+                  if (rel.startsWith('js/')) {
+                    warn(rel, 'Usa sintaxe ES Module (import/export); scripts em js/ devem usar IIFE/UMD.');
+                  }
+                } catch (_) {
+                  fail(rel, `Erro de sintaxe JS (possivel corte ao colar): ${err.message}`, extractLineFromStack(err));
+                }
+              }
+            }
+            addCheck('Arquivos JavaScript', jsOk === jsFiles.length ? 'OK' : 'ERRO', `${jsOk}/${jsFiles.length} arquivos validos`);
+
+            /* ===================================================================
+               3. SCRIPTS INLINE E CAMINHOS <script src> NOS ARQUIVOS .HTML
+               =================================================================== */
+            const htmlFiles = allFiles.filter((f) => /\.html$/i.test(f));
+            let inlineBlocks = 0;
+            let inlineErrors = 0;
+
+            for (const abs of htmlFiles) {
+              const rel = relOf(abs);
+              const html = fs.readFileSync(abs, 'utf8');
+              const tagRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+              let match;
+
+              while ((match = tagRegex.exec(html)) !== null) {
+                const attrs = match[1] || '';
+                const body = match[2] || '';
+
+                const srcMatch = attrs.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+                if (srcMatch) {
+                  const rawSrc = srcMatch[1].split('?')[0].split('#')[0].trim();
+                  if (rawSrc && !/^(https?:|data:|blob:|\/\/)/i.test(rawSrc)) {
+                    const targetAbs = path.resolve(path.dirname(abs), rawSrc);
+                    if (!fs.existsSync(targetAbs)) {
+                      warn(rel, `Tag <script src="${rawSrc}"> aponta para arquivo inexistente.`);
+                    }
+                  }
+                  continue;
+                }
+
+                const typeMatch = attrs.match(/\btype\s*=\s*["']([^"']+)["']/i);
+                const scriptType = typeMatch ? typeMatch[1].toLowerCase().trim() : '';
+                if (scriptType && !['text/javascript', 'application/javascript', 'module'].includes(scriptType)) {
+                  continue;
+                }
+
+                if (!body.trim()) continue;
+                inlineBlocks++;
+
+                const prefixLines = html.slice(0, match.index).split(/\r?\n/).length;
+                try {
+                  if (scriptType !== 'module') {
+                    new vm.Script(body, { filename: rel, lineOffset: prefixLines - 1 });
+                  }
+                } catch (err) {
+                  inlineErrors++;
+                  fail(rel, `Erro de sintaxe em <script> inline: ${err.message}`, extractLineFromStack(err) || prefixLines);
+                }
+              }
+            }
+            addCheck('Paginas HTML (<script>)', inlineErrors === 0 ? 'OK' : 'ERRO', `${htmlFiles.length} HTML(s) · ${inlineBlocks} bloco(s) inline`);
+
+            /* ===================================================================
+               4. DEPENDENCIAS LOCAIS require('./...') EM CLOUD-WORKER/
+               =================================================================== */
+            const workerFiles = jsFiles.filter((f) => /^(cloud-worker|Cloud-worker)\//i.test(relOf(f)));
+            let missingWorkerMods = 0;
+
+            for (const abs of workerFiles) {
+              const rel = relOf(abs);
+              const src = fs.readFileSync(abs, 'utf8');
+              const cleanSrc = src
+                .replace(/\/\*[\s\S]*?\*\//g, '')
+                .replace(/^\s*\/\/.*$/gm, '');
+
+              const reqRegex = /\brequire\s*\(\s*['"](\.\.?\/[^'"]+)['"]\s*\)/g;
+              let m;
+              while ((m = reqRegex.exec(cleanSrc)) !== null) {
+                const modPath = m[1];
+                try {
+                  require.resolve(modPath, { paths: [path.dirname(abs)] });
+                } catch (_) {
+                  missingWorkerMods++;
+                  if (/\btry\s*\x7b[\s\S]{0,240}require\s*\x28/.test(cleanSrc)) {
+                    warn(rel, `Modulo opcional '${modPath}' ausente (protegido por try/catch fallback).`);
+                  } else {
+                    fail(rel, `Modulo obrigatorio ausente: require('${modPath}') nao existe na pasta!`);
+                  }
+                }
+              }
+            }
+            addCheck(
+              'Modulos cloud-worker/',
+              errors.some((e) => /^(cloud-worker|Cloud-worker)\//i.test(e.file || '')) ? 'ERRO' : (missingWorkerMods > 0 ? 'AVISO' : 'OK'),
+              `${workerFiles.length} worker(s) auditado(s)`
+            );
+
+            /* ===================================================================
+               5. BOOT DA ENGINE VM + 1 CICLO DRY-RUN DO NOTIFICADOR TELEGRAM
+               =================================================================== */
+            let loadedEngine = null;
+            let notifierRef = null;
+            const realTgToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+            const hasTgChat = Boolean((process.env.TELEGRAM_CHAT_ID || '').trim());
+
+            const notifierCandidates = [
+              'cloud-worker/telegram-top3-notifier.js',
+              'Cloud-worker/telegram-top3-notifier.js'
+            ];
+            const notifierRel = notifierCandidates.find((p) => fs.existsSync(path.join(rootDir, p)));
+
+            if (notifierRel) {
+              try {
+                const origFetch = global.fetch;
+                global.fetch = async (url, opts = {}) => {
+                  const u = String(url || '');
+                  const method = String(opts.method || 'GET').toUpperCase();
+
+                  if (u.includes('api.telegram.org')) {
+                    return new Response(JSON.stringify({ ok: true, result: { message_id: 0, chat: { id: '0' } } }), {
+                      status: 200,
+                      headers: { 'Content-Type': 'application/json' }
+                    });
+                  }
+
+                  if (method !== 'GET' && method !== 'HEAD') {
+                    return new Response(JSON.stringify({ ok: true, dryRun: true }), {
+                      status: 200,
+                      headers: { 'Content-Type': 'application/json' }
+                    });
+                  }
+
+                  if (u.includes('standardized_latest.json')) {
+                    try {
+                      if (typeof origFetch === 'function') {
+                        const r = await origFetch(url, { ...opts, signal: AbortSignal.timeout(2500) });
+                        if (r.ok) return r;
+                      }
+                    } catch (_) {}
+                    return new Response(JSON.stringify({
+                      updatedAt: Date.now(),
+                      coins: {
+                        BTCUSDT: { price: 85000, 'exp:5m': 0.4, 'range_level:4h': 4, 'oi_trend:5m': 2.1, 'rsi:5m': 54 },
+                        SOLUSDT: { price: 145.2, 'oi_trend:5m': 6.8, 'lsr:5m': 1.04, 'lsr_trend:5m': -0.4, 'trades_second:1m': 16, 'trades_second:5m': 8, 'range_level:15m': 4, 'exp:5m': 1.1, 'exp_btc:5m': 0.8, 'rsi:5m': 57 }
+                      }
+                    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                  }
+
+                  if (u.includes('/klines') || u.includes('/candles') || u.includes('/kline')) {
+                    const synth = buildSyntheticCandles(120, 145).map((c) => [
+                      c.time * 1000, String(c.open), String(c.high), String(c.low), String(c.close),
+                      String(c.volume), c.time * 1000 + 899999, String(c.quoteVolume), 100, String(c.takerBuyVol), '0', '0'
+                    ]);
+                    return new Response(JSON.stringify(synth), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                  }
+
+                  return new Response(JSON.stringify(null), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                };
+
+                process.env.TELEGRAM_BOT_TOKEN = realTgToken || '000000:SMOKE_DRY_RUN';
+                process.env.TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '0';
+
+                notifierRef = require(path.join(rootDir, notifierRel));
+
+                if (typeof notifierRef.loadRealEncryptosEngine === 'function') {
+                  loadedEngine = notifierRef.loadRealEncryptosEngine();
+                  if (!loadedEngine) {
+                    fail(notifierRel, 'loadRealEncryptosEngine() retornou null — falha ao montar window.EncryptosBacktestEngine.');
+                  }
+                }
+
+                if (typeof notifierRef.runCloudAlertCycle === 'function') {
+                  const cycleRes = await notifierRef.runCloudAlertCycle();
+                  if (!cycleRes || cycleRes.reason === 'engine-not-loaded') {
+                    fail(notifierRel, `Ciclo Dry-Run falhou: ${JSON.stringify(cycleRes)}`);
+                  } else {
+                    addCheck('Notificador Telegram (--once)', 'OK', `Ciclo Dry-Run OK (${JSON.stringify(cycleRes).slice(0, 90)})`);
+                  }
+                } else {
+                  addCheck('Notificador Telegram', 'OK', `${notifierRel} importado com sucesso`);
+                }
+
+                global.fetch = origFetch;
+              } catch (err) {
+                fail(notifierRel, `Crash ao iniciar/rodar notificador no Node.js: ${err.message}`, extractLineFromStack(err));
+                addCheck('Notificador Telegram (--once)', 'ERRO', err.message);
+              }
+            } else {
+              warn(null, 'cloud-worker/telegram-top3-notifier.js nao encontrado no repositorio.');
+              addCheck('Notificador Telegram (--once)', 'AVISO', 'Arquivo nao encontrado');
+            }
+
+            if (!loadedEngine) {
+              const engineFilesOrder = [
+                'js/ml/feature-vec16.js',
+                'js/ml/pattern-scorer.js',
+                'js/market/indicators.js',
+                'js/market/market-feeds.js',
+                'js/market/feature-matrix.js',
+                'js/strategy/surf-exit.js',
+                'js/strategy/wyckoff-catalog.js',
+                'js/strategy/adaptive-leverage-risk.js',
+                'js/strategy/institutional-trap-engine.js',
+                'js/strategy/backtest-engine.js',
+                'js/backtest-engine.js',
+                'js/strategy/futures-6pillars-enhancer.js',
+                'js/futures-6pillars-enhancer.js'
+              ];
+              const existingEngineFiles = engineFilesOrder.filter((p) => fs.existsSync(path.join(rootDir, p)));
+
+              if (existingEngineFiles.some((p) => p.endsWith('backtest-engine.js'))) {
+                const mem = new Map();
+                const sandbox = {
+                  console, Math, Date, JSON, Array, Object, Number, String, Boolean, RegExp,
+                  Map, Set, Error, TypeError, RangeError, Promise, parseInt, parseFloat, isNaN, isFinite,
+                  encodeURIComponent, decodeURIComponent,
+                  setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+                  localStorage: {
+                    getItem: (k) => (mem.has(String(k)) ? mem.get(String(k)) : null),
+                    setItem: (k, v) => mem.set(String(k), String(v)),
+                    removeItem: (k) => mem.delete(String(k)),
+                    clear: () => mem.clear()
+                  },
+                  addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true,
+                  CustomEvent: function CustomEvent(t, i) { this.type = t; this.detail = i && i.detail; },
+                  document: undefined, module: undefined, exports: undefined
+                };
+                sandbox.window = sandbox;
+                sandbox.self = sandbox;
+                sandbox.globalThis = sandbox;
+                const ctx = vm.createContext(sandbox);
+
+                for (const rel of existingEngineFiles) {
+                  try {
+                    const code = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+                    vm.runInContext(code, ctx, { filename: rel, timeout: 5000 });
+                  } catch (err) {
+                    fail(rel, `Erro de execucao ao inicializar modulo da Engine: ${err.message}`, extractLineFromStack(err));
+                  }
+                }
+                loadedEngine = sandbox.EncryptosBacktestEngine || null;
+              }
+            }
+
+            if (loadedEngine && typeof loadedEngine.runFullOptimization === 'function') {
+              try {
+                const candles = buildSyntheticCandles(90, 100);
+                const btcCandles = buildSyntheticCandles(90, 85000);
+                const opt = loadedEngine.runFullOptimization({
+                  symbol: 'SOLUSDT',
+                  tf: '15m',
+                  mode: 'IGNITION_BOTH',
+                  candles,
+                  btcCandles,
+                  oiPoints: [],
+                  lsrPoints: [],
+                  fundingRate: 0.0001,
+                  eassetsSnapshot: {
+                    price: 100.25,
+                    'oi_trend:5m': 6.4,
+                    'lsr:5m': 1.05,
+                    'lsr_trend:5m': -0.45,
+                    'trades_second:1m': 18,
+                    'trades_second:5m': 9,
+                    'range_level:15m': 4,
+                    'exp:5m': 1.2,
+                    'exp_btc:5m': 0.9,
+                    'rsi:5m': 58
+                  },
+                  timelineRows: [],
+                  config: {
+                    leverage: 10,
+                    stopMode: 'STRUCTURAL',
+                    stopFixedPct: 3.0,
+                    beTriggerPct: 20,
+                    totalCostPct: 0.15
+                  }
+                });
+                if (!opt || typeof opt !== 'object') {
+                  fail('js/strategy/backtest-engine.js', 'runFullOptimization() retornou resposta vazia.');
+                } else {
+                  addCheck('Engine Backtest (Runtime)', 'OK', `v${loadedEngine.VERSION || '5.x'} simulou 90 velas sem erros`);
+                }
+              } catch (err) {
+                fail('js/strategy/backtest-engine.js', `Crash em runFullOptimization(): ${err.message}`, extractLineFromStack(err));
+                addCheck('Engine Backtest (Runtime)', 'ERRO', err.message);
+              }
+            }
+
+            /* ===================================================================
+               6. STATUS DOS SECRETS DO TELEGRAM
+               =================================================================== */
+            addCheck(
+              'Secrets do Telegram',
+              realTgToken ? 'OK' : 'AVISO',
+              `TOKEN=${realTgToken ? 'Configurado' : 'AUSENTE'} · CHAT_ID=${hasTgChat ? 'Configurado' : 'Auto/Ausente'}`
+            );
+            if (!realTgToken) {
+              warn(null, 'Secret TELEGRAM_BOT_TOKEN esta vazio em Settings -> Secrets and variables -> Actions.');
+            }
+
+            /* ===================================================================
+               7. TABELA RESUMO DIRETO NA TELA DO ACTIONS (SEM PRECISAR DE .ZIP)
+               =================================================================== */
+            const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            if (summaryPath) {
+              const md = [];
+              md.push(`### ${errors.length === 0 ? '✅ Smoke Check Aprovado' : '❌ Falha Detectada pelo Disjuntor'} (${elapsedSec}s)`);
+              md.push('');
+              md.push('| Camada Auditada | Status | Detalhe |');
+              md.push('| :--- | :--- | :--- |');
+              for (const c of checks) {
+                const icon = c.status === 'OK' ? '✅ OK' : (c.status === 'AVISO' ? '⚠️ AVISO' : '❌ ERRO');
+                md.push(`| **${c.area}** | ${icon} | ${String(c.detail).replace(/\|/g, '/')} |`);
+              }
+
+              if (errors.length > 0) {
+                md.push('');
+                md.push('#### ❌ Erros que precisam de correcao:');
+                for (const e of errors) {
+                  const where = e.file ? (e.line ? `\`${e.file}:${e.line}\`` : `\`${e.file}\``) : '`Repositorio`';
+                  md.push(`- ${where} — ${e.msg}`);
+                }
+              }
+
+              if (warnings.length > 0) {
+                md.push('');
+                md.push('#### ⚠️ Avisos preventivos (nao bloqueiam o commit):');
+                for (const w of warnings.slice(0, 12)) {
+                  const where = w.file ? `\`${w.file}\` — ` : '';
+                  md.push(`- ${where}${w.msg}`);
+                }
+              }
+
+              fs.appendFileSync(summaryPath, md.join('\n') + '\n', 'utf8');
+            }
+
+            console.log(`\n====================================================`);
+            console.log(`SMOKE CHECK FINALIZADO EM ${elapsedSec}s | Erros: ${errors.length} | Avisos: ${warnings.length}`);
+            console.log(`====================================================`);
+
+            process.exit(errors.length > 0 ? 1 : 0);
+          })().catch((fatalErr) => {
+            console.error('::error::Falha inesperada no Smoke Check:', fatalErr);
+            process.exit(1);
+          });
+          EOF
+
+      - name: Validar motor Paper unificado Cloud/Radar
+        run: node --test tests/unified-paper-engine.test.cjs tests/four-pillar-radar.test.cjs tests/cloud-radar-adaptive-integration.test.cjs tests/paper-execution.test.cjs tests/paperbot-ledger-contract.test.cjs tests/auto-loop-single-paper-execution.test.cjs
+
+      - name: Testar regras de recuperação 24/7
+        run: node --test tests/cloud-24x7-watchdog.test.cjs tests/collector-interval.test.cjs tests/chart-ui-contract.test.cjs tests/chart-market-engine.test.cjs
+
+      - name: Garantir que Telegram ausente não interrompa o motor Paper Cloud
+        run: node --test tests/cloud-engine-telegram-independence.test.cjs
+
+      - name: Validar ledger Paper atômico, idempotência e reconciliação shadow
+        run: node --test tests/paper-account-ledger.test.cjs tests/paper-cloud-exit-frame.test.cjs tests/paper-usdm-stream.test.cjs tests/paper-runtime-health.test.cjs tests/paper-usdm-reservoir.test.cjs tests/paper-structural-surf.test.cjs tests/paper-adaptive-be-and-gap.test.cjs tests/paper-surf-market-feed.test.cjs tests/liquidity-context.test.cjs
+
       - name: Validar ajustes isolados e recibos do laboratório PAPER
         run: node --test tests/paper-strategy-lab.test.cjs
 
