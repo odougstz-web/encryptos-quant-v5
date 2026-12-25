@@ -3,6 +3,7 @@
 // candidate selection, legacy strategy approval, stops, or the Ledger.
 const {compute,STEP}=require('../js/market/operational-trendlines');
 const {confirmed}=require('./paper-agent-context');
+const {closedSurfStructure}=require('./paper-structural-surf');
 const ALLOWED=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECORDER_WS','BINANCE_USDM_FINAL_1M_AGGREGATE','BINANCE_USDM_FINAL_5M_AGGREGATE','BINANCE_USDM_FINAL_15M_AGGREGATE','BINANCE_USDM_FINAL_ALIGNED_AGGREGATE','BINANCE_USDM_PUBLIC_ARCHIVE_1H','BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE']);
 const pos=x=>Number.isFinite(x)&&x>0;
 function lineAt(line,sec){
@@ -16,7 +17,16 @@ function compact(line,now,tf){
   spanBars:line.spanBars,projected:lineAt(line,Math.floor(now/(STEP[tf]*1000))*STEP[tf]),breakMs:line.broken?1000*(line.breakTime+STEP[tf]):null,breakPrice:line.broken?line.breakLinePrice:null};
 }
 function frame({stream,symbol,tf,now,price,one}){
- const rows=confirmed(stream?.closedWindow?.(symbol,tf,159,now)||[],symbol,tf,now,ALLOWED);
+ let rows=confirmed(stream?.closedWindow?.(symbol,tf,159,now)||[],symbol,tf,now,ALLOWED);
+ let repairedFrom5m=0;
+ if(tf==='15m'&&rows.length<64){
+   // Reuse exact, final same-contract 5m bars already present in memory.
+   // Fill 15m holes only from three aligned closes; no fresh network read.
+   const native=stream?.availableClosedBars?.(symbol,'15m',64,now)||rows;
+   const five=stream?.availableClosedBars?.(symbol,'5m',144,now)||stream?.closedWindow?.(symbol,'5m',144,now)||[];
+   const repaired=confirmed(closedSurfStructure(native,five,symbol,now),symbol,tf,now,ALLOWED);
+   if(repaired.length>rows.length){rows=repaired;repairedFrom5m=rows.filter(b=>b.marketTransport==='BINANCE_USDM_FINAL_5M_AGGREGATE').length;}
+ }
  const pack=compute(rows,tf,Math.floor(now/1000));
  if(!pack)return {state:'UNAVAILABLE',samples:rows.length};
  const active=compact(pack.activeLtb,now,tf),primary=compact(pack.ltb,now,tf),support=compact(pack.lta,now,tf);
@@ -31,7 +41,7 @@ function frame({stream,symbol,tf,now,price,one}){
  const crossed=causal&&prior.close<=atPrior&&last.close>atLast&&price>=current;
  const accepted=causal&&last.close>atLast&&price>=current;
  const blocked=active&&current>0&&price<current&&pack.lastClose<pack.activeLtb.currentLinePrice;
- return {samples:pack.samples,closedAt:pack.closedAt*1000,lastClose:pack.lastClose,primary,active,support,
+ return {samples:pack.samples,repairedFrom5m,closedAt:pack.closedAt*1000,lastClose:pack.lastClose,primary,active,support,
   state:crossed?'FRESH_MICRO_CROSS':accepted?'MICRO_ABOVE_LINE':blocked?'BELOW_ACTIVE_LINE':primary?.breakMs?'RECENT_BREAK_DISPLAYED':active?'ACTIVE_LINE_WATCH':'NO_ACTIVE_LINE'};
 }
 function observeOperationalStructure({stream,symbol,now,price,setup,audit}){
