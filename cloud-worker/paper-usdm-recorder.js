@@ -27,8 +27,10 @@ async function main(){
     return firebaseSuccessBody(response,responseMode);
   };
   const key=ROOT+'/'+lane;
-  const recordedTfs=lane==='a'?['1m','5m','15m','1h','4h','1d']:['5m','15m','1h','4h','1d'];
-  const tape=createPaperUsdmStream({storageKey:key,recordedTfs,
+  // Redundant native 1m only for the same bounded roster; do not expand
+  // the all-market 5m reservoir, ranking or strategy.
+  const recordedTfs=['1m','5m','15m','1h','4h','1d'];
+  const tape=createPaperUsdmStream({storageKey:key,recordedTfs,warmTfs:['1m','5m'],
     read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),
     onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
   const reservoir=createReservoir({lane,write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),onLog:msg=>console.warn('Reservoir '+lane+': '+msg)});
@@ -54,14 +56,19 @@ async function main(){
       await tape.flush();
       if(at>=nextStatus){
         nextStatus=at+60000;
-        const {state,nativeSymbols,history5m,lastEventAt,multiFrameBackup}=tape.status();
+        const {state,nativeSymbols,history5m,lastEventAt,multiFrameBackup,historyByTf,persistence}=tape.status();
         try{await request(ROOT+'/health/'+lane,'PUT',{state,nativeSymbols,ready:history5m.ready,
-          lastEventAt,recordedTfs,ring5m:multiFrameBackup.ring5m,reservoir:reservoir.status(),at:Date.now(),commit:process.env.GITHUB_SHA||null},ACK_ONLY);}
+          lastEventAt,recordedTfs,historyByTf,persistence,ring5m:multiFrameBackup.ring5m,reservoir:reservoir.status(),at:Date.now(),commit:process.env.GITHUB_SHA||null},ACK_ONLY);}
         catch{console.warn('Recorder '+lane+': health write unavailable');}
       }
       if(!stop)await sleep(2500);
     }
-  }finally{reservoir.close();tape.close();await tape.flush(true);await reservoir.flush(true);await reservoir.flush(true);}
+  }finally{
+    reservoir.close();tape.close();
+    const handoff=await tape.flush(true);
+    if(handoff.pending||handoff.dropped)console.warn('Recorder '+lane+': handoff_history_incomplete pending='+handoff.pending+' dropped='+handoff.dropped+' error='+(handoff.lastError||'NONE'));
+    await reservoir.flush(true);await reservoir.flush(true);
+  }
 }
 if(require.main===module)main().catch(err=>{console.error(err.message);process.exitCode=1;});
 module.exports={roster};

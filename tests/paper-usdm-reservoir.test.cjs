@@ -81,3 +81,66 @@ test('seed capture uses official endpoint, closed cutoff and refuses 451 with no
  a.equal(seed.rows.length,44);
  await a.rejects(()=>collectSeed(sym,async()=>({ok:false,status:451}),()=>now),/451/);
 });
+
+function packMinute(start,s=sym){
+ const T=start+60000-1,E=T+2;
+ return decode(JSON.stringify({stream:s.toLowerCase()+'@kline_1m',data:{e:'kline',s,E,k:{s,i:'1m',t:start,T,x:true,o:'1',h:'1.2',l:'.9',c:'1.1',q:'300',Q:'150',n:43,v:'250'}}}),start+60000+20).packed;
+}
+test('USD-M minute backup falls back to lane B if lane A is down, and never uses forming/future rows',async()=>{
+ const calls=[],now=t+500,ring=Object.fromEntries(Array.from({length:80},(_,i)=>[i,packMinute(t-(i+1)*60000)]));
+ const reader=createRecorderBackupReader({now:()=>now,read:async path=>{
+  calls.push(path);if(path.includes('/a/'))throw Error('lane A unavailable');
+  return path.endsWith('/QUSDT/1m')?{...ring,future:packMinute(t)}:null;
+ }});
+ const result=await reader(sym,'1m',80);
+ a.equal(recentCount(result,sym,'1m',now),80);
+ a.deepEqual(calls,['paper_usdm_recorder_v1/a/QUSDT/1m','paper_usdm_recorder_v1/b/QUSDT/1m']);
+ const hooks={};const stream=createPaperUsdmStream({now:()=>now,read:async()=>null,backupRead:reader,
+  recordedTfs:['1m'],warmTfs:['1m'],backupFrames:['1m'],makeSocket:()=>({readyState:1,addEventListener(e,f){hooks[e]=f;},send(){},close(){}})});
+ stream.updateSymbols([sym]);await new Promise(r=>setImmediate(r));await stream.recoverFrameBackup([sym]);
+ a.equal(stream.closedWindow(sym,'1m',80,now).length,80);
+ a.equal(stream.window(sym,'1m',81,now).length,0); // no live quote fabricated
+ a.equal(stream.closedWindow(sym,'1m',100,now).length,80);
+});
+test('USD-M minute backup reads B only for an actual gap and invalidates cache at next candle',async()=>{
+ let now=t+500;const calls=[];
+ const full=Object.fromEntries(Array.from({length:44},(_,i)=>[i,packMinute(t-(i+1)*60000)]));
+ const reader=createRecorderBackupReader({now:()=>now,read:async path=>{calls.push(path);return path.includes('/a/')?full:{last:packMinute(t)};}});
+ a.equal(recentCount(await reader(sym,'1m',44),sym,'1m',now),44);
+ a.equal(calls.length,1);
+ await reader(sym,'1m',44);a.equal(calls.length,1);
+ now=t+60000+500;
+ a.equal(recentCount(await reader(sym,'1m',44),sym,'1m',now),45);
+ a.deepEqual(calls,['paper_usdm_recorder_v1/a/QUSDT/1m','paper_usdm_recorder_v1/a/QUSDT/1m','paper_usdm_recorder_v1/b/QUSDT/1m']);
+});
+
+test('4USDT 16:17 BRT historical fixture: exact minute gap recovered without a live quote or future data',async()=>{
+ // Real public USD-M closed candles, mocked recorder arrival times. This
+ // validates data-layer recovery only, not an historical decision or fill.
+ const fixture=require('./fixtures/paper-4usdt-20261224-1917-1m.json');
+ const at=fixture.decisionBoundaryMs+500,sym=fixture.symbol;
+ const ring=Object.fromEntries(fixture.rows.map((k,i)=>{
+   const [open,o,h,l,c,v,close,q,n,,buy]=k;
+   return [i,[open,close,close+1,close+100,...[o,h,l,c,v,q,buy].map(Number),n]];
+ }));
+ // Remove an exact historical minute from the primary lane.
+ const hole=77,primary={...ring};delete primary[hole];
+ a.equal(recentCount([primary],sym,'1m',at),2);
+ const reads=[];
+ const backupRead=createRecorderBackupReader({now:()=>at,read:async path=>{
+   reads.push(path);return path.includes('/a/')?primary:{restored:ring[hole]};
+ }});
+ const s=createPaperUsdmStream({now:()=>at,read:async()=>null,backupRead,
+   recordedTfs:['1m','5m'],warmTfs:['1m','5m'],backupFrames:['1m'],
+   makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ s.updateSymbols([sym],[sym],[sym]);await new Promise(r=>setImmediate(r));await s.recoverFrameBackup([sym]);
+ const closed=s.closedWindow(sym,'1m',80,at);
+ a.equal(closed.length,80);
+ a.equal(closed[hole].marketOpenTimeMs,ring[hole][0]);
+ a.equal(closed[hole].close,Number(fixture.rows[hole][4]));
+ a.equal(closed[hole].marketObservedAtMs,at);
+ a.equal(s.window(sym,'1m',81,at).length,0);
+ a.equal(s.status().multiFrameBackup.microPriority[0].contiguousClosed,80);
+ a.equal(s.status().multiFrameBackup.microPriority[0].firstMissingOpenMs,null);
+ a.equal(reads.length,2);
+});
