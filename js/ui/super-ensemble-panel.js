@@ -243,93 +243,54 @@
   /* =========================================================================
    * 1. DETECTOR TRIPLO BINANCE ALPHA (OFICIAL + PERP-ONLY SEM SPOT + FIREBASE)
    * ========================================================================= */
-  function hydrateAlphaRegistry(pkg, srcTag) {
-    if (!pkg || typeof pkg !== 'object') return false;
-    var reg = state.alphaRegistry, count = 0;
-    var fill = function (src, dest, isBase) {
-      if (Array.isArray(src)) src.forEach(function (x) { var v = isBase ? String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : normSym(x); if (v) { dest[v] = 1; count++; } });
-      else if (src && typeof src === 'object') Object.keys(src).forEach(function (x) { if (src[x]) { var v = isBase ? x.toUpperCase() : normSym(x); dest[v] = 1; count++; } });
-    };
-    fill(pkg.officialBases, reg.officialBases, true);
-    fill(pkg.perpOnlySyms, reg.perpOnlySyms, false);
-    fill(pkg.alphaSubTypeSyms, reg.alphaSubTypeSyms, false);
-    if (pkg.onboardMap && typeof pkg.onboardMap === 'object') Object.assign(reg.onboardMap, pkg.onboardMap);
-    if (count > 0) { reg.loaded = true; reg.updatedAt = Number(pkg.updatedAt || Date.now()); reg.source = srcTag || pkg.source || 'synced'; return true; }
-    return false;
+  var alphaApi = typeof module === 'object' && module.exports
+    ? require('../../cloud-worker/shared-alpha-registry') : root.EncryptosAlphaRegistry;
+  var alphaEvidence = { loaded:false, loading:false, source:'init',
+    officialBases:new Set(),perpOnlySyms:new Set(),alphaSubTypeSyms:new Set(),onboardMap:new Map() };
+  function copyAlphaEvidence() {
+    var reg=state.alphaRegistry;
+    var asMap=function(set){return Object.fromEntries(Array.from(set).map(function(x){return [x,1];}));};
+    var status=alphaApi.describeAlphaRegistry(alphaEvidence,Date.now());
+    Object.assign(reg,{loaded:alphaEvidence.loaded,updatedAt:alphaEvidence.registryUpdatedAt||0,
+      source:alphaEvidence.registryOrigin||alphaEvidence.source,officialBases:asMap(alphaEvidence.officialBases),
+      perpOnlySyms:asMap(alphaEvidence.perpOnlySyms),alphaSubTypeSyms:asMap(alphaEvidence.alphaSubTypeSyms),
+      onboardMap:Object.fromEntries(alphaEvidence.onboardMap),freshness:status.freshness,refreshStatus:status.refreshStatus});
+    return reg;
   }
-
+  function hydrateAlphaRegistry(pkg, srcTag) {
+    if(!alphaApi||!alphaApi.applyPanelRegistry(alphaEvidence,pkg,Date.now()))return false;
+    copyAlphaEvidence();
+    return true;
+  }
   async function ensureBinanceAlphaRegistryLoaded(forceRefresh) {
-    var reg = state.alphaRegistry;
-    if (reg.loading) return reg;
-    if (!forceRefresh && reg.loaded && (Date.now() - reg.updatedAt) < ALPHA_TTL_MS) return reg;
-    if (typeof fetch !== 'function') return reg;
-
-    reg.loading = true;
-    try {
-      var fbPair = await Promise.all([fbJson('binance_alpha_registry', 'GET'), fbJson('telegram_cloud_config', 'GET')]);
-      var cloudReg = fbPair[0], cloudCfg = fbPair[1];
-      if (cloudCfg && root && root.EncryptosEngineControl) root.EncryptosEngineControl.applyRemote(cloudCfg);
-      if (cloudCfg && typeof cloudCfg.onlyBinanceAlpha === 'boolean') { state.onlyBinanceAlpha = cloudCfg.onlyBinanceAlpha; savePrefs(); }
-      if (cloudReg && hydrateAlphaRegistry(cloudReg, 'firebase-cloud') && !forceRefresh && (Date.now() - reg.updatedAt) < ALPHA_TTL_MS) return reg;
-
-      var exPair = await Promise.all([
-        fetch('https://fapi.binance.com/fapi/v1/exchangeInfo').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-        fetch('https://data-api.binance.vision/api/v3/exchangeInfo').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
-      ]);
-      var fapiInfo = exPair[0], spotInfo = exPair[1], spotBases = {};
-      if (spotInfo && Array.isArray(spotInfo.symbols)) {
-        spotInfo.symbols.forEach(function (s) {
-          if (s && s.status === 'TRADING' && (s.quoteAsset === 'USDT' || s.quoteAsset === 'USDC')) {
-            var b = String(s.baseAsset || '').toUpperCase().replace(/^(1000000|100000|10000|1000|100)/, '');
-            if (b) spotBases[b] = 1;
-          }
-        });
-      }
-      if (fapiInfo && Array.isArray(fapiInfo.symbols)) {
-        var onboardSave = {};
-        fapiInfo.symbols.forEach(function (s) {
-          if (!s || s.status !== 'TRADING' || s.contractType !== 'PERPETUAL' || s.quoteAsset !== 'USDT') return;
-          var sym = normSym(s.symbol), cleanBase = cleanBaseToken(sym);
-          if (Number(s.onboardDate) > 0) { reg.onboardMap[sym] = Number(s.onboardDate); onboardSave[sym] = Number(s.onboardDate); }
-          if (Object.keys(spotBases).length > 50 && !spotBases[cleanBase] && !LEGACY_NON_ALPHA_BASES[cleanBase]) reg.perpOnlySyms[sym] = 1;
-          var subT = Array.isArray(s.underlyingSubType) ? s.underlyingSubType.join(',').toUpperCase() : '';
-          if (subT && /(ALPHA|PRE|MEME|SEED|NEW)/i.test(subT) && !LEGACY_NON_ALPHA_BASES[cleanBase]) reg.alphaSubTypeSyms[sym] = 1;
-        });
-        if (Object.keys(onboardSave).length > 20) lsSet(LS_ONBOARD_KEY, { ts: Date.now(), map: onboardSave });
-      }
-
-      var alphaUrls = [
-        'https://www.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list',
-        'https://web3.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list'
-      ];
-      for (var ai = 0; ai < alphaUrls.length; ai++) {
-        try {
-          var ar = await fetch(alphaUrls[ai]);
-          if (ar && ar.ok) {
-            var aj = await ar.json(), list = Array.isArray(aj && aj.data) ? aj.data : [];
-            if (list.length > 0) {
-              list.forEach(function (it) {
-                var s1 = String((it && (it.cexCoinName || it.symbol)) || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-                var s2 = String((it && it.symbol) || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-                if (s1 && !LEGACY_NON_ALPHA_BASES[s1]) reg.officialBases[s1] = 1;
-                if (s2 && !LEGACY_NON_ALPHA_BASES[s2]) reg.officialBases[s2] = 1;
-              });
-              break;
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (Object.keys(reg.perpOnlySyms).length > 0 || Object.keys(reg.officialBases).length > 0) {
-        reg.loaded = true; reg.updatedAt = Date.now();
-        reg.source = Object.keys(reg.officialBases).length > 0 ? 'bapi-alpha+fapi' : 'fapi-perponly';
-        var compactSave = { updatedAt: reg.updatedAt, source: reg.source, officialBases: Object.keys(reg.officialBases), perpOnlySyms: Object.keys(reg.perpOnlySyms), alphaSubTypeSyms: Object.keys(reg.alphaSubTypeSyms) };
-        lsSet(LS_ALPHA_REG_KEY, compactSave);
-        if (!cloudReg || !cloudReg.updatedAt || (Object.keys(reg.officialBases).length > ((cloudReg.officialBases && cloudReg.officialBases.length) || 0))) {
-          fbJson('binance_alpha_registry', 'PUT', compactSave);
+    var reg=state.alphaRegistry;
+    if(reg.loading||!alphaApi||typeof fetch!=='function')return reg;
+    reg.loading=true;
+    try{
+      var now=Date.now(),conn=getFbConn();
+      var authQ=conn.sec?'?auth='+encodeURIComponent(conn.sec):'';
+      var url=conn.url+'/encryptos_v5/binance_alpha_registry.json'+authQ;
+      await alphaApi.refreshRegistry(alphaEvidence,{
+        now:now,force:forceRefresh,fetchImpl:fetch,
+        read:async function(){
+          var pair=await Promise.all([fbJson('binance_alpha_registry','GET'),fbJson('telegram_cloud_config','GET')]);
+          var cloudReg=pair[0],cloudCfg=pair[1];
+          if(cloudCfg&&root&&root.EncryptosEngineControl)root.EncryptosEngineControl.applyRemote(cloudCfg);
+          if(cloudCfg&&typeof cloudCfg.onlyBinanceAlpha==='boolean'){state.onlyBinanceAlpha=cloudCfg.onlyBinanceAlpha;savePrefs();}
+          // Persist only newly accepted canonical evidence.
+          if(alphaApi.applyPanelRegistry(alphaEvidence,cloudReg,now))lsSet(LS_ALPHA_REG_KEY,cloudReg);
+          return cloudReg;
+        },
+        publish:async function(pkg){
+          if(!conn.enabled)return {status:'SYNC_DISABLED'};
+          var receipt=await alphaApi.publishVerifiedRegistry(url,pkg,fetch,now);
+          if(receipt.pkg)lsSet(LS_ALPHA_REG_KEY,receipt.pkg);
+          return receipt;
         }
-      }
-    } finally { reg.loading = false; }
+      });
+      copyAlphaEvidence();
+      if(alphaEvidence.verified&&alphaEvidence.onboardMap.size>20)lsSet(LS_ONBOARD_KEY,{ts:alphaEvidence.registryUpdatedAt,map:Object.fromEntries(alphaEvidence.onboardMap)});
+    }finally{reg.loading=false;}
     return reg;
   }
 
@@ -1635,7 +1596,7 @@
           '</div>' +
           '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;">' +
             '<button type="button" id="eq-se-btn-onlyalpha" class="eq-se-btn ' + (state.onlyBinanceAlpha ? 'is-alpha' : '') + '">' +
-              (state.onlyBinanceAlpha ? ('🟡 Só Alpha: ON (' + state.alphaActiveInUniverse + ')') : ('⚪ Só Alpha: OFF (' + state.alphaActiveInUniverse + ')')) +
+              (state.onlyBinanceAlpha ? ('🟡 Só Alpha: ON (' + state.alphaActiveInUniverse + ')') : ('⚪ Só Alpha: OFF (' + state.alphaActiveInUniverse + ')')) + (state.alphaRegistry.freshness === 'FRESH' && Date.now()-state.alphaRegistry.updatedAt<ALPHA_TTL_MS ? '' : ' · cadastro antigo') +
             '</button>' +
             '<div style="display:inline-flex;background:#08080a;border:1px solid #232329;border-radius:9px;padding:2px;">' +
               ['5m', '15m', '1h'].map(function (t) { return '<button type="button" data-se-tf="' + t + '" style="padding:3px 8px;border-radius:7px;font-size:10px;font-weight:800;cursor:pointer;border:0;background:' + (state.tf === t ? '#fff' : 'transparent') + ';color:' + (state.tf === t ? '#050506' : '#8a8a95') + ';">' + t.toUpperCase() + '</button>'; }).join('') +
@@ -1723,6 +1684,7 @@
       root.addEventListener('eq:stages-updated', function () { evaluateSuperFunnel(); refreshTop5DeepAudit(false); });
     }
     setInterval(function () { if (typeof document !== 'undefined' && !document.hidden && document.getElementById('view-top10')) refreshTop5DeepAudit(false); }, 22000);
+    setInterval(function () { if (!document.hidden) ensureBinanceAlphaRegistryLoaded(false).then(function(){evaluateSuperFunnel();renderSuperPanelDom();}); }, 300000);
   }
 
   if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
