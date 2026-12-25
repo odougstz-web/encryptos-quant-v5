@@ -22,7 +22,7 @@ for(const side of ['LONG','SHORT']) test(side+' exit frame: ACK lost, CAS, reloa
  }});
  const context={UnifiedPaperEngine,TelegramDashboard:require("../cloud-worker/telegram-paper-dashboard"),esc:v=>String(v),log(){},getPaperLedger:()=>ledger,cloudPaperPositionId:(_,p)=>p.id,
    calcCombinedRoe:()=>({totalRoePct:0}),numScalar:(v,d)=>Number(v)||d,fmtPrice:v=>v,fmtSigned:v=>v,
-   sendTelegramMessage:async v=>messages.push(v),
+   paperExitNotices:{enqueue:v=>messages.push(v)},
    closeCanonicalCloudPosition:async (sym,p,px,reason,cfg,st,options)=>ledger.closePosition(p.id,{
      exit:px,reason,netUsd:p.realizedUsd+PaperExecution.leg(p.side,p.entry,px,p.qtyOpen).netUsd,snapshot:p
    },options)};

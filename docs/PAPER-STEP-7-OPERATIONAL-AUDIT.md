@@ -1,0 +1,11 @@
+# Auditoria complementar PAPER 5.6.58
+
+Revisão de entrada, gestão, dados, Ledger, aprendizado, coleta, catálogo Alpha, alertas e diagnóstico sobre a pilha das seis etapas (5.6.51–57). Nenhum retrofit do motor original v1.4, ranking, seleção, risco, tamanho, stops automáticos, saída estrutural, treinamento ou histórico.
+
+## Falhas de código reproduzidas
+1. A leitura do histórico iniciava um lote independente de cinco requisições para cada mudança de roster. Mudanças sucessivas podiam ultrapassar cinco simultâneas; as posições já abertas aguardavam atrás do Top35. A fila compartilhada mantém cinco leitores globais, posições e reentradas antes da atividade nativa (somente ordenação de I/O). A fila e leitores ativos são publicados no status existente.
+2. O caminho de gestão moderno confirmava Ledger e aguardava cada Telegram de parcial/stop, com até 9 s por envio (mais descoberta de chat quando necessário). O próximo ativo ficava aguardando o envio. Fila FIFO best-effort de até 256 mensagens, envio em paralelo à gestão após Ledger, contadores de confirmação/erro/incerteza/descarte, handoff limitado. Não repetir envios ambíguos; perda por interrupção abrupta continua possível. Entrada com recibo no Ledger preservada. A telemetria de ciclo mede fase pré-gestão, gestão, entradas e envio de entradas separadamente, sem novas leituras ou gravações Firebase.
+3. CLOSE_SYM e CLOSE_ALL podiam usar preço de painel atrasado, último preço ou entrada como fechamento de posição estrutural durante falha do mercado. Agora requerem marca WebSocket USD-M atual do contrato, 1m, idade máxima 14s, sem fallback sintético. Comando permanece pendente quando cotação falta; no CLOSE_ALL há pré-validação e nova validação por ativo antes do fechamento. As posições legadas preservam o comportamento, e não há mudança nas saídas automáticas.
+
+## Validação e limites
+Testes unitários, de integração, CAS/idempotência e regressão completa. Cenários simulados reproduzem fila concorrente e notificação bloqueada, bem como ausência de cotação real. Não demonstram ganho financeiro. O runtime 5.6.52 ainda depende da rotação dos gravadores e da cobertura micro; consulta pública recente retornou timeouts, portanto não se pode declarar a correção de dados concluída. Publicar esta etapa somente após as etapas anteriores e seus checks/validação em PAPER.

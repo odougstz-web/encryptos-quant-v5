@@ -58,7 +58,7 @@ test('the Paper candidate loop enqueues entry alerts and completes before the se
   const drain=scan.indexOf('await drainPaperEntryNotices(paperEntryNotices');
   assert.ok(scan.indexOf('of opportunities.entries())')<commit&&commit>0&&queued>commit&&drain>queued);
   assert.match(scan,/paperEntryNotices\.push\(\{symbol:sym,signalId,send:async\(\)=>\{/);
-  assert.match(scan,/\}\}\);\s*\}\s*\} finally \{\s*await drainPaperEntryNotices/);
+  assert.match(scan,/\}\}\);\s*\}\s*\} finally \{[\s\S]*?await drainPaperEntryNotices/);
 });
 
 test('deferred entry alerts send in order; one ambiguous failure cannot stop the rest',async()=>{

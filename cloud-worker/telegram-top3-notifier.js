@@ -16,6 +16,8 @@
 const fs = require('fs');
 const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 const {createDecisionDiary}=require('./paper-decision-diary');
+const {createPaperNoticeQueue}=require('./paper-notice-queue');
+const {manualNativeQuote}=require('./paper-manual-quote');
 let paperDecisionDiary=null;
 const path = require('path');
 const vm = require('vm');
@@ -34,7 +36,8 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.57';
+const VERSION = '5.6.58';
+const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessageDetailed(message),onIssue:kind=>log('PAPER-EXIT-NOTICE',kind)});
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
@@ -3535,11 +3538,11 @@ async function persistPaperStep(sym, current, next, steps, cfg, tgState, cursorS
         if (event.type === 'VÁCUO' ? cfg.notifyVacuum : cfg.notifyPartialBe) {
           const label = event.fraction ? 'PARCIAL ' + event.type + ' ' + (100 * event.fraction).toFixed(2) + '%' : event.type;
           const realized=Number.isFinite(event.netUsd)?' · Líquido parcial '+TelegramDashboard.money(event.netUsd,fx):'';
-          await sendTelegramMessage('<b>PAPER • '+esc(sym)+' · '+esc(label)+'</b>\nStop '+fmtPrice(current.stop)+realized+'\n/posicoes · /moeda '+esc(sym));
+          paperExitNotices.enqueue('<b>PAPER • '+esc(sym)+' · '+esc(label)+'</b>\nStop '+fmtPrice(current.stop)+realized+'\n/posicoes · /moeda '+esc(sym));
         }
       }
     }
-    if (last.close && cfg.notifyClose) await sendTelegramMessage(
+    if (last.close && cfg.notifyClose) paperExitNotices.enqueue(
       '<b>PAPER ENCERRADO • '+esc(sym)+'</b>\n'+esc(last.close)+' · ROE líquido '+fmtSigned(current.lastRoePct, 2, '%')+
       (Number.isFinite(closed?.record?.netUsd)?'\nResultado realizado '+TelegramDashboard.money(closed.record.netUsd,fx):'')+
       '\n/hoje'
@@ -3997,9 +4000,18 @@ async function processManualCommandIfAny(cfg, stdCoins, tgState) {
     return false;
   }
   if (cmd.action === 'CLOSE_ALL' && tgState.watching) {
+    const now=Date.now(),rows=Object.entries(tgState.watching),quotes=new Map();
+    for(const [sym,w] of rows){
+      if(!PaperExecution.structuralSurfEnabled(w))continue;
+      const q=manualNativeQuote(paperUsdmStream,sym,now);
+      if(!q){log('PAPER-MANUAL-WAIT',sym+' · USD_M_FRESH_QUOTE_REQUIRED');return false;}
+      quotes.set(sym,q);
+    }
     let allClosed = true;
-    for (const [sym, w] of Object.entries(tgState.watching)) {
-      const exit = numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
+    for (const [sym, w] of rows) {
+      const q=quotes.has(sym)?manualNativeQuote(paperUsdmStream,sym,Date.now()):null;
+      if(quotes.has(sym)&&!q){allClosed=false;continue;}
+      const exit = q?q.price:numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
       const result = await closeCanonicalCloudPosition(sym, w, exit, '🎛️ FECHADO PELA DESK', cfg, tgState);
       if (!result.ok) allClosed = false;
     }
@@ -4009,7 +4021,9 @@ async function processManualCommandIfAny(cfg, stdCoins, tgState) {
   if (cmd.action === 'CLOSE_SYM' && cmd.symbol && tgState.watching?.[cmd.symbol]) {
     const sym = cmd.symbol;
     const w = tgState.watching[sym];
-    const exit = numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
+    const structural=PaperExecution.structuralSurfEnabled(w),q=structural?manualNativeQuote(paperUsdmStream,sym,Date.now()):null;
+    if(structural&&!q){log('PAPER-MANUAL-WAIT',sym+' · USD_M_FRESH_QUOTE_REQUIRED');return false;}
+    const exit = q?q.price:numScalar(stdCoins[sym]?.price, w.lastPrice || w.entry);
     const result = await closeCanonicalCloudPosition(sym, w, exit, '🎛️ FECHADO PELA DESK', cfg, tgState);
     if (result.ok) tgState.lastCommandId = cmd.id;
     return true;
@@ -4026,7 +4040,7 @@ async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tg
   tgState.lastKnownBotActive = curActive;
 
   if (curActive) {
-    await sendTelegramMessage([
+    paperExitNotices.enqueue([
       `🟢 <b>ROTEADOR 3 ESTRATÉGIAS (E1 · E2 · E3) ATIVO (v${VERSION})</b>`,
       `🚀 <b>E1</b> Raiz · 🔄 <b>E2</b> Pullback · 🎯 <b>E3</b> 2ª Pernada (Paper Top 35 + 753 trades/min · motor compartilhado)`,
       `⚖️ Alavancagem: <b>${cfg.adaptiveLeverageEnabled ? `Personalizada 2x–${cfg.leverage}x por Stop/Moeda` : `Fixa ${cfg.leverage}x`}</b> (${esc(cfg.sideMode)})`,
@@ -4035,7 +4049,7 @@ async function notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tg
       `🌱 Fila Inicial: <code>${esc((candidates || []).slice(0, 6).join(', ') || 'aguardando lote')}</code>`
     ].join('\n'));
   } else if (prevActive === true) {
-    await sendTelegramMessage(`🟠 <b>BOT PAUSADO PELA DESK</b>\n🛡️ Novas entradas suspensas; posições abertas seguem monitoradas em 1m.`);
+    paperExitNotices.enqueue(`🟠 <b>BOT PAUSADO PELA DESK</b>\n🛡️ Novas entradas suspensas; posições abertas seguem monitoradas em 1m.`);
   }
   return true;
 }
@@ -4384,6 +4398,8 @@ async function runCloudAlertCycle() {
   if (!eng) return { ok: false, reason: 'engine-not-loaded' };
 
   const cycle = ++RUNTIME_CYCLE_COUNT;
+  const cycleStart=performance.now();
+  const cycleLatency={};
   const cycleSamples=[];
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
@@ -4618,13 +4634,16 @@ async function runCloudAlertCycle() {
   const candidates = opportunities.map(row => row.symbol);
   void paperUsdmStream?.prewarm([...paperRows,...sweepTop10].map(row=>row.symbol));
   void paperUsdmStream?.recoverBackup(candidates);
+  cycleLatency.beforePositionManagementMs=Math.round(performance.now()-cycleStart);
   let logDirty = recoveryLogDirty;
 
   paperRuntimeHealth?.phase('MANAGEMENT');
   let stateDirty = recoveryStateDirty;
   stateDirty = (await processManualCommandIfAny(cfg, stdCoins, tgState)) || stateDirty;
   if (await notifyTelegramOnStatusFlipIfNeeded(cfg, btcRegime, candidates, tgState)) stateDirty = true;
+  const positionStart=performance.now();
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
+  cycleLatency.positionManagementMs=Math.round(performance.now()-positionStart);
   if(recordFastQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
 
   paperRuntimeHealth?.phase('LEARNING_AND_INTAKE');
@@ -4674,6 +4693,7 @@ async function runCloudAlertCycle() {
 
   paperRuntimeHealth?.phase('ENTRY');
   const paperEntryNotices=[];
+  const entryStart=performance.now();
   const macroLoader=createPaperMacroLoader();
   const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(macroLoader.load):null;
   const effectiveEntryTf=originalPaperTf(cfg);
@@ -5164,11 +5184,14 @@ async function runCloudAlertCycle() {
     }});
   }
   } finally {
+    cycleLatency.entryEvaluationMs=Math.round(performance.now()-entryStart);
+    const entryNoticeStart=performance.now();
     await drainPaperEntryNotices(paperEntryNotices,(symbol,signalId,error)=>{
       log('TELEGRAM-ENTRY-WARN',symbol+' · '+String(error?.message||error));
       updateSignalCandidate(tgState,signalId,{telegramStatus:'unknown',telegramReason:'delivery_unconfirmed'});
       stateDirty=true;
     });
+    cycleLatency.entryNoticeMs=Math.round(performance.now()-entryNoticeStart);
     if(paperDecisionDiary){
       paperDecisionDiary.observeCycle(cycleSamples,scanCoverage,cycle);
       void paperDecisionDiary.flush();
@@ -5235,6 +5258,8 @@ async function runCloudAlertCycle() {
     timelineEntryPolicy:{mode:'OPTIONAL_ARMING_RECHECK',scope:'PAPER_E1_E3',source:'NATIVE_1M_EMA_AND_USDM_CLOSED',rankingUnchanged:true},
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
     paperDecisionDiary:paperDecisionDiary?.status()||null,
+    paperExitNotices:paperExitNotices.status(),
+    paperCycleLatency:{...cycleLatency,beforePublicationMs:Math.round(performance.now()-cycleStart)},
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),
     cycle,
@@ -5457,7 +5482,8 @@ async function main() {
   positionReporter?.stop();
   surfMarketFeed.close();
   paperUsdmStream?.close();
-  const [handoff,diaryHandoff]=await Promise.all([paperUsdmStream?.flush(true),paperDecisionDiary?.handoff()]);
+  const [handoff,diaryHandoff,noticeHandoff]=await Promise.all([paperUsdmStream?.flush(true),paperDecisionDiary?.handoff(),paperExitNotices.handoff()]);
+  if(noticeHandoff?.pending||noticeHandoff?.dropped)log('PAPER-EXIT-NOTICE','handoff_incomplete pending='+noticeHandoff.pending+' dropped='+noticeHandoff.dropped);
   if(diaryHandoff?.pending||diaryHandoff?.dropped)log('PAPER-DIARY','handoff_incomplete pending='+diaryHandoff.pending+' dropped='+diaryHandoff.dropped+' error='+(diaryHandoff.lastError||'NONE'));
   if(handoff?.pending||handoff?.dropped)log('USD-M-STREAM','handoff_history_incomplete pending='+handoff.pending+' dropped='+handoff.dropped+' error='+(handoff.lastError||'NONE'));
   log('END', `Turno v${VERSION} encerrado com segurança.`);

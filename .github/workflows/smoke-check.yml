@@ -554,7 +554,7 @@ jobs:
         run: node --test tests/cloud-24x7-watchdog.test.cjs tests/collector-interval.test.cjs tests/chart-ui-contract.test.cjs tests/chart-market-engine.test.cjs
 
       - name: Garantir que Telegram ausente não interrompa o motor Paper Cloud
-        run: node --test tests/cloud-engine-telegram-independence.test.cjs
+        run: node --test tests/cloud-engine-telegram-independence.test.cjs tests/paper-operational-audit.test.cjs
 
       - name: Validar ledger Paper atômico, idempotência e reconciliação shadow
         run: node --test tests/paper-account-ledger.test.cjs tests/paper-cloud-exit-frame.test.cjs tests/paper-usdm-stream.test.cjs tests/paper-runtime-health.test.cjs tests/paper-usdm-reservoir.test.cjs tests/paper-structural-surf.test.cjs tests/paper-adaptive-be-and-gap.test.cjs tests/paper-surf-market-feed.test.cjs tests/liquidity-context.test.cjs
