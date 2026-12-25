@@ -1873,6 +1873,14 @@
   }
 
   var refreshBusy = false;
+  // Desk-aligned chart DISPLAY only; exported strategy/ML/backtest function stays intact.
+  function computeDisplayTrendlines(candles,tf) {
+    var base=computeAutoTrendlines(candles,tf);
+    var shared=root.EncryptosOperationalLines?.compute(candles,tf,Math.floor(Date.now()/1000));
+    if(!shared)return Object.assign({},base,{ltb:null,lta:null,activeLtb:null,brokenLtb:null,activeLta:null,brokenLta:null});
+    return Object.assign({},base,shared);
+  }
+
   async function refreshAllTrendlineAnalytics(forceCrossTf) {
     if (typeof document === 'undefined') return;
     var st = getChartStateObj();
@@ -1895,7 +1903,7 @@
     }
 
     if (candles.length >= 16) {
-      ui.autoPackCurrent = computeAutoTrendlines(candles, ui.tf);
+      ui.autoPackCurrent = computeDisplayTrendlines(candles, ui.tf);
       syncEmaAnd24vOnChart();
       renderBreakoutStripAndCards();
       scheduleOverlayRedraw();
@@ -1903,7 +1911,7 @@
       fetchCandlesSafe(ui.symbol, ui.tf, 140).then(function (fetched) {
         if (Array.isArray(fetched) && fetched.length >= 16) {
           ui.fallbackCandles = fetched;
-          ui.autoPackCurrent = computeAutoTrendlines(fetched, ui.tf);
+          ui.autoPackCurrent = computeDisplayTrendlines(fetched, ui.tf);
           syncEmaAnd24vOnChart();
           renderBreakoutStripAndCards();
           scheduleOverlayRedraw();
@@ -1924,8 +1932,8 @@
       if (ui.symbol !== targetSym) return; // Evita condição de corrida se o usuário trocou de moeda rápido
 
       ui.mtfAlign = res[0];
-      if (Array.isArray(res[1]) && res[1].length >= 18) ui.autoPack1h = computeAutoTrendlines(res[1], '1h');
-      if (Array.isArray(res[2]) && res[2].length >= 18) ui.autoPack4h = computeAutoTrendlines(res[2], '4h');
+      if (Array.isArray(res[1]) && res[1].length >= 18) ui.autoPack1h = computeDisplayTrendlines(res[1], '1h');
+      if (Array.isArray(res[2]) && res[2].length >= 18) ui.autoPack4h = computeDisplayTrendlines(res[2], '4h');
 
       renderBreakoutStripAndCards();
       scheduleOverlayRedraw();
@@ -2025,7 +2033,7 @@
         if (needFull) {
           refreshAllTrendlineAnalytics(true);
         } else {
-          ui.autoPackCurrent = computeAutoTrendlines(candles, ui.tf);
+          ui.autoPackCurrent = computeDisplayTrendlines(candles, ui.tf);
           syncEmaAnd24vOnChart();
           renderLegendBar();
           scheduleOverlayRedraw();

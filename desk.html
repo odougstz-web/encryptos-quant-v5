@@ -15,6 +15,7 @@
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"
   onerror="var s=document.createElement('script');s.src='https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';document.head.appendChild(s);"></script>
 <script src="./js/ui/chart-timezone.js?v=1"></script>
+<script src="./js/market/operational-trendlines.js?v=1"></script>
 <script src="./js/ml/feature-vec16.js?v=5.0.1"></script>
 <script src="./js/ml/pattern-scorer.js?v=5.0.1"></script>
 <script src="./js/market/indicators.js?v=5.0.1"></script>
@@ -1250,48 +1251,8 @@ body.theme-carbon .cfg-tab.active{background:#103526;border-color:#00ff88;color:
     var w24=candles.slice(Math.max(0,ci-23),ci+1);
     var res24=Math.max.apply(null,w24.map(function(b){return b.high;})), sup24=Math.min.apply(null,w24.map(function(b){return b.low;}));
 
-    for(var p=Math.max(1,ci-135);p<=ci-1;p++){
-      if(candles[p].high>=candles[p-1].high&&candles[p].high>=candles[p+1].high&&!(candles[p].high===candles[p-1].high&&candles[p].high===candles[p+1].high))hi.push({idx:p,time:candles[p].time,price:candles[p].high});
-      if(candles[p].low<=candles[p-1].low&&candles[p].low<=candles[p+1].low&&!(candles[p].low===candles[p-1].low&&candles[p].low===candles[p+1].low))lo.push({idx:p,time:candles[p].time,price:candles[p].low});
-    }
-    function fitLine(pivs,isLtb){
-      if(pivs.length<2)return null;
-      var top=pivs.slice().sort(function(a,b){return isLtb?(b.price-a.price):(a.price-b.price);}).slice(0,14),mp=new Map();
-      top.concat(pivs.slice(-16)).forEach(function(x){mp.set(x.idx,x);});
-      var pool=Array.from(mp.values()).sort(function(a,b){return a.idx-b.idx;}),bA=null,sA=-1e9,bB=null,sB=-1e9;
-      for(var a=0;a<pool.length-1;a++){
-        for(var b=a+1;b<pool.length;b++){
-          var p1=pool[a],p2=pool[b],sp=p2.idx-p1.idx;
-          if(sp<3||(isLtb&&p2.price>=p1.price*0.9992)||(!isLtb&&p2.price<=p1.price*1.0008))continue;
-          var slp=(p2.price-p1.price)/sp,rA=Math.max(atr[p2.idx]||0,p2.price*0.0025);
-          if(Math.abs(slp)>rA*1.45)continue;
-          var vio=false,tch=0,brk=false,bI=-1,bT=0,bC=0,bL=0;
-          for(var k=p1.idx;k<=ci;k++){
-            var br=candles[k],lp=p1.price+slp*(k-p1.idx); if(lp<=0){vio=true;break;}
-            var aK=Math.max(atr[k]||rA,br.close*0.002),bTol=aK*0.16,tTol=Math.max(aK*0.28,lp*0.0018);
-            if(k<=p2.idx){
-              if((isLtb&&br.close>lp+bTol)||(!isLtb&&br.close<lp-bTol)){vio=true;break;}
-              if((isLtb&&Math.abs(br.high-lp)<=tTol)||(!isLtb&&Math.abs(br.low-lp)<=tTol))tch++;
-            }else if(!brk){
-              if(isLtb){
-                if(Math.abs(br.high-lp)<=tTol&&br.close<=lp*1.0004)tch++;
-                if(br.close>lp*1.0003&&(br.close>br.open||br.close>lp+bTol)){brk=true;bI=k;bT=br.time;bC=br.close;bL=lp;}
-              }else{
-                if(Math.abs(br.low-lp)<=tTol&&br.close>=lp*0.9996)tch++;
-                if(br.close<lp*0.9997&&(br.close<br.open||br.close<lp-bTol)){brk=true;bI=k;bT=br.time;bC=br.close;bL=lp;}
-              }
-            }
-          }
-          if(vio)continue; tch=Math.max(2,tch);
-          var cL=p1.price+slp*(ci-p1.idx),cC=candles[ci].close; if(cL<=0)continue;
-          var cd={kind:isLtb?'LTB':'LTA',tf:tf,t1:p1.time,p1:p1.price,t2:p2.time,p2:p2.price,touches:tch,broken:brk,breakIdx:bI,breakTime:bT,breakClose:bC,breakLinePrice:bL,currentLinePrice:cL};
-          if(brk){var sn=ci-bI;if(sn<=24&&(isLtb?cC>=bL*0.994:cC<=bL*1.006)){var sb=tch*22+Math.min(35,sp*0.9)-sn*1.8;if(sb>sB){sB=sb;bB=cd;}}}
-          else{var da=Math.abs(cL-cC)/Math.max(rA,1e-9);if(da<=8.5){var sa=tch*24+Math.min(35,sp*0.85)-da*4.2;if(sa>sA){sA=sa;bA=cd;}}}
-        }
-      }
-      return(bB&&(ci-bB.breakIdx<=16||!bA))?bB:(bA||bB);
-    }
-    return{tf:tf,ltb:fitLine(hi,true),lta:fitLine(lo,false),ema29:e29,ema46:e46,ema99:e99,med20:m20,takerRatio:tak,res24:res24,sup24:sup24};
+    var lines=window.EncryptosOperationalLines?.compute(candles,tf,Math.floor(Date.now()/1000));
+    return{tf:tf,ltb:lines?.ltb||null,lta:lines?.lta||null,ema29:e29,ema46:e46,ema99:e99,med20:m20,takerRatio:tak,res24:res24,sup24:sup24};
   }
 
   /* ==================== FALLBACK PLANO EMA 46 DO 4H (MÓDULO 5) ==================== */

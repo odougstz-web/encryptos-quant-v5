@@ -37,6 +37,7 @@ function project(row,now,source='WORKER_DECISION'){
     data.e3ShadowState=code(journal.e3RefinementShadow?.state||row.structureAudit?.e3RefinementShadow?.state);
     data.reentryEpisodeState=code(journal.reentryEpisodeShadow?.state||row.structureAudit?.reentryEpisodeShadow?.state);
     data.ignitionAcceptanceState=code(journal.ignitionAcceptance?.state||row.structureAudit?.ignitionAcceptance?.state);
+    data.operationalStructureState=code(journal.operationalStructureState||row.structureAudit?.operationalStructure?.state);
     data.macroCycleState=code(journal.macroCycleState||row.structureAudit?.macroCycle?.state);
     data.lotShadowState=code(journal.lotMinimumShadow?.reason||row.structureAudit?.lotMinimumShadow?.reason);
     data.triggerKind=code(journal.triggerKind);data.workerVersion=typeof journal.workerVersion==='string'&&/^\d+\.\d+\.\d+$/.test(journal.workerVersion)?journal.workerVersion:null;
@@ -48,7 +49,7 @@ function project(row,now,source='WORKER_DECISION'){
 function fingerprint(row){
   // Cyclic signal IDs, times and score fluctuations do not by themselves
   // constitute a change. Distinct confirmed executions must always survive.
-  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.ignitionAcceptanceState,row.macroCycleState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus])).digest('hex').slice(0,24);
+  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.ignitionAcceptanceState,row.macroCycleState,row.operationalStructureState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus])).digest('hex').slice(0,24);
 }
 function createDecisionDiary({read,write,now=Date.now,capacity=CAPACITY,maxPending=MAX_PENDING}={}){
   if(!Number.isSafeInteger(capacity)||capacity<=0||capacity>CAPACITY||!Number.isSafeInteger(maxPending)||maxPending<=0||maxPending>MAX_PENDING)throw new TypeError('diary bound');
