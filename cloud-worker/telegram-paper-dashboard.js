@@ -128,7 +128,7 @@ function render(q,s,now=Date.now()){
  case 'moeda': {
   if(!q.symbol)return 'Use /moeda SKYAI (ou outro símbolo).';
   const r=queue.find(x=>x.symbol===q.symbol),p=opens.find(x=>x.symbol===q.symbol),prior=recent.find(x=>x.symbol===q.symbol);
-  out=['<b>🔍 '+esc(q.symbol)+' • CONTEXTO</b>',...(p?[position(p)]:[]),...(r?[decision(r),...facts(r)]:prior?['Última decisão: '+localTime(prior.ts),...facts(prior)]:['Sem análise neste ciclo; não é sinal de entrada.']),timeline(q.symbol),...liquidity(q.symbol).slice(1)];break;
+  out=['<b>🔍 '+esc(q.symbol)+' • CONTEXTO</b>',...(p?[position(p)]:[]),...(r?[decision(r),...facts(r)]:prior?['Última decisão: '+localTime(prior.ts),...facts(prior)]:['Sem análise neste ciclo; não é sinal de entrada.']),timeline(q.symbol),...(r?.structureAudit?.e3RefinementShadow?['E3 observação (SHADOW): '+esc(r.structureAudit.e3RefinementShadow.state)+' · '+esc((r.structureAudit.e3RefinementShadow.reasons||[]).join(' / ')||'sem armadilha específica')]:[]),...liquidity(q.symbol).slice(1)];break;
  }
  case 'liquidez':if(!q.symbol)return 'Use /liquidez SKYAI (ou outro símbolo).';out=liquidity(q.symbol);break;
  case 'surf': {
