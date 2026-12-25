@@ -537,3 +537,58 @@ test('prioritizes 1m/5m/15m of original shortlist without starving macro or expa
  assert.ok(calls.length>before);assert.ok(calls.slice(before).some(([s,tf])=>tf==='5m'||tf==='15m'));
  assert.ok(new Set(calls.map(x=>x.join('|'))).size===calls.length,'no duplicate history requests inside retry TTL');
 });
+
+test('shutdown waits for active ACK and persists a new close received while active',async()=>{
+ let release;const writes=[];
+ const a=fixture(async()=>null,async(path,updates)=>{
+  writes.push(updates);
+  if(writes.length===1)await new Promise(resolve=>{release=resolve;});
+ });
+ a.time(t+step+20);a.messages(packet(t,true));
+ const first=a.s.flush();
+ a.time(t+2*step+20);a.messages(packet(t+step,true));
+ a.s.close();
+ let done=false;
+ const handoff=a.s.flush(true).then(result=>{done=true;return result;});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(done,false);assert.equal(writes.length,1);
+ release();await first;const result=await handoff;
+ assert.equal(writes.length,2);assert.equal(result.pending,0);
+ assert.equal(a.s.status().persistence.pending,0);
+ assert.equal(Object.values(writes[1])[0][0],t+step);
+});
+test('shutdown leaves rejected closes pending and reports safe failure class',async()=>{
+ const logs=[];let a;let attempt=0;
+ a=fixture(async()=>null,async()=>{attempt++;throw Error('Firebase unavailable HTTP 503 private value');});
+ a.time(t+step+20);a.messages(packet(t,true));
+ const result=await a.s.flush(true);
+ assert.equal(attempt,1);assert.equal(result.pending,1);assert.equal(result.lastError,'HTTP_503');
+ assert.equal(a.s.status().persistence.failures,1);assert.equal(a.s.status().persistence.dropped,0);
+});
+
+test('bounded shutdown patches drain more than one batch, without dropping valid ring slots',async()=>{
+ let at=t+500;const hooks={},writes=[];
+ const stream=createPaperUsdmStream({recordedTfs:['1m'],now:()=>at,read:async()=>null,
+  write:async(path,updates)=>writes.push(updates),makeSocket:()=>({readyState:1,addEventListener(e,f){hooks[e]=f;},send(){},close(){}})});
+ stream.updateSymbols([sym]);await immediate();
+ for(let i=0;i<300;i++){
+  const start=t+i*60000,T=start+59999;at=T+100;
+  hooks.message({data:JSON.stringify({stream:sym.toLowerCase()+'@kline_1m',data:{e:'kline',s:sym,E:T+2,k:{s:sym,i:'1m',t:start,T,x:true,o:'1',h:'1.2',l:'.9',c:'1.1',q:'300',Q:'150',n:43,v:'250'}}})});
+ }
+ stream.close();const report=await stream.flush(true);
+ assert.deepEqual(writes.map(x=>Object.keys(x).length),[256,44]);
+ assert.equal(report.pending,0);assert.equal(report.dropped,0);
+ assert.equal(new Set(writes.flatMap(x=>Object.keys(x))).size,300);
+});
+test('frame repair reserves four minute slots and two macro slots without exceeding existing budget',async()=>{
+ const calls=[],at=t+500;
+ const stream=createPaperUsdmStream({recordedTfs:['1m','5m','15m','1h','4h','1d'],warmTfs:['1m','5m','15m','1h','4h','1d'],
+  backupFrames:['1m','5m','15m','1h','4h','1d'],now:()=>at,read:async()=>null,
+  backupRead:async(sym,tf)=>{calls.push([sym,tf]);return [];},
+  makeSocket:()=>({readyState:1,addEventListener(){},send(){},close(){}})});
+ stream.updateSymbols(['AUSDT','BUSDT','CUSDT','DUSDT','EUSDT'],['PINUSDT']);await immediate();
+ await stream.recoverFrameBackup(['BUSDT']);
+ assert.equal(calls.length,6);
+ assert.deepEqual(calls.slice(0,4),[['PINUSDT','1m'],['BUSDT','1m'],['AUSDT','1m'],['CUSDT','1m']]);
+ assert.ok(calls.slice(4).every(x=>x[1]!=='1m'));
+});

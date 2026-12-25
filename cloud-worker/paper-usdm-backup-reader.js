@@ -5,12 +5,13 @@ const {ROOT,RING,STEP}=require('./paper-usdm-reservoir');
 const SEED_ROOT='paper_usdm_history_seed_v1', REST='BINANCE_USDM_PUBLIC_REST';
 const safe=s=>typeof s==='string'&&/^[A-Z0-9]{1,25}USDT$/.test(s);
 function recentCount(snapshots,sym,tf,at){
-  const step=tf==='5m'?STEP:0;if(!step)return 0;
+  const step=tf==='1m'?60000:tf==='5m'?STEP:0;if(!step)return 0;
+  const ring=tf==='1m'?320:RING;
   const end=Math.floor(at/step)*step,map=new Set();
   for(const snap of snapshots)for(const p of Object.values(snap||{})){
-    if(toRow(p,sym,tf,true,at)&&p[0]>=end-RING*step&&p[0]<end)map.add(p[0]);
+    if(toRow(p,sym,tf,true,at)&&p[0]>=end-ring*step&&p[0]<end)map.add(p[0]);
   }
-  let n=0;for(let t=end-step;map.has(t)&&n<RING;t-=step)n++;
+  let n=0;for(let t=end-step;map.has(t)&&n<ring;t-=step)n++;
   return n;
 }
 function prepareSeed(seed,sym,tf,at){
@@ -32,15 +33,21 @@ function createRecorderBackupReader({read,now=Date.now,onLog=()=>{}}){
   const nativeOnly=snap=>Object.fromEntries(Object.entries(snap||{}).filter(([,p])=>Array.isArray(p)&&p.length===12));
   return async function backupRead(sym,tf,requested=44){
     if(!safe(sym)||!['1m','5m','15m','1h','4h','1d'].includes(tf))return [];
-    const key=sym+':'+tf,target=Math.max(1,Math.min(RING,Number(requested)||44));
+    const key=sym+':'+tf,target=Math.max(1,Math.min(tf==='1m'?320:RING,Number(requested)||44));
     const existing=cache.get(key),at=now();
-    if(existing&&at-existing.at>=0&&at-existing.at<45000&&existing.target>=target)return existing.rows;
+    if(existing&&at-existing.at>=0&&at-existing.at<45000&&existing.target>=target&&
+       (tf!=='1m'||Math.floor(existing.at/60000)===Math.floor(at/60000)))return existing.rows;
     if(pending.has(key)){
-      const result=await pending.get(key);if(result.target>=target)return result.rows;
+      const result=await pending.get(key);if(result.target>=target&&(tf!=='1m'||Math.floor(result.at/60000)===Math.floor(now()/60000)))return result.rows;
     }
     const run=(async()=>{
       // First retain existing recorder behavior, then consult reservoir only for a genuine 5m gap.
       const rows=(await many((tf==='1m'?['a']:['a','b']).map(l=>'paper_usdm_recorder_v1/'+l+'/'+sym+'/'+tf))).map(nativeOnly);
+      // 1m is now backed by both staggered roster lanes, but only read B
+      // when A cannot prove the requested contiguous closed tail.
+      if(tf==='1m'&&recentCount(rows,sym,tf,now())<target){
+        rows.push(...(await many(['paper_usdm_recorder_v1/b/'+sym+'/'+tf])).map(nativeOnly));
+      }
       if(tf==='5m'&&recentCount(rows,sym,tf,now())<target){
         rows.push(...(await many(['a','b'].map(l=>ROOT+'/'+l+'/'+sym+'/'+tf))).map(nativeOnly));
         if(recentCount(rows,sym,tf,now())<target){

@@ -32,7 +32,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.50';
+const VERSION = '5.6.51';
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -5401,7 +5401,8 @@ async function main() {
   positionReporter?.stop();
   surfMarketFeed.close();
   paperUsdmStream?.close();
-  await paperUsdmStream?.flush(true);
+  const handoff=await paperUsdmStream?.flush(true);
+  if(handoff?.pending||handoff?.dropped)log('USD-M-STREAM','handoff_history_incomplete pending='+handoff.pending+' dropped='+handoff.dropped+' error='+(handoff.lastError||'NONE'));
   log('END', `Turno v${VERSION} encerrado com segurança.`);
 }
 

@@ -27,6 +27,7 @@ const MACRO_FRAMES=['1h','4h','1d'];
 const CHILD={'5m':'1m','15m':'5m','1h':'15m','4h':'1h','1d':'4h'};
 const AGG_MACRO='BINANCE_USDM_FINAL_ALIGNED_AGGREGATE';
 const HISTORY_REQUIRED = 44;
+const FLUSH_BATCH_LIMIT=256, SHUTDOWN_BATCH_LIMIT=8;
 const WARM_RETRY_MS = 180000;
 const BOOT_TF = '5m';
 const HOST = 'wss://fstream.binance.com/market/stream?streams=';
@@ -97,7 +98,8 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   const nextArchive=new Map(), nextFrameBackup=new Map();
   let frameBackupBusy=false, frameBackupRestored=0;
   let backupBusy=false, backupRestored=0, backupPriorityRestored=0, backupPriorities=[];
-  let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0, busy=false;
+  let symbols=[], wanted=new Set(), streamsKey='', socket=null,nextConnect=0,lastEvent=0,startAt=0,lastFlush=0;
+  let flushInFlight=null, flushFailures=0, flushDropped=0,lastFlushAck=null,lastFlushError=null;
   let subscriptionNonce=1, subscribed=new Set();
   let nativeCount=0;
   const recentlyNative=new Map();
@@ -207,14 +209,20 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       closedCount(sym,'5m',at)>=HISTORY_REQUIRED&&closedCount(sym,'15m',at)<needed(sym,'15m')?
       Math.min(3*needed(sym,'15m'),capFor('5m',sym)):tf==='15m'?Math.min(needed(sym,tf),capFor(tf,sym)):
       tf==='1h'?24:tf==='4h'?6:tf==='1d'?2:0;
-    const jobs=order.filter(sym=>wanted.has(sym)).flatMap(sym=>backupFrames.filter(tf=>frames.includes(tf)&&depth(sym,tf)&&
+    const eligible=order.filter(sym=>wanted.has(sym)).flatMap(sym=>backupFrames.filter(tf=>frames.includes(tf)&&depth(sym,tf)&&
       !hydrating.has(sym)&&at>=(nextFrameBackup.get(sym+':'+tf)??0)&&closedCount(sym,tf,at)<depth(sym,tf))
-      .map(tf=>({sym,tf}))).slice(0,6);
+      .map(tf=>({sym,tf})));
+    // Give the 1m execution/management tape its own share of the existing
+    // six-job budget; unrelated macro hydration cannot consume all six.
+    // Retain at least two slots for other TFs when both are pending.
+    const micro=eligible.filter(j=>j.tf==='1m'),other=eligible.filter(j=>j.tf!=='1m');
+    const jobs=[...new Set([...micro.slice(0,4),...other.slice(0,2),...eligible])].slice(0,6);
     if(!jobs.length)return;
     frameBackupBusy=true;
     try{
       await Promise.all(jobs.map(async({sym,tf})=>{
-        nextFrameBackup.set(sym+':'+tf,at+(tf==='1m'?3:10)*60000);
+        const urgent=managedSymbols.includes(sym)||reentryWarmSymbols.includes(sym)||prioritySymbols.includes(sym);
+        nextFrameBackup.set(sym+':'+tf,at+(tf==='1m'?(urgent?1:3):10)*60000);
         try{
           const snapshots=await backupRead(sym,tf,depth(sym,tf)),received=now();
           if(!wanted.has(sym)||!Array.isArray(snapshots))return;
@@ -470,20 +478,54 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     }
     return rows.reverse();
   }
-  async function flush(force=false){
-    const at=now();
-    if(!write||busy||!dirty.size||(!force&&at-lastFlush<10000))return;
-    lastFlush=at;busy=true;
-    const batch=new Map(dirty);
+  function classifyWriteError(error){
+    const m=String(error?.message||'').match(/\bHTTP\s+([1-5]\d{2})\b/);
+    const status=Number(error?.status);
+    if(Number.isInteger(status)&&status>=100&&status<=599)return 'HTTP_'+status;
+    if(m)return 'HTTP_'+m[1];
+    if(error?.name==='TimeoutError'||/\bTIMEOUT\b/.test(String(error?.message||'')))return 'TIMEOUT';
+    return 'NETWORK_OR_RESPONSE';
+  }
+  async function writeBatch(){
+    const batch=new Map([...dirty].slice(0,FLUSH_BATCH_LIMIT));
     try{
       await write(storageKey,Object.fromEntries(batch));
       for(const [key,value] of batch)if(dirty.get(key)===value)dirty.delete(key);
-    }catch{onLog('closed_history_write_failed');}
-    finally{
-      busy=false;
-      // Bound retained dirt during extended storage outage.
-      while(dirty.size>MAX_SYMBOLS*frames.reduce((n,tf)=>n+capFor(tf,'BTCUSDT'),0))dirty.delete(dirty.keys().next().value);
+      lastFlushAck=now();lastFlushError=null;
+      return true;
+    }catch(error){
+      lastFlushError=classifyWriteError(error);flushFailures++;
+      onLog('closed_history_write_failed:'+lastFlushError);
+      return false;
+    }finally{
+      // A long outage must remain bounded, and any evicted dirty rows are visible.
+      while(dirty.size>MAX_SYMBOLS*frames.reduce((n,tf)=>n+capFor(tf,'BTCUSDT'),0)){
+        dirty.delete(dirty.keys().next().value);flushDropped++;
+      }
     }
+  }
+  function reportFlush(){return {pending:dirty.size,dropped:flushDropped,lastAckAt:lastFlushAck,lastError:lastFlushError};}
+  async function flush(force=false){
+    if(!write)return reportFlush();
+    if(!force){
+      const at=now();
+      if(flushInFlight||!dirty.size||at-lastFlush<10000)return reportFlush();
+      lastFlush=at;
+      const job=writeBatch();flushInFlight=job;
+      try{await job;}finally{if(flushInFlight===job)flushInFlight=null;}
+      return reportFlush();
+    }
+    // Handoff must wait for an already in-flight ACK, then drain the closures
+    // that arrived during it. Never allow a concurrent patch of the same ring.
+    let batches=0;
+    while((flushInFlight||dirty.size)&&batches<SHUTDOWN_BATCH_LIMIT){
+      if(flushInFlight){const job=flushInFlight;await job;if(flushInFlight===job)flushInFlight=null;continue;}
+      const job=writeBatch();flushInFlight=job;batches++;
+      let ok=false;
+      try{ok=await job;}finally{if(flushInFlight===job)flushInFlight=null;}
+      if(!ok)break;
+    }
+    return reportFlush();
   }
   function status(){
     let ready=0,observed=0;
@@ -492,15 +534,26 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       if(ys.length)observed++;
       if(ys.length>=40)ready++;
     }
+    const at=now(),minute=Math.floor(at/MS['1m'])*MS['1m'];
+    const microPriority=[...new Set([...managedSymbols,...reentryWarmSymbols,...warmPriority])].slice(0,20).map(sym=>{
+      const count=closedCount(sym,'1m',at),required=needed(sym,'1m');
+      const latest=states.get(sym+':1m')?.closed;
+      const received=latest?.size?Math.max(...latest.keys()):null;
+      return {symbol:sym,contiguousClosed:count,required,latestClosedOpenMs:received,
+        firstMissingOpenMs:count<required?minute-(count+1)*MS['1m']:null,liveReady:window(sym,'1m',1,at).length===1};
+    });
     return {state,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
-      lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,reentryWarmSymbols:reentryWarmSymbols.length,
+      lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,
+      persistence:{state:flushInFlight?'WRITING':dirty.size?'PENDING':'IDLE',pending:dirty.size,failures:flushFailures,
+        dropped:flushDropped,lastAckAt:lastFlushAck,lastError:lastFlushError,
+        oldestReceiptAt:dirty.size?Math.min(...[...dirty.values()].map(p=>p[3])):null},reentryWarmSymbols:reentryWarmSymbols.length,
       historyPriority:{frames:warmFrames,prioritySymbols:warmPriority,policy:'MICRO_FIRST_BOUNDED_FAIR_BACKGROUND',maxPriorityRequests:15,maxRequests:MAX_NATIVE_SYMBOLS},
       historyByTf:Object.fromEntries(warmFrames.map(tf=>[tf,{
         ready:activeSymbols.filter(s=>closedCount(s,tf)>=needed(s,tf)).length,target:activeSymbols.length,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)
       }])),
       multiFrameBackup:{restored:frameBackupRestored,inFlight:frameBackupBusy,frames:backupFrames,
-        managedSymbols:managedSymbols.length,requested15m:44,ring5m: FIVE_CAP},
+        managedSymbols:managedSymbols.length,requested15m:44,ring5m: FIVE_CAP,microPriority},
       archiveHistory:{status:archiveStatus,restored:archiveRestored,inFlight:archiveBusy,source:'BINANCE_USDM_PUBLIC_DAILY_ARCHIVE',throughClosedUtcDay:true},
       history5m:{rest:historyStatus,backupRestored,backupPriorityRestored,backupInFlight:backupBusy,restInFlight:warmBusy,hydrating:activeSymbols.filter(s=>hydrating.has(s)).length,
         ready:activeSymbols.filter(s=>closedCount(s,BOOT_TF)>=HISTORY_REQUIRED).length,target:activeSymbols.length}};
