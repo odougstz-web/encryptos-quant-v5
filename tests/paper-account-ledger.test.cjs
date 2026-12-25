@@ -811,3 +811,31 @@ test('margin and ROE limits are checked atomically on a canonical PAPER session'
  const invalid={...position(good.reservation),sizingSnapshot:{paperSessionId:request.id,plannedMaxLossUsd:.15,plannedMarginUsd:.2}};
  assert.equal((await ledger.commitOpen(good.reservation.reservationId,invalid)).reason,'PAPER_ORCAMENTO_MARGEM_DESATUALIZADO');
 });
+
+test('notification session projection is isolated, compact and uses no extra ledger fetch',async()=>{
+ const session={id:'PAPER_BRL_1',initialBrl:250,brlPerUsd:5.6568};
+ const mock=firebaseMock({account:{paperSession:session},positions:{sample:{id:'sample',history:{large:'x'.repeat(4096)}}}});
+ const ledger=create(mock);
+ assert.equal(ledger.getCachedPaperSession(),null);
+ await ledger.read();
+ const count=mock.calls.get;
+ const got=ledger.getCachedPaperSession();
+ assert.deepEqual(got,session);
+ got.brlPerUsd=123;
+ assert.equal(ledger.getCachedPaperSession().brlPerUsd,5.6568);
+ assert.equal(mock.calls.get,count);
+ assert.equal(mock.calls.put,0);
+ assert.ok(ledger.getCachedState().positions.sample);
+});
+test('every historical management frame avoids full-book clones for Telegram FX and uses one publication state',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'..','cloud-worker/telegram-top3-notifier.js'),'utf8');
+ const frame=source.match(/async function persistPaperStep\([\s\S]*?\n\}/)?.[0];
+ assert.ok(frame);
+ assert.match(frame,/getCachedPaperSession\(\)/);
+ assert.doesNotMatch(frame,/getCachedState\(\)/);
+ assert.match(frame,/last\.close && cfg\.notifyClose/);
+ assert.match(frame,/steps\.some\(step=>step\.events\.some/);
+ const publication=source.slice(source.indexOf('// Diagnostic stage is downstream'),source.indexOf('if (shadowComparisons.length)'));
+ assert.equal((publication.match(/getCachedState\(\)/g)||[]).length,1);
+ assert.match(publication,/PaperAccountLedger\.accountSummary\(publicationState\)/);
+});

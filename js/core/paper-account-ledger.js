@@ -1182,6 +1182,9 @@
     return {
       read,
       getCachedState: () => cachedState ? clone(cachedState) : null,
+      // A management notification needs only FX/session identity, never the
+      // full reservations, positions, events and comparison history.
+      getCachedPaperSession: () => cachedState?.account?.paperSession ? clone(cachedState.account.paperSession) : null,
       getDatabaseKey: () => 'PLE_DB_' + stableHash(dbUrl.toLowerCase() + '|' + path),
       initializeAccount,
       beginPaperSession,
