@@ -576,7 +576,7 @@ test('bounded shutdown patches drain more than one batch, without dropping valid
   hooks.message({data:JSON.stringify({stream:sym.toLowerCase()+'@kline_1m',data:{e:'kline',s:sym,E:T+2,k:{s:sym,i:'1m',t:start,T,x:true,o:'1',h:'1.2',l:'.9',c:'1.1',q:'300',Q:'150',n:43,v:'250'}}})});
  }
  stream.close();const report=await stream.flush(true);
- assert.deepEqual(writes.map(x=>Object.keys(x).length),[256,44]);
+ assert.deepEqual(writes.map(x=>Object.keys(x).length),[128,128,44]);
  assert.equal(report.pending,0);assert.equal(report.dropped,0);
  assert.equal(new Set(writes.flatMap(x=>Object.keys(x))).size,300);
 });
@@ -591,4 +591,28 @@ test('frame repair reserves four minute slots and two macro slots without exceed
  assert.equal(calls.length,6);
  assert.deepEqual(calls.slice(0,4),[['PINUSDT','1m'],['BUSDT','1m'],['AUSDT','1m'],['CUSDT','1m']]);
  assert.ok(calls.slice(4).every(x=>x[1]!=='1m'));
+});
+
+test('writer adapts to repeated root TIMEOUT, uses same scoped ring and ACKs every slot',async()=>{
+ let at=t+500,failures=0;const hooks={},written=new Map(),calls=[];
+ const s=createPaperUsdmStream({recordedTfs:['1m'],now:()=>at,read:async()=>null,
+  write:async(path,updates)=>{
+   calls.push([path,Object.keys(updates).length]);
+   if(path==='paper_usdm_stream_v1'&&Object.keys(updates).length>32){failures++;throw Error('Firebase (TIMEOUT)');}
+   for(const [k,v] of Object.entries(updates))written.set(path+'/'+k,v);
+  },makeSocket:()=>({readyState:1,addEventListener(e,f){hooks[e]=f;},send(){},close(){}})});
+ s.updateSymbols([sym]);await immediate();
+ for(let i=0;i<100;i++){
+  const start=t+i*60000,T=start+59999;at=T+100;
+  hooks.message({data:JSON.stringify({stream:sym.toLowerCase()+'@kline_1m',data:{e:'kline',s:sym,E:T+2,k:{s:sym,i:'1m',t:start,T,x:true,o:'1',h:'1.2',l:'.9',c:'1.1',q:'300',Q:'150',n:43,v:'250'}}})});
+ }
+ await s.flush();assert.equal(s.status().persistence.pending,100);assert.equal(s.status().persistence.adaptiveBatchLimit,64);
+ await s.flush();assert.equal(calls.length,1);
+ at+=10000;await s.flush();assert.equal(s.status().persistence.pending,100);assert.equal(s.status().persistence.adaptiveBatchLimit,32);
+ at+=10000;await s.flush();assert.equal(calls[2][0],'paper_usdm_stream_v1/'+sym+'/1m');
+ s.close();const result=await s.flush(true);
+ assert.equal(result.pending,0);assert.equal(result.dropped,0);assert.equal(failures,2);
+ assert.equal(written.size,100);assert.equal(s.status().persistence.acknowledgedSlots,100);
+ assert.ok([...written.keys()].every(k=>k.startsWith('paper_usdm_stream_v1/'+sym+'/1m/')));
+
 });

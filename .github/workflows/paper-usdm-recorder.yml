@@ -16,6 +16,8 @@ on:
     paths:
       - '.github/workflows/paper-usdm-recorder.yml'
       - 'cloud-worker/paper-usdm-recorder.js'
+      - 'cloud-worker/paper-usdm-stream.js'
+      - 'cloud-worker/paper-usdm-backup-reader.js'
 
 permissions:
   contents: read

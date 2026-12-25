@@ -32,7 +32,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.51';
+const VERSION = '5.6.52';
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -5378,6 +5378,8 @@ async function main() {
   telegramQueryPoller=dashboard;
   telegramPositionReporter=positionReporter;
   let dashboardTimer=null;
+  // Independent bounded history writer; never wait on it in the engine cycle.
+  const historyTimer=paperUsdmStream?setInterval(()=>void paperUsdmStream.flush(),10000):null;
   if(dashboard?.enabled){
     void dashboard.start();
     dashboardTimer=setInterval(()=>{void dashboard.poll();void positionReporter?.tick();},5000);
@@ -5397,6 +5399,7 @@ async function main() {
     await sleep(POLL_SEC * 1000);
   }
   if(dashboardTimer)clearInterval(dashboardTimer);
+  if(historyTimer)clearInterval(historyTimer);
   dashboard?.stop();
   positionReporter?.stop();
   surfMarketFeed.close();
