@@ -36,6 +36,7 @@ function project(row,now,source='WORKER_DECISION'){
     data.signalId=id(row.signalId);data.configRevision=id(row.configRevision,80);
     data.e3ShadowState=code(journal.e3RefinementShadow?.state||row.structureAudit?.e3RefinementShadow?.state);
     data.reentryEpisodeState=code(journal.reentryEpisodeShadow?.state||row.structureAudit?.reentryEpisodeShadow?.state);
+    data.ignitionAcceptanceState=code(journal.ignitionAcceptance?.state||row.structureAudit?.ignitionAcceptance?.state);
     data.lotShadowState=code(journal.lotMinimumShadow?.reason||row.structureAudit?.lotMinimumShadow?.reason);
     data.triggerKind=code(journal.triggerKind);data.workerVersion=typeof journal.workerVersion==='string'&&/^\d+\.\d+\.\d+$/.test(journal.workerVersion)?journal.workerVersion:null;
     data.positionId=opened?id(row.positionId||journal.positionId):null;
@@ -46,7 +47,7 @@ function project(row,now,source='WORKER_DECISION'){
 function fingerprint(row){
   // Cyclic signal IDs, times and score fluctuations do not by themselves
   // constitute a change. Distinct confirmed executions must always survive.
-  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus])).digest('hex').slice(0,24);
+  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.ignitionAcceptanceState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus])).digest('hex').slice(0,24);
 }
 function createDecisionDiary({read,write,now=Date.now,capacity=CAPACITY,maxPending=MAX_PENDING}={}){
   if(!Number.isSafeInteger(capacity)||capacity<=0||capacity>CAPACITY||!Number.isSafeInteger(maxPending)||maxPending<=0||maxPending>MAX_PENDING)throw new TypeError('diary bound');
