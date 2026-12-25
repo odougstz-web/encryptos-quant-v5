@@ -616,3 +616,22 @@ test('writer adapts to repeated root TIMEOUT, uses same scoped ring and ACKs eve
  assert.ok([...written.keys()].every(k=>k.startsWith('paper_usdm_stream_v1/'+sym+'/1m/')));
 
 });
+
+test('backup management pins survive a native roster exit without granting entry membership',()=>{
+ const {managementPins}=require('../cloud-worker/paper-usdm-recorder');
+ const ledger={ready:true,migrationsReady:true,publishedAt:t,summary:{openCount:1,open:[{symbol:'CAPUSDT',status:'OPEN'}]}};
+ const watches={XMRUSDT:{symbol:'XMRUSDT',watchVersion:2,closedMs:t-60000},OLDUSDT:{symbol:'OLDUSDT',watchVersion:1,closedMs:t-1800000}};
+ assert.deepEqual(managementPins(ledger,watches,t),{positions:['CAPUSDT'],reentries:['XMRUSDT']});
+ assert.equal(managementPins(ledger,watches,t+180001),null);
+ assert.equal(managementPins({...ledger,summary:{openCount:2,open:ledger.summary.open}},watches,t),null);
+ assert.deepEqual(managementPins({...ledger,summary:{openCount:0}},null,t),{positions:[],reentries:[]});
+ const socket={readyState:1,addEventListener(){},send(){},close(){}};
+ const tape=createPaperUsdmStream({now:()=>t,makeSocket:()=>socket,recordedTfs:['1m','5m'],warmTfs:['1m','5m']});
+ tape.updateSymbols([sym],['CAPUSDT','XMRUSDT'],['XMRUSDT']);
+ const status=tape.status();
+ assert.equal(status.nativeSymbols,1);
+ assert.equal(status.trackedSymbols,3);
+ assert.deepEqual(status.multiFrameBackup.microPriority.map(p=>p.symbol),['CAPUSDT','XMRUSDT']);
+ assert.equal(status.observedAt,t);
+ tape.close();
+});
