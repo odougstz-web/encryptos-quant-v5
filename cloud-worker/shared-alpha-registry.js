@@ -21,7 +21,7 @@ const cleanBase=s=>String(s||'').replace(/(USDT|USDC|BUSD|FDUSD)$/,'').replace(/
 function parsePanelRegistry(pkg,now){
   if(!pkg||typeof pkg!=='object'||!Number.isSafeInteger(pkg.updatedAt)||pkg.updatedAt<=0||pkg.updatedAt>now)return null;
   const read=(key,base)=>{
-    const list=asKeys(pkg[key]);
+    let list=asKeys(pkg[key]);
     // Firebase drops empty collections. Missing collections are only allowed
     // for complete v2 receipts (whose counts distinguish empty from missing),
     // or historical legacy packages with an explicitly present array.
@@ -29,7 +29,14 @@ function parsePanelRegistry(pkg,now){
       if(pkg.schema==='encryptos.alpha-registry.v2'&&pkg.sourceCounts?.membership?.[key]===0)return new Set();
       return null;
     }
-    if(list.length>5000||list.some(x=>typeof x!=='string'||!validKey(x.toUpperCase(),base)))return null;
+    if(list.length>5000)return null;
+    // The pre-v2 canonical panel serialized a literal quote-only USDT
+    // sentinel into both contract lists. The previous worker ignored it.
+    // Restore the exact valid legacy membership without claiming freshness.
+    // A v2 receipt must remain fully strict (including declared counts).
+    if(pkg.schema===undefined&&pkg.source==='bapi-alpha+fapi'&&!base)
+      list=list.filter(x=>x!=='USDT');
+    if(list.some(x=>typeof x!=='string'||!validKey(x.toUpperCase(),base)))return null;
     const set=new Set(list.map(x=>x.toUpperCase()));
     if(pkg.schema==='encryptos.alpha-registry.v2'&&pkg.sourceCounts?.membership?.[key]!==set.size)return null;
     return set;
