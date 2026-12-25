@@ -51,13 +51,13 @@ async function main(){
   const tape=createPaperUsdmStream({storageKey:key,recordedTfs,warmTfs:['1m','5m'],
     read:path=>request(path),write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),
     onLog:msg=>console.warn('Recorder '+lane+': '+msg)});
-  const reservoir=createReservoir({lane,write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),onLog:msg=>console.warn('Reservoir '+lane+': '+msg)});
+  const reservoir=createReservoir({lane,warmMinute:true,write:(path,changes)=>request(path,'PATCH',changes,ACK_ONLY),onLog:msg=>console.warn('Reservoir '+lane+': '+msg)});
   let stop=false;
   for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stop=true;});
   // Stagger lane turnover as well as cron start times; bootstrapping both
   // together must not make their first rotation simultaneous.
   const deadline=Date.now()+(lane==='b'?105:88)*60000;
-  let nextRead=0,nextStatus=0,nextPins=0,lastRoster=[],pins={positions:[],reentries:[]};
+  let promotedMinuteSlots=0,nextRead=0,nextStatus=0,nextPins=0,lastRoster=[],pins={positions:[],reentries:[]};
   try{
     while(!stop&&Date.now()<deadline){
       const at=Date.now();
@@ -79,13 +79,17 @@ async function main(){
       tape.updateSymbols(lastRoster,[...pins.positions,...pins.reentries],pins.reentries);
       tape.tick();
       reservoir.tick();
+      // Promote only newly available real closes for the unchanged native
+      // roster and management pins; all other 1m bars remain in memory.
+      for(const sym of new Set([...lastRoster,...pins.positions,...pins.reentries]))
+        promotedMinuteSlots+=tape.promoteNativeMinuteHistory(sym,reservoir.minuteHistory(sym));
       void reservoir.flush();
       await tape.flush();
       if(at>=nextStatus){
         nextStatus=at+60000;
         const {state,nativeSymbols,history5m,lastEventAt,multiFrameBackup,historyByTf,persistence}=tape.status();
         try{await request(ROOT+'/health/'+lane,'PUT',{state,nativeSymbols,ready:history5m.ready,
-          lastEventAt,recordedTfs,historyByTf,persistence,managementPins:pins,microPriority:multiFrameBackup.microPriority,ring5m:multiFrameBackup.ring5m,reservoir:reservoir.status(),at:Date.now(),commit:process.env.GITHUB_SHA||null},ACK_ONLY);}
+          lastEventAt,recordedTfs,historyByTf,persistence,managementPins:pins,microPriority:multiFrameBackup.microPriority,ring5m:multiFrameBackup.ring5m,promotedMinuteSlots,reservoir:reservoir.status(),at:Date.now(),commit:process.env.GITHUB_SHA||null},ACK_ONLY);}
         catch{console.warn('Recorder '+lane+': health write unavailable');}
       }
       if(!stop)await sleep(2500);

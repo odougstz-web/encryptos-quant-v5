@@ -10,9 +10,9 @@ const catalog=(xs,at=t)=>JSON.stringify({stream:'!markPrice@arr@1s',data:xs.map(
 function final(start,s=sym,closed=true){const T=start+STEP-1,E=closed?T+2:start+10;return {stream:s.toLowerCase()+'@kline_5m',data:{e:'kline',s,E,k:{s,i:'5m',t:start,T,x:closed,o:'1',h:'1.2',l:'.9',c:'1.1',q:'300',Q:'150',n:43,v:'250'}}};}
 const pack=(start,s=sym)=>decode(JSON.stringify(final(start,s)),start+STEP+20).packed;
 function restRow(open){return [open,'1','1.2','.9','1.1','250',open+STEP-1,'300',43,'125','150','0'];}
-function fixture(write=async()=>{}){
+function fixture(write=async()=>{},warmMinute=false){
  let at=t+500;const sockets=[];
- const r=createReservoir({lane:'a',now:()=>at,write,makeSocket:url=>{
+ const r=createReservoir({lane:'a',warmMinute,now:()=>at,write,makeSocket:url=>{
   const hooks={},sent=[];const sock={url,hooks,sent,readyState:1,addEventListener(e,f){hooks[e]=f;},send(raw){sent.push(JSON.parse(raw));},close(){this.readyState=3;}};
   sockets.push(sock);return sock;
  }});
@@ -143,4 +143,50 @@ test('4USDT 16:17 BRT historical fixture: exact minute gap recovered without a l
  a.equal(s.status().multiFrameBackup.microPriority[0].contiguousClosed,80);
  a.equal(s.status().multiFrameBackup.microPriority[0].firstMissingOpenMs,null);
  a.equal(reads.length,2);
+});
+
+test('volatile minute warmup promotes exact closed bars only when contract joins native roster',async()=>{
+ const writes=[],f=fixture(async(path,changes)=>writes.push({path,changes}),true);
+ f.r.updateRoster(['BTCUSDT']);f.r.tick();
+ f.msg(f.sockets[0],catalog([sym,'BTCUSDT']));
+ f.r.tick();const sock=f.sockets[1];
+ a.ok(sock.sent[0].params.includes('qusdt@kline_1m'));
+ a.ok(sock.sent[0].params.includes('qusdt@kline_5m'));
+ f.msg(sock,{id:sock.sent[0].id,result:null});
+ const minute=(start,s=sym,closed=true)=>{const j=final(start,s,closed);j.stream=s.toLowerCase()+'@kline_1m';j.data.k.i='1m';j.data.k.T=start+59999;j.data.E=closed?start+60001:start+10;return j;};
+ for(let i=0;i<44;i++){const start=t+i*60000;f.time(start+60020);f.msg(sock,minute(start));}
+ const end=t+44*60000,at=end+20;
+ f.msg(sock,minute(end,sym,false));f.msg(sock,minute(end-60000,'FOREIGNUSDT'));
+ a.equal(f.r.status().minuteWarm.ready,1);
+ a.equal(f.r.minuteHistory(sym).length,44);
+ a.equal(f.r.minuteHistory('FOREIGNUSDT').length,0);
+ const copy=f.r.minuteHistory(sym);copy[0][4]=999;a.notEqual(f.r.minuteHistory(sym)[0][4],999);
+ await f.r.flush(true);a.equal(writes.length,0);
+ const tapeWrites=[],hooks={};
+ const tape=createPaperUsdmStream({now:()=>at,read:async()=>null,write:async(path,changes)=>tapeWrites.push({path,changes}),
+   storageKey:'paper_usdm_recorder_v1/a',recordedTfs:['1m','5m'],warmTfs:['1m','5m'],
+   makeSocket:()=>({readyState:1,addEventListener(e,h){hooks[e]=h;},send(){},close(){}})});
+ tape.updateSymbols(['BTCUSDT']);await new Promise(r=>setImmediate(r));
+ a.equal(tape.promoteNativeMinuteHistory(sym,f.r.minuteHistory(sym)),0);
+ tape.updateSymbols([sym]);await new Promise(r=>setImmediate(r));
+ a.equal(tape.promoteNativeMinuteHistory(sym,f.r.minuteHistory(sym)),44);
+ a.equal(tape.promoteNativeMinuteHistory(sym,f.r.minuteHistory(sym)),0);
+ a.equal(tape.closedWindow(sym,'1m',44,at).length,44);
+ a.equal(tape.window(sym,'1m',45,at).length,0);
+ await tape.flush(true);
+ a.equal(tapeWrites.length,1);a.ok(Object.keys(tapeWrites[0].changes).every(k=>k.startsWith(sym+'/1m/')));
+ const reader=createRecorderBackupReader({now:()=>at,read:async path=>path.endsWith('/'+sym+'/1m')?Object.fromEntries(Object.entries(tapeWrites[0].changes).map(([k,v])=>[k.split('/').at(-1),v])):null});
+ a.equal(recentCount(await reader(sym,'1m',44),sym,'1m',at),44);
+});
+test('volatile minute warmup bounded to 80 native closes and preserves missing minutes',async()=>{
+ const f=fixture(async()=>{},true);f.r.updateRoster([sym]);f.r.tick();const sock=f.sockets[1];
+ for(let i=0;i<100;i++){
+  const start=t+i*60000;f.time(start+60020);
+  if(i===97)continue;
+  const p=final(start,sym,true);p.stream=sym.toLowerCase()+'@kline_1m';p.data.k.i='1m';p.data.k.T=start+59999;p.data.E=start+60001;
+  f.msg(sock,p);
+ }
+ a.equal(f.r.minuteHistory(sym).length,79);a.equal(f.r.status().minuteWarm.ready,0);
+ a.equal(f.r.status().minuteWarm.slots,79);a.equal(f.r.status().pending,0);
+ f.time(t+181*60000);a.equal(f.r.minuteHistory(sym).length,0);a.equal(f.r.status().minuteWarm.slots,0);
 });
