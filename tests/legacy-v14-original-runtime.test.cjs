@@ -127,3 +127,26 @@ test('native boundary retry re-evaluates the same original candidate only after 
  assert.equal(await waiting(call),null);assert.equal(timed,at+3500);assert.equal(await waiting(call),null);assert.equal(timed,at+3500);
  assert.ok(polls<=12);
 });
+
+test('minimum lot remains non-executable; causal SHADOW receipt records planned vs exchange minimum',async()=>{
+ const x=fixture(),rules={minQty:.001,maxQty:100000,stepSize:.001,minNotional:5};
+ const config={...x.cfg,leverage:10,capitalUsd:44.19459765,paperSessionId:'PAPER_TEST',paperOrderRules:()=>rules,
+   paperMarginRiskV2:true,paperMarginPct:1,paperLossRoePct:50,riskPerTradePct:.5,stopMode:'STRUCTURAL',adaptiveLeverageEnabled:true};
+ const out=await evaluateOriginal({...x,cfg:config});
+ assert.equal(out.veto,'PAPER_LOTE_ABAIXO_MINIMO_USDM');assert.equal(out.signal,null);
+ const shadow=out.radarEntry.structureAudit.lotMinimumShadow;
+ assert.equal(shadow.mode,'SHADOW_ONLY');assert.equal(shadow.executable,false);assert.equal(shadow.ledgerConfirmed,false);
+ assert.equal(shadow.eventId,out.radarEntry.structureAudit.legacyReceipt.eventId);
+ assert.equal(shadow.marginLimitUsd,config.capitalUsd*.01);
+ assert.equal(shadow.lossLimitUsd,shadow.marginLimitUsd*.5);
+ assert.ok(shadow.planned.notionalUsd<rules.minNotional);
+ assert.ok(shadow.minimum.notionalUsd>=rules.minNotional);
+ assert.ok(shadow.planned.marginUsd<=shadow.marginLimitUsd);
+ assert.ok(shadow.planned.estimatedLossUsd<=shadow.lossLimitUsd);
+ assert.equal(out.radarEntry.plan.valid,false);
+ const feasible=await evaluateOriginal({...fixture(),cfg:{...config,capitalUsd:10000}});
+ assert.ok(feasible.signal,feasible.veto);
+ assert.equal(feasible.radarEntry.structureAudit.lotMinimumShadow,undefined);
+ const earlierVeto=await evaluateOriginal({...fixture(),cfg:config,cooldown:{allowed:false,reason:'cooldown_ativo'}});
+ assert.equal(earlierVeto.veto,'cooldown_ativo');assert.equal(earlierVeto.radarEntry.structureAudit.lotMinimumShadow,undefined);
+});

@@ -177,12 +177,14 @@ function render(q,s,now=Date.now()){
    ...(b?.bots||[]).slice(0,8).map(x=>esc(x.id)+' · '+(x.allowed===true?'🟢':x.allowed===false?'🔴':'⚪')+' '+esc(x.statusLabel||x.name)),chart('BTCUSDT')];break;
  }
  case 'risco': {
-  const risk=s.queryRisk||{},r=q.symbol?detailsFor(q.symbol):null,p=r?.plan?.structuralRisk,z=r?.plan?.sizingSnapshot;
+  const risk=s.queryRisk||{},r=q.symbol?detailsFor(q.symbol):null,p=r?.plan?.structuralRisk,z=r?.plan?.sizingSnapshot,lot=r?.structureAudit?.lotMinimumShadow;
   out=['<b>⚖️ RISCO · PAPER</b>','Política '+esc(c.paperRiskPolicy||'indisponível'),
    'Saldo realizado '+money(a?.equityUsd,fx)+' · margem restante comprometida '+money(a?.marginUsd,fx),
    'Margem por nova entrada '+pct(c.paperMarginPct)+' · perda máx. na margem '+pct(c.paperLossRoePct)+' · perda máx. banca '+pct(risk.accountRiskPct),
    'Teto alavancagem '+num(c.leverageCap,0)+'x · stop estrutural '+(c.paperRiskPolicy==='STRUCTURAL_MARGIN_V2'?'sem teto fixo de distância':'política legada ou indisponível'),
    ...(q.symbol?[r?esc(q.symbol)+' · '+decision(r):'Sem plano recente para '+esc(q.symbol),p?'Stop '+px(p.stop)+' · distância '+pct(p.stopDistPct)+' · valor estrutural':'Stop estrutural não confirmado',z?'Margem planejada '+money(z.plannedMarginUsd,fx)+' · perda estimada '+money(z.plannedMaxLossUsd,fx):'Dimensionamento não confirmado',r?esc(label(r.vetoReason||r.reason||r.entryJournal?.reason)):'']:[]),
+   ...(lot?['SHADOW · não executável: planejado '+num(lot.planned?.notionalUsd,4)+' USDT / mínimo '+num(lot.minimum?.notionalUsd,4)+' USDT',
+    'Margem máxima '+money(lot.marginLimitUsd,fx)+' · margem mínima exigida '+money(lot.minimum?.marginUsd,fx)+' · perda estimada no lote mínimo '+money(lot.minimum?.estimatedLossUsd,fx)]:[]),
    'Lote mínimo USD-M e risco financeiro continuam obrigatórios. Posições antigas mantêm seu plano.'];break;
  }
  case 'motor': {
