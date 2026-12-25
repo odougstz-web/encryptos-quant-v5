@@ -199,7 +199,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       }
     }finally{backupBusy=false;}
   }
-  async function recoverFrameBackup(prioritySymbols=[]){
+  async function recoverFrameBackup(prioritySymbols=warmPriority){
     if(!backupRead||frameBackupBusy||!backupFrames.length)return;
     const at=now(), order=[...new Set([...managedSymbols,...reentryWarmSymbols,
       ...prioritySymbols.filter(s=>activeSymbols.includes(s)),...activeSymbols])];
@@ -575,7 +575,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       return {symbol:sym,contiguousClosed:count,required,latestClosedOpenMs:received,
         firstMissingOpenMs:count<required?minute-(count+1)*MS['1m']:null,liveReady:window(sym,'1m',1,at).length===1};
     });
-    return {state,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
+    return {state,observedAt:at,trackedSymbols:symbols.length,nativeSymbols:nativeCount,retainedSymbols:symbols.length-nativeCount,observedWindows:observed,readyWindows:ready,
       lastEventAt:lastEvent||null, connections:reconnects, pendingWrites:dirty.size,
       persistence:{state:flushInFlight?'WRITING':dirty.size?'PENDING':'IDLE',pending:dirty.size,failures:flushFailures,
         dropped:flushDropped,lastAckAt:lastFlushAck,lastError:lastFlushError,
