@@ -15,6 +15,8 @@
 
 const fs = require('fs');
 const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
+const {createDecisionDiary}=require('./paper-decision-diary');
+let paperDecisionDiary=null;
 const path = require('path');
 const vm = require('vm');
 const EngineControlConfig = require('../js/core/engine-control-config.js');
@@ -32,7 +34,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.56';
+const VERSION = '5.6.57';
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
 const {rememberLotMinimum,observePath}=require('./paper-lot-minimum-shadow');
@@ -5156,6 +5158,10 @@ async function runCloudAlertCycle() {
       updateSignalCandidate(tgState,signalId,{telegramStatus:'unknown',telegramReason:'delivery_unconfirmed'});
       stateDirty=true;
     });
+    if(paperDecisionDiary){
+      paperDecisionDiary.observeCycle(cycleSamples,scanCoverage,cycle);
+      void paperDecisionDiary.flush();
+    }
   }
 
   // Diagnostic stage is downstream of all entry/exit decisions.
@@ -5211,6 +5217,7 @@ async function runCloudAlertCycle() {
     paperEntryTimingPolicy:{mode:'STRUCTURAL_TRAP_ONLY_WITH_ORIGINAL_TIMING',scope:'PAPER_LONG',rankingUnchanged:true,stopCapPct:cfg.paperMarginRiskV2?null:3.5,existingSurfUnchanged:true,microActiveFall:true},
     timelineEntryPolicy:{mode:'OPTIONAL_ARMING_RECHECK',scope:'PAPER_E1_E3',source:'NATIVE_1M_EMA_AND_USDM_CLOSED',rankingUnchanged:true},
     paperEntryAuthority: {long:'SUPER_PANEL_V14',referenceCommit:'448302c6cf8d691b8fd4f3d8ec3a1fc784b1ac20',implementation:'ORIGINAL_SOURCE_VM',short:'DISABLED_NO_LEGACY_AUTHORITY', cloudAnalysis:false},
+    paperDecisionDiary:paperDecisionDiary?.status()||null,
     entryJournal: cycleSamples.map(row=>({signalId:row.signalId,symbol:row.symbol,side:row.side,tf:row.tf,
         setup:row.strategyKey,...row.entryJournal})),
     cycle,
@@ -5353,6 +5360,10 @@ async function runCloudAlertCycle() {
 
 async function main() {
   const onceMode = process.argv.includes('--once');
+  if(!onceMode)paperDecisionDiary=createDecisionDiary({
+    read:path=>fbReq(path,'GET',null,true),
+    write:(path,changes)=>fbReq(path,'PATCH',changes,true,ACK_ONLY)
+  });
   if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true'){
     paperUsdmStream=createPaperUsdmStream({
       recordedTfs:['1m','5m','15m','1h','4h','1d'],
@@ -5420,7 +5431,8 @@ async function main() {
   positionReporter?.stop();
   surfMarketFeed.close();
   paperUsdmStream?.close();
-  const handoff=await paperUsdmStream?.flush(true);
+  const [handoff,diaryHandoff]=await Promise.all([paperUsdmStream?.flush(true),paperDecisionDiary?.handoff()]);
+  if(diaryHandoff?.pending||diaryHandoff?.dropped)log('PAPER-DIARY','handoff_incomplete pending='+diaryHandoff.pending+' dropped='+diaryHandoff.dropped+' error='+(diaryHandoff.lastError||'NONE'));
   if(handoff?.pending||handoff?.dropped)log('USD-M-STREAM','handoff_history_incomplete pending='+handoff.pending+' dropped='+handoff.dropped+' error='+(handoff.lastError||'NONE'));
   log('END', `Turno v${VERSION} encerrado com segurança.`);
 }
@@ -5445,7 +5457,7 @@ module.exports = {
   ensureAlphaRegistryCached,
   unpackStandardizedCoins,
   VERSION,
-  recordSignalCandidate,
+  recordSignalCandidate, updateSignalCandidate,
   loadRealEncryptosEngine,
   loadRealEngineInVm,
   runCloudAlertCycle,

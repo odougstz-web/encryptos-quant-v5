@@ -189,6 +189,7 @@ function render(q,s,now=Date.now()){
  }
  case 'motor': {
   const k=s.paperUsdmStream||{},t=s.timelineNativeContext||{},h=s.timelineHistoryQueue||{},m=s.paperSurfMarket||{},tg=s.telegramQuery||{};
+  const diary=s.paperDecisionDiary;
   const cov=Object.values(s.scanCoverage?.bySymbol||{}),counts={};for(const x of cov)counts[x.status]=(counts[x.status]||0)+1;
   out=['<b>🛠️ DIAGNÓSTICO · MOTOR PAPER</b>','Ledger '+(ready?'confirmado':'indisponível')+' · WS '+esc(k.state||'indisponível')+' · última recepção '+localTime(k.lastEventAt),
    'Universo eAssets '+num(k.nativeSymbols,0)+' · timeline '+esc(t.status||'—')+' · '+num(t.symbols,0)+' moedas',
@@ -196,7 +197,8 @@ function render(q,s,now=Date.now()){
    'Histórico REST: '+esc(k.history5m?.rest||'não informado')+' · importação autorizada pendente '+num((h.rows||[]).filter(x=>x.status==='WAIT_AUTHORIZED_IMPORT').length,0),
    'Livro '+(m.depthConnected===true?'conectado':'sem confirmação')+' · liquidações '+(m.forceConnected===true?'conectadas':'sem confirmação'),
    'Telegram: menu '+esc(tg.menu||'não confirmado')+' · última consulta '+localTime(tg.lastPollAt),
-   'Triagem: '+(Object.entries(counts).map(([x,n])=>esc(x)+' '+n).join(' · ')||'sem contagem publicada')];break;
+   'Triagem: '+(Object.entries(counts).map(([x,n])=>esc(x)+' '+n).join(' · ')||'sem contagem publicada'),
+   ...(diary?['Diário de decisões · '+(diary.ready?'ativo':'carregando')+' · '+num(diary.lastSeq,0)+' sequência · '+num(diary.pending,0)+' pendentes · '+num(diary.dropped,0)+' descartes'+(diary.lastError?' · '+esc(diary.lastError):'')]:[])];break;
  }
  case 'ml': {
   const m=s.agentLearning,cohorts=Object.entries(m?.cohorts||{}).slice(0,12);
