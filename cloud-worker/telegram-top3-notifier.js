@@ -32,7 +32,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.53';
+const VERSION = '5.6.54';
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
 const {projectLab}=require('./paper-strategy-lab');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -1844,7 +1844,7 @@ function recordSignalCandidate(tgState, event) {
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
-    entryTrap:event.structureAudit?.entryTrap??null,
+    entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
     ...(event.structureAudit?.fastLtb?{fastLtb:event.structureAudit.fastLtb,fastLtb15m:event.structureAudit.fastLtb15m}:{} )
