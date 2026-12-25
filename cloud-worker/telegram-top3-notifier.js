@@ -32,7 +32,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.52.3';
+const VERSION = '5.6.52.4';
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
@@ -3556,8 +3556,12 @@ async function persistPaperStep(sym, current, next, steps, cfg, tgState, cursorS
     }
   }
   Object.assign(current, next);
-  if (!closed?.idempotent) {
-    const session=getPaperLedger().getCachedState()?.account?.paperSession;
+  // Most historical 1m frames contain no notification. Avoid repeatedly
+  // deep-cloning the canonical account for a currency conversion that
+  // will not be used. The actual ledger transaction remains unchanged.
+  if (!closed?.idempotent && ((last.close && cfg.notifyClose) ||
+      steps.some(step=>step.events.some(event=>event.type==='VÁCUO'?cfg.notifyVacuum:cfg.notifyPartialBe)))) {
+    const session=getPaperLedger().getCachedPaperSession();
     const fx=session?.id===current.sizingSnapshot?.paperSessionId?session?.brlPerUsd:null;
     for (const { events } of steps) {
       for (const event of events) {
@@ -5152,6 +5156,9 @@ async function runCloudAlertCycle() {
 
   paperRuntimeHealth?.phase('DIAGNOSTICS');
   // Diagnostic stage is downstream of all entry/exit decisions.
+  // All publication projections use one consistent defensive snapshot, not
+  // independent full-book clones for each read-only view.
+  const publicationState=paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState():null;
   let sweepContext = null;
   try {
     sweepContext = projectSweepContext({top10:sweepTop10,top5:paperRows,stream:paperUsdmStream,now:Date.now()});
@@ -5166,11 +5173,11 @@ async function runCloudAlertCycle() {
   const deskTimeline=deskTimelineRead.context;
   const deskTimelineCoins=timelineCoinsFromSnapshot(deskTimeline);
   try{timelineTop5Context=projectTimelineTop5(paperRows,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
-  try{if(paperLedgerReady&&paperMigrationsReady)timelineOpenContext=projectTimelineOpen(getPaperLedger().getCachedState()?.positions,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
+  try{if(paperLedgerReady&&paperMigrationsReady)timelineOpenContext=projectTimelineOpen(publicationState?.positions,deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
   try{timelinePanelContext=projectTimelinePanel(deskTimelineCoins,timelineHistoryQueue,deskTimelineAt);}catch(_){/* diagnostic only */}
   let strategyLab=null;
   try { strategyLab=projectLab(cloudCfg?.strategyLab,tgState.watching,
-    paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null,
+    paperLedgerReady&&paperMigrationsReady?publicationState?.positions:null,
     tgState.signalDiagnostics?.recent||cycleSamples,paperUsdmStream,Date.now()); } catch (_) { /* Diagnostic only. */ }
   paperRuntimeHealth?.phase('STREAM_STATUS');
   const radarPublication={
@@ -5210,7 +5217,7 @@ async function runCloudAlertCycle() {
     cycle,
     ts: Date.now(),
     paperPositionMarks: paperLedgerReady && paperMigrationsReady
-      ? projectPaperPositionMarks(tgState.watching, getPaperLedger().getCachedState()?.positions, Date.now(), liq24x7) : [],
+      ? projectPaperPositionMarks(tgState.watching, publicationState?.positions, Date.now(), liq24x7) : [],
     botActive: cfg.botActive,
     paused: cfg.paused,
     onlyBinanceAlpha: cfg.onlyBinanceAlpha,
@@ -5263,7 +5270,7 @@ async function runCloudAlertCycle() {
       ready: paperLedgerReady,
       migrationsReady: paperMigrationsReady,
       summary: paperLedgerReady && paperMigrationsReady
-        ? PaperAccountLedger.accountSummary(getPaperLedger().getCachedState()) : null,
+        ? PaperAccountLedger.accountSummary(publicationState) : null,
       reconciliation: paperLedgerReport
     },
     paperShadow: {
@@ -5274,7 +5281,7 @@ async function runCloudAlertCycle() {
   };
   await fbReq('desk_live_radar','PUT',radarPublication,false,ACK_ONLY);
   // No extra DB reads and no mutation of the snapshots used for execution.
-  const queryPositions=paperLedgerReady&&paperMigrationsReady?getPaperLedger().getCachedState()?.positions:null;
+  const queryPositions=paperLedgerReady&&paperMigrationsReady?publicationState?.positions:null;
   const querySession=radarPublication.paperLedger?.summary?.paperSession;
   lastTelegramDashboard={...radarPublication,
     queryRisk:{accountRiskPct:cfg.riskPerTradePct},
