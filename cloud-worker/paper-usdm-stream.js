@@ -210,7 +210,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     const depth=(sym,tf)=>tf==='1m'?needed(sym,tf):tf==='5m'&&frames.includes('15m')&&
       closedCount(sym,'5m',at)>=HISTORY_REQUIRED&&closedCount(sym,'15m',at)<needed(sym,'15m')?
       Math.min(3*needed(sym,'15m'),capFor('5m',sym)):tf==='15m'?Math.min(needed(sym,tf),capFor(tf,sym)):
-      tf==='1h'?24:tf==='4h'?6:tf==='1d'?2:0;
+      tf==='1h'?24:tf==='4h'?20:tf==='1d'?2:0;
     const eligible=order.filter(sym=>wanted.has(sym)).flatMap(sym=>backupFrames.filter(tf=>frames.includes(tf)&&depth(sym,tf)&&
       !hydrating.has(sym)&&at>=(nextFrameBackup.get(sym+':'+tf)??0)&&closedCount(sym,tf,at)<depth(sym,tf))
       .map(tf=>({sym,tf})));
@@ -224,7 +224,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     try{
       await Promise.all(jobs.map(async({sym,tf})=>{
         const urgent=managedSymbols.includes(sym)||reentryWarmSymbols.includes(sym)||prioritySymbols.includes(sym);
-        nextFrameBackup.set(sym+':'+tf,at+(tf==='1m'?(urgent?1:3):10)*60000);
+        nextFrameBackup.set(sym+':'+tf,at+(tf==='1m'?(urgent?1:3):tf==='4h'?30:10)*60000);
         try{
           const snapshots=await backupRead(sym,tf,depth(sym,tf)),received=now();
           if(!wanted.has(sym)||!Array.isArray(snapshots))return;
