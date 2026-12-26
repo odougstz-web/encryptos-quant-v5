@@ -75,3 +75,25 @@ test('multi-TF recorder recovers exact final rows, not fresh prices, and preserv
  assert.deepEqual(tape.window(sym,'1h',2,at),[]);
  assert.equal(tape.status().multiFrameBackup.restored,1);
 });
+test('long-cycle archive can request only bounded missing older dates without reading present days',async()=>{
+ const urls=[];
+ const read=createPublicArchiveReader({now:()=>midnight+H,fetcher:async url=>{urls.push(url);return {ok:false,status:404}}});
+ await read(sym,midnight+H,{days:[midnight-D*35,midnight-D*35,midnight-D*15,midnight,midnight-D*60]});
+ assert.equal(urls.length,2);
+ assert.ok(urls.some(url=>url.includes(new Date(midnight-35*D).toISOString().slice(0,10))));
+ assert.ok(urls.some(url=>url.includes(new Date(midnight-15*D).toISOString().slice(0,10))));
+});
+test('extended history coverage is distinct from basic readiness and survives persisted old/new slots',async()=>{
+ const slots={},at=midnight+500;
+ for(const [tf,width,count] of [['4h',4*H,168],['1d',D,48]]){
+  slots[tf]={};
+  for(let i=1;i<=count;i++){const open=midnight-i*width;slots[tf][(i<10?'old_':'cycle_')+i]=[open,open+width-1,open+width+5,open+width+5,1,1.2,.9,1.1,50,100,55,5];}
+ }
+ const tape=createPaperUsdmStream({recordedTfs:['1h','4h','1d'],warmTfs:['1h','4h','1d'],now:()=>at,read:async()=>slots,makeSocket:fakeSocket});
+ tape.updateSymbols([sym]);await immediate();
+ assert.equal(tape.closedWindow(sym,'4h',168,at).length,168);
+ assert.equal(tape.closedWindow(sym,'1d',48,at).length,48);
+ assert.equal(tape.status().historyByTf['1d'].requiredClosed,12);
+ assert.equal(tape.status().cycleHistoryByTf['4h'].ready,1);
+ assert.equal(tape.status().cycleHistoryByTf['1d'].ready,1);
+});

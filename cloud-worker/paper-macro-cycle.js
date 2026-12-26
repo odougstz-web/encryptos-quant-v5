@@ -3,6 +3,7 @@
 // liquidation or future direction from candles. No gate, score or sizing.
 const {closed}=require('./paper-fractal');
 const FRAMES=['15m','1h','4h','1d'];
+const DOMINANT_DEPTH=Object.freeze({'1h':48,'4h':168,'1d':48});
 const ALLOWED=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECORDER_WS',
  'BINANCE_USDM_PUBLIC_ARCHIVE_1H','BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE','BINANCE_USDM_FINAL_ALIGNED_AGGREGATE',
  'BINANCE_USDM_FINAL_5M_AGGREGATE','BINANCE_USDM_FINAL_15M_AGGREGATE']);
@@ -71,6 +72,40 @@ function describeCycle(rows){
   compressed?'POST_WAVE_COMPRESSION_WATCH':last.close>nadir?'POST_WAVE_REBOUND_UNRECLAIMED':'POST_WAVE_DECLINE';
  return result;
 }
+// Keep the existing 48-bar view intact for existing strategies. A separate
+// longer, receipt-stamped view prevents the dominant cycle from disappearing
+// when the recent pivot window rolls. Missing long history is not a veto.
+function dominantImpulse(rows){
+ // Earlier closed low must precede the peak candle. Never treat the high
+ // and low of the same bar as an ordered move. This is a price receipt,
+ // not a claim of actual liquidity remaining or future direction.
+ if(rows.length<12)return null;
+ let base=rows[0],best=null;
+ for(const peak of rows.slice(1)){
+  const gain=peak.high/base.low-1;
+  if(gain>0&&(!best||gain>best.gain))best={base,peak,gain};
+  if(peak.low<base.low)base=peak;
+ }
+ if(!best)return null;
+ const post=rows.filter(b=>b.marketOpenTimeMs>best.peak.marketOpenTimeMs),last=rows.at(-1);
+ const trough=post.length?Math.min(...post.map(b=>b.low)):null;
+ return {base:best.base.low,baseAt:best.base.marketOpenTimeMs,peak:best.peak.high,peakAt:best.peak.marketOpenTimeMs,
+  movePct:best.gain*100,lastClose:last.close,drawdownPct:(last.close/best.peak.high-1)*100,
+  postPeakLow:trough,retracedPct:trough===null?null:(best.peak.high-trough)/(best.peak.high-best.base.low)*100};
+}
+function readDominantCycle(stream,symbol,now){
+ const frames={};
+ for(const [tf,required] of Object.entries(DOMINANT_DEPTH)){
+  const rows=closed(stream,symbol,tf,now,required);
+  const valid=rows.every(r=>ALLOWED.has(r.marketTransport))?rows:[];
+  const frame=describeCycle(valid);
+  frames[tf]={...frame,required,complete:valid.length===required,...(tf==='1d'?{dominantImpulse:dominantImpulse(valid)}:{})};
+ }
+ const ready=Object.values(frames).every(f=>f.complete);
+ const post=new Set(['POST_WAVE_REBOUND_UNRECLAIMED','POST_WAVE_COMPRESSION_WATCH','POST_WAVE_DECLINE']);
+ const both=post.has(frames['4h'].state)&&post.has(frames['1d'].state);
+ return {version:1,symbol,asOfMs:now,ready,state:!ready?'DOMINANT_HISTORY_WARMING':both?'DOMINANT_CYCLE_DAMAGED':'DOMINANT_CONTEXT_READY',frames};
+}
 function readMacroCycle({stream,symbol,now,context,liquidationWave}={}){
  if(!Number.isSafeInteger(now)||typeof symbol!=='string')return null;
  const frames={};
@@ -98,7 +133,7 @@ function readMacroCycle({stream,symbol,now,context,liquidationWave}={}){
  const aligned=context?.asOfMs===now?context:null;
  const liq=liquidationWave?.symbol===symbol&&liquidationWave?.asOfMs===now?liquidationWave:null;
  return {version:1,mode:'SHADOW_ONLY',symbol,asOfMs:now,state,frames,failureFrames,matureFrames,baseFrames,
-  missingFrames:FRAMES.filter(tf=>frames[tf].state==='UNAVAILABLE'),localExpansion,microState:aligned?.structure?.['1m']??null,
+  missingFrames:FRAMES.filter(tf=>frames[tf].state==='UNAVAILABLE'),localExpansion,dominant:readDominantCycle(stream,symbol,now),microState:aligned?.structure?.['1m']??null,
   positioning:liq?.positioning??null,liquidationAccepted:liq?.accepted??null,liquidationStage:liq?.stage??null};
 }
-module.exports={describeCycle,readMacroCycle};
+module.exports={describeCycle,readMacroCycle,readDominantCycle,DOMINANT_DEPTH};

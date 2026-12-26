@@ -14,7 +14,10 @@ function compactClose(row,session,now,ttl=TTL){
  const t=s.structuralSurf;
  const exitFloor=['15m','1h'].includes(t?.tf)&&positive(t.pivot)&&Number.isSafeInteger(t.confirmedAt)&&t.confirmedAt<=at?t.pivot:null;
  const openedMs=Number.isSafeInteger(row.openedAt)&&row.openedAt>1000000000000&&row.openedAt<=at?row.openedAt:Number.isSafeInteger(s.openedSec)&&s.openedSec>0?s.openedSec*1000:null;
+ const box=s.paperEntryContext?.box||s.decisionContract?.structureAudit?.microGate?.box;
+ const mfe=s.maxFavorablePct??s.mfePct;
  return {positionId:row.id,symbol:row.symbol,closedMs:at,openedMs,entry:s.entry,initialStop:s.initialStop,exit:c.exit,
+  ...(Number.isFinite(mfe)&&mfe>=0?{mfeReceiptPct:mfe}:{}),...(positive(box?.floor)&&positive(box?.ceiling)&&box.floor<box.ceiling?{entryBox:{floor:box.floor,ceiling:box.ceiling}}:{}),
   reason:c.reason,netUsd:c.netUsd,setup:['E1','E2','E3'].includes(s.strategyKey)?s.strategyKey:null,exitFloor,exitTf:exitFloor?t.tf:null,partialStage:Number(s.partialStage)||0};
 }
 function indexRecentEpisodes(positions,session,now,ttl=TTL){
