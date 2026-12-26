@@ -40,6 +40,10 @@ function project(row,now,source='WORKER_DECISION'){
     data.waveRenewalState=code(journal.waveRenewalState||row.structureAudit?.waveRenewal?.state);
     const entryWindowState=code(journal.entryWindowState||row.structureAudit?.entryWindow?.state);
     if(entryWindowState)data.entryWindowState=entryWindowState;
+    const waveCeilingState=code(journal.waveCeilingState||row.structureAudit?.waveCeiling?.state);
+    if(waveCeilingState)data.waveCeilingState=waveCeilingState;
+    const proofState=code(journal.entryProofState||row.structureAudit?.entryProof?.watches?.[0]||row.structureAudit?.entryProof?.state);
+    if(proofState)data.entryProofState=proofState;
     data.operationalReentryState=code(journal.operationalReentryState||row.structureAudit?.operationalReentry?.state);
     data.operationalStructureState=code(journal.operationalStructureState||row.structureAudit?.operationalStructure?.state);
     data.macroCycleState=code(journal.macroCycleState||row.structureAudit?.macroCycle?.state);
@@ -53,7 +57,7 @@ function project(row,now,source='WORKER_DECISION'){
 function fingerprint(row){
   // Cyclic signal IDs, times and score fluctuations do not by themselves
   // constitute a change. Distinct confirmed executions must always survive.
-  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.ignitionAcceptanceState,row.macroCycleState,row.operationalStructureState,row.operationalReentryState,row.waveRenewalState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus,...(row.entryWindowState?[row.entryWindowState]:[])])).digest('hex').slice(0,24);
+  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.ignitionAcceptanceState,row.macroCycleState,row.operationalStructureState,row.operationalReentryState,row.waveRenewalState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus,...(row.entryWindowState?[row.entryWindowState]:[]),...(row.waveCeilingState?[row.waveCeilingState]:[]),...(row.entryProofState?[row.entryProofState]:[])])).digest('hex').slice(0,24);
 }
 function createDecisionDiary({read,write,now=Date.now,capacity=CAPACITY,maxPending=MAX_PENDING}={}){
   if(!Number.isSafeInteger(capacity)||capacity<=0||capacity>CAPACITY||!Number.isSafeInteger(maxPending)||maxPending<=0||maxPending>MAX_PENDING)throw new TypeError('diary bound');

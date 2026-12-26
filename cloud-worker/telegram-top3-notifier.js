@@ -36,7 +36,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.66';
+const VERSION = '5.6.67';
 const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessageDetailed(message),onIssue:kind=>log('PAPER-EXIT-NOTICE',kind)});
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
@@ -67,6 +67,8 @@ const {observeOperationalStructure}=require('./paper-operational-structure');
 const {observeOperationalReentry,applyOperationalReentry}=require('./paper-operational-reentry');
 const {observeWaveRenewal,applyWaveRenewal}=require('./paper-wave-renewal');
 const {observeEntryWindow,applyEntryWindow}=require('./paper-entry-window');
+const {observeWaveCeiling,applyWaveCeiling,captureClosedPeak}=require('./paper-wave-ceiling');
+const {observeEntryProof,applyEntryProof}=require('./paper-entry-proof');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
@@ -1820,7 +1822,7 @@ function recordSignalCandidate(tgState, event) {
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
-    entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,reentryEpisodeShadow:event.structureAudit?.reentryEpisodeShadow??null,ignitionAcceptance:event.structureAudit?.ignitionAcceptance??null,macroCycleState:event.structureAudit?.macroCycle?.state??null,operationalStructureState:event.structureAudit?.operationalStructure?.state??null,operationalReentryState:event.structureAudit?.operationalReentry?.state??null,waveRenewalState:event.structureAudit?.waveRenewal?.state??null,entryWindowState:event.structureAudit?.entryWindow?.state??null,
+    entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,reentryEpisodeShadow:event.structureAudit?.reentryEpisodeShadow??null,ignitionAcceptance:event.structureAudit?.ignitionAcceptance??null,macroCycleState:event.structureAudit?.macroCycle?.state??null,operationalStructureState:event.structureAudit?.operationalStructure?.state??null,operationalReentryState:event.structureAudit?.operationalReentry?.state??null,waveRenewalState:event.structureAudit?.waveRenewal?.state??null,entryWindowState:event.structureAudit?.entryWindow?.state??null,waveCeilingState:event.structureAudit?.waveCeiling?.state??null,entryProofState:event.structureAudit?.entryProof?.watches?.[0]||event.structureAudit?.entryProof?.state||null,
     ...(event.structureAudit?.lotMinimumShadow?{lotMinimumShadow:event.structureAudit.lotMinimumShadow}:{}),
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
     surfReentryShadow:event.structureAudit?.surfReentryShadow??null,
@@ -2140,6 +2142,17 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
             stream:paperUsdmStream,enabled:extras.entryWindowPaperEnabled===true});
           result=applyEntryWindow(result,timing);
         } catch (_) { /* incomplete evidence does not veto */ }
+        try {
+          const r=result.radarEntry,a=r.structureAudit;
+          const prior=appendRecentEpisode(extras.episodeBySymbol?.[sym],extras.lastTradeBySym?.[sym]?.episodeSessionId===cfg.paperSessionId?extras.lastTradeBySym[sym].episode:null)[0];
+          if(result.signal)result=applyEntryProof(result,observeEntryProof({symbol:sym,setup:r.strategyKey,now:r.ts,price:result.signal.entry,prior,stream:paperUsdmStream,
+            micro:a.microGate,macro:a.macroCycle,operational:a.operationalStructure,episode:a.reentryEpisodeShadow,reentry,legacyReceipt:a.legacyReceipt,
+            liquidation:a.liquidationWave||a.contextV1?.liquidationWave,ignition:a.ignitionAcceptance,enabled:extras.entryProofPaperEnabled===true}));
+          if(result.signal)result=applyWaveCeiling(result,observeWaveCeiling({symbol:sym,setup:r.strategyKey,now:r.ts,
+            price:result.signal.entry,stop:result.signal.stop,prior,stream:paperUsdmStream,micro:a.microGate,
+            episode:a.reentryEpisodeShadow,reentry,liquidation:a.liquidationWave||a.contextV1?.liquidationWave,
+            enabled:extras.waveCeilingPaperEnabled===true}));
+        } catch (_) { /* evidence missing: preserve the original decision */ }
         // Same existing selected setup, no new global veto or synthetic trade.
         // Record the native context at decision time, not raw licensed history.
         const history=timelineHistoryQueue.context(sym,result.radarEntry.ts);
@@ -3228,6 +3241,7 @@ function recordClosedAndLearn(sym, w, exitPx, reason, cfg, tgState, closedAt=Dat
     const episode=compactClose({status:'CLOSED',source:'PAPER_CLOUD',side:w.side,paperSessionId:episodeSessionId,
       id:rec.id,symbol:sym,closedAt:rec.closedAt,closeRecord:{snapshot:w,exit:exitPx,netUsd:rec.netUsd,reason}},episodeSessionId,Date.now());
 
+    if(episode){try{const peak=captureClosedPeak(episode,paperUsdmStream,rec.closedAt);if(peak)episode.nativePeak=peak;}catch(_){/* no fabricated peak */}}
     tgState.lastTradeBySym[sym] = {
       ...(surfExit?{surfExit}:{}),
       ...(episode?{episode,episodeSessionId}:{}),
@@ -4769,7 +4783,7 @@ async function runCloudAlertCycle() {
 
   paperRuntimeHealth?.phase('ENTRY');
   const paperEntryNotices=[];
-  const episodeBySymbol=indexRecentEpisodes(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now());
+  const episodeBySymbol=indexRecentEpisodes(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now(),24*3600000);
   const entryStart=performance.now();
   const macroLoader=createPaperMacroLoader();
   const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(macroLoader.load):null;
@@ -4791,7 +4805,7 @@ async function runCloudAlertCycle() {
   for (const [i,{symbol:sym,side:discoverySide,sources}] of opportunities.entries()) {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
     const audit = auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
-      liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,invalidatedWaves,episodeBySymbol,episodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,ignitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,operationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,waveRenewalPaperEnabled:cloudCfg?.paperWaveRenewalPaperEnabled!==false,entryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,
+      liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,invalidatedWaves,episodeBySymbol,episodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,ignitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,operationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,waveRenewalPaperEnabled:cloudCfg?.paperWaveRenewalPaperEnabled!==false,entryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,waveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,entryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false,
       paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead, macroLoader, boundarySync
     });
     const nextSym=opportunities[i+1]?.symbol;
@@ -5381,7 +5395,7 @@ async function runCloudAlertCycle() {
       paperStructuralStopCapPct: cfg.paperMarginRiskV2?null:Math.min(3.5,cfg.maxStopPct),
       paperRiskPolicy:cfg.paperMarginRiskV2?'STRUCTURAL_MARGIN_V2':'STRUCTURAL_FIRST_V1',paperMarginPct:cfg.paperMarginPct,paperLossRoePct:cfg.paperLossRoePct,
       riskBudgetRoePct: cfg.riskBudgetRoePct,
-      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,paperIgnitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,paperMacroCycleMode:"SHADOW_ONLY",paperOperationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,paperEntryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false
+      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,paperIgnitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,paperMacroCycleMode:"SHADOW_ONLY",paperOperationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,paperEntryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,paperWaveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,paperEntryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,

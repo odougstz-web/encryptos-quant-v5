@@ -5,21 +5,22 @@ const {confirmed}=require('./paper-agent-context');
 const TTL=6*3600000,STEP=300000,MAX=4;
 const positive=n=>Number.isFinite(n)&&n>0;
 const validId=s=>typeof s==='string'&&/^[A-Za-z0-9_:-]{1,100}$/.test(s);
-function compactClose(row,session,now){
+function compactClose(row,session,now,ttl=TTL){
  const c=row?.closeRecord,s=c?.snapshot,at=row?.closedAt;
  if(row?.status!=='CLOSED'||row.source!=='PAPER_CLOUD'||row.side!=='LONG'||row.paperSessionId!==session||
    !validId(row.id)||!(/^[A-Z0-9]{1,25}USDT$/.test(row.symbol))||s?.id!==row.id||s.symbol!==row.symbol||
-   !Number.isSafeInteger(at)||at>now||now-at>=TTL||![s.entry,s.initialStop,c.exit].every(positive)||
+   !Number.isSafeInteger(at)||at>now||now-at>=ttl||![s.entry,s.initialStop,c.exit].every(positive)||
    s.initialStop>=s.entry||!Number.isFinite(c.netUsd))return null;
  const t=s.structuralSurf;
  const exitFloor=['15m','1h'].includes(t?.tf)&&positive(t.pivot)&&Number.isSafeInteger(t.confirmedAt)&&t.confirmedAt<=at?t.pivot:null;
- return {positionId:row.id,symbol:row.symbol,closedMs:at,entry:s.entry,initialStop:s.initialStop,exit:c.exit,
+ const openedMs=Number.isSafeInteger(row.openedAt)&&row.openedAt>1000000000000&&row.openedAt<=at?row.openedAt:Number.isSafeInteger(s.openedSec)&&s.openedSec>0?s.openedSec*1000:null;
+ return {positionId:row.id,symbol:row.symbol,closedMs:at,openedMs,entry:s.entry,initialStop:s.initialStop,exit:c.exit,
   reason:c.reason,netUsd:c.netUsd,setup:['E1','E2','E3'].includes(s.strategyKey)?s.strategyKey:null,exitFloor,exitTf:exitFloor?t.tf:null,partialStage:Number(s.partialStage)||0};
 }
-function indexRecentEpisodes(positions,session,now){
+function indexRecentEpisodes(positions,session,now,ttl=TTL){
  const by={};if(typeof session!=='string'||!Number.isSafeInteger(now))return by;
  for(const p of Object.values(positions||{})){
-  const r=compactClose(p,session,now);if(!r)continue;
+  const r=compactClose(p,session,now,ttl);if(!r)continue;
   const a=by[r.symbol]??=[];a.push(r);a.sort((x,y)=>y.closedMs-x.closedMs);if(a.length>MAX)a.length=MAX;
  }
  return by;
