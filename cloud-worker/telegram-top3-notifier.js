@@ -67,6 +67,7 @@ const {observeOperationalStructure}=require('./paper-operational-structure');
 const {observeOperationalReentry,applyOperationalReentry}=require('./paper-operational-reentry');
 const {observeWaveRenewal,applyWaveRenewal}=require('./paper-wave-renewal');
 const {observeEntryWindow,applyEntryWindow}=require('./paper-entry-window');
+const {applyBaseWindow}=require('./paper-base-window');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
@@ -4798,7 +4799,7 @@ async function runCloudAlertCycle() {
     if(macroLookahead&&nextSym&&!readOriginalPaperStream(paperUsdmStream,nextSym,effectiveEntryTf).audit.failure){
       macroLookahead.prime(nextSym,effectiveEntryTf);
     }
-    const res=await audit;
+    let res=await audit;
 
 
     // Observer runs only after v1.4 has made its decision. No network reads.
@@ -4807,6 +4808,7 @@ async function runCloudAlertCycle() {
         observeEntryContext(res,paperUsdmStream);
         if(learning)paperAgents.observe(res,paperUsdmStream);
       }catch(error){log('PAPER-AGENTS',String(error.message));}
+      res=applyBaseWindow(res,cloudCfg?.paperEntryWindowPaperEnabled!==false);
     }
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
     const candidate = res.radarEntry || {};
