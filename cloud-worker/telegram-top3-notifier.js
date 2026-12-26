@@ -36,7 +36,7 @@ const {indexInvalidatedWaves}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
-const VERSION = '5.6.67';
+const VERSION = '5.6.68';
 const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessageDetailed(message),onIssue:kind=>log('PAPER-EXIT-NOTICE',kind)});
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
@@ -5107,6 +5107,7 @@ async function runCloudAlertCycle() {
       paperSurfTrailVersion: 3,
       paperSurfAdaptiveVersion: 1,
       paperMacroRunnerVersion:1,paperMacroRunnerPaper:cloudCfg?.paperMacroRunnerPaperEnabled!==false,
+      paperMacroRecoveryRunnerVersion:1,paperMacroRecoveryRunnerPaper:cloudCfg?.paperMacroRecoveryRunnerPaperEnabled!==false,
       paperPrePartialRejectionVersion:1,
       paperLiquidationContextVersion:1,
       paperPrePartialRejectionPaper:cfg.prePartialRejectionPaperEnabled===true,
@@ -5395,7 +5396,7 @@ async function runCloudAlertCycle() {
       paperStructuralStopCapPct: cfg.paperMarginRiskV2?null:Math.min(3.5,cfg.maxStopPct),
       paperRiskPolicy:cfg.paperMarginRiskV2?'STRUCTURAL_MARGIN_V2':'STRUCTURAL_FIRST_V1',paperMarginPct:cfg.paperMarginPct,paperLossRoePct:cfg.paperLossRoePct,
       riskBudgetRoePct: cfg.riskBudgetRoePct,
-      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,paperIgnitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,paperMacroCycleMode:"SHADOW_ONLY",paperOperationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,paperEntryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,paperWaveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,paperEntryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false
+      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperMacroRecoveryRunnerPaperEnabled:cloudCfg?.paperMacroRecoveryRunnerPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,paperIgnitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,paperMacroCycleMode:"SHADOW_ONLY",paperOperationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,paperEntryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,paperWaveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,paperEntryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,

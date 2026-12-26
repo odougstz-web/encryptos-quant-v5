@@ -204,7 +204,28 @@ function proposeAdaptiveStair(w,rows,book,px,now,hour=[]){
 // A paid runner may use the confirmed higher clock rather than the
 // tightest local shelf. Never lower an existing stop, invent a partial,
 // defer a liquidity rejection or treat a missing macro frame as bullish.
-function selectMacroRunner(w,baseline,macro,wave,px,now,hasGap=false){
+// A prior 4h false break can be superseded before the next 4h candle
+// closes by two actually final hourly closes above that SAME frozen range.
+// A paid position should not promote a local stop solely on the stale
+// higher-frame label. This is a new-position PAPER refinement, never a
+// permission to lower a stop or override an actual liquidity exit.
+function recoveredHourlyRange(w,baseline,wave,px,now,hour){
+ if(w.paperMacroRecoveryRunnerVersion!==1||w.paperMacroRecoveryRunnerPaper!==true||
+   baseline?.tf!=='15m'||wave?.symbol!==w.symbol||wave.now!==now||
+   ['UNAVAILABLE','INVALIDATION'].includes(wave.state))return null;
+ const h=wave.frames?.['1h'],four=wave.frames?.['4h'];
+ const fresh=(f,k)=>f&&f.count>=8&&f.at===Math.floor(now/FRAME[k])*FRAME[k]&&pos(f.close);
+ if(!fresh(h,'1h')||!fresh(four,'4h')||four.event!=='FALSE_BREAK'||
+   !['DEFENDED_RETEST','ACCEPTED'].includes(h.event)||h.expanding!==true||
+   !pos(four.high)||px<=four.high)return null;
+ const end=Math.floor(now/FRAME['1h'])*FRAME['1h'];
+ const map=new Map((Array.isArray(hour)?hour:[]).filter(b=>exactRow(b,w.symbol,'1h',now)&&valid1h.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs).map(b=>[b.marketOpenTimeMs,b]));
+ const [a,b,c]=[3,2,1].map(i=>map.get(end-i*FRAME['1h']));
+ if(!a||!b||!c||b.marketOpenTimeMs<four.at||c.close!==h.close||
+   !(b.close>Math.max(a.high,four.high)&&c.close>Math.max(b.high,four.high)&&b.low>w.initialStop&&c.low>b.low))return null;
+ return {tf:'1h',recoveredCeiling:four.high,failed4hAt:four.at,firstAcceptance:b.marketCloseTimeMs+1,lastAcceptance:c.marketCloseTimeMs+1,defendedLow:b.low};
+}
+function selectMacroRunner(w,baseline,macro,wave,px,now,hasGap=false,hour=[]){
   const result=(mode,reason,trail)=>({trail,runner:{version:1,mode,reason,tf:wave?.tf??null,
     localStop:baseline?.stop??null,macroStop:macro?.stop??null}});
   if(w.paperMacroRunnerVersion!==1)return {trail:baseline,runner:null};
@@ -217,6 +238,12 @@ function selectMacroRunner(w,baseline,macro,wave,px,now,hasGap=false){
   const frames=wave?.frames,tf=wave?.tf,m=frames?.[tf],h=frames?.['1h'],four=frames?.['4h'];
   const fresh=(f,k)=>f&&f.count>=8&&f.at===Math.floor(now/FRAME[k])*FRAME[k]&&pos(f.close);
   const adverse=f=>['INVALIDATION','FALSE_BREAK'].includes(f?.event);
+  const recovery=recoveredHourlyRange(w,baseline,wave,px,now,hour);
+  if(recovery){
+    const selected=macro&&macro.tf==='1h'&&macro.stop>w.stop&&macro.stop<px?macro:null;
+    return {trail:selected,runner:{version:1,mode:selected?'MACRO_TRAIL':'HOLD_MACRO_RUNNER',
+      reason:'PAID_1H_RECOVERED_4H_RANGE',tf:'1h',localStop:baseline.stop,macroStop:macro?.stop??null,recovery}};
+  }
   if(wave?.symbol!==w.symbol||wave.now!==now||!['1h','4h'].includes(tf)||
     !['SUSTAINED','PULLBACK','RESUMPTION'].includes(wave.state)||!fresh(h,'1h')||
     !fresh(four,'4h')||adverse(h)||adverse(four)||!m?.expanding)
@@ -233,7 +260,7 @@ function proposeTrailDecision(w,rows,book,px,now,hour=[],runnerContext={}){
   const baseline=macro&&(!local||macro.stop>local.stop)?macro:local;
   const stair=proposeAdaptiveStair(w,rows,book,px,now,hour);
   const best=stair&&(!baseline||stair.stop>baseline.stop)?stair:baseline;
-  return selectMacroRunner(w,best,macro,runnerContext.wave,px,now,runnerContext.hasGap);
+  return selectMacroRunner(w,best,macro,runnerContext.wave,px,now,runnerContext.hasGap,hour);
 }
 function proposeTrail(w,rows,book,px,now,hour=[]){
   return proposeTrailDecision(w,rows,book,px,now,hour).trail;
@@ -330,4 +357,4 @@ function readMacroSurf(stream,symbol,price,now,native,hour=null){
   return {mode:'CONTEXT_ONLY',observedAt:now,referenceSource:'BINANCE_USDM_CLOSED_PIVOTS',references:references.slice(0,4),
     eassets:fresh?native:null};
 }
-module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,proposeTrailDecision,selectMacroRunner,proposeAdaptiveStair,advanceLiquiditySurf};
+module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,proposeTrailDecision,selectMacroRunner,recoveredHourlyRange,proposeAdaptiveStair,advanceLiquiditySurf};
