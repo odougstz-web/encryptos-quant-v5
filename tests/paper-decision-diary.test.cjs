@@ -73,3 +73,10 @@ test('shadow context changes are recorded without storing raw receipts',async()=
   d.observeCycle([event(f.tick(),'PAPER_WAIT',{structureAudit:{e3RefinementShadow:{state:'OBSERVED',raw:'SECRET'},lotMinimumShadow:{reason:'PAPER_LOTE_ABAIXO_MINIMO_USDM',raw:'SECRET'}}})]);await d.flush();
   assert.equal(f.rows.length,2);assert.equal(f.rows[1].e3ShadowState,'OBSERVED');assert.equal(f.rows[1].lotShadowState,'PAPER_LOTE_ABAIXO_MINIMO_USDM');assert.doesNotMatch(JSON.stringify(f.rows),/SECRET/);
 });
+
+test('entry timing receipt is compact and state changes are durable',async()=>{
+ const f=fake(),d=createDecisionDiary(f.observe);
+ d.observeCycle([event(f.tick(),'PAPER_E3_WAIT_DAMAGED_RANGE_ACCEPTANCE',{structureAudit:{entryWindow:{state:'WAIT_DAMAGED_RANGE_ACCEPTANCE',raw:'SECRET'}}})]);await d.flush();
+ d.observeCycle([event(f.tick(),'PAPER_E3_WAIT_DAMAGED_RANGE_ACCEPTANCE',{structureAudit:{entryWindow:{state:'ACCEPTANCE_PRESERVED',raw:'SECRET'}}})]);await d.flush();
+ assert.equal(f.rows.length,2);assert.equal(f.rows[0].entryWindowState,"WAIT_DAMAGED_RANGE_ACCEPTANCE");assert.equal(f.rows[1].entryWindowState,"ACCEPTANCE_PRESERVED");assert.doesNotMatch(JSON.stringify(f.rows),/SECRET/);
+});
