@@ -1,0 +1,62 @@
+'use strict';
+// Selective PAPER timing. Missing market data never becomes a negative signal.
+// A dominant-cycle condition is distinct from a price-percent veto;
+// E1 and E2 are not blocked by the long-context condition.
+const {confirmed}=require('./paper-agent-context');
+const {observedLiquidation}=require('./paper-wave-ceiling');
+const TFS={'1h':3600000,'4h':14400000,'1d':86400000};
+const DEPTH={'1h':48,'4h':168,'1d':48};
+const POST=new Set(['POST_WAVE_REBOUND_UNRECLAIMED','POST_WAVE_COMPRESSION_WATCH','POST_WAVE_DECLINE']);
+const HOUR_RECOVERY=new Set(['NEW_BASE_AFTER_FAILURE','RENEWED_EXPANSION','RANGE_UPPER_ACCEPTED','MATURE_PULLBACK_FLOOR_HELD','MATURE_SWEEP_FLOOR_HELD','MATURE_COMPRESSION_FLOOR_HELD']);
+const BOX=new Set(['NO_CROSS','RETURNED','TOUCHED']);
+const MICRO=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M','ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO']);
+const UNCONFIRMED=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M']);
+const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM';
+const pos=x=>Number.isFinite(x)&&x>0;
+const full=(f,tf,now)=>f?.complete===true&&f.samples===DEPTH[tf]&&f.required===DEPTH[tf]&&f.lastClosedAt===Math.floor(now/TFS[tf])*TFS[tf]&&f.state!=='UNAVAILABLE';
+function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,previous,episode,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
+ if(!['E1','E2','E3'].includes(setup)||!Number.isSafeInteger(now)||!pos(price))return null;
+ const rec=(state,reason=null,watches=[],extra={})=>({version:1,symbol,setup,asOfMs:now,mode:enabled?'PAPER_SELECTIVE':'SHADOW_ONLY',state,reason,defer:enabled&&!!reason,watches,...extra});
+ if(micro?.at!==now||micro.setup!==setup||!MICRO.has(micro.micro?.state)||typeof micro.independent!=='boolean')return rec('MICRO_CONTEXT_UNAVAILABLE');
+ const one=confirmed(stream?.closedWindow?.(symbol,'1m',1,now)||[],symbol,'1m',now).at(-1);
+ if(!one||micro.micro.closeAt!==one.marketCloseTimeMs+1||!pos(micro.micro.close)||micro.micro.close!==one.close)return rec('MICRO_CLOCK_UNAVAILABLE');
+ const box=micro.box;
+ if(!box||!pos(box.floor)||!pos(box.ceiling)||box.floor>=box.ceiling)return rec('BOX_UNAVAILABLE');
+ if(observedLiquidation(liquidation,symbol,now))return rec('OBSERVED_LIQUIDATION_PRESERVED');
+ const recent=(Array.isArray(previous)?previous:[]).filter(x=>x?.symbol===symbol&&Number.isSafeInteger(x.closedMs)&&x.closedMs<now&&now-x.closedMs<=24*3600000).sort((a,b)=>b.closedMs-a.closedMs);
+ const prior=recent[0],watches=[];
+ // Two failed trade theses in the very same price box: collect prospective
+ // evidence, do not blanket-veto fresh recovery or all repeats.
+ if(['E2','E3'].includes(setup)&&['NO_CROSS','RETURNED'].includes(box.state)&&recent.length>=2&&
+  recent.slice(0,2).every(x=>x.reason==='STOP LOSS'&&Number.isFinite(x.mfeReceiptPct)&&x.mfeReceiptPct>=0&&x.mfeReceiptPct<1&&pos(x.entryBox?.floor)&&pos(x.entryBox?.ceiling)&&x.entryBox.floor<x.entryBox.ceiling)){
+  const lo=Math.max(box.floor,...recent.slice(0,2).map(x=>x.entryBox.floor)),hi=Math.min(box.ceiling,...recent.slice(0,2).map(x=>x.entryBox.ceiling));
+  if(lo<=price&&price<hi&&one.close<hi)watches.push('REPEATED_FAILED_SAME_BOX');
+ }
+ const proof=legacyReceipt?.ltbProof||legacyReceipt?.ltbContextProof, ph=String(phase||'').replace(/^F/,'');
+ if(setup==='E3'&&legacyOriginal?.bucket==='E2_PULLBACK'&&legacyOriginal?.chosenEngine?.bucket==='E3_NEW_OPPORTUNITY'&&['5','6'].includes(ph)&&
+  legacyReceipt?.symbol===symbol&&legacyReceipt.decidedMs===now&&proof?.tf==='4h'&&Number.isSafeInteger(proof.breakMs)&&proof.breakMs<=Math.floor(now/TFS['4h'])*TFS['4h']-TFS['4h']&&
+  box.state==='ABOVE'&&micro.independent===false)watches.push('MATURE_PULLBACK_PROMOTED_TO_OLD_E3');
+ // A stopped wave, original floor known lost BEFORE this new decision,
+ // and a returned box with no actual 1m acceptance. A micro spring label
+ // alone cannot certify a new wave after this concrete contradiction.
+ if(setup==='E3'&&prior?.reason==='STOP LOSS'&&episode?.symbol===symbol&&episode.asOfMs===now&&episode.priorPositionId===prior.positionId&&
+  episode.floor?.state==='ORIGINAL_FLOOR_LOST'&&box.state==='RETURNED'&&UNCONFIRMED.has(micro.micro.state)&&one.close<=box.ceiling)
+  return rec('WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_RETURN,watches,{priorPositionId:prior.positionId,level:box.ceiling,lastClose:one.close});
+ // The two independent macro clocks both show failed prior legs. A 1h
+ // defended/accepted recovery, actual box acceptance or observed short
+ // liquidation releases the route; newer E1/E2 remain untouched.
+ const frames=dominant?.frames||{},ready=dominant?.symbol===symbol&&dominant.asOfMs===now&&dominant.ready===true&&Object.keys(DEPTH).every(tf=>full(frames[tf],tf,now));
+ if(setup==='E3'&&ready&&POST.has(frames['4h'].state)&&POST.has(frames['1d'].state)&&!HOUR_RECOVERY.has(frames['1h'].state)&&
+  BOX.has(box.state)&&one.close<=box.ceiling&&price<=box.ceiling)
+  return rec('WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_MACRO,watches,{daily:frames['1d'].state,fourHour:frames['4h'].state,hour:frames['1h'].state,level:box.ceiling,lastClose:one.close});
+ return rec(watches.length?'SHADOW_CONTEXT_CONTRADICTION':ready?'CONTEXT_PROOF_NOT_CONTRADICTED':'DOMINANT_HISTORY_WARMING',null,watches);
+}
+function applyCycleEntry(result,receipt){
+ const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
+ a.cycleEntry=receipt;
+ if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN].includes(receipt.reason)||!a.entryDecision)return result;
+ const reason=receipt.reason;a.entryDecision.executionVeto=reason;a.firstEffectiveVeto=reason;
+ radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+reason;radar.plan={...radar.plan,valid:false};
+ return {...result,signal:null,veto:reason};
+}
+module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN};

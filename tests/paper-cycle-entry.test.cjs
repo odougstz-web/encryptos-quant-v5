@@ -1,0 +1,58 @@
+'use strict';
+const {test}=require('node:test'),a=require('node:assert/strict');
+const {observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN}=require('../cloud-worker/paper-cycle-entry');
+const {readDominantCycle,readMacroCycle}=require('../cloud-worker/paper-macro-cycle');
+const sym='TESTUSDT',now=1800000000010,unit=60000;
+const bars={};
+const one={marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketSymbol:sym,marketTf:'1m',marketOpenTimeMs:Math.floor(now/unit)*unit-unit,marketCloseTimeMs:Math.floor(now/unit)*unit-1,marketObservedAtMs:Math.floor(now/unit)*unit,open:100,high:101,low:99,close:100,volume:10,observedBuyQuote:6};
+function fixture(){
+ const frames=Object.fromEntries(Object.entries({'1h':[48,3600000,'STRUCTURE_UNRESOLVED'],'4h':[168,14400000,'POST_WAVE_REBOUND_UNRECLAIMED'],'1d':[48,86400000,'POST_WAVE_DECLINE']}).map(([k,[count,step,state]])=>[k,{complete:true,required:count,samples:count,lastClosedAt:Math.floor(now/step)*step,state}]));
+ return {symbol:sym,setup:'E3',phase:'F2',now,price:100,stream:{closedWindow:(s,tf)=>tf==='1m'?[one]:[]},dominant:{symbol:sym,asOfMs:now,ready:true,frames},micro:{at:now,setup:'E3',independent:false,micro:{state:'SEM_CONFIRMACAO_1M',close:one.close,closeAt:one.marketCloseTimeMs+1},box:{state:'NO_CROSS',floor:95,ceiling:105}},previous:[]};
+}
+test('dual damaged dominant structure defers E3 only; E1/E2 remain untouched',()=>{
+ const f=fixture();a.equal(observeCycleEntry(f).reason,WAIT_MACRO);
+ for(const setup of ['E1','E2']){const x={...f,setup,micro:{...f.micro,setup}};a.equal(observeCycleEntry(x).defer,false);}
+});
+test('actual hourly recovery or accepted current box releases the route',()=>{
+ for(const state of ['NEW_BASE_AFTER_FAILURE','RENEWED_EXPANSION','RANGE_UPPER_ACCEPTED','MATURE_PULLBACK_FLOOR_HELD']){
+  const f=fixture();f.dominant.frames['1h'].state=state;a.equal(observeCycleEntry(f).defer,false);
+ }
+ const f=fixture();f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);
+});
+test('actual live price already outside frozen ceiling is not deferred by a stale macro label',()=>{
+ const f=fixture();f.price=106;a.equal(observeCycleEntry(f).defer,false);
+});
+test('only full, fresh exact macro receipts can defer; warming and stale data fail open',()=>{
+ for(const mutate of [f=>f.dominant.ready=false,f=>f.dominant.frames['1d'].samples=8,f=>f.dominant.frames['4h'].lastClosedAt-=14400000,f=>f.dominant.frames['1h'].state='UNAVAILABLE',f=>f.dominant.symbol='OTHERUSDT',f=>f.micro.micro.closeAt-=60000,f=>f.micro.box.state='WARMUP',f=>f.stream.closedWindow=()=>[]]){
+  const f=fixture();mutate(f);a.equal(observeCycleEntry(f).defer,false);
+ }
+});
+test('observed accepted short liquidation preserved; structural acceptance alone is not observed liquidation',()=>{
+ const f=fixture();f.liquidation={symbol:sym,asOfMs:now,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:10,accepted:true};a.equal(observeCycleEntry(f).defer,false);
+ f.liquidation.nearShortUsd=0;a.equal(observeCycleEntry(f).reason,WAIT_MACRO);
+});
+test('returned box after canonical hard stop and proven old floor loss defers even if an isolated micro spring is labelled independent',()=>{
+ const f=fixture();f.dominant=null;f.micro.independent=true;f.micro.box.state='RETURNED';f.previous=[{symbol:sym,positionId:'old',closedMs:now-120000,reason:'STOP LOSS'}];f.episode={symbol:sym,asOfMs:now,priorPositionId:'old',floor:{state:'ORIGINAL_FLOOR_LOST'}};
+ a.equal(observeCycleEntry(f).reason,WAIT_RETURN);
+ f.micro.micro.state='ACIMA_TETO_1M';a.equal(observeCycleEntry(f).defer,false);
+ f.micro.micro.state='SEM_CONFIRMACAO_1M';f.episode.floor.state='HISTORY_GAP';a.equal(observeCycleEntry(f).defer,false);
+ f.episode.floor.state='ORIGINAL_FLOOR_LOST';f.previous[0].reason='STOP 0x0 / ESCADA';a.equal(observeCycleEntry(f).defer,false);
+});
+test('two failed same boxes and E2 promoted to old E3 remain shadow only',()=>{
+ const f=fixture();f.dominant=null;f.previous=[{symbol:sym,positionId:'a',closedMs:now-600000,reason:'STOP LOSS',mfeReceiptPct:.2,entryBox:{floor:94,ceiling:106}},{symbol:sym,positionId:'b',closedMs:now-1200000,reason:'STOP LOSS',mfeReceiptPct:.5,entryBox:{floor:96,ceiling:104}}];
+ let r=observeCycleEntry(f);a.equal(r.defer,false);a.deepEqual(r.watches,['REPEATED_FAILED_SAME_BOX']);
+ f.micro.box.state='ABOVE';f.phase='F5';f.legacyOriginal={bucket:'E2_PULLBACK',chosenEngine:{bucket:'E3_NEW_OPPORTUNITY'}};f.legacyReceipt={symbol:sym,decidedMs:now,ltbProof:{tf:'4h',breakMs:now-72*3600000}};
+ r=observeCycleEntry(f);a.equal(r.defer,false);a.deepEqual(r.watches,['MATURE_PULLBACK_PROMOTED_TO_OLD_E3']);
+});
+test('flag off preserves plan; applying selective receipt only changes entry execution, never risk or exits',()=>{
+ const f=fixture(),signal={entry:100,stop:95},r={signal,radarEntry:{plan:{valid:true,stop:95},structureAudit:{entryDecision:{}}}};
+ a.equal(applyCycleEntry(r,observeCycleEntry({...f,enabled:false})).signal,signal);
+ const x=applyCycleEntry(r,observeCycleEntry(f));a.equal(x.signal,null);a.equal(x.veto,WAIT_MACRO);a.equal(r.radarEntry.plan.stop,95);
+});
+function market(tf,prices){const step={'1h':3600000,'4h':14400000,'1d':86400000}[tf],end=Math.floor(now/step)*step;return prices.map((p,i)=>({marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketOpenTimeMs:end-(prices.length-i)*step,marketCloseTimeMs:end-(prices.length-i-1)*step-1,marketObservedAtMs:end-(prices.length-i-1)*step,open:p,close:p,high:p+.1,low:p-.1}));}
+test('extended macro request is independent of old 48-row view; daily eight bars cannot indicate readiness',()=>{
+ const history={'1h':market('1h',Array.from({length:48},(_,i)=>100+i%3)),'4h':market('4h',Array.from({length:168},(_,i)=>100+i%3)),'1d':market('1d',Array.from({length:48},(_,i)=>100+i%3))};
+ let requests=[];const stream={closedWindow:(s,tf,n)=>{requests.push([tf,n]);return (history[tf]||[]).slice(-n)}};
+ const x=readMacroCycle({stream,symbol:sym,now});a.equal(x.frames['4h'].samples,48);a.equal(x.dominant.frames['4h'].samples,168);a.equal(x.dominant.ready,true);a.ok(requests.some(r=>r[0]==='4h'&&r[1]===168));
+ history['1d']=history['1d'].slice(-8);a.equal(readDominantCycle(stream,sym,now).ready,false);
+});

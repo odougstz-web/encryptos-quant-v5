@@ -5,9 +5,9 @@ const {eventAt}=require('../js/strategy/wyckoff-candle-events');
 const MS={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000};
 const min=(a,k)=>Math.min(...a.map(x=>x[k]));
 const max=(a,k)=>Math.max(...a.map(x=>x[k]));
-function closed(stream,symbol,tf,now){
+function closed(stream,symbol,tf,now,limit=48){
   const step=MS[tf],end=Math.floor(now/step)*step;
-  const rows=stream?.closedWindow?.(symbol,tf,48,now)||[];
+  const rows=stream?.closedWindow?.(symbol,tf,limit,now)||[];
   if(!Array.isArray(rows)||!rows.every((r,i)=>r.marketSource==='BINANCE_USDM'&&r.marketSymbol===symbol&&r.marketTf===tf&&
     r.marketOpenTimeMs===end-(rows.length-i)*step&&r.marketCloseTimeMs===r.marketOpenTimeMs+step-1&&
     r.marketObservedAtMs>r.marketCloseTimeMs&&r.marketObservedAtMs<=now&&

@@ -81,13 +81,13 @@ function createPublicArchiveReader({fetcher=fetch,now=Date.now}={}){
     if(rows.length===24){daily.set(key,rows);while(daily.size>35*DAY_COUNT)daily.delete(daily.keys().next().value);}
     return rows;
   }
-  return async function(symbol,at=now()){
+  return async function(symbol,at=now(),options){
     if(!/^[A-Z0-9]{1,25}USDT$/.test(symbol)||!Number.isSafeInteger(at))return {};
     const end=Math.floor(at/D)*D,rows=[];
+    const days=Array.isArray(options?.days)?[...new Set(options.days)].filter(d=>Number.isSafeInteger(d)&&d%D===0&&d<end&&d>=end-49*D).sort((a,b)=>b-a).slice(0,DAY_COUNT):Array.from({length:DAY_COUNT},(_,i)=>end-(i+1)*D);
     // Four-day 1h, thirteen-day 4h/1d, newest first. Bounded one request chain per coin.
-    for(let i=1;i<=DAY_COUNT&&now()>=blockedUntil;i+=3){
-      const results=await Promise.all(Array.from({length:Math.min(3,DAY_COUNT-i+1)},(_,j)=>
-        day(symbol,end-(i+j)*D).catch(()=>[])));
+    for(let i=0;i<days.length&&now()>=blockedUntil;i+=3){
+      const results=await Promise.all(days.slice(i,i+3).map(d=>day(symbol,d).catch(()=>[])));
       rows.push(...results.flat());
     }
     const sorted=rows.sort((a,b)=>a[0]-b[0]);

@@ -9,9 +9,9 @@ const MINUTE_CAP = CAP * 5;
 // New slots have their own prefix so the former modulo-64 ring is not
 // overwritten during the migration; old slots remain a bounded read source.
 const FIVE_CAP=144;
-const capFor = (tf,sym) => tf==='1m'?MINUTE_CAP:tf==='1h'?96:tf==='4h'?72:tf==='1d'?16:
+const capFor = (tf,sym) => tf==='1m'?MINUTE_CAP:tf==='1h'?96:tf==='4h'?168:tf==='1d'?48:
   sym==='BTCUSDT'&&(tf==='5m'||tf==='15m')?240:tf==='5m'?FIVE_CAP:CAP;
-const minClosed=(sym,tf)=>tf==='1h'?95:tf==='4h'?71:tf==='1d'?8:
+const minClosed=(sym,tf)=>tf==='1h'?95:tf==='4h'?71:tf==='1d'?12:
   sym==='BTCUSDT'&&['1m','5m','15m'].includes(tf)?239:44;
 const AGG = 'BINANCE_USDM_FINAL_1M_AGGREGATE';
 const AGG15 = 'BINANCE_USDM_FINAL_5M_AGGREGATE';
@@ -24,6 +24,7 @@ const WS = 'BINANCE_USDM_PUBLIC_WS';
 const RECORDER = 'BINANCE_USDM_RECORDER_WS';
 const ARCHIVE='BINANCE_USDM_PUBLIC_ARCHIVE_1H', ARCHIVE_AGG='BINANCE_USDM_PUBLIC_ARCHIVE_1H_AGGREGATE';
 const MACRO_FRAMES=['1h','4h','1d'];
+const CYCLE_DEPTH={'4h':168,'1d':48};
 const CHILD={'5m':'1m','15m':'5m','1h':'15m','4h':'1h','1d':'4h'};
 const AGG_MACRO='BINANCE_USDM_FINAL_ALIGNED_AGGREGATE';
 const HISTORY_REQUIRED = 44;
@@ -93,6 +94,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
   const warmFrames=[...new Set(warmTfs)].filter(tf=>frames.includes(tf));
   const providesFullHistory=warmFrames.length>1;
   const needed=(sym,tf)=>tf==='1m'&&sym!=='BTCUSDT'&&reentryWarmSymbols.includes(sym)?80:providesFullHistory?minClosed(sym,tf):HISTORY_REQUIRED;
+  const warmDepth=(sym,tf)=>providesFullHistory&&CYCLE_DEPTH[tf]?CYCLE_DEPTH[tf]:needed(sym,tf);
   const hydrating=new Map(), hydrationQueue=new Map(), nextWarm=new Map(), nextBackup=new Map();
   let hydrationInFlight=0;
   let archiveBusy=false, archiveRestored=0, archiveStatus=archiveFetch?'IDLE':'OFF';
@@ -122,7 +124,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
     while(st.closed.size>capFor(tf,sym))st.closed.delete(Math.min(...st.closed.keys()));
     if(persist&&st.closed.has(p[0])){
       const slot=Math.floor(p[0]/MS[tf])%capFor(tf,sym);
-      dirty.set(sym+'/'+tf+'/'+(tf==='5m'&&sym!=='BTCUSDT'?'ring144_'+slot:slot),p);
+      dirty.set(sym+'/'+tf+'/'+(tf==='5m'&&sym!=='BTCUSDT'?'ring144_'+slot:CYCLE_DEPTH[tf]?'cycle'+CYCLE_DEPTH[tf]+'_'+slot:slot),p);
     }
   }
   function nativeClose(sym,tf,start,at){
@@ -248,7 +250,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       // Never repeatedly download old archives just because an *intraday*
       // row is missing. Only request the part of the needed window ending
       // before today's UTC boundary.
-      for(let t=cutoff-width;t>=current-needed(s,tf)*width;t-=width)
+      for(let t=cutoff-width;t>=current-warmDepth(s,tf)*width;t-=width)
         if(!closedRow(s,tf,t,at))return true;
       return false;
     };
@@ -265,7 +267,17 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
         // periodically; avoid repeated downloads in every trading cycle.
         nextArchive.set(sym,started+120*60000);
         try{
-          const data=await archiveFetch(sym,started),received=now();
+          // At most 13 missing published days per coin/pass, prioritising
+          // recent gaps before older macro history. Do not re-download days
+          // where all requested closed intervals are already present.
+          const days=new Set();
+          for(const tf of MACRO_FRAMES.filter(t=>frames.includes(t))){
+            const width=MS[tf],current=Math.floor(started/width)*width;
+            for(let t=until-width;t>=current-warmDepth(sym,tf)*width;t-=width)
+              if(!closedRow(sym,tf,t,started))days.add(Math.floor(t/MS['1d'])*MS['1d']);
+          }
+          const requestedDays=[...days].sort((a,b)=>b-a).slice(0,13);
+          const data=await archiveFetch(sym,started,{days:requestedDays}),received=now();
           if(!wanted.has(sym))return;
           let count=0;
           for(const tf of MACRO_FRAMES.filter(t=>frames.includes(t))){
@@ -278,6 +290,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
             }
           }
           archiveRestored+=count;
+          if(count>0&&[...days].length>requestedDays.length)nextArchive.set(sym,received+10*60000);
         }catch{onLog('public_archive_unavailable');}
       }));
       archiveStatus=archiveRestored?'RECEIVED_PUBLISHED_DAYS':'NO_PUBLISHED_ROWS';
@@ -299,7 +312,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
       async function runTask({sym,tf}){
         const at=now();
         if(at<restUntil||(!activeSymbols.includes(sym)&&!(tf==='1m'&&reentryWarmSymbols.includes(sym)))||
-          (hydratingAtStart.has(sym)||hydrating.has(sym))||at<(nextWarm.get(sym+':'+tf)??0)||closedCount(sym,tf,at)>=needed(sym,tf))return false;
+          (hydratingAtStart.has(sym)||hydrating.has(sym))||at<(nextWarm.get(sym+':'+tf)??0)||closedCount(sym,tf,at)>=warmDepth(sym,tf))return false;
         sent++;
         nextWarm.set(sym+':'+tf,at+WARM_RETRY_MS);
         const before=Math.floor(at/MS[tf])*MS[tf], limit=tf==='1m'&&sym!=='BTCUSDT'?(reentryWarmSymbols.includes(sym)?82:CAP):tf==='5m'&&sym!=='BTCUSDT'?CAP:capFor(tf,sym);
@@ -613,6 +626,7 @@ function createPaperUsdmStream({read,write,historyFetch,archiveFetch,backupRead,
         ready:activeSymbols.filter(s=>closedCount(s,tf)>=needed(s,tf)).length,target:activeSymbols.length,
         requiredClosed:needed('',tf),btcRequiredClosed:needed('BTCUSDT',tf)
       }])),
+      cycleHistoryByTf:Object.fromEntries(Object.entries(CYCLE_DEPTH).filter(([tf])=>frames.includes(tf)).map(([tf,requiredClosed])=>[tf,{ready:activeSymbols.filter(s=>closedCount(s,tf)>=requiredClosed).length,target:activeSymbols.length,requiredClosed}])),
       multiFrameBackup:{restored:frameBackupRestored,inFlight:frameBackupBusy,frames:backupFrames,
         managedSymbols:managedSymbols.length,requested15m:44,ring5m: FIVE_CAP,microPriority},
       archiveHistory:{status:archiveStatus,restored:archiveRestored,inFlight:archiveBusy,source:'BINANCE_USDM_PUBLIC_DAILY_ARCHIVE',throughClosedUtcDay:true},
