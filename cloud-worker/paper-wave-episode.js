@@ -14,7 +14,7 @@ function compactClose(row,session,now){
  const t=s.structuralSurf;
  const exitFloor=['15m','1h'].includes(t?.tf)&&positive(t.pivot)&&Number.isSafeInteger(t.confirmedAt)&&t.confirmedAt<=at?t.pivot:null;
  return {positionId:row.id,symbol:row.symbol,closedMs:at,entry:s.entry,initialStop:s.initialStop,exit:c.exit,
-  reason:c.reason,netUsd:c.netUsd,exitFloor,exitTf:exitFloor?t.tf:null,partialStage:Number(s.partialStage)||0};
+  reason:c.reason,netUsd:c.netUsd,setup:['E1','E2','E3'].includes(s.strategyKey)?s.strategyKey:null,exitFloor,exitTf:exitFloor?t.tf:null,partialStage:Number(s.partialStage)||0};
 }
 function indexRecentEpisodes(positions,session,now){
  const by={};if(typeof session!=='string'||!Number.isSafeInteger(now))return by;
@@ -70,7 +70,7 @@ function observeEpisode({symbol,now,price,previous,stream,context,micro,reentry,
    floor.state==='ORIGINAL_FLOOR_LOST'?'PRIOR_FLOOR_LOST_AWAIT_PROOF':
    floor.state==='ORIGINAL_FLOOR_HELD_CLOSED'?'PRIOR_FLOOR_HELD_REVIEW_RUNNER':'CONTINUITY_UNPROVEN';
  return {version:1,mode:'SHADOW_ONLY',symbol,asOfMs:now,state:label,priorPositionId:prior.positionId,anchorPositionId:anchor.positionId,
-  priorClosedMs:prior.closedMs,priorReason:prior.reason,priorNetUsd:prior.netUsd,priorEntry:prior.entry,priorExit:prior.exit,
+  priorClosedMs:prior.closedMs,priorReason:prior.reason,priorNetUsd:prior.netUsd,priorEntry:prior.entry,priorExit:prior.exit,priorSetup:prior.setup??null,priorPartialStage:prior.partialStage,anchorSetup:anchor.setup??null,
   anchorEntry:anchor.entry,anchorInitialStop:anchor.initialStop,priorExitFloor:prior.exitFloor,priorExitTf:prior.exitTf,
   priorCloseCount:recent.length,priceFromPriorExitPct:(price/prior.exit-1)*100,floor,
   evidence:{micro:st?.['1m']??null,macro:st?.['4h']??null,route:reentry?.route??null}};
