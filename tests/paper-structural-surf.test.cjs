@@ -412,3 +412,33 @@ test('paid macro runner does not ratchet local structure during confirmed expans
    a.equal(selectMacroRunner(bad,local,macro,wave,px,now).trail,local);
  a.equal(selectMacroRunner(w,local,macro,wave,px,now,true).trail,local);
 });
+test('paid runner recognizes 1h reclaim of the exact failed 4h ceiling without relaxing existing stops',()=>{
+ const {selectMacroRunner}=require('../cloud-worker/paper-structural-surf');
+ const now=Math.floor(base/(4*3600000))*4*3600000+3*3600000+300000;
+ const hourlyEnd=Math.floor(now/3600000)*3600000,failedAt=Math.floor(now/14400000)*14400000;
+ const w={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,paperMacroRunnerVersion:1,paperMacroRunnerPaper:true,
+   paperMacroRecoveryRunnerVersion:1,paperMacroRecoveryRunnerPaper:true,stop:101,qtyOpen:50,partialStage:2,beLocked:true,
+   realizedUsd:20,paperNetProtection:{source:'LIQ1_LEDGER_NET',price:100.5,realizedUsd:10},
+   partials:[{type:'LIQ1',qty:25,at:initial.openedSec*1000+1000},{type:'LIQ2',qty:25,at:initial.openedSec*1000+2000}]};
+ // Choose an opening timestamp that predates both partials and this checkpoint.
+ w.openedSec=Math.floor((failedAt-3*3600000)/1000);w.partials=[{type:'LIQ1',qty:25,at:(w.openedSec+1)*1000},{type:'LIQ2',qty:25,at:(w.openedSec+2)*1000}];
+ const hrows=[[100,104,99,102],[102,107,98,106],[106,111,105,110]].map(([open,high,low,close],i)=>{
+  const t=hourlyEnd-(3-i)*3600000;return {time:t/1000,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketSymbol:symbol,marketTf:'1h',marketOpenTimeMs:t,marketCloseTimeMs:t+3600000-1,marketObservedAtMs:t+3600000,open,high,low,close};
+ });
+ const h={count:48,at:hourlyEnd,close:110,event:'DEFENDED_RETEST',expanding:true};
+ const four={count:48,at:failedAt,close:102,event:'FALSE_BREAK',expanding:true,high:104.5};
+ const wave={symbol,now,tf:'4h',state:'SUSTAINED',frames:{'1h':h,'4h':four}};
+ const local={stop:108,tf:'15m',mode:'ESCADA_15M_ADAPTATIVA'},macro={stop:103,tf:'1h'};
+ const act=(ww=w,wwave=wave,px=110,hour=hrows,gap=false,mt=null)=>selectMacroRunner(ww,local,mt,wwave,px,now,gap,hour);
+ a.equal(act().trail,null);a.equal(act().runner.reason,'PAID_1H_RECOVERED_4H_RANGE');
+ a.equal(act(w,{...wave,state:'EXHAUSTION'}).trail,null,'micro exhaustion is not proof of failed hourly recovery');
+ a.equal(act(w,wave,110,hrows,false,macro).trail,macro,'can promote a higher-clock stop');
+ a.equal(act({...w,stop:104},wave,110,hrows,false,macro).trail,null,'never loosen existing stop');
+ a.equal(act({...w,paperMacroRecoveryRunnerVersion:undefined}).trail,local,'existing position plans stay intact');
+ a.equal(act({...w,paperMacroRecoveryRunnerPaper:false}).trail,local);
+ a.equal(act({...w,paperNetProtection:null}).trail,local);
+ a.equal(act(w,{...wave,frames:{'1h':{...h,event:'INVALIDATION'},'4h':four}}).trail,local);
+ a.equal(act(w,wave,104,hrows).trail,local,'loss of recovered ceiling releases original protection');
+ a.equal(act(w,wave,110,hrows.slice(1)).trail,local,'do not invent missing hourly evidence');
+ a.equal(act(w,wave,110,hrows,true).trail,local,'gaps preserve existing protection');
+});
