@@ -1,7 +1,7 @@
 'use strict';
 // Selective PAPER timing. Missing market data never becomes a negative signal.
 // A dominant-cycle condition is distinct from a price-percent veto;
-// E1 and E2 are not blocked by the long-context condition.
+// Shared lifecycle: a local setup cannot erase a proven dominant decline.
 const {confirmed}=require('./paper-agent-context');
 const {observedLiquidation}=require('./paper-wave-ceiling');
 const TFS={'1h':3600000,'4h':14400000,'1d':86400000};
@@ -11,10 +11,10 @@ const HOUR_RECOVERY=new Set(['NEW_BASE_AFTER_FAILURE','RENEWED_EXPANSION','RANGE
 const BOX=new Set(['NO_CROSS','RETURNED','TOUCHED']);
 const MICRO=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M','ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO']);
 const UNCONFIRMED=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M']);
-const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM';
+const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB';
 const pos=x=>Number.isFinite(x)&&x>0;
 const full=(f,tf,now)=>f?.complete===true&&f.samples===DEPTH[tf]&&f.required===DEPTH[tf]&&f.lastClosedAt===Math.floor(now/TFS[tf])*TFS[tf]&&f.state!=='UNAVAILABLE';
-function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,previous,episode,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
+function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
  if(!['E1','E2','E3'].includes(setup)||!Number.isSafeInteger(now)||!pos(price))return null;
  const rec=(state,reason=null,watches=[],extra={})=>({version:1,symbol,setup,asOfMs:now,mode:enabled?'PAPER_SELECTIVE':'SHADOW_ONLY',state,reason,defer:enabled&&!!reason,watches,...extra});
  if(micro?.at!==now||micro.setup!==setup||!MICRO.has(micro.micro?.state)||typeof micro.independent!=='boolean')return rec('MICRO_CONTEXT_UNAVAILABLE');
@@ -25,6 +25,29 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,p
  if(observedLiquidation(liquidation,symbol,now))return rec('OBSERVED_LIQUIDATION_PRESERVED');
  const recent=(Array.isArray(previous)?previous:[]).filter(x=>x?.symbol===symbol&&Number.isSafeInteger(x.closedMs)&&x.closedMs<now&&now-x.closedMs<=24*3600000).sort((a,b)=>b.closedMs-a.closedMs);
  const prior=recent[0],watches=[];
+ const op=operational?.symbol===symbol&&operational.asOfMs===now&&operational.setup===setup?operational.frames||{}:{};
+ const step={'15m':900000,'1h':3600000,'4h':14400000};
+ // The larger diagonal must be active on the same clock and price must
+ // still be underneath it. A label from a previous cycle is not proof.
+ const below=(tf,touches=3)=>{
+  const f=op[tf],a=f?.active;
+  return f?.state==='BELOW_ACTIVE_LINE'&&f.closedAt===Math.floor(now/step[tf])*step[tf]&&
+   a?.breakMs==null&&a?.touches>=touches&&pos(a.projected)&&price<a.projected&&one.close<a.projected;
+ };
+ const frames=dominant?.frames||{},ready=dominant?.symbol===symbol&&dominant.asOfMs===now&&dominant.ready===true&&Object.keys(DEPTH).every(tf=>full(frames[tf],tf,now));
+ const declined=ready&&frames['4h'].state==='POST_WAVE_DECLINE'&&frames['1d'].state==='POST_WAVE_DECLINE'&&frames['1h'].state==='STRUCTURE_UNRESOLVED';
+ if(declined&&(below('1h')||(below('4h')&&below('15m'))))
+  return rec('WAIT_MAJOR_DECLINE_LTB',WAIT_DECLINE,watches,{hour:frames['1h'].state,fourHour:frames['4h'].state,daily:frames['1d'].state,lines:['15m','1h','4h'].filter(tf=>below(tf))});
+ // Do not restart the same failed thesis just because another engine
+ // reports a fresh trigger. Require two actual hard stops, overlapping
+ // entry boxes, and BOTH unresolved dominant diagonals.
+ const stops=recent.filter(x=>now-x.closedMs<=6*3600000&&x.reason==='STOP LOSS').slice(0,2);
+ if(stops.length===2&&['NO_CROSS','RETURNED'].includes(box.state)&&UNCONFIRMED.has(micro.micro.state)&&
+  stops.every(x=>Number.isFinite(x.mfeReceiptPct)&&x.mfeReceiptPct>=0&&x.mfeReceiptPct<2&&pos(x.entryBox?.floor)&&pos(x.entryBox?.ceiling)&&x.entryBox.floor<x.entryBox.ceiling)&&below('15m')&&below('1h',2)){
+  const lo=Math.max(box.floor,...stops.map(x=>x.entryBox.floor)),hi=Math.min(box.ceiling,...stops.map(x=>x.entryBox.ceiling));
+  if(lo<=price&&price<hi&&one.close<hi)
+   return rec('WAIT_REPEATED_BOX_LTB',WAIT_REPEAT,watches,{priorPositionIds:stops.map(x=>x.positionId),floor:lo,ceiling:hi,lastClose:one.close});
+ }
  // Two failed trade theses in the very same price box: collect prospective
  // evidence, do not blanket-veto fresh recovery or all repeats.
  if(['E2','E3'].includes(setup)&&['NO_CROSS','RETURNED'].includes(box.state)&&recent.length>=2&&
@@ -45,7 +68,6 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,p
  // The two independent macro clocks both show failed prior legs. A 1h
  // defended/accepted recovery, actual box acceptance or observed short
  // liquidation releases the route; newer E1/E2 remain untouched.
- const frames=dominant?.frames||{},ready=dominant?.symbol===symbol&&dominant.asOfMs===now&&dominant.ready===true&&Object.keys(DEPTH).every(tf=>full(frames[tf],tf,now));
  if(setup==='E3'&&ready&&POST.has(frames['4h'].state)&&POST.has(frames['1d'].state)&&!HOUR_RECOVERY.has(frames['1h'].state)&&
   BOX.has(box.state)&&one.close<=box.ceiling&&price<=box.ceiling)
   return rec('WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_MACRO,watches,{daily:frames['1d'].state,fourHour:frames['4h'].state,hour:frames['1h'].state,level:box.ceiling,lastClose:one.close});
@@ -54,9 +76,9 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,p
 function applyCycleEntry(result,receipt){
  const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
  a.cycleEntry=receipt;
- if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN].includes(receipt.reason)||!a.entryDecision)return result;
+ if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT].includes(receipt.reason)||!a.entryDecision)return result;
  const reason=receipt.reason;a.entryDecision.executionVeto=reason;a.firstEffectiveVeto=reason;
  radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+reason;radar.plan={...radar.plan,valid:false};
  return {...result,signal:null,veto:reason};
 }
-module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN};
+module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT};

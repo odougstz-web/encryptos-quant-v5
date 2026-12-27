@@ -2158,7 +2158,7 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
           const r=result.radarEntry,a=r.structureAudit;
           const previous=appendRecentEpisode(extras.episodeBySymbol?.[sym],extras.lastTradeBySym?.[sym]?.episodeSessionId===cfg.paperSessionId?extras.lastTradeBySym[sym].episode:null);
           if(result.signal)result=applyCycleEntry(result,observeCycleEntry({symbol:sym,setup:r.strategyKey,phase:r.phase??a.contextV1?.phase??a.legacyOriginal?.phase,now:r.ts,
-            price:result.signal.entry,stream:paperUsdmStream,dominant:a.macroCycle?.dominant,micro:a.microGate,previous,episode:a.reentryEpisodeShadow,
+            price:result.signal.entry,stream:paperUsdmStream,dominant:a.macroCycle?.dominant,micro:a.microGate,operational:a.operationalStructure,previous,episode:a.reentryEpisodeShadow,
             legacyReceipt:a.legacyReceipt,legacyOriginal:a.legacyOriginal,liquidation:a.liquidationWave||a.contextV1?.liquidationWave,enabled:extras.cycleEntryPaperEnabled===true}));
         }catch(_){/* missing causal evidence cannot veto */}
         // Same existing selected setup, no new global veto or synthetic trade.
@@ -5116,6 +5116,7 @@ async function runCloudAlertCycle() {
       paperSurfAdaptiveVersion: 1,
       paperMacroRunnerVersion:1,paperMacroRunnerPaper:cloudCfg?.paperMacroRunnerPaperEnabled!==false,
       paperMacroRecoveryRunnerVersion:1,paperMacroRecoveryRunnerPaper:cloudCfg?.paperMacroRecoveryRunnerPaperEnabled!==false,
+      paperMacroLocalExhaustionVersion:1,paperMacroLocalExhaustionPaper:cloudCfg?.paperMacroLocalExhaustionPaperEnabled!==false,
       paperPrePartialRejectionVersion:1,
       paperLiquidationContextVersion:1,
       paperPrePartialRejectionPaper:cfg.prePartialRejectionPaperEnabled===true,
@@ -5404,7 +5405,7 @@ async function runCloudAlertCycle() {
       paperStructuralStopCapPct: cfg.paperMarginRiskV2?null:Math.min(3.5,cfg.maxStopPct),
       paperRiskPolicy:cfg.paperMarginRiskV2?'STRUCTURAL_MARGIN_V2':'STRUCTURAL_FIRST_V1',paperMarginPct:cfg.paperMarginPct,paperLossRoePct:cfg.paperLossRoePct,
       riskBudgetRoePct: cfg.riskBudgetRoePct,
-      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperMacroRecoveryRunnerPaperEnabled:cloudCfg?.paperMacroRecoveryRunnerPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,paperIgnitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,paperMacroCycleMode:"SHADOW_ONLY",paperOperationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,paperEntryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,paperWaveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,paperEntryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false,paperCycleEntryPaperEnabled:cloudCfg?.paperCycleEntryPaperEnabled!==false
+      beTriggerRoePct: cfg.beTriggerRoePct, partialTakePct: cfg.partialTakePct, paperAdaptiveBePaperEnabled:cloudCfg?.paperAdaptiveBePaperEnabled!==false,paperMacroRunnerPaperEnabled:cloudCfg?.paperMacroRunnerPaperEnabled!==false,paperMacroRecoveryRunnerPaperEnabled:cloudCfg?.paperMacroRecoveryRunnerPaperEnabled!==false,paperMacroLocalExhaustionPaperEnabled:cloudCfg?.paperMacroLocalExhaustionPaperEnabled!==false,paperEpisodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,paperIgnitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,paperMacroCycleMode:"SHADOW_ONLY",paperOperationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,paperEntryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,paperWaveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,paperEntryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false,paperCycleEntryPaperEnabled:cloudCfg?.paperCycleEntryPaperEnabled!==false
     },
     watchingCount: Object.keys(tgState.watching).length,
     scannedQueue,

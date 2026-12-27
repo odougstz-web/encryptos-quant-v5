@@ -56,3 +56,31 @@ test('extended macro request is independent of old 48-row view; daily eight bars
  const x=readMacroCycle({stream,symbol:sym,now});a.equal(x.frames['4h'].samples,48);a.equal(x.dominant.frames['4h'].samples,168);a.equal(x.dominant.ready,true);a.ok(requests.some(r=>r[0]==='4h'&&r[1]===168));
  history['1d']=history['1d'].slice(-8);a.equal(readDominantCycle(stream,sym,now).ready,false);
 });
+function majorLines(f,frames){
+ const step={'15m':900000,'1h':3600000,'4h':14400000};
+ f.operational={symbol:sym,asOfMs:now,setup:f.setup,frames:Object.fromEntries(Object.entries(frames).map(([tf,touches])=>[tf,{state:'BELOW_ACTIVE_LINE',closedAt:Math.floor(now/step[tf])*step[tf],active:{touches,projected:110,breakMs:null}}]))};
+ return f;
+}
+test('major decline across setup identities requires exact unresolved larger LTB, even if local box is accepted',()=>{
+ for(const setup of ['E1','E2','E3']){
+  const f=fixture();f.setup=setup;f.micro.setup=setup;f.micro.box.state='ABOVE';f.dominant.frames['4h'].state='POST_WAVE_DECLINE';
+  majorLines(f,{'1h':3});
+  a.equal(observeCycleEntry(f).reason,'PAPER_WAIT_MAJOR_DECLINE_LTB');
+  f.operational.frames['1h'].closedAt-=3600000;a.equal(observeCycleEntry(f).defer,false);
+  majorLines(f,{'4h':6,'15m':3});a.equal(observeCycleEntry(f).reason,'PAPER_WAIT_MAJOR_DECLINE_LTB');
+  f.dominant.frames['1h'].state='MATURE_SWEEP_FLOOR_HELD';a.equal(observeCycleEntry(f).defer,false);
+  f.dominant.frames['1h'].state='STRUCTURE_UNRESOLVED';f.operational.frames['15m'].state='MICRO_ABOVE_LINE';a.equal(observeCycleEntry(f).defer,false);
+  majorLines(f,{'1h':4});f.liquidation={symbol:sym,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50};a.equal(observeCycleEntry(f).defer,false);
+ }
+});
+test('two canonical stops in overlapping boxes beneath both larger LTBs wait; actual reclaim unlocks',()=>{
+ const f=fixture();f.setup='E1';f.micro.setup='E1';f.dominant=null;
+ f.previous=[{symbol:sym,positionId:'old1',closedMs:now-120000,reason:'STOP LOSS',mfeReceiptPct:1.6,entryBox:{floor:94,ceiling:104}},
+ {symbol:sym,positionId:'old2',closedMs:now-360000,reason:'STOP LOSS',mfeReceiptPct:.5,entryBox:{floor:97,ceiling:107}}];
+ majorLines(f,{'15m':3,'1h':2});a.equal(observeCycleEntry(f).reason,'PAPER_WAIT_REPEATED_BOX_LTB');
+ a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+ f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);
+ f.micro.box.state='NO_CROSS';f.operational.frames['1h'].state='MICRO_ABOVE_LINE';a.equal(observeCycleEntry(f).defer,false);
+ majorLines(f,{'15m':3,'1h':2});f.previous[1].entryBox={floor:105,ceiling:115};a.equal(observeCycleEntry(f).defer,false);
+ f.previous[1].entryBox={floor:97,ceiling:107};f.previous[1].mfeReceiptPct=7;a.equal(observeCycleEntry(f).defer,false);
+});

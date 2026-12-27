@@ -244,6 +244,23 @@ function selectMacroRunner(w,baseline,macro,wave,px,now,hasGap=false,hour=[]){
     return {trail:selected,runner:{version:1,mode:selected?'MACRO_TRAIL':'HOLD_MACRO_RUNNER',
       reason:'PAID_1H_RECOVERED_4H_RANGE',tf:'1h',localStop:baseline.stop,macroStop:macro?.stop??null,recovery}};
   }
+  // A mature, fully paid 4h runner can have an exhausted 1m/15m
+  // impulse without its higher-timeframe trend being invalidated. Require
+  // two post-partial, closed hourly advances, not a generic macro label.
+  // Existing position plans are pinned; hard stop and paid net floor stay.
+  if(w.paperMacroLocalExhaustionVersion===1&&w.paperMacroLocalExhaustionPaper===true&&
+     w.partialStage===2&&baseline?.tf==='15m'&&wave?.symbol===w.symbol&&wave.now===now&&
+     wave.tf==='4h'&&wave.state==='EXHAUSTION'&&fresh(h,'1h')&&fresh(four,'4h')&&
+     !adverse(h)&&!adverse(four)&&h.expanding===true&&four.expanding===true){
+    const end=Math.floor(now/FRAME['1h'])*FRAME['1h'];
+    const map=new Map((Array.isArray(hour)?hour:[]).filter(b=>exactRow(b,w.symbol,'1h',now)&&valid1h.has(b.marketTransport)&&b.marketObservedAtMs>b.marketCloseTimeMs).map(b=>[b.marketOpenTimeMs,b]));
+    const [a,b,c]=[3,2,1].map(i=>map.get(end-i*FRAME['1h']));
+    if(a&&b&&c&&b.marketOpenTimeMs>=w.partials[0].at&&c.close===h.close&&
+       ['high','low','close'].every(k=>a[k]<b[k]&&b[k]<c[k])&&b.low>w.initialStop&&px>c.low){
+      const selected=macro&&macro.tf==='1h'&&macro.stop>w.stop&&macro.stop<px?macro:null;
+      return result(selected?'MACRO_TRAIL':'HOLD_MACRO_RUNNER','PAID_4H_LOCAL_EXHAUSTION_HOURLY_HELD',selected);
+    }
+  }
   if(wave?.symbol!==w.symbol||wave.now!==now||!['1h','4h'].includes(tf)||
     !['SUSTAINED','PULLBACK','RESUMPTION'].includes(wave.state)||!fresh(h,'1h')||
     !fresh(four,'4h')||adverse(h)||adverse(four)||!m?.expanding)
