@@ -442,3 +442,26 @@ test('paid runner recognizes 1h reclaim of the exact failed 4h ceiling without r
  a.equal(act(w,wave,110,hrows.slice(1)).trail,local,'do not invent missing hourly evidence');
  a.equal(act(w,wave,110,hrows,true).trail,local,'gaps preserve existing protection');
 });
+test('two paid partials and two post-fill hourly advances isolate local exhaustion from 4h failure',()=>{
+ const {selectMacroRunner}=require('../cloud-worker/paper-structural-surf');
+ const now=Math.floor(base/14400000)*14400000+3*3600000+300000,end=Math.floor(now/3600000)*3600000;
+ const w={...initial,openedSec:(end-5*3600000)/1000,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,paperMacroRunnerVersion:1,paperMacroRunnerPaper:true,
+ paperMacroLocalExhaustionVersion:1,paperMacroLocalExhaustionPaper:true,stop:101,qtyOpen:50,partialStage:2,beLocked:true,
+ realizedUsd:20,paperNetProtection:{source:'LIQ1_LEDGER_NET',price:100.5,realizedUsd:10},
+ partials:[{type:'LIQ1',qty:25,at:end-4*3600000},{type:'LIQ2',qty:25,at:end-3*3600000}]};
+ const hour=[[102,105,101,104],[104,109,103,108],[108,113,107,112]].map(([open,high,low,close],i)=>{
+ const t=end-(3-i)*3600000;return {time:t/1000,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketSymbol:symbol,marketTf:'1h',marketOpenTimeMs:t,marketCloseTimeMs:t+3600000-1,marketObservedAtMs:t+3600000,open,high,low,close};});
+ const h={count:48,at:end,close:112,event:'BREAK_PENDING',expanding:true},four={count:48,at:Math.floor(now/14400000)*14400000,close:110,event:'ACCEPTED',expanding:true};
+ const wave={symbol,now,tf:'4h',state:'EXHAUSTION',frames:{'1h':h,'4h':four}};
+ const local={stop:110,tf:'15m'},macro={stop:105,tf:'1h'};
+ const call=(p=w,v=wave,px=112,t=hour,gap=false,m=null)=>selectMacroRunner(p,local,m,v,px,now,gap,t);
+ a.equal(call().runner.reason,'PAID_4H_LOCAL_EXHAUSTION_HOURLY_HELD');a.equal(call().trail,null);
+ a.equal(call(w,wave,112,hour,false,macro).trail,macro);
+ a.equal(call({...w,stop:106},wave,112,hour,false,macro).trail,null);
+ for(const p of [{...w,paperMacroLocalExhaustionVersion:undefined},{...w,paperMacroLocalExhaustionPaper:false},{...w,partialStage:1,qtyOpen:75,partials:w.partials.slice(0,1)},{...w,partials:[{...w.partials[0],at:end-3600000}, {...w.partials[1],at:end-1800000}]}])a.equal(call(p).trail,local);
+ a.equal(call(w,{...wave,frames:{'1h':{...h,event:'FALSE_BREAK'},'4h':four}}).trail,local);
+ a.equal(call(w,{...wave,frames:{'1h':h,'4h':{...four,event:'INVALIDATION'}}}).trail,local);
+ a.equal(call(w,wave,106).trail,local);
+ a.equal(call(w,wave,112,hour.slice(1)).trail,local);
+ a.equal(call(w,wave,112,hour,true).trail,local);
+});
