@@ -11,7 +11,7 @@ const HOUR_RECOVERY=new Set(['NEW_BASE_AFTER_FAILURE','RENEWED_EXPANSION','RANGE
 const BOX=new Set(['NO_CROSS','RETURNED','TOUCHED']);
 const MICRO=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M','ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO']);
 const UNCONFIRMED=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M']);
-const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB';
+const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD';
 const pos=x=>Number.isFinite(x)&&x>0;
 const full=(f,tf,now)=>f?.complete===true&&f.samples===DEPTH[tf]&&f.required===DEPTH[tf]&&f.lastClosedAt===Math.floor(now/TFS[tf])*TFS[tf]&&f.state!=='UNAVAILABLE';
 function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
@@ -25,6 +25,26 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
  if(observedLiquidation(liquidation,symbol,now))return rec('OBSERVED_LIQUIDATION_PRESERVED');
  const recent=(Array.isArray(previous)?previous:[]).filter(x=>x?.symbol===symbol&&Number.isSafeInteger(x.closedMs)&&x.closedMs<now&&now-x.closedMs<=24*3600000).sort((a,b)=>b.closedMs-a.closedMs);
  const prior=recent[0],watches=[];
+ // A profitable 15m trail exit is not a new market wave. Retain its
+ // defended original floor through a subsequent unsuccessful reload.
+ // Use completed native time-contiguous minutes, not the former peak
+ // (which may exceed the recorder horizon) or a fixed cooldown.
+ const paid=recent.find(x=>x.reason==='STOP ESTRUTURAL SURF'&&x.exitTf==='15m'&&x.partialStage===2&&x.netUsd>0);
+ if(paid&&pos(paid.initialStop)&&pos(paid.exit)&&price>paid.exit&&
+    recent.slice(0,recent.indexOf(paid)).every(x=>x.reason==='STOP LOSS'&&x.mfeReceiptPct<2&&x.entry>=paid.exit)&&
+    BOX.has(box.state)&&UNCONFIRMED.has(micro.micro.state)&&micro.independent===false&&
+    episode?.symbol===symbol&&episode.asOfMs===now&&episode.priorPositionId===prior?.positionId&&episode.state!=='FRESH_BASE_PROVEN'&&price<box.ceiling&&one.close<box.ceiling&&
+    one.volume>0&&Number.isFinite(one.observedBuyQuote)&&one.observedBuyQuote>=0&&one.observedBuyQuote/one.volume<.5){
+   const first=Math.floor(paid.closedMs/60000)*60000,end=Math.floor(now/60000)*60000;
+   if(first<end&&end-first<=240*60000){
+     const tape=confirmed(stream?.closedWindow?.(symbol,'1m',240,now)||[],symbol,'1m',now).filter(b=>b.marketOpenTimeMs>=first);
+     if(tape.length===(end-first)/60000&&tape.every((b,i)=>b.marketOpenTimeMs===first+i*60000&&b.low>paid.initialStop)){
+       return rec('WAIT_PAID_WAVE_RELOAD',WAIT_PAID,watches,{priorPositionId:paid.positionId,lastClose:one.close,
+          anchorExit:paid.exit,anchorInitialStop:paid.initialStop,postExitMin:Math.min(...tape.map(b=>b.low)),boxCeiling:box.ceiling,buyShare:one.observedBuyQuote/one.volume});
+     }
+   }
+ }
+
  const op=operational?.symbol===symbol&&operational.asOfMs===now&&operational.setup===setup?operational.frames||{}:{};
  const step={'15m':900000,'1h':3600000,'4h':14400000};
  // The larger diagonal must be active on the same clock and price must
@@ -76,9 +96,9 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
 function applyCycleEntry(result,receipt){
  const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
  a.cycleEntry=receipt;
- if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT].includes(receipt.reason)||!a.entryDecision)return result;
+ if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID].includes(receipt.reason)||!a.entryDecision)return result;
  const reason=receipt.reason;a.entryDecision.executionVeto=reason;a.firstEffectiveVeto=reason;
  radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+reason;radar.plan={...radar.plan,valid:false};
  return {...result,signal:null,veto:reason};
 }
-module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT};
+module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID};
