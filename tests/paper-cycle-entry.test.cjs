@@ -84,3 +84,30 @@ test('two canonical stops in overlapping boxes beneath both larger LTBs wait; ac
  majorLines(f,{'15m':3,'1h':2});f.previous[1].entryBox={floor:105,ceiling:115};a.equal(observeCycleEntry(f).defer,false);
  f.previous[1].entryBox={floor:97,ceiling:107};f.previous[1].mfeReceiptPct=7;a.equal(observeCycleEntry(f).defer,false);
 });
+test('paid wave has not ended merely because a local trail closed it; weak reload waits without fixed cooldown',()=>{
+ const {WAIT_PAID}=require('../cloud-worker/paper-cycle-entry');
+ const f=fixture();f.dominant=null;f.price=100;one.observedBuyQuote=4.4;
+ const first=Math.floor(now/unit)*unit-10*unit;
+ const paid={symbol:sym,positionId:'paid',closedMs:first+10,reason:'STOP ESTRUTURAL SURF',exitTf:'15m',partialStage:2,netUsd:3,entry:90,initialStop:85,exit:97};
+ const tape=Array.from({length:10},(_,i)=>({...one,marketOpenTimeMs:first+i*unit,marketCloseTimeMs:first+(i+1)*unit-1,marketObservedAtMs:first+(i+1)*unit}));
+ f.stream.closedWindow=(s,tf,n)=>tf==='1m'?tape.slice(-n):[];
+ f.previous=[paid];f.episode={symbol:sym,asOfMs:now,priorPositionId:'paid',state:'PRIOR_FLOOR_HELD_REVIEW_RUNNER'};
+ try{
+  for(const setup of ['E1','E2','E3']){f.setup=setup;f.micro.setup=setup;a.equal(observeCycleEntry(f).reason,WAIT_PAID);}
+  // Same paid anchor survives a failed reload but not a developed new leg.
+  const retry={symbol:sym,positionId:'retry',closedMs:now-3*unit,entry:99,mfeReceiptPct:.4,reason:'STOP LOSS'};
+  f.previous=[retry,paid];f.episode.priorPositionId='retry';a.equal(observeCycleEntry(f).reason,WAIT_PAID);
+  retry.mfeReceiptPct=3;a.equal(observeCycleEntry(f).defer,false);retry.mfeReceiptPct=.4;
+  f.episode.state='FRESH_BASE_PROVEN';a.equal(observeCycleEntry(f).defer,false);f.episode.state='PRIOR_FLOOR_LOST_AWAIT_PROOF';
+  f.micro.independent=true;a.equal(observeCycleEntry(f).defer,false);f.micro.independent=false;
+  f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);f.micro.box.state='NO_CROSS';
+  f.liquidation={symbol:sym,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:30};a.equal(observeCycleEntry(f).defer,false);f.liquidation=null;
+  tape[3].low=84;a.equal(observeCycleEntry(f).defer,false);tape[3].low=99;
+  tape[9].observedBuyQuote=6;a.equal(observeCycleEntry(f).defer,false);tape[9].observedBuyQuote=4.4;
+  f.episode.asOfMs=now-unit;a.equal(observeCycleEntry(f).defer,false);f.episode.asOfMs=now;
+  a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+  const r={signal:{entry:100,stop:95},radarEntry:{plan:{valid:true,stop:95},structureAudit:{entryDecision:{}}}};
+  a.equal(applyCycleEntry(r,observeCycleEntry(f)).veto,WAIT_PAID);a.equal(r.radarEntry.plan.stop,95);
+  tape.splice(4,1);a.equal(observeCycleEntry(f).defer,false);
+ }finally{one.observedBuyQuote=6;}
+});
