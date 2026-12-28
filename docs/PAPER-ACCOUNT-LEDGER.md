@@ -86,3 +86,19 @@ Testes com Firebase mock não substituem a validação real de ETag, CORS, regra
 ## Rollback
 
 Pausar novas entradas antes de reverter. Preservar o ledger; não apagar posições, eventos ou reservas. Reconciliar todas as posições OPEN/CLOSING antes de voltar a qualquer executor anterior. Nunca converter reservas ou posições abertas em CLOSED como parte do rollback.
+
+## Arquivo de diagnósticos fechados (5.6.76)
+
+O Worker verifica o tamanho operacional periodicamente. A partir de 8 MiB (estimativa
+em caracteres), campos volumosos de diagnóstico de posições **CLOSED com histórico
+confirmado** são arquivados em segmentos limitados de
+`paper_execution_ledger_archive_v1`. O conteúdo original é uma string JSON
+imutável; cada segmento é criado condicionalmente e lido de volta para comparar
+todos os bytes antes da compactação canônica. Um conflito de ETag, erro de gravação
+ou recibo divergente deixa o livro original intacto. Segmentos órfãos não têm
+autoridade sobre o livro. Nenhum saldo, reserva, execução, parcial, histórico
+financeiro, posição aberta, cursor ou prova de ML/estrutura é removido. O quadro
+da caixa da onda permanece na projeção. Para auditoria profunda, use
+`readFullPosition(id)` e `readArchivedDiagnostics(ref)` para recompor os campos
+originais, sem inflar as leituras operacionais. A revisão cresce uma única vez na
+compactação e as transações financeiras continuam com ETag.

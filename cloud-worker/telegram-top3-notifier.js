@@ -90,6 +90,7 @@ const FIREBASE_DB_URL = String(
 const FIREBASE_SECRET = String(process.env.FIREBASE_SECRET || '').trim();
 const timelineHistoryQueue=createHistoryQueue({fbRequest:fbReq,secret:process.env.TIMELINE_ARCHIVE_KEY||FIREBASE_SECRET});
 let PAPER_LEDGER = null;
+let lastLedgerArchiveLogAt=null;
 
 function getPaperLedger() {
   if (!PAPER_LEDGER) {
@@ -4504,7 +4505,7 @@ async function runCloudAlertCycle() {
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
 
-  const [cloudCfg, stdLatestRemote, liq24x7, c3Set] = await Promise.all([
+  let [cloudCfg, stdLatestRemote, liq24x7, c3Set] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
     localSnap ? Promise.resolve(localSnap) : fbReq('standardized_latest', 'GET'),
     fbReq('liquidity_24x7', 'GET'),
@@ -4524,6 +4525,12 @@ async function runCloudAlertCycle() {
   try {
     const ledger = getPaperLedger();
     if (!ledger) throw new Error('ledger_paper_indisponivel');
+    // Maintenance is scoped to closed diagnostics and uses the same root CAS
+    // as financial transactions. A failure never drops history or stops reads.
+    const archive=await ledger.compactHistory();
+    if((archive.status==='COMPACTED'||archive.status==='FAILED')&&archive.checkedAt!==lastLedgerArchiveLogAt){
+      lastLedgerArchiveLogAt=archive.checkedAt;log('PAPER-LEDGER-ARCHIVE',JSON.stringify(archive));
+    }
 
     // Import Cloud's full historical snapshots once. Browser/Radar/Terminal legacy
     // records are imported by the browser bootstrap from their original local stores;
@@ -4661,6 +4668,11 @@ async function runCloudAlertCycle() {
   await ensureAlphaRegistryCached(false);
 
   paperRuntimeHealth?.phase('FUNNEL');
+  // Account I/O can span a candle boundary. Re-read the actual native collector
+  // receipt before running the unchanged funnel; never rewrite the timestamp.
+  const latestLocal=readLocalIpcSnapshotIfFresh();
+  if(Number.isSafeInteger(latestLocal?.ts)&&latestLocal.ts>Number(stdLatestRemote?.ts||0)&&
+    Date.now()>=latestLocal.ts&&Date.now()-latestLocal.ts<=120000)stdLatestRemote=latestLocal;
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const timelineRead=readNativeTimelineContext(stdLatestRemote?.ts);
   const timelineContext=timelineRead.context;
@@ -4799,7 +4811,7 @@ async function runCloudAlertCycle() {
   const macroLoader=createPaperMacroLoader();
   const macroLookahead=paperUsdmStream&&opportunities.length>1?paperMacroLookahead(macroLoader.load):null;
   const effectiveEntryTf=originalPaperTf(cfg);
-  const boundarySync=paperUsdmStream&&effectiveEntryTf==='5m'?createPaperBoundarySync({
+  const boundarySync=paperUsdmStream&&['1m','5m','15m'].includes(effectiveEntryTf)?createPaperBoundarySync({
     readSnapshot:readLocalIpcSnapshotIfFresh,readTape:(sym,tf)=>readOriginalPaperStream(paperUsdmStream,sym,tf),sleep,
     lookup:snapshot=>{
       const coins=unpackStandardizedCoins(snapshot,false);
@@ -5431,7 +5443,8 @@ async function runCloudAlertCycle() {
       migrationsReady: paperMigrationsReady,
       summary: paperLedgerReady && paperMigrationsReady
         ? PaperAccountLedger.accountSummary(publicationState) : null,
-      reconciliation: paperLedgerReport
+      reconciliation: paperLedgerReport,
+      archive: getPaperLedger()?.getArchiveStatus?.()||null
     },
     paperShadow: {
       mode: 'SHADOW_ONLY',

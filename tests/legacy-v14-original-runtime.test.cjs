@@ -150,3 +150,14 @@ test('minimum lot remains non-executable; causal SHADOW receipt records planned 
  const earlierVeto=await evaluateOriginal({...fixture(),cfg:config,cooldown:{allowed:false,reason:'cooldown_ativo'}});
  assert.equal(earlierVeto.veto,'cooldown_ativo');assert.equal(earlierVeto.radarEntry.structureAudit.lotMinimumShadow,undefined);
 });
+
+test('boundary alignment recovers a delayed native snapshot beyond first 45s, without changing setup or accepting old candle',async()=>{
+ const {createPaperBoundarySync}=require('../cloud-worker/paper-boundary-sync');
+ const x=fixture(),old=open-60000,fresh=open+60000,atLate=open+90000;
+ const paper={rows:x.rows,audit:{source:x.source,failure:null}};
+ const call={symbol:sym,tf,paper,coin:{__paperInputs:{asOfMs:old}},candidate:x.candidate};
+ const align=createPaperBoundarySync({now:()=>atLate,readSnapshot:()=>({ts:fresh}),
+   sleep:async()=>assert.fail('fresh data already available'),readTape:()=>paper,
+   lookup:()=>new Map([[sym,{candidate:x.candidate,coin:{__paperInputs:{asOfMs:fresh}}}]])});
+ assert.equal((await align(call)).receipt.snapshotMs,fresh);
+});

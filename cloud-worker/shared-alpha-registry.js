@@ -112,17 +112,26 @@ async function collectVerifiedRegistry(fetchImpl,now){
       if(validKey(b,true))spotBases.add(b);
     }
   }
-  let futuresCount=0;
+  let futuresCount=0,unsupportedFutures=0;
   for(const s of futures.body.symbols){
     if(!s||s.status!=='TRADING'||s.contractType!=='PERPETUAL'||s.quoteAsset!=='USDT')continue;
     const sym=String(s.symbol||'').toUpperCase(),base=cleanBase(sym);
-    if(!validKey(sym,false)||!validKey(base,true))return {fallback,failure:'FUTURES_SYMBOL_INVALID'};
+    if(!validKey(sym,false)||!validKey(base,true)){
+      // The execution universe accepts only ASCII USD-M symbols. Real Binance
+      // listings may contain Unicode names; exclude only coherent native
+      // unsupported instruments, not a malformed/truncated exchange response.
+      const nativeBase=String(s.baseAsset||'');
+      if(nativeBase && /[^\x00-\x7f]/.test(nativeBase) && sym===nativeBase.toUpperCase()+'USDT'){
+        unsupportedFutures++;continue;
+      }
+      return {fallback,failure:'FUTURES_SYMBOL_INVALID'};
+    }
     futuresCount++;
     if(Number.isSafeInteger(Number(s.onboardDate))&&Number(s.onboardDate)>0&&Number(s.onboardDate)<=now)onboardMap[sym]=Number(s.onboardDate);
     if(!spotBases.has(base)&&!LEGACY_NON_ALPHA_BASES.has(base))perpOnlySyms.add(sym);
     if(Array.isArray(s.underlyingSubType)&&/(ALPHA|PRE|MEME|SEED|NEW)/i.test(s.underlyingSubType.join(','))&&!LEGACY_NON_ALPHA_BASES.has(base))alphaSubTypeSyms.add(sym);
   }
-  if(futuresCount<=20||spotBases.size<=50||Object.keys(onboardMap).length<=20)return {fallback,failure:'EXCHANGE_INFO_PARTIAL'};
+  if(futuresCount<=20||unsupportedFutures>Math.max(10,futuresCount*.05)||spotBases.size<=50||Object.keys(onboardMap).length<=20)return {fallback,failure:'EXCHANGE_INFO_PARTIAL'};
   let alpha=await get(URLS.alpha);
   if(!Array.isArray(alpha.body?.data)||alpha.body.data.length<=20)alpha=await get(URLS.alphaMirror);
   if(!Array.isArray(alpha.body?.data)||alpha.body.data.length<=20)return {fallback,failure:'ALPHA_LIST_INCOMPLETE:'+String(alpha.failure||'INVALID')};
@@ -136,7 +145,7 @@ async function collectVerifiedRegistry(fetchImpl,now){
   const sorted=m=>[...m].sort();
   const pkg={schema:'encryptos.alpha-registry.v2',verification:'COMPLETE',updatedAt:now,source:'bapi-alpha+fapi',
     officialBases:sorted(officialBases),perpOnlySyms:sorted(perpOnlySyms),alphaSubTypeSyms:sorted(alphaSubTypeSyms),
-    onboardMap,sourceCounts:{futures:futuresCount,spot:spotBases.size,alpha:alpha.body.data.length,onboard:Object.keys(onboardMap).length,
+    onboardMap,sourceCounts:{futures:futuresCount,unsupportedFutures,spot:spotBases.size,alpha:alpha.body.data.length,onboard:Object.keys(onboardMap).length,
       membership:{officialBases:officialBases.size,perpOnlySyms:perpOnlySyms.size,alphaSubTypeSyms:alphaSubTypeSyms.size}}};
   return parsePanelRegistry(pkg,now)?{pkg,fallback}:{fallback,failure:'REGISTRY_INVALID'};
 }
