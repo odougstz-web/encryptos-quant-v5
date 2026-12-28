@@ -173,6 +173,31 @@
           source:'LIQ1_LEDGER_NET',...(mechanicalOnly?{rebasedMechanicalBe:true}:{})};
       }
     }
+    // A catch-up quote may execute LIQ1 and LIQ2 in one transition. A
+    // recovered snapshot may also already contain both real ledger legs.
+    // Reconstruct only from reconciled positive fills; never move an existing
+    // stop down, fabricate a receipt, replay the money, or resurrect a trade.
+    let recoveredProtection = false;
+    if (!next.close && PaperExecution.structuralSurfEnabled(current) &&
+        current.paperStructuralSurfVersion===2 && !updated.paperNetProtection &&
+        [1,2].includes(updated.partialStage) && updated.beLocked===true &&
+        updated.qtyOpen>0 && updated.partials.length===updated.partialStage &&
+        updated.partials.every((f,i)=>f.type==='LIQ'+(i+1) &&
+          Number.isFinite(f.qty)&&f.qty>0&&Number.isFinite(f.netUsd)&&f.netUsd>0&&
+          Number.isFinite(f.grossUsd)&&Number.isFinite(f.feesUsd)&&f.feesUsd>=0&&
+          Math.abs(f.grossUsd-f.feesUsd-f.netUsd)<=1e-7&&
+          Number.isSafeInteger(f.at)&&f.at>=(current.openedSec||0)*1000&&f.at<=Date.now()&&
+          (!i||f.at>=updated.partials[i-1].at)) &&
+        Math.abs(updated.partials.reduce((n,f)=>n+f.qty,0)+updated.qtyOpen-updated.qtyInitial)<=Math.max(1e-10,updated.qtyInitial*1e-8) &&
+        Math.abs(updated.partials.reduce((n,f)=>n+f.netUsd,0)-updated.realizedUsd)<=1e-7) {
+      const floor=PaperExecution.netProtectedStop(entry,current.initialStop,updated.qtyOpen,updated.realizedUsd);
+      if(floor!==null&&updated.stop>=floor&&updated.stop<px&&
+          Number.isFinite(current.stop)&&updated.stop>=current.stop) {
+        updated.paperNetProtection={version:1,price:updated.stop,realizedUsd:updated.realizedUsd,
+          remainingQty:updated.qtyOpen,source:'LIQ1_LEDGER_NET',recoveredFromPaidLegs:true};
+        recoveredProtection=true;
+      }
+    }
     const remainingQty = updated.qtyOpen;
     if (updated.marginUsd > 0 && current.qtyInitial > 0) {
       const unrealized = PaperExecution.leg(side, entry, px, remainingQty).netUsd;
@@ -180,7 +205,7 @@
       updated.netUsd = Number((updated.realizedUsd + unrealized).toFixed(8));
     }
 
-    const changed = enrichedEvents.length > 0 ||
+    const changed = recoveredProtection || enrichedEvents.length > 0 ||
       Number(updated.stop) !== Number(current.stop) ||
       Number(next.stage) !== Number(current.partialStage) ||
       Boolean(next.beLocked) !== Boolean(current.beLocked) ||
