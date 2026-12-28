@@ -127,6 +127,7 @@
         const leg = PaperExecution.leg(side, entry, px, qty);
         enriched = Object.assign(enriched, leg, {
           qty,
+          fillPrice: px,
           at: Date.now()
         });
         updated.qtyOpen = Math.max(0, updated.qtyOpen - qty);
@@ -177,9 +178,19 @@
     // recovered snapshot may also already contain both real ledger legs.
     // Reconstruct only from reconciled positive fills; never move an existing
     // stop down, fabricate a receipt, replay the money, or resurrect a trade.
+    // A sequential LIQ2 used to leave the receipt describing only LIQ1.
+    // Refresh that exact prefix only. A divergent or unknown receipt is
+    // never a license to lower the binding stop or to credit a second time.
+    const priorNet=updated.paperNetProtection, firstPaid=updated.partials[0];
+    const paidPrefix=updated.partialStage===2 && priorNet?.version===1 &&
+      priorNet.source==='LIQ1_LEDGER_NET' && priorNet.price>0 && priorNet.price<=updated.stop &&
+      updated.realizedUsd>priorNet.realizedUsd && priorNet.realizedUsd>0 &&
+      Math.abs(priorNet.realizedUsd-firstPaid?.netUsd)<=1e-7 &&
+      Math.abs(priorNet.remainingQty+firstPaid?.qty-updated.qtyInitial)<=Math.max(1e-10,updated.qtyInitial*1e-8) &&
+      Math.abs(current.qtyOpen-current.remWeight*current.qtyInitial)<=Math.max(1e-10,current.qtyInitial*1e-8);
     let recoveredProtection = false;
     if (!next.close && PaperExecution.structuralSurfEnabled(current) &&
-        current.paperStructuralSurfVersion===2 && !updated.paperNetProtection &&
+        current.paperStructuralSurfVersion===2 && (!priorNet || paidPrefix) &&
         [1,2].includes(updated.partialStage) && updated.beLocked===true &&
         updated.qtyOpen>0 && updated.partials.length===updated.partialStage &&
         updated.partials.every((f,i)=>f.type==='LIQ'+(i+1) &&
@@ -193,8 +204,10 @@
       const floor=PaperExecution.netProtectedStop(entry,current.initialStop,updated.qtyOpen,updated.realizedUsd);
       if(floor!==null&&updated.stop>=floor&&updated.stop<px&&
           Number.isFinite(current.stop)&&updated.stop>=current.stop) {
-        updated.paperNetProtection={version:1,price:updated.stop,realizedUsd:updated.realizedUsd,
-          remainingQty:updated.qtyOpen,source:'LIQ1_LEDGER_NET',recoveredFromPaidLegs:true};
+        updated.paperNetProtection=paidPrefix?
+          {...priorNet,realizedUsd:updated.realizedUsd,remainingQty:updated.qtyOpen,paidStage:2}:
+          {version:1,price:updated.stop,realizedUsd:updated.realizedUsd,
+           remainingQty:updated.qtyOpen,source:'LIQ1_LEDGER_NET',recoveredFromPaidLegs:true};
         recoveredProtection=true;
       }
     }
