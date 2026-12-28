@@ -372,6 +372,102 @@
     };
   }
 
+  // Closed trade diagnostics are immutable after a confirmed history is attached.
+  // Large observational fields are moved losslessly to an acknowledged sibling
+  // archive. The canonical financial record, ML receipts, structural memory,
+  // entry/exit history, reservations and every active snapshot remain in place.
+  const ARCHIVE_FIELDS = ['decisionContract', 'paperLiquidationCheckpoints', 'agents12', 'plan', 'signalAudit'];
+  function archiveProjection(snapshot, original, extraFields=[]) {
+    if (!snapshot || typeof snapshot !== 'object') return null;
+    const fields = {};
+    for (const k of [...ARCHIVE_FIELDS,...extraFields]) {
+      if (!Object.prototype.hasOwnProperty.call(snapshot, k)) continue;
+      if (JSON.stringify(snapshot[k]).length < 1024) continue;
+      fields[k] = snapshot[k];
+    }
+    if (!Object.keys(fields).length) return null;
+    const next = { ...snapshot };
+    for (const k of Object.keys(fields)) delete next[k];
+    if (fields.decisionContract && typeof fields.decisionContract === 'object') {
+      const contract = fields.decisionContract;
+      // The wave episode fallback and historical context still need the exact
+      // observed box. Retain scalar labels; no signal or value is regenerated.
+      next.decisionContract = Object.fromEntries(Object.entries(contract).filter(([,v]) => v === null || typeof v !== 'object'));
+      const box = contract.structureAudit?.microGate?.box;
+      if (box) next.decisionContract.structureAudit = {microGate:{box}};
+    }
+    if (Array.isArray(fields.paperLiquidationCheckpoints) && fields.paperLiquidationCheckpoints.length)
+      next.paperLiquidationCheckpoints = fields.paperLiquidationCheckpoints.slice(-1);
+    original(fields);
+    return next;
+  }
+
+  function planDiagnosticArchive(state) {
+    const records = [];
+    for (const [id,p] of Object.entries(state.positions).sort(([a],[b])=>a.localeCompare(b))) {
+      if (p?.status !== 'CLOSED' || p.historyDiagnosticsArchive ||
+          !(p.closeRecord?.history || p.closeRecord?.id)) continue;
+      const fields = {};
+      const snapshot = archiveProjection(p.snapshot,v=>{fields.snapshot=v;});
+      const exitSnapshot = archiveProjection(p.closeRecord?.snapshot,v=>{fields.exitSnapshot=v;});
+      if (!Object.keys(fields).length) continue;
+      records.push({ key:'position:'+id, fields, apply:ref=>{
+        if (snapshot) p.snapshot=snapshot;
+        if (exitSnapshot) p.closeRecord.snapshot=exitSnapshot;
+        p.historyDiagnosticsArchive=ref;
+      }});
+    }
+    for (const ev of state.events) {
+      if (ev?.type !== 'CLOSED' || !ev.eventId || !ev.positionId || ev.historyDiagnosticsArchive) continue;
+      // A confirmed close is required; never archive an orphan / pending close.
+      const p=state.positions[ev.positionId];
+      if (p?.status!=='CLOSED' || !(p.closeRecord?.history || p.closeRecord?.id)) continue;
+      const fields={};
+      const snapshot=archiveProjection(ev.closeRecord?.snapshot,v=>{fields.exitSnapshot=v;},['mlEntryV3']);
+      if(!snapshot)continue;
+      records.push({key:'event:'+ev.eventId+':'+ev.positionId,fields,apply:ref=>{
+        ev.closeRecord.snapshot=snapshot;
+        ev.historyDiagnosticsArchive=ref;
+      }});
+    }
+    return records;
+  }
+
+  function archiveBatches(records, maxChars=240000) {
+    const chunks=[]; let items=[],size=2;
+    for (const r of records) {
+      const item=[r.key,r.fields], n=JSON.stringify(item).length+1;
+      // Skip rather than remove a record that cannot fit in a bounded write.
+      if(n>maxChars)continue;
+      if(items.length && size+n>maxChars){chunks.push(items);items=[];size=2;}
+      items.push(r);size+=n;
+    }
+    if(items.length)chunks.push(items);
+    return chunks;
+  }
+
+  async function ledgerHttpError(response, phase) {
+    // Avoid echoing request URLs, auth credentials, or arbitrary server text
+    // into Telegram/public telemetry. Classify the provider's actual JSON error.
+    let detail='';
+    try {
+      const raw=await response.json();
+      const msg=typeof raw?.error==='string'?raw.error:String(raw?.error?.message||'');
+      const known=[
+        [/mixing.*if-match|if-match.*not supported/i,'CONDITIONAL_QUERY_CONFLICT'],
+        [/too large|write.*too big|size limit|writeSizeLimit|payload.*size/i,'PAYLOAD_SIZE'],
+        [/too many.*function|trigger/i,'TRIGGER_LIMIT'],
+        [/depth|nesting/i,'DEPTH_LIMIT'],
+        [/invalid.*key|key.*invalid|invalid.*path/i,'INVALID_KEY'],
+        [/permission|denied|unauthorized/i,'PERMISSION'],
+        [/json|parse|invalid data/i,'INVALID_JSON'],
+        [/timeout|time limit|deadline/i,'TIMEOUT']
+      ].find(([re])=>re.test(msg));
+      detail=known?.[1] || (msg?'PROVIDER_ERROR_UNCLASSIFIED':'');
+    } catch (_) {}
+    return new Error('Firebase ledger '+phase+' HTTP '+response.status+(detail?' '+detail:''));
+  }
+
   function createFirebaseLedger(options = {}) {
     const dbUrl = String(options.dbUrl || '').trim().replace(/\/+$/, '');
     const path = String(options.path || DEFAULT_PATH).replace(/^\/+|\/+$/g, '');
@@ -382,6 +478,9 @@
     const reservationTtlMs = Math.max(10000, Math.min(10 * 60 * 1000, finite(options.reservationTtlMs, 90000)));
     const requestTimeoutMs = Math.max(1000, Math.min(60000, finite(options.requestTimeoutMs, 12000)));
     let cachedState = null;
+    let lastArchiveAttempt = 0;
+    let archiveStatus = {status:'NOT_CHECKED'};
+    const archivePath=path+'_archive_v1';
 
     function requestSignal() {
       try {
@@ -400,9 +499,97 @@
       if (!path || path.includes('..')) throw new Error('Caminho do ledger inválido.');
     }
 
-    function makeUrl() {
-      const auth = authSecret ? '?auth=' + encodeURIComponent(authSecret) : '';
-      return dbUrl + '/' + path + '.json' + auth;
+    function makeUrl(target=path) {
+      const args=[];
+      if(authSecret)args.push('auth='+encodeURIComponent(authSecret));
+      return dbUrl+'/'+target+'.json'+(args.length?'?'+args.join('&'):'');
+    }
+
+    async function archiveChunk(items) {
+      const payload=JSON.stringify(items.map(r=>[r.key,r.fields]));
+      const segment='s_'+stableHash(payload);
+      const target=archivePath+'/'+segment;
+      const url=makeUrl(target);
+      // The whole encoded JSON is stored as a string to preserve nulls, arrays,
+      // key order and every original field through RTDB normalization.
+      const response=await fetchImpl(url,{
+        method:'PUT',headers:{'Content-Type':'application/json','If-Match':'null_etag'},
+        body:JSON.stringify(payload),signal:requestSignal()
+      });
+      if(!response.ok && response.status!==412)throw await ledgerHttpError(response,'ARCHIVE PUT');
+      if(response.body?.cancel)await response.body.cancel().catch(()=>{});
+      // For both new and already-existing segments, prove exact stored content.
+      // Never overwrite a hash collision or point to an unconfirmed archive.
+      const verified=await fetchImpl(url,{method:'GET',cache:'no-store',signal:requestSignal()});
+      if(!verified.ok || await verified.json()!==payload)throw new Error('Firebase ledger ARCHIVE_VERIFY_FAILED');
+      return segment;
+    }
+
+    async function compactHistory() {
+      const at=now();
+      if(lastArchiveAttempt && at-lastArchiveAttempt<300000)return archiveStatus;
+      lastArchiveAttempt=at;
+      try {
+        const snap=await requestSnapshot(), state=snap.state;
+        const before=JSON.stringify(state).length;
+        if(before<(options.archiveThresholdChars??8*1024*1024)){archiveStatus={status:'BELOW_THRESHOLD',before,checkedAt:at};return archiveStatus;}
+        const records=planDiagnosticArchive(state);
+        const chunks=archiveBatches(records,options.archiveMaxChars??240000);
+        if(!chunks.length){archiveStatus={status:'NO_ELIGIBLE_DIAGNOSTICS',before,checkedAt:at};return archiveStatus;}
+        let archived=0;
+        // Limit parallel I/O; no state is deleted until ALL chunks are verified and
+        // one conditional root transaction commits under the original ETag.
+        for(let offset=0;offset<chunks.length;offset+=4){
+          const batch=chunks.slice(offset,offset+4);
+          const segments=await Promise.all(batch.map(archiveChunk));
+          for(let i=0;i<batch.length;i++)for(const record of batch[i]){
+            record.apply({version:1,segment:segments[i],key:record.key});archived++;
+          }
+        }
+        state.revision++;
+        state.updatedAt=now();
+        const body=JSON.stringify(state);
+        const response=await fetchImpl(makeUrl(),{
+          method:'PUT',cache:'no-store',headers:{'Content-Type':'application/json','If-Match':snap.etag},
+          signal:requestSignal(),body
+        });
+        if(response.status===412){archiveStatus={status:'CONCURRENT_RETRY',before,archived,checkedAt:at};return archiveStatus;}
+        if(!response.ok)throw await ledgerHttpError(response,'COMPACT PUT');
+        if(response.body?.cancel)await response.body.cancel().catch(()=>{});
+        cachedState=clone(state);
+        archiveStatus={status:'COMPACTED',before,after:body.length,archived,segments:chunks.length,revision:state.revision,checkedAt:now()};
+        return archiveStatus;
+      }catch(error){
+        archiveStatus={status:'FAILED',reason:String(error?.message||'ARCHIVE_FAILED').startsWith('Firebase ledger')?String(error.message).slice(0,110):'ARCHIVE_TRANSPORT_UNAVAILABLE',checkedAt:now()};
+        return archiveStatus;
+      }
+    }
+
+    // Audits may explicitly rehydrate one record without inflating every
+    // transaction or the active browser/worker book.
+    async function readArchivedDiagnostics(ref) {
+      if(ref?.version!==1||!/^s_[0-9a-f]{16}$/.test(ref.segment||'')||typeof ref.key!=='string')return null;
+      const response=await fetchImpl(makeUrl(archivePath+'/'+ref.segment),{method:'GET',cache:'no-store',signal:requestSignal()});
+      if(!response.ok)throw await ledgerHttpError(response,'ARCHIVE GET');
+      const payload=await response.json();
+      if(typeof payload!=='string'||'s_'+stableHash(payload)!==ref.segment)throw new Error('Firebase ledger ARCHIVE_VERIFY_FAILED');
+      return JSON.parse(payload).find(r=>Array.isArray(r)&&r[0]===ref.key)?.[1]??null;
+    }
+
+
+    async function readFullPosition(id) {
+      if(typeof id!=='string'||!(/^[A-Za-z0-9_-]{1,120}$/).test(id))return null;
+      const response=await fetchImpl(makeUrl(path+'/positions/'+id),{method:'GET',cache:'no-store',signal:requestSignal()});
+      if(!response.ok)throw await ledgerHttpError(response,'GET');
+      const row=await response.json();
+      if(!row||row.id!==id)return null;
+      if(row.historyDiagnosticsArchive){
+        const original=await readArchivedDiagnostics(row.historyDiagnosticsArchive);
+        if(!original)throw new Error('Firebase ledger ARCHIVE_VERIFY_FAILED');
+        if(original.snapshot)row.snapshot={...row.snapshot,...original.snapshot};
+        if(original.exitSnapshot)row.closeRecord.snapshot={...row.closeRecord.snapshot,...original.exitSnapshot};
+      }
+      return row;
     }
 
     async function requestSnapshot() {
@@ -421,7 +608,7 @@
           ? 'Tempo limite ao ler o Ledger Paper no Firebase.'
           : 'Falha de conexão ao ler o Ledger Paper no Firebase.');
       }
-      if (!response.ok) throw new Error('Firebase ledger GET HTTP ' + response.status);
+      if (!response.ok) throw await ledgerHttpError(response,'GET');
       const etag = response.headers && (response.headers.get('ETag') || response.headers.get('etag'));
       if (!etag) throw new Error('Firebase não retornou ETag; reserva atômica indisponível.');
       const state = normalizeState(await response.json());
@@ -456,7 +643,8 @@
           lastConflict = new Error('Firebase ledger ETag conflict');
           continue;
         }
-        if (!response.ok) throw new Error('Firebase ledger PUT HTTP ' + response.status);
+        if (!response.ok) throw await ledgerHttpError(response,'PUT');
+        if(response.body?.cancel)await response.body.cancel().catch(()=>{});
         cachedState = clone(state);
         return result ? result.value : { ok: true, revision: state.revision };
       }
@@ -1181,6 +1369,10 @@
 
     return {
       read,
+      compactHistory,
+      readArchivedDiagnostics,
+      readFullPosition,
+      getArchiveStatus: () => clone(archiveStatus),
       getCachedState: () => cachedState ? clone(cachedState) : null,
       // A management notification needs only FX/session identity, never the
       // full reservations, positions, events and comparison history.
@@ -1213,6 +1405,8 @@
     cleanSide,
     stableHash,
     normalizeState,
+    planDiagnosticArchive,
+    archiveBatches,
     readClosedPaperHistory,
     isOpenPosition,
     summarizePosition,

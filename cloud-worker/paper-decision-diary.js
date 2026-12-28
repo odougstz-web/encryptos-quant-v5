@@ -14,6 +14,8 @@ function reasonCode(v){
   const reason=v.trim().replace(/^Execução PAPER:\s*/i,'');
   const legacy=[[/Escudo: Esticada s\/ reteste/i,'LEGACY_EXTENDED_NO_RETEST'],[/Escudo: Pavio de Rejeição/i,'LEGACY_REJECTION_WICK'],[/Escudo: Parede ASK/i,'LEGACY_ASK_WALL'],[/^⏳ 2º Andar/i,'LEGACY_WAIT_LTB_OI'],[/^⏳ Respiro na Média/i,'LEGACY_WAIT_RELOAD_OI'],[/^⏳ Absorvendo/i,'LEGACY_WAIT_EXP_BTC'],[/^Tridente ativo/i,'LEGACY_WAIT_BOX_BREAK'],[/^Aguardando candles da corretora/i,'LEGACY_WAIT_CANDLES'],[/^posição_recuperada_do_ledger/i,'LEDGER_RECOVERED']];
   for(const [pattern,label] of legacy)if(pattern.test(reason))return label;
+  const ledger=reason.match(/Firebase ledger (GET|PUT|COMPACT PUT|ARCHIVE PUT|ARCHIVE GET) HTTP (\d{3})(?: (CONDITIONAL_QUERY_CONFLICT|PAYLOAD_SIZE|TRIGGER_LIMIT|DEPTH_LIMIT|INVALID_KEY|PERMISSION|INVALID_JSON|TIMEOUT|PROVIDER_ERROR_UNCLASSIFIED))?/i);
+  if(ledger)return 'LEDGER_'+ledger[1].replace(/ /g,'_').toUpperCase()+'_HTTP_'+ledger[2]+(ledger[3]?'_'+ledger[3].toUpperCase():'');
   // Never store free-form HTTP/ledger errors, arbitrary payloads or indicator
   // values. Keep the stable gate code, including legacy code-with-detail form.
   return code(reason)||code(reason.match(/^([A-Za-z][A-Za-z0-9_-]+)(?=\(|:)/)?.[1])||'UNCLASSIFIED_REASON';

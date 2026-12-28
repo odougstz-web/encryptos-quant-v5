@@ -172,3 +172,19 @@ test('legacy production quote-only sentinel cannot erase the known Alpha registr
  assert.equal(parsePanelRegistry(v2,now),null);
  assert.equal(parsePanelRegistry({...legacy,perpOnlySyms:[symbol,'BAD/USDT']},now),null);
 });
+
+test('verified exchangeInfo excludes coherent Unicode instruments outside the ASCII execution universe, not the entire registry',async()=>{
+ const {collectVerifiedRegistry}=require('../cloud-worker/shared-alpha-registry');
+ const spot=Array.from({length:60},(_,i)=>({baseAsset:'SP'+i,quoteAsset:'USDT',status:'TRADING'}));
+ const futures=Array.from({length:30},(_,i)=>({symbol:'P'+i+'USDT',baseAsset:'P'+i,contractType:'PERPETUAL',status:'TRADING',quoteAsset:'USDT',onboardDate:now-1000}));
+ const unicode={symbol:'币安人生USDT',baseAsset:'币安人生',contractType:'PERPETUAL',status:'TRADING',quoteAsset:'USDT',onboardDate:now-1000};
+ const alpha=Array.from({length:30},(_,i)=>({symbol:'A'+i}));
+ const get=rows=>async url=>({ok:true,json:async()=>url.includes('fapi.')?{symbols:rows}:url.includes('vision')?{symbols:spot}:{data:alpha}});
+ const valid=await collectVerifiedRegistry(get([...futures,unicode]),now);
+ assert.equal(valid.pkg.sourceCounts.futures,30);
+ assert.equal(valid.pkg.sourceCounts.unsupportedFutures,1);
+ assert.ok(valid.pkg.officialBases.length>20);
+ assert.ok(!valid.pkg.perpOnlySyms.includes(unicode.symbol));
+ const malformed=await collectVerifiedRegistry(get([...futures,{...unicode,symbol:'WRONG!USDT'}]),now);
+ assert.equal(malformed.failure,'FUTURES_SYMBOL_INVALID');
+});
