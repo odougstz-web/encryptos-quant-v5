@@ -69,3 +69,29 @@ test('fusion uses BTC, relative native closes, structure, real positioning and l
  row.structureAudit.liquidationWave.asOfMs=now-1000;x=f();a.equal(x.proof.demand.oi,null);a.equal(x.proof.demand.observedAcceptedShort,false);
  pulse.observedAt=now+1;x=f();a.equal(x.watch,'CONTEXT_UNAVAILABLE');
 });
+test('cached catalogue and public WS burst can warm the observer when REST is unavailable; provenance and coverage explicit',async()=>{
+ let clock=T,calls=0;
+ const c=createMarketPulse({universe:()=>null,clock:()=>clock,
+  fallbackRoster:{source:'BINANCE_USDM_EXCHANGE_INFO',observedAt:clock-3*H,symbols:roster},
+  fetchImpl:async()=>({ok:false,status:451}),wsSampler:{sample:async symbols=>{calls++;a.equal(symbols.length,roster.length);return tape(clock,{leaders:[1,2,3]})},close:()=>{}}});
+ await c.refresh();a.equal(calls,1);a.equal(c.snapshot().status,'OBSERVED');a.equal(c.snapshot().transport,'PUBLIC_WS');a.equal(c.snapshot().rosterFreshness,'CACHED');a.equal(c.candidate('C0USDT').hourBrt,new Date(clock-3*H).getUTCHours());c.close();clock+=H;await c.refresh();a.equal(calls,1);
+});
+test('ticker burst uses official UM fields, rejects CM and stale data, keeps only last native ticker and closes socket',async()=>{
+ const {createTickerSampler,decodeTickerFrame}=require('../cloud-worker/paper-market-ticker-ws');const at=T;
+ const row=(s,st=1)=>({e:'24hrTicker',s,st,E:at,C:at-1,O:at-24*H,o:'100',h:'110',l:'90',c:'105',q:'1000',n:100});
+ const frame=x=>JSON.stringify({stream:'!ticker@arr',data:x});
+ const wanted=new Set(roster);a.equal(decodeTickerFrame(frame([row('BTCUSDT',2)]),wanted,at).length,0);
+ a.equal(decodeTickerFrame(frame([{...row('BTCUSDT'),E:at-60000}]),wanted,at).length,0);
+ let listeners={},closed=0;const socket={addEventListener:(k,fn)=>listeners[k]=fn,close:()=>{closed++;listeners.close?.();}};
+ const w=createTickerSampler({makeSocket:()=>socket,clock:()=>at,timeoutMs:1000});
+ const p=w.sample(roster);listeners.message({data:frame(roster.map(s=>row(s)))});const result=await p;
+ a.equal(result.length,roster.length);a.equal(closed,1);a.equal(result[0].symbol,'BTCUSDT');
+});
+test('partial coverage qualifies only conservative rotation bounds, never falsely labels a quiet market',()=>{
+ const prev=agg(T-6*H,{leaders:[1,2,3],positive:60});
+ const raw=tape(T,{leaders:[3,4,5],positive:60}).filter(x=>x.symbol!=='C119USDT');
+ const current=aggregateTicker(raw,roster,T).summary;
+ a.equal(classifyPulse(current,[prev]).reference6h.comparisonMode,'BOUNDED_MISSING_1PCT');a.equal(classifyPulse(current,[prev]).state,'ROTATION');
+ const q=aggregateTicker(tape(T,{leaders:[]}).filter(x=>x.symbol!=='C119USDT'),roster,T).summary;
+ a.equal(classifyPulse(q,[]).state,'COVERAGE_LIMITED_SELECTIVE');
+});

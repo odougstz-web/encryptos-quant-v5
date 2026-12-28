@@ -11,7 +11,7 @@ const HOUR_RECOVERY=new Set(['NEW_BASE_AFTER_FAILURE','RENEWED_EXPANSION','RANGE
 const BOX=new Set(['NO_CROSS','RETURNED','TOUCHED']);
 const MICRO=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M','ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO']);
 const UNCONFIRMED=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M']);
-const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD';
+const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD',WAIT_E1_PAID='PAPER_WAIT_E1_PRIOR_WAVE_ACCEPTANCE',WAIT_E1_STOP='PAPER_WAIT_E1_FAILED_BOX_RECLAIM';
 const pos=x=>Number.isFinite(x)&&x>0;
 const full=(f,tf,now)=>f?.complete===true&&f.samples===DEPTH[tf]&&f.required===DEPTH[tf]&&f.lastClosedAt===Math.floor(now/TFS[tf])*TFS[tf]&&f.state!=='UNAVAILABLE';
 function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
@@ -45,6 +45,23 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
    }
  }
 
+ // E1 is the root route, not a second bet on an already paid
+ // portion of the same wave. A native earlier high is a lower bound
+ // on the former peak; no fabricated peak if the full history expired.
+ if(setup==='E1'&&prior&&['STOP ESTRUTURAL SURF','STOP 0x0 / ESCADA'].includes(prior.reason)&&
+    prior.partialStage>=1&&prior.netUsd>0&&pos(prior.exit)&&price>prior.exit&&pos(prior.initialStop)&&
+    Number.isSafeInteger(prior.openedMs)&&prior.openedMs<prior.closedMs&&now-prior.closedMs<=6*3600000&&
+    micro.independent===false&&!(episode?.symbol===symbol&&episode.asOfMs===now&&episode.state==='FRESH_BASE_PROVEN')){
+   const step5=300000,end=Math.floor(now/step5)*step5,first=Math.floor(prior.closedMs/step5)*step5;
+   const all5=confirmed(stream?.closedWindow?.(symbol,'5m',144,now)||[],symbol,'5m',now);
+   const after=all5.filter(b=>b.marketOpenTimeMs>=first);
+   const paidBars=all5.filter(b=>b.marketOpenTimeMs>=Math.ceil(prior.openedMs/step5)*step5&&b.marketCloseTimeMs<prior.closedMs);
+   if(first<end&&after.length===(end-first)/step5&&after.every((b,i)=>b.marketOpenTimeMs===first+i*step5&&b.low>prior.initialStop)&&paidBars.length){
+     const knownHigh=Math.max(...paidBars.map(b=>b.high));
+     if(price<knownHigh&&one.close<knownHigh)
+       return rec('WAIT_E1_PRIOR_WAVE_ACCEPTANCE',WAIT_E1_PAID,watches,{priorPositionId:prior.positionId,knownPriorHigh:knownHigh,lastClose:one.close,postExitMin:Math.min(...after.map(b=>b.low)),originalFloor:prior.initialStop});
+   }
+ }
  const op=operational?.symbol===symbol&&operational.asOfMs===now&&operational.setup===setup?operational.frames||{}:{};
  const step={'15m':900000,'1h':3600000,'4h':14400000};
  // The larger diagonal must be active on the same clock and price must
@@ -67,6 +84,18 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
   const lo=Math.max(box.floor,...stops.map(x=>x.entryBox.floor)),hi=Math.min(box.ceiling,...stops.map(x=>x.entryBox.ceiling));
   if(lo<=price&&price<hi&&one.close<hi)
    return rec('WAIT_REPEATED_BOX_LTB',WAIT_REPEAT,watches,{priorPositionIds:stops.map(x=>x.positionId),floor:lo,ceiling:hi,lastClose:one.close});
+ }
+ // A micro spring following a hard stop can be a legitimate E2/E3
+ // recovery. It does not certify a ROOT E1 ignition if it remains
+ // inside the same failed box. Release on actual acceptance, distinct
+ // range or sampled accepted liquidation (checked above).
+ if(setup==='E1'&&prior?.reason==='STOP LOSS'&&now-prior.closedMs<=6*3600000&&
+    Number.isFinite(prior.mfeReceiptPct)&&prior.mfeReceiptPct>=0&&prior.mfeReceiptPct<1&&
+    pos(prior.entryBox?.floor)&&pos(prior.entryBox?.ceiling)&&prior.entryBox.floor<prior.entryBox.ceiling&&
+    BOX.has(box.state)&&UNCONFIRMED.has(micro.micro.state)){
+   const lo=Math.max(box.floor,prior.entryBox.floor),hi=Math.min(box.ceiling,prior.entryBox.ceiling);
+   if(lo<=price&&price<hi&&one.close<hi)
+     return rec('WAIT_E1_FAILED_BOX_RECLAIM',WAIT_E1_STOP,watches,{priorPositionId:prior.positionId,commonFloor:lo,commonCeiling:hi,lastClose:one.close});
  }
  // Two failed trade theses in the very same price box: collect prospective
  // evidence, do not blanket-veto fresh recovery or all repeats.
@@ -96,9 +125,9 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
 function applyCycleEntry(result,receipt){
  const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
  a.cycleEntry=receipt;
- if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID].includes(receipt.reason)||!a.entryDecision)return result;
+ if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP].includes(receipt.reason)||!a.entryDecision)return result;
  const reason=receipt.reason;a.entryDecision.executionVeto=reason;a.firstEffectiveVeto=reason;
  radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+reason;radar.plan={...radar.plan,valid:false};
  return {...result,signal:null,veto:reason};
 }
-module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID};
+module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP};
