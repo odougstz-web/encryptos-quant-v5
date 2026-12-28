@@ -189,7 +189,9 @@ function render(q,s,now=Date.now()){
  }
  case 'motor': {
   const k=s.paperUsdmStream||{},t=s.timelineNativeContext||{},h=s.timelineHistoryQueue||{},m=s.paperSurfMarket||{},tg=s.telegramQuery||{};
-  const diary=s.paperDecisionDiary,notices=s.paperExitNotices,latency=s.paperCycleLatency;
+  const diary=s.paperDecisionDiary,notices=s.paperExitNotices,latency=s.paperCycleLatency,pulse=s.paperMarketPulse;
+  const pulseLabels={BROAD_EXPANSION:'Expansão ampla',COOLING_AFTER_BREADTH:'Desaceleração coletiva',ROTATION:'Rotação',SELECTIVE_EXPANSION:'Expansão seletiva',SELECTIVE_SPIKE:'Pico isolado',QUIET:'Mercado quieto'};
+  const pulseFresh=pulse?.status==='OBSERVED'&&Number.isSafeInteger(pulse.observedAt)&&now>=pulse.observedAt&&now-pulse.observedAt<=8*60000;
   const cov=Object.values(s.scanCoverage?.bySymbol||{}),counts={};for(const x of cov)counts[x.status]=(counts[x.status]||0)+1;
   out=['<b>🛠️ DIAGNÓSTICO · MOTOR PAPER</b>','Ledger '+(ready?'confirmado':'indisponível')+' · WS '+esc(k.state||'indisponível')+' · última recepção '+localTime(k.lastEventAt),
    'Universo eAssets '+num(k.nativeSymbols,0)+' · timeline '+esc(t.status||'—')+' · '+num(t.symbols,0)+' moedas',
@@ -198,6 +200,10 @@ function render(q,s,now=Date.now()){
    'Livro '+(m.depthConnected===true?'conectado':'sem confirmação')+' · liquidações '+(m.forceConnected===true?'conectadas':'sem confirmação'),
    'Telegram: menu '+esc(tg.menu||'não confirmado')+' · última consulta '+localTime(tg.lastPollAt),
    'Triagem: '+(Object.entries(counts).map(([x,n])=>esc(x)+' '+n).join(' · ')||'sem contagem publicada'),
+   ...(pulseFresh?['🌐 Mercado coletivo · '+esc(pulseLabels[pulse.state]||pulse.state)+' · SHADOW (sem veto)',
+    'USD-M 24h · '+num(pulse.observed,0)+' contratos · '+num(pulse.close20,0)+' acima de +20% · '+num(pulse.close30,0)+' acima de +30% · altas '+pct(pulse.positivePct),
+    'Maior expansão '+esc(pulse.topHigh?.symbol||'—')+' '+pct(pulse.topHigh?.pct)+' · mega ≥150% '+num(pulse.openHigh150,0)+' · '+localTime(pulse.observedAt)]
+   :pulse?['🌐 Mercado coletivo · dados indisponíveis ou desatualizados (sem veto)']:[]),
    ...(notices?['Avisos PAPER · '+num(notices.pending,0)+' pendentes · '+num(notices.sent,0)+' confirmados · '+num(notices.failed+notices.unknown+notices.dropped,0)+' sem confirmação/descartes']:[]),
    ...(latency?['Latência · leitura '+num(latency.beforePositionManagementMs,0)+' ms · posições '+num(latency.positionManagementMs,0)+' ms · entradas '+num(latency.entryEvaluationMs,0)+' ms · Telegram entrada '+num(latency.entryNoticeMs,0)+' ms']:[]),
    ...(diary?['Diário de decisões · '+(diary.ready?'ativo':'carregando')+' · '+num(diary.lastSeq,0)+' sequência · '+num(diary.pending,0)+' pendentes · '+num(diary.dropped,0)+' descartes'+(diary.lastError?' · '+esc(diary.lastError):'')]:[])];break;

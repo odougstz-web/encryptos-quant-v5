@@ -115,3 +115,9 @@ test('15m reporter persists claim before sending, skips retry and stale data; pr
  const denied=createPositionReporter({chatId:'-123',getSnapshot:()=>recent,claimSlot:()=>{throw Error('no');},request:()=>{throw Error('no');}});
  await denied.tick();assert.equal(denied.enabled,false);
 });
+test('market pulse on /motor is read-only, fresh and explicitly shadow',()=>{
+ const pulse={status:'OBSERVED',state:'ROTATION',observedAt:now-1000,observed:517,close20:3,close30:2,positivePct:21,topHigh:{symbol:'MAGMAUSDT',pct:146.79},openHigh150:0};
+ const r=render(parse('/motor'),{...recent,paperMarketPulse:pulse},now);
+ assert.match(r,/Rotação/);assert.match(r,/517 contratos/);assert.match(r,/SHADOW \(sem veto\)/);
+ assert.match(render(parse('/motor'),{...recent,paperMarketPulse:{...pulse,observedAt:now-9*60000}},now),/dados indisponíveis ou desatualizados/);
+});
