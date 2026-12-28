@@ -138,3 +138,25 @@ test('failed E1 box waits for actual ceiling acceptance, not a micro spring labe
  f.setup='E3';f.micro.setup='E3';a.equal(observeCycleEntry(f).defer,false);f.setup='E1';f.micro.setup='E1';
  f.previous[0].mfeReceiptPct=4;a.equal(observeCycleEntry(f).defer,false);
 });
+test('rejection after earlier independent E3 spring waits only below both fresh local lines',()=>{
+ const f=fixture();f.dominant=null;f.micro.independent=true;f.micro.micro.state='DEVOLVEU_TESTE_1M';f.micro.micro.testAt=now-2*unit;
+ const l=(tf)=>({id:'L'+tf,tf,touches:3,projected:102});
+ f.ltbValidity={asOfMs:now,state:'VERIFIED_INDEPENDENT_RECOVERY',independentRecovery:{confirmedAt:now-4*unit},
+ one:{lastCloseMs:Math.floor(now/unit)*unit,lastClose:100,activeLtb:l('1m')},
+ five:{lastCloseMs:Math.floor(now/(5*unit))*5*unit,lastClose:100,activeLtb:l('5m')},obstruction:[l('1m'),l('5m')]};
+ a.equal(observeCycleEntry(f).reason,'PAPER_WAIT_E3_RECOVERY_REJECTED');
+ a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+ f.ltbValidity.obstruction.pop();a.equal(observeCycleEntry(f).defer,false);f.ltbValidity.obstruction.push(l('5m'));
+ f.ltbValidity.independentRecovery.confirmedAt=now-unit;a.equal(observeCycleEntry(f).defer,false);f.ltbValidity.independentRecovery.confirmedAt=now-4*unit;
+ f.episode={symbol:sym,asOfMs:now,evidence:{route:'STOP_NEW_DEFENDED_BASE'}};a.equal(observeCycleEntry(f).defer,false);f.episode=null;
+ f.liquidation={symbol:sym,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:30};a.equal(observeCycleEntry(f).defer,false);
+});
+test('0x0 without partial does not permit a higher E2 while both macro LTBs remain active',()=>{
+ const f=fixture();f.dominant=null;f.setup=f.micro.setup='E2';
+ f.previous=[{symbol:sym,positionId:'p',closedMs:now-5*unit,reason:'STOP 0x0 / ESCADA',partialStage:0,netUsd:0,exit:98}];
+ f.episode={symbol:sym,asOfMs:now,priorPositionId:'p',state:'PRIOR_FLOOR_HELD_REVIEW_RUNNER',floor:{state:'ORIGINAL_FLOOR_HELD_CLOSED'}};
+ majorLines(f,{'1h':3,'4h':3});
+ a.equal(observeCycleEntry(f).reason,'PAPER_WAIT_E2_UNPAID_WAVE_ACCEPTANCE');
+ f.episode.state='FRESH_BASE_PROVEN';a.equal(observeCycleEntry(f).defer,false);f.episode.state='PRIOR_FLOOR_HELD_REVIEW_RUNNER';
+ f.operational.frames['4h'].state='RECENT_BREAK_DISPLAYED';a.equal(observeCycleEntry(f).defer,false);
+});

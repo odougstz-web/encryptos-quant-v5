@@ -11,10 +11,10 @@ const HOUR_RECOVERY=new Set(['NEW_BASE_AFTER_FAILURE','RENEWED_EXPANSION','RANGE
 const BOX=new Set(['NO_CROSS','RETURNED','TOUCHED']);
 const MICRO=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M','ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO']);
 const UNCONFIRMED=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M']);
-const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD',WAIT_E1_PAID='PAPER_WAIT_E1_PRIOR_WAVE_ACCEPTANCE',WAIT_E1_STOP='PAPER_WAIT_E1_FAILED_BOX_RECLAIM';
+const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD',WAIT_E1_PAID='PAPER_WAIT_E1_PRIOR_WAVE_ACCEPTANCE',WAIT_E1_STOP='PAPER_WAIT_E1_FAILED_BOX_RECLAIM',WAIT_E3_RECOVERY='PAPER_WAIT_E3_RECOVERY_REJECTED',WAIT_E2_UNPAID='PAPER_WAIT_E2_UNPAID_WAVE_ACCEPTANCE';
 const pos=x=>Number.isFinite(x)&&x>0;
 const full=(f,tf,now)=>f?.complete===true&&f.samples===DEPTH[tf]&&f.required===DEPTH[tf]&&f.lastClosedAt===Math.floor(now/TFS[tf])*TFS[tf]&&f.state!=='UNAVAILABLE';
-function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
+function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,ltbValidity,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
  if(!['E1','E2','E3'].includes(setup)||!Number.isSafeInteger(now)||!pos(price))return null;
  const rec=(state,reason=null,watches=[],extra={})=>({version:1,symbol,setup,asOfMs:now,mode:enabled?'PAPER_SELECTIVE':'SHADOW_ONLY',state,reason,defer:enabled&&!!reason,watches,...extra});
  if(micro?.at!==now||micro.setup!==setup||!MICRO.has(micro.micro?.state)||typeof micro.independent!=='boolean')return rec('MICRO_CONTEXT_UNAVAILABLE');
@@ -71,6 +71,31 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
   return f?.state==='BELOW_ACTIVE_LINE'&&f.closedAt===Math.floor(now/step[tf])*step[tf]&&
    a?.breakMs==null&&a?.touches>=touches&&pos(a.projected)&&price<a.projected&&one.close<a.projected;
  };
+ // A spring observed earlier is not a license to ignore a later
+ // rejected test below BOTH current micro and operational 5m diagonals.
+ // Do not penalize a genuine new defended-base route or a single line.
+ const recovery=ltbValidity?.independentRecovery;
+ const localBelow=tf=>{
+  const f=ltbValidity?.[tf==='1m'?'one':'five'],a=f?.activeLtb,step=tf==='1m'?60000:300000;
+  return f?.lastCloseMs===Math.floor(now/step)*step&&a?.tf===tf&&a.breakMs==null&&a.touches>=(tf==='1m'?2:3)&&
+   pos(a.projected)&&price<a.projected&&one.close<a.projected&&f.lastClose<a.projected&&
+   ltbValidity.obstruction?.some(x=>x.id===a.id&&x.tf===tf&&x.projected===a.projected);
+ };
+ if(setup==='E3'&&micro.independent===true&&ltbValidity?.asOfMs===now&&ltbValidity.state==='VERIFIED_INDEPENDENT_RECOVERY'&&
+   Number.isSafeInteger(recovery?.confirmedAt)&&Number.isSafeInteger(micro.micro.testAt)&&
+   recovery.confirmedAt<micro.micro.testAt&&micro.micro.testAt<=micro.micro.closeAt&&
+   micro.micro.state==='DEVOLVEU_TESTE_1M'&&BOX.has(box.state)&&price<box.ceiling&&one.close<box.ceiling&&
+   !(episode?.symbol===symbol&&episode.asOfMs===now&&episode.evidence?.route==='STOP_NEW_DEFENDED_BASE')&&
+   localBelow('1m')&&localBelow('5m'))
+  return rec('WAIT_E3_RECOVERY_REJECTED',WAIT_E3_RECOVERY,watches,{previousRecoveryAt:recovery.confirmedAt,rejectedTestAt:micro.micro.testAt,lastClose:one.close,boxCeiling:box.ceiling});
+ // Protect the initial 0x0 policy, but do not buy the same unpaid wave
+ // higher while the original floor held and two macro LTBs are unresolved.
+ if(setup==='E2'&&prior?.reason==='STOP 0x0 / ESCADA'&&prior.partialStage===0&&prior.netUsd>=-.005&&price>prior.exit&&
+   episode?.symbol===symbol&&episode.asOfMs===now&&episode.priorPositionId===prior.positionId&&
+   episode.floor?.state==='ORIGINAL_FLOOR_HELD_CLOSED'&&episode.state!=='FRESH_BASE_PROVEN'&&
+   micro.independent===false&&UNCONFIRMED.has(micro.micro.state)&&BOX.has(box.state)&&price<box.ceiling&&one.close<box.ceiling&&
+   below('1h')&&below('4h'))
+  return rec('WAIT_E2_UNPAID_WAVE_ACCEPTANCE',WAIT_E2_UNPAID,watches,{priorPositionId:prior.positionId,priorExit:prior.exit,lastClose:one.close,boxCeiling:box.ceiling});
  const frames=dominant?.frames||{},ready=dominant?.symbol===symbol&&dominant.asOfMs===now&&dominant.ready===true&&Object.keys(DEPTH).every(tf=>full(frames[tf],tf,now));
  const declined=ready&&frames['4h'].state==='POST_WAVE_DECLINE'&&frames['1d'].state==='POST_WAVE_DECLINE'&&frames['1h'].state==='STRUCTURE_UNRESOLVED';
  if(declined&&(below('1h')||(below('4h')&&below('15m'))))
@@ -125,9 +150,9 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
 function applyCycleEntry(result,receipt){
  const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
  a.cycleEntry=receipt;
- if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP].includes(receipt.reason)||!a.entryDecision)return result;
+ if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP,WAIT_E3_RECOVERY,WAIT_E2_UNPAID].includes(receipt.reason)||!a.entryDecision)return result;
  const reason=receipt.reason;a.entryDecision.executionVeto=reason;a.firstEffectiveVeto=reason;
  radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+reason;radar.plan={...radar.plan,valid:false};
  return {...result,signal:null,veto:reason};
 }
-module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP};
+module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP,WAIT_E3_RECOVERY,WAIT_E2_UNPAID};

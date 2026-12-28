@@ -2,7 +2,26 @@
 // Only PAPER sizing. Leave strategy, target prices, existing positions and the
 // immutable v1.4 source untouched. Never shorten a structural invalidation level.
 const COST_PCT=0.15;
-function structuralRisk({rows,entry,setup,cfg,reentry=null}){
+const {confirmed}=require('./paper-agent-context');
+// A root E1 recovering after a hard stop must not put its stop inside
+// a still-defended, observable earlier pivot of that same recovery.
+// Do not reinterpret E2/E3 reloads as root entries.
+function defendedRootFloor({stream,symbol,now,reentry,stop}){
+ if(!Number.isSafeInteger(now)||!Number.isSafeInteger(reentry?.closedMs)||!Number.isSafeInteger(reentry.confirmedMs)||
+    reentry.symbol!==symbol||reentry.kind!=='HARD_STOP'||reentry.route!=='STOP_NEW_DEFENDED_BASE'||reentry.newWave!==true||
+    reentry.status!=='READY'||reentry.closedMs>=reentry.confirmedMs||reentry.confirmedMs>now)return null;
+ const tape=confirmed(stream?.closedWindow?.(symbol,'1m',12,now)||[],symbol,'1m',now);
+ if(tape.length!==12)return null;
+ const pivots=[];
+ for(let i=2;i<tape.length-2;i++){
+  const b=tape[i],low=b.low;
+  if(b.marketOpenTimeMs<reentry.closedMs||tape[i+2].marketCloseTimeMs+1>reentry.confirmedMs||!(low<stop)||
+    ![-2,-1,1,2].every(d=>tape[i+d].low>low)||!tape.slice(i+1).every(x=>x.low>low))continue;
+  pivots.push({low,at:b.marketOpenTimeMs,confirmedAt:tape[i+2].marketCloseTimeMs+1});
+ }
+ return pivots.sort((a,b)=>a.low-b.low)[0]??null;
+}
+function structuralRisk({rows,entry,setup,cfg,reentry=null,stream=null,symbol=null,now=null}){
   const fail=(reason,details={})=>({ok:false,reason,...details});
   if(!Array.isArray(rows)||rows.length<45||!Number.isFinite(entry)||entry<=0)
     return fail('PAPER_ESTRUTURA_SEM_HISTORICO');
@@ -38,10 +57,23 @@ function structuralRisk({rows,entry,setup,cfg,reentry=null}){
   const adaptive=cfg.adaptiveLeverageEnabled===true;
   const leverage=adaptive?Math.min(levCap,Math.floor((Number.isFinite(budget)&&budget>0?budget:11)/(dist+COST_PCT)+1e-10)):levCap;
   if(leverage<1||marginPolicy&&(dist+COST_PCT)*leverage>budget+1e-9)return fail('PAPER_ORCAMENTO_ROE_INVIAVEL',data);
-  return {ok:true,...data,...(marginPolicy?{riskPolicy:'STRUCTURAL_MARGIN_V2',marginPct:cfg.paperMarginPct,lossRoePct:budget}:{}),leverage,leverageCap:levCap,adaptive,budgetRoePct:adaptive?(Number.isFinite(budget)&&budget>0?budget:11):null,
-    estimatedStopRoePct:-(dist+COST_PCT)*leverage};
+  const oldRisk=(dist+COST_PCT)*leverage;
+  let final=data,finalLev=leverage;
+  if(marginPolicy&&adaptive&&micro&&setup==='E1'){
+   const pivot=defendedRootFloor({stream,symbol,now,reentry,stop});
+   if(pivot){
+    const nextStop=Number((pivot.low-buffer).toPrecision(12)),nextDist=(entry-nextStop)/entry*100;
+    const nextLev=Math.min(leverage,Math.floor(oldRisk/(nextDist+COST_PCT)+1e-10));
+    if(nextStop>0&&nextStop<stop&&nextLev>=1){
+     final={...data,anchor:pivot.low,stop:nextStop,stopDistPct:nextDist,rootFloor:{source:'POST_STOP_NATIVE_1M_CONFIRMED_PIVOT',...pivot,originalStop:stop,originalLeverage:leverage,originalRiskRoePct:oldRisk}};
+     finalLev=nextLev;
+    }
+   }
+  }
+  return {ok:true,...final,...(marginPolicy?{riskPolicy:'STRUCTURAL_MARGIN_V2',marginPct:cfg.paperMarginPct,lossRoePct:budget}:{}),leverage:finalLev,leverageCap:levCap,adaptive,budgetRoePct:adaptive?(Number.isFinite(budget)&&budget>0?budget:11):null,
+    estimatedStopRoePct:-(final.stopDistPct+COST_PCT)*finalLev};
 }
-module.exports={structuralRisk};
+module.exports={structuralRisk,defendedRootFloor};
 
 // Counterfactual only. Never changes an order, a Desk limit or an open position.
 function observeWideStop(plan,entry,cfg){

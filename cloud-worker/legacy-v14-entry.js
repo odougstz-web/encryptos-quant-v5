@@ -191,7 +191,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   // Explicit Desk structural/adaptive mode opts into the new risk planning.
   // Historical replay callers without operational configuration retain parity.
   const structural=approved&&(cfg.stopMode==='STRUCTURAL'||cfg.adaptiveLeverageEnabled===true)
-    ? structuralRisk({rows,entry,setup,cfg,reentry:reentry||microRecovery}):null;
+    ? structuralRisk({rows,entry,setup,cfg,reentry:reentry||microRecovery,stream:microStream,symbol:sym,now:at}):null;
   const stop=structural?structural.ok?structural.stop:null:p?.stop;
   const leverage=structural?structural.ok?structural.leverage:null:Math.min(10,Number(cfg.leverage)||10);
   const orderRules=approved&&cfg.paperSessionId?cfg.paperOrderRules?.(sym):null;
