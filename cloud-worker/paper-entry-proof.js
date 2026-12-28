@@ -10,6 +10,26 @@ const WAIT_HOUR='PAPER_WAIT_CROSS_SETUP_CEILING_ACCEPTANCE';
 const WAIT_BOX='PAPER_WAIT_RETURNED_BOX_NEW_ACCEPTANCE';
 const liveFrame=(f,tf,now)=>f?.closedAt===Math.floor(now/tfMs[tf])*tfMs[tf];
 const below=(f,tf,now,price)=>liveFrame(f,tf,now)&&f.state==='BELOW_ACTIVE_LINE'&&Number.isInteger(f.active?.touches)&&f.active.touches>=3&&pos(f.active.projected)&&price<f.active.projected;
+// Shadow: an expensive reload after a realized loss is not a new wave
+// without fresh acceptance. Strong relative expansion (e.g. AT) is
+// explicitly preserved. Missing data never creates a negative receipt.
+function observeHigherReload({symbol,now,price,stream,prior,micro,independent,liquidation}={}){
+ if(!pos(price)||!Number.isSafeInteger(now)||prior?.symbol!==symbol||
+  !Number.isSafeInteger(prior.closedMs)||prior.closedMs>=now||now-prior.closedMs>12*3600000||
+  !Number.isFinite(prior.netUsd)||prior.netUsd>=-.001||!pos(prior.entry)||price<=prior.entry||
+  micro?.at!==now||micro.independent!==false||independent||observedLiquidation(liquidation,symbol,now))return null;
+ const read=(sym,tf,n)=>confirmed(stream?.closedWindow?.(sym,tf,n,now)||[],sym,tf,now);
+ const one=read(symbol,'1m',5),five=read(symbol,'5m',3),own=read(symbol,'1h',2),btc=read('BTCUSDT','1h',2);
+ if(one.length!==5||five.length!==3||own.length!==2||btc.length!==2||own[1].marketCloseTimeMs!==btc[1].marketCloseTimeMs)return null;
+ if(five.some(b=>!pos(b.volume)||!Number.isFinite(b.observedBuyQuote)||b.observedBuyQuote<0||b.observedBuyQuote>b.volume))return null;
+ const buyShare=five.reduce((sum,b)=>sum+b.observedBuyQuote,0)/five.reduce((sum,b)=>sum+b.volume,0);
+ const ceiling=Math.max(...one.slice(0,-1).map(b=>b.high));
+ const relativePct=100*(own[1].close/own[0].close-btc[1].close/btc[0].close);
+ if(!Number.isFinite(relativePct)||buyShare>=.5||one[4].close>ceiling)return null;
+ return {version:1,mode:'SHADOW_ONLY',symbol,asOfMs:now,priorPositionId:prior.positionId,priorClosedMs:prior.closedMs,
+  priorEntry:prior.entry,price,priceAbovePriorPct:100*(price/prior.entry-1),buyShare,ceiling,lastClose:one[4].close,relativePct,
+  state:relativePct>=5?'SHADOW_RELOAD_RELATIVE_PRESERVED':'SHADOW_RELOAD_HIGHER_PRICE_WEAK',defer:false};
+}
 function observeEntryProof({symbol,setup,now,price,stream,prior,micro,macro,operational,episode,reentry,legacyReceipt,liquidation,ignition,enabled=true}={}){
  if(!['E1','E2','E3'].includes(setup)||!Number.isSafeInteger(now)||!pos(price))return null;
  const rec=(state,watches=[],reason=null,extra={})=>({version:1,mode:enabled?'PAPER_SELECTIVE':'SHADOW_ONLY',symbol,setup,asOfMs:now,state,watches,reason,defer:enabled&&!!reason,...extra});
@@ -27,6 +47,8 @@ function observeEntryProof({symbol,setup,now,price,stream,prior,micro,macro,oper
  const proof=legacyReceipt?.ltbProof||legacyReceipt?.ltbContextProof;
  const old=matches&&legacyReceipt?.symbol===symbol&&legacyReceipt.decidedMs===now&&Number.isSafeInteger(proof?.breakMs)&&proof.breakMs<=prior.closedMs;
  const flags=[];
+ const higherReload=observeHigherReload({symbol,now,price,stream,prior,micro,independent,liquidation});
+ if(higherReload)flags.push(higherReload.state);
  const hour=m['1h'];
  const hourLevel=hour?.lastClosedAt===Math.floor(now/3600000)*3600000?hour.range?.ceiling:null;
  if(!independent&&setup==='E1'&&matches&&prior.reason==='STOP LOSS'&&['E2','E3'].includes(prior.setup)&&
@@ -43,8 +65,8 @@ function observeEntryProof({symbol,setup,now,price,stream,prior,micro,macro,oper
   Number.isFinite(vol)&&vol<1&&Number.isFinite(buy)&&buy<.6)flags.push('MACRO_LOWER_RANGE_LOST_E2_REBOUND');
  if(setup==='E3'&&matches&&prior.netUsd>0&&price>prior.exit&&macro.state==='MATURE_WAVE_INTACT'&&below(frames['15m'],'15m',now,price)&&below(frames['1h'],'1h',now,price)&&Number.isFinite(buy)&&buy<.5&&old)
   flags.push('PAID_WAVE_OLD_PROOF_DUAL_HTF_RESISTANCE');
- return rec(flags.length?'SHADOW_FRESH_PROOF_CONFLICT':independent?'INDEPENDENT_BASE_PRESERVED':'NO_PROVEN_TIMING_CONTRADICTION',flags,null,{proofAgeMs:Number.isSafeInteger(proof?.breakMs)&&proof.breakMs<=now?now-proof.breakMs:null,
-  structuralAcceptanceNotLiquidation:liquidation?.accepted===true&&!observedLiquidation(liquidation,symbol,now)});
+ return rec(flags.length===1&&higherReload?.state==='SHADOW_RELOAD_RELATIVE_PRESERVED'?'SHADOW_RELOAD_RELATIVE_PRESERVED':flags.length?'SHADOW_FRESH_PROOF_CONFLICT':independent?'INDEPENDENT_BASE_PRESERVED':'NO_PROVEN_TIMING_CONTRADICTION',flags,null,{proofAgeMs:Number.isSafeInteger(proof?.breakMs)&&proof.breakMs<=now?now-proof.breakMs:null,
+  ...(higherReload?{higherReload}:{}),structuralAcceptanceNotLiquidation:liquidation?.accepted===true&&!observedLiquidation(liquidation,symbol,now)});
 }
 function applyEntryProof(result,receipt){
  const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
@@ -53,4 +75,4 @@ function applyEntryProof(result,receipt){
  a.entryDecision.executionVeto=receipt.reason;a.firstEffectiveVeto=receipt.reason;radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+receipt.reason;radar.plan={...radar.plan,valid:false};
  return {...result,signal:null,veto:receipt.reason};
 }
-module.exports={observeEntryProof,applyEntryProof,WAIT_HOUR,WAIT_BOX};
+module.exports={observeHigherReload,observeEntryProof,applyEntryProof,WAIT_HOUR,WAIT_BOX};
