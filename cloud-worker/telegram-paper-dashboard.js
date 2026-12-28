@@ -201,7 +201,7 @@ function render(q,s,now=Date.now()){
    'Telegram: menu '+esc(tg.menu||'não confirmado')+' · última consulta '+localTime(tg.lastPollAt),
    'Triagem: '+(Object.entries(counts).map(([x,n])=>esc(x)+' '+n).join(' · ')||'sem contagem publicada'),
    ...(pulseFresh?['🌐 Mercado coletivo · '+esc(pulseLabels[pulse.state]||pulse.state)+' · SHADOW (sem veto)',
-    'USD-M 24h · '+num(pulse.observed,0)+' contratos · '+num(pulse.close20,0)+' acima de +20% · '+num(pulse.close30,0)+' acima de +30% · altas '+pct(pulse.positivePct),
+    'USD-M 24h · '+num(pulse.observed,0)+' contratos · '+esc(pulse.transport||'ticker')+(pulse.rosterFreshness==='CACHED'?' · catálogo em cache':'')+' · '+num(pulse.close20,0)+' acima de +20% · '+num(pulse.close30,0)+' acima de +30% · altas '+pct(pulse.positivePct),
     'Maior expansão '+esc(pulse.topHigh?.symbol||'—')+' '+pct(pulse.topHigh?.pct)+' · mega ≥150% '+num(pulse.openHigh150,0)+' · '+localTime(pulse.observedAt)]
    :pulse?['🌐 Mercado coletivo · dados indisponíveis ou desatualizados (sem veto)']:[]),
    ...(notices?['Avisos PAPER · '+num(notices.pending,0)+' pendentes · '+num(notices.sent,0)+' confirmados · '+num(notices.failed+notices.unknown+notices.dropped,0)+' sem confirmação/descartes']:[]),

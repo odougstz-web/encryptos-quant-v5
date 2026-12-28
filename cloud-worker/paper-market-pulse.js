@@ -2,6 +2,8 @@
 // Independent market-wide public observation. NEVER selects, vetoes, sizes,
 // opens or manages a PAPER position. Rolling 24h ticker != completed daily bar.
 const {createHash}=require('node:crypto');
+const rosterSeed=require('./paper-market-roster.snapshot.json');
+const {createTickerSampler}=require('./paper-market-ticker-ws');
 const PATH='paper_market_pulse_v1/history',MIN=60000,HOUR=60*MIN;
 const REFRESH=5*MIN,FRESH=8*MIN,RING=49,MAX_ROSTER=1200,MAX_LEADERS=32;
 const symbolOk=s=>typeof s==='string'&&s.length<=40&&/^[\p{L}\p{N}]+USDT$/u.test(s);
@@ -29,7 +31,7 @@ function aggregateTicker(tickers,roster,at){
  const topHigh=alts.slice().sort((a,b)=>b.openHigh-a.openHigh||a.symbol.localeCompare(b.symbol))[0];
  const leaders=sorted.filter(x=>x.ret>=20);
  return {rows,summary:{version:1,observedAt:at,rosterSize:wanted.size,observed:rows.size,
-   cohort:hash([...rows.keys()]),coveragePct:round(rows.size/wanted.size*100),
+   cohort:hash([...rows.keys()]),rosterHash:hash([...wanted]),missing:[...wanted].filter(s=>!rows.has(s)),coveragePct:round(rows.size/wanted.size*100),
    btcRet:rows.get('BTCUSDT').ret,positivePct:round(100*alts.filter(x=>x.ret>0).length/alts.length),
    medianRet:round(median(alts.map(x=>x.ret))),close20:leaders.length,close30:alts.filter(x=>x.ret>=30).length,
    close40:alts.filter(x=>x.ret>=40).length,openHigh150:alts.filter(x=>x.openHigh>=150).length,
@@ -52,31 +54,42 @@ function historyWindow(history,at){
  const clean=s=>({version:s.version,observedAt:s.observedAt,rosterSize:s.rosterSize,observed:s.observed,cohort:s.cohort,
   coveragePct:s.coveragePct,btcRet:s.btcRet,positivePct:s.positivePct,medianRet:s.medianRet,
   close20:s.close20,close30:s.close30,close40:s.close40,openHigh150:s.openHigh150,openHigh1000:s.openHigh1000,
-  topHigh:{symbol:s.topHigh.symbol,pct:s.topHigh.pct},top3:s.top3.map(x=>({symbol:x.symbol,pct:x.pct})),leaders:[...s.leaders],quoteVolume:s.quoteVolume});
+  topHigh:{symbol:s.topHigh.symbol,pct:s.topHigh.pct},top3:s.top3.map(x=>({symbol:x.symbol,pct:x.pct})),leaders:[...s.leaders],quoteVolume:s.quoteVolume,
+  ...(typeof s.rosterHash==='string'&&/^[0-9a-f]{20}$/.test(s.rosterHash)&&Array.isArray(s.missing)&&s.missing.length===s.rosterSize-s.observed&&s.missing.every(symbolOk)?{rosterHash:s.rosterHash,missing:[...s.missing]}:{}),
+  ...(Number.isSafeInteger(s.rosterObservedAt)?{rosterObservedAt:s.rosterObservedAt,rosterFreshness:s.rosterFreshness==='FRESH'?'FRESH':'CACHED'}:{}),
+  ...(['PUBLIC_WS','PUBLIC_REST'].includes(s.transport)?{transport:s.transport}:{})});
  const by=new Map(h.map(s=>[Math.floor(s.observedAt/HOUR),clean(s)]));
  return [...by.values()].slice(-RING);
 }
 function classifyPulse(s,history){
  if(!s)return {mode:'SHADOW_ONLY',status:'UNAVAILABLE',state:'UNAVAILABLE',reason:'MARKET_TICKER_UNAVAILABLE'};
- const hist=historyWindow(history,s.observedAt).filter(x=>x.cohort===s.cohort&&x.observedAt<s.observedAt);
+ const comparable=x=>x.cohort===s.cohort||s.rosterHash&&x.rosterHash===s.rosterHash&&
+  Array.isArray(s.missing)&&Array.isArray(x.missing)&&s.missing.length<=s.rosterSize*.01&&x.missing.length<=x.rosterSize*.01&&(s.missing.length+x.missing.length>0);
+ const hist=historyWindow(history,s.observedAt).filter(x=>comparable(x)&&x.observedAt<s.observedAt);
  const prev=hist.filter(x=>s.observedAt-x.observedAt>=5.5*HOUR&&s.observedAt-x.observedAt<=7.5*HOUR).sort((a,b)=>Math.abs(s.observedAt-a.observedAt-6*HOUR)-Math.abs(s.observedAt-b.observedAt-6*HOUR))[0];
- const newLeaders=prev&&prev.close20<=MAX_LEADERS&&s.close20<=MAX_LEADERS?s.leaders.filter(x=>!prev.leaders.includes(x)):null;
- const lost=prev&&newLeaders?prev.leaders.filter(x=>!s.leaders.includes(x)):null;
+ const bounded=Boolean(prev&&prev.cohort!==s.cohort);
+ const newLeaders=prev&&prev.close20<=MAX_LEADERS&&s.close20<=MAX_LEADERS?s.leaders.filter(x=>!prev.leaders.includes(x)&&(!bounded||!prev.missing.includes(x))):null;
+ const lost=prev&&newLeaders?prev.leaders.filter(x=>!s.leaders.includes(x)&&(!bounded||!s.missing.includes(x))):null;
+ const missing=bounded?s.missing.length:0;
+ // When the rosters agree but a few quotes are missing, compare only
+ // provable membership changes and worst-case breadth bounds.
+ const upperPositive=bounded?(s.positivePct*(s.observed-1)+100*missing)/(s.rosterSize-1):s.positivePct;
+ const lowerPriorPositive=bounded?prev.positivePct*(prev.observed-1)/(prev.rosterSize-1):prev?.positivePct;
  let state='SELECTIVE_EXPANSION';
- if(prev&&prev.close20>=10&&s.close20<=.7*prev.close20&&s.positivePct<=prev.positivePct-8)state='COOLING_AFTER_BREADTH';
+ if(prev&&prev.close20>=10&&s.close20+missing<=.7*prev.close20&&upperPositive<=lowerPriorPositive-8)state='COOLING_AFTER_BREADTH';
  else if(s.close20>=10)state='BROAD_EXPANSION';
- else if(prev&&s.close20>=2&&prev.close20>=2&&newLeaders?.length>=2&&lost?.length>=1&&newLeaders.length/s.close20>=.4)state='ROTATION';
- else if(s.close20<=1)state=s.topHigh.pct>=40?'SELECTIVE_SPIKE':'QUIET';
+ else if(prev&&s.close20>=2&&prev.close20>=2&&newLeaders?.length>=2&&lost?.length>=1&&newLeaders.length/(s.close20+missing)>=.4)state='ROTATION';
+ else if(s.close20<=1)state=s.topHigh.pct>=40?'SELECTIVE_SPIKE':s.observed===s.rosterSize?'QUIET':'COVERAGE_LIMITED_SELECTIVE';
  const lastMega=[...hist,s].filter(x=>x.openHigh150>0).at(-1);
  const lastExtreme=[...hist,s].filter(x=>x.openHigh1000>0).at(-1);
  const {leaders,...summary}=s;
  return {mode:'SHADOW_ONLY',status:'OBSERVED',state,source:'BINANCE_USDM_ROLLING_24H_TICKER',...summary,
-  reference6h:prev?{observedAt:prev.observedAt,close20:prev.close20,positivePct:prev.positivePct,quoteVolume:prev.quoteVolume}:null,
+  reference6h:prev?{observedAt:prev.observedAt,close20:prev.close20,positivePct:prev.positivePct,quoteVolume:prev.quoteVolume,comparisonMode:bounded?'BOUNDED_MISSING_1PCT':'EXACT_COHORT'}:null,
   newLeaderCount:newLeaders?.length??null,lostLeaderCount:lost?.length??null,
   lastMega150ObservedAt:lastMega?.observedAt??null,lastExtreme1000ObservedAt:lastExtreme?.observedAt??null};
 }
-function createMarketPulse({universe,read,write,fetchImpl=globalThis.fetch,clock=Date.now}={}){
- let last=null,history=[],restored=false,attempt=null,inFlight=null,lastStoredHour=null,status='WARMING';
+function createMarketPulse({universe,read,write,fetchImpl=globalThis.fetch,clock=Date.now,wsSampler=null,fallbackRoster=null}={}){
+ let last=null,history=[],restored=false,attempt=null,inFlight=null,lastStoredHour=null,status='WARMING',stopped=false;
  const unavailable=reason=>({mode:'SHADOW_ONLY',status:reason,state:'UNAVAILABLE'});
  function snapshot(at=clock()){
   if(!last)return unavailable(status);
@@ -84,24 +97,36 @@ function createMarketPulse({universe,read,write,fetchImpl=globalThis.fetch,clock
   return classifyPulse(last.summary,history);
  }
  function candidate(symbol,at=clock()){
-  const ctx=snapshot(at);if(ctx.status!=='OBSERVED')return ctx;
+  const ctx=snapshot(at);if(ctx.status!=='OBSERVED')return {...ctx,hourBrt:new Date(at-3*HOUR).getUTCHours()};
   const row=last.rows.get(symbol);
   // Compact candidate receipt. This is a context tag, not an entry score.
   return {mode:ctx.mode,status:ctx.status,state:ctx.state,observedAt:ctx.observedAt,coveragePct:ctx.coveragePct,
    close20:ctx.close20,close30:ctx.close30,positivePct:ctx.positivePct,btcRet:ctx.btcRet,
    openHigh150:ctx.openHigh150,lastMega150ObservedAt:ctx.lastMega150ObservedAt,
+   transport:ctx.transport??null,rosterFreshness:ctx.rosterFreshness??null,hourBrt:new Date(at-3*HOUR).getUTCHours(),
    candidateRet:row?.ret??null,candidateOpenHigh:row?.openHigh??null,candidateFromHigh:row?.fromHigh??null};
  }
  function refresh(){
-  const at=clock();if(inFlight||attempt!==null&&at-attempt<REFRESH)return inFlight;
-  const u=universe?.();if(!u||!Array.isArray(u.symbols))return null;
+  const at=clock();if(stopped||inFlight||attempt!==null&&at-attempt<REFRESH)return inFlight;
+  const live=universe?.(),seed=fallbackRoster===true?rosterSeed:fallbackRoster;
+  const fallback=seed?.source==='BINANCE_USDM_EXCHANGE_INFO'&&Number.isSafeInteger(seed.observedAt)&&at>=seed.observedAt&&at-seed.observedAt<=7*24*HOUR?seed:null;
+  const u=live||fallback;if(!u||!Array.isArray(u.symbols)){status='ROSTER_UNAVAILABLE';return null;}
   attempt=at;
   inFlight=(async()=>{try{
    if(!restored){restored=true;try{history=historyWindow(await read?.(),clock());lastStoredHour=history.length?Math.floor(history.at(-1).observedAt/HOUR):null;}catch{}}
-   const res=await fetchImpl('https://fapi.binance.com/fapi/v1/ticker/24hr',{signal:AbortSignal.timeout(8000),redirect:'error'});
-   if(!res.ok){status='TICKER_HTTP_'+res.status;return;}
-   const ticker=await res.json(),received=clock();const x=aggregateTicker(ticker,u.symbols,received);
-   if(!x){status='LOW_OR_INVALID_COVERAGE';return;}last=x;status='OBSERVED';
+   let x=null,transport=null,received=clock();
+   try{
+    const res=await fetchImpl('https://fapi.binance.com/fapi/v1/ticker/24hr',{signal:AbortSignal.timeout(8000),redirect:'error'});
+    if(res.ok){const ticker=await res.json();received=clock();x=aggregateTicker(ticker,u.symbols,received);transport='PUBLIC_REST';}
+    else status='TICKER_HTTP_'+res.status;
+   }catch{status='TICKER_UNAVAILABLE';}
+   if(stopped)return;
+   if(!x&&wsSampler){status='WS_SAMPLING';const ticker=await wsSampler.sample(u.symbols);received=clock();x=aggregateTicker(ticker,u.symbols,received);transport='PUBLIC_WS';}
+   if(stopped)return;
+   if(!x){if(wsSampler||status==='WARMING')status='LOW_OR_INVALID_COVERAGE';return;}
+   x.summary.transport=transport;
+   if(Number.isSafeInteger(u.observedAt)){x.summary.rosterObservedAt=u.observedAt;x.summary.rosterFreshness=live?'FRESH':'CACHED';}
+   last=x;status='OBSERVED';
    const hour=Math.floor(received/HOUR);
    if(hour!==lastStoredHour){
     const next=historyWindow([...history,x.summary],received);
@@ -110,9 +135,9 @@ function createMarketPulse({universe,read,write,fetchImpl=globalThis.fetch,clock
    }
   }catch{status='TICKER_UNAVAILABLE';}finally{inFlight=null;}})();return inFlight;
  }
- return {refresh,snapshot,candidate};
+ return {refresh,snapshot,candidate,close:()=>{stopped=true;wsSampler?.close();}};
 }
-module.exports={PATH,aggregateTicker,classifyPulse,historyWindow,createMarketPulse};
+module.exports={PATH,aggregateTicker,classifyPulse,historyWindow,createMarketPulse,createTickerSampler};
 
 // Combine observations on the decision clock; no second parallel decision.
 // Missing OI / LSR / candle data stays null. BTC regime is the existing

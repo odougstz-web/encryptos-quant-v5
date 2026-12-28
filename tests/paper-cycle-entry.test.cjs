@@ -111,3 +111,30 @@ test('paid wave has not ended merely because a local trail closed it; weak reloa
   tape.splice(4,1);a.equal(observeCycleEntry(f).defer,false);
  }finally{one.observedBuyQuote=6;}
 });
+test('E1 after a paid exit waits below a native prior high while the original floor is held, not on a new defended wave',()=>{
+ const {WAIT_E1_PAID}=require('../cloud-worker/paper-cycle-entry');
+ const f=fixture();f.setup='E1';f.micro.setup='E1';f.dominant=null;
+ const step=5*unit,end=Math.floor(now/step)*step,exit=end-2*step+10;
+ const prior={symbol:sym,positionId:'paid',openedMs:end-8*step,closedMs:exit,reason:'STOP 0x0 / ESCADA',partialStage:1,netUsd:2,entry:90,initialStop:85,exit:98};
+ const t=Array.from({length:8},(_,i)=>({...one,marketTf:'5m',marketOpenTimeMs:end-(8-i)*step,marketCloseTimeMs:end-(7-i)*step-1,marketObservedAtMs:end-(7-i)*step,high:i===3?110:102,low:95}));
+ f.stream.closedWindow=(s,tf,n)=>tf==='1m'?[one]:tf==='5m'?t.slice(-n):[];
+ f.previous=[prior];a.equal(observeCycleEntry(f).reason,WAIT_E1_PAID);
+ f.micro.independent=true;a.equal(observeCycleEntry(f).defer,false);f.micro.independent=false;
+ f.episode={symbol:sym,asOfMs:now,state:'FRESH_BASE_PROVEN'};a.equal(observeCycleEntry(f).defer,false);f.episode=null;
+ f.price=111;a.equal(observeCycleEntry(f).defer,false);f.price=100;
+ t[6].low=84;a.equal(observeCycleEntry(f).defer,false);t[6].low=95;
+ f.setup='E2';f.micro.setup='E2';a.equal(observeCycleEntry(f).defer,false);f.setup='E1';f.micro.setup='E1';
+ f.liquidation={symbol:sym,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:30};a.equal(observeCycleEntry(f).defer,false);f.liquidation=null;
+ t.splice(6,1);a.equal(observeCycleEntry(f).defer,false);
+});
+test('failed E1 box waits for actual ceiling acceptance, not a micro spring label; distinct E2/E3 are preserved',()=>{
+ const {WAIT_E1_STOP}=require('../cloud-worker/paper-cycle-entry');
+ const f=fixture();f.setup='E1';f.micro.setup='E1';f.dominant=null;f.micro.independent=true;
+ f.previous=[{symbol:sym,positionId:'old',closedMs:now-2*unit,reason:'STOP LOSS',mfeReceiptPct:.5,entryBox:{floor:96,ceiling:104}}];
+ a.equal(observeCycleEntry(f).reason,WAIT_E1_STOP);
+ f.price=104.2;a.equal(observeCycleEntry(f).defer,false);f.price=100;
+ f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);f.micro.box.state='NO_CROSS';
+ f.micro.micro.state='ACIMA_NIVEL_RECUPERADO';a.equal(observeCycleEntry(f).defer,false);f.micro.micro.state='SEM_CONFIRMACAO_1M';
+ f.setup='E3';f.micro.setup='E3';a.equal(observeCycleEntry(f).defer,false);f.setup='E1';f.micro.setup='E1';
+ f.previous[0].mfeReceiptPct=4;a.equal(observeCycleEntry(f).defer,false);
+});

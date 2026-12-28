@@ -41,7 +41,7 @@ const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessage
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
-const {createMarketPulse,combineMarketContext,PATH:MARKET_PULSE_HISTORY}=require('./paper-market-pulse');
+const {createMarketPulse,createTickerSampler,combineMarketContext,PATH:MARKET_PULSE_HISTORY}=require('./paper-market-pulse');
 let paperMarketPulse=null;
 const {projectLab}=require('./paper-strategy-lab');
 const {rememberLotMinimum,observePath}=require('./paper-lot-minimum-shadow');
@@ -5515,7 +5515,7 @@ async function runCloudAlertCycle() {
 async function main() {
   const onceMode = process.argv.includes('--once');
   if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true')paperMarketPulse=createMarketPulse({
-    universe:paperOrderRules.universe,
+    universe:paperOrderRules.universe,fallbackRoster:true,wsSampler:createTickerSampler(),
     read:()=>fbReq(MARKET_PULSE_HISTORY,'GET',null,true),
     write:h=>fbReq(MARKET_PULSE_HISTORY,'PUT',h,true,ACK_ONLY)
   });
@@ -5598,6 +5598,7 @@ async function main() {
   dashboard?.stop();
   positionReporter?.stop();
   surfMarketFeed.close();
+  paperMarketPulse?.close();
   paperUsdmStream?.close();
   const [handoff,diaryHandoff,noticeHandoff]=await Promise.all([paperUsdmStream?.flush(true),paperDecisionDiary?.handoff(),paperExitNotices.handoff()]);
   if(noticeHandoff?.pending||noticeHandoff?.dropped)log('PAPER-EXIT-NOTICE','handoff_incomplete pending='+noticeHandoff.pending+' dropped='+noticeHandoff.dropped);
