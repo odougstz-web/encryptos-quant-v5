@@ -41,6 +41,8 @@ const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessage
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
+const {createMarketPulse,PATH:MARKET_PULSE_HISTORY}=require('./paper-market-pulse');
+let paperMarketPulse=null;
 const {projectLab}=require('./paper-strategy-lab');
 const {rememberLotMinimum,observePath}=require('./paper-lot-minimum-shadow');
 const {inspectEntryTrap}=require('./paper-entry-trap');
@@ -1822,7 +1824,7 @@ function recordSignalCandidate(tgState, event) {
     reason:event.reason||null,changed:decision?.changed||[],
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
-    ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,
+    ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,marketPulse:event.marketPulse??null,
     entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,reentryEpisodeShadow:event.structureAudit?.reentryEpisodeShadow??null,ignitionAcceptance:event.structureAudit?.ignitionAcceptance??null,macroCycleState:event.structureAudit?.macroCycle?.state??null,operationalStructureState:event.structureAudit?.operationalStructure?.state??null,operationalReentryState:event.structureAudit?.operationalReentry?.state??null,waveRenewalState:event.structureAudit?.waveRenewal?.state??null,entryWindowState:event.structureAudit?.entryWindow?.state??null,waveCeilingState:event.structureAudit?.waveCeiling?.state??null,entryProofState:event.structureAudit?.entryProof?.watches?.[0]||event.structureAudit?.entryProof?.state||null,dominantCycleState:event.structureAudit?.macroCycle?.dominant?.state||null,cycleEntryState:event.structureAudit?.cycleEntry?.state||null,cycleEntryWatch:event.structureAudit?.cycleEntry?.watches?.[0]||null,
     ...(event.structureAudit?.lotMinimumShadow?{lotMinimumShadow:event.structureAudit.lotMinimumShadow}:{}),
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
@@ -4751,6 +4753,7 @@ async function runCloudAlertCycle() {
   cfg.paperMarginRiskV2=Boolean(paperSession);
   if(paperSession){
     void paperOrderRules.refresh();
+    void paperMarketPulse?.refresh();
     cfg.paperOrderRules=paperOrderRules.get;
   }
   const canonicalEquity = Number(canonicalPaperState?.account?.equityUsd);
@@ -4832,6 +4835,7 @@ async function runCloudAlertCycle() {
     }
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
     const candidate = res.radarEntry || {};
+    const marketPulseContext=paperMarketPulse?.candidate(sym,Number.isSafeInteger(candidate.ts)?candidate.ts:Date.now())||null;
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
     const shadowInput = {
@@ -4889,6 +4893,7 @@ async function runCloudAlertCycle() {
       routeApproved: candidate.audit?.routeApproved ?? null,
       routeVeto: candidate.audit?.routeVeto ?? null,
       paperEntryContext: res.signal?.paperEntryContext ?? null,
+      marketPulse:marketPulseContext,
       phaseObserved: candidate.phaseEvidence?.phase ?? null,
       phaseClose5mSec: candidate.phaseEvidence?.close5mSec ?? null,
       phaseShadow: candidate.phaseShadow || null,
@@ -5163,6 +5168,7 @@ async function runCloudAlertCycle() {
       vec16: sig.vec16,
       mlEntryV3: sig.mlEntryV3 || null,
       paperEntryContext: sig.paperEntryContext || null,
+      paperMarketPulse:marketPulseContext,
       openedSec: Math.floor(Date.now() / 1000),
       telegramEntryStatus: cfg.notifyEntry ? 'pending' : 'disabled',
       telegramEntrySentAt: 0,
@@ -5331,6 +5337,7 @@ async function runCloudAlertCycle() {
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
     paperRuntimeHealth:paperRuntimeHealth?.snapshot()||null,
+    paperMarketPulse:paperMarketPulse?.snapshot()||null,
     paperMacroContext:macroLoader.status(),
     sweepContext,
     agentLearning:learning,
@@ -5504,6 +5511,11 @@ async function runCloudAlertCycle() {
 
 async function main() {
   const onceMode = process.argv.includes('--once');
+  if(!onceMode&&process.env.PAPER_USDM_STREAM_ENABLED==='true')paperMarketPulse=createMarketPulse({
+    universe:paperOrderRules.universe,
+    read:()=>fbReq(MARKET_PULSE_HISTORY,'GET',null,true),
+    write:h=>fbReq(MARKET_PULSE_HISTORY,'PUT',h,true,ACK_ONLY)
+  });
   if(!onceMode)paperDecisionDiary=createDecisionDiary({
     read:path=>fbReq(path,'GET',null,true),
     write:(path,changes)=>fbReq(path,'PATCH',changes,true,ACK_ONLY)

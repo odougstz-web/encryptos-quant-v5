@@ -33,6 +33,10 @@ function createRules({fetchImpl=globalThis.fetch,clock=Date.now,seed=fallback}={
     if(cached?.source!=='BINANCE_USDM_EXCHANGE_INFO'||!(age>=0&&age<=TTL)||!Array.isArray(row)||row.length!==4||!row.every(x=>Number.isFinite(x)&&x>0))return null;
     return {source:cached.source,observedAt:cached.observedAt,minQty:row[0],maxQty:row[1],stepSize:row[2],minNotional:row[3]};
   };
-  return {refresh,get};
+  // Read-only active USD-M roster, shared with the independent context observer.
+  const universe=()=>{const age=clock()-Number(cached?.observedAt);
+    return cached?.source==='BINANCE_USDM_EXCHANGE_INFO'&&age>=0&&age<=2*3600000
+      ?{observedAt:cached.observedAt,symbols:Object.keys(cached.rows||{})}:null;};
+  return {refresh,get,universe};
 }
 module.exports={parse,createRules};
