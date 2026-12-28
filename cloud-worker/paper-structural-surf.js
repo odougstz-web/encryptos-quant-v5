@@ -271,13 +271,42 @@ function selectMacroRunner(w,baseline,macro,wave,px,now,hasGap=false,hour=[]){
   return result(selected?'MACRO_TRAIL':'HOLD_MACRO_RUNNER','PAID_MACRO_EXPANSION',selected);
 }
 function proposeTrailDecision(w,rows,book,px,now,hour=[],runnerContext={}){
+
   const local=proposeTrailForFrame(w,rows,book,px,now,'15m');
   if(w.paperSurfTrailVersion!==3)return {trail:local,runner:null};
   const macro=proposeTrailForFrame(w,hour,book,px,now,'1h');
   const baseline=macro&&(!local||macro.stop>local.stop)?macro:local;
   const stair=proposeAdaptiveStair(w,rows,book,px,now,hour);
   const best=stair&&(!baseline||stair.stop>baseline.stop)?stair:baseline;
-  return selectMacroRunner(w,best,macro,runnerContext.wave,px,now,runnerContext.hasGap,hour);
+  const selected=selectMacroRunner(w,best,macro,runnerContext.wave,px,now,runnerContext.hasGap,hour);
+  // A historical one-minute gap is not an invalidation of a fresh native
+  // higher-timeframe trend. Keep the already binding stop: do not ratchet a
+  // paid runner onto a new local shelf solely because of missing old data.
+  const wave=runnerContext.wave,net=w.paperNetProtection;
+  const h=wave?.frames?.['1h'],f=wave?.frames?.['4h'];
+  const fresh=(v,tf)=>v&&v.count>=8&&v.at===Math.floor(now/FRAME[tf])*FRAME[tf]&&pos(v.close);
+  const paid=w.paperMacroRunnerVersion===1&&w.paperMacroRunnerPaper===true&&w.partialStage===2&&
+    partialsVerified(w,now)&&net?.source==='LIQ1_LEDGER_NET'&&pos(net.price)&&pos(net.realizedUsd)&&pos(w.realizedUsd)&&
+    pos(w.initialStop)&&w.stop>=Math.max(w.initialStop,net.price)&&px>w.stop;
+  if(!paid)return selected;
+  if(runnerContext.hasGap&&wave?.symbol===w.symbol&&wave.now===now&&wave.tf==='4h'&&
+     ['SUSTAINED','PULLBACK','RESUMPTION'].includes(wave.state)&&fresh(h,'1h')&&fresh(f,'4h')&&
+     f.expanding===true&&!['INVALIDATION','FALSE_BREAK'].includes(f.event)&&h.event!=='INVALIDATION'){
+    return {trail:macro&&macro.stop>w.stop&&macro.stop<px?macro:null,
+      runner:{...selected.runner,mode:'HOLD_MACRO_RUNNER',reason:'PAID_FRESH_MACRO_OLD_TAPE_GAP',tf:'4h'}};
+  }
+  // The progressive clock remains observational until replay can demonstrate
+  // that preserving the hourly leg does not sacrifice other winning trades.
+  if(!runnerContext.hasGap){
+    const maturity=require('./paper-mature-clock').matureClock(w,rows,hour,wave,now,px);
+    if(maturity&&selected.runner){
+      const candidate=macro&&macro.stop>w.stop&&macro.stop<px?macro:null;
+      const runner={...selected.runner,matureClock:maturity,maturityMode:'SHADOW_ONLY',
+        maturityStop:candidate?.stop??w.stop};
+      return {trail:selected.trail,runner,shadowTrail:candidate};
+    }
+  }
+  return selected;
 }
 function proposeTrail(w,rows,book,px,now,hour=[]){
   return proposeTrailDecision(w,rows,book,px,now,hour).trail;
