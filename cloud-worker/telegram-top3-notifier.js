@@ -2160,7 +2160,7 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
           const r=result.radarEntry,a=r.structureAudit;
           const previous=appendRecentEpisode(extras.episodeBySymbol?.[sym],extras.lastTradeBySym?.[sym]?.episodeSessionId===cfg.paperSessionId?extras.lastTradeBySym[sym].episode:null);
           if(result.signal)result=applyCycleEntry(result,observeCycleEntry({symbol:sym,setup:r.strategyKey,phase:r.phase??a.contextV1?.phase??a.legacyOriginal?.phase,now:r.ts,
-            price:result.signal.entry,stream:paperUsdmStream,dominant:a.macroCycle?.dominant,micro:a.microGate,operational:a.operationalStructure,previous,episode:a.reentryEpisodeShadow,
+            price:result.signal.entry,stream:paperUsdmStream,dominant:a.macroCycle?.dominant,micro:a.microGate,operational:a.operationalStructure,previous,episode:a.reentryEpisodeShadow,ltbValidity:a.ltbValidity,
             legacyReceipt:a.legacyReceipt,legacyOriginal:a.legacyOriginal,liquidation:a.liquidationWave||a.contextV1?.liquidationWave,enabled:extras.cycleEntryPaperEnabled===true}));
         }catch(_){/* missing causal evidence cannot veto */}
         // Same existing selected setup, no new global veto or synthetic trade.

@@ -72,3 +72,18 @@ test('settled funding is diary only, signed and idempotent with observed remaini
  assert.equal(observeSettledFunding(w,null,now,opened).status,'UNAVAILABLE');
  assert.equal(observeSettledFunding({...w,partials:[{at:now-3600000,qty:3}]},pool,now,opened).events[0].status,'QUANTITY_UNCERTAIN');
 });
+test('E1 post-stop recovery stop respects a defended earlier native root without increasing planned loss',()=>{
+ const now=1800000000010,unit=60000,symbol='TESTUSDT',end=Math.floor(now/unit)*unit;
+ const closes=[97,97.4,97.2,96,97.1,97.6,98,98.5,98.3,98.8,99,98.9];
+ const bars=closes.map((low,i)=>({marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketSymbol:symbol,marketTf:'1m',marketOpenTimeMs:end-(12-i)*unit,marketCloseTimeMs:end-(11-i)*unit-1,marketObservedAtMs:end-(11-i)*unit,low,high:100,open:99,close:99}));
+ const stream={closedWindow:()=>bars}, rows=tape(98);rows.at(-1).marketSymbol=symbol;
+ const cfg2={...cfg,paperMarginRiskV2:true,paperMarginPct:5,paperLossRoePct:50};
+ const reentry={kind:'HARD_STOP',route:'STOP_NEW_DEFENDED_BASE',symbol,status:'READY',watchVersion:2,newWave:true,closedMs:end-13*unit,confirmedMs:end-unit,structuralStop:98,defendedLow:98.5,reclaimHigh:99.5,floor:97};
+ const params={rows,entry:100,setup:'E1',cfg:cfg2,reentry,symbol,now};
+ const old=structuralRisk(params),fresh=structuralRisk({...params,stream});
+ assert.equal(fresh.rootFloor.low,96);assert.ok(fresh.stop<96);assert.ok(fresh.leverage<old.leverage);
+ assert.ok(-fresh.estimatedStopRoePct<=-old.estimatedStopRoePct+1e-9);
+ assert.equal(structuralRisk({...params,stream,setup:'E3'}).rootFloor,undefined);
+ assert.equal(structuralRisk({...params,stream:{closedWindow:()=>bars.slice(1)}}).rootFloor,undefined);
+ assert.equal(structuralRisk({...params,stream,reentry:{...reentry,closedMs:end-7*unit}}).rootFloor,undefined);
+});

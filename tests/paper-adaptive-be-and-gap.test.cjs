@@ -80,3 +80,11 @@ test('official net contract units may confirm fuel independently of unavailable 
  a.equal(read({positioning:{native:{...positioning.native,source:'BINANCE_USDM_OI_CONTRACTS',lsrDeltaPct:null}}}).mode,'DEFER');
  a.equal(read({positioning:{eassets:{source:'EASSETS_OBSERVED_NOT_CONTRACT_UNITS',oiChange:'UP',oiWindow:{changePct:20},lsrTrend:'DOWN'}}}).mode,'PROTECT');
 });
+test('higher frame and native fuel review is observational, not a new authorization to delay BE',()=>{
+ const hour={event:'ACCEPTED',expanding:true,lows:[88,90],support:{value:90,confirmedAt:t-M},at:t-M};
+ const d=read({hour,positioning:null});a.equal(d.mode,'PROTECT');a.equal(d.review.mode,'SHADOW_ONLY');
+ a.equal(d.review.hour.support.value,90);a.equal(d.review.nativeFuelStatus,'NATIVE_OI_UNAVAILABLE');
+ a.equal(E.step(w,103.5,null,{paperAdaptiveBeDecision:d}).beLocked,true);
+ const down=read({hour,positioning:{native:{...positioning.native,oiDeltaUnits:-1}}});
+ a.equal(down.review.nativeFuelStatus,'NATIVE_OI_NON_POSITIVE');a.equal(down.mode,'PROTECT');
+});
