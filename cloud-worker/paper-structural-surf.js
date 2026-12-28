@@ -225,8 +225,30 @@ function recoveredHourlyRange(w,baseline,wave,px,now,hour){
    !(b.close>Math.max(a.high,four.high)&&c.close>Math.max(b.high,four.high)&&b.low>w.initialStop&&c.low>b.low))return null;
  return {tf:'1h',recoveredCeiling:four.high,failed4hAt:four.at,firstAcceptance:b.marketCloseTimeMs+1,lastAcceptance:c.marketCloseTimeMs+1,defendedLow:b.low};
 }
+// Snapshot diagnostics only. Preserve the original selection and every
+// binding stop, including the net floor when a macro runner is on hold.
+function runnerDiagnostics(w,px,now,hasGap=false){
+  const flags=[],net=w.paperNetProtection;
+  if(hasGap)flags.push('HISTORY_GAP');
+  if(!w.partialStage)flags.push('NO_PAID_STAGE');
+  else {
+    if(!partialsVerified(w,now))flags.push('PARTIALS_UNVERIFIED');
+    if(!Array.isArray(w.partials)||w.partials.some(p=>!Number.isFinite(p?.netUsd))||
+       !pos(w.realizedUsd)||Math.abs(w.partials.reduce((s,p)=>s+p.netUsd,0)-w.realizedUsd)>1e-7)
+      flags.push('NET_MISMATCH');
+    if(net?.source!=='LIQ1_LEDGER_NET'||!pos(net.price)||!pos(net.realizedUsd))flags.push('NO_NET_RECEIPT');
+    else {
+      if(!pos(net.remainingQty)||Math.abs(net.remainingQty-w.qtyOpen)>Math.max(1e-10,w.qtyInitial*1e-8))flags.push('RECEIPT_QTY');
+      if(Math.abs(net.realizedUsd-w.realizedUsd)>1e-7)flags.push('RECEIPT_NET');
+    }
+  }
+  if(!pos(w.initialStop)||!pos(w.stop)||w.stop<Math.max(w.initialStop,net?.price||0))flags.push('INVALID_STOP');
+  if(!pos(px)||px<=w.stop)flags.push('STOP_OR_PRICE');
+  return flags;
+}
 function selectMacroRunner(w,baseline,macro,wave,px,now,hasGap=false,hour=[]){
   const result=(mode,reason,trail)=>({trail,runner:{version:1,mode,reason,tf:wave?.tf??null,
+    ...(reason==='NET_OR_DATA_NOT_VERIFIED'?{unverified:runnerDiagnostics(w,px,now,hasGap)}:{}),
     localStop:baseline?.stop??null,macroStop:macro?.stop??null}});
   if(w.paperMacroRunnerVersion!==1)return {trail:baseline,runner:null};
   if(w.paperMacroRunnerPaper!==true)return result('BASELINE','DISABLED',baseline);
@@ -403,4 +425,4 @@ function readMacroSurf(stream,symbol,price,now,native,hour=null){
   return {mode:'CONTEXT_ONLY',observedAt:now,referenceSource:'BINANCE_USDM_CLOSED_PIVOTS',references:references.slice(0,4),
     eassets:fresh?native:null};
 }
-module.exports={partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,proposeTrailDecision,selectMacroRunner,recoveredHourlyRange,proposeAdaptiveStair,advanceLiquiditySurf};
+module.exports={runnerDiagnostics,partialsVerified,readNativeSurfContext,readMacroSurf,exactExitTape,readStructuralExitTape,closedSurfStructure,readSurfStructure,closedMacroSurfStructure,readMacroSurfStructure,proposeTrail,proposeTrailDecision,selectMacroRunner,recoveredHourlyRange,proposeAdaptiveStair,advanceLiquiditySurf};
