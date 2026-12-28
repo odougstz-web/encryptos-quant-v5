@@ -17,3 +17,34 @@ test('E3 prior hard loss and old proof, closed box returned at live quote below 
 test('actual accepted short liquidation, stale receipt, independent new base and missing native flows preserve',()=>{const x=input();a.equal(observeEntryProof({...x,liquidation:{symbol,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50}}).defer,false);a.equal(observeEntryProof({...x,liquidation:{symbol,asOfMs:now,accepted:true,stage:'MONITORING'}}).defer,true);a.equal(observeEntryProof({...x,stream:{closedWindow:()=>[]}}).defer,false);a.equal(observeEntryProof({...x,operational:{...x.operational,asOfMs:now-1}}).defer,false);});
 test('damaged macro E2 and paid E3 weak demand recorded but not blanket-vetoed',()=>{const x=input('E2');x.micro.independent=true;a.deepEqual(observeEntryProof(x).watches,['MACRO_LOWER_RANGE_LOST_E2_REBOUND']);a.equal(observeEntryProof(x).defer,false);const y=input('E3');y.prior.netUsd=1;y.prior.reason='STOP ESTRUTURAL SURF';a.deepEqual(observeEntryProof(y).watches,['PAID_WAVE_OLD_PROOF_DUAL_HTF_RESISTANCE']);a.equal(observeEntryProof(y).defer,false);});
 test('gate only executes when qualified and enabled',()=>{const x=input(),r=()=>({signal:{entry:101,stop:98},radarEntry:{structureAudit:{entryDecision:{}},plan:{valid:true,stop:98}}});a.equal(applyEntryProof(r(),observeEntryProof(x)).signal,null);const y=r();a.equal(applyEntryProof(y,observeEntryProof({...x,enabled:false})).signal,y.signal);});
+
+const {observeHigherReload}=require('../cloud-worker/paper-entry-proof');
+function reloadInput(relative=false){
+ const x=input('E3'); x.prior.entry=99;
+ const row=(sym,tf,idx,n,close=100)=>{const ms={'1m':60000,'5m':300000,'1h':3600000}[tf],end=Math.floor(now/ms)*ms,start=end-(n-idx)*ms;
+  return {marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketOpenTimeMs:start,marketCloseTimeMs:start+ms-1,marketObservedAtMs:start+ms,open:100,close,high:Math.max(102,close),low:98,volume:100,observedBuyQuote:45};};
+ const bars=(sym,tf,n)=>Array.from({length:n},(_,i)=>row(sym,tf,i,n,relative&&sym===symbol&&tf==='1h'&&i===n-1?109:100));
+ x.stream={closedWindow:bars};return x;
+}
+test('higher-price reload after paid loss, weak 15m demand, no 1m acceptance is shadow only',()=>{
+ const x=reloadInput(),r=observeHigherReload(x);
+ a.equal(r.state,'SHADOW_RELOAD_HIGHER_PRICE_WEAK');a.equal(r.defer,false);a.equal(r.buyShare,.45);
+ const proof=observeEntryProof(x);a.equal(proof.watches[0],r.state);a.equal(proof.defer,false);
+ const candidate={signal:{entry:101},radarEntry:{structureAudit:{entryDecision:{}}}};a.equal(applyEntryProof(candidate,proof).signal,candidate.signal);
+});
+test('strong aligned hourly relative strength preserves a reload',()=>{
+ const x=reloadInput(true);a.equal(observeHigherReload(x).state,'SHADOW_RELOAD_RELATIVE_PRESERVED');
+});
+test('independent acceptance, short liquidation, profit, prior expiry, cheaper entry and missing history never flag',()=>{
+ const x=reloadInput();for(const y of [
+ {...x,micro:{...x.micro,independent:true}},{...x,independent:true},
+ {...x,liquidation:{symbol,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50}},
+ {...x,prior:{...x.prior,netUsd:1}},{...x,prior:{...x.prior,closedMs:now-13*3600000}},
+ {...x,price:98},{...x,stream:{closedWindow:(sym,tf,n)=>tf==='1h'?[]:x.stream.closedWindow(sym,tf,n)}}]){
+ a.equal(observeHigherReload(y),null);
+ }
+});
+test('trigger requires confirmed demand and consecutive native candles, not future/gap/spot or missing buy data',()=>{
+ const x=reloadInput(),alter=(fn)=>({closedWindow:(sym,tf,n)=>x.stream.closedWindow(sym,tf,n).map((b,i)=>fn(b,i,tf))});
+ for(const stream of [alter((b,i,tf)=>tf==='5m'&&i===1?{...b,observedBuyQuote:undefined}:b),alter((b,i,tf)=>tf==='5m'&&i===0?{...b,marketObservedAtMs:now+1}:b),alter((b,i,tf)=>tf==='1m'&&i===2?{...b,marketSource:'SPOT'}:b),alter((b,i,tf)=>tf==='5m'?{...b,observedBuyQuote:55}:b),alter((b,i,tf)=>tf==='1m'&&i===4?{...b,close:103,high:103}:b)])a.equal(observeHigherReload({...x,stream}),null);
+});
