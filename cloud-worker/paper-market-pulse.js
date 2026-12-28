@@ -113,3 +113,68 @@ function createMarketPulse({universe,read,write,fetchImpl=globalThis.fetch,clock
  return {refresh,snapshot,candidate};
 }
 module.exports={PATH,aggregateTicker,classifyPulse,historyWindow,createMarketPulse};
+
+// Combine observations on the decision clock; no second parallel decision.
+// Missing OI / LSR / candle data stays null. BTC regime is the existing
+// worker's label; native relative returns are independently clock-aligned.
+function combineMarketContext({pulse,symbol,now,stream,radar,btcRegime}={}){
+ const {confirmed}=require('./paper-agent-context');
+ const code=x=>typeof x==='string'&&/^[A-Z0-9_:-]+$/.test(x)&&x.length<=65?x:null;
+ const finite=x=>Number.isFinite(x)?x:null;
+ const sign=x=>Number.isFinite(x)?x>0?'UP':x<0?'DOWN':'FLAT':null;
+ const a=radar?.structureAudit||{},ctx=radar?.learningContext;
+ const at=Number.isSafeInteger(now)&&radar?.symbol===symbol&&radar.ts===now;
+ const exact=x=>at&&x?.symbol===symbol&&x.asOfMs===now;
+ const nativeClock=(sym,tf,count)=>{
+  if(!at)return null;
+  const step=tf==='15m'?15*MIN:HOUR;
+  const allowed=new Set(['BINANCE_USDM_PUBLIC_WS','BINANCE_USDM_PUBLIC_REST','BINANCE_USDM_RECORDER_WS','BINANCE_USDM_FINAL_ALIGNED_AGGREGATE',
+   'BINANCE_USDM_FINAL_5M_AGGREGATE','BINANCE_USDM_PUBLIC_ARCHIVE_1H','BINANCE_USDM_FINAL_15M_AGGREGATE']);
+  const rows=confirmed(stream?.closedWindow?.(sym,tf,count,now)||[],sym,tf,now,allowed);
+  if(rows.length!==count||rows.at(-1).marketCloseTimeMs+1!==Math.floor(now/step)*step)return null;
+  return round((rows.at(-1).close/rows[0].open-1)*100);
+ };
+ const btcMicro=nativeClock('BTCUSDT','15m',1),coinMicro=nativeClock(symbol,'15m',1);
+ const btc15=nativeClock('BTCUSDT','15m',4),coin15=nativeClock(symbol,'15m',4);
+ const btc4=nativeClock('BTCUSDT','1h',4),coin4=nativeClock(symbol,'1h',4);
+ const liq=exact(a.liquidationWave)?a.liquidationWave:exact(a.contextV1?.liquidationWave)?a.contextV1.liquidationWave:null;
+ const p=liq?.positioning,native=p?.native,ea=p?.eassets;
+ const nativeFresh=Number.isSafeInteger(native?.end)&&native.end<=now&&now-native.end<=30*MIN;
+ const eFresh=Number.isSafeInteger(ea?.oiWindow?.sourceBatchMs)&&ea.oiWindow.sourceBatchMs<=now&&now-ea.oiWindow.sourceBatchMs<=2*MIN;
+ const oi=nativeFresh&&Number.isFinite(native.oiDeltaUnits)?sign(native.oiDeltaUnits):eFresh?code(ea.oiChange):null;
+ const lsr=nativeFresh&&Number.isFinite(native.lsrDeltaPct)?sign(native.lsrDeltaPct):eFresh?code(ea.lsrTrend):null;
+ const observedShort=liq?.source==='USD_M_FORCE_ORDER_SAMPLE'&&liq.stage==='UPPER_SWEEP_OBSERVED_ACCEPTED'&&liq.accepted===true&&Number.isFinite(liq.nearShortUsd)&&liq.nearShortUsd>0;
+ const micro=at&&a.microGate?.at===now?a.microGate:null;
+ const op=exact(a.operationalStructure)?a.operationalStructure:null;
+ const macro=exact(a.macroCycle)?a.macroCycle:null;
+ const buyer=exact(ctx)&&ctx.close1mMs===Math.floor(now/MIN)*MIN&&Number.isFinite(ctx.buyShare)?round(ctx.buyShare*100):null;
+ const validPulse=pulse?.status==='OBSERVED'&&Number.isSafeInteger(pulse.observedAt)&&pulse.observedAt<=now&&now-pulse.observedAt<=FRESH;
+ const relative1h=btc15!==null&&coin15!==null?round(coin15-btc15):null;
+ const relative4h=btc4!==null&&coin4!==null?round(coin4-btc4):null;
+ const box=code(micro?.box?.state|| (exact(ctx)?ctx.box?.state:null));
+ const microState=code(micro?.micro?.state|| (exact(ctx)?ctx.microAcceptance?.state:null));
+ const accepted=micro?.independent===true||['ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO'].includes(microState)||box==='ABOVE';
+ const macroState=code(macro?.state),dominant=code(macro?.dominant?.state);
+ const macroEvents=at&&a.contextV1?.asOfMs===now?a.contextV1.structure:null;
+ const dominantFrames=macro?.dominant?.symbol===symbol&&macro.dominant.asOfMs===now?macro.dominant.frames:null;
+ const macroAdverse=['1h','4h'].some(tf=>['FALSE_BREAK','INVALIDATION'].includes(macroEvents?.[tf]))||
+  (dominantFrames?.['4h']?.state==='POST_WAVE_DECLINE'&&dominantFrames?.['1d']?.state==='POST_WAVE_DECLINE');
+ const proof={collective:validPulse?pulse.state:null,btc:{regimeReported:code(btcRegime?.code),return15m:btcMicro,return1h:btc15,return4h:btc4},
+  relative:{return15m:btcMicro!==null&&coinMicro!==null?round(coinMicro-btcMicro):null,return1h:relative1h,return4h:relative4h,return24h:validPulse&&finite(pulse.candidateRet)!==null&&finite(pulse.btcRet)!==null?round(pulse.candidateRet-pulse.btcRet):null},
+  structure:{phase:exact(ctx)?code(ctx.phase):null,box,micro:microState,emaMicro:code(micro?.ema),macro:macroState,dominant,
+    events:macroEvents?Object.fromEntries(['15m','1h','4h','1d'].map(tf=>[tf,code(macroEvents[tf])])):null,
+    dominantFrames:dominantFrames?Object.fromEntries(['1h','4h','1d'].map(tf=>[tf,code(dominantFrames[tf]?.state)])):null,
+    operations:op?Object.fromEntries(['15m','1h','4h'].map(tf=>[tf,code(op.frames?.[tf]?.state)])):null},
+  demand:{buyerPct:buyer,tpsRatioReported:exact(ctx)?finite(ctx.tps):null,oi,lsr,positioningSource:nativeFresh?code(native.source):eFresh?'EASSETS_5M_WINDOW':null,
+    liquidation:code(liq?.stage),observedAcceptedShort:observedShort,nearShortUsd:liq?finite(liq.nearShortUsd):null}};
+ let watch='CONTEXT_MIXED';
+ if(!validPulse||!at)watch='CONTEXT_UNAVAILABLE';
+ else if(observedShort&&relative1h!==null&&relative1h>0)watch='RELATIVE_SHORT_LIQUIDATION_ACCEPTED';
+ else if(accepted&&macroAdverse)watch='REVIEW_MICRO_AGAINST_MACRO';
+ else if(accepted&&relative1h!==null&&relative1h>0&&buyer!==null&&buyer>=55&&oi==='UP')watch='RELATIVE_DEMAND_ACCEPTED';
+ else if(['COOLING_AFTER_BREADTH','SELECTIVE_SPIKE','SELECTIVE_EXPANSION'].includes(pulse.state)&&
+   ['NO_CROSS','RETURNED','TOUCHED'].includes(box)&&micro?.independent===false&&
+   buyer!==null&&buyer<50&&relative1h!==null&&relative1h<=0&&!observedShort)watch='REVIEW_WEAK_RELATIVE_REBOUND';
+ return {version:1,mode:'SHADOW_ONLY',asOfMs:at?now:null,watch,proof};
+}
+module.exports.combineMarketContext=combineMarketContext;

@@ -51,3 +51,21 @@ test('absent roster and HTTP denial are diagnostic only',async()=>{
  const bad=createMarketPulse({universe:()=>({symbols:roster}),clock:()=>clock,fetchImpl:async()=>({ok:false,status:451})});
  await bad.refresh();a.equal(bad.snapshot().status,'TICKER_HTTP_451');a.equal(bad.snapshot().state,'UNAVAILABLE');
 });
+test('fusion uses BTC, relative native closes, structure, real positioning and liquidation on exact decision clock; never vetoes',()=>{
+ const {combineMarketContext}=require('../cloud-worker/paper-market-pulse');const sym='AAAUSDT',now=T;
+ const stream={closedWindow:(s,tf,count,at)=>{const step=tf==='15m'?15*60000:H;const end=Math.floor(at/step)*step;
+  return Array.from({length:count},(_,i)=>{const start=end-(count-i)*step,price=100+i*(s===sym?2:.1);return {marketSymbol:s,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',marketOpenTimeMs:start,marketCloseTimeMs:start+step-1,marketObservedAtMs:start+step,open:price,close:price+1,high:price+2,low:price-1};});}};
+ const pulse={state:'ROTATION',status:'OBSERVED',observedAt:now-500,btcRet:-.2,candidateRet:7};
+ const row={symbol:sym,ts:now,learningContext:{symbol:sym,asOfMs:now,close1mMs:Math.floor(now/60000)*60000,buyShare:.62,phase:'F2'},
+  structureAudit:{microGate:{at:now,box:{state:'ABOVE'},micro:{state:'ACIMA_TETO_1M'},independent:true},
+   liquidationWave:{symbol:sym,asOfMs:now,source:'USD_M_FORCE_ORDER_SAMPLE',stage:'NEW_FUEL_COMPATIBLE',accepted:true,nearShortUsd:0,
+    positioning:{native:{end:now-1000,source:'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR',oiDeltaUnits:10,lsrDeltaPct:-1}}}}};
+ const f=()=>combineMarketContext({pulse,symbol:sym,now,stream,radar:row,btcRegime:{code:'NORMAL'}});
+ let x=f();a.equal(x.watch,'RELATIVE_DEMAND_ACCEPTED');a.equal(x.proof.demand.oi,'UP');a.equal(x.proof.demand.lsr,'DOWN');a.ok(x.proof.relative.return1h>0);a.equal(x.proof.btc.regimeReported,'NORMAL');a.equal(x.defer,undefined);
+ row.structureAudit.contextV1={asOfMs:now,structure:{'4h':'INVALIDATION'}};a.equal(f().watch,'REVIEW_MICRO_AGAINST_MACRO');
+ row.structureAudit.liquidationWave.positioning.native.oiDeltaUnits=-10;
+ row.structureAudit.liquidationWave.stage='UPPER_SWEEP_OBSERVED_ACCEPTED';row.structureAudit.liquidationWave.nearShortUsd=123;
+ a.equal(f().watch,'RELATIVE_SHORT_LIQUIDATION_ACCEPTED');
+ row.structureAudit.liquidationWave.asOfMs=now-1000;x=f();a.equal(x.proof.demand.oi,null);a.equal(x.proof.demand.observedAcceptedShort,false);
+ pulse.observedAt=now+1;x=f();a.equal(x.watch,'CONTEXT_UNAVAILABLE');
+});

@@ -41,7 +41,7 @@ const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessage
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
 let paperRuntimeHealth=null;
 const paperOrderRules=require('./paper-usdm-order-rules').createRules();
-const {createMarketPulse,PATH:MARKET_PULSE_HISTORY}=require('./paper-market-pulse');
+const {createMarketPulse,combineMarketContext,PATH:MARKET_PULSE_HISTORY}=require('./paper-market-pulse');
 let paperMarketPulse=null;
 const {projectLab}=require('./paper-strategy-lab');
 const {rememberLotMinimum,observePath}=require('./paper-lot-minimum-shadow');
@@ -4835,7 +4835,10 @@ async function runCloudAlertCycle() {
     }
     const dataUnavailable = res.coverageStatus === 'DATA_UNAVAILABLE' || res.veto==='sem_candles_suficientes';
     const candidate = res.radarEntry || {};
-    const marketPulseContext=paperMarketPulse?.candidate(sym,Number.isSafeInteger(candidate.ts)?candidate.ts:Date.now())||null;
+    const pulseAt=Number.isSafeInteger(candidate.ts)?candidate.ts:Date.now();
+    let marketPulseContext=paperMarketPulse?.candidate(sym,pulseAt)||null;
+    if(marketPulseContext)try{marketPulseContext={...marketPulseContext,fusion:combineMarketContext({
+      pulse:marketPulseContext,symbol:sym,now:pulseAt,stream:paperUsdmStream,radar:candidate,btcRegime})};}catch(_){/* diagnostic only */}
     const signalId = `TG_SIG_${cycle}_${sym}_${discoverySide}_${nowSec}`;
     candidate.discoverySources = sources;
     const shadowInput = {
