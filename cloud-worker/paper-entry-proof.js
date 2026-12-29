@@ -7,6 +7,7 @@ const {observedLiquidation}=require('./paper-wave-ceiling');
 const pos=x=>Number.isFinite(x)&&x>0;
 const tfMs={'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
 const WAIT_HOUR='PAPER_WAIT_CROSS_SETUP_CEILING_ACCEPTANCE';
+const WAIT_RELOAD='PAPER_WAIT_HIGHER_RELOAD_ACCEPTANCE';
 const WAIT_BOX='PAPER_WAIT_RETURNED_BOX_NEW_ACCEPTANCE';
 const liveFrame=(f,tf,now)=>f?.closedAt===Math.floor(now/tfMs[tf])*tfMs[tf];
 const below=(f,tf,now,price)=>liveFrame(f,tf,now)&&f.state==='BELOW_ACTIVE_LINE'&&Number.isInteger(f.active?.touches)&&f.active.touches>=3&&pos(f.active.projected)&&price<f.active.projected;
@@ -59,6 +60,19 @@ function observeEntryProof({symbol,setup,now,price,stream,prior,micro,macro,oper
  if(!independent&&setup==='E3'&&matches&&prior.reason==='STOP LOSS'&&old&&micro.box?.state==='ABOVE'&&pos(micro.box.ceiling)&&price<micro.box.ceiling&&
   one.close>micro.box.ceiling&&below(frames['5m'],'5m',now,price)&&below(frames['15m'],'15m',now,price))
   return rec('WAIT_RETURNED_BOX_NEW_ACCEPTANCE',flags,WAIT_BOX,{priorPositionId:prior.positionId,level:micro.box.ceiling,lastClose:one.close});
+ // Promote the previously recorded contradiction in the existing proof
+ // route, not a separate selector. An independently proven base, accepted
+ // short liquidations, and aligned relative expansion already release it.
+ if(higherReload?.state==='SHADOW_RELOAD_HIGHER_PRICE_WEAK'){
+   // A fresh 4h retest of an accepted range represents a defended base,
+   // not merely a weak 1m reload (PLAY). Verify both macro clock and bars.
+   const f=m['4h'];
+   const {closed,describe}=require('./paper-fractal');
+   const retest=f?.lastClosedAt===Math.floor(now/tfMs['4h'])*tfMs['4h']&&
+     f.state==='RENEWED_EXPANSION'&&describe(closed(stream,symbol,'4h',now))?.event==='DEFENDED_RETEST';
+   if(!retest)return rec('WAIT_HIGHER_RELOAD_ACCEPTANCE',flags,WAIT_RELOAD,{higherReload});
+   flags.push('DEFENDED_4H_RETEST_PRESERVED');
+ }
  const vol=ignition?.symbol===symbol&&ignition.asOfMs===now?ignition.demand?.volumeRatio:null;
  if(setup==='E2'&&m['4h']?.lastClosedAt===Math.floor(now/14400000)*14400000&&
   ['RANGE_LOWER_LOST','POST_WAVE_REBOUND_UNRECLAIMED','POST_WAVE_DECLINE'].includes(m['4h'].state)&&below(frames['15m'],'15m',now,price)&&below(frames['4h'],'4h',now,price)&&
@@ -71,8 +85,8 @@ function observeEntryProof({symbol,setup,now,price,stream,prior,micro,macro,oper
 function applyEntryProof(result,receipt){
  const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
  a.entryProof=receipt;
- if(!result.signal||!receipt.defer||![WAIT_HOUR,WAIT_BOX].includes(receipt.reason)||!a.entryDecision)return result;
+ if(!result.signal||!receipt.defer||![WAIT_HOUR,WAIT_BOX,WAIT_RELOAD].includes(receipt.reason)||!a.entryDecision)return result;
  a.entryDecision.executionVeto=receipt.reason;a.firstEffectiveVeto=receipt.reason;radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+receipt.reason;radar.plan={...radar.plan,valid:false};
  return {...result,signal:null,veto:receipt.reason};
 }
-module.exports={observeHigherReload,observeEntryProof,applyEntryProof,WAIT_HOUR,WAIT_BOX};
+module.exports={observeHigherReload,observeEntryProof,applyEntryProof,WAIT_HOUR,WAIT_BOX,WAIT_RELOAD};
