@@ -80,3 +80,31 @@ test('entry timing receipt is compact and state changes are durable',async()=>{
  d.observeCycle([event(f.tick(),'PAPER_E3_WAIT_DAMAGED_RANGE_ACCEPTANCE',{structureAudit:{entryWindow:{state:'ACCEPTANCE_PRESERVED',raw:'SECRET'}}})]);await d.flush();
  assert.equal(f.rows.length,2);assert.equal(f.rows[0].entryWindowState,"WAIT_DAMAGED_RANGE_ACCEPTANCE");assert.equal(f.rows[1].entryWindowState,"ACCEPTANCE_PRESERVED");assert.doesNotMatch(JSON.stringify(f.rows),/SECRET/);
 });
+
+test('same wave first clock persists through intake/rotation, a different native proof gets its own clock',async()=>{
+ const f=fake();let d=createDecisionDiary(f.observe); const at=f.tick();
+ const identity=(key,scope='STRUCTURAL_ACCEPTANCE_ONLY')=>({mode:'SHADOW_ONLY',symbol:'SKYAIUSDT',state:'REUSED_EXECUTED_PROOF',proofKey:key,originPositionId:'PAPER_ROOT',liquidityScope:scope});
+ d.observeCycle([event(at,'WAIT',{structureAudit:{waveIdentityShadow:identity('4h:1:2:3')}})]);await d.flush();
+ const intake={bySymbol:{SKYAIUSDT:{status:'NOT_QUEUED',reason:'top10_fora_top5',ts:f.tick()}}};
+ d.observeCycle([],intake);await d.flush();d=createDecisionDiary(f.observe);
+ d.observeCycle([event(f.tick(),'WAIT',{structureAudit:{waveIdentityShadow:identity('4h:1:2:3','LOCAL_SWEEP_HELD')}})]);await d.flush();
+ assert.equal(f.rows.at(-1).firstSelectedAt,at);assert.equal(f.rows.at(-1).proofFirstSeenAt,at);
+ const next=f.tick();d.observeCycle([event(next,'WAIT',{structureAudit:{waveIdentityShadow:identity('4h:4:5:6')}})]);await d.flush();
+ assert.equal(f.rows.at(-1).firstSelectedAt,at);assert.equal(f.rows.at(-1).proofFirstSeenAt,next);
+});
+test('wave identity remains rooted in the same canonical session across close and setup change, no local liquidity masquerading as parent',()=>{
+ const {indexWaveOrigins,observeWaveIdentity}=require('../cloud-worker/paper-wave-memory');
+ const symbol='SKYAIUSDT',session='session',p={tf:'4h',pivots:[{at:1},{at:2}],breakMs:3};
+ const row=(id,at,status,entry,setup='E3',ses=session)=>({id,symbol,paperSessionId:ses,side:'LONG',source:'PAPER_CLOUD',status,entry,
+  snapshot:{legacyPaperReceipt:{symbol,decidedMs:at,setup,ltbProof:p}}});
+ const origins=indexWaveOrigins({a:row('A',10,'CLOSED',100),b:row('B',20,'OPEN',120,'E2'),c:row('OTHER',5,'CLOSED',50,'E1','different')},session,30);
+ const receipt={symbol,decidedMs:30,ltbProof:p};
+ const paidWave={symbol,asOfMs:30,state:'PAID_WAVE_BELOW_LEADER',leader:150,rootPositionId:'A'};
+ const liquidation={symbol,asOfMs:30,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:10,regions:[{side:'SHORT_LIQ',held:true,level:110,lastAt:29,knownAt:15}]};
+ const r=observeWaveIdentity({symbol,setup:'E1',now:30,price:120,receipt,origins:origins[symbol],paidWave,liquidation});
+ assert.equal(r.state,'SAME_PAID_PARENT');assert.equal(r.originPositionId,'A');assert.equal(r.previousUses,2);
+ assert.equal(r.liquidityScope,'LOCAL_SWEEP_HELD');assert.equal(r.parentLeader,150);
+ const s=observeWaveIdentity({symbol,setup:'E2',now:30,price:120,receipt,origins:origins[symbol],liquidation:{...liquidation,stage:'MONITORING',accepted:true,nearShortUsd:0,regions:[]}});
+ assert.equal(s.state,'REUSED_EXECUTED_PROOF');assert.equal(s.liquidityScope,'STRUCTURAL_ACCEPTANCE_ONLY');
+ assert.equal(s.mode,'SHADOW_ONLY');assert.ok(!('defer' in s));
+});

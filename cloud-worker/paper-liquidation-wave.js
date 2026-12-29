@@ -59,13 +59,15 @@ function describeLiquidationWave({symbol,now,price,stream,observation,pool,timel
  const nearUsd=side=>Math.round(near.filter(e=>e.side===side).reduce((n,e)=>n+e.usd,0));
  const shortNear=nearUsd('SHORT_LIQ'),longNear=nearUsd('LONG_LIQ');
  const up=positive(price)&&last&&prev&&last.close>prev.close&&price>=prev.close;
- const m=wave?.frames||{},accepted=Boolean(hits.some(h=>h.held)||['ACCEPTED','DEFENDED_RETEST'].includes(m['5m']?.event));
+ const m=wave?.frames||{},shortHeld=hits.some(h=>h.side==='SHORT_LIQ'&&h.held===true),
+   accepted=Boolean(shortHeld||['ACCEPTED','DEFENDED_RETEST'].includes(m['5m']?.event));
  const structureFailed=Boolean(last&&hits.some(h=>h.side==='SHORT_LIQ'&&last.close<h.level&&price<h.level)&&
   m['1m']?.event==='INVALIDATION'&&['FALSE_BREAK','INVALIDATION'].includes(m['5m']?.event));
  let stage='MONITORING';
  if(!valid)stage='LIQUIDATIONS_UNAVAILABLE';
  else if(structureFailed&&shortNear>0)stage='REJECTION_AFTER_OBSERVED_SWEEP';
- else if(shortNear>0&&up&&accepted)stage='UPPER_SWEEP_OBSERVED_ACCEPTED';
+ else if(shortNear>0&&up&&shortHeld)stage='UPPER_SWEEP_OBSERVED_ACCEPTED';
+ else if(shortNear>0&&!shortHeld)stage='SHORT_SWEEP_UNCONFIRMED';
  else if(up&&accepted&&oi==='UP'&&lsr==='DOWN')stage='NEW_FUEL_COMPATIBLE';
  else if(up&&oi==='DOWN')stage='PRICE_UP_OI_DOWN_CAUSE_UNVERIFIED';
  return {version:1,mode:'CONTEXT_ONLY',symbol,asOfMs:now,source:valid?observation.source:null,observedAt:valid?at:null,

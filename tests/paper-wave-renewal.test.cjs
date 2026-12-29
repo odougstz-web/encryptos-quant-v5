@@ -23,7 +23,8 @@ test('BIRB style fresh spring is not blocked; FRAX new E1, independent break, fr
  x=input();x.setup='E1';x.micro.setup='E1';delete x.legacyReceipt.ltbContextProof;a.equal(observe(x).defer,false);
  x=input();x.episode.state='FRESH_BASE_PROVEN';a.equal(observe(x).defer,false);
  x=input();x.micro.box.state='ABOVE';a.equal(observe(x).defer,false);
- x=input();x.liquidation.accepted=true;a.equal(observe(x).defer,false);
+ x=input();x.liquidation.accepted=true;x.liquidation.stage='UPPER_SWEEP_OBSERVED_ACCEPTED';x.liquidation.nearShortUsd=50;a.equal(observe(x).defer,false);
+ x=input();x.liquidation.accepted=true;x.liquidation.stage='MONITORING';a.equal(observe(x).defer,true);
  x=input();x.legacyReceipt.ltbContextProof.breakMs=close1;a.equal(observe(x).defer,false);
  x=input();x.reentry.newWave=true;a.equal(observe(x).defer,false);
 });
