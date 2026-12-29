@@ -84,6 +84,7 @@ function attachPageDiagnostics(easPage, netStats) {
     ws.on('framereceived', () => { netStats.wsFrames++; });
   });
   easPage.on('response', async (res) => {
+    const observedAt = Date.now();
     const status = res.status(), u = res.url();
     if (/\.(png|jpg|jpeg|gif|svg|woff2?|ttf|css|ico)(\?|$)/i.test(u)) return;
     if ((u.includes('auth') || u.includes('login') || u.includes('token') || u.includes('supabase')) && status >= 400) {
@@ -93,7 +94,10 @@ function attachPageDiagnostics(easPage, netStats) {
     if (status === 200 && ct.includes('application/json') && u.includes('eassets')) {
       try {
         const txt = await res.text();
-        if (txt && txt.length > 400 && txt.includes('USDT')) netStats.latestNetworkJson = txt;
+        if (txt && txt.length > 400 && txt.includes('USDT') && observedAt>=(netStats.latestNetworkObservedAt||0)) {
+          netStats.latestNetworkJson = txt;
+          netStats.latestNetworkObservedAt = observedAt;
+        }
       } catch (_) {}
     }
   });
@@ -103,7 +107,8 @@ let asideLoggedOnce = false;
 let exporterConfigured = false;
 
 async function triggerPanelJsonModalAndCapture(easPage, netStats) {
-  await easPage.evaluate(() => { window.__cloudCapturedJson = ''; window.__cloudCaptureVia = ''; });
+  const captureStartedAt=Date.now();
+  await easPage.evaluate(() => { window.__cloudCapturedJson = ''; window.__cloudCaptureVia = ''; window.__cloudLatestApiJson = ''; });
 
   if (!easPage.url().toLowerCase().includes('/panel') || easPage.url().toLowerCase().includes('/en/panel')) {
     await easPage.goto(EASSETS_PANEL_URL, { waitUntil: 'domcontentloaded', timeout: 35000 }).catch(() => {});
@@ -298,7 +303,7 @@ async function triggerPanelJsonModalAndCapture(easPage, netStats) {
   }
   const apiFb = await easPage.evaluate(() => window.__cloudLatestApiJson || '');
   if (apiFb && apiFb.length > 80) return { raw: apiFb, via: 'API_INTERCEPT' };
-  if (netStats.latestNetworkJson?.length > 80) return { raw: netStats.latestNetworkJson, via: 'CDP_NET' };
+  if (netStats.latestNetworkJson?.length > 80 && netStats.latestNetworkObservedAt>=captureStartedAt) return { raw: netStats.latestNetworkJson, via: 'CDP_NET' };
   return { raw: '', via: '' };
 }
 

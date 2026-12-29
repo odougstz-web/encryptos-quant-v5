@@ -608,17 +608,7 @@ function timelineCoinsFromSnapshot(snapshot){
   }]));
 }
 function readLocalIpcSnapshotIfFresh() {
-  try {
-    if (!LOCAL_IPC_SNAPSHOT_PATH || !fs.existsSync(LOCAL_IPC_SNAPSHOT_PATH)) return null;
-    const st = fs.statSync(LOCAL_IPC_SNAPSHOT_PATH);
-    if (Date.now() - st.mtimeMs > 28000) return null;
-    const raw = fs.readFileSync(LOCAL_IPC_SNAPSHOT_PATH, 'utf8');
-    if (!raw || raw.length < 80) return null;
-    const parsed = JSON.parse(raw);
-    return (parsed && typeof parsed === 'object') ? parsed : null;
-  } catch (_) {
-    return null;
-  }
+  return require('./panel-snapshot-ipc').readSnapshot(LOCAL_IPC_SNAPSHOT_PATH, Date.now(), 28000);
 }
 
 async function ensureTelegramChatId() {
@@ -4541,6 +4531,7 @@ async function runCloudAlertCycle() {
   const cycleSamples=[];
   const tgState = await ensureRuntimeStateLoaded();
   const localSnap = readLocalIpcSnapshotIfFresh();
+  let nativeSnapshotTransport=localSnap?'LOCAL_IPC':'FIREBASE';
 
   let [cloudCfg, stdLatestRemote, liq24x7, c3Set] = await Promise.all([
     fbReq('telegram_cloud_config', 'GET'),
@@ -4711,7 +4702,11 @@ async function runCloudAlertCycle() {
   // receipt before running the unchanged funnel; never rewrite the timestamp.
   const latestLocal=readLocalIpcSnapshotIfFresh();
   if(Number.isSafeInteger(latestLocal?.ts)&&latestLocal.ts>Number(stdLatestRemote?.ts||0)&&
-    Date.now()>=latestLocal.ts&&Date.now()-latestLocal.ts<=120000)stdLatestRemote=latestLocal;
+    Date.now()>=latestLocal.ts&&Date.now()-latestLocal.ts<=120000){
+    stdLatestRemote=latestLocal;nativeSnapshotTransport='LOCAL_IPC_REFRESH';
+  }
+  cycleLatency.nativeSnapshotTransport=stdLatestRemote?nativeSnapshotTransport:'UNAVAILABLE';
+  cycleLatency.nativeSnapshotAgeMs=Number.isSafeInteger(stdLatestRemote?.ts)?Date.now()-stdLatestRemote.ts:null;
   const stdCoins = unpackStandardizedCoins(stdLatestRemote);
   const timelineRead=readNativeTimelineContext(stdLatestRemote?.ts);
   const timelineContext=timelineRead.context;
