@@ -88,3 +88,18 @@ test('runner audit separates a gap, stale quantity, missing receipt and no paid 
  a.equal(hold.runner.mode,'HOLD_MACRO_RUNNER');a.equal(hold.trail,null);
  a.equal(E.transition({...pos,paperMacroRunner:hold.runner},pos.stop,null,{}).close,'STOP 0x0 / ESCADA');
 });
+
+test('worker evaluates trail on reconciled current snapshot, retaining paid runner without relaxing the binding stop',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../cloud-worker/telegram-top3-notifier.js'),'utf8');
+ a.match(source,/proposeTrailDecision\(next,structure,currentBook,live\.close,asOf,hour\|\|\[\],\{wave:surfWave,hasGap\}\)/);
+ const t=Date.now(),old={...second,paperNetProtection:null,paperMacroRunnerVersion:1,paperMacroRunnerPaper:true};
+ const refreshed=E.transition(old,108,null,{});
+ a.equal(refreshed.changed,true);a.equal(refreshed.realizedDeltaUsd,0);
+ a.equal(refreshed.position.stop,old.stop);
+ const frame={at:Math.floor(t/H)*H,close:110,count:20,expanding:true};
+ const wave={symbol,now:t,tf:'4h',state:'SUSTAINED',frames:{'1h':frame,'4h':{...frame,at:Math.floor(t/(4*H))*4*H}}};
+ a.equal(selectMacroRunner(old,null,null,wave,108,t).runner.reason,'NET_OR_DATA_NOT_VERIFIED');
+ a.equal(selectMacroRunner(refreshed.position,null,null,wave,108,t).runner.mode,'HOLD_MACRO_RUNNER');
+ a.ok(E.transition(refreshed.position,old.stop,null,{}).close);
+});
