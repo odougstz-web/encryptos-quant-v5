@@ -47,3 +47,13 @@ test('only repeated E3 with simultaneous rejection and actual micro LTB waits; p
  for(const x of [{setup:'E1'},{setup:'E2'},{enabled:false},{price:109},{episode:{...episode,state:'FRESH_BASE_PROVEN'}},{episode:{...episode,state:'REPEAT_CONTEXT_UNAVAILABLE'}},{episode:{...episode,priorReason:'STOP LOSS'}},{micro:{...micro,at:now-1}},{micro:{...micro,independent:true}},{micro:{...micro,resistance:null}},{micro:{...micro,box:{state:'ABOVE'}}}])
   a.equal(episodeDeferral({...opts,...x}),null);
 });
+
+test('recording E1/E2 audit observations does not change the admission episode box',()=>{
+ for(const setup of ['E1','E2','E3']){
+  const p=position('P1',now-step);
+  const s=p.closeRecord.snapshot;
+  s.strategyKey=setup;s.decisionContract={structureAudit:{microGate:{box:{floor:96,ceiling:110}}}};
+  s.paperEntryContext={setup,mode:'OBSERVATION_ONLY',box:{floor:97,ceiling:112}};
+  a.deepEqual(compactClose(p,session,now).entryBox,setup==='E3'?{floor:97,ceiling:112}:{floor:96,ceiling:110});
+ }
+});

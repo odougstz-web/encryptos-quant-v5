@@ -65,14 +65,27 @@ test('tracker fica fora do treino até quando curado ou espelhado',()=>{
 test('dossiê mantém Tracker separado e expõe revisão do worker e estatística do ledger',()=>{
  const src=fs.readFileSync(require.resolve('../js/ui/master-audit-hub.js'),'utf8');
  const ctx={};
- vm.runInNewContext(src.replace('root.EncryptosMasterAuditHub = {','root.helpers={buildDossierJson,STATE}; root.EncryptosMasterAuditHub = {'),ctx);
+ vm.runInNewContext(src.replace('root.EncryptosMasterAuditHub = {','root.helpers={buildDossierJson,readOriginalPaperContext,STATE}; root.EncryptosMasterAuditHub = {'),ctx);
  ctx.helpers.STATE.auditData={tf:'15m',enginesSync:{workerVersion:'5.5.3',workerCommit:'revision'},
   wins:[],losses:[],tracker:[{symbol:'TESTUSDT',tf:'15m',outcome:'LOSS',source:'Top 3 Cloud'}],
-  paperStats:{available:true,closed:0,wins:0,losses:0,winRatePct:null},vetoedSync:[],missedRallies:[]};
+  paperStats:{available:true,closed:1,wins:0,losses:0,scratch:1,winRatePct:null},paperScratchReview:[{symbol:'TESTUSDT',netUsd:0,mfePct:9,partialStage:1}],vetoedSync:[],missedRallies:[]};
  const d=JSON.parse(ctx.helpers.buildDossierJson());
- assert.equal(d.counts.losses,0);assert.equal(d.counts.tracker,1);
+ assert.equal(d.counts.losses,0);assert.equal(d.counts.tracker,1);assert.equal(d.paperScratchReview[0].mfePct,9);assert.equal(d.paperStats.scratch,1);
  assert.equal(d.tracker[0].ledgerConfirmed,false);
  assert.equal(d.enginesSync.workerVersion,'5.5.3');assert.equal(d.paperStats.winRatePct,null);
+ for(const setup of ['E1','E2','E3']){
+   const h={source:'PAPER_CLOUD',symbol:'TESTUSDT',tf:'5m',strategyKey:setup};
+   const r={kind:'PAPER_LEGACY_V14_INTRABAR',symbol:h.symbol,tf:h.tf,setup,eventId:'event',decidedMs:123456};
+   const c={version:1,symbol:h.symbol,asOfMs:r.decidedMs,route:'BREAK_ONLY'};
+   const f={symbol:h.symbol,tf:h.tf,setup,eventId:r.eventId,asOfMs:r.decidedMs,context:c};
+   const snap={legacyPaperReceipt:r,mlEntryV3:f};
+   assert.equal(ctx.helpers.readOriginalPaperContext(h,snap).origin,'ML_ENTRY_CONTEXT_RECEIPT');
+   assert.equal(ctx.helpers.readOriginalPaperContext(h,{...snap,mlEntryV3:{...f,eventId:'other'}}),null);
+   assert.equal(ctx.helpers.readOriginalPaperContext({...h,ledgerLegacy:true},snap),null);
+   assert.equal(ctx.helpers.readOriginalPaperContext(h,{...snap,mlEntryV3:{...f,context:{...c,asOfMs:123457}}}),null);
+   const direct={...c,tf:h.tf,setup,eventId:r.eventId,mode:'OBSERVATION_ONLY'};
+   assert.equal(ctx.helpers.readOriginalPaperContext(h,{...snap,paperEntryContext:direct}),direct);
+ }
  assert.match(src,/paper_execution_ledger\/positions/);
 });
 test('worker only hands the original Paper LONG route to execution',()=>{

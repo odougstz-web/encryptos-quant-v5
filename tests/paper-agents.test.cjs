@@ -161,6 +161,19 @@ test('an E3 with no Vec16 still records decision-time evidence, never assigns a 
   delete signal.paperEntryContext;
   observeDecision({signal,radarEntry},tape);
   assert.equal(signal.paperEntryContext,undefined);
+  for(const setup of ['E1','E2']){
+    signal.strategyKey=setup;radarEntry.strategyKey=setup;
+    signal.signalAudit.structureAudit.legacyReceipt={...actual,symbol,setup,decidedMs:now};
+    const seen=observeDecision({signal,radarEntry},tape);
+    assert.equal(signal.paperEntryContext.setup,setup);
+    assert.equal(signal.paperEntryContext.eventId,actual.eventId);
+    assert.equal(signal.paperEntryContext.route,seen.route);
+    assert.equal(signal.stop,.075);
+    delete signal.paperEntryContext;
+    signal.signalAudit.structureAudit.legacyReceipt.setup='E3';
+    observeDecision({signal,radarEntry},tape);
+    assert.equal(signal.paperEntryContext,undefined);
+  }
 });
 
 test('closed cohort prefers receipt-bound observations and separates warmup from pre-fix history',()=>{

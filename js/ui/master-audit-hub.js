@@ -1083,6 +1083,8 @@
       const closedTotal = ledgerAvailable ? Object.values(ledgerPositions).filter(p => p?.status==='CLOSED' && ['PAPER_CLOUD','PAPER_RADAR','PAPER_TERMINAL'].includes(p.source)).length : null;
       const paperStats = { byEntryTf:{}, available:ledgerAvailable, closedTotal, closed:0, wins:0, losses:0, scratch:0, netUsd:0, missingNetUsd:0, missingHistory:ledgerAvailable ? Math.max(0,closedTotal-closedPaper.length) : null };
       const rawBotTrades = [];
+      const paperScratchReview = [];
+      paperStats.entryContextCoverage = {};
       const rawTracker = [];
       const numeric = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
       const asSec = value => {
@@ -1104,17 +1106,25 @@
         else if (pnl < -0.005) paperStats.losses++;
         else paperStats.scratch++;
         const opened = asSec(h.openedSec ?? h.openedAt ?? h.openedAtMs);
-        if (Math.abs(pnl) <= 0.005 || !opened || !TF_SEC[h.tf] ||
+        const snap = ledgerPositions[h.id]?.closeRecord?.snapshot || ledgerPositions[h.id]?.snapshot;
+        const paperEntryContext = readOriginalPaperContext(h,snap) || readOriginalPaperContext(h,ledgerPositions[h.id]?.snapshot);
+        if(h.source==='PAPER_CLOUD'&&!h.ledgerLegacy&&['E1','E2','E3'].includes(h.strategyKey)){
+          const coverage=paperStats.entryContextCoverage[h.strategyKey]||={total:0,verified:0,missing:0};
+          coverage.total++;coverage[paperEntryContext?'verified':'missing']++;
+        }
+        if(Math.abs(pnl)<=0.005){
+          // Neutral trades are essential to surf review, but remain outside
+          // the binary winner/loser learning cohort.
+          paperScratchReview.push({positionId:h.id,symbol:h.symbol,tf:h.tf,setup:h.strategyKey,
+            openedSec:opened,closedSec:asSec(h.closedAt??h.closedSec),entry:h.entry??null,
+            exit:h.exit??h.exitPrice??null,initialStop:h.initialStop??snap?.initialStop??null,finalStop:h.finalStop??snap?.stop??null,
+            mfePct:h.mfePct??null,maePct:h.maePct??null,partialStage:h.partialStage??snap?.partialStage??null,
+            netUsd:pnl,reason:h.reason??h.closeReason??null,paperEntryContext});
+          continue;
+        }
+        if (!opened || !TF_SEC[h.tf] ||
             !numeric(h.entry) || Number(h.entry) <= 0 || !numeric(h.netPct) ||
             !numeric(h.mfePct) || !numeric(h.maePct) || !numeric(h.roePct ?? h.realizedRoePct)) continue;
-        const snap = ledgerPositions[h.id]?.snapshot;
-        const observed = snap?.paperEntryContext, receipt = snap?.legacyPaperReceipt;
-        const paperEntryContext = h.source==='PAPER_CLOUD' && !h.ledgerLegacy &&
-          observed?.version===1 && observed.mode==='OBSERVATION_ONLY' && observed.symbol===h.symbol &&
-          observed.tf===h.tf && observed.setup==='E3' && h.strategyKey==='E3' &&
-          receipt?.kind==='PAPER_LEGACY_V14_INTRABAR' && receipt.symbol===h.symbol &&
-          receipt.tf===h.tf && receipt.setup==='E3' && observed.asOfMs===receipt.decidedMs &&
-          typeof observed.eventId==='string' && observed.eventId && observed.eventId===receipt.eventId ? observed:null;
         rawBotTrades.push({
           paperEntryContext, id:h.id, source:h.source, ledgerConfirmed:true, ledgerLegacy:h.ledgerLegacy,
           symbol:h.symbol, tf:h.tf, side:String(h.side || 'LONG').toUpperCase(),
@@ -1355,6 +1365,7 @@
         losses,
         tracker,
         paperStats,
+        paperScratchReview:paperScratchReview.sort((a,b)=>(b.closedSec||b.openedSec||0)-(a.closedSec||a.openedSec||0)).slice(0,14),
         vetoedSync,
         missedRallies
       };
@@ -1500,6 +1511,24 @@
     return rows.some(row => row.divergence != null) ? rows.filter(row => row.divergence).length : null;
   }
 
+  // Read the original causal receipt for every supported setup. Old E1/E2
+  // positions recorded the very same observation under mlEntryV3.context.
+  // Do not infer a receipt from today's market data or a mismatched event.
+  function readOriginalPaperContext(h,snap) {
+    const r=snap?.legacyPaperReceipt, setup=h?.strategyKey;
+    if(h?.source!=='PAPER_CLOUD'||h.ledgerLegacy||!['E1','E2','E3'].includes(setup)||
+      r?.kind!=='PAPER_LEGACY_V14_INTRABAR'||r.symbol!==h.symbol||r.tf!==h.tf||
+      r.setup!==setup||!Number.isSafeInteger(r.decidedMs)||typeof r.eventId!=='string'||!r.eventId)return null;
+    const observed=snap?.paperEntryContext;
+    const match=c=>c?.version===1&&c.symbol===h.symbol&&c.asOfMs===r.decidedMs;
+    if(match(observed)&&observed.mode==='OBSERVATION_ONLY'&&observed.tf===h.tf&&
+      observed.setup===setup&&observed.eventId===r.eventId)return observed;
+    const f=snap?.mlEntryV3;
+    if(f?.symbol===h.symbol&&f.tf===h.tf&&f.setup===setup&&f.eventId===r.eventId&&f.asOfMs===r.decidedMs&&match(f.context))
+      return {...f.context,tf:h.tf,setup,eventId:r.eventId,mode:'OBSERVATION_ONLY',origin:'ML_ENTRY_CONTEXT_RECEIPT'};
+    return null;
+  }
+
   function buildDossierJson() {
     const d = STATE.auditData;
     if (!d) return '';
@@ -1515,10 +1544,11 @@
       enginesSync: d.enginesSync,
       syncAlerts: d.syncAlerts,
       horizonMinutes: 44 * TF_SEC[d.tf] / 60,
-      entryAnalysis: 'TF de entrada no ledger. A caixa do setup pode ter outro período. Replay local com velas USD-M fechadas e configuração atual, sem pesos ML atuais ou OI/LSR ao vivo. O estudo de liquidez inclui o caminho posterior. paperEntryContext é a leitura original gravada no sinal E3, não um veto nem um replay.',
+      entryAnalysis: 'TF de entrada no ledger. A caixa do setup pode ter outro período. Replay local com velas USD-M fechadas e configuração atual, sem pesos ML atuais ou OI/LSR ao vivo. O estudo de liquidez inclui o caminho posterior. paperEntryContext é a leitura original vinculada ao recibo E1/E2/E3; nunca é um veto nem um replay.',
       rootAnalysis: 'Seleção retrospectiva por MFE/MAE em até 44 velas. Vetos locais reconstruídos com configuração atual sem aplicar o ML de hoje. Top 35 e decisão Cloud na raiz desconhecidos.',
       outcomeScope: 'Wins/losses: até 14 registros recentes no total, fechados no ledger, com resultado em USD e dados suficientes para curadoria. paperStats: resultados fechados com PnL informado, incluindo scratch. surfExits conta somente saídas ALVO SURF MÁXIMO. Tracker: observação separada, ROE estimado em 10x.',
       paperStats: d.paperStats,
+      paperScratchReview: d.paperScratchReview || [],
       tracker: (d.tracker || []).map(t => ({
         s:t.symbol, src:t.source, tf:t.tf, side:t.side, px:t.entryPrice, mfe:t.mfePct,
         mae:t.maePct, roe:t.roePct, outcome:t.outcome, ledgerConfirmed:false, entryAudit:t.entryAudit, audit12:shrinkAudit(t.audit12)

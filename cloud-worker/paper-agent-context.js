@@ -106,8 +106,8 @@ function observeDecision(result,stream){
   if(liquidationWave?.mode==='CONTEXT_ONLY'&&liquidationWave.symbol===row.symbol&&liquidationWave.asOfMs===row.ts)observed.liquidationWave=liquidationWave;
   row.learningContext=observed;
   const r=signal?.signalAudit?.structureAudit?.legacyReceipt;
-  if(signal?.strategyKey==='E3' && signal.side==='LONG' && r?.kind==='PAPER_LEGACY_V14_INTRABAR' &&
-      r.decidedMs===row.ts && r.symbol===row.symbol && r.tf===row.tf && r.setup==='E3' &&
+  if(['E1','E2','E3'].includes(signal?.strategyKey) && signal.strategyKey===row.strategyKey && signal.side==='LONG' && r?.kind==='PAPER_LEGACY_V14_INTRABAR' &&
+      r.decidedMs===row.ts && r.symbol===row.symbol && r.tf===row.tf && r.setup===signal.strategyKey &&
       typeof r.eventId==='string' && r.eventId){
     signal.paperEntryContext={...observed,eventId:r.eventId,tf:r.tf,setup:r.setup,mode:'OBSERVATION_ONLY'};
   }

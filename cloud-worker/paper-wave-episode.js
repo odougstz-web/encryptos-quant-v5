@@ -14,7 +14,9 @@ function compactClose(row,session,now,ttl=TTL){
  const t=s.structuralSurf;
  const exitFloor=['15m','1h'].includes(t?.tf)&&positive(t.pivot)&&Number.isSafeInteger(t.confirmedAt)&&t.confirmedAt<=at?t.pivot:null;
  const openedMs=Number.isSafeInteger(row.openedAt)&&row.openedAt>1000000000000&&row.openedAt<=at?row.openedAt:Number.isSafeInteger(s.openedSec)&&s.openedSec>0?s.openedSec*1000:null;
- const box=s.paperEntryContext?.box||s.decisionContract?.structureAudit?.microGate?.box;
+ // The new E1/E2 observation is for audits only. Preserve the precise
+ // original decision box used by admission before this instrumentation.
+ const box=(s.strategyKey==='E1'||s.strategyKey==='E2'?null:s.paperEntryContext?.box)||s.decisionContract?.structureAudit?.microGate?.box;
  const mfe=s.maxFavorablePct??s.mfePct;
  return {positionId:row.id,symbol:row.symbol,closedMs:at,openedMs,entry:s.entry,initialStop:s.initialStop,exit:c.exit,
   ...(Number.isFinite(mfe)&&mfe>=0?{mfeReceiptPct:mfe}:{}),...(positive(box?.floor)&&positive(box?.ceiling)&&box.floor<box.ceiling?{entryBox:{floor:box.floor,ceiling:box.ceiling}}:{}),
