@@ -17,6 +17,7 @@
 
 const { chromium } = require('playwright');
 const {createCollectorRecovery}=require('./collector-recovery');
+const {createSnapshotWriter}=require('./panel-snapshot-ipc');
 const COLLECTOR_VERSION='5.2.1';
 const {ACK_ONLY,firebaseRequestUrl,firebaseSuccessBody}=require('./firebase-write-ack');
 
@@ -172,7 +173,7 @@ const { loadInitialMlTrackerState, updateTop3TrackerAndMl } = createMlTracker({
 });
 
 const { loadInitialSessionsState, saveSessionsState, decaySessionsOnCleanup, processAllCoinsSessionsAndPublish } = createSessionTracker({
-  fbRequest, log, r2, normSym, numScalar, clamp1, SKIP_META_KEYS, MATRIX_COLS, LEGACY_COINS_CAP, updateTop3TrackerAndMl, timelineArchive
+  fbRequest, log, r2, normSym, numScalar, clamp1, SKIP_META_KEYS, MATRIX_COLS, LEGACY_COINS_CAP, updateTop3TrackerAndMl, timelineArchive, publishLocalSnapshot:createSnapshotWriter()
 });
 
 const { harvestCoinTimelineInDedicatedTab } = createTimelineCollector({

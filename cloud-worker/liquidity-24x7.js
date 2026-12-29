@@ -877,14 +877,7 @@ async function fbPut(nodePath, payload) {
 }
 
 function readLocalStandardizedIfFresh() {
-  try {
-    if (!LOCAL_IPC_SNAPSHOT_PATH || !fs.existsSync(LOCAL_IPC_SNAPSHOT_PATH)) return null;
-    const st = fs.statSync(LOCAL_IPC_SNAPSHOT_PATH);
-    if (Date.now() - st.mtimeMs > 30000) return null;
-    return JSON.parse(fs.readFileSync(LOCAL_IPC_SNAPSHOT_PATH, 'utf8'));
-  } catch (_) {
-    return null;
-  }
+  return require('./panel-snapshot-ipc').readSnapshot(LOCAL_IPC_SNAPSHOT_PATH, Date.now(), 30000);
 }
 
 function unpackCoinsMap(std) {

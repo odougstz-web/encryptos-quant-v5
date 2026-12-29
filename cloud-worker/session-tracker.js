@@ -27,7 +27,7 @@ function createSessionTracker({
   SKIP_META_KEYS,
   MATRIX_COLS,
   LEGACY_COINS_CAP,
-  updateTop3TrackerAndMl, timelineArchive=null
+  updateTop3TrackerAndMl, timelineArchive=null, publishLocalSnapshot=null
 }) {
   async function loadInitialSessionsState() {
     const base = { startedAt: Date.now(), ticks: 0, lastSaveTs: 0, bySym: {} };
@@ -347,6 +347,13 @@ function createSessionTracker({
       data: curatedCoins
     };
 
+    // Deliver the exact same native batch to the existing local reader before
+    // remote I/O. Firebase stays the external publication path; no metrics,
+    // timestamps, ranking or eligibility are changed.
+    if(publishLocalSnapshot){
+      try{if(publishLocalSnapshot(payload)!==true)log('PANEL-IPC-WARN','Snapshot local não confirmado.');}
+      catch(_){log('PANEL-IPC-WARN','Snapshot local indisponível.');}
+    }
     const savedOk = await fbRequest('standardized_latest', 'PUT', payload, false, {silent:true});
     await saveSessionsState(sessionsState, false);
 
