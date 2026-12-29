@@ -288,3 +288,45 @@ test('late expansion uses existing structural clocks without positioning; accept
  f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);f.micro.box.state='NO_CROSS';
  f.micro.micro.state='ACIMA_NIVEL_RECUPERADO';a.equal(observeCycleEntry(f).defer,false);
 });
+
+test('rejected 15m breakout under its live LTB and selling pressure defers only without higher acceptance',()=>{
+ const f=fixture();f.dominant=null;
+ majorLines(f,{'15m':3});
+ const make=(tf,values)=>{
+  const step={'5m':300000,'15m':900000,'1h':3600000,'4h':14400000}[tf],end=Math.floor(now/step)*step;
+  return values.map((p,i)=>({...one,marketTf:tf,marketOpenTimeMs:end-(values.length-i)*step,
+    marketCloseTimeMs:end-(values.length-i-1)*step-1,marketObservedAtMs:end-(values.length-i-1)*step,
+    open:p,close:p,low:p-1,high:p+1,volume:10,observedBuyQuote:4}));
+ };
+ const five=make('5m',Array(48).fill(100));
+ const quarter=make('15m',[...Array(46).fill(100),103,100]);
+ const hour=make('1h',Array(48).fill(100));
+ const four=make('4h',Array(48).fill(100));
+ const rows={'1m':[one],'5m':five,'15m':quarter,'1h':hour,'4h':four};
+ f.stream.closedWindow=(s,tf,n)=>(s===sym?rows[tf]||[]:[]).slice(-n);
+ for(const setup of ['E1','E2','E3']){
+   f.setup=f.micro.setup=f.operational.setup=setup;
+   const r=observeCycleEntry(f);
+   a.equal(r.reason,'PAPER_WAIT_EXPANSION_CONTEXT_RECLAIM');a.equal(r.state,'WAIT_FAILED_15M_RECLAIM');
+ }
+ a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+ // A genuine higher-frame acceptance is not a failed root.
+ rows['4h']=make('4h',[...Array(46).fill(100),105,106]);
+ a.equal(observeCycleEntry(f).defer,false);rows['4h']=four;
+ rows['1h']=make('1h',[...Array(46).fill(100),105,106]);
+ a.equal(observeCycleEntry(f).defer,false);rows['1h']=hour;
+ // Structural or flow recovery releases, rather than an arbitrary cooldown.
+ rows['5m']=five.map(b=>({...b,observedBuyQuote:7}));
+ a.equal(observeCycleEntry(f).defer,false);rows['5m']=five;
+ rows['15m']=make('15m',Array(48).fill(100));
+ a.equal(observeCycleEntry(f).defer,false);rows['15m']=quarter;
+ f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);f.micro.box.state='NO_CROSS';
+ f.operational.frames['15m'].active.projected=99;a.equal(observeCycleEntry(f).defer,false);
+ f.operational.frames['15m'].active.projected=110;
+ f.liquidation={symbol:sym,asOfMs:now,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50,accepted:true};
+ a.equal(observeCycleEntry(f).defer,false);f.liquidation=null;
+ // Missing, stale or inconsistent evidence is not a veto.
+ rows['5m']=five.slice(0,46);a.equal(observeCycleEntry(f).defer,false);rows['5m']=five;
+ rows['4h']=[];a.equal(observeCycleEntry(f).defer,false);rows['4h']=four;
+ rows['5m']=five.map(b=>({...b,observedBuyQuote:11}));a.equal(observeCycleEntry(f).defer,false);
+});

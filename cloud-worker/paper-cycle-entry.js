@@ -158,6 +158,19 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
    if(lo<=price&&price<hi&&one.close<hi)
      return rec('WAIT_E1_FAILED_BOX_RECLAIM',WAIT_E1_STOP,watches,{priorPositionId:prior.positionId,commonFloor:lo,commonCeiling:hi,lastClose:one.close});
  }
+ // A rejected 15m breakout and active 15m diagonal are the same
+ // invalidated thesis even when the local panel grants an ignition.
+ if(BOX.has(box.state)&&price<box.ceiling&&one.close<box.ceiling&&below('15m')){
+   const q=describeFractal(closedFractal(stream,symbol,'15m',now));
+   const f=confirmed(stream?.closedWindow?.(symbol,'5m',3,now)||[],symbol,'5m',now);
+   const h=describeFractal(closedFractal(stream,symbol,'1h',now));
+   const four=describeFractal(closedFractal(stream,symbol,'4h',now));
+   const accepted=x=>['ACCEPTED','DEFENDED_RETEST'].includes(x?.event);
+   if(q&&['FALSE_BREAK','INVALIDATION'].includes(q.event)&&h&&four&&!accepted(h)&&!accepted(four)&&f.length===3&&
+      f.every(b=>pos(b.volume)&&Number.isFinite(b.observedBuyQuote)&&b.observedBuyQuote>=0&&b.observedBuyQuote<=b.volume)&&
+      f.reduce((n,b)=>n+b.observedBuyQuote,0)<.5*f.reduce((n,b)=>n+b.volume,0))
+       return rec('WAIT_FAILED_15M_RECLAIM',WAIT_CONTEXT,watches,{frame:q.event,priorCeiling:box.ceiling,lastClose:one.close});
+ }
  // Two failed trade theses in the very same price box: collect prospective
  // evidence, do not blanket-veto fresh recovery or all repeats.
  if(['E2','E3'].includes(setup)&&['NO_CROSS','RETURNED'].includes(box.state)&&recent.length>=2&&
