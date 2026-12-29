@@ -35,4 +35,9 @@ function createSnapshotWriter(file=snapshotPath(),now=Date.now){
     }
   };
 }
-module.exports={snapshotPath,readSnapshot,createSnapshotWriter};
+// A future, malformed or expired remote timestamp cannot outrank a valid local
+// receipt. Keep the original two-minute engine window and 28s local window.
+function preferLocalSnapshot(current,local,now=Date.now()){
+  return fresh(local,now,28000)&&(!fresh(current,now,120000)||local.ts>current.ts);
+}
+module.exports={snapshotPath,readSnapshot,createSnapshotWriter,preferLocalSnapshot};

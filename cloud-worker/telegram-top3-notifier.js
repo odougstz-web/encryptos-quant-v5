@@ -4700,28 +4700,29 @@ async function runCloudAlertCycle() {
   paperRuntimeHealth?.phase('FUNNEL');
   // Account I/O can span a candle boundary. Re-read the actual native collector
   // receipt before running the unchanged funnel; never rewrite the timestamp.
-  const latestLocal=readLocalIpcSnapshotIfFresh();
-  if(Number.isSafeInteger(latestLocal?.ts)&&latestLocal.ts>Number(stdLatestRemote?.ts||0)&&
-    Date.now()>=latestLocal.ts&&Date.now()-latestLocal.ts<=120000){
-    stdLatestRemote=latestLocal;nativeSnapshotTransport='LOCAL_IPC_REFRESH';
+  function refreshNativeSnapshot(transport){
+    const latestLocal=readLocalIpcSnapshotIfFresh();
+    if(!require('./panel-snapshot-ipc').preferLocalSnapshot(stdLatestRemote,latestLocal,Date.now()))return false;
+    stdLatestRemote=latestLocal;nativeSnapshotTransport=transport;return true;
   }
-  cycleLatency.nativeSnapshotTransport=stdLatestRemote?nativeSnapshotTransport:'UNAVAILABLE';
-  cycleLatency.nativeSnapshotAgeMs=Number.isSafeInteger(stdLatestRemote?.ts)?Date.now()-stdLatestRemote.ts:null;
-  const stdCoins = unpackStandardizedCoins(stdLatestRemote);
-  const timelineRead=readNativeTimelineContext(stdLatestRemote?.ts);
-  const timelineContext=timelineRead.context;
-  if(timelineContext)for(const [sym,row] of Object.entries(stdCoins)){
-    const context=timelineContext.symbols?.[sym];
-    if(context)row.__timelineContext={mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:timelineContext.sourceBatchMs,
-      observedAt:timelineContext.observedAt,frames:context};
-  }
-  if(paperUsdmStream&&Number.isSafeInteger(stdLatestRemote?.ts)&&
+  refreshNativeSnapshot('LOCAL_IPC_REFRESH');
+  function nativeCoins(){
+    const coins=unpackStandardizedCoins(stdLatestRemote);
+    const timelineRead=readNativeTimelineContext(stdLatestRemote?.ts);
+    const context=timelineRead.context;
+    if(context)for(const [sym,row] of Object.entries(coins)){
+      if(context.symbols?.[sym])row.__timelineContext={mode:'OBSERVED_NATIVE_CONTEXT',
+        sourceBatchMs:context.sourceBatchMs,observedAt:context.observedAt,frames:context.symbols[sym]};
+    }
+    if(paperUsdmStream&&Number.isSafeInteger(stdLatestRemote?.ts)&&
       Date.now()>=stdLatestRemote.ts&&Date.now()-stdLatestRemote.ts<120000){
-    const nativeSymbols=Object.keys(stdCoins)
-      .filter(s=>Number(stdCoins[s]?.__panelRank)>0&&Number(stdCoins[s]?.__panelRank)<=35)
-      .sort((a,b)=>stdCoins[a].__panelRank-stdCoins[b].__panelRank);
-    lastNativePaperTapeSymbols=nativeSymbols;
+      lastNativePaperTapeSymbols=Object.keys(coins)
+        .filter(s=>Number(coins[s]?.__panelRank)>0&&Number(coins[s]?.__panelRank)<=35)
+        .sort((a,b)=>coins[a].__panelRank-coins[b].__panelRank);
+    }
+    return {coins,timelineRead};
   }
+  let {coins:stdCoins,timelineRead}=nativeCoins();
   const managedSurfSymbols=Object.values(tgState.watching||{})
     .filter(w=>PaperExecution.structuralSurfEnabled(w)).map(w=>w.symbol);
   // A still-live 0x0 watch may outlast a Top35 slot or survive a new turn.
@@ -4732,7 +4733,7 @@ async function runCloudAlertCycle() {
   surfMarketFeed.update(managedSurfSymbols,paperUsdmStream?lastLiquidationTop10:[]);
   paperUsdmStream?.tick();
   void paperUsdmStream?.flush();
-  const altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
+  let altSyms = Object.keys(stdCoins).filter((s) => !NO_SURF_SYMBOLS.has(s) && s.endsWith('USDT'));
   if (!altSyms.length && !Object.keys(tgState.watching).length && !recoveryStateDirty) {
     void paperUsdmStream?.prewarm();
     void paperUsdmStream?.recoverBackup();
@@ -4740,10 +4741,13 @@ async function runCloudAlertCycle() {
     return { ok: true, cycle, reason: 'waiting-standardized-data', botActive: cfg.botActive, paused: cfg.paused, operationalStateKnown: cfg.operationalStateKnown };
   }
 
-  const btcRegime = await evaluateBtcMacroRegime(stdCoins, tgState.btcRegime, legacyV14Runtime.btc);
+  const previousBtcRegime=tgState.btcRegime;
+  let btcRegime = await evaluateBtcMacroRegime(stdCoins, previousBtcRegime, legacyV14Runtime.btc);
   tgState.btcRegime = btcRegime;
 
   let paperRows = [], sweepTop10 = [], originalFunnel=null,alphaBySymbol={};
+  function rankNativeCoins(){
+  paperRows=[];sweepTop10=[];originalFunnel=null;alphaBySymbol={};
   try {
     const asMap=set=>Object.fromEntries([...set].map(x=>[x,true]));
     legacyV14Runtime.setMarket({c3:c3Set,regime:btcRegime,liquidity:liq24x7,registry:{
@@ -4776,10 +4780,15 @@ async function runCloudAlertCycle() {
   }else if(Date.now()-lastLiquidationRankAt>120000)lastLiquidationTop10=[];
   surfMarketFeed.update(managedSurfSymbols,paperUsdmStream?lastLiquidationTop10:[]);
   timelineHistoryQueue.update(lastNativePaperTapeSymbols,sweepTop10,paperRows);
-  const opportunities = selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, tgState.watching);
-  const candidates = opportunities.map(row => row.symbol);
-  void paperUsdmStream?.prewarm([...paperRows,...sweepTop10].map(row=>row.symbol));
-  void paperUsdmStream?.recoverBackup(candidates);
+  }
+  rankNativeCoins();
+  let opportunities = selectOriginalPaperOpportunities(paperRows, stdCoins, cfg, tgState.watching);
+  let candidates = opportunities.map(row => row.symbol);
+  function warmNativeCandidates(){
+    void paperUsdmStream?.prewarm([...paperRows,...sweepTop10].map(row=>row.symbol));
+    void paperUsdmStream?.recoverBackup(candidates);
+  }
+  warmNativeCandidates();
   cycleLatency.beforePositionManagementMs=Math.round(performance.now()-cycleStart);
   let logDirty = recoveryLogDirty;
 
@@ -4817,6 +4826,26 @@ async function runCloudAlertCycle() {
   }
   const invalidatedWaves=paperLedgerReady?indexInvalidatedWaves(canonicalPaperState?.positions,Date.now()):{};
   const scannedQueue = [];
+  // Management may take several seconds. Do not keep a Top5 assembled before
+  // that wait if the collector already delivered a newer genuine native batch.
+  // Reuse the original funnel, including the exact same activity/ranking rules.
+  const previousNativeSnapshotMs=stdLatestRemote?.ts??null;
+  if(refreshNativeSnapshot('LOCAL_IPC_POST_MANAGEMENT')){
+    ({coins:stdCoins,timelineRead}=nativeCoins());
+    altSyms=Object.keys(stdCoins).filter(s=>!NO_SURF_SYMBOLS.has(s)&&s.endsWith('USDT'));
+    btcRegime=await evaluateBtcMacroRegime(stdCoins,previousBtcRegime,legacyV14Runtime.btc);
+    tgState.btcRegime=btcRegime;
+    const currentManaged=Object.values(tgState.watching||{}).filter(w=>PaperExecution.structuralSurfEnabled(w)).map(w=>w.symbol);
+    const currentPins=activeReentrySymbols(tgState.secondChanceBySym,Date.now());
+    paperUsdmStream?.updateSymbols(lastNativePaperTapeSymbols,[...currentManaged,...currentPins],currentPins);
+    rankNativeCoins();
+    opportunities=selectOriginalPaperOpportunities(paperRows,stdCoins,cfg,tgState.watching);
+    candidates=opportunities.map(row=>row.symbol);
+    warmNativeCandidates();
+  }
+  cycleLatency.nativeSnapshotTransport=stdLatestRemote?nativeSnapshotTransport:'UNAVAILABLE';
+  cycleLatency.nativeSnapshotAgeMs=Number.isSafeInteger(stdLatestRemote?.ts)?Date.now()-stdLatestRemote.ts:null;
+  cycleLatency.nativeSnapshotBeforeManagementTs=previousNativeSnapshotMs;
   const legacyPanelBySymbol=new Map(paperRows.map(row=>[row.symbol,row]));
   const intake=describePaperIntake({symbols:altSyms,coins:stdCoins,funnel:originalFunnel,opportunities,
     watching:tgState.watching,cfg,snapshotAt:stdLatestRemote?.ts,now:Date.now(),alphaBySymbol});

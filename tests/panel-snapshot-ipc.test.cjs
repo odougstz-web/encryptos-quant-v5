@@ -58,3 +58,27 @@ test('failed capture does not re-stamp a previous clipboard or network response'
   assert.deepEqual(await exporter.triggerPanelJsonModalAndCapture(page,{latestNetworkJson:stale,latestNetworkObservedAt:Date.now()-3000}),{raw:'',via:''});
  }finally{delete global.window;}
 });
+
+test('valid local receipt supersedes invalid or future remote receipt, never a newer healthy batch',()=>{
+ const {preferLocalSnapshot}=require('../cloud-worker/panel-snapshot-ipc');
+ const now=1798570800000, local=fixture(now-100,769);
+ assert.equal(preferLocalSnapshot(fixture(now+5000),local,now),true);
+ assert.equal(preferLocalSnapshot({...fixture(now-10),coins:{}},local,now),true);
+ assert.equal(preferLocalSnapshot(fixture(now-120001),local,now),true);
+ assert.equal(preferLocalSnapshot(fixture(now-50),local,now),false);
+ assert.equal(preferLocalSnapshot(local,fixture(now-28001),now),false);
+ assert.equal(preferLocalSnapshot(local,local,now),false);
+});
+test('worker refreshes native ranking and candidate set after management before entry',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../cloud-worker/telegram-top3-notifier.js'),'utf8');
+ const cycle=source.slice(source.indexOf('async function runCloudAlertCycle()'));
+ const management=cycle.indexOf('await checkOpenVirtualSignals');
+ const refresh=cycle.indexOf("refreshNativeSnapshot('LOCAL_IPC_POST_MANAGEMENT')");
+ const entry=cycle.indexOf("paperRuntimeHealth?.phase('ENTRY')");
+ assert.ok(management>0&&management<refresh&&refresh<entry);
+ const section=cycle.slice(refresh,entry);
+ assert.match(section,/nativeCoins\(\)/);
+ assert.match(section,/rankNativeCoins\(\)/);
+ assert.match(section,/selectOriginalPaperOpportunities\(paperRows,stdCoins,cfg,tgState.watching\)/);
+ assert.match(section,/legacyPanelBySymbol=new Map\(paperRows.map/);
+});
