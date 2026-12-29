@@ -160,3 +160,47 @@ test('0x0 without partial does not permit a higher E2 while both macro LTBs rema
  f.episode.state='FRESH_BASE_PROVEN';a.equal(observeCycleEntry(f).defer,false);f.episode.state='PRIOR_FLOOR_HELD_REVIEW_RUNNER';
  f.operational.frames['4h'].state='RECENT_BREAK_DISPLAYED';a.equal(observeCycleEntry(f).defer,false);
 });
+
+test('canonical paid wave survives paid net-flat reload: MAGMA false root, VVV weak reload and locally defended E3 do not reset identity',()=>{
+ const {WAIT_PAID}=require('../cloud-worker/paper-cycle-entry');
+ const f=fixture();f.dominant=null;
+ const paid={symbol:sym,asOfMs:now,state:'PAID_WAVE_BELOW_LEADER',anchorPositionId:'root-paid',anchorClosedMs:now-30*unit,
+   leader:120,anchorExit:97,initialStop:85,postExitMin:94,aboveExit:true};
+ const flat={symbol:sym,positionId:'flat-paid',closedMs:now-10*unit,entry:98,exit:97.5,reason:'STOP 0x0 / ESCADA',partialStage:1,netUsd:-.01,mfeReceiptPct:5};
+ const frames=(s,tf,n)=>{
+  const ms={'1m':unit,'5m':5*unit,'1h':60*unit}[tf];if(!ms)return [];
+  const end=Math.floor(now/ms)*ms;
+  return Array.from({length:n},(_,i)=>({...one,marketSymbol:s,marketTf:tf,marketOpenTimeMs:end-(n-i)*ms,marketCloseTimeMs:end-(n-i-1)*ms-1,
+    marketObservedAtMs:end-(n-i-1)*ms,observedBuyQuote:tf==='5m'?4.6:6}));
+ };
+ f.stream={closedWindow:frames};f.paidWave=paid;f.previous=[flat];
+ f.episode={symbol:sym,asOfMs:now,priorPositionId:flat.positionId,state:'REPEAT_MICRO_REJECTION',evidence:{micro:'FALSE_BREAK'}};
+ f.setup=f.micro.setup='E1';f.micro.box.state='ABOVE';f.micro.micro.state='ACIMA_NIVEL_RECUPERADO';
+ a.equal(observeCycleEntry(f).reason,WAIT_PAID);
+ // AIOT: a genuine accepted 1m event, rather than a returned test.
+ f.episode.evidence.micro='ACCEPTED';a.equal(observeCycleEntry(f).defer,false);
+ f.episode.evidence.micro='FALSE_BREAK';
+ // A real paid win or a different anchor must not be treated as fee-flat.
+ for(const patch of [{netUsd:.01},{partialStage:0},{entry:101}]){
+  a.equal(observeCycleEntry({...f,previous:[{...flat,...patch}]}).defer,false);
+ }
+ for(const patch of [{state:'ANCHOR_COVERAGE_UNCERTAIN'},{state:'NEW_LEG_EVIDENCE'},{asOfMs:now-1},{symbol:'OTHERUSDT'}])
+  a.equal(observeCycleEntry({...f,paidWave:{...paid,...patch}}).defer,false);
+ // Strong native relative expansion, not a blanket ban.
+ const relative={closedWindow:(s,tf,n)=>frames(s,tf,n).map((b,i)=>tf==='1h'&&s===sym&&i===n-1?{...b,close:110,high:111}:b)};
+ a.equal(observeCycleEntry({...f,stream:relative}).defer,false);
+ // VVV: current reload after 0x0, weak three closed 5m, no box acceptance.
+ f.setup=f.micro.setup='E3';f.micro.box.state='NO_CROSS';f.micro.micro.state='SEM_CONFIRMACAO_1M';
+ flat.netUsd=0;a.equal(observeCycleEntry(f).reason,WAIT_PAID);
+ f.micro.independent=true; a.equal(observeCycleEntry(f).defer,false);
+ // MAGMA later E3: tiny failed attempt after a net-flat paid reload.
+ const stop={symbol:sym,positionId:'hard-loss',closedMs:now-2*unit,reason:'STOP LOSS',mfeReceiptPct:.4,entry:110};
+ f.previous=[stop,flat];f.episode={symbol:sym,asOfMs:now,priorPositionId:stop.positionId,state:'FRESH_BASE_PROVEN',evidence:{route:'STOP_NEW_DEFENDED_BASE'}};
+ a.equal(observeCycleEntry(f).reason,WAIT_PAID);
+ stop.mfeReceiptPct=2;a.equal(observeCycleEntry(f).defer,false);
+ stop.mfeReceiptPct=.4;f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);
+ f.micro.box.state='NO_CROSS';f.liquidation={symbol:sym,asOfMs:now,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',accepted:true,nearShortUsd:100};
+ a.equal(observeCycleEntry(f).defer,false);f.liquidation=null;
+ a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+ a.equal(observeCycleEntry({...f,stream:{closedWindow:(s,tf,n)=>tf==='1h'?[]:frames(s,tf,n)}}).defer,false);
+});
