@@ -73,6 +73,7 @@ const {observeWaveRenewal,applyWaveRenewal}=require('./paper-wave-renewal');
 const {observeEntryWindow,applyEntryWindow}=require('./paper-entry-window');
 const {observeWaveCeiling,applyWaveCeiling,captureClosedPeak}=require('./paper-wave-ceiling');
 const {observeEntryProof,applyEntryProof}=require('./paper-entry-proof');
+const {canBatchObservation,createObservationBatch}=require('./paper-observation-batch');
 const {projectSweepContext,makeSweepArchive}=require('./paper-sweep-context.js');
 const archiveSweepContext=makeSweepArchive(fbReq);
 const {createHistoryQueue}=require('./timeline-history-queue');
@@ -3603,7 +3604,7 @@ function projectPaperTick(w, price, coin, btcRegime, btcEas, cfg) {
   return { ...transition, price, changed };
 }
 
-async function persistPaperStep(sym, current, next, steps, cfg, tgState, cursorSec) {
+async function persistPaperStep(sym, current, next, steps, cfg, tgState, cursorSec, observationBatch=null) {
   const invalid = steps.find(step => !step.ok);
   if (invalid) {
     log('PAPER-ENGINE-TICK-WARN', sym + ': ' + invalid.reason);
@@ -3619,6 +3620,11 @@ async function persistPaperStep(sym, current, next, steps, cfg, tgState, cursorS
   } else if (steps.some(step => step.changed) || next.ledgerSyncPending) {
     try {
       next.ledgerSyncPending = false;
+      // Final live marks only; closes, stop moves, partials and backfilled
+      // frames remain synchronously committed in their original order.
+      if(observationBatch&&canBatchObservation(current,next,steps)&&
+          observationBatch.enqueue(cloudPaperPositionId(sym,next),current,next,opts))
+        return {ok:true,deferred:true};
       const sync = await getPaperLedger().updatePosition(cloudPaperPositionId(sym, next), next, opts);
       if (!sync?.ok) throw new Error(sync?.reason || 'snapshot pendente');
       if (!Number.isSafeInteger(sync.position?.snapshotRevision)) throw new Error('Ledger não confirmou a revisão do frame Paper.');
@@ -3712,7 +3718,7 @@ async function checkPaperPosition(sym, w, coin, btcRegime, btcEas, cfg, tgState,
 
 // Dedicated timing for the new structural Surf: completed bars and live
 // quotes have separate cursors. An intrabar stop change applies forward only.
-async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgState,book) {
+async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgState,book,observationBatch=null) {
   const openMs=Math.max(Number(w.openedSec||0)*1000+999,Number(w.paperSurfOpenedAt||0));
   let changed=false;
   if(!Number.isSafeInteger(openMs)||openMs<=1000)return false;
@@ -3900,7 +3906,7 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
     }
   }
   if(next.stop!==w.stop||next.partialStage!==w.partialStage||next.paperAdaptiveBe!==w.paperAdaptiveBe)next.paperSurfStateAt=next.structuralSurf?.appliedAt===asOf?asOf:live.marketObservedAtMs;
-  const result=await persistPaperStep(sym,w,next,[tick],cfg,tgState,Math.floor(live.marketObservedAtMs/1000));
+  const result=await persistPaperStep(sym,w,next,[tick],cfg,tgState,Math.floor(live.marketObservedAtMs/1000),observationBatch);
   return result.ok||changed;
 }
 
@@ -3911,10 +3917,11 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
   const nowSec = Math.floor(Date.now() / 1000);
   const maxHoldSec = cfg.maxHoldHours * 3600;
 
+  const observationBatch=createObservationBatch(getPaperLedger(),(id,reason)=>log('LEDGER-OBS-WARN',id+': '+reason));
   for (const [sym, w] of Object.entries(tgState.watching)) {
     const c = stdCoins[sym] || {};
     if (PaperExecution.structuralSurfEnabled(w)) {
-      if(await checkStructuralPaperPosition(sym,w,c,btcRegime,stdCoins.BTCUSDT||{},cfg,tgState,liq24x7?.coins?.[sym]))changed=true;
+      if(await checkStructuralPaperPosition(sym,w,c,btcRegime,stdCoins.BTCUSDT||{},cfg,tgState,liq24x7?.coins?.[sym],observationBatch))changed=true;
       continue;
     }
     if (Number(w.surfPresetVersion) === 2) {
@@ -4088,6 +4095,9 @@ async function checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x
       }
     }
   }
+  // No new candidate is evaluated until the batch has received an ACK.
+  // A failed or stale row remains at the previous durable frame.
+  cfg.paperObservationBatch=await observationBatch.flush();
   return changed;
 }
 
@@ -4553,11 +4563,13 @@ async function runCloudAlertCycle() {
     // Import Cloud's full historical snapshots once. Browser/Radar/Terminal legacy
     // records are imported by the browser bootstrap from their original local stores;
     // the old paperbot_local_open_state mirror is intentionally no longer trusted.
-    await ledger.bootstrapLegacyBook('cloud_v1', cloudBookRows,
-      (Array.isArray(tgState.history) ? tgState.history : []).map((row) => Object.assign({}, row, { source: 'PAPER_CLOUD' })),
-      'CLOUD_FIRST_BOOT');
-
     canonicalPaperState = await ledger.read();
+    if(!canonicalPaperState.migrations?.cloud_v1?.completedAt){
+      await ledger.bootstrapLegacyBook('cloud_v1', cloudBookRows,
+        (Array.isArray(tgState.history) ? tgState.history : []).map((row) => Object.assign({}, row, { source: 'PAPER_CLOUD' })),
+        'CLOUD_FIRST_BOOT');
+      canonicalPaperState = await ledger.read();
+    }
     if (typeof ledger.getDatabaseKey === 'function') {
       // Safe identity only: hashes database URL + ledger path, never auth credentials.
       tgState.paperLedgerDatabaseKey = ledger.getDatabaseKey();
@@ -4774,6 +4786,7 @@ async function runCloudAlertCycle() {
   const positionStart=performance.now();
   if (await checkOpenVirtualSignals(stdCoins, btcRegime, tgState, cfg, liq24x7)) stateDirty = true;
   cycleLatency.positionManagementMs=Math.round(performance.now()-positionStart);
+  cycleLatency.observationBatch=cfg.paperObservationBatch||null;
   if(recordFastQuarters(tgState,paperUsdmStream,Date.now()))stateDirty=true;
 
   paperRuntimeHealth?.phase('LEARNING_AND_INTAKE');

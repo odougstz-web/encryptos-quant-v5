@@ -1138,11 +1138,7 @@
       return null;
     }
 
-    async function updatePosition(positionId, position, options) {
-      const id = String(positionId || '').trim();
-      const incoming = position && typeof position === 'object' ? summarizePosition(position) : null;
-      if (!id || !incoming) return { ok: false, reason: 'ID/posição inválidos.' };
-      return transact((state) => {
+    function applyPositionUpdate(state, id, incoming, options) {
         const existing = state.positions[id];
         if (!existing || !isOpenPosition(existing)) return { write: false, value: { ok: false, reason: 'Posição canônica não está aberta.' } };
         if (incoming.id !== id || incoming.symbol !== existing.symbol || incoming.side !== existing.side) {
@@ -1191,6 +1187,47 @@
           updatedAt: timestamp
         });
         return { value: { ok: true, position: clone(existing) } };
+    }
+
+    async function updatePosition(positionId, position, options) {
+      const id = String(positionId || '').trim();
+      const incoming = position && typeof position === 'object' ? summarizePosition(position) : null;
+      if (!id || !incoming) return { ok: false, reason: 'ID/posição inválidos.' };
+      return transact(state => applyPositionUpdate(state, id, incoming, options));
+    }
+
+    // Only terminal (last-in-cycle) nonfinancial observations are eligible.
+    // A single root CAS preserves all reservations, account counters and
+    // per-position revision checks. Never batch a real partial/stop/close.
+    async function updatePaperObservations(rows) {
+      const list=Array.isArray(rows)?rows:[];
+      if(!list.length)return {ok:true,results:[]};
+      if(list.length>100||new Set(list.map(r=>r?.id)).size!==list.length)
+        throw new Error('Lote de observações Paper inválido.');
+      return transact(state=>{
+        const results=[];let written=0;
+        for(const row of list){
+          const id=String(row?.id||''),existing=state.positions[id];
+          const next=row?.position, incoming=next&&summarizePosition(next);
+          const refuse=reason=>results.push({id,ok:false,reason});
+          if(!existing||existing.status!=='OPEN'||existing.source!=='PAPER_CLOUD'||!incoming||
+              incoming.id!==id||incoming.source!==existing.source||!row.options?.paperExit){
+            refuse('PAPER_OBSERVATION_NOT_OPEN');continue;
+          }
+          const a=existing.snapshot||{},b=incoming.snapshot||{};
+          const fields=['entry','stop','qtyInitial','qtyOpen','remainingQty','remWeight','remainingFraction','partialStage','realizedUsd','marginUsd','leverage','initialStop'];
+          if(fields.some(k=>nullableFinite(a[k])!==nullableFinite(b[k]))||
+             !!a.beLocked!==!!b.beLocked||!!a.targetTouched!==!!b.targetTouched||
+             JSON.stringify(a.partials||[])!==JSON.stringify(b.partials||[])||
+             Math.abs(realizedNetFromSnapshot(b)-finite(existing.realizedNetUsd,0))>1e-8||
+             JSON.stringify(a.paperNetProtection||null)!==JSON.stringify(b.paperNetProtection||null)){
+            refuse('PAPER_OBSERVATION_FINANCIAL_CHANGE');continue;
+          }
+          const result=applyPositionUpdate(state,id,incoming,row.options);
+          if(result.write!==false)written++;
+          results.push({id,...result.value});
+        }
+        return {write:written>0,value:{ok:true,results,written}};
       });
     }
 
@@ -1387,6 +1424,7 @@
       commitOpen,
       releaseReservation,
       updatePosition,
+      updatePaperObservations,
       closePosition,
       attachCloseHistory,
       recordTelegramDelivery,
