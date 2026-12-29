@@ -103,6 +103,13 @@ test('liquidity lifecycle records genuine sampled short fills near PRE-window ra
  const input={symbol:s,now,price:104,stream,observation,pool,wave:{frames:{'5m':{event:'ACCEPTED'}}}};
  const out=describeLiquidationWave(input);a.equal(out.stage,'UPPER_SWEEP_OBSERVED_ACCEPTED');a.equal(out.nearShortUsd,1000,'overlapping levels never multiply sampled USD');a.equal(out.positioning.native.oiDeltaPct,-1);
  a.ok(out.regions.every(r=>r.knownAt<=now-300000));
+ // A small short fill near an earlier ceiling plus acceptance of some
+ // OTHER 5m structure cannot be labeled accepted at that ceiling.
+ const below={closedWindow:(sym,tf,n,t)=>stream.closedWindow(sym,tf,n,t).map((b,i)=>tf==='1m'&&t===now?{...b,open:101+i*.4,close:102+i*.35}:b)};
+ const unheld=describeLiquidationWave({...input,price:102.8,stream:below});
+ a.equal(unheld.stage,'SHORT_SWEEP_UNCONFIRMED');a.equal(unheld.accepted,true);
+ a.ok(unheld.regions.every(r=>!r.held));
+
  a.equal(describeLiquidationWave({...input,observation:{...observation,samples:[]}}).stage,'PRICE_UP_OI_DOWN_CAUSE_UNVERIFIED');
  a.equal(describeLiquidationWave({...input,observation:null}).stage,'LIQUIDATIONS_UNAVAILABLE');
  a.equal(describeLiquidationWave({...input,pool:{...pool,latest:{...pool.latest,deltaUnits:12,oiDeltaPct:1.2}},observation:{...observation,samples:[]}}).stage,'NEW_FUEL_COMPATIBLE');

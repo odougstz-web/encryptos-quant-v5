@@ -32,7 +32,7 @@ const UnifiedPaperEngine = require('../js/strategy/unified-paper-engine.js');
 const PaperAccountLedger = require('../js/core/paper-account-ledger.js');
 const {createRuntime: createLegacyV14Runtime}=require('./legacy-v14-runtime.js');
 const {evaluateOriginal}=require('./legacy-v14-entry.js');
-const {indexInvalidatedWaves}=require('./paper-wave-memory');
+const {indexInvalidatedWaves,indexWaveOrigins,observeWaveIdentity}=require('./paper-wave-memory');
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
@@ -1827,7 +1827,7 @@ function recordSignalCandidate(tgState, event) {
     triggerKind:decision?.triggerKind||null,triggerCloseSec:decision?.triggerCloseSec||null,
     intrabarObservedMs:decision?.observedMs??null,
     ledgerConfirmed:false,workerVersion:VERSION,paperEntryContext:event.paperEntryContext??null,marketPulse:event.marketPulse??null,
-    paidWaveShadow:event.structureAudit?.paidWaveShadow??null,
+    paidWaveShadow:event.structureAudit?.paidWaveShadow??null,waveIdentityShadow:event.structureAudit?.waveIdentityShadow??null,
     entryTrap:event.structureAudit?.entryTrap??null,e3RefinementShadow:event.structureAudit?.e3RefinementShadow??null,reentryEpisodeShadow:event.structureAudit?.reentryEpisodeShadow??null,ignitionAcceptance:event.structureAudit?.ignitionAcceptance??null,macroCycleState:event.structureAudit?.macroCycle?.state??null,operationalStructureState:event.structureAudit?.operationalStructure?.state??null,operationalReentryState:event.structureAudit?.operationalReentry?.state??null,waveRenewalState:event.structureAudit?.waveRenewal?.state??null,entryWindowState:event.structureAudit?.entryWindow?.state??null,waveCeilingState:event.structureAudit?.waveCeiling?.state??null,entryProofState:event.structureAudit?.entryProof?.watches?.[0]||event.structureAudit?.entryProof?.state||null,dominantCycleState:event.structureAudit?.macroCycle?.dominant?.state||null,cycleEntryState:event.structureAudit?.cycleEntry?.state||null,cycleEntryWatch:event.structureAudit?.cycleEntry?.watches?.[0]||null,
     ...(event.structureAudit?.lotMinimumShadow?{lotMinimumShadow:event.structureAudit.lotMinimumShadow}:{}),
     boundarySync:event.structureAudit?.paperKlines?.boundarySync??null,
@@ -2167,6 +2167,8 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
             price:result.signal?.entry??r.price,stream:paperUsdmStream,micro:a.microGate,
             liquidation:a.liquidationWave||a.contextV1?.liquidationWave,prior:previous[0]}); } catch (_) { /* preserve original cycle proof */ }
           if(paidWave)a.paidWaveShadow=paidWave;
+          const identity=observeWaveIdentity({symbol:sym,setup:r.strategyKey,now:r.ts,price:result.signal?.entry??r.price,receipt:a.legacyReceipt,origins:extras.waveOrigins?.[sym],paidWave,liquidation:a.liquidationWave||a.contextV1?.liquidationWave});
+          if(identity)a.waveIdentityShadow=identity;
           if(result.signal)result=applyCycleEntry(result,observeCycleEntry({symbol:sym,setup:r.strategyKey,phase:r.phase??a.contextV1?.phase??a.legacyOriginal?.phase,now:r.ts,
             price:result.signal.entry,stream:paperUsdmStream,dominant:a.macroCycle?.dominant,micro:a.microGate,operational:a.operationalStructure,previous,episode:a.reentryEpisodeShadow,paidWave,ltbValidity:a.ltbValidity,
             legacyReceipt:a.legacyReceipt,legacyOriginal:a.legacyOriginal,liquidation:a.liquidationWave||a.contextV1?.liquidationWave,enabled:extras.cycleEntryPaperEnabled===true}));
@@ -4823,6 +4825,7 @@ async function runCloudAlertCycle() {
   paperRuntimeHealth?.phase('ENTRY');
   const paperEntryNotices=[];
   const paidBySymbol=indexPaidWaves(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now());
+  const waveOrigins=indexWaveOrigins(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now());
   const episodeBySymbol=indexRecentEpisodes(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now(),24*3600000);
   const entryStart=performance.now();
   const macroLoader=createPaperMacroLoader();
@@ -4845,7 +4848,7 @@ async function runCloudAlertCycle() {
   for (const [i,{symbol:sym,side:discoverySide,sources}] of opportunities.entries()) {
     const legacyPanelRow = legacyPanelBySymbol.get(sym);
     const audit = auditOriginalPaperCandidate(sym, stdCoins[sym], cfg, {
-      liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,invalidatedWaves,paidBySymbol,episodeBySymbol,episodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,ignitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,operationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,waveRenewalPaperEnabled:cloudCfg?.paperWaveRenewalPaperEnabled!==false,entryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,waveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,entryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false,cycleEntryPaperEnabled:cloudCfg?.paperCycleEntryPaperEnabled!==false,
+      liq24x7, cooldownBySym: tgState.cooldownBySym, lastTradeBySym: tgState.lastTradeBySym,invalidatedWaves,paidBySymbol,waveOrigins,episodeBySymbol,episodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,ignitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,operationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,waveRenewalPaperEnabled:cloudCfg?.paperWaveRenewalPaperEnabled!==false,entryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,waveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,entryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false,cycleEntryPaperEnabled:cloudCfg?.paperCycleEntryPaperEnabled!==false,
       paperKlineBudget, legacyPanelRow, secondChanceBySym:tgState.secondChanceBySym, macroLookahead, macroLoader, boundarySync
     });
     const nextSym=opportunities[i+1]?.symbol;

@@ -3,6 +3,7 @@
 // three existing routes; only defer a proven weak same-wave reload. No
 // timer/cooldown, no change to selection, risk, exits or the legacy decision.
 const {confirmed}=require('./paper-agent-context');
+const {observedLiquidation}=require('./paper-wave-ceiling');
 const WAIT='PAPER_RELOAD_WAIT_FRESH_DEMAND';
 const pos=x=>Number.isFinite(x)&&x>0;
 function observeWaveRenewal({symbol,setup,now,price,episode,micro,reentry,liquidation,legacyReceipt,stream,enabled=true}={}){
@@ -20,7 +21,7 @@ function observeWaveRenewal({symbol,setup,now,price,episode,micro,reentry,liquid
  if(episode.state==='FRESH_BASE_PROVEN'||micro.box.state==='ABOVE'||
     ['ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO'].includes(micro.micro.state))
    return receipt('FRESH_ACCEPTANCE_PRESERVED');
- if(liquidation?.symbol===symbol&&liquidation.asOfMs===now&&liquidation.accepted===true)
+ if(observedLiquidation(liquidation,symbol,now))
    return receipt('ACCEPTED_LIQUIDATION_PRESERVED');
  if(price<=episode.priorExit||!['NO_CROSS','RETURNED','TOUCHED'].includes(micro.box.state)||
     !['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M'].includes(micro.micro.state))
@@ -53,7 +54,7 @@ function observeWaveRenewal({symbol,setup,now,price,episode,micro,reentry,liquid
    last.marketCloseTimeMs+1>episode.priorClosedMs;
  const info={oldProof:oldProof===true,route:reentry?.route??null,buyShare,positioningContradiction:observed===true};
  if(matched&&oldProof&&observed&&freshMinute&&buyShare!==null&&buyShare<.5&&
-    micro.micro.closeAt===last.marketCloseTimeMs+1&&liquidation.accepted===false)
+    micro.micro.closeAt===last.marketCloseTimeMs+1&&typeof liquidation.accepted==='boolean'&&!observedLiquidation(liquidation,symbol,now))
    return receipt('WAIT_FRESH_DEMAND',WAIT,info);
  const state=setup==='E1'?'MATURE_WAVE_E1_REVIEW':setup==='E2'?'MATURE_WAVE_E2_REVIEW':'MATURE_WAVE_REVIEW';
  return receipt(state,null,info);

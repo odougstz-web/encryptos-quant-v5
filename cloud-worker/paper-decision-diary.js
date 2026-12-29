@@ -43,6 +43,14 @@ function project(row,now,source='WORKER_DECISION'){
       data.paidWaveAnchor=paid.anchorPositionId;
       if(id(paid.rootPositionId)&&paid.rootPositionId!==paid.anchorPositionId)data.paidWaveRoot=paid.rootPositionId;
     }
+    const wave=journal.waveIdentityShadow||row.structureAudit?.waveIdentityShadow;
+    if(wave?.mode==='SHADOW_ONLY'&&wave.symbol===symbol&&code(wave.state)){
+      data.waveIdentityState=code(wave.state);
+      for(const [k,v] of Object.entries({waveProofKey:wave.proofKey,waveOriginId:wave.originPositionId,waveParentId:wave.parentPositionId})){const x=id(v);if(x)data[k]=x;}
+      if(code(wave.liquidityScope))data.waveLiquidityScope=code(wave.liquidityScope);
+      for(const [k,v] of Object.entries({waveOriginAt:wave.originAt,waveBreakMs:wave.breakMs,wavePriorUses:wave.previousUses,waveLiquidityCoverageSec:wave.liquidationCoverageSec})){const x=number(v);if(x!==null)data[k]=x;}
+      for(const [k,v] of Object.entries({waveOriginEntry:wave.originEntry,waveParentLeader:wave.parentLeader,waveHeldShortLevel:wave.heldShortLevel,waveNearShortUsd:wave.nearShortUsd}))if(Number.isFinite(v)&&v>=0)data[k]=v;
+    }
     data.reentryEpisodeState=code(journal.reentryEpisodeShadow?.state||row.structureAudit?.reentryEpisodeShadow?.state);
     data.ignitionAcceptanceState=code(journal.ignitionAcceptance?.state||row.structureAudit?.ignitionAcceptance?.state);
     data.waveRenewalState=code(journal.waveRenewalState||row.structureAudit?.waveRenewal?.state);
@@ -68,7 +76,7 @@ function project(row,now,source='WORKER_DECISION'){
 function fingerprint(row){
   // Cyclic signal IDs, times and score fluctuations do not by themselves
   // constitute a change. Distinct confirmed executions must always survive.
-  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.ignitionAcceptanceState,row.macroCycleState,row.operationalStructureState,row.operationalReentryState,row.waveRenewalState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus,...(row.paidWaveState?[row.paidWaveState,row.paidWaveAnchor,row.paidWaveRoot]:[]),...(row.entryWindowState?[row.entryWindowState]:[]),...(row.waveCeilingState?[row.waveCeilingState]:[]),...(row.entryProofState?[row.entryProofState]:[]),...(row.dominantCycleState?[row.dominantCycleState]:[]),...(row.cycleEntryState?[row.cycleEntryState]:[]),...(row.cycleEntryWatch?[row.cycleEntryWatch]:[]),...(row.marketPulseState?[row.marketPulseState]:[]),...(row.marketPulseFusion?[row.marketPulseFusion]:[])])).digest('hex').slice(0,24);
+  return createHash('sha256').update(JSON.stringify([row.tf,row.setup,row.source,row.stage,row.verdict,row.reason,row.selected,row.triggered,row.triggerKind,row.e3ShadowState,row.reentryEpisodeState,row.ignitionAcceptanceState,row.macroCycleState,row.operationalStructureState,row.operationalReentryState,row.waveRenewalState,row.lotShadowState,row.workerVersion,row.configRevision,row.ledgerConfirmed,row.positionId,row.telegramStatus,...(row.paidWaveState?[row.paidWaveState,row.paidWaveAnchor,row.paidWaveRoot]:[]),...(row.waveIdentityState?[row.waveIdentityState,row.waveProofKey,row.waveOriginId,row.waveParentId,row.waveLiquidityScope]:[]),...(row.entryWindowState?[row.entryWindowState]:[]),...(row.waveCeilingState?[row.waveCeilingState]:[]),...(row.entryProofState?[row.entryProofState]:[]),...(row.dominantCycleState?[row.dominantCycleState]:[]),...(row.cycleEntryState?[row.cycleEntryState]:[]),...(row.cycleEntryWatch?[row.cycleEntryWatch]:[]),...(row.marketPulseState?[row.marketPulseState]:[]),...(row.marketPulseFusion?[row.marketPulseFusion]:[])])).digest('hex').slice(0,24);
 }
 function createDecisionDiary({read,write,now=Date.now,capacity=CAPACITY,maxPending=MAX_PENDING}={}){
   if(!Number.isSafeInteger(capacity)||capacity<=0||capacity>CAPACITY||!Number.isSafeInteger(maxPending)||maxPending<=0||maxPending>MAX_PENDING)throw new TypeError('diary bound');
@@ -110,8 +118,16 @@ function createDecisionDiary({read,write,now=Date.now,capacity=CAPACITY,maxPendi
         for(const item of batch){
           const prior=states[item.key];
           if(prior?.fp===item.fp&&item.ts>=prior.ts&&item.ts-prior.ts<STATE_TTL)continue;
-          seq++;states[item.key]={fp:item.fp,ts:item.ts};
-          patch['rows/'+String((seq-1)%capacity).padStart(4,'0')]={seq,...item.row};
+          seq++;
+          // First retained evaluated appearance. Not a claim of the first
+          // market occurrence or a reset of the underlying market wave.
+          const firstSelectedAt=number(prior?.firstSelectedAt)??(item.row.selected?item.ts:null);
+          const waveProofKey=item.row.waveProofKey||id(prior?.waveProofKey);
+          const proofFirstSeenAt=waveProofKey===prior?.waveProofKey?number(prior?.proofFirstSeenAt):(item.row.waveProofKey?item.ts:null);
+          states[item.key]={fp:item.fp,ts:item.ts,...(firstSelectedAt!==null?{firstSelectedAt}:{}),
+            ...(waveProofKey?{waveProofKey}:{}),...(proofFirstSeenAt!==null?{proofFirstSeenAt}:{})};
+          patch['rows/'+String((seq-1)%capacity).padStart(4,'0')]={seq,...item.row,
+            ...(firstSelectedAt!==null?{firstSelectedAt}:{}),...(item.row.waveProofKey&&proofFirstSeenAt!==null?{proofFirstSeenAt}:{})};
         }
         const capturedDrops=localDropped;
         if(seq===checkpoint.seq&&!capturedDrops){pending.splice(0,batch.length);lastError=null;return;}
