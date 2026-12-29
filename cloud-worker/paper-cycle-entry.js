@@ -14,7 +14,7 @@ const UNCONFIRMED=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M']);
 const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD',WAIT_E1_PAID='PAPER_WAIT_E1_PRIOR_WAVE_ACCEPTANCE',WAIT_E1_STOP='PAPER_WAIT_E1_FAILED_BOX_RECLAIM',WAIT_E3_RECOVERY='PAPER_WAIT_E3_RECOVERY_REJECTED',WAIT_E2_UNPAID='PAPER_WAIT_E2_UNPAID_WAVE_ACCEPTANCE';
 const pos=x=>Number.isFinite(x)&&x>0;
 const full=(f,tf,now)=>f?.complete===true&&f.samples===DEPTH[tf]&&f.required===DEPTH[tf]&&f.lastClosedAt===Math.floor(now/TFS[tf])*TFS[tf]&&f.state!=='UNAVAILABLE';
-function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,ltbValidity,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
+function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,paidWave,ltbValidity,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
  if(!['E1','E2','E3'].includes(setup)||!Number.isSafeInteger(now)||!pos(price))return null;
  const rec=(state,reason=null,watches=[],extra={})=>({version:1,symbol,setup,asOfMs:now,mode:enabled?'PAPER_SELECTIVE':'SHADOW_ONLY',state,reason,defer:enabled&&!!reason,watches,...extra});
  if(micro?.at!==now||micro.setup!==setup||!MICRO.has(micro.micro?.state)||typeof micro.independent!=='boolean')return rec('MICRO_CONTEXT_UNAVAILABLE');
@@ -25,6 +25,41 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
  if(observedLiquidation(liquidation,symbol,now))return rec('OBSERVED_LIQUIDATION_PRESERVED');
  const recent=(Array.isArray(previous)?previous:[]).filter(x=>x?.symbol===symbol&&Number.isSafeInteger(x.closedMs)&&x.closedMs<now&&now-x.closedMs<=24*3600000).sort((a,b)=>b.closedMs-a.closedMs);
  const prior=recent[0],watches=[];
+ // Same existing paid-wave admission rule, but preserve the canonical
+ // anchor through an intervening paid, net-flat exit. A local proof does
+ // not erase the prior leader. Act only on an expensive repeat with a
+ // confirmed lack of micro acceptance, not on the old profit sign alone.
+ const verifiedPaid=paidWave?.symbol===symbol&&paidWave.asOfMs===now&&
+   paidWave.state==='PAID_WAVE_BELOW_LEADER'&&paidWave.aboveExit===true&&
+   pos(paidWave.leader)&&price<paidWave.leader&&one.close<paidWave.leader&&
+   Number.isSafeInteger(paidWave.anchorClosedMs)&&paidWave.anchorClosedMs<prior?.closedMs;
+ const flatPaid=prior?.reason==='STOP 0x0 / ESCADA'&&prior.partialStage>=1&&
+   Number.isFinite(prior.netUsd)&&prior.netUsd<=0&&pos(prior.entry)&&price>prior.entry;
+ const failedAfterFlat=prior?.reason==='STOP LOSS'&&prior.mfeReceiptPct<1&&
+   recent.slice(1).some(x=>x.closedMs>paidWave?.anchorClosedMs&&x.reason==='STOP 0x0 / ESCADA'&&
+      x.partialStage>=1&&Number.isFinite(x.netUsd)&&x.netUsd<=0);
+ if(verifiedPaid&&(flatPaid||failedAfterFlat)){
+   const read=(sym,tf,n)=>confirmed(stream?.closedWindow?.(sym,tf,n,now)||[],sym,tf,now);
+   const m=read(symbol,'1m',5),five=read(symbol,'5m',3),own=read(symbol,'1h',2),btc=read('BTCUSDT','1h',2);
+   const valid=five.length===3&&five.every(b=>pos(b.volume)&&Number.isFinite(b.observedBuyQuote)&&
+     b.observedBuyQuote>=0&&b.observedBuyQuote<=b.volume);
+   const share=valid?five.reduce((n,b)=>n+b.observedBuyQuote,0)/five.reduce((n,b)=>n+b.volume,0):null;
+   const relative=own.length===2&&btc.length===2&&own[1].marketCloseTimeMs===btc[1].marketCloseTimeMs?
+     100*(own[1].close/own[0].close-btc[1].close/btc[0].close):null;
+   const noMicro=m.length===5&&m.at(-1).close<=Math.max(...m.slice(0,-1).map(b=>b.high));
+   const localOnly=box.state==='NO_CROSS'&&price<box.ceiling&&one.close<box.ceiling;
+   const staleRoot=flatPaid&&setup==='E1'&&micro.independent===false&&noMicro&&
+     episode?.symbol===symbol&&episode.asOfMs===now&&episode.priorPositionId===prior.positionId&&episode.evidence?.micro==='FALSE_BREAK';
+   const weakReload=flatPaid&&micro.independent===false&&noMicro&&localOnly&&share!==null&&share<.5;
+   const failedLocal=failedAfterFlat&&setup==='E3'&&localOnly&&share!==null&&share<.5&&
+      episode?.symbol===symbol&&episode.asOfMs===now&&episode.priorPositionId===prior.positionId&&
+      episode.state==='FRESH_BASE_PROVEN'&&episode.evidence?.route==='STOP_NEW_DEFENDED_BASE';
+   if(Number.isFinite(relative)&&relative<5&&(staleRoot||weakReload||failedLocal))
+     return rec('WAIT_PAID_WAVE_RELOAD',WAIT_PAID,watches,{priorPositionId:paidWave.anchorPositionId,
+       latestPositionId:prior.positionId,anchorExit:paidWave.anchorExit,knownPriorHigh:paidWave.leader,
+       postExitMin:paidWave.postExitMin,lastClose:one.close,relativePct:relative,buyShare:share});
+ }
+
  // A profitable 15m trail exit is not a new market wave. Retain its
  // defended original floor through a subsequent unsuccessful reload.
  // Use completed native time-contiguous minutes, not the former peak
