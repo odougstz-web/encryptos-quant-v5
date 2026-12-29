@@ -3779,9 +3779,17 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
     }
     return tick;
   }
+  let observationThrough=expected;
   for(const bar of tape.closed) {
     const start=bar.marketOpenTimeMs, end=bar.marketCloseTimeMs+1;
-    if(start<expected||start<Number(w.paperSurfStateAt||0))continue;
+    if(start<expected)continue;
+    // A live quote may already have advanced the canonical execution cursor
+    // past a minute that was missing at the time. A recovered final candle
+    // verifies coverage only: never replay its fills or submit an older frame.
+    if(start<Number(w.paperSurfStateAt||0)||end/1000-1<=Number(w.lastTickSec||w.openedSec||0)){
+      observationThrough=Math.max(observationThrough,end);
+      continue;
+    }
     const next=withCoverage({...w,paperSurfClosedThrough:end});
     const steps=[];
     if(bar.low<=w.stop) {
@@ -3815,16 +3823,16 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
     if(result.closed)return true;
   }
   const live=tape.live;
-  if(!live || Date.now()-live.marketObservedAtMs>14000 || live.marketObservedAtMs<=Math.max(openMs,Number(w.paperSurfQuoteAt||0))){
-    if(coverageChanged&&JSON.stringify(w.paperSurfCoverage)!==JSON.stringify(coverage)){
-      const next=withCoverage({...w});
-      const saved=await persistPaperStep(sym,w,next,[{ok:true,changed:true,events:[],close:null}],cfg,tgState,w.lastTickSec);
-      return saved.ok||changed;
-    }
+  if(!live || Date.now()-live.marketObservedAtMs>14000 || live.marketObservedAtMs<=Math.max(openMs,Number(w.paperSurfQuoteAt||0))||
+      Math.floor(live.marketObservedAtMs/1000)<=Number(w.lastTickSec||w.openedSec||0)){
+    // Coverage changes wait for a strictly newer execution frame, preserving
+    // the Ledger's monotonic CAS without fabricating a market observation.
     w.paperSurfData=surfData;
     return changed;
   }
-  const next=withCoverage({...w,paperSurfQuoteAt:live.marketObservedAtMs});
+  const next=withCoverage({...w,paperSurfQuoteAt:live.marketObservedAtMs,
+    paperSurfClosedThrough:Math.max(Number(w.paperSurfClosedThrough||0),observationThrough)});
+  if(next.paperSurfClosedThrough>Number(w.paperSurfClosedThrough||0))next.ledgerSyncPending=true;
   const funding=require('./paper-funding-observation').observeSettledFunding(w,book?.leveragePools,Date.now(),openMs);
   if(funding)next.paperFundingDiary=funding;
   let tick=adaptiveTick(next,live.close,Date.now(),true);

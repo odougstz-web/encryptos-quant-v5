@@ -75,3 +75,45 @@ test('Worker emits an unchanged negative tick without overwriting the Ledger',()
   assert.deepEqual(projectPaperPositionMarks({TESTUSDT:live},{P1:{...position,status:'CLOSED'}},now),[]);
   assert.deepEqual(projectPaperPositionMarks({TESTUSDT:live},{P1:position},now+120000),[]);
 });
+
+// A live quote can outrun a temporarily missing final candle. Replaying that
+// recovered candle used to fail the Ledger cursor check before reaching live.
+test('structural exit recovers a late final candle without replaying past fills, then enforces current stop',async()=>{
+ const sym='PIEVERSEUSDT',start=1798564200000,end=start+60000,liveAt=end+37000;
+ let now=liveAt,tape,prices=[],framesSaved=[];
+ const w={symbol:sym,openedSec:start/1000-120,paperSurfOpenedAt:start-120000,
+   entry:5,stop:4.688785250605,lastTickSec:1798564277,paperSurfQuoteAt:1798564277393,
+   paperSurfClosedThrough:start,paperSurfStateAt:start-300000,
+   paperSurfCoverage:{state:'HISTORY_GAP',unresolved:[{from:start,through:start}],observedRecoveryCount:0},
+   partialStage:2,beLocked:true};
+ const old={marketSymbol:sym,marketTf:'1m',marketSource:'BINANCE_USDM',marketOpenTimeMs:start,
+   marketCloseTimeMs:end-1,marketObservedAtMs:end+25000,open:5,low:4,high:9,close:5};
+ const quote=(price,at)=>({close:price,marketObservedAtMs:at});
+ const check=vm.runInNewContext(worker.slice(worker.indexOf('async function checkStructuralPaperPosition('),worker.indexOf('async function checkOpenVirtualSignals('))+';checkStructuralPaperPosition',{
+   Date:{now:()=>now},readStructuralExitTape:()=>tape,paperUsdmStream:{availableClosedBars:()=>tape.closed},
+   fetchKlinesResilient:async()=>[],reconcileExitCoverage:require('../cloud-worker/paper-surf-gap').reconcileExitCoverage,
+   projectPaperTick:(next,price)=>{prices.push(price);return {ok:true,changed:price<=next.stop,events:[],close:price<=next.stop?'STOP LOSS':null,price}},
+   enforcePaperMaxHold:()=>{},require:()=>({observeSettledFunding:()=>null}),
+   readSurfStructure:()=>[],surfMarketFeed:{snapshot:()=>({})},advanceLiquiditySurf:()=>null,proposeTrailDecision:()=>null,
+   persistPaperStep:async(_,current,next,steps,cfg,st,cursor)=>{
+     framesSaved.push({cursor,through:next.paperSurfClosedThrough,close:steps.at(-1).close,pending:next.ledgerSyncPending});
+     if(cursor<=current.lastTickSec)return {ok:false};
+     Object.assign(current,next,{lastTickSec:cursor,ledgerSyncPending:false});return {ok:true,closed:!!steps.at(-1).close};
+   }
+ });
+ // With no newer quote, no same-cursor metadata write or retrospective trade.
+ tape={closed:[old],live:quote(5,1798564277999)};
+ assert.equal(await check(sym,w,{},null,null,{},{}),false);
+ assert.deepEqual(prices,[]);assert.deepEqual(framesSaved,[]);
+ // New verified quote advances the actual cursor and closes the coverage gap.
+ tape={closed:[old],live:quote(5,liveAt)};
+ assert.equal(await check(sym,w,{},null,null,{},{}),true);
+ assert.deepEqual(prices,[5]);assert.equal(framesSaved.length,1);
+ assert.equal(framesSaved[0].through,end);assert.equal(framesSaved[0].pending,true);
+ assert.equal(w.paperSurfCoverage.state,'RECOVERED_OBSERVATION_ONLY');
+ assert.equal(w.stop,4.688785250605);assert.equal(w.partialStage,2);
+ // Same late bar cannot duplicate a fill; real fresh price respects stop.
+ now+=10000;tape={closed:[old],live:quote(4.6,now)};
+ assert.equal(await check(sym,w,{},null,null,{},{}),true);
+ assert.deepEqual(prices,[5,4.6]);assert.equal(framesSaved.at(-1).close,'STOP LOSS');
+});
