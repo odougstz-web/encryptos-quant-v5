@@ -29,6 +29,21 @@ function cohorts({symbol,source,bars,oi,lsr,fund,now}){
     break;
   }
   result.positioningStatus=result.positioningLatest?'OBSERVED_NATIVE_POSITIONING':'UNAVAILABLE';
+  // Reuse the same already-fetched 15m observations at exact hourly
+  // boundaries. No extra exchange request, no notional substitution.
+  // Retain enough recent anchors to select the hour actually available
+  // before a decision even when the collector straddles an hour boundary.
+  const H=3600000;
+  result.positioningPath=[];
+  for(let end=Math.floor(now/H)*H;end>=Math.floor(now/H)*H-3*H;end-=H){
+    const points=[0,1,4,24].map(hours=>{
+      const at=end-hours*H;
+      return {at,oi:number(interests.get(at)?.sumOpenInterest),lsr:number(ratios.get(at)?.longShortRatio)};
+    });
+    if(points.every(p=>p.oi>0&&p.lsr>0))result.positioningPath.push({end,points});
+  }
+  result.positioningPathStatus=result.positioningPath.length?'OBSERVED_NATIVE_HOURLY_PATH':'UNAVAILABLE';
+
 
   // Already fetched via official settled funding history; no extra call.
   result.fundingSettlements=Array.isArray(fund)?[...rates.values()].flatMap(r=>{

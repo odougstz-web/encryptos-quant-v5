@@ -247,3 +247,44 @@ test('failed reload of intact paid parent waits on exact closed evidence even be
  const input={signal:{entry:100,stop:95},radarEntry:{plan:{valid:true,stop:95},structureAudit:{entryDecision:{}}}};
  const applied=applyCycleEntry(input,observeCycleEntry(f));a.equal(applied.signal,null);a.equal(applied.veto,WAIT_PAID);a.equal(input.radarEntry.plan.stop,95);
 });
+
+test('late expansion with weakening native positioning waits; real acceptance and missing data preserve existing routes',()=>{
+ const {WAIT_CONTEXT}=require('../cloud-worker/paper-cycle-entry');
+ const f=fixture(); f.dominant=null;
+ const make=(symbol,tf,prices)=>{
+  const step=tf==='1m'?unit:3600000,end=Math.floor(now/step)*step,n=prices.length;
+  return prices.map((p,i)=>({...one,marketSymbol:symbol,marketTf:tf,marketOpenTimeMs:end-(n-i)*step,
+     marketCloseTimeMs:end-(n-i-1)*step-1,marketObservedAtMs:end-(n-i-1)*step,open:p,close:p,high:p+1,low:p-1}));
+ };
+ const minutes=make(sym,'1m',[101,101,101,101,100]),own=make(sym,'1h',[90,...Array(21).fill(100),102,100]),btc=make('BTCUSDT','1h',[100,101]);
+ f.stream.closedWindow=(s,tf,n)=>(tf==='1m'?minutes:s===sym?own:btc).slice(-n);
+ f.micro.micro.close=100;
+ const end=Math.floor((now-3600000)/3600000)*3600000;
+ const hourly={symbol:sym,source:'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR',asOfMs:now,end,points:[0,1,4,24].map((h,i)=>({at:end-h*3600000,oi:[90,95,100,105][i],lsr:[1.2,1.1,1,1][i]}))};
+ f.liquidation={symbol:sym,asOfMs:now,positioning:{hourly}};
+ for(const setup of ['E1','E2','E3']){
+  f.setup=f.micro.setup=setup;a.equal(observeCycleEntry(f).reason,WAIT_CONTEXT);
+ }
+ a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+ const preserves=[x=>x.micro.independent=true,x=>x.micro.box.state='ABOVE',x=>x.micro.micro.state='ACIMA_NIVEL_RECUPERADO',x=>x.liquidation.positioning.hourly.points[0].oi=110,x=>x.liquidation.positioning.hourly.points[0].lsr=.8,x=>x.liquidation.positioning.hourly.end+=3600000,x=>x.liquidation.positioning.hourly.source='EASSETS_OBSERVED_NOT_CONTRACT_UNITS',x=>x.liquidation.positioning.hourly.points.pop(),x=>{x.liquidation.stage='UPPER_SWEEP_OBSERVED_ACCEPTED';x.liquidation.accepted=true;x.liquidation.nearShortUsd=100;}];
+ for(const mutate of preserves){const x={...structuredClone({...f,stream:undefined}),stream:f.stream};mutate(x);a.equal(observeCycleEntry(x).reason,null);}
+ const input={signal:{entry:100,stop:95},radarEntry:{plan:{valid:true,stop:95},structureAudit:{entryDecision:{}}}};
+ a.equal(applyCycleEntry(input,observeCycleEntry(f)).signal,null);a.equal(input.radarEntry.plan.stop,95);
+});
+
+test('late expansion uses existing structural clocks without positioning; accepted 4h reload releases',()=>{
+ const {WAIT_CONTEXT}=require('../cloud-worker/paper-cycle-entry');const f=fixture();f.dominant=null;
+ const bars=(symbol,tf,prices)=>{
+  const step={'1m':unit,'1h':3600000,'4h':14400000}[tf],end=Math.floor(now/step)*step,n=prices.length;
+  return prices.map((p,i)=>({...one,marketSymbol:symbol,marketTf:tf,marketOpenTimeMs:end-(n-i)*step,
+    marketCloseTimeMs:end-(n-i-1)*step-1,marketObservedAtMs:end-(n-i-1)*step,open:p,close:p,high:p+1,low:p-1}));
+ };
+ const m=bars(sym,'1m',[...Array(60).fill(106),...Array(5).fill(100)]),h=bars(sym,'1h',[70,...Array(21).fill(100),102,100]),b=bars('BTCUSDT','1h',[100,101]);
+ let four=bars(sym,'4h',Array(48).fill(100));
+ f.stream.closedWindow=(s,tf,n)=>(tf==='1m'?m:tf==='4h'?four:s===sym?h:b).slice(-n);
+ const result=observeCycleEntry(f);a.equal(result.reason,WAIT_CONTEXT);a.equal(result.route,'LATE_EXPANSION_WITHOUT_FRESH_ACCEPTANCE');
+ four=bars(sym,'4h',[...Array(46).fill(100),105,106]);a.equal(observeCycleEntry(f).defer,false);
+ four=[];a.equal(observeCycleEntry(f).defer,false);four=bars(sym,'4h',Array(48).fill(100));
+ f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);f.micro.box.state='NO_CROSS';
+ f.micro.micro.state='ACIMA_NIVEL_RECUPERADO';a.equal(observeCycleEntry(f).defer,false);
+});
