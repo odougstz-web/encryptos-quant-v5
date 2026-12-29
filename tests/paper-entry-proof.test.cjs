@@ -26,11 +26,12 @@ function reloadInput(relative=false){
  const bars=(sym,tf,n)=>Array.from({length:n},(_,i)=>row(sym,tf,i,n,relative&&sym===symbol&&tf==='1h'&&i===n-1?109:100));
  x.stream={closedWindow:bars};return x;
 }
-test('higher-price reload after paid loss, weak 15m demand, no 1m acceptance is shadow only',()=>{
+test('higher-price reload after paid loss, weak 15m demand, no 1m acceptance waits in existing PAPER proof',()=>{
  const x=reloadInput(),r=observeHigherReload(x);
  a.equal(r.state,'SHADOW_RELOAD_HIGHER_PRICE_WEAK');a.equal(r.defer,false);a.equal(r.buyShare,.45);
- const proof=observeEntryProof(x);a.equal(proof.watches[0],r.state);a.equal(proof.defer,false);
- const candidate={signal:{entry:101},radarEntry:{structureAudit:{entryDecision:{}}}};a.equal(applyEntryProof(candidate,proof).signal,candidate.signal);
+ const proof=observeEntryProof(x);a.equal(proof.watches[0],r.state);a.equal(proof.defer,true);
+ const candidate={signal:{entry:101},radarEntry:{structureAudit:{entryDecision:{}}}};a.equal(applyEntryProof(candidate,proof).signal,null);
+ const shadow=observeEntryProof({...x,enabled:false});a.equal(shadow.defer,false);
 });
 test('strong aligned hourly relative strength preserves a reload',()=>{
  const x=reloadInput(true);a.equal(observeHigherReload(x).state,'SHADOW_RELOAD_RELATIVE_PRESERVED');
@@ -47,4 +48,18 @@ test('independent acceptance, short liquidation, profit, prior expiry, cheaper e
 test('trigger requires confirmed demand and consecutive native candles, not future/gap/spot or missing buy data',()=>{
  const x=reloadInput(),alter=(fn)=>({closedWindow:(sym,tf,n)=>x.stream.closedWindow(sym,tf,n).map((b,i)=>fn(b,i,tf))});
  for(const stream of [alter((b,i,tf)=>tf==='5m'&&i===1?{...b,observedBuyQuote:undefined}:b),alter((b,i,tf)=>tf==='5m'&&i===0?{...b,marketObservedAtMs:now+1}:b),alter((b,i,tf)=>tf==='1m'&&i===2?{...b,marketSource:'SPOT'}:b),alter((b,i,tf)=>tf==='5m'?{...b,observedBuyQuote:55}:b),alter((b,i,tf)=>tf==='1m'&&i===4?{...b,close:103,high:103}:b)])a.equal(observeHigherReload({...x,stream}),null);
+});
+
+test('PLAY control: same weak local reload but a fresh confirmed 4h defended retest releases the route',()=>{
+ const x=reloadInput();const old=x.stream.closedWindow;
+ const step=14400000,end=Math.floor(now/step)*step;
+ x.macro.frames['4h']={lastClosedAt:end,state:'RENEWED_EXPANSION'};
+ x.stream.closedWindow=(sym,tf,n)=>tf!=='4h'?old(sym,tf,n):Array.from({length:20},(_,i)=>{
+  const t=end-(20-i)*step,close=i>=18?105:100;
+  return {marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_WS',
+    marketOpenTimeMs:t,marketCloseTimeMs:t+step-1,marketObservedAtMs:t+step,open:i===19?105:100,
+    high:i>=18?106:101,low:i===19?100:98,close,volume:100,observedBuyQuote:55};
+ });
+ const r=observeEntryProof(x);a.equal(r.defer,false);a.ok(r.watches.includes('DEFENDED_4H_RETEST_PRESERVED'));
+ x.macro.frames['4h'].lastClosedAt-=step;a.equal(observeEntryProof(x).defer,true);
 });
