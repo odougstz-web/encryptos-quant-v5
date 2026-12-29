@@ -231,7 +231,7 @@ async function evaluateOriginal({candidate,sym,tf,rows,source,failure,nativeInpu
   const pools=liquidity?.coins?.[sym]?.leveragePools;
   const available=pools?.symbol===sym&&pools.model==='USDM_COHORT_V2'&&pools.generatedAt<=at&&at-pools.generatedAt<900000;
   let liquidationWave=null;
-  try{if(liquidationObservation)liquidationWave=describeLiquidationWave({symbol:sym,now:at,price:live.close,stream:microStream,
+  try{if(liquidationObservation||(liquidationPool||pools)?.positioningPathStatus==='OBSERVED_NATIVE_HOURLY_PATH')liquidationWave=describeLiquidationWave({symbol:sym,now:at,price:live.close,stream:microStream,
     observation:liquidationObservation,pool:liquidationPool||pools,timelineContext,wave});}catch(_){/* optional context never vetoes */}
 
   const contextV1={schema:'PAPER_CONTEXT_V1',asOfMs:at,tf:wave.tf,state:wave.state,

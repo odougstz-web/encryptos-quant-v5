@@ -4,6 +4,7 @@
 // Shared lifecycle: a local setup cannot erase a proven dominant decline.
 const {confirmed}=require('./paper-agent-context');
 const {observedLiquidation}=require('./paper-wave-ceiling');
+const {closed:closedFractal,describe:describeFractal}=require('./paper-fractal');
 const TFS={'1h':3600000,'4h':14400000,'1d':86400000};
 const DEPTH={'1h':48,'4h':168,'1d':48};
 const POST=new Set(['POST_WAVE_REBOUND_UNRECLAIMED','POST_WAVE_COMPRESSION_WATCH','POST_WAVE_DECLINE']);
@@ -11,7 +12,7 @@ const HOUR_RECOVERY=new Set(['NEW_BASE_AFTER_FAILURE','RENEWED_EXPANSION','RANGE
 const BOX=new Set(['NO_CROSS','RETURNED','TOUCHED']);
 const MICRO=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M','ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO']);
 const UNCONFIRMED=new Set(['SEM_CONFIRMACAO_1M','DEVOLVEU_TESTE_1M']);
-const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD',WAIT_E1_PAID='PAPER_WAIT_E1_PRIOR_WAVE_ACCEPTANCE',WAIT_E1_STOP='PAPER_WAIT_E1_FAILED_BOX_RECLAIM',WAIT_E3_RECOVERY='PAPER_WAIT_E3_RECOVERY_REJECTED',WAIT_E2_UNPAID='PAPER_WAIT_E2_UNPAID_WAVE_ACCEPTANCE';
+const WAIT_MACRO='PAPER_WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_RETURN='PAPER_WAIT_STOP_RETURNED_BOX_RECLAIM',WAIT_DECLINE='PAPER_WAIT_MAJOR_DECLINE_LTB',WAIT_REPEAT='PAPER_WAIT_REPEATED_BOX_LTB',WAIT_PAID='PAPER_WAIT_PAID_WAVE_RELOAD',WAIT_E1_PAID='PAPER_WAIT_E1_PRIOR_WAVE_ACCEPTANCE',WAIT_E1_STOP='PAPER_WAIT_E1_FAILED_BOX_RECLAIM',WAIT_E3_RECOVERY='PAPER_WAIT_E3_RECOVERY_REJECTED',WAIT_E2_UNPAID='PAPER_WAIT_E2_UNPAID_WAVE_ACCEPTANCE',WAIT_CONTEXT='PAPER_WAIT_EXPANSION_CONTEXT_RECLAIM';
 const pos=x=>Number.isFinite(x)&&x>0;
 const full=(f,tf,now)=>f?.complete===true&&f.samples===DEPTH[tf]&&f.required===DEPTH[tf]&&f.lastClosedAt===Math.floor(now/TFS[tf])*TFS[tf]&&f.state!=='UNAVAILABLE';
 function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,operational,previous,episode,paidWave,ltbValidity,legacyOriginal,legacyReceipt,liquidation,enabled=true}={}){
@@ -207,14 +208,55 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
        priorMfePct:prior.mfeReceiptPct,lastClose:one.close,boxCeiling:box.ceiling,
        relativePct:relative,receiptEventId:legacyReceipt.eventId??null});
  }
+ // Existing cycle authority consumes the already collected positioning
+ // path only when native receipts and the exact closed price clocks agree.
+ // This is a contradiction of the late expansion, not an LSR cutoff,
+ // and neither a new strategy nor a change to sizing/stop/partials.
+ // Late price reclaim: use the existing 1m/1h structural authority
+ // and BTC comparison, not a volume ranking or a percentage by itself.
+ // Same route releases on a fresh accepted box or observed liquidation.
+ if(micro.independent===false&&BOX.has(box.state)&&UNCONFIRMED.has(micro.micro.state)&&one.close<box.ceiling){
+   const read=(sym,tf,n)=>confirmed(stream?.closedWindow?.(sym,tf,n,now)||[],sym,tf,now);
+   const m=read(symbol,'1m',65),own=read(symbol,'1h',24),btc=read('BTCUSDT','1h',2);
+   if(m.length===65&&m.at(-1).close===one.close&&own.length===24&&btc.length===2&&
+      own.at(-1).marketCloseTimeMs===btc.at(-1).marketCloseTimeMs){
+     const noFresh=one.close<=Math.max(...m.slice(-6,-1).map(b=>b.high));
+     const priorRoof=Math.max(...m.slice(0,-5).map(b=>b.high));
+     const expansion=100*(price/Math.min(...own.map(b=>b.low))-1);
+     const relative=100*(own.at(-1).close/own.at(-2).close-btc[1].close/btc[0].close);
+     const four=describeFractal(closedFractal(stream,symbol,'4h',now));
+     // Accepted larger structure is a legitimate reload despite weak local candles.
+     if(four&&!['ACCEPTED','DEFENDED_RETEST'].includes(four.event)&&noFresh&&price<priorRoof&&one.close<priorRoof&&expansion>=20&&relative<0)
+       return rec('WAIT_EXPANSION_CONTEXT_RECLAIM',WAIT_CONTEXT,watches,{route:'LATE_EXPANSION_WITHOUT_FRESH_ACCEPTANCE',
+         expansion24Pct:expansion,relativePct:relative,priorRoof,lastClose:one.close});
+   }
+ }
+ const fuel=liquidation?.positioning?.hourly;
+ const anchor=Math.floor((now-3600000)/3600000)*3600000;
+ if(micro.independent===false&&BOX.has(box.state)&&UNCONFIRMED.has(micro.micro.state)&&one.close<box.ceiling&&fuel?.source==='BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR'&&
+    fuel.symbol===symbol&&fuel.asOfMs===now&&fuel.end===anchor&&fuel.points?.length===4&&
+    fuel.points.every((p,i)=>p.at===anchor-[0,1,4,24][i]*3600000&&pos(p.oi)&&pos(p.lsr))){
+   const read=(sym,tf,n)=>confirmed(stream?.closedWindow?.(sym,tf,n,now)||[],sym,tf,now);
+   const m=read(symbol,'1m',5),own=read(symbol,'1h',24),btc=read('BTCUSDT','1h',2);
+   const [curr,,four]=fuel.points;
+   if(m.length===5&&m.at(-1).close===one.close&&m.at(-1).close<=Math.max(...m.slice(0,-1).map(b=>b.high))&&
+      own.length===24&&btc.length===2&&own.at(-1).marketCloseTimeMs===btc.at(-1).marketCloseTimeMs){
+     const expansion=100*(Math.max(...own.map(b=>b.high))/own[0].open-1);
+     const relative=100*(own.at(-1).close/own.at(-2).close-btc[1].close/btc[0].close);
+     const oi4=100*(curr.oi/four.oi-1),lsr4=100*(curr.lsr/four.lsr-1);
+     if(expansion>=10&&relative<0&&oi4<=0&&lsr4>0)
+       return rec('WAIT_EXPANSION_CONTEXT_RECLAIM',WAIT_CONTEXT,watches,{expansion24Pct:expansion,relativePct:relative,
+         oi4Pct:oi4,lsr4Pct:lsr4,positioningEnd:anchor,lastClose:one.close,route:'WEAK_POSITIONING_WITHOUT_FRESH_IGNITION'});
+   }
+ }
  return rec(watches.length?'SHADOW_CONTEXT_CONTRADICTION':ready?'CONTEXT_PROOF_NOT_CONTRADICTED':'DOMINANT_HISTORY_WARMING',null,watches);
 }
 function applyCycleEntry(result,receipt){
  const radar=result?.radarEntry,a=radar?.structureAudit;if(!a||!receipt)return result;
  a.cycleEntry=receipt;
- if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP,WAIT_E3_RECOVERY,WAIT_E2_UNPAID].includes(receipt.reason)||!a.entryDecision)return result;
+ if(!result.signal||!receipt.defer||![WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP,WAIT_E3_RECOVERY,WAIT_E2_UNPAID,WAIT_CONTEXT].includes(receipt.reason)||!a.entryDecision)return result;
  const reason=receipt.reason;a.entryDecision.executionVeto=reason;a.firstEffectiveVeto=reason;
  radar.verdict='VETOED';radar.monitoringState='ARMING';radar.vetoReason='Execução PAPER: '+reason;radar.plan={...radar.plan,valid:false};
  return {...result,signal:null,veto:reason};
 }
-module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP,WAIT_E3_RECOVERY,WAIT_E2_UNPAID};
+module.exports={observeCycleEntry,applyCycleEntry,WAIT_MACRO,WAIT_RETURN,WAIT_DECLINE,WAIT_REPEAT,WAIT_PAID,WAIT_E1_PAID,WAIT_E1_STOP,WAIT_E3_RECOVERY,WAIT_E2_UNPAID,WAIT_CONTEXT};

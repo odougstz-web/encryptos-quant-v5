@@ -135,3 +135,18 @@ test('native adjacent official OI contract evidence is available without liquidi
  const f={mode:'OBSERVED_NATIVE_CONTEXT',sourceBatchMs:now-500,observedAt:now-400,frames:{'5m':{sourceBatchMs:now-500,observedAt:now-400,oiDelta:0,gapMs:2000,oiWindow:{kind:'NATIVE_PANEL_OI_OBSERVATION_WINDOW',previousBatchMs:now-300500,sourceBatchMs:now-500,gapMs:300000,direction:'UP',changePct:5}}}};
  const e=nativePositioning(null,symbol,now,f);a.equal(e.native,null);a.equal(e.eassets.oiChange,'UP');a.equal(e.eassets.instantOiChange,'FLAT');
 });
+
+test('existing official 15m cohort supplies causal hourly positioning without a book; future, stale and incomplete path fail open',()=>{
+ const {cohorts}=require('../cloud-worker/usdm-cohorts');
+ const {nativePositioning}=require('../cloud-worker/paper-liquidation-wave');
+ const H=3600000,now=1800000000000+3000,end=Math.floor((now-H)/H)*H,symbol='TESTUSDT';
+ const oi=[0,1,4,24].map((h,i)=>({symbol,timestamp:end-h*H,sumOpenInterest:String(100+i*10),sumOpenInterestValue:String((100-i*10)*1000)}));
+ const lsr=oi.map((r,i)=>({symbol,timestamp:r.timestamp,longShortRatio:String(.7+i*.2)}));
+ const pool=cohorts({source:'BINANCE_USDM',symbol,now,bars:[],oi,lsr});
+ a.equal(pool.status,'UNAVAILABLE');a.equal(pool.positioningPathStatus,'OBSERVED_NATIVE_HOURLY_PATH');
+ const n=nativePositioning(pool,symbol,now,null);a.equal(n.hourly.end,end);a.equal(n.hourly.points[0].oi,100);a.equal(n.hourly.points[2].oi,120);a.equal(n.hourly.points[0].lsr,.7);
+ a.equal(nativePositioning(pool,'OTHERUSDT',now,null).hourly,undefined);
+ a.equal(nativePositioning({...pool,generatedAt:now+1},symbol,now,null).hourly,undefined);
+ a.equal(nativePositioning({...pool,generatedAt:now-900001},symbol,now,null).hourly,undefined);
+ const bad=cohorts({source:'BINANCE_USDM',symbol,now,bars:[],oi,lsr:lsr.slice(0,3)});a.equal(nativePositioning(bad,symbol,now,null).hourly,undefined);
+});

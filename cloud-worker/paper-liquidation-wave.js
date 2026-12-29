@@ -16,10 +16,21 @@ function nativePositioning(pool,symbol,now,timeline){
  const verified=pool?.symbol===symbol&&pool.source==='BINANCE_USDM'&&pool.model==='USDM_COHORT_V2'&&
   (validSeparate||pool.status==='ESTIMATED')&&Number.isSafeInteger(pool.generatedAt)&&pool.generatedAt<=now&&now-pool.generatedAt<=900000&&
   Number.isSafeInteger(current?.end)&&current.end<=pool.generatedAt&&now-current.end<1800000;
+ // Complete positioning path from the existing liquidity collector, even
+ // when visible depth/estimated zones are unavailable. Never guess missing
+ // snapshots or read the just-started hour.
+ const H=3600000,anchor=Math.floor((now-H)/H)*H;
+ const path=pool?.positioningPath?.find?.(r=>r.end===anchor);
+ const validPath=pool?.symbol===symbol&&pool.source==='BINANCE_USDM'&&pool.model==='USDM_COHORT_V2'&&
+   pool.positioningPathStatus==='OBSERVED_NATIVE_HOURLY_PATH'&&Number.isSafeInteger(pool.generatedAt)&&
+   pool.generatedAt<=now&&now-pool.generatedAt<=900000&&path?.points?.length===4&&
+   path.points.every((p,i)=>p.at===anchor-[0,1,4,24][i]*H&&positive(p.oi)&&positive(p.lsr));
+ const hourly=validPath?{source:'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR',symbol,asOfMs:now,
+   end:anchor,points:path.points}:null;
  const frame=projectTimelineContext(timeline,null,now).frames['5m'];
  const previous=timeline?.frames?.['5m'];
  const validDelta=frame.liveStatus==='OBSERVED'&&Number.isFinite(previous?.gapMs)&&previous.gapMs>0&&previous.gapMs<=120000;
- return {native:verified?{source:validSeparate?separate.source:'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR',tf:'15m',end:current.end,
+ return {...(hourly?{hourly}:{}),native:verified?{source:validSeparate?separate.source:'BINANCE_USDM_OI_CONTRACTS_AND_GLOBAL_ACCOUNTS_LSR',tf:'15m',end:current.end,
   oiDeltaUnits:Number.isFinite(current.deltaUnits)?current.deltaUnits:null,oiDeltaPct:Number.isFinite(current.oiDeltaPct)?current.oiDeltaPct:null,
   lsrDeltaPct:Number.isFinite(current.lsrDeltaPct)?current.lsrDeltaPct:null,lsr:Number.isFinite(current.lsr)?current.lsr:null}:null,
   eassets:{source:'EASSETS_OBSERVED_NOT_CONTRACT_UNITS',tf:'5m',oiChange:frame.oiWindow?.direction??null,
