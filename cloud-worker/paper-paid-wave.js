@@ -42,7 +42,7 @@ function observePaidWave({anchors,symbol,setup,now,price,stream,micro,liquidatio
  let uncertain=null,lost=null,held=null;
  for(const a of anchors){
   if(a.symbol!==symbol||a.closedMs>=now)continue;
-  const record={mode:'SHADOW_ONLY',anchorPositionId:a.positionId,anchorExit:a.exit,initialStop:a.initialStop,
+  const record={mode:'SHADOW_ONLY',symbol,asOfMs:now,anchorPositionId:a.positionId,anchorClosedMs:a.closedMs,anchorExit:a.exit,initialStop:a.initialStop,
     aboveExit:price>a.exit,setup,through:end};
   const start=Math.floor(a.closedMs/F)*F;
   // Prefer the finer tape. If it no longer reaches the exit, bridge whole
