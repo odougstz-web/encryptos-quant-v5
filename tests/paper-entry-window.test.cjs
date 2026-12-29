@@ -45,3 +45,21 @@ test('apply preserves original stop/risk/size, earlier veto, and does not open o
  let other={radarEntry:{structureAudit:{entryDecision:{executionVeto:'EARLIER'}}},signal:null,veto:'EARLIER'};
  a.equal(apply(other,r).veto,'EARLIER');a.equal(other.radarEntry.structureAudit.entryDecision.executionVeto,'EARLIER');
 });
+test('a local 1m break does not certify the box while an old higher LTB and rejected hour contradict it',()=>{
+ const x=input(),bar=x.stream.closedWindow()[0];
+ x.price=103;x.micro.box={state:'NO_CROSS',ceiling:102,floor:95};
+ x.micro.micro={state:'ACIMA_TETO_1M',close:100,closeAt:one,high:99.9};
+ x.legacyReceipt={symbol,decidedMs:now,ltbProof:{tf:'4h',breakMs:now-2*3600000}};
+ function tfBars(tf,mode){
+  const step=tf==='1h'?3600000:14400000,end=Math.floor(now/step)*step;
+  const rows=Array.from({length:20},(_,i)=>({...bar,marketTf:tf,marketOpenTimeMs:end-(20-i)*step,marketCloseTimeMs:end-(19-i)*step-1,marketObservedAtMs:end-(19-i)*step,open:100,high:101,low:99,close:100}));
+  if(mode==='FALSE_BREAK')rows[19].high=103;
+  if(mode==='DEFENDED_RETEST'){rows[18]={...rows[18],close:102,high:103};rows[19]={...rows[19],close:102,high:103};}
+  return rows;
+ }
+ x.stream.closedWindow=(s,tf)=>tf==='1m'?[bar]:tf==='1h'?tfBars(tf,'FALSE_BREAK'):tf==='4h'?tfBars(tf,'RANGE'):[];
+ let r=observe(x);a.equal(r.reason,WAIT_DAMAGE);a.equal(r.route,'MICRO_CEILING_IS_NOT_BOX_ACCEPTANCE');
+ for(const fn of [y=>y.micro.independent=true,y=>y.micro.box.state='ABOVE',y=>y.legacyReceipt.ltbProof.breakMs=now-1,y=>y.liquidation={symbol,asOfMs:now,accepted:true},y=>y.stream.closedWindow=(s,tf)=>tf==='1m'?[bar]:tf==='1h'?tfBars(tf,'FALSE_BREAK'):tf==='4h'?tfBars(tf,'DEFENDED_RETEST'):[],y=>y.stream.closedWindow=(s,tf)=>tf==='1m'?[bar]:[]]){
+  const y={...x,micro:{...x.micro,box:{...x.micro.box},micro:{...x.micro.micro}},legacyReceipt:{...x.legacyReceipt,ltbProof:{...x.legacyReceipt.ltbProof}},stream:{...x.stream}};fn(y);a.equal(observe(y).defer,false);
+ }
+});

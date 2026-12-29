@@ -503,3 +503,20 @@ test('funded first lot corrects only a round-down that would place mechanical BE
  const jump=E.transition(prior,x.liq2,null,{paperFundedLotSupport:{...receipt,price:x.liq2}});
  a.deepEqual(jump.events.filter(e=>e.qty).map(e=>e.qty),[5,5]);
 });
+test('funded mature-clock authority only changes newly pinned positions, never an installed stop or lost macro context',t=>{
+ const surf=require('../cloud-worker/paper-structural-surf'),m=require('../cloud-worker/paper-mature-clock');
+ const now=base+5*f,px=112,turn=[111,109,106,108,110].map((low,i)=>row('15m',base+i*f,low));
+ const w={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,paperMacroRunnerVersion:1,paperMacroRunnerPaper:true,
+  paperMaturityAuthorityVersion:1,stop:103,qtyOpen:50,partialStage:2,beLocked:true,realizedUsd:20,
+  paperNetProtection:{source:'LIQ1_LEDGER_NET',price:102,realizedUsd:10},partials:[{type:'LIQ1',qty:25,at:base-1000},{type:'LIQ2',qty:25,at:base+f}]};
+ const h={count:48,at:Math.floor(now/3600000)*3600000,close:110,event:'RANGE',expanding:false},four={...h,at:Math.floor(now/14400000)*14400000};
+ const wave={symbol,now,tf:'1h',state:'SUSTAINED',frames:{'1h':h,'4h':four}};
+ t.mock.method(m,'matureClock',()=>({tf:'1h',hour:{floor:104.5,baseAt:base,confirmedAt:base+f,n:1}}));
+ const call=(p=w,v=wave,hasGap=false)=>surf.proposeTrailDecision(p,turn,null,px,now,[],{wave:v,hasGap});
+ const live=call();a.equal(live.runner.reason,'PAID_CONFIRMED_HOUR_FLOOR');a.equal(live.trail,null);a.equal(w.stop,103);
+ const pinned=call({...w,paperMaturityAuthorityVersion:undefined});a.ok(pinned.trail.stop>w.stop);a.equal(pinned.runner.maturityMode,'SHADOW_ONLY');
+ a.ok(call(w,{...wave,frames:{'1h':{...h,event:'INVALIDATION'},'4h':four}}).trail.stop>w.stop);
+ a.ok(call(w,wave,true).trail.stop>w.stop);
+ a.ok(call({...w,paperNetProtection:null}).trail.stop>w.stop);
+ a.equal(call({...w,stop:107}).trail,null);a.equal(w.stop,103);
+});

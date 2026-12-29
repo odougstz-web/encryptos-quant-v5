@@ -385,3 +385,15 @@ test('same paid parent and 1m spring wait only under active 5m line and rejected
  f.micro.box.state='NO_CROSS';f.liquidation={symbol:sym,asOfMs:now,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50,accepted:true};
  a.equal(observeCycleEntry(f).defer,false);
 });
+test('paid root with intact canonical floor and dual macro rejection waits for new proof, not local price alone',()=>{
+ const f=fixture();f.setup='E2';f.micro.setup='E2';f.micro.box.state='ABOVE';f.micro.micro.state='ACIMA_NIVEL_RECUPERADO';f.dominant=null;
+ f.previous=[{symbol:sym,positionId:'root',closedMs:now-3600000,reason:'STOP ESTRUTURAL SURF',entry:90,exit:98,initialStop:85,netUsd:2,partialStage:2}];
+ f.paidWave={symbol:sym,asOfMs:now,state:'PAID_WAVE_BELOW_LEADER',anchorPositionId:'root',anchorClosedMs:now-3600000,aboveExit:true,leader:110};
+ f.episode={symbol:sym,asOfMs:now,priorPositionId:'root',state:'PRIOR_FLOOR_HELD_REVIEW_RUNNER',floor:{state:'ORIGINAL_FLOOR_HELD_CLOSED'}};
+ const h=market('1h',Array(20).fill(100)),four=market('4h',Array(20).fill(100)),d=market('1d',Array(20).fill(100));four.at(-1).high=103;Object.assign(d.at(-1),{open:98,high:98.1,low:97.9,close:98});
+ f.stream.closedWindow=(s,tf)=>tf==='1m'?[one]:tf==='1h'?h:tf==='4h'?four:tf==='1d'?d:[];
+ a.equal(observeCycleEntry(f).reason,'PAPER_WAIT_PAID_WAVE_RELOAD');
+ f.episode.floor.state='ORIGINAL_FLOOR_LOST';a.equal(observeCycleEntry(f).defer,false);
+ f.episode.floor.state='ORIGINAL_FLOOR_HELD_CLOSED';f.micro.independent=true;a.equal(observeCycleEntry(f).defer,false);
+ f.micro.independent=false;f.liquidation={symbol:sym,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50};a.equal(observeCycleEntry(f).defer,false);
+});

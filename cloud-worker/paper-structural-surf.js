@@ -325,6 +325,16 @@ function proposeTrailDecision(w,rows,book,px,now,hour=[],runnerContext={}){
       const candidate=macro&&macro.stop>w.stop&&macro.stop<px?macro:null;
       const runner={...selected.runner,matureClock:maturity,maturityMode:'SHADOW_ONLY',
         maturityStop:candidate?.stop??w.stop};
+      // The exact existing mature clock can preserve an already funded
+      // root through local pullbacks. Never loosen an installed stop or
+      // promote an invalidated hour/four-hour. Only a fresh trailing
+      // proposal may raise the binding stop.
+      if(w.paperMaturityAuthorityVersion===1&&best?.tf==='15m'&&fresh(h,'1h')&&fresh(f,'4h')&&
+         !['INVALIDATION','FALSE_BREAK'].includes(h.event)&&!['INVALIDATION','FALSE_BREAK'].includes(f.event)&&
+         maturity.hour.floor>w.initialStop&&px>maturity.hour.floor&&
+         maturity.hour.confirmedAt>=w.partials[0].at&&best.stop>maturity.hour.floor){
+        return {trail:candidate,runner:{...runner,maturityMode:'PAPER_SELECTIVE',mode:candidate?'MACRO_TRAIL':'HOLD_MACRO_RUNNER',reason:'PAID_CONFIRMED_HOUR_FLOOR'},shadowTrail:candidate};
+      }
       return {trail:selected.trail,runner,shadowTrail:candidate};
     }
   }
