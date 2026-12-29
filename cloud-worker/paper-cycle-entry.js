@@ -180,6 +180,33 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
  if(setup==='E3'&&ready&&POST.has(frames['4h'].state)&&POST.has(frames['1d'].state)&&!HOUR_RECOVERY.has(frames['1h'].state)&&
   BOX.has(box.state)&&one.close<=box.ceiling&&price<=box.ceiling)
   return rec('WAIT_DOMINANT_CYCLE_RECOVERY',WAIT_MACRO,watches,{daily:frames['1d'].state,fourHour:frames['4h'].state,hour:frames['1h'].state,level:box.ceiling,lastClose:one.close});
+ // A failed reload can be cheaper than the last entry and still be a
+ // repeat of the same paid parent (MAGMA). A positive taker ratio alone
+ // is not acceptance of a fresh range (VVV). Extend the existing paid
+ // wave wait, after the other proven routes, only with an exact native
+ // decision receipt and contiguous closed price evidence. Legacy imports
+ // without a receipt are intentionally not actionable (FRAX control).
+ if(paidWave?.symbol===symbol&&paidWave.asOfMs===now&&paidWave.state==='PAID_WAVE_BELOW_LEADER'&&
+   typeof paidWave.anchorPositionId==='string'&&paidWave.anchorPositionId&&
+   Number.isSafeInteger(paidWave.anchorClosedMs)&&paidWave.anchorClosedMs<prior?.closedMs&&
+   pos(paidWave.leader)&&price<paidWave.leader&&one.close<paidWave.leader&&
+   prior?.reason==='STOP LOSS'&&Number.isFinite(prior.netUsd)&&prior.netUsd<0&&
+   Number.isFinite(prior.mfeReceiptPct)&&prior.mfeReceiptPct>=0&&prior.mfeReceiptPct<2&&
+   legacyReceipt?.symbol===symbol&&legacyReceipt.setup===setup&&
+   legacyReceipt.kind==='PAPER_LEGACY_V14_INTRABAR'&&legacyReceipt.decidedMs===now&&
+   micro.independent===false&&BOX.has(box.state)&&UNCONFIRMED.has(micro.micro.state)&&one.close<box.ceiling){
+   const read=(sym,tf,n)=>confirmed(stream?.closedWindow?.(sym,tf,n,now)||[],sym,tf,now);
+   const m=read(symbol,'1m',5),own=read(symbol,'1h',2),btc=read('BTCUSDT','1h',2);
+   const relative=own.length===2&&btc.length===2&&own[1].marketCloseTimeMs===btc[1].marketCloseTimeMs?
+     100*(own[1].close/own[0].close-btc[1].close/btc[0].close):null;
+   if(m.length===5&&m[4].close===one.close&&m[4].close<=Math.max(...m.slice(0,-1).map(b=>b.high))&&
+     Number.isFinite(relative)&&relative<5)
+     return rec('WAIT_PAID_WAVE_RELOAD',WAIT_PAID,watches,{route:'FAILED_RELOAD_WITHOUT_NEW_ACCEPTANCE',
+       priorPositionId:paidWave.anchorPositionId,latestPositionId:prior.positionId,
+       anchorClosedMs:paidWave.anchorClosedMs,knownPriorHigh:paidWave.leader,
+       priorMfePct:prior.mfeReceiptPct,lastClose:one.close,boxCeiling:box.ceiling,
+       relativePct:relative,receiptEventId:legacyReceipt.eventId??null});
+ }
  return rec(watches.length?'SHADOW_CONTEXT_CONTRADICTION':ready?'CONTEXT_PROOF_NOT_CONTRADICTED':'DOMINANT_HISTORY_WARMING',null,watches);
 }
 function applyCycleEntry(result,receipt){

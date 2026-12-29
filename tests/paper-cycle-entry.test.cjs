@@ -204,3 +204,46 @@ test('canonical paid wave survives paid net-flat reload: MAGMA false root, VVV w
  a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
  a.equal(observeCycleEntry({...f,stream:{closedWindow:(s,tf,n)=>tf==='1h'?[]:frames(s,tf,n)}}).defer,false);
 });
+
+test('failed reload of intact paid parent waits on exact closed evidence even below prior exit (MAGMA, VVV)',()=>{
+ const {WAIT_PAID}=require('../cloud-worker/paper-cycle-entry');
+ const f=fixture();f.dominant=null;f.price=100;
+ const make=(symbol,tf,n,prices)=>{
+  const step=tf==='1m'?unit:3600000,end=Math.floor(now/step)*step;
+  return Array.from({length:n},(_,i)=>{const p=prices[i];return {...one,marketSymbol:symbol,marketTf:tf,
+    marketOpenTimeMs:end-(n-i)*step,marketCloseTimeMs:end-(n-i-1)*step-1,marketObservedAtMs:end-(n-i-1)*step,
+    open:p,close:p,high:p+.5,low:p-.5,volume:10,observedBuyQuote:7};});
+ };
+ const minute=make(sym,'1m',5,[101,101,101,101,100]),own=make(sym,'1h',2,[100,101]),btc=make('BTCUSDT','1h',2,[100,100]);
+ f.stream.closedWindow=(s,tf,n)=>(tf==='1m'?minute:s===sym?own:btc).slice(-n);
+ f.paidWave={symbol:sym,asOfMs:now,state:'PAID_WAVE_BELOW_LEADER',anchorPositionId:'root',anchorClosedMs:now-8*unit,aboveExit:false,leader:120};
+ const prior={symbol:sym,positionId:'failed',closedMs:now-2*unit,reason:'STOP LOSS',mfeReceiptPct:1.1,netUsd:-1,entry:110};
+ f.previous=[prior];f.legacyReceipt={symbol:sym,setup:'E3',kind:'PAPER_LEGACY_V14_INTRABAR',decidedMs:now,eventId:'native'};
+ for(const setup of ['E1','E2','E3']){
+  f.setup=f.micro.setup=f.legacyReceipt.setup=setup;
+  const r=observeCycleEntry(f);a.equal(r.reason,WAIT_PAID);a.equal(r.route,'FAILED_RELOAD_WITHOUT_NEW_ACCEPTANCE');
+  a.equal(r.latestPositionId,'failed');a.equal(r.priorPositionId,'root');
+  a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+ }
+ f.price=106; a.equal(observeCycleEntry(f).route,'FAILED_RELOAD_WITHOUT_NEW_ACCEPTANCE'); // quoted above, last close still below
+ f.price=100;
+ // Fresh accepted new wave, even if still under old leader (MAGMA).
+ f.micro.independent=true;a.equal(observeCycleEntry(f).defer,false);f.micro.independent=false;
+ f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);f.micro.box.state='NO_CROSS';
+ f.micro.micro.state='ACIMA_NIVEL_RECUPERADO';a.equal(observeCycleEntry(f).defer,false);f.micro.micro.state='SEM_CONFIRMACAO_1M';
+ f.liquidation={symbol:sym,asOfMs:now,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',accepted:true,nearShortUsd:100};a.equal(observeCycleEntry(f).defer,false);f.liquidation=null;
+ f.micro.box.ceiling=100;a.equal(observeCycleEntry(f).defer,false);f.micro.box.ceiling=105;
+ // Bullish flow alone did not prove price acceptance; 5% relative strength releases.
+ own[1].close=106;own[1].high=107;a.equal(observeCycleEntry(f).defer,false);own[1].close=101;own[1].high=101.5;
+ minute[0].marketObservedAtMs=now+1;a.equal(observeCycleEntry(f).defer,false);minute[0].marketObservedAtMs=minute[0].marketCloseTimeMs+1;
+ own[0].marketOpenTimeMs-=3600000;a.equal(observeCycleEntry(f).defer,false);own[0].marketOpenTimeMs+=3600000;
+ // FRAX: missing dated native decision is not a negative proof.
+ for(const receipt of [null,{...f.legacyReceipt,decidedMs:now-1},{...f.legacyReceipt,symbol:'OTHERUSDT'},{...f.legacyReceipt,setup:'E2'},{...f.legacyReceipt,kind:'UNKNOWN'}])
+  a.equal(observeCycleEntry({...f,legacyReceipt:receipt}).defer,false);
+ for(const patch of [{state:'ANCHOR_INVALIDATED'},{state:'ANCHOR_COVERAGE_UNCERTAIN'},{state:'NEW_LEG_EVIDENCE'},{anchorClosedMs:now-unit},{asOfMs:now-1}])
+  a.equal(observeCycleEntry({...f,paidWave:{...f.paidWave,...patch}}).defer,false);
+ for(const patch of [{netUsd:0},{mfeReceiptPct:2},{reason:'STOP 0x0 / ESCADA'},{mfeReceiptPct:undefined}])
+  a.equal(observeCycleEntry({...f,previous:[{...prior,...patch}]}).defer,false);
+ const input={signal:{entry:100,stop:95},radarEntry:{plan:{valid:true,stop:95},structureAudit:{entryDecision:{}}}};
+ const applied=applyCycleEntry(input,observeCycleEntry(f));a.equal(applied.signal,null);a.equal(applied.veto,WAIT_PAID);a.equal(input.radarEntry.plan.stop,95);
+});
