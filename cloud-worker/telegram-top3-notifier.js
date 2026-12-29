@@ -2162,17 +2162,15 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
         try{
           const r=result.radarEntry,a=r.structureAudit;
           const previous=appendRecentEpisode(extras.episodeBySymbol?.[sym],extras.lastTradeBySym?.[sym]?.episodeSessionId===cfg.paperSessionId?extras.lastTradeBySym[sym].episode:null);
+          let paidWave=null;
+          try { paidWave=observePaidWave({anchors:extras.paidBySymbol?.[sym],symbol:sym,setup:r.strategyKey,now:r.ts,
+            price:result.signal?.entry??r.price,stream:paperUsdmStream,micro:a.microGate,
+            liquidation:a.liquidationWave||a.contextV1?.liquidationWave,prior:previous[0]}); } catch (_) { /* preserve original cycle proof */ }
+          if(paidWave)a.paidWaveShadow=paidWave;
           if(result.signal)result=applyCycleEntry(result,observeCycleEntry({symbol:sym,setup:r.strategyKey,phase:r.phase??a.contextV1?.phase??a.legacyOriginal?.phase,now:r.ts,
-            price:result.signal.entry,stream:paperUsdmStream,dominant:a.macroCycle?.dominant,micro:a.microGate,operational:a.operationalStructure,previous,episode:a.reentryEpisodeShadow,ltbValidity:a.ltbValidity,
+            price:result.signal.entry,stream:paperUsdmStream,dominant:a.macroCycle?.dominant,micro:a.microGate,operational:a.operationalStructure,previous,episode:a.reentryEpisodeShadow,paidWave,ltbValidity:a.ltbValidity,
             legacyReceipt:a.legacyReceipt,legacyOriginal:a.legacyOriginal,liquidation:a.liquidationWave||a.contextV1?.liquidationWave,enabled:extras.cycleEntryPaperEnabled===true}));
         }catch(_){/* missing causal evidence cannot veto */}
-        try{
-          const r=result.radarEntry,a=r.structureAudit;
-          const shadow=observePaidWave({anchors:extras.paidBySymbol?.[sym],symbol:sym,setup:r.strategyKey,now:r.ts,
-            price:r.price,stream:paperUsdmStream,micro:a.microGate,liquidation:a.liquidationWave||a.contextV1?.liquidationWave,
-            prior:extras.episodeBySymbol?.[sym]?.[0]});
-          if(shadow)a.paidWaveShadow=shadow;
-        }catch(_){/* read-only evidence never gates execution */}
         // Same existing selected setup, no new global veto or synthetic trade.
         // Record the native context at decision time, not raw licensed history.
         const history=timelineHistoryQueue.context(sym,result.radarEntry.ts);
@@ -3889,7 +3887,7 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
       }
     }
     const trailDecision=tick.close||tick.events.some(e=>e.type==='LIQ2'||e.type==='LIQ1')?null:
-      proposeTrailDecision(w,structure,currentBook,live.close,asOf,hour||[],{wave:surfWave,hasGap});
+      proposeTrailDecision(next,structure,currentBook,live.close,asOf,hour||[],{wave:surfWave,hasGap});
     const trail=trailDecision?.trail;
     if(trailDecision?.runner&&JSON.stringify(trailDecision.runner)!==JSON.stringify(w.paperMacroRunner)){
       next.paperMacroRunner=trailDecision.runner;tick.changed=true;
