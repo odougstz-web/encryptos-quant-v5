@@ -49,7 +49,7 @@ test('flag off preserves plan; applying selective receipt only changes entry exe
  a.equal(applyCycleEntry(r,observeCycleEntry({...f,enabled:false})).signal,signal);
  const x=applyCycleEntry(r,observeCycleEntry(f));a.equal(x.signal,null);a.equal(x.veto,WAIT_MACRO);a.equal(r.radarEntry.plan.stop,95);
 });
-function market(tf,prices){const step={'1h':3600000,'4h':14400000,'1d':86400000}[tf],end=Math.floor(now/step)*step;return prices.map((p,i)=>({marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketOpenTimeMs:end-(prices.length-i)*step,marketCloseTimeMs:end-(prices.length-i-1)*step-1,marketObservedAtMs:end-(prices.length-i-1)*step,open:p,close:p,high:p+.1,low:p-.1}));}
+function market(tf,prices){const step={'5m':300000,'1h':3600000,'4h':14400000,'1d':86400000}[tf],end=Math.floor(now/step)*step;return prices.map((p,i)=>({marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketOpenTimeMs:end-(prices.length-i)*step,marketCloseTimeMs:end-(prices.length-i-1)*step-1,marketObservedAtMs:end-(prices.length-i-1)*step,open:p,close:p,high:p+.1,low:p-.1}));}
 test('extended macro request is independent of old 48-row view; daily eight bars cannot indicate readiness',()=>{
  const history={'1h':market('1h',Array.from({length:48},(_,i)=>100+i%3)),'4h':market('4h',Array.from({length:168},(_,i)=>100+i%3)),'1d':market('1d',Array.from({length:48},(_,i)=>100+i%3))};
  let requests=[];const stream={closedWindow:(s,tf,n)=>{requests.push([tf,n]);return (history[tf]||[]).slice(-n)}};
@@ -329,4 +329,59 @@ test('rejected 15m breakout under its live LTB and selling pressure defers only 
  rows['5m']=five.slice(0,46);a.equal(observeCycleEntry(f).defer,false);rows['5m']=five;
  rows['4h']=[];a.equal(observeCycleEntry(f).defer,false);rows['4h']=four;
  rows['5m']=five.map(b=>({...b,observedBuyQuote:11}));a.equal(observeCycleEntry(f).defer,false);
+});
+
+function retryFixture(){
+ const f=fixture();f.dominant=null;
+ const rows={'1m':[one],'5m':market('5m',Array(48).fill(100)),
+   '15m':market('15m',Array(48).fill(100)),'1h':market('1h',[...Array(46).fill(100),104,100]),
+   '4h':market('4h',Array(48).fill(100))};
+ f.stream.closedWindow=(s,tf,n)=>(s===sym?rows[tf]||[]:[]).slice(-n);
+ f.operational={symbol:sym,asOfMs:now,setup:f.setup,frames:{'5m':{state:'BELOW_ACTIVE_LINE',closedAt:Math.floor(now/300000)*300000,active:{touches:4,projected:110,breakMs:null}}}};
+ const line={id:'fresh1',tf:'1m',touches:4,projected:103,breakMs:null};
+ f.ltbValidity={asOfMs:now,state:'LOCAL_STRUCTURE_INVALIDATED',fiveLossRecent:true,fiveBaseIntact:false,failedAt:now-600000,
+   one:{lastCloseMs:Math.floor(now/unit)*unit,lastClose:100,activeLtb:line},obstruction:[line]};
+ f.previous=[{symbol:sym,positionId:'parent',closedMs:now-1200000,entry:95,exit:98,initialStop:90,reason:'STOP 0x0 / ESCADA',netUsd:0,partialStage:1,mfeReceiptPct:5}];
+ return {f,rows};
+}
+test('protected reload with stale independent permission waits only when current native diagonals obstruct a lost support',()=>{
+ const {f,rows}=retryFixture();f.micro.independent=true;
+ a.equal(observeCycleEntry(f).state,'WAIT_RELOAD_ACTIVE_DIAGONALS');
+ a.equal(observeCycleEntry({...f,enabled:false}).defer,false);
+ // A previously independent route does not override a fresh recovery.
+ f.ltbValidity.state='VERIFIED_INDEPENDENT_RECOVERY';a.equal(observeCycleEntry(f).defer,false);
+ f.ltbValidity.state='LOCAL_STRUCTURE_INVALIDATED';f.ltbValidity.fiveLossRecent=false;a.equal(observeCycleEntry(f).defer,false);
+ f.ltbValidity.fiveLossRecent=true;f.ltbValidity.fiveBaseIntact=true;a.equal(observeCycleEntry(f).defer,false);
+ f.ltbValidity.fiveBaseIntact=false;f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);
+ f.micro.box.state='NO_CROSS';f.micro.micro.state='ACIMA_NIVEL_RECUPERADO';a.equal(observeCycleEntry(f).defer,false);
+ f.micro.micro.state='SEM_CONFIRMACAO_1M';f.micro.independent=false;a.equal(observeCycleEntry(f).defer,false);
+});
+test('failed retry waits under both real diagonals with rejected 1h; new acceptance and missing frames release',()=>{
+ const {f,rows}=retryFixture();f.previous[0].reason='STOP LOSS';f.previous[0].mfeReceiptPct=.2;f.previous[0].netUsd=-1;
+ f.micro.independent=true;f.micro.micro.state='ACIMA_TETO_1M';
+ a.equal(observeCycleEntry(f).state,'WAIT_RELOAD_ACTIVE_DIAGONALS');
+ rows['1h']=market('1h',[...Array(46).fill(100),104,105]);a.equal(observeCycleEntry(f).defer,false);
+ rows['1h']=market('1h',[...Array(46).fill(100),104,100]);f.ltbValidity.one.lastCloseMs-=unit;a.equal(observeCycleEntry(f).defer,false);
+ f.ltbValidity.one.lastCloseMs+=unit;f.operational.frames['5m'].active.projected=99;a.equal(observeCycleEntry(f).defer,false);
+ f.operational.frames['5m'].active.projected=110;rows['1h']=[];a.equal(observeCycleEntry(f).defer,false);
+ rows['1h']=market('1h',[...Array(46).fill(100),104,100]);f.previous[0].mfeReceiptPct=3;a.equal(observeCycleEntry(f).defer,false);
+});
+test('intact root after protected exit cannot be a higher buy during simultaneous micro and macro rejection',()=>{
+ const {f,rows}=retryFixture();f.setup=f.micro.setup=f.operational.setup='E2';f.micro.independent=false;
+ f.episode={symbol:sym,asOfMs:now,priorPositionId:'parent',anchorPositionId:'parent',state:'REPEAT_MACRO_MICRO_REJECTION',floor:{state:'ORIGINAL_FLOOR_HELD_CLOSED'}};
+ a.equal(observeCycleEntry(f).state,'WAIT_INTACT_ROOT_REJECTION');
+ f.episode.floor.state='HISTORY_GAP';a.equal(observeCycleEntry(f).defer,false);
+ f.episode.floor.state='ORIGINAL_FLOOR_HELD_CLOSED';f.episode.state='FRESH_BASE_PROVEN';a.equal(observeCycleEntry(f).defer,false);
+ f.episode.state='REPEAT_MACRO_MICRO_REJECTION';rows['1h']=market('1h',[...Array(46).fill(100),104,105]);a.equal(observeCycleEntry(f).defer,false);
+});
+test('same paid parent and 1m spring wait only under active 5m line and rejected 1h',()=>{
+ const {f,rows}=retryFixture();f.setup=f.micro.setup=f.operational.setup='E2';
+ f.micro.independent=true;f.micro.micro.state='ACIMA_TETO_1M';f.previous[0].reason='STOP ESTRUTURAL SURF';f.previous[0].netUsd=2;
+ f.paidWave={symbol:sym,asOfMs:now,state:'PAID_WAVE_BELOW_LEADER',anchorPositionId:'parent',aboveExit:true,leader:108};
+ a.equal(observeCycleEntry(f).state,'WAIT_PAID_PARENT_HOUR_REJECTED');
+ rows['4h']=market('4h',[...Array(46).fill(100),104,105]);a.equal(observeCycleEntry(f).defer,false);
+ rows['4h']=market('4h',Array(48).fill(100));rows['5m']=market('5m',[...Array(46).fill(100),104,105]);a.equal(observeCycleEntry(f).defer,false);
+ rows['5m']=market('5m',Array(48).fill(100));f.micro.box.state='ABOVE';a.equal(observeCycleEntry(f).defer,false);
+ f.micro.box.state='NO_CROSS';f.liquidation={symbol:sym,asOfMs:now,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50,accepted:true};
+ a.equal(observeCycleEntry(f).defer,false);
 });

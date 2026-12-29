@@ -99,7 +99,7 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
    }
  }
  const op=operational?.symbol===symbol&&operational.asOfMs===now&&operational.setup===setup?operational.frames||{}:{};
- const step={'15m':900000,'1h':3600000,'4h':14400000};
+ const step={'5m':300000,'15m':900000,'1h':3600000,'4h':14400000};
  // The larger diagonal must be active on the same clock and price must
  // still be underneath it. A label from a previous cycle is not proof.
  const below=(tf,touches=3)=>{
@@ -124,6 +124,46 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
    !(episode?.symbol===symbol&&episode.asOfMs===now&&episode.evidence?.route==='STOP_NEW_DEFENDED_BASE')&&
    localBelow('1m')&&localBelow('5m'))
   return rec('WAIT_E3_RECOVERY_REJECTED',WAIT_E3_RECOVERY,watches,{previousRecoveryAt:recovery.confirmedAt,rejectedTestAt:micro.micro.testAt,lastClose:one.close,boxCeiling:box.ceiling});
+ // A previous "independent" micro trigger is not authorization to
+ // ignore currently active diagonals after a failed local support.
+ if(setup==='E3'&&prior&&BOX.has(box.state)&&price<box.ceiling&&one.close<box.ceiling&&below('5m')&&
+    ltbValidity?.asOfMs===now&&localBelow('1m')){
+   const h=describeFractal(closedFractal(stream,symbol,'1h',now));
+   const failedRetry=prior.reason==='STOP LOSS'&&Number.isFinite(prior.mfeReceiptPct)&&prior.mfeReceiptPct<2&&
+     h&&['FALSE_BREAK','INVALIDATION'].includes(h.event);
+   const protectedRetry=micro.independent===true&&UNCONFIRMED.has(micro.micro.state)&&
+     ['STOP 0x0 / ESCADA','STOP ESTRUTURAL SURF'].includes(prior.reason)&&prior.netUsd>=-.005&&
+     ltbValidity.state==='LOCAL_STRUCTURE_INVALIDATED'&&ltbValidity.fiveLossRecent===true&&
+     ltbValidity.fiveBaseIntact!==true&&price>prior.exit;
+   if(failedRetry||protectedRetry)
+     return rec('WAIT_RELOAD_ACTIVE_DIAGONALS',WAIT_E3_RECOVERY,watches,{priorPositionId:prior.positionId,
+       lastClose:one.close,boxCeiling:box.ceiling,hour:h?.event??null,failedAt:ltbValidity.failedAt??null});
+ }
+ // A protected close did not invalidate its root. A new higher buy
+ // while both larger and micro structures reject is not a renewed leg.
+ if(prior&&['STOP 0x0 / ESCADA','STOP ESTRUTURAL SURF'].includes(prior.reason)&&prior.netUsd>=-.005&&
+    episode?.symbol===symbol&&episode.asOfMs===now&&episode.priorPositionId===prior.positionId&&
+    episode.state==='REPEAT_MACRO_MICRO_REJECTION'&&episode.floor?.state==='ORIGINAL_FLOOR_HELD_CLOSED'&&
+    micro.independent===false&&box.state==='NO_CROSS'&&UNCONFIRMED.has(micro.micro.state)&&
+    price>prior.exit&&price<box.ceiling&&one.close<box.ceiling){
+   const h=describeFractal(closedFractal(stream,symbol,'1h',now));
+   if(h&&['FALSE_BREAK','INVALIDATION'].includes(h.event))
+     return rec('WAIT_INTACT_ROOT_REJECTION',WAIT_CONTEXT,watches,{priorPositionId:prior.positionId,
+       anchorPositionId:episode.anchorPositionId,lastClose:one.close,hour:h.event});
+ }
+ // A one-minute spring is useful, but not a new paid-parent leg
+ // while the operational diagonal and rejected hourly range are active.
+ if(prior&&paidWave?.symbol===symbol&&paidWave.asOfMs===now&&paidWave.state==='PAID_WAVE_BELOW_LEADER'&&
+    paidWave.anchorPositionId===prior.positionId&&paidWave.aboveExit===true&&prior.partialStage>=1&&prior.netUsd>0&&
+    pos(paidWave.leader)&&price<paidWave.leader&&one.close<paidWave.leader&&
+    BOX.has(box.state)&&price<box.ceiling&&one.close<box.ceiling&&below('5m')){
+   const h=describeFractal(closedFractal(stream,symbol,'1h',now)),four=describeFractal(closedFractal(stream,symbol,'4h',now));
+   const f=describeFractal(closedFractal(stream,symbol,'5m',now));
+   const accepted=x=>['ACCEPTED','DEFENDED_RETEST'].includes(x?.event);
+   if(h&&['FALSE_BREAK','INVALIDATION'].includes(h.event)&&four&&f&&!accepted(four)&&!accepted(f))
+     return rec('WAIT_PAID_PARENT_HOUR_REJECTED',WAIT_PAID,watches,{priorPositionId:prior.positionId,
+       leader:paidWave.leader,lastClose:one.close,hour:h.event});
+ }
  // Protect the initial 0x0 policy, but do not buy the same unpaid wave
  // higher while the original floor held and two macro LTBs are unresolved.
  if(setup==='E2'&&prior?.reason==='STOP 0x0 / ESCADA'&&prior.partialStage===0&&prior.netUsd>=-.005&&price>prior.exit&&
