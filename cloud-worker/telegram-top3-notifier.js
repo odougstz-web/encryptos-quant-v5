@@ -5207,7 +5207,7 @@ async function runCloudAlertCycle() {
       paperLiquidationContextVersion:1,
       paperPrePartialRejectionPaper:cfg.prePartialRejectionPaperEnabled===true,
       paperAdaptiveBeVersion:1,paperAdaptiveBePaper:cloudCfg?.paperAdaptiveBePaperEnabled!==false,
-      paperFundedLotVersion:1,paperFundedLotPaper:cloudCfg?.paperFundedLotPaperEnabled!==false,
+      paperMaturityAuthorityVersion:1,paperFundedLotVersion:1,paperFundedLotPaper:cloudCfg?.paperFundedLotPaperEnabled!==false,
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
       paperExitMaxHoldEligible: true,

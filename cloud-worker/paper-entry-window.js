@@ -24,6 +24,23 @@ function observeEntryWindow({symbol,setup,now,price,micro,macro,operational,epis
    return rec('FRESH_BASE_PRESERVED');
  if(liquidation?.symbol===symbol&&liquidation.asOfMs===now&&liquidation.accepted===true)
    return rec('ACCEPTED_LIQUIDATION_PRESERVED');
+ // A tactical 1m ceiling is not the 5m box ceiling. Only defer a
+ // documented old LTB continuation when both independent macro clocks
+ // contradict it, not a fresh spring, real liquidation or defended 4h retest.
+ if(micro.independent===false&&micro.box.state!=='ABOVE'&&pos(micro.box.ceiling)&&
+    pos(micro.micro.close)&&
+    micro.micro.close<micro.box.ceiling){
+   const proof=legacyReceipt?.ltbProof;
+   const {closed,describe}=require('./paper-fractal');
+   const minute=confirmed(stream?.closedWindow?.(symbol,'1m',1,now)||[],symbol,'1m',now).at(-1);
+   const h=describe(closed(stream,symbol,'1h',now)),four=describe(closed(stream,symbol,'4h',now));
+   if(legacyReceipt?.symbol===symbol&&legacyReceipt.decidedMs===now&&['1h','4h'].includes(proof?.tf)&&
+      Number.isSafeInteger(proof.breakMs)&&proof.breakMs<Math.floor(now/3600000)*3600000&&
+      minute?.close===micro.micro.close&&minute.marketCloseTimeMs+1===micro.micro.closeAt&&
+      h?.event==='FALSE_BREAK'&&four&&['RANGE','BREAK_PENDING','FALSE_BREAK','SWEEP','INVALIDATION'].includes(four.event))
+     return rec('WAIT_DAMAGED_RANGE_ACCEPTANCE',WAIT_DAMAGE,{route:'MICRO_CEILING_IS_NOT_BOX_ACCEPTANCE',
+      microCeiling:micro.micro.high,boxCeiling:micro.box.ceiling,lastClose:minute.close,hour:h.event,fourHour:four.event,priorBreakMs:proof.breakMs});
+ }
  if(micro.box.state==='ABOVE'||['ACIMA_TETO_1M','ACIMA_NIVEL_RECUPERADO'].includes(micro.micro.state))
    return rec('ACCEPTANCE_PRESERVED');
  const one=confirmed(stream?.closedWindow?.(symbol,'1m',1,now)||[],symbol,'1m',now).at(-1);

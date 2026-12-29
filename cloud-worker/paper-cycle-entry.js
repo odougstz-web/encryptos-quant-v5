@@ -151,6 +151,21 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
      return rec('WAIT_INTACT_ROOT_REJECTION',WAIT_CONTEXT,watches,{priorPositionId:prior.positionId,
        anchorPositionId:episode.anchorPositionId,lastClose:one.close,hour:h.event});
  }
+ // Paid-root identity is already proven by the canonical episode and
+ // its contiguous tape. Fresh local acceptance can still be a reload
+ // inside a rejected larger range, not a new independent trend.
+ if(prior?.netUsd>0&&paidWave?.symbol===symbol&&paidWave.asOfMs===now&&
+    paidWave.state==='PAID_WAVE_BELOW_LEADER'&&paidWave.anchorPositionId===prior.positionId&&
+    paidWave.aboveExit===true&&pos(paidWave.leader)&&price<paidWave.leader&&one.close<paidWave.leader&&
+    episode?.symbol===symbol&&episode.asOfMs===now&&episode.priorPositionId===prior.positionId&&
+    episode.floor?.state==='ORIGINAL_FLOOR_HELD_CLOSED'&&episode.state!=='FRESH_BASE_PROVEN'&&
+    micro.independent===false){
+   const h=describeFractal(closedFractal(stream,symbol,'1h',now)),four=describeFractal(closedFractal(stream,symbol,'4h',now));
+   const d=describeFractal(closedFractal(stream,symbol,'1d',now));
+   if(h&&['RANGE','FALSE_BREAK','INVALIDATION'].includes(h.event)&&four?.event==='FALSE_BREAK'&&d?.event==='INVALIDATION')
+     return rec('WAIT_PAID_WAVE_RELOAD',WAIT_PAID,watches,{route:'PAID_ROOT_INTACT_MACRO_REJECTED',
+       priorPositionId:prior.positionId,leader:paidWave.leader,lastClose:one.close,hour:h.event,fourHour:four.event,daily:d.event});
+ }
  // A one-minute spring is useful, but not a new paid-parent leg
  // while the operational diagonal and rejected hourly range are active.
  if(prior&&paidWave?.symbol===symbol&&paidWave.asOfMs===now&&paidWave.state==='PAID_WAVE_BELOW_LEADER'&&
