@@ -66,6 +66,39 @@
     return Math.max(initialStop,Math.ceil(floor*1e12)/1e12);
   }
 
+  // A configured partial need not be an integer exchange lot. Use the
+  // adjacent legal lot only when rounding down would put the whole-trade
+  // net-zero stop above a verified, already defended micro support. The
+  // extra reduction is at most one lot and five percentage points.
+  function fundedFirstLot(pos,price,cfg,raw,down,rules){
+    const d=cfg?.paperFundedLotSupport, support=d?.support;
+    if(!structuralSurfEnabled(pos)||pos.paperFundedLotVersion!==1||pos.paperFundedLotPaper!==true||
+       pos.stage!==0||pos.remaining!==1||price<pos.liq1||price>=pos.liq2||
+       pos.structuralSurf||pos.vacuumWarned||pos.vacWarned||pos.resetTightened||
+       d?.version!==1||d.symbol!==pos.symbol||d.price!==price||d.source!=='BINANCE_USDM_CLOSED_1M'||
+       !Number.isSafeInteger(d.asOfMs)||!Number.isSafeInteger(support?.confirmedAt)||
+       support.confirmedAt<(pos.openedSec||0)*1000||support.confirmedAt>d.asOfMs||
+       !Number.isFinite(pos.entry)||!Number.isFinite(pos.initialStop)||!Number.isFinite(support.value)||
+       !(support.value>pos.initialStop&&support.value<pos.entry)||
+       !(down>=rules.minQty&&down<raw-1e-10))return null;
+    const up=Number((down+rules.stepSize).toPrecision(14)), target=raw/pos.qtyInitial;
+    if(!(up>raw&&up<=rules.maxQty&&up/pos.qtyInitial<=target+.05&&
+       roundQtyDown(pos.qtyInitial-up,rules.stepSize)>=rules.minQty))return null;
+    const gain=leg('LONG',pos.entry,price,1).netUsd,level=support.value*.9995;
+    if(!(gain>0))return null;
+    const before=netProtectedStop(pos.entry,pos.initialStop,pos.qtyInitial-down,gain*down);
+    const after=netProtectedStop(pos.entry,pos.initialStop,pos.qtyInitial-up,gain*up);
+    const be=pos.entry*(1+cost/2)/(1-cost/2);
+    const mechanical=pos.paperSurfTrailVersion===3&&pos.beLocked===true&&
+      Math.abs(pos.stop-be)<=pos.entry*1e-10&&!pos.paperNetProtection;
+    // If a different binding stop would still prevent the planned breath,
+    // the extra lot cannot solve the problem. Preserve ordinary sizing.
+    if(!(before>support.value&&after!==null&&after<=level&&
+         (pos.stop<=level||mechanical)))return null;
+    return {version:1,source:d.source,asOfMs:d.asOfMs,support:support.value,supportConfirmedAt:support.confirmedAt,
+      qty:up,roundedDownQty:down,configuredQty:raw,netFloorDown:before,netFloorUp:after};
+  }
+
   // One step per observed price. Quantities are fractions of the original position.
   function step(pos, price, coin, cfg) {
     const { entry, side, leverage } = pos;
@@ -109,8 +142,11 @@
       let fraction = Math.min(result.remaining, partialPercent(pos.partialTakePct ?? cfg.partialTakePct) / 100);
       // Reduce-only partials still need legal exchange lot quantities. No fictitious fill.
       const rules=pos.sizingSnapshot?.orderRules;
+      let financedLot=null;
       if(rules && fraction>0){
-        const qty=roundQtyDown(pos.qtyInitial*fraction,rules.stepSize);
+        const raw=pos.qtyInitial*fraction,down=roundQtyDown(raw,rules.stepSize);
+        if(stage===1)financedLot=fundedFirstLot(pos,price,cfg,raw,down,rules);
+        const qty=financedLot?.qty??down;
         const rem=roundQtyDown(pos.qtyInitial*result.remaining-qty,rules.stepSize);
         if(qty<rules.minQty || (rem>0&&rem<rules.minQty))continue;
         fraction=qty/pos.qtyInitial;
@@ -123,7 +159,7 @@
       } else lock(stage === 1 ? be : pos.liq1);
       if (fraction > 0) {
         result.remaining -= fraction;
-        result.events.push({ type: 'LIQ' + stage, fraction });
+        result.events.push({ type: 'LIQ' + stage, fraction,...(financedLot?{fundedLot:financedLot}:{}) });
       }
     }
     if(structural && reached(pos.target) && !pos.targetTouched) result.events.push({type:'SURF_REF'});

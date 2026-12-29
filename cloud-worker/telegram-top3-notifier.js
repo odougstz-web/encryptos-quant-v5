@@ -56,7 +56,7 @@ const surfMarketFeed=createSurfMarketFeed();
 const {createLiquidationArchive}=require('./paper-liquidation-archive');
 const liquidationArchive=createLiquidationArchive({write:(path,row)=>fbReq(path,'PUT',row,true,ACK_ONLY)});
 const {describeLiquidationWave,appendWaveCheckpoint,nativePositioning}=require('./paper-liquidation-wave');
-const {readAdaptiveBe}=require('./paper-adaptive-be');
+const {readAdaptiveBe,readFundedLotSupport}=require('./paper-adaptive-be');
 const {reconcileExitCoverage}=require('./paper-surf-gap');
 let lastLiquidationTop10=[],lastLiquidationRankAt=0;
 const {cohortContext,age:marketContextAge}=require('../js/market/liquidity-context.js');
@@ -3759,7 +3759,8 @@ async function checkStructuralPaperPosition(sym,w,coin,btcRegime,btcEas,cfg,tgSt
       }
       decision=readAdaptiveBe({w:next,stream:paperUsdmStream,price,now:at,positioning,liquidation,hasGap});
     }
-    const tick=projectPaperTick(next,price,isLive?coin:null,isLive?btcRegime:null,isLive?btcEas:null,{...cfg,paperAdaptiveBeDecision:decision});
+    const funded=next.paperFundedLotVersion===1?readFundedLotSupport({w:next,stream:paperUsdmStream,price,now:at,hasGap}):null;
+    const tick=projectPaperTick(next,price,isLive?coin:null,isLive?btcRegime:null,isLive?btcEas:null,{...cfg,paperAdaptiveBeDecision:decision,paperFundedLotSupport:funded});
     // Processing time remains authoritative for accounting. A recovered
     // candle only identifies a source interval, never an exact trade time.
     if(!isLive&&bar&&tick.ok)for(const part of tick.events){
@@ -5182,6 +5183,7 @@ async function runCloudAlertCycle() {
       paperLiquidationContextVersion:1,
       paperPrePartialRejectionPaper:cfg.prePartialRejectionPaperEnabled===true,
       paperAdaptiveBeVersion:1,paperAdaptiveBePaper:cloudCfg?.paperAdaptiveBePaperEnabled!==false,
+      paperFundedLotVersion:1,paperFundedLotPaper:cloudCfg?.paperFundedLotPaperEnabled!==false,
       paperSurfOpenedAt: Date.now(),
       // Apply the previously skipped timeout only to new Paper positions.
       paperExitMaxHoldEligible: true,

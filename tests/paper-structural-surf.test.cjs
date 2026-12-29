@@ -465,3 +465,41 @@ test('two paid partials and two post-fill hourly advances isolate local exhausti
  a.equal(call(w,wave,112,hour.slice(1)).trail,local);
  a.equal(call(w,wave,112,hour,true).trail,local);
 });
+
+test('funded first lot corrects only a round-down that would place mechanical BE above a confirmed support',()=>{
+ const cost=require('../js/strategy/paper-execution'),now=Date.now(),entry=.99644,liq1=1.0572228;
+ const x={...initial,paperStructuralSurfVersion:2,paperSurfTrailVersion:3,paperFundedLotVersion:1,paperFundedLotPaper:true,
+   entry,initialStop:.952882175168,stop:.952882175168,leverage:11,liq1,liq2:1.1175274,target:1.25,
+   openedSec:Math.floor((now-600000)/1000),qtyInitial:23,qtyOpen:23,remainingQty:23,remWeight:1,remainingFraction:1,
+   partialStage:0,partials:[],realizedUsd:0,beTriggerRoePct:35,partialTakePct:25,
+   sizingSnapshot:{orderRules:{minQty:1,maxQty:1000,stepSize:1,minNotional:5}}};
+ const prior=E.transition(x,1.035,null,{}).position;
+ const receipt={version:1,symbol:x.symbol,source:'BINANCE_USDM_CLOSED_1M',price:liq1,asOfMs:now,
+   support:{value:.98087,confirmedAt:now-60000,at:now-120000}};
+ const cfg={paperFundedLotSupport:receipt};
+ const normal=E.transition(prior,liq1,null,{}), funded=E.transition(prior,liq1,null,cfg);
+ a.equal(normal.events.find(e=>e.type==='LIQ1').qty,5);
+ const fill=funded.events.find(e=>e.type==='LIQ1');
+ a.equal(fill.qty,6);a.equal(fill.fundedLot.roundedDownQty,5);a.equal(funded.position.qtyOpen,17);
+ a.ok(normal.position.stop>receipt.support.value&&funded.position.stop<receipt.support.value*.9995);
+ a.ok(funded.position.stop>=x.initialStop);
+ a.ok(funded.position.realizedUsd+cost.leg('LONG',entry,funded.position.stop,funded.position.qtyOpen).netUsd>=-1e-7);
+ const second=E.transition(funded.position,x.liq2,null,cfg);
+ a.equal(second.events.find(e=>e.type==='LIQ2').qty,5);
+ a.equal(second.position.qtyOpen,12);
+ // Verified stop still binds before another partial; never recreate a past fill.
+ a.equal(E.transition(funded.position,funded.position.stop,null,cfg).close,'STOP 0x0 / ESCADA');
+ const normalQty=(position,config=cfg,price=liq1)=>E.transition(position,price,null,config).events.find(e=>e.type==='LIQ1')?.qty;
+ a.equal(normalQty({...prior,paperFundedLotVersion:undefined}),5);
+ a.equal(normalQty({...prior,paperFundedLotPaper:false}),5);
+ a.equal(normalQty({...prior,stop:1.01}),5);
+ a.equal(normalQty({...prior,vacuumWarned:true}),5);
+ a.equal(normalQty(prior,{paperFundedLotSupport:{...receipt,symbol:'OTHER'}}),5);
+ a.equal(normalQty(prior,{paperFundedLotSupport:{...receipt,support:{...receipt.support,confirmedAt:now+1}}}),5);
+ a.equal(normalQty(prior,{paperFundedLotSupport:{...receipt,support:{...receipt.support,value:.975}}}),5);
+ a.equal(normalQty({...prior,qtyInitial:22,qtyOpen:22,remainingQty:22}),5);
+ a.equal(normalQty({...prior,qtyInitial:24,qtyOpen:24,remainingQty:24}),6);
+ // Catch-up quote crossing BOTH targets keeps the original stage sizes.
+ const jump=E.transition(prior,x.liq2,null,{paperFundedLotSupport:{...receipt,price:x.liq2}});
+ a.deepEqual(jump.events.filter(e=>e.qty).map(e=>e.qty),[5,5]);
+});
