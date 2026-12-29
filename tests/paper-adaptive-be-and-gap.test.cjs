@@ -88,3 +88,21 @@ test('higher frame and native fuel review is observational, not a new authorizat
  const down=read({hour,positioning:{native:{...positioning.native,oiDeltaUnits:-1}}});
  a.equal(down.review.nativeFuelStatus,'NATIVE_OI_NON_POSITIVE');a.equal(down.mode,'PROTECT');
 });
+
+test('funded partial support uses only a confirmed native minute pivot visible at the fill',()=>{
+ const {readFundedLotSupport}=require('../cloud-worker/paper-adaptive-be');
+ const pos={...w,paperFundedLotVersion:1,paperFundedLotPaper:true,openedSec:t/1000-20*60};
+ const lows=[97,96,95,94,95,96,97,98];
+ const rows=lows.map((low,i)=>{const at=t-(lows.length-i)*M;return {marketSource:'BINANCE_USDM',marketSymbol:sym,
+  marketTf:'1m',marketOpenTimeMs:at,marketCloseTimeMs:at+M-1,marketObservedAtMs:at+M,
+  open:low+1,high:low+3,low,close:low+2}});
+ const stream={closedWindow:()=>rows};
+ const d=readFundedLotSupport({w:pos,stream,price:108,now:t});
+ a.equal(d.support.value,94);a.equal(d.support.confirmedAt,t-2*M);
+ a.equal(readFundedLotSupport({w:pos,stream,price:108,now:t,hasGap:true}),null);
+ a.equal(readFundedLotSupport({w:pos,stream,price:113,now:t}),null);
+ a.equal(readFundedLotSupport({w:pos,stream,price:108,now:t-1}),null);
+ a.equal(readFundedLotSupport({w:{...pos,openedSec:t/1000-100},stream,price:108,now:t}),null);
+ a.equal(readFundedLotSupport({w:pos,stream:{closedWindow:()=>rows.slice(1)},price:108,now:t}),null);
+ a.equal(readFundedLotSupport({w:pos,stream:{closedWindow:()=>rows.map(b=>({...b,marketSymbol:'OTHERUSDT'}))},price:108,now:t}),null);
+});

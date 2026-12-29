@@ -52,4 +52,13 @@ function decideAdaptiveBe({w,price,now,five,quarter,positioning,liquidation,hour
 function readAdaptiveBe({w,stream,price,now,positioning,liquidation,hasGap}){
  return decideAdaptiveBe({w,price,now,five:describe(closed(stream,w.symbol,'5m',now)),quarter:describe(closed(stream,w.symbol,'15m',now)),hour:describe(closed(stream,w.symbol,'1h',now)),positioning,liquidation,hasGap});
 }
-module.exports={decideAdaptiveBe,readAdaptiveBe};
+function readFundedLotSupport({w,stream,price,now,hasGap=false}){
+ if(hasGap||w?.paperFundedLotVersion!==1||w.paperFundedLotPaper!==true||w.partialStage!==0||
+   !positive(price)||price<w.liq1||price>=w.liq2||!Number.isSafeInteger(now))return null;
+ const frame=describe(closed(stream,w.symbol,'1m',now));
+ const p=frame?.support;
+ if(!p||!positive(p.value)||!Number.isSafeInteger(p.confirmedAt)||p.confirmedAt>now||
+    p.confirmedAt<(w.openedSec||0)*1000)return null;
+ return {version:1,symbol:w.symbol,price,asOfMs:now,source:'BINANCE_USDM_CLOSED_1M',support:p};
+}
+module.exports={decideAdaptiveBe,readAdaptiveBe,readFundedLotSupport};
