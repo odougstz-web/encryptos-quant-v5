@@ -37,7 +37,7 @@ function buildRows(positions,cutoverMs,{asOfMs=Infinity,agents=false}={}){
         entry:rec.entry,stop:rec.initialStop??snap.initialStop,nowMs:f.asOfMs});
       if(!proof.ok)continue;
       const saved=snap?.paperEntryContext;
-      const c=saved?.mode==='OBSERVATION_ONLY' && saved.eventId===r.eventId && saved.tf===f.tf &&
+      const c=f.setup==='E3' && saved?.mode==='OBSERVATION_ONLY' && saved.eventId===r.eventId && saved.tf===f.tf &&
         saved.setup===f.setup && saved.version===1 && saved.asOfMs===f.asOfMs && saved.symbol===f.symbol
         ? saved:f.context;
       let context=c?.version===1 && c.asOfMs===f.asOfMs && c.symbol===f.symbol ? c:null;
