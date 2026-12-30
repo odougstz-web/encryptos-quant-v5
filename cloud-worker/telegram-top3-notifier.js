@@ -36,6 +36,8 @@ const {indexInvalidatedWaves,indexWaveOrigins,observeWaveIdentity}=require('./pa
 const {observePrePartial,projectFirstPartial}=require('./paper-prepartial-rejection');
 const {createPaperBoundarySync}=require('./paper-boundary-sync.js');
 const legacyV14Runtime=createLegacyV14Runtime();
+const {selectManualCandidate,createManualOpportunityWatcher}=require('./manual-opportunity-alert');
+let manualOpportunityWatcher=null,manualOpportunityRuntime=null;
 const VERSION = require('./paper-release-version').readPaperRelease();
 const paperExitNotices=createPaperNoticeQueue({send:message=>sendTelegramMessageDetailed(message),onIssue:kind=>log('PAPER-EXIT-NOTICE',kind)});
 const {createPaperRuntimeHealth}=require('./paper-runtime-health');
@@ -2074,7 +2076,7 @@ async function auditOriginalPaperCandidate(sym, coinObj, cfg, extras) {
     let result=await evaluateOriginal({candidate:legacyPanelRow,sym,tf,rows:paper.rows,
       source:paper.audit.source,failure:paperKlineCoverage(paper.rows,sym,tf,Date.now()),nativeInputs:coinObj.__paperInputs,
       c1h,c4h,btcRows,liquidity:freshLiquidity,cfg,cooldown,
-      reentry,invalidatedProofs:extras.invalidatedWaves?.[sym],liquidationObservation:surfMarketFeed.liquidationObservation(sym,Date.now()),liquidationPool:liquidity?.leveragePools,microTiming:paperMicroTiming,microStream:paperUsdmStream,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,timelineContext:coinObj.__timelineContext,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
+      reentry,invalidatedProofs:extras.invalidatedWaves?.[sym],liquidationObservation:surfMarketFeed.liquidationObservation(sym,Date.now()),liquidationPool:liquidity?.leveragePools,microTiming:extras.manualAlertOnly?extras.manualMicroTiming:paperMicroTiming,microStream:paperUsdmStream,fastStream:!reentry&&process.env.PAPER_FAST_LTB_1M!=='0'?paperUsdmStream:null,timelineContext:coinObj.__timelineContext,atrPct:calcClosedBarAnalytics(paper.rows).atrPct});
     if(result.radarEntry){
       if(reentry)result.radarEntry.beReentryWatch=reentry;
       if(result.radarEntry.structureAudit){
@@ -5500,6 +5502,7 @@ async function runCloudAlertCycle() {
     scannedQueue,
     scanCoverage,
     recentDecisions: (tgState.decisionLog || []).slice(0, 25),
+    manualOpportunityAlerts:manualOpportunityWatcher?.status()||{mode:'DISABLED'},
     telegramQuery: telegramQueryPoller?.status()||{enabled:false,menu:'NOT_REGISTERED'},
     telegramPositionReport:telegramPositionReporter?.status()||{enabled:false,intervalMinutes:15},
     paperLedger: {
@@ -5577,6 +5580,50 @@ async function runCloudAlertCycle() {
     await fbReq('telegram_cloud_state', 'PATCH', { updatedAt: Date.now() }, true, ACK_ONLY);
   }
 
+  // Manual notification discovery is downstream of publication AND state
+  // persistence. Its independent original-panel runtime never mutates
+  // PAPER ranker memory, candidate queues, or execution configuration.
+  if(manualOpportunityWatcher&&paperUsdmStream&&ALPHA_REGISTRY.loaded&&cfg.botActive&&!cfg.paused&&cfg.sideMode!=='SHORT_ONLY'&&
+    Number.isSafeInteger(stdLatestRemote?.ts)&&Date.now()-stdLatestRemote.ts>=0&&Date.now()-stdLatestRemote.ts<20000){
+    try {
+      const universe=Object.fromEntries(Object.entries(stdCoins).filter(([symbol,coin])=>
+        symbol==='BTCUSDT'||paperNativeIntake(coin).allowed));
+      const asMap=set=>Object.fromEntries([...set].map(x=>[x,true]));
+      manualOpportunityRuntime.setMarket({c3:c3Set,regime:btcRegime,liquidity:liq24x7,registry:{
+        loaded:ALPHA_REGISTRY.loaded,officialBases:asMap(ALPHA_REGISTRY.officialBases),
+        perpOnlySyms:asMap(ALPHA_REGISTRY.perpOnlySyms),alphaSubTypeSyms:asMap(ALPHA_REGISTRY.alphaSubTypeSyms),
+        onboardMap:Object.fromEntries(ALPHA_REGISTRY.onboardMap)}});
+      const alertFunnel=manualOpportunityRuntime.panel.evaluateSuperFunnel(structuredClone(universe),{
+        enabledBots:cfg.enabledBots,onlyBinanceAlpha:false});
+      // Existing approved PAPER opens already get their normal notice.
+      // Do not bypass a normal PAPER veto, or notify an open position.
+      const excluded=new Set(paperRows.map(row=>row.symbol));
+      const candidate=selectManualCandidate({funnel:alertFunnel,excluded,watching:tgState.watching,after:manualOpportunityWatcher.status().lastOffered});
+      if(candidate){
+        const sym=candidate.symbol,coin=stdCoins[sym],now=Date.now();
+        const alpha=alphaBySymbol[sym]?.isAlpha===true;
+        const job={...candidate,coin:structuredClone(coin),cfg:{...cfg},extras:{
+          manualAlertOnly:true,manualMicroTiming:require('./paper-micro-timing').createMicroTiming(),
+          liq24x7:liq24x7?.coins?.[sym]?{coins:{[sym]:structuredClone(liq24x7.coins[sym])}}:null,
+          cooldownBySym:{[sym]:tgState.cooldownBySym?.[sym]},lastTradeBySym:{[sym]:tgState.lastTradeBySym?.[sym]},
+          invalidatedWaves:{[sym]:invalidatedWaves?.[sym]},paidBySymbol:{[sym]:paidBySymbol?.[sym]},
+          waveOrigins:{[sym]:waveOrigins?.[sym]},episodeBySymbol:{[sym]:episodeBySymbol?.[sym]},
+          episodeGuardPaperEnabled:cloudCfg?.paperEpisodeGuardPaperEnabled!==false,
+          ignitionAcceptancePaperEnabled:cloudCfg?.paperIgnitionAcceptancePaperEnabled!==false,
+          operationalReentryPaperEnabled:cloudCfg?.paperOperationalReentryPaperEnabled!==false,
+          waveRenewalPaperEnabled:cloudCfg?.paperWaveRenewalPaperEnabled!==false,
+          entryWindowPaperEnabled:cloudCfg?.paperEntryWindowPaperEnabled!==false,
+          waveCeilingPaperEnabled:cloudCfg?.paperWaveCeilingPaperEnabled!==false,
+          entryProofPaperEnabled:cloudCfg?.paperEntryProofPaperEnabled!==false,
+          cycleEntryPaperEnabled:cloudCfg?.paperCycleEntryPaperEnabled!==false,
+          paperKlineBudget:{remaining:0},legacyPanelRow:candidate,secondChanceBySym:{[sym]:tgState.secondChanceBySym?.[sym]},
+          macroLoader:createPaperMacroLoader()
+        }};
+        manualOpportunityWatcher.offer({candidate:job,alpha,stillEligible:()=>Date.now()-now<20000&&!tgState.watching?.[sym]});
+      }
+    }catch(err){log('MANUAL-ALERT',String(err?.message||err));}
+  }
+
   return {
     ok: true,
     version: VERSION,
@@ -5642,6 +5689,24 @@ async function main() {
       return true;
     }
   }):null;
+  // Only the explicitly configured recipient is used for this additional
+  // notification channel; no fallback to a discovered Telegram chat.
+  if(!onceMode&&paperUsdmStream&&TELEGRAM_BOT_TOKEN&&TELEGRAM_EXPLICIT_CHAT_ID&&process.env.PAPER_MANUAL_OPPORTUNITY_ALERTS!=='false'){
+    manualOpportunityRuntime=createLegacyV14Runtime();
+    manualOpportunityWatcher=createManualOpportunityWatcher({
+      audit:job=>auditOriginalPaperCandidate(job.symbol,job.coin,job.cfg,job.extras),
+      readQuote:(symbol,tf)=>paperUsdmStream?.window(symbol,tf,1,Date.now())?.at(-1),
+      claim:async(symbol,alert,ttl)=>{
+        const path='telegram_manual_alert_cursor/'+symbol;
+        const old=await fbReq(path,'GET',null,true);
+        const t=Date.now();
+        if(old?.eventId===alert.eventId||Number.isSafeInteger(old?.claimedAt)&&t-old.claimedAt<ttl)return false;
+        const ack=await fbReq(path,'PUT',{claimedAt:t,eventId:alert.eventId,setup:alert.setup},true,ACK_ONLY);
+        return Boolean(ack);
+      },
+      send:sendTelegramMessageDetailed,site:SITE_BASE_URL,onIssue:msg=>log('MANUAL-ALERT',msg)
+    });
+  }
   telegramQueryPoller=dashboard;
   telegramPositionReporter=positionReporter;
   let dashboardTimer=null;
@@ -5679,6 +5744,7 @@ async function main() {
   positionReporter?.stop();
   surfMarketFeed.close();
   paperMarketPulse?.close();
+  await manualOpportunityWatcher?.handoff();
   paperUsdmStream?.close();
   const [handoff,diaryHandoff,noticeHandoff]=await Promise.all([paperUsdmStream?.flush(true),paperDecisionDiary?.handoff(),paperExitNotices.handoff()]);
   if(noticeHandoff?.pending||noticeHandoff?.dropped)log('PAPER-EXIT-NOTICE','handoff_incomplete pending='+noticeHandoff.pending+' dropped='+noticeHandoff.dropped);
