@@ -26,6 +26,27 @@ function observeCycleEntry({symbol,setup,phase,now,price,stream,dominant,micro,o
  if(observedLiquidation(liquidation,symbol,now))return rec('OBSERVED_LIQUIDATION_PRESERVED');
  const recent=(Array.isArray(previous)?previous:[]).filter(x=>x?.symbol===symbol&&Number.isSafeInteger(x.closedMs)&&x.closedMs<now&&now-x.closedMs<=24*3600000).sort((a,b)=>b.closedMs-a.closedMs);
  const prior=recent[0],watches=[];
+ // TRACKING can mean an old leader was exceeded without a new accepted
+ // range. Preserve genuine 5m acceptance and a fresh buyer takeover.
+ // An independent new base or an observed liquidation remains authoritative.
+ if(paidWave?.symbol===symbol&&paidWave.asOfMs===now&&paidWave.state==='PAID_WAVE_TRACKING'&&
+    paidWave.aboveExit===true&&pos(paidWave.leader)&&price>paidWave.leader&&one.close>paidWave.leader&&
+    micro.independent===false&&episode?.state!=='FRESH_BASE_PROVEN'&&BOX.has(box.state)&&
+    price<box.ceiling&&one.close<box.ceiling&&UNCONFIRMED.has(micro.micro.state)){
+   const frames=['5m','15m','1h','4h'].map(tf=>describeFractal(closedFractal(stream,symbol,tf,now)));
+   const rejected=frames.every(f=>f&&f.event!=='UNAVAILABLE'&&!['ACCEPTED','DEFENDED_RETEST'].includes(f.event));
+   const five=confirmed(stream?.closedWindow?.(symbol,'5m',3,now)||[],symbol,'5m',now);
+   const valid=b=>b&&pos(b.volume)&&Number.isFinite(b.observedBuyQuote)&&b.observedBuyQuote>=0&&b.observedBuyQuote<=b.volume;
+   if(rejected&&valid(one)&&five.length===3&&five.every(valid)){
+     const buy1=one.observedBuyQuote/one.volume;
+     const buy15=five.reduce((a,b)=>a+b.observedBuyQuote,0)/five.reduce((a,b)=>a+b.volume,0);
+     if(!(buy1>.5&&buy15<.5))
+       return rec('WAIT_PAID_TRACKING_ACCEPTANCE',WAIT_PAID,watches,{route:'PAID_TRACKING_LOCAL_BOX_UNACCEPTED',
+          anchorPositionId:paidWave.anchorPositionId,rootPositionId:paidWave.rootPositionId,
+          priorLeader:paidWave.leader,lastClose:one.close,boxCeiling:box.ceiling,buy1,buy15});
+   }
+ }
+
  // Same existing paid-wave admission rule, but preserve the canonical
  // anchor through an intervening paid, net-flat exit. A local proof does
  // not erase the prior leader. Act only on an expensive repeat with a
