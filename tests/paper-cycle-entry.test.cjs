@@ -49,7 +49,7 @@ test('flag off preserves plan; applying selective receipt only changes entry exe
  a.equal(applyCycleEntry(r,observeCycleEntry({...f,enabled:false})).signal,signal);
  const x=applyCycleEntry(r,observeCycleEntry(f));a.equal(x.signal,null);a.equal(x.veto,WAIT_MACRO);a.equal(r.radarEntry.plan.stop,95);
 });
-function market(tf,prices){const step={'5m':300000,'1h':3600000,'4h':14400000,'1d':86400000}[tf],end=Math.floor(now/step)*step;return prices.map((p,i)=>({marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketOpenTimeMs:end-(prices.length-i)*step,marketCloseTimeMs:end-(prices.length-i-1)*step-1,marketObservedAtMs:end-(prices.length-i-1)*step,open:p,close:p,high:p+.1,low:p-.1}));}
+function market(tf,prices){const step={'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000}[tf],end=Math.floor(now/step)*step;return prices.map((p,i)=>({marketSymbol:sym,marketTf:tf,marketSource:'BINANCE_USDM',marketTransport:'BINANCE_USDM_PUBLIC_REST',marketOpenTimeMs:end-(prices.length-i)*step,marketCloseTimeMs:end-(prices.length-i-1)*step-1,marketObservedAtMs:end-(prices.length-i-1)*step,open:p,close:p,high:p+.1,low:p-.1}));}
 test('extended macro request is independent of old 48-row view; daily eight bars cannot indicate readiness',()=>{
  const history={'1h':market('1h',Array.from({length:48},(_,i)=>100+i%3)),'4h':market('4h',Array.from({length:168},(_,i)=>100+i%3)),'1d':market('1d',Array.from({length:48},(_,i)=>100+i%3))};
  let requests=[];const stream={closedWindow:(s,tf,n)=>{requests.push([tf,n]);return (history[tf]||[]).slice(-n)}};
@@ -396,4 +396,29 @@ test('paid root with intact canonical floor and dual macro rejection waits for n
  f.episode.floor.state='ORIGINAL_FLOOR_LOST';a.equal(observeCycleEntry(f).defer,false);
  f.episode.floor.state='ORIGINAL_FLOOR_HELD_CLOSED';f.micro.independent=true;a.equal(observeCycleEntry(f).defer,false);
  f.micro.independent=false;f.liquidation={symbol:sym,asOfMs:now,accepted:true,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',nearShortUsd:50};a.equal(observeCycleEntry(f).defer,false);
+});
+
+
+test('paid tracking above prior leader awaits actual local range acceptance, preserves demand takeover',()=>{
+ const fresh=()=>{const f=fixture();f.dominant=null;const a={...one,observedBuyQuote:6};
+  const frames=Object.fromEntries(['5m','15m','1h','4h'].map(tf=>[tf,market(tf,Array(48).fill(100)).map(b=>({...b,volume:10,observedBuyQuote:6}))]));
+  f.stream.closedWindow=(s,tf,n)=>tf==='1m'?[a]:(frames[tf]||[]).slice(-n);
+  f.paidWave={symbol:sym,asOfMs:now,state:'PAID_WAVE_TRACKING',aboveExit:true,leader:99,anchorPositionId:'paid',rootPositionId:'paid'};
+  return {f,frames,a};
+ };
+ let q=fresh();a.equal(observeCycleEntry(q.f).state,'WAIT_PAID_TRACKING_ACCEPTANCE');
+ a.equal(observeCycleEntry({...q.f,enabled:false}).defer,false);
+ q=fresh();q.frames['5m'].forEach(b=>b.observedBuyQuote=4);
+ a.equal(observeCycleEntry(q.f).defer,false);q.a.observedBuyQuote=4;a.equal(observeCycleEntry(q.f).state,'WAIT_PAID_TRACKING_ACCEPTANCE');
+ for(const tf of ['5m','15m','1h','4h']){
+  q=fresh();const last=q.frames[tf].slice(-2);last.forEach((b,i)=>Object.assign(b,{open:104+i,close:104+i,high:104.1+i,low:103.9+i}));a.equal(observeCycleEntry(q.f).defer,false);
+ }
+ for(const mutate of [
+   q=>q.f.paidWave.state='ANCHOR_INVALIDATED',q=>q.f.paidWave.state='NEW_LEG_EVIDENCE',
+   q=>q.f.paidWave.leader=101,q=>q.f.paidWave.asOfMs--,q=>q.f.micro.independent=true,
+   q=>q.f.episode={state:'FRESH_BASE_PROVEN'},q=>q.f.micro.box.state='ABOVE',
+   q=>q.f.price=106,q=>q.f.micro.micro.state='ACIMA_NIVEL_RECUPERADO',
+   q=>q.frames['5m'].pop(),q=>q.a.observedBuyQuote=undefined,
+   q=>q.f.liquidation={symbol:sym,asOfMs:now,stage:'UPPER_SWEEP_OBSERVED_ACCEPTED',accepted:true,nearShortUsd:10}
+ ]){q=fresh();mutate(q);a.equal(observeCycleEntry(q.f).defer,false);}
 });
