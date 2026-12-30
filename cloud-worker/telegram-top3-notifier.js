@@ -4872,6 +4872,18 @@ async function runCloudAlertCycle() {
 
   paperRuntimeHealth?.phase('ENTRY');
   const paperEntryNotices=[];
+  const manualApproved=[],manualAudited=new Set();
+  const captureManualApproval=(sym,res,paperOpened)=>{
+    if(!manualOpportunityWatcher)return;
+    try{
+      const sig=res.signal,receipt=res.radarEntry?.structureAudit?.legacyReceipt;
+      if(!sig||!receipt)return;
+      const {symbol,strategyKey,side,tf,entry,stop,liq1,liq2,target,score,oiEff,lsrVal,trMin1}=sig;
+      manualApproved.push({candidate:{symbol:sym},alpha:alphaBySymbol[sym]?.isAlpha===true,paperOpened,
+        approvedResult:{signal:{symbol,strategyKey,side,tf,entry,stop,liq1,liq2,target,score,oiEff,lsrVal,trMin1},
+          radarEntry:{structureAudit:{legacyReceipt:structuredClone(receipt)}}}});
+    }catch(error){log('MANUAL-ALERT',String(error?.message||error));}
+  };
   const paidBySymbol=indexPaidWaves(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now());
   const waveOrigins=indexWaveOrigins(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now());
   const episodeBySymbol=indexRecentEpisodes(canonicalPaperState?.positions,canonicalPaperState?.account?.paperSession?.id,Date.now(),24*3600000);
@@ -4904,6 +4916,7 @@ async function runCloudAlertCycle() {
       macroLookahead.prime(nextSym,effectiveEntryTf);
     }
     const res=await audit;
+    manualAudited.add(sym);
 
 
     // Observer runs only after v1.4 has made its decision. No network reads.
@@ -5143,6 +5156,8 @@ async function runCloudAlertCycle() {
     }
 
     if (capBlockReason) {
+      if(manualOpportunityWatcher&&finalTrigger.ok&&!cfg.paused&&!tgState.watching[sym])
+        captureManualApproval(sym,res,false);
       shadowInput.canonicalExecutionGate.verdict = 'SKIPPED';
       shadowInput.canonicalExecutionGate.reason = capBlockReason;
       shadowComparisons.push(PaperAccountLedger.buildShadowComparison(shadowInput));
@@ -5324,6 +5339,7 @@ async function runCloudAlertCycle() {
     stateDirty = true;
     logDirty = true;
     signalsSent++;
+    captureManualApproval(sym,res,true);
 
     log('SIGNAL', `🚀 [${sig.strategyKey}] ${sig.side} ${sig.leverage}x ${sym} (${sig.strategyName} | ${sig.subBotId} | Stop -${sig.stopDistPct}% | 0x0 +${sig.beTriggerSpotPct}% | Sc ${sig.score})`);
     if (cfg.notifyEntry) paperEntryNotices.push({symbol:sym,signalId,send:async()=>{
@@ -5595,11 +5611,15 @@ async function runCloudAlertCycle() {
         onboardMap:Object.fromEntries(ALPHA_REGISTRY.onboardMap)}});
       const alertFunnel=manualOpportunityRuntime.panel.evaluateSuperFunnel(structuredClone(universe),{
         enabledBots:cfg.enabledBots,onlyBinanceAlpha:false});
-      // Existing approved PAPER opens already get their normal notice.
-      // Do not bypass a normal PAPER veto, or notify an open position.
-      const excluded=new Set(paperRows.map(row=>row.symbol));
-      const candidate=selectManualCandidate({funnel:alertFunnel,excluded,watching:tgState.watching,after:manualOpportunityWatcher.status().lastOffered});
-      if(candidate){
+      // Reuse same-cycle canonical approvals, including Alpha and newly opened
+      // PAPER positions. A normal analysis veto is never bypassed by the
+      // notification-only discovery path. Old open positions are not new signals.
+      const jobs=manualApproved.slice();
+      const excluded=new Set(manualAudited);
+      for(let i=0;i<5;i++){
+        const candidate=selectManualCandidate({funnel:alertFunnel,excluded,watching:tgState.watching,after:manualOpportunityWatcher.status().lastOffered});
+        if(!candidate)break;
+        excluded.add(candidate.symbol);
         const sym=candidate.symbol,coin=stdCoins[sym],now=Date.now();
         const alpha=alphaBySymbol[sym]?.isAlpha===true;
         const job={...candidate,coin:structuredClone(coin),cfg:{...cfg},extras:{
@@ -5619,8 +5639,9 @@ async function runCloudAlertCycle() {
           paperKlineBudget:{remaining:0},legacyPanelRow:candidate,secondChanceBySym:{[sym]:tgState.secondChanceBySym?.[sym]},
           macroLoader:createPaperMacroLoader()
         }};
-        manualOpportunityWatcher.offer({candidate:job,alpha,stillEligible:()=>Date.now()-now<20000&&!tgState.watching?.[sym]});
+        jobs.push({candidate:job,alpha,stillEligible:()=>Date.now()-now<20000&&!tgState.watching?.[sym]});
       }
+      manualOpportunityWatcher.offerBatch(jobs);
     }catch(err){log('MANUAL-ALERT',String(err?.message||err));}
   }
 
