@@ -5436,6 +5436,7 @@ async function runCloudAlertCycle() {
     version: VERSION,
     workerCommit: process.env.GITHUB_SHA || null,
     paperUsdmStream:paperUsdmStream?.status() || null,
+    paperUsdmOrderRules:paperOrderRules.status(),
     paperRuntimeHealth:paperRuntimeHealth?.snapshot()||null,
     paperMarketPulse:paperMarketPulse?.snapshot()||null,
     paperMacroContext:macroLoader.status(),

@@ -344,3 +344,41 @@ test('contract catalog refuses stale and missing rules; uses explicit native mar
   assert.equal(rules.get('MISSING'),null);
   assert.equal(createRules({seed,clock:()=>at+8*86400000}).get('XUSDT'),null);
 });
+
+test('lot catalog expiration is visible before fail-closed; unsuccessful refresh keeps genuine timestamp',async()=>{
+  const {parse,createRules}=require('../cloud-worker/paper-usdm-order-rules');
+  const at=1e9,day=86400000;let now=at;
+  const seed=parse({symbols:[{symbol:'XUSDT',status:'TRADING',quoteAsset:'USDT',contractType:'PERPETUAL',filters:[{filterType:'MARKET_LOT_SIZE',minQty:'1',maxQty:'1000',stepSize:'1'},{filterType:'MIN_NOTIONAL',notional:'5'}]}]},at);
+  let response={ok:false,status:451};
+  const rules=createRules({seed,clock:()=>now,fetchImpl:async()=>response});
+  assert.equal(rules.status().state,'FRESH');
+  now+=5*day;await rules.refresh();
+  assert.equal(rules.status().state,'RENEWAL_DUE');
+  assert.equal(rules.status().lastRefreshStatus,'HTTP_451');
+  assert.equal(rules.status().observedAt,at);
+  assert.ok(rules.get('XUSDT'));
+  now+=2*day+1;assert.equal(rules.status().state,'EXPIRED_OR_UNAVAILABLE');
+  assert.equal(rules.get('XUSDT'),null);
+  response={ok:true,json:async()=>({symbols:[{symbol:'XUSDT',status:'TRADING',quoteAsset:'USDT',contractType:'PERPETUAL',filters:[{filterType:'MARKET_LOT_SIZE',minQty:'2',maxQty:'1000',stepSize:'1'},{filterType:'MIN_NOTIONAL',notional:'5'}]}]})};
+  await rules.refresh();assert.equal(rules.get('XUSDT').minQty,2);
+  assert.equal(rules.status().observedAt,now);
+  assert.equal(rules.status().state,'FRESH');
+});
+
+test('lot catalog accepts only newer verified project snapshots after direct HTTP 451; never refreshes an old timestamp',async()=>{
+  const {createRules}=require('../cloud-worker/paper-usdm-order-rules');
+  const day=86400000,at=1e9;let now=at+7*day+1;
+  const seed={source:'BINANCE_USDM_EXCHANGE_INFO',observedAt:at,rows:{XUSDT:[1,1000,1,5]}};
+  let copy={...seed};
+  const rules=createRules({seed,clock:()=>now,fetchImpl:async url=>url.includes('fapi.binance.com')?{ok:false,status:451}:{ok:true,json:async()=>copy}});
+  await rules.refresh();assert.equal(rules.get('XUSDT'),null);
+  assert.equal(rules.status().projectRefreshStatus,'INVALID_OR_EXPIRED');
+  now+=3600001;copy={...seed,observedAt:now+1};await rules.refresh();
+  assert.equal(rules.get('XUSDT'),null);
+  now+=3600001;copy={...seed,observedAt:now,rows:{XUSDT:[2,1000,1,5]}};
+  await rules.refresh();assert.equal(rules.get('XUSDT').minQty,2);
+  assert.equal(rules.status().transport,'PROJECT_SNAPSHOT');
+  assert.equal(rules.status().observedAt,now);
+  now+=3600001;copy={...seed,observedAt:now-2*3600001};await rules.refresh();
+  assert.equal(rules.get('XUSDT').minQty,2);assert.equal(rules.status().projectRefreshStatus,'NO_NEWER_SNAPSHOT');
+});
