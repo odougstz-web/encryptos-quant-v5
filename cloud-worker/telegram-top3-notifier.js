@@ -121,7 +121,7 @@ const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const TELEGRAM_EXPLICIT_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
 let TELEGRAM_CHAT_ID = TELEGRAM_EXPLICIT_CHAT_ID;
 const TelegramDashboard=require('./telegram-paper-dashboard');
-let lastTelegramDashboard=null,telegramQueryPoller=null,telegramPositionReporter=null;
+let lastTelegramDashboard=null,telegramQueryPoller=null,telegramPositionReporter=null,telegramSymbolMonitor=null;
 const SITE_BASE_URL = String(
   process.env.ENCRYPTOS_SITE_URL || 'https://odougstz-web.github.io/encryptos-quant-v5'
 ).trim().replace(/\/+$/, '');
@@ -5521,6 +5521,7 @@ async function runCloudAlertCycle() {
     recentDecisions: (tgState.decisionLog || []).slice(0, 25),
     manualOpportunityAlerts:manualOpportunityWatcher?.status()||{mode:'DISABLED'},
     telegramQuery: telegramQueryPoller?.status()||{enabled:false,menu:'NOT_REGISTERED'},
+    telegramSymbolMonitor:telegramSymbolMonitor?.status()||{mode:'DISABLED'},
     telegramPositionReport:telegramPositionReporter?.status()||{enabled:false,intervalMinutes:15},
     paperLedger: {
       schemaVersion: PaperAccountLedger.SCHEMA_VERSION,
@@ -5697,7 +5698,19 @@ async function main() {
       body:JSON.stringify(payload),signal:AbortSignal.timeout(8000)});
     return r.json();
   };
-  const dashboardOptions={chatId:TELEGRAM_EXPLICIT_CHAT_ID,getSnapshot:()=>lastTelegramDashboard,
+  if(!onceMode&&TELEGRAM_BOT_TOKEN&&/^[1-9]\d*$/.test(String(TELEGRAM_EXPLICIT_CHAT_ID))){
+    const {createSymbolMonitor,encryptedMonitorStore}=require('./telegram-symbol-monitor');
+    const store=encryptedMonitorStore(TELEGRAM_BOT_TOKEN,{
+      read:()=>fbReq('telegram_symbol_monitors_v1','GET',null,true),
+      write:state=>fbReq('telegram_symbol_monitors_v1','PUT',state,true,ACK_ONLY)
+    });
+    telegramSymbolMonitor=createSymbolMonitor({
+      ...store,getSnapshot:()=>lastTelegramDashboard,getStream:()=>paperUsdmStream,
+      send:text=>telegramRequest('sendMessage',{chat_id:TELEGRAM_EXPLICIT_CHAT_ID,text,parse_mode:'HTML',disable_web_page_preview:true}),
+      onError:msg=>log('TG-MONITOR',msg)
+    });
+  }
+  const dashboardOptions={monitor:telegramSymbolMonitor,chatId:TELEGRAM_EXPLICIT_CHAT_ID,getSnapshot:()=>lastTelegramDashboard,
     request:telegramRequest,onError:msg=>log('TG-DASHBOARD',msg)};
   const dashboard=!onceMode&&TELEGRAM_BOT_TOKEN&&TELEGRAM_EXPLICIT_CHAT_ID?TelegramDashboard.createQueryPoller(dashboardOptions):null;
   const positionReporter=dashboard?.enabled?TelegramDashboard.createPositionReporter({...dashboardOptions,
@@ -5743,7 +5756,7 @@ async function main() {
   },10000):null;
   if(dashboard?.enabled){
     void dashboard.start();
-    dashboardTimer=setInterval(()=>{void dashboard.poll();void positionReporter?.tick();},5000);
+    dashboardTimer=setInterval(()=>{void dashboard.poll();void positionReporter?.tick();void telegramSymbolMonitor?.tick();},5000);
   }
 
   while (Date.now() < deadline) {
@@ -5764,6 +5777,7 @@ async function main() {
   paperRuntimeHealth?.close();
   dashboard?.stop();
   positionReporter?.stop();
+  telegramSymbolMonitor?.stop();
   surfMarketFeed.close();
   paperMarketPulse?.close();
   await manualOpportunityWatcher?.handoff();

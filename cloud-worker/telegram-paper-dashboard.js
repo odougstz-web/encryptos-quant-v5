@@ -1,6 +1,7 @@
 'use strict';
 // Read-only console over the last published worker snapshot. No strategy,
-// ledger mutation, extra Firebase reads or orders are reachable from commands.
+// ledger mutation or orders are reachable from commands; monitor commands only change their own watch list.
+const {parseMonitor,instructions:monitorInstructions}=require('./telegram-symbol-monitor');
 const COMMANDS=[
  ['menu','Menu de consultas'],['radar','Oportunidades avaliadas'],['posicoes','Posições PAPER abertas'],
  ['hoje','Fechamentos de hoje (Brasília)'],['moeda','Análise de uma moeda: /moeda SKYAI'],
@@ -8,7 +9,7 @@ const COMMANDS=[
  ['surf','Condução, parciais e alvos dinâmicos'],['historico','Últimos fechamentos da sessão'],['performance','Resultados por setup E1/E2/E3'],
  ['macro','EMA/OI/LSR por timeframe: /macro SKYAI'],['btc','Regime BTC e escudos G1–G8'],
  ['risco','Margem, perda e alavancagem'],['motor','Diagnóstico, fontes e cobertura'],['ml','Aprendizado em observação'],
- ['reentradas','Retomadas monitoradas'],['grafico','Links do gráfico e Desk: /grafico SKYAI']
+ ['reentradas','Retomadas monitoradas'],['monitorar','Monitor de moeda: /monitorar ENJUSDT on ou off'],['monitorados','Listar moedas com alertas ativos'],['grafico','Links do gráfico e Desk: /grafico SKYAI']
 ];
 const esc=x=>String(x??'—').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const finite=x=>x!==null&&x!==undefined&&x!==''&&Number.isFinite(Number(x));
@@ -31,15 +32,16 @@ const REASONS={
 };
 const label=r=>{const v=String(r??'aguardando diagnóstico').slice(0,180);return REASONS[v.replace(/^Execução PAPER: /,'')]||v;};
 const STAGE={UPPER_SWEEP_OBSERVED_ACCEPTED:'Limpeza acima observada + aceitação',NEW_FUEL_COMPATIBLE:'Expansão compatível com novo combustível',PRICE_UP_OI_DOWN_CAUSE_UNVERIFIED:'Preço sobe com OI caindo · causa não comprovada',REJECTION_AFTER_OBSERVED_SWEEP:'Rejeição após limpeza observada',LIQUIDATIONS_UNAVAILABLE:'Liquidações indisponíveis'};
-const menu=()=>['<b>ENCRYPTOS • CENTRAL PAPER</b>','Apenas consulta. As operações continuam sob o controle do Desk.',
+const menu=()=>['<b>ENCRYPTOS • CENTRAL PAPER</b>','Consultas e monitoramento. As operações continuam sob o controle do Desk.',
  '<b>Mercado e oportunidades</b>',...['radar','moeda','macro','btc','liquidez','grafico'].map(c=>'/'+c+' · '+COMMANDS.find(x=>x[0]===c)[1]),
- '<b>Operações, risco e resultado</b>',...['posicoes','surf','reentradas','historico','hoje','performance','risco'].map(c=>'/'+c+' · '+COMMANDS.find(x=>x[0]===c)[1]),
+ '<b>Alertas personalizados</b>',monitorInstructions,'<b>Operações, risco e resultado</b>',...['posicoes','surf','reentradas','historico','hoje','performance','risco'].map(c=>'/'+c+' · '+COMMANDS.find(x=>x[0]===c)[1]),
  '<b>Motor e aprendizagem</b>',...['status','motor','vetos','ml'].map(c=>'/'+c+' · '+COMMANDS.find(x=>x[0]===c)[1]),'/start ou /menu · abrir menu'].join('\n');
-const menuKeyboard={keyboard:[['/radar','/posicoes','/surf'],['/hoje','/historico','/performance'],['/btc','/macro','/liquidez'],['/risco','/motor','/vetos'],['/ml','/reentradas','/status'],['/moeda','/grafico','/menu']].map(row=>row.map(text=>({text}))),resize_keyboard:true,is_persistent:true,input_field_placeholder:'Escolha uma consulta PAPER'};
+const menuKeyboard={keyboard:[['/radar','/posicoes','/surf'],['/hoje','/historico','/performance'],['/btc','/macro','/liquidez'],['/risco','/motor','/vetos'],['/ml','/reentradas','/status'],['/moeda','/grafico','/menu'],['/monitorar','/monitorados']].map(row=>row.map(text=>({text}))),resize_keyboard:true,is_persistent:true,input_field_placeholder:'Escolha uma consulta PAPER'};
 const SITE='https://odougstz-web.github.io/encryptos-quant-v5';
 const chart=sym=>'<a href="'+SITE+'/chart.html?symbol='+encodeURIComponent(sym)+'">Gráfico</a> · <a href="'+SITE+'/desk.html?symbol='+encodeURIComponent(sym)+'">Desk</a>';
 
 function parse(text){
+ const watch=parseMonitor(text);if(watch)return watch;
  const m=String(text??'').trim().match(/^\/([a-z_]+)(?:@[a-zA-Z0-9_]+)?(?:\s+([a-zA-Z0-9]{1,24}))?$/i);
  if(!m)return null;
  const c=m[1].toLowerCase(),command=({start:'menu',help:'menu',top:'radar',sinais:'radar',analise:'moeda',liq:'liquidez',saldo:'status',trade:'surf',diario:'historico',timeline:'macro',diagnostico:'motor'})[c]||c;
@@ -49,6 +51,7 @@ function parse(text){
 }
 function render(q,s,now=Date.now()){
  if(!q||q.command==='menu')return menu();
+ if(['monitorar','monitorados'].includes(q.command))return monitorInstructions;
  if(!s||!finite(s.ts)||now<s.ts||now-s.ts>90000)return '<b>ENCRYPTOS • PAPER</b>\n⚠️ Ciclo recente indisponível. Tente novamente em instantes.';
  const a=s.paperLedger?.summary,fx=a?.paperSession?.brlPerUsd, ready=s.paperLedger?.ready===true&&s.paperLedger?.migrationsReady===true&&!!a;
  const c=s.activeConfig||{}, queue=Array.isArray(s.scannedQueue)?s.scannedQueue:[], nowLabel='\n<i>Ciclo '+esc(s.cycle)+' · '+localTime(s.ts)+' BRT · v'+esc(s.version)+'</i>';
@@ -251,7 +254,7 @@ function projectToday(positions,session,now){
 }
 // Exact private chat only. Never infer authorization from an incoming update.
 // No task altering operations, no retries on ambiguous sends, no log of token.
-function createQueryPoller({chatId,request,getSnapshot,now=Date.now,onError=()=>{}}){
+function createQueryPoller({chatId,request,getSnapshot,monitor=null,now=Date.now,onError=()=>{}}){
  const id=String(chatId??''),enabled=/^[1-9]\d*$/.test(id);
  let nextOffset=0,busy=false,stopped=false;
  const health={enabled,menu:'NOT_REGISTERED',lastPollAt:null,lastReplyAt:null,lastErrorCode:null,replies:0};
@@ -275,12 +278,20 @@ function createQueryPoller({chatId,request,getSnapshot,now=Date.now,onError=()=>
     const query=parse(m.text);
     if(query)accepted.push(query);
    }
-   // Bounded per poll. Advance the offset before any read-only replies, so
-   // restarting or a transport failure cannot resend a stale command batch.
-   if(response.result.length){const ack=await request('getUpdates',{offset:nextOffset,limit:1,timeout:0,allowed_updates:['message']});if(!ack?.ok){noteError(ack?.error_code);return;}}
-   for(const query of accepted.slice(-5)){
+   // Persist idempotent watch-list commands before acknowledgment. A crash
+   // cannot silently consume an accepted ON/OFF without persisting it.
+   // Read-only queries remain bounded to the most recent five.
+   const selected=accepted.filter((q,i)=>['monitorar','monitorados'].includes(q.command)||i>=accepted.length-5);
+   const replies=[];
+   for(const query of selected){
     if(stopped)break;
-    const reply=await request('sendMessage',{chat_id:id,text:render(query,getSnapshot(),now()),parse_mode:'HTML',disable_web_page_preview:true,...(query.command==='menu'?{reply_markup:menuKeyboard}:{})});
+    const text=['monitorar','monitorados'].includes(query.command)&&monitor?await monitor.command(query):render(query,getSnapshot(),now());
+    replies.push({query,text});
+   }
+   if(response.result.length){const ack=await request('getUpdates',{offset:nextOffset,limit:1,timeout:0,allowed_updates:['message']});if(!ack?.ok){noteError(ack?.error_code);return;}}
+   for(const {query,text} of replies){
+    if(stopped)break;
+    const reply=await request('sendMessage',{chat_id:id,text,parse_mode:'HTML',disable_web_page_preview:true,...(query.command==='menu'?{reply_markup:menuKeyboard}:{})});
     if(reply?.ok){health.lastReplyAt=now();health.replies++;}else noteError(reply?.error_code);
    }
   }catch(_){noteError();onError('telegram dashboard: consulta indisponível');}
